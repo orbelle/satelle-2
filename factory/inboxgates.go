@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -20,6 +21,7 @@ const (
 	InboxSubmitted = "submitted"
 	InboxReturned  = "returned"
 	InboxHeld      = "held"
+	InboxAssessing = "assessing"
 )
 
 type InboxReturn struct {
@@ -47,10 +49,14 @@ func (it *Item) InboxState() string {
 	switch {
 	case !it.InInbox():
 		return ""
+	case it.Unconfirmed != nil:
+		return InboxUnconfirmed
 	case it.ParkedInInbox():
 		return Parked
 	case it.HeldInInbox():
 		return InboxHeld
+	case it.Assessing != nil:
+		return InboxAssessing
 	case it.Returned != nil:
 		return InboxReturned
 	}
@@ -78,6 +84,9 @@ func (s *State) startFindings(it *Item, flow kernel.Flow) ([]InboxFinding, bool)
 	var out []InboxFinding
 	for _, name := range st.Gates {
 		g := s.Policy.Gates[name]
+		if g.Kind == kernel.AssessKind {
+			continue
+		}
 		if g.Builtin != "fields" || g.Kind != "check" {
 			return nil, false
 		}
@@ -119,13 +128,32 @@ func checkMessage(err error) string {
 }
 
 func (s *State) submitInbox(actor string, it *Item, workflow string) bool {
+	if it.Unconfirmed != nil {
+		return false
+	}
 	flow := s.Policy.Workflows[workflow]
 	findings, gated := s.startFindings(it, flow)
 	if !gated || len(findings) == 0 {
+		if it.returnedUnrevised(workflow) || s.awaitAssessment(it, workflow) {
+			return false
+		}
 		it.Returned = nil
 		s.place(actor, it, workflow)
 		return true
 	}
+	return s.returnInbox(actor, it, workflow, findings)
+}
+
+func (s *State) placeAssessed(actor string, it *Item, workflow string) bool {
+	if s.awaitAssessment(it, workflow) {
+		return false
+	}
+	s.place(actor, it, workflow)
+	return true
+}
+
+func (s *State) returnInbox(actor string, it *Item, workflow string, findings []InboxFinding) bool {
+	flow := s.Policy.Workflows[workflow]
 	st := flow.Stations[flow.Start]
 	round := 1
 	if it.Returned != nil {
@@ -154,15 +182,17 @@ func (s *State) submitInbox(actor string, it *Item, workflow string) bool {
 			s.record("satelle", OpWouldHold, it.ID, "", mustJSON(map[string]any{"cause": ResumeRounds, "round": round, "rounds": st.Rounds,
 				"revision": it.InboxRevision(), "sha256": it.SourceDigest, "applied_mode": kernel.Observe}))
 		}
-		s.place(actor, it, workflow)
-		return true
+		return s.placeAssessed(actor, it, workflow)
+	}
+	if it.Assessing != nil {
+		it.Assessing, it.CheckWait = nil, nil
 	}
 	s.record("satelle", OpInboxReturn, it.ID, "", mustJSON(evidence))
 	if spent {
 		held := map[string]any{"cause": ResumeRounds, "round": round, "rounds": st.Rounds, "revision": it.InboxRevision(),
 			"sha256": it.SourceDigest, "workflow": workflow, "station": flow.Start}
 		it.Hold = &Hold{Obligation: InboxRounds, Evidence: mustJSON(held),
-			Recovery: fmt.Sprintf("satelle resume %s --why REASON (a person with role operator or owner) grants one more set of rounds; or the owner cancels it", it.ID)}
+			Recovery: fmt.Sprintf("satelle resume %s --why REASON (role orchestrator, or a person with role operator or owner) grants one more set of rounds; or the owner cancels it", it.ID)}
 		s.record("satelle", OpHold, it.ID, "", it.Hold.Evidence)
 	}
 	return false
@@ -172,13 +202,18 @@ var resumeInboxRoles = []string{"operator", "owner"}
 
 func (s *State) resumeInbox(actor string, it *Item, why string) error {
 	p, ok := s.Authority[actor]
+	orchestrated := s.orchestrates(actor, "resume", it.ID, false)
 	switch {
+	case orchestrated == nil:
+	case ok && p.Person && hasAnyRole(p.Roles, resumeInboxRoles):
 	case actor == "" || !ok:
-		return fmt.Errorf("%w: principal %q is not declared; resuming a story held in the inbox needs a person with role operator or owner", ErrResume, actor)
+		return fmt.Errorf("%w: principal %q is not declared; resuming a story held in the inbox needs role orchestrator or a person with role operator or owner", ErrResume, actor)
+	case slices.Contains(p.Roles, OrchestratorRole):
+		return fmt.Errorf("%w: %w", ErrResume, orchestrated)
 	case !p.Person:
-		return fmt.Errorf("%w: principal %q is not a person; resume is a person's act (role operator or owner)", ErrResume, actor)
-	case !hasAnyRole(p.Roles, resumeInboxRoles):
-		return fmt.Errorf("%w: principal %q lacks role operator or owner, which resuming a story held in the inbox needs", ErrResume, actor)
+		return fmt.Errorf("%w: principal %q is not a person and lacks role orchestrator; resuming a story held in the inbox needs role orchestrator or a person with role operator or owner", ErrResume, actor)
+	default:
+		return fmt.Errorf("%w: principal %q lacks role orchestrator, operator or owner, which resuming a story held in the inbox needs", ErrResume, actor)
 	}
 	ev := map[string]any{"hold": it.Hold.Obligation, "cause": ResumeRounds, "person": actor, "why": why, "evidence": it.Hold.Evidence, "inbox": true}
 	if s.Policy != nil {

@@ -42,7 +42,7 @@ func (e *env) authorizeQuery() url.Values {
 }
 
 // beginCLI sends q to /oauth/authorize and follows the provider back: it
-// returns the callback (a path and query on satelle-dev) and the flow cookie.
+// returns the callback (a path and query on satelle-server) and the flow cookie.
 func (e *env) beginCLI(id oidctest.Identity, q url.Values) (string, *http.Cookie) {
 	e.t.Helper()
 	e.iss.SignIn(id)

@@ -28,6 +28,7 @@ const (
 	WeakeningDemoted    = "gate-demoted"
 	WeakeningUnreadable = "policy-unreadable"
 	ConstitutionChanged = "constitution-changed"
+	PrincipalsChanged   = "principals-changed"
 )
 
 // Weakenings reports every gate of applied that candidate removes,
@@ -36,7 +37,33 @@ const (
 // gate added or strengthened is not reported.
 func Weakenings(applied, candidate *policy.Policy) []factory.Finding {
 	out := gateWeakenings(applied, candidate)
-	return append(out, constitutionChanges(applied, candidate)...)
+	out = append(out, constitutionChanges(applied, candidate)...)
+	return append(out, principalChanges(applied, candidate)...)
+}
+
+func principalChanges(applied, candidate *policy.Policy) []factory.Finding {
+	var out []factory.Finding
+	names := slices.Sorted(maps.Keys(applied.Principals))
+	for name := range candidate.Principals {
+		if _, ok := applied.Principals[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		before, had := applied.Principals[name]
+		after, has := candidate.Principals[name]
+		location := ".satelle/satelle.toml:principals." + name
+		switch {
+		case !had:
+			out = append(out, factory.Finding{ID: PrincipalsChanged, Location: location, Text: fmt.Sprintf("principal %s declared: %s with roles %s", name, after.Kind, strings.Join(after.Roles, ", "))})
+		case !has:
+			out = append(out, factory.Finding{ID: PrincipalsChanged, Location: location, Text: "principal " + name + " no longer declared"})
+		case !reflect.DeepEqual(before, after):
+			out = append(out, factory.Finding{ID: PrincipalsChanged, Location: location, Text: fmt.Sprintf("principal %s changed: %s with roles %s, was %s with roles %s", name, after.Kind, strings.Join(after.Roles, ", "), before.Kind, strings.Join(before.Roles, ", "))})
+		}
+	}
+	return out
 }
 
 // constitutionChanges reports each constitution file (.satelle/constitution.md

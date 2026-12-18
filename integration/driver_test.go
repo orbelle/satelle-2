@@ -27,7 +27,9 @@ import (
 // when the prompt carries that finding), wait-peer (start only once
 // another story's session has started too), slow (work after 2s), hang
 // (never finish), break-on-rework (from epoch 2 commit the rejected
-// file) or await (record its pid, then work only once go-<item> exists).
+// file), await (record its pid, then work only once go-<item> exists) or
+// unpushed-hang (at epoch 1 commit without pushing, record its pid and
+// never finish; later epochs work).
 // Every session appends itself to writers-<item>; when watch names a pid,
 // it first records whether that process still runs.
 const fakeAgent = `#!/bin/sh
@@ -50,7 +52,8 @@ if [ -f "$prev" ]; then
 		st=$(awk '{print $3}' "/proc/$p/stat" 2>/dev/null || true)
 		if [ -n "$st" ] && [ "$st" != Z ]; then alive=alive; fi
 	done
-	echo $alive > "$dir/watched-$SATELLE_ITEM-$SATELLE_EPOCH"
+	echo $alive > "$dir/.watched-$SATELLE_ITEM-$SATELLE_EPOCH"
+	mv "$dir/.watched-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/watched-$SATELLE_ITEM-$SATELLE_EPOCH"
 fi
 printf '%%s' "$1" > "$dir/prompt-$SATELLE_ITEM-$SATELLE_EPOCH.txt"
 behaviour=$(cat "$dir/behaviour-$SATELLE_ITEM" 2>/dev/null || echo work)
@@ -78,12 +81,23 @@ bind-quota-once)
 		exit 75
 	fi ;;
 die) exit 3 ;;
+unpushed-hang)
+	if [ "$SATELLE_EPOCH" -eq 1 ]; then
+		echo "unpushed $SATELLE_ITEM" > "unpushed-$SATELLE_ITEM.txt"
+		git add "unpushed-$SATELLE_ITEM.txt"
+		"$SATELLE_BIN" commit -m "unpushed work on $SATELLE_ITEM"
+		echo $$ > "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+		mv "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+		exec sleep 600
+	fi ;;
 slow) sleep 2 ;;
 hang)
-	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	echo $$ > "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	mv "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 	exec sleep 600 ;;
 await)
-	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	echo $$ > "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	mv "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 	i=0
 	while [ ! -e "$dir/go-$SATELLE_ITEM" ]; do
 		i=$((i+1)); [ $i -gt 1800 ] && { echo "never released"; exit 5; }
@@ -91,7 +105,8 @@ await)
 	done ;;
 worker)
 	(trap '' TERM; i=0; while [ $i -lt 3000 ]; do i=$((i+1)); sleep 0.2; done) &
-	echo "$$ $!" > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	echo "$$ $!" > "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	mv "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 	exec sleep 600 ;;
 linger-broken)
 	if [ "$SATELLE_EPOCH" -eq 1 ]; then echo x > broken; git add broken; else git rm -q broken; fi ;;
@@ -117,7 +132,8 @@ git add "work-$SATELLE_ITEM.txt"
 lingers=
 if { [ "$behaviour" = linger ] || [ "$behaviour" = linger-broken ]; } && [ "$SATELLE_EPOCH" -eq 1 ]; then
 	lingers=1
-	echo $$ > "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	echo $$ > "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+	mv "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 fi
 "$SATELLE_BIN" done
 if [ -n "$lingers" ]; then
@@ -153,37 +169,50 @@ if [ -f %[1]s/manager-exit ]; then exit "$(cat %[1]s/manager-exit)"; fi
 const fakeReviewer = `#!/bin/sh
 dir=%s
 item=${SATELLE_SESSION%%%%-*}
+case "$SATELLE_SESSION" in
+*-kaizen-*)
+	echo "$1" > "$dir/kaizen-prompt-$item"
+	case "$(cat "$dir/kaizen-$item" 2>/dev/null || echo none)" in
+	none) echo '{"change": false}' ;;
+	hold)
+		n=0
+		while [ ! -e "$dir/release-kaizen-$item" ] && [ $n -lt 1200 ]; do n=$((n+1)); sleep 0.05; done
+		echo '{"change": false}' ;;
+	garbage) echo 'APPROVED' ;;
+	esac
+	exit 0 ;;
+esac
 echo "$SATELLE_AGENT $SATELLE_SESSION" >> "$dir/reviews-$item"
 case "$(cat "$dir/review-$item" 2>/dev/null || echo wait)" in
-approve) echo APPROVED ;;
+approve) approved "$1" ;;
 reject-once)
 	if [ "$(wc -l < "$dir/reviews-$item")" -eq 1 ]; then
 		printf '%%s\n' CHANGES_REQUESTED "acceptance-unmet work-$item.txt:1 AC1 introduced the holder is never shown"
 	else
-		echo APPROVED
+		approved "$1"
 	fi ;;
 reject-both-once)
 	case "$(wc -l < "$dir/reviews-$item")" in
 	1) printf '%%s\n' CHANGES_REQUESTED "acceptance-unmet work-$item.txt:1 AC1 introduced the holder is never shown" ;;
 	2) printf '%%s\n' CHANGES_REQUESTED "free-holder-shown work-$item.txt:1 AC2 introduced a free story shows a holder" ;;
-	*) echo APPROVED ;;
+	*) approved "$1" ;;
 	esac ;;
 reject-wait-once)
 	case "$(wc -l < "$dir/reviews-$item")" in
 	1) printf '%%s\n' CHANGES_REQUESTED "acceptance-unmet work-$item.txt:1 AC1 introduced the holder is never shown" ;;
 	2) echo 'SATELLE-WAIT quota 1999-01-01T00:00:00Z'; exit 75 ;;
-	*) echo APPROVED ;;
+	*) approved "$1" ;;
 	esac ;;
 busy) echo 'SATELLE-WAIT busy'; exit 75 ;;
 hold)
 	n=0
 	while [ ! -e "$dir/release-$item" ] && [ $n -lt 1200 ]; do n=$((n+1)); sleep 0.05; done
-	echo APPROVED ;;
+	approved "$1" ;;
 pass-wait-once)
 	if [ "$(wc -l < "$dir/reviews-$item")" -eq 2 ]; then
 		echo 'SATELLE-WAIT quota 1999-01-01T00:00:00Z'; exit 75
 	fi
-	echo APPROVED ;;
+	approved "$1" ;;
 *) echo 'SATELLE-WAIT quota 2099-01-01T00:00:00Z'; exit 75 ;;
 esac
 `
@@ -239,7 +268,7 @@ func driverRepo(t *testing.T, manager bool) *driverFixture {
 	probe := filepath.Join(x.agentDir, "probe.sh")
 	writeFile(t, probe, fmt.Sprintf(fakeProbe, x.agentDir))
 	reviewer := filepath.Join(x.agentDir, "reviewer.sh")
-	writeFile(t, reviewer, fmt.Sprintf(fakeReviewer, x.agentDir))
+	writeFile(t, reviewer, withApproved(fmt.Sprintf(fakeReviewer, x.agentDir)))
 	stop := filepath.Join(x.agentDir, "stop.sh")
 	writeFile(t, stop, fmt.Sprintf(fakeStop, x.agentDir))
 	unit := filepath.Join(x.agentDir, "unit.sh")
@@ -349,7 +378,7 @@ next = "unit"
 	writeFile(t, filepath.Join(x.project, "principles", "small-steps.md"), "PRINCIPLE-TEXT: one behaviour per commit.\n")
 	writeFile(t, filepath.Join(x.project, "skills", "coder.md"), "+++\nprinciples = [\"small-steps\"]\n+++\nSKILL-TEXT: write the test first.\n")
 	writeFile(t, filepath.Join(x.project, "skills", "code-review.md"), "+++\nrubric = [\"acceptance-unmet\"]\n+++\nReview.\n")
-	c.expect(0, x.repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer,intake")
+	c.expect(0, x.repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer,intake,operator")
 	c.expect(0, x.repo, "principal", "add", "grok", "--kind", "agent", "--roles", "reviewer")
 	commit(t, x.repo, "delivery policy")
 	c.expect(0, x.repo, "policy", "apply", "main")

@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// satelle-dev as the CLI's OAuth authorization server (SPEC 17.3): RFC 9728
+// satelle-server as the CLI's OAuth authorization server (SPEC 17.3): RFC 9728
 // protected-resource metadata for the factory's resource, RFC 8414
 // authorization-server metadata, /oauth/authorize (which starts the upstream
 // sign-in) and /oauth/token. The CLI is the public client satelle-cli,
@@ -73,6 +73,9 @@ func (s *SignIn) ServerMetadata(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint_auth_methods_supported":      []string{"none"},
 		"revocation_endpoint_auth_methods_supported": []string{"none"},
 		"satelle_invitation_endpoint":                s.Base + InviteRedeemPath,
+		"registration_endpoint":                      s.Base + RegisterPath,
+		"client_id_metadata_document_supported":      true,
+		"scopes_supported":                           Scopes,
 	})
 }
 
@@ -134,6 +137,10 @@ func (s *SignIn) Authorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if id := r.URL.Query().Get("client_id"); id != "" && id != CLIClientID {
+		s.authorizeMCP(w, r)
+		return
+	}
 	cli, err := s.authorizeRequest(r.URL.Query())
 	if err != nil {
 		s.logf("authorization request refused: %v", err)
@@ -180,6 +187,7 @@ type TokenResponse struct {
 	// Item and Epoch are a lease credential's lease.
 	Item  string `json:"item,omitempty"`
 	Epoch uint64 `json:"epoch,omitempty"`
+	Scope string `json:"scope,omitempty"`
 }
 
 // tokenForm checks the method and parses a single-valued form, answering
@@ -257,6 +265,10 @@ func (s *SignIn) Token(w http.ResponseWriter, r *http.Request) {
 		invalid("code_verifier does not match the challenge")
 		return
 	}
+	if c.ClientID != CLIClientID {
+		s.mcpToken(w, c)
+		return
+	}
 	pair, err := s.Store.IssueGrant(c.Account, KindPerson, form.Get("host_label"))
 	if err != nil {
 		s.logf("token request failed: issue grant: %v", err)
@@ -284,34 +296,46 @@ func (s *SignIn) writePair(w http.ResponseWriter, pair TokenPair) {
 // token of its grant; so is one unused for 30 days.
 func (s *SignIn) refresh(w http.ResponseWriter, form url.Values) {
 	if form.Get("client_id") != CLIClientID {
-		tokenError(w, http.StatusBadRequest, "invalid_client", "unknown client_id")
+		s.refreshMCP(w, form)
 		return
 	}
 	if res := form.Get("resource"); res != "" && res != s.Resource() {
 		tokenError(w, http.StatusBadRequest, "invalid_target", "resource must be "+s.Resource())
 		return
 	}
-	pair, err := s.Store.Refresh(form.Get("refresh_token"))
-	switch {
-	case errors.Is(err, ErrRefreshReused):
-		s.logf("refresh token reuse detected: grant revoked")
-		tokenError(w, http.StatusBadRequest, "invalid_grant", "refresh token already used; the sign-in is revoked, sign in again")
-		return
-	case errors.Is(err, ErrRefreshLapsed):
-		s.logf("refresh refused: refresh token unused for 30 days; grant revoked")
-		tokenError(w, http.StatusBadRequest, "invalid_grant", "refresh token unused for 30 days; sign in again")
-		return
-	case errors.Is(err, ErrUnknownRefresh):
-		s.logf("refresh refused: unknown or revoked refresh token")
-		tokenError(w, http.StatusBadRequest, "invalid_grant", "refresh token invalid or revoked; sign in again")
-		return
-	case err != nil:
-		s.logf("refresh failed: %v", err)
-		tokenError(w, http.StatusInternalServerError, "server_error", "")
+	pair, err := s.Store.RefreshFor(form.Get("refresh_token"), func(g GrantRecord) error {
+		if g.Kind == KindMCP {
+			return ErrUnknownRefresh
+		}
+		return nil
+	})
+	if s.refreshFailed(w, err) {
 		return
 	}
 	s.logf("grant %s refreshed", pair.Grant.ID)
 	s.writePair(w, pair)
+}
+
+func (s *SignIn) refreshFailed(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, ErrRefreshReused):
+		s.logf("refresh token reuse detected: grant revoked")
+		tokenError(w, http.StatusBadRequest, "invalid_grant", "refresh token already used; the sign-in is revoked, sign in again")
+		return true
+	case errors.Is(err, ErrRefreshLapsed):
+		s.logf("refresh refused: refresh token unused for 30 days; grant revoked")
+		tokenError(w, http.StatusBadRequest, "invalid_grant", "refresh token unused for 30 days; sign in again")
+		return true
+	case errors.Is(err, ErrUnknownRefresh):
+		s.logf("refresh refused: unknown or revoked refresh token")
+		tokenError(w, http.StatusBadRequest, "invalid_grant", "refresh token invalid or revoked; sign in again")
+		return true
+	case err != nil:
+		s.logf("refresh failed: %v", err)
+		tokenError(w, http.StatusInternalServerError, "server_error", "")
+		return true
+	}
+	return false
 }
 
 // Revoke is POST /oauth/revoke (RFC 7009) for the public client

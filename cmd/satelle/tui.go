@@ -8,6 +8,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/replica"
 	"github.com/orbelle/satelle/v2/tui"
 )
 
@@ -25,26 +26,14 @@ func parseTUI(args []string, opts *tui.Options, server, actor, token *string) bo
 
 func tuiCommand(ctx context.Context, a interface {
 	Snapshot() (*factory.State, error)
-}, project, actor string, opts tui.Options) error {
+}, project, member, actor string, opts tui.Options) error {
 	if j, ok := a.(*joinedReader); ok && j.Local == nil && !opts.Once {
 		watch, cancel := context.WithCancel(ctx)
 		defer cancel()
 		j.watching = true
 		age, ok := j.Age()
 		j.stale.Store(!ok || age >= 2*time.Second)
-		go func() {
-			for watch.Err() == nil {
-				err := j.Wait(watch)
-				j.stale.Store(err != nil)
-				if err != nil {
-					select {
-					case <-watch.Done():
-						return
-					case <-time.After(2 * time.Second):
-					}
-				}
-			}
-		}()
+		go j.Follow(watch, func(f replica.Followed) { j.stale.Store(f.Err != nil) })
 	}
 	return tui.Run(ctx, func(mine bool) (frame.Frame, error) {
 		s, err := a.Snapshot()
@@ -53,6 +42,7 @@ func tuiCommand(ctx context.Context, a interface {
 		}
 		build := func(name string) (frame.Frame, error) {
 			fr, err := monitorFrame(s, project, name)
+			fr.Member = member
 			if j, ok := a.(*joinedReader); ok {
 				fr.Hub = j.health()
 			}
@@ -99,6 +89,11 @@ func monitorFrame(s *factory.State, project, mine string) (frame.Frame, error) {
 	fr := frame.Build(s, set)
 	fr.Driver = cachedDriverBuild(s, project)
 	fr.Reload = appliedReload(s, project)
+	fr.Invalid = appliedInvalid(s, project)
+	if fr.Flow != nil {
+		fr.Flow.Substrate = substrateBytes(s, project)
+		diffStats(s, project, fr.Flow.Velocity)
+	}
 	if pool := appliedPool(s, project); pool != nil {
 		frame.Dispatch(&fr, s, *pool, time.Now())
 	}

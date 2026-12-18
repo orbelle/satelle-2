@@ -567,6 +567,11 @@ func TestReleaseBinaryBesideSatelle1(t *testing.T) {
 		}
 	}
 
+	settings := filepath.Join(x.project, "satelle.toml")
+	writeFile(t, settings, mustRead(t, settings)+"\n[orchestrator]\nharness = \"claude\"\n")
+	commit(t, x.repo, "orchestrator on claude")
+	x.c.expect(0, x.repo, "policy", "apply", "main")
+	git(t, x.repo, "push", "-q", "origin", "main")
 	out := x.c.expect(0, x.repo, "install", "--harness", "claude")
 	if pin := strings.TrimSpace(mustRead(t, hook.PinFile(x.repo))); pin != sat2 {
 		t.Fatalf("AC6: the hook pin names %q, want %s\n%s", pin, sat2, out)
@@ -702,5 +707,37 @@ func TestInstallDocumented(t *testing.T) {
 				t.Errorf("AC8: %s lacks %q", name, want)
 			}
 		}
+	}
+}
+
+func TestInstallBesideSatelle1PrintsMigrateHostAC8(t *testing.T) {
+	assets := fixtureRelease(t)
+	srv := serveRelease(t, assets)
+	h := newInstallHost(t)
+	v1 := h.fake(h.bin, "satelle", fakeSatelle1)
+	v1Before := readBytes(t, v1)
+	out, err := h.install(assets, "SATELLE_RELEASE_BASE="+srv.URL+"/releases")
+	if err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	if !bytes.Equal(readBytes(t, v1), v1Before) {
+		t.Fatal("the 1.x satelle was changed by an install with no option")
+	}
+	if _, err := os.Stat(filepath.Join(h.bin, "satelle-2")); err != nil {
+		t.Fatalf("not installed beside 1.x: %v", err)
+	}
+	for _, want := range []string{"left " + v1 + " untouched", "next: satelle-2 migrate host --plan", "then satelle-2 migrate host"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+
+	fresh := newInstallHost(t)
+	out, err = fresh.install(assets, "SATELLE_RELEASE_BASE="+srv.URL+"/releases")
+	if err != nil {
+		t.Fatalf("install on a host without 1.x: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "migrate host") {
+		t.Errorf("a host without 1.x was told to migrate:\n%s", out)
 	}
 }

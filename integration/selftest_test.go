@@ -113,8 +113,7 @@ func TestServeSelfTestChecksTheBuildReadOnly_AC1(t *testing.T) {
 
 	// A damaged replica fails the ledger check and is left as it is: no
 	// quarantine marker, no lock taken, no recovery rename.
-	hubJSON := filepath.Join(m1, ".satelle", "runtime", "replica", "hub.json")
-	writeFile(t, hubJSON, "{not json")
+	writeFile(t, filepath.Join(m1, ".satelle", "runtime", "replica", "replica.db"), "{not a database")
 	damaged := treeDigest(t, filepath.Join(m1, ".satelle"))
 	code, stdout, stderr = c.exec(m1, "", nil, "serve", "--self-test")
 	if code != 1 || !strings.Contains(stdout+stderr, "FAIL ledger") {

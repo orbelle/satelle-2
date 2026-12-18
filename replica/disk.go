@@ -3,18 +3,19 @@
 package replica
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/hostfs"
+	"github.com/orbelle/satelle/v2/replica/replicadb"
 )
 
 type metadata struct {
@@ -24,9 +25,27 @@ type metadata struct {
 	Checked   time.Time
 }
 
+func (m metadata) meta() replicadb.Meta {
+	return replicadb.Meta{Hub: m.Hub, URL: m.URL, Principal: m.Principal, Protocol: hub.Protocol, Checked: m.Checked}
+}
+
+func metadataOf(m replicadb.Meta, h replicadb.Head) metadata {
+	return metadata{hub.Position{Hub: m.Hub, Head: hub.Head{Seq: h.Seq, Hash: h.Hash}}, m.URL, m.Principal, m.Checked}
+}
+
 type view struct {
 	metadata
 	state *factory.State
+}
+
+type known struct {
+	hub.Position
+	Principal, Integrity string
+}
+
+func (k known) idle(rep hub.Reply) bool {
+	return len(rep.Events) == 0 && rep.State == nil && rep.Active == nil && rep.Position == k.Position && rep.Principal == k.Principal &&
+		(k.Head.Seq == 0 || rep.Prev == k.Head.Hash) && (rep.Integrity == "" || rep.Integrity == k.Integrity)
 }
 
 // remote is a joined hub. Its bearer is, in order: leaseFile
@@ -38,9 +57,24 @@ type remote struct {
 	// principal is the principal this replica joined as: its hubs.toml
 	// entry is preferred over the resource's default entry.
 	principal string
+	acting    string
+	skew      atomic.Int64
+
+	seen      atomic.Pointer[known]
+	confirmed atomic.Int64
+	written   atomic.Int64
+	halt      func(step string) error
+}
+
+func (r *remote) remember(v view) known {
+	k := known{v.Position, v.Principal, v.state.Integrity}
+	r.seen.Store(&k)
+	return k
 }
 
 func (r *remote) path(name string) string { return filepath.Join(r.dir, name) }
+
+func (r *remote) dbPath() string { return r.path(filepath.Join("replica", replicadb.File)) }
 
 func lock(path string, fn func() error) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
@@ -111,8 +145,6 @@ func get(path string, v any) error {
 	return json.Unmarshal(b, v)
 }
 
-// The view lock never spans HTTP. Recover an interrupted directory swap
-// before any reader sees it. A complete generation includes all four files.
 func (r *remote) disk(fn func() error) error {
 	return lock(r.path("view.lock"), func() error {
 		if _, err := os.Stat(r.path("replica")); errors.Is(err, os.ErrNotExist) {
@@ -132,23 +164,13 @@ func (r *remote) publish(v view) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	for _, e := range v.state.Events {
-		if err := enc.Encode(hub.Event{Envelope: e.Envelope(), Hash: e.Hash}); err != nil {
-			return err
-		}
-	}
-	if err := writeAtomic(filepath.Join(tmp, "events.jsonl"), b.Bytes()); err != nil {
+	n, err := replicadb.Create(filepath.Join(tmp, replicadb.File), v.meta(), v.state)
+	r.written.Add(n)
+	if err != nil {
 		return err
 	}
-	fold := *v.state
-	fold.Events = nil
-	for name, data := range map[string]any{"snapshot.json": fold, "hub.json": v.metadata, "head": v.Head} {
-		if err := put(filepath.Join(tmp, name), data); err != nil {
-			return err
-		}
+	if err := hostfs.SyncDir(tmp); err != nil {
+		return err
 	}
 	return r.disk(func() error {
 		prev, current := r.path(".previous"), r.path("replica")
@@ -168,53 +190,90 @@ func (r *remote) publish(v view) error {
 	})
 }
 
+func (r *remote) advance(base view, v *view) error {
+	if base.Hub != v.Hub || base.Head.Seq > v.Head.Seq {
+		return r.publish(*v)
+	}
+	db, err := replicadb.Open(r.dbPath())
+	if err != nil {
+		return r.publish(*v)
+	}
+	defer db.Close()
+	m, at, err := db.Position()
+	if err != nil || m.Hub != base.Hub || at != (replicadb.Head{Seq: base.Head.Seq, Hash: base.Head.Hash}) {
+		return r.publish(*v)
+	}
+	db.Step = r.halt
+	err = db.Publish(at, v.meta(), v.state)
+	r.written.Add(db.Written)
+	if errors.Is(err, replicadb.ErrMoved) {
+		return r.publish(*v)
+	}
+	return err
+}
+
+func (r *remote) touch(v view) error {
+	db, err := replicadb.Open(r.dbPath())
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return db.Touch(v.meta())
+}
+
 func (r *remote) load() (v view, err error) {
-	err = r.disk(func() error { return r.read(&v) })
+	err = r.disk(func() error { return r.inspect(&v) })
 	if err != nil {
 		err = fmt.Errorf("invalid replica (tampering or corruption): %w", err)
 	}
 	return
 }
 
-// read reads and verifies the published replica into v. It takes no lock
-// and writes nothing; load wraps it in the view lock.
-func (r *remote) read(v *view) error {
-	var head hub.Head
-	if err := get(r.path("replica/hub.json"), &v.metadata); err != nil {
-		return err
+func (r *remote) read(v *view) error { return r.inspect(v) }
+
+func (r *remote) inspect(v *view) error {
+	if !r.held() && r.legacy() {
+		return r.inspectLegacy(v)
 	}
-	if err := get(r.path("replica/head"), &head); err != nil {
-		return err
-	}
-	if head != v.Head || v.URL != r.url || v.Principal == "" {
-		return errors.New("replica head or hub metadata changed")
-	}
-	var s factory.State
-	if err := get(r.path("replica/snapshot.json"), &s); err != nil {
-		return err
-	}
-	if s.Events != nil {
-		return errors.New("unexpected history in replica fold")
-	}
-	data, err := os.ReadFile(r.path("replica/events.jsonl"))
+	db, err := replicadb.Open(r.dbPath())
 	if err != nil {
 		return err
 	}
-	for line := range bytes.Lines(data) {
-		var e hub.Event
-		if err := json.Unmarshal(line, &e); err != nil {
-			return err
-		}
-		s.Events = append(s.Events, e.Event(e.Hash))
-	}
-	if hub.At(&s) != v.Position {
-		return errors.New("replica history does not match head")
-	}
-	if err := factory.VerifyReplica(&s); err != nil {
+	defer db.Close()
+	m, s, err := db.Load()
+	if err != nil {
 		return err
 	}
-	v.state = &s
+	if m.URL != r.url || m.Principal == "" {
+		return errors.New("replica hub metadata changed")
+	}
+	seq, hash := s.Head()
+	v.metadata = metadataOf(m, replicadb.Head{Seq: seq, Hash: hash})
+	v.state = s
 	return nil
+}
+
+func (r *remote) held() bool {
+	_, err := os.Lstat(r.dbPath())
+	return err == nil
+}
+
+func (r *remote) readMeta() (metadata, error) {
+	var m metadata
+	err := r.disk(func() error {
+		if !r.held() && r.legacy() {
+			return get(r.path("replica/hub.json"), &m)
+		}
+		db, err := replicadb.Open(r.dbPath())
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		meta, head, err := db.Position()
+		m = metadataOf(meta, head)
+		return err
+	})
+	return m, err
 }
 
 var ErrQuarantined = errors.New("replica quarantined; inspect both heads, then a person may run satelle pull --reset")

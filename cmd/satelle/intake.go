@@ -54,7 +54,7 @@ func storySubmit(ctx context.Context, dir, project, actor, path, superseding str
 	}
 	st.Source = storySource(project, path)
 	st.Superseding, st.Park = superseding, park
-	f, actor, err := openLedger(dir, actor)
+	f, actor, err := guardedLedger(dir, actor)
 	if err != nil {
 		return err
 	}
@@ -329,7 +329,7 @@ func storyRevise(ctx context.Context, dir, project, actor, path, why string) err
 	if st.ID == "" {
 		return refused(fmt.Errorf("%s carries no id; story revise revises the story its id names (satelle story export ID --out FILE writes it)", path))
 	}
-	f, actor, err := openLedger(dir, actor)
+	f, actor, err := guardedLedger(dir, actor)
 	if err != nil {
 		return err
 	}
@@ -346,9 +346,11 @@ func storyRevise(ctx context.Context, dir, project, actor, path, why string) err
 	case r.Item.Station != "":
 		fmt.Printf("%s placed at %s; acceptance is frozen\n", r.ID, r.Item.Station)
 		runLocalIntake(ctx, f, project, r.ID)
+	case r.Item.AwaitsConfirmation():
+		fmt.Printf("%s stays unconfirmed in the inbox; satelle story confirm %s queues it (role operator or orchestrator)\n", r.ID, r.ID)
 	case r.Item.ParkedInInbox():
 		fmt.Printf("%s stays parked in the inbox; satelle unpark %s places it\n", r.ID, r.ID)
-	case r.Item.Returned != nil:
+	case r.Item.Returned != nil, r.Item.AwaitsAssessment():
 	default:
 		fmt.Printf("%s waits in the inbox: no applied workflow takes it yet\n", r.ID)
 	}
@@ -356,6 +358,11 @@ func storyRevise(ctx context.Context, dir, project, actor, path, why string) err
 }
 
 func printInboxOutcome(it *factory.Item) {
+	if it != nil && it.AwaitsAssessment() {
+		fmt.Fprintf(os.Stderr, "%s waits in the inbox for its risk assessment (gate %s of %s): a cold judge rates revision %d before it is placed\n",
+			it.ID, it.Assessing.Gate, it.Assessing.Workflow, it.Assessing.Revision)
+		return
+	}
 	if it == nil || it.Returned == nil {
 		return
 	}

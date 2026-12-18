@@ -21,6 +21,7 @@ import (
 // or cancelled one is not listed.
 type Frame struct {
 	Factory     string      `json:"factory"`
+	Member      string      `json:"member,omitempty"`
 	Policy      string      `json:"policy"`
 	Mode        string      `json:"mode"`
 	Hub         Hub         `json:"hub"`
@@ -53,7 +54,48 @@ type Frame struct {
 	// Flow is the open work against the applied [flow] open_limit and the
 	// deferred story files still waiting, oldest first; absent when no limit
 	// is applied and nothing waits.
-	Flow *Flow `json:"flow,omitempty"`
+	Flow    *Flow          `json:"flow,omitempty"`
+	Invalid *InvalidPolicy `json:"invalid,omitempty"`
+}
+
+type InvalidPolicy struct {
+	Revision    string             `json:"revision"`
+	Build       string             `json:"build"`
+	Diagnostics []PolicyDiagnostic `json:"diagnostics"`
+}
+
+type PolicyDiagnostic struct {
+	Where   string `json:"where"`
+	Message string `json:"message"`
+	Repair  string `json:"repair,omitempty"`
+}
+
+func InvalidOf(revision, build string, ds kernel.Diagnostics) *InvalidPolicy {
+	errs := ds.Errors()
+	if len(errs) == 0 {
+		return nil
+	}
+	out := &InvalidPolicy{Revision: revision, Build: build}
+	for _, d := range errs {
+		where := d.File + ":" + d.Location
+		if d.Location == "" {
+			where = d.File
+		}
+		out.Diagnostics = append(out.Diagnostics, PolicyDiagnostic{Where: where, Message: d.Message, Repair: d.Suggestion})
+	}
+	return out
+}
+
+func (p *InvalidPolicy) Lines() []string {
+	lines := []string{fmt.Sprintf("POLICY INVALID: the applied policy %.12s has %d error(s) under this build (%s); a validate gate on it fails until it is repaired",
+		p.Revision, len(p.Diagnostics), p.Build)}
+	for _, d := range p.Diagnostics {
+		lines = append(lines, "  error: "+d.Where+": "+d.Message)
+		if d.Repair != "" {
+			lines = append(lines, "  repair: "+d.Repair+" (in a process story, then satelle policy apply)")
+		}
+	}
+	return lines
 }
 
 type Pending struct {
@@ -117,6 +159,42 @@ type Flow struct {
 	Deferred []factory.DeferredStory `json:"deferred"`
 	Window   string                  `json:"flake_window,omitempty"`
 	Flakes   []factory.FlakeCount    `json:"flakes,omitempty"`
+	factory.OpenWork
+	VelocityWindow string              `json:"window,omitempty"`
+	Velocity       *factory.Period     `json:"velocity,omitempty"`
+	StaleAge       string              `json:"stale_age,omitempty"`
+	Stale          []factory.StaleItem `json:"stale,omitempty"`
+	Substrate      map[string]int      `json:"substrate_bytes,omitempty"`
+}
+
+func FlowOf(s *factory.State, now time.Time) *Flow {
+	window, windowText := s.FlakeWindow()
+	flakes := s.Flakes(now, window)
+	velocity, velocityText := s.FlowWindow()
+	stale, staleText := s.StaleAgeLimit()
+	limit, deferred := s.OpenLimit(), s.DeferredStories()
+	if limit <= 0 && len(deferred) == 0 && len(flakes) == 0 && velocity <= 0 && stale <= 0 {
+		return nil
+	}
+	fl := &Flow{Open: s.OpenStories(), Limit: limit, Deferred: deferred, OpenWork: s.OpenWork(now)}
+	if fl.Deferred == nil {
+		fl.Deferred = []factory.DeferredStory{}
+	}
+	if len(flakes) > 0 {
+		fl.Window, fl.Flakes = windowText, flakes
+	}
+	if velocity > 0 {
+		p := s.Period(now.Add(-velocity), now)
+		p.Stations = nil
+		fl.VelocityWindow, fl.Velocity = velocityText, &p
+	}
+	if stale > 0 {
+		fl.StaleAge, fl.Stale = staleText, s.Stale(now)
+		if fl.Stale == nil {
+			fl.Stale = []factory.StaleItem{}
+		}
+	}
+	return fl
 }
 
 // Driver states (Driver.State).
@@ -132,17 +210,18 @@ const (
 // Ahead counts the commits on that main the build does not contain: landed
 // changes the running driver does not run yet.
 type Driver struct {
-	Version  string `json:"version"`
-	Commit   string `json:"commit,omitempty"`
-	Modified bool   `json:"modified,omitempty"`
-	Running  bool   `json:"running"`
-	PID      int    `json:"pid,omitempty"`
-	Started  string `json:"started,omitempty"`
-	Member   string `json:"member,omitempty"`
-	Main     string `json:"main,omitempty"` // the main tip compared
-	Ahead    int    `json:"ahead"`
-	State    string `json:"state"`
-	Why      string `json:"why,omitempty"`
+	Version    string `json:"version"`
+	Commit     string `json:"commit,omitempty"`
+	Modified   bool   `json:"modified,omitempty"`
+	Running    bool   `json:"running"`
+	PID        int    `json:"pid,omitempty"`
+	Started    string `json:"started,omitempty"`
+	Member     string `json:"member,omitempty"`
+	Main       string `json:"main,omitempty"` // the main tip compared
+	Ahead      int    `json:"ahead"`
+	State      string `json:"state"`
+	Why        string `json:"why,omitempty"`
+	ReloadHold string `json:"reload_hold,omitempty"`
 }
 
 // Counts summarises the frame's stories by where they stand, so a monitor
@@ -156,19 +235,21 @@ type Counts struct {
 	Approvals int    `json:"approvals"`
 	Parked    int    `json:"parked"`
 	Queued    int    `json:"queued"`
+	Unplaced  int    `json:"unplaced"`
 	Done      int    `json:"done"`
 	Cancelled int    `json:"cancelled"`
 	Inbox     *Inbox `json:"inbox,omitempty"`
 }
 
 type Inbox struct {
-	Submitted int `json:"submitted"`
-	Returned  int `json:"returned"`
-	Parked    int `json:"parked"`
-	Held      int `json:"held"`
+	Submitted   int `json:"submitted"`
+	Returned    int `json:"returned"`
+	Parked      int `json:"parked"`
+	Held        int `json:"held"`
+	Unconfirmed int `json:"unconfirmed,omitempty"`
 }
 
-func (i Inbox) Total() int { return i.Submitted + i.Returned + i.Parked + i.Held }
+func (i Inbox) Total() int { return i.Submitted + i.Returned + i.Parked + i.Held + i.Unconfirmed }
 
 type Hub struct {
 	OK    bool  `json:"ok"`
@@ -206,13 +287,15 @@ type Story struct {
 	Obligation string   `json:"obligation,omitempty"`
 	// Hold is set for a held story: why it is held and whether a person
 	// parked it (parked) or it needs an operator's attention.
-	Hold      *Hold    `json:"hold,omitempty"`
-	Inbox     string   `json:"inbox,omitempty"`
-	Revision  int      `json:"revision,omitempty"`
-	Findings  []string `json:"findings,omitempty"`
-	Candidate string   `json:"candidate,omitempty"` // the unfinished candidate carrying it
-	Queue     string   `json:"queue,omitempty"`
-	Events    []Event  `json:"events,omitempty"`
+	Hold        *Hold                `json:"hold,omitempty"`
+	Inbox       string               `json:"inbox,omitempty"`
+	Unconfirmed *factory.Unconfirmed `json:"unconfirmed,omitempty"`
+	Revision    int                  `json:"revision,omitempty"`
+	Findings    []string             `json:"findings,omitempty"`
+	Risk        []string             `json:"risk,omitempty"`
+	Candidate   string               `json:"candidate,omitempty"` // the unfinished candidate carrying it
+	Queue       string               `json:"queue,omitempty"`
+	Events      []Event              `json:"events,omitempty"`
 }
 
 // Hold is a held story's hold. Reason is the hold's evidence: the text a
@@ -400,26 +483,15 @@ func Build(s *factory.State, set Settings) Frame {
 		}
 	}
 	for _, it := range s.Stories() {
-		row := story(s, it, claims, set.Now)
+		row := story(s, it, claims[it.ID], set.Now)
 		if sel, ok := selected[it.ID]; ok && row.Who != nil && row.Who.Agent != "" &&
 			(row.Who.Agent == sel.Principal || row.Who.Agent == sel.Chosen) {
 			row.Who.InsteadOf, row.Who.Spend = sel.InsteadOf, sel.Spend
 			f.Backups = append(f.Backups, Backup{Agent: sel.Chosen, Item: it.ID, Station: row.Station, InsteadOf: sel.InsteadOf, Spend: sel.Spend})
 		}
 		row.WouldRefuse = refusals[it.ID]
-		row.Round = it.Rejections[it.Station]
-		for _, n := range it.Rejections {
-			row.Rejections += n
-		}
-		if w := it.CheckWait; w != nil && !it.Done && !it.Cancelled {
-			reason := w.Cause
-			if w.Gate != "" { // a gate's wait; a driver wait names no gate
-				reason = w.Gate + ": " + w.Cause
-			}
-			if w.Reset != "" {
-				reason += " until " + w.Reset
-			}
-			row.State, row.Waiting = "waiting", &reason
+		if it.Assessed != nil {
+			row.Risk = factory.AssessmentLines(s.Assessments(it.ID))
 		}
 		f.Stories = append(f.Stories, row)
 	}
@@ -431,20 +503,10 @@ func Build(s *factory.State, set Settings) Frame {
 	}
 	sort.Strings(legacy)
 	for _, id := range legacy {
-		f.Stories = append(f.Stories, story(s, s.Items[id], claims, set.Now))
+		f.Stories = append(f.Stories, story(s, s.Items[id], claims[id], set.Now))
 	}
 	f.Agents = agents(s, set, f.Backups)
-	window, windowText := s.FlakeWindow()
-	flakes := s.Flakes(set.Now, window)
-	if limit, deferred := s.OpenLimit(), s.DeferredStories(); limit > 0 || len(deferred) > 0 || len(flakes) > 0 {
-		f.Flow = &Flow{Open: s.OpenStories(), Limit: limit, Deferred: deferred}
-		if f.Flow.Deferred == nil {
-			f.Flow.Deferred = []factory.DeferredStory{}
-		}
-		if len(flakes) > 0 {
-			f.Flow.Window, f.Flow.Flakes = windowText, flakes
-		}
-	}
+	f.Flow = FlowOf(s, set.Now)
 	f.Approvals = approvals(s)
 	f.Candidates = candidates(s, set.Now)
 	carrying := map[string]string{}
@@ -469,7 +531,7 @@ func Build(s *factory.State, set Settings) Frame {
 	rows := make(map[string]*Story)
 	for i := range f.Stories {
 		row := &f.Stories[i]
-		if row.State != "done" {
+		if row.State != Done {
 			rows[row.ID] = row
 		}
 	}
@@ -485,13 +547,12 @@ func Build(s *factory.State, set Settings) Frame {
 	return f
 }
 
-// Count tallies stories by state; held splits into parked and the rest.
 func Count(stories []Story, approvals int) Counts {
 	c := Counts{Approvals: approvals}
 	var inbox Inbox
 	for _, st := range stories {
 		switch st.Inbox {
-		case factory.InboxSubmitted:
+		case factory.InboxSubmitted, factory.InboxAssessing:
 			inbox.Submitted++
 			continue
 		case factory.InboxReturned:
@@ -503,23 +564,26 @@ func Count(stories []Story, approvals int) Counts {
 		case factory.InboxHeld:
 			inbox.Held++
 			continue
+		case factory.InboxUnconfirmed:
+			inbox.Unconfirmed++
+			continue
 		}
 		switch st.State {
-		case "running":
+		case Unplaced:
+			c.Unplaced++
+		case Running:
 			c.Running++
-		case "gates":
+		case Gates:
 			c.Gates++
-		case "waiting":
+		case Waiting:
 			c.Waiting++
-		case "held":
-			if st.Hold != nil && st.Hold.Parked {
-				c.Parked++
-			} else {
-				c.Held++
-			}
-		case "done":
+		case Held:
+			c.Held++
+		case Parked:
+			c.Parked++
+		case Done:
 			c.Done++
-		case "cancelled":
+		case Cancelled:
 			c.Cancelled++
 		default:
 			c.Queued++
@@ -628,10 +692,7 @@ func candidates(s *factory.State, now time.Time) []Candidate {
 		case it.Lease != nil && it.Lease.Until > now.UnixMilli():
 			c.State, c.Holder = "running", it.Lease.Owner
 		case it.CheckWait != nil:
-			c.State, c.Waiting = "waiting", it.CheckWait.Cause
-			if it.CheckWait.Gate != "" {
-				c.Waiting = it.CheckWait.Gate + ": " + it.CheckWait.Cause
-			}
+			c.State, c.Waiting = "waiting", it.CheckWait.Reason()
 			if c.Probing != "" {
 				c.Waiting += ": the probe without " + c.Probing + " waits for the gate slot since " + c.Since
 			}
@@ -723,28 +784,31 @@ func route(flow kernel.Flow, station string) ([]string, float64) {
 	return out, progress
 }
 
-func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, now time.Time) Story {
-	st := Story{ID: it.ID, Member: it.Member, Title: it.Fields["title"], Station: it.Station, Route: []string{}, State: "queued",
+func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Time) Story {
+	st := Story{ID: it.ID, Member: it.Member, Title: it.Fields["title"], Station: it.Station, Route: []string{},
+		State: StateOf(s, it, now), Round: it.Rejections[it.Station],
 		Tags: append([]string{}, it.Tags...), Category: it.Category, Criteria: len(it.Criteria)}
+	for _, n := range it.Rejections {
+		st.Rejections += n
+	}
 	if it.Kind != "" { // kernel item: unplaced, placed on an applied workflow, or done
 		switch flow, ok := s.Policy.Workflow(it.Workflow); {
 		case it.Done: // its route as it finished, never a later version's
-			st.State, st.Progress = "done", 1
+			st.Progress = 1
 			if it.Route != nil {
 				st.Route = it.Route
 			}
 			st.Station = it.Stub().Station
 		case ok && it.Station != "":
 			st.Route, st.Progress = route(flow, it.Station)
-			if _, presented := s.PresentedRevision(it.ID); presented {
-				st.State = "gates" // satelle done presented; the station's gates decide
-			} else if it.Lease != nil && it.Lease.Until > now.UnixMilli() {
-				st.State = "running"
-			}
 		}
 	}
 	if it.InInbox() {
 		st.Inbox, st.Revision = it.InboxState(), it.InboxRevision()
+	}
+	if it.AwaitsConfirmation() {
+		u := *it.Unconfirmed
+		st.Unconfirmed = &u
 	}
 	if it.Returned != nil && !it.Done && !it.Cancelled {
 		st.Findings = factory.InboxFindingLines(it.Returned)
@@ -754,28 +818,27 @@ func story(s *factory.State, it *factory.Item, claims map[string]factory.Event, 
 		if st.Title == "" {
 			st.Title = it.Fields["intent"]
 		}
-		flow := s.Config.Flow
-		if s.Config.Substrate == factory.Workflows {
-			flow = s.Config.Workflows[it.Repo]
-		}
-		st.Route, st.Progress = route(flow, it.Station)
-		station, declared := flow.Stations[it.Station]
-		if declared && station.Next == "" {
-			st.State, st.Progress = "done", 1
+		st.Route, st.Progress = route(substrateFlow(s, it), it.Station)
+		if st.State == Done {
+			st.Progress = 1
 		}
 	}
-	switch {
-	case it.Cancelled:
-		st.State, st.Progress = "cancelled", 0
-	case it.Hold != nil:
-		st.State, st.Obligation = "held", it.Hold.Obligation
-		st.Hold = &Hold{Station: it.Hold.Station, Reason: reason(it.Hold.Evidence), Parked: it.Hold.Obligation == factory.Parked,
+	switch st.State {
+	case Cancelled:
+		st.Progress = 0
+	case Held, Parked:
+		st.Obligation = it.Hold.Obligation
+		st.Hold = &Hold{Station: it.Hold.Station, Reason: reason(it.Hold.Evidence), Parked: st.State == Parked,
 			Recovery: factory.HoldRecovery(it)}
-	case it.Lease != nil && it.Lease.Until > now.UnixMilli():
-		st.State = "running"
-		c := claims[it.ID]
-		st.Who = &Who{Host: c.Host, Session: c.Session}
-		if c.ActorKind == ledger.KindPerson || c.ActorKind == "" && s.Authority[it.Lease.Owner].Person {
+	case Waiting:
+		if w := it.CheckWait; w != nil {
+			reason := w.Reason()
+			st.Waiting = &reason
+		}
+	}
+	if live(it, now) && st.State != Done && st.State != Cancelled {
+		st.Who = &Who{Host: claim.Host, Session: claim.Session}
+		if claim.ActorKind == ledger.KindPerson || claim.ActorKind == "" && s.Authority[it.Lease.Owner].Person {
 			st.Who.Person = it.Lease.Owner
 		} else {
 			st.Who.Agent = it.Lease.Owner

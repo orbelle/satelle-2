@@ -2,6 +2,7 @@ package integration
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -33,13 +34,12 @@ func (c *claudeRepo) satelleCode(args ...string) (int, string) {
 }
 
 // sto_dc54c163 AC1, AC5, AC7: under an applied policy the claude hooks'
-// would_refuse go to the hub's observation log, not state.json; satelle
 // status --observe lists them by observation ID, satelle classify ID tp|fp
 // classifies one, and satelle doctor verifies the log against its anchors,
 // reporting a line changed after an anchor as tampered and exiting non-zero.
 func TestHookObservationsInTheLogEndToEnd(t *testing.T) {
 	c := newClaudeRepo(t)
-	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n"
+	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n[orchestrator]\nharness = \"claude\"\n"
 	flow := "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\ncommands = [\"test\"]\nnext = \"done\"\n[stations.done]\nterminal = true\n"
 	for p, body := range map[string]string{".satelle/satelle.toml": toml, ".satelle/workflows/delivery.toml": flow} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(c.root, p)), 0o755); err != nil {
@@ -54,19 +54,19 @@ func TestHookObservationsInTheLogEndToEnd(t *testing.T) {
 	c.satelle(nil, "policy", "apply", "main")
 	c.satelle(nil, "install", "--harness", "claude")
 	runtime := filepath.Join(c.root, ".satelle", "runtime")
-	before, err := os.ReadFile(filepath.Join(runtime, "state.json"))
+	before, err := factory.ReadSnapshot(runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range []string{"pre_write.json", "pre_edit_satelle.json"} {
 		c.shim("PreToolUse", f)
 	}
-	if after, _ := os.ReadFile(filepath.Join(runtime, "state.json")); !bytes.Equal(before, after) {
-		t.Fatal("hook observations rewrote state.json")
-	}
 	s, err := factory.ReadSnapshot(runtime)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if s.Sequence != before.Sequence || s.Events[s.Sequence-1].Hash != before.Events[before.Sequence-1].Hash {
+		t.Fatal("hook observations moved the ledger head")
 	}
 	lines, err := s.ObservationLines()
 	if err != nil || len(lines) != 2 || lines[0].Op != factory.OpWouldRefuse || lines[1].Op != factory.OpWouldRefuse {
@@ -102,7 +102,19 @@ func TestHookObservationsInTheLogEndToEnd(t *testing.T) {
 	if code, out := c.satelleCode("doctor"); code != 0 || !strings.Contains(out, "observations: 2 lines") {
 		t.Fatalf("doctor on an untouched log: %d %s", code, out)
 	}
-	path := filepath.Join(runtime, "observations", "log.jsonl")
+	if _, err := os.Stat(filepath.Join(runtime, factory.LedgerDB)); err == nil {
+		tamperLogTable(t, runtime)
+	} else {
+		tamperLogFile(t, filepath.Join(runtime, "observations", "log.jsonl"))
+	}
+	code, out := c.satelleCode("doctor")
+	if code == 0 || !strings.Contains(out, "observation log tampered: line 1") {
+		t.Fatalf("doctor on a tampered log: %d %s", code, out)
+	}
+}
+
+func tamperLogFile(t *testing.T, path string) {
+	t.Helper()
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -114,8 +126,26 @@ func TestHookObservationsInTheLogEndToEnd(t *testing.T) {
 	if err := os.WriteFile(path, tampered, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, out := c.satelleCode("doctor")
-	if code == 0 || !strings.Contains(out, "observation log tampered: line 1") {
-		t.Fatalf("doctor on a tampered log: %d %s", code, out)
+}
+
+func tamperLogTable(t *testing.T, runtime string) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(runtime, "observations", "log.jsonl")); err == nil {
+		t.Fatal("the SQLite store kept a file log beside its observations table")
+	}
+	db, err := sql.Open("sqlite", filepath.Join(runtime, factory.LedgerDB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("DROP TRIGGER observations_no_update"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Exec(`UPDATE observations SET evidence = replace(evidence, '"rule":"no-lease"', '"rule":"edited!"') WHERE line = 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		t.Fatal("fixture: no first line to change")
 	}
 }

@@ -57,6 +57,8 @@ const (
 	StepStarved = "starved" // an isolation probe waited past its gates' timeout for the slot
 )
 
+const StepUntraceable = "untraceable"
+
 // TrainActions are the station actions the train performs.
 var TrainActions = []string{"select", "merge", "isolate", "land", "run"}
 
@@ -206,7 +208,8 @@ type TrainStep struct {
 	// stories and revision it built and what its gates said.
 	Probe *TrainProbe `json:"probe,omitempty"`
 	// Holder names who holds the gate slot a starved probe waits for.
-	Holder string `json:"holder,omitempty"`
+	Holder  string   `json:"holder,omitempty"`
+	Commits []string `json:"commits,omitempty"`
 }
 
 // IsTrain reports whether flow is a train: its start station
@@ -625,6 +628,10 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 			}
 			s.record("satelle", OpAdvance, sid, next, mustJSON(map[string]any{
 				"revision": t.Revision, "approved": t.Revisions[sid], "candidate": it.ID, "policy": s.Policy.Revision}))
+			s.storyDone(story)
+			if err := s.raiseFollowUps(story, t.Revision); err != nil {
+				return err
+			}
 		}
 		t.Landed = t.Revision
 		if err := s.advance(it, flow, t.Revision, s.Policy.Revision); err != nil {
@@ -692,6 +699,8 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		}
 		record(map[string]any{"revision": t.Revision, "stories": t.Stories})
 		return s.trainHold(it, step.Cause, step)
+	case StepUntraceable:
+		return s.trainUntraceable(it, st, step, record)
 	case StepWait:
 		if step.Cause == "" {
 			return errors.New("a wait names its cause")
@@ -769,7 +778,7 @@ func (s *State) trainTested(it *Item, flow kernel.Flow, st kernel.Station, step 
 		switch r.Result {
 		case "wait":
 			if wait == nil {
-				wait = &CheckWait{Gate: r.Gate, Cause: r.Cause, Reset: r.Reset, Revision: r.Revision, Base: r.Base, Policy: r.Policy}
+				wait = &CheckWait{Gate: r.Gate, Cause: r.Cause, Reset: r.Reset, Revision: r.Revision, Base: r.Base, Policy: r.Policy, Slots: r.Slots}
 			}
 		case "reject":
 			if mode == kernel.Enforce {

@@ -25,7 +25,8 @@ Coexistence with Satelle 1.x: when satelle on PATH reports 1.x, install.sh leave
 Satelle 2 as satelle-2 in the same directory; use it as satelle-2 (for example satelle-2 help start). With no satelle
 on PATH, or one that reports 2.x, it installs or replaces satelle and keeps the replaced file as satelle.prev.
 satelle-2 install --harness claude pins that file for the hooks, and satelle-2 serve gives its sessions that file as
-SATELLE_BIN and as the first satelle on PATH, so nothing falls back to the 1.x satelle.
+SATELLE_BIN and as the first satelle on PATH, so nothing falls back to the 1.x satelle. Installed beside 1.x, it
+prints the next step: satelle-2 migrate host --plan (MOVING FROM SATELLE 1.x).
 
 Pin a version, name or directory by setting, in front of sh: SATELLE_VERSION=2.2.0 (a release), SATELLE_INSTALL_NAME
 and SATELLE_INSTALL_DIR. For example:
@@ -47,6 +48,11 @@ An installed release build updates itself; a build from source never does:
                                   keeping the old one as NAME.prev, and print both versions
   satelle update --to 2.1.90      pin: install that published version
   satelle update --rollback       restore NAME.prev
+
+satelle update, satelle version and satelle help never open the ledger, so they work in a factory whose ledger a
+newer satelle wrote. Every other command refuses that ledger, changes nothing and exits 2: its first line says a newer
+satelle wrote the ledger, names this build's version and gives the repair, satelle update; the store's own error
+follows on the next line.
 
 satelle status, satelle doctor and the session-start context say when the installed release is behind, naming both
 versions and satelle update; the latest version is cached for an hour and a refresh waits at most 2 seconds. With
@@ -165,36 +171,77 @@ substrate workflow, satelle help kaikaku), no-andon (no request policy: satelle 
 FIRST HOST OF A FACTORY WHOSE SUBSTRATE IS ALREADY TRACKED
 
 A factory whose Satelle 2 substrate was written and reviewed before any ledger existed (moved from Satelle 1.x, or
-authored on a branch and merged) has no ledger anywhere yet. Plain satelle init in its clone changes nothing and names
-both paths: join the existing hub (satelle login URL, then satelle factory setup), or, on the factory's first host,
-satelle init --first-ledger. In the control checkout, in this order:
+authored on a branch and merged) has no ledger anywhere yet. Plain satelle init in its clone changes nothing and points
+to satelle factory setup, which an agent or a person runs: every step comes from what the repository declares. The
+roles to grant are a table in satelle.toml, one entry per principal with its kind (agent or person) and roles:
+
+    [principals.claude]
+    kind = "agent"
+    roles = ["developer"]
+
+    [principals.gemini]
+    kind = "agent"
+    roles = ["reviewer"]
+
+satelle validate checks it (a plain name, a known kind, each role one the kernel requires or a station, gate or
+request policy names, no os_user on an agent, owner held by no declared principal), and a change to it is a process
+change: the weakening check reports it, so its approval needs a second reviewer. In the control checkout, in this order:
 
     git clone ORIGIN FACTORY && cd FACTORY   # the control repository, substrate committed on main
     satelle validate --rev HEAD             # the substrate is valid as committed
-    satelle init --first-ledger             # the ledger of the factory satelle.toml names, you as owner; no tracked file changes
-    # run each principal grant it prints: the roles its stations and approval gates need
-    satelle validate --rev HEAD --plan      # against those grants
-    satelle policy apply main               # the first apply
-    satelle factory setup --clone           # member checkouts and harness rules
+    satelle factory setup                   # one line per step: ledger, principals, policy, members, harness, doctor
     satelle factory doctor                  # every check passes before this host claims a story
 
-init --first-ledger writes only the ignored runtime/. It refuses (exit 2) and names what exists where the factory
-already has a ledger or hub: a runtime/ ledger in this checkout or the repository's main worktree, a joined hub
-(.satelle/hub.local.toml) or hub = in satelle.toml. One factory never gets a second ledger.
+Each step prints STEP: RESULT: DETAIL (done, already done, needs a person, to commit, skipped or failed). The ledger is
+created from the substrate at the control branch; its owner is the person the host's git identity names (git config
+user.name, lower-cased letters and digits; the OS user when git names none) and its init event records, as run_by,
+which principal ran setup (the driver session's agent, the claude session's agent, or the owner). No agent principal
+ever receives owner. The declared principals are granted by the owner, the control branch's tip is applied (the first
+apply only; a later tip is the owner's satelle policy apply main), members are mapped or cloned and the harness rules
+installed. Regenerated harness files that differ from the tracked ones are named with the branch-and-pull-request
+command that commits them; setup never pushes to the control branch. Run again, it reports each finished step as
+already done and exits 0. satelle init --first-ledger still creates the ledger alone, for a person who wants each step
+by hand. Neither creates a second ledger where the factory has one (runtime/ here or in the main worktree, a joined
+hub).
 
 MOVING FROM SATELLE 1.x
 
 A Satelle 1.x .satelle/ (its satelle.toml has [workflows], [hook], [board] or [repo] and no name) is not a Satelle 2
 install. satelle init and satelle factory setup refuse it (exit 2) and satelle factory doctor fails (exit 1); each
-changes nothing and lists the 1.x .satelle/ and the 1.x hook files it finds among .claude/settings.json, .grok/,
-.cursor/ and .agents/. Satelle never removes them for you. In this order:
+changes nothing, lists the 1.x .satelle/ and the 1.x hook files it finds among .claude/settings.json, .grok/,
+.cursor/ and .agents/, and says the repository awaits migration.
+
+Moving to Satelle 2 is three steps: update the host, port each factory's process, then carry its items.
+
+    satelle-2 migrate host --plan    # 1.x binaries, services, global hook entries, caches, state, checkouts with 1.x hooks
+    satelle-2 migrate host           # satelle is Satelle 2 from here on
+    satelle migrate repo --plan      # in each factory: the open 1.x stories it carries; no process file
+    satelle migrate repo             # raises them into the inbox unconfirmed (drafts in .satelle/runtime until a policy is applied)
+
+migrate host archives whatever the 1.x ledgers' sync state, and groups them: synced, ahead or behind their store (with
+the 1.x command that syncs each from the archive), unreadable, Satelle 2 factories left as they are, and orphaned. It
+stops and removes the 1.x user services, removes only the 1.x entries from the global
+agent settings (a backup goes to the archive), deletes the 1.x caches, moves the 1.x binaries to the archive and
+installs Satelle 2 as satelle, and moves ~/.satelle to ~/.local/share/satelle/1x-archive/STAMP/ (never deleted). A
+checkout still carrying 1.x hooks gets stubs that allow every action and print satelle migrate repo --plan; satelle
+factory doctor reports it as awaiting migration (check v1).
+
+The process is ported by an agent, not converted by a command: it reviews the 1.x .satelle (workflows, queues,
+skills, principles, scripts) against the Satelle 2 substrate (satelle help packs), writes the factory's own Satelle 2
+process, removes the 1.x files and hooks, and the owner lands and applies it (satelle init --first-ledger, the grants,
+satelle policy apply). satelle migrate repo is input tooling only: it reads the factory's 1.x ledger, from
+~/.satelle or the archive migrate host recorded, and raises each open 1.x story into the inbox unconfirmed, carrying
+its 1.x id, status and history; satelle story confirm ID queues it. Run again, it raises nothing twice. Before a
+policy is applied it writes the drafts under .satelle/runtime/migrate/1x-stories/ instead.
+
+By hand instead, in this order:
 
     satelle factory doctor                  # lists what to archive or remove
     mv .satelle ../REPO-satelle-1x && git rm -r -q --cached .satelle   # archive outside the repository; history keeps it
     git rm .grok/hooks/satelle.json .cursor/hooks.json .agents/hooks.json   # the 1.x hook files it listed
     # edit the "satelle hook ... --harness" entries out of .claude/settings.json, then commit
     # write the Satelle 2 substrate on a branch (MECHANISM 2 and 4, satelle validate --rev HEAD) and merge it to main
-    satelle init --first-ledger             # then the commands it prints (above)
+    satelle factory setup                   # the first ledger and every step after it (above)
 
 With no Satelle 2 substrate to bring, run plain satelle init after the archive instead (a new factory, MECHANISM 1).
 While satelle on PATH is still 1.x, satelle factory doctor's binary check warns which commands would reach it (the
@@ -216,7 +263,7 @@ satelle work (kernel loop), resume, cancel, escape, and the agent commands run a
 Station types not built in this build (validate reports an error for the first three):
 - Declared outputs (e.g. plan with outputs = ["plan"]): needs satelle attach (not built yet).
 - Agent station without worktree = true (tree-less agent station): needs satelle attach to present (not built yet).
-- action = "rebase" with a command (e.g. jidoka-delivery's pr station): PR open/update is not built yet; the
+- action = "rebase" with a command (e.g. pr = { action = "rebase", command = "pr" }): PR open/update is not built yet; the
   driver's rebase itself is built (it merges the member's main into the story branch before review; satelle help
   workflows).
 - wait = "..." (e.g. approved = { wait = "candidate" }): the item waits there until something moves it; a release

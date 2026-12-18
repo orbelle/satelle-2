@@ -64,6 +64,7 @@ type StoryFile struct {
 	// limit on open work. It is a flag of the command, never front matter.
 	Superseding string `toml:"-" json:",omitempty"`
 	Park        bool   `toml:"-" json:",omitempty"`
+	inboxWhy    string
 	// Sections maps each ## section's field name to its text.
 	Sections map[string]string `toml:"-"`
 	Body     string            `toml:"-"`
@@ -550,7 +551,7 @@ func requireIntake(auth kernel.Authority, actor string) error {
 	if actor == "" || !ok {
 		return fmt.Errorf("principal %q is not declared; a person adds principals at the hub", actor)
 	}
-	if !slices.Contains(p.Roles, IntakeRole) {
+	if !slices.Contains(p.Roles, IntakeRole) && !slices.Contains(p.Roles, OrchestratorRole) {
 		return fmt.Errorf("principal %q lacks role intake, which story new needs; the owner grants it with satelle principal add %s --kind %s --roles %s",
 			actor, actor, map[bool]string{true: "person", false: "agent"}[p.Person], strings.Join(append(slices.Clone(p.Roles), IntakeRole), ","))
 	}
@@ -589,7 +590,7 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 	var r Result
 	var deferral *DeferredError
 	err := f.update(func(s *State) error {
-		r, deferral = Result{}, nil // a stale-head retry starts over (transact)
+		r, deferral, st.inboxWhy = Result{}, nil, ""
 		if !s.Blank {
 			return errors.New("this ledger runs the v2 compiled substrate; story new needs a ledger created by satelle init")
 		}
@@ -642,7 +643,7 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 				return err
 			}
 		}
-		deferred, err := s.checkOpenLimit(actor, st)
+		deferred, err := s.checkOpenLimit(actor, &st)
 		if err != nil {
 			return err
 		}
@@ -689,10 +690,19 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 	if it.Risk != "" {
 		raised["risk"] = it.Risk
 	}
+	unconfirmed := s.raisedUnconfirmed(actor, st)
+	if unconfirmed {
+		raised["unconfirmed"] = true
+	}
 	s.record(actor, "story.new", id, "", mustJSON(raised))
+	if unconfirmed {
+		s.markUnconfirmed(actor, it)
+	}
 	switch {
 	case st.State == StateDone:
 		markDone(s, actor, it, st.Revision)
+	case st.inboxWhy != "":
+		s.parkInbox(actor, it, st.inboxWhy)
 	case st.Park:
 		s.parkAtSubmission(actor, it)
 	case workflow != "":
@@ -736,14 +746,14 @@ func markDone(s *State, actor string, it *Item, revision string) {
 	if flow, ok := s.Policy.Workflow(it.Workflow); ok && it.Station != "" {
 		it.Route = Route(flow)
 	}
-	s.record(actor, "story.done", it.ID, it.Station, mustJSON(map[string]string{
+	s.record(actor, OpStoryDone, it.ID, it.Station, mustJSON(map[string]string{
 		"origin": OriginBootstrap, "revision": revision, "recorded_by": "owner"}))
 }
 
 // Stories lists the kernel stories in the order they were raised.
 func (s *State) Stories() []*Item {
 	raised := map[string]uint64{}
-	for _, r := range s.IndexByOperation("story.new") {
+	for _, r := range s.IndexByOperation("story.new", OpStoryImport) {
 		raised[r.Item] = r.Sequence
 	}
 	var out []*Item

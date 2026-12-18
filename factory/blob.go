@@ -23,6 +23,16 @@ func (f *Factory) BlobStore() blobstore.Store {
 	return blobstore.FS{Dir: filepath.Join(f.Dir, "blobs")}
 }
 
+func (f *Factory) HoldsBlobs() (bool, error) {
+	h, ok := f.BlobStore().(blobstore.Holder)
+	if !ok {
+		return false, fmt.Errorf("the blob store %T cannot say whether it holds blobs", f.BlobStore())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), blobTimeout)
+	defer cancel()
+	return h.HoldsAny(ctx)
+}
+
 func (f *Factory) PutBlob(data []byte) (string, error) {
 	sum := BlobDigest(data)
 	ctx, cancel := context.WithTimeout(context.Background(), blobTimeout)

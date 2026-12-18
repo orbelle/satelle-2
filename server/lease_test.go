@@ -58,7 +58,7 @@ func leaseVolume(t *testing.T) (string, []string) {
 	return data, ids
 }
 
-// leaseEnv is satelle-dev over leaseVolume, on a hub clock the test moves,
+// leaseEnv is satelle-server over leaseVolume, on a hub clock the test moves,
 // with device grants for driver and driver2 approved by bob, the owner,
 // and a sign-in of bob's.
 type leaseEnv struct {
@@ -408,5 +408,34 @@ func TestLeaseCredentialRefusesPersonActs(t *testing.T) {
 	}
 	if status, rep := l.command(cred, hub.Command{Op: "lease.check", Item: l.x, Epoch: epoch}); status != 200 {
 		t.Errorf("AC4: the credential's own lease.check: %d %s", status, rep.Error)
+	}
+}
+
+func TestAC4OnlyTheLeaseOwnerOrItsDispatcherHoldsAnItemForContainment(t *testing.T) {
+	l := newLeaseEnv(t)
+	epoch := l.claim(l.driver, l.x, "claude")
+	hold := hub.Command{Op: factory.OpContainment, Item: l.x, Epoch: epoch, Evidence: `{"paths":["/elsewhere"]}`}
+	for name, bearer := range map[string]string{"another driver": l.driver2, "a person": l.person} {
+		if status, rep := l.command(bearer, hold); status == 200 {
+			t.Errorf("AC4: %s held another principal's item: %s", name, rep.Error)
+		}
+	}
+	snap, err := l.srv.Factory.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it := snap.Items[l.x]; it.Hold != nil || it.Lease == nil {
+		t.Fatalf("AC4: a refused containment hold changed the item: %+v", it)
+	}
+	cred := l.mint("claude", l.x, epoch)
+	if status, rep := l.command(cred, hold); status != 200 {
+		t.Fatalf("AC4: the lease's own containment hold: %d %s", status, rep.Error)
+	}
+	snap, err = l.srv.Factory.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it := snap.Items[l.x]; it.Hold == nil || it.Hold.Obligation != factory.Containment || it.Lease != nil {
+		t.Fatalf("AC4: the owner's containment hold: %+v", it)
 	}
 }

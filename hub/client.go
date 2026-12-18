@@ -31,19 +31,31 @@ type Client struct {
 	// refresh, for a sign-in credential, rotates the hubs.toml entry whose
 	// access token failed and returns the bearer to retry with (SPEC 17.3).
 	refresh func(ctx context.Context, failed string) (string, error)
+	skew    func(time.Duration)
 }
+
+func (c *Client) ObserveClock(skew func(time.Duration)) { c.skew = skew }
 
 func NewClient(endpoint, token string) (*Client, error) {
 	return NewClientCA(endpoint, token, "")
 }
 
 func NewClientCA(endpoint, token, ca string) (*Client, error) {
-	u, err := pool.Endpoint(endpoint)
-	if err != nil {
+	if _, err := pool.Endpoint(endpoint); err != nil {
 		return nil, err
 	}
 	if token == "" {
 		return nil, errors.New("hub token required")
+	}
+	return newClient(endpoint, token, ca)
+}
+
+func AnonymousClient(endpoint, ca string) (*Client, error) { return newClient(endpoint, "", ca) }
+
+func newClient(endpoint, token, ca string) (*Client, error) {
+	u, err := pool.Endpoint(endpoint)
+	if err != nil {
+		return nil, err
 	}
 	client, err := httpClient(u.Scheme, ca)
 	if err != nil {
@@ -159,7 +171,9 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 	if err != nil {
 		return rep, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
 	if strings.HasPrefix(path, "/v1/seed/") {
 		req.Header.Set("Content-Type", "application/x-tar")
@@ -182,7 +196,10 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 		return rep, fmt.Errorf("hub %s: invalid reply: %w", resp.Status, err)
 	}
 	if rep.Protocol != Protocol {
-		return rep, fmt.Errorf("protocol mismatch: client %d, hub %d", Protocol, rep.Protocol)
+		return rep, protocolMismatch(rep.Protocol, rep.Error)
+	}
+	if rep.Now != 0 && c.skew != nil {
+		c.skew(time.UnixMilli(rep.Now).Sub(time.Now()))
 	}
 	if resp.StatusCode != 200 || rep.Error != "" {
 		if rep.Error == ErrDiverged.Error() {
@@ -197,12 +214,26 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 	return rep, nil
 }
 
+func protocolMismatch(hubProtocol int, refusal string) error {
+	if hubProtocol > 0 && hubProtocol < Protocol {
+		return fmt.Errorf("protocol mismatch: client %d, hub %d: %w", Protocol, hubProtocol, ErrHubUpgrade)
+	}
+	if refusal != "" {
+		return fmt.Errorf("protocol mismatch: client %d, hub %d: %s", Protocol, hubProtocol, refusal)
+	}
+	return fmt.Errorf("protocol mismatch: client %d, hub %d", Protocol, hubProtocol)
+}
+
 func (c *Client) Snapshot(ctx context.Context) (Reply, error) {
 	return c.call(ctx, "GET", "/v1/snapshot", nil, nil)
 }
 
 func (c *Client) Events(ctx context.Context, after uint64, wait int) (Reply, error) {
-	return c.call(ctx, "GET", fmt.Sprintf("/v1/events?after=%d&wait=%d&fold=1", after, wait), nil, nil)
+	return c.EventsFold(ctx, after, wait, FoldFull)
+}
+
+func (c *Client) EventsFold(ctx context.Context, after uint64, wait int, fold string) (Reply, error) {
+	return c.call(ctx, "GET", fmt.Sprintf("/v1/events?after=%d&wait=%d&fold=%s", after, wait, fold), nil, nil)
 }
 
 func (c *Client) Command(ctx context.Context, cmd Command) (Reply, error) {
@@ -210,7 +241,12 @@ func (c *Client) Command(ctx context.Context, cmd Command) (Reply, error) {
 	if err != nil {
 		return Reply{}, err
 	}
-	return c.call(ctx, "POST", "/v1/command", bytes.NewReader(b), nil)
+	rep, err := c.call(ctx, "POST", "/v1/command", bytes.NewReader(b), nil)
+	var remote pool.RemoteError
+	if err != nil && max(rep.Commands, 1) < cmd.needs() && errors.As(err, &remote) && (remote.StatusCode == 400 || remote.StatusCode == 409) {
+		return rep, UpgradeError{Op: cmd.Op, Protocol: rep.Protocol, Commands: max(rep.Commands, 1), Refusal: remote.Message}
+	}
+	return rep, err
 }
 
 func (c *Client) PutBlob(ctx context.Context, data []byte) (string, error) {

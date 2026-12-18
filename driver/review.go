@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -59,6 +60,9 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 		res, err := judge.Runner{Launcher: reviewLauncher{d: d, pol: pol}, Sessions: &d.sessions}.Run(ctx, d.Factory, d.Control, it.ID)
 		if err == nil {
 			d.holdUnlaunchable(pol, it, res)
+			if now, err := d.Factory.Snapshot(); err == nil {
+				d.openPullRequests(ctx, now, pol)
+			}
 		}
 		d.mu.Lock()
 		delete(d.reviewing, it.ID)
@@ -107,14 +111,20 @@ func (d *Driver) holdUnlaunchable(pol *policy.Policy, it *factory.Item, res judg
 		if r.Result != "wait" || r.Cause != judge.CauseExec {
 			continue
 		}
-		var agents []string
+		reasons := map[string]string{}
 		for _, a := range r.Reviews {
-			if a.Cause == judge.CauseExec && !a.Reused && !slices.Contains(agents, a.Agent) {
-				agents = append(agents, a.Agent)
+			if (a.Cause == judge.CauseExec || a.Cause == factory.CauseSize) && !a.Reused {
+				if _, seen := reasons[a.Agent]; !seen {
+					reasons[a.Agent] = d.reason(a.Output)
+				}
 			}
 		}
-		slices.Sort(agents)
-		why := fmt.Sprintf("gate %s: reviewer %s cannot be launched: %s", r.Gate, strings.Join(agents, ", "), d.reason(r.Output))
+		agents := slices.Sorted(maps.Keys(reasons))
+		var each []string
+		for _, a := range agents {
+			each = append(each, a+": "+reasons[a])
+		}
+		why := fmt.Sprintf("gate %s: reviewer %s cannot be launched: %s", r.Gate, strings.Join(agents, ", "), strings.Join(each, "; "))
 		wrote, err := d.Factory.LaunchHold(it.ID, it.Station, why, map[string]any{
 			"gate": r.Gate, "agents": agents, "depends": d.launchDepends(pol, agents)})
 		switch {

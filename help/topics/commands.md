@@ -1,10 +1,19 @@
 Every command, grouped; global flags go before the command.
 
     satelle [global flags] COMMAND [command flags]
-    global flags: -dir PATH (explicit ledger directory), -actor NAME (principal; default: the one mapped to
-    your OS user), -server URL for v2.1. --hub URL [--token-file PATH] reads a hub directly, for status
+    global flags: -dir PATH (explicit ledger directory), -root DIR (find the factory from DIR instead of the
+    working directory), -actor NAME (principal; default: the one mapped to your OS user), -server URL for v2.1.
+    A command finds its factory from the control checkout, a story worktree, or a member checkout (or any
+    directory under one) that a control checkout on this host lists in members.local.toml; status and tui
+    then name the member after the factory. A checkout two control checkouts list is refused: name one with -root. --hub URL [--token-file PATH] reads a hub directly, for status
     and tui only, given before or after the command; without --token-file it reads with the credential
-    satelle login URL saved (-actor picks one of several):
+    satelle login URL saved (-actor picks one of several). An agent session (SATELLE_PRINCIPAL,
+    SATELLE_AGENT, CLAUDECODE, GEMINI_CLI, GROK_SESSION_ID or AI_AGENT set) runs a guarded command, ask, fault, classify or
+    open as its own agent principal, never as the OS user's person: the holder of the live lease that
+    SATELLE_ITEM and SATELLE_EPOCH name, else SATELLE_PRINCIPAL. A stale or absent lease, no principal, a
+    person, or -actor naming anyone else is refused with the repair (the owner adds the agent, role
+    orchestrator). SATELLE_ITEM without SATELLE_EPOCH names an item, not a lease. answer, hub seed,
+    hub init, hub grants, hub invite, hub members and pull --reset are a person's acts, refused in an agent session.
     satelle --hub URL [--token-file PATH] status   satelle status [--json|--raw] --hub URL [--token-file PATH]
     satelle --hub URL [--token-file PATH] tui      satelle tui [--once] [--json] --hub URL [--token-file PATH]
 
@@ -12,9 +21,16 @@ Setup
     satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes; also an
                                                    unsettled upgrade attempt (runtime/driver-upgrade.json) and
                                                    whether serve's rollback is guarded by the user unit or best
-                                                   effort; and, per harness, the session-start context: the
-                                                   declared context limit, the composed constitution's size and
-                                                   the headroom
+                                                   effort, whether the factory's unit carries the upgrade guard and
+                                                   the watchdog (a warning when [driver] reload includes binary and
+                                                   it does not); and, per required harness, the session-start context:
+                                                   the declared context limit, the composed constitution's size
+                                                   and the headroom
+    satelle doctor --replica                       a joined machine's replica.db: re-hashes every held event body
+                                                   against its chain index row, compares the index row at the hub's
+                                                   head with the hub, and reports the database size, items held in
+                                                   full, stubs, index rows and held bodies; exits 1 on a body that
+                                                   does not hash or a hub that disagrees
     satelle doctor --agents [--live] [--timeout D] every agent in the applied agents.toml, one line each: harness,
                                                    role, where it is used, program, path or "not found", the first
                                                    line of PROGRAM --version (no shell, 10s), the expanded launch,
@@ -37,8 +53,8 @@ Setup
     satelle init                                   blank install: satelle.toml, .gitignore, ledger; you are owner.
                                                    init creates a new factory (a new ledger); in a clone of an
                                                    existing factory (tracked satelle.toml, no runtime/) it refuses
-                                                   and names both paths: satelle login and satelle factory setup
-                                                   (join the existing hub), or init --first-ledger (first host).
+                                                   and points to satelle factory setup (it joins the hub satelle.toml
+                                                   names, or creates the first ledger), or init --first-ledger.
                                                    In a Satelle 1.x install it refuses (exit 2) and lists the 1.x
                                                    .satelle/ and hook files to archive or remove
     satelle init --first-ledger                    the first ledger of a factory whose Satelle 2 substrate is tracked
@@ -61,59 +77,134 @@ Setup
                                                    worktree root; uncommitted changes, main ahead of origin's);
                                                    agent (each agent a station or roster names: its launch program
                                                    found, or missing with or without another installed agent);
+                                                   program (each program gates.toml [needs] declares: found on PATH,
+                                                   or a fail naming it and the gates that need it);
                                                    hub (answers a HEAD request within 10s, the checkout's sign-in or
                                                    token file, the driver principal's device grant; or "local hub:
                                                    this host is the hub"; or "not joined"); binary (satelle on PATH
                                                    is Satelle 2, else which commands would reach it: hooks without a
                                                    pin, check gates running satelle, and what pins them); harness
                                                    and service print "not checked" until their stories land. Writes nothing.
+                                                   v1: each checkout here, of a member or recorded by satelle migrate
+                                                   host that still carries Satelle 1.x (its .satelle/, hook files or
+                                                   hook stubs) warns as awaiting migration: an agent ports its
+                                                   process, then satelle migrate repo carries its stories.
                                                    In a Satelle 1.x install it fails (exit 1), lists what to archive
                                                    and changes nothing (setup refuses it, exit 2).
                                                    Exits 1 when a check fails, else 0. --json prints one object
                                                    with host, os, arch, version, commit and checks, each check
                                                    with check, subject, status, detail, fix (status pass, warn or
                                                    fail; fix "" on a pass), and exits as the text form does
-    satelle factory setup [--clone] [--root DIR]   prepare this host for an existing factory (never creates a ledger,
-                                                   policy or principal: init creates a new factory, setup prepares
-                                                   an existing one on a new host). For each member missing from
-                                                   members.local.toml: a checkout at ROOT/NAME whose origin matches
-                                                   is recorded (worktrees ROOT/NAME-wt, created); otherwise it prints
-                                                   git clone ORIGIN ROOT/NAME, or with --clone clones it at its main
-                                                   (no prompt: GIT_TERMINAL_PROMPT=0, ssh BatchMode; never into a
-                                                   non-empty directory). An entry pointing elsewhere is kept and
-                                                   reported. ROOT defaults to the control checkout's parent. With
-                                                   an applied policy it runs satelle install --harness for each
-                                                   harness the agents use whose CLI is installed. It prints, never
-                                                   runs, what needs a person: satelle login, the driver's device
-                                                   grant, Git credentials, satelle service install, lingering and
-                                                   policy apply; then the doctor's summary. Exits 1 when a clone or
-                                                   install failed, 2 when the doctor still fails, 0 when it passes;
-                                                   a second run changes nothing
-    satelle validate [--rev REV] [--plan]          check policy files (working tree, or a commit) and print posture;
+    satelle factory setup [--no-clone] [--root DIR]  take this host from a clone of the control repository to a running
+                                                   factory, every step from what the repository declares; one line per
+                                                   step, STEP: RESULT: DETAIL (done, already done, needs a person,
+                                                   to commit, skipped, failed). programs: a program gates.toml
+                                                   [needs] declares that is not on PATH stops setup first (exit 1),
+                                                   printing the doctor's finding for each. ledger: joins the hub satelle.toml
+                                                   names (hub =) with this host's sign-in, or creates the first ledger
+                                                   from the substrate at the control branch, owned by the person the
+                                                   git identity names (git config user.name; the OS user when unset),
+                                                   its init event recording who ran it (run_by); never a second
+                                                   ledger, never an agent as owner. principals: grants each
+                                                   [principals] entry of the applied policy (before the first apply,
+                                                   of the control branch's tip once its substrate validates), as the
+                                                   owner; a table that does not validate grants nothing. policy: the
+                                                   first apply of the control branch's tip. member NAME: a checkout at
+                                                   ROOT/NAME whose origin matches is recorded (worktrees ROOT/NAME-wt,
+                                                   created), a missing one cloned at its main, again when its entry's
+                                                   checkout is gone (no prompt: GIT_TERMINAL_PROMPT=0, ssh BatchMode;
+                                                   never into a non-empty directory; --no-clone maps only); an entry
+                                                   pointing elsewhere is kept. ROOT defaults to the
+                                                   control checkout's parent. harness NAME: satelle install --harness
+                                                   for each harness whose CLI is installed. harness files: regenerated
+                                                   files that differ from the tracked ones, with the branch-and-pull-
+                                                   request command; setup never pushes to the control branch. doctor:
+                                                   its summary and every check that did not pass, then the commands
+                                                   only a person runs (sign-in, the driver's device grant, the
+                                                   service, lingering). Refused under an item's lease. Exits 1 when a
+                                                   step failed, 2 when one needs a person or the doctor fails, else
+                                                   0; a second run reports each finished step as already done
+    satelle ledger migrate --to sqlite             move this factory's ledger from runtime/state.json (the file
+                                                   store) to runtime/ledger.db: every event and the sealed state in
+                                                   one transaction under the store lock, the imported head checked
+                                                   against the file's, state.json kept as state.json.migrated. Until
+                                                   it runs every command keeps the file store and prints a notice
+                                                   naming it. Refused while a satelle serve holds the factory's
+                                                   serve.lock, and under an item's lease
+    satelle migrate host [--plan] [--json] [--v1-bin PATH]
+                                                   move this host off Satelle 1.x. --plan lists every 1.x binary
+                                                   (satelle, satelled), user service (satelle.service,
+                                                   satelle-sync.service, satelle-sync.timer, satelle-follow.service),
+                                                   global hook entry and autoMode line, cache and state directory,
+                                                   each 1.x ledger grouped by sync state (synced; ahead or behind
+                                                   its store, with the 1.x command that syncs it from the archive;
+                                                   unreadable, with the reason; a Satelle 2 factory, left as it is;
+                                                   orphaned, as a count) and each checkout with 1.x hook files, and changes
+                                                   nothing (--json: one object). Without --plan, whatever the
+                                                   ledgers' sync state, it stops and removes the services, removes only the
+                                                   1.x entries from the global agent settings (backup in the
+                                                   archive), deletes the caches, moves the 1.x binaries to the archive
+                                                   and installs this binary as satelle in their place, stubs each
+                                                   checkout's 1.x hooks (allow, and print satelle migrate repo) and
+                                                   moves ~/.satelle to $XDG_DATA_HOME/satelle/1x-archive/STAMP/ with
+                                                   record.json, which lists every ledger with its group and path and
+                                                   names each ledger whose unsynced 1.x changes are kept only in the
+                                                   archive (--json prints the record on stdout, progress on stderr).
+                                                   Never deletes the state. Refused under an item's lease
+    satelle migrate repo [--plan] [--json] [--v1-state DIR] [DIR]
+                                                   carry a Satelle 1.x factory's items into Satelle 2: input tooling
+                                                   only. It writes and removes no process file; an agent ports the
+                                                   factory's workflows, gates, skills and principles by reviewing
+                                                   the 1.x .satelle against the Satelle 2 substrate. It reads the
+                                                   factory's 1.x ledger (the project whose repo.path is DIR) from
+                                                   --v1-state, ~/.satelle, or the state archive the newest satelle
+                                                   migrate host record names. --plan lists each open 1.x story (id,
+                                                   status, member, title) and changes nothing (--json: one object).
+                                                   With a Satelle 2 policy applied it raises each open 1.x story into
+                                                   the inbox unconfirmed (story.import), carrying its 1.x id, status,
+                                                   history summary and verified 1.x events; one already carried is
+                                                   not raised again and its Satelle 2 id is named. satelle story
+                                                   confirm ID queues it. With no policy applied it writes a draft per
+                                                   story under .satelle/runtime/migrate/1x-stories/ and says the
+                                                   process must be ported and applied before they are raised.
+                                                   Refused under an item's lease
+    satelle validate [--rev REV] [--plan | --json] check policy files (working tree, or a commit) and print posture;
+                                                   --json prints the diagnostics as JSON (exit 2 on an error);
                                                    --plan also previews each item migration policy apply would make
                                                    (would migrate ITEM WORKFLOW/OLD -> NEW), or the error that would
                                                    refuse the apply, against the ledger's items in flight, and the
                                                    driver's post-apply reconciliation of items at a judge or approval
                                                    station: would route back ITEM WORKFLOW/STATION -> TARGET: REASON
                                                    and would re-present ITEM WORKFLOW/STATION REV (satelle help workflows)
+    satelle validate --candidate PATH [--rev REV] [--control DIR] [--base REV]
+                                                   fail (exit 2) when the satelle at PATH reports an error on the
+                                                   applied policy that this build does not, naming the diagnostic and
+                                                   the merged story (satelle help release, A KERNEL CANDIDATE)
     satelle policy apply REV [--branch B] [--when-clear]
-                                                   a person with role owner records REV (the control branch tip).
+                                                   least role orchestrator (SATELLE_ITEM at its apply station); with
+                                                   no item, a person with role owner records REV (the branch tip).
                                                    Once a workflow has an apply station, only an item there
                                                    applies, and only the revision its land station recorded.
-                                                   Until the driver performs that station, a person with role
-                                                   owner runs it (SATELLE_ITEM, no lease); an agent is refused.
+                                                   Until the driver performs that station, role orchestrator (an
+                                                   item whose every gated station on its route passed on the
+                                                   reviewed revision, an observe-mode failure not a pass, and
+                                                   which it did not perform or review) or a person with role owner runs it
+                                                   (SATELLE_ITEM, no lease), on a joined hub too; any other
+                                                   principal is refused.
                                                    A driver lease still passes SATELLE_EPOCH. The item then
                                                    leaves the station. Refuses a revision whose committed
                                                    harness files drift from its policy; writes no tracked file.
                                                    Refuses while stories wait on their gates, naming them and
                                                    --when-clear: with --when-clear (or at the apply station) it
                                                    records a pending apply the driver makes at the first sweep
-                                                   none waits, pausing new gate runs until then
-    satelle policy apply --cancel [--why REASON]   the owner withdraws a pending apply; gate runs resume
+                                                   none waits, pausing gate runs of presentations
+                                                   made after it until then
+    satelle policy apply --cancel [--why REASON]   least role owner (a person) withdraws a pending apply; gate runs resume
     satelle principal add NAME --kind person|agent --roles R,... [--os-user U]
-                                                   the owner grants roles at the hub (replaces an earlier grant;
+                                                   least role owner (a person): grants roles at the hub (replaces an earlier grant;
                                                    an existing OS user is kept unless --os-user is given)
-    satelle advisory accept KEY --why REASON       the owner accepts one advisory; validate and apply stop repeating it
+    satelle advisory accept KEY --why REASON       least role owner (a person) accepts one advisory; validate and apply stop
+                                                   repeating it
     satelle constitution [--member M]              the factory's constitution, then member M's, each under a heading
                                                    naming its file, read at the applied policy revision (git show,
                                                    never the working tree); --member self or none: the factory's only
@@ -127,13 +218,25 @@ Setup
                                                    file keeping the old one as NAME.prev, print both versions; any failure
                                                    changes nothing and exits non-zero naming the cause
     satelle update --rollback                      restore NAME.prev, keeping the replaced build as NAME.prev
+                                                   update, version and help never open the ledger; every other
+                                                   command refuses a ledger a newer satelle wrote (exit 2), naming
+                                                   this build's version and the repair, satelle update
     satelle help [TOPIC] [--json]                  these topics
 Hub (satelle help sync)
     satelle hub serve --addr HOST:PORT --data DIR  require --tls-cert and --tls-key or private --behind-proxy
-    satelle hub token add PRINCIPAL | rm ID | ls  local or joined owner; add prints the bearer once
-    satelle hub seed URL --token-file FILE [--ca FILE]  retire local writer and import to an empty volume
-    satelle hub seed URL [--ca FILE]               sign-in hub awaiting its owner: seed with satelle login's credential
-                                                   (no token files), retire the local writer, join with auth = "login"
+    satelle hub token add PRINCIPAL | rm ID | ls  least role owner (a person), local or joined; add prints the bearer once
+    satelle hub seed URL --token-file FILE [--ca FILE]  least role owner (a person): retire local writer and import to an
+                                                   empty volume
+    satelle hub seed URL [--ca FILE]               least role owner (a person) of a sign-in hub awaiting its owner: seed
+                                                   with satelle login's credential
+                                                   (no token files), retire the local writer, join with auth = "login";
+                                                   first copies runtime/ to .satelle/runtime.local.bak and prints its head
+    satelle hub seed URL --check [--token-file FILE] [--ca FILE]  report every seed precondition and its repair, and
+                                                   the archive's format, each part's size and head;
+                                                   changes nothing; exits 0 only when all are met
+    satelle hub seed URL --replace-blank [--ca FILE]  the bound owner seeds over a hub holding only its init events
+    satelle hub unseed --restore                   the hub records hub.retired (refused after any later event), then
+                                                   runtime/ is restored from the backup and hub.local.toml removed
     satelle hub init URL [--ca FILE]               sign-in hub awaiting its owner, no local ledger: start a blank
                                                    ledger owned by the pending owner and join with auth = "login"
     satelle hub join URL --token-file FILE [--ca FILE]  pin this machine to the hub
@@ -145,38 +248,60 @@ Hub (satelle help sync)
                                                    delete its hubs.toml entry (deleted even if the hub is unreachable)
     satelle whoami [URL] [--ca FILE]               the hub URL, principal, kind (person or agent) and roles
     satelle hub grants ls | rm ID                  sign-in grants: an owner lists and revokes any, a person their own
-    satelle hub invite PRINCIPAL --person --roles R,...  owner: add the person and roles to the ledger and print a
-                                                   one-time code (7 days) entered at <base>/invite or with login --invite
+    satelle hub invite PRINCIPAL --person --roles R,...  least role owner (a person): add the person and roles to
+                                                   the ledger and print a one-time code (7 days) entered at
+                                                   <base>/invite or with login --invite
     satelle login [URL] --invite CODE              sign in, then redeem the code: binds this account to the principal
-    satelle hub members ls | rm PRINCIPAL          owner: list account bindings; rm unbinds and revokes its grants
+    satelle hub members ls | rm PRINCIPAL          least role owner (a person): list account bindings; rm unbinds
+                                                   and revokes its grants
                                                    (the principal and its roles stay on the ledger)
     satelle sync | pull [--reset]                  refresh; reset archives a quarantined replica (person only)
 Harness (satelle help hooks)
-    satelle install --harness claude [--binary P]  register the repository's hooks and generate permissions
+    satelle install [--harness NAME] [--binary P]  write Satelle's configuration for each harness the applied
+                                                   policy requires (every agent's harness and [orchestrator]
+                                                   harness): hooks, permissions and the orchestrator settings
                                                    from the applied policy, or in a story worktree from its
-                                                   own policy (commit them with it); --binary
-                                                   pins the Satelle 2 binary the hooks run (machine-local)
-    satelle uninstall --harness claude             remove only the entries Satelle's manifest lists
+                                                   own policy (commit them with it); lists each required harness
+                                                   this build cannot configure yet, removes by manifest what it
+                                                   wrote for a harness no longer required, and reports a missing
+                                                   CLI with its install route (it never installs one); --harness
+                                                   outside the required set is refused; --binary pins the
+                                                   Satelle 2 binary the hooks run (machine-local)
+    satelle uninstall [--harness claude]           remove only the entries Satelle's manifest lists
+    satelle orchestrate [--harness NAME] [-- ARGS] start the factory's orchestrator in the control checkout:
+                                                   claude --settings runtime/harness/REV/claude-orchestrator.json
+                                                   --permission-mode auto ARGS, with SATELLE_ROLE=orchestrator;
+                                                   NAME defaults to [orchestrator] harness, else claude when
+                                                   required; refuses a harness outside the required set, a
+                                                   missing CLI or stale settings (run satelle install)
     satelle hook-v2 claude EVENT                   the hook shim's target (only Satelle 2 has it; hook claude EVENT is an alias)
 Intake
     satelle story template [KIND]                  print a fill-in story file from the applied policy's kinds/
-    satelle story new FILE|- [--superseding ID]    raise a story (role intake); writes its id into FILE, or with
+    satelle story new FILE|- [--superseding ID]    least role intake (or orchestrator): raise a story; writes its id into FILE, or with
                                                    [stories] keep_files = false removes FILE; an agent
                                                    at the [flow] open_limit is deferred (flow.deferred) unless it
-                                                   supersedes open story ID or an open story depends on it
+                                                   supersedes open story ID or an open story depends on it; an
+                                                   agent's story with origin = "improvement" waits parked in the
+                                                   inbox naming the limit instead
     satelle story archive [--dry-run] [--raised] [ID...]
                                                    delete the files of done and cancelled stories the ledger
                                                    holds, or with --raised of every raised story (one line each;
                                                    writes no ledger; commit the removal)
     satelle story export ID [--out FILE]           write a story file from the ledger (stdout, or a new FILE)
-    satelle story done ID --revision SHA           the owner records a bootstrap story as landed
+    satelle story import-1x FILE --member M [--dry-run] [--allow-unverified]
+                                                   least role owner (a person) imports a 1.x project's stories, with
+                                                   their history, from a JSON Lines export into member M once
+                                                   (help stories)
+    satelle story done ID --revision SHA           least role owner (a person) records a bootstrap story as landed
     satelle story close ID --landed REV --why REASON
-                                                   the owner closes a parked or waiting story whose work reached
+                                                   least role owner (a person) closes a parked or waiting story whose work reached
                                                    its member's main outside the factory (REV must be an ancestor
                                                    of main or origin/main in the member's checkout)
     satelle story cancel ID --why REASON [--superseded-by OTHER]
-                                                   the owner cancels a story, optionally naming the one that
-                                                   supersedes it; serve leaves it alone
+                                                   least role orchestrator with --superseded-by (on a story it did
+                                                   not perform or review); without it, a person with role owner.
+                                                   Cancels the story, naming the one that supersedes it; serve
+                                                   leaves it alone
     satelle member add NAME --checkout P --worktrees W
                                                    where a member's checkout and story worktrees live on this host
                                                    (machine-local .satelle/members.local.toml)
@@ -190,8 +315,16 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    sessions) and advances or returns the story; holds a story whose
                                                    sessions lapse twice; stops a session whose lease is gone before
                                                    dispatching again; --once is one sweep that waits for its work.
-                                                   It drives trains too (satelle help release); joined to another
-                                                   host's hub, it drives only trains, as a principal with role driver.
+                                                   It drives trains too (satelle help release). Joined to another
+                                                   host's hub (hub.local.toml), it drives stories as a local serve
+                                                   does, as its principal with role driver: every claim, lease and
+                                                   driver act is a hub command, so two machines never work one
+                                                   story. It claims for the agent it selects and gives each session
+                                                   only that lease's credential (SATELLE_TOKEN_FILE), minted from
+                                                   the driver principal's device grant; a person's sign-in never
+                                                   drives. A session another host's claim superseded after its
+                                                   lease lapsed is stopped when its host returns, its unpushed
+                                                   commits kept as orphan/<id>-<epoch> and its tree removed.
                                                    The first serve on a ledger never driven parks the items already
                                                    placed unless --adopt-existing; a station this build cannot
                                                    perform is held once (not-built), not waited on forever.
@@ -202,6 +335,7 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    max_parallel and supervises them until they present or exit;
                                                    a session found gone is settled at once and dispatched again;
                                                    another host's, or one whose probe cannot tell, is left alone.
+                                                   Joined, it renews the adopted leases at the hub.
                                                    Interrupted or terminated (SIGINT, SIGTERM) serve hands over:
                                                    it starts nothing new, renews each live session's lease once,
                                                    leaves the sessions running for the next serve to adopt and
@@ -219,7 +353,12 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    sweep, naming the running serve's pid; that serve and its
                                                    sessions carry on. To restart a serve use satelle serve --drain,
                                                    or satelle service restart when a unit runs it. A reload keeps
-                                                   the claim through the re-execution.
+                                                   the claim through the re-execution. At start it checks the host
+                                                   (ledger, first apply, member checkouts, declared principals'
+                                                   grants) and names each failure with its repair, satelle factory
+                                                   setup; it refuses (exit 2) to drive while the ledger is missing
+                                                   or a member's checkout is unmapped or gone. A session start in a
+                                                   governed checkout names the same failures in its context.
                                                    A binary reload is guarded: before exec serve writes
                                                    .satelle/runtime/driver-upgrade.json; the new build records
                                                    driver.upgraded after three sweeps that reach the hub within
@@ -237,7 +376,7 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    exits 0 once its sessions, reviews and train pass finish (an
                                                    interrupt meanwhile hands over at once); with no serve running
                                                    it fails
-    satelle service install [--bin PATH] [--env NAME]...
+    satelle service install [--bin PATH] [--env NAME]... [--watchdog DURATION]
                                                    Linux, in a control checkout: write the systemd user unit
                                                    ~/.config/systemd/user/satelle-serve-<name>.service (<name>:
                                                    satelle.toml's name) running this executable (or --bin) serve
@@ -250,11 +389,17 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    never into the unit. Again: an identical unit is kept and serve
                                                    not restarted; a different one is rewritten and restarted
                                                    ("changed", "was <old executable>"). Refuses an invalid name, an
-                                                   unset --env variable and another checkout's unit
+                                                   unset --env variable and another checkout's unit. With the
+                                                   upgrade guard satelle-upgrade-guard beside the executable the
+                                                   unit also carries ExecStartPre and ExecStopPost running it with
+                                                   /bin/sh, Type=notify (serve sends READY=1), NotifyAccess=main and
+                                                   WatchdogSec (--watchdog, default 5m); without it the unit stays
+                                                   Type=simple and install says rollback is best effort
     satelle service restart                        in the checkout: systemctl --user restart the unit; prints the
                                                    new main PID
     satelle service status                         anywhere: every satelle-serve-*.service with factory, checkout,
-                                                   executable, state, main PID and whether /proc/<pid>/exe is the
+                                                   executable, whether the unit carries the upgrade guard and the
+                                                   watchdog, state, main PID and whether /proc/<pid>/exe is the
                                                    unit's file; and lingering: without it the factories stop at
                                                    logout and do not start at boot (prints loginctl enable-linger
                                                    USER, never runs it)
@@ -264,33 +409,38 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    and uninstall print the unit and the serve command, change
                                                    nothing and fail. satelle doctor reports the unit active,
                                                    inactive, stale or absent (an advisory)
-    satelle park ITEM [--why TEXT]                 a person holds an item so serve leaves it alone
-    satelle unpark ITEM [--why TEXT]               a person releases a parked, not-built, launch or infrastructure hold, or a held train
+    satelle park ITEM [--why TEXT]                 least role orchestrator (or any person) holds an item so serve leaves it alone
+    satelle unpark ITEM [--why TEXT]               least role orchestrator (or any person) releases a parked, not-built, launch or
+                                                   infrastructure hold, or a held train
                                                    candidate (it rebuilds from its merge station, rounds reset; a
                                                    landed one held at a post-land station runs its command again)
-    satelle return ITEM --to STATION --why REASON  a person with role owner moves an active, unleased, unheld item
+    satelle return ITEM --to STATION --why REASON  least role orchestrator (or owner) moves an active, unleased, unheld item
                                                    back to an earlier station on its workflow's route: its wait and
                                                    presentation are cleared and item.return records from, to, why and
-                                                   round 0 (no rework round spent). Refused (exit 2): a non-owner, an
-                                                   agent or SATELLE_ITEM set, a live lease, an empty --why, or a station
+                                                   round 0 (no rework round spent). Refused (exit 2): a principal
+                                                   with neither role, SATELLE_ITEM set, a live lease, an empty --why, or a station
                                                    not earlier on the route
     satelle resume ITEM --why REASON [--to STATION]
-                                                   a person with role owner releases a story held for rounds, a rebase
+                                                   least role orchestrator (or owner) releases a story held for rounds, a rebase
                                                    conflict, abandonment or a check wait past its bound, once the cause
                                                    is fixed: it is queued at the held station (or an earlier one with
                                                    --to), that station's rounds reset, and item.resume records the
                                                    hold, station, person and reason. A rebase hold is first checked:
                                                    the story branch on origin must merge cleanly with main (else the
                                                    conflicting files are named and the hold stays) and its tip becomes
-                                                   the recorded tip. Refused (exit 2): a non-owner, SATELLE_ITEM set,
+                                                   the recorded tip. Refused (exit 2): a principal with neither role,
+                                                   an orchestrator that performed or reviewed it, SATELLE_ITEM set,
                                                    an unheld or parked story, a live lease, an empty --why, or a
                                                    station later than the hold or off the route
 Work
     satelle judge ID                               run one presented review station locally (satelle help judges)
-    satelle land ITEM                              a person with role owner runs the applied land command and
-                                                   records the control-branch tip, when that tip contains the
-                                                   reviewed revision and the same .satelle tree. An agent is
-                                                   refused. Until the driver performs this station
+    satelle land ITEM                              least role orchestrator (or owner) runs the applied land command
+                                                   and records the control-branch tip, when that tip contains the
+                                                   reviewed revision and the same .satelle tree. An orchestrator
+                                                   lands only an item whose every gated station on its route
+                                                   passed on the reviewed revision (an observe-mode failure is
+                                                   not a pass), and that it did not perform, claim, push,
+                                                   present or review. Until the driver performs this station
     satelle open ITEM [--no-launch] [-- CMD ...]   an operator claims ITEM (interactive lease), prepares its worktree
                                                    on story/ITEM under the member's root and runs CMD there (default
                                                    claude; a claude command gets the applied hooks and autoMode as
@@ -340,13 +490,47 @@ Read
                                                    stations and land status with the land output (its text when
                                                    the blob is on this machine). An unknown ITEM exits 1
     satelle status --json                          the monitor frame as JSON (driver: version, commit, running,
-                                                   member, main, ahead, state current|behind|unknown, why)
+                                                   member, main, ahead, state current|behind|unknown, why); flow:
+                                                   open (active plus backlog) against [flow] open_limit, the
+                                                   oldest item in progress and in backlog, velocity over [flow]
+                                                   window (done and raised per day, median raise to done) with
+                                                   complexity per done story (rework rounds, stations revisited,
+                                                   files and lines), stale items past [flow] stale_age with their
+                                                   recovery, and the substrate bytes every session receives
+    satelle flow [--json] [--since REV_OR_TIME]    the orchestrator's live flow report: open work, velocity, and
+                                                   per station the items waiting and the oldest wait, median dwell
+                                                   and visits over [flow] window (all time without one) and returns
+                                                   to rework by the gate that caused them; for each host slot its
+                                                   holder and every waiter with how long it has waited. --since
+                                                   (a time such as 2026-12-17 or RFC 3339, or an applied policy
+                                                   revision) shows each measure before and after that point
     satelle status --raw                           the raw ledger state as JSON
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
-    satelle story list [--tag T]... [--category C] [--state S] [--all] [--json]
-                                                   the stories, filtered; every --tag must be carried;
-                                                   on a replica --tag and --category match active
-                                                   stories, and --all lists from the hub's full fold
+    satelle story list [--state S] [--station S] [--member M] [--kind K] [--tag T]... [--category C]
+                       [--raised-by P] [--mine] [--q TEXT] [--id PREFIX] [--sort activity|id|raised]
+                       [--limit N] [--cursor C] [--all] [--json]
+                                                   the stories, filtered (all filters must match); every
+                                                   --tag must be carried; the same rows the web's story
+                                                   list shows; on a replica --tag and --category match
+                                                   active stories, and --all lists from the hub's full fold
+    satelle story tag ITEM [--add TAG...] [--rm TAG...]
+                                                   role orchestrator or operator, outside a lease: changes an
+                                                   open story's tags (one story.tag event naming what was added
+                                                   and removed); a tag the story shape refuses, a done or
+                                                   cancelled story, or an agent session's lease is refused
+    satelle story confirm ITEM                     role operator or orchestrator, outside a lease: confirms an
+                                                   unconfirmed story (story.confirm naming who) and queues it;
+                                                   role intake only, a lease, or a confirmed story is refused
+    satelle priority set (--tag TAG | --story ITEM) LEVEL
+                                                   role orchestrator or operator, outside a lease: LEVEL urgent,
+                                                   high or low on every story carrying TAG (one priority.set
+                                                   event naming the tag, the level and who set it) or on one
+                                                   story's own priority tag (story.tag); drivers claim by the
+                                                   highest of a story's own and its tags' priorities, then age
+    satelle priority clear (--tag TAG | --story ITEM)
+                                                   one priority.clear event (or story.tag); the order falls back
+    satelle priority ls [--json]                   each tag with a priority, its level, who set it and how many
+                                                   open stories carry it
     satelle tui [--once] [--json] [--all|--mine]   read-only Activity (with release candidates) and Approvals,
                                                    under the same driver build line as satelle status;
                                                    --once prints one frame,
@@ -359,7 +543,7 @@ Read
                                                    them with satelle story list). Approvals lists
                                                    forwarded requests; answer them with satelle answer.
 
-Later stages: install for grok, pi and cursor, pack, work, resume, escape,
+Later stages: install for grok, pi and cursor, pack, work, escape,
 and the agent commands run and attach.
 
 v2.1 commands, kept for existing v2 ledgers (-dir) and removed as the stages replace them: commission, diagnose,

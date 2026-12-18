@@ -44,26 +44,30 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"member": memberCommand, "open": openCommand, "commit": commitCommand, "push": pushCommand, "done": doneCommand,
 		"serve": func(args []string, g globals) error { return serveCommand(ctx, args, g) },
 		"ask":   askCommand, "answer": answerCommand, "fault": faultCommand,
-		"park":   func(args []string, g globals) error { return parkCommand(true, args, g) },
-		"unpark": func(args []string, g globals) error { return parkCommand(false, args, g) },
+		"park":   func(args []string, g globals) error { return parkCommand("park", args, g) },
+		"unpark": func(args []string, g globals) error { return parkCommand("unpark", args, g) },
 		"return": returnCommand,
 		"resume": resumeCommand,
 		"land":   func(args []string, g globals) error { return landCommand(ctx, args, g) },
 		"show":   showCommand, "constitution": constitutionCommand, "context": contextCommand,
 		"factory": func(args []string, g globals) error { return factoryCommand(ctx, args, g) },
 		"service": serviceCommand, "update": updateCommand,
+		"migrate":  migrateCommand,
+		"ledger":   ledgerCommand,
+		"flow":     flowCommand,
+		"priority": priorityCommand,
 	}[op]
 	if run == nil {
 		return false, nil
 	}
 	var stray []string
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name != "dir" && f.Name != "actor" {
+		if f.Name != "dir" && f.Name != "actor" && f.Name != "root" {
 			stray = append(stray, "-"+f.Name)
 		}
 	})
 	if len(stray) != 0 {
-		return true, fmt.Errorf("%s does not take %s (global flags for it: -dir, -actor)", op, strings.Join(stray, ", "))
+		return true, fmt.Errorf("%s does not take %s (global flags for it: -dir, -actor, -root)", op, strings.Join(stray, ", "))
 	}
 	return true, run(args, g)
 }
@@ -181,18 +185,31 @@ func ledgerPaths(dir string) (string, string, error) {
 	return dir, "", nil
 }
 
-func openLedger(dir, actor string) (*replica.Store, string, error) {
+func openStore(dir string) (*replica.Store, error) {
 	f, err := replica.Open(dir)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	f.Origin = localOrigin()
 	if f.Local == nil {
 		if _, ok := f.Age(); !ok {
-			return nil, "", refused(replica.ErrQuarantined)
+			return nil, refused(replica.ErrQuarantined)
 		}
+	}
+	return f, nil
+}
+
+func openLedger(dir, actor string) (*replica.Store, string, error) {
+	f, err := openStore(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	if f.Local == nil {
 		if actor != "" && actor != f.Principal {
-			return nil, "", refused(errors.New("actor does not match hub token"))
+			if os.Getenv("SATELLE_ITEM") == "" || os.Getenv("SATELLE_TOKEN_FILE") == "" {
+				return nil, "", refused(errors.New("actor does not match hub token"))
+			}
+			f.ActAs(actor)
 		}
 		return f, f.Principal, nil
 	}
@@ -207,7 +224,7 @@ func openLedger(dir, actor string) (*replica.Store, string, error) {
 func storyUsage() error {
 	format, _ := help.Lookup("stories")
 	fmt.Fprint(os.Stderr, format.Body)
-	return errors.New("usage: satelle story new FILE|- [--superseding ID] [--park] | satelle story revise FILE --why REASON | satelle story template [KIND] | satelle story list [--tag T]... [--category C] [--state S] [--all] [--json] | satelle story archive [--dry-run] [--raised] [ID...] | satelle story export ID [--out FILE] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
+	return errors.New("usage: satelle story new FILE|- [--superseding ID] [--park] | satelle story revise FILE --why REASON | satelle story template [KIND] | satelle story list [--state S] [--station S] [--member M] [--kind K] [--tag T]... [--category C] [--raised-by P] [--mine] [--q TEXT] [--id PREFIX] [--sort activity|id|raised] [--limit N] [--cursor C] [--all] [--json] | satelle story tag ITEM [--add TAG...] [--rm TAG...] | satelle story confirm ITEM | satelle story archive [--dry-run] [--raised] [ID...] | satelle story export ID [--out FILE] | satelle story import-1x FILE --member M [--dry-run] [--allow-unverified] | satelle story done ID --revision SHA | satelle story close ID --landed REV --why REASON | satelle story cancel ID --why REASON [--superseded-by OTHER]")
 }
 
 // storyNewArgs reads story new's FILE|- and an optional --superseding ID
@@ -242,10 +259,16 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 		return storyTemplate(args[1:], g)
 	case "list":
 		return storyList(args[1:], g)
+	case "tag":
+		return storyTag(args[1:], g)
+	case "confirm":
+		return storyConfirm(ctx, args[1:], g)
 	case "archive":
 		return storyArchive(args[1:], g)
 	case "export":
 		return storyExport(args[1:], g)
+	case "import-1x":
+		return storyImport1x(args[1:], g)
 	case "close":
 		return storyClose(args[1:], g)
 	case "cancel":
@@ -284,7 +307,7 @@ func storyCommand(ctx context.Context, args []string, g globals) error {
 		if err != nil {
 			return err
 		}
-		f, actor, err := openLedger(dir, g.actor)
+		f, actor, err := guardedLedger(dir, g.actor)
 		if err != nil {
 			return err
 		}
@@ -347,7 +370,7 @@ func policyCommand(args []string, g globals) error {
 		return errors.New("policy apply needs the control repository: run it inside the repository whose .satelle/ holds satelle.toml")
 	}
 	repo := filepath.Dir(project)
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
@@ -357,9 +380,6 @@ func policyCommand(args []string, g globals) error {
 	source := appliedSource(repo, rev, func(d kernel.Diagnostics, e error) { ds, loadErr = d, e }, &harnessCommitted)
 	var rep factory.ApplyReport
 	if via != "" {
-		// An empty epoch is the owner's path (no lease). A driver lease still
-		// passes SATELLE_EPOCH. A non-owner with no epoch is refused by the
-		// factory, and so is an agent.
 		var epoch uint64
 		if raw := os.Getenv("SATELLE_EPOCH"); raw != "" {
 			var nerr error
@@ -384,8 +404,12 @@ func policyCommand(args []string, g globals) error {
 		return refused(err)
 	}
 	if p := rep.Pending; p != nil {
-		fmt.Printf("policy apply of %s is pending (recorded by %s%s): %s waits for its gates; new gate runs pause, and the driver applies it at the first sweep none waits. Nothing is applied yet; satelle status shows it, and satelle policy apply --cancel withdraws it\n",
-			p.Revision, p.By, viaNote(p.Via), strings.Join(p.Waits, ", "))
+		waits := "nothing waits for its gates any more, so the driver applies it at its next sweep"
+		if len(p.Waits) != 0 {
+			waits = strings.Join(p.Waits, ", ") + " waits for its gates; presentations made after it pause their gate runs, and the driver applies it at the first sweep none waits"
+		}
+		fmt.Printf("policy apply of %s is pending (recorded by %s%s): %s. Nothing is applied yet; satelle status shows it, and satelle policy apply --cancel withdraws it\n",
+			p.Revision, p.By, viaNote(p.Via), waits)
 		return nil
 	}
 	previous := rep.Previous
@@ -418,6 +442,7 @@ func harnessApplied(repo, rev string, committed bool, w io.Writer) {
 	case !staleHarness(repo, rev, w):
 		regenerateHarness(repo, w)
 	}
+	regenerateOrchestrators(repo, rev, w)
 }
 
 func viaNote(via string) string {
@@ -432,7 +457,7 @@ func cancelPendingApply(g globals, why string) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
@@ -466,7 +491,7 @@ func principalCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}

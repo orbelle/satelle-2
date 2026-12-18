@@ -25,9 +25,10 @@ const (
 	lockMigrate int64 = 0x5a7e11e0a0000001
 	lockDevices int64 = 0x5a7e11e0a0000002
 	lockImport  int64 = 0x5a7e11e0a0000003
+	lockClients int64 = 0x5a7e11e0a0000004
 )
 
-// MigrationLock is the advisory lock every schema migration of satelle-dev's
+// MigrationLock is the advisory lock every schema migration of satelle-server's
 // database runs under (the sign-in records here, the ledger in
 // server/ledgerpg), so machines starting together apply each once.
 const MigrationLock = lockMigrate
@@ -149,6 +150,35 @@ var migrations = []string{
 		rotated  timestamptz
 	);
 	CREATE INDEX auth_refresh_grant_id ON auth_refresh (grant_id);`,
+	`ALTER TABLE auth_signin_grants
+		ADD COLUMN client_id   text   NOT NULL DEFAULT '',
+		ADD COLUMN client_name text   NOT NULL DEFAULT '',
+		ADD COLUMN factories   text[] NOT NULL DEFAULT '{}',
+		ADD COLUMN scope       text   NOT NULL DEFAULT '';
+	ALTER TABLE auth_codes
+		ADD COLUMN client_name text   NOT NULL DEFAULT '',
+		ADD COLUMN factories   text[] NOT NULL DEFAULT '{}',
+		ADD COLUMN scope       text   NOT NULL DEFAULT '';
+	CREATE TABLE auth_mcp_clients (
+		id            text PRIMARY KEY,
+		name          text NOT NULL DEFAULT '',
+		redirect_uris text[] NOT NULL,
+		grant_types   text[] NOT NULL,
+		source        text NOT NULL DEFAULT '',
+		created       timestamptz NOT NULL,
+		last_used     timestamptz NOT NULL
+	);
+	CREATE INDEX auth_mcp_clients_last_used ON auth_mcp_clients (last_used);
+	CREATE TABLE auth_revoked_grants (
+		id          text PRIMARY KEY,
+		account     text NOT NULL,
+		client_id   text NOT NULL,
+		client_name text NOT NULL DEFAULT '',
+		factories   text[] NOT NULL DEFAULT '{}',
+		scope       text NOT NULL DEFAULT '',
+		created     timestamptz NOT NULL,
+		revoked     timestamptz NOT NULL
+	);`,
 }
 
 // SchemaVersion is the schema version this build migrates the database to.
@@ -215,7 +245,7 @@ func migrate(ctx context.Context, pool *pgxpool.Pool) (int, error) {
 		return 0, err
 	}
 	if have > len(migrations) {
-		return have, fmt.Errorf("the database's sign-in schema is at version %d, newer than this satelle-dev's %d", have, len(migrations))
+		return have, fmt.Errorf("the database's sign-in schema is at version %d, newer than this satelle-server's %d", have, len(migrations))
 	}
 	for v := have + 1; v <= len(migrations); v++ {
 		if _, err := tx.Exec(ctx, migrations[v-1]); err != nil {
@@ -423,21 +453,36 @@ func (p *pg) deleteGrant(bucket, id string) (bool, error) {
 func (p *pg) putSignIn(g GrantRecord) error {
 	ctx, cancel := p.ctx()
 	defer cancel()
-	_, err := p.pool.Exec(ctx, `INSERT INTO auth_signin_grants (id, account, principal, kind, host, created, last_used, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		ON CONFLICT (id) DO UPDATE SET principal = EXCLUDED.principal, last_used = EXCLUDED.last_used`,
-		g.ID, g.Account, g.Principal, g.Kind, g.Host, ts(g.Created), ts(g.LastUsed), nullTS(g.Expires))
+	_, err := p.pool.Exec(ctx, `INSERT INTO auth_signin_grants (id, account, principal, kind, host, created, last_used, expires, client_id, client_name, factories, scope)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		ON CONFLICT (id) DO UPDATE SET principal = EXCLUDED.principal, last_used = EXCLUDED.last_used, factories = EXCLUDED.factories`,
+		g.ID, g.Account, g.Principal, g.Kind, g.Host, ts(g.Created), ts(g.LastUsed), nullTS(g.Expires), g.ClientID, g.ClientName, texts(g.Factories), g.Scope)
 	return err
 }
 
-const signInColumns = `id, account, principal, kind, host, created, last_used, expires`
+func texts(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}
+
+func list(v []string) []string {
+	if len(v) == 0 {
+		return nil
+	}
+	return v
+}
+
+const signInColumns = `id, account, principal, kind, host, created, last_used, expires, client_id, client_name, factories, scope`
 
 func scanSignIn(row pgx.Row) (GrantRecord, error) {
 	var (
 		g       GrantRecord
 		expires *time.Time
 	)
-	err := row.Scan(&g.ID, &g.Account, &g.Principal, &g.Kind, &g.Host, &g.Created, &g.LastUsed, &expires)
-	g.Created, g.LastUsed, g.Expires = g.Created.UTC(), g.LastUsed.UTC(), fromNull(expires)
+	err := row.Scan(&g.ID, &g.Account, &g.Principal, &g.Kind, &g.Host, &g.Created, &g.LastUsed, &expires, &g.ClientID, &g.ClientName, &g.Factories, &g.Scope)
+	g.Created, g.LastUsed, g.Expires, g.Factories = g.Created.UTC(), g.LastUsed.UTC(), fromNull(expires), list(g.Factories)
 	return g, err
 }
 
@@ -579,8 +624,9 @@ func (p *pg) grantOf(bucket, id string) (string, bool, error) {
 func (p *pg) putCode(id string, c Code) error {
 	ctx, cancel := p.ctx()
 	defer cancel()
-	_, err := p.pool.Exec(ctx, `INSERT INTO auth_codes (digest, account, client_id, redirect_uri, resource, code_challenge, created, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		id, c.Account, c.ClientID, c.RedirectURI, c.Resource, c.Challenge, ts(c.Created), ts(c.Expires))
+	_, err := p.pool.Exec(ctx, `INSERT INTO auth_codes (digest, account, client_id, redirect_uri, resource, code_challenge, created, expires, client_name, factories, scope)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		id, c.Account, c.ClientID, c.RedirectURI, c.Resource, c.Challenge, ts(c.Created), ts(c.Expires), c.ClientName, texts(c.Factories), c.Scope)
 	return err
 }
 
@@ -588,15 +634,15 @@ func (p *pg) takeCode(id string) (Code, bool, error) {
 	ctx, cancel := p.ctx()
 	defer cancel()
 	var c Code
-	err := p.pool.QueryRow(ctx, `DELETE FROM auth_codes WHERE digest = $1 RETURNING account, client_id, redirect_uri, resource, code_challenge, created, expires`, id).
-		Scan(&c.Account, &c.ClientID, &c.RedirectURI, &c.Resource, &c.Challenge, &c.Created, &c.Expires)
+	err := p.pool.QueryRow(ctx, `DELETE FROM auth_codes WHERE digest = $1 RETURNING account, client_id, redirect_uri, resource, code_challenge, created, expires, client_name, factories, scope`, id).
+		Scan(&c.Account, &c.ClientID, &c.RedirectURI, &c.Resource, &c.Challenge, &c.Created, &c.Expires, &c.ClientName, &c.Factories, &c.Scope)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Code{}, false, nil
 	}
 	if err != nil {
 		return Code{}, false, err
 	}
-	c.Created, c.Expires = c.Created.UTC(), c.Expires.UTC()
+	c.Created, c.Expires, c.Factories = c.Created.UTC(), c.Expires.UTC(), list(c.Factories)
 	return c, true, nil
 }
 
@@ -772,4 +818,81 @@ func (p *pg) unbind(principal string) (Binding, bool, error) {
 		return Binding{}, false, nil
 	}
 	return b, err == nil, err
+}
+
+func (p *pg) registerClient(c MCPClient, max int, idle time.Time) (bool, error) {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, lockClients); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_mcp_clients WHERE last_used <= $1`, ts(idle)); err != nil {
+		return false, err
+	}
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM auth_mcp_clients`).Scan(&n); err != nil {
+		return false, err
+	}
+	if n >= max {
+		return false, tx.Commit(ctx)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO auth_mcp_clients (id, name, redirect_uris, grant_types, source, created, last_used) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		c.ID, c.Name, texts(c.RedirectURIs), texts(c.GrantTypes), c.Source, ts(c.Created), ts(c.LastUsed)); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
+}
+
+func (p *pg) client(id string) (MCPClient, bool, error) {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	var c MCPClient
+	err := p.pool.QueryRow(ctx, `SELECT id, name, redirect_uris, grant_types, source, created, last_used FROM auth_mcp_clients WHERE id = $1`, id).
+		Scan(&c.ID, &c.Name, &c.RedirectURIs, &c.GrantTypes, &c.Source, &c.Created, &c.LastUsed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MCPClient{}, false, nil
+	}
+	c.Created, c.LastUsed = c.Created.UTC(), c.LastUsed.UTC()
+	return c, err == nil, err
+}
+
+func (p *pg) touchClient(id string, at time.Time) error {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	_, err := p.pool.Exec(ctx, `UPDATE auth_mcp_clients SET last_used = $2 WHERE id = $1`, id, ts(at))
+	return err
+}
+
+func (p *pg) putRevoked(r RevokedGrant) error {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	_, err := p.pool.Exec(ctx, `INSERT INTO auth_revoked_grants (id, account, client_id, client_name, factories, scope, created, revoked) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		ON CONFLICT (id) DO NOTHING`,
+		r.ID, r.Account, r.ClientID, r.ClientName, texts(r.Factories), r.Scope, ts(r.Created), ts(r.Revoked))
+	return err
+}
+
+func (p *pg) revokedGrants() ([]RevokedGrant, error) {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	rows, err := p.pool.Query(ctx, `SELECT id, account, client_id, client_name, factories, scope, created, revoked FROM auth_revoked_grants ORDER BY revoked, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RevokedGrant
+	for rows.Next() {
+		var r RevokedGrant
+		if err := rows.Scan(&r.ID, &r.Account, &r.ClientID, &r.ClientName, &r.Factories, &r.Scope, &r.Created, &r.Revoked); err != nil {
+			return nil, err
+		}
+		r.Created, r.Revoked, r.Factories = r.Created.UTC(), r.Revoked.UTC(), list(r.Factories)
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }

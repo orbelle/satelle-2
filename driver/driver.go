@@ -48,7 +48,7 @@ import (
 
 // Driver is one host's driver over one factory's ledger.
 type Driver struct {
-	Factory *factory.Factory
+	Factory Ledger
 	// Control is the control repository's root (its .satelle/ holds the
 	// policy and runtime/).
 	Control string
@@ -111,6 +111,8 @@ type Driver struct {
 	// ProbeTimeout bounds one run of an agent's probe (default
 	// DefaultProbeTimeout, recover.go).
 	ProbeTimeout time.Duration
+	Host         string
+	Pull         func(context.Context) error
 	Scratch      string
 	TrimEvery    time.Duration
 
@@ -118,13 +120,17 @@ type Driver struct {
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
 	settings      kernel.Driver        // the [driver] table the last sweep applied
 	settingsKnown bool
+	revision      string
 	own           map[string]*owned // item -> the session this driver supervises
 	reviewing     map[string]bool   // items whose judge station is being reviewed
 	sessions      judge.Sessions    // the reviewer sessions of every review, under max_reviewers
 	tried         map[string]time.Time
+	opening       map[string]bool
 	priors        map[string]factory.PolicyDefs // earlier policy revisions read for reconciliation
 	training      bool
 	checking      map[string]bool
+	improving     map[string]bool
+	improveTried  map[string]time.Time
 	token         string
 	wg            sync.WaitGroup
 	// draining is set by Drain: no new work is started, and Serve returns
@@ -200,6 +206,10 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 		}
 		if d.Reload != nil && ctx.Err() == nil && !d.drainingNow() {
 			if settings, ok := d.driverSettings(); ok {
+				d.Reload.revision = d.appliedRevision()
+				if d.Reload.OnHold == nil {
+					d.Reload.OnHold = d.recordReloadHold
+				}
 				if d.window() == nil {
 					d.selfUpdate(run)
 				}
@@ -314,10 +324,8 @@ func (d *Driver) Supervised() []string {
 	return out
 }
 
-// items lists the placed kernel items: stories in the order raised, then
-// other kinds by ID.
 func items(s *factory.State) []*factory.Item {
-	out := s.Stories()
+	out := s.Queue()
 	var other []*factory.Item
 	for _, it := range s.Items {
 		if it.Kind != "" && it.Kind != factory.StoryKind {
@@ -426,8 +434,7 @@ func (d *Driver) id() string {
 	if d.token == "" {
 		d.token = rand.Text()[:8]
 	}
-	host, _ := os.Hostname()
-	return fmt.Sprintf("%s:%d:%s", host, os.Getpid(), d.token)
+	return fmt.Sprintf("%s:%d:%s", d.host(), os.Getpid(), d.token)
 }
 
 // Sweep is one pass (SPEC 8.1): lapsed leases, then each placed item by
@@ -449,6 +456,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		return fmt.Errorf("applied policy %s: %w", short(s.Policy.Revision), err)
 	}
 	d.setSettings(pol.Driver)
+	d.setAppliedRevision(s.Policy.Revision)
 	d.sweepScratch(&pol.Process)
 	d.trimCaches(pol.Driver)
 	d.dropFinishedStoryFiles(s)
@@ -463,6 +471,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	// lease are adopted (or settled at once when gone) before anything is
 	// counted or lapsed.
 	d.adoptLeft(ctx, s, pol, now)
+	d.settleSuperseded(ctx, s)
 	for _, it := range items(s) {
 		l := it.Lease
 		if l == nil || l.Interactive || l.Train || l.Until > now || d.supervising(it.ID) {
@@ -487,6 +496,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	if s, err = f.Snapshot(); err != nil {
 		return err
 	}
+	d.openPullRequests(ctx, s, pol)
 	blockers := s.ApplyBlockers()
 	// Performer sessions take the max_parallel slots; reviewer sessions do
 	// not: a review run counts against max_reviewers only, so coding never
@@ -540,7 +550,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		return true
 	}
 	set, setErr := pol.LauncherSet()
-	host, _ := os.Hostname()
+	host := d.host()
 	for _, it := range items(s) {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -555,6 +565,15 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		if it.Hold != nil && it.Hold.Obligation == factory.LaunchFailed {
 			d.releaseLaunchHold(pol, it)
 			continue // worked from the next sweep, once released
+		}
+		if it.AwaitsAssessment() {
+			if !d.reviewingNow(it.ID) && d.reviews() < reviewLimit {
+				d.assess(ctx, pol, it)
+			}
+			continue
+		}
+		if w := it.CheckWait; w != nil && w.Gate == "andon" {
+			continue
 		}
 		if it.Station == "" || it.Done || it.Cancelled || it.Hold != nil || d.reviewingNow(it.ID) || d.checkingNow(it.ID) ||
 			it.Lease != nil && (it.Lease.Until > now || !it.Lease.Interactive) {
@@ -635,8 +654,13 @@ func (d *Driver) Sweep(ctx context.Context) error {
 			}
 			// The station at the item's effective risk (SPEC 22.3): the
 			// selection, a wait's performers and the prompt all use it.
-			sel, st := SelectItem(&pol.Process, s, it, st, running, d.installed, s.Cooling(host, f.Now()))
+			sp := d.planStart(pol, s, it, risked)
+			sel, st := SelectSized(&pol.Process, s, it, st, running, d.installed, s.Cooling(host, f.Now()), d.fitter(pol, set, it, sp))
+			sp.record(&sel)
 			if sel.Chosen == "" {
+				if d.holdOverLimit(pol, it, st, sel, sp) {
+					continue
+				}
 				if reset, cooling := sel.Unavailable(); cooling {
 					d.waitUnavailable(s, &pol.Process, it, st, sel, reset)
 				} else {
@@ -659,8 +683,7 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		case st.Action == "apply" && s.Pending != nil && s.Pending.Via == it.ID:
 			d.wait(it, fmt.Sprintf("its policy apply of %s is pending; the driver applies it once no presentation made before it waits on its gates", short(s.Pending.Revision)))
 		case st.Action == "apply":
-			// A person lands a substrate item (satelle land) in this build.
-			d.wait(it, "the apply action is not built yet; a person with role owner runs satelle land "+it.ID)
+			d.wait(it, ApplyWaitCause(it.ID, s.LandedRevision(it.ID)))
 		case st.Action != "":
 			d.hold(it, fmt.Sprintf("the %s action is not built yet", st.Action))
 		case st.Wait != "":
@@ -668,9 +691,18 @@ func (d *Driver) Sweep(ctx context.Context) error {
 		}
 	}
 	if !d.halted(ctx) {
+		d.improve(ctx, s, pol)
 		d.applyPending(pol)
 	}
 	return nil
+}
+
+func ApplyWaitCause(id, landed string) string {
+	rev := "REV"
+	if landed != "" {
+		rev = landed
+	}
+	return "the apply action is not built yet; an orchestrator, or a person with role owner, runs SATELLE_ITEM=" + id + " satelle policy apply " + rev + " --when-clear"
 }
 
 // train starts a pass of the trains unless one still runs, the driver
@@ -795,10 +827,7 @@ func (d *Driver) runChecks(ctx context.Context, it *factory.Item, expect gate.Ex
 		d.logf("%s: gates at %s: %v", it.ID, it.Station, err)
 		return
 	}
-	summary := ""
-	for _, r := range results {
-		summary += fmt.Sprintf(" %s=%s", r.Gate, r.Result)
-	}
+	summary := gatesSummary(results)
 	after, _ := d.Factory.Snapshot()
 	where := ""
 	if after != nil {
@@ -817,6 +846,20 @@ func (d *Driver) runChecks(ctx context.Context, it *factory.Item, expect gate.Ex
 		}
 	}
 	d.logf("%s: gates at %s:%s%s", it.ID, it.Station, summary, where)
+}
+
+// gatesSummary is the serve log's account of a suite: each gate and its
+// result, and for a queue wait the resource and how many of its slots are
+// busy.
+func gatesSummary(results []factory.CheckResult) string {
+	summary := ""
+	for _, r := range results {
+		summary += fmt.Sprintf(" %s=%s", r.Gate, r.Result)
+		if r.Slots != nil {
+			summary += fmt.Sprintf(" (%s on %s)", r.Cause, r.Slots)
+		}
+	}
+	return summary
 }
 
 // judge asks the Judge about a judge or approval station. Through this
@@ -859,22 +902,23 @@ func (d *Driver) judge(ctx context.Context, p *kernel.Process, it *factory.Item,
 
 // launched is the session.launch evidence.
 type launched struct {
-	Agent     string   `json:"agent"`
-	Principal string   `json:"principal,omitempty"`
-	Harness   string   `json:"harness,omitempty"`
-	Model     string   `json:"model,omitempty"`
-	Session   string   `json:"session"`
-	Launcher  string   `json:"launcher"`
-	Fallback  string   `json:"fallback,omitempty"`
-	Alive     []string `json:"alive,omitempty"`
-	Stop      []string `json:"stop,omitempty"`
-	Prompt    string   `json:"prompt"`
-	Context   string   `json:"context"`
-	Log       string   `json:"log"`
-	Situation string   `json:"situation"`
-	Worktree  string   `json:"worktree"`
-	Branch    string   `json:"branch"`
-	Base      string   `json:"base"`
+	Agent     string        `json:"agent"`
+	Principal string        `json:"principal,omitempty"`
+	Harness   string        `json:"harness,omitempty"`
+	Model     string        `json:"model,omitempty"`
+	Session   string        `json:"session"`
+	Launcher  string        `json:"launcher"`
+	Fallback  string        `json:"fallback,omitempty"`
+	Alive     []string      `json:"alive,omitempty"`
+	Stop      []string      `json:"stop,omitempty"`
+	Prompt    string        `json:"prompt"`
+	Context   string        `json:"context"`
+	Log       string        `json:"log"`
+	Situation string        `json:"situation"`
+	Worktree  string        `json:"worktree"`
+	Branch    string        `json:"branch"`
+	Base      string        `json:"base"`
+	Start     *kernel.Start `json:"start,omitempty"`
 }
 
 // setRun records a session state change, logging a failure.
@@ -896,7 +940,7 @@ func (d *Driver) setRun(id string, epoch uint64, state string, group int, why st
 // exited unstarted, and a launcher's start is probed only after its start
 // command could no longer be running.
 func (d *Driver) probeRun(ctx context.Context, r *factory.Run) state {
-	if foreign(r.Driver) {
+	if d.foreign(r.Driver) {
 		// Another host's process group, pid or launcher is not this host's
 		// to probe or stop.
 		return unknown
@@ -945,10 +989,9 @@ func pidState(pid int) state {
 
 // foreign reports whether a recorded driver (host:pid:token) names another
 // host. A record without one is taken as this host's.
-func foreign(driver string) bool {
+func (d *Driver) foreign(driver string) bool {
 	host, _, _ := strings.Cut(driver, ":")
-	me, _ := os.Hostname()
-	return host != "" && host != me
+	return host != "" && host != d.host()
 }
 
 // starter is whether the process that recorded a session's start still
@@ -962,7 +1005,7 @@ func (d *Driver) starter(id string) state {
 	host, rest, _ := strings.Cut(id, ":")
 	pidText, _, _ := strings.Cut(rest, ":")
 	pid, err := strconv.Atoi(pidText)
-	if me, _ := os.Hostname(); host != me || err != nil || pid <= 0 {
+	if host != d.host() || err != nil || pid <= 0 {
 		return unknown
 	}
 	return pidState(pid)
@@ -978,6 +1021,10 @@ func (d *Driver) starter(id string) state {
 func (d *Driver) reconcile(ctx context.Context, it *factory.Item) (bool, string) {
 	r := it.Run
 	if !r.Unresolved() {
+		return true, ""
+	}
+	if d.supersedes(it) {
+		d.logf("%s: session %s (epoch %d) of host %s is left to its host; this host's claim supersedes it", it.ID, r.Session, r.Epoch, r.Host())
 		return true, ""
 	}
 	var st state
@@ -1054,6 +1101,10 @@ func (d *Driver) treeSafe(pol *policy.Policy, it *factory.Item) (bool, string) {
 func (d *Driver) dispatch(ctx context.Context, pol *policy.Policy, set kernel.LauncherSet, s *factory.State, it *factory.Item, st kernel.Station, sel Selection) bool {
 	evidence, _ := json.Marshal(sel)
 	claimed, err := d.Factory.Claim(sel.Principal, factory.Claim{Item: it.ID, Selection: string(evidence)})
+	if errors.Is(err, factory.ErrLeased) {
+		d.logf("%s: %s selected, but the story is leased elsewhere; no session is started: %v", it.ID, sel.Chosen, err)
+		return false
+	}
 	if err != nil {
 		d.logf("%s: claim for %s: %v", it.ID, sel.Chosen, err)
 		return false
@@ -1177,6 +1228,14 @@ const (
 )
 
 func (d *Driver) fate(id string, epoch uint64) fate {
+	if d.Pull != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err := d.Pull(ctx)
+		cancel()
+		if err != nil {
+			d.logf("%s: the hub's record of epoch %d cannot be read: %v", id, epoch, err)
+		}
+	}
 	s, err := d.Factory.Snapshot()
 	if err != nil {
 		return fateExpired
@@ -1248,22 +1307,16 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		return
 	}
 
-	// The context, also the prompt (SPEC 8.2), recorded as a blob.
-	failures := lastReturn(before, f, id)
-	brief := Brief{Factory: cmp.Or(pol.Name, s.Policy.Name), Policy: pol, Control: d.Control, Item: cur, Station: it.Station, Risk: st.Risk,
-		Worktree: w.Path, Situation: situation(before, id, failures), Findings: failures}
-	if brief.Situation == Resume {
-		brief.LogTail = logTail(d.previousLog(before, id, epoch))
-	}
-	prompt := brief.Prompt()
+	brief := d.brief(pol, before, cur, st, w.Path, epoch)
+	prompt, start := brief.Compose()
 	digest, err := f.PutBlob([]byte(prompt))
 	if err != nil {
 		fail("the prompt cannot be stored: " + err.Error())
 		return
 	}
-	name := fmt.Sprintf("%s-%d", id, epoch)
-	contextPath := filepath.Join(d.runtime(), "context", name+".md")
-	logPath := filepath.Join(d.runtime(), "logs", name+".log")
+	vars, contextPath := d.sessionVars(it, epoch, w.Path, agent)
+	logPath := vars.Log
+	name := vars.Session
 	for _, p := range []string{contextPath, logPath} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			fail(err.Error())
@@ -1280,8 +1333,10 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		return
 	}
 	defer logFile.Close()
-	vars := Vars{Session: name, Dir: w.Path, Context: contextPath, Log: logPath, Model: agent.Model, Item: id, Epoch: epoch}
-	vars.promptVars(agent.Launch, prompt, contextPath)
+	if over := agent.OverPrompt(start.Total); over != "" {
+		fail(start.Refusal(over) + "; not launched")
+		return
+	}
 	if slices.ContainsFunc(agent.Launch, func(a string) bool { return strings.Contains(a, "{settings}") }) {
 		settings, err := hook.LaunchSettings(d.Control, pol, d.Origin)
 		if err != nil {
@@ -1290,14 +1345,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		}
 		vars.Settings = settings
 	}
-	env := []string{"SATELLE_ITEM=" + id, fmt.Sprintf("SATELLE_EPOCH=%d", epoch), "SATELLE_SESSION=" + name}
-	if d.Bin != "" {
-		// The session's satelle is this driver's binary, first on PATH, so
-		// a satelle of another major version earlier on the host's PATH is
-		// never the one it runs (x01 D4), even when this binary is named
-		// satelle-2 beside a 1.x satelle (SessionPATH).
-		env = append(env, "SATELLE_BIN="+d.Bin, "PATH="+SessionPATH(d.Control, d.Bin, os.Getenv("PATH")))
-	}
+	env := d.sessionEnv(id, epoch, name, vars.Settings)
 	if d.Credentials != nil && !k.lost() && ctx.Err() == nil {
 		path, err := d.writeCredential(ctx, principal, id, epoch)
 		if err != nil {
@@ -1316,11 +1364,19 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		return
 	}
 	launcher, fallback, why := Choose(set, agent, d.installed)
-	plan := Resolve(launcher, agent, vars, env)
+	fit := FitLaunch(launcher, agent, vars, prompt, contextPath, env, os.Environ())
+	start.Exec, start.Delivery = fit.Exec, fit.Delivery
+	if fit.Refused != "" {
+		fail(start.Refusal(fit.Refused) + "; not launched")
+		return
+	}
+	vars = fit.Vars
+	plan := fit.Plan
 	plan.Fallback = why
 	fb := Resolve(fallback, agent, vars, env)
 	rec := launched{Agent: agentName, Principal: principal, Harness: agent.Harness, Model: agent.Model, Session: name,
-		Prompt: digest, Context: contextPath, Log: logPath, Situation: string(brief.Situation), Worktree: w.Path, Branch: w.Branch, Base: base}
+		Prompt: digest, Context: contextPath, Log: logPath, Situation: string(brief.Situation), Worktree: w.Path, Branch: w.Branch, Base: base,
+		Start: &start}
 	record := func(p Plan) error {
 		rec.Launcher, rec.Fallback, rec.Alive, rec.Stop = p.Launcher, p.Fallback, p.Alive, p.Stop
 		return f.RecordLaunch(id, epoch, factory.Run{Session: name, Launcher: p.Launcher, Alive: p.Alive, Stop: p.Stop, Dir: w.Path, Driver: d.id()}, rec)
@@ -1407,15 +1463,24 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 	// settles a lease the session left without satelle done.
 	stopped := func(st state, why string, exit error) {
 		k.stop()
+		fate := d.fate(id, epoch)
+		recorded := false
 		switch st {
 		case absent:
-			d.setRun(id, epoch, factory.RunStopped, 0, why)
+			recorded = d.setRun(id, epoch, factory.RunStopped, 0, why)
 		case live:
 			d.setRun(id, epoch, factory.RunLive, 0, "could not be stopped")
 		default:
 			d.setRun(id, epoch, factory.RunUnknown, 0, why)
 		}
-		if d.fate(id, epoch) != fateExpired {
+		if d.supersededRun(id, epoch) {
+			d.logf("%s: superseded session %s ended (%s)", id, name, st)
+			if recorded {
+				d.orphan(id, epoch)
+			}
+			return
+		}
+		if fate != fateExpired {
 			_ = worktree.Remove(d.runtime(), id, epoch)
 			d.dropCredential(id, epoch)
 			d.logf("%s: session %s ended (%s)", id, name, st)
@@ -1464,8 +1529,8 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 				d.setRun(id, epoch, factory.RunStopping, 0, "its lease was settled elsewhere")
 				st := proc.terminate(ctx)
 				d.logf("%s: lease epoch %d was settled elsewhere; stopped session %s (%s)", id, epoch, name, st)
-				if st == absent {
-					d.setRun(id, epoch, factory.RunStopped, 0, "stopped after its lease was settled")
+				if st == absent && d.setRun(id, epoch, factory.RunStopped, 0, "stopped after its lease was settled") && d.supersededRun(id, epoch) {
+					d.orphan(id, epoch)
 				}
 			}
 			return
@@ -1501,14 +1566,6 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 			}
 		}
 	}
-}
-
-// previousLog is the log of the item's last session before epoch.
-func (d *Driver) previousLog(s *factory.State, id string, epoch uint64) string {
-	if epoch < 2 {
-		return ""
-	}
-	return filepath.Join(d.runtime(), "logs", fmt.Sprintf("%s-%d.log", id, s.Items[id].Epoch))
 }
 
 // memberPlace is where member's checkout and worktree root are on this

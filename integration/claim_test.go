@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/pelletier/go-toml/v2"
@@ -25,7 +26,7 @@ func hubSettings(t *testing.T, repo string) (policy.HubSettings, string) {
 	return s, string(raw)
 }
 
-// AC3: against satelle-dev on an empty volume, satelle login stores the
+// AC3: against satelle-server on an empty volume, satelle login stores the
 // credential under (<base>/v1, configured principal) from the token
 // response and does not join; satelle hub seed URL then seeds with that
 // credential (no hub token add, no tokens/ uploaded), retires the local
@@ -95,7 +96,7 @@ func TestSeedBySignIn(t *testing.T) {
 		t.Error("AC5: a second hub seed succeeded")
 	}
 	if strings.Contains(d.logs.String(), creds[0].AccessToken) {
-		t.Error("the access token appears in satelle-dev's log")
+		t.Error("the access token appears in satelle-server's log")
 	}
 }
 
@@ -113,8 +114,8 @@ func TestHubInitBySignIn(t *testing.T) {
 	commit(t, repo, "satelle")
 	clone := filepath.Join(testutil.TempDir(t), "press")
 	git(t, repo, "clone", "-q", repo, clone)
-	if _, err := os.Stat(filepath.Join(clone, ".satelle", "runtime", "state.json")); !os.IsNotExist(err) {
-		t.Fatalf("the fresh clone holds a local ledger: %v", err)
+	if held, err := factory.HasLedger(filepath.Join(clone, ".satelle", "runtime")); err != nil || held {
+		t.Fatalf("the fresh clone holds a local ledger: %v %v", held, err)
 	}
 	d := startDevHubOn(t, testutil.TempDir(t), owner)
 	base := d.ts.URL
@@ -170,7 +171,7 @@ func TestHostingDocumentsClaim(t *testing.T) {
 		"never reads\n`SATELLE_SEED_TOKEN`", "`503` `awaiting owner`", "**pending owner**",
 		"`GET /v1/seed`, `POST /v1/seed/sha256:<digest>`", "`POST /v1/init`",
 		"`401` without a valid bearer and `403` to any\n  account but the pending owner",
-		"no\n  `tokens/` directory", "unless\n  satelle-dev was started with `--token-files`",
+		"no\n  `tokens/` directory", "unless\n  satelle-server was started with `--token-files`",
 		"roles `owner`, `operator` and `intake`", "seeding never reopens",
 		"satelle hub seed \"$URL\" [--ca FILE]", "`satelle hub init \"$URL\"`",
 	} {
@@ -179,6 +180,6 @@ func TestHostingDocumentsClaim(t *testing.T) {
 		}
 	}
 	if strings.Contains(doc, "it refuses an empty volume until claiming by sign-in") {
-		t.Error("AC7: docs/HOSTING.md still says satelle-dev refuses an empty volume")
+		t.Error("AC7: docs/HOSTING.md still says satelle-server refuses an empty volume")
 	}
 }

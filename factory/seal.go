@@ -63,7 +63,14 @@ func StubOf(it *Item) Stub {
 func (st Stub) Digest() string { return sha256Of(st) }
 
 // ItemDigest is "sha256:" + hex(sha256(JSON of the item as stored)).
-func ItemDigest(it *Item) string { return sha256Of(it) }
+func ItemDigest(it *Item) string {
+	b, err := it.storedJSON()
+	if err != nil {
+		panic(err)
+	}
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
 
 func sha256Of(v any) string {
 	b, err := json.Marshal(v)
@@ -109,20 +116,20 @@ func (m Manifest) CheckStub(st Stub) error {
 	return nil
 }
 
-// sealHeader is the state's header: the state without Items, Events,
-// Integrity and Manifest. The shadowing nil fields are omitted, so every
-// other field of State is in it, in State's order.
-type sealHeader struct {
-	*State
-	Items, Events, Integrity, Manifest *struct{} `json:",omitempty"`
-}
+var unsealedMembers = []string{"Items", "Events", "Integrity", "Manifest"}
 
 func headerJSON(s *State) []byte {
-	b, err := json.Marshal(sealHeader{State: s})
+	c := *s
+	c.Items, c.Events, c.Manifest, c.Integrity = nil, nil, nil, ""
+	b, err := json.Marshal(c)
 	if err != nil {
-		panic(err) // JSON data types only
+		panic(err)
 	}
-	return b
+	ms, err := objectMembers(b)
+	if err != nil {
+		panic(err)
+	}
+	return encodeObject(slices.DeleteFunc(ms, func(m member) bool { return slices.Contains(unsealedMembers, m.name) }))
 }
 
 // seal2 is "sha256:" + hex(sha256("seal 2\n" || head || "\n" || header ||
@@ -201,4 +208,21 @@ func VerifyPartial(head Head, s *State, stubs []Stub) error {
 		}
 	}
 	return nil
+}
+
+func Resealed(s *State, version int) *State {
+	c := *s
+	if max(s.Seal, 1) == version {
+		return &c
+	}
+	_, head := s.Head()
+	c.Manifest, c.Integrity, c.Seal = nil, "", 0
+	if version == SealVersion {
+		c.Seal = SealVersion
+		c.Manifest = ManifestOf(c.Items)
+		c.Integrity = seal2(head, headerJSON(&c), c.Manifest)
+		return &c
+	}
+	c.Integrity = integrityAt(&c, head)
+	return &c
 }

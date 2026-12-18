@@ -304,12 +304,18 @@ func wayStart(flow kernel.Flow, route []string, presenting string, cur int) int 
 // satelle at the item's epoch binding its confirmed tip and base to the
 // applied policy, so ReviewPresentation accepts it.
 func (f *Factory) RecordReconcile(before *State, r Reconcile) error {
+	return f.RecordReconcileAt(PreconditionOf(before, r.Item), r)
+}
+
+func (f *Factory) RecordReconcileAt(pre Precondition, r Reconcile) error {
 	return f.update(func(s *State) error {
 		it := s.Items[r.Item]
 		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || it.Station != r.Station || !s.Blank ||
-			s.Policy == nil || before == nil || before.Policy == nil || s.Policy.Revision != before.Policy.Revision ||
-			s.Policy.Revision != r.Policy || s.HubID != before.HubID || !SameItem(it, before.Items[r.Item]) {
+			s.Policy == nil || s.Policy.Revision != r.Policy {
 			return errChanged
+		}
+		if err := pre.Check(s, r.Item); err != nil {
+			return err
 		}
 		p, ok := s.LastPresentation(r.Item)
 		if !ok || p.Seq != r.Presented || p.Policy == s.Policy.Revision || !currentButPolicy(it, p) ||
@@ -353,6 +359,7 @@ func (f *Factory) RecordReconcile(before *State, r Reconcile) error {
 // check station re-presenting, or one before it) still routes the item
 // back there (LastPresentation, changedOnTheWay).
 func (s *State) represent(it *Item, stale Presentation) Presentation {
+	s.keepOrigin(it)
 	np := Presentation{Station: it.Station, Revision: it.Git.Pushed, Base: it.Git.Base, Policy: s.Policy.Revision, By: "satelle", Epoch: it.Epoch}
 	ev := map[string]any{
 		"epoch": it.Epoch, "revision": np.Revision, "base": np.Base, "policy": np.Policy, "branch": it.Git.Branch,
@@ -368,16 +375,10 @@ func (s *State) represent(it *Item, stale Presentation) Presentation {
 // ErrReturn refuses satelle return.
 var ErrReturn = errors.New("return is refused")
 
-// Return is satelle return ITEM --to STATION --why REASON: a person with
-// role owner moves an active, unleased, unheld item back to an earlier
-// station of its workflow's route. Its wait and presentation are cleared
-// and an item.return is recorded by the owner with from, to, why and round
-// 0: no rework round is spent. A lease that expired is fenced (the epoch
-// advances); a live one refuses.
 func (f *Factory) Return(actor, id, to, why string) error {
 	why = strings.TrimSpace(why)
 	return f.update(func(s *State) error {
-		if err := requirePerson(s.Authority, actor, "owner", "return"); err != nil {
+		if err := s.orchestrates(actor, "return", "", false); err != nil {
 			return fmt.Errorf("%w: %w", ErrReturn, err)
 		}
 		if why == "" {

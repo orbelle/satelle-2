@@ -6,7 +6,7 @@ import (
 	"github.com/orbelle/satelle/v2/web/assets"
 )
 
-// TestStaticAssets is AC7 (sto_eb06a162): satelle-dev serves the shared
+// TestStaticAssets is AC7 (sto_eb06a162): satelle-server serves the shared
 // web/assets files under /static/ at their hashed names, without sign-in,
 // with the long cache lifetime.
 func TestStaticAssets(t *testing.T) {

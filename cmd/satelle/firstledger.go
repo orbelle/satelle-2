@@ -44,7 +44,8 @@ func (l *legacyInstall) Error() string {
 			fmt.Fprintf(&b, "  %s   1.x hooks\n", f)
 		}
 	}
-	b.WriteString("Then: satelle init for a new factory, or commit the Satelle 2 substrate and run satelle init --first-ledger (satelle help start).")
+	b.WriteString("Then: satelle init for a new factory, or commit the Satelle 2 substrate and run satelle init --first-ledger (satelle help start).\n")
+	b.WriteString("This repository awaits migration: an agent ports its process by reviewing the 1.x .satelle against the Satelle 2 substrate, and satelle migrate repo --plan lists the open 1.x stories that satelle migrate repo carries into the inbox.")
 	return b.String()
 }
 
@@ -132,7 +133,11 @@ func initFirstLedger(root string) error {
 	if !tracked(control, settingsPath) {
 		return fmt.Errorf("%s is not tracked: init --first-ledger starts a ledger from a committed substrate, so commit .satelle/ first; init --first-ledger made no changes", settingsPath)
 	}
-	if existing := existingLedger(control, project, s); existing != "" {
+	existing, err := existingLedger(control, project, s)
+	if err != nil {
+		return err
+	}
+	if existing != "" {
 		return refused(fmt.Errorf("%s, so init --first-ledger made no changes: a factory has one ledger. Check this host with satelle factory doctor", existing))
 	}
 	if strings.TrimSpace(s.Name) == "" {
@@ -166,7 +171,7 @@ func initFirstLedger(root string) error {
 	}
 	fmt.Printf("Created the first ledger of factory %q at %s from the substrate at %s: ledger schema %d, hub %s, owner %s (person: %s). No tracked file changed.\n",
 		s.Name, runtimeDir, short(p.Revision), state.Schema, state.HubID, owner.Name, strings.Join(factory.OwnerRoles, ", "))
-	if exec.Command("git", "-C", control, "check-ignore", "-q", "--", filepath.Join(runtimeDir, "state.json")).Run() != nil {
+	if exec.Command("git", "-C", control, "check-ignore", "-q", "--", filepath.Join(runtimeDir, factory.LedgerDB)).Run() != nil {
 		fmt.Println("warning: Git does not ignore .satelle/runtime/; add /runtime/ to .satelle/.gitignore in a process story, so the ledger is never committed")
 	}
 	fmt.Println("This host is the factory's hub until the owner seeds the ledger at a hub URL (satelle hub seed URL).")
@@ -181,18 +186,18 @@ func initFirstLedger(root string) error {
 // from this checkout ("" when none): a hub this checkout or the repository's
 // main worktree has joined, a hub satelle.toml names, or a local ledger or
 // joined replica under runtime/ in either.
-func existingLedger(control, project string, s *settings) string {
+func existingLedger(control, project string, s *settings) (string, error) {
 	projects := []string{project}
 	if main := mainWorktree(control); main != "" && !sameDir(main, control) {
 		projects = append(projects, filepath.Join(main, ".satelle"))
 	}
 	for _, p := range projects {
 		if joined := joinedHub(p); joined != "" {
-			return joined
+			return joined, nil
 		}
 	}
 	if s.Hub != "" {
-		return fmt.Sprintf("satelle.toml names the factory's hub %s, so its ledger is there: join it with satelle login %s, then satelle factory setup", s.Hub, s.Hub)
+		return fmt.Sprintf("satelle.toml names the factory's hub %s, so its ledger is there: join it with satelle login %s, then satelle factory setup", s.Hub, s.Hub), nil
 	}
 	for _, p := range projects {
 		dir := filepath.Join(p, "runtime")
@@ -201,15 +206,18 @@ func existingLedger(control, project string, s *settings) string {
 		}
 		if _, err := os.Lstat(filepath.Join(dir, "replica")); err == nil {
 			return fmt.Sprintf("%s holds a replica of the factory's hub ledger (%s), so its ledger is at that hub: restore %s and check this host with satelle factory doctor",
-				dir, filepath.Join(dir, "replica"), filepath.Join(p, "hub.local.toml"))
+				dir, filepath.Join(dir, "replica"), filepath.Join(p, "hub.local.toml")), nil
 		}
 		state, _, err := replica.Peek(dir)
-		if err != nil {
-			return fmt.Sprintf("%s already holds a ledger (unreadable: %v)", dir, err)
+		if factory.IsNewerLedger(err) {
+			return "", err
 		}
-		return fmt.Sprintf("%s already holds this factory's ledger (hub %s)", dir, state.HubID)
+		if err != nil {
+			return fmt.Sprintf("%s already holds a ledger (unreadable: %v)", dir, err), nil
+		}
+		return fmt.Sprintf("%s already holds this factory's ledger (hub %s)", dir, state.HubID), nil
 	}
-	return ""
+	return "", nil
 }
 
 // joinedHub says the checkout whose .satelle/ is project has joined a hub
@@ -227,11 +235,8 @@ func joinedHub(project string) string {
 	return fmt.Sprintf("the checkout at %s has joined the factory's hub %s (%s), so its ledger is there", filepath.Dir(project), url, path)
 }
 
-// holdsLedger reports whether runtime directory dir holds a local ledger
-// (state.json) or a joined replica (replica/, or .previous mid-publish),
-// rather than only machine files such as hook-binary.
 func holdsLedger(dir string) bool {
-	for _, name := range []string{"state.json", "replica", ".previous"} {
+	for _, name := range []string{factory.LedgerDB, "state.json", "replica", ".previous"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
 			return true
 		}
@@ -305,7 +310,7 @@ func firstSteps(p *policy.Policy, owner factory.Owner) []string {
 	return append(out,
 		"satelle validate --rev HEAD --plan   the substrate against these grants",
 		"satelle policy apply "+main+"   the owner applies the first policy",
-		"satelle factory setup --clone   member checkouts and harness rules on this host",
+		"satelle factory setup   member checkouts and harness rules on this host",
 		"satelle factory doctor   checks the host")
 }
 

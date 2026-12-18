@@ -24,7 +24,7 @@ func fixture() frame.Frame {
 			{ID: "sto_00000001", Title: "Retry", State: "waiting", Station: "unit", Route: route, Waiting: &wait},
 			{ID: "sto_00000002", Title: "Scope", State: "held", Station: "pr", Route: route, Obligation: "diff",
 				Hold: &frame.Hold{Station: "pr", Reason: "diff touched cmd/", Recovery: "fix the cause"}},
-			{ID: "sto_00000004", Title: "Shelved", State: "held", Station: "code", Route: route, Obligation: "parked",
+			{ID: "sto_00000004", Title: "Shelved", State: "parked", Station: "code", Route: route, Obligation: "parked",
 				Hold: &frame.Hold{Station: "code", Reason: "waiting on vendor", Parked: true}},
 			{ID: "sto_00000003", Title: "Queued", State: "queued"},
 		},
@@ -99,7 +99,7 @@ func backlog(n int) frame.Frame {
 		case 0:
 			s.State, s.Station = "done", "done"
 		case 1:
-			s.State, s.Obligation = "held", "parked"
+			s.State, s.Obligation = "parked", "parked"
 			s.Hold = &frame.Hold{Station: "backlog", Reason: "later", Parked: true}
 		}
 		f.Stories = append(f.Stories, s)
@@ -339,5 +339,44 @@ func TestAC7QueuedLineWrapsSoEverySlotHolderIsShown(t *testing.T) {
 				t.Fatalf("AC7: width %d: holder %s is hidden:\n%s", width, h, got)
 			}
 		}
+	}
+}
+
+func TestAC4StatusGivesAQueueWaitsResourceAndBusySlotsWhole(t *testing.T) {
+	f := fixture()
+	wait := "unit: queue on go-test, 4 of 4 slots busy"
+	f.Stories[2].Waiting = &wait
+	out := strings.Join(Render(f, View{}, 80, 0), "\n")
+	if !strings.Contains(out, "\n    waits: unit: queue on go-test, 4 of 4 slots busy\n") {
+		t.Fatalf("AC4: status lacks the whole queue wait:\n%s", out)
+	}
+	short := fixture()
+	if out := strings.Join(Render(short, View{}, 80, 0), "\n"); strings.Contains(out, "waits:") {
+		t.Fatalf("a wait that fits its line is repeated:\n%s", out)
+	}
+}
+
+func TestAC4StatusGivesAQueueWaitingCandidatesResourceAndBusySlotsWhole(t *testing.T) {
+	f := fixture()
+	f.Candidates = []frame.Candidate{{ID: "cnd_1a2b3c4d", Member: "self", Workflow: "release", Station: "integration-tests", State: "waiting",
+		Waiting: "integration: queue on go-test, 4 of 4 slots busy"}}
+	out := strings.Join(Render(f, View{}, 80, 0), "\n")
+	if !strings.Contains(out, "\n    waits: integration: queue on go-test, 4 of 4 slots busy") {
+		t.Fatalf("AC4: status lacks the candidate's whole queue wait:\n%s", out)
+	}
+	f.Candidates[0].Waiting = "queue"
+	if out := strings.Join(Render(f, View{}, 80, 0), "\n"); strings.Contains(out, "waits:") {
+		t.Fatalf("a candidate wait that fits its line is repeated:\n%s", out)
+	}
+}
+
+func TestAC1TheHeaderNamesTheMemberAfterTheFactoryWhenAMemberCheckoutResolvedIt(t *testing.T) {
+	base := frame.Frame{Factory: "press", Policy: "abcdef123", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all"}
+	if got := Render(base, View{}, 120, 0)[0]; got != "press  policy abcdef  observe  hub ok  all" {
+		t.Fatalf("control checkout header: %q", got)
+	}
+	base.Member = "docs"
+	if got := Render(base, View{}, 120, 0)[0]; got != "press  member docs  policy abcdef  observe  hub ok  all" {
+		t.Fatalf("member checkout header: %q", got)
 	}
 }

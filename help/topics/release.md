@@ -9,9 +9,10 @@ station or a branch; any workflow may compose the same actions. satelle serve dr
     select   the start station gathers items waiting at another workflow's station (select = { kind, workflow,
              station, min, max, max_wait }), oldest arrival first. select.workflow names that supplying workflow: only
              its items are selected, and the ledger refuses an item of any other. It must be a declared workflow of
-             select.kind declaring select.station and every extract station of the train. It may be left out only
-             when exactly one workflow of select.kind declares select.station; with more, satelle validate refuses
-             the rule as ambiguous, so an unrelated workflow sharing a station name never feeds the train. A
+             select.kind declaring select.station and every extract station of the train. Leave it out only when
+             exactly one workflow of select.kind declares select.station; with more, satelle validate reports the
+             rule as the ambiguous-selection advisory, an error from the release it names (satelle help kaikaku,
+             COMPATIBILITY), since an unrelated workflow sharing a station name would feed the train. A
              candidate opens when min are waiting, when the oldest has waited max_wait, or at once to replace a
              held candidate. One unfinished candidate exists per member main: the
              ledger (the hub, when the factory is joined) refuses a second, so one machine holds the train at a time.
@@ -182,8 +183,9 @@ driver.upgraded (host, from, to, build commit, candidate) and removes the file. 
 the guard script (ExecStartPre), which restores satelle.prev without running the new build and marks the attempt
 rolled back; the restored serve records driver.rolled-back (the to digest, the exit status the service reported)
 and the candidate's fault, removes the file, and does not try that build again until the executable's content
-changes. The user unit is the host's setup (docs/RUN.md); without it serve warns at reload that rollback is best
-effort and satelle doctor reports it.
+changes. The user unit is the host's setup, written by satelle service install once the guard stands beside the
+executable (Type=notify, NotifyAccess=main, WatchdogSec, the guard as ExecStartPre; docs/RUN.md); without it serve
+warns at reload that rollback is best effort and satelle doctor reports it.
 
 INSTALL CONTRACT
 
@@ -218,7 +220,23 @@ SATELLE_BASE, SATELLE_ITEM, SATELLE_BRANCH, and SATELLE_SCRIPTS when the command
 Inherited environment and credentials: the command inherits satelle serve's own environment (every variable except
 SATELLE_*, GIT_DIR and GIT_WORK_TREE), so it pushes with whatever the serve process can use: its SSH agent and keys,
 Git credential helpers, forge tokens such as GH_TOKEN. Satelle adds and checks no credential; give the serve
-process only the access landing needs. Check gates differ: they run with GIT_* and SATELLE_* removed.
+process only the access landing needs. Check gates differ: they run with GIT_* and SATELLE_* removed, then
+given SATELLE_CONTROL (the control checkout), SATELLE_POLICY (the applied policy revision the gate runs under),
+SATELLE_BASE (the revision the change is measured from) and SATELLE_DRIVER_BIN (the satelle running the gate).
+
+A KERNEL CANDIDATE AND THE APPLIED POLICY
+
+A factory whose member builds its own satelle tests each candidate against the policy it will meet: its
+integration command builds the candidate binary and runs satelle validate --candidate on it, for example
+
+    integration = "go test ./... && go build -o \"$TMPDIR/cand\" ./cmd/satelle && \"$SATELLE_DRIVER_BIN\" validate --candidate \"$TMPDIR/cand\""
+
+validate --candidate PATH runs PATH validate --rev REV --json in the control checkout (SATELLE_CONTROL, --control)
+on the applied revision (SATELLE_POLICY, --rev; else the ledger's) and compares its errors with this build's. An
+error this build does not report fails the gate (exit 2) with one SATELLE-FINDING policy-compat line per
+diagnostic, naming the story whose "Merge ID: title" commit the candidate carries since SATELLE_BASE (--base); with
+several, the train's isolation names which, and the story returns with the finding. The rule belongs in an
+advisory first (satelle help kaikaku, COMPATIBILITY).
 
 Scripts: {scripts} and SATELLE_SCRIPTS name a private directory holding .satelle/scripts of the applied policy
 revision, read from the control repository's Git objects (never its working tree) and removed when the command ends,
@@ -257,8 +275,8 @@ EXAMPLE
 
 Across machines: join each machine to the hub (satelle hub join URL --token-file FILE) as a principal with role
 driver and run
-satelle serve there; a joined serve drives only trains, as that principal, and the hub's lock gives each member's
-candidate to one machine while its lease is renewed. A live lease is refused to every other claim, the same
+satelle serve there; a joined serve drives stories and trains, as that principal, and the hub's lock gives each
+member's candidate to one machine while its lease is renewed. A live lease is refused to every other claim, the same
 principal name included; a machine that cannot renew stops its work when the lease lapses and loses the candidate
 to another. The driver role is checked on every step and renewal, so revoking it stops a machine at once.
 

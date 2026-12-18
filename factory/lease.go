@@ -59,6 +59,7 @@ type StoryGit struct {
 	// Presented is the revision satelle done presented at a station, until
 	// the gates of that station take it (stage 5).
 	Presented *Presentation `json:",omitempty"`
+	Origin    uint64        `json:",omitempty"`
 }
 
 // Presentation is a revision presented by satelle done: the revision, at
@@ -126,6 +127,7 @@ func (s *State) stationOf(it *Item) (kernel.Station, bool) {
 
 // claimable explains why actor cannot take a lease on it now ("" when it can).
 func (s *State) claimable(actor string, it *Item, interactive bool, now int64) string {
+	host := s.origin.Host
 	switch {
 	case it == nil:
 		return "no such item"
@@ -135,6 +137,8 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 		return fmt.Sprintf("%s is cancelled", it.ID)
 	case it.Done:
 		return fmt.Sprintf("%s is done", it.ID)
+	case it.AwaitsConfirmation():
+		return fmt.Sprintf("%s waits unconfirmed in the inbox; satelle story confirm %s (role operator or orchestrator) queues it", it.ID, it.ID)
 	case it.Station == "":
 		return fmt.Sprintf("%s is unplaced: no applied workflow carries it yet", it.ID)
 	case it.Hold != nil:
@@ -142,10 +146,13 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 	case it.Lease != nil && it.Lease.Until > now:
 		return fmt.Sprintf("%s is leased by %s (epoch %d) until %s", it.ID, it.Lease.Owner, it.Lease.Epoch,
 			time.UnixMilli(it.Lease.Until).UTC().Format(time.RFC3339))
-	case it.Run.Unresolved():
+	case it.Run.Unresolved() && !it.Run.supersedable(host):
 		// A launched session is confirmed stopped before anyone reuses its
 		// tree, an operator's open as much as the driver's claim.
 		return fmt.Sprintf("%s's session %s (epoch %d) is %s; its tree is reused once it is confirmed stopped", it.ID, it.Run.Session, it.Run.Epoch, it.Run.State)
+	case it.supersededOn(host) != nil:
+		r := it.supersededOn(host)
+		return fmt.Sprintf("%s's session %s (epoch %d) on host %s was superseded by another host's claim and is %s; this host claims %s again once it confirms that session stopped", it.ID, r.Session, r.Epoch, r.Host(), r.State, it.ID)
 	case it.Lease != nil && it.Lease.Dispatched:
 		// A dispatched epoch is settled with exactly one lapse (Lapse) before
 		// anything replaces it: its session may still run in the tree.
@@ -230,9 +237,18 @@ func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
 			s.record("satelle", OpSelected, it.ID, it.Station, c.Selection)
 		}
 		it.CheckWait = nil // a driver wait (no agent yet) ends with the claim
+		if r := it.Run; r.Unresolved() {
+			s.recordEpoch("satelle", OpSuperseded, it.ID, it.Station, r.Epoch, mustJSON(map[string]any{
+				"session": r.Session, "epoch": r.Epoch, "state": r.State, "host": r.Host(), "driver": r.Driver, "by": s.origin.Host}))
+			it.Superseded = append(it.Superseded, *r)
+			it.Run = nil
+		}
 		it.Epoch++
 		it.Lease = &Lease{Owner: owner, Epoch: it.Epoch, Until: now + 1000*LeaseSeconds, Interactive: c.Interactive,
 			Dispatched: c.Selection != "", Dispatcher: dispatcher}
+		if dispatcher != "" {
+			it.Lease.Host = s.origin.Host
+		}
 		if it.Git == nil {
 			it.Git = &StoryGit{Branch: "story/" + it.ID}
 		}
@@ -242,6 +258,7 @@ func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
 			"policy": s.Policy.Revision, "from": it.Git.Pushed, "base": it.Git.Base}
 		if dispatcher != "" {
 			claim["for"] = owner
+			claim["dispatcher"], claim["host"] = dispatcher, it.Lease.Host
 		}
 		s.record(actor, OpClaim, it.ID, it.Station, mustJSON(claim))
 		out = cloneItem(it)
@@ -284,6 +301,7 @@ func cloneItem(it *Item) *Item {
 		r := *it.Run
 		c.Run = &r
 	}
+	c.Superseded = slices.Clone(it.Superseded)
 	c.Fields = maps.Clone(it.Fields)
 	c.Train = it.Train.clone()
 	return &c
@@ -318,6 +336,18 @@ func (s *State) held(actor, id string, epoch uint64, now int64) (*Item, error) {
 	return it, nil
 }
 
+func (s *State) heldOrDispatched(actor, id string, epoch uint64, now int64) (*Item, error) {
+	if it := s.Items[id]; it != nil && it.Lease != nil && it.Lease.Dispatcher != "" && it.Lease.Dispatcher == actor {
+		return s.held(it.Lease.Owner, id, epoch, now)
+	}
+	return s.held(actor, id, epoch, now)
+}
+
+func (s *State) Fenced(actor, id string, epoch uint64, now time.Time) error {
+	_, err := s.heldOrDispatched(actor, id, epoch, now.UnixMilli())
+	return err
+}
+
 // CheckCachedLease rejects a known fence or expiry without contacting the hub.
 // Only a hub transaction can establish current authority to push or present.
 func (s *State) CheckCachedLease(actor, id string, epoch uint64, now time.Time) error {
@@ -346,7 +376,7 @@ func (f *Factory) Renew(actor, id string, epoch uint64) (*Item, error) {
 	err := f.update(func(s *State) error {
 		out = nil                  // a stale-head retry starts over (transact)
 		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
-		it, err := s.held(actor, id, epoch, now)
+		it, err := s.heldOrDispatched(actor, id, epoch, now)
 		if err != nil {
 			return err
 		}
@@ -391,7 +421,7 @@ func (f *Factory) RenewBound(id string, epoch uint64, session string) (*Item, er
 func (f *Factory) Release(actor, id string, epoch uint64) error {
 	return f.update(func(s *State) error {
 		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
-		it, err := s.held(actor, id, epoch, now)
+		it, err := s.heldOrDispatched(actor, id, epoch, now)
 		if err != nil {
 			return err
 		}
@@ -407,7 +437,7 @@ func (f *Factory) Release(actor, id string, epoch uint64) error {
 func (f *Factory) RecordWorktree(actor, id string, epoch uint64, branch, base string) error {
 	return f.update(func(s *State) error {
 		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
-		it, err := s.held(actor, id, epoch, now)
+		it, err := s.heldOrDispatched(actor, id, epoch, now)
 		if err != nil {
 			return err
 		}
@@ -583,6 +613,7 @@ func (f *Factory) Present(actor, id string, epoch uint64, revision string) (Pres
 			"epoch": epoch, "revision": revision, "base": p.Base, "policy": p.Policy, "branch": it.Git.Branch}))
 		p.Seq = s.Sequence
 		it.Git.Presented = &p
+		it.Git.Origin = p.Seq
 		return nil
 	})
 	return p, err

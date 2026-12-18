@@ -119,8 +119,8 @@ func RollbackGuard(path string, getenv func(string) string) (bool, string) {
 	if getenv("NOTIFY_SOCKET") == "" || getenv("WATCHDOG_USEC") == "" {
 		missing = append(missing, "serve does not run under the systemd user unit with WatchdogSec (no NOTIFY_SOCKET or WATCHDOG_USEC)")
 	}
-	if fi, err := os.Stat(filepath.Join(filepath.Dir(path), GuardName)); err != nil || fi.Mode().Perm()&0o111 == 0 {
-		missing = append(missing, "no executable guard script "+filepath.Join(filepath.Dir(path), GuardName))
+	if fi, err := os.Stat(filepath.Join(filepath.Dir(path), GuardName)); err != nil || !fi.Mode().IsRegular() {
+		missing = append(missing, "no guard script "+filepath.Join(filepath.Dir(path), GuardName))
 	}
 	if _, err := os.Stat(path + PrevSuffix); err != nil {
 		missing = append(missing, "no previous build "+path+PrevSuffix)
@@ -134,9 +134,9 @@ func RollbackGuard(path string, getenv func(string) string) (bool, string) {
 	return false, "rollback is best effort: " + strings.Join(missing, "; ") + " (see docs/RUN.md, the user unit)"
 }
 
-// notify sends state to the service manager (sd_notify), when serve runs
+// SdNotify sends state to the service manager (sd_notify), when serve runs
 // under one; it is a no-op otherwise.
-func notify(state string) error {
+func SdNotify(state string) error {
 	socket := os.Getenv("NOTIFY_SOCKET")
 	if socket == "" {
 		return nil
@@ -247,11 +247,6 @@ func (d *Driver) running() string {
 	return ""
 }
 
-func (d *Driver) host() string {
-	h, _ := os.Hostname()
-	return h
-}
-
 // settleAttempt reads the upgrade attempt at start (or again after a
 // failed record): a pending attempt to the build this process runs opens
 // its health window; one the guard rolled back, or a pending one to
@@ -332,7 +327,7 @@ func (d *Driver) window() *health {
 func (d *Driver) afterSweep(sweepErr error) {
 	ping := d.Notify
 	if ping == nil {
-		ping = notify
+		ping = SdNotify
 	}
 	if err := ping("WATCHDOG=1"); err != nil {
 		d.logf("watchdog: %v", err)

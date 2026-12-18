@@ -622,3 +622,132 @@ func TestOpenLimitIsDocumented(t *testing.T) {
 		}
 	}
 }
+
+func TestAC6AC7HooksAndSpecStateTheFactoryBoundary(t *testing.T) {
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	topic, ok := Lookup("hooks")
+	if !ok {
+		t.Fatal("no hooks topic")
+	}
+	b, err := os.ReadFile("../docs/SPEC.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := flat(string(b))
+	_, sec, ok := strings.Cut(spec, "### 9.7 The factory boundary")
+	if !ok {
+		t.Fatal("SPEC has no 9.7")
+	}
+	sec, _, _ = strings.Cut(sec, " ## ")
+	for where, c := range map[string]struct {
+		body  string
+		wants []string
+	}{
+		"help hooks": {flat(topic.Body), []string{"BOUNDARY.", "outside-factory", "in every mode, observe included",
+			"is not subject to observe promotion", "Inside the boundary every rule above", "keeps its mode",
+			"refuse nothing and record nothing", "Host setup and work across factories are done from such a session",
+			"satelle factory doctor --json", "never by reading the command text"}},
+		"SPEC 9.7": {sec, []string{"enforced in every mode, observe included", "not subject to observe promotion",
+			"Inside the boundary scope stays as it is", "never by parsing command text", "Satelle refuses and records nothing",
+			"Host setup and work across factories are done from such a session"}},
+	} {
+		for _, want := range c.wants {
+			if !strings.Contains(c.body, want) {
+				t.Errorf("%s lacks %q", where, want)
+			}
+		}
+	}
+}
+
+func TestAC6HelpGatesDocumentsCapacity(t *testing.T) {
+	gates, ok := Lookup("gates")
+	if !ok {
+		t.Fatal("no topic gates")
+	}
+	for _, want := range []string{"role, timeout, mode, resource, capacity, rerun\n", `resource = "go-test", capacity = 4`, "capacity = N (1 to 16, beside resource)",
+		"the first N waiters run at", "gates.<name>.capacity", "capacity without resource", "whose process dies frees its slot",
+		"queue on go-test, 4 of 4 slots busy"} {
+		if !strings.Contains(gates.Body, want) {
+			t.Errorf("AC6: help gates lacks %q", want)
+		}
+	}
+}
+
+func TestAC2KaikakuExplainsHowATighteningRuleBecomesAnError(t *testing.T) {
+	topic, ok := Lookup("kaikaku")
+	if !ok {
+		t.Fatal("no kaikaku topic")
+	}
+	for _, want := range []string{"COMPATIBILITY", "an error from release", "validate --candidate", "POLICY INVALID", "does not reload"} {
+		if !strings.Contains(topic.Body, want) {
+			t.Fatalf("kaikaku lacks %q", want)
+		}
+	}
+}
+
+func TestAC4AC5KaizenAndFlowAreDocumented(t *testing.T) {
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	spec, err := os.ReadFile("../docs/SPEC.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	topics := map[string][]string{
+		"workflows": {"[kaizen]", "improvement.due", "improvement.finding", "improvement.dropped", "improvement.merged", "improvement.deferred", "stale_age", "window"},
+		"commands":  {"satelle flow [--json] [--since REV_OR_TIME]", "holder and every waiter", "origin = \"improvement\""},
+		"stories":   {"origin = \"improvement\"", "never refuse anything"},
+	}
+	for name, wants := range topics {
+		topic, ok := Lookup(name)
+		if !ok {
+			t.Fatalf("no %s topic", name)
+		}
+		for _, want := range wants {
+			if !strings.Contains(flat(topic.Body), want) {
+				t.Errorf("help %s lacks %q", name, want)
+			}
+		}
+	}
+	for _, want := range []string{"### 12.5 Kaizen", "improvement.finding", "[kaizen] repeat", "[flow] stale_age", "satelle flow [--json] [--since REV_OR_TIME]"} {
+		if !strings.Contains(flat(string(spec)), want) {
+			t.Errorf("docs/SPEC.md lacks %q", want)
+		}
+	}
+}
+
+func TestAC5HooksAndSpecDefineContainmentAsTheFactoryBoundaryWithNoOSSandbox(t *testing.T) {
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	topic, ok := Lookup("hooks")
+	if !ok {
+		t.Fatal("no hooks topic")
+	}
+	b, err := os.ReadFile("../docs/SPEC.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, sec, ok := strings.Cut(flat(string(b)), "### 9.7 The factory boundary")
+	if !ok {
+		t.Fatal("SPEC has no 9.7")
+	}
+	sec, _, _ = strings.Cut(sec, " ## ")
+	later := []string{"push", "placeholder entries", ".bashrc", ".gitconfig", ".mcp.json", "satelle done", "build caches"}
+	for where, c := range map[string]struct {
+		body  string
+		wants []string
+	}{
+		"help hooks": {flat(topic.Body), append([]string{"Containment is the factory boundary", "Satelle configures no OS sandbox",
+			"watched by the tripwire", "hold no sandbox key", "A later story that configures an OS sandbox must first show"}, later...)},
+		"SPEC 9.7": {sec, append([]string{"Containment is the factory boundary", "Satelle configures no OS sandbox",
+			"Watched by the tripwire", "carry no sandbox key", "What a later sandbox story must solve first"}, later...)},
+	} {
+		for _, want := range c.wants {
+			if !strings.Contains(c.body, want) {
+				t.Errorf("%s lacks %q", where, want)
+			}
+		}
+		for _, banned := range []string{"allowUnsandboxedCommands", "sandbox.enabled", "bubblewrap", "Shell containment is reported enforced"} {
+			if strings.Contains(c.body, banned) {
+				t.Errorf("%s still describes a generated sandbox (%q)", where, banned)
+			}
+		}
+	}
+}

@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	clientID     = "satelle-dev-test"
+	clientID     = "satelle-server-test"
 	clientSecret = "fixture-client-secret"
 	namespace    = "fixture"
 )
@@ -78,7 +78,7 @@ type env struct {
 	handler atomic.Pointer[http.Handler]
 }
 
-// newEnv serves satelle-dev on data against a fixture issuer. cfg edits
+// newEnv serves satelle-server on data against a fixture issuer. cfg edits
 // the configuration before it starts.
 func newEnv(t *testing.T, data string, cfg func(*server.Config)) *env {
 	t.Helper()
@@ -162,7 +162,7 @@ func cookie(resp *http.Response, name string) *http.Cookie {
 }
 
 // begin starts a sign-in as id: it returns the provider's redirect back to
-// the callback (a path and query on satelle-dev) and the flow cookie.
+// the callback (a path and query on satelle-server) and the flow cookie.
 func (e *env) begin(id oidctest.Identity) (string, *http.Cookie) {
 	e.t.Helper()
 	e.iss.SignIn(id)
@@ -467,7 +467,7 @@ func TestOwnerBinding(t *testing.T) {
 			func(c *server.Config) { c.OwnerPrincipal = "" },
 			func(c *server.Config) { c.OwnerEmail, c.OwnerPrincipal = "", "" },
 		} {
-			if _, err := e.start(edit); err == nil || !strings.Contains(err.Error(), "SATELLE_DEV_OWNER_EMAIL") {
+			if _, err := e.start(edit); err == nil || !strings.Contains(err.Error(), "SATELLE_SERVER_OWNER_EMAIL") {
 				t.Errorf("AC3: started with an owner setting empty and no owner bound: %v", err)
 			}
 		}
@@ -492,7 +492,7 @@ func TestOwnerBinding(t *testing.T) {
 		data := volume(t)
 		e := newEnv(t, data, nil)
 		r := e.signIn(bob)
-		if r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != "/" {
+		if r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != "/f" {
 			t.Fatalf("AC3: sign-in: %s to %q", r.Status, r.Header.Get("Location"))
 		}
 		session := cookie(r, auth.SessionCookie)
@@ -517,8 +517,8 @@ func TestOwnerBinding(t *testing.T) {
 				t.Errorf("AC3: the ledger holds %q", leak)
 			}
 		}
-		if _, body := e.get("/", nil, session); !strings.Contains(body, "Signed in as <strong>bob</strong>") {
-			t.Errorf("AC3: landing page with the session:\n%s", body)
+		if p := e.boundPrincipal(session); p != "bob" {
+			t.Errorf("AC3: the session is bound to %q, not bob", p)
 		}
 
 		// Restart with other owner settings: once bob is bound nobody else

@@ -46,10 +46,15 @@ next = "done"
 [stations.done]
 terminal = true
 `)
+	write(r.t, filepath.Join(r.root, ".satelle", "agents.toml"), orchestratorAgents+`[agents.grok]
+harness = "grok"
+family = "google"
+launch = ["grok", "-p", "{prompt}"]
+`)
 	write(r.t, filepath.Join(r.root, ".satelle", "constitution.md"), "+++\ntitle = \"Demo\"\nsummary = \"The factory.\"\n+++\n"+factoryText+"\n")
 	write(r.t, filepath.Join(r.root, ".satelle", "members", "satelle-2", "constitution.md"), "# satelle-2\n\n"+testutil.MemberConstitution+"\n")
 	write(r.t, filepath.Join(r.root, ".satelle", "members", "satelle-2-infra", "constitution.md"), "# satelle-2-infra\n\n"+testutil.InfraConstitution+"\n")
-	gitRun(r.t, r.root, "add", "-f", ".satelle/satelle.toml", ".satelle/workflows", ".satelle/constitution.md", ".satelle/members")
+	gitRun(r.t, r.root, "add", "-f", ".satelle/satelle.toml", ".satelle/agents.toml", ".satelle/workflows", ".satelle/constitution.md", ".satelle/members")
 	gitRun(r.t, r.root, "commit", "-q", "-m", "policy with constitutions")
 	r.rev = gitRun(r.t, r.root, "rev-parse", "HEAD")
 	write(r.t, filepath.Join(r.root, ".satelle", "constitution.md"), "# Edited\n\n"+testutil.UnappliedEdit+"\n")
@@ -269,13 +274,13 @@ func TestAC4MultiLineGitDiagnosticStaysOnOneLine(t *testing.T) {
 
 func TestAC8AboveTheDeclaredLimitTheHookGivesAnIndexAndRecordsIt(t *testing.T) {
 	r := newRepo(t)
-	r.applyConstitution(2000, testutil.FactoryConstitution+"\n"+strings.Repeat("A standing rule, said once. ", 40))
+	r.applyConstitution(3000, testutil.FactoryConstitution+"\n"+strings.Repeat("A standing rule, said once. ", 120))
 	l := r.memberLease("satelle-2")
 	text := context(t, r.runIn(l.Worktree, "SessionStart", "s1", nil), "SessionStart")
 	assertOrder(t, text, "Start with: satelle help", "Constitution: .satelle/constitution.md then .satelle/members/satelle-2/constitution.md",
-		"2000 byte context limit", "satelle constitution --member satelle-2")
+		"3000 byte context limit", "satelle constitution --member satelle-2")
 	assertAbsent(t, text, testutil.FactoryConstitution, testutil.MemberConstitution, "## Constitution")
-	if len(text) > 2000 {
+	if len(text) > 3000 {
 		t.Fatalf("the index itself is %d bytes, above the limit", len(text))
 	}
 	if gapsNaming(r, "constitution index") != 1 {
@@ -310,11 +315,14 @@ func TestAC6AC8DoctorListsEachHarnessLimitSizeAndHeadroom(t *testing.T) {
 		fmt.Sprintf("member satelle-2: composed constitution %d bytes, headroom %d bytes", memberSize, 4000-memberSize),
 		"member satelle-2-infra: composed constitution",
 		"grok: no session-start hook in this build",
-		"pi: no session-start hook in this build",
-		"cursor: no session-start hook in this build",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("doctor lacks %q:\n%s", want, text)
+		}
+	}
+	for _, outside := range []string{"pi:", "cursor:", "agy:"} {
+		if strings.Contains(text, outside) {
+			t.Errorf("doctor reports %s outside the required set:\n%s", outside, text)
 		}
 	}
 	if strings.Contains(text, "member self") {

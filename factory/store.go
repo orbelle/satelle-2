@@ -153,8 +153,9 @@ func Init(dir string) (*Factory, error) {
 
 // Owner is the person running satelle init (SPEC 4.1).
 type Owner struct {
-	Name, OSUser string
-	Origin       Origin
+	Name, OSUser     string
+	Origin           Origin
+	RunBy, RunByKind string
 }
 
 // OwnerRoles are the roles init grants the person running it: owner and
@@ -188,7 +189,11 @@ func ownedState(factoryName string, owner Owner) (*State, error) {
 	}
 	s.HubID, s.origin = hub, owner.Origin
 	s.Authority = kernel.Authority{owner.Name: {Roles: OwnerRoles, Person: true, OSUser: owner.OSUser}}
-	s.record(owner.Name, "init", factoryName, "", mustJSON(map[string]any{"hub": hub, "schema": Schema}))
+	evidence := map[string]any{"hub": hub, "schema": Schema}
+	if owner.RunBy != "" {
+		evidence["run_by"], evidence["run_by_kind"] = owner.RunBy, owner.RunByKind
+	}
+	s.record(owner.Name, "init", factoryName, "", mustJSON(evidence))
 	s.record(owner.Name, "principal.add", owner.Name, "", mustJSON(map[string]any{
 		"kind": ledger.KindPerson, "roles": OwnerRoles, "os_user": owner.OSUser}))
 	return s, nil
@@ -284,10 +289,10 @@ func trialSeal(s *State) bool {
 		Jidoka, Requests *struct{} `json:",omitempty"`
 	}
 	old := struct {
-		*State
+		*stateFields
 		Policy   trialPolicy
 		Accepted map[string]Acceptance `json:",omitempty"`
-	}{&c, trialPolicy{AppliedPolicy: c.Policy}, c.Accepted}
+	}{(*stateFields)(&c), trialPolicy{AppliedPolicy: c.Policy}, c.Accepted}
 	_, head := ledger.Head(s.Events)
 	return s.Integrity == snapshotDigest(head, old)
 }
@@ -377,7 +382,20 @@ func checkIntegrity(s *State) error {
 }
 
 func createState(dir string, s *State) (*Factory, error) {
-	if err := createIn(NewFileStore(dir), s); err != nil {
+	var store LedgerStore = NewFileStore(dir)
+	if useSQLite(dir) {
+		if exists, err := HasLedger(dir); err != nil {
+			return nil, err
+		} else if exists {
+			return nil, fmt.Errorf("factory %s already exists: %w", dir, ErrStaleHead)
+		}
+		db, err := sharedSQLite(dir)
+		if err != nil {
+			return nil, err
+		}
+		store = db
+	}
+	if err := createIn(store, s); err != nil {
 		return nil, err
 	}
 	return &Factory{Dir: dir}, nil
@@ -414,25 +432,33 @@ func Open(dir string) (*Factory, error) {
 	return f, nil
 }
 
-// ReadSnapshot is read-only even on an old or damaged directory. A rename
-// never exposes a half-written state. Unknown data must not vanish on upgrade.
-// The state it returns folds the observation log beside state.json.
 func ReadSnapshot(dir string) (*State, error) {
+	if hasSQLite(dir) {
+		return readSQLite(dir)
+	}
+	return ReadStateFile(dir)
+}
+
+func ReadStateFile(dir string) (*State, error) {
 	file, err := hostfs.OpenSnapshot(filepath.Join(dir, "state.json"))
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	dec := json.NewDecoder(file)
-	dec.DisallowUnknownFields()
-	var s State
-	if err := dec.Decode(&s); err != nil {
+	b, err := io.ReadAll(file)
+	if err != nil {
 		return nil, fmt.Errorf("state.json: %w", err)
 	}
-	if dec.Decode(new(any)) != io.EOF {
-		return nil, errors.New("state.json: trailing data")
+	if schema, ok := schemaOf(b); ok && schema > Schema {
+		return nil, &NewerSchemaError{Ledger: schema, Build: Schema}
 	}
-	s.obsDir = filepath.Join(dir, "observations")
+	var s State
+	if err := s.decode(b); errors.Is(err, errTrailingData) {
+		return nil, errors.New("state.json: trailing data")
+	} else if err != nil {
+		return nil, fmt.Errorf("state.json: %w", err)
+	}
+	s.obs = fileLog{filepath.Join(dir, "observations")}
 	return &s, nil
 }
 
@@ -563,6 +589,9 @@ func validateState(s *State) error {
 
 // Lock a stable inode, not the state file (which is atomically replaced).
 func (f *Factory) locked(create bool, fn func() error) error {
+	if err := refuseJoined(f.Dir); err != nil {
+		return err
+	}
 	return lockDir(f.Dir, create, fn)
 }
 
@@ -579,6 +608,13 @@ func lockDir(dir string, create bool, fn func() error) error {
 	if err := hostfs.Lock(lock); err != nil {
 		return err
 	}
+	held, err := lock.Stat()
+	if err != nil {
+		return err
+	}
+	if named, err := os.Stat(filepath.Join(dir, "lock")); err != nil || !os.SameFile(held, named) {
+		return errors.New("the ledger was moved while this command waited for its lock; run it again")
+	}
 	return fn()
 }
 
@@ -586,6 +622,11 @@ func lockDir(dir string, create bool, fn func() error) error {
 // (see transact). The file store holds its lock for the whole transaction.
 func (f *Factory) update(fn func(*State) error) error {
 	store := f.ledger()
+	if fs, ok := store.(*FileStore); ok {
+		if err := refuseJoined(fs.Dir); err != nil {
+			return err
+		}
+	}
 	if x, ok := store.(exclusive); ok {
 		return x.exclusive(func(held LedgerStore) error { return f.transact(held, fn) })
 	}
@@ -602,13 +643,18 @@ func publishOnce(path string, data []byte) error {
 }
 
 func install(path string, data []byte, once bool) error {
+	_, err := installed(path, data, once)
+	return err
+}
+
+func installed(path string, data []byte, once bool) (os.FileInfo, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
+		return nil, err
 	}
 	tmp, err := os.CreateTemp(dir, ".satelle-")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer os.Remove(tmp.Name())
 	_, err = tmp.Write(data)
@@ -619,29 +665,33 @@ func install(path string, data []byte, once bool) error {
 		err = closeErr
 	}
 	if err != nil {
-		return err
+		return nil, err
+	}
+	info, err := os.Stat(tmp.Name())
+	if err != nil {
+		return nil, err
 	}
 	if once {
 		err = os.Link(tmp.Name(), path)
 		if errors.Is(err, os.ErrExist) {
-			info, statErr := os.Lstat(path)
-			if statErr != nil || !info.Mode().IsRegular() {
-				return fmt.Errorf("expected a regular publication at %s", path)
+			published, statErr := os.Lstat(path)
+			if statErr != nil || !published.Mode().IsRegular() {
+				return nil, fmt.Errorf("expected a regular publication at %s", path)
 			}
 			existing, readErr := os.ReadFile(path)
 			if readErr != nil {
-				return readErr
+				return nil, readErr
 			}
 			if !bytes.Equal(data, existing) {
-				return fmt.Errorf("publication conflict at %s", path)
+				return nil, fmt.Errorf("publication conflict at %s", path)
 			}
-			err = nil
+			info, err = published, nil
 		}
 	} else {
 		err = hostfs.Replace(tmp.Name(), path)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return hostfs.SyncDir(dir)
+	return info, hostfs.SyncDir(dir)
 }

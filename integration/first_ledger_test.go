@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/factory"
 )
 
 // substrateOnly commits and pushes a factory's Satelle 2 substrate to the
@@ -57,7 +59,7 @@ func TestFirstLedgerFromATrackedSubstrate(t *testing.T) {
 	// AC2: plain init names both paths and changes nothing.
 	before := treeState(t, true, host)
 	out := f.expect(1, checkout, "init")
-	for _, want := range []string{"Join the existing hub", "satelle login URL", "satelle factory setup", "First host", "satelle init --first-ledger"} {
+	for _, want := range []string{"Set this host up instead", "satelle login URL", "satelle factory setup", "creates the first ledger", "satelle init --first-ledger"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("plain init lacks %q:\n%s", want, out)
 		}
@@ -73,12 +75,12 @@ func TestFirstLedgerFromATrackedSubstrate(t *testing.T) {
 	if f.trackedState(checkout) != tracked {
 		t.Fatalf("init --first-ledger changed a tracked file or left one untracked:\n%s", f.git(checkout, "status", "--porcelain"))
 	}
-	if _, err := os.Stat(filepath.Join(checkout, ".satelle", "runtime", "state.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(checkout, ".satelle", "runtime", factory.LedgerDB)); err != nil {
 		t.Fatalf("no ledger: %v", err)
 	}
 	for _, want := range []string{`first ledger of factory "fac"`, "No tracked file changed", "owner ",
 		"satelle principal add claude --kind agent --roles developer", "satelle principal add grok --kind agent --roles reviewer",
-		"satelle policy apply main", "satelle factory setup --clone"} {
+		"satelle policy apply main", "satelle factory setup"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("init --first-ledger lacks %q:\n%s", want, out)
 		}

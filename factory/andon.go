@@ -244,12 +244,19 @@ func (f *Factory) Answer(actor, id, answer, receipt string) error {
 		}
 		a.Status, a.Answer, a.AnsweredBy, a.Receipt = "answered", answer, actor, strings.TrimSpace(receipt)
 		it.Done = true
+		waiting := false
 		if linked := s.Items[a.Item]; linked != nil && linked.CheckWait != nil && linked.CheckWait.Gate == "andon" && linked.CheckWait.Cause == id {
 			linked.CheckWait = nil
+			waiting = true
 		}
-		s.record(actor, "request.answered", id, "", mustJSON(map[string]any{
-			"answer": answer, "receipt": a.Receipt, "policy": a.Policy, "item": a.Item,
-		}))
+		answered := map[string]any{"answer": answer, "receipt": a.Receipt, "policy": a.Policy, "item": a.Item}
+		if a.Revision != "" {
+			answered["revision"], answered["station"] = a.Revision, a.Station
+		}
+		s.record(actor, "request.answered", id, "", mustJSON(answered))
+		if waiting && a.Revision != "" {
+			return s.answerRiskAndon(actor, it, answer)
+		}
 		return nil
 	})
 }

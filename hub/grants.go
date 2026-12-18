@@ -16,11 +16,13 @@ import (
 // Hub administration of sign-in grants and the caller's identity (SPEC
 // 17.3, story 02): GET /v1/whoami, GET /v1/grants and DELETE
 // /v1/grants/ID. The hub decides roles from the ledger; the grant store
-// (satelle-dev's) only knows which grants exist.
+// (satelle-server's) only knows which grants exist.
 
 // KindLease is the grant kind of a lease credential (story 06); KindPerson
 // and KindDevice are in credentials.go.
 const KindLease = "lease"
+
+const KindMCP = "mcp"
 
 // GrantInfo is one sign-in grant as hub grants ls shows it.
 type GrantInfo struct {
@@ -30,14 +32,20 @@ type GrantInfo struct {
 	Host      string    `json:"host,omitempty"`
 	Created   time.Time `json:"created"`
 	LastUsed  time.Time `json:"last_used"`
+
+	ClientID   string   `json:"client_id,omitempty"`
+	ClientName string   `json:"client_name,omitempty"`
+	Factories  []string `json:"factories,omitempty"`
+	Scope      string   `json:"scope,omitempty"`
 }
 
-// Grants is the sign-in grant store behind /v1/grants (satelle-dev). A hub
+// Grants is the sign-in grant store behind /v1/grants (satelle-server). A hub
 // without one (satelle hub serve with token files) answers 404 there.
 type Grants interface {
 	ListGrants() ([]GrantInfo, error)
 	// RevokeGrant revokes a grant at once; ErrNoGrant when unknown.
 	RevokeGrant(id string) error
+	ReleaseGrant(id string) ([]string, error)
 }
 
 // ErrNoGrant is a grant id the store does not hold (404).
@@ -114,12 +122,18 @@ func (h Server) serveGrants(r *http.Request, s *factory.State, actor, credential
 	if !owner && all[i].Principal != actor {
 		return 403, "only a person with role owner may revoke another person's grant"
 	}
-	if err := h.Grants.RevokeGrant(id); errors.Is(err, ErrNoGrant) {
+	g := all[i]
+	if all[i].Kind == KindMCP && all[i].Principal != actor {
+		g.Factories, err = h.Grants.ReleaseGrant(id)
+	} else {
+		g.Factories, err = nil, h.Grants.RevokeGrant(id)
+	}
+	if errors.Is(err, ErrNoGrant) {
 		return 404, ErrNoGrant.Error()
 	} else if err != nil {
 		return 503, "cannot revoke the grant"
 	}
-	rep.Grants = []GrantInfo{all[i]}
+	rep.Grants = []GrantInfo{g}
 	return 200, ""
 }
 

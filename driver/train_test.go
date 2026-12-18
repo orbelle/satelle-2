@@ -27,6 +27,11 @@ const (
 // story id and waits at its gated check station with revision revB on revA.
 func trainAtCheck(t *testing.T) (*factory.Factory, kernel.Process, string, *factory.Item) {
 	t.Helper()
+	return trainAtCheckOf(t, func(*kernel.Process) {})
+}
+
+func trainAtCheckOf(t *testing.T, edit func(*kernel.Process)) (*factory.Factory, kernel.Process, string, *factory.Item) {
+	t.Helper()
 	f, err := factory.InitOwned(testutil.TempDir(t), "demo", factory.Owner{Name: "bob"})
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +55,7 @@ func trainAtCheck(t *testing.T) (*factory.Factory, kernel.Process, string, *fact
 	p.Name = "demo"
 	p.Members = map[string]kernel.Member{"self": {Commands: map[string]string{"it": "true", "land": "true"}}}
 	p.Gates = map[string]kernel.Gate{"it": {Kind: "check", Command: "it", Mode: kernel.Enforce}}
+	edit(&p)
 	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) { return p, revA, nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +348,7 @@ func TestTrainGatesQueueWithTrainPriorityAndLogAWaitOnce(t *testing.T) {
 	s, _ := f.Snapshot()
 	first, events := *s.Items[c.ID].CheckWait, len(s.Events)
 	logged := log.String()
-	if strings.Count(logged, "waits at check: gate it waits (queue)") != 1 {
+	if strings.Count(logged, "waits at check: gate it waits (queue on the default slot, 1 of 1 slots busy)") != 1 {
 		t.Fatalf("first wait not logged once: %q", logged)
 	}
 	sweep()

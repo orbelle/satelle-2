@@ -53,7 +53,7 @@ type testHub struct {
 	server *httptest.Server
 }
 
-var stores = []string{"file", "mem"}
+var stores = []string{"file", "sqlite", "mem"}
 
 func newTestHub(t *testing.T, store string) *testHub {
 	t.Helper()
@@ -64,6 +64,19 @@ func newTestHub(t *testing.T, store string) *testHub {
 		if h.f, err = factory.InitOwned(h.dir, "test", factory.Owner{Name: "owner"}); err != nil {
 			t.Fatal(err)
 		}
+		h.other = func(t *testing.T, title string) { commitFromAnotherProcess(t, h.dir, title) }
+	case "sqlite":
+		created, err := factory.OpenSQLite(h.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = factory.InitOwnedIn(created, "test", factory.Owner{Name: "owner"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := created.Close(); err != nil {
+			t.Fatal(err)
+		}
+		h.f = &factory.Factory{Dir: h.dir}
 		h.other = func(t *testing.T, title string) { commitFromAnotherProcess(t, h.dir, title) }
 	case "mem":
 		h.mem = storetest.NewMemStore()
@@ -263,7 +276,7 @@ func TestCommitThroughHubWakesEveryPoll(t *testing.T) {
 		t.Run(store, func(t *testing.T) {
 			h := newTestHub(t, store)
 			at := head(t, h)
-			loads := h.view.Loads()
+			loads, own := h.view.Loads(), h.view.Own()
 			replies, finished, done := polls(t, h, 20, at, 10)
 			rep, err := h.c.Command(t.Context(), hub.Command{Op: "story.new", Story: &factory.StoryFile{Title: "wakes them"}})
 			if err != nil {
@@ -283,8 +296,8 @@ func TestCommitThroughHubWakesEveryPoll(t *testing.T) {
 					t.Errorf("poll %d: %+v at %+v, want the commit's events to %+v", i, r.Events, r.Position, rep.Position)
 				}
 			}
-			if got := h.view.Loads() - loads; got != 1 {
-				t.Fatalf("%d store loads for 20 polls woken by one commit", got)
+			if got := h.view.Loads() - loads + h.view.Own() - own; got != 1 {
+				t.Fatalf("%d store loads and own commits taken for 20 polls woken by one commit", got)
 			}
 		})
 	}

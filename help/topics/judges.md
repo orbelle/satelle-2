@@ -20,15 +20,39 @@ Each line is ID FILE:LINE CRITERIA SCOPE TEXT. Use rubric IDs (others are unclas
 paths without whitespace, positive line numbers and comma-separated acceptance IDs. Scope is earlier,
 introduced or unchanged. The prompt includes the story sections, labels and numbered criteria. When
 the ledger has numbered the story's criteria, citing an unknown ID makes the verdict malformed.
-From round two the prompt includes the last findings and rework diff. Satelle
-moves unchanged findings into a new story; if nothing remains the gate passes.
+
+An approval gate's reviewer approves with APPROVED followed by one line per frozen criterion, in order:
+
+    APPROVED
+    AC1 gate:unit the holder test passes on this revision
+    AC2 cmd/satelle/status.go:42 a free story prints no holder
+
+Evidence is gate:NAME (a recorded result of another gate on the presented revision, never the approval gate itself), test:NAME (a test in the revision) or FILE:LINE
+(a line of a file the diff base..revision changes). A missing criterion or evidence that does not exist makes the
+verdict malformed, and it is asked again. The approval is the gate's ledger record (approval.recorded): each
+criterion's evidence, the level, the approver's agent and family, and workflow_followed, every gate on the stations
+since the last worktree station with its result for the presented revision. A gate result missing, stale (another
+revision, policy or gate digest) or failed in enforce mode, a station skipped by a command, or a garbled RISK line is
+a process failure: the highest declared level and its at_approval action apply, and with no [risk.levels] the
+approval is refused and the item held (resume cause process). A member's pr command keeps the pull request as a record
+of the approval (SATELLE_PR_ACTION open, then close once the release train lands it); no forge review is read.
+From round two the prompt includes the last findings and rework diff. Unchanged
+findings are deferred; if nothing else remains the gate passes. A rejected story returns with them; a passed one
+raises one follow-up per finding once it lands (satelle help workflows).
 
 Headless launch takes argv from the applied policy. Only {prompt} (one argument; otherwise stdin), {prompt_file},
 {session} (a fresh ID) and {settings} are expanded for reviewers; validate rejects other placeholders such as {model}.
-Size rule: a {prompt} argument over 96 KiB (Linux refuses one argument over 128 KiB, and the review prompt embeds
-the diff) is not passed inline: Satelle writes the full prompt to a private file (mode 0600, beside the read-only
-checkout, removed when the session ends) and {prompt} becomes a short pointer naming that absolute path, telling
-the reviewer to read it completely, follow it exactly and print only the verdict. {prompt_file} always expands to
+Size rule: a {prompt} argument over the reviewer's max_arg_bytes (unset: 98,304 bytes on Linux, which refuses one
+argument of 128 KiB, and 24,576 bytes where no value is verified; the review prompt embeds the diff), or an argv
+and environment over the host's ARG_MAX, is not passed inline: Satelle writes the full prompt to a private file
+(mode 0600, beside the read-only checkout, removed when the session ends) and {prompt} becomes a short pointer
+naming that absolute path, telling the reviewer to read it completely, follow it exactly and print only the
+verdict; the attempt's start records "prompt by file: N bytes over max_arg_bytes M". A launch over ARG_MAX even
+with the pointer, or a review prompt over the reviewer's max_prompt_bytes, is never launched and never cut: the
+reviewer is passed over (an attempt with cause size, naming the total, the limit and
+the three largest parts, cooling nothing) and the roster moves to its next legal entry. Every attempt records its
+start: the bytes of each part (constitution, skill, story, findings, diff, rest), the total and the bytes of the
+argv with the environment. {prompt_file} always expands to
 that file's path, for a harness that takes a file (with it and no {prompt}, nothing goes to stdin). The recorded
 prompt evidence is always the full prompt, never the pointer. A smaller {prompt} is passed inline, byte for byte. Return
 the verdict on stdout only. A verdict file beside the checkout is tampering and waits without a retry. A malformed
@@ -51,7 +75,7 @@ as does its agent.selected. Each gate.result
 records reviews with prompt, context and raw output blob digests, including failed attempts. A wait that repeats
 unchanged (same gate, cause and reset, no new vote) is retried but recorded once, and serve's log line names the
 cause and reason. When every reviewer tried failed to exec for a reason a retry will not change (argument list too
-long, executable not found or not executable), serve records it once and holds the item with obligation launch and
+long, executable not found or not executable, or a start over max_prompt_bytes), serve records it once and holds the item with obligation launch and
 the reason (satelle status, satelle show, tui); it resumes when the applied policy, the satelle binary or the
 agent's executable changes, or when a person runs satelle unpark ITEM.
 
@@ -73,6 +97,27 @@ own policy generates and its other settings are unchanged; otherwise the wait na
 rule. For Claude,
 Satelle supplies --setting-sources user and inline --settings with hooks pinned to the running Satelle
 binary. Omit those flags from launch or use --settings {settings} for the applied settings.
+
+Risk assessment (gate kind assess, at a workflow's start station). Once a raised story passes its shape gate it
+waits in the inbox, assessing, until a cold read-only judge rates it: the first legal entry of the gate's roster of a
+family other than every performer family the workflow can dispatch and other than the raising agent's. Its prompt
+holds the assess skill, the story and its criteria, the member's constitution and the paths of the story section
+the skill's front matter names (paths = "Files likely touched"); it runs in a clean checkout of the member's main at
+a recorded base. The skill's front matter declares levels (ascending) and factors. Reply on stdout with:
+
+    RISK high rewrites the ledger chain
+    blast-radius high every factory's ledger
+    validation normal integration tests replay the chain
+    FINDING split the chain migration from the reader change
+
+The kernel records risk.assessed. No RISK line, an undeclared level or factor, a missing factor or text that does
+not parse is the highest level, named as a workflow failure; quota or a failed launch is a wait, as for any judge.
+The workflow's [risk.levels.LEVEL] says what follows: at_raise = "return" returns the story to the inbox with the
+findings (satelle story revise sends a revision to be assessed again), "proceed" places it, and selection raises the
+effective risk. An approval gate whose skill declares the same levels asks its reviewer for a first line
+RISK LEVEL REASON; that level decides over the one at raise, and at_approval = "andon" (request = a policy of mode
+approval) opens an Andon request for the exact revision and waits for a person's answer. satelle show ITEM and
+satelle status list each assessment.
 
 FORMAT: [rosters] in agents.toml; the gate names roster, skill, panel and combine.
 

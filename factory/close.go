@@ -6,11 +6,10 @@ import (
 	"strings"
 )
 
-// Closing a story whose work landed outside the factory, and cancelling one
-// (x02 B7): a person's acts on the live ledger, each with its reason.
 const (
 	OpStoryClose  = "story.close"
 	OpStoryCancel = "story.cancel"
+	OpStoryDone   = "story.done"
 )
 
 // CloseStory records a parked or waiting story (or one not yet placed) as
@@ -25,7 +24,9 @@ func (f *Factory) CloseStory(actor, id, revision, why string) error {
 	}
 	now := f.now().UnixMilli()
 	return f.update(func(s *State) error {
-		it, err := s.closable(actor, id, why, "closing a story that landed outside the factory", now)
+		it, err := s.closable(func() error {
+			return requirePerson(s.Authority, actor, OwnerRole, "closing a story that landed outside the factory")
+		}, id, why, "closing a story that landed outside the factory", now)
 		if err != nil {
 			return err
 		}
@@ -42,15 +43,17 @@ func (f *Factory) CloseStory(actor, id, revision, why string) error {
 	})
 }
 
-// CancelStory withdraws an active, parked or waiting story (or one not yet
-// placed): it is cancelled, serve leaves it alone, and the ledger records
-// why and, when given, the story that supersedes it. Only a person with role
-// owner cancels, never under a live lease.
 func (f *Factory) CancelStory(actor, id, why, supersededBy string) error {
 	why, supersededBy = strings.TrimSpace(why), strings.TrimSpace(supersededBy)
 	now := f.now().UnixMilli()
 	return f.update(func(s *State) error {
-		it, err := s.closable(actor, id, why, "cancelling a story", now)
+		authorise := func() error {
+			return requirePerson(s.Authority, actor, OwnerRole, "cancelling a story without a superseding story")
+		}
+		if supersededBy != "" {
+			authorise = func() error { return s.orchestrates(actor, "cancelling a superseded story", id, false) }
+		}
+		it, err := s.closable(authorise, id, why, "cancelling a story", now)
 		if err != nil {
 			return err
 		}
@@ -71,13 +74,11 @@ func (f *Factory) CancelStory(actor, id, why, supersededBy string) error {
 	})
 }
 
-// closable checks what closing and cancelling share: an owner (a person),
-// a reason, and an unfinished story no session holds.
-func (s *State) closable(actor, id, why, act string, now int64) (*Item, error) {
+func (s *State) closable(authorise func() error, id, why, act string, now int64) (*Item, error) {
 	if !s.Blank {
 		return nil, errors.New("this ledger runs the v2 compiled substrate; " + act + " needs a ledger created by satelle init")
 	}
-	if err := requirePerson(s.Authority, actor, "owner", act); err != nil {
+	if err := authorise(); err != nil {
 		return nil, err
 	}
 	if why == "" {

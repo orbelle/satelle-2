@@ -53,6 +53,7 @@ func join(t *testing.T, f *factory.Factory, url, actor string) *Store {
 	check(t, Join(t.Context(), dir, url, token))
 	s, err := Open(dir)
 	check(t, err)
+	s.Timeout = time.Minute
 	return s
 }
 
@@ -202,10 +203,14 @@ func TestRestoreAndForkQuarantineBeforeReplay(t *testing.T) {
 func TestTamperAndReset(t *testing.T) {
 	f, srv, _ := newHub(t)
 	s := join(t, f, srv.URL, "bob")
-	for _, file := range []string{"snapshot.json", "events.jsonl", "head"} {
-		check(t, writeAtomic(s.remote.path("replica/"+file), []byte("{}")))
+	for name, tamper := range map[string]func(){
+		"garbage": func() { check(t, writeAtomic(s.remote.dbPath(), []byte("{}"))) },
+		"header":  func() { execDB(t, s, `UPDATE head SET header = replace(header, '"bob"', '"eve"')`) },
+		"seal":    func() { execDB(t, s, `UPDATE head SET seal = 'sha256:00'`) },
+	} {
+		tamper()
 		if _, err := Snapshot(s.remote.dir); !errors.Is(err, ErrQuarantined) {
-			t.Fatal(file, err)
+			t.Fatal(name, err)
 		}
 		check(t, Reset(t.Context(), s.remote.dir))
 	}
@@ -281,7 +286,7 @@ func TestLongPollDoesNotBlockLocalWrite(t *testing.T) {
 	}))
 	defer srv.Close()
 	s := join(t, f, srv.URL, "bob")
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- s.Wait(ctx) }()

@@ -23,7 +23,7 @@ func TestDoctorAppliedAutoMode(t *testing.T) {
 		}
 		c.expect(0, repo, "install", "--harness", "claude")
 		cfg := filepath.Join(repo, ".satelle", "satelle.toml")
-		writeFile(t, cfg, "name='sample'\n[members.self.commands]\nshow='"+command+"'\nunused='curl'\n")
+		writeFile(t, cfg, "name='sample'\n[members.self.commands]\nshow='"+command+"'\nunused='curl'\n[orchestrator]\nharness='claude'\n")
 		writeFile(t, filepath.Join(repo, ".satelle", "workflows", "work.toml"), `name="work"
 kind="story"
 prefix="sto"
@@ -89,5 +89,17 @@ func TestDoctorAndStatusPrintTheEffectiveReload(t *testing.T) {
 		if status := c.expect(0, repo, "status"); !strings.Contains(status, tc.want+"\n") {
 			t.Fatalf("status under %q, want %q:\n%s", tc.driver, tc.want, status)
 		}
+	}
+}
+
+func TestAC4DoctorSaysALocalFileHubIsNotEnforced(t *testing.T) {
+	t.Parallel()
+	c := newCLI(t)
+	repo := testutil.TempDir(t)
+	git(t, repo, "init", "-q", "-b", "main")
+	c.expect(0, repo, "init")
+	out := c.expect(0, repo, "doctor")
+	if !strings.Contains(out, "transitions attributable, not enforced: the ledger is writable by the agents' OS user") || strings.Contains(out, "transitions enforced") {
+		t.Fatalf("AC4: doctor on a local file hub:\n%s", out)
 	}
 }

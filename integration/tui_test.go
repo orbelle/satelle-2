@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -40,7 +39,7 @@ func TestTUIReadsStatusFrame(t *testing.T) {
 	}
 	id := strings.TrimSpace(c.run(root, true, "+++\ntitle='First'\n+++\n", "story", "new", "-"))
 	c.run(root, true, "+++\ntitle='Landed'\norigin='bootstrap'\nstate='done'\nrevision='abc1234'\n+++\n", "story", "new", "-")
-	c.expect(0, root, "principal", "add", "other", "--kind", "agent", "--roles", "intake")
+	c.expect(0, root, "principal", "add", "other", "--kind", "agent", "--roles", "intake,operator")
 	other := strings.TrimSpace(c.run(root, true, "+++\ntitle='Second'\n+++\n", "-actor", "other", "story", "new", "-"))
 	writeFile(t, filepath.Join(project, "satelle.toml"), "name='applied'\n[members.self]\n")
 	writeFile(t, filepath.Join(project, "workflows", "demo.toml"), `name="demo"
@@ -55,13 +54,7 @@ done={terminal=true}
 	rev := commit(t, root, "workflow")
 	c.expect(0, root, "policy", "apply", rev)
 	writeFile(t, filepath.Join(project, "satelle.toml"), "not valid TOML")
-	state := func() []byte {
-		b, err := os.ReadFile(filepath.Join(dir, "state.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
+	state := func() []byte { return ledgerBytes(t, dir) }
 	before := state()
 	read := func(args ...string) frame.Frame {
 		t.Helper()

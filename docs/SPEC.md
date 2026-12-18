@@ -4,6 +4,35 @@ Status: revision 6 (revision 3 was approved by an independent reviewer of anothe
 with other files in docs/, this is the direction and they describe the current code. docs/GOALS.md changes by a
 process item approved the same way (section 19). Formats, protocol, hook detail, packs, the gap table, the module layout, the CLI listing, apply and messaging detail (M) and the full goal scenarios are in [SPEC-APPENDIX.md](SPEC-APPENDIX.md).
 
+## Contents
+
+1. [Purpose and non-goals](#1-purpose-and-non-goals)
+2. [Why we are here](#2-why-we-are-here)
+3. [Kernel and substrate](#3-kernel-and-substrate)
+4. [Out of the box](#4-out-of-the-box)
+5. [Repository layout](#5-repository-layout)
+6. [Workflows, stations and gates](#6-workflows-stations-and-gates)
+7. [Machines, the hub and sync](#7-machines-the-hub-and-sync)
+8. [The driver](#8-the-driver)
+9. [Hooks and what they can enforce](#9-hooks-and-what-they-can-enforce)
+10. [Modes, promotion and escape](#10-modes-promotion-and-escape)
+11. [Item lifecycle on Git](#11-item-lifecycle-on-git)
+12. [Gates, evidence and Jidoka](#12-gates-evidence-and-jidoka)
+13. [Kaikaku](#13-kaikaku)
+14. [Shared delivery and goals on Git](#14-shared-delivery-and-goals-on-git)
+15. [The Andon cord: operator requests](#15-the-andon-cord-operator-requests)
+16. [Monitoring: satelle tui](#16-monitoring-satelle-tui)
+17. [Servers, the monorepo and releases](#17-servers-the-monorepo-and-releases)
+18. [CLI surface](#18-cli-surface)
+19. [Release contract additions](#19-release-contract-additions)
+20. [Bootstrap and build order](#20-bootstrap-and-build-order)
+21. [Decisions taken](#21-decisions-taken)
+22. [Self-hosting: the factory's ledger on the hub, the constitution, agent selection and fallback](#22-self-hosting-the-factorys-ledger-on-the-hub-the-constitution-agent-selection-and-fallback)
+23. [Cut-over from Satelle 1.x](#23-cut-over-from-satelle-1x)
+24. [Workspaces and integrations](#24-workspaces-and-integrations)
+25. [Landing through the forge's pull request](#25-landing-through-the-forges-pull-request)
+26. [After a landing: proof before done](#26-after-a-landing-proof-before-done)
+
 ## 1. Purpose and non-goals
 
 Satelle is a kernel for running coding agents in Git repositories under Jidoka and Kaikaku. It exists to make two
@@ -74,7 +103,7 @@ by the hub and set by a person, so that no branch can grant itself authority (de
 | Factory | One hub plus the process in one control repo, governing one or more members. A single repo is a factory whose only member is itself. There is no other model. |
 | Workspace | The hosted, online face of one factory at the server: its slug, ledger, members, principals with their bindings and grants, and its integrations. One workspace holds exactly one factory; it is not a grouping (24.2). The hosted product says workspace, the kernel and the CLI say factory (24.3). |
 | Control repo / member | The repository whose .satelle/ holds the process / a repository the factory governs. |
-| Hub | The one process that writes a factory's ledger: satelle serve on the factory host, or satelle-dev (satelle.dev) for a hosted factory, where people sign in (17.3, 17.4). |
+| Hub | The one process that writes a factory's ledger: satelle serve on the factory host, or satelle-server (satelle.dev) for a hosted factory, where people sign in (17.3, 17.4). |
 | Driver | The loop that claims, launches, runs gates, sweeps waits and triggers candidates: satelle serve (and satelle work on extra machines). |
 | Item | A ledger unit. request (req_) is the kernel's own kind; packs declare others, e.g. story (sto_), goal (gol_), candidate (cnd_). |
 | Workflow / station | A versioned state graph for one item kind / one step in it. |
@@ -83,6 +112,7 @@ by the hub and set by a person, so that no branch can grant itself authority (de
 | Hold / fault | A stop on one item with station, obligation, evidence, role and recovery / the abnormality causing it. |
 | Escape | A person's recorded act switching a scope to observe because Satelle is wrong. Raises a correction. |
 | Request | A decision, approval or person action for the operator: the Andon cord, screened before a person sees it. |
+| Post-land station | A station after a landing: a command the driver runs, or a request for a person's act followed by a verify command. A story is done only when the last passes; a failure moves the candidate to a recovery station (26). |
 | Pack | A directory of substrate files (workflows, gates, skills, principles, agents) with a manifest and questions. |
 | Policy revision | The control repo commit whose .satelle/ governs. Changes only by applying a process item. |
 
@@ -137,12 +167,21 @@ then printing the principal grants the policy's stations and approval gates need
 factory setup. It refuses where the factory already has a ledger or hub (runtime/ in this checkout or the main worktree,
 hub.local.toml, hub = in satelle.toml). A Satelle 1.x .satelle/ (satelle.toml with [workflows], [hook], [board] or
 [repo] and no name) is recognised, not mistaken for a new host: init and factory setup refuse it (exit 2), factory
-doctor fails (exit 1), each changes nothing and lists the 1.x .satelle/ and 1.x hook files to archive or remove. satelle factory setup prepares the host
-and never creates a ledger, policy or principal: it records each member checkout at ROOT/NAME whose origin matches
-(--clone clones a missing one from its declared origin, without ever prompting), installs the harness rules once an
-applied policy is in the replica, and prints as exact commands what needs a person (sign-in, the driver's device grant,
-joining a hub, Git credentials, the service, lingering, policy apply). satelle factory doctor checks the host
-read-only (control checkout, substrate at the applied revision, members, agent CLIs, hub), each warn or fail with the
+doctor fails (exit 1), each changes nothing and lists the 1.x .satelle/ and 1.x hook files to archive or remove.
+satelle factory setup takes a host from a clone to a running factory in one command, from what the repository
+declares, so an agent can run it: it joins the hub satelle.toml names with the host's sign-in (never a second
+ledger), or on the first host creates the first ledger from the substrate at the control branch, owned by the person
+the host's git identity names, its init event recording which principal ran it; it grants the principals
+satelle.toml's [principals] table declares (each with its kind and roles; validate refuses unknown roles and owner,
+and a change to the table is a reviewed process change), makes the first apply of the control branch, maps or clones
+each member at ROOT/NAME without ever prompting, installs the harness rules, names regenerated harness files with the
+branch-and-pull-request command that commits them (it never pushes to the control branch), and runs the doctor, one
+line per step; a finished step is reported as already done. What only a person can do (sign-in, the driver's device
+grant, Git credentials, the service, lingering) is printed as exact commands. Every session start and satelle serve
+start checks the host and names a failure setup can repair; serve refuses to drive while one would make it dispatch
+into a broken host (no ledger, a member checkout unmapped or gone). satelle factory doctor checks the host
+read-only (control checkout, substrate at the applied revision, members, agent CLIs, the programs gates.toml [needs]
+declares for its gates, hub), each warn or fail with the
 command that fixes it, and --json gives the same report to a program. Neither runs on a timer.
 
 ### 4.2 Satelle for agents
@@ -230,7 +269,7 @@ rule that a failure leads to a passive stop, factory/workflows.go:45-49, is remo
 are kept as the fields builtin; command and judge gates are added beside them, not by overloading Check.
 
 Gates (gates.toml) have a kind, a command or builtin for checks (fields, scope, policy-validate, migration-preview,
-weakening, coverage), a skill and roster for judges, a role for approvals and words, a timeout and a mode.
+weakening, coverage, forge (25.3)), a skill and roster for judges, a role for approvals and words, a timeout and a mode.
 
 satelle validate refuses, with file, location, consequence and repair: undeclared routes, unreachable required
 stations, an agent role no agent principal holds, a judge roster with no entry outside the performer's family, an
@@ -246,12 +285,13 @@ drives the stories it takes to their terminal station; the hub is also the facto
 story can be revised until it is placed (22.6).
 
 **One hub writes.** Every factory has exactly one hub: satelle serve on the factory host (pool.NewHandler over
-factory.Factory, the store's flock and atomic rename as the transaction), or satelle.dev for a hosted factory
+factory.Factory; the runtime's ledger is runtime/ledger.db, SQLite, and each command is a compare-and-append on its
+head row under the store's flock, 22.4 decision 6), or satelle.dev for a hosted factory
 (the same /v1 protocol; there the ledger is in Postgres and each command is a compare-and-append on the factory
 head, 22.4). satelle.toml names it (hub = URL); on a single machine with no hub named, the CLI
 opens the local store directly and is its own hub. Every write is a command applied in one transaction at the hub:
 story new, claim, renew, push, present, attach, fault, ask, answer, cancel, resume, escape, apply. Identity comes from
-per-principal credentials (a sign-in, device or lease credential at satelle-dev, 17.3; a token file per machine in
+per-principal credentials (a sign-in, device or lease credential at satelle-server, 17.3; a token file per machine in
 token-file mode), never from the command body.
 
 **Each machine holds, locally:** a replica at the hub's head N: the active set in full, every other item as a stub,
@@ -271,14 +311,18 @@ refusal (refused) on a bound item (the input to 9.5's hold), would_refuse from g
 every classification (a classify event names a chain sequence, or an observation ID with its line hash).
 Observations recorded in the chain before the log stay there (the chain is immutable), and every reader folds both.
 **Replicas and agent sessions do not pull the log**: it is not on /v1/events, a replica's reads see the chain's
-observations only, and satelle status --observe reads the log on the hub host. A store other than the file store
-keeps hook observations in the chain until it builds the same log.
+observations only, and satelle status --observe, validate's promotion check and classify off the hub host ask the hub
+(GET /v1/observations, 7.1 decision 6). The SQLite store keeps the same log as an append-only table and Postgres as
+hub_observations (22.4).
 
 **Pull** is GET /v1/events?after=N, returning the following events and the head; the client verifies the chain
 (each event carries the hash of its predecessor) and takes the hub's sealed fold of the active set at the new head,
 checking its seal and head (story and policy events carry digests, not bodies, so a client verifies the hub's state
 rather than folding its own; 22.4, 7.1). The CLI pulls before any command that reads state
-when the replica is older than 2s; satelle tui long-polls (wait=25s). Hooks never pull, except SessionStart, which
+when the replica is older than 2s; satelle tui long-polls (wait=25s), and so does a joined satelle serve, which pulls
+on no timer: it holds one long poll on its hub, applies the reply (events and fold) without a second request, and sweeps
+its trains when the reply holds new events or a deadline it holds falls due; an unreachable hub is retried with backoff
+from 1s to 30s (ledger-03, help/topics/sync.md COST). Hooks never pull, except SessionStart, which
 pulls once with a 1s budget. **Push** is the command itself (POST /v1/command); its result names the new head, so
 the client pulls to it. Blobs go first with PUT /v1/blobs/<sha256> (size-limited). Code never moves through the
 hub: story branches move through the Git remote, and the hub records revisions.
@@ -320,8 +364,9 @@ the hub and are fetched when a command needs one. This section decides how, and 
 It supersedes sto_0b926efd (ledger-04) and was written by sto_e5082044.
 
 **Today a replica is a full copy.** A join takes GET /v1/snapshot, the whole State with every event; every pull that
-moves the head takes the whole fold and rewrites replica/events.jsonl with every event (replica/disk.go publish); every
-read loads and verifies every event (replica/disk.go load, factory.VerifyReplica, which refuses a state whose event
+moves the head takes the whole fold, appends the new events to replica/events.jsonl and replaces snapshot.json, hub.json
+and head, in that order, so a crash between any two loads at the old head or the new one (replica/disk.go advance,
+inspect; ledger-03); every read loads and verifies every event (replica/disk.go load, factory.VerifyReplica, which refuses a state whose event
 count differs from its sequence). The hub loads and verifies its whole ledger on every /v1 request (hub/server.go
 ServeHTTP). A replica holds no blobs: nothing calls hub.Client.Blob, and readers that need blob text read the local
 runtime/blobs, so on a joined machine they find none.
@@ -688,7 +733,7 @@ keys, refuses targets under the user's home configuration and refuses to replace
 
 Appendix E gives, per harness, what the pre-action hook sees and its after-action point: shell text and Code Mode's JavaScript source are seen, the paths they write are not (but tool calls a Code Mode script makes through the harness reach hooks again under their usual names: Write, Bash, and so on). doctor --live confirms field names per harness version.
 Hooks do not parse shell or JavaScript for meaning. So **pre-action refusal covers file-tool writes only** (in Code Mode too): no lease,
-outside scope, into .satelle/ or the runtime, into another checkout, or from an unbound session. Shell writes and a Code Mode script's own direct filesystem writes are caught after the fact, as below, or not at all.
+outside scope, into .satelle/ or the runtime, into another checkout, from an unbound session, or outside the factory boundary (9.7, in every mode). Shell writes and a Code Mode script's own direct filesystem writes are caught after the fact, as below, or not at all.
 
 ### 9.2 Wiring comes from the applied policy
 
@@ -701,7 +746,7 @@ hook events within its first minute is a fault with cause hook-silent.
 
 ### 9.3 One fail-open rule
 
-**A hook never blocks by failing.** Only an explicit refusal, in enforce mode, blocks. A missing binary, a crash,
+**A hook never blocks by failing.** Only an explicit refusal blocks: in enforce mode, or at the factory boundary (9.7) in every mode. A missing binary, a crash,
 a timeout or an unreadable policy gives no refusal and is recorded: by the next satelle hook run, which drains the gap log into the hub's observation log as hook.gap (7.1 decision 6), and by doctor. A checkout with no runtime/ ledger cannot record a gap.
 What a hook records (would_refuse, hook.run, tripwire, session.seen, hook.gap) is appended to the hub's observation
 log (7), not to the chain, so a hook call costs one appended line, not a ledger rewrite; an enforce refusal on a bound
@@ -735,8 +780,9 @@ Goals state them as hook-dependent.
 - **Main moves only by landing.** An origin/main move without a recorded land is recorded as untracked work and
   raises a correction. Forge branch protection (Level 0) is the preventive control.
 
-Writes by shell, or directly by a Code Mode script, **outside every declared checkout** (home, other repositories) are seen by nothing
-Satelle runs. Only OS isolation stops them; the prototype has none (decision 11). Goals do not claim otherwise.
+Writes by shell, or directly by a Code Mode script, **outside every declared checkout** (home, other repositories) are not
+seen by git status. Only OS isolation would stop them, and Satelle configures none (9.7): the tripwire there catches the
+commonest case it can see, a new entry beside the factory's checkouts.
 
 ### 9.5 Refusal
 
@@ -754,13 +800,69 @@ the applied policy revision's stations and their named commands**, never from pr
 permissions.allow and permissions.deny in the repository's .claude/settings.json, a Satelle-owned marked key set
 with a manifest (A.9); and the autoMode block (environment, allow, soft_deny, hard_deny, each led by "$defaults"),
 which Claude's classifier reads only from user, managed or --settings configuration and ignores in project settings, passed inline with --settings on every session Satelle launches.
-Satelle never edits user-level settings. Rules are regenerated on policy apply (a pending revision generates
+Satelle never edits user-level settings, except satelle migrate host (23.7), which removes only Satelle 1.x's entries from them after writing a backup. Rules are regenerated on policy apply (a pending revision generates
 nothing), removed on uninstall by manifest match only, and bounded (40 allow entries, 8 KB of prose; apply fails
 naming the station). Nothing is merged across repositories. The fixed never-list is not derived from policy: force push (also +refspec); pushing main (permissions.deny and hard_deny, unconditional: landing merges a pull request, never pushes main); merging into main at a station that names the command (soft_deny prose, since a permission rule cannot name a station); bypassing branch protection; production targets and
 unnamed deploys; deleting remotes or cloud resources; secrets; approving as a person. A station command matching the never-list fails generation, naming the station. Project permissions.allow takes effect only once the user has trusted the workspace (deny applies at once), so allow entries are inert in an untrusted checkout; doctor says so. Other harnesses (A.9): agy
 permissions, Cursor if verified; Grok and pi **none**, so the pre-action hook alone refuses the never-list there.
+For the orchestrator only, agy and Grok get rules in their own mechanism (amended 2026-12-18, sto_f9208b0f): an agy
+settings file of permissions allow and deny, and Grok --deny, --allow and --rules flags, each holding the never-list
+as rules where the CLI's syntax can express it; the entries it cannot are named as unenforced on that CLI until its
+pre-action hook exists.
 doctor reports, per declared station command, would-allow, would-prompt or blocked with the deciding rule, and
 whether a session started outside Satelle sees the rules (it does not; doctor prints the snippet, edits nothing).
+
+**Only the required harnesses** (amended 2026-12-17, sto_f73d337c). Satelle generates configuration only for the
+harnesses the applied policy requires: the harness of every agent in agents.toml (roster entries are agents) and
+[orchestrator] harness when satelle.toml sets it. Orchestrator settings are among that configuration. satelle install
+with no --harness configures each required harness this build supports, lists each it cannot configure yet with the
+story that adds it, writes nothing for a harness outside the set, and refuses --harness outside it. Configuration
+written for a harness a later revision no longer requires is removed by manifest, as uninstall does, by install and by
+policy apply. Satelle checks that each required harness's CLI runs on this host (doctor --agents' check) and names the
+vendor's install route; it never installs a CLI. For Claude the orchestrator settings are
+runtime/harness/<policy>/claude-orchestrator.json: the worker's hooks, an autoMode block whose environment says the
+session is the factory's orchestrator (it raises and routes work, launches and supervises agent sessions and the
+driver, and never performs a station's work), allow prose naming the exact commands an orchestrator runs outside a
+lease, soft_deny keeping satelle serve out of terminals, then [orchestrator] allow and soft_deny in order; its
+hard_deny and permissions.deny are the worker's, one kernel never-list. satelle orchestrate starts it with
+claude --settings FILE --permission-mode auto in the control checkout, with SATELLE_ROLE=orchestrator; it gives the
+orchestrator no approval, answer or escape power.
+
+### 9.7 The factory boundary
+
+Containment is the factory boundary: a session works only inside its factory's repositories, and everything inside its
+own factory, pushing to the factory's own remotes included, works as it would without Satelle. It is a property Satelle
+enforces and reports, never an agent's promise. A factory's **boundary** is the control checkout, each member's checkout
+and worktree root (members.local.toml), the factory's runtime and its declared scratch directory (members.local.toml
+scratch); a session's own checkout is always inside it. Nothing else is writable to a factory session. satelle factory
+doctor --json prints it.
+
+- **File tools.** A write outside the boundary is refused before it happens, rule outside-factory, naming the path and
+  the boundary, and recorded as refused, for every session started in a factory checkout or worktree (bound, unbound
+  or orchestrating). **The boundary is enforced in every mode, observe included, and is not subject to observe
+  promotion or escape**: observe measures a check's false positives on work the factory governs before the check may
+  stop it (10.2); a write outside the factory is never governed work, and it lands in another factory or on the host,
+  where no hold or rollback of this factory undoes it. Inside the boundary scope stays as it is: the rules of 9.1 keep
+  the mode of 10.1.
+- **Shell.** Watched by the tripwire, never by parsing command text (9.1). The tripwire lists the entries beside
+  the boundary's checkouts before and after each shell call, never the scratch directory's parent or the host's
+  temporary directories: a new one outside the boundary holds the bound item (obligation containment) in every mode.
+  Only the lease's owner or its dispatcher may send that hold to a hub. Reads outside the boundary are not refused.
+- **No OS sandbox.** Satelle configures no OS sandbox for any harness: install and the launch settings carry no
+  sandbox key, and doctor and the session-start context state the boundary's roots and that shell writes are watched by
+  the tripwire, never a missing sandbox as a fault. A sandbox key a person sets is theirs; install removes only what an
+  earlier Satelle wrote, by its manifest. The generated settings deny the Read tool the runtime's credentials.
+- **What a later sandbox story must solve first.** A sandbox that leaves a session unable to finish its story is not
+  containment. Before Satelle configures one, a story must show under the real sandbox, with no stub, that a session
+  can still (1) push: satelle push reaches the factory's own remotes with the network and the Git key it needs; (2)
+  present: the placeholder entries the sandbox puts in the tree (.bashrc, .gitconfig, .mcp.json and others) do not
+  make satelle done refuse it; and (3) test: the member's test command can write its build caches (the Go build cache
+  and the like).
+- **Outside every factory** a session is not governed: Satelle refuses and records nothing. Host setup and work across
+  factories are done from such a session.
+
+Network egress, which remotes a session may push to, any OS sandbox, macOS and Windows and separating sessions from the
+driver's OS user are outside 9.7.
 
 ## 10. Modes, promotion and escape
 
@@ -811,10 +913,25 @@ checks on the clean revision. **The pr station rebases** the branch onto the mem
 rebase), records that as the base, reruns the checks on the new revision and opens or updates the story's pull
 request with the pack's pr command; a conflict returns the item to code with the conflict output and counts no
 round. At approval a judge and a reviewer agent of another family than the author's see base..revision on a current
-base; the approval binds the exact revision and is posted to the pull request under the reviewer agent's own forge
-identity, which branch protection counts. A new commit invalidates it. Any rejection returns the item to code
-(rework) with findings, within rounds. Approval is not landing: story pull requests land only through a release
-candidate (14), merged by the landing step, never by a person.
+base. **The approval is the approve gate's ledger record, and the pull request is a record of it, never the deciding
+vote.** An approving verdict is APPROVED followed by one line per frozen criterion in order, each naming its evidence (a
+gate result of the presented revision, a test, or a FILE:LINE within base..revision), after the RISK line a skill with
+levels asks for; a verdict missing a criterion or citing evidence that does not exist is invalid and asked again. The
+kernel records approval.recorded binding the exact revision: each criterion's evidence, the level and its action, the
+approver's agent and family, and workflow_followed, every gate the workflow declares on the stations since the item's
+last worktree station with its result for the presented revision (before a rebase station, for the revision it merged
+from). A process failure (a gate on that path missing, stale for another revision, policy or gate digest, or failed in
+enforce mode; a station skipped by a command; a missing or garbled RISK line; on the train, commits on main that no
+recorded landing produced) sets the highest declared level, whose approval action applies (an Andon request, 15, scoped
+to the item and the exact revision); a policy with no [risk.levels] refuses the approval and holds the item naming the
+cause. Otherwise the agent's approval advances the item with no person asked. A new commit invalidates the approval
+and any answer given for it. When the member declares a pr command the driver opens or updates the story's pull
+request with the approval record as its body and posts a satelle/approval commit status on the exact revision,
+requesting no forge review; once the release train lands the candidate holding that revision it closes the pull
+request as landed through that candidate. No gate result, level or landing reads a review or comment a person posted
+on it. Any rejection returns the item to code (rework) with findings, within rounds. Approval is not landing: story
+pull requests land only through a release candidate (14), merged by the landing step, never by a person. For a member
+whose landing is forge-pr (25) the land station completes the candidate with the forge's merge.
 
 Each item with a worktree station owns one worktree and branch, so many run at once within max_parallel; leases are
 per item, so a hold never blocks another item. doctor --fix removes worktrees of done or cancelled items.
@@ -880,6 +997,50 @@ named by jidoka.correction (idempotent per open signature), linking every faulte
 acceptance requires a change at the responsible station and a regression check that replays the original input
 and stops it at the source. With jidoka.correction unset, the count is reported and validate advises no-process-route.
 
+### 12.5 Kaizen: one improvement review per done story, and flow measured and limited
+
+Owner (2026-12-17): "As per Toyota processes, there is a review for improvements post every story done. The output
+needs to be critically reviewed and ensure that story create rate is not higher than the story complete rate", and
+the balance is a limit on open work, not a brake; velocity and complexity are the factory's new measures, and a
+bottleneck must be report data the orchestrator reads live, changes and sees improve. Jidoka stops abnormal work and
+Kaikaku changes the process as governed work; Kaizen is the small improvement after every story. The review, its
+filter and the limits are substrate (satelle.toml `[kaizen]` and `[flow]`); the kernel only measures and records,
+and holds no default for any of them.
+
+**The review.** When a story reaches done under a policy whose `[kaizen]` names a skill, the kernel records
+`improvement.due` in the same transaction. satelle serve then gives one agent of `[kaizen] roster`, cold and in an
+empty directory, only that story's own ledger record: its events, its time per station, its rework rounds and the
+costs its events show (a gate's findings, a gate or driver wait, a hold, an observed refusal), each with its
+signature. The agent prints one JSON finding, recorded on the story as `improvement.finding`: nothing to change, or
+one proposal naming the recurring cost it removes as a signature and citing the story's events as evidence. The
+signature reuses 12.4's: sha256(workflow, station, gate, sorted finding IDs) for gate findings, and
+sha256(workflow, station, source, gate, cause) for a wait, hold or refusal. A proposal whose evidence is not the
+story's own, or a reply outside the contract, is recorded as `improvement.failed`. **The review never holds the
+story**: the story is done when it reaches done; a failed run is `improvement.failed`, an unavailable agent
+`improvement.wait` (once per cause, retried), and no item or station waits on a review: one starts only while a
+`[driver] max_reviewers` slot is free, and judge and approval reviews never queue behind it.
+
+**The filter.** A proposal whose signature matches an open story with origin improvement is merged into it
+(`improvement.merged` on that story, with the finding and its evidence) and not raised. Otherwise it is raised only
+when the signature appears in at least `[kaizen] repeat` done stories' records (`improvement.raised`, the story with
+origin improvement, category process and tag kaizen, its signature and evidence, on `[kaizen] workflow` for `member`
+or the reviewed story's member, through the inbox like any story); below that it is `improvement.dropped` with the
+count; at the open limit it is `improvement.deferred`. An agent's `satelle story new` with origin improvement at the
+limit is raised parked in the inbox, its hold naming the limit; a person's is raised as with no limit (5).
+
+**Flow.** From ledger events alone the kernel computes, over `[flow] window`: stories raised and done per day and
+the median time from raise to done; per station the median dwell and visits and the returns to rework by the gate
+that caused them; per done story its complexity (rework rounds, stations visited more than once, and the files and
+lines its last presentation changed, read from the member's Git); and at any time the open count (active plus
+backlog, backlog being the inbox and a workflow's start station) against `[flow] open_limit`, the age of the oldest
+item in progress and in backlog, the items waiting at each station with the oldest wait, and each host slot's
+holder with every waiter and how long it has waited. An item in backlog or in progress longer than `[flow]
+stale_age` is listed stale with its recovery (cancel or park in backlog; resume or recover in progress); nothing is
+closed or cancelled automatically. satelle status, status --json and satelle tui show them with the size in bytes
+of the substrate every session receives (the composed constitution per member, 22.2); `satelle flow [--json]
+[--since REV_OR_TIME]` gives the orchestrator the per-station report live, and with --since each measure before and
+after a time or an applied policy revision, so a change's effect is read. The rates never refuse anything.
+
 ## 13. Kaikaku
 
 Process files (control repo .satelle/** and harness wiring in every member) change only through items on a
@@ -927,7 +1088,11 @@ integration-tests → release, composing the kernel actions:
   operator). The land command opens the release pull request candidate/<id> → main, the driver posts the reviewer's
   approval to it, and the land command merges it under branch protection as the landing identity, closing the story
   pull requests it carries. The kernel verifies that main contains the tested sha with its tree; if main moved, the
-  candidate is rebuilt. Items move to done.
+  candidate is rebuilt. Items move to done; when the train declares post-land stations they move to landed instead,
+  and to done only when the last post-land station passes (26). The lock passes at the landing (26.5). A member
+  whose landing is forge-pr (25) runs no land command: its candidates carry one story each, and the land action
+  completes that story's pull request once the forge's policies pass, recording the forge's merge commit as the landed
+  revision (25.5).
 
 A goal (release-train's goal workflow) holds objective text, required behaviours and coverage by item IDs. It closes
 only when each behaviour has a currently approved, landed, uncancelled covering item and an objective gate passed on a
@@ -992,6 +1157,8 @@ views (example in A.7):
 One toggle: mine (stories I raised, requests to my roles) or all. The view writes only answers and classifications.
 satelle tui --json writes the same model as NDJSON, a frame per change (A.7); status --json prints one. Any other
 monitor (a Herdr mod, the satelle.dev web UI) wraps this output and the answer command, never its own read model.
+Both views carry the flow of 12.5 (open work, velocity, complexity, stale items and substrate bytes); satelle flow
+is its per-station report.
 The tui is the local activity and schedule view; the web UI shows the same frame on a factory's home page and adds
 what the tui leaves out: the whole story list, item detail and ledger history (17.4.3).
 
@@ -1001,9 +1168,10 @@ what the tui leaves out: the whole story list, item detail and ledger history (1
 Once v1 is parked, can rename v2"). Satelle 2 has two components: the hub (satelle-hub, the internal ledger writer)
 and the server (satelle-server, the authenticated service with sign-in, the hub protocol, the signed-in web UI and
 MCP). The public pages are a third, stateless binary, the site (satelle-site; decision 17). The server's
-binary, command directory, image and settings are still called satelle-dev in this repository and in this document; a
-later story renames them satelle-server. Hosted names that would collide with 1.x, which still owns satelle-server
-(its Fly app, repository and image), use an interim name with a 2 until 1.x is parked, and are renamed then. Section 23
+binary, command directory, Dockerfile, version key, release tag and SATELLE_SERVER_* settings carry the name
+satelle-server; they were renamed from satelle-dev, a retired name whose SATELLE_DEV_* settings the server refuses at
+start. Hosted names that would collide with 1.x, which still owns satelle-server (its Fly app, repository and image),
+use an interim name with a 2 (the Fly app satelle-2-server) until 1.x is parked. Section 23
 orders the cut-over and decides which names actually drop the 2 (23.12): the satelle binary on PATH and the repository
 satelle-2 do, after 1.x is parked and Satelle 2 is validated; the hosted Fly apps (satelle-2-server, satelle-2-site),
 satelle-2-factory and satelle-2-infra keep it.
@@ -1025,7 +1193,7 @@ cmd/satelle-server-2 is folded into the two servers below.
   database, no sessions, no cookies. Its own Fly app (satelle-2-site) and its own lightweight workflow (build, link
   check, page render check, deploy on land), so a public-page change never restarts the hub. Final domain
   satelle.dev (17.4.2).
-- **satelle-dev, the server** (its own binary; renamed satelle-server after v1 is parked; final domain
+- **satelle-server, the server** (its own binary, hosted as the Fly app satelle-2-server; final domain
   app.satelle.dev, v2.satelle.dev until then): a minimal signed-out page pointing to the site and sign-in,
   authentication (person accounts signed in through the upstream identity provider, the CLI OAuth and device login,
   device and lease credentials; 17.3), the /account pages, factories at the server, the web UI
@@ -1036,9 +1204,9 @@ cmd/satelle-server-2 is folded into the two servers below.
   single repository is a factory of one, so there is no second model (17.4.1).
 
 Appendix J gives the packages and binaries; a test keeps server-only packages out of satelle and the driver, gate and
-hook packages out of satelle-dev, and everything but web/assets and the help topics (help/, standard library only) out of satelle-site.
-Each binary is a separate artifact with its own release identity (satelle on the module tags v2.x.y, satelle-dev on
-satelle-dev/vX.Y.Z, satelle-site on satelle-site/vX.Y.Z; version stamp, changelog, digest). /v1 carries a protocol
+hook packages out of satelle-server, and everything but web/assets and the help topics (help/, standard library only) out of satelle-site.
+Each binary is a separate artifact with its own release identity (satelle on the module tags v2.x.y, satelle-server on
+satelle-server/vX.Y.Z, satelle-site on satelle-site/vX.Y.Z; version stamp, changelog, digest). /v1 carries a protocol
 version; an incompatible major is refused with the reason, and CI runs each binary against the other at this commit
 and at its last release.
 
@@ -1059,7 +1227,7 @@ administration endpoints beside them: grants, invitations, members, init); a pri
 ledger (kernel.Principal), and the hub only decides which principal a bearer is.
 
 **One public surface** (owner decision, December 2026: "the hub can move internal, if not already, and comms transport
-through satelle-2-server"). satelle-dev, the server (satelle-2-server to the owner), is the only public surface of a
+through satelle-2-server"). satelle-server, the server (satelle-2-server to the owner), is the only public surface of a
 hosted factory: every client request (sync, status, tui, login) goes to it, it authenticates the bearer and then
 serves the hub protocol, and the hub is not exposed on its own. Today the hub is embedded in the server's process (one
 writer per factory); if it is ever split into its own process, it listens only on the private network and accepts
@@ -1086,7 +1254,7 @@ holding the provider's public keys but is bound to satelle.dev's audience.
 
 | Shape | What it needs in the live 1.x server | Verdict |
 |---|---|---|
-| A. satelle-dev is public, with sign-in built in: its own OAuth authorization server for the CLI and an OIDC relying party of an upstream OpenID Connect provider (Clerk for the hosted deployment), with its own client registration there | Nothing | **Chosen** |
+| A. satelle-server is public, with sign-in built in: its own OAuth authorization server for the CLI and an OIDC relying party of an upstream OpenID Connect provider (Clerk for the hosted deployment), with its own client registration there | Nothing | **Chosen** |
 | B. The hub stays private; satelle.dev authenticates and routes to it | New proxy routes, a principal-forwarding contract, a trust channel between the two servers, and per-factory membership in 1.x | Rejected: changes production, couples the hub's availability to 1.x, and is discarded when 1.x is replaced |
 | C. The hub is a protected resource naming satelle.dev as authorization server | satelle.dev would have to become an authorization server (authorize, token, metadata, client registration, published keys or introspection) | Rejected: the largest change to production |
 | C'. The hub is a protected resource naming WorkOS directly, as satelle.dev does | Nothing in 1.x; WorkOS must mint access tokens whose aud is the hub's resource, which the code cannot show | Rejected as the base: an external unknown on the critical path, no immediate revocation, and device, lease and invitation credentials need hub-minted tokens anyway |
@@ -1094,13 +1262,13 @@ holding the provider's public keys but is bound to satelle.dev's audience.
 Because the 2.x CLI discovers the authorization server from the hub's protected-resource metadata, as 1.x does, the
 choice is invisible to the client: a later hub could name another authorization server without a client change.
 
-**Where it lives.** satelle-dev is a second binary in this repository (cmd/satelle-dev, Appendix J), not its own
+**Where it lives.** satelle-server is a second binary in this repository (cmd/satelle-server, Appendix J), not its own
 repository, because it embeds the hub: the /v1 handler, protocol, replica client and ledger packages are shared, a
 protocol change is one commit tested against both binaries (17.1), and a second repository would replicate them, the
-1.x mistake. Its release identity is separate (satelle-dev/vX.Y.Z). Its deploy authority stays with
+1.x mistake. Its release identity is separate (satelle-server/vX.Y.Z). Its deploy authority stays with
 satelle-server-infra (17.2). Its first version does only sign-in, a landing page and the hub of one factory (the landing page later moves to the site and the server keeps a signed-out page, 17.4.2).
 
-**Upstream identity.** satelle-dev is an OIDC relying party with a confidential client (authorization code, PKCE S256,
+**Upstream identity.** satelle-server is an OIDC relying party with a confidential client (authorization code, PKCE S256,
 a fresh authentication asked for with max_age=0 and prompt=login, ID token checked for issuer, audience = client id,
 signature, expiry, nonce and freshness), as satelle.dev's browser sign-in is (internal/auth/browser.go:76-183).
 Freshness is auth_time not before the sign-in started; for a provider whose ID token carries no auth_time, as Clerk's
@@ -1116,26 +1284,26 @@ Origin header equal to <base>; a GET never binds, approves, denies or spends.
 
 **Accounts and the provider.** Accounts are keyed on (namespace, subject): the namespace names one provider instance
 and the subject is that instance's stable user id. The hosted deployment signs in through **Clerk** (owner decision,
-December 2026: "I will switch to Clerk for authentication"): satelle-dev is an OAuth application of the owner's Clerk
+December 2026: "I will switch to Clerk for authentication"): satelle-server is an OAuth application of the owner's Clerk
 production instance, under the namespace clerk. 1.x signs in through WorkOS, so no identity is shared with
 satelle.dev: a person's 1.x account is another (namespace, subject), and nothing carries over by identity. What can
 match across them is a verified email, which is how the owner is bound (below) and how an optional import of 1.x
-workspaces matches people (story 09, now superseded by 17.4.1 and 17.4.7). The code is provider-neutral: a self-hosted satelle-dev names any OIDC issuer
+workspaces matches people (story 09, now superseded by 17.4.1 and 17.4.7). The code is provider-neutral: a self-hosted satelle-server names any OIDC issuer
 that meets the provider requirements below. Changing provider, or Clerk instance, means a new namespace on a new
 volume (or a migration story): nobody carries over, and each person is bound again by owner email or invitation.
-Configuration: SATELLE_DEV_BASE_URL, SATELLE_DEV_OIDC_ISSUER, SATELLE_DEV_OIDC_CLIENT_ID, SATELLE_DEV_OIDC_NAMESPACE
-and SATELLE_DEV_OWNER_EMAIL with SATELLE_DEV_OWNER_PRINCIPAL are plain settings; SATELLE_DEV_OIDC_CLIENT_SECRET is the
+Configuration: SATELLE_SERVER_BASE_URL, SATELLE_SERVER_OIDC_ISSUER, SATELLE_SERVER_OIDC_CLIENT_ID, SATELLE_SERVER_OIDC_NAMESPACE
+and SATELLE_SERVER_OWNER_EMAIL with SATELLE_SERVER_OWNER_PRINCIPAL are plain settings; SATELLE_SERVER_OIDC_CLIENT_SECRET is the
 only secret. Registering the client (redirect URI <base>/auth/callback) and placing the secret are Level 0;
 docs/HOSTING.md gives the Clerk steps.
 
-**Provider requirements.** Any OpenID Connect provider serves satelle-dev if it offers all of these; nothing else
+**Provider requirements.** Any OpenID Connect provider serves satelle-server if it offers all of these; nothing else
 about the provider is assumed, so the provider can change again without a redesign:
 
-1. Discovery at <issuer>/.well-known/openid-configuration whose issuer equals SATELLE_DEV_OIDC_ISSUER character for
+1. Discovery at <issuer>/.well-known/openid-configuration whose issuer equals SATELLE_SERVER_OIDC_ISSUER character for
    character (a trailing slash counts), naming authorization_endpoint, token_endpoint and jwks_uri.
-2. A confidential client for satelle-dev: a client id and secret accepted by HTTP Basic at the token endpoint
+2. A confidential client for satelle-server: a client id and secret accepted by HTTP Basic at the token endpoint
    (client_secret_basic), the authorization code flow with PKCE S256, and the exact redirect URI <base>/auth/callback.
-3. The scopes openid, email and profile, with an ID token in the token response; satelle-dev calls no userinfo
+3. The scopes openid, email and profile, with an ID token in the token response; satelle-server calls no userinfo
    endpoint and keeps no provider access or refresh token.
 4. ID tokens signed RS256 (an RSA key of 2048 bits or more) or ES256 (P-256), whose kid names a key at jwks_uri,
    carrying iss, aud (containing the client id; azp equal to it when aud has several), exp, iat, the nonce sent, a stable
@@ -1160,21 +1328,21 @@ sign-in and returns at GET /auth/callback; POST /oauth/token (authorization_code
 token exchange grants; a code redeems only with the client_id, redirect_uri and resource of its authorization
 request; every successful response also carries principal, the principal the grant acts as, or for a pending owner on a
 hub awaiting its owner the configured owner principal, so the CLI can key the entry before /v1 serves); POST /oauth/revoke; the /device and /invite code-entry pages (no secret ever travels in a URL); and /v1. Every token
-satelle-dev issues is opaque (a prefix and 32 random bytes), stored as its SHA-256 with its grant (account, principal,
+satelle-server issues is opaque (a prefix and 32 random bytes), stored as its SHA-256 with its grant (account, principal,
 factory, kind person, device or lease, host label, created, last used, expiry), so revocation is immediate and no
 signing key exists. Access tokens last 1h; refresh tokens rotate and lapse after 30 days unused; presenting a rotated
 refresh token revokes its whole grant.
 
-**From account to principal.** satelle-dev holds bindings (account to principal, per factory) outside the ledger, so
+**From account to principal.** satelle-server holds bindings (account to principal, per factory) outside the ledger, so
 identities and emails never replicate. A binding is made in one of three ways. *Owner:* while no owner is bound,
-satelle-dev refuses to start if SATELLE_DEV_OWNER_EMAIL or SATELLE_DEV_OWNER_PRINCIPAL is empty. The first sign-in
-whose verified email equals SATELLE_DEV_OWNER_EMAIL (compared case-insensitively) binds to SATELLE_DEV_OWNER_PRINCIPAL,
+satelle-server refuses to start if SATELLE_SERVER_OWNER_EMAIL or SATELLE_SERVER_OWNER_PRINCIPAL is empty. The first sign-in
+whose verified email equals SATELLE_SERVER_OWNER_EMAIL (compared case-insensitively) binds to SATELLE_SERVER_OWNER_PRINCIPAL,
 but on a ledger only if that principal is a person with role owner there (otherwise nothing binds and the refusal is
 logged); once an owner is bound the settings never bind anyone again. On an empty volume (the emptiness check ignores
 /data/auth/) the bound owner is pending: /v1 answers 503 awaiting owner on every route but seed and init, which
 accept only the pending owner (401 without a valid bearer, 403 for any other account). The owner seeds (satelle hub
 seed URL, with the sign-in credential; the archive carries no tokens/ directory, and the hub instead requires
-SATELLE_DEV_OWNER_PRINCIPAL to be a person with role owner on the seeded ledger) or starts blank (satelle hub init
+SATELLE_SERVER_OWNER_PRINCIPAL to be a person with role owner on the seeded ledger) or starts blank (satelle hub init
 URL); either command then joins the checkout in sign-in mode. This replaces SATELLE_SEED_TOKEN. *Invitation:* a
 person with role owner runs satelle hub invite PRINCIPAL (adding the principal and roles on the ledger as principal add
 does) and receives a one-time code (32 random bytes, valid 7 days, stored hashed) with the page <base>/invite. The code
@@ -1224,28 +1392,28 @@ attribution limit of decision 12, since a session running as the person's OS use
 Level 0, decision 11).
 
 **Token-file mode.** satelle hub serve (the satelle binary) keeps today's token files (hub token add, rm, ls; the seed
-token) for local hubs and self-hosted hubs without an identity provider, unchanged. satelle-dev accepts token files
+token) for local hubs and self-hosted hubs without an identity provider, unchanged. satelle-server accepts token files
 only when started with --token-files, for the transition of an existing volume and as an owner's break-glass; the
 default is off once every machine uses sign-in.
 
-**Self-hosting.** Either satelle hub serve with token files, or satelle-dev with any OIDC provider; nothing in either
+**Self-hosting.** Either satelle hub serve with token files, or satelle-server with any OIDC provider; nothing in either
 depends on satelle.dev.
 
-**Many factories.** One satelle-dev service serves many factories: one authorization server and one callback URL for
+**Many factories.** One satelle-server service serves many factories: one authorization server and one callback URL for
 all, a factory addressed as <base>/f/<factory>/v1 with its own resource and protected-resource metadata (the RFC 9728
 rule above), and accounts, bindings, grants and invitations in one Postgres database. Every CLI grant names
 one factory's resource and is refused at any other (an MCP grant names the factories its person chose, 17.4.5): a person runs satelle login once per factory per machine (each a
-fresh sign-in at the provider, which satelle-dev asks for), hubs.toml holds one entry per factory,
+fresh sign-in at the provider, which satelle-server asks for), hubs.toml holds one entry per factory,
 and revoking or leaking one factory's grant leaves the others untouched. There is no workspace (17.4.1): the server lists the factories an account is bound in, and a
 factory role stays on that factory's ledger. Each factory's ledger stays
-one chain with one head; at satelle-dev it moves into Postgres and its blobs into Tigris (22.4). The first version
+one chain with one head; at satelle-server it moves into Postgres and its blobs into Tigris (22.4). The first version
 serves one factory at <base>/v1 with its account records in files under /data/auth/ (never replicated), so the
 current one-app-per-factory deploy keeps working; the path form and Postgres arrive together.
 
-**Replacing satelle-server.** satelle-dev runs beside satelle.dev on its own host name and signs in through Clerk, not
+**Replacing 1.x's satelle-server.** Satelle 2's satelle-server runs beside satelle.dev on its own host name and signs in through Clerk, not
 1.x's WorkOS. It grows the web UI, factories at the server and MCP (17.4). 1.x identities do not carry over (another provider,
 other subjects); an optional import (story 09, now superseded by 17.4.1 and 17.4.7) reads satelle-server's workspaces and members from a read-only export
-and attaches them to a satelle-dev account only when it signs in with the same verified email, and the owner may drop
+and attaches them to a satelle-server account only when it signs in with the same verified email, and the owner may drop
 it instead. satelle.dev's DNS moves when 1.x clients are retired and 1.x is parked (23.2, C14 to C17). At no step does the live 1.x server change; its
 WorkOS client and secrets are left alone.
 
@@ -1262,7 +1430,7 @@ an item.
 
 Section 24.3 renames the hosted product's words (decision 25): read /f and /f/<factory>/ below as /w and
 /w/<workspace>/, "Your factories" as "Your workspaces", list_factories as list_workspaces, the factory argument of
-every MCP tool as workspace, and SATELLE_DEV_FACTORY as SATELLE_DEV_WORKSPACE. The model is unchanged: a workspace is
+every MCP tool as workspace, and SATELLE_SERVER_FACTORY as SATELLE_SERVER_WORKSPACE. The model is unchanged: a workspace is
 one factory at the server.
 
 **Owner decisions** (December 2026), quoted:
@@ -1279,8 +1447,9 @@ one factory at the server.
   stateless binary and Fly app; the server keeps everything that needs sign-in or the hub (17.4.2).
 - The TUI is the local activity and schedule view; the web UI handles large story lists (1.x had 700+ stories) and
   history.
-- The rename to satelle-server comes after the owner has validated the service and 1.x features have moved over.
-  The routes and features of 17.4 work on either ledger store; the hosted satelle-dev moves to Managed Postgres and
+- Hosted names that collide with 1.x (23.12) change only after the owner has validated the service and 1.x features
+  have moved over.
+  The routes and features of 17.4 work on either ledger store; the hosted satelle-server moves to Managed Postgres and
   Tigris under 22.4 (decision 21), sign-in records first (sto_55ac0cc2), and 17.4.8 names what changes.
 
 **Rules that hold for everything below.**
@@ -1319,16 +1488,16 @@ governing one or more members (3.3). At the server it has:
 
 | Part | Where it lives | Notes |
 |---|---|---|
-| Slug | Server configuration | Names the factory in URLs and MCP. Today the one factory's slug is the plain setting SATELLE_DEV_FACTORY (default: the applied policy's name). With many factories it is set when the factory is created and never changes. Lower case letters, digits and hyphens, at most 63. |
+| Slug | Server configuration | Names the factory in URLs and MCP. Today the one factory's slug is the plain setting SATELLE_SERVER_FACTORY (default: the applied policy's name). With many factories it is set when the factory is created and never changes. Lower case letters, digits and hyphens, at most 63. |
 | Ledger | The hub (embedded today) | One writer, hash-chained events, blobs. The only source of stories, events, gate results and evidence. |
-| Members | The applied policy ([members] in satelle.toml) | Each a repository with its origin. The control repository is the member that holds .satelle/. Members change only by a process item (section 13), never from the web or MCP. Origins are kept in the ledger's applied policy (below), since satelle-dev has no checkout. |
+| Members | The applied policy ([members] in satelle.toml) | Each a repository with its origin. The control repository is the member that holds .satelle/. Members change only by a process item (section 13), never from the web or MCP. Origins are kept in the ledger's applied policy (below), since satelle-server has no checkout. |
 | Principals and roles | The ledger (kernel.Principal) | owner, operator, intake and the roles the policy names. Set by a person with satelle principal add or hub invite. |
 | Bindings | Server, outside the ledger | Account to principal, per factory (17.3). |
 | Grants | Server, outside the ledger | CLI sign-in, device and lease grants (17.3) and MCP grants (17.4.5). |
 | Intake | The ledger | A story raised online is a story.new on this factory's ledger, for a member the applied policy declares (17.4.6). There is no separate intake project. |
 
 **Member origins in the applied policy.** Today factory.AppliedPolicy (factory/types.go) keeps Members as member
-name to default workflow and drops kernel.Member.Origin, and satelle-dev has no Git checkout to read it from. The
+name to default workflow and drops kernel.Member.Origin, and satelle-server has no Git checkout to read it from. The
 policy.apply fold therefore also records Origins (member name to origin), with any userinfo (user:token@) stripped
 before it is stored. The field is omitted when empty (omitempty on a nil map), so a snapshot sealed before it existed
 encodes to the same bytes and its integrity digest still holds; no trialSeal-style exception is needed, and a test
@@ -1373,7 +1542,7 @@ cutover.
 | /docs, /docs/<topic> | Docs | The satelle help topics (help/), rendered from the same embedded text satelle help prints (the site imports help/, a standard-library-only package, so there is one source and no generated copy); links to the repository's docs/ (RUN.md, HOSTING.md, SPEC.md) |
 
 The site knows the server's base URL only as start configuration (SATELLE_SITE_SERVER_URL), checked at start by the
-rule server.Base applies to SATELLE_DEV_BASE_URL (server/server.go): an origin only (scheme, host, optional port; no
+rule server.Base applies to SATELLE_SERVER_BASE_URL (server/server.go): an origin only (scheme, host, optional port; no
 userinfo, path, query or fragment), https unless the host is a loopback IP (http://127.0.0.1 for tests), a trailing
 / stripped. A missing or malformed value stops the site, naming the setting, so <server>/sign-in and <server>/mcp
 are always well formed. Its Sign in link is <server>/sign-in. It never reads a cookie, so it cannot show who is
@@ -1388,11 +1557,11 @@ same and change in one commit. The package holds no handler, no session and no s
 delivery (build, link check, page render check, deploy on land), so a public-page change ships without restarting
 the hub or waiting behind the server's review. The workflow is substrate, added by a process item (section 13).
 
-**The server's signed-out pages.** The server (cmd/satelle-dev, renamed satelle-server after v1 is parked; final
+**The server's signed-out pages.** The server (cmd/satelle-server, hosted as satelle-2-server; final
 domain app.satelle.dev, v2.satelle.dev until then) keeps only what needs its state.
-It links the site through SATELLE_DEV_SITE_URL, which is optional: unset (a
-self-hosted satelle-dev with no separate site) the server shows no site link, never an empty href; set, it is checked
-at start by the same origin rule as SATELLE_DEV_BASE_URL, and a malformed value stops the server, naming the setting.
+It links the site through SATELLE_SERVER_SITE_URL, which is optional: unset (a
+self-hosted satelle-server with no separate site) the server shows no site link, never an empty href; set, it is checked
+at start by the same origin rule as SATELLE_SERVER_BASE_URL, and a malformed value stops the server, naming the setting.
 
 | Path | Page | Content |
 |---|---|---|
@@ -1424,9 +1593,9 @@ from setting a cookie for app.satelle.dev, is a later hardening: it renames sate
 once) and cannot apply to satelle_flow, whose Path is /auth/callback.
 
 **Cutover.** When v1 is parked the server moves from v2.satelle.dev to app.satelle.dev and the site takes
-satelle.dev (story 01b). Every setting that names a host moves in the same step: the server's SATELLE_DEV_BASE_URL
+satelle.dev (story 01b). Every setting that names a host moves in the same step: the server's SATELLE_SERVER_BASE_URL
 becomes https://app.satelle.dev (every Origin check, the Clerk redirect_uri, and the OAuth and MCP issuer and
-resource derive from it), its SATELLE_DEV_SITE_URL becomes https://satelle.dev, the upstream (Clerk) redirect URI
+resource derive from it), its SATELLE_SERVER_SITE_URL becomes https://satelle.dev, the upstream (Clerk) redirect URI
 becomes https://app.satelle.dev/auth/callback, and the site's SATELLE_SITE_SERVER_URL becomes
 https://app.satelle.dev. The issuer and resource change with the base (server/auth/oauth.go: Resource is
 <base>/v1), so the plan says whether CLI credentials and MCP grants issued under v2.satelle.dev keep working and,
@@ -1564,7 +1733,7 @@ authorization server (17.3):
 
 - /mcp is a protected resource. A request without a valid bearer gets 401 with WWW-Authenticate: Bearer
   resource_metadata="<base>/.well-known/oauth-protected-resource/mcp" and the scope it needs. The Origin header,
-  when sent, must equal <base> (SATELLE_DEV_MCP_ORIGINS may add others); any other is refused with 403.
+  when sent, must equal <base> (SATELLE_SERVER_MCP_ORIGINS may add others); any other is refused with 403.
 - Protected-resource metadata (RFC 9728) at that address: resource <base>/mcp, authorization_servers [<base>],
   scopes_supported ["satelle.read", "satelle.write"].
 - The authorization-server metadata adds client_id_metadata_document_supported (a client id that is an HTTPS URL
@@ -1765,7 +1934,7 @@ list index is rebuilt at start. Story 03 measures both at 10,000 stories.
 With Postgres (story 08 of docs/stories-login/), accounts, bindings, grants and MCP registrations move to the
 database, one server serves many factories, and /v1 gains its /f/<factory>/v1 form. The web and MCP routes do not
 change, because they already name the factory. The list index may then live in Postgres so one query can span a
-person's factories. The hosted satelle-dev keeps each factory's ledger in Postgres and its blob bodies in Tigris
+person's factories. The hosted satelle-server keeps each factory's ledger in Postgres and its blob bodies in Tigris
 (22.4, decision 21); the volume layout remains for a self-hosted server with no database or bucket configured.
 
 #### 17.4.9 1.x to Satelle 2
@@ -1813,12 +1982,12 @@ Appendix L lists every command. Groups: setup (init, install, member, pack, vali
 init creates a new factory, factory setup prepares an existing one on a new host, 4.1),
 driver (serve, work), intake (story new, goal new: any principal with role intake, person or agent, an agent's story new subject to the
 limit on open work, 5; at a hub a person's sign-in, the driver's follow-ups (12.1), or an agent under the sign-in of the person whose session it runs in, never a lease credential (22.5); story done: the owner), operator
-(open, answer, resume, cancel, escape, classify), read (tui, status, log, pull), agent (8.3), message (8.4) and harness (hook). Plain satelle prints the overview and exits 0.
+(open, answer, resume, cancel, escape, classify), read (tui, status, flow, log, pull), agent (8.3), message (8.4) and harness (hook). Plain satelle prints the overview and exits 0.
 satelle login [URL], logout and whoami sign in to a hosted hub; hub invite, members and grants administer sign-in
 (17.3). satelle story import-1x (the owner) imports 1.x stories into the factory once (17.4.7); satelle story export-1x writes
 the file from 1.x's MCP read tools, and satelle migrate-1x member|self|control|restore|list|parked moves a repository off 1.x
 and back, and marks a host parked (23.7, 23.8, 23.11). --hub URL and --token-file PATH select a remote hub; exit 0 is success, 2 a refusal or hold, 1 another failure. The
-v2 commands not listed are removed (appendix B). satelle-dev has no CLI beyond serving (17.1). Appendix H compares
+v2 commands not listed are removed (appendix B). satelle-server has no CLI beyond serving (17.1). Appendix H compares
 Satelle with Warp Factories and OpenRig.
 
 ## 19. Release contract additions
@@ -1897,7 +2066,7 @@ later platform story. Tests run locally first (builder, then reviewer), then on 
     after its own observe evidence.
 16. [local] Reference packs migrated (appendix F); pack add and apply in a blank repo (G27); exit test on
     satelle-content-test and satelle-content-factory.
-17. [go] satelle-dev: hosted hub, auth, web UI, factories, MCP, once /v1 is stable; its own release identity.
+17. [go] satelle-server: hosted hub, auth, web UI, factories, MCP, once /v1 is stable; its own release identity.
     Sign-in comes first, as docs/stories-login/ orders it (17.3), starting with sign-in, a landing page and one
     factory's hub. The public site (satelle-site, its own Fly app) and then the web UI and MCP follow, as
     docs/stories-web/ orders them (17.4).
@@ -1920,7 +2089,7 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
 4. **Goals.** G09 to G12 are re-specified on Git; G13 is proposed for removal in section 19.
 5. **Landing** is by pull request, merged by the landing step; approvals are posted by the reviewer agent's forge
    identity, never by a person (11, 14).
-6. **Servers.** satelle-server-2 folds into satelle serve and the satelle-dev server, both in this repository (17).
+6. **Servers.** satelle-server-2 folds into satelle serve and the satelle-server server, both in this repository (17).
 7. **Defaults** are the proposed values, held as substrate and changed by process items: promotion after 10 runs
    over 3 items with no false positive in the last 10, by a reviewer agent's approval; escape window 24h; repeat 2
    in 14 days, holding only affected items; 3 refusals per lease; 3 open requests and 2 request rounds per item;
@@ -1937,7 +2106,7 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     gates and the ledger are the fundamentals (1); messaging after sync (8.4); Linux first, tests local then forge (20);
     monitoring is satelle tui over attachable terminals (16).
 14. **Hosted sign-in** (d02, the owner: "users need to be able to authenticate to the hub without a token"):
-    satelle-dev is public with sign-in built in, its own authorization server for the CLI and a relying party of an
+    satelle-server is public with sign-in built in, its own authorization server for the CLI and a relying party of an
     upstream OpenID Connect provider, with its own client there; the live 1.x server does not change (17.3).
 15. **Clerk, one public surface, naming** (d03, the owner: "I will switch to Clerk for authentication"; "the hub can
     move internal, if not already, and comms transport through satelle-2-server"; "the naming of the services can
@@ -1950,14 +2119,14 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     development"): the server's factory replaces the workspace; the web UI and MCP read the hub's ledger through the
     frame model and write only through hub commands under the same roles; MCP authorises through the server's own
     authorization server; 1.x stories are imported once into a factory's ledger; the routes and features work on either
-    ledger store, and the hosted satelle-dev moves to Postgres and Tigris under decision 21, sign-in records first
+    ledger store, and the hosted satelle-server moves to Postgres and Tigris under decision 21, sign-in records first
     (sto_55ac0cc2) (17.4, 22.4).
 17. **The site and the server are two binaries** (2026-12-16, the owner: "Need to choose if the web service and
     authenticated service(s) should be different binaries. Noting, that the split (may) creates a efficient change
     channel"). Decided: two binaries from this one repository, deployed as two Fly apps. cmd/satelle-site is public
     and stateless (landing, product, docs generated from satelle help topics at build time, a sign-in link to the
-    server; no secrets, no database, no sessions, no cookies; final domain satelle.dev). The server (cmd/satelle-dev,
-    renamed satelle-server after v1 is parked) holds Clerk sign-in, the CLI OAuth and device login, the hub, the
+    server; no secrets, no database, no sessions, no cookies; final domain satelle.dev). The server (cmd/satelle-server,
+    hosted as satelle-2-server) holds Clerk sign-in, the CLI OAuth and device login, the hub, the
     signed-in story and ledger web UI, the /account pages and MCP (final domain app.satelle.dev, v2.satelle.dev until
     v1 is parked). Rejected: one binary, because a public-page change would restart the hub and wait behind the
     server's review; and splitting the signed-in UI or MCP from the hub, because it needs an internal API and token
@@ -1965,8 +2134,8 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     (web/assets) used by both; the site has its own lightweight factory workflow (build, link check, page render
     check, deploy on land), separate from delivery; the server's public pages move to the site and the server keeps
     only a minimal signed-out page pointing to the site and sign-in (17.4.2); at cutover the Clerk redirect becomes
-    https://app.satelle.dev/auth/callback and every host setting moves with it (SATELLE_DEV_BASE_URL,
-    SATELLE_DEV_SITE_URL, SATELLE_SITE_SERVER_URL; 17.4.2); the two hosts are same-site, so the server's cookies stay
+    https://app.satelle.dev/auth/callback and every host setting moves with it (SATELLE_SERVER_BASE_URL,
+    SATELLE_SERVER_SITE_URL, SATELLE_SITE_SERVER_URL; 17.4.2); the two hosts are same-site, so the server's cookies stay
     host-only and every server POST checks Origin and CSRF. This revises decision 15's "the server is the only public
     surface" for pages only: the site serves static pages and holds nothing to protect, and the server stays the only
     authenticated surface, with the hub never exposed on its own.
@@ -1982,7 +2151,7 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     agents when the service expires, like agy will overnight"): effective risk by station, story and rules;
     unavailability is infrastructure for performers too; declared backups keep cross-family review (22.3).
 21. **Hosted hub storage** (d05, owner fact: v1 kept its ledger in Postgres with compare-and-append and LISTEN/NOTIFY
-    and bodies in Tigris; satelle-2-db exists): satelle-dev keeps each factory's chain in Postgres, compare-and-append
+    and bodies in Tigris; satelle-2-db exists): satelle-server keeps each factory's chain in Postgres, compare-and-append
     on the factory head, fans out by LISTEN/NOTIFY, and keeps blob bodies in Tigris; the volume keeps nothing the
     server needs (22.4).
 22. **Only the kernel moves a story** (d05, the owner: "The transition from eg. state/step 1 -> 2 via a gate, is
@@ -2014,6 +2183,21 @@ Owner decisions and the orchestrator's answers to revision 2's open questions. E
     posted from ledger events through an outbox woken by LISTEN/NOTIFY and per-row deadlines, and no integration
     moving a story; GitHub first, as a new App (24).
 
+26. **Landing through the forge's pull request** (sto_49fcbf34, 2026-12-18: the first business factory to move from
+    1.x keeps its controls in Azure DevOps pull request policies): a member may declare landing = "forge-pr". The
+    driver then opens one pull request per story at its first present and updates it on rework, a forge gate reads
+    the forge's state for the presented revision through one interface (GitHub and Azure DevOps), a reviewer's
+    verdict is cast as a vote by a named review identity, a person's approval is only read from the forge, and the land
+    station completes the pull request with the forge's merge, one story per candidate. Satelle never pushes to a
+    protected branch in this mode and never uses a bypass permission; a refused land holds the item with the forge's
+    reason (25).
+27. **Proof before done** (2026-12-18, story sto_4fff65d5: "an owner whose stories are only finished when a deploy
+    proves them"): the stations after a landing are commands or requests for a person's act with a verify command; a
+    story waits at landed and is done only when the last passes; a failure routes the candidate to a recovery station
+    the workflow names (a person's decision, a follow-up story or a revert candidate), never to a silent done; the
+    train lock passes at the landing, at most unproven landed candidates are unfinished, and one candidate is in an
+    environment at a time (26).
+
 **What needs a person:** spend (paid services, model plans, quota); credentials (issuing, rotating and placing
 tokens and secrets, including the reviewer and landing forge identities); security settings (branch protection, OS
 users, isolation, grants); external accounts (forge, hosting, DNS, model providers); and the cut-over's acts listed in 23.13 (migrating a
@@ -2039,7 +2223,7 @@ hub and its driver. A serve on a machine joined to another host's hub drives onl
 serveJoined; satelle help commands), because the driver writes its own acts straight to factory.Factory
 (agent.selected, lease.lapse, driver.wait, driver and launch holds, verdicts, gate results, rebase records, run
 adoption), while /v1 carries only claim, renew, release, worktree, bind, push, present, session.launch, session.state,
-park and the train commands (hub/protocol.go). The hosted hub https://v2.satelle.dev (satelle-dev) serves one factory,
+park and the train commands (hub/protocol.go). The hosted hub https://v2.satelle.dev (satelle-server) serves one factory,
 claimed on 2026-12-16. Self-reload (driver/reload.go: between sweeps, when the executable's content changes, verify
 the new file with satelle version, settle, hand the live sessions over and re-execute in place) and post-land command
 stations exist on satelle-2 main, but satelle-2-factory's release workflow ends at land, so a landed fix still waits
@@ -2052,7 +2236,7 @@ unknown field "Hooks") and stalled for about 10 minutes, until reload = ["binary
 
 1. **Every driver act is a hub command.** The driver works through one interface, the driver ledger, with two
    implementations: the local store (this host is the hub, as today) and the joined replica (the hub is elsewhere:
-   another host's satelle serve, or satelle-dev). /v1 gains a command for each act the driver records:
+   another host's satelle serve, or satelle-server). /v1 gains a command for each act the driver records:
    agent.selected, agent.unavailable and agent.recovered (22.3), launch holds, lease.lapse, driver.wait,
    driver.hold, gate results, judge verdicts, rebase records and run adoption. The hub applies each through the
    same factory transaction a local store applies, so every rule has one implementation. Each is the driver
@@ -2191,9 +2375,9 @@ unknown field "Hooks") and stalled for about 10 minutes, until reload = ["binary
    applied policy that has one: the process cannot remove the route by which it is repaired (an error, where
    no-process-route was an advisory). A feature that spans both lands as a
    binary story first and a process item second.
-7. **Server before client.** satelle-dev is released and deployed separately (17.1). A landed client change that
-   needs a newer /v1 protocol fails its self-test against the hosted hub and holds at install until satelle-dev is
-   deployed with it; satelle-dev accepts the previous protocol version, so a deployment never strands running
+7. **Server before client.** satelle-server is released and deployed separately (17.1). A landed client change that
+   needs a newer /v1 protocol fails its self-test against the hosted hub and holds at install until satelle-server is
+   deployed with it; satelle-server accepts the previous protocol version, so a deployment never strands running
    drivers.
 
 **Amendment (2026-12-16): each factory's serve runs as its own user service.** Decision 5 assumed a user unit the owner
@@ -2217,7 +2401,7 @@ the unit's main PID and the claim it holds survive a reload.
 applied policy, principals; no tokens) to a hub awaiting its owner, retires the local writer and joins the checkout in
 sign-in mode (17.3, login-04). satelle hub seed --check reports these preconditions and changes nothing:
 
-1. The hosted hub runs a satelle-dev build with the driver commands (decision 1) and the driver lease (decision 3),
+1. The hosted hub runs a satelle-server build with the driver commands (decision 1) and the driver lease (decision 3),
    device login (login-05, pinned by infra-11) and lease credentials (login-06), and keeps ledgers in Postgres and
    blobs in Tigris (22.4), so the seed is written there and the ledger moves once.
 2. The hub awaits its owner (an empty volume). A hub claimed blank with satelle hub init, whose ledger holds only its
@@ -2226,7 +2410,7 @@ sign-in mode (17.3, login-04). satelle hub seed --check reports these preconditi
    merged (1).
 3. The local ledger is quiet: serve drained (satelle serve --drain) and stopped; no live lease; no candidate between
    merge and land; no queued gate run; an empty outbox; store integrity and the hash chain verified (satelle doctor).
-4. SATELLE_DEV_OWNER_PRINCIPAL (bobmcallan) is a person with role owner on the local ledger, and principals exist for
+4. SATELLE_SERVER_OWNER_PRINCIPAL (bobmcallan) is a person with role owner on the local ledger, and principals exist for
    the driver (role driver) and for every agent agents.toml declares, with their station roles (the hub checks them
    when the driver claims for an agent, 22.5).
 5. The applied policy revision is on the control repository's origin main, and the blobs fit the seed limit (1 GiB).
@@ -2247,7 +2431,7 @@ is the factory's and the backup is evidence.
 
 - *A ledger per machine, synchronised.* Merging divergent ledgers is a non-goal (1); one writer per factory is the
   fundamental.
-- *Dispatch by the hub.* satelle-dev never dispatches or runs gates (17.1); agents run on the owner's machines with
+- *Dispatch by the hub.* satelle-server never dispatches or runs gates (17.1); agents run on the owner's machines with
   their credentials.
 - *A primary per member.* Gates' one environment (decision 9) and one sweep of lapses; a driver lease per member is
   the same mechanism if it is needed later.
@@ -2399,6 +2583,35 @@ present risk (owner, 2026-12-16), so Gemini reviews must keep running through an
    session running on a backup is never interrupted: it finishes its station and the next station or round selects
    again. satelle status and tui show each agent as available, cooling until T (cause) or in use as a backup for X.
 
+6. **Assessed risk, after raise and at approval.** Owner (2026-12-17): "The risk (not just riskelle) is based upon
+   the workflow (followed or not) and the actual change, if the change is high risk, however the process shows deep
+   testing and validation then the risk is 'normal' and the pr is assessed by the reviewer/approver and passed." and
+   "if the story is rated high, then redo, break down and complete." A workflow may declare, at its start station
+   beside its shape gate, a gate of kind assess (skill, roster, panel 1). Once the shape gate passes, the story is not
+   placed: it waits in the inbox (state assessing) until the driver runs a cold, read-only judge from the gate's roster,
+   of a family other than every performer family the workflow can dispatch and other than the raising agent's (a
+   roster with no such entry is a validate error naming the gate and the roster). The judge gets the skill, the story
+   and its criteria, the member's composed constitution and the likely-touched paths from the section the skill's
+   front matter names (paths), and reads a clean checkout of the member's main at a recorded base; prompt and context
+   are recorded by digest as for every judge. The skill's front matter declares levels (ascending) and factors; the
+   judge returns RISK LEVEL, one line FACTOR LEVEL REASON per factor and any FINDING lines, and the kernel records
+   risk.assessed (moment raise, level, factors, findings, judge, family, policy, base). A verdict with no RISK line,
+   an undeclared level or factor, a missing factor or text that does not parse is the highest declared level, and the
+   event names the defect as a workflow failure; a judge unavailable on quota or launch is a wait on the roster, never
+   a level. The workflow's [risk.levels.LEVEL] table says what each level does: at_raise = "return" keeps the story
+   unplaced, returned to the inbox with the assessment's findings (what makes it that level and how to split it),
+   within the start station's rounds; satelle story revise records a revision that is assessed again; no Andon request
+   is opened. at_raise = "proceed" places it, the level becomes the item's risk, and selection = RISK raises the
+   effective risk (decision 1) with source assessment, never lowering it. At approval, an approval gate whose skill
+   declares the same levels takes a first line RISK LEVEL REASON from its reviewer; the kernel records risk.assessed
+   (moment approval, revision, approver), and that level decides over the one at raise (a missing or garbled line is
+   the highest level). at_approval = "proceed" advances on the agent's approval; at_approval = "andon" with request
+   naming a requests policy of mode approval opens an Andon approval request scoped to the item and the exact
+   revision, and the item waits until a person answers approved (it advances) or otherwise (it returns along the
+   station's return with the answer as its finding). The kernel ships no level, rubric or action: a policy without an
+   assess gate or [risk.levels] runs as before, and one with its own levels takes only the actions it declares. Only the
+   driver records risk.assessed; no command a performer or a story's author can run records or changes it.
+
 **What the owner configures** in agents.toml (satelle-2-factory, illustrative; doctor --agents --live checks every
 launch and probe):
 
@@ -2475,6 +2688,8 @@ is the most precise detector; output patterns are for harnesses run unwrapped.
 - *A paid backup by default.* Spend is the owner's decision; no pack declares a backup.
 - *Following a backup's own backups.* The reachable set would be a graph across entries, harder to read and needing
   a cycle rule; one ordered list per primary already chains as many backups as the owner wants.
+- *Assessing again after placement.* Acceptance is frozen once placed; a story that turns out riskier is returned at
+  approval or raises a new story, never reassessed mid-work.
 - *Learning the rule from outcomes now.* Recorded selections, rounds and outcomes make a proposal possible later, as a
   process item; the rule stays declared and visible.
 
@@ -2484,7 +2699,7 @@ Owner fact (2026-12-16): "satelle v1 server stored the ledger (events, items, it
 compare-and-append on the head and fan-out via LISTEN/NOTIFY, and attachment/document bodies in Tigris through a
 content-addressed blob store (internal/blob, SATELLE_SERVER_BLOB_BUCKET). A Fly Managed Postgres cluster now exists for
 v2: satelle-2-db (sin, Postgres 17), database satelle, user satelle_server, URL in Infisical as
-SATELLE_DEV_DATABASE_URL; story sto_55ac0cc2 moves sign-in records there first."
+SATELLE_SERVER_DATABASE_URL; story sto_55ac0cc2 moves sign-in records there first."
 
 **What 1.x does** (orbelle/satelle-server). The ledger is a table events (project, item, seq, kind, actor, payload,
 prev_hash, hash), one hash chain per (project, item), with UNIQUE (project, item, prev_hash): an append names the head
@@ -2495,11 +2710,12 @@ machine reach every machine's subscribers (internal/ledger/subscribe.go). Bodies
 table indexes (project, item, name, sha256, size), and the bytes are in a content-addressed store, a filesystem for
 development or S3-compatible Tigris when SATELLE_SERVER_BLOB_BUCKET is set, keyed <sha[:2]>/<sha> (internal/blob).
 
-**What 2 has.** satelle-dev keeps each factory's ledger on its Fly volume as satelle serve does: /data/authority/state.json
-(the factory-wide hash chain and the state at its head, rewritten by atomic rename under the flock on /data/authority/lock),
-blobs/<sha256> and tokens/ beside it, and sign-in records under /data/auth/ (docs/HOSTING.md). That pins the server to
+**What 2 has.** satelle-server keeps each factory's ledger on its Fly volume as satelle serve did until 2026-12-16:
+/data/authority/state.json (the factory-wide hash chain and the state at its head, rewritten by atomic rename under the
+flock on /data/authority/lock), blobs/<sha256> and tokens/ beside it, and sign-in records under /data/auth/
+(docs/HOSTING.md). satelle serve's runtime now keeps its ledger in SQLite (decision 6). That pins the server to
 one machine and one volume, and the volume is the only copy between snapshots. sto_55ac0cc2 moves the sign-in records to
-Postgres when SATELLE_DEV_DATABASE_URL is set and leaves the ledger on the volume.
+Postgres when SATELLE_SERVER_DATABASE_URL is set and leaves the ledger on the volume.
 
 **Decisions.**
 
@@ -2560,7 +2776,7 @@ Postgres when SATELLE_DEV_DATABASE_URL is set and leaves the ledger on the volum
    doctor --fix against it, as for a changed ledger file.
 5. **Blob bodies live in Tigris, never in Postgres.** A blob store interface with two implementations, as 1.x's
    internal/blob: a filesystem for satelle serve and self-hosting, S3-compatible for the hosted server, selected by
-   SATELLE_DEV_BLOB_BUCKET (endpoint SATELLE_DEV_BLOB_ENDPOINT, default https://fly.storage.tigris.dev; credentials from
+   SATELLE_SERVER_BLOB_BUCKET (endpoint SATELLE_SERVER_BLOB_ENDPOINT, default https://fly.storage.tigris.dev; credentials from
    the standard AWS variables, Fly secrets). Keys are sha256/<sha[:2]>/<sha>, so identical bytes are stored once.
    PUT /v1/blobs/<sha256> reads the body, at most the blob size limit, hashing it as it spools (to a temporary object
    or a server-side file); only when its SHA-256 equals the named digest is it written to sha256/<sha[:2]>/<sha> with
@@ -2570,18 +2786,55 @@ Postgres when SATELLE_DEV_DATABASE_URL is set and leaves the ledger on the volum
    even when the object exists, so knowing another factory's digest gains nothing. The store's Has answers presence or
    an error: not found is absent, while a transport error is 503 (unreachable, 22.1 decision 4), never absent. A
    command naming a blob its factory has not recorded is refused (blobs go first, 7). GET /v1/blobs/<sha256>
-   is served by satelle-dev streaming from the store, and only for a blob its factory has recorded, so knowing a digest
-   never reads another factory's evidence. No presigned bucket URL is ever handed to a client: satelle-dev stays the one
+   is served by satelle-server streaming from the store, and only for a blob its factory has recorded, so knowing a digest
+   never reads another factory's evidence. No presigned bucket URL is ever handed to a client: satelle-server stays the one
    public surface (17.3). Blobs are evidence and are never deleted; retention is a later design.
-6. **What stays on the volume: nothing the server needs.** With SATELLE_DEV_DATABASE_URL and SATELLE_DEV_BLOB_BUCKET set,
+6. **What stays on the volume: nothing the server needs.** With SATELLE_SERVER_DATABASE_URL and SATELLE_SERVER_BLOB_BUCKET set,
    the ledger, blobs, sign-in records and break-glass token grants (sto_55ac0cc2 keeps token grants in Postgres) are off
    the volume, and the server is stateless: it can run more than one machine and be replaced without a volume. The
    volume keeps only what an import read (/data/authority/ and /data/auth/), read-only, as evidence until the owner
    removes it (a Level 0 act, after 30 days), and may hold a disposable read cache of blobs (/data/cache/). Without those
-   settings satelle-dev keeps today's volume layout, unchanged, for self-hosting; satelle serve's local hub stays a file
-   store.
+   settings satelle-server keeps today's volume layout, unchanged, for self-hosting (/data/authority/state.json; no
+   import runs there, stories self-18 and self-20 own that move).
+
+   **Amended 2026-12-16: satelle serve's local hub keeps its ledger in SQLite.** Every write to state.json read,
+   verified and rewrote the whole history (this factory's ledger was 5.4 MB and 6,402 events after a day and a half,
+   growing about 4 MB a day, against hub seed's 32 MiB limit), so the cost of a command grew with the factory's age. A
+   factory runtime (.satelle/runtime, satelle.toml beside it) keeps runtime/ledger.db, opened through modernc.org/sqlite
+   (pure Go, so satelle still builds with CGO_ENABLED=0 for every platform it ships) in WAL mode with synchronous FULL
+   and a busy timeout, behind the store interface of decision 2 (factory/sqlitestore.go). It holds the same three
+   things as hub_events, hub_heads and hub_factories, for one factory:
+   - events: seq primary key, hash UNIQUE, prev UNIQUE, at, actor, actor kind, session, host, op, item, station, epoch
+     and the canonical event bytes (the record the hash covers; the other columns are an index checked against them).
+   - head: one row, the head's sequence and hash and the sealed state without its events.
+   - meta: the hub ID, the ledger schema and the last sequence verified.
+
+   A command is a compare-and-append in one transaction: BEGIN IMMEDIATE, the new events inserted after the loaded
+   head, and the head row moved by an UPDATE that names the expected sequence and hash and must touch one row;
+   otherwise the transaction rolls back with the stale-head error and the command runs again on the new head (decision
+   2). The flock on runtime/lock is still taken for a whole transaction, as before; the head compare is the guarantee.
+   Triggers keep the record append-only as decision 4 asks: no UPDATE or DELETE of an event, no event that does not
+   continue the chain, no change of the head but a move to a higher sequence whose event exists. An open verifies the
+   events from meta's last verified sequence to the head and the head row's seal and head binding, and refuses the
+   ledger naming the first bad sequence; every transaction still loads and verifies the whole chain, as on the file
+   store, until ledger-04 narrows what a reader decodes. satelle init creates ledger.db. A runtime holding only
+   state.json stays on the file store, unchanged, under every command and the driver: none creates ledger.db or renames
+   anything, and each prints one notice naming the command that moves it. A change of store is a person's deliberate
+   act, never a side effect of a read (on 2026-12-18 a build that moved it on first open was run once by a release
+   check against a live factory, under a driver that did not know ledger.db, and that driver lost its ledger). Only
+   satelle ledger migrate --to sqlite moves it, refused while a satelle serve holds the factory's serve.lock (which it
+   holds itself for the move) and under an item's lease: under the store lock it imports every event and the sealed
+   state in one transaction into a database that becomes ledger.db only once committed, checks that the imported head
+   equals the file's, renames state.json to state.json.migrated and prints one line naming the head it moved; a crash
+   before the commit leaves state.json in place and the command starts over. A runtime holding both refuses to
+   start, naming both heads, unless state.json's chain is a prefix of ledger.db's (same hub ID, same hash at
+   state.json's head sequence); then ledger.db is used and state.json is reported stale. satelle hub seed renders
+   state.json from ledger.db for the seed archive, which the seed import accepts unchanged, and satelle doctor reports
+   the store kind, the database size, the head and the last verified sequence. Rejected: mattn/go-sqlite3 (needs cgo);
+   an append-only events file beside state.json (appendix D's first plan: no transaction across the events and the
+   state, and no SQL to check them).
 7. **One move per store, each verified.** Started with the database and bucket settings and a volume holding a ledger,
-   satelle-dev refuses to start unless given --import-ledger. The import first uploads every blob to the bucket
+   satelle-server refuses to start unless given --import-ledger. The import first uploads every blob to the bucket
    (verified as in decision 5), then in one Postgres transaction inserts the factory row, the events in order, the blob
    index and the head row holding state.json's sealed state, after checking that the imported head's sequence and hash
    equal the file's. A crash before the commit leaves Postgres without that factory and the import is run again
@@ -2711,7 +2964,7 @@ the rule becomes enforced.
    that adds it, and until then the default deny refuses it. story.import (17.4.7) is not one today either; docs/stories-web/10
    adds it with the row above.
 
-6. **No direct ledger writes.** At satelle-dev the ledger is in Postgres (22.4), reachable only from satelle-dev on Fly's
+6. **No direct ledger writes.** At satelle-server the ledger is in Postgres (22.4), reachable only from satelle-server on Fly's
    private network; no factory machine holds a database credential, so the only write path is /v1 with the table
    above. A machine's replica is a verified copy: rewriting it changes nothing at the hub, and the next pull finds the
    chain differs and quarantines that machine (7). A local file hub (satelle serve with no hub named, as
@@ -2996,7 +3249,7 @@ The orchestrator's starting position, point by point:
    the last factory doctor result (each check's name and status, its time and digest); and the separation verdict
    (22.5 decision 7: enforced or attributable only). **The record is hub state outside the chain, with change events
    in it.** The hub keeps the current record and its renewal time beside bindings and grants (22.4's sign-in tables at
-   satelle-dev; a hosts file beside the store on a local hub). The chain records host.registered when a host first
+   satelle-server; a hosts file beside the store on a local hub). The chain records host.registered when a host first
    registers and whenever the record changes in a way evidence cites (build, OS, members, CLIs or their versions,
    service state, doctor passing or failing), host.left and host.expired. That is one to five events per host per day
    (an upgrade, a doctor change). Renewals as ledger events would add 864 per host per day (one every 100 s), against
@@ -3082,7 +3335,7 @@ story named; an unraised story's file is edited before it is raised.
 
 #### Rejected
 
-- *The hub dispatching or assigning work* (22.1). satelle-dev never dispatches or runs gates; hosts claim, and the hub
+- *The hub dispatching or assigning work* (22.1). satelle-server never dispatches or runs gates; hosts claim, and the hub
   only serialises. A hub preference by free slots would need live slot counts at the hub and is assignment by another
   name; the host-side delay of decision 2d gives fair shares without it.
 - *A ledger per host, synchronised* (1.x). Merging divergent ledgers is a non-goal (1); 1.x's local seats let two
@@ -3398,6 +3651,18 @@ forever for repositories, tags and the export files.
 
 ### 23.7 Moving a repository: satelle migrate-1x and the v1 checks
 
+**The update path (sto_dad4a668, the owner's ruling of 2026-12-17).** Moving any 1.x factory is the same two steps on
+every host: satelle migrate host (stops and removes the 1.x user services, removes only the 1.x entries from the
+global agent settings with a backup, deletes the 1.x caches, replaces the 1.x binaries so that satelle is Satelle 2,
+stubs each checkout's 1.x hooks so they allow and print the migrate command, and moves ~/.satelle to a dated archive,
+never deleting it, whatever the 1.x ledgers' sync state, and names each ledger whose unsynced changes are kept only in
+the archive; the owner's ruling of 2026-12-18, sto_7137731c), then satelle
+migrate repo in each repository (the Satelle 2 substrate from the reference packs, members and their commands,
+constitutions carried from the 1.x principles and open 1.x stories as inbox drafts, on a branch with a pull request;
+the default branch is never written). Each has a --plan form that changes nothing. satelle factory doctor reports a
+checkout still carrying 1.x as awaiting migration (check v1). docs/RUN.md, Move from a Satelle 1.x install, is the
+runbook. The migrate-1x design below is the earlier, per-mode form of the same move.
+
 **satelle migrate-1x** (new; docs/stories-cutover/03). It runs on the host where the repository's 1.x project is
 registered, by the owner, and changes only the repositories it names and the host archive. It reads 1.x state only
 through the 1.x binary (--v1-bin PATH; by default the satelle on PATH when its version is 1.x), read-only, and opens
@@ -3517,7 +3782,7 @@ the import (7) always reads a 1.x that can no longer change.
 
 | Order | Stories | Must be proven | Rollback |
 |---|---|---|---|
-| 1 | pg-01 (done), infra-12 (done) | Sign-in records in Postgres on satelle-2-db | Unset SATELLE_DEV_DATABASE_URL; the file records stay |
+| 1 | pg-01 (done), infra-12 (done) | Sign-in records in Postgres on satelle-2-db | Unset SATELLE_SERVER_DATABASE_URL; the file records stay |
 | 2 | rename-satelle-dev-to-satelle-server, infra-06 (amended) | The renamed server starts on satelle-2-server with SATELLE_SERVER_* and refuses SATELLE_DEV_* | The previous image with SATELLE_DEV_OIDC_CLIENT_SECRET re-staged from Infisical |
 | 3 | self-17 (done), self-18 (approved), self-19, self-20, self-i1 | The contract and parity suites; a deploy that imports the volume's ledger once and then starts with the prefix check passing; nothing under /data/authority/ written after | The previous image on the kept volume (30 days) |
 | 4 | self-15, self-p4 | p4's criteria | unseed --restore (22.1) |
@@ -3785,7 +4050,7 @@ fast-forward push (21 decision 5). Member origins are kept in the applied policy
 the server knows each member's repository without a checkout. 17.4.9 marks the GitHub app "Dropped" and intake rules
 from GitHub events "Later". The server's built surfaces are /v1, /invite, /device, /auth/login and /oauth/*; the
 pages that say factory are the signed-out page ("This is the hub of a Satelle factory") and /invite ("Join a
-factory"). /f, the factory home, MCP and SATELLE_DEV_FACTORY are designed (web-02 to web-09, login-08) and not built.
+factory"). /f, the factory home, MCP and SATELLE_SERVER_FACTORY are designed (web-02 to web-09, login-08) and not built.
 
 ### 24.1 Starting position, confirmed or corrected
 
@@ -3837,7 +4102,7 @@ and never changes (17.4.1).
 
 The hosted product says workspace; the kernel, the CLI, the ledger and this SPEC's model say factory. Nothing that
 shipped under the old name needs to keep answering: /f, /f/<slug>/v1, list_factories, the factory argument and
-SATELLE_DEV_FACTORY are designed and not built (web-02 to web-09 and login-08 are not raised). If any of them ships
+SATELLE_SERVER_FACTORY are designed and not built (web-02 to web-09 and login-08 are not raised). If any of them ships
 before docs/stories-integrations/01, it answers 308 to its new name for 90 days (the former base's window, 23.16
 question 5), and its MCP tool answers with a tool error naming the new tool for the same 90 days.
 
@@ -3852,7 +4117,7 @@ question 5), and its MCP tool answers with a tool error naming the new tool for 
 | MCP read tools | list_members, list_items, get_item, get_attachment, get_ledger, status, list_requests, story_template | Unchanged, plus list_integrations (24.4) | They name the factory's parts, not the unit |
 | CLI commands and flags | satelle factory doctor and setup, satelle hub invite, hub members, hub grants, hubs.toml keyed by resource | Unchanged | The CLI runs in a control checkout, which is the factory; hubs.toml is keyed by resource URL, which carries /w/<slug>/v1 once login-08 lands |
 | Server API commands | /v1 command names (hub/protocol.go) | Unchanged; the integration endpoints are /v1/integrations (24.4) | Kernel protocol |
-| Setting | SATELLE_DEV_FACTORY (web-02, not built) | SATELLE_DEV_WORKSPACE (SATELLE_SERVER_WORKSPACE once infra-06 renames the prefix, C6) | Names the workspace's slug |
+| Setting | SATELLE_SERVER_FACTORY (web-02, not built) | SATELLE_SERVER_WORKSPACE | Names the workspace's slug |
 | Postgres | hub_factories, hub_heads, hub_events (22.4) | Unchanged | They store the kernel's ledger; renaming them is a migration for no reader |
 | New server tables | none | integrations, integration_installations, integration_installation_links, integration_repositories, integration_deliveries, integration_outbox (24.4) | New, so named in the hosted word, each keyed by the workspace's hub_factories row |
 | Built pages and handler text | Signed-out page "the hub of a Satelle factory"; /invite "Join a factory" (server/web/invite.go) and its handler-rendered results "You joined this factory as" (server/auth/invitepage.go) and "this account is already bound to another principal of the factory" (server/auth/invite.go ErrAccountBound, rendered by invitepage.go); /device's 403 "not a member of this factory" (server/auth/device.go, and 17.4 rule 4) and its errors "the factory's ledger is not available" and "principal … is not on the factory's ledger" | "the hub of a Satelle workspace"; "Join a workspace"; "You joined this workspace as"; "already bound to another principal of the workspace"; "not a member of this workspace"; "the workspace's ledger is not available"; "principal … is not on the workspace's ledger" | Built today; docs/stories-integrations/01 changes every user-visible string, in a template or rendered by a handler; operator log lines keep factory, as they name the kernel's ledger |
@@ -3863,7 +4128,7 @@ question 5), and its MCP tool answers with a tool error naming the new tool for 
 | Ledger events | Event.Host "web" and "mcp" | Unchanged | Hosts of an act, not the unit |
 
 **Story files to edit before each is raised:** web-01c (its /f links), web-02 (title and every criterion: workspace,
-/w, SATELLE_DEV_WORKSPACE; AC 9's grep becomes "the server's pages and docs/HOSTING.md call the hosted unit a
+/w, SATELLE_SERVER_WORKSPACE; AC 9's grep becomes "the server's pages and docs/HOSTING.md call the hosted unit a
 workspace, and say factory only for the kernel's unit"), web-03, web-04 and web-05 (/w paths), web-06 (the words of
 its pages), web-07 (the consent page lists workspaces), web-08 (list_workspaces and the workspace argument), web-09
 and hub-09 (create_story, story_template and revise_story take workspace), login-08 (title "Serve many workspaces",
@@ -3939,10 +4204,10 @@ bound principal reads them (17.4 rule 4); none of them shows a key, a token, a w
 
 | Credential | What it is | Where it lives | Lifetime |
 |---|---|---|---|
-| App private key | Signs the App's JWTs | Server secret SATELLE_DEV_GITHUB_APP_PRIVATE_KEY, held in Infisical by satelle-2-infra and staged to the server's Fly app as a secret (docs/HOSTING.md) | Until the owner rotates it |
-| Webhook secret | HMAC key of every delivery | Server secret SATELLE_DEV_GITHUB_WEBHOOK_SECRET, the same way | Until rotated |
-| OAuth client secret | Exchanges the install flow's code for a user token | Server secret SATELLE_DEV_GITHUB_APP_CLIENT_SECRET, the same way | Until rotated |
-| App id, client id, slug | Identify the App; not secret | Settings SATELLE_DEV_GITHUB_APP_ID, _APP_CLIENT_ID, _APP_SLUG in the server's configuration | Fixed |
+| App private key | Signs the App's JWTs | Server secret SATELLE_SERVER_GITHUB_APP_PRIVATE_KEY, held in Infisical by satelle-2-infra and staged to the server's Fly app as a secret (docs/HOSTING.md) | Until the owner rotates it |
+| Webhook secret | HMAC key of every delivery | Server secret SATELLE_SERVER_GITHUB_WEBHOOK_SECRET, the same way | Until rotated |
+| OAuth client secret | Exchanges the install flow's code for a user token | Server secret SATELLE_SERVER_GITHUB_APP_CLIENT_SECRET, the same way | Until rotated |
+| App id, client id, slug | Identify the App; not secret | Settings SATELLE_SERVER_GITHUB_APP_ID, _APP_CLIENT_ID, _APP_SLUG in the server's configuration | Fixed |
 | Installation ids, links | Which installation reaches which repository for which workspace | Server tables (24.4) | Until unlinked |
 | App JWT | Proves the App to the provider | Minted per call from the key, 9 minutes, in memory | One call |
 | Installation token | Acts on one repository | Minted per post or lookup, scoped to one repository id and the one permission the call needs, revoked after the call (DELETE /installation/token) | One call |
@@ -4028,7 +4293,8 @@ criteria and station unchanged.
 
 Nothing else is posted. The hub does not open, merge, review or label pull requests: opening stays with the member's
 pr command on the bound host, landing with the fast-forward (21 decision 5), and approvals with the reviewer's forge
-identity (section 11). The item page links the provider's pull requests for story/<id> by URL, with no event needed.
+identity (section 11); for a member whose landing is forge-pr, the driver on the bound host opens, votes on and
+completes the story's pull request with the member's own forge identities (25), never through the App. The item page links the provider's pull requests for story/<id> by URL, with no event needed.
 
 **Who posts, and with which credential.** With an integration, the hub (the server) posts, with an installation
 token minted for that one repository and that one permission (checks: write for a check run, issues: write for a
@@ -4038,7 +4304,8 @@ member's own commands with its own forge credential, as the pr command does toda
 **Derived from recorded events only.** Each outbox row is written in the transaction of the ledger event it reports
 and carries the event's sequence; the post is composed from the event and the item as folded at that sequence, never
 from a session's output, a host's report or the provider's own state. Posting never moves a story, never counts as a
-gate (no gate kind reads a provider), and is never read back: the App subscribes to no check_run, check_suite,
+gate (no gate reads the hub's posts: the forge gate of 25.3 reads the forge's own policy state on the bound host and
+never a satelle/ check run), and is never read back: the App subscribes to no check_run, check_suite,
 status or pull_request events, a "Re-run" pressed on the provider does nothing, and the item's evidence is the
 ledger's, so a post that fails or is edited on the provider changes nothing in the workspace.
 
@@ -4245,7 +4512,7 @@ docs/stories-integrations/ story named; an unraised story's file is edited befor
 | hub-03a-inbox-and-revise (docs/stories-inbox/03) | not raised | Build on | None: an integration story is a story.new, parked by default; integrations 05 adds the source key to NewStory's duplicate check |
 | hub-03b-inbox-returned-held-and-shown (docs/stories-inbox/03) | not raised | Amend | AC 5 adds: status and story list --state inbox also show a story's source marks (source changed, no longer routed, source closed, source gone; 24.7) once integrations 06 has landed |
 | hub-09-revise-from-web-and-mcp (docs/stories-inbox/09) | not raised | Amend | AC 1 adds: a story with a recorded source shows its provider, issue link, author and labeller as text, never as a principal, and its source notes; AC 3: revise_story takes workspace (24.3). Integrations 06 adds the "revise from source" prefill |
-| web-02-factory-at-the-server | not raised | Amend | Title "Workspaces at the server"; every criterion: /w, workspace, SATELLE_DEV_WORKSPACE; AC 9 as 24.3 says |
+| web-02-factory-at-the-server | not raised | Amend | Title "Workspaces at the server"; every criterion: /w, workspace, SATELLE_SERVER_WORKSPACE; AC 9 as 24.3 says |
 | web-06-web-actions | not raised | Amend | Its pages' words (workspace); AC 10 adds: nor any control that configures an integration (those are on /w/<slug>/integrations, owner only, integrations 02) |
 | web-09-mcp-create-story | not raised | Amend | AC 1: story_template(workspace) and create_story(workspace, ...); AC 9: list_integrations is read-only and no integration tool writes |
 | login-03-invitations | done (sto_170b9291) | Build on (carried by integrations 01) | None to it; integrations 01 changes its page's words ("Join a workspace") |
@@ -4321,3 +4588,710 @@ the rename comes first.
    rows recorded and shown, idle cost.
 8. docs/stories-integrations/08-check-runs-and-issue-status.md: check runs per gate result and the issue status
    comment, from ledger events only.
+
+## 25. Landing through the forge's pull request
+
+Story sto_49fcbf34 (2026-12-18): "As an owner of a factory whose repositories are protected by their forge, I want a
+written design for landing a story by completing a pull request the forge has approved, so that the forge's own
+policies (required reviewers, a two-person rule, build validation) stay the authority and Satelle never pushes past
+them." The first business factory to move from 1.x (the 2026-12-18 gap map) keeps its controls in Azure DevOps pull
+request policies: a risk score posted as a build validation status, an agent's review cast as a vote, and one or two
+people required by risk and by environment.
+
+This section decides the landing mode a member declares (25.1), the story's pull request (25.2), the forge gate and
+the one interface behind it (25.3), how a reviewer's verdict becomes a forge vote and how a person's approval is read
+(25.4), landing by completing the pull request (25.5), the invariant (25.6) and the credentials (25.7). The stories
+that build it are in docs/stories-forge/, in build order at the end. It is written after the workspace design (24)
+landed and does not change it: forge-pr landing runs on the host the story is bound to, uses none of the hub's App and
+needs no workspace (25.8).
+
+**Today.** A member lands by push: the release train's land station runs the member's land command, and
+scripts/land.sh pushes the tested candidate to main as a plain fast-forward (satelle help release, LAND CONTRACT). A
+member's pr command may open a pull request, but it is a record only: no forge check is waited for and Satelle merges
+nothing through the forge. The hub posts check runs and issue status from ledger events and reads nothing back (24.8).
+Decision 5 and sections 11 and 14 already say a story lands through a pull request merged by the landing step; this
+section designs that for a member that asks for it, and keeps push the default. On a protected main the land push is
+refused (GitHub declines a push to a protected branch; Azure DevOps answers TF402455, pushes to the branch are not
+permitted), or, when the pushing identity may bypass, the forge's policies are passed over without a trace in Satelle.
+
+### 25.1 The landing mode
+
+A member declares how it lands in satelle.toml:
+
+```toml
+[members.payments]
+origin = "https://dev.azure.com/contoso/payments/_git/payments"
+main = "main"
+landing = "forge-pr"
+
+[members.payments.forge]
+provider = "azure-devops"
+land_identity = "land"
+checks = ["risk-score"]
+land_wait = "15m"
+```
+
+| | landing = "push" (default, today) | landing = "forge-pr" |
+|---|---|---|
+| Pull request | Optional, opened by the member's pr command, a record only | One per story, opened and updated by the driver (25.2) |
+| Forge state | Never read | Read by the forge gate (25.3) |
+| Reviewer verdict | Recorded in the ledger | Recorded, then cast as a forge vote by a review identity (25.4) |
+| Land | The member's land command pushes the candidate to main | The driver completes the story's pull request with the forge's merge (25.5) |
+| Push to main | By the land command | Never (25.6) |
+
+provider is github or azure-devops and must agree with the origin's host (github.com; dev.azure.com or
+*.visualstudio.com). land_identity names a host identity (25.7), never a credential. checks lists status checks by
+name that must succeed in addition to whatever the forge's own policies require. land_wait bounds a pending forge gate
+at the land station (25.5).
+
+**satelle validate refuses**, with file, location, consequence and repair: landing other than push or forge-pr; a
+forge-pr member without [members.X.forge] provider and land_identity, or whose provider disagrees with its origin; a
+forge-pr member that declares a land command, or a train placing it whose land station names a command (nothing that
+pushes main may be declared for it); a train for a forge-pr member whose select max is not 1 (25.5); a forge-pr
+member's land station without a forge gate; a forge gate on a workflow a push member is placed on; a name in checks
+beginning satelle/ (the hub's own check runs, 24.8, are never read back); and a review_identity (25.4) equal to any
+member's land_identity. It advises when no station before the train carries a forge gate, since then a person's
+pending vote is first waited for at the land station.
+
+### 25.2 The story's pull request
+
+**Who opens it.** The driver, satelle serve on the host the story is bound to, as the member's land identity. Never
+the agent session (it holds a lease and a story-branch push credential only, 22.5), never the hub, never a person's
+credential.
+
+**When.** At the story's first present: when the first presentation is recorded and its revision is the head of
+story/<id> on the member's origin, the driver opens the pull request story/<id> into main as a draft. It is published
+(ready for review) when the story first enters a station that carries an approval, judge or forge gate, before any
+vote is cast; in the factory's delivery workflow that is after the update station has merged main into the branch and
+its unit gate passed. A return to code turns it back into a draft, and it is published again at the same point. A
+draft keeps the forge's people from being asked to review a revision Satelle's own gates may still return, and
+opening at the first present makes the one pull request the forge's record of every presentation.
+
+**The same pull request, never a second.** The driver records pr.opened once per story (provider, repository id and
+name, the pull request's number on GitHub or id on Azure DevOps, its URL, base and head) and from then on finds the
+pull request only by that record. Rework is a push to story/<id>, which moves the pull request's head: it is updated,
+never replaced. The ledger refuses a second pr.opened for an item. Before opening, and whenever an open call's outcome
+is unknown (a timeout, a server error after the request was sent), the driver lists open pull requests whose head is
+story/<id> and adopts the one it finds, recording pr.opened for it, instead of opening another; a pull request a
+person opened by hand for the branch is adopted the same way. A pull request closed or abandoned on the forge while
+its story is open holds the story (forge-closed): a person reopens it on the forge and resumes, or cancels the story.
+Satelle never opens a second, because the closed one carries the discussion and the votes. A cancelled story's pull
+request is closed (GitHub) or abandoned (Azure DevOps) by the driver, with a comment naming the superseding story.
+
+**Title.** "<story id>: <story title>", trimmed to 200 characters.
+
+**Description.** Composed only from ledger facts, never from an agent's output or the forge's own text, and owned
+wholly by Satelle: it is rewritten at each presentation and gate result, and people discuss in the pull request's
+threads, which Satelle never edits. It is at most 4,000 characters (Azure DevOps' limit), in this order so that a cut
+drops only the tail:
+
+1. Trailer lines a forge pipeline may read: `Satelle-Story: <id>`, `Satelle-Risk: low|medium|high`,
+   `Satelle-Revision: <presented revision>`.
+2. **Risk section.** The story's effective risk (22.3 decision 1, computed with no station: the story's declared risk
+   raised by every matching [[selection.risk]] rule), each part with where it came from; the member, category and
+   tags; the change's size against its base (files and lines, as 12.5 reads complexity); and the gates the presented
+   revision has passed or failed, by name.
+3. **Story.** The acceptance criteria, each with its ID and text, and a link to the item (the workspace's item page
+   when the factory has one, 24).
+4. **History.** Each presentation's number, revision and outcome.
+
+The business factory's risk score build may read the trailer lines; Satelle posts no risk score itself.
+
+### 25.3 The forge gate and the one interface
+
+**A check gate.** The forge gate is a check gate (12.1) with builtin forge, declared like any gate:
+
+```toml
+[gates.forge]
+kind = "check"
+builtin = "forge"
+timeout = "72h"
+```
+
+The driver runs it in-process on the host the story is bound to (decision 9 as amended by 22.6), as the member's land
+identity, read-only. It reads the forge's state for the story's pull request and the presented revision (at the land
+station, the approved revision):
+
+- **head:** the pull request's head commit, which must equal the revision;
+- **status checks by name:** every check the forge marks required, and each name in [members.X.forge] checks, with
+  its result; a check named satelle/... (the hub's own posts, 24.8) is never read;
+- **votes:** each reviewer's vote, whether it is required and whether it applies to the head, with the voter as text
+  (display name and forge id, never an email address, although Azure DevOps' uniqueName often is one);
+- **policy evaluation:** each blocking policy's state;
+- **mergeability;** and at the land station also whether main is protected and whether the land identity may bypass.
+
+**The interface.** One Go interface in a new package forge, with two implementations, forge/github (REST and GraphQL)
+and forge/azuredevops (REST, api-version 7.1). The driver alone imports it; satelle-server imports no forge package,
+and the binary-boundary test (integration/satelle_server_contract_test.go) adds it to the packages satelle-server may
+not import.
+
+```go
+type Forge interface {
+	Find(ctx context.Context, r Repo, head string) (PullRequest, bool, error)
+	Open(ctx context.Context, r Repo, o Opening) (PullRequest, error)
+	Describe(ctx context.Context, pr PullRequest, d Description) error
+	SetDraft(ctx context.Context, pr PullRequest, draft bool) error
+	State(ctx context.Context, pr PullRequest, revision string) (State, error)
+	Vote(ctx context.Context, pr PullRequest, revision string, v Vote) error
+	Complete(ctx context.Context, pr PullRequest, c Completion) (Merge, error)
+	Close(ctx context.Context, pr PullRequest, reason string) error
+}
+```
+
+State carries Head, Draft, Status (open, closed, merged), Checks (name, required, result pending, success, failure,
+neutral or missing), Votes (voter, person or service, required, value approve, approve-with-suggestions, none, wait or
+reject, stale), Policies (name, blocking, result pending, approved, rejected or not-applicable), Mergeable (clean,
+conflicts, behind, blocked or unknown), Protected and CanBypass. Every error is either a forge.Refused (the forge
+answered and said no, with its status, error code and message) or a forge.Unavailable (cause network, server,
+rate-limit, credential or not-found, and a retry time when the forge gave one).
+
+| Read | GitHub | Azure DevOps |
+|---|---|---|
+| Head | pullRequest.headRefOid (GraphQL) | lastMergeSourceCommit.commitId |
+| Checks | statusCheckRollup on the head commit: check runs and commit statuses, with isRequired | pullRequests/{id}/statuses (genre/name), and build policies' evaluations by display name |
+| Votes | reviews, the latest per reviewer with its commit; reviewDecision | pullRequests/{id}/reviewers: vote 10, 5, 0, -5 or -10, isRequired, isContainer |
+| Policy evaluation | required checks, reviewDecision and mergeStateStatus, under branch protection and rulesets | policy/evaluations for the pull request's artifact id: status and configuration.isBlocking |
+| Mergeability | mergeable and mergeStateStatus | mergeStatus |
+| Protected | a branch protection or ruleset on main that requires a pull request | at least one blocking policy on main |
+| CanBypass | viewerCanMergeAsAdmin | the land identity's PolicyExempt and PullRequestBypassPolicy bits on main (Git Repositories security namespace) |
+
+**Its result.**
+
+| Result | When | Effect |
+|---|---|---|
+| pass | The pull request is open and published, its head is the revision, every blocking policy is approved or not applicable, every required and named check succeeded (or is neutral), mergeability is clean, and at the land station main is protected and the identity cannot bypass | The station's next |
+| fail | A required or named check failed (finding forge-check, naming it), a vote rejects (forge-vote-rejected, naming the voter: GitHub changes requested, Azure DevOps -10 or -5), a blocking policy rejected (forge-policy), or conflicts (forge-conflict) | Returned along the station's return with the findings, counting a round (12.3) |
+| behind | Main moved and the forge requires the branch to be up to date (GitHub BEHIND) | Returned as a conflict is (11): no round; the update station merges main again |
+| hold | The head is not the revision (forge-head: a push outside Satelle), the pull request was closed, abandoned or merged outside Satelle (forge-closed), main is not protected (forge-unprotected), or the land identity may bypass (forge-bypass) | The item holds as a fault (12.3), naming the cause |
+| wait | Something is pending: a check queued or running, a required vote not yet cast, a policy queued or running, mergeability being computed; or the forge is unreachable (below) | No round; read again at the item's next deadline |
+
+**Unreachable is a wait, never a pass.** A gate passes only on a complete read of the state; anything less is a wait.
+
+| Condition | GitHub | Azure DevOps | Result |
+|---|---|---|---|
+| Network | Connection refused, DNS, TLS or timeout | The same | wait (infrastructure, 12.2), cause network |
+| Server error | 5xx, or a GraphQL response with errors and no data | 5xx | wait, cause server |
+| Rate limit | 429, or 403 with Retry-After or x-ratelimit-remaining 0 (primary and secondary limits) | 429, or any response carrying Retry-After (throughput units) | wait until the later of the backoff and the forge's reset, counting no attempt; cause rate-limit |
+| Credential | 401, or 403 without a rate-limit header | 401, or 203 with an HTML sign-in page, or any body that is not JSON | wait, cause credential, and one andon request at once naming the identity (never its value): a person must act |
+| Not found | 404 for the repository or the pull request | 404, or TF401019 (repository not found) | wait, cause not-found (the identity lost access), with the same request |
+
+An infrastructure wait is bounded as 12.2 bounds one (default 6h); past it the item holds as infrastructure, naming
+the forge and the identity. A pending wait is bounded by the gate's timeout; past it the item holds with the pending
+list (who has not voted, which checks are still running). **Waking, without a timer storm** (24.9's rule): each item
+with a waiting forge gate has one deadline, from 30 s doubling to a 10-minute cap with 20 per cent jitter, reset when
+its presentation changes; one read per deadline; no other pull request is read, and nothing runs on a fixed interval.
+
+**Evidence.** The state as read is stored as the gate's evidence blob (head, checks, votes, policies, mergeability,
+protection, bypass and the forge's request ids), like any check's output. Voters in it are text, never principals.
+
+### 25.4 Votes: a reviewer's verdict on the forge, and a person's approval read from it
+
+**A verdict cast as a vote.** A reviewer agent's pool entry names its review identity (agents.toml [agents.X]
+review_identity = "review-gemini"). When that reviewer's approval or judge gate records its verdict on revision R of a
+forge-pr story, the driver casts the verdict on the story's pull request as that review identity, after the verdict
+event is recorded: the vote reports a recorded fact, never an agent's output, and the agent session never holds the
+identity's credential.
+
+| Verdict | GitHub | Azure DevOps |
+|---|---|---|
+| approve | A review APPROVE with commit_id R, naming the story, the revision, the agent and its family | The identity's own vote 10 (PUT pullRequests/{id}/reviewers/{its own id}) once lastMergeSourceCommit is R |
+| reject | A review REQUEST_CHANGES with commit_id R and the finding IDs with their text | Vote -5 (waiting for author) and one thread with the finding IDs and their text |
+| a new presentation | The forge dismisses the stale approval (a required branch setting, below) | The forge resets votes on push (a required policy setting); the driver resets its own vote to 0 if it is still set |
+
+The driver records forge.vote (item, revision, identity name, value, the forge's response id). A cast that fails is a
+driver wait retried on the item's deadline: the verdict stands in the ledger, and the forge gate waits for the
+missing vote. A review identity is an account no person uses: on GitHub a machine user with write access, on Azure
+DevOps a service principal, so that the forge's own policy counts it as the business factory's required agent
+reviewer. The forge must void a vote on a new push (GitHub: dismiss stale pull request approvals when new commits are
+pushed; Azure DevOps: reset votes on new pushes), because Satelle's approval binds the exact revision (11); satelle
+doctor reports a forge-pr member whose main lacks it.
+
+**A person's approval is read from the forge, not recorded by Satelle on their behalf.** Satelle holds no person's
+forge credential in this mode and casts no vote but its review identities'. A person's vote, approval or rejection on
+the forge is read by the forge gate and appears only in its evidence, as text; Satelle records no approval, word,
+vote or principal for that person, and a Satelle approval or word gate (12.1) is never satisfied by a forge vote. A
+factory whose authority is its forge's people uses the forge gate: the forge decides whether its people's policy
+passed, and Satelle reads that decision. Review identities must not belong to any group a forge policy requires people
+from (an Azure DevOps required reviewer group, a GitHub CODEOWNERS team); satelle doctor reports one that does where
+the forge lets the identity read the group, and the spike checks that a review identity's vote does not satisfy a
+policy that requires a person.
+
+### 25.5 Landing: completing the pull request
+
+**One pull request per story, and one story per candidate.** The design chooses one pull request per story, not one per
+candidate, because:
+
+- the forge's policies judge one change: the risk score build, the people required by risk and the agent's vote all
+  read the story's diff, which is what people read and what the agent voted on. A candidate pull request would bundle
+  stories, take the highest risk among them, and ask people either to approve again what they approved per story or
+  to approve a bundle they did not read;
+- the story's pull request (25.2) stays the one record from its first present to its landing;
+- completing several story pull requests one after another would put on main trees no gate tested (each intermediate
+  merge) and would land part of a candidate when the forge refuses one in the middle.
+
+So a forge-pr member's train selects one story per candidate (select max = 1, which validate holds), and landing a
+single story and landing a release train candidate are one act: the candidate carries one story and its land station
+completes that story's pull request. The cost is throughput: candidates for the member's main are serial and each runs
+the integration gate. It is accepted; open question 1 asks when to revisit it.
+
+**Before.** Today's land contract holds (every gated station passed, enforced, on this revision; the member's main is
+still the candidate's base). The land station's forge gate reads the state for the story's approved revision and must
+pass. A pending result there waits at most land_wait (default 15m); past it the story is extracted to the station its
+train names for extraction, with the pending list as its finding and no round counted, and the candidate is rebuilt
+without it, so a person's absence never holds the train's lock (14).
+
+**Complete.** The driver, as the land identity:
+
+- **GitHub:** PUT /repos/{owner}/{repo}/pulls/{number}/merge with sha = the approved revision, merge_method merge and
+  commit_title "Merge <id>: <title>", the subject satelle validate --candidate reads (satelle help release);
+- **Azure DevOps:** PATCH pullRequests/{id} with status completed, lastMergeSourceCommit = the approved revision and
+  completionOptions mergeStrategy noFastForward, mergeCommitMessage "Merge <id>: <title>", deleteSourceBranch false,
+  transitionWorkItems false and bypassPolicy false. Completion there is asynchronous: the driver reads the pull request
+  on the item's deadline until it is completed (lastMergeCommit) or stays active with mergeStatus conflicts,
+  rejectedByPolicy or failure, which is a refusal (25.6).
+
+Only the forge's merge commit is used. Squash and rebase merges are refused: they would drop the approved revision
+from main's history, which the approval's binding, the patch-id carry (14) and the tree check below read. A forge
+whose merge-type policy forbids a merge commit refuses the completion and the item holds with that reason; satelle
+doctor reports such a policy beforehand.
+
+**What is recorded as the landed revision.** After completion the driver fetches the member's main and records the
+landing only when main contains the forge's merge commit M, M's first parent is the candidate's base, its second
+parent is the story's approved revision, and M's tree equals the tested candidate's tree. The train step landed
+records landed = M, tested = the candidate revision, and the pull request (provider, number or id, URL). M is the
+landed revision: the story is done at M, and post-land stations are given M as {sha}. The story branch is removed only
+at its approved revision, as today; the forge's own branch deletion is off so the kernel's rule holds.
+
+- **Main moved in the window.** If main holds M but M's first parent is not the base or its tree differs (the forge
+  let a stale merge through), the landing stands and is never reverted: the story is done at M, the candidate holds
+  post-land with cause landed-untested and both trees as evidence, and one andon request asks a person to decide. The
+  spike checks that the required forge settings (GitHub's up-to-date requirement for required checks; Azure DevOps'
+  build validation expiring when main is updated) make this a race only.
+- **Unknown outcome.** A timeout or server error after the completion was sent is not a refusal: the driver reads the
+  pull request; merged or completed, it records the landing as above (repaired, as a land push is today); still open,
+  it completes again at the next deadline. There is never a second merge and never a push in its place.
+
+### 25.6 The invariant
+
+**In forge-pr mode Satelle never pushes to a protected branch and never uses a bypass permission. A land the forge
+refuses holds the item with the forge's reason.**
+
+How it is kept:
+
+- **No land command.** Validate refuses one for a forge-pr member (25.1), and the land station runs no command for it.
+- **A push guard.** Every push the kernel makes for a forge-pr member (the update station's story branch, the train's
+  candidate ref) is refused before Git runs when its destination is the member's main or a branch the forge reports
+  protected. Satelle pushes only story/<id> and its candidate refs.
+- **No bypass in any request.** On GitHub Satelle never uses the admin merge and its identities are on no ruleset's
+  bypass list; on Azure DevOps bypassPolicy is false, bypassReason is never set, auto-complete is never set, and no
+  identity holds Bypass policies when pushing or when completing pull requests. The forge package has no field or
+  argument that could ask for a bypass, and a test asserts every request the fake forges receive.
+- **An identity that could bypass is not used.** The forge gate at the land station reads CanBypass and holds the item
+  (forge-bypass) before completing, because a forge lets such an identity through a failing policy (GitHub merges for
+  an administrator when administrators are not included in the protection). Equally, an unprotected main holds the item
+  (forge-unprotected): with no policy, nothing would be the authority.
+- **A refusal holds.** A completion the forge refuses (GitHub 405 not mergeable, 409 head changed, 422; Azure DevOps
+  an error naming a policy, or the pull request staying active with mergeStatus rejectedByPolicy or conflicts) records
+  the train step failed with cause land-refused and the forge's status, error code and message (at most 2 KiB, stored
+  as text and escaped wherever it is shown) and the policies not met, and holds the candidate and its story at the
+  land station. Nothing retries it by itself, no other identity is tried, and nothing pushes in its place. A person
+  fixes the forge's side and runs satelle resume, which reads the forge gate again on the current state and completes,
+  or cancels the story, which closes its pull request.
+- **Unreachable is not a refusal.** It is a wait (25.3), bounded as infrastructure.
+
+### 25.7 Credentials
+
+| Identity | Forge | What it is | Its access | Kept where | Which principal may use it |
+|---|---|---|---|---|---|
+| Land identity | GitHub | A GitHub App the factory's owner registers on the organisation that owns the member, installed on the member repositories only; not 24.10's satelle-2 App | Pull requests read and write, Contents read and write (to merge), Checks read, Commit statuses read, Administration read (branch protection and rulesets), Metadata read; on no bypass list | Its private key in a file of mode 0600 under serve's OS user, in $XDG_CONFIG_HOME/satelle/forge/ beside hubs.toml, named by .satelle/serve.local.toml; an installation token minted per call for one repository and revoked after it | The driver principal only, in satelle serve on the host the story is bound to: open, find, describe, draft, read state, complete, close |
+| Land identity | Azure DevOps | A Microsoft Entra service principal added to the organisation and the member's project | Contribute and Contribute to pull requests on the member repositories; read on policy evaluations and on its own Git permissions; never Bypass policies when pushing, Bypass policies when completing pull requests or Force push | Its certificate's private key in a file of mode 0600 in the same directory, named by serve.local.toml; an Entra access token minted from it, held in memory for its lifetime and never written | As above |
+| Review identity, one per reviewer | GitHub | A machine user (an account no person uses) with write access to the member repositories | A fine-grained token: Pull requests read and write, Metadata read, the member repositories only | Its token in a file of mode 0600 in the same directory, named by serve.local.toml | The driver principal only, to cast a verdict already recorded by the reviewer whose pool entry names it (25.4) |
+| Review identity, one per reviewer | Azure DevOps | A Microsoft Entra service principal | Contribute to pull requests on the member repositories | As the land identity's | As above |
+
+serve.local.toml names each identity, never a value:
+
+```toml
+[forge.identities.land]
+provider = "azure-devops"
+use = "land"
+organization = "https://dev.azure.com/contoso"
+tenant = "00000000-0000-0000-0000-000000000000"
+client_id = "00000000-0000-0000-0000-000000000000"
+certificate = "/home/satelle/.config/satelle/forge/land.pem"
+
+[forge.identities.review-gemini]
+provider = "azure-devops"
+use = "review"
+organization = "https://dev.azure.com/contoso"
+tenant = "00000000-0000-0000-0000-000000000000"
+client_id = "00000000-0000-0000-0000-000000000000"
+certificate = "/home/satelle/.config/satelle/forge/review-gemini.pem"
+```
+
+**Rules.**
+
+- These are Level 1 settings of the serve host (22.5 decision 7), issued and placed by a person (21, What needs a
+  person: credentials). None is a server secret: the hub and satelle-server never hold one, and the workspace's App
+  (24.10) has no pull request permission and is not used.
+- serve refuses a key or token file readable by any other OS user, an identity used for a use it is not declared for,
+  and a review identity named as a land_identity.
+- No value, token or key appears in the ledger, a blob, any evidence, the applied policy, Git, a log line, an error,
+  an agent session's environment or files, or a check gate's environment. The test (docs/stories-forge/02) configures
+  marker values for every credential, runs open, state, vote and complete against fake forges, and searches the
+  chain, every blob, the captured log, every session's environment and every check's environment for each marker.
+- Story-branch pushes are unchanged: the agent user's and serve's own Git credentials, scoped to story branches (22.5
+  decision 7). On a forge-pr member's protected main the forge refuses them too, which the spike checks.
+- A person's own forge account is never configured as an identity. Where the forge tells (an App on GitHub, a service
+  principal on Azure DevOps) serve checks it; a GitHub machine user is a person's assertion, recorded when the owner
+  places it.
+
+### 25.8 Relation to other sections
+
+| Section | Relation |
+|---|---|
+| 6, 12.1 | builtin forge joins the check gate builtins |
+| 11 | For a forge-pr member the driver opens and updates the story's pull request (25.2), not the pack's pr command |
+| 12.2, 12.3 | An unreachable forge is an infrastructure wait; a refused land and forge-head, forge-closed, forge-unprotected and forge-bypass are faults that hold only the item |
+| 14 | For a forge-pr member the land action completes the story's pull request (25.5), with one story per candidate |
+| 21 decision 5 | Holds: landing is by pull request merged by the landing step; decision 26 records this design |
+| 22.3 | An agent entry may name its review_identity; the description carries the story's effective risk |
+| 22.5 | pr.opened, pr.published, pr.drafted and forge.vote are driver-credential commands, refused to lease credentials and person sign-ins; no /v1 command takes a forge identity |
+| 22.6 | The forge gate, votes and completion run on the host the story is bound to |
+| 24 | Not contradicted: no App permission is added and the hub opens, reviews and merges nothing; 24.8's rule that nothing reads the hub's posts back stands, since the forge gate never reads a satelle/ check, and 24.8 now points here for a forge-pr member's pull request; a forge-pr member works on a local hub and a workspace alike |
+
+### 25.9 Rejected
+
+- *One pull request per candidate.* People would approve a bundle they did not read, or approve again what they
+  approved per story, and the candidate's risk would be the highest of its stories' (25.5).
+- *Several stories per candidate, their pull requests completed one after another.* Main would hold trees no gate
+  tested, and a refusal in the middle would land part of a candidate.
+- *Auto-complete on Azure DevOps, or GitHub's auto-merge.* The forge would merge later, outside the train's lock and
+  the kernel's check that main is still the candidate's base.
+- *Squash and rebase merges.* They drop the approved revision from main's history (25.5).
+- *A land command that calls gh or az.* The invariant would rest on a script's text; a typed interface lets the kernel
+  tell pass, fail, wait and refusal apart and leaves no way to ask for a bypass.
+- *Reading forge state at the hub through the workspace's App.* The App has no pull request permission by design
+  (24.11), gates run on the bound host, and the land credential would become a server secret.
+- *Recording a person's forge approval as a Satelle approval or word.* Satelle would be approving on their behalf; the
+  forge is the authority for its people and Satelle reads its decision.
+- *A person's credential as the land or a review identity.* It acts as that person and outlives their role.
+- *Reading every open pull request on an interval.* Only items waiting on a forge gate are read, each on its deadline.
+- *Pushing main when the forge is unreachable or refuses.* Unreachable is a wait and a refusal holds.
+
+### 25.10 Open questions, with recommendations
+
+1. **Several stories per candidate.** Recommendation: not until a forge-pr member's flow (12.5) shows the integration
+   gate as its bottleneck; then a GitHub merge queue, which tests the combination itself, and on Azure DevOps a
+   candidate pull request designed then.
+2. **Draft pull requests and build validation.** Recommendation: the spike records whether Azure DevOps runs build
+   validation on a draft; if the risk score is needed before publishing and does not run on a draft, open published.
+3. **An App's approval as GitHub's review identity.** Recommendation: if the spike shows an App's approving review
+   counts toward required reviews, review identities on GitHub become Apps instead of machine users.
+4. **A webhook to wake a waiting forge gate.** Recommendation: not now; per-item deadlines are enough, and a later
+   workspace integration may add it.
+5. **Environments.** Promotion between environments is out of scope; the people a forge requires per environment are
+   its policies on each target branch, and Satelle lands on the member's main only.
+6. **GitLab and Bitbucket.** Out of scope; the interface admits them later.
+
+### 25.11 Stories, in build order
+
+docs/stories-forge/README.md gives the reasons and the preconditions. Each is one behaviour and one coding session in
+satelle-2, except the spike, which is a scratch repository's evidence.
+
+1. docs/stories-forge/01-spike.md: a spike against a scratch repository on GitHub and one on Azure DevOps that records
+   what each forge does for every call and setting this section relies on.
+2. docs/stories-forge/02-forge-identities.md: forge identities on the serve host, tokens minted per call, and the
+   credentials test.
+3. docs/stories-forge/03-forge-state.md: the forge interface's State read, for GitHub and Azure DevOps, with
+   unreachable classified as a wait.
+4. docs/stories-forge/04-landing-mode.md: landing = "forge-pr" and its validate rules.
+5. docs/stories-forge/05-pull-request.md: the story's pull request, opened at the first present, published, updated
+   on rework, never a second.
+6. docs/stories-forge/06-forge-gate.md: the forge gate's results, its deadline and its evidence.
+7. docs/stories-forge/07-votes.md: a reviewer's verdict cast as a forge vote by its review identity.
+8. docs/stories-forge/08-complete.md: landing by completing the pull request, the landed revision, the push guard and
+   refusals held with the forge's reason.
+
+## 26. After a landing: proof before done
+
+Owner (story sto_4fff65d5, 2026-12-18): "an owner whose stories are only finished when a deploy proves them". The
+gap map for the first business factory (2026-12-18) found three things Satelle 2 cannot route that 1.x expresses: a
+story is recorded done before its post-land run; a failed post-land run holds the candidate and cannot return the
+story; and a person's act after landing (running a break-glass script with a one-time code) followed by a verify
+step has no form.
+
+This section defines the stations after a landing (26.2), what a failed one does (26.3), a person's act after the
+landing and its verify (26.4), and what the release train may start meanwhile, with the limit that keeps one
+environment from receiving two candidates at once (26.5). 26.6 lists the events and validate rules, and the stories
+that build it are in docs/stories-postland/, in build order at the end. It amends 14 and A.6, and leaves 22.1
+decision 5's settle = "upgrade" as written: an upgrade that rolls back becomes a failure of its station (26.3).
+
+**Today.** The land step records the landing and, in the same transaction, moves each selected story from its
+selection station (approved) to that station's next, done (factory/train.go, StepLanded); the candidate then moves to
+its own next station, the terminal or a post-land command station. A post-land station (action = "run") stands only
+on a train, only after land on the normal path, and takes no gates, return or extract (kernel/process_validate.go
+diagnoseRun); the driver runs the member's named command in the member checkout and records ran (the candidate moves
+on) or failed (factory.StepFailed counts a round; past its rounds the candidate is held, with the recovery "the
+candidate landed and its stories stay done; fix the cause, then satelle unpark to run the post-land command again",
+factory/train.go trainHold). So a deploy that fails leaves done stories behind it and a held candidate with no route.
+The train lock refuses a new candidate while an unfinished, unheld candidate of the member exists (factory.OpenTrain):
+the lock therefore covers the post-land stations, and a candidate held at one releases it, so the next candidate may
+land and run the same deploy over an environment whose last deploy failed. A request links to an item in flight and is
+raised by its lease holder or a person (factory/andon.go); no station raises one, the driver never does, and a person
+action needs a receipt to be answered. The release-train pack's release workflow ends in a publish run station;
+satelle-2-factory's release workflows end at land, and satelle-2-infra's deploy command is declared for people and run
+by no station, so a person runs it from the landed main (the factory constitution says so).
+
+**1.x.** id4me's delivery workflow holds a story at merged until main's CI run and its dev deploy pass (push-check),
+and only then moves it to done. Its infrastructure-breakglass workflow lands, then waits at apply for "the operator's
+break-glass run of the story's OTP script from main, recorded with executed on its Approvals card", then an executor
+verifies at verify, and a reviewer passes applied-review before done.
+
+### 26.1 Starting position, confirmed or corrected
+
+1. *A story is finished only when the steps after its landing pass.* **Confirmed, as a declaration:** a workflow says
+   which stations prove a landing; a story on a workflow that declares none is done at its landing, as today.
+2. *A failed deploy un-lands nothing.* **Confirmed:** the landed revision stays on main. What changes is that the
+   candidate moves to a recovery station the workflow names, and its stories are not done.
+3. *A person's act after landing is a request.* **Confirmed, with one precision:** the workflow raises it, not an
+   agent, so it is not screened (15.2 screens an agent's judgement that a person is needed; a station that names a
+   person-only act has already decided that), and the station passes only when a verify command confirms the act's
+   effect. The person's word is the receipt, never the proof.
+
+### 26.2 Post-land stations, and done only when the last passes
+
+**Where they stand.** A post-land station stands after a landing on the normal path: after the land station of a
+train (as today), or after the land or apply station of a story workflow that lands its own change (the substrate
+workflow: land, then apply). Each post-land station is one of two kinds, and nothing else may follow a landing:
+
+- **A command** (action = "run", built): the driver runs the member's declared command named by command, with the
+  land command's placeholders ({sha} is the landed revision) and environment, in the member checkout, as today.
+  Exit 0 passes; any other exit fails (26.3); a launch failure, a busy service or an unreachable hub is a wait, never
+  a failure (12.2).
+- **A request to a person** (action = "request", new): the driver raises a person-action request for an act only a
+  person can do, waits for its answer with a receipt, then runs the station's verify command; the station passes
+  only when verify exits 0 (26.4).
+
+Each post-land station names its recovery station (recover, 26.3) and may name an environment (26.5). It still takes
+no gates, return or extract, and no agent, task, skill or worktree: the landed revision is fixed and the driver acts.
+
+**The story's side: landed.** A story workflow selected by a train declares a station after its selection station,
+landed = { wait = "landed", return = "code", next = "done" }. At the landing the kernel moves each selected story
+from approved to landed, not to done. The story stays there, in flight and leased to no one, while its candidate runs
+its post-land stations. **A story is recorded done only when the last post-land station of its candidate passes:** in
+the transaction that records that pass, the kernel moves the candidate to its terminal and each of its stories from
+landed to done (the advance names the candidate, the station that passed last, the landed revision and the evidence
+of every post-land station), and only then records improvement.due (12.5); the follow-ups a review raised (12.1)
+are still raised at the landing. On a story workflow that lands its own change, the story itself stands at the post-land stations and is done when it
+reaches the terminal after the last. A candidate with no post-land station moves its stories through landed to done
+in the landing transaction, so a factory may declare landed before it declares any post-land station.
+
+A landed story or candidate is not cancelled: its revision is on main, and it ends only through its post-land
+stations or its recovery (26.3). status, tui and satelle
+show list a story at landed as "landed at REV, not proven: CANDIDATE at STATION", so a landing is never read as done.
+
+### 26.3 A failed post-land station: recovery
+
+**Rounds, then recovery.** A failed command or verify counts a round at its station, as today, and the next attempt
+runs at a later sweep. At its rounds-th failure (as today; rounds of 0 or 1: the first), or when an install
+declared settle = "upgrade" records driver.rolled-back (22.1 decision 5), or when a request expires (26.4), the kernel records
+postland.failed (station, landed revision, the command, its exit and the output blob of the last attempt, or the
+expiry) and moves the candidate to the station named by recover, a recovery station on the same workflow. **The landed
+revision stays landed** and nothing reverts it on its own. **The stories stay at landed, not done.** The candidate is
+never held for this: a hold is for a fault (12.3), and a failed deploy is a routed outcome. A recovery station names
+its route, and validate requires one; there is no default.
+
+    deploy-failed = { action = "recover", route = "decide", policy = "post-land-failure", next = "done" }
+
+- **route = "decide": a person's decision.** The kernel raises a decision request under the named policy (mode
+  decision), linked to the candidate, with the failure's output as evidence and options, each with its consequence:
+  retry (the candidate returns to the failed station and its rounds reset), follow-up and revert (the two routes
+  below, taken for this candidate). On a story workflow that lands its own change the options are retry and
+  follow-up; for a revert candidate's own failure they are retry and hold (below). It is forwarded without screening
+  (26.1). Until it is answered the candidate keeps its environments and its unproven place (26.5).
+- **route = "follow-up": a story to fix it.** The kernel raises one story, origin post-land, on the workflow the
+  station names (workflow, else the member's default_workflow), through the inbox: its text cites the candidate, the
+  station, the landed revision and the output's digest, and asks that the station pass. One follow-up is open per
+  member and station: a later failure at the same station while one is open links to it (postland.linked) and raises
+  none. The candidate then waits at the recovery station for proof by a later landing. **Proof is a later candidate's
+  finish, never one station:** when a later candidate of the same member passes its last post-land station (it
+  reaches its terminal through every post-land station, not through a recovery) and its landed revision contains
+  this one's (git merge-base --is-ancestor, the result recorded), the kernel moves this candidate to its next, which
+  validate requires to be the terminal, and its stories from landed to done in the same transaction as the later
+  candidate's own, each advance naming proved_by that candidate. Every candidate waiting at a follow-up recovery whose
+  landed revision the proving candidate contains is proved together, whichever station it failed. So a story is done
+  only once a revision containing it has passed every post-land station after the landing, the last included. On a
+  story workflow that lands its own change, the proof is a later story of the same member reaching its terminal
+  through every post-land station on a revision that contains this one's. While it waits the candidate holds no
+  environment and takes no unproven place (26.5), so the follow-up can land.
+- **route = "revert": a revert candidate.** The kernel opens a revert candidate on the same train workflow, carrying
+  no story: its one commit reverts the candidate's landed range (base..landed revision) on current main. It is
+  integration-tested, approved by a reviewer of another family and landed like any candidate. **Nothing lands before
+  it.** It opens even while a fresh candidate of the member is open and unlanded (the train lock passed at the
+  landing, 26.5): that candidate stops where it stands (driver.wait cause revert, naming the revert candidate, no
+  round) until the revert candidate has landed, and then, main having moved, rebuilds at its merge station on the new
+  main and is tested again (14). While a candidate of the member is at a revert recovery, no candidate of the member
+  lands but its revert candidate, whatever unproven allows; the reverted candidate keeps its unproven place and its
+  revert candidate lands in it (the two count as one). **Its environments pass to the revert.** In the transaction
+  that opens the revert candidate, each environment the reverted candidate holds passes to it (environment.left on
+  the one, environment.entered on the other), so no other candidate enters between the failed deploy and its revert,
+  and one candidate is in an environment at a time; an environment the revert candidate reaches that no candidate
+  holds it enters before any waiting candidate. When the revert candidate has passed its own last post-land station,
+  the kernel moves the reverted candidate to its next and returns its stories from landed to the landed station's
+  return station (code), each with the post-land output as its findings, approval revoked, and no round counted (the
+  failure is not attributed to one story). A revert candidate that fails a post-land station goes to that station's
+  recovery station but always takes the decide route there, under the policy the revert recovery station names (mode
+  decision), with the options retry and hold: hold holds the revert candidate as a fault with cause post-land (12.3),
+  keeping the environments, its unproven place and the bar on landings, so nothing lands until a person resolves it;
+  a failed revert is never another revert or a follow-up waiting on a landing that cannot happen. Revert is only for
+  a train: on a story workflow that lands its own change validate refuses it.
+
+Under no route is a story done unless every post-land station after its landing, the last included, passed on its
+landed revision or on a later revision that contains it, and every route is a recorded station move with the
+evidence. A recovery station counts rounds of its
+own only for decide (a decision answered retry and failing again comes back here; past rounds the candidate is held as
+a fault with cause post-land, 12.3, and its signature counts toward a correction, 12.4).
+
+### 26.4 A person's act after landing, and its verify
+
+    break-glass = { action = "request", policy = "break-glass", environment = "azure-prd",
+                    act = "Run scripts/breakglass/{candidate}.sh from main at {sha} with your one-time code.",
+                    receipt = "the run's id from the break-glass log", verify = "breakglass-verify",
+                    expires = "24h", rounds = 2, recover = "break-glass-failed", next = "done" }
+
+**The request.** When the candidate reaches a request station (and holds its environment, 26.5), the driver raises
+one request under the station's policy, whose mode must be person: linked to the candidate, its question the act text
+with the placeholders filled, the receipt it expects, the landed revision, the stories the candidate carries and the
+expiry. It is not screened (26.1) and counts toward no agent's open cap. The candidate waits at the station (wait
+cause andon, naming the request) and holds no lease. satelle status, tui and the web show it with its age and expiry.
+
+**The answer.** A person holding the policy's role answers it as any person request (15.4): done with a receipt, or
+decline with a reason. A receipt is evidence and never a secret: it names the run (an id, a log line, a URL), and the
+one-time code stays with the person; the act text says so. An agent cannot answer it (15.4). A decline routes the
+candidate to its recovery station at once, with the reason as evidence.
+
+**The verify.** After a done answer the driver runs the station's verify, a member's declared command, as a
+post-land command (26.2), with SATELLE_REQUEST, SATELLE_RECEIPT and SATELLE_ANSWERED_BY in its environment. It checks
+the act's effect, not the person's word: the break-glass verify reads the environment the script changed. Exit 0
+records postland.verified (request, receipt, output) and moves the candidate to its next. A failure counts a round and
+raises a new request citing the verify output ("the act did not take: ..."); past rounds the candidate goes to its
+recovery station (26.3).
+
+**Unanswered.** A request station requires expires. While the request is open the candidate keeps its environment
+and its unproven place (26.5), and its stories stay at landed. The stories behind it are not stopped: those not yet
+selected are selected, merged and integration-tested into the next candidate, which then waits at its land station
+while the unproven limit is full (driver.wait cause unproven, naming the candidate and the request, no round). At
+expiry the kernel records request.expired on the request (it can no longer be answered) and routes the candidate to
+its recovery station with the expiry as evidence. A decide recovery raises its decision as a new request, so an
+unanswered act becomes a person's decision, never a silent done.
+
+### 26.5 What the train starts meanwhile, and one candidate per environment
+
+**The train lock passes at the landing.** One candidate per member main (14) holds from select to land: main is what
+the lock protects, and once a candidate has landed main contains it. In the landing transaction the candidate leaves
+the lock, so the next candidate may be selected, merged on the new main and integration-tested while the landed one
+runs its post-land stations.
+
+**At most unproven landed candidates are unfinished.** The land station declares unproven (default 1): a candidate
+lands only while fewer than that many landed candidates of the member are unfinished; otherwise it waits at its land
+station (driver.wait cause unproven, no round), keeping its test evidence and its approval while main is unchanged.
+With the default, a landed candidate's post-land stations finish (or reach recovery) before the next lands. A
+candidate waiting at a follow-up recovery is not counted (it waits for a later landing, 26.3); one at a post-land
+station, a decide recovery or a request station, or held as a fault, is. A candidate at a revert recovery is counted,
+with its revert candidate in the same place, and while it is there no other candidate of the member lands (26.3).
+
+**One candidate in an environment at a time.** A post-land station may name an environment, a name the factory
+chooses (fly-staging, azure-prd), shared by every station and workflow that names it. The hub keeps one lock per
+member and environment, recorded as environment.entered and environment.left on the candidate: a candidate takes it
+when it reaches the first station naming the environment and keeps it until it leaves the last station naming it on
+its path, or reaches a follow-up recovery; at a revert recovery its environments pass to its revert candidate in one
+transaction (26.3). A candidate that reaches a station whose environment another
+candidate holds waits there (driver.wait cause environment, naming the holder, no round). Candidates enter an
+environment in landing order, so an older landing never deploys over a newer one, except that a revert candidate
+enters before any other (26.3). A held candidate, or one at a decide recovery or a request station, keeps its
+environment, and one at a revert recovery hands it to the revert, so an environment whose deploy failed receives no
+fresh candidate until the failure is decided or reverted. A station with no environment (a
+notification, a publish) takes no lock.
+
+The two limits are independent: unproven bounds how much landed work is unproven, and environments order deploys
+when unproven is raised above 1. Both are substrate; the kernel only enforces what the workflow declares.
+
+### 26.6 Events and validate
+
+Events: postland.failed, postland.verified, postland.linked and postland.proved (on the later candidate, naming the
+candidates it proved), environment.entered and environment.left, request.expired, and the advances from landed to done
+or to the return station, each naming the candidate and the evidence. Each is the hub's (22.5): agents record none.
+
+Validate (errors unless marked):
+- a post-land station (run or request) not after a landing on the normal path; nothing but a post-land station or the
+  terminal after a land or apply station (as today, extended to request and to story workflows);
+- a post-land station without recover, or whose recover names no recovery station of the workflow;
+- a recovery station without a route, whose next is not the terminal, with route revert on a workflow that is not a
+  train, or with route decide or revert without a policy of mode decision;
+- a request station without a policy of mode person, act, receipt, verify or expires, or whose verify is not a
+  command the member declares;
+- a train with post-land stations whose selected workflow's selection station is followed by anything but a
+  wait = "landed" station (the stories would be done before their proof); a landed station without a return station
+  that has a worktree, or whose next is not terminal;
+- advisory: a landed station on a workflow no train with post-land stations selects (it passes at the landing).
+
+The release-train pack's publish station and any factory's run station gain recover; until a factory adds it,
+validate reports the error and the policy is not applied (13), so no factory runs a post-land station with nowhere to
+go.
+
+### 26.7 Rejected
+
+- *Gates on a post-land station* (a check that passes or returns). There is nothing to return to: the revision has
+  landed. A command, a verify and a recovery route say the same without pretending the landing can be undone.
+- *Done at landing with a separate "deployed" flag.* Done is what flow, Kaizen and goals read (12.5, 14); a flag
+  beside it would leave every reader counting an unproven landing as finished.
+- *Reverting automatically on any failure.* A failed deploy is often the environment's, not the change's; the
+  workflow chooses revert, and decide lets a person weigh it.
+- *Holding the candidate as a fault* (today). A hold is for abnormal work and has one recovery, rerun; a failed
+  deploy is a normal outcome with three, and a hold released the train lock onto a broken environment.
+- *A post-land act as an agent's request.* The screener would rightly settle many of them, and the act is the
+  workflow's decision, made once in the station, not each time by an agent.
+- *Trusting the receipt.* A person can answer done by mistake; verify checks the effect.
+- *A one-time code in the receipt or the ledger.* The ledger is replicated and served to every bound principal.
+- *Holding the train lock until the post-land stations finish.* The next candidate's tests could not start, and a
+  long deploy or an unanswered act would stop all selection; unproven and environments bound what matters.
+- *Promotion between environments and schedules* (dev, then staging, then production on a timetable). Out of scope;
+  a later design builds on environments (26.8).
+
+### 26.8 Open questions, with recommendations
+
+1. **Which stories does a revert return to code?** Recommendation: all of the candidate's, with no round counted, as
+   26.3 says; the post-land stations do not isolate a culprit. Revisit if candidates grow beyond a handful.
+2. **A follow-up that never lands.** Recommendation: the follow-up is a story like any other and shows in flow's
+   stale list (12.5); the waiting candidate is listed with it. No timer moves either.
+3. **Promotion between environments.** Recommendation: a later design story; environments here are the lock it
+   needs, and a promotion is a post-land station of a later workflow naming the next environment.
+4. **Should decide offer retry when the failure was an expiry?** Recommendation: yes; retry raises the request again
+   with a new expiry.
+5. **unproven above 1 for satelle-2-infra.** Recommendation: keep 1 until environments are built and used.
+
+### 26.9 Stories, in build order
+
+docs/stories-postland/README.md gives the reasons and the preconditions. Each is one coding session in satelle-2 and
+one behaviour.
+
+1. docs/stories-postland/01-landed-before-done.md: stories wait at landed; done only when the candidate's last
+   post-land station passes; validate refuses a train whose stories would be done before their proof.
+2. docs/stories-postland/02-lock-passes-at-landing.md: the train lock passes at the landing; unproven bounds the
+   landed candidates that are unfinished, held ones included.
+3. docs/stories-postland/03-recovery-and-follow-up.md: a failure past rounds moves the candidate to its recovery
+   station with the output; route follow-up raises one follow-up story; a later candidate reaching its terminal
+   through every post-land station proves the earlier one.
+4. docs/stories-postland/04-revert-candidate.md: route revert opens a revert candidate that lands before any other;
+   once it has passed, the stories return to code.
+5. docs/stories-postland/05-recovery-decide.md: route decide raises the decision (retry, follow-up, revert; for a
+   failed revert, retry or hold), and the fault past the recovery's rounds.
+6. docs/stories-postland/06-environments.md: one candidate per member and environment, in landing order; a revert
+   takes over the failed candidate's environments.
+7. docs/stories-postland/07-post-land-request.md: action request raises a person-action request, the answer with a
+   receipt, a decline routes to recovery.
+8. docs/stories-postland/08-verify-after-answer.md: verify runs after the answer; a failure asks again within
+   rounds, then recovery.
+9. docs/stories-postland/09-unanswered-request.md: expires; an expired request routes to recovery.
+10. docs/stories-postland/10-story-workflow-post-land.md: post-land stations after a story workflow's own land or
+    apply act on the story.

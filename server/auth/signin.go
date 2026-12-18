@@ -35,7 +35,7 @@ const (
 type SignIn struct {
 	RP        *RP
 	Store     *Store
-	Base      string // origin of satelle-dev, no path
+	Base      string // origin of satelle-server, no path
 	Site      string
 	Namespace string // namespace of the provider's subjects
 	// OwnerEmail and OwnerPrincipal bind the owner (SPEC 17.3).
@@ -54,9 +54,13 @@ type SignIn struct {
 	// DeviceInterval is the polling interval device requests return;
 	// DefaultDeviceInterval when zero.
 	DeviceInterval time.Duration
+	Clients        *ClientFetcher
+	Factories      func(account string) ([]string, error)
 
-	mu    sync.Mutex
-	flows map[string]flow // by SHA-256 of the state
+	mu            sync.Mutex
+	flows         map[string]flow
+	consents      map[string]pendingConsent
+	registrations map[string][]time.Time
 }
 
 type flow struct {
@@ -64,6 +68,7 @@ type flow struct {
 	started, expires time.Time
 	cli              *cliRequest // a CLI /oauth/authorize flow, or nil for the browser
 	next             string      // where a browser sign-in returns, as ReturnPath keeps it
+	mcp              *mcpRequest
 }
 
 func (s *SignIn) now() time.Time {
@@ -90,7 +95,7 @@ func (s *SignIn) CheckOwner() error {
 		return nil
 	}
 	if strings.TrimSpace(s.OwnerEmail) == "" || strings.TrimSpace(s.OwnerPrincipal) == "" {
-		return errors.New("no owner is bound: set SATELLE_DEV_OWNER_EMAIL and SATELLE_DEV_OWNER_PRINCIPAL")
+		return errors.New("no owner is bound: set SATELLE_SERVER_OWNER_EMAIL and SATELLE_SERVER_OWNER_PRINCIPAL")
 	}
 	return nil
 }
@@ -114,7 +119,7 @@ const (
 	SignInPath      = web.SignInPath
 	SignOutPath     = web.SignOutPath
 	ConnectionsPath = web.ConnectionsPath
-	DefaultReturn   = "/"
+	DefaultReturn   = web.FactoriesPath
 )
 
 func ReturnPath(raw string) string {
@@ -200,6 +205,10 @@ func (s *SignIn) start(w http.ResponseWriter, r *http.Request, cli *cliRequest) 
 }
 
 func (s *SignIn) startNext(w http.ResponseWriter, r *http.Request, cli *cliRequest, next string) {
+	s.startFlow(w, r, flow{cli: cli, next: next})
+}
+
+func (s *SignIn) startFlow(w http.ResponseWriter, r *http.Request, f flow) {
 	p, err := s.RP.Discover(r.Context())
 	if err != nil {
 		s.logf("sign-in unavailable: %v", err)
@@ -224,7 +233,8 @@ func (s *SignIn) startNext(w http.ResponseWriter, r *http.Request, cli *cliReque
 			delete(s.flows, k)
 		}
 	}
-	s.flows[stateKey(state)] = flow{verifier: verifier, nonce: nonce, started: now, expires: now.Add(FlowTTL), cli: cli, next: next}
+	f.verifier, f.nonce, f.started, f.expires = verifier, nonce, now, now.Add(FlowTTL)
+	s.flows[stateKey(state)] = f
 	s.mu.Unlock()
 	challenge := sha256.Sum256([]byte(verifier))
 	q := url.Values{
@@ -350,6 +360,10 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	if f.cli != nil {
 		s.finishCLI(w, r, acct, f.cli)
+		return
+	}
+	if f.mcp != nil {
+		s.finishMCP(w, r, acct, f.mcp)
 		return
 	}
 	session, err := s.Store.StartSession(acct.Key())

@@ -1,4 +1,4 @@
-// Package ledgerpg keeps factory ledgers in satelle-dev's Postgres database
+// Package ledgerpg keeps factory ledgers in satelle-server's Postgres database
 // (SPEC 22.4 decisions 1 to 4 and 8): one hash chain per factory in
 // hub_events, and the sealed state at its head in hub_heads, written in one
 // transaction that compares and appends on the factory's head. After each
@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/server/auth"
@@ -132,12 +133,13 @@ var migrations = []string{
 		FOR EACH ROW EXECUTE FUNCTION hub_heads_move();
 	CREATE TRIGGER hub_heads_no_truncate BEFORE TRUNCATE ON hub_heads
 		FOR EACH STATEMENT EXECUTE FUNCTION hub_events_append_only();`,
+	observationsMigration,
 }
 
 // SchemaVersion is the ledger schema version this build migrates to.
 func SchemaVersion() int { return len(migrations) }
 
-// DB is satelle-dev's ledger database: a connection pool and the URL its
+// DB is satelle-server's ledger database: a connection pool and the URL its
 // errors are redacted against.
 type DB struct {
 	pool *pgxpool.Pool
@@ -212,7 +214,7 @@ func migrate(ctx context.Context, pool *pgxpool.Pool) (int, error) {
 		return 0, err
 	}
 	if have > len(migrations) {
-		return have, fmt.Errorf("the database's ledger schema is at version %d, newer than this satelle-dev's %d", have, len(migrations))
+		return have, fmt.Errorf("the database's ledger schema is at version %d, newer than this satelle-server's %d", have, len(migrations))
 	}
 	for v := have + 1; v <= len(migrations); v++ {
 		if _, err := tx.Exec(ctx, migrations[v-1]); err != nil {
@@ -566,7 +568,7 @@ func (s *Store) Commit(expected factory.Head, events []factory.Event, state *fac
 	}
 	c, cancel := ctx()
 	defer cancel()
-	err = s.commit(c, id, genesis, expected, events, body, state)
+	err = s.commit(c, id, genesis, expected, events, body, state, nil, nil)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation: another append won
 		return factory.ErrStaleHead
@@ -587,14 +589,32 @@ func (s *Store) Commit(expected factory.Head, events []factory.Event, state *fac
 	return nil
 }
 
-func (s *Store) commit(c context.Context, id string, genesis bool, expected factory.Head, events []factory.Event, body []byte, state *factory.State) error {
+func (s *Store) commit(c context.Context, id string, genesis bool, expected factory.Head, events []factory.Event, body []byte, state *factory.State, first, then func(pgx.Tx) error) error {
 	tx, err := s.db.pool.Begin(c)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(c)
+	if first != nil {
+		if err := first(tx); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.Exec(c, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, lockFactory, id); err != nil {
 		return err
+	}
+	if !genesis {
+		var archived bool
+		err := tx.QueryRow(c, `SELECT archived FROM hub_factories WHERE factory = $1`, id).Scan(&archived)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNoLedger
+		}
+		if err != nil {
+			return err
+		}
+		if archived {
+			return fmt.Errorf("factory %s is archived: %w", id, ErrArchived)
+		}
 	}
 	if genesis {
 		tag, err := tx.Exec(c, `INSERT INTO hub_factories (factory, name, schema) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
@@ -658,6 +678,11 @@ func (s *Store) commit(c context.Context, id string, genesis bool, expected fact
 	if err != nil {
 		return err
 	}
+	if then != nil {
+		if err := then(tx); err != nil {
+			return err
+		}
+	}
 	return tx.Commit(c)
 }
 
@@ -673,4 +698,79 @@ func nameOf(s *factory.State, events []factory.Event) string {
 		}
 	}
 	return ""
+}
+
+var ErrArchived = errors.New("ledgerpg: the factory is archived")
+
+func (s *Store) ReplaceBlank(blank factory.Head, seeded *factory.State, blobs []blobstore.Blob) error {
+	id, err := s.ready()
+	if err != nil {
+		return err
+	}
+	events := seeded.Events
+	sealed := *seeded
+	sealed.Events = nil
+	if err := factory.CheckCommit(factory.Head{}, events, &sealed); err != nil {
+		return err
+	}
+	next := seeded.HubID
+	if next == "" || next == id {
+		return fmt.Errorf("the seed's hub ID %q cannot replace factory %s", next, id)
+	}
+	body, err := json.Marshal(&sealed)
+	if err != nil {
+		return err
+	}
+	c, cancel := ctx()
+	defer cancel()
+	archive := func(tx pgx.Tx) error {
+		if _, err := tx.Exec(c, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, lockFactory, id); err != nil {
+			return err
+		}
+		var head factory.Head
+		if err := tx.QueryRow(c, `SELECT seq, hash FROM hub_heads WHERE factory = $1`, id).Scan(&head.Seq, &head.Hash); err != nil {
+			return err
+		}
+		if head != blank {
+			return factory.ErrStaleHead
+		}
+		var held bool
+		if err := tx.QueryRow(c, `SELECT EXISTS (SELECT 1 FROM hub_blobs WHERE factory = $1)`, id).Scan(&held); err != nil {
+			return err
+		}
+		if held {
+			return fmt.Errorf("factory %s: %w", id, factory.ErrBlankHoldsBlobs)
+		}
+		tag, err := tx.Exec(c, `UPDATE hub_factories SET archived = true WHERE factory = $1 AND NOT archived`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("factory %s: %w", id, ErrArchived)
+		}
+		return nil
+	}
+	index := func(tx pgx.Tx) error {
+		for _, b := range blobs {
+			if !blobstore.Valid(b.Digest) {
+				return blobstore.ErrInvalid
+			}
+			if _, err := tx.Exec(c, `INSERT INTO hub_blobs (factory, sha256, size) VALUES ($1, $2, $3) ON CONFLICT (factory, sha256) DO NOTHING`,
+				next, blobstore.Hex(b.Digest), b.Size); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	err = s.commit(c, next, true, factory.Head{}, events, body, &sealed, archive, index)
+	if errors.Is(err, factory.ErrStaleHead) || errors.Is(err, ErrArchived) || errors.Is(err, factory.ErrBlankHoldsBlobs) || errors.Is(err, blobstore.ErrInvalid) {
+		return err
+	}
+	if err != nil {
+		return s.db.fail("replace factory "+id, err)
+	}
+	s.mu.Lock()
+	s.id, s.checked, s.broken = next, false, nil
+	s.mu.Unlock()
+	return nil
 }

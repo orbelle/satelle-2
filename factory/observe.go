@@ -38,21 +38,23 @@ func (f *Factory) Observe(op, subject string, evidence any, once bool) (bool, er
 	if len(b) > opSessionLimit {
 		return false, errors.New("observation evidence too large")
 	}
-	dir := f.obsDir()
-	if dir != "" && op != OpRefused && logged(op, b, false) {
+	log := f.observationLog()
+	if log != nil && op != OpRefused && logged(op, b, false) {
 		if err := f.logReady(); err != nil {
 			return false, err
 		}
-		return f.observeInLog(op, subject, b, once)
+		return observeInLog(log, f.obsLine("satelle", "", op, subject, evidenceEpoch(b), b), once)
 	}
+	var line ObsLine
 	written := false
 	err = f.update(func(s *State) error {
 		written = false // a stale-head retry starts over (transact)
-		if dir != "" && logged(op, b, s.Items[subject] != nil) {
-			// An enforce refusal from a session no lease binds: the file
-			// store is exclusive, so this runs once.
+		if log != nil && logged(op, b, s.Items[subject] != nil) {
+			if line.ID == "" {
+				line = f.obsLine("satelle", "", op, subject, evidenceEpoch(b), b)
+			}
 			var err error
-			written, err = f.observeInLog(op, subject, b, once)
+			written, err = observeOnce(log, line, once)
 			return err
 		}
 		if once {

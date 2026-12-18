@@ -171,6 +171,22 @@ func TestImportFiles(t *testing.T) {
 	}
 	sess := mustSession(t, files, acct.Key())
 	code, _ := files.IssueCode(Code{Account: acct.Key(), ClientID: CLIClientID, RedirectURI: "r", Resource: "x", Challenge: "c"})
+	client, err := files.RegisterClient(MCPClient{Name: "Claude", RedirectURIs: []string{"https://claude.example/cb"}, GrantTypes: []string{"authorization_code", "refresh_token"}, Source: "203.0.113.9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcp, err := files.IssueMCPGrant(acct.Key(), client.ID, client.Name, []string{"F", "G"}, ScopeRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, err := files.IssueMCPGrant(acct.Key(), client.ID, client.Name, []string{"F"}, ScopeWrite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := files.RevokeGrant(gone.Grant.ID); err != nil {
+		t.Fatal(err)
+	}
+	mcpCode, _ := files.IssueCode(Code{Account: acct.Key(), ClientID: client.ID, ClientName: client.Name, RedirectURI: "https://claude.example/cb", Resource: "https://x/mcp", Challenge: "m", Factories: []string{"F"}, Scope: ScopeRead})
 	if ok, err := HasFiles(files.Dir); !ok || err != nil {
 		t.Fatal("HasFiles:", ok, err)
 	}
@@ -182,10 +198,10 @@ func TestImportFiles(t *testing.T) {
 		t.Fatal("imported before the import", ok, err)
 	}
 	n, err := s.ImportFiles(files.Dir)
-	if err != nil || n != (ImportCounts{Accounts: 1, Bindings: 1, Tokens: 4, Sessions: 1, Codes: 1, Grants: 3, Refresh: 1}) {
+	if err != nil || n != (ImportCounts{Accounts: 1, Bindings: 1, Tokens: 5, Sessions: 1, Codes: 2, Grants: 4, Refresh: 2, Clients: 1, Revoked: 1}) {
 		t.Fatalf("AC4: import: %+v %v", n, err)
 	}
-	if n.String() != "1 accounts, 1 bindings, 4 tokens, 1 sessions, 1 codes, 3 grants, 1 refresh tokens, 0 invitations" {
+	if n.String() != "1 accounts, 1 bindings, 5 tokens, 1 sessions, 2 codes, 4 grants, 2 refresh tokens, 0 invitations, 1 MCP clients, 1 revoked grants" {
 		t.Errorf("AC4: counts %q", n)
 	}
 	if at, ok, err := s.Imported(); !ok || err != nil || !at.Equal(c.t) {
@@ -216,7 +232,7 @@ func TestImportFiles(t *testing.T) {
 		t.Fatalf("story 02: imported refresh token: %+v %v", next.Grant, err)
 	}
 	fileSignIns, _ := files.Grants()
-	if pgSignIns, err := s.Grants(); err != nil || len(pgSignIns) != len(fileSignIns) || len(pgSignIns) != 3 {
+	if pgSignIns, err := s.Grants(); err != nil || len(pgSignIns) != len(fileSignIns) || len(pgSignIns) != 4 {
 		t.Fatalf("story 02: imported grant records: %+v of %+v, %v", pgSignIns, fileSignIns, err)
 	}
 	fileGrants, _ := files.Tokens()
@@ -238,6 +254,18 @@ func TestImportFiles(t *testing.T) {
 	if got, err := s.RedeemCode(code); err != nil || got.Challenge != "c" {
 		t.Fatalf("imported code: %+v %v", got, err)
 	}
+	if got, err := s.Client(client.ID); err != nil || got.Name != "Claude" || !slices.Equal(got.RedirectURIs, client.RedirectURIs) || !slices.Equal(got.GrantTypes, client.GrantTypes) || got.Source != client.Source {
+		t.Fatalf("AC2: imported MCP client: %+v %v", got, err)
+	}
+	if g, p, err := s.MCPAccess(mcp.AccessToken); err != nil || p != "bob" || g.ClientID != client.ID || g.ClientName != "Claude" || !slices.Equal(g.Factories, []string{"F", "G"}) || g.Scope != ScopeRead {
+		t.Fatalf("AC7: imported MCP grant: %+v %q %v", g, p, err)
+	}
+	if got, err := s.RedeemCode(mcpCode); err != nil || got.ClientName != "Claude" || !slices.Equal(got.Factories, []string{"F"}) || got.Scope != ScopeRead {
+		t.Fatalf("AC7: imported MCP code: %+v %v", got, err)
+	}
+	if rs, err := s.RevokedGrants(); err != nil || len(rs) != 1 || rs[0].ID != gone.Grant.ID || rs[0].ClientName != "Claude" || !slices.Equal(rs[0].Factories, []string{"F"}) || rs[0].Scope != ScopeWrite {
+		t.Fatalf("AC8: imported revoked grant record: %+v %v", rs, err)
+	}
 	if owner, ok, err := s.Owner(); !ok || err != nil || owner.Principal != "bob" {
 		t.Fatalf("imported owner: %+v %v %v", owner, ok, err)
 	}
@@ -257,6 +285,13 @@ func TestImportFilesRefusesNonEmptyDatabase(t *testing.T) {
 	}
 	if _, err := s.ImportFiles(files.Dir); !errors.Is(err, ErrNotEmpty) {
 		t.Fatalf("AC4: import into a database with records: %v", err)
+	}
+	other := openPostgres(t, pgtest.Schema(t))
+	if _, err := other.RegisterClient(MCPClient{Name: "c", RedirectURIs: []string{"https://c.example/cb"}, GrantTypes: []string{"authorization_code"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.ImportFiles(files.Dir); !errors.Is(err, ErrNotEmpty) {
+		t.Fatalf("AC2: import into a database holding an MCP client: %v", err)
 	}
 	if _, ok, _ := s.Imported(); ok {
 		t.Fatal("AC4: a refused import recorded")

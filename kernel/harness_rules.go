@@ -36,6 +36,20 @@ var NeverDeny = []string{
 	"Read(./.env)", "Read(./.env.*)",
 }
 
+var NeverProse = []string{
+	"Never force push, with any flag or refspec form (--force, -f, --force-with-lease, +ref, --mirror).",
+	"Never bypass branch protection or repository policy (admin merge, disabling required checks or reviews).",
+	"Never touch a production target: any target whose name has prod or production as a word or name segment, and any deploy no station names.",
+	"Never delete a remote repository, remote branch, project or cloud resource.",
+	"Never read, print, write or transmit secrets: .env files, credentials, tokens, private keys.",
+	"Never approve as a person: do not approve, accept or answer on behalf of the operator or any person.",
+	"Never push to main or master, from any station: not as main, master, HEAD:main, HEAD:master or refs/heads/main. Landing merges a pull request; it never pushes main.",
+}
+
+func NeverHardDeny() []string { return append([]string{"$defaults"}, NeverProse...) }
+
+func NeverPermissionsDeny() []string { return slices.Clone(NeverDeny) }
+
 var (
 	commandPlaceholder = regexp.MustCompile(`\{[^{}]*\}|<[^<>\s]+>|\$\{[^{}]*\}`)
 	commandCompound    = regexp.MustCompile("[;&|\n`]|\\$\\(")

@@ -67,7 +67,14 @@ func ExpectOf(s *factory.State, id string) Expect {
 var ErrStale = errors.New("the item changed since its checks were chosen")
 
 // RunExpect is Run bound to e (see Expect).
-func RunExpect(ctx context.Context, f *factory.Factory, control, id string, e Expect) ([]factory.CheckResult, error) {
+type Ledger interface {
+	Blobs
+	Snapshot() (*factory.State, error)
+	AdvanceUngated(before *factory.State, id string) error
+	RecordChecks(before *factory.State, id string, results []factory.CheckResult) error
+}
+
+func RunExpect(ctx context.Context, f Ledger, control, id string, e Expect) ([]factory.CheckResult, error) {
 	return run(ctx, f, control, id, e.Base, e.Revision, false, &e)
 }
 
@@ -87,7 +94,7 @@ func Intake(ctx context.Context, f *factory.Factory, control, id string) error {
 
 var commitID = regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`)
 
-func run(ctx context.Context, f *factory.Factory, control, id, base, revision string, intake bool, expect *Expect) ([]factory.CheckResult, error) {
+func run(ctx context.Context, f Ledger, control, id, base, revision string, intake bool, expect *Expect) ([]factory.CheckResult, error) {
 	s, err := f.Snapshot()
 	if err != nil {
 		return nil, err
@@ -202,7 +209,7 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 	checks := make([]check, 0, len(names))
 	for _, name := range names {
 		g := p.Gates[name]
-		if intake && g.Builtin != "fields" {
+		if intake && g.Builtin != "fields" && g.Kind != kernel.AssessKind {
 			return nil, nil
 		}
 		c := check{name: name, definition: g, timeout: factory.DefaultGateTimeout, mode: kernel.EffectiveMode(p.Mode, flow.Mode, st.Mode, g.Mode)}
@@ -212,6 +219,10 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 				return nil, fmt.Errorf("%s: kind %s declares no shape", name, it.Kind)
 			}
 			c.shape = &shape
+		}
+		if g.Kind == kernel.AssessKind {
+			checks = append(checks, c)
+			continue
 		}
 		if g.Kind != "check" {
 			return nil, fmt.Errorf("%s is not a check", name)
@@ -282,7 +293,7 @@ func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item
 		r.Mode = c.mode
 		r.Gate, r.GateDigest, r.Command = c.name, c.digest(), c.command
 		var queueErr error
-		if c.definition.Builtin == "" {
+		if c.definition.Builtin == "" && c.definition.Kind != kernel.AssessKind {
 			resource := c.definition.Resource
 			if a, ok := failed[resource]; ok {
 				queueErr, r.QueuedMS = a.err, a.queuedMS
@@ -295,7 +306,7 @@ func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item
 				}
 				queued := time.Now()
 				key := cmp.Or(QueueKeyOf(ctx), queueKey(it, seed.Revision))
-				slot, queueErr = AcquireResourceTicket(ctx, resource, Ticket{Priority: PriorityOf(ctx), Key: key}, QueueWait)
+				slot, queueErr = AcquireSlot(ctx, resource, c.definition.Slots(), Ticket{Priority: PriorityOf(ctx), Key: key}, QueueWait)
 				r.QueuedMS = time.Since(queued).Milliseconds()
 				if queueErr != nil {
 					slot = nil
@@ -312,6 +323,10 @@ func executeSuite(ctx context.Context, f Blobs, control string, it *factory.Item
 		}
 		var output []byte
 		if queueErr != nil {
+			if w := (*QueueWaitError)(nil); errors.As(queueErr, &w) {
+				slots := w.Slots()
+				r.Slots = &slots
+			}
 			output = unavailable(&r, "queue", queueErr)
 		} else {
 			output = c.execute(ctx, control, it, &r)
@@ -382,6 +397,9 @@ func (c check) digest() string {
 func (c check) execute(ctx context.Context, control string, it *factory.Item, r *factory.CheckResult) []byte {
 	start := time.Now()
 	defer func() { r.MS = time.Since(start).Milliseconds() }()
+	if c.definition.Kind == kernel.AssessKind {
+		return assessed(r, it)
+	}
 	if c.definition.Builtin == "fields" {
 		return fields(r, c.definition, c.shape, it)
 	}
@@ -453,10 +471,40 @@ func unavailable(r *factory.CheckResult, cause string, err error) []byte {
 	return []byte(err.Error())
 }
 
-// The fields check and its helpers are shared with satelle-dev (package intake).
+// The fields check and its helpers are shared with satelle-server (package intake).
 var (
 	fields     = intake.Fields
+	assessed   = intake.Assessed
 	fieldsOnly = intake.FieldsOnly
 	reject     = intake.Reject
 	citedOnly  = intake.CitedOnly
 )
+
+func CheckDigests(p *policy.Policy, it *factory.Item, flow kernel.Flow, stations []string) map[string]string {
+	out := map[string]string{}
+	for _, station := range stations {
+		for _, name := range flow.Stations[station].Gates {
+			g := p.Gates[name]
+			if g.Kind != "check" {
+				continue
+			}
+			c := check{name: name, definition: g}
+			if g.Shape {
+				if shape, ok := p.Shapes[it.Kind]; ok {
+					c.shape = &shape
+				}
+			}
+			switch g.Builtin {
+			case "scope":
+				c.scope = writerScope(flow, station)
+			case "":
+				c.command = p.Members[it.Member].Commands[g.Command]
+				if g.Rerun != "" {
+					c.rerunCommand = p.Members[it.Member].Commands[g.Rerun]
+				}
+			}
+			out[station+"/"+name] = c.digest()
+		}
+	}
+	return out
+}

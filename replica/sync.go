@@ -1,10 +1,12 @@
 package replica
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/pool"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -22,6 +25,14 @@ import (
 // (signIn; it refreshes itself once on HTTP 401), then hub.local.toml's
 // token file.
 func (r *remote) client() (*hub.Client, error) {
+	c, err := r.credentialed()
+	if err == nil {
+		c.ObserveClock(func(skew time.Duration) { r.skew.Store(int64(skew)) })
+	}
+	return c, err
+}
+
+func (r *remote) credentialed() (*hub.Client, error) {
 	readFile := func(path string) (*hub.Client, error) {
 		token, err := os.ReadFile(path)
 		if err != nil {
@@ -44,6 +55,11 @@ func (r *remote) client() (*hub.Client, error) {
 	}
 	url := hub.HubURL(r.url)
 	return nil, fmt.Errorf("not signed in to %s; run satelle login %s", url, url)
+}
+
+func (r *remote) leaseEnded(err error) bool {
+	var refused pool.RemoteError
+	return r.leaseFile != "" && errors.As(err, &refused) && refused.StatusCode == http.StatusUnauthorized
 }
 
 // signIn is the sign-in client of hubs.toml: the entry of the principal
@@ -72,21 +88,19 @@ func Client(dir string) (*hub.Client, string, error) {
 	return c, hub.HubURL(s.remote.url), err
 }
 
-func initial(ctx context.Context, c *hub.Client, url string) (view, error) {
-	rep, err := c.Snapshot(ctx)
-	if err != nil {
+func initial(ctx context.Context, r *remote, c *hub.Client, url string) (view, error) {
+	v := view{metadata: metadata{URL: url}, state: emptyState()}
+	if err := r.follow(ctx, c, &v, nil, nil, true, false); err != nil {
+		var d divergence
+		if errors.As(err, &d) {
+			return view{}, errors.Join(hub.ErrDiverged, d.error)
+		}
 		return view{}, err
 	}
-	if err := factory.VerifyReplica(rep.State); err != nil {
-		return view{}, err
-	}
-	if hub.At(rep.State) != rep.Position || rep.Principal == "" {
-		return view{}, hub.ErrDiverged
-	}
-	if _, ok := rep.State.Authority[rep.Principal]; !ok {
+	if _, ok := v.state.Authority[v.Principal]; !ok {
 		return view{}, errors.New("unknown hub principal")
 	}
-	return view{metadata{rep.Position, url, rep.Principal, time.Now()}, rep.State}, nil
+	return v, nil
 }
 
 // Join pins the URL alongside the credential. Never send a stored bearer to
@@ -164,7 +178,7 @@ func joinHub(ctx context.Context, dir, url, token, ca string, login bool) error 
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		v, err := initial(ctx, c, url)
+		v, err := initial(ctx, &r, c, url)
 		if err != nil {
 			return err
 		}
@@ -190,25 +204,51 @@ func joinHub(ctx context.Context, dir, url, token, ca string, login bool) error 
 // pull checks the boundary even on an empty page (or a restored backup).
 // Each page must continue the preceding page and reach its announced head.
 func (r *remote) pull(ctx context.Context, c *hub.Client, v *view, target *hub.Position) error {
-	events := v.state.Events
+	return r.apply(ctx, c, v, target, nil, false)
+}
+
+func (r *remote) apply(ctx context.Context, c *hub.Client, v *view, target *hub.Position, first *hub.Reply, quiet bool) error {
+	err := r.follow(ctx, c, v, target, first, false, quiet)
+	var d divergence
+	if errors.As(err, &d) {
+		return r.quarantine(*v, d.at, d.error)
+	}
+	return err
+}
+
+func (r *remote) follow(ctx context.Context, c *hub.Client, v *view, target *hub.Position, first *hub.Reply, joining, quiet bool) error {
+	var fresh []factory.Event
 	pos := v.Position
 	var advertised []hub.Position
 	if target != nil {
 		advertised = append(advertised, *target)
 	}
-	for {
-		rep, err := c.Events(ctx, pos.Head.Seq, 0)
-		bad := func(err error) error { return r.quarantine(*v, rep.Position, err) }
+	for rounds := 0; ; {
+		var rep hub.Reply
+		var err error
+		if first != nil {
+			rep, first = *first, nil
+		} else {
+			rep, err = c.EventsFold(ctx, pos.Head.Seq, 0, hub.FoldActive)
+		}
+		bad := func(err error) error { return divergence{err, rep.Position} }
 		if errors.Is(err, hub.ErrDiverged) {
 			return bad(err)
 		}
 		if err != nil {
 			return err
 		}
+		if joining && pos.Head.Seq == 0 {
+			pos.Hub = rep.Hub
+			v.Principal = rep.Principal
+		}
 		if rep.Hub != pos.Hub || rep.Prev != pos.Head.Hash || rep.Head.Seq < pos.Head.Seq || len(rep.Events) > hub.PageSize {
 			return bad(hub.ErrDiverged)
 		}
-		if rep.Principal != v.Principal {
+		if rep.Principal != r.as(*v) {
+			if joining {
+				return bad(hub.ErrDiverged)
+			}
 			return errors.New("hub token belongs to another principal")
 		}
 		advertised = append(advertised, rep.Position)
@@ -217,7 +257,7 @@ func (r *remote) pull(ctx context.Context, c *hub.Client, v *view, target *hub.P
 			if e.Sequence != pos.Head.Seq+1 || e.Prev != pos.Head.Hash || e.Hash != ledger.HashOf(e) || !ledger.ValidKind(e.ActorKind) {
 				return bad(fmt.Errorf("invalid hash chain at event %d", e.Sequence))
 			}
-			events = append(events, e)
+			fresh = append(fresh, e)
 			pos.Head = hub.Head{Seq: e.Sequence, Hash: e.Hash}
 		}
 		if pos.Head.Seq < rep.Head.Seq && len(rep.Events) > 0 {
@@ -226,39 +266,69 @@ func (r *remote) pull(ctx context.Context, c *hub.Client, v *view, target *hub.P
 		if pos != rep.Position {
 			return bad(hub.ErrDiverged)
 		}
-		s := v.state
-		if pos != v.Position {
-			if rep.State == nil || len(rep.State.Events) != 0 {
-				return bad(errors.New("missing or inconsistent hub fold"))
+		if pos == v.Position {
+			if rep.Integrity != "" && rep.Integrity != v.state.Integrity {
+				return bad(fmt.Errorf("replica state differs from the hub's at event %d", pos.Head.Seq))
 			}
-			s = rep.State
-			s.Events = events
-			if err := factory.VerifyReplica(s); err != nil {
-				return bad(err)
+			if joining {
+				return bad(errors.New("the hub sent no events to join"))
 			}
+			for _, p := range advertised {
+				if err := p.Check(v.state); err != nil {
+					return bad(err)
+				}
+			}
+			v.Checked = time.Now()
+			r.remember(*v)
+			if quiet {
+				r.confirmed.Store(v.Checked.UnixMilli())
+				return nil
+			}
+			return r.touch(*v)
+		}
+		if rep.State != nil {
+			return bad(errors.New("the hub sent a full fold to a protocol 2 replica"))
+		}
+		if err := rep.Active.Verify(pos); err != nil {
+			return bad(err)
+		}
+		next, err := r.fold(ctx, c, v.state, fresh, rep.Active)
+		if errors.Is(err, errHubMoved) {
+			if rounds++; rounds > 8 {
+				return fmt.Errorf("the hub kept moving while the replica fetched its active set: %w", err)
+			}
+			continue
+		}
+		var d divergence
+		if errors.As(err, &d) {
+			return bad(d.error)
+		}
+		if err != nil {
+			return err
 		}
 		for _, p := range advertised {
-			if err := p.Check(s); err != nil {
+			if err := p.Check(next); err != nil {
 				return bad(err)
 			}
 		}
-		changed := pos != v.Position
-		v.Position, v.Checked, v.state = pos, time.Now(), s
-		if !changed {
-			return put(r.path("replica/hub.json"), v.metadata)
+		base := *v
+		v.Position, v.Checked, v.state = pos, time.Now(), next
+		if joining {
+			return nil
 		}
-		return r.publish(*v)
+		r.remember(*v)
+		return r.advance(base, v)
 	}
 }
 
 func (r *remote) send(ctx context.Context, c *hub.Client, v view, cmd hub.Command) (hub.Reply, error) {
 	cmd.Base = &v.Position
-	cmd.Expected = v.Principal
+	cmd.Expected = r.as(v)
 	rep, err := c.Command(ctx, cmd)
 	if errors.Is(err, hub.ErrDiverged) {
 		return rep, r.quarantine(v, rep.Position, err)
 	}
-	if err == nil && (rep.Hub != v.Hub || rep.Principal != v.Principal || rep.Result == nil) {
+	if err == nil && (rep.Hub != v.Hub || rep.Principal != r.as(v) || rep.Result == nil) {
 		return rep, r.quarantine(v, rep.Position, hub.ErrDiverged)
 	}
 	return rep, err
@@ -282,12 +352,12 @@ func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, er
 		}
 		// Pull before replay, then pin every command to the verified prefix too:
 		// the hub may have been replaced between the GET and POST.
-		if cmd == nil || r.hasOutbox() {
+		if cmd == nil || r.flushes() {
 			if err := r.pull(ctx, c, &v, nil); err != nil {
 				return err
 			}
 		}
-		if r.hasOutbox() {
+		if r.flushes() {
 			if err := r.flush(ctx, c, &v); err != nil {
 				return err
 			}
@@ -295,7 +365,7 @@ func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, er
 		if cmd == nil {
 			return r.preserve(ctx, c, &v)
 		}
-		if cmd.Expected != "" && cmd.Expected != v.Principal {
+		if cmd.Expected != "" && cmd.Expected != r.as(v) {
 			return errors.New("actor does not match hub token")
 		}
 		if cmd.Upload != nil {
@@ -313,6 +383,9 @@ func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, er
 		}
 		res = *rep.Result
 		if err := r.pull(ctx, c, &v, &rep.Position); err != nil {
+			if r.leaseEnded(err) {
+				return nil
+			}
 			return fmt.Errorf("hub accepted %s at %d; local refresh failed, run satelle sync: %w", cmd.Op, rep.Head.Seq, err)
 		}
 		return nil
@@ -330,7 +403,7 @@ func (r *remote) reset(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		fresh, err := initial(ctx, c, r.url)
+		fresh, err := initial(ctx, r, c, r.url)
 		if err != nil {
 			return err
 		}
@@ -361,6 +434,9 @@ func (r *remote) reset(ctx context.Context) error {
 			if err := os.Remove(r.path("outbox.jsonl")); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
+			if err := r.publish(fresh); err != nil {
+				return err
+			}
 			return r.pull(ctx, c, &fresh, &rep.Position)
 		})
 	})
@@ -370,26 +446,94 @@ func (r *remote) reset(ctx context.Context) error {
 // waiting: a local command can advance the head and wake the poll itself.
 // Re-read under the lock before applying any changes.
 func (s *Store) Wait(ctx context.Context) error {
+	_, err := s.await(ctx)
+	return err
+}
+
+func (s *Store) await(ctx context.Context) (bool, error) {
 	r := s.remote
 	if r == nil {
-		return errors.New("no joined hub")
+		return false, errors.New("no joined hub")
 	}
 	if r.quarantined() {
-		return ErrQuarantined
+		return false, ErrQuarantined
 	}
-	v, err := r.load()
+	if r.hasOutbox() {
+		before, _ := r.position()
+		if err := s.Sync(ctx, false); err != nil {
+			return false, err
+		}
+		after, err := r.position()
+		return err == nil && after != before, nil
+	}
+	k, err := r.current()
 	if err != nil {
-		return err
+		return false, err
 	}
 	c, err := r.client()
 	if err != nil {
-		return err
+		return false, err
 	}
-	if !r.hasOutbox() {
-		_, err = c.Events(ctx, v.Head.Seq, 25)
-		if err != nil && !errors.Is(err, hub.ErrDiverged) {
-			return err
+	rep, err := c.EventsFold(ctx, k.Head.Seq, s.pollSeconds(), hub.FoldActive)
+	if err != nil && !errors.Is(err, hub.ErrDiverged) {
+		return false, err
+	}
+	if err == nil && k.idle(rep) {
+		r.confirmed.Store(time.Now().UnixMilli())
+		return false, nil
+	}
+	first := &rep
+	if err != nil {
+		first = nil
+	}
+	moved := false
+	err = r.withSync(ctx, func() error {
+		if r.quarantined() {
+			return ErrQuarantined
 		}
+		v, err := r.load()
+		if err != nil {
+			return r.quarantine(v, hub.Position{}, err)
+		}
+		r.remember(v)
+		switch {
+		case first != nil && v.Position == first.Position && v.Position != k.Position:
+			r.confirmed.Store(time.Now().UnixMilli())
+		case v.Position != k.Position:
+			if err := r.apply(ctx, c, &v, nil, nil, true); err != nil {
+				return err
+			}
+		default:
+			if err := r.apply(ctx, c, &v, nil, first, true); err != nil {
+				return err
+			}
+		}
+		moved = v.Position != k.Position
+		return nil
+	})
+	return moved, err
+}
+
+func (s *Store) pollSeconds() int {
+	return max(1, int(cmp.Or(s.Poll, PollWait)/time.Second))
+}
+
+func (r *remote) position() (hub.Position, error) {
+	m, err := r.readMeta()
+	return m.Position, err
+}
+
+func (r *remote) current() (known, error) {
+	m, err := r.readMeta()
+	if err != nil {
+		return known{}, r.quarantine(view{}, hub.Position{}, err)
 	}
-	return s.Sync(ctx, false)
+	if k := r.seen.Load(); k != nil && k.Position == m.Position {
+		return *k, nil
+	}
+	v, err := r.load()
+	if err != nil {
+		return known{}, r.quarantine(v, hub.Position{}, err)
+	}
+	return r.remember(v), nil
 }

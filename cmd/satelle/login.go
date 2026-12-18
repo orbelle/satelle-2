@@ -16,7 +16,6 @@ import (
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
-	"github.com/orbelle/satelle/v2/worktree"
 	"golang.org/x/term"
 )
 
@@ -136,7 +135,7 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 	// A sign-in hub awaiting its owner serves no ledger yet (503 awaiting
 	// owner): keep the credential and leave joining to hub seed or init.
 	if c, err := hub.NewClientCA(url, cred.AccessToken, *ca); err == nil {
-		if _, err := c.Snapshot(ctx); errors.Is(err, hub.ErrAwaitingOwner) {
+		if _, err := c.Whoami(ctx); errors.Is(err, hub.ErrAwaitingOwner) {
 			fmt.Printf("%s awaits its owner; seed it with satelle hub seed %s, or start it blank with satelle hub init %s\n", url, url, url)
 			return nil
 		}
@@ -200,18 +199,7 @@ func whoamiCommand(ctx context.Context, args []string, g globals) error {
 	return nil
 }
 
-// runtimeDir is this checkout's runtime directory: --dir, a story
-// worktree's control checkout, or the project's .satelle/runtime.
 func runtimeDir(g globals) (string, error) {
-	if g.dir == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return "", err
-		}
-		if p, _, ok := worktree.ReadPointer(cwd); ok {
-			g.dir = filepath.Join(p.Project, "runtime")
-		}
-	}
 	dir, _, err := ledgerPaths(g.dir)
 	return dir, err
 }

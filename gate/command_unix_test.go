@@ -21,7 +21,7 @@ func TestStartedShellOwnsNoWaitDecision(t *testing.T) {
 	} {
 		c := check{command: tt.command, timeout: 4 * time.Second}
 		r := factory.CheckResult{Gate: "test", Result: "pass"}
-		c.runCommand(t.Context(), dir, "", nil, &r)
+		c.runCommand(t.Context(), dir, "", nil, &r, nil)
 		if r.Result != tt.result || r.Exit != tt.exit {
 			t.Errorf("%s: %+v", tt.command, r)
 		}
@@ -30,7 +30,7 @@ func TestStartedShellOwnsNoWaitDecision(t *testing.T) {
 	cancel()
 	c := check{command: "exit 1", timeout: time.Second}
 	r := factory.CheckResult{Gate: "test", Result: "pass"}
-	c.runCommand(ctx, dir, "", nil, &r)
+	c.runCommand(ctx, dir, "", nil, &r, nil)
 	if r.Result != "wait" {
 		t.Fatalf("host cancellation: %+v", r)
 	}

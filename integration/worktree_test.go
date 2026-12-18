@@ -64,7 +64,10 @@ func snapshotOf(t *testing.T, project string) *factory.State {
 
 func eventsOf(s *factory.State, op, subject string) []string {
 	var out []string
-	obs, _ := s.Observations() // hook observations are in the observation log
+	obs, _ := s.Observations()
+	if s.Reduced() {
+		obs = factory.AsObserved(s.HeldEvents())
+	}
 	for _, e := range obs {
 		if e.Operation == op && (subject == "" || e.Subject == subject) {
 			out = append(out, e.Evidence)

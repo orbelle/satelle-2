@@ -19,7 +19,9 @@ import (
 
 	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/hostfs"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -27,15 +29,7 @@ import (
 	"github.com/orbelle/satelle/v2/replica"
 )
 
-// satelle factory doctor checks, read-only, everything a host needs to run
-// an existing factory (its control checkout, the substrate at the applied
-// revision, the member checkouts, the agent CLIs and the hub), each check
-// with the command that fixes it. satelle factory setup makes the local fixes
-// that need no person (member entries, clones with --clone, the harness
-// rules) and prints the rest. Neither creates a ledger, a policy or a
-// principal: that is satelle init's, for a new factory (SPEC 4.1, 18).
-
-const factoryUsage = "usage: satelle factory doctor [--json] [--root DIR] | satelle factory setup [--clone] [--root DIR] (run in the factory's control checkout; ROOT, where members are cloned, defaults to the control checkout's parent directory)"
+const factoryUsage = "usage: satelle factory doctor [--json] [--root DIR] | satelle factory setup [--no-clone] [--root DIR] (run in the factory's control checkout; ROOT, where members are cloned, defaults to the control checkout's parent directory)"
 
 // Check statuses.
 const (
@@ -55,12 +49,22 @@ type hostCheck struct {
 
 // doctorReport is satelle factory doctor --json.
 type doctorReport struct {
-	Host    string      `json:"host"`
-	OS      string      `json:"os"`
-	Arch    string      `json:"arch"`
-	Version string      `json:"version"`
-	Commit  string      `json:"commit"`
-	Checks  []hostCheck `json:"checks"`
+	Host        string                 `json:"host"`
+	OS          string                 `json:"os"`
+	Arch        string                 `json:"arch"`
+	Version     string                 `json:"version"`
+	Commit      string                 `json:"commit"`
+	Checks      []hostCheck            `json:"checks"`
+	Boundary    *hook.Boundary         `json:"boundary,omitempty"`
+	Containment *hook.ShellContainment `json:"containment,omitempty"`
+	Invalid     *frame.InvalidPolicy   `json:"invalid,omitempty"`
+}
+
+func (h *factoryHost) invalid() *frame.InvalidPolicy {
+	if !h.applied || h.declErr != nil {
+		return nil
+	}
+	return frame.InvalidOf(h.rev, Version, h.diags)
 }
 
 // The stories whose checks this build does not have yet (AC6).
@@ -93,11 +97,12 @@ func factoryCommand(ctx context.Context, args []string, g globals) error {
 		}
 		return factoryDoctor(ctx, g, *root, *asJSON)
 	case "setup":
-		clone := flags.Bool("clone", false, "clone each missing member from its declared origin")
+		clone := flags.Bool("clone", true, "clone each missing member from its declared origin (the default)")
+		noClone := flags.Bool("no-clone", false, "map members already cloned at ROOT/NAME and clone none")
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
 			return errors.New(factoryUsage)
 		}
-		return factorySetup(ctx, g, *root, *clone)
+		return factorySetup(ctx, g, *root, *clone && !*noClone)
 	}
 	return errors.New(factoryUsage)
 }
@@ -130,17 +135,15 @@ type factoryHost struct {
 }
 
 func openFactoryHost(g globals, root, command string) (*factoryHost, error) {
-	cwd, err := os.Getwd()
+	cwd, err := factoryStart()
 	if err != nil {
 		return nil, err
 	}
-	project, err := findProject(cwd)
+	gov, err := resolveFactory(cwd)
 	if err != nil {
 		return nil, err
 	}
-	if project == "" {
-		return nil, errors.New("satelle factory runs in a factory's control checkout (the repository whose .satelle/ holds satelle.toml): clone the control repository first")
-	}
+	project := gov.project
 	if _, err := os.Stat(filepath.Join(project, "satelle.toml")); err != nil {
 		return nil, fmt.Errorf("%s has no satelle.toml, so this is not a factory's control checkout", project)
 	}
@@ -163,6 +166,9 @@ func openFactoryHost(g globals, root, command string) (*factoryHost, error) {
 	h.local.HubSettings, h.hubErr = policy.LoadHubSettings(h.control)
 	if _, err := os.Lstat(h.runtime); err == nil {
 		h.state, h.principal, h.stateErr = replica.Peek(h.runtime)
+		if factory.IsNewerLedger(h.stateErr) {
+			return nil, h.stateErr
+		}
 		if errors.Is(h.stateErr, os.ErrNotExist) && h.local.Hub == "" {
 			h.state, h.stateErr = nil, nil // an empty runtime/: no ledger yet
 		}
@@ -243,7 +249,10 @@ func (h *factoryHost) doctor(ctx context.Context) []hostCheck {
 	out = append(out, h.substrateChecks()...)
 	out = append(out, h.memberChecks()...)
 	out = append(out, h.agentChecks()...)
+	out = append(out, h.programChecks()...)
+	out = append(out, h.orchestratorChecks()...)
 	out = append(out, h.binaryCheck())
+	out = append(out, h.v1Checks()...)
 	out = append(out, h.hubChecks(ctx)...)
 	return append(out, notChecked()...)
 }
@@ -473,7 +482,7 @@ func (h *factoryHost) memberCheck(name string, m kernel.Member) []hostCheck {
 	if co == "" {
 		target := filepath.Join(h.root, name)
 		return []hostCheck{fail(c, name, "no entry in .satelle/members.local.toml",
-			fmt.Sprintf("satelle factory setup --clone (or git clone %s %s, then satelle factory setup; or %s)", cmp.Or(m.Origin, "ORIGIN"), target, add))}
+			fmt.Sprintf("satelle factory setup (or git clone %s %s, then satelle factory setup; or %s)", cmp.Or(m.Origin, "ORIGIN"), target, add))}
 	}
 	if !filepath.IsAbs(co) {
 		return []hostCheck{fail(c, name, fmt.Sprintf("checkout %q is not an absolute path", co), add)}
@@ -618,6 +627,25 @@ func (h *factoryHost) agentChecks() []hostCheck {
 		} else {
 			out = append(out, fail("agent", agent, detail+"; it leaves "+strings.Join(alone, ", ")+" with no installed agent", fix))
 		}
+	}
+	return out
+}
+
+func (h *factoryHost) programChecks() []hostCheck {
+	if h.decl == nil {
+		return nil
+	}
+	needed := h.decl.ProgramsNeeded()
+	var out []hostCheck
+	for _, program := range slices.Sorted(maps.Keys(needed)) {
+		gates := needed[program]
+		by := "gate " + strings.Join(gates, ", gate ")
+		if path, err := exec.LookPath(program); err == nil {
+			out = append(out, pass("program", program, fmt.Sprintf("found at %s; needed by %s", path, by)))
+			continue
+		}
+		out = append(out, fail("program", program, fmt.Sprintf("not found on this host's PATH; %s needs it, so a story fails there", by),
+			fmt.Sprintf("install %s on this host (gates.toml [needs] %s), then satelle factory doctor", program, strings.Join(gates, ", "))))
 	}
 	return out
 }
@@ -778,78 +806,34 @@ func factoryDoctor(ctx context.Context, g globals, root string, asJSON bool) err
 		return err
 	}
 	checks := h.doctor(ctx)
+	bnd, bndErr := hook.LoadBoundary(h.control, h.runtime)
+	if bndErr != nil {
+		checks = append(checks, fail("boundary", "members.local.toml", bndErr.Error(), "correct .satelle/members.local.toml, then satelle factory doctor"))
+	} else {
+		checks = append(checks, pass("boundary", "factory", "the only paths a factory session may write: "+bnd.String()))
+	}
+	var shell *hook.ShellContainment
+	if bndErr == nil {
+		c := bnd.Containment()
+		shell = &c
+		checks = append(checks, pass("containment", "factory", c.Line()))
+	}
+	invalid := h.invalid()
 	if asJSON {
 		host, _ := os.Hostname()
 		b := buildInfo()
-		if err := printJSON(doctorReport{Host: host, OS: runtime.GOOS, Arch: runtime.GOARCH, Version: Version, Commit: b.Commit, Checks: checks}); err != nil {
+		report := doctorReport{Host: host, OS: runtime.GOOS, Arch: runtime.GOARCH, Version: Version, Commit: b.Commit, Checks: checks, Containment: shell, Invalid: invalid}
+		if bndErr == nil {
+			report.Boundary = &bnd
+		}
+		if err := printJSON(report); err != nil {
 			return err
 		}
 	} else {
-		for _, c := range checks {
-			fmt.Println(checkLine(c))
-		}
-		fmt.Println(doctorSummary(checks))
+		printDoctor(os.Stdout, invalid, checks)
 	}
 	if failed(checks) {
 		return exitStatus(1)
-	}
-	return nil
-}
-
-// factorySetup is satelle factory setup: the local fixes that need no
-// person, then the steps that do, then the doctor's summary. It exits 1 when
-// a clone or an install failed, 2 when the doctor still fails on a step left
-// for a person, and 0 when the doctor passes.
-func factorySetup(ctx context.Context, g globals, root string, clone bool) error {
-	if item := os.Getenv("SATELLE_ITEM"); item != "" {
-		return refused(fmt.Errorf("factory setup prepares a host for a person; SATELLE_ITEM=%s says this runs under an item's lease", item))
-	}
-	h, err := openFactoryHost(g, root, "factory setup")
-	if errors.As(err, new(*legacyInstall)) {
-		return refused(err)
-	}
-	if err != nil {
-		return err
-	}
-	if h.decl == nil {
-		return fmt.Errorf("the policy at %s cannot be read (%v); run satelle factory doctor", cmp.Or(short(h.rev), "HEAD"), h.declErr)
-	}
-	if h.membersErr != nil {
-		return fmt.Errorf("%v; correct it, then run satelle factory setup again", h.membersErr)
-	}
-	var steps []string
-	broke := false
-	for _, name := range h.members() {
-		s, bad := h.setupMember(name, h.decl.Members[name], clone)
-		steps, broke = append(steps, s...), broke || bad
-	}
-	if h.setupHarness() {
-		broke = true
-	}
-	// The doctor reads the host again, after the changes above.
-	after, err := openFactoryHost(g, root, "factory setup")
-	if err != nil {
-		return err
-	}
-	checks := after.doctor(ctx)
-	steps = append(steps, after.personSteps(checks)...)
-	if len(steps) > 0 {
-		fmt.Println("For a person (setup runs none of these):")
-		for _, s := range compactSteps(steps) {
-			fmt.Println("  " + s)
-		}
-	}
-	for _, c := range checks {
-		if c.Status != statusPass {
-			fmt.Println(checkLine(c))
-		}
-	}
-	fmt.Println(doctorSummary(checks))
-	switch {
-	case broke:
-		return exitStatus(1)
-	case failed(checks):
-		return exitStatus(2)
 	}
 	return nil
 }
@@ -883,6 +867,9 @@ func (h *factoryHost) personSteps(checks []hostCheck) []string {
 	if h.state != nil && h.state.Policy == nil {
 		out = append(out, "satelle policy apply main   the owner applies the first policy")
 	}
+	if grant, missing := orchestratorGrant(h.state); missing {
+		out = append(out, orchestratorStep(grant))
+	}
 	u := "$USER"
 	if cur, err := user.Current(); err == nil {
 		u = cur.Username
@@ -893,50 +880,52 @@ func (h *factoryHost) personSteps(checks []hostCheck) []string {
 	return out
 }
 
-// setupMember gives member name an entry in members.local.toml (AC8, AC9):
-// a matching checkout at ROOT/NAME is recorded, and with clone a missing one
-// is cloned first. It never changes an entry that exists. It returns the
-// steps left for a person and whether a clone or a write failed.
-func (h *factoryHost) setupMember(name string, m kernel.Member, clone bool) (steps []string, broke bool) {
+func (h *factoryHost) setupMember(name string, m kernel.Member, clone bool) (result, detail string, left []string) {
 	target, wt := filepath.Join(h.root, name), filepath.Join(h.root, name+"-wt")
-	if entry := h.local.Members[name]; entry.Checkout != "" {
-		if sameDir(entry.Checkout, target) {
-			fmt.Printf("member %s: members.local.toml has checkout %s; unchanged\n", name, entry.Checkout)
-		} else {
-			fmt.Printf("member %s: members.local.toml points at %s, not %s; left as it is (satelle factory doctor checks it)\n", name, entry.Checkout, target)
-		}
-		return nil, false
-	}
 	add := fmt.Sprintf("satelle member add %s --checkout PATH --worktrees PATH", name)
+	if entry := h.local.Members[name]; entry.Checkout != "" {
+		_, statErr := os.Stat(entry.Checkout)
+		switch {
+		case statErr == nil && sameDir(entry.Checkout, target):
+			return resultAlready, fmt.Sprintf("members.local.toml has checkout %s", entry.Checkout), nil
+		case statErr == nil:
+			return resultAlready, fmt.Sprintf("members.local.toml points at %s, not %s; left as it is (satelle factory doctor checks it)", entry.Checkout, target), nil
+		case !errors.Is(statErr, os.ErrNotExist):
+			return resultFailed, statErr.Error(), nil
+		case !samePlace(entry.Checkout, target):
+			return resultPerson, fmt.Sprintf("members.local.toml points at %s, which does not exist on this host; setup re-clones only %s, so it leaves an entry pointing elsewhere alone", entry.Checkout, target),
+				[]string{fmt.Sprintf("git clone %s %s   (or %s)", cmp.Or(m.Origin, "ORIGIN"), entry.Checkout, add)}
+		}
+		if entry.Worktrees != "" {
+			wt = entry.Worktrees
+		}
+	}
 	if m.Origin == "" {
-		fmt.Printf("member %s: the policy declares no origin, so setup cannot place it\n", name)
-		return []string{add}, false
+		return resultPerson, "the policy declares no origin, so setup cannot place it", []string{add}
 	}
 	plain := fmt.Sprintf("git clone %s %s", m.Origin, target)
+	how := "mapped"
 	info, err := os.Stat(target)
 	switch {
 	case err == nil && info.IsDir() && isTopLevel(target):
 		actual, _ := gitQuiet(target, "remote", "get-url", "origin")
 		if !sameOrigin(actual, m.Origin) {
-			fmt.Printf("member %s: %s is a checkout of %s, not %s; left alone\n", name, target, cmp.Or(actual, "no origin"), m.Origin)
-			return []string{add + "   (a checkout of " + m.Origin + ")"}, false
+			return resultPerson, fmt.Sprintf("%s is a checkout of %s, not %s; left alone", target, cmp.Or(actual, "no origin"), m.Origin), []string{add + "   (a checkout of " + m.Origin + ")"}
 		}
 	case err == nil && (!info.IsDir() || !emptyDir(target)):
-		fmt.Printf("member %s: %s exists and is not a checkout of %s; setup never clones into a non-empty directory\n", name, target, m.Origin)
-		return []string{fmt.Sprintf("git clone %s PATH, then %s (or satelle factory setup --root DIR)", m.Origin, add)}, false
+		return resultPerson, fmt.Sprintf("%s exists and is not a checkout of %s; setup never clones into a non-empty directory", target, m.Origin),
+			[]string{fmt.Sprintf("git clone %s PATH, then %s (or satelle factory setup --root DIR)", m.Origin, add)}
 	case err != nil && !errors.Is(err, os.ErrNotExist):
-		fmt.Printf("member %s: %v\n", name, err)
-		return nil, true
+		return resultFailed, err.Error(), nil
 	case !clone:
-		fmt.Printf("member %s: no checkout at %s\n", name, target)
-		return []string{plain, "satelle factory setup --clone   (clones every missing member with this host's Git credentials)"}, false
+		return resultPerson, fmt.Sprintf("no checkout at %s, and --no-clone: %s", target, plain), []string{plain + "   then satelle factory setup"}
 	default:
 		main := cmp.Or(m.Main, factory.DefaultBranch)
 		if out, err := cloneMember(h.root, m.Origin, main, target); err != nil {
-			fmt.Printf("member %s: the clone failed: %s\n  command: %s\n", name, strings.TrimSpace(cmp.Or(out, err.Error())), plain)
-			return []string{plain + "   (with your own Git credentials), then satelle factory setup"}, true
+			return resultFailed, fmt.Sprintf("the clone failed: %s; command: %s", strings.Join(strings.Fields(cmp.Or(out, err.Error())), " "), plain),
+				[]string{plain + "   (with your own Git credentials), then satelle factory setup"}
 		}
-		fmt.Printf("member %s: cloned %s at %s into %s\n", name, m.Origin, main, target)
+		how = fmt.Sprintf("cloned %s at %s into %s;", m.Origin, main, target)
 	}
 	top, root, err := placeMember(target, wt)
 	if err == nil {
@@ -947,15 +936,17 @@ func (h *factoryHost) setupMember(name string, m kernel.Member, clone bool) (ste
 		path, err = writeMemberEntry(h.project, name, top, root)
 	}
 	if err != nil {
-		fmt.Printf("member %s: %v\n", name, err)
-		return nil, true
+		return resultFailed, err.Error(), nil
 	}
 	if h.local.Members == nil {
 		h.local.Members = map[string]struct{ Checkout, Worktrees string }{}
 	}
 	h.local.Members[name] = struct{ Checkout, Worktrees string }{top, root}
-	fmt.Printf("member %s: checkout %s, worktrees under %s (created) (%s)\n", name, top, root, path)
-	return nil, false
+	return resultDone, fmt.Sprintf("%s checkout %s, worktrees under %s (created) (%s)", how, top, root, path), nil
+}
+
+func samePlace(a, b string) bool {
+	return filepath.Clean(a) == filepath.Clean(b) || filepath.Base(a) == filepath.Base(b) && sameDir(filepath.Dir(a), filepath.Dir(b))
 }
 
 func isTopLevel(dir string) bool {
@@ -984,38 +975,14 @@ func cloneMember(root, origin, main, target string) (string, error) {
 	return string(out), err
 }
 
-// setupHarness runs satelle install --harness NAME for each harness the
-// applied policy's agents use whose CLI is installed here and that install
-// supports (AC10), and reports the tracked files it changed. It reports
-// whether an install failed.
-func (h *factoryHost) setupHarness() bool {
-	if h.state == nil || h.state.Policy == nil {
-		fmt.Println("harness: no policy is applied in this checkout's ledger yet; once it has joined the hub, run satelle factory setup again to install the harness rules")
-		return false
-	}
-	installed := map[string]bool{}
-	for _, a := range h.decl.Agents {
-		if a.Harness != "" {
-			installed[a.Harness] = installed[a.Harness] || driver.Installed(a.Launch)
+func printDoctor(w io.Writer, invalid *frame.InvalidPolicy, checks []hostCheck) {
+	if invalid != nil {
+		for _, line := range invalid.Lines() {
+			fmt.Fprintln(w, line)
 		}
 	}
-	broke := false
-	for _, name := range slices.Sorted(maps.Keys(installed)) {
-		switch {
-		case !installed[name]:
-			fmt.Printf("harness %s: no agent's launch program for it is installed here; skipped\n", name)
-		case name != "claude":
-			fmt.Printf("harness %s: satelle install does not support it in this build; skipped\n", name)
-		default:
-			before := snapshotGenerated(h.control)
-			if _, _, rev, err := installHarness(h.control); err != nil {
-				fmt.Printf("harness %s: satelle install --harness %s failed: %v\n", name, name, err)
-				broke = true
-			} else {
-				fmt.Printf("harness %s: satelle install --harness %s: rules from %s\n", name, name, short(rev))
-				reportDirty(os.Stdout, h.control, before)
-			}
-		}
+	for _, c := range checks {
+		fmt.Fprintln(w, checkLine(c))
 	}
-	return broke
+	fmt.Fprintln(w, doctorSummary(checks))
 }

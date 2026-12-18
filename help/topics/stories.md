@@ -38,7 +38,9 @@ the limit and the count, records flow.deferred with the file's path and content 
 unchanged. A person, story new FILE --superseding ID (ID an open story this one replaces) and a story an open
 story names in its dependencies are raised as with no limit. satelle status lists the deferred files still
 waiting, oldest first; raise one with story new FILE once stories are done or cancelled below the limit
-(satelle help workflows).
+(satelle help workflows). An agent's story with origin = "improvement" at the limit is raised and waits parked in
+the inbox, its hold naming the limit; a person unparks it (satelle unpark ID). The raised and done rates satelle
+status shows never refuse anything.
 
 The story's shape is substrate, not kernel. Every ## section becomes a field named after its heading in lower
 case with hyphens (## Acceptance criteria is acceptance-criteria); tags and category come from the front matter.
@@ -74,12 +76,26 @@ INBOX: a submitted story is in the inbox until it is placed. An inbox story has 
 recorded, but it has no station, no workflow version and no criteria IDs. It is placed (item.place, the freeze)
 inside the transaction that submits or releases it: story new, story revise, unpark, or the policy apply that
 first gives its kind a workflow; and only when a workflow takes it, its revision passes the workflow's
-fields-only start gates, and it is not parked.
+fields-only start gates, it is not parked, and it is confirmed.
+
+CONFIRMATION: scheduling is a person's or the orchestrator's go-ahead. A story raised by a principal holding
+role operator or orchestrator (or the owner) is confirmed by that act and submitted as above. A story raised by a
+principal whose roles grant neither (role intake only), or with origin = "improvement" by anyone but a person
+holding one of them (an agent session or the kernel's improvement review), waits in the inbox unconfirmed: its
+story.new records unconfirmed, it is never placed, and no driver claims it. Revising it keeps it unconfirmed.
+
+    satelle story confirm ITEM                    # role operator or orchestrator, outside a lease
+
+story confirm records story.confirm naming who confirmed it, who raised it and when, and submits the story as
+story new would have (its start gates, then placement and the freeze; a parked story stays parked until
+unparked). A principal with role intake only, an agent holding a live lease, a lease credential and a run with
+SATELLE_ITEM set are refused, as is a story already confirmed or finished. The web story page shows a Confirm
+button to a person with the role, and the MCP tool confirm_story(factory, id) records the same event.
 
     satelle story new --park FILE                 # submit and keep it in the inbox for revision
     satelle story revise FILE --why REASON        # FILE carries the story's id; records the next revision
     satelle unpark ID                             # submit the current revision again
-    satelle resume ID --why REASON                # release a story held in the inbox (operator or owner)
+    satelle resume ID --why REASON                # release a story held in the inbox (orchestrator, operator or owner)
 
 story revise is a person's act (role intake or operator; the driver and a lease credential are refused). It
 records the actor, the reason, the revision number, the previous and new content digests and the new fields
@@ -93,21 +109,57 @@ A submission (story new, story revise or unpark) whose revision fails its start 
 the story stays in the inbox, unplaced, with the findings (story.return), and the submission counts one round of
 the start station's rounds. Each finding names the gate, the revision's content digest and, for a criterion, its
 ordinal (criterion 2), never a criterion ID, since IDs exist only from placement. When a failing submission
-spends the start station's rounds the story is held in the inbox: story revise is refused until a person with
-role operator or owner runs satelle resume ID --why REASON, which clears the hold and grants one more set of
+spends the start station's rounds the story is held in the inbox: story revise is refused until role orchestrator
+or a person with role operator or owner runs satelle resume ID --why REASON, which clears the hold and grants one more set of
 rounds, or the owner cancels it. In observe the failure is recorded as would_refuse (and a spent round as
 would_hold), the story is placed and frozen as it is, and the findings stay on the item (satelle status shows
 them); the author's route is then a superseding story.
 
-satelle story list [--tag T]... [--category C] [--state S] [--all] [--json] lists the stories the monitor frame
-shows, from the ledger: every --tag given must be carried; states are queued, running, gates, waiting, approval,
-held, escaped, done, cancelled, and inbox. --state inbox lists each inbox story with its revision and its inbox
-state: submitted, returned, parked or held. satelle status counts the inbox (returned, parked, held), and satelle
-tui shows it in the schedule with each returned or held story's findings. The frame (status --json) carries each
+satelle story list lists the stories from the ledger, the same rows the web's story list shows for the same
+filters (frame.List): --state, --station, --member, --kind, --tag (repeat: every tag given must be carried),
+--category, --raised-by, --mine (raised or held by me), --q (text in the title) and --id (an id prefix), all of
+which must match. States are queued, unconfirmed, unplaced, running, gates, waiting, held, parked, done and cancelled; every
+story is in exactly one, and any other state is refused. --sort orders by last activity (activity, the default,
+newest first), id or raised (oldest first), ties broken by id; --limit N prints a page of N rows (at most 200)
+and names the --cursor of the next. --state inbox lists each inbox story with its revision and its inbox
+state: unconfirmed, submitted, returned, parked or held. --state unconfirmed lists the unconfirmed stories with who
+raised them and when (RAISED BY, RAISED). satelle status counts the inbox (returned, parked, held, unconfirmed),
+and satelle tui shows it in the schedule with each returned or held story's findings and each unconfirmed story's
+raiser and time. The frame (status --json) carries each
 story's tags, category, criteria count and, for an inbox story, its state, revision and findings. A finished
 story's labels stay at the hub, so on a replica --tag and --category match active stories only and say so; --all
 builds the rows from the hub's full fold (GET /v1/snapshot) and filters finished stories too. Offline, --all says
 the hub is unreachable and exits 1.
+
+TAGS AND PRIORITY: tags group, search and order work (epic:NAME, sprint:NAME, depends:ID, priority:high). They
+are set at raise and change after it, outside a lease, by role orchestrator or operator (or the owner):
+
+    satelle story tag ITEM --add epic:ledger priority:high --rm sprint:1
+
+The ledger records one story.tag event naming the tags added and removed, the resulting set and who ran it; the
+title, description and acceptance criteria do not change. A tag that is not a plain name, or that the kind's
+shape does not list, is refused and nothing is recorded; so is a story that is done or cancelled, a change that
+changes nothing, and any run inside an agent session's lease (SATELLE_ITEM set, a lease credential, or an agent
+principal holding a live lease): a session does not reorder the queue. satelle serve claims queued stories by
+priority, then age: priority:urgent, priority:high, no priority tag, priority:low, and the oldest raised first
+within each. satelle story list --tag epic:NAME lists exactly the stories carrying that tag; --json rows carry
+every tag.
+
+A priority on a set: an operator places a priority on every story carrying a tag (an epic, a sprint, any set) in
+one act, by role orchestrator or operator (or the owner), outside a lease:
+
+    satelle priority set --tag epic:ledger urgent      LEVEL is urgent, high or low
+    satelle priority set --story ITEM high             one story: sets its own priority tag (story.tag)
+    satelle priority ls [--json]                       each tag with a priority: level, who set it, open stories
+    satelle priority clear --tag epic:ledger           the order falls back
+    satelle priority clear --story ITEM                removes the story's own priority tag
+
+The ledger records one priority.set (or priority.clear) event naming the tag, the level and who set it, and no
+event per story. A story's priority is the highest of its own priority tag and the priorities set on the tags it
+carries, so a story raised later with the tag takes the tag's priority. Scheduling is a pull: every driver joined
+to the hub claims queued stories in that order, then age, and no priority names a driver or a host. satelle story
+list --json and the MCP list_items rows show each story's effective priority (urgent, high, none or low); the MCP
+set_priority tool records the same events.
 
 FORMAT: TOML front matter between +++ lines, then Markdown.
 
@@ -184,6 +236,27 @@ criteria as the ledger item, and its content has the digest recorded when the st
 story's id, so story new refuses it as already raised. A path is raised once, even after its file is archived: story new refuses a new
 file at an archived path, naming the archived story; give a new story a new file name.
 
+IMPORTING FROM 1.x: the owner moves a 1.x project's stories, with their history, into the factory's ledger once,
+in the control checkout:
+
+    satelle story import-1x FILE --member M [--dry-run] [--allow-unverified]
+
+FILE is a JSON Lines export of one 1.x project, one line per item: {"summary": {...}, "events": [...],
+"attachments": [...]}, as 1.x get_item returns them, each attachment with its body ("body", or
+"content_base64"). The import reads only FILE: it opens no connection to the 1.x server. It needs an applied
+policy that declares member M and refuses before recording anything without one. Each item's 1.x events are
+checked against the 1.x canonical hash chain; an item that fails (or whose attachment does not hash to its
+recorded sha256) is refused and listed, unless --allow-unverified records it marked unverified. Items go to the
+hub in batches of up to 100 through the owner's hub command story.import, one transaction per batch, which
+records each item as one story.import event: kind story, member M, origin v1, its title, body and criteria, and
+the 1.x id kept in the field v1-id. The 1.x id becomes the story's id only when it already has this ledger's story id shape and the
+ledger lacks it; otherwise a new id is minted. 1.x status done or cancelled is recorded done or cancelled; any
+other story is placed at its workflow's start and parked there in the same command, so nothing starts by
+itself: satelle unpark ID queues it at its start station. The 1.x events and attachments are kept as blobs cited
+by the story.import event (history, attachments), shown read-only on the item page. --dry-run prints a line per
+item (id, title, 1.x status, the state it would be recorded in) and records nothing. A second run finds every
+item by its v1-id, records nothing and says so.
+
 EXAMPLE: the kind the jidoka-delivery pack ships, and the gate that checks it.
 
 ~~~toml
@@ -228,7 +301,7 @@ DIAGNOSTICS
 "lacks role intake": the owner grants it with satelle principal add NAME --kind person|agent --roles ...
 "returned to the inbox": the revision failed its start gates; fix what each finding names and run satelle story
 revise FILE --why REASON.
-"held in the inbox": the start station's rounds are spent; an operator or owner runs satelle resume ID --why
+"held in the inbox": the start station's rounds are spent; an orchestrator, operator or owner runs satelle resume ID --why
 REASON, then revise it.
 "acceptance is frozen once placed": the story was placed; raise a new story and cancel this one as superseded.
 "already raised": the file, its path or its content is in the ledger; write a new file for new work. A path

@@ -164,11 +164,18 @@ func (p *AppliedPolicy) runnable(member, workflow string) error {
 // from its kind's shape (AC1, AC2, ...); the event names each with a digest
 // of its text, so a finding or a test can cite the exact criterion.
 func (s *State) place(actor string, it *Item, workflow string) {
+	named := it.Criteria == nil
+	if named {
+		it.Criteria = Criteria(s.Policy.Shapes[it.Kind], it.Fields)
+	}
+	s.placeNaming(actor, it, workflow, named)
+}
+
+func (s *State) placeNaming(actor string, it *Item, workflow string, name bool) {
 	flow := s.Policy.Workflows[workflow]
 	it.Workflow, it.Station = workflow, flow.Start
 	placed := map[string]any{"workflow": workflow, "version": flow.Version, "policy": s.Policy.Revision}
-	if it.Criteria == nil {
-		it.Criteria = Criteria(s.Policy.Shapes[it.Kind], it.Fields)
+	if name {
 		var named []map[string]string
 		for _, c := range it.Criteria {
 			named = append(named, map[string]string{"id": c.ID, "sha256": digest(c.Text)})
@@ -344,13 +351,6 @@ func (f *Factory) ApplyPolicy(actor, branch string, load PolicySource) (ApplyRep
 	return f.applyPolicy(actor, ApplyRequest{Branch: branch}, load, false)
 }
 
-// ApplyFromStation applies the revision an item's land station recorded.
-// The item must be active at a station whose action is apply, and rev must
-// be the sha the land station recorded. Until the driver performs that
-// station, a person with role owner may apply with no lease (epoch 0).
-// Anyone else must hold the item's live lease at epoch. The apply and the
-// move off that station are one transaction, so the same item cannot apply
-// again.
 func (f *Factory) ApplyFromStation(actor, item string, epoch uint64, branch string, load PolicySource) (ApplyReport, error) {
 	if item == "" {
 		return ApplyReport{}, errors.New("policy apply from a station needs the item")
@@ -358,12 +358,6 @@ func (f *Factory) ApplyFromStation(actor, item string, epoch uint64, branch stri
 	return f.applyPolicy(actor, ApplyRequest{Via: item, Epoch: epoch, Branch: branch}, load, false)
 }
 
-// RecordLanding records the revision a land station merged and moves the
-// item onto the following apply station. A lease, when there is one, stays
-// at the same epoch. Until the driver performs this station, a person with
-// role owner may land with no lease. rev is the merge sha, a commit id.
-// The caller (cmd/) has already required that rev contain the reviewed
-// revision; the ledger stays Git-free and records the sha it is given.
 func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) error {
 	if !commitShape.MatchString(rev) {
 		return fmt.Errorf("a landing records a commit ID, got %q", rev)
@@ -373,7 +367,10 @@ func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) erro
 			return errors.New("this ledger runs the v2 compiled substrate; landing needs a ledger created by satelle init")
 		}
 		var it *Item
-		if requirePerson(s.Authority, actor, "owner", "landing") == nil {
+		if s.ownerPerson(actor) || epoch == 0 && s.flowRole(actor) {
+			if err := s.orchestrates(actor, "landing", id, false); err != nil {
+				return err
+			}
 			it = s.Items[id]
 			if it == nil || it.Kind == "" {
 				return fmt.Errorf("no kernel item %s", id)
@@ -394,12 +391,17 @@ func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) erro
 		if !ok || !declared || st.Command == "" || !nextOK || next.Action != "apply" {
 			return fmt.Errorf("%s is not at a land station whose next action is apply", id)
 		}
+		if epoch == 0 {
+			if err := s.MayLand(actor, id); err != nil {
+				return err
+			}
+		}
 		landedAt := it.Station
 		s.record(actor, "item.land", it.ID, landedAt, mustJSON(map[string]any{"revision": rev}))
 		it.Completed = append(it.Completed, landedAt)
 		it.Station = st.Next
 		s.record(actor, "item.advance", it.ID, st.Next, mustJSON(map[string]any{"revision": rev}))
-		return nil
+		return s.raiseFollowUps(it, rev)
 	})
 }
 
@@ -433,12 +435,14 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 				}
 			}
 			if it == nil || !active(it) || !ok || st.Action != "apply" {
-				return fmt.Errorf("%s is not an active item at a station whose action is apply", via)
+				return fmt.Errorf("%s is not an active item at a station whose action is apply; policy apply without one needs a person with role %s", via, OwnerRole)
 			}
-			// The owner performs an agent-less apply station until the driver
-			// does. A lease holder (the driver, later) still matches epoch.
-			if err := requirePerson(s.Authority, actor, "owner", "policy apply"); err != nil && !fromPending {
-				if _, err := s.held(actor, via, epoch, f.now().UnixMilli()); err != nil {
+			if !fromPending {
+				if s.ownerPerson(actor) || epoch == 0 && s.flowRole(actor) {
+					if err := s.MayApply(actor, via); err != nil {
+						return err
+					}
+				} else if _, err := s.held(actor, via, epoch, f.now().UnixMilli()); err != nil {
 					return err
 				}
 			}
@@ -512,6 +516,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		if pending != nil && !fromPending {
 			if (req.WhenClear || via != "") && pending.Revision == rev && pending.Via == via {
 				c := *pending
+				c.Waits = s.ApplyBlockers()
 				rep.Pending = &c
 				return errUnchanged
 			}
@@ -529,22 +534,30 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			return err
 		}
 		if fromPending {
-			if blockers := s.inTheWay(rev, pending.Seq); len(blockers) != 0 {
+			if blockers := s.waitingOnGates(rev, pending.Seq); len(blockers) != 0 {
 				waits = true
 				return fmt.Errorf("%s still waits for its gates, so the pending policy apply of %s waits too", s.describeWaiting(blockers), short(rev))
 			}
-		} else if blockers := s.inTheWay(rev, 0); len(blockers) != 0 {
-			if !req.WhenClear && via == "" {
+		} else if !req.WhenClear && via == "" {
+			if blockers := s.inTheWay(rev); len(blockers) != 0 {
 				return checkPresentations(s, rev, blockers)
 			}
-			c := *s.recordPending(actor, rev, control, via, tree, blockers, f.now())
+		} else if waits := s.waitingOnGates(rev, 0); len(waits) != 0 {
+			c := *s.recordPending(actor, rev, control, via, tree, waits, f.now())
 			rep.Pending = &c
 			return nil
 		}
 		members := map[string]string{}
+		var origins map[string]string
 		var routes map[string]map[string]string
 		for name, m := range proc.Members {
 			members[name] = m.DefaultWorkflow
+			if o := StripUserinfo(m.Origin); o != "" {
+				if origins == nil {
+					origins = map[string]string{}
+				}
+				origins[name] = o
+			}
 			if len(m.Workflows) != 0 {
 				if routes == nil {
 					routes = map[string]map[string]string{}
@@ -564,12 +577,16 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			}
 		}
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
-			Kinds: kinds, Members: members, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
+			Kinds: kinds, Members: members, Origins: origins, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
 			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc)}
 		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
 		s.Policy.Jidoka.Correction = proc.Jidoka.Correction
 		s.Policy.OpenLimit = proc.OpenLimit()
+		s.Policy.FlowWindow, s.Policy.StaleAge = proc.FlowWindow(), proc.StaleAge()
+		if k := proc.KaizenSettings(); k.Skill != "" {
+			s.Policy.Kaizen = &k
+		}
 		s.Policy.DropStoryFiles = !proc.KeepStoryFiles()
 		versions := map[string]int{}
 		for name, flow := range proc.Workflows {
@@ -605,6 +622,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			}
 			applying.Completed = append(applying.Completed, applying.Station)
 			applying.Station = advanceTo
+			applying.CheckWait = nil
 			if nxt.Terminal {
 				applying.Done = true
 				applying.Route = Route(flow)
@@ -614,6 +632,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 				ev["fenced_epoch"] = fenced
 			}
 			s.record(actor, "item.advance", applying.ID, advanceTo, mustJSON(ev))
+			s.storyDone(applying)
 			if applying.Lease != nil {
 				applying.Lease = nil
 				applying.Epoch++
@@ -622,11 +641,15 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		rep.Migrated = append([]Migration(nil), moves...)
 		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 			it := s.Items[id]
-			if it.Kind == "" || it.Kind == "request" || it.Station != "" || it.Done || it.Cancelled || it.ParkedInInbox() || it.HeldInInbox() || it.Returned != nil {
+			if it.Kind == "" || it.Kind == "request" || it.Station != "" || it.Done || it.Cancelled || it.ParkedInInbox() || it.HeldInInbox() || it.Returned != nil && it.Assessing == nil {
 				continue
 			}
 			if _, ok := members[it.Member]; !ok {
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, fmt.Sprintf("member %q is not declared", it.Member)})
+				continue
+			}
+			if it.Unconfirmed != nil {
+				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "waits in the inbox unconfirmed: satelle story confirm " + id + " (role operator or orchestrator)"})
 				continue
 			}
 			workflow, err := s.Policy.workflowFor(it.Kind, it.Member, it.Category, it.Workflow)
@@ -635,7 +658,9 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, err.Error()})
 			case workflow == "":
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, fmt.Sprintf("no workflow carries kind %q", it.Kind)})
-			case !s.submitInbox(actor, it, workflow):
+			case !s.submitInbox(actor, it, workflow) && it.Assessing != nil:
+				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "waits in the inbox for its risk assessment"})
+			case it.Station == "":
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "returned to the inbox: its start gates failed"})
 			default:
 				rep.Placed = append(rep.Placed, Placement{id, workflow, it.Station})
@@ -662,6 +687,10 @@ var branchShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 var commitShape = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 
 // landedRevision is the sha the item's land station last recorded.
+func (s *State) LandedRevision(id string) string {
+	return landedRevision(s, id)
+}
+
 func landedRevision(s *State, id string) string {
 	var rev string
 	for i := range s.Events {

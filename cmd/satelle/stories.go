@@ -15,9 +15,6 @@ import (
 	"github.com/orbelle/satelle/v2/frame"
 )
 
-// storyStates are the states a frame gives a story (SPEC 16).
-var storyStates = []string{"queued", "running", "gates", "waiting", "approval", "held", "escaped", "done", "cancelled", inboxState}
-
 const inboxState = "inbox"
 
 // readLedger opens the ledger for a read: no principal is needed.
@@ -68,46 +65,79 @@ type tagFlags []string
 func (t *tagFlags) String() string     { return strings.Join(*t, ",") }
 func (t *tagFlags) Set(v string) error { *t = append(*t, v); return nil }
 
-// storyList prints the stories the frame shows, filtered by every --tag
-// given, --category and --state, reading only the ledger.
+const storyListUsage = "usage: satelle story list [--state S] [--station S] [--member M] [--kind K] [--tag T]... [--category C] " +
+	"[--raised-by P] [--mine] [--q TEXT] [--id PREFIX] [--sort activity|id|raised] [--limit N] [--cursor C] [--all] [--json]"
+
 func storyList(args []string, g globals) error {
 	flags := flag.NewFlagSet("story list", flag.ContinueOnError)
+	var q frame.Query
 	var tags tagFlags
 	flags.Var(&tags, "tag", "only stories carrying this tag (repeat: all of them)")
-	category := flags.String("category", "", "only stories of this category")
-	state := flags.String("state", "", "only stories in this state ("+strings.Join(storyStates, ", ")+")")
-	asJSON := flags.Bool("json", false, "print the frame rows as JSON")
+	flags.StringVar(&q.Category, "category", "", "only stories of this category")
+	flags.StringVar(&q.State, "state", "", "only stories in this state ("+strings.Join(frame.States, ", ")+"), or inbox")
+	flags.StringVar(&q.Station, "station", "", "only stories at this station")
+	flags.StringVar(&q.Member, "member", "", "only stories of this member")
+	flags.StringVar(&q.Kind, "kind", "", "only items of this kind")
+	flags.StringVar(&q.RaisedBy, "raised-by", "", "only stories this principal raised")
+	mine := flags.Bool("mine", false, "only stories I raised or hold")
+	flags.StringVar(&q.Q, "q", "", "only stories whose title contains this text")
+	flags.StringVar(&q.ID, "id", "", "only stories whose id starts with this prefix")
+	flags.StringVar(&q.Sort, "sort", frame.SortActivity, "order: "+strings.Join(frame.Sorts, ", "))
+	flags.IntVar(&q.Limit, "limit", 0, fmt.Sprintf("rows per page, at most %d (0: every row)", frame.MaxLimit))
+	flags.StringVar(&q.Cursor, "cursor", "", "the next page's cursor a paged list printed")
+	asJSON := flags.Bool("json", false, "print the rows as JSON")
 	all := flags.Bool("all", false, "on a replica, list from the hub's full fold, finished stories included")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
-		return errors.New("usage: satelle story list [--tag T]... [--category C] [--state S] [--all] [--json]")
+		return errors.New(storyListUsage)
 	}
-	if *state != "" && !slices.Contains(storyStates, *state) {
-		return fmt.Errorf("unknown state %q; states: %s", *state, strings.Join(storyStates, ", "))
+	q.Tags = tags
+	inbox := q.State == inboxState
+	if inbox {
+		q.State = ""
+	} else if q.State != "" {
+		if err := frame.CheckState(q.State); err != nil {
+			return fmt.Errorf("%w, or inbox", err)
+		}
 	}
-	s, project, replica, err := listLedger(g.dir, *all)
+	s, _, replica, err := listLedger(g.dir, *all)
 	if err != nil {
 		return err
 	}
-	set := frame.Settings{}
-	if project != "" && s.Policy == nil {
-		if cfg, err := readSettings(project); err == nil && cfg != nil {
-			set.Factory, set.Mode = cfg.Name, cfg.Mode
+	if *mine {
+		if q.Mine, err = mePrincipal(s, g.actor); err != nil {
+			return err
 		}
 	}
-	rows := frame.Build(s, set).Stories
-	if replica && !*all && (len(tags) > 0 || *category != "") {
-		rows = slices.DeleteFunc(rows, func(r frame.Story) bool { return r.State == "done" || r.State == "cancelled" })
+	page, err := frame.List(s, q, time.Now())
+	if err != nil {
+		return err
+	}
+	rows := page.Rows
+	if replica && !*all && (len(tags) > 0 || q.Category != "") {
+		rows = slices.DeleteFunc(rows, func(r frame.Row) bool { return r.State == frame.Done || r.State == frame.Cancelled })
 		fmt.Fprintln(os.Stderr, "satelle: --tag and --category match active stories here; finished stories are filtered with --all")
 	}
-	rows = filterStories(rows, tags, *category, *state)
+	if inbox {
+		rows = slices.DeleteFunc(rows, func(r frame.Row) bool { return r.Inbox == "" })
+	}
+	if page.Next != "" {
+		fmt.Fprintf(os.Stderr, "satelle: more stories: --cursor %s\n", page.Next)
+	}
 	if *asJSON {
 		return printJSON(rows)
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	if *state == inboxState {
+	if inbox {
 		fmt.Fprintln(w, "ID\tINBOX\tREVISION\tCATEGORY\tTAGS\tTITLE")
 		for _, r := range rows {
 			fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\n", r.ID, r.Inbox, r.Revision, dash(r.Category), dash(strings.Join(r.Tags, ",")), r.Title)
+		}
+		return w.Flush()
+	}
+	if q.State == frame.Unconfirmed {
+		fmt.Fprintln(w, "ID\tRAISED BY\tRAISED\tCATEGORY\tTAGS\tTITLE")
+		for _, r := range rows {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, dash(r.RaisedBy), dash(r.Raised), dash(r.Category), dash(strings.Join(r.Tags, ",")), r.Title)
 		}
 		return w.Flush()
 	}
@@ -118,27 +148,34 @@ func storyList(args []string, g globals) error {
 	return w.Flush()
 }
 
+func mePrincipal(s *factory.State, actor string) (string, error) {
+	if actor != "" {
+		return actor, nil
+	}
+	owner, err := localOwner()
+	if err != nil {
+		return "", err
+	}
+	principal := ""
+	for name, p := range s.Authority {
+		if p.OSUser == owner.OSUser {
+			if principal != "" {
+				return "", errors.New("multiple principals for this user; specify --actor")
+			}
+			principal = name
+		}
+	}
+	if principal == "" {
+		return "", errors.New("no principal for this user; specify --actor")
+	}
+	return principal, nil
+}
+
 func dash(s string) string {
 	if s == "" {
 		return "-"
 	}
 	return s
-}
-
-// filterStories keeps the rows carrying every tag, the category and the
-// state given ("" matches any).
-func filterStories(rows []frame.Story, tags []string, category, state string) []frame.Story {
-	out := []frame.Story{}
-	for _, r := range rows {
-		if category != "" && r.Category != category || state == inboxState && r.Inbox == "" || state != "" && state != inboxState && r.State != state {
-			continue
-		}
-		if slices.ContainsFunc(tags, func(t string) bool { return !slices.Contains(r.Tags, t) }) {
-			continue
-		}
-		out = append(out, r)
-	}
-	return out
 }
 
 func listLedger(dir string, all bool) (*factory.State, string, bool, error) {

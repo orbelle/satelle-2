@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/help"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -132,7 +133,7 @@ func TestShowStoryInEveryState(t *testing.T) {
 	writeShow(&b, v)
 	for _, want := range []string{"state:     held", "hold:      gate-failed at code", "reason:   unit rejected twice", "role:     developer",
 		"recovery: rework it", "#99 code unit check enforce reject on b2b2b2b2b2b2", "finding F1: TestX fails", "output " + output,
-		"#99 gate.result " + output + " (local)"} {
+		"#99 gate.result unit output " + output + " (local)"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("held lacks %q:\n%s", want, b.String())
 		}
@@ -244,5 +245,64 @@ func TestHelpDocumentsShow(t *testing.T) {
 	}
 	if !strings.Contains(showUsage, "satelle show ITEM [--json]") {
 		t.Fatalf("usage %q", showUsage)
+	}
+}
+
+func TestShowJSONIsTheFrameItemTheWebShowsAC1(t *testing.T) {
+	f, ids := showLedger(t)
+	out, err := stdout(t, func() error { return showCommand([]string{ids["Queued"], "--json"}, globals{dir: f.Dir}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got frame.Item
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := frame.ItemOf(s, ids["Queued"], time.Now(), f.Blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want.Lease != nil {
+		want.Lease.Live = got.Lease.Live
+	}
+	a, _ := json.Marshal(got)
+	b, _ := json.Marshal(want)
+	if !bytes.Equal(a, b) || got.Version != 1 || got.Presentations == nil || got.Requests == nil {
+		t.Fatalf("AC1: show --json is not frame.Item:\n%s\n%s", a, b)
+	}
+}
+
+func TestShowJSONEvidenceFromFrameCitedAC2(t *testing.T) {
+	f, ids := showLedger(t)
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := ids["Queued"]
+	output, free := factory.BlobDigest([]byte("cited output")), factory.BlobDigest([]byte("typed in a park reason"))
+	r, _ := json.Marshal(factory.CheckResult{Gate: "unit", Result: "pass", Output: output})
+	park, _ := json.Marshal(map[string]string{"why": free})
+	answer, _ := json.Marshal(map[string]string{"answer": "see " + free})
+	s.Events = append(s.Events,
+		factory.Event{Sequence: 98, Operation: factory.OpPark, Subject: id, Station: "code", Evidence: string(park)},
+		factory.Event{Sequence: 99, Operation: factory.OpGateResult, Subject: id, Station: "code", Evidence: string(r)},
+		factory.Event{Sequence: 100, Operation: "request.answer", Subject: id, Evidence: string(answer)})
+	v, err := buildShow(s, id, time.Now(), noBlobs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(v)
+	var out struct {
+		Evidence []map[string]any `json:"evidence"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Evidence) != 1 || out.Evidence[0]["digest"] != output || out.Evidence[0]["gate"] != "unit" || out.Evidence[0]["field"] != "output" {
+		t.Fatalf("AC2: show --json evidence %v", out.Evidence)
 	}
 }

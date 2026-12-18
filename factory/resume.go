@@ -54,17 +54,21 @@ func holdCause(h *Hold) string {
 		return ResumeRounds
 	case ResumeInfrastructure:
 		return ResumeInfrastructure
+	case ResumeProcess:
+		return ResumeProcess
 	}
 	return ""
 }
 
 func resumeRecovery(id, cause string) string {
-	then := "then satelle resume " + id + " --why REASON (a person with role owner; --to STATION queues it at an earlier station)"
+	then := "then satelle resume " + id + " --why REASON (role orchestrator, or a person with role owner; --to STATION queues it at an earlier station)"
 	switch cause {
 	case ResumeRebase:
 		return "merge main into the story branch in its worktree, resolve the conflicts and push the branch, " + then
 	case ResumeAbandoned:
 		return "find why the sessions ended without satelle done (runtime/logs), " + then
+	case ResumeProcess:
+		return "the approval was refused for a process failure (satelle show " + id + "); run the skipped, stale or failed stations again with --to STATION, " + then
 	}
 	return "fix the cause, " + then
 }
@@ -91,7 +95,7 @@ func (f *Factory) Resume(actor, id string, r Resume) error {
 			}
 			return s.resumeInbox(actor, it, why)
 		}
-		if err := requirePerson(s.Authority, actor, "owner", "resume"); err != nil {
+		if err := s.orchestrates(actor, "resume", id, false); err != nil {
 			return fmt.Errorf("%w: %w", ErrResume, err)
 		}
 		if why == "" {

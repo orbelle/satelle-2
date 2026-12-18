@@ -121,7 +121,11 @@ func (d diagnosis) checkInstallation(root string, p *policy.Policy, origin strin
 		launch = rules
 	}
 	fmt.Fprintf(w, "applied %s; allow %d/%d, allow prose %d/%d bytes\n", rules.Revision, len(rules.Allow), MaxAllow, len(strings.Join(launch.AutoMode.Allow[1:], "")), MaxProseByte)
-	expected, _ := launchSettingsBytes(launch)
+	credentials, err := hostCredentials(root)
+	if err != nil {
+		fmt.Fprintln(w, "factory boundary unreadable:", err)
+	}
+	expected, _ := launchSettingsBytes(launch, credentials)
 	path := filepath.Join(root, ".satelle", "runtime", "harness", rules.Revision, "claude-settings.json")
 	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, expected) {
 		fmt.Fprintln(w, "stale or missing inline autoMode settings:", path)
@@ -199,15 +203,7 @@ func (d diagnosis) commandVerdict(label, template string) bool {
 var sessionStartHooks = map[string]bool{"claude": true}
 
 func SessionContext(w io.Writer, p *policy.Policy) {
-	harnesses := map[string]bool{"claude": true, "grok": true, "pi": true, "cursor": true}
-	for _, a := range p.Agents {
-		if a.Harness != "" {
-			harnesses[a.Harness] = true
-		}
-	}
-	for h := range p.Hooks {
-		harnesses[h] = true
-	}
+	harnesses := p.RequiredHarnesses()
 	audiences := []string{""}
 	for _, m := range slices.Sorted(maps.Keys(p.Members)) {
 		if kernel.ConstitutionPath(m) != kernel.FactoryConstitution {
@@ -215,7 +211,7 @@ func SessionContext(w io.Writer, p *policy.Policy) {
 		}
 	}
 	fmt.Fprintln(w, "session-start context (satelle help hooks):")
-	for _, h := range slices.Sorted(maps.Keys(harnesses)) {
+	for _, h := range harnesses {
 		if !sessionStartHooks[h] {
 			fmt.Fprintf(w, "  %s: no session-start hook in this build (stage 15), so its sessions get no constitution at session start; run satelle constitution [--member M] there\n", h)
 			continue

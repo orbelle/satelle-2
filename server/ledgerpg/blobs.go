@@ -38,3 +38,14 @@ func (b Blobs) Recorded(ctx context.Context, factory, digest string) (bool, erro
 	}
 	return ok, nil
 }
+
+func (b Blobs) Holds(ctx context.Context, factory string) (bool, error) {
+	c, cancel := context.WithTimeout(ctx, opTimeout)
+	defer cancel()
+	var ok bool
+	err := b.db.pool.QueryRow(c, `SELECT EXISTS (SELECT 1 FROM hub_blobs WHERE factory = $1)`, factory).Scan(&ok)
+	if err != nil {
+		return false, b.db.fail("look up the blobs of factory "+factory, err)
+	}
+	return ok, nil
+}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -327,5 +328,25 @@ func TestBrowserLoginCancelled(t *testing.T) {
 	msg := refused(err).Error()
 	if msg != "refused: sign-in cancelled" || strings.Contains(msg, "within") || strings.Contains(msg, "deadline") {
 		t.Errorf("AC4: %q", msg)
+	}
+}
+
+func TestPrintGrantsMCPAC8(t *testing.T) {
+	at := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+	var b bytes.Buffer
+	printGrants(&b, []hub.GrantInfo{
+		{ID: "grt_0123456789abcdef", Principal: "bob", Kind: "person", Host: "bob-laptop", Created: at, LastUsed: at},
+		{ID: "grt_fedcba9876543210", Principal: "carol", Kind: hub.KindMCP, Created: at, LastUsed: at, ClientID: "sdmc_1", ClientName: "Claude Desktop", Factories: []string{"lab", "other"}, Scope: "satelle.read satelle.write"},
+	})
+	lines := strings.Split(strings.TrimSpace(b.String()), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], "CLIENT") || !strings.Contains(lines[0], "FACTORIES") || !strings.Contains(lines[0], "SCOPE") {
+		t.Fatalf("AC8: grants table:\n%s", b.String())
+	}
+	want := []string{"grt_fedcba9876543210", "carol", "mcp", "-", "2026-12-01T09:30:00Z", "2026-12-01T09:30:00Z", "Claude_Desktop", "lab,other", "satelle.read,satelle.write"}
+	if got := strings.Fields(lines[2]); !slices.Equal(got, want) {
+		t.Errorf("AC8: row %q, want %q", got, want)
+	}
+	if got := strings.Fields(lines[1]); len(got) != 9 || got[6] != "-" || got[7] != "-" || got[8] != "-" {
+		t.Errorf("AC8: a CLI grant's row %q", got)
 	}
 }

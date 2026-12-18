@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/orbelle/satelle/v2/ledger"
@@ -207,6 +208,8 @@ func verifyLoaded(s *State, head Head) error {
 	return validateState(s)
 }
 
+func Sealed(s *State) *State { return sealedState(s) }
+
 // sealedState is s as a store keeps it beside the events: without them,
 // sealed with its integrity digest under s.Seal (with its manifest under
 // seal 2). It shares s's maps.
@@ -268,6 +271,9 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	if err != nil {
 		return nil, err
 	}
+	if r, ok := HostedRetired(s); ok {
+		return nil, fmt.Errorf("%w: it went back to host %s", ErrHostedRetired, r.Host)
+	}
 	if f.Guard != nil {
 		if err := f.Guard(s); err != nil {
 			return nil, err
@@ -291,8 +297,8 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	if result != nil && !errors.As(result, &stop) {
 		return nil, result
 	}
-	if s.obsDir != "" {
-		anchorObservations(s, s.obsDir) // in this transaction (SPEC 7)
+	if s.obs != nil {
+		anchorObservations(s, s.obs)
 	}
 	if err := validateState(s); err != nil {
 		return nil, err
@@ -309,13 +315,31 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	return result, nil
 }
 
-// ledger is the store this factory writes through: Store, or the file
-// store at Dir.
 func (f *Factory) ledger() LedgerStore {
 	if f.Store != nil {
 		return f.Store
 	}
+	if hasSQLite(f.Dir) {
+		return openShared(f.Dir)
+	}
+	if useSQLite(f.Dir) {
+		noticeFileStore(f.Dir)
+	}
 	return &FileStore{Dir: f.Dir}
+}
+
+func (f *Factory) LedgerStore() LedgerStore { return f.ledger() }
+
+func openShared(dir string) LedgerStore {
+	s, err := sharedSQLite(dir)
+	if err != nil {
+		return failedStore{err}
+	}
+	return s
+}
+
+func moved(dir string) bool {
+	return hasSQLite(dir)
 }
 
 // read runs fn on the verified State at the head, under the file store's
@@ -335,9 +359,42 @@ func (f *Factory) read(fn func(*State) error) error {
 		return fn(s)
 	}
 	if fs, ok := f.ledger().(*FileStore); ok {
-		return lockDir(fs.Dir, false, func() error { return run(&heldFile{fs: fs}) })
+		return lockDir(fs.Dir, false, func() error {
+			if moved(fs.Dir) {
+				return run(openShared(fs.Dir))
+			}
+			return run(&heldFile{fs: fs})
+		})
 	}
 	return run(f.ledger())
+}
+
+type NewerSchemaError struct {
+	Ledger, Build int
+	File          string
+}
+
+func (e *NewerSchemaError) Error() string {
+	return fmt.Sprintf("%s: the ledger is at schema %d, newer than schema %d, the highest this build supports: a newer satelle wrote it, "+
+		"so this build reads and writes nothing and records no gate result; the driver reloads onto the new build between sweeps "+
+		"(restart satelle serve if its [driver] reload is off), and commands run from the new build work now", cmp.Or(e.File, "state.json"), e.Ledger, e.Build)
+}
+
+type NewerLedgerError struct{ Err error }
+
+func (e *NewerLedgerError) Error() string { return e.Err.Error() }
+
+func (e *NewerLedgerError) Unwrap() error { return e.Err }
+
+func IsNewerLedger(err error) bool {
+	return errors.As(err, new(*NewerSchemaError)) || errors.As(err, new(*NewerLedgerError))
+}
+
+func newerField(err error) error {
+	if err != nil && strings.HasPrefix(err.Error(), "json: unknown field ") {
+		return &NewerLedgerError{Err: err}
+	}
+	return err
 }
 
 // FileStore keeps the ledger in Dir/state.json, the chain and the sealed
@@ -353,7 +410,7 @@ func (fs *FileStore) path() string { return filepath.Join(fs.Dir, "state.json") 
 // read returns the whole file; a schema 2 ledger is upgraded in memory
 // (sealed into a chain), which the next commit writes.
 func (fs *FileStore) read() (*State, error) {
-	s, err := ReadSnapshot(fs.Dir)
+	s, err := ReadStateFile(fs.Dir)
 	if err != nil {
 		return nil, err
 	}
@@ -408,6 +465,9 @@ func (fs *FileStore) loadFull() (*State, Head, error) {
 // Commit takes the lock, so that of two committers after one head exactly
 // one wins. A zero expected head creates the ledger, refused when it exists.
 func (fs *FileStore) Commit(expected Head, events []Event, state *State) error {
+	if err := refuseJoined(fs.Dir); err != nil {
+		return err
+	}
 	if err := CheckCommit(expected, events, state); err != nil {
 		return err
 	}
@@ -426,16 +486,11 @@ func (fs *FileStore) Commit(expected Head, events []Event, state *State) error {
 // always done, and refuses a retired writer or a joined replica first.
 func (fs *FileStore) exclusive(fn func(LedgerStore) error) error {
 	return lockDir(fs.Dir, false, func() error {
-		f := &Factory{Dir: fs.Dir}
-		if target, err := f.RetiredTo(); err != nil {
+		if err := writable(fs.Dir); err != nil {
 			return err
-		} else if target != "" {
-			return fmt.Errorf("local writer retired to %s; join the hub", target)
 		}
-		// Joining never converts an old local ledger into another authority.
-		// Legacy callers must not write a shadow history beside a replica.
-		if _, err := os.Lstat(filepath.Join(fs.Dir, "replica")); !errors.Is(err, os.ErrNotExist) {
-			return errors.New("joined replica: submit the command to the hub")
+		if moved(fs.Dir) {
+			return fn(openShared(fs.Dir))
 		}
 		return fn(&heldFile{fs: fs})
 	})
@@ -495,10 +550,12 @@ func (h *heldFile) Commit(expected Head, events []Event, state *State) error {
 	if err != nil {
 		return err
 	}
-	if err := install(h.fs.path(), b, false); err != nil {
+	info, err := installed(h.fs.path(), b, false)
+	if err != nil {
 		return err
 	}
 	h.loaded = &State{Events: slices.Clip(full.Events)}
+	wrote(newFileKey(h.fs.Dir), expected, events, state, info)
 	notifyCommit(h)
 	return nil
 }

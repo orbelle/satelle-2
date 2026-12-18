@@ -177,6 +177,9 @@ func TestAnUnresolvedSessionFencesEveryClaim(t *testing.T) {
 	if err != nil || b.Lease.Epoch != 2 {
 		t.Fatalf("claim after the stop: %v", err)
 	}
+	if err := x.f.RecordLaunch(id, 2, Run{Session: "driven"}, nil); err == nil || !errors.Is(err, ErrFenced) {
+		t.Fatalf("a driver launch on an interactive lease: %v", err)
+	}
 	if got := strings.Join(x.ops(id), ","); got != "story.new,item.place,claim,session.launch,session.state,lease.lapse,session.state,session.state,claim" {
 		t.Fatalf("history: %s", got)
 	}

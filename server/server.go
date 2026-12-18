@@ -1,4 +1,4 @@
-// Package server assembles satelle-dev (SPEC 17.1, 17.3, 17.4.2): the
+// Package server assembles satelle-server (SPEC 17.1, 17.3, 17.4.2): the
 // signed-out page, sign-in and sign-out, the account's connections,
 // /healthz, the upstream OIDC sign-in, the CLI's OAuth authorization server
 // (metadata, /oauth/authorize, /oauth/token, /oauth/revoke, the device
@@ -8,6 +8,7 @@
 package server
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/blobstore/s3store"
@@ -30,18 +32,19 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/server/auth"
 	"github.com/orbelle/satelle/v2/server/ledgerpg"
+	"github.com/orbelle/satelle/v2/server/mcp"
 	"github.com/orbelle/satelle/v2/server/web"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
 
-// Config is satelle-dev's configuration. Every field but Data, TokenFiles,
-// ImportAuthFiles, HTTP and Log comes from a SATELLE_DEV_* variable
+// Config is satelle-server's configuration. Every field but Data, TokenFiles,
+// ImportAuthFiles, HTTP and Log comes from a SATELLE_SERVER_* variable
 // (FromEnv).
 type Config struct {
 	Data       string // the volume: the ledger, and auth/ beside it
 	TokenFiles bool   // also accept the volume's hub token files
 
-	// DatabaseURL (SATELLE_DEV_DATABASE_URL, a secret) keeps the sign-in
+	// DatabaseURL (SATELLE_SERVER_DATABASE_URL, a secret) keeps the sign-in
 	// records in that Postgres database instead of the volume's auth/
 	// files, and the factory's ledger there too (server/ledgerpg) unless
 	// the volume holds a ledger the database does not. Its password never
@@ -55,46 +58,70 @@ type Config struct {
 	BlobEndpoint string
 	BlobClient   s3store.Client
 
-	BaseURL        string // SATELLE_DEV_BASE_URL, an origin
-	SiteURL        string // SATELLE_DEV_SITE_URL, an origin or ""
-	Issuer         string // SATELLE_DEV_OIDC_ISSUER
-	ClientID       string // SATELLE_DEV_OIDC_CLIENT_ID
-	ClientSecret   string // SATELLE_DEV_OIDC_CLIENT_SECRET, a secret
-	Namespace      string // SATELLE_DEV_OIDC_NAMESPACE
-	OwnerEmail     string // SATELLE_DEV_OWNER_EMAIL
-	OwnerPrincipal string // SATELLE_DEV_OWNER_PRINCIPAL
+	BaseURL        string // SATELLE_SERVER_BASE_URL, an origin
+	SiteURL        string // SATELLE_SERVER_SITE_URL, an origin or ""
+	Issuer         string // SATELLE_SERVER_OIDC_ISSUER
+	ClientID       string // SATELLE_SERVER_OIDC_CLIENT_ID
+	ClientSecret   string // SATELLE_SERVER_OIDC_CLIENT_SECRET, a secret
+	Namespace      string // SATELLE_SERVER_OIDC_NAMESPACE
+	OwnerEmail     string // SATELLE_SERVER_OWNER_EMAIL
+	OwnerPrincipal string // SATELLE_SERVER_OWNER_PRINCIPAL
+	Factory        string
+	MCPOrigins     []string // SATELLE_SERVER_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
+	Version        string
+	LongPoll       time.Duration
+	Clients        *auth.ClientFetcher
 
 	HTTP *http.Client // to the provider; nil for a default
 	Log  *log.Logger  // never given a bearer, code or secret
 }
 
-// FromEnv reads the SATELLE_DEV_* settings.
+// FromEnv reads the SATELLE_SERVER_* settings.
 func FromEnv(getenv func(string) string) Config {
 	return Config{
-		BaseURL:        strings.TrimSpace(getenv("SATELLE_DEV_BASE_URL")),
-		SiteURL:        strings.TrimSpace(getenv("SATELLE_DEV_SITE_URL")),
-		Issuer:         strings.TrimSpace(getenv("SATELLE_DEV_OIDC_ISSUER")),
-		ClientID:       strings.TrimSpace(getenv("SATELLE_DEV_OIDC_CLIENT_ID")),
-		ClientSecret:   getenv("SATELLE_DEV_OIDC_CLIENT_SECRET"),
-		Namespace:      strings.TrimSpace(getenv("SATELLE_DEV_OIDC_NAMESPACE")),
-		OwnerEmail:     strings.TrimSpace(getenv("SATELLE_DEV_OWNER_EMAIL")),
-		OwnerPrincipal: strings.TrimSpace(getenv("SATELLE_DEV_OWNER_PRINCIPAL")),
-		DatabaseURL:    strings.TrimSpace(getenv("SATELLE_DEV_DATABASE_URL")),
-		BlobBucket:     strings.TrimSpace(getenv("SATELLE_DEV_BLOB_BUCKET")),
-		BlobEndpoint:   strings.TrimSpace(getenv("SATELLE_DEV_BLOB_ENDPOINT")),
+		BaseURL:        strings.TrimSpace(getenv("SATELLE_SERVER_BASE_URL")),
+		SiteURL:        strings.TrimSpace(getenv("SATELLE_SERVER_SITE_URL")),
+		Issuer:         strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_ISSUER")),
+		ClientID:       strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_CLIENT_ID")),
+		ClientSecret:   getenv("SATELLE_SERVER_OIDC_CLIENT_SECRET"),
+		Namespace:      strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_NAMESPACE")),
+		OwnerEmail:     strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_EMAIL")),
+		OwnerPrincipal: strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_PRINCIPAL")),
+		Factory:        strings.TrimSpace(getenv(FactorySetting)),
+		MCPOrigins:     strings.FieldsFunc(getenv(MCPOriginsSetting), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
+		DatabaseURL:    strings.TrimSpace(getenv("SATELLE_SERVER_DATABASE_URL")),
+		BlobBucket:     strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_BUCKET")),
+		BlobEndpoint:   strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_ENDPOINT")),
 	}
+}
+
+const MCPOriginsSetting = "SATELLE_SERVER_MCP_ORIGINS"
+
+func RetiredSettings(environ []string) error {
+	var named []string
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if rest, ok := strings.CutPrefix(name, "SATELLE_DEV_"); ok {
+			named = append(named, fmt.Sprintf("%s is retired: set SATELLE_SERVER_%s instead", name, rest))
+		}
+	}
+	if len(named) == 0 {
+		return nil
+	}
+	slices.Sort(named)
+	return errors.New(strings.Join(named, "; "))
 }
 
 // Base checks that raw is an origin (scheme, host, optional port; no path,
 // query, fragment or userinfo), HTTPS unless the host is loopback, and
 // returns it without a trailing slash.
-func Base(raw string) (string, error) { return origin("SATELLE_DEV_BASE_URL", raw) }
+func Base(raw string) (string, error) { return origin("SATELLE_SERVER_BASE_URL", raw) }
 
 func Site(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
-	return origin("SATELLE_DEV_SITE_URL", raw)
+	return origin("SATELLE_SERVER_SITE_URL", raw)
 }
 
 func origin(setting, raw string) (string, error) {
@@ -115,7 +142,7 @@ func origin(setting, raw string) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 
-// Server is a configured satelle-dev.
+// Server is a configured satelle-server.
 type Server struct {
 	http.Handler
 	Factory *factory.Factory
@@ -180,13 +207,10 @@ func OpenFactory(data string) (*factory.Factory, error) {
 	if _, err := os.Lstat(filepath.Join(dir, "replica")); !errors.Is(err, os.ErrNotExist) {
 		return nil, errors.New("a replica cannot serve")
 	}
-	f, err := factory.Open(dir)
+	f := &factory.Factory{Dir: dir}
+	s, err := factory.View(f).Current()
 	if err != nil {
 		return nil, fmt.Errorf("hub needs an existing satelle init runtime: %w", err)
-	}
-	s, err := f.Snapshot()
-	if err != nil {
-		return nil, err
 	}
 	if !s.Blank || len(s.Authority) == 0 {
 		return nil, errors.New("hub needs a schema 3 ledger with an owner")
@@ -199,7 +223,7 @@ func OpenFactory(data string) (*factory.Factory, error) {
 	return f, nil
 }
 
-// New checks cfg and the volume and assembles satelle-dev. It refuses to
+// New checks cfg and the volume and assembles satelle-server. It refuses to
 // start while no owner is bound and either owner setting is empty, and on an
 // empty volume whenever either is empty. An empty volume (lost+found and
 // auth/ ignored) awaits its owner: the first verified sign-in with the
@@ -222,20 +246,33 @@ func New(cfg Config) (_ *Server, err error) {
 		return nil, err
 	}
 	for name, v := range map[string]string{
-		"SATELLE_DEV_OIDC_ISSUER":        cfg.Issuer,
-		"SATELLE_DEV_OIDC_CLIENT_ID":     cfg.ClientID,
-		"SATELLE_DEV_OIDC_CLIENT_SECRET": cfg.ClientSecret,
-		"SATELLE_DEV_OIDC_NAMESPACE":     cfg.Namespace,
+		"SATELLE_SERVER_OIDC_ISSUER":        cfg.Issuer,
+		"SATELLE_SERVER_OIDC_CLIENT_ID":     cfg.ClientID,
+		"SATELLE_SERVER_OIDC_CLIENT_SECRET": cfg.ClientSecret,
+		"SATELLE_SERVER_OIDC_NAMESPACE":     cfg.Namespace,
 	} {
 		if v == "" {
 			return nil, fmt.Errorf("%s is not set", name)
+		}
+	}
+	var mcpOrigins []string
+	for _, raw := range cfg.MCPOrigins {
+		o, err := origin(MCPOriginsSetting, raw)
+		if err != nil {
+			return nil, err
+		}
+		mcpOrigins = append(mcpOrigins, o)
+	}
+	if cfg.Factory != "" {
+		if err := CheckSlug(cfg.Factory); err != nil {
+			return nil, err
 		}
 	}
 	if cfg.Data == "" {
 		return nil, errors.New("no data directory")
 	}
 	if cfg.BlobBucket != "" && cfg.DatabaseURL == "" {
-		return nil, errors.New("SATELLE_DEV_BLOB_BUCKET needs SATELLE_DEV_DATABASE_URL: blobs in the bucket are indexed per factory in hub_blobs")
+		return nil, errors.New("SATELLE_SERVER_BLOB_BUCKET needs SATELLE_SERVER_DATABASE_URL: blobs in the bucket are indexed per factory in hub_blobs")
 	}
 	held, err := holdsLedger(cfg.Data)
 	if err != nil {
@@ -266,6 +303,7 @@ func New(cfg Config) (_ *Server, err error) {
 	var f *factory.Factory
 	var pgStore *ledgerpg.Store
 	var listener *ledgerpg.Listener
+	var bucket blobstore.Store
 	switch {
 	case ledgerDB != nil:
 		id := ""
@@ -277,8 +315,7 @@ func New(cfg Config) (_ *Server, err error) {
 		srv.closers = append(srv.closers, listener.Close)
 		f = &factory.Factory{Store: factory.NewCachedLedger(pgStore), Dir: filepath.Join(cfg.Data, HostedDir)}
 		if cfg.BlobBucket != "" {
-			bucket, err := openBucket(cfg, filepath.Join(f.Dir, "spool"))
-			if err != nil {
+			if bucket, err = openBucket(cfg, filepath.Join(f.Dir, "spool")); err != nil {
 				return nil, err
 			}
 			f.Blobs = blobstore.Indexed{Store: bucket, Index: ledgerDB.Blobs(), Factory: pgStore.ID}
@@ -294,21 +331,21 @@ func New(cfg Config) (_ *Server, err error) {
 		} else if err := hub.Empty(cfg.Data); err != nil {
 			return nil, fmt.Errorf("%s holds no ledger and is not an empty volume: %w", cfg.Data, err)
 		} else if cfg.OwnerEmail == "" || cfg.OwnerPrincipal == "" {
-			return nil, errors.New("an empty database and volume await their owner: set SATELLE_DEV_OWNER_EMAIL and SATELLE_DEV_OWNER_PRINCIPAL")
+			return nil, errors.New("an empty database and volume await their owner: set SATELLE_SERVER_OWNER_EMAIL and SATELLE_SERVER_OWNER_PRINCIPAL")
 		}
 	case held:
 		if f, err = OpenFactory(cfg.Data); err != nil {
 			return nil, err
 		}
 		if cfg.BlobBucket != "" {
-			logger.Printf("SATELLE_DEV_BLOB_BUCKET is set but the ledger is on the volume: blobs stay under %s until the ledger is imported", filepath.Join(f.Dir, "blobs"))
+			logger.Printf("SATELLE_SERVER_BLOB_BUCKET is set but the ledger is on the volume: blobs stay under %s until the ledger is imported", filepath.Join(f.Dir, "blobs"))
 		}
 	default:
 		if err := hub.Empty(cfg.Data); err != nil {
 			return nil, fmt.Errorf("%s holds no ledger and is not an empty volume: %w", cfg.Data, err)
 		}
 		if cfg.OwnerEmail == "" || cfg.OwnerPrincipal == "" {
-			return nil, errors.New("an empty volume awaits its owner: set SATELLE_DEV_OWNER_EMAIL and SATELLE_DEV_OWNER_PRINCIPAL")
+			return nil, errors.New("an empty volume awaits its owner: set SATELLE_SERVER_OWNER_EMAIL and SATELLE_SERVER_OWNER_PRINCIPAL")
 		}
 	}
 	authDir := filepath.Join(cfg.Data, hub.AuthDir)
@@ -316,7 +353,7 @@ func New(cfg Config) (_ *Server, err error) {
 	if cfg.DatabaseURL != "" {
 		store, err = openDatabase(cfg, authDir, logger)
 	} else if cfg.ImportAuthFiles {
-		err = errors.New("--import-auth-files imports into the database: set SATELLE_DEV_DATABASE_URL")
+		err = errors.New("--import-auth-files imports into the database: set SATELLE_SERVER_DATABASE_URL")
 	} else {
 		store, err = auth.Open(authDir)
 	}
@@ -329,6 +366,7 @@ func New(cfg Config) (_ *Server, err error) {
 		// A seed or init publishes the ledger at data/authority.
 		f = &factory.Factory{Dir: filepath.Join(cfg.Data, "authority")}
 	}
+	var pages *factoryPages
 	authn := hub.Chain{store}
 	if cfg.TokenFiles {
 		authn = append(authn, hub.TokenFiles{Dir: f.Dir})
@@ -336,26 +374,46 @@ func New(cfg Config) (_ *Server, err error) {
 	h := hub.Server{
 		Factory:    f,
 		Auth:       authn,
-		Grants:     store,
+		Grants:     auth.FactoryGrants{Store: store, Factory: func() (string, error) { return pages.factory() }},
 		Members:    auth.Members{Store: store, Page: base + auth.InvitePath},
 		CheckBlobs: f.Blobs != nil,
 		Intake: func(ctx context.Context, f *factory.Factory, id string) error {
 			return intake.Run(ctx, f, id)
 		},
+		Features: []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
+		Storage:  hub.Storage{Ledger: hub.StoreVolume, Blobs: hub.StoreVolume},
+	}
+	boundOwner := func() (string, error) {
+		b, ok, err := store.Owner()
+		if err != nil || !ok {
+			return "", err
+		}
+		return b.Principal, nil
+	}
+	switch {
+	case pgStore != nil:
+		h.Storage.Ledger = hub.StorePostgres
+		if f.Blobs != nil {
+			h.Storage.Blobs = hub.StoreTigris
+		}
+		hosted, cached := f, f.Store.(*factory.CachedLedger)
+		h.Blank = &hub.BlankSeed{Owner: boundOwner, TokenFiles: cfg.TokenFiles, Volume: cfg.Data,
+			Publish: func(blank *factory.State, seeded string) error {
+				if err := publishHosted(pgStore, cached, hosted.Dir, bucket, blank, seeded); err != nil {
+					return err
+				}
+				logger.Printf("factory %s archived blank at sequence %d; the seed's factory %s is served from Postgres", blank.HubID, blank.Sequence, pgStore.ID())
+				return nil
+			}}
+	case f.Dir == filepath.Join(cfg.Data, "authority"):
+		h.Blank = &hub.BlankSeed{Owner: boundOwner, TokenFiles: cfg.TokenFiles, Volume: cfg.Data, Publish: hub.VolumePublish(cfg.Data)}
 	}
 	if listener != nil {
 		h.Changes = func() <-chan struct{} { return listener.Changed(pgStore.ID()) }
 	}
 	var claim *hub.Claim
 	if awaiting {
-		owner := func() (string, error) {
-			b, ok, err := store.Owner()
-			if err != nil || !ok {
-				return "", err
-			}
-			return b.Principal, nil
-		}
-		if claim, err = hub.NewClaim(cfg.Data, authn, owner, cfg.TokenFiles, h); err != nil {
+		if claim, err = hub.NewClaim(cfg.Data, authn, boundOwner, cfg.TokenFiles, h); err != nil {
 			return nil, err
 		}
 		if pgStore != nil {
@@ -374,15 +432,16 @@ func New(cfg Config) (_ *Server, err error) {
 		}
 		f = claim.Factory()
 	}
+	reads := hub.Server{Factory: f, Changes: h.Changes}
 	ledger := func() (kernel.Authority, error) {
-		s, err := f.Snapshot()
+		s, err := reads.Current()
 		if err != nil {
 			return nil, err
 		}
 		return s.Authority, nil
 	}
 	lease := func(item string) (*factory.Lease, time.Time, error) {
-		s, err := f.Snapshot()
+		s, err := reads.Current()
 		if err != nil {
 			return nil, time.Time{}, err
 		}
@@ -404,6 +463,7 @@ func New(cfg Config) (_ *Server, err error) {
 		Ledger:         ledger,
 		Lease:          lease,
 		Log:            logger,
+		Clients:        cfg.Clients,
 	}
 	if claim != nil {
 		signIn.AwaitingOwner = func() bool { return !claim.Ready() }
@@ -428,12 +488,22 @@ func New(cfg Config) (_ *Server, err error) {
 	if claim != nil {
 		v1 = claim
 	}
+	cmd := h
+	cmd.Factory = f
+	pages = &factoryPages{cmd: cmd, signIn: signIn, store: store, hub: reads, claim: claim, index: newIndex(),
+		slug: cfg.Factory, poll: cmp.Or(cfg.LongPoll, web.LongPoll*time.Second)}
+	signIn.Factories = pages.personFactories
+	if claim == nil {
+		pages.prime(logger)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("/{$}", signIn.Home)
 	mux.HandleFunc(auth.SignInPath, signIn.SignInPage)
 	mux.HandleFunc(auth.SignOutPath, signIn.SignOut)
 	mux.HandleFunc(auth.ConnectionsPath, signIn.Connections)
+	mux.HandleFunc(web.FactoriesPath, pages.list)
+	mux.HandleFunc(web.FactoriesPath+"/", pages.serve)
 	mux.Handle("GET "+assets.Prefix, web.Static())
 	mux.HandleFunc(auth.LoginPath, signIn.Login)
 	mux.HandleFunc(auth.CallbackPath, signIn.Callback)
@@ -442,10 +512,15 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.HandleFunc(auth.AuthorizePath, signIn.Authorize)
 	mux.HandleFunc(auth.TokenPath, signIn.Token)
 	mux.HandleFunc(auth.RevokePath, signIn.Revoke)
+	mux.HandleFunc("GET "+auth.MCPProtectedResourcePath, signIn.MCPProtectedResource)
+	mux.HandleFunc(auth.RegisterPath, signIn.Register)
+	mux.HandleFunc(auth.ConsentPath, signIn.Consent)
 	mux.HandleFunc(auth.DeviceAuthorizationPath, signIn.DeviceAuthorization)
 	mux.HandleFunc(auth.DevicePath, signIn.Device)
 	mux.HandleFunc(auth.InvitePath, signIn.Invite)
 	mux.HandleFunc(auth.InviteRedeemPath, signIn.RedeemInvitation)
+	mux.Handle(auth.MCPResourcePath, &mcp.Handler{Base: base, Origins: mcpOrigins, Version: cmp.Or(cfg.Version, "dev"),
+		Store: store, Reach: pages.reach, Tools: mcp.Tools(), Log: logger})
 	mux.Handle("/v1/", v1)
 	srv.Handler, srv.Factory, srv.SignIn, srv.Claim, srv.Ledger = mux, f, signIn, claim, pgStore
 	return srv, nil
@@ -462,7 +537,7 @@ func openBucket(cfg Config, spool string) (blobstore.Store, error) {
 	endpoint := cmp.Or(cfg.BlobEndpoint, DefaultBlobEndpoint)
 	store, err := s3store.New(ctx, s3store.Config{Bucket: cfg.BlobBucket, Endpoint: endpoint, Spool: spool})
 	if err != nil {
-		return nil, fmt.Errorf("SATELLE_DEV_BLOB_BUCKET: %w", err)
+		return nil, fmt.Errorf("SATELLE_SERVER_BLOB_BUCKET: %w", err)
 	}
 	return store, nil
 }
@@ -475,12 +550,12 @@ func openLedger(cfg Config, logger *log.Logger) (*ledgerpg.DB, []ledgerpg.Factor
 	defer cancel()
 	db, err := ledgerpg.Open(ctx, cfg.DatabaseURL, logger.Printf)
 	if err != nil {
-		return nil, nil, fmt.Errorf("SATELLE_DEV_DATABASE_URL: %w", err)
+		return nil, nil, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}
 	factories, err := db.Factories(ctx)
 	if err != nil {
 		db.Close()
-		return nil, nil, fmt.Errorf("SATELLE_DEV_DATABASE_URL: %w", err)
+		return nil, nil, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}
 	if len(factories) > 1 {
 		db.Close()
@@ -488,7 +563,7 @@ func openLedger(cfg Config, logger *log.Logger) (*ledgerpg.DB, []ledgerpg.Factor
 		for _, f := range factories {
 			ids = append(ids, f.ID)
 		}
-		return nil, nil, fmt.Errorf("the database holds %d factory ledgers (%s): satelle-dev serves one until factories are addressed by path", len(factories), strings.Join(ids, ", "))
+		return nil, nil, fmt.Errorf("the database holds %d factory ledgers (%s): satelle-server serves one until factories are addressed by path", len(factories), strings.Join(ids, ", "))
 	}
 	return db, factories, nil
 }
@@ -522,7 +597,7 @@ func openDatabase(cfg Config, authDir string, logger *log.Logger) (*auth.Store, 
 	defer cancel()
 	store, err := auth.OpenPostgres(ctx, cfg.DatabaseURL, logger.Printf)
 	if err != nil {
-		return nil, fmt.Errorf("SATELLE_DEV_DATABASE_URL: %w", err)
+		return nil, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}
 	if err := importAuthFiles(store, authDir, cfg.ImportAuthFiles, logger); err != nil {
 		store.Close()
@@ -552,7 +627,7 @@ func importAuthFiles(store *auth.Store, dir string, flag bool, logger *log.Logge
 		}
 		return nil
 	case !flag:
-		return fmt.Errorf("%s holds sign-in records as files and SATELLE_DEV_DATABASE_URL is set: pass --import-auth-files to copy them into the database once, or remove the files", dir)
+		return fmt.Errorf("%s holds sign-in records as files and SATELLE_SERVER_DATABASE_URL is set: pass --import-auth-files to copy them into the database once, or remove the files", dir)
 	}
 	n, err := store.ImportFiles(dir)
 	if errors.Is(err, auth.ErrImported) {
@@ -564,4 +639,87 @@ func importAuthFiles(store *auth.Store, dir string, flag bool, logger *log.Logge
 	}
 	logger.Printf("imported the auth files under %s into the database in one transaction: %s; the files are left in place", dir, n)
 	return nil
+}
+
+func publishHosted(store *ledgerpg.Store, cached *factory.CachedLedger, dir string, bucket blobstore.Store, blank *factory.State, seeded string) error {
+	state, err := factory.ReadSnapshot(seeded)
+	if err != nil {
+		return err
+	}
+	var written []string
+	undo := func(err error) error {
+		for _, path := range written {
+			if rm := os.Remove(path); rm != nil && !errors.Is(rm, os.ErrNotExist) {
+				err = errors.Join(err, rm)
+			}
+		}
+		return err
+	}
+	var blobs []blobstore.Blob
+	put := func(_ string, data []byte) error {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		b, err := bucket.Put(ctx, bytes.NewReader(data), factory.BlobDigest(data))
+		if err != nil {
+			return err
+		}
+		blobs = append(blobs, b)
+		return nil
+	}
+	if bucket == nil {
+		target := &factory.Factory{Dir: dir}
+		put = func(_ string, data []byte) error {
+			path := filepath.Join(dir, "blobs", blobstore.Hex(factory.BlobDigest(data)))
+			if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+				written = append(written, path)
+			}
+			_, err := target.PutBlob(data)
+			return err
+		}
+	}
+	if err := eachSeeded(seeded, "blobs", put); err != nil {
+		return undo(err)
+	}
+	if err := store.ReplaceBlank(factory.Head{Seq: blank.Sequence, Hash: blank.Events[len(blank.Events)-1].Hash}, state, blobs); err != nil {
+		return undo(err)
+	}
+	if cached != nil {
+		cached.Drop()
+	}
+	return eachSeeded(seeded, "tokens", func(name string, data []byte) error {
+		return writeNew(filepath.Join(dir, "tokens", name), data)
+	})
+}
+
+func eachSeeded(seeded, sub string, fn func(name string, data []byte) error) error {
+	entries, err := os.ReadDir(filepath.Join(seeded, sub))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(seeded, sub, e.Name()))
+		if err != nil {
+			return err
+		}
+		if err := fn(e.Name(), data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeNew(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if existing, err := os.ReadFile(path); err == nil {
+		if string(existing) != string(data) {
+			return fmt.Errorf("%s exists with other content", path)
+		}
+		return nil
+	}
+	return os.WriteFile(path, data, 0o600)
 }

@@ -30,7 +30,7 @@ type Server struct {
 	// Auth maps a bearer to a principal; nil means the token files of
 	// Factory.Dir, as satelle hub serve has always done.
 	Auth Authenticator
-	// Grants is the sign-in grant store behind /v1/grants (satelle-dev);
+	// Grants is the sign-in grant store behind /v1/grants (satelle-server);
 	// nil answers 404 there.
 	Grants  Grants
 	Members Members
@@ -41,6 +41,9 @@ type Server struct {
 	// watchInterval.
 	Changes    func() <-chan struct{}
 	CheckBlobs bool
+	Features   []string
+	Storage    Storage
+	Blank      *BlankSeed
 }
 
 var ErrBlobStore = blobstore.ErrUnavailable
@@ -69,15 +72,30 @@ func NewHandler(f *factory.Factory) http.Handler { return Server{Factory: f} }
 
 func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Satelle-Protocol", strconv.Itoa(Protocol))
-	rep := Reply{Protocol: Protocol}
+	proto, protoErr := servedProtocol(r.Header.Get("Satelle-Protocol"), OldestProtocol)
+	w.Header().Set("Satelle-Protocol", strconv.Itoa(proto))
+	rep := Reply{Protocol: proto, Commands: CommandSet}
 	respond := func(status int, message string) {
 		rep.Error = message
+		if h.Factory != nil {
+			rep.Now = h.Factory.Now().UnixMilli()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		enc := json.NewEncoder(w)
 		enc.SetEscapeHTML(false)
 		_ = enc.Encode(rep)
+	}
+	if r.URL.Path == InfoPath && r.Method == "GET" && len(r.Header.Values("Authorization")) == 0 {
+		s, err := watchOf(h.Factory, h.Changes).current()
+		if err != nil {
+			respond(503, err.Error())
+			return
+		}
+		rep.Info = h.info(s, "")
+		rep.Info.Detail = ""
+		respond(200, "")
+		return
 	}
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || token == "" || len(r.Header.Values("Authorization")) != 1 {
@@ -119,15 +137,47 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	rep.Position, rep.Principal = At(s), actor
+	rep.Position, rep.Integrity, rep.Principal = At(s), watch.integrity(s, proto), actor
 	w.Header().Set("Satelle-Hub", s.HubID)
-	if v := r.Header.Get("Satelle-Protocol"); v != "" && v != strconv.Itoa(Protocol) {
-		respond(400, fmt.Sprintf("protocol mismatch: client %s, hub %d", v, Protocol))
+	if protoErr != nil {
+		respond(400, protoErr.Error())
+		return
+	}
+	if retired, ok := factory.HostedRetired(s); ok && r.Method != "GET" {
+		respond(http.StatusGone, fmt.Sprintf("%v: it went back to host %s", factory.ErrHostedRetired, retired.Host))
 		return
 	}
 	switch {
+	case r.URL.Path == InfoPath && r.Method == "GET":
+		rep.Info = h.info(s, h.boundOwner())
+		rep.Info.Credential = credential
+	case strings.HasPrefix(r.URL.Path, ReplaceBlankPath) && r.Method == "POST":
+		if status, message := h.replaceBlank(w, r, actor, credential, &rep); status != 200 {
+			respond(status, message)
+			return
+		}
 	case r.URL.Path == "/v1/snapshot" && r.Method == "GET":
-		rep.State = s
+		rep.State = watch.snapshot(s, proto)
+	case strings.HasPrefix(r.URL.Path, ItemsPath) && r.Method == "GET":
+		if proto < 2 {
+			respond(400, fmt.Sprintf("GET %s needs protocol 2; this client speaks protocol %d", ItemsPath, proto))
+			return
+		}
+		if status, message := h.serveItem(r.Context(), s, r.URL.Path, r.URL.Query().Get("at"), &rep); status != 200 {
+			respond(status, message)
+			return
+		}
+	case r.URL.Path == ObservationsPath && r.Method == "GET":
+		if proto < 2 {
+			respond(400, fmt.Sprintf("GET %s needs protocol 2; this client speaks protocol %d", ObservationsPath, proto))
+			return
+		}
+		report, err := ReportObservations(s, r.URL.Query().Get("item"))
+		if err != nil {
+			respond(503, fmt.Sprintf("the observation log could not be read: %v", err))
+			return
+		}
+		rep.Observations = report
 	case r.URL.Path == "/v1/whoami" && r.Method == "GET":
 		rep.Identity = identity(s, actor, credential)
 	case r.URL.Path == "/v1/grants" || strings.HasPrefix(r.URL.Path, "/v1/grants/"):
@@ -161,6 +211,15 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(400, "expected after=N")
 			return
 		}
+		fold := q.Get("fold")
+		switch {
+		case fold == FoldActive && proto < 2:
+			respond(400, fmt.Sprintf("fold=%s needs protocol 2; this client speaks protocol %d", FoldActive, proto))
+			return
+		case fold != "" && fold != FoldFull && fold != FoldActive:
+			respond(400, fmt.Sprintf("fold must be %s or %s", FoldFull, FoldActive))
+			return
+		}
 		if wait := q.Get("wait"); wait != "" {
 			seconds, err := strconv.Atoi(strings.TrimSuffix(wait, "s"))
 			if err != nil || seconds < 0 || seconds > 30 {
@@ -177,8 +236,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					return
 				}
-				rep.Position = At(s)
+				rep.Position, rep.Integrity = At(s), watch.integrity(s, proto)
 			}
+		}
+		if fold == FoldActive {
+			rep.Integrity = watch.activeIntegrity(s)
 		}
 		if after > s.Sequence {
 			respond(409, ErrDiverged.Error())
@@ -193,10 +255,13 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		// The compact events do not carry full item fields. Send the fold once,
 		// at the exact head of the last page, without retransmitting history.
-		if after < end && end == s.Sequence && q.Get("fold") == "1" {
-			fold := *s
-			fold.Events = nil
-			rep.State = &fold
+		if after < end && end == s.Sequence {
+			switch fold {
+			case FoldFull:
+				rep.State = watch.fold(s, proto)
+			case FoldActive:
+				rep.Active = watch.active(s)
+			}
 		}
 	case r.URL.Path == "/v1/command" && r.Method == "POST":
 		var c Command
@@ -214,8 +279,24 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if c.DriverCommand() {
+			if status, message := h.admitDriver(r.Context(), s, actor, c); status != 0 {
+				respond(status, message)
+				return
+			}
+		}
+		if c.Dispatches() {
+			if err := kernel.Require(s.Authority, actor, factory.DriverRole); err != nil {
+				respond(403, fmt.Sprintf("a claim that carries a selection or names the principal it is for is the driver's act: %v", err))
+				return
+			}
+		}
 		if c.Op == factory.OpStoryRevise && !s.Authority[actor].Person {
 			respond(403, fmt.Sprintf("principal %q is not a person: story revise needs a person's sign-in with role intake or operator", actor))
+			return
+		}
+		if c.Op == OpHubRetire && credential != KindPerson && credential != CredentialTokenFile {
+			respond(403, "hub retire is a person's act: it needs the owner's own sign-in")
 			return
 		}
 		f := *h.Factory
@@ -241,14 +322,33 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if _, ok := current.Authority[actor]; !ok {
 				return errors.New("unknown principal")
 			}
+			if c.DriverCommand() {
+				if err := c.driverFence(current, actor, f.Now()); err != nil {
+					return err
+				}
+			}
+			if c.Dispatches() {
+				if err := kernel.Require(current.Authority, actor, factory.DriverRole); err != nil {
+					return err
+				}
+			}
 			switch c.Op {
-			case "policy.apply", factory.OpApplyCancel:
+			case "policy.apply":
+				if err := current.MayApply(actor, c.Item); err != nil {
+					return fmt.Errorf("remote policy apply: %w", err)
+				}
+			case factory.OpApplyCancel:
 				if !current.Authority[actor].Person || kernel.Require(current.Authority, actor, "owner") != nil {
-					return errors.New("remote policy apply requires a person with role owner")
+					return errors.New("remote policy apply --cancel requires a person with role owner")
 				}
 			case factory.OpBind, "renew.bound":
 				it := current.Items[c.Item]
 				if it == nil || it.Lease == nil || it.Lease.Owner != actor {
+					return factory.ErrFenced
+				}
+			case factory.OpContainment:
+				it := current.Items[c.Item]
+				if it == nil || it.Lease == nil || it.Lease.Owner != actor && it.Lease.Dispatcher != actor {
 					return factory.ErrFenced
 				}
 			case factory.OpClaim:
@@ -307,7 +407,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(503, err.Error())
 			return
 		}
-		rep.Position, rep.Result = At(s), &result
+		rep.Position, rep.Integrity, rep.Result = At(s), watch.integrity(s, proto), &result
 	case strings.HasPrefix(r.URL.Path, "/v1/blobs/"):
 		sum := strings.TrimPrefix(r.URL.Path, "/v1/blobs/")
 		store := h.Factory.BlobStore()
@@ -358,6 +458,26 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	respond(200, "")
 }
 
+func (h Server) admitDriver(ctx context.Context, s *factory.State, actor string, c Command) (int, string) {
+	if err := kernel.Require(s.Authority, actor, factory.DriverRole); err != nil {
+		return 403, fmt.Sprintf("%s is the driver's act: %v", c.Op, err)
+	}
+	if err := c.driverFence(s, actor, h.Factory.Now()); err != nil {
+		return 409, err.Error()
+	}
+	store := h.Factory.BlobStore()
+	for _, sum := range c.Blobs() {
+		ok, err := store.Has(ctx, sum)
+		switch {
+		case err != nil && !errors.Is(err, blobstore.ErrInvalid):
+			return 503, ErrBlobStore.Error()
+		case err != nil || !ok:
+			return 409, fmt.Sprintf("%s names blob %s, which the hub does not hold; upload it first (PUT /v1/blobs/%s)", c.Op, sum, sum)
+		}
+	}
+	return 0, ""
+}
+
 func placesStory(op string) bool {
-	return op == "story.new" || op == factory.OpStoryRevise || op == factory.OpUnpark
+	return op == "story.new" || op == factory.OpStoryRevise || op == factory.OpUnpark || op == factory.OpStoryConfirm
 }

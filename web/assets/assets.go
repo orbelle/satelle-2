@@ -1,4 +1,4 @@
-// Package assets is the look shared by satelle-site and satelle-dev (SPEC
+// Package assets is the look shared by satelle-site and satelle-server (SPEC
 // 17.4.2, Appendix J): the 1.x design tokens (fonts, colours, light and
 // dark), the CSS, a little same-origin script and the layout partials
 // (head, header, footer). Both binaries embed it and serve its files under
@@ -175,6 +175,7 @@ type Layout struct {
 	Home    string // the brand link's href
 	Nav     []Link // the header's links, in order
 	Version string // the footer's version stamp; "" shows none
+	Scripts []string
 }
 
 // Page parses text as a page template that may use the partials and the

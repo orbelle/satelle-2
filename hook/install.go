@@ -60,8 +60,12 @@ func ReviewSettings(p *policy.Policy, origin string) (string, error) {
 
 // launchSettingsBytes is the content of the launch settings file for rules
 // (what LaunchSettings writes and doctor expects).
-func launchSettingsBytes(rules Rules) ([]byte, error) {
-	return marshal(map[string]any{"autoMode": rules.AutoMode, "hooks": handlers(AppliedEvents)})
+func launchSettingsBytes(rules Rules, credentials []string) ([]byte, error) {
+	return marshal(map[string]any{
+		"autoMode":    rules.AutoMode,
+		"hooks":       handlers(AppliedEvents),
+		"permissions": map[string]any{"deny": toAny(slices.Concat(rules.Deny, credentials))},
+	})
 }
 
 // LaunchSettings writes the inline --settings file of the applied revision
@@ -79,7 +83,11 @@ func LaunchSettings(root string, p *policy.Policy, origin string) (string, error
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	b, err := launchSettingsBytes(rules)
+	credentials, err := hostCredentials(root)
+	if err != nil {
+		return "", fmt.Errorf("factory boundary: %w", err)
+	}
+	b, err := launchSettingsBytes(rules, credentials)
 	if err != nil {
 		return "", err
 	}
@@ -129,13 +137,14 @@ type Manifest struct {
 	// (Rules.Digest), empty for a blank install. It is not the revision: the
 	// manifest is committed with the policy it was generated from, and a
 	// commit cannot name itself.
-	Policy  string         `json:"policy"`
-	Hooks   []ManifestHook `json:"hooks"`
-	Allow   []Entry        `json:"allow"`
-	Deny    []string       `json:"deny"`
-	Entries int            `json:"entries"`
-	Bytes   int            `json:"bytes"`
-	Created bool           `json:"created"` // settings.json did not exist before install
+	Policy  string           `json:"policy"`
+	Hooks   []ManifestHook   `json:"hooks"`
+	Allow   []Entry          `json:"allow"`
+	Deny    []string         `json:"deny"`
+	Sandbox *ManifestSandbox `json:"sandbox,omitempty"`
+	Entries int              `json:"entries"`
+	Bytes   int              `json:"bytes"`
+	Created bool             `json:"created"`
 }
 
 type ManifestHook struct {
@@ -158,6 +167,7 @@ type InstallResult struct {
 	// AutoSettings is the inline --settings file carrying the autoMode block
 	// and the applied hooks (LaunchSettings), empty on a blank install.
 	AutoSettings string
+	Orchestrator string
 	Skipped      []string // generated rules already present by hand (never deleted)
 }
 
@@ -227,13 +237,16 @@ func Install(o InstallOptions) (InstallResult, error) {
 	if err != nil {
 		return res, err
 	}
-	g, err := render(settings, manifest, o.Policy, res.Settings, res.Manifest)
+	g, err := render(settings, manifest, o.Policy, res.Settings, res.Manifest, true)
 	if err != nil {
 		return res, err
 	}
 	res.Skipped = g.Skipped
 	if o.Policy != nil && o.Policy.Revision != "" {
 		if res.AutoSettings, err = LaunchSettings(o.Root, o.Policy, o.Origin); err != nil {
+			return res, err
+		}
+		if res.Orchestrator, err = OrchestratorSettings(o.Root, o.Policy); err != nil {
 			return res, err
 		}
 	}
@@ -271,10 +284,10 @@ type Generated struct {
 // files with the policy they were generated from, and validate and policy
 // apply check them (Drift).
 func Render(settings, manifest []byte, p *policy.Policy) (Generated, error) {
-	return render(settings, manifest, p, SettingsFile, ManifestFile)
+	return render(settings, manifest, p, SettingsFile, ManifestFile, true)
 }
 
-func render(settings, manifest []byte, p *policy.Policy, settingsName, manifestName string) (Generated, error) {
+func render(settings, manifest []byte, p *policy.Policy, settingsName, manifestName string, credentials bool) (Generated, error) {
 	var g Generated
 	cfg, err := parseSettings(settings, settingsName)
 	if err != nil {
@@ -318,7 +331,11 @@ func render(settings, manifest []byte, p *policy.Policy, settingsName, manifestN
 			perms["allow"] = append(array(perms["allow"]), e.Rule)
 			m.Allow = append(m.Allow, e)
 		}
-		for _, d := range rules.Deny {
+		deny := slices.Clone(rules.Deny)
+		if credentials {
+			deny = append(deny, committedReadDeny...)
+		}
+		for _, d := range deny {
 			if have("deny", d) {
 				g.Skipped = append(g.Skipped, d)
 				continue
@@ -358,53 +375,75 @@ func Drift(settings, manifest []byte, p *policy.Policy) (drift []string, checked
 	if m == nil || m.Policy == "" {
 		return nil, false, nil
 	}
-	g, err := Render(settings, manifest, p)
+	drift, err = driftFrom(settings, manifest, p, true)
+	if (err != nil || len(drift) > 0) && m.Sandbox == nil {
+		if before, berr := driftFrom(settings, manifest, p, false); berr == nil && len(before) == 0 {
+			return nil, true, nil
+		}
+	}
 	if err != nil {
 		return nil, true, err
 	}
+	return drift, true, nil
+}
+
+func driftFrom(settings, manifest []byte, p *policy.Policy, credentials bool) ([]string, error) {
+	g, err := render(settings, manifest, p, SettingsFile, ManifestFile, credentials)
+	if err != nil {
+		return nil, err
+	}
+	var drift []string
 	if !bytes.Equal(g.Settings, settings) {
 		drift = append(drift, SettingsFile)
 	}
 	if !bytes.Equal(g.Manifest, manifest) {
 		drift = append(drift, ManifestFile)
 	}
-	return drift, true, nil
+	return drift, nil
 }
 
-// Uninstall removes exactly the entries the manifest lists. A file Satelle
-// created and that is left empty is removed with them.
 func Uninstall(o InstallOptions) error {
+	_, err := UninstallReport(o)
+	return err
+}
+
+func UninstallReport(o InstallOptions) ([]string, error) {
 	if err := checkRoot(o); err != nil {
-		return err
+		return nil, err
 	}
 	m, err := readManifest(o.Root)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if m == nil {
-		return errors.New("no Satelle claude registration to remove (no .satelle/harness/claude.manifest)")
+		return nil, errors.New("no Satelle claude registration to remove (no .satelle/harness/claude.manifest)")
 	}
+	removed := []string{fmt.Sprintf("%d hooks, %d allow and %d deny rules from %s", len(m.Hooks), len(m.Allow), len(m.Deny), SettingsFile)}
 	cfg, existed, err := readSettings(settingsPath(o.Root))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if existed {
 		removeEntries(cfg, *m)
 		if len(cfg) == 0 && m.Created {
 			if err := os.Remove(settingsPath(o.Root)); err != nil {
-				return err
+				return nil, err
 			}
+			removed = append(removed, SettingsFile+" (Satelle created it and it is now empty)")
 		} else {
 			out, err := marshal(cfg)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if err := writeFile(settingsPath(o.Root), out); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	return os.Remove(manifestPath(o.Root))
+	if err := os.Remove(manifestPath(o.Root)); err != nil {
+		return nil, err
+	}
+	return append(removed, ManifestFile), nil
 }
 
 // Installed reports whether Satelle's claude registration is installed in
@@ -520,6 +559,7 @@ func strs(v any) []string {
 // removeEntries deletes the manifest's entries by exact match and prunes the
 // containers that become empty.
 func removeEntries(cfg map[string]any, m Manifest) {
+	removeSandbox(cfg, m.Sandbox)
 	if hooks, ok := cfg["hooks"].(map[string]any); ok {
 		for _, h := range m.Hooks {
 			var groups []any

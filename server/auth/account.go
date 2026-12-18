@@ -1,10 +1,12 @@
 package auth
 
 import (
+	"cmp"
 	"crypto/subtle"
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/server/web"
@@ -25,6 +27,15 @@ func (s *SignIn) session(r *http.Request) (browserSession, bool) {
 		return browserSession{}, false
 	}
 	return browserSession{secret: c.Value, account: account}, true
+}
+
+func (s *SignIn) Account(r *http.Request) (string, bool) {
+	sess, ok := s.session(r)
+	return sess.account, ok
+}
+
+func SignInFor(next string) string {
+	return SignInPath + "?" + url.Values{"next": {next}}.Encode()
 }
 
 func clearSession(w http.ResponseWriter) {
@@ -64,19 +75,11 @@ func (s *SignIn) Home(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	view := web.HomeView{Site: s.Site, SignIn: SignInPath, SignOut: SignOutPath}
-	if sess, ok := s.session(r); ok {
-		b, bound, err := s.Store.Binding(sess.account)
-		if err != nil {
-			s.logf("home page: read binding: %v", err)
-			http.Error(w, "server error", http.StatusInternalServerError)
-			return
-		}
-		view.SignedIn, view.CSRF = true, csrfToken(sess.secret)
-		if bound {
-			view.Principal = b.Principal
-		}
+	if _, ok := s.session(r); ok {
+		http.Redirect(w, r, web.FactoriesPath, http.StatusFound)
+		return
 	}
+	view := web.HomeView{Site: s.Site, SignIn: SignInPath}
 	web.Home(w, http.StatusOK, view)
 }
 
@@ -117,8 +120,11 @@ func (s *SignIn) SignOut(w http.ResponseWriter, r *http.Request) {
 }
 
 func connectionKind(kind string) string {
-	if kind == KindDevice {
+	switch kind {
+	case KindDevice:
 		return "device"
+	case KindMCP:
+		return "AI client"
 	}
 	return "CLI"
 }
@@ -131,7 +137,12 @@ func stamp(t time.Time) string {
 }
 
 func connection(g GrantRecord) web.Connection {
-	return web.Connection{ID: g.ID, Kind: connectionKind(g.Kind), Principal: g.Principal, Host: g.Host, Created: stamp(g.Created), LastUsed: stamp(g.LastUsed)}
+	c := web.Connection{ID: g.ID, Kind: connectionKind(g.Kind), Principal: g.Principal, Host: g.Host, Created: stamp(g.Created), LastUsed: stamp(g.LastUsed),
+		Factories: strings.Join(g.Factories, ", "), Scope: g.Scope}
+	if g.Kind == KindMCP {
+		c.Client = cmp.Or(g.ClientName, g.ClientID)
+	}
+	return c
 }
 
 func (s *SignIn) Connections(w http.ResponseWriter, r *http.Request) {

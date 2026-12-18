@@ -209,7 +209,7 @@ func openCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	f, actor, err := openLedger(dir, g.actor)
+	f, actor, err := guardedLedger(dir, g.actor)
 	if err != nil {
 		return err
 	}
@@ -278,6 +278,7 @@ func openCommand(args []string, g globals) error {
 	if len(command) == 0 {
 		command = []string{"claude"}
 	}
+	var settingsEnv []string
 	if isClaude(command) {
 		// The applied revision's hooks and autoMode go in the launch settings,
 		// whatever the story branch tracks in .claude/settings.json (SPEC 9.2),
@@ -289,8 +290,9 @@ func openCommand(args []string, g globals) error {
 			return err
 		}
 		command = append([]string{command[0], "--settings", settings}, command[1:]...)
+		settingsEnv = append(settingsEnv, hook.SettingsEnv+"="+settings)
 	}
-	return launch(f, actor, lf, command)
+	return launch(f, actor, lf, command, settingsEnv...)
 }
 
 // isClaude reports whether command runs Claude Code (by its program name).
@@ -308,7 +310,7 @@ func shortRev(rev string) string {
 // launch runs the interactive harness in the worktree, renews the lease at a
 // third of its length while it lives, and releases the lease when it ends
 // without presenting (SPEC 8.2: whatever supervises the session renews).
-func launch(f *replica.Store, actor string, lf worktree.Lease, command []string) error {
+func launch(f *replica.Store, actor string, lf worktree.Lease, command []string, env ...string) error {
 	if _, err := exec.LookPath(command[0]); err != nil {
 		finishLaunch(f, actor, lf)
 		return fmt.Errorf("launch %s: %w", command[0], err)
@@ -325,7 +327,7 @@ func launch(f *replica.Store, actor string, lf worktree.Lease, command []string)
 		return fmt.Errorf("launch %s: %w", command[0], err)
 	}
 	stopped := func(why string) {
-		if err := f.SetRunState(actor, lf.Item, lf.Epoch, factory.RunStopped, 0, why); err != nil {
+		if err := f.SetOwnRunState(actor, lf.Item, lf.Epoch, factory.RunStopped, 0, why); err != nil {
 			fmt.Fprintf(os.Stderr, "satelle: the session's end could not be recorded: %v\n", err)
 		}
 	}
@@ -344,7 +346,7 @@ func launch(f *replica.Store, actor string, lf worktree.Lease, command []string)
 	// on a lease that is not its own. SATELLE_BIN pins the hook shim to this
 	// same binary, the one that claimed the lease, whatever the parent's
 	// environment says.
-	cmd.Env = append(os.Environ(), "SATELLE_ITEM="+lf.Item, fmt.Sprintf("SATELLE_EPOCH=%d", lf.Epoch))
+	cmd.Env = append(append(os.Environ(), env...), "SATELLE_ITEM="+lf.Item, fmt.Sprintf("SATELLE_EPOCH=%d", lf.Epoch))
 	if self, err := os.Executable(); err == nil {
 		cmd.Env = append(cmd.Env, "SATELLE_BIN="+self)
 	}
@@ -356,7 +358,7 @@ func launch(f *replica.Store, actor string, lf worktree.Lease, command []string)
 		finishLaunch(f, actor, lf)
 		return fmt.Errorf("launch %s: %w", command[0], err)
 	}
-	if err := f.SetRunState(actor, lf.Item, lf.Epoch, factory.RunLive, cmd.Process.Pid, ""); err != nil {
+	if err := f.SetOwnRunState(actor, lf.Item, lf.Epoch, factory.RunLive, cmd.Process.Pid, ""); err != nil {
 		release.Close() // the harness exits at the gate, unstarted
 		_ = cmd.Wait()
 		stopped("could not be registered")

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sort"
 	"time"
 
 	"github.com/orbelle/satelle/v2/ledger"
@@ -117,6 +118,21 @@ func (s *State) ItemIndex(id string) []IndexRow {
 		if e.Subject == id {
 			out = append(out, rowOf(e))
 		}
+	}
+	return out
+}
+
+func (s *State) IndexSince(after uint64) []IndexRow {
+	if s.reduced != nil {
+		idx := s.reduced.index
+		return idx[sort.Search(len(idx), func(i int) bool { return idx[i].Sequence > after }):]
+	}
+	if after >= uint64(len(s.Events)) {
+		return nil
+	}
+	out := make([]IndexRow, 0, uint64(len(s.Events))-after)
+	for _, e := range s.Events[after:] {
+		out = append(out, rowOf(e))
 	}
 	return out
 }
@@ -277,7 +293,7 @@ func ActiveSet(s *State) map[string]bool {
 			set[id] = true
 		}
 	}
-	for _, id := range lastLandedCandidates(s) {
+	for _, id := range lastTraceableCandidates(s) {
 		set[id] = true
 	}
 	name := func(id string) {
@@ -324,14 +340,20 @@ func ActiveSet(s *State) map[string]bool {
 	return set
 }
 
-func lastLandedCandidates(s *State) map[string]string {
+func lastTraceableCandidates(s *State) map[string]string {
 	out := map[string]string{}
 	for _, e := range s.Events {
 		if e.Operation != OpTrainStep {
 			continue
 		}
-		var step struct{ Step, Revision string }
-		if json.Unmarshal([]byte(e.Evidence), &step) != nil || step.Step != StepLanded || step.Revision == "" {
+		var step struct {
+			Step, Revision string
+			Accepted       bool
+		}
+		if json.Unmarshal([]byte(e.Evidence), &step) != nil {
+			continue
+		}
+		if !(step.Step == StepLanded && step.Revision != "" || step.Step == StepUntraceable && step.Accepted) {
 			continue
 		}
 		if it := s.Items[e.Subject]; it != nil && it.Member != "" {
@@ -350,10 +372,9 @@ func (it *Item) Stub() Stub {
 	return StubOf(it)
 }
 
-func stubItem(it *Item) *Item {
-	st := it.Stub()
+func stubItem(st Stub, digest string) *Item {
 	return &Item{ID: st.ID, Kind: st.Kind, Station: st.Station, Fields: map[string]string{"title": st.Title},
-		Done: it.Done, Cancelled: it.Cancelled, stub: &st, digest: ItemDigest(it)}
+		Done: st.Finished == "done", Cancelled: st.Finished == "cancelled", stub: &st, digest: digest}
 }
 
 func (it *Item) HeldDigest() string {
@@ -366,29 +387,77 @@ func (it *Item) HeldDigest() string {
 func Reduce(s *State) *State {
 	keep := ActiveSet(s)
 	pinned := Pinned(s)
-	r := *s
-	r.Events, r.obsDir = nil, ""
-	r.Items = make(map[string]*Item, len(s.Items))
+	header := *s
+	header.Items = make(map[string]*Item, len(keep))
+	var stubs []Stub
 	for id, it := range s.Items {
 		if keep[id] {
-			r.Items[id] = it
+			header.Items[id] = it
 		} else {
-			r.Items[id] = stubItem(it)
+			stubs = append(stubs, StubOf(it))
 		}
 	}
 	pin := make(map[uint64]bool, len(pinned))
 	for _, seq := range pinned {
 		pin[seq] = true
 	}
-	h := &reduction{index: make([]IndexRow, 0, len(s.Events)), pinned: pinned}
+	index := make([]IndexRow, 0, len(s.Events))
+	var bodies []Event
 	for _, e := range s.Events {
-		h.index = append(h.index, rowOf(e))
+		index = append(index, rowOf(e))
 		if keep[e.Subject] || pin[e.Sequence] {
-			h.bodies = append(h.bodies, e)
+			bodies = append(bodies, e)
 		}
 	}
-	r.reduced = h
+	digests := make(map[string]string, len(stubs))
+	for _, st := range stubs {
+		digests[st.ID] = ItemDigest(s.Items[st.ID])
+	}
+	return held(&header, stubs, digests, index, bodies, pinned)
+}
+
+func Held(header *State, stubs []Stub, index []IndexRow, bodies []Event, pinned []uint64) *State {
+	digests := make(map[string]string, len(stubs))
+	for _, st := range stubs {
+		digests[st.ID] = header.Manifest[st.ID].Item
+	}
+	return held(header, stubs, digests, index, bodies, pinned)
+}
+
+func held(header *State, stubs []Stub, digests map[string]string, index []IndexRow, bodies []Event, pinned []uint64) *State {
+	r := *header
+	r.Events, r.obs = nil, nil
+	r.Items = make(map[string]*Item, len(header.Items)+len(stubs))
+	for id, it := range header.Items {
+		r.Items[id] = it
+	}
+	for _, st := range stubs {
+		r.Items[st.ID] = stubItem(st, digests[st.ID])
+	}
+	r.reduced = &reduction{index: index, bodies: bodies, pinned: pinned}
 	return &r
+}
+
+func (s *State) HeldEvents() []Event { return s.bodies() }
+
+func (s *State) PinnedSequences() []uint64 {
+	if s.reduced != nil {
+		return s.reduced.pinned
+	}
+	return Pinned(s)
+}
+
+func (s *State) HeldItems() (items map[string]*Item, stubs []Stub) {
+	items = make(map[string]*Item, len(s.Items))
+	for id, it := range s.Items {
+		if it.Stubbed() {
+			stubs = append(stubs, it.Stub())
+		} else {
+			items[id] = it
+		}
+	}
+	slices.SortFunc(stubs, func(a, b Stub) int { return cmp.Compare(a.ID, b.ID) })
+	return items, stubs
 }
 
 func (f *Factory) TrainCleaned(actor, id string) error {

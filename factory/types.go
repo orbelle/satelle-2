@@ -59,6 +59,7 @@ type AppliedPolicy struct {
 	Kinds map[string]string
 	// Members maps each declared member to its default workflow ("" none).
 	Members map[string]string
+	Origins map[string]string `json:",omitempty"`
 	// Routes maps member -> story category -> workflow, from the applied
 	// [members.<m>.workflows] tables: a story that names no workflow is
 	// placed by its category before the member's default workflow.
@@ -77,8 +78,11 @@ type AppliedPolicy struct {
 	// OpenLimit is the applied [flow] open_limit: how many stories may be
 	// open before story new by an agent is deferred. Zero (no key) is no
 	// limit; there is no default.
-	OpenLimit      int  `json:",omitempty"`
-	DropStoryFiles bool `json:",omitempty"`
+	OpenLimit      int                    `json:",omitempty"`
+	FlowWindow     string                 `json:",omitempty"`
+	StaleAge       string                 `json:",omitempty"`
+	Kaizen         *kernel.KaizenSettings `json:",omitempty"`
+	DropStoryFiles bool                   `json:",omitempty"`
 	// Requests are the applied Andon policies. Empty means agents cannot ask.
 	Requests kernel.RequestDeclarations `json:",omitempty"`
 	// Hooks are the effective hook modes per harness at apply ([hooks.<h>]
@@ -124,7 +128,8 @@ type State struct {
 	// so that a replica verifies the items it holds without the rest.
 	Manifest Manifest `json:",omitempty"`
 	// Accepted holds advisories an owner accepted, by kernel.Diagnostic.Key.
-	Accepted map[string]Acceptance `json:",omitempty"`
+	Accepted      map[string]Acceptance  `json:",omitempty"`
+	TagPriorities map[string]TagPriority `json:",omitempty"`
 
 	origin Origin // who is writing in this transaction; never stored
 	// upgraded marks a schema 2 file upgraded in memory on load: the next
@@ -134,11 +139,10 @@ type State struct {
 	// transaction. Never stored.
 	clock   func() time.Time
 	entropy io.Reader
-	// obsDir is the hub's observation log directory when the state was read
-	// from the file store on the hub host ("" on a replica or a store that
-	// keeps no log): readers fold its lines with the chain (Observations).
-	obsDir  string
+	obs     ObservationLog
 	reduced *reduction
+
+	unknown unknownMembers
 }
 
 // Origin is where a command comes from: the host and harness session the
@@ -162,9 +166,12 @@ type Item struct {
 	Category string   `json:",omitempty"`
 	// Risk is the story's own risk from its front matter (low, medium or
 	// high; "" for none): part of the effective risk (SPEC 22.3).
-	Risk     string       `json:",omitempty"`
-	Revised  int          `json:",omitempty"`
-	Returned *InboxReturn `json:",omitempty"`
+	Risk        string       `json:",omitempty"`
+	Revised     int          `json:",omitempty"`
+	Unconfirmed *Unconfirmed `json:",omitempty"`
+	Returned    *InboxReturn `json:",omitempty"`
+	Assessing   *Assessing   `json:",omitempty"`
+	Assessed    *ItemRisk    `json:",omitempty"`
 	// Criteria are the item's acceptance criteria, addressed AC1, AC2, ...,
 	// numbered at placement from the section its kind's shape names.
 	Criteria []Criterion `json:",omitempty"`
@@ -191,7 +198,8 @@ type Item struct {
 	Git *StoryGit `json:",omitempty"`
 	// Run is the last session the driver launched for the item and what is
 	// known of its process: the tree is reused only once it is stopped.
-	Run *Run `json:",omitempty"`
+	Run        *Run  `json:",omitempty"`
+	Superseded []Run `json:",omitempty"`
 	// Andon is set on a request item (kind request): the question, its
 	// policy and, once a person answers, the answer.
 	Andon *Andon `json:",omitempty"`
@@ -200,6 +208,8 @@ type Item struct {
 
 	stub   *Stub
 	digest string
+
+	unknown unknownMembers
 }
 
 // Andon is one request raised by an agent or a gate. Status is forwarded
@@ -212,6 +222,10 @@ type Andon struct {
 	Answer, AnsweredBy, Receipt             string
 	Verdict, Screener, Family               string
 	Unscreened                              bool
+	Revision                                string `json:",omitempty"`
+	Station                                 string `json:",omitempty"`
+	Risk                                    string `json:",omitempty"`
+	Cause                                   string `json:",omitempty"`
 }
 
 // AndonOption is one answer a decision request accepts.
@@ -246,6 +260,7 @@ type Lease struct {
 	// lease credential (SPEC 17.3, 22.5 decision 3). "" when the owner
 	// claimed for itself.
 	Dispatcher string `json:",omitempty"`
+	Host       string `json:",omitempty"`
 	// Train marks a release train's lease (ClaimTrain): the driver holding
 	// it works the candidate, and an expired one is simply claimed again.
 	Train bool `json:",omitempty"`

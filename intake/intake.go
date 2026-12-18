@@ -1,7 +1,7 @@
 // Package intake runs the fields-only check of a story's start station at
 // story new (SPEC 11) on a data-only hub: no control checkout, no member
 // command and no Git. It is shared by the satelle binary (through gate) and
-// by satelle-dev, which may not import gate (SPEC 17.1, Appendix J).
+// by satelle-server, which may not import gate (SPEC 17.1, Appendix J).
 package intake
 
 import (
@@ -54,6 +54,10 @@ func Run(ctx context.Context, f *factory.Factory, id string) error {
 	checks := make([]check, 0, len(st.Gates))
 	for _, name := range st.Gates {
 		g := s.Policy.Gates[name]
+		if g.Kind == kernel.AssessKind {
+			checks = append(checks, check{name: name, def: g})
+			continue
+		}
 		if g.Builtin != "fields" {
 			return nil
 		}
@@ -85,7 +89,12 @@ func Run(ctx context.Context, f *factory.Factory, id string) error {
 		r.Mode = kernel.EffectiveMode(mode, flow.Mode, st.Mode, c.def.Mode)
 		r.Gate, r.GateDigest = c.name, Digest(c.name, c.def, "", kernel.Scope{}, c.shape)
 		start := time.Now()
-		output := Fields(&r, c.def, c.shape, it)
+		var output []byte
+		if c.def.Kind == kernel.AssessKind {
+			output = Assessed(&r, it)
+		} else {
+			output = Fields(&r, c.def, c.shape, it)
+		}
 		r.MS = time.Since(start).Milliseconds()
 		sum, err := f.PutBlob(output)
 		if err != nil {
@@ -129,6 +138,15 @@ func Fields(r *factory.CheckResult, def kernel.Gate, shape *kernel.Shape, it *fa
 		return []byte(err.Error())
 	}
 	return nil
+}
+
+func Assessed(r *factory.CheckResult, it *factory.Item) []byte {
+	r.Kind = kernel.AssessKind
+	out, ok := factory.AssessedOutput(it)
+	if !ok {
+		r.Result, r.Cause, r.Exit = "wait", factory.CauseAssessment, -1
+	}
+	return out
 }
 
 // Reject marks r rejected with one finding of class when it has none.

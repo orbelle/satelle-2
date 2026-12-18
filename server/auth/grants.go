@@ -35,7 +35,11 @@ type GrantRecord struct {
 	LastUsed  time.Time `json:"last_used"`
 	// Expires ends a grant issued without a refresh token (a device grant);
 	// a sign-in grant with a refresh token lives while its tokens do.
-	Expires time.Time `json:"expires,omitzero"`
+	Expires    time.Time `json:"expires,omitzero"`
+	ClientID   string    `json:"client_id,omitempty"`
+	ClientName string    `json:"client_name,omitempty"`
+	Factories  []string  `json:"factories,omitempty"`
+	Scope      string    `json:"scope,omitempty"`
 }
 
 // actsAsBinding reports whether g acts as its account's bound principal (a
@@ -187,8 +191,31 @@ func validSecret(secret, prefix string) bool {
 // refused and its grant revoked (ErrRefreshLapsed). Of concurrent
 // redemptions of one token, at most one rotates it.
 func (s *Store) Refresh(secret string) (TokenPair, error) {
+	return s.RefreshFor(secret, nil)
+}
+
+func (s *Store) RefreshFor(secret string, check func(GrantRecord) error) (TokenPair, error) {
 	if !validSecret(secret, RefreshPrefix) {
 		return TokenPair{}, ErrUnknownRefresh
+	}
+	if check != nil {
+		r, ok, err := s.b.refresh(digest(secret))
+		if err != nil {
+			return TokenPair{}, err
+		}
+		if !ok {
+			return TokenPair{}, ErrUnknownRefresh
+		}
+		g, err := s.readGrant(r.Grant)
+		if errors.Is(err, ErrUnknownGrant) {
+			return TokenPair{}, ErrUnknownRefresh
+		}
+		if err != nil {
+			return TokenPair{}, err
+		}
+		if err := check(g); err != nil {
+			return TokenPair{}, err
+		}
 	}
 	now := s.now().UTC()
 	r, ok, err := s.b.rotateRefresh(digest(secret), now)
@@ -206,13 +233,13 @@ func (s *Store) Refresh(secret string) (TokenPair, error) {
 		return TokenPair{}, err
 	}
 	if !r.Rotated.IsZero() {
-		if _, err := s.b.revokeSignIn(g.ID); err != nil {
+		if _, err := s.revoke(g.ID); err != nil {
 			return TokenPair{}, err
 		}
 		return TokenPair{}, ErrRefreshReused
 	}
 	if !now.Before(r.Expires) {
-		if _, err := s.b.revokeSignIn(g.ID); err != nil {
+		if _, err := s.revoke(g.ID); err != nil {
 			return TokenPair{}, err
 		}
 		return TokenPair{}, ErrRefreshLapsed
@@ -279,7 +306,7 @@ func (s *Store) RevokeToken(secret string) (bool, error) {
 	if err != nil || id == "" {
 		return false, err
 	}
-	return s.b.revokeSignIn(id)
+	return s.revoke(id)
 }
 
 // Grants lists every live grant, oldest first: a sign-in names its
@@ -313,7 +340,7 @@ func (s *Store) Grants() ([]GrantRecord, error) {
 	return all, nil
 }
 
-// The hub.Grants of satelle-dev: /v1/grants lists and revokes these.
+// The hub.Grants of satelle-server: /v1/grants lists and revokes these.
 
 // ListGrants is Grants as the hub serves it.
 func (s *Store) ListGrants() ([]hub.GrantInfo, error) {
@@ -323,7 +350,8 @@ func (s *Store) ListGrants() ([]hub.GrantInfo, error) {
 	}
 	out := make([]hub.GrantInfo, len(all))
 	for i, g := range all {
-		out[i] = hub.GrantInfo{ID: g.ID, Principal: g.Principal, Kind: g.Kind, Host: g.Host, Created: g.Created, LastUsed: g.LastUsed}
+		out[i] = hub.GrantInfo{ID: g.ID, Principal: g.Principal, Kind: g.Kind, Host: g.Host, Created: g.Created, LastUsed: g.LastUsed,
+			ClientID: g.ClientID, ClientName: g.ClientName, Factories: g.Factories, Scope: g.Scope}
 	}
 	return out, nil
 }
@@ -334,7 +362,7 @@ func (s *Store) RevokeGrant(id string) error {
 	if !grantID.MatchString(id) {
 		return hub.ErrNoGrant
 	}
-	ok, err := s.b.revokeSignIn(id)
+	ok, err := s.revoke(id)
 	if err != nil {
 		return err
 	}
@@ -344,10 +372,7 @@ func (s *Store) RevokeGrant(id string) error {
 	return nil
 }
 
-var (
-	_ hub.KindAuthenticator = (*Store)(nil)
-	_ hub.Grants            = (*Store)(nil)
-)
+var _ hub.KindAuthenticator = (*Store)(nil)
 
 func (s *Store) AccountGrants(account string) ([]GrantRecord, error) {
 	all, err := s.Grants()
@@ -378,7 +403,7 @@ func (s *Store) RevokeAccountGrant(account, id string) error {
 	if _, err := s.AccountGrant(account, id); err != nil {
 		return err
 	}
-	if _, err := s.b.revokeSignIn(id); err != nil {
+	if _, err := s.revoke(id); err != nil {
 		return err
 	}
 	return nil

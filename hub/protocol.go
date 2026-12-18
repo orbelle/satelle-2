@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/factory"
@@ -13,7 +14,22 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const Protocol = 1
+const Protocol = 2
+
+const OldestProtocol = 1
+
+func servedProtocol(header string, oldest int) (int, error) {
+	v, err := strconv.Atoi(header)
+	switch {
+	case header == "":
+		return Protocol, nil
+	case err != nil || v < 1 || v > Protocol:
+		return Protocol, fmt.Errorf("protocol mismatch: client %s, hub %d", header, Protocol)
+	case v < oldest:
+		return v, fmt.Errorf("protocol %d is no longer served: this hub speaks protocol %d; upgrade satelle on this machine to a build of protocol %d (satelle update)", v, Protocol, Protocol)
+	}
+	return v, nil
+}
 
 // OpUpgradeOverdue asks the hub to hold a candidate whose upgrade was not
 // settled within the infrastructure bound (factory.HoldOverdueUpgrade).
@@ -58,17 +74,26 @@ type Event struct {
 
 type Reply struct {
 	Protocol int `json:"protocol"`
+	Commands int `json:"commands,omitempty"`
 	Position
-	Principal  string         `json:"principal"`
-	State      *factory.State `json:"state,omitempty"`
-	Events     []Event        `json:"events,omitempty"`
-	Prev       string         `json:"prev,omitempty"`
-	Result     *Result        `json:"result,omitempty"`
-	Identity   *Identity      `json:"identity,omitempty"`
-	Grants     []GrantInfo    `json:"grants,omitempty"`
-	Invitation *Invitation    `json:"invitation,omitempty"`
-	Members    []Member       `json:"members,omitempty"`
-	Error      string         `json:"error,omitempty"`
+	Principal    string         `json:"principal"`
+	Integrity    string         `json:"integrity,omitempty"`
+	State        *factory.State `json:"state,omitempty"`
+	Events       []Event        `json:"events,omitempty"`
+	Prev         string         `json:"prev,omitempty"`
+	Result       *Result        `json:"result,omitempty"`
+	Identity     *Identity      `json:"identity,omitempty"`
+	Grants       []GrantInfo    `json:"grants,omitempty"`
+	Info         *HubInfo       `json:"info,omitempty"`
+	Invitation   *Invitation    `json:"invitation,omitempty"`
+	Members      []Member       `json:"members,omitempty"`
+	Active       *ActiveFold    `json:"active,omitempty"`
+	Item         *factory.Item  `json:"item,omitempty"`
+	Digest       string         `json:"digest,omitempty"`
+	Blobs        []BlobRef      `json:"blobs,omitempty"`
+	Observations *ObserveReport `json:"observations,omitempty"`
+	Error        string         `json:"error,omitempty"`
+	Now          int64          `json:"now,omitempty"`
 }
 
 type Result struct {
@@ -76,8 +101,13 @@ type Result struct {
 	Tokens  []factory.Token      `json:"tokens,omitempty"`
 	Applied *factory.ApplyReport `json:"applied,omitempty"`
 	factory.Result
-	Presented *factory.Presentation `json:"presented,omitempty"`
-	Warning   string                `json:"warning,omitempty"`
+	Presented   *factory.Presentation       `json:"presented,omitempty"`
+	Warning     string                      `json:"warning,omitempty"`
+	Wrote       bool                        `json:"wrote,omitempty"`
+	Unavailable *factory.Unavailable        `json:"unavailable,omitempty"`
+	Results     []factory.CheckResult       `json:"results,omitempty"`
+	Improvement *factory.ImprovementOutcome `json:"improvement,omitempty"`
+	Imported    []factory.ImportOutcome     `json:"imported,omitempty"`
 }
 
 type Command struct {
@@ -92,6 +122,7 @@ type Command struct {
 	// Expected is a precondition, never the source of identity.
 	Expected    string             `json:"expected,omitempty"`
 	Story       *factory.StoryFile `json:"story,omitempty"`
+	Imports     []factory.Import   `json:"imports,omitempty"`
 	Member      string             `json:"member,omitempty"`
 	Station     string             `json:"station,omitempty"`
 	Interactive bool               `json:"interactive,omitempty"`
@@ -116,9 +147,18 @@ type Command struct {
 	Workflow string             `json:"workflow,omitempty"`
 	Train    *factory.TrainStep `json:"train,omitempty"`
 	// SupersededBy names the story that supersedes a cancelled one (story.cancel).
-	SupersededBy string `json:"superseded_by,omitempty"`
-	WhenClear    bool   `json:"when_clear,omitempty"`
-	Main         string `json:"main,omitempty"`
+	SupersededBy string    `json:"superseded_by,omitempty"`
+	WhenClear    bool      `json:"when_clear,omitempty"`
+	Selection    string    `json:"selection,omitempty"`
+	Dispatched   bool      `json:"dispatched,omitempty"`
+	Act          *Act      `json:"act,omitempty"`
+	Main         string    `json:"main,omitempty"`
+	Seeded       *Position `json:"seeded,omitempty"`
+	Host         string    `json:"host,omitempty"`
+	Add          []string  `json:"add,omitempty"`
+	Remove       []string  `json:"remove,omitempty"`
+	Tag          string    `json:"tag,omitempty"`
+	Level        string    `json:"level,omitempty"`
 }
 
 func (c Command) Blobs() []string {
@@ -130,11 +170,22 @@ func (c Command) Blobs() []string {
 	}
 	add(c.Tree)
 	add(c.Evidence)
+	for _, in := range c.Imports {
+		add(in.History)
+		for _, a := range in.Attachments {
+			add(a.SHA256)
+		}
+	}
 	if c.Train != nil {
 		add(c.Train.Evidence)
 		add(c.Train.Output)
 		for _, r := range c.Train.Results {
 			add(r.Output)
+		}
+	}
+	for _, sum := range c.actBlobs() {
+		if !slices.Contains(out, sum) {
+			out = append(out, sum)
 		}
 	}
 	return out
@@ -163,6 +214,8 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		}
 		st := *c.Story
 		r.Result, err = f.NewStory(actor, st)
+	case factory.OpStoryImport:
+		r.Imported, err = f.ImportStories(actor, c.Imports)
 	case factory.OpStoryRevise:
 		if c.Story == nil {
 			return r, errors.New("missing story")
@@ -175,7 +228,7 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 	case factory.OpStoryCancel:
 		err = f.CancelStory(actor, id, c.Evidence, c.SupersededBy)
 	case factory.OpClaim:
-		r.Item, err = f.Claim(actor, factory.Claim{Item: id, Member: c.Member, Station: c.Station, Interactive: c.Interactive, For: c.For})
+		r.Item, err = f.Claim(actor, factory.Claim{Item: id, Member: c.Member, Station: c.Station, Interactive: c.Interactive, For: c.For, Selection: c.Selection})
 		if err == nil {
 			r.ID = r.Item.ID
 			r.LeaseSeconds = factory.LeaseSeconds
@@ -216,22 +269,18 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 			return r, errors.New("missing observation")
 		}
 		err = f.RecordLate(actor, *c.Observation)
-	case factory.OpLaunch:
+	case factory.OpLaunch, factory.OpRunState:
+		if c.Dispatched {
+			return c.applyDriver(f)
+		}
+		if c.Op == factory.OpRunState {
+			return c.applyRunState(f, actor)
+		}
 		var run factory.Run
 		if err := json.Unmarshal([]byte(c.Evidence), &run); err != nil {
 			return r, fmt.Errorf("session.launch: %w", err)
 		}
 		err = f.LaunchInteractive(actor, id, n, run)
-	case factory.OpRunState:
-		var st struct {
-			State string `json:"state"`
-			Pid   int    `json:"pid"`
-			Why   string `json:"why"`
-		}
-		if err := json.Unmarshal([]byte(c.Evidence), &st); err != nil {
-			return r, fmt.Errorf("session.state: %w", err)
-		}
-		_, err = f.SetOwnRunState(actor, id, n, st.State, st.Pid, st.Why)
 	case "lease.orphan":
 		err = f.RecordOrphan(actor, id, n, c.Revision, c.Branch)
 	case "replica.diverged":
@@ -257,6 +306,14 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		r.Applied = &factory.ApplyReport{Revision: p.Revision, Pending: &p}
 	case factory.OpPark:
 		err = f.Park(actor, id, c.Evidence)
+	case factory.OpStoryTag:
+		r.Item, err = f.TagStory(actor, id, c.Add, c.Remove)
+	case factory.OpStoryConfirm:
+		r.Result, err = f.ConfirmStory(actor, id)
+	case factory.OpPrioritySet:
+		_, err = f.SetTagPriority(actor, c.Tag, c.Level)
+	case factory.OpPriorityClear:
+		_, err = f.ClearTagPriority(actor, c.Tag)
 	case factory.OpUnpark:
 		r.Result, err = f.UnparkItem(actor, id, c.Evidence)
 	case factory.OpReturn:
@@ -291,10 +348,30 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		}
 	case OpUpgradeOverdue:
 		_, err = f.HoldOverdueUpgrade(actor, id)
+	case OpHubRetire:
+		if c.Seeded == nil {
+			return r, errors.New("hub retire names the seeded head")
+		}
+		err = f.RetireHosted(actor, c.Seeded.Hub, factory.Head{Seq: c.Seeded.Head.Seq, Hash: c.Seeded.Head.Hash}, c.Host)
+	case factory.OpContainment:
+		_, err = f.HoldContained(id, n, c.Evidence)
 	case factory.OpTrainCleaned:
 		err = f.TrainCleaned(actor, id)
 	default:
-		err = fmt.Errorf("operation %q not allowed at the hub", c.Op)
+		return c.applyDriver(f)
 	}
+	return r, err
+}
+
+func (c Command) applyRunState(f factory.Factory, actor string) (r Result, err error) {
+	var st struct {
+		State string `json:"state"`
+		Pid   int    `json:"pid"`
+		Why   string `json:"why"`
+	}
+	if err := json.Unmarshal([]byte(c.Evidence), &st); err != nil {
+		return r, fmt.Errorf("session.state: %w", err)
+	}
+	_, err = f.SetOwnRunState(actor, c.Item, c.Epoch, st.State, st.Pid, st.Why)
 	return r, err
 }

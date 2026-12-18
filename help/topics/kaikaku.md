@@ -16,8 +16,11 @@ changes nothing live: hooks and gates read the applied revision with git show.
   the policy writer. Once it has one, a person running policy apply with no item is refused: process changes are
   items on that workflow (propose -> validate -> review -> land -> apply). The apply station's declared action is
   satelle policy apply of the merged control-branch tip. It is judged by the policy in force. Until the driver
-  performs the agent-less land and apply stations, a person with role owner does: satelle land ITEM, then
-  satelle policy apply with SATELLE_ITEM. An agent is refused.
+  performs the agent-less land and apply stations, a person with role owner does, or an agent principal with
+  role orchestrator for an item that passed every gate and that it did not perform or review: satelle land
+  ITEM, then satelle policy apply with SATELLE_ITEM. Any other agent is refused. The driver's own wait at the
+  apply station (the apply action is not built yet, naming SATELLE_ITEM=ITEM satelle policy apply REV
+  --when-clear) does not stop that apply; a wait on a gate, the andon cord or a hold does, and is named.
 - Weakening: the validate station's weakening check compares, per station of every workflow, the applied
   policy's gate sets and modes with the revision's, and reports each gate removed (also when its station is
   still declared but no longer on the workflow's route), weakened (another command or builtin, a wider scope,
@@ -38,18 +41,21 @@ changes nothing live: hooks and gates read the applied revision with git show.
   prefix of a kind with items stays refused.
 - Applying when clear: a story presented and waiting on its gates under the applied policy would be stranded by
   a new one, so a plain policy apply then refuses and names --when-clear. satelle policy apply REV --when-clear,
-  or the apply station meeting such stories, records policy.pending naming the revision and the stories it waits
-  for, returns at once and applies nothing. While it stands the driver starts no gate run or review for anything
-  else and opens no candidate; the gate runs of the stories it waits for finish beside the sweep and advance
-  them, and the driver applies the revision (by satelle, with waited_ms and requested_by) in the first sweep in
-  which none remains and none of its gate runs or reviews is still running; the last to finish wakes it. A
-  presentation made while it waits is held, then re-presented under the new policy. A parked or held story never
-  blocks the apply; it is re-presented under the applied policy when unparked or recovered. satelle status and
-  satelle show print the pending revision and the stories in the way. Past [driver] apply_wait (default 30m) the
-  driver records one andon.apply_overdue naming them and keeps waiting; an owner withdraws the pending apply with
-  satelle policy apply --cancel [--why REASON] (policy.pending.cancel) and gate runs resume. A source that cannot
-  be read, or a story still in the way when the driver tries, leaves it pending for the next sweep; only a
-  revision the apply refuses (or one already applied) drops it, with the reason.
+  or the apply station meeting stories waiting on gates, records policy.pending naming the revision and the
+  stories it waits for, returns at once and applies nothing. A story waits on its gates while its presentation,
+  made before the pending apply, stands at the station it was presented at or has moved on to a station whose
+  check gates or rebase the driver runs; a review station does not count. Those gate runs start and finish under
+  the policy they were presented under, and the driver applies the revision (by satelle, with waited_ms and
+  requested_by) in the first sweep in which none remains and none of its gate runs is still running, whether or
+  not reviews are in flight; the last gate run to finish wakes it. Gate runs and reviews of anything presented
+  after it are paused and no candidate opens; a presentation made while it waits is re-presented under the new
+  policy. A parked or held story never blocks the apply; it is re-presented under the applied policy when
+  unparked or recovered. satelle status, satelle show and a repeated satelle policy apply print the pending
+  revision and the same stories in the way. Past [driver] apply_wait (default 10m) the driver records one
+  andon.apply_overdue naming them, status shows the apply overdue, and it keeps waiting; an owner withdraws the
+  pending apply with satelle policy apply --cancel [--why REASON] (policy.pending.cancel) and gate runs resume. A
+  source that cannot be read, or a story still in the way when the driver tries, leaves it pending for the next
+  sweep; only a revision the apply refuses (or one already applied) drops it, with the reason.
 
 - Generated harness files: .claude/settings.json and .satelle/harness/claude.manifest are generated from the
   policy and tracked, so they belong to the change that changes the policy. The order of a policy change is:
@@ -79,7 +85,7 @@ name = "my-repo"
 origin = "git@github.com:me/my-repo.git"
 
 [members.self.commands]
-validate = "satelle validate --rev"
+validate = "satelle validate --rev HEAD"
 land = "sh {scripts}/land.sh"
 
 [jidoka]
@@ -156,6 +162,19 @@ next = "done"
 terminal = true
 ~~~
 
+COMPATIBILITY
+
+A kernel release must not stop a factory's process route. A new validation rule that rejects a policy the
+previous release accepted is a tightening: it is reported as an advisory naming the release in which it becomes an
+error ("ambiguous-selection: ...; an error from release 2.4.0"), so validate, the validate gate and policy apply
+still pass and the owner migrates the policy through a process story in time. The kernel's tests hold every
+tightening to a later release than the current one, and validate the reference packs and the policy fixtures of
+the previous release (policy/testdata/compat/RELEASE) with no error that release did not report. Two checks guard
+the factory as well: a kernel candidate's integration gate runs satelle validate --candidate on the applied policy
+(satelle help release, A KERNEL CANDIDATE), and satelle serve does not reload onto a build that rejects it (satelle
+help workflows, DRIVER SELF-RELOAD). When the applied policy has an error under the running build, satelle status
+and satelle factory doctor say so on their first lines (POLICY INVALID) with each diagnostic and its repair.
+
 EXAMPLE
 
     satelle principal add claude --kind agent --roles developer
@@ -174,7 +193,8 @@ Without --when-clear it refuses while a story waits on its gates under the appli
 --when-clear; with it, or at the apply station, it records a pending apply instead. While one is pending, another
 apply of a different revision, or with no flag, is refused until it is applied or cancelled.
 After that, only an item at the apply station applies, and only the revision its land station recorded.
-Until the driver performs these stations, a person with role owner does. satelle land ITEM runs the member's
+Until the driver performs these stations, a person with role owner does, or role orchestrator under the same
+conditions as above. satelle land ITEM runs the member's
 land command from the applied policy (item id as $1 and SATELLE_ITEM; {scripts}, shell-quoted, and SATELLE_SCRIPTS
 name a private copy of the applied revision's .satelle/scripts, read from Git and never from the working tree, so an
 uncommitted or checked-out edit to a script never runs; a symlink or a path leaving the directory refuses the

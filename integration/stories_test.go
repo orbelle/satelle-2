@@ -167,7 +167,7 @@ func TestStoryFormatTemplateIntakeAndList(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{nil, []string{early, goodID, badID, legacy}},
+		{nil, []string{legacy, badID, goodID, early}},
 		{[]string{"--tag", "surface:cli"}, []string{goodID}},
 		{[]string{"--tag", "surface:tui", "--tag", "priority:high"}, []string{badID}},
 		{[]string{"--tag", "surface:tui", "--tag", "surface:cli"}, nil},
@@ -259,6 +259,9 @@ func TestPreS09LedgerKeepsStoryIdentity(t *testing.T) {
 		}
 		if mustRead(t, filepath.Join(runtime, "state.json")) != ledgerBytes {
 			t.Fatalf("%v: a refused duplicate changed the ledger", args)
+		}
+		if _, err := os.Stat(filepath.Join(runtime, factory.LedgerDB)); !os.IsNotExist(err) {
+			t.Fatalf("%v: AC12: a command moved state.json to ledger.db: %v", args, err)
 		}
 	}
 	if mustRead(t, filepath.Join(repo, "stories", "copy.md")) != story {
@@ -354,7 +357,18 @@ func TestStoryNewMintsEveryID(t *testing.T) {
 	if s, err := factory.ReadSnapshot(runtime); err != nil || s.Items[id] == nil {
 		t.Fatalf("AC1: %s not raised: %v", id, err)
 	}
-	ledgerBytes := mustRead(t, filepath.Join(runtime, "state.json"))
+	ledger := func() string {
+		s, err := factory.ReadSnapshot(runtime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	ledgerBytes := ledger()
 
 	// AC2 and AC4: an id the ledger lacks, or a malformed one, exits 1 with
 	// the same message; neither the ledger nor the file changes.
@@ -369,7 +383,7 @@ func TestStoryNewMintsEveryID(t *testing.T) {
 		if !strings.Contains(out, "ids are minted by Satelle") || !strings.Contains(out, "remove the id line") {
 			t.Fatalf("AC2/AC4 %q: %s", chosen, out)
 		}
-		if mustRead(t, filepath.Join(runtime, "state.json")) != ledgerBytes || mustRead(t, path) != text {
+		if ledger() != ledgerBytes || mustRead(t, path) != text {
 			t.Fatalf("AC2/AC4 %q: a refused story was recorded or its file edited", chosen)
 		}
 	}
@@ -379,7 +393,7 @@ func TestStoryNewMintsEveryID(t *testing.T) {
 	if out := c.expect(2, repo, "story", "new", again); !strings.Contains(out, "already raised") || !strings.Contains(out, id) || !strings.Contains(out, `"Minted"`) {
 		t.Fatalf("AC3: %s", out)
 	}
-	if mustRead(t, filepath.Join(runtime, "state.json")) != ledgerBytes {
+	if ledger() != ledgerBytes {
 		t.Fatal("AC3: a refused duplicate changed the ledger")
 	}
 

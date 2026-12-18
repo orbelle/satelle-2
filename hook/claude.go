@@ -21,13 +21,6 @@
 //     script are still seen individually; direct filesystem writes from the
 //     script (node fs, child processes it spawns itself) are not. doctor --live
 //     must confirm the REPL input field per Claude Code version (appendix E).
-//   - The mode is the applied policy's, per harness (SPEC 10.1): [hooks.claude]
-//     mode over the top-level mode. In observe mode nothing is refused and no
-//     decision is printed: emitting permissionDecision "allow" would skip the
-//     user's own permission prompts, which Satelle must not do. In enforce mode
-//     a refused file-tool write prints permissionDecision "deny" (never exit 2)
-//     and every other call still prints nothing. A person's escape (SPEC 10.3)
-//     in the ledger turns enforce back into observe for its window.
 package hook
 
 import (
@@ -61,6 +54,7 @@ type Input struct {
 	Reason    string          `json:"reason"`
 	ToolName  string          `json:"tool_name"`
 	ToolInput json.RawMessage `json:"tool_input"`
+	ToolUseID string          `json:"tool_use_id"`
 }
 
 type toolInput struct {
@@ -129,11 +123,28 @@ type Env struct {
 	// Probe is the nonce of a doctor --agents --live probe (SATELLE_PROBE):
 	// the hook records the session it saw (runtime/probes/NONCE.json) and
 	// does nothing else: it binds no lease and records no event.
-	Probe  string
-	Member string
-	Item   string
-	Budget time.Duration
-	Update func() string
+	Probe        string
+	Principal    string
+	Member       string
+	Item         string
+	Budget       time.Duration
+	Orchestrator OrchestratorSession
+	Update       func() string
+	HostChecks   func() []string
+}
+
+type OrchestratorSession struct {
+	Harness, Revision string
+}
+
+func (o OrchestratorSession) Active() bool { return o.Harness != "" }
+
+func (o OrchestratorSession) Context() string {
+	rev := o.Revision
+	if rev == "" {
+		rev = "unknown"
+	}
+	return fmt.Sprintf("This session is the factory's orchestrator, started by satelle orchestrate on harness %s with the orchestrator settings of applied revision %s: it raises and routes work, launches and supervises agent sessions and the driver, and never performs a station's work itself.", o.Harness, short(rev))
 }
 
 // Launch is a launched session's identity.
@@ -178,12 +189,9 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 	if e.Probe != "" {
 		return nil, recordProbe(e, event, in)
 	}
-	if e.Member != "" && event == "PreToolUse" {
-		return nil, nil
-	}
 	f, err := replica.Open(e.runtime())
 	if err != nil {
-		return nil, fmt.Errorf("ledger: %w", err)
+		return unopenedLedger(e, event, fmt.Errorf("ledger: %w", err))
 	}
 	f.Origin = factory.Origin{Host: e.Host, Session: in.SessionID}
 	f.Clock = e.Now
@@ -226,6 +234,22 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 	return nil, fmt.Errorf("unknown event %q", event)
 }
 
+func unopenedLedger(e Env, event string, err error) ([]byte, error) {
+	if event != "SessionStart" || e.HostChecks == nil {
+		return nil, err
+	}
+	lines := e.HostChecks()
+	if len(lines) == 0 {
+		return nil, err
+	}
+	context := fmt.Sprintf("Satelle governs this repository, but this host cannot open its ledger (%v).\n%s\n", err, strings.Join(lines, "\n"))
+	out, oerr := output(event, context)
+	if oerr != nil {
+		return nil, err
+	}
+	return out, err
+}
+
 type handler struct {
 	Env
 	in Input
@@ -258,6 +282,7 @@ type session struct {
 	Files                       []string
 	ContextSent                 bool
 	LastStory                   string
+	Principal                   string `json:",omitempty"`
 	Recorded                    bool
 	Gap                         string `json:",omitempty"`
 }
@@ -323,7 +348,7 @@ func (h *handler) open() (*session, error) {
 		return s, err
 	}
 	s = &session{Harness: "claude", Session: h.in.SessionID, Host: h.Host, Cwd: h.in.Cwd, Source: h.in.Source,
-		Start: h.stamp(), StartHEAD: h.git("rev-parse", "HEAD"), LastEvent: h.stamp()}
+		Start: h.stamp(), StartHEAD: h.git("rev-parse", "HEAD"), LastEvent: h.stamp(), Principal: h.Principal}
 	return s, nil
 }
 
@@ -609,6 +634,12 @@ func (h *handler) context(full bool) string {
 		}
 		line("Jidoka: stop abnormal work at its source; a gate failure or scope breach holds only the affected item, with evidence.")
 		line("Kaikaku: change the process itself as governed work; workflows, gates and skills change through an item judged by the policy in force.")
+		if h.Orchestrator.Active() {
+			line("%s", h.Orchestrator.Context())
+		}
+		if bnd, err := h.boundary(); err == nil {
+			line("%s Host setup and work across factories belong to a session started outside every factory.", bnd.Containment().Line())
+		}
 	}
 	branch, head := h.git("rev-parse", "--abbrev-ref", "HEAD"), h.git("rev-parse", "--short", "HEAD")
 	changed := 0
@@ -639,9 +670,7 @@ func (h *handler) context(full bool) string {
 		line("Policy: revision %s, mode %s; workflows: %s.", short(pol.rev), hookMode(pol.p), strings.Join(wf, ", "))
 	}
 	if state != nil {
-		// The chain's session.seen events and the hub's observation log's
-		// (a replica has the chain's alone).
-		seen, _ := state.CountObserved(factory.OpSessionSeen)
+		seen, _ := state.SessionsRecorded()
 		line("Ledger: %d stories, %d sessions recorded.", len(state.Stories()), seen)
 		switch b := h.b; {
 		case b.Item != nil:
@@ -656,6 +685,12 @@ func (h *handler) context(full bool) string {
 			line("The lease on this worktree (story %s) has lapsed or been fenced; claim the story again before writing.", b.Leased)
 		default:
 			line("This session is bound to no story: no live lease covers this checkout (satelle open ITEM starts one in a story worktree).")
+			line("%s", h.principalLine(state))
+		}
+	}
+	if full && h.HostChecks != nil {
+		for _, failed := range h.HostChecks() {
+			line("%s", failed)
 		}
 	}
 	if full {
@@ -668,6 +703,17 @@ func (h *handler) context(full bool) string {
 		b.WriteString(h.constitution(pol, state, b.Len()))
 	}
 	return b.String()
+}
+
+func (h *handler) principalLine(state *factory.State) string {
+	p, declared := state.Authority[h.Principal]
+	switch {
+	case h.Principal == "":
+		return "No agent principal is declared for this session (SATELLE_PRINCIPAL): guarded commands are refused here, never run as the host's person; satelle help commands names each one's least role."
+	case !declared || p.Person:
+		return fmt.Sprintf("SATELLE_PRINCIPAL names %q, which is not a declared agent principal: guarded commands are refused here until a person declares it from their own terminal (satelle principal add %s --kind agent --roles orchestrator; an agent session cannot).", h.Principal, h.Principal)
+	}
+	return fmt.Sprintf("Outside a lease this session acts as agent principal %s (roles %s): the ledger records its commands as %s.", h.Principal, strings.Join(p.Roles, ", "), h.Principal)
 }
 
 const constitutionBudget = 3 * time.Second
@@ -782,23 +828,30 @@ func hookMode(p *policy.Policy) kernel.Mode {
 	return kernel.EffectiveMode(p.Mode, p.Hooks["claude"].Mode)
 }
 
+var shellTools = map[string]bool{"Bash": true, "REPL": true}
+
 var fileWriteTools = map[string]bool{"Write": true, "Edit": true, "MultiEdit": true, "NotebookEdit": true}
 
 func (h *handler) preToolUse() ([]byte, error) {
-	if !fileWriteTools[h.in.ToolName] {
-		// Bash and REPL (Code Mode) inputs are shell text and JavaScript source.
-		// Neither names the paths it writes, and Satelle does not parse either
-		// (SPEC 9.1), so there is nothing to decide here. Reads, searches and
-		// MCP tools are not refused by any rule.
-		return nil, nil
+	if shellTools[h.in.ToolName] {
+		return nil, h.recordListing()
 	}
-	pol := h.policy()
-	if pol.p == nil {
-		return nil, pol.err // blank install: Satelle refuses nothing
+	if !fileWriteTools[h.in.ToolName] {
+		return nil, nil
 	}
 	var ti toolInput
 	if err := json.Unmarshal(h.in.ToolInput, &ti); err != nil {
 		return nil, err
+	}
+	if out, refused, err := h.outsideBoundary(firstNonEmpty(ti.FilePath, ti.NotebookPath)); refused || err != nil {
+		return out, err
+	}
+	if h.Member != "" {
+		return nil, nil
+	}
+	pol := h.policy()
+	if pol.p == nil {
+		return nil, pol.err
 	}
 	var checks []string
 	r := decide(h.Root, h.in.Cwd, firstNonEmpty(ti.FilePath, ti.NotebookPath), h.b, pol.p, func(rule string) { checks = append(checks, rule) })
@@ -844,6 +897,44 @@ func (h *handler) preToolUse() ([]byte, error) {
 		return Deny(r.Text()), nil
 	}
 	return nil, nil
+}
+
+func (h *handler) outsideBoundary(target string) ([]byte, bool, error) {
+	if target == "" {
+		return nil, false, nil
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(h.in.Cwd, target)
+	}
+	b, err := h.boundary()
+	if err != nil {
+		return nil, false, err
+	}
+	target = resolveExisting(target)
+	if b.Contains(target) {
+		return nil, false, nil
+	}
+	r := b.refusal(target)
+	subject := h.in.SessionID
+	switch {
+	case h.b.Item != nil:
+		subject = h.b.Item.ID
+	case h.b.Leased != "":
+		subject = h.b.Leased
+	}
+	evidence := map[string]any{
+		"checks": []string{RuleOutsideFactory}, "harness": "claude", "tool": h.in.ToolName, "path": r.Path, "rule": r.Rule,
+		"reason": r.Reason, "instead": r.Instead, "boundary": b.Roots(), "mode": "every", "sees": "file path, not bytes"}
+	if rev, err := h.Applied(); err == nil && rev != "" {
+		evidence["policy"] = rev
+	}
+	if h.b.Item != nil {
+		evidence["epoch"] = h.b.Item.Lease.Epoch
+	}
+	if _, err := h.f.Observe(factory.OpRefused, subject, evidence, false); err != nil {
+		fmt.Fprintf(os.Stderr, "satelle: the refusal could not be recorded: %v\n", err)
+	}
+	return Deny(r.Text()), true, nil
 }
 
 // mode is the mode a refusal on subject runs in: the applied policy's claude

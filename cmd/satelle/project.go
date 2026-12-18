@@ -15,6 +15,8 @@ import (
 )
 
 const projectIgnores = `/runtime/
+/runtime.local.bak/
+/.runtime-restore/
 /hooks/
 /logs/
 /deployed.version
@@ -125,6 +127,9 @@ func initBlocked(root, project string) error {
 		settings = true
 	}
 	state, stateErr := factory.ReadSnapshot(filepath.Join(project, "runtime"))
+	if factory.IsNewerLedger(stateErr) {
+		return stateErr
+	}
 	if settings && stateErr == nil && state.Schema == factory.Schema {
 		return fmt.Errorf("%s is already initialised (ledger schema %d, hub %s); nothing to do: try satelle status --json or satelle help start", where, state.Schema, state.HubID)
 	}
@@ -137,13 +142,12 @@ func initBlocked(root, project string) error {
 		}
 		if tracked(filepath.Dir(project), filepath.Join(project, "satelle.toml")) {
 			return fmt.Errorf(`%s is an existing factory's control checkout on a new host (satelle.toml is tracked; there is no ledger here), so init made no changes: init creates a new factory with a new ledger and a new satelle.toml.
-Either path, by which is true:
-  Join the existing hub (the factory already runs elsewhere):
-    1. satelle login URL   (or satelle hub join URL --token-file FILE): join the factory's hub
-    2. satelle factory setup --clone   member checkouts and harness rules; it prints what is left for a person
-    3. satelle factory doctor   checks the host
-  First host (no ledger exists anywhere yet: moved from Satelle 1.x, or authored on a branch):
-    1. satelle init --first-ledger   creates the factory's first ledger here from the tracked substrate, you as owner, and prints the next commands`, where)
+Set this host up instead:
+  satelle factory setup   does every step from what the repository declares: it joins the hub satelle.toml names (after satelle login URL),
+    or on the factory's first host creates the first ledger, grants the declared [principals], applies the policy at the control branch,
+    clones the members, installs the harness rules and runs the doctor, one line per step
+  Join a hub satelle.toml does not name: satelle login URL (or satelle hub join URL --token-file FILE), then satelle factory setup
+  First ledger by hand: satelle init --first-ledger   creates it here from the tracked substrate, you as owner, and prints the next commands`, where)
 		}
 	}
 	var held []string
@@ -161,7 +165,7 @@ Either path, by which is true:
 	case stateErr == nil:
 		ledger = fmt.Sprintf(" runtime/ holds a schema %d ledger; it stays readable with satelle -dir %s status.", state.Schema, filepath.Join(project, "runtime"))
 	case !errors.Is(stateErr, os.ErrNotExist):
-		ledger = fmt.Sprintf(" runtime/state.json is unreadable: %v.", stateErr)
+		ledger = fmt.Sprintf(" runtime/'s ledger is unreadable: %v.", stateErr)
 	}
 	if !settings {
 		ledger += " There is no satelle.toml, so this is not a schema 3 install."
@@ -281,31 +285,33 @@ func readSettings(project string) (*settings, error) {
 }
 
 func projectPaths(op string) (string, string, error) {
-	root, err := os.Getwd()
+	dir, declaration, _, err := governedPaths(op)
+	return dir, declaration, err
+}
+
+func governedPaths(op string) (string, string, governed, error) {
+	start, err := factoryStart()
 	if err != nil {
-		return "", "", err
+		return "", "", governed{}, err
 	}
-	project, err := findProject(root)
+	g, err := resolveFactory(start)
 	if err != nil {
-		return "", "", err
+		return "", "", governed{}, err
 	}
-	if project == "" {
-		return "", "", errors.New("no .satelle project found; use init, -dir or -server")
-	}
-	dir := filepath.Join(project, "runtime")
+	dir := filepath.Join(g.project, "runtime")
 	if op != "diagnose" {
 		info, err := os.Lstat(dir)
 		if errors.Is(err, os.ErrNotExist) {
-			return "", "", fmt.Errorf("no local authority at %s; use -server or specify -dir explicitly", dir)
+			return "", "", governed{}, fmt.Errorf("no local authority at %s; use -server or specify -dir explicitly", dir)
 		}
 		if err != nil {
-			return "", "", err
+			return "", "", governed{}, err
 		}
 		if !info.IsDir() {
-			return "", "", fmt.Errorf("%s must be a real directory", dir)
+			return "", "", governed{}, fmt.Errorf("%s must be a real directory", dir)
 		}
 	}
-	return dir, filepath.Join(project, "factory.json"), nil
+	return dir, filepath.Join(g.project, "factory.json"), g, nil
 }
 
 // tracked reports whether Git tracks path in the repository at root.

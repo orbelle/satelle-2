@@ -60,7 +60,7 @@ func PreviewAdoption(sourceDir, stageDir string) (*AdoptionPlan, error) {
 	if err := validateAdoptionDirs(sourceDir, stageDir); err != nil {
 		return nil, err
 	}
-	source, err := ReadSnapshot(sourceDir)
+	source, err := ReadStateFile(sourceDir)
 	if err != nil {
 		return nil, fmt.Errorf("read source snapshot: %w", err)
 	}
@@ -133,7 +133,7 @@ func RollbackAdoption(sourceDir, stageDir string) error {
 	}
 	source, stage := &Factory{Dir: sourceDir}, &Factory{Dir: stageDir}
 	return source.locked(false, func() error {
-		current, err := ReadSnapshot(sourceDir)
+		current, err := ReadStateFile(sourceDir)
 		if err != nil {
 			return fmt.Errorf("read source snapshot: %w", err)
 		}
@@ -279,7 +279,7 @@ func ensureSourceStillStageable(sourceDir, sourceDigest string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	current, err := ReadSnapshot(sourceDir)
+	current, err := ReadStateFile(sourceDir)
 	if err != nil {
 		return fmt.Errorf("read source snapshot: %w", err)
 	}

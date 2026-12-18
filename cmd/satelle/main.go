@@ -64,6 +64,7 @@ func hubAfter(args []string) bool {
 
 func run(ctx context.Context) error {
 	dir := flag.String("dir", "", "explicit authority directory (default: project .satelle/runtime)")
+	flag.StringVar(&rootFlag, "root", "", "the directory to find the factory from: its control checkout, a member checkout or a story worktree (default: the working directory)")
 	server := flag.String("server", "", "legacy remote authority URL (instead of -dir)")
 	hubURL := flag.String("hub", "", "read a hub directly, signed in or with -token-file (status or tui)")
 	token := flag.String("token-file", "", "file containing this actor's token")
@@ -76,7 +77,7 @@ func run(ctx context.Context) error {
 	adapter := flag.String("adapter", "", "worker station adapter (absolute executable)")
 	loop := flag.Bool("loop", false, "keep claiming work until interrupted")
 	repo := flag.String("repo", "", "worker repository filter or exact agent workflow key")
-	harness := flag.String("harness", "", "agent client for install/uninstall: claude")
+	harness := flag.String("harness", "", "agent client for install/uninstall (default: every harness the applied policy requires)")
 	station := flag.String("station", "", "worker station filter")
 	goal := flag.String("goal", "", "offer the current actor for automatic shared delivery of this goal")
 	stage := flag.String("stage", "", "destination directory for staged adoption")
@@ -93,6 +94,10 @@ func run(ctx context.Context) error {
 		}
 		*server = *hubURL
 	}
+	if op == "update" || op == "version" || op == "help" {
+		_, err := kernelCommand(ctx, op, flag.Args()[1:], globals{dir: *dir, actor: *actor})
+		return err
+	}
 	if op == "hub" || op == "sync" || op == "pull" {
 		return hubCommand(ctx, op, flag.Args()[1:], globals{dir: *dir, actor: *actor})
 	}
@@ -107,6 +112,9 @@ func run(ctx context.Context) error {
 	}
 	if op == "hook" || op == "hook-v2" { // hook-v2 is the shim's entry: only Satelle 2 has it
 		return hookCommand(flag.Args()[1:])
+	}
+	if op == "orchestrate" {
+		return orchestrateCommand(flag.Args()[1:])
 	}
 	if op == "install" || op == "uninstall" {
 		args := flag.Args()[1:]
@@ -198,18 +206,18 @@ func run(ctx context.Context) error {
 	if *auth != "" && op != "commission" {
 		return errors.New("-authority is only valid for commission")
 	}
-	project := ""
+	project, member := "", ""
 	if *server == "" {
 		if *dir == "" && op != "example" && !(op == "diagnose" && *config != "") {
 			switch op {
 			case "preview", "stage", "rollback":
 				return errors.New("offline adoption requires an explicit -dir")
 			}
-			state, declaration, err := projectPaths(op)
+			state, declaration, g, err := governedPaths(op)
 			if err != nil {
 				return err
 			}
-			*dir, project = state, filepath.Dir(state)
+			*dir, project, member = state, filepath.Dir(state), g.member
 			if *config == "" && (op == "commission" || op == "configure" || op == "diagnose") {
 				*config = declaration
 			}
@@ -334,7 +342,7 @@ func run(ctx context.Context) error {
 	}
 	switch op {
 	case "tui":
-		return tuiCommand(ctx, a, project, *actor, monitor)
+		return tuiCommand(ctx, a, project, member, *actor, monitor)
 	case "do":
 		path := flag.Arg(1)
 		if path == "" {
@@ -358,7 +366,11 @@ func run(ctx context.Context) error {
 			return printJSON(report(s))
 		}
 		if statusObserve {
-			return printObserve(s, statusID, statusJSON)
+			rep, err := observeReport(ctx, joined, s, statusID)
+			if err != nil {
+				return err
+			}
+			return printObserve(rep, statusJSON)
 		}
 		if statusRaw {
 			if note := rawNote(s); note != "" {
@@ -370,6 +382,7 @@ func run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		f.Member = member
 		if joined != nil {
 			f.Hub = joined.health()
 		}
@@ -424,13 +437,23 @@ func run(ctx context.Context) error {
 	}
 }
 
+func newerLedger() string {
+	return fmt.Sprintf("this factory's ledger was written by a newer satelle than this one (%s); update it with: satelle update", Version)
+}
+
 func main() {
+	factory.SQLiteRuntimes = true
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if err := run(ctx); err != nil {
 		var status exitStatus
 		if errors.As(err, &status) { // the command printed its own report
 			os.Exit(int(status))
+		}
+		if factory.IsNewerLedger(err) {
+			fmt.Fprintln(os.Stderr, "satelle: refused:", newerLedger())
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
 		}
 		fmt.Fprintln(os.Stderr, "satelle:", err)
 		if errors.Is(err, errAgentStopped) || errors.Is(err, errRefused) {

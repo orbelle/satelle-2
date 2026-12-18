@@ -34,7 +34,10 @@ type LedgerView struct {
 	at    stamp         // the head probe the cached state was read at
 	moved chan struct{} // closed when a new state is loaded
 
-	probes, loads atomic.Uint64
+	fault   error
+	faultAt stamp
+
+	probes, loads, own atomic.Uint64
 }
 
 // stamp is a head probe: the state file's FileInfo for the file store; the
@@ -99,6 +102,8 @@ func newView(store LedgerStore, key any) *LedgerView {
 func (v *LedgerView) Probes() uint64 { return v.probes.Load() }
 func (v *LedgerView) Loads() uint64  { return v.loads.Load() }
 
+func (v *LedgerView) Own() uint64 { return v.own.Load() }
+
 // Moved returns a channel closed when the view next loads a new state, and
 // the state it holds now (nil before its first load).
 func (v *LedgerView) Moved() (<-chan struct{}, *State) {
@@ -129,6 +134,16 @@ func (v *LedgerView) Current() (*State, error) {
 	return v.currentStore()
 }
 
+func (v *LedgerView) Verified() (*State, error) {
+	s, err := v.Current()
+	if err == nil {
+		return s, nil
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.state, err
+}
+
 func (v *LedgerView) currentFile() (*State, error) {
 	info, err := os.Stat(v.file)
 	if err != nil {
@@ -142,11 +157,15 @@ func (v *LedgerView) currentFile() (*State, error) {
 	if v.state != nil && at.same(v.at) {
 		return v.state, nil
 	}
+	if v.fault != nil && at.same(v.faultAt) {
+		return nil, v.fault
+	}
 	// Probed before the read: a file replaced meanwhile is read again at the
 	// next probe, never cached under a newer probe than it was read at.
 	v.loads.Add(1)
 	s, head, err := (&FileStore{Dir: filepath.Dir(v.file)}).loadFull()
 	if err != nil {
+		v.fault, v.faultAt = err, at
 		return nil, err
 	}
 	// The file holds the whole chain, verified by loadFull: whether or not it
@@ -192,7 +211,10 @@ func (v *LedgerView) currentStore() (*State, error) {
 }
 
 func (v *LedgerView) install(s *State, head Head, at stamp) *State {
-	v.state, v.head, v.at = s, head, at
+	if s.obs == nil {
+		s.obs = ObservationLogOf(v.store)
+	}
+	v.state, v.head, v.at, v.fault = s, head, at, nil
 	close(v.moved)
 	v.moved = make(chan struct{})
 	return s
@@ -253,4 +275,28 @@ func notifyCommit(store LedgerStore) {
 		close(ch)
 		delete(commits.m, key)
 	}
+}
+
+func wrote(key any, expected Head, events []Event, sealed *State, info os.FileInfo) {
+	views.Lock()
+	v := views.m[key]
+	views.Unlock()
+	if v == nil || info == nil {
+		return
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.file == "" || v.state == nil || v.fault != nil || v.head != expected || verifyOnto(v.head, events) != nil {
+		return
+	}
+	s := *sealed
+	s.Events = append(slices.Clip(v.state.Events), events...)
+	s.origin, s.clock, s.entropy, s.upgraded, s.reduced = Origin{}, nil, nil, false, nil
+	s.obs = fileLog{filepath.Join(filepath.Dir(v.file), "observations")}
+	head := HeadOf(s.Events)
+	if s.Sequence != head.Seq {
+		return
+	}
+	v.own.Add(1)
+	v.install(&s, head, stamp{info: info})
 }

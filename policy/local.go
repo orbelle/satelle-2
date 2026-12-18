@@ -54,6 +54,7 @@ func LoadHostSettings(repo string) (HostSettings, error) {
 
 type MemberPaths struct {
 	Members map[string]struct{ Checkout, Worktrees string }
+	Scratch string `toml:"scratch,omitempty"`
 }
 
 // HubSettings is hub.local.toml. Auth is "login" for a checkout joined by
@@ -64,6 +65,7 @@ type HubSettings struct {
 	CA        string `toml:"ca,omitempty"`
 	Auth      string `toml:"auth,omitempty"`
 	TokenFile string `toml:"token_file,omitempty"`
+	Host      string `toml:"host,omitempty"`
 }
 
 // AuthLogin is HubSettings.Auth for a checkout joined by sign-in.

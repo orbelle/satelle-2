@@ -14,6 +14,9 @@ FORMAT
     satelle hub token add PRINCIPAL | rm ID | ls   # person owner, one per machine
     satelle hub seed URL --token-file FILE [--ca FILE]  # deployment secret; retires the local writer
     satelle hub seed URL [--ca FILE]           # sign-in hub awaiting its owner: the login credential, no token files
+    satelle hub seed URL --check [--ca FILE]   # report every precondition of the seed, with the repair; changes nothing
+    satelle hub seed URL --replace-blank       # the bound owner seeds over a hub whose ledger holds only its init events
+    satelle hub unseed --restore               # the hub retires the factory (hub.retired), then the local writer returns
     satelle hub init URL [--ca FILE]           # sign-in hub awaiting its owner, no local ledger: start it blank
     satelle hub join URL --token-file FILE [--ca FILE]  # principal token; private machine settings
     satelle login [URL] [--no-browser] [--ca FILE]  # hosted hub sign-in; the bearer stays in hubs.toml
@@ -33,15 +36,31 @@ EXAMPLE
     satelle sync
     satelle story list
 
-A hosted hub (satelle-dev) takes sign-in instead of token files: satelle login URL opens the browser, stores
+A hosted hub (satelle-server) takes sign-in instead of token files: satelle login URL opens the browser, stores
 the credential in $XDG_CONFIG_HOME/satelle/hubs.toml (mode 0600) and, in a control checkout not yet joined,
 joins it with auth = "login" in hub.local.toml and no token file. The bearer is, in order: SATELLE_TOKEN_FILE,
 the sign-in credential, then hub.local.toml's token file. Access tokens last 1h: on a 401 the CLI refreshes once
-under a lock on hubs.toml.lock (refresh tokens rotate and lapse after 30 days unused) and retries. On an empty volume satelle-dev awaits its owner: the
-first verified sign-in with SATELLE_DEV_OWNER_EMAIL binds SATELLE_DEV_OWNER_PRINCIPAL, every /v1 route but seed
+under a lock on hubs.toml.lock (refresh tokens rotate and lapse after 30 days unused) and retries. On an empty volume satelle-server awaits its owner: the
+first verified sign-in with SATELLE_SERVER_OWNER_EMAIL binds SATELLE_SERVER_OWNER_PRINCIPAL, every /v1 route but seed
 and init answers 503 awaiting owner, and login stores the credential without joining. The owner then runs
 satelle hub seed URL (a local ledger they own) or satelle hub init URL (none), which joins the checkout. There is
 no seed token.
+
+Before a seed, satelle hub seed URL --check reports each precondition (SPEC 22.1) as met, NOT MET or advisory,
+with its repair: the hub's protocol, commands and features; where it keeps the ledger and blobs; whether it awaits
+its owner, holds a blank ledger or holds work; serve stopped and drained; no live lease, no candidate between merge
+and land, no queued gate run and an empty outbox; chain and store integrity; the owner, driver and agent
+principals; the applied revision on origin; the seed size against 1 GiB; that .satelle/runtime.local.bak is
+Git-ignored; and, as an advisory, host paths in substrate. It exits 0 only when all are met. A hub claimed blank
+with satelle hub init accepts satelle hub seed URL --replace-blank from its bound owner's sign-in: it archives the
+blank ledger (a Postgres hub marks its factory row archived; a volume moves authority/ aside to archived-HUB-SEQ),
+accepts the seed (with a blob bucket, its blobs go to the bucket, indexed under the seeded factory) and records
+hub.seeded naming the archived head. Any other event, or any blob already at the hub, refuses it with 409 naming it; another principal, a device or a lease credential gets 403. Every seed first copies .satelle/runtime/ to
+.satelle/runtime.local.bak and prints its head. While the hub has recorded nothing after the seeded head but
+hub.seeded, satelle hub unseed --restore asks the hub to record hub.retired naming this host (it then refuses every
+later write for the factory) and only after that answer restores runtime/ from the backup, keeps the joined
+replica in runtime/unseeded-replica and removes hub.local.toml. Without an answer nothing local changes; run it
+again. Once the hub has retired the factory to one host, a restore on any other host is refused.
 
 A machine whose browser is elsewhere (a build box, or your home machine while you sit at another) runs
 satelle login URL --device [--as PRINCIPAL]: it prints its host label, a code and <base>/device; a person signs
@@ -55,6 +74,58 @@ the principal and roles on the ledger and prints a one-time code (valid 7 days, 
 entering the code at <base>/invite; the code never travels in a URL. One account binds to one principal per
 factory; a code for an account or principal already bound is refused (409) and stays unspent. satelle hub
 members rm PRINCIPAL removes a binding and revokes its grants at once; the principal stays on the ledger.
+
+Only the hub writes. A joined checkout sends every write to the hub over /v1, and the local store refuses a
+write beside a replica, or where hub.local.toml names a hub ("joined replica"). The replica is a verified copy:
+rewriting its replica.db, even with recomputed hashes, changes nothing at the hub, and the next pull
+finds the chain, or the hub's integrity digest at the same head, differs and quarantines the replica; commands
+are refused until a person runs satelle pull --reset. satelle-server keeps the ledger in Postgres: only satelle-server
+holds the database role, it reads SATELLE_SERVER_DATABASE_URL from its environment alone, and no /v1 reply, log
+line or error carries it. A local file hub is honoured, not enforced: state.json is as writable as the OS user's
+other files, and a rewrite with a recomputed integrity digest is accepted. satelle doctor says which applies:
+"transitions attributable, not enforced: the ledger is writable by the agents' OS user" while sessions run as the
+user that owns runtime/ (today, the user satelle serve runs as), and "transitions enforced" only with the hub
+elsewhere and sessions run as a separate OS user.
+
+COST
+
+A replica pulls only when its hub's head moves. satelle tui and a joined satelle serve each hold one long poll on the
+hub (GET /v1/events?after=HEAD&wait=25&fold=active) and apply its reply, the new events and the hub's fold, without a
+second request. A joined serve sweeps its stories and trains when that reply holds new events or when a deadline it
+holds falls due (a lease it waits on lapsing, a driver wait's retry, an agent's cooling ending, a select's max_wait, a
+gate's time limit, an overdue upgrade); it pulls on no timer, and --interval is the hub host's own sweep. Its claims,
+lease renewals and driver acts are hub commands, and the sessions it launches act with lease credentials. It records
+itself at the hub as host = in hub.local.toml, else as the machine's hostname, and judges every lease by the hub's
+clock, which each hub reply carries (now). When the hub does not answer, the poll is retried after 1s,
+doubling to 30s, and the serve prints the replica's age; commands are still refused until the hub takes them. Reads
+pull on demand when the replica is older than 2s.
+
+A join streams the hub's events from 0 in pages of 1,000 (GET /v1/events), verifying each link as it arrives, and
+takes the fold on the last page; GET /v1/snapshot serves only reads with --hub. This build speaks /v1 protocol 2. A
+protocol 2 hub still serves a protocol 1 satelle for one release, with the full fold sealed for it; the release after
+refuses it and names the upgrade (satelle update).
+
+A replica is runtime/replica/replica.db, a SQLite database holding the active set in full (every item not done or
+cancelled, the last landed candidates and the items they name, with their events), a stub of every other item (ID,
+kind, station, title, done or cancelled), the pinned events the driver's rules read across items, and one chain index
+row (sequence, hash, operation, item, actor, time) for every event it verified. A pull of k events adds k index rows,
+the held bodies, the changed items and the head in one transaction, compacting every item that left the active set to
+its stub; a crash loads at the old head or the new one. An item re-entering the active set is fetched with GET
+/v1/items/ID and its events verified against the index before the pull is published. A read checks the checkpoint
+(the seal over header and manifest, the last index row against the head, each item against the manifest) and hashes
+no event; satelle doctor --replica re-hashes every held event and compares the index with the hub. A protocol 1
+replica (events.jsonl, snapshot.json) is verified in full, written to replica.db and pulled on the first open by this
+build, and only then are its files removed.
+
+Cost per factory, measured on a ledger the size of this factory's (6,400 events, 5.7 MB of events, a 603 KB fold;
+replica/testdata/ledger.json.gz, TestAC5CostPerCommitOfASizedFactory and TestAC4IdleHubsCostThreeLongPollsAMinuteAndNoWrites):
+
+    requests per idle minute   2.4 per long poll (one every 25s), at most 3; a serve and a tui: 4.8. No replica file written.
+    bytes per commit           received: the new events and one fold (one ~590-byte event: 604 KB);
+                               written: the index rows, held bodies and changed items of the new events and the
+                               head row (about 34 KB), never the 5.7 MB history
+    CPU per pull               about 90 ms on one core at the replica, of which about 45 ms loads its checkpoint;
+                               none while the head stands still
 
 DIAGNOSTICS: use HTTPS; --behind-proxy requires a private listener and TLS termination upstream. If unreachable, read locally and retry writes after checking sync.
 On divergence, inspect runtime/replica/QUARANTINED. A person can run satelle pull --reset to archive

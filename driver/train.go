@@ -42,6 +42,7 @@ type TrainLedger interface {
 	// within the infrastructure bound (factory.HoldOverdueUpgrade).
 	HoldOverdueUpgrade(actor, id string) (bool, error)
 	TrainCleaned(actor, id string) error
+	RecordPullRequest(id string, pr factory.PullRequest) error
 }
 
 // Train drives trains (SPEC 14, appendix A.6): every workflow
@@ -106,6 +107,7 @@ type Train struct {
 	mu      sync.Mutex
 	waited  map[string]time.Time
 	cleaned map[string]bool
+	next    time.Time
 }
 
 func (t *Train) logf(format string, a ...any) {
@@ -127,22 +129,31 @@ func (t *Train) now() time.Time {
 	return time.Now()
 }
 
-// refresher is a joined replica: pull before deciding.
-type refresher interface {
-	Refresh(budget time.Duration, force bool) error
+func (t *Train) snapshot() (*factory.State, error) {
+	return t.Ledger.Snapshot()
 }
 
-func (t *Train) snapshot() (*factory.State, error) {
-	if r, ok := t.Ledger.(refresher); ok {
-		_ = r.Refresh(5*time.Second, true)
+func (t *Train) due(at time.Time) {
+	t.mu.Lock()
+	if t.next.IsZero() || at.Before(t.next) {
+		t.next = at
 	}
-	return t.Ledger.Snapshot()
+	t.mu.Unlock()
+}
+
+func (t *Train) Next() time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.next
 }
 
 // Sweep opens the candidates whose selection is due and works every
 // unfinished, unheld candidate whose lease is free or this train's, each
 // as far as it can go now.
 func (t *Train) Sweep(ctx context.Context) error {
+	t.mu.Lock()
+	t.next = time.Time{}
+	t.mu.Unlock()
 	s, err := t.snapshot()
 	if err != nil || s.Policy == nil {
 		return err
@@ -199,12 +210,14 @@ func (t *Train) Sweep(ctx context.Context) error {
 			continue
 		}
 		if l := it.Lease; l != nil && l.Until > t.now().UnixMilli() {
+			t.due(time.UnixMilli(l.Until))
 			continue // a live lease is its holder's, whoever asks (same actor name included)
 		}
 		t.mu.Lock()
 		last := t.waited[it.ID]
 		t.mu.Unlock()
-		if !last.IsZero() && time.Since(last) < cmp.Or(t.RetryWait, time.Minute) {
+		if retry := cmp.Or(t.RetryWait, time.Minute); !last.IsZero() && time.Since(last) < retry {
+			t.due(last.Add(retry))
 			continue
 		}
 		flow := s.Policy.Workflows[it.Workflow]
@@ -306,8 +319,11 @@ func (t *Train) pick(s *factory.State, flow kernel.Flow, at, member string) ([]s
 	}
 	due := replacement || len(ready) >= max(sel.Min, 1)
 	if !due && sel.MaxWait != "" {
-		if d, err := time.ParseDuration(sel.MaxWait); err == nil && !ready[0].at.IsZero() && t.now().Sub(ready[0].at) >= d {
-			due = true
+		if d, err := time.ParseDuration(sel.MaxWait); err == nil && !ready[0].at.IsZero() {
+			due = t.now().Sub(ready[0].at) >= d
+			if !due {
+				t.due(ready[0].at.Add(d))
+			}
 		}
 	}
 	if !due {
@@ -448,6 +464,8 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 			if it := s.Items[id]; it != nil && it.Lease != nil && it.Lease.Epoch == epoch && it.Lease.Owner == t.Actor {
 				if err := t.Ledger.Release(t.Actor, id, epoch); err == nil {
 					t.logf("%s: train lease epoch %d released", id, epoch)
+				} else {
+					t.due(time.UnixMilli(it.Lease.Until))
 				}
 			} else if l.landing.Load() && landEnded(it, epoch) {
 				l.endedByLand()
@@ -618,8 +636,10 @@ func (x *step) space() {
 	if x.t.waited == nil {
 		x.t.waited = map[string]time.Time{}
 	}
-	x.t.waited[x.it.ID] = time.Now()
+	now := time.Now()
+	x.t.waited[x.it.ID] = now
 	x.t.mu.Unlock()
+	x.t.due(now.Add(cmp.Or(x.t.RetryWait, time.Minute)))
 }
 
 // wait records a wait once per cause and spaces this candidate's retries.
@@ -642,6 +662,10 @@ func (x *step) run() (bool, error) {
 	x.t.mu.Lock()
 	delete(x.t.waited, x.it.ID)
 	x.t.mu.Unlock()
+	if w := x.it.CheckWait; w != nil && w.Gate == "andon" {
+		x.t.logf("%s: waits at %s on request %s", x.it.ID, x.it.Station, w.Cause)
+		return false, nil
+	}
 	if x.st.Action != "select" && x.st.Action != "" || len(x.st.Gates) > 0 {
 		checkout, root, err := trainPlace(x.t.Control, x.it.Member)
 		if err != nil {
@@ -817,6 +841,16 @@ func (x *step) merge() (bool, error) {
 	if err != nil {
 		return x.wait("fetch", fmt.Sprintf("the member main %s cannot be fetched from %s: %v", x.main, x.t.remote(), err))
 	}
+	if baseline := x.s.TraceableMain(x.it.Member); baseline != "" && baseline != base {
+		commits, err := x.untraceable(baseline, base)
+		if err != nil {
+			return x.wait("trace", fmt.Sprintf("the commits on %s since the last recorded landing %s cannot be listed: %v", x.main, short(baseline), err))
+		}
+		if len(commits) > 0 {
+			x.t.logf("%s: main %s holds %d commit(s) no recorded landing produced", x.it.ID, short(base), len(commits))
+			return true, x.record(factory.TrainStep{Step: factory.StepUntraceable, Base: base, Revision: baseline, Commits: commits})
+		}
+	}
 	dir := filepath.Join(x.root, x.it.ID)
 	rev, bad, why, conflict, err := x.build(dir, base, t.Stories, t.Revisions)
 	switch {
@@ -846,6 +880,17 @@ func (x *step) merge() (bool, error) {
 		}
 	}
 	return true, x.record(factory.TrainStep{Step: factory.StepMerged, Base: base, Revision: rev, Branch: branch, Stories: t.Stories})
+}
+
+func (x *step) untraceable(baseline, main string) ([]string, error) {
+	if !gitx.HasCommit(x.checkout, baseline) {
+		return nil, fmt.Errorf("the last recorded landing %s is not in %s", short(baseline), x.checkout)
+	}
+	out, err := gitx.Run(x.checkout, "rev-list", "--reverse", main, "^"+baseline)
+	if err != nil || out == "" {
+		return nil, err
+	}
+	return strings.Split(out, "\n"), nil
 }
 
 // gates runs the station's check gates on revision (built on base). They
@@ -905,6 +950,10 @@ func (x *step) testedWait(results []factory.CheckResult, r factory.CheckResult) 
 		return err
 	}
 	x.t.logf("%s", stepLine(x.it.ID, x.it.Station, step))
+	if r.Slots != nil {
+		x.t.logf("%s: waits at %s: gate %s waits (%s on %s)", x.it.ID, x.it.Station, r.Gate, r.Cause, r.Slots)
+		return nil
+	}
 	x.t.logf("%s: waits at %s: gate %s waits (%s)", x.it.ID, x.it.Station, r.Gate, r.Cause)
 	return nil
 }
@@ -1147,6 +1196,9 @@ func (x *step) probeWait(story string, results []factory.CheckResult) (bool, err
 		}
 	}
 	why := fmt.Sprintf("the probe without %s waits: gate %s: %s", story, w.Gate, cmp.Or(w.Cause, "no cause given"))
+	if w.Slots != nil {
+		why += " on " + w.Slots.String()
+	}
 	since := time.Time{}
 	if cw := x.it.CheckWait; cw != nil && cw.Gate == "" && cw.Cause == "isolate" && x.it.Train.Probing == story {
 		since = cw.Since
@@ -1154,19 +1206,29 @@ func (x *step) probeWait(story string, results []factory.CheckResult) (bool, err
 	x.space()
 	x.t.logf("%s: waits at %s: isolate: %s", x.it.ID, x.it.Station, why)
 	err := x.commit(factory.TrainStep{Step: factory.StepWait, Cause: "isolate", Story: story, Why: why})
-	if err != nil || since.IsZero() || x.it.Train.Starved != nil {
+	if err != nil || x.it.Train.Starved != nil {
 		return false, err
 	}
 	timeout := factory.GatesTimeout(x.pol.Gates, x.st.Gates)
+	if since.IsZero() {
+		x.t.due(x.t.now().Add(timeout))
+		return false, nil
+	}
 	waited := x.t.now().Sub(since)
 	if waited < timeout {
+		x.t.due(since.Add(timeout))
 		return false, nil
 	}
 	holder := "nobody (the slot was free when looked at)"
-	if h, held, err := gate.SlotHolder(x.ctx, x.pol.Gates[w.Gate].Resource); err != nil {
+	def := x.pol.Gates[w.Gate]
+	if held, err := gate.SlotHolders(x.ctx, def.Resource, def.Slots()); err != nil {
 		holder = "unknown: " + err.Error()
-	} else if held {
-		holder = h.String()
+	} else if len(held) > 0 {
+		names := make([]string, len(held))
+		for i, h := range held {
+			names[i] = h.String()
+		}
+		holder = strings.Join(names, "; ")
 	}
 	starved := factory.TrainStep{Step: factory.StepStarved, Story: story, Holder: holder,
 		Why: fmt.Sprintf("the probe without %s has waited %s for the gate slot, past its gates' timeout %s, with no result; the slot is held by %s", story, waited.Round(time.Second), timeout, holder)}
@@ -1294,6 +1356,7 @@ func (x *step) landed(tip string, repaired bool, output string) (bool, error) {
 	if err := x.record(factory.TrainStep{Step: factory.StepLanded, Revision: t.Revision, Repaired: repaired, Why: why, Evidence: blob}); err != nil {
 		return false, err
 	}
+	x.closePullRequests(tip)
 	return true, nil
 }
 
@@ -1365,6 +1428,7 @@ func (x *step) settleUpgrade(ran factory.TrainStep) (bool, error) {
 	if err := x.record(ran); err != nil {
 		return false, err
 	}
+	x.t.due(x.t.now().Add(factory.WaitBound))
 	x.t.logf("%s: awaits the upgrade to %.12s at %s; satelle serve re-executes into it between sweeps", x.it.ID, installed, x.it.Station)
 	return false, nil
 }
@@ -1374,7 +1438,11 @@ func (x *step) settleUpgrade(ran factory.TrainStep) (bool, error) {
 // digest; the ledger checks the bound again on its own clock.
 func (t *Train) overdue(it *factory.Item) {
 	u := it.Train.Upgrade
-	if it.Hold != nil || it.Done || t.now().Sub(time.UnixMilli(u.Since)) < factory.WaitBound {
+	if it.Hold != nil || it.Done {
+		return
+	}
+	if bound := time.UnixMilli(u.Since).Add(factory.WaitBound); t.now().Before(bound) {
+		t.due(bound)
 		return
 	}
 	held, err := t.Ledger.HoldOverdueUpgrade(t.Actor, it.ID)

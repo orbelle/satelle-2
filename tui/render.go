@@ -4,10 +4,13 @@ package tui
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 )
 
@@ -66,7 +69,7 @@ func activity(f frame.Frame) (rows []entry, more int) {
 			if s.Hold == nil || !s.Hold.Parked {
 				held = append(held, entry{section: attention, story: s})
 			}
-		case "done", "cancelled":
+		case "done", "cancelled", "parked":
 		default:
 			if s.Progress > 0 || s.Rejections > 0 {
 				queued = append(queued, entry{section: next, story: s})
@@ -102,15 +105,28 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		hub = fmt.Sprintf("stale %dms", f.Hub.AgeMS)
 	}
 	policy := cmp.Or(f.Policy, "-")
-	header := fmt.Sprintf("%s  policy %.6s  %s  hub %s  %s", clip(f.Factory, 30), policy, f.Mode, hub, f.View)
+	factory := clip(f.Factory, 30)
+	if f.Member != "" {
+		factory += "  member " + clip(f.Member, 30)
+	}
+	header := fmt.Sprintf("%s  policy %.6s  %s  hub %s  %s", factory, policy, f.Mode, hub, f.View)
 	tabs := "[Activity] Approvals"
 	if v.Approvals {
 		tabs = "Activity [Approvals]"
 	}
 	c := frame.Count(f.Stories, len(f.Approvals))
-	lines := []string{header}
+	var lines []string
+	if f.Invalid != nil {
+		for _, line := range f.Invalid.Lines() {
+			lines = append(lines, wrap(line, width)...)
+		}
+	}
+	lines = append(lines, header)
 	if f.Driver != nil {
 		lines = append(lines, driverLine(*f.Driver))
+		if f.Driver.ReloadHold != "" {
+			lines = append(lines, wrap("RELOAD HELD: "+f.Driver.ReloadHold, width)...)
+		}
 	}
 	if len(f.Backups) > 0 {
 		lines = append(lines, backupsLine(f.Backups))
@@ -123,7 +139,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 		lines = append(lines, "reload: "+f.Reload)
 	}
 	if f.Flow != nil {
-		lines = append(lines, flowLines(*f.Flow)...)
+		for _, line := range flowLines(*f.Flow) {
+			lines = append(lines, wordWrap(line, width, "      ")...)
+		}
 	}
 	lines = append(lines, tabs, counts(c))
 	if in := c.Inbox; in != nil {
@@ -173,6 +191,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 			}
 			if e.section == inbox {
 				body = append(body, cursor(i == v.Selected)+inboxLine(*e.story))
+				if r := raisedBy(*e.story); r != "" {
+					body = append(body, wrapList("    "+r+", awaiting confirmation", width, "      ")...)
+				}
 				body = append(body, findingLines(*e.story, width)...)
 				if h := e.story.Hold; h != nil && !h.Parked && h.Recovery != "" {
 					body = append(body, wrapList("    recovery: "+h.Recovery, width, "      ")...)
@@ -182,6 +203,9 @@ func render(f frame.Frame, v View, width, height int) ([]string, int) {
 			body = append(body, cursor(i == v.Selected)+storyLine(*e.story))
 			if h := e.story.Hold; h != nil && h.Reason != "" {
 				body = append(body, "    why: "+h.Reason)
+			}
+			if w := e.story.Waiting; w != nil && clip(*w, waitClip) != clean(*w) {
+				body = append(body, wrap("    waits: "+*w, width)...)
 			}
 			if q := e.story.Queue; q != "" {
 				body = append(body, wrapList("    queued: "+q, width, "      ")...)
@@ -271,6 +295,16 @@ func flowLines(fl frame.Flow) []string {
 			what += " \"" + d.Title + "\""
 		}
 		out = append(out, fmt.Sprintf("  deferred %s by %s since %s (sha256 %.12s)", what, d.Actor, d.At, d.SHA256))
+	}
+	out = append(out, openWorkLines(fl)...)
+	if v := fl.Velocity; v != nil {
+		out = append(out, velocityLines(fl.VelocityWindow, *v)...)
+	}
+	if fl.StaleAge != "" {
+		out = append(out, staleLines(fl.StaleAge, fl.Stale)...)
+	}
+	if len(fl.Substrate) > 0 {
+		out = append(out, substrateLine(fl.Substrate))
 	}
 	if len(fl.Flakes) > 0 {
 		out = append(out, fmt.Sprintf("flaky tests over %s (failed, then passed alone):", fl.Window))
@@ -417,13 +451,17 @@ func who(s frame.Story) string {
 	return name
 }
 
+// waitClip is the width of a story line's waiting reason; a longer one is
+// given whole on a waits line below it.
+const waitClip = 16
+
 func storyLine(s frame.Story) string {
 	info := clip(who(s), 12)
 	if s.Who != nil && s.Who.Session != "" {
 		info += fmt.Sprintf(" %.4s", s.Who.Session)
 	}
 	if s.Waiting != nil {
-		info += " " + clip(*s.Waiting, 16)
+		info += " " + clip(*s.Waiting, waitClip)
 	}
 	if s.Obligation != "" {
 		info += " " + clip(s.Obligation, 16)
@@ -435,6 +473,8 @@ func storyLine(s frame.Story) string {
 // candidateLines lists the unfinished release candidates below the
 // stories: each with its station, state, stories and revision, and a held
 // one's cause and reason, so an unattended train is never invisible.
+const candidateWaitClip = 24
+
 func candidateLines(cs []frame.Candidate, width int) []string {
 	if len(cs) == 0 {
 		return nil
@@ -450,9 +490,12 @@ func candidateLines(cs []frame.Candidate, width int) []string {
 		case c.Holder != "":
 			line += " " + clip(c.Holder, 12)
 		case c.Waiting != "":
-			line += " " + clip(c.Waiting, 24)
+			line += " " + clip(c.Waiting, candidateWaitClip)
 		}
 		lines = append(lines, line)
+		if c.Holder == "" && c.Waiting != "" && clip(c.Waiting, candidateWaitClip) != clean(c.Waiting) {
+			lines = append(lines, wrap("    waits: "+c.Waiting, width)...)
+		}
 		if len(c.Stories) > 0 {
 			lines = append(lines, wrap("    carries "+strings.Join(c.Stories, " "), width)...)
 		}
@@ -500,8 +543,14 @@ func detail(s frame.Story, width int) []string {
 	if s.Inbox != "" {
 		lines = append(lines, fmt.Sprintf("Inbox: %s, revision %d", s.Inbox, s.Revision))
 	}
+	if r := raisedBy(s); r != "" {
+		lines = append(lines, wrap("Unconfirmed: "+r+"; satelle story confirm "+s.ID+" queues it", width)...)
+	}
 	for _, finding := range s.Findings {
 		lines = append(lines, wrap("Finding: "+finding, width)...)
+	}
+	for _, risk := range s.Risk {
+		lines = append(lines, wrap("Risk: "+strings.TrimSpace(risk), width)...)
 	}
 	if s.Candidate != "" {
 		lines = append(lines, wrap("Candidate: "+s.Candidate+" (satelle show "+s.Candidate+")", width)...)
@@ -580,11 +629,27 @@ func wrap(s string, width int) []string {
 }
 
 func inboxCounts(in frame.Inbox) string {
-	return fmt.Sprintf("%d inbox (%d returned, %d parked, %d held, %d submitted)", in.Total(), in.Returned, in.Parked, in.Held, in.Submitted)
+	unconfirmed := ""
+	if in.Unconfirmed > 0 {
+		unconfirmed = fmt.Sprintf(", %d unconfirmed", in.Unconfirmed)
+	}
+	return fmt.Sprintf("%d inbox (%d returned, %d parked, %d held, %d submitted%s)", in.Total(), in.Returned, in.Parked, in.Held, in.Submitted, unconfirmed)
 }
 
 func inboxLine(s frame.Story) string {
 	return fmt.Sprintf("%s %s rev %d %s", s.ID, s.Inbox, s.Revision, s.Title)
+}
+
+func raisedBy(s frame.Story) string {
+	u := s.Unconfirmed
+	if u == nil {
+		return ""
+	}
+	at := u.At
+	if t, err := time.Parse(time.RFC3339Nano, u.At); err == nil {
+		at = t.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	return "raised by " + u.RaisedBy + " at " + at
 }
 
 func findingLines(s frame.Story, width int) []string {
@@ -592,5 +657,86 @@ func findingLines(s frame.Story, width int) []string {
 	for _, finding := range s.Findings {
 		lines = append(lines, wrapList("    finding: "+finding, width, "      ")...)
 	}
+	for _, risk := range s.Risk {
+		lines = append(lines, wrapList("    "+strings.TrimSpace(risk), width, "      ")...)
+	}
 	return lines
+}
+
+func openWorkLines(fl frame.Flow) []string {
+	line := fmt.Sprintf("  %d active, %d in backlog", fl.Active, fl.Backlog)
+	if a := fl.OldestActive; a != nil {
+		line += fmt.Sprintf("; oldest in progress %s %s (at %s)", a.ID, a.Age, cmp.Or(a.Station, "?"))
+	}
+	if b := fl.OldestBacklog; b != nil {
+		line += fmt.Sprintf("; oldest in backlog %s %s", b.ID, b.Age)
+	}
+	return []string{line}
+}
+
+func velocityLines(window string, p factory.Period) []string {
+	median := cmp.Or(p.MedianToDone, "none done")
+	out := []string{fmt.Sprintf("velocity over %s: %.2f done/day (%d), %.2f raised/day (%d), median raise to done %s",
+		window, p.DonePerDay, p.Done, p.RaisedPerDay, p.Raised, median)}
+	if len(p.Complexity) == 0 {
+		return out
+	}
+	out = append(out, fmt.Sprintf("complexity over %s: median %.1f rework rounds, %d of %d done stories revisited a station",
+		window, p.MedianReworkRounds, p.StoriesWithRevisits, len(p.Complexity)))
+	const shown = 10
+	from := max(0, len(p.Complexity)-shown)
+	for _, c := range p.Complexity[from:] {
+		line := fmt.Sprintf("  %s  %d rework", c.ID, c.ReworkRounds)
+		if len(c.Revisited) > 0 {
+			line += ", revisited " + strings.Join(c.Revisited, ",")
+		}
+		if c.Files != nil && c.Lines != nil {
+			line += fmt.Sprintf(", %d files, %d lines", *c.Files, *c.Lines)
+		}
+		out = append(out, line)
+	}
+	if from > 0 {
+		out = append(out, fmt.Sprintf("  and %d earlier (status --json lists every one)", from))
+	}
+	return out
+}
+
+func staleLines(age string, stale []factory.StaleItem) []string {
+	if len(stale) == 0 {
+		return []string{fmt.Sprintf("stale (older than %s): none", age)}
+	}
+	out := []string{fmt.Sprintf("stale (older than %s): %d", age, len(stale))}
+	for _, x := range stale {
+		out = append(out, fmt.Sprintf("  %s %s %s at %s: %s", x.ID, x.Where, x.Age, cmp.Or(x.Station, "inbox"), x.Recovery))
+	}
+	return out
+}
+
+func substrateLine(bytes map[string]int) string {
+	var parts []string
+	for _, m := range slices.Sorted(maps.Keys(bytes)) {
+		parts = append(parts, fmt.Sprintf("%s %d", m, bytes[m]))
+	}
+	return "substrate every session receives (bytes): " + strings.Join(parts, ", ")
+}
+
+func wordWrap(line string, width int, indent string) []string {
+	if width <= 0 || len(line) <= width {
+		return []string{line}
+	}
+	lead := line[:len(line)-len(strings.TrimLeft(line, " "))]
+	var out []string
+	current := lead
+	for _, word := range strings.Fields(line) {
+		switch {
+		case strings.TrimSpace(current) == "":
+			current += word
+		case len(current)+1+len(word) > width:
+			out = append(out, current)
+			current = indent + word
+		default:
+			current += " " + word
+		}
+	}
+	return append(out, current)
 }

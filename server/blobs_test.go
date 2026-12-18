@@ -137,7 +137,7 @@ func TestBlobsInTheBucketIndexedInPostgres_AC2_AC4_AC5_AC6_AC7(t *testing.T) {
 
 func TestBlobBucketNeedsTheDatabase_AC2(t *testing.T) {
 	e := newEnv(t, volume(t), nil)
-	if _, err := e.start(withBucket(s3fake.New())); err == nil || !strings.Contains(err.Error(), "SATELLE_DEV_DATABASE_URL") {
+	if _, err := e.start(withBucket(s3fake.New())); err == nil || !strings.Contains(err.Error(), "SATELLE_SERVER_DATABASE_URL") {
 		t.Fatalf("AC2: a bucket without a database: %v", err)
 	}
 }
@@ -152,7 +152,7 @@ func TestVolumeLedgerKeepsItsBlobsBesideABucket_AC8(t *testing.T) {
 
 func TestNoBucketKeepsBlobsOnTheVolume_AC8(t *testing.T) {
 	cfg := server.FromEnv(func(name string) string {
-		return map[string]string{"SATELLE_DEV_BLOB_BUCKET": " b ", "SATELLE_DEV_BLOB_ENDPOINT": "https://e"}[name]
+		return map[string]string{"SATELLE_SERVER_BLOB_BUCKET": " b ", "SATELLE_SERVER_BLOB_ENDPOINT": "https://e"}[name]
 	})
 	if cfg.BlobBucket != "b" || cfg.BlobEndpoint != "https://e" {
 		t.Fatalf("FromEnv: bucket %q, endpoint %q", cfg.BlobBucket, cfg.BlobEndpoint)

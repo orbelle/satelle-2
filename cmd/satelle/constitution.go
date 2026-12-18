@@ -11,7 +11,6 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
-	"github.com/orbelle/satelle/v2/worktree"
 )
 
 const constitutionUsage = "usage: satelle constitution [--member MEMBER]"
@@ -40,18 +39,6 @@ func constitutionCommand(args []string, g globals) error {
 }
 
 func constitutionControl(g globals) (control, dir string, err error) {
-	if g.dir == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return "", "", err
-		}
-		if ptr, _, ok := worktree.ReadPointer(cwd); ok {
-			return filepath.Dir(ptr.Project), filepath.Join(ptr.Project, "runtime"), nil
-		}
-		if m, ok := memberCheckout(cwd); ok {
-			return filepath.Dir(m.project), filepath.Join(m.project, "runtime"), nil
-		}
-	}
 	dir, project, err := ledgerPaths(g.dir)
 	if err != nil {
 		return "", "", err

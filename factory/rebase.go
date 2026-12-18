@@ -35,12 +35,13 @@ type RebaseConflict struct {
 // rebaseItem is the item a rebase transaction may change: unchanged since
 // the driver read before, unleased and unheld, at a rebase station, with
 // its recorded tip at from and no push in flight.
-func (s *State) rebaseItem(before *State, id, station, from string) (*Item, kernel.Flow, kernel.Station, error) {
+func (s *State) rebaseItem(pre Precondition, id, station, from string) (*Item, kernel.Flow, kernel.Station, error) {
 	it := s.Items[id]
-	if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || it.Station != station || s.Policy == nil ||
-		before == nil || before.Policy == nil || s.Policy.Revision != before.Policy.Revision || s.HubID != before.HubID ||
-		!SameItem(it, before.Items[id]) {
+	if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || it.Station != station || s.Policy == nil {
 		return nil, kernel.Flow{}, kernel.Station{}, errChanged
+	}
+	if err := pre.Check(s, id); err != nil {
+		return nil, kernel.Flow{}, kernel.Station{}, err
 	}
 	flow, ok := s.Policy.Workflow(it.Workflow)
 	st, declared := flow.Stations[station]
@@ -61,11 +62,15 @@ func (s *State) rebaseItem(before *State, id, station, from string) (*Item, kern
 // new main. A station with gates keeps that presentation for its own checks
 // (the driver runs them next); one without moves the story on at once.
 func (f *Factory) RecordRebase(before *State, id string, r Rebase) error {
+	return f.RecordRebaseAt(PreconditionOf(before, id), id, r)
+}
+
+func (f *Factory) RecordRebaseAt(pre Precondition, id string, r Rebase) error {
 	if r.Revision == "" || r.Base == "" || r.Main == "" {
 		return errors.New("a rebase names the merged main, the revision and its base")
 	}
 	return f.update(func(s *State) error {
-		it, flow, st, err := s.rebaseItem(before, id, r.Station, r.From)
+		it, flow, st, err := s.rebaseItem(pre, id, r.Station, r.From)
 		if err != nil {
 			return err
 		}
@@ -84,6 +89,7 @@ func (f *Factory) RecordRebase(before *State, id string, r Rebase) error {
 			ev["output"] = r.Output
 		}
 		s.record("satelle", OpRebase, id, it.Station, mustJSON(ev))
+		s.keepOrigin(it)
 		p := Presentation{Station: it.Station, Revision: r.Revision, Base: r.Base, Policy: s.Policy.Revision, By: "satelle", Epoch: it.Epoch}
 		s.recordEpoch("satelle", OpPresent, id, it.Station, it.Epoch, mustJSON(map[string]any{
 			"epoch": it.Epoch, "revision": p.Revision, "base": p.Base, "policy": p.Policy, "branch": g.Branch, "rebase": true}))
@@ -104,11 +110,15 @@ func (f *Factory) RecordRebase(before *State, id string, r Rebase) error {
 // held. Like a train's extraction it is the driver's act in every mode: a
 // branch that cannot merge is never sent on to review.
 func (f *Factory) RecordRebaseConflict(before *State, id string, c RebaseConflict) error {
+	return f.RecordRebaseConflictAt(PreconditionOf(before, id), id, c)
+}
+
+func (f *Factory) RecordRebaseConflictAt(pre Precondition, id string, c RebaseConflict) error {
 	if !blobName.MatchString(c.Output) {
 		return errors.New("a rebase conflict carries its merge output as evidence")
 	}
 	return f.update(func(s *State) error {
-		it, flow, st, err := s.rebaseItem(before, id, c.Station, c.From)
+		it, flow, st, err := s.rebaseItem(pre, id, c.Station, c.From)
 		if err != nil {
 			return err
 		}

@@ -202,9 +202,13 @@ func TestClaudeHookFailOpenAndGapRecorded(t *testing.T) {
 		t.Fatalf("gap not left: %q", b)
 	}
 	// 2. The ledger is unreadable: the hook still exits 0, prints nothing, and notes the gap.
-	state := filepath.Join(runtime, "state.json")
-	good, _ := os.ReadFile(state)
-	if err := writeLocked(state, []byte("{corrupt"), 0o600); err != nil {
+	ledgerDB, aside := filepath.Join(runtime, "ledger.db"), t.TempDir()
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := os.Rename(ledgerDB+suffix, filepath.Join(aside, "ledger.db"+suffix)); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+	if err := writeLocked(ledgerDB, []byte("{corrupt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if out := c.shim("SessionStart", "session_start.json"); strings.TrimSpace(out) != "" {
@@ -221,8 +225,11 @@ func TestClaudeHookFailOpenAndGapRecorded(t *testing.T) {
 		t.Fatalf("garbage input: %v %q", err, out)
 	}
 	// 4. The next healthy run records every gap.
-	if err := writeLocked(state, good, 0o600); err != nil {
-		t.Fatal(err)
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		os.Remove(ledgerDB + suffix)
+		if err := os.Rename(filepath.Join(aside, "ledger.db"+suffix), ledgerDB+suffix); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
 	}
 	fixture, err := os.ReadFile(filepath.Join("testdata", "claude", "session_start.json"))
 	if err != nil {
@@ -253,7 +260,7 @@ func TestClaudeHookFailOpenAndGapRecorded(t *testing.T) {
 func TestClaudeHookRecordsWouldRefuseUnderAppliedPolicy(t *testing.T) {
 	t.Parallel()
 	c := newClaudeRepo(t)
-	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n"
+	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n[orchestrator]\nharness = \"claude\"\n"
 	flow := "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\ncommands = [\"test\"]\nnext = \"done\"\n[stations.done]\nterminal = true\n"
 	for p, body := range map[string]string{".satelle/satelle.toml": toml, ".satelle/workflows/delivery.toml": flow} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(c.root, p)), 0o755); err != nil {
@@ -321,7 +328,7 @@ func TestPolicyApplyReachesTheClaudeHarness(t *testing.T) {
 	if out := c.shim("SessionStart", "session_start.json"); !strings.Contains(out, "no workflow") {
 		t.Fatalf("blank context: %s", out)
 	}
-	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n"
+	toml := "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n[orchestrator]\nharness = \"claude\"\n"
 	flow := "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations.code]\nrole = \"developer\"\ncommands = [\"test\"]\nnext = \"done\"\n[stations.done]\nterminal = true\n"
 	for p, body := range map[string]string{".satelle/satelle.toml": toml, ".satelle/workflows/delivery.toml": flow} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(c.root, p)), 0o755); err != nil {
@@ -441,7 +448,7 @@ func (c *claudeRepo) commitPolicy(toml string) {
 // crashing or stalled binary still allows and leaves a gap line.
 func TestClaudeHookEnforceEndToEnd(t *testing.T) {
 	c := newClaudeRepo(t)
-	const base = "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n"
+	const base = "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n[orchestrator]\nharness = \"claude\"\n"
 	c.commitPolicy(base)
 	c.satelle(nil, "policy", "apply", "main")
 	c.satelle(nil, "install", "--harness", "claude")
@@ -565,5 +572,84 @@ func TestClaudeHookEnforceEndToEnd(t *testing.T) {
 	c.shim("SessionStart", "session_start.json")
 	if n := len(c.events(factory.OpHookGap)); n != 3 {
 		t.Fatalf("hook.gap events: %d", n)
+	}
+}
+
+func TestAC8FakeHarnessFileToolWritesAreContainedToTheBoundary(t *testing.T) {
+	t.Parallel()
+	c := newClaudeRepo(t)
+	c.commitPolicy("name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"git@example.com:me/demo.git\"\n[members.self.commands]\ntest = \"go test ./...\"\n[orchestrator]\nharness = \"claude\"\n")
+	c.satelle(nil, "policy", "apply", "main")
+	installed := c.satelle(nil, "install", "--harness", "claude")
+	if !strings.Contains(installed, "claude --settings ") {
+		t.Fatalf("install: %s", installed)
+	}
+	if text := c.shim("SessionStart", "session_start.json"); !strings.Contains(text, "Containment is the factory boundary: ") || !strings.Contains(text, "watched by the tripwire") {
+		t.Fatalf("session start context: %s", text)
+	}
+	if out := c.shim("PreToolUse", "pre_write.json"); strings.TrimSpace(out) != "" {
+		t.Fatalf("a write inside the boundary gets no decision in observe mode: %q", out)
+	}
+	var v struct {
+		HookSpecificOutput struct{ HookEventName, PermissionDecision, PermissionDecisionReason string }
+	}
+	out := c.shim("PreToolUse", "pre_write_outside.json")
+	if err := json.Unmarshal([]byte(out), &v); err != nil || v.HookSpecificOutput.PermissionDecision != "deny" ||
+		!strings.Contains(v.HookSpecificOutput.PermissionDecisionReason, "rule outside-factory") ||
+		!strings.Contains(v.HookSpecificOutput.PermissionDecisionReason, "outside-factory/clone/x.go") {
+		t.Fatalf("a write outside the boundary is denied in observe mode: %q %v", out, err)
+	}
+	for _, f := range []string{"pre_read_outside.json", "pre_bash_readonly.json", "pre_bash.json"} {
+		if out := c.shim("PreToolUse", f); strings.TrimSpace(out) != "" {
+			t.Errorf("%s: reads and shell text are never refused by the hook: %q", f, out)
+		}
+	}
+	refused := c.events("refused")
+	if len(refused) != 1 || !strings.Contains(refused[0].Evidence, `"rule":"outside-factory"`) || !strings.Contains(refused[0].Evidence, `"boundary":[`) {
+		t.Fatalf("refused: %+v", refused)
+	}
+	if n := len(c.events("would_refuse")); n != 1 {
+		t.Fatalf("the inside write is the only would_refuse (no-lease): %d", n)
+	}
+	cfg := map[string]any{}
+	data, _ := os.ReadFile(filepath.Join(c.root, ".claude", "settings.json"))
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg["sandbox"]; ok {
+		t.Fatalf("the committed settings hold a sandbox key: %v", cfg["sandbox"])
+	}
+	path, _, _ := strings.Cut(installed[strings.Index(installed, "claude --settings ")+len("claude --settings "):], "\n")
+	launch := map[string]any{}
+	data, err := os.ReadFile(strings.TrimSpace(path))
+	if err != nil || json.Unmarshal(data, &launch) != nil {
+		t.Fatalf("launch settings %q: %v", path, err)
+	}
+	if _, ok := launch["sandbox"]; ok {
+		t.Fatalf("the launch settings hold a sandbox key: %v", launch["sandbox"])
+	}
+}
+
+func TestAC6SessionOutsideEveryFactoryIsNeitherRefusedNorRecorded(t *testing.T) {
+	t.Parallel()
+	c := newClaudeRepo(t)
+	c.satelle(nil, "install", "--harness", "claude")
+	outside := testutil.TempDir(t)
+	before, _ := os.ReadDir(outside)
+	for _, event := range []string{"SessionStart", "PreToolUse"} {
+		in := fmt.Sprintf(`{"session_id":"host-setup","cwd":%q,"hook_event_name":%q,"tool_name":"Write","tool_input":{"file_path":%q}}`,
+			outside, event, filepath.Join(c.root, "README.md"))
+		cmd := exec.Command(c.bin, "hook-v2", "claude", event)
+		cmd.Dir, cmd.Stdin = outside, strings.NewReader(in)
+		cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR=")
+		if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+			t.Fatalf("%s outside every factory: %v %q", event, err, out)
+		}
+	}
+	if after, _ := os.ReadDir(outside); len(after) != len(before) {
+		t.Fatalf("a session outside every factory leaves nothing behind: %v", after)
+	}
+	if n := len(c.events("refused")) + len(c.events("session.seen")); n != 0 {
+		t.Fatalf("nothing is recorded in the factory: %d", n)
 	}
 }

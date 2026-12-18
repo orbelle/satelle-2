@@ -42,9 +42,17 @@ type Runner struct {
 	Sessions *Sessions
 }
 
+type Ledger interface {
+	gate.Blobs
+	Blob(sum string) ([]byte, error)
+	Snapshot() (*factory.State, error)
+	RecordReviews(before *factory.State, id string, results []factory.CheckResult) error
+	RecordAssessment(before *factory.State, id string, a factory.Assessment, attempts []factory.ReviewAttempt) error
+}
+
 type suite struct {
 	Runner
-	f            *factory.Factory
+	f            Ledger
 	control      string
 	p            *policy.Policy
 	state        *factory.State
@@ -68,8 +76,11 @@ type review struct {
 	backupOf map[string]string
 	skill    string
 	rubric   []string
+	risk     kernel.SkillRisk
+	checks   []factory.CheckResult
 	timeout  time.Duration
 	result   factory.CheckResult
+	parts    kernel.Start
 
 	// after, when set, is closed once the previous gate has started its
 	// first session (or ended without one): sessions start in the
@@ -100,7 +111,7 @@ func (r *review) begun() {
 	}
 }
 
-func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id string) (Result, error) {
+func (runner Runner) Run(ctx context.Context, f Ledger, control, id string) (Result, error) {
 	if runner.Launcher == nil {
 		runner.Launcher = Headless{}
 	}
@@ -187,6 +198,12 @@ func (runner Runner) Run(ctx context.Context, f *factory.Factory, control, id st
 			results, checked = append(results, checked[0]), checked[1:]
 		} else {
 			results, reviews = append(results, reviews[0].result), reviews[1:]
+		}
+	}
+	digests := gate.CheckDigests(p, it, flow, factory.Route(flow))
+	for i := range results {
+		if results[i].Kind == "approval" {
+			results[i].Digests = digests
 		}
 	}
 	if err := f.RecordReviews(s, id, results); err != nil {
@@ -295,6 +312,11 @@ func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.
 		}
 		if r.rubric, err = rubricIDs(r.skill); err != nil {
 			return r, err
+		}
+		if g.Kind == "approval" {
+			if r.risk, err = kernel.ParseSkillRisk(r.skill); err != nil {
+				return r, fmt.Errorf("%s: skill %s: %w", name, g.Skill, err)
+			}
 		}
 	}
 	excluded := map[string]string{}

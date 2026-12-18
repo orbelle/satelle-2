@@ -53,7 +53,7 @@ func TestAC1AFullStateIsTheHistoryAndAReducedOneHoldsStubs(t *testing.T) {
 		if !reflect.DeepEqual(full.ItemEvents(id), reduced.ItemEvents(id)) || len(reduced.ItemEvents(id)) == 0 {
 			t.Fatalf("AC1: the events of active-set item %s differ", id)
 		}
-		if reduced.Items[id] != full.Items[id] {
+		if it := reduced.Items[id]; it.Stubbed() || factory.ItemDigest(it) != factory.ItemDigest(full.Items[id]) {
 			t.Fatalf("AC1: active-set item %s is not held in full", id)
 		}
 	}

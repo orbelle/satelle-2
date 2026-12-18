@@ -1,6 +1,7 @@
 package replica
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,8 @@ type Store struct {
 	Epoch     uint64
 	Clock     func() time.Time
 	Timeout   time.Duration
+	Poll      time.Duration
+	after     func(time.Duration) <-chan time.Time
 }
 
 func Open(dir string) (*Store, error) { return open(dir, false) }
@@ -65,10 +68,16 @@ func open(dir string, reset bool) (*Store, error) {
 	if reset {
 		return &Store{remote: r}, nil
 	}
-	// Only identity is needed here. Snapshot and every write validate the
-	// entire generation, without paying for a second fold on every CLI read.
-	var m metadata
-	if err := r.disk(func() error { return get(r.path("replica/hub.json"), &m) }); err != nil {
+	if r.legacy() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		err := r.migrate(ctx)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+	}
+	m, err := r.readMeta()
+	if err != nil {
 		return nil, r.quarantine(view{}, hub.Position{}, err)
 	}
 	r.principal = m.Principal
@@ -139,9 +148,12 @@ func (s *Store) Age() (time.Duration, bool) {
 	if s.remote == nil {
 		return 0, true
 	}
-	var m metadata
-	err := s.remote.disk(func() error { return get(s.remote.path("replica/hub.json"), &m) })
-	return max(0, time.Since(m.Checked)), err == nil && !s.remote.quarantined()
+	m, err := s.remote.readMeta()
+	checked := m.Checked
+	if seen := time.UnixMilli(s.remote.confirmed.Load()); seen.After(checked) {
+		checked = seen
+	}
+	return max(0, time.Since(checked)), err == nil && !s.remote.quarantined()
 }
 
 func (s *Store) Refresh(budget time.Duration, force bool) error {
@@ -197,8 +209,24 @@ func (s *Store) NewStory(actor string, st factory.StoryFile) (factory.Result, er
 	return r.Result, err
 }
 
+func (s *Store) ImportStories(actor string, ins []factory.Import) ([]factory.ImportOutcome, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpStoryImport, Imports: ins})
+	if err == nil && len(r.Imported) != len(ins) {
+		return nil, fmt.Errorf("the hub answered %d of %d 1.x items", len(r.Imported), len(ins))
+	}
+	return r.Imported, err
+}
+
 func (s *Store) Claim(actor string, c factory.Claim) (*factory.Item, error) {
-	r, err := s.run(actor, hub.Command{Op: factory.OpClaim, Item: c.Item, Member: c.Member, Station: c.Station, Interactive: c.Interactive})
+	if s.Local == nil && c.For == "" && actor != "" && (actor != s.Principal || c.Selection != "") {
+		actor, c.For = s.Principal, actor
+	}
+	cmd := hub.Command{Op: factory.OpClaim, Item: c.Item, Member: c.Member, Station: c.Station, Interactive: c.Interactive, For: c.For, Selection: c.Selection}
+	d := *s
+	if c.For != "" || c.Selection != "" {
+		d.Origin.Host = cmp.Or(s.Origin.Host, hostname())
+	}
+	r, err := d.run(actor, cmd)
 	return r.Item, err
 }
 
@@ -275,20 +303,19 @@ func (s *Store) LaunchInteractive(actor, id string, n uint64, run factory.Run) e
 	return err
 }
 
-// SetRunState moves actor's interactive session (factory.SetOwnRunState).
-func (s *Store) SetRunState(actor, id string, n uint64, state string, pid int, why string) error {
+func (s *Store) SetOwnRunState(actor, id string, n uint64, state string, pid int, why string) error {
 	b, _ := json.Marshal(map[string]any{"state": state, "pid": pid, "why": why})
 	_, err := s.run(actor, hub.Command{Op: factory.OpRunState, Item: id, Epoch: n, Evidence: string(b)})
 	return err
 }
 
 func (s *Store) Renew(actor, id string, n uint64) (*factory.Item, error) {
-	r, err := s.run(actor, hub.Command{Op: "renew", Item: id, Epoch: n})
+	r, err := s.run(s.asDispatcher(actor), hub.Command{Op: "renew", Item: id, Epoch: n})
 	return r.Item, err
 }
 
 func (s *Store) Release(actor, id string, n uint64) error {
-	_, err := s.run(actor, hub.Command{Op: "release", Item: id, Epoch: n})
+	_, err := s.run(s.asDispatcher(actor), hub.Command{Op: "release", Item: id, Epoch: n})
 	return err
 }
 
@@ -298,7 +325,7 @@ func (s *Store) CheckLease(actor, id string, n uint64) (*factory.Item, error) {
 }
 
 func (s *Store) RecordWorktree(actor, id string, n uint64, branch, base string) error {
-	_, err := s.run(actor, hub.Command{Op: "worktree", Item: id, Epoch: n, Branch: branch, Revision: base})
+	_, err := s.run(s.asDispatcher(actor), hub.Command{Op: "worktree", Item: id, Epoch: n, Branch: branch, Revision: base})
 	return err
 }
 
@@ -348,8 +375,8 @@ func (s *Store) applyRemote(actor, item string, epoch uint64, branch string, whe
 	if err != nil {
 		return report, err
 	}
-	if !state.Authority[actor].Person || kernel.Require(state.Authority, actor, "owner") != nil {
-		return report, errors.New("policy apply requires a person with role owner")
+	if err := state.MayApply(actor, item); err != nil {
+		return report, err
 	}
 	control := branch
 	if state.Policy != nil {
@@ -458,6 +485,18 @@ func (s *Store) HoldOverdueUpgrade(actor, id string) (bool, error) {
 	return it != nil && it.Hold != nil, nil
 }
 
+func (s *Store) HoldContained(id string, epoch uint64, evidence string) (bool, error) {
+	if _, err := s.run("", hub.Command{Op: factory.OpContainment, Item: id, Epoch: epoch, Evidence: evidence}); err != nil {
+		return false, err
+	}
+	st, err := s.Snapshot()
+	if err != nil {
+		return false, err
+	}
+	it := st.Items[id]
+	return it != nil && it.Hold != nil && it.Hold.Obligation == factory.Containment, nil
+}
+
 // PutBlob stores evidence: at the hub for a joined replica, else locally.
 func (s *Store) PutBlob(data []byte) (string, error) {
 	if s.Local != nil {
@@ -489,6 +528,26 @@ func (s *Store) Answer(actor, id, answer, receipt string) error {
 
 func (s *Store) Park(actor, id, why string) error {
 	_, err := s.run(actor, hub.Command{Op: factory.OpPark, Item: id, Evidence: why})
+	return err
+}
+
+func (s *Store) TagStory(actor, id string, add, rm []string) (*factory.Item, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpStoryTag, Item: id, Add: add, Remove: rm})
+	return r.Item, err
+}
+
+func (s *Store) ConfirmStory(actor, id string) (factory.Result, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpStoryConfirm, Item: id})
+	return r.Result, err
+}
+
+func (s *Store) SetTagPriority(actor, tag, level string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpPrioritySet, Tag: tag, Level: level})
+	return err
+}
+
+func (s *Store) ClearTagPriority(actor, tag string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpPriorityClear, Tag: tag})
 	return err
 }
 
@@ -550,4 +609,25 @@ func Peek(dir string) (state *factory.State, principal string, err error) {
 		return nil, "", fmt.Errorf("invalid replica: %w", err)
 	}
 	return v.state, v.Principal, nil
+}
+
+func (s *Store) Joined() bool { return s.remote != nil }
+
+func (s *Store) ObserveReport(ctx context.Context, item string) (*hub.ObserveReport, error) {
+	if s.Local != nil {
+		st, err := s.Local.Snapshot()
+		if err != nil {
+			return nil, err
+		}
+		return hub.ReportObservations(st, item)
+	}
+	c, err := s.remote.client()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrHubUnreachable, err)
+	}
+	rep, err := c.Observations(ctx, item)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrHubUnreachable, err)
+	}
+	return rep, nil
 }

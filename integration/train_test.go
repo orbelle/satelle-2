@@ -221,8 +221,30 @@ func (x *trainFixture) train(ledger driver.TrainLedger, actor, control string) *
 
 func (x *trainFixture) sweep(tr *driver.Train) {
 	x.t.Helper()
+	if r := joinedReplica(tr.Ledger); r != nil {
+		if err := r.Sync(x.t.Context(), false); err != nil {
+			x.t.Fatalf("a joined serve pulls when the hub's head moves: %v", err)
+		}
+	}
 	if err := tr.Sweep(gate.WithSlotDir(x.t.Context(), x.slots)); err != nil {
 		x.t.Fatalf("sweep: %v\n%s", err, x.logged())
+	}
+}
+
+func joinedReplica(l driver.TrainLedger) *replica.Store {
+	for {
+		switch v := l.(type) {
+		case *replica.Store:
+			return v
+		case *killAt:
+			l = v.TrainLedger
+		case *hubDown:
+			l = v.TrainLedger
+		case *pauseAfter:
+			l = v.TrainLedger
+		default:
+			return nil
+		}
 	}
 }
 
@@ -538,16 +560,6 @@ func (k *killAt) Release(actor, id string, epoch uint64) error {
 		return errors.New("killed")
 	}
 	return k.TrainLedger.Release(actor, id, epoch)
-}
-
-// Refresh passes a joined replica's pull through, as the driver expects.
-func (k *killAt) Refresh(budget time.Duration, force bool) error {
-	if r, ok := k.TrainLedger.(interface {
-		Refresh(time.Duration, bool) error
-	}); ok {
-		return r.Refresh(budget, force)
-	}
-	return nil
 }
 
 func (k *killAt) Renew(actor, id string, epoch uint64) (*factory.Item, error) {

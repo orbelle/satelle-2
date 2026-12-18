@@ -23,7 +23,7 @@ func TestAC2ACheckRunsInItsOwnGroupAndEndsItWhenItEnds(t *testing.T) {
 		pids := filepath.Join(dir, "pids")
 		c := check{command: `(trap '' TERM; sleep 60) & echo "$(cut -d' ' -f5 /proc/$$/stat) $$ $!" > ` + pids + "; " + tt.tail, timeout: tt.timeout}
 		r := factory.CheckResult{Gate: "unit", Result: "pass"}
-		c.runCommand(t.Context(), dir, "", nil, &r)
+		c.runCommand(t.Context(), dir, "", nil, &r, nil)
 		if r.Result != tt.result {
 			t.Fatalf("AC2 %s: %+v", tt.name, r)
 		}

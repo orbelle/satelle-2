@@ -35,6 +35,6 @@ func TestDeviceUsesSharedLayout(t *testing.T) {
 	rec = httptest.NewRecorder()
 	Static().ServeHTTP(rec, httptest.NewRequest("GET", assets.Path("css/tokens.css"), nil))
 	if rec.Code != 200 || rec.Header().Get("Cache-Control") != assets.CacheControl {
-		t.Errorf("AC7: satelle-dev's /static/ = %d %q", rec.Code, rec.Header().Get("Cache-Control"))
+		t.Errorf("AC7: satelle-server's /static/ = %d %q", rec.Code, rec.Header().Get("Cache-Control"))
 	}
 }

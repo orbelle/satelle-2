@@ -29,11 +29,11 @@ func TestPlatformsAndStamps(t *testing.T) {
 }
 
 func TestAC1ReadLineTakesMajorAndMinor(t *testing.T) {
-	l, err := ReadLine([]byte("# comment\nsatelle-hub.version: 2.1\nsatelle-dev.version: 0.1.0-dev\n"))
+	l, err := ReadLine([]byte("# comment\nsatelle-hub.version: 2.1\nsatelle-server.version: 0.1.0-dev\n"))
 	if err != nil || l != (Line{2, 1}) || l.Tag() != "v2.1.0" || l.String() != "2.1" {
 		t.Fatalf("AC1: got %+v %v", l, err)
 	}
-	for _, bad := range []string{"satelle-hub.version: 2.0.0-dev\n", "satelle-hub.version: 2.1.0\n", "satelle-dev.version: 1.0\n", "satelle-hub.version: 2.1\nsatelle-hub.version: 2.2\n"} {
+	for _, bad := range []string{"satelle-hub.version: 2.0.0-dev\n", "satelle-hub.version: 2.1.0\n", "satelle-server.version: 1.0\n", "satelle-hub.version: 2.1\nsatelle-hub.version: 2.2\n"} {
 		if _, err := ReadLine([]byte(bad)); err == nil {
 			t.Errorf("AC1: %q accepted", bad)
 		}

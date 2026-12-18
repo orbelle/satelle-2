@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sync/atomic"
 )
 
 // Schema is the ledger schema this binary writes.
@@ -88,11 +89,16 @@ func (e Event) Canonical() []byte {
 
 // HashOf is sha256(prev || canonical JSON of the event without its hash).
 func HashOf(e Event) string {
+	hashed.Add(1)
 	h := sha256.New()
 	h.Write([]byte(e.Prev))
 	h.Write(e.Canonical())
 	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
+
+var hashed atomic.Uint64
+
+func Hashed() uint64 { return hashed.Load() }
 
 // Head returns the sequence and hash of the last event ("" for none).
 func Head(events []Event) (uint64, string) {
@@ -222,4 +228,26 @@ func NewHubID() (string, error) {
 		return "", err
 	}
 	return "hub_" + hex.EncodeToString(b), nil
+}
+
+func Mismatch(events []Event) (uint64, string) {
+	prev := ""
+	for i, e := range events {
+		seq := uint64(i + 1)
+		switch {
+		case e.Sequence != seq:
+			return seq, "out of sequence"
+		case e.Prev != prev:
+			return seq, "previous hash does not link"
+		case e.Hash != HashOf(e):
+			return seq, "hash does not match its content"
+		}
+		prev = e.Hash
+	}
+	return 0, ""
+}
+
+func (e Event) EvidenceDigest() string {
+	sum := sha256.Sum256([]byte(e.Evidence))
+	return "sha256:" + hex.EncodeToString(sum[:])
 }

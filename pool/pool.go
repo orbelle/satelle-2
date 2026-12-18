@@ -334,14 +334,15 @@ func (e RemoteError) Error() string {
 }
 
 // Is matches target when the remote message is target's text, or ends with
-// it after ": " as a local fmt.Errorf("...: %w", target) would print, so a
+// it after ": " as a local fmt.Errorf("...: %w", target) would print, or
+// starts with it before ": " as fmt.Errorf("%w: ...", target) would, so a
 // sentinel wrapped by the authority survives the wire.
 func (e RemoteError) Is(target error) bool {
 	if target == nil {
 		return false
 	}
 	want := target.Error()
-	return e.Message == want || (want != "" && strings.HasSuffix(e.Message, ": "+want))
+	return e.Message == want || (want != "" && (strings.HasSuffix(e.Message, ": "+want) || strings.HasPrefix(e.Message, want+": ")))
 }
 
 // Endpoint checks the transport boundary shared by legacy and bearer clients.
