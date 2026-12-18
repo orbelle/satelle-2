@@ -205,12 +205,7 @@ func (m *machine) serve(t *testing.T, args ...string) *serveProc {
 		t.Fatal(err)
 	}
 	go func() { p.err = cmd.Wait(); close(p.done) }()
-	t.Cleanup(func() {
-		if !ended(p.done) {
-			_ = cmd.Process.Kill()
-			<-p.done
-		}
-	})
+	t.Cleanup(p.stop)
 	return p
 }
 
@@ -426,12 +421,7 @@ func TestAC2TwoJoinedServesRaceForOneStoryAndOneClaimWins(t *testing.T) {
 			t.Fatal(err)
 		}
 		go func() { p.err = p.cmd.Wait(); close(p.done) }()
-		t.Cleanup(func() {
-			if !ended(p.done) {
-				_ = p.cmd.Process.Kill()
-				<-p.done
-			}
-		})
+		t.Cleanup(p.stop)
 	}
 	logs := func() string { return serves[0].out.String() + "\n---\n" + serves[1].out.String() }
 	pidFile := filepath.Join(j.x.agentDir, "pid-"+id+"-1")
@@ -478,12 +468,7 @@ func TestAC5ARestartedJoinedServeAdoptsItsLiveSessionRenewingItsLeaseAtTheHub(t 
 			t.Fatal(err)
 		}
 		go func() { p.err = cmd.Wait(); close(p.done) }()
-		t.Cleanup(func() {
-			if !ended(p.done) {
-				_ = cmd.Process.Kill()
-				<-p.done
-			}
-		})
+		t.Cleanup(p.stop)
 		return p
 	}
 	first := start()
