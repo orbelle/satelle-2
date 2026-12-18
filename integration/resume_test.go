@@ -18,7 +18,7 @@ func TestAC1AC2AC6ResumeARebaseHoldOnceTheBranchMergesWithMain(t *testing.T) {
 	satelle := func(args ...string) (string, int) {
 		t.Helper()
 		cmd := exec.Command(bin, append([]string{"-dir", filepath.Join(x.repo, ".satelle", "runtime"), "-actor", "bob"}, args...)...)
-		cmd.Dir, cmd.Env = x.repo, cleanEnv()
+		cmd.Dir, cmd.Env = x.repo, commandEnv(t)
 		out, err := cmd.CombinedOutput()
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {

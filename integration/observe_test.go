@@ -61,7 +61,7 @@ format={kind="check",builtin="fields",fields=[{field="intent",op="matches",value
 	ctx, cancel := context.WithTimeout(t.Context(), gate.QueueWait/2)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.bin, "story", "confirm", id)
-	cmd.Dir = repo
+	cmd.Dir, cmd.Env = repo, commandEnv(t)
 	if _, err := cmd.Output(); err != nil {
 		t.Fatalf("intake under suite contention: %v (%v)", err, ctx.Err())
 	}

@@ -80,7 +80,7 @@ func TestReleaseFromThisTreeCountsLandingsSinceTheLineTagAC1(t *testing.T) {
 	if b, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("AC1: make build: %v\n%s", err, b)
 	}
-	v, err := exec.Command(filepath.Join(src, "bin", "satelle"), "version").Output()
+	v, err := fixtureCommand(t, filepath.Join(src, "bin", "satelle"), "version").Output()
 	if err != nil || !strings.HasPrefix(string(v), "satelle "+want+" (schema 3) commit "+commit) {
 		t.Fatalf("AC1: satelle version %q (%v), want %s and commit %s", v, err, want, commit)
 	}

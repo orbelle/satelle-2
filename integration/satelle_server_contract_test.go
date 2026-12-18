@@ -13,7 +13,7 @@ const modulePath = "github.com/orbelle/satelle/v2/"
 
 func deps(t *testing.T, root, pkg string) []string {
 	t.Helper()
-	cmd := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}", pkg)
+	cmd := toolchainCommand("go", "list", "-deps", "-f", "{{.ImportPath}}", pkg)
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
@@ -150,7 +150,7 @@ func TestAC1SatelleServerBuildsAndNamesItself(t *testing.T) {
 	if err != nil || !strings.HasPrefix(string(out), "satelle-server version ") {
 		t.Errorf("AC1: satelle-server version printed %q (%v)", out, err)
 	}
-	usage, _ := exec.Command(bin).CombinedOutput()
+	usage, _ := fixtureCommand(t, bin).CombinedOutput()
 	for _, want := range []string{
 		"usage: satelle-server serve", "SATELLE_SERVER_BASE_URL", "SATELLE_SERVER_OIDC_ISSUER",
 		"SATELLE_SERVER_OIDC_CLIENT_ID", "SATELLE_SERVER_OIDC_CLIENT_SECRET", "SATELLE_SERVER_OIDC_NAMESPACE",

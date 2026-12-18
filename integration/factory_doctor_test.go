@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 // hostFixture is a factory whose control repository and members are bare
@@ -42,7 +41,7 @@ type hostFixture struct {
 func newHostFixture(t *testing.T) *hostFixture {
 	t.Helper()
 	c := newCLI(t)
-	root := testutil.TempDir(t)
+	root := commandRoot(t)
 	f := &hostFixture{t: t, root: root, bin: c.bin, remotes: filepath.Join(root, "remotes")}
 	tools := filepath.Join(root, "bin")
 	for _, cli := range []string{"claude", "agy", "grok"} { // the agents' stand-in CLIs
@@ -69,7 +68,7 @@ func newHostFixture(t *testing.T) *hostFixture {
 func (f *hostFixture) git(dir string, args ...string) string {
 	f.t.Helper()
 	cmd := exec.Command("git", append([]string{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "-c", "commit.gpgsign=false"}, args...)...)
-	cmd.Dir, cmd.Env = dir, cleanEnv(f.env...)
+	cmd.Dir, cmd.Env = dir, commandEnv(f.t, f.env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		f.t.Fatalf("git %v in %s: %v %s", args, dir, err, out)
@@ -84,7 +83,7 @@ func (f *hostFixture) satelle(dir string, args ...string) (int, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, f.bin, args...)
-	cmd.Dir, cmd.Env, cmd.Stdin = dir, cleanEnv(f.env...), nil
+	cmd.Dir, cmd.Env, cmd.Stdin = dir, commandEnv(f.t, f.env...), nil
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		f.t.Fatalf("satelle %v did not finish (waiting for input?): %s", args, out)

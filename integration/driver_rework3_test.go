@@ -151,7 +151,7 @@ func TestALaunchedInteractiveSessionFencesTheDriver(t *testing.T) {
 		t.Fatal(err)
 	}
 	open := exec.Command(x.c.bin, "open", id, "--", harness, x.agentDir)
-	open.Dir, open.Env = x.repo, append(os.Environ(), x.c.env...)
+	open.Dir, open.Env = x.repo, commandEnv(t, x.c.env...)
 	if err := open.Start(); err != nil {
 		t.Fatal(err)
 	}

@@ -375,7 +375,7 @@ type serveProc struct {
 func (x *driverFixture) startServe(t *testing.T, args ...string) *serveProc {
 	t.Helper()
 	cmd := exec.Command(x.c.bin, append([]string{"serve"}, args...)...)
-	cmd.Dir, cmd.Env = x.repo, cleanEnv(x.c.env...)
+	cmd.Dir, cmd.Env = x.repo, commandEnv(t, x.c.env...)
 	p := &serveProc{cmd: cmd, out: &syncBuffer{}, done: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = p.out, p.out
 	if err := cmd.Start(); err != nil {

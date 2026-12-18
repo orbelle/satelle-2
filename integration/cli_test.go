@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -19,7 +18,7 @@ func TestDisposableFactoryCLI(t *testing.T) {
 	clearSatelleEnv(t)
 	root := testutil.TempDir(t)
 	bin, adapter := testutil.Executable(root, "satelle"), testutil.Executable(root, "labels")
-	build := exec.Command("go", "build", "-trimpath", "-o", root, "../cmd/satelle", "../examples/labels")
+	build := toolchainCommand("go", "build", "-trimpath", "-o", root, "../cmd/satelle", "../examples/labels")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build CLI and adapter: %v: %s", err, out)
 	}
@@ -27,7 +26,7 @@ func TestDisposableFactoryCLI(t *testing.T) {
 	forge := testutil.TempDir(t)
 	call := func(input string, args ...string) []byte {
 		t.Helper()
-		cmd := exec.Command(bin, append([]string{"-dir", dir}, args...)...)
+		cmd := fixtureCommand(t, bin, append([]string{"-dir", dir}, args...)...)
 		cmd.Stdin = bytes.NewBufferString(input)
 		out, err := cmd.CombinedOutput()
 		if err != nil {

@@ -40,7 +40,7 @@ func (c *cli) run(dir string, ok bool, input string, args ...string) string {
 	c.t.Helper()
 	cmd := exec.Command(c.bin, args...)
 	cmd.Dir, cmd.Stdin = dir, strings.NewReader(input)
-	cmd.Env = cleanEnv(c.env...)
+	cmd.Env = commandEnv(c.t, c.env...)
 	out, err := cmd.Output()
 	if (err == nil) != ok {
 		stderr := ""

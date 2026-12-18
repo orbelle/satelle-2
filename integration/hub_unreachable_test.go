@@ -62,7 +62,7 @@ func (o *outageMachine) answer() {
 func (o *outageMachine) status(t *testing.T) string {
 	t.Helper()
 	cmd := exec.Command(o.bin, "status")
-	cmd.Dir, cmd.Env = o.dir, cleanEnv(o.env...)
+	cmd.Dir, cmd.Env = o.dir, commandEnv(t, o.env...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
