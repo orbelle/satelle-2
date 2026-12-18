@@ -81,7 +81,7 @@ func TestAC7StateColoursMatchTheTUIAndMeetWCAGAA(t *testing.T) {
 	dark := palette(block(t, tokens, ":root"), block(t, tokens, `[data-theme="dark"]`))
 	for theme, p := range map[string]map[string]string{"light": light, "dark": dark} {
 		for _, fg := range []string{"--ink", "--muted", "--accent", "--state-running", "--state-waiting", "--state-held", "--state-parked", "--state-done"} {
-			for _, bg := range []string{"--bg", "--panel", "--row-hover"} {
+			for _, bg := range []string{"--bg", "--panel", "--row-hover", "--chip"} {
 				if p[fg] == "" || p[bg] == "" {
 					t.Fatalf("AC7: %s theme lacks %s or %s", theme, fg, bg)
 				}
@@ -160,6 +160,7 @@ func TestAC5TheDashboardIsWideCentredAndResponsive(t *testing.T) {
 		"@media (min-width: 1200px) {\n  .panels { grid-template-columns: repeat(3, minmax(0, 1fr)); }\n}",
 		"@media (max-width: 699px) {\n  .panels { grid-template-columns: minmax(0, 1fr); }\n}",
 		".grid-table td.id, .grid-table td.num, .grid-table td.name, .grid-table td.counts, .grid-table td.bar { white-space: nowrap; }",
+		".grid-table td.counts .badges { flex-wrap: nowrap; }",
 	} {
 		if !strings.Contains(dash, want) {
 			t.Errorf("AC5: dash.css lacks %q", want)

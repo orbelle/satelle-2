@@ -29,7 +29,7 @@
 
   /* Core palette */
   --ink: #16181d;          /* primary text */
-  --muted: #6b7280;        /* secondary text, meta lines */
+  --muted: #626976;        /* secondary text, meta lines */
   --line: #e5e7eb;         /* hairline borders */
   --bg: #fbfbfa;           /* page background (warm off-white) */
   --panel: #ffffff;        /* cards, code blocks, inputs */
@@ -77,7 +77,7 @@
   --kv-default: #6a9fb5;   /* blue-grey namespace */
   --kv-category: #b9863f;  /* category: amber */
 
-  --state-running: #1a7f37;
+  --state-running: #187a34;
   --state-waiting: #845c00;
   --state-held: #b42318;
   --state-parked: #646b77;
