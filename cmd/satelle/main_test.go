@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 // guardDir holds the systemctl and loginctl every test finds first on PATH
@@ -35,5 +37,5 @@ func runGuarded(m *testing.M) int {
 	}
 	guardDir = dir
 	os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return m.Run()
+	return testutil.Main(m)
 }

@@ -34,7 +34,7 @@ func TestMain(m *testing.M) {
 		serveClaimHelper(dir)
 		os.Exit(0)
 	}
-	code := m.Run()
+	code := testutil.Main(m)
 	removeGuardFixtures()
 	os.Exit(code)
 }

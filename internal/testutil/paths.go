@@ -9,13 +9,15 @@ import (
 
 // TempDir retains testing's automatic cleanup, but uses the real location of
 // a system temp directory (e.g. macOS /var -> /private/var). Never relax
-// the production rule against symlinked forge and adoption bindings.
+// the production rule against symlinked forge and adoption bindings. Every
+// process that names the directory is stopped before it is removed (Reap).
 func TempDir(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	Reap(t, dir)
 	return dir
 }
 
