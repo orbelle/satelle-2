@@ -358,20 +358,25 @@ func QueueKey(id, revision string) string {
 }
 
 // Diagnose allows the scope gate to follow its writer in a separate station.
-func writerScope(flow kernel.Flow, at string) kernel.Scope {
+func WriterScope(flow kernel.Flow, at string) (string, kernel.Scope) {
 	st := flow.Stations[at]
 	if st.Worktree || len(st.Scope.Write)+len(st.Scope.Deny) > 0 {
-		return st.Scope
+		return at, st.Scope
 	}
-	var scope kernel.Scope
+	writer, scope := at, kernel.Scope{}
 	for _, name := range factory.Route(flow) {
 		if name == at {
 			break
 		}
 		if w := flow.Stations[name]; w.Worktree {
-			scope = w.Scope
+			writer, scope = name, w.Scope
 		}
 	}
+	return writer, scope
+}
+
+func writerScope(flow kernel.Flow, at string) kernel.Scope {
+	_, scope := WriterScope(flow, at)
 	return scope
 }
 

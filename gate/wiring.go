@@ -5,19 +5,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/hook"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 )
 
 // VerifyReviewWiring checks immutable trees, independently of the scope
 // gate's mode. A reviewer must not start with a candidate's project hooks,
-// settings, or machine-local runtime. Member trees can omit control wiring.
-func VerifyReviewWiring(ctx context.Context, control, policy, repo, revision string) error {
+// settings, or machine-local runtime.
+func VerifyReviewWiring(ctx context.Context, control, policy string, c ReviewCandidate) error {
+	repo, revision := c.Repo, c.Revision
 	candidate, err := reviewWiring(ctx, repo, revision)
 	if err != nil {
 		return err
+	}
+	if repo != control {
+		return verifyMemberWiring(ctx, c, candidate)
 	}
 	applied, err := reviewWiring(ctx, control, policy)
 	if err != nil {
@@ -27,18 +34,47 @@ func VerifyReviewWiring(ctx context.Context, control, policy, repo, revision str
 		if applied[path] == entry {
 			continue
 		}
-		if path != hook.SettingsFile || repo != control {
+		if path != hook.SettingsFile {
 			return fmt.Errorf("review wiring %q differs from applied policy %s", path, policy)
 		}
 		if err := generatedWiring(ctx, control, policy, repo, revision); err != nil {
 			return fmt.Errorf("review wiring %q differs from applied policy %s and is not the candidate's generated harness: %w", path, policy, err)
 		}
 	}
-	if repo == control {
-		for path := range applied {
-			if _, ok := candidate[path]; !ok {
-				return errors.New("review wiring removed relative to the applied policy")
-			}
+	for path := range applied {
+		if _, ok := candidate[path]; !ok {
+			return errors.New("review wiring removed relative to the applied policy")
+		}
+	}
+	return nil
+}
+
+type ReviewCandidate struct {
+	Repo, Base, Revision string
+	Writer               string
+	Scope                kernel.Scope
+}
+
+func verifyMemberWiring(ctx context.Context, c ReviewCandidate, candidate map[string]string) error {
+	base := c.Base
+	main, err := reviewWiring(ctx, c.Repo, base)
+	if err != nil {
+		return fmt.Errorf("the member's main at the merge base: %w", err)
+	}
+	for _, path := range slices.Sorted(maps.Keys(candidate)) {
+		switch entry, ok := main[path]; {
+		case !ok:
+			return fmt.Errorf("review wiring %q is added relative to the member's main at %s", path, base)
+		case entry != candidate[path]:
+			return fmt.Errorf("review wiring %q differs from the member's main at %s", path, base)
+		}
+	}
+	for _, path := range slices.Sorted(maps.Keys(main)) {
+		if _, ok := candidate[path]; ok {
+			continue
+		}
+		if why := c.Scope.Outside(c.Writer, path); why != "" {
+			return fmt.Errorf("review wiring %q is removed relative to the member's main at %s, outside the station's scope: %s", path, base, why)
 		}
 	}
 	return nil

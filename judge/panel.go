@@ -196,7 +196,9 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 	if err != nil {
 		return x.wait(r, "launch", err)
 	}
-	if err := gate.VerifyReviewWiring(ctx, x.control, r.Policy, repo, r.Revision); err != nil {
+	writer, scope := gate.WriterScope(x.p.Workflows[x.item.Workflow], x.item.Station)
+	candidate := gate.ReviewCandidate{Repo: repo, Base: r.Base, Revision: r.Revision, Writer: writer, Scope: scope}
+	if err := gate.VerifyReviewWiring(ctx, x.control, r.Policy, candidate); err != nil {
 		return x.wait(r, "launch", err)
 	}
 	review.checks = checks

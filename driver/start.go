@@ -69,7 +69,7 @@ func (d *Driver) fit(pol *policy.Policy, set kernel.LauncherSet, it *factory.Ite
 	if f, ok := sp.fits[name]; ok {
 		return f
 	}
-	agent := pol.Agents[name]
+	agent := memberAgent(pol.Agents[name], it.Member)
 	epoch := it.Epoch + 1
 	v, contextPath := d.sessionVars(it, epoch, sp.worktree, agent)
 	if slices.ContainsFunc(agent.Launch, func(a string) bool { return strings.Contains(a, "{settings}") }) {

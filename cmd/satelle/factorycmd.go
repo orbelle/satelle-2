@@ -604,6 +604,27 @@ func (h *factoryHost) memberCheck(name string, m kernel.Member) []hostCheck {
 				fmt.Sprintf("push them through a story, or move them to a branch (git -C %s log origin/%s..%s)", co, main, main)))
 		}
 	}
+	return append(out, trackedWiringChecks(name, co, main)...)
+}
+
+func trackedWiringChecks(name, co, main string) []hostCheck {
+	ref := "refs/heads/" + main
+	if _, err := gitQuiet(co, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+main); err == nil {
+		ref = "refs/remotes/origin/" + main
+	}
+	listed, err := gitx.Raw(co, []string{"GIT_OPTIONAL_LOCKS=0"}, "ls-tree", "-r", "-z", "--name-only", "--full-tree", ref, "--", ".claude")
+	if err != nil {
+		return nil
+	}
+	var out []hostCheck
+	for path := range strings.SplitSeq(string(listed), "\x00") {
+		if path == "" {
+			continue
+		}
+		out = append(out, warn("member", name,
+			fmt.Sprintf("advisory: member %s's %s tracks %s; sessions ignore it (claude starts in %s's worktrees with --setting-sources user,local), and review refuses a story that changes it", name, main, path, name),
+			fmt.Sprintf("remove %s in a story of member %s whose station's scope allows it; that is the clean-up", path, name)))
+	}
 	return out
 }
 

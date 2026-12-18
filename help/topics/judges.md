@@ -94,7 +94,10 @@ Before launching any reviewer, Satelle compares the revision's harness wiring wi
 Changed wiring or tracked .satelle/runtime files cause a launch wait, even in observe mode. A changed
 .claude/settings.json is accepted only when it and .satelle/harness/claude.manifest are exactly what the revision's
 own policy generates and its other settings are unchanged; otherwise the wait names the file and the first differing
-rule. For Claude,
+rule. A member other than the control repository is compared with its own main at the candidate's merge base, never
+with the control's wiring: wiring the member's main already tracks passes unchanged, a candidate that adds or changes
+a wiring file waits naming it, and one that removes a file passes only when the writing station's scope allows that
+path. For Claude,
 Satelle supplies --setting-sources user and inline --settings with hooks pinned to the running Satelle
 binary. Omit those flags from launch or use --settings {settings} for the applied settings.
 
