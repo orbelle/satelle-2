@@ -184,11 +184,11 @@ func testFindings(r *factory.CheckResult, rep testReport, declared int) {
 	}
 }
 
-func (c check) rerun(parent context.Context, dir string, scripts *policy.Scripts, r *factory.CheckResult, rep testReport, declared int, output *capture) {
+func (c check) rerun(parent context.Context, dir, scratch string, scripts *policy.Scripts, r *factory.CheckResult, rep testReport, declared int, output *capture) {
 	var again, flaky []failedTest
 	for _, t := range rep.Tests {
 		fmt.Fprintf(output, "\nSATELLE-RERUN %s %s\n", t.Package, t.Name)
-		ok, err := c.runAlone(parent, dir, scripts, t, output)
+		ok, err := c.runAlone(parent, dir, scratch, scripts, t, output)
 		if parent.Err() != nil {
 			r.Result, r.Cause, r.Exit = "wait", "launch", -1
 			return
@@ -218,10 +218,13 @@ func (c check) rerun(parent context.Context, dir string, scripts *policy.Scripts
 	r.Findings = findings
 }
 
-func (c check) runAlone(parent context.Context, dir string, scripts *policy.Scripts, t failedTest, output *capture) (bool, error) {
+func (c check) runAlone(parent context.Context, dir, scratch string, scripts *policy.Scripts, t failedTest, output *capture) (bool, error) {
 	ctx, cancel := context.WithTimeout(parent, c.timeout)
 	defer cancel()
 	cmd := Command(ctx, dir, "sh", "-c", scripts.Expand(c.rerunCommand))
+	if scratch != "" {
+		cmd.Env = append(cmd.Env, "TMPDIR="+scratch)
+	}
 	if scripts != nil {
 		cmd.Env = append(cmd.Env, scripts.Env())
 	}

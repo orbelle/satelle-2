@@ -75,7 +75,7 @@ func TestTimeoutAndQueue(t *testing.T) {
 	c.command = "echo starting; sleep 10; echo too-late"
 	c.timeout = 200 * time.Millisecond
 	r := factory.CheckResult{Gate: "slow"}
-	out := c.runCommand(t.Context(), home, nil, &r, nil)
+	out := c.runCommand(t.Context(), home, "", nil, &r, nil)
 	if r.Result != "reject" || r.Cause != "timeout" || strings.Contains(string(out), "too-late") {
 		t.Fatalf("timeout: %+v %q", r, out)
 	}

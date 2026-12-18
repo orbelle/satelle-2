@@ -107,6 +107,12 @@ log as unit=wait (queue on go-test, 4 of 4 slots busy)); the suite keeps its pla
 a story check waits behind a train's kept place, so story checks cannot starve a release train between sweeps.
 
 A named check runs via sh -c in a fresh detached checkout (default timeout 15m; queue time excluded).
+The checkout is $TMPDIR/satelle-check-*/tree, and the command runs with TMPDIR set to that satelle-check-* directory,
+so what it leaves in TMPDIR (go-build*, Test*) is removed with the checkout when the check ends. The command leads a
+process group of its own; every process in the group is ended when the check ends or times out. The driver holds
+check.lock in the directory while the check runs; each sweep removes a satelle-check-* directory under its TMPDIR
+that no driver holds and that is older than the policy's longest gate timeout (one with no check.lock, from an
+older build, after 24h), ending first any process still working in it. A command that sets TMPDIR itself opts out.
 Exit 0 passes. A failed check can print SATELLE-FINDING ID TEXT lines, or SATELLE-FINDING ID AC2[,AC3] TEXT to cite
 the acceptance criteria the finding concerns (criteria the item lacks are dropped). Once the shell starts, nonzero
 exits, signals and timeouts reject. Output cannot declare an infrastructure wait. Only host-observed
