@@ -202,7 +202,7 @@ func TestRiskelleAC11AWeakeningNeedsItsSecondApprovalAtEitherLevel(t *testing.T)
 	base, rev := strings.Repeat("1", 40), strings.Repeat("2", 40)
 	removed := []Finding{{ID: "gate-removed", Location: "delivery/pr/riskelle", Text: "gate riskelle removed"}}
 	for _, level := range []string{"normal", "high"} {
-		story, err := f.NewStory("bob", StoryFile{Title: "drop the riskelle check at " + level})
+		story, err := raiseConfirmed(f, "bob", StoryFile{Title: "drop the riskelle check at " + level})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -107,7 +107,7 @@ workflow, tags and category. A placed story is refused: "acceptance is frozen on
 cancel this one with satelle story cancel ID --superseded-by NEW". story new of a file carrying the id of an
 inbox story names story revise.
 
-A submission (story new, story revise or unpark) whose revision fails its start gates in enforce is returned:
+A submission (story confirm, story revise or unpark) whose revision fails its start gates in enforce is returned:
 the story stays in the inbox, unplaced, with the findings (story.return), and the submission counts one round of
 the start station's rounds. Each finding names the gate, the revision's content digest and, for a criterion, its
 ordinal (criterion 2), never a criterion ID, since IDs exist only from placement. When a failing submission
