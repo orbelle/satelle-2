@@ -752,5 +752,6 @@ func TestValidateApplyAndInstallAgreeOnPlacements(t *testing.T) {
 // machine sets (HOME, XDG_CONFIG_HOME, a global or system config).
 func gitEnv(home string) []string {
 	return []string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
+		"XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"), "XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
 		"GIT_CONFIG_GLOBAL=" + filepath.Join(home, ".gitconfig"), "GIT_CONFIG_NOSYSTEM=1"}
 }
