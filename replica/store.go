@@ -543,6 +543,11 @@ func (s *Store) Park(actor, id, why string) error {
 	return err
 }
 
+func (s *Store) AbandonTrain(actor, id, why string) (*factory.Item, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpTrainAbandon, Item: id, Evidence: why})
+	return r.Item, err
+}
+
 func (s *Store) TagStory(actor, id string, add, rm []string) (*factory.Item, error) {
 	r, err := s.run(actor, hub.Command{Op: factory.OpStoryTag, Item: id, Add: add, Remove: rm})
 	return r.Item, err

@@ -5,11 +5,13 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"log"
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,15 +21,95 @@ import (
 	"github.com/orbelle/satelle/v2/server/web"
 )
 
-// Cookie names. The flow cookie binds an upstream sign-in to the browser
-// that started it; the session cookie is the signed-in browser.
 const (
-	FlowCookie    = "satelle_flow"
-	SessionCookie = "satelle_session"
-	CallbackPath  = "/auth/callback"
-	LoginPath     = "/auth/login"
-	FlowTTL       = 10 * time.Minute
+	FlowCookie      = "satelle_flow"
+	FlowIndexCookie = "satelle_flows"
+	MaxFlowCookies  = 4
+	SessionCookie   = "satelle_session"
+	CallbackPath    = "/auth/callback"
+	LoginPath       = "/auth/login"
+	FlowTTL         = 10 * time.Minute
 )
+
+func flowKey(state string) string {
+	sum := sha256.Sum256([]byte(state))
+	return hex.EncodeToString(sum[:8])
+}
+
+func validFlowKey(key string) bool {
+	if len(key) != 16 {
+		return false
+	}
+	for _, c := range key {
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func FlowCookieName(state string) string { return FlowCookie + "_" + flowKey(state) }
+
+func IsFlowCookie(name string) bool {
+	key, ok := strings.CutPrefix(name, FlowCookie+"_")
+	return ok && validFlowKey(key)
+}
+
+func flowCookie(name, value string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name: name, Value: value, Path: CallbackPath,
+		MaxAge: maxAge, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+	}
+}
+
+func flowIndex(r *http.Request) ([]string, bool) {
+	c, err := r.Cookie(FlowIndexCookie)
+	if err != nil {
+		return nil, false
+	}
+	var keys []string
+	rest := c.Value
+	for read := 0; rest != "" && read < MaxFlowCookies; read++ {
+		var k string
+		k, rest, _ = strings.Cut(rest, ".")
+		if validFlowKey(k) && !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	return keys, true
+}
+
+func setFlowIndex(w http.ResponseWriter, keys []string) {
+	if len(keys) > MaxFlowCookies {
+		keys = keys[len(keys)-MaxFlowCookies:]
+	}
+	c := &http.Cookie{
+		Name: FlowIndexCookie, Value: strings.Join(keys, "."), Path: "/",
+		MaxAge: int(FlowTTL / time.Second), HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+	}
+	if len(keys) == 0 {
+		c.MaxAge = -1
+	}
+	http.SetCookie(w, c)
+}
+
+func setFlowCookie(w http.ResponseWriter, r *http.Request, state, verifier string) {
+	keys, _ := flowIndex(r)
+	keys = append(slices.DeleteFunc(keys, func(k string) bool { return k == flowKey(state) }), flowKey(state))
+	for len(keys) > MaxFlowCookies {
+		http.SetCookie(w, flowCookie(FlowCookie+"_"+keys[0], "", -1))
+		keys = keys[1:]
+	}
+	http.SetCookie(w, flowCookie(FlowCookieName(state), state+"."+verifier, int(FlowTTL/time.Second)))
+	setFlowIndex(w, keys)
+}
+
+func spendFlowCookie(w http.ResponseWriter, r *http.Request, state string) {
+	http.SetCookie(w, flowCookie(FlowCookieName(state), "", -1))
+	if keys, ok := flowIndex(r); ok {
+		setFlowIndex(w, slices.DeleteFunc(keys, func(k string) bool { return k == flowKey(state) }))
+	}
+}
 
 // SignIn is the browser sign-in through the upstream provider: GET
 // /auth/login starts it and GET /auth/callback finishes it. It binds the
@@ -249,10 +331,7 @@ func (s *SignIn) startFlow(w http.ResponseWriter, r *http.Request, f flow) {
 		"max_age":               {"0"},
 		"prompt":                {"login"},
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: FlowCookie, Value: state + "." + verifier, Path: CallbackPath,
-		MaxAge: int(FlowTTL / time.Second), HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
-	})
+	setFlowCookie(w, r, state, verifier)
 	sep := "?"
 	if strings.Contains(p.AuthorizationEndpoint, "?") {
 		sep = "&"
@@ -279,8 +358,11 @@ func (s *SignIn) take(state string) (flow, bool) {
 // no binding.
 func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	// The flow cookie is spent whatever happens.
-	http.SetCookie(w, &http.Cookie{Name: FlowCookie, Value: "", Path: CallbackPath, MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+	q := r.URL.Query()
+	state := q.Get("state")
+	if state != "" && len(q["state"]) == 1 {
+		spendFlowCookie(w, r, state)
+	}
 	fail := func(reason string) {
 		s.logf("sign-in refused: %s", reason)
 		http.Error(w, "sign-in failed", http.StatusBadRequest)
@@ -289,13 +371,11 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	q := r.URL.Query()
-	state := q.Get("state")
 	if state == "" || len(q["state"]) != 1 {
 		fail("missing state")
 		return
 	}
-	cookie, err := r.Cookie(FlowCookie)
+	cookie, err := r.Cookie(FlowCookieName(state))
 	if err != nil {
 		fail("missing flow cookie")
 		return

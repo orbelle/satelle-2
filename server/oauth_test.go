@@ -50,7 +50,7 @@ func (e *env) beginCLI(id oidctest.Identity, q url.Values) (string, *http.Cookie
 	if resp.StatusCode != http.StatusFound {
 		e.t.Fatalf("authorize: %s %s", resp.Status, body)
 	}
-	flow := cookie(resp, auth.FlowCookie)
+	flow := flowCookieOf(resp)
 	if flow == nil {
 		e.t.Fatal("authorize set no flow cookie")
 	}
@@ -194,7 +194,7 @@ func TestAuthorizeRefusals(t *testing.T) {
 			if loc := resp.Header.Get("Location"); loc != "" {
 				t.Errorf("AC2: %s redirected to %q", name, loc)
 			}
-			if c := cookie(resp, auth.FlowCookie); c != nil {
+			if c := flowCookieOf(resp); c != nil {
 				t.Errorf("AC2: %s started a sign-in flow", name)
 			}
 			if after := e.iss.LastAuthorize(); after.Encode() != before.Encode() {
@@ -308,7 +308,7 @@ func TestCLICallbackRefusals(t *testing.T) {
 	})
 	// The flow cookie of a CLI sign-in is the same cookie as the browser's.
 	resp, _ := e.get(auth.AuthorizePath+"?"+e.authorizeQuery().Encode(), nil)
-	flow := cookie(resp, auth.FlowCookie)
+	flow := flowCookieOf(resp)
 	if flow == nil || !flow.HttpOnly || !flow.Secure || flow.SameSite != http.SameSiteLaxMode || flow.Path != "/auth/callback" {
 		t.Errorf("AC3: flow cookie %+v", flow)
 	}

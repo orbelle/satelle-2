@@ -51,13 +51,21 @@ var Commands = []string{"principal.add", "token.add", "token.rm", "token.ls", "s
 	factory.OpWorktree, factory.OpBind, "renew.bound", factory.OpPush, factory.OpPushed, "push.diverged",
 	factory.OpPresent, factory.OpClassify, "advisory.accept", "observe", factory.OpLaunch, factory.OpRunState,
 	"lease.orphan", "replica.diverged", "request.ask", "request.answer", "fault.record", "item.land",
-	factory.OpApplyCancel, factory.OpPark, factory.OpUnpark, factory.OpReturn, factory.OpResume, factory.OpTrainOpen, factory.OpTrainClaim,
+	factory.OpApplyCancel, factory.OpPark, factory.OpUnpark, factory.OpTrainAbandon, factory.OpReturn, factory.OpResume, factory.OpTrainOpen, factory.OpTrainClaim,
 	factory.OpTrainStep, factory.OpTrainCleaned, factory.OpContainment, factory.OpDriverUpgraded, factory.OpDriverRolledBack, OpUpgradeOverdue, OpHubRetire,
 	"policy.apply", factory.OpStoryImport, factory.OpStoryTag, factory.OpStoryConfirm, factory.OpDriverClaim, factory.OpDriverRenew, factory.OpDriverRelease, factory.OpDriverReport, factory.OpPrioritySet, factory.OpPriorityClear}
 
-var DriverCommands = []string{"driver.claim", "driver.renew", "driver.release", factory.OpDriverReport, factory.OpSelected,
-	factory.OpUnavailable, factory.OpRecovered, factory.OpLapse, factory.OpDriverWait, "driver.hold",
-	factory.OpGateResult}
+var DriverCommands = append([]string{factory.OpDriverClaim, factory.OpDriverRenew, factory.OpDriverRelease, factory.OpDriverReport}, DriverOps...)
+
+func Accepted() []string {
+	out := slices.Clone(Commands)
+	for _, op := range DriverCommands {
+		if !slices.Contains(out, op) {
+			out = append(out, op)
+		}
+	}
+	return out
+}
 
 type HubInfo struct {
 	Commands   []string          `json:"commands"`
@@ -84,7 +92,7 @@ type BlankSeed struct {
 }
 
 func (h Server) info(s *factory.State, owner string) *HubInfo {
-	in := &HubInfo{Commands: slices.Clone(Commands), Features: slices.Clone(h.Features),
+	in := &HubInfo{Commands: Accepted(), Features: slices.Clone(h.Features),
 		Ledger: StoreVolume, Blobs: StoreVolume, State: HubAwaitingOwner, Owner: owner}
 	if h.Storage.Ledger != "" {
 		in.Ledger = h.Storage.Ledger

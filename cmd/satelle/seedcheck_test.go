@@ -133,7 +133,7 @@ func TestAC1SeedCheckReportsEveryPreconditionAndChangesNothing(t *testing.T) {
 			t.Errorf("AC1: %q not reported:\n%s", name, out.String())
 		}
 	}
-	for _, want := range []string{"NOT MET  hub protocol and commands", "missing agent.selected", "NOT MET  hub storage: ledger on volume, blobs on volume",
+	for _, want := range []string{"NOT MET  hub protocol and commands", "missing device-login, lease-credentials", "NOT MET  hub storage: ledger on volume, blobs on volume",
 		"met      hub ledger: awaits its owner", "NOT MET  driver principal", "repair: satelle principal add driver"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("AC1: missing %q:\n%s", want, out.String())
@@ -488,6 +488,29 @@ func TestAC2SeedCheckOwnerPrincipalRefusesADeviceGrantTheHubRefusesNamingTheRepa
 		p := c.ownerPrincipal()
 		if p.Met || !strings.Contains(p.Detail, refused) || !strings.Contains(p.Repair, "satelle login URL as bob") || !strings.Contains(p.Repair, "--device") || !strings.Contains(p.Repair, "1h") {
 			t.Errorf("AC2: %s: %+v", name, p)
+		}
+	}
+}
+
+func TestAC4SeedCheckMeetsNoCandidateBetweenMergeAndLandWhenTheOnlyCandidateWasAbandoned(t *testing.T) {
+	rev := strings.Repeat("a", 40)
+	ref := factory.TrainBranch("candidate", "cnd_89ff488c", rev)
+	s := &factory.State{Items: map[string]*factory.Item{
+		"cnd_89ff488c": {ID: "cnd_89ff488c", Kind: "candidate", Station: "smoke", Cancelled: true, Train: &factory.Train{
+			Stories: []string{"sto_24d8fbfd"}, Revision: rev, Base: strings.Repeat("b", 40), Branch: ref,
+			Refs: map[string]string{ref: rev}, Abandoned: "its smoke check migrates the live ledger"}},
+		"sto_24d8fbfd": {ID: "sto_24d8fbfd", Kind: "story", Station: "approved", Cancelled: true},
+	}}
+	c := &seedCheck{runtime: t.TempDir(), state: s, now: 1}
+	for _, p := range c.quiet() {
+		if p.Name == "no candidate between merge and land" && (!p.Met || strings.Contains(p.Detail, "cnd_89ff488c")) {
+			t.Fatalf("AC4: an abandoned candidate is reported between merge and land: %+v", p)
+		}
+	}
+	s.Items["cnd_89ff488c"].Cancelled = false
+	for _, p := range c.quiet() {
+		if p.Name == "no candidate between merge and land" && p.Met {
+			t.Fatalf("AC4: the same candidate held is not reported: %+v", p)
 		}
 	}
 }
