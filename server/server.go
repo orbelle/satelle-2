@@ -398,11 +398,11 @@ func New(cfg Config) (_ *Server, err error) {
 		}
 		hosted, cached := f, f.Store.(*factory.CachedLedger)
 		h.Blank = &hub.BlankSeed{Owner: boundOwner, TokenFiles: cfg.TokenFiles, Volume: cfg.Data,
-			Publish: func(blank *factory.State, seeded string) error {
-				if err := publishHosted(pgStore, cached, hosted.Dir, bucket, blank, seeded); err != nil {
+			Publish: func(blank *factory.State, kept []string, seeded string) error {
+				if err := publishHosted(pgStore, cached, hosted.Dir, bucket, blank, kept, seeded); err != nil {
 					return err
 				}
-				logger.Printf("factory %s archived blank at sequence %d; the seed's factory %s is served from Postgres", blank.HubID, blank.Sequence, pgStore.ID())
+				logger.Printf("factory %s archived at sequence %d; the seed's factory %s is served from Postgres", blank.HubID, blank.Sequence, pgStore.ID())
 				return nil
 			}}
 	case f.Dir == filepath.Join(cfg.Data, "authority"):
@@ -641,7 +641,7 @@ func importAuthFiles(store *auth.Store, dir string, flag bool, logger *log.Logge
 	return nil
 }
 
-func publishHosted(store *ledgerpg.Store, cached *factory.CachedLedger, dir string, bucket blobstore.Store, blank *factory.State, seeded string) error {
+func publishHosted(store *ledgerpg.Store, cached *factory.CachedLedger, dir string, bucket blobstore.Store, blank *factory.State, kept []string, seeded string) error {
 	state, err := factory.ReadSnapshot(seeded)
 	if err != nil {
 		return err
@@ -680,7 +680,7 @@ func publishHosted(store *ledgerpg.Store, cached *factory.CachedLedger, dir stri
 	if err := eachSeeded(seeded, "blobs", put); err != nil {
 		return undo(err)
 	}
-	if err := store.ReplaceBlank(factory.Head{Seq: blank.Sequence, Hash: blank.Events[len(blank.Events)-1].Hash}, state, blobs); err != nil {
+	if err := store.ReplaceBlank(factory.Head{Seq: blank.Sequence, Hash: blank.Events[len(blank.Events)-1].Hash}, kept, state, blobs); err != nil {
 		return undo(err)
 	}
 	if cached != nil {
