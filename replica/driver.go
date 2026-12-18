@@ -272,3 +272,39 @@ func hostname() string {
 	host, _ := os.Hostname()
 	return host
 }
+
+func (s *Store) AtDriverEpoch(epoch uint64) *Store {
+	c := *s
+	c.DriverEpoch = epoch
+	return &c
+}
+
+func (s *Store) driverLease(op string, epoch uint64, c factory.DriverClaim) (factory.DriverLease, error) {
+	r, err := s.send(hub.Command{Op: op, Epoch: epoch, Driver: &c})
+	if err != nil || r.DriverLease == nil {
+		return factory.DriverLease{}, err
+	}
+	return *r.DriverLease, nil
+}
+
+func (s *Store) ClaimDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error) {
+	if s.Local != nil {
+		return s.Local.ClaimDriver(actor, c)
+	}
+	return s.driverLease(factory.OpDriverClaim, 0, c)
+}
+
+func (s *Store) RenewDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error) {
+	if s.Local != nil {
+		return s.Local.RenewDriver(actor, c)
+	}
+	return s.driverLease(factory.OpDriverRenew, c.Epoch, c)
+}
+
+func (s *Store) ReleaseDriver(actor string, c factory.DriverClaim) error {
+	if s.Local != nil {
+		return s.Local.ReleaseDriver(actor, c)
+	}
+	_, err := s.driverLease(factory.OpDriverRelease, c.Epoch, c)
+	return err
+}

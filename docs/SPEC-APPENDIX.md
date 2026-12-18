@@ -893,7 +893,7 @@ method. Every one needs an actor with role driver (403 otherwise; a lease creden
 that) and an epoch equal to the item's current one (409 fenced otherwise; policy.apply-overdue, policy.apply-drop and
 driver.updated name no item, and agent.recovered and agent.unavailable only when their subject is an item). The arguments travel
 in act; a command naming an evidence blob the hub does not hold is refused with 409, so the client uploads it
-first (PUT /v1/blobs), and a blob store the hub cannot reach answers 503, a wait. Replies carry commands: 2, the hub's command set; a client whose driver command an older hub
+first (PUT /v1/blobs), and a blob store the hub cannot reach answers 503, a wait. Replies carry commands: 3, the hub's command set; a client whose driver command an older hub
 refuses (400 or 409, no command set) reports the hub's protocol and command set and that the hub must be upgraded.
 
 | Command | act | Factory method |
@@ -923,11 +923,32 @@ refuses (400 or 409, no command set) reports the hub's protocol and command set 
 pre is the precondition the driver read, as values: hub, policy revision, item epoch, presented revision, the item's
 digest (its fields but its session) and, for reviews, the authority's digest. The hub refuses with 409 a command whose
 precondition no longer holds, and the local store runs the same check (factory.Precondition), so both paths share it.
-The driver epoch joins the precondition with docs/stories-self-hosting/11. renew, worktree and release accept the
+renew, worktree and release accept the
 lease's dispatcher as well as its owner, lease.orphan is the claimant's (the dispatcher of a dispatched lease), and
 each refuses a driver that did not dispatch the lease. A pending policy
 apply is applied by the hub host's driver, and risk.assessed is recorded only by the hub host's driver (no hub command
 records it); a joined driver leaves both to the hub.
+
+**Driver lease (SPEC 22.1 decision 3; docs/stories-self-hosting/11).** The hub holds one driver lease per factory
+in the state's DriverLease: epoch, holder (the driver principal), host, the build's version and commit, since, until
+and released. Its holder is the primary: it runs gates, judges, approvals, lapse and wait sweeps and trains; every other
+serve is a standby that dispatches agent stations only. Each needs role driver and is not a person (403 otherwise, naming
+the role); satelle on the hub host may hold it.
+
+| Command | Arguments | Factory method |
+|---|---|---|
+| driver.claim | driver {host, version, commit} | ClaimDriver: refused (409, the driver lease is held) while another host's serve holds it live; otherwise the next epoch, recording the build. The one serve of the holding host may claim it again, which moves the epoch on |
+| driver.renew | epoch, driver {host, version, commit} | RenewDriver: extends it by 300 s and records the build; refused as fenced unless the epoch, holder and host are the lease's and it has not expired |
+| driver.release | epoch, driver {host} | ReleaseDriver: the lease ends now, so a standby claims it at its next sweep |
+
+A command may carry driver_epoch: the primary sends its epoch on every act it records as primary. The hub applies it
+with factory.Factory.DriverEpoch set, and every write checks it under the store lock (State.DriverFence): an epoch that
+is not the lease's, or a released lease, is refused with 409 as fenced (driver epoch fenced) and records nothing. A
+fenced primary becomes a standby, records nothing more as primary and keeps supervising and renewing the item leases of
+the sessions it launched; a gate run whose result was refused is discarded and the new primary runs it again on the same
+revision. satelle serve --once holds no lease: its one sweep is the primary's unless another host's serve holds the lease
+live, and then a standby's. driver.claim, driver.renew, driver.release and driver_epoch need command set 3. status --json and tui show the
+lease as primary (holder, host, epoch, build, until, live).
 
 **Late observations.** Outbox entries carry local time and lease epoch. The hub records each as observed with late:
 true, and stale: true if the epoch is fenced: in the observation log, except an enforce refusal under a lease, which is

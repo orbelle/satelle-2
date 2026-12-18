@@ -154,8 +154,9 @@ func (d *Driver) waitUnavailable(s *factory.State, p *kernel.Process, it *factor
 		agents := p.Performers(st)
 		why := fmt.Sprintf("%d unavailable lapses within %s by %s, and for %s since then no agent that suits station %s has been available (%s)",
 			factory.UnavailableBound, factory.UnavailableWindow, reached.UTC().Format(time.RFC3339), factory.WaitBound, it.Station, sel.Why)
-		wrote, err := d.Factory.InfrastructureHold(it.ID, it.Station, why, agents)
+		wrote, err := d.primaryLedger().InfrastructureHold(it.ID, it.Station, why, agents)
 		switch {
+		case d.fencedOut(err):
 		case err != nil:
 			d.logf("%s: hold at %s: %v", it.ID, it.Station, err)
 		case wrote:
@@ -163,8 +164,9 @@ func (d *Driver) waitUnavailable(s *factory.State, p *kernel.Process, it *factor
 		}
 		return
 	}
-	wrote, err := d.Factory.DriverWaitQuota(it.ID, it.Station, sel.Why, reset)
+	wrote, err := d.primaryLedger().DriverWaitQuota(it.ID, it.Station, sel.Why, reset)
 	switch {
+	case d.fencedOut(err):
 	case err != nil:
 		d.logf("%s: wait at %s: %v", it.ID, it.Station, err)
 	case wrote:

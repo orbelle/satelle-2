@@ -274,6 +274,11 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	if r, ok := HostedRetired(s); ok {
 		return nil, fmt.Errorf("%w: it went back to host %s", ErrHostedRetired, r.Host)
 	}
+	if f.DriverEpoch != 0 {
+		if err := s.DriverFence(f.DriverEpoch); err != nil {
+			return nil, err
+		}
+	}
 	if f.Guard != nil {
 		if err := f.Guard(s); err != nil {
 			return nil, err

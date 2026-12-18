@@ -82,6 +82,19 @@ func TestReviewerMustBeIndependentAndApproverMustHaveRole(t *testing.T) {
 	}
 }
 
+func TestAC2AClaimAJoinedDriverDispatchedCountsTheAgentItWasForAsThePerformer(t *testing.T) {
+	p := &policy.Policy{}
+	p.Agents = map[string]kernel.Agent{"claude": {Family: "anthropic"}}
+	x := suite{p: p, item: &factory.Item{ID: "story"}, state: &factory.State{Events: []factory.Event{
+		{Operation: factory.OpClaim, Subject: "story", Station: "code", Actor: "driver-machine-b", ActorKind: ledger.KindSatelle,
+			Evidence: `{"epoch":1,"for":"agent:claude","dispatcher":"driver-machine-b","host":"machine-b"}`},
+	}}}
+	families, err := x.performers(kernel.Flow{Stations: map[string]kernel.Station{"code": {}}})
+	if err != nil || len(families) != 1 || !families["anthropic"] {
+		t.Fatalf("AC2: the performers of a dispatched claim: %v %v", families, err)
+	}
+}
+
 func TestClaudeReviewSettings(t *testing.T) {
 	for _, flags := range [][]string{nil, {"--settings", "{settings}"}, {"--settings={settings}"}} {
 		s := Session{Launch: append(append([]string{"claude", "-p"}, flags...), "--", "{prompt}")}

@@ -1,0 +1,172 @@
+package factory
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+const (
+	OpDriverClaim   = "driver.claim"
+	OpDriverRenew   = "driver.renew"
+	OpDriverRelease = "driver.release"
+)
+
+const DriverLeaseSubject = "driver"
+
+var (
+	ErrDriverHeld   = errors.New("the driver lease is held")
+	ErrDriverFenced = errors.New("driver epoch fenced")
+)
+
+type DriverLease struct {
+	Epoch    uint64
+	Holder   string
+	Host     string
+	Version  string `json:",omitempty"`
+	Commit   string `json:",omitempty"`
+	Since    int64
+	Until    int64
+	Released bool `json:",omitempty"`
+}
+
+type DriverClaim struct {
+	Host    string `json:"host"`
+	Version string `json:"version,omitempty"`
+	Commit  string `json:"commit,omitempty"`
+	Epoch   uint64 `json:"epoch,omitempty"`
+}
+
+func (l *DriverLease) Live(now int64) bool { return l != nil && !l.Released && l.Until > now }
+
+func DriverFenced(err error) bool {
+	return err != nil && (errors.Is(err, ErrDriverFenced) || strings.Contains(err.Error(), ErrDriverFenced.Error()))
+}
+
+func DriverHeld(err error) bool {
+	return err != nil && (errors.Is(err, ErrDriverHeld) || strings.Contains(err.Error(), ErrDriverHeld.Error()))
+}
+
+func (s *State) DriverFence(epoch uint64) error {
+	l := s.DriverLease
+	switch {
+	case l == nil:
+		return fmt.Errorf("%w (%w): no driver lease was ever held, so epoch %d is not the primary's", ErrFenced, ErrDriverFenced, epoch)
+	case l.Epoch != epoch:
+		return fmt.Errorf("%w (%w): the driver lease is at epoch %d, held by %s on host %s, not at epoch %d", ErrFenced, ErrDriverFenced, l.Epoch, l.Holder, l.Host, epoch)
+	case l.Released:
+		return fmt.Errorf("%w (%w): the driver lease of epoch %d was released", ErrFenced, ErrDriverFenced, epoch)
+	}
+	return nil
+}
+
+func (s *State) MayHoldDriverLease(actor string) error {
+	if actor == "satelle" {
+		return nil
+	}
+	p, ok := s.Authority[actor]
+	switch {
+	case !ok:
+		return fmt.Errorf("principal %q is not declared", actor)
+	case p.Person:
+		return fmt.Errorf("principal %q is a person: satelle serve holds the driver lease with a principal of role %s", actor, DriverRole)
+	case !hasDriverRole(p.Roles):
+		return fmt.Errorf("principal %q lacks role %s, which the driver lease needs", actor, DriverRole)
+	}
+	return nil
+}
+
+func hasDriverRole(roles []string) bool {
+	for _, r := range roles {
+		if r == DriverRole {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *Factory) AtDriverEpoch(epoch uint64) *Factory {
+	c := *f
+	c.DriverEpoch = epoch
+	return &c
+}
+
+func (f *Factory) ClaimDriver(actor string, c DriverClaim) (DriverLease, error) {
+	var out DriverLease
+	err := f.update(func(s *State) error {
+		out = DriverLease{}
+		if err := s.MayHoldDriverLease(actor); err != nil {
+			return err
+		}
+		if c.Host == "" {
+			return errors.New("driver.claim names no host")
+		}
+		now := f.now().UnixMilli()
+		prev := s.DriverLease
+		if prev.Live(now) && (prev.Host != c.Host || prev.Holder != actor) {
+			return fmt.Errorf("%w by %s on host %s at epoch %d until %s", ErrDriverHeld, prev.Holder, prev.Host, prev.Epoch,
+				time.UnixMilli(prev.Until).UTC().Format(time.RFC3339))
+		}
+		l := &DriverLease{Epoch: 1, Holder: actor, Host: c.Host, Version: c.Version, Commit: c.Commit, Since: now, Until: now + 1000*LeaseSeconds}
+		ev := map[string]any{"host": c.Host, "holder": actor, "version": c.Version, "commit": c.Commit, "until": l.Until}
+		if prev != nil {
+			l.Epoch = prev.Epoch + 1
+			ev["previous"] = map[string]any{"epoch": prev.Epoch, "host": prev.Host, "holder": prev.Holder, "released": prev.Released}
+		}
+		s.DriverLease = l
+		s.recordEpoch(actor, OpDriverClaim, DriverLeaseSubject, "", l.Epoch, mustJSON(ev))
+		out = *l
+		return nil
+	})
+	return out, err
+}
+
+func (f *Factory) RenewDriver(actor string, c DriverClaim) (DriverLease, error) {
+	var out DriverLease
+	err := f.update(func(s *State) error {
+		out = DriverLease{}
+		if err := s.MayHoldDriverLease(actor); err != nil {
+			return err
+		}
+		now := f.now().UnixMilli()
+		l, err := s.heldDriver(actor, c, now)
+		if err != nil {
+			return err
+		}
+		l.Until, l.Version, l.Commit = now+1000*LeaseSeconds, c.Version, c.Commit
+		s.recordEpoch(actor, OpDriverRenew, DriverLeaseSubject, "", l.Epoch, mustJSON(map[string]any{
+			"host": c.Host, "version": c.Version, "commit": c.Commit, "until": l.Until}))
+		out = *l
+		return nil
+	})
+	return out, err
+}
+
+func (f *Factory) ReleaseDriver(actor string, c DriverClaim) error {
+	return f.update(func(s *State) error {
+		now := f.now().UnixMilli()
+		l, err := s.heldDriver(actor, c, now)
+		if err != nil {
+			return err
+		}
+		l.Released, l.Until = true, now
+		s.recordEpoch(actor, OpDriverRelease, DriverLeaseSubject, "", l.Epoch, mustJSON(map[string]any{"host": c.Host}))
+		return nil
+	})
+}
+
+func (s *State) heldDriver(actor string, c DriverClaim, now int64) (*DriverLease, error) {
+	if err := s.DriverFence(c.Epoch); err != nil {
+		return nil, err
+	}
+	l := s.DriverLease
+	switch {
+	case l.Holder != actor || l.Host != c.Host:
+		return nil, fmt.Errorf("%w (%w): the driver lease of epoch %d is held by %s on host %s", ErrFenced, ErrDriverFenced, l.Epoch, l.Holder, l.Host)
+	case l.Until <= now:
+		return nil, fmt.Errorf("%w (%w): the driver lease of epoch %d expired at %s", ErrFenced, ErrDriverFenced, l.Epoch,
+			time.UnixMilli(l.Until).UTC().Format(time.RFC3339))
+	}
+	return l, nil
+}
