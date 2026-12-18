@@ -247,6 +247,9 @@ Hub (satelle help sync)
                                                    the archive's format, each part's size and head;
                                                    changes nothing; exits 0 only when all are met
     satelle hub seed URL --replace-blank [--ca FILE]  the bound owner seeds over a hub holding only its init events
+    satelle hub seed URL --replace-unseeded [--ca FILE]  the bound owner seeds over a hub never seeded holding only
+                                                   people's events, archiving its ledger and stories;
+                                                   with --check, lists the stories it will archive
     satelle hub unseed --restore                   the hub records hub.retired (refused after any later event), then
                                                    runtime/ is restored from the backup and hub.local.toml removed
     satelle hub init URL [--ca FILE]               sign-in hub awaiting its owner, no local ledger: start a blank
@@ -357,6 +360,13 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    machine's serve is always the primary. --once holds no lease:
                                                    its sweep is the primary's unless another host's serve holds
                                                    the lease live, then a standby's.
+                                                   Joined serves share the work list: each reports its
+                                                   max_parallel to the hub (driver.report), and a serve claims a
+                                                   new story only while it runs no more sessions than every other
+                                                   live host (reported within two minutes) that has a free slot
+                                                   and can start the queued stories. Gate runs and reviews are
+                                                   not sessions. status and tui show a hosts line with each live
+                                                   host's sessions, max_parallel and which is primary.
                                                    The first serve on a ledger never driven parks the items already
                                                    placed unless --adopt-existing; a station this build cannot
                                                    perform is held once (not-built), not waited on forever.
@@ -596,6 +606,10 @@ Read
                                                    headings are bold and a cooling agent is red; NO_COLOR,
                                                    TERM=dumb or output that is not a terminal (--once
                                                    piped) writes no colour; satelle status never does.
+                                                   It reads the ledger only when its head moves (checked
+                                                   each second) or a session is seen, and every 30s for
+                                                   ages; a key or a resize redraws at once; otherwise it
+                                                   sleeps.
 
 Later stages: install for grok, pi and cursor, pack, work, escape,
 and the agent commands run and attach.

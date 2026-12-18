@@ -78,3 +78,35 @@ func TestAC4AnOldPrimarysActAtAStaleItemEpochIsRefusedAsDriverFenced(t *testing.
 		t.Fatal("AC4: a fenced act recorded an event")
 	}
 }
+
+func TestAC4AHostsDriverReportIsRecordedForStatusAndNeedsRoleDriver(t *testing.T) {
+	x := newDriverHub(t)
+	report := Command{Op: factory.OpDriverReport, Driver: &factory.DriverClaim{Host: "machine-b", MaxParallel: 4, Ready: true}}
+	if code, _, err := x.send("a", report); code != 403 || !strings.Contains(err.Error(), "lacks role driver") {
+		t.Fatalf("AC4: driver.report by a principal without role driver: %d %v", code, err)
+	}
+	if err := (Scope{Item: x.id, Epoch: 1}).Permit(report); err == nil {
+		t.Fatal("AC4: a lease credential may send driver.report")
+	}
+	if code, _, err := x.send("d", Command{Op: factory.OpDriverReport, Driver: &factory.DriverClaim{Host: "machine-b"}}); code != 409 ||
+		!strings.Contains(err.Error(), "max_parallel 0") {
+		t.Fatalf("AC4: a report with no max_parallel: %d %v", code, err)
+	}
+	if code, _, err := x.send("d", report); code != 200 {
+		t.Fatalf("AC4: the driver's report: %d %v", code, err)
+	}
+	if code, _, err := x.send("d", Command{Op: factory.OpDriverClaim, Driver: &factory.DriverClaim{Host: "machine-b"}}); code != 200 {
+		t.Fatalf("AC4: the driver's claim: %d %v", code, err)
+	}
+	s, err := x.f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := x.now.Load()
+	if hosts := s.Hosts(now); len(hosts) != 1 || hosts[0] != (factory.HostLoad{Host: "machine-b", MaxParallel: 4, Primary: true, Ready: true}) {
+		t.Fatalf("AC4: the hub's hosts %+v", hosts)
+	}
+	if hosts := s.Hosts(now + factory.HostLive.Milliseconds()); len(hosts) != 0 {
+		t.Fatalf("AC2: a host with no report within two minutes is live: %+v", hosts)
+	}
+}

@@ -36,6 +36,9 @@ type DriverClaim struct {
 	Version string `json:"version,omitempty"`
 	Commit  string `json:"commit,omitempty"`
 	Epoch   uint64 `json:"epoch,omitempty"`
+
+	MaxParallel int  `json:"max_parallel,omitempty"`
+	Ready       bool `json:"ready,omitempty"`
 }
 
 func (l *DriverLease) Live(now int64) bool { return l != nil && !l.Released && l.Until > now }

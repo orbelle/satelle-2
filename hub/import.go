@@ -137,6 +137,10 @@ func importSeed(dir, sum string, body io.Reader, rules seedRules) (Position, err
 	if err != nil {
 		return zero, err
 	}
+	at := At(state)
+	if err := factory.MarkSeeded(tmp, factory.Head{Seq: at.Head.Seq, Hash: at.Head.Hash}); err != nil {
+		return zero, err
+	}
 	if err := publish(dir, tmp); err != nil {
 		return zero, err
 	}
