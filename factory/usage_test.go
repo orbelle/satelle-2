@@ -74,7 +74,7 @@ func TestAC3AC4TheEndEventRecordsUsageAndShowTotalsItPerStationAndStory(t *testi
 		}
 		x.clock = x.clock.Add(time.Duration(90*(i+1)) * time.Second)
 		if usage != nil {
-			if _, err := x.f.EndRun(id, epoch, "exited", usage); err != nil {
+			if _, err := x.f.EndRun(id, epoch, "exited", RunEnd{Usage: usage}); err != nil {
 				t.Fatal(err)
 			}
 		} else if _, err := x.f.SetRunState(id, epoch, RunStopped, 0, "exited"); err != nil {

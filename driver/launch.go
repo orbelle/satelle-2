@@ -276,6 +276,9 @@ func start(ctx context.Context, plan Plan, dir string, env []string, log io.Writ
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if !p.detached() {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	}
 	if err := cmd.Start(); err != nil {
 		if release != nil {
 			release.Close()
@@ -322,12 +325,13 @@ func start(ctx context.Context, plan Plan, dir string, env []string, log io.Writ
 const startLimit = time.Minute
 
 // state probes a session: a launcher-held one by its alive probe, a child
-// by its whole process group (a worker that outlived the leader counts).
+// by its leader, the agent; what the agent left running is ended once it
+// is gone (reapSession).
 func (p *process) state(ctx context.Context) state {
 	if p.detached() {
 		return probe(ctx, p.alive, p.dir)
 	}
-	return groupState(p.group)
+	return leaderState(p.group)
 }
 
 // terminate stops a session and reports what is known of it afterwards: a
@@ -359,16 +363,8 @@ func groupState(group int) state {
 // stopGroup signals a whole process group, TERM then KILL, and waits until
 // none of it is left.
 func stopGroup(ctx context.Context, group int) state {
-	get := func() state { return groupState(group) }
-	if s := get(); s != live {
-		return s
-	}
-	_ = syscall.Kill(-group, syscall.SIGTERM)
-	if s := settle(ctx, get); s != live {
-		return s
-	}
-	_ = syscall.Kill(-group, syscall.SIGKILL)
-	return settle(ctx, get)
+	st, _ := reapSession(ctx, group)
+	return st
 }
 
 // stopHeld stops a launcher-held session with its stop command and probes

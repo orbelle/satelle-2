@@ -81,6 +81,7 @@ type Act struct {
 	Failure      *factory.ImprovementFailure      `json:"failure,omitempty"`
 	PullRequest  *factory.PullRequest             `json:"pull_request,omitempty"`
 	Usage        *factory.Usage                   `json:"usage,omitempty"`
+	Ended        *factory.Ended                   `json:"ended,omitempty"`
 }
 
 func (c Command) DriverCommand() bool {
@@ -270,8 +271,8 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 		}
 		err = f.RecordLaunch(id, n, *a.Run, a.Launch)
 	case OpDispatchedRunState:
-		if a.Usage != nil && a.State == factory.RunStopped && a.Group == 0 {
-			r.Wrote, err = f.EndRun(id, n, a.Cause, a.Usage)
+		if (a.Usage != nil || a.Ended != nil) && a.State == factory.RunStopped && a.Group == 0 {
+			r.Wrote, err = f.EndRun(id, n, a.Cause, factory.RunEnd{Usage: a.Usage, Ended: a.Ended})
 		} else {
 			r.Wrote, err = f.SetRunState(id, n, a.State, a.Group, a.Cause)
 		}

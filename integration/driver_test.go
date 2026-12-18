@@ -103,6 +103,17 @@ await)
 		i=$((i+1)); [ $i -gt 1800 ] && { echo "never released"; exit 5; }
 		sleep 0.05
 	done ;;
+background|background-await)
+	sleep 600 > /dev/null 2>&1 &
+	grouped=$!
+	own=$(bash -c 'set -m; sleep 600 > /dev/null 2>&1 & echo $!')
+	echo "$grouped $own" > "$dir/.bg-$SATELLE_ITEM"
+	mv "$dir/.bg-$SATELLE_ITEM" "$dir/bg-$SATELLE_ITEM"
+	if [ "$behaviour" = background-await ]; then
+		echo $$ > "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+		mv "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
+		while [ ! -e "$dir/go-$SATELLE_ITEM" ]; do sleep 0.05; done
+	fi ;;
 worker)
 	(trap '' TERM; i=0; while [ $i -lt 3000 ]; do i=$((i+1)); sleep 0.2; done) &
 	echo "$$ $!" > "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH"
@@ -136,6 +147,9 @@ if { [ "$behaviour" = linger ] || [ "$behaviour" = linger-broken ]; } && [ "$SAT
 	mv "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 fi
 "$SATELLE_BIN" done
+if [ "$behaviour" = background ]; then
+	touch "$dir/exiting-$SATELLE_ITEM"
+fi
 if [ -n "$lingers" ]; then
 	exec sleep 600
 fi

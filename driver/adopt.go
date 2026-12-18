@@ -18,14 +18,16 @@ import (
 // lease lapse. A candidate is an item with a live dispatched lease that no
 // session of this driver supervises, whose last session (Item.Run) is of
 // the lease's epoch, was recorded by a driver on this host, and whose
-// driver process is gone. Its session is probed where it was launched:
+// driver process is gone. Its session is probed where it was launched, a
+// child session by its agent (its process group's leader):
 //
 //   - live: adopted (take): its lease is renewed at once and from then on
 //     by its recorded holder and epoch, it counts against max_parallel
 //     (it is in d.own), and it is supervised until it presents with
-//     satelle done or exits, as if this driver had started it;
-//   - absent: it died while no driver supervised it, so it is recorded
-//     stopped and its lease is settled at once (Lapse, cause ended)
+//     satelle done or its agent exits, as if this driver had started it;
+//   - absent: it died while no driver supervised it, so what it left
+//     running is ended (reapSession), it is recorded stopped with those
+//     processes named, its lease is settled at once (Lapse, cause ended)
 //     instead of after the rest of its term, and the story is dispatched
 //     again;
 //   - unknown: left alone; it is never stopped or dispatched twice, and
@@ -56,14 +58,40 @@ func (d *Driver) adoptLeft(ctx context.Context, s *factory.State, pol *policy.Po
 		if r.State == factory.RunStopping {
 			continue // its driver was stopping it; the expired lease is reconciled
 		}
-		switch d.probeRun(ctx, r) {
+		switch d.leftState(ctx, r) {
 		case live:
 			d.take(ctx, s, pol, it)
 		case absent:
-			d.setRun(it.ID, r.Epoch, factory.RunStopped, 0, "gone while no driver supervised it")
-			d.settleGone(pol, it, "the session ended while no satelle serve supervised it")
+			if d.endLeft(ctx, it) {
+				d.settleGone(pol, it, "the session ended while no satelle serve supervised it")
+			}
 		}
 	}
+}
+
+func (d *Driver) leftState(ctx context.Context, r *factory.Run) state {
+	if r.Group != 0 {
+		return leaderState(r.Group)
+	}
+	return d.probeRun(ctx, r)
+}
+
+func (d *Driver) endLeft(ctx context.Context, it *factory.Item) bool {
+	r := it.Run
+	if r.Group == 0 {
+		d.setRun(it.ID, r.Epoch, factory.RunStopped, 0, "gone while no driver supervised it")
+		return true
+	}
+	st, ended := reapSession(ctx, r.Group)
+	if len(ended) > 0 {
+		d.logf("%s: session %s left %d processes running; ended them: %s", it.ID, r.Session, len(ended), strings.Join(ended, ", "))
+	}
+	if st != absent {
+		d.logf("%s: session %s's agent exited while no driver supervised it, and what it left running is %s after it was signalled", it.ID, r.Session, st)
+		return false
+	}
+	d.endRun(it.ID, r.Epoch, "its agent exited while no driver supervised it", ended)
+	return true
 }
 
 // settleGone settles at once the live lease of a session that is gone.
