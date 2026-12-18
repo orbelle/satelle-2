@@ -212,28 +212,31 @@ func TestTrainExtractRebuildAndHold(t *testing.T) {
 	if it := s.Items[c.ID]; it.Station != "check" || it.Train.Failed != revB {
 		t.Fatalf("an enforced rejection did not stay for isolation: %+v", it.Train)
 	}
-	// Extracting the last story sends the candidate back to its start.
 	if err := f.RecordTrain("m1", c.ID, 1, TrainStep{Step: StepExtract, Story: a, Cause: "integration"}); err != nil {
 		t.Fatal(err)
 	}
 	s, _ = f.Snapshot()
-	if it := s.Items[c.ID]; it.Station != "gather" || len(it.Train.Stories) != 0 || it.Rejections["check"] != 1 {
+	if it := s.Items[c.ID]; !it.Cancelled || it.Lease != nil || len(it.Train.Stories) != 0 || it.Rejections["check"] != 1 {
 		t.Fatalf("emptied candidate: %+v %+v", it, it.Train)
 	}
-	// A hold releases the lock for a replacement.
-	if err := f.RecordTrain("m1", c.ID, 1, TrainStep{Step: StepHold, Cause: "interaction"}); err != nil {
+	d := approvedStory(t, f, revD)
+	held, err := f.OpenTrain("m1", "ship", "self", TrainStep{Step: StepSelect, Stories: []string{d}})
+	if err != nil {
+		t.Fatalf("an emptied candidate kept the lock: %v", err)
+	}
+	if err := f.RecordTrain("m1", held.ID, 1, TrainStep{Step: StepHold, Cause: "interaction"}); err != nil {
 		t.Fatal(err)
 	}
 	s, _ = f.Snapshot()
-	if it := s.Items[c.ID]; it.Hold == nil || it.Lease != nil {
+	if it := s.Items[held.ID]; it.Hold == nil || it.Lease != nil {
 		t.Fatalf("hold: %+v", it)
 	}
 	e := approvedStory(t, f, revD)
 	if _, err := f.OpenTrain("m2", "ship", "self", TrainStep{Step: StepSelect, Stories: []string{e}}); err != nil {
 		t.Fatalf("a held candidate kept the lock: %v", err)
 	}
-	if !strings.Contains(s.Items[c.ID].Hold.Obligation, "interaction") {
-		t.Fatal(s.Items[c.ID].Hold)
+	if !strings.Contains(s.Items[held.ID].Hold.Obligation, "interaction") {
+		t.Fatal(s.Items[held.ID].Hold)
 	}
 }
 

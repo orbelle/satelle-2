@@ -378,11 +378,24 @@ type trainLease struct {
 // endedByLand stops counting the lease and logs, once, that the land
 // ended it: a release, not a loss.
 func (l *trainLease) endedByLand() {
+	l.endedBy("land")
+}
+
+func (l *trainLease) endedBy(what string) {
 	l.endOnce.Do(func() {
 		l.ended.Store(true)
 		l.lapse.Stop()
-		l.t.logf("%s: train lease epoch %d released after land", l.id, l.epoch)
+		l.t.logf("%s: train lease epoch %d released after %s", l.id, l.epoch, what)
 	})
+}
+
+func (l *trainLease) emptiedOut() bool {
+	s, err := l.t.snapshot()
+	return err == nil && emptiedEnded(s.Items[l.id], l.epoch)
+}
+
+func emptiedEnded(it *factory.Item, epoch uint64) bool {
+	return it != nil && it.Cancelled && it.Train != nil && it.Train.Emptied != "" && it.Epoch == epoch && it.Lease == nil
 }
 
 // landedOut reports whether the lease was ended by this epoch's own
@@ -461,7 +474,7 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 					// lease; the work needs it no more (cleanup runs
 					// without), so renewing stops and the work, once it
 					// has logged the landing, logs the release.
-					if l.landedOut() {
+					if l.landedOut() || l.emptiedOut() {
 						l.lapse.Stop()
 						return
 					}
@@ -487,6 +500,8 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 				}
 			} else if l.landing.Load() && landEnded(it, epoch) {
 				l.endedByLand()
+			} else if emptiedEnded(it, epoch) {
+				l.endedBy("the candidate emptied")
 			}
 		}
 	}()
@@ -519,6 +534,11 @@ func (t *Train) work(ctx context.Context, pol *policy.Policy, id string, epoch u
 					l.endedByLand()
 				}
 				t.cleanup(s, pol, it)
+			}
+			if emptiedEnded(it, epoch) {
+				stopRenewing()
+				t.logf("%s: closed as emptied: %s", id, it.Train.Emptied)
+				l.endedBy("the candidate emptied")
 			}
 			return
 		}

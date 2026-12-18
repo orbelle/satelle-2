@@ -31,7 +31,11 @@ station or a branch; any workflow may compose the same actions. satelle serve dr
              candidate without one item at a time and reruns the gates. Exactly one passing rebuild names the culprit:
              it returns to the declared extract station with the failing output as its finding (satelle show ITEM)
              and the rest are rebuilt, retested and continue. No single culprit (an interaction) holds the candidate
-             with the probe evidence. rounds bounds the extractions before the candidate holds. Each probe's gates
+             with the probe evidence. rounds bounds the extractions before the candidate holds. A candidate whose
+             last story is extracted (a conflict or a failing check) carries nothing and closes: it ends cancelled
+             with train.emptied naming the reason and the extracted stories, and its lease and its member's train
+             lock are released in the same step, so the next candidate opens or a held one unparks at once; an
+             extracted story approved again rides a new candidate, never the closed one. Each probe's gates
              queue for the gate slot with the train's priority, under a key naming the candidate's failed revision and
              the story the probe leaves out, so a probe that gives up after the queue wait keeps its ticket and place
              for the next sweep; while it is away no story check passes it (it waits behind the kept place), and the

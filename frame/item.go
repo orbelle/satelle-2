@@ -212,6 +212,7 @@ type ItemCandidate struct {
 	Probe     *ItemProbe           `json:"probe,omitempty"`
 	Land      ItemLand             `json:"land"`
 	Abandoned string               `json:"abandoned,omitempty"`
+	Emptied   string               `json:"emptied,omitempty"`
 }
 
 type ItemProbe struct {
@@ -454,7 +455,7 @@ func candidateOf(s *factory.State, it *factory.Item, now time.Time, blob func(st
 	t := it.Train
 	c := &ItemCandidate{Base: t.Base, Revision: t.Revision, Branch: t.Branch, Stories: []ItemMember{},
 		Extracted: append([]string{}, t.Extracted...), Refs: map[string]string{}, Passed: []ItemPass{}, Failed: t.Failed,
-		Probes: t.ProbesOf(), Abandoned: t.Abandoned}
+		Probes: t.ProbesOf(), Abandoned: t.Abandoned, Emptied: t.Emptied}
 	if w := it.CheckWait; w != nil && t.Probing != "" && it.Hold == nil {
 		c.Probe = &ItemProbe{Without: t.Probing, Since: w.Since.UTC().Format(time.RFC3339),
 			Waited: now.Sub(w.Since).Round(time.Second).String()}
