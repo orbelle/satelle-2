@@ -72,21 +72,26 @@ func approvedStory(t *testing.T, f *Factory, rev string) string {
 // approved with recorded revision rev.
 func approvedStoryOn(t *testing.T, f *Factory, rev, workflow string) string {
 	t.Helper()
+	return approvedStoryBy(t, f, "dev", rev, workflow)
+}
+
+func approvedStoryBy(t *testing.T, f *Factory, dev, rev, workflow string) string {
+	t.Helper()
 	raised++
 	r, err := raiseConfirmed(f, "bob", StoryFile{Title: fmt.Sprintf("story %d", raised), Workflow: workflow, Body: "## Intent\ns\n"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	it, err := f.Claim("dev", Claim{Item: r.ID})
+	it, err := f.Claim(dev, Claim{Item: r.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	n := it.Lease.Epoch
 	for _, step := range []func() error{
-		func() error { return f.RecordWorktree("dev", r.ID, n, "story/"+r.ID, revB) },
-		func() error { return f.Push("dev", r.ID, n, "", rev) },
-		func() error { return f.PushConfirmed("dev", r.ID, n, rev) },
-		func() error { _, err := f.Present("dev", r.ID, n, rev); return err },
+		func() error { return f.RecordWorktree(dev, r.ID, n, "story/"+r.ID, revB) },
+		func() error { return f.Push(dev, r.ID, n, "", rev) },
+		func() error { return f.PushConfirmed(dev, r.ID, n, rev) },
+		func() error { _, err := f.Present(dev, r.ID, n, rev); return err },
 	} {
 		if err := step(); err != nil {
 			t.Fatal(err)
