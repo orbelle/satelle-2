@@ -63,6 +63,7 @@ type StoryFile struct {
 	// (story new --superseding ID): it is raised even at the factory's
 	// limit on open work. It is a flag of the command, never front matter.
 	Superseding string `toml:"-" json:",omitempty"`
+	FollowUpOf  string `toml:"-" json:",omitempty"`
 	Park        bool   `toml:"-" json:",omitempty"`
 	inboxWhy    string
 	// Sections maps each ## section's field name to its text.
@@ -589,12 +590,17 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 	}
 	var r Result
 	var deferral *DeferredError
+	now := f.now().UnixMilli()
+	asked := st.FollowUpOf
 	err := f.update(func(s *State) error {
-		r, deferral, st.inboxWhy = Result{}, nil, ""
+		r, deferral, st.inboxWhy, st.FollowUpOf = Result{}, nil, "", asked
 		if !s.Blank {
 			return errors.New("this ledger runs the v2 compiled substrate; story new needs a ledger created by satelle init")
 		}
 		if err := requireIntake(s.Authority, actor); err != nil {
+			return err
+		}
+		if err := s.resolveFollowUp(actor, &st, now); err != nil {
 			return err
 		}
 		if st.State == StateDone {
@@ -673,7 +679,8 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 		return Result{}, err
 	}
 	it := &Item{ID: id, Kind: StoryKind, Member: st.Member, Workflow: st.Workflow, Fields: st.Fields(),
-		Source: st.Source, SourceDigest: sum, Tags: slices.Clone(st.Tags), Category: st.Category, Risk: st.Risk}
+		Source: st.Source, SourceDigest: sum, Tags: withFollowUpTag(st.Tags, st.FollowUpOf), Category: st.Category, Risk: st.Risk,
+		FollowUpOf: st.FollowUpOf}
 	s.Items[id] = it
 	raised := map[string]any{
 		"member": st.Member, "workflow": st.Workflow, "fields": digest(it.Fields),
@@ -686,6 +693,9 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 	}
 	if st.Superseding != "" {
 		raised["superseding"] = st.Superseding
+	}
+	if st.FollowUpOf != "" {
+		raised["follow_up_of"] = st.FollowUpOf
 	}
 	if it.Risk != "" {
 		raised["risk"] = it.Risk

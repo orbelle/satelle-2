@@ -34,6 +34,9 @@ func (s *State) raisedUnconfirmed(actor string, st StoryFile) bool {
 	if st.State == StateDone {
 		return false
 	}
+	if st.FollowUpOf != "" {
+		return true
+	}
 	p, declared := s.Authority[actor]
 	if st.Origin == OriginImprovement {
 		return !declared || !p.Person || !Confirms(p)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/internal/v1x"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 var ErrNoItem = errors.New("no such item in the ledger")
@@ -30,12 +31,14 @@ type Item struct {
 	Body          string                   `json:"body,omitempty"`
 	Category      string                   `json:"category,omitempty"`
 	Tags          []string                 `json:"tags,omitempty"`
+	FollowUpOf    *Parent                  `json:"follow_up_of,omitempty"`
 	Risk          string                   `json:"risk,omitempty"`
 	Criteria      []factory.Criterion      `json:"criteria,omitempty"`
 	Revision      string                   `json:"revision,omitempty"`
 	Branch        string                   `json:"branch,omitempty"`
 	Pushed        string                   `json:"pushed,omitempty"`
 	Lease         *ItemLease               `json:"lease,omitempty"`
+	Modes         []ItemMode               `json:"modes,omitempty"`
 	Waiting       string                   `json:"waiting,omitempty"`
 	Waits         []Wait                   `json:"waits,omitempty"`
 	Pending       *Pending                 `json:"pending_apply,omitempty"`
@@ -108,6 +111,17 @@ func (h *V1History) Load(data []byte) error {
 	}
 	h.Loaded = true
 	return nil
+}
+
+type ItemMode struct {
+	Seq     uint64 `json:"seq"`
+	Epoch   uint64 `json:"epoch"`
+	Session string `json:"session"`
+	kernel.ModeChange
+}
+
+func (m ItemMode) Line() string {
+	return fmt.Sprintf("session %s (epoch %d): %s", m.Session, m.Epoch, m.ModeChange.Line())
 }
 
 type ItemLease struct {
@@ -273,7 +287,7 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 		Member: cmp.Or(it.Member, it.Repo), Workflow: it.Workflow, Station: it.Station, Route: []string{},
 		Intent: cmp.Or(it.Fields["intent"], it.Fields["description"]), Body: it.Fields["body"], Category: it.Category, Tags: it.Tags, Risk: it.Risk, Criteria: it.Criteria,
 		Revision: it.Revision, Gates: []ItemGate{}, Presentations: []Presentation{}, Unpresented: []ItemGate{}, Requests: []ItemRequest{},
-		Evidence: []ItemEvidence{}, CarriedBy: s.TrainCarrying()[it.ID]}
+		Evidence: []ItemEvidence{}, CarriedBy: s.TrainCarrying()[it.ID], FollowUpOf: ParentOf(s, it, now)}
 	if s.Policy != nil {
 		v.Origin = s.Policy.Origins[v.Member]
 	}
@@ -318,6 +332,14 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 				if data, err := blob(v.V1.History); err == nil {
 					_ = v.V1.Load(data)
 				}
+			}
+		case factory.OpLaunch:
+			var l struct {
+				Session string
+				Mode    *kernel.ModeChange
+			}
+			if json.Unmarshal([]byte(e.Evidence), &l) == nil && l.Mode != nil {
+				v.Modes = append(v.Modes, ItemMode{Seq: e.Sequence, Epoch: e.Epoch, Session: l.Session, ModeChange: *l.Mode})
 			}
 		case factory.OpPresent:
 			var p struct {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -27,10 +28,10 @@ import (
 // applied limit on open work an agent's story is not raised: the deferral is
 // recorded and the file is left as it is (SPEC 5).
 func storyNew(ctx context.Context, dir, project, actor, path, superseding string) error {
-	return storySubmit(ctx, dir, project, actor, path, superseding, false)
+	return storySubmit(ctx, dir, project, actor, path, superseding, "", false)
 }
 
-func storySubmit(ctx context.Context, dir, project, actor, path, superseding string, park bool) error {
+func storySubmit(ctx context.Context, dir, project, actor, path, superseding, followUpOf string, park bool) error {
 	var data []byte
 	var info os.FileInfo
 	var err error
@@ -53,7 +54,7 @@ func storySubmit(ctx context.Context, dir, project, actor, path, superseding str
 		return fmt.Errorf("%s: %w (satelle help stories shows the format)", path, err)
 	}
 	st.Source = storySource(project, path)
-	st.Superseding, st.Park = superseding, park
+	st.Superseding, st.Park, st.FollowUpOf = superseding, park, cmp.Or(followUpOf, sessionStory())
 	f, actor, err := guardedLedger(dir, actor)
 	if err != nil {
 		return err
@@ -269,6 +270,32 @@ func runLocalIntake(ctx context.Context, f *replica.Store, project, id string) {
 	if err := gate.Intake(ctx, f.Local, filepath.Dir(project), id); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: %s placed but intake checks pending: %v\n", id, err)
 	}
+}
+
+func sessionStory() string {
+	if agentSession() == "" || os.Getenv("SATELLE_EPOCH") == "" {
+		return ""
+	}
+	return os.Getenv("SATELLE_ITEM")
+}
+
+func cutFollowUpFlag(args []string) (rest []string, parent string, ok bool) {
+	seen := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case (a == "--follow-up-of" || a == "-follow-up-of") && i+1 < len(args) && !seen:
+			i++
+			parent, seen = strings.TrimSpace(args[i]), true
+		case strings.HasPrefix(a, "--follow-up-of=") && !seen:
+			parent, seen = strings.TrimSpace(strings.TrimPrefix(a, "--follow-up-of=")), true
+		case a == "--follow-up-of" || a == "-follow-up-of" || strings.HasPrefix(a, "--follow-up-of="):
+			return nil, "", false
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return rest, parent, !seen || parent != ""
 }
 
 func cutParkFlag(args []string) ([]string, bool) {

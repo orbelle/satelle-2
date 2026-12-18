@@ -169,6 +169,7 @@ type Item struct {
 	// high; "" for none): part of the effective risk (SPEC 22.3).
 	Risk        string       `json:",omitempty"`
 	Revised     int          `json:",omitempty"`
+	FollowUpOf  string       `json:",omitempty"`
 	Unconfirmed *Unconfirmed `json:",omitempty"`
 	Returned    *InboxReturn `json:",omitempty"`
 	Assessing   *Assessing   `json:",omitempty"`

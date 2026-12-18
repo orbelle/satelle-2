@@ -103,6 +103,9 @@ func writeShow(w io.Writer, v frame.Item) {
 	if v.Category != "" || len(v.Tags) > 0 {
 		p("labels:    %s %s\n", cmp.Or(v.Category, "-"), strings.Join(v.Tags, " "))
 	}
+	if f := v.FollowUpOf; f != nil {
+		p("follow-up of: %s\n", frame.ParentLine(f))
+	}
 	if v.Risk != "" {
 		p("risk:      %s\n", v.Risk)
 	}
@@ -127,6 +130,9 @@ func writeShow(w io.Writer, v frame.Item) {
 			live = "live"
 		}
 		p("lease:     %s epoch %d until %s (%s) %s\n", l.Owner, l.Epoch, l.Until, live, l.Session)
+	}
+	for _, m := range v.Modes {
+		p("mode:      %s\n", m.Line())
 	}
 	if v.Waiting != "" {
 		p("waiting:   %s\n", v.Waiting)
