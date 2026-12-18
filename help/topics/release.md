@@ -226,7 +226,8 @@ The member's install command (scripts/install-landed.sh in the satelle repositor
        verifies the ledger's chain and sealed snapshot read-only, makes a dry sweep and checks the hub's /v1
        protocol; exit 1 names the failure) and install nothing when it fails;
     4. place the guard script (scripts/upgrade-guard.sh, POSIX sh, none of satelle's code) beside the executable
-       as satelle-upgrade-guard;
+       as satelle-upgrade-guard (a published release ships it as satelle-upgrade-guard-OS-ARCH, listed in
+       SHA256SUMS, and install.sh and satelle update place it the same way);
     5. keep the running binary as satelle.prev beside the executable and rename the staged one into place.
 
 The train runs it like any post-land command (LAND CONTRACT: placeholders, SATELLE_* environment) and adds

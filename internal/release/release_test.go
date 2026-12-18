@@ -58,3 +58,19 @@ func TestAC1CheckTagRefusesATagOnAnotherCommit(t *testing.T) {
 		t.Fatalf("AC1: a new tag: %v", err)
 	}
 }
+
+func TestAC1EachPlatformHasAGuardAsset(t *testing.T) {
+	var got []string
+	for _, p := range Platforms {
+		got = append(got, GuardAsset(p))
+	}
+	want := []string{"satelle-upgrade-guard-linux-amd64", "satelle-upgrade-guard-linux-arm64", "satelle-upgrade-guard-darwin-amd64", "satelle-upgrade-guard-darwin-arm64"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("AC1: guard assets %v, want %v", got, want)
+	}
+	for _, p := range Platforms {
+		if GuardAsset(p) == Asset(p) {
+			t.Fatalf("AC1: the guard asset of %s is the satelle asset", p)
+		}
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/help"
 	"github.com/orbelle/satelle/v2/internal/release"
 	"github.com/orbelle/satelle/v2/policy"
@@ -108,6 +109,7 @@ func updateCommand(args []string, g globals) error {
 			return fmt.Errorf("rollback failed: %w; nothing changed", err)
 		}
 		fmt.Printf("satelle update: restored %s from %s.prev (%s); the build it replaced (%s) is kept as %s.prev\n", target, target, runVersion(target), Version, target)
+		fmt.Print(rollbackGuard(target))
 		return nil
 	}
 	var want string
@@ -171,6 +173,17 @@ func installRelease(ctx context.Context, src release.Source, target, version str
 		return fmt.Errorf("%w; nothing changed", err)
 	}
 	fmt.Fprintf(w, "satelle update: self-test passed: %s\n", line)
+	guard := filepath.Join(dir, driver.GuardName)
+	stagedGuard, guardSum, err := src.FetchAsset(ctx, version, release.GuardAsset(p), dir, "."+driver.GuardName+".new.")
+	switch {
+	case errors.Is(err, release.ErrNotListed):
+		stagedGuard = ""
+	case err != nil:
+		return fmt.Errorf("%w; nothing changed", err)
+	default:
+		defer os.Remove(stagedGuard)
+		fmt.Fprintf(w, "satelle update: downloaded %s of %s, verified against %s (%s)\n", release.GuardAsset(p), release.Tag(version), release.Sums, guardSum)
+	}
 	prev, err := release.Replace(target, staged)
 	if err != nil {
 		return fmt.Errorf("%w; nothing changed", err)
@@ -180,7 +193,37 @@ func installRelease(ctx context.Context, src release.Source, target, version str
 	if prev != "" {
 		fmt.Fprintf(w, "satelle update: the previous build is kept as %s (satelle update --rollback restores it)\n", prev)
 	}
+	if stagedGuard == "" {
+		fmt.Fprintf(w, "satelle update: %s lists no %s, so the upgrade guard beside %s is unchanged\n", release.Tag(version), release.GuardAsset(p), target)
+		return nil
+	}
+	return installGuard(w, guard, stagedGuard)
+}
+
+func installGuard(w io.Writer, guard, staged string) error {
+	if _, err := os.Lstat(guard); err != nil {
+		_ = os.Remove(guard + driver.PrevSuffix)
+	}
+	prev, err := release.Replace(guard, staged)
+	if err != nil {
+		return fmt.Errorf("the new satelle is installed, but its upgrade guard is not: %w; satelle service install warns that rollback is best effort until it is", err)
+	}
+	fmt.Fprintf(w, "satelle update: installed the upgrade guard %s\n", guard)
+	if prev != "" {
+		fmt.Fprintf(w, "satelle update: the previous guard is kept as %s, with the previous build\n", prev)
+	}
 	return nil
+}
+
+func rollbackGuard(target string) string {
+	guard := filepath.Join(filepath.Dir(target), driver.GuardName)
+	if _, err := os.Stat(guard + driver.PrevSuffix); err != nil {
+		return ""
+	}
+	if err := release.Rollback(guard); err != nil {
+		return fmt.Sprintf("satelle update: the upgrade guard was not restored: %v\n", err)
+	}
+	return fmt.Sprintf("satelle update: restored %s from %s%s with the build\n", guard, guard, driver.PrevSuffix)
 }
 
 func runVersion(path string) string {

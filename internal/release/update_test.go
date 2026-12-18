@@ -145,3 +145,36 @@ func TestAC7CachedWaitsAtMostTwoSecondsAndCaches(t *testing.T) {
 		t.Fatalf("AC7: a failed check was not cached: %+v", c)
 	}
 }
+
+func TestAC2FetchAssetVerifiesTheGuardAndSaysWhenItIsNotListed(t *testing.T) {
+	guard := []byte("#!/bin/sh\nexit 0\n")
+	asset := GuardAsset(Platform{"linux", "amd64"})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases/download/v2.1.7/" + Sums:
+			fmt.Fprintf(w, "%x  %s\n", sha256.Sum256(guard), asset)
+		case "/releases/download/v2.1.7/" + asset:
+			w.Write(guard)
+		case "/old/download/v2.1.7/" + Sums:
+			fmt.Fprintf(w, "%x  %s\n", sha256.Sum256(guard), Asset(Platform{"linux", "amd64"}))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	path, sum, err := Source{Base: srv.URL + "/releases"}.FetchAsset(context.Background(), "2.1.7", asset, dir, ".guard.new.")
+	if err != nil || sum != fmt.Sprintf("%x", sha256.Sum256(guard)) {
+		t.Fatalf("AC2: fetch guard %q %q %v", path, sum, err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != string(guard) {
+		t.Fatalf("AC2: staged guard %q", data)
+	}
+	empty := t.TempDir()
+	if _, _, err := (Source{Base: srv.URL + "/old"}).FetchAsset(context.Background(), "2.1.7", asset, empty, ".x."); !errors.Is(err, ErrNotListed) {
+		t.Fatalf("AC2: a release without the guard: %v", err)
+	}
+	if entries, _ := os.ReadDir(empty); len(entries) != 0 {
+		t.Fatalf("AC2: an unlisted guard left %v", entries)
+	}
+}

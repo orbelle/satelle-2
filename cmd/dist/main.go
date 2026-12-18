@@ -19,7 +19,7 @@ import (
 
 func main() {
 	server := flag.Bool("server", false, "include the hub hosting guide")
-	rel := flag.Bool("release", false, "build the release assets (raw binaries, install.sh, SHA256SUMS) into -out, after checking .version and its tag")
+	rel := flag.Bool("release", false, "build the release assets (raw binaries, the upgrade guard per platform, install.sh, SHA256SUMS) into -out, after checking .version and its tag")
 	out := flag.String("out", "dist-release", "output directory of -release")
 	only := flag.String("only", "", "with -release, build only this GOOS/GOARCH (a local check; the workflow builds every platform)")
 	ver := flag.Bool("version", false, "print the version this checkout builds as: MAJOR.MINOR.N on main, MAJOR.MINOR.N-dev off it")
