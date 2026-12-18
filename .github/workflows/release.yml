@@ -16,16 +16,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify:
+  nightly:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
       actions: read
     outputs:
-      passed: ${{ steps.find.outputs.passed }}
-    env:
-      COMMIT: ${{ inputs.commit || github.sha }}
+      notes: ${{ steps.latest.outputs.notes }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -33,29 +31,51 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - name: Find a passing regression run on this commit
-        id: find
+      - name: Refuse the release while the latest nightly regression run failed
+        id: latest
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -eu -o pipefail
-          go run ./cmd/regression passed -commit "$COMMIT" | tee -a "$GITHUB_OUTPUT"
+          go run ./cmd/regression nightly | tee -a "$GITHUB_OUTPUT"
 
-  regression:
-    needs: verify
-    if: needs.verify.outputs.passed != 'true'
+  test:
+    needs: nightly
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
-      actions: read
-      issues: write
-    uses: ./.github/workflows/regression.yml
-    with:
-      commit: ${{ inputs.commit || github.sha }}
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: release
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SATELLE_TEST_POSTGRES_URL: postgres://postgres:release@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+      - name: go test, the integration package included
+        timeout-minutes: 40
+        run: go test -count=1 -timeout 35m ./...
 
   release:
-    needs: [verify, regression]
-    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.verify.outputs.passed == 'true' || needs.regression.result == 'success') }}
+    needs: [nightly, test]
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -92,6 +112,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.build.outputs.tag }}
+          NIGHTLY: ${{ needs.nightly.outputs.notes }}
         run: |
           set -eu
           latest=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
@@ -107,5 +128,7 @@ jobs:
           curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/install.sh | sh
           \`\`\`
 
-          Update an installed release: \`satelle update\`. Pin this release: \`satelle update --to ${TAG#v}\` or \`curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/install.sh | SATELLE_VERSION=${TAG#v} sh\`" \
+          Update an installed release: \`satelle update\`. Pin this release: \`satelle update --to ${TAG#v}\` or \`curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/install.sh | SATELLE_VERSION=${TAG#v} sh\`
+
+          $NIGHTLY" \
             dist-release/*
