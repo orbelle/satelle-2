@@ -143,7 +143,9 @@ changes nothing, and any run inside an agent session's lease (SATELLE_ITEM set, 
 principal holding a live lease): a session does not reorder the queue. satelle serve claims queued stories by
 priority, then age: priority:urgent, priority:high, no priority tag, priority:low, and the oldest raised first
 within each. satelle story list --tag epic:NAME lists exactly the stories carrying that tag; --json rows carry
-every tag.
+every tag. Over the hub's MCP endpoint, tag_story(factory, id, add, remove) records the same story.tag event,
+park_story and unpark_story(factory, id, why) record what satelle park and satelle unpark record, each for role
+orchestrator or operator with scope satelle.write, and list_items with tag returns the rows story list --tag does.
 
 A priority on a set: an operator places a priority on every story carrying a tag (an epic, a sprint, any set) in
 one act, by role orchestrator or operator (or the owner), outside a lease:

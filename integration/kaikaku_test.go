@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -218,6 +219,8 @@ func copyPackFile(t *testing.T, pack, name, dest string) {
 	writeFile(t, dest, string(data))
 }
 
+var packPRCommand = regexp.MustCompile(`(?m)^pr = .*\n`)
+
 func overlayKaikaku(t *testing.T, project string) {
 	t.Helper()
 	copyPackFile(t, "kaikaku", "workflows/substrate.toml", filepath.Join(project, "workflows", "substrate.toml"))
@@ -238,8 +241,7 @@ process-approve = { kind = "approval", role = "reviewer" }
 	}
 	settings := read(t, filepath.Join(project, "satelle.toml"))
 	settings = strings.Replace(settings, "refusals = 3\n", "refusals = 3\ncorrection = \"substrate\"\n", 1)
-	settings = strings.Replace(settings, "pr = \"sh .satelle/scripts/pr.sh\"\n",
-		"pr = \"sh .satelle/scripts/pr.sh\"\nvalidate = \"satelle validate --rev\"\nland = \"sh .satelle/scripts/land.sh\"\n", 1)
+	settings = packPRCommand.ReplaceAllString(settings, "${0}validate = \"satelle validate --rev\"\nland = \"sh .satelle/scripts/land.sh\"\n")
 	writeFile(t, filepath.Join(project, "satelle.toml"), settings)
 }
 
