@@ -334,6 +334,21 @@ func decodeEvent(col Event, canonical []byte) (Event, error) {
 	return e, nil
 }
 
+func (s *SQLiteStore) probeHead() (Head, error) {
+	var head Head
+	err := s.read(func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(context.Background(), "SELECT seq, hash FROM head WHERE id = 1").Scan(&head.Seq, &head.Hash)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNoSQLiteLedger
+		}
+		if err != nil {
+			return fmt.Errorf("ledger.db: %w", err)
+		}
+		return nil
+	})
+	return head, err
+}
+
 func (s *SQLiteStore) LoadHead() (Head, *State, error) {
 	var head Head
 	var st *State

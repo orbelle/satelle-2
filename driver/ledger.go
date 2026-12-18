@@ -47,4 +47,5 @@ type Ledger interface {
 	ClaimDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error)
 	RenewDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error)
 	ReleaseDriver(actor string, c factory.DriverClaim) error
+	ReportDriver(actor string, c factory.DriverClaim) error
 }

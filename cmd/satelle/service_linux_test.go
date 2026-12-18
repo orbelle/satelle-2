@@ -554,3 +554,36 @@ func TestServiceDocumented(t *testing.T) {
 	}
 	mustContain(t, "docs/SPEC.md", read("SPEC.md"), "its own user service")
 }
+
+func TestServiceToolRunsAFakeUnderGOTMPDIROrTMPDIRAndRefusesOneOutsideBoth(t *testing.T) {
+	gotmp := filepath.Dir(t.TempDir())
+	tmp, other := t.TempDir(), t.TempDir()
+	h := newServiceHost(t)
+	t.Setenv("GOTMPDIR", gotmp)
+	t.Setenv("TMPDIR", tmp)
+	for _, dir := range []string{gotmp, tmp} {
+		if !underTestTemp(filepath.Join(dir, "x", "systemctl")) {
+			t.Errorf("a fake under %s is not a test's temporary file", dir)
+		}
+	}
+	for _, path := range []string{"/usr/bin/systemctl", filepath.Join(gotmp+"x", "systemctl"), filepath.Join(filepath.Dir(gotmp), "systemctl")} {
+		if underTestTemp(path) {
+			t.Errorf("%s is taken for a test's temporary file", path)
+		}
+	}
+	t.Setenv("TMPDIR", other)
+	if _, err := systemctl("show-environment"); err != nil {
+		t.Fatalf("the fake systemctl under GOTMPDIR with TMPDIR elsewhere: %v", err)
+	}
+	if got := h.calls(t); len(got) != 1 {
+		t.Errorf("systemctl calls: %q", got)
+	}
+	t.Setenv("GOTMPDIR", "")
+	t.Setenv("TMPDIR", other)
+	defer func() {
+		if recover() == nil {
+			t.Error("a fake outside TMPDIR with no GOTMPDIR ran")
+		}
+	}()
+	systemctl("show-environment")
+}

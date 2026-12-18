@@ -329,16 +329,26 @@ func realServiceTool(path string) string {
 			return fmt.Sprintf("%s=%q", k, v)
 		}
 	}
+	if underTestTemp(path) {
+		return ""
+	}
 	roots := []string{os.TempDir()}
 	if gotmp := os.Getenv("GOTMPDIR"); gotmp != "" {
 		roots = append(roots, gotmp)
 	}
-	for _, root := range roots {
-		if within(root, path) {
-			return ""
+	return fmt.Sprintf("not under the temporary directory %s", strings.Join(roots, " or GOTMPDIR "))
+}
+
+func underTestTemp(path string) bool {
+	for _, root := range []string{os.TempDir(), os.Getenv("GOTMPDIR")} {
+		if root == "" {
+			continue
+		}
+		if rel, err := filepath.Rel(root, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
 		}
 	}
-	return fmt.Sprintf("not under the temporary directory %s", strings.Join(roots, " or GOTMPDIR "))
+	return false
 }
 
 func systemctl(args ...string) (string, error) {
