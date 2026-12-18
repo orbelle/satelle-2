@@ -79,7 +79,11 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       default Satelle <satelle@localhost>, never the host's git config user.name and user.email),
       reload = ["binary", "policy"] (when satelle serve re-executes itself; unset: ["binary", "policy"]; []: never), restart = "2026-12-16"
       (an opaque value a policy change sets to ask for a re-execution, with "policy" in reload), member = "app"
-      (the member whose main satelle status compares with the driver's build); see DRIVER SELF-RELOAD
+      (the member whose main satelle status compares with the driver's build); see DRIVER SELF-RELOAD;
+      check_caches = ["/var/tmp/factory/gocache"], check_cache_limit = "20G" (absolute cache directories the
+      checks write, each kept under the limit: when none of the driver's checks or train passes runs, at most every
+      10m, it removes a cache's least recently modified files until it fits and logs the bytes freed; units K, M,
+      G, T; no limit: nothing is trimmed; validate errors on a malformed limit or a relative cache path)
     [flow] open_limit = 50 (the factory's limit on open work; a positive integer, validate errors at
       flow.open_limit on zero, a negative or a non-integer value; no [flow] table or no key: no limit, there is no
       default). Open is every story neither done nor cancelled, parked stories included. It applies to agent
@@ -214,7 +218,7 @@ proofread = "vale docs/"
 [agents.writer]
 harness = "claude"
 family = "anthropic"
-launch = ["claude", "-p", "{prompt}"]
+launch = ["claude", "-p", "{prompt}", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]
 
 backup = ["writer-api"]           # stands in while writer cools (satelle help workflows)
 probe = ["claude", "-p", "Answer ok."]   # run once its cooling passes; exit 0 returns to writer
@@ -227,7 +231,7 @@ cooldown = "30m"
 harness = "claude"
 family = "anthropic"
 spend = "paid"
-launch = ["claude-api", "-p", "{prompt}"]
+launch = ["claude-api", "-p", "{prompt}", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]
 
 [agents.editor]
 harness = "agy"

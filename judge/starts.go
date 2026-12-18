@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -50,7 +51,7 @@ func Starts(ctx context.Context, f *factory.Factory, control string, p *policy.P
 	if err != nil {
 		return nil, err
 	}
-	checks := recordedChecks(s, p, st, id, pres)
+	checks := append(recordedChecks(s, p, st, id, pres), reportedChecks(s, p, flow, st, id, pres)...)
 	session := id + "-" + rand.Text()
 	out := map[string]ReviewStart{}
 	for _, name := range st.Gates {
@@ -92,6 +93,32 @@ func recordedChecks(s *factory.State, p *policy.Policy, st kernel.Station, id st
 	for _, name := range st.Gates {
 		if r, ok := latest[name]; ok && p.Gates[name].Kind == "check" {
 			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func reportedChecks(s *factory.State, p *policy.Policy, flow kernel.Flow, st kernel.Station, id string, pres factory.Presentation) []factory.CheckResult {
+	latest := map[string]factory.CheckResult{}
+	policies := s.ReconciledPolicies(id, pres.Policy)
+	for _, e := range s.ItemEvents(id) {
+		if e.Subject != id || e.Operation != factory.OpGateResult {
+			continue
+		}
+		var r factory.CheckResult
+		if json.Unmarshal([]byte(e.Evidence), &r) == nil && r.Kind == "check" && r.Revision == pres.Revision && policies[r.Policy] {
+			latest[e.Station+"/"+r.Gate] = r
+		}
+	}
+	var out []factory.CheckResult
+	for _, station := range factory.Route(flow) {
+		for _, name := range flow.Stations[station].Gates {
+			if slices.Contains(st.Gates, name) || p.Gates[name].Report != kernel.ReportWhole {
+				continue
+			}
+			if r, ok := latest[station+"/"+name]; ok {
+				out = append(out, r)
+			}
 		}
 	}
 	return out

@@ -14,7 +14,7 @@ changes nothing live: hooks and gates read the applied revision with git show.
   in-flight item's workflow needs cannot be dropped: finish those items first.
 - From then on, until the applied policy has a substrate workflow (one with an apply station), policy apply stays
   the policy writer. Once it has one, a person running policy apply with no item is refused: process changes are
-  items on that workflow (propose -> validate -> review -> land -> apply). The apply station's declared action is
+  items on that workflow (intake -> propose -> validate -> review -> land -> apply). The apply station's declared action is
   satelle policy apply of the merged control-branch tip. It is judged by the policy in force. Until the driver
   performs the agent-less land and apply stations, a person with role owner does, or an agent principal with
   role orchestrator for an item that passed every gate and that it did not perform or review: satelle land
@@ -75,6 +75,15 @@ changes nothing live: hooks and gates read the applied revision with git show.
   The files carry no host path and no checkout remote (rules are chosen with members.self's declared origin), so
   every host generates the same bytes; host paths live only in ignored files such as the runtime hook-binary pin.
 
+- Risk by default: the substrate workflow assesses a process story at its intake station (gate risk, skill
+  riskelle) and returns one rated high to be split without asking a person; its validate station runs the riskelle
+  check beside scope, validate and weakening, and process-approve uses skill approve with the same two levels,
+  normal and high, and actions as delivery (satelle help jidoka, RISK BY DEFAULT). A weakening finding still needs
+  its second approval at either level. To remove the check, drop riskelle from validate's gates and from gates.toml
+  (and the riskelle command). To remove the assessment, remove the intake station and set start = "propose", at a
+  new workflow version that maps intake = "propose": an intake left with no gates is never run and strands every
+  process story there. Both are process items.
+
 FORMAT: a substrate workflow (from the kaikaku pack)
 
 ~~~toml
@@ -87,6 +96,7 @@ origin = "git@github.com:me/my-repo.git"
 [members.self.commands]
 validate = "satelle validate --rev HEAD"
 land = "sh {scripts}/land.sh"
+riskelle = "sh {scripts}/riskelle-score.sh"
 
 [jidoka]
 repeat = 2
@@ -99,7 +109,7 @@ correction = "substrate"
 [agents.claude]
 harness = "claude"
 family = "anthropic"
-launch = ["claude", "-p", "{prompt}"]
+launch = ["claude", "-p", "{prompt}", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]
 
 [agents.grok]
 harness = "grok"
@@ -109,16 +119,25 @@ read_only = true
 
 [rosters]
 constitution = ["grok"]
+risk = ["grok"]
 ~~~
 
 ~~~toml
 # .satelle/gates.toml
 [gates]
 scope = { kind = "check", builtin = "scope" }
+risk = { kind = "assess", skill = "riskelle", roster = "risk", panel = 1, mode = "enforce" }
 validate = { kind = "check", command = "validate" }
 weakening = { kind = "check", builtin = "weakening" }
+riskelle = { kind = "check", command = "riskelle", mode = "enforce", report = "whole" }
 constitution = { kind = "judge", skill = "constitution-review", roster = "constitution", panel = 1, combine = "all" }
-process-approve = { kind = "approval", role = "reviewer" }
+process-approve = { kind = "approval", role = "reviewer", skill = "approve" }
+~~~
+
+~~~toml
+# .satelle/requests.toml
+[policies]
+risk-approval = { mode = "approval", role = "operator", version = 1 }
 ~~~
 
 ~~~toml
@@ -126,8 +145,14 @@ process-approve = { kind = "approval", role = "reviewer" }
 name = "substrate"
 kind = "story"
 prefix = "sto"
-version = 2
-start = "propose"
+version = 3
+start = "intake"
+
+[stations.intake]
+gates = ["risk"]
+return = "intake"
+rounds = 2
+next = "propose"
 
 [stations.propose]
 role = "developer"
@@ -139,7 +164,7 @@ scope.deny = [".satelle/runtime/**", ".satelle/*.local.toml"]
 next = "validate"
 
 [stations.validate]
-gates = ["scope", "validate", "weakening"]
+gates = ["scope", "validate", "weakening", "riskelle"]
 return = "propose"
 rounds = 3
 next = "review"
@@ -160,6 +185,18 @@ next = "done"
 
 [stations.done]
 terminal = true
+
+[risk.levels.normal]
+at_raise = "proceed"
+at_approval = "proceed"
+
+[risk.levels.high]
+at_raise = "return"
+at_approval = "andon"
+request = "risk-approval"
+
+[migrate.from.2]
+stations = { propose = "propose", validate = "validate", review = "review", land = "land", apply = "apply" }
 ~~~
 
 COMPATIBILITY

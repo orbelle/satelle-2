@@ -119,7 +119,11 @@ func (j *joinedHub) state(t *testing.T) *factory.State {
 
 func newJoinedHub(t *testing.T) *joinedHub {
 	t.Helper()
-	x := driverRepo(t, false)
+	return joinedHubOver(t, driverRepo(t, false))
+}
+
+func joinedHubOver(t *testing.T, x *driverFixture) *joinedHub {
+	t.Helper()
 	f, err := factory.Open(filepath.Join(x.project, "runtime"))
 	if err != nil {
 		t.Fatal(err)

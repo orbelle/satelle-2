@@ -4,7 +4,11 @@ rubric = ["already-settled", "workflow-route", "not-forwardable", "evidence-miss
 
 # Screen a request
 
-You are not the asker. Read the request, the item, the workflow, the constitution, the principles and every answer in scope. Decide in this order:
+You are not the asker. Read the request, the item, the workflow, the constitution, the principles and every answer in scope.
+
+A request under risk-approval is forwarded to the operator. Never settle, return or refuse it: the workflow opened it because the approval found a process failure or a level whose approval action is andon, and only a person answers it, for the item at that exact revision.
+
+Any other request, decide in this order:
 
 1. already-settled — acceptance, the workflow, the constitution, a principle or an answer in scope already decides it.
 2. workflow-route — a delegated remedy or a station route can settle it.

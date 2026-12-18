@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -160,6 +161,89 @@ func TestApprovesCountsAsThePanelDoes(t *testing.T) {
 	} {
 		if got := Approves(tt.round, tt.vote); got != tt.want {
 			t.Errorf("round %d %+v: got %v", tt.round, tt.vote, got)
+		}
+	}
+}
+
+func TestRiskelleAC11AWeakeningNeedsItsSecondApprovalAtEitherLevel(t *testing.T) {
+	f := ownedLedger(t)
+	for name, role := range map[string]string{"claude": "developer", "gemini": "reviewer", "grok": "reviewer"} {
+		if err := f.AddPrincipal("bob", name, kernel.Principal{Roles: []string{role}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	flow := kernel.Flow{
+		Name: "substrate", Kind: StoryKind, Prefix: "sto", Version: 1, Start: "propose",
+		Stations: map[string]kernel.Station{
+			"propose":  {Role: "developer", Agent: "claude", Worktree: true, Scope: kernel.Scope{Write: []string{"**"}}, Next: "validate"},
+			"validate": {Gates: []string{"weakening"}, Failure: "propose", Rounds: 2, Next: "review"},
+			"review":   {Gates: []string{"process-approve"}, Failure: "propose", Rounds: 2, Next: "land"},
+			"land":     {Wait: "candidate", Next: "done"},
+			"done":     {Terminal: true},
+		},
+		Risk: kernel.FlowRisk{Levels: map[string]kernel.RiskLevel{
+			"normal": {AtRaise: kernel.AtRaiseProceed, AtApproval: kernel.AtApprovalProceed},
+			"high":   {AtRaise: kernel.AtRaiseReturn, AtApproval: kernel.AtApprovalAndon, Request: "risk-approval"},
+		}},
+	}
+	p := process(flow)
+	p.Gates = map[string]kernel.Gate{"process-approve": {Kind: "approval", Role: "reviewer", Skill: "approve"}, "weakening": {Kind: "check", Builtin: "weakening"}}
+	p.Policies = map[string]struct {
+		Mode, Role string
+		Version    int
+	}{"risk-approval": {Mode: "approval", Role: "operator", Version: 1}}
+	if _, err := f.ApplyPolicy("bob", "", source(p, revA, nil)); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := f.PutBlob([]byte("report"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, rev := strings.Repeat("1", 40), strings.Repeat("2", 40)
+	removed := []Finding{{ID: "gate-removed", Location: "delivery/pr/riskelle", Text: "gate riskelle removed"}}
+	for _, level := range []string{"normal", "high"} {
+		story, err := f.NewStory("bob", StoryFile{Title: "drop the riskelle check at " + level})
+		if err != nil {
+			t.Fatal(err)
+		}
+		claimed, err := f.Claim("claude", Claim{Item: story.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		epoch := claimed.Lease.Epoch
+		for _, step := range []func() error{
+			func() error { return f.RecordWorktree("claude", story.ID, epoch, "story/"+story.ID, base) },
+			func() error { return f.Push("claude", story.ID, epoch, "", rev) },
+			func() error { return f.PushConfirmed("claude", story.ID, epoch, rev) },
+		} {
+			if err := step(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pres, err := f.Present("claude", story.ID, epoch, rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, _ := f.Snapshot()
+		if err := f.AdvanceUngated(s, story.ID); err != nil {
+			t.Fatal(err)
+		}
+		s, _ = f.Snapshot()
+		if err := f.RecordChecks(s, story.ID, []CheckResult{{Gate: "weakening", Kind: "check", Mode: kernel.Enforce, Result: "pass", Findings: removed,
+			Revision: rev, Base: base, Policy: revA, GateDigest: sum, Output: sum}}); err != nil {
+			t.Fatal(err)
+		}
+		s, _ = f.Snapshot()
+		vote := ReviewAttempt{Agent: "gemini", Family: "google", Session: "gemini-" + level, Prompt: sum, Context: sum, Output: sum, Result: "pass",
+			Risk: &RiskVerdict{Level: level, Reason: "rated " + level, Rank: slices.Index([]string{"normal", "high"}, level), Highest: "high"}}
+		one := []CheckResult{{Gate: "process-approve", Kind: "approval", Mode: kernel.Enforce, Result: "pass",
+			Revision: rev, Base: base, Policy: revA, GateDigest: sum, Output: sum, Presented: pres.Seq, Reviews: []ReviewAttempt{vote}}}
+		if err := f.RecordReviews(s, story.ID, one); err == nil || !strings.Contains(err.Error(), "second reviewer") {
+			t.Fatalf("one approval of a weakening at %s: %v", level, err)
+		}
+		s, _ = f.Snapshot()
+		if st := s.Items[story.ID].Station; st != "review" {
+			t.Fatalf("one approval at %s moved the item to %s", level, st)
 		}
 	}
 }

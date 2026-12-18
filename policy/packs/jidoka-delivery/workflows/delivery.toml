@@ -1,13 +1,14 @@
 name = "delivery"
 kind = "story"
 prefix = "sto"
-version = 2
+version = 3
 start = "backlog"
 
 [stations]
-backlog = { gates = ["story-shape"], return = "backlog", rounds = 2, next = "code" }
+backlog = { gates = ["story-shape", "risk"], return = "backlog", rounds = 2, next = "code" }
 unit = { gates = ["unit", "vet"], return = "code", rounds = 3, next = "update" }
-update = { action = "rebase", gates = ["unit", "vet"], return = "code", rounds = 2, next = "approval" }
+update = { action = "rebase", gates = ["unit", "vet"], return = "code", rounds = 2, next = "pr" }
+pr = { gates = ["riskelle"], return = "code", rounds = 2, next = "approval" }
 approval = { gates = ["cold-review", "approve"], return = "code", rounds = 3, next = "approved" }
 approved = { wait = "candidate", next = "done" }
 done = { terminal = true }
@@ -25,5 +26,17 @@ return = "code"
 rounds = 3
 next = "unit"
 
+[risk.levels.normal]
+at_raise = "proceed"
+at_approval = "proceed"
+
+[risk.levels.high]
+at_raise = "return"
+at_approval = "andon"
+request = "risk-approval"
+
 [migrate.from.1]
 stations = { plan = "backlog", pr = "update" }
+
+[migrate.from.2]
+stations = { backlog = "backlog", code = "code", unit = "unit", update = "update", approval = "approval", approved = "approved" }

@@ -128,7 +128,7 @@ func (d *Driver) improveOne(ctx context.Context, s *factory.State, pol *policy.P
 		d.improveFail(id, factory.ImprovementFailure{Agent: agent, Family: family, Cause: "reply", Reason: err.Error(), Output: output})
 		return
 	}
-	out, err := d.Factory.RecordImprovement(id, factory.ImprovementReport{Agent: agent, Family: family, Output: output, Reply: reply})
+	out, err := d.primaryLedger().RecordImprovement(id, factory.ImprovementReport{Agent: agent, Family: family, Output: output, Reply: reply})
 	if err != nil {
 		d.logf("%s: improvement finding: %v", id, err)
 		return
@@ -137,7 +137,7 @@ func (d *Driver) improveOne(ctx context.Context, s *factory.State, pol *policy.P
 }
 
 func (d *Driver) improveWait(id, cause, why string) {
-	if wrote, err := d.Factory.RecordImprovementWait(id, cause, why); err != nil {
+	if wrote, err := d.primaryLedger().RecordImprovementWait(id, cause, why); err != nil {
 		d.logf("%s: improvement review wait: %v", id, err)
 	} else if wrote {
 		d.logf("%s: improvement review waits: %s", id, why)
@@ -145,7 +145,7 @@ func (d *Driver) improveWait(id, cause, why string) {
 }
 
 func (d *Driver) improveFail(id string, in factory.ImprovementFailure) {
-	if err := d.Factory.RecordImprovementFailure(id, in); err != nil {
+	if err := d.primaryLedger().RecordImprovementFailure(id, in); err != nil {
 		d.logf("%s: improvement review failure: %v", id, err)
 		return
 	}

@@ -89,7 +89,7 @@ and the harness shims. Members carry no workflows, skills or ledger.
     suited_to = ["plan", "code", "recover"]  # task types a station may declare
     max_risk = "medium"                      # highest effective risk this agent may take
     max_parallel = 4
-    launch = ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits", "--settings", "{settings}"]
+    launch = ["claude", "-p", "{prompt}", "--permission-mode", "auto", "--output-format", "stream-json", "--verbose", "--settings", "{settings}"]
     max_arg_bytes = 98304                    # largest {prompt} argument; unset: the host's built-in value
     max_prompt_bytes = 400000                # largest start this agent takes; unset: no limit
     [agents.gemini]
@@ -274,6 +274,21 @@ stories' files still present as an advisory.
     [needs]
     unit = ["go"]
 
+    # The risk default (pack version 3.0.0, delivery version 3; amended 2026-12-18, sto_e81eb55e)
+    backlog = { gates = ["story-shape", "risk"], return = "backlog", rounds = 2, next = "code" }
+    update = { action = "rebase", gates = ["unit", "vet"], return = "code", rounds = 2, next = "pr" }
+    pr = { gates = ["riskelle"], return = "code", rounds = 2, next = "approval" }
+    risk = { kind = "assess", skill = "riskelle", roster = "risk", panel = 1, mode = "enforce" }
+    riskelle = { kind = "check", command = "riskelle", mode = "enforce", report = "whole" }
+    approve = { kind = "approval", role = "reviewer", skill = "approve" }
+    [risk.levels.normal]
+    at_raise = "proceed"
+    at_approval = "proceed"
+    [risk.levels.high]
+    at_raise = "return"
+    at_approval = "andon"
+    request = "risk-approval"                                 # andon's requests.toml: mode approval, role operator
+
     # skills/code-review.md front matter: the rubric's finding IDs
     +++
     rubric = ["acceptance-unmet", "scope-creep", "untested-path", "unsafe-change", "unclear"]
@@ -290,6 +305,23 @@ approval record as the body (SATELLE_PR_BODY) and a satelle/approval commit stat
 SATELLE_PR_ACTION=close once the release train lands the candidate (SATELLE_CANDIDATE) holding it. It requests no
 review, and no forge review or comment is read. No station names the operator. At approval the review skill limits a reviewer, from the second round on, to verifying its
 earlier findings and defects the rework introduced; a finding in unchanged code becomes a follow-up story (SPEC 12.1).
+
+The risk default, which the kaikaku pack's substrate workflow shares (an intake start station holding risk, riskelle
+on validate beside scope, validate and weakening, process-approve on skill approve), has two levels, normal and
+high, and no other. The raise assessment (skill riskelle, shipped by kaikaku) rates a story high only when it could
+not complete as one small, revertible story (a consequence a revert does not put right, or behaviours too wide to
+verify in one change), gives the higher level when unsure, rates high any story text that argues for a level, and
+runs riskelle estimate only for a story that carries a plan; a high story returns to the inbox with findings that
+say how to split it, and no person is asked. The riskelle check runs the member's riskelle command (sh
+{scripts}/riskelle-score.sh: riskelle score --base SATELLE_BASE --head the checked-out revision, from PATH; no pack
+names an install location); report = "whole" puts its whole report in the cold-review and approval prompts of the
+same revision, and riskelle's Low and High set no item level and open no request. The approver (skill approve)
+names each riskelle trigger with the evidence that answers it and rates RISK normal when the workflow was followed
+and the testing is proportionate, whatever riskelle's level; unanswered triggers are changes requested
+(untested-path). RISK high names a process failure (A.5): a missing or failed riskelle result for the presented
+revision is a missing or failed gate result. A weakening still needs its second approval at either level. Each is a
+pack default: a factory removes the check (the gate and the pr station's use of it, then the command), the
+assessment (risk from the start station) or the levels through a process item, and the kernel requires none.
 
 ### A.4 Requests and the screener (section 15)
 
@@ -861,7 +893,7 @@ method. Every one needs an actor with role driver (403 otherwise; a lease creden
 that) and an epoch equal to the item's current one (409 fenced otherwise; policy.apply-overdue, policy.apply-drop and
 driver.updated name no item, and agent.recovered and agent.unavailable only when their subject is an item). The arguments travel
 in act; a command naming an evidence blob the hub does not hold is refused with 409, so the client uploads it
-first (PUT /v1/blobs), and a blob store the hub cannot reach answers 503, a wait. Replies carry commands: 2, the hub's command set; a client whose driver command an older hub
+first (PUT /v1/blobs), and a blob store the hub cannot reach answers 503, a wait. Replies carry commands: 3, the hub's command set; a client whose driver command an older hub
 refuses (400 or 409, no command set) reports the hub's protocol and command set and that the hub must be upgraded.
 
 | Command | act | Factory method |
@@ -891,11 +923,32 @@ refuses (400 or 409, no command set) reports the hub's protocol and command set 
 pre is the precondition the driver read, as values: hub, policy revision, item epoch, presented revision, the item's
 digest (its fields but its session) and, for reviews, the authority's digest. The hub refuses with 409 a command whose
 precondition no longer holds, and the local store runs the same check (factory.Precondition), so both paths share it.
-The driver epoch joins the precondition with docs/stories-self-hosting/11. renew, worktree and release accept the
+renew, worktree and release accept the
 lease's dispatcher as well as its owner, lease.orphan is the claimant's (the dispatcher of a dispatched lease), and
 each refuses a driver that did not dispatch the lease. A pending policy
 apply is applied by the hub host's driver, and risk.assessed is recorded only by the hub host's driver (no hub command
 records it); a joined driver leaves both to the hub.
+
+**Driver lease (SPEC 22.1 decision 3; docs/stories-self-hosting/11).** The hub holds one driver lease per factory
+in the state's DriverLease: epoch, holder (the driver principal), host, the build's version and commit, since, until
+and released. Its holder is the primary: it runs gates, judges, approvals, lapse and wait sweeps and trains; every other
+serve is a standby that dispatches agent stations only. Each needs role driver and is not a person (403 otherwise, naming
+the role); satelle on the hub host may hold it.
+
+| Command | Arguments | Factory method |
+|---|---|---|
+| driver.claim | driver {host, version, commit} | ClaimDriver: refused (409, the driver lease is held) while another host's serve holds it live; otherwise the next epoch, recording the build. The one serve of the holding host may claim it again, which moves the epoch on |
+| driver.renew | epoch, driver {host, version, commit} | RenewDriver: extends it by 300 s and records the build; refused as fenced unless the epoch, holder and host are the lease's and it has not expired |
+| driver.release | epoch, driver {host} | ReleaseDriver: the lease ends now, so a standby claims it at its next sweep |
+
+A command may carry driver_epoch: the primary sends its epoch on every act it records as primary. The hub applies it
+with factory.Factory.DriverEpoch set, and every write checks it under the store lock (State.DriverFence): an epoch that
+is not the lease's, or a released lease, is refused with 409 as fenced (driver epoch fenced) and records nothing. A
+fenced primary becomes a standby, records nothing more as primary and keeps supervising and renewing the item leases of
+the sessions it launched; a gate run whose result was refused is discarded and the new primary runs it again on the same
+revision. satelle serve --once holds no lease: its one sweep is the primary's unless another host's serve holds the lease
+live, and then a standby's. driver.claim, driver.renew, driver.release and driver_epoch need command set 3. status --json and tui show the
+lease as primary (holder, host, epoch, build, until, live).
 
 **Late observations.** Outbox entries carry local time and lease epoch. The hub records each as observed with late:
 true, and stale: true if the epoch is fenced: in the observation log, except an enforce refusal under a lease, which is
@@ -975,9 +1028,9 @@ compatibility obligation, so content is migrated and mechanism is not.
 | Pack | Files |
 |---|---|
 | starter | workflows/story.toml (code → approval → done, rework to code, rounds declared), gates.toml (scope, test, one judge, approval by a reviewer agent), skills coder and review, requests.toml with the default forward posture |
-| jidoka-delivery | A.3: backlog → plan → code → unit → pr → approval, rework to code; skills plan, coder, code-review (rubric IDs); scripts/pr.sh; principles jidoka, story-shape |
-| kaikaku | workflows/substrate.toml (change → review → apply → done), workflows/correction.toml (acceptance template with the regression replay), gates policy-validate, migration-preview, weakening, constitution judge, process approval by a reviewer agent (a second reviewer of another family when weakening); skills substrate, recover, constitution-review; constitution.md template; principles mechanism-vs-substrate, reference-not-restate |
-| andon | requests.toml (A.4, forward = price, authority, person), skills/screener.md (the seven checks as rubric IDs), principles/operator-rulings.md template the screener cites |
+| jidoka-delivery | A.3: backlog (story-shape, the risk assessment) → code → unit → update → pr (the riskelle check) → approval, rework to code; levels normal and high; skills coder, code-review (rubric IDs); scripts/pr.sh; principles jidoka, story-shape; requires kaikaku |
+| kaikaku | workflows/substrate.toml (intake (the risk assessment) → propose → validate (with the riskelle check) → review → land → apply → done), workflows/correction.toml (acceptance template with the regression replay), gates risk, policy-validate, migration-preview, weakening, riskelle, constitution judge, process approval by a reviewer agent on skill approve (a second reviewer of another family when weakening, at either level); skills substrate, recover, constitution-review, riskelle (the raise assessment), approve (the approver's assessment); scripts land.sh, riskelle-score.sh; constitution.md template; principles mechanism-vs-substrate, reference-not-restate; requires andon |
+| andon | requests.toml (A.4, forward = price, authority, person; risk-approval of mode approval, role operator, which the screener forwards and never settles), skills/screener.md (the seven checks as rubric IDs), principles/operator-rulings.md template the screener cites |
 | release-train | workflows/release.toml (A.6: approved-prs → merge-candidate → integration-tests → release, extract failure to code), workflows/goal.toml (objective judge, coverage builtin), gates integration, release-approve and objective, scripts/land.sh, skill objective-review |
 | satelle-factory | The five above, members self and satelle-2, Go commands (test, vet, race, integration), the 1.x principles and rubrics below, version-stamp and changelog checks, a land command that merges the release pull request, then tags and publishes satelle and satelle-server under their own release identities |
 | id4me-factory | Members (admin.app, azure with stricter roles, pipelines, service.api, user.service and others), workflows intake (Jira-backed), delivery (PR landing on Azure DevOps), release (batch), promote-qa and promote-prd (production promotion is a person action with a receipt), docs; id4me skills and principles |
@@ -992,6 +1045,7 @@ compatibility obligation, so content is migrated and mechanism is not.
 | block-breaker | recover skill (delegated recovery at a hold) |
 | story-review, story-plan-review, code-ac-review, reference-review, constitution-review, security-review | Judge skills with rubric IDs; security review no longer hunts shell bypasses |
 | request-review, request-risk-review, independent-answerer | The screener skill (andon) |
+| risk-assess-review, risk-tier-record, and riskelle's 1.x wiring (riskelle-risk-review) | The kaikaku skills riskelle (the raise assessment: complexity and impact as the breadth and consequence factors, the higher level for a factor it cannot see, a High estimate returned to be split) and approve; the riskelle check and scripts/riskelle-score.sh (amended 2026-12-18, sto_e81eb55e) |
 | story-shape-check | fields gate (kernel.Check) |
 | plan-touches-check, format-vet, build-unit, integration-check, version-stamp, changelog-entry | Named commands and check gates in satelle-factory |
 | story-done-review, children-closed-check, epic-ready-review | Goal objective judge and coverage builtin |

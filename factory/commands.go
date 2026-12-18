@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
 )
@@ -116,7 +115,7 @@ func (f *Factory) Do(actor string, c Command) (Result, error) {
 		custom := s.Config.Substrate == Workflows
 		switch c.Op {
 		case "claim", "renew":
-			r, err = lease(s, actor, c, time.Now().UnixMilli())
+			r, err = lease(s, actor, c, f.now().UnixMilli())
 		case "rework":
 			if custom {
 				return ErrDeliveryOnly
@@ -137,7 +136,7 @@ func (f *Factory) Do(actor string, c Command) (Result, error) {
 		case "submit", "advance", "fault", "resume", "cancel":
 			it := s.Items[c.ID]
 			if c.Op != "submit" && c.Op != "cancel" {
-				if err := fence(it, actor, c.Epoch, time.Now().UnixMilli()); err != nil {
+				if err := fence(it, actor, c.Epoch, f.now().UnixMilli()); err != nil {
 					return err
 				}
 			}

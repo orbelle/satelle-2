@@ -44,4 +44,7 @@ type Ledger interface {
 	RecordImprovement(id string, rep factory.ImprovementReport) (factory.ImprovementOutcome, error)
 	RecordImprovementWait(id, cause, reason string) (bool, error)
 	RecordImprovementFailure(id string, in factory.ImprovementFailure) error
+	ClaimDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error)
+	RenewDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error)
+	ReleaseDriver(actor string, c factory.DriverClaim) error
 }

@@ -189,7 +189,7 @@ func (runner Runner) Run(ctx context.Context, f Ledger, control, id string) (Res
 			x.noteReset(factory.ReviewAttempt{Agent: agent, Reset: reset})
 		}
 	}
-	if err := x.reviewAll(ctx, reviews, checked, delay, queueErr); err != nil {
+	if err := x.reviewAll(ctx, reviews, append(slices.Clip(checked), reportedChecks(s, p, flow, st, id, pres)...), delay, queueErr); err != nil {
 		return Result{}, err
 	}
 	var results []factory.CheckResult
@@ -276,7 +276,13 @@ func (x *suite) performers(flow kernel.Flow) (map[string]bool, error) {
 		if pinned := flow.Stations[e.Station].Agent; pinned != "" {
 			families[x.p.Agents[pinned].Family] = true
 		}
-		if e.ActorKind == ledger.KindAgent {
+		var claim struct {
+			For string `json:"for"`
+		}
+		switch {
+		case json.Unmarshal([]byte(e.Evidence), &claim) == nil && claim.For != "":
+			families[x.p.Agents[strings.TrimPrefix(claim.For, "agent:")].Family] = true
+		case e.ActorKind == ledger.KindAgent:
 			families[x.p.Agents[strings.TrimPrefix(e.Actor, "agent:")].Family] = true
 		}
 	}

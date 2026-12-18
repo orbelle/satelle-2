@@ -29,33 +29,34 @@ type prRun struct {
 		PutBlob([]byte) (string, error)
 		RecordPullRequest(id string, pr factory.PullRequest) error
 	}
-	logf func(string, ...any)
+	logf   func(string, ...any)
+	fenced func(error) bool
 }
 
-func (r prRun) run(ctx context.Context, story *factory.Item, pr factory.PullRequest, body string, env []string) {
+func (r prRun) run(ctx context.Context, story *factory.Item, pr factory.PullRequest, body string, env []string) bool {
 	command := strings.TrimSpace(r.pol.Members[story.Member].Commands[PRCommand])
 	if command == "" {
-		return
+		return true
 	}
 	checkout, _, err := trainPlace(r.control, story.Member)
 	if err != nil {
 		r.logf("%s: pr command not run: %v", story.ID, err)
-		return
+		return true
 	}
 	dir, err := os.MkdirTemp("", "satelle-pr-")
 	if err != nil {
 		r.logf("%s: pr command not run: %v", story.ID, err)
-		return
+		return true
 	}
 	defer os.RemoveAll(dir)
 	bodyFile := filepath.Join(dir, "body.md")
 	if err := os.WriteFile(bodyFile, []byte(body), 0o600); err != nil {
 		r.logf("%s: pr command not run: %v", story.ID, err)
-		return
+		return true
 	}
 	if pr.Body, err = r.ledger.PutBlob([]byte(body)); err != nil {
 		r.logf("%s: pr body not stored: %v", story.ID, err)
-		return
+		return !r.refused(err)
 	}
 	main := cmp.Or(r.pol.Members[story.Member].Main, "main")
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
@@ -63,7 +64,7 @@ func (r prRun) run(ctx context.Context, story *factory.Item, pr factory.PullRequ
 		scripts, err := policy.MaterialiseScripts(r.control, r.pol.Revision)
 		if err != nil {
 			r.logf("%s: pr command not run: %v", story.ID, err)
-			return
+			return true
 		}
 		defer scripts.Remove()
 		cmd = exec.CommandContext(ctx, "sh", "-c", strings.ReplaceAll(command, policy.ScriptsPlaceholder, shellQuote(scripts.Dir)))
@@ -97,16 +98,22 @@ func (r prRun) run(ctx context.Context, story *factory.Item, pr factory.PullRequ
 	r.logf("%s: pr command %s on %s: %s", story.ID, pr.Action, short(pr.Revision), landOutcome(runErr))
 	if err := r.ledger.RecordPullRequest(story.ID, pr); err != nil {
 		r.logf("%s: pr record: %v", story.ID, err)
+		return !r.refused(err)
 	}
+	return true
+}
+
+func (r prRun) refused(err error) bool {
+	return r.fenced != nil && r.fenced(err)
 }
 
 func (d *Driver) prRunner(pol *policy.Policy) prRun {
-	return prRun{control: d.Control, pol: pol, ledger: d.Factory, logf: d.logf}
+	return prRun{control: d.Control, pol: pol, ledger: d.primaryLedger(), logf: d.logf, fenced: d.fencedOut}
 }
 
 func (d *Driver) openPullRequests(ctx context.Context, s *factory.State, pol *policy.Policy) {
 	for _, id := range s.PullRequestsDue() {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || !d.Primary() {
 			return
 		}
 		it := s.Items[id]
@@ -116,12 +123,16 @@ func (d *Driver) openPullRequests(ctx context.Context, s *factory.State, pol *po
 		if !d.startPullRequest(id) {
 			continue
 		}
+		recorded := true
 		if cur, err := d.Factory.Snapshot(); err == nil {
 			if rec, due := cur.PullRequestDue(id); due {
-				d.openPullRequest(ctx, pol, cur.Items[id], rec)
+				recorded = d.openPullRequest(ctx, pol, cur.Items[id], rec)
 			}
 		}
 		d.finishPullRequest(id)
+		if !recorded {
+			return
+		}
 	}
 }
 
@@ -144,22 +155,22 @@ func (d *Driver) finishPullRequest(id string) {
 	d.mu.Unlock()
 }
 
-func (d *Driver) openPullRequest(ctx context.Context, pol *policy.Policy, it *factory.Item, rec factory.ApprovalRecord) {
+func (d *Driver) openPullRequest(ctx context.Context, pol *policy.Policy, it *factory.Item, rec factory.ApprovalRecord) bool {
 	desc := fmt.Sprintf("approved by %s (%s) at level %s", rec.Approver, rec.Family, cmp.Or(rec.Level, "none"))
 	if rec.Action == factory.ActionAndon {
 		desc = fmt.Sprintf("approved by a person's answer at level %s after %s (%s)", cmp.Or(rec.Level, "none"), rec.Approver, rec.Family)
 	}
-	d.prRunner(pol).run(ctx, it, factory.PullRequest{Action: "open", Revision: rec.Revision, Branch: it.Git.Branch, Approval: rec.Sequence},
+	return d.prRunner(pol).run(ctx, it, factory.PullRequest{Action: "open", Revision: rec.Revision, Branch: it.Git.Branch, Approval: rec.Sequence},
 		factory.ApprovalBody(it, rec), []string{"SATELLE_STATUS_CONTEXT=" + ApprovalContext, "SATELLE_STATUS_STATE=success",
 			"SATELLE_STATUS_DESCRIPTION=" + desc})
 }
 
 func (x *step) closePullRequests(landed string) {
-	s, err := x.t.Ledger.Snapshot()
+	s, err := x.t.snapshot()
 	if err != nil {
 		return
 	}
-	r := prRun{control: x.t.Control, remote: x.t.remote(), pol: x.pol, ledger: x.t.Ledger, logf: x.t.logf}
+	r := prRun{control: x.t.Control, remote: x.t.remote(), pol: x.pol, ledger: x.t.ledger(), logf: x.t.logf, fenced: factory.DriverFenced}
 	for _, id := range x.it.Train.Stories {
 		story := s.Items[id]
 		if story == nil || story.Git == nil {
@@ -175,7 +186,9 @@ func (x *step) closePullRequests(landed string) {
 			continue
 		}
 		body := fmt.Sprintf("Landed through candidate %s: main %s holds the approved revision %s.\n", x.it.ID, landed, x.it.Train.Revisions[id])
-		r.run(x.ctx, story, factory.PullRequest{Action: "close", Revision: x.it.Train.Revisions[id], Branch: story.Git.Branch,
-			Candidate: x.it.ID, Landed: landed}, body, []string{"SATELLE_CANDIDATE=" + x.it.ID, "SATELLE_LANDED=" + landed})
+		if !r.run(x.ctx, story, factory.PullRequest{Action: "close", Revision: x.it.Train.Revisions[id], Branch: story.Git.Branch,
+			Candidate: x.it.ID, Landed: landed}, body, []string{"SATELLE_CANDIDATE=" + x.it.ID, "SATELLE_LANDED=" + landed}) {
+			return
+		}
 	}
 }

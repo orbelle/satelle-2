@@ -26,10 +26,11 @@ func (d *Driver) assess(ctx context.Context, pol *policy.Policy, it *factory.Ite
 	d.reviewing[it.ID] = true
 	d.mu.Unlock()
 	d.logf("%s: assessing its risk at raise", it.ID)
+	l := d.primaryLedger()
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
-		res, err := judge.Runner{Launcher: reviewLauncher{d: d, pol: pol}, Sessions: &d.sessions}.Assess(ctx, d.Factory, d.Control, it.ID)
+		res, err := judge.Runner{Launcher: reviewLauncher{d: d, pol: pol}, Sessions: &d.sessions}.Assess(ctx, l, d.Control, it.ID)
 		d.mu.Lock()
 		delete(d.reviewing, it.ID)
 		if d.tried == nil {

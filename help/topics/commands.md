@@ -49,7 +49,10 @@ Setup
                                                    its probe run once, as the driver runs it (exit 0 passes).
                                                    Exit 75 or SATELLE-WAIT is unavailable, not a fail. Exits 1 when an agent in use fails, naming the
                                                    stations and rosters it leaves without an agent; an unused
-                                                   agent never changes the exit
+                                                   agent never changes the exit. A station that dispatches a claude
+                                                   agent launched headless (-p) in a permission mode other than auto
+                                                   or bypassPermissions is a warning under the agent, until the owner
+                                                   accepts that advisory
     satelle init                                   blank install: satelle.toml, .gitignore, ledger; you are owner.
                                                    init creates a new factory (a new ledger); in a clone of an
                                                    existing factory (tracked satelle.toml, no runtime/) it refuses
@@ -76,7 +79,10 @@ Setup
                                                    (each member's members.local.toml entry, checkout, origin and
                                                    worktree root; uncommitted changes, main ahead of origin's);
                                                    agent (each agent a station or roster names: its launch program
-                                                   found, or missing with or without another installed agent);
+                                                   found, or missing with or without another installed agent; and
+                                                   each station that dispatches a claude agent launched headless
+                                                   (-p) in a permission mode other than auto or bypassPermissions
+                                                   warns, until the owner accepts that advisory);
                                                    program (each program gates.toml [needs] declares: found on PATH,
                                                    or a fail naming it and the gates that need it);
                                                    hub (answers a HEAD request within 10s, the checkout's sign-in or
@@ -95,6 +101,7 @@ Setup
                                                    with host, os, arch, version, commit and checks, each check
                                                    with check, subject, status, detail, fix (status pass, warn or
                                                    fail; fix "" on a pass), and exits as the text form does
+    satelle factory doctor --agents [--json]       only the agent checks above, in the same form
     satelle factory setup [--no-clone] [--root DIR]  take this host from a clone of the control repository to a running
                                                    factory, every step from what the repository declares; one line per
                                                    step, STEP: RESULT: DETAIL (done, already done, needs a person,
@@ -326,6 +333,22 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    drives. A session another host's claim superseded after its
                                                    lease lapsed is stopped when its host returns, its unpushed
                                                    commits kept as orphan/<id>-<epoch> and its tree removed.
+                                                   One serve per factory is the primary: it holds the driver lease
+                                                   at the hub (driver.claim at an epoch, recording its build's
+                                                   version and commit; driver.renew at a third of the 300s lease)
+                                                   and logs "primary"; it runs the gates, judges, approvals, lapse
+                                                   and wait sweeps and trains. Every other serve logs "standby",
+                                                   dispatches agent stations only and claims the lease once it is
+                                                   free: released, or 300s unrenewed. Each act the primary records
+                                                   carries its driver epoch; the hub refuses a stale one as
+                                                   fenced, and a fenced primary logs that it is now a standby,
+                                                   records nothing more and keeps supervising the sessions it
+                                                   launched, while the new primary runs a refused gate again on
+                                                   the same revision. Claiming needs role driver: refused (403),
+                                                   serve names the role it lacks and stays a standby. One
+                                                   machine's serve is always the primary. --once holds no lease:
+                                                   its sweep is the primary's unless another host's serve holds
+                                                   the lease live, then a standby's.
                                                    The first serve on a ledger never driven parks the items already
                                                    placed unless --adopt-existing; a station this build cannot
                                                    perform is held once (not-built), not waited on forever.
@@ -339,8 +362,8 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    Joined, it renews the adopted leases at the hub.
                                                    Interrupted or terminated (SIGINT, SIGTERM) serve hands over:
                                                    it starts nothing new, renews each live session's lease once,
-                                                   leaves the sessions running for the next serve to adopt and
-                                                   exits 0.
+                                                   leaves the sessions running for the next serve to adopt,
+                                                   releases the driver lease and exits 0.
                                                    By default ([driver] reload unset: binary and policy; reload
                                                    = [] opts out) it re-executes itself between sweeps
                                                    when its executable's content changes (binary) or the applied
@@ -374,7 +397,8 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    failure (the install contract runs it on the staged build)
     satelle serve --drain                          ask the serve running for this factory (runtime serve.pid) to
                                                    drain: it starts no new work, keeps renewing live leases and
-                                                   exits 0 once its sessions, reviews and train pass finish (an
+                                                   exits 0, releasing the driver lease, once its sessions, reviews
+                                                   and train pass finish, joined or local (an
                                                    interrupt meanwhile hands over at once); with no serve running
                                                    it fails
     satelle service install [--bin PATH] [--env NAME]... [--watchdog DURATION]
@@ -473,7 +497,9 @@ Operator
                                                    else. Refused when SATELLE_ITEM is set. A person action needs --receipt
 Read
     satelle status                                 the human monitor frame (same as satelle tui --once); lists
-                                                   active and held release candidates below the stories. A driver
+                                                   active and held release candidates below the stories. A primary
+                                                   line names the driver lease's holder: host, epoch, principal and
+                                                   build (--json: primary). A driver
                                                    line under the header shows the build satelle serve runs on this
                                                    host (version, commit, running or not, from
                                                    .satelle/runtime/driver.json) and whether the member's main is
