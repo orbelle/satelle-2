@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/help"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 // systemctlFake records its arguments and keeps each unit's state in files:
@@ -507,6 +508,22 @@ func TestServiceTestsNeverReachTheUserManager(t *testing.T) {
 	if b, _ := os.ReadFile(h.systemctlLog); len(b) != 0 {
 		t.Errorf("the fake ran under a reachable user manager: %s", b)
 	}
+	t.Run("a fake under GOTMPDIR, apart from TMPDIR", func(t *testing.T) {
+		gotmp, tmp := testutil.TempDir(t), testutil.TempDir(t)
+		t.Setenv("GOTMPDIR", gotmp)
+		t.Setenv("TMPDIR", tmp)
+		fake := filepath.Join(gotmp, "TestX1", "001", "systemctl")
+		if err := os.MkdirAll(filepath.Dir(fake), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeScript(t, fake, "#!/bin/sh\nexit 0\n")
+		if why := realServiceTool(fake); why != "" {
+			t.Errorf("a fake under GOTMPDIR is refused: %s", why)
+		}
+		if why := realServiceTool(filepath.Join(gotmp, "..")); !strings.Contains(why, "not under the temporary directory "+tmp+" or GOTMPDIR "+gotmp) {
+			t.Errorf("a path outside TMPDIR and GOTMPDIR: %q", why)
+		}
+	})
 	for _, dir := range []string{"/usr/bin", "/bin"} {
 		if _, err := os.Stat(filepath.Join(dir, "systemctl")); err == nil {
 			t.Setenv("PATH", dir)

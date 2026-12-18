@@ -309,10 +309,6 @@ func serviceEnvPath(name string) (string, error) {
 	return filepath.Join(cfg, "satelle", "service", name+".env"), err
 }
 
-// serviceTool runs systemctl or loginctl. Under go test it panics unless the
-// command resolves to a fake under the temporary directory and the user
-// manager is unreachable (TestMain unsets XDG_RUNTIME_DIR and
-// DBUS_SESSION_BUS_ADDRESS), so no test ever reaches the real one.
 func serviceTool(name string, args ...string) (string, error) {
 	path, err := exec.LookPath(name)
 	if err != nil {
@@ -333,11 +329,16 @@ func realServiceTool(path string) string {
 			return fmt.Sprintf("%s=%q", k, v)
 		}
 	}
-	tmp := os.TempDir()
-	if rel, err := filepath.Rel(tmp, path); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Sprintf("not under the temporary directory %s", tmp)
+	roots := []string{os.TempDir()}
+	if gotmp := os.Getenv("GOTMPDIR"); gotmp != "" {
+		roots = append(roots, gotmp)
 	}
-	return ""
+	for _, root := range roots {
+		if within(root, path) {
+			return ""
+		}
+	}
+	return fmt.Sprintf("not under the temporary directory %s", strings.Join(roots, " or GOTMPDIR "))
 }
 
 func systemctl(args ...string) (string, error) {
