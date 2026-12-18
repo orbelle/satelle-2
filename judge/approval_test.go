@@ -1,6 +1,7 @@
 package judge
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -52,7 +53,7 @@ func TestAC1EvidenceLocationsParse(t *testing.T) {
 	}
 }
 
-func TestAC1FileEvidenceCountsEveryLineAndAGateMustHaveAResult(t *testing.T) {
+func TestAC1FileEvidenceCountsEveryLineAndAGateMustHaveAResultNotItsOwnNorAWait(t *testing.T) {
 	dir := t.TempDir()
 	run := func(args ...string) string {
 		t.Helper()
@@ -75,14 +76,27 @@ func TestAC1FileEvidenceCountsEveryLineAndAGateMustHaveAResult(t *testing.T) {
 	run("add", ".")
 	run("commit", "-q", "-m", "change")
 	rev := run("rev-parse", "HEAD")
-	x := &suite{state: &factory.State{Items: map[string]*factory.Item{}}, item: &factory.Item{ID: "sto_1"}}
+	past := func(c factory.CheckResult) factory.Event {
+		body, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return factory.Event{Operation: factory.OpGateResult, Subject: "sto_1", Evidence: string(body)}
+	}
+	state := &factory.State{Items: map[string]*factory.Item{}, Events: []factory.Event{
+		past(factory.CheckResult{Gate: "approve", Kind: "approval", Revision: rev, Result: "wait"}),
+		past(factory.CheckResult{Gate: "approve", Kind: "approval", Revision: rev, Result: "reject"}),
+		past(factory.CheckResult{Gate: "review", Kind: "approval", Revision: rev, Result: "wait"}),
+		past(factory.CheckResult{Gate: "cold", Kind: "approval", Revision: rev, Result: "pass"}),
+	}}
+	x := &suite{state: state, item: &factory.Item{ID: "sto_1"}}
 	r := &review{result: factory.CheckResult{Gate: "approve", Kind: "approval", Revision: rev, Base: base},
-		checks: []factory.CheckResult{{Gate: "unit", Kind: "check", Revision: rev}}}
+		checks: []factory.CheckResult{{Gate: "unit", Kind: "check", Revision: rev, Result: "pass"}, {Gate: "lint", Kind: "check", Revision: rev, Result: "wait"}}}
 	check := x.evidence(dir, r)
 	for ref, ok := range map[string]bool{
 		"empty.go:1": false, "padded.go:1": true, "padded.go:5": true, "padded.go:6": false,
 		"unterminated.go:2": true, "unterminated.go:3": false,
-		"gate:unit": true, "gate:approve": false, "gate:review": false,
+		"gate:unit": true, "gate:approve": false, "gate:review": false, "gate:lint": false, "gate:cold": true,
 	} {
 		if err := check(ref); (err == nil) != ok {
 			t.Fatalf("%s: %v, want valid %v", ref, err, ok)

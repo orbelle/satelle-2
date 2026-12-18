@@ -94,6 +94,9 @@ func TestApprovalAC5AnUntraceableChangeOnMainAsksAPersonBeforeTheCandidateLands(
 	if s.TraceableMain("self") == outside {
 		t.Fatal("the landing did not become the traceable main")
 	}
+	if got, want := factory.Reduce(s).TraceableMain("self"), s.TraceableMain("self"); got != want || got == "" {
+		t.Fatalf("a reduced replica's traceable main %q, the full ledger's %q", got, want)
+	}
 }
 
 func TestApprovalAC10TheTrainClosesAnApprovedStorysPullRequestAsLanded(t *testing.T) {

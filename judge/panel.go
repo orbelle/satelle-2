@@ -574,8 +574,14 @@ func lineCount(body []byte) int {
 }
 
 func (x *suite) gateResultOn(name string, r *review) bool {
+	if name == r.result.Gate {
+		return false
+	}
+	cites := func(c factory.CheckResult) bool {
+		return c.Gate == name && c.Revision == r.result.Revision && c.Result != "wait"
+	}
 	for _, c := range r.checks {
-		if c.Gate == name && c.Revision == r.result.Revision {
+		if cites(c) {
 			return true
 		}
 	}
@@ -584,7 +590,7 @@ func (x *suite) gateResultOn(name string, r *review) bool {
 			continue
 		}
 		var past factory.CheckResult
-		if json.Unmarshal([]byte(e.Evidence), &past) == nil && past.Gate == name && past.Revision == r.result.Revision {
+		if json.Unmarshal([]byte(e.Evidence), &past) == nil && cites(past) {
 			return true
 		}
 	}

@@ -368,7 +368,7 @@ func (s *State) refuseApproval(it *Item, st kernel.Station, rec *ApprovalRecord)
 func (s *State) TraceableMain(member string) string {
 	baseline := ""
 	held := map[string]string{}
-	for _, e := range s.Events {
+	for _, e := range s.bodies() {
 		switch e.Operation {
 		case OpUnpark:
 			if main, ok := held[e.Subject]; ok {
