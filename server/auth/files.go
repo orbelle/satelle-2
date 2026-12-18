@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/orbelle/satelle/v2/internal/hostfs"
 )
 
 // fileSubdirs are the directories of a file store, one per kind of record.
@@ -50,7 +52,7 @@ func (f *files) write(path string, v any) error {
 		tmp.Close()
 		return err
 	}
-	if err := tmp.Sync(); err != nil {
+	if err := hostfs.Sync(tmp); err != nil {
 		tmp.Close()
 		return err
 	}

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/internal/hostfs"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -275,7 +276,7 @@ func (l fileLog) AppendObservation(line ObsLine, m ObsMatch, dup func(ObsLine) b
 		}
 		_, err = f.Write(append(b, '\n'))
 		if err == nil {
-			err = f.Sync()
+			err = hostfs.Sync(f)
 		}
 		if cerr := f.Close(); err == nil {
 			err = cerr

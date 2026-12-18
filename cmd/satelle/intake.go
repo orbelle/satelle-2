@@ -211,7 +211,7 @@ func replaceChecked(path string, read os.FileInfo, data, updated []byte) error {
 		err = tmp.Chmod(read.Mode().Perm())
 	}
 	if err == nil {
-		err = tmp.Sync()
+		err = hostfs.Sync(tmp)
 	}
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr

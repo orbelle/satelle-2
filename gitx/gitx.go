@@ -67,6 +67,19 @@ func cleanEnv() []string {
 	return out
 }
 
+func ConfigEntry(kv string) bool {
+	name, _, _ := strings.Cut(kv, "=")
+	if name == "GIT_CONFIG_COUNT" {
+		return true
+	}
+	for _, prefix := range []string{"GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"} {
+		if n, ok := strings.CutPrefix(name, prefix); ok && n != "" && strings.Trim(n, "0123456789") == "" {
+			return true
+		}
+	}
+	return false
+}
+
 // Commit resolves rev to a full commit ID.
 func Commit(dir, rev string) (string, error) {
 	return Run(dir, "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^{commit}")
