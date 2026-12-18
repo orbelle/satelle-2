@@ -342,7 +342,7 @@ func TestCookiesAndSameSiteOriginAC7(t *testing.T) {
 	back := e.do(req)
 	back.Body.Close()
 	u, _ := url.Parse(back.Header.Get("Location"))
-	resp, _ = e.get(u.RequestURI(), nil, cookie(resp, auth.FlowCookie))
+	resp, _ = e.get(u.RequestURI(), nil, flowCookieOf(resp))
 	n += checkSetCookies(t, "callback", resp)
 	session := cookie(resp, auth.SessionCookie)
 	if session == nil {

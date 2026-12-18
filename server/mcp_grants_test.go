@@ -29,7 +29,7 @@ func TestMCPClaudeShapedMetadataDocumentCompletesFlowAC1AC5(t *testing.T) {
 	e := newMCPEnv(t, func(c *server.Config) { c.Clients = fetcher })
 	client := docURL("/oauth/mcp-oauth-client-metadata")
 	resp, body := e.get(auth.AuthorizePath+"?"+e.mcpQuery(client).Encode(), nil)
-	if resp.StatusCode != http.StatusFound || cookie(resp, auth.FlowCookie) == nil {
+	if resp.StatusCode != http.StatusFound || flowCookieOf(resp) == nil {
 		t.Fatalf("AC1: authorize refused a client listing jwt-bearer: %s %s\n%s", resp.Status, body, e.logs.String())
 	}
 	page, session := e.toConsent(carol, e.mcpQuery(client))
@@ -69,7 +69,7 @@ func TestMCPMetadataDocumentWithoutAuthorizationCodeRefusedAC2(t *testing.T) {
 	e := newMCPEnv(t, func(c *server.Config) { c.Clients = fetcher })
 	for _, path := range []string{"/refresh-jwt.json", "/jwt.json"} {
 		resp, _ := e.get(auth.AuthorizePath+"?"+e.mcpQuery(docURL(path)).Encode(), nil)
-		if resp.StatusCode != http.StatusBadRequest || resp.Header.Get("Location") != "" || cookie(resp, auth.FlowCookie) != nil {
+		if resp.StatusCode != http.StatusBadRequest || resp.Header.Get("Location") != "" || flowCookieOf(resp) != nil {
 			t.Errorf("AC2: %s answered %s", path, resp.Status)
 		}
 	}

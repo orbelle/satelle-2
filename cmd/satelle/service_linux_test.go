@@ -55,6 +55,9 @@ type serviceHost struct {
 func newServiceHost(t *testing.T) *serviceHost {
 	t.Helper()
 	t.Setenv("SATELLE_ITEM", "")
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
+	t.Setenv("TMPDIR", os.TempDir())
 	h := &serviceHost{config: t.TempDir(), state: t.TempDir()}
 	t.Setenv("XDG_CONFIG_HOME", h.config)
 	root := t.TempDir()

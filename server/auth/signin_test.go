@@ -59,7 +59,7 @@ func (r *rig) login(t *testing.T) (*http.Cookie, url.Values) {
 	}
 	var flow *http.Cookie
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == FlowCookie {
+		if IsFlowCookie(c.Name) && c.Value != "" {
 			flow = c
 		}
 	}
@@ -222,8 +222,13 @@ func TestCallbackRefusals(t *testing.T) {
 			q.Set("state", "other")
 			return f, q
 		}},
+		{"cookie of the state holds another state", func(r *rig, f *http.Cookie, q url.Values) (*http.Cookie, url.Values) {
+			f.Name = FlowCookieName("other")
+			q.Set("state", "other")
+			return f, q
+		}},
 		{"unknown state", func(r *rig, f *http.Cookie, q url.Values) (*http.Cookie, url.Values) {
-			f.Value = "forged." + strings.SplitN(f.Value, ".", 2)[1]
+			f.Name, f.Value = FlowCookieName("forged"), "forged."+strings.SplitN(f.Value, ".", 2)[1]
 			q.Set("state", "forged")
 			return f, q
 		}},
@@ -281,7 +286,7 @@ func TestCallbackRefusals(t *testing.T) {
 				t.Fatal("a refused sign-in bound the owner")
 			}
 			for _, ck := range rec.Result().Cookies() {
-				if ck.Name == FlowCookie && ck.MaxAge >= 0 {
+				if IsFlowCookie(ck.Name) && ck.MaxAge >= 0 {
 					t.Fatal("flow cookie not spent")
 				}
 			}
