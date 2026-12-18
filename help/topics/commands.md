@@ -346,7 +346,10 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    commits kept as orphan/<id>-<epoch> and its tree removed.
                                                    One serve per factory is the primary: it holds the driver lease
                                                    at the hub (driver.claim at an epoch, recording its build's
-                                                   version and commit; driver.renew at a third of the 300s lease)
+                                                   version and commit; driver.renew at a third of the 300s lease,
+                                                   carrying at most once a minute a report of its build kind and
+                                                   each agent's availability, which status --json and the
+                                                   factory web page show with its age)
                                                    and logs "primary"; it runs the gates, judges, approvals, lapse
                                                    and wait sweeps and trains. Every other serve logs "standby",
                                                    dispatches agent stations only and claims the lease once it is

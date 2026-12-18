@@ -165,6 +165,18 @@ SATELLE_TEST_POSTGRES_URL=postgres://postgres:secret@127.0.0.1:5432/postgres?ssl
 ```
 
 Run from the repository root. Use `go test -count=1 ./...` for detailed failures.
+
+Tests write lightly, since their ledgers and repositories are thrown away. In
+a test binary, and in the satelle the integration suite builds with the build
+tag `satelle_testfixture`, writes are throwaway (`hostfs.Throwaway`): ledgers
+open SQLite with `synchronous(OFF)` and `hostfs.Sync` and `hostfs.SyncDir`
+skip fsync. A production build never takes that tag, opens with
+`synchronous(FULL)` and fsyncs as before. A test package that runs Git calls
+`testutil.RunWithoutGitFsync` (or `testutil.DisableGitFsync`) from its
+`TestMain`, which puts `core.fsync=none` in the environment through
+`GIT_CONFIG_COUNT`, never in a Git configuration file. The integration suite
+gives each test its satelle as a reflink clone (`testutil.CloneFile`) where
+the filesystem allows one.
 Put unit tests beside the code and integration tests under `integration/`.
 Each [original release outcome](docs/GOALS.md) has a top-level test in
 `acceptance/`. Use real product interfaces with local fixtures

@@ -97,3 +97,21 @@ func cmpOr(v, def string) string {
 	}
 	return v
 }
+
+func AgentsReported(rs []factory.ReportedAgent) []Agent {
+	out := []Agent{}
+	for _, r := range rs {
+		out = append(out, Agent{Agent: r.Agent, State: r.Availability, Until: r.Until, Cause: r.Cause, InsteadOf: r.InsteadOf,
+			Items: r.Items, Spend: r.Spend, Recovering: r.Recovering})
+	}
+	return out
+}
+
+func ReportAgents(as []Agent) []factory.ReportedAgent {
+	out := []factory.ReportedAgent{}
+	for _, a := range as {
+		out = append(out, factory.ReportedAgent{Agent: a.Agent, Availability: a.State, Until: a.Until, Cause: a.Cause, InsteadOf: a.InsteadOf,
+			Items: a.Items, Spend: a.Spend, Recovering: a.Recovering})
+	}
+	return out
+}
