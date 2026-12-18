@@ -460,6 +460,32 @@ func (h *factoryHost) members() []string {
 	return out
 }
 
+func selfWorkflow(p *policy.Policy) string {
+	m, ok := p.Members["self"]
+	if !ok {
+		return ""
+	}
+	if _, ok := p.Workflows[m.DefaultWorkflow]; ok {
+		return m.DefaultWorkflow
+	}
+	for _, category := range slices.Sorted(maps.Keys(m.Workflows)) {
+		if _, ok := p.Workflows[m.Workflows[category]]; ok {
+			return m.Workflows[category]
+		}
+	}
+	return ""
+}
+
+func (h *factoryHost) placed() []string {
+	if h.decl == nil {
+		return nil
+	}
+	if selfWorkflow(h.decl) != "" {
+		return append([]string{"self"}, h.members()...)
+	}
+	return h.members()
+}
+
 // memberChecks are AC4: each member's place on this host.
 func (h *factoryHost) memberChecks() []hostCheck {
 	if h.decl == nil {
@@ -469,10 +495,51 @@ func (h *factoryHost) memberChecks() []hostCheck {
 		return []hostCheck{fail("member", ".satelle/members.local.toml", h.membersErr.Error(), "correct it, or move it aside and run satelle factory setup")}
 	}
 	var out []hostCheck
-	for _, name := range h.members() {
+	for _, name := range h.placed() {
+		if name == "self" {
+			out = append(out, h.selfCheck())
+			continue
+		}
 		out = append(out, h.memberCheck(name, h.decl.Members[name])...)
 	}
 	return out
+}
+
+func (h *factoryHost) selfCheck() hostCheck {
+	const c, name = "member", "self"
+	entry := h.local.Members[name]
+	co := cmp.Or(entry.Checkout, h.control)
+	fix := fmt.Sprintf("satelle member add self --checkout %s --worktrees %s-wt (or satelle factory setup)", co, co)
+	why := fmt.Sprintf("; workflow %s runs on member self, so its stories' worktrees cannot be prepared on this host", selfWorkflow(h.decl))
+	if info, err := os.Stat(co); !filepath.IsAbs(co) || err != nil || !info.IsDir() {
+		return fail(c, name, fmt.Sprintf("checkout %s is not a directory on this host", co)+why, fix)
+	}
+	if problem := worktreeRootProblem(co, entry.Worktrees); problem != "" {
+		return fail(c, name, problem+why, fix)
+	}
+	if problem := creatable(entry.Worktrees); problem != "" {
+		return fail(c, name, problem+why, fix)
+	}
+	return pass(c, name, fmt.Sprintf("checkout %s, worktrees under %s", co, entry.Worktrees))
+}
+
+func worktreeRootProblem(co, wt string) string {
+	switch {
+	case wt == "":
+		return "no worktree root in .satelle/members.local.toml"
+	case !filepath.IsAbs(wt):
+		return fmt.Sprintf("worktree root %q is not an absolute path", wt)
+	}
+	physicalCo := co
+	if p, err := filepath.EvalSymlinks(co); err == nil {
+		physicalCo = p
+	}
+	for _, base := range []string{co, physicalCo} {
+		if rel, err := filepath.Rel(base, wt); err == nil && filepath.IsLocal(rel) {
+			return fmt.Sprintf("worktree root %s is inside the checkout %s", wt, co)
+		}
+	}
+	return ""
 }
 
 func (h *factoryHost) memberCheck(name string, m kernel.Member) []hostCheck {
@@ -507,21 +574,8 @@ func (h *factoryHost) memberCheck(name string, m kernel.Member) []hostCheck {
 		return []hostCheck{fail(c, name, fmt.Sprintf("checkout %s has origin %s, but the policy declares %s", co, actual, m.Origin),
 			fmt.Sprintf("%s (a checkout of %s), or git -C %s remote set-url origin %s", add, m.Origin, co, m.Origin))}
 	}
-	wtFix := fmt.Sprintf("satelle member add %s --checkout %s --worktrees %s-wt", name, co, co)
-	switch {
-	case wt == "":
-		return []hostCheck{fail(c, name, "no worktree root in .satelle/members.local.toml", wtFix)}
-	case !filepath.IsAbs(wt):
-		return []hostCheck{fail(c, name, fmt.Sprintf("worktree root %q is not an absolute path", wt), wtFix)}
-	}
-	physicalCo := co
-	if p, err := filepath.EvalSymlinks(co); err == nil {
-		physicalCo = p
-	}
-	for _, base := range []string{co, physicalCo} {
-		if rel, err := filepath.Rel(base, wt); err == nil && filepath.IsLocal(rel) {
-			return []hostCheck{fail(c, name, fmt.Sprintf("worktree root %s is inside the checkout %s", wt, co), wtFix)}
-		}
+	if problem := worktreeRootProblem(co, wt); problem != "" {
+		return []hostCheck{fail(c, name, problem, fmt.Sprintf("satelle member add %s --checkout %s --worktrees %s-wt", name, co, co))}
 	}
 	if problem := creatable(wt); problem != "" {
 		return []hostCheck{fail(c, name, problem, fmt.Sprintf("make it writable, or choose another root: satelle member add %s --checkout %s --worktrees PATH", name, co))}
@@ -902,6 +956,30 @@ func (h *factoryHost) personSteps(checks []hostCheck) []string {
 		"satelle service install   when this host drives ("+serviceStory+"; until it lands, start satelle serve yourself)",
 		"loginctl enable-linger "+u+"   keep the user service running after logout (Linux)")
 	return out
+}
+
+func (h *factoryHost) setupSelf() (result, detail string) {
+	entry := h.local.Members["self"]
+	if entry.Worktrees != "" {
+		return resultAlready, fmt.Sprintf("members.local.toml has checkout %s, worktrees under %s", cmp.Or(entry.Checkout, h.control), entry.Worktrees)
+	}
+	co := cmp.Or(entry.Checkout, h.control)
+	top, root, err := placeMember(co, co+"-wt")
+	if err == nil {
+		err = os.MkdirAll(root, 0o755)
+	}
+	var path string
+	if err == nil {
+		path, err = writeMemberEntry(h.project, "self", top, root)
+	}
+	if err != nil {
+		return resultFailed, err.Error()
+	}
+	if h.local.Members == nil {
+		h.local.Members = map[string]struct{ Checkout, Worktrees string }{}
+	}
+	h.local.Members["self"] = struct{ Checkout, Worktrees string }{top, root}
+	return resultDone, fmt.Sprintf("workflow %s runs on member self: checkout %s, worktrees under %s (created) (%s)", selfWorkflow(h.decl), top, root, path)
 }
 
 func (h *factoryHost) setupMember(name string, m kernel.Member, clone bool) (result, detail string, left []string) {

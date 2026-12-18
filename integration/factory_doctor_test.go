@@ -36,6 +36,7 @@ type hostFixture struct {
 	gates     string
 	commands  string
 	agents    func(string) string
+	selfRoute func(string) string
 }
 
 func newHostFixture(t *testing.T) *hostFixture {
@@ -106,6 +107,14 @@ func (f *hostFixture) expect(code int, dir string, args ...string) string {
 // settings is the factory's satelle.toml: the packs' clean policy (see
 // TestKaikakuAndonThroughTheCLI) with members app and lib.
 func (f *hostFixture) settings() string {
+	s := f.baseSettings()
+	if f.selfRoute != nil {
+		s = f.selfRoute(s)
+	}
+	return s
+}
+
+func (f *hostFixture) baseSettings() string {
 	return fmt.Sprintf(`name = "fac"
 mode = "observe"
 
@@ -421,8 +430,8 @@ func TestFactorySetupOnAFreshHost(t *testing.T) {
 			}
 		}
 		steps := regexp.MustCompile(`(?m)^(ledger|principals|policy|member \S+|harness \S+|harness files|doctor): (done|already done|to commit|skipped): `)
-		if n := len(steps.FindAllString(setup, -1)); n != 10 {
-			t.Errorf("%d step lines, want 10", n)
+		if n := len(steps.FindAllString(setup, -1)); n != 11 {
+			t.Errorf("%d step lines, want 11", n)
 		}
 		for _, name := range []string{"app", "lib"} {
 			if info, err := os.Stat(filepath.Join(host, name+"-wt")); err != nil || !info.IsDir() {
@@ -493,7 +502,7 @@ func TestFactorySetupOnAFreshHost(t *testing.T) {
 		f.git(checkout, "add", "--", ".claude/settings.json", ".satelle/harness/claude.manifest")
 		f.git(checkout, "commit", "-q", "-m", "harness files")
 		again := f.expect(0, checkout, "factory", "setup")
-		for _, step := range []string{"ledger", "principals", "policy", "member app", "member lib", "harness claude", "harness files"} {
+		for _, step := range []string{"ledger", "principals", "policy", "member self", "member app", "member lib", "harness claude", "harness files"} {
 			if !strings.Contains(again, "\n"+step+": already done: ") && !strings.HasPrefix(again, step+": already done: ") {
 				t.Errorf("%s is not reported as already done:\n%s", step, again)
 			}

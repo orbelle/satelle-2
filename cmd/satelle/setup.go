@@ -113,7 +113,12 @@ func factorySetup(ctx context.Context, g globals, root string, clone bool) error
 	} else if r.h.membersErr != nil {
 		r.report("members", resultFailed, fmt.Sprintf("%v; correct it, then run satelle factory setup again", r.h.membersErr))
 	} else {
-		for _, name := range r.h.members() {
+		for _, name := range r.h.placed() {
+			if name == "self" {
+				result, detail := r.h.setupSelf()
+				r.report("member self", result, detail)
+				continue
+			}
 			r.member(name, r.h.decl.Members[name])
 		}
 	}
