@@ -115,6 +115,8 @@ type Driver struct {
 	Pull         func(context.Context) error
 	AtEpoch      func(epoch uint64) Ledger
 	Once         bool
+	Scratch      string
+	TrimEvery    time.Duration
 
 	mu            sync.Mutex
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
@@ -147,6 +149,7 @@ type Driver struct {
 	leading    Ledger
 	lastEpoch  uint64
 	standing   string
+	trimmed    time.Time
 }
 
 func (d *Driver) logf(format string, a ...any) {
@@ -469,6 +472,8 @@ func (d *Driver) Sweep(ctx context.Context) error {
 	}
 	d.setSettings(pol.Driver)
 	d.setAppliedRevision(s.Policy.Revision)
+	d.sweepScratch(&pol.Process)
+	d.trimCaches(pol.Driver)
 	primary := d.lead(s)
 	if primary {
 		d.dropFinishedStoryFiles(s)

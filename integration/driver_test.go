@@ -35,6 +35,7 @@ import (
 const fakeAgent = `#!/bin/sh
 set -e
 dir=%s
+export FAKE_AGENT_DIR="$dir"
 # What the session was given (login-06 AC5, AC6): its environment, its
 # arguments, and the bearer file it names with that file's mode.
 env > "$dir/env-$SATELLE_ITEM-$SATELLE_EPOCH"
@@ -103,7 +104,7 @@ await)
 		sleep 0.05
 	done ;;
 worker)
-	(trap '' TERM; while :; do sleep 0.2; done) &
+	(trap '' TERM; i=0; while [ $i -lt 3000 ]; do i=$((i+1)); sleep 0.2; done) &
 	echo "$$ $!" > "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 	mv "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 	exec sleep 600 ;;
