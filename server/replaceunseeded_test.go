@@ -3,6 +3,7 @@ package server_test
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -241,5 +242,40 @@ func TestAC4ReplaceUnseededRefusesADeviceCredentialAndAnotherPerson(t *testing.T
 	other := e.bindGrant(carol.Subject, "carol", auth.KindPerson)
 	if code, body := postReplaceUnseeded(t, e, other.AccessToken); code != http.StatusForbidden || !strings.Contains(body, hub.ErrNotBoundOwner.Error()) {
 		t.Fatalf("AC4: another person with role owner = %d %s", code, body)
+	}
+}
+
+func TestAC3ReplaceUnseededRefusedOverAVolumeHubSeededDirectly(t *testing.T) {
+	e := newEnv(t, emptyVolume(t), nil)
+	token, _ := e.accessToken(bob)
+	direct, _ := localLedger(t)
+	seeded, err := e.client(token).SeedSignedIn(t.Context(), direct, "bob")
+	if err != nil {
+		t.Fatalf("direct seed: %v\n%s", err, e.logs.String())
+	}
+	if _, err := os.Stat(filepath.Join(e.data, "authority", factory.SeededMarker)); err != nil {
+		t.Fatalf("AC3: the direct seed left no marker: %v", err)
+	}
+	strayStory(t, e, token)
+	rep, err := e.client(token).Info(t.Context())
+	if err != nil || rep.Info.State != hub.HubWork || rep.Info.Unseeded != nil || !strings.Contains(rep.Info.Detail, factory.ErrSeeded.Error()) {
+		t.Fatalf("AC1,AC3: info of a hub seeded directly, holding a stray story: %+v %v", rep.Info, err)
+	}
+	if code, body := postReplaceUnseeded(t, e, token); code != http.StatusConflict || !strings.Contains(body, factory.ErrSeeded.Error()) {
+		t.Fatalf("AC3: replace-unseeded over a hub seeded directly = %d %s", code, body)
+	}
+	before, err := e.client(token).Snapshot(t.Context())
+	if err != nil || before.Position.Hub != seeded.Hub {
+		t.Fatalf("snapshot: %+v %v", before.Position, err)
+	}
+	out, local, err := seedUnseeded(t, e, token)
+	if err == nil || !strings.Contains(err.Error(), "neither blank nor unseeded work") {
+		t.Fatalf("AC3: the client seeded over a hub seeded directly: %+v %v", out, err)
+	}
+	if target, _ := local.RetiredTo(); target != "" {
+		t.Errorf("AC3: a refused seed retired the local writer to %q", target)
+	}
+	if after, err := e.client(token).Snapshot(t.Context()); err != nil || after.Position != before.Position {
+		t.Fatalf("AC3: the refused seed changed the hub: %+v %v", after.Position, err)
 	}
 }

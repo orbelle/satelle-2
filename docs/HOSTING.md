@@ -735,8 +735,11 @@ init recorded.
    before the seed) reports `unseeded work`; `satelle hub seed "$URL"
    --replace-unseeded` archives its ledger the same way, keeping the blobs its
    stories attach, and `hub.seeded` lists the archived stories. A driver,
-   lease, session, gate or train event, a blob no story attaches, or an
-   earlier seed refuses it with 409.
+   lease, session, gate or train event, an event recorded by an agent, a
+   blob no story attaches, or an earlier seed refuses it with 409. A seed
+   imported directly onto the empty volume leaves `authority/SEEDED` (the
+   seeded head), so that hub counts as seeded too. An anonymous `GET /v1/hub`
+   names only the state, never the events or stories.
 5. **Device logins.** On the factory host, `satelle login "$URL" --device
    --as driver`, approved by the owner in a browser: the host's only device
    grant (agents act through the lease credentials the driver mints).

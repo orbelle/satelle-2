@@ -48,3 +48,26 @@ func TestAC4ReplaceUnseededIsNotOfferedWithoutABoundOwner(t *testing.T) {
 		t.Fatalf("AC4: replace-unseeded on a hub without a bound owner = %d", code)
 	}
 }
+
+func TestAC1AnonymousInfoNamesTheStateButNoStoryOfUnseededWork(t *testing.T) {
+	data, f := blankVolume(t)
+	r, err := f.NewStory("bob", factory.StoryFile{Title: "secret title"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := Server{Factory: f, Auth: kindAuth{"bob": {"bob", KindPerson}}, Blank: &BlankSeed{Owner: func() (string, error) { return "bob", nil }, Volume: data, Publish: VolumePublish(data)}}
+	req := httptest.NewRequest("GET", InfoPath, nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	body := w.Body.String()
+	var rep Reply
+	if err := json.Unmarshal([]byte(body), &rep); err != nil || rep.Info == nil {
+		t.Fatalf("AC1: anonymous info %d %s: %v", w.Code, body, err)
+	}
+	if rep.Info.State != HubUnseeded || rep.Info.Unseeded != nil || rep.Info.Detail != "" {
+		t.Fatalf("AC1: anonymous info discloses the unseeded work: %+v", rep.Info)
+	}
+	if strings.Contains(body, r.Item.ID) || strings.Contains(body, "secret title") || strings.Contains(body, `"unseeded":`) {
+		t.Fatalf("AC1: anonymous info names the stray story: %s", body)
+	}
+}

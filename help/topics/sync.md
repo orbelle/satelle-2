@@ -63,8 +63,10 @@ as "unseeded work", naming its count of events and stories. Its bound owner seed
 --replace-unseeded: the hub archives that ledger as --replace-blank does, keeping its stories and their blobs, and
 hub.seeded names the archived head and lists its stories (archived_stories). With --check, --replace-unseeded
 reports that hub ledger as met and lists the stories it will archive. A driver, lease, session, gate or train
-event, any other agent's event, a blob no story attaches, or a hub already seeded refuses it with 409 naming the
-first such event or blob; credentials are refused as for --replace-blank. Every seed first copies .satelle/runtime/ to
+event, any event recorded by an agent (judged by the kind it was recorded under), a blob no story attaches, or a hub
+already seeded refuses it with 409 naming the first such event or blob; a hub a seed imported directly (it keeps
+the marker authority/SEEDED) counts as seeded. Credentials are refused as for --replace-blank, and GET /v1/hub without
+a credential names only the state, never the events or stories. Every seed first copies .satelle/runtime/ to
 .satelle/runtime.local.bak and prints its head. While the hub has recorded nothing after the seeded head but
 hub.seeded, satelle hub unseed --restore asks the hub to record hub.retired naming this host (it then refuses every
 later write for the factory) and only after that answer restores runtime/ from the backup, keeps the joined

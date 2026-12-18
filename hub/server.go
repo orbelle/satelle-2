@@ -93,7 +93,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rep.Info = h.info(s, "")
-		rep.Info.Detail = ""
+		rep.Info.Detail, rep.Info.Unseeded = "", nil
 		respond(200, "")
 		return
 	}

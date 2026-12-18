@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -96,7 +97,7 @@ func TestAC3UnseededWorkRefusesAnEventByAPrincipalWhoIsNoPerson(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := factory.UnseededWork(s); err == nil || !strings.Contains(err.Error(), "by intake-bot, not a person") {
+	if _, err := factory.UnseededWork(s); err == nil || !strings.Contains(err.Error(), "by intake-bot, recorded as agent, not a person") {
 		t.Fatalf("AC3: an agent's story: %v", err)
 	}
 }
@@ -130,5 +131,95 @@ func TestAC2ReplaceUnseededHandsTheSwapTheLedgerAndItsStories(t *testing.T) {
 	}
 	if !slices.Equal(got.StoryIDs(), []string{id}) {
 		t.Fatalf("AC2: the swap saw stories %v", got.StoryIDs())
+	}
+}
+
+func withEvent(t *testing.T, s *factory.State, op, actor, kind string) *factory.State {
+	t.Helper()
+	last := s.Events[len(s.Events)-1]
+	e := last
+	e.Sequence, e.Prev, e.Operation, e.Actor, e.ActorKind, e.Evidence = last.Sequence+1, last.Hash, op, actor, kind, ""
+	grown := *s
+	grown.Events = append(slices.Clone(s.Events), e)
+	grown.Sequence = e.Sequence
+	return &grown
+}
+
+func TestAC3UnseededWorkRefusesEachLeaseSessionGateTrainAndDriverEvent(t *testing.T) {
+	f, _ := strayHub(t)
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := factory.UnseededWork(s); err != nil {
+		t.Fatalf("AC3: the stray hub itself: %v", err)
+	}
+	refused := map[string][]string{
+		"driver":  {factory.OpDriverClaim, factory.OpDriverRenew, factory.OpDriverRelease, factory.OpDriverWait, factory.OpDriverEnabled},
+		"lease":   {factory.OpClaim, factory.OpRenew, factory.OpRelease, factory.OpBind, factory.OpLapse, factory.OpWorktree, factory.OpPush, factory.OpPresent},
+		"session": {factory.OpLaunch, factory.OpSuperseded, factory.OpRunState, factory.OpSessionSeen},
+		"gate":    {factory.OpGateResult, factory.OpProbeResult, factory.OpAdvance, factory.OpReturn, factory.OpHold},
+		"train":   {factory.OpTrainOpen, factory.OpTrainClaim, factory.OpTrainStep, factory.OpTrainStarved, factory.OpTrainCleaned},
+	}
+	for family, ops := range refused {
+		for _, op := range ops {
+			_, err := factory.UnseededWork(withEvent(t, s, op, "bob", "person"))
+			if err == nil || !strings.Contains(err.Error(), "event "+strconv.FormatUint(s.Sequence+1, 10)+" is "+op+" ") {
+				t.Errorf("AC3: a %s event %s by the owner: %v", family, op, err)
+			}
+		}
+	}
+}
+
+func TestAC3UnseededWorkJudgesAnEventByTheKindItWasRecordedUnder(t *testing.T) {
+	f, _ := strayHub(t)
+	if err := f.AddPrincipal("bob", "intake-bot", kernel.Principal{Roles: []string{"intake"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.NewStory("intake-bot", factory.StoryFile{Title: "raised by an agent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AddPrincipal("bob", "intake-bot", kernel.Principal{Person: true, Roles: []string{"intake"}}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Authority["intake-bot"].Person {
+		t.Fatal("intake-bot is not a person now")
+	}
+	if _, err := factory.UnseededWork(s); err == nil || !strings.Contains(err.Error(), "by intake-bot, recorded as agent, not a person") {
+		t.Fatalf("AC3: an agent's story, its principal a person since: %v", err)
+	}
+}
+
+func TestAC3UnseededRefusesAHubASeedImportedAndReplaceNeverSwapsIt(t *testing.T) {
+	f, _ := strayHub(t)
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := factory.UnseededWork(s); err != nil {
+		t.Fatalf("AC3: the ledger alone holds only people's events: %v", err)
+	}
+	if err := factory.MarkSeeded(f.Dir, factory.Head{Seq: s.Sequence, Hash: s.Events[len(s.Events)-1].Hash}); err != nil {
+		t.Fatal(err)
+	}
+	if head, err := f.SeededAt(); err != nil || head == nil || head.Seq != s.Sequence {
+		t.Fatalf("AC3: the seed marker reads %+v %v", head, err)
+	}
+	if _, err := f.Unseeded(s); !errors.Is(err, factory.ErrSeeded) {
+		t.Fatalf("AC3: a hub a seed imported: %v", err)
+	}
+	err = f.ReplaceUnseeded(func(*factory.State, factory.Unseeded) error {
+		t.Fatal("AC3: the swap ran over a hub a seed imported")
+		return nil
+	})
+	if !errors.Is(err, factory.ErrSeeded) {
+		t.Fatalf("AC3: replace over a hub a seed imported: %v", err)
+	}
+	if err := factory.MarkSeeded(f.Dir, factory.Head{Seq: 1}); err == nil {
+		t.Fatal("AC3: the seed marker was overwritten")
 	}
 }

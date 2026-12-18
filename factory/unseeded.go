@@ -1,15 +1,20 @@
 package factory
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/blobstore"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 type UnseededStory struct {
@@ -41,6 +46,30 @@ func (u Unseeded) Summary() string {
 
 var ErrSeeded = errors.New("the hub was seeded: its ledger is a factory's, never archived by a seed")
 
+const SeededMarker = "SEEDED"
+
+func MarkSeeded(dir string, head Head) error {
+	return publishOnce(filepath.Join(dir, SeededMarker), []byte(mustJSON(head)))
+}
+
+func (f *Factory) SeededAt() (*Head, error) {
+	if f.Dir == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(filepath.Join(f.Dir, SeededMarker))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the seed marker: %w", err)
+	}
+	var head Head
+	if err := json.Unmarshal(b, &head); err != nil {
+		return nil, fmt.Errorf("cannot read the seed marker: %w", err)
+	}
+	return &head, nil
+}
+
 var peopleOps = map[string]bool{
 	"principal.add": true, "token.add": true, "token.rm": true,
 	"story.new": true, OpStoryRevise: true, OpStoryTag: true, OpStoryConfirm: true, OpStoryCancel: true,
@@ -66,8 +95,8 @@ func UnseededWork(s *State) (Unseeded, error) {
 			continue
 		case !peopleOps[e.Operation]:
 			return u, fmt.Errorf("the hub's ledger holds work beyond people's: event %d is %s %s by %s", e.Sequence, e.Operation, e.Subject, e.Actor)
-		case !s.Authority[e.Actor].Person:
-			return u, fmt.Errorf("the hub's ledger holds work beyond people's: event %d is %s %s by %s, not a person", e.Sequence, e.Operation, e.Subject, e.Actor)
+		case e.ActorKind != ledger.KindPerson:
+			return u, fmt.Errorf("the hub's ledger holds work beyond people's: event %d is %s %s by %s, recorded as %s, not a person", e.Sequence, e.Operation, e.Subject, e.Actor, cmp.Or(e.ActorKind, "no kind"))
 		}
 		if it := s.Items[e.Subject]; it != nil && it.Kind == StoryKind {
 			for _, sum := range storyBlob.FindAllString(e.Evidence, -1) {
@@ -101,6 +130,11 @@ func (f *Factory) heldBlobs() ([]string, error) {
 }
 
 func (f *Factory) Unseeded(s *State) (Unseeded, error) {
+	if head, err := f.SeededAt(); err != nil {
+		return Unseeded{}, err
+	} else if head != nil {
+		return Unseeded{}, fmt.Errorf("%w: a seed imported its ledger at event %d", ErrSeeded, head.Seq)
+	}
 	u, err := UnseededWork(s)
 	if err != nil {
 		return u, err
