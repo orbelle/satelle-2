@@ -155,7 +155,7 @@ func TestFactoriesPageAC3(t *testing.T) {
 	e := newEnv(t, data, nil)
 	bobS := e.session(bob)
 	resp, body := e.get("/f", nil, bobS)
-	for _, want := range []string{`href="/f/satelle-2-factory"`, "<td>bob</td>", "owner, operator, intake", "0 running", "2 queued", "Signed in as <strong>bob</strong>"} {
+	for _, want := range []string{`href="/f/satelle-2-factory"`, `<td class="name">bob</td>`, "owner, operator, intake", "0 running", "2 queued", "Signed in as <strong>bob</strong>"} {
 		if resp.StatusCode != 200 || !strings.Contains(body, want) {
 			t.Errorf("AC3: /f lacks %q: %s\n%s", want, resp.Status, body)
 		}
@@ -185,7 +185,7 @@ func TestFactoryHomeAC4AC5(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("AC4: %s\n%s", resp.Status, body)
 	}
-	for _, want := range []string{"In progress (0)", "Held (0)", "Approvals waiting (0)", "Next (5 of 7 queued)", "+2 more queued", "0 running", "7 queued", "s1", "s5"} {
+	for _, want := range []string{"In progress (0)", "Held and parked (0)", "Approvals waiting (0)", "Next (5 of 7 queued)", "+2 more queued", "0 running", "7 queued", "s1", "s5"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("AC4: home lacks %q:\n%s", want, body)
 		}
@@ -372,5 +372,59 @@ func TestAPrincipalWithoutRolesLeavesTheCellToTheMutedDashAC4(t *testing.T) {
 	}
 	if got := server.Roles(kernel.Principal{Roles: []string{"owner", "operator"}}); got != "owner, operator" {
 		t.Errorf("AC4: roles = %q", got)
+	}
+}
+
+func TestAC3AC8TheHeadPollUpdatesTheDriverPanel(t *testing.T) {
+	data := appliedVolume(t)
+	raise(t, data, "s1")
+	e := newEnv(t, data, func(c *server.Config) { c.LongPoll = 10 * time.Second })
+	bobS := e.session(bob)
+	resp, body := e.get("/f/satelle-2-factory", nil, bobS)
+	m := regexp.MustCompile(`data-seq="(\d+)"`).FindStringSubmatch(body)
+	if resp.StatusCode != 200 || m == nil || !strings.Contains(body, "No driver is reporting") {
+		t.Fatalf("AC3: %s\n%s", resp.Status, body)
+	}
+	moved := make(chan server.Head, 1)
+	go func() {
+		_, body := e.get("/f/satelle-2-factory/head?after="+m[1], nil, bobS)
+		var h server.Head
+		_ = json.Unmarshal([]byte(body), &h)
+		moved <- h
+	}()
+	f, err := factory.Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if _, err := f.ClaimDriver("satelle", factory.DriverClaim{Host: "nuc", Version: "2.1.0", Commit: strings.Repeat("ab", 20),
+		Report: &factory.DriverStatus{Build: "release", Agents: []factory.ReportedAgent{{Agent: "claude", Availability: "available"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	h := <-moved
+	if took := time.Since(start); fmt.Sprint(h.Seq) == m[1] || took >= 5*time.Second {
+		t.Fatalf("AC3: the head poll answered %+v after %s", h, took)
+	}
+	_, body = e.get("/f/satelle-2-factory", nil, bobS)
+	for _, want := range []string{fmt.Sprintf(`data-seq="%d"`, h.Seq), "version</dt><dd>2.1.0", "build</dt><dd>release", "commit</dt><dd>" + strings.Repeat("ab", 6),
+		`<td class="name">claude</td><td class="name tone-running">available</td>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("AC8: after the head moved the page lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "No driver is reporting") {
+		t.Errorf("AC8: the driver panel still warns after the report:\n%s", body)
+	}
+	live, err := os.ReadFile(filepath.Join("..", "web", "assets", "static", "js", "live.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"querySelector('main[data-live]')", "main.innerHTML = next.innerHTML", "String(head.seq) !== seq", "return redraw()"} {
+		if !strings.Contains(string(live), want) {
+			t.Errorf("AC3: live.js does not redraw the panels in place: lacks %q", want)
+		}
+	}
+	if strings.Contains(string(live), "location.reload") {
+		t.Error("AC3: live.js reloads the whole page")
 	}
 }

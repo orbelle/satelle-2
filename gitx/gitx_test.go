@@ -360,3 +360,21 @@ func TestAC2MergeConflictsNamesTheConflictingFilesAndTouchesNoTree(t *testing.T)
 		t.Fatal("an unknown commit merged")
 	}
 }
+
+func TestAC2ConfigEntryNamesOnlyTheEnvironmentConfigurationEntries(t *testing.T) {
+	for kv, want := range map[string]bool{
+		"GIT_CONFIG_COUNT=1":          true,
+		"GIT_CONFIG_KEY_0=core.fsync": true,
+		"GIT_CONFIG_VALUE_12=none":    true,
+		"GIT_CONFIG_KEY_=core.fsync":  false,
+		"GIT_CONFIG_KEY_X=core.fsync": false,
+		"GIT_CONFIG_PARAMETERS='a'":   false,
+		"GIT_CONFIG_GLOBAL=/tmp/x":    false,
+		"GIT_DIR=/elsewhere":          false,
+		"GIT_CONFIG_COUNTX=1":         false,
+	} {
+		if got := ConfigEntry(kv); got != want {
+			t.Errorf("AC2: ConfigEntry(%q) = %v, want %v", kv, got, want)
+		}
+	}
+}

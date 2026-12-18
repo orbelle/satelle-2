@@ -84,7 +84,7 @@ func renderEveryPage(t *testing.T) []rendered {
 		{name: "oauth error", body: render(func(r *httptest.ResponseRecorder) { OAuthError(r, 400, "refused") })},
 		{name: "factories", long: []string{longPrincipal}, body: render(func(r *httptest.ResponseRecorder) {
 			Factories(r, 200, FactoriesView{SignedIn: true, Principal: longPrincipal, Factories: []FactoryLink{
-				{Slug: "home", Href: "/f/home", Principal: longPrincipal, Roles: "owner, operator", Counts: CountsLine(frame.Counts{Queued: 3})},
+				{Slug: "home", Href: "/f/home", Principal: longPrincipal, Roles: "owner, operator", Counts: Badges(frame.Counts{Queued: 3})},
 				{Slug: "away", Href: "/f/away"},
 			}})
 		})},
@@ -222,8 +222,8 @@ func TestEveryColumnSharesItsHeadingsAlignmentAC2AC4AC6(t *testing.T) {
 					continue
 				}
 				for i, c := range r {
-					if c.class != head[i].class {
-						t.Errorf("AC2: %s: column %q aligns its heading as %q and a cell as %q", p.name, head[i].text, head[i].class, c.class)
+					if layoutOf(c) != layoutOf(head[i]) {
+						t.Errorf("AC2: %s: column %q lays out its heading as %q and a cell as %q", p.name, head[i].text, layoutOf(head[i]), layoutOf(c))
 					}
 					if strings.TrimSpace(c.text) == "" {
 						t.Errorf("AC4: %s: column %q has an empty cell with no dash", p.name, head[i].text)
@@ -255,6 +255,17 @@ func TestLongValuesSitInCellsThatDoNotWrapAC2AC6(t *testing.T) {
 			}
 		}
 	}
+}
+
+func layoutOf(c cell) string {
+	var tokens []string
+	for _, k := range strings.Fields(c.class) {
+		if k == "num" || k == "wrap" {
+			tokens = append(tokens, k)
+		}
+	}
+	slices.Sort(tokens)
+	return strings.Join(tokens, " ")
 }
 
 func wraps(c cell) bool {
@@ -292,12 +303,12 @@ func TestDatesAndCountsAlignRightAC2(t *testing.T) {
 	want := map[string][]string{
 		"connections": {"Created", "Last used"},
 		"stories":     {"Progress", "r:round/rej", "Last activity"},
-		"factory":     {"Progress", "r:round/rej", "!:would-refuse"},
+		"factory":     {"Progress", "Round/rej", "Would refuse", "Since"},
 		"events":      {"Seq", "Time", "Epoch"},
 		"item":        {"Revision", "Time", "Resets", "Since", "Queued ms", "Run ms", "Seq", "At"},
 	}
 	free := map[string][]string{
-		"stories": {"Title"}, "factory": {"Title", "Question"}, "item": {"Why", "Cause", "Question", "Answer", "Payload"},
+		"stories": {"Title"}, "factory": {"Title", "Question", "Reason"}, "item": {"Why", "Cause", "Question", "Answer", "Payload"},
 	}
 	for _, p := range renderEveryPage(t) {
 		for _, h := range want[p.name] {

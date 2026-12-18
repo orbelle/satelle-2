@@ -139,7 +139,7 @@ func updateCredentials(edit func([]Credential) ([]Credential, error)) error {
 	}
 	defer os.Remove(tmp.Name())
 	_, err = tmp.Write(data)
-	if err = errors.Join(err, tmp.Chmod(0o600), tmp.Sync(), tmp.Close()); err != nil {
+	if err = errors.Join(err, tmp.Chmod(0o600), hostfs.Sync(tmp), tmp.Close()); err != nil {
 		return err
 	}
 	if err := hostfs.Replace(tmp.Name(), path); err != nil {

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/web/assets"
@@ -30,7 +29,8 @@ func NextStep(cause string) string {
 }
 
 type FactoryLink struct {
-	Slug, Href, Principal, Roles, Counts string
+	Slug, Href, Principal, Roles string
+	Counts                       []Badge
 }
 
 type FactoriesView struct {
@@ -41,19 +41,21 @@ type FactoriesView struct {
 	Factories []FactoryLink
 }
 
-var factories = page("factories", `<h1>Your factories</h1>
+var factories = page("factories", `<div class="dash">
+<h1>Your factories</h1>
 {{if .Waiting}}<p role="status">This server's factory is {{.Waiting}}.</p>
 <p>{{.Next}}</p>
-{{else if .Factories}}<p>Signed in as <strong>{{.Principal}}</strong>.</p>
-<div class="table-scroll"><table class="factories">
+{{else if .Factories}}<p class="meta">Signed in as <strong>{{.Principal}}</strong>.</p>
+<div class="table-scroll"><table class="grid-table">
 <thead><tr><th>Factory</th><th>Your principal</th><th>Roles</th><th>Counts</th></tr></thead>
 <tbody>
-{{range .Factories}}<tr><td><a href="{{.Href}}">{{.Slug}}</a></td><td>{{template "value" .Principal}}</td><td>{{template "value" .Roles}}</td><td>{{template "value" .Counts}}</td></tr>
+{{range .Factories}}<tr><td class="name"><a href="{{.Href}}">{{.Slug}}</a></td><td class="name">{{template "value" .Principal}}</td><td class="name">{{template "value" .Roles}}</td><td class="counts">{{if .Counts}}{{template "badges" .Counts}}{{else}}{{template "value" ""}}{{end}}</td></tr>
 {{end}}</tbody>
 </table></div>
 {{else}}<p>This account is bound to no principal of any factory on this server.</p>
 <p>A person is added by a factory's owner with <code>satelle hub invite PRINCIPAL --person --roles R,...</code>, which gives an invitation to redeem here.</p>
-{{end}}`)
+{{end}}</div>
+{{define "badges"}}<span class="badges">{{range .}}<span class="badge tone-{{.Tone}}{{if not .Count}} zero{{end}}">{{.Count}} {{.Label}}</span>{{end}}</span>{{end}}`)
 
 func Factories(w http.ResponseWriter, status int, v FactoriesView) {
 	headers(w, assets.CSP)
@@ -62,88 +64,6 @@ func Factories(w http.ResponseWriter, status int, v FactoriesView) {
 		Layout assets.Layout
 		FactoriesView
 	}{layout("Satelle: your factories", v.SignedIn, FactoriesPath), v})
-}
-
-func CountsLine(c frame.Counts) string {
-	parts := []string{fmt.Sprintf("%d running", c.Running)}
-	if c.Gates > 0 {
-		parts = append(parts, fmt.Sprintf("%d gates", c.Gates))
-	}
-	if c.Waiting > 0 {
-		parts = append(parts, fmt.Sprintf("%d waiting", c.Waiting))
-	}
-	parts = append(parts, fmt.Sprintf("%d held", c.Held), fmt.Sprintf("%d approvals", c.Approvals),
-		fmt.Sprintf("%d parked", c.Parked), fmt.Sprintf("%d queued", c.Queued))
-	if c.Unplaced > 0 {
-		parts = append(parts, fmt.Sprintf("%d unplaced", c.Unplaced))
-	}
-	parts = append(parts, fmt.Sprintf("%d done", c.Done))
-	return strings.Join(parts, "  ")
-}
-
-type StoryRow struct {
-	ID, Title, Member, Station, State, Progress, Who, Reason string
-	Round, Rejections, WouldRefuse                           int
-}
-
-type ApprovalRow struct {
-	ID, Kind, Item, Question string
-}
-
-type Activity struct {
-	InProgress []StoryRow
-	Held       []StoryRow
-	Approvals  []ApprovalRow
-	Next       []StoryRow
-	More       int
-	Queued     int
-}
-
-func ActivityOf(f frame.Frame) Activity {
-	var a Activity
-	var inFlight, backlog []StoryRow
-	for _, s := range f.Stories {
-		if s.Inbox != "" {
-			continue
-		}
-		switch s.State {
-		case "running", "gates", "waiting":
-			a.InProgress = append(a.InProgress, row(s))
-		case "held":
-			if s.Hold == nil || !s.Hold.Parked {
-				a.Held = append(a.Held, row(s))
-			}
-		case "done", "cancelled", "parked":
-		default:
-			if s.Progress > 0 || s.Rejections > 0 {
-				inFlight = append(inFlight, row(s))
-			} else {
-				backlog = append(backlog, row(s))
-			}
-		}
-	}
-	queued := append(inFlight, backlog...)
-	if len(queued) > Preview {
-		a.More = len(queued) - Preview
-		queued = queued[:Preview]
-	}
-	a.Next, a.Queued = queued, f.Counts.Queued
-	for _, ap := range f.Approvals {
-		a.Approvals = append(a.Approvals, ApprovalRow{ID: ap.ID, Kind: ap.Kind, Item: ap.Item, Question: ap.Question})
-	}
-	return a
-}
-
-func row(s frame.Story) StoryRow {
-	r := StoryRow{ID: s.ID, Title: s.Title, Member: s.Member, Station: cmp.Or(s.Station, "unplaced"), State: s.State,
-		Progress: progress(s), Who: who(s), Round: s.Round, Rejections: s.Rejections, WouldRefuse: s.WouldRefuse}
-	switch {
-	case s.Hold != nil:
-		r.Reason = cmp.Or(s.Hold.Reason, s.Obligation)
-	case s.Waiting != nil:
-		r.Reason = *s.Waiting
-	}
-	return r
 }
 
 func progress(s frame.Story) string {
@@ -163,54 +83,6 @@ func who(s frame.Story) string {
 		name += "@" + s.Who.Host
 	}
 	return name
-}
-
-type FactoryView struct {
-	Slug, Name, Policy, Mode string
-	Seq                      uint64
-	Head                     string
-	Counts                   string
-	Hosts                    string
-	Activity                 Activity
-	Members, Reload, Poll    string
-	Stories                  string
-}
-
-var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" data-seq="{{.Seq}}"{{end}}<h1>{{.Slug}}</h1>
-<p>{{.Name}}{{if .Policy}} · policy <code>{{.Policy}}</code>{{end}} · {{.Mode}} · <a href="{{.Stories}}">Stories</a> · <a href="{{.Members}}">Members</a></p>
-<p class="counts">{{.Counts}}</p>
-{{if .Hosts}}<p class="hosts">{{.Hosts}}</p>
-{{end}}{{with .Activity}}<h2>In progress ({{len .InProgress}})</h2>
-{{if .InProgress}}{{template "stories" .InProgress}}{{else}}<p>Nothing in progress.</p>
-{{end}}<h2>Held ({{len .Held}})</h2>
-{{if .Held}}{{template "stories" .Held}}{{else}}<p>Nothing held.</p>
-{{end}}<h2>Approvals waiting ({{len .Approvals}})</h2>
-{{if .Approvals}}<div class="table-scroll"><table class="approvals">
-<thead><tr><th>Request</th><th>Kind</th><th>Item</th><th class="wrap">Question</th></tr></thead>
-<tbody>
-{{range .Approvals}}<tr><td>{{.ID}}</td><td>{{template "value" .Kind}}</td><td>{{template "value" .Item}}</td><td class="wrap">{{template "value" .Question}}</td></tr>
-{{end}}</tbody>
-</table></div>
-{{else}}<p>No approvals waiting.</p>
-{{end}}<h2>Next ({{len .Next}} of {{.Queued}} queued)</h2>
-{{if .Next}}{{template "stories" .Next}}{{else}}<p>Nothing queued.</p>
-{{end}}{{if .More}}<p>+{{.More}} more queued</p>
-{{end}}{{end}}<p class="head">Built at ledger sequence {{.Seq}}, head <code>{{.Head}}</code>. <a href="{{.Reload}}">Reload</a></p>
-{{define "stories"}}<div class="table-scroll"><table class="stories">
-<thead><tr><th>Story</th><th>Member</th><th class="num">Progress</th><th>Station</th><th>State</th><th class="num">r:round/rej</th><th class="num">!:would-refuse</th><th>Who</th><th class="wrap">Title</th></tr></thead>
-<tbody>
-{{range .}}<tr><td>{{.ID}}</td><td>{{template "value" .Member}}</td><td class="num">{{.Progress}}</td><td>{{template "value" .Station}}</td><td>{{template "value" .State}}</td><td class="num">r{{.Round}}/{{.Rejections}}</td><td class="num">!{{.WouldRefuse}}</td><td>{{template "value" .Who}}</td><td class="wrap">{{.Title}}{{if .Reason}}<br><small>why: {{.Reason}}</small>{{end}}</td></tr>
-{{end}}</tbody>
-</table></div>
-{{end}}`)
-
-func Factory(w http.ResponseWriter, status int, v FactoryView) {
-	headers(w, assets.CSP+"; connect-src 'self'")
-	w.WriteHeader(status)
-	_ = factoryHome.Execute(w, struct {
-		Layout assets.Layout
-		FactoryView
-	}{live(layout("Satelle: "+v.Slug, true, "")), v})
 }
 
 type MemberRow struct {
