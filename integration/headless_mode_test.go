@@ -80,7 +80,7 @@ func TestAC4AFactoryLaunchingClaudeInAcceptEditsStillPerformsItsSubstrateStory(t
 	git(t, x.repo, "push", "-q", "origin", "main")
 
 	file := writeTemp(t, "+++\ntitle = \"Correct the launcher\"\nworkflow = \"substrate\"\n+++\n## Description\nAs an owner, I want the launcher corrected, so that sessions run.\n\n## Acceptance criteria\n1. Given the launcher, when a session starts, then it runs commands.\n")
-	id := strings.TrimSpace(x.c.expect(0, x.repo, "-actor", "claude", "story", "new", file))
+	id := x.c.confirm(x.repo, x.c.expect(0, x.repo, "-actor", "claude", "story", "new", file))
 	if st := snapshotOf(t, x.project).Items[id]; st.Station != "propose" {
 		t.Fatalf("the substrate story is queued at %s, not propose", st.Station)
 	}
