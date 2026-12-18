@@ -42,12 +42,21 @@ func requestsRepo(t *testing.T) requestsFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.AddPrincipal(owner.Name, "orc", kernel.Principal{Roles: []string{factory.OrchestratorRole}}); err != nil {
+	applyRequestPolicy(t, f, owner.Name)
+	for _, k := range []string{"SATELLE_ITEM", "SATELLE_EPOCH", principalEnv} {
+		t.Setenv(k, "")
+	}
+	return requestsFixture{f: f, repo: repo, owner: owner.Name, g: globals{dir: f.Dir}}
+}
+
+func applyRequestPolicy(t *testing.T, f *factory.Factory, owner string) {
+	t.Helper()
+	if err := f.AddPrincipal(owner, "orc", kernel.Principal{Roles: []string{factory.OrchestratorRole}}); err != nil {
 		t.Fatal(err)
 	}
 	flow := kernel.Flow{Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "backlog",
 		Stations: map[string]kernel.Station{"backlog": {Next: "done"}, "done": {Terminal: true}}}
-	if _, err := f.ApplyPolicy(owner.Name, "", func(kernel.Authority, string) (kernel.Process, string, error) {
+	if _, err := f.ApplyPolicy(owner, "", func(kernel.Authority, string) (kernel.Process, string, error) {
 		p := kernel.Process{Workflows: map[string]kernel.Flow{"delivery": flow}}
 		p.Members = map[string]kernel.Member{"self": {}}
 		p.Policies = map[string]struct {
@@ -61,10 +70,6 @@ func requestsRepo(t *testing.T) requestsFixture {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"SATELLE_ITEM", "SATELLE_EPOCH", principalEnv} {
-		t.Setenv(k, "")
-	}
-	return requestsFixture{f: f, repo: repo, owner: owner.Name, g: globals{dir: f.Dir}}
 }
 
 func (x requestsFixture) ask(t *testing.T, body string) (string, error) {
@@ -301,6 +306,8 @@ func TestAC1AskRefusesAnActThatIsNotAPersonsSatelleCommand(t *testing.T) {
 		`["git", "push", "origin", "main"]`:                        "not a satelle command",
 		`["park", "sto_1", "--why", "x"]`:                          "not a person's act",
 		`["story", "cancel", "sto_1", "--superseded-by", "sto_2"]`: "not a person's act",
+		`["hub", "token", "add", "driver"]`:                        "prints a credential",
+		`["hub", "invite", "ann", "--person", "--roles", "owner"]`: "prints a credential",
 	} {
 		before := sequence(t, x.f)
 		_, err := x.ask(t, actRequest("grant", act))
@@ -365,5 +372,71 @@ func TestAC3DenyingAnActRequestRunsNoAct(t *testing.T) {
 	s := x.state(t)
 	if _, ok := s.Authority["driver"]; ok || s.Items[id].Andon.Answer != factory.Denied || !s.Items[id].Done {
 		t.Fatalf("%q %+v", v.Notice, s.Items[id].Andon)
+	}
+}
+
+func TestAC3AnActThatMovesTheWriterToTheHubIsRecordedAtTheHub(t *testing.T) {
+	sx := newSeedFixture(t)
+	applyRequestPolicy(t, sx.f, sx.owner)
+	for _, k := range []string{"SATELLE_ITEM", "SATELLE_EPOCH", principalEnv} {
+		t.Setenv(k, "")
+	}
+	x := requestsFixture{f: sx.f, owner: sx.owner, g: globals{dir: sx.f.Dir}}
+	act := []string{"hub", "seed", sx.ts.URL, "--token-file", sx.secretFile, "--ca", sx.ca}
+	quoted, err := json.Marshal(act)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := x.ask(t, actRequest("grant", string(quoted)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedAndJoin := func(_ context.Context, dir string, got []string) (string, error) {
+		if dir != sx.f.Dir || !slices.Equal(got, act) {
+			t.Errorf("AC3: ran %v in %s", got, dir)
+		}
+		out := sx.seedAndJoin(t)
+		return "seeded " + out.Seeded.Hub, nil
+	}
+	fr, v := x.view(t, id)
+	v.Press(context.Background(), fr, 'a', requestAnswerer(sx.f.Dir, func() bool { return true }, seedAndJoin))
+	if strings.Contains(v.Notice, "not recorded") || !strings.Contains(v.Notice, "seeded") {
+		t.Fatalf("AC3: %q", v.Notice)
+	}
+	if _, err := os.Stat(filepath.Join(sx.runtime, "RETIRED")); err != nil {
+		t.Fatalf("AC3: the act did not retire the local writer: %v", err)
+	}
+	joined, _, err := openLedger(sx.f.Dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joined.Local != nil {
+		t.Fatal("AC3: the checkout still writes locally after the seed")
+	}
+	s, err := joined.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := s.Items[id]
+	if it == nil || !it.Done {
+		t.Fatalf("AC3: the hub holds the request as %+v (%q)", it, v.Notice)
+	}
+	reply, err := sx.ownerClient(t).Events(t.Context(), 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var acted []actedEvidence
+	for _, e := range reply.Events {
+		if e.Op != factory.OpRequestActed || e.Item != id || e.Actor != sx.owner {
+			continue
+		}
+		var ev actedEvidence
+		if err := json.Unmarshal([]byte(e.Evidence), &ev); err != nil {
+			t.Fatal(err)
+		}
+		acted = append(acted, ev)
+	}
+	if len(acted) != 1 || !acted[0].OK || !slices.Equal(acted[0].Act, act) {
+		t.Fatalf("AC3: request.acted at the hub: %+v", acted)
 	}
 }

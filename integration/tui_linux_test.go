@@ -90,7 +90,7 @@ func TestTUIPane(t *testing.T) {
 	expect("", "Second")
 	expect("\x1b[B", "> "+id)
 	expect("\r", "story.new")
-	expect("\t", "No pending approvals")
+	expect("\t", "No pending requests")
 	expect("m", "hub ok  mine")
 	expect("q", "\x1b[?1049l")
 	if err := cmd.Wait(); err != nil {

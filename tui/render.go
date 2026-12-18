@@ -212,7 +212,11 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 		} else if v.Detail {
 			body = plain(requestDetail(f.Approvals[v.Selected], v.Option, width)...)
 		} else {
-			extra := plain(requestExtra(f.Approvals[v.Selected], v.Option)...)
+			var wrapped []string
+			for _, line := range requestExtra(f.Approvals[v.Selected], v.Option) {
+				wrapped = append(wrapped, wrap(line, width)...)
+			}
+			extra := plain(wrapped...)
 			body = append(window(body, selected, height, len(lines)+1+len(extra)+len(notice)), extra...)
 		}
 		body = append(body, notice...)

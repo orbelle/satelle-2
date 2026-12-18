@@ -53,7 +53,8 @@ decision, two or more [[options]] with id, label and consequence. An action may 
 words after satelle; a decision's option may carry its own act. A request with an act needs why_unsettled and at
 most five short lines of evidence; ask refuses an act that is not a satelle command or not a person's act
 (principal add, story cancel without --superseded-by, story close, story done, advisory accept, policy apply,
-policy apply --cancel, hub seed, hub token, hub invite, hub members, hub grants).
+policy apply --cancel, hub seed, hub members, hub grants). A request never carries hub token or hub invite: they
+print a credential, which the recorded act would put in the ledger, so a person runs them at their own terminal.
 
 ~~~toml
 kind = "action"

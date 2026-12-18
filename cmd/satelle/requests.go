@@ -76,14 +76,18 @@ func requestAnswerer(dir string, interactive func() bool, run actRunner) tui.Ans
 		if runErr != nil {
 			outcome.Error = strings.TrimSpace(runErr.Error() + ": " + lastLine(output))
 		}
-		if err := f.RecordAct(actor, req.ID, outcome); err != nil {
+		after, actor, err := openLedger(dir, "")
+		if err == nil {
+			err = after.RecordAct(actor, req.ID, outcome)
+		}
+		if err != nil {
 			return "", fmt.Errorf("%s ran (%s) but its outcome was not recorded: %w", line, cmp.Or(outcome.Error, "ok"), err)
 		}
 		if runErr != nil {
 			return "", fmt.Errorf("%s failed: %s; the answer and the failure are recorded and %s stays open", line, outcome.Error, req.ID)
 		}
 		receipt := ""
-		if s, err := f.Snapshot(); err == nil && s.Items[req.ID] != nil && s.Items[req.ID].Andon != nil {
+		if s, err := after.Snapshot(); err == nil && s.Items[req.ID] != nil && s.Items[req.ID].Andon != nil {
 			receipt = s.Items[req.ID].Andon.Receipt
 		}
 		return fmt.Sprintf("%s %s by %s: %s: %s (%s)", req.ID, choice, actor, line, lastLine(output), receipt), nil

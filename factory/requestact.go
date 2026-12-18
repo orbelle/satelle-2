@@ -21,8 +21,10 @@ const (
 
 var PersonActs = []string{
 	"principal add", "story cancel", "story close", "story done", "advisory accept",
-	"policy apply --cancel", "policy apply", "hub seed", "hub token", "hub invite", "hub members", "hub grants",
+	"policy apply --cancel", "policy apply", "hub seed", "hub members", "hub grants",
 }
+
+var CredentialActs = []string{"hub token", "hub invite"}
 
 func PersonAct(argv []string) (string, error) {
 	if len(argv) == 0 {
@@ -35,6 +37,11 @@ func PersonAct(argv []string) (string, error) {
 	for _, w := range argv {
 		if strings.TrimSpace(w) == "" || strings.ContainsAny(w, "\n\r\x00") {
 			return "", fmt.Errorf("act %q has a blank or multi-line word", line)
+		}
+	}
+	for _, cmd := range CredentialActs {
+		if slices.Equal(prefix(argv, len(strings.Fields(cmd))), strings.Fields(cmd)) {
+			return "", fmt.Errorf("act %q prints a credential, which a request would record in the ledger; a person runs satelle %s at their own terminal", line, cmd)
 		}
 	}
 	for _, cmd := range PersonActs {
