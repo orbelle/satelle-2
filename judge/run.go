@@ -75,6 +75,7 @@ type review struct {
 	// entry to that entry: it judges only in its place.
 	backupOf map[string]string
 	skill    string
+	reviews  bool
 	rubric   []string
 	risk     kernel.SkillRisk
 	checks   []factory.CheckResult
@@ -293,6 +294,7 @@ func (x *suite) performers(flow kernel.Flow) (map[string]bool, error) {
 }
 
 func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.Station, families map[string]bool) (review, error) {
+	reviews := g.Kind == "approval" && g.Skill != ""
 	g, roster := x.p.ReviewRoster(st, g)
 	second := ""
 	if g.Kind == "approval" && len(x.weakening) > 0 && g.Panel < factory.SecondApproval {
@@ -305,7 +307,7 @@ func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.
 	if g.Skill == "" {
 		g.Skill = st.Skill
 	}
-	r := review{def: g, timeout: 15 * time.Minute}
+	r := review{def: g, reviews: reviews, timeout: 15 * time.Minute}
 	var err error
 	if g.Timeout != "" {
 		if r.timeout, err = time.ParseDuration(g.Timeout); err != nil || r.timeout <= 0 {
