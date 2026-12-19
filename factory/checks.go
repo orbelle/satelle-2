@@ -48,6 +48,7 @@ type CheckResult struct {
 	Excluded   map[string]string `json:"excluded,omitempty"`
 	Reviews    []ReviewAttempt   `json:"reviews,omitempty"`
 	Deferred   []Finding         `json:"deferred,omitempty"`
+	Resolves   string            `json:"resolves,omitempty"`
 	// Members are the item revisions a release candidate's revision merged
 	// (story -> approved revision): its evidence binds both.
 	Members map[string]string `json:"members,omitempty"`

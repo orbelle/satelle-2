@@ -81,6 +81,7 @@ type review struct {
 	timeout  time.Duration
 	result   factory.CheckResult
 	parts    kernel.Start
+	resolves *resolution
 
 	// after, when set, is closed once the previous gate has started its
 	// first session (or ended without one): sessions start in the
