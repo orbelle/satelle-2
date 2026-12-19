@@ -145,6 +145,7 @@ func (f *Factory) Ask(actor string, ask AskFile) (Result, error) {
 		if !forward {
 			it.Done = true
 		} else if linked != nil {
+			s.touch(linked.ID)
 			linked.CheckWait = &CheckWait{Gate: "andon", Cause: id}
 			if linked.Lease != nil {
 				linked.Lease = nil

@@ -83,6 +83,7 @@ func TestRepeatFaultOpensOneCorrection(t *testing.T) {
 		t.Fatal("a different finding opened another correction")
 	}
 	if err := f.update(func(s *State) error {
+		s.touch(opened)
 		s.Items[opened].Done = true
 		return nil
 	}); err != nil {

@@ -81,29 +81,51 @@ type Serialized interface {
 // onto expected, and state carries no events, the sequence of the new head
 // and the integrity digest bound to its hash. Every store calls it.
 func CheckCommit(expected Head, events []Event, state *State) error {
-	if state == nil || len(state.Events) != 0 {
-		return errors.New("commit: the sealed state is stored without its events")
-	}
-	head := expected
-	for _, e := range events {
-		if e.Sequence != head.Seq+1 || e.Prev != head.Hash || e.Hash != ledger.HashOf(e) {
-			return fmt.Errorf("commit: event %d does not chain onto head %d", e.Sequence, head.Seq)
-		}
-		if !ledger.ValidKind(e.ActorKind) {
-			return fmt.Errorf("commit: event %d: actor kind %q is not person, agent or satelle", e.Sequence, e.ActorKind)
-		}
-		head = Head{e.Sequence, e.Hash}
-	}
-	if head.Seq == 0 {
-		return errors.New("commit: a ledger starts with an event")
-	}
-	if state.Sequence != head.Seq {
-		return fmt.Errorf("commit: state at sequence %d, head at %d", state.Sequence, head.Seq)
+	head, err := checkChain(expected, events, state, true)
+	if err != nil {
+		return err
 	}
 	if err := checkCommitSeal(state, head.Hash); err != nil {
 		return fmt.Errorf("commit: the state is not sealed to head %d: %w", head.Seq, err)
 	}
 	return nil
+}
+
+func CheckVouchedCommit(expected Head, events []Event, state *State) error {
+	if state == nil || state.vouch == nil || state.Seal != SealVersion {
+		return CheckCommit(expected, events, state)
+	}
+	head, err := checkChain(expected, events, state, false)
+	if err != nil {
+		return err
+	}
+	if err := checkVouched(state); err != nil {
+		return fmt.Errorf("commit: the state is not sealed to head %d: %w", head.Seq, err)
+	}
+	return nil
+}
+
+func checkChain(expected Head, events []Event, state *State, rehash bool) (Head, error) {
+	if state == nil || len(state.Events) != 0 {
+		return Head{}, errors.New("commit: the sealed state is stored without its events")
+	}
+	head := expected
+	for _, e := range events {
+		if e.Sequence != head.Seq+1 || e.Prev != head.Hash || rehash && e.Hash != ledger.HashOf(e) {
+			return Head{}, fmt.Errorf("commit: event %d does not chain onto head %d", e.Sequence, head.Seq)
+		}
+		if !ledger.ValidKind(e.ActorKind) {
+			return Head{}, fmt.Errorf("commit: event %d: actor kind %q is not person, agent or satelle", e.Sequence, e.ActorKind)
+		}
+		head = Head{e.Sequence, e.Hash}
+	}
+	if head.Seq == 0 {
+		return Head{}, errors.New("commit: a ledger starts with an event")
+	}
+	if state.Sequence != head.Seq {
+		return Head{}, fmt.Errorf("commit: state at sequence %d, head at %d", state.Sequence, head.Seq)
+	}
+	return head, nil
 }
 
 // checkCommitSeal checks a committed state's seal at head: under seal 2,
@@ -197,6 +219,16 @@ func readTo(store LedgerStore, after uint64, head Head) ([]Event, error) {
 // verifyLoaded checks a State assembled from a store: its events end at the
 // store's head, its sequence is the head's, its seal holds and it is valid.
 func verifyLoaded(s *State, head Head) error {
+	if err := verifyState(s, head); err != nil {
+		return err
+	}
+	if err := ledger.Verify(s.Events); err != nil {
+		return fmt.Errorf("state.json: %w", err)
+	}
+	return nil
+}
+
+func verifyState(s *State, head Head) error {
 	if HeadOf(s.Events) != head || s.Sequence != head.Seq {
 		return fmt.Errorf("ledger: the state at sequence %d is not bound to head %d", s.Sequence, head.Seq)
 	}
@@ -205,7 +237,7 @@ func verifyLoaded(s *State, head Head) error {
 			return err
 		}
 	}
-	return validateState(s)
+	return validateFold(s, s.Items)
 }
 
 func Sealed(s *State) *State { return sealedState(s) }
@@ -267,10 +299,12 @@ func (f *Factory) transact(store LedgerStore, fn func(*State) error) error {
 // attempt returns the command's own result (nil or a refusal that still
 // commits) and an error when nothing was committed.
 func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, error) {
-	s, head, err := loadFull(store)
+	s, head, done, err := transactionState(store)
 	if err != nil {
 		return nil, err
 	}
+	keep := true
+	defer func() { done(s, keep) }()
 	if r, ok := HostedRetired(s); ok {
 		return nil, fmt.Errorf("%w: it went back to host %s", ErrHostedRetired, r.Host)
 	}
@@ -284,8 +318,19 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 			return nil, err
 		}
 	}
-	before := sealedBytes(s)
-	s.origin, s.clock, s.entropy = f.Origin, f.EventClock, f.Entropy
+	keep = false
+	incremental := s.Seal == SealVersion && s.Manifest != nil && !s.upgraded
+	var before []byte
+	var whole, core []byte
+	if incremental {
+		before, core = headerAt(s, 0), coreHeader(s)
+		if auditTouched {
+			whole = sealedBytes(s)
+		}
+	} else {
+		before = sealedBytes(s)
+	}
+	s.origin, s.clock, s.entropy, s.marked = f.Origin, f.EventClock, f.Entropy, nil
 	f.attach(s)
 	if s.upgraded {
 		if s.HubID == "" {
@@ -305,19 +350,99 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	if s.obs != nil {
 		anchorObservations(s, s.obs)
 	}
-	if err := validateState(s); err != nil {
+	events := s.Events[head.Seq:]
+	var next *State
+	if incremental && s.Seal == SealVersion && s.Manifest != nil {
+		next, err = sealedChange(s, events, before, core)
+	} else {
+		next, err = sealedWhole(s, events, before)
+	}
+	if err != nil {
 		return nil, err
 	}
-	events := s.Events[head.Seq:]
-	next := sealedState(s)
-	if len(events) == 0 && bytes.Equal(sealedBytes(next), before) {
-		return result, nil // nothing to commit
+	if whole != nil {
+		if err := auditChange(s, next, whole); err != nil {
+			return nil, err
+		}
+	}
+	if next == nil {
+		keep = true
+		return result, nil
 	}
 	if err := store.Commit(head, events, next); err != nil {
 		return nil, err
 	}
+	s.Manifest, s.Integrity, s.Seal, s.upgraded, s.marked = next.Manifest, next.Integrity, next.Seal, false, nil
+	keep = true
 	notifyCommit(store)
 	return result, nil
+}
+
+func sealedWhole(s *State, events []Event, before []byte) (*State, error) {
+	if err := validateFold(s, s.Items); err != nil {
+		return nil, err
+	}
+	next := sealedState(s)
+	if len(events) == 0 && bytes.Equal(sealedBytes(next), before) {
+		return nil, nil
+	}
+	return next, nil
+}
+
+func sealedChange(s *State, events []Event, before, core []byte) (*State, error) {
+	if !bytes.Equal(coreHeader(s), core) {
+		return sealedWhole(s, events, nil)
+	}
+	header := headerJSON(s)
+	items, touched, differ := s.retouch(events)
+	if len(s.Manifest) != len(s.Items) {
+		return sealedWhole(s, events, nil)
+	}
+	if err := validateFold(s, items); err != nil {
+		return nil, err
+	}
+	if len(events) == 0 && !differ && bytes.Equal(headerAt(s, 0), before) {
+		return nil, nil
+	}
+	next := *s
+	next.Events = nil
+	next.Integrity, s.manifestIDs = sealSorted(HeadOf(s.Events).Hash, header, s.Manifest, s.manifestIDs)
+	next.manifestIDs = s.manifestIDs
+	next.vouch = &vouch{touched: touched, integrity: next.Integrity}
+	return &next, nil
+}
+
+var auditTouched bool
+
+func auditChange(s, next *State, before []byte) error {
+	if next == nil {
+		if !bytes.Equal(sealedBytes(s), before) {
+			return errors.New("audit: a transaction found no change in a state it changed")
+		}
+		return nil
+	}
+	full := ManifestOf(s.Items)
+	for id, d := range full {
+		if next.Manifest[id] != d {
+			return fmt.Errorf("audit: item %s changed but no event of the transaction names it", id)
+		}
+	}
+	if len(full) != len(next.Manifest) || next.Integrity != seal2(HeadOf(s.Events).Hash, headerJSON(s), full) {
+		return errors.New("audit: the incremental seal differs from the whole one")
+	}
+	return nil
+}
+
+type holder interface {
+	hold() (*State, Head, func(*State, bool), error)
+}
+
+func transactionState(store LedgerStore) (*State, Head, func(*State, bool), error) {
+	if h, ok := store.(holder); ok {
+		return h.hold()
+	}
+	s, head, err := loadFull(store)
+	return s, head, func(*State, bool) {}, err
 }
 
 func (f *Factory) ledger() LedgerStore {
@@ -339,11 +464,18 @@ type headProber interface {
 	probeHead() (Head, error)
 }
 
+type HeadProber interface {
+	ProbeHead() (Head, error)
+}
+
 func (f *Factory) Head() (Head, error) { return probeHead(f.ledger()) }
 
 func probeHead(store LedgerStore) (Head, error) {
 	if p, ok := store.(headProber); ok {
 		return p.probeHead()
+	}
+	if p, ok := store.(HeadProber); ok {
+		return p.ProbeHead()
 	}
 	head, _, err := store.LoadHead()
 	return head, err
@@ -601,6 +733,10 @@ type CachedLedger struct {
 	events []Event // the verified chain to head
 	head   Head
 	warm   bool
+	held   *State
+	lent   bool
+	gen    uint64
+	wrote  string
 }
 
 // NewCachedLedger caches the chain of store.
@@ -618,38 +754,138 @@ func (c *CachedLedger) ReadEvents(after uint64, limit int) ([]Event, error) {
 func (c *CachedLedger) Drop() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.events, c.head, c.warm = nil, Head{}, false
+	c.drop()
+}
+
+func (c *CachedLedger) drop() {
+	c.events, c.head, c.warm, c.held, c.wrote = nil, Head{}, false, nil, ""
+	c.gen++
 }
 
 func (c *CachedLedger) loadFull() (*State, Head, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.load()
+}
+
+func (c *CachedLedger) load() (*State, Head, error) {
+	c.gen, c.wrote = c.gen+1, ""
 	head, s, err := c.Store.LoadHead()
 	if err != nil {
 		return nil, Head{}, err
 	}
-	var chain []Event
-	if c.warm && c.head.Seq <= head.Seq {
-		newer, err := readTo(c.Store, c.head.Seq, head)
+	if !c.warm || c.head.Seq > head.Seq {
+		chain, err := readTo(c.Store, 0, head)
 		if err != nil {
 			return nil, Head{}, err
 		}
-		if err := verifyOnto(c.head, newer); err != nil {
+		s.Events = slices.Clip(chain)
+		if err := verifyLoaded(s, head); err != nil {
+			c.drop()
 			return nil, Head{}, err
 		}
-		chain = append(slices.Clip(c.events), newer...)
-	} else {
-		if chain, err = readTo(c.Store, 0, head); err != nil {
-			return nil, Head{}, err
-		}
+		c.events, c.head, c.warm, c.held = chain, head, true, nil
+		return s, head, nil
 	}
-	s.Events = slices.Clip(chain)
-	if err := verifyLoaded(s, head); err != nil {
-		c.events, c.head, c.warm = nil, Head{}, false
+	newer, err := readTo(c.Store, c.head.Seq, head)
+	if err != nil {
 		return nil, Head{}, err
 	}
-	c.events, c.head, c.warm = s.Events, head, true
+	if err := verifyOnto(c.head, newer); err != nil {
+		return nil, Head{}, err
+	}
+	c.extend(newer)
+	s.Events = slices.Clip(c.events)
+	if err := verifyState(s, head); err != nil {
+		c.drop()
+		return nil, Head{}, err
+	}
 	return s, head, nil
+}
+
+func (c *CachedLedger) extend(events []Event) {
+	if len(events) == 0 {
+		return
+	}
+	n := len(c.events)
+	switch {
+	case cap(c.events) >= n+len(events) && &c.events[:n+1][n] == &events[0]:
+		c.events = c.events[:n+len(events)]
+	case c.lent:
+		c.events = append(slices.Clip(c.events), events...)
+	default:
+		c.events = append(c.events, events...)
+	}
+	c.head, c.held = HeadOf(c.events), nil
+}
+
+func (c *CachedLedger) hold() (*State, Head, func(*State, bool), error) {
+	if s, head, gen, err := c.holdAtHead(); err != nil {
+		return nil, Head{}, nil, err
+	} else if s != nil {
+		return s, head, c.returnedAt(gen), nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.held = nil
+	s, head, err := c.load()
+	if err != nil {
+		return nil, Head{}, nil, err
+	}
+	if c.lent {
+		return s, head, func(*State, bool) {}, nil
+	}
+	s.Events = c.lend()
+	return s, head, c.returnedAt(c.gen), nil
+}
+
+func (c *CachedLedger) holdAtHead() (s *State, head Head, gen uint64, err error) {
+	c.mu.Lock()
+	held, at := c.held, c.head
+	gen = c.gen
+	if held == nil || c.lent {
+		c.mu.Unlock()
+		return nil, Head{}, gen, nil
+	}
+	c.held, c.lent = nil, true
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.lent = false
+		if s == nil || c.gen != gen || !c.warm || c.head != at {
+			s = nil
+			return
+		}
+		s.Events = c.lend()
+	}()
+	if head, err = probeHead(c.Store); err == nil && head == at {
+		s = held
+	}
+	return s, head, gen, err
+}
+
+const chainSlack = 256
+
+func (c *CachedLedger) lend() []Event {
+	c.lent = true
+	if cap(c.events)-len(c.events) < chainSlack {
+		c.events = slices.Grow(c.events, chainSlack)
+	}
+	return c.events
+}
+
+func (c *CachedLedger) returnedAt(gen uint64) func(*State, bool) {
+	return func(s *State, keep bool) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.lent = false
+		unchanged := c.gen == gen || c.gen == gen+1 && c.wrote != "" && c.wrote == s.Integrity
+		if keep && unchanged && c.warm && s.Sequence == c.head.Seq && HeadOf(s.Events) == c.head {
+			s.origin, s.clock, s.entropy, s.obs, s.reduced, s.marked = Origin{}, nil, nil, nil, nil, nil
+			c.held = s
+		}
+	}
 }
 
 // Serialize runs fn under the lock of the store it caches, if it has one.
@@ -664,12 +900,17 @@ func (c *CachedLedger) Commit(expected Head, events []Event, state *State) error
 	err := c.Store.Commit(expected, events, state)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.held, c.wrote = nil, ""
+	c.gen++
 	switch {
 	case err == nil && c.warm && c.head == expected:
-		c.events = append(slices.Clip(c.events), events...)
-		c.head = HeadOf(c.events)
-	case err != nil && !errors.Is(err, ErrStaleHead):
-		c.events, c.head, c.warm = nil, Head{}, false
+		c.extend(events)
+		if state != nil {
+			c.wrote = state.Integrity
+		}
+	case err == nil, errors.Is(err, ErrStaleHead), errors.As(err, new(*ItemMismatch)):
+	default:
+		c.drop()
 	}
 	return err
 }

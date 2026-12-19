@@ -377,6 +377,7 @@ func TestTrainTestedRecordsAnUnchangedWaitOnce(t *testing.T) {
 	n = events()
 	// The wait reaches its bound (moved back, so the train lease holds).
 	if err := f.update(func(s *State) error {
+		s.touch(c.ID)
 		s.Items[c.ID].CheckWait.Since = now.Add(-WaitBound - time.Second)
 		return nil
 	}); err != nil {

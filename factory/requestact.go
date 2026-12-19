@@ -233,6 +233,7 @@ func (s *State) releaseAnswered(actor string, it *Item, answer string) error {
 	if linked == nil || linked.CheckWait == nil || linked.CheckWait.Gate != "andon" || linked.CheckWait.Cause != it.ID {
 		return nil
 	}
+	s.touch(linked.ID)
 	linked.CheckWait = nil
 	if a.Revision != "" {
 		return s.answerRiskAndon(actor, it, answer)

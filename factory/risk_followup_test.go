@@ -40,6 +40,7 @@ func TestRiskFollowupAC1AStaleAssessingDigestIsRefused(t *testing.T) {
 	}
 	s, a, attempts := assessmentOf(t, f, r.ID, "normal")
 	if err := f.update(func(s *State) error {
+		s.touch(r.ID)
 		s.Items[r.ID].SourceDigest = "0000000000000000000000000000000000000000000000000000000000000000"
 		return nil
 	}); err != nil {

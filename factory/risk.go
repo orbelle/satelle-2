@@ -401,6 +401,7 @@ func (s *State) openRiskAndon(it *Item, flow kernel.Flow, revision, policy, appr
 		"item": it.ID, "asker": "satelle", "revision": revision, "station": it.Station, "risk": it.Assessed.Level, "approver": approver,
 	}))
 	s.record("satelle", "request.screened", id, "", mustJSON(map[string]any{"verdict": "forward", "screener": "unscreened", "unscreened": true, "family": ""}))
+	s.touch(it.ID)
 	it.Revision, it.ApprovedBy = revision, approver
 	it.CheckWait = &CheckWait{Gate: "andon", Cause: id, Revision: revision, Policy: policy}
 	return nil

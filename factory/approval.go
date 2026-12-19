@@ -476,6 +476,7 @@ func (s *State) trainUntraceable(it *Item, st kernel.Station, step TrainStep, re
 		"commits": step.Commits,
 	}))
 	s.record("satelle", "request.screened", id, "", mustJSON(map[string]any{"verdict": "forward", "screener": "unscreened", "unscreened": true, "family": ""}))
+	s.touch(it.ID)
 	it.CheckWait = &CheckWait{Gate: "andon", Cause: id, Revision: step.Base, Policy: s.Policy.Revision}
 	return nil
 }

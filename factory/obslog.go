@@ -553,9 +553,12 @@ func lastAnchor(events []Event) (Anchor, time.Time, bool) {
 // or AnchorLines or more lines behind (always, when none exists yet). A log
 // it cannot read is left for doctor: anchoring never blocks a command.
 func anchorObservations(s *State, log ObservationLog) {
-	prev, at, ok := lastAnchor(s.Events)
 	n, hash, err := log.ObservationTail()
-	if err != nil || n <= prev.Line {
+	if err != nil || n == 0 {
+		return
+	}
+	prev, at, ok := lastAnchor(s.Events[:s.scanEvents().anchor])
+	if n <= prev.Line {
 		return
 	}
 	if ok && s.wallNow().Sub(at) < AnchorAge && n-prev.Line < AnchorLines {

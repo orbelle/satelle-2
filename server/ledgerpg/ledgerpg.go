@@ -10,11 +10,13 @@ package ledgerpg
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -436,6 +438,24 @@ func (s *Store) Serialize(fn func() error) error {
 	return fn()
 }
 
+func (s *Store) ProbeHead() (factory.Head, error) {
+	id, err := s.ready()
+	if err != nil {
+		return factory.Head{}, err
+	}
+	c, cancel := ctx()
+	defer cancel()
+	var head factory.Head
+	err = s.db.pool.QueryRow(c, `SELECT seq, hash FROM hub_heads WHERE factory = $1`, id).Scan(&head.Seq, &head.Hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return factory.Head{}, ErrNoLedger
+	}
+	if err != nil {
+		return factory.Head{}, s.db.fail("probe the head of "+id, err)
+	}
+	return head, nil
+}
+
 func (s *Store) LoadHead() (factory.Head, *factory.State, error) {
 	id, err := s.ready()
 	if err != nil {
@@ -536,7 +556,21 @@ func (s *Store) readEvents(c context.Context, id string, after uint64, limit int
 // factory.ErrStaleHead. A zero expected head creates the factory, named by
 // the state's hub ID. After commit the append is announced on Channel.
 func (s *Store) Commit(expected factory.Head, events []factory.Event, state *factory.State) error {
-	if err := factory.CheckCommit(expected, events, state); err != nil {
+	body, err := factory.EncodeCommit(expected, events, state)
+	if err != nil {
+		command := "no event"
+		if len(events) > 0 {
+			ops := make([]string, len(events))
+			for i, e := range events {
+				ops[i] = e.Operation
+			}
+			command = strings.Join(ops, ", ")
+		}
+		factoryID := s.ID()
+		if state != nil {
+			factoryID = cmp.Or(factoryID, state.HubID)
+		}
+		s.db.logf("ledger: refused a commit to factory %s by the command (%s): %v", factoryID, command, err)
 		return err
 	}
 	if len(events) == 0 {
@@ -556,14 +590,7 @@ func (s *Store) Commit(expected factory.Head, events []factory.Event, state *fac
 			return fmt.Errorf("commit: the store holds factory %s, the genesis is %s", bound, state.HubID)
 		}
 		id = state.HubID
-	} else {
-		var err error
-		if id, err = s.ready(); err != nil {
-			return err
-		}
-	}
-	body, err := json.Marshal(state)
-	if err != nil {
+	} else if id, err = s.ready(); err != nil {
 		return err
 	}
 	c, cancel := ctx()

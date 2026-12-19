@@ -18,7 +18,7 @@ func (cfg Config) flowFor(repo string) kernel.Flow {
 
 // Repository workflows use the common ledger and worker protocol, but have
 // no dependency on a forge, delivery actions, a review role or a goal.
-func validateWorkflows(s *State) error {
+func validateWorkflows(s *State, items map[string]*Item) error {
 	cfg := s.Config
 	if len(cfg.Workflows) == 0 {
 		return errors.New("config.Workflows: declare a workflow for each participating repository")
@@ -44,7 +44,7 @@ func validateWorkflows(s *State) error {
 			}
 		}
 	}
-	for id, it := range s.Items {
+	for id, it := range items {
 		if it == nil || id == "" || it.ID != id {
 			return fmt.Errorf("invalid item %q", id)
 		}
