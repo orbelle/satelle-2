@@ -219,16 +219,18 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 	case v.Requests:
 		lines = append(lines, row{})
 		footer = "Tab views  arrows select  Enter details  a approve  d deny  o option  m mine/all  q quit"
-		v.Selected = max(0, min(v.Selected, len(f.Approvals)-1))
+		reqs := Needs(f)
+		v.Selected = max(0, min(v.Selected, len(reqs)-1))
 		selected := 0
-		for i, a := range f.Approvals {
+		if len(reqs) > 0 {
+			body = append(body, styled(bold, needsHeading(reqs)))
+		}
+		cols := needLayout(reqs, f.At)
+		for i, a := range reqs {
 			if i == v.Selected {
 				selected = len(body)
 			}
-			body = append(body, row{text: cursor(i == v.Selected) + a.ID + " " + a.Kind + " " + a.Item + " " + a.Question})
-			for _, e := range a.Evidence {
-				body = append(body, plain(indentWrap("    "+e, width, detailIndent)...)...)
-			}
+			body = append(body, cols.line(a, f.At, i == v.Selected))
 		}
 		var notice []row
 		if v.Notice != "" {
@@ -237,10 +239,10 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 		if len(body) == 0 {
 			body = append(body, row{text: "No pending requests"})
 		} else if v.Detail {
-			body = plain(requestDetail(f.Approvals[v.Selected], v.Option, width)...)
+			body = plain(requestDetail(reqs[v.Selected], v.Option, width)...)
 		} else {
 			var wrapped []string
-			for _, line := range requestExtra(f.Approvals[v.Selected], v.Option) {
+			for _, line := range requestExtra(reqs[v.Selected], v.Option) {
 				wrapped = append(wrapped, wrap(line, width)...)
 			}
 			extra := plain(wrapped...)
@@ -572,7 +574,10 @@ func optionIndex(a frame.Approval, option int) int {
 }
 
 func requestDetail(a frame.Approval, option, width int) []string {
-	body := wrap(a.ID+"  "+a.Kind+"  "+a.Item, width)
+	body := wrap(a.ID+"  "+needKind(a)+" ("+a.Kind+")  "+a.Item, width)
+	if a.Asker != "" {
+		body = append(body, wrap("Asked by "+a.Asker+" at "+cmp.Or(a.Raised, "-"), width)...)
+	}
 	body = append(body, wrap(a.Question, width)...)
 	for _, e := range a.Evidence {
 		body = append(body, wrap("  "+e, width)...)
@@ -807,10 +812,10 @@ func raisedBy(s frame.Story) string {
 func findingLines(s frame.Story, width int) []string {
 	var lines []string
 	for _, finding := range s.Findings {
-		lines = append(lines, wrapList("    finding: "+finding, width, detailIndent)...)
+		lines = append(lines, clip("    finding: "+finding, width))
 	}
 	for _, risk := range s.Risk {
-		lines = append(lines, wrapList("    "+strings.TrimSpace(risk), width, detailIndent)...)
+		lines = append(lines, clip("    "+strings.TrimSpace(risk), width))
 	}
 	return lines
 }

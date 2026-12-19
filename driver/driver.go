@@ -710,6 +710,8 @@ func (d *Driver) sweep(ctx context.Context) error {
 				continue
 			}
 			d.checks(ctx, s, it, st)
+		case st.Command != "" && !st.Performed() && d.reconcilePolicy(s, it):
+			continue
 		case st.Performed() && !st.Worktree:
 			d.hold(it, "an agent station that writes no tree presents with satelle attach, which is not built yet")
 		case st.Performed():

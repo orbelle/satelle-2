@@ -183,8 +183,8 @@ Setup
                                                    --plan also previews each item migration policy apply would make
                                                    (would migrate ITEM WORKFLOW/OLD -> NEW), or the error that would
                                                    refuse the apply, against the ledger's items in flight, and the
-                                                   driver's post-apply reconciliation of items at a judge or approval
-                                                   station: would route back ITEM WORKFLOW/STATION -> TARGET: REASON
+                                                   driver's post-apply reconciliation of items at a judge, approval
+                                                   or land station: would route back ITEM WORKFLOW/STATION -> TARGET: REASON
                                                    and would re-present ITEM WORKFLOW/STATION REV (satelle help workflows)
     satelle validate --candidate PATH [--rev REV] [--control DIR] [--base REV]
                                                    fail (exit 2) when the satelle at PATH reports an error on the
@@ -645,9 +645,14 @@ Read
                                                    progress, held items with their reason, waiting
                                                    approvals and the next 5 queued stories; parked,
                                                    done and the rest of the queue are counts (browse
-                                                   them with satelle story list). Requests lists
-                                                   forwarded requests with question and evidence; the
-                                                   selected one shows its act. a approves (running the
+                                                   them with satelle story list). Requests is the
+                                                   Needs-you list: one line per forwarded request
+                                                   (decide, to do or FYI, its item, who asked, its age
+                                                   and its question), newest first, under a count per
+                                                   kind; Enter shows its evidence whole and the
+                                                   selected one shows its act. A finding is one line
+                                                   cut to the width; Enter on its story shows it whole.
+                                                   a approves (running the
                                                    act as the OS user's person, recorded with the
                                                    answer), d denies, o steps a decision's options;
                                                    refused in an agent session, without a terminal and

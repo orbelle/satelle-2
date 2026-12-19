@@ -345,6 +345,14 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	result := fn(s)
 	var stop refusal
 	if result != nil && !errors.As(result, &stop) {
+		keep = incremental && s.unchangedSince(head, before, core)
+		if keep && whole != nil && (!bytes.Equal(sealedBytes(s), whole) || ledger.Verify(s.Events) != nil) {
+			keep = false
+			if d, ok := store.(interface{ Drop() }); ok {
+				d.Drop()
+			}
+			return nil, fmt.Errorf("audit: the command was refused (%w) after changing the state or its chain without naming or marking what it changed", result)
+		}
 		return nil, result
 	}
 	if s.obs != nil {
@@ -780,8 +788,10 @@ func (c *CachedLedger) loadFull() (*State, Head, error) {
 }
 
 func (c *CachedLedger) load() (*State, Head, error) {
-	c.gen, c.wrote = c.gen+1, ""
 	head, s, err := c.Store.LoadHead()
+	if err != nil || !c.warm || head != c.head || !headMovesWithState(c.Store) {
+		c.gen, c.wrote = c.gen+1, ""
+	}
 	if err != nil {
 		return nil, Head{}, err
 	}
