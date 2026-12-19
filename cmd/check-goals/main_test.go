@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -194,5 +196,91 @@ func TestReportsEveryProblem(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+const greenStream = `{"Action":"pass","Package":"github.com/orbelle/satelle/v2/kernel","Test":"TestRule"}
+{"Action":"pass","Package":"github.com/orbelle/satelle/v2/integration","Test":"TestFlow"}
+{"Action":"pass","Package":"github.com/orbelle/satelle/v2/acceptance","Test":"TestG01"}
+{"Action":"run","Package":"github.com/orbelle/satelle/v2/factory","Test":"TestAC3SQLiteCommitHelper"}
+{"Action":"pass","Package":"github.com/orbelle/satelle/v2/factory","Test":"TestAC3SQLiteCommitHelper"}
+{"Action":"pass","Package":"github.com/orbelle/satelle/v2/factory","Test":"TestAC6ImportCrashHelper"}
+{"Action":"pass","Package":"github.com/orbelle/satelle/v2/factory"}
+`
+
+func noTestFilesPackage(pkg string) string {
+	path := "github.com/orbelle/satelle/v2/" + pkg
+	return `{"Action":"start","Package":"` + path + `"}
+{"Action":"output","Package":"` + path + `","Output":"?   \t` + path + `\t[no test files]\n"}
+{"Action":"skip","Package":"` + path + `","Elapsed":0}
+`
+}
+
+func TestAC1GreenRunWithPackagesWithoutTestFilesPasses(t *testing.T) {
+	input := greenStream + noTestFilesPackage("internal/flowfixture") + noTestFilesPackage("replica/replicadb") + noTestFilesPackage("server/intake")
+	var report bytes.Buffer
+	if err := check([]string{"G01"}, strings.NewReader(input), &report); err != nil {
+		t.Fatalf("a green run blocked: %v\n%s", err, report.String())
+	}
+}
+
+func TestAC1HelpersPassWithoutTheirParentEnvironment(t *testing.T) {
+	cmd := exec.Command("go", "test", "-count=1", "-json", "-run", "^(TestAC3SQLiteCommitHelper|TestAC6ImportCrashHelper)$", "../../factory")
+	cmd.Env = append(os.Environ(), "SATELLE_SQLITE_CHILD=", "SATELLE_IMPORT_CRASH=")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go test: %v\n%s", err, out)
+	}
+	passed := map[string]bool{}
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for dec.More() {
+		var e struct{ Action, Test string }
+		if err := dec.Decode(&e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Action == "skip" {
+			t.Fatalf("a helper skipped: %s\n%s", e.Test, out)
+		}
+		if e.Action == "pass" && e.Test != "" {
+			passed[e.Test] = true
+		}
+	}
+	if !passed["TestAC3SQLiteCommitHelper"] || !passed["TestAC6ImportCrashHelper"] {
+		t.Fatalf("helpers did not pass: %v\n%s", passed, out)
+	}
+}
+
+func TestAC2SkippedTestForAMissingDependencyBlocks(t *testing.T) {
+	input := greenStream + noTestFilesPackage("server/intake") +
+		`{"Action":"output","Package":"github.com/orbelle/satelle/v2/store","Test":"TestPostgres","Output":"    store_test.go:12: no database\n"}
+{"Action":"skip","Package":"github.com/orbelle/satelle/v2/store","Test":"TestPostgres"}
+{"Action":"pass","Package":"github.com/orbelle/satelle/v2/store"}
+`
+	err := check([]string{"G01"}, strings.NewReader(input), io.Discard)
+	if err == nil {
+		t.Fatal("a skipped test did not block")
+	}
+	if want := "1 skipped or failed:\nskip: github.com/orbelle/satelle/v2/store TestPostgres"; err.Error() != want {
+		t.Fatalf("error:\n%v\nwant:\n%s", err, want)
+	}
+}
+
+func TestAC2PackageSkipWithoutNoTestFilesStillBlocks(t *testing.T) {
+	input := greenStream + `{"Action":"skip","Package":"github.com/orbelle/satelle/v2/forge"}` + "\n"
+	err := check([]string{"G01"}, strings.NewReader(input), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "skip: github.com/orbelle/satelle/v2/forge") {
+		t.Fatalf("an unexplained package skip: %v", err)
+	}
+}
+
+func TestAC3FailedTestBlocksAndIsNamed(t *testing.T) {
+	input := greenStream + noTestFilesPackage("server/intake") +
+		`{"Action":"fail","Package":"github.com/orbelle/satelle/v2/kernel","Test":"TestRule"}
+{"Action":"fail","Package":"github.com/orbelle/satelle/v2/kernel"}
+`
+	err := check([]string{"G01"}, strings.NewReader(input), io.Discard)
+	want := "2 skipped or failed:\nfail: github.com/orbelle/satelle/v2/kernel\nfail: github.com/orbelle/satelle/v2/kernel TestRule"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error:\n%v\nwant:\n%s", err, want)
 	}
 }
