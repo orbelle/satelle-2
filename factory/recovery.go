@@ -182,6 +182,7 @@ func (f *Factory) RecordRecovery(actor, id string, r Recovery) (*Item, error) {
 		s.record(actor, OpStoryRecovered, id, station, mustJSON(r))
 		it.Hold, it.CheckWait, it.Lease = nil, nil, nil
 		it.Done, it.Revision = true, r.Merged
+		s.recordLanding(it.Member, r.Merged, false)
 		if flow, ok := s.Policy.Workflow(it.Workflow); ok && station != "" {
 			it.Route = Route(flow)
 		}

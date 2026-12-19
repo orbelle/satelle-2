@@ -2,6 +2,7 @@ package factory
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,6 +66,30 @@ func TestAC3ARecoveryRecordedByTheDriverMarksTheStoryDoneAtTheMergeWithItsEvents
 	}
 	if s, _ = f.Snapshot(); len(s.Events) != before+2 {
 		t.Fatalf("AC3: a resent recovery recorded %d more events", len(s.Events)-before-2)
+	}
+}
+
+func TestAC3ARecoveredMergeIsATraceableLandingBesideEarlierOnes(t *testing.T) {
+	f, id := recoveryFixture(t)
+	earlier := raiseStory(t, f, "landed before the recovery")
+	const landedSHA = "4444444444444444444444444444444444444444"
+	if err := f.Park("bob", earlier, "merged by a PR"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.CloseStory("bob", earlier, landedSHA, "merged by a PR"); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := f.Snapshot()
+	member := s.Items[id].Member
+	if got := s.TraceableMains(member); !slices.Contains(got, landedSHA) || slices.Contains(got, mergedSHA) {
+		t.Fatalf("AC3: before the recovery the traceable mains are %v", got)
+	}
+	if _, err := f.RecordRecovery("driver-a", id, recoveryOf(id)); err != nil {
+		t.Fatal(err)
+	}
+	s, _ = f.Snapshot()
+	if got := s.TraceableMains(member); !slices.Contains(got, landedSHA) || !slices.Contains(got, mergedSHA) {
+		t.Fatalf("AC3: the recovery's merge is not a traceable landing of %s: %v", member, got)
 	}
 }
 
