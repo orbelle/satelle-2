@@ -121,10 +121,6 @@ func writeStory(b *strings.Builder, item *factory.Item) {
 
 func (x *suite) inputs(ctx context.Context, repo string, r *review, previous factory.CheckResult, checks []factory.CheckResult) (string, error) {
 	item, result := x.item, r.result
-	diff, err := gate.Diff(ctx, repo, result.Base, result.Revision)
-	if err != nil {
-		return "", err
-	}
 	var b strings.Builder
 	var parts kernel.Start
 	from := 0
@@ -138,13 +134,11 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 		b.WriteString(c)
 	}
 	end(kernel.PartConstitution)
-	switch {
-	case result.Kind == "approval" && r.reviews:
-		b.WriteString(reviewingApprover)
-	case result.Kind == "approval":
+	if result.Kind == "approval" {
 		// The approver is not a second code reviewer (x01 D8): it decides
 		// whether the presentation may go on, on the station's evidence.
-		b.WriteString(approverOnly)
+		b.WriteString("You are the approver of this station, not a second code reviewer. Decide whether this presentation may go on: " +
+			"weigh the check evidence below and the frozen criteria, and raise a finding only for a reason it may not.\n")
 	}
 	if result.Kind == "approval" && len(x.weakening) > 0 {
 		// The approver sees why it is one of two (SPEC 13).
@@ -175,6 +169,22 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 			fmt.Fprintf(&b, "Output of %s (its last %d bytes at most):\n%s\n", c.Gate, tail, out)
 		}
 	}
+	res, resolving, err := x.resolution(ctx, repo, r)
+	if err != nil {
+		return "", err
+	}
+	if resolving {
+		begin()
+		res.write(&b, result.Revision)
+		end(kernel.PartDiff)
+		r.resolves, r.result.Resolves = &res, res.pass.Revision
+		r.parts = parts
+		return b.String(), nil
+	}
+	diff, err := gate.Diff(ctx, repo, result.Base, result.Revision)
+	if err != nil {
+		return "", err
+	}
 	begin()
 	fmt.Fprintf(&b, "Diff %s..%s:\n%s\n", result.Base, result.Revision, diff)
 	end(kernel.PartDiff)
@@ -197,13 +207,6 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 	r.parts = parts
 	return b.String(), nil
 }
-
-const approverOnly = "You are the approver of this station, not a second code reviewer. Decide whether this presentation may go on: " +
-	"weigh the check evidence below and the frozen criteria, and raise a finding only for a reason it may not.\n"
-
-const reviewingApprover = "You are the code reviewer and the approver of this station, its one review of this revision. " +
-	"Review the diff below with the review skill against the frozen criteria and the check evidence, raise a finding for each defect that blocks, " +
-	"and approve only when none does.\n"
 
 func (x *suite) panel(ctx context.Context, review *review, checks []factory.CheckResult) error {
 	r := &review.result
@@ -333,6 +336,9 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 		}
 		seated[seat(agent)] = true
 		blocking, deferred := scopeFindings(r.Round, vote.Findings)
+		if review.resolves != nil {
+			blocking, deferred = review.resolves.confine(blocking, deferred)
+		}
 		r.Findings = append(r.Findings, blocking...)
 		r.Deferred = append(r.Deferred, deferred...)
 		need--

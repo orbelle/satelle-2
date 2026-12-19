@@ -100,7 +100,12 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       check_caches = ["/var/tmp/factory/gocache"], check_cache_limit = "20G" (absolute cache directories the
       checks write, each kept under the limit: when none of the driver's checks or train passes runs, at most every
       10m, it removes a cache's least recently modified files until it fits and logs the bytes freed; units K, M,
-      G, T; no limit: nothing is trimmed; validate errors on a malformed limit or a relative cache path)
+      G, T; no limit: nothing is trimmed; validate errors on a malformed limit or a relative cache path),
+      gate_hosts = { unit = ["agents-host"] } (per gate resource, the hosts whose satelle serve runs the command
+      checks naming it: the first named host that is live runs a station's suite and records its results, with that
+      host as their origin; the primary and hosts not named run none while one is live, the primary records a wait
+      naming them while none is, and runs the suite itself once none has been live for a minute, the result's
+      fallback saying why; no gate_hosts: the primary runs every gate; satelle help gates, SLOTS)
     [flow] open_limit = 50 (the factory's limit on open work; a positive integer, validate errors at
       flow.open_limit on zero, a negative or a non-integer value; no [flow] table or no key: no limit, there is no
       default). Open is every story neither done nor cancelled, parked stories included. It applies to agent

@@ -280,7 +280,7 @@ func deferredFollowUps(results []CheckResult) []FollowUp {
 				continue
 			}
 			for _, f := range a.Findings {
-				if Deferred(r.Round, f) {
+				if Deferred(r.Round, f) || slices.ContainsFunc(r.Deferred, func(d Finding) bool { return d.ID == f.ID && d.Location == f.Location }) {
 					out = mergeFollowUp(out, FollowUp{Finding: f, Round: r.Round, Gates: []string{r.Gate}, Reviewers: []string{a.Agent}})
 				}
 			}

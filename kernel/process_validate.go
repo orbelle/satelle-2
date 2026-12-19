@@ -183,11 +183,17 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 			case "approval":
 				if auth != nil && !hasApprover(auth, performers, g.Role) {
 					out = append(out, diagnostic(file, at, fmt.Sprintf("role %q has no non-performing approver", g.Role), "no independent principal can approve this revision", "have a person grant the role to a distinct reviewer at the hub"))
-				} else if auth != nil && p.independentApprovers(st, g, families, auth) < max(1, g.Panel) {
-					out = append(out, diagnostic(file, at, "no-independent-check: approval lacks an independent reviewer agent", "the approval cannot run", "grant the role to an agent of another family in the roster"))
-				}
-				if p.ReviewingApproval(st, g) && reachable[name] && p.independentApprovers(st, g, families, auth) >= max(1, g.Panel) {
-					independent = true
+				} else if auth != nil {
+					_, roster := p.ReviewRoster(st, g)
+					legal := map[string]bool{}
+					for _, agent := range roster {
+						if !families[p.Agents[agent].Family] && agentHasRole(auth, agent, g.Role) {
+							legal[agent] = true
+						}
+					}
+					if len(legal) < max(1, g.Panel) {
+						out = append(out, diagnostic(file, at, "no-independent-check: approval lacks an independent reviewer agent", "the approval cannot run", "grant the role to an agent of another family in the roster"))
+					}
 				}
 			}
 		}
@@ -446,17 +452,6 @@ func (p Process) diagnoseSelection(file, loc string, f Flow, st Station) Diagnos
 		}
 	}
 	return Diagnostics{diagnostic(file, loc+field, fmt.Sprintf("undeclared %s station %q", kind, target), "the candidate cannot select or return the item", "name a station on the selected workflow")}
-}
-
-func (p Process) independentApprovers(st Station, g Gate, families map[string]bool, auth Authority) int {
-	_, roster := p.ReviewRoster(st, g)
-	legal := map[string]bool{}
-	for _, agent := range roster {
-		if !families[p.Agents[agent].Family] && (auth == nil || agentHasRole(auth, agent, g.Role)) {
-			legal[agent] = true
-		}
-	}
-	return len(legal)
 }
 
 func agentHasRole(auth Authority, agent, role string) bool {
