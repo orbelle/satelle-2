@@ -318,7 +318,7 @@ func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.
 	r.skillName = g.Skill
 	if g.Skill == "" && g.Kind == "approval" {
 		r.skillName = policy.DefaultApprovalSkillName
-		if r.skill, err = policy.DefaultApprovalSkill(); err != nil {
+		if r.skill, err = x.p.ApprovalSkill(x.control); err != nil {
 			return r, err
 		}
 	}

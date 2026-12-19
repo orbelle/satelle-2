@@ -2,6 +2,7 @@ package judge
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -88,5 +89,37 @@ func TestAC3AnApprovalGateWithNoSkillHoldsTheDefaultApprovalSkillWithTodaysWordi
 	}
 	if strings.Count(input, todaysApproverWording) != 1 {
 		t.Fatalf("AC3: today's wording appears %d times, want once:\n%s", strings.Count(input, todaysApproverWording), input)
+	}
+}
+
+func TestAC3AnApprovalGateWithNoSkillHoldsTheAppliedPolicysApprovalSkillOverTheShippedCopy(t *testing.T) {
+	x, _ := reviewingApprovalSuite(t, nil)
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=Test", "-c", "user.email=test@example.org"}, args...)...)
+		cmd.Dir = x.control
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatal(err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	const owned = "Approve when the factory's own approval skill says so.\n"
+	if err := os.WriteFile(filepath.Join(x.control, ".satelle", "skills", policy.DefaultApprovalSkillName+".md"), []byte(owned), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-q", "-m", "approval skill")
+	rev := git("rev-parse", "HEAD")
+	x.p.Revision = rev
+	r, input := x.approvalPrompt(t, rev, kernel.Gate{Kind: "approval", Role: "reviewer", Roster: "code-review"})
+	if r.def.Skill != "" || r.skillName != policy.DefaultApprovalSkillName {
+		t.Fatalf("AC3: a role-only approval took skill %q named %q", r.def.Skill, r.skillName)
+	}
+	if !strings.Contains(input, "Review skill "+policy.DefaultApprovalSkillName+":\n"+owned) {
+		t.Fatalf("AC3: the prompt does not hold the applied policy's approval skill:\n%s", input)
+	}
+	if strings.Contains(input, todaysApproverWording) {
+		t.Fatalf("AC3: the shipped approval skill displaced the applied policy's:\n%s", input)
 	}
 }
