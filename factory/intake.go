@@ -753,6 +753,7 @@ func (f *Factory) RecordDone(actor, id, revision string) (*Item, error) {
 
 func markDone(s *State, actor string, it *Item, revision string) {
 	it.Done, it.Revision = true, revision
+	s.recordLanding(it.Member, revision, false)
 	if flow, ok := s.Policy.Workflow(it.Workflow); ok && it.Station != "" {
 		it.Route = Route(flow)
 	}

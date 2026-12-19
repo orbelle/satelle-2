@@ -231,6 +231,9 @@ func (f *Factory) RecordAct(actor, id string, out ActOutcome) ([]ActEvent, error
 func (s *State) releaseAnswered(actor string, it *Item, answer string) error {
 	a := it.Andon
 	linked := s.Items[a.Item]
+	if linked != nil && a.Cause == FailureUntraceable && approvedAnswer(answer) {
+		s.recordLanding(linked.Member, a.Revision, false)
+	}
 	if linked == nil || linked.CheckWait == nil || linked.CheckWait.Gate != "andon" || linked.CheckWait.Cause != it.ID {
 		return nil
 	}

@@ -21,6 +21,12 @@ station or a branch; any workflow may compose the same actions. satelle serve dr
              own, KIND/ITEM-REVISION (derived by the ledger, never named by a caller, never moved or forced once
              pushed), so any machine can resume, and records the base, the revision, the ref and the members. An item
              that conflicts, or whose revision cannot be fetched, is extracted at once (no round counted).
+             Before it builds, every commit on the member main must be reachable from a recorded landing: the
+             train's last landing, a revision recorded by story close --landed, story done or story cancel
+             --landed-at, or a main a person accepted. A commit none of them reaches is an untraceable change: the
+             candidate is held (or waits, where a risk level's at_approval is andon) and one request asks the
+             owner at once, naming the member, the commits and the act that accepts them (satelle unpark
+             CANDIDATE); no second request is raised for the same main.
     gates    the station's check gates run on the candidate revision exactly as on a story, each in a fresh detached
              checkout of the member checkout under the driver's temp directory ($TMPDIR/satelle-check-*/tree, removed
              when the gate ends); the evidence names the candidate revision, its base, each member's revision and the
