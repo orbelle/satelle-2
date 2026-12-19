@@ -470,6 +470,15 @@ type HeadProber interface {
 
 func (f *Factory) Head() (Head, error) { return probeHead(f.ledger()) }
 
+type HeadMovesWithState interface {
+	HeadMovesWithState() bool
+}
+
+func headMovesWithState(store LedgerStore) bool {
+	m, ok := store.(HeadMovesWithState)
+	return ok && m.HeadMovesWithState()
+}
+
 func probeHead(store LedgerStore) (Head, error) {
 	if p, ok := store.(headProber); ok {
 		return p.probeHead()
@@ -746,6 +755,8 @@ func (c *CachedLedger) LoadHead() (Head, *State, error) { return c.Store.LoadHea
 
 func (c *CachedLedger) probeHead() (Head, error) { return probeHead(c.Store) }
 
+func (c *CachedLedger) HeadMovesWithState() bool { return headMovesWithState(c.Store) }
+
 func (c *CachedLedger) ReadEvents(after uint64, limit int) ([]Event, error) {
 	return c.Store.ReadEvents(after, limit)
 }
@@ -898,6 +909,14 @@ func (c *CachedLedger) Serialize(fn func() error) error {
 
 func (c *CachedLedger) Commit(expected Head, events []Event, state *State) error {
 	err := c.Store.Commit(expected, events, state)
+	c.committed(expected, events, state, err)
+	if err == nil {
+		heldWrote(c, expected, events, state)
+	}
+	return err
+}
+
+func (c *CachedLedger) committed(expected Head, events []Event, state *State, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.held, c.wrote = nil, ""
@@ -912,5 +931,4 @@ func (c *CachedLedger) Commit(expected Head, events []Event, state *State) error
 	default:
 		c.drop()
 	}
-	return err
 }
