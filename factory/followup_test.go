@@ -522,3 +522,13 @@ func TestFollowUpAC2AReducedStateKeepsAnActiveItemsPendingFollowUps(t *testing.T
 		t.Fatalf("AC2: a reduced state's pending follow-ups %+v, want %+v", got, full)
 	}
 }
+
+func TestFollowUpAC1AFindingOutsideAResolutionReviewIsAFollowUpWhenItPasses(t *testing.T) {
+	outside := Finding{ID: "bug", Location: "feature.go:4", Text: "outside the resolution", Scope: "introduced"}
+	r := CheckResult{Gate: "cold", Kind: "judge", Result: "pass", Round: 1, Resolves: revB, Deferred: []Finding{outside},
+		Reviews: []ReviewAttempt{{Agent: "gemini", Result: "reject", Findings: []Finding{outside}}}}
+	got := deferredFollowUps([]CheckResult{r})
+	if len(got) != 1 || got[0].Finding.Location != outside.Location || !slices.Equal(got[0].Reviewers, []string{"gemini"}) || !slices.Equal(got[0].Gates, []string{"cold"}) {
+		t.Fatalf("AC1: a finding the resolution review set aside was dropped on pass: %+v", got)
+	}
+}
