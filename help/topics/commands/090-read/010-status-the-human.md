@@ -1,0 +1,18 @@
+    satelle status                                 the human monitor frame: the header satelle tui shows and
+                                                   every field it leaves out (the member, the driver build line,
+                                                   reload, backups, every agent, the deferred stories, velocity,
+                                                   stale items, flakes and substrate bytes); lists
+                                                   active and held release candidates below the stories. A primary
+                                                   line names the driver lease's holder: host, epoch, principal and
+                                                   build (--json: primary). A driver
+                                                   line under the header shows the build satelle serve runs on this
+                                                   host (version, commit, build kind release or dev, running or not,
+                                                   from .satelle/runtime/driver.json), how many releases it is behind
+                                                   the latest published release and which (latest release unknown
+                                                   with no network), and whether the member's main is ahead of
+                                                   it: [driver] member, else the member whose checkout
+                                                   holds the build's commit (or the last landing's); main is the
+                                                   most advanced of the last landed revision and the checkout's
+                                                   origin/main and main (status never fetches). Build with make
+                                                   build (-X main.Commit) or go build in the repository
+                                                   (vcs.revision) to record the commit

@@ -7,10 +7,12 @@ package help
 import (
 	"embed"
 	"fmt"
+	"io/fs"
+	"path"
 	"strings"
 )
 
-//go:embed topics/*.md
+//go:embed topics/*.md topics/commands
 var files embed.FS
 
 // Order lists the topics as satelle help shows them.
@@ -31,13 +33,38 @@ func Lookup(name string) (Topic, bool) {
 	case "policy":
 		name = "kaikaku"
 	}
-	data, err := files.ReadFile("topics/" + name + ".md")
-	if err != nil || strings.ContainsAny(name, "/.") {
+	if name == "" || strings.ContainsAny(name, "/.") {
 		return Topic{}, false
 	}
-	body := string(data)
+	body, err := read(files, "topics/"+name)
+	if err != nil {
+		return Topic{}, false
+	}
 	summary, _, _ := strings.Cut(body, "\n")
 	return Topic{Name: name, Summary: summary, Body: body}, true
+}
+
+func read(fsys fs.FS, name string) (string, error) {
+	if data, err := fs.ReadFile(fsys, name+".md"); err == nil {
+		return string(data), nil
+	}
+	return Assemble(fsys, name)
+}
+
+func Assemble(fsys fs.FS, dir string) (string, error) {
+	var b strings.Builder
+	err := fs.WalkDir(fsys, dir, func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || path.Ext(name) != ".md" {
+			return err
+		}
+		data, err := fs.ReadFile(fsys, name)
+		b.Write(data)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return b.String(), nil
 }
 
 // Topics returns every topic in Order.
