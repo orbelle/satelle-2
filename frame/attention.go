@@ -18,6 +18,7 @@ const (
 	AttentionRequest     = "request"
 	AttentionStale       = "stale"
 	AttentionUnconfirmed = "unconfirmed"
+	AttentionCheck       = "check"
 )
 
 type Attention struct {
@@ -89,6 +90,14 @@ func AttentionOf(f Frame, now time.Time) []Attention {
 				Cause:   fmt.Sprintf("waiting %s past the factory's wait limit %s (%s)", x.Where, f.Flow.StaleAge, x.Station),
 				Command: x.Recovery})
 		}
+	}
+	for _, c := range f.Checks {
+		command := fmt.Sprintf("gh run view %d --log-failed", c.Run)
+		if c.Repo != "" {
+			command = fmt.Sprintf("gh run view %d --repo %s --log-failed", c.Run, c.Repo)
+		}
+		add(Attention{ID: fmt.Sprintf("check-%d", c.Run), Kind: AttentionCheck, Since: rfc3339(c.At),
+			Cause: c.Line() + "; listed until a later " + c.Workflow + " run on " + c.Branch + " passes", Command: command})
 	}
 	for _, st := range f.Stories {
 		if st.Unconfirmed == nil {
