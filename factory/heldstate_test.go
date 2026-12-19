@@ -216,3 +216,99 @@ func TestACommandMarshalsNoWholeStateToDecideOrToSeal(t *testing.T) {
 		}
 	}
 }
+
+type probeHook struct {
+	*flatStore
+	probe func()
+}
+
+func (p *probeHook) ProbeHead() (Head, error) {
+	if hook := p.probe; hook != nil {
+		p.probe = nil
+		hook()
+	}
+	return p.flatStore.ProbeHead()
+}
+
+func hookedLedger(t *testing.T) (*Factory, *CachedLedger, *probeHook, *flatStore, []string) {
+	t.Helper()
+	f, store, ids := flatLedgerIn(t, 600)
+	c := f.Store.(*CachedLedger)
+	hook := &probeHook{flatStore: store}
+	c.Store = hook
+	if err := renewItem(f, ids[0], 1); err != nil {
+		t.Fatal(err)
+	}
+	if c.held == nil {
+		t.Fatal("the command did not leave its state held")
+	}
+	return f, c, hook, store, ids
+}
+
+func commitBeside(t *testing.T, c *CachedLedger, store *flatStore, id string) {
+	t.Helper()
+	s := storedState(t, store)
+	s.Items[id].Fields["beside"] = "written beside the held state"
+	if err := c.Commit(HeadOf(s.Events), nil, Sealed(s)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func besideOf(t *testing.T, f *Factory, id string) string {
+	t.Helper()
+	var seen string
+	if err := f.update(func(s *State) error {
+		seen = s.Items[id].Fields["beside"]
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return seen
+}
+
+func TestAPanicWhileProbingTheHeadLeavesTheCacheUsable(t *testing.T) {
+	f, c, hook, store, ids := hookedLedger(t)
+	hook.probe = func() { panic("the probe failed") }
+	var err error
+	panicked := func() (p any) {
+		defer func() { p = recover() }()
+		err = renewItem(f, ids[0], 2)
+		return nil
+	}()
+	if panicked == nil && err == nil {
+		t.Fatal("the command ran past a probe that panicked")
+	}
+	if c.lent {
+		t.Fatal("the probe's panic left the chain lent")
+	}
+	if err := renewItem(f, ids[0], 3); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedState(t, store).Items[ids[0]].Fields["renewed"]; got != "3" {
+		t.Fatalf("the command after the panic stored %q", got)
+	}
+}
+
+func TestACommitAtTheSameHeadWhileTheHeadIsProbedIsNotHiddenByTheHeldState(t *testing.T) {
+	f, c, hook, store, ids := hookedLedger(t)
+	hook.probe = func() { commitBeside(t, c, store, ids[1]) }
+	if got := besideOf(t, f, ids[1]); got == "" {
+		t.Fatal("a command ran on the state held before a commit made while it probed the head")
+	}
+}
+
+func TestACommitAtTheSameHeadWhileTheStateIsLentIsNotHiddenWhenItIsReturned(t *testing.T) {
+	f, c, _, store, ids := hookedLedger(t)
+	s, _, done, err := c.hold()
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitBeside(t, c, store, ids[1])
+	done(s, true)
+	if c.held != nil {
+		t.Fatal("a state lent before a commit was held again when it was returned")
+	}
+	if got := besideOf(t, f, ids[1]); got == "" {
+		t.Fatal("a command ran on the state lent before a commit at the same head")
+	}
+}

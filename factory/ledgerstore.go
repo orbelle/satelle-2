@@ -735,6 +735,8 @@ type CachedLedger struct {
 	warm   bool
 	held   *State
 	lent   bool
+	gen    uint64
+	wrote  string
 }
 
 // NewCachedLedger caches the chain of store.
@@ -757,6 +759,7 @@ func (c *CachedLedger) Drop() {
 
 func (c *CachedLedger) drop() {
 	c.events, c.head, c.warm, c.held = nil, Head{}, false, nil
+	c.gen++
 }
 
 func (c *CachedLedger) loadFull() (*State, Head, error) {
@@ -816,22 +819,13 @@ func (c *CachedLedger) extend(events []Event) {
 }
 
 func (c *CachedLedger) hold() (*State, Head, func(*State, bool), error) {
+	if s, head, gen, err := c.holdAtHead(); err != nil {
+		return nil, Head{}, nil, err
+	} else if s != nil {
+		return s, head, c.returnedAt(gen), nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if held, at := c.held, c.head; held != nil && !c.lent {
-		c.held, c.lent = nil, true
-		c.mu.Unlock()
-		head, err := probeHead(c.Store)
-		c.mu.Lock()
-		c.lent = false
-		if err != nil {
-			return nil, Head{}, nil, err
-		}
-		if head == at && c.warm && c.head == at {
-			held.Events = c.lend()
-			return held, head, c.returned, nil
-		}
-	}
 	c.held = nil
 	s, head, err := c.load()
 	if err != nil {
@@ -841,7 +835,33 @@ func (c *CachedLedger) hold() (*State, Head, func(*State, bool), error) {
 		return s, head, func(*State, bool) {}, nil
 	}
 	s.Events = c.lend()
-	return s, head, c.returned, nil
+	return s, head, c.returnedAt(c.gen), nil
+}
+
+func (c *CachedLedger) holdAtHead() (s *State, head Head, gen uint64, err error) {
+	c.mu.Lock()
+	held, at := c.held, c.head
+	gen = c.gen
+	if held == nil || c.lent {
+		c.mu.Unlock()
+		return nil, Head{}, gen, nil
+	}
+	c.held, c.lent = nil, true
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.lent = false
+		if s == nil || c.gen != gen || !c.warm || c.head != at {
+			s = nil
+			return
+		}
+		s.Events = c.lend()
+	}()
+	if head, err = probeHead(c.Store); err == nil && head == at {
+		s = held
+	}
+	return s, head, gen, err
 }
 
 const chainSlack = 256
@@ -854,13 +874,16 @@ func (c *CachedLedger) lend() []Event {
 	return c.events
 }
 
-func (c *CachedLedger) returned(s *State, keep bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.lent = false
-	if keep && c.warm && s.Sequence == c.head.Seq && HeadOf(s.Events) == c.head {
-		s.origin, s.clock, s.entropy, s.obs, s.reduced, s.marked = Origin{}, nil, nil, nil, nil, nil
-		c.held = s
+func (c *CachedLedger) returnedAt(gen uint64) func(*State, bool) {
+	return func(s *State, keep bool) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.lent = false
+		unchanged := c.gen == gen || c.gen == gen+1 && c.wrote != "" && c.wrote == s.Integrity
+		if keep && unchanged && c.warm && s.Sequence == c.head.Seq && HeadOf(s.Events) == c.head {
+			s.origin, s.clock, s.entropy, s.obs, s.reduced, s.marked = Origin{}, nil, nil, nil, nil, nil
+			c.held = s
+		}
 	}
 }
 
@@ -876,10 +899,12 @@ func (c *CachedLedger) Commit(expected Head, events []Event, state *State) error
 	err := c.Store.Commit(expected, events, state)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.held = nil
+	c.held, c.wrote = nil, ""
+	c.gen++
 	switch {
 	case err == nil && c.warm && c.head == expected:
 		c.extend(events)
+		c.wrote = state.Integrity
 	case err == nil, errors.Is(err, ErrStaleHead), errors.As(err, new(*ItemMismatch)):
 	default:
 		c.drop()
