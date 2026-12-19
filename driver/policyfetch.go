@@ -33,6 +33,12 @@ func (d *Driver) policyWait(why string) {
 	}
 }
 
+func (d *Driver) waitingForPolicy() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.policyWaiting != ""
+}
+
 func fetchRevision(control, rev string) error {
 	env := []string{"GIT_TERMINAL_PROMPT=0"}
 	_, byRefs := gitx.Raw(control, env, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", controlRemote)

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gitx"
@@ -70,7 +71,14 @@ func TestAC2AJoinedServeThatCannotFetchTheAppliedRevisionWaitsOnceStartsNothingA
 		t.Fatal(err)
 	}
 
-	for range 3 {
+	m.d.RetryWait = time.Second
+	m.sweep(t, t.Context())
+	for range 2 {
+		next := m.d.Next()
+		if next.IsZero() || next.After(time.Now().Add(10*time.Second)) {
+			t.Fatalf("AC2: serve schedules no retry of the fetch (next sweep at %v)\n%s", next, m.log.String())
+		}
+		time.Sleep(time.Until(next))
 		m.sweep(t, t.Context())
 	}
 	log := m.log.String()
