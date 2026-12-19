@@ -274,7 +274,7 @@ func releaseDriverRepo(t *testing.T, srv *releaseServer, assets string) *driverF
 	return x
 }
 
-func TestAC7StatusDoctorAndSessionStartShowTheUpdate(t *testing.T) {
+func TestAC7StatusAndDoctorShowTheUpdateAndTheSessionStartDoesNot(t *testing.T) {
 	srv := bothReleases(t)
 	x := releaseDriverRepo(t, srv, olderAssets)
 	want := fmt.Sprintf("satelle %s is installed, %s is the latest release (2 versions behind); update with: satelle update", olderVersion, fixtureVersion)
@@ -286,8 +286,8 @@ func TestAC7StatusDoctorAndSessionStartShowTheUpdate(t *testing.T) {
 	}
 	code, out, errOut := x.c.exec(x.repo, strings.ReplaceAll(mustRead(t, filepath.Join("testdata", "claude", "session_start.json")), "__CWD__", jsonEscaped(x.repo)),
 		[]string{"CLAUDE_PROJECT_DIR=" + x.repo}, "hook", "claude", "SessionStart")
-	if code != 0 || !strings.Contains(out, want) {
-		t.Fatalf("AC7: the session-start context lacks %q: exit %d\n%s%s", want, code, out, errOut)
+	if code != 0 || strings.Contains(out, "is the latest release") {
+		t.Fatalf("AC3: the session-start context carries the update notice: exit %d\n%s%s", code, out, errOut)
 	}
 	latestAsked := func() int {
 		n := 0

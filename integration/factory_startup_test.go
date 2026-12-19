@@ -101,14 +101,14 @@ func TestAC3HostCheckFailuresAppearInDoctorAndStatusNeverInTheStartContext(t *te
 	}
 }
 
-func TestAC3OnACloneWithNoLedgerDoctorNamesSetupAsTheRepair(t *testing.T) {
+func TestAC3OnACloneWithNoLedgerDoctorAndStatusNameSetupAsTheRepair(t *testing.T) {
 	f := newHostFixture(t)
 	f.substrateHost()
 	checkout := f.freshHost("nuc")
 	runtime := filepath.Join(checkout, ".satelle", "runtime")
 
 	want := "Host check failed: ledger " + runtime + ": this checkout has no ledger and has joined no hub; repair: satelle factory setup."
-	f.failedIn(checkout, want, "doctor")
+	f.failedIn(checkout, want, "doctor", "status")
 	got, out := f.satelle(checkout, "serve", "--once")
 	if got != 2 || !strings.Contains(out, "(ledger "+runtime+": this checkout has no ledger and has joined no hub)") || !strings.Contains(out, "repair: satelle factory setup") {
 		t.Fatalf("serve in a clone with no ledger: exit %d\n%s", got, out)

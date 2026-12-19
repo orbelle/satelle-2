@@ -215,6 +215,9 @@ func run(ctx context.Context) error {
 			}
 			state, declaration, g, err := governedPaths(op)
 			if err != nil {
+				if op == "status" && !statusJSON && !statusRaw && !statusObserve {
+					return errors.Join(hostChecksWithoutLedger(os.Stdout, globals{dir: *dir}), err)
+				}
 				return err
 			}
 			*dir, project, member = state, filepath.Dir(state), g.member
