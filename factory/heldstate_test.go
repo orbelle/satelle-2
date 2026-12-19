@@ -312,26 +312,32 @@ func TestACommitAtTheSameHeadWhileTheStateIsLentIsNotHiddenWhenItIsReturned(t *t
 	}
 }
 
-func TestAStateLentBeforeADropIsNotHeldAgainAfterAReloadAtTheSameHead(t *testing.T) {
-	f, c, _, store, ids := hookedLedger(t)
-	s, _, done, err := c.hold()
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.Drop()
-	beside := storedState(t, store)
-	beside.Items[ids[1]].Fields["beside"] = "written beside the held state"
-	if err := store.Commit(HeadOf(beside.Events), nil, Sealed(beside)); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := c.loadFull(); err != nil {
-		t.Fatal(err)
-	}
-	done(s, true)
-	if c.held != nil {
-		t.Fatal("a state lent before a drop was held again after a reload at the same head")
-	}
-	if got := besideOf(t, f, ids[1]); got == "" {
-		t.Fatal("a command ran on the state lent before the drop")
+func TestAStateLentBeforeAReloadAtTheSameHeadIsNotHeldAgain(t *testing.T) {
+	for _, dropped := range []bool{true, false} {
+		t.Run(fmt.Sprintf("dropped=%v", dropped), func(t *testing.T) {
+			f, c, _, store, ids := hookedLedger(t)
+			s, _, done, err := c.hold()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dropped {
+				c.Drop()
+			}
+			beside := storedState(t, store)
+			beside.Items[ids[1]].Fields["beside"] = "written beside the held state"
+			if err := store.Commit(HeadOf(beside.Events), nil, Sealed(beside)); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := c.loadFull(); err != nil {
+				t.Fatal(err)
+			}
+			done(s, true)
+			if c.held != nil {
+				t.Fatal("a state lent before a reload was held again at the same head")
+			}
+			if got := besideOf(t, f, ids[1]); got == "" {
+				t.Fatal("a command ran on the state lent before the reload")
+			}
+		})
 	}
 }

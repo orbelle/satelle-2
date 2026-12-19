@@ -769,7 +769,7 @@ func (c *CachedLedger) loadFull() (*State, Head, error) {
 }
 
 func (c *CachedLedger) load() (*State, Head, error) {
-	c.gen++
+	c.gen, c.wrote = c.gen+1, ""
 	head, s, err := c.Store.LoadHead()
 	if err != nil {
 		return nil, Head{}, err
