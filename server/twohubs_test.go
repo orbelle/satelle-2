@@ -199,6 +199,7 @@ func TestTwoHubsDeviceSignInAC3(t *testing.T) {
 func TestTwoHubsCommitAtOnceAC4(t *testing.T) {
 	h := newTwoHubs(t)
 	ca, cb := h.client(h.ta), h.client(h.tb)
+	_, base := h.headRow(t)
 	for round := range 5 {
 		names := []string{fmt.Sprintf("a%d", round), fmt.Sprintf("b%d", round)}
 		reps := make([]hub.Reply, 2)
@@ -220,13 +221,19 @@ func TestTwoHubsCommitAtOnceAC4(t *testing.T) {
 				t.Fatalf("AC4: round %d, hub %d: %v", round, i, errs[i])
 			}
 		}
-		if reps[0].Position.Head.Seq == reps[1].Position.Head.Seq {
-			t.Fatalf("AC4: round %d: both commits at %d", round, reps[0].Position.Head.Seq)
-		}
 		events, head := h.headRow(t)
-		if events != head || head != max(reps[0].Position.Head.Seq, reps[1].Position.Head.Seq) {
-			t.Fatalf("AC4: round %d: %d events, head %d, replies at %d and %d", round, events, head, reps[0].Position.Head.Seq, reps[1].Position.Head.Seq)
+		if events != head || head != base+2 {
+			t.Fatalf("AC4: round %d: %d events, head %d, want %d", round, events, head, base+2)
 		}
+		for i, rep := range reps {
+			at := rep.Position.Head
+			var hash string
+			query(t, h.u, fmt.Sprintf(`SELECT hash FROM hub_events WHERE seq = %d`, at.Seq), &hash)
+			if at.Seq <= base || hash != at.Hash {
+				t.Fatalf("AC4: round %d: hub %d replied at %d %s, the chain holds %s there", round, i, at.Seq, at.Hash, hash)
+			}
+		}
+		base = head
 		for _, name := range names {
 			var n int
 			query(t, h.u, fmt.Sprintf(`SELECT count(*) FROM hub_events WHERE item = '%s'`, name), &n)
