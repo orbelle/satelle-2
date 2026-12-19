@@ -111,6 +111,9 @@ func serveMove(s liveServe, target, version string) string {
 		if r.Version == version {
 			return who + ": it runs " + version + " already"
 		}
+		if r.NoReload {
+			return fmt.Sprintf("%s: it has no binary reload, so it runs %s until it starts again: %s", who, cmp.Or(r.Version, "its build"), restartStep(s))
+		}
 		return fmt.Sprintf("%s: it reloads onto %s between sweeps through its binary reload ([driver] reload with binary, the default), its live sessions running on; satelle status there then shows driver %s", who, version, version)
 	}
 	return fmt.Sprintf("%s, not %s, so this update does not move it: %s", who, target, moveStep(s, target))
@@ -125,4 +128,11 @@ func moveStep(s liveServe, target string) string {
 		return fmt.Sprintf("run %s service install in %s (it points %s at %s and restarts it)", target, s.control, unit, target)
 	}
 	return fmt.Sprintf("run satelle serve --drain in %s, then start %s serve there once it has stopped", s.control, target)
+}
+
+func restartStep(s liveServe) string {
+	if s.unit != nil {
+		return fmt.Sprintf("run satelle service restart in %s", s.control)
+	}
+	return fmt.Sprintf("run satelle serve --drain in %s, then start satelle serve there once it has stopped", s.control)
 }
