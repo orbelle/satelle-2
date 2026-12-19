@@ -295,6 +295,22 @@ type Member struct {
 	// DefaultWorkflow.
 	Workflows map[string]string `toml:"workflows" json:",omitempty"`
 	Commands  map[string]string
+	Checks    []string `toml:"checks" json:",omitempty"`
+}
+
+func (m Member) GitHubRepo() (string, bool) {
+	o := strings.TrimSuffix(strings.TrimSpace(m.Origin), "/")
+	for _, prefix := range []string{"git@github.com:", "ssh://git@github.com/", "https://github.com/", "http://github.com/"} {
+		if rest, ok := strings.CutPrefix(o, prefix); ok {
+			rest = strings.TrimSuffix(rest, ".git")
+			owner, name, ok := strings.Cut(rest, "/")
+			if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+				return "", false
+			}
+			return owner + "/" + name, true
+		}
+	}
+	return "", false
 }
 
 // Selects reports whether the member places new items on workflow: it is

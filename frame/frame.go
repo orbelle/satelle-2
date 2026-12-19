@@ -62,6 +62,7 @@ type Frame struct {
 	FlowLimits []factory.FlowBreach  `json:"flow_limits,omitempty"`
 	Phases     *factory.Phases       `json:"phases,omitempty"`
 	Warnings   []Warning             `json:"warnings,omitempty"`
+	Checks     []factory.CheckRun    `json:"checks,omitempty"`
 	Stopped    *factory.StoppedSpell `json:"stopped,omitempty"`
 }
 
@@ -610,6 +611,7 @@ func Build(s *factory.State, set Settings) Frame {
 	f.Agents = agents(s, set, f.Backups)
 	f.Flow = FlowOf(s, set.Now)
 	f.FlowLimits = s.FlowLimitEvents()
+	f.Checks = s.CheckFailures()
 	if set.Phases {
 		p := s.PhasesOf(set.Now.Add(-factory.DefaultPhaseWindow), set.Now, factory.DefaultPhaseWindowText)
 		f.Phases = &p

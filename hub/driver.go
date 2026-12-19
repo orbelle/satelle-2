@@ -45,12 +45,13 @@ const (
 	OpFlowLimit          = factory.OpFlowLimit
 	OpFactoryStopped     = "andon.factory-stopped"
 	OpFactorySpell       = factory.OpFactoryStopped
+	OpCheckRun           = factory.OpCheckRun
 )
 
 var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
 	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
 	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpStoryFileRemoved, OpDriverUpdated,
-	OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest, OpFlowLimit, OpFactoryStopped, OpFactorySpell}
+	OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest, OpFlowLimit, OpCheckRun, OpFactoryStopped, OpFactorySpell}
 
 type Act struct {
 	Station      string                           `json:"station,omitempty"`
@@ -85,6 +86,7 @@ type Act struct {
 	Usage        *factory.Usage                   `json:"usage,omitempty"`
 	Ended        *factory.Ended                   `json:"ended,omitempty"`
 	Spell        *factory.StoppedSpell            `json:"spell,omitempty"`
+	CheckRun     *factory.CheckRun                `json:"check_run,omitempty"`
 }
 
 func (c Command) DriverCommand() bool {
@@ -277,6 +279,11 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 			return r, fmt.Errorf("%s: missing pull request", c.Op)
 		}
 		err = f.RecordPullRequest(id, *a.PullRequest)
+	case OpCheckRun:
+		if a.CheckRun == nil {
+			return r, fmt.Errorf("%s: missing check run", c.Op)
+		}
+		r.Wrote, err = f.RecordCheckRun(*a.CheckRun)
 	case OpFlowLimit:
 		r.FlowLimits, err = f.RecordFlowLimits(id)
 		r.Wrote = len(r.FlowLimits) > 0
@@ -303,7 +310,7 @@ func (c Command) driverFence(s *factory.State, actor string, now time.Time) erro
 	}
 	it := s.Items[c.Item]
 	switch c.Op {
-	case OpApplyOverdue, OpApplyDrop, OpDriverUpdated, OpFactoryStopped, OpFactorySpell:
+	case OpApplyOverdue, OpApplyDrop, OpDriverUpdated, OpCheckRun, OpFactoryStopped, OpFactorySpell:
 		return nil
 	case OpRecovered, OpProbeUnavailable:
 		if it == nil {
