@@ -129,7 +129,7 @@ func (s *State) judgedBy(actor, id string) string {
 			return subject
 		}
 	}
-	for _, e := range s.Events {
+	for _, e := range s.HeldEvents() {
 		if slices.Contains(subjects, e.Subject) && judgedIn(e, me) {
 			return e.Subject
 		}
@@ -182,10 +182,7 @@ func (s *State) passedGates(it *Item) error {
 	}
 	latest := map[[2]string]CheckResult{}
 	rebased := map[string]rebaseRecord{}
-	for _, e := range s.Events {
-		if e.Subject != it.ID {
-			continue
-		}
+	for _, e := range s.ItemEvents(it.ID) {
 		var r CheckResult
 		var rb rebaseRecord
 		switch {

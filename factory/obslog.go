@@ -735,10 +735,10 @@ func (s *State) HoldsObservationLog() bool { return s.obs != nil }
 // alone. When the log cannot be read it returns the chain alone with the
 // error.
 func (s *State) Observations(ops ...string) ([]Observed, error) {
-	events := s.Events
+	events := s.HeldEvents()
 	if len(ops) != 0 {
 		events = nil
-		for _, e := range s.Events {
+		for _, e := range s.HeldEvents() {
 			if slices.Contains(ops, e.Operation) {
 				events = append(events, e)
 			}
