@@ -77,13 +77,14 @@ func TestValidatePolicyAtRevision(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	write("gates.toml", strings.Replace(string(files["gates.toml"]), "[gates]\n", "[gates]\nsignoff = { kind = \"approval\", role = \"reviewer\" }\n", 1))
 	write("workflows/broken.toml", `name="broken"
 kind="custom"
 prefix="cus"
 version=1
 start="write"
 [stations]
-write={agent="claude",role="developer",worktree=true,gates=["approve"],return="write",next="lost"}`)
+write={agent="claude",role="developer",worktree=true,gates=["signoff"],return="write",next="lost"}`)
 	got := validate(2)
 	for _, want := range []string{"workflows/broken.toml", "rounds", "scope gate", "no-stop-at-source", "no-independent-check", "consequence:", "repair:"} {
 		if !strings.Contains(got, want) {
