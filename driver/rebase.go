@@ -3,6 +3,7 @@ package driver
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -63,6 +64,11 @@ func (d *Driver) rebase(ctx context.Context, pol *policy.Policy, it *factory.Ite
 		return
 	}
 	w, err := gitx.EnsureWorktree(checkout, root, cur.ID, mainBranch, from)
+	var blocked *gitx.WorktreeBlocked
+	if errors.As(err, &blocked) {
+		d.holdBlocked(cur, blocked)
+		return
+	}
 	if err != nil {
 		d.wait(cur, "the story's worktree cannot be prepared: "+err.Error())
 		return
