@@ -44,64 +44,150 @@ func (o Observation) Validate() error {
 	return nil
 }
 
-// RecordLate records an observation a replica's outbox sent. It
-// deduplicates retries (including an acknowledgement lost after commit) by
-// observation ID, under the same lock that determines whether the epoch is
-// stale. A hook observation (logged) goes to the hub's observation log under
-// the store's lock without a ledger write; the rest go to the chain.
+type LateObservation struct {
+	Origin Origin `json:"origin"`
+	Observation
+}
+
 func (f *Factory) RecordLate(actor string, o Observation) error {
-	if err := o.Validate(); err != nil {
-		return err
-	}
+	return f.RecordLateBatch(actor, []LateObservation{{Origin: f.Origin, Observation: o}})
+}
+
+func (f *Factory) RecordLateBatch(actor string, batch []LateObservation) error {
 	log := f.observationLog()
-	run := f.read
-	if log == nil || o.Op == OpRefused || !logged(o.Op, o.Evidence, false) {
-		run = f.update // it may stay in the chain
-	} else if err := f.logReady(); err != nil {
+	var held *State
+	var pending []ObsLine
+	flush := func() error {
+		err := appendOnce(log, pending)
+		pending = nil
 		return err
 	}
-	return run(func(s *State) error {
-		if _, ok := s.Authority[actor]; !ok {
-			return errors.New("unknown principal")
+	for _, l := range batch {
+		if err := l.Validate(); err != nil {
+			return err
 		}
-		subject := o.Item
-		if lease := o.LeaseItem; o.Op == OpRefused && o.Epoch != 0 && lease != "" && s.Items[lease] != nil {
-			subject = lease
-		}
-		for _, e := range s.Events {
-			if e.Operation != o.Op || e.Subject != subject || e.Session != f.Origin.Session {
-				continue
+		at := *f
+		at.Origin = l.Origin
+		o := l.Observation
+		if log == nil || o.Op == OpRefused || !logged(o.Op, o.Evidence, false) {
+			if err := flush(); err != nil {
+				return err
 			}
-			var old struct {
-				ID string `json:"observation_id"`
+			if err := at.update(func(s *State) error { return at.recordLateInChain(s, actor, o) }); err != nil {
+				return err
 			}
-			if o.Op == OpSessionSeen || (e.Actor == actor && json.Unmarshal([]byte(e.Evidence), &old) == nil && old.ID == o.ID) {
-				return nil
+			held = nil
+			continue
+		}
+		if held == nil {
+			s, err := f.atHead()
+			if err != nil {
+				return err
 			}
+			held = s
 		}
-		var data map[string]json.RawMessage
-		if json.Unmarshal(o.Evidence, &data) != nil || data == nil {
-			return errors.New("observation evidence must be an object")
+		_, evidence, err := at.lateEvidence(held, actor, o)
+		if err != nil {
+			return err
 		}
-		stale := false
-		if o.Epoch != 0 {
-			id := o.LeaseItem
-			if id == "" {
-				id = o.Item
+		if o.Op == OpSessionSeen {
+			if err := flush(); err != nil {
+				return err
 			}
-			it := s.Items[id]
-			stale = it == nil || it.Lease == nil || it.Lease.Owner != actor || it.Lease.Epoch != o.Epoch || it.Lease.Until <= f.now().UnixMilli()
+			if err := at.recordLateInLog(log, actor, o, []byte(evidence)); err != nil {
+				return err
+			}
+			continue
 		}
-		for k, v := range map[string]any{"late": true, "stale": stale, "observed_at": o.At, "observation_id": o.ID, "epoch": o.Epoch} {
-			data[k] = json.RawMessage(mustJSON(v))
-		}
-		evidence := mustJSON(data)
-		if log != nil && logged(o.Op, []byte(evidence), s.Items[subject] != nil) {
-			return f.recordLateInLog(log, actor, o, []byte(evidence))
-		}
-		s.recordEpoch(actor, o.Op, subject, "", o.Epoch, evidence)
+		pending = append(pending, at.obsLine(actor, o.ID, o.Op, o.Item, o.Epoch, []byte(evidence)))
+	}
+	return flush()
+}
+
+type ObservationBatchLog interface {
+	AppendObservationsOnce(lines []ObsLine) (int, error)
+}
+
+func appendOnce(log ObservationLog, lines []ObsLine) error {
+	if len(lines) == 0 {
 		return nil
-	})
+	}
+	if b, ok := log.(ObservationBatchLog); ok {
+		_, err := b.AppendObservationsOnce(lines)
+		return err
+	}
+	for _, line := range lines {
+		if _, err := log.AppendObservation(line, ObsMatch{ID: line.ID}, func(x ObsLine) bool { return x.ID == line.ID }); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *Factory) atHead() (*State, error) {
+	if err := f.logReady(); err != nil {
+		return nil, err
+	}
+	s, err := View(f).Current()
+	if err != nil {
+		return nil, err
+	}
+	if f.Guard != nil {
+		if err := f.Guard(s); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func (f *Factory) recordLateInChain(s *State, actor string, o Observation) error {
+	subject, evidence, err := f.lateEvidence(s, actor, o)
+	if err != nil {
+		return err
+	}
+	for _, e := range s.Events {
+		if e.Operation != o.Op || e.Subject != subject || e.Session != f.Origin.Session {
+			continue
+		}
+		var old struct {
+			ID string `json:"observation_id"`
+		}
+		if o.Op == OpSessionSeen || (e.Actor == actor && json.Unmarshal([]byte(e.Evidence), &old) == nil && old.ID == o.ID) {
+			return nil
+		}
+	}
+	if log := f.observationLog(); log != nil && logged(o.Op, []byte(evidence), s.Items[subject] != nil) {
+		return f.recordLateInLog(log, actor, o, []byte(evidence))
+	}
+	s.recordEpoch(actor, o.Op, subject, "", o.Epoch, evidence)
+	return nil
+}
+
+func (f *Factory) lateEvidence(s *State, actor string, o Observation) (string, string, error) {
+	if _, ok := s.Authority[actor]; !ok {
+		return "", "", errors.New("unknown principal")
+	}
+	subject := o.Item
+	if lease := o.LeaseItem; o.Op == OpRefused && o.Epoch != 0 && lease != "" && s.Items[lease] != nil {
+		subject = lease
+	}
+	var data map[string]json.RawMessage
+	if json.Unmarshal(o.Evidence, &data) != nil || data == nil {
+		return "", "", errors.New("observation evidence must be an object")
+	}
+	stale := false
+	if o.Epoch != 0 {
+		id := o.LeaseItem
+		if id == "" {
+			id = o.Item
+		}
+		it := s.Items[id]
+		stale = it == nil || it.Lease == nil || it.Lease.Owner != actor || it.Lease.Epoch != o.Epoch || it.Lease.Until <= f.now().UnixMilli()
+	}
+	for k, v := range map[string]any{"late": true, "stale": stale, "observed_at": o.At, "observation_id": o.ID, "epoch": o.Epoch} {
+		data[k] = json.RawMessage(mustJSON(v))
+	}
+	return subject, mustJSON(data), nil
 }
 
 // recordLateInLog appends a late observation to the log once: a line with
