@@ -451,12 +451,18 @@ type headProber interface {
 	probeHead() (Head, error)
 }
 
+type HeadProber interface {
+	ProbeHead() (Head, error)
+}
 
 func (f *Factory) Head() (Head, error) { return probeHead(f.ledger()) }
 
 func probeHead(store LedgerStore) (Head, error) {
 	if p, ok := store.(headProber); ok {
 		return p.probeHead()
+	}
+	if p, ok := store.(HeadProber); ok {
+		return p.ProbeHead()
 	}
 	head, _, err := store.LoadHead()
 	return head, err
@@ -714,6 +720,8 @@ type CachedLedger struct {
 	events []Event // the verified chain to head
 	head   Head
 	warm   bool
+	held   *State
+	lent   bool
 }
 
 // NewCachedLedger caches the chain of store.
@@ -731,38 +739,114 @@ func (c *CachedLedger) ReadEvents(after uint64, limit int) ([]Event, error) {
 func (c *CachedLedger) Drop() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.events, c.head, c.warm = nil, Head{}, false
+	c.drop()
+}
+
+func (c *CachedLedger) drop() {
+	c.events, c.head, c.warm, c.held = nil, Head{}, false, nil
 }
 
 func (c *CachedLedger) loadFull() (*State, Head, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.load()
+}
+
+func (c *CachedLedger) load() (*State, Head, error) {
 	head, s, err := c.Store.LoadHead()
 	if err != nil {
 		return nil, Head{}, err
 	}
-	var chain []Event
-	if c.warm && c.head.Seq <= head.Seq {
-		newer, err := readTo(c.Store, c.head.Seq, head)
+	if !c.warm || c.head.Seq > head.Seq {
+		chain, err := readTo(c.Store, 0, head)
 		if err != nil {
 			return nil, Head{}, err
 		}
-		if err := verifyOnto(c.head, newer); err != nil {
+		s.Events = slices.Clip(chain)
+		if err := verifyLoaded(s, head); err != nil {
+			c.drop()
 			return nil, Head{}, err
 		}
-		chain = append(slices.Clip(c.events), newer...)
-	} else {
-		if chain, err = readTo(c.Store, 0, head); err != nil {
-			return nil, Head{}, err
-		}
+		c.events, c.head, c.warm, c.held = chain, head, true, nil
+		return s, head, nil
 	}
-	s.Events = slices.Clip(chain)
-	if err := verifyLoaded(s, head); err != nil {
-		c.events, c.head, c.warm = nil, Head{}, false
+	newer, err := readTo(c.Store, c.head.Seq, head)
+	if err != nil {
 		return nil, Head{}, err
 	}
-	c.events, c.head, c.warm = s.Events, head, true
+	if err := verifyOnto(c.head, newer); err != nil {
+		return nil, Head{}, err
+	}
+	c.extend(newer)
+	s.Events = slices.Clip(c.events)
+	if err := verifyState(s, head); err != nil {
+		c.drop()
+		return nil, Head{}, err
+	}
 	return s, head, nil
+}
+
+func (c *CachedLedger) extend(events []Event) {
+	if len(events) == 0 {
+		return
+	}
+	n := len(c.events)
+	switch {
+	case cap(c.events) >= n+len(events) && &c.events[:n+1][n] == &events[0]:
+		c.events = c.events[:n+len(events)]
+	case c.lent:
+		c.events = append(slices.Clip(c.events), events...)
+	default:
+		c.events = append(c.events, events...)
+	}
+	c.head, c.held = HeadOf(c.events), nil
+}
+
+func (c *CachedLedger) hold() (*State, Head, func(*State, bool), error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.held != nil && !c.lent {
+		head, err := probeHead(c.Store)
+		if err != nil {
+			return nil, Head{}, nil, err
+		}
+		if head == c.head {
+			s := c.held
+			c.held = nil
+			s.Events = c.lend()
+			return s, head, c.returned, nil
+		}
+	}
+	c.held = nil
+	s, head, err := c.load()
+	if err != nil {
+		return nil, Head{}, nil, err
+	}
+	if c.lent {
+		return s, head, func(*State, bool) {}, nil
+	}
+	s.Events = c.lend()
+	return s, head, c.returned, nil
+}
+
+const chainSlack = 256
+
+func (c *CachedLedger) lend() []Event {
+	c.lent = true
+	if cap(c.events)-len(c.events) < chainSlack {
+		c.events = slices.Grow(c.events, chainSlack)
+	}
+	return c.events
+}
+
+func (c *CachedLedger) returned(s *State, keep bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.lent = false
+	if keep && c.warm && s.Sequence == c.head.Seq && HeadOf(s.Events) == c.head {
+		s.origin, s.clock, s.entropy, s.obs = Origin{}, nil, nil, nil
+		c.held = s
+	}
 }
 
 // Serialize runs fn under the lock of the store it caches, if it has one.
@@ -779,10 +863,11 @@ func (c *CachedLedger) Commit(expected Head, events []Event, state *State) error
 	defer c.mu.Unlock()
 	switch {
 	case err == nil && c.warm && c.head == expected:
-		c.events = append(slices.Clip(c.events), events...)
-		c.head = HeadOf(c.events)
-	case err != nil && !errors.Is(err, ErrStaleHead):
-		c.events, c.head, c.warm = nil, Head{}, false
+		c.extend(events)
+	case err == nil:
+		c.held = nil
+	case !errors.Is(err, ErrStaleHead):
+		c.drop()
 	}
 	return err
 }

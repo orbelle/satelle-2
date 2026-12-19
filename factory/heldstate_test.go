@@ -1,0 +1,147 @@
+package factory
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+func renewItem(f *Factory, id string, i int) error {
+	return f.update(func(s *State) error {
+		s.Items[id].Fields["renewed"] = fmt.Sprint(i)
+		s.record("bob", "story.renew", id, "", mustJSON(map[string]any{"i": i}))
+		return nil
+	})
+}
+
+func storedState(t *testing.T, store *flatStore) *State {
+	t.Helper()
+	s, err := Load(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestACommandAtTheHeadItWroteRunsOnTheHeldStateAndHashesOnlyItsOwnEvents(t *testing.T) {
+	f, store, ids := flatLedgerIn(t, 2_000)
+	c := f.Store.(*CachedLedger)
+	if err := renewItem(f, ids[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	loads, hashed, chain := store.loads, ledger.Hashed(), &c.events[0]
+	const n = 20
+	for i := range n {
+		if err := renewItem(f, ids[i%len(ids)], i+1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if store.loads != loads {
+		t.Errorf("%d commands at the head they wrote selected and decoded the state %d times", n, store.loads-loads)
+	}
+	if got := ledger.Hashed() - hashed; got > 2*n {
+		t.Errorf("%d one-event commands hashed %d events: verified events were hashed again", n, got)
+	}
+	if &c.events[0] != chain {
+		t.Error("a commit copied the event chain instead of appending to it")
+	}
+	if held, stored := sealedBytes(c.held), sealedBytes(Sealed(storedState(t, store))); string(held) != string(stored) {
+		t.Error("the held state is not the state the store holds")
+	}
+}
+
+func TestAHeadAnotherWriterMovedIsReloadedOnceAndItsEventsVerified(t *testing.T) {
+	f, store, ids := flatLedgerIn(t, 500)
+	if err := renewItem(f, ids[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	other := &Factory{Store: NewCachedLedger(store)}
+	if err := renewItem(other, ids[1], 1); err != nil {
+		t.Fatal(err)
+	}
+	loads := store.loads
+	if err := renewItem(f, ids[2], 2); err != nil {
+		t.Fatal(err)
+	}
+	if store.loads != loads+1 {
+		t.Errorf("a head another writer moved was loaded %d times, not once", store.loads-loads)
+	}
+	s := storedState(t, store)
+	if s.Items[ids[1]].Fields["renewed"] != "1" || s.Items[ids[2]].Fields["renewed"] != "2" {
+		t.Fatalf("the other writer's change or this one's is missing: %v %v", s.Items[ids[1]].Fields, s.Items[ids[2]].Fields)
+	}
+	loads = store.loads
+	if err := renewItem(f, ids[3], 3); err != nil || store.loads != loads {
+		t.Fatalf("the next command did not run on the held state (%d loads): %v", store.loads-loads, err)
+	}
+	if err := renewItem(other, ids[4], 4); err != nil {
+		t.Fatal(err)
+	}
+	store.events[len(store.events)-1].Evidence += " (changed)"
+	if err := renewItem(f, ids[5], 5); err == nil || !strings.Contains(err.Error(), "does not continue the chain") {
+		t.Fatalf("an altered event after the held head was accepted: %v", err)
+	}
+}
+
+func TestAFailedCommandLeavesNothingInTheHeldState(t *testing.T) {
+	f, store, ids := flatLedgerIn(t, 500)
+	if err := renewItem(f, ids[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("refused")
+	err := f.update(func(s *State) error {
+		s.Items[ids[1]].Fields["title"] = "changed by a refused command"
+		s.record("bob", "story.renew", ids[1], "", "{}")
+		return refused
+	})
+	if !errors.Is(err, refused) {
+		t.Fatalf("the command was not refused: %v", err)
+	}
+	if err := renewItem(f, ids[2], 2); err != nil {
+		t.Fatal(err)
+	}
+	if title := storedState(t, store).Items[ids[1]].Fields["title"]; title == "changed by a refused command" {
+		t.Fatal("a refused command's change reached the store")
+	}
+	if title := f.Store.(*CachedLedger).held.Items[ids[1]].Fields["title"]; title == "changed by a refused command" {
+		t.Fatal("a refused command's change stayed in the held state")
+	}
+}
+
+func TestACommandThatChangesAnItemWithoutAnEventStillCommitsIt(t *testing.T) {
+	f, store, ids := flatLedgerIn(t, 500)
+	if err := renewItem(f, ids[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.update(func(s *State) error {
+		s.Items[ids[1]].Fields["title"] = "changed and named by no event"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if title := storedState(t, store).Items[ids[1]].Fields["title"]; title != "changed and named by no event" {
+		t.Fatalf("a change without an event was not committed: %q", title)
+	}
+}
+
+func TestTheFirstLoadVerifiesTheWholeChain(t *testing.T) {
+	_, store, _ := flatLedgerIn(t, 500)
+	store.events[10].Evidence += " (changed)"
+	if _, err := Load(NewCachedLedger(store)); err == nil || !strings.Contains(err.Error(), "event 11") {
+		t.Fatalf("an altered event deep in the chain was accepted at the first load: %v", err)
+	}
+}
+
+func TestCheckCommitRefusesAVouchedItemThatDoesNotMatchItsManifestEntry(t *testing.T) {
+	_, store, ids := flatLedgerIn(t, 600)
+	s := storedState(t, store)
+	next := Sealed(s)
+	next.vouch = &vouch{touched: []string{ids[0]}, integrity: next.Integrity}
+	next.Items[ids[0]].Fields["title"] = "not what the manifest digests"
+	if err := CheckCommit(HeadOf(s.Events[:len(s.Events)-1]), s.Events[len(s.Events)-1:], next); err == nil || !strings.Contains(err.Error(), ids[0]) {
+		t.Fatalf("a vouched item that does not match its manifest entry was committed: %v", err)
+	}
+}

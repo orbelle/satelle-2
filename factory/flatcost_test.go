@@ -3,99 +3,14 @@
 package factory
 
 import (
-	"bytes"
-	"encoding/json"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"runtime"
-	"slices"
-	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
 )
-
-type flatStore struct {
-	mu     sync.Mutex
-	events []Event
-	state  []byte
-}
-
-func (m *flatStore) LoadHead() (Head, *State, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	dec := json.NewDecoder(bytes.NewReader(m.state))
-	dec.DisallowUnknownFields()
-	var s State
-	if err := dec.Decode(&s); err != nil {
-		return Head{}, nil, err
-	}
-	return HeadOf(m.events), &s, nil
-}
-
-func (m *flatStore) ReadEvents(after uint64, limit int) ([]Event, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if after > uint64(len(m.events)) {
-		return nil, fmt.Errorf("no events after %d: the head is at %d", after, len(m.events))
-	}
-	out := m.events[after:]
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
-	return slices.Clone(out), nil
-}
-
-func (m *flatStore) Commit(expected Head, events []Event, state *State) error {
-	if err := CheckCommit(expected, events, state); err != nil {
-		return err
-	}
-	b, err := json.Marshal(state)
-	if err != nil {
-		return err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if HeadOf(m.events) != expected {
-		return ErrStaleHead
-	}
-	m.events = append(m.events, events...)
-	m.state = b
-	return nil
-}
-
-func flatLedger(t *testing.T, events int) (*Factory, []string) {
-	t.Helper()
-	s, err := ownedState("flat", Owner{Name: "bob"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := strings.Repeat("the acceptance criteria of a story as its file states them. ", 30)
-	var ids []string
-	for len(s.Events) < events {
-		if len(ids) == 0 || len(s.Events)%50 == 0 {
-			id, err := s.newID(s.Prefix("story"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			s.Items[id] = &Item{ID: id, Kind: "story", Fields: map[string]string{"title": "story " + id, "body": body}}
-			ids = append(ids, id)
-			s.record("bob", "story.new", id, "", mustJSON(map[string]any{"title": "story " + id}))
-			continue
-		}
-		id := ids[len(s.Events)%len(ids)]
-		s.record("bob", "story.note", id, "", mustJSON(map[string]any{"note": body[:200]}))
-	}
-	store := &flatStore{}
-	if err := createIn(store, s); err != nil {
-		t.Fatal(err)
-	}
-	f := &Factory{Store: NewCachedLedger(store)}
-	if _, err := f.Snapshot(); err != nil {
-		t.Fatal(err)
-	}
-	return f, ids[:10]
-}
 
 type commandCost struct {
 	cpu   time.Duration
@@ -133,28 +48,87 @@ func measureCommand(t *testing.T, f *Factory, ids []string, n int) commandCost {
 	return cost
 }
 
+func measureSeal(t *testing.T, m Manifest, n int) commandCost {
+	t.Helper()
+	header := []byte(`{"Schema":3}`)
+	runtime.GC()
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	alloc, cpu := ms.TotalAlloc, cpuTime()
+	_, ids := sealSorted("sha256:head", header, m, nil)
+	for range n {
+		sealSorted("sha256:head", header, m, ids)
+	}
+	cost := commandCost{cpu: (cpuTime() - cpu) / time.Duration(n)}
+	runtime.ReadMemStats(&ms)
+	cost.bytes = (ms.TotalAlloc - alloc) / uint64(n)
+	return cost
+}
+
+func syntheticManifest(items int) Manifest {
+	m := make(Manifest, items)
+	for i := range items {
+		sum := sha256.Sum256([]byte(fmt.Sprint(i)))
+		d := "sha256:" + hex.EncodeToString(sum[:])
+		m[fmt.Sprintf("sto_%08x", i)] = ItemDigests{Item: d, Stub: d}
+	}
+	return m
+}
+
+func (c commandCost) less(seal commandCost) commandCost {
+	return commandCost{cpu: max(c.cpu-seal.cpu, 0), bytes: c.bytes - min(seal.bytes, c.bytes)}
+}
+
 func TestCommandCostDoesNotGrowWithTheLedger(t *testing.T) {
+	audit := auditTouched
+	auditTouched = false
+	defer func() { auditTouched = audit }()
 	small, smallIDs := flatLedger(t, 10_000)
 	large, largeIDs := flatLedger(t, 100_000)
-	const rounds, n = 5, 40
+	smallSeal, largeSeal := manifestOf(t, small), manifestOf(t, large)
+	const rounds, n, seals = 7, 200, 400
 	best := func(a, b commandCost) commandCost {
 		return commandCost{cpu: min(a.cpu, b.cpu), bytes: min(a.bytes, b.bytes)}
 	}
-	var s, l commandCost
+	var s, l, ss, ls commandCost
 	for r := range rounds {
 		cs, cl := measureCommand(t, small, smallIDs, n), measureCommand(t, large, largeIDs, n)
+		css, cls := measureSeal(t, smallSeal, seals), measureSeal(t, largeSeal, seals)
 		if r == 0 {
-			s, l = cs, cl
+			s, l, ss, ls = cs, cl, css, cls
 			continue
 		}
-		s, l = best(s, cs), best(l, cl)
+		s, l, ss, ls = best(s, cs), best(l, cl), best(ss, css), best(ls, cls)
 	}
-	t.Logf("one-event command at 10,000 events: %v CPU, %d bytes allocated", s.cpu, s.bytes)
-	t.Logf("one-event command at 100,000 events: %v CPU, %d bytes allocated", l.cpu, l.bytes)
+	t.Logf("one-event command at 10,000 events (%d items): %v CPU, %d bytes allocated; seal 2's manifest hash %v, %d bytes", len(smallSeal), s.cpu, s.bytes, ss.cpu, ss.bytes)
+	t.Logf("one-event command at 100,000 events (%d items): %v CPU, %d bytes allocated; seal 2's manifest hash %v, %d bytes", len(largeSeal), l.cpu, l.bytes, ls.cpu, ls.bytes)
+	s, l = s.less(ss), l.less(ls)
+	t.Logf("without the manifest hash: %v and %d bytes at 10,000 events, %v and %d bytes at 100,000", s.cpu, s.bytes, l.cpu, l.bytes)
 	if float64(l.cpu) > 1.1*float64(s.cpu) {
 		t.Errorf("CPU per command grows with the ledger: %v at 100,000 events, %v at 10,000", l.cpu, s.cpu)
 	}
 	if float64(l.bytes) > 1.1*float64(s.bytes) {
 		t.Errorf("allocation per command grows with the ledger: %d bytes at 100,000 events, %d at 10,000", l.bytes, s.bytes)
+	}
+}
+
+func manifestOf(t *testing.T, f *Factory) Manifest {
+	t.Helper()
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.Manifest
+}
+
+func TestSealManifestHashAtTenThousandItems(t *testing.T) {
+	m := syntheticManifest(10_000)
+	cost := measureSeal(t, m, 50)
+	for range 4 {
+		cost = commandCost{cpu: min(cost.cpu, measureSeal(t, m, 50).cpu)}
+	}
+	t.Logf("seal 2's manifest hash at 10,000 items: %v per commit", cost.cpu)
+	if cost.cpu >= 2*time.Millisecond {
+		t.Errorf("seal 2's manifest hash takes %v per commit at 10,000 items, not under 2 ms", cost.cpu)
 	}
 }

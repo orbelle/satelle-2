@@ -436,6 +436,24 @@ func (s *Store) Serialize(fn func() error) error {
 	return fn()
 }
 
+func (s *Store) ProbeHead() (factory.Head, error) {
+	id, err := s.ready()
+	if err != nil {
+		return factory.Head{}, err
+	}
+	c, cancel := ctx()
+	defer cancel()
+	var head factory.Head
+	err = s.db.pool.QueryRow(c, `SELECT seq, hash FROM hub_heads WHERE factory = $1`, id).Scan(&head.Seq, &head.Hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return factory.Head{}, ErrNoLedger
+	}
+	if err != nil {
+		return factory.Head{}, s.db.fail("probe the head of "+id, err)
+	}
+	return head, nil
+}
+
 func (s *Store) LoadHead() (factory.Head, *factory.State, error) {
 	id, err := s.ready()
 	if err != nil {
