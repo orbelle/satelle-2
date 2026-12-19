@@ -182,7 +182,7 @@ func run(ctx context.Context, f Ledger, control, id, base, revision string, inta
 	if p.Revision != s.Policy.Revision {
 		return nil, errors.New("applied revision changed")
 	}
-	results, err := Evaluate(ctx, f, control, it, p, st.Gates, base, revision, intake)
+	results, err := Evaluate(WithQuarantine(ctx, QuarantineFor(s, it), true), f, control, it, p, st.Gates, base, revision, intake)
 	if err != nil || len(results) == 0 {
 		return nil, err
 	}
@@ -251,6 +251,8 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 					return nil, fmt.Errorf("%s: missing member command %s", name, g.Rerun)
 				}
 			}
+			scope := quarantineOf(ctx)
+			c.quarantined, c.owned, c.fresh = scope.Held, scope.Owned, scope.fresh
 		default:
 			return nil, fmt.Errorf("%s: unsupported builtin %s", name, g.Builtin)
 		}
@@ -389,6 +391,10 @@ type check struct {
 	scope         kernel.Scope
 	timeout       time.Duration
 	applied       *policy.Policy // the applied policy, for the weakening builtin
+	quarantined   []factory.Quarantine
+	owned         []factory.Quarantine
+	fresh         bool
+	repo          string
 }
 
 func (c check) digest() string {
