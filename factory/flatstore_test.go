@@ -13,6 +13,7 @@ import (
 
 type flatStore struct {
 	mu         sync.Mutex
+	serial     sync.Mutex
 	loads      int
 	probes     int
 	movingHead bool
@@ -20,6 +21,12 @@ type flatStore struct {
 	header     []byte
 	items      map[string][]byte
 	digests    Manifest
+}
+
+func (m *flatStore) Serialize(fn func() error) error {
+	m.serial.Lock()
+	defer m.serial.Unlock()
+	return fn()
 }
 
 func (m *flatStore) ProbeHead() (Head, error) {
