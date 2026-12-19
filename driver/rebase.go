@@ -135,7 +135,9 @@ func (d *Driver) rebase(ctx context.Context, pol *policy.Policy, it *factory.Ite
 		return
 	}
 	if now := s.Items[cur.ID]; now != nil && now.Station == cur.Station {
-		d.checks(ctx, s, now, st)
+		if run, fallback := d.gateRoute(pol, s, now, st, d.Factory.Now()); run {
+			d.checks(ctx, s, now, st, d.primaryLedger(), fallback)
+		}
 	}
 }
 
