@@ -596,6 +596,14 @@ Read
                                                    performer station by gate and finding id with counts; --json
                                                    gives the same figures under phases. satelle tui shows them in
                                                    its Flow view (Tab), over the last 7d
+    satelle status --attention [--json]            what waits on an orchestrator or the owner, one line each with
+                                                   id, kind, age, cause and the command that releases it: first a
+                                                   primary with no live driver lease or a hub silent for 2 minutes,
+                                                   then held release candidates, held stories (parked ones are not
+                                                   listed), open requests, stories past [flow] stale_age and
+                                                   unconfirmed inbox stories. Exits 1 while anything waits, else
+                                                   prints nothing and exits 0; --json prints the same items as a
+                                                   JSON array (id, kind, since, age, cause, command)
     satelle status --raw                           the raw ledger state as JSON
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
     satelle story list [--state S] [--station S] [--member M] [--kind K] [--tag T]... [--category C]

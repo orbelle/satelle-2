@@ -397,6 +397,7 @@ type Candidate struct {
 	// its hold evidence gives.
 	Obligation string `json:"obligation,omitempty"`
 	Reason     string `json:"reason,omitempty"`
+	HeldSince  string `json:"held_since,omitempty"`
 }
 
 // Event is a recent story event, newest first. Include references, not the
@@ -456,6 +457,7 @@ type Approval struct {
 	Act       []string   `json:"act,omitempty"`
 	Choices   []Choice   `json:"choices,omitempty"`
 	Failure   string     `json:"failure,omitempty"`
+	Raised    string     `json:"raised,omitempty"`
 }
 
 type Choice struct {
@@ -609,6 +611,11 @@ func Build(s *factory.State, set Settings) Frame {
 	}
 	for i := range f.Stories {
 		f.Stories[i].Candidate = carrying[f.Stories[i].ID]
+	}
+	for i := range f.Candidates {
+		if c := &f.Candidates[i]; c.State == "held" {
+			c.HeldSince = rfc3339(last[c.ID])
+		}
 	}
 	if set.Mine != "" {
 		f.View = "mine"
@@ -815,6 +822,7 @@ func HoldReason(h *factory.Hold) string {
 func approvals(s *factory.State) []Approval {
 	type row struct {
 		seq uint64
+		at  string
 		it  *factory.Item
 	}
 	var rows []row
@@ -828,7 +836,7 @@ func approvals(s *factory.State) []Approval {
 		if it == nil || it.Kind != "request" || it.Andon == nil || it.Done || it.Cancelled || it.Andon.Status != "forwarded" {
 			continue
 		}
-		rows = append(rows, row{e.Sequence, it})
+		rows = append(rows, row{e.Sequence, e.At, it})
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].seq != rows[j].seq {
@@ -840,7 +848,7 @@ func approvals(s *factory.State) []Approval {
 	for _, r := range rows {
 		a := r.it.Andon
 		row := Approval{ID: r.it.ID, Kind: a.Kind, Item: a.Item, Question: a.Question, Role: a.Role,
-			Why: a.Why, Evidence: a.Evidence, Act: a.Act, Failure: a.Failure}
+			Why: a.Why, Evidence: a.Evidence, Act: a.Act, Failure: a.Failure, Raised: rfc3339(r.at)}
 		for _, o := range a.Options {
 			row.Options = append(row.Options, o.ID)
 			row.Choices = append(row.Choices, Choice{ID: o.ID, Label: o.Label, Act: o.Act})
@@ -877,6 +885,13 @@ func route(flow kernel.Flow, station string) ([]string, float64) {
 		}
 	}
 	return out, progress
+}
+
+func rfc3339(at string) string {
+	if t, err := time.Parse(time.RFC3339Nano, at); err == nil {
+		return t.UTC().Format(time.RFC3339)
+	}
+	return at
 }
 
 func since(st Story, claim factory.Event, last string) string {
