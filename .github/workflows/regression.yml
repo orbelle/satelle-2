@@ -17,23 +17,10 @@ permissions:
   issues: write
 
 jobs:
-  suite:
+  commit:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_PASSWORD: regression
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
+    timeout-minutes: 5
     env:
-      SATELLE_TEST_POSTGRES_URL: postgres://postgres:regression@localhost:5432/postgres?sslmode=disable
       COMMIT: ${{ inputs.commit || github.sha }}
     steps:
       - uses: actions/checkout@v6
@@ -52,24 +39,97 @@ jobs:
       - name: Record the tested commit
         run: |
           set -eu
-          git rev-parse HEAD > "$RUNNER_TEMP/tested-commit"
-          echo "Regression suite on commit \`$(cat "$RUNNER_TEMP/tested-commit")\` of main." >> "$GITHUB_STEP_SUMMARY"
+          echo "Regression suite on commit \`$(git rev-parse HEAD)\` of main." >> "$GITHUB_STEP_SUMMARY"
+
+  vet:
+    needs: commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - name: go vet
-        id: vet
-        continue-on-error: true
         run: go vet ./...
+
+  suite:
+    needs: commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: regression
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SATELLE_TEST_POSTGRES_URL: postgres://postgres:regression@localhost:5432/postgres?sslmode=disable
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
       - name: go test
-        id: test
-        continue-on-error: true
-        timeout-minutes: 35
+        timeout-minutes: 20
         run: |
-          set -o pipefail
-          go test -count=1 -timeout 30m -json ./... > "$RUNNER_TEMP/test-results.json"
-      - name: Keep the results
+          set -eu
+          go run ./cmd/regression part -part "$PART" -of 4 > "$RUNNER_TEMP/part"
+          mapfile -t part < "$RUNNER_TEMP/part"
+          go test -count=1 -timeout 15m -json "${part[@]}" > "$RUNNER_TEMP/test-results-$PART.json"
+      - name: Keep the part's results
         if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/test-results-${{ matrix.part }}.json
+          if-no-files-found: warn
+
+  report:
+    needs: [commit, vet, suite]
+    if: ${{ !cancelled() && needs.vet.result != 'skipped' && needs.suite.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      COMMIT: ${{ inputs.commit || github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: regression-part-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/parts
+      - name: Join the parts' results
+        run: |
+          set -eu
+          git rev-parse HEAD > "$RUNNER_TEMP/tested-commit"
+          cat "$RUNNER_TEMP"/parts/test-results-*.json > "$RUNNER_TEMP/test-results.json" || true
+      - name: Keep the results
         uses: actions/upload-artifact@v4
         with:
           name: regression-${{ inputs.commit || github.sha }}
@@ -78,17 +138,16 @@ jobs:
             ${{ runner.temp }}/test-results.json
           if-no-files-found: warn
       - name: Open, update or close the regression issue
-        if: ${{ !cancelled() && steps.vet.outcome != 'skipped' && steps.test.outcome != 'skipped' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          VET: ${{ steps.vet.outcome }}
-          TEST: ${{ steps.test.outcome }}
+          VET: ${{ needs.vet.result }}
+          TEST: ${{ needs.suite.result }}
         run: |
           go run ./cmd/regression report -commit "$COMMIT" -vet "$VET" -test "$TEST" -results "$RUNNER_TEMP/test-results.json" -run-url "$RUN_URL"
       - name: Fail on a regression
-        if: steps.vet.outcome != 'success' || steps.test.outcome != 'success'
+        if: needs.vet.result != 'success' || needs.suite.result != 'success'
         run: |
           echo "::error::the regression suite failed on $COMMIT"
           exit 1

@@ -74,7 +74,7 @@ func TestAC1RegressionWorkflowRunsTheFullSuiteNightlyAndOnDispatchOnMain(t *test
 		"COMMIT: ${{ inputs.commit || github.sha }}",
 		"ref: ${{ inputs.commit || github.sha }}",
 		"run: go vet ./...",
-		"go test -count=1 -timeout 30m -json ./...",
+		`go test -count=1 -timeout 15m -json "${part[@]}"`,
 		"image: postgres:17-alpine",
 		"--health-cmd pg_isready",
 		"SATELLE_TEST_POSTGRES_URL: postgres://postgres:regression@localhost:5432/postgres?sslmode=disable",
@@ -94,21 +94,26 @@ func TestAC1RegressionWorkflowRunsTheFullSuiteNightlyAndOnDispatchOnMain(t *test
 
 func TestAC2RegressionWorkflowReportsEveryFinishedRunToTheIssue(t *testing.T) {
 	wf := workflow(t, "regression.yml")
-	requireAll(t, "AC2", "regression.yml", wf,
-		"issues: write",
-		"actions: read",
-		"if: ${{ !cancelled() && steps.vet.outcome != 'skipped' && steps.test.outcome != 'skipped' }}",
-		"VET: ${{ steps.vet.outcome }}",
-		"TEST: ${{ steps.test.outcome }}",
+	requireAll(t, "AC2", "regression.yml", wf, "issues: write", "actions: read")
+	report := section(t, wf, "  report:")
+	requireAll(t, "AC2", "the report job", report,
+		"needs: [commit, vet, suite]",
+		"if: ${{ !cancelled() && needs.vet.result != 'skipped' && needs.suite.result != 'skipped' }}",
+		"pattern: regression-part-*",
+		`cat "$RUNNER_TEMP"/parts/test-results-*.json > "$RUNNER_TEMP/test-results.json"`,
+		"VET: ${{ needs.vet.result }}",
+		"TEST: ${{ needs.suite.result }}",
 		`go run ./cmd/regression report -commit "$COMMIT" -vet "$VET" -test "$TEST" -results "$RUNNER_TEMP/test-results.json" -run-url "$RUN_URL"`,
 		"fetch-depth: 0",
-		"if: steps.vet.outcome != 'success' || steps.test.outcome != 'success'",
+		"if: needs.vet.result != 'success' || needs.suite.result != 'success'",
 	)
-	if n := strings.Count(wf, "continue-on-error: true"); n != 2 {
-		t.Errorf("AC2: %d steps continue on error, want vet and test", n)
-	}
-	if strings.Contains(wf, "if: always() && steps.") {
+	if strings.Contains(wf, "if: always() && needs.") || strings.Contains(report, "if: always()") {
 		t.Error("AC2: regression.yml reports a cancelled run to the issue")
+	}
+	for _, job := range []string{"  vet:", "  suite:"} {
+		if strings.Contains(section(t, wf, job), "continue-on-error") {
+			t.Errorf("AC2: the %s job passes when its step fails, so the report reads success", strings.TrimSpace(job))
+		}
 	}
 }
 

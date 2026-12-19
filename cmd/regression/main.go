@@ -27,7 +27,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: regression nightly | regression report -commit SHA -vet OUTCOME -test OUTCOME [-results FILE] [-run-url URL]")
+		fmt.Fprintln(stderr, "usage: regression nightly | regression report -commit SHA -vet OUTCOME -test OUTCOME [-results FILE] [-run-url URL] | regression part -part N -of M [-root DIR]")
 		return 2
 	}
 	var err error
@@ -36,6 +36,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = nightly(args[1:], stdout)
 	case "report":
 		err = report(args[1:], stdout)
+	case "part":
+		err = partCommand(args[1:], stdout)
 	default:
 		fmt.Fprintf(stderr, "regression: unknown command %q\n", args[0])
 		return 2
@@ -344,8 +346,13 @@ func report(args []string, stdout io.Writer) error {
 }
 
 func command(name string, args ...string) ([]byte, error) {
+	return commandIn("", name, args...)
+}
+
+func commandIn(dir, name string, args ...string) ([]byte, error) {
 	var stderr bytes.Buffer
 	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {

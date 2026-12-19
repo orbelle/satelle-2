@@ -134,6 +134,13 @@ instead.
   whole suite, the integration package included, once and without the race
   detector, which no test run uses. A release is refused while the latest
   run failed (see [Publish a release](#publish-a-release)).
+- After a job checks that the commit is on main, `go vet` and four parts of
+  the suite run at once, each its own job: part 1 is every package but the
+  integration package, and parts 2 to 4 each run a third of the integration
+  package's tests, so every test runs in exactly one part
+  (`go run ./cmd/regression part -part N -of 4` prints a part's `go test`
+  arguments). The integration package is the longest, so splitting it keeps
+  the run within a few minutes. A report job joins the parts' results.
 - Postgres is a `postgres:17-alpine` service container, named to the tests
   by `SATELLE_TEST_POSTGRES_URL`.
 - Each run records the commit it tested: in its title, its summary and its

@@ -162,7 +162,8 @@ Publishing is substrate: a factory that does not publish drops the station and p
 
 No test run uses the race detector. The full suite runs once a day in the nightly regression (the satelle
 repository's regression.yml, on its daily schedule or when dispatched): go vet and go test -count=1 ./..., the
-integration package included. The satelle repository's release.yml runs the same go vet and go test, and refuses
+integration package included, in jobs that run at once: one runs every package but the integration package and
+three each run a third of the integration package's tests, so every test runs once. The satelle repository's release.yml runs the same go vet and go test, and refuses
 the release before building while the latest completed nightly regression run on main failed, naming that run. A
 release that goes on names the latest nightly run's id, commit and result in its notes, or says none has run.
 
