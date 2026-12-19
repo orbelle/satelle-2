@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -332,45 +333,66 @@ func (r doctorJSON) find(check, subject string) []struct{ Check, Subject, Status
 }
 
 // treeState records every entry under each root: its mode, its content
-// digest and, with times, its modification time.
+// digest and, with times, its modification time. Git's lock files are left
+// out, and an entry that vanishes while it is read is absent.
 func treeState(t *testing.T, times bool, roots ...string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	for _, root := range roots {
 		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if strings.HasSuffix(p, "-shm") {
+			if errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
-			info, err := d.Info()
 			if err != nil {
 				return err
 			}
-			v := info.Mode().String()
-			switch {
-			case info.Mode().IsRegular():
-				data, err := os.ReadFile(p)
-				if err != nil {
-					return err
-				}
-				v += fmt.Sprintf(" %x", sha256.Sum256(data))
-				if times {
-					v += " " + info.ModTime().String()
-				}
-			case info.Mode()&fs.ModeSymlink != 0:
-				target, _ := os.Readlink(p)
-				v += " -> " + target
+			if strings.HasSuffix(p, "-shm") || gitLockFile(p) {
+				return nil
 			}
-			out[p] = v
-			return nil
+			v, ok, err := entryState(p, times)
+			if ok {
+				out[p] = v
+			}
+			return err
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	return out
+}
+
+func gitLockFile(p string) bool {
+	return strings.HasSuffix(p, ".lock") && slices.Contains(strings.Split(filepath.ToSlash(p), "/"), ".git")
+}
+
+func entryState(p string, times bool) (string, bool, error) {
+	info, err := os.Lstat(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	v := info.Mode().String()
+	switch {
+	case info.Mode().IsRegular():
+		data, err := os.ReadFile(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		v += fmt.Sprintf(" %x", sha256.Sum256(data))
+		if times {
+			v += " " + info.ModTime().String()
+		}
+	case info.Mode()&fs.ModeSymlink != 0:
+		target, _ := os.Readlink(p)
+		v += " -> " + target
+	}
+	return v, true, nil
 }
 
 func diffStates(before, after map[string]string) []string {
