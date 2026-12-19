@@ -134,6 +134,7 @@ type State struct {
 	DriverLease   *DriverLease             `json:",omitempty"`
 	Drivers       map[string]*DriverReport `json:",omitempty"`
 	TagPriorities map[string]TagPriority   `json:",omitempty"`
+	Traceable     map[string]Traceability  `json:",omitempty"`
 
 	origin Origin // who is writing in this transaction; never stored
 	// upgraded marks a schema 2 file upgraded in memory on load: the next
