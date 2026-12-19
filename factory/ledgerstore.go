@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -113,6 +114,8 @@ func checkCommitSeal(state *State, head string) error {
 	switch {
 	case state.Integrity == "":
 		return errors.New("no integrity digest")
+	case state.Seal == SealVersion && state.vouch != nil:
+		return checkVouched(state)
 	case state.Seal == SealVersion:
 		return checkSeal2(state, head, true)
 	case state.Seal != 0:
@@ -197,6 +200,16 @@ func readTo(store LedgerStore, after uint64, head Head) ([]Event, error) {
 // verifyLoaded checks a State assembled from a store: its events end at the
 // store's head, its sequence is the head's, its seal holds and it is valid.
 func verifyLoaded(s *State, head Head) error {
+	if err := verifyState(s, head); err != nil {
+		return err
+	}
+	if err := ledger.Verify(s.Events); err != nil {
+		return fmt.Errorf("state.json: %w", err)
+	}
+	return nil
+}
+
+func verifyState(s *State, head Head) error {
 	if HeadOf(s.Events) != head || s.Sequence != head.Seq {
 		return fmt.Errorf("ledger: the state at sequence %d is not bound to head %d", s.Sequence, head.Seq)
 	}
@@ -205,7 +218,7 @@ func verifyLoaded(s *State, head Head) error {
 			return err
 		}
 	}
-	return validateState(s)
+	return validateFold(s, s.Items)
 }
 
 func Sealed(s *State) *State { return sealedState(s) }
@@ -267,10 +280,12 @@ func (f *Factory) transact(store LedgerStore, fn func(*State) error) error {
 // attempt returns the command's own result (nil or a refusal that still
 // commits) and an error when nothing was committed.
 func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, error) {
-	s, head, err := loadFull(store)
+	s, head, done, err := transactionState(store)
 	if err != nil {
 		return nil, err
 	}
+	keep := true
+	defer func() { done(s, keep) }()
 	if r, ok := HostedRetired(s); ok {
 		return nil, fmt.Errorf("%w: it went back to host %s", ErrHostedRetired, r.Host)
 	}
@@ -284,7 +299,18 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 			return nil, err
 		}
 	}
-	before := sealedBytes(s)
+	keep = false
+	incremental := s.Seal == SealVersion && s.Manifest != nil && !s.upgraded
+	var before []byte
+	var whole, core []byte
+	if incremental {
+		before, core = headerAt(s, 0), coreHeader(s)
+		if auditTouched {
+			whole = sealedBytes(s)
+		}
+	} else {
+		before = sealedBytes(s)
+	}
 	s.origin, s.clock, s.entropy = f.Origin, f.EventClock, f.Entropy
 	f.attach(s)
 	if s.upgraded {
@@ -305,19 +331,105 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	if s.obs != nil {
 		anchorObservations(s, s.obs)
 	}
-	if err := validateState(s); err != nil {
+	events := s.Events[head.Seq:]
+	var next *State
+	if incremental && s.Seal == SealVersion && s.Manifest != nil {
+		next, err = sealedChange(s, events, before, core)
+	} else {
+		next, err = sealedWhole(s, events, before)
+	}
+	if err != nil {
 		return nil, err
 	}
-	events := s.Events[head.Seq:]
-	next := sealedState(s)
-	if len(events) == 0 && bytes.Equal(sealedBytes(next), before) {
-		return result, nil // nothing to commit
+	if whole != nil {
+		if err := auditChange(s, next, whole); err != nil {
+			return nil, err
+		}
+	}
+	if next == nil {
+		keep = true
+		return result, nil
 	}
 	if err := store.Commit(head, events, next); err != nil {
 		return nil, err
 	}
+	s.Manifest, s.Integrity, s.upgraded = next.Manifest, next.Integrity, false
+	keep = true
 	notifyCommit(store)
 	return result, nil
+}
+
+func sealedWhole(s *State, events []Event, before []byte) (*State, error) {
+	if err := validateFold(s, s.Items); err != nil {
+		return nil, err
+	}
+	next := sealedState(s)
+	if len(events) == 0 && bytes.Equal(sealedBytes(next), before) {
+		return nil, nil
+	}
+	return next, nil
+}
+
+func sealedChange(s *State, events []Event, before, core []byte) (*State, error) {
+	if len(events) == 0 {
+		if err := validateFold(s, s.Items); err != nil {
+			return nil, err
+		}
+		if bytes.Equal(headerAt(s, 0), before) && maps.Equal(ManifestOf(s.Items), s.Manifest) {
+			return nil, nil
+		}
+		return sealedWhole(s, events, nil)
+	}
+	if !bytes.Equal(coreHeader(s), core) {
+		return sealedWhole(s, events, nil)
+	}
+	header := headerJSON(s)
+	items, touched := s.retouch(events)
+	if len(s.Manifest) != len(s.Items) {
+		return sealedWhole(s, events, nil)
+	}
+	if err := validateFold(s, items); err != nil {
+		return nil, err
+	}
+	next := *s
+	next.Events = nil
+	next.Integrity, s.manifestIDs = sealSorted(HeadOf(s.Events).Hash, header, s.Manifest, s.manifestIDs)
+	next.manifestIDs = s.manifestIDs
+	next.vouch = &vouch{touched: touched, integrity: next.Integrity}
+	return &next, nil
+}
+
+var auditTouched bool
+
+func auditChange(s, next *State, before []byte) error {
+	if next == nil {
+		if !bytes.Equal(sealedBytes(s), before) {
+			return errors.New("audit: a transaction found no change in a state it changed")
+		}
+		return nil
+	}
+	full := ManifestOf(s.Items)
+	for id, d := range full {
+		if next.Manifest[id] != d {
+			return fmt.Errorf("audit: item %s changed but no event of the transaction names it", id)
+		}
+	}
+	if len(full) != len(next.Manifest) || next.Integrity != seal2(HeadOf(s.Events).Hash, headerJSON(s), full) {
+		return errors.New("audit: the incremental seal differs from the whole one")
+	}
+	return nil
+}
+
+type holder interface {
+	hold() (*State, Head, func(*State, bool), error)
+}
+
+func transactionState(store LedgerStore) (*State, Head, func(*State, bool), error) {
+	if h, ok := store.(holder); ok {
+		return h.hold()
+	}
+	s, head, err := loadFull(store)
+	return s, head, func(*State, bool) {}, err
 }
 
 func (f *Factory) ledger() LedgerStore {
@@ -338,6 +450,7 @@ func (f *Factory) LedgerStore() LedgerStore { return f.ledger() }
 type headProber interface {
 	probeHead() (Head, error)
 }
+
 
 func (f *Factory) Head() (Head, error) { return probeHead(f.ledger()) }
 

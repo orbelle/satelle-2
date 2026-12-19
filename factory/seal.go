@@ -1,13 +1,14 @@
 package factory
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 // SealVersion is the seal this binary writes (SPEC 7.1 decision 4): seal 2
@@ -118,6 +119,18 @@ func (m Manifest) CheckStub(st Stub) error {
 
 var unsealedMembers = []string{"Items", "Events", "Integrity", "Manifest"}
 
+func headerAt(s *State, seq uint64) []byte {
+	c := *s
+	c.Sequence = seq
+	return headerJSON(&c)
+}
+
+func coreHeader(s *State) []byte {
+	c := *s
+	c.Sequence, c.DriverLease, c.Drivers = 0, nil, nil
+	return headerJSON(&c)
+}
+
 func headerJSON(s *State) []byte {
 	c := *s
 	c.Items, c.Events, c.Manifest, c.Integrity = nil, nil, nil, ""
@@ -135,22 +148,116 @@ func headerJSON(s *State) []byte {
 // seal2 is "sha256:" + hex(sha256("seal 2\n" || head || "\n" || header ||
 // "\n" || "<id> <item digest> <stub digest>\n" per entry sorted by ID)).
 func seal2(head string, header []byte, m Manifest) string {
-	h := sha256.New()
-	h.Write([]byte("seal 2\n" + head + "\n"))
-	h.Write(header)
-	h.Write([]byte("\n"))
-	ids := make([]string, 0, len(m))
+	sum, _ := sealSorted(head, header, m, nil)
+	return sum
+}
+
+func sealSorted(head string, header []byte, m Manifest, ids []string) (string, []string) {
+	if sum, ok := sealOver(head, header, m, ids); ok {
+		return sum, ids
+	}
+	ids = make([]string, 0, len(m))
 	for id := range m {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	var line bytes.Buffer
-	for _, id := range ids {
-		line.Reset()
-		fmt.Fprintf(&line, "%s %s %s\n", id, m[id].Item, m[id].Stub)
-		h.Write(line.Bytes())
+	sum, _ := sealOver(head, header, m, ids)
+	return sum, ids
+}
+
+func sealOver(head string, header []byte, m Manifest, ids []string) (string, bool) {
+	if len(ids) != len(m) {
+		return "", false
 	}
-	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+	h := sha256.New()
+	h.Write([]byte("seal 2\n" + head + "\n"))
+	h.Write(header)
+	h.Write([]byte("\n"))
+	var line []byte
+	for i, id := range ids {
+		e, ok := m[id]
+		if !ok || i > 0 && ids[i-1] >= id {
+			return "", false
+		}
+		line = append(line[:0], id...)
+		line = append(line, ' ')
+		line = append(line, e.Item...)
+		line = append(line, ' ')
+		line = append(line, e.Stub...)
+		line = append(line, '\n')
+		h.Write(line)
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil)), true
+}
+
+type vouch struct {
+	touched   []string
+	integrity string
+}
+
+func checkVouched(s *State) error {
+	if len(s.Manifest) != len(s.Items) {
+		return errors.New("the manifest does not list exactly the state's items")
+	}
+	for _, id := range s.vouch.touched {
+		it, held := s.Items[id]
+		if !held {
+			if _, listed := s.Manifest[id]; listed {
+				return fmt.Errorf("the manifest names item %s, which the state does not hold", id)
+			}
+			continue
+		}
+		if it == nil || it.ID != id {
+			return fmt.Errorf("item %s is not stored under its ID", id)
+		}
+		if err := s.Manifest.CheckItem(it); err != nil {
+			return err
+		}
+	}
+	if s.Integrity != s.vouch.integrity {
+		return errors.New("the header or manifest does not match the seal")
+	}
+	return nil
+}
+
+func (s *State) retouch(events []Event) (map[string]*Item, []string) {
+	items := map[string]*Item{}
+	seen := map[string]bool{}
+	var ids []string
+	var named []string
+	for _, e := range events {
+		named = append(named, e.Subject)
+		named = appendMentioned(named, e.Evidence)
+	}
+	for _, id := range named {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		it, held := s.Items[id]
+		was, listed := s.Manifest[id]
+		if !held && !listed {
+			continue
+		}
+		ids = append(ids, id)
+		switch {
+		case !held:
+			delete(s.Manifest, id)
+			if i, found := slices.BinarySearch(s.manifestIDs, id); found {
+				s.manifestIDs = slices.Delete(s.manifestIDs, i, i+1)
+			}
+			continue
+		case it != nil:
+			if d := (ItemDigests{Item: ItemDigest(it), Stub: StubOf(it).Digest()}); !listed || d != was {
+				s.Manifest[id] = d
+			}
+			if i, found := slices.BinarySearch(s.manifestIDs, id); !found && s.manifestIDs != nil {
+				s.manifestIDs = slices.Insert(s.manifestIDs, i, id)
+			}
+		}
+		items[id] = it
+	}
+	return items, ids
 }
 
 // checkSeal2 checks a seal 2 state against head: each item against its
@@ -225,4 +332,22 @@ func Resealed(s *State, version int) *State {
 	}
 	c.Integrity = integrityAt(&c, head)
 	return &c
+}
+
+func appendMentioned(ids []string, text string) []string {
+	const size = 12
+	for i := 0; i+size <= len(text); i++ {
+		if text[i+3] != '_' || i > 0 && idByte(text[i-1]) || i+size < len(text) && idByte(text[i+size]) {
+			continue
+		}
+		if id := text[i : i+size]; ledger.CheckPrefix("", "", id) == nil {
+			ids = append(ids, id)
+			i += size - 1
+		}
+	}
+	return ids
+}
+
+func idByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_'
 }
