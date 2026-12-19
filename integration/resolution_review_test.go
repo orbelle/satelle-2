@@ -126,7 +126,7 @@ cold = { kind = "judge", roster = "review", combine = "all", panel = 1, mode = "
 		t.Fatalf("AC3: the second review ran at %s, not %s", second.head, resolved)
 	}
 	for _, want := range []string{"Resolution review", "Earlier pass: gate cold passed " + passed, "Resolved files: README.md",
-		"++the story's app, after main's app"} {
+		"-<<<<<<< ", "+the story's app, after main's app"} {
 		if !strings.Contains(second.prompt, want) {
 			t.Fatalf("AC3: the second review prompt lacks %q:\n%s", want, second.prompt)
 		}

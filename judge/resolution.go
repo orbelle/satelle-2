@@ -51,6 +51,8 @@ func (x *suite) lastPass(r *factory.CheckResult) (factory.CheckResult, bool) {
 	return pass, ok
 }
 
+type mergeCommit struct{ commit, ours, theirs string }
+
 func mergeResolution(ctx context.Context, repo, mainBranch string, pass factory.CheckResult, revision string) (resolution, bool, error) {
 	res := resolution{pass: pass}
 	chain, err := gitx.Run(repo, "rev-list", "--first-parent", "--parents", revision, "^"+pass.Revision)
@@ -63,32 +65,43 @@ func mergeResolution(ctx context.Context, repo, mainBranch string, pass factory.
 	}
 	res.main = cmp.Or(mainBranch, "main")
 	lines := strings.Split(chain, "\n")
+	var merges []mergeCommit
 	for i, line := range lines {
 		ids := strings.Fields(line)
-		if len(ids) < 3 {
+		if len(ids) != 3 {
 			return res, false, nil
 		}
 		if i == len(lines)-1 && ids[1] != pass.Revision {
 			return res, false, nil
 		}
-		for _, other := range ids[2:] {
-			if !onMain(repo, other, mains) {
-				return res, false, nil
-			}
+		if !onMain(repo, ids[2], mains) {
+			return res, false, nil
 		}
-		res.merges = append(res.merges, ids[0])
+		merges = append(merges, mergeCommit{commit: ids[0], ours: ids[1], theirs: ids[2]})
 	}
-	slices.Reverse(res.merges)
-	story, err := changedFiles(repo, "diff", "--name-only", "--no-renames", "-z", pass.Base, pass.Revision, "--")
-	if err != nil {
+	slices.Reverse(merges)
+	story, ok, err := storyFiles(repo, pass, mains)
+	if !ok || err != nil {
 		return res, false, err
 	}
 	var combined strings.Builder
-	for _, m := range res.merges {
-		files, err := changedFiles(repo, "diff-tree", "--cc", "--name-only", "--no-commit-id", "-z", m)
+	for _, m := range merges {
+		res.merges = append(res.merges, m.commit)
+		auto, conflicted, err := gitx.MergeTree(repo, m.ours, m.theirs)
 		if err != nil {
 			return res, false, err
 		}
+		altered, err := changedFiles(repo, "diff", "--name-only", "--no-renames", "-z", auto, m.commit, "--")
+		if err != nil {
+			return res, false, err
+		}
+		files := slices.Clone(conflicted)
+		for _, f := range altered {
+			if !slices.Contains(files, f) {
+				files = append(files, f)
+			}
+		}
+		slices.Sort(files)
 		for _, f := range files {
 			if !slices.Contains(story, f) {
 				return res, false, nil
@@ -97,11 +110,17 @@ func mergeResolution(ctx context.Context, repo, mainBranch string, pass factory.
 				res.resolved = append(res.resolved, f)
 			}
 		}
-		out, err := gitx.Raw(repo, nil, "diff-tree", "-p", "--cc", "--no-commit-id", "--no-color", "--no-ext-diff", "--no-textconv", m)
+		if len(files) == 0 {
+			fmt.Fprintf(&combined, "Merge %s of %s into %s: clean, identical to git's automatic merge.\n", m.commit, m.theirs, m.ours)
+			continue
+		}
+		out, err := gitx.Raw(repo, nil, append([]string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", auto, m.commit, "--"}, files...)...)
 		if err != nil {
 			return res, false, err
 		}
-		fmt.Fprintf(&combined, "Merge %s:\n%s", m, out)
+		fmt.Fprintf(&combined, "Merge %s of %s into %s: conflicted %s; changed from git's automatic merge %s.\n"+
+			"Diff from git's automatic merge (conflict markers included) to the committed resolution:\n%s",
+			m.commit, m.theirs, m.ours, cmp.Or(strings.Join(conflicted, ", "), "none"), cmp.Or(strings.Join(altered, ", "), "none"), out)
 	}
 	slices.Sort(res.resolved)
 	res.combined = combined.String()
@@ -109,13 +128,32 @@ func mergeResolution(ctx context.Context, repo, mainBranch string, pass factory.
 		return res, false, err
 	}
 	if len(res.resolved) > 0 {
-		out, err := gitx.Raw(repo, nil, append([]string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", pass.Revision, revision, "--"}, res.resolved...)...)
+		out, err := gitx.Raw(repo, nil, append([]string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", pass.Revision, revision, "--"}, res.resolved...)...)
 		if err != nil {
 			return res, false, err
 		}
 		res.merged = string(out)
 	}
 	return res, ctx.Err() == nil, ctx.Err()
+}
+
+func storyFiles(repo string, pass factory.CheckResult, mains []string) ([]string, bool, error) {
+	story, err := changedFiles(repo, "diff", "--name-only", "--no-renames", "-z", pass.Base, pass.Revision, "--")
+	if err != nil {
+		return nil, false, err
+	}
+	for _, ref := range mains {
+		base, err := gitx.Run(repo, "merge-base", pass.Revision, ref)
+		if err != nil {
+			return nil, false, nil
+		}
+		own, err := changedFiles(repo, "diff", "--name-only", "--no-renames", "-z", base, pass.Revision, "--")
+		if err != nil {
+			return nil, false, err
+		}
+		story = slices.DeleteFunc(story, func(f string) bool { return !slices.Contains(own, f) })
+	}
+	return story, true, nil
 }
 
 func mainRefs(repo, mainBranch string) []string {
@@ -170,7 +208,7 @@ func (res resolution) write(b *strings.Builder, revision string) {
 	if res.merged != "" {
 		fmt.Fprintf(b, "Merge diff %s..%s in the resolved files:\n%s\n", res.pass.Revision, revision, res.merged)
 	}
-	fmt.Fprintf(b, "Resolution (combined diff of each merge: the hunks that differ from every parent):\n%s\n", res.combined)
+	fmt.Fprintf(b, "Resolution of each merge, against git's own automatic merge of the same parents:\n%s\n", res.combined)
 }
 
 func (res resolution) confine(blocking, deferred []factory.Finding) (kept, outside []factory.Finding) {
