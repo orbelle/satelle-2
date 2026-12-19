@@ -532,7 +532,7 @@ func TestReconcileNeverPromotesAnUnpresentedTip(t *testing.T) {
 				t.Fatalf("before the change: plan %+v %v", r, ok)
 			}
 			before := x.state()
-			if err := x.f.update(func(s *State) error { change(s.Items[x.id]); return nil }); err != nil {
+			if err := x.f.update(func(s *State) error { s.touch(x.id); change(s.Items[x.id]); return nil }); err != nil {
 				t.Fatal(err)
 			}
 			s := x.state()

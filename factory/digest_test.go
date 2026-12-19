@@ -19,7 +19,7 @@ func newBlank(t *testing.T) *Factory {
 // setSourceDigest records sum as the item's digest, as an older binary did.
 func setSourceDigest(t *testing.T, f *Factory, id, sum string) {
 	t.Helper()
-	if err := f.update(func(s *State) error { s.Items[id].SourceDigest = sum; return nil }); err != nil {
+	if err := f.update(func(s *State) error { s.touch(id); s.Items[id].SourceDigest = sum; return nil }); err != nil {
 		t.Fatal(err)
 	}
 }

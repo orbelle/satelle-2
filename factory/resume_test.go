@@ -41,7 +41,7 @@ func rebaseHeld(t *testing.T) (*Factory, string) {
 	out, _ := f.PutBlob([]byte("CONFLICT (content): Merge conflict in a_test.go\n"))
 	c := RebaseConflict{Station: "update", From: resumeFrom, MainBranch: "main", Main: resumeMain, Output: out, Paths: []string{"a_test.go", "b_test.go"}}
 	for range 2 {
-		if err := f.update(func(s *State) error { s.Items[id].Station = "update"; return nil }); err != nil {
+		if err := f.update(func(s *State) error { s.touch(id); s.Items[id].Station = "update"; return nil }); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.RecordRebaseConflict(snap(t, f), id, c); err != nil {

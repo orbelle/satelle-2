@@ -92,6 +92,7 @@ func (x *orchestration) abandon(id string) {
 	x.t.Helper()
 	err := x.f.update(func(s *State) error {
 		it := s.Items[id]
+		s.touch(id)
 		it.Lease = nil
 		it.Hold = &Hold{Station: it.Station, Obligation: ResumeAbandoned, Evidence: "{}"}
 		return nil

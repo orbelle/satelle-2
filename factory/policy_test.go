@@ -693,6 +693,8 @@ func TestMigrationMapMovesStationsAtomically(t *testing.T) {
 		// A lease and a hold cannot share an item (validateState). The lease
 		// proves fencing; the hold, on the other moved item, proves it stays.
 		s.Items[move.ID].Station = "side"
+		s.touch(move.ID)
+		s.touch(other.ID)
 		s.Items[move.ID].Epoch = 4
 		s.Items[move.ID].Lease = &Lease{Owner: "claude", Epoch: 4, Until: time.Now().Add(time.Hour).UnixMilli()}
 		s.Items[other.ID].Station = "other"
@@ -810,6 +812,7 @@ func TestApplyFromStationIsTheProcessWriter(t *testing.T) {
 	}
 	if err := f.update(func(s *State) error {
 		it := s.Items[r.ID]
+		s.touch(it.ID)
 		it.Epoch = 7
 		it.Lease = &Lease{Owner: "claude", Epoch: 7, Until: time.Now().Add(time.Hour).UnixMilli()}
 		return nil

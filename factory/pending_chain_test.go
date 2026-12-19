@@ -145,6 +145,7 @@ func TestAC1AStoryPresentedBeforeOriginsWereRecordedKeepsItsRebaseGateRunAfterTh
 	legacy := x.presentOn("legacy", "checked")
 	presented := x.state().Items[legacy].Git.Presented.Seq
 	if err := x.f.update(func(s *State) error {
+		s.touch(legacy)
 		s.Items[legacy].Git.Origin = 0
 		return nil
 	}); err != nil {
