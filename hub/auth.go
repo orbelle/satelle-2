@@ -158,8 +158,7 @@ func (s Scope) Live(state *factory.State, principal string, now int64) error {
 
 // LeaseOps are the /v1 commands a lease credential may send, each on its
 // own item and live epoch (SPEC 22.5 decision 2). Everything else is
-// refused with 403 (default deny): the full table, and the test over every
-// operation, are docs/stories-self-hosting/21.
+// refused with 403 (default deny).
 var LeaseOps = []string{"lease.check", factory.OpRenew, factory.OpBind, factory.OpPush, factory.OpPushed,
 	"push.diverged", factory.OpPresent, "request.ask", "fault.record", "observe", factory.OpContainment}
 

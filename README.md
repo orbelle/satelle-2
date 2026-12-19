@@ -109,16 +109,15 @@ for the complete two-story example, pooled work and trusted adapter boundary.
 * The [kernel](kernel/) checks declared routes, obligations and underlying
   authority. The [factory](factory/) provides configurable standard work.
   A factory owns its declarations, not new grants.
-* [Stories](docs/STORIES.md) run in parallel. A proposal is the local forge's
+* Stories run in parallel. A proposal is the local forge's
   PR equivalent. An independent, authorised reviewer approves evidence that
   the workflow ran on that exact revision. This is not a code review or a release.
-* [Shared delivery](docs/DELIVERY.md) builds a distinct candidate, runs
+* Shared delivery builds a distinct candidate, runs
   integration and independently evaluates the original objective. A failed
   candidate is contained. Proven causes return to coding; an interaction or
   infrastructure problem is not assigned to an arbitrary story.
-* [Operator requests](docs/DECISIONS.md) distinguish a decision, an approval
-  and an action. [Staged adoption](docs/ADOPTION.md) operates on a disposable
-  predecessor, not a live 1.x installation.
+* Operator requests distinguish a decision, an approval
+  and an action.
 * [The optional service](docs/SERVER.md) hosts the same authority for multiple
   machines. Stories, goals, claims, evidence, approvals and reports are not
   asynchronously replicated. A disconnected worker cannot commit progress.
@@ -190,4 +189,4 @@ at external boundaries. No manual pass file, skipped scenarios or stubs.
 The release check runs fresh Go tests and checks the results against the
 contract. It detects missing tests, not meaningless assertions. Before release
 an independent evaluator must check the evidence against the original intent,
-including what the tests actually exercise. See [release procedure](docs/BRIEF.md#initial-release).
+including what the tests actually exercise.

@@ -191,5 +191,5 @@ func layout(server, version, active, title string) assets.Layout {
 var repoDocs = []struct{ File, About string }{
 	{"RUN.md", "running a factory: the complete example, pooled work and the adapter boundary"},
 	{"HOSTING.md", "hosting a hub or the server: the image contract and the operator runbook"},
-	{"SPEC.md", "the specification: every decision, with its reasons"},
+	{"SPEC.md", "the specification: the behaviours Satelle must show"},
 }

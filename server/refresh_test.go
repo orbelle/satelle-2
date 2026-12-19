@@ -24,7 +24,7 @@ import (
 	"github.com/orbelle/satelle/v2/server/auth/oidctest"
 )
 
-// Story 02 (docs/stories-login/02-refresh-revoke-whoami.md): refresh token
+// Story 02: refresh token
 // rotation, server-side revocation, whoami and hub grants.
 
 // pair signs in as id through the CLI flow and returns its token reply.

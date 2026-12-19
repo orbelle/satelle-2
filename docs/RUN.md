@@ -308,7 +308,7 @@ separate scheduler, tester, evaluator and publisher clients. Locally use
 `-dir` and `-runner` as in the example. The service selects its own runner.
 Each dispatch uses the normal gate. An extra `Role` narrows a gate. The
 automatic path waits for the full goal set and stops on a hold; use
-[explicit recovery](DELIVERY.md#failure-isolation-and-recovery) for a
+explicit recovery for a
 retest, a different subset or a correction. A person is not a pool worker.
 
 ## Keep a factory's serve running (Linux)
@@ -837,7 +837,7 @@ The station executable reads one JSON `factory.Item` on stdin and writes one
 ID, station and lease epoch. Return a full relative file map at code,
 explicit test output at unit and the reviewed revision at approval. A worker
 adapter must be trusted, retryable and free of publishing side effects.
-The [shared check protocol](DELIVERY.md#trusted-runner-boundary) is separate.
+The shared check protocol is separate.
 The [example](../examples/labels/main.go) implements both protocols; it is
 not a coding agent, Git provider or sandbox.
 
@@ -882,10 +882,8 @@ time limit.
 
 On a 16-thread host the race run took 96 seconds, against 291 seconds before
 the integration suite ran its tests in parallel, both measured back to back
-while other factory work kept the load average between 10 and 16;
-[SUITE-TIMING.md](SUITE-TIMING.md) records the totals and the ten slowest
-tests before and after. After merging main at 3e47889, with about 270 more
-tests and Postgres, the run `make check` makes took 217 s. The 15 minute
+while other factory work kept the load average between 10 and 16. After
+merging main at 3e47889, with about 270 more tests and Postgres, the run `make check` makes took 217 s. The 15 minute
 timeout leaves room for a host that is busier still. The integration package is the longest: its tests run in
 parallel (`t.Parallel()`), each with its own temporary directories, ports
 and gate slots. The satelle commands a test runs carry its slot directory

@@ -378,8 +378,7 @@ func TestLeaseCredentialFollowsTheLease(t *testing.T) {
 
 // AC4: a lease credential sending answer, escape, policy.apply, grant
 // administration (hub tokens, grants) or invitation commands is refused
-// with 403, as is anything else outside a lease's list (default deny; the
-// full table is docs/stories-self-hosting/21). Every surface that knows no
+// with 403, as is anything else outside a lease's list (default deny). Every surface that knows no
 // scopes refuses it too.
 func TestLeaseCredentialRefusesPersonActs(t *testing.T) {
 	l := newLeaseEnv(t)
