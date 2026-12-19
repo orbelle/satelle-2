@@ -471,7 +471,12 @@ func (r *Recovery) code(ctx context.Context, j *recoveryJournal, s *factory.Stat
 	r.logf("session %d: %s (%s) builds %s in %s", epoch, sel.Chosen, agent.Family, j.rec.Branch, path)
 	proc, _, err := start(ctx, fit.Plan, path, env, logFile, func(int) error { return nil })
 	if err == nil {
-		<-proc.exited
+		select {
+		case <-proc.exited:
+		case <-ctx.Done():
+			_ = syscall.Kill(-proc.group, syscall.SIGTERM)
+			<-proc.exited
+		}
 		_ = syscall.Kill(-proc.group, syscall.SIGKILL)
 		session.Exit = 0
 		var exit interface{ ExitCode() int }

@@ -206,7 +206,6 @@ func TestAC5RecoveryRunsAStoryWithoutTheHubToAPullRequestTheOwnerMergesAndIsReco
 		!strings.Contains(logged, "evidence: check unit: pass") || !strings.Contains(logged, "evidence: review review: pass by grok (xai)") {
 		t.Fatalf("AC2: the owner was not asked once to merge, with the review and check evidence (%d requests):\n%s", n, logged)
 	}
-	time.Sleep(time.Second)
 	if ok := gitAncestor(origin, rec.Revision, "main"); ok {
 		t.Fatal("AC2: the recovery was merged before the owner merged it")
 	}
@@ -224,7 +223,9 @@ func TestAC5RecoveryRunsAStoryWithoutTheHubToAPullRequestTheOwnerMergesAndIsReco
 		rec, _, _ := driver.LoadRecovery(runtime, id)
 		return rec.Merged != ""
 	})
-	time.Sleep(time.Second)
+	within(t, 30*time.Second, "the recovery waiting for the hub", run.out.String, func() bool {
+		return strings.Count(run.out.String(), "waiting for the hub to record the recovery") >= 2
+	})
 	if s := j.state(t); s.Items[id].Done || len(s.Events) != before {
 		t.Fatalf("AC5: the hub recorded %d events while it was down", len(s.Events)-before)
 	}

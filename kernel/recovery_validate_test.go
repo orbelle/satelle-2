@@ -33,6 +33,7 @@ func TestAC1ARecoveryWorkflowRunsOneAgentStationThenChecksAndReviewsToATerminalS
 		"a start with no tree":   {func(f *Flow) { f.Stations["code"] = Station{Task: "code", Next: "verify"} }, "starts at an agent station"},
 		"a wait":                 {func(f *Flow) { f.Stations["verify"] = Station{Wait: "candidate", Next: "review"} }, "waits, acts"},
 		"no terminal station":    {func(f *Flow) { f.Stations["review"] = Station{Gates: []string{"review"}} }, "end at a terminal station"},
+		"no review":              {func(f *Flow) { f.Stations["review"] = Station{Gates: []string{"unit"}, Next: "present"} }, "no judge gate"},
 	}
 	for name, c := range cases {
 		p := recoveryProcess()

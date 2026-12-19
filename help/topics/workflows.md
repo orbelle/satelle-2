@@ -388,8 +388,8 @@ route or a named workflow of story new). The recovery pack (policy/packs/recover
     next = "verify"
 
 satelle validate refuses a recovery workflow whose start is not an agent station with a worktree, that has another
-agent station, a gate other than a check or a judge, a wait, an action or a post-land command, or whose next routes
-never reach a terminal station.
+agent station, a gate other than a check or a judge, a wait, an action or a post-land command, no judge gate on its
+route, or whose next routes never reach a terminal station.
 
     satelle serve --recovery ITEM     refused unless the factory is stopped (runtime/factory-stopped, which the
                                       running serve publishes), naming the alarm's condition; the first run raises

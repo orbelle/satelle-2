@@ -33,7 +33,15 @@ func (p Process) diagnoseRecovery(file string, f Flow) Diagnostics {
 			}
 		}
 	}
+	reviewed := false
 	for st := range normalPath(f, f.Start) {
+		for _, g := range st.Gates {
+			reviewed = reviewed || p.Gates[g].Kind == "judge"
+		}
+		if st.Terminal && !reviewed {
+			return append(out, diagnostic(file, "flow", "a recovery workflow's route has no judge gate",
+				"a recovery is recorded only once a reviewer of another family passed it", "add a judge gate to a station before the terminal one"))
+		}
 		if st.Terminal {
 			return out
 		}
