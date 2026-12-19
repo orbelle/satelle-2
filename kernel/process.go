@@ -392,18 +392,6 @@ type GateDeclarations struct {
 	Needs map[string][]string `json:",omitempty"`
 }
 
-func (p Process) ReviewingApproval(st Station, g Gate) bool {
-	if g.Kind != "approval" || g.Skill == "" {
-		return false
-	}
-	for _, name := range st.Gates {
-		if p.Gates[name].Kind == "judge" {
-			return false
-		}
-	}
-	return true
-}
-
 // ReviewRoster resolves A.3's role-only approval. A companion judge supplies
 // the defaults, not an approval: the role must still be checked at dispatch.
 func (p Process) ReviewRoster(st Station, g Gate) (Gate, []string) {
