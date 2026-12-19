@@ -68,14 +68,18 @@ func (d *Driver) reachable(ctx context.Context) (bool, error) {
 	if down != nil && d.now().Before(next) {
 		return false, nil
 	}
+	asked := d.now()
 	err := d.Hub()
+	took := d.now().Sub(asked)
 	switch {
 	case hub.Revoked(err):
 		return false, d.revoke(err)
 	case hub.Unreachable(err):
+		d.hubProbeTimedOut(took)
 		d.unreachable(err, down)
 		return false, nil
 	}
+	d.hubProbed(took)
 	if down != nil {
 		d.reconnected(ctx, down)
 	} else {
@@ -85,6 +89,14 @@ func (d *Driver) reachable(ctx context.Context) (bool, error) {
 }
 
 func (d *Driver) noteHub(err error) bool {
+	return d.noteHubFailure(err, d.hubFailed)
+}
+
+func (d *Driver) noteHubTook(err error, took time.Duration) bool {
+	return d.noteHubFailure(err, func() { d.hubTimedOut(took) })
+}
+
+func (d *Driver) noteHubFailure(err error, failed func()) bool {
 	if d.Hub == nil {
 		return false
 	}
@@ -93,6 +105,7 @@ func (d *Driver) noteHub(err error) bool {
 		_ = d.revoke(err)
 		return true
 	case hub.Unreachable(err):
+		failed()
 		d.unreachable(err, nil)
 		return true
 	}

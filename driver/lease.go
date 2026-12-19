@@ -42,7 +42,7 @@ func (d *Driver) reportedClaim(s *factory.State, epoch uint64) factory.DriverCla
 		return c
 	}
 	fr := frame.Build(s, frame.Settings{Agents: declared, Host: d.host(), Now: now})
-	c.Report = &factory.DriverStatus{Build: d.Build.Kind, Agents: frame.ReportAgents(fr.Agents)}
+	c.Report = &factory.DriverStatus{Build: d.Build.Kind, Agents: frame.ReportAgents(fr.Agents), Stopped: d.currentSpell()}
 	return c
 }
 
@@ -99,8 +99,11 @@ func (d *Driver) lead(s *factory.State) bool {
 			return true
 		}
 		c := d.reportedClaim(s, held.Epoch)
+		asked := d.now()
 		l, err := d.Factory.RenewDriver(driverActor, c)
+		took := d.now().Sub(asked)
 		if err == nil {
+			d.hubAnswered(took)
 			d.mu.Lock()
 			if d.lease != nil && d.lease.Epoch == l.Epoch {
 				d.lease, d.renewed = &l, time.Now()
@@ -109,12 +112,13 @@ func (d *Driver) lead(s *factory.State) bool {
 			d.mu.Unlock()
 			return true
 		}
+		d.hubReplied(err, took)
 		switch {
 		case hub.Revoked(err) && d.noteHub(err):
 			return false
 		case factory.DriverFenced(err):
 			d.drop(held, err)
-		case d.noteHub(err) && time.Since(renewed.Round(0)) < factory.LeaseSeconds*time.Second:
+		case d.noteHubTook(err, took) && time.Since(renewed.Round(0)) < factory.LeaseSeconds*time.Second:
 			return true
 		case time.Since(renewed.Round(0)) < factory.LeaseSeconds*time.Second:
 			d.logf("driver lease: renewal of epoch %d: %v; this serve stays primary until the hub refuses its epoch", held.Epoch, err)
@@ -124,16 +128,21 @@ func (d *Driver) lead(s *factory.State) bool {
 		}
 	}
 	c := d.reportedClaim(s, 0)
+	asked := d.now()
 	l, err := d.Factory.ClaimDriver(driverActor, c)
-	if d.noteHub(err) {
+	took := d.now().Sub(asked)
+	if d.noteHubTook(err, took) {
 		return false
 	}
 	if err != nil {
+		d.hubReplied(err, took)
 		d.standby(err)
 		return false
 	}
 	leading := d.AtEpoch(l.Epoch)
+	d.hubAnswered(took)
 	d.mu.Lock()
+	reclaimed := d.lastEpoch != 0
 	d.noteReport(c)
 	d.lease, d.renewed, d.leading, d.lastEpoch = &l, time.Now(), leading, l.Epoch
 	d.standing = ""
@@ -141,6 +150,9 @@ func (d *Driver) lead(s *factory.State) bool {
 		d.Train.actAs(leading)
 	}
 	d.mu.Unlock()
+	if reclaimed {
+		d.noteReclaim()
+	}
 	d.logf("driver lease: %s at epoch %d on host %s (build %s %.12s): this serve runs the gates, judges, sweeps and trains, and dispatches agent stations",
 		RolePrimary, l.Epoch, l.Host, l.Version, l.Commit)
 	return true

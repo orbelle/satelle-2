@@ -108,7 +108,25 @@ func (j *joinedReader) health() frame.Hub {
 	if since, down := driver.UnreachableSince(j.runtime); down {
 		h.OK, h.UnreachableSince = false, since.UTC().Format(time.RFC3339)
 	}
+	if l, ok := driver.HubLatencyIn(j.runtime); ok && l.Slow() {
+		h.SlowMedianMS = l.MedianMS
+	}
 	return h
+}
+
+func (j *joinedReader) stopped(reported *factory.StoppedSpell, primary *frame.Primary) *factory.StoppedSpell {
+	if sp := driver.StoppedSpellIn(j.runtime); sp != nil {
+		return sp
+	}
+	if host, _ := os.Hostname(); primary != nil && primary.Host == host {
+		return nil
+	}
+	return reported
+}
+
+func (j *joinedReader) observe(f *frame.Frame) {
+	f.Hub = j.health()
+	f.Stopped = j.stopped(f.Stopped, f.Primary)
 }
 
 func (j *joinedReader) Do(string, factory.Command) (factory.Result, error) {
