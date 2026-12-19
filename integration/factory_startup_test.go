@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -25,6 +26,9 @@ func (f *hostFixture) sessionStart(dir string) string {
 	out, err := cmd.Output()
 	if err != nil {
 		f.t.Fatalf("SessionStart hook: %v %s", err, out)
+	}
+	if len(bytes.TrimSpace(out)) == 0 {
+		return ""
 	}
 	var v struct {
 		HookSpecificOutput struct{ AdditionalContext string }

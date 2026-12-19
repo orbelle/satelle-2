@@ -189,7 +189,7 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 	}
 	f, err := replica.Open(e.runtime())
 	if err != nil {
-		return unopenedLedger(e, event, fmt.Errorf("ledger: %w", err))
+		return nil, fmt.Errorf("ledger: %w", err)
 	}
 	f.Origin = factory.Origin{Host: e.Host, Session: in.SessionID}
 	f.Clock = e.Now
@@ -230,18 +230,6 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 		return nil, h.postToolUse()
 	}
 	return nil, fmt.Errorf("unknown event %q", event)
-}
-
-func unopenedLedger(e Env, event string, err error) ([]byte, error) {
-	if event != "SessionStart" {
-		return nil, err
-	}
-	context := fmt.Sprintf("Satelle governs this repository, but this host cannot open its ledger (%v), so this session is not recorded.\n", err)
-	out, oerr := output(event, context)
-	if oerr != nil {
-		return nil, err
-	}
-	return out, err
 }
 
 type handler struct {

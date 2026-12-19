@@ -1,7 +1,8 @@
 package hook
 
 import (
-	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -90,16 +91,12 @@ func TestAC3NoStartContextHoldsASentenceThatInstructsTheAgent(t *testing.T) {
 	over.applyConstitution(3000, testutil.FactoryConstitution+"\n"+strings.Repeat("A standing rule, said once. ", 120))
 	contexts["constitution index"] = context(t, over.run("SessionStart", "s1", nil), "SessionStart")
 
-	out, _ := unopenedLedger(r.env, "SessionStart", errors.New("ledger: unreadable"))
-	contexts["unopened ledger"] = context(t, out, "SessionStart")
-
 	for _, want := range []struct{ name, line string }{
 		{"bound worktree", "bound to story " + l.Item},
 		{"mismatched launch", "launched for " + l.Item},
 		{"another session's lease", "bound to another session"},
 		{"lapsed lease", "has lapsed or been fenced"},
 		{"constitution index", "satelle constitution prints it"},
-		{"unopened ledger", "cannot open its ledger"},
 	} {
 		if !strings.Contains(contexts[want.name], want.line) {
 			t.Fatalf("%s: the case is not reached, %q is missing:\n%s", want.name, want.line, contexts[want.name])
@@ -124,5 +121,24 @@ func TestAC3InstructionsAreFoundWhereTheyAre(t *testing.T) {
 		if len(instructions(text)) == 0 {
 			t.Errorf("no instruction found in %q", text)
 		}
+	}
+}
+
+func TestAC3UnopenedLedgerGivesNoStartContext(t *testing.T) {
+	r := newRepo(t)
+	r.applyConstitution(0, testutil.FactoryConstitution)
+	ledger := filepath.Join(r.project, "runtime", "ledger.db")
+	for _, suffix := range []string{"-wal", "-shm"} {
+		os.Remove(ledger + suffix)
+	}
+	if err := os.WriteFile(ledger, []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Handle(r.env, "SessionStart", r.in("SessionStart", "s1", nil))
+	if err == nil {
+		t.Fatal("an unopened ledger is not reported as the hook's error")
+	}
+	if len(out) != 0 {
+		t.Fatalf("an unopened ledger gives a start context: %s", out)
 	}
 }
