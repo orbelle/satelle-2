@@ -141,7 +141,7 @@ func TestAC2FailuresListsFailingTestsAndPackagesThatFailedOutsideATest(t *testin
 func TestAC2FailingRunOpensTheIssueWithFailuresLastPassAndMerges(t *testing.T) {
 	h := newHistory(t)
 	gh := newGH(t, `[{"number":3,"title":"Something else"}]`, `{"workflow_runs":[{"head_sha":"`+h.lastPass+`","conclusion":"success"}]}`)
-	out := runCmd(t, "report", "-commit", h.head, "-vet", "success", "-test", "failure", "-results", writeResults(t), "-run-url", "https://example.com/run/1")
+	out := runCmd(t, "report", "-commit", h.head, "-vet", "success", "-race", "success", "-test", "failure", "-results", writeResults(t), "-run-url", "https://example.com/run/1")
 	if !strings.Contains(out, "opened") {
 		t.Errorf("AC2: output %q", out)
 	}
@@ -179,7 +179,7 @@ func TestAC2FailingRunOpensTheIssueWithFailuresLastPassAndMerges(t *testing.T) {
 func TestAC2FailingRunUpdatesTheOneOpenIssue(t *testing.T) {
 	h := newHistory(t)
 	gh := newGH(t, `[{"number":3,"title":"Regression: something else"},{"number":7,"title":"`+IssueTitle+`"}]`, `{"workflow_runs":[{"head_sha":"`+h.lastPass+`","conclusion":"success"}]}`)
-	runCmd(t, "report", "-commit", h.head, "-vet", "failure", "-test", "success", "-run-url", "https://example.com/run/2")
+	runCmd(t, "report", "-commit", h.head, "-vet", "failure", "-race", "success", "-test", "success", "-run-url", "https://example.com/run/2")
 	calls := gh.calls()
 	if len(calls) != 4 || !strings.HasPrefix(calls[2], "issue edit 7 --body-file ") || !strings.HasPrefix(calls[3], "issue comment 7 --body Still failing on commit `"+h.head+"`") {
 		t.Fatalf("AC2: gh calls %q", calls)
@@ -197,7 +197,7 @@ func TestAC2FailingRunUpdatesTheOneOpenIssue(t *testing.T) {
 func TestAC2FailingRunWithNoPassingRunSaysSo(t *testing.T) {
 	h := newHistory(t)
 	gh := newGH(t, `[]`, `{"workflow_runs":[]}`)
-	runCmd(t, "report", "-commit", h.head, "-vet", "success", "-test", "failure", "-results", filepath.Join(t.TempDir(), "missing.json"))
+	runCmd(t, "report", "-commit", h.head, "-vet", "success", "-race", "success", "-test", "failure", "-results", filepath.Join(t.TempDir(), "missing.json"))
 	body := gh.body()
 	if !strings.Contains(body, "None: no regression run has passed on main.") || !strings.Contains(body, "Not listed: there is no passing commit") {
 		t.Errorf("AC2: body:\n%s", body)
@@ -206,7 +206,7 @@ func TestAC2FailingRunWithNoPassingRunSaysSo(t *testing.T) {
 
 func TestAC2PassingRunClosesTheIssue(t *testing.T) {
 	gh := newGH(t, `[{"number":7,"title":"`+IssueTitle+`"}]`, `{}`)
-	out := runCmd(t, "report", "-commit", "abc123", "-vet", "success", "-test", "success", "-run-url", "https://example.com/run/3")
+	out := runCmd(t, "report", "-commit", "abc123", "-vet", "success", "-race", "success", "-test", "success", "-run-url", "https://example.com/run/3")
 	calls := gh.calls()
 	if len(calls) != 2 || calls[1] != "issue close 7 --comment The full regression suite passed on commit `abc123`. https://example.com/run/3" {
 		t.Fatalf("AC2: gh calls %q", calls)
@@ -216,7 +216,7 @@ func TestAC2PassingRunClosesTheIssue(t *testing.T) {
 	}
 
 	gh = newGH(t, `[]`, `{}`)
-	runCmd(t, "report", "-commit", "abc123", "-vet", "success", "-test", "success")
+	runCmd(t, "report", "-commit", "abc123", "-vet", "success", "-race", "success", "-test", "success")
 	if calls := gh.calls(); len(calls) != 1 {
 		t.Errorf("AC2: a passing run with no open issue made calls %q", calls)
 	}
@@ -265,7 +265,7 @@ func TestAC3AfterAPassingNightlyRunTheNotesNameItsIDCommitAndResult(t *testing.T
 		{"id":403,"head_sha":"old","conclusion":"failure"}]}`)
 	out := runCmd(t, "nightly")
 	for _, want := range []string{"run=404\n", "commit=abc123\n", "result=success\n",
-		"notes=Nightly regression (go test -race): run 404 (https://example.com/run/404) on commit abc123 of main: success.\n"} {
+		"notes=Nightly regression (go test -race over the concurrent packages, go test over the rest): run 404 (https://example.com/run/404) on commit abc123 of main: success.\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("AC3: output lacks %q:\n%s", want, out)
 		}
@@ -280,7 +280,7 @@ func TestAC3WithNoNightlyRunYetTheReleaseGoesOnAndItsNotesSaySo(t *testing.T) {
 	for _, runs := range []string{`{"workflow_runs":[]}`, `{"workflow_runs":[{"id":1,"head_sha":"a","conclusion":"cancelled"}]}`} {
 		newGH(t, `[]`, runs)
 		out := runCmd(t, "nightly")
-		if !strings.Contains(out, "result=none\n") || !strings.Contains(out, "notes=Nightly regression (go test -race): none has run on main yet.\n") {
+		if !strings.Contains(out, "result=none\n") || !strings.Contains(out, "notes=Nightly regression (go test -race over the concurrent packages, go test over the rest): none has run on main yet.\n") {
 			t.Errorf("AC3: with runs %s the output is:\n%s", runs, out)
 		}
 	}

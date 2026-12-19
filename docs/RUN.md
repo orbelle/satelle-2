@@ -122,10 +122,10 @@ publishes.
 
 ## Where the full suite runs
 
-The full suite (`go vet ./...` and `go test -race -count=1 ./...` with
-Postgres, the internal, integration and acceptance tests included) runs in
-the `Regression` workflow (`.github/workflows/regression.yml`) on GitHub, off
-the story path. Story gates and the release train's gates do not run it:
+The full suite (`go vet ./...`, `go test -race -count=1` over the concurrent
+packages and `go test -count=1` over every other package, with Postgres, the
+internal, integration and acceptance tests included) runs in the `Regression`
+workflow (`.github/workflows/regression.yml`) on GitHub, off the story path. Story gates and the release train's gates do not run it:
 they run fast checks of the changed packages, and a regression is caught here
 instead.
 
@@ -133,14 +133,37 @@ instead.
   (`gh workflow run regression.yml --ref main`). It is the only workflow
   that runs `go test -race`: a release never does, and is refused while the
   latest run failed (see [Publish a release](#publish-a-release)).
+- The race detector runs only over the packages that run work concurrently
+  in process: `go run ./cmd/regression packages race` lists them from
+  `RacePackages` in `cmd/regression/main.go` (driver, factory, gate, hub,
+  replica and server with its subpackages), and
+  `go run ./cmd/regression packages rest` lists every other package, the
+  integration and acceptance packages included, which run once without
+  `-race`. So the integration package builds and runs `satelle` without the
+  race detector here. A package that starts running work concurrently is
+  added to `RacePackages`.
+- A test that bounds elapsed time or allocation is built without the race
+  detector: its file carries `//go:build !race`, and such tests sit in
+  `*_bound_test.go` files beside the tests of the same package. The race
+  detector slows code several times over and changes how memory is pooled,
+  so under `-race` such a bound fails for the detector's sake, not the
+  code's. The check `TestAC2EveryTestThatBoundsElapsedTimeOrAllocationIsBuiltWithoutTheRaceDetector`
+  (`cmd/regression`) fails on any test file that compares a `time.Since`
+  measurement against an upper bound, or reads `runtime.ReadMemStats` or
+  `testing.AllocsPerRun`, without that constraint.
 - Postgres is a `postgres:17-alpine` service container, named to the tests
   by `SATELLE_TEST_POSTGRES_URL`.
 - Each run records the commit it tested: in its title, its summary and its
-  `regression-<commit>` artifact, which also holds the `go test -json`
-  output.
+  `regression-<commit>` artifact, which also holds the list of raced
+  packages and the `go test -json` output of both runs
+  (`race-results.json` and `test-results.json`). Its summary names every
+  test that ran under the race detector, by package, and the report of any
+  data race.
 - A failing run opens the issue titled
   `Regression: the full suite fails on main`, or updates it when it is
-  already open, listing the failing tests, the last commit a regression run
+  already open, listing the failing tests (those of the race run marked as
+  run under the race detector), the report of each data race, the last
+  commit a regression run
   passed on and the merge commits on main since. A passing run closes it.
   Raising a factory story from that issue is still done by hand.
 

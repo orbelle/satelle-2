@@ -3,6 +3,11 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/hook"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/policy"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -13,12 +18,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/orbelle/satelle/v2/factory"
-	"github.com/orbelle/satelle/v2/frame"
-	"github.com/orbelle/satelle/v2/hook"
-	"github.com/orbelle/satelle/v2/internal/testutil"
-	"github.com/orbelle/satelle/v2/policy"
 )
 
 // fakeV1 writes a stand-in for the Satelle 1.x binary on this machine: its
@@ -443,26 +442,6 @@ func assertShimBoundInsideHarnessBudget(t *testing.T, root, event string) {
 	}
 	if time.Duration(h.Timeout)*time.Second >= shimCut {
 		t.Fatalf("harness budget %vs is not below the shim cut %v", h.Timeout, shimCut)
-	}
-}
-
-// A successful hook whose descendant outlives it must not hold the shim: its
-// output arrives and the shim returns inside the budget.
-func TestShimIsNotHeldByADescendantOfASuccessfulHook(t *testing.T) {
-	if _, err := exec.LookPath("timeout"); err != nil {
-		t.Skip("no timeout utility")
-	}
-	c := newClaudeRepo(t)
-	c.satelle(nil, "install", "--harness", "claude")
-	assertShimBoundInsideHarnessBudget(t, c.root, "PreToolUse")
-	bin := filepath.Join(testutil.TempDir(t), "satelle")
-	if err := writeLocked(bin, []byte("#!/bin/sh\nsleep 30 &\necho '{\"ok\":true}'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	out := c.shim("PreToolUse", "pre_write.json", "SATELLE_BIN="+bin)
-	if strings.TrimSpace(out) != "{\"ok\":true}" || time.Since(start) > 10*time.Second {
-		t.Fatalf("output %q after %v", out, time.Since(start))
 	}
 }
 

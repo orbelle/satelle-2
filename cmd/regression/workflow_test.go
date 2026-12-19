@@ -74,7 +74,10 @@ func TestAC1RegressionWorkflowRunsTheFullSuiteNightlyAndOnDispatchOnMain(t *test
 		"COMMIT: ${{ inputs.commit || github.sha }}",
 		"ref: ${{ inputs.commit || github.sha }}",
 		"run: go vet ./...",
-		"go test -race -count=1 -timeout 55m -json ./...",
+		`go run ./cmd/regression packages race > "$RUNNER_TEMP/race-packages"`,
+		`go run ./cmd/regression packages rest > "$RUNNER_TEMP/rest-packages"`,
+		`go test -race -count=1 -timeout 25m -json $(cat "$RUNNER_TEMP/race-packages") > "$RUNNER_TEMP/race-results.json"`,
+		`go test -count=1 -timeout 35m -json $(cat "$RUNNER_TEMP/rest-packages") > "$RUNNER_TEMP/test-results.json"`,
 		"image: postgres:17-alpine",
 		"--health-cmd pg_isready",
 		"SATELLE_TEST_POSTGRES_URL: postgres://postgres:regression@localhost:5432/postgres?sslmode=disable",
@@ -97,15 +100,16 @@ func TestAC2RegressionWorkflowReportsEveryFinishedRunToTheIssue(t *testing.T) {
 	requireAll(t, "AC2", "regression.yml", wf,
 		"issues: write",
 		"actions: read",
-		"if: ${{ !cancelled() && steps.vet.outcome != 'skipped' && steps.test.outcome != 'skipped' }}",
+		"if: ${{ !cancelled() && steps.vet.outcome != 'skipped' && steps.race.outcome != 'skipped' && steps.test.outcome != 'skipped' }}",
 		"VET: ${{ steps.vet.outcome }}",
+		"RACE: ${{ steps.race.outcome }}",
 		"TEST: ${{ steps.test.outcome }}",
-		`go run ./cmd/regression report -commit "$COMMIT" -vet "$VET" -test "$TEST" -results "$RUNNER_TEMP/test-results.json" -run-url "$RUN_URL"`,
+		`go run ./cmd/regression report -commit "$COMMIT" -vet "$VET" -race "$RACE" -test "$TEST" -race-results "$RUNNER_TEMP/race-results.json" -results "$RUNNER_TEMP/test-results.json" -run-url "$RUN_URL"`,
 		"fetch-depth: 0",
-		"if: steps.vet.outcome != 'success' || steps.test.outcome != 'success'",
+		"if: steps.vet.outcome != 'success' || steps.race.outcome != 'success' || steps.test.outcome != 'success'",
 	)
-	if n := strings.Count(wf, "continue-on-error: true"); n != 2 {
-		t.Errorf("AC2: %d steps continue on error, want vet and test", n)
+	if n := strings.Count(wf, "continue-on-error: true"); n != 3 {
+		t.Errorf("AC2: %d steps continue on error, want vet, the race run and the rest", n)
 	}
 	if strings.Contains(wf, "if: always() && steps.") {
 		t.Error("AC2: regression.yml reports a cancelled run to the issue")
@@ -231,7 +235,7 @@ func TestAC4RunDocSaysWhereTheFullSuiteRunsAndThatStoryGatesDoNot(t *testing.T) 
 	text = strings.Join(strings.Fields(text), " ")
 	requireAll(t, "AC4", "docs/RUN.md", text,
 		"`Regression` workflow (`.github/workflows/regression.yml`)",
-		"`go vet ./...` and `go test -race -count=1 ./...` with Postgres",
+		"`go vet ./...`, `go test -race -count=1` over the concurrent packages and `go test -count=1` over every other package, with Postgres",
 		"Story gates and the release train's gates do not run it",
 		"once a night",
 		"It is the only workflow that runs `go test -race`: a release never does",

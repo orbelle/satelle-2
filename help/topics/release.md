@@ -155,7 +155,9 @@ candidate stays the member's unfinished candidate while the run is watched, so t
 Publishing is substrate: a factory that does not publish drops the station and points land's next at done.
 
 The race detector runs once a day in the nightly regression (the satelle repository's regression.yml, on its daily
-schedule or when dispatched) and never in a release: the satelle repository's release.yml runs go vet and go test
+schedule or when dispatched), over the packages that run work concurrently, and never in a release; the nightly runs
+every other package, the integration package included, without it. Tests that bound elapsed time or allocation are
+built without the race detector (//go:build !race): the satelle repository's release.yml runs go vet and go test
 -count=1 ./... without -race, the integration package included, and refuses the release before building while the
 latest completed nightly regression run on main failed, naming that run. A release that goes on names the latest
 nightly run's id, commit and result in its notes, or says none has run.
