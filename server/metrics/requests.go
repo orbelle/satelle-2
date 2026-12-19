@@ -61,11 +61,11 @@ func (m *Metrics) Requests(next http.Handler) http.Handler {
 			defer m.polls.Add(-1)
 		}
 		trace, end := reqtrace.Begin()
+		defer end()
 		rec := &statusWriter{ResponseWriter: w}
 		start := time.Now()
 		next.ServeHTTP(rec, r)
 		total := time.Since(start)
-		end()
 		m.finish(route, rec.code(), Steps{Total: total, Load: trace.Spent(reqtrace.Load), Commit: trace.Spent(reqtrace.Commit),
 			Postgres: trace.Spent(reqtrace.Postgres), Held: trace.Spent(reqtrace.Held), outside: trace.PostgresOutside()})
 	})

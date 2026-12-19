@@ -215,9 +215,15 @@ func TestRequestsLogAtInfoOnlyWhenSlowAC1(t *testing.T) {
 	if e.srv.Metrics.Slow != time.Second || e.srv.Metrics.Warn != 5*time.Second {
 		t.Errorf("AC1, AC3: thresholds %s and %s, want 1s and 5s", e.srv.Metrics.Slow, e.srv.Metrics.Warn)
 	}
+	if resp, _ := e.get(server.InfoPath, nil); resp.StatusCode != 200 {
+		t.Fatalf("info: %s", resp.Status)
+	}
 	metrics := scrape(t, e.srv)
 	if n := sample(t, metrics, `satelle_request_duration_seconds_count{route="GET /v1/snapshot"}`); n != 1 {
 		t.Errorf("AC2: %v snapshots counted", n)
+	}
+	if n := sample(t, metrics, `satelle_request_duration_seconds_count{route="GET /v1/info"}`); n != 1 {
+		t.Errorf("AC1, AC2: %v info requests counted", n)
 	}
 	resp, body := e.get("/metrics", nil)
 	if resp.StatusCode == 200 || strings.Contains(body, "satelle_request_duration_seconds") {

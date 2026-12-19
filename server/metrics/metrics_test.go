@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/orbelle/satelle/v2/internal/reqtrace"
 )
 
 func TestRouteNamesTheEndpointAC1(t *testing.T) {
@@ -182,5 +184,19 @@ func TestServeOnPrivateAddressAC2(t *testing.T) {
 	}
 	if _, err := Serve(t.Context(), "203.0.113.5:9091", m.Handler(), io.Discard); err == nil {
 		t.Error("AC2: a public metrics address was served")
+	}
+}
+
+func TestPanickingRequestEndsItsTraceAC1(t *testing.T) {
+	var logs bytes.Buffer
+	m := New(log.New(&logs, "", 0), true, time.Second, 5*time.Second)
+	before := reqtrace.Open()
+	handler := m.Requests(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
+	func() {
+		defer func() { _ = recover() }()
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/v1/command", nil))
+	}()
+	if open := reqtrace.Open(); open != before {
+		t.Errorf("AC1: %d traces open after a panicking request, want %d", open, before)
 	}
 }

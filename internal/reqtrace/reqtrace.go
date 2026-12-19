@@ -41,6 +41,10 @@ func Begin() (*Trace, func()) {
 	}
 }
 
+func Open() int64 {
+	return count.Load()
+}
+
 func current() *Trace {
 	if count.Load() == 0 {
 		return nil
