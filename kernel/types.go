@@ -35,6 +35,7 @@ type Station struct {
 	Scope    Scope    `json:",omitzero"`
 	Commands []string `json:",omitempty"`
 	Outputs  []string `json:",omitempty"`
+	Reads    []string `json:",omitempty"`
 	Gates    []string `json:",omitempty"`
 	Rounds   int      `json:",omitempty"`
 	Extract  string   `json:",omitempty"`

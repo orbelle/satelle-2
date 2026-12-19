@@ -686,6 +686,10 @@ func (d *Driver) sweep(ctx context.Context) error {
 		if !primary && (presented || !st.Performed() || !st.Worktree || len(st.Outputs) > 0) {
 			continue
 		}
+		if cause := d.unreadRecords(s, it, st); cause != "" {
+			d.wait(it, cause)
+			continue
+		}
 		switch {
 		case len(st.Outputs) > 0:
 			// Declared outputs are presented with satelle attach: until it
