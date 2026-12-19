@@ -48,23 +48,17 @@ func TestAReadCostsTheSameOnALedgerTenTimesLarger(t *testing.T) {
 	auditTouched = false
 	defer func() { auditTouched = audit }()
 	small, large := viewedFlatLedger(t, 10_000, 50), viewedFlatLedger(t, 100_000, 50)
-	smallSeal, smallHeader := sealInputs(t, small.f)
-	largeSeal, largeHeader := sealInputs(t, large.f)
-	const rounds, reads, commits, seals = 5, 2000, 200, 400
-	var rs, rl perf.Cost
-	var smallCommits, largeCommits []perf.Cost
+	const rounds, reads, commits = 5, 2000, 200
+	var rs, rl, cs, cl perf.Cost
 	for r := range rounds {
 		ars, arl := measureReads(t, small.v, reads), measureReads(t, large.v, reads)
-		acs, ass := measureCommitsRead(t, small.f, small.v, small.ids, commits), measureSeal(t, smallSeal, smallHeader, seals)
-		acl, asl := measureCommitsRead(t, large.f, large.v, large.ids, commits), measureSeal(t, largeSeal, largeHeader, seals)
-		smallCommits, largeCommits = append(smallCommits, acs.Less(ass)), append(largeCommits, acl.Less(asl))
+		acs, acl := measureCommitsRead(t, small.f, small.v, small.ids, commits), measureCommitsRead(t, large.f, large.v, large.ids, commits)
 		if r == 0 {
-			rs, rl = ars, arl
+			rs, rl, cs, cl = ars, arl, acs, acl
 			continue
 		}
-		rs, rl = perf.Best(rs, ars), perf.Best(rl, arl)
+		rs, rl, cs, cl = perf.Best(rs, ars), perf.Best(rl, arl), perf.Best(cs, acs), perf.Best(cl, acl)
 	}
-	cs, cl := medianCost(smallCommits), medianCost(largeCommits)
 	perf.ReportDuration(t, "cpu-per-read-at-an-unchanged-head-at-100000-events", rl.CPU, 2.5, 20*time.Microsecond)
 	perf.ReportBytes(t, "allocated-per-read-at-an-unchanged-head-at-100000-events", rl.Bytes, 1.5, 4<<10)
 	perf.ReportDuration(t, "cpu-per-command-and-read-at-10000-events", cs.CPU, 2.5, 100*time.Microsecond)

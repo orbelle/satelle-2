@@ -28,12 +28,6 @@ func measureCommand(t *testing.T, f *Factory, ids []string, n int) perf.Cost {
 	})
 }
 
-func measureSeal(t *testing.T, m Manifest, header []byte, n int) perf.Cost {
-	t.Helper()
-	_, ids := sealSorted("sha256:head", header, m, nil)
-	return perf.Measure(n, func(int) { sealSorted("sha256:head", header, m, ids) })
-}
-
 func syntheticManifest(items int) Manifest {
 	m := make(Manifest, items)
 	for i := range items {
@@ -50,20 +44,16 @@ func TestCommandCostDoesNotGrowWithTheLedger(t *testing.T) {
 	defer func() { auditTouched = audit }()
 	small, smallIDs := flatLedger(t, 10_000)
 	large, largeIDs := flatLedger(t, 100_000)
-	smallSeal, smallHeader := sealInputs(t, small)
-	largeSeal, largeHeader := sealInputs(t, large)
-	const rounds, n, seals = 5, 200, 400
-	var s, l, ss, ls perf.Cost
+	const rounds, n = 5, 200
+	var s, l perf.Cost
 	for r := range rounds {
 		cs, cl := measureCommand(t, small, smallIDs, n), measureCommand(t, large, largeIDs, n)
-		css, cls := measureSeal(t, smallSeal, smallHeader, seals), measureSeal(t, largeSeal, largeHeader, seals)
 		if r == 0 {
-			s, l, ss, ls = cs, cl, css, cls
+			s, l = cs, cl
 			continue
 		}
-		s, l, ss, ls = perf.Best(s, cs), perf.Best(l, cl), perf.Best(ss, css), perf.Best(ls, cls)
+		s, l = perf.Best(s, cs), perf.Best(l, cl)
 	}
-	s, l = s.Less(ss), l.Less(ls)
 	perf.ReportDuration(t, "cpu-per-command-at-10000-events", s.CPU, 2.5, 100*time.Microsecond)
 	perf.ReportDuration(t, "cpu-per-command-at-100000-events", l.CPU, 2.5, 100*time.Microsecond)
 	perf.ReportBytes(t, "allocated-per-command-at-10000-events", s.Bytes, 1.5, 16<<10)

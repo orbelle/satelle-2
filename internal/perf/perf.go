@@ -114,10 +114,6 @@ func (c Cost) Per(n int) Cost {
 	return Cost{CPU: c.CPU / time.Duration(n), Wall: c.Wall / time.Duration(n), Bytes: c.Bytes / uint64(n)}
 }
 
-func (c Cost) Less(o Cost) Cost {
-	return Cost{CPU: max(c.CPU-o.CPU, 0), Wall: max(c.Wall-o.Wall, 0), Bytes: c.Bytes - min(o.Bytes, c.Bytes)}
-}
-
 func Best(a, b Cost) Cost {
 	return Cost{CPU: min(a.CPU, b.CPU), Wall: min(a.Wall, b.Wall), Bytes: min(a.Bytes, b.Bytes)}
 }
