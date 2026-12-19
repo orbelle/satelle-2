@@ -29,6 +29,8 @@ func Level(v, def string) int {
 // or the pool selects one by task. Any other station is the driver's.
 func (s Station) Performed() bool { return s.Agent != "" || s.Task != "" }
 
+func (s Station) PresentsRecords() bool { return s.Performed() && !s.Worktree }
+
 // Suits reports why agent a cannot take station st by declaration ("" when
 // it can): the task it suits, the risk it may take and, at a tree-writing
 // station, that it is not read-only. The driver passes the station with its

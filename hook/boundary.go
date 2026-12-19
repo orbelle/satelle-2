@@ -26,6 +26,8 @@ type BoundaryMember struct {
 
 const RuleOutsideFactory = "outside-factory"
 
+const RuleReadOnlyCheckout = "read-only-checkout"
+
 func LoadBoundary(control, runtimeDir string) (Boundary, error) {
 	paths, err := policy.LoadMemberPaths(control)
 	if err != nil {

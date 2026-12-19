@@ -66,11 +66,11 @@ start = "backlog"
 
 [stations]
 backlog = { gates = ["story-shape"], return = "backlog", rounds = 2, next = "plan" }
-plan = { role = "developer", agent = "claude", skill = "coder", outputs = ["plan"], next = "code" }
+plan = { gates = ["story-shape"], outputs = ["plan"], return = "backlog", rounds = 2, next = "code" }
 unit = { gates = ["unit", "vet"], return = "code", rounds = 3, next = "pr" }
 pr = { action = "rebase", command = "pr", gates = ["unit", "vet"], return = "code", rounds = 2, next = "approval" }
 approval = { gates = ["cold-review", "approve"], return = "code", rounds = 3, next = "approved" }
-approved = { wait = "candidate", next = "done" }
+approved = { action = "deploy", next = "done" }
 done = { terminal = true }
 
 [stations.code]

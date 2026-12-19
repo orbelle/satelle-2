@@ -412,8 +412,9 @@ no-process-route, no-andon, no-constitution, long-constitution and constitution-
 
 STATUS IN THIS BUILD (station types not built yet)
 
-- Declared outputs (outputs = [...]): needs satelle attach (not built; validate errors).
-- Agent station without worktree = true (e.g. plan): tree-less agent stations need satelle attach to present (not built; validate errors).
+- Declared outputs (outputs = [...]) on a station that is not an agent station with worktree = false: only such a
+  station attaches records (satelle attach), so validate errors. An agent station with worktree = false is built: it
+  reads a detached checkout of the member's main, attaches its outputs as records and presents them with satelle done.
 - action = "rebase" with command = "..." (e.g. command = "pr"): opening or updating a pull request
   is not built (validate errors).
 - wait = "..." (e.g. approved = { wait = "candidate" }): the item waits at this station until something moves it; a

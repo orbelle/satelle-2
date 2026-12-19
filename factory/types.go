@@ -205,7 +205,8 @@ type Item struct {
 	Completed                                     []string
 	WorkflowScope, UnitRevision, UnitEvidence     string
 	// Git is a kernel item's story branch as the hub recorded it (stage 4).
-	Git *StoryGit `json:",omitempty"`
+	Git     *StoryGit `json:",omitempty"`
+	Records []Record  `json:",omitempty"`
 	// Run is the last session the driver launched for the item and what is
 	// known of its process: the tree is reused only once it is stopped.
 	Run        *Run  `json:",omitempty"`

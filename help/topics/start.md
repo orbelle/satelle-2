@@ -269,10 +269,12 @@ workflows) and the release train it drives (stations with action = "select", "me
 satelle help release), and service install/restart/status/uninstall (a systemd user unit per factory that keeps
 its serve running; Linux only so far).
 Not yet built: word gates, satelle pack (list/show/add), launched Andon screener, grok/pi/cursor harness hooks,
-satelle work (kernel loop), resume, cancel, escape, and the agent commands run and attach.
-Station types not built in this build (validate reports an error for the first three):
-- Declared outputs (e.g. plan with outputs = ["plan"]): needs satelle attach (not built yet).
-- Agent station without worktree = true (tree-less agent station): needs satelle attach to present (not built yet).
+satelle work (kernel loop), resume, cancel, escape, and the agent command run.
+An agent station with worktree = false (e.g. plan with outputs = ["plan"]) is built: its session reads a detached
+checkout of the member's main at a recorded revision, writes nothing there (rule read-only-checkout), attaches its
+records with satelle attach and presents them with satelle done, no revision and no story branch.
+Station types not built in this build (validate reports an error for the first two):
+- Declared outputs on a station that is not an agent station without a worktree: only satelle attach presents them.
 - action = "rebase" with a command (e.g. pr = { action = "rebase", command = "pr" }): PR open/update is not built yet; the
   driver's rebase itself is built (it merges the member's main into the story branch before review; satelle help
   workflows).

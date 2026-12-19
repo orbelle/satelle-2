@@ -200,8 +200,8 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 			// Downstream of the tree, the suite must be of the recorded tip.
 			return errChanged
 		}
-		if len(st.Outputs) > 0 {
-			return errors.New("a station with declared outputs needs attachments, which are not built")
+		if len(st.Outputs) > 0 && !st.PresentsRecords() {
+			return errors.New("a station with declared outputs presents them as records, which only an agent station without a worktree attaches")
 		}
 		var reviewed uint64
 		if reviews {

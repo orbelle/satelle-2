@@ -132,10 +132,8 @@ func run(ctx context.Context, f Ledger, control, id, base, revision string, inta
 	if len(st.Gates) == 0 || st.Wait != "" || st.Action != "" && !rebase || st.Command != "" || st.Next == "" {
 		return nil, fmt.Errorf("%s is not a checks-only station", it.Station)
 	}
-	if len(st.Outputs) > 0 {
-		// Declared outputs are presented with satelle attach, which is not
-		// built: the station cannot be satisfied by its gates alone.
-		return nil, fmt.Errorf("station %s requires outputs %s, which need attachments (satelle attach is not built yet)", it.Station, strings.Join(st.Outputs, ", "))
+	if len(st.Outputs) > 0 && !st.PresentsRecords() {
+		return nil, fmt.Errorf("station %s requires outputs %s, which only an agent station without a worktree attaches (satelle attach)", it.Station, strings.Join(st.Outputs, ", "))
 	}
 	if expect != nil {
 		if now := ExpectOf(s, id); now != *expect {

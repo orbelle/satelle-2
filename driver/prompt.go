@@ -306,7 +306,14 @@ func (b Brief) Compose() (string, kernel.Start) {
 	if st.Task != "" {
 		line("- Task: %s, risk %s.", st.Task, cmp.Or(b.Risk, st.Risk, "low"))
 	}
-	line("- Worktree: %s on branch story/%s (only this branch is yours).", b.Worktree, it.ID)
+	if st.PresentsRecords() {
+		line("- Checkout: %s, the member's main at a recorded revision, read only: this station writes no file and creates no branch.", b.Worktree)
+		if len(st.Outputs) > 0 {
+			line("- Records this station requires: %s.", strings.Join(st.Outputs, ", "))
+		}
+	} else {
+		line("- Worktree: %s on branch story/%s (only this branch is yours).", b.Worktree, it.ID)
+	}
 	if b.Round > 0 {
 		line("- Meter: station %s, round %d (the %s session at this station), lease %s, renewed while the session runs.", b.Station, b.Round, ordinal(b.Round), leaseLength(b.LeaseSeconds))
 		line("  \"$SATELLE_BIN\" lease check prints the time elapsed, the lease time left and the round.")
@@ -325,7 +332,11 @@ func (b Brief) Compose() (string, kernel.Start) {
 		}
 	}
 	if len(st.Gates) > 0 {
-		line("- After you present, the driver runs the gates %s on the pushed revision.", strings.Join(st.Gates, ", "))
+		what := "the pushed revision"
+		if st.PresentsRecords() {
+			what = "the attached records"
+		}
+		line("- After you present, the driver runs the gates %s on %s.", strings.Join(st.Gates, ", "), what)
 	}
 	begin()
 	if len(b.Findings) > 0 {
@@ -392,12 +403,20 @@ func (b Brief) Compose() (string, kernel.Start) {
 	line("")
 	line("## How to finish")
 	line("")
-	line("1. Make the change in the worktree and stage it with git add.")
-	line("2. \"$SATELLE_BIN\" commit -m MESSAGE (checks the staged paths against the scope, then commits on story/%s).", it.ID)
-	line("3. \"$SATELLE_BIN\" push (pushes story/%s, and only it).", it.ID)
-	line("4. \"$SATELLE_BIN\" done (presents the pushed HEAD and returns at once; the gates run after it, not in this session). Then end the session.")
-	line("$SATELLE_BIN is the satelle that drives this session (also first on PATH); another satelle on the host may be a different version.")
-	line("Do not push any other branch, merge, or open pull requests; never push main. If Satelle itself is in the way, say so in your last message and end without done.")
+	if st.PresentsRecords() {
+		line("1. Read the checkout; write nothing in it (a write there is refused, rule read-only-checkout).")
+		line("2. \"$SATELLE_BIN\" attach NAME FILE for each record (FILE outside the checkout, or - for standard input).")
+		line("3. \"$SATELLE_BIN\" done (presents the attached records, no revision, and returns at once; the gates run after it, not in this session). Then end the session.")
+		line("$SATELLE_BIN is the satelle that drives this session (also first on PATH); another satelle on the host may be a different version.")
+		line("Do not commit, push, merge or open pull requests. If Satelle itself is in the way, say so in your last message and end without done.")
+	} else {
+		line("1. Make the change in the worktree and stage it with git add.")
+		line("2. \"$SATELLE_BIN\" commit -m MESSAGE (checks the staged paths against the scope, then commits on story/%s).", it.ID)
+		line("3. \"$SATELLE_BIN\" push (pushes story/%s, and only it).", it.ID)
+		line("4. \"$SATELLE_BIN\" done (presents the pushed HEAD and returns at once; the gates run after it, not in this session). Then end the session.")
+		line("$SATELLE_BIN is the satelle that drives this session (also first on PATH); another satelle on the host may be a different version.")
+		line("Do not push any other branch, merge, or open pull requests; never push main. If Satelle itself is in the way, say so in your last message and end without done.")
+	}
 	out := w.String()
 	start.Finish(len(out))
 	return out, start
