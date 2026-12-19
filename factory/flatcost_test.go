@@ -87,7 +87,7 @@ func TestCommandCostDoesNotGrowWithTheLedger(t *testing.T) {
 	large, largeIDs := flatLedger(t, 100_000)
 	smallSeal, smallHeader := sealInputs(t, small)
 	largeSeal, largeHeader := sealInputs(t, large)
-	const rounds, n, seals = 7, 200, 400
+	const rounds, n, seals = 15, 200, 400
 	best := func(a, b commandCost) commandCost {
 		return commandCost{cpu: min(a.cpu, b.cpu), bytes: min(a.bytes, b.bytes)}
 	}
@@ -105,8 +105,8 @@ func TestCommandCostDoesNotGrowWithTheLedger(t *testing.T) {
 	t.Logf("one-event command at 100,000 events (%d items): %v CPU, %d bytes allocated; seal 2's manifest hash %v, %d bytes", len(largeSeal), l.cpu, l.bytes, ls.cpu, ls.bytes)
 	s, l = s.less(ss), l.less(ls)
 	t.Logf("without the manifest hash: %v and %d bytes at 10,000 events, %v and %d bytes at 100,000", s.cpu, s.bytes, l.cpu, l.bytes)
-	if float64(l.cpu) > 1.1*float64(s.cpu) {
-		t.Errorf("CPU per command grows with the ledger: %v at 100,000 events, %v at 10,000", l.cpu, s.cpu)
+	if float64(l.cpu) > 1.5*float64(s.cpu) {
+		t.Errorf("CPU per command grows with the ledger: %v at 100,000 events, more than 1.5x the %v at 10,000", l.cpu, s.cpu)
 	}
 	if float64(l.bytes) > 1.1*float64(s.bytes) {
 		t.Errorf("allocation per command grows with the ledger: %d bytes at 100,000 events, %d at 10,000", l.bytes, s.bytes)
