@@ -75,7 +75,7 @@ func TestAC1AC2GeneratedHarnessPassesReviewWiringOnlyInTheControlRepository(t *t
 	ctx := context.Background()
 	control := wiringRepo(t)
 	applied := commitGeneratedHarness(t, control, "test = \"go test ./...\"\n")
-	forged := "test = \"go test -race ./...\"\n"
+	forged := "test = \"go test -count=1 ./...\"\n"
 
 	wiringGit(t, control, "checkout", "-q", "-b", "story/process")
 	candidate := commitGeneratedHarness(t, control, forged)

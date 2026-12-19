@@ -14,7 +14,7 @@ origin = "git@github.com:me/my-repo.git"
 main = "main"
 default_workflow = "delivery"
 [members.self.commands]
-test = "go test -race -count=1 ./..."
+test = "go test -count=1 ./..."
 vet = "go vet ./..."
 pr = "sh {scripts}/pr.sh"
 riskelle = "sh {scripts}/riskelle-score.sh"

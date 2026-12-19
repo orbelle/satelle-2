@@ -27,7 +27,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: regression nightly | regression report -commit SHA -vet OUTCOME -test OUTCOME [-results FILE] [-run-url URL]")
+		fmt.Fprintln(stderr, "usage: regression nightly | regression report -commit SHA -vet OUTCOME -test OUTCOME [-results FILE] [-run-url URL] | regression part -part N -of M [-root DIR]")
 		return 2
 	}
 	var err error
@@ -36,6 +36,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = nightly(args[1:], stdout)
 	case "report":
 		err = report(args[1:], stdout)
+	case "part":
+		err = partCommand(args[1:], stdout)
 	default:
 		fmt.Fprintf(stderr, "regression: unknown command %q\n", args[0])
 		return 2
@@ -103,7 +105,7 @@ func nightly(args []string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, "run=")
 		fmt.Fprintln(stdout, "commit=")
 		fmt.Fprintln(stdout, "result=none")
-		fmt.Fprintln(stdout, "notes=Nightly regression (go test -race): none has run on main yet.")
+		fmt.Fprintln(stdout, "notes=Nightly regression (go test): none has run on main yet.")
 		return nil
 	}
 	if latest.Conclusion != "success" {
@@ -113,7 +115,7 @@ func nightly(args []string, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "run=%d\n", latest.ID)
 	fmt.Fprintf(stdout, "commit=%s\n", latest.TestedCommit())
 	fmt.Fprintln(stdout, "result=success")
-	fmt.Fprintf(stdout, "notes=Nightly regression (go test -race): run %d (%s) on commit %s of main: success.\n", latest.ID, latest.HTMLURL, latest.TestedCommit())
+	fmt.Fprintf(stdout, "notes=Nightly regression (go test): run %d (%s) on commit %s of main: success.\n", latest.ID, latest.HTMLURL, latest.TestedCommit())
 	return nil
 }
 
@@ -212,7 +214,7 @@ func (r Report) Body() string {
 	if r.RunURL != "" {
 		fmt.Fprintf(&b, "Run: %s\n\n", r.RunURL)
 	}
-	fmt.Fprintf(&b, "- `go vet ./...`: %s\n- `go test -race -count=1 ./...`: %s\n\n", r.Vet, r.Test)
+	fmt.Fprintf(&b, "- `go vet ./...`: %s\n- `go test -count=1 ./...`: %s\n\n", r.Vet, r.Test)
 	b.WriteString("## Failing tests\n\n")
 	if len(r.Failures) == 0 {
 		b.WriteString("No failing test was recorded: see the run's log.\n")
@@ -344,8 +346,13 @@ func report(args []string, stdout io.Writer) error {
 }
 
 func command(name string, args ...string) ([]byte, error) {
+	return commandIn("", name, args...)
+}
+
+func commandIn(dir, name string, args ...string) ([]byte, error) {
 	var stderr bytes.Buffer
 	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {

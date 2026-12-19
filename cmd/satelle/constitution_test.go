@@ -195,7 +195,7 @@ const overlapRule = "Every change lands through a reviewed pull request, never a
 // factory's constitution and shares another with member other.
 func overlapFactory(t *testing.T) (repo, runtime string) {
 	t.Helper()
-	const shared = "Run go test -race before every push, and never skip a failing test."
+	const shared = "Run go test before every push, and never skip a failing test."
 	repo, runtime, _ = constitutionFactory(t, map[string]string{
 		"satelle.toml":                      "name = 'press'\n[members.self]\norigin = 'control'\n[members.satelle-2]\norigin = 'member'\n[members.other]\norigin = 'other'\n",
 		"constitution.md":                   "# Press\n\n- " + overlapRule + "\n",

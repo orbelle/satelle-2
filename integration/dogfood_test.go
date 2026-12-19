@@ -166,9 +166,9 @@ func TestInstallDerivesPermissionsFromPlacingMembers(t *testing.T) {
 	c.git("add", "-A")
 	c.git("add", "-f", ".claude/settings.json") // a user-level ignore of .claude/ must not hide it from this test
 	c.git("commit", "-q", "-m", "generated")
-	write(".satelle/satelle.toml", toml("test = \"go test -race ./...\"\nvet = \"go vet ./...\"\n"))
+	write(".satelle/satelle.toml", toml("test = \"go test -count=1 ./...\"\nvet = \"go vet ./...\"\n"))
 	c.git("add", "-f", ".satelle/satelle.toml")
-	c.git("commit", "-q", "-m", "race")
+	c.git("commit", "-q", "-m", "count")
 	write(".claude/local-notes.md", "mine\n")
 	settings, _ := os.ReadFile(filepath.Join(c.root, ".claude", "settings.json"))
 	edited := strings.Replace(string(settings), "{", "{\n  \"env\": {\"X\": \"1\"},", 1)

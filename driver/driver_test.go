@@ -322,8 +322,6 @@ func TestARecordedSessionIsProbedWhereItWasLaunched(t *testing.T) {
 	}
 }
 
-// S10 rework round 3 hardening: a sweep reads the session it supervises
-// while the session's start publishes its process (run under -race).
 func TestOwnedSessionsAreCopiedUnderTheLock(t *testing.T) {
 	o := &owned{epoch: 1}
 	d := &Driver{own: map[string]*owned{"x": o}}
