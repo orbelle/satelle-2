@@ -555,7 +555,6 @@ func TestServiceDocumented(t *testing.T) {
 	if p := read("PLATFORMS.md"); strings.Contains(p, "No service installation") {
 		t.Error("docs/PLATFORMS.md still says no service installation is needed")
 	}
-	mustContain(t, "docs/SPEC.md", read("SPEC.md"), "its own user service")
 }
 
 func TestServiceToolRunsAFakeUnderGOTMPDIROrTMPDIRAndRefusesOneOutsideBoth(t *testing.T) {

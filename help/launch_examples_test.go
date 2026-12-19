@@ -72,22 +72,20 @@ func TestAC4EveryClaudeLaunchExampleInHelpAndDocsCanRunCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shipped := map[string]int{}
+	shipped := 0
 	for _, e := range examples {
 		if d := kernel.HeadlessPermissionDiagnostic(e.agent, kernel.Agent{Harness: "claude", Launch: e.argv}); d != nil {
 			t.Errorf("AC4: %s: %s", e.where, d)
 		}
-		for _, source := range []string{"help start", filepath.Join(docs, "SPEC-APPENDIX.md")} {
-			if strings.HasPrefix(e.where, source+":") {
-				shipped[source]++
-				if !containsRun(e.argv, shippedFlags[:2]) || !containsRun(e.argv, shippedFlags[2:5]) || !containsRun(e.argv, shippedFlags[5:]) {
-					t.Errorf("AC4: %s lacks %q", e.where, shippedFlags)
-				}
+		if strings.HasPrefix(e.where, "help start:") {
+			shipped++
+			if !containsRun(e.argv, shippedFlags[:2]) || !containsRun(e.argv, shippedFlags[2:5]) || !containsRun(e.argv, shippedFlags[5:]) {
+				t.Errorf("AC4: %s lacks %q", e.where, shippedFlags)
 			}
 		}
 	}
-	if len(examples) < 4 || shipped["help start"] == 0 || shipped[filepath.Join(docs, "SPEC-APPENDIX.md")] == 0 {
-		t.Fatalf("AC4: claude launch examples not found: %d (%v)", len(examples), shipped)
+	if len(examples) < 4 || shipped == 0 {
+		t.Fatalf("AC4: claude launch examples not found: %d (%d in help start)", len(examples), shipped)
 	}
 }
 

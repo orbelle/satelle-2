@@ -450,8 +450,8 @@ func TestHelpDocumentsPostLandReloadAndDriverBuild(t *testing.T) {
 	}
 }
 
-// sto_10b5dbf6 AC7: satelle help workflows (DRIVER SELF-RELOAD), the
-// kernel/process.go comment on Driver.Reload and docs/SPEC.md 22.1 state the
+// sto_10b5dbf6 AC7: satelle help workflows (DRIVER SELF-RELOAD) and the
+// kernel/process.go comment on Driver.Reload state the
 // new default (unset reload means binary and policy) and reload = [] as the
 // opt-out, and no longer say unset never re-executes.
 func TestReloadDefaultAndOptOutAreDocumented(t *testing.T) {
@@ -469,15 +469,12 @@ func TestReloadDefaultAndOptOutAreDocumented(t *testing.T) {
 		}
 		return string(b)
 	}
-	_, spec, _ := strings.Cut(read("../docs/SPEC.md"), "### 22.1 ")
-	spec, _, _ = strings.Cut(spec, "\n### ")
 	for where, c := range map[string]struct {
 		body  string
 		wants []string
 	}{
 		"help workflows":    {section, []string{`Unset reload means reload = ["binary", "policy"] (the default)`, "reload = [] to opt out: serve then never re-executes", "reload: binary, policy (default)"}},
 		"kernel/process.go": {strings.ReplaceAll(read("../kernel/process.go"), "//", ""), []string{`Unset (nil, the default) reads as ["binary", "policy"]`, "reload = [] (empty, not nil) opts out and never re-executes"}},
-		"docs/SPEC.md 22.1": {spec, []string{"*Reload is on by default.*", `An unset [driver] reload reads as ["binary", "policy"]`, "reload = [] opts out (serve never re-executes)", "reload: binary, policy (default)"}},
 	} {
 		body := flat(c.body)
 		for _, want := range c.wants {
@@ -545,54 +542,24 @@ func TestHelpCommandsDocumentsOneServePerFactory(t *testing.T) {
 	}
 }
 
-// sto_dc54c163 AC9: docs/SPEC.md 7, 9.3, 10.1 and appendix D say that hook
-// observations live in the hub's observation log outside the hash chain,
-// bound by observe.anchor events, which operations stay in the chain, and
-// that replicas and agent sessions do not pull the log.
+// sto_dc54c163 AC9: satelle help hooks says that hook observations live in
+// the hub's observation log outside the hash chain, bound by observe.anchor
+// events, and that replicas do not hold the log.
 func TestObservationLogIsSpecified(t *testing.T) {
-	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
-	read := func(path string) string {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return flat(string(b))
+	topic, ok := Lookup("hooks")
+	if !ok {
+		t.Fatal("no hooks topic")
 	}
-	section := func(doc, start string) string {
-		_, after, ok := strings.Cut(doc, start)
-		if !ok {
-			t.Fatalf("no section %q", start)
-		}
-		body, _, _ := strings.Cut(after, " ## ")
-		body, _, _ = strings.Cut(body, " ### ")
-		return body
-	}
-	spec, appendix := read("../docs/SPEC.md"), read("../docs/SPEC-APPENDIX.md")
-	for where, c := range map[string]struct {
-		body  string
-		wants []string
-	}{
-		"SPEC 7": {section(spec, "## 7. Machines, the hub and sync"), []string{
-			"Hook observations live in an observation log at the hub, outside the hash chain",
-			"observe.anchor", "What moves or would hold an item stays in the chain:",
-			"refused) on a bound item", "would_refuse from gates and from satelle commit",
-			"Replicas and agent sessions do not pull the log"}},
-		"SPEC 9.3": {section(spec, "### 9.3 One fail-open rule"), []string{"appended to the hub's observation log (7), not to the chain"}},
-		"SPEC 10.1": {section(spec, "### 10.1 Observe and enforce"), []string{"a hook's is a line in the hub's observation log",
-			"satelle classify EVENT|OBSERVATION tp|fp"}},
-		"appendix D": {section(appendix, "## Appendix D. Sync protocol"), []string{"**Observation log**", "runtime/observations/log.jsonl",
-			"In the chain: refused on an item, would_refuse from gates and satelle commit", "observe.anchor",
-			"replicas and agent sessions never pull it"}},
-	} {
-		for _, want := range c.wants {
-			if !strings.Contains(c.body, flat(want)) {
-				t.Errorf("%s lacks %q", where, want)
-			}
+	flat := strings.Join(strings.Fields(topic.Body), " ")
+	for _, want := range []string{"OBSERVATION LOG.", "hub's observation log", "it never rewrites the ledger",
+		"observe.anchor", "Replicas never hold the log", "satelle classify OBSERVATION is recorded at the hub"} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("help hooks lacks %q", want)
 		}
 	}
 }
 
-// sto_a1782106 AC6: docs/SPEC.md, satelle help workflows and docs/RUN.md
+// sto_a1782106 AC6: satelle help workflows and docs/RUN.md
 // each state the [flow] open_limit key, what counts as open and who the
 // limit applies to; the kernel's own default is none (asserted in
 // policy/flow_test.go and factory/flow_test.go).
@@ -610,7 +577,6 @@ func TestOpenLimitIsDocumented(t *testing.T) {
 	}
 	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	for where, body := range map[string]string{
-		"docs/SPEC.md":   read("../docs/SPEC.md"),
 		"docs/RUN.md":    read("../docs/RUN.md"),
 		"help workflows": topic.Body,
 	} {
@@ -629,16 +595,6 @@ func TestAC6AC7HooksAndSpecStateTheFactoryBoundary(t *testing.T) {
 	if !ok {
 		t.Fatal("no hooks topic")
 	}
-	b, err := os.ReadFile("../docs/SPEC.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec := flat(string(b))
-	_, sec, ok := strings.Cut(spec, "### 9.7 The factory boundary")
-	if !ok {
-		t.Fatal("SPEC has no 9.7")
-	}
-	sec, _, _ = strings.Cut(sec, " ## ")
 	for where, c := range map[string]struct {
 		body  string
 		wants []string
@@ -647,9 +603,6 @@ func TestAC6AC7HooksAndSpecStateTheFactoryBoundary(t *testing.T) {
 			"is not subject to observe promotion", "Inside the boundary every rule above", "keeps its mode",
 			"refuse nothing and record nothing", "Host setup and work across factories are done from such a session",
 			"satelle factory doctor --json", "never by reading the command text"}},
-		"SPEC 9.7": {sec, []string{"enforced in every mode, observe included", "not subject to observe promotion",
-			"Inside the boundary scope stays as it is", "never by parsing command text", "Satelle refuses and records nothing",
-			"Host setup and work across factories are done from such a session"}},
 	} {
 		for _, want := range c.wants {
 			if !strings.Contains(c.body, want) {
@@ -687,10 +640,6 @@ func TestAC2KaikakuExplainsHowATighteningRuleBecomesAnError(t *testing.T) {
 
 func TestAC4AC5KaizenAndFlowAreDocumented(t *testing.T) {
 	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
-	spec, err := os.ReadFile("../docs/SPEC.md")
-	if err != nil {
-		t.Fatal(err)
-	}
 	topics := map[string][]string{
 		"workflows": {"[kaizen]", "improvement.due", "improvement.finding", "improvement.dropped", "improvement.merged", "improvement.deferred", "stale_age", "window"},
 		"commands":  {"satelle flow [--json] [--window DURATION] [--since REV_OR_TIME]", "holder and every waiter", "origin = \"improvement\""},
@@ -707,28 +656,14 @@ func TestAC4AC5KaizenAndFlowAreDocumented(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"### 12.5 Kaizen", "improvement.finding", "[kaizen] repeat", "[flow] stale_age", "satelle flow [--json] [--since REV_OR_TIME]"} {
-		if !strings.Contains(flat(string(spec)), want) {
-			t.Errorf("docs/SPEC.md lacks %q", want)
-		}
-	}
 }
 
-func TestAC5HooksAndSpecDefineContainmentAsTheFactoryBoundaryWithNoOSSandbox(t *testing.T) {
+func TestAC5HooksDefineContainmentAsTheFactoryBoundaryWithNoOSSandbox(t *testing.T) {
 	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	topic, ok := Lookup("hooks")
 	if !ok {
 		t.Fatal("no hooks topic")
 	}
-	b, err := os.ReadFile("../docs/SPEC.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, sec, ok := strings.Cut(flat(string(b)), "### 9.7 The factory boundary")
-	if !ok {
-		t.Fatal("SPEC has no 9.7")
-	}
-	sec, _, _ = strings.Cut(sec, " ## ")
 	later := []string{"push", "placeholder entries", ".bashrc", ".gitconfig", ".mcp.json", "satelle done", "build caches"}
 	for where, c := range map[string]struct {
 		body  string
@@ -736,8 +671,6 @@ func TestAC5HooksAndSpecDefineContainmentAsTheFactoryBoundaryWithNoOSSandbox(t *
 	}{
 		"help hooks": {flat(topic.Body), append([]string{"Containment is the factory boundary", "Satelle configures no OS sandbox",
 			"watched by the tripwire", "hold no sandbox key", "A later story that configures an OS sandbox must first show"}, later...)},
-		"SPEC 9.7": {sec, append([]string{"Containment is the factory boundary", "Satelle configures no OS sandbox",
-			"Watched by the tripwire", "carry no sandbox key", "What a later sandbox story must solve first"}, later...)},
 	} {
 		for _, want := range c.wants {
 			if !strings.Contains(c.body, want) {

@@ -85,7 +85,7 @@ owner's act.
 
 ## Two authentication modes
 
-- **Sign-in mode (target, SPEC 17.3; delivered by `docs/stories-login/`).** A
+- **Sign-in mode (target, SPEC 17.3).** A
   separate image, built from `satelle-server.Dockerfile`, runs `satelle-server serve`
   (`cmd/satelle-server`): a landing page,
   sign-in through the upstream OpenID Connect provider (for the hosted
@@ -136,8 +136,7 @@ epoch only, and only while that lease is live: it is refused (401) at the
 first request after the lease is fenced, released or expires, and lives on
 while the lease is renewed. It may send only `lease.check`, `renew`, `bind`,
 `push`, `pushed`, `push.diverged`, `present`, `request.ask`, `fault.record`
-and `observe`; everything else, and any other item or epoch, answers 403
-(the full table is docs/stories-self-hosting/21). The driver writes it to
+and `observe`; everything else, and any other item or epoch, answers 403. The driver writes it to
 `runtime/credentials/<item>-<epoch>` (mode 0600) and passes it to the
 session as `SATELLE_TOKEN_FILE`; the session never holds the device grant
 or a person's sign-in. Revoking the driver's device grant ends the lease
@@ -534,9 +533,9 @@ In token-file mode no other environment variables or secrets are read by the hub
 
 #### The GitHub App (designed, SPEC 24; not built)
 
-A hosted factory's GitHub integration (SPEC 24, docs/stories-integrations/) uses
+A hosted factory's GitHub integration (SPEC 24) uses
 one App, satelle-2, registered by the owner. None of these is read by the
-server until docs/stories-integrations/03 lands; without them the
+server until the App install story lands; without them the
 integrations page says the App is not configured and `POST /github/webhook`
 answers 503.
 
@@ -665,8 +664,7 @@ The owner hands infrastructure `SATELLE_SERVER_OIDC_ISSUER` (that issuer),
 the secret), `SATELLE_SERVER_OIDC_NAMESPACE=clerk` and the redirect URI used.
 Clerk's ID tokens carry no `auth_time` and its discovery document lists none
 in `claims_supported`, so satelle-server rests freshness on `prompt=login` and the
-ID token's `iat` (story 01c, `docs/stories-login/01c-clerk-compatibility.md`)
-and logs that once at discovery; it requires the callback's `iss`, which
+ID token's `iat` and logs that once at discovery; it requires the callback's `iss`, which
 Clerk advertises (RFC 9207).
 
 Infrastructure provisions the host from the image contract above:
@@ -910,8 +908,7 @@ SPEC 23 orders the cut-over; this is the hosting part of it.
   Tigris; the seed of satelle-2-factory; the web UI and MCP; many factories at
   one server; the second factory seeded at `/f/<slug>/v1`; and only after 1.x
   is parked, the move of the apex.
-- **The move to app.satelle.dev** (SPEC 23.9, docs/stories-cutover/07 and
-  13): set `SATELLE_SERVER_BASE_URL=https://app.satelle.dev` and
+- **The move to app.satelle.dev** (SPEC 23.9): set `SATELLE_SERVER_BASE_URL=https://app.satelle.dev` and
   `SATELLE_SERVER_FORMER_BASE_URL=https://v2.satelle.dev` in one deploy,
   after adding `https://app.satelle.dev/auth/callback` to the Clerk
   application. For 90 days the former host serves every hub resource path
@@ -931,7 +928,7 @@ SPEC 23 orders the cut-over; this is the hosting part of it.
   Its apps, volumes, database, bucket, WorkOS client, Infisical project and
   repositories are kept until the retention end the owner sets in the parked
   record (recommended 180 days; repositories forever). The parked record is
-  the owner's done of docs/stories-cutover/11 in satelle-2-factory's ledger.
+  the owner's done of the park-1x story in satelle-2-factory's ledger.
   The 1.x machines are stopped at the freeze (C15), before the final import
   runs, and each 1.x host carries the parked marker (`satelle migrate-1x
   parked --record ITEM`), after which `migrate-1x restore` refuses there.
