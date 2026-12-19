@@ -231,9 +231,6 @@ func TestALingeringPerformerYieldsItsSlotToTheReview(t *testing.T) {
 	}
 }
 
-// Hardening: a manager that acknowledges its start late while its agent
-// presents and is returned at once; the sweep reads the driver's owned
-// session while the start is still being published (run under -race).
 func TestAFastAgentUnderASlowManagerAcknowledgement(t *testing.T) {
 	t.Parallel()
 	x := driverRepo(t, true)

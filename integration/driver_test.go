@@ -147,8 +147,7 @@ git add "work-$SATELLE_ITEM.txt"
 "$SATELLE_BIN" commit -m "work on $SATELLE_ITEM"
 "$SATELLE_BIN" push
 # A lingering session records its pid before satelle done: once done has
-# presented, the driver may stop the session before done itself returns
-# (a -race build of satelle sleeps a second at exit).
+# presented, the driver may stop the session before done itself returns.
 lingers=
 if { [ "$behaviour" = linger ] || [ "$behaviour" = linger-broken ]; } && [ "$SATELLE_EPOCH" -eq 1 ]; then
 	lingers=1

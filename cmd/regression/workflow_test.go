@@ -74,7 +74,7 @@ func TestAC1RegressionWorkflowRunsTheFullSuiteNightlyAndOnDispatchOnMain(t *test
 		"COMMIT: ${{ inputs.commit || github.sha }}",
 		"ref: ${{ inputs.commit || github.sha }}",
 		"run: go vet ./...",
-		"go test -race -count=1 -timeout 55m -json ./...",
+		`go test -count=1 -timeout 15m -json "${part[@]}"`,
 		"image: postgres:17-alpine",
 		"--health-cmd pg_isready",
 		"SATELLE_TEST_POSTGRES_URL: postgres://postgres:regression@localhost:5432/postgres?sslmode=disable",
@@ -94,21 +94,26 @@ func TestAC1RegressionWorkflowRunsTheFullSuiteNightlyAndOnDispatchOnMain(t *test
 
 func TestAC2RegressionWorkflowReportsEveryFinishedRunToTheIssue(t *testing.T) {
 	wf := workflow(t, "regression.yml")
-	requireAll(t, "AC2", "regression.yml", wf,
-		"issues: write",
-		"actions: read",
-		"if: ${{ !cancelled() && steps.vet.outcome != 'skipped' && steps.test.outcome != 'skipped' }}",
-		"VET: ${{ steps.vet.outcome }}",
-		"TEST: ${{ steps.test.outcome }}",
+	requireAll(t, "AC2", "regression.yml", wf, "issues: write", "actions: read")
+	report := section(t, wf, "  report:")
+	requireAll(t, "AC2", "the report job", report,
+		"needs: [commit, vet, suite]",
+		"if: ${{ !cancelled() && needs.vet.result != 'skipped' && needs.suite.result != 'skipped' }}",
+		"pattern: regression-part-*",
+		`cat "$RUNNER_TEMP"/parts/test-results-*.json > "$RUNNER_TEMP/test-results.json"`,
+		"VET: ${{ needs.vet.result }}",
+		"TEST: ${{ needs.suite.result }}",
 		`go run ./cmd/regression report -commit "$COMMIT" -vet "$VET" -test "$TEST" -results "$RUNNER_TEMP/test-results.json" -run-url "$RUN_URL"`,
 		"fetch-depth: 0",
-		"if: steps.vet.outcome != 'success' || steps.test.outcome != 'success'",
+		"if: needs.vet.result != 'success' || needs.suite.result != 'success'",
 	)
-	if n := strings.Count(wf, "continue-on-error: true"); n != 2 {
-		t.Errorf("AC2: %d steps continue on error, want vet and test", n)
-	}
-	if strings.Contains(wf, "if: always() && steps.") {
+	if strings.Contains(wf, "if: always() && needs.") || strings.Contains(report, "if: always()") {
 		t.Error("AC2: regression.yml reports a cancelled run to the issue")
+	}
+	for _, job := range []string{"  vet:", "  suite:"} {
+		if strings.Contains(section(t, wf, job), "continue-on-error") {
+			t.Errorf("AC2: the %s job passes when its step fails, so the report reads success", strings.TrimSpace(job))
+		}
 	}
 }
 
@@ -118,7 +123,7 @@ func TestAC1ReleaseRunsNoRaceDetectorButTestsEveryPackageBeforePublishing(t *tes
 		t.Error("AC1: release.yml runs the race detector")
 	}
 	if strings.Contains(wf, "regression.yml") {
-		t.Error("AC1: release.yml calls the regression workflow, which runs the race detector")
+		t.Error("AC1: release.yml calls the regression workflow")
 	}
 	test := section(t, wf, "  test:")
 	requireAll(t, "AC1", "the test job", test,
@@ -189,20 +194,7 @@ func TestAC3ReleaseNotesCarryTheNightlyRun(t *testing.T) {
 	requireAll(t, "AC3", "the release job", release, "NIGHTLY: ${{ needs.nightly.outputs.notes }}", "$NIGHTLY\" \\")
 }
 
-func TestAC4RegressionIsTheOnlyWorkflowRunningTheRaceDetectorDailyAndOnDispatch(t *testing.T) {
-	entries, err := os.ReadDir(filepath.Join("..", "..", ".github", "workflows"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var racing []string
-	for _, e := range entries {
-		if strings.Contains(workflow(t, e.Name()), "-race") {
-			racing = append(racing, e.Name())
-		}
-	}
-	if len(racing) != 1 || racing[0] != "regression.yml" {
-		t.Errorf("AC4: workflows running -race: %q, want only regression.yml", racing)
-	}
+func TestAC4RegressionRunsDailyAndOnDispatch(t *testing.T) {
 	on := section(t, workflow(t, "regression.yml"), "on:")
 	var triggers []string
 	for _, line := range strings.Split(on, "\n") {
@@ -231,14 +223,14 @@ func TestAC4RunDocSaysWhereTheFullSuiteRunsAndThatStoryGatesDoNot(t *testing.T) 
 	text = strings.Join(strings.Fields(text), " ")
 	requireAll(t, "AC4", "docs/RUN.md", text,
 		"`Regression` workflow (`.github/workflows/regression.yml`)",
-		"`go vet ./...` and `go test -race -count=1 ./...` with Postgres",
+		"`go vet ./...` and `go test -count=1 ./...` with Postgres",
 		"Story gates and the release train's gates do not run it",
 		"once a night",
-		"It is the only workflow that runs `go test -race`: a release never does",
+		"once and without the race detector, which no test run uses",
 		"Regression: the full suite fails on main",
 		"A passing run closes it",
 	)
-	if !strings.Contains(strings.Join(strings.Fields(doc), " "), "A release never runs the race detector: `go test -race` runs once a day, in the nightly regression") {
-		t.Error("AC4: Publish a release does not say a release never runs the race detector")
+	if !strings.Contains(strings.Join(strings.Fields(doc), " "), "No test run uses the race detector. The full suite runs once a day in the nightly regression") {
+		t.Error("AC4: Publish a release does not say no test run uses the race detector")
 	}
 }

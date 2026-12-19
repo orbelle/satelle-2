@@ -10,10 +10,7 @@ import (
 	"testing"
 )
 
-// AC5 (sto_b1a7c304): make check runs the suite under the race detector with
-// a timeout of 15 minutes or less, and docs/RUN.md says the train may use
-// make check as is.
-func TestMakeCheckRunsTheRaceDetectorWithinFifteenMinutes(t *testing.T) {
+func TestAC1MakeCheckRunsNoRaceDetectorAndFinishesWithinFifteenMinutes(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile(filepath.Join("..", "Makefile"))
 	if err != nil {
@@ -26,8 +23,8 @@ func TestMakeCheckRunsTheRaceDetectorWithinFifteenMinutes(t *testing.T) {
 		t.Fatal("no check target in the Makefile")
 	}
 	run := regexp.MustCompile(`go test [^\n>]*`).FindString(recipe)
-	if !strings.Contains(" "+run+" ", " -race ") {
-		t.Fatalf("AC5: make check's go test does not run -race: %q", run)
+	if run == "" || strings.Contains(" "+run+" ", " -race ") {
+		t.Fatalf("AC1: make check runs no go test, or runs it under the race detector: %q", run)
 	}
 	m := regexp.MustCompile(`-timeout (\d+)m\b`).FindStringSubmatch(run)
 	if m == nil {
