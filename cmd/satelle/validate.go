@@ -289,7 +289,7 @@ func printReconciles(repo string, s *factory.State, p *policy.Policy, moves []fa
 		}
 	}
 	if len(plan) == 0 {
-		fmt.Println("No post-apply reconciliation: no item at a judge or approval station would hold a presentation under an earlier policy.")
+		fmt.Println("No post-apply reconciliation: no item at a judge, approval or land station would hold a presentation under an earlier policy.")
 	}
 	return nil
 }
