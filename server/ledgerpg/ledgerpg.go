@@ -10,11 +10,13 @@ package ledgerpg
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -554,7 +556,16 @@ func (s *Store) readEvents(c context.Context, id string, after uint64, limit int
 // factory.ErrStaleHead. A zero expected head creates the factory, named by
 // the state's hub ID. After commit the append is announced on Channel.
 func (s *Store) Commit(expected factory.Head, events []factory.Event, state *factory.State) error {
-	if err := factory.CheckCommit(expected, events, state); err != nil {
+	body, err := factory.EncodeCommit(expected, events, state)
+	if mismatch := (*factory.ItemMismatch)(nil); errors.As(err, &mismatch) {
+		ops := make([]string, len(events))
+		for i, e := range events {
+			ops[i] = e.Operation
+		}
+		s.db.logf("ledger: refused a commit to factory %s: item %s does not match the manifest the command (%s) sealed; it wrote the item without naming or marking it",
+			cmp.Or(s.ID(), state.HubID), mismatch.Item, strings.Join(ops, ", "))
+	}
+	if err != nil {
 		return err
 	}
 	if len(events) == 0 {
@@ -574,14 +585,7 @@ func (s *Store) Commit(expected factory.Head, events []factory.Event, state *fac
 			return fmt.Errorf("commit: the store holds factory %s, the genesis is %s", bound, state.HubID)
 		}
 		id = state.HubID
-	} else {
-		var err error
-		if id, err = s.ready(); err != nil {
-			return err
-		}
-	}
-	body, err := json.Marshal(state)
-	if err != nil {
+	} else if id, err = s.ready(); err != nil {
 		return err
 	}
 	c, cancel := ctx()

@@ -61,7 +61,7 @@ func (m *flatStore) ReadEvents(after uint64, limit int) ([]Event, error) {
 }
 
 func (m *flatStore) Commit(expected Head, events []Event, state *State) error {
-	if err := CheckCommit(expected, events, state); err != nil {
+	if err := CheckVouchedCommit(expected, events, state); err != nil {
 		return err
 	}
 	header := *state

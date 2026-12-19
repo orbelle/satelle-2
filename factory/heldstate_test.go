@@ -47,8 +47,8 @@ func TestACommandAtTheHeadItWroteRunsOnTheHeldStateAndHashesOnlyItsOwnEvents(t *
 	if store.loads != loads {
 		t.Errorf("%d commands at the head they wrote selected and decoded the state %d times", n, store.loads-loads)
 	}
-	if got := ledger.Hashed() - hashed; got > 2*n {
-		t.Errorf("%d one-event commands hashed %d events: verified events were hashed again", n, got)
+	if got := ledger.Hashed() - hashed; got != n {
+		t.Errorf("%d one-event commands hashed %d events, not each new event once", n, got)
 	}
 	if &c.events[0] != chain {
 		t.Error("a commit copied the event chain instead of appending to it")
@@ -147,8 +147,33 @@ func TestCheckCommitRefusesAVouchedItemThatDoesNotMatchItsManifestEntry(t *testi
 	next := Sealed(s)
 	next.vouch = &vouch{touched: []string{ids[0]}, integrity: next.Integrity}
 	next.Items[ids[0]].Fields["title"] = "not what the manifest digests"
-	if err := CheckCommit(HeadOf(s.Events[:len(s.Events)-1]), s.Events[len(s.Events)-1:], next); err == nil || !strings.Contains(err.Error(), ids[0]) {
+	expected, events := HeadOf(s.Events[:len(s.Events)-1]), s.Events[len(s.Events)-1:]
+	if err := CheckVouchedCommit(expected, events, next); err == nil || !strings.Contains(err.Error(), ids[0]) {
 		t.Fatalf("a vouched item that does not match its manifest entry was committed: %v", err)
+	}
+	next.vouch = nil
+	if err := CheckCommit(expected, events, next); err == nil || !strings.Contains(err.Error(), ids[0]) {
+		t.Fatalf("a whole-state commit with an item that does not match its manifest entry was accepted: %v", err)
+	}
+}
+
+func TestEncodeCommitWritesTheStateAsMarshalledAndRefusesAnItemThatDoesNotMatchItsManifestEntry(t *testing.T) {
+	_, store, ids := flatLedgerIn(t, 600)
+	s := storedState(t, store)
+	next := Sealed(s)
+	expected, events := HeadOf(s.Events[:len(s.Events)-1]), s.Events[len(s.Events)-1:]
+	body, err := EncodeCommit(expected, events, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, err := json.Marshal(next); err != nil || string(body) != string(want) {
+		t.Fatalf("EncodeCommit wrote other bytes than the state marshalled: %v", err)
+	}
+	next.vouch = &vouch{integrity: next.Integrity}
+	next.Items[ids[3]].Fields["title"] = "written without an event or a mark"
+	var mismatch *ItemMismatch
+	if _, err := EncodeCommit(expected, events, next); !errors.As(err, &mismatch) || mismatch.Item != ids[3] {
+		t.Fatalf("an item that does not match its manifest entry was encoded: %v", err)
 	}
 }
 

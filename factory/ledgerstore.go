@@ -81,29 +81,51 @@ type Serialized interface {
 // onto expected, and state carries no events, the sequence of the new head
 // and the integrity digest bound to its hash. Every store calls it.
 func CheckCommit(expected Head, events []Event, state *State) error {
-	if state == nil || len(state.Events) != 0 {
-		return errors.New("commit: the sealed state is stored without its events")
-	}
-	head := expected
-	for _, e := range events {
-		if e.Sequence != head.Seq+1 || e.Prev != head.Hash || e.Hash != ledger.HashOf(e) {
-			return fmt.Errorf("commit: event %d does not chain onto head %d", e.Sequence, head.Seq)
-		}
-		if !ledger.ValidKind(e.ActorKind) {
-			return fmt.Errorf("commit: event %d: actor kind %q is not person, agent or satelle", e.Sequence, e.ActorKind)
-		}
-		head = Head{e.Sequence, e.Hash}
-	}
-	if head.Seq == 0 {
-		return errors.New("commit: a ledger starts with an event")
-	}
-	if state.Sequence != head.Seq {
-		return fmt.Errorf("commit: state at sequence %d, head at %d", state.Sequence, head.Seq)
+	head, err := checkChain(expected, events, state, true)
+	if err != nil {
+		return err
 	}
 	if err := checkCommitSeal(state, head.Hash); err != nil {
 		return fmt.Errorf("commit: the state is not sealed to head %d: %w", head.Seq, err)
 	}
 	return nil
+}
+
+func CheckVouchedCommit(expected Head, events []Event, state *State) error {
+	if state == nil || state.vouch == nil || state.Seal != SealVersion {
+		return CheckCommit(expected, events, state)
+	}
+	head, err := checkChain(expected, events, state, false)
+	if err != nil {
+		return err
+	}
+	if err := checkVouched(state); err != nil {
+		return fmt.Errorf("commit: the state is not sealed to head %d: %w", head.Seq, err)
+	}
+	return nil
+}
+
+func checkChain(expected Head, events []Event, state *State, rehash bool) (Head, error) {
+	if state == nil || len(state.Events) != 0 {
+		return Head{}, errors.New("commit: the sealed state is stored without its events")
+	}
+	head := expected
+	for _, e := range events {
+		if e.Sequence != head.Seq+1 || e.Prev != head.Hash || rehash && e.Hash != ledger.HashOf(e) {
+			return Head{}, fmt.Errorf("commit: event %d does not chain onto head %d", e.Sequence, head.Seq)
+		}
+		if !ledger.ValidKind(e.ActorKind) {
+			return Head{}, fmt.Errorf("commit: event %d: actor kind %q is not person, agent or satelle", e.Sequence, e.ActorKind)
+		}
+		head = Head{e.Sequence, e.Hash}
+	}
+	if head.Seq == 0 {
+		return Head{}, errors.New("commit: a ledger starts with an event")
+	}
+	if state.Sequence != head.Seq {
+		return Head{}, fmt.Errorf("commit: state at sequence %d, head at %d", state.Sequence, head.Seq)
+	}
+	return head, nil
 }
 
 // checkCommitSeal checks a committed state's seal at head: under seal 2,
@@ -113,8 +135,6 @@ func checkCommitSeal(state *State, head string) error {
 	switch {
 	case state.Integrity == "":
 		return errors.New("no integrity digest")
-	case state.Seal == SealVersion && state.vouch != nil:
-		return checkVouched(state)
 	case state.Seal == SealVersion:
 		return checkSeal2(state, head, true)
 	case state.Seal != 0:
@@ -860,7 +880,7 @@ func (c *CachedLedger) Commit(expected Head, events []Event, state *State) error
 	switch {
 	case err == nil && c.warm && c.head == expected:
 		c.extend(events)
-	case err == nil, errors.Is(err, ErrStaleHead):
+	case err == nil, errors.Is(err, ErrStaleHead), errors.As(err, new(*ItemMismatch)):
 	default:
 		c.drop()
 	}

@@ -1,11 +1,13 @@
 package factory
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -336,4 +338,83 @@ func Resealed(s *State, version int) *State {
 	}
 	c.Integrity = integrityAt(&c, head)
 	return &c
+}
+
+type ItemMismatch struct{ Item string }
+
+func (e *ItemMismatch) Error() string {
+	return fmt.Sprintf("item %s does not match its manifest entry: the transaction wrote it without naming or marking it", e.Item)
+}
+
+func EncodeCommit(expected Head, events []Event, state *State) ([]byte, error) {
+	if state == nil || state.Seal != SealVersion || state.Integrity == "" {
+		if err := CheckCommit(expected, events, state); err != nil {
+			return nil, err
+		}
+		return json.Marshal(state)
+	}
+	head, err := checkChain(expected, events, state, state.vouch == nil)
+	if err != nil {
+		return nil, err
+	}
+	body, err := encodeChecked(state, head.Hash)
+	if err != nil {
+		return nil, fmt.Errorf("commit: the state is not sealed to head %d: %w", head.Seq, err)
+	}
+	return body, nil
+}
+
+func encodeChecked(s *State, head string) ([]byte, error) {
+	c := *s
+	c.Items = nil
+	b, err := json.Marshal(&c)
+	if err != nil {
+		return nil, err
+	}
+	ms, err := objectMembers(b)
+	if err != nil {
+		return nil, err
+	}
+	ids := slices.Sorted(maps.Keys(s.Items))
+	var items bytes.Buffer
+	items.WriteByte('{')
+	for i, id := range ids {
+		it := s.Items[id]
+		if it == nil || it.ID != id {
+			return nil, fmt.Errorf("item %s is not stored under its ID", id)
+		}
+		raw, err := it.storedJSON()
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(raw)
+		e, listed := s.Manifest[id]
+		if !listed || e.Item != "sha256:"+hex.EncodeToString(sum[:]) || e.Stub != StubOf(it).Digest() {
+			return nil, &ItemMismatch{Item: id}
+		}
+		key, err := json.Marshal(id)
+		if err != nil {
+			return nil, err
+		}
+		if i > 0 {
+			items.WriteByte(',')
+		}
+		items.Write(key)
+		items.WriteByte(':')
+		items.Write(raw)
+	}
+	items.WriteByte('}')
+	if len(s.Manifest) != len(s.Items) {
+		return nil, errors.New("the manifest names items the state does not hold")
+	}
+	if s.Integrity != seal2(head, headerJSON(s), s.Manifest) {
+		return nil, errors.New("the header or manifest does not match the seal")
+	}
+	for i := range ms {
+		if ms[i].name == "Items" {
+			ms[i].value = items.Bytes()
+			return encodeObject(ms), nil
+		}
+	}
+	return nil, errors.New("the state has no items member")
 }
