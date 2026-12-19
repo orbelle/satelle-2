@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -43,9 +44,8 @@ func runCommandMix(t *testing.T, f *Factory, ids []string, from, n, workers int)
 					}
 				case 3:
 					err = g.update(func(s *State) error {
-						if s.Items[id].Fields["renewed"] == "never" {
-							s.Items[id].Fields["renewed"] = "never"
-						}
+						s.Items[id].Fields["title"] = s.Items[id].Fields["title"]
+						s.touch(id)
 						return nil
 					})
 				}
@@ -104,10 +104,30 @@ func TestConcurrentRefusedAndNoOpCommandsLoadTheStateOnlyOnce(t *testing.T) {
 		name string
 		mixLedger
 	}{{"10,000", small}, {"100,000", large}} {
+		was := storedState(t, l.store)
 		loads := l.store.loads
 		runCommandMix(t, l.f, l.ids, 0, commands, workers)
-		if got := l.store.loads - loads; got > 1 {
-			t.Fatalf("%d commands (half committing, a quarter refused, a quarter changing nothing), %d at a time, on %s events loaded the whole state %d times, not at most once", commands, workers, l.name, got)
+		if got := l.store.loads - loads; got != 0 {
+			t.Fatalf("%d commands (half committing, a quarter refused, a quarter rewriting a field to its own value), %d at a time, on %s events, after one command had warmed the held state, loaded the whole state %d times", commands, workers, l.name, got)
+		}
+		now := storedState(t, l.store)
+		if now.Sequence != was.Sequence+commands/2 || uint64(len(now.Events)) != now.Sequence {
+			t.Fatalf("on %s events the mix moved the head from %d to %d with %d events; %d commands committed", l.name, was.Sequence, now.Sequence, len(now.Events), commands/2)
+		}
+		committed := map[string][]string{}
+		for i := range commands {
+			if id := l.ids[i%len(l.ids)]; i%4 < 2 {
+				committed[id] = append(committed[id], fmt.Sprint(i))
+			}
+		}
+		for _, id := range l.ids {
+			want := committed[id]
+			if want == nil {
+				want = []string{was.Items[id].Fields["renewed"]}
+			}
+			if got := now.Items[id].Fields["renewed"]; !slices.Contains(want, got) || now.Items[id].Fields["title"] != was.Items[id].Fields["title"] {
+				t.Fatalf("on %s events the mix left %s renewed %q, want one of %q", l.name, id, got, want)
+			}
 		}
 	}
 	const rounds = 7
