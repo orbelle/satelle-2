@@ -164,6 +164,7 @@ var (
 		"RecordEscape":           {"bob", Escape{Scope: "all", Reason: "x", Until: "2099-01-01T00:00:00Z"}},
 		"RecordFault":            {"bob", "sto_00000000", FaultReport{Gate: "unit"}},
 		"RecordLate":             {"bob", lateObservation(OpHookRun, `{"x":1}`)},
+		"RecordLateBatch":        {"bob", []LateObservation{{Observation: lateObservation(OpHookRun, `{"x":1}`)}}},
 		"RecordLanding":          {"bob", "sto_00000000", uint64(1), commit},
 		"RecordRebase":           {(*State)(nil), "sto_00000000", Rebase{Revision: commit, Base: commit, Main: commit}},
 		"RecordRebaseConflict":   {(*State)(nil), "sto_00000000", RebaseConflict{Output: "sha256:" + hex64}},

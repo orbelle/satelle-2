@@ -127,6 +127,19 @@ func JudgeStation(gates map[string]kernel.Gate, st kernel.Station) bool {
 	return false
 }
 
+func CommandAfterJudge(gates map[string]kernel.Gate, flow kernel.Flow, station string) bool {
+	st, ok := flow.Stations[station]
+	if !ok || st.Command == "" || st.Performed() {
+		return false
+	}
+	route := Route(flow)
+	at := slices.Index(route, station)
+	if at < 0 {
+		return false
+	}
+	return slices.ContainsFunc(route[:at], func(name string) bool { return JudgeStation(gates, flow.Stations[name]) })
+}
+
 // PlanReconcile plans the reconciliation of item id against now, the
 // policy it is reconciled to: ok is false when the item needs none (not
 // an active kernel item at a judge or approval station of now, no
@@ -142,7 +155,7 @@ func PlanReconcile(s *State, id string, now PolicyDefs, prior DefsLookup) (Recon
 	flow, ok := now.Workflows[it.Workflow]
 	st, declared := flow.Stations[it.Station]
 	here := it.Git.Presented != nil && it.Git.Presented.Station == it.Station
-	if !ok || !declared || !JudgeStation(now.Gates, st) && !here {
+	if !ok || !declared || !JudgeStation(now.Gates, st) && !here && !CommandAfterJudge(now.Gates, flow, it.Station) {
 		return Reconcile{}, false, nil
 	}
 	p, ok := s.LastPresentation(id)
