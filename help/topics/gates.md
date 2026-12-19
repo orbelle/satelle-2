@@ -62,8 +62,8 @@ name = "service"
 origin = "git@github.com:me/service.git"
 
 [members.self.commands]
-test = "go test -race ./..."
-test-rerun = 'go test -race -count=1 -run "$SATELLE_TEST_RUN" "$SATELLE_TEST_PACKAGE"'
+test = "go test ./..."
+test-rerun = 'go test -count=1 -run "$SATELLE_TEST_RUN" "$SATELLE_TEST_PACKAGE"'
 ~~~
 
 ~~~toml

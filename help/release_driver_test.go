@@ -34,16 +34,16 @@ func TestAC5HelpReleaseSaysAPublishedReleaseReachesADriverThroughSatelleUpdate(t
 	}
 }
 
-func TestAC5HelpReleaseSaysTheRaceDetectorRunsOnceADayInTheNightlyRegressionAndNeverInARelease(t *testing.T) {
+func TestAC5HelpReleaseSaysNoTestRunUsesTheRaceDetectorAndTheNightlyRegressionRunsTheSuiteOnceADay(t *testing.T) {
 	topic, ok := Lookup("release")
 	if !ok {
 		t.Fatal("no topic release")
 	}
 	body := strings.Join(strings.Fields(topic.Body), " ")
 	for _, want := range []string{
-		"The race detector runs once a day in the nightly regression",
-		"and never in a release",
-		"go test -count=1 ./... without -race, the integration package included",
+		"No test run uses the race detector",
+		"The full suite runs once a day in the nightly regression",
+		"go test -count=1 ./..., the integration package included",
 		"refuses the release before building while the latest completed nightly regression run on main failed, naming that run",
 		"names the latest nightly run's id, commit and result in its notes, or says none has run",
 	} {

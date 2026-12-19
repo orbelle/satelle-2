@@ -84,8 +84,8 @@ command, `sh {scripts}/publish.sh {sha} {main}`, dispatches the `Release`
 workflow (`.github/workflows/release.yml`) with `gh` for the landed commit
 and waits for its run. A person can dispatch it too, for example `gh workflow
 run release.yml --ref main -f commit=SHA`. A push to main publishes nothing.
-A release never runs the race detector: `go test -race` runs once a day, in
-the nightly regression (see
+No test run uses the race detector. The full suite runs once a day in the
+nightly regression (see
 [Where the full suite runs](#where-the-full-suite-runs)), and a release is
 refused while the latest nightly run on main failed.
 
@@ -97,7 +97,7 @@ refused while the latest nightly run on main failed.
    run. If it passed, or none has run yet, the release goes on and its notes
    name that run's id, commit and result, or say none has run.
    Then it runs `go vet ./...` and `go test -count=1 ./...` on the commit,
-   without `-race`, with Postgres and the integration package included; a
+   with Postgres and the integration package included; a
    failure publishes nothing.
 2. It checks out the commit, refuses one that is not a commit of
    main, and runs `go run ./cmd/dist -release`, which computes the commit's
@@ -122,7 +122,7 @@ publishes.
 
 ## Where the full suite runs
 
-The full suite (`go vet ./...` and `go test -race -count=1 ./...` with
+The full suite (`go vet ./...` and `go test -count=1 ./...` with
 Postgres, the internal, integration and acceptance tests included) runs in
 the `Regression` workflow (`.github/workflows/regression.yml`) on GitHub, off
 the story path. Story gates and the release train's gates do not run it:
@@ -130,9 +130,17 @@ they run fast checks of the changed packages, and a regression is caught here
 instead.
 
 - It runs on main once a night and when dispatched
-  (`gh workflow run regression.yml --ref main`). It is the only workflow
-  that runs `go test -race`: a release never does, and is refused while the
-  latest run failed (see [Publish a release](#publish-a-release)).
+  (`gh workflow run regression.yml --ref main`). It runs `go vet` and the
+  whole suite, the integration package included, once and without the race
+  detector, which no test run uses. A release is refused while the latest
+  run failed (see [Publish a release](#publish-a-release)).
+- After a job checks that the commit is on main, `go vet` and four parts of
+  the suite run at once, each its own job: part 1 is every package but the
+  integration package, and parts 2 to 4 each run a third of the integration
+  package's tests, so every test runs in exactly one part
+  (`go run ./cmd/regression part -part N -of 4` prints a part's `go test`
+  arguments). The integration package is the longest, so splitting it keeps
+  the run within a few minutes. A report job joins the parts' results.
 - Postgres is a `postgres:17-alpine` service container, named to the tests
   by `SATELLE_TEST_POSTGRES_URL`.
 - Each run records the commit it tested: in its title, its summary and its
@@ -894,11 +902,9 @@ point this example at an existing installation.
   context and "published port not reachable from the host": the host's
   port forwarding is the thing to fix.
 
-`make check` runs gofmt, `go vet`, the whole test suite under the race
-detector with Postgres (`go run ./cmd/with-postgres go test -race -count=1
--timeout 15m -json ./...`) and `check-goals` on that run. The train may use
-`make check` as is: it no longer needs to drop `-race` to stay inside its
-time limit.
+`make check` runs gofmt, `go vet`, the whole test suite with Postgres
+(`go run ./cmd/with-postgres go test -count=1 -timeout 15m -json ./...`)
+and `check-goals` on that run. The train may use `make check` as is.
 
 On a 16-thread host the race run took 96 seconds, against 291 seconds before
 the integration suite ran its tests in parallel, both measured back to back

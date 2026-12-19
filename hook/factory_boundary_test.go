@@ -197,7 +197,7 @@ func TestAC6AHarnessFileWithoutASandboxKeyMatchesItsPolicy(t *testing.T) {
 	if drift, _, _ := Drift(written, manifest, p); !slices.Contains(drift, SettingsFile) {
 		t.Fatalf("a sandbox Satelle wrote earlier is not reported for regeneration: %v", drift)
 	}
-	changed := testPolicy(map[string]string{"test": "go test -race ./..."}, map[string]kernel.Station{"code": {Commands: []string{"test"}}})
+	changed := testPolicy(map[string]string{"test": "go test -count=1 ./..."}, map[string]kernel.Station{"code": {Commands: []string{"test"}}})
 	if drift, _, _ := Drift(g.Settings, g.Manifest, changed); len(drift) == 0 {
 		t.Fatal("a harness under a changed policy is not drift")
 	}

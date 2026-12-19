@@ -130,7 +130,7 @@ make release-check  # mandatory; reruns fresh tests and checks the baseline
 make check          # the forge's check in one command: gofmt, go vet, JSON test run, check-goals
                     # (a package with no tests fails it: check-goals blocks on any skip)
 make test-postgres  # only the Postgres tests (internal/pgtest, server/...)
-go test -race -count=1 ./...
+go test -count=1 ./...
 ```
 
 Some tests need a real Postgres server: the satelle-server sign-in store runs

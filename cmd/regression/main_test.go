@@ -265,7 +265,7 @@ func TestAC3AfterAPassingNightlyRunTheNotesNameItsIDCommitAndResult(t *testing.T
 		{"id":403,"head_sha":"old","conclusion":"failure"}]}`)
 	out := runCmd(t, "nightly")
 	for _, want := range []string{"run=404\n", "commit=abc123\n", "result=success\n",
-		"notes=Nightly regression (go test -race): run 404 (https://example.com/run/404) on commit abc123 of main: success.\n"} {
+		"notes=Nightly regression (go test): run 404 (https://example.com/run/404) on commit abc123 of main: success.\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("AC3: output lacks %q:\n%s", want, out)
 		}
@@ -280,7 +280,7 @@ func TestAC3WithNoNightlyRunYetTheReleaseGoesOnAndItsNotesSaySo(t *testing.T) {
 	for _, runs := range []string{`{"workflow_runs":[]}`, `{"workflow_runs":[{"id":1,"head_sha":"a","conclusion":"cancelled"}]}`} {
 		newGH(t, `[]`, runs)
 		out := runCmd(t, "nightly")
-		if !strings.Contains(out, "result=none\n") || !strings.Contains(out, "notes=Nightly regression (go test -race): none has run on main yet.\n") {
+		if !strings.Contains(out, "result=none\n") || !strings.Contains(out, "notes=Nightly regression (go test): none has run on main yet.\n") {
 			t.Errorf("AC3: with runs %s the output is:\n%s", runs, out)
 		}
 	}

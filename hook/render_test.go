@@ -49,7 +49,7 @@ func TestDriftNamesEachFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed := testPolicy(map[string]string{"test": "go test -race ./..."}, map[string]kernel.Station{"code": {Commands: []string{"test"}}})
+	changed := testPolicy(map[string]string{"test": "go test -count=1 ./..."}, map[string]kernel.Station{"code": {Commands: []string{"test"}}})
 	drift, checked, err := Drift(g.Settings, g.Manifest, changed)
 	if err != nil || !checked || !slices.Equal(drift, []string{SettingsFile, ManifestFile}) {
 		t.Fatalf("policy change: %v %t %v", drift, checked, err)
