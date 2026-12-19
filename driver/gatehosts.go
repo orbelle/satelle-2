@@ -59,24 +59,52 @@ func (d *Driver) gateRoute(pol *policy.Policy, s *factory.State, it *factory.Ite
 	host := d.host()
 	switch runner := gateRunner(hosts, s.Hosts(now.UnixMilli()), host); {
 	case runner == host:
+		d.fallingBack(it, false)
 		return true, ""
 	case runner != "":
+		d.fallingBack(it, false)
 		return false, ""
 	}
+	fallback := gateHostFallback(it.Station, hosts, host)
 	cause := GateHostWaitCause(it.Station, hosts)
 	w := it.CheckWait
-	if w == nil || w.Gate == "" && w.Cause != cause {
+	if w != nil && w.Gate != "" && d.fellBackAt(it) {
+		return true, fallback
+	}
+	if w == nil || w.Gate != "" || w.Cause != cause {
+		d.fallingBack(it, false)
 		d.wait(it, cause)
 		return false, ""
 	}
 	since := lastLive(s, hosts)
-	if w.Gate == "" && w.Since.After(since) {
+	if w.Since.After(since) {
 		since = w.Since
 	}
 	if now.Sub(since) < gate.QueueWait {
 		return false, ""
 	}
-	return true, gateHostFallback(it.Station, hosts, host)
+	d.fallingBack(it, true)
+	return true, fallback
+}
+
+func (d *Driver) fallingBack(it *factory.Item, on bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !on {
+		delete(d.fellBack, it.ID)
+		return
+	}
+	if d.fellBack == nil {
+		d.fellBack = map[string]string{}
+	}
+	d.fellBack[it.ID] = it.Station
+}
+
+func (d *Driver) fellBackAt(it *factory.Item) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	station, ok := d.fellBack[it.ID]
+	return ok && station == it.Station
 }
 
 func (d *Driver) runsGatesHere(pol *policy.Policy, s *factory.State, st kernel.Station, now time.Time) bool {

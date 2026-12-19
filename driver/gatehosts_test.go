@@ -91,3 +91,25 @@ func TestAC3WithoutGateHostsThePrimaryRunsEveryGateAsToday(t *testing.T) {
 		t.Fatal("AC3: a station whose resources gate_hosts does not name is routed to a gate host")
 	}
 }
+
+func TestAC2APrimaryThatFellBackRetriesItsOwnQueueWaitWithoutWaitingTheBoundAgain(t *testing.T) {
+	p := gateHostsPolicy(map[string][]string{"unit": {"agents"}})
+	st := kernel.Station{Gates: []string{"unit"}}
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	d := &Driver{Host: "home"}
+	it := &factory.Item{ID: "sto_1", Station: "unit", CheckWait: &factory.CheckWait{
+		Cause: GateHostWaitCause("unit", []string{"agents"}), Since: now.Add(-gate.QueueWait - time.Second)}}
+	s := &factory.State{Items: map[string]*factory.Item{"sto_1": it}}
+	run, fallback := d.gateRoute(p, s, it, st, now)
+	if !run || !strings.Contains(fallback, "primary host home ran its gates") {
+		t.Fatalf("AC2: past the bound the primary runs %v with fallback %q", run, fallback)
+	}
+	it.CheckWait = &factory.CheckWait{Gate: "unit", Cause: "queue", Since: now}
+	if run, again := d.gateRoute(p, s, it, st, now); !run || again != fallback {
+		t.Fatalf("AC2: the primary's own queue wait runs %v with fallback %q, want it retried with %q", run, again, fallback)
+	}
+	s.Drivers = map[string]*factory.DriverReport{"agents": {Host: "agents", At: now.UnixMilli()}}
+	if run, _ := d.gateRoute(p, s, it, st, now); run || d.fellBackAt(it) {
+		t.Fatalf("AC2: the primary runs %v once gate host agents is live again, or still falls back", run)
+	}
+}

@@ -134,6 +134,7 @@ type Driver struct {
 	priors        map[string]factory.PolicyDefs // earlier policy revisions read for reconciliation
 	training      bool
 	checking      map[string]bool
+	fellBack      map[string]string
 	improving     map[string]bool
 	improveTried  map[string]time.Time
 	token         string
