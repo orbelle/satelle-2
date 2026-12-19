@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
+	"io"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/blobstore"
@@ -42,7 +42,7 @@ func (f *Factory) AttachRecord(actor, id string, epoch uint64, name, sum string,
 		if err != nil {
 			return err
 		}
-		if err := f.stored(sum); err != nil {
+		if err := f.storedSize(sum, size); err != nil {
 			return fmt.Errorf("record %s: %w", name, err)
 		}
 		rec = Record{Name: name, SHA256: sum, Size: size, Station: it.Station, Round: s.SessionRound(id, it.Station, epoch), Epoch: epoch}
@@ -53,15 +53,23 @@ func (f *Factory) AttachRecord(actor, id string, epoch uint64, name, sum string,
 	return rec, err
 }
 
-func (f *Factory) stored(sum string) error {
+func (f *Factory) storedSize(sum string, size int64) error {
 	ctx, cancel := context.WithTimeout(context.Background(), blobTimeout)
 	defer cancel()
-	held, err := f.BlobStore().Has(ctx, sum)
+	r, err := f.BlobStore().Open(ctx, sum)
+	if errors.Is(err, blobstore.ErrNotFound) {
+		return fmt.Errorf("body %s is not stored; store the body before the record that names it", sum)
+	}
 	if err != nil {
 		return err
 	}
-	if !held {
-		return fmt.Errorf("body %s is not stored; store the body before the record that names it", sum)
+	defer r.Close()
+	n, err := io.Copy(io.Discard, r)
+	if err != nil {
+		return err
+	}
+	if n != size {
+		return fmt.Errorf("body %s holds %d bytes, not the %d the record names", sum, n, size)
 	}
 	return nil
 }
@@ -93,7 +101,12 @@ func (s *State) LatestRecords(id string, names []string) (found []Record, missin
 	for _, r := range s.Records(id) {
 		latest[r.Name] = r
 	}
-	for _, name := range slices.Compact(slices.Clone(names)) {
+	seen := map[string]bool{}
+	for _, name := range names {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
 		if r, ok := latest[name]; ok {
 			found = append(found, r)
 		} else {

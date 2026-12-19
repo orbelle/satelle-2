@@ -30,6 +30,11 @@ func TestAC1AttachRecordAppendsOneEventWithStationRoundAndHash(t *testing.T) {
 	if _, err := x.f.AttachRecord("claude", id, a.Lease.Epoch, "Plan!", sum, 8); err == nil {
 		t.Fatal("an invalid record name must be refused")
 	}
+	for _, size := range []int64{-1, 0, 7, 9} {
+		if _, err := x.f.AttachRecord("claude", id, a.Lease.Epoch, "plan", sum, size); err == nil || !strings.Contains(err.Error(), "holds 8 bytes") {
+			t.Fatalf("AC1: a record naming %d bytes for an 8-byte body must be refused: %v", size, err)
+		}
+	}
 	rec, err := x.f.AttachRecord("claude", id, a.Lease.Epoch, "plan", sum, 8)
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +103,7 @@ func TestAC3AC4LatestRecordsAreTheLastOfEachNameAndNameTheMissing(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	found, missing := x.state().LatestRecords(id, []string{"plan", "risk"})
+	found, missing := x.state().LatestRecords(id, []string{"plan", "risk", "plan", "risk"})
 	if len(found) != 1 || found[0] != last || len(missing) != 1 || missing[0] != "risk" {
 		t.Fatalf("found %+v missing %v", found, missing)
 	}
