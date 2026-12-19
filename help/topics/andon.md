@@ -10,12 +10,12 @@ duplicate? an approval in disguise? Only forwarded requests reach the operator. 
 never requests.
 
 The day-to-day flow is not a request. An agent principal with role orchestrator runs park, unpark, resume,
-return, candidate abandon, story new, story cancel --superseded-by, and land and policy apply for an item whose every gated
+return, candidate abandon, story new, story cancel --superseded-by or --landed-at, and land and policy apply for an item whose every gated
 station passed on the reviewed revision, recorded as itself (SATELLE_PRINCIPAL outside a lease), on work it did
 not perform or review. A held or
 superseded story never waits for the owner to type a command. What stays with the owner (a person with role
 owner) is trust: principal add and any other grant, policy apply with no item at its apply station, story
-cancel with no superseding story, story close and done, and advisory accept. An orchestrator refused one of
+cancel with neither a superseding story nor a landed commit, story close and done, and advisory accept. An orchestrator refused one of
 these raises an action request that carries the act, instead of asking a person to type a command: the owner
 reads a plain question with brief evidence in the Requests tab of satelle tui and approves it, and the kernel
 runs the act as that person and records it. satelle help commands names each command's least role.
@@ -52,7 +52,7 @@ A request file: kind (decision | approval | action), policy, question, why_unset
 decision, two or more [[options]] with id, label and consequence. An action may carry act, one person's act as the
 words after satelle; a decision's option may carry its own act. A request with an act needs why_unsettled and at
 most five short lines of evidence; ask refuses an act that is not a satelle command or not a person's act
-(principal add, story cancel without --superseded-by, story close, story done, advisory accept, policy apply,
+(principal add, story cancel without --superseded-by or --landed-at, story close, story done, advisory accept, policy apply,
 policy apply --cancel, hub seed, hub members, hub grants). A request never carries hub token or hub invite: they
 print a credential, which the recorded act would put in the ledger, so a person runs them at their own terminal.
 

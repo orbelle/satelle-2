@@ -213,10 +213,11 @@ a story is a title and any sections. A file never fails to parse for its heading
 is text, one named like a front-matter key (## Tags) stays body text only, and a repeated heading gathers every
 occurrence into its one field; the fields gate judges what a kind needs.
 
-CLOSING AND CANCELLING: a person with role owner, outside an item lease, keeps a live ledger honest.
+CLOSING AND CANCELLING: a person with role owner, outside an item lease, keeps a live ledger honest; an
+orchestrator cancels a superseded or already landed story itself.
 
     satelle story close ID --landed REV --why REASON
-    satelle story cancel ID --why REASON [--superseded-by OTHER]
+    satelle story cancel ID --why REASON [--superseded-by OTHER | --landed-at COMMIT]
 
 story close is for a story whose work already reached its member's main outside the factory (merged by a pull
 request, say). The story must be parked or waiting (or not yet placed): park an active one first. REV is resolved
@@ -229,8 +230,16 @@ story cancel withdraws an active, parked or waiting story: the ledger records st
 with --superseded-by, the ledger item that supersedes it (never the story itself); the hold or wait is cleared,
 the story is cancelled, story list --state cancelled lists it and satelle serve leaves it alone.
 
-Both refuse (exit 2, nothing recorded) for an agent, a principal without role owner, a run with SATELLE_ITEM
-set, a story under a live lease, a story already done or cancelled, or a missing --why. Neither reopens a story.
+story cancel --landed-at COMMIT cancels a duplicate whose behaviour already reached its member's main from
+another ledger or by hand. COMMIT is resolved in the member's checkout, as story close resolves REV, and must be
+an ancestor of the member's main, locally or at origin; anything else is refused and nothing changes. The ledger
+records story.cancel with the reason and landed_at, the full commit ID. --superseded-by and --landed-at are
+evidence enough for a principal with role orchestrator (on a story it did not perform or review) to cancel; a
+cancel with neither stays the owner's act. The two are not given together.
+
+Both refuse (exit 2, nothing recorded) for an agent, a principal without role owner (bar an orchestrator's
+cancel with --superseded-by or --landed-at), a run with SATELLE_ITEM set, a story under a live lease, a story
+already done or cancelled, or a missing --why. Neither reopens a story.
 
 ARCHIVING AND EXPORTING: the ledger keeps a raised story whole (its front matter, every section, its criteria, the
 path it was raised from and the digest of its content), so a finished story's file is not needed to list, show or

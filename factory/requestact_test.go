@@ -68,6 +68,7 @@ func TestAC1AskRefusesAnActThatIsNotAPersonsSatelleCommand(t *testing.T) {
 		"an orchestrator's act":         {grantRequest("park", "sto_1", "--why", "x"), "not a person's act"},
 		"a superseded cancel":           {grantRequest("story", "cancel", "sto_1", "--why", "x", "--superseded-by", "sto_2"), "not a person's act"},
 		"a superseded cancel with =":    {grantRequest("story", "cancel", "sto_1", "--why", "x", "--superseded-by=sto_2"), "not a person's act"},
+		"AC1 a landed cancel":           {grantRequest("story", "cancel", "sto_1", "--why", "x", "--landed-at", "abc123"), "not a person's act"},
 		"the answer command":            {grantRequest("answer", "req_1", "yes"), "not a satelle command"},
 		"more than five evidence lines": {tooMuch, "at most 5 lines"},
 		"an act on a decision":          {onDecision, "belong to its options"},

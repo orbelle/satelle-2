@@ -50,9 +50,10 @@ func PersonAct(argv []string) (string, error) {
 			continue
 		}
 		if cmd == "story cancel" && slices.ContainsFunc(argv, func(w string) bool {
-			return strings.TrimLeft(strings.SplitN(w, "=", 2)[0], "-") == "superseded-by"
+			flag := strings.TrimLeft(strings.SplitN(w, "=", 2)[0], "-")
+			return flag == "superseded-by" || flag == "landed-at"
 		}) {
-			return "", fmt.Errorf("act %q is not a person's act: an orchestrator cancels a superseded story itself", line)
+			return "", fmt.Errorf("act %q is not a person's act: an orchestrator cancels a superseded story, or one that landed elsewhere, itself", line)
 		}
 		return cmd, nil
 	}

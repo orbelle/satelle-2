@@ -191,7 +191,7 @@ func TestHelpDocumentsCloseAndCancel(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing topic %s", name)
 		}
-		for _, want := range []string{"satelle story close ID --landed REV --why REASON", "satelle story cancel ID --why REASON [--superseded-by OTHER]"} {
+		for _, want := range []string{"satelle story close ID --landed REV --why REASON", "satelle story cancel ID --why REASON [--superseded-by OTHER | --landed-at COMMIT]"} {
 			if !strings.Contains(topic.Body, want) {
 				t.Errorf("help %s lacks %q", name, want)
 			}
