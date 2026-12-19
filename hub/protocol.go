@@ -34,6 +34,10 @@ func servedProtocol(header string, oldest int) (int, error) {
 // OpUpgradeOverdue asks the hub to hold a candidate whose upgrade was not
 // settled within the infrastructure bound (factory.HoldOverdueUpgrade).
 const OpUpgradeOverdue = "train.upgrade-overdue"
+
+const OpObserveBatch = "observe.batch"
+
+const MaxObservationBatch = 500
 const MaxBlob = blobstore.MaxSize
 const PageSize = 1000
 
@@ -130,21 +134,22 @@ type Command struct {
 	Interactive bool               `json:"interactive,omitempty"`
 	// For names the agent principal a driver claims for (claim): the lease's
 	// owner, with the claiming driver principal as its dispatcher.
-	For         string               `json:"for,omitempty"`
-	Policy      string               `json:"policy,omitempty"`
-	Branch      string               `json:"branch,omitempty"`
-	Revision    string               `json:"revision,omitempty"`
-	From        string               `json:"from,omitempty"`
-	To          string               `json:"to,omitempty"`
-	Evidence    string               `json:"evidence,omitempty"`
-	Observation *factory.Observation `json:"observation,omitempty"`
-	Event       uint64               `json:"event,omitempty"`
-	Ask         *factory.AskFile     `json:"ask,omitempty"`
-	Answer      string               `json:"answer,omitempty"`
-	Receipt     string               `json:"receipt,omitempty"`
-	Gate        string               `json:"gate,omitempty"`
-	Findings    []string             `json:"findings,omitempty"`
-	Cause       string               `json:"cause,omitempty"`
+	For          string                    `json:"for,omitempty"`
+	Policy       string                    `json:"policy,omitempty"`
+	Branch       string                    `json:"branch,omitempty"`
+	Revision     string                    `json:"revision,omitempty"`
+	From         string                    `json:"from,omitempty"`
+	To           string                    `json:"to,omitempty"`
+	Evidence     string                    `json:"evidence,omitempty"`
+	Observation  *factory.Observation      `json:"observation,omitempty"`
+	Observations []factory.LateObservation `json:"observations,omitempty"`
+	Event        uint64                    `json:"event,omitempty"`
+	Ask          *factory.AskFile          `json:"ask,omitempty"`
+	Answer       string                    `json:"answer,omitempty"`
+	Receipt      string                    `json:"receipt,omitempty"`
+	Gate         string                    `json:"gate,omitempty"`
+	Findings     []string                  `json:"findings,omitempty"`
+	Cause        string                    `json:"cause,omitempty"`
 	// Workflow names a release train's workflow (train.open).
 	Workflow string             `json:"workflow,omitempty"`
 	Train    *factory.TrainStep `json:"train,omitempty"`
@@ -287,6 +292,11 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 			return r, errors.New("missing observation")
 		}
 		err = f.RecordLate(actor, *c.Observation)
+	case OpObserveBatch:
+		if len(c.Observations) == 0 || len(c.Observations) > MaxObservationBatch {
+			return r, fmt.Errorf("%w: %s carries 1 to %d observations, and this one carries %d", ErrMalformed, c.Op, MaxObservationBatch, len(c.Observations))
+		}
+		err = f.RecordLateBatch(actor, c.Observations)
 	case factory.OpLaunch, factory.OpRunState:
 		if c.Dispatched {
 			return c.applyDriver(f)

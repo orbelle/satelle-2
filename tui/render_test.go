@@ -82,7 +82,8 @@ satelle answer req_12345678 ANSWER
 Options: free | paid
 Screening: forward grok xai`},
 		{"approvals", View{Requests: true}, header + "Activity [Requests] Flow\n" + counts + `
-> req_12345678 decision sto_00000001 Which plan?
+Needs you (1):  1 decide  0 to do  0 FYI
+> decide sto_00000001 - - Which plan?
   [x] free
   [ ] paid
 Keys: o next option  a choose free  d deny
