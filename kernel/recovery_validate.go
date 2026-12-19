@@ -1,6 +1,24 @@
 package kernel
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
+
+func (p Process) diagnoseRecoveryCount() Diagnostics {
+	var recovery []string
+	for _, name := range names(p.Workflows) {
+		if p.Workflows[name].Recovery {
+			recovery = append(recovery, name)
+		}
+	}
+	if len(recovery) < 2 {
+		return nil
+	}
+	return Diagnostics{diagnostic(".satelle/workflows/"+recovery[1]+".toml", "recovery",
+		fmt.Sprintf("%d workflows declare recovery = true (%s); a factory declares at most one", len(recovery), strings.Join(recovery, ", ")),
+		"satelle serve --recovery cannot choose the workflow a stopped factory recovers by", "keep recovery = true on one workflow")}
+}
 
 func (p Process) diagnoseRecovery(file string, f Flow) Diagnostics {
 	if !f.Recovery {

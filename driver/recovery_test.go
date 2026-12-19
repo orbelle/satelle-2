@@ -82,3 +82,20 @@ func TestAC3TheMergeIsTheFirstCommitOnMainThatHoldsTheRecoveredRevision(t *testi
 		t.Fatalf("AC3: the merge is %q (%v), want %s", got, ok, merge)
 	}
 }
+
+func TestAC1AndAC3ARerunStationReplacesItsEarlierResultsSoAStaleRejectionNeverBlocksTheRecord(t *testing.T) {
+	rev := strings.Repeat("1", 40)
+	attempt := []factory.ReviewAttempt{{Agent: "gemini", Family: "google", Result: "pass"}}
+	rec := factory.Recovery{Revision: rev, Sessions: []factory.RecoverySession{{Agent: "claude", Family: "anthropic"}},
+		Checks: []factory.CheckResult{{Gate: "unit", Kind: "check", Result: "pass", Revision: rev}},
+		Reviews: []factory.CheckResult{{Gate: "cold-review", Kind: "judge", Result: "reject", Mode: kernel.Enforce, Revision: rev,
+			Reviews: []factory.ReviewAttempt{{Agent: "gemini", Family: "google", Result: "reject"}}}}}
+	if rec.Passed() {
+		t.Fatal("AC1: a rejected recovery passed")
+	}
+	dropResults(&rec, []string{"cold-review"})
+	rec.Reviews = append(rec.Reviews, factory.CheckResult{Gate: "cold-review", Kind: "judge", Result: "pass", Mode: kernel.Enforce, Revision: rev, Reviews: attempt})
+	if len(rec.Checks) != 1 || len(rec.Reviews) != 1 || !rec.Passed() {
+		t.Fatalf("AC3: the rerun review left the stale rejection beside its pass: checks %+v reviews %+v", rec.Checks, rec.Reviews)
+	}
+}

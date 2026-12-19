@@ -87,15 +87,22 @@ func (r Recovery) Blobs() []string {
 }
 
 func (r Recovery) Passed() bool {
-	if len(r.Reviews) == 0 {
-		return false
-	}
 	for _, c := range slices.Concat(r.Checks, r.Reviews) {
-		if c.Result != "pass" && (c.Result != "reject" || c.Mode != kernel.Observe) {
+		if c.Revision != r.Revision || c.Result != "pass" && (c.Result != "reject" || c.Mode != kernel.Observe) {
 			return false
 		}
 	}
-	return true
+	return slices.ContainsFunc(r.Reviews, r.crossFamilyPass)
+}
+
+func (r Recovery) crossFamilyPass(c CheckResult) bool {
+	if c.Kind != "judge" || c.Result != "pass" {
+		return false
+	}
+	return slices.ContainsFunc(c.Reviews, func(a ReviewAttempt) bool {
+		return a.Result == "pass" && !a.Tampered && a.Family != "" &&
+			!slices.ContainsFunc(r.Sessions, func(s RecoverySession) bool { return s.Family == a.Family })
+	})
 }
 
 func (r Recovery) check() error {
@@ -110,10 +117,14 @@ func (r Recovery) check() error {
 		return fmt.Errorf("the merge revision %q must be a full commit ID", r.Merged)
 	case len(r.Sessions) == 0:
 		return errors.New("a recovery records the session that built it")
+	case slices.ContainsFunc(r.Sessions, func(s RecoverySession) bool { return s.Family == "" }):
+		return errors.New("a recovery session names its model family")
 	case !r.Passed():
-		return errors.New("a recovery is recorded only after its checks and review passed")
-	case r.PullRequest == nil || r.PullRequest.Exit != 0:
+		return errors.New("a recovery is recorded only after its checks and review passed on its revision, the review by another model family than its sessions'")
+	case r.PullRequest == nil || r.PullRequest.Exit != 0 || r.PullRequest.Action != "open":
 		return errors.New("a recovery is recorded only after its pull request was opened")
+	case r.PullRequest.Revision != r.Revision:
+		return fmt.Errorf("the pull request opened %s, not the recovered revision %s", r.PullRequest.Revision, r.Revision)
 	}
 	for _, sum := range r.Blobs() {
 		if !blobName.MatchString(sum) {

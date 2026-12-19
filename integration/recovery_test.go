@@ -262,6 +262,14 @@ func TestAC5RecoveryRunsAStoryWithoutTheHubToAPullRequestTheOwnerMergesAndIsReco
 			t.Fatalf("AC3: the hub does not hold the recovery's evidence %s: %v", sum, err)
 		}
 	}
+	attempt := at.Reviews[0].Reviews[0]
+	reviewerPrompt, _ := j.f.Blob(attempt.Prompt)
+	reviewed, _ := j.f.Blob(attempt.Context)
+	for _, check := range []string{"Check scope: pass", "Check unit: pass"} {
+		if !strings.Contains(string(reviewerPrompt)+string(reviewed), check) {
+			t.Fatalf("AC1: the reviewer was not given %q from the stations before review:\n%s\n%s", check, reviewerPrompt, reviewed)
+		}
+	}
 	var evidence map[string]string
 	if err := json.Unmarshal([]byte(done[0].Evidence), &evidence); err != nil || evidence["origin"] != factory.OriginRecovery || evidence["revision"] != merged {
 		t.Fatalf("AC3: the done event does not name the recovery at the merge: %s", done[0].Evidence)

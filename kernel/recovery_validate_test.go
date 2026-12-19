@@ -45,3 +45,17 @@ func TestAC1ARecoveryWorkflowRunsOneAgentStationThenChecksAndReviewsToATerminalS
 		}
 	}
 }
+
+func TestAC1AProcessDeclaringTwoRecoveryWorkflowsIsRefused(t *testing.T) {
+	p := recoveryProcess()
+	if d := p.diagnoseRecoveryCount(); len(d) != 0 {
+		t.Fatalf("AC1: one recovery workflow is diagnosed: %v", d)
+	}
+	second := p.Workflows["recovery"]
+	second.Name = "recovery-b"
+	p.Workflows["recovery-b"] = second
+	d := p.Diagnose(nil)
+	if len(d.Errors()) == 0 || !strings.Contains(d.Errors().Error(), "a factory declares at most one") || !strings.Contains(d.Errors().Error(), "recovery, recovery-b") {
+		t.Fatalf("AC1: a process with two recovery workflows validates: %v", d)
+	}
+}

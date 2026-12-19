@@ -597,6 +597,7 @@ func (r *Recovery) gates(ctx context.Context, j *recoveryJournal, s *factory.Sta
 				checks = append(checks, g)
 			}
 		}
+		dropResults(&j.rec, st.Gates)
 		results, err := gate.Evaluate(ctx, j, r.Control, at, p, checks, j.rec.Base, j.rec.Revision, false)
 		if err != nil {
 			return "", fmt.Errorf("checks at %s: %w", name, err)
@@ -608,7 +609,7 @@ func (r *Recovery) gates(ctx context.Context, j *recoveryJournal, s *factory.Sta
 		var reviews []factory.CheckResult
 		for _, g := range judges {
 			res, err := r.Judge.Recover(ctx, j, judge.RecoveryReview{Control: r.Control, Policy: p, Item: at, Authority: s.Authority, Gate: g,
-				Performers: performers, Base: j.rec.Base, Revision: j.rec.Revision, Checks: results})
+				Performers: performers, Base: j.rec.Base, Revision: j.rec.Revision, Checks: slices.Concat(j.rec.Checks, results)})
 			if err != nil {
 				return "", fmt.Errorf("review %s at %s: %w", g, name, err)
 			}
@@ -619,12 +620,7 @@ func (r *Recovery) gates(ctx context.Context, j *recoveryJournal, s *factory.Sta
 		r.logf("gates at %s on %s:%s", name, short(j.rec.Revision), gatesSummary(slices.Concat(results, reviews)))
 		for _, c := range slices.Concat(results, reviews) {
 			if c.Result == "wait" {
-				j.rec.Checks = slices.DeleteFunc(j.rec.Checks, func(x factory.CheckResult) bool {
-					return slices.ContainsFunc(results, func(y factory.CheckResult) bool { return y.Gate == x.Gate })
-				})
-				j.rec.Reviews = slices.DeleteFunc(j.rec.Reviews, func(x factory.CheckResult) bool {
-					return slices.ContainsFunc(reviews, func(y factory.CheckResult) bool { return y.Gate == x.Gate })
-				})
+				dropResults(&j.rec, st.Gates)
 				_ = j.save()
 				return "", fmt.Errorf("%s at %s waits (%s); run satelle serve --recovery %s again once it can run", c.Gate, name, cmp.Or(c.Cause, "unavailable"), r.Item)
 			}
@@ -638,6 +634,12 @@ func (r *Recovery) gates(ctx context.Context, j *recoveryJournal, s *factory.Sta
 		}
 	}
 	return "", nil
+}
+
+func dropResults(rec *factory.Recovery, gates []string) {
+	of := func(c factory.CheckResult) bool { return slices.Contains(gates, c.Gate) }
+	rec.Checks = slices.DeleteFunc(rec.Checks, of)
+	rec.Reviews = slices.DeleteFunc(rec.Reviews, of)
 }
 
 func (r *Recovery) present(ctx context.Context, j *recoveryJournal, p *policy.Policy, flow kernel.Flow, it *factory.Item) error {

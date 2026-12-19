@@ -16,11 +16,12 @@ const (
 
 func recoveryOf(id string) Recovery {
 	return Recovery{Story: id, Member: "self", Workflow: "recovery", Step: "present",
-		Request:     RecoveryRequest{ID: "rcv_0a1b2c3d", Kind: "approval", Approver: "bob"},
-		Revision:    recoveredSHA,
-		Sessions:    []RecoverySession{{Agent: "claude", Family: "anthropic", Epoch: 1, Revision: recoveredSHA, Log: recoveryBlob}},
-		Checks:      []CheckResult{{Gate: "unit", Kind: "check", Result: "pass", Mode: kernel.Enforce, Revision: recoveredSHA}},
-		Reviews:     []CheckResult{{Gate: "review", Kind: "judge", Result: "pass", Mode: kernel.Enforce, Revision: recoveredSHA}},
+		Request:  RecoveryRequest{ID: "rcv_0a1b2c3d", Kind: "approval", Approver: "bob"},
+		Revision: recoveredSHA,
+		Sessions: []RecoverySession{{Agent: "claude", Family: "anthropic", Epoch: 1, Revision: recoveredSHA, Log: recoveryBlob}},
+		Checks:   []CheckResult{{Gate: "unit", Kind: "check", Result: "pass", Mode: kernel.Enforce, Revision: recoveredSHA}},
+		Reviews: []CheckResult{{Gate: "review", Kind: "judge", Result: "pass", Mode: kernel.Enforce, Revision: recoveredSHA,
+			Reviews: []ReviewAttempt{{Agent: "gemini", Family: "google", Result: "pass", Output: recoveryBlob}}}},
 		PullRequest: &PullRequest{Action: "open", Revision: recoveredSHA, Branch: "recovery/" + id},
 		Merge:       &RecoveryRequest{ID: "rcv_4e5f6a7b", Kind: "action"},
 		Merged:      mergedSHA}
@@ -80,6 +81,15 @@ func TestAC3ARecoveryIsRecordedOnlyWithTheOwnersApprovalAPassingReviewAndAMerge(
 		"a rejected review":                 {"driver-a", func(r *Recovery) { r.Reviews[0].Result = "reject" }, "checks and review passed"},
 		"no merge":                          {"driver-a", func(r *Recovery) { r.Merged = "" }, "merge revision"},
 		"no pull request":                   {"driver-a", func(r *Recovery) { r.PullRequest = nil }, "pull request"},
+		"a review with no attempt":          {"driver-a", func(r *Recovery) { r.Reviews[0].Reviews = nil }, "another model family"},
+		"a same-family review":              {"driver-a", func(r *Recovery) { r.Reviews[0].Reviews[0].Family = "anthropic" }, "another model family"},
+		"a rejecting attempt":               {"driver-a", func(r *Recovery) { r.Reviews[0].Reviews[0].Result = "reject" }, "another model family"},
+		"a check gate as the review":        {"driver-a", func(r *Recovery) { r.Reviews[0].Kind = "check" }, "another model family"},
+		"a check of another commit":         {"driver-a", func(r *Recovery) { r.Checks[0].Revision = mergedSHA }, "on its revision"},
+		"a review of another commit":        {"driver-a", func(r *Recovery) { r.Reviews[0].Revision = mergedSHA }, "on its revision"},
+		"a pull request of another commit":  {"driver-a", func(r *Recovery) { r.PullRequest.Revision = mergedSHA }, "not the recovered revision"},
+		"a pull request not opened":         {"driver-a", func(r *Recovery) { r.PullRequest.Action = "close" }, "pull request was opened"},
+		"a session with no family":          {"driver-a", func(r *Recovery) { r.Sessions[0].Family = "" }, "names its model family"},
 		"another story":                     {"driver-a", func(r *Recovery) { r.Story = "sto_other" }, "names sto_other"},
 	}
 	for name, c := range cases {
