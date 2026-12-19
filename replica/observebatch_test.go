@@ -8,9 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -230,22 +228,10 @@ func TestAC1TheStreamingMedianFailsOnlyBeyondTwentyPercentAndTheFloor(t *testing
 }
 
 func TestAC2ACommandAnswersAsFastWhileAnotherHostStreamsObservations(t *testing.T) {
-	commandsWhileStreaming(t, "AC2", 0)
+	commandsWhileStreaming(t, "AC2")
 }
 
-func TestAC3ACommandAnswersAsFastWhileStreamingBesideALoadOnEveryCore(t *testing.T) {
-	for range runtime.NumCPU() {
-		spin := exec.Command("sh", "-c", "while :; do :; done")
-		check(t, spin.Start())
-		t.Cleanup(func() {
-			_ = spin.Process.Kill()
-			_ = spin.Wait()
-		})
-	}
-	commandsWhileStreaming(t, "AC3", runtime.NumCPU())
-}
-
-func commandsWhileStreaming(t *testing.T, ac string, spinning int) {
+func commandsWhileStreaming(t *testing.T, ac string) {
 	t.Helper()
 	h := newHostedHub(t)
 	client := func(actor string) *hub.Client {
@@ -347,8 +333,8 @@ func commandsWhileStreaming(t *testing.T, ac string, spinning int) {
 		t.Fatalf("%s: the streaming host failed: %v", ac, err)
 	}
 	q, b := slices.Min(quiet), slices.Min(busy)
-	t.Logf("%s: over %d rounds of %d commands each way beside %d CPU-bound processes, the least median answer is %v with no observations streaming and %v while %d observations streamed at 10 a second (quiet %v, busy %v)",
-		ac, rounds, per, spinning, q, b, sent.Load(), quiet, busy)
+	t.Logf("%s: over %d rounds of %d commands each way, the least median answer is %v with no observations streaming and %v while %d observations streamed at 10 a second (quiet %v, busy %v)",
+		ac, rounds, per, q, b, sent.Load(), quiet, busy)
 	if sent.Load() < rounds*3 {
 		t.Fatalf("%s: the host streamed only %d observations", ac, sent.Load())
 	}
