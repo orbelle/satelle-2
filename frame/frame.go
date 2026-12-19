@@ -219,8 +219,8 @@ type Flow struct {
 	Limit          int                      `json:"limit,omitempty"`
 	AwaitingPerson []factory.AwaitingPerson `json:"awaiting_person"`
 	Deferred       []factory.DeferredStory  `json:"deferred"`
-	Window   string                  `json:"flake_window,omitempty"`
-	Flakes   []factory.FlakeCount    `json:"flakes,omitempty"`
+	Window         string                   `json:"flake_window,omitempty"`
+	Flakes         []factory.FlakeCount     `json:"flakes,omitempty"`
 	factory.OpenWork
 	VelocityWindow string              `json:"window,omitempty"`
 	Velocity       *factory.Period     `json:"velocity,omitempty"`
