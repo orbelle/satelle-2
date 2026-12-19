@@ -347,3 +347,13 @@ func (s *Store) Reach() error {
 	}
 	return err
 }
+
+func (s *Store) RaiseFactoryStopped(sp factory.StoppedSpell) (string, bool, error) {
+	r, err := s.drive(hub.OpFactoryStopped, "", 0, hub.Act{Spell: &sp})
+	return r.ID, r.Wrote, err
+}
+
+func (s *Store) RecordFactorySpell(sp factory.StoppedSpell) (bool, error) {
+	r, err := s.drive(hub.OpFactorySpell, "", 0, hub.Act{Spell: &sp})
+	return r.Wrote, err
+}

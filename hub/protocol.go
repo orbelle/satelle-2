@@ -169,6 +169,7 @@ type Command struct {
 	Tag          string               `json:"tag,omitempty"`
 	Level        string               `json:"level,omitempty"`
 	Rework       bool                 `json:"rework,omitempty"`
+	Recovery     *factory.Recovery    `json:"recovery,omitempty"`
 }
 
 func (c Command) Blobs() []string {
@@ -191,6 +192,11 @@ func (c Command) Blobs() []string {
 		add(c.Train.Output)
 		for _, r := range c.Train.Results {
 			add(r.Output)
+		}
+	}
+	if c.Recovery != nil {
+		for _, sum := range c.Recovery.Blobs() {
+			add(sum)
 		}
 	}
 	for _, sum := range c.actBlobs() {
@@ -241,6 +247,11 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		r.Item, err = f.RecordDone(actor, id, c.Revision)
 	case factory.OpStoryClose:
 		err = f.CloseStory(actor, id, c.Revision, c.Evidence)
+	case factory.OpStoryRecovered:
+		if c.Recovery == nil {
+			return r, fmt.Errorf("%w: %s carries no recovery", ErrMalformed, c.Op)
+		}
+		r.Item, err = f.RecordRecovery(actor, id, *c.Recovery)
 	case factory.OpStoryCancel:
 		if c.Revision != "" {
 			if c.SupersededBy != "" {

@@ -46,9 +46,10 @@ type DriverClaim struct {
 const DriverStatusEvery = time.Minute
 
 type DriverStatus struct {
-	Build  string          `json:"build,omitempty"`
-	Agents []ReportedAgent `json:"agents"`
-	At     int64           `json:"at,omitempty"`
+	Build   string          `json:"build,omitempty"`
+	Agents  []ReportedAgent `json:"agents"`
+	At      int64           `json:"at,omitempty"`
+	Stopped *StoppedSpell   `json:"stopped,omitempty"`
 }
 
 type ReportedAgent struct {
