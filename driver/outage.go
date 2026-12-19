@@ -89,6 +89,14 @@ func (d *Driver) reachable(ctx context.Context) (bool, error) {
 }
 
 func (d *Driver) noteHub(err error) bool {
+	return d.noteHubFailure(err, d.hubFailed)
+}
+
+func (d *Driver) noteHubTook(err error, took time.Duration) bool {
+	return d.noteHubFailure(err, func() { d.hubTimedOut(took) })
+}
+
+func (d *Driver) noteHubFailure(err error, failed func()) bool {
 	if d.Hub == nil {
 		return false
 	}
@@ -97,7 +105,7 @@ func (d *Driver) noteHub(err error) bool {
 		_ = d.revoke(err)
 		return true
 	case hub.Unreachable(err):
-		d.hubFailed()
+		failed()
 		d.unreachable(err, false)
 		return true
 	}

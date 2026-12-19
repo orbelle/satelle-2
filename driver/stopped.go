@@ -186,14 +186,17 @@ func (d *Driver) watchStopped() {
 	a := &d.alarm
 	a.latencies = slices.DeleteFunc(a.latencies, func(s latencySample) bool { return now.Sub(s.at) > SlowHubWindow })
 	a.reclaims = slices.DeleteFunc(a.reclaims, func(t time.Time) bool { return now.Sub(t) > StoppedChurnWindow })
-	a.expired = slices.DeleteFunc(a.expired, func(e expiredSession) bool { return now.Sub(e.at) > StoppedClearAfter })
+	a.expired = slices.DeleteFunc(a.expired, func(e expiredSession) bool { return now.Sub(e.at) >= StoppedClearAfter })
 	latency := HubLatency{MedianMS: median(a.latencies).Milliseconds(), Samples: len(a.latencies), At: rfc3339(now)}
 	var causes, reasons []string
+	var held time.Time
 	if !a.failing.IsZero() && now.Sub(a.failing) >= StoppedHubSilence {
+		held = now
 		causes = append(causes, factory.StoppedHubSilent)
 		reasons = append(reasons, fmt.Sprintf("no hub command has succeeded for %s (failing since %s)", now.Sub(a.failing).Round(time.Second), rfc3339(a.failing)))
 	}
 	if len(a.reclaims) >= StoppedChurnCount {
+		held = now
 		causes = append(causes, factory.StoppedLeaseChurn)
 		reasons = append(reasons, fmt.Sprintf("the driver lost and re-claimed its lease %d times in %s", len(a.reclaims), StoppedChurnWindow))
 	}
@@ -201,6 +204,9 @@ func (d *Driver) watchStopped() {
 	for _, e := range a.expired {
 		if !slices.Contains(expired, e.id) {
 			expired = append(expired, e.id)
+		}
+		if e.at.After(held) {
+			held = e.at
 		}
 	}
 	if len(expired) > 0 {
@@ -219,7 +225,10 @@ func (d *Driver) watchStopped() {
 		fallthrough
 	case len(causes) > 0:
 		sp := a.spell
-		sp.last, sp.stopped, sp.evidence = now, work, evidence
+		if held.After(sp.last) {
+			sp.last = held
+		}
+		sp.stopped, sp.evidence = work, evidence
 		sp.reason = strings.Join(reasons, "; ")
 		for _, c := range causes {
 			if !slices.Contains(sp.causes, c) {

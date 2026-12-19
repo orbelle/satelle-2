@@ -305,3 +305,89 @@ func TestAC3SlowLeaseClaimsAndRenewalsCountTheirRealDurationSoTheHubStaysSlow(t 
 		t.Fatalf("AC3: lease claims and renewals pull the median down: %+v", l)
 	}
 }
+
+func TestAC4ASessionStoppedAtItsCachedExpiryClearsTwoMinutesAfterItAndIsRecordedOnce(t *testing.T) {
+	f := ownerRequestsFactory(t)
+	d, clock, log := stoppedDriver(t, f, func() error { return nil })
+	expiredAt := clock.now()
+	d.noteExpired("sto_c")
+	for clock.now().Sub(expiredAt) < StoppedClearAfter {
+		d.watchStopped()
+		if StoppedSpellIn(d.runtime()) == nil {
+			t.Fatalf("AC4: the banner went %s after the session expired, before the condition was clear for %s", clock.now().Sub(expiredAt), StoppedClearAfter)
+		}
+		clock.pass(15 * time.Second)
+	}
+	d.watchStopped()
+	if sp := StoppedSpellIn(d.runtime()); sp != nil {
+		t.Fatalf("AC4: the banner stays %s after the only session expiry: %+v", clock.now().Sub(expiredAt), sp)
+	}
+	for range 10 {
+		d.watchStopped()
+		clock.pass(15 * time.Second)
+	}
+	events := spellEvents(t, f)
+	if len(events) != 1 {
+		t.Fatalf("AC4: the spell is recorded %d times, want once\n%s", len(events), log)
+	}
+	until := rfc3339(expiredAt.Add(StoppedClearAfter))
+	for _, want := range []string{`"since":"` + rfc3339(expiredAt) + `"`, `"until":"` + until + `"`, `"causes":["` + factory.StoppedSessionExpiry + `"]`} {
+		if !strings.Contains(events[0].Evidence, want) {
+			t.Fatalf("AC4: the recorded spell lacks %s: %s", want, events[0].Evidence)
+		}
+	}
+}
+
+type timingOutLeaseLedger struct {
+	Ledger
+	clock *fakeClock
+	down  *atomic.Bool
+}
+
+func (l timingOutLeaseLedger) ClaimDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error) {
+	if l.down.Load() {
+		l.clock.pass(10 * time.Second)
+		return factory.DriverLease{}, fmt.Errorf("%w: %w", hub.ErrUnreachable, context.DeadlineExceeded)
+	}
+	return l.Ledger.ClaimDriver(actor, c)
+}
+
+func (l timingOutLeaseLedger) RenewDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error) {
+	if l.down.Load() {
+		l.clock.pass(10 * time.Second)
+		return factory.DriverLease{}, fmt.Errorf("%w: %w", hub.ErrUnreachable, context.DeadlineExceeded)
+	}
+	return l.Ledger.RenewDriver(actor, c)
+}
+
+func TestAC2TimedOutLeaseClaimsAndRenewalsCountTheirDurationInTheHubLatencyEvidence(t *testing.T) {
+	f := ownerRequestsFactory(t)
+	d, clock, _ := stoppedDriver(t, f, func() error { return nil })
+	var down atomic.Bool
+	d.Factory = timingOutLeaseLedger{Ledger: f, clock: clock, down: &down}
+	d.AtEpoch = func(n uint64) Ledger { return f.AtDriverEpoch(n) }
+	d.Tick = time.Nanosecond
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.lead(s) {
+		t.Fatal("AC2: the driver does not claim its lease")
+	}
+	down.Store(true)
+	time.Sleep(time.Millisecond)
+	if !d.lead(s) {
+		t.Fatal("AC2: a timed-out renewal drops the lease at once")
+	}
+	d.mu.Lock()
+	d.lease = nil
+	d.mu.Unlock()
+	if d.lead(s) {
+		t.Fatal("AC2: a timed-out claim leads")
+	}
+	d.watchStopped()
+	l, ok := HubLatencyIn(d.runtime())
+	if !ok || l.Samples != 3 || l.MedianMS != 10000 {
+		t.Fatalf("AC2: timed-out lease claims and renewals are missing from the hub latency evidence: %+v", l)
+	}
+}
