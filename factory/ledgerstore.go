@@ -470,6 +470,15 @@ type HeadProber interface {
 
 func (f *Factory) Head() (Head, error) { return probeHead(f.ledger()) }
 
+type HeadMovesWithState interface {
+	HeadMovesWithState() bool
+}
+
+func headMovesWithState(store LedgerStore) bool {
+	m, ok := store.(HeadMovesWithState)
+	return ok && m.HeadMovesWithState()
+}
+
 func probeHead(store LedgerStore) (Head, error) {
 	if p, ok := store.(headProber); ok {
 		return p.probeHead()
@@ -745,6 +754,8 @@ func NewCachedLedger(store LedgerStore) *CachedLedger { return &CachedLedger{Sto
 func (c *CachedLedger) LoadHead() (Head, *State, error) { return c.Store.LoadHead() }
 
 func (c *CachedLedger) probeHead() (Head, error) { return probeHead(c.Store) }
+
+func (c *CachedLedger) HeadMovesWithState() bool { return headMovesWithState(c.Store) }
 
 func (c *CachedLedger) ReadEvents(after uint64, limit int) ([]Event, error) {
 	return c.Store.ReadEvents(after, limit)

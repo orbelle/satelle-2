@@ -177,7 +177,7 @@ func (v *LedgerView) currentFile() (*State, error) {
 }
 
 func (v *LedgerView) currentStore() (*State, error) {
-	if v.state != nil {
+	if v.state != nil && headMovesWithState(v.store) {
 		if head, err := probeHead(v.store); err == nil && head == v.head {
 			return v.state, nil
 		}
@@ -225,6 +225,7 @@ func (v *LedgerView) onto(sealed *State, newer []Event, head Head) *State {
 	}
 	sealed.Events, sealed.scanned = slices.Clip(chain), v.state.scanned
 	if verifyState(sealed, head) != nil {
+		sealed.scanned = eventScan{}
 		return nil
 	}
 	v.events = chain
@@ -334,7 +335,7 @@ func heldWrote(key any, expected Head, events []Event, sealed *State) {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.file != "" || v.state == nil || v.head != expected || verifyOnto(v.head, events) != nil {
+	if v.file != "" || v.state == nil || v.state.HubID != sealed.HubID || v.head != expected || verifyOnto(v.head, events) != nil {
 		return
 	}
 	s, err := v.successor(sealed)
@@ -363,6 +364,9 @@ func (v *LedgerView) successor(sealed *State) (*State, error) {
 		return nil, err
 	}
 	s.Items, s.Manifest, s.scanned = maps.Clone(v.state.Items), maps.Clone(sealed.Manifest), v.state.scanned
+	if s.Items == nil {
+		s.Items = map[string]*Item{}
+	}
 	for _, id := range sealed.vouch.touched {
 		it, held := sealed.Items[id]
 		switch {

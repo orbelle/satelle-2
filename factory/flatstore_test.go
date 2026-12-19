@@ -2,6 +2,7 @@ package factory
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -11,18 +12,27 @@ import (
 )
 
 type flatStore struct {
-	mu      sync.Mutex
-	loads   int
-	events  []Event
-	header  []byte
-	items   map[string][]byte
-	digests Manifest
+	mu         sync.Mutex
+	loads      int
+	probes     int
+	movingHead bool
+	events     []Event
+	header     []byte
+	items      map[string][]byte
+	digests    Manifest
 }
 
 func (m *flatStore) ProbeHead() (Head, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.probes++
 	return HeadOf(m.events), nil
+}
+
+func (m *flatStore) HeadMovesWithState() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.movingHead
 }
 
 func (m *flatStore) LoadHead() (Head, *State, error) {
@@ -72,6 +82,9 @@ func (m *flatStore) Commit(expected Head, events []Event, state *State) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.movingHead && len(events) == 0 {
+		return errors.New("commit: the state at a head changes only with an event")
+	}
 	if HeadOf(m.events) != expected {
 		return ErrStaleHead
 	}
@@ -115,6 +128,11 @@ func flatLedger(t *testing.T, events int) (*Factory, []string) {
 
 func flatLedgerIn(t *testing.T, events int) (*Factory, *flatStore, []string) {
 	t.Helper()
+	return flatLedgerEvery(t, events, 50)
+}
+
+func flatLedgerEvery(t *testing.T, events, every int) (*Factory, *flatStore, []string) {
+	t.Helper()
 	s, err := ownedState("flat", Owner{Name: "bob"})
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +140,7 @@ func flatLedgerIn(t *testing.T, events int) (*Factory, *flatStore, []string) {
 	body := strings.Repeat("the acceptance criteria of a story as its file states them. ", 30)
 	var ids []string
 	for len(s.Events) < events {
-		if len(ids) == 0 || len(s.Events)%50 == 0 {
+		if len(ids) == 0 || len(s.Events)%every == 0 {
 			id, err := s.newID(s.Prefix("story"))
 			if err != nil {
 				t.Fatal(err)

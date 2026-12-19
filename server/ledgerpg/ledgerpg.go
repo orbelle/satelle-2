@@ -438,6 +438,8 @@ func (s *Store) Serialize(fn func() error) error {
 	return fn()
 }
 
+func (s *Store) HeadMovesWithState() bool { return true }
+
 func (s *Store) ProbeHead() (factory.Head, error) {
 	id, err := s.ready()
 	if err != nil {

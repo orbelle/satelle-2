@@ -3,6 +3,7 @@ package factory
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 func viewedLedger(t *testing.T) (*Factory, *flatStore, *LedgerView, []string) {
 	t.Helper()
 	f, store, ids := flatLedgerIn(t, 600)
+	store.movingHead = true
 	v := View(f)
 	if _, err := v.Current(); err != nil {
 		t.Fatal(err)
@@ -35,14 +37,14 @@ func withoutEvents(t *testing.T, s *State) string {
 
 func TestAReadAtAnUnchangedHeadReadsOnlyTheHead(t *testing.T) {
 	_, store, v, _ := viewedLedger(t)
-	loads, viewLoads := store.loads, v.Loads()
+	loads, probes, viewLoads := store.loads, store.probes, v.Loads()
 	for range 5 {
 		if _, err := v.Current(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if store.loads != loads || v.Loads() != viewLoads {
-		t.Fatalf("reads at an unchanged head loaded the state %d times and read beyond the head %d times", store.loads-loads, v.Loads()-viewLoads)
+	if store.loads != loads || v.Loads() != viewLoads || store.probes != probes+5 {
+		t.Fatalf("5 reads at an unchanged head probed the head %d times, loaded the state %d times and read beyond the head %d times", store.probes-probes, store.loads-loads, v.Loads()-viewLoads)
 	}
 }
 
@@ -99,7 +101,7 @@ func TestAStateTheViewReturnedDoesNotChangeWithTheNextCommand(t *testing.T) {
 	if before, err = v.Current(); err != nil {
 		t.Fatal(err)
 	}
-	was := withoutEvents(t, before)
+	was, events := withoutEvents(t, before), slices.Clone(before.Events)
 	if err := renewItem(f, ids[0], 1); err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +115,9 @@ func TestAStateTheViewReturnedDoesNotChangeWithTheNextCommand(t *testing.T) {
 	}
 	if withoutEvents(t, before) != was {
 		t.Fatal("a state the view returned changed with the commands after it")
+	}
+	if !slices.Equal(before.Events, events) || cap(before.Events) != len(before.Events) {
+		t.Fatal("the events of a state the view returned changed, or can grow, as the view appended to its chain")
 	}
 	after, err := v.Current()
 	if err != nil {
@@ -153,6 +158,7 @@ func TestAHeadAnotherWriterMovedIsVerifiedOntoTheViewsChain(t *testing.T) {
 
 func TestACommitThatResealsTheWholeStateIsLoadedByTheView(t *testing.T) {
 	f, store, v, _ := viewedLedger(t)
+	viewLoads, own := v.Loads(), v.Own()
 	if err := f.update(func(s *State) error {
 		s.Authority["carol"] = kernel.Principal{Roles: []string{"reviewer"}, Person: true}
 		s.record("bob", "principal.add", "carol", "", "{}")
@@ -169,5 +175,68 @@ func TestACommitThatResealsTheWholeStateIsLoadedByTheView(t *testing.T) {
 	}
 	if _, ok := got.Authority["carol"]; !ok {
 		t.Fatal("the view does not hold the new principal")
+	}
+	if v.Loads() != viewLoads+1 || v.Own() != own {
+		t.Fatalf("a whole reseal was read %d times beyond the head and taken from the commit %d times, not loaded once", v.Loads()-viewLoads, v.Own()-own)
+	}
+}
+
+func TestAStoreWhoseHeadMovesWithTheStateRefusesACommitWithoutAnEvent(t *testing.T) {
+	f, store, v, _ := viewedLedger(t)
+	head := HeadOf(storedState(t, store).Events)
+	err := f.update(func(s *State) error {
+		s.Drivers = map[string]*DriverReport{"host-a": {Host: "host-a", Holder: "bob", MaxParallel: 2, At: 1}}
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "only with an event") {
+		t.Fatalf("a commit without an event moved nothing yet was accepted: %v", err)
+	}
+	got, err := v.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if HeadOf(got.Events) != head || got.Drivers["host-a"] != nil {
+		t.Fatal("the view serves a state the store refused")
+	}
+}
+
+func TestAViewOfAStoreWhoseHeadStaysWithAChangeSeesACommitWithoutAnEvent(t *testing.T) {
+	f, store, ids := flatLedgerIn(t, 600)
+	v := View(f)
+	if _, err := v.Current(); err != nil {
+		t.Fatal(err)
+	}
+	if err := renewItem(f, ids[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Current(); err != nil {
+		t.Fatal(err)
+	}
+	viewLoads, own := v.Loads(), v.Own()
+	if err := f.update(func(s *State) error {
+		s.Drivers = map[string]*DriverReport{"host-a": {Host: "host-a", Holder: "bob", MaxParallel: 2, At: 1}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := v.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Drivers["host-a"] == nil || v.Own() != own+1 || v.Loads() != viewLoads {
+		t.Fatalf("the server's own commit without an event: Drivers %v, taken from the commit %d times, read beyond the head %d times", got.Drivers, v.Own()-own, v.Loads()-viewLoads)
+	}
+	other := &Factory{Store: NewCachedLedger(store)}
+	if err := other.update(func(s *State) error {
+		s.Drivers["host-b"] = &DriverReport{Host: "host-b", Holder: "bob", MaxParallel: 1, At: 2}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = v.Current(); err != nil {
+		t.Fatal(err)
+	}
+	if got.Drivers["host-b"] == nil || v.Loads() != viewLoads+1 {
+		t.Fatalf("another writer's commit without an event: Drivers %v, read beyond the head %d times", got.Drivers, v.Loads()-viewLoads)
 	}
 }

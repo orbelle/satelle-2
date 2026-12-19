@@ -137,3 +137,58 @@ func TestAMissedTouchIsRefusedLoggedAndReloadedWithoutStoringAStaleManifest(t *t
 		t.Fatalf("a restart's full check refuses the stored ledger: %v", err)
 	}
 }
+
+func TestTheHostedViewReadsOnlyTheHeadAndTakesTheServersOwnCommit(t *testing.T) {
+	db, _ := newDB(t)
+	store, f := initFactory(t, db)
+	counted := &countingStore{Store: store}
+	hosted := &factory.Factory{Store: factory.NewCachedLedger(counted), Dir: f.Dir}
+	grant(t, hosted, "alice")
+	v := factory.View(hosted)
+	if _, err := v.Current(); err != nil {
+		t.Fatal(err)
+	}
+	loads, own := counted.loads, v.Own()
+	for range 5 {
+		if _, err := v.Current(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	story, err := hosted.NewStory("bob", factory.StoryFile{Title: "read without a load"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := v.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counted.loads != loads || v.Own() != own+1 {
+		t.Fatalf("reads at an unchanged head and after the server's own command loaded the state %d times and took %d states from the commit", counted.loads-loads, v.Own()-own)
+	}
+	if s.Items[story.ID] == nil {
+		t.Fatal("the view does not hold the server's own command")
+	}
+	stored, err := factory.Load(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if factory.HeadOf(stored.Events) != factory.HeadOf(s.Events) || stored.Integrity != s.Integrity {
+		t.Fatal("the view's state is not the state Postgres holds")
+	}
+}
+
+func TestACommitWithoutAnEventIsRefusedSoTheHeadMovesWithTheState(t *testing.T) {
+	db, _ := newDB(t)
+	store, _ := initFactory(t, db)
+	if !store.HeadMovesWithState() {
+		t.Fatal("the Postgres store does not say its head moves with the state")
+	}
+	s, err := factory.Load(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Drivers = map[string]*factory.DriverReport{"host-a": {Host: "host-a", Holder: "bob", MaxParallel: 1, At: 1}}
+	if err := store.Commit(factory.HeadOf(s.Events), nil, factory.Sealed(s)); err == nil || !strings.Contains(err.Error(), "only with an event") {
+		t.Fatalf("a commit that changes the state without an event was accepted: %v", err)
+	}
+}
