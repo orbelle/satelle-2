@@ -118,9 +118,10 @@ type Train struct {
 	Probing string `json:",omitempty"`
 	// Starved is set once the waiting probe has waited past its gates'
 	// timeout with no result (one andon-class event records it).
-	Starved   *TrainStarved `json:",omitempty"`
-	Abandoned string        `json:",omitempty"`
-	Emptied   string        `json:",omitempty"`
+	Starved     *TrainStarved `json:",omitempty"`
+	Abandoned   string        `json:",omitempty"`
+	Emptied     string        `json:",omitempty"`
+	Untraceable string        `json:",omitempty"`
 }
 
 // TrainUpgrade is the executable an install step installed, awaiting the
@@ -562,7 +563,7 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		if step.Branch != "" && step.Branch != branch {
 			return fmt.Errorf("the candidate ref of %s at %s is %s, derived from the candidate; a step does not name it (%q)", it.ID, short(step.Revision), branch, step.Branch)
 		}
-		t.Base, t.Revision, t.Passed, t.Failed, t.Branch = step.Base, step.Revision, nil, "", branch
+		t.Base, t.Revision, t.Passed, t.Failed, t.Branch, t.Untraceable = step.Base, step.Revision, nil, "", branch, ""
 		t.endIsolation()
 		if t.Refs == nil {
 			t.Refs = map[string]string{}
@@ -637,6 +638,7 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 			}
 		}
 		t.Landed = t.Revision
+		s.recordLanding(it.Member, t.Revision, true)
 		if err := s.advance(it, flow, t.Revision, s.Policy.Revision); err != nil {
 			return err
 		}

@@ -365,52 +365,6 @@ func (s *State) refuseApproval(it *Item, st kernel.Station, rec *ApprovalRecord)
 	s.record("satelle", OpHold, it.ID, it.Station, evidence)
 }
 
-func (s *State) TraceableMain(member string) string {
-	baseline := ""
-	held := map[string]string{}
-	for _, e := range s.bodies() {
-		switch e.Operation {
-		case OpUnpark:
-			if main, ok := held[e.Subject]; ok {
-				baseline = main
-				delete(held, e.Subject)
-			}
-		case OpTrainStep:
-			c := s.Items[e.Subject]
-			if c == nil || c.Member != member {
-				continue
-			}
-			var ev struct {
-				Step, Revision, Main, Action string
-				Accepted                     bool
-			}
-			if json.Unmarshal([]byte(e.Evidence), &ev) != nil {
-				continue
-			}
-			switch {
-			case ev.Step == StepLanded && ev.Revision != "":
-				baseline = ev.Revision
-			case ev.Step == StepUntraceable && ev.Accepted:
-				baseline = ev.Main
-			case ev.Step == StepUntraceable && ev.Action == OpHold:
-				held[e.Subject] = ev.Main
-			}
-		case "request.answered":
-			req := s.Items[e.Subject]
-			if req == nil || req.Andon == nil || req.Andon.Cause != FailureUntraceable {
-				continue
-			}
-			var ev struct{ Answer string }
-			if json.Unmarshal([]byte(e.Evidence), &ev) == nil && approvedAnswer(ev.Answer) {
-				if c := s.Items[req.Andon.Item]; c != nil && c.Member == member {
-					baseline = req.Andon.Revision
-				}
-			}
-		}
-	}
-	return baseline
-}
-
 func (s *State) storyFlowOf(candidate *Item) kernel.Flow {
 	if candidate.Train != nil {
 		for _, id := range candidate.Train.Stories {
@@ -439,46 +393,71 @@ func (s *State) trainUntraceable(it *Item, st kernel.Station, step TrainStep, re
 	}
 	failure := ProcessFailure{Cause: FailureUntraceable, Station: it.Station, Commits: step.Commits,
 		Detail: fmt.Sprintf("main %.12s holds commits no recorded landing produced (last traceable %.12s)", step.Base, step.Revision)}
+	evidence := map[string]any{"main": step.Base, "baseline": step.Revision, "commits": step.Commits, "process_failure": failure}
+	asked := s.askedUntraceable(it.Member, step.Base)
 	flow := s.storyFlowOf(it)
-	level := highestLevel(flow, nil)
-	if level == "" {
-		record(map[string]any{"main": step.Base, "baseline": step.Revision, "commits": step.Commits, "process_failure": failure, "action": OpHold})
-		step.Why = "process failure with no [risk.levels] declared: " + failure.String() + "; satelle unpark " + it.ID + " accepts main " + short(step.Base)
-		return s.trainHold(it, ResumeProcess, step)
+	if level := highestLevel(flow, nil); level != "" {
+		l, _ := flow.Level(level)
+		evidence["level"] = level
+		if l.AtApproval != kernel.AtApprovalAndon {
+			evidence["action"], evidence["accepted"] = ActionProceed, true
+			record(evidence)
+			s.recordLanding(it.Member, step.Base, false)
+			return nil
+		}
+		if !asked {
+			pol, ok := s.Policy.Requests.Policies[l.Request]
+			if !ok || pol.Mode != "approval" {
+				return fmt.Errorf("risk level %s names request policy %q, which is not a declared policy of mode approval", level, l.Request)
+			}
+			id, err := s.newID(s.Prefix(RequestKind))
+			if err != nil {
+				return err
+			}
+			evidence["action"], evidence["request"] = ActionAndon, id
+			record(evidence)
+			why := fmt.Sprintf("process failure: %s; the highest declared level %s applies, whose at_approval is andon", failure.String(), level)
+			s.askUntraceable(id, it, step, l.Request, pol.Mode, pol.Role, level, "answering approved accepts them", why)
+			it.CheckWait = &CheckWait{Gate: "andon", Cause: id, Revision: step.Base, Policy: s.Policy.Revision}
+			return nil
+		}
 	}
-	l, _ := flow.Level(level)
-	if l.AtApproval != kernel.AtApprovalAndon {
-		record(map[string]any{"main": step.Base, "baseline": step.Revision, "commits": step.Commits, "process_failure": failure,
-			"level": level, "action": ActionProceed, "accepted": true})
-		return nil
+	accept := "satelle unpark " + it.ID
+	id := ""
+	if !asked {
+		var err error
+		if id, err = s.newID(s.Prefix(RequestKind)); err != nil {
+			return err
+		}
+		evidence["request"] = id
 	}
-	pol, ok := s.Policy.Requests.Policies[l.Request]
-	if !ok || pol.Mode != "approval" {
-		return fmt.Errorf("risk level %s names request policy %q, which is not a declared policy of mode approval", level, l.Request)
+	evidence["action"] = OpHold
+	record(evidence)
+	step.Why = "process failure: " + failure.String() + "; " + accept + " accepts main " + short(step.Base)
+	if id != "" {
+		s.askUntraceable(id, it, step, "", "approval", OwnerRole, "", accept+" accepts them", step.Why)
+		step.Why += "; request " + id + " asks the owner"
 	}
-	id, err := s.newID(s.Prefix(RequestKind))
-	if err != nil {
-		return err
-	}
-	record(map[string]any{"main": step.Base, "baseline": step.Revision, "commits": step.Commits, "process_failure": failure,
-		"level": level, "action": ActionAndon, "request": id})
-	question := fmt.Sprintf("Accept main %.12s of member %s, which holds %d commit(s) no recorded landing produced (%s), before %s lands?",
-		step.Base, it.Member, len(step.Commits), strings.Join(step.Commits, ", "), it.ID)
-	why := fmt.Sprintf("process failure: %s; the highest declared level %s applies, whose at_approval is andon", failure.String(), level)
+	it.Train.Untraceable = step.Base
+	return s.trainHold(it, ResumeProcess, step)
+}
+
+func (s *State) askUntraceable(id string, it *Item, step TrainStep, policy, mode, role, level, act, why string) {
+	question := fmt.Sprintf("Accept main %.12s of member %s, which holds %d commit(s) no recorded landing produced (%s), before %s lands? %s.",
+		step.Base, it.Member, len(step.Commits), strings.Join(step.Commits, ", "), it.ID, act)
 	s.Items[id] = &Item{ID: id, Kind: RequestKind, Fields: map[string]string{"title": question}, Andon: &Andon{
-		Policy: l.Request, Mode: pol.Mode, Role: pol.Role, Kind: "approval", Question: question, Why: why,
+		Policy: policy, Mode: mode, Role: role, Kind: "approval", Question: question, Why: why,
 		Item: it.ID, Asker: "satelle", Status: "forwarded", Verdict: "forward", Screener: "unscreened", Unscreened: true,
 		Revision: step.Base, Station: it.Station, Risk: level, Cause: FailureUntraceable,
 	}}
 	s.record("satelle", "request.new", id, "", mustJSON(map[string]any{
-		"policy": l.Request, "mode": pol.Mode, "kind": "approval", "question": question, "why_unsettled": why,
+		"policy": policy, "mode": mode, "kind": "approval", "question": question, "why_unsettled": why,
 		"item": it.ID, "asker": "satelle", "revision": step.Base, "station": it.Station, "risk": level, "cause": FailureUntraceable,
-		"commits": step.Commits,
+		"member": it.Member, "commits": step.Commits,
 	}))
 	s.record("satelle", "request.screened", id, "", mustJSON(map[string]any{"verdict": "forward", "screener": "unscreened", "unscreened": true, "family": ""}))
+	s.markAskedUntraceable(it.Member, step.Base)
 	s.touch(it.ID)
-	it.CheckWait = &CheckWait{Gate: "andon", Cause: id, Revision: step.Base, Policy: s.Policy.Revision}
-	return nil
 }
 
 const OpPullRequest = "pr.recorded"
