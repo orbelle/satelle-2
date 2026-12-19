@@ -139,6 +139,46 @@ func TestAMissedTouchIsRefusedLoggedAndReloadedWithoutStoringAStaleManifest(t *t
 	}
 }
 
+func TestARefusedCommandThatSwappedUnmarkedItemsIsRefusedAtTheNextCommitAndReloaded(t *testing.T) {
+	db, _ := newDB(t)
+	store, f := initFactory(t, db)
+	counted := &countingStore{Store: store}
+	hosted := &factory.Factory{Store: factory.NewCachedLedger(counted), Dir: f.Dir}
+	gone, err := hosted.NewStory("bob", factory.StoryFile{Title: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosted.Guard = func(s *factory.State) error {
+		delete(s.Items, gone.ID)
+		s.Items["sto_inserted"] = &factory.Item{ID: "sto_inserted", Kind: "story", Fields: map[string]string{"title": "inserted"}}
+		return nil
+	}
+	if _, err := hosted.Renew("bob", gone.ID, 1); err == nil {
+		t.Fatal("a renewal of a story no one leases was not refused")
+	}
+	hosted.Guard = nil
+	if _, err := hosted.NewStory("bob", factory.StoryFile{Title: "two"}); !errors.As(err, new(*factory.ItemMismatch)) {
+		t.Fatalf("the commit after a refused command that deleted one unmarked item and inserted another was not refused as a manifest mismatch: %v", err)
+	}
+	loads := counted.loads
+	if _, err := hosted.NewStory("bob", factory.StoryFile{Title: "three"}); err != nil {
+		t.Fatalf("the command after the refusal did not run on a reloaded state: %v", err)
+	}
+	if counted.loads != loads+1 {
+		t.Errorf("the refusal was followed by %d loads, not one reload", counted.loads-loads)
+	}
+	s, err := factory.Load(db.Store(store.ID()))
+	if err != nil {
+		t.Fatalf("the stored state does not verify: %v", err)
+	}
+	if s.Items[gone.ID] == nil || s.Items["sto_inserted"] != nil {
+		t.Fatal("the refused command's swap of unmarked items reached the store")
+	}
+	if err := db.Store(store.ID()).verify(); err != nil {
+		t.Fatalf("a restart's full check refuses the stored ledger: %v", err)
+	}
+}
+
 func TestTheHostedViewReadsOnlyTheHeadAndTakesTheServersOwnCommit(t *testing.T) {
 	db, _ := newDB(t)
 	store, f := initFactory(t, db)
