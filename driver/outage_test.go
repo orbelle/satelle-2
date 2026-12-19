@@ -63,6 +63,49 @@ func TestAC1AC7BackgroundHubErrorsNeitherRaceTheSweepNorAdvanceItsBackoff(t *tes
 	}
 }
 
+func TestAC1AC2TheSweepsBackoffStepsTheSameWhicheverOrderBackgroundHubErrorsArriveIn(t *testing.T) {
+	down := fmt.Errorf("%w: connection refused", hub.ErrUnreachable)
+	want := []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, time.Minute, time.Minute}
+	for _, order := range []string{"before", "during", "after", "before, during and after"} {
+		t.Run(order, func(t *testing.T) {
+			control := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(control, ".satelle", "runtime"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+			d := &Driver{Control: control, Log: &bytes.Buffer{}, Clock: func() time.Time { return at }}
+			background := func(when string) {
+				if order == when || order == "before, during and after" {
+					d.noteHub(down)
+				}
+			}
+			d.Hub = func() error {
+				background("during")
+				return down
+			}
+			var waits []time.Duration
+			for range 6 {
+				background("before")
+				if ok, err := d.reachable(context.Background()); ok || err != nil {
+					t.Fatalf("AC1: reachable %v %v while the hub does not answer", ok, err)
+				}
+				background("after")
+				if ok, _ := d.reachable(context.Background()); ok {
+					t.Fatal("AC1: reachable inside the backoff")
+				}
+				d.mu.Lock()
+				wait := d.outage.next.Sub(at)
+				d.mu.Unlock()
+				waits = append(waits, wait)
+				at = at.Add(wait)
+			}
+			if fmt.Sprint(waits) != fmt.Sprint(want) {
+				t.Fatalf("AC1: with background errors %s the sweep's hub call, its backoff ran %v, want %v", order, waits, want)
+			}
+		})
+	}
+}
+
 func TestAC5A403OnAnyCommandStopsEverySweepAfterIt(t *testing.T) {
 	d := &Driver{Control: t.TempDir(), Log: &bytes.Buffer{}, Hub: func() error { return nil }}
 	refused := fmt.Errorf("claim: %w", remote.RemoteError{StatusCode: http.StatusForbidden, Message: "principal lacks role driver"})

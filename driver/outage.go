@@ -131,7 +131,7 @@ func (d *Driver) offline() bool {
 	return d.outage != nil
 }
 
-func (d *Driver) unreachable(err error, waited *outage) {
+func (d *Driver) unreachable(err error, retried *outage) {
 	now := d.now()
 	d.mu.Lock()
 	o := d.outage
@@ -140,7 +140,7 @@ func (d *Driver) unreachable(err error, waited *outage) {
 	case first:
 		o = &outage{since: now, retry: OutageRetryFirst, next: now.Add(OutageRetryFirst)}
 		d.outage = o
-	case waited != nil && o == waited:
+	case retried == o:
 		o.retry = nextOutageRetry(o.retry)
 		o.next = now.Add(o.retry)
 	}
