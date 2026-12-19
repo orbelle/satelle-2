@@ -84,6 +84,7 @@ func (p Process) declarations() Diagnostics {
 	for _, name := range names(p.Members) {
 		out = append(out, p.diagnoseRoutes(name)...)
 		m := p.Members[name]
+		out = append(out, diagnoseMemberChecks(name, m)...)
 		if m.DefaultWorkflow == "" {
 			continue
 		}
@@ -482,6 +483,26 @@ func (p Process) ProgramsNeeded() map[string][]string {
 				out[program] = append(out[program], gate)
 			}
 		}
+	}
+	return out
+}
+
+func diagnoseMemberChecks(name string, m Member) []Diagnostic {
+	if len(m.Checks) == 0 {
+		return nil
+	}
+	var out []Diagnostic
+	if _, ok := m.GitHubRepo(); !ok {
+		out = append(out, diagnostic(repoFile, "members."+name+".checks", fmt.Sprintf("checks need a GitHub origin, not %q", m.Origin),
+			"the driver cannot read this member's check runs", "set origin to the member's github.com repository, or remove checks"))
+	}
+	seen := map[string]bool{}
+	for _, w := range m.Checks {
+		if strings.TrimSpace(w) == "" || seen[w] {
+			out = append(out, diagnostic(repoFile, "members."+name+".checks", fmt.Sprintf("check workflow %q is blank or repeated", w),
+				"a check run cannot be matched to one workflow", "name each GitHub Actions workflow once"))
+		}
+		seen[w] = true
 	}
 	return out
 }

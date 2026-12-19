@@ -422,6 +422,33 @@ func TestAC2JoinedDriverRecordsItsSelfUpdateAtTheHub(t *testing.T) {
 	}
 }
 
+func TestAC3JoinedDriverRecordsAFailedCheckRunOnceAtTheHub(t *testing.T) {
+	x := newDrivenLedger(t)
+	d := join(t, x.f, x.serve(t), "driver")
+	s, err := x.f.Snapshot()
+	check(t, err)
+	after := uint64(len(s.Events))
+	run := factory.CheckRun{Member: "app", Workflow: "Native platform checks", Branch: "story/x", Pull: 4, Run: 88, Attempt: 1,
+		Conclusion: "failure", Failing: []string{"TestA"}}
+	for range 2 {
+		if _, err := d.RecordCheckRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ops := x.ops(t, after); !slices.Equal(ops, []string{factory.OpCheckRun}) {
+		t.Fatalf("AC3: check.run from a joined driver: %v", ops)
+	}
+	s, err = x.f.Snapshot()
+	check(t, err)
+	if got := s.CheckFailures(); len(got) != 1 || got[0].Run != 88 || got[0].Pull != 4 {
+		t.Fatalf("AC3: failures at the hub: %+v", got)
+	}
+	lazy := join(t, x.f, x.serve(t), "lazy")
+	if _, err := lazy.RecordCheckRun(run); err == nil || !strings.Contains(err.Error(), "driver") {
+		t.Fatalf("check.run without role driver: %v", err)
+	}
+}
+
 func reviewedLedger(t *testing.T) (*factory.Factory, []string) {
 	t.Helper()
 	f, err := factory.InitOwned(t.TempDir(), "test", factory.Owner{Name: "bob"})
