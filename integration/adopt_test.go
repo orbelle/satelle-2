@@ -177,8 +177,6 @@ func TestRestartedDriverAdoptsLiveSessions(t *testing.T) {
 	t.Parallel()
 	x := driverRepo(t, false) // [driver] max_parallel = 2
 	p, launch := x.adopter(t)
-	// The first renewal must not wait for a tick: the tick is long, and the
-	// renewals are awaited for half of it (room for a loaded host).
 	p.d.Tick = 10 * time.Second
 	ids := x.atCode(t, p, "", "headless", "held by a launcher", "queued")
 	headless, held, queued := ids[0], ids[1], ids[2]

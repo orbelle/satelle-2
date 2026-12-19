@@ -33,10 +33,6 @@ func (x reviewFixture) promptFile(t *testing.T, session string) (int, string, st
 	return size, f[1], f[2]
 }
 
-// patientJudge gives the cold judge a timeout these tests never reach: they
-// check how the prompt is passed, not timeouts, and under the full
-// suite the fixture's 10s budget can kill a reviewer before it records what
-// it was given.
 func patientJudge(t *testing.T) func(project string) {
 	return func(project string) {
 		gates := filepath.Join(project, "gates.toml")

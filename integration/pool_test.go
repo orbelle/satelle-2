@@ -161,10 +161,6 @@ func TestPoolRemoteAuthorityTransport(t *testing.T) {
 	}
 }
 
-// poolClientTimeout only catches a hung request. Lease expiry in this test is
-// driven by the server's clock (LeaseSeconds), not by the client, and a short
-// client timeout fails the test spuriously when the full suite runs on a
-// loaded host.
 const poolClientTimeout = 30 * time.Second
 
 func mustPoolClient(t *testing.T, endpoint, actor, token string) *pool.Client {

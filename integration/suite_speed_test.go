@@ -10,9 +10,6 @@ import (
 	"testing"
 )
 
-// AC5 (sto_b1a7c304): make check runs the suite with a timeout of 15 minutes
-// or less, and docs/RUN.md says the train may use make check as is; AC1
-// (sto_76dac636): without the race detector.
 func TestMakeCheckRunsTheRaceDetectorWithinFifteenMinutes(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile(filepath.Join("..", "Makefile"))
