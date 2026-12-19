@@ -3,9 +3,11 @@ package driver
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -389,5 +391,72 @@ func TestAC2TimedOutLeaseClaimsAndRenewalsCountTheirDurationInTheHubLatencyEvide
 	l, ok := HubLatencyIn(d.runtime())
 	if !ok || l.Samples != 3 || l.MedianMS != 10000 {
 		t.Fatalf("AC2: timed-out lease claims and renewals are missing from the hub latency evidence: %+v", l)
+	}
+}
+
+func TestAC1AHubThatAnswersReadsButTimesOutItsCommandsStopsTheFactoryAfterTwoMinutes(t *testing.T) {
+	f := ownerRequestsFactory(t)
+	d, clock, log := stoppedDriver(t, f, func() error { return nil })
+	var down atomic.Bool
+	down.Store(true)
+	d.Factory = timingOutLeaseLedger{Ledger: f, clock: clock, down: &down}
+	d.AtEpoch = func(n uint64) Ledger { return f.AtDriverEpoch(n) }
+	d.Tick = time.Nanosecond
+	start := clock.now()
+	for clock.now().Sub(start) < StoppedHubSilence+time.Minute {
+		if ok, err := d.reachable(context.Background()); !ok || err != nil {
+			t.Fatalf("AC1: a hub whose reads answer is unreachable: %v", err)
+		}
+		s, err := f.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.lead(s) {
+			t.Fatal("AC1: a timed-out lease claim leads")
+		}
+		d.watchStopped()
+		clock.pass(5 * time.Second)
+	}
+	sp := StoppedSpellIn(d.runtime())
+	if sp == nil || !slices.Contains(sp.Causes, factory.StoppedHubSilent) {
+		t.Fatalf("AC1: reads answering while every hub command times out keep the factory shown running: %+v\n%s", sp, log)
+	}
+}
+
+func TestAC2TheRequestCarriesASessionStoppedAtItsCachedExpiryEarlyInTheSpell(t *testing.T) {
+	f := ownerRequestsFactory(t)
+	timeout := fmt.Errorf("%w: %w", hub.ErrUnreachable, context.DeadlineExceeded)
+	d, clock, log := stoppedDriver(t, f, func() error { return timeout })
+	d.noteExpired("sto_c")
+	start := clock.now()
+	for clock.now().Sub(start) < StoppedRequestAfter+30*time.Second {
+		_ = d.Sweep(context.Background())
+		clock.pass(15 * time.Second)
+	}
+	reqs := stoppedRequests(t, f)
+	if len(reqs) != 1 {
+		t.Fatalf("AC2: %d requests raised, want 1\n%s", len(reqs), log)
+	}
+	if evidence := strings.Join(reqs[0].Andon.Evidence, "\n"); !strings.Contains(evidence, "sto_c") {
+		t.Fatalf("AC2: the request omits the session stopped at its cached lease expiry: %q", evidence)
+	}
+	if sp := StoppedSpellIn(d.runtime()); sp == nil || !slices.Contains(sp.Evidence.StoppedSessions, "sto_c") {
+		t.Fatalf("AC2: the spell's evidence dropped the stopped session: %+v", sp)
+	}
+}
+
+func TestAC4AServeRestartedHealthyRemovesTheStoppedBannerLeftByTheLastRun(t *testing.T) {
+	d, _, _ := stoppedDriver(t, ownerRequestsFactory(t), func() error { return nil })
+	stale := factory.StoppedSpell{Since: "2026-12-18T08:00:00Z", Reason: "no hub command has succeeded", Causes: []string{factory.StoppedHubSilent}}
+	b, err := json.Marshal(stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d.runtime(), StoppedFile), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.watchStopped()
+	if sp := StoppedSpellIn(d.runtime()); sp != nil {
+		t.Fatalf("AC4: a healthy serve keeps the last run's banner: %+v", sp)
 	}
 }
