@@ -315,3 +315,45 @@ func appliedPool(s *factory.State, project string) *frame.Pool {
 	poolCache.pool = &frame.Pool{Limit: pol.Driver.MaxParallel, Performers: pol.Process.Performers, Host: host}
 	return poolCache.pool
 }
+
+var policyPresence struct {
+	sync.Mutex
+	key     string
+	at      time.Time
+	missing bool
+}
+
+func policyMissing(control, revision string) bool {
+	key := control + " " + revision
+	policyPresence.Lock()
+	defer policyPresence.Unlock()
+	if policyPresence.key == key && (!policyPresence.missing || time.Since(policyPresence.at) < 5*time.Second) {
+		return policyPresence.missing
+	}
+	policyPresence.key, policyPresence.at, policyPresence.missing = key, time.Now(), !gitx.HasCommit(control, revision)
+	return policyPresence.missing
+}
+
+func hostWarnings(fr frame.Frame, s *factory.State, project string) []frame.Warning {
+	if project == "" || s == nil {
+		return nil
+	}
+	host, _ := os.Hostname()
+	h := frame.HostFacts{Host: host, Joined: host != "" && s.Drivers[host] != nil}
+	if s.Policy != nil && s.Policy.Revision != "" {
+		h.PolicyMissing = policyMissing(filepath.Dir(project), s.Policy.Revision)
+	}
+	running := fr.Driver != nil && fr.Driver.Running
+	if p := fr.Primary; p != nil && p.Live && p.Host != host && (running || h.Joined) {
+		h.Build = Version
+		if running {
+			h.Build = fr.Driver.Version
+		}
+		build, okBuild := release.Parse(h.Build)
+		primary, okPrimary := release.Parse(p.Version)
+		if okBuild && okPrimary {
+			h.Behind = release.Behind(build, primary)
+		}
+	}
+	return frame.Warnings(fr, h)
+}

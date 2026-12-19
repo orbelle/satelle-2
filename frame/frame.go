@@ -61,6 +61,7 @@ type Frame struct {
 	Hosts      []factory.HostLoad   `json:"hosts,omitempty"`
 	FlowLimits []factory.FlowBreach `json:"flow_limits,omitempty"`
 	Phases     *factory.Phases      `json:"phases,omitempty"`
+	Warnings   []Warning            `json:"warnings,omitempty"`
 }
 
 func HostsLine(hosts []factory.HostLoad) string {

@@ -397,7 +397,7 @@ func run(ctx context.Context) error {
 		if statusJSON {
 			return printJSON(f)
 		}
-		if _, err = fmt.Println(strings.Join(tui.Render(f, tui.View{}, 80, 0), "\n")); err != nil {
+		if _, err = fmt.Println(strings.Join(tui.Status(f, 80), "\n")); err != nil {
 			return err
 		}
 		if notice := updateNotice(true); notice != "" {
