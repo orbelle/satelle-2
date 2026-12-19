@@ -11,7 +11,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-const CommandSet = 3
+const CommandSet = 4
 
 const (
 	OpDriverHold         = "driver.hold"
@@ -123,8 +123,11 @@ func Declare(results []factory.CheckResult, declared map[string]kernel.Unavailab
 }
 
 func (c Command) needs() int {
+	if c.Op == OpObserveBatch {
+		return 4
+	}
 	if DriverLeaseOp(c.Op) || c.DriverEpoch != 0 {
-		return CommandSet
+		return 3
 	}
 	if c.DriverCommand() || c.Selection != "" {
 		return 2
@@ -135,14 +138,14 @@ func (c Command) needs() int {
 var ErrHubUpgrade = errors.New("the hub must be upgraded")
 
 type UpgradeError struct {
-	Op                 string
-	Protocol, Commands int
-	Refusal            string
+	Op                        string
+	Protocol, Commands, Needs int
+	Refusal                   string
 }
 
 func (e UpgradeError) Error() string {
 	return fmt.Sprintf("the hub speaks protocol %d with command set %d and refused %s (%s), which needs command set %d: %v",
-		e.Protocol, e.Commands, e.Op, e.Refusal, CommandSet, ErrHubUpgrade)
+		e.Protocol, e.Commands, e.Op, e.Refusal, e.Needs, ErrHubUpgrade)
 }
 
 func (e UpgradeError) Unwrap() error { return ErrHubUpgrade }
