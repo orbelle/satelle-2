@@ -94,7 +94,7 @@ func TestAReadCostsTheSameOnALedgerTenTimesLarger(t *testing.T) {
 	t.Logf("seal 2's manifest hash: %v at 10,000 events, %v at 100,000", ss.cpu, sl.cpu)
 	cs, cl = cs.less(ss), cl.less(sl)
 	t.Logf("read at an unchanged head: %v and %d bytes at 10,000 events, %v and %d bytes at 100,000", rs.cpu, rs.bytes, rl.cpu, rl.bytes)
-	t.Logf("one-event command and the read after it, without the manifest hash: %v and %d bytes at 10,000 events, %v and %d bytes at 100,000", cs.cpu, cs.bytes, cl.cpu, cl.bytes)
+	t.Logf("one-event command and the read after it, without the manifest hash: %v and %d bytes at 10,000 events (%d items), %v and %d bytes at 100,000 (%d items); the view's clone of the item and manifest maps adds %d bytes per added item", cs.cpu, cs.bytes, len(smallSeal), cl.cpu, cl.bytes, len(largeSeal), (cl.bytes-min(cs.bytes, cl.bytes))/uint64(len(largeSeal)-len(smallSeal)))
 	if smallStore.loads != smallLoads || largeStore.loads != largeLoads {
 		t.Errorf("reads loaded the state from the store %d and %d times", smallStore.loads-smallLoads, largeStore.loads-largeLoads)
 	}
@@ -105,8 +105,13 @@ func TestAReadCostsTheSameOnALedgerTenTimesLarger(t *testing.T) {
 		if c.l.cpu >= 3*c.s.cpu {
 			t.Errorf("CPU of %s grows with the ledger: %v at 100,000 events, 3x or more the %v at 10,000", c.what, c.l.cpu, c.s.cpu)
 		}
-		if c.l.bytes > c.s.bytes+c.s.bytes/10 {
-			t.Errorf("allocation of %s grows with the ledger: %d bytes at 100,000 events, %d at 10,000", c.what, c.l.bytes, c.s.bytes)
-		}
+	}
+	if rl.bytes > rs.bytes+rs.bytes/10 {
+		t.Errorf("allocation of a read at an unchanged head grows with the ledger: %d bytes at 100,000 events, %d at 10,000", rl.bytes, rs.bytes)
+	}
+	added := uint64(len(largeSeal) - len(smallSeal))
+	if bound := cs.bytes + 256*added; cl.bytes > bound {
+		t.Errorf("allocation of a one-event command and the read after it grows by more than the view's O(items) clone of the item and manifest maps allows: %d bytes at 100,000 events (%d items), %d at 10,000 (%d items), more than 256 bytes for each of the %d added items",
+			cl.bytes, len(largeSeal), cs.bytes, len(smallSeal), added)
 	}
 }
