@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,11 +12,13 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/orbelle/satelle/v2/internal/perf"
 )
@@ -29,7 +32,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
-	os.Exit(Run(".", fl.Arg(0), *rounds, os.Stdout))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := Run(ctx, ".", fl.Arg(0), *rounds, os.Stdout)
+	stop()
+	os.Exit(code)
 }
 
 type side struct {
@@ -41,7 +47,7 @@ type side struct {
 	fail map[string]string
 }
 
-func Run(dir, base string, rounds int, out io.Writer) int {
+func Run(ctx context.Context, dir, base string, rounds int, out io.Writer) int {
 	say := func(format string, a ...any) { fmt.Fprintf(out, "perf: "+format+"\n", a...) }
 	root, err := git(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -84,7 +90,7 @@ func Run(dir, base string, rounds int, out io.Writer) int {
 				continue
 			}
 			bin := filepath.Join(tmp, fmt.Sprintf("%s-%d.test", strings.Fields(s.name)[0], i))
-			if b, err := goTest(s.root, "-c", "-tags", "perf", "-o", bin, "./"+pkg); err != nil {
+			if b, err := goTest(ctx, s.root, "-c", "-tags", "perf", "-o", bin, "./"+pkg); err != nil {
 				say("%s: %s does not build with the perf tag: %v\n%s", s.name, pkg, err, b)
 				if s == head {
 					failed = true
@@ -101,9 +107,13 @@ func Run(dir, base string, rounds int, out io.Writer) int {
 				order = []*side{head, bas}
 			}
 			for _, s := range order {
-				s.runOnce(pkg)
+				s.runOnce(ctx, pkg)
 			}
 		}
+	}
+	if ctx.Err() != nil {
+		say("stopped: %v", context.Cause(ctx))
+		return 2
 	}
 	for _, key := range sortedKeys(head.fail) {
 		say("FAIL %s at HEAD: %s", key, head.fail[key])
@@ -135,12 +145,12 @@ func Run(dir, base string, rounds int, out io.Writer) int {
 
 var failLine = regexp.MustCompile(`(?m)^\s*--- FAIL: (Test\S+)`)
 
-func (s *side) runOnce(pkg string) {
+func (s *side) runOnce(ctx context.Context, pkg string) {
 	bin, names := s.bins[pkg], s.pkgs[pkg]
-	if bin == "" {
+	if bin == "" || ctx.Err() != nil {
 		return
 	}
-	cmd := exec.Command(bin, "-test.run", "^("+strings.Join(names, "|")+")$", "-test.count=1", "-test.timeout=30m")
+	cmd := exec.CommandContext(ctx, bin, "-test.run", "^("+strings.Join(names, "|")+")$", "-test.count=1", "-test.timeout=30m")
 	cmd.Dir = filepath.Join(s.root, pkg)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -295,8 +305,8 @@ func git(dir string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-func goTest(dir string, args ...string) ([]byte, error) {
-	cmd := exec.Command("go", append([]string{"test"}, args...)...)
+func goTest(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "go", append([]string{"test"}, args...)...)
 	cmd.Dir = dir
 	return cmd.CombinedOutput()
 }

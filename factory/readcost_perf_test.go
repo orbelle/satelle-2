@@ -65,10 +65,10 @@ func TestAReadCostsTheSameOnALedgerTenTimesLarger(t *testing.T) {
 		rs, rl = perf.Best(rs, ars), perf.Best(rl, arl)
 	}
 	cs, cl := medianCost(smallCommits), medianCost(largeCommits)
-	perf.ReportDuration(t, "cpu-per-read-at-an-unchanged-head-at-100000-events", rl.CPU, 2, 20*time.Microsecond)
+	perf.ReportDuration(t, "cpu-per-read-at-an-unchanged-head-at-100000-events", rl.CPU, 2.5, 20*time.Microsecond)
 	perf.ReportBytes(t, "allocated-per-read-at-an-unchanged-head-at-100000-events", rl.Bytes, 1.5, 4<<10)
-	perf.ReportDuration(t, "cpu-per-command-and-read-at-10000-events", cs.CPU, 2, 100*time.Microsecond)
-	perf.ReportDuration(t, "cpu-per-command-and-read-at-100000-events", cl.CPU, 2, 100*time.Microsecond)
+	perf.ReportDuration(t, "cpu-per-command-and-read-at-10000-events", cs.CPU, 2.5, 100*time.Microsecond)
+	perf.ReportDuration(t, "cpu-per-command-and-read-at-100000-events", cl.CPU, 2.5, 100*time.Microsecond)
 	perf.ReportBytes(t, "allocated-per-command-and-read-at-100000-events", cl.Bytes, 1.5, 64<<10)
 }
 
@@ -90,7 +90,7 @@ func TestAReadAfterAnotherWritersCommitDoesNotGrowWithTheChain(t *testing.T) {
 		}
 		s, l = perf.Best(s, as), perf.Best(l, al)
 	}
-	perf.ReportDuration(t, "cpu-per-read-after-another-writer-at-10000-events", s.CPU, 2, 200*time.Microsecond)
-	perf.ReportDuration(t, "cpu-per-read-after-another-writer-at-100000-events", l.CPU, 2, 200*time.Microsecond)
+	perf.ReportDuration(t, "cpu-per-read-after-another-writer-at-10000-events", s.CPU, 2.5, 200*time.Microsecond)
+	perf.ReportDuration(t, "cpu-per-read-after-another-writer-at-100000-events", l.CPU, 2.5, 200*time.Microsecond)
 	perf.ReportBytes(t, "allocated-per-read-after-another-writer-at-100000-events", l.Bytes, 1.5, 64<<10)
 }

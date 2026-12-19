@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,7 +85,7 @@ func (x *fixture) commit(msg string) {
 func (x *fixture) perf(base string) (int, string) {
 	x.t.Helper()
 	var out bytes.Buffer
-	code := Run(x.dir, base, 2, &out)
+	code := Run(x.t.Context(), x.dir, base, 2, &out)
 	return code, out.String()
 }
 
@@ -142,6 +143,21 @@ func TestAC2AMetricBeyondItsRatioButWithinItsFloorPasses(t *testing.T) {
 	x.write("extra.go", "package fixture\n\nconst Extra = 110000\n")
 	if code, out := x.perf("HEAD"); code != 1 || !strings.Contains(out, "FAIL TestCommandCostDoesNotGrowWithTheLedger cpu-per-command-ns") {
 		t.Fatalf("AC3: a cost over twice its base and its floor did not fail (exit %d):\n%s", code, out)
+	}
+}
+
+func TestAStoppedRunRemovesItsTreeAndReportsNoComparison(t *testing.T) {
+	x := newFixture(t, "0")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	var out bytes.Buffer
+	if code := Run(ctx, x.dir, "HEAD", 2, &out); code != 2 || !strings.Contains(out.String(), "perf: stopped") || strings.Contains(out.String(), "pass") {
+		t.Fatalf("a stopped run exited %d:\n%s", code, out.String())
+	}
+	if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 {
+		t.Fatalf("a stopped run left %v in its temporary directory: %v", left, err)
 	}
 }
 

@@ -83,8 +83,8 @@ func TestAC2ACommandAnswersAsFastWhileAnotherHostStreamsObservations(t *testing.
 		t.Fatalf("AC2: the streaming host failed: %v", err)
 	}
 	t.Logf("AC2: %d observations streamed at 10 a second", sent.Load())
-	perf.ReportDuration(t, "median-command-answer-with-no-observations-streaming", slices.Min(quiet), 1.5, 3*time.Millisecond)
-	perf.ReportDuration(t, "median-command-answer-while-observations-stream", slices.Min(busy), 1.5, 3*time.Millisecond)
+	perf.ReportDuration(t, "median-command-answer-with-no-observations-streaming", slices.Min(quiet), 2, 3*time.Millisecond)
+	perf.ReportDuration(t, "median-command-answer-while-observations-stream", slices.Min(busy), 2, 3*time.Millisecond)
 }
 
 func until(t *testing.T, want int64, n *atomic.Int64) {

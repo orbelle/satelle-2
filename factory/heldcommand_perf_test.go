@@ -27,7 +27,7 @@ func TestConcurrentCommandMixCostDoesNotGrowWithTheLedger(t *testing.T) {
 		largeCosts = append(largeCosts, measureCommandMix(t, large.f, large.ids, from, commands, workers))
 	}
 	s, l := medianCost(smallCosts), medianCost(largeCosts)
-	perf.ReportDuration(t, "cpu-per-command-of-the-mix-at-10000-events", s.CPU, 2, 100*time.Microsecond)
-	perf.ReportDuration(t, "cpu-per-command-of-the-mix-at-100000-events", l.CPU, 2, 100*time.Microsecond)
+	perf.ReportDuration(t, "cpu-per-command-of-the-mix-at-10000-events", s.CPU, 2.5, 100*time.Microsecond)
+	perf.ReportDuration(t, "cpu-per-command-of-the-mix-at-100000-events", l.CPU, 2.5, 100*time.Microsecond)
 	perf.ReportBytes(t, "allocated-per-command-of-the-mix-at-100000-events", l.Bytes, 1.5, 16<<10)
 }

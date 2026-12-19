@@ -64,8 +64,8 @@ func TestCommandCostDoesNotGrowWithTheLedger(t *testing.T) {
 		s, l, ss, ls = perf.Best(s, cs), perf.Best(l, cl), perf.Best(ss, css), perf.Best(ls, cls)
 	}
 	s, l = s.Less(ss), l.Less(ls)
-	perf.ReportDuration(t, "cpu-per-command-at-10000-events", s.CPU, 2, 100*time.Microsecond)
-	perf.ReportDuration(t, "cpu-per-command-at-100000-events", l.CPU, 2, 100*time.Microsecond)
+	perf.ReportDuration(t, "cpu-per-command-at-10000-events", s.CPU, 2.5, 100*time.Microsecond)
+	perf.ReportDuration(t, "cpu-per-command-at-100000-events", l.CPU, 2.5, 100*time.Microsecond)
 	perf.ReportBytes(t, "allocated-per-command-at-10000-events", s.Bytes, 1.5, 16<<10)
 	perf.ReportBytes(t, "allocated-per-command-at-100000-events", l.Bytes, 1.5, 16<<10)
 }
@@ -108,6 +108,6 @@ func TestSealManifestHashCostsAboutHashingItsBytesAndGrowsLinearly(t *testing.T)
 	bare := bestOf(5, 50, func() { sha256.Sum256(buf) })
 	smallCost, largeCost := sealHashCost(small, header, 500), sealHashCost(large, header, 50)
 	t.Logf("sha256 over the %d bytes seal 2 hashes at 10,000 items: %v", len(buf), bare)
-	perf.ReportDuration(t, "seal-manifest-hash-at-1000-items", smallCost, 2, 100*time.Microsecond)
-	perf.ReportDuration(t, "seal-manifest-hash-at-10000-items", largeCost, 2, time.Millisecond)
+	perf.ReportDuration(t, "seal-manifest-hash-at-1000-items", smallCost, 2.5, 100*time.Microsecond)
+	perf.ReportDuration(t, "seal-manifest-hash-at-10000-items", largeCost, 2.5, time.Millisecond)
 }

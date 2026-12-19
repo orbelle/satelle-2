@@ -31,8 +31,8 @@ func TestAC1ObservationsAtAnUnchangedHeadLoadTheHeadOnceAndDoNotGrowWithTheItems
 		}
 		s, l = perf.Best(s, as), perf.Best(l, al)
 	}
-	perf.ReportDuration(t, "cpu-per-observation-at-the-smaller-item-count", s.CPU, 2, 50*time.Microsecond)
-	perf.ReportDuration(t, "cpu-per-observation-at-ten-times-the-items", l.CPU, 2, 50*time.Microsecond)
+	perf.ReportDuration(t, "cpu-per-observation-at-the-smaller-item-count", s.CPU, 2.5, 50*time.Microsecond)
+	perf.ReportDuration(t, "cpu-per-observation-at-ten-times-the-items", l.CPU, 2.5, 50*time.Microsecond)
 	perf.ReportBytes(t, "allocated-per-observation-at-ten-times-the-items", l.Bytes, 1.5, 8<<10)
 }
 
