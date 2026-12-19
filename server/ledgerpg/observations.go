@@ -186,3 +186,68 @@ func (s *Store) AppendObservation(line factory.ObsLine, m factory.ObsMatch, dup 
 	}
 	return true, nil
 }
+
+func (s *Store) AppendObservationsOnce(lines []factory.ObsLine) (int, error) {
+	id, err := s.ready()
+	if err != nil {
+		return 0, err
+	}
+	if len(lines) == 0 {
+		return 0, nil
+	}
+	c, cancel := ctx()
+	defer cancel()
+	tx, err := s.db.pool.Begin(c)
+	if err != nil {
+		return 0, s.db.fail("append to the observation log of "+id, err)
+	}
+	defer tx.Rollback(c)
+	if _, err := tx.Exec(c, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, lockObservations, id); err != nil {
+		return 0, s.db.fail("append to the observation log of "+id, err)
+	}
+	ids := make([]string, len(lines))
+	for i, line := range lines {
+		ids[i] = line.ID
+	}
+	rows, err := tx.Query(c, `SELECT id FROM hub_observations WHERE factory = $1 AND id = ANY($2)`, id, ids)
+	if err != nil {
+		return 0, s.db.fail("append to the observation log of "+id, err)
+	}
+	recorded, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, s.db.fail("append to the observation log of "+id, err)
+	}
+	seen := make(map[string]bool, len(lines))
+	for _, r := range recorded {
+		seen[r] = true
+	}
+	n, hash, err := s.tail(c, tx, id)
+	if err != nil {
+		return 0, err
+	}
+	var batch pgx.Batch
+	for _, line := range lines {
+		if seen[line.ID] {
+			continue
+		}
+		seen[line.ID] = true
+		next, _, err := factory.NextObsLine(line, n, hash)
+		if err != nil {
+			return 0, err
+		}
+		batch.Queue("INSERT INTO hub_observations (factory, "+observationColumns+") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+			id, next.N, next.ID, next.Hash, next.Prev, next.At, next.Actor, next.Host, next.Session, next.Op, next.Subject, next.Epoch, string(next.Evidence))
+		n, hash = next.N, next.Hash
+	}
+	written := batch.Len()
+	if written == 0 {
+		return 0, nil
+	}
+	if err := tx.SendBatch(c, &batch).Close(); err != nil {
+		return 0, s.db.fail("append to the observation log of "+id, err)
+	}
+	if err := tx.Commit(c); err != nil {
+		return 0, s.db.fail("append to the observation log of "+id, err)
+	}
+	return written, nil
+}

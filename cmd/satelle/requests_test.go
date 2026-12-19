@@ -106,7 +106,7 @@ func (x requestsFixture) state(t *testing.T) *factory.State {
 func (x requestsFixture) view(t *testing.T, id string) (frame.Frame, tui.View) {
 	t.Helper()
 	fr := frame.Build(x.state(t), frame.Settings{})
-	for i, a := range fr.Approvals {
+	for i, a := range tui.Needs(fr) {
 		if a.ID == id {
 			return fr, tui.View{Requests: true, Selected: i}
 		}
@@ -166,12 +166,17 @@ func TestAC7PrincipalAddRequestIsApprovedThroughTheTUIAndRecordedWithItsAct(t *t
 	}
 	fr, v := x.view(t, id)
 	text := strings.Join(tui.Render(fr, v, 120, 0), "\n")
-	for _, want := range []string{"Activity [Requests]", id + " action", "May the factory go on?", "seen by the orchestrator",
+	for _, want := range []string{"Activity [Requests]", "> to do", "orc", "May the factory go on?",
 		"Act: satelle principal add driver --kind agent --roles driver", "Keys: a approve  d deny"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("AC2: Requests tab lacks %q:\n%s", want, text)
 		}
 	}
+	v.Detail = true
+	if text := strings.Join(tui.Render(fr, v, 120, 0), "\n"); !strings.Contains(text, id) || !strings.Contains(text, "seen by the orchestrator") {
+		t.Fatalf("AC2: Enter on the request lacks its ID and evidence:\n%s", text)
+	}
+	v.Detail = false
 	v = x.approve(t, id, 'a')
 	if !strings.Contains(v.Notice, "principal driver") || !strings.Contains(v.Notice, "principal.add driver") {
 		t.Fatalf("AC3: the act's result is not shown: %q", v.Notice)
@@ -438,5 +443,48 @@ func TestAC3AnActThatMovesTheWriterToTheHubIsRecordedAtTheHub(t *testing.T) {
 	}
 	if len(acted) != 1 || !acted[0].OK || !slices.Equal(acted[0].Act, act) {
 		t.Fatalf("AC3: request.acted at the hub: %+v", acted)
+	}
+}
+
+func TestAC3TheActKeyRunsTheSelectedRequestsActAndItsLineLeavesTheList(t *testing.T) {
+	x := requestsRepo(t)
+	older, err := x.ask(t, actRequest("grant", `["principal", "add", "keeper", "--kind", "agent", "--roles", "driver"]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, err := x.ask(t, strings.Replace(actRequest("grant", `["principal", "add", "driver", "--kind", "agent", "--roles", "driver"]`),
+		"May the factory go on?", "Add the driver principal?", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr, v := x.view(t, newer)
+	if v.Selected != 0 {
+		t.Fatalf("AC3: the newest request is not first: %d", v.Selected)
+	}
+	before := strings.Join(tui.Render(fr, v, 120, 0), "\n")
+	if !strings.Contains(before, "> to do") || !strings.Contains(before, "Add the driver principal?") {
+		t.Fatalf("AC3: the selected request is not listed:\n%s", before)
+	}
+	v = x.approve(t, newer, 'a')
+	if !strings.Contains(v.Notice, "principal driver") {
+		t.Fatalf("AC3: the act's result is not shown: %q", v.Notice)
+	}
+	s := x.state(t)
+	if p, ok := s.Authority["driver"]; !ok || !slices.Contains(p.Roles, "driver") {
+		t.Fatalf("AC3: the act did not run: %+v", s.Authority["driver"])
+	}
+	if _, ok := s.Authority["keeper"]; ok {
+		t.Fatal("AC3: the act of a request that was not selected ran")
+	}
+	if acted := x.acted(t, newer); len(acted) != 1 || !acted[0].OK {
+		t.Fatalf("AC3: the act is not recorded as satelle answer records it: %+v", acted)
+	}
+	after := strings.Join(tui.Render(frame.Build(s, frame.Settings{}), tui.View{Requests: true}, 120, 0), "\n")
+	if strings.Contains(after, "Add the driver principal?") || !strings.Contains(after, "May the factory go on?") ||
+		!strings.Contains(after, "Needs you (1):") {
+		t.Fatalf("AC3: the answered request's line did not leave the list:\n%s", after)
+	}
+	if _, v := x.view(t, older); v.Selected != 0 {
+		t.Fatalf("AC3: %d", v.Selected)
 	}
 }

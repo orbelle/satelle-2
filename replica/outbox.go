@@ -76,7 +76,8 @@ func (r *remote) flush(ctx context.Context, c *hub.Client, v *view) error {
 	if err != nil || len(prefix) == 0 {
 		return err
 	}
-	var head hub.Position
+	var cmds []hub.Command
+	var sizes []int
 	for line := range bytes.Lines(prefix) {
 		var cmd hub.Command
 		if err := json.Unmarshal(line, &cmd); err != nil {
@@ -88,11 +89,11 @@ func (r *remote) flush(ctx context.Context, c *hub.Client, v *view) error {
 		if err := cmd.Observation.Validate(); err != nil {
 			return err
 		}
-		rep, err := r.send(ctx, c, *v, cmd)
-		if err != nil {
-			return err
-		}
-		head = rep.Position
+		cmds, sizes = append(cmds, cmd), append(sizes, len(line))
+	}
+	head, err := r.sendOutbox(ctx, c, v, cmds, sizes)
+	if err != nil {
+		return err
 	}
 	if err := r.pull(ctx, c, v, &head); err != nil {
 		return err
@@ -107,4 +108,42 @@ func (r *remote) flush(ctx context.Context, c *hub.Client, v *view) error {
 		}
 		return writeAtomic(r.path("outbox.jsonl"), b[len(prefix):])
 	})
+}
+
+const outboxBatchBytes = 512 << 10
+
+func (r *remote) sendOutbox(ctx context.Context, c *hub.Client, v *view, cmds []hub.Command, sizes []int) (hub.Position, error) {
+	var head hub.Position
+	for len(cmds) > 0 {
+		n, size := 0, 0
+		for n < len(cmds) && n < hub.MaxObservationBatch && (n == 0 || size+sizes[n] <= outboxBatchBytes) {
+			size += sizes[n]
+			n++
+		}
+		batch := hub.Command{Op: hub.OpObserveBatch}
+		for _, cmd := range cmds[:n] {
+			batch.Observations = append(batch.Observations, factory.LateObservation{Origin: cmd.Origin, Observation: *cmd.Observation})
+		}
+		rep, err := r.send(ctx, c, *v, batch)
+		if errors.Is(err, hub.ErrHubUpgrade) {
+			return r.sendEach(ctx, c, v, cmds)
+		}
+		if err != nil {
+			return head, err
+		}
+		head, cmds, sizes = rep.Position, cmds[n:], sizes[n:]
+	}
+	return head, nil
+}
+
+func (r *remote) sendEach(ctx context.Context, c *hub.Client, v *view, cmds []hub.Command) (hub.Position, error) {
+	var head hub.Position
+	for _, cmd := range cmds {
+		rep, err := r.send(ctx, c, *v, cmd)
+		if err != nil {
+			return head, err
+		}
+		head = rep.Position
+	}
+	return head, nil
 }
