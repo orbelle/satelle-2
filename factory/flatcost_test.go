@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"runtime"
 	"syscall"
 	"testing"
@@ -121,16 +122,43 @@ func sealInputs(t *testing.T, f *Factory) (Manifest, []byte) {
 	return s.Manifest, headerJSON(s)
 }
 
-func TestSealManifestHashAtTenThousandItems(t *testing.T) {
-	m := syntheticManifest(10_000)
+func sealHashedBytes(m Manifest, header []byte) int {
+	n := len("seal 2\nsha256:head\n") + len(header) + 1
+	for id, e := range m {
+		n += len(id) + len(e.Item) + len(e.Stub) + 3
+	}
+	return n
+}
+
+func bestOf(rounds, n int, fn func()) time.Duration {
+	best := time.Duration(math.MaxInt64)
+	for range rounds {
+		cpu := cpuTime()
+		for range n {
+			fn()
+		}
+		best = min(best, (cpuTime()-cpu)/time.Duration(n))
+	}
+	return best
+}
+
+func sealHashCost(m Manifest, header []byte, n int) time.Duration {
+	_, ids := sealSorted("sha256:head", header, m, nil)
+	return bestOf(5, n, func() { sealSorted("sha256:head", header, m, ids) })
+}
+
+func TestSealManifestHashCostsAboutHashingItsBytesAndGrowsLinearly(t *testing.T) {
 	f, _ := flatLedger(t, 1_000)
 	_, header := sealInputs(t, f)
-	cost := measureSeal(t, m, header, 50)
-	for range 4 {
-		cost = commandCost{cpu: min(cost.cpu, measureSeal(t, m, header, 50).cpu)}
+	small, large := syntheticManifest(1_000), syntheticManifest(10_000)
+	buf := make([]byte, sealHashedBytes(large, header))
+	bare := bestOf(5, 50, func() { sha256.Sum256(buf) })
+	smallCost, largeCost := sealHashCost(small, header, 500), sealHashCost(large, header, 50)
+	t.Logf("seal 2's manifest hash: %v at 1,000 items, %v at 10,000 items; sha256 over the same %d bytes %v", smallCost, largeCost, len(buf), bare)
+	if largeCost > 3*bare {
+		t.Errorf("seal 2's manifest hash takes %v at 10,000 items, more than 3x the %v sha256 takes over its %d bytes", largeCost, bare, len(buf))
 	}
-	t.Logf("seal 2's manifest hash at 10,000 items: %v per commit", cost.cpu)
-	if cost.cpu >= 2*time.Millisecond {
-		t.Errorf("seal 2's manifest hash takes %v per commit at 10,000 items, not under 2 ms", cost.cpu)
+	if largeCost > 12*smallCost {
+		t.Errorf("seal 2's manifest hash is not linear: %v at 10,000 items, %v at 1,000", largeCost, smallCost)
 	}
 }
