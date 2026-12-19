@@ -45,6 +45,8 @@ const (
 // hold is the driver's in every mode: in observe there is no normal edge
 // for a session that never presents, only another launch. It reports
 // whether the item was held.
+var ErrUnknownLapseCause = errors.New("unknown lapse cause")
+
 func (f *Factory) Lapse(id string, epoch uint64, cause string, redispatch int, evidence map[string]any) (bool, error) {
 	held := false
 	err := f.update(func(s *State) error {
@@ -58,7 +60,7 @@ func (f *Factory) Lapse(id string, epoch uint64, cause string, redispatch int, e
 			return fmt.Errorf("%s epoch %d is live until %s", id, epoch, time.UnixMilli(it.Lease.Until).UTC().Format(time.RFC3339))
 		}
 		if cause != LapseExpired && cause != LapseEnded && cause != LapseBlocked {
-			return fmt.Errorf("unknown lapse cause %q", cause)
+			return fmt.Errorf("%w %q", ErrUnknownLapseCause, cause)
 		}
 		count := s.lapses(it) + 1
 		ev := map[string]any{"epoch": epoch, "cause": cause, "holder": it.Lease.Owner, "lapses": count, "redispatch": redispatch}
