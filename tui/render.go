@@ -17,6 +17,7 @@ import (
 )
 
 type View struct {
+	Full     bool
 	Requests bool
 	Flow     bool
 	Selected int
@@ -102,7 +103,7 @@ func Render(f frame.Frame, v View, width, height int) []string {
 }
 
 func RenderTo(out *os.File, f frame.Frame, width int) []string {
-	lines, _ := draw(f, View{}, width, 0, colourful(term.IsTerminal(int(out.Fd())), os.Getenv))
+	lines, _ := draw(f, View{Full: true}, width, 0, colourful(term.IsTerminal(int(out.Fd())), os.Getenv))
 	return lines
 }
 
@@ -118,43 +119,67 @@ func draw(f frame.Frame, v View, width, height int, colour bool) ([]string, int)
 	return lines, scroll
 }
 
-func headRows(f frame.Frame, header row, width int, agents []row) []row {
+func Status(f frame.Frame, width int) []string {
+	return Render(f, View{Full: true}, width, 0)
+}
+
+func headerLine(f frame.Frame, full bool) row {
+	fields := f.Header()
+	factory := clip(fields[0].Value, 30)
+	if full && f.Member != "" {
+		factory += "  member " + clip(f.Member, 30)
+	}
+	var top row
+	top.add("", fmt.Sprintf("%s  %s %s  ", factory, fields[1].Name, fields[1].Value))
+	top.add(hubStyle(f.Hub), fields[2].Name+" "+fields[2].Value)
+	return top
+}
+
+func fieldRows(fields []frame.Field, width int) []row {
+	var out []row
+	for _, fd := range fields[min(3, len(fields)):] {
+		line := fd.Name + ": " + fd.Value
+		if fd.Name == frame.FieldHosts {
+			out = append(out, plain(wrapList(line, width, "  ")...)...)
+			continue
+		}
+		out = append(out, plain(wordWrap(line, width, "  ")...)...)
+	}
+	return out
+}
+
+func headRows(f frame.Frame, width int, agents []row, full bool) []row {
 	var lines []row
 	if f.Stopped != nil {
 		for _, line := range indentWrap(f.Stopped.Line(), width, "  ") {
 			lines = append(lines, styled(alarmStyle, line))
 		}
 	}
-	lines = append(lines, header)
+	lines = append(lines, headerLine(f, full))
 	if f.Hub.UnreachableSince != "" {
 		lines = append(lines, plain(wrapList("hub unreachable since "+f.Hub.UnreachableSince+", no claim or gate run starts until it answers", width, "  ")...)...)
 	}
-	if f.Primary != nil {
-		lines = append(lines, plain(wrap(f.Primary.Line(), width)...)...)
+	lines = append(lines, fieldRows(f.Header(), width)...)
+	if full && f.Flow != nil {
+		for _, line := range flowLines(*f.Flow)[1:] {
+			lines = append(lines, plain(wordWrap(line, width, detailIndent)...)...)
+		}
 	}
-	if len(f.Hosts) > 0 {
-		lines = append(lines, plain(wrapList(frame.HostsLine(f.Hosts), width, "  ")...)...)
-	}
-	if f.Driver != nil {
+	if full && f.Driver != nil {
 		lines = append(lines, plain(segments(driverLine(*f.Driver), width, "  ")...)...)
 		if f.Driver.ReloadHold != "" {
 			lines = append(lines, plain(wrap("RELOAD HELD: "+f.Driver.ReloadHold, width)...)...)
 		}
 	}
-	if len(f.Backups) > 0 {
+	if full && len(f.Backups) > 0 {
 		lines = append(lines, row{text: backupsLine(f.Backups)})
 	}
 	if f.Pending != nil {
 		lines = append(lines, plain(f.Pending.Lines(width)...)...)
 	}
 	lines = append(lines, agents...)
-	if f.Reload != "" {
+	if full && f.Reload != "" {
 		lines = append(lines, row{text: "reload: " + f.Reload})
-	}
-	if f.Flow != nil {
-		for _, line := range flowLines(*f.Flow) {
-			lines = append(lines, plain(wordWrap(line, width, detailIndent)...)...)
-		}
 	}
 	return lines
 }
@@ -169,24 +194,38 @@ func hubStyle(h frame.Hub) string {
 	return ""
 }
 
+func warningRows(ws []frame.Warning, width int) []row {
+	var out []row
+	for _, w := range ws {
+		style := yellow
+		if w.Level == frame.WarningRed {
+			style = red
+		}
+		for _, piece := range wordWrap(w.Line(), width, "  ") {
+			out = append(out, styled(style, piece))
+		}
+	}
+	return out
+}
+
+func shownAgents(f frame.Frame, full bool) []frame.Agent {
+	if full || slices.ContainsFunc(f.Agents, func(a frame.Agent) bool { return a.State != frame.AgentAvailable }) {
+		return f.Agents
+	}
+	return nil
+}
+
 func render(f frame.Frame, v View, width, height int) ([]row, int) {
 	entries, more := activity(f)
-	policy := cmp.Or(f.Policy, "-")
-	factory := clip(f.Factory, 30)
-	if f.Member != "" {
-		factory += "  member " + clip(f.Member, 30)
-	}
-	header := fmt.Sprintf("%s  policy %.6s  %s  ", factory, policy, f.Mode)
-	var top row
-	top.add("", header)
-	top.add(hubStyle(f.Hub), "hub "+f.Hub.Field())
-	top.add("", "  "+f.View)
 	tabs := "[Activity] Requests Flow"
 	switch {
 	case v.Requests:
 		tabs = "Activity [Requests] Flow"
 	case v.Flow:
 		tabs = "Activity Requests [Flow]"
+	}
+	if f.View == "mine" {
+		tabs += "  mine"
 	}
 	c := frame.Count(f.Stories, len(f.Approvals))
 	var lines []row
@@ -195,17 +234,19 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 			lines = append(lines, plain(wrap(line, width)...)...)
 		}
 	}
-	if agents := agentRows(f.Agents, width); width >= panelWidth && len(agents) > 0 {
+	shown := shownAgents(f, v.Full)
+	if agents := agentRows(shown, width); width >= panelWidth && len(agents) > 0 {
 		right := min(widest(agents), (width-gutter)/2)
 		left := width - right - gutter
 		var head []row
-		for _, r := range headRows(f, top, left, nil) {
+		for _, r := range headRows(f, left, nil, v.Full) {
 			head = append(head, wrapRow(r, left, "  ")...)
 		}
-		lines = append(lines, beside(head, agentRows(f.Agents, right), left)...)
+		lines = append(lines, beside(head, agentRows(shown, right), left)...)
 	} else {
-		lines = append(lines, headRows(f, top, width, agents)...)
+		lines = append(lines, headRows(f, width, agents, v.Full)...)
 	}
+	lines = append(lines, warningRows(f.Warnings, width)...)
 	lines = append(lines, row{}, row{text: tabs}, row{text: counts(c)})
 	if in := c.Inbox; in != nil {
 		lines = append(lines, row{text: inboxCounts(*in)})
@@ -431,15 +472,7 @@ func releaseStanding(d frame.Driver) string {
 // flowLines are the open work against the factory's limit and the deferred
 // story files still waiting, oldest first.
 func flowLines(fl frame.Flow) []string {
-	line := fmt.Sprintf("open work: %d (no limit)", fl.Open)
-	if fl.Limit > 0 {
-		state := "below the limit"
-		if fl.Open >= fl.Limit {
-			state = "at the limit: story new by an agent is deferred"
-		}
-		line = fmt.Sprintf("open work: %d of %d ([flow] open_limit), %s", fl.Open, fl.Limit, state)
-	}
-	out := []string{line}
+	out := []string{frame.FieldOpenWork + ": " + fl.OpenValue()}
 	for _, d := range fl.Deferred {
 		what := cmp.Or(d.Source, "-")
 		if d.Title != "" {

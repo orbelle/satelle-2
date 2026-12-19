@@ -85,7 +85,7 @@ func TestAC1TheAgentsPanelSitsTopRightFromAHundredColumnsAndStacksBelow(t *testi
 	for _, width := range []int{100, 120, 160} {
 		lines := Render(board(), View{}, width, 0)
 		at := strings.Index(lines[0], "agents:")
-		if at <= len("press  policy c03e1a  observe  hub ok  all") {
+		if at <= len("press  policy c03e1a1234 observe  hub ok") {
 			t.Fatalf("AC1: width %d: agents not beside the header:\n%s", width, strings.Join(lines, "\n"))
 		}
 		var left, right []string
@@ -102,7 +102,7 @@ func TestAC1TheAgentsPanelSitsTopRightFromAHundredColumnsAndStacksBelow(t *testi
 				right = append(right, line[at:])
 			}
 		}
-		for _, want := range []string{"press  policy c03e1a", "driver 2.0.0 0123456 unknown build (running)", "open work: 4 of 8"} {
+		for _, want := range []string{"press  policy c03e1a1234", "open work: 4 of 8"} {
 			if !slices.ContainsFunc(left, func(l string) bool { return strings.HasPrefix(l, want) }) {
 				t.Fatalf("AC1: width %d: %q is not in the left column:\n%s", width, want, strings.Join(left, "\n"))
 			}
@@ -120,7 +120,7 @@ func TestAC1TheAgentsPanelSitsTopRightFromAHundredColumnsAndStacksBelow(t *testi
 	lines := Render(board(), View{}, 99, 0)
 	text := strings.Join(lines, "\n")
 	if !strings.Contains(text, "\nopen work: 4 of 8 ([flow] open_limit), below the limit") ||
-		!strings.Contains(text, "app main current\nagents:\n  claude cooling until 2026-12-18T10:00:00Z (quota)\n  gemini available\n") {
+		!strings.Contains(text, "below the limit\nagents:\n  claude cooling until 2026-12-18T10:00:00Z (quota)\n  gemini available\n") {
 		t.Fatalf("AC1: below 100 columns the agents do not stack under the header:\n%s", text)
 	}
 }

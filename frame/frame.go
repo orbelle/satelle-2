@@ -61,6 +61,7 @@ type Frame struct {
 	Hosts      []factory.HostLoad    `json:"hosts,omitempty"`
 	FlowLimits []factory.FlowBreach  `json:"flow_limits,omitempty"`
 	Phases     *factory.Phases       `json:"phases,omitempty"`
+	Warnings   []Warning             `json:"warnings,omitempty"`
 	Stopped    *factory.StoppedSpell `json:"stopped,omitempty"`
 }
 
@@ -318,18 +319,6 @@ type Hub struct {
 	AgeMS            int64  `json:"age_ms"`
 	UnreachableSince string `json:"unreachable_since,omitempty"`
 	SlowMedianMS     int64  `json:"slow_median_ms,omitempty"`
-}
-
-func (h Hub) Field() string {
-	switch {
-	case h.UnreachableSince != "":
-		return "unreachable"
-	case h.SlowMedianMS > 0:
-		return fmt.Sprintf("slow %s", (time.Duration(h.SlowMedianMS) * time.Millisecond).Round(100*time.Millisecond))
-	case !h.OK:
-		return fmt.Sprintf("stale %dms", h.AgeMS)
-	}
-	return "ok"
 }
 
 func StoppedOf(s *factory.State, now time.Time) *factory.StoppedSpell {

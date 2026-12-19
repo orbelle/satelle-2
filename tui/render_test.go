@@ -37,7 +37,7 @@ func fixture() frame.Frame {
 }
 
 func TestGolden(t *testing.T) {
-	const header = "press  policy c03e1a  observe  hub ok  all\n\n"
+	const header = "press  policy c03e1a1234 observe  hub ok\n\n"
 	const counts = "1 running  1 waiting  1 held  1 approvals  1 parked  1 queued  1 done\n"
 	const stories = header + "[Activity] Requests Flow\n" + counts
 	for _, tc := range []struct {
@@ -312,7 +312,7 @@ func TestHeaderShowsTheDriverBuild(t *testing.T) {
 		{frame.Driver{Version: "2.0.0", State: frame.DriverUnknown, Why: "no commit"},
 			"driver 2.0.0 no commit unknown build (not running)  latest release unknown  main ? (no commit)"},
 	} {
-		lines := Render(frame.Frame{Factory: "press", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all", Driver: &tc.d}, View{}, 120, 0)
+		lines := Render(frame.Frame{Factory: "press", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all", Driver: &tc.d}, View{Full: true}, 120, 0)
 		if len(lines) < 4 || lines[1] != tc.want || lines[2] != "" || lines[3] != "[Activity] Requests Flow" {
 			t.Errorf("header %q, want %q", lines[:4], tc.want)
 		}
@@ -333,13 +333,13 @@ func TestAC1AC4TheDriverLineNamesTheBuildKindAndItsStandingAgainstTheLatestRelea
 		{frame.Driver{Version: "2.2.79", Commit: "0123456789ab", Build: "dev", Running: true, LatestWhy: "no answer", Member: "app", State: frame.DriverCurrent},
 			"driver 2.2.79 0123456 dev build (running)  latest release unknown  app main current"},
 	} {
-		lines := Render(frame.Frame{Factory: "press", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all", Driver: &tc.d}, View{}, 160, 0)
+		lines := Status(frame.Frame{Factory: "press", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all", Driver: &tc.d}, 160)
 		if len(lines) < 2 || lines[1] != tc.want {
 			t.Errorf("AC1/AC4: header %q, want %q", lines, tc.want)
 		}
 	}
 	d := frame.Driver{Version: "2.2.79", Commit: "f3f82165b1e2", Build: "dev", Running: true, Latest: "2.2.90", Releases: 11, Member: "satelle-2", Main: "abcdef0123", Ahead: 106, State: frame.DriverBehind}
-	lines := Render(frame.Frame{Factory: "press", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all", Driver: &d}, View{}, 80, 0)
+	lines := Status(frame.Frame{Factory: "press", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all", Driver: &d}, 80)
 	if want := []string{"driver 2.2.79 f3f8216 dev build (running)  11 releases behind release 2.2.90", "  satelle-2 main abcdef0 is 106 ahead"}; !slices.Equal(lines[1:3], want) {
 		t.Errorf("AC1: at 80 columns the driver line wraps between its parts: %q, want %q", lines[1:3], want)
 	}
@@ -351,7 +351,7 @@ func TestAPaidBackupInUseShows(t *testing.T) {
 	f := fixture()
 	f.Backups = []frame.Backup{{Agent: "claude-api", Item: "sto_1a2b3c4d", Station: "code", InsteadOf: "claude", Spend: "paid"}}
 	f.Stories[0].Who = &frame.Who{Agent: "claude-api", Host: "nuc", Session: "7f3abcde", InsteadOf: "claude", Spend: "paid"}
-	lines := Render(f, View{}, 120, 0)
+	lines := Render(f, View{Full: true}, 120, 0)
 	if len(lines) < 4 || lines[1] != "backups in use: claude-api (paid) for claude on sto_1a2b3c4d at code" || lines[3] != "[Activity] Requests Flow" {
 		t.Fatalf("header: %q", lines[:4])
 	}
@@ -414,11 +414,11 @@ func TestAC4StatusGivesAQueueWaitingCandidatesResourceAndBusySlotsWhole(t *testi
 
 func TestAC1TheHeaderNamesTheMemberAfterTheFactoryWhenAMemberCheckoutResolvedIt(t *testing.T) {
 	base := frame.Frame{Factory: "press", Policy: "abcdef123", Mode: "observe", Hub: frame.Hub{OK: true}, View: "all"}
-	if got := Render(base, View{}, 120, 0)[0]; got != "press  policy abcdef  observe  hub ok  all" {
+	if got := Status(base, 120)[0]; got != "press  policy abcdef123 observe  hub ok" {
 		t.Fatalf("control checkout header: %q", got)
 	}
 	base.Member = "docs"
-	if got := Render(base, View{}, 120, 0)[0]; got != "press  member docs  policy abcdef  observe  hub ok  all" {
+	if got := Status(base, 120)[0]; got != "press  member docs  policy abcdef123 observe  hub ok" {
 		t.Fatalf("member checkout header: %q", got)
 	}
 }
@@ -478,7 +478,7 @@ func TestAC1AC3TheSideBySideAgentsLayoutKeepsTheFlashingBannerAndTheAmberHub(t *
 	f := frame.Frame{Factory: "press", Mode: "observe", View: "all", Hub: frame.Hub{OK: true, SlowMedianMS: 3240},
 		Stopped: &factory.StoppedSpell{Since: "2026-12-18T09:02:00Z", Reason: "the driver lost and re-claimed its lease 3 times in 10m0s",
 			Stopped: factory.StoppedWork{Sessions: 1, Reviews: 2, Trains: 1}},
-		Agents: []frame.Agent{{Agent: "claude", State: frame.AgentAvailable}, {Agent: "gemini", State: frame.AgentAvailable}}}
+		Agents: []frame.Agent{{Agent: "claude", State: frame.AgentCooling}, {Agent: "gemini", State: frame.AgentAvailable}}}
 	for _, width := range []int{panelWidth, 160} {
 		lines, _ := draw(f, View{}, width, 0, true)
 		if !strings.Contains(lines[0], "agents") && !strings.Contains(strings.Join(lines[:4], "\n"), "claude") {
@@ -504,7 +504,7 @@ func TestAC1AC3TheSideBySideAgentsLayoutKeepsTheFlashingBannerAndTheAmberHub(t *
 func TestAC3AnUnreachableHubIsNeverAmber(t *testing.T) {
 	f := frame.Frame{Factory: "press", Mode: "observe", View: "all", Hub: frame.Hub{UnreachableSince: "2026-12-18T09:00:00Z", SlowMedianMS: 30000}}
 	lines, _ := draw(f, View{}, 200, 0, true)
-	if strings.Contains(lines[0], amber) || !strings.Contains(lines[0], "\x1b["+red+"mhub unreachable\x1b[0m") {
+	if strings.Contains(lines[0], amber) || !strings.Contains(lines[0], "\x1b["+red+"mhub unreachable since 2026-12-18T09:00:00Z\x1b[0m") {
 		t.Fatalf("AC3: an unreachable hub reads %q", lines[0])
 	}
 }

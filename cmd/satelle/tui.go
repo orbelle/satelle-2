@@ -203,6 +203,7 @@ func monitorFrame(s *factory.State, project, mine string) (frame.Frame, error) {
 	compareRelease(fr.Driver, cachedLatest())
 	fr.Reload = appliedReload(s, project)
 	fr.Invalid = appliedInvalid(s, project)
+	fr.Warnings = hostWarnings(fr, s, project)
 	if fr.Flow != nil {
 		fr.Flow.Substrate = substrateBytes(s, project)
 		diffStats(s, project, fr.Flow.Velocity)

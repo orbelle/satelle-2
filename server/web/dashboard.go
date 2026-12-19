@@ -356,32 +356,29 @@ func CandidatesOf(cs []frame.Candidate) []CandidateRow {
 }
 
 type FactoryView struct {
-	Slug, Name, Policy, Mode string
-	Seq                      uint64
-	Head                     string
-	Counts                   []Badge
-	Hosts                    string
-	Driver                   DriverPanel
-	Agents                   []AgentRow
-	AgentSource              string
-	Flow                     []StationRow
-	Activity                 Activity
-	Candidates               []CandidateRow
-	Members, Reload, Poll    string
-	Stories                  string
-	Stopped                  string
+	Slug, Mode            string
+	Seq                   uint64
+	Head                  string
+	Header                []frame.Field
+	Counts                []Badge
+	Driver                DriverPanel
+	Agents                []AgentRow
+	AgentSource           string
+	Flow                  []StationRow
+	Activity              Activity
+	Candidates            []CandidateRow
+	Members, Reload, Poll string
+	Stories               string
+	Stopped               string
 }
 
 func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
 	home := FactoryPath(slug)
-	v := FactoryView{Slug: slug, Name: f.Factory, Policy: f.Policy[:min(12, len(f.Policy))], Mode: ModeLabel(f.Mode),
+	v := FactoryView{Slug: slug, Mode: ModeLabel(f.Mode), Header: f.Header(),
 		Seq: f.Ledger.Seq, Head: f.Ledger.Head, Counts: Badges(f.Counts), Driver: DriverOf(f.Primary, now),
 		Flow: FlowOf(f), Activity: ActivityOf(f, slug, now), Candidates: CandidatesOf(f.Candidates),
 		Members: home + "/members", Reload: home, Poll: home + "/head", Stories: StoriesPath(slug)}
 	v.Agents, v.AgentSource = AgentsOf(f, now)
-	if len(f.Hosts) > 0 {
-		v.Hosts = frame.HostsLine(f.Hosts)
-	}
 	if f.Stopped != nil {
 		v.Stopped = f.Stopped.Line()
 	}
@@ -392,10 +389,12 @@ var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" 
 <div class="dash-head">
 {{if .Stopped}}<p class="factory-stopped" role="alert">{{.Stopped}}</p>
 {{end}}<h1>{{.Slug}}</h1>
-<p class="meta">{{.Name}}{{if .Policy}} · policy <code>{{.Policy}}</code>{{end}} · <span class="mode">{{.Mode}}</span> · <a href="{{.Stories}}">Stories</a> · <a href="{{.Members}}">Members</a></p>
+<dl class="fields" id="header">
+{{range .Header}}<dt>{{.Name}}</dt><dd>{{.Value}}</dd>
+{{end}}</dl>
+<p class="meta"><span class="mode">{{.Mode}}</span> · <a href="{{.Stories}}">Stories</a> · <a href="{{.Members}}">Members</a></p>
 <p class="counts">{{template "badges" .Counts}}</p>
-{{if .Hosts}}<p class="hosts meta">{{.Hosts}}</p>
-{{end}}</div>
+</div>
 <div class="panels">
 <section class="panel" id="driver"><h2>Driver</h2>
 {{with .Driver}}{{if .Warning}}<p class="warning" role="status">{{.Warning}}</p>
