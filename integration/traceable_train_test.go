@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 func untraceableRequests(s *factory.State) []*factory.Item {
@@ -70,6 +71,12 @@ func TestTraceableAC1AC4AStoryClosedAsLandedOutsideTheTrainLetsTheNextCandidateM
 	x.sweep(tr)
 	x.landedOnce(x.state(x.f), candidates(x.state(x.f))[0], first)
 	closed, landed := x.closedOutside("hubfix.txt")
+	legacy := x.state(x.f)
+	recorded := legacy.TraceableMains("self")
+	legacy.Traceable = nil
+	if got := legacy.TraceableMains("self"); !slices.Contains(got, landed) || !slices.Equal(got, recorded) {
+		t.Fatalf("a ledger without recorded landings in its header scans %v, want %v holding the closed story's %s", got, recorded, landed)
+	}
 	second := x.approve(x.f, "Add b", map[string]string{"b.txt": "b\n"})
 	x.sweep(tr)
 	s := x.state(x.f)
@@ -196,5 +203,119 @@ func TestTraceableAC3AnAcceptedMainThatMovedOnByARecordedLandingIsNotHeldAgain(t
 	}
 	if main := x.remoteMain(); !ancestor(t, x.repo, moved, main) {
 		t.Fatalf("the candidate did not build on the current main %s (main %s)", moved, main)
+	}
+}
+
+func andonTrain(t *testing.T) *trainFixture {
+	t.Helper()
+	x := trainRepoWith(t, 1, "sh .satelle/scripts/land.sh {sha} {main} {remote}", "", nil, map[string]string{
+		".satelle/workflows/delivery.toml": leveledDelivery,
+		".satelle/requests.toml":           "[policies.risky]\nmode = \"approval\"\nrole = \"operator\"\nversion = 1\n",
+	})
+	if err := x.f.AddPrincipal("bob", "op", kernel.Principal{Roles: []string{"operator"}, Person: true}); err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
+func live(it *factory.Item) bool { return it != nil && !it.Done && !it.Cancelled }
+
+func waitingCandidate(s *factory.State) *factory.Item {
+	for _, it := range candidates(s) {
+		if live(it) && it.Train.Landed == "" && it.CheckWait != nil && it.CheckWait.Gate == "andon" {
+			return it
+		}
+	}
+	return nil
+}
+
+func TestTraceableAC2ACandidateAfterAnAbandonedOneWaitsOnTheSameAndonRequest(t *testing.T) {
+	t.Parallel()
+	x := andonTrain(t)
+	tr := x.train(x.f, "satelle", x.repo)
+	first := x.approve(x.f, "Add a", map[string]string{"a.txt": "a\n"})
+	x.sweep(tr)
+	x.landedOnce(x.state(x.f), candidates(x.state(x.f))[0], first)
+	outside := pushOutside(t, x, "outside.txt")
+	second := x.approve(x.f, "Add b", map[string]string{"b.txt": "b\n"})
+	x.sweep(tr)
+	early := waitingCandidate(x.state(x.f))
+	if early == nil {
+		t.Fatalf("the candidate did not wait on a request\n%s", x.logged())
+	}
+	if err := x.f.Park("bob", early.ID, "rebuild it"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.f.AbandonTrain("bob", early.ID, "rebuild it"); err != nil {
+		t.Fatal(err)
+	}
+	x.sweep(tr)
+	x.sweep(tr)
+	s := x.state(x.f)
+	late := waitingCandidate(s)
+	if late == nil || late.ID == early.ID {
+		t.Fatalf("the next candidate did not wait on the request\n%s", x.logged())
+	}
+	reqs := untraceableRequests(s)
+	if len(reqs) != 1 || late.CheckWait.Cause != reqs[0].ID || reqs[0].Andon.Item != late.ID || reqs[0].Andon.Revision != outside {
+		t.Fatalf("%d requests; the next candidate waits on %s, want the one open request for main %s", len(reqs), late.CheckWait.Cause, outside)
+	}
+	if late.Hold != nil || late.Train.Untraceable != "" {
+		t.Fatalf("the candidate was held for unpark to accept main though the workflow asks a request: %+v", late.Hold)
+	}
+	if err := x.f.Answer("op", reqs[0].ID, "approved", ""); err != nil {
+		t.Fatal(err)
+	}
+	x.sweep(tr)
+	if it := x.state(x.f).Items[second]; !it.Done {
+		t.Fatalf("the story did not land once the request was approved: %+v\n%s", it, x.logged())
+	}
+}
+
+func TestTraceableAC2ADeniedAndonRequestIsNotBypassedByUnpark(t *testing.T) {
+	t.Parallel()
+	x := andonTrain(t)
+	tr := x.train(x.f, "satelle", x.repo)
+	first := x.approve(x.f, "Add a", map[string]string{"a.txt": "a\n"})
+	x.sweep(tr)
+	x.landedOnce(x.state(x.f), candidates(x.state(x.f))[0], first)
+	outside := pushOutside(t, x, "outside.txt")
+	x.approve(x.f, "Add b", map[string]string{"b.txt": "b\n"})
+	x.sweep(tr)
+	early := waitingCandidate(x.state(x.f))
+	if early == nil {
+		t.Fatalf("the candidate did not wait on a request\n%s", x.logged())
+	}
+	if err := x.f.Answer("op", early.CheckWait.Cause, factory.Denied, ""); err != nil {
+		t.Fatal(err)
+	}
+	if it := x.state(x.f).Items[early.ID]; live(it) {
+		if it.Hold == nil {
+			if err := x.f.Park("bob", early.ID, "the outside change was denied"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := x.f.AbandonTrain("bob", early.ID, "the outside change was denied"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	x.sweep(tr)
+	x.sweep(tr)
+	s := x.state(x.f)
+	late := heldCandidate(s)
+	if late == nil || late.ID == early.ID || late.Hold.Obligation != factory.ResumeProcess {
+		t.Fatalf("the next candidate was not held on the denied main\n%s", x.logged())
+	}
+	if late.Train.Untraceable != "" || strings.Contains(late.Hold.Evidence, "accepts main") {
+		t.Fatalf("the hold offers unpark to accept a main the request denied: %s", late.Hold.Evidence)
+	}
+	if reqs := untraceableRequests(s); len(reqs) != 1 {
+		t.Fatalf("%d requests for the same untraceable main, want 1", len(reqs))
+	}
+	if err := x.f.Unpark("bob", late.ID, "try again"); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(x.state(x.f).TraceableMains("self"), outside) {
+		t.Fatalf("unpark accepted main %s that the request denied", outside)
 	}
 }

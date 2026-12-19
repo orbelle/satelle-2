@@ -15,10 +15,14 @@ func (s *State) TraceableMains(member string) []string {
 	if t, ok := s.Traceable[member]; ok && len(t.Landings) > 0 {
 		return slices.Clone(t.Landings)
 	}
-	if b := s.scannedTraceableMain(member); b != "" {
-		return []string{b}
+	return s.scannedTraceableMains(member)
+}
+
+func withLanding(landings []string, revision string) []string {
+	if revision == "" || slices.Contains(landings, revision) {
+		return landings
 	}
-	return nil
+	return append(landings, revision)
 }
 
 func (s *State) recordLanding(member, revision string, train bool) {
@@ -33,7 +37,7 @@ func (s *State) recordLanding(member, revision string, train bool) {
 		return
 	}
 	t := s.Traceable[member]
-	t.Landings = append(landings, revision)
+	t.Landings = withLanding(landings, revision)
 	s.setTraceability(member, t)
 }
 
@@ -55,19 +59,37 @@ func (s *State) setTraceability(member string, t Traceability) {
 	s.Traceable = m
 }
 
-func (s *State) scannedTraceableMain(member string) string {
-	baseline := ""
+func (s *State) scannedTraceableMains(member string) []string {
+	var landings []string
 	held := map[string]string{}
+	of := func(id string) bool {
+		it := s.Items[id]
+		return it != nil && it.Member == member
+	}
 	for _, e := range s.bodies() {
 		switch e.Operation {
 		case OpUnpark:
 			if main, ok := held[e.Subject]; ok {
-				baseline = main
+				landings = withLanding(landings, main)
 				delete(held, e.Subject)
 			}
+		case OpStoryClose, OpStoryDone, OpStoryCancel:
+			if !of(e.Subject) {
+				continue
+			}
+			var ev struct {
+				Revision string `json:"revision"`
+				LandedAt string `json:"landed_at"`
+			}
+			if json.Unmarshal([]byte(e.Evidence), &ev) != nil {
+				continue
+			}
+			if e.Operation == OpStoryCancel {
+				ev.Revision = ev.LandedAt
+			}
+			landings = withLanding(landings, ev.Revision)
 		case OpTrainStep:
-			c := s.Items[e.Subject]
-			if c == nil || c.Member != member {
+			if !of(e.Subject) {
 				continue
 			}
 			var ev struct {
@@ -79,24 +101,22 @@ func (s *State) scannedTraceableMain(member string) string {
 			}
 			switch {
 			case ev.Step == StepLanded && ev.Revision != "":
-				baseline = ev.Revision
+				landings = []string{ev.Revision}
 			case ev.Step == StepUntraceable && ev.Accepted:
-				baseline = ev.Main
+				landings = withLanding(landings, ev.Main)
 			case ev.Step == StepUntraceable && ev.Action == OpHold:
 				held[e.Subject] = ev.Main
 			}
 		case "request.answered":
 			req := s.Items[e.Subject]
-			if req == nil || req.Andon == nil || req.Andon.Cause != FailureUntraceable {
+			if req == nil || req.Andon == nil || req.Andon.Cause != FailureUntraceable || !of(req.Andon.Item) {
 				continue
 			}
 			var ev struct{ Answer string }
 			if json.Unmarshal([]byte(e.Evidence), &ev) == nil && approvedAnswer(ev.Answer) {
-				if c := s.Items[req.Andon.Item]; c != nil && c.Member == member {
-					baseline = req.Andon.Revision
-				}
+				landings = withLanding(landings, req.Andon.Revision)
 			}
 		}
 	}
-	return baseline
+	return landings
 }

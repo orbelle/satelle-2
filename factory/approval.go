@@ -421,6 +421,20 @@ func (s *State) trainUntraceable(it *Item, st kernel.Station, step TrainStep, re
 			it.CheckWait = &CheckWait{Gate: "andon", Cause: id, Revision: step.Base, Policy: s.Policy.Revision}
 			return nil
 		}
+		if req := s.openUntraceableRequest(it.Member, step.Base); req != nil {
+			evidence["action"], evidence["request"] = ActionAndon, req.ID
+			record(evidence)
+			a := *req.Andon
+			a.Item = it.ID
+			req.Andon = &a
+			s.touch(req.ID)
+			it.CheckWait = &CheckWait{Gate: "andon", Cause: req.ID, Revision: step.Base, Policy: s.Policy.Revision}
+			return nil
+		}
+		evidence["action"] = OpHold
+		record(evidence)
+		step.Why = fmt.Sprintf("process failure: %s; the highest declared level %s applies, whose at_approval is andon, and the request for main %s was answered without approval; only an approved request of policy %s or a recorded landing reaching main accepts it", failure.String(), level, short(step.Base), l.Request)
+		return s.trainHold(it, ResumeProcess, step)
 	}
 	accept := "satelle unpark " + it.ID
 	id := ""
@@ -440,6 +454,23 @@ func (s *State) trainUntraceable(it *Item, st kernel.Station, step TrainStep, re
 	}
 	it.Train.Untraceable = step.Base
 	return s.trainHold(it, ResumeProcess, step)
+}
+
+func (s *State) openUntraceableRequest(member, main string) *Item {
+	var open *Item
+	for _, req := range s.Items {
+		a := req.Andon
+		if req.Kind != RequestKind || a == nil || req.Done || a.Status == "answered" || a.Cause != FailureUntraceable || a.Revision != main {
+			continue
+		}
+		if c := s.Items[a.Item]; c == nil || c.Member != member {
+			continue
+		}
+		if open == nil || req.ID < open.ID {
+			open = req
+		}
+	}
+	return open
 }
 
 func (s *State) askUntraceable(id string, it *Item, step TrainStep, policy, mode, role, level, act, why string) {
