@@ -176,6 +176,9 @@ skip fsync. A production build never takes that tag, opens with
 `GIT_CONFIG_COUNT`, never in a Git configuration file. The integration suite
 gives each test its satelle as a reflink clone (`testutil.CloneFile`) where
 the filesystem allows one.
+A new command's help, hub op, hook session fact, doctor check, sweep step or
+status frame section is a new file, not a line in a shared list
+([docs/ENTRIES.md](docs/ENTRIES.md)).
 Put unit tests beside the code and integration tests under `integration/`.
 An integration test starts a command with `commandEnv` (`integration/env_test.go`):
 an environment built from nothing, with `HOME`, the XDG directories, `TMPDIR` and
