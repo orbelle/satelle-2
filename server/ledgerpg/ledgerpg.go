@@ -558,15 +558,19 @@ func (s *Store) readEvents(c context.Context, id string, after uint64, limit int
 func (s *Store) Commit(expected factory.Head, events []factory.Event, state *factory.State) error {
 	body, err := factory.EncodeCommit(expected, events, state)
 	if err != nil {
-		ops := make([]string, len(events))
-		for i, e := range events {
-			ops[i] = e.Operation
+		command := "no event"
+		if len(events) > 0 {
+			ops := make([]string, len(events))
+			for i, e := range events {
+				ops[i] = e.Operation
+			}
+			command = strings.Join(ops, ", ")
 		}
 		factoryID := s.ID()
 		if state != nil {
 			factoryID = cmp.Or(factoryID, state.HubID)
 		}
-		s.db.logf("ledger: refused a commit to factory %s by the command (%s): %v", factoryID, cmp.Or(strings.Join(ops, ", "), "no event"), err)
+		s.db.logf("ledger: refused a commit to factory %s by the command (%s): %v", factoryID, command, err)
 		return err
 	}
 	if len(events) == 0 {
