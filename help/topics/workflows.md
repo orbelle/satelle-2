@@ -356,6 +356,66 @@ that build again until the executable's content changes. A re-execution due whil
 this build's own window is open, waits. Without the unit (docs/RUN.md) serve warns at reload that rollback is best
 effort and satelle doctor reports it. satelle help release (SETTLE ON THE UPGRADE, INSTALL CONTRACT).
 
+RECOVERY
+
+A factory that is stopped (the hub does not answer, or the driver cannot hold its lease: the factory-stopped alarm,
+satelle help sync) cannot move the story that would fix it. A recovery workflow is the blocker-breaker: one story
+the owner approves runs on this host without the hub, is reviewed by the factory's own gates, lands by a pull
+request the owner merges, and is recorded once the hub answers. A workflow declares itself one with
+recovery = true; a factory declares at most one, and no story is ever placed on it (it is never a default, a
+route or a named workflow of story new). The recovery pack (policy/packs/recovery) is the reference:
+
+    name = "recovery"
+    kind = "story"
+    prefix = "sto"
+    version = 1
+    recovery = true
+    start = "code"
+    [stations]
+    verify = { gates = ["unit", "vet"], return = "code", rounds = 2, next = "review" }
+    review = { gates = ["cold-review"], return = "code", rounds = 2, next = "present" }
+    present = { terminal = true }
+    [stations.code]
+    role = "developer"
+    agent = "claude"
+    skill = "coder"
+    worktree = true
+    scope.write = ["**"]
+    commands = ["test", "vet"]
+    gates = ["scope"]
+    return = "code"
+    rounds = 2
+    next = "verify"
+
+satelle validate refuses a recovery workflow whose start is not an agent station with a worktree, that has another
+agent station, a gate other than a check or a judge, a wait, an action or a post-land command, or whose next routes
+never reach a terminal station.
+
+    satelle serve --recovery ITEM     refused unless the factory is stopped (runtime/factory-stopped, which the
+                                      running serve publishes), naming the alarm's condition; the first run raises
+                                      the recovery request (rcv_<8>) on this host and prints it
+    satelle answer RCV approve        the owner (a person with role owner, the OS user's principal, at a terminal)
+                                      approves it; nothing else does
+    satelle serve --recovery ITEM     runs the story: code (one session of the station's agent in the worktree
+                                      <worktrees>/ITEM-recovery on branch recovery/ITEM, from the member's main;
+                                      the session commits with git, as satelle commit, push and done need the hub),
+                                      then each station's gates on the session's commit (checks, and a judge of a
+                                      family other than the session's), back to code with the findings while the
+                                      start's rounds allow, then present: push recovery/ITEM and run the member's
+                                      pr command (SATELLE_PR_ACTION=open). Then one request asks the owner to merge
+                                      the pull request, with the check results and review verdicts as evidence;
+                                      no agent merges. serve --recovery waits for the merge on the member's main
+                                      (--recovery-poll, default 30s), then for the hub, and sends the recovery:
+                                      story.recovered (the approval, sessions, gate results, reviews, pull request,
+                                      merge request and merge revision, with their evidence) and story.done at the
+                                      merge revision, recorded by the driver principal; the owner types no
+                                      satelle story done.
+
+The recovery's journal is .satelle/runtime/recovery/ITEM/ (recovery.json, the sessions' prompts and logs, and the
+evidence blobs); one serve --recovery runs per story per host, and a run interrupted resumes from it. The lease of
+a recovery session is local: the journal's lock on this host, with no hub claim, so the story's hub lease (if any)
+must have ended before the hub records the recovery.
+
 POLICY APPLY AND ITEMS IN FLIGHT
 
 A judge or approval station reviews only a presentation made under the applied policy. A story whose presentation
