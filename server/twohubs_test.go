@@ -137,12 +137,21 @@ func TestTwoHubsWakeTheOthersWatcherAC2(t *testing.T) {
 		err error
 		at  time.Time
 	}
+	arrived := make(chan struct{})
+	var once sync.Once
+	watched := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/events" {
+			once.Do(func() { close(arrived) })
+		}
+		h.a.ServeHTTP(w, r)
+	}))
+	t.Cleanup(watched.Close)
 	done := make(chan woken, 1)
 	go func() {
-		rep, err := h.client(h.ta).Events(t.Context(), after, 30)
+		rep, err := h.client(watched).Events(t.Context(), after, 30)
 		done <- woken{rep, err, time.Now()}
 	}()
-	time.Sleep(500 * time.Millisecond)
+	<-arrived
 	committed := time.Now()
 	rep, err := h.client(h.tb).Command(t.Context(), addPrincipal("watched"))
 	if err != nil {
