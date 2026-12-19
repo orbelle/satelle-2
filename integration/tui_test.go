@@ -84,8 +84,8 @@ done={terminal=true}
 		!strings.Contains(plain, id) || !strings.Contains(plain, other) || plain != strings.Join(tui.Render(want, tui.View{}, 80, 0), "\n")+"\n" {
 		t.Fatal(plain)
 	}
-	if statusPlain := c.run(project, true, "", "status"); statusPlain != plain {
-		t.Fatalf("plain status differs from tui --once:\nstatus:\n%s\ntui:\n%s", statusPlain, plain)
+	if statusPlain := c.run(project, true, "", "status"); statusPlain != strings.Join(tui.Status(want, 80), "\n")+"\n" {
+		t.Fatalf("plain status is not the status rendering of its frame:\nstatus:\n%s\ntui:\n%s", statusPlain, plain)
 	}
 	var raw factory.State
 	if err := json.Unmarshal([]byte(c.run(project, true, "", "status", "--raw")), &raw); err != nil || raw.Policy == nil || raw.Policy.Revision != rev {
@@ -148,8 +148,9 @@ done={terminal=true}
 	c.expect(0, root, "park", ids[0], "--why", "waiting on the vendor API")
 	c.expect(0, root, "park", ids[1])
 	plain := c.run(root, true, "", "status")
-	if tui := c.run(root, true, "", "tui", "--once"); tui != plain {
-		t.Fatalf("tui --once differs from status:\n%s\n%s", tui, plain)
+	_, statusBody, _ := strings.Cut(plain, "\n\n[Activity] Requests Flow\n")
+	if tui := c.run(root, true, "", "tui", "--once"); !strings.HasSuffix(tui, "\n\n[Activity] Requests Flow\n"+statusBody) || statusBody == "" {
+		t.Fatalf("tui --once lists other work than status:\n%s\n%s", tui, plain)
 	}
 	for _, want := range []string{"0 running  0 held  0 approvals  2 parked  7 queued  0 done", "Next (5 of 7 queued)", "+2 more queued", ids[2], ids[6]} {
 		if !strings.Contains(plain, want) {

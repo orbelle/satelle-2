@@ -343,7 +343,7 @@ func (d *Driver) afterSweep(sweepErr error) {
 		return
 	}
 	hubErr := d.reach()
-	if !h.tick(hubErr == nil, sweepErr == nil, d.now()) {
+	if !h.tick(hubErr == nil, sweepErr == nil && !d.waitingForPolicy(), d.now()) {
 		if hubErr != nil {
 			d.logf("upgrade: the hub is unreachable; this sweep does not count and the deadline moves by the outage (now %s)", h.due(d.now()).UTC().Format(time.RFC3339))
 		}

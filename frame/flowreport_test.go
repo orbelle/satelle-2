@@ -56,7 +56,7 @@ func TestAC4AC7StatusAndTuiShowVelocityOpenWorkStaleAndComplexity(t *testing.T) 
 		v.Complexity[1].ID != "sto_a" || v.Complexity[1].ReworkRounds != 1 {
 		t.Fatalf("AC7: status --json stale %+v, complexity %+v", fl.Stale, v.Complexity)
 	}
-	text := strings.ReplaceAll(strings.Join(tui.Render(f, tui.View{}, 80, 0), "\n"), "\n      ", " ")
+	text := strings.ReplaceAll(strings.Join(tui.Status(f, 80), "\n"), "\n      ", " ")
 	for _, want := range []string{
 		"open work: 3 of 50 ([flow] open_limit), below the limit",
 		"  2 active, 1 in backlog; oldest in progress sto_f 14d0h (at code); oldest in backlog sto_d 6d0h",

@@ -401,3 +401,40 @@ func TestRollbackGuardTakesANonExecutableGuardScript_AC1_AC4(t *testing.T) {
 		t.Fatalf("a 0644 guard script: %v %q", ok, why)
 	}
 }
+
+func TestAC2ASweepWaitingForTheAppliedPolicyDoesNotCountTowardsTheHealthWindow(t *testing.T) {
+	f, _, _ := leasedStory(t)
+	control := t.TempDir()
+	bin := filepath.Join(t.TempDir(), "satelle")
+	fakeSatelle(t, bin, "2.0.0-new")
+	r, err := NewReloader(bin, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := Attempt{State: AttemptPending, From: strings.Repeat("1", 64), To: r.Running(), Path: bin, Prev: bin + ".prev", Host: "factory-host",
+		Deadline: time.Now().Add(time.Hour).Format(time.RFC3339Nano)}
+	if err := writeJSON(UpgradeFile(control), a); err != nil {
+		t.Fatal(err)
+	}
+	var log syncLog
+	d := &Driver{Factory: f, Control: control, Log: &log, Reload: r, Build: Build{Version: "2.0.0-new", Commit: revB},
+		Notify: func(string) error { return nil }}
+	d.settleAttempt()
+	d.policyWait("policy: waiting for the applied revision")
+	for range HealthSweeps + 1 {
+		d.afterSweep(nil)
+	}
+	if _, err := os.Stat(UpgradeFile(control)); err != nil || d.window() == nil {
+		t.Fatalf("AC2: sweeps waiting for the applied policy counted towards the health window\n%s", log.String())
+	}
+	if next := d.Next(); next.IsZero() || next.After(time.Now().Add(time.Minute+time.Second)) {
+		t.Fatalf("AC2: no retry is scheduled while waiting for the applied policy (next %v)", next)
+	}
+	d.policyWait("")
+	for range HealthSweeps {
+		d.afterSweep(nil)
+	}
+	if _, err := os.Stat(UpgradeFile(control)); !os.IsNotExist(err) {
+		t.Fatalf("the window did not complete once the policy loaded\n%s", log.String())
+	}
+}

@@ -1,12 +1,9 @@
-press  policy c03e1a  observe  hub ok  all
-driver 2.0.0 0123456 unknown build (running)  latest release unknown
-  app main current
+press  policy c03e1a1234 observe  hub ok
+open work: 4 of 8 ([flow] open_limit), below the limit
 agents:
   claude cooling until 2026-12-18T10:00:00Z (quota)
   gemini available
   claude-api (paid) backup for claude on sto_1a2b3c4d
-open work: 4 of 8 ([flow] open_limit), below the limit
-  3 active, 1 in backlog
 
 [Activity] Requests Flow
 1 running  1 waiting  1 held  1 approvals  1 parked  1 queued  1 done
