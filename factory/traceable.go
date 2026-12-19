@@ -93,8 +93,8 @@ func (s *State) scannedTraceableMains(member string) []string {
 				continue
 			}
 			var ev struct {
-				Step, Revision, Main, Action string
-				Accepted                     bool
+				Step, Revision, Main, Action, Level string
+				Accepted                            bool
 			}
 			if json.Unmarshal([]byte(e.Evidence), &ev) != nil {
 				continue
@@ -104,8 +104,10 @@ func (s *State) scannedTraceableMains(member string) []string {
 				landings = []string{ev.Revision}
 			case ev.Step == StepUntraceable && ev.Accepted:
 				landings = withLanding(landings, ev.Main)
-			case ev.Step == StepUntraceable && ev.Action == OpHold:
+			case ev.Step == StepUntraceable && ev.Action == OpHold && ev.Level == "":
 				held[e.Subject] = ev.Main
+			case ev.Step == StepUntraceable && ev.Action == OpHold:
+				delete(held, e.Subject)
 			}
 		case "request.answered":
 			req := s.Items[e.Subject]

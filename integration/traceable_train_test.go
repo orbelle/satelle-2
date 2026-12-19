@@ -315,7 +315,12 @@ func TestTraceableAC2ADeniedAndonRequestIsNotBypassedByUnpark(t *testing.T) {
 	if err := x.f.Unpark("bob", late.ID, "try again"); err != nil {
 		t.Fatal(err)
 	}
-	if slices.Contains(x.state(x.f).TraceableMains("self"), outside) {
+	after := x.state(x.f)
+	if slices.Contains(after.TraceableMains("self"), outside) {
 		t.Fatalf("unpark accepted main %s that the request denied", outside)
+	}
+	after.Traceable = nil
+	if slices.Contains(after.TraceableMains("self"), outside) {
+		t.Fatalf("the ledger scan accepted main %s that the request denied, through the unpark of its andon hold", outside)
 	}
 }
