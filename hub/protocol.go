@@ -114,6 +114,7 @@ type Result struct {
 	Imported    []factory.ImportOutcome     `json:"imported,omitempty"`
 	DriverLease *factory.DriverLease        `json:"driver_lease,omitempty"`
 	FlowLimits  []factory.FlowBreach        `json:"flow_limits,omitempty"`
+	Data        json.RawMessage             `json:"data,omitempty"`
 }
 
 type Command struct {
@@ -169,6 +170,7 @@ type Command struct {
 	Tag          string               `json:"tag,omitempty"`
 	Level        string               `json:"level,omitempty"`
 	Rework       bool                 `json:"rework,omitempty"`
+	Args         json.RawMessage      `json:"args,omitempty"`
 }
 
 func (c Command) Blobs() []string {
@@ -209,6 +211,9 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 	id, n := c.Item, c.Epoch
 	if field := c.namedTarget(); field != "" {
 		return r, fmt.Errorf("%w: %s carries no target, and this one names %s", ErrMalformed, c.Op, field)
+	}
+	if op, ok := registeredOp(c.Op); ok {
+		return op.Apply(c, f, actor)
 	}
 	switch c.Op {
 	case factory.OpDriverClaim, factory.OpDriverRenew, factory.OpDriverRelease, factory.OpDriverReport:

@@ -129,6 +129,7 @@ type Env struct {
 	Item         string
 	Budget       time.Duration
 	Orchestrator OrchestratorSession
+	Getenv       func(string) string
 }
 
 type OrchestratorSession struct {
