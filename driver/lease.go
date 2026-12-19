@@ -101,8 +101,9 @@ func (d *Driver) lead(s *factory.State) bool {
 		c := d.reportedClaim(s, held.Epoch)
 		asked := d.now()
 		l, err := d.Factory.RenewDriver(driverActor, c)
+		took := d.now().Sub(asked)
 		if err == nil {
-			d.hubAnswered(d.now().Sub(asked))
+			d.hubAnswered(took)
 			d.mu.Lock()
 			if d.lease != nil && d.lease.Epoch == l.Epoch {
 				d.lease, d.renewed = &l, time.Now()
@@ -116,7 +117,7 @@ func (d *Driver) lead(s *factory.State) bool {
 			return false
 		case factory.DriverFenced(err):
 			d.drop(held, err)
-		case d.noteHub(err) && time.Since(renewed.Round(0)) < factory.LeaseSeconds*time.Second:
+		case d.noteHubTook(err, took) && time.Since(renewed.Round(0)) < factory.LeaseSeconds*time.Second:
 			return true
 		case time.Since(renewed.Round(0)) < factory.LeaseSeconds*time.Second:
 			d.logf("driver lease: renewal of epoch %d: %v; this serve stays primary until the hub refuses its epoch", held.Epoch, err)
@@ -129,7 +130,7 @@ func (d *Driver) lead(s *factory.State) bool {
 	asked := d.now()
 	l, err := d.Factory.ClaimDriver(driverActor, c)
 	took := d.now().Sub(asked)
-	if d.noteHub(err) {
+	if d.noteHubTook(err, took) {
 		return false
 	}
 	if err != nil {

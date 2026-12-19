@@ -480,7 +480,7 @@ func TestAC1AC3TheSideBySideAgentsLayoutKeepsTheFlashingBannerAndTheAmberHub(t *
 			Stopped: factory.StoppedWork{Sessions: 1, Reviews: 2, Trains: 1}},
 		Agents: []frame.Agent{{Agent: "claude", State: frame.AgentCooling}, {Agent: "gemini", State: frame.AgentAvailable}}}
 	for _, width := range []int{panelWidth, 160} {
-		lines, _ := draw(f, View{}, width, 0, true)
+		lines, _ := draw(f, View{Full: true}, width, 0, true)
 		if !strings.Contains(lines[0], "agents") && !strings.Contains(strings.Join(lines[:4], "\n"), "claude") {
 			t.Fatalf("width %d does not lay the agents beside the header:\n%s", width, strings.Join(lines, "\n"))
 		}
