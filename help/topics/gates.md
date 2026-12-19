@@ -124,6 +124,9 @@ are busy (satelle status and satelle show print it, as unit: queue on go-test, 4
 log as unit=wait (queue on go-test, 4 of 4 slots busy)); the suite keeps its place for the next sweep
 (five minutes), and an unchanged wait is recorded once. A kept place is skipped by waiters of its own class, but
 a story check waits behind a train's kept place, so story checks cannot starve a release train between sweeps.
+[driver] gate_hosts names, per resource, the hosts whose serve runs a station's suite when it has a command check on
+that resource; the slots are then that host's (satelle help workflows). validate errors on a resource no command
+check declares, an empty host list or a malformed host name.
 
 A named check runs via sh -c in a fresh detached checkout (default timeout 15m; queue time excluded).
 The checkout is $TMPDIR/satelle-check-*/tree, and the command runs with TMPDIR set to that satelle-check-* directory,

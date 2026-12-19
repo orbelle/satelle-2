@@ -176,9 +176,10 @@ type Driver struct {
 	// default DefaultHealth): the re-executed build must complete three
 	// sweeps that reach the hub within it, or it exits with status 75 and
 	// the service's guard restores the previous build (SPEC 22.1 decision 5).
-	Health          string   `toml:"health" json:",omitempty"`
-	CheckCaches     []string `toml:"check_caches" json:",omitempty"`
-	CheckCacheLimit string   `toml:"check_cache_limit" json:",omitempty"`
+	Health          string              `toml:"health" json:",omitempty"`
+	CheckCaches     []string            `toml:"check_caches" json:",omitempty"`
+	CheckCacheLimit string              `toml:"check_cache_limit" json:",omitempty"`
+	GateHosts       map[string][]string `toml:"gate_hosts" json:",omitempty"`
 }
 
 // DefaultHealth is the health window of a binary reload when [driver]
@@ -389,18 +390,6 @@ type Agent struct {
 type GateDeclarations struct {
 	Gates map[string]Gate
 	Needs map[string][]string `json:",omitempty"`
-}
-
-func (p Process) ReviewingApproval(st Station, g Gate) bool {
-	if g.Kind != "approval" || g.Skill == "" {
-		return false
-	}
-	for _, name := range st.Gates {
-		if p.Gates[name].Kind == "judge" {
-			return false
-		}
-	}
-	return true
 }
 
 // ReviewRoster resolves A.3's role-only approval. A companion judge supplies

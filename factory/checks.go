@@ -53,8 +53,9 @@ type CheckResult struct {
 	Members map[string]string `json:"members,omitempty"`
 	// Slots is, on a queue wait, the resource the check waited on and how
 	// many of its slots were busy when it gave up.
-	Slots   *Slots            `json:"slots,omitempty"`
-	Digests map[string]string `json:"digests,omitempty"`
+	Slots    *Slots            `json:"slots,omitempty"`
+	Digests  map[string]string `json:"digests,omitempty"`
+	Fallback string            `json:"fallback,omitempty"`
 }
 
 // Slots names a check resource and how many of its slots are busy.

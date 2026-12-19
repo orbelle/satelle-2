@@ -134,6 +134,7 @@ type Driver struct {
 	priors        map[string]factory.PolicyDefs // earlier policy revisions read for reconciliation
 	training      bool
 	checking      map[string]bool
+	fellBack      map[string]string
 	improving     map[string]bool
 	improveTried  map[string]time.Time
 	token         string
@@ -165,6 +166,8 @@ type Driver struct {
 	balancing     string
 	reportRefused string
 	policyWaiting string
+	passesOnce    sync.Once
+	passes        []func(context.Context, sweepStep)
 }
 
 func (d *Driver) logf(format string, a ...any) {
@@ -517,6 +520,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		return nil
 	}
 	d.settleOutage()
+	d.runSweepPasses(ctx, sweepStep{State: s, Policy: pol, Primary: primary})
 	if primary {
 		d.dropFinishedStoryFiles(s)
 		defer d.train(ctx)
@@ -680,6 +684,10 @@ func (d *Driver) sweep(ctx context.Context) error {
 		}
 		_, presented := s.PresentedRevision(it.ID)
 		judged := judgeStation(&pol.Process, st)
+		checked := presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == ""
+		if !primary && !judged && checked && len(st.Outputs) == 0 && d.runsGatesHere(pol, s, st, f.Now()) {
+			d.gateHostChecks(ctx, s, blockers, it, st)
+		}
 		if !primary && (presented || !st.Performed() || !st.Worktree || len(st.Outputs) > 0) {
 			continue
 		}
@@ -708,14 +716,18 @@ func (d *Driver) sweep(ctx context.Context) error {
 				continue
 			}
 			d.judge(ctx, &pol.Process, it, st)
-		case presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == "":
+		case checked:
 			if p, ok := s.PresentedRevision(it.ID); ok && p.Policy != s.Policy.Revision && d.reconcilePolicy(s, it) {
 				continue
 			}
 			if d.pausedForApply(s, blockers, it) {
 				continue
 			}
-			d.checks(ctx, s, it, st)
+			run, fallback := d.gateRoute(pol, s, it, st, f.Now())
+			if !run {
+				continue
+			}
+			d.checks(ctx, s, it, st, d.primaryLedger(), fallback)
 		case st.Command != "" && !st.Performed() && d.reconcilePolicy(s, it):
 			continue
 		case st.Performed() && !st.Worktree:
@@ -909,7 +921,7 @@ func (d *Driver) wait(it *factory.Item, cause string) {
 
 const admitWait = 5 * time.Second
 
-func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item, st kernel.Station) {
+func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item, st kernel.Station, ledger Ledger, fallback string) {
 	if w := it.CheckWait; w != nil && w.Gate != "" {
 		d.mu.Lock()
 		last := d.tried[it.ID]
@@ -935,7 +947,11 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 	queued, finished := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	run := gate.WithQueued(ctx, func() { once.Do(func() { close(queued) }) })
-	l := &holdingLedger{Ledger: d.primaryLedger(), d: d, station: it.Station}
+	if fallback != "" {
+		run = gate.WithFallback(run, fallback)
+		d.logf("%s: %s", it.ID, fallback)
+	}
+	l := &holdingLedger{Ledger: ledger, d: d, station: it.Station}
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
