@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -101,7 +102,7 @@ func (q quarantineRepo) check(t *testing.T, c check) (factory.CheckResult, strin
 
 func TestAC1ATestOutsideTheChangeFailingOnTheBaseTooIsQuarantinedAndPasses(t *testing.T) {
 	q := newQuarantineRepo(t)
-	r, out := q.check(t, unitCheck(`go test -count=1 -run '^TestBroken$' ./b/...`, rerunCommand))
+	r, out := q.check(t, freshCheck(`go test -count=1 -run '^TestBroken$' ./b/...`, rerunCommand))
 	if r.Result != "pass" || r.Exit != 0 || len(r.Findings) != 1 {
 		t.Fatalf("AC1: %+v\n%s", r, out)
 	}
@@ -119,7 +120,7 @@ func TestAC1ATestOutsideTheChangeFailingOnTheBaseTooIsQuarantinedAndPasses(t *te
 
 func TestAC1ATestInTheChangedPackageFailingOnTheBaseTooIsNotRunOnTheBase(t *testing.T) {
 	q := newQuarantineRepo(t)
-	r, out := q.check(t, unitCheck(`go test -count=1 -run '^TestAlwaysA$' ./a/...`, rerunCommand))
+	r, out := q.check(t, freshCheck(`go test -count=1 -run '^TestAlwaysA$' ./a/...`, rerunCommand))
 	if r.Result != "reject" || len(r.Findings) != 1 || r.Findings[0].Quarantined || r.Findings[0].Test != "TestAlwaysA" {
 		t.Fatalf("AC1: %+v\n%s", r, out)
 	}
@@ -151,7 +152,7 @@ func TestAC2AQuarantinedTestIsSkippedAndNotChargedWhenItFailsAnyway(t *testing.T
 
 func TestAC3ATestOutsideTheChangePassingOnTheBaseRejects(t *testing.T) {
 	q := newQuarantineRepo(t)
-	r, out := q.check(t, unitCheck(`go test -count=1 -run '^TestCoupled$' ./b/...`, rerunCommand))
+	r, out := q.check(t, freshCheck(`go test -count=1 -run '^TestCoupled$' ./b/...`, rerunCommand))
 	if r.Result != "reject" || r.Exit != 1 || len(r.Findings) != 1 {
 		t.Fatalf("AC3: %+v\n%s", r, out)
 	}
@@ -188,7 +189,148 @@ func TestAC1OutsideChangeFollowsDependenciesTestdataAndModuleFiles(t *testing.T)
 	if outsideChange(t.Context(), q.dir, q.base, q.revision, "example.org/fixture/missing") {
 		t.Fatal("AC1: a package go list cannot place is not outside")
 	}
-	if got := (check{quarantined: []factory.Quarantine{{Test: "TestB/sub"}, {Test: "TestA"}, {Test: "TestB"}}}).skipFlag(); got != "-skip=^(TestA|TestB)$" {
-		t.Fatalf("AC2: skip flag %q", got)
+}
+
+func freshCheck(command, rerun string) check {
+	c := unitCheck(command, rerun)
+	c.fresh = true
+	return c
+}
+
+func TestAC1ABaseRunThatFailsWithoutReportingTheTestDoesNotQuarantineIt(t *testing.T) {
+	q := newQuarantineRepo(t)
+	rerun := `grep -q story a/marker.txt || exit 3; ` + rerunCommand
+	r, out := q.check(t, freshCheck(`go test -count=1 -run '^TestBroken$' ./b/...`, rerun))
+	if r.Result != "reject" || len(r.Findings) != 1 || r.Findings[0].Quarantined || r.Findings[0].Test != "TestBroken" {
+		t.Fatalf("AC1: %+v\n%s", r, out)
+	}
+	if !strings.Contains(out, "SATELLE-BASE "+q.base) || !strings.Contains(out, "without reporting TestBroken failing") {
+		t.Fatalf("AC1: the base run is recorded as not reporting the test:\n%s", out)
+	}
+}
+
+func TestAC1AGateWhoseResultRaisesNoFixStoryQuarantinesNothingNew(t *testing.T) {
+	q := newQuarantineRepo(t)
+	r, out := q.check(t, unitCheck(`go test -count=1 -run '^TestBroken$' ./b/...`, rerunCommand))
+	if r.Result != "reject" || len(r.Findings) != 1 || r.Findings[0].Quarantined || strings.Contains(out, "SATELLE-BASE") {
+		t.Fatalf("AC1: %+v\n%s", r, out)
+	}
+}
+
+const scopedBTest = `package b
+
+import "testing"
+
+func TestParent(t *testing.T) {
+	t.Run("bad", func(t *testing.T) { t.Fatal("broken on main") })
+	t.Run("good", func(t *testing.T) {})
+}
+
+func TestShared(t *testing.T) { t.Fatal("broken in b") }
+`
+
+const scopedCTest = `package c
+
+import "testing"
+
+func TestShared(t *testing.T) { t.Log("c ran") }
+`
+
+func scopedModule(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"go.mod":      "module example.org/fixture\n\ngo 1.22\n",
+		"b/b_test.go": scopedBTest,
+		"c/c_test.go": scopedCTest,
+	} {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFLAGS", "")
+	return dir
+}
+
+func TestAC2AQuarantineSkipsOnlyItsOwnTestInItsOwnPackage(t *testing.T) {
+	dir := scopedModule(t)
+	held := func(names ...string) check {
+		c := unitCheck(`go test -count=1 -v ./...`, "")
+		for _, n := range names {
+			c.quarantined = append(c.quarantined, factory.Quarantine{Package: "example.org/fixture/b", Test: n, Fix: "sto_fix"})
+		}
+		return c
+	}
+	if got := held("TestParent/bad").skipFlag(dir); got != "-skip=^TestParent$/^bad$" {
+		t.Fatalf("AC2: a subtest skips alone: %q", got)
+	}
+	if got := held("TestShared").skipFlag(dir); got != "" {
+		t.Fatalf("AC2: a name declared in another package is not skipped: %q", got)
+	}
+	if got := (check{quarantined: []factory.Quarantine{{Package: "example.org/other/b", Test: "TestParent/bad"}}}).skipFlag(dir); got != "" {
+		t.Fatalf("AC2: a package outside the module is not skipped: %q", got)
+	}
+	c := held("TestParent/bad", "TestShared")
+	r := factory.CheckResult{Gate: "unit"}
+	out := string(c.runCommand(t.Context(), dir, "", nil, &r, nil))
+	if r.Result != "pass" || len(r.Findings) != 1 || r.Findings[0].Test != "TestShared" || r.Findings[0].Location != "example.org/fixture/b" || r.Findings[0].Fix != "sto_fix" {
+		t.Fatalf("AC2: %+v\n%s", r, out)
+	}
+	for _, want := range []string{"--- PASS: TestParent/good", "c ran", "--- FAIL: TestShared"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("AC2: want %q in the run:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "TestParent/bad") {
+		t.Fatalf("AC2: the quarantined subtest ran:\n%s", out)
+	}
+}
+
+func TestAC2AParentFailingWhileOnlyItsSubtestIsQuarantinedIsCharged(t *testing.T) {
+	c := check{quarantined: []factory.Quarantine{{Package: "p", Test: "TestParent/bad", Fix: "sto_fix"}}}
+	if _, held := c.quarantinedAs(failedTest{Package: "p", Name: "TestParent"}); held {
+		t.Fatal("AC2: the parent's own failure is excused")
+	}
+	if _, held := c.quarantinedAs(failedTest{Package: "q", Name: "TestParent/bad"}); held {
+		t.Fatal("AC2: a same-named test of another package is excused")
+	}
+	for _, name := range []string{"TestParent/bad", "TestParent/bad/deeper"} {
+		if fix, held := c.quarantinedAs(failedTest{Package: "p", Name: name}); !held || fix != "sto_fix" {
+			t.Fatalf("AC2: %s is not excused", name)
+		}
+	}
+}
+
+func TestAC4AFixStoryAndATrainCarryingItRunTheTestTheyFix(t *testing.T) {
+	quarantine := func(id, test string) *factory.Item {
+		return &factory.Item{ID: id, Kind: factory.StoryKind, Member: "m", Source: "quarantine p " + test,
+			Fields: map[string]string{"origin": factory.OriginQuarantine}}
+	}
+	s := &factory.State{Items: map[string]*factory.Item{
+		"sto_fix1": quarantine("sto_fix1", "TestOne"),
+		"sto_fix2": quarantine("sto_fix2", "TestTwo"),
+		"sto_x":    {ID: "sto_x", Kind: factory.StoryKind, Member: "m"},
+	}}
+	tests := func(q []factory.Quarantine) []string {
+		var out []string
+		for _, h := range q {
+			out = append(out, h.Test)
+		}
+		return out
+	}
+	if got := tests(QuarantineFor(s, s.Items["sto_x"])); !slices.Equal(got, []string{"TestOne", "TestTwo"}) {
+		t.Fatalf("AC2: another story holds both: %v", got)
+	}
+	if got := tests(QuarantineFor(s, s.Items["sto_fix1"])); !slices.Equal(got, []string{"TestTwo"}) {
+		t.Fatalf("AC4: the fix story runs its own test: %v", got)
+	}
+	train := &factory.Item{ID: "trn_1", Member: "m", Train: &factory.Train{Stories: []string{"sto_x", "sto_fix2"}}}
+	if got := tests(QuarantineFor(s, train)); !slices.Equal(got, []string{"TestOne"}) {
+		t.Fatalf("AC4: a train carrying a fix story runs its test: %v", got)
 	}
 }

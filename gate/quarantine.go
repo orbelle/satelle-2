@@ -1,12 +1,17 @@
 package gate
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -15,61 +20,161 @@ import (
 
 type quarantineKey struct{}
 
-func WithQuarantine(ctx context.Context, q []factory.Quarantine) context.Context {
-	return context.WithValue(ctx, quarantineKey{}, slices.Clone(q))
+type quarantineScope struct {
+	held  []factory.Quarantine
+	fresh bool
 }
 
-func QuarantineOf(ctx context.Context) []factory.Quarantine {
-	q, _ := ctx.Value(quarantineKey{}).([]factory.Quarantine)
+func WithQuarantine(ctx context.Context, held []factory.Quarantine, fresh bool) context.Context {
+	return context.WithValue(ctx, quarantineKey{}, quarantineScope{held: slices.Clone(held), fresh: fresh})
+}
+
+func quarantineOf(ctx context.Context) quarantineScope {
+	q, _ := ctx.Value(quarantineKey{}).(quarantineScope)
 	return q
+}
+
+func QuarantineFor(s *factory.State, it *factory.Item) []factory.Quarantine {
+	exempt := []string{it.ID}
+	if it.Train != nil {
+		exempt = append(exempt, it.Train.Stories...)
+	}
+	return slices.DeleteFunc(s.Quarantined(it.Member), func(q factory.Quarantine) bool { return slices.Contains(exempt, q.Fix) })
 }
 
 func (c check) quarantinedAs(t failedTest) (string, bool) {
 	for _, q := range c.quarantined {
-		if q.Package == t.Package && (q.Test == t.Name || strings.HasPrefix(t.Name, q.Test+"/") || strings.HasPrefix(q.Test, t.Name+"/")) {
+		if q.Package == t.Package && (q.Test == t.Name || strings.HasPrefix(t.Name, q.Test+"/")) {
 			return q.Fix, true
 		}
 	}
 	return "", false
 }
 
-func (c check) skipFlag() string {
-	var names []string
-	for _, q := range c.quarantined {
-		top, _, _ := strings.Cut(q.Test, "/")
-		if top != "" && !slices.Contains(names, top) {
-			names = append(names, top)
-		}
-	}
-	if len(names) == 0 {
+func (c check) skipFlag(dir string) string {
+	if len(c.quarantined) == 0 {
 		return ""
 	}
-	slices.Sort(names)
-	for i, n := range names {
-		names[i] = regexp.QuoteMeta(n)
+	module := modulePath(dir)
+	var tops []string
+	for _, q := range c.quarantined {
+		top, _, _ := strings.Cut(q.Test, "/")
+		if top != "" && !slices.Contains(tops, top) {
+			tops = append(tops, top)
+		}
 	}
-	return "-skip=^(" + strings.Join(names, "|") + ")$"
+	declared, ok := testDeclarations(dir, tops)
+	if module == "" || !ok {
+		return ""
+	}
+	var patterns []string
+	for _, q := range c.quarantined {
+		top, _, _ := strings.Cut(q.Test, "/")
+		own, inModule := packageDir(module, q.Package)
+		if top == "" || !inModule || !slices.Equal(declared[top], []string{own}) {
+			continue
+		}
+		if p := RunPattern(q.Test); !slices.Contains(patterns, p) {
+			patterns = append(patterns, p)
+		}
+	}
+	if len(patterns) == 0 {
+		return ""
+	}
+	slices.Sort(patterns)
+	return "-skip=" + strings.Join(patterns, "|")
 }
 
-func (c check) skipEnv() []string {
-	skip := c.skipFlag()
+func (c check) skipEnv(dir string) []string {
+	skip := c.skipFlag(dir)
 	if skip == "" {
 		return nil
 	}
 	return []string{"GOFLAGS=" + strings.TrimSpace(os.Getenv("GOFLAGS")+" "+skip)}
 }
 
+func modulePath(dir string) string {
+	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return ""
+	}
+	lines := bufio.NewScanner(bytes.NewReader(data))
+	for lines.Scan() {
+		line := strings.TrimSpace(lines.Text())
+		rest, ok := strings.CutPrefix(line, "module")
+		if !ok || rest == "" || (rest[0] != ' ' && rest[0] != '\t') {
+			continue
+		}
+		rest, _, _ = strings.Cut(rest, "//")
+		rest = strings.TrimSpace(rest)
+		if unquoted, err := strconv.Unquote(rest); err == nil {
+			rest = unquoted
+		}
+		return rest
+	}
+	return ""
+}
+
+func packageDir(module, pkg string) (string, bool) {
+	if pkg == module {
+		return ".", true
+	}
+	rel, ok := strings.CutPrefix(pkg, module+"/")
+	if !ok || rel == "" {
+		return "", false
+	}
+	return path.Clean(rel), true
+}
+
+var testFunc = regexp.MustCompile(`(?m)^func\s+(\w+)\s*\(`)
+
+func testDeclarations(dir string, names []string) (map[string][]string, bool) {
+	declared := map[string][]string{}
+	err := filepath.WalkDir(dir, func(file string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if file != dir && (d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") || strings.HasPrefix(d.Name(), "_")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), "_test.go") {
+			return nil
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, filepath.Dir(file))
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		for _, m := range testFunc.FindAllSubmatch(data, -1) {
+			name := string(m[1])
+			if slices.Contains(names, name) && !slices.Contains(declared[name], rel) {
+				declared[name] = append(declared[name], rel)
+			}
+		}
+		return nil
+	})
+	return declared, err == nil
+}
+
 func (c check) onBase(parent context.Context, dir string, scripts *policy.Scripts, r *factory.CheckResult, t failedTest, output *capture) ([]string, bool) {
-	if c.repo == "" || !commitID.MatchString(r.Base) || r.Base == r.Revision || !outsideChange(parent, dir, r.Base, r.Revision, t.Package) {
+	if !c.fresh || c.repo == "" || !commitID.MatchString(r.Base) || r.Base == r.Revision || !outsideChange(parent, dir, r.Base, r.Revision, t.Package) {
 		return nil, false
 	}
 	fmt.Fprintf(output, "\nSATELLE-BASE %s %s %s\n", r.Base, t.Package, t.Name)
-	start := output.data.Len()
+	var base capture
 	passed, runErr := true, error(nil)
-	err := Detached(parent, c.repo, r.Base, func(base string) error {
-		passed, runErr = c.runAlone(parent, base, filepath.Dir(base), scripts, t, output)
+	err := Detached(parent, c.repo, r.Base, func(checkout string) error {
+		passed, runErr = c.runAlone(parent, checkout, filepath.Dir(checkout), scripts, t, &base)
 		return nil
 	})
+	output.Write(base.data.Bytes())
 	if err == nil {
 		err = runErr
 	}
@@ -80,8 +185,15 @@ func (c check) onBase(parent context.Context, dir string, scripts *policy.Script
 	if passed {
 		return nil, false
 	}
-	lines := strings.Split(strings.TrimRight(string(output.data.Bytes()[min(start, output.data.Len()):]), "\n"), "\n")
-	return lines[max(0, len(lines)-FailureLines):], true
+	rep := parseTests(base.data.String())
+	i := slices.IndexFunc(rep.Tests, func(o failedTest) bool {
+		return o.Package == t.Package && (o.Name == t.Name || strings.HasPrefix(o.Name, t.Name+"/"))
+	})
+	if i < 0 {
+		fmt.Fprintf(output, "SATELLE-BASE the base run failed without reporting %s failing: not quarantined\n", t.Name)
+		return nil, false
+	}
+	return rep.Tests[i].tail(), true
 }
 
 const depsTemplate = `D {{.Dir}}{{range .EmbedFiles}}

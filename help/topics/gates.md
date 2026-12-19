@@ -152,12 +152,16 @@ test, a package failed without one (a build failure, a package timeout), a data 
 like the check command. A test that fails again alone, in a package outside the change (go list -deps -test of
 its package names no directory, testdata or embedded file the story changed, nor go.mod or go.sum), runs once
 more with the rerun command in a detached checkout of the story's base, in the same slot (SATELLE-BASE in the
-output). Passing there, it rejects the story as before. Failing there too, it is quarantined: the check passes
-with a gate:quarantine finding (quarantined = true) holding the last lines of both failures, no round is spent,
-and the ledger raises one fix story for the test (origin quarantine, on the story's member and workflow, event
-test.quarantined). While that fix story is open, every command check of the member runs with
--skip=^(TEST)$ added to GOFLAGS, and a quarantined test that fails anyway is a gate:quarantined finding naming
-its fix story, never charged and never raising another. Once the fix story is done or cancelled the test runs
-and counts again. Adding a rerun, or changing it or the member command it names, is a weakening. Build, vet and lint checks are never run again. satelle status lists each test's flakes over the
+output). Passing there, it rejects the story as before. A base run that fails without reporting that test
+failing (a build or setup failure, a failing rerun command) quarantines nothing and the story is rejected.
+Failing there too, it is quarantined: the check passes with a gate:quarantine finding (quarantined = true)
+holding the last lines of both failures, no round is spent, and the ledger raises one fix story for the test
+(origin quarantine, on the story's member and workflow, event test.quarantined). Only a story's own check and
+review stations quarantine; a release train never does. While that fix story is open, the member's command
+checks, at story stations and on the train, add -skip=PATH to GOFLAGS, PATH matching only that test or subtest
+(^TestX$/^sub$), when no other directory of the module declares a function of its top-level name; otherwise the
+test runs. A quarantined test that fails anyway in its own package is a gate:quarantined finding naming its fix
+story, never charged and never raising another. The fix story itself, and a train carrying it, run the test and
+are charged for it. Once the fix story is done or cancelled the test runs and counts again. Adding a rerun, or changing it or the member command it names, is a weakening. Build, vet and lint checks are never run again. satelle status lists each test's flakes over the
 [jidoka] window (7d when none), most frequent first (status --json: flow.flakes). The Nth rejection with rounds=N would hold; earlier ones would
 return. In observe both follow next. Use satelle status --observe and satelle classify EVENT tp or fp.

@@ -235,7 +235,7 @@ func (c check) runCommand(parent context.Context, dir, scratch string, scripts *
 	defer cancel()
 	cmd := Command(ctx, dir, "sh", "-c", scripts.Expand(c.command))
 	cmd.Env = append(cmd.Env, env...)
-	cmd.Env = append(cmd.Env, c.skipEnv()...)
+	cmd.Env = append(cmd.Env, c.skipEnv(dir)...)
 	if scratch != "" {
 		cmd.Env = append(cmd.Env, "TMPDIR="+scratch)
 	}
