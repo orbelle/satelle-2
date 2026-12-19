@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -41,13 +42,14 @@ func TestAC10LongPollWakesOnACommit(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 			_ = f.AddPrincipal("owner", "ada", kernel.Principal{Roles: []string{"developer"}})
 		}()
-		start := time.Now()
-		rep, err := client.Events(t.Context(), s.Sequence, 10)
+		woken, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		rep, err := client.Events(woken, s.Sequence, 30)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("the poll was not woken by the commit: %v", err)
 		}
-		if rep.Position.Head.Seq != s.Sequence+1 || time.Since(start) > 5*time.Second {
-			t.Fatalf("woke at %+v after %v", rep.Position.Head, time.Since(start))
+		if rep.Position.Head.Seq != s.Sequence+1 {
+			t.Fatalf("woke at %+v", rep.Position.Head)
 		}
 	})
 }

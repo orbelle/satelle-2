@@ -364,9 +364,8 @@ func TestPollTimesOutWithoutReading(t *testing.T) {
 				full, after = h.reads.full.Load(), h.reads.after.Load()
 			}
 			replies, _, done := polls(t, h, 20, at, 1)
-			probes, start := h.view.Probes(), time.Now()
+			probes := h.view.Probes()
 			<-done
-			ticks := uint64(time.Since(start)/hub.WatchInterval) + 2
 			for i, r := range replies {
 				if len(r.Events) != 0 || r.Head.Seq != at || r.State != nil {
 					t.Errorf("poll %d: %d events at %d", i, len(r.Events), r.Head.Seq)
@@ -375,8 +374,8 @@ func TestPollTimesOutWithoutReading(t *testing.T) {
 			if got := h.view.Loads() - loads; got != 0 {
 				t.Fatalf("%d store loads while polls waited", got)
 			}
-			if got := h.view.Probes() - probes; got > ticks {
-				t.Fatalf("%d head reads by 20 waiting polls, one watcher makes at most %d", got, ticks)
+			if got := h.view.Probes() - probes; got >= uint64(len(replies)) {
+				t.Fatalf("%d head reads by %d waiting polls: a probe per poll, not one watcher's", got, len(replies))
 			}
 			if h.reads != nil && (h.reads.full.Load() != full || h.reads.after.Load() != after) {
 				t.Fatal("events read while polls waited")

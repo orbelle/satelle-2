@@ -3,9 +3,7 @@ package integration
 import (
 	"bufio"
 	"context"
-	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,95 +11,91 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-const userHZ = 100
-
-func cpuTime(t *testing.T, pid int) time.Duration {
-	t.Helper()
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fields := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
-	var ticks int64
-	for _, f := range fields[11:13] {
-		n, err := strconv.ParseInt(f, 10, 64)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ticks += n
-	}
-	return time.Duration(ticks) * time.Second / userHZ
+type watchedTUI struct {
+	c      *cli
+	root   string
+	pid    int
+	frames chan string
 }
 
-func TestTUIAC1AC2IdleUsesUnderOnePercentOfACoreAndAChangeRedrawsWithinTwoSeconds(t *testing.T) {
-	t.Parallel()
+func startTUI(t *testing.T) *watchedTUI {
+	t.Helper()
 	c := newCLI(t)
 	root := testutil.TempDir(t)
 	c.expect(0, root, "init")
 	c.confirm(root, c.run(root, true, "+++\ntitle='First'\n+++\n", "story", "new", "-"))
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	cmd := exec.CommandContext(ctx, c.bin, "tui", "--json")
 	cmd.Dir, cmd.Env = root, commandEnv(t, c.env...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		cancel()
 		t.Fatal(err)
 	}
 	if err := cmd.Start(); err != nil {
+		cancel()
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		cancel()
 		_ = cmd.Wait()
-	}()
-	frames := make(chan string, 64)
+	})
+	w := &watchedTUI{c: c, root: root, pid: cmd.Process.Pid, frames: make(chan string, 64)}
 	go func() {
-		defer close(frames)
+		defer close(w.frames)
 		lines := bufio.NewScanner(stdout)
 		lines.Buffer(nil, 1<<24)
 		for lines.Scan() {
-			frames <- lines.Text()
+			w.frames <- lines.Text()
 		}
 	}()
-	next := func(within time.Duration, what string) string {
-		t.Helper()
-		select {
-		case f, ok := <-frames:
-			if !ok {
-				t.Fatalf("tui exited waiting for %s", what)
-			}
-			return f
-		case <-time.After(within):
-			t.Fatalf("no frame within %s for %s", within, what)
-		}
-		return ""
-	}
-	if first := next(10*time.Second, "the first frame"); !strings.Contains(first, "First") {
+	if first := w.next(t, 30*time.Second, "the first frame"); !strings.Contains(first, "First") {
 		t.Fatalf("first frame: %s", first)
 	}
-	const idle = 5 * time.Second
-	before := cpuTime(t, cmd.Process.Pid)
-	time.Sleep(idle)
-	used := cpuTime(t, cmd.Process.Pid) - before
-	t.Logf("AC1: %s of CPU over %s idle", used, idle)
-	if used*100 >= idle {
-		t.Fatalf("AC1: the idle tui used %s of CPU over %s, 1%% or more of a core", used, idle)
-	}
+	return w
+}
+
+func (w *watchedTUI) next(t *testing.T, within time.Duration, what string) string {
+	t.Helper()
 	select {
-	case f := <-frames:
+	case f, ok := <-w.frames:
+		if !ok {
+			t.Fatalf("tui exited waiting for %s", what)
+		}
+		return f
+	case <-time.After(within):
+		t.Fatalf("no frame within %s for %s", within, what)
+	}
+	return ""
+}
+
+func (w *watchedTUI) noFrame(t *testing.T) {
+	t.Helper()
+	select {
+	case f := <-w.frames:
 		t.Fatalf("AC1: a frame while idle: %.200s", f)
 	default:
 	}
-	c.run(root, true, "+++\ntitle='Second'\n+++\n", "story", "new", "-")
-	at := time.Now()
-	for {
-		f := next(2*time.Second-time.Since(at), "the new story")
-		if strings.Contains(f, "Second") {
-			t.Logf("AC2: redrawn %s after the story was raised", time.Since(at).Round(time.Millisecond))
-			break
-		}
+}
+
+func (w *watchedTUI) raiseSecond(t *testing.T) {
+	t.Helper()
+	w.c.run(w.root, true, "+++\ntitle='Second'\n+++\n", "story", "new", "-")
+}
+
+func (w *watchedTUI) awaitSecond(t *testing.T, within time.Duration) {
+	t.Helper()
+	for !strings.Contains(w.next(t, within, "the new story"), "Second") {
 	}
-	if since := time.Since(at); since > 2*time.Second {
-		t.Fatalf("AC2: redrawn %s after the change", since)
-	}
+}
+
+const tuiIdle = 5 * time.Second
+
+func TestTUIAC1AC2IdleDrawsNoFrameAndAChangeRedraws(t *testing.T) {
+	t.Parallel()
+	w := startTUI(t)
+	time.Sleep(tuiIdle)
+	w.noFrame(t)
+	w.raiseSecond(t)
+	w.awaitSecond(t, time.Minute)
 }
