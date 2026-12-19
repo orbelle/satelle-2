@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/gitx"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/judge"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -192,8 +193,16 @@ func (d *Driver) releaseLaunchHold(pol *policy.Policy, it *factory.Item) {
 		Agents  []string
 		Depends string
 		Member  string
+		Blocked string
 	}
-	if json.Unmarshal([]byte(it.Hold.Evidence), &ev) != nil || ev.Depends == "" {
+	if json.Unmarshal([]byte(it.Hold.Evidence), &ev) != nil {
+		return
+	}
+	if ev.Blocked != "" {
+		d.releaseBlocked(it, ev.Member)
+		return
+	}
+	if ev.Depends == "" {
 		return
 	}
 	now := d.launchDepends(pol, ev.Agents)
@@ -212,6 +221,26 @@ func (d *Driver) releaseLaunchHold(pol *policy.Policy, it *factory.Item) {
 		d.logf("%s: release at %s: %v", it.ID, it.Hold.Station, err)
 	case wrote:
 		d.logf("%s: launch hold at %s released: what it depended on changed (%s)", it.ID, it.Hold.Station, now)
+	}
+}
+
+func (d *Driver) releaseBlocked(it *factory.Item, member string) {
+	checkout, root, err := d.memberPlace(member)
+	if err != nil || it.Git == nil {
+		return
+	}
+	blocked, err := gitx.CheckWorktree(checkout, root, it.ID, it.Git.Pushed)
+	if err != nil || blocked != nil {
+		return
+	}
+	why := "the story's worktree no longer blocks the recorded tip " + it.Git.Pushed
+	wrote, err := d.primaryLedger().ReleaseLaunchHold(it.ID, why)
+	switch {
+	case d.fencedOut(err):
+	case err != nil:
+		d.logf("%s: release at %s: %v", it.ID, it.Hold.Station, err)
+	case wrote:
+		d.logf("%s: hold at %s released: %s", it.ID, it.Hold.Station, why)
 	}
 }
 
