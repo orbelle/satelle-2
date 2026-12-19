@@ -182,6 +182,10 @@ func TestAReadAfterAnotherWritersCommitDoesNotGrowWithTheChain(t *testing.T) {
 	smallOther, largeOther := &Factory{Store: NewCachedLedger(small.store)}, &Factory{Store: NewCachedLedger(large.store)}
 	renewOne(t, smallOther, small.ids, 0)
 	renewOne(t, largeOther, large.ids, 0)
+	items := len(storedState(t, small.store).Items)
+	if other := len(storedState(t, large.store).Items); other != items {
+		t.Fatalf("the ledgers hold %d and %d items, not the same", items, other)
+	}
 	const rounds, commits = 7, 100
 	var s, l commandCost
 	smallLoads, largeLoads, smallOwn, largeOwn := small.v.Loads(), large.v.Loads(), small.v.Own(), large.v.Own()
@@ -194,11 +198,7 @@ func TestAReadAfterAnotherWritersCommitDoesNotGrowWithTheChain(t *testing.T) {
 		}
 		s, l = commandCost{cpu: min(s.cpu, as.cpu), bytes: min(s.bytes, as.bytes)}, commandCost{cpu: min(l.cpu, al.cpu), bytes: min(l.bytes, al.bytes)}
 	}
-	items := len(storedState(t, small.store).Items)
 	t.Logf("read after another writer's one-event commit, %d items both: %v and %d bytes at 10,000 events, %v and %d bytes at 100,000", items, s.cpu, s.bytes, l.cpu, l.bytes)
-	if other := len(storedState(t, large.store).Items); other != items {
-		t.Fatalf("the ledgers hold %d and %d items, not the same", items, other)
-	}
 	reads := uint64(rounds * commits)
 	if small.v.Loads() != smallLoads+reads || large.v.Loads() != largeLoads+reads || small.v.Own() != smallOwn || large.v.Own() != largeOwn {
 		t.Errorf("%d reads after another writer's commit read beyond the head %d and %d times and took %d and %d states from a commit of this process", reads, small.v.Loads()-smallLoads, large.v.Loads()-largeLoads, small.v.Own()-smallOwn, large.v.Own()-largeOwn)

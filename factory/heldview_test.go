@@ -158,7 +158,7 @@ func TestAHeadAnotherWriterMovedIsVerifiedOntoTheViewsChain(t *testing.T) {
 
 func TestACommitThatResealsTheWholeStateIsLoadedByTheView(t *testing.T) {
 	f, store, v, _ := viewedLedger(t)
-	viewLoads, own := v.Loads(), v.Own()
+	viewLoads, own, loads := v.Loads(), v.Own(), store.loads
 	if err := f.update(func(s *State) error {
 		s.Authority["carol"] = kernel.Principal{Roles: []string{"reviewer"}, Person: true}
 		s.record("bob", "principal.add", "carol", "", "{}")
@@ -169,6 +169,9 @@ func TestACommitThatResealsTheWholeStateIsLoadedByTheView(t *testing.T) {
 	got, err := v.Current()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if store.loads != loads+1 {
+		t.Fatalf("a whole reseal loaded the state from the store %d times, not once", store.loads-loads)
 	}
 	if withoutEvents(t, got) != withoutEvents(t, storedState(t, store)) {
 		t.Fatal("the view does not hold the state the store holds after a whole reseal")

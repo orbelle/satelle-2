@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
@@ -190,5 +191,29 @@ func TestACommitWithoutAnEventIsRefusedSoTheHeadMovesWithTheState(t *testing.T) 
 	s.Drivers = map[string]*factory.DriverReport{"host-a": {Host: "host-a", Holder: "bob", MaxParallel: 1, At: 1}}
 	if err := store.Commit(factory.HeadOf(s.Events), nil, factory.Sealed(s)); err == nil || !strings.Contains(err.Error(), "only with an event") {
 		t.Fatalf("a commit that changes the state without an event was accepted: %v", err)
+	}
+}
+
+func TestTheHeadRowRefusesAnUpdateThatDoesNotRaiseItsSequenceAndADelete(t *testing.T) {
+	db, _ := newDB(t)
+	store, _ := initFactory(t, db)
+	before, err := store.ProbeHead()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, change := range []string{
+		"UPDATE hub_heads SET state = state WHERE factory = $1",
+		"UPDATE hub_heads SET seq = seq - 1 WHERE factory = $1",
+		"DELETE FROM hub_heads WHERE factory = $1",
+	} {
+		_, err := db.pool.Exec(c, change, store.ID())
+		if err == nil || !strings.Contains(err.Error(), "hub_heads: the head of factory") {
+			t.Errorf("%s was not refused by the hub_heads trigger: %v", change, err)
+		}
+	}
+	if after, err := store.ProbeHead(); err != nil || after != before {
+		t.Fatalf("the head moved from %+v to %+v: %v", before, after, err)
 	}
 }
