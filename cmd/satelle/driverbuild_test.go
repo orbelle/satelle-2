@@ -267,3 +267,20 @@ func TestAC1AC4StatusComparesTheDriverWithTheLatestPublishedRelease(t *testing.T
 		t.Fatalf("AC1: a current release build: %q", line)
 	}
 }
+
+func TestAC3AHostIsNotWarnedBehindAPrimaryRunningADevBuild(t *testing.T) {
+	for _, tc := range []struct {
+		build, primary string
+		want           int
+	}{
+		{"2.2.123", "2.2.124-dev", 0},
+		{"2.2.107", "2.2.123", 16},
+		{"2.2.123", "2.2.123", 0},
+		{"2.2.123-dev", "2.2.124", 1},
+		{"unknown", "2.2.123", 0},
+	} {
+		if got := releasesBehindPrimary(tc.build, tc.primary); got != tc.want {
+			t.Fatalf("AC3: %s against the primary's %s is %d releases behind, want %d", tc.build, tc.primary, got, tc.want)
+		}
+	}
+}

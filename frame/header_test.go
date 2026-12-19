@@ -65,7 +65,7 @@ func TestAC3EachConditionThatBlocksThisHostIsAWarningWithItsAct(t *testing.T) {
 		{"build behind the primary's", &Driver{Version: "2.2.107", Running: true}, HostFacts{Host: "laptop", Joined: true, Build: "2.2.107", Behind: 16},
 			WarningAmber, "this host runs 2.2.107, 16 releases behind the primary's 2.2.123", "satelle update, then restart satelle serve"},
 		{"reload held", &Driver{Version: "2.2.123", Running: true, ReloadHold: "reload held since T: the build rejects the policy"}, HostFacts{Host: "laptop", Joined: true},
-			WarningAmber, "this host's satelle serve holds its reload held since T: the build rejects the policy", "repair the policy or install a build that accepts it"},
+			WarningAmber, "this host's satelle serve keeps its current build: the new build rejects the applied policy", "repair the policy or install a build that accepts it"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := f

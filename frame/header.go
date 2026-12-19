@@ -113,7 +113,7 @@ func Warnings(f Frame, h HostFacts) []Warning {
 			"satelle update, then restart satelle serve"})
 	}
 	if running && f.Driver.ReloadHold != "" {
-		out = append(out, Warning{WarningAmber, "this host's satelle serve holds its " + f.Driver.ReloadHold,
+		out = append(out, Warning{WarningAmber, "this host's satelle serve keeps its current build: the new build rejects the applied policy",
 			"repair the policy or install a build that accepts it"})
 	}
 	return out

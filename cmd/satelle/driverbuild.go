@@ -349,11 +349,16 @@ func hostWarnings(fr frame.Frame, s *factory.State, project string) []frame.Warn
 		if running {
 			h.Build = fr.Driver.Version
 		}
-		build, okBuild := release.Parse(h.Build)
-		primary, okPrimary := release.Parse(p.Version)
-		if okBuild && okPrimary {
-			h.Behind = release.Behind(build, primary)
-		}
+		h.Behind = releasesBehindPrimary(h.Build, p.Version)
 	}
 	return frame.Warnings(fr, h)
+}
+
+func releasesBehindPrimary(build, primaryVersion string) int {
+	installed, okBuild := release.Parse(build)
+	primary, okPrimary := release.Parse(primaryVersion)
+	if !okBuild || !okPrimary || primary.Dev {
+		return 0
+	}
+	return release.Behind(installed, primary)
 }
