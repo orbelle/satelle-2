@@ -341,3 +341,219 @@ func TestAStateLentBeforeAReloadAtTheSameHeadIsNotHeldAgain(t *testing.T) {
 		})
 	}
 }
+
+func TestACommandRefusedAfterChangingTheStateIsNotHeld(t *testing.T) {
+	refused := errors.New("refused after a change")
+	for _, c := range []struct {
+		name   string
+		audit  bool
+		change func(*State, []string)
+	}{
+		{"a marked item's field", false, func(s *State, ids []string) { s.Items[ids[1]].Fields["title"] = "dirty"; s.touch(ids[1]) }},
+		{"a recorded event", false, func(s *State, ids []string) { s.record("bob", "story.renew", ids[1], "", "{}") }},
+		{"a marked item deleted", false, func(s *State, ids []string) { delete(s.Items, ids[1]); s.touch(ids[1]) }},
+		{"a marked item set to nil", false, func(s *State, ids []string) { s.Items[ids[1]] = nil; s.touch(ids[1]) }},
+		{"the drivers", false, func(s *State, ids []string) {
+			s.Drivers = map[string]*DriverReport{"host-z": {Host: "host-z", Holder: "bob", MaxParallel: 1, At: 1}}
+		}},
+		{"the sequence without an event", false, func(s *State, ids []string) { s.Sequence++ }},
+		{"an unmarked item's field", true, func(s *State, ids []string) { s.Items[ids[1]].Fields["title"] = "dirty" }},
+		{"one unmarked item deleted and another inserted", true, func(s *State, ids []string) {
+			delete(s.Items, ids[1])
+			s.Items["sto_inserted"] = &Item{ID: "sto_inserted", Kind: "story", Fields: map[string]string{"title": "dirty"}}
+		}},
+		{"an existing event in place", true, func(s *State, ids []string) { s.Events[5].Evidence = "dirty" }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, store, ids := flatLedgerIn(t, 600)
+			store.movingHead = true
+			if err := renewItem(f, ids[0], 0); err != nil {
+				t.Fatal(err)
+			}
+			title, evidence := storedState(t, store).Items[ids[1]].Fields["title"], storedState(t, store).Events[5].Evidence
+			loads := store.loads
+			err := f.update(func(s *State) error {
+				c.change(s, ids)
+				return refused
+			})
+			if !errors.Is(err, refused) || strings.Contains(err.Error(), "audit:") != c.audit {
+				t.Fatalf("the command was not refused as expected (audit %v): %v", c.audit, err)
+			}
+			var seen string
+			if err := f.update(func(s *State) error {
+				it := s.Items[ids[1]]
+				switch {
+				case it == nil:
+					seen = "no item"
+				case it.Fields["title"] != title, s.Items["sto_inserted"] != nil, s.Drivers["host-z"] != nil,
+					s.Sequence != uint64(len(s.Events)), s.Events[5].Evidence != evidence:
+					seen = "the refused change"
+				}
+				s.Items[ids[2]].Fields["renewed"] = "after"
+				s.record("bob", "story.renew", ids[2], "", "{}")
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if seen != "" {
+				t.Fatalf("the command after the refused one saw %s", seen)
+			}
+			if store.loads != loads+1 {
+				t.Fatalf("the command after a refused one that changed the state loaded it %d times, not once", store.loads-loads)
+			}
+			got := storedState(t, store)
+			if it := got.Items[ids[1]]; it == nil || it.Fields["title"] != title || got.Items["sto_inserted"] != nil || got.Drivers["host-z"] != nil ||
+				got.Sequence != uint64(len(got.Events)) || got.Events[5].Evidence != evidence || got.Items[ids[2]].Fields["renewed"] != "after" {
+				t.Fatal("a refused command's change reached the store, or the command after it did not")
+			}
+		})
+	}
+}
+
+func TestTheAuditRefusesToKeepAStateARefusedCommandChangedUnmarked(t *testing.T) {
+	f, store, ids := flatLedgerIn(t, 600)
+	store.movingHead = true
+	if err := renewItem(f, ids[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	loads := store.loads
+	refused := errors.New("refused after a change")
+	err := f.update(func(s *State) error {
+		s.Items[ids[1]].Fields["renewed"] = "unmarked"
+		return refused
+	})
+	if !errors.Is(err, refused) || !strings.Contains(err.Error(), "audit:") {
+		t.Fatalf("the audit did not name a refused command that changed an item it neither named nor marked: %v", err)
+	}
+	var seen string
+	if err := f.update(func(s *State) error {
+		seen = s.Items[ids[1]].Fields["renewed"]
+		return renewIn(s, ids[2])
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if seen == "unmarked" || store.loads != loads+1 || storedState(t, store).Items[ids[1]].Fields["renewed"] == "unmarked" {
+		t.Fatalf("after the audit refused to keep the state, the next command saw %q and loaded it %d times, not once", seen, store.loads-loads)
+	}
+}
+
+func renewIn(s *State, id string) error {
+	s.Items[id].Fields["renewed"] = "renewed"
+	s.record("bob", "story.renew", id, "", "{}")
+	return nil
+}
+
+func TestARefusedCommandLeavesNeitherItsMarksNorItsObservationLogToTheNext(t *testing.T) {
+	f, store, ids := flatLedgerIn(t, 600)
+	store.movingHead = true
+	if err := renewItem(f, ids[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	var attached ObservationLog
+	if err := f.update(func(s *State) error {
+		attached = s.obs
+		return renewIn(s, ids[3])
+	}); err != nil {
+		t.Fatal(err)
+	}
+	loads := store.loads
+	refused := errors.New("item is leased elsewhere")
+	foreign := fileLog{"refused-command-observations"}
+	for range 5 {
+		if err := f.update(func(s *State) error {
+			s.Items[ids[1]].Fields["title"] = s.Items[ids[1]].Fields["title"]
+			s.touch(ids[1])
+			s.touch(ids[2])
+			s.obs = foreign
+			return refused
+		}); !errors.Is(err, refused) {
+			t.Fatalf("the command was not refused: %v", err)
+		}
+	}
+	var marked int
+	var obs ObservationLog
+	if err := f.update(func(s *State) error {
+		marked, obs = len(s.marked), s.obs
+		return renewIn(s, ids[4])
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if marked != 0 || obs != attached || store.loads != loads {
+		t.Fatalf("after 5 refused commands that touched items and set an observation log, the next command began with %d marks and log %v (want %v), and %d loads", marked, obs, attached, store.loads-loads)
+	}
+}
+
+func TestARefusedCommandThatChangedNothingKeepsTheHeldState(t *testing.T) {
+	f, store, ids := flatLedgerIn(t, 600)
+	store.movingHead = true
+	if err := renewItem(f, ids[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	loads := store.loads
+	refused := errors.New("item is leased elsewhere")
+	for i := range 5 {
+		if err := f.update(func(s *State) error {
+			if s.Items[ids[i]] == nil {
+				return nil
+			}
+			return refused
+		}); !errors.Is(err, refused) {
+			t.Fatalf("the command was not refused: %v", err)
+		}
+		if err := renewItem(f, ids[i], i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if store.loads != loads {
+		t.Fatalf("5 refused commands and 5 committed after them loaded the whole state %d times", store.loads-loads)
+	}
+}
+
+func TestASnapshotTakenWhileACommandRunsCostsTheNextCommandNoLoad(t *testing.T) {
+	refused := errors.New("item is leased elsewhere")
+	for _, c := range []struct {
+		name       string
+		movingHead bool
+		refuse     bool
+		loads      int
+	}{
+		{"beside a committing command, head moves with the state", true, false, 1},
+		{"beside a refused command, head moves with the state", true, true, 1},
+		{"beside a committing command, the state may change at the head", false, false, 2},
+		{"beside a refused command, the state may change at the head", false, true, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, store, ids := flatLedgerIn(t, 600)
+			store.movingHead = c.movingHead
+			if err := renewItem(f, ids[0], 0); err != nil {
+				t.Fatal(err)
+			}
+			loads := store.loads
+			err := f.update(func(s *State) error {
+				if _, err := f.Snapshot(); err != nil {
+					return err
+				}
+				if c.refuse {
+					return refused
+				}
+				return renewIn(s, ids[1])
+			})
+			if c.refuse != errors.Is(err, refused) || !c.refuse && err != nil {
+				t.Fatalf("the command beside a snapshot returned %v", err)
+			}
+			var seen string
+			if err := f.update(func(s *State) error {
+				seen = s.Items[ids[1]].Fields["renewed"]
+				return renewIn(s, ids[2])
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if want := map[bool]string{true: "", false: "renewed"}[c.refuse]; seen != want {
+				t.Fatalf("the command after it saw renewed %q, want %q", seen, want)
+			}
+			if store.loads != loads+c.loads {
+				t.Fatalf("a snapshot beside a command and the command after it loaded the whole state %d times, want %d", store.loads-loads, c.loads)
+			}
+		})
+	}
+}

@@ -222,6 +222,20 @@ func checkVouched(s *State) error {
 
 func (s *State) touch(id string) { s.marked = append(s.marked, id) }
 
+func (s *State) unchangedSince(head Head, before, core []byte) bool {
+	if uint64(len(s.Events)) != head.Seq || s.Sequence != head.Seq || len(s.Manifest) != len(s.Items) {
+		return false
+	}
+	for _, id := range s.marked {
+		it, held := s.Items[id]
+		was, listed := s.Manifest[id]
+		if held != listed || held && (it == nil || (ItemDigests{Item: ItemDigest(it), Stub: StubOf(it).Digest()}) != was) {
+			return false
+		}
+	}
+	return bytes.Equal(coreHeader(s), core) && bytes.Equal(headerAt(s, 0), before)
+}
+
 func (s *State) retouch(events []Event) (map[string]*Item, []string, bool) {
 	items := map[string]*Item{}
 	seen := map[string]bool{}
