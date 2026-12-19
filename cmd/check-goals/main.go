@@ -48,6 +48,7 @@ func (p problem) String() string {
 // missing required results.
 func check(ids []string, events io.Reader, report io.Writer) error {
 	passed := map[string]bool{}
+	noTestFiles := map[string]bool{}
 	var problems []problem
 	dec := json.NewDecoder(events)
 	for {
@@ -60,7 +61,16 @@ func check(ids []string, events io.Reader, report io.Writer) error {
 			return err
 		}
 		switch e.Action {
-		case "fail", "skip":
+		case "output":
+			if e.Test == "" && strings.HasSuffix(strings.TrimRight(e.Output, "\n"), "\t[no test files]") {
+				noTestFiles[e.Package] = true
+			}
+		case "skip":
+			if e.Test == "" && noTestFiles[e.Package] {
+				continue
+			}
+			problems = append(problems, problem{e.Action, e.Package, e.Test})
+		case "fail":
 			problems = append(problems, problem{e.Action, e.Package, e.Test})
 		case "pass":
 			if e.Test == "" || strings.Contains(e.Test, "/") {

@@ -344,7 +344,7 @@ func (g *gatedStore) Commit(expected Head, evs []Event, state *State) error {
 func TestAC3SQLiteCommitHelper(t *testing.T) {
 	env := os.Getenv("SATELLE_SQLITE_CHILD")
 	if env == "" {
-		t.Skip("a child process of TestAC3SQLiteTwoProcessesCompareAndAppend")
+		return
 	}
 	args := strings.Split(env, "\n")
 	store, err := OpenSQLite(args[0])
@@ -677,7 +677,7 @@ func TestAC6ImportStateJSONIntoSQLite(t *testing.T) {
 func TestAC6ImportCrashHelper(t *testing.T) {
 	dir := os.Getenv("SATELLE_IMPORT_CRASH")
 	if dir == "" {
-		t.Skip("a child process of TestAC6ImportStateJSONIntoSQLite")
+		return
 	}
 	SQLiteRuntimes = true
 	importHook = func(*sql.Conn) error { os.Exit(3); return nil }
