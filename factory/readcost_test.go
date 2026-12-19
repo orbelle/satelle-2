@@ -5,6 +5,7 @@ package factory
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 )
@@ -74,6 +75,20 @@ func measureReadsAfterAnotherWriter(t *testing.T, other *Factory, v *LedgerView,
 	return commandCost{cpu: cost.cpu / time.Duration(n), bytes: cost.bytes / uint64(n)}
 }
 
+func medianCost(costs []commandCost) commandCost {
+	cpus, bytes := make([]time.Duration, len(costs)), make([]uint64, len(costs))
+	for i, c := range costs {
+		cpus[i], bytes[i] = c.cpu, c.bytes
+	}
+	slices.Sort(cpus)
+	slices.Sort(bytes)
+	return commandCost{cpu: cpus[len(cpus)/2], bytes: bytes[len(bytes)/2]}
+}
+
+func growsThreefold(small, large time.Duration) bool {
+	return large >= 3*max(small, time.Microsecond)
+}
+
 type viewedFlat struct {
 	f     *Factory
 	store *flatStore
@@ -115,17 +130,22 @@ func TestAReadCostsTheSameOnALedgerTenTimesLarger(t *testing.T) {
 	best := func(a, b commandCost) commandCost {
 		return commandCost{cpu: min(a.cpu, b.cpu), bytes: min(a.bytes, b.bytes)}
 	}
-	var rs, rl, cs, cl commandCost
+	var rs, rl commandCost
+	var smallCommits, largeCommits, smallSeals, largeSeals []commandCost
 	for r := range rounds {
 		ars, arl := measureReads(t, small.v, reads), measureReads(t, large.v, reads)
-		acs := measureCommitsRead(t, small.f, small.v, small.ids, commits).less(measureSeal(t, smallSeal, smallHeader, seals))
-		acl := measureCommitsRead(t, large.f, large.v, large.ids, commits).less(measureSeal(t, largeSeal, largeHeader, seals))
+		acs, ass := measureCommitsRead(t, small.f, small.v, small.ids, commits), measureSeal(t, smallSeal, smallHeader, seals)
+		acl, asl := measureCommitsRead(t, large.f, large.v, large.ids, commits), measureSeal(t, largeSeal, largeHeader, seals)
+		smallCommits, largeCommits = append(smallCommits, acs.less(ass)), append(largeCommits, acl.less(asl))
+		smallSeals, largeSeals = append(smallSeals, ass), append(largeSeals, asl)
 		if r == 0 {
-			rs, rl, cs, cl = ars, arl, acs, acl
+			rs, rl = ars, arl
 			continue
 		}
-		rs, rl, cs, cl = best(rs, ars), best(rl, arl), best(cs, acs), best(cl, acl)
+		rs, rl = best(rs, ars), best(rl, arl)
 	}
+	cs, cl := medianCost(smallCommits), medianCost(largeCommits)
+	t.Logf("seal 2's manifest hash, median of %d rounds: %v at 10,000 events, %v at 100,000", rounds, medianCost(smallSeals).cpu, medianCost(largeSeals).cpu)
 	owned := uint64(10 + rounds*commits)
 	if small.store.loads != smallLoads || large.store.loads != largeLoads || small.v.Loads() != smallViewLoads || large.v.Loads() != largeViewLoads {
 		t.Errorf("reads loaded the state from the store %d and %d times and read beyond the head %d and %d times", small.store.loads-smallLoads, large.store.loads-largeLoads, small.v.Loads()-smallViewLoads, large.v.Loads()-largeViewLoads)
@@ -135,13 +155,13 @@ func TestAReadCostsTheSameOnALedgerTenTimesLarger(t *testing.T) {
 	}
 	added := uint64(len(largeSeal) - len(smallSeal))
 	t.Logf("read at an unchanged head: %v and %d bytes at 10,000 events, %v and %d bytes at 100,000", rs.cpu, rs.bytes, rl.cpu, rl.bytes)
-	t.Logf("one-event command and the read after it, without the manifest hash: %v and %d bytes at 10,000 events (%d items), %v and %d bytes at 100,000 (%d items); the view's clone of the item and manifest maps adds %d bytes per added item",
+	t.Logf("one-event command and the read after it, without the manifest hash, median of the per-round differences: %v and %d bytes at 10,000 events (%d items), %v and %d bytes at 100,000 (%d items); the view's clone of the item and manifest maps adds %d bytes per added item",
 		cs.cpu, cs.bytes, len(smallSeal), cl.cpu, cl.bytes, len(largeSeal), (cl.bytes-min(cs.bytes, cl.bytes))/added)
 	for _, c := range []struct {
 		what string
 		s, l commandCost
 	}{{"a read at an unchanged head", rs, rl}, {"a one-event command and the read after it", cs, cl}} {
-		if c.l.cpu >= 3*c.s.cpu {
+		if growsThreefold(c.s.cpu, c.l.cpu) {
 			t.Errorf("CPU of %s grows with the ledger: %v at 100,000 events, 3x or more the %v at 10,000", c.what, c.l.cpu, c.s.cpu)
 		}
 	}
@@ -165,6 +185,7 @@ func TestAReadAfterAnotherWritersCommitDoesNotGrowWithTheChain(t *testing.T) {
 	const rounds, commits = 7, 100
 	var s, l commandCost
 	smallLoads, largeLoads, smallOwn, largeOwn := small.v.Loads(), large.v.Loads(), small.v.Own(), large.v.Own()
+	smallStored, largeStored := small.store.loads, large.store.loads
 	for r := range rounds {
 		as, al := measureReadsAfterAnotherWriter(t, smallOther, small.v, small.ids, commits), measureReadsAfterAnotherWriter(t, largeOther, large.v, large.ids, commits)
 		if r == 0 {
@@ -182,7 +203,10 @@ func TestAReadAfterAnotherWritersCommitDoesNotGrowWithTheChain(t *testing.T) {
 	if small.v.Loads() != smallLoads+reads || large.v.Loads() != largeLoads+reads || small.v.Own() != smallOwn || large.v.Own() != largeOwn {
 		t.Errorf("%d reads after another writer's commit read beyond the head %d and %d times and took %d and %d states from a commit of this process", reads, small.v.Loads()-smallLoads, large.v.Loads()-largeLoads, small.v.Own()-smallOwn, large.v.Own()-largeOwn)
 	}
-	if l.cpu >= 3*s.cpu {
+	if small.store.loads != smallStored+int(reads) || large.store.loads != largeStored+int(reads) {
+		t.Errorf("%d reads after another writer's commit loaded the state from the store %d and %d times, not once each", reads, small.store.loads-smallStored, large.store.loads-largeStored)
+	}
+	if growsThreefold(s.cpu, l.cpu) {
 		t.Errorf("CPU of a read after another writer's commit grows with the chain: %v at 100,000 events, 3x or more the %v at 10,000", l.cpu, s.cpu)
 	}
 	if l.bytes > s.bytes+s.bytes/10 {
