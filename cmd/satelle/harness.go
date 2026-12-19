@@ -106,6 +106,7 @@ func hookCommand(args []string) (err error) {
 		Member:       member,
 		Item:         item,
 		Orchestrator: orchestratorSession(),
+		Getenv:       os.Getenv,
 	}, event, stdin)
 	if herr != nil {
 		hook.AppendGap(runtime, event, herr)
