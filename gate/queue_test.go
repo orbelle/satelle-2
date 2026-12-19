@@ -78,7 +78,7 @@ func TestAcquireBoundedQueueWait(t *testing.T) {
 	// Unbounded caller context: the suite still returns a clear queue wait
 	// once QueueWait passes instead of hanging until a command or test timeout.
 	// The outcome is asserted (a queue wait of at least QueueWait), not the
-	// wall clock: a loaded race run can stretch the return by seconds. Only a
+	// wall clock: a loaded host can stretch the return by seconds. Only a
 	// return that never comes, the hang this guards against, fails on time.
 	f := &factory.Factory{Dir: t.TempDir()}
 	type outcome struct {

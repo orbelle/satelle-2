@@ -295,7 +295,7 @@ end={terminal=true}
 	r := results[0]
 	// The bound is on the queue wait itself (QueuedMS); the wall-clock limit
 	// only catches a hang, since the rest of gate.Run (git, worktree) can take
-	// seconds under -race on a loaded host.
+	// seconds on a loaded host.
 	if r.Result != "wait" || r.Cause != "queue" || r.QueuedMS > time.Second.Milliseconds() || elapsed > 30*time.Second {
 		t.Fatalf("expected bounded queue wait: %+v (elapsed %s)", r, elapsed)
 	}

@@ -35,7 +35,7 @@ func TestAC2VerifyNamesTheFileAndTheFirstDifferingRule(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), SettingsFile) || !strings.Contains(err.Error(), `lacks the generated permissions.allow "Bash(go test ./...)"`) {
 		t.Fatalf("edited settings: %v", err)
 	}
-	changed := testPolicy(map[string]string{"test": "go test -race ./..."}, map[string]kernel.Station{"code": {Commands: []string{"test"}}})
+	changed := testPolicy(map[string]string{"test": "go test -count=1 ./..."}, map[string]kernel.Station{"code": {Commands: []string{"test"}}})
 	err = Verify(g.Settings, g.Manifest, changed)
 	if err == nil || !strings.Contains(err.Error(), SettingsFile) || !strings.Contains(err.Error(), `"Bash(go test ./...)", which is not generated`) {
 		t.Fatalf("stale settings: %v", err)

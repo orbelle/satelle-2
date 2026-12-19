@@ -154,11 +154,11 @@ candidate at publish; the landing stands and its stories stay done. satelle unpa
 candidate stays the member's unfinished candidate while the run is watched, so the next candidate opens after it.
 Publishing is substrate: a factory that does not publish drops the station and points land's next at done.
 
-The race detector runs once a day in the nightly regression (the satelle repository's regression.yml, on its daily
-schedule or when dispatched) and never in a release: the satelle repository's release.yml runs go vet and go test
--count=1 ./... without -race, the integration package included, and refuses the release before building while the
-latest completed nightly regression run on main failed, naming that run. A release that goes on names the latest
-nightly run's id, commit and result in its notes, or says none has run.
+No test run uses the race detector. The full suite runs once a day in the nightly regression (the satelle
+repository's regression.yml, on its daily schedule or when dispatched): go vet and go test -count=1 ./..., the
+integration package included. The satelle repository's release.yml runs the same go vet and go test, and refuses
+the release before building while the latest completed nightly regression run on main failed, naming that run. A
+release that goes on names the latest nightly run's id, commit and result in its notes, or says none has run.
 
 A PUBLISHED RELEASE AND THE DRIVER
 

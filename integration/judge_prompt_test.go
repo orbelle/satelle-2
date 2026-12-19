@@ -34,7 +34,7 @@ func (x reviewFixture) promptFile(t *testing.T, session string) (int, string, st
 }
 
 // patientJudge gives the cold judge a timeout these tests never reach: they
-// check how the prompt is passed, not timeouts, and under the full -race
+// check how the prompt is passed, not timeouts, and under the full
 // suite the fixture's 10s budget can kill a reviewer before it records what
 // it was given.
 func patientJudge(t *testing.T) func(project string) {

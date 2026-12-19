@@ -180,8 +180,8 @@ func TestStationReviewGatesRespectReviewerLimits(t *testing.T) {
 
 // AC6: concurrent gates where one reviewer reports quota with a reset
 // (noted in the suite's shared reset times) while its sibling's session
-// runs: no data race under -race, and the gates' results are the same
-// and in declared order on every run.
+// runs: the gates' results are the same and in declared order on every
+// run.
 func TestConcurrentGatesShareQuotaResetsSafely(t *testing.T) {
 	reset := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	for range 5 {

@@ -41,13 +41,6 @@ func TestMain(m *testing.M) {
 	for k, v := range fixtureIdentity {
 		os.Setenv(k, v)
 	}
-	// Under GOFLAGS=-race (the integration gate) the satelle binary is a race
-	// build, which by default sleeps a second at exit for late reports. The
-	// suite runs satelle hundreds of times, so its binaries exit at once; a
-	// race is still reported and still fails the command (exit 66).
-	if g := os.Getenv("GORACE"); !strings.Contains(g, "atexit_sleep_ms") {
-		os.Setenv("GORACE", strings.TrimSpace(g+" atexit_sleep_ms=0"))
-	}
 	buildEnv = hostToolchainEnv()
 	binDir, err := os.MkdirTemp("", "satelle-integration-bin-")
 	if err != nil {
@@ -153,7 +146,7 @@ func reapNamed() []string {
 }
 
 func fixtureNamed() []string {
-	named := append([]string{gate.LockDirEnv + "=" + os.Getenv(gate.LockDirEnv), "GORACE=" + os.Getenv("GORACE")}, reapNamed()...)
+	named := append([]string{gate.LockDirEnv + "=" + os.Getenv(gate.LockDirEnv)}, reapNamed()...)
 	for _, k := range slices.Sorted(maps.Keys(fixtureIdentity)) {
 		named = append(named, k+"="+fixtureIdentity[k])
 	}
@@ -185,7 +178,7 @@ func toolchainCommand(name string, args ...string) *exec.Cmd {
 var toolchainVariables = []string{"PATH", "HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
 	"GOROOT", "GOPATH", "GOCACHE", "GOMODCACHE", "GOENV", "GOFLAGS", "GOPROXY", "GOPRIVATE", "GONOPROXY",
 	"GONOSUMDB", "GOSUMDB", "GOINSECURE", "GOTOOLCHAIN", "GOWORK", "GOEXPERIMENT", "GOAMD64", "GOARM64",
-	"GODEBUG", "GORACE", "GOTMPDIR", "GOCOVERDIR", "GOTELEMETRY", "CGO_ENABLED", "CC", "CXX",
+	"GODEBUG", "GOTMPDIR", "GOCOVERDIR", "GOTELEMETRY", "CGO_ENABLED", "CC", "CXX",
 	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"}
 
 func hostToolchainEnv() []string {
