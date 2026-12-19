@@ -758,7 +758,7 @@ func (c *CachedLedger) Drop() {
 }
 
 func (c *CachedLedger) drop() {
-	c.events, c.head, c.warm, c.held = nil, Head{}, false, nil
+	c.events, c.head, c.warm, c.held, c.wrote = nil, Head{}, false, nil, ""
 	c.gen++
 }
 
@@ -769,6 +769,7 @@ func (c *CachedLedger) loadFull() (*State, Head, error) {
 }
 
 func (c *CachedLedger) load() (*State, Head, error) {
+	c.gen++
 	head, s, err := c.Store.LoadHead()
 	if err != nil {
 		return nil, Head{}, err
@@ -904,7 +905,9 @@ func (c *CachedLedger) Commit(expected Head, events []Event, state *State) error
 	switch {
 	case err == nil && c.warm && c.head == expected:
 		c.extend(events)
-		c.wrote = state.Integrity
+		if state != nil {
+			c.wrote = state.Integrity
+		}
 	case err == nil, errors.Is(err, ErrStaleHead), errors.As(err, new(*ItemMismatch)):
 	default:
 		c.drop()

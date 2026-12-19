@@ -269,14 +269,13 @@ func besideOf(t *testing.T, f *Factory, id string) string {
 func TestAPanicWhileProbingTheHeadLeavesTheCacheUsable(t *testing.T) {
 	f, c, hook, store, ids := hookedLedger(t)
 	hook.probe = func() { panic("the probe failed") }
-	var err error
 	panicked := func() (p any) {
 		defer func() { p = recover() }()
-		err = renewItem(f, ids[0], 2)
+		_ = renewItem(f, ids[0], 2)
 		return nil
 	}()
-	if panicked == nil && err == nil {
-		t.Fatal("the command ran past a probe that panicked")
+	if panicked != "the probe failed" {
+		t.Fatalf("the probe's panic did not reach the caller: %v", panicked)
 	}
 	if c.lent {
 		t.Fatal("the probe's panic left the chain lent")
@@ -310,5 +309,29 @@ func TestACommitAtTheSameHeadWhileTheStateIsLentIsNotHiddenWhenItIsReturned(t *t
 	}
 	if got := besideOf(t, f, ids[1]); got == "" {
 		t.Fatal("a command ran on the state lent before a commit at the same head")
+	}
+}
+
+func TestAStateLentBeforeADropIsNotHeldAgainAfterAReloadAtTheSameHead(t *testing.T) {
+	f, c, _, store, ids := hookedLedger(t)
+	s, _, done, err := c.hold()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Drop()
+	beside := storedState(t, store)
+	beside.Items[ids[1]].Fields["beside"] = "written beside the held state"
+	if err := store.Commit(HeadOf(beside.Events), nil, Sealed(beside)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.loadFull(); err != nil {
+		t.Fatal(err)
+	}
+	done(s, true)
+	if c.held != nil {
+		t.Fatal("a state lent before a drop was held again after a reload at the same head")
+	}
+	if got := besideOf(t, f, ids[1]); got == "" {
+		t.Fatal("a command ran on the state lent before the drop")
 	}
 }
