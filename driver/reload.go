@@ -16,7 +16,9 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hook"
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/kernel"
+	remote "github.com/orbelle/satelle/v2/pool"
 	"github.com/orbelle/satelle/v2/worktree"
 )
 
@@ -695,14 +697,32 @@ func (d *Driver) abandoner(id string, epoch uint64, redispatch int) func(cause, 
 		}
 		held, err := d.Factory.Lapse(id, epoch, cause, redispatch, extra)
 		switch {
+		case err != nil && cause == factory.LapseBlocked && unknownLapseCause(err):
+			d.logf("%s: epoch %d: %s; the hold was refused (%v), so the lease ends as a lapse", id, epoch, why, err)
+			switch held, err := d.Factory.Lapse(id, epoch, factory.LapseEnded, redispatch, extra); {
+			case err != nil:
+				d.logf("%s: epoch %d: %s (%v)", id, epoch, why, err)
+			case held:
+				d.logf("%s: epoch %d: %s; held as abandoned", id, epoch, why)
+			}
 		case err != nil:
 			d.logf("%s: epoch %d: %s (%v)", id, epoch, why, err)
+		case held && cause == factory.LapseBlocked:
+			d.logf("%s: epoch %d: %s; held", id, epoch, why)
 		case held:
 			d.logf("%s: epoch %d: %s; held as abandoned", id, epoch, why)
 		default:
 			d.logf("%s: epoch %d: %s; dispatching again", id, epoch, why)
 		}
 	}
+}
+
+func unknownLapseCause(err error) bool {
+	if errors.Is(err, factory.ErrUnknownLapseCause) {
+		return true
+	}
+	var refusal remote.RemoteError
+	return errors.As(err, &refusal) && !errors.Is(err, hub.ErrUnreachable) && strings.HasPrefix(refusal.Message, factory.ErrUnknownLapseCause.Error()+" ")
 }
 
 // mayReexec reports whether a due re-execution may go ahead now: not while

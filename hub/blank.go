@@ -59,7 +59,7 @@ var DriverCommands = append([]string{factory.OpDriverClaim, factory.OpDriverRene
 
 func Accepted() []string {
 	out := slices.Clone(Commands)
-	for _, op := range DriverCommands {
+	for _, op := range append(slices.Clone(DriverCommands), registeredOps()...) {
 		if !slices.Contains(out, op) {
 			out = append(out, op)
 		}

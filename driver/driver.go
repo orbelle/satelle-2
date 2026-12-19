@@ -134,6 +134,7 @@ type Driver struct {
 	priors        map[string]factory.PolicyDefs // earlier policy revisions read for reconciliation
 	training      bool
 	checking      map[string]bool
+	fellBack      map[string]string
 	improving     map[string]bool
 	improveTried  map[string]time.Time
 	token         string
@@ -166,6 +167,8 @@ type Driver struct {
 	reportRefused string
 	alarm         alarm
 	policyWaiting string
+	passesOnce    sync.Once
+	passes        []func(context.Context, sweepStep)
 }
 
 func (d *Driver) logf(format string, a ...any) {
@@ -519,6 +522,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		return nil
 	}
 	d.settleOutage()
+	d.runSweepPasses(ctx, sweepStep{State: s, Policy: pol, Primary: primary})
 	if primary {
 		d.dropFinishedStoryFiles(s)
 		defer d.train(ctx)
@@ -682,6 +686,10 @@ func (d *Driver) sweep(ctx context.Context) error {
 		}
 		_, presented := s.PresentedRevision(it.ID)
 		judged := judgeStation(&pol.Process, st)
+		checked := presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == ""
+		if !primary && !judged && checked && len(st.Outputs) == 0 && d.runsGatesHere(pol, s, st, f.Now()) {
+			d.gateHostChecks(ctx, s, blockers, it, st)
+		}
 		if !primary && (presented || !st.Performed() || !st.Worktree || len(st.Outputs) > 0) {
 			continue
 		}
@@ -710,25 +718,43 @@ func (d *Driver) sweep(ctx context.Context) error {
 				continue
 			}
 			d.judge(ctx, &pol.Process, it, st)
-		case presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == "":
+		case checked:
 			if p, ok := s.PresentedRevision(it.ID); ok && p.Policy != s.Policy.Revision && d.reconcilePolicy(s, it) {
 				continue
 			}
 			if d.pausedForApply(s, blockers, it) {
 				continue
 			}
-			d.checks(ctx, s, it, st)
+			run, fallback := d.gateRoute(pol, s, it, st, f.Now())
+			if !run {
+				continue
+			}
+			d.checks(ctx, s, it, st, d.primaryLedger(), fallback)
 		case st.Command != "" && !st.Performed() && d.reconcilePolicy(s, it):
 			continue
 		case st.Performed() && !st.Worktree:
 			d.hold(it, "an agent station that writes no tree presents with satelle attach, which is not built yet")
 		case st.Performed():
-			if _, _, err := d.memberPlace(it.Member); err != nil {
+			checkout, root, err := d.memberPlace(it.Member)
+			if err != nil {
 				weighed = true
 				if primary {
 					d.holdUnplaced(pol, it, err)
 				}
 				continue
+			}
+			if primary && it.Lease == nil && !it.Run.Unresolved() && it.Git != nil {
+				blocked, err := gitx.CheckWorktree(checkout, root, it.ID, it.Git.Pushed)
+				if err != nil {
+					weighed = true
+					d.wait(it, "the story's worktree cannot be checked against the recorded tip: "+err.Error())
+					continue
+				}
+				if blocked != nil {
+					weighed = true
+					d.holdBlocked(it, blocked)
+					continue
+				}
 			}
 			if !slot(it) {
 				continue // queued: the concurrency limit is reached
@@ -897,7 +923,7 @@ func (d *Driver) wait(it *factory.Item, cause string) {
 
 const admitWait = 5 * time.Second
 
-func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item, st kernel.Station) {
+func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item, st kernel.Station, ledger Ledger, fallback string) {
 	if w := it.CheckWait; w != nil && w.Gate != "" {
 		d.mu.Lock()
 		last := d.tried[it.ID]
@@ -923,7 +949,11 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 	queued, finished := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	run := gate.WithQueued(ctx, func() { once.Do(func() { close(queued) }) })
-	l := &holdingLedger{Ledger: d.primaryLedger(), d: d, station: it.Station}
+	if fallback != "" {
+		run = gate.WithFallback(run, fallback)
+		d.logf("%s: %s", it.ID, fallback)
+	}
+	l := &holdingLedger{Ledger: ledger, d: d, station: it.Station}
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
@@ -1474,6 +1504,10 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 	}
 	main := cmp.Or(pol.Members[it.Member].Main, "main")
 	w, err := gitx.EnsureWorktree(checkout, root, id, main, it.Git.Pushed)
+	if blocked := (*gitx.WorktreeBlocked)(nil); errors.As(err, &blocked) {
+		abandon(factory.LapseBlocked, "the story's worktree cannot be prepared: "+err.Error(), d.blockedEvidence(it, blocked))
+		return
+	}
 	if err != nil {
 		fail("the worktree cannot be prepared: " + err.Error())
 		return
@@ -1799,6 +1833,22 @@ func (d *Driver) memberPlace(member string) (string, string, error) {
 		return "", "", fmt.Errorf("member %s has no checkout or worktree root on this host; run %s", member, fix)
 	}
 	return m.Checkout, m.Worktrees, nil
+}
+
+func (d *Driver) blockedEvidence(it *factory.Item, b *gitx.WorktreeBlocked) map[string]any {
+	return map[string]any{"member": it.Member, "host": d.Host, "worktree": b.Path, "recorded": b.Recorded, "blocked": b.Cause, "paths": b.Paths}
+}
+
+func (d *Driver) holdBlocked(it *factory.Item, b *gitx.WorktreeBlocked) {
+	why := "the story's worktree cannot be prepared: " + b.Error()
+	wrote, err := d.primaryLedger().LaunchHold(it.ID, it.Station, why, d.blockedEvidence(it, b))
+	switch {
+	case d.fencedOut(err):
+	case err != nil:
+		d.logf("%s: hold at %s: %v", it.ID, it.Station, err)
+	case wrote:
+		d.logf("%s: held at %s: %s", it.ID, it.Station, why)
+	}
 }
 
 func (d *Driver) holdUnplaced(pol *policy.Policy, it *factory.Item, err error) {
