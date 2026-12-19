@@ -50,12 +50,9 @@ type recorder struct {
 	out   []Sample
 }
 
-func (r *recorder) time(ctx context.Context, who, kind string, allowance time.Duration, call func() error) error {
+func (r *recorder) time(who, kind string, allowance time.Duration, call func() error) error {
 	at := time.Now()
 	err := call()
-	if err != nil && ctx.Err() != nil {
-		return ctx.Err()
-	}
 	s := Sample{Who: who, Kind: kind, At: at.Sub(r.start), Took: time.Since(at), Allowance: allowance}
 	if err != nil {
 		s.Err = err.Error()
@@ -88,7 +85,9 @@ func Drive(ctx context.Context, url string, tokens Tokens, stories []string, l L
 	var wg sync.WaitGroup
 	follow := func(who string, c *hub.Client, from uint64, pull bool) {
 		defer wg.Done()
-		follower(run, rec, who, c, from, pull, l.Wait)
+		follower(ctx, run, rec, who, from, pull, l.Wait, func(ctx context.Context, head uint64, wait int) (hub.Reply, error) {
+			return c.EventsFold(ctx, head, wait, hub.FoldActive)
+		})
 	}
 	wg.Add(1)
 	go follow("driver", driver, claim.Position.Head.Seq, false)
@@ -110,10 +109,13 @@ func Drive(ctx context.Context, url string, tokens Tokens, stories []string, l L
 		select {
 		case <-run.Done():
 			wg.Wait()
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			return rec.out, nil
 		case <-renew.C:
-			_ = rec.time(run, "driver", KindRenew, 0, func() error {
-				_, err := driver.Command(run, hub.Command{Op: factory.OpDriverRenew, Epoch: epoch, Driver: &factory.DriverClaim{Host: "load-host"}})
+			_ = rec.time("driver", KindRenew, 0, func() error {
+				_, err := driver.Command(ctx, hub.Command{Op: factory.OpDriverRenew, Epoch: epoch, Driver: &factory.DriverClaim{Host: "load-host"}})
 				return err
 			})
 		case <-command.C:
@@ -126,30 +128,32 @@ func Drive(ctx context.Context, url string, tokens Tokens, stories []string, l L
 				rm = tag
 			}
 			n++
-			_ = rec.time(run, "driver", KindCommand, 0, func() error {
-				_, err := driver.Command(run, hub.Command{Op: factory.OpStoryTag, Item: stories[i], Add: add, Remove: rm})
+			_ = rec.time("driver", KindCommand, 0, func() error {
+				_, err := driver.Command(ctx, hub.Command{Op: factory.OpStoryTag, Item: stories[i], Add: add, Remove: rm})
 				return err
 			})
 		}
 	}
 }
 
-func follower(ctx context.Context, rec *recorder, who string, c *hub.Client, head uint64, pull bool, wait time.Duration) {
+type fold func(ctx context.Context, head uint64, wait int) (hub.Reply, error)
+
+func follower(ctx, run context.Context, rec *recorder, who string, head uint64, pull bool, wait time.Duration, events fold) {
 	seconds := int(wait / time.Second)
-	for ctx.Err() == nil {
+	for run.Err() == nil {
 		kind, allowance, w := KindPoll, wait, seconds
 		if pull {
 			kind, allowance, w = KindPage, 0, 0
 		}
 		var rep hub.Reply
-		err := rec.time(ctx, who, kind, allowance, func() error {
+		err := rec.time(who, kind, allowance, func() error {
 			var err error
-			rep, err = c.EventsFold(ctx, head, w, hub.FoldActive)
+			rep, err = events(ctx, head, w)
 			return err
 		})
 		if err != nil {
 			select {
-			case <-ctx.Done():
+			case <-run.Done():
 			case <-time.After(time.Second):
 			}
 			continue

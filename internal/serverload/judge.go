@@ -26,25 +26,31 @@ type Result struct {
 	First       time.Duration `json:"first_minute_median_ns"`
 	Last        time.Duration `json:"last_minute_median_ns"`
 	MemoryPeak  int64         `json:"memory_peak_bytes"`
+	MemoryReads int           `json:"memory_reads"`
 	OOMKills    int           `json:"oom_kills"`
 	Breaches    []string      `json:"breaches"`
 	Summary     string        `json:"notes"`
+
+	memoryMisses int
 }
 
 func (r *Result) Seeded(err error, mem Memory, running bool) {
-	r.MemoryPeak, r.OOMKills = max(r.MemoryPeak, mem.Peak), max(r.OOMKills, mem.OOMKills)
+	reads, misses := r.observe(mem)
 	if err != nil {
 		r.Breaches = append(r.Breaches, fmt.Sprintf("seed: the seed of %d events and %s failed: %v", r.Events, mib(r.SeedBytes), err))
 	}
-	r.memory(running, "seed")
+	r.memory(running, "seed", reads, misses, mem.Miss)
 }
 
 func (r *Result) Served(samples []Sample, l Limits, mem Memory, running bool) {
-	r.MemoryPeak, r.OOMKills = max(r.MemoryPeak, mem.Peak), max(r.OOMKills, mem.OOMKills)
+	reads, misses := r.observe(mem)
 	r.Run, r.Requests = l.Run, len(samples)
 	var commands []time.Duration
 	var firstErr string
 	for _, s := range samples {
+		if d := s.Latency(); d > r.Max {
+			r.Max, r.MaxRequest = d, fmt.Sprintf("%s %s at %s", s.Who, s.Kind, s.At.Round(time.Second))
+		}
 		if s.Err != "" {
 			r.Errors++
 			if firstErr == "" {
@@ -54,9 +60,6 @@ func (r *Result) Served(samples []Sample, l Limits, mem Memory, running bool) {
 		}
 		if s.Kind == KindCommand {
 			commands = append(commands, s.Took)
-		}
-		if d := s.Latency(); d > r.Max {
-			r.Max, r.MaxRequest = d, fmt.Sprintf("%s %s at %s", s.Who, s.Kind, s.At.Round(time.Second))
 		}
 	}
 	r.Commands = len(commands)
@@ -75,19 +78,34 @@ func (r *Result) Served(samples []Sample, l Limits, mem Memory, running bool) {
 	if r.Max > l.Max {
 		r.Breaches = append(r.Breaches, fmt.Sprintf("max: %s took %s beyond its wait, over the limit of %s for any request", r.MaxRequest, ms(r.Max), ms(l.Max)))
 	}
-	if r.First > 0 && float64(r.Last) > float64(r.First)*(1+l.Drift) {
+	switch {
+	case r.First == 0 || r.Last == 0:
+		r.Breaches = append(r.Breaches, fmt.Sprintf("drift: the driver completed no request in the first or the last %s (medians %s and %s), so its drift against the limit of %.0f%% is unknown",
+			window, ms(r.First), ms(r.Last), 100*l.Drift))
+	case float64(r.Last) > float64(r.First)*(1+l.Drift):
 		r.Breaches = append(r.Breaches, fmt.Sprintf("drift: the median of the last %s is %s, %.0f%% over the first %s's %s, over the limit of %.0f%%",
 			window, ms(r.Last), 100*(float64(r.Last)/float64(r.First)-1), window, ms(r.First), 100*l.Drift))
 	}
-	r.memory(running, "traffic")
+	r.memory(running, "traffic", reads, misses, mem.Miss)
 }
 
-func (r *Result) memory(running bool, phase string) {
+func (r *Result) observe(mem Memory) (reads, misses int) {
+	reads, misses = mem.Samples-r.MemoryReads, mem.Misses-r.memoryMisses
+	r.MemoryPeak, r.OOMKills = max(r.MemoryPeak, mem.Peak), max(r.OOMKills, mem.OOMKills)
+	r.MemoryReads, r.memoryMisses = mem.Samples, mem.Misses
+	return reads, misses
+}
+
+func (r *Result) memory(running bool, phase string, reads, misses int, miss string) {
 	switch {
 	case r.OOMKills > 0:
 		r.Breaches = append(r.Breaches, fmt.Sprintf("memory: satelle-server was killed out of memory during the %s, over its limit of %s", phase, mib(r.MemoryLimit)))
 	case !running:
 		r.Breaches = append(r.Breaches, fmt.Sprintf("memory: satelle-server stopped during the %s", phase))
+	case reads == 0:
+		r.Breaches = append(r.Breaches, fmt.Sprintf("memory: no reading of satelle-server's memory was taken during the %s, so it is not known to stay under its limit of %s; the last failed read: %s", phase, mib(r.MemoryLimit), orNone(miss)))
+	case misses > 0:
+		r.Breaches = append(r.Breaches, fmt.Sprintf("memory: %d of %d readings of satelle-server's memory failed during the %s, so it is not known to stay under its limit of %s; the last: %s", misses, reads+misses, phase, mib(r.MemoryLimit), orNone(miss)))
 	case r.MemoryPeak >= r.MemoryLimit:
 		r.Breaches = append(r.Breaches, fmt.Sprintf("memory: satelle-server's memory peaked at %s, not under its limit of %s", mib(r.MemoryPeak), mib(r.MemoryLimit)))
 	}
@@ -125,6 +143,13 @@ func median(samples []Sample, from, to time.Duration) time.Duration {
 		}
 	}
 	return percentile(d, 50)
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
 }
 
 func ms(d time.Duration) string { return d.Round(time.Millisecond).String() }

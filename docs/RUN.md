@@ -153,20 +153,26 @@ It needs docker and Go, nothing else, and runs the same way on a host
 - It inits a blank ledger and seeds the generated one over it, as `satelle
   hub seed URL --replace-blank` does. The seed must succeed with
   satelle-server's anonymous memory (its cgroup's `anon`, read every second)
-  under its limit and no out-of-memory kill.
+  under its limit and no out-of-memory kill. A phase in which no reading was
+  taken, or a reading failed, breaks the memory limit, since its peak is
+  then unknown.
 - For 10 minutes a simulated driver keeps one long poll, renews the driver
   lease every 30 s and sends a command every 2 s, while two simulated TUIs
   pull the whole ledger and then long-poll. The 95th percentile of commands
   must be under 1 s, no request may take more than 5 s (a long poll beyond
   its 25 s wait), no request may fail, and the median of the driver's
   requests in the last minute may be no more than 50% over the first
-  minute's.
+  minute's; a minute in which the driver completed no request breaks that
+  limit too. When the 10 minutes end no new request starts, and the requests
+  still in flight run to their answer or failure and are judged with the
+  rest.
 
 A broken limit fails the test with a line naming the limit, which the `load`
 job also prints as an error annotation. Every run writes its record to
 the file `SERVER_LOAD_RECORD` names: the commit, the ledger's size, the
 seed's time, the commands' p50, p95 and slowest request, the minute
-medians and satelle-server's memory peak. The release attaches it as
+medians and satelle-server's memory peak with the number of readings it
+was taken from. The release attaches it as
 `server-load.json` and puts its summary in the notes, so a regression
 between releases shows in their records.
 

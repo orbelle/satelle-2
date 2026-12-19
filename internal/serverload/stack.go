@@ -54,6 +54,8 @@ type Stack struct {
 	peak     int64
 	ooms     int
 	sampled  int
+	misses   int
+	miss     string
 	stopped  chan struct{}
 	sampling sync.WaitGroup
 }
@@ -269,12 +271,14 @@ type Memory struct {
 	Peak     int64
 	OOMKills int
 	Samples  int
+	Misses   int
+	Miss     string
 }
 
 func (s *Stack) Memory() Memory {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Memory{Peak: s.peak, OOMKills: s.ooms, Samples: s.sampled}
+	return Memory{Peak: s.peak, OOMKills: s.ooms, Samples: s.sampled, Misses: s.misses, Miss: s.miss}
 }
 
 func (s *Stack) sample() {
@@ -296,10 +300,12 @@ func (s *Stack) read() {
 	defer cancel()
 	out, err := s.cgroupFiles(ctx)
 	if err != nil {
-		if killed, _ := docker(ctx, "inspect", "-f", "{{.State.OOMKilled}}", s.server); killed == "true" {
-			s.mu.Lock()
+		killed, _ := docker(ctx, "inspect", "-f", "{{.State.OOMKilled}}", s.server)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.misses, s.miss = s.misses+1, err.Error()
+		if killed == "true" {
 			s.ooms = max(s.ooms, 1)
-			s.mu.Unlock()
 		}
 		return
 	}
