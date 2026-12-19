@@ -725,8 +725,14 @@ func (d *Driver) sweep(ctx context.Context) error {
 				}
 				continue
 			}
-			if primary && it.Lease == nil && it.Git != nil {
-				if blocked, err := gitx.CheckWorktree(checkout, root, it.ID, it.Git.Pushed); err == nil && blocked != nil {
+			if primary && it.Lease == nil && !it.Run.Unresolved() && it.Git != nil {
+				blocked, err := gitx.CheckWorktree(checkout, root, it.ID, it.Git.Pushed)
+				if err != nil {
+					weighed = true
+					d.wait(it, "the story's worktree cannot be checked against the recorded tip: "+err.Error())
+					continue
+				}
+				if blocked != nil {
 					weighed = true
 					d.holdBlocked(it, blocked)
 					continue
@@ -1477,8 +1483,7 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 	main := cmp.Or(pol.Members[it.Member].Main, "main")
 	w, err := gitx.EnsureWorktree(checkout, root, id, main, it.Git.Pushed)
 	if blocked := (*gitx.WorktreeBlocked)(nil); errors.As(err, &blocked) {
-		abandon(factory.LapseEnded, "the worktree cannot be prepared: "+err.Error(), blockedEvidence(it, blocked))
-		d.holdBlocked(it, blocked)
+		abandon(factory.LapseBlocked, "the story's worktree cannot be prepared: "+err.Error(), d.blockedEvidence(it, blocked))
 		return
 	}
 	if err != nil {
@@ -1807,13 +1812,13 @@ func (d *Driver) memberPlace(member string) (string, string, error) {
 	return m.Checkout, m.Worktrees, nil
 }
 
-func blockedEvidence(it *factory.Item, b *gitx.WorktreeBlocked) map[string]any {
-	return map[string]any{"member": it.Member, "worktree": b.Path, "recorded": b.Recorded, "blocked": b.Cause, "paths": b.Paths}
+func (d *Driver) blockedEvidence(it *factory.Item, b *gitx.WorktreeBlocked) map[string]any {
+	return map[string]any{"member": it.Member, "host": d.Host, "worktree": b.Path, "recorded": b.Recorded, "blocked": b.Cause, "paths": b.Paths}
 }
 
 func (d *Driver) holdBlocked(it *factory.Item, b *gitx.WorktreeBlocked) {
 	why := "the story's worktree cannot be prepared: " + b.Error()
-	wrote, err := d.primaryLedger().LaunchHold(it.ID, it.Station, why, blockedEvidence(it, b))
+	wrote, err := d.primaryLedger().LaunchHold(it.ID, it.Station, why, d.blockedEvidence(it, b))
 	switch {
 	case d.fencedOut(err):
 	case err != nil:

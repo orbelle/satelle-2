@@ -194,12 +194,15 @@ func (d *Driver) releaseLaunchHold(pol *policy.Policy, it *factory.Item) {
 		Depends string
 		Member  string
 		Blocked string
+		Host    *string
 	}
 	if json.Unmarshal([]byte(it.Hold.Evidence), &ev) != nil {
 		return
 	}
 	if ev.Blocked != "" {
-		d.releaseBlocked(it, ev.Member)
+		if ev.Host == nil || *ev.Host == d.Host {
+			d.releaseBlocked(it, ev.Member)
+		}
 		return
 	}
 	if ev.Depends == "" {

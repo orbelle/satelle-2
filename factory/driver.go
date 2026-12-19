@@ -33,6 +33,7 @@ const (
 const (
 	LapseExpired = "lapsed" // the lease expired unrenewed
 	LapseEnded   = "ended"  // the session ended without satelle done
+	LapseBlocked = "blocked"
 )
 
 // Lapse ends a dispatched (non-interactive) lease whose session is gone:
@@ -56,7 +57,7 @@ func (f *Factory) Lapse(id string, epoch uint64, cause string, redispatch int, e
 		if cause == LapseExpired && it.Lease.Until > now {
 			return fmt.Errorf("%s epoch %d is live until %s", id, epoch, time.UnixMilli(it.Lease.Until).UTC().Format(time.RFC3339))
 		}
-		if cause != LapseExpired && cause != LapseEnded {
+		if cause != LapseExpired && cause != LapseEnded && cause != LapseBlocked {
 			return fmt.Errorf("unknown lapse cause %q", cause)
 		}
 		count := s.lapses(it) + 1
@@ -69,6 +70,12 @@ func (f *Factory) Lapse(id string, epoch uint64, cause string, redispatch int, e
 		it.Lease = nil
 		it.Git.pending("")
 		s.recordEpoch("satelle", OpLapse, id, it.Station, epoch, mustJSON(ev))
+		if cause == LapseBlocked && s.Policy != nil {
+			why, _ := evidence["reason"].(string)
+			s.launchHold(it, it.Station, why, evidence)
+			held = true
+			return nil
+		}
 		if count <= redispatch {
 			return nil
 		}

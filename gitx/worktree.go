@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -190,6 +191,13 @@ func CheckWorktree(checkout, root, item, recorded string) (*WorktreeBlocked, err
 	if err != nil || top != physical(path) || Branch(top) != branch {
 		return nil, nil
 	}
+	common, err := CommonDir(checkout)
+	if err != nil {
+		return nil, fmt.Errorf("member checkout %s: %w", checkout, err)
+	}
+	if c, err := CommonDir(top); err != nil || c != common {
+		return nil, nil
+	}
 	if !HasCommit(top, recorded) {
 		_, _ = Run(checkout, "fetch", "--quiet", "--no-tags", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch)
 		if !HasCommit(top, recorded) {
@@ -223,11 +231,13 @@ func blockedBy(checkout, top, item, branch, recorded string) (*WorktreeBlocked, 
 	}
 	if !behind {
 		blocked.Cause = BlockedDiverged
-		names, err := Raw(top, nil, "diff", "--name-only", "-z", recorded+"...HEAD")
+		names, err := Raw(top, nil, "log", "--format=", "--name-only", "-z", recorded+"..HEAD")
 		if err != nil {
 			return nil, err
 		}
-		blocked.Paths = strings.FieldsFunc(string(names), func(r rune) bool { return r == 0 })
+		paths := strings.FieldsFunc(string(names), func(r rune) bool { return r == 0 })
+		slices.Sort(paths)
+		blocked.Paths = slices.Compact(paths)
 		return blocked, nil
 	}
 	return nil, nil

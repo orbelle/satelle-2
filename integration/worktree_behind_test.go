@@ -110,8 +110,8 @@ func TestWorktreeBehindAC2AWorktreeWithCommitsTheRecordedTipLacksIsLeftAndTheSto
 }
 
 type blockedEvidence struct {
-	Why, Blocked, Worktree string
-	Paths                  []string
+	Why, Blocked, Worktree, Host string
+	Paths                        []string
 }
 
 func blockedHold(t *testing.T, it *factory.Item) blockedEvidence {
@@ -218,5 +218,65 @@ func TestWorktreeBehindAC2AWorktreeWithCommitsTheRecordedTipLacksHoldsTheStoryAt
 	}
 	if head := strings.TrimSpace(git(t, tree, "rev-parse", "HEAD")); head != local {
 		t.Fatalf("the diverged worktree moved to %s", head)
+	}
+}
+
+func TestWorktreeBehindAC2AStandbysSessionAfterAPriorLapseHoldsTheStoryWithTheCauseAndPathsNotAsAbandoned(t *testing.T) {
+	t.Parallel()
+	j := newJoinedHub(t)
+	a, b := j.leased(j.machine(t, "machine-a")), j.leased(j.machine(t, "machine-b"))
+	a.d.Installed = func([]string) bool { return false }
+	id := j.x.story(t, "blocked on the standby", "work")
+	j.sweepUntil(t, a, id+" at code", func(s *factory.State) bool { return s.Items[id].Station == "code" })
+	here, err := gitx.EnsureWorktree(b.dir, b.dir+"-wt", id, "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := strings.TrimSpace(git(t, here.Path, "rev-parse", "HEAD"))
+	elsewhere := filepath.Join(filepath.Dir(j.x.repo), "elsewhere")
+	git(t, filepath.Dir(j.x.repo), "clone", "-q", filepath.Join(filepath.Dir(j.x.repo), "origin.git"), elsewhere)
+	git(t, elsewhere, "switch", "-q", "-c", gitx.StoryBranch(id))
+	writeFile(t, filepath.Join(elsewhere, "advanced.txt"), "advanced elsewhere\n")
+	git(t, elsewhere, "add", "advanced.txt")
+	git(t, elsewhere, "commit", "-q", "-m", "advanced elsewhere")
+	rev := strings.TrimSpace(git(t, elsewhere, "rev-parse", "HEAD"))
+	git(t, elsewhere, "push", "-q", "origin", gitx.StoryBranch(id))
+	claimed, err := j.f.Claim("claude", factory.Claim{Item: id, Selection: `{"chosen":"claude"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	epoch := claimed.Lease.Epoch
+	if err := j.f.Push("claude", id, epoch, "", rev); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.f.PushConfirmed("claude", id, epoch, rev); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := j.f.Lapse(id, epoch, factory.LapseEnded, 1, nil); err != nil || held {
+		t.Fatalf("the prior lapse: %v %v", held, err)
+	}
+	writeFile(t, filepath.Join(here.Path, "notes.txt"), "written on the standby\n")
+	s := j.sweepUntil(t, b, id+" held by the standby's session", func(s *factory.State) bool { return s.Items[id].Hold != nil })
+	it := s.Items[id]
+	if it.Hold.Obligation != factory.LaunchFailed || it.Station != "code" || it.Lease != nil || len(hubEvents(s, id, factory.OpFault)) != 0 {
+		t.Fatalf("%s at %s held %+v, lease %+v, faults %+v\n%s", id, it.Station, it.Hold, it.Lease, hubEvents(s, id, factory.OpFault), b.log.String())
+	}
+	if claims := hubEvents(s, id, factory.OpClaim); len(claims) != 2 || claims[1].Actor != b.principal {
+		t.Fatalf("the standby did not claim the story: %+v", claims)
+	}
+	ev := blockedHold(t, it)
+	if ev.Blocked != gitx.BlockedUncommitted || ev.Worktree != here.Path || ev.Host != b.name || !slices.Equal(ev.Paths, []string{"notes.txt"}) || !strings.Contains(ev.Why, "notes.txt") {
+		t.Fatalf("hold evidence %s", it.Hold.Evidence)
+	}
+	if head := strings.TrimSpace(git(t, here.Path, "rev-parse", "HEAD")); head != before {
+		t.Fatalf("the dirty worktree moved to %s", head)
+	}
+	if status := strings.TrimSpace(git(t, here.Path, "status", "--porcelain")); status != "?? notes.txt" {
+		t.Fatalf("the worktree changed: %q", status)
+	}
+	a.sweep(t, t.Context())
+	b.sweep(t, t.Context())
+	if s := j.state(t); s.Items[id].Hold == nil || len(hubEvents(s, id, factory.OpHoldReleased)) != 0 {
+		t.Fatalf("the primary released the hold of the standby's worktree it cannot see: %+v\n%s", s.Items[id].Hold, a.log.String())
 	}
 }

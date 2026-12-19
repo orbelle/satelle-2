@@ -695,8 +695,18 @@ func (d *Driver) abandoner(id string, epoch uint64, redispatch int) func(cause, 
 		}
 		held, err := d.Factory.Lapse(id, epoch, cause, redispatch, extra)
 		switch {
+		case err != nil && cause == factory.LapseBlocked && !errors.Is(err, factory.ErrFenced):
+			d.logf("%s: epoch %d: %s; the hold was refused (%v), so the lease ends as a lapse", id, epoch, why, err)
+			switch held, err := d.Factory.Lapse(id, epoch, factory.LapseEnded, redispatch, extra); {
+			case err != nil:
+				d.logf("%s: epoch %d: %s (%v)", id, epoch, why, err)
+			case held:
+				d.logf("%s: epoch %d: %s; held as abandoned", id, epoch, why)
+			}
 		case err != nil:
 			d.logf("%s: epoch %d: %s (%v)", id, epoch, why, err)
+		case held && cause == factory.LapseBlocked:
+			d.logf("%s: epoch %d: %s; held", id, epoch, why)
 		case held:
 			d.logf("%s: epoch %d: %s; held as abandoned", id, epoch, why)
 		default:

@@ -465,3 +465,33 @@ func TestCheckWorktreeAC2NamesWhatBlocksAndNeverMovesTheWorktree(t *testing.T) {
 		t.Fatalf("a story with no worktree is reported as blocked: %v %v", blocked, err)
 	}
 }
+
+func TestCheckWorktreeAC2LeavesAWorktreeOfAnotherRepositoryToEnsureWorktreeToRefuse(t *testing.T) {
+	checkout, root, id, behind, recorded, w := storyBehind(t)
+	git(t, checkout, "worktree", "remove", "--force", w.Path)
+	other := filepath.Join(filepath.Dir(checkout), "other")
+	git(t, other, "switch", "-q", "main")
+	git(t, other, "worktree", "add", "-q", "-B", StoryBranch(id), w.Path, behind)
+	writeFile(t, filepath.Join(w.Path, "README.md"), "edited\n")
+	if blocked, err := CheckWorktree(checkout, root, id, recorded); err != nil || blocked != nil {
+		t.Fatalf("a worktree of another repository is reported as this member's: %+v %v", blocked, err)
+	}
+	_, err := EnsureWorktree(checkout, root, id, "main", recorded)
+	var blocked *WorktreeBlocked
+	if err == nil || errors.As(err, &blocked) || !strings.Contains(err.Error(), "another repository") {
+		t.Fatalf("the repository mismatch is not reported: %v", err)
+	}
+}
+
+func TestCheckWorktreeAC2NamesThePathsOfAWorktreeSharingNoHistoryWithTheRecordedTip(t *testing.T) {
+	checkout, root, id, _, recorded, w := storyBehind(t)
+	orphan := git(t, w.Path, "commit-tree", "HEAD^{tree}", "-m", "orphan")
+	git(t, w.Path, "reset", "-q", "--hard", orphan)
+	blocked, err := CheckWorktree(checkout, root, id, recorded)
+	if err != nil || blocked == nil || blocked.Cause != BlockedDiverged || !reflect.DeepEqual(blocked.Paths, []string{"README.md"}) {
+		t.Fatalf("a worktree with no merge base is not reported with its paths: %+v %v", blocked, err)
+	}
+	if head := git(t, w.Path, "rev-parse", "HEAD"); head != orphan {
+		t.Fatalf("the check moved the worktree to %s", head)
+	}
+}

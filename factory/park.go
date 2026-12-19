@@ -202,17 +202,7 @@ func (f *Factory) LaunchHold(id, station, why string, detail map[string]any) (bo
 		if it == nil || !active(it) || it.Station != station || it.Hold != nil || it.Lease != nil || s.Policy == nil {
 			return errUnchanged
 		}
-		evidence := map[string]any{}
-		for k, v := range detail {
-			evidence[k] = v
-		}
-		evidence["cause"], evidence["why"] = LaunchFailed, why
-		role := s.Policy.Workflows[it.Workflow].Stations[station].Role
-		it.Hold = &Hold{Station: station, Obligation: LaunchFailed, Evidence: mustJSON(evidence), Role: role,
-			Recovery: "fix the launch (install the agent's executable, or change its launch through a process item); serve resumes " + id +
-				" when the applied policy, the satelle binary or the agent's executable changes, or a person runs satelle unpark " + id}
-		it.CheckWait = nil
-		s.record("satelle", OpHold, id, station, it.Hold.Evidence)
+		s.launchHold(it, station, why, detail)
 		wrote = true
 		return nil
 	})
@@ -220,6 +210,20 @@ func (f *Factory) LaunchHold(id, station, why string, detail map[string]any) (bo
 		err = nil
 	}
 	return wrote, err
+}
+
+func (s *State) launchHold(it *Item, station, why string, detail map[string]any) {
+	evidence := map[string]any{}
+	for k, v := range detail {
+		evidence[k] = v
+	}
+	evidence["cause"], evidence["why"] = LaunchFailed, why
+	role := s.Policy.Workflows[it.Workflow].Stations[station].Role
+	it.Hold = &Hold{Station: station, Obligation: LaunchFailed, Evidence: mustJSON(evidence), Role: role,
+		Recovery: "fix the launch (install the agent's executable, or change its launch through a process item); serve resumes " + it.ID +
+			" when the applied policy, the satelle binary or the agent's executable changes, or a person runs satelle unpark " + it.ID}
+	it.CheckWait = nil
+	s.record("satelle", OpHold, it.ID, station, it.Hold.Evidence)
 }
 
 // ReleaseLaunchHold releases a launch hold (LaunchHold) the driver found
