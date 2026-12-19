@@ -566,7 +566,7 @@ func (s *Store) Commit(expected factory.Head, events []factory.Event, state *fac
 		if state != nil {
 			factoryID = cmp.Or(factoryID, state.HubID)
 		}
-		s.db.logf("ledger: refused a commit to factory %s by the command (%s): %v", factoryID, strings.Join(ops, ", "), err)
+		s.db.logf("ledger: refused a commit to factory %s by the command (%s): %v", factoryID, cmp.Or(strings.Join(ops, ", "), "no event"), err)
 		return err
 	}
 	if len(events) == 0 {

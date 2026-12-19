@@ -93,7 +93,7 @@ func TestACommitRefusedForASealThatDoesNotMatchIsLogged(t *testing.T) {
 	if err := store.Commit(factory.HeadOf(s.Events), nil, next); err == nil {
 		t.Fatal("a state whose seal does not match was committed")
 	}
-	if warned := logged(); !strings.Contains(warned, "refused a commit to factory "+store.ID()) || !strings.Contains(warned, "does not match the seal") {
+	if warned := logged(); !strings.Contains(warned, "refused a commit to factory "+store.ID()+" by the command (no event)") || !strings.Contains(warned, "does not match the seal") {
 		t.Fatalf("the refusal was not logged naming the factory and the reason: %q", warned)
 	}
 }
