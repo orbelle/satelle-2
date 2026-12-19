@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestMakeCheckRunsTheRaceDetectorWithinFifteenMinutes(t *testing.T) {
+func TestAC1MakeCheckRunsNoRaceDetectorAndFinishesWithinFifteenMinutes(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile(filepath.Join("..", "Makefile"))
 	if err != nil {
