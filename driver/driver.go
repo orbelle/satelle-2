@@ -118,6 +118,8 @@ type Driver struct {
 	Once         bool
 	Scratch      string
 	TrimEvery    time.Duration
+	GH           string
+	CheckEvery   time.Duration
 
 	mu            sync.Mutex
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
@@ -135,6 +137,7 @@ type Driver struct {
 	improving     map[string]bool
 	improveTried  map[string]time.Time
 	token         string
+	checkRuns     checkWatch
 	wg            sync.WaitGroup
 	// draining is set by Drain: no new work is started, and Serve returns
 	// once what runs has finished; wake ends Serve's wait between sweeps.
@@ -517,6 +520,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 	if primary {
 		d.dropFinishedStoryFiles(s)
 		defer d.train(ctx)
+		defer d.watchChecks(ctx, pol)
 	}
 	redispatch := cmp.Or(pol.Driver.Redispatch, 1)
 	now := f.Now().UnixMilli()

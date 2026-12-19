@@ -144,6 +144,25 @@ instead.
   passed on and the merge commits on main since. A passing run closes it.
   Raising a factory story from that issue is still done by hand.
 
+## GitHub checks as a factory signal
+
+A member names the GitHub Actions workflows whose runs the factory watches
+in `checks`, beside its origin on github.com:
+
+    [members.app]
+    origin = "git@github.com:owner/app.git"
+    checks = ["Regression", "Native platform checks", "Release"]
+
+The primary driver reads, every five minutes and through `gh`, the latest
+completed run of each such workflow on the member's main and on each of its
+open pull requests. A failed run (failure, timed out or startup failure) is
+recorded once as a `check.run` event with its run URL, commit and the
+failing tests from the run's failed log, and `satelle status --attention`
+lists it (kind `check`) until a later run of that workflow on that branch
+passes or the pull request closes, both recorded as `check.run` too. When
+`gh` is not signed in on the host the driver says so once in its log and
+goes on with its sweep; it reads the runs again once `gh` is signed in.
+
 `make check` runs the same suite locally (see
 [Checking a revision with make check](#checking-a-revision-with-make-check)).
 
