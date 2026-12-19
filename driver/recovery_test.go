@@ -1,7 +1,9 @@
 package driver
 
 import (
+	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,5 +99,41 @@ func TestAC1AndAC3ARerunStationReplacesItsEarlierResultsSoAStaleRejectionNeverBl
 	rec.Reviews = append(rec.Reviews, factory.CheckResult{Gate: "cold-review", Kind: "judge", Result: "pass", Mode: kernel.Enforce, Revision: rev, Reviews: attempt})
 	if len(rec.Checks) != 1 || len(rec.Reviews) != 1 || !rec.Passed() {
 		t.Fatalf("AC3: the rerun review left the stale rejection beside its pass: checks %+v reviews %+v", rec.Checks, rec.Reviews)
+	}
+}
+
+func TestAC1ARecoverySessionRunsAsItsAgentUnderTheItemNeverAsTheHostPerson(t *testing.T) {
+	env := RecoveryEnv("sto_1", "claude", "sto_1-recovery-1")
+	for _, want := range []string{"SATELLE_RECOVERY=sto_1", "SATELLE_ITEM=sto_1", "SATELLE_AGENT=claude", "SATELLE_SESSION=sto_1-recovery-1"} {
+		if !slices.Contains(env, want) {
+			t.Errorf("AC1: the recovery session's environment %v lacks %s", env, want)
+		}
+	}
+}
+
+func TestAC1OnlyACleanCommitOfASessionThatExitedZeroAndWasNotStoppedGoesToTheGates(t *testing.T) {
+	ok := factory.RecoverySession{Exit: 0, Revision: "abc"}
+	failed := factory.RecoverySession{Exit: 3, Revision: "abc"}
+	killed := factory.RecoverySession{Exit: -1, Revision: "abc"}
+	cases := []struct {
+		name    string
+		s       factory.RecoverySession
+		start   error
+		stopped error
+		clean   bool
+		want    bool
+	}{
+		{"committed", ok, nil, nil, true, true},
+		{"failed after committing", failed, nil, nil, true, false},
+		{"stopped after committing", ok, nil, context.Canceled, true, false},
+		{"killed after committing", killed, nil, context.Canceled, true, false},
+		{"not started", ok, errors.New("no launcher"), nil, true, false},
+		{"no commit", factory.RecoverySession{}, nil, nil, true, false},
+		{"dirty tree", ok, nil, nil, false, false},
+	}
+	for _, c := range cases {
+		if got := sessionCommitted(c.s, c.start, c.stopped, c.clean); got != c.want {
+			t.Errorf("AC1: %s: the gates run on it: %v, want %v", c.name, got, c.want)
+		}
 	}
 }

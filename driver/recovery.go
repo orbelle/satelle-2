@@ -451,7 +451,7 @@ func (r *Recovery) code(ctx context.Context, j *recoveryJournal, s *factory.Stat
 			return err
 		}
 	}
-	env := []string{"SATELLE_RECOVERY=" + r.Item, "SATELLE_SESSION=" + name}
+	env := RecoveryEnv(r.Item, sel.Chosen, name)
 	if vars.Settings != "" {
 		env = append(env, hook.SettingsEnv+"="+vars.Settings)
 	}
@@ -496,7 +496,8 @@ func (r *Recovery) code(ctx context.Context, j *recoveryJournal, s *factory.Stat
 		session.Revision = head
 	}
 	j.rec.Sessions = append(j.rec.Sessions, session)
-	if err == nil && session.Revision != "" && clean(path) {
+	cancelled := ctx.Err()
+	if sessionCommitted(session, err, cancelled, clean(path)) {
 		j.rec.Revision, j.rec.Checks, j.rec.Reviews, j.rec.Step = session.Revision, nil, nil, flow.Start
 	}
 	if saveErr := j.save(); saveErr != nil {
@@ -505,6 +506,10 @@ func (r *Recovery) code(ctx context.Context, j *recoveryJournal, s *factory.Stat
 	switch {
 	case err != nil:
 		return fmt.Errorf("session %d could not start: %w", epoch, err)
+	case cancelled != nil:
+		return fmt.Errorf("session %d (%s) was stopped: %w; its log is %s", epoch, sel.Chosen, cancelled, logPath)
+	case session.Exit != 0:
+		return fmt.Errorf("session %d (%s) failed with exit %d; its work is not checked; its log is %s", epoch, sel.Chosen, session.Exit, logPath)
 	case session.Revision == "":
 		return fmt.Errorf("session %d (%s) ended with exit %d and no commit on %s; its log is %s", epoch, sel.Chosen, session.Exit, j.rec.Branch, logPath)
 	case j.rec.Revision != session.Revision:
@@ -512,6 +517,14 @@ func (r *Recovery) code(ctx context.Context, j *recoveryJournal, s *factory.Stat
 	}
 	r.logf("session %d committed %s (exit %d)", epoch, short(session.Revision), session.Exit)
 	return nil
+}
+
+func RecoveryEnv(item, agent, session string) []string {
+	return []string{"SATELLE_RECOVERY=" + item, "SATELLE_ITEM=" + item, "SATELLE_AGENT=" + agent, "SATELLE_SESSION=" + session}
+}
+
+func sessionCommitted(s factory.RecoverySession, startErr, stopped error, clean bool) bool {
+	return startErr == nil && stopped == nil && s.Exit == 0 && s.Revision != "" && clean
 }
 
 func clean(path string) bool {

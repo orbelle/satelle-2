@@ -191,6 +191,14 @@ func TestAC5RecoveryRunsAStoryWithoutTheHubToAPullRequestTheOwnerMergesAndIsReco
 	if err != nil || !strings.Contains(string(prompt), "local recovery lease") || !strings.Contains(string(prompt), "approved by "+j.owner) {
 		t.Fatalf("AC1: the recovery session was not told it runs under a local lease approved by the owner: %v\n%s", err, prompt)
 	}
+	session := id + "-recovery-1"
+	agentEnv, err := os.ReadFile(filepath.Join(j.x.agentDir, "recovery-env-"+session))
+	if err != nil || !strings.Contains(string(agentEnv), "SATELLE_ITEM="+id+"\n") || !strings.Contains(string(agentEnv), "SATELLE_AGENT=claude\n") {
+		t.Fatalf("AC1: the recovery session does not run as its agent under the item: %v\n%s", err, agentEnv)
+	}
+	if served, err := os.ReadFile(filepath.Join(j.x.agentDir, "recovery-serve-"+session)); err != nil || !strings.Contains(string(served), "exit ") || !strings.Contains(string(served), "not an agent's act") {
+		t.Fatalf("AC1: the recovery agent ran satelle serve --recovery with the host person's authority: %v\n%s", err, served)
+	}
 	pr, err := os.ReadFile(filepath.Join(prDir, "pr-"+id))
 	if err != nil || !strings.Contains(string(pr), "SATELLE_BRANCH="+driver.RecoveryBranch(id)) || !strings.Contains(string(pr), "SATELLE_PR_ACTION=open") ||
 		!strings.Contains(string(pr), "SATELLE_SHA="+rec.Revision) {
