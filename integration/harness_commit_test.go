@@ -124,7 +124,7 @@ func TestPolicyApplyLeavesTheControlCheckoutClean(t *testing.T) {
 
 	// AC2: a policy change committed without its harness files is drift:
 	// validate exits non-zero naming each file and the repair.
-	writeFile(t, filepath.Join(wt, ".satelle", "satelle.toml"), toml("go test -race ./..."))
+	writeFile(t, filepath.Join(wt, ".satelle", "satelle.toml"), toml("go test -count=1 ./..."))
 	commitAll(wt, "policy without harness")
 	gitIn(c.root, "merge", "--ff-only", "-q", "story/sto_proc")
 	for _, dir := range []string{c.root, wt} {
@@ -167,7 +167,7 @@ func TestPolicyApplyLeavesTheControlCheckoutClean(t *testing.T) {
 	if out := c.satelle(nil, "policy", "apply", "main"); !strings.Contains(out, "applied policy "+fixed) || !strings.Contains(out, "nothing written") {
 		t.Fatalf("apply after the repair: %s", out)
 	}
-	if !strings.Contains(string(read(c.root, harness[0])), "Bash(go test -race ./...)") || porcelain() != "" {
+	if !strings.Contains(string(read(c.root, harness[0])), "Bash(go test -count=1 ./...)") || porcelain() != "" {
 		t.Fatalf("after the repair: %s", porcelain())
 	}
 	writeFile(t, filepath.Join(wt, "NOTES.md"), "again\n")

@@ -383,12 +383,12 @@ func TestStoryListAtTenThousandStoriesAC9(t *testing.T) {
 	if !strings.Contains(body, "<tr><td><a href=") {
 		t.Errorf("AC9: the filtered page is empty:\n%s", body)
 	}
-	t.Logf("AC9: 10000 stories, 100000 events: snapshot verified and index built at start in %s; first page %s, filtered page %s; live heap with the snapshot and index %.1f MiB (bounds x%d: the race detector instruments every access when built in)",
-		startup.Round(time.Millisecond), first.Round(time.Microsecond), filtered.Round(time.Microsecond), float64(m.HeapAlloc)/(1<<20), raceFactor)
-	if startup > 5*time.Second*raceFactor {
+	t.Logf("AC9: 10000 stories, 100000 events: snapshot verified and index built at start in %s; first page %s, filtered page %s; live heap with the snapshot and index %.1f MiB",
+		startup.Round(time.Millisecond), first.Round(time.Microsecond), filtered.Round(time.Microsecond), float64(m.HeapAlloc)/(1<<20))
+	if startup > 5*time.Second {
 		t.Errorf("AC9: start took %s", startup)
 	}
-	if first > 200*time.Millisecond*raceFactor || filtered > 200*time.Millisecond*raceFactor {
+	if first > 200*time.Millisecond || filtered > 200*time.Millisecond {
 		t.Errorf("AC9: first page %s, filtered page %s", first, filtered)
 	}
 	if !strings.Contains(e.logs.String(), "story index built in") {

@@ -175,7 +175,7 @@ func TestValidateCatchesBuildGapsHarnessRulesPlaceholdersAndApproval(t *testing.
 	// D5: compound/substituted station command fails validate before apply.
 	satPath := filepath.Join(project, "satelle.toml")
 	origSat := read(t, satPath)
-	writeFile(t, satPath, strings.Replace(origSat, `test = "go test -race -count=1 ./..."`, `test = "XDG_CACHE_HOME=$(mktemp -d) go test -race -count=1 ./..."`, 1))
+	writeFile(t, satPath, strings.Replace(origSat, `test = "go test -count=1 ./..."`, `test = "XDG_CACHE_HOME=$(mktemp -d) go test -count=1 ./..."`, 1))
 	out = c.expect(2, repo, "validate")
 	if !strings.Contains(out, "chains or substitutes commands") {
 		t.Fatalf("D5 expected harness-rule rejection:\n%s", out)

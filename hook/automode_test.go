@@ -19,7 +19,7 @@ func testPolicy(commands map[string]string, stations map[string]kernel.Station) 
 
 func TestGenerateFromStationsAndNamedCommands(t *testing.T) {
 	p := testPolicy(
-		map[string]string{"test": "go test -race ./...", "pr": "gh pr create --title {title} --base main", "unused": "make nothing"},
+		map[string]string{"test": "go test -count=1 ./...", "pr": "gh pr create --title {title} --base main", "unused": "make nothing"},
 		map[string]kernel.Station{
 			"code": {Commands: []string{"test"}},
 			"pr":   {Commands: []string{"pr", "test"}},
@@ -32,7 +32,7 @@ func TestGenerateFromStationsAndNamedCommands(t *testing.T) {
 	for _, e := range r.Allow {
 		rules = append(rules, e.Rule)
 	}
-	want := "Bash(go test -race ./...)|Bash(gh pr create --title * --base main)"
+	want := "Bash(go test -count=1 ./...)|Bash(gh pr create --title * --base main)"
 	if got := strings.Join(rules, "|"); got != want {
 		t.Fatalf("allow = %s, want %s", got, want)
 	}
@@ -113,7 +113,7 @@ func flowOf(p *policy.Policy, cmds ...string) {
 func TestRunnersCommandsFeedPermissions(t *testing.T) {
 	p := testPolicy(map[string]string{}, nil)
 	flowOf(p, "test", "vet")
-	p.Members["satelle-2"] = kernel.Member{DefaultWorkflow: "delivery", Commands: map[string]string{"test": "go test -race ./...", "vet": "go vet ./..."}}
+	p.Members["satelle-2"] = kernel.Member{DefaultWorkflow: "delivery", Commands: map[string]string{"test": "go test -count=1 ./...", "vet": "go vet ./..."}}
 	r, err := Generate(p, "git@example.com:other/repo.git")
 	if err != nil || len(r.Allow) != 2 {
 		t.Fatalf("expected both commands from the member: %+v %v", r.Allow, err)
