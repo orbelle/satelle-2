@@ -315,18 +315,42 @@ func sealed(s *State) bool { return sealedWith(s) > 0 }
 // sealedWith is the highest seal version the chain's store.seal events
 // record (one without a version is seal 1), 0 when none.
 func sealedWith(s *State) int {
-	version := 0
-	for _, e := range s.Events {
-		if e.Operation != OpSeal {
-			continue
-		}
-		var ev struct{ Seal int }
-		if json.Unmarshal([]byte(e.Evidence), &ev) != nil || ev.Seal == 0 {
-			ev.Seal = 1
-		}
-		version = max(version, ev.Seal)
+	return s.scanEvents().seal
+}
+
+type eventScan struct {
+	n      int
+	last   string
+	seal   int
+	anchor int
+}
+
+func (s *State) scanEvents() eventScan {
+	sc := s.scanned
+	if sc.n > len(s.Events) || sc.n > 0 && s.Events[sc.n-1].Hash != sc.last {
+		sc = eventScan{}
 	}
-	return version
+	for i := sc.n; i < len(s.Events); i++ {
+		e := s.Events[i]
+		switch e.Operation {
+		case OpSeal:
+			var ev struct{ Seal int }
+			if json.Unmarshal([]byte(e.Evidence), &ev) != nil || ev.Seal == 0 {
+				ev.Seal = 1
+			}
+			sc.seal = max(sc.seal, ev.Seal)
+		case OpObserveAnchor:
+			if json.Unmarshal([]byte(e.Evidence), new(Anchor)) == nil {
+				sc.anchor = i + 1
+			}
+		}
+	}
+	sc.n = len(s.Events)
+	if sc.n > 0 {
+		sc.last = s.Events[sc.n-1].Hash
+	}
+	s.scanned = sc
+	return sc
 }
 
 // seal records store.seal once, the first time a ledger is written by a
@@ -471,6 +495,16 @@ func (f *Factory) Snapshot() (*State, error) {
 }
 
 func validateState(s *State) error {
+	if err := validateFold(s, s.Items); err != nil {
+		return err
+	}
+	if err := ledger.Verify(s.Events); err != nil {
+		return fmt.Errorf("state.json: %w", err)
+	}
+	return nil
+}
+
+func validateFold(s *State, items map[string]*Item) error {
 	if s.Schema != Schema {
 		return fmt.Errorf("state.json: schema %d, need %d; preview adoption first", s.Schema, Schema)
 	}
@@ -480,10 +514,7 @@ func validateState(s *State) error {
 	if uint64(len(s.Events)) != s.Sequence {
 		return errors.New("state.json: incomplete event history")
 	}
-	if err := ledger.Verify(s.Events); err != nil {
-		return fmt.Errorf("state.json: %w", err)
-	}
-	for id, it := range s.Items {
+	for id, it := range items {
 		if it == nil || it.ID != id || id == "" {
 			return fmt.Errorf("state.json: invalid item %q", id)
 		}
@@ -503,7 +534,7 @@ func validateState(s *State) error {
 		if s.Policy != nil && s.Policy.Revision == "" {
 			return errors.New("state.json: applied policy has no revision")
 		}
-		for id, it := range s.Items {
+		for id, it := range items {
 			if it.Kind == "" || it.Repo != "" || it.Lease != nil && (!active(it) || it.Hold != nil) {
 				return fmt.Errorf("state.json: kernel ledger holds invalid work %q", id)
 			}
@@ -534,7 +565,7 @@ func validateState(s *State) error {
 	}
 	switch s.Config.Substrate {
 	case Workflows:
-		return validateWorkflows(s)
+		return validateWorkflows(s, items)
 	case Delivery, "": // Existing provisioned schema-2 delivery ledgers predate this field.
 		if s.Config.Workflows != nil {
 			return errors.New("delivery cannot silently ignore repository workflows")
@@ -568,7 +599,7 @@ func validateState(s *State) error {
 			return fmt.Errorf("state.json: invalid request %q", id)
 		}
 	}
-	for id, it := range s.Items {
+	for id, it := range items {
 		if it == nil || it.ID != id || id == "" {
 			return fmt.Errorf("state.json: invalid item %q", id)
 		}

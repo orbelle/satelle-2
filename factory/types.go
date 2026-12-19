@@ -145,6 +145,7 @@ type State struct {
 	entropy io.Reader
 	obs     ObservationLog
 	reduced *reduction
+	scanned eventScan
 
 	unknown unknownMembers
 }
