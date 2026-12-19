@@ -105,7 +105,8 @@ func doctorCommand(args []string, g globals) error {
 	if line := archiveAdvisory(finishedStoryFiles(s, project)); line != "" {
 		fmt.Println(line)
 	}
-	return errors.Join(err, checkObservations(os.Stdout, s))
+	checks := runDoctorChecks(os.Stdout, doctorFacts{Repo: repo, Dir: dir, Project: project, State: s, Policy: opts.Policy})
+	return errors.Join(err, checks, checkObservations(os.Stdout, s))
 }
 
 func doctorHarnesses(ctx context.Context, w io.Writer, repo string, p *policy.Policy, lookPath func(string) (string, error)) {

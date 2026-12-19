@@ -63,6 +63,7 @@ type Frame struct {
 	Phases     *factory.Phases      `json:"phases,omitempty"`
 	Warnings   []Warning            `json:"warnings,omitempty"`
 	Checks     []factory.CheckRun   `json:"checks,omitempty"`
+	Sections   map[string]any       `json:"-"`
 }
 
 func HostsLine(hosts []factory.HostLoad) string {
@@ -649,6 +650,7 @@ func Build(s *factory.State, set Settings) Frame {
 			row.Events = append(row.Events, summary(events[i]))
 		}
 	}
+	f.Sections = buildSections(s, set)
 	return f
 }
 
