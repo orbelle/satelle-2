@@ -272,12 +272,14 @@ func (h *handler) saveTripped(seen map[string]string) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	h.sweepListings(filepath.Dir(p))
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	return writeFile(p, b)
+}
+
+func (h *handler) dropTripped() error {
+	if err := os.Remove(h.trippedPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return os.Rename(tmp, p)
+	return nil
 }
 
 func physicalPath(p string) string {

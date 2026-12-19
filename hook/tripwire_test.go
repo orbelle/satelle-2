@@ -2,9 +2,13 @@ package hook
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 )
@@ -98,5 +102,66 @@ func TestAC3TripwireReportsAReportedPathChangedAgainOnceMore(t *testing.T) {
 	}
 	if ev = r.events(factory.OpTripwire); len(ev) != 2 {
 		t.Fatalf("reported again more than once: %d observations", len(ev))
+	}
+}
+
+func TestAC1TripwireKeepsAnIdleSessionsReportAcrossAnotherSessionsCallsPastTheGap(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	write(t, filepath.Join(r.root, ".satelle", "runtime.local-2026-12-19", "ledger.db"), "stray\n")
+	r.toolCall("orchestrator")
+	state := filepath.Join(r.project, "runtime", "hook", "tripwire", "orchestrator.json")
+	if err := os.Chtimes(state, r.now, r.now); err != nil {
+		t.Fatal(err)
+	}
+	r.now = r.now.Add(gapAfter + time.Hour)
+	r.run("SessionStart", "other", map[string]any{"source": "startup"})
+	r.toolCall("other")
+	r.toolCall("orchestrator")
+	if ev := r.events(factory.OpTripwire); len(ev) != 2 {
+		t.Fatalf("want one report per session, the idle orchestrator's not repeated, got %d", len(ev))
+	}
+}
+
+func TestAC1TripwireRecordsOnceWhenOneSessionsCallsRunConcurrently(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	r.toolCall("orchestrator")
+	write(t, filepath.Join(r.root, ".satelle", "runtime.local-2026-12-19", "ledger.db"), "stray\n")
+	in := r.in("PostToolUse", "orchestrator", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "echo"}})
+	var wg sync.WaitGroup
+	errs := make([]error, 8)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = Handle(r.env, "PostToolUse", in)
+		}()
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+	if ev := r.events(factory.OpTripwire); len(ev) != 1 {
+		t.Fatalf("concurrent calls of one session: want one observation, got %d", len(ev))
+	}
+	left, _ := filepath.Glob(filepath.Join(r.project, "runtime", "hook", "tripwire", "*"))
+	if len(left) != 1 || filepath.Base(left[0]) != "orchestrator.json" {
+		t.Fatalf("tripwire state: want the session's file alone, got %v", left)
+	}
+}
+
+func TestAC3TripwireStateOfAnEndedSessionIsRemoved(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	write(t, filepath.Join(r.root, ".satelle", "workflows", "sneaky.toml"), "name = \"x\"\n")
+	r.toolCall("orchestrator")
+	state := filepath.Join(r.project, "runtime", "hook", "tripwire", "orchestrator.json")
+	if _, err := os.Stat(state); err != nil {
+		t.Fatalf("state after a call: %v", err)
+	}
+	r.run("SessionEnd", "orchestrator", map[string]any{"reason": "exit"})
+	if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state after the session ended: %v", err)
 	}
 }
