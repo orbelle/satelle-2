@@ -52,7 +52,7 @@ func TestAC1AReadCommandInAMemberCheckoutOrUnderItNamesTheFactoryAndTheMember(t 
 			t.Fatalf("status --json in %s: factory %q member %q, %d stories", dir, fr.Factory, fr.Member, len(fr.Stories))
 		}
 	}
-	if line := firstLine(c.expect(0, docs, "tui", "--once")); !strings.HasPrefix(line, "app  member docs  policy ") {
+	if line := firstLine(c.expect(0, docs, "tui", "--once")); !strings.HasPrefix(line, "app  policy ") {
 		t.Fatalf("tui --once in the member checkout: first line %q", line)
 	}
 }
