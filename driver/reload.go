@@ -65,7 +65,8 @@ type Runtime struct {
 	Build
 	// Reexec is set when this process is a re-execution of an earlier
 	// satelle serve (it adopted that one's sessions).
-	Reexec bool `json:"reexec,omitempty"`
+	Reexec   bool `json:"reexec,omitempty"`
+	NoReload bool `json:"no_reload,omitempty"`
 	// Rollback, when set, says why a binary upgrade's rollback is best
 	// effort on this host (RollbackGuard); satelle doctor reports it.
 	Rollback   string      `json:"rollback,omitempty"`
@@ -617,6 +618,10 @@ func (d *Driver) adopt(ctx context.Context, s handed, p *process) {
 	}()
 }
 
+// RecordRuntime writes this process's runtime record for a serve that
+// sweeps outside Serve.
+func (d *Driver) RecordRuntime() { d.recordRuntime(false) }
+
 // recordRuntime writes this process's runtime record.
 func (d *Driver) recordRuntime(reexec bool) {
 	if d.Control == "" {
@@ -630,6 +635,7 @@ func (d *Driver) recordRuntime(reexec bool) {
 			r.Rollback = why
 		}
 	} else if d.Bin != "" {
+		r.NoReload = true
 		r.Path = d.Bin
 		r.Digest, _ = Digest(d.Bin)
 	}
