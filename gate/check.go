@@ -262,7 +262,7 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 	if intake && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	return executeSuite(ctx, f, control, it, checks, factory.CheckResult{Kind: "check", Policy: p.Revision, Revision: revision, Base: base, Result: "pass"})
+	return executeSuite(ctx, f, control, it, checks, factory.CheckResult{Kind: "check", Policy: p.Revision, Revision: revision, Base: base, Result: "pass", Fallback: FallbackOf(ctx)})
 }
 
 // Only command checks queue, each on its resource's slot (the default host
