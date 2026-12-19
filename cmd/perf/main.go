@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/internal/perf"
@@ -116,12 +117,12 @@ func Run(dir, base string, rounds int, out io.Writer) int {
 		b, ok := bas.best[key]
 		switch {
 		case !ok:
-			say("%s %s: %v at HEAD, no measurement at %s", h.Test, h.Metric, h.Value, bas.name)
+			say("%s %s: %s at HEAD, no measurement at %s", h.Test, h.Metric, num(h.Value), bas.name)
 		case h.Exceeds(b.Value):
-			say("FAIL %s %s: %v at HEAD exceeds %v at %s by more than %vx and %v", h.Test, h.Metric, h.Value, b.Value, bas.name, h.Ratio, h.Floor)
+			say("FAIL %s %s: %s at HEAD exceeds %s at %s by more than %sx and %s", h.Test, h.Metric, num(h.Value), num(b.Value), bas.name, num(h.Ratio), num(h.Floor))
 			failed = true
 		default:
-			say("ok %s %s: %v at HEAD, %v at %s (ratio %v, floor %v)", h.Test, h.Metric, h.Value, b.Value, bas.name, h.Ratio, h.Floor)
+			say("ok %s %s: %s at HEAD, %s at %s (ratio %s, floor %s)", h.Test, h.Metric, num(h.Value), num(b.Value), bas.name, num(h.Ratio), num(h.Floor))
 		}
 	}
 	if failed {
@@ -299,6 +300,8 @@ func goTest(dir string, args ...string) ([]byte, error) {
 	cmd.Dir = dir
 	return cmd.CombinedOutput()
 }
+
+func num(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
 func shortRev(rev string) string {
 	if len(rev) > 12 {
