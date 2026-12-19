@@ -81,6 +81,7 @@ type review struct {
 	timeout  time.Duration
 	result   factory.CheckResult
 	parts    kernel.Start
+	resolves *resolution
 
 	// after, when set, is closed once the previous gate has started its
 	// first session (or ended without one): sessions start in the
@@ -162,7 +163,7 @@ func (runner Runner) Run(ctx context.Context, f Ledger, control, id string) (Res
 	if len(reviews) == 0 {
 		return Result{}, errors.New("station has no judge or approval gate")
 	}
-	checked, err := gate.Evaluate(ctx, f, control, it, p, checks, pres.Base, pres.Revision, false)
+	checked, err := gate.Evaluate(gate.WithQuarantine(ctx, gate.QuarantineFor(s, it), true), f, control, it, p, checks, pres.Base, pres.Revision, false)
 	if err != nil {
 		return Result{}, err
 	}

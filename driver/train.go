@@ -955,7 +955,7 @@ func (x *step) gates(base, revision string) ([]factory.CheckResult, error) {
 			return nil, fmt.Errorf("gate %s is a %s; a train station runs check gates only in this build", g, k)
 		}
 	}
-	return gate.Evaluate(gate.WithPriority(x.ctx, gate.PriorityTrain), x.t.ledger(), x.t.Control, x.it, x.pol, x.st.Gates, base, revision, false)
+	return gate.Evaluate(gate.WithQuarantine(gate.WithPriority(x.ctx, gate.PriorityTrain), gate.QuarantineFor(x.s, x.it), false), x.t.ledger(), x.t.Control, x.it, x.pol, x.st.Gates, base, revision, false)
 }
 
 // gatesKeyed is gates queued under key: a probe keeps one place by it
