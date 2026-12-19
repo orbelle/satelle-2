@@ -634,9 +634,14 @@ Read
                                                    progress, held items with their reason, waiting
                                                    approvals and the next 5 queued stories; parked,
                                                    done and the rest of the queue are counts (browse
-                                                   them with satelle story list). Requests lists
-                                                   forwarded requests with question and evidence; the
-                                                   selected one shows its act. a approves (running the
+                                                   them with satelle story list). Requests is the
+                                                   Needs-you list: one line per forwarded request
+                                                   (decide, to do or FYI, its item, who asked, its age
+                                                   and its question), newest first, under a count per
+                                                   kind; Enter shows its evidence whole and the
+                                                   selected one shows its act. A finding is one line
+                                                   cut to the width; Enter on its story shows it whole.
+                                                   a approves (running the
                                                    act as the OS user's person, recorded with the
                                                    answer), d denies, o steps a decision's options;
                                                    refused in an agent session, without a terminal and
