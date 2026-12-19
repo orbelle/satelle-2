@@ -149,6 +149,15 @@ passes, each test recorded as a flake finding (gate:flake, flake = true), and no
 again the check rejects with those tests as its findings, as before. Nothing runs again when the output names no
 test, a package failed without one (a build failure, a package timeout), a data race was reported, more than
 10 tests failed, or the check printed a SATELLE-FINDING. The rerun command may name {scripts} or SATELLE_SCRIPTS
-like the check command. Adding a rerun, or changing it or the member command it names, is a weakening. Build, vet and lint checks are never run again. satelle status lists each test's flakes over the
+like the check command. A test that fails again alone, in a package outside the change (go list -deps -test of
+its package names no directory, testdata or embedded file the story changed, nor go.mod or go.sum), runs once
+more with the rerun command in a detached checkout of the story's base, in the same slot (SATELLE-BASE in the
+output). Passing there, it rejects the story as before. Failing there too, it is quarantined: the check passes
+with a gate:quarantine finding (quarantined = true) holding the last lines of both failures, no round is spent,
+and the ledger raises one fix story for the test (origin quarantine, on the story's member and workflow, event
+test.quarantined). While that fix story is open, every command check of the member runs with
+-skip=^(TEST)$ added to GOFLAGS, and a quarantined test that fails anyway is a gate:quarantined finding naming
+its fix story, never charged and never raising another. Once the fix story is done or cancelled the test runs
+and counts again. Adding a rerun, or changing it or the member command it names, is a weakening. Build, vet and lint checks are never run again. satelle status lists each test's flakes over the
 [jidoka] window (7d when none), most frequent first (status --json: flow.flakes). The Nth rejection with rounds=N would hold; earlier ones would
 return. In observe both follow next. Use satelle status --observe and satelle classify EVENT tp or fp.

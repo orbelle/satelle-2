@@ -185,8 +185,22 @@ func testFindings(r *factory.CheckResult, rep testReport, declared int) {
 }
 
 func (c check) rerun(parent context.Context, dir, scratch string, scripts *policy.Scripts, r *factory.CheckResult, rep testReport, declared int, output *capture) {
+	type held struct {
+		test failedTest
+		fix  string
+		base []string
+	}
 	var again, flaky []failedTest
+	var known, fresh []held
 	for _, t := range rep.Tests {
+		if fix, ok := c.quarantinedAs(t); ok {
+			known = append(known, held{test: t, fix: fix})
+			continue
+		}
+		if c.rerunCommand == "" {
+			again = append(again, t)
+			continue
+		}
 		fmt.Fprintf(output, "\nSATELLE-RERUN %s %s\n", t.Package, t.Name)
 		ok, err := c.runAlone(parent, dir, scratch, scripts, t, output)
 		if parent.Err() != nil {
@@ -198,9 +212,18 @@ func (c check) rerun(parent context.Context, dir, scratch string, scripts *polic
 		}
 		if ok {
 			flaky = append(flaky, t)
-		} else {
-			again = append(again, t)
+			continue
 		}
+		base, failed := c.onBase(parent, dir, scripts, r, t, output)
+		if parent.Err() != nil {
+			r.Result, r.Cause, r.Exit = "wait", "launch", -1
+			return
+		}
+		if failed {
+			fresh = append(fresh, held{test: t, base: base})
+			continue
+		}
+		again = append(again, t)
 	}
 	findings := slices.Clone(r.Findings[:declared])
 	if len(again) == 0 {
@@ -208,12 +231,24 @@ func (c check) rerun(parent context.Context, dir, scratch string, scripts *polic
 		findings = nil
 	}
 	for _, t := range again {
-		findings = append(findings, factory.Finding{ID: r.Gate + ":test", Location: t.Package, Test: t.Name,
-			Text: fmt.Sprintf("%s failed, and failed again when run alone; the last lines of its failure:\n%s", t.Name, strings.Join(t.tail(), "\n"))})
+		text := fmt.Sprintf("%s failed; the last lines of its failure:\n%s", t.Name, strings.Join(t.tail(), "\n"))
+		if c.rerunCommand != "" {
+			text = fmt.Sprintf("%s failed, and failed again when run alone; the last lines of its failure:\n%s", t.Name, strings.Join(t.tail(), "\n"))
+		}
+		findings = append(findings, factory.Finding{ID: r.Gate + ":test", Location: t.Package, Test: t.Name, Text: text})
 	}
 	for _, t := range flaky {
 		findings = append(findings, factory.Finding{ID: r.Gate + ":flake", Location: t.Package, Test: t.Name, Flake: true,
 			Text: fmt.Sprintf("%s failed, then passed when run again alone: a flake", t.Name)})
+	}
+	for _, h := range fresh {
+		findings = append(findings, factory.Finding{ID: r.Gate + ":quarantine", Location: h.test.Package, Test: h.test.Name, Quarantined: true,
+			Text: fmt.Sprintf("%s failed here, again when run alone, and again on the base %s, outside the packages this change reaches: it is quarantined and not charged.\nThe last lines of its failure at %s:\n%s\nThe last lines of its failure on the base %s:\n%s",
+				h.test.Name, r.Base, r.Revision, strings.Join(h.test.tail(), "\n"), r.Base, strings.Join(h.base, "\n"))})
+	}
+	for _, h := range known {
+		findings = append(findings, factory.Finding{ID: r.Gate + ":quarantined", Location: h.test.Package, Test: h.test.Name, Quarantined: true, Fix: h.fix,
+			Text: fmt.Sprintf("%s failed while quarantined under %s: not charged; the last lines of its failure:\n%s", h.test.Name, h.fix, strings.Join(h.test.tail(), "\n"))})
 	}
 	r.Findings = findings
 }

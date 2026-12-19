@@ -145,6 +145,7 @@ func (c check) detached(ctx context.Context, control, repo string, r *factory.Ch
 		}
 		defer scripts.Remove()
 	}
+	c.repo = repo
 	err := Detached(ctx, repo, r.Revision, func(dir string) error {
 		out = c.runCommand(ctx, dir, filepath.Dir(dir), scripts, r, CheckEnv(control, r))
 		return nil
@@ -234,6 +235,7 @@ func (c check) runCommand(parent context.Context, dir, scratch string, scripts *
 	defer cancel()
 	cmd := Command(ctx, dir, "sh", "-c", scripts.Expand(c.command))
 	cmd.Env = append(cmd.Env, env...)
+	cmd.Env = append(cmd.Env, c.skipEnv()...)
 	if scratch != "" {
 		cmd.Env = append(cmd.Env, "TMPDIR="+scratch)
 	}
@@ -260,7 +262,7 @@ func (c check) runCommand(parent context.Context, dir, scratch string, scripts *
 		declared := classifyExit(r, cmd.ProcessState.ExitCode(), output.data.String())
 		rep := parseTests(output.data.String())
 		testFindings(r, rep, declared)
-		if c.rerunCommand != "" && declared == 0 && rep.rerunnable() {
+		if declared == 0 && rep.rerunnable() && (c.rerunCommand != "" || slices.ContainsFunc(rep.Tests, func(t failedTest) bool { _, held := c.quarantinedAs(t); return held })) {
 			c.rerun(parent, dir, scratch, scripts, r, rep, declared, &output)
 			r.Truncated = output.truncated
 		}
