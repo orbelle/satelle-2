@@ -196,10 +196,13 @@ type pg struct{ pool *pgxpool.Pool }
 // migrations it lacks and returns a store keeping its records there. Its
 // errors never carry the URL's password; logf, when set, is told what the
 // migration did.
-func OpenPostgres(ctx context.Context, connURL string, logf func(format string, args ...any)) (*Store, error) {
+func OpenPostgres(ctx context.Context, connURL string, logf func(format string, args ...any), configure ...func(*pgxpool.Config)) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(connURL)
 	if err != nil {
 		return nil, errors.New("not a valid Postgres connection URL")
+	}
+	for _, c := range configure {
+		c(cfg)
 	}
 	fail := func(what string, err error) error {
 		return fmt.Errorf("%s: %s", what, redact(err.Error(), connURL))
