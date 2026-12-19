@@ -74,7 +74,8 @@ func TestAC1RegressionWorkflowRunsTheFullSuiteNightlyAndOnDispatchOnMain(t *test
 		"COMMIT: ${{ inputs.commit || github.sha }}",
 		"ref: ${{ inputs.commit || github.sha }}",
 		"run: go vet ./...",
-		"go test -race -count=1 -timeout 55m -json ./...",
+		`xargs go test -race -count=1 -timeout 30m -json < "$RUNNER_TEMP/race-packages"`,
+		`xargs go test -count=1 -timeout 30m -json < "$RUNNER_TEMP/plain-packages"`,
 		"image: postgres:17-alpine",
 		"--health-cmd pg_isready",
 		"SATELLE_TEST_POSTGRES_URL: postgres://postgres:regression@localhost:5432/postgres?sslmode=disable",
@@ -97,17 +98,24 @@ func TestAC2RegressionWorkflowReportsEveryFinishedRunToTheIssue(t *testing.T) {
 	requireAll(t, "AC2", "regression.yml", wf,
 		"issues: write",
 		"actions: read",
-		"if: ${{ !cancelled() && steps.vet.outcome != 'skipped' && steps.test.outcome != 'skipped' }}",
-		"VET: ${{ steps.vet.outcome }}",
-		"TEST: ${{ steps.test.outcome }}",
-		`go run ./cmd/regression report -commit "$COMMIT" -vet "$VET" -test "$TEST" -results "$RUNNER_TEMP/test-results.json" -run-url "$RUN_URL"`,
+		"race: ${{ steps.race.outcome }}",
+		"vet: ${{ steps.vet.outcome }}",
+		"test: ${{ steps.test.outcome }}",
+		"needs: [race, suite]",
+		"if: ${{ !cancelled() && needs.suite.outputs.vet != '' && needs.suite.outputs.vet != 'skipped' && needs.race.outputs.race != '' && needs.race.outputs.race != 'skipped' && needs.suite.outputs.test != '' && needs.suite.outputs.test != 'skipped' }}",
+		"VET: ${{ needs.suite.outputs.vet }}",
+		"RACE: ${{ needs.race.outputs.race }}",
+		"TEST: ${{ needs.suite.outputs.test }}",
+		"pattern: regression-*${{ inputs.commit || github.sha }}",
+		"merge-multiple: true",
+		`go run ./cmd/regression report -commit "$COMMIT" -vet "$VET" -race "$RACE" -test "$TEST" -race-results "$RUNNER_TEMP/results/race-results.json" -results "$RUNNER_TEMP/results/test-results.json" -run-url "$RUN_URL"`,
 		"fetch-depth: 0",
-		"if: steps.vet.outcome != 'success' || steps.test.outcome != 'success'",
+		"if: needs.suite.outputs.vet != 'success' || needs.race.outputs.race != 'success' || needs.suite.outputs.test != 'success'",
 	)
-	if n := strings.Count(wf, "continue-on-error: true"); n != 2 {
-		t.Errorf("AC2: %d steps continue on error, want vet and test", n)
+	if n := strings.Count(wf, "continue-on-error: true"); n != 4 {
+		t.Errorf("AC2: %d steps continue on error, want vet, the race run, the test run and fetching the results", n)
 	}
-	if strings.Contains(wf, "if: always() && steps.") {
+	if strings.Contains(wf, "if: always() && steps.") || strings.Contains(section(t, wf, "  report:"), "if: always()") {
 		t.Error("AC2: regression.yml reports a cancelled run to the issue")
 	}
 }
@@ -231,7 +239,7 @@ func TestAC4RunDocSaysWhereTheFullSuiteRunsAndThatStoryGatesDoNot(t *testing.T) 
 	text = strings.Join(strings.Fields(text), " ")
 	requireAll(t, "AC4", "docs/RUN.md", text,
 		"`Regression` workflow (`.github/workflows/regression.yml`)",
-		"`go vet ./...` and `go test -race -count=1 ./...` with Postgres",
+		"`go vet ./...`, then `go test -race -count=1` over the concurrent packages, then `go test -count=1` over every other package and the integration package, with Postgres",
 		"Story gates and the release train's gates do not run it",
 		"once a night",
 		"It is the only workflow that runs `go test -race`: a release never does",

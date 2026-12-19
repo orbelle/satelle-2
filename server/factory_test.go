@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/server"
 	"github.com/orbelle/satelle/v2/server/auth"
@@ -249,10 +250,10 @@ func TestFactoryHomeAC4AC5(t *testing.T) {
 	}()
 	raise(t, data, "s8")
 	a := <-done
-	if a.err != nil || a.head.Seq <= last.Sequence || a.took >= 2*time.Second {
+	if a.err != nil || a.head.Seq <= last.Sequence || testutil.Overran(a.took, 2*time.Second) {
 		t.Errorf("AC5: the poll did not answer when the head moved: %+v", a)
 	}
-	if took, h := poll(0); h.Seq <= last.Sequence || took > time.Second {
+	if took, h := poll(0); h.Seq <= last.Sequence || testutil.Overran(took, time.Second) {
 		t.Errorf("AC5: a stale poll did not answer at once: %+v", h)
 	}
 	live, err := os.ReadFile(filepath.Join("..", "web", "assets", "static", "js", "live.js"))
@@ -402,7 +403,7 @@ func TestAC3AC8TheHeadPollUpdatesTheDriverPanel(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := <-moved
-	if took := time.Since(start); fmt.Sprint(h.Seq) == m[1] || took >= 5*time.Second {
+	if took := time.Since(start); fmt.Sprint(h.Seq) == m[1] || testutil.Overran(took, 5*time.Second) {
 		t.Fatalf("AC3: the head poll answered %+v after %s", h, took)
 	}
 	_, body = e.get("/f/satelle-2-factory", nil, bobS)

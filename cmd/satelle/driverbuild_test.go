@@ -232,7 +232,7 @@ func TestAC1AC4StatusComparesTheDriverWithTheLatestPublishedRelease(t *testing.T
 	start := time.Now()
 	refreshLatest(context.Background(), b.project())
 	fr, line := header()
-	if took := time.Since(start); took > time.Second {
+	if took := time.Since(start); testutil.Overran(took, time.Second) {
 		t.Fatalf("AC4: status waited %s with no network", took)
 	}
 	if want := fmt.Sprintf("driver 2.0.1 %.7s dev build (running)  latest release unknown", b.commits[2]); !strings.HasPrefix(line, want) {

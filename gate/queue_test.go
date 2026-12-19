@@ -316,7 +316,7 @@ func TestAcquireSkipsCancelledAndExitedWaiters(t *testing.T) {
 	released := time.Now()
 	held.Close()
 	at := <-took
-	if at.IsZero() || at.Sub(released) > 2*time.Second {
+	if at.IsZero() || testutil.Overran(at.Sub(released), 2*time.Second) {
 		t.Fatalf("AC3: the live waiter stalled %s behind stale tickets", at.Sub(released))
 	}
 	if n := tickets(t); n != 0 {

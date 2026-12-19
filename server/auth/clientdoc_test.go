@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func TestClientURLRefusedBeforeFetchAC3(t *testing.T) {
@@ -170,7 +172,7 @@ func TestClientFetchRedirectSlowAndLargeAC3(t *testing.T) {
 			if err == nil {
 				t.Errorf("AC3: %s was accepted", path)
 			}
-			if d := time.Since(start); d > MetadataTimeout+time.Second {
+			if d := time.Since(start); testutil.Overran(d, MetadataTimeout+time.Second) {
 				t.Errorf("AC3: %s took %v", path, d)
 			}
 		})

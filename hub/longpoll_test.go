@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
@@ -46,7 +47,7 @@ func TestAC10LongPollWakesOnACommit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rep.Position.Head.Seq != s.Sequence+1 || time.Since(start) > 5*time.Second {
+		if rep.Position.Head.Seq != s.Sequence+1 || testutil.Overran(time.Since(start), 5*time.Second) {
 			t.Fatalf("woke at %+v after %v", rep.Position.Head, time.Since(start))
 		}
 	})

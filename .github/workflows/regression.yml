@@ -17,9 +17,9 @@ permissions:
   issues: write
 
 jobs:
-  suite:
+  race:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:17-alpine
@@ -35,6 +35,69 @@ jobs:
     env:
       SATELLE_TEST_POSTGRES_URL: postgres://postgres:regression@localhost:5432/postgres?sslmode=disable
       COMMIT: ${{ inputs.commit || github.sha }}
+    outputs:
+      race: ${{ steps.race.outcome }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a commit of main
+        run: |
+          set -eu
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$COMMIT" origin/main; then
+            echo "::error::$COMMIT is not a commit of main: the regression suite runs on main"
+            exit 1
+          fi
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Name the concurrent packages
+        run: go run ./cmd/regression packages -race > "$RUNNER_TEMP/race-packages"
+      - name: go test -race over the concurrent packages
+        id: race
+        continue-on-error: true
+        timeout-minutes: 35
+        run: xargs go test -race -count=1 -timeout 30m -json < "$RUNNER_TEMP/race-packages" > "$RUNNER_TEMP/race-results.json"
+      - name: Name the tests that ran under the race detector
+        if: ${{ !cancelled() && steps.race.outcome != 'skipped' }}
+        run: |
+          go run ./cmd/regression ran -results "$RUNNER_TEMP/race-results.json" > "$RUNNER_TEMP/race-tests.md"
+          cat "$RUNNER_TEMP/race-tests.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-race-${{ inputs.commit || github.sha }}
+          path: |
+            ${{ runner.temp }}/race-packages
+            ${{ runner.temp }}/race-results.json
+            ${{ runner.temp }}/race-tests.md
+          if-no-files-found: warn
+
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: regression
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SATELLE_TEST_POSTGRES_URL: postgres://postgres:regression@localhost:5432/postgres?sslmode=disable
+      COMMIT: ${{ inputs.commit || github.sha }}
+    outputs:
+      vet: ${{ steps.vet.outcome }}
+      test: ${{ steps.test.outcome }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -61,13 +124,13 @@ jobs:
         id: vet
         continue-on-error: true
         run: go vet ./...
-      - name: go test
+      - name: Name the packages that run without the race detector
+        run: go run ./cmd/regression packages -plain > "$RUNNER_TEMP/plain-packages"
+      - name: go test over the other packages and the integration package, without the race detector
         id: test
         continue-on-error: true
-        timeout-minutes: 60
-        run: |
-          set -o pipefail
-          go test -race -count=1 -timeout 55m -json ./... > "$RUNNER_TEMP/test-results.json"
+        timeout-minutes: 35
+        run: xargs go test -count=1 -timeout 30m -json < "$RUNNER_TEMP/plain-packages" > "$RUNNER_TEMP/test-results.json"
       - name: Keep the results
         if: always()
         uses: actions/upload-artifact@v4
@@ -75,20 +138,46 @@ jobs:
           name: regression-${{ inputs.commit || github.sha }}
           path: |
             ${{ runner.temp }}/tested-commit
+            ${{ runner.temp }}/plain-packages
             ${{ runner.temp }}/test-results.json
           if-no-files-found: warn
+
+  report:
+    needs: [race, suite]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      COMMIT: ${{ inputs.commit || github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Fetch the results
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: regression-*${{ inputs.commit || github.sha }}
+          path: ${{ runner.temp }}/results
+          merge-multiple: true
       - name: Open, update or close the regression issue
-        if: ${{ !cancelled() && steps.vet.outcome != 'skipped' && steps.test.outcome != 'skipped' }}
+        if: ${{ !cancelled() && needs.suite.outputs.vet != '' && needs.suite.outputs.vet != 'skipped' && needs.race.outputs.race != '' && needs.race.outputs.race != 'skipped' && needs.suite.outputs.test != '' && needs.suite.outputs.test != 'skipped' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          VET: ${{ steps.vet.outcome }}
-          TEST: ${{ steps.test.outcome }}
+          VET: ${{ needs.suite.outputs.vet }}
+          RACE: ${{ needs.race.outputs.race }}
+          TEST: ${{ needs.suite.outputs.test }}
         run: |
-          go run ./cmd/regression report -commit "$COMMIT" -vet "$VET" -test "$TEST" -results "$RUNNER_TEMP/test-results.json" -run-url "$RUN_URL"
+          go run ./cmd/regression report -commit "$COMMIT" -vet "$VET" -race "$RACE" -test "$TEST" -race-results "$RUNNER_TEMP/results/race-results.json" -results "$RUNNER_TEMP/results/test-results.json" -run-url "$RUN_URL"
       - name: Fail on a regression
-        if: steps.vet.outcome != 'success' || steps.test.outcome != 'success'
+        if: needs.suite.outputs.vet != 'success' || needs.race.outputs.race != 'success' || needs.suite.outputs.test != 'success'
         run: |
           echo "::error::the regression suite failed on $COMMIT"
           exit 1

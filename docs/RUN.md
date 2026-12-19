@@ -122,13 +122,32 @@ publishes.
 
 ## Where the full suite runs
 
-The full suite (`go vet ./...` and `go test -race -count=1 ./...` with
-Postgres, the internal, integration and acceptance tests included) runs in
-the `Regression` workflow (`.github/workflows/regression.yml`) on GitHub, off
-the story path. Story gates and the release train's gates do not run it:
-they run fast checks of the changed packages, and a regression is caught here
-instead.
+The full suite (`go vet ./...`, then `go test -race -count=1` over the
+concurrent packages, then `go test -count=1` over every other package and the
+integration package, with Postgres, the internal, integration and acceptance
+tests included) runs in the `Regression` workflow
+(`.github/workflows/regression.yml`) on GitHub, off the story path. Story
+gates and the release train's gates do not run it: they run fast checks of the
+changed packages, and a regression is caught here instead.
 
+- The race detector runs only over the packages that run work concurrently,
+  in the `race` job: `go run ./cmd/regression packages -race` lists them,
+  every package under `driver`, `hub`, `server`, `gate`, `replica` and
+  `factory`, and any other package whose code starts a goroutine. The `suite`
+  job, beside it, runs `go vet ./...` and then the rest once without the race
+  detector (`go run ./cmd/regression packages -plain`), `integration` and
+  `acceptance` among them, so their satelle builds are not race builds. The
+  `report` job waits for both. The run's summary and the
+  `regression-race-<commit>` artifact's `race-tests.md` name every test that
+  ran under the race detector, and a data race fails the run, its report
+  quoted in the issue.
+- A test that bounds elapsed time or allocation is never built with the race
+  detector, whose slowdown and dropped `sync.Pool` buffers would fail it with
+  no fault in the code. Its file carries `//go:build !race`, or it compares
+  through `testutil.Overran`, which never overruns in a race build.
+  `go run ./cmd/regression bounds` (and the `cmd/regression` tests) fail on a
+  test file the race detector builds that compares a `time.Since` measure
+  above a bound, or calls `runtime.ReadMemStats` or `testing.AllocsPerRun`.
 - It runs on main once a night and when dispatched
   (`gh workflow run regression.yml --ref main`). It is the only workflow
   that runs `go test -race`: a release never does, and is refused while the
@@ -137,14 +156,17 @@ instead.
   by `SATELLE_TEST_POSTGRES_URL`.
 - Each run records the commit it tested: in its title, its summary and its
   `regression-<commit>` artifact, which also holds the `go test -json`
-  output.
+  output of the run without the race detector; `regression-race-<commit>`
+  holds the race run's.
 - A failing run opens the issue titled
   `Regression: the full suite fails on main`, or updates it when it is
-  already open, listing the failing tests, the last commit a regression run
+  already open, listing the failing tests (those under the race detector
+  marked so), the data races reported, the last commit a regression run
   passed on and the merge commits on main since. A passing run closes it.
   Raising a factory story from that issue is still done by hand.
 
-`make check` runs the same suite locally (see
+`make check` runs the suite locally, every package under the race detector
+(see
 [Checking a revision with make check](#checking-a-revision-with-make-check)).
 
 ## Update an installed release

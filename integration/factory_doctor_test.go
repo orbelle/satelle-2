@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 // hostFixture is a factory whose control repository and members are bare
@@ -839,7 +841,7 @@ func TestFactorySetupMembers(t *testing.T) {
 		!strings.Contains(out, "member app: already done: members.local.toml has checkout "+app) || !strings.Contains(out, "doctor: ") {
 		t.Fatalf("setup with a failing origin: exit %d\n%s", got, out)
 	}
-	if asked.Load() == 0 || time.Since(start) > time.Minute {
+	if asked.Load() == 0 || testutil.Overran(time.Since(start), time.Minute) {
 		t.Fatalf("the clone did not ask the origin, or waited (%s)", time.Since(start))
 	}
 

@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func fixtureServer(t *testing.T, binary []byte, sums string, delay time.Duration) (*httptest.Server, *atomic.Int32) {
@@ -137,11 +139,11 @@ func TestAC7CachedWaitsAtMostTwoSecondsAndCaches(t *testing.T) {
 	slowSrc := Source{Base: slow.URL + "/releases"}
 	start := time.Now()
 	c := slowSrc.Cached(context.Background(), true, start)
-	if took := time.Since(start); took > CheckWait+3*time.Second || c.Error == "" || c.Latest != "" {
+	if took := time.Since(start); testutil.Overran(took, CheckWait+3*time.Second) || c.Error == "" || c.Latest != "" {
 		t.Fatalf("AC7: a host that does not answer held the check %s: %+v", took, c)
 	}
 	start = time.Now()
-	if c := slowSrc.Cached(context.Background(), true, start); time.Since(start) > 100*time.Millisecond || c.Error == "" {
+	if c := slowSrc.Cached(context.Background(), true, start); testutil.Overran(time.Since(start), 100*time.Millisecond) || c.Error == "" {
 		t.Fatalf("AC7: a failed check was not cached: %+v", c)
 	}
 }

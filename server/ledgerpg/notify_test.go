@@ -10,6 +10,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 // bearer authenticates one token as bob.
@@ -111,7 +112,7 @@ func TestAppendWakesLongPollOnAnotherProcess(t *testing.T) {
 		if p.err != nil {
 			t.Fatal(p.err)
 		}
-		if took := p.at.Sub(committed); took > time.Second {
+		if took := p.at.Sub(committed); testutil.Overran(took, time.Second) {
 			t.Fatalf("AC3: the poll returned %s after the commit", took)
 		}
 		if len(p.reply.Events) != 1 || p.reply.Events[0].Seq != after+1 {
@@ -167,7 +168,7 @@ func TestListenerDropWakesEveryPoll(t *testing.T) {
 			if got.err != nil {
 				t.Fatal(got.err)
 			}
-			if took := got.at.Sub(dropped); took > time.Second {
+			if took := got.at.Sub(dropped); testutil.Overran(took, time.Second) {
 				t.Fatalf("AC3: poll %d woke %s after the drop", i, took)
 			}
 			if len(got.reply.Events) != 1 || got.reply.Events[0].Seq != after+1 {

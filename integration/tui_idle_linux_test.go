@@ -101,7 +101,7 @@ func TestTUIAC1AC2IdleUsesUnderOnePercentOfACoreAndAChangeRedrawsWithinTwoSecond
 			break
 		}
 	}
-	if since := time.Since(at); since > 2*time.Second {
+	if since := time.Since(at); testutil.Overran(since, 2*time.Second) {
 		t.Fatalf("AC2: redrawn %s after the change", since)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/factory/storetest"
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 // counting counts what a store hands out: head reads, and event reads of
@@ -289,7 +290,7 @@ func TestCommitThroughHubWakesEveryPoll(t *testing.T) {
 				t.Fatal("polls did not return")
 			}
 			for i, r := range replies {
-				if late := finished[i].Sub(committed); late > 100*time.Millisecond {
+				if late := finished[i].Sub(committed); testutil.Overran(late, 100*time.Millisecond) {
 					t.Errorf("poll %d returned %v after the commit", i, late)
 				}
 				if r.Position != rep.Position || len(r.Events) != int(rep.Head.Seq-at) || r.Events[len(r.Events)-1].Op != "story.new" {
@@ -323,7 +324,7 @@ func TestHeadWatcherWakesPollsOnAnotherProcessCommit(t *testing.T) {
 				t.Fatal("polls did not return")
 			}
 			for i, r := range replies {
-				if late := finished[i].Sub(committed); late > 500*time.Millisecond {
+				if late := finished[i].Sub(committed); testutil.Overran(late, 500*time.Millisecond) {
 					t.Errorf("poll %d returned %v after the commit", i, late)
 				}
 				if r.Head.Seq != at+1 || len(r.Events) != 1 || r.Events[0].Op != "story.new" {

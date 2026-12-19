@@ -12,6 +12,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/replica"
 )
 
@@ -144,7 +145,7 @@ func TestAC1AC2AC4AC5TwoJoinedHostsShareEightStoriesFourEachAndAHostThatStopsRep
 		}
 		return len(by[a.name]) == 4 && len(by[b.name]) == 4
 	})
-	if took := time.Since(reached); took > balanceInterval {
+	if took := time.Since(reached); testutil.Overran(took, balanceInterval) {
 		t.Fatalf("AC5: four sessions each took %s once all eight stories were queued, more than one sweep interval (%s)\n%s", took, balanceInterval, logs())
 	}
 

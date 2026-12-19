@@ -70,7 +70,7 @@ bash -c 'set -m; (trap "touch termed" TERM; while :; do sleep 0.1; done) > /dev/
 	if _, err := os.Stat(filepath.Join(dir, "termed")); err != nil {
 		t.Fatal("AC1: the stubborn process was not sent SIGTERM")
 	}
-	if took < stopGrace || took > stopGrace+2*time.Second {
+	if took < stopGrace || testutil.Overran(took, stopGrace+2*time.Second) {
 		t.Fatalf("AC1: a process that ignored SIGTERM was killed after %s, want %s and then SIGKILL", took, stopGrace)
 	}
 	if !slices.Contains(ended, "sleep") || !slices.Contains(ended, "bash") {
@@ -90,7 +90,7 @@ func TestAC1ASessionWhoseLeftoversHeedSIGTERMEndsWithoutTheGrace(t *testing.T) {
 	<-p.exited
 	began := time.Now()
 	st, ended := reapSession(context.Background(), group)
-	if st != absent || alive(bg) || time.Since(began) >= stopGrace || !slices.Equal(ended, []string{"sleep"}) {
+	if st != absent || alive(bg) || testutil.Overran(time.Since(began), stopGrace) || !slices.Equal(ended, []string{"sleep"}) {
 		t.Fatalf("AC1: %v after %s, ended %v", st, time.Since(began), ended)
 	}
 	if st, ended := reapSession(context.Background(), group); st != absent || ended != nil {

@@ -19,6 +19,7 @@ const (
 	workflowFile   = "regression.yml"
 	runTitlePrefix = "Regression on "
 	maxListed      = 200
+	maxRaces       = 20
 )
 
 func main() {
@@ -27,7 +28,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: regression nightly | regression report -commit SHA -vet OUTCOME -test OUTCOME [-results FILE] [-run-url URL]")
+		fmt.Fprintln(stderr, "usage: regression nightly | regression report -commit SHA -vet OUTCOME -test OUTCOME [-race OUTCOME] [-results FILE] [-race-results FILE] [-run-url URL] | regression packages -race|-plain | regression ran -results FILE | regression bounds")
 		return 2
 	}
 	var err error
@@ -36,6 +37,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = nightly(args[1:], stdout)
 	case "report":
 		err = report(args[1:], stdout)
+	case "packages":
+		err = packages(args[1:], stdout)
+	case "bounds":
+		err = bounds(stdout)
+	case "ran":
+		err = ran(args[1:], stdout)
 	default:
 		fmt.Fprintf(stderr, "regression: unknown command %q\n", args[0])
 		return 2
@@ -196,14 +203,17 @@ func MergesSince(last, commit string) ([]string, error) {
 }
 
 type Report struct {
-	Commit     string
-	RunURL     string
-	Vet        string
-	Test       string
-	Failures   []Failure
-	LastPass   string
-	Merges     []string
-	MergesNote string
+	Commit       string
+	RunURL       string
+	Vet          string
+	Test         string
+	Race         string
+	Failures     []Failure
+	RaceFailures []Failure
+	Races        []DataRace
+	LastPass     string
+	Merges       []string
+	MergesNote   string
 }
 
 func (r Report) Body() string {
@@ -212,20 +222,26 @@ func (r Report) Body() string {
 	if r.RunURL != "" {
 		fmt.Fprintf(&b, "Run: %s\n\n", r.RunURL)
 	}
-	fmt.Fprintf(&b, "- `go vet ./...`: %s\n- `go test -race -count=1 ./...`: %s\n\n", r.Vet, r.Test)
+	fmt.Fprintf(&b, "- `go vet ./...`: %s\n", r.Vet)
+	if r.Race == "" {
+		fmt.Fprintf(&b, "- `go test -count=1`: %s\n\n", r.Test)
+	} else {
+		fmt.Fprintf(&b, "- `go test -race -count=1` over the concurrent packages: %s\n- `go test -count=1` over the other packages and the integration package, without the race detector: %s\n\n", r.Race, r.Test)
+	}
 	b.WriteString("## Failing tests\n\n")
-	if len(r.Failures) == 0 {
+	if len(r.Failures) == 0 && len(r.RaceFailures) == 0 {
 		b.WriteString("No failing test was recorded: see the run's log.\n")
 	}
-	for i, f := range r.Failures {
-		if i == maxListed {
-			fmt.Fprintf(&b, "- and %d more\n", len(r.Failures)-maxListed)
-			break
-		}
-		if f.Test == "" {
-			fmt.Fprintf(&b, "- `%s` (the package failed outside a test: build, TestMain or timeout)\n", f.Package)
-		} else {
-			fmt.Fprintf(&b, "- `%s` %s\n", f.Package, f.Test)
+	listFailures(&b, r.RaceFailures, " (under the race detector)")
+	listFailures(&b, r.Failures, "")
+	if len(r.Races) > 0 {
+		fmt.Fprintf(&b, "\n## Data races\n\n%d data race(s) reported by the race detector:\n", len(r.Races))
+		for i, race := range r.Races {
+			if i == maxRaces {
+				fmt.Fprintf(&b, "\nand %d more: see the run's log.\n", len(r.Races)-maxRaces)
+				break
+			}
+			fmt.Fprintf(&b, "\n### `%s` %s\n\n```\n%s\n```\n", race.Package, race.Test, race.Report)
 		}
 	}
 	b.WriteString("\n## Last passing commit\n\n")
@@ -246,6 +262,20 @@ func (r Report) Body() string {
 		fmt.Fprintf(&b, "- `%s` %s\n", sha, subject)
 	}
 	return b.String()
+}
+
+func listFailures(b *strings.Builder, failures []Failure, note string) {
+	for i, f := range failures {
+		if i == maxListed {
+			fmt.Fprintf(b, "- and %d more%s\n", len(failures)-maxListed, note)
+			break
+		}
+		if f.Test == "" {
+			fmt.Fprintf(b, "- `%s` (the package failed outside a test: build, TestMain or timeout)%s\n", f.Package, note)
+		} else {
+			fmt.Fprintf(b, "- `%s` %s%s\n", f.Package, f.Test, note)
+		}
+	}
 }
 
 func openIssue() (int, error) {
@@ -273,7 +303,9 @@ func report(args []string, stdout io.Writer) error {
 	commit := fs.String("commit", "", "the commit the run tested")
 	vet := fs.String("vet", "", "the outcome of go vet")
 	test := fs.String("test", "", "the outcome of go test")
+	race := fs.String("race", "", "the outcome of go test -race over the concurrent packages")
 	results := fs.String("results", "", "the go test -json output")
+	raceResults := fs.String("race-results", "", "the go test -race -json output")
 	runURL := fs.String("run-url", "", "the run's URL")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -285,7 +317,7 @@ func report(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if *vet == "success" && *test == "success" {
+	if *vet == "success" && *test == "success" && (*race == "" || *race == "success") {
 		if number == 0 {
 			fmt.Fprintf(stdout, "regression: passed on %s; no open issue\n", *commit)
 			return nil
@@ -297,15 +329,12 @@ func report(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "regression: passed on %s; closed #%d\n", *commit, number)
 		return nil
 	}
-	r := Report{Commit: *commit, RunURL: *runURL, Vet: *vet, Test: *test}
-	if *results != "" {
-		if f, err := os.Open(*results); err == nil {
-			r.Failures, err = Failures(f)
-			f.Close()
-			if err != nil {
-				return err
-			}
-		}
+	r := Report{Commit: *commit, RunURL: *runURL, Vet: *vet, Test: *test, Race: *race}
+	if r.Failures, _, err = readResults(*results); err != nil {
+		return err
+	}
+	if r.RaceFailures, r.Races, err = readResults(*raceResults); err != nil {
+		return err
 	}
 	if r.LastPass, err = lastPassingCommit(); err != nil {
 		return err
@@ -344,8 +373,13 @@ func report(args []string, stdout io.Writer) error {
 }
 
 func command(name string, args ...string) ([]byte, error) {
+	return commandIn("", name, args...)
+}
+
+func commandIn(dir, name string, args ...string) ([]byte, error) {
 	var stderr bytes.Buffer
 	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {

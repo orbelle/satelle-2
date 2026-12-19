@@ -461,7 +461,7 @@ func TestShimIsNotHeldByADescendantOfASuccessfulHook(t *testing.T) {
 	}
 	start := time.Now()
 	out := c.shim("PreToolUse", "pre_write.json", "SATELLE_BIN="+bin)
-	if strings.TrimSpace(out) != "{\"ok\":true}" || time.Since(start) > 10*time.Second {
+	if strings.TrimSpace(out) != "{\"ok\":true}" || testutil.Overran(time.Since(start), 10*time.Second) {
 		t.Fatalf("output %q after %v", out, time.Since(start))
 	}
 }

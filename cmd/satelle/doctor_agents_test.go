@@ -212,7 +212,7 @@ func TestDoctorAgentsLiveFailures(t *testing.T) {
 	if !errors.Is(err, agentcheck.ErrFailed) {
 		t.Fatalf("AC7: %v\n%s", err, out)
 	}
-	if time.Since(start) > 15*time.Second {
+	if testutil.Overran(time.Since(start), 15*time.Second) {
 		t.Errorf("AC6: the timeout did not bound the probe (%s)", time.Since(start))
 	}
 	gone(t, filepath.Join(f.pids, "performer"))

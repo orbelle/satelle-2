@@ -73,7 +73,7 @@ func (d *Driver) reachable(ctx context.Context) (bool, error) {
 	case hub.Revoked(err):
 		return false, d.revoke(err)
 	case hub.Unreachable(err):
-		d.unreachable(err, true)
+		d.unreachable(err, down)
 		return false, nil
 	}
 	if down != nil {
@@ -93,7 +93,7 @@ func (d *Driver) noteHub(err error) bool {
 		_ = d.revoke(err)
 		return true
 	case hub.Unreachable(err):
-		d.unreachable(err, false)
+		d.unreachable(err, nil)
 		return true
 	}
 	return false
@@ -126,7 +126,7 @@ func (d *Driver) offline() bool {
 	return d.outage != nil
 }
 
-func (d *Driver) unreachable(err error, asked bool) {
+func (d *Driver) unreachable(err error, askedDuring *outage) {
 	now := d.now()
 	d.mu.Lock()
 	o := d.outage
@@ -135,7 +135,7 @@ func (d *Driver) unreachable(err error, asked bool) {
 	case first:
 		o = &outage{since: now, retry: OutageRetryFirst, next: now.Add(OutageRetryFirst)}
 		d.outage = o
-	case asked:
+	case askedDuring == o:
 		o.retry = nextOutageRetry(o.retry)
 		o.next = now.Add(o.retry)
 	}

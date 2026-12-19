@@ -15,6 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const slowUnit = `#!/bin/sh
@@ -103,7 +104,7 @@ func TestAC1AC2ASlowCheckRunsBesideTheSweepWhileAnotherStoryIsDispatched(t *test
 		if err := p.d.Sweep(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if took := time.Since(start); took > 15*time.Second {
+		if took := time.Since(start); testutil.Overran(took, 15*time.Second) {
 			t.Fatalf("AC1: sweep %d took %s beside the running suite\n%s", sweep, took, p.log.String())
 		}
 		if claimed == 0 && p.snapshot(t).Items[b].Lease != nil {
