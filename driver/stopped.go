@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/hub"
 )
 
 const (
@@ -104,7 +105,9 @@ func (d *Driver) hubProbed(took time.Duration) {
 	now := d.now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.alarm.probing = time.Time{}
+	if !d.commandsProveHub() {
+		d.alarm.probing = time.Time{}
+	}
 	d.alarm.latencies = append(d.alarm.latencies, latencySample{now, took})
 }
 
@@ -115,6 +118,19 @@ func (d *Driver) hubProbeTimedOut(took time.Duration) {
 	d.alarm.latencies = append(d.alarm.latencies, latencySample{now, took})
 	if d.alarm.probing.IsZero() {
 		d.alarm.probing = now
+	}
+}
+
+func (d *Driver) commandsProveHub() bool {
+	return d.AtEpoch != nil && !d.Once
+}
+
+func (d *Driver) hubReplied(err error, took time.Duration) {
+	switch {
+	case err == nil || factory.DriverFenced(err) || factory.DriverHeld(err):
+		d.hubAnswered(took)
+	case !hub.Unreachable(err) && !hub.Revoked(err):
+		d.hubTimedOut(took)
 	}
 }
 

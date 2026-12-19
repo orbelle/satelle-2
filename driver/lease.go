@@ -112,9 +112,7 @@ func (d *Driver) lead(s *factory.State) bool {
 			d.mu.Unlock()
 			return true
 		}
-		if !hub.Unreachable(err) && !hub.Revoked(err) {
-			d.hubAnswered(took)
-		}
+		d.hubReplied(err, took)
 		switch {
 		case hub.Revoked(err) && d.noteHub(err):
 			return false
@@ -137,7 +135,7 @@ func (d *Driver) lead(s *factory.State) bool {
 		return false
 	}
 	if err != nil {
-		d.hubAnswered(took)
+		d.hubReplied(err, took)
 		d.standby(err)
 		return false
 	}

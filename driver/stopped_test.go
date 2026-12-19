@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
+	remote "github.com/orbelle/satelle/v2/pool"
 	"github.com/orbelle/satelle/v2/tui"
 )
 
@@ -458,5 +460,106 @@ func TestAC4AServeRestartedHealthyRemovesTheStoppedBannerLeftByTheLastRun(t *tes
 	d.watchStopped()
 	if sp := StoppedSpellIn(d.runtime()); sp != nil {
 		t.Fatalf("AC4: a healthy serve keeps the last run's banner: %+v", sp)
+	}
+}
+
+func TestAC1AC4AHubWhoseReadsRecoverWhileItsCommandsStillTimeOutKeepsTheSilenceFromTheFirstFailedProbe(t *testing.T) {
+	f := ownerRequestsFactory(t)
+	var probeDown atomic.Bool
+	probeDown.Store(true)
+	timeout := fmt.Errorf("%w: %w", hub.ErrUnreachable, context.DeadlineExceeded)
+	d, clock, log := stoppedDriver(t, f, func() error {
+		if probeDown.Load() {
+			return timeout
+		}
+		return nil
+	})
+	var down atomic.Bool
+	down.Store(true)
+	d.Factory = timingOutLeaseLedger{Ledger: f, clock: clock, down: &down}
+	d.AtEpoch = func(n uint64) Ledger { return f.AtDriverEpoch(n) }
+	d.Tick = time.Nanosecond
+	start := clock.now()
+	var shown time.Time
+	for clock.now().Sub(start) < StoppedHubSilence+5*time.Minute {
+		if clock.now().Sub(start) >= 90*time.Second {
+			probeDown.Store(false)
+		}
+		if ok, _ := d.reachable(context.Background()); ok {
+			s, err := f.Snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.lead(s) {
+				t.Fatal("AC1: a timed-out lease claim leads")
+			}
+		}
+		d.watchStopped()
+		sp := StoppedSpellIn(d.runtime())
+		switch {
+		case sp != nil && shown.IsZero():
+			shown = clock.now()
+		case sp == nil && !shown.IsZero():
+			t.Fatalf("AC4: the banner cleared at %s with no hub command ever succeeding\n%s", clock.now().Sub(start), log)
+		}
+		clock.pass(5 * time.Second)
+	}
+	if shown.IsZero() || shown.Sub(start) > StoppedHubSilence+15*time.Second {
+		t.Fatalf("AC1: the banner showed at %s after the first failed probe, want about %s\n%s", shown.Sub(start), StoppedHubSilence, log)
+	}
+	if ev := spellEvents(t, f); len(ev) != 0 {
+		t.Fatalf("AC4: %d spell ends recorded while no hub command succeeded", len(ev))
+	}
+}
+
+type erringLeaseLedger struct {
+	Ledger
+	err error
+}
+
+func (l erringLeaseLedger) ClaimDriver(string, factory.DriverClaim) (factory.DriverLease, error) {
+	return factory.DriverLease{}, l.err
+}
+
+func (l erringLeaseLedger) RenewDriver(string, factory.DriverClaim) (factory.DriverLease, error) {
+	return factory.DriverLease{}, l.err
+}
+
+func TestAC1LeaseCommandsTheHubRejectsWithAnErrorAreNotTheHubAnswering(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		err     error
+		stopped bool
+	}{
+		{"internal error", remote.RemoteError{StatusCode: 500, Message: "internal error"}, true},
+		{"invalid reply", fmt.Errorf("hub 200 OK: invalid reply: %w", io.ErrUnexpectedEOF), true},
+		{"protocol mismatch", fmt.Errorf("protocol mismatch: client %d, hub %d", hub.Protocol, hub.Protocol+1), true},
+		{"lease held elsewhere", fmt.Errorf("%w by bob on host other at epoch 7", factory.ErrDriverHeld), false},
+		{"epoch fenced", fmt.Errorf("%w (%w): the driver lease is at epoch 8", factory.ErrFenced, factory.ErrDriverFenced), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := ownerRequestsFactory(t)
+			d, clock, log := stoppedDriver(t, f, func() error { return nil })
+			d.Factory = erringLeaseLedger{Ledger: f, err: tc.err}
+			d.AtEpoch = func(n uint64) Ledger { return f.AtDriverEpoch(n) }
+			d.Tick = time.Nanosecond
+			start := clock.now()
+			for clock.now().Sub(start) < StoppedHubSilence+30*time.Second {
+				if ok, err := d.reachable(context.Background()); !ok || err != nil {
+					t.Fatalf("AC1: a hub whose reads answer is unreachable: %v", err)
+				}
+				s, err := f.Snapshot()
+				if err != nil {
+					t.Fatal(err)
+				}
+				d.lead(s)
+				d.watchStopped()
+				clock.pass(5 * time.Second)
+			}
+			sp := StoppedSpellIn(d.runtime())
+			if stopped := sp != nil && slices.Contains(sp.Causes, factory.StoppedHubSilent); stopped != tc.stopped {
+				t.Fatalf("AC1: after %v the factory shows stopped=%v, want %v: %+v\n%s", tc.err, stopped, tc.stopped, sp, log)
+			}
+		})
 	}
 }
