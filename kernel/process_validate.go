@@ -185,7 +185,7 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 				} else if auth != nil && p.independentApprovers(st, g, families, auth) < max(1, g.Panel) {
 					out = append(out, diagnostic(file, at, "no-independent-check: approval lacks an independent reviewer agent", "the approval cannot run", "grant the role to an agent of another family in the roster"))
 				}
-				if g.Skill != "" && reachable[name] && p.independentApprovers(st, g, families, auth) >= max(1, g.Panel) {
+				if p.ReviewingApproval(st, g) && reachable[name] && p.independentApprovers(st, g, families, auth) >= max(1, g.Panel) {
 					independent = true
 				}
 			}

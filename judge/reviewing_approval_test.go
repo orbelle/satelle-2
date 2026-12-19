@@ -29,8 +29,10 @@ func reviewingApprovalSuite(t *testing.T, weakening []factory.Finding) (*suite, 
 	if err := os.MkdirAll(filepath.Join(dir, ".satelle", "skills"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".satelle", "skills", "code-review.md"), []byte("Review the code.\n"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, skill := range []string{"code-review", "approve"} {
+		if err := os.WriteFile(filepath.Join(dir, ".satelle", "skills", skill+".md"), []byte("Review the code.\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	git("add", ".")
 	git("commit", "-q", "-m", "policy")
@@ -45,7 +47,13 @@ func reviewingApprovalSuite(t *testing.T, weakening []factory.Finding) (*suite, 
 
 func (x *suite) approvalPrompt(t *testing.T, rev string, g kernel.Gate) (review, string) {
 	t.Helper()
-	r, err := x.prepare("approve", g, kernel.Flow{}, kernel.Station{Gates: []string{"approve"}}, map[string]bool{"A": true})
+	return x.stationPrompt(t, rev, g, kernel.Station{Gates: []string{"approve"}})
+}
+
+func (x *suite) stationPrompt(t *testing.T, rev string, g kernel.Gate, st kernel.Station) (review, string) {
+	t.Helper()
+	x.p.Gates = map[string]kernel.Gate{"approve": g, "cold-review": {Kind: "judge", Roster: "code-review", Skill: "code-review"}}
+	r, err := x.prepare("approve", g, kernel.Flow{}, st, map[string]bool{"A": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,5 +90,18 @@ func TestAC3AReviewingApprovalStillAsksForTheSecondIndependentReviewerOnAWeakeni
 	if !strings.Contains(input, "This approval needs a second, independent reviewer") ||
 		!strings.Contains(input, "- weakened .satelle/gates.toml:3: approve demoted to observe") || !strings.Contains(input, reviewingApprover) {
 		t.Fatalf("AC3: the weakening is not put to the reviewing approver:\n%s", input)
+	}
+}
+
+func TestAC1AnApprovalGateNamingASkillBesideAJudgeKeepsTheApproverOnlyPrompt(t *testing.T) {
+	x, rev := reviewingApprovalSuite(t, nil)
+	companion := kernel.Gate{Kind: "approval", Role: "reviewer", Skill: "approve", Roster: "code-review"}
+	r, input := x.stationPrompt(t, rev, companion, kernel.Station{Gates: []string{"cold-review", "approve"}})
+	if r.reviews || !strings.Contains(input, approverOnly) || strings.Contains(input, reviewingApprover) {
+		t.Fatalf("AC1: an approval beside a judge became a second code reviewer:\n%s", input)
+	}
+	alone, _ := x.approvalPrompt(t, rev, companion)
+	if !alone.reviews || alone.result.GateDigest == r.result.GateDigest {
+		t.Fatalf("AC1: the reviewing approval's digest %s does not differ from the companion's %s", alone.result.GateDigest, r.result.GateDigest)
 	}
 }

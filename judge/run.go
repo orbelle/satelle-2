@@ -294,7 +294,7 @@ func (x *suite) performers(flow kernel.Flow) (map[string]bool, error) {
 }
 
 func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.Station, families map[string]bool) (review, error) {
-	reviews := g.Kind == "approval" && g.Skill != ""
+	reviews := x.p.ReviewingApproval(st, g)
 	g, roster := x.p.ReviewRoster(st, g)
 	second := ""
 	if g.Kind == "approval" && len(x.weakening) > 0 && g.Panel < factory.SecondApproval {
@@ -364,7 +364,11 @@ func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.
 		return r, fmt.Errorf("%s: unsupported combine rule %q", name, g.Combine)
 	}
 	// Do not reuse votes recorded before isolated launch and verdict channels.
-	b, _ := json.Marshal([]any{"cold-review-v2", name, g, r.skill, roster, x.p.Agents})
+	digest := []any{"cold-review-v2", name, g, r.skill, roster, x.p.Agents}
+	if reviews {
+		digest = append(digest, "reviewing-approval")
+	}
+	b, _ := json.Marshal(digest)
 	roster = entries // the evidence lists the backups in their places
 	p := x.presentation
 	r.result = factory.CheckResult{Gate: name, Kind: g.Kind, GateDigest: factory.BlobDigest(b),
