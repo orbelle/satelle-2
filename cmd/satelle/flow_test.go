@@ -81,7 +81,7 @@ func statusOf(t *testing.T, f *factory.Factory, project string) (string, map[str
 	if err := json.Unmarshal(b, &j); err != nil {
 		t.Fatal(err)
 	}
-	return strings.Join(tui.Render(fr, tui.View{}, 120, 0), "\n"), j
+	return strings.Join(tui.Status(fr, 120), "\n"), j
 }
 
 // AC2, AC3 and AC5 through the commands: status and status --json show the

@@ -148,7 +148,7 @@ func TestStatusShowsTheDriverBuildAndWhetherMainIsAhead(t *testing.T) {
 			t.Errorf("status --json lacks %s: %s", want, data)
 		}
 	}
-	lines := tui.Render(fr, tui.View{}, 120, 0)
+	lines := tui.Status(fr, 120)
 	want := fmt.Sprintf("driver 2.0.0-test %.7s unknown build (running)  latest release unknown  app main %.7s is 2 ahead", b.commits[0], b.commits[2])
 	if len(lines) < 2 || !strings.HasPrefix(lines[1], want) {
 		t.Fatalf("header %q, want %q", lines[:2], want)
@@ -192,7 +192,7 @@ func TestAC3StatusShowsTheReloadHoldTheDriverRecorded(t *testing.T) {
 	if !strings.Contains(string(js), `"reload_hold":`) {
 		t.Errorf("status --json lacks the reload hold: %s", js)
 	}
-	out := strings.Join(tui.Render(fr, tui.View{}, 400, 0), "\n")
+	out := strings.Join(tui.Status(fr, 400), "\n")
 	for _, want := range []string{"RELOAD HELD: reload held since 2026-12-17T10:00:00Z", "rejects the applied policy " + b.rev[:12], diagnostic, "keeps running its current build"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
@@ -219,7 +219,7 @@ func TestAC1AC4StatusComparesTheDriverWithTheLatestPublishedRelease(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		lines := tui.Render(fr, tui.View{}, 200, 0)
+		lines := tui.Status(fr, 200)
 		if len(lines) < 2 {
 			t.Fatalf("no header: %q", lines)
 		}
