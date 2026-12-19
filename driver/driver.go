@@ -161,6 +161,7 @@ type Driver struct {
 	heldBack      bool
 	balancing     string
 	reportRefused string
+	policyWaiting string
 }
 
 func (d *Driver) logf(format string, a ...any) {
@@ -496,9 +497,12 @@ func (d *Driver) sweep(ctx context.Context) error {
 	if s.Policy == nil {
 		return nil
 	}
-	pol, err := policy.Load(d.Control, s.Policy.Revision)
+	pol, err := d.appliedPolicy(s.Policy.Revision)
 	if err != nil {
 		return fmt.Errorf("applied policy %s: %w", short(s.Policy.Revision), err)
+	}
+	if pol == nil {
+		return nil
 	}
 	d.setSettings(pol.Driver)
 	d.setDeclared(pol.Agents)
