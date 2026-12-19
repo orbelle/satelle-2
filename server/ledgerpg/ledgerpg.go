@@ -557,15 +557,16 @@ func (s *Store) readEvents(c context.Context, id string, after uint64, limit int
 // the state's hub ID. After commit the append is announced on Channel.
 func (s *Store) Commit(expected factory.Head, events []factory.Event, state *factory.State) error {
 	body, err := factory.EncodeCommit(expected, events, state)
-	if mismatch := (*factory.ItemMismatch)(nil); errors.As(err, &mismatch) {
+	if err != nil {
 		ops := make([]string, len(events))
 		for i, e := range events {
 			ops[i] = e.Operation
 		}
-		s.db.logf("ledger: refused a commit to factory %s: item %s does not match the manifest the command (%s) sealed; it wrote the item without naming or marking it",
-			cmp.Or(s.ID(), state.HubID), mismatch.Item, strings.Join(ops, ", "))
-	}
-	if err != nil {
+		factoryID := s.ID()
+		if state != nil {
+			factoryID = cmp.Or(factoryID, state.HubID)
+		}
+		s.db.logf("ledger: refused a commit to factory %s by the command (%s): %v", factoryID, strings.Join(ops, ", "), err)
 		return err
 	}
 	if len(events) == 0 {
