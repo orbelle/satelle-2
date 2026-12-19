@@ -152,6 +152,14 @@ story's labels stay at the hub, so on a replica --tag and --category match activ
 builds the rows from the hub's full fold (GET /v1/snapshot) and filters finished stories too. Offline, --all says
 the hub is unreachable and exits 1.
 
+The web's story list takes the same filters in one box as key:value terms: state:, station:, member:, tag:,
+order: (activity or updated, id, raised or created), kind:, category:, raised_by:, id:, mine:, and plain words
+for the title. Each active term is a chip that removes it, and the box counts the rows shown of those matching.
+A row shows the story's id, its title with its tags as chips under it, its state as a coloured badge, one pill
+per station it visited with the visit count and its rejections marked, and when it was last updated. The story
+page shows its member and who holds it, each review round with its reviewers' verdicts and findings, and the
+route taken: each placement, advance and return with its time.
+
 TAGS AND PRIORITY: tags group, search and order work (epic:NAME, sprint:NAME, depends:ID, priority:high). They
 are set at raise and change after it, outside a lease, by role orchestrator or operator (or the owner):
 

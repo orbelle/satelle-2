@@ -20,6 +20,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/replica"
+	"github.com/orbelle/satelle/v2/server/web"
 )
 
 const (
@@ -158,7 +159,7 @@ func TestItemPageShowsTheFrameItemAC1(t *testing.T) {
 	for _, want := range []string{
 		"<tr><th>Id</th><td>" + it.ID + "</td></tr>", "<tr><th>Kind</th><td>story</td></tr>", "Show an item on the web",
 		"<tr><th>Member</th><td>satelle-2</td></tr>", "<tr><th>Workflow</th><td>delivery version 1</td></tr>",
-		"<tr><th>State</th><td>" + it.State + "</td></tr>", "<tr><th>Station</th><td>backlog</td></tr>",
+		"<tr><th>State</th><td><span class=\"badge tone-" + web.StateTone(it.State) + "\">" + it.State + "</span></td></tr>", "<tr><th>Station</th><td>backlog</td></tr>",
 		`<strong aria-current="step">backlog</strong> → done`,
 		"claude epoch 2 until " + it.Lease.Until, it.Intent,
 		"<li><strong>AC1</strong> the page shows the item</li>", "<li><strong>AC2</strong> the page lists presentations</li>",
@@ -170,7 +171,7 @@ func TestItemPageShowsTheFrameItemAC1(t *testing.T) {
 		}
 	}
 	_, held := e.get(itemPath(x.self), nil, bobS)
-	for _, want := range []string{"<tr><th>State</th><td>held</td></tr>", "<tr><th>Station</th><td>backlog</td></tr>",
+	for _, want := range []string{"<tr><th>State</th><td><span class=\"badge tone-held\">held</span></td></tr>", "<tr><th>Station</th><td>backlog</td></tr>",
 		"<tr><th>Obligation</th><td>gate-failed</td></tr>", "<tr><th>Reason</th><td class=\"wrap\">unit rejected twice</td></tr>",
 		"<tr><th>Recovery role</th><td>developer</td></tr>", "<tr><th>Recovery</th><td class=\"wrap\">rework it</td></tr>"} {
 		if !strings.Contains(html.UnescapeString(held), want) {
@@ -193,7 +194,7 @@ func TestItemPageListsPresentationsAndGatesAC2(t *testing.T) {
 		fmt.Sprintf(`<td>#%d</td><td>unit</td><td>check</td><td>enforce</td><td>reject</td><td class="wrap">tests failed</td><td class="num">1500</td><td class="num">42000</td><td><code>%s</code></td>`, x.check, x.output),
 		"finding <strong>F1</strong> [in-scope] TestItemPage fails",
 		fmt.Sprintf(`<td>#%d</td><td>review</td><td>judge</td><td>observe</td><td>pass</td><td class="wrap"><span class="empty">-</span></td><td class="num">10</td><td class="num">90000</td>`, x.judge),
-		"judge gemini: prompt <code>" + x.prompt + "</code> context <code>" + x.context + "</code> output <code>" + x.out + "</code>",
+		"reviewer gemini: <strong>pass</strong>; prompt <code>" + x.prompt + "</code> context <code>" + x.context + "</code> output <code>" + x.out + "</code>",
 		fmt.Sprintf(`<td>#%d</td><td>review</td><td>judge</td><td>enforce</td><td>wait</td><td class="wrap">quota until 2026-12-18T20:00:00Z</td>`, x.wait),
 	} {
 		if !strings.Contains(page, want) {
