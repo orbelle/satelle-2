@@ -1,11 +1,13 @@
-# Canonical version for the satelle-hub container image and satelle binary,
-# (satelle-server.version) for the satelle-server image and binary, and
-# (satelle-site.version) for the satelle-site image and binary.
-# Read by Dockerfile, satelle-server.Dockerfile, satelle-site.Dockerfile and Makefile
-# (-ldflags -X main.Version=...).
+# Canonical version line for the satelle binary, the satelle-hub container
+# image and the satelle-server image and binary, and (satelle-site.version)
+# for the satelle-site image and binary.
+# satelle-hub.version is the release line MAJOR.MINOR: satelle and
+# satelle-server are stamped MAJOR.MINOR.N, N counted from the landings of
+# main since tag vMAJOR.MINOR.0 (go run ./cmd/dist -version), by the Makefile,
+# the release workflow and scripts/build-satelle-server.sh, which
+# satelle-server.Dockerfile runs.
 # .version is a build-time source file and is not copied into the final
 # scratch images.
 
 satelle-hub.version: 2.2
-satelle-server.version: 0.1.0-dev
 satelle-site.version: 0.1.0-dev

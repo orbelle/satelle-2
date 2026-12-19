@@ -63,8 +63,10 @@ number of first-parent commits on main since that tag (each first-parent
 commit of main is one landing of the release train).
 
 - A build of a commit of main reports `MAJOR.MINOR.N` and its commit: `make
-  build` stamps it (`go run ./cmd/dist -version` prints it), and so does the
-  release build.
+  build` stamps it (`go run ./cmd/dist -version` prints it), and so do the
+  release build and `satelle-server.Dockerfile` (through
+  `scripts/build-satelle-server.sh`), so satelle-server reports the version of
+  the satelle release built from the same commit.
 - A build of a commit that is not on main's first-parent history (a story
   branch, an unlanded change) reports `MAJOR.MINOR.N-dev`, where N counts the
   landings of main it builds on.

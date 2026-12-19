@@ -8,9 +8,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG COMMIT=""
-RUN v="$(sed -n 's/^satelle-server\.version:[[:space:]]*//p' .version)" && \
-    test -n "$v" && \
-    CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-X main.Version=${v} -X main.Commit=${COMMIT}" -o /satelle-server ./cmd/satelle-server
+RUN sh scripts/build-satelle-server.sh /satelle-server
 
 FROM scratch
 # CA roots for outbound HTTPS to the OpenID Connect provider.

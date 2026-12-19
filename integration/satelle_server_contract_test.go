@@ -57,7 +57,8 @@ func TestBinaryImportBoundary(t *testing.T) {
 // satelle-server: satelle-server.Dockerfile builds
 // the server as a scratch image with the builder's CA
 // roots, running as 10001:10001 with ENTRYPOINT ["/satelle-server", "serve"],
-// stamped from satelle-server.version in .version. satelle-2-infra's
+// stamped by scripts/build-satelle-server.sh with the release version of its
+// commit. satelle-2-infra's
 // scripts/build-image.sh builds the hosted image from it; no workflow here
 // builds or pushes it (TestNoImageWorkflow). The root Dockerfile is pinned by
 // TestNoFlyConfigInRepo.
@@ -77,9 +78,8 @@ func TestSatelleServerImageContract(t *testing.T) {
 		"\nEXPOSE 8080\n",
 		"\nENTRYPOINT [\"/satelle-server\", \"serve\"]\n",
 		`CMD ["--behind-proxy", "--addr", "private:8080", "--data", "/data"]`,
-		`sed -n 's/^satelle-server\.version:[[:space:]]*//p' .version`,
-		"-X main.Version=${v}",
-		"./cmd/satelle-server",
+		"\nARG COMMIT=\"\"\n",
+		serverBuildStep,
 	} {
 		if !strings.Contains(dockerfile, want) {
 			t.Errorf("AC7: satelle-server.Dockerfile missing %q", want)
@@ -97,9 +97,26 @@ func TestSatelleServerImageContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	re := regexp.MustCompile(`(?m)^satelle-server\.version:[ \t]*([A-Za-z0-9._-]+)[ \t]*$`)
-	if n := len(re.FindAllString(string(version), -1)); n != 1 {
-		t.Errorf("AC7: .version must hold exactly one satelle-server.version line, found %d", n)
+	if regexp.MustCompile(`(?m)^satelle-server\.version:`).Match(version) {
+		t.Error("AC1: .version holds a satelle-server.version line: the server's version is the release version of its commit, never a fixed string")
+	}
+	ignore, err := os.ReadFile(filepath.Join(root, ".dockerignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(ignore), "\n") {
+		if strings.TrimSpace(line) == ".git" {
+			t.Error("AC1: .dockerignore leaves out .git, so satelle-server.Dockerfile cannot count the landings since the line tag")
+		}
+	}
+	script, err := os.ReadFile(filepath.Join(root, "scripts", "build-satelle-server.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"go run ./cmd/dist -version", "-X main.Version=$version -X main.Commit=$commit", "./cmd/satelle-server"} {
+		if !strings.Contains(string(script), want) {
+			t.Errorf("AC1: scripts/build-satelle-server.sh missing %q", want)
+		}
 	}
 }
 
@@ -230,7 +247,7 @@ func TestAC5DocsNameSatelleServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"`satelle-server.Dockerfile`", "`satelle-server.version`", "`SATELLE_SERVER_BASE_URL`", "`satelle-2-server`"} {
+	for _, want := range []string{"`satelle-server.Dockerfile`", "`scripts/build-satelle-server.sh`", "`SATELLE_SERVER_BASE_URL`", "`satelle-2-server`"} {
 		if !strings.Contains(string(hosting), want) {
 			t.Errorf("AC5: docs/HOSTING.md does not name %s", want)
 		}

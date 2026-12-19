@@ -18,9 +18,8 @@ Use the same Satelle build (or compatible `Satelle-Protocol`) on all machines.
 hub (`satelle-hub`, the internal ledger writer) and the server
 (`satelle-server`, the public service with sign-in, the landing page and the
 hub protocol). The server's binary (`cmd/satelle-server`), its
-`satelle-server.Dockerfile`, its `satelle-server.version` key in `.version`,
-its release tag `satelle-server/vX.Y.Z` and its `SATELLE_SERVER_*` settings
-carry that name; they were renamed from `satelle-dev`, which is retired.
+`satelle-server.Dockerfile` and its `SATELLE_SERVER_*` settings carry that
+name; they were renamed from `satelle-dev`, which is retired.
 Hosted names that would collide with 1.x, which still owns `satelle-server`
 (its Fly app, repository and image), use an interim name with a 2: the
 server's Fly app and its image are `satelle-2-server`
@@ -240,10 +239,11 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   `orbelle/satelle-2` and tag it with the commit SHA and, if you like, the
   version.
 - **Version:** `satelle-hub.version` in `.version` holds the line
-  (`MAJOR.MINOR`); the image, built without Git history, stamps
-  `MAJOR.MINOR.0-dev` as `main.Version`, while `make build` and published
-  releases stamp `MAJOR.MINOR.N` (docs/RUN.md, Version numbering);
-  `satelle-server.version` for the server.
+  (`MAJOR.MINOR`); the hub image stamps `MAJOR.MINOR.0-dev` as
+  `main.Version`, while `make build`, published releases and the server
+  image stamp `MAJOR.MINOR.N` (docs/RUN.md, Version numbering). The server
+  has no version line of its own: it is the release version of the commit
+  it is built from.
 - **Build:** static Linux binary (`CGO_ENABLED=0`) in a `scratch` image.
 - **Server image (hosted, sign-in mode):** built from `satelle-server.Dockerfile`
   (also `scratch`, plus the builder's CA roots at
@@ -324,10 +324,18 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   when the build does not know it.
 - **Footer:** every server page's footer shows the same build, as
   `satelle-server 2.2.107 d542f57` (the commit's first seven characters).
-- **Stamps:** `satelle-server.Dockerfile` stamps `satelle-server.version` from
-  `.version` and the commit from the `COMMIT` build argument
-  (`docker build --build-arg COMMIT=<sha>`); a `go build` inside the
-  repository falls back to the commit Go records.
+- **Stamps:** `satelle-server.Dockerfile` runs `scripts/build-satelle-server.sh`,
+  which stamps the version `go run ./cmd/dist -version` derives, the one the
+  release workflow gives the commit: `MAJOR.MINOR.N`, N the landings of main
+  since tag `vMAJOR.MINOR.0`, so a release commit's server and its `satelle`
+  print the same version. The derivation reads the build context's Git
+  history, so build from a clone that holds the line tag and main (with
+  `origin/main` or `main`); without them the server is stamped
+  `MAJOR.MINOR.0-dev`, and off main `MAJOR.MINOR.N-dev`. The commit comes
+  from the `COMMIT` build argument (`docker build --build-arg COMMIT=<sha>`),
+  else from the context's `HEAD`; `satelle-server version` prints both, as
+  `satelle-server version 2.2.107 commit <full SHA>`. A `go build` inside the
+  repository stamps `dev` and falls back to the commit Go records.
 
 ### Volume mount and persistence
 
