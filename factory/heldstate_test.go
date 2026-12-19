@@ -510,26 +510,50 @@ func TestARefusedCommandThatChangedNothingKeepsTheHeldState(t *testing.T) {
 }
 
 func TestASnapshotTakenWhileACommandRunsCostsTheNextCommandNoLoad(t *testing.T) {
-	f, store, ids := flatLedgerIn(t, 600)
-	store.movingHead = true
-	if err := renewItem(f, ids[0], 0); err != nil {
-		t.Fatal(err)
-	}
-	loads := store.loads
-	if err := f.update(func(s *State) error {
-		if _, err := f.Snapshot(); err != nil {
-			return err
-		}
-		s.Items[ids[1]].Fields["renewed"] = "beside a read"
-		s.record("bob", "story.renew", ids[1], "", "{}")
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := renewItem(f, ids[2], 2); err != nil {
-		t.Fatal(err)
-	}
-	if store.loads != loads+1 {
-		t.Fatalf("a snapshot beside a command and the command after it loaded the whole state %d times, not once (the snapshot's own)", store.loads-loads)
+	refused := errors.New("item is leased elsewhere")
+	for _, c := range []struct {
+		name       string
+		movingHead bool
+		refuse     bool
+		loads      int
+	}{
+		{"beside a committing command, head moves with the state", true, false, 1},
+		{"beside a refused command, head moves with the state", true, true, 1},
+		{"beside a committing command, the state may change at the head", false, false, 2},
+		{"beside a refused command, the state may change at the head", false, true, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, store, ids := flatLedgerIn(t, 600)
+			store.movingHead = c.movingHead
+			if err := renewItem(f, ids[0], 0); err != nil {
+				t.Fatal(err)
+			}
+			loads := store.loads
+			err := f.update(func(s *State) error {
+				if _, err := f.Snapshot(); err != nil {
+					return err
+				}
+				if c.refuse {
+					return refused
+				}
+				return renewIn(s, ids[1])
+			})
+			if c.refuse != errors.Is(err, refused) || !c.refuse && err != nil {
+				t.Fatalf("the command beside a snapshot returned %v", err)
+			}
+			var seen string
+			if err := f.update(func(s *State) error {
+				seen = s.Items[ids[1]].Fields["renewed"]
+				return renewIn(s, ids[2])
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if want := map[bool]string{true: "", false: "renewed"}[c.refuse]; seen != want {
+				t.Fatalf("the command after it saw renewed %q, want %q", seen, want)
+			}
+			if store.loads != loads+c.loads {
+				t.Fatalf("a snapshot beside a command and the command after it loaded the whole state %d times, want %d", store.loads-loads, c.loads)
+			}
+		})
 	}
 }
