@@ -54,8 +54,11 @@ func (x *suite) resetOf(agent string) time.Time {
 func (x *suite) history(r *factory.CheckResult) (previous factory.CheckResult, votes map[string]factory.ReviewAttempt) {
 	votes = map[string]factory.ReviewAttempt{}
 	for _, e := range x.state.ItemEvents(x.item.ID) {
-		if e.Operation == factory.OpResume {
-			previous, votes = factory.CheckResult{}, map[string]factory.ReviewAttempt{}
+		if e.Operation == factory.OpResume && e.Subject == x.item.ID {
+			votes = map[string]factory.ReviewAttempt{}
+			if resumeResets(e, x.item.Station) {
+				previous = factory.CheckResult{}
+			}
 			continue
 		}
 		if e.Subject != x.item.ID || e.Station != x.item.Station || e.Operation != factory.OpGateResult {
@@ -78,6 +81,14 @@ func (x *suite) history(r *factory.CheckResult) (previous factory.CheckResult, v
 		}
 	}
 	return previous, votes
+}
+
+func resumeResets(e factory.Event, station string) bool {
+	var ev struct{ Station, To string }
+	if json.Unmarshal([]byte(e.Evidence), &ev) != nil {
+		return true
+	}
+	return station == e.Station || station == ev.Station || station == ev.To
 }
 
 // The frozen Markdown preserves section headings, their order and any
@@ -162,10 +173,10 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 	begin()
 	fmt.Fprintf(&b, "Diff %s..%s:\n%s\n", result.Base, result.Revision, diff)
 	end(kernel.PartDiff)
-	if result.Round > 1 {
-		if previous.Revision == "" {
-			return "", errors.New("missing previous review revision")
-		}
+	if result.Round > 1 && previous.Revision == "" {
+		fmt.Fprintf(&b, "No earlier review of round %d is on record, so review the whole diff above.\n", result.Round-1)
+	}
+	if result.Round > 1 && previous.Revision != "" {
 		rework, err := gate.Diff(ctx, repo, previous.Revision, result.Revision)
 		if err != nil {
 			return "", err
