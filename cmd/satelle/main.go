@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/tui"
 	"github.com/orbelle/satelle/v2/worker"
@@ -130,7 +131,7 @@ func run(ctx context.Context) error {
 	if len(rest) > 0 {
 		rest = rest[1:]
 	}
-	var statusJSON, statusObserve, statusRaw bool
+	var statusJSON, statusObserve, statusRaw, statusAttention bool
 	var statusID string
 	var monitor tui.Options
 	argsOK := len(rest) == 0
@@ -146,6 +147,7 @@ func run(ctx context.Context) error {
 		sub.BoolVar(&statusJSON, "json", false, "print the monitor frame as JSON")
 		sub.BoolVar(&statusObserve, "observe", false, "list observed checks and would-refuse classifications")
 		sub.BoolVar(&statusRaw, "raw", false, "print the raw ledger state as JSON")
+		sub.BoolVar(&statusAttention, "attention", false, "list what waits on an orchestrator or the owner; exit 1 while anything waits")
 		subHub := sub.String("hub", "", "read a hub directly (signed-in credential, or --token-file)")
 		sub.StringVar(token, "token-file", *token, "hub token file")
 		if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
@@ -163,6 +165,9 @@ func run(ctx context.Context) error {
 		}
 		if argsOK && statusRaw && (statusJSON || statusObserve) {
 			return errors.New("status --raw cannot be combined with --json or --observe")
+		}
+		if argsOK && statusAttention && (statusRaw || statusObserve) {
+			return errors.New("status --attention cannot be combined with --raw or --observe")
 		}
 	}
 	if op == "" || !argsOK {
@@ -215,7 +220,7 @@ func run(ctx context.Context) error {
 			}
 			state, declaration, g, err := governedPaths(op)
 			if err != nil {
-				if op == "status" && !statusJSON && !statusRaw && !statusObserve {
+				if op == "status" && !statusJSON && !statusRaw && !statusObserve && !statusAttention {
 					return errors.Join(hostChecksWithoutLedger(os.Stdout, globals{dir: *dir}), err)
 				}
 				return err
@@ -385,7 +390,9 @@ func run(ctx context.Context) error {
 			}
 			return printJSON(s)
 		}
-		refreshLatest(ctx, project)
+		if !statusAttention {
+			refreshLatest(ctx, project)
+		}
 		f, err := monitorFrame(s, project, "")
 		if err != nil {
 			return err
@@ -393,6 +400,9 @@ func run(ctx context.Context) error {
 		f.Member = member
 		if joined != nil {
 			f.Hub = joined.health()
+		}
+		if statusAttention {
+			return printAttention(os.Stdout, frame.AttentionOf(f, time.Now()), statusJSON)
 		}
 		if statusJSON {
 			return printJSON(f)

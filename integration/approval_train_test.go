@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,19 +88,19 @@ func TestApprovalAC5AnUntraceableChangeOnMainAsksAPersonBeforeTheCandidateLands(
 		t.Fatal(err)
 	}
 	s = x.state(x.f)
-	if got, want := factory.Reduce(s).TraceableMain("self"), s.TraceableMain("self"); got != outside || want != outside {
-		t.Fatalf("once a person accepted main, a reduced replica's traceable main %q and the full ledger's %q, want %q", got, want, outside)
+	if got, want := factory.Reduce(s).TraceableMains("self"), s.TraceableMains("self"); !slices.Contains(got, outside) || !slices.Equal(got, want) {
+		t.Fatalf("once a person accepted main, a reduced replica's traceable landings %v and the full ledger's %v, want %s among them", got, want, outside)
 	}
 	x.sweep(tr)
 	s = x.state(x.f)
 	if it := s.Items[second]; !it.Done {
 		t.Fatalf("the story did not land once the person accepted main: %+v\n%s", it, x.logged())
 	}
-	if s.TraceableMain("self") == outside {
-		t.Fatal("the landing did not become the traceable main")
+	if got := s.TraceableMains("self"); len(got) != 1 || got[0] == outside {
+		t.Fatalf("the landing did not become the traceable main: %v", got)
 	}
-	if got, want := factory.Reduce(s).TraceableMain("self"), s.TraceableMain("self"); got != want || got == "" {
-		t.Fatalf("a reduced replica's traceable main %q, the full ledger's %q", got, want)
+	if got, want := factory.Reduce(s).TraceableMains("self"), s.TraceableMains("self"); !slices.Equal(got, want) || len(got) == 0 {
+		t.Fatalf("a reduced replica's traceable landings %v, the full ledger's %v", got, want)
 	}
 }
 

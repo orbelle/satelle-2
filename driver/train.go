@@ -879,10 +879,10 @@ func (x *step) merge() (bool, error) {
 	if err != nil {
 		return x.wait("fetch", fmt.Sprintf("the member main %s cannot be fetched from %s: %v", x.main, x.t.remote(), err))
 	}
-	if baseline := x.s.TraceableMain(x.it.Member); baseline != "" && baseline != base {
-		commits, err := x.untraceable(baseline, base)
+	if traced := x.s.TraceableMains(x.it.Member); len(traced) > 0 && !slices.Contains(traced, base) {
+		commits, baseline, err := x.untraceable(traced, base)
 		if err != nil {
-			return x.wait("trace", fmt.Sprintf("the commits on %s since the last recorded landing %s cannot be listed: %v", x.main, short(baseline), err))
+			return x.wait("trace", fmt.Sprintf("the commits on %s since the last recorded landing %s cannot be listed: %v", x.main, short(traced[len(traced)-1]), err))
 		}
 		if len(commits) > 0 {
 			x.t.logf("%s: main %s holds %d commit(s) no recorded landing produced", x.it.ID, short(base), len(commits))
@@ -920,15 +920,30 @@ func (x *step) merge() (bool, error) {
 	return true, x.record(factory.TrainStep{Step: factory.StepMerged, Base: base, Revision: rev, Branch: branch, Stories: t.Stories})
 }
 
-func (x *step) untraceable(baseline, main string) ([]string, error) {
-	if !gitx.HasCommit(x.checkout, baseline) {
-		return nil, fmt.Errorf("the last recorded landing %s is not in %s", short(baseline), x.checkout)
+func (x *step) untraceable(traced []string, main string) ([]string, string, error) {
+	args := []string{"rev-list", "--reverse", main}
+	baseline := ""
+	for _, rev := range traced {
+		if gitx.HasCommit(x.checkout, rev) {
+			args, baseline = append(args, "^"+rev), rev
+		}
 	}
-	out, err := gitx.Run(x.checkout, "rev-list", "--reverse", main, "^"+baseline)
+	if baseline == "" {
+		return nil, "", fmt.Errorf("no recorded landing (%s) is in %s", strings.Join(shorts(traced), ", "), x.checkout)
+	}
+	out, err := gitx.Run(x.checkout, args...)
 	if err != nil || out == "" {
-		return nil, err
+		return nil, baseline, err
 	}
-	return strings.Split(out, "\n"), nil
+	return strings.Split(out, "\n"), baseline, nil
+}
+
+func shorts(revs []string) []string {
+	out := make([]string, len(revs))
+	for i, r := range revs {
+		out[i] = short(r)
+	}
+	return out
 }
 
 // gates runs the station's check gates on revision (built on base). They
