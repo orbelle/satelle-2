@@ -29,7 +29,8 @@ func waitingFrame() Frame {
 		},
 		Stories: []Story{
 			{ID: "sto_held", State: Held, Obligation: "rounds", Since: "2026-12-19T09:48:00Z",
-				Hold: &Hold{Station: "code", Reason: "round 3/3", Recovery: "satelle resume sto_held --why REASON"}},
+				Hold: &Hold{Station: "code", Reason: "round 3/3", Recovery: "fix the cause, then satelle resume sto_held --why REASON (role orchestrator, or a person with role owner)",
+					Release: "satelle resume sto_held --why REASON"}},
 			{ID: "sto_parked", State: Parked, Obligation: "parked", Since: "2026-12-19T09:00:00Z",
 				Hold: &Hold{Station: "code", Reason: "owner parked it", Parked: true}},
 			{ID: "sto_run", State: Running},
@@ -198,5 +199,77 @@ func TestAC1TheFrameRecordsWhenARequestWasRaised(t *testing.T) {
 	}
 	if row == nil || row.Age == "unknown" || row.Command != "satelle answer "+req.ID+" pay|stop" {
 		t.Fatalf("AC1: request row %+v in %+v", row, got)
+	}
+}
+
+func TestAC1HeldStoriesAndCandidatesBuiltFromTheLedgerNameTheCommandThatReleasesThem(t *testing.T) {
+	f, err := factory.InitOwned(testutil.TempDir(t), "my-repo", factory.Owner{Name: "bob", OSUser: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := kernel.Process{Workflows: map[string]kernel.Flow{
+		"delivery": {Name: "delivery", Kind: "story", Prefix: "sto", Version: 1, Start: "code",
+			Stations: map[string]kernel.Station{"code": {Role: "developer", Next: "done"}, "done": {Terminal: true}}},
+	}}
+	p.Members = map[string]kernel.Member{"self": {}}
+	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
+		return p, strings.Repeat("e5", 20), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	story := func(title string) string {
+		r, err := f.NewStory("bob", factory.StoryFile{Title: title})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+			t.Fatal(err)
+		}
+		return r.ID
+	}
+	infra, notBuilt, launch, parked := story("Infrastructure"), story("Not built"), story("Launch"), story("Parked")
+	if ok, err := f.InfrastructureHold(infra, "code", "every suited agent is out of quota", []string{"claude"}); !ok || err != nil {
+		t.Fatalf("infrastructure hold: %v %v", ok, err)
+	}
+	if ok, err := f.DriverHold(notBuilt, "code", "the x action is not built yet"); !ok || err != nil {
+		t.Fatalf("not-built hold: %v %v", ok, err)
+	}
+	if ok, err := f.LaunchHold(launch, "code", "the agent's executable is missing", nil); !ok || err != nil {
+		t.Fatalf("launch hold: %v %v", ok, err)
+	}
+	if err := f.Park("bob", parked, "later"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	heldAt := time.Date(2026, 12, 19, 7, 4, 0, 0, time.UTC)
+	rev := strings.Repeat("f6", 20)
+	s.Items["cnd_bbbbbbbb"] = &factory.Item{ID: "cnd_bbbbbbbb", Kind: "candidate", Member: "self", Workflow: "release", Station: "check",
+		Train: &factory.Train{Revision: rev, Base: rev},
+		Hold:  &factory.Hold{Station: "check", Obligation: "gate-failed", Evidence: `{"cause":"gate-failed","why":"tests failed"}`}}
+	s.Events = append(s.Events, factory.Event{Sequence: uint64(len(s.Events)) + 1, Operation: factory.OpHold, Subject: "cnd_bbbbbbbb",
+		At: heldAt.Format(time.RFC3339Nano)})
+	fr := Build(s, Settings{})
+	got := map[string]Attention{}
+	for _, a := range AttentionOf(fr, attentionNow) {
+		got[a.ID] = a
+	}
+	if c := got["cnd_bbbbbbbb"]; c.Kind != AttentionCandidate || c.Since != heldAt.Format(time.RFC3339) || c.Age != "3h44m" ||
+		c.Command != "satelle unpark cnd_bbbbbbbb --why REASON" {
+		t.Fatalf("AC1: held candidate %+v", c)
+	}
+	if _, listed := got[parked]; listed {
+		t.Fatalf("AC1: a parked story waits on nobody: %+v", got[parked])
+	}
+	for _, id := range []string{infra, notBuilt, launch} {
+		a, ok := got[id]
+		if !ok || a.Kind != AttentionStory || a.Command != "satelle unpark "+id+" --why REASON" || a.Age == "unknown" {
+			t.Fatalf("AC1: held story %s: %+v", id, a)
+		}
+		if err := f.Unpark("bob", id, "released"); err != nil {
+			t.Fatalf("AC1: %s does not release %s: %v", a.Command, id, err)
+		}
 	}
 }

@@ -371,6 +371,7 @@ type Hold struct {
 	Reason   string `json:"reason"`
 	Parked   bool   `json:"parked"`
 	Recovery string `json:"recovery,omitempty"`
+	Release  string `json:"release,omitempty"`
 }
 
 // Candidate is one unfinished release candidate (an item of a train
@@ -954,7 +955,7 @@ func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Tim
 	case Held, Parked:
 		st.Obligation = it.Hold.Obligation
 		st.Hold = &Hold{Station: it.Hold.Station, Reason: reason(it.Hold.Evidence), Parked: st.State == Parked,
-			Recovery: factory.HoldRecovery(it)}
+			Recovery: factory.HoldRecovery(it), Release: factory.ReleaseCommand(it)}
 	case Waiting:
 		if w := it.CheckWait; w != nil {
 			reason := w.Reason()

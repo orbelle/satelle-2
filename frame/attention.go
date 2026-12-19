@@ -72,7 +72,7 @@ func AttentionOf(f Frame, now time.Time) []Attention {
 		}
 		add(Attention{ID: st.ID, Kind: AttentionStory, Since: st.Since,
 			Cause:   held("story held at "+st.Hold.Station, st.Obligation, st.Hold.Reason),
-			Command: command(st.Hold.Recovery, "satelle resume "+st.ID+" --why REASON")})
+			Command: cmpOr(st.Hold.Release, "satelle show "+st.ID)})
 	}
 	for _, r := range f.Approvals {
 		answer := "ANSWER"
@@ -109,13 +109,6 @@ func held(what, obligation, reason string) string {
 		what += ": " + reason
 	}
 	return what
-}
-
-func command(recovery, fallback string) string {
-	if strings.HasPrefix(recovery, "satelle ") {
-		return recovery
-	}
-	return fallback
 }
 
 func hubAge(h Hub, now time.Time) time.Duration {

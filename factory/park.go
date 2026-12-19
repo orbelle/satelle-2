@@ -109,7 +109,7 @@ func (f *Factory) UnparkItem(actor, id, why string) (Result, error) {
 				it.Train = t
 				it.Rejections = nil
 			}
-		case it.Hold.Obligation == Parked, it.Hold.Obligation == NotBuilt, it.Hold.Obligation == LaunchFailed, it.Hold.Obligation == Infrastructure, it.Hold.Obligation == Containment:
+		case unparks(it.Hold.Obligation):
 		default:
 			return fmt.Errorf("%s is held for %s, not parked; %s", id, it.Hold.Obligation, cmpOr(HoldRecovery(it), "its own recovery releases it"))
 		}
@@ -118,6 +118,28 @@ func (f *Factory) UnparkItem(actor, id, why string) (Result, error) {
 		return nil
 	})
 	return r, err
+}
+
+func unparks(obligation string) bool {
+	switch obligation {
+	case Parked, NotBuilt, LaunchFailed, Infrastructure, Containment:
+		return true
+	}
+	return false
+}
+
+func ReleaseCommand(it *Item) string {
+	switch {
+	case it == nil || it.Hold == nil:
+		return ""
+	case it.HeldInInbox():
+		return "satelle resume " + it.ID + " --why REASON"
+	case it.Train != nil, unparks(it.Hold.Obligation):
+		return "satelle unpark " + it.ID + " --why REASON"
+	case ResumeCause(it) != "":
+		return "satelle resume " + it.ID + " --why REASON"
+	}
+	return ""
 }
 
 func cmpOr(a, b string) string {
