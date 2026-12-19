@@ -208,7 +208,7 @@ func TestRebaseConflictReturnsWithinRoundsThenHolds(t *testing.T) {
 		t.Fatalf("return event %s: %s", e.Operation, e.Evidence)
 	}
 	// Back at update after rework: the second conflict exhausts rounds = 2.
-	if err := f.update(func(s *State) error { s.Items[id].Station = "update"; return nil }); err != nil {
+	if err := f.update(func(s *State) error { s.touch(id); s.Items[id].Station = "update"; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.RecordRebaseConflict(snap(t, f), id, c); err != nil {

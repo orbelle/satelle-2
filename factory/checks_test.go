@@ -55,6 +55,7 @@ func TestCheckCommitRevalidatesInputsAndBoundsWait(t *testing.T) {
 		t.Fatal("accepted late result", err)
 	}
 	if err := f.update(func(s *State) error {
+		s.touch(story.ID)
 		s.Items[story.ID].CheckWait.Since = time.Now().UTC().Add(-7 * time.Hour)
 		return nil
 	}); err != nil {
@@ -253,6 +254,7 @@ func TestApprovalRecordsRevisionAndApprover(t *testing.T) {
 
 	// A new commit pushed on a reworked story invalidates the recorded approval.
 	if err := f.update(func(st *State) error {
+		st.touch(id)
 		st.Items[id].Station = "code"
 		return nil
 	}); err != nil {

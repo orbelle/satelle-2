@@ -42,6 +42,7 @@ func TestAskForwardsAndAnswerClearsTheWait(t *testing.T) {
 	}
 	if err := f.update(func(s *State) error {
 		it := s.Items[story.ID]
+		s.touch(it.ID)
 		it.Epoch = 4
 		it.Lease = &Lease{Owner: "bob", Epoch: 4, Until: time.Now().Add(time.Hour).UnixMilli()}
 		return nil

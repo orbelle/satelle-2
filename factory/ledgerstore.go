@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -311,7 +310,7 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	} else {
 		before = sealedBytes(s)
 	}
-	s.origin, s.clock, s.entropy = f.Origin, f.EventClock, f.Entropy
+	s.origin, s.clock, s.entropy, s.marked = f.Origin, f.EventClock, f.Entropy, nil
 	f.attach(s)
 	if s.upgraded {
 		if s.HubID == "" {
@@ -353,7 +352,7 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	if err := store.Commit(head, events, next); err != nil {
 		return nil, err
 	}
-	s.Manifest, s.Integrity, s.upgraded = next.Manifest, next.Integrity, false
+	s.Manifest, s.Integrity, s.Seal, s.upgraded, s.marked = next.Manifest, next.Integrity, next.Seal, false, nil
 	keep = true
 	notifyCommit(store)
 	return result, nil
@@ -371,25 +370,19 @@ func sealedWhole(s *State, events []Event, before []byte) (*State, error) {
 }
 
 func sealedChange(s *State, events []Event, before, core []byte) (*State, error) {
-	if len(events) == 0 {
-		if err := validateFold(s, s.Items); err != nil {
-			return nil, err
-		}
-		if bytes.Equal(headerAt(s, 0), before) && maps.Equal(ManifestOf(s.Items), s.Manifest) {
-			return nil, nil
-		}
-		return sealedWhole(s, events, nil)
-	}
 	if !bytes.Equal(coreHeader(s), core) {
 		return sealedWhole(s, events, nil)
 	}
 	header := headerJSON(s)
-	items, touched := s.retouch(events)
+	items, touched, differ := s.retouch(events)
 	if len(s.Manifest) != len(s.Items) {
 		return sealedWhole(s, events, nil)
 	}
 	if err := validateFold(s, items); err != nil {
 		return nil, err
+	}
+	if len(events) == 0 && !differ && bytes.Equal(headerAt(s, 0), before) {
+		return nil, nil
 	}
 	next := *s
 	next.Events = nil
@@ -805,16 +798,18 @@ func (c *CachedLedger) extend(events []Event) {
 func (c *CachedLedger) hold() (*State, Head, func(*State, bool), error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.held != nil && !c.lent {
+	if held, at := c.held, c.head; held != nil && !c.lent {
+		c.held, c.lent = nil, true
+		c.mu.Unlock()
 		head, err := probeHead(c.Store)
+		c.mu.Lock()
+		c.lent = false
 		if err != nil {
 			return nil, Head{}, nil, err
 		}
-		if head == c.head {
-			s := c.held
-			c.held = nil
-			s.Events = c.lend()
-			return s, head, c.returned, nil
+		if head == at && c.warm && c.head == at {
+			held.Events = c.lend()
+			return held, head, c.returned, nil
 		}
 	}
 	c.held = nil
@@ -844,7 +839,7 @@ func (c *CachedLedger) returned(s *State, keep bool) {
 	defer c.mu.Unlock()
 	c.lent = false
 	if keep && c.warm && s.Sequence == c.head.Seq && HeadOf(s.Events) == c.head {
-		s.origin, s.clock, s.entropy, s.obs = Origin{}, nil, nil, nil
+		s.origin, s.clock, s.entropy, s.obs, s.reduced, s.marked = Origin{}, nil, nil, nil, nil, nil
 		c.held = s
 	}
 }
@@ -861,12 +856,12 @@ func (c *CachedLedger) Commit(expected Head, events []Event, state *State) error
 	err := c.Store.Commit(expected, events, state)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.held = nil
 	switch {
 	case err == nil && c.warm && c.head == expected:
 		c.extend(events)
-	case err == nil:
-		c.held = nil
-	case !errors.Is(err, ErrStaleHead):
+	case err == nil, errors.Is(err, ErrStaleHead):
+	default:
 		c.drop()
 	}
 	return err

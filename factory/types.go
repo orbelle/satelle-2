@@ -148,6 +148,7 @@ type State struct {
 	scanned     eventScan
 	vouch       *vouch
 	manifestIDs []string
+	marked      []string
 
 	unknown unknownMembers
 }

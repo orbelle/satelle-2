@@ -94,7 +94,7 @@ func TestAC2AnItemAtApplyWaitingOnAGateOrHeldIsRefusedNamingIt(t *testing.T) {
 				if _, err := x.f.DriverHold(change, "apply", "the apply is wrong"); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := x.f.update(func(s *State) error { s.Items[change].CheckWait = c.wait; return nil }); err != nil {
+			} else if err := x.f.update(func(s *State) error { s.touch(change); s.Items[change].CheckWait = c.wait; return nil }); err != nil {
 				t.Fatal(err)
 			}
 			before := len(x.state().Events)

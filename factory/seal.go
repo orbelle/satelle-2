@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-
-	"github.com/orbelle/satelle/v2/ledger"
 )
 
 // SealVersion is the seal this binary writes (SPEC 7.1 decision 4): seal 2
@@ -220,14 +218,16 @@ func checkVouched(s *State) error {
 	return nil
 }
 
-func (s *State) retouch(events []Event) (map[string]*Item, []string) {
+func (s *State) touch(id string) { s.marked = append(s.marked, id) }
+
+func (s *State) retouch(events []Event) (map[string]*Item, []string, bool) {
 	items := map[string]*Item{}
 	seen := map[string]bool{}
 	var ids []string
-	var named []string
+	differ := false
+	named := slices.Clone(s.marked)
 	for _, e := range events {
 		named = append(named, e.Subject)
-		named = appendMentioned(named, e.Evidence)
 	}
 	for _, id := range named {
 		if seen[id] {
@@ -246,10 +246,14 @@ func (s *State) retouch(events []Event) (map[string]*Item, []string) {
 			if i, found := slices.BinarySearch(s.manifestIDs, id); found {
 				s.manifestIDs = slices.Delete(s.manifestIDs, i, i+1)
 			}
+			differ = true
 			continue
-		case it != nil:
+		case it == nil:
+			differ = true
+		default:
 			if d := (ItemDigests{Item: ItemDigest(it), Stub: StubOf(it).Digest()}); !listed || d != was {
 				s.Manifest[id] = d
+				differ = true
 			}
 			if i, found := slices.BinarySearch(s.manifestIDs, id); !found && s.manifestIDs != nil {
 				s.manifestIDs = slices.Insert(s.manifestIDs, i, id)
@@ -257,7 +261,7 @@ func (s *State) retouch(events []Event) (map[string]*Item, []string) {
 		}
 		items[id] = it
 	}
-	return items, ids
+	return items, ids, differ
 }
 
 // checkSeal2 checks a seal 2 state against head: each item against its
@@ -332,22 +336,4 @@ func Resealed(s *State, version int) *State {
 	}
 	c.Integrity = integrityAt(&c, head)
 	return &c
-}
-
-func appendMentioned(ids []string, text string) []string {
-	const size = 12
-	for i := 0; i+size <= len(text); i++ {
-		if text[i+3] != '_' || i > 0 && idByte(text[i-1]) || i+size < len(text) && idByte(text[i+size]) {
-			continue
-		}
-		if id := text[i : i+size]; ledger.CheckPrefix("", "", id) == nil {
-			ids = append(ids, id)
-			i += size - 1
-		}
-	}
-	return ids
-}
-
-func idByte(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_'
 }

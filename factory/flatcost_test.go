@@ -48,9 +48,8 @@ func measureCommand(t *testing.T, f *Factory, ids []string, n int) commandCost {
 	return cost
 }
 
-func measureSeal(t *testing.T, m Manifest, n int) commandCost {
+func measureSeal(t *testing.T, m Manifest, header []byte, n int) commandCost {
 	t.Helper()
-	header := []byte(`{"Schema":3}`)
 	runtime.GC()
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
@@ -85,7 +84,8 @@ func TestCommandCostDoesNotGrowWithTheLedger(t *testing.T) {
 	defer func() { auditTouched = audit }()
 	small, smallIDs := flatLedger(t, 10_000)
 	large, largeIDs := flatLedger(t, 100_000)
-	smallSeal, largeSeal := manifestOf(t, small), manifestOf(t, large)
+	smallSeal, smallHeader := sealInputs(t, small)
+	largeSeal, largeHeader := sealInputs(t, large)
 	const rounds, n, seals = 7, 200, 400
 	best := func(a, b commandCost) commandCost {
 		return commandCost{cpu: min(a.cpu, b.cpu), bytes: min(a.bytes, b.bytes)}
@@ -93,7 +93,7 @@ func TestCommandCostDoesNotGrowWithTheLedger(t *testing.T) {
 	var s, l, ss, ls commandCost
 	for r := range rounds {
 		cs, cl := measureCommand(t, small, smallIDs, n), measureCommand(t, large, largeIDs, n)
-		css, cls := measureSeal(t, smallSeal, seals), measureSeal(t, largeSeal, seals)
+		css, cls := measureSeal(t, smallSeal, smallHeader, seals), measureSeal(t, largeSeal, largeHeader, seals)
 		if r == 0 {
 			s, l, ss, ls = cs, cl, css, cls
 			continue
@@ -112,20 +112,22 @@ func TestCommandCostDoesNotGrowWithTheLedger(t *testing.T) {
 	}
 }
 
-func manifestOf(t *testing.T, f *Factory) Manifest {
+func sealInputs(t *testing.T, f *Factory) (Manifest, []byte) {
 	t.Helper()
 	s, err := f.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s.Manifest
+	return s.Manifest, headerJSON(s)
 }
 
 func TestSealManifestHashAtTenThousandItems(t *testing.T) {
 	m := syntheticManifest(10_000)
-	cost := measureSeal(t, m, 50)
+	f, _ := flatLedger(t, 1_000)
+	_, header := sealInputs(t, f)
+	cost := measureSeal(t, m, header, 50)
 	for range 4 {
-		cost = commandCost{cpu: min(cost.cpu, measureSeal(t, m, 50).cpu)}
+		cost = commandCost{cpu: min(cost.cpu, measureSeal(t, m, header, 50).cpu)}
 	}
 	t.Logf("seal 2's manifest hash at 10,000 items: %v per commit", cost.cpu)
 	if cost.cpu >= 2*time.Millisecond {
