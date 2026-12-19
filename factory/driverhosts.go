@@ -91,8 +91,8 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		if c.Host == "" {
 			return errors.New("driver.report names no host")
 		}
-		if c.MaxParallel < 1 {
-			return fmt.Errorf("driver.report of host %s names max_parallel %d, not one or more", c.Host, c.MaxParallel)
+		if c.MaxParallel < 0 {
+			return fmt.Errorf("driver.report of host %s names max_parallel %d, not zero or more", c.Host, c.MaxParallel)
 		}
 		r := &DriverReport{Host: c.Host, Holder: actor, MaxParallel: c.MaxParallel, Ready: c.Ready, At: f.now().UnixMilli()}
 		if s.Drivers == nil {

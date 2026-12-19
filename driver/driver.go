@@ -120,6 +120,7 @@ type Driver struct {
 	TrimEvery    time.Duration
 	GH           string
 	CheckEvery   time.Duration
+	HostDriver   policy.HostDriver
 
 	mu            sync.Mutex
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
@@ -165,6 +166,7 @@ type Driver struct {
 	heldBack      bool
 	balancing     string
 	reportRefused string
+	limitRefused  string
 	policyWaiting string
 	passesOnce    sync.Once
 	passes        []func(context.Context, sweepStep)
@@ -575,7 +577,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 	// Performer sessions take the max_parallel slots; reviewer sessions do
 	// not: a review run counts against max_reviewers only, so coding never
 	// waits for reviews to finish (and the reverse).
-	limit := max(pol.Driver.MaxParallel, 1)
+	limit := d.performerLimit(pol.Driver)
 	reviewLimit := pol.Driver.ReviewLimit()
 	running := map[string]int{}
 	live := 0
@@ -628,6 +630,9 @@ func (d *Driver) sweep(ctx context.Context) error {
 	// session yields it; when it cannot be stopped the item waits with
 	// the reason.
 	slot := func(it *factory.Item) bool {
+		if limit < 1 {
+			return false
+		}
 		if live < limit {
 			return true
 		}
