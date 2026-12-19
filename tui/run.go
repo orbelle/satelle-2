@@ -178,7 +178,7 @@ func (v View) ids(f frame.Frame) []string {
 		return nil
 	}
 	if v.Requests {
-		for _, a := range f.Approvals {
+		for _, a := range Needs(f) {
 			ids = append(ids, a.ID)
 		}
 	} else {
@@ -211,11 +211,12 @@ func (v *View) Press(ctx context.Context, f frame.Frame, k byte, answer Answerer
 		v.key(f, k)
 		return
 	}
-	if !v.Requests || len(f.Approvals) == 0 {
+	reqs := Needs(f)
+	if !v.Requests || len(reqs) == 0 {
 		return
 	}
-	v.Selected = max(0, min(v.Selected, len(f.Approvals)-1))
-	req := f.Approvals[v.Selected]
+	v.Selected = max(0, min(v.Selected, len(reqs)-1))
+	req := reqs[v.Selected]
 	choices := Choices(req)
 	decision := req.Kind == "decision" && len(choices) > 0
 	choice := factory.Approved
