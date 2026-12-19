@@ -447,3 +447,21 @@ func TestEnsureWorktreeAC2LeavesAWorktreeWithCommitsTheRecordedTipLacks(t *testi
 		t.Fatalf("the diverged worktree moved to %s", head)
 	}
 }
+
+func TestCheckWorktreeAC2NamesWhatBlocksAndNeverMovesTheWorktree(t *testing.T) {
+	checkout, root, id, behind, recorded, w := storyBehind(t)
+	if blocked, err := CheckWorktree(checkout, root, id, recorded); err != nil || blocked != nil {
+		t.Fatalf("a clean worktree behind the recorded tip is reported as blocked: %v %v", blocked, err)
+	}
+	writeFile(t, filepath.Join(w.Path, "README.md"), "edited\n")
+	blocked, err := CheckWorktree(checkout, root, id, recorded)
+	if err != nil || blocked == nil || blocked.Cause != BlockedUncommitted || !reflect.DeepEqual(blocked.Paths, []string{"README.md"}) {
+		t.Fatalf("a dirty worktree is not reported: %+v %v", blocked, err)
+	}
+	if head := git(t, w.Path, "rev-parse", "HEAD"); head != behind {
+		t.Fatalf("the check moved the worktree to %s", head)
+	}
+	if blocked, err := CheckWorktree(checkout, root, "sto_000000fe", recorded); err != nil || blocked != nil {
+		t.Fatalf("a story with no worktree is reported as blocked: %v %v", blocked, err)
+	}
+}

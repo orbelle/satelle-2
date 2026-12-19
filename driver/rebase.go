@@ -66,7 +66,7 @@ func (d *Driver) rebase(ctx context.Context, pol *policy.Policy, it *factory.Ite
 	w, err := gitx.EnsureWorktree(checkout, root, cur.ID, mainBranch, from)
 	var blocked *gitx.WorktreeBlocked
 	if errors.As(err, &blocked) {
-		d.holdBlocked(pol, cur, blocked)
+		d.holdBlocked(cur, blocked)
 		return
 	}
 	if err != nil {

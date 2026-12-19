@@ -36,21 +36,6 @@ func short(rev string) string {
 	return rev
 }
 
-// EnsureWorktree makes sure the item's worktree exists under root, on
-// story/<item>, created from checkout (SPEC 8.2: git -C <checkout> worktree add
-// <root>/<item> -b story/<item> origin/main).
-//
-// recorded is the tip the hub last recorded for the branch ("" before the
-// first push). The branch continues from it: a new branch starts at
-// recorded, or at the member's main when nothing is recorded (a remote story
-// branch the hub never recorded is not adopted; a push meets it as a
-// divergence). An existing worktree is reused only when it belongs to the
-// checkout's repository and sits on the story branch; one strictly behind
-// the recorded tip and clean is fast-forwarded to it, and any other that
-// lacks the recorded tip is refused with a WorktreeBlocked and never
-// modified. An existing branch with no worktree that does not contain the
-// recorded tip keeps its commits on a new stale/<item> branch and is moved
-// to the recorded tip (no files are touched).
 func EnsureWorktree(checkout, root, item, main, recorded string) (Worktree, error) {
 	branch := StoryBranch(item)
 	path := filepath.Join(root, item)
@@ -192,32 +177,68 @@ func (b *WorktreeBlocked) Error() string {
 		b.Path, short(b.Recorded), b.Cause, strings.Join(b.Paths, ", "), b.Recovery)
 }
 
-func fastForward(checkout, top, item, branch, recorded string) error {
+func CheckWorktree(checkout, root, item, recorded string) (*WorktreeBlocked, error) {
+	branch := StoryBranch(item)
+	path := filepath.Join(root, item)
+	if recorded == "" {
+		return nil, nil
+	}
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		return nil, nil
+	}
+	top, err := TopLevel(path)
+	if err != nil || top != physical(path) || Branch(top) != branch {
+		return nil, nil
+	}
+	if !HasCommit(top, recorded) {
+		_, _ = Run(checkout, "fetch", "--quiet", "--no-tags", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch)
+		if !HasCommit(top, recorded) {
+			return nil, nil
+		}
+	}
+	if ok, err := IsAncestor(top, recorded, "HEAD"); err != nil || ok {
+		return nil, err
+	}
+	return blockedBy(checkout, top, item, branch, recorded)
+}
+
+func blockedBy(checkout, top, item, branch, recorded string) (*WorktreeBlocked, error) {
 	blocked := &WorktreeBlocked{Path: top, Recorded: recorded,
 		Recovery: fmt.Sprintf("to keep it and reopen, run: git -C %s worktree move %s %s && git -C %s branch -m %s %s; then open the story again (a fresh worktree starts at the recorded tip)",
 			checkout, top, freePath(top+"-stale"), freePath(top+"-stale"), branch, freeBranch(checkout, "stale/"+item))}
 	changes, err := Status(top, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(changes) > 0 {
 		blocked.Cause = BlockedUncommitted
 		for _, c := range changes {
 			blocked.Paths = append(blocked.Paths, c.Path)
 		}
-		return blocked
+		return blocked, nil
 	}
 	behind, err := IsAncestor(top, "HEAD", recorded)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !behind {
 		blocked.Cause = BlockedDiverged
 		names, err := Raw(top, nil, "diff", "--name-only", "-z", recorded+"...HEAD")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		blocked.Paths = strings.FieldsFunc(string(names), func(r rune) bool { return r == 0 })
+		return blocked, nil
+	}
+	return nil, nil
+}
+
+func fastForward(checkout, top, item, branch, recorded string) error {
+	blocked, err := blockedBy(checkout, top, item, branch, recorded)
+	if err != nil {
+		return err
+	}
+	if blocked != nil {
 		return blocked
 	}
 	if _, err := Run(top, "merge", "--quiet", "--ff-only", recorded); err != nil {
