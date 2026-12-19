@@ -362,7 +362,8 @@ A judge or approval station reviews only a presentation made under the applied p
 an earlier check station took (its tree's gates, then unit) and that stands at a judge or approval station when a
 new policy is applied is reconciled by satelle serve on its next sweep, automatically, once, with no person
 involved and no rework round spent (an in-flight review that the apply made stale commits nothing, and the next
-sweep reconciles it the same way):
+sweep reconciles it the same way). A story waiting at a command station after a judge station (a land station,
+command = "land") is reconciled the same way, so satelle land finds a presentation under the applied policy:
 
 - route back: when the applied policy inserted a station (such as update = { action = "rebase" }), moved a station
   the story did not pass onto the route after the presenting station and before the story's station, or changed

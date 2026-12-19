@@ -183,8 +183,8 @@ Setup
                                                    --plan also previews each item migration policy apply would make
                                                    (would migrate ITEM WORKFLOW/OLD -> NEW), or the error that would
                                                    refuse the apply, against the ledger's items in flight, and the
-                                                   driver's post-apply reconciliation of items at a judge or approval
-                                                   station: would route back ITEM WORKFLOW/STATION -> TARGET: REASON
+                                                   driver's post-apply reconciliation of items at a judge, approval
+                                                   or land station: would route back ITEM WORKFLOW/STATION -> TARGET: REASON
                                                    and would re-present ITEM WORKFLOW/STATION REV (satelle help workflows)
     satelle validate --candidate PATH [--rev REV] [--control DIR] [--base REV]
                                                    fail (exit 2) when the satelle at PATH reports an error on the
