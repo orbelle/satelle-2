@@ -17,9 +17,12 @@ const (
 var ConfirmerRoles = []string{OperatorRole, OrchestratorRole}
 
 type Unconfirmed struct {
-	RaisedBy string `json:"raised_by"`
-	At       string `json:"at"`
+	RaisedBy  string `json:"raised_by"`
+	At        string `json:"at"`
+	OverLimit string `json:"over_limit,omitempty"`
 }
+
+func (u *Unconfirmed) PersonOnly() bool { return u != nil && u.OverLimit != "" }
 
 func (it *Item) AwaitsConfirmation() bool {
 	return it.InInbox() && it.Unconfirmed != nil
@@ -34,7 +37,7 @@ func (s *State) raisedUnconfirmed(actor string, st StoryFile) bool {
 	if st.State == StateDone {
 		return false
 	}
-	if st.FollowUpOf != "" {
+	if st.FollowUpOf != "" || st.overLimit != "" {
 		return true
 	}
 	if _, declared := s.Authority[actor]; declared {
@@ -72,11 +75,13 @@ func (f *Factory) ConfirmStory(actor, id string) (Result, error) {
 			return fmt.Errorf("story %s is %s: there is nothing to confirm", id, it.Finished())
 		case it.Unconfirmed == nil:
 			return fmt.Errorf("story %s is already confirmed", id)
+		case it.Unconfirmed.PersonOnly() && !s.Authority[actor].Person:
+			return fmt.Errorf("story %s was raised by an agent over the factory's limit on unstarted work and only a person confirms it; principal %q is not a person (%s)", id, actor, it.Unconfirmed.OverLimit)
 		}
 		raised := *it.Unconfirmed
 		it.Unconfirmed = nil
 		s.record(actor, OpStoryConfirm, id, "", mustJSON(map[string]any{
-			"confirmed_by": actor, "raised_by": raised.RaisedBy, "raised_at": raised.At, "revision": it.InboxRevision()}))
+			"confirmed_by": actor, "raised_by": raised.RaisedBy, "raised_at": raised.At, "revision": it.InboxRevision(), "over_limit": raised.OverLimit}))
 		if it.Hold == nil && s.Policy != nil {
 			if _, ok := s.Policy.Members[it.Member]; ok {
 				workflow, err := s.Policy.workflowFor(it.Kind, it.Member, it.Category, it.Workflow)
