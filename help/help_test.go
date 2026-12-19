@@ -435,7 +435,7 @@ func TestHelpDocumentsPostLandReloadAndDriverBuild(t *testing.T) {
 			"satelle version", "not tried\nagain until the file on disk changes", "original argv and environment", "adopts each handed-over session",
 			`"run" (release-train`},
 		"commands": {"[driver] reload", "re-executes itself between sweeps", "driver\n", ".satelle/runtime/driver.json",
-			"whether the member's main is", "state current|behind|unknown", "same driver build line"},
+			"whether the member's main is", "state current|behind|unknown", "satelle status keeps the driver build line"},
 	} {
 		body, ok := Lookup(topic)
 		if !ok {
