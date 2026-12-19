@@ -162,6 +162,7 @@ checks, at story stations and on the train, add -skip=PATH to GOFLAGS, PATH matc
 (^TestX$/^sub$), when no other directory of the module declares a function of its top-level name; otherwise the
 test runs. A quarantined test that fails anyway in its own package is a gate:quarantined finding naming its fix
 story, never charged and never raising another. The fix story itself, and a train carrying it, run the test and
-are charged for it. Once the fix story is done or cancelled the test runs and counts again. Adding a rerun, or changing it or the member command it names, is a weakening. Build, vet and lint checks are never run again. satelle status lists each test's flakes over the
+are charged for it: that test, or a test or subtest containing it, failing there is never run on the base nor
+quarantined again, whatever the fix changed. Once the fix story is done or cancelled the test runs and counts again. Adding a rerun, or changing it or the member command it names, is a weakening. Build, vet and lint checks are never run again. satelle status lists each test's flakes over the
 [jidoka] window (7d when none), most frequent first (status --json: flow.flakes). The Nth rejection with rounds=N would hold; earlier ones would
 return. In observe both follow next. Use satelle status --observe and satelle classify EVENT tp or fp.

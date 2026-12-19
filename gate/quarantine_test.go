@@ -323,14 +323,37 @@ func TestAC4AFixStoryAndATrainCarryingItRunTheTestTheyFix(t *testing.T) {
 		}
 		return out
 	}
-	if got := tests(QuarantineFor(s, s.Items["sto_x"])); !slices.Equal(got, []string{"TestOne", "TestTwo"}) {
-		t.Fatalf("AC2: another story holds both: %v", got)
+	if got := QuarantineFor(s, s.Items["sto_x"]); !slices.Equal(tests(got.Held), []string{"TestOne", "TestTwo"}) || len(got.Owned) != 0 {
+		t.Fatalf("AC2: another story holds both and fixes neither: %+v", got)
 	}
-	if got := tests(QuarantineFor(s, s.Items["sto_fix1"])); !slices.Equal(got, []string{"TestTwo"}) {
-		t.Fatalf("AC4: the fix story runs its own test: %v", got)
+	if got := QuarantineFor(s, s.Items["sto_fix1"]); !slices.Equal(tests(got.Held), []string{"TestTwo"}) || !slices.Equal(tests(got.Owned), []string{"TestOne"}) {
+		t.Fatalf("AC4: the fix story runs its own test: %+v", got)
 	}
 	train := &factory.Item{ID: "trn_1", Member: "m", Train: &factory.Train{Stories: []string{"sto_x", "sto_fix2"}}}
-	if got := tests(QuarantineFor(s, train)); !slices.Equal(got, []string{"TestOne"}) {
-		t.Fatalf("AC4: a train carrying a fix story runs its test: %v", got)
+	if got := QuarantineFor(s, train); !slices.Equal(tests(got.Held), []string{"TestOne"}) || !slices.Equal(tests(got.Owned), []string{"TestTwo"}) {
+		t.Fatalf("AC4: a train carrying a fix story runs its test: %+v", got)
+	}
+}
+
+func TestAC4AFixStoryMissingItsTestsPackageIsChargedNotQuarantinedAgain(t *testing.T) {
+	q := newQuarantineRepo(t)
+	for _, owned := range []string{"TestBroken", "TestBroken/sub"} {
+		c := freshCheck(`go test -count=1 -run '^TestBroken$' ./b/...`, rerunCommand)
+		c.owned = []factory.Quarantine{{Package: "example.org/fixture/b", Test: owned, Fix: "sto_fix"}}
+		r, out := q.check(t, c)
+		if r.Result != "reject" || len(r.Findings) != 1 {
+			t.Fatalf("AC4: the fix story passed with its test failing: %+v\n%s", r, out)
+		}
+		if f := r.Findings[0]; f.Quarantined || f.ID != "unit:test" || f.Test != "TestBroken" {
+			t.Fatalf("AC4: finding %+v", f)
+		}
+		if strings.Contains(out, "SATELLE-BASE "+q.base) || !strings.Contains(out, "is the test sto_fix fixes: not run on the base") {
+			t.Fatalf("AC4: the fix story's test ran on the base:\n%s", out)
+		}
+	}
+	c := freshCheck(`go test -count=1 -run '^TestBroken$' ./b/...`, rerunCommand)
+	c.owned = []factory.Quarantine{{Package: "example.org/fixture/b", Test: "TestOther", Fix: "sto_fix"}}
+	if r, out := q.check(t, c); r.Result != "pass" || len(r.Findings) != 1 || !r.Findings[0].Quarantined {
+		t.Fatalf("AC1: another test failing on the base is still quarantined for a fix story: %+v\n%s", r, out)
 	}
 }

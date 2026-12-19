@@ -252,7 +252,7 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 				}
 			}
 			scope := quarantineOf(ctx)
-			c.quarantined, c.fresh = scope.held, scope.fresh
+			c.quarantined, c.owned, c.fresh = scope.Held, scope.Owned, scope.fresh
 		default:
 			return nil, fmt.Errorf("%s: unsupported builtin %s", name, g.Builtin)
 		}
@@ -392,6 +392,7 @@ type check struct {
 	timeout       time.Duration
 	applied       *policy.Policy // the applied policy, for the weakening builtin
 	quarantined   []factory.Quarantine
+	owned         []factory.Quarantine
 	fresh         bool
 	repo          string
 }

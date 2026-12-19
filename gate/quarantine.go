@@ -20,13 +20,18 @@ import (
 
 type quarantineKey struct{}
 
+type Quarantines struct {
+	Held  []factory.Quarantine
+	Owned []factory.Quarantine
+}
+
 type quarantineScope struct {
-	held  []factory.Quarantine
+	Quarantines
 	fresh bool
 }
 
-func WithQuarantine(ctx context.Context, held []factory.Quarantine, fresh bool) context.Context {
-	return context.WithValue(ctx, quarantineKey{}, quarantineScope{held: slices.Clone(held), fresh: fresh})
+func WithQuarantine(ctx context.Context, q Quarantines, fresh bool) context.Context {
+	return context.WithValue(ctx, quarantineKey{}, quarantineScope{Quarantines: Quarantines{Held: slices.Clone(q.Held), Owned: slices.Clone(q.Owned)}, fresh: fresh})
 }
 
 func quarantineOf(ctx context.Context) quarantineScope {
@@ -34,17 +39,34 @@ func quarantineOf(ctx context.Context) quarantineScope {
 	return q
 }
 
-func QuarantineFor(s *factory.State, it *factory.Item) []factory.Quarantine {
+func QuarantineFor(s *factory.State, it *factory.Item) Quarantines {
 	exempt := []string{it.ID}
 	if it.Train != nil {
 		exempt = append(exempt, it.Train.Stories...)
 	}
-	return slices.DeleteFunc(s.Quarantined(it.Member), func(q factory.Quarantine) bool { return slices.Contains(exempt, q.Fix) })
+	var q Quarantines
+	for _, h := range s.Quarantined(it.Member) {
+		if slices.Contains(exempt, h.Fix) {
+			q.Owned = append(q.Owned, h)
+		} else {
+			q.Held = append(q.Held, h)
+		}
+	}
+	return q
 }
 
 func (c check) quarantinedAs(t failedTest) (string, bool) {
 	for _, q := range c.quarantined {
 		if q.Package == t.Package && (q.Test == t.Name || strings.HasPrefix(t.Name, q.Test+"/")) {
+			return q.Fix, true
+		}
+	}
+	return "", false
+}
+
+func (c check) fixes(t failedTest) (string, bool) {
+	for _, q := range c.owned {
+		if q.Package == t.Package && (q.Test == t.Name || strings.HasPrefix(t.Name, q.Test+"/") || strings.HasPrefix(q.Test, t.Name+"/")) {
 			return q.Fix, true
 		}
 	}
@@ -164,6 +186,10 @@ func testDeclarations(dir string, names []string) (map[string][]string, bool) {
 }
 
 func (c check) onBase(parent context.Context, dir string, scripts *policy.Scripts, r *factory.CheckResult, t failedTest, output *capture) ([]string, bool) {
+	if fix, own := c.fixes(t); own {
+		fmt.Fprintf(output, "\nSATELLE-BASE %s %s is the test %s fixes: not run on the base, not quarantined\n", t.Package, t.Name, fix)
+		return nil, false
+	}
 	if !c.fresh || c.repo == "" || !commitID.MatchString(r.Base) || r.Base == r.Revision || !outsideChange(parent, dir, r.Base, r.Revision, t.Package) {
 		return nil, false
 	}
