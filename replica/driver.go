@@ -243,6 +243,11 @@ func (s *Store) RecordDriverUpdated(u factory.DriverUpdated) error {
 	return err
 }
 
+func (s *Store) RecordCheckRun(r factory.CheckRun) (bool, error) {
+	res, err := s.drive(hub.OpCheckRun, "", 0, hub.Act{CheckRun: &r})
+	return res.Wrote, err
+}
+
 func (s *Store) RecordImprovement(id string, rep factory.ImprovementReport) (factory.ImprovementOutcome, error) {
 	r, err := s.driveItem(hub.OpImprovementFinding, id, hub.Act{Improvement: &rep})
 	if r.Improvement != nil {
