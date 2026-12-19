@@ -723,12 +723,26 @@ func (d *Driver) sweep(ctx context.Context) error {
 		case st.Performed() && !st.Worktree:
 			d.hold(it, "an agent station that writes no tree presents with satelle attach, which is not built yet")
 		case st.Performed():
-			if _, _, err := d.memberPlace(it.Member); err != nil {
+			checkout, root, err := d.memberPlace(it.Member)
+			if err != nil {
 				weighed = true
 				if primary {
 					d.holdUnplaced(pol, it, err)
 				}
 				continue
+			}
+			if primary && it.Lease == nil && !it.Run.Unresolved() && it.Git != nil {
+				blocked, err := gitx.CheckWorktree(checkout, root, it.ID, it.Git.Pushed)
+				if err != nil {
+					weighed = true
+					d.wait(it, "the story's worktree cannot be checked against the recorded tip: "+err.Error())
+					continue
+				}
+				if blocked != nil {
+					weighed = true
+					d.holdBlocked(it, blocked)
+					continue
+				}
 			}
 			if !slot(it) {
 				continue // queued: the concurrency limit is reached
@@ -1474,6 +1488,10 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 	}
 	main := cmp.Or(pol.Members[it.Member].Main, "main")
 	w, err := gitx.EnsureWorktree(checkout, root, id, main, it.Git.Pushed)
+	if blocked := (*gitx.WorktreeBlocked)(nil); errors.As(err, &blocked) {
+		abandon(factory.LapseBlocked, "the story's worktree cannot be prepared: "+err.Error(), d.blockedEvidence(it, blocked))
+		return
+	}
 	if err != nil {
 		fail("the worktree cannot be prepared: " + err.Error())
 		return
@@ -1799,6 +1817,22 @@ func (d *Driver) memberPlace(member string) (string, string, error) {
 		return "", "", fmt.Errorf("member %s has no checkout or worktree root on this host; run %s", member, fix)
 	}
 	return m.Checkout, m.Worktrees, nil
+}
+
+func (d *Driver) blockedEvidence(it *factory.Item, b *gitx.WorktreeBlocked) map[string]any {
+	return map[string]any{"member": it.Member, "host": d.Host, "worktree": b.Path, "recorded": b.Recorded, "blocked": b.Cause, "paths": b.Paths}
+}
+
+func (d *Driver) holdBlocked(it *factory.Item, b *gitx.WorktreeBlocked) {
+	why := "the story's worktree cannot be prepared: " + b.Error()
+	wrote, err := d.primaryLedger().LaunchHold(it.ID, it.Station, why, d.blockedEvidence(it, b))
+	switch {
+	case d.fencedOut(err):
+	case err != nil:
+		d.logf("%s: hold at %s: %v", it.ID, it.Station, err)
+	case wrote:
+		d.logf("%s: held at %s: %s", it.ID, it.Station, why)
+	}
 }
 
 func (d *Driver) holdUnplaced(pol *policy.Policy, it *factory.Item, err error) {

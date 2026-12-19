@@ -125,6 +125,41 @@ func TestLapseRedispatchesOnceThenHoldsAsAbandoned(t *testing.T) {
 	}
 }
 
+func TestLapseAC2ABlockedWorktreeAfterAPriorLapseHoldsWithTheCauseAndPathsNotAsAbandoned(t *testing.T) {
+	x := driverFixture(t, "fix", 1)
+	id := x.ids[0]
+	if _, err := x.f.Claim("claude", Claim{Item: id, Selection: `{"chosen":"claude"}`}); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := x.f.Lapse(id, 1, LapseEnded, 1, nil); err != nil || held {
+		t.Fatalf("first lapse: %v %v", held, err)
+	}
+	if _, err := x.f.Claim("claude", Claim{Item: id, Selection: `{"chosen":"claude"}`}); err != nil {
+		t.Fatal(err)
+	}
+	why := "the story's worktree cannot be prepared: worktree /wt/x holds uncommitted changes (README.md)"
+	held, err := x.f.Lapse(id, 2, LapseBlocked, 1, map[string]any{"reason": why, "member": "self", "blocked": "uncommitted changes", "paths": []string{"README.md"}})
+	if err != nil || !held {
+		t.Fatalf("blocked lapse: %v %v", held, err)
+	}
+	s := x.state()
+	it := s.Items[id]
+	if it.Lease != nil || it.Hold == nil || it.Hold.Obligation != LaunchFailed || it.Hold.Role != "developer" {
+		t.Fatalf("hold %+v lease %+v", it.Hold, it.Lease)
+	}
+	for _, want := range []string{`"blocked":"uncommitted changes"`, `"paths":["README.md"]`, `"member":"self"`, `"why":"the story's worktree cannot be prepared`} {
+		if !strings.Contains(it.Hold.Evidence, want) {
+			t.Fatalf("hold evidence %s lacks %s", it.Hold.Evidence, want)
+		}
+	}
+	if ops := x.ops(id); slices.Contains(ops, OpFault) {
+		t.Fatalf("the blocked worktree was recorded as abandoned: %v", ops)
+	}
+	if wrote, err := x.f.ReleaseLaunchHold(id, "the worktree is clean"); err != nil || !wrote || x.state().Items[id].Hold != nil {
+		t.Fatalf("release: %v %v", wrote, err)
+	}
+}
+
 // S10 rework round 2 item 3: a launched session is a small state machine
 // in the ledger, and until it is confirmed stopped neither the driver nor
 // an operator may claim the item, even after its lease is settled.
