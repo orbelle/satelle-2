@@ -30,7 +30,7 @@ func (s *State) FlakeWindow() (time.Duration, string) {
 func (s *State) Flakes(now time.Time, window time.Duration) []FlakeCount {
 	type key struct{ gate, pkg, test string }
 	counts := map[key]*FlakeCount{}
-	for _, e := range s.Events {
+	for _, e := range s.HeldEvents() {
 		if e.Operation != OpGateResult || !withinWindow(e.At, now, window) {
 			continue
 		}
