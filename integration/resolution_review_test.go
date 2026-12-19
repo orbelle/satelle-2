@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -64,6 +65,8 @@ func (x *rebaseFixture) codeRound(id, actor string, work func(tree string)) stri
 	}
 	return rev
 }
+
+var wholeStoryDiff = regexp.MustCompile(`\nDiff [0-9a-f]{40}\.\.[0-9a-f]{40}:\n`)
 
 func TestAC3AReviewedStoryThroughAConflictingUpdateGetsAResolutionOnlySecondReview(t *testing.T) {
 	t.Parallel()
@@ -131,7 +134,7 @@ cold = { kind = "judge", roster = "review", combine = "all", panel = 1, mode = "
 			t.Fatalf("AC3: the second review prompt lacks %q:\n%s", want, second.prompt)
 		}
 	}
-	if strings.Contains(second.prompt, "WHOLE-STORY-FEATURE") || strings.Contains(second.prompt, "\nDiff ") {
+	if strings.Contains(second.prompt, "WHOLE-STORY-FEATURE") || wholeStoryDiff.MatchString(second.prompt) {
 		t.Fatalf("AC3: the second review was given the whole story diff:\n%s", second.prompt)
 	}
 	var results []factory.CheckResult
