@@ -341,3 +341,105 @@ func TestAStateLentBeforeAReloadAtTheSameHeadIsNotHeldAgain(t *testing.T) {
 		})
 	}
 }
+
+func TestACommandRefusedAfterChangingTheStateIsNotHeld(t *testing.T) {
+	f, store, ids := flatLedgerIn(t, 600)
+	store.movingHead = true
+	if err := renewItem(f, ids[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("refused after a change")
+	for i, change := range []func(*State){
+		func(s *State) { s.Items[ids[1]].Fields["renewed"] = "dirty"; s.touch(ids[1]) },
+		func(s *State) { s.record("bob", "story.renew", ids[1], "", "{}") },
+		func(s *State) { delete(s.Items, ids[1]); s.touch(ids[1]) },
+		func(s *State) {
+			s.Drivers = map[string]*DriverReport{"host-z": {Host: "host-z", Holder: "bob", MaxParallel: 1, At: 1}}
+		},
+	} {
+		loads := store.loads
+		if err := f.update(func(s *State) error {
+			change(s)
+			return refused
+		}); !errors.Is(err, refused) {
+			t.Fatalf("change %d: the command was not refused: %v", i, err)
+		}
+		if err := renewItem(f, ids[2], i); err != nil {
+			t.Fatalf("change %d: %v", i, err)
+		}
+		if store.loads != loads+1 {
+			t.Fatalf("change %d: the command after a refused one that changed the state loaded it %d times, not once", i, store.loads-loads)
+		}
+		got := storedState(t, store)
+		if it := got.Items[ids[1]]; it == nil || it.Fields["renewed"] == "dirty" || got.Drivers["host-z"] != nil || got.Sequence != uint64(len(got.Events)) {
+			t.Fatalf("change %d: a refused command's change reached the store", i)
+		}
+	}
+}
+
+func TestTheAuditRefusesToKeepAStateARefusedCommandChangedUnmarked(t *testing.T) {
+	f, store, ids := flatLedgerIn(t, 600)
+	store.movingHead = true
+	if err := renewItem(f, ids[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("refused after a change")
+	err := f.update(func(s *State) error {
+		s.Items[ids[1]].Fields["renewed"] = "unmarked"
+		return refused
+	})
+	if !errors.Is(err, refused) || !strings.Contains(err.Error(), "audit:") {
+		t.Fatalf("the audit did not name a refused command that changed an item it neither named nor marked: %v", err)
+	}
+}
+
+func TestARefusedCommandThatChangedNothingKeepsTheHeldState(t *testing.T) {
+	f, store, ids := flatLedgerIn(t, 600)
+	store.movingHead = true
+	if err := renewItem(f, ids[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	loads := store.loads
+	refused := errors.New("item is leased elsewhere")
+	for i := range 5 {
+		if err := f.update(func(s *State) error {
+			if s.Items[ids[i]] == nil {
+				return nil
+			}
+			return refused
+		}); !errors.Is(err, refused) {
+			t.Fatalf("the command was not refused: %v", err)
+		}
+		if err := renewItem(f, ids[i], i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if store.loads != loads {
+		t.Fatalf("5 refused commands and 5 committed after them loaded the whole state %d times", store.loads-loads)
+	}
+}
+
+func TestASnapshotTakenWhileACommandRunsCostsTheNextCommandNoLoad(t *testing.T) {
+	f, store, ids := flatLedgerIn(t, 600)
+	store.movingHead = true
+	if err := renewItem(f, ids[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	loads := store.loads
+	if err := f.update(func(s *State) error {
+		if _, err := f.Snapshot(); err != nil {
+			return err
+		}
+		s.Items[ids[1]].Fields["renewed"] = "beside a read"
+		s.record("bob", "story.renew", ids[1], "", "{}")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := renewItem(f, ids[2], 2); err != nil {
+		t.Fatal(err)
+	}
+	if store.loads != loads+1 {
+		t.Fatalf("a snapshot beside a command and the command after it loaded the whole state %d times, not once (the snapshot's own)", store.loads-loads)
+	}
+}
