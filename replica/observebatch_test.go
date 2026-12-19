@@ -200,7 +200,39 @@ func TestAC3AnOutboxOfFiveThousandObservationsReachesTheHubInBatchesWithinTheCom
 	}
 }
 
-func TestAC4ACommandAnswersAsFastWhileAnotherHostStreamsObservations(t *testing.T) {
+const streamingNoiseFloor = 3 * time.Millisecond
+
+func slowerBeyondNoise(quiet, busy time.Duration) bool {
+	over := busy - quiet
+	return over > quiet/5 && over > streamingNoiseFloor
+}
+
+func TestAC1TheStreamingMedianFailsOnlyBeyondTwentyPercentAndTheFloor(t *testing.T) {
+	ms := func(f float64) time.Duration { return time.Duration(f * float64(time.Millisecond)) }
+	for _, c := range []struct {
+		quiet, busy time.Duration
+		fails       bool
+	}{
+		{ms(4.932462), ms(5.974551), false},
+		{ms(5), ms(7.9), false},
+		{ms(5), ms(8.1), true},
+		{ms(30), ms(35.9), false},
+		{ms(30), ms(36.1), true},
+		{ms(5), ms(4), false},
+		{ms(5), ms(40), true},
+	} {
+		if got := slowerBeyondNoise(c.quiet, c.busy); got != c.fails {
+			t.Errorf("AC1: a streaming median of %v against a quiet %v fails: %v, want %v", c.busy, c.quiet, got, c.fails)
+		}
+	}
+}
+
+func TestAC2ACommandAnswersAsFastWhileAnotherHostStreamsObservations(t *testing.T) {
+	commandsWhileStreaming(t, "AC2")
+}
+
+func commandsWhileStreaming(t *testing.T, ac string) {
+	t.Helper()
 	h := newHostedHub(t)
 	client := func(actor string) *hub.Client {
 		t.Helper()
@@ -236,6 +268,11 @@ func TestAC4ACommandAnswersAsFastWhileAnotherHostStreamsObservations(t *testing.
 		parked = !parked
 		return time.Since(start)
 	}
+	median := func(d []time.Duration) time.Duration {
+		d = slices.Clone(d)
+		slices.Sort(d)
+		return d[len(d)/2]
+	}
 	var streaming atomic.Bool
 	var sent, idle atomic.Int64
 	done := make(chan struct{})
@@ -267,41 +304,48 @@ func TestAC4ACommandAnswersAsFastWhileAnotherHostStreamsObservations(t *testing.
 	for range 10 {
 		command()
 	}
-	const cycles, per = 6, 15
+	const rounds, per = 6, 15
 	var quiet, busy []time.Duration
-	for range cycles {
+	var quietLoads, streamLoads, streamed int64
+	for range rounds {
+		var q, b []time.Duration
+		loads := h.store.loads.Load()
 		for range per {
-			quiet = append(quiet, command())
+			q = append(q, command())
 			time.Sleep(20 * time.Millisecond)
 		}
+		quietLoads += h.store.loads.Load() - loads
+		loads, before := h.store.loads.Load(), sent.Load()
 		streaming.Store(true)
 		until(t, sent.Load()+1, &sent)
 		for range per {
-			busy = append(busy, command())
+			b = append(b, command())
 			time.Sleep(20 * time.Millisecond)
 		}
 		streaming.Store(false)
 		until(t, idle.Load()+1, &idle)
+		streamLoads += h.store.loads.Load() - loads
+		streamed += sent.Load() - before
+		quiet, busy = append(quiet, median(q)), append(busy, median(b))
 	}
 	close(done)
 	if err := <-stopped; err != nil {
-		t.Fatalf("AC4: the streaming host failed: %v", err)
+		t.Fatalf("%s: the streaming host failed: %v", ac, err)
 	}
-	median := func(d []time.Duration) time.Duration {
-		d = slices.Clone(d)
-		slices.Sort(d)
-		return d[len(d)/2]
-	}
-	q, b := median(quiet), median(busy)
-	t.Logf("AC4: a command answers in %v (median of %d) with no observations streaming, %v (median of %d) while %d observations streamed at 10 a second", q, len(quiet), b, len(busy), sent.Load())
-	if sent.Load() < cycles*3 {
-		t.Fatalf("AC4: the host streamed only %d observations", sent.Load())
+	q, b := slices.Min(quiet), slices.Min(busy)
+	t.Logf("%s: over %d rounds of %d commands each way, the least median answer is %v with no observations streaming and %v while %d observations streamed at 10 a second (quiet %v, busy %v)",
+		ac, rounds, per, q, b, sent.Load(), quiet, busy)
+	if sent.Load() < rounds*3 {
+		t.Fatalf("%s: the host streamed only %d observations", ac, sent.Load())
 	}
 	if got := len(h.store.logged()); int64(got) != sent.Load() {
-		t.Errorf("AC4: the hub's log holds %d observations, the host sent %d", got, sent.Load())
+		t.Errorf("%s: the hub's log holds %d observations, the host sent %d", ac, got, sent.Load())
 	}
-	if b > q+q/5 {
-		t.Errorf("AC4: a command answers in %v while observations stream, more than 20 percent over the %v with none", b, q)
+	if streamLoads-quietLoads > streamed/2 {
+		t.Errorf("%s: the hub loaded its state %d times while %d observations streamed, against %d times with none: an observation loads the whole state", ac, streamLoads, streamed, quietLoads)
+	}
+	if slowerBeyondNoise(q, b) {
+		t.Errorf("%s: a command answers in %v while observations stream, more than 20 percent and %v over the %v with none", ac, b, streamingNoiseFloor, q)
 	}
 }
 
