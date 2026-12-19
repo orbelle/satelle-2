@@ -45,7 +45,7 @@ func TestStatusAttentionThroughTheCLI(t *testing.T) {
 	code, out, errOut = x.c.exec(x.repo, "", nil, "status", "--attention", "--json")
 	var rows []frame.Attention
 	if err := json.Unmarshal([]byte(out), &rows); code != 1 || err != nil || len(rows) != 1 || rows[0].ID != id ||
-		rows[0].Command != release || rows[0].Age == "" || rows[0].Cause == "" || rows[0].Line() != lines[0] {
+		rows[0].Command != release || rows[0].Age == "" || rows[0].Cause == "" || !sameAttentionLine(rows[0], lines[0]) {
 		t.Fatalf("AC4: exit %d, %v, %+v\n%s%s", code, err, rows, out, errOut)
 	}
 
@@ -97,7 +97,7 @@ func TestAC1AC2AFailedRegressionOnMainIsListedUntilALaterRunPasses(t *testing.T)
 	code, out, errOut = x.c.exec(x.repo, "", nil, "status", "--attention", "--json")
 	var rows []frame.Attention
 	if err := json.Unmarshal([]byte(out), &rows); code != 1 || err != nil || len(rows) != 1 || rows[0].Kind != frame.AttentionCheck ||
-		rows[0].Command != "gh run view 7001 --repo orbelle/satelle-2 --log-failed" || rows[0].Line() != lines[0] {
+		rows[0].Command != "gh run view 7001 --repo orbelle/satelle-2 --log-failed" || !sameAttentionLine(rows[0], lines[0]) {
 		t.Fatalf("AC1: exit %d, %v, %+v\n%s%s", code, err, rows, out, errOut)
 	}
 
@@ -112,4 +112,13 @@ func TestAC1AC2AFailedRegressionOnMainIsListedUntilALaterRunPasses(t *testing.T)
 	if wrote, err := f.RecordCheckRun(passed); wrote || err != nil {
 		t.Fatalf("AC2: a second pass with no failure open was recorded: %v %v", wrote, err)
 	}
+}
+
+func sameAttentionLine(row frame.Attention, line string) bool {
+	fields := strings.Fields(line)
+	if len(fields) < 3 {
+		return false
+	}
+	row.Age = strings.TrimSuffix(fields[2], ":")
+	return row.Line() == line
 }

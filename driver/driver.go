@@ -165,6 +165,8 @@ type Driver struct {
 	balancing     string
 	reportRefused string
 	policyWaiting string
+	passesOnce    sync.Once
+	passes        []func(context.Context, sweepStep)
 }
 
 func (d *Driver) logf(format string, a ...any) {
@@ -517,6 +519,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		return nil
 	}
 	d.settleOutage()
+	d.runSweepPasses(ctx, sweepStep{State: s, Policy: pol, Primary: primary})
 	if primary {
 		d.dropFinishedStoryFiles(s)
 		defer d.train(ctx)
