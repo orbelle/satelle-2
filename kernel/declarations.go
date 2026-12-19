@@ -137,6 +137,7 @@ func (p Process) declarations() Diagnostics {
 	}
 	out = append(out, p.diagnoseNeeds()...)
 	out = append(out, p.diagnoseCapacities()...)
+	out = append(out, p.diagnoseGateHosts()...)
 	if len(p.Policies) == 0 {
 		out = append(out, warning(requestFile, "policies", "no-andon: no request policy", "agents cannot ask for a decision and may guess", "declare a request policy in requests.toml"))
 	}

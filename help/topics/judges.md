@@ -158,18 +158,6 @@ Approval requires a separate verdict from an agent holding the role at the hub, 
 Specify roster and skill or inherit the companion judge's. Without a companion, a role-named roster
 or, failing that, the declared agents in name order are filtered by family and role.
 
-An approval gate that names its own skill on a station with no judge gate is the station's code
-review as well as its approval: one
-reviewer session per round is given the diff, the checks and the frozen criteria as a judge is, and
-returns its findings (a reject returns the story) or the approval. A station whose only review gate is
-such an approval is valid and counts as the independent review. A role-only approval, skill inherited
-or none, and any approval beside a judge gate, decide on the station's evidence and are not a second
-code reviewer. A weakening report still
-asks either for a second, independent approver.
-
-    # one review per round
-    approve = { kind = "approval", role = "reviewer", skill = "code-review", roster = "code-review" }
-
     # .satelle/skills/code-review.md front matter
     +++
     rubric = ["acceptance-unmet", "scope-creep", "untested-path", "unsafe-change", "unclear"]

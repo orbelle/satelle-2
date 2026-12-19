@@ -121,10 +121,6 @@ func writeStory(b *strings.Builder, item *factory.Item) {
 
 func (x *suite) inputs(ctx context.Context, repo string, r *review, previous factory.CheckResult, checks []factory.CheckResult) (string, error) {
 	item, result := x.item, r.result
-	diff, err := gate.Diff(ctx, repo, result.Base, result.Revision)
-	if err != nil {
-		return "", err
-	}
 	var b strings.Builder
 	var parts kernel.Start
 	from := 0
@@ -163,6 +159,22 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 			}
 			fmt.Fprintf(&b, "Output of %s (its last %d bytes at most):\n%s\n", c.Gate, tail, out)
 		}
+	}
+	res, resolving, err := x.resolution(ctx, repo, r)
+	if err != nil {
+		return "", err
+	}
+	if resolving {
+		begin()
+		res.write(&b, result.Revision)
+		end(kernel.PartDiff)
+		r.resolves, r.result.Resolves = &res, res.pass.Revision
+		r.parts = parts
+		return b.String(), nil
+	}
+	diff, err := gate.Diff(ctx, repo, result.Base, result.Revision)
+	if err != nil {
+		return "", err
 	}
 	begin()
 	fmt.Fprintf(&b, "Diff %s..%s:\n%s\n", result.Base, result.Revision, diff)
@@ -315,6 +327,9 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 		}
 		seated[seat(agent)] = true
 		blocking, deferred := scopeFindings(r.Round, vote.Findings)
+		if review.resolves != nil {
+			blocking, deferred = review.resolves.confine(blocking, deferred)
+		}
 		r.Findings = append(r.Findings, blocking...)
 		r.Deferred = append(r.Deferred, deferred...)
 		need--
