@@ -67,6 +67,7 @@ type alarm struct {
 	ended     []factory.StoppedSpell
 	published string
 	written   bool
+	announced string
 }
 
 func StoppedSpellIn(runtime string) *factory.StoppedSpell {
@@ -330,12 +331,13 @@ func (d *Driver) writeRuntime(latency HubLatency, sp *factory.StoppedSpell) {
 	if sp != nil {
 		b, _ = json.Marshal(sp)
 	}
+	announce := spellIdentity(sp)
 	d.mu.Lock()
 	changed := !d.alarm.written || d.alarm.published != string(b)
-	d.alarm.published, d.alarm.written = string(b), true
-	if changed {
+	if d.alarm.written && d.alarm.announced != announce {
 		d.reported = time.Time{}
 	}
+	d.alarm.published, d.alarm.written, d.alarm.announced = string(b), true, announce
 	d.mu.Unlock()
 	if !changed {
 		return
@@ -345,6 +347,13 @@ func (d *Driver) writeRuntime(latency HubLatency, sp *factory.StoppedSpell) {
 		return
 	}
 	_ = os.WriteFile(filepath.Join(dir, StoppedFile), b, 0o600)
+}
+
+func spellIdentity(sp *factory.StoppedSpell) string {
+	if sp == nil {
+		return ""
+	}
+	return sp.Since + "\x00" + sp.Request
 }
 
 func (d *Driver) askOwner(now time.Time) {
