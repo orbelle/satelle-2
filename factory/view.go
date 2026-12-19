@@ -1,6 +1,8 @@
 package factory
 
 import (
+	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,8 +14,8 @@ import (
 // LedgerView keeps the verified State at a store's head in memory for a
 // process that serves it many times (the hub, SPEC 7 and appendix D). Each
 // Current reads only the head: the state file's identity, size and
-// modification time for the file store, LoadHead (the head row) for any
-// other store. Only when the head has moved does it read the store again:
+// modification time for the file store, the head row's sequence and hash for
+// any other store. Only when the head has moved does it read the store again:
 // the whole file for the file store, which holds the chain and the state in
 // one document, and only the events after its cached head, verified onto
 // its chain, for any other store. A head that does not extend the cached
@@ -28,11 +30,12 @@ type LedgerView struct {
 	file  string // the file store's state.json; "" for any other store
 	key   any    // the store's key for in-process commit signals
 
-	mu    sync.Mutex
-	state *State // the verified State at head
-	head  Head
-	at    stamp         // the head probe the cached state was read at
-	moved chan struct{} // closed when a new state is loaded
+	mu     sync.Mutex
+	state  *State // the verified State at head
+	head   Head
+	events []Event
+	at     stamp         // the head probe the cached state was read at
+	moved  chan struct{} // closed when a new state is loaded
 
 	fault   error
 	faultAt stamp
@@ -174,6 +177,11 @@ func (v *LedgerView) currentFile() (*State, error) {
 }
 
 func (v *LedgerView) currentStore() (*State, error) {
+	if v.state != nil {
+		if head, err := probeHead(v.store); err == nil && head == v.head {
+			return v.state, nil
+		}
+	}
 	head, sealed, err := v.store.LoadHead()
 	if err != nil {
 		return nil, err
@@ -182,32 +190,45 @@ func (v *LedgerView) currentStore() (*State, error) {
 	if v.state != nil && at.same(v.at) {
 		return v.state, nil
 	}
-	var chain []Event
 	if v.state != nil && sealed.HubID == v.state.HubID && head.Seq >= v.head.Seq {
 		v.loads.Add(1)
 		newer, err := readTo(v.store, v.head.Seq, head)
 		if err != nil {
 			return nil, err
 		}
-		if verifyOnto(v.head, newer) == nil {
-			if caught := append(slices.Clip(v.state.Events), newer...); HeadOf(caught) == head {
-				chain = caught
-			}
+		if s := v.onto(sealed, newer, head); s != nil {
+			return v.install(s, head, at), nil
 		}
 	}
-	if chain == nil {
-		// No cached chain, or a head that does not extend it: read the
-		// chain whole, verified below as Snapshot verifies it.
-		v.loads.Add(1)
-		if chain, err = readTo(v.store, 0, head); err != nil {
-			return nil, err
-		}
+	// No cached chain, or a head that does not extend it: read the
+	// chain whole, verified below as Snapshot verifies it.
+	v.loads.Add(1)
+	chain, err := readTo(v.store, 0, head)
+	if err != nil {
+		return nil, err
 	}
 	sealed.Events = slices.Clip(chain)
 	if err := verifyLoaded(sealed, head); err != nil {
 		return nil, err
 	}
+	v.events = chain
 	return v.install(sealed, head, at), nil
+}
+
+func (v *LedgerView) onto(sealed *State, newer []Event, head Head) *State {
+	if verifyOnto(v.head, newer) != nil {
+		return nil
+	}
+	chain := append(v.events, newer...)
+	if HeadOf(chain) != head {
+		return nil
+	}
+	sealed.Events, sealed.scanned = slices.Clip(chain), v.state.scanned
+	if verifyState(sealed, head) != nil {
+		return nil
+	}
+	v.events = chain
+	return sealed
 }
 
 func (v *LedgerView) install(s *State, head Head, at stamp) *State {
@@ -299,4 +320,67 @@ func wrote(key any, expected Head, events []Event, sealed *State, info os.FileIn
 	}
 	v.own.Add(1)
 	v.install(&s, head, stamp{info: info})
+}
+
+func heldWrote(key any, expected Head, events []Event, sealed *State) {
+	if sealed == nil || sealed.vouch == nil {
+		return
+	}
+	views.Lock()
+	v := views.m[key]
+	views.Unlock()
+	if v == nil {
+		return
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.file != "" || v.state == nil || v.head != expected || verifyOnto(v.head, events) != nil {
+		return
+	}
+	s, err := v.successor(sealed)
+	if err != nil {
+		return
+	}
+	chain := append(v.events, events...)
+	head := HeadOf(chain)
+	if s.Sequence != head.Seq {
+		return
+	}
+	v.events, s.Events = chain, slices.Clip(chain)
+	v.own.Add(1)
+	v.install(s, head, stamp{head: head, integrity: s.Integrity, hub: s.HubID})
+}
+
+func (v *LedgerView) successor(sealed *State) (*State, error) {
+	header := *sealed
+	header.Items, header.Events, header.Manifest = nil, nil, nil
+	b, err := json.Marshal(&header)
+	if err != nil {
+		return nil, err
+	}
+	var s State
+	if err := json.Unmarshal(b, &s); err != nil {
+		return nil, err
+	}
+	s.Items, s.Manifest, s.scanned = maps.Clone(v.state.Items), maps.Clone(sealed.Manifest), v.state.scanned
+	for _, id := range sealed.vouch.touched {
+		it, held := sealed.Items[id]
+		switch {
+		case !held:
+			delete(s.Items, id)
+		case it == nil:
+			s.Items[id] = nil
+		default:
+			raw, err := it.storedJSON()
+			if err != nil {
+				return nil, err
+			}
+			var c Item
+			if err := json.Unmarshal(raw, &c); err != nil {
+				return nil, err
+			}
+			s.Items[id] = &c
+		}
+	}
+	return &s, nil
 }

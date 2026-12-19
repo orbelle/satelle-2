@@ -898,6 +898,14 @@ func (c *CachedLedger) Serialize(fn func() error) error {
 
 func (c *CachedLedger) Commit(expected Head, events []Event, state *State) error {
 	err := c.Store.Commit(expected, events, state)
+	c.committed(expected, events, state, err)
+	if err == nil {
+		heldWrote(c, expected, events, state)
+	}
+	return err
+}
+
+func (c *CachedLedger) committed(expected Head, events []Event, state *State, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.held, c.wrote = nil, ""
@@ -912,5 +920,4 @@ func (c *CachedLedger) Commit(expected Head, events []Event, state *State) error
 	default:
 		c.drop()
 	}
-	return err
 }
