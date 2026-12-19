@@ -1,0 +1,7 @@
+# EXAMPLE FILE, not an installation target: pack.toml files lists what the pack
+# installs, and this file is not among them. Merge what you need into your own
+# .satelle/satelle.toml by hand.
+[members.self]
+default_workflow = "delivery"
+[members.self.commands]
+pr = "sh {scripts}/pr.sh"

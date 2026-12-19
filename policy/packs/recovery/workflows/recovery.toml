@@ -1,0 +1,24 @@
+name = "recovery"
+kind = "story"
+prefix = "sto"
+version = 1
+recovery = true
+start = "code"
+
+[stations]
+verify = { gates = ["unit", "vet"], return = "code", rounds = 2, next = "review" }
+review = { gates = ["cold-review"], return = "code", rounds = 2, next = "present" }
+present = { terminal = true }
+
+[stations.code]
+role = "developer"
+agent = "claude"
+skill = "coder"
+worktree = true
+scope.write = ["**"]
+scope.deny = [".satelle/**", ".claude/**", ".grok/**", ".pi/**", ".cursor/**"]
+commands = ["test", "vet"]
+gates = ["scope"]
+return = "code"
+rounds = 2
+next = "verify"

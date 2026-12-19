@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"golang.org/x/term"
 )
 
 type View struct {
@@ -100,6 +102,11 @@ func Render(f frame.Frame, v View, width, height int) []string {
 	return lines
 }
 
+func RenderTo(out *os.File, f frame.Frame, width int) []string {
+	lines, _ := draw(f, View{Full: true}, width, 0, colourful(term.IsTerminal(int(out.Fd())), os.Getenv))
+	return lines
+}
+
 func draw(f frame.Frame, v View, width, height int, colour bool) ([]string, int) {
 	rows, scroll := render(f, v, width, height)
 	lines := make([]string, len(rows))
@@ -116,13 +123,16 @@ func Status(f frame.Frame, width int) []string {
 	return Render(f, View{Full: true}, width, 0)
 }
 
-func headerLine(f frame.Frame, full bool) string {
+func headerLine(f frame.Frame, full bool) row {
 	fields := f.Header()
 	factory := clip(fields[0].Value, 30)
 	if full && f.Member != "" {
 		factory += "  member " + clip(f.Member, 30)
 	}
-	return fmt.Sprintf("%s  %s %s  %s %s", factory, fields[1].Name, fields[1].Value, fields[2].Name, fields[2].Value)
+	var top row
+	top.add("", fmt.Sprintf("%s  %s %s  ", factory, fields[1].Name, fields[1].Value))
+	top.add(hubStyle(f.Hub), fields[2].Name+" "+fields[2].Value)
+	return top
 }
 
 func fieldRows(fields []frame.Field, width int) []row {
@@ -139,7 +149,13 @@ func fieldRows(fields []frame.Field, width int) []row {
 }
 
 func headRows(f frame.Frame, width int, agents []row, full bool) []row {
-	lines := plain(headerLine(f, full))
+	var lines []row
+	if f.Stopped != nil {
+		for _, line := range indentWrap(f.Stopped.Line(), width, "  ") {
+			lines = append(lines, styled(alarmStyle, line))
+		}
+	}
+	lines = append(lines, headerLine(f, full))
 	if f.Hub.UnreachableSince != "" {
 		lines = append(lines, plain(wrapList("hub unreachable since "+f.Hub.UnreachableSince+", no claim or gate run starts until it answers", width, "  ")...)...)
 	}
@@ -166,6 +182,16 @@ func headRows(f frame.Frame, width int, agents []row, full bool) []row {
 		lines = append(lines, row{text: "reload: " + f.Reload})
 	}
 	return lines
+}
+
+func hubStyle(h frame.Hub) string {
+	switch {
+	case h.UnreachableSince != "":
+		return red
+	case h.SlowMedianMS > 0:
+		return amber
+	}
+	return ""
 }
 
 func warningRows(ws []frame.Warning, width int) []row {
@@ -214,7 +240,7 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 		left := width - right - gutter
 		var head []row
 		for _, r := range headRows(f, left, nil, v.Full) {
-			head = append(head, plain(indentWrap(r.text, left, "  ")...)...)
+			head = append(head, wrapRow(r, left, "  ")...)
 		}
 		lines = append(lines, beside(head, agentRows(shown, right), left)...)
 	} else {

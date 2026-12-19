@@ -429,6 +429,15 @@ Driver (satelle help workflows: the agent pool and launchers)
                                                    and train pass finish, joined or local (an
                                                    interrupt meanwhile hands over at once); with no serve running
                                                    it fails
+    satelle serve --recovery ITEM [--recovery-poll 30s]
+                                                   the owner's blocker-breaker while the factory is stopped: refused
+                                                   unless it is (naming the alarm's condition); the first run raises
+                                                   the recovery request rcv_<8> for satelle answer RCV approve; once
+                                                   approved, runs ITEM alone on this host without the hub through
+                                                   the recovery workflow (code, its checks and a review of another
+                                                   family, then push and the member's pr command), asks the owner to
+                                                   merge, and records story.recovered and story.done at the merge
+                                                   when the hub answers (satelle help workflows, RECOVERY)
     satelle service install [--bin PATH] [--env NAME]... [--watchdog DURATION]
                                                    Linux, in a control checkout: write the systemd user unit
                                                    ~/.config/systemd/user/satelle-serve-<name>.service (<name>:
@@ -540,6 +549,8 @@ Operator
                                                    from an interactive terminal; -actor cannot pose as someone
                                                    else. Refused when SATELLE_ITEM is set. A person action needs --receipt,
                                                    as does an answer whose act the request carries (satelle tui runs it)
+                                                   A recovery request (rcv_<8>, satelle serve --recovery) is answered
+                                                   approve on this host by the owner at a terminal, without the hub
 Read
     satelle status                                 the human monitor frame: the header satelle tui shows and
                                                    every field it leaves out (the member, the driver build line,
