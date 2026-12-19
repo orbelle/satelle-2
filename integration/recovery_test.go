@@ -214,7 +214,7 @@ func TestAC5RecoveryRunsAStoryWithoutTheHubToAPullRequestTheOwnerMergesAndIsReco
 		!strings.Contains(logged, "evidence: check unit: pass") || !strings.Contains(logged, "evidence: review review: pass by grok (xai)") {
 		t.Fatalf("AC2: the owner was not asked once to merge, with the review and check evidence (%d requests):\n%s", n, logged)
 	}
-	if ok := gitAncestor(origin, rec.Revision, "main"); ok {
+	if ok := gitAncestor(t, origin, rec.Revision, "main"); ok {
 		t.Fatal("AC2: the recovery was merged before the owner merged it")
 	}
 	if ended(run.done) {
@@ -289,6 +289,7 @@ func TestAC5RecoveryRunsAStoryWithoutTheHubToAPullRequestTheOwnerMergesAndIsReco
 	}
 }
 
-func gitAncestor(repo, a, b string) bool {
-	return exec.Command("git", "-C", repo, "merge-base", "--is-ancestor", a, b).Run() == nil
+func gitAncestor(t *testing.T, repo, a, b string) bool {
+	t.Helper()
+	return fixtureCommand(t, "git", "-C", repo, "merge-base", "--is-ancestor", a, b).Run() == nil
 }
