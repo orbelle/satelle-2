@@ -120,7 +120,7 @@ func TestAC1SessionStartInControlCheckoutGivesSatelleLinesThenFactoryConstitutio
 	r := newRepo(t)
 	r.applyConstitution(0, testutil.FactoryConstitution)
 	text := context(t, r.run("SessionStart", "s1", map[string]any{"source": "startup"}), "SessionStart")
-	assertOrder(t, text, "Satelle governs this repository", "Start with: satelle help", "## Constitution", "### .satelle/constitution.md", testutil.FactoryConstitution)
+	assertOrder(t, text, "Satelle governs this repository", "Policy: revision", "## Constitution", "### .satelle/constitution.md", testutil.FactoryConstitution)
 	assertAbsent(t, text, testutil.MemberConstitution, testutil.InfraConstitution, testutil.UnappliedEdit)
 }
 
@@ -129,7 +129,7 @@ func TestAC2AC7StoryWorktreeOfSatelle2GetsFactoryThenItsOwnConstitutionOnly(t *t
 	r.applyConstitution(0, testutil.FactoryConstitution)
 	l := r.memberLease("satelle-2")
 	text := context(t, r.runIn(l.Worktree, "SessionStart", "s1", map[string]any{"source": "startup"}), "SessionStart")
-	assertOrder(t, text, "Start with: satelle help", "### .satelle/constitution.md", testutil.FactoryConstitution,
+	assertOrder(t, text, "Policy: revision", "### .satelle/constitution.md", testutil.FactoryConstitution,
 		"### .satelle/members/satelle-2/constitution.md", testutil.MemberConstitution)
 	assertAbsent(t, text, testutil.InfraConstitution, "satelle-2-infra/constitution.md", testutil.UnappliedEdit)
 }
@@ -139,7 +139,7 @@ func TestAC2AC7MemberCheckoutOfSatelle2GetsFactoryThenItsOwnConstitutionOnly(t *
 	r.applyConstitution(0, testutil.FactoryConstitution)
 	env := r.memberCheckout("satelle-2")
 	text := context(t, r.handle(env, "SessionStart", "s1", map[string]any{"source": "startup"}), "SessionStart")
-	assertOrder(t, text, "Start with: satelle help", testutil.FactoryConstitution, testutil.MemberConstitution)
+	assertOrder(t, text, "Policy: revision", testutil.FactoryConstitution, testutil.MemberConstitution)
 	assertAbsent(t, text, testutil.InfraConstitution, testutil.UnappliedEdit)
 	if out := r.handle(env, "PreToolUse", "s1", map[string]any{"tool_name": "Write",
 		"tool_input": map[string]any{"file_path": filepath.Join(env.Root, "go.mod")}}); len(out) != 0 {
@@ -277,7 +277,7 @@ func TestAC8AboveTheDeclaredLimitTheHookGivesAnIndexAndRecordsIt(t *testing.T) {
 	r.applyConstitution(3000, testutil.FactoryConstitution+"\n"+strings.Repeat("A standing rule, said once. ", 120))
 	l := r.memberLease("satelle-2")
 	text := context(t, r.runIn(l.Worktree, "SessionStart", "s1", nil), "SessionStart")
-	assertOrder(t, text, "Start with: satelle help", "Constitution: .satelle/constitution.md then .satelle/members/satelle-2/constitution.md",
+	assertOrder(t, text, "Policy: revision", "Constitution: .satelle/constitution.md then .satelle/members/satelle-2/constitution.md",
 		"3000 byte context limit", "satelle constitution --member satelle-2")
 	assertAbsent(t, text, testutil.FactoryConstitution, testutil.MemberConstitution, "## Constitution")
 	if len(text) > 3000 {

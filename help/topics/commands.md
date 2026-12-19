@@ -18,7 +18,10 @@ Every command, grouped; global flags go before the command.
     satelle --hub URL [--token-file PATH] tui      satelle tui [--once] [--json] --hub URL [--token-file PATH]
 
 Setup
-    satelle doctor [--command ARGV]...            applied auto-mode verdicts and read-only sample probes; also an
+    satelle doctor [--command ARGV]...            the host checks that fail (ledger, first apply, member
+                                                   checkouts, principals' grants) with their repair, as satelle
+                                                   status does; applied auto-mode verdicts and read-only sample
+                                                   probes; also an
                                                    unsettled upgrade attempt (runtime/driver-upgrade.json) and
                                                    whether serve's rollback is guarded by the user unit or best
                                                    effort, whether the factory's unit carries the upgrade guard and

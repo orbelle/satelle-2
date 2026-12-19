@@ -398,7 +398,12 @@ func run(ctx context.Context) error {
 			return err
 		}
 		if notice := updateNotice(true); notice != "" {
-			_, err = fmt.Println(notice)
+			if _, err = fmt.Println(notice); err != nil {
+				return err
+			}
+		}
+		if project != "" {
+			err = printHostChecks(os.Stdout, filepath.Dir(project), *dir)
 		}
 		return err
 	case "work":

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -90,6 +91,15 @@ func startupLines(checks []startupCheck) []string {
 	return out
 }
 
+func printHostChecks(w io.Writer, control, runtime string) error {
+	for _, l := range startupLines(startupChecks(control, runtime)) {
+		if _, err := fmt.Fprintln(w, l); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func serveBlockers(control, runtime string) error {
 	checks := startupChecks(control, runtime)
 	var blocking []string
@@ -108,23 +118,38 @@ func serveBlockers(control, runtime string) error {
 }
 
 func serveBlockersWithoutLedger(g globals) error {
-	if g.dir != "" {
+	project, ok := projectWithoutLedger(g)
+	if !ok {
 		return nil
+	}
+	return serveBlockers(filepath.Dir(project), filepath.Join(project, "runtime"))
+}
+
+func hostChecksWithoutLedger(w io.Writer, g globals) error {
+	project, ok := projectWithoutLedger(g)
+	if !ok {
+		return nil
+	}
+	return printHostChecks(w, filepath.Dir(project), filepath.Join(project, "runtime"))
+}
+
+func projectWithoutLedger(g globals) (string, bool) {
+	if g.dir != "" {
+		return "", false
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		return nil
+		return "", false
 	}
 	project, err := findProject(cwd)
 	if err != nil || project == "" {
-		return nil
+		return "", false
 	}
 	if _, err := os.Stat(filepath.Join(project, "satelle.toml")); err != nil {
-		return nil
+		return "", false
 	}
-	runtime := filepath.Join(project, "runtime")
-	if _, err := os.Lstat(runtime); !errors.Is(err, os.ErrNotExist) {
-		return nil
+	if _, err := os.Lstat(filepath.Join(project, "runtime")); !errors.Is(err, os.ErrNotExist) {
+		return "", false
 	}
-	return serveBlockers(filepath.Dir(project), runtime)
+	return project, true
 }

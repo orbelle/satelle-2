@@ -173,7 +173,7 @@ before replacing anything, and install it beside the binary as
 swaps the guard with `satelle-upgrade-guard.prev` the same way when it is there.
 `SATELLE_RELEASE_BASE` points it at a mirror, as for `install.sh`.
 
-`satelle status`, `satelle doctor` and the session-start context print a line
+`satelle status` and `satelle doctor` print a line
 when the installed release is behind the latest one: the installed version,
 the latest version and `satelle update`. The latest version is cached in
 `$XDG_CACHE_HOME/satelle/latest-release.json` for an hour, and a refresh
@@ -756,14 +756,15 @@ an entry that points elsewhere. What only a person can do (sign-in, the
 device grant, Git credentials, the service, `loginctl enable-linger USER`) is
 printed as the exact command after the doctor's summary.
 
-Every session start in a governed checkout and every `satelle serve` start
-checks the host: the ledger (present or joined), the first apply, each
-member's checkout and the declared principals' grants. A failing check is
-named with its repair, `satelle factory setup`, in the session's start-up
-context ("Host check failed: member lib: ...; repair: satelle factory
-setup."). `satelle serve` refuses (exit 2) to drive while the ledger is
-missing or a member's checkout is unmapped or gone, since it would dispatch
-into a broken host.
+`satelle doctor`, `satelle status` and every `satelle serve` start check
+the host: the ledger (present or joined), the first apply, each member's
+checkout and the declared principals' grants. A failing check is named with
+its repair ("Host check failed: member lib: ...; repair: satelle factory
+setup."); `satelle doctor` names a missing ledger too. A session's start
+context carries no host check, no ledger totals and no list of workflows:
+only what bears on its work. `satelle serve` refuses (exit 2) to drive while
+the ledger is missing or a member's checkout is unmapped or gone, since it
+would dispatch into a broken host.
 
 `satelle factory doctor` is read-only: it checks the control checkout
 (origin, applied revision, HEAD, uncommitted substrate changes), the

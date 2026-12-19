@@ -56,7 +56,7 @@ newer satelle wrote. Every other command refuses that ledger, changes nothing an
 satelle wrote the ledger, names this build's version and gives the repair, satelle update; the store's own error
 follows on the next line.
 
-satelle status, satelle doctor and the session-start context say when the installed release is behind, naming both
+satelle status and satelle doctor say when the installed release is behind, naming both
 versions and satelle update; the latest version is cached for an hour and a refresh waits at most 2 seconds. With
 [driver] update = "release" in the host's .satelle/host.local.toml (update_every, default 15m, how often it looks),
 satelle serve updates itself between sweeps by the same steps, records driver.updated with the old and new version
