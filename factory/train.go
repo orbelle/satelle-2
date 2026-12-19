@@ -32,9 +32,10 @@ import (
 
 // Train operations recorded on the ledger.
 const (
-	OpTrainOpen  = "train.open"
-	OpTrainClaim = "train.claim"
-	OpTrainStep  = "train.step"
+	OpTrainOpen    = "train.open"
+	OpTrainClaim   = "train.claim"
+	OpTrainStep    = "train.step"
+	OpTrainEmptied = "train.emptied"
 )
 
 // DriverRole is the role a principal other than satelle needs to drive a
@@ -119,6 +120,7 @@ type Train struct {
 	// timeout with no result (one andon-class event records it).
 	Starved   *TrainStarved `json:",omitempty"`
 	Abandoned string        `json:",omitempty"`
+	Emptied   string        `json:",omitempty"`
 }
 
 // TrainUpgrade is the executable an install step installed, awaiting the
@@ -888,8 +890,8 @@ func (s *State) trainExtract(actor string, it *Item, flow kernel.Flow, st kernel
 	from, target := it.Station, ""
 	switch {
 	case len(t.Stories) == 0:
-		target = flow.Start
-		it.Train = &Train{Extracted: t.Extracted, Refs: t.Refs}
+		s.trainEmptied(it, step)
+		return nil
 	case st.Action == "merge":
 		return nil // rebuilt where it is
 	default:
@@ -902,6 +904,18 @@ func (s *State) trainExtract(actor string, it *Item, flow kernel.Flow, st kernel
 	s.record("satelle", OpReturn, it.ID, target, mustJSON(map[string]any{"from": from, "to": target, "cause": "extracted " + step.Story,
 		"round": it.Rejections[from], "rounds": st.Rounds}))
 	return nil
+}
+
+func (s *State) trainEmptied(it *Item, step TrainStep) {
+	t := it.Train
+	why := fmt.Sprintf("every story %s carried was extracted (the last, %s, for %s); it carries nothing and closes, releasing the train lock of member %s",
+		it.ID, step.Story, step.Cause, it.Member)
+	it.Train = &Train{Extracted: t.Extracted, Refs: t.Refs, Emptied: why}
+	it.Cancelled = true
+	it.Lease, it.CheckWait, it.Hold = nil, nil, nil
+	s.record("satelle", OpTrainEmptied, it.ID, it.Station, mustJSON(map[string]any{
+		"why": why, "cause": step.Cause, "story": step.Story, "extracted": t.Extracted,
+		"refs": slices.Sorted(maps.Keys(t.Refs)), "epoch": it.Epoch, "released": true}))
 }
 
 // trainFailures is what an extracted story's rework is shown (the failed

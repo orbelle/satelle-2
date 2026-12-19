@@ -180,6 +180,9 @@ func writeShow(w io.Writer, v frame.Item) {
 		if c.Abandoned != "" {
 			p("  abandoned: %s\n", c.Abandoned)
 		}
+		if c.Emptied != "" {
+			p("  emptied:   %s\n", c.Emptied)
+		}
 		p("  carries:\n")
 		for _, m := range c.Stories {
 			p("    %s approved %s\n", m.ID, cmp.Or(m.Approved, "-"))
