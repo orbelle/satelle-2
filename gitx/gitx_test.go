@@ -1,6 +1,7 @@
 package gitx
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -376,5 +377,73 @@ func TestAC2ConfigEntryNamesOnlyTheEnvironmentConfigurationEntries(t *testing.T)
 		if got := ConfigEntry(kv); got != want {
 			t.Errorf("AC2: ConfigEntry(%q) = %v, want %v", kv, got, want)
 		}
+	}
+}
+
+func storyBehind(t *testing.T) (checkout, root, id, behind, recorded string, w Worktree) {
+	t.Helper()
+	checkout, origin := member(t)
+	root = filepath.Join(filepath.Dir(checkout), "wt")
+	id = "sto_000000ff"
+	w, err := EnsureWorktree(checkout, root, id, "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	behind = git(t, w.Path, "rev-parse", "HEAD")
+	other := filepath.Join(filepath.Dir(checkout), "other")
+	git(t, filepath.Dir(checkout), "clone", "-q", origin, other)
+	git(t, other, "switch", "-q", "-c", StoryBranch(id))
+	recorded = commitFile(t, other, "advanced.txt")
+	git(t, other, "push", "-q", "origin", StoryBranch(id))
+	return checkout, root, id, behind, recorded, w
+}
+
+func TestEnsureWorktreeAC1FastForwardsACleanWorktreeBehindTheRecordedTip(t *testing.T) {
+	checkout, root, id, _, recorded, w := storyBehind(t)
+	got, err := EnsureWorktree(checkout, root, id, "main", recorded)
+	if err != nil || got.Created || got.Path != w.Path {
+		t.Fatalf("reuse: %+v %v", got, err)
+	}
+	if head := git(t, w.Path, "rev-parse", "HEAD"); head != recorded {
+		t.Fatalf("worktree at %s, not the recorded tip %s", head, recorded)
+	}
+	if _, err := os.Stat(filepath.Join(w.Path, "advanced.txt")); err != nil {
+		t.Fatalf("the fast-forwarded tree lacks the advanced file: %v", err)
+	}
+}
+
+func TestEnsureWorktreeAC2LeavesADirtyWorktreeAndNamesThePaths(t *testing.T) {
+	checkout, root, id, behind, recorded, w := storyBehind(t)
+	writeFile(t, filepath.Join(w.Path, "README.md"), "edited\n")
+	writeFile(t, filepath.Join(w.Path, "notes.txt"), "untracked\n")
+	_, err := EnsureWorktree(checkout, root, id, "main", recorded)
+	var blocked *WorktreeBlocked
+	if !errors.As(err, &blocked) || blocked.Cause != BlockedUncommitted || blocked.Path != w.Path || blocked.Recorded != recorded {
+		t.Fatalf("a dirty worktree was not refused as blocked: %v", err)
+	}
+	if !reflect.DeepEqual(blocked.Paths, []string{"README.md", "notes.txt"}) {
+		t.Fatalf("paths %v", blocked.Paths)
+	}
+	if !strings.Contains(err.Error(), "README.md") || !strings.Contains(err.Error(), "left exactly as it is") {
+		t.Fatalf("message %v", err)
+	}
+	if head := git(t, w.Path, "rev-parse", "HEAD"); head != behind {
+		t.Fatalf("the dirty worktree moved to %s", head)
+	}
+	if b, _ := os.ReadFile(filepath.Join(w.Path, "README.md")); string(b) != "edited\n" {
+		t.Fatalf("the uncommitted change was lost: %q", b)
+	}
+}
+
+func TestEnsureWorktreeAC2LeavesAWorktreeWithCommitsTheRecordedTipLacks(t *testing.T) {
+	checkout, root, id, _, recorded, w := storyBehind(t)
+	local := commitFile(t, w.Path, "local.txt")
+	_, err := EnsureWorktree(checkout, root, id, "main", recorded)
+	var blocked *WorktreeBlocked
+	if !errors.As(err, &blocked) || blocked.Cause != BlockedDiverged || !reflect.DeepEqual(blocked.Paths, []string{"local.txt"}) {
+		t.Fatalf("a diverged worktree was not refused as blocked: %v", err)
+	}
+	if head := git(t, w.Path, "rev-parse", "HEAD"); head != local {
+		t.Fatalf("the diverged worktree moved to %s", head)
 	}
 }

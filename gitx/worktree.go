@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 // StoryBranch is the branch an item's worktree works on (SPEC 8.2).
@@ -44,10 +45,12 @@ func short(rev string) string {
 // recorded, or at the member's main when nothing is recorded (a remote story
 // branch the hub never recorded is not adopted; a push meets it as a
 // divergence). An existing worktree is reused only when it belongs to the
-// checkout's repository, sits on the story branch and contains the recorded
-// tip; otherwise it is refused and never modified. An existing branch with no
-// worktree that does not contain the recorded tip keeps its commits on a new
-// stale/<item> branch and is moved to the recorded tip (no files are touched).
+// checkout's repository and sits on the story branch; one strictly behind
+// the recorded tip and clean is fast-forwarded to it, and any other that
+// lacks the recorded tip is refused with a WorktreeBlocked and never
+// modified. An existing branch with no worktree that does not contain the
+// recorded tip keeps its commits on a new stale/<item> branch and is moved
+// to the recorded tip (no files are touched).
 func EnsureWorktree(checkout, root, item, main, recorded string) (Worktree, error) {
 	branch := StoryBranch(item)
 	path := filepath.Join(root, item)
@@ -96,13 +99,9 @@ func EnsureWorktree(checkout, root, item, main, recorded string) (Worktree, erro
 				return w, err
 			}
 			if !ok {
-				// Never modified: its untracked and ignored files are nobody
-				// else's to overwrite. Moving it aside and renaming the
-				// branch it has checked out frees both the path and the
-				// story branch, so open prepares a fresh worktree from the
-				// recorded tip.
-				return w, fmt.Errorf("worktree %s does not contain the recorded tip %s of %s, so it is left exactly as it is; to keep it and reopen, run: git -C %s worktree move %s %s && git -C %s branch -m %s %s; then open the story again (a fresh worktree starts at the recorded tip)",
-					top, short(recorded), branch, checkout, top, freePath(top+"-stale"), freePath(top+"-stale"), branch, freeBranch(checkout, "stale/"+item))
+				if err := fastForward(checkout, top, item, branch, recorded); err != nil {
+					return w, err
+				}
 			}
 		}
 	case errors.Is(statErr, os.ErrNotExist):
@@ -175,6 +174,56 @@ func IsAncestor(dir, a, b string) (bool, error) {
 		}
 	}
 	return false, err
+}
+
+type WorktreeBlocked struct {
+	Path, Recorded, Cause string
+	Paths                 []string
+	Recovery              string
+}
+
+const (
+	BlockedUncommitted = "uncommitted changes"
+	BlockedDiverged    = "commits the recorded tip lacks"
+)
+
+func (b *WorktreeBlocked) Error() string {
+	return fmt.Sprintf("worktree %s does not contain the recorded tip %s and holds %s (%s), so it is left exactly as it is; %s",
+		b.Path, short(b.Recorded), b.Cause, strings.Join(b.Paths, ", "), b.Recovery)
+}
+
+func fastForward(checkout, top, item, branch, recorded string) error {
+	blocked := &WorktreeBlocked{Path: top, Recorded: recorded,
+		Recovery: fmt.Sprintf("to keep it and reopen, run: git -C %s worktree move %s %s && git -C %s branch -m %s %s; then open the story again (a fresh worktree starts at the recorded tip)",
+			checkout, top, freePath(top+"-stale"), freePath(top+"-stale"), branch, freeBranch(checkout, "stale/"+item))}
+	changes, err := Status(top, nil)
+	if err != nil {
+		return err
+	}
+	if len(changes) > 0 {
+		blocked.Cause = BlockedUncommitted
+		for _, c := range changes {
+			blocked.Paths = append(blocked.Paths, c.Path)
+		}
+		return blocked
+	}
+	behind, err := IsAncestor(top, "HEAD", recorded)
+	if err != nil {
+		return err
+	}
+	if !behind {
+		blocked.Cause = BlockedDiverged
+		names, err := Raw(top, nil, "diff", "--name-only", "-z", recorded+"...HEAD")
+		if err != nil {
+			return err
+		}
+		blocked.Paths = strings.FieldsFunc(string(names), func(r rune) bool { return r == 0 })
+		return blocked
+	}
+	if _, err := Run(top, "merge", "--quiet", "--ff-only", recorded); err != nil {
+		return fmt.Errorf("worktree %s cannot be fast-forwarded to the recorded tip %s of %s: %w", top, short(recorded), branch, err)
+	}
+	return nil
 }
 
 // freeBranch is name, or name-2, name-3, ...: the first that is no branch

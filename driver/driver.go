@@ -1466,6 +1466,10 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 	w, err := gitx.EnsureWorktree(checkout, root, id, main, it.Git.Pushed)
 	if err != nil {
 		fail("the worktree cannot be prepared: " + err.Error())
+		var blocked *gitx.WorktreeBlocked
+		if errors.As(err, &blocked) {
+			d.holdBlocked(pol, it, blocked)
+		}
 		return
 	}
 	if err := f.RecordWorktree(principal, id, epoch, w.Branch, w.Base); err != nil {
@@ -1788,6 +1792,20 @@ func (d *Driver) memberPlace(member string) (string, string, error) {
 		return "", "", fmt.Errorf("member %s has no checkout or worktree root on this host; run %s", member, fix)
 	}
 	return m.Checkout, m.Worktrees, nil
+}
+
+func (d *Driver) holdBlocked(pol *policy.Policy, it *factory.Item, b *gitx.WorktreeBlocked) {
+	why := "the story's worktree cannot be prepared: " + b.Error()
+	wrote, err := d.primaryLedger().LaunchHold(it.ID, it.Station, why, map[string]any{
+		"member": it.Member, "worktree": b.Path, "recorded": b.Recorded, "blocked": b.Cause, "paths": b.Paths,
+		"depends": d.launchDepends(pol, nil)})
+	switch {
+	case d.fencedOut(err):
+	case err != nil:
+		d.logf("%s: hold at %s: %v", it.ID, it.Station, err)
+	case wrote:
+		d.logf("%s: held at %s: %s", it.ID, it.Station, why)
+	}
 }
 
 func (d *Driver) holdUnplaced(pol *policy.Policy, it *factory.Item, err error) {
