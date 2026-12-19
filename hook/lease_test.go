@@ -120,34 +120,35 @@ func TestTripwireRecordsOutOfScopeAndControlChangesOnce(t *testing.T) {
 		r.runIn(w.Worktree, "PostToolUse", "s1", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "echo"}})
 	}
 	ev := r.events(factory.OpTripwire)
-	if len(ev) != 2 {
-		t.Fatalf("want two hits recorded once each, got %+v", ev)
+	if len(ev) != 1 {
+		t.Fatalf("want both hits in one observation recorded once, got %+v", ev)
 	}
-	byRule := map[string]factory.Event{}
-	for _, e := range ev {
-		var x map[string]any
-		json.Unmarshal([]byte(e.Evidence), &x)
-		byRule[x["rule"].(string)] = e
-		if e.Subject != w.Item || x["attributed"] != "lease" || x["mode"] != "observe" {
-			t.Fatalf("attribution: %s", e.Evidence)
-		}
+	var x struct {
+		Attributed, Mode string
+		Count            int
+		Paths            []struct{ Path, Rule string }
 	}
-	if !strings.Contains(byRule["outside-scope"].Evidence, "notes.txt") || !strings.Contains(byRule["control"].Evidence, ".satelle/workflows/sneaky.toml") {
-		t.Fatalf("hits: %+v", byRule)
+	json.Unmarshal([]byte(ev[0].Evidence), &x)
+	if ev[0].Subject != w.Item || x.Attributed != "lease" || x.Mode != "observe" {
+		t.Fatalf("attribution: %s", ev[0].Evidence)
 	}
-	// From an unbound session in the control checkout, a new control change is
-	// attributed to the one live lease on this host.
+	byRule := map[string]string{}
+	for _, p := range x.Paths {
+		byRule[p.Rule] = p.Path
+	}
+	if x.Count != 2 || byRule["outside-scope"] != "notes.txt" || byRule["control"] != ".satelle/workflows/sneaky.toml" {
+		t.Fatalf("hits: %s", ev[0].Evidence)
+	}
 	write(t, filepath.Join(r.root, ".satelle", "gates.toml"), "")
 	r.run("PostToolUse", "orchestrator", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "echo"}})
 	ev = r.events(factory.OpTripwire)
-	if len(ev) != 3 || ev[2].Subject != w.Item || !strings.Contains(ev[2].Evidence, `"attributed":"sole-lease"`) {
+	if len(ev) != 2 || ev[1].Subject != w.Item || !strings.Contains(ev[1].Evidence, `"attributed":"sole-lease"`) || !strings.Contains(ev[1].Evidence, ".satelle/gates.toml") {
 		t.Fatalf("sole lease: %+v", ev)
 	}
-	// With no live lease, it is a host record.
 	r.now = r.now.Add((factory.LeaseSeconds + 1) * time.Second)
 	write(t, filepath.Join(r.root, ".satelle", "requests.toml"), "")
 	r.run("PostToolUse", "orchestrator", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "echo"}})
-	if ev = r.events(factory.OpTripwire); len(ev) != 4 || ev[3].Subject != "host" {
+	if ev = r.events(factory.OpTripwire); len(ev) != 3 || ev[2].Subject != "host" || !strings.Contains(ev[2].Evidence, `"count":1`) {
 		t.Fatalf("host: %+v", ev)
 	}
 }

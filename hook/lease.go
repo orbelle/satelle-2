@@ -1,6 +1,8 @@
 package hook
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,24 +100,47 @@ func (h *handler) renew() {
 	_ = worktree.Update(h.runtime(), it.ID, it.Lease.Epoch, func(l *worktree.Lease) { l.Until = renewed.Lease.Until })
 }
 
-// hit is one change the tripwire saw.
 type hit struct {
 	Checkout, Path, Status, Rule, Reason string
 }
 
-// tripwire is SPEC 9.4: git status in the session's worktree (out-of-scope
-// changes) and, limited to .satelle/ with ignored files, in the control
-// checkout and each member checkout declared on this host. Worktree hits go
-// against the bound lease; a checkout hit goes against the bound lease, else
-// the one live lease on this host, else the host. Each hit is recorded once
-// per lease epoch (or once for the host).
+func (x hit) key() string { return x.Checkout + "|" + x.Path }
+
+const tripwireCap = 50
+
 func (h *handler) tripwire(pol applied) error {
+	hits, err := h.tripwireHits(pol)
+	if err != nil {
+		return err
+	}
+	previous := h.loadTripped()
+	current := make(map[string]string, len(hits))
+	var fresh []hit
+	for _, x := range hits {
+		fp := fingerprint(x)
+		current[x.key()] = fp
+		if prev, seen := previous[x.key()]; !seen || prev != fp {
+			fresh = append(fresh, x)
+		}
+	}
+	if len(fresh) > 0 {
+		if err := h.observeTripped(pol, fresh); err != nil {
+			return err
+		}
+	}
+	if len(current) == 0 && len(previous) == 0 {
+		return nil
+	}
+	return h.saveTripped(current)
+}
+
+func (h *handler) tripwireHits(pol applied) ([]hit, error) {
 	var hits []hit
 	if it := h.b.Item; it != nil {
 		if st, ok := pol.p.Workflows[it.Workflow].Stations[it.Station]; ok {
 			changes, err := gitx.Status(h.Root, nil)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			for _, c := range changes {
 				if why := st.Scope.Outside(it.Station, c.Path); why != "" {
@@ -138,11 +163,11 @@ func (h *handler) tripwire(pol applied) error {
 	}
 	for _, dir := range sortedKeys(checkouts) {
 		if _, err := os.Stat(dir); err != nil {
-			continue // declared for this host but absent: doctor's business
+			continue
 		}
 		changes, err := gitx.Status(dir, []string{"--ignored=matching"}, ".satelle")
 		if err != nil {
-			continue // not a git checkout (yet)
+			continue
 		}
 		for _, c := range changes {
 			if machineLocal(c.Path) {
@@ -152,33 +177,55 @@ func (h *handler) tripwire(pol applied) error {
 				fmt.Sprintf("%s changed in the %s at %s outside any governed item; process files change only through a process item.", c.Path, checkouts[dir], dir)})
 		}
 	}
-	if len(hits) == 0 {
-		return nil
-	}
-	seen := h.loadTripped()
-	for _, x := range hits {
-		// A worktree hit is recorded once per lease epoch; a checkout hit once
-		// per change, whoever it was first attributed to.
-		subject, attributed, epoch := h.attribute()
-		key := fmt.Sprintf("%s|%s|%s", x.Checkout, x.Path, x.Status)
-		if x.Rule == "outside-scope" {
-			key = fmt.Sprintf("%s|%d|%s", subject, epoch, key)
-		}
-		if seen[key] {
-			continue
-		}
-		// The tripwire records; it holds nothing in this build (the hold of
-		// SPEC 9.5 is not built), so its record says observe in either mode.
-		if _, err := h.f.Observe(factory.OpTripwire, subject, map[string]any{
-			"harness": "claude", "checkout": x.Checkout, "path": x.Path, "status": x.Status, "rule": x.Rule,
-			"reason": x.Reason, "attributed": attributed, "epoch": epoch, "policy": pol.rev, "mode": string(kernel.Observe),
-			"hook_mode": string(hookMode(pol.p)), "sees": "git status after the action"}, false); err != nil {
-			return err
-		}
-		seen[key] = true
-	}
-	return h.saveTripped(seen)
+	return hits, nil
 }
+
+func (h *handler) observeTripped(pol applied, fresh []hit) error {
+	sort.Slice(fresh, func(i, j int) bool { return fresh[i].key() < fresh[j].key() })
+	rules := map[string]bool{}
+	for _, x := range fresh {
+		rules[x.Rule] = true
+	}
+	named := fresh
+	if len(named) > tripwireCap {
+		named = named[:tripwireCap]
+	}
+	paths := make([]map[string]string, 0, len(named))
+	for _, x := range named {
+		paths = append(paths, map[string]string{"checkout": x.Checkout, "path": x.Path, "status": x.Status, "rule": x.Rule, "reason": x.Reason})
+	}
+	ruleList := make([]string, 0, len(rules))
+	for r := range rules {
+		ruleList = append(ruleList, r)
+	}
+	sort.Strings(ruleList)
+	subject, attributed, epoch := h.attribute()
+	_, err := h.f.Observe(factory.OpTripwire, subject, map[string]any{
+		"harness": "claude", "tool": h.in.ToolName, "count": len(fresh), "paths": paths, "truncated": len(fresh) > len(named),
+		"rules": ruleList, "attributed": attributed, "epoch": epoch, "policy": pol.rev, "mode": string(kernel.Observe),
+		"hook_mode": string(hookMode(pol.p)), "sees": "git status after the action, against the session's previous call"}, false)
+	return err
+}
+
+func fingerprint(x hit) string {
+	p := filepath.Join(x.Checkout, filepath.FromSlash(strings.TrimSuffix(x.Path, "/")))
+	info, err := os.Lstat(p)
+	if err != nil {
+		return x.Status + "|absent"
+	}
+	fp := fmt.Sprintf("%s|%s|%d|%d", x.Status, info.Mode(), info.Size(), info.ModTime().UnixNano())
+	if !info.Mode().IsRegular() || info.Size() > fingerprintRead {
+		return fp
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return fp
+	}
+	sum := sha256.Sum256(b)
+	return fp + "|" + hex.EncodeToString(sum[:])
+}
+
+const fingerprintRead = 1 << 20
 
 // attribute names who a checkout hit is recorded against.
 func (h *handler) attribute() (string, string, uint64) {
@@ -207,27 +254,32 @@ func machineLocal(p string) bool {
 	return p == ".satelle/runtime/" || strings.HasPrefix(p, ".satelle/runtime/") || strings.HasSuffix(p, ".local.toml")
 }
 
-func (h *handler) trippedPath() string { return filepath.Join(h.runtime(), "hook", "tripwire.json") }
+func (h *handler) trippedPath() string {
+	return filepath.Join(h.runtime(), "hook", "tripwire", unsafeName.ReplaceAllString(h.in.SessionID, "_")+".json")
+}
 
-func (h *handler) loadTripped() map[string]bool {
-	seen := map[string]bool{}
+func (h *handler) loadTripped() map[string]string {
+	seen := map[string]string{}
 	if b, err := os.ReadFile(h.trippedPath()); err == nil {
 		_ = json.Unmarshal(b, &seen)
 	}
 	return seen
 }
 
-func (h *handler) saveTripped(seen map[string]bool) error {
+func (h *handler) saveTripped(seen map[string]string) error {
 	b, _ := json.Marshal(seen)
 	p := h.trippedPath()
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	return writeFile(p, b)
+}
+
+func (h *handler) dropTripped() error {
+	if err := os.Remove(h.trippedPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return os.Rename(tmp, p)
+	return nil
 }
 
 func physicalPath(p string) string {

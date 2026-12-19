@@ -35,6 +35,7 @@ func (f *Factory) CloseStory(actor, id, revision, why string) error {
 		}
 		it.Hold, it.CheckWait, it.Lease = nil, nil, nil
 		it.Done, it.Revision = true, revision
+		s.recordLanding(it.Member, revision, false)
 		if flow, ok := s.Policy.Workflow(it.Workflow); ok && it.Station != "" {
 			it.Route = Route(flow)
 		}
@@ -83,6 +84,7 @@ func (f *Factory) cancelStory(actor, id, why, supersededBy, landedAt string) err
 		}
 		if landedAt != "" {
 			evidence["landed_at"] = landedAt
+			s.recordLanding(it.Member, landedAt, false)
 		}
 		it.Hold, it.CheckWait, it.Lease = nil, nil, nil
 		it.Cancelled = true

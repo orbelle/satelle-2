@@ -86,6 +86,12 @@ func (f *Factory) UnparkItem(actor, id, why string) (Result, error) {
 		switch {
 		case it.Train != nil:
 			flow := s.Policy.Workflows[it.Workflow]
+			if main := it.Train.Untraceable; main != "" {
+				s.recordLanding(it.Member, main, false)
+				t := it.Train.clone()
+				t.Untraceable = ""
+				it.Train = t
+			}
 			for _, other := range s.Items {
 				if other.ID != id && other.Train != nil && other.Workflow == it.Workflow && other.Member == it.Member &&
 					active(other) && other.Hold == nil {
@@ -109,7 +115,7 @@ func (f *Factory) UnparkItem(actor, id, why string) (Result, error) {
 				it.Train = t
 				it.Rejections = nil
 			}
-		case it.Hold.Obligation == Parked, it.Hold.Obligation == NotBuilt, it.Hold.Obligation == LaunchFailed, it.Hold.Obligation == Infrastructure, it.Hold.Obligation == Containment:
+		case unparks(it.Hold.Obligation):
 		default:
 			return fmt.Errorf("%s is held for %s, not parked; %s", id, it.Hold.Obligation, cmpOr(HoldRecovery(it), "its own recovery releases it"))
 		}
@@ -118,6 +124,28 @@ func (f *Factory) UnparkItem(actor, id, why string) (Result, error) {
 		return nil
 	})
 	return r, err
+}
+
+func unparks(obligation string) bool {
+	switch obligation {
+	case Parked, NotBuilt, LaunchFailed, Infrastructure, Containment:
+		return true
+	}
+	return false
+}
+
+func ReleaseCommand(it *Item) string {
+	switch {
+	case it == nil || it.Hold == nil:
+		return ""
+	case it.HeldInInbox():
+		return "satelle resume " + it.ID + " --why REASON"
+	case it.Train != nil, unparks(it.Hold.Obligation):
+		return "satelle unpark " + it.ID + " --why REASON"
+	case ResumeCause(it) != "":
+		return "satelle resume " + it.ID + " --why REASON"
+	}
+	return ""
 }
 
 func cmpOr(a, b string) string {
