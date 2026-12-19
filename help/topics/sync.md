@@ -128,6 +128,15 @@ Hook observations go to the outbox and the next command flushes them, recorded a
 credential once and retries; a 403 to the serve's own read stops serve (its role or grant was revoked); a 409 fenced
 on a driver-lease command makes it a standby. Reads pull on demand when the replica is older than 2s.
 
+A stopped factory says so. When no hub command has succeeded for 2 minutes, the driver lost and re-claimed its
+lease 3 or more times in 10 minutes, or a session was stopped at its cached lease expiry, satelle status, satelle tui
+and the factory page show a red FACTORY STOPPED banner (flashing in the TUI and on the page) with the reason, since
+when, and the sessions, reviews and trains stopped. After 5 minutes of one stopped spell the driver raises one action
+request to the owner, on the first declared request policy of mode person for role owner, with the hub latency,
+lease churn and stopped sessions as evidence. Once the condition has been clear for 2 minutes the banner goes and the
+spell's start, end and cause are recorded once (andon.factory_stopped). A hub whose median answer over a minute is
+over 2s, yet within the client timeout, shows as "hub slow" in amber with the median, never "hub ok".
+
 A join streams the hub's events from 0 in pages of 1,000 (GET /v1/events), verifying each link as it arrives, and
 takes the fold on the last page; GET /v1/snapshot serves only reads with --hub. This build speaks /v1 protocol 2. A
 protocol 2 hub still serves a protocol 1 satelle for one release, with the full fold sealed for it; the release after

@@ -11,12 +11,14 @@ import (
 )
 
 const (
-	bold     = "1"
-	dim      = "2"
-	red      = "31"
-	green    = "32"
-	yellow   = "33"
-	dimGreen = "2;32"
+	bold       = "1"
+	dim        = "2"
+	red        = "31"
+	green      = "32"
+	yellow     = "33"
+	dimGreen   = "2;32"
+	amber      = "38;5;214"
+	alarmStyle = "5;1;97;41"
 )
 
 const (

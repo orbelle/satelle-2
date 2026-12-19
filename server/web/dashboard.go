@@ -369,6 +369,7 @@ type FactoryView struct {
 	Candidates               []CandidateRow
 	Members, Reload, Poll    string
 	Stories                  string
+	Stopped                  string
 }
 
 func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
@@ -381,12 +382,16 @@ func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
 	if len(f.Hosts) > 0 {
 		v.Hosts = frame.HostsLine(f.Hosts)
 	}
+	if f.Stopped != nil {
+		v.Stopped = f.Stopped.Line()
+	}
 	return v
 }
 
 var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" data-seq="{{.Seq}}"{{end}}<div class="dash">
 <div class="dash-head">
-<h1>{{.Slug}}</h1>
+{{if .Stopped}}<p class="factory-stopped" role="alert">{{.Stopped}}</p>
+{{end}}<h1>{{.Slug}}</h1>
 <p class="meta">{{.Name}}{{if .Policy}} · policy <code>{{.Policy}}</code>{{end}} · <span class="mode">{{.Mode}}</span> · <a href="{{.Stories}}">Stories</a> · <a href="{{.Members}}">Members</a></p>
 <p class="counts">{{template "badges" .Counts}}</p>
 {{if .Hosts}}<p class="hosts meta">{{.Hosts}}</p>

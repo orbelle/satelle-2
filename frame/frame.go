@@ -55,12 +55,13 @@ type Frame struct {
 	// Flow is the open work against the applied [flow] open_limit and the
 	// deferred story files still waiting, oldest first; absent when no limit
 	// is applied and nothing waits.
-	Flow       *Flow                `json:"flow,omitempty"`
-	Invalid    *InvalidPolicy       `json:"invalid,omitempty"`
-	Primary    *Primary             `json:"primary,omitempty"`
-	Hosts      []factory.HostLoad   `json:"hosts,omitempty"`
-	FlowLimits []factory.FlowBreach `json:"flow_limits,omitempty"`
-	Phases     *factory.Phases      `json:"phases,omitempty"`
+	Flow       *Flow                 `json:"flow,omitempty"`
+	Invalid    *InvalidPolicy        `json:"invalid,omitempty"`
+	Primary    *Primary              `json:"primary,omitempty"`
+	Hosts      []factory.HostLoad    `json:"hosts,omitempty"`
+	FlowLimits []factory.FlowBreach  `json:"flow_limits,omitempty"`
+	Phases     *factory.Phases       `json:"phases,omitempty"`
+	Stopped    *factory.StoppedSpell `json:"stopped,omitempty"`
 }
 
 func HostsLine(hosts []factory.HostLoad) string {
@@ -316,6 +317,26 @@ type Hub struct {
 	OK               bool   `json:"ok"`
 	AgeMS            int64  `json:"age_ms"`
 	UnreachableSince string `json:"unreachable_since,omitempty"`
+	SlowMedianMS     int64  `json:"slow_median_ms,omitempty"`
+}
+
+func (h Hub) Field() string {
+	switch {
+	case h.UnreachableSince != "":
+		return "unreachable"
+	case h.SlowMedianMS > 0:
+		return fmt.Sprintf("slow %s", (time.Duration(h.SlowMedianMS) * time.Millisecond).Round(100*time.Millisecond))
+	case !h.OK:
+		return fmt.Sprintf("stale %dms", h.AgeMS)
+	}
+	return "ok"
+}
+
+func StoppedOf(s *factory.State, now time.Time) *factory.StoppedSpell {
+	if l := s.DriverLease; l.Live(now.UnixMilli()) && l.Report != nil {
+		return l.Report.Stopped
+	}
+	return nil
 }
 
 type Ledger struct {
@@ -519,6 +540,7 @@ func Build(s *factory.State, set Settings) Frame {
 		Pending:     PendingOf(s, set.Now),
 		Primary:     PrimaryOf(s, set.Now),
 		Hosts:       s.Hosts(set.Now.UnixMilli()),
+		Stopped:     StoppedOf(s, set.Now),
 	}
 	claims := map[string]factory.Event{}
 	refusals := map[string]int{}

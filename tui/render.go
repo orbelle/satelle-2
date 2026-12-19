@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"golang.org/x/term"
 )
 
 type View struct {
@@ -99,6 +101,11 @@ func Render(f frame.Frame, v View, width, height int) []string {
 	return lines
 }
 
+func RenderTo(out *os.File, f frame.Frame, width int) []string {
+	lines, _ := draw(f, View{}, width, 0, colourful(term.IsTerminal(int(out.Fd())), os.Getenv))
+	return lines
+}
+
 func draw(f frame.Frame, v View, width, height int, colour bool) ([]string, int) {
 	rows, scroll := render(f, v, width, height)
 	lines := make([]string, len(rows))
@@ -111,8 +118,14 @@ func draw(f frame.Frame, v View, width, height int, colour bool) ([]string, int)
 	return lines, scroll
 }
 
-func headRows(f frame.Frame, header string, width int, agents []row) []row {
-	lines := plain(header)
+func headRows(f frame.Frame, header row, width int, agents []row) []row {
+	var lines []row
+	if f.Stopped != nil {
+		for _, line := range wrap(f.Stopped.Line(), width) {
+			lines = append(lines, styled(alarmStyle, line))
+		}
+	}
+	lines = append(lines, header)
 	if f.Hub.UnreachableSince != "" {
 		lines = append(lines, plain(wrapList("hub unreachable since "+f.Hub.UnreachableSince+", no claim or gate run starts until it answers", width, "  ")...)...)
 	}
@@ -148,19 +161,20 @@ func headRows(f frame.Frame, header string, width int, agents []row) []row {
 
 func render(f frame.Frame, v View, width, height int) ([]row, int) {
 	entries, more := activity(f)
-	hub := "ok"
-	switch {
-	case f.Hub.UnreachableSince != "":
-		hub = "unreachable"
-	case !f.Hub.OK:
-		hub = fmt.Sprintf("stale %dms", f.Hub.AgeMS)
-	}
 	policy := cmp.Or(f.Policy, "-")
 	factory := clip(f.Factory, 30)
 	if f.Member != "" {
 		factory += "  member " + clip(f.Member, 30)
 	}
-	header := fmt.Sprintf("%s  policy %.6s  %s  hub %s  %s", factory, policy, f.Mode, hub, f.View)
+	header := fmt.Sprintf("%s  policy %.6s  %s  ", factory, policy, f.Mode)
+	var top row
+	top.add("", header)
+	hubStyle := ""
+	if f.Hub.SlowMedianMS > 0 {
+		hubStyle = amber
+	}
+	top.add(hubStyle, "hub "+f.Hub.Field())
+	top.add("", "  "+f.View)
 	tabs := "[Activity] Requests Flow"
 	switch {
 	case v.Requests:
@@ -179,12 +193,12 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 		right := min(widest(agents), (width-gutter)/2)
 		left := width - right - gutter
 		var head []row
-		for _, r := range headRows(f, header, left, nil) {
+		for _, r := range headRows(f, top, left, nil) {
 			head = append(head, plain(indentWrap(r.text, left, "  ")...)...)
 		}
 		lines = append(lines, beside(head, agentRows(f.Agents, right), left)...)
 	} else {
-		lines = append(lines, headRows(f, header, width, agents)...)
+		lines = append(lines, headRows(f, top, width, agents)...)
 	}
 	lines = append(lines, row{}, row{text: tabs}, row{text: counts(c)})
 	if in := c.Inbox; in != nil {

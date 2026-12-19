@@ -392,12 +392,12 @@ func run(ctx context.Context) error {
 		}
 		f.Member = member
 		if joined != nil {
-			f.Hub = joined.health()
+			joined.observe(&f)
 		}
 		if statusJSON {
 			return printJSON(f)
 		}
-		if _, err = fmt.Println(strings.Join(tui.Render(f, tui.View{}, 80, 0), "\n")); err != nil {
+		if _, err = fmt.Println(strings.Join(tui.RenderTo(os.Stdout, f, 80), "\n")); err != nil {
 			return err
 		}
 		if notice := updateNotice(true); notice != "" {

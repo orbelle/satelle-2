@@ -42,7 +42,7 @@ func (d *Driver) reportedClaim(s *factory.State, epoch uint64) factory.DriverCla
 		return c
 	}
 	fr := frame.Build(s, frame.Settings{Agents: declared, Host: d.host(), Now: now})
-	c.Report = &factory.DriverStatus{Build: d.Build.Kind, Agents: frame.ReportAgents(fr.Agents)}
+	c.Report = &factory.DriverStatus{Build: d.Build.Kind, Agents: frame.ReportAgents(fr.Agents), Stopped: d.currentSpell()}
 	return c
 }
 
@@ -101,6 +101,7 @@ func (d *Driver) lead(s *factory.State) bool {
 		c := d.reportedClaim(s, held.Epoch)
 		l, err := d.Factory.RenewDriver(driverActor, c)
 		if err == nil {
+			d.hubAnswered(0)
 			d.mu.Lock()
 			if d.lease != nil && d.lease.Epoch == l.Epoch {
 				d.lease, d.renewed = &l, time.Now()
@@ -133,7 +134,9 @@ func (d *Driver) lead(s *factory.State) bool {
 		return false
 	}
 	leading := d.AtEpoch(l.Epoch)
+	d.hubAnswered(0)
 	d.mu.Lock()
+	reclaimed := d.lastEpoch != 0
 	d.noteReport(c)
 	d.lease, d.renewed, d.leading, d.lastEpoch = &l, time.Now(), leading, l.Epoch
 	d.standing = ""
@@ -141,6 +144,9 @@ func (d *Driver) lead(s *factory.State) bool {
 		d.Train.actAs(leading)
 	}
 	d.mu.Unlock()
+	if reclaimed {
+		d.noteReclaim()
+	}
 	d.logf("driver lease: %s at epoch %d on host %s (build %s %.12s): this serve runs the gates, judges, sweeps and trains, and dispatches agent stations",
 		RolePrimary, l.Epoch, l.Host, l.Version, l.Commit)
 	return true
