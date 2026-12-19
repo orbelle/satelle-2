@@ -1,4 +1,2 @@
 # EXAMPLE FILE, not an installation target: pack.toml files lists what the pack
-# installs, and this file is not among them. The recovery's review station uses
-# jidoka-delivery's cold-review gate and code-review roster: a reviewer of another
-# family than the code station's agent, as jidoka-delivery's agents.toml shows.
+# installs, and this file is not among them.

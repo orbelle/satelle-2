@@ -1,9 +1,6 @@
 # EXAMPLE FILE, not an installation target: pack.toml files lists what the pack
 # installs, and this file is not among them. Merge what you need into your own
 # .satelle/satelle.toml by hand.
-# A recovery lands only by a pull request the owner merges: the member the story
-# sits on declares pr (jidoka-delivery's scripts/pr.sh for GitHub). The recovery
-# workflow is never a default: a story enters it only by satelle serve --recovery.
 [members.self]
 default_workflow = "delivery"
 [members.self.commands]
