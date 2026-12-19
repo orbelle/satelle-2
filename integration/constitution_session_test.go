@@ -65,7 +65,7 @@ func TestAC1AC7HookInAStoryWorktreeOfTheControlRepositoryGivesTheFactorysOnly(t 
 	repo, root, ids := constitutionWorktreeRepo(t, c)
 	c.expect(0, repo, "open", ids[0], "--no-launch")
 	text := sessionStartContext(t, runHook(t, c.bin, filepath.Join(root, ids[0]), nil, "sess-w", "SessionStart", "", ""))
-	if i, j := strings.Index(text, "Start with: satelle help"), strings.Index(text, testutil.FactoryConstitution); i < 0 || j < i {
+	if i, j := strings.Index(text, "Policy: revision"), strings.Index(text, testutil.FactoryConstitution); i < 0 || j < i {
 		t.Fatalf("Satelle's lines then the factory's constitution:\n%s", text)
 	}
 	if strings.Contains(text, testutil.MemberConstitution) {
@@ -88,7 +88,7 @@ func TestAC2HookInAMemberCheckoutGivesTheFactorysThenTheMembersConstitution(t *t
 	}
 	c.expect(0, repo, "member", "add", "docs", "--checkout", docs, "--worktrees", docs+"-wt")
 	text := sessionStartContext(t, runHook(t, c.bin, docs, nil, "sess-m", "SessionStart", "", ""))
-	i, j, k := strings.Index(text, "Start with: satelle help"), strings.Index(text, testutil.FactoryConstitution), strings.Index(text, testutil.MemberConstitution)
+	i, j, k := strings.Index(text, "Policy: revision"), strings.Index(text, testutil.FactoryConstitution), strings.Index(text, testutil.MemberConstitution)
 	if i < 0 || j < i || k < j {
 		t.Fatalf("Satelle's lines, the factory's, then member docs' constitution:\n%s", text)
 	}

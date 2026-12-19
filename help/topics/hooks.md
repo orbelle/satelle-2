@@ -106,8 +106,8 @@ count per operation since the anchor before and the running total) once the last
 lines behind; satelle doctor reports a line changed after its anchor as tampered and exits non-zero. satelle status
 --observe and promotion read the ledger and the log alike. Replicas never hold the log: on a joined machine satelle
 status --observe prints the report the hub computes (GET /v1/observations), satelle validate checks promotion with the
-hub's evidence and says when it is unavailable offline, satelle classify OBSERVATION is recorded at the hub, and the
-SessionStart count of sessions recorded is the one at the hub's latest anchor.
+hub's evidence and says when it is unavailable offline, satelle classify OBSERVATION is recorded at the hub, and a
+replica's count of sessions recorded is the one at the hub's latest anchor.
 
 ESCAPE. A person's escape recorded in the ledger (scope all, or the item) makes enforce behave as observe until its
 window ends; the would_refuse it records says escaped. An escape recorded by anyone not a person is ignored.

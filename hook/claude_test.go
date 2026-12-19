@@ -152,7 +152,7 @@ func context(t *testing.T, out []byte, event string) string {
 func TestBlankInstallContextAndAllow(t *testing.T) {
 	r := newRepo(t)
 	text := context(t, r.run("SessionStart", "s1", map[string]any{"source": "startup"}), "SessionStart")
-	for _, want := range []string{"no workflow yet", "observe mode", "Jidoka", "Kaikaku", "blank install", "bound to no story", "satelle help", "satelle validate"} {
+	for _, want := range []string{"no workflow yet", "observe mode", "blank install", "bound to no story"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("context lacks %q:\n%s", want, text)
 		}
@@ -239,8 +239,8 @@ func TestSessionSeenOncePerSession(t *testing.T) {
 		t.Fatalf("attribution: %+v", ev[0])
 	}
 	// sto_dc54c163 AC8: the session end reported twice is one line of the
-	// observation log, deduplicated there, and no chain event; the next
-	// session's context counts it.
+	// observation log, deduplicated there, and no chain event; the
+	// snapshot counts it.
 	s, err := factory.ReadSnapshot(filepath.Join(r.project, "runtime"))
 	if err != nil {
 		t.Fatal(err)
@@ -254,8 +254,8 @@ func TestSessionSeenOncePerSession(t *testing.T) {
 			t.Fatalf("session.seen in the chain: %+v", e)
 		}
 	}
-	if got := context(t, r.run("SessionStart", "s2", map[string]any{"source": "startup"}), "SessionStart"); !strings.Contains(got, "1 sessions recorded") {
-		t.Fatalf("context: %s", got)
+	if n, _ := s.SessionsRecorded(); n != 1 {
+		t.Fatalf("sessions recorded: %d", n)
 	}
 }
 
@@ -323,7 +323,7 @@ func TestWouldRefuseUnderAppliedPolicyAlwaysAllows(t *testing.T) {
 	r := newRepo(t)
 	r.apply()
 	text := context(t, r.run("SessionStart", "s1", nil), "SessionStart")
-	if !strings.Contains(text, "applied policy revision "+r.rev[:12]) || !strings.Contains(text, "delivery (2 stations)") || strings.Contains(text, "blank install") {
+	if !strings.Contains(text, "applied policy revision "+r.rev[:12]) || !strings.Contains(text, "Policy: revision "+r.rev[:12]+", mode observe.") || strings.Contains(text, "blank install") {
 		t.Fatalf("applied policy context:\n%s", text)
 	}
 	outside := filepath.Join(filepath.Dir(r.root), "elsewhere.txt")

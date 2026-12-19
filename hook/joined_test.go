@@ -100,8 +100,19 @@ func TestAC7HooksOnAJoinedMachineLeaveObservationsOnlyAtTheHub(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := context(t, joined.run("SessionStart", "j-3", map[string]any{"source": "startup"}), "SessionStart")
-	if !strings.Contains(got, "2 sessions recorded") {
-		t.Fatalf("AC3: the joined machine's context after the hub anchored the log: %s", got)
+	if strings.Contains(got, "sessions recorded") {
+		t.Fatalf("the joined machine's start context carries ledger totals: %s", got)
+	}
+	again, err := replica.Open(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchored, err := again.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := anchored.SessionsRecorded(); n != 2 {
+		t.Fatalf("AC3: the joined machine counts %d sessions after the hub anchored the log", n)
 	}
 	if _, err := os.Stat(filepath.Join(runtime, "observations")); err == nil {
 		t.Fatal("AC7: the joined machine made an observation log")

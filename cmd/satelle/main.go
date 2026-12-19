@@ -215,6 +215,9 @@ func run(ctx context.Context) error {
 			}
 			state, declaration, g, err := governedPaths(op)
 			if err != nil {
+				if op == "status" && !statusJSON && !statusRaw && !statusObserve {
+					return errors.Join(hostChecksWithoutLedger(os.Stdout, globals{dir: *dir}), err)
+				}
 				return err
 			}
 			*dir, project, member = state, filepath.Dir(state), g.member
@@ -398,7 +401,12 @@ func run(ctx context.Context) error {
 			return err
 		}
 		if notice := updateNotice(true); notice != "" {
-			_, err = fmt.Println(notice)
+			if _, err = fmt.Println(notice); err != nil {
+				return err
+			}
+		}
+		if project != "" {
+			err = printHostChecks(os.Stdout, filepath.Dir(project), *dir)
 		}
 		return err
 	case "work":

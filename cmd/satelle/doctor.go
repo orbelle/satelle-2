@@ -45,7 +45,7 @@ func doctorCommand(args []string, g globals) error {
 	*agents = *agents || *live
 	dir, project, err := ledgerPaths(g.dir)
 	if err != nil {
-		return err
+		return errors.Join(hostChecksWithoutLedger(os.Stdout, g), err)
 	}
 	if project == "" {
 		return errors.New("doctor needs a project repository")
@@ -56,6 +56,9 @@ func doctorCommand(args []string, g globals) error {
 	}
 	if notice := updateNotice(true); notice != "" {
 		fmt.Println(notice)
+	}
+	if err := printHostChecks(os.Stdout, repo, dir); err != nil {
+		return err
 	}
 	opts := installOptions(repo)
 	s, err := replica.Snapshot(dir)

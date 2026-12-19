@@ -106,8 +106,6 @@ func hookCommand(args []string) (err error) {
 		Member:       member,
 		Item:         item,
 		Orchestrator: orchestratorSession(),
-		Update:       func() string { return updateNotice(true) },
-		HostChecks:   func() []string { return startupLines(startupChecks(control, runtime)) },
 	}, event, stdin)
 	if herr != nil {
 		hook.AppendGap(runtime, event, herr)

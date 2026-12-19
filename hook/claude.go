@@ -129,8 +129,6 @@ type Env struct {
 	Item         string
 	Budget       time.Duration
 	Orchestrator OrchestratorSession
-	Update       func() string
-	HostChecks   func() []string
 }
 
 type OrchestratorSession struct {
@@ -191,7 +189,7 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 	}
 	f, err := replica.Open(e.runtime())
 	if err != nil {
-		return unopenedLedger(e, event, fmt.Errorf("ledger: %w", err))
+		return nil, fmt.Errorf("ledger: %w", err)
 	}
 	f.Origin = factory.Origin{Host: e.Host, Session: in.SessionID}
 	f.Clock = e.Now
@@ -232,22 +230,6 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 		return nil, h.postToolUse()
 	}
 	return nil, fmt.Errorf("unknown event %q", event)
-}
-
-func unopenedLedger(e Env, event string, err error) ([]byte, error) {
-	if event != "SessionStart" || e.HostChecks == nil {
-		return nil, err
-	}
-	lines := e.HostChecks()
-	if len(lines) == 0 {
-		return nil, err
-	}
-	context := fmt.Sprintf("Satelle governs this repository, but this host cannot open its ledger (%v).\n%s\n", err, strings.Join(lines, "\n"))
-	out, oerr := output(event, context)
-	if oerr != nil {
-		return nil, err
-	}
-	return out, err
 }
 
 type handler struct {
@@ -632,8 +614,6 @@ func (h *handler) context(full bool) string {
 		default:
 			line("Satelle governs this repository (%s) under applied policy revision %s, in observe mode: hooks record what they would refuse (would_refuse events) and refuse nothing yet.", name, short(pol.rev))
 		}
-		line("Jidoka: stop abnormal work at its source; a gate failure or scope breach holds only the affected item, with evidence.")
-		line("Kaikaku: change the process itself as governed work; workflows, gates and skills change through an item judged by the policy in force.")
 		if h.Orchestrator.Active() {
 			line("%s", h.Orchestrator.Context())
 		}
@@ -659,47 +639,26 @@ func (h *handler) context(full bool) string {
 	case pol.p == nil:
 		line("Policy: blank install, no applied policy; no workflow, gate or agent is declared.")
 	default:
-		var wf []string
-		for n, f := range pol.p.Workflows {
-			wf = append(wf, fmt.Sprintf("%s (%d stations)", n, len(f.Stations)))
-		}
-		sort.Strings(wf)
-		if len(wf) == 0 {
-			wf = []string{"none"}
-		}
-		line("Policy: revision %s, mode %s; workflows: %s.", short(pol.rev), hookMode(pol.p), strings.Join(wf, ", "))
+		line("Policy: revision %s, mode %s.", short(pol.rev), hookMode(pol.p))
 	}
 	if state != nil {
-		seen, _ := state.SessionsRecorded()
-		line("Ledger: %d stories, %d sessions recorded.", len(state.Stories()), seen)
 		switch b := h.b; {
 		case b.Item != nil:
-			line("This session is bound to story %s: %s%s, lease epoch %d until %s, branch %s.", b.Item.ID, b.Item.Fields["title"], h.where(pol.p, b.Item),
+			line("This session is bound to story %s of member %s: %s%s, lease epoch %d until %s, branch %s.", b.Item.ID, firstNonEmpty(h.member(state), b.Item.Member, "self"), b.Item.Fields["title"], h.where(pol.p, b.Item),
 				b.Item.Lease.Epoch, time.UnixMilli(b.Item.Lease.Until).UTC().Format(time.RFC3339), b.Item.Git.Branch)
-			line("Commit with satelle commit -m MSG, push with satelle push, present with satelle done (gates run after done, not in this session).")
+			line("satelle commit, satelle push and satelle done commit, push and present this story; the gates run after done, not in this session.")
 		case b.Mismatch != "":
-			line("%s; this session is not bound to it and should not write here.", strings.ToUpper(b.Mismatch[:1])+b.Mismatch[1:])
+			line("%s; this session is not bound to it, so its writes here are outside any lease.", strings.ToUpper(b.Mismatch[:1])+b.Mismatch[1:])
 		case b.Other != "":
-			line("This worktree's lease (story %s) is bound to another session (%s); this session should not write here.", b.Leased, b.Other)
+			line("This worktree's lease (story %s) is bound to another session (%s), so this session's writes here are outside its lease.", b.Leased, b.Other)
 		case b.Lapsed:
-			line("The lease on this worktree (story %s) has lapsed or been fenced; claim the story again before writing.", b.Leased)
+			line("The lease on this worktree (story %s) has lapsed or been fenced, so this session holds no lease until the story is claimed again.", b.Leased)
 		default:
 			line("This session is bound to no story: no live lease covers this checkout (satelle open ITEM starts one in a story worktree).")
 			line("%s", h.principalLine(state))
 		}
 	}
-	if full && h.HostChecks != nil {
-		for _, failed := range h.HostChecks() {
-			line("%s", failed)
-		}
-	}
 	if full {
-		if h.Update != nil {
-			if notice := h.Update(); notice != "" {
-				line("%s", notice)
-			}
-		}
-		line("Start with: satelle help, satelle validate. Satelle never edits user-level settings.")
 		b.WriteString(h.constitution(pol, state, b.Len()))
 	}
 	return b.String()
@@ -783,7 +742,7 @@ func (h *handler) constitution(pol applied, state *factory.State, used int) stri
 		command += " --member " + member
 	}
 	h.gap(fmt.Sprintf("constitution index: Satelle's lines and the constitution are %d bytes, above the claude context limit of %d bytes", used+1+len(text), limit))
-	return fmt.Sprintf("\nConstitution: %s at the applied policy %s, not inlined because with Satelle's lines it is %d bytes, above the %d byte context limit declared for claude hooks ([hooks.claude] context_limit_bytes). Read it now with %s.\n",
+	return fmt.Sprintf("\nConstitution: %s at the applied policy %s, not inlined because with Satelle's lines it is %d bytes, above the %d byte context limit declared for claude hooks ([hooks.claude] context_limit_bytes); %s prints it.\n",
 		strings.Join(files, " then "), short(pol.rev), used+1+len(text), limit, command)
 }
 
