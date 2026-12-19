@@ -156,7 +156,9 @@ func TestSealManifestHashCostsAboutHashingItsBytesAndGrowsLinearly(t *testing.T)
 	if largeCost > 3*bare {
 		t.Errorf("seal 2's manifest hash takes %v at 10,000 items, more than 3x the %v sha256 takes over its %d bytes", largeCost, bare, len(buf))
 	}
-	if largeCost > 12*smallCost {
-		t.Errorf("seal 2's manifest hash is not linear: %v at 10,000 items, %v at 1,000", largeCost, smallCost)
+	smallBytes, largeBytes := sealHashedBytes(small, header), len(buf)
+	smallPerByte, largePerByte := float64(smallCost)/float64(smallBytes), float64(largeCost)/float64(largeBytes)
+	if largePerByte > 2*smallPerByte {
+		t.Errorf("seal 2's manifest hash is not linear: %.3fns a byte over %d bytes at 10,000 items, more than 2x the %.3fns a byte over %d bytes at 1,000", largePerByte, largeBytes, smallPerByte, smallBytes)
 	}
 }
