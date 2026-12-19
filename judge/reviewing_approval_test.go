@@ -69,13 +69,13 @@ func TestAC1AnApprovalGateNamingASkillAsksItsReviewerToReviewTheCode(t *testing.
 	x, rev := reviewingApprovalSuite(t, nil)
 	reviewing := kernel.Gate{Kind: "approval", Role: "reviewer", Skill: "code-review", Roster: "code-review"}
 	r, input := x.approvalPrompt(t, rev, reviewing)
-	if !r.reviews || r.def.Panel > 1 || !strings.Contains(input, reviewingApprover) || strings.Contains(input, approverOnly) ||
+	if !r.reviews || r.def.Panel > 1 || strings.Contains(input, todaysApproverWording) ||
 		!strings.Contains(input, "Review skill code-review:\nReview the code.") {
 		t.Fatalf("AC1: a reviewing approval's prompt:\n%s", input)
 	}
 	roleOnly := kernel.Gate{Kind: "approval", Role: "reviewer", Roster: "code-review"}
 	r, input = x.approvalPrompt(t, rev, roleOnly)
-	if r.reviews || !strings.Contains(input, approverOnly) || strings.Contains(input, reviewingApprover) {
+	if r.reviews || !strings.Contains(input, todaysApproverWording) {
 		t.Fatalf("AC1: a role-only approval's prompt changed:\n%s", input)
 	}
 }
@@ -88,7 +88,7 @@ func TestAC3AReviewingApprovalStillAsksForTheSecondIndependentReviewerOnAWeakeni
 		t.Fatalf("AC3: panel %d over %v, want a second, independent reviewer", r.def.Panel, r.roster)
 	}
 	if !strings.Contains(input, "This approval needs a second, independent reviewer") ||
-		!strings.Contains(input, "- weakened .satelle/gates.toml:3: approve demoted to observe") || !strings.Contains(input, reviewingApprover) {
+		!strings.Contains(input, "- weakened .satelle/gates.toml:3: approve demoted to observe") || !strings.Contains(input, "Review skill code-review:") {
 		t.Fatalf("AC3: the weakening is not put to the reviewing approver:\n%s", input)
 	}
 }
@@ -97,7 +97,7 @@ func TestAC1AnApprovalGateNamingASkillBesideAJudgeKeepsTheApproverOnlyPrompt(t *
 	x, rev := reviewingApprovalSuite(t, nil)
 	companion := kernel.Gate{Kind: "approval", Role: "reviewer", Skill: "approve", Roster: "code-review"}
 	r, input := x.stationPrompt(t, rev, companion, kernel.Station{Gates: []string{"cold-review", "approve"}})
-	if r.reviews || !strings.Contains(input, approverOnly) || strings.Contains(input, reviewingApprover) {
+	if r.reviews || !strings.Contains(input, "Review skill approve:\nReview the code.") {
 		t.Fatalf("AC1: an approval beside a judge became a second code reviewer:\n%s", input)
 	}
 	alone, _ := x.approvalPrompt(t, rev, companion)

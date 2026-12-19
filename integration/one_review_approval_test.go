@@ -115,8 +115,7 @@ func TestAC1AC4AOneGateApprovalStationApprovesWithOneReviewSession(t *testing.T)
 		t.Fatalf("AC4: review sessions launched: %+v", launcher.calls)
 	}
 	prompt := launcher.calls[0].prompt
-	if !strings.Contains(prompt, "You are the code reviewer and the approver of this station") || strings.Contains(prompt, "not a second code reviewer") ||
-		!strings.Contains(prompt, "Review skill code-review:") || !strings.Contains(prompt, "+feature") {
+	if strings.Contains(prompt, "not a second code reviewer") || !strings.Contains(prompt, "Review skill code-review:") || !strings.Contains(prompt, "+feature") {
 		t.Fatalf("AC1: the approver was not asked to review the code:\n%s", prompt)
 	}
 	results := approvalResults(s, id)

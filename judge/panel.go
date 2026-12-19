@@ -138,24 +138,16 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 		b.WriteString(c)
 	}
 	end(kernel.PartConstitution)
-	switch {
-	case result.Kind == "approval" && r.reviews:
-		b.WriteString(reviewingApprover)
-	case result.Kind == "approval":
-		// The approver is not a second code reviewer (x01 D8): it decides
-		// whether the presentation may go on, on the station's evidence.
-		b.WriteString(approverOnly)
-	}
 	if result.Kind == "approval" && len(x.weakening) > 0 {
 		// The approver sees why it is one of two (SPEC 13).
 		b.WriteString("The weakening check reported gates this revision removes, weakens or demotes, or constitution files it changes. This approval needs a second, " +
-			"independent reviewer; approve only if each is intended and justified:\n")
+			"independent reviewer. The weakening findings:\n")
 		for _, f := range x.weakening {
 			fmt.Fprintf(&b, "- %s %s: %s\n", f.ID, f.Location, f.Text)
 		}
 	}
 	begin()
-	fmt.Fprintf(&b, "Review skill %s:\n%s\n", r.def.Skill, r.skill)
+	fmt.Fprintf(&b, "Review skill %s:\n%s\n", r.skillName, r.skill)
 	end(kernel.PartSkill)
 	begin()
 	writeStory(&b, item)
@@ -194,13 +186,6 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 	r.parts = parts
 	return b.String(), nil
 }
-
-const approverOnly = "You are the approver of this station, not a second code reviewer. Decide whether this presentation may go on: " +
-	"weigh the check evidence below and the frozen criteria, and raise a finding only for a reason it may not.\n"
-
-const reviewingApprover = "You are the code reviewer and the approver of this station, its one review of this revision. " +
-	"Review the diff below with the review skill against the frozen criteria and the check evidence, raise a finding for each defect that blocks, " +
-	"and approve only when none does.\n"
 
 func (x *suite) panel(ctx context.Context, review *review, checks []factory.CheckResult) error {
 	r := &review.result

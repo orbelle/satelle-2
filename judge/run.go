@@ -73,15 +73,16 @@ type review struct {
 	roster []string
 	// backupOf maps each roster agent that is a declared backup of an
 	// entry to that entry: it judges only in its place.
-	backupOf map[string]string
-	skill    string
-	reviews  bool
-	rubric   []string
-	risk     kernel.SkillRisk
-	checks   []factory.CheckResult
-	timeout  time.Duration
-	result   factory.CheckResult
-	parts    kernel.Start
+	backupOf  map[string]string
+	skill     string
+	skillName string
+	reviews   bool
+	rubric    []string
+	risk      kernel.SkillRisk
+	checks    []factory.CheckResult
+	timeout   time.Duration
+	result    factory.CheckResult
+	parts     kernel.Start
 
 	// after, when set, is closed once the previous gate has started its
 	// first session (or ended without one): sessions start in the
@@ -312,6 +313,13 @@ func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.
 	if g.Timeout != "" {
 		if r.timeout, err = time.ParseDuration(g.Timeout); err != nil || r.timeout <= 0 {
 			return r, fmt.Errorf("%s: invalid timeout", name)
+		}
+	}
+	r.skillName = g.Skill
+	if g.Skill == "" && g.Kind == "approval" {
+		r.skillName = policy.DefaultApprovalSkillName
+		if r.skill, err = policy.DefaultApprovalSkill(); err != nil {
+			return r, err
 		}
 	}
 	if g.Skill != "" {

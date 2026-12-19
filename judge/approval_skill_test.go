@@ -1,0 +1,92 @@
+package judge
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/policy"
+)
+
+const todaysApproverWording = "You are the approver of this station, not a second code reviewer. Decide whether this presentation may go on: " +
+	"weigh the check evidence below and the frozen criteria, and raise a finding only for a reason it may not.\n"
+
+const todaysWeakeningWording = "approve only if each is intended and justified"
+
+var reviewerFraming = regexp.MustCompile(`(?i)you are|as the approver|approve only|not a second code reviewer|decide whether|` +
+	`review the diff|review this exact revision|check frozen acceptance|intended and justified|weigh the|is not high|raise a finding (for|only)`)
+
+func TestAC1JudgeAndFactoryCarryNoReviewerFraming(t *testing.T) {
+	for _, dir := range []string{".", filepath.Join("..", "factory")} {
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range files {
+			if strings.HasSuffix(file, "_test.go") {
+				continue
+			}
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, line := range strings.Split(string(data), "\n") {
+				if code, _, _ := strings.Cut(line, "//"); reviewerFraming.MatchString(code) {
+					t.Errorf("AC1: %s:%d tells a reviewer its role or what to look for: %s", file, i+1, strings.TrimSpace(line))
+				}
+			}
+		}
+	}
+}
+
+func TestAC1TheVerdictContractStaysInTheKernelPrompt(t *testing.T) {
+	x, rev := reviewingApprovalSuite(t, nil)
+	r, input := x.approvalPrompt(t, rev, kernel.Gate{Kind: "approval", Role: "reviewer", Skill: "code-review", Roster: "code-review"})
+	prompt, _, _ := x.prompt("s", "first", input, &r, 0)
+	for _, want := range []string{"CHANGES_REQUESTED followed by one or more lines", "ID FILE:LINE AC1,AC2 SCOPE TEXT",
+		"An approval is APPROVED followed by one line per frozen criterion", "Story sto_1", "Diff " + rev + ".." + rev} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("AC1: the prompt lost %q:\n%s", want, prompt)
+		}
+	}
+}
+
+func TestAC2AnApprovalGateWithTheCodeReviewSkillHoldsItAndNoApproverFraming(t *testing.T) {
+	x, rev := reviewingApprovalSuite(t, []factory.Finding{{ID: "weakened", Location: ".satelle/gates.toml:3", Text: "approve demoted to observe"}})
+	r, input := x.approvalPrompt(t, rev, kernel.Gate{Kind: "approval", Role: "reviewer", Skill: "code-review", Roster: "code-review"})
+	prompt, _, _ := x.prompt("s", "first", input, &r, 0)
+	if !strings.Contains(prompt, "Review skill code-review:\nReview the code.\n") {
+		t.Fatalf("AC2: the prompt does not hold the code-review skill:\n%s", prompt)
+	}
+	if strings.Contains(prompt, todaysApproverWording) || strings.Contains(prompt, todaysWeakeningWording) {
+		t.Fatalf("AC2: the binary framed the approver:\n%s", prompt)
+	}
+	if m := reviewerFraming.FindString(prompt); m != "" {
+		t.Fatalf("AC2: the prompt frames its reviewer (%q):\n%s", m, prompt)
+	}
+}
+
+func TestAC3AnApprovalGateWithNoSkillHoldsTheDefaultApprovalSkillWithTodaysWording(t *testing.T) {
+	skill, err := policy.DefaultApprovalSkill()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(skill, todaysApproverWording) || !strings.Contains(skill, todaysWeakeningWording) {
+		t.Fatalf("AC3: the default approval skill is not today's wording:\n%s", skill)
+	}
+	x, rev := reviewingApprovalSuite(t, nil)
+	r, input := x.approvalPrompt(t, rev, kernel.Gate{Kind: "approval", Role: "reviewer", Roster: "code-review"})
+	if r.reviews || r.def.Skill != "" {
+		t.Fatalf("AC3: a role-only approval became a reviewing one (skill %q)", r.def.Skill)
+	}
+	if !strings.Contains(input, "Review skill "+policy.DefaultApprovalSkillName+":\n"+skill) {
+		t.Fatalf("AC3: the prompt does not hold the default approval skill:\n%s", input)
+	}
+	if strings.Count(input, todaysApproverWording) != 1 {
+		t.Fatalf("AC3: today's wording appears %d times, want once:\n%s", strings.Count(input, todaysApproverWording), input)
+	}
+}
