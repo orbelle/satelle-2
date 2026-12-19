@@ -183,8 +183,8 @@ Setup
                                                    --plan also previews each item migration policy apply would make
                                                    (would migrate ITEM WORKFLOW/OLD -> NEW), or the error that would
                                                    refuse the apply, against the ledger's items in flight, and the
-                                                   driver's post-apply reconciliation of items at a judge or approval
-                                                   station: would route back ITEM WORKFLOW/STATION -> TARGET: REASON
+                                                   driver's post-apply reconciliation of items at a judge, approval
+                                                   or land station: would route back ITEM WORKFLOW/STATION -> TARGET: REASON
                                                    and would re-present ITEM WORKFLOW/STATION REV (satelle help workflows)
     satelle validate --candidate PATH [--rev REV] [--control DIR] [--base REV]
                                                    fail (exit 2) when the satelle at PATH reports an error on the
@@ -541,7 +541,10 @@ Operator
                                                    else. Refused when SATELLE_ITEM is set. A person action needs --receipt,
                                                    as does an answer whose act the request carries (satelle tui runs it)
 Read
-    satelle status                                 the human monitor frame (same as satelle tui --once); lists
+    satelle status                                 the human monitor frame: the header satelle tui shows and
+                                                   every field it leaves out (the member, the driver build line,
+                                                   reload, backups, every agent, the deferred stories, velocity,
+                                                   stale items, flakes and substrate bytes); lists
                                                    active and held release candidates below the stories. A primary
                                                    line names the driver lease's holder: host, epoch, principal and
                                                    build (--json: primary). A driver
@@ -596,6 +599,14 @@ Read
                                                    performer station by gate and finding id with counts; --json
                                                    gives the same figures under phases. satelle tui shows them in
                                                    its Flow view (Tab), over the last 7d
+    satelle status --attention [--json]            what waits on an orchestrator or the owner, one line each with
+                                                   id, kind, age, cause and the command that releases it: first a
+                                                   primary with no live driver lease or a hub silent for 2 minutes,
+                                                   then held release candidates, held stories (parked ones are not
+                                                   listed), open requests, stories past [flow] stale_age and
+                                                   unconfirmed inbox stories. Exits 1 while anything waits, else
+                                                   prints nothing and exits 0; --json prints the same items as a
+                                                   JSON array (id, kind, since, age, cause, command)
     satelle status --raw                           the raw ledger state as JSON
     satelle status [ID] --observe [--json]         gate and harness runs with classified would_refuse events
     satelle story list [--state S] [--station S] [--member M] [--kind K] [--tag T]... [--category C]
@@ -626,7 +637,17 @@ Read
     satelle priority ls [--json]                   each tag with a priority, its level, who set it and how many
                                                    open stories carry it
     satelle tui [--once] [--json] [--all|--mine]   Activity (with release candidates) and Requests,
-                                                   under the same driver build line as satelle status;
+                                                   under a header of the factory's state: factory, policy,
+                                                   hub, primary, hosts with their sessions and open work
+                                                   against its limit, the fields the factory web page shows
+                                                   with the same names and values. A condition on this host
+                                                   that blocks its work is one red or amber line naming the
+                                                   act that clears it: its satelle serve stopped while it is
+                                                   a joined host (it reported as a driver host), the applied
+                                                   policy revision missing from its control checkout, its
+                                                   build behind the primary's, or a reload held. Nothing else
+                                                   about this host shows: satelle status keeps the driver
+                                                   build line and the rest of the detail;
                                                    --once prints one frame,
                                                    --json streams changes; remote: --hub URL [--token-file PATH]
                                                    Tab switches views, arrows select, Enter opens/closes details,
@@ -634,9 +655,14 @@ Read
                                                    progress, held items with their reason, waiting
                                                    approvals and the next 5 queued stories; parked,
                                                    done and the rest of the queue are counts (browse
-                                                   them with satelle story list). Requests lists
-                                                   forwarded requests with question and evidence; the
-                                                   selected one shows its act. a approves (running the
+                                                   them with satelle story list). Requests is the
+                                                   Needs-you list: one line per forwarded request
+                                                   (decide, to do or FYI, its item, who asked, its age
+                                                   and its question), newest first, under a count per
+                                                   kind; Enter shows its evidence whole and the
+                                                   selected one shows its act. A finding is one line
+                                                   cut to the width; Enter on its story shows it whole.
+                                                   a approves (running the
                                                    act as the OS user's person, recorded with the
                                                    answer), d denies, o steps a decision's options;
                                                    refused in an agent session, without a terminal and
@@ -646,7 +672,8 @@ Read
                                                    Title) whose columns line up, a cut field ending in ~;
                                                    a wait, why or held reason that does not fit is given
                                                    whole on indented lines under its item. One blank line
-                                                   separates the sections. From 100 columns the agents
+                                                   separates the sections. When an agent is cooling or a
+                                                   backup is in use, from 100 columns the agents
                                                    panel sits at the top right beside the header; below
                                                    that it stacks under it. On a terminal each state is
                                                    coloured (running green, waiting or queued yellow,

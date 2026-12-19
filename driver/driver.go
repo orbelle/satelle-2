@@ -162,6 +162,7 @@ type Driver struct {
 	balancing     string
 	reportRefused string
 	alarm         alarm
+	policyWaiting string
 }
 
 func (d *Driver) logf(format string, a ...any) {
@@ -498,9 +499,12 @@ func (d *Driver) sweep(ctx context.Context) error {
 	if s.Policy == nil {
 		return nil
 	}
-	pol, err := policy.Load(d.Control, s.Policy.Revision)
+	pol, err := d.appliedPolicy(s.Policy.Revision)
 	if err != nil {
 		return fmt.Errorf("applied policy %s: %w", short(s.Policy.Revision), err)
+	}
+	if pol == nil {
+		return nil
 	}
 	d.setSettings(pol.Driver)
 	d.setDeclared(pol.Agents)
@@ -710,6 +714,8 @@ func (d *Driver) sweep(ctx context.Context) error {
 				continue
 			}
 			d.checks(ctx, s, it, st)
+		case st.Command != "" && !st.Performed() && d.reconcilePolicy(s, it):
+			continue
 		case st.Performed() && !st.Worktree:
 			d.hold(it, "an agent station that writes no tree presents with satelle attach, which is not built yet")
 		case st.Performed():

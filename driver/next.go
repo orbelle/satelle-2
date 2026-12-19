@@ -44,6 +44,9 @@ func (d *Driver) Next() time.Time {
 		due(local)
 	}
 	retry := local.Add(cmp.Or(d.RetryWait, time.Minute))
+	if d.waitingForPolicy() {
+		due(retry)
+	}
 	hubDue := func(at time.Time) { due(at.Add(local.Sub(now))) }
 	if at, ok := d.reportDue(s); ok {
 		hubDue(at)

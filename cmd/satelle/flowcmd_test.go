@@ -94,7 +94,7 @@ func TestAC7StatusShowsTheSubstrateEverySessionReceivesAndFilesAndLinesChanged(t
 	if fr.Flow == nil || fr.Flow.Substrate["self"] != want["self"] || fr.Flow.Substrate["satelle-2"] != want["satelle-2"] || want["satelle-2"] <= want["self"] {
 		t.Fatalf("AC7: substrate bytes %+v, want %v", fr.Flow, want)
 	}
-	text := strings.Join(tui.Render(fr, tui.View{}, 120, 0), "\n")
+	text := strings.Join(tui.Status(fr, 120), "\n")
 	if line := fmt.Sprintf("substrate every session receives (bytes): satelle-2 %d, self %d", want["satelle-2"], want["self"]); !strings.Contains(text, line) {
 		t.Fatalf("AC7: status lacks %q:\n%s", line, text)
 	}

@@ -225,7 +225,7 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 	case "Stop":
 		return nil, h.snapshot(false)
 	case "SessionEnd":
-		return nil, h.finish("session-end")
+		return nil, errors.Join(h.finish("session-end"), h.dropTripped())
 	case "PostToolUse":
 		return nil, h.postToolUse()
 	}

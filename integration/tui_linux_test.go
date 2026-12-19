@@ -91,7 +91,7 @@ func TestTUIPane(t *testing.T) {
 	expect("\x1b[B", "> "+id)
 	expect("\r", "story.new")
 	expect("\t", "No pending requests")
-	expect("m", "hub ok  mine")
+	expect("m", "Flow  mine")
 	expect("q", "\x1b[?1049l")
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
