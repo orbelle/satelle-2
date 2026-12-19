@@ -115,6 +115,7 @@ func TestAC2AC4AnAgentsStoryNewAtTheLimitWaitsForAPersonAndStatusShowsIt(t *test
 	}
 	id := waiting[0].ID
 	text, j = statusOf(t, f, project)
+	text = strings.Join(strings.Fields(text), " ")
 	if !strings.Contains(text, "open work: 3 of 2 not started") || !strings.Contains(text, "1 waiting") ||
 		!strings.Contains(text, "waiting for a person "+id+" \"c\" raised by coder") {
 		t.Fatalf("AC4: status text at the limit:\n%s", text)
