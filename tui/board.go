@@ -134,6 +134,56 @@ func indentWrap(s string, width int, indent string) []string {
 	return lines
 }
 
+func wrapRow(r row, width int, indent string) []row {
+	if len(r.spans) == 0 {
+		return plain(indentWrap(r.text, width, indent)...)
+	}
+	if cells(r.text) <= width {
+		return []row{r}
+	}
+	type word struct {
+		text, style string
+	}
+	var words []word
+	for at := 0; at < len(r.text); {
+		if r.text[at] == ' ' {
+			at++
+			continue
+		}
+		end := at + strings.IndexByte(r.text[at:]+" ", ' ')
+		words = append(words, word{r.text[at:end], styleAt(r.spans, at)})
+		at = end
+	}
+	var out []row
+	var line row
+	last := ""
+	for _, w := range words {
+		if line.text != "" && cells(line.text)+1+cells(w.text) > width {
+			out = append(out, line)
+			line, last = row{text: indent}, ""
+		}
+		if line.text != "" && line.text != indent {
+			gap := ""
+			if last == w.style {
+				gap = w.style
+			}
+			line.add(gap, " ")
+		}
+		line.add(w.style, w.text)
+		last = w.style
+	}
+	return append(out, line)
+}
+
+func styleAt(spans []span, at int) string {
+	for _, s := range spans {
+		if at >= s.from && at < s.to {
+			return s.style
+		}
+	}
+	return ""
+}
+
 func beside(left, right []row, leftWidth int) []row {
 	out := make([]row, max(len(left), len(right)))
 	for i := range out {

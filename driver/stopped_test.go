@@ -259,3 +259,49 @@ func TestAC3ASlowHubIsMeasuredAndReportedSlowNotOK(t *testing.T) {
 		t.Fatal("AC3: a median under 2s is slow")
 	}
 }
+
+type slowLeaseLedger struct {
+	Ledger
+	clock *fakeClock
+}
+
+func (l slowLeaseLedger) ClaimDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error) {
+	l.clock.pass(3 * time.Second)
+	return l.Ledger.ClaimDriver(actor, c)
+}
+
+func (l slowLeaseLedger) RenewDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error) {
+	l.clock.pass(3 * time.Second)
+	return l.Ledger.RenewDriver(actor, c)
+}
+
+func TestAC3SlowLeaseClaimsAndRenewalsCountTheirRealDurationSoTheHubStaysSlow(t *testing.T) {
+	f := ownerRequestsFactory(t)
+	var d *Driver
+	var clock *fakeClock
+	d, clock, _ = stoppedDriver(t, f, func() error {
+		clock.pass(3 * time.Second)
+		return nil
+	})
+	d.Factory = slowLeaseLedger{Ledger: f, clock: clock}
+	d.AtEpoch = func(n uint64) Ledger { return f.AtDriverEpoch(n) }
+	d.Tick = time.Nanosecond
+	for range 4 {
+		if ok, err := d.reachable(context.Background()); !ok || err != nil {
+			t.Fatalf("AC3: a slow hub that answers is unreachable: %v", err)
+		}
+		s, err := f.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !d.lead(s) {
+			t.Fatal("AC3: the driver does not hold its lease")
+		}
+		d.watchStopped()
+		clock.pass(5 * time.Second)
+	}
+	l, ok := HubLatencyIn(d.runtime())
+	if !ok || l.Samples != 8 || l.MedianMS != 3000 || !l.Slow() {
+		t.Fatalf("AC3: lease claims and renewals pull the median down: %+v", l)
+	}
+}

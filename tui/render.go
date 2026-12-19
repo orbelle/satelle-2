@@ -121,7 +121,7 @@ func draw(f frame.Frame, v View, width, height int, colour bool) ([]string, int)
 func headRows(f frame.Frame, header row, width int, agents []row) []row {
 	var lines []row
 	if f.Stopped != nil {
-		for _, line := range wrap(f.Stopped.Line(), width) {
+		for _, line := range indentWrap(f.Stopped.Line(), width, "  ") {
 			lines = append(lines, styled(alarmStyle, line))
 		}
 	}
@@ -159,6 +159,16 @@ func headRows(f frame.Frame, header row, width int, agents []row) []row {
 	return lines
 }
 
+func hubStyle(h frame.Hub) string {
+	switch {
+	case h.UnreachableSince != "":
+		return red
+	case h.SlowMedianMS > 0:
+		return amber
+	}
+	return ""
+}
+
 func render(f frame.Frame, v View, width, height int) ([]row, int) {
 	entries, more := activity(f)
 	policy := cmp.Or(f.Policy, "-")
@@ -169,11 +179,7 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 	header := fmt.Sprintf("%s  policy %.6s  %s  ", factory, policy, f.Mode)
 	var top row
 	top.add("", header)
-	hubStyle := ""
-	if f.Hub.SlowMedianMS > 0 {
-		hubStyle = amber
-	}
-	top.add(hubStyle, "hub "+f.Hub.Field())
+	top.add(hubStyle(f.Hub), "hub "+f.Hub.Field())
 	top.add("", "  "+f.View)
 	tabs := "[Activity] Requests Flow"
 	switch {
@@ -194,7 +200,7 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 		left := width - right - gutter
 		var head []row
 		for _, r := range headRows(f, top, left, nil) {
-			head = append(head, plain(indentWrap(r.text, left, "  ")...)...)
+			head = append(head, wrapRow(r, left, "  ")...)
 		}
 		lines = append(lines, beside(head, agentRows(f.Agents, right), left)...)
 	} else {

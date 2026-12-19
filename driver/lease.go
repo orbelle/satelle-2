@@ -99,9 +99,10 @@ func (d *Driver) lead(s *factory.State) bool {
 			return true
 		}
 		c := d.reportedClaim(s, held.Epoch)
+		asked := d.now()
 		l, err := d.Factory.RenewDriver(driverActor, c)
 		if err == nil {
-			d.hubAnswered(0)
+			d.hubAnswered(d.now().Sub(asked))
 			d.mu.Lock()
 			if d.lease != nil && d.lease.Epoch == l.Epoch {
 				d.lease, d.renewed = &l, time.Now()
@@ -125,7 +126,9 @@ func (d *Driver) lead(s *factory.State) bool {
 		}
 	}
 	c := d.reportedClaim(s, 0)
+	asked := d.now()
 	l, err := d.Factory.ClaimDriver(driverActor, c)
+	took := d.now().Sub(asked)
 	if d.noteHub(err) {
 		return false
 	}
@@ -134,7 +137,7 @@ func (d *Driver) lead(s *factory.State) bool {
 		return false
 	}
 	leading := d.AtEpoch(l.Epoch)
-	d.hubAnswered(0)
+	d.hubAnswered(took)
 	d.mu.Lock()
 	reclaimed := d.lastEpoch != 0
 	d.noteReport(c)
