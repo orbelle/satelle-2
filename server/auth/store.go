@@ -532,6 +532,9 @@ func (s *Store) AuthenticateHost(bearer string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if c.Kind == hubtoken.KindTokenFile {
+			return "", hub.ErrHostUnknown // as the token file it was exchanged for
+		}
 		return HostLabel(c.Host), nil
 	}
 	if _, _, _, err := s.AuthenticateKind(bearer); err != nil {

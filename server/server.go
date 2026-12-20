@@ -86,6 +86,9 @@ type Config struct {
 	// RFC 3339 time) accepts an opaque access token of the previous release
 	// on a hub request until then; "" refuses every one.
 	OpaqueTokensUntil string
+	// AuthPool, when set, configures the sign-in records' Postgres pool
+	// too (a test counts its statements with a tracer).
+	AuthPool func(*pgxpool.Config)
 	Version           string
 	Commit            string
 	LongPoll          time.Duration
@@ -774,7 +777,11 @@ func checkHosted(f *factory.Factory, id string, logger *log.Logger) error {
 func openDatabase(cfg Config, authDir string, logger *log.Logger) (*auth.Store, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	store, err := auth.OpenPostgres(ctx, cfg.DatabaseURL, logger.Printf, metrics.TracePostgres)
+	configure := []func(*pgxpool.Config){metrics.TracePostgres}
+	if cfg.AuthPool != nil {
+		configure = append(configure, cfg.AuthPool)
+	}
+	store, err := auth.OpenPostgres(ctx, cfg.DatabaseURL, logger.Printf, configure...)
 	if err != nil {
 		return nil, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}

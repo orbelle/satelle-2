@@ -265,10 +265,12 @@ func SignInClient(hubURL, principal, ca string) (*Client, Credential, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		fresh, err := c.refresh(ctx, cred.AccessToken)
 		cancel()
-		if err != nil {
-			return nil, cred, err
+		if err == nil {
+			c.token, cred.AccessToken = fresh, fresh
 		}
-		c.token, cred.AccessToken = fresh, fresh
+		// Else a hub of the previous release (no signed tokens) or one not
+		// reached: the credential is sent as before, and a hub that takes
+		// only signed tokens refuses it naming satelle update.
 	}
 	return c, cred, nil
 }

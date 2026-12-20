@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"time"
+
+	"github.com/orbelle/satelle/v2/hub/hubtoken"
 )
 
 // LeaseExchange mints agent sessions' lease credentials for the driver
@@ -41,6 +44,13 @@ func (x LeaseExchange) LeaseCredential(ctx context.Context, principal, item stri
 	c, err := httpClient(u.Scheme, x.CA)
 	if err != nil {
 		return "", err
+	}
+	if hubtoken.PastHalf(grant.AccessToken, time.Now()) {
+		// The driver's signed device token is refreshed first (under the
+		// host's lock), so the exchange presents a live one.
+		if grant, err = RefreshCredential(ctx, c, x.Hub, x.Driver, grant.AccessToken); err != nil {
+			return "", fmt.Errorf("lease credential: %w", err)
+		}
 	}
 	d, err := Discover(ctx, c, x.Hub)
 	if err != nil {

@@ -1530,6 +1530,7 @@ func (d *Driver) keeping(ctx context.Context, principal, id string, epoch uint64
 				until = renewed.Lease.Until
 				expiry.Reset(d.untilIn(until))
 				_ = worktree.Update(d.runtime(), id, epoch, func(l *worktree.Lease) { l.Until = until })
+				d.renewCredential(ctx, principal, id, epoch)
 			case errors.Is(err, factory.ErrFenced):
 				close(k.gone)
 				return

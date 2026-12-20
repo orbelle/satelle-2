@@ -19,6 +19,10 @@ type HostAuthenticator interface {
 	AuthenticateHost(bearer string) (string, error)
 }
 
+// ErrHostUnknown is a HostAuthenticator's answer for a bearer that names no
+// host it can check: a hub token file, or a signed token exchanged for one.
+var ErrHostUnknown = errors.New("the token names no host the hub can check")
+
 // ErrOriginMismatch refuses a command naming a host or session other than
 // its token's.
 var ErrOriginMismatch = errors.New("the command names a host or session its token was not issued for")
@@ -36,6 +40,9 @@ func hostOf(a Authenticator, bearer string) (host string, known bool, err error)
 		return "", false, ErrUnauthenticated
 	case HostAuthenticator:
 		h, err := x.AuthenticateHost(bearer)
+		if errors.Is(err, ErrHostUnknown) {
+			return "", false, nil
+		}
 		return h, err == nil, err
 	}
 	return "", false, nil
