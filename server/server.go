@@ -694,7 +694,7 @@ func openLedger(cfg Config, logger *log.Logger) (*ledgerpg.DB, []ledgerpg.Factor
 		// not queue another's on Acquire (sto_5a4b199a).
 		size := ledgerPoolSize(len(factories), base)
 		db.Close()
-		if db, err = ledgerpg.Open(ctx, cfg.DatabaseURL, nil, metrics.TracePostgres, func(c *pgxpool.Config) { c.MaxConns = size }); err != nil {
+		if db, err = ledgerpg.Open(ctx, cfg.DatabaseURL, logger.Printf, metrics.TracePostgres, func(c *pgxpool.Config) { c.MaxConns = size }); err != nil {
 			return nil, nil, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 		}
 		logger.Printf("ledger pool: %d connections for %d factories (pgx's default %d, at most %d)", size, len(factories), base, MaxLedgerConns)

@@ -403,6 +403,33 @@ func TestManyFactoriesListedWithoutLoadingChains(t *testing.T) {
 	onlyDefault("device approval after a head moved")
 }
 
+// The ledger database reopened with the larger pool keeps the server's log:
+// its own lines (a refused commit, the listener listening again) are not
+// dropped on a hub of several factories. Each open logs the schema line, so
+// the reopened database's is the second.
+func TestManyFactoriesReopenedLedgerLogs(t *testing.T) {
+	m := newManyFactories(t)
+	e := m.e
+	// pgx's default pool on a shared-cpu-1x machine: four connections, so
+	// three factories reopen the ledger with a larger one on any host.
+	sep := "?"
+	if strings.Contains(m.u, "?") {
+		sep = "&"
+	}
+	mark := len(e.logs.String())
+	e.restart(withDatabase(m.u+sep+"pool_max_conns=4", namedPress))
+	if got, want := e.srv.LedgerPoolMax(), server.LedgerPoolSize(3, 4); got != want {
+		t.Fatalf("the ledger pool holds %d connections over a base of 4, want %d", got, want)
+	}
+	started := e.logs.String()[mark:]
+	if !strings.Contains(started, "ledger pool: ") {
+		t.Fatalf("the ledger was not reopened with a larger pool:\n%s", started)
+	}
+	if n := strings.Count(started, "ledger in Postgres: schema at version"); n != 2 {
+		t.Fatalf("%d schema lines at the start of a hub of several factories, want 2 (the reopened ledger logs nothing):\n%s", n, started)
+	}
+}
+
 func TestLedgerPoolSize(t *testing.T) {
 	for _, c := range []struct {
 		n          int
