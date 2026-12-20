@@ -1,0 +1,199 @@
+package metrics
+
+import (
+	"fmt"
+	"io"
+	"log"
+	"math"
+	"net/http"
+	"runtime/metrics"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	DefaultSlow = time.Second
+	DefaultWarn = 5 * time.Second
+	maxRoutes   = 64
+	otherRoute  = "other"
+)
+
+var LatencyBuckets = []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60}
+
+type Metrics struct {
+	Log   *log.Logger
+	Debug bool
+	Slow  time.Duration
+	Warn  time.Duration
+
+	mu         sync.Mutex
+	routes     map[string]*histogram
+	load       *histogram
+	commit     *histogram
+	stateBytes atomic.Int64
+	polls      atomic.Int64
+}
+
+func New(logger *log.Logger, debug bool, slow, warn time.Duration) *Metrics {
+	if slow <= 0 {
+		slow = DefaultSlow
+	}
+	if warn <= 0 {
+		warn = DefaultWarn
+	}
+	return &Metrics{Log: logger, Debug: debug, Slow: slow, Warn: warn,
+		routes: map[string]*histogram{}, load: newHistogram(LatencyBuckets), commit: newHistogram(LatencyBuckets)}
+}
+
+func (m *Metrics) ObserveLoad(d time.Duration)   { m.load.observe(d.Seconds()) }
+func (m *Metrics) ObserveCommit(d time.Duration) { m.commit.observe(d.Seconds()) }
+func (m *Metrics) SetStateBytes(n int64) {
+	if n > 0 {
+		m.stateBytes.Store(n)
+	}
+}
+
+func (m *Metrics) route(route string) *histogram {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if h, ok := m.routes[route]; ok {
+		return h
+	}
+	if len(m.routes) >= maxRoutes {
+		route = otherRoute
+		if h, ok := m.routes[route]; ok {
+			return h
+		}
+	}
+	h := newHistogram(LatencyBuckets)
+	m.routes[route] = h
+	return h
+}
+
+func (m *Metrics) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		m.Write(w)
+	})
+	return mux
+}
+
+func (m *Metrics) Write(w io.Writer) {
+	fmt.Fprintln(w, "# HELP satelle_request_duration_seconds Time to serve a /v1 request, by route.")
+	fmt.Fprintln(w, "# TYPE satelle_request_duration_seconds histogram")
+	m.mu.Lock()
+	routes := make([]string, 0, len(m.routes))
+	for r := range m.routes {
+		routes = append(routes, r)
+	}
+	slices.Sort(routes)
+	held := make([]*histogram, len(routes))
+	for i, r := range routes {
+		held[i] = m.routes[r]
+	}
+	m.mu.Unlock()
+	for i, r := range routes {
+		held[i].write(w, "satelle_request_duration_seconds", `route="`+escape(r)+`"`)
+	}
+	fmt.Fprintln(w, "# HELP satelle_ledger_load_duration_seconds Time to read and decode the ledger's head state and events from Postgres.")
+	fmt.Fprintln(w, "# TYPE satelle_ledger_load_duration_seconds histogram")
+	m.load.write(w, "satelle_ledger_load_duration_seconds", "")
+	fmt.Fprintln(w, "# HELP satelle_ledger_commit_duration_seconds Time to encode and commit a transaction to the ledger in Postgres.")
+	fmt.Fprintln(w, "# TYPE satelle_ledger_commit_duration_seconds histogram")
+	m.commit.write(w, "satelle_ledger_commit_duration_seconds", "")
+	fmt.Fprintln(w, "# HELP satelle_ledger_state_bytes Size of the folded state at the head, as last loaded or committed.")
+	fmt.Fprintln(w, "# TYPE satelle_ledger_state_bytes gauge")
+	fmt.Fprintf(w, "satelle_ledger_state_bytes %d\n", m.stateBytes.Load())
+	fmt.Fprintln(w, "# HELP satelle_long_polls_open Long polls (GET /v1/events with wait) open now.")
+	fmt.Fprintln(w, "# TYPE satelle_long_polls_open gauge")
+	fmt.Fprintf(w, "satelle_long_polls_open %d\n", m.polls.Load())
+	samples := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}, {Name: "/sched/pauses/total/gc:seconds"}}
+	metrics.Read(samples)
+	fmt.Fprintln(w, "# HELP satelle_go_heap_bytes Bytes of live and not yet swept heap objects.")
+	fmt.Fprintln(w, "# TYPE satelle_go_heap_bytes gauge")
+	var heap uint64
+	if samples[0].Value.Kind() == metrics.KindUint64 {
+		heap = samples[0].Value.Uint64()
+	}
+	fmt.Fprintf(w, "satelle_go_heap_bytes %d\n", heap)
+	fmt.Fprintln(w, "# HELP satelle_go_gc_pause_seconds Stop-the-world pauses of the garbage collector.")
+	fmt.Fprintln(w, "# TYPE satelle_go_gc_pause_seconds histogram")
+	pauses := newHistogram(LatencyBuckets)
+	if samples[1].Value.Kind() == metrics.KindFloat64Histogram {
+		pauses.fold(samples[1].Value.Float64Histogram())
+	}
+	pauses.write(w, "satelle_go_gc_pause_seconds", "")
+}
+
+func escape(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(s)
+}
+
+type histogram struct {
+	mu     sync.Mutex
+	bounds []float64
+	counts []uint64
+	sum    float64
+	n      uint64
+}
+
+func newHistogram(bounds []float64) *histogram {
+	return &histogram{bounds: bounds, counts: make([]uint64, len(bounds))}
+}
+
+func (h *histogram) observe(v float64) {
+	h.add(v, 1, v)
+}
+
+func (h *histogram) add(v float64, n uint64, sum float64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if i, _ := slices.BinarySearch(h.bounds, v); i < len(h.bounds) {
+		h.counts[i] += n
+	}
+	h.sum += sum
+	h.n += n
+}
+
+func (h *histogram) fold(from *metrics.Float64Histogram) {
+	for i, c := range from.Counts {
+		if c == 0 {
+			continue
+		}
+		lo, hi := from.Buckets[i], from.Buckets[i+1]
+		upper, mid := hi, (lo+hi)/2
+		switch {
+		case math.IsInf(hi, 1):
+			upper, mid = math.Inf(1), lo
+		case math.IsInf(lo, -1):
+			mid = hi
+		}
+		h.add(upper, c, mid*float64(c))
+	}
+}
+
+func (h *histogram) write(w io.Writer, name, labels string) {
+	h.mu.Lock()
+	counts, sum, n := slices.Clone(h.counts), h.sum, h.n
+	h.mu.Unlock()
+	sep := ""
+	if labels != "" {
+		sep = ","
+	}
+	var cumulative uint64
+	for i, b := range h.bounds {
+		cumulative += counts[i]
+		fmt.Fprintf(w, "%s_bucket{%s%sle=\"%g\"} %d\n", name, labels, sep, b, cumulative)
+	}
+	fmt.Fprintf(w, "%s_bucket{%s%sle=\"+Inf\"} %d\n", name, labels, sep, n)
+	braces := ""
+	if labels != "" {
+		braces = "{" + labels + "}"
+	}
+	fmt.Fprintf(w, "%s_sum%s %g\n", name, braces, sum)
+	fmt.Fprintf(w, "%s_count%s %d\n", name, braces, n)
+}

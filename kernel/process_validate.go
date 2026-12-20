@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"iter"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -203,8 +204,18 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 	return out
 }
 
+var RecordName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+
 func diagnoseBuildSupport(file, name, loc string, st Station) Diagnostics {
 	var out Diagnostics
+	for _, read := range st.Reads {
+		if !RecordName.MatchString(read) {
+			out = append(out, diagnostic(file, loc+".reads",
+				fmt.Sprintf("station %q reads record %q, which is not a record name", name, read),
+				"satelle attach never records such a name, so every item that reaches the station waits for it",
+				"name records with lower case letters, digits and hyphens, starting with a letter"))
+		}
+	}
 	if len(st.Outputs) > 0 {
 		out = append(out, diagnostic(file, loc+".outputs",
 			fmt.Sprintf("station %q declares outputs (%s), which need \"satelle attach\" (not built in this build; built in a later stage with satelle attach)", name, strings.Join(st.Outputs, ", ")),

@@ -66,6 +66,7 @@ type suite struct {
 	// revision: with findings, every approval gate needs a second
 	// reviewer (SPEC 13).
 	weakening []factory.Finding
+	records   []factory.RecordBody
 }
 
 type review struct {
@@ -139,6 +140,13 @@ func (runner Runner) Run(ctx context.Context, f Ledger, control, id string) (Res
 	}
 	x := &suite{Runner: runner, f: f, control: control, p: p, state: s, item: it, presentation: pres, reset: map[string]time.Time{},
 		weakening: s.WeakeningFindings(id, pres.Revision)}
+	found, missing := s.LatestRecords(id, st.Reads)
+	if len(missing) > 0 {
+		return Result{}, errors.New(factory.MissingRecordsCause(it.Station, missing))
+	}
+	if x.records, err = factory.ReadRecords(f.Blob, found); err != nil {
+		return Result{}, err
+	}
 	families, err := x.performers(flow)
 	if err != nil {
 		return Result{}, err

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/pool"
 )
@@ -277,7 +278,7 @@ func (c *Client) Blob(ctx context.Context, sum string) ([]byte, error) {
 		return nil, err
 	}
 	if len(data) > MaxBlob || factory.BlobDigest(data) != sum {
-		return nil, errors.New("blob digest mismatch")
+		return nil, blobstore.ErrMismatch
 	}
 	return data, nil
 }

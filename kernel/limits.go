@@ -107,6 +107,7 @@ const (
 	PartPrinciples   = "principles"
 	PartSkill        = "skill"
 	PartStory        = "story"
+	PartRecords      = "records"
 	PartFindings     = "findings"
 	PartResume       = "resume"
 	PartDiff         = "diff"

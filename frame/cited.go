@@ -63,6 +63,10 @@ func Cited(e factory.Event) []Citation {
 		if json.Unmarshal(raw, &l) == nil {
 			c.add(l.Log, "log", "")
 		}
+	case factory.OpRecordAttached:
+		if r, ok := factory.RecordOf(e); ok {
+			c.add(r.SHA256, "record", "")
+		}
 	case OpPolicyApply:
 		var p struct {
 			Tree string `json:"tree"`
