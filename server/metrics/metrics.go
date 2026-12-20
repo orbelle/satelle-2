@@ -39,6 +39,26 @@ type Metrics struct {
 	stateBytes atomic.Int64
 	polls      atomic.Int64
 	heaps      sync.Map // factory hub ID -> int64 bytes
+	origins    sync.Map // originKey -> *atomic.Int64
+}
+
+type originKey struct{ factory, field, outcome string }
+
+// CountOrigin counts a command field its token does not vouch for (Fable's
+// split design, section 7): field is host, session, driver host or retire
+// host; outcome is recorded (as sent), refused, or cleared (the token names
+// no host and the entry records none).
+func (m *Metrics) CountOrigin(factory, field, outcome string) {
+	n, _ := m.origins.LoadOrStore(originKey{factory, field, outcome}, new(atomic.Int64))
+	n.(*atomic.Int64).Add(1)
+}
+
+// Origins is the count of one (factory, field, outcome).
+func (m *Metrics) Origins(factory, field, outcome string) int64 {
+	if n, ok := m.origins.Load(originKey{factory, field, outcome}); ok {
+		return n.(*atomic.Int64).Load()
+	}
+	return 0
 }
 
 // SetFactoryHeap records the heap a factory's chain took when this process
@@ -137,6 +157,16 @@ func (m *Metrics) Write(w io.Writer) {
 	for _, f := range heaps {
 		n, _ := m.FactoryHeap(f)
 		fmt.Fprintf(w, "satelle_factory_heap_bytes{factory=\"%s\"} %d\n", escape(f), n)
+	}
+	var origins []originKey
+	m.origins.Range(func(k, _ any) bool { origins = append(origins, k.(originKey)); return true })
+	slices.SortFunc(origins, func(a, b originKey) int {
+		return strings.Compare(a.factory+"\x00"+a.field+"\x00"+a.outcome, b.factory+"\x00"+b.field+"\x00"+b.outcome)
+	})
+	fmt.Fprintln(w, "# HELP satelle_origin_mismatch_total Command fields naming a host or session the token does not vouch for, by factory, field and outcome.")
+	fmt.Fprintln(w, "# TYPE satelle_origin_mismatch_total counter")
+	for _, k := range origins {
+		fmt.Fprintf(w, "satelle_origin_mismatch_total{factory=\"%s\",field=\"%s\",outcome=\"%s\"} %d\n", escape(k.factory), escape(k.field), escape(k.outcome), m.Origins(k.factory, k.field, k.outcome))
 	}
 	samples := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}, {Name: "/sched/pauses/total/gc:seconds"}}
 	metrics.Read(samples)

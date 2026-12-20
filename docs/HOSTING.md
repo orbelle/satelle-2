@@ -675,7 +675,11 @@ volume for the record of the factory:
   revoke a factory's own only, and `satelle hub members rm` removes the
   binding from that factory alone. Records written before factories were
   named (every existing token, grant and binding) are given to the default
-  factory at start, so they act there and nowhere else. The owner settings
+  factory at start, so they act there and nowhere else. That factory is
+  pinned in the database (`auth_legacy_factory`) at the first such start:
+  a record naming no factory, including one an older server writes during
+  a rolling deploy, stays the pinned factory's even after
+  `SATELLE_SERVER_DEFAULT_FACTORY` names another default. The owner settings
   bind the default factory's owner only; another factory's first owner is
   bound by the operator, after which its owner invites its members.
   With several factories, `/f`, the sign-in's list of a person's
@@ -690,16 +694,29 @@ volume for the record of the factory:
   resized only at the next start. A non-default factory's intake failures
   are logged against it.
 - **Entry origin.** The host and session an entry records come from the
-  verified token, never from fields the client sends: a command that leaves
-  them out records the token's, and one that names another is refused
-  (403). The host is the one the grant was issued to (a device grant's
-  host, its lease credentials', a sign-in's host label); a sign-in issued
-  without a host label names none, so a command naming a host is refused.
-  A lease credential's session is the one bound to its lease. Today only a
-  lease credential carries a session: other tokens name none, so the
-  session their commands send is not yet verified (the session keys of the
-  split design, section 7, close that). A token file names no host, and
-  its commands' hosts stay as sent.
+  verified token, found in the same lookup that authenticates the command.
+  A command that leaves them out records the token's. The host is the one
+  the grant was issued to (a device grant's host, its lease credentials', a
+  sign-in's host label); a lease credential's session is the one bound to
+  its lease. A command naming another host or session is a mismatch.
+  Hosts fill their origin from `os.Hostname()` or the `host` of
+  `hub.local.toml`, and a grant holds the label given at sign-in, so for
+  one release a mismatch is recorded as sent, counted in
+  `satelle_origin_mismatch_total{factory,field,outcome}` and logged
+  (`origin recorded: factory … principal … grant …: the token names host
+  "…", the command "…"`), never refused. Once
+  `SATELLE_SERVER_ENFORCE_ORIGIN=1` is set, the command is refused (403) and
+  the message names the repair: sign in again from that host so its token
+  is issued for the name it sends, or for a session, act from the session
+  that bound the lease. A sign-in issued without a host label names no
+  host. A command it sends naming a host is not refused, and the entry does
+  not record that host (outcome `cleared`). Like any command naming none,
+  it records the hub machine's. The driver's host and the host `hub
+  retire` names are checked only against a token that names a host. Today
+  only a lease credential carries a session: other tokens name none, so
+  the session their commands send is not yet verified (the session keys of
+  the split design, section 7, close that). A token file names no host,
+  and its commands' hosts stay as sent.
 - **Commands.** Each command is a compare-and-append on the factory's head:
   satelle-server runs the kernel's transaction on the full state (every event
   included) and, in one Postgres transaction, inserts the new events after

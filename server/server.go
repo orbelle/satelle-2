@@ -73,12 +73,17 @@ type Config struct {
 	// factory the bare /v1/ serves when the database holds several; ""
 	// for the oldest.
 	DefaultFactory string
-	MCPOrigins     []string // SATELLE_SERVER_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
-	Version        string
-	Commit         string
-	LongPoll       time.Duration
-	HeadProbe      time.Duration
-	Clients        *auth.ClientFetcher
+	// EnforceOrigin (SATELLE_SERVER_ENFORCE_ORIGIN=1) refuses a command
+	// naming a host or session other than its token's; unset, such a
+	// command is recorded as sent, counted and logged (one release, to see
+	// who would be refused).
+	EnforceOrigin bool
+	MCPOrigins    []string // SATELLE_SERVER_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
+	Version       string
+	Commit        string
+	LongPoll      time.Duration
+	HeadProbe     time.Duration
+	Clients       *auth.ClientFetcher
 
 	HTTP *http.Client // to the provider; nil for a default
 	Log  *log.Logger  // never given a bearer, code or secret
@@ -106,6 +111,7 @@ func FromEnv(getenv func(string) string) Config {
 		OwnerPrincipal: strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_PRINCIPAL")),
 		Factory:        strings.TrimSpace(getenv(FactorySetting)),
 		DefaultFactory: strings.TrimSpace(getenv(DefaultFactorySetting)),
+		EnforceOrigin:  strings.TrimSpace(getenv(EnforceOriginSetting)) == "1",
 		MCPOrigins:     strings.FieldsFunc(getenv(MCPOriginsSetting), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
 		DatabaseURL:    strings.TrimSpace(getenv(DatabaseURLSetting)),
 		BlobBucket:     strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_BUCKET")),
@@ -566,6 +572,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 		Intake:     runIntake,
 		Features:   []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
 		Storage:    hub.Storage{Ledger: hub.StoreVolume, Blobs: hub.StoreVolume},
+		Origin:     originPolicy(cfg.EnforceOrigin, measured, logger, func() string { return store.Factory() }),
 	}
 	boundOwner := func() (string, error) {
 		b, ok, err := store.Owner()

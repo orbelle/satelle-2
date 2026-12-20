@@ -46,6 +46,7 @@ var keptInMemory = map[string]string{
 	"server.served.mu":              "orders this process's own first load of one factory",
 	"server.served.ready":           "whether this process has loaded the factory, a cache rebuilt from the database by a new process",
 	"metrics.Metrics.heaps":         "this process's own measure of each factory's heap at load, reported by its metrics endpoint and never read to decide",
+	"metrics.Metrics.origins":       "this process's count of commands naming a host or session their token does not vouch for, reported by its metrics endpoint and never read to decide",
 	"server.Healthz.Checks":         "one /healthz answer, gone when it returns",
 	"server.Diagnostics.Requests":   "one diagnostics answer, gone when it returns",
 	"mcp.Tool.InputSchema":          "a tool's declared schema, a constant",

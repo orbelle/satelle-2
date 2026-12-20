@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"sort"
@@ -70,7 +69,7 @@ func (s *Store) redeem(code, account string, ok func(string) bool) (Binding, err
 		return Binding{}, errors.New("redemption needs an account")
 	}
 	b, err := s.b.redeemInvitation(digest(code), account, s.now().UTC(), ok)
-	b.Factory = cmp.Or(b.Factory, s.def)
+	b.Factory = s.legacyOr(b.Factory)
 	return b, err
 }
 
@@ -86,7 +85,7 @@ func (s *Store) PersonAccount(bearer string) (account, factory string, err error
 	if err := s.at(g.Factory).live(g); err != nil {
 		return "", "", err
 	}
-	return g.Account, cmp.Or(g.Factory, s.def), nil
+	return g.Account, s.legacyOr(g.Factory), nil
 }
 
 func (s *Store) RemoveMember(principal string) (Binding, error) {

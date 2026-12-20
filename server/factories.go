@@ -275,6 +275,7 @@ func (s *factorySet) load(sv *served) error {
 		Members:    auth.Members{Store: view, Page: s.base + auth.InvitePath},
 		CheckBlobs: f.Blobs != nil,
 		Intake:     loggedIntake(s.logger.Printf, sv.slug, runIntake),
+		Origin:     originPolicy(s.cfg.EnforceOrigin, s.metrics, s.logger, func() string { return sv.id }),
 		Features:   []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
 		Storage:    hub.Storage{Ledger: hub.StorePostgres, Blobs: hub.StoreVolume},
 		Changes:    func() <-chan struct{} { return s.listener.Changed(sv.id) },
