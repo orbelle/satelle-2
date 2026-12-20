@@ -45,7 +45,7 @@ func commit() string {
 const usage = "usage: satelle-hub serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) [--token-files] [--metrics-addr HOST:PORT] | satelle-hub version\n" +
 	"satelle-hub serves the workers' /v1 protocol, /healthz and " + server.InfoPath + " over the volume and database satelle-server uses,\n" +
 	"so a token satelle-server issued (sign-in, satelle login, device login) is accepted here.\n" +
-	"configuration: SATELLE_SERVER_BASE_URL (satelle-server's origin, which invitations name), SATELLE_SERVER_DATABASE_URL (optional: the sign-in records and the ledger in Postgres),\n" +
+	"configuration: the database setting satelle-server is given, in the same environment, and SATELLE_SERVER_BASE_URL (satelle-server's origin, which invitations name),\n" +
 	"SATELLE_SERVER_FACTORY (optional: the factory's slug), SATELLE_SERVER_BLOB_BUCKET and SATELLE_SERVER_BLOB_ENDPOINT (optional: blobs in a bucket),\n" +
 	"SATELLE_SERVER_LOG_LEVEL (optional: info or debug)"
 

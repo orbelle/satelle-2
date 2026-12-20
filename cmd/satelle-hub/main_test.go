@@ -30,12 +30,12 @@ func TestAC1VersionAndUsageNameSatelleHub(t *testing.T) {
 	if err == nil {
 		t.Fatal("AC1: satelle-hub with no command ran")
 	}
-	for _, want := range []string{"usage: satelle-hub serve", "/v1", "/healthz", "/v1/info", "SATELLE_SERVER_BASE_URL", "SATELLE_SERVER_DATABASE_URL"} {
+	for _, want := range []string{"usage: satelle-hub serve", "/v1", "/healthz", "/v1/info", "SATELLE_SERVER_BASE_URL"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("AC1: usage lacks %q:\n%s", want, err)
 		}
 	}
-	for _, sign := range []string{"OIDC", "OWNER", "--import-auth-files", "MCP"} {
+	for _, sign := range []string{"OIDC", "OWNER", "--import-auth-files", "MCP", "DATABASE_URL"} {
 		if strings.Contains(err.Error(), sign) {
 			t.Errorf("AC1: satelle-hub's usage names %s, which belongs to satelle-server:\n%s", sign, err)
 		}
