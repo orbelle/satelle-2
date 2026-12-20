@@ -27,7 +27,7 @@ trap stop EXIT
 trap 'exit 130' INT TERM
 
 i=0
-while [ "$i" -lt "$load" ]; do
+while [ "$limit" -gt 0 ] && [ "$i" -lt "$load" ]; do
 	timeout "$limit" sh -c 'while :; do :; done' &
 	spinners="$spinners $!"
 	i=$((i + 1))
