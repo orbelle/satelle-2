@@ -3,7 +3,7 @@ version = "3.0.0"
 description = "Backlog with the riskelle assessment, code, unit tests, update from main, riskelle's report, approval by a reviewer agent; a high story returns to be split; rework to code; stops at source."
 requires = ["kaikaku"]
 files = ["workflows/delivery.toml", "kinds/story.toml", "gates.toml", "skills/coder.md", "skills/code-review.md", "skills/kaizen-review.md",
-         "principles/jidoka.md", "principles/story-shape.md", "scripts/pr.sh"]
+         "principles/story-shape.md", "scripts/pr.sh"]
 [[questions]]
 key = "test"
 prompt = "Command that runs the unit tests"

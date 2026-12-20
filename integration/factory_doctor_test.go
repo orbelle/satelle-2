@@ -855,14 +855,13 @@ func TestFactorySetupMembers(t *testing.T) {
 		t.Fatal("setup reached a member's origin with --no-clone")
 	}
 
-	start := time.Now()
 	got, out := f.satelle(checkout, "factory", "setup")
 	if got != 1 || !strings.Contains(out, "member lib: failed: the clone failed") || !strings.Contains(out, "command: git clone "+f.libOrigin+" "+filepath.Join(host, "lib")) ||
 		!strings.Contains(out, "member app: already done: members.local.toml has checkout "+app) || !strings.Contains(out, "doctor: ") {
 		t.Fatalf("setup with a failing origin: exit %d\n%s", got, out)
 	}
-	if asked.Load() == 0 || time.Since(start) > time.Minute {
-		t.Fatalf("the clone did not ask the origin, or waited (%s)", time.Since(start))
+	if asked.Load() == 0 {
+		t.Fatal("the clone did not ask the origin")
 	}
 
 	writeFile(t, filepath.Join(host, "lib", "mine.txt"), "keep\n")

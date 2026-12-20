@@ -57,7 +57,7 @@ func (f *Factory) AbandonTrain(actor, id, why string) (*Item, error) {
 		}
 		hold := it.Hold
 		t.Abandoned = why
-		t.Probing, t.Starved = "", nil
+		t.endProbeWait()
 		it.Train = t
 		it.Cancelled = true
 		it.Hold, it.Lease, it.CheckWait = nil, nil, nil

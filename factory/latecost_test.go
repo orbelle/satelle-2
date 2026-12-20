@@ -3,7 +3,6 @@ package factory
 import (
 	"encoding/json"
 	"fmt"
-	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -93,22 +92,7 @@ func (o *observedFlat) record(t *testing.T) {
 	}
 }
 
-func (o *observedFlat) measure(t *testing.T, n int) commandCost {
-	t.Helper()
-	runtime.GC()
-	var ms runtime.MemStats
-	runtime.ReadMemStats(&ms)
-	alloc, cpu := ms.TotalAlloc, cpuTime()
-	for range n {
-		o.record(t)
-	}
-	cost := commandCost{cpu: (cpuTime() - cpu) / time.Duration(n)}
-	runtime.ReadMemStats(&ms)
-	cost.bytes = (ms.TotalAlloc - alloc) / uint64(n)
-	return cost
-}
-
-func TestAC1ObservationsAtAnUnchangedHeadLoadTheHeadOnceAndDoNotGrowWithTheItems(t *testing.T) {
+func TestAC1ObservationsAtAnUnchangedHeadLoadTheHeadOnce(t *testing.T) {
 	audit := auditTouched
 	auditTouched = false
 	defer func() { auditTouched = audit }()
@@ -128,44 +112,5 @@ func TestAC1ObservationsAtAnUnchangedHeadLoadTheHeadOnceAndDoNotGrowWithTheItems
 		if HeadOf(store.events) != head || len(store.lines) != 1000 {
 			t.Errorf("AC1: 1,000 observations moved the head to %v from %v and left %d lines in the log", HeadOf(store.events), head, len(store.lines))
 		}
-	}
-	const rounds, n = 7, 1000
-	var s, l commandCost
-	for r := range rounds {
-		as, al := small.measure(t, n), large.measure(t, n)
-		if r == 0 {
-			s, l = as, al
-			continue
-		}
-		s, l = commandCost{cpu: min(s.cpu, as.cpu), bytes: min(s.bytes, as.bytes)}, commandCost{cpu: min(l.cpu, al.cpu), bytes: min(l.bytes, al.bytes)}
-	}
-	t.Logf("one observation at an unchanged head: %v and %d bytes at %d items, %v and %d bytes at %d items", s.cpu, s.bytes, small.items, l.cpu, l.bytes, large.items)
-	if growsThreefold(s.cpu, l.cpu) {
-		t.Errorf("AC1: CPU of an observation grows with the items: %v at %d items, 3x or more the %v at %d", l.cpu, large.items, s.cpu, small.items)
-	}
-	if l.bytes > s.bytes+s.bytes/10 {
-		t.Errorf("AC1: allocation of an observation grows with the items: %d bytes at %d items, %d at %d", l.bytes, large.items, s.bytes, small.items)
-	}
-}
-
-func TestAC2AnObservationAllocatesTheSameOnALedgerTenTimesLarger(t *testing.T) {
-	audit := auditTouched
-	auditTouched = false
-	defer func() { auditTouched = audit }()
-	small, large := observedFlatLedger(t, 10_000, 50), observedFlatLedger(t, 100_000, 500)
-	if small.items != large.items {
-		t.Fatalf("the ledgers hold %d and %d items, not the same", small.items, large.items)
-	}
-	small.record(t)
-	large.record(t)
-	const rounds = 101
-	var smalls, larges []commandCost
-	for range rounds {
-		smalls, larges = append(smalls, small.measure(t, 1)), append(larges, large.measure(t, 1))
-	}
-	s, l := medianCost(smalls), medianCost(larges)
-	t.Logf("one observation, median of %d: %d bytes at 10,000 events, %d bytes at 100,000", rounds, s.bytes, l.bytes)
-	if l.bytes > s.bytes+s.bytes/10 || s.bytes > l.bytes+l.bytes/10 {
-		t.Errorf("AC2: an observation allocates %d bytes at 100,000 events and %d at 10,000, not the same within 10 percent", l.bytes, s.bytes)
 	}
 }

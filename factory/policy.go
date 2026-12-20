@@ -421,7 +421,12 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			if pending == nil {
 				return ErrNoPendingApply
 			}
-			via, epoch, branch, tree = pending.Via, 0, pending.Branch, pending.Tree
+			bound, err := pending.bind(req.Tree)
+			if err != nil {
+				waits = true
+				return err
+			}
+			via, epoch, branch, tree = pending.Via, 0, pending.Branch, bound
 		}
 		var applying *Item
 		var landed, applyStation, advanceTo string
@@ -506,6 +511,12 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		if fromPending && rev != pending.Revision {
 			return fmt.Errorf("the pending policy apply names %s, but its source resolved %s", short(pending.Revision), short(rev))
 		}
+		if fromPending {
+			if err := pending.holds(proc); err != nil {
+				waits = true
+				return err
+			}
+		}
 		rep.Revision = rev
 		if tree != "" {
 			if err := checkPolicyTree(s, rev, tree, proc); err != nil {
@@ -518,11 +529,11 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		if pending != nil && !fromPending {
 			if (req.WhenClear || via != "") && pending.Revision == rev && pending.Via == via {
 				c := *pending
-				c.Waits = s.ApplyBlockers()
+				c.Waits = s.ApplyWaits(f.now())
 				rep.Pending = &c
 				return errUnchanged
 			}
-			return pendingRefusal(pending, s.ApplyBlockers(), f.now())
+			return pendingRefusal(pending, s.ApplyWaits(f.now()), f.now())
 		}
 		if ds := CheckHookPromotion(s, proc); len(ds) != 0 {
 			return ds
@@ -535,19 +546,22 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		if err != nil {
 			return err
 		}
+		touched := touchedBy(s.Policy, proc)
 		if fromPending {
-			if blockers := s.waitingOnGates(rev, pending.Seq); len(blockers) != 0 {
+			if running := s.HostRunsInFlight(f.now().UnixMilli()); len(running) != 0 {
 				waits = true
-				return fmt.Errorf("%s still waits for its gates, so the pending policy apply of %s waits too", s.describeWaiting(blockers), short(rev))
+				return fmt.Errorf("the gate runs in flight on gate hosts of %s use what it changes, so the pending policy apply of %s waits for them", strings.Join(running, ", "), short(rev))
 			}
 		} else if !req.WhenClear && via == "" {
 			if blockers := s.inTheWay(rev); len(blockers) != 0 {
 				return checkPresentations(s, rev, blockers)
 			}
-		} else if waits := s.waitingOnGates(rev, 0); len(waits) != 0 {
-			c := *s.recordPending(actor, rev, control, via, tree, waits, f.now())
-			rep.Pending = &c
-			return nil
+		} else if !fromPending {
+			if waits := s.waitingOnTouched(rev, 0, &PendingApply{Scoped: true, Stations: touched.stations}); len(waits) != 0 {
+				c := *s.recordPending(actor, rev, control, via, tree, proc, waits, touched, f.now())
+				rep.Pending = &c
+				return nil
+			}
 		}
 		members := map[string]string{}
 		var origins map[string]string
@@ -580,12 +594,13 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		}
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
 			Kinds: kinds, Members: members, Origins: origins, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
-			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc), Families: agentFamilies(proc), Schedules: proc.Schedules}
+			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc), Families: agentFamilies(proc),
+			Commands: memberCommands(proc.Members), Previous: rep.Previous, Kept: touched.kept, Schedules: proc.Schedules}
 		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
 		s.Policy.Jidoka.Correction = proc.Jidoka.Correction
 		s.Policy.OpenLimit = proc.OpenLimit()
-		s.Policy.FlowWindow, s.Policy.StaleAge = proc.FlowWindow(), proc.StaleAge()
+		s.Policy.FlowWindow, s.Policy.StaleAge, s.Policy.StaleAfter = proc.FlowWindow(), proc.StaleAge(), proc.StaleAfter()
 		s.Policy.FlowLimits = proc.FlowLimits()
 		if k := proc.KaizenSettings(); k.Skill != "" {
 			s.Policy.Kaizen = &k

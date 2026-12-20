@@ -139,7 +139,7 @@ func TestRaisingNeverQueuesAC4UnparkWithoutConfirmKeepsAStoryUnconfirmedAndConfi
 	}
 }
 
-func TestRaisingNeverQueuesAC5ASupersedingStoryWaitsUnconfirmedAndLeavesTheOtherUnchanged(t *testing.T) {
+func TestRaisingNeverQueuesAC5ASupersedingStoryWaitsUnconfirmedAndOnlyCancelsTheOther(t *testing.T) {
 	f := confirmingRepo(t)
 	other := raiseAs(t, f, "bob", "The story to replace", "")
 	if _, err := f.ConfirmStory("bob", other); err != nil {
@@ -149,22 +149,17 @@ func TestRaisingNeverQueuesAC5ASupersedingStoryWaitsUnconfirmedAndLeavesTheOther
 	if err != nil {
 		t.Fatal(err)
 	}
-	was := *before.Items[other]
 	history := len(eventsNamed(t, f, factory.OpStoryConfirm, other)) + len(eventsNamed(t, f, "item.place", other))
 	id, _ := raiseFile(t, f, "bob", "replacement", "--superseding", other)
 	if it := itemOf(t, f, id); !it.AwaitsConfirmation() || it.Station != "" {
 		t.Fatalf("AC5: the superseding story did not wait unconfirmed: %+v", it)
-	}
-	it := itemOf(t, f, other)
-	if it.Station != was.Station || it.Finished() != "" || it.Hold != nil || it.Lease != nil || len(it.Superseded) != len(was.Superseded) {
-		t.Fatalf("AC5: %s changed when %s was raised: %+v", other, id, it)
 	}
 	after, err := f.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range after.Events[len(before.Events):] {
-		if e.Subject == other {
+		if e.Subject == other && e.Operation != factory.OpStoryCancel {
 			t.Fatalf("AC5: raising %s recorded %s on %s", id, e.Operation, other)
 		}
 	}

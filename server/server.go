@@ -72,6 +72,7 @@ type Config struct {
 	Version        string
 	Commit         string
 	LongPoll       time.Duration
+	HeadProbe      time.Duration
 	Clients        *auth.ClientFetcher
 
 	HTTP *http.Client // to the provider; nil for a default
@@ -497,6 +498,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	}
 	h := hub.Server{
 		Factory:    f,
+		Probe:      cfg.HeadProbe,
 		Auth:       authn,
 		Grants:     auth.FactoryGrants{Store: store, Factory: func() (string, error) { return pages.factory() }},
 		Members:    auth.Members{Store: store, Page: base + auth.InvitePath},
@@ -560,7 +562,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	if claim != nil {
 		v1 = claim
 	}
-	pages.cmd, pages.hub, pages.claim = h, hub.Server{Factory: f, Changes: h.Changes}, claim
+	pages.cmd, pages.hub, pages.claim = h, hub.Server{Factory: f, Changes: h.Changes, Probe: h.Probe}, claim
 	pages.cmd.Factory = f
 	srv.Factory, srv.Claim, srv.Ledger = f, claim, pgStore
 	return &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages}, nil

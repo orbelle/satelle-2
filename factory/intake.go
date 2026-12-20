@@ -658,9 +658,19 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 		if err := s.checkOpenLimit(actor, &st); err != nil {
 			return err
 		}
+		if st.Superseding != "" {
+			if err := s.checkSupersedable(actor, st.Superseding, now); err != nil {
+				return err
+			}
+		}
 		var err error
-		r, err = s.raiseStory(actor, st, workflow)
-		return err
+		if r, err = s.raiseStory(actor, st, workflow); err != nil {
+			return err
+		}
+		if st.Superseding != "" {
+			s.cancelSuperseded(actor, st.Superseding, r.ID)
+		}
+		return nil
 	})
 	return r, err
 }

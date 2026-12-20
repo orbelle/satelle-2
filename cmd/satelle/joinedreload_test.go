@@ -51,7 +51,6 @@ func TestAC1JoinedServeReexecutesBetweenSweepsOnceAReloadIsDue(t *testing.T) {
 }
 
 func TestAC1AC2JoinedServeSettlesTheReloadedBuildsHealthWindowAndRecordsItAsItsPrincipal(t *testing.T) {
-	t.Setenv("SATELLE_TOKEN_FILE", "")
 	x := newFollowedHub(t)
 	store, _ := x.joined(t)
 	bin := filepath.Join(t.TempDir(), "satelle")

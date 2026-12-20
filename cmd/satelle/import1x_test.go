@@ -259,7 +259,6 @@ func TestImport1xOf700ItemsStaysSeedableAC9(t *testing.T) {
 	}
 	file := writeExport(t, items...)
 	before := sealedSize(t, r.f)
-	began := time.Now()
 	out, err := stdout(t, func() error {
 		return storyImport1x([]string{file, "--member", "self"}, globals{dir: r.f.Dir, actor: "bob"})
 	})
@@ -267,8 +266,8 @@ func TestImport1xOf700ItemsStaysSeedableAC9(t *testing.T) {
 		t.Fatalf("AC9: %v\n%.2000s", err, out)
 	}
 	after := sealedSize(t, r.f)
-	t.Logf("AC9: state.json grew from %d to %d bytes (%d bytes, %d per item) for 700 items in %s; the seed limit is %d",
-		before, after, after-before, (after-before)/700, time.Since(began).Round(time.Millisecond), hub.MaxState)
+	t.Logf("AC9: state.json grew from %d to %d bytes (%d bytes, %d per item) for 700 items; the seed limit is %d",
+		before, after, after-before, (after-before)/700, hub.MaxState)
 	if after >= hub.MaxState {
 		t.Fatalf("AC9: state.json is %d bytes, not under maxState %d", after, hub.MaxState)
 	}

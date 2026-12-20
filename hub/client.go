@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +28,23 @@ var ErrUnreachable = errors.New("hub unreachable")
 
 func Unreachable(err error) bool { return errors.Is(err, ErrUnreachable) }
 
+type AcceptedError struct {
+	Op  string
+	Seq uint64
+	Err error
+}
+
+func (e *AcceptedError) Error() string {
+	return fmt.Sprintf("hub accepted %s at %d; local refresh failed, run satelle sync: %v", e.Op, e.Seq, e.Err)
+}
+
+func (e *AcceptedError) Unwrap() error { return e.Err }
+
+func AcceptedUnread(err error) bool {
+	var a *AcceptedError
+	return errors.As(err, &a)
+}
+
 func Revoked(err error) bool {
 	var remote pool.RemoteError
 	return errors.As(err, &remote) && remote.StatusCode == http.StatusForbidden
@@ -41,7 +60,14 @@ type Client struct {
 	// access token failed and returns the bearer to retry with (SPEC 17.3).
 	refresh func(ctx context.Context, failed string) (string, error)
 	skew    func(time.Duration)
+	Retry   time.Duration
 }
+
+const DefaultRetry = 5 * time.Second
+
+const firstRetryPause = 50 * time.Millisecond
+
+const lastRetryPause = time.Second
 
 func (c *Client) ObserveClock(skew func(time.Duration)) { c.skew = skew }
 
@@ -70,7 +96,7 @@ func newClient(endpoint, token, ca string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{url: strings.TrimRight(u.String(), "/"), token: token, http: client}, nil
+	return &Client{url: strings.TrimRight(u.String(), "/"), token: token, http: client, Retry: DefaultRetry}, nil
 }
 
 // httpClient follows no redirects and, with ca, trusts only that PEM CA
@@ -102,11 +128,67 @@ func (c *Client) bearer() string {
 	return c.token
 }
 
-// call makes one /v1 request. With a sign-in credential, HTTP 401 refreshes
-// the credential once (under the hubs.toml.lock sibling lock, using a pair
-// another process already rotated) and retries the request once, long
-// polls included. A body is resent only if it can be rewound.
 func (c *Client) call(ctx context.Context, method, path string, body io.Reader, blob *[]byte) (Reply, error) {
+	_, closes := body.(io.Closer)
+	seeker, rewinds := body.(io.Seeker)
+	var start int64
+	if rewinds {
+		var err error
+		if start, err = seeker.Seek(0, io.SeekCurrent); err != nil {
+			rewinds = false
+		}
+	}
+	resend := body == nil || rewinds && !closes
+	var giveUp time.Time
+	pause := firstRetryPause
+	for {
+		rep, err := c.authorized(ctx, method, path, body, blob)
+		if err == nil || !resend || !c.retries(ctx, method, rep, err) {
+			return rep, err
+		}
+		if giveUp.IsZero() {
+			giveUp = time.Now().Add(c.Retry)
+		}
+		if time.Now().Add(pause).After(giveUp) {
+			return rep, err
+		}
+		select {
+		case <-ctx.Done():
+			return rep, err
+		case <-time.After(pause):
+		}
+		pause = min(2*pause, lastRetryPause)
+		if rewinds {
+			if _, serr := seeker.Seek(start, io.SeekStart); serr != nil {
+				return rep, err
+			}
+		}
+	}
+}
+
+func (c *Client) retries(ctx context.Context, method string, rep Reply, err error) bool {
+	if c.Retry <= 0 || rep.Protocol != 0 || !errors.Is(err, ErrUnreachable) || ctx.Err() != nil {
+		return false
+	}
+	return method != http.MethodPost || commandKey(ctx) != ""
+}
+
+type commandKeyOf struct{}
+
+func commandKey(ctx context.Context) string {
+	key, _ := ctx.Value(commandKeyOf{}).(string)
+	return key
+}
+
+func newCommandKey() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+func (c *Client) authorized(ctx context.Context, method, path string, body io.Reader, blob *[]byte) (Reply, error) {
 	token := c.bearer()
 	var start int64
 	seeker, rewind := body.(io.Seeker)
@@ -183,6 +265,9 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	if key := commandKey(ctx); key != "" {
+		req.Header.Set(IdempotencyKey, key)
+	}
 	req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
 	if strings.HasPrefix(path, "/v1/seed/") {
 		req.Header.Set("Content-Type", "application/x-tar")
@@ -198,14 +283,20 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 		if v := resp.Header.Get("Satelle-Protocol"); v != strconv.Itoa(Protocol) {
 			return rep, fmt.Errorf("protocol mismatch: client %d, hub %s", Protocol, v)
 		}
-		*blob, err = io.ReadAll(io.LimitReader(resp.Body, MaxBlob+1))
-		return rep, err
+		if *blob, err = io.ReadAll(io.LimitReader(resp.Body, MaxBlob+1)); err != nil {
+			return rep, fmt.Errorf("%w: the reply was cut: %w", ErrUnreachable, err)
+		}
+		return rep, nil
 	}
 	if hubDown(resp.StatusCode) {
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&rep)
 		return rep, fmt.Errorf("%w: %w", ErrUnreachable, pool.RemoteError{StatusCode: resp.StatusCode, Message: cmp.Or(rep.Error, resp.Status)})
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&rep); err != nil {
+	replied, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return rep, fmt.Errorf("%w: hub %s: the reply was cut: %w", ErrUnreachable, resp.Status, err)
+	}
+	if err := json.Unmarshal(replied, &rep); err != nil {
 		return rep, fmt.Errorf("hub %s: invalid reply: %w", resp.Status, err)
 	}
 	if rep.Protocol != Protocol {
@@ -254,7 +345,11 @@ func (c *Client) Command(ctx context.Context, cmd Command) (Reply, error) {
 	if err != nil {
 		return Reply{}, err
 	}
-	rep, err := c.call(ctx, "POST", "/v1/command", bytes.NewReader(b), nil)
+	key, err := newCommandKey()
+	if err != nil {
+		return Reply{}, err
+	}
+	rep, err := c.call(context.WithValue(ctx, commandKeyOf{}, key), "POST", "/v1/command", bytes.NewReader(b), nil)
 	var remote pool.RemoteError
 	if err != nil && max(rep.Commands, 1) < cmd.needs() && errors.As(err, &remote) && (remote.StatusCode == 400 || remote.StatusCode == 409) {
 		return rep, UpgradeError{Op: cmd.Op, Protocol: rep.Protocol, Commands: max(rep.Commands, 1), Needs: cmd.needs(), Refusal: remote.Message}

@@ -3,6 +3,8 @@ package factory
 import (
 	"strings"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 const (
@@ -55,6 +57,7 @@ func TestAC1AnOrchestratorAppliesAnItemWaitingAtApplyForItsApply(t *testing.T) {
 
 func TestAC1AnOrchestratorsApplyThroughTheApplyWaitIsPendingThenAdvances(t *testing.T) {
 	x := newOrchestration(t)
+	x.candidate.Members["self"] = kernel.Member{Commands: map[string]string{"land": "true", "test": "go test ./...", "lint": "true"}}
 	change := x.landedAtApply("a process change")
 	busy := x.raise("bob", "waits on its gates", "substrate")
 	x.perform("dev", busy)
@@ -63,7 +66,7 @@ func TestAC1AnOrchestratorsApplyThroughTheApplyWaitIsPendingThenAdvances(t *test
 	if err != nil || rep.Pending == nil || rep.Pending.Via != change || len(rep.Pending.Waits) != 1 || rep.Pending.Waits[0] != busy {
 		t.Fatalf("AC1: apply while %s waits: %+v %v", busy, rep.Pending, err)
 	}
-	x.driverWaits(change, "its policy apply of "+short(revC)+" is pending; the driver applies it once no presentation made before it waits on its gates")
+	x.driverWaits(change, "its policy apply of "+short(revC)+" is pending; the driver applies it once no gate run it changes is in flight")
 	rep, err = x.applyWhenClear(change)
 	if err != nil || rep.Pending == nil || rep.Pending.Via != change {
 		t.Fatalf("AC1: the same command again while pending: %+v %v", rep.Pending, err)
