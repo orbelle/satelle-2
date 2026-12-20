@@ -129,9 +129,22 @@ func (v *LedgerView) Commits() <-chan struct{} {
 // Current returns the verified State at the store's head, reading only the
 // head while it has not moved.
 func (v *LedgerView) Current() (*State, error) {
+	v.probes.Add(1)
+	if v.file == "" && headMovesWithState(v.store) {
+		// The head probe is a round trip to the store: made outside the
+		// mutex, so that readers never queue behind one another's IO. Only
+		// a head that moved takes the mutex to load.
+		v.mu.Lock()
+		cached, at := v.state, v.head
+		v.mu.Unlock()
+		if cached != nil {
+			if head, err := probeHead(v.store); err == nil && head == at {
+				return cached, nil
+			}
+		}
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.probes.Add(1)
 	if v.file != "" {
 		return v.currentFile()
 	}

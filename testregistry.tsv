@@ -355,10 +355,14 @@ package	name	class	reference
 ./cmd/with-postgres	TestAC2TwoRunsAtOnceEachGetTheirOwnPort	unclassified	
 ./cmd/with-postgres	TestAC3UnreachablePublishedPortStopsWithTheReason	unclassified	
 ./cmd/with-postgres	TestWithPostgres	unclassified	
+./docs	TestAC1SPECDurableWorkersHoldsTheLocalFirstStatementsAndTheAmendedSameRecord	unclassified	
 ./docs	TestAC1SPECStatesTestClassesInBDDAndPullOnceAndScheduledTasksInDurableWorkers	unclassified	
 ./docs	TestAC2SPECTestsNamesWhatShowsEachOfTheSixStatements	unclassified	
+./docs	TestAC2SPECTestsRegistersEachLocalFirstStatementWithNoRequirementTestYet	unclassified	
+./docs	TestAC3TheV1ParityListNamesTheLocalFirstTransportAndItsSyncPassAsKept	unclassified	
 ./docs	TestSPECStatementsBeginGiven	unclassified	
 ./docs	TestSPECTestRowsQuoteTheSPECAndNameWhatShowsThem	unclassified	
+./docs	TestSPECTestsReportsEveryStatementWithNoRequirementTestYet	unclassified	
 ./driver	TestABusySuitedAgentIsNoUnavailability	unclassified	
 ./driver	TestAC1AC2AC4AStandbySweepsAgainWhenItsDriverReportFallsDue	unclassified	
 ./driver	TestAC1AC2AC4ServeOnceRecordsNoDriverReport	unclassified	

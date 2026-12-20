@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/intake"
@@ -107,7 +109,26 @@ func TestStoryReviseAC4RefusedAtTheHubOncePlaced(t *testing.T) {
 	}
 }
 
-func gatedHub(t *testing.T) (*factory.Factory, *httptest.Server, func(factory.StoryFile) string) {
+// intakeRan is an Intake that says when each run, which comes after the
+// command's answer, has finished.
+type intakeRan chan struct{}
+
+func (ran intakeRan) run(ctx context.Context, f *factory.Factory, id string) error {
+	defer func() { ran <- struct{}{} }()
+	return intake.Run(ctx, f, id)
+}
+
+// wait waits for the intake of a command that placed a story.
+func (ran intakeRan) wait(t *testing.T) {
+	t.Helper()
+	select {
+	case <-ran:
+	case <-time.After(10 * time.Second):
+		t.Fatal("intake did not run after the answer")
+	}
+}
+
+func gatedHub(t *testing.T) (*factory.Factory, *httptest.Server, func(factory.StoryFile) string, intakeRan) {
 	t.Helper()
 	f, err := factory.InitOwned(t.TempDir(), "x", factory.Owner{Name: "bob", OSUser: "bob"})
 	if err != nil {
@@ -127,9 +148,10 @@ func gatedHub(t *testing.T) (*factory.Factory, *httptest.Server, func(factory.St
 		}
 		return r.ID
 	}
-	srv := httptest.NewServer(Server{Factory: f, Auth: bearers{"bob-token": "bob"}, Intake: intake.Run})
+	ran := make(intakeRan, 8)
+	srv := httptest.NewServer(Server{Factory: f, Auth: bearers{"bob-token": "bob"}, Intake: ran.run})
 	t.Cleanup(srv.Close)
-	return f, srv, raise
+	return f, srv, raise, ran
 }
 
 func applyGated(t *testing.T, f *factory.Factory) {
@@ -162,7 +184,7 @@ func gatedStory(id, title, workflow string, park bool) factory.StoryFile {
 }
 
 func TestUnparkAC2AtTheHubRunsTheStartGatesOnTheCurrentRevision(t *testing.T) {
-	f, srv, raise := gatedHub(t)
+	f, srv, raise, ran := gatedHub(t)
 	applyGated(t, f)
 	id := raise(gatedStory("", "parked draft", "delivery", true))
 	revised := gatedStory(id, "parked story, ready to start", "delivery", false)
@@ -175,13 +197,14 @@ func TestUnparkAC2AtTheHubRunsTheStartGatesOnTheCurrentRevision(t *testing.T) {
 	if code, rep := sendCommand(t, srv, "bob-token", Command{Op: factory.OpUnpark, Item: id, Evidence: "go"}); code != 200 {
 		t.Fatalf("unpark: %d %s", code, rep.Error)
 	}
+	ran.wait(t)
 	if it := itemAt(t, f, id); it.Station != "code" {
 		t.Fatalf("unpark at the hub did not run the start gates on the current revision: %+v", it)
 	}
 }
 
 func TestStoryReviseAC3AtTheHubPlacesAndRunsTheStartGates(t *testing.T) {
-	f, srv, raise := gatedHub(t)
+	f, srv, raise, ran := gatedHub(t)
 	draft := raise(gatedStory("", "first draft", "", false))
 	ready := raise(gatedStory("", "second draft", "", false))
 	applyGated(t, f)
@@ -201,6 +224,7 @@ func TestStoryReviseAC3AtTheHubPlacesAndRunsTheStartGates(t *testing.T) {
 	if code, rep := sendCommand(t, srv, "bob-token", Command{Op: factory.OpStoryRevise, Item: ready, Evidence: "routed and ready", Story: &passing}); code != 200 {
 		t.Fatalf("revise: %d %s", code, rep.Error)
 	}
+	ran.wait(t)
 	if it := itemAt(t, f, ready); it.Station != "code" {
 		t.Fatalf("a revision placed at the hub did not run the start gates: %+v", it)
 	}
