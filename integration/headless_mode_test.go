@@ -111,7 +111,7 @@ func TestAC4AFactoryLaunchingClaudeInAcceptEditsStillPerformsItsSubstrateStory(t
 	if show := x.c.expect(0, x.repo, "show", id); !strings.Contains(show, "mode:      session "+launches[0].Session+" (epoch 1): "+line) {
 		t.Fatalf("AC2: satelle show does not say the driver replaced the mode:\n%s", show)
 	}
-	if session := read(t, filepath.Join(x.project, "runtime", "logs", launches[0].Session+".log")); !strings.Contains(session, "satelle: "+line) {
+	if session, _ := sessionLogText(t, x.project, id, 1); !strings.Contains(session, "satelle: "+line) {
 		t.Fatalf("AC2: the session log does not say the driver replaced the mode:\n%s", session)
 	}
 }
