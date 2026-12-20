@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/agentcheck"
+	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
@@ -111,10 +112,34 @@ func orchestrator(cwd string, args []string, w io.Writer) (*exec.Cmd, error) {
 	argv := append(append([]string{program}, args...), extra...)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(),
+	withheld, err := orchestratorWithheld(project, pol)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Env = driver.ApplyEnv(os.Environ(), append(withheld,
 		hook.RoleEnv+"="+hook.OrchestratorRole,
 		hook.OrchestratorRevisionEnv+"="+rev,
 		hook.SettingsEnv+"="+path,
-		"SATELLE_ITEM=", "SATELLE_EPOCH=")
+		"SATELLE_ITEM=", "SATELLE_EPOCH="))
 	return cmd, nil
+}
+
+func orchestratorWithheld(project string, pol *policy.Policy) ([]string, error) {
+	w := pol.Withheld("")
+	if w.Empty() {
+		return nil, nil
+	}
+	parent := filepath.Join(project, "runtime", "orchestrator")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(parent, "session-")
+	if err != nil {
+		return nil, err
+	}
+	env, err := driver.Withhold(w, dir)
+	if err != nil {
+		return nil, fmt.Errorf("the orchestrator's withheld credential directories cannot be prepared: %w", err)
+	}
+	return env, nil
 }
