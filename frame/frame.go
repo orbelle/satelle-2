@@ -55,15 +55,16 @@ type Frame struct {
 	// Flow is the open work against the applied [flow] open_limit and the
 	// deferred story files still waiting, oldest first; absent when no limit
 	// is applied and nothing waits.
-	Flow       *Flow                `json:"flow,omitempty"`
-	Invalid    *InvalidPolicy       `json:"invalid,omitempty"`
-	Primary    *Primary             `json:"primary,omitempty"`
-	Hosts      []factory.HostLoad   `json:"hosts,omitempty"`
-	FlowLimits []factory.FlowBreach `json:"flow_limits,omitempty"`
-	Phases     *factory.Phases      `json:"phases,omitempty"`
-	Warnings   []Warning            `json:"warnings,omitempty"`
-	Checks     []factory.CheckRun   `json:"checks,omitempty"`
-	Sections   map[string]any       `json:"-"`
+	Flow       *Flow                 `json:"flow,omitempty"`
+	Invalid    *InvalidPolicy        `json:"invalid,omitempty"`
+	Primary    *Primary              `json:"primary,omitempty"`
+	Hosts      []factory.HostLoad    `json:"hosts,omitempty"`
+	FlowLimits []factory.FlowBreach  `json:"flow_limits,omitempty"`
+	Phases     *factory.Phases       `json:"phases,omitempty"`
+	Warnings   []Warning             `json:"warnings,omitempty"`
+	Checks     []factory.CheckRun    `json:"checks,omitempty"`
+	Stopped    *factory.StoppedSpell `json:"stopped,omitempty"`
+	Sections   map[string]any        `json:"-"`
 }
 
 func HostsLine(hosts []factory.HostLoad) string {
@@ -210,15 +211,17 @@ func (p Pending) Lines(width int) []string {
 	return append(lines, line)
 }
 
-// Flow is the open count (every story neither done nor cancelled, parked
-// ones included) against the applied limit (0: none), and the story files
-// an agent's story new deferred that are still waiting, oldest first.
+// Flow is the unstarted count (stories in the inbox or queued at their
+// workflow's start station) against the applied limit (0: none), the
+// stories an agent raised over the limit that wait for a person, and the
+// story files an earlier limit deferred that are still waiting, oldest first.
 type Flow struct {
-	Open     int                     `json:"open"`
-	Limit    int                     `json:"limit,omitempty"`
-	Deferred []factory.DeferredStory `json:"deferred"`
-	Window   string                  `json:"flake_window,omitempty"`
-	Flakes   []factory.FlakeCount    `json:"flakes,omitempty"`
+	Open           int                      `json:"open"`
+	Limit          int                      `json:"limit,omitempty"`
+	AwaitingPerson []factory.AwaitingPerson `json:"awaiting_person"`
+	Deferred       []factory.DeferredStory  `json:"deferred"`
+	Window         string                   `json:"flake_window,omitempty"`
+	Flakes         []factory.FlakeCount     `json:"flakes,omitempty"`
 	factory.OpenWork
 	VelocityWindow string              `json:"window,omitempty"`
 	Velocity       *factory.Period     `json:"velocity,omitempty"`
@@ -232,13 +235,16 @@ func FlowOf(s *factory.State, now time.Time) *Flow {
 	flakes := s.Flakes(now, window)
 	velocity, velocityText := s.FlowWindow()
 	stale, staleText := s.StaleAgeLimit()
-	limit, deferred := s.OpenLimit(), s.DeferredStories()
-	if limit <= 0 && len(deferred) == 0 && len(flakes) == 0 && velocity <= 0 && stale <= 0 {
+	limit, deferred, awaiting := s.OpenLimit(), s.DeferredStories(), s.AwaitingPersonStories()
+	if limit <= 0 && len(deferred) == 0 && len(awaiting) == 0 && len(flakes) == 0 && velocity <= 0 && stale <= 0 {
 		return nil
 	}
-	fl := &Flow{Open: s.OpenStories(), Limit: limit, Deferred: deferred, OpenWork: s.OpenWork(now)}
+	fl := &Flow{Open: s.UnstartedStories(), Limit: limit, AwaitingPerson: awaiting, Deferred: deferred, OpenWork: s.OpenWork(now)}
 	if fl.Deferred == nil {
 		fl.Deferred = []factory.DeferredStory{}
+	}
+	if fl.AwaitingPerson == nil {
+		fl.AwaitingPerson = []factory.AwaitingPerson{}
 	}
 	if len(flakes) > 0 {
 		fl.Window, fl.Flakes = windowText, flakes
@@ -319,6 +325,14 @@ type Hub struct {
 	OK               bool   `json:"ok"`
 	AgeMS            int64  `json:"age_ms"`
 	UnreachableSince string `json:"unreachable_since,omitempty"`
+	SlowMedianMS     int64  `json:"slow_median_ms,omitempty"`
+}
+
+func StoppedOf(s *factory.State, now time.Time) *factory.StoppedSpell {
+	if l := s.DriverLease; l.Live(now.UnixMilli()) && l.Report != nil {
+		return l.Report.Stopped
+	}
+	return nil
 }
 
 type Ledger struct {
@@ -526,6 +540,7 @@ func Build(s *factory.State, set Settings) Frame {
 		Pending:     PendingOf(s, set.Now),
 		Primary:     PrimaryOf(s, set.Now),
 		Hosts:       s.Hosts(set.Now.UnixMilli()),
+		Stopped:     StoppedOf(s, set.Now),
 	}
 	claims := map[string]factory.Event{}
 	refusals := map[string]int{}

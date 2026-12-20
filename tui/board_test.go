@@ -119,7 +119,7 @@ func TestAC1TheAgentsPanelSitsTopRightFromAHundredColumnsAndStacksBelow(t *testi
 	}
 	lines := Render(board(), View{}, 99, 0)
 	text := strings.Join(lines, "\n")
-	if !strings.Contains(text, "\nopen work: 4 of 8 ([flow] open_limit), below the limit") ||
+	if !strings.Contains(text, "\nopen work: 4 of 8 not started ([flow] open_limit), below the limit") ||
 		!strings.Contains(text, "below the limit\nagents:\n  claude cooling until 2026-12-18T10:00:00Z (quota)\n  gemini available\n") {
 		t.Fatalf("AC1: below 100 columns the agents do not stack under the header:\n%s", text)
 	}

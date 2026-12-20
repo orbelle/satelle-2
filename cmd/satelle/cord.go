@@ -113,6 +113,9 @@ func answerCommand(args []string, g globals) error {
 	if req == "" || answer == "" {
 		return errors.New(use)
 	}
+	if factory.RecoveryID(req) && receipt == "" {
+		return answerRecovery(g, req, answer)
+	}
 	dir, _, err := ledgerPaths(g.dir)
 	if err != nil {
 		return err
