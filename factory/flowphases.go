@@ -116,22 +116,23 @@ func (b FlowBreach) Line() string {
 }
 
 type flowVisit struct {
-	station  string
-	seq      uint64
-	from, to time.Time
-	open     bool
-	final    bool
-	claimed  bool
-	leased   bool
-	idleFrom time.Time
-	idle     time.Duration
-	gateMS   int64
-	checked  bool
-	reviewed bool
-	selected time.Time
-	host     string
-	leasedAt time.Time
-	spans    []span
+	station   string
+	seq       uint64
+	from, to  time.Time
+	open      bool
+	final     bool
+	claimed   bool
+	leased    bool
+	idleFrom  time.Time
+	idle      time.Duration
+	gateMS    int64
+	checked   bool
+	reviewed  bool
+	selected  time.Time
+	host      string
+	leasedAt  time.Time
+	presented time.Time
+	spans     []span
 }
 
 type span struct {
@@ -251,7 +252,7 @@ func (s *State) foldVisits(it *Item, events []Event, selects []time.Time, now ti
 			if v := last(); v != nil && !v.leased {
 				v.idleUntil(at)
 				v.claimed, v.leased = true, true
-				v.host, v.leasedAt = claimHost(e), at
+				v.host, v.leasedAt, v.presented = claimHost(e), at, time.Time{}
 			}
 		case OpLapse, OpRelease, OpHold, OpPark:
 			flush()
@@ -264,7 +265,7 @@ func (s *State) foldVisits(it *Item, events []Event, selects []time.Time, now ti
 			flush()
 			if v := last(); v != nil {
 				v.unlease(at)
-				v.leased = false
+				v.leased, v.presented = false, at
 				v.idleUntil(at)
 			}
 		case OpStoryClose, OpStoryDone, OpStoryCancel:

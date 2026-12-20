@@ -13,6 +13,9 @@
                                                    as it last reported them) and pressure_limit; queues:
                                                    each station and gate resource per host (host empty: any host)
                                                    with waiting, longest_wait and median_wait of the work waiting
-                                                   now and in_use_last_day (the share of the last day its capacity
-                                                   was in use); constraint: kind host (resource cpu or io, the
+                                                   now, station_kind and in_use_last_day (the share of the last
+                                                   day its capacity was in use: a performer station's slots are
+                                                   max_parallel, a review station's max_reviewers and a gate
+                                                   station's its gate resource slots, of the live hosts for any
+                                                   host); constraint: kind host (resource cpu or io, the
                                                    pressure and its limit), station, gate resource or none (why)

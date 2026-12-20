@@ -19,6 +19,7 @@ type DriverReport struct {
 	Host          string
 	Holder        string
 	MaxParallel   int
+	MaxReviewers  int       `json:",omitempty"`
 	Ready         bool      `json:",omitempty"`
 	Pressure      *Pressure `json:",omitempty"`
 	PressureLimit float64   `json:",omitempty"`
@@ -130,7 +131,10 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		if c.PressureLimit < 0 || c.PressureLimit > 100 {
 			return fmt.Errorf("driver.report of host %s names pressure_limit %g, not a percentage from 0 to 100", c.Host, c.PressureLimit)
 		}
-		r := &DriverReport{Host: c.Host, Holder: actor, MaxParallel: limit, Ready: c.Ready, Pressure: c.Pressure, PressureLimit: c.PressureLimit, At: f.now().UnixMilli()}
+		if c.MaxReviewers < 0 {
+			return fmt.Errorf("driver.report of host %s names max_reviewers %d, not zero or more", c.Host, c.MaxReviewers)
+		}
+		r := &DriverReport{Host: c.Host, Holder: actor, MaxParallel: limit, MaxReviewers: c.MaxReviewers, Ready: c.Ready, Pressure: c.Pressure, PressureLimit: c.PressureLimit, At: f.now().UnixMilli()}
 		if s.Drivers == nil {
 			s.Drivers = map[string]*DriverReport{}
 		}
@@ -141,6 +145,9 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		}
 		if c.PressureLimit > 0 {
 			ev["pressure_limit"] = c.PressureLimit
+		}
+		if c.MaxReviewers > 0 {
+			ev["max_reviewers"] = c.MaxReviewers
 		}
 		s.record(actor, OpDriverReport, DriverLeaseSubject, "", mustJSON(ev))
 		return nil

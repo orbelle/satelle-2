@@ -234,3 +234,81 @@ func TestAC6AFinishedStoryShowsItsWaitApartFromItsWorkAtEachStation(t *testing.T
 		t.Errorf("AC6: code line %q", code.Line())
 	}
 }
+
+func TestAC1AC4AGateOrReviewStationWaitingBeforeItsFirstRunCountsItsCapacityInUse(t *testing.T) {
+	s := constraintFixture(true)
+	s.Policy.Workflows["delivery"].Stations["review"] = kernel.Station{Gates: []string{"cold"}, Failure: "code", Next: "done"}
+	s.Policy.Gates["cold"] = kernel.Gate{Kind: "judge"}
+	s.Drivers["nuc"].MaxReviewers, s.Drivers["home"].MaxReviewers = 3, 3
+	l := constraintLedger{s}
+	l.story("sto_r1", 30)
+	l.event(12, "", factory.OpAdvance, "sto_r1", "review", "{}")
+	l.event(6, "home", factory.OpGateResult, "sto_r1", "review", `{"gate":"cold","kind":"judge","result":"pass","ms":21600000}`)
+	l.event(6, "", factory.OpAdvance, "sto_r1", "done", "{}")
+	l.story("sto_r2", 10)
+	l.event(9, "", factory.OpAdvance, "sto_r2", "review", "{}")
+	qs := s.Queues(constraintNow)
+	review := queueOf(t, qs, factory.QueueStation, "review", "")
+	if review.Waiting != 1 || review.MedianSeconds != 9*3600 || review.InUse != 0.04 || review.StationKind != factory.StationReview {
+		t.Errorf("AC1: review on any host ran 6h of 6 live review slots and waits 9h: %+v", review)
+	}
+	if home := queueOf(t, qs, factory.QueueStation, "review", "home"); home.InUse != 0.08 {
+		t.Errorf("AC1: review on home ran 6h of its 3 review slots: %+v", home)
+	}
+	c := factory.ConstraintOf(qs, s.Hosts(constraintNow.UnixMilli()))
+	if c.Kind != factory.QueueStation || c.Station != "review" || c.Host != "" || c.MedianWaitSeconds != 9*3600 {
+		t.Errorf("AC4: a backed-up review station is not the constraint: %+v", c)
+	}
+}
+
+func TestAC1PerformerCapacityCountsOnlyTheLiveHostsPerformerSlots(t *testing.T) {
+	s := constraintFixture(true)
+	s.Drivers["gatebox"] = &factory.DriverReport{Host: "gatebox", MaxParallel: 0, Ready: true, At: constraintNow.UnixMilli()}
+	s.Drivers["gone"] = &factory.DriverReport{Host: "gone", MaxParallel: 4, At: constraintNow.Add(-time.Hour).UnixMilli()}
+	if code := queueOf(t, s.Queues(constraintNow), factory.QueueStation, "code", ""); code.InUse != 0.08 {
+		t.Errorf("AC1: code held 9.5h of the 5 slots of live hosts, in use %v, want 0.08", code.InUse)
+	}
+}
+
+func TestAC1AStoryPresentedAtAPerformerStationWaitsFromItsPresentationNotItsClaim(t *testing.T) {
+	s := constraintFixture(true)
+	s.Policy.Workflows["delivery"].Stations["code"] = kernel.Station{Task: "code", Gates: []string{"scope"}, Next: "unit"}
+	s.Policy.Gates["scope"] = kernel.Gate{Kind: "check", Builtin: "scope"}
+	l := constraintLedger{s}
+	l.story("sto_p", 11)
+	l.event(10, "", factory.OpAdvance, "sto_p", "code", "{}")
+	l.event(10, "nuc", factory.OpClaim, "sto_p", "code", `{"host":"nuc"}`)
+	l.event(1, "nuc", factory.OpPresent, "sto_p", "code", "{}")
+	code := queueOf(t, s.Queues(constraintNow), factory.QueueStation, "code", "")
+	if code.Waiting != 3 || code.LongestSeconds != 4*3600 || code.MedianSeconds != 2*3600 {
+		t.Errorf("AC1: a story presented 1h ago after 9h of agent work waits 1h, not 10h: %+v", code)
+	}
+}
+
+func TestAC3AHostOverItsLimitIsNotTheConstraintForWorkThatCannotRunOnIt(t *testing.T) {
+	qs := []factory.Queue{
+		{Kind: factory.QueueStation, Workflow: "delivery", Station: "approved", StationKind: factory.StationWait, Waiting: 4, MedianSeconds: 9000, Median: "2h30m"},
+		{Kind: factory.QueueStation, Workflow: "delivery", Station: "code", StationKind: factory.StationPerformer, Waiting: 2, MedianSeconds: 600, Median: "10m", InUse: 0.5},
+	}
+	gatebox := factory.HostLoad{Host: "gatebox", MaxParallel: 0, Pressure: &factory.Pressure{CPU: 80}, PressureLimit: 30}
+	if c := factory.ConstraintOf(qs, []factory.HostLoad{gatebox}); c.Kind != factory.QueueStation || c.Station != "code" {
+		t.Errorf("AC3: a host with no performer slots over its limit while only performer and release waits wait: %+v", c)
+	}
+	nuc := factory.HostLoad{Host: "nuc", MaxParallel: 2, Pressure: &factory.Pressure{CPU: 80}, PressureLimit: 30}
+	if c := factory.ConstraintOf(qs, []factory.HostLoad{gatebox, nuc}); c.Kind != factory.ConstraintHost || c.Host != "nuc" || c.Waiting != 2 {
+		t.Errorf("AC3: nuc over its limit while code waits for its slots: %+v", c)
+	}
+}
+
+func TestAC1AGateStationsCapacityIsItsGateResourcesSlots(t *testing.T) {
+	s := constraintFixture(true)
+	two := 2
+	s.Policy.Gates["unit"] = kernel.Gate{Kind: "check", Resource: "go-test", Capacity: &two}
+	qs := s.Queues(constraintNow)
+	if nuc := queueOf(t, qs, factory.QueueStation, "unit", "nuc"); nuc.InUse != 0.04 || nuc.StationKind != factory.StationGate {
+		t.Errorf("AC1: unit on nuc ran 2h01m of its 2 go-test slots: %+v", nuc)
+	}
+	if all := queueOf(t, qs, factory.QueueStation, "unit", ""); all.InUse != 0.02 {
+		t.Errorf("AC1: unit on any host ran 2h01m of 2 live hosts' 2 go-test slots: %+v", all)
+	}
+}

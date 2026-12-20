@@ -845,7 +845,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		}
 	}
 	d.setHeldBack(heldBack)
-	d.report(s, limit, d.HostDriver.Pressure(pol.Driver.PressureLimit), live >= limit || !weighed || startable, now)
+	d.report(s, limit, pol.Driver.ReviewLimit(), d.HostDriver.Pressure(pol.Driver.PressureLimit), live >= limit || !weighed || startable, now)
 	if primary && !d.halted(ctx) {
 		d.improve(ctx, s, pol)
 		d.applyPending(pol)

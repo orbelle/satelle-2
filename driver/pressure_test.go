@@ -24,7 +24,7 @@ func TestAC2TheDriverReportsItsHostsCPUAndIOPressureWithItsLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.report(s, 4, 30, true, f.Now().UnixMilli())
+	d.report(s, 4, 2, 30, true, f.Now().UnixMilli())
 	if s, err = f.Snapshot(); err != nil {
 		t.Fatal(err)
 	}

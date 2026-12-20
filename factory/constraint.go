@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"time"
+
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 const (
@@ -24,6 +26,7 @@ type Queue struct {
 	Station        string  `json:"station,omitempty"`
 	Resource       string  `json:"resource,omitempty"`
 	Host           string  `json:"host"`
+	StationKind    string  `json:"station_kind,omitempty"`
 	Waiting        int     `json:"waiting"`
 	Longest        string  `json:"longest_wait,omitempty"`
 	LongestSeconds float64 `json:"longest_wait_seconds"`
@@ -40,6 +43,19 @@ func (q Queue) Name() string {
 		return "gate resource " + q.Resource
 	}
 	return fmt.Sprintf("station %s (%s)", q.Station, q.Workflow)
+}
+
+func (q Queue) WaitsOn(h HostLoad) bool {
+	if q.Host != "" {
+		return q.Host == h.Host
+	}
+	switch {
+	case q.Kind == QueueGateResource:
+		return true
+	case q.StationKind == StationPerformer:
+		return h.MaxParallel > 0
+	}
+	return q.StationKind == StationGate || q.StationKind == StationReview
 }
 
 func HostName(host string) string {
@@ -102,16 +118,60 @@ func (s *State) gateResource(gate string) (string, int, bool) {
 	return cmp.Or(g.Resource, DefaultResource), g.Slots(), true
 }
 
-func (s *State) hostCapacity(host string) int {
-	if host == "" {
-		n := 0
-		for _, r := range s.Drivers {
-			n += max(r.MaxParallel, 1)
+func (s *State) liveDrivers(now time.Time) []*DriverReport {
+	var out []*DriverReport
+	for _, host := range slices.Sorted(maps.Keys(s.Drivers)) {
+		if r := s.Drivers[host]; r.live(now.UnixMilli()) {
+			out = append(out, r)
 		}
-		return max(n, 1)
 	}
-	if r := s.Drivers[host]; r != nil && r.MaxParallel > 0 {
-		return r.MaxParallel
+	return out
+}
+
+func (s *State) hostSlots(host string, now time.Time, slots func(*DriverReport) int) int {
+	if host != "" {
+		if r := s.Drivers[host]; r != nil {
+			return max(slots(r), 1)
+		}
+		return 1
+	}
+	n := 0
+	for _, r := range s.liveDrivers(now) {
+		n += slots(r)
+	}
+	return max(n, 1)
+}
+
+func reviewSlots(r *DriverReport) int { return cmp.Or(r.MaxReviewers, kernel.DefaultMaxReviewers) }
+
+func performerSlots(r *DriverReport) int { return r.MaxParallel }
+
+func (s *State) gateStationSlots(workflow, station string) int {
+	slots := 1
+	flow, ok := s.Policy.Workflow(workflow)
+	if !ok {
+		return slots
+	}
+	for _, g := range flow.Stations[station].Gates {
+		if _, n, ok := s.gateResource(g); ok {
+			slots = max(slots, n)
+		}
+	}
+	return slots
+}
+
+func (s *State) stationCapacity(q Queue, now time.Time) int {
+	switch q.StationKind {
+	case StationPerformer:
+		return s.hostSlots(q.Host, now, performerSlots)
+	case StationReview:
+		return s.hostSlots(q.Host, now, reviewSlots)
+	case StationGate:
+		hosts := 1
+		if q.Host == "" {
+			hosts = max(len(s.liveDrivers(now)), 1)
+		}
+		return s.gateStationSlots(q.Workflow, q.Station) * hosts
 	}
 	return 1
 }
@@ -202,9 +262,13 @@ func (s *State) Queues(now time.Time) []Queue {
 			if v.leased {
 				continue
 			}
-			wait = now.Sub(v.from)
-			if !v.idleFrom.IsZero() {
+			switch {
+			case !v.idleFrom.IsZero():
 				wait = now.Sub(v.idleFrom)
+			case !v.presented.IsZero():
+				wait = now.Sub(v.presented)
+			default:
+				wait = now.Sub(v.from)
 			}
 		case StationGate, StationReview:
 			wait, host = sp.wait, v.host
@@ -212,6 +276,7 @@ func (s *State) Queues(now time.Time) []Queue {
 			wait = sp.wait
 		}
 		q := get(queueKey{QueueStation, it.Workflow, v.station, "", host})
+		q.StationKind = sp.kind
 		q.waits = append(q.waits, max(wait, 0).Seconds())
 	}
 	for _, r := range runs {
@@ -224,7 +289,13 @@ func (s *State) Queues(now time.Time) []Queue {
 			q.busy += d
 			q.capacity = max(q.capacity, slots)
 		}
-		get(queueKey{QueueStation, r.workflow, r.station, "", r.host}).busy += d
+		if s.stationKind(r.workflow, r.station) == StationPerformer {
+			continue
+		}
+		if r.host != "" {
+			get(queueKey{QueueStation, r.workflow, r.station, "", r.host}).busy += d
+		}
+		get(queueKey{QueueStation, r.workflow, r.station, "", ""}).busy += d
 	}
 	var out []Queue
 	for _, k := range slices.SortedFunc(maps.Keys(at), func(a, b queueKey) int {
@@ -235,11 +306,11 @@ func (s *State) Queues(now time.Time) []Queue {
 		if len(q.waits) == 0 && q.busy <= 0 {
 			continue
 		}
-		capacity := q.capacity
-		if q.Kind == QueueStation && s.stationKind(q.Workflow, q.Station) == StationPerformer {
-			capacity = s.hostCapacity(q.Host)
+		capacity := max(q.capacity, 1)
+		if q.Kind == QueueStation {
+			q.StationKind = cmp.Or(s.stationKind(q.Workflow, q.Station), q.StationKind)
+			capacity = s.stationCapacity(*q, now)
 		}
-		capacity = max(capacity, 1)
 		q.InUse = round2(min(q.busy/(InUseWindow.Seconds()*float64(capacity)), 1))
 		q.Waiting = len(q.waits)
 		if m, ok := median(q.waits); ok {
@@ -269,7 +340,7 @@ func ConstraintOf(queues []Queue, hosts []HostLoad) Constraint {
 		}
 		waiting := 0
 		for _, q := range queues {
-			if q.Host == h.Host || q.Host == "" {
+			if q.WaitsOn(h) {
 				waiting += q.Waiting
 			}
 		}
