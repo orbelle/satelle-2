@@ -42,7 +42,9 @@ func newStaleFixture(t *testing.T, staleAfter string) *staleFixture {
 	return x
 }
 
-func (x *staleFixture) day(d int) { x.clock = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC).AddDate(0, 0, d) }
+func (x *staleFixture) day(d int) {
+	x.clock = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC).AddDate(0, 0, d)
+}
 
 func (x *staleFixture) state() *State {
 	x.t.Helper()
