@@ -45,12 +45,13 @@ func TestAC2StationsWithoutACategoryTakeTheirActionsDefaultAndValidateReportsThe
 		"merge-candidate":   {Action: "merge", Next: "integration-tests"},
 		"integration-tests": {Action: "isolate", Next: "release"},
 		"release":           {Action: "land", Next: "publish"},
-		"publish":           {Action: "run", Next: "done", Category: CategoryRelease},
+		"publish":           {Action: "run", Command: "publish", Next: "announce", Category: CategoryRelease},
+		"announce":          {Action: "run", Command: "announce", Next: "done"},
 		"done":              {Terminal: true},
 	}}
 	for flow, want := range map[*Flow]map[string]string{
 		&delivery: {"backlog": "backlog", "plan": "plan", "code": "code", "unit": "test", "update": "test", "approved": "approved", "done": "release"},
-		&train:    {"approved-prs": "approved", "merge-candidate": "merge", "integration-tests": "integration test", "release": "release", "publish": "release", "done": "release"},
+		&train:    {"approved-prs": "approved", "merge-candidate": "merge", "integration-tests": "integration test", "release": "release", "publish": "release", "announce": "release", "done": "release"},
 	} {
 		for station, category := range want {
 			if got := flow.Category(station); got != category {
@@ -87,8 +88,8 @@ func TestAC2StationsWithoutACategoryTakeTheirActionsDefaultAndValidateReportsThe
 	}
 	got := advisories[0].Message + "\n" + advisories[1].Message
 	for _, want := range []string{`7 stations declare no category`, `backlog "backlog"`, `plan "plan"`, `code "code"`, `unit "test"`, `update "test"`,
-		`approved "approved"`, `5 stations declare no category`, `approved-prs "approved"`, `merge-candidate "merge"`,
-		`integration-tests "integration test"`, `release "release"`} {
+		`approved "approved"`, `6 stations declare no category`, `approved-prs "approved"`, `merge-candidate "merge"`,
+		`integration-tests "integration test"`, `release "release"`, `announce "release"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("AC2: the advisories lack %q:\n%s", want, got)
 		}
