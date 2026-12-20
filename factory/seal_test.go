@@ -382,12 +382,12 @@ func cloneMap[K comparable, V any](m map[K]V) map[K]V {
 }
 
 // AC6: this factory's ledger copied as a fixture: one renewal committed
-// under seal 1 and under seal 2, the times reported in the test log, and
-// the stored state grown only by the manifest (and the seal version).
+// under seal 1 and under seal 2, and the stored state grown only by the
+// manifest (and the seal version).
 // SATELLE_LEDGER_FIXTURE names the ledger (a factory's
 // .satelle/runtime/state.json); it is copied, never written. Without it the
 // fixture is a ledger of the same shape built here.
-func TestSealCostOnThisFactory(t *testing.T) {
+func TestSealTwoGrowsTheStoredStateOnlyByItsManifestOnThisFactory(t *testing.T) {
 	src := os.Getenv("SATELLE_LEDGER_FIXTURE")
 	if src == "" {
 		src = factoryShapedLedger(t, 148)
@@ -421,15 +421,12 @@ func TestSealCostOnThisFactory(t *testing.T) {
 	at := time.UnixMilli(lease.Until - 1000).UTC()
 	clock := func() time.Time { return at }
 	stored := map[int]*State{}
-	took := map[int][]time.Duration{}
 	for _, version := range []int{1, 2} {
 		f := &Factory{Dir: dirs[version], Clock: clock, EventClock: clock, sealAt: version}
 		for range 2 { // the first renewal (seal 2: with the upgrade), then a steady one
-			start := time.Now()
 			if _, err := f.Renew(lease.Owner, id, lease.Epoch); err != nil {
 				t.Fatal(err)
 			}
-			took[version] = append(took[version], time.Since(start))
 		}
 		raw, err := ReadSnapshot(dirs[version])
 		if err != nil {
@@ -452,21 +449,6 @@ func TestSealCostOnThisFactory(t *testing.T) {
 	manifest := mustJSON(two.Manifest)
 	t.Logf("fixture %d items, %d events, state without events %d bytes (seal 1) and %d (seal 2): grown %d bytes, the manifest %d of them",
 		len(one.Items), len(one.Events), len(a), len(b), len(b)-len(a), len(manifest))
-	t.Logf("one renewal: seal 1 %v then %v; seal 2 %v (with the upgrade) then %v",
-		took[1][0], took[1][1], took[2][0], took[2][1])
-	// The seal alone, over the same state.
-	const n = 5
-	var d1, d2 time.Duration
-	head := HeadOf(two.Events).Hash
-	for range n {
-		start := time.Now()
-		integrityAt(&strip, head)
-		d1 += time.Since(start)
-		start = time.Now()
-		integrityAt(two, head)
-		d2 += time.Since(start)
-	}
-	t.Logf("the seal over the state: seal 1 %v, seal 2 %v (mean of %d)", d1/n, d2/n, n)
 }
 
 func factoryShapedLedger(t *testing.T, stories int) string {

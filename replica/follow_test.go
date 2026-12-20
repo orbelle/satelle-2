@@ -318,27 +318,8 @@ func TestAC5CostPerCommitOfASizedFactory(t *testing.T) {
 			t.Fatalf("AC4: a commit that rewrote the whole %d-byte ledger passed: %+v", ledger, rewritten)
 		}
 	})
-	_, err = f.NewStory("bob", factory.StoryFile{Title: "timed", Body: "## Intent\nOne more commit"})
-	check(t, err)
-	c, err := s.remote.client()
-	check(t, err)
-	rep, err := c.EventsFold(t.Context(), after.Sequence, 0, hub.FoldActive)
-	check(t, err)
-	var load, pull time.Duration
-	check(t, s.remote.withSync(t.Context(), func() error {
-		start := time.Now()
-		v, err := s.remote.load()
-		if err != nil {
-			return err
-		}
-		load = time.Since(start)
-		err = s.remote.apply(t.Context(), c, &v, nil, &rep, true)
-		pull = time.Since(start)
-		return err
-	}))
 	t.Logf("AC5: a ledger of %d events, %d bytes, a fold of %d bytes", held.Sequence, ledger, fold)
 	t.Logf("AC5: per commit: %d request, %d bytes received (%d new events, %d bytes, and the fold), %d bytes written (no rewrite of the %d-byte history)", cost.requests, cost.received, k, cost.events, cost.wrote, ledger)
-	t.Logf("AC5: per pull at the replica: %s on one core, of which %s loads its checkpoint", pull.Round(time.Millisecond), load.Round(time.Millisecond))
 }
 
 func TestAC6FollowRetriesWithBackoffFromOneToThirtySeconds(t *testing.T) {

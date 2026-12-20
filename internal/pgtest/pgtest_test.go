@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -237,14 +238,23 @@ func TestConnectGivesUpAfterItsAttemptsOnARefusedServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := l.Addr().String()
-	l.Close()
-	start := time.Now()
-	_, err = connect(context.Background(), "postgres://postgres:x@"+addr+"/postgres?sslmode=disable&connect_timeout=1")
+	defer l.Close()
+	var attempts atomic.Int32
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			attempts.Add(1)
+			c.Close()
+		}
+	}()
+	_, err = connect(context.Background(), "postgres://postgres:x@"+l.Addr().String()+"/postgres?sslmode=disable&connect_timeout=1")
 	if err == nil {
-		t.Fatal("connect to a closed port succeeded")
+		t.Fatal("connect to a server that refuses every session succeeded")
 	}
-	if time.Since(start) < time.Second {
-		t.Fatalf("connect returned after %s, before retrying", time.Since(start))
+	if n := attempts.Load(); n != connectAttempts {
+		t.Fatalf("connect gave up after %d attempts, want %d", n, connectAttempts)
 	}
 }

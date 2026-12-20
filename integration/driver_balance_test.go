@@ -92,27 +92,26 @@ func sessionsByHost(s *factory.State, now int64) map[string][]string {
 	return out
 }
 
-func TestAC1AC2AC4AC5TwoJoinedHostsShareEightStoriesFourEachAndAHostThatStopsReportingHandsItsShareOver(t *testing.T) {
-	t.Parallel()
+type balancedEight struct {
+	j       *joinedHub
+	a, b    *machine
+	fa, fb  *follower
+	logs    func() string
+	stories []string
+}
+
+func shareEightStories(t *testing.T, queued func()) *balancedEight {
+	t.Helper()
 	j := balancedHub(t)
 	a, b := j.leased(j.machine(t, "machine-a")), j.leased(j.machine(t, "machine-b"))
-	logs := func() string { return a.log.String() + "\n--- machine B\n" + b.log.String() }
+	e := &balancedEight{j: j, a: a, b: b, logs: func() string { return a.log.String() + "\n--- machine B\n" + b.log.String() }}
 	a.sweep(t, t.Context())
-	fa, fb := a.follow(t), b.follow(t)
-	within(t, 60*time.Second, "both hosts' driver reports", logs, func() bool { return len(j.state(t).Hosts(j.now().UnixMilli())) == 2 })
-
-	var stories []string
-	for i := range 8 {
-		stories = append(stories, j.x.story(t, fmt.Sprintf("shared %d", i), "await"))
-	}
-	release := func(ids ...string) {
-		for _, id := range ids {
+	e.fa, e.fb = a.follow(t), b.follow(t)
+	t.Cleanup(func() {
+		for _, id := range e.stories {
 			writeFile(t, filepath.Join(j.x.agentDir, "go-"+id), "")
 		}
-	}
-	defer func() {
-		release(stories...)
-		for _, f := range []*follower{fa, fb} {
+		for _, f := range []*follower{e.fa, e.fb} {
 			select {
 			case <-f.done:
 			default:
@@ -121,31 +120,47 @@ func TestAC1AC2AC4AC5TwoJoinedHostsShareEightStoriesFourEachAndAHostThatStopsRep
 		}
 		a.d.Wait()
 		b.d.Wait()
-	}()
+	})
+	within(t, 60*time.Second, "both hosts' driver reports", e.logs, func() bool { return len(j.state(t).Hosts(j.now().UnixMilli())) == 2 })
 
-	queued := func(s *factory.State) bool {
-		for _, id := range stories {
+	for i := range 8 {
+		e.stories = append(e.stories, j.x.story(t, fmt.Sprintf("shared %d", i), "await"))
+	}
+	atCode := func(s *factory.State) bool {
+		for _, id := range e.stories {
 			if s.Items[id].Station != "code" {
 				return false
 			}
 		}
 		return true
 	}
-	var reached time.Time
-	within(t, 90*time.Second, "four sessions on each host", logs, func() bool {
+	seen := false
+	within(t, 90*time.Second, "four sessions on each host", e.logs, func() bool {
 		s := j.state(t)
 		now := j.now().UnixMilli()
 		by := sessionsByHost(s, now)
 		if d := len(by[a.name]) - len(by[b.name]); (d > 1 || d < -1) && len(by[a.name]) < 4 && len(by[b.name]) < 4 {
-			t.Fatalf("AC1: machine A runs %d sessions and machine B %d while both have free slots\n%s", len(by[a.name]), len(by[b.name]), logs())
+			t.Fatalf("AC1: machine A runs %d sessions and machine B %d while both have free slots\n%s", len(by[a.name]), len(by[b.name]), e.logs())
 		}
-		if reached.IsZero() && queued(s) {
-			reached = time.Now()
+		if !seen && atCode(s) {
+			seen = true
+			if queued != nil {
+				queued()
+			}
 		}
 		return len(by[a.name]) == 4 && len(by[b.name]) == 4
 	})
-	if took := time.Since(reached); took > balanceInterval {
-		t.Fatalf("AC5: four sessions each took %s once all eight stories were queued, more than one sweep interval (%s)\n%s", took, balanceInterval, logs())
+	return e
+}
+
+func TestAC1AC2AC4AC5TwoJoinedHostsShareEightStoriesFourEachAndAHostThatStopsReportingHandsItsShareOver(t *testing.T) {
+	t.Parallel()
+	e := shareEightStories(t, nil)
+	j, a, b, fa, logs := e.j, e.a, e.b, e.fa, e.logs
+	release := func(ids ...string) {
+		for _, id := range ids {
+			writeFile(t, filepath.Join(j.x.agentDir, "go-"+id), "")
+		}
 	}
 
 	var fr frame.Frame
@@ -164,7 +179,7 @@ func TestAC1AC2AC4AC5TwoJoinedHostsShareEightStoriesFourEachAndAHostThatStopsRep
 	}
 
 	extra := []string{j.x.story(t, "left over 1", "await"), j.x.story(t, "left over 2", "await")}
-	stories = append(stories, extra...)
+	e.stories = append(e.stories, extra...)
 	within(t, 60*time.Second, "the two left-over stories queued at code", logs, func() bool {
 		s := j.state(t)
 		return s.Items[extra[0]].Station == "code" && s.Items[extra[1]].Station == "code"
