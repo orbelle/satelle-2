@@ -115,7 +115,7 @@ func (s *State) lapses(it *Item) int {
 			continue
 		}
 		switch e.Operation {
-		case OpPresent, OpAdvance, OpReturn, OpHold, OpResume:
+		case OpPresent, OpAdvance, OpReturn, OpHold, OpResume, OpCannot:
 			return n
 		case OpLapse:
 			if _, _, unavailable := unavailableLapse(e); e.Station == it.Station && !unavailable {
