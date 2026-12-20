@@ -109,11 +109,19 @@ refused while the latest nightly run on main failed.
    commit and `release` stamped, adds `scripts/upgrade-guard.sh` as
    `satelle-upgrade-guard-<os>-<arch>` for each of those platforms, adds
    `install.sh` and writes `SHA256SUMS` over every asset.
-3. It tags the commit `vMAJOR.MINOR.N` and publishes the release with those
+3. Beside the assets, after the tests and the load test pass, it deploys the
+   server: it builds `satelle-server.Dockerfile` once at the commit, pushes
+   `registry.fly.io/satelle-2-server:<commit>`, deploys that image to the
+   `satelle-2-server` Fly app with the repository secret `FLY_API_TOKEN`,
+   checks each machine keeps its size, env and mounts, and waits for
+   `https://v2.satelle.dev/v1/hub` to report the command set of the build
+   (see [Hosting](HOSTING.md)). A failure of any of these fails the run
+   naming the step, and nothing is published.
+4. It tags the commit `vMAJOR.MINOR.N` and publishes the release with those
    assets and the load test's record, `server-load.json`, marked latest
    unless a later version is already published. The notes carry the load
    test's numbers.
-4. A failed dispatch or run fails the `publish` station: the failure and its
+5. A failed dispatch or run fails the `publish` station: the failure and its
    output are recorded on the candidate, retried on a later sweep and, past
    its rounds, the candidate holds at `publish`. The landing stands: its
    stories stay done and main is never rolled back (`satelle unpark CANDIDATE`
