@@ -108,7 +108,10 @@ elsewhere and sessions run as a separate OS user.
 
 COST
 
-A replica pulls only when its hub's head moves. satelle tui and a joined satelle serve each hold one long poll on the
+A replica pulls only when its hub's head moves. A lease renewal, a session's or the driver's, moves no head: the hub
+keeps each lease's expiry as a row it updates in place and sends the current expiries with every reply (expiries),
+which a replica and satelle status show over the last fold. The lapse of a lease, or the claim that takes it over, is
+the one event that records it, with the time it was last renewed. satelle tui and a joined satelle serve each hold one long poll on the
 hub (GET /v1/events?after=HEAD&wait=25&fold=active) and apply its reply, the new events and the hub's fold, without a
 second request. A joined serve sweeps its stories and trains when that reply holds new events or when a deadline it
 holds falls due (a lease it waits on lapsing, a driver wait's retry, an agent's cooling ending, a select's max_wait, a
