@@ -108,13 +108,16 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       fallback saying why; no gate_hosts: the primary runs every gate; satelle help gates, SLOTS)
     [flow] open_limit = 50 (the factory's limit on open work; a positive integer, validate errors at
       flow.open_limit on zero, a negative or a non-integer value; no [flow] table or no key: no limit, there is no
-      default). Open is every story neither done nor cancelled, parked stories included. It applies to agent
-      principals only: an agent's satelle story new at or above the limit raises nothing, exits 2 naming the limit
-      and the count, records flow.deferred (the file's path and content digest) and leaves the file unchanged. A
+      default). It bounds the unstarted backlog: the stories not yet started, those in the inbox (unconfirmed
+      included) and those queued at their workflow's start station; a story at a later station (running, approved,
+      waiting for the train) is not counted. It applies to agent principals only: an agent's satelle story new at
+      or above the limit raises the story unconfirmed into the inbox with the reason (over_limit on story.new), and
+      only a person confirms it (satelle story confirm ID); below the limit it is raised as with no limit. A
       person, story new --superseding ID (an open story it replaces) and a story an open story names in its
       dependencies (## Depends on, or a "Depends on:" line, by path or file name) are raised as with no limit.
-      satelle status (and --json, flow) shows the open count against the limit and the deferred files still
-      waiting, oldest first; story new FILE raises one once the count is below the limit.
+      satelle status (and --json, flow) shows the unstarted count against the limit and the stories waiting for a
+      person (awaiting_person), oldest first. Story new no longer defers; flow.deferred files an earlier limit
+      deferred are still listed while waiting.
       window = "14d" (the window velocity, dwell and complexity are measured over) and stale_age = "14d" (an item in
       backlog or in progress longer than this is listed stale by satelle status and satelle tui with its recovery);
       each a positive duration (d, h or m), validate errors at flow.window or flow.stale_age otherwise; no key: no
@@ -139,8 +142,8 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       unavailable agent as improvement.wait (retried), and the story stays done. The filter raises a proposal as a
       story with origin = "improvement" on the workflow (member: member, else the reviewed story's) only once its
       signature appears in at least repeat done stories' records (else improvement.dropped with the count), merges
-      it into an open proposal with the same signature (improvement.merged, not raised), and at the open_limit
-      records improvement.deferred. No [kaizen] table: no review runs; validate errors on a skill without roster,
+      it into an open proposal with the same signature (improvement.merged, not raised), and with the unstarted
+      backlog at the open_limit records improvement.deferred. No [kaizen] table: no review runs; validate errors on a skill without roster,
       repeat or workflow, a non-positive repeat or an undeclared roster, workflow or member.
     [stories] keep_files = false (the ledger is the only copy of a raised story: story new removes the file it
       raised from, and satelle serve removes a done or cancelled story's file from the control checkout; absent or
