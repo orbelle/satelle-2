@@ -30,6 +30,14 @@ type Store struct {
 	Timeout     time.Duration
 	Poll        time.Duration
 	DriverEpoch uint64
+	// Deadline, when set, ends every hub command and refresh this store
+	// sends, whatever their own budget: a hook's harness kills it at its
+	// timeout, so its hub calls end before that (hook.HubBudget).
+	Deadline time.Time
+	// NoShedRetry tells the caller the hub is busy at its first shed instead
+	// of waiting and sending again: the driver ends its sweep and waits the
+	// Retry-After itself.
+	NoShedRetry bool
 	after       func(time.Duration) <-chan time.Time
 }
 
@@ -201,6 +209,9 @@ func (s *Store) Refresh(budget time.Duration, force bool) error {
 	if !force && age < 2*time.Second && !s.remote.hasOutbox() {
 		return nil
 	}
+	if !s.Deadline.IsZero() {
+		budget = min(budget, time.Until(s.Deadline))
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	return s.Sync(ctx, false)
@@ -252,6 +263,9 @@ func (s *Store) sendCommand(c hub.Command) (hub.Result, error) {
 		return hub.Result{}, err
 	}
 	end := time.Now().Add(max(CommandBudget, s.Timeout*3/2))
+	if !s.Deadline.IsZero() && s.Deadline.Before(end) {
+		end = s.Deadline
+	}
 	sheds, resent := 0, false
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), min(s.Timeout, time.Until(end)))
@@ -265,7 +279,7 @@ func (s *Store) sendCommand(c hub.Command) (hub.Result, error) {
 		}
 		wait, shed := hub.RetryAfter(err)
 		switch {
-		case shed && sheds < ShedRetries:
+		case shed && !s.NoShedRetry && sheds < ShedRetries:
 			sheds++
 		case !shed && expired && !resent && !hub.AcceptedUnread(err) && (hub.Unreachable(err) || errors.Is(err, context.DeadlineExceeded)):
 			resent, wait = true, 0

@@ -138,3 +138,42 @@ func TestACommandCommittedAfterTheClientsDeadlineIsSentOnceMoreAndAnsweredWithTh
 		t.Fatalf("the command sent twice created %d stories", created)
 	}
 }
+
+// Residual C: a store's Deadline (a hook's, set below its harness timeout)
+// ends a command whatever its budget: a shed command is not waited for and
+// sent again past it.
+func TestAStoresDeadlineEndsAShedCommandBeforeItsBudget(t *testing.T) {
+	f, _, _ := newHub(t)
+	proxy := &shedding{next: hub.NewHandler(f), sheds: 1 << 30, retryAfter: "1"}
+	srv := httptest.NewServer(proxy)
+	t.Cleanup(srv.Close)
+	s := join(t, f, srv.URL, "bob")
+	s.Timeout = time.Second
+	s.Deadline = time.Now().Add(1500 * time.Millisecond)
+	waits := countWaits(s)
+	if _, err := s.NewStory("bob", factory.StoryFile{Title: "hook deadline"}); !hub.Busy(err) {
+		t.Fatalf("a shed command under a deadline: %v", err)
+	}
+	if len(*waits) != 0 || len(proxy.keys) != 1 {
+		t.Fatalf("a shed command with 1.5s to its deadline waited %v and was sent %d times", *waits, len(proxy.keys))
+	}
+}
+
+// Residual B: the driver's store tells it the hub is busy at the first shed,
+// without waiting, so its sweep ends and waits the Retry-After itself.
+func TestNoShedRetryAnswersBusyAtTheFirstShed(t *testing.T) {
+	f, _, _ := newHub(t)
+	proxy := &shedding{next: hub.NewHandler(f), sheds: 1 << 30}
+	srv := httptest.NewServer(proxy)
+	t.Cleanup(srv.Close)
+	s := join(t, f, srv.URL, "bob")
+	s.NoShedRetry = true
+	waits := countWaits(s)
+	_, err := s.NewStory("bob", factory.StoryFile{Title: "driver"})
+	if after, ok := hub.RetryAfter(err); !hub.Busy(err) || !ok || after != 2*time.Second {
+		t.Fatalf("the driver's store answered %v, want busy with the hub's Retry-After", err)
+	}
+	if len(*waits) != 0 || len(proxy.keys) != 1 {
+		t.Fatalf("the driver's store waited %v and sent the command %d times", *waits, len(proxy.keys))
+	}
+}

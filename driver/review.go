@@ -84,7 +84,7 @@ func (d *Driver) review(ctx context.Context, s *factory.State, pol *policy.Polic
 		case hub.Unreachable(err) && d.noteHub(err):
 			d.logf("%s: review at %s not finished: the hub did not answer; the next sweep after it answers reviews it", it.ID, it.Station)
 			return
-		case hub.Busy(err):
+		case hub.Busy(err) && d.noteHub(err):
 			d.logf("%s: review at %s not finished: the hub is busy; the next sweep reviews it", it.ID, it.Station)
 			return
 		case d.fencedOut(err):
