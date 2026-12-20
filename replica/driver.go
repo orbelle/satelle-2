@@ -442,3 +442,32 @@ func (s *Store) RecordFactorySpell(sp factory.StoppedSpell) (bool, error) {
 	r, err := s.drive(hub.OpFactorySpell, "", 0, hub.Act{Spell: &sp})
 	return r.Wrote, err
 }
+
+func (s *Store) HubAccepts(op string) error {
+	if s.Local != nil {
+		return nil
+	}
+	c, err := s.remote.client()
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrHubUnreachable, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(s.Timeout, time.Minute))
+	defer cancel()
+	rep, err := c.Info(ctx)
+	have, needs := max(rep.Commands, 1), hub.Needs(op)
+	if errors.Is(err, hub.ErrHubUpgrade) {
+		return hub.UpgradeError{Op: op, Protocol: rep.Protocol, Commands: have, Needs: needs, Refusal: fmt.Sprintf("it speaks protocol %d", rep.Protocol)}
+	}
+	if err != nil || rep.Protocol == 0 {
+		return fmt.Errorf("%w: %v", ErrHubUnreachable, cmp.Or(err, errors.New("it names no protocol")))
+	}
+	if have < needs {
+		return hub.UpgradeError{Op: op, Protocol: rep.Protocol, Commands: have, Needs: needs, Refusal: fmt.Sprintf("it serves command set %d", have)}
+	}
+	return nil
+}
+
+func (s *Store) RaiseApplyStalled(st factory.StalledApply) (string, bool, error) {
+	r, err := s.drive(hub.OpApplyStalled, "", 0, hub.Act{Stalled: &st})
+	return r.ID, r.Wrote, err
+}
