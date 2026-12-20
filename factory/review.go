@@ -74,11 +74,11 @@ func (s *State) ReviewPresentation(id string) (Presentation, bool) {
 		}
 		var p Presentation
 		if json.Unmarshal([]byte(e.Evidence), &p) != nil || e.Epoch != it.Epoch ||
-			p.Policy != s.Policy.Revision || p.Revision != it.Git.Pushed || p.Base != it.Git.Base {
+			p.Policy != s.Policy.Revision || !presentsCurrent(it.Git, p) {
 			break
 		}
 		p.Station, p.By, p.Seq, p.Epoch = e.Station, e.Actor, e.Sequence, e.Epoch
-		if s.Policy.Workflows[it.Workflow].Stations[it.Station].Worktree {
+		if st := s.Policy.Workflows[it.Workflow].Stations[it.Station]; st.Worktree || st.PresentsRecords() {
 			if current, ok := s.PresentedRevision(id); !ok || current != p {
 				break
 			}
@@ -86,6 +86,13 @@ func (s *State) ReviewPresentation(id string) (Presentation, bool) {
 		return p, true
 	}
 	return Presentation{}, false
+}
+
+func presentsCurrent(g *StoryGit, p Presentation) bool {
+	if p.Revision == "" {
+		return g.Checkout != "" && p.Base == g.Checkout
+	}
+	return p.Revision == g.Pushed && p.Base == g.Base
 }
 
 // WeakeningFindings is what the latest weakening check (a check gate of

@@ -299,12 +299,13 @@ func TestValidateRejectsUnbuiltStations(t *testing.T) {
 	})
 	requireDiagnostics(t, p.Diagnose(nil).Errors(), `declares outputs (plan)`, "satelle attach")
 
-	// Tree-less agent station -> error.
 	p = base(map[string]Station{
-		"s":    {Agent: "claude", Role: "dev", Next: "done"},
+		"s":    {Agent: "claude", Role: "dev", Outputs: []string{"plan"}, Next: "done"},
 		"done": {Terminal: true},
 	})
-	requireDiagnostics(t, p.Diagnose(nil).Errors(), `declares no worktree`, "satelle attach")
+	if errs := p.Diagnose(nil).Errors(); strings.Contains(errs.Error(), "worktree") || strings.Contains(errs.Error(), "outputs") {
+		t.Fatalf("a tree-less agent station with outputs is reported unbuilt: %v", errs)
+	}
 
 	// An unknown action -> error naming what this build supports.
 	p = base(map[string]Station{"s": {Action: "bogus", Next: "done"}, "done": {Terminal: true}})
@@ -323,14 +324,10 @@ func TestValidateRejectsUnbuiltStations(t *testing.T) {
 	}
 }
 
-// AC4: each unbuilt-station diagnostic (outputs, a tree-less agent
-// station, an unbuilt action) states what satelle serve does: it holds the
-// item once as not-built; it never claims items wait there forever.
 func TestUnbuiltStationConsequenceMatchesServe(t *testing.T) {
 	for name, st := range map[string]Station{
-		"outputs":   {Agent: "claude", Role: "dev", Worktree: true, Scope: Scope{Write: []string{"**"}}, Outputs: []string{"plan"}, Next: "done"},
-		"tree-less": {Agent: "claude", Role: "dev", Next: "done"},
-		"action":    {Action: "bogus", Next: "done"},
+		"outputs": {Agent: "claude", Role: "dev", Worktree: true, Scope: Scope{Write: []string{"**"}}, Outputs: []string{"plan"}, Next: "done"},
+		"action":  {Action: "bogus", Next: "done"},
 	} {
 		ds := diagnoseBuildSupport("w.toml", "s", "flow.stations[\"s\"]", st)
 		if len(ds) == 0 {

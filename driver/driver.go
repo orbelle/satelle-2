@@ -734,11 +734,12 @@ func (d *Driver) sweep(ctx context.Context) error {
 		}
 		_, presented := s.PresentedRevision(it.ID)
 		judged := judgeStation(&pol.Process, st)
+		unattachable := len(st.Outputs) > 0 && !st.PresentsRecords()
 		checked := presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == ""
 		if !primary && !judged && checked && len(st.Outputs) == 0 && d.runsHostChecks(pol, s, d.Factory.Blob, it, st, f.Now()) {
 			d.gateHostChecks(ctx, s, blockers, it, st)
 		}
-		if !primary && (presented || !st.Performed() || !st.Worktree || len(st.Outputs) > 0) {
+		if !primary && (presented || !st.Performed() || unattachable) {
 			continue
 		}
 		if cause := d.unreadRecords(s, it, st); cause != "" {
@@ -746,10 +747,8 @@ func (d *Driver) sweep(ctx context.Context) error {
 			continue
 		}
 		switch {
-		case len(st.Outputs) > 0:
-			// Declared outputs are presented with satelle attach: until it
-			// exists nothing may present or advance here.
-			d.hold(it, fmt.Sprintf("station %s requires outputs (%s), which need satelle attach; it is not built yet", it.Station, strings.Join(st.Outputs, ", ")))
+		case unattachable:
+			d.hold(it, fmt.Sprintf("station %s requires outputs (%s), which only an agent station without a worktree attaches (satelle attach)", it.Station, strings.Join(st.Outputs, ", ")))
 		case judged && (presented || !st.Performed()):
 			if d.reconcilePolicy(s, it) {
 				continue // routed back or re-presented: the next sweep works it there
@@ -784,8 +783,6 @@ func (d *Driver) sweep(ctx context.Context) error {
 			d.checks(ctx, s, it, st, d.primaryLedger(), fallback)
 		case st.Command != "" && !st.Performed() && d.reconcilePolicy(s, it):
 			continue
-		case st.Performed() && !st.Worktree:
-			d.hold(it, "an agent station that writes no tree presents with satelle attach, which is not built yet")
 		case st.Performed():
 			checkout, root, err := d.memberPlace(it.Member)
 			if err != nil {
@@ -795,7 +792,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 				}
 				continue
 			}
-			if primary && it.Lease == nil && !it.Run.Unresolved() && it.Git != nil {
+			if primary && st.Worktree && it.Lease == nil && !it.Run.Unresolved() && it.Git != nil {
 				blocked, err := gitx.CheckWorktree(checkout, root, it.ID, it.Git.Pushed)
 				if err != nil {
 					weighed = true
@@ -1567,18 +1564,32 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		return
 	}
 	main := cmp.Or(pol.Members[it.Member].Main, "main")
-	w, err := gitx.EnsureWorktree(checkout, root, id, main, it.Git.Pushed)
-	if blocked := (*gitx.WorktreeBlocked)(nil); errors.As(err, &blocked) {
-		abandon(factory.LapseBlocked, "the story's worktree cannot be prepared: "+err.Error(), d.blockedEvidence(it, blocked))
-		return
-	}
-	if err != nil {
-		fail("the worktree cannot be prepared: " + err.Error())
-		return
-	}
-	if err := f.RecordWorktree(principal, id, epoch, w.Branch, w.Base); err != nil {
-		fail("the worktree cannot be recorded: " + err.Error())
-		return
+	var w gitx.Worktree
+	if st.PresentsRecords() {
+		c, err := gitx.EnsureCheckout(checkout, root, id, main)
+		if err != nil {
+			fail("the read checkout cannot be prepared: " + err.Error())
+			return
+		}
+		if err := f.RecordCheckout(principal, id, epoch, c.Revision); err != nil {
+			fail("the read checkout cannot be recorded: " + err.Error())
+			return
+		}
+		w = gitx.Worktree{Path: c.Path, Base: c.Revision}
+	} else {
+		w, err = gitx.EnsureWorktree(checkout, root, id, main, it.Git.Pushed)
+		if blocked := (*gitx.WorktreeBlocked)(nil); errors.As(err, &blocked) {
+			abandon(factory.LapseBlocked, "the story's worktree cannot be prepared: "+err.Error(), d.blockedEvidence(it, blocked))
+			return
+		}
+		if err != nil {
+			fail("the worktree cannot be prepared: " + err.Error())
+			return
+		}
+		if err := f.RecordWorktree(principal, id, epoch, w.Branch, w.Base); err != nil {
+			fail("the worktree cannot be recorded: " + err.Error())
+			return
+		}
 	}
 	s, err := f.Snapshot()
 	if err != nil {
@@ -1591,8 +1602,12 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		return
 	}
 	base := cur.Git.Base
+	if st.PresentsRecords() {
+		base = w.Base
+	}
 	lf := worktree.Lease{Item: id, Epoch: epoch, Until: cur.Lease.Until, Holder: principal, Member: it.Member, Station: it.Station,
-		Base: base, Policy: s.Policy.Revision, Branch: w.Branch, Worktree: w.Path, Checkout: checkout, Project: filepath.Join(d.Control, ".satelle")}
+		Base: base, Policy: s.Policy.Revision, Branch: w.Branch, Worktree: w.Path, Checkout: checkout, Project: filepath.Join(d.Control, ".satelle"),
+		ReadOnly: st.PresentsRecords()}
 	if err := worktree.Write(d.runtime(), lf); err != nil {
 		fail("the lease file cannot be written: " + err.Error())
 		return
