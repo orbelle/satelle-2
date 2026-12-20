@@ -1,0 +1,14 @@
+diff --git a/factory/ledgerstore.go b/factory/ledgerstore.go
+index 4054e0b2..8dea5e41 100644
+--- a/factory/ledgerstore.go
++++ b/factory/ledgerstore.go
+@@ -446,9 +446,6 @@ type holder interface {
+ }
+ 
+ func transactionState(store LedgerStore) (*State, Head, func(*State, bool), error) {
+-	if h, ok := store.(holder); ok {
+-		return h.hold()
+-	}
+ 	s, head, err := loadFull(store)
+ 	return s, head, func(*State, bool) {}, err
+ }

@@ -21,10 +21,8 @@ func quiet(t *testing.T, changed <-chan struct{}, d time.Duration, what string) 
 
 func signalled(t *testing.T, changed <-chan struct{}, what string) {
 	t.Helper()
-	at := time.Now()
 	select {
 	case <-changed:
-		t.Logf("AC2: %s signalled in %s", what, time.Since(at).Round(time.Millisecond))
 	case <-time.After(2 * time.Second):
 		t.Fatalf("AC2: %s did not signal within two seconds", what)
 	}

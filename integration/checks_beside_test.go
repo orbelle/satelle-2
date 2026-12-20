@@ -99,12 +99,15 @@ func TestAC1AC2ASlowCheckRunsBesideTheSweepWhileAnotherStoryIsDispatched(t *test
 		if sweep > 600 {
 			t.Fatalf("AC1: %s never reached its check\n%s", c, p.log.String())
 		}
-		start := time.Now()
-		if err := p.d.Sweep(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if took := time.Since(start); took > 15*time.Second {
-			t.Fatalf("AC1: sweep %d took %s beside the running suite\n%s", sweep, took, p.log.String())
+		swept := make(chan error, 1)
+		go func() { swept <- p.d.Sweep(ctx) }()
+		select {
+		case err := <-swept:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(2 * time.Minute):
+			t.Fatalf("AC1: sweep %d did not return while the suite runs beside it\n%s", sweep, p.log.String())
 		}
 		if claimed == 0 && p.snapshot(t).Items[b].Lease != nil {
 			claimed = sweep

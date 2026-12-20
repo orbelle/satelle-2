@@ -603,7 +603,6 @@ func TestAC6ImportStateJSONIntoSQLite(t *testing.T) {
 		_ = lockDir(dir, false, func() error { close(held); <-release; return nil })
 	}()
 	<-held
-	start := time.Now()
 	go func() {
 		_, err := MigrateToSQLite(dir)
 		opened <- err
@@ -617,7 +616,7 @@ func TestAC6ImportStateJSONIntoSQLite(t *testing.T) {
 	if err := <-opened; err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("imported %d events (%d bytes) in %v", head.Seq, len(file), time.Since(start)-200*time.Millisecond)
+	t.Logf("imported %d events (%d bytes)", head.Seq, len(file))
 
 	if _, err := os.Stat(filepath.Join(dir, "state.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("state.json still in place: %v", err)
@@ -658,11 +657,9 @@ func TestAC6ImportStateJSONIntoSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	start = time.Now()
 	if err := grantDeveloper(f, "ada"); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("a command on the imported ledger took %v", time.Since(start))
 	if _, err := os.Stat(filepath.Join(dir, "state.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("a write recreated state.json")
 	}

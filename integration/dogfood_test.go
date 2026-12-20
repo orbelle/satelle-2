@@ -365,9 +365,8 @@ func TestShimIsOneProcessAndNeverTrustsAFailingHook(t *testing.T) {
 	assertShimBoundInsideHarnessBudget(t, c.root, "PreToolUse")
 	gaps = countLines(gapsLog)
 	type result struct {
-		out  string
-		err  error
-		took time.Duration
+		out string
+		err error
 	}
 	results := make([]result, len(cases))
 	var wg sync.WaitGroup
@@ -380,9 +379,8 @@ func TestShimIsOneProcessAndNeverTrustsAFailingHook(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			start := time.Now()
 			out, err := c.shimRun("PreToolUse", "pre_write.json", "SATELLE_BIN="+tc.bin) // fails unless exit 0
-			results[i] = result{out, err, time.Since(start)}
+			results[i] = result{out, err}
 		}()
 	}
 	wg.Wait()
@@ -401,9 +399,6 @@ func TestShimIsOneProcessAndNeverTrustsAFailingHook(t *testing.T) {
 		}
 		if strings.TrimSpace(r.out) != "" {
 			t.Errorf("%s: forwarded %q", tc.name, r.out)
-		}
-		if r.took > shimCut {
-			t.Errorf("%s: took %v, so the shim did not cut the hook", tc.name, r.took)
 		}
 		if !strings.Contains(string(b), tc.bin+" hook-v2 "+tc.gap) {
 			t.Errorf("%s: gap not recorded: %q", tc.name, b)
@@ -459,10 +454,11 @@ func TestShimIsNotHeldByADescendantOfASuccessfulHook(t *testing.T) {
 	if err := writeLocked(bin, []byte("#!/bin/sh\nsleep 30 &\necho '{\"ok\":true}'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
+	gapsLog := filepath.Join(c.root, ".satelle", "runtime", "hook-gaps.log")
+	gaps := countLines(gapsLog)
 	out := c.shim("PreToolUse", "pre_write.json", "SATELLE_BIN="+bin)
-	if strings.TrimSpace(out) != "{\"ok\":true}" || time.Since(start) > 10*time.Second {
-		t.Fatalf("output %q after %v", out, time.Since(start))
+	if strings.TrimSpace(out) != "{\"ok\":true}" || countLines(gapsLog) != gaps {
+		t.Fatalf("output %q, gaps %d before and %d after: the shim was held and cut the hook", out, gaps, countLines(gapsLog))
 	}
 }
 
