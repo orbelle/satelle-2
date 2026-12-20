@@ -93,6 +93,10 @@ func DrySweep(s *factory.State, pol *policy.Policy, now time.Time) ([]string, er
 				running[sel.Chosen]++
 				out = append(out, line+"would dispatch "+sel.Chosen+" ("+sel.Why+")")
 			}
+		case st.Action == "run" && st.Actions != "":
+			out = append(out, line+"would dispatch GitHub Actions workflow "+st.Actions+" on "+short(factory.ItemCommit(it))+" and wait for its run")
+		case st.Action == "update":
+			out = append(out, line+"would wait for every joined worker to report "+short(factory.ItemCommit(it)))
 		case st.Action != "":
 			out = append(out, line+"would perform action "+st.Action)
 		case st.Wait != "":

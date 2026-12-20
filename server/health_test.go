@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -196,6 +197,17 @@ func TestAC2HealthzOnAVolumeNamesTheBuild(t *testing.T) {
 	}
 	if resp, _ := e.get(server.HealthzPath, nil); resp.Header.Get("Content-Type") != "application/json" || resp.Header.Get("Cache-Control") != "no-store" {
 		t.Errorf("AC2: /healthz headers %v", resp.Header)
+	}
+}
+
+func TestAC2HealthzNamesTheCommitAndCommandSetInItsHeaders(t *testing.T) {
+	e := newEnv(t, volume(t), withBuild)
+	resp, _ := e.get(server.HealthzPath, nil)
+	if got := resp.Header.Get(server.CommitHeader); got != healthCommit {
+		t.Fatalf("AC2: /healthz names commit %q in %s, not %s", got, server.CommitHeader, healthCommit)
+	}
+	if got := resp.Header.Get(server.CommandsHeader); got != strconv.Itoa(hub.CommandSet) {
+		t.Fatalf("AC2: /healthz names command set %q in %s, not %d", got, server.CommandsHeader, hub.CommandSet)
 	}
 }
 

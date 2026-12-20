@@ -20,6 +20,7 @@ type DriverReport struct {
 	Host         string
 	Holder       string
 	Version      string `json:",omitempty"`
+	Commit       string `json:",omitempty"`
 	MaxParallel  int
 	MaxReviewers int             `json:",omitempty"`
 	Ready        bool            `json:",omitempty"`
@@ -148,8 +149,8 @@ func (r *DriverReport) live(now int64) bool {
 
 func (s *State) ReportDue(host string, c DriverClaim, now int64) bool {
 	r := s.Drivers[host]
-	return r == nil || c.MaxParallel == nil || r.Version != c.Version || r.MaxParallel != *c.MaxParallel || r.MaxReviewers != c.MaxReviewers || r.Ready != c.Ready || r.Admission.shape() != c.Admission.shape() ||
-		r.Pending != c.Pending || !slices.Equal(r.Checking, c.Checking) || !SameAgents(r.Agents, c.HostAgents) || !maps.Equal(r.Programs, c.Programs) || now-r.At >= HostReportEvery.Milliseconds()
+	return r == nil || c.MaxParallel == nil || r.MaxParallel != *c.MaxParallel || r.MaxReviewers != c.MaxReviewers || r.Ready != c.Ready || r.Admission.shape() != c.Admission.shape() ||
+		r.Pending != c.Pending || !slices.Equal(r.Checking, c.Checking) || r.Version != c.Version || r.Commit != c.Commit || !SameAgents(r.Agents, c.HostAgents) || !maps.Equal(r.Programs, c.Programs) || now-r.At >= HostReportEvery.Milliseconds()
 }
 
 func SameAgents(a, b []ReportedAgent) bool {
@@ -255,13 +256,16 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		if c.Admission.Set() {
 			admission = c.Admission
 		}
-		r := &DriverReport{Host: c.Host, Holder: actor, Version: c.Version, MaxParallel: limit, MaxReviewers: c.MaxReviewers, Ready: c.Ready, Admission: admission,
+		r := &DriverReport{Host: c.Host, Holder: actor, Version: c.Version, Commit: c.Commit, MaxParallel: limit, MaxReviewers: c.MaxReviewers, Ready: c.Ready, Admission: admission,
 			Pending: c.Pending, Checking: slices.Clone(c.Checking), Pressure: c.Pressure, Agents: slices.Clone(c.HostAgents), Programs: maps.Clone(c.Programs), At: f.now().UnixMilli()}
 		if s.Drivers == nil {
 			s.Drivers = map[string]*DriverReport{}
 		}
 		s.Drivers[c.Host] = r
 		evidence := map[string]any{"host": c.Host, "max_parallel": limit, "ready": c.Ready, "pending": c.Pending, "checking": c.Checking}
+		if c.Version != "" || c.Commit != "" {
+			evidence["version"], evidence["commit"] = c.Version, c.Commit
+		}
 		if admission != nil {
 			evidence["admission"] = admission
 		}

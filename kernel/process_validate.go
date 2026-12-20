@@ -148,9 +148,22 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 		}
 		out = append(out, diagnoseBuildSupport(file, name, loc, st)...)
 		out = append(out, p.diagnoseSettle(file, name, loc, st)...)
+		switch {
+		case st.Action == "run" && st.Actions != "":
+			out = append(out, diagnoseDispatch(file, name, loc, f, st)...)
+		case st.Action == "update":
+			out = append(out, diagnoseUpdate(file, name, loc, f, st)...)
+		case st.Actions != "":
+			out = append(out, diagnostic(file, loc+".actions",
+				fmt.Sprintf("station %q names GitHub Actions workflow %q but its action is %q, not run", name, st.Actions, st.Action),
+				"only a run station dispatches a GitHub Actions workflow; nothing would dispatch it here",
+				"set action = \"run\" on the station, or remove actions"))
+		}
 		switch st.Action {
 		case "run":
-			out = append(out, diagnoseRun(file, name, loc, f, st)...)
+			if st.Actions == "" {
+				out = append(out, diagnoseRun(file, name, loc, f, st)...)
+			}
 		case "land":
 			out = append(out, diagnoseLandNext(file, name, loc, f, st)...)
 		}
@@ -284,7 +297,7 @@ func diagnoseRebase(file, name, loc string, st Station) Diagnostics {
 // person's satelle land), rebase (the driver merges the member's main into
 // the story branch before review) and the train's select, merge, isolate,
 // land and run (a post-land command), which satelle serve performs (SPEC 14).
-var BuiltActions = []string{"apply", "rebase", "select", "merge", "isolate", "land", "run"}
+var BuiltActions = []string{"apply", "rebase", "select", "merge", "isolate", "land", "run", "update"}
 
 // postLand is the set of stations on f's normal path after its first land
 // station: where a post-land command station (action = "run") may stand.
@@ -349,6 +362,46 @@ func diagnoseRun(file, name, loc string, f Flow, st Station) Diagnostics {
 			fmt.Sprintf("post-land station %q must be followed by another post-land station or the terminal station, not %q", name, st.Next),
 			"a landed candidate would be sent back into the train",
 			"name the terminal station (such as done) or another post-land station as next"))
+	}
+	return out
+}
+
+func diagnoseDispatch(file, name, loc string, f Flow, st Station) Diagnostics {
+	var out Diagnostics
+	if strings.ContainsAny(st.Actions, " \t\n;&|`$") {
+		out = append(out, diagnostic(file, loc+".actions",
+			fmt.Sprintf("run station %q names GitHub Actions workflow %q, which is not one workflow name or file", name, st.Actions),
+			"the primary cannot dispatch it",
+			"name the workflow's file (such as regression.yml) or its name"))
+	}
+	if st.Command != "" || st.Performed() || st.Worktree || st.Skill != "" || len(st.Gates) > 0 || st.Extract != "" || st.Settle != "" {
+		out = append(out, diagnostic(file, loc+".action",
+			fmt.Sprintf("run station %q dispatches GitHub Actions workflow %q and takes no command, agent, task, skill, worktree, gates, extract or settle", name, st.Actions),
+			"the primary dispatches the workflow and records its run as the station's gate result; anything else would never run",
+			"remove them from the station"))
+	}
+	if _, ok := f.Stations[st.Next]; st.Next == "" || !ok {
+		out = append(out, diagnostic(file, loc+".next",
+			fmt.Sprintf("run station %q names no declared next station (%q)", name, st.Next),
+			"a passing run has nowhere to move the item",
+			"name the station the item moves to once the run concludes success"))
+	}
+	return out
+}
+
+func diagnoseUpdate(file, name, loc string, f Flow, st Station) Diagnostics {
+	var out Diagnostics
+	if st.Command != "" || st.Performed() || st.Worktree || st.Skill != "" || len(st.Gates) > 0 || st.Extract != "" || st.Settle != "" {
+		out = append(out, diagnostic(file, loc+".action",
+			fmt.Sprintf("update station %q takes no command, agent, task, skill, worktree, gates, extract or settle", name),
+			"every joined worker updates itself there between sweeps; anything else would never run",
+			"remove them from the station"))
+	}
+	if _, ok := f.Stations[st.Next]; st.Next == "" || !ok {
+		out = append(out, diagnostic(file, loc+".next",
+			fmt.Sprintf("update station %q names no declared next station (%q)", name, st.Next),
+			"an item every worker has updated to has nowhere to move",
+			"name the station the item moves to once every joined worker reports the published version"))
 	}
 	return out
 }

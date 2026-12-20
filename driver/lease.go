@@ -259,7 +259,7 @@ func (d *Driver) renewDue() (time.Time, bool) {
 }
 
 func (d *Driver) fetchPresented(it *factory.Item, revision string) {
-	if it.Git == nil || it.Git.Branch == "" || revision == "" {
+	if revision == "" || it.Git != nil && it.Git.Branch == "" || it.Git == nil && it.Revision == "" {
 		return
 	}
 	repo, err := gate.Checkout(d.Control, it.Member)
@@ -267,6 +267,12 @@ func (d *Driver) fetchPresented(it *factory.Item, revision string) {
 		return
 	}
 	if _, err := gitx.Commit(repo, revision); err == nil {
+		return
+	}
+	if it.Git == nil {
+		if _, err := gitx.Run(repo, "fetch", "--quiet", "--no-tags", "origin"); err != nil {
+			d.logf("%s: fetch of origin for its gates on %s: %v", it.ID, short(revision), err)
+		}
 		return
 	}
 	branch := it.Git.Branch

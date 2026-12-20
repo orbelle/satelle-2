@@ -7,7 +7,19 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/policy"
 )
+
+func scheduleMember(s *factory.State, sch kernel.Schedule) string {
+	if sch.Member != "" || len(s.Policy.Members) != 1 {
+		return sch.Member
+	}
+	for name := range s.Policy.Members {
+		return name
+	}
+	return ""
+}
 
 type TaskLedger interface {
 	RunTask(actor string, d factory.TaskDue) (*factory.Item, error)
@@ -16,12 +28,12 @@ type TaskLedger interface {
 var _ = registerSweepPass(sweepPass{Name: "tasks", New: func(d *Driver) func(context.Context, sweepStep) {
 	return func(_ context.Context, step sweepStep) {
 		if step.Primary {
-			d.sweepTasks(step.State)
+			d.sweepTasks(step.State, step.Policy)
 		}
 	}
 }})
 
-func (d *Driver) sweepTasks(s *factory.State) {
+func (d *Driver) sweepTasks(s *factory.State, pol *policy.Policy) {
 	if s == nil || s.Policy == nil || len(s.Policy.Schedules) == 0 {
 		return
 	}
@@ -40,7 +52,19 @@ func (d *Driver) sweepTasks(s *factory.State) {
 		if s.Items[factory.TaskRunID(s.Prefix(flow.Kind), task, due)] != nil {
 			continue
 		}
-		it, err := l.RunTask(driverActor, factory.TaskDue{Task: task, Due: due.UnixMilli()})
+		run := factory.TaskDue{Task: task, Due: due.UnixMilli()}
+		if sch.Moved {
+			tip, err := d.movedTip(pol, scheduleMember(s, sch))
+			if err != nil {
+				d.logf("task %s: %v", task, err)
+				continue
+			}
+			if s.MovedSince(task, tip) != nil {
+				continue
+			}
+			run.Revision = tip
+		}
+		it, err := l.RunTask(driverActor, run)
 		switch {
 		case factory.TaskRunExists(err):
 			continue

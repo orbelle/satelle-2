@@ -12,8 +12,10 @@ in files (workflows, gates.toml, kinds, skills, principles, scripts, requests.to
 what satelle pack add will copy into .satelle/. Every pack also carries satelle.toml and agents.toml, which are
 EXAMPLE FILES, never installed and never overwriting yours: satelle.toml shows the member commands the workflows
 need, and agents.toml shows agents a roster may name (release-train's lists gemini and grok as an illustrative
-objective-review roster). Each starts with an "EXAMPLE FILE, not an installation target" header; merge what you
-need into your own .satelle/satelle.toml and .satelle/agents.toml by hand, declaring only agents you run.
+objective-review roster). A pack whose stations dispatch no agent (publish) ships no agents.toml. An example that
+carries comments starts with an "EXAMPLE FILE, not an installation target" header; one without comments (publish's
+satelle.toml) is an example because pack.toml's files does not list it. Merge what you need into your own
+.satelle/satelle.toml and .satelle/agents.toml by hand, declaring only agents you run.
 
 Reference packs embedded as examples in this repository (none can be installed with satelle pack add yet):
 
@@ -21,6 +23,7 @@ Reference packs embedded as examples in this repository (none can be installed w
     andon             request policies, risk-approval among them, and the screener (validates clean; satelle help andon)
     jidoka-delivery   backlog -> code -> unit -> update -> pr -> approval: assessed at backlog, riskelle's report at pr (requires kaikaku; plan is not built yet, and pr opens no pull request)
     release-train     approved stories -> one candidate -> integration -> fast-forward land (validates clean; satelle help release)
+    publish           main's tip, when it moved -> regression (the Regression run) -> publish (the Release run) -> verify (every server machine's /healthz) -> update (every joined worker): publishing as a workflow, never agent commands (requires jidoka-delivery; satelle help workflows, PUBLISHING AS A WORKFLOW)
     recovery          a stopped factory's blocker-breaker: code -> verify -> review -> present, run by satelle serve --recovery without the hub (requires jidoka-delivery; satelle help workflows, RECOVERY)
 
 Planned (not embedded in this build): starter (code -> approval -> done).
