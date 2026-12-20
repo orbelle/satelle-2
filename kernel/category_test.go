@@ -58,6 +58,18 @@ func TestAC2StationsWithoutACategoryTakeTheirActionsDefaultAndValidateReportsThe
 			}
 		}
 	}
+	substrate := Flow{Name: "substrate", Kind: "story", Prefix: "sto", Version: 1, Start: "propose", Stations: map[string]Station{
+		"propose": {Agent: "claude", Role: "developer", Next: "land"},
+		"land":    {Command: "land", Next: "apply"},
+		"apply":   {Action: "apply", Next: "done"},
+		"check":   {Command: "check", Next: "done"},
+		"done":    {Terminal: true},
+	}}
+	for station, category := range map[string]string{"propose": "plan", "land": "release", "apply": "release", "check": "test", "done": "release"} {
+		if got := substrate.Category(station); got != category {
+			t.Errorf("AC2: substrate/%s takes %q, want %q", station, got, category)
+		}
+	}
 	p := Process{Workflows: map[string]Flow{"delivery": delivery, "release": train}}
 	var advisories []Diagnostic
 	for _, d := range p.Diagnose(nil) {

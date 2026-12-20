@@ -42,8 +42,8 @@ FORMAT
 Flow categories: satelle status, satelle tui (Flow view) and the factory page show flow as one row per category in
 that fixed order, with its items and load, each expanding to its stations in route order; a release train's
 candidates count under their station's category. A station that declares no category takes its action's default:
-select approved, merge merge, isolate integration test, land, run and apply release, rebase test; else terminal or
-command land release, a wait approved, an agent with a worktree code, an agent without one plan, the start station
+select approved, merge merge, isolate integration test, land, run and apply release, rebase test; else a terminal
+station, or a command station whose next station applies, release, a wait approved, an agent with a worktree code, an agent without one plan, the start station
 backlog, any other test. validate reports the defaults as one default-category advisory per workflow.
 
 Which workflow a new story goes on (satelle.toml, read from the applied policy, never the working tree):
