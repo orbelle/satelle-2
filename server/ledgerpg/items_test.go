@@ -2,11 +2,9 @@ package ledgerpg
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -132,22 +130,13 @@ func TestACommitOntoAWholeStateRewritesTheRowsFromIt(t *testing.T) {
 	}
 }
 
-// commandCost is what a run of commands cost the hub's process and the
-// database: CPU (user and system) of this process and WAL bytes, per
-// command.
+// commandCost is what a run of commands cost: CPU of this process, as the
+// span given measures it (zero outside the perf build), and WAL bytes and
+// bytes of state rows written, per command.
 type commandCost struct {
 	items       int
 	cpu         time.Duration
 	wal, stored float64
-}
-
-func cpuTime(t *testing.T) time.Duration {
-	t.Helper()
-	var ru syscall.Rusage
-	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err != nil {
-		t.Fatal(err)
-	}
-	return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
 }
 
 func walLSN(t *testing.T, db *DB) string {
@@ -201,8 +190,9 @@ func seedItems(t *testing.T, store *Store, f *factory.Factory, n int) []string {
 
 // measureCommands runs the same 100 commands on a factory of n items held
 // by a hub's cached ledger on Postgres: tags added to and removed from ten
-// stories, and ten stories raised. It returns their cost per command.
-func measureCommands(t *testing.T, n int) commandCost {
+// stories, and ten stories raised. cpu measures the CPU of a span (nil:
+// none). It returns their cost per command.
+func measureCommands(t *testing.T, n int, cpu func(func()) time.Duration) commandCost {
 	t.Helper()
 	db, _ := newDB(t)
 	store, f := initFactory(t, db)
@@ -218,73 +208,49 @@ func measureCommands(t *testing.T, n int) commandCost {
 		t.Fatal(err)
 	}
 	_, _ = db.pool.Exec(c, "CHECKPOINT") // the same full-page writes after it in both runs, where the role may
-	from, cpu := walLSN(t, db), cpuTime(t)
-	stored := store.StateBytes()
+	from := walLSN(t, db)
 	var written int64
 	const commands = 100
-	for k := range commands {
-		var err error
-		switch {
-		case k%10 == 9:
-			_, err = hosted.NewStory("bob", factory.StoryFile{Title: fmt.Sprintf("Raised %d", k)})
-		case (k/10)%2 == 0:
-			_, err = hosted.TagStory("bob", ids[1+k%10], []string{fmt.Sprintf("load-%d", k/20)}, nil)
-		default:
-			_, err = hosted.TagStory("bob", ids[1+k%10], nil, []string{fmt.Sprintf("load-%d", k/20)})
+	run := func() {
+		for k := range commands {
+			var err error
+			switch {
+			case k%10 == 9:
+				_, err = hosted.NewStory("bob", factory.StoryFile{Title: fmt.Sprintf("Raised %d", k)})
+			case (k/10)%2 == 0:
+				_, err = hosted.TagStory("bob", ids[1+k%10], []string{fmt.Sprintf("load-%d", k/20)}, nil)
+			default:
+				_, err = hosted.TagStory("bob", ids[1+k%10], nil, []string{fmt.Sprintf("load-%d", k/20)})
+			}
+			if err != nil {
+				t.Fatalf("command %d at %d items: %v", k, n, err)
+			}
+			written += store.lastWrite.Load()
 		}
-		if err != nil {
-			t.Fatalf("command %d at %d items: %v", k, n, err)
-		}
-		written += store.lastWrite.Load()
 	}
-	spent := cpuTime(t) - cpu
+	var spent time.Duration
+	if cpu == nil {
+		run()
+	} else {
+		spent = cpu(run)
+	}
 	var wal float64
 	if err := db.pool.QueryRow(c, `SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(), $1::pg_lsn)`, from).Scan(&wal); err != nil {
 		t.Fatal(err)
 	}
 	cost := commandCost{items: n, cpu: spent / commands, wal: wal / commands, stored: float64(written) / commands}
-	t.Logf("%d items (state %d bytes): %v CPU, %.0f bytes of WAL and %.0f bytes of rows written per command", n, stored, cost.cpu, cost.wal, cost.stored)
+	t.Logf("%d items (state %d bytes): %.0f bytes of WAL and %.0f bytes of rows written per command", n, store.StateBytes(), cost.wal, cost.stored)
 	return cost
 }
 
-// manifestHash is the CPU of hashing a seal 2 manifest of n entries once,
-// as every commit does (factory.sealOver): one line of an ID and two
-// digests per item, after a header that changes with every head, so no
-// part of it can be kept from one commit to the next.
-func manifestHash(t *testing.T, n int) time.Duration {
-	t.Helper()
-	m := make(factory.Manifest, n)
-	ids := make([]string, n)
-	for i := range n {
-		ids[i] = fmt.Sprintf("sto_%08x", i)
-		m[ids[i]] = factory.ItemDigests{Item: fmt.Sprintf("sha256:%064x", i), Stub: fmt.Sprintf("sha256:%064x", n+i)}
-	}
-	best := time.Duration(1 << 62)
-	for range 5 {
-		start := cpuTime(t)
-		h := sha256.New()
-		var line []byte
-		for _, id := range ids {
-			e := m[id]
-			line = append(append(append(append(append(append(line[:0], id...), ' '), e.Item...), ' '), e.Stub...), '\n')
-			h.Write(line)
-		}
-		h.Sum(nil)
-		best = min(best, cpuTime(t)-start)
-	}
-	return best
-}
-
-// The cost gate's scale invariance (story sto_01d454b7, AC1 and AC3): the
-// same 100 commands on a factory of 500 items and of 20,000 write the same
-// bytes per command, within 1.5 times (a commit writes the items it
-// changed, not the state), and cost the same CPU within 1.5 times apart
-// from hashing the seal 2 manifest once per commit, the one per-item term
-// left: the seal still covers the whole state, and seal 2 hashes the
-// manifest after the header, which changes with every head.
-func TestTheSameCommandsCostTheSameAt500And20000Items(t *testing.T) {
-	small := measureCommands(t, 500)
-	large := measureCommands(t, 20000)
+// The cost gate's scale invariance in bytes (story sto_01d454b7, AC1 and
+// AC3): the same 100 commands on a factory of 500 items and of 20,000
+// write the same bytes per command, within 1.5 times: a commit writes the
+// items it changed, not the state. Its CPU is gated in the perf build
+// (items_perf_test.go).
+func TestTheSameCommandsWriteTheSameBytesAt500And20000Items(t *testing.T) {
+	small := measureCommands(t, 500, nil)
+	large := measureCommands(t, 20000, nil)
 	for _, m := range []struct {
 		what         string
 		small, large float64
@@ -295,10 +261,5 @@ func TestTheSameCommandsCostTheSameAt500And20000Items(t *testing.T) {
 		if m.large > 1.5*m.small {
 			t.Errorf("AC1, AC3: %s per command is %.0f at %d items, %.2f times the %.0f at %d items (at most 1.5)", m.what, m.large, large.items, m.large/m.small, m.small, small.items)
 		}
-	}
-	seal := manifestHash(t, large.items) - manifestHash(t, small.items)
-	t.Logf("CPU per command: %.2f times at %d items; hashing the seal 2 manifest once costs %v more at %d items than at %d", float64(large.cpu)/float64(small.cpu), large.items, seal, large.items, small.items)
-	if bound := time.Duration(1.5*float64(small.cpu)) + 2*seal; large.cpu > bound {
-		t.Errorf("AC3: CPU per command is %v at %d items, over %v: 1.5 times the %v at %d items and twice the %v of hashing the larger manifest once more; something else re-encodes or scans every item", large.cpu, large.items, bound, small.cpu, small.items, seal)
 	}
 }
