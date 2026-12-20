@@ -313,7 +313,7 @@ func (p *factoryPages) home(w http.ResponseWriter, slug string, s *factory.State
 
 func (p *factoryPages) stories(w http.ResponseWriter, r *http.Request, slug string, s *factory.State, principal string, stale error) {
 	now := time.Now()
-	q, err := frame.ParseQuery(r.URL.Query(), principal)
+	q, err := frame.ParseQuery(web.FilterQuery(r.URL.Query()), principal)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
