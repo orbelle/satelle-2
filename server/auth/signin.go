@@ -13,7 +13,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
@@ -138,19 +137,16 @@ type SignIn struct {
 	DeviceInterval time.Duration
 	Clients        *ClientFetcher
 	Factories      func(account string) ([]string, error)
-
-	mu            sync.Mutex
-	flows         map[string]flow
-	consents      map[string]pendingConsent
-	registrations map[string][]time.Time
 }
 
 type flow struct {
-	verifier, nonce  string
-	started, expires time.Time
-	cli              *cliRequest // a CLI /oauth/authorize flow, or nil for the browser
-	next             string      // where a browser sign-in returns, as ReturnPath keeps it
-	mcp              *mcpRequest
+	Verifier string      `json:"verifier"`
+	Nonce    string      `json:"nonce"`
+	Started  time.Time   `json:"started"`
+	Expires  time.Time   `json:"expires"`
+	CLI      *cliRequest `json:"cli,omitempty"`
+	Next     string      `json:"next,omitempty"`
+	MCP      *mcpRequest `json:"mcp,omitempty"`
 }
 
 func (s *SignIn) now() time.Time {
@@ -287,7 +283,7 @@ func (s *SignIn) start(w http.ResponseWriter, r *http.Request, cli *cliRequest) 
 }
 
 func (s *SignIn) startNext(w http.ResponseWriter, r *http.Request, cli *cliRequest, next string) {
-	s.startFlow(w, r, flow{cli: cli, next: next})
+	s.startFlow(w, r, flow{CLI: cli, Next: next})
 }
 
 func (s *SignIn) startFlow(w http.ResponseWriter, r *http.Request, f flow) {
@@ -306,18 +302,12 @@ func (s *SignIn) startFlow(w http.ResponseWriter, r *http.Request, f flow) {
 	}
 	state, verifier, nonce := parts[0], parts[1], parts[2]
 	now := s.now()
-	s.mu.Lock()
-	if s.flows == nil {
-		s.flows = map[string]flow{}
+	f.Verifier, f.Nonce, f.Started, f.Expires = verifier, nonce, now, now.Add(FlowTTL)
+	if err := s.Store.PutNote(NoteFlow, stateKey(state), f, f.Expires, now); err != nil {
+		s.logf("sign-in unavailable: keep the flow: %v", err)
+		http.Error(w, "sign-in unavailable", http.StatusInternalServerError)
+		return
 	}
-	for k, f := range s.flows {
-		if !now.Before(f.expires) {
-			delete(s.flows, k)
-		}
-	}
-	f.verifier, f.nonce, f.started, f.expires = verifier, nonce, now, now.Add(FlowTTL)
-	s.flows[stateKey(state)] = f
-	s.mu.Unlock()
 	challenge := sha256.Sum256([]byte(verifier))
 	q := url.Values{
 		"response_type":         {"code"},
@@ -341,11 +331,12 @@ func (s *SignIn) startFlow(w http.ResponseWriter, r *http.Request, f flow) {
 
 // take removes and returns the flow of state: a state is used at most once.
 func (s *SignIn) take(state string) (flow, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	k := stateKey(state)
-	f, ok := s.flows[k]
-	delete(s.flows, k)
+	var f flow
+	ok, err := s.Store.TakeNote(NoteFlow, stateKey(state), &f, time.Time{})
+	if err != nil {
+		s.logf("sign-in: read the flow: %v", err)
+		return flow{}, false
+	}
 	return f, ok
 }
 
@@ -390,11 +381,11 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 		fail("unknown or already used state")
 		return
 	}
-	if !s.now().Before(f.expires) {
+	if !s.now().Before(f.Expires) {
 		fail("expired state")
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(cookieVerifier), []byte(f.verifier)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(cookieVerifier), []byte(f.Verifier)) != 1 {
 		fail("flow cookie does not match its sign-in")
 		return
 	}
@@ -414,12 +405,12 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 		fail("missing code")
 		return
 	}
-	raw, err := s.RP.Exchange(r.Context(), code, f.verifier, s.redirectURI())
+	raw, err := s.RP.Exchange(r.Context(), code, f.Verifier, s.redirectURI())
 	if err != nil {
 		fail(err.Error())
 		return
 	}
-	claims, err := s.RP.Verify(r.Context(), raw, f.nonce, f.started)
+	claims, err := s.RP.Verify(r.Context(), raw, f.Nonce, f.Started)
 	if err != nil {
 		fail(err.Error())
 		return
@@ -438,12 +429,12 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "sign-in failed", http.StatusInternalServerError)
 		return
 	}
-	if f.cli != nil {
-		s.finishCLI(w, r, acct, f.cli)
+	if f.CLI != nil {
+		s.finishCLI(w, r, acct, f.CLI)
 		return
 	}
-	if f.mcp != nil {
-		s.finishMCP(w, r, acct, f.mcp)
+	if f.MCP != nil {
+		s.finishMCP(w, r, acct, f.MCP)
 		return
 	}
 	session, err := s.Store.StartSession(acct.Key())
@@ -456,7 +447,7 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 		Name: SessionCookie, Value: session, Path: "/",
 		MaxAge: int(SessionTTL / time.Second), HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
-	http.Redirect(w, r, ReturnPath(f.next), http.StatusSeeOther)
+	http.Redirect(w, r, ReturnPath(f.Next), http.StatusSeeOther)
 }
 
 // checkIss applies RFC 9207 section 2.4 to the callback's iss parameters
