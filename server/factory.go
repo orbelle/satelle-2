@@ -58,7 +58,6 @@ type factoryPages struct {
 	slug   string
 	poll   time.Duration
 	index  *frame.Index
-	chain  chainChecks
 }
 
 func (p *factoryPages) prime(logger interface{ Printf(string, ...any) }) {

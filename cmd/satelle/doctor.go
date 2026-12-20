@@ -258,6 +258,10 @@ func reportUpgrade(w io.Writer, repo string, pol *policy.Policy) {
 	case err != nil && reloads:
 		fmt.Fprintln(w, "upgrade: [driver] reload lists binary but no satelle serve has recorded itself here (runtime/driver.json); rollback cannot be checked")
 	case err != nil:
+	case rt.NoReload && reloads:
+		fmt.Fprintf(w, "upgrade: satelle serve (pid %d) runs %s with no binary reload (a joined serve follows its hub), so [driver] reload does not move it and rollback does not apply: it runs its build until it starts again\n",
+			rt.PID, rt.Path)
+	case rt.NoReload:
 	case rt.Rollback != "":
 		fmt.Fprintf(w, "upgrade: %s\n", rt.Rollback)
 	case reloads && rt.Path != "":
