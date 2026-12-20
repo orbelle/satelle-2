@@ -1,8 +1,8 @@
 # Hub image contract and hosting runbook
 
 One hosted writer serves many replicas. This repository (`orbelle/satelle-2`)
-defines the container images (the root `Dockerfile` and
-`satelle-server.Dockerfile`) and deploys nothing; infrastructure
+defines the container images (the root `Dockerfile`, `satelle-hub.Dockerfile`
+and `satelle-server.Dockerfile`) and deploys nothing; infrastructure
 (`satelle-2-infra` for the hosted server, or your own host) builds and pins the
 image and owns runtime configuration, volumes, public addresses, TLS
 termination, secrets, every deploy, backups, and teardown.
@@ -25,16 +25,44 @@ Hosted names that would collide with 1.x, which still owns `satelle-server`
 server's Fly app and its image are `satelle-2-server`
 (`registry.fly.io/satelle-2-server`), and no GHCR image is pushed for it.
 
-**One public surface** (owner decision, December 2026): the server
-(`satelle-server`, which the owner also calls satelle-2-server) is the only
-public surface of a hosted factory. Every client request (`satelle sync`,
-`status`, `tui`, `login`) goes to it; it authenticates and then serves the hub
-protocol. The hub is not exposed on its own: today it is embedded in the
-server's process (one writer); if it is ever split into its own process, it
-listens only on the private network and accepts only the server. `satelle hub
+**Two binaries from one repository** (the owner's ruling, 2026-12-20): the
+hub and the server are built and deployed apart, so a web change never
+restarts the hub and each scales on its own.
+
+- `satelle-hub` (`cmd/satelle-hub`, `satelle-hub.Dockerfile`) serves the
+  workers' `/v1/` protocol, `/healthz` and its build information
+  (`GET /v1/info`, named `satelle-hub`) and nothing else: every other path
+  answers `404`. It takes the flags of `satelle-server serve` but
+  `--import-auth-files`, and reads `SATELLE_SERVER_BASE_URL` (the server's
+  origin, which invitations made over `/v1` name), `SATELLE_SERVER_DATABASE_URL`,
+  `SATELLE_SERVER_FACTORY` and `SATELLE_SERVER_BLOB_BUCKET` and
+  `SATELLE_SERVER_BLOB_ENDPOINT`. It needs no OpenID Connect or owner setting
+  and binds no owner: the server's sign-in binds it, and the hub reads the
+  binding.
+- `satelle-server` (`cmd/satelle-server`, `satelle-server.Dockerfile`) serves
+  the web pages, sign-in, the OAuth authorization server (`satelle login`,
+  device login, lease credential exchange, token refresh), invitations and
+  MCP, and `/v1` for clients that still name it.
+- Both read the same volume or the same `SATELLE_SERVER_DATABASE_URL`, so a
+  token the server issued (browser sign-in, `satelle login`, device login) is
+  accepted by the hub. With the server stopped, workers' sync, commands and
+  claims through the hub go on; a new session's lease credential and a token
+  refresh wait for the server.
+- Each binary has its own image and version line, stamped by
+  `scripts/build-satelle-hub.sh` and `scripts/build-satelle-server.sh` with the
+  release version and commit of the one commit they are built from:
+  `satelle-hub version 2.2.107 commit <full SHA>` beside
+  `satelle-server version 2.2.107 commit <full SHA>`.
+
+**The public surface** (owner decision, December 2026, amended by the split
+above): `satelle login` and every browser go to the server (`satelle-server`,
+which the owner also calls satelle-2-server), the issuer of every token.
+The hub protocol is served by satelle-hub, which workers reach with those
+tokens, and still by the server for clients that name it; both write the one
+ledger through the same store (the volume's lock or Postgres). `satelle hub
 serve` with token files remains for local and self-hosted use and is never the
-hosted surface. The hosted image and the hosted Fly app are the server's, not
-a hub's.
+hosted surface. Where satelle-hub runs and which address workers use are
+infrastructure's (satelle-2-infra).
 
 **The factory at the server** (SPEC 17.4.1): a signed-in browser is sent
 from `/` to `/f`, which lists the factory the account is bound in (its slug,
@@ -230,7 +258,12 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
 
 ### Image and tags
 
-- **Token-file hub image** (`satelle-hub`; local and self-hosted, not the
+- **Hub image (sign-in mode):** `satelle-hub`, built from
+  `satelle-hub.Dockerfile` (`scratch`, plus the builder's CA roots for a blob
+  bucket over HTTPS) by `scripts/build-satelle-hub.sh`, stamped like the server
+  image, with `ENTRYPOINT ["/satelle-hub", "serve"]` and the same default
+  command and user.
+- **Token-file hub image** (`satelle hub serve`; local and self-hosted, not the
   hosted surface, see above): built from the root `Dockerfile` by whoever
   hosts it (`docker build .`); no workflow in this repository builds or
   publishes it. It is distinct from `satelle`, the CLI, and `satelle-server`,
@@ -238,11 +271,13 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   `orbelle/satelle-2` and tag it with the commit SHA and, if you like, the
   version.
 - **Version:** `satelle-hub.version` in `.version` holds the line
-  (`MAJOR.MINOR`); the hub image stamps `MAJOR.MINOR.0-dev` as
-  `main.Version`, while `make build`, published releases and the server
-  image stamp `MAJOR.MINOR.N` (docs/RUN.md, Version numbering). The server
-  has no version line of its own: it is the release version of the commit
-  it is built from.
+  (`MAJOR.MINOR`). The sign-in-mode hub image (`satelle-hub.Dockerfile`, by
+  `scripts/build-satelle-hub.sh`), the server image
+  (`satelle-server.Dockerfile`, by `scripts/build-satelle-server.sh`),
+  `make build` and published releases stamp `MAJOR.MINOR.N`, the release
+  version of the commit they are built from (docs/RUN.md, Version
+  numbering). Only the token-file hub image built from the root
+  `Dockerfile` stamps `MAJOR.MINOR.0-dev` as `main.Version`.
 - **Build:** static Linux binary (`CGO_ENABLED=0`) in a `scratch` image.
 - **Server image (hosted, sign-in mode):** built from `satelle-server.Dockerfile`
   (also `scratch`, plus the builder's CA roots at
@@ -265,8 +300,9 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
 ### Process, user, and flags
 
 - **User:** non-root UID/GID `10001:10001`.
-- **Entrypoint:** `["/satelle", "hub", "serve"]` (`satelle-hub`, token-file
-  mode); `["/satelle-server", "serve"]` (`satelle-server`, sign-in mode), with the
+- **Entrypoint:** `["/satelle", "hub", "serve"]` (token-file mode);
+  `["/satelle-hub", "serve"]` (`satelle-hub`, sign-in mode) and
+  `["/satelle-server", "serve"]` (`satelle-server`, sign-in mode), with the
   same flags.
 - **Default command (proxy mode):**
   `["--behind-proxy", "--addr", "private:8080", "--data", "/data"]`
@@ -337,7 +373,8 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
 
 - **Path:** `GET /v1/info`
 - **Response:** unauthenticated HTTP `200 OK` with JSON
-  `{"name":"satelle-server","version":"2.2.107","commit":"<full SHA>"}`. A
+  `{"name":"satelle-server","version":"2.2.107","commit":"<full SHA>"}`, and
+  at satelle-hub the same with `"name":"satelle-hub"`. A
   build without a version answers `"version":"dev"`, and `commit` is left out
   when the build does not know it.
 - **Footer:** every server page's footer shows the same build, as
