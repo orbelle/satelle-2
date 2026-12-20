@@ -224,6 +224,54 @@ func (s *Store) loadRows(c context.Context, id string) (factory.Head, *factory.S
 	return head, st, nil
 }
 
+// LoadItemRows reads, in one snapshot, the head, its header and the rows of
+// the items named (factory.ItemRowReader): a held state drops a
+// transaction's changes by reading these again, not every item. A head
+// still kept whole is refused, so the caller loads it whole.
+func (s *Store) LoadItemRows(ids []string) (factory.Head, []byte, []factory.ItemRow, error) {
+	id, err := s.ready()
+	if err != nil {
+		return factory.Head{}, nil, nil, err
+	}
+	c, cancel := ctx()
+	defer cancel()
+	tx, err := s.db.pool.BeginTx(c, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return factory.Head{}, nil, nil, s.db.fail("load the head of "+id, err)
+	}
+	defer tx.Rollback(c)
+	var head factory.Head
+	var whole, header []byte
+	err = tx.QueryRow(c, `SELECT seq, hash, state, header FROM hub_heads WHERE factory = $1`, id).Scan(&head.Seq, &head.Hash, &whole, &header)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return factory.Head{}, nil, nil, ErrNoLedger
+	case err != nil:
+		return factory.Head{}, nil, nil, s.db.fail("load the head of "+id, err)
+	case len(whole) > 0 || len(header) == 0:
+		return factory.Head{}, nil, nil, errors.New("the head is kept whole, not in item rows")
+	}
+	var items []factory.ItemRow
+	if len(ids) > 0 {
+		rows, err := tx.Query(c, `SELECT item, body, digest, stub FROM hub_items WHERE factory = $1 AND item = ANY($2)`, id, ids)
+		if err != nil {
+			return factory.Head{}, nil, nil, s.db.fail("load the items of "+id, err)
+		}
+		for rows.Next() {
+			var r factory.ItemRow
+			if err := rows.Scan(&r.ID, &r.Body, &r.Item, &r.Stub); err != nil {
+				rows.Close()
+				return factory.Head{}, nil, nil, s.db.fail("load the items of "+id, err)
+			}
+			items = append(items, r)
+		}
+		if err := rows.Err(); err != nil {
+			return factory.Head{}, nil, nil, s.db.fail("load the items of "+id, err)
+		}
+	}
+	return head, header, items, nil
+}
+
 // stateSizes tracks the bytes of the state at the head as this process last
 // read or wrote it: the header and each item's body (the state-bytes
 // metric), without reading the rows again.

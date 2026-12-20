@@ -34,6 +34,13 @@ func (t *timedLedger) LoadHead() (factory.Head, *factory.State, error) {
 	return head, s, err
 }
 
+func (t *timedLedger) LoadItemRows(ids []string) (factory.Head, []byte, []factory.ItemRow, error) {
+	stop := reqtrace.Time(reqtrace.Load)
+	head, header, rows, err := t.Store.LoadItemRows(ids)
+	t.metrics.ObserveLoad(stop())
+	return head, header, rows, err
+}
+
 func (t *timedLedger) ReadEvents(after uint64, limit int) ([]factory.Event, error) {
 	stop := reqtrace.Time(reqtrace.Load)
 	events, err := t.Store.ReadEvents(after, limit)

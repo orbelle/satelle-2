@@ -371,3 +371,40 @@ func TestASealOneStateVerifiesAfterItsSplitAndLoad(t *testing.T) {
 		t.Fatalf("a restart's full check refuses the upgraded ledger: %v", err)
 	}
 }
+
+// A held state drops a transaction's changes by reading back only the rows
+// it named: LoadItemRows reads the head, the header and those rows in one
+// snapshot, each row with its manifest digests.
+func TestLoadItemRowsReadsTheHeaderAndOnlyTheRowsNamed(t *testing.T) {
+	db, _ := newDB(t)
+	store, f := initFactory(t, db)
+	grant(t, f, "ada")
+	var ids []string
+	for _, title := range []string{"one", "two", "three"} {
+		it, err := f.NewStory("bob", factory.StoryFile{Title: title})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, it.ID)
+	}
+	s, err := factory.Load(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, header, rows, err := store.LoadItemRows([]string{ids[1], "sto_missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head != factory.HeadOf(s.Events) || len(header) == 0 {
+		t.Fatalf("the rows were read at %v with a %d-byte header, the head is %v", head, len(header), factory.HeadOf(s.Events))
+	}
+	if len(rows) != 1 || rows[0].ID != ids[1] {
+		t.Fatalf("read %d rows for one stored item and one missing", len(rows))
+	}
+	if e := s.Manifest[ids[1]]; rows[0].Item != e.Item || rows[0].Stub != e.Stub {
+		t.Fatal("the row does not carry the item's manifest digests")
+	}
+	if h, _, none, err := store.LoadItemRows(nil); err != nil || h != head || len(none) != 0 {
+		t.Fatalf("no ids read %d rows at %v: %v", len(none), h, err)
+	}
+}

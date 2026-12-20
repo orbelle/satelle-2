@@ -23,7 +23,10 @@ func Run(ctx context.Context, f *factory.Factory, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	s, err := f.Snapshot()
+	// The head as this process already holds it: the item and the applied
+	// policy are read, nothing is changed, and the checks are recorded
+	// under a precondition the transaction checks against its own state.
+	s, err := f.Viewed()
 	if err != nil {
 		return err
 	}
