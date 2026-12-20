@@ -48,6 +48,8 @@ func PolicyValue(revision, mode string) string {
 
 func (h Hub) Value() string {
 	switch {
+	case h.UnreachableSince != "" && len(h.Held) > 0:
+		return "unreachable since " + h.UnreachableSince + ", holding " + strings.Join(h.Held, ", ")
 	case h.UnreachableSince != "":
 		return "unreachable since " + h.UnreachableSince
 	case h.SlowMedianMS > 0:

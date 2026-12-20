@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
-	"github.com/orbelle/satelle/v2/gitx"
 	"github.com/orbelle/satelle/v2/hub"
 )
 
@@ -165,7 +163,7 @@ func TestAC2ASessionRidesOutAnOutageShorterThanItsLeaseAndItsNextRenewalSucceeds
 	m.front.down.Store(true)
 	j.skew.Add(int64(150 * time.Second))
 	within(t, 30*time.Second, "a renewal the hub does not answer", m.log.String, func() bool {
-		return strings.Contains(m.log.String(), fmt.Sprintf("%s: renewal of epoch 1: the hub did not answer", id))
+		return strings.Contains(m.log.String(), fmt.Sprintf("%s: held, hub unreachable since ", id))
 	})
 	m.offlineSweep(t)
 	before := renewedAt(j.state(t), id)
@@ -187,68 +185,63 @@ func TestAC2ASessionRidesOutAnOutageShorterThanItsLeaseAndItsNextRenewalSucceeds
 	}
 }
 
-func TestAC3AnOutageBeyondTheCachedExpiryStopsTheSessionKeepsItsTreeAndNamesItsOrphanAtTheNextDispatch(t *testing.T) {
+func (j *joinedHub) quietByHubClock() {
+	j.h = hub.Server{Factory: j.f, Auth: hub.Chain{j.leases, hub.TokenFiles{Dir: j.f.Dir}}, Wall: j.now}
+}
+
+func TestAC1AC2AC6AnOutageBeyondTheCachedExpiryKeepsTheSessionHeldAndTheHubAcceptsItsLeaseAndTheDriverLeaseUnderTheSameEpochs(t *testing.T) {
 	t.Parallel()
 	j := newJoinedHub(t)
+	j.quietByHubClock()
 	m := j.outageMachine(t, "machine-a")
-	id := j.x.story(t, "long outage", "unpushed-hang")
+	id := j.x.story(t, "long outage", "await")
 	pidFile := filepath.Join(j.x.agentDir, "pid-"+id+"-1")
 	killPidFile(t, pidFile)
-	killPidFile(t, filepath.Join(j.x.agentDir, "pid-"+id+"-2"))
-	j.sweepUntil(t, m.machine, id+"'s session", func(*factory.State) bool { _, err := os.Stat(pidFile); return err == nil })
+	j.sweepUntil(t, m.machine, id+"'s live session", func(s *factory.State) bool {
+		_, err := os.Stat(pidFile)
+		return err == nil && s.Items[id].Run != nil && s.Items[id].Run.State == factory.RunLive
+	})
 	pid := pidOf(t, pidFile)
-	tree := filepath.Join(m.dir+"-wt", id)
-	unpushed, err := gitx.Commit(tree, "HEAD")
-	if err != nil {
-		t.Fatal(err)
-	}
+	primary := *j.state(t).DriverLease
+	before := len(j.state(t).Events)
 
 	m.front.down.Store(true)
 	j.lapseEveryLease()
-	within(t, 30*time.Second, "the session stopped at its cached expiry", m.log.String, func() bool {
-		return strings.Contains(m.log.String(), "reached its cached expiry while the hub is unreachable") && !running(pid)
+	within(t, 30*time.Second, "the session held past its cached expiry", m.log.String, func() bool {
+		return strings.Contains(m.log.String(), id+": held, hub unreachable since ") && strings.Contains(m.log.String(), "passed its cached expiry")
 	})
-	if _, err := os.Stat(tree); err != nil {
-		t.Fatalf("AC3: the worktree was not kept: %v", err)
+	m.offlineSweep(t)
+	if !running(pid) || strings.Contains(m.log.String(), "reached its cached expiry") {
+		t.Fatalf("AC1: the session was stopped at its cached expiry (running %v)\n%s", running(pid), m.log.String())
 	}
-	if head, _ := gitx.Commit(tree, "HEAD"); head != unpushed {
-		t.Fatalf("AC3: the kept worktree is at %s, not the unpushed %s", head, unpushed)
+	if out := m.status(t); !strings.Contains(out, "unreachable since") || !strings.Contains(out, "held: "+id) {
+		t.Fatalf("AC1: satelle status does not report %s held while the hub is unreachable:\n%s", id, out)
 	}
-	s := j.state(t)
-	if len(hubEvents(s, id, factory.OpLapse)) != 0 || len(hubEvents(s, id, "lease.orphan")) != 0 {
-		t.Fatalf("AC3: the hub recorded a lapse or orphan while it did not answer")
+	if ops := opsSince(j.state(t), before, id); len(ops) != 0 {
+		t.Fatalf("AC1: the hub recorded %v for %s while it did not answer", ops, id)
 	}
 
 	m.answer()
-	s = j.sweepUntil(t, m.machine, id+" redispatched after its orphan is kept", func(s *factory.State) bool {
-		return len(hubEvents(s, id, "lease.orphan")) > 0 && claimsOf(s, id) == 2
+	within(t, 30*time.Second, "the renewal the hub accepts", m.log.String, func() bool {
+		return strings.Contains(m.log.String(), id+": the hub accepted the renewal of epoch 1")
 	})
-	orphans := hubEvents(s, id, "lease.orphan")
-	branch := fmt.Sprintf("orphan/%s-1", id)
-	if len(orphans) != 1 || orphans[0].Epoch != 1 {
-		t.Fatalf("AC3: lease.orphan %+v\n%s", orphans, m.log.String())
+	m.sweep(t, t.Context())
+	s := j.state(t)
+	if lapses := hubEvents(s, id, factory.OpLapse); len(lapses) != 0 {
+		t.Fatalf("AC2: a lapse was recorded for the outage: %+v\n%s", lapses, m.log.String())
 	}
-	if ev := evidenceMap(t, orphans[0]); ev["branch"] != branch || ev["revision"] != unpushed {
-		t.Fatalf("AC3: the orphan names %v, want %s at %s", ev, branch, unpushed)
+	if l := s.Items[id].Lease; !running(pid) || l == nil || l.Epoch != 1 || l.Until <= j.now().UnixMilli() || claimsOf(s, id) != 1 {
+		t.Fatalf("AC2: the session did not keep running under epoch 1 (running %v, lease %+v)\n%s", running(pid), l, m.log.String())
 	}
-	if tip, err := gitx.Commit(m.dir, "refs/heads/"+branch); err != nil || tip != unpushed {
-		t.Fatalf("AC3: %s is %q (%v), not the unpushed commit %s", branch, tip, err, unpushed)
+	if l := s.DriverLease; l == nil || l.Epoch != primary.Epoch || l.Host != "machine-a" || l.Until <= j.now().UnixMilli() {
+		t.Fatalf("AC6: the driver lease after the outage is %+v, want epoch %d on machine-a, live", l, primary.Epoch)
 	}
-	if lapses := hubEvents(s, id, factory.OpLapse); len(lapses) != 1 || lapses[0].Epoch != 1 || lapses[0].Sequence < orphans[0].Sequence {
-		t.Fatalf("AC3: lapses %+v, want epoch 1's after its orphan was kept", lapses)
+	if n := strings.Count(m.log.String(), "driver lease: "+driver.RolePrimary+" at epoch"); n != 1 {
+		t.Fatalf("AC6: the driver lease was claimed %d times, want once:\n%s", n, m.log.String())
 	}
-	prompt := filepath.Join(j.x.agentDir, "prompt-"+id+"-2.txt")
-	within(t, 60*time.Second, "the next dispatch's context", m.log.String, func() bool { _, err := os.Stat(prompt); return err == nil })
-	b, err := os.ReadFile(prompt)
-	if err != nil {
-		t.Fatal(err)
+	if after := hubEvents(s, factory.DriverLeaseSubject, factory.OpDriverClaim); len(after) != 1 {
+		t.Fatalf("AC6: driver.claim recorded %d times, want once", len(after))
 	}
-	if !strings.Contains(string(b), branch) {
-		t.Fatalf("AC3: the next dispatch's context does not name %s:\n%s", branch, b)
-	}
-	within(t, 60*time.Second, id+"'s second session to end before its checkout is removed", m.log.String, func() bool {
-		return !slices.Contains(m.d.Supervised(), id)
-	})
 }
 
 func (j *joinedHub) gateInFlight(t *testing.T, m *outageMachine) string {

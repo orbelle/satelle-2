@@ -191,6 +191,7 @@ type Driver struct {
 	GateHosts       map[string][]string `toml:"gate_hosts" json:",omitempty"`
 	Pressure        map[string]float64  `toml:"pressure" json:",omitempty"`
 	Buffers         map[string]int      `toml:"buffers" json:",omitempty"`
+	ReclaimGrace    string              `toml:"reclaim_grace" json:",omitempty"`
 }
 
 // DefaultHealth is the health window of a binary reload when [driver]
@@ -266,6 +267,25 @@ func (d Driver) ReviewLimit() int {
 }
 
 const DefaultApplyWait = 10 * time.Minute
+
+const DefaultReclaimGrace = 5 * time.Minute
+
+func (d Driver) ReclaimAfter() time.Duration {
+	if grace, err := ParseWindow(d.ReclaimGrace); err == nil && grace >= DefaultReclaimGrace {
+		return grace
+	}
+	return DefaultReclaimGrace
+}
+
+func (d Driver) diagnoseReclaimGrace() Diagnostics {
+	grace, err := ParseWindow(d.ReclaimGrace)
+	if err == nil && (grace == 0 || grace >= DefaultReclaimGrace) {
+		return nil
+	}
+	return Diagnostics{diagnostic(repoFile, "driver.reclaim_grace", fmt.Sprintf("reclaim_grace %q is malformed or below %s", d.ReclaimGrace, DefaultReclaimGrace),
+		fmt.Sprintf("a silent host's leases lapse after the default %s", DefaultReclaimGrace),
+		"set reclaim_grace to a count and a unit d, h or m of at least 5m (for example reclaim_grace = \"15m\")")}
+}
 
 func (d Driver) ApplyLimit() time.Duration {
 	if limit, err := ParseWindow(d.ApplyWait); err == nil && limit > 0 {

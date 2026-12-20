@@ -21,6 +21,17 @@ import (
 // LeaseSeconds is the kernel lease length (decision 7: 300s by default).
 const LeaseSeconds = 300
 
+func (s *State) ReclaimGrace() time.Duration {
+	if s != nil && s.Policy != nil {
+		if grace, err := time.ParseDuration(s.Policy.ReclaimGrace); err == nil && grace > LeaseSeconds*time.Second {
+			return grace
+		}
+	}
+	return LeaseSeconds * time.Second
+}
+
+func (s *State) leaseUntil(now int64) int64 { return now + s.ReclaimGrace().Milliseconds() }
+
 // Operations of the lease and story-branch commands.
 const (
 	OpClaim    = "claim"
@@ -253,7 +264,7 @@ func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
 		}
 		previous := s.lapsedLease(it)
 		it.Epoch++
-		it.Lease = &Lease{Owner: owner, Epoch: it.Epoch, Until: now + 1000*LeaseSeconds, Interactive: c.Interactive,
+		it.Lease = &Lease{Owner: owner, Epoch: it.Epoch, Until: s.leaseUntil(now), Interactive: c.Interactive,
 			Dispatched: c.Selection != "", Dispatcher: dispatcher}
 		if dispatcher != "" {
 			it.Lease.Host = s.origin.Host
@@ -410,7 +421,7 @@ func (f *Factory) Renew(actor, id string, epoch uint64) (*Item, error) {
 				return err // a revoked driver role ends the train lease's renewal
 			}
 		}
-		until := now + 1000*LeaseSeconds
+		until := s.leaseUntil(now)
 		if s.renewInPlace(Expiry{Subject: it.ID, Epoch: it.Lease.Epoch, Until: until, Renewed: now}) {
 			out = cloneItem(it)
 			out.Lease.Until = until
@@ -439,7 +450,7 @@ func (f *Factory) RenewBound(id string, epoch uint64, session string) (*Item, er
 		if !it.Lease.Interactive || session == "" || it.Lease.Session != session {
 			return fmt.Errorf("only the session bound to an interactive lease renews it from a hook")
 		}
-		until := now + 1000*LeaseSeconds
+		until := s.leaseUntil(now)
 		if s.renewInPlace(Expiry{Subject: it.ID, Epoch: epoch, Until: until, Renewed: now}) {
 			out = cloneItem(it)
 			out.Lease.Until = until

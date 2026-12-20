@@ -93,13 +93,14 @@ type AppliedPolicy struct {
 	// harnesses already enforce, so a later apply does not ask for promotion
 	// evidence again (SPEC 10.2). Nil (applied before they were recorded)
 	// reads as observe for every harness.
-	Hooks     map[string]kernel.Hook       `json:",omitempty"`
-	Families  map[string]string            `json:",omitempty"`
-	Commands  map[string]map[string]string `json:",omitempty"`
-	Previous  string                       `json:",omitempty"`
-	Kept      []string                     `json:",omitempty"`
-	Schedules map[string]kernel.Schedule   `json:",omitempty"`
-	GateHosts map[string][]string          `json:",omitempty"`
+	Hooks        map[string]kernel.Hook       `json:",omitempty"`
+	Families     map[string]string            `json:",omitempty"`
+	Commands     map[string]map[string]string `json:",omitempty"`
+	Previous     string                       `json:",omitempty"`
+	Kept         []string                     `json:",omitempty"`
+	Schedules    map[string]kernel.Schedule   `json:",omitempty"`
+	GateHosts    map[string][]string          `json:",omitempty"`
+	ReclaimGrace string                       `json:",omitempty"`
 }
 
 type State struct {

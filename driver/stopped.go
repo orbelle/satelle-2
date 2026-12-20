@@ -223,7 +223,7 @@ func median(samples []latencySample) time.Duration {
 func (d *Driver) stoppedWork() factory.StoppedWork {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	w := factory.StoppedWork{Sessions: len(d.own) + len(d.stranded), Reviews: len(d.held) + len(d.reviewing)}
+	w := factory.StoppedWork{Sessions: len(d.own), Reviews: len(d.held) + len(d.reviewing)}
 	if d.training {
 		w.Trains = 1
 	}

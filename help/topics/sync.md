@@ -130,17 +130,22 @@ names as timeout = (timeout = "1m" on a host too busy to answer in 10s). When th
 doubling to 30s, and the serve prints the replica's age once per outage; commands are still refused until the hub
 takes them. An unreachable hub (no answer, or 503 awaiting owner) stops new work, not running work: the serve logs
 "hub unreachable since T" once, claims nothing, runs no gate and queues no command, and asks again after 5s, doubling
-to 60s; satelle status shows the hub unreachable since T. Running sessions keep running and their leases are renewed
-when it answers. A session whose cached lease expiry passes during the outage is stopped through its launcher at that
-expiry and its worktree kept; when the hub answers its unpushed commits are kept as orphan/<id>-<epoch> and named in
-the next dispatch's context. Gate results finished during the outage are sent when it answers and accepted only if
+to 60s; a free slot waits for the hub. Items the host holds continue: their sessions keep running past their cached
+lease expiry and are never stopped for the outage, their acts are kept on the host, and the serve logs "<id>: held,
+hub unreachable since T" while satelle status shows the hub unreachable since T with the items held. Each renewal is
+sent again every tick; when the hub answers and no other host claimed the item, it accepts the renewal and the
+pending acts under the same epoch and holder, and the primary keeps the driver lease at the same epoch. A hub that
+served no request for more than 150s moves every live lease's and the driver lease's expiry forward by that quiet
+period before it records any lapse, so a hub outage costs no held work. A lease lapses only once its holder was silent
+for the reclaim grace while the hub served others: [driver] reclaim_grace in satelle.toml (a count and a unit m, h or
+d, at least and by default 5m) is how long a claim or renewal holds a lease. Gate results finished during the outage are sent when it answers and accepted only if
 the driver epoch and the item's presentation are unchanged; otherwise they are discarded and the gate runs again.
 Hook observations go to the outbox and the next command flushes them, recorded as late, in batches of up to 500 (observe.batch, command set 4; one at a time to an older hub). A 401 refreshes the
 credential once and retries; a 403 to the serve's own read stops serve (its role or grant was revoked); a 409 fenced
 on a driver-lease command makes it a standby. Reads pull on demand when the replica is older than 2s.
 
-A stopped factory says so. When no hub command has succeeded for 2 minutes, the driver lost and re-claimed its
-lease 3 or more times in 10 minutes, or a session was stopped at its cached lease expiry, satelle status, satelle tui
+A stopped factory says so. When no hub command has succeeded for 2 minutes, or the driver lost and re-claimed its
+lease 3 or more times in 10 minutes, satelle status, satelle tui
 and the factory page show a red FACTORY STOPPED banner (flashing in the TUI and on the page) with the reason, since
 when, and the sessions, reviews and trains stopped. After 5 minutes of one stopped spell the driver raises one action
 request to the owner, on the first declared request policy of mode person for role owner, with the hub latency,

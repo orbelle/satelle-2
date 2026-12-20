@@ -3,6 +3,7 @@ package factory
 import (
 	"maps"
 	"slices"
+	"time"
 )
 
 type Expiry struct {
@@ -180,4 +181,46 @@ func (f *Factory) Expiries() (Expiries, error) {
 		return nil, nil
 	}
 	return x.LoadExpiries()
+}
+
+const ResumedSubject = "hub.resumed"
+
+func (x Expiries) LastHeard() time.Time {
+	var last int64
+	for _, r := range x {
+		last = max(last, r.Renewed)
+	}
+	if last == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(last)
+}
+
+func (f *Factory) ResumeLeases(quiet time.Duration) (int, error) {
+	moved := 0
+	err := f.update(func(s *State) error {
+		moved = 0
+		now := f.now().UnixMilli()
+		by := quiet.Milliseconds()
+		from := now - by
+		if s.renewing == nil || by <= 0 {
+			return nil
+		}
+		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
+			l := s.Items[id].Lease
+			if l == nil || l.Until <= from {
+				continue
+			}
+			s.renewInPlace(Expiry{Subject: id, Epoch: l.Epoch, Until: l.Until + by, Renewed: s.LastRenewal(id, l.Epoch)})
+			moved++
+		}
+		if l := s.DriverLease; l != nil && !l.Released && l.Until > from {
+			s.renewInPlace(Expiry{Subject: DriverLeaseSubject, Epoch: l.Epoch, Until: l.Until + by, Renewed: s.LastRenewal(DriverLeaseSubject, l.Epoch),
+				Version: l.Version, Commit: l.Commit, Report: l.Report})
+			moved++
+		}
+		s.renewInPlace(Expiry{Subject: ResumedSubject, Until: now, Renewed: now})
+		return nil
+	})
+	return moved, err
 }

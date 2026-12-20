@@ -382,10 +382,11 @@ type Inbox struct {
 func (i Inbox) Total() int { return i.Submitted + i.Returned + i.Parked + i.Held + i.Unconfirmed }
 
 type Hub struct {
-	OK               bool   `json:"ok"`
-	AgeMS            int64  `json:"age_ms"`
-	UnreachableSince string `json:"unreachable_since,omitempty"`
-	SlowMedianMS     int64  `json:"slow_median_ms,omitempty"`
+	OK               bool     `json:"ok"`
+	AgeMS            int64    `json:"age_ms"`
+	UnreachableSince string   `json:"unreachable_since,omitempty"`
+	SlowMedianMS     int64    `json:"slow_median_ms,omitempty"`
+	Held             []string `json:"held,omitempty"`
 }
 
 func StoppedOf(s *factory.State, now time.Time) *factory.StoppedSpell {

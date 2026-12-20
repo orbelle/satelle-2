@@ -168,7 +168,7 @@ type Driver struct {
 	trimmed    time.Time
 	outage     *outage
 	revoked    error
-	stranded   map[string]uint64
+	holding    map[string]offlineHold
 	held       map[string]heldResults
 
 	heldBack      bool
@@ -1500,6 +1500,7 @@ func (d *Driver) keeping(ctx context.Context, principal, id string, epoch uint64
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
+		defer d.unholdOffline(id)
 		t := time.NewTicker(d.tick())
 		defer t.Stop()
 		expiry := time.NewTimer(d.untilIn(until))
@@ -1521,16 +1522,17 @@ func (d *Driver) keeping(ctx context.Context, principal, id string, epoch uint64
 				until = renewed.Lease.Until
 				expiry.Reset(d.untilIn(until))
 				_ = worktree.Update(d.runtime(), id, epoch, func(l *worktree.Lease) { l.Until = until })
+				d.heldAgain(id, epoch)
 			case errors.Is(err, factory.ErrFenced):
+				d.unholdOffline(id)
 				close(k.gone)
-				return
-			case hub.Unreachable(err) && until > 0 && d.Factory.Now().UnixMilli() >= until:
-				close(k.expired)
 				return
 			case hub.Unreachable(err):
 				d.noteHub(err)
-				expiry.Reset(d.untilIn(until))
-				d.logf("%s: renewal of epoch %d: the hub did not answer; the session runs on until its cached lease expiry %s", id, epoch, time.UnixMilli(until).UTC().Format(time.RFC3339))
+				if until > d.Factory.Now().UnixMilli() {
+					expiry.Reset(d.untilIn(until))
+				}
+				d.holdOffline(id, epoch, until)
 			default:
 				d.noteHub(err)
 				d.logf("%s: renewal of epoch %d failed: %v", id, epoch, err)
@@ -1897,9 +1899,6 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 			st, ended := reapSession(ctx, proc.group)
 			stopped(st, "exited", proc.err, ended)
 			return
-		case <-k.expired:
-			d.offlineExpiry(ctx, proc, k, lf, name)
-			return
 		case <-gone:
 			gone = nil
 			switch d.fate(id, epoch) {
@@ -1957,15 +1956,6 @@ func (d *Driver) supervise(ctx context.Context, proc *process, k *keeper, lf wor
 			}
 		}
 	}
-}
-
-func (d *Driver) offlineExpiry(ctx context.Context, proc *process, k *keeper, lf worktree.Lease, name string) {
-	k.stop()
-	st := proc.terminate(ctx)
-	d.strand(lf.Item, lf.Epoch)
-	d.noteExpired(lf.Item)
-	d.logf("%s: lease epoch %d reached its cached expiry while the hub is unreachable; stopped session %s through its launcher (%s) and kept its worktree %s until the hub answers",
-		lf.Item, lf.Epoch, name, st, lf.Worktree)
 }
 
 // memberPlace is where member's checkout and worktree root are on this

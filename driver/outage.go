@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,13 +40,87 @@ type heldResults struct {
 	record  func(Ledger) error
 }
 
+type offlineHold struct {
+	epoch uint64
+	past  bool
+}
+
 func UnreachableSince(runtime string) (time.Time, bool) {
 	b, err := os.ReadFile(filepath.Join(runtime, UnreachableFile))
 	if err != nil {
 		return time.Time{}, false
 	}
-	t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(b)))
+	first, _, _ := strings.Cut(string(b), "\n")
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(first))
 	return t, err == nil
+}
+
+func HeldThroughOutage(runtime string) []string {
+	b, err := os.ReadFile(filepath.Join(runtime, UnreachableFile))
+	if err != nil {
+		return nil
+	}
+	_, rest, _ := strings.Cut(string(b), "\n")
+	return strings.Fields(rest)
+}
+
+func (d *Driver) writeUnreachable() {
+	d.mu.Lock()
+	if d.outage == nil {
+		d.mu.Unlock()
+		return
+	}
+	lines := []string{d.outage.since.UTC().Format(time.RFC3339)}
+	for _, id := range slices.Sorted(maps.Keys(d.holding)) {
+		lines = append(lines, id)
+	}
+	d.mu.Unlock()
+	_ = os.WriteFile(filepath.Join(d.runtime(), UnreachableFile), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+}
+
+func (d *Driver) holdOffline(id string, epoch uint64, until int64) {
+	past := until > 0 && d.Factory.Now().UnixMilli() >= until
+	d.mu.Lock()
+	if d.holding == nil {
+		d.holding = map[string]offlineHold{}
+	}
+	was, known := d.holding[id]
+	d.holding[id] = offlineHold{epoch: epoch, past: was.past || past}
+	since := "now"
+	if d.outage != nil {
+		since = d.outage.since.UTC().Format(time.RFC3339)
+	}
+	d.mu.Unlock()
+	d.writeUnreachable()
+	if !known {
+		d.logf("%s: held, hub unreachable since %s: the renewal of epoch %d was not answered; the session keeps running, its acts are kept on this host until the hub answers, and the renewal is sent again each tick",
+			id, since, epoch)
+	}
+	if past && !was.past {
+		d.logf("%s: held, hub unreachable since %s: lease epoch %d passed its cached expiry %s; the session is not stopped, and this host holds %s until the hub answers or refuses the epoch",
+			id, since, epoch, time.UnixMilli(until).UTC().Format(time.RFC3339), id)
+	}
+}
+
+func (d *Driver) heldAgain(id string, epoch uint64) {
+	d.mu.Lock()
+	_, known := d.holding[id]
+	delete(d.holding, id)
+	d.mu.Unlock()
+	if known {
+		d.writeUnreachable()
+		d.logf("%s: the hub accepted the renewal of epoch %d: this host held it through the outage under the same epoch", id, epoch)
+	}
+}
+
+func (d *Driver) unholdOffline(id string) {
+	d.mu.Lock()
+	_, known := d.holding[id]
+	delete(d.holding, id)
+	d.mu.Unlock()
+	if known {
+		d.writeUnreachable()
+	}
 }
 
 func nextOutageRetry(last time.Duration) time.Duration {
@@ -157,8 +233,8 @@ func (d *Driver) unreachable(err error, asked *outage) {
 	if !first {
 		return
 	}
-	_ = os.WriteFile(filepath.Join(d.runtime(), UnreachableFile), []byte(since+"\n"), 0o600)
-	d.logf("hub unreachable since %s: no claim, gate run or other new work starts and nothing is queued; running sessions keep running until their cached lease expiry; asking again after %s, doubling to %s (%v)",
+	d.writeUnreachable()
+	d.logf("hub unreachable since %s: this host claims nothing and starts no new item, gate run or other new work, and nothing is queued; a free slot waits for the hub; the items it holds continue and their sessions keep running past their cached lease expiry; asking again after %s, doubling to %s (%v)",
 		since, OutageRetryFirst, OutageRetryLast, err)
 }
 
@@ -189,15 +265,6 @@ func (d *Driver) reconnected(ctx context.Context, o *outage) {
 	}
 }
 
-func (d *Driver) strand(id string, epoch uint64) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.stranded == nil {
-		d.stranded = map[string]uint64{}
-	}
-	d.stranded[id] = epoch
-}
-
 func (d *Driver) keepResults(id string, h heldResults) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -209,29 +276,11 @@ func (d *Driver) keepResults(id string, h heldResults) {
 
 func (d *Driver) settleOutage() {
 	d.mu.Lock()
-	stranded, held := d.stranded, d.held
-	d.stranded, d.held = nil, nil
+	held := d.held
+	d.held = nil
 	d.mu.Unlock()
-	if len(stranded) == 0 && len(held) == 0 {
+	if len(held) == 0 {
 		return
-	}
-	s, err := d.Factory.Snapshot()
-	if err != nil {
-		d.restore(stranded, held)
-		return
-	}
-	now := d.Factory.Now().UnixMilli()
-	for id, epoch := range stranded {
-		if d.offline() {
-			d.strand(id, epoch)
-			continue
-		}
-		if it := s.Items[id]; it != nil && it.Lease != nil && it.Lease.Epoch == epoch && it.Lease.Until > now {
-			d.strand(id, epoch)
-			continue
-		}
-		d.setRun(id, epoch, factory.RunStopped, 0, "stopped at its cached lease expiry while the hub was unreachable")
-		d.orphan(id, epoch)
 	}
 	for id, h := range held {
 		if d.offline() {
@@ -252,15 +301,6 @@ func (d *Driver) settleOutage() {
 		}
 	}
 	d.nudge()
-}
-
-func (d *Driver) restore(stranded map[string]uint64, held map[string]heldResults) {
-	for id, epoch := range stranded {
-		d.strand(id, epoch)
-	}
-	for id, h := range held {
-		d.keepResults(id, h)
-	}
 }
 
 func (h heldResults) send() error {

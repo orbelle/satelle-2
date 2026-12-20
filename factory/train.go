@@ -392,7 +392,7 @@ func (f *Factory) OpenTrain(actor, workflow, member string, sel TrainStep) (*Ite
 		now := f.now().UnixMilli()
 		it := &Item{ID: id, Kind: flow.Kind, Member: member, Workflow: workflow, Station: flow.Start,
 			Epoch: 1, Train: &Train{}}
-		it.Lease = &Lease{Owner: actor, Epoch: 1, Until: now + 1000*LeaseSeconds, Train: true}
+		it.Lease = &Lease{Owner: actor, Epoch: 1, Until: s.leaseUntil(now), Train: true}
 		s.Items[id] = it
 		s.record(actor, OpTrainOpen, id, it.Station, mustJSON(map[string]any{
 			"workflow": workflow, "member": member, "epoch": 1, "until": it.Lease.Until, "policy": s.Policy.Revision}))
@@ -438,7 +438,7 @@ func (f *Factory) ClaimTrain(actor, id string) (*Item, error) {
 			prev = map[string]any{"owner": l.Owner, "epoch": l.Epoch, "until": l.Until}
 		}
 		it.Epoch++
-		it.Lease = &Lease{Owner: actor, Epoch: it.Epoch, Until: now + 1000*LeaseSeconds, Train: true}
+		it.Lease = &Lease{Owner: actor, Epoch: it.Epoch, Until: s.leaseUntil(now), Train: true}
 		s.record(actor, OpTrainClaim, id, it.Station, mustJSON(map[string]any{
 			"epoch": it.Epoch, "until": it.Lease.Until, "previous": prev, "policy": s.Policy.Revision}))
 		out = cloneItem(it)

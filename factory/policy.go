@@ -609,6 +609,9 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc), Families: agentFamilies(proc),
 			Commands: memberCommands(proc.Members), Previous: rep.Previous, Kept: touched.kept, Schedules: proc.Schedules,
 			GateHosts: proc.Driver.GateHosts}
+		if proc.Driver.ReclaimGrace != "" {
+			s.Policy.ReclaimGrace = proc.Driver.ReclaimAfter().String()
+		}
 		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
 		s.Policy.Jidoka.Correction = proc.Jidoka.Correction

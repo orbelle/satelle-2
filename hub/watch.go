@@ -43,6 +43,8 @@ type headWatch struct {
 	leasedFor  *factory.State
 	leasedWith factory.Expiries
 	leased     *factory.State
+
+	quiet quiet
 }
 
 func (w *headWatch) withExpiries(f *factory.Factory, s *factory.State) (*factory.State, error) {

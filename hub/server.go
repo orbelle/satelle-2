@@ -46,6 +46,8 @@ type Server struct {
 	CheckBlobs bool
 	Features   []string
 	ReplyGrace time.Duration
+	Quiet      time.Duration
+	Wall       func() time.Time
 	Storage    Storage
 	Blank      *BlankSeed
 }
@@ -133,6 +135,10 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, ok := s.Authority[actor]; !ok || actor == "" {
 		respond(403, "unknown principal")
+		return
+	}
+	if err := h.heard(watch); err != nil {
+		respond(503, err.Error())
 		return
 	}
 	if scope != nil {

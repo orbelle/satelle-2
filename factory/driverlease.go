@@ -153,7 +153,7 @@ func (f *Factory) ClaimDriver(actor string, c DriverClaim) (DriverLease, error) 
 		if prev != nil && prev.Host == c.Host {
 			carried = prev.Report
 		}
-		l := &DriverLease{Epoch: 1, Holder: actor, Host: c.Host, Version: c.Version, Commit: c.Commit, Since: now, Until: now + 1000*LeaseSeconds,
+		l := &DriverLease{Epoch: 1, Holder: actor, Host: c.Host, Version: c.Version, Commit: c.Commit, Since: now, Until: s.leaseUntil(now),
 			Report: c.report(now, carried)}
 		ev := map[string]any{"host": c.Host, "holder": actor, "version": c.Version, "commit": c.Commit, "until": l.Until}
 		if c.Report != nil {
@@ -187,7 +187,7 @@ func (f *Factory) RenewDriver(actor string, c DriverClaim) (DriverLease, error) 
 		if err != nil {
 			return err
 		}
-		row := Expiry{Subject: DriverLeaseSubject, Epoch: l.Epoch, Until: now + 1000*LeaseSeconds, Renewed: now,
+		row := Expiry{Subject: DriverLeaseSubject, Epoch: l.Epoch, Until: s.leaseUntil(now), Renewed: now,
 			Version: c.Version, Commit: c.Commit, Report: c.report(now, l.Report)}
 		if s.renewInPlace(row) {
 			out = *l

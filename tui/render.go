@@ -157,7 +157,7 @@ func headRows(f frame.Frame, width int, agents []row, full bool) []row {
 	}
 	lines = append(lines, headerLine(f, full))
 	if f.Hub.UnreachableSince != "" {
-		lines = append(lines, plain(wrapList("hub unreachable since "+f.Hub.UnreachableSince+", no claim or gate run starts until it answers", width, "  ")...)...)
+		lines = append(lines, plain(wrapList(outageLine(f.Hub), width, "  ")...)...)
 	}
 	lines = append(lines, fieldRows(f.Header(), width)...)
 	if full && f.Flow != nil {
@@ -182,6 +182,14 @@ func headRows(f frame.Frame, width int, agents []row, full bool) []row {
 		lines = append(lines, row{text: "reload: " + f.Reload})
 	}
 	return lines
+}
+
+func outageLine(h frame.Hub) string {
+	line := "hub unreachable since " + h.UnreachableSince + ", no claim or gate run starts until it answers"
+	if len(h.Held) > 0 {
+		line += "; held: " + strings.Join(h.Held, ", ")
+	}
+	return line
 }
 
 func hubStyle(h frame.Hub) string {

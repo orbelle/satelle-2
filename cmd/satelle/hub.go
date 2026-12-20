@@ -119,7 +119,7 @@ func (j *joinedReader) health() frame.Hub {
 	age, ok := j.Age()
 	h := frame.Hub{OK: ok && !j.stale.Load(), AgeMS: age.Milliseconds()}
 	if since, down := driver.UnreachableSince(j.runtime); down {
-		h.OK, h.UnreachableSince = false, since.UTC().Format(time.RFC3339)
+		h.OK, h.UnreachableSince, h.Held = false, since.UTC().Format(time.RFC3339), driver.HeldThroughOutage(j.runtime)
 	}
 	if l, ok := driver.HubLatencyIn(j.runtime); ok && l.Slow() {
 		h.SlowMedianMS = l.MedianMS
