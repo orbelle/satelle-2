@@ -59,6 +59,7 @@ type Frame struct {
 	Invalid    *InvalidPolicy        `json:"invalid,omitempty"`
 	Primary    *Primary              `json:"primary,omitempty"`
 	Hosts      []factory.HostLoad    `json:"hosts,omitempty"`
+	Workers    []factory.HostAgents  `json:"workers,omitempty"`
 	FlowLimits []factory.FlowBreach  `json:"flow_limits,omitempty"`
 	Phases     *factory.Phases       `json:"phases,omitempty"`
 	Warnings   []Warning             `json:"warnings,omitempty"`
@@ -593,6 +594,7 @@ func Build(s *factory.State, set Settings) Frame {
 		Pending:     PendingOf(s, set.Now),
 		Primary:     PrimaryOf(s, set.Now),
 		Hosts:       s.Hosts(set.Now.UnixMilli()),
+		Workers:     s.WorkerAgents(set.Now.UnixMilli()),
 		Stopped:     StoppedOf(s, set.Now),
 		Queues:      s.Queues(set.Now),
 	}

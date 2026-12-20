@@ -39,13 +39,14 @@ type DriverClaim struct {
 	Epoch   uint64        `json:"epoch,omitempty"`
 	Report  *DriverStatus `json:"report,omitempty"`
 
-	MaxParallel  *int           `json:"max_parallel,omitempty"`
-	MaxReviewers int            `json:"max_reviewers,omitempty"`
-	Ready        bool           `json:"ready,omitempty"`
-	Admission    *HostAdmission `json:"admission,omitempty"`
-	Pending      uint64         `json:"pending,omitempty"`
-	Checking     []string       `json:"checking,omitempty"`
-	Pressure     *Pressure      `json:"pressure,omitempty"`
+	MaxParallel  *int            `json:"max_parallel,omitempty"`
+	MaxReviewers int             `json:"max_reviewers,omitempty"`
+	Ready        bool            `json:"ready,omitempty"`
+	Admission    *HostAdmission  `json:"admission,omitempty"`
+	Pending      uint64          `json:"pending,omitempty"`
+	Checking     []string        `json:"checking,omitempty"`
+	Pressure     *Pressure       `json:"pressure,omitempty"`
+	HostAgents   []ReportedAgent `json:"host_agents,omitempty"`
 }
 
 const DriverStatusEvery = time.Minute

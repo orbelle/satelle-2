@@ -121,6 +121,13 @@
 .tone-neutral { color: var(--ink); }
 td.tone-running, td.tone-waiting, td.tone-held, td.tone-parked, td.tone-done { font-weight: 600; }
 
+tr.rollup-green > td:first-child { box-shadow: inset 4px 0 0 var(--state-running); }
+tr.rollup-yellow > td:first-child { box-shadow: inset 4px 0 0 var(--state-waiting); }
+tr.rollup-red > td:first-child { box-shadow: inset 4px 0 0 var(--state-held); }
+.rollup-words { font-weight: 600; }
+.worker-list { list-style: none; margin: var(--space-1) 0 0; padding: 0; }
+.worker-list .host { font-family: var(--mono); }
+
 progress {
   width: 4rem;
   height: 0.5rem;
