@@ -184,6 +184,8 @@ func (h *health) serveHealthz(w http.ResponseWriter, r *http.Request) {
 	if len(out.Failing) > 0 {
 		status = http.StatusServiceUnavailable
 	}
+	w.Header().Set(CommitHeader, out.Commit)
+	w.Header().Set(CommandsHeader, strconv.Itoa(out.Commands))
 	writeJSON(w, status, out)
 }
 

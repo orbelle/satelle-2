@@ -14,6 +14,7 @@ type Schedule struct {
 	Every    string `toml:"every"`
 	Offset   string `toml:"offset" json:",omitempty"`
 	Member   string `toml:"member" json:",omitempty"`
+	Moved    bool   `toml:"moved" json:",omitempty"`
 }
 
 var taskName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -86,7 +87,7 @@ func (p Process) DiagnoseSchedules() Diagnostics {
 		case !ok:
 			out = append(out, diagnostic(repoFile, loc+".workflow", fmt.Sprintf("undeclared workflow %q", s.Workflow), "the task has nothing to run",
 				"declare the workflow under .satelle/workflows/ or name a declared one"))
-		case flow.Kind != TaskKind:
+		case flow.Kind != TaskKind && !s.Moved:
 			out = append(out, diagnostic(repoFile, loc+".workflow", fmt.Sprintf("workflow %q carries kind %q, not %s", s.Workflow, flow.Kind, TaskKind),
 				"a scheduled run is an item of kind task", "set kind = \"task\" on the workflow, or schedule a workflow of kind task"))
 		}

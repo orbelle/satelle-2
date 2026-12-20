@@ -183,7 +183,7 @@ func Declare(results []factory.CheckResult, declared map[string]kernel.Unavailab
 func Needs(op string) int { return Command{Op: op}.needs() }
 
 func (c Command) needs() int {
-	if c.Op == OpApplyStalled {
+	if c.Op == OpApplyStalled || slices.Contains(ActionsOps, c.Op) {
 		return 7
 	}
 	if c.Op == OpApplyTip {

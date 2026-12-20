@@ -8,8 +8,10 @@ import (
 )
 
 const (
-	InfoPath = "/v1/info"
-	HubName  = "satelle-hub"
+	InfoPath       = "/v1/info"
+	HubName        = "satelle-hub"
+	CommitHeader   = "Satelle-Commit"
+	CommandsHeader = "Satelle-Commands"
 )
 
 type Info struct {

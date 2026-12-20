@@ -20,10 +20,14 @@ const (
 	TaskSuperseded = "task-superseded"
 )
 
-var ErrTaskRun = errors.New("the task already has a run for that due time")
+var (
+	ErrTaskRun     = errors.New("the task already has a run for that due time")
+	ErrTaskUnmoved = errors.New("main has not moved since the task's last run, or a run is open")
+)
 
 func TaskRunExists(err error) bool {
-	return err != nil && (errors.Is(err, ErrTaskRun) || strings.Contains(err.Error(), ErrTaskRun.Error()))
+	return err != nil && (errors.Is(err, ErrTaskRun) || strings.Contains(err.Error(), ErrTaskRun.Error()) ||
+		errors.Is(err, ErrTaskUnmoved) || strings.Contains(err.Error(), ErrTaskUnmoved.Error()))
 }
 
 type Task struct {
@@ -32,8 +36,26 @@ type Task struct {
 }
 
 type TaskDue struct {
-	Task string `json:"task"`
-	Due  int64  `json:"due"`
+	Task     string `json:"task"`
+	Due      int64  `json:"due"`
+	Revision string `json:"revision,omitempty"`
+}
+
+func (s *State) MovedSince(task, revision string) error {
+	if s.Policy == nil {
+		return errors.New("a task runs on an applied policy")
+	}
+	sch := s.Policy.Schedules[task]
+	runs := s.TaskRuns(task)
+	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
+		if it := s.Items[id]; active(it) && it.Workflow == sch.Workflow {
+			return fmt.Errorf("%w: %s is open on %s", ErrTaskUnmoved, it.ID, sch.Workflow)
+		}
+	}
+	if n := len(runs); n > 0 && runs[n-1].Revision == revision {
+		return fmt.Errorf("%w: %s was raised for %s", ErrTaskUnmoved, runs[n-1].ID, short(revision))
+	}
+	return nil
 }
 
 func TaskRunID(prefix, task string, due time.Time) string {
@@ -61,7 +83,7 @@ func (s *State) taskSchedule(task string) (kernel.Schedule, kernel.Flow, string,
 		return sch, kernel.Flow{}, "", fmt.Errorf("the applied policy declares no schedule %q", task)
 	}
 	flow, ok := s.Policy.Workflow(sch.Workflow)
-	if !ok || flow.Kind != kernel.TaskKind {
+	if !ok || flow.Kind != kernel.TaskKind && !sch.Moved {
 		return sch, flow, "", fmt.Errorf("schedule %s names workflow %q, which the applied policy does not declare with kind %s", task, sch.Workflow, kernel.TaskKind)
 	}
 	member := sch.Member
@@ -103,17 +125,32 @@ func (f *Factory) RunTask(actor string, d TaskDue) (*Item, error) {
 		if it := s.Items[id]; it != nil {
 			return fmt.Errorf("%w: %s is task %s's run due %s", ErrTaskRun, id, d.Task, due.Format(time.RFC3339))
 		}
+		if sch.Moved {
+			if d.Revision == "" {
+				return fmt.Errorf("schedule %s raises a run when main moves, and the due names no revision", d.Task)
+			}
+			if err := s.MovedSince(d.Task, d.Revision); err != nil {
+				return err
+			}
+		}
 		var superseded []string
 		for _, prev := range s.TaskRuns(d.Task) {
-			if active(prev) && prev.Hold == nil {
+			if active(prev) && prev.Hold == nil && !sch.Moved {
 				s.holdSuperseded(prev, id, due)
 				superseded = append(superseded, prev.ID)
 			}
 		}
 		it := &Item{ID: id, Kind: flow.Kind, Member: member, Task: &Task{Name: d.Task, Due: due.UnixMilli()},
 			Fields: map[string]string{"title": d.Task + " due " + due.Format(time.RFC3339)}}
+		if sch.Moved {
+			it.Revision = d.Revision
+			it.Fields["title"] = d.Task + " of " + short(d.Revision) + " due " + due.Format(time.RFC3339)
+		}
 		s.Items[id] = it
 		ev := map[string]any{"task": d.Task, "due": due.Format(time.RFC3339), "workflow": sch.Workflow, "member": member, "policy": s.Policy.Revision}
+		if sch.Moved {
+			ev["revision"] = d.Revision
+		}
 		if len(superseded) > 0 {
 			ev["superseded"] = superseded
 		}

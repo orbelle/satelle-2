@@ -284,3 +284,27 @@ func head(t *testing.T, f *factory.Factory) uint64 {
 	}
 	return s.Sequence
 }
+
+func TestAC1AC4ACommandSetSixHubAsksForAnUpgradeForTheActionsOps(t *testing.T) {
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var c struct {
+			Op string `json:"op"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&c)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(409)
+		_ = json.NewEncoder(w).Encode(map[string]any{"protocol": Protocol, "commands": 6, "error": `operation "` + c.Op + `" not allowed at the hub`})
+	}))
+	t.Cleanup(old.Close)
+	cl, err := NewClient(old.URL, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range ActionsOps {
+		_, err := cl.Command(context.Background(), Command{Op: op, Args: json.RawMessage(`{}`)})
+		var up UpgradeError
+		if !errors.Is(err, ErrHubUpgrade) || !errors.As(err, &up) || up.Commands != 6 || up.Needs != CommandSet {
+			t.Fatalf("AC1/AC4: %s at a command-set-6 hub: %v", op, err)
+		}
+	}
+}

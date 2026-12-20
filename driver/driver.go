@@ -111,18 +111,21 @@ type Driver struct {
 	Applied     func(factory.ApplyReport)
 	// ProbeTimeout bounds one run of an agent's probe (default
 	// DefaultProbeTimeout, recover.go).
-	ProbeTimeout time.Duration
-	Host         string
-	Path         string
-	Pull         func(context.Context) error
-	AtEpoch      func(epoch uint64) Ledger
-	Once         bool
-	Scratch      string
-	TrimEvery    time.Duration
-	GH           string
-	CheckEvery   time.Duration
-	HostDriver   policy.HostDriver
-	Actor        string
+	ProbeTimeout   time.Duration
+	Host           string
+	Path           string
+	Pull           func(context.Context) error
+	AtEpoch        func(epoch uint64) Ledger
+	Once           bool
+	Scratch        string
+	TrimEvery      time.Duration
+	GH             string
+	ActionsEvery   time.Duration
+	DispatchWindow time.Duration
+	MainTip        func(member string) (string, error)
+	CheckEvery     time.Duration
+	HostDriver     policy.HostDriver
+	Actor          string
 
 	mu            sync.Mutex
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
@@ -144,6 +147,7 @@ type Driver struct {
 	improveTried  map[string]time.Time
 	token         string
 	checkRuns     checkWatch
+	actions       actionsWatch
 	wg            sync.WaitGroup
 	// draining is set by Drain: no new work is started, and Serve returns
 	// once what runs has finished; wake ends Serve's wait between sweeps.
@@ -938,6 +942,8 @@ func (d *Driver) sweep(ctx context.Context) error {
 			d.wait(it, d.pendingApplyWait(s))
 		case st.Action == "apply":
 			d.wait(it, cmp.Or(tipWaits[it.ID], ApplyWaitCause(s.LandedRevision(it.ID))))
+		case st.Action == "run" && st.Actions != "", st.Action == "update":
+			continue
 		case st.Action != "":
 			d.hold(it, fmt.Sprintf("the %s action is not built yet", st.Action))
 		case st.Wait != "":

@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/help"
 	"github.com/orbelle/satelle/v2/internal/release"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 )
 
@@ -93,6 +94,9 @@ func updateCommand(args []string, g globals) error {
 	src := release.NewSource()
 	if *check {
 		return updateCheck(ctx, src, os.Stdout)
+	}
+	if marker := agentSession(); marker != "" {
+		return refused(updateInAgentSession(marker, appliedUpdateGuard(g)))
 	}
 	if os.Getenv("SATELLE_ITEM") != "" {
 		return refused(fmt.Errorf("satelle update replaces the installed satelle for a person or the driver; SATELLE_ITEM=%s says this runs under an item's lease", os.Getenv("SATELLE_ITEM")))
@@ -313,4 +317,34 @@ func driverUpdate(ctx context.Context, bin string) (string, string, error) {
 	}
 	fmt.Print(log.String())
 	return Version, latest, nil
+}
+
+func appliedUpdateGuard(g globals) *kernel.PublishGuard {
+	dir, project, err := ledgerPaths(g.dir)
+	if err != nil {
+		return nil
+	}
+	reader, err := openReader(dir)
+	if err != nil {
+		return nil
+	}
+	s, err := reader.Snapshot()
+	if err != nil {
+		return nil
+	}
+	pol := appliedProcess(s, project)
+	if pol == nil {
+		return nil
+	}
+	if guard, ok := pol.UpdateGuard(); ok {
+		return &guard
+	}
+	return nil
+}
+
+func updateInAgentSession(marker string, guard *kernel.PublishGuard) error {
+	if guard == nil {
+		return fmt.Errorf("satelle update in an agent session (%s is set) replaces the installed satelle, which is the work of a person or the driver, never an agent's (satelle update --check only reads)", marker)
+	}
+	return fmt.Errorf("satelle update in an agent session (%s is set): %s; instead %s (satelle update --check only reads)", marker, guard.Reason(), guard.Instead())
 }
