@@ -28,7 +28,10 @@ type Metrics struct {
 	Debug bool
 	Slow  time.Duration
 	Warn  time.Duration
+	Now   func() time.Time
 
+	started    time.Time
+	recent     window
 	mu         sync.Mutex
 	routes     map[string]*histogram
 	load       *histogram
@@ -44,7 +47,7 @@ func New(logger *log.Logger, debug bool, slow, warn time.Duration) *Metrics {
 	if warn <= 0 {
 		warn = DefaultWarn
 	}
-	return &Metrics{Log: logger, Debug: debug, Slow: slow, Warn: warn,
+	return &Metrics{Log: logger, Debug: debug, Slow: slow, Warn: warn, started: time.Now(),
 		routes: map[string]*histogram{}, load: newHistogram(LatencyBuckets), commit: newHistogram(LatencyBuckets)}
 }
 
@@ -56,21 +59,21 @@ func (m *Metrics) SetStateBytes(n int64) {
 	}
 }
 
-func (m *Metrics) route(route string) *histogram {
+func (m *Metrics) route(route string) (string, *histogram) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if h, ok := m.routes[route]; ok {
-		return h
+		return route, h
 	}
 	if len(m.routes) >= maxRoutes {
 		route = otherRoute
 		if h, ok := m.routes[route]; ok {
-			return h
+			return route, h
 		}
 	}
 	h := newHistogram(LatencyBuckets)
 	m.routes[route] = h
-	return h
+	return route, h
 }
 
 func (m *Metrics) Handler() http.Handler {

@@ -81,6 +81,9 @@ type Config struct {
 	LogLevel    string
 	SlowRequest time.Duration
 	WarnRequest time.Duration
+
+	Machine       string
+	HealthTimeout time.Duration
 }
 
 const LogLevelSetting = "SATELLE_SERVER_LOG_LEVEL"
@@ -102,6 +105,7 @@ func FromEnv(getenv func(string) string) Config {
 		BlobBucket:     strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_BUCKET")),
 		BlobEndpoint:   strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_ENDPOINT")),
 		LogLevel:       strings.TrimSpace(getenv(LogLevelSetting)),
+		Machine:        strings.TrimSpace(getenv(MachineSetting)),
 	}
 }
 
@@ -349,7 +353,8 @@ func New(cfg Config) (_ *Server, err error) {
 	}
 	build := web.Build{Version: cfg.Version, Commit: cfg.Commit}.Resolved()
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	health := a.health(web.ServerName, build, cfg, logger)
+	health.routes(mux)
 	mux.Handle("GET "+InfoPath, srv.Metrics.Requests(serveInfo(web.ServerName, build)))
 	mux.HandleFunc("/{$}", signIn.Home)
 	mux.HandleFunc(auth.SignInPath, signIn.SignInPage)
@@ -373,7 +378,7 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.HandleFunc(auth.InvitePath, signIn.Invite)
 	mux.HandleFunc(auth.InviteRedeemPath, signIn.RedeemInvitation)
 	mux.Handle(auth.MCPResourcePath, &mcp.Handler{Base: base, Origins: mcpOrigins, Version: build.Version,
-		Store: store, Reach: pages.reach, Tools: mcp.Tools(), Log: logger})
+		Store: store, Reach: pages.reach, Tools: append(mcp.Tools(), mcp.Diagnostics(func(ctx context.Context) any { return health.Diagnostics(ctx) })), Log: logger})
 	mux.Handle("/v1/", a.v1)
 	srv.Handler, srv.SignIn = web.WithBuild(mux, build), signIn
 	return srv, nil
@@ -385,6 +390,16 @@ type assembly struct {
 	factory *factory.Factory
 	claim   *hub.Claim
 	pages   *factoryPages
+	ledger  *ledgerpg.DB
+	bucket  blobstore.Store
+	authn   hub.Chain
+}
+
+func (a *assembly) health(name string, build web.Build, cfg Config, logger *log.Logger) *health {
+	srv := a.srv
+	return &health{name: name, build: build, machine: cfg.Machine, timeout: cmp.Or(cfg.HealthTimeout, DefaultHealthTimeout),
+		ledger: a.ledger, blobs: a.bucket, metrics: srv.Metrics, auth: a.authn, log: logger, started: time.Now(),
+		head: func() (factory.Head, error) { return srv.Factory.Head() }}
 }
 
 func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *assembly, err error) {
@@ -565,7 +580,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	pages.cmd, pages.hub, pages.claim = h, hub.Server{Factory: f, Changes: h.Changes, Probe: h.Probe}, claim
 	pages.cmd.Factory = f
 	srv.Factory, srv.Claim, srv.Ledger = f, claim, pgStore
-	return &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages}, nil
+	return &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn}, nil
 }
 
 const DefaultBlobEndpoint = "https://fly.storage.tigris.dev"

@@ -18,6 +18,8 @@ type Listen struct {
 	BehindProxy bool
 	Cert, Key   string
 	Drain       time.Duration
+
+	ServesHealth bool
 }
 
 const DefaultDrain = 25 * time.Second
@@ -58,7 +60,7 @@ func (l Listen) Serve(ctx context.Context, handler http.Handler, log io.Writer) 
 			return err
 		}
 		addrs = resolved
-		handler = BehindProxy(handler)
+		handler = behindProxy(handler, l.ServesHealth)
 	}
 	draining := make(chan struct{})
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Minute, IdleTimeout: time.Minute,
