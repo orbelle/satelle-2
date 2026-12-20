@@ -38,10 +38,10 @@ type mcpRequest struct {
 }
 
 type pendingConsent struct {
-	req     mcpRequest
-	account string
-	session string
-	expires time.Time
+	Req     mcpRequest `json:"req"`
+	Account string     `json:"account"`
+	Session string     `json:"session"`
+	Expires time.Time  `json:"expires"`
 }
 
 var errScopeWidened = errors.New("a refresh may not widen the scope")
@@ -197,25 +197,12 @@ func clientSource(r *http.Request) string {
 }
 
 func (s *SignIn) allowRegistration(source string) bool {
-	now := s.now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.registrations == nil {
-		s.registrations = map[string][]time.Time{}
-	}
-	for k, times := range s.registrations {
-		kept := slices.DeleteFunc(times, func(t time.Time) bool { return !now.Before(t.Add(RegistrationWindow)) })
-		if len(kept) == 0 {
-			delete(s.registrations, k)
-		} else {
-			s.registrations[k] = kept
-		}
-	}
-	if len(s.registrations[source]) >= RegistrationsPerSource {
+	ok, err := s.Store.Attempt(AttemptRegistration, source, s.now(), RegistrationWindow, RegistrationsPerSource)
+	if err != nil {
+		s.logf("client registration: count the attempts of source %s: %v", source, err)
 		return false
 	}
-	s.registrations[source] = append(s.registrations[source], now)
-	return true
+	return ok
 }
 
 func registrationError(w http.ResponseWriter, status int, code, description string) {
@@ -345,7 +332,7 @@ func (s *SignIn) authorizeMCP(w http.ResponseWriter, r *http.Request) {
 		web.OAuthError(w, http.StatusBadRequest, "This authorization request is refused: "+err.Error()+".")
 		return
 	}
-	s.startFlow(w, r, flow{mcp: req, next: DefaultReturn})
+	s.startFlow(w, r, flow{MCP: req, Next: DefaultReturn})
 }
 
 func (s *SignIn) finishMCP(w http.ResponseWriter, r *http.Request, acct Account, req *mcpRequest) {
@@ -361,17 +348,12 @@ func (s *SignIn) finishMCP(w http.ResponseWriter, r *http.Request, acct Account,
 		return
 	}
 	now := s.now()
-	s.mu.Lock()
-	if s.consents == nil {
-		s.consents = map[string]pendingConsent{}
+	p := pendingConsent{Req: *req, Account: acct.Key(), Session: digest(session), Expires: now.Add(ConsentTTL)}
+	if err := s.Store.PutNote(NoteConsent, stateKey(id), p, p.Expires, now); err != nil {
+		s.logf("sign-in failed: keep the consent: %v", err)
+		http.Error(w, "sign-in failed", http.StatusInternalServerError)
+		return
 	}
-	for k, p := range s.consents {
-		if !now.Before(p.expires) {
-			delete(s.consents, k)
-		}
-	}
-	s.consents[stateKey(id)] = pendingConsent{req: *req, account: acct.Key(), session: digest(session), expires: now.Add(ConsentTTL)}
-	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{
 		Name: SessionCookie, Value: session, Path: "/",
 		MaxAge: int(SessionTTL / time.Second), HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
@@ -383,21 +365,24 @@ func (s *SignIn) consent(id string, sess browserSession, take bool) (pendingCons
 	if id == "" {
 		return pendingConsent{}, false
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	k := stateKey(id)
-	p, ok := s.consents[k]
-	if !ok || p.session != digest(sess.secret) || p.account != sess.account {
+	k, now := stateKey(id), s.now()
+	var p pendingConsent
+	ok, err := s.Store.Note(NoteConsent, k, &p, now)
+	if err != nil {
+		s.logf("consent: read the pending consent: %v", err)
 		return pendingConsent{}, false
 	}
-	if !s.now().Before(p.expires) {
-		delete(s.consents, k)
+	if !ok || p.Session != digest(sess.secret) || p.Account != sess.account {
 		return pendingConsent{}, false
 	}
-	if take {
-		delete(s.consents, k)
+	if !take {
+		return p, true
 	}
-	return p, true
+	if ok, err = s.Store.TakeNote(NoteConsent, k, &p, now); err != nil {
+		s.logf("consent: take the pending consent: %v", err)
+		return pendingConsent{}, false
+	}
+	return p, ok
 }
 
 func (s *SignIn) boundFactories(account string) ([]string, error) {
@@ -457,14 +442,14 @@ func (s *SignIn) Consent(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "server error", http.StatusInternalServerError)
 			return
 		}
-		host := p.req.RedirectURI
-		if u, err := url.Parse(p.req.RedirectURI); err == nil {
+		host := p.Req.RedirectURI
+		if u, err := url.Parse(p.Req.RedirectURI); err == nil {
 			host = u.Host
 		}
-		web.Consent(w, http.StatusOK, redirectOrigin(p.req.RedirectURI), web.ConsentView{
+		web.Consent(w, http.StatusOK, redirectOrigin(p.Req.RedirectURI), web.ConsentView{
 			Action: ConsentPath, CSRF: csrfToken(sess.secret), Consent: r.URL.Query().Get("consent"),
-			Client: p.req.ClientName, ClientID: p.req.ClientID, RedirectHost: host,
-			Scopes: strings.Fields(p.req.Scope), Factories: factories,
+			Client: p.Req.ClientName, ClientID: p.Req.ClientID, RedirectHost: host,
+			Scopes: strings.Fields(p.Req.Scope), Factories: factories,
 		})
 		return
 	}
@@ -482,14 +467,14 @@ func (s *SignIn) Consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	back := url.Values{"iss": {s.Base}}
-	if p.req.State != "" {
-		back.Set("state", p.req.State)
+	if p.Req.State != "" {
+		back.Set("state", p.Req.State)
 	}
 	switch form.Get("decision") {
 	case "deny":
-		s.logf("consent: client %s denied", p.req.ClientID)
+		s.logf("consent: client %s denied", p.Req.ClientID)
 		back.Set("error", "access_denied")
-		http.Redirect(w, r, redirectWith(p.req.RedirectURI, back), http.StatusSeeOther)
+		http.Redirect(w, r, redirectWith(p.Req.RedirectURI, back), http.StatusSeeOther)
 		return
 	case "allow":
 	default:
@@ -519,17 +504,17 @@ func (s *SignIn) Consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code, err := s.Store.IssueCode(Code{
-		Account: sess.account, ClientID: p.req.ClientID, RedirectURI: p.req.RedirectURI, Resource: p.req.Resource,
-		Challenge: p.req.Challenge, ClientName: p.req.ClientName, Factories: chosen, Scope: p.req.Scope,
+		Account: sess.account, ClientID: p.Req.ClientID, RedirectURI: p.Req.RedirectURI, Resource: p.Req.Resource,
+		Challenge: p.Req.Challenge, ClientName: p.Req.ClientName, Factories: chosen, Scope: p.Req.Scope,
 	})
 	if err != nil {
 		s.logf("consent failed: issue code: %v", err)
 		http.Error(w, "consent failed", http.StatusInternalServerError)
 		return
 	}
-	s.logf("consent: client %s allowed factories %s", p.req.ClientID, strings.Join(chosen, ", "))
+	s.logf("consent: client %s allowed factories %s", p.Req.ClientID, strings.Join(chosen, ", "))
 	back.Set("code", code)
-	http.Redirect(w, r, redirectWith(p.req.RedirectURI, back), http.StatusSeeOther)
+	http.Redirect(w, r, redirectWith(p.Req.RedirectURI, back), http.StatusSeeOther)
 }
 
 func (s *SignIn) mcpToken(w http.ResponseWriter, c Code) {
