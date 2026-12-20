@@ -17,6 +17,11 @@ type staleFixture struct {
 
 func newStaleFixture(t *testing.T, staleAfter string) *staleFixture {
 	t.Helper()
+	return newStaleFixtureOwnerMode(t, staleAfter, "decision")
+}
+
+func newStaleFixtureOwnerMode(t *testing.T, staleAfter, mode string) *staleFixture {
+	t.Helper()
 	x := &staleFixture{t: t, f: ownedLedger(t), clock: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	x.f.Clock = func() time.Time { return x.clock }
 	x.f.EventClock = x.f.Clock
@@ -35,7 +40,7 @@ func newStaleFixture(t *testing.T, staleAfter string) *staleFixture {
 	proc.Policies = map[string]struct {
 		Mode, Role string
 		Version    int
-	}{"owner-decision": {Mode: "decision", Role: OwnerRole, Version: 1}}
+	}{"owner-" + mode: {Mode: mode, Role: OwnerRole, Version: 1}}
 	if _, err := x.f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) { return proc, polA, nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -254,5 +259,23 @@ func TestAC3WithoutStaleAfterNothingIsListedOrRaised(t *testing.T) {
 	}
 	if id, wrote, err := x.f.RaiseStaleBacklog("satelle"); id != "" || wrote || err != nil {
 		t.Fatalf("AC3: %q %v %v", id, wrote, err)
+	}
+}
+
+func TestAC2WithoutAnOwnerDecisionPolicyNoRequestIsRaisedThatAnyAnswerCouldClose(t *testing.T) {
+	x := newStaleFixtureOwnerMode(t, "7d", FactoryStoppedPerson)
+	x.queued("q")
+	x.day(8)
+	from := x.state().Sequence
+	id, wrote, err := x.f.RaiseStaleBacklog("satelle")
+	if err == nil || !strings.Contains(err.Error(), "mode decision for role owner") || id != "" || wrote {
+		t.Fatalf("AC2: a person-mode owner policy took the keep or archive decision: %q %v %v", id, wrote, err)
+	}
+	s := x.state()
+	if s.Sequence != from || s.OpenStaleRequest() != "" {
+		t.Fatalf("AC2: a refused raise recorded a request: sequence %d to %d", from, s.Sequence)
+	}
+	if got := x.staleIDs(); len(got) != 1 {
+		t.Fatalf("AC2: the story is still listed for the owner: %v", got)
 	}
 }

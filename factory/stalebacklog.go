@@ -126,7 +126,7 @@ func (s *State) ownerDecisionPolicy() (string, string, error) {
 			return name, p.Mode, nil
 		}
 	}
-	return s.ownerActionPolicy()
+	return "", "", fmt.Errorf("no request policy of mode decision for role %s is declared, so the owner's keep or archive cannot be offered", OwnerRole)
 }
 
 func (f *Factory) RaiseStaleBacklog(actor string) (string, bool, error) {
