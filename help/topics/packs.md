@@ -21,6 +21,7 @@ Reference packs embedded as examples in this repository (none can be installed w
     andon             request policies, risk-approval among them, and the screener (validates clean; satelle help andon)
     jidoka-delivery   backlog -> code -> unit -> update -> pr -> approval: assessed at backlog, riskelle's report at pr (requires kaikaku; plan is not built yet, and pr opens no pull request)
     release-train     approved stories -> one candidate -> integration -> fast-forward land (validates clean; satelle help release)
+    publish           main's tip, when it moved -> regression (the Regression run) -> publish (the Release run) -> verify (every server machine's /healthz) -> update (every joined worker): publishing as a workflow, never agent commands (requires jidoka-delivery; satelle help workflows, PUBLISHING AS A WORKFLOW)
     recovery          a stopped factory's blocker-breaker: code -> verify -> review -> present, run by satelle serve --recovery without the hub (requires jidoka-delivery; satelle help workflows, RECOVERY)
 
 Planned (not embedded in this build): starter (code -> approval -> done).

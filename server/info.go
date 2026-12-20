@@ -3,14 +3,29 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/server/web"
 )
 
 const (
-	InfoPath = "/v1/info"
-	HubName  = "satelle-hub"
+	InfoPath       = "/v1/info"
+	HubName        = "satelle-hub"
+	CommitHeader   = "Satelle-Commit"
+	CommandsHeader = "Satelle-Commands"
 )
+
+func serveHealth(b web.Build) http.HandlerFunc {
+	commands := strconv.Itoa(hub.CommandSet)
+	return func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set(CommitHeader, b.Commit)
+		h.Set(CommandsHeader, commands)
+		h.Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+	}
+}
 
 type Info struct {
 	Name    string `json:"name"`

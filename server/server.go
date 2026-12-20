@@ -349,7 +349,7 @@ func New(cfg Config) (_ *Server, err error) {
 	}
 	build := web.Build{Version: cfg.Version, Commit: cfg.Commit}.Resolved()
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET /healthz", serveHealth(build))
 	mux.Handle("GET "+InfoPath, srv.Metrics.Requests(serveInfo(web.ServerName, build)))
 	mux.HandleFunc("/{$}", signIn.Home)
 	mux.HandleFunc(auth.SignInPath, signIn.SignInPage)

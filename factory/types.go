@@ -230,6 +230,9 @@ type Item struct {
 	Train *Train `json:",omitempty"`
 	Task  *Task  `json:",omitempty"`
 
+	Dispatched   *ActionsRun `json:",omitempty"`
+	DispatchedAt string      `json:",omitempty"`
+
 	stub   *Stub
 	digest string
 

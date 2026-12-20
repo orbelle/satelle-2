@@ -94,6 +94,9 @@ func updateCommand(args []string, g globals) error {
 	if *check {
 		return updateCheck(ctx, src, os.Stdout)
 	}
+	if marker := agentSession(); marker != "" {
+		return refused(updateInAgentSession(marker))
+	}
 	if os.Getenv("SATELLE_ITEM") != "" {
 		return refused(fmt.Errorf("satelle update replaces the installed satelle for a person or the driver; SATELLE_ITEM=%s says this runs under an item's lease", os.Getenv("SATELLE_ITEM")))
 	}
@@ -313,4 +316,8 @@ func driverUpdate(ctx context.Context, bin string) (string, string, error) {
 	}
 	fmt.Print(log.String())
 	return Version, latest, nil
+}
+
+func updateInAgentSession(marker string) error {
+	return fmt.Errorf("satelle update in an agent session (%s is set) is the work of the publish workflow's update station: a published release reaches each worker there, which updates and reloads between sweeps and reports its version; raise or move a publish item instead (satelle update --check only reads)", marker)
 }

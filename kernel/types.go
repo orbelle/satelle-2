@@ -41,6 +41,7 @@ type Station struct {
 	Rounds   int      `json:",omitempty"`
 	Extract  string   `json:",omitempty"`
 	Command  string   `json:",omitempty"`
+	Actions  string   `json:",omitempty"`
 	// Settle, at a post-land run station, says when a passing command
 	// moves the candidate on: unset, at once; "upgrade" (SettleUpgrade),
 	// once the driver that runs the installed executable records

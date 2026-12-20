@@ -33,3 +33,14 @@ func TestAC7NoNoticeForABuildFromSource(t *testing.T) {
 		t.Fatalf("AC7: a dev build printed %q", got)
 	}
 }
+
+func TestAC6SatelleUpdateInAnAgentSessionIsRefusedNamingThePublishWorkflow(t *testing.T) {
+	t.Setenv("CLAUDECODE", "1")
+	err := updateCommand(nil, globals{})
+	if err == nil || !strings.Contains(err.Error(), "publish workflow") || !strings.Contains(err.Error(), "CLAUDECODE") {
+		t.Fatalf("AC6: satelle update in an agent session: %v", err)
+	}
+	if err := updateCommand([]string{"--to", "2.2.191"}, globals{}); err == nil || !strings.Contains(err.Error(), "publish workflow") {
+		t.Fatalf("AC6: satelle update --to in an agent session: %v", err)
+	}
+}

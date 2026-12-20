@@ -811,6 +811,9 @@ var fileWriteTools = map[string]bool{"Write": true, "Edit": true, "MultiEdit": t
 
 func (h *handler) preToolUse() ([]byte, error) {
 	if shellTools[h.in.ToolName] {
+		if out, refused := h.guardPublish(); refused {
+			return out, nil
+		}
 		return nil, h.recordListing()
 	}
 	if readTools[h.in.ToolName] {

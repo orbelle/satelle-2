@@ -119,6 +119,8 @@ type Driver struct {
 	Scratch      string
 	TrimEvery    time.Duration
 	GH           string
+	ActionsEvery time.Duration
+	MainTip      func(member string) (string, error)
 	CheckEvery   time.Duration
 	HostDriver   policy.HostDriver
 	Actor        string
@@ -141,6 +143,7 @@ type Driver struct {
 	improveTried  map[string]time.Time
 	token         string
 	checkRuns     checkWatch
+	actions       actionsWatch
 	wg            sync.WaitGroup
 	// draining is set by Drain: no new work is started, and Serve returns
 	// once what runs has finished; wake ends Serve's wait between sweeps.
@@ -912,6 +915,8 @@ func (d *Driver) sweep(ctx context.Context) error {
 			d.wait(it, fmt.Sprintf("its policy apply of %s is pending; the driver applies it once no gate run it changes is in flight", short(s.Pending.Revision)))
 		case st.Action == "apply":
 			d.wait(it, ApplyWaitCause(it.ID, s.LandedRevision(it.ID)))
+		case st.Action == "run" && st.Actions != "", st.Action == "update":
+			continue
 		case st.Action != "":
 			d.hold(it, fmt.Sprintf("the %s action is not built yet", st.Action))
 		case st.Wait != "":

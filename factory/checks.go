@@ -57,6 +57,8 @@ type CheckResult struct {
 	Slots    *Slots            `json:"slots,omitempty"`
 	Digests  map[string]string `json:"digests,omitempty"`
 	Fallback string            `json:"fallback,omitempty"`
+	Run      *ActionsRun       `json:"run,omitempty"`
+	Workers  []WorkerVersion   `json:"workers,omitempty"`
 }
 
 // Slots names a check resource and how many of its slots are busy.

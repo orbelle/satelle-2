@@ -1,0 +1,12 @@
+name = "publish"
+kind = "publish"
+prefix = "pub"
+version = 1
+start = "regression"
+
+[stations]
+regression = { action = "run", actions = "regression.yml", next = "publish" }
+publish = { action = "run", actions = "release.yml", next = "verify" }
+verify = { gates = ["verify"], next = "update" }
+update = { action = "update", next = "done" }
+done = { terminal = true }

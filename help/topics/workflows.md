@@ -284,6 +284,25 @@ naming an undeclared workflow, a workflow of another kind, an undeclared member,
 offset. status --json lists tasks: each task with its workflow, every, last_run, last_due, result (done,
 cancelled, held, running or waiting), station and next_due.
 
+A schedule with moved = true raises a run only when its member's main has moved: at each due time the primary
+reads the tip of main, and raises one item for that tip (its revision) when no item is open on the workflow and
+the task's last run was raised for another commit. Such a schedule may name a workflow of any kind, such as
+publish, and never supersedes a run.
+
+PUBLISHING AS A WORKFLOW: a station with action = "run" and actions = "FILE" (a GitHub Actions workflow of the
+member's github.com origin, such as regression.yml) is the primary's: when an item reaches it, satelle serve
+dispatches the workflow on main with commit set to the item's commit (gh workflow run), records the run
+(run.dispatched), waits for it across sweeps, and records its run id, URL and conclusion as the station's gate
+result. success moves the item to next; any other conclusion holds it there (run-failed) with the failing job
+and step as evidence, and no later station runs. A station with action = "update" waits for every joined worker:
+each worker behind the item's commit updates and reloads at its next pause between sweeps ([driver] update =
+"release"), and reports its version and commit; the item moves on once every live worker reports the item's
+commit (fleet.updated). The publish pack (satelle help packs) ships the publish workflow: regression (the
+Regression run), publish (the Release run, which deploys the server image before it publishes), verify (every
+server machine's /healthz names the commit and command set, in the Satelle-Commit and Satelle-Commands
+headers) and update. When a workflow declares such stations, an agent session's gh workflow run of those
+workflows and satelle update are refused in every mode (rule publish-workflow), naming the workflow and station.
+
 EXAMPLE: a docs review in which a writer drafts, a proofreading command checks, and an editor agent of
 another family judges.
 
