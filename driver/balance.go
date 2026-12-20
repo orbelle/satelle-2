@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 func otherHosts(hosts []factory.HostLoad, host string) []factory.HostLoad {
@@ -80,7 +81,7 @@ func (d *Driver) report(s *factory.State, limit int, ready bool, now int64) {
 		return
 	}
 	c := d.leaseClaim(0)
-	c.MaxParallel, c.Ready = limit, ready
+	c.MaxParallel, c.Ready = &limit, ready
 	err := d.Factory.ReportDriver(driverActor, c)
 	if err != nil && d.noteHub(err) {
 		return
@@ -96,6 +97,22 @@ func (d *Driver) report(s *factory.State, limit int, ready bool, now int64) {
 	if !same && why != "" {
 		d.logf("%s", why)
 	}
+}
+
+func (d *Driver) performerLimit(declared kernel.Driver) int {
+	limit, err := d.HostDriver.Sessions(declared.MaxParallel)
+	why := ""
+	if err != nil {
+		why = fmt.Sprintf("host %s: %v; refused, so this host keeps the policy's limit of %d", d.host(), err, limit)
+	}
+	d.mu.Lock()
+	same := d.limitRefused == why
+	d.limitRefused = why
+	d.mu.Unlock()
+	if !same && why != "" {
+		d.logf("%s", why)
+	}
+	return limit
 }
 
 func balanceWait(every time.Duration) time.Duration { return every / 4 }
