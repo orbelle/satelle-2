@@ -251,7 +251,7 @@ func TestLandingHealthzAndLogs(t *testing.T) {
 		t.Fatalf("AC1: landing page has no sign-in link:\n%s", body)
 	}
 	resp, body = e.get("/healthz", nil)
-	if resp.StatusCode != 200 || body != "" {
+	if resp.StatusCode != 200 || !strings.Contains(body, `"status":"ok"`) {
 		t.Fatalf("AC1: GET /healthz = %s %q", resp.Status, body)
 	}
 	for _, h := range []string{"Satelle-Hub", "Satelle-Protocol"} {
