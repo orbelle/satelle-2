@@ -1,5 +1,5 @@
     satelle story stale keep|archive --why REASON ID...
-                                                   a person with role owner, outside a lease. For stories that wait
+                                                   least role owner (a person), outside a lease. For stories that wait
                                                    unstarted (unconfirmed in the inbox, or queued at their
                                                    workflow's start station): keep records story.kept for each, so
                                                    its [flow] stale_after age starts again; archive cancels each

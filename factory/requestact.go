@@ -59,7 +59,7 @@ func PersonAct(argv []string) (string, error) {
 	}
 	for _, g := range Guards {
 		words := strings.Fields(g.Command)
-		if slices.Equal(prefix(argv, len(words)), words) {
+		if g.Role != OwnerRole && slices.Equal(prefix(argv, len(words)), words) {
 			return "", fmt.Errorf("act %q is not a person's act: role %s runs satelle %s itself (person's acts: %s)", line, g.Role, g.Command, strings.Join(PersonActs, ", "))
 		}
 	}

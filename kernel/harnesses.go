@@ -84,11 +84,14 @@ func HarnessNames() []string {
 }
 
 type Orchestrator struct {
-	Harness  string       `toml:"harness" json:",omitempty"`
-	Allow    []string     `toml:"allow" json:",omitempty"`
-	SoftDeny []string     `toml:"soft_deny" json:",omitempty"`
-	Agy      HarnessRules `toml:"agy" json:",omitzero"`
-	Grok     HarnessRules `toml:"grok" json:",omitzero"`
+	Harness    string            `toml:"harness" json:",omitempty"`
+	Principal  string            `toml:"principal" json:",omitempty"`
+	Role       string            `toml:"role" json:",omitempty"`
+	Allow      []string          `toml:"allow" json:",omitempty"`
+	SoftDeny   []string          `toml:"soft_deny" json:",omitempty"`
+	LeastRoles map[string]string `toml:"least_roles" json:",omitempty"`
+	Agy        HarnessRules      `toml:"agy" json:",omitzero"`
+	Grok       HarnessRules      `toml:"grok" json:",omitzero"`
 }
 
 type HarnessRules struct {

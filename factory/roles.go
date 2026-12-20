@@ -11,34 +11,13 @@ import (
 )
 
 const (
-	OwnerRole        = "owner"
-	OrchestratorRole = "orchestrator"
+	OwnerRole        = kernel.RoleOwner
+	OrchestratorRole = kernel.RoleOrchestrator
 )
 
-type Guard struct {
-	Command, Role string
-	Person        bool
-}
+type Guard = kernel.Guard
 
-var Guards = []Guard{
-	{Command: "park", Role: OrchestratorRole, Person: true},
-	{Command: "unpark", Role: OrchestratorRole, Person: true},
-	{Command: "resume", Role: OrchestratorRole},
-	{Command: "return", Role: OrchestratorRole},
-	{Command: "land", Role: OrchestratorRole},
-	{Command: "policy apply", Role: OrchestratorRole},
-	{Command: "story new", Role: IntakeRole},
-	{Command: "story cancel", Role: OrchestratorRole},
-	{Command: "story close", Role: OwnerRole},
-	{Command: "story done", Role: OwnerRole},
-	{Command: "principal add", Role: OwnerRole},
-	{Command: "advisory accept", Role: OwnerRole},
-	{Command: "policy apply --cancel", Role: OwnerRole},
-	{Command: "hub token", Role: OwnerRole},
-	{Command: "hub seed", Role: OwnerRole},
-	{Command: "hub invite", Role: OwnerRole},
-	{Command: "hub members", Role: OwnerRole},
-}
+var Guards = kernel.Guards
 
 func (s *State) orchestrates(actor, act, subject string, anyPerson bool) error {
 	p, declared := s.Authority[actor]

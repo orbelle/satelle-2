@@ -18,6 +18,7 @@ import (
 	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/help"
+	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/replica"
@@ -196,8 +197,18 @@ func openStore(dir string) (*replica.Store, error) {
 		if _, ok := f.Age(); !ok {
 			return nil, refused(replica.ErrQuarantined)
 		}
+		if p := orchestratorTokenPrincipal(); p != "" {
+			f.ActAs(p)
+		}
 	}
 	return f, nil
+}
+
+func orchestratorTokenPrincipal() string {
+	if os.Getenv("SATELLE_EPOCH") != "" || os.Getenv(hook.TokenFileEnv) == "" || os.Getenv(hook.RoleEnv) != hook.OrchestratorRole {
+		return ""
+	}
+	return os.Getenv(principalEnv)
 }
 
 func openLedger(dir, actor string) (*replica.Store, string, error) {
