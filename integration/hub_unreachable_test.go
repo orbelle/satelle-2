@@ -168,16 +168,11 @@ func TestAC2ASessionRidesOutAnOutageShorterThanItsLeaseAndItsNextRenewalSucceeds
 		return strings.Contains(m.log.String(), fmt.Sprintf("%s: renewal of epoch 1: the hub did not answer", id))
 	})
 	m.offlineSweep(t)
-	before := len(j.state(t).Events)
+	before := renewedAt(j.state(t), id)
 
 	m.answer()
 	within(t, 30*time.Second, "the next renewal at the hub", m.log.String, func() bool {
-		for _, e := range j.state(t).Events[before:] {
-			if e.Subject == id && e.Operation == factory.OpRenew && e.Epoch == 1 {
-				return true
-			}
-		}
-		return false
+		return renewedAt(j.state(t), id) > before
 	})
 	m.sweep(t, t.Context())
 	s := j.state(t)

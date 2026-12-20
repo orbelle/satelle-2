@@ -138,6 +138,7 @@ var migrations = []string{
 		FOR EACH STATEMENT EXECUTE FUNCTION hub_events_append_only();`,
 	observationsMigration,
 	commandsMigration,
+	expiriesMigration,
 }
 
 // SchemaVersion is the ledger schema version this build migrates to.

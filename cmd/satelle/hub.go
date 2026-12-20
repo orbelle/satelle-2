@@ -88,6 +88,18 @@ func (j *joinedReader) Snapshot() (*factory.State, error) {
 }
 
 func (j *joinedReader) current() (*factory.State, error) {
+	s, err := j.atHead()
+	if err != nil || s == nil {
+		return s, err
+	}
+	x, err := j.Expiries()
+	if err != nil {
+		return nil, err
+	}
+	return factory.Overlaid(s, x), nil
+}
+
+func (j *joinedReader) atHead() (*factory.State, error) {
 	at, err := j.Store.Head()
 	if err == nil && j.held != nil && hub.At(j.held).Head == at.Head {
 		return j.held, nil

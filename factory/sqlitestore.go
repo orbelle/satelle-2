@@ -768,6 +768,9 @@ func MigrateToSQLite(dir string) (Head, error) {
 			if movedLog, err = importFileLog(c, dir); err != nil {
 				return err
 			}
+			if err := importExpiries(c, dir); err != nil {
+				return err
+			}
 			return importHook(c)
 		})
 		if closeErr := db.Close(); err == nil {
