@@ -51,7 +51,7 @@ func TestAC3AC6APromptOver96KiBIsWholeAndMeasuredByPart(t *testing.T) {
 }
 
 func TestAC4AnAgentsMaxArgBytesSendsTheStartByFile(t *testing.T) {
-	const ctx = "/srv/factory/.satelle/runtime/context/sto_1-1.md"
+	const ctx = "/srv/factory/.satelle/runtime/sessions/sto_1-1/context.md"
 	prompt := strings.Repeat("x", 5000)
 	agent := kernel.Agent{Launch: []string{"agy", "-p", "{prompt}"}}
 	head := kernel.Launcher{Name: kernel.Headless}
@@ -72,7 +72,7 @@ func TestAC4ArgvAndEnvironmentOverARGMAXSendTheStartByFileOrRefuseIt(t *testing.
 	if !known {
 		t.Fatalf("ARG_MAX is known on Linux")
 	}
-	const ctx = "/srv/factory/.satelle/runtime/context/sto_1-1.md"
+	const ctx = "/srv/factory/.satelle/runtime/sessions/sto_1-1/context.md"
 	roomy := 64 << 20
 	agent := kernel.Agent{Launch: []string{"agy", "-p", "{prompt}"}, MaxArgBytes: &roomy}
 	prompt := strings.Repeat("x", argMax.Bytes/2)

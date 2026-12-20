@@ -106,7 +106,7 @@ func TestAC2AC5AStubClaudeSeesItsMeterAndItsStreamUsageIsRecordedAndShown(t *tes
 	if m.Item != metered || m.Round != 1 || !m.Live || m.Started == "" || m.Left <= 0 || m.Left > 300 || m.LeaseSeconds != 300 {
 		t.Fatalf("AC2: lease check --json %+v", m)
 	}
-	prompt, err := os.ReadFile(filepath.Join(x.project, "runtime", "context", metered+"-1.md"))
+	prompt, err := os.ReadFile(sessionContextPath(x.project, metered, 1))
 	if err != nil || !strings.Contains(string(prompt), "- Meter: station code, round 1 (the 1st session at this station), lease 5m0s") {
 		t.Fatalf("AC1: the launched prompt lacks the meter (%v):\n%s", err, prompt)
 	}
