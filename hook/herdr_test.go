@@ -354,8 +354,8 @@ func TestAC4APolicyApplyChangesTheNextOrchestratorSessionsAllowList(t *testing.T
 		files["satelle.toml"] = replaced(t, files["satelle.toml"], "publish = 'sh {scripts}/publish.sh {sha} {main}'",
 			"publish = 'sh {scripts}/publish.sh {sha} {main}'\nannounce = 'sh {scripts}/announce.sh {sha}'")
 		files["workflows/release.toml"] = replaced(t, files["workflows/release.toml"],
-			`publish = { action = "run", command = "publish", rounds = 2, next = "done" }`,
-			`publish = { action = "run", command = "announce", rounds = 2, next = "done" }`)
+			`publish = { action = "run", command = "publish", rounds = 2, next = "done", category = "release" }`,
+			`publish = { action = "run", command = "announce", rounds = 2, next = "done", category = "release" }`)
 		files["satelle.toml"] = append(files["satelle.toml"], []byte("\n[orchestrator.least_roles]\n\"story confirm\" = \"owner\"\nland = \"owner\"\npark = \"owner\"\nunpark = \"owner\"\n\"story new\" = \"owner\"\n")...)
 	})
 	if !slices.Contains(before, "satelle story confirm *") {

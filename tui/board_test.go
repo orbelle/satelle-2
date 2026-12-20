@@ -17,6 +17,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden renders under testdata")
@@ -35,11 +36,15 @@ func board() frame.Frame {
 	wait := "unit: queue on go-test, 4 of 4 slots busy"
 	f.Stories[2].Waiting = &wait
 	f.Stories[3].Hold.Reason = "diff touched cmd/satelle and docs/SPEC.md, both outside the story's declared scope of tui/**"
+	route := []string{"approved-prs", "merge-candidate", "integration-tests", "release", "done"}
+	categories := []string{kernel.CategoryApproved, kernel.CategoryMerge, kernel.CategoryIntegrationTest, kernel.CategoryRelease, kernel.CategoryRelease}
 	f.Candidates = []frame.Candidate{
 		{ID: "cnd_1a2b3c4d", Member: "self", Workflow: "release", Station: "integration-tests", State: "held",
+			Route: route, RouteCategories: categories, FlowCategory: kernel.CategoryIntegrationTest,
 			Stories: []string{"sto_1a2b3c4d", "sto_00000001"}, Revision: strings.Repeat("ab", 20),
 			Obligation: "gate-failed", Reason: "integration failed on abababa: TestTUIReadsStatusFrame timed out after 10m waiting for the hub"},
-		{ID: "cnd_5e6f7a8b", Member: "self", Workflow: "release", Station: "merge-candidate", State: "running", Holder: "satelle"},
+		{ID: "cnd_5e6f7a8b", Member: "self", Workflow: "release", Station: "merge-candidate", State: "running", Holder: "satelle",
+			Route: route, RouteCategories: categories, FlowCategory: kernel.CategoryMerge},
 	}
 	return f
 }
@@ -248,7 +253,7 @@ func TestAC3RowsShareTheHeaderOffsetsTruncateOnceAndIndentWrappedDetail(t *testi
 			if line == "" || line[0] == ' ' || line[0] == '>' {
 				continue
 			}
-			if !regexp.MustCompile(`^(In progress|Held|Requests waiting|Next|Inbox|Candidates)\b`).MatchString(line) {
+			if !regexp.MustCompile(`^(In progress|Held|Requests waiting|Next|Inbox|Candidates|Flow by category)\b`).MatchString(line) {
 				t.Fatalf("AC3: width %d: %q starts at column 0", width, line)
 			}
 		}
@@ -282,14 +287,14 @@ func TestAC4OneBlankLineSeparatesEachSectionAndNoneTrails(t *testing.T) {
 			}
 		}
 		lines := Render(board(), View{}, width, 0)
-		for _, heading := range []string{"[Activity] Requests Flow", "In progress (2)", "Held (1)", "Requests waiting (1)", "Next (1 of 1 queued)", "Candidates"} {
+		for _, heading := range []string{"[Activity] Requests Flow", "In progress (2)", "Held (1)", "Requests waiting (1)", "Next (1 of 1 queued)", "Candidates", "Flow by category"} {
 			i := slices.Index(lines, heading)
 			if i < 1 || lines[i-1] != "" {
 				t.Fatalf("AC4: width %d: %q is not one blank line after the section above it:\n%s", width, heading, strings.Join(lines, "\n"))
 			}
 		}
 		for i, line := range lines[:len(lines)-1] {
-			if line == "" && !slices.Contains([]string{"[Activity] Requests Flow", "In progress (2)", "Held (1)", "Requests waiting (1)", "Next (1 of 1 queued)", "Candidates"}, lines[i+1]) {
+			if line == "" && !slices.Contains([]string{"[Activity] Requests Flow", "In progress (2)", "Held (1)", "Requests waiting (1)", "Next (1 of 1 queued)", "Candidates", "Flow by category"}, lines[i+1]) {
 				t.Fatalf("AC4: width %d: a blank line inside a section, before %q", width, lines[i+1])
 			}
 		}

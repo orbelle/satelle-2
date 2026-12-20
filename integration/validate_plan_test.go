@@ -61,6 +61,7 @@ func TestValidatePlanPreviewsItemMigrations(t *testing.T) {
 	// AC3: a removed station under an active item, with no migration map.
 	renamed := strings.Replace(original, "version = 1", "version = 2", 1)
 	renamed = strings.ReplaceAll(renamed, `"code"`, `"implement"`)
+	renamed = strings.Replace(renamed, `category = "implement"`, `category = "code"`, 1)
 	renamed = strings.Replace(renamed, "[stations.code]", "[stations.implement]", 1)
 	writeFile(t, flow, renamed)
 	for _, args := range [][]string{{"validate", "--plan"}, nil} {

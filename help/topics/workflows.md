@@ -35,7 +35,16 @@ FORMAT
       next, terminal, wait, action         route on; end; typed wait; a kernel Git action (rebase, select, merge, isolate, land, apply)
       command, extract, select, lock       action argument, culprit route, selection, candidate lock
       mode                                 per-station observe | enforce
+      category                             where flow counts its items: backlog, plan, code, test, approved, merge,
+                                           integration test or release; validate refuses any other
     [migrate.from.<version>] stations = { old = "new" }   station map when version increments
+
+Flow categories: satelle status, satelle tui (Flow view) and the factory page show flow as one row per category in
+that fixed order, with its items and load, each expanding to its stations in route order; a release train's
+candidates count under their station's category. A station that declares no category takes its action's default:
+select approved, merge merge, isolate integration test, land, run and apply release, rebase test; else a terminal
+station, or a command station whose next station applies, release, a wait approved, an agent with a worktree code, an agent without one plan, the start station
+backlog, any other test. validate reports the defaults as one default-category advisory per workflow.
 
 Which workflow a new story goes on (satelle.toml, read from the applied policy, never the working tree):
 
@@ -353,6 +362,7 @@ version = 1
 start = "draft"
 
 [stations.draft]
+category = "code"
 role = "writer"
 agent = "writer"
 skill = "write"
@@ -365,12 +375,14 @@ rounds = 3
 next = "review"
 
 [stations.review]
+category = "test"
 gates = ["edit-review"]
 return = "draft"
 rounds = 2
 next = "published"
 
 [stations.published]
+category = "release"
 terminal = true
 ~~~
 
@@ -535,6 +547,7 @@ station, or settle = "upgrade" while [driver] reload lacks "binary". With hub gr
 whose agent lacks its role, or an approval gate with no independent reviewer agent in the roster.
 Advisories: no-return-path (a gated station that can only hold), no-stop-at-source, no-independent-check,
 no-process-route, no-andon, no-constitution, long-constitution and constitution-overlap (satelle help constitution); an unreachable station;
+default-category (stations that declare no category, each with the default its action gives);
 [driver] restart set while a declared reload lacks "policy".
 
 STATUS IN THIS BUILD (station types not built yet)

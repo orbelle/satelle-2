@@ -117,11 +117,11 @@ version = 1
 start = "backlog"
 
 [stations]
-backlog = { gates = ["story-shape"], return = "backlog", rounds = 2, next = "code" }
-unit = { gates = ["unit", "vet"], return = "code", rounds = 3, next = "approval" }
-approval = { gates = ["cold-review", "approve"], return = "code", rounds = 3, next = "approved" }
-approved = { wait = "candidate", next = "done" }
-done = { terminal = true }
+backlog = { category = "backlog", gates = ["story-shape"], return = "backlog", rounds = 2, next = "code" }
+unit = { category = "test", gates = ["unit", "vet"], return = "code", rounds = 3, next = "approval" }
+approval = { category = "test", gates = ["cold-review", "approve"], return = "code", rounds = 3, next = "approved" }
+approved = { category = "approved", wait = "candidate", next = "done" }
+done = { category = "release", terminal = true }
 
 [stations.code]
 role = "developer"
@@ -135,6 +135,7 @@ gates = ["scope"]
 return = "code"
 rounds = 3
 next = "unit"
+category = "code"
 `
 
 // D2, D5, D11, D12 through the satelle validate CLI.

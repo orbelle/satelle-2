@@ -201,15 +201,24 @@ func TestAC1AC8EveryPanelShowsTheStatusJSONData(t *testing.T) {
 	}
 
 	flow := panel(t, body, "flow")
-	counts := map[string]int{}
+	counts, stations := map[string]int{}, map[string]int{}
 	for _, s := range status.Stories {
 		if s.State != "done" && s.State != "cancelled" && s.Inbox == "" {
-			counts[s.Station]++
+			counts[s.FlowCategory]++
+			stations[s.Station]++
 		}
 	}
-	for station, n := range counts {
-		if !strings.Contains(flow, fmt.Sprintf(`<td class="name">%s</td><td class="num">%d</td>`, station, n)) {
-			t.Errorf("AC1: the flow panel lacks %s with %d:\n%s", station, n, flow)
+	if counts["code"] == 0 || counts["test"] == 0 {
+		t.Fatalf("AC1: status --json carries no flow categories: %v", counts)
+	}
+	for category, n := range counts {
+		if !regexp.MustCompile(`(?s)<summary>` + category + `</summary>.*?</details></td><td class="num">` + fmt.Sprint(n) + `</td>`).MatchString(flow) {
+			t.Errorf("AC1: the flow panel lacks %s with %d:\n%s", category, n, flow)
+		}
+	}
+	for station, n := range stations {
+		if !strings.Contains(flow, fmt.Sprintf(`<span class="name">%s</span> <span class="num">%d</span>`, station, n)) {
+			t.Errorf("AC1: the flow panel lacks station %s with %d:\n%s", station, n, flow)
 		}
 	}
 	if strings.Index(flow, ">code<") > strings.Index(flow, ">unit<") {
