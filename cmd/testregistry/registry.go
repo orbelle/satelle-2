@@ -140,32 +140,7 @@ func checkRow(r row) error {
 }
 
 func parseRegistry(data []byte) ([]row, error) {
-	var rows []row
-	var problems []string
-	seen := map[testID]int{}
-	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-	if len(data) == 0 || lines[0] != header {
-		return nil, fmt.Errorf("%s: line 1 is not the header %q", registryFile, header)
-	}
-	for i, text := range lines[1:] {
-		n := i + 2
-		fields := strings.Split(text, "\t")
-		if len(fields) != 4 {
-			problems = append(problems, fmt.Sprintf("line %d: %q has %d columns, not 4", n, text, len(fields)))
-			continue
-		}
-		r := row{testID{fields[0], fields[1]}, fields[2], fields[3], n}
-		if err := checkRow(r); err != nil {
-			problems = append(problems, fmt.Sprintf("line %d: %s: %v", n, r.label(), err))
-			continue
-		}
-		if first, dup := seen[r.testID]; dup {
-			problems = append(problems, fmt.Sprintf("line %d: %s repeats line %d", n, r.label(), first))
-			continue
-		}
-		seen[r.testID] = n
-		rows = append(rows, r)
-	}
+	rows, problems := registryRows(data)
 	if len(problems) != 0 {
 		return nil, fmt.Errorf("%s:\n%s", registryFile, strings.Join(problems, "\n"))
 	}
@@ -216,55 +191,75 @@ func readRegistry(root string) ([]row, bool, error) {
 	return rows, true, err
 }
 
-func expected(root string) ([]byte, []byte, error) {
-	data, err := os.ReadFile(filepath.Join(root, registryFile))
-	if err != nil {
-		return nil, nil, err
+func registryRows(data []byte) ([]row, []string) {
+	var rows []row
+	var problems []string
+	seen := map[testID]int{}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(data) == 0 || lines[0] != header {
+		return nil, []string{fmt.Sprintf("line 1: %q is not the header %q", lines[0], header)}
 	}
-	rows, err := parseRegistry(data)
-	if err != nil {
-		return data, nil, err
+	for i, text := range lines[1:] {
+		n := i + 2
+		fields := strings.Split(text, "\t")
+		if len(fields) != 4 {
+			problems = append(problems, fmt.Sprintf("line %d: %q has %d columns, not 4", n, text, len(fields)))
+			continue
+		}
+		r := row{testID{fields[0], fields[1]}, fields[2], fields[3], n}
+		if err := checkRow(r); err != nil {
+			problems = append(problems, fmt.Sprintf("line %d: %q: %v", n, text, err))
+			continue
+		}
+		if first, dup := seen[r.testID]; dup {
+			problems = append(problems, fmt.Sprintf("line %d: %q repeats line %d", n, text, first))
+			continue
+		}
+		seen[r.testID] = n
+		rows = append(rows, r)
 	}
-	tests, err := scan(root)
-	if err != nil {
-		return data, nil, err
-	}
-	return data, format(generate(tests, rows)), nil
+	return rows, problems
 }
 
-func differences(have, want []byte) []string {
-	haveLines := strings.Split(strings.TrimSuffix(string(have), "\n"), "\n")
-	wantLines := strings.Split(strings.TrimSuffix(string(want), "\n"), "\n")
-	wanted := map[string]bool{}
-	for _, l := range wantLines {
-		wanted[l] = true
+func drift(root string) ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(root, registryFile))
+	if err != nil {
+		return nil, err
 	}
-	had := map[string]bool{}
+	rows, problems := registryRows(data)
+	tests, err := scan(root)
+	if err != nil {
+		return nil, err
+	}
+	generated := map[testID]row{}
+	for _, r := range generate(tests, rows) {
+		generated[r.testID] = r
+	}
+	for _, r := range rows {
+		g, ok := generated[r.testID]
+		if ok && (g.class != r.class || g.reference != r.reference) {
+			problems = append(problems, fmt.Sprintf("line %d: %q: the generator keeps %q", r.line, r.String(), g.String()))
+		}
+	}
+	return problems, nil
+}
+
+func missingTests(root string, rows []row) ([]string, error) {
+	tests, err := scan(root)
+	if err != nil {
+		return nil, err
+	}
+	present := map[testID]bool{}
+	for _, id := range tests {
+		present[id] = true
+	}
 	var out []string
-	for i, l := range haveLines {
-		if had[l] {
-			out = append(out, fmt.Sprintf("line %d: %q repeats an earlier row", i+1, l))
-		}
-		had[l] = true
-		if !wanted[l] {
-			out = append(out, fmt.Sprintf("line %d: %q is not what the generator writes", i+1, l))
+	for _, r := range rows {
+		if !present[r.testID] {
+			out = append(out, fmt.Sprintf("%s: no test %s in %s", r.label(), r.name, r.pkg))
 		}
 	}
-	for _, l := range wantLines {
-		if !had[l] {
-			out = append(out, fmt.Sprintf("missing row: the generator writes %q", l))
-		}
-	}
-	if len(out) != 0 || bytes.Equal(have, want) {
-		return out
-	}
-	for i := range haveLines {
-		if haveLines[i] != wantLines[i] {
-			return append(out, fmt.Sprintf("line %d: %q is out of the generator's order (package, then name): the generator writes %q there", i+1, haveLines[i], wantLines[i]))
-		}
-	}
-	last := len(haveLines)
-	return append(out, fmt.Sprintf("line %d: %q does not end in the newline the generator writes after every row", last, haveLines[last-1]))
+	return out, nil
 }
 
 type spec map[string]int

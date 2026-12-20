@@ -15,7 +15,7 @@ func run(args []string, out io.Writer) error {
 	fl := flag.NewFlagSet("testregistry", flag.ContinueOnError)
 	fl.SetOutput(out)
 	root := fl.String("root", ".", "the module root holding "+registryFile)
-	listStale := fl.Bool("stale", false, "list the requirement rows whose SPEC statement or story criterion does not exist, and write nothing")
+	listStale := fl.Bool("stale", false, "list the rows whose test no longer exists and the requirement rows whose SPEC statement or story criterion does not exist, and write nothing")
 	storyDir := fl.String("stories", "", "a directory of story files (satelle story export) to find story criteria in")
 	criteriaHeading := fl.String("criteria", "Acceptance criteria", "the heading of the story section whose list items are the criteria AC1, AC2, ... (the story kind's criteria)")
 	if err := fl.Parse(args); err != nil {
@@ -42,7 +42,11 @@ func run(args []string, out io.Writer) error {
 				return err
 			}
 		}
-		lines := stale(previous, s, st)
+		lines, err := missingTests(*root, previous)
+		if err != nil {
+			return err
+		}
+		lines = append(lines, stale(previous, s, st)...)
 		for _, l := range lines {
 			fmt.Fprintln(out, l)
 		}
