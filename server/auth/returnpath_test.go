@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 )
 
 func TestReturnPathAC2AC8(t *testing.T) {
@@ -66,13 +67,7 @@ func TestLoginKeepsOnlyValidNextAC2(t *testing.T) {
 		if rec.Code != http.StatusFound {
 			t.Fatalf("AC2: login %q: %d", next, rec.Code)
 		}
-		r.si.mu.Lock()
-		got := ""
-		for _, f := range r.si.flows {
-			got = f.next
-		}
-		r.si.flows = nil
-		r.si.mu.Unlock()
+		got := storedFlow(t, r, rec.Header().Get("Location")).Next
 		if got != want {
 			t.Errorf("AC2: /auth/login?next=%s keeps %q, want %q", next, got, want)
 		}
@@ -82,14 +77,26 @@ func TestLoginKeepsOnlyValidNextAC2(t *testing.T) {
 func TestCallbackChecksNextAgainAC2(t *testing.T) {
 	r := newRig(t, ownerAuthority)
 	flow, q := r.login(t)
-	r.si.mu.Lock()
-	for k, f := range r.si.flows {
-		f.next = "//evil.example"
-		r.si.flows[k] = f
+	f := storedFlow(t, r, "?"+url.Values{"state": {q.Get("state")}}.Encode())
+	f.Next = "//evil.example"
+	if err := r.si.Store.PutNote(NoteFlow, stateKey(q.Get("state")), f, f.Expires, time.Now()); err != nil {
+		t.Fatal(err)
 	}
-	r.si.mu.Unlock()
 	rec := r.callback(q, flow)
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != DefaultReturn {
 		t.Fatalf("AC2: callback with a stored next //evil.example went to %q (%d)", rec.Header().Get("Location"), rec.Code)
 	}
+}
+
+func storedFlow(t *testing.T, r *rig, location string) flow {
+	t.Helper()
+	u, err := url.Parse(location)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f flow
+	if ok, err := r.si.Store.Note(NoteFlow, stateKey(u.Query().Get("state")), &f, time.Now()); err != nil || !ok {
+		t.Fatalf("no flow kept for %q: %v", location, err)
+	}
+	return f
 }
