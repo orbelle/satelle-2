@@ -292,27 +292,14 @@ func (s *Store) ApplyPending(load factory.PolicySource) (factory.ApplyReport, er
 	if state.Pending == nil {
 		return report, factory.ErrNoPendingApply
 	}
-	control := factory.DefaultBranch
-	if state.Policy != nil && state.Policy.Branch != "" {
-		control = state.Policy.Branch
-	}
-	_, rev, err := load(state.Authority, control)
+	control, rev, err := loadControl(state, load)
 	if err != nil {
 		return report, err
 	}
 	if rev != state.Pending.Revision {
 		return report, fmt.Errorf("the pending policy apply names %s, but its source resolved %s", state.Pending.Revision, rev)
 	}
-	files, sha, err := policy.RevisionFiles(s.controlCheckout(), rev)
-	if err != nil {
-		return report, err
-	}
-	if sha != rev {
-		return report, errors.New("policy commit changed")
-	}
-	upload := *s
-	upload.Timeout = time.Minute
-	r, err := upload.send(hub.Command{Op: hub.OpApplyPending, Branch: control, Revision: rev, Upload: files, Act: &hub.Act{}})
+	r, err := s.sendPolicy(hub.OpApplyPending, control, rev, hub.Act{})
 	switch {
 	case err != nil:
 		return report, err
@@ -322,6 +309,48 @@ func (s *Store) ApplyPending(load factory.PolicySource) (factory.ApplyReport, er
 		return report, errors.New("missing apply report")
 	}
 	return *r.Applied, nil
+}
+
+func (s *Store) RecordTipApply(items []string, load factory.PolicySource) (factory.ApplyReport, error) {
+	if s.Local != nil {
+		return s.local().RecordTipApply(items, load)
+	}
+	var report factory.ApplyReport
+	state, err := s.Snapshot()
+	if err != nil {
+		return report, err
+	}
+	control, rev, err := loadControl(state, load)
+	if err != nil {
+		return report, err
+	}
+	r, err := s.sendPolicy(hub.OpApplyTip, control, rev, hub.Act{Items: items})
+	if r.Applied != nil {
+		report = *r.Applied
+	}
+	return report, err
+}
+
+func loadControl(state *factory.State, load factory.PolicySource) (string, string, error) {
+	control := factory.DefaultBranch
+	if state.Policy != nil && state.Policy.Branch != "" {
+		control = state.Policy.Branch
+	}
+	_, rev, err := load(state.Authority, control)
+	return control, rev, err
+}
+
+func (s *Store) sendPolicy(op, control, rev string, a hub.Act) (hub.Result, error) {
+	files, sha, err := policy.RevisionFiles(s.controlCheckout(), rev)
+	if err != nil {
+		return hub.Result{}, err
+	}
+	if sha != rev {
+		return hub.Result{}, errors.New("policy commit changed")
+	}
+	upload := *s
+	upload.Timeout = time.Minute
+	return upload.send(hub.Command{Op: op, Branch: control, Revision: rev, Upload: files, Act: &a})
 }
 
 func (s *Store) ActAs(principal string) {

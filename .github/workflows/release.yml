@@ -199,6 +199,16 @@ jobs:
           done
           echo "::error title=Require the hub to report the command set of the build::https://v2.satelle.dev/v1/hub reports command set $got, but the build at $COMMIT has command set $WANT, so nothing is published"
           exit 1
+      - name: Require every machine's /healthz to answer 200 naming the commit
+        run: |
+          set -eu -o pipefail
+          machines=$(jq -r '[.[].id] | join(",")' "$RUNNER_TEMP/machines-after.json")
+          if [ -z "$machines" ]; then
+            echo "::error title=Require every machine's /healthz to answer 200 naming the commit::satelle-2-server lists no machine after the deploy of $COMMIT, so nothing is published"
+            exit 1
+          fi
+          go run ./cmd/validate-release -url https://v2.satelle.dev -commit "$COMMIT" -machines "$machines" -timeout 5m ||
+            { echo "::error title=Require every machine's /healthz to answer 200 naming the commit::a satelle-2-server machine's /healthz did not answer 200 naming $COMMIT: the machine and its failing dependency are named above, so nothing is published"; exit 1; }
 
   release:
     needs: [nightly, test, load, deploy]

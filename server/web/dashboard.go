@@ -262,6 +262,35 @@ func workersOf(agent string, workers []factory.HostAgents) ([]WorkerAvailability
 	return out, Rollup{RollupYellow, ToneWaiting, fmt.Sprintf("yellow: available on %d of %d reporting workers; unavailable on %s", up, len(out), strings.Join(down, "; "))}
 }
 
+type WorkerRow struct {
+	Host, Version, Reported, Age, Sessions, Lease, Status, Why, Tone string
+}
+
+func WorkerTone(colour string) string {
+	switch colour {
+	case frame.WorkerGreen:
+		return ToneRunning
+	case frame.WorkerYellow:
+		return ToneWaiting
+	case frame.WorkerRed:
+		return ToneHeld
+	}
+	return ToneNeutral
+}
+
+func WorkersOf(ws []frame.Worker) []WorkerRow {
+	var rows []WorkerRow
+	for _, w := range ws {
+		lease := "no"
+		if w.Lease {
+			lease = "yes, primary"
+		}
+		rows = append(rows, WorkerRow{Host: w.Host, Version: cmp.Or(w.Version, "-"), Reported: w.Reported, Age: w.Age + " ago",
+			Sessions: fmt.Sprintf("%d of %d", w.Running, w.MaxParallel), Lease: lease, Status: w.Words(), Why: w.Why, Tone: WorkerTone(w.Colour)})
+	}
+	return rows
+}
+
 type StationRow struct {
 	Station, Detail, Tone string
 	Count                 int
@@ -428,6 +457,7 @@ type FactoryView struct {
 	Agents                []AgentRow
 	AgentWorkers          bool
 	AgentSource           string
+	Workers               []WorkerRow
 	Flow                  []CategoryRow
 	Activity              Activity
 	Candidates            []CandidateRow
@@ -440,7 +470,7 @@ func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
 	home := FactoryPath(slug)
 	v := FactoryView{Slug: slug, Mode: ModeLabel(f.Mode), Header: f.Header(),
 		Seq: f.Ledger.Seq, Head: f.Ledger.Head, Counts: Badges(f.Counts), Driver: DriverOf(f.Primary, now),
-		Flow: FlowOf(f), Activity: ActivityOf(f, slug, now), Candidates: CandidatesOf(f.Candidates),
+		Workers: WorkersOf(f.Connections), Flow: FlowOf(f), Activity: ActivityOf(f, slug, now), Candidates: CandidatesOf(f.Candidates),
 		Members: home + "/members", Reload: home, Poll: home + "/head", Stories: StoriesPath(slug)}
 	v.Agents, v.AgentSource = AgentsOf(f, now)
 	v.AgentWorkers = len(f.Workers) > 0
@@ -467,6 +497,15 @@ var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" 
 {{range .Fields}}<dt>{{.Label}}</dt><dd{{if .Tone}} class="tone-{{.Tone}}"{{end}}>{{.Value}}</dd>
 {{end}}</dl>
 {{end}}{{end}}</section>
+<section class="panel span-all" id="workers"><h2>Workers <span class="count">{{len .Workers}}</span></h2>
+{{if .Workers}}<div class="table-scroll"><table class="grid-table">
+<thead><tr><th>Host</th><th>Connection</th><th class="num">Last report</th><th>Version</th><th class="num">Sessions</th><th>Driver lease</th><th class="wrap">Why</th></tr></thead>
+<tbody>
+{{range .Workers}}<tr><td class="name">{{.Host}}</td><td class="name tone-{{.Tone}}">{{.Status}}</td><td class="name num"><time datetime="{{.Reported}}" title="{{.Reported}}">{{.Age}}</time></td><td class="name">{{.Version}}</td><td class="num">{{.Sessions}}</td><td class="name">{{.Lease}}</td><td class="wrap">{{template "value" .Why}}</td></tr>
+{{end}}</tbody>
+</table></div>
+{{else}}<p class="empty">No host has joined this hub and reported.</p>
+{{end}}</section>
 <section class="panel" id="agents"><h2>Agents <span class="count">{{len .Agents}}</span></h2>
 {{if .Agents}}<p class="meta">{{.AgentSource}}</p>
 <div class="table-scroll"><table class="grid-table">
