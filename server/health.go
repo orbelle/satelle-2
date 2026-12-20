@@ -88,18 +88,16 @@ type health struct {
 	machine string
 	timeout time.Duration
 	ledger  *ledgerpg.DB
-	blobs   blobstore.Store
+	blobs   blobstore.Prober
 	head    func() (factory.Head, error)
 	metrics *metrics.Metrics
-	auth    hub.KindAuthenticator
+	auth    hub.Authenticator
 	log     *log.Logger
 	started time.Time
 
 	mu      sync.Mutex
 	failing string
 }
-
-var probeDigest = blobstore.Digest(nil)
 
 type probe struct {
 	check Check
@@ -120,7 +118,7 @@ func (h *health) check(ctx context.Context) (postgres, blobs probe) {
 	if h.blobs != nil {
 		wg.Go(func() {
 			start := time.Now()
-			_, err := h.blobs.Has(ctx, probeDigest)
+			err := h.blobs.Probe(ctx)
 			blobs = outcome(ctx, hub.StoreTigris, time.Since(start), err)
 		})
 	}
@@ -132,7 +130,7 @@ func outcome(ctx context.Context, store string, d time.Duration, err error) prob
 	c := Check{Status: CheckOK, Store: store, RoundTripSeconds: d.Seconds()}
 	switch {
 	case err == nil:
-	case errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil:
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
 		c.Status = CheckTimeout
 	default:
 		c.Status = CheckFailed
@@ -162,6 +160,9 @@ func (h *health) healthz(ctx context.Context) Healthz {
 	}
 	if len(out.Failing) > 0 {
 		out.Status = "unavailable"
+	}
+	if ctx.Err() != nil {
+		return out
 	}
 	h.mu.Lock()
 	now := strings.Join(out.Failing, ", ")
@@ -197,25 +198,48 @@ func (h *health) Diagnostics(ctx context.Context) Diagnostics {
 		out.Postgres.Pool = &use
 	}
 	out.Ledger.Status = "unavailable"
-	if h.head != nil {
-		if head, err := h.head(); err == nil {
+	if s := postgres.check.Status; h.head != nil && (s == CheckOK || s == CheckUnused) {
+		if head, err := h.readHead(ctx); err == nil {
 			out.Ledger = LedgerHead{Sequence: head.Seq, Hash: head.Hash, Status: CheckOK}
 		}
 	}
 	return out
 }
 
+func (h *health) readHead(ctx context.Context) (factory.Head, error) {
+	ctx, cancel := context.WithTimeout(ctx, h.timeout)
+	defer cancel()
+	type answer struct {
+		head factory.Head
+		err  error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		head, err := h.head()
+		done <- answer{head, err}
+	}()
+	select {
+	case a := <-done:
+		return a.head, a.err
+	case <-ctx.Done():
+		return factory.Head{}, ctx.Err()
+	}
+}
+
 func (h *health) serveDiagnostics(w http.ResponseWriter, r *http.Request) {
 	bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || bearer == "" || h.auth == nil {
+	if !ok || bearer == "" || h.auth == nil || len(r.Header.Values("Authorization")) != 1 {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
 		return
 	}
-	if _, _, _, err := h.auth.AuthenticateKind(bearer); err != nil {
+	if principal, err := h.auth.Authenticate(bearer); err != nil || principal == "" {
 		status, msg := http.StatusUnauthorized, "unauthenticated"
-		if errors.Is(err, hub.ErrNotMember) {
+		switch {
+		case errors.Is(err, hub.ErrNotMember):
 			status, msg = http.StatusForbidden, "not a member of this factory"
+		case errors.Is(err, hub.ErrScoped):
+			status, msg = http.StatusForbidden, hub.ErrScoped.Error()
 		}
 		if status == http.StatusUnauthorized {
 			w.Header().Set("WWW-Authenticate", "Bearer")

@@ -397,8 +397,9 @@ type assembly struct {
 
 func (a *assembly) health(name string, build web.Build, cfg Config, logger *log.Logger) *health {
 	srv := a.srv
+	blobs, _ := a.bucket.(blobstore.Prober)
 	return &health{name: name, build: build, machine: cfg.Machine, timeout: cmp.Or(cfg.HealthTimeout, DefaultHealthTimeout),
-		ledger: a.ledger, blobs: a.bucket, metrics: srv.Metrics, auth: a.authn, log: logger, started: time.Now(),
+		ledger: a.ledger, blobs: blobs, metrics: srv.Metrics, auth: a.authn, log: logger, started: time.Now(),
 		head: func() (factory.Head, error) { return srv.Factory.Head() }}
 }
 

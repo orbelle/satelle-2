@@ -20,6 +20,8 @@ import (
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/server"
+	"github.com/orbelle/satelle/v2/server/auth"
+	"github.com/orbelle/satelle/v2/server/ledgerpg"
 	"github.com/orbelle/satelle/v2/server/metrics"
 )
 
@@ -31,15 +33,17 @@ const (
 
 type stallingBucket struct {
 	*s3fake.Fake
-	stall atomic.Bool
+	stall    atomic.Bool
+	released atomic.Int32
 }
 
-func (b *stallingBucket) HeadObject(ctx context.Context, in *s3.HeadObjectInput, opts ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
+func (b *stallingBucket) GetObject(ctx context.Context, in *s3.GetObjectInput, opts ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
 	if b.stall.Load() {
 		<-ctx.Done()
+		b.released.Add(1)
 		return nil, ctx.Err()
 	}
-	return b.Fake.HeadObject(ctx, in, opts...)
+	return b.Fake.GetObject(ctx, in, opts...)
 }
 
 func withBuild(c *server.Config) {
@@ -131,6 +135,14 @@ func TestAC1AC2HealthzAnswersOnlyWhenPostgresAndTheBucketAnswer(t *testing.T) {
 	}
 
 	bucket.Break(nil)
+	bucket.RemoveBucket(true)
+	status, h, body = e.healthz()
+	if status != http.StatusServiceUnavailable || !slices.Equal(h.Failing, []string{server.StoreBlobs}) || h.Checks[server.StoreBlobs].Status != server.CheckFailed {
+		t.Errorf("AC1: with the bucket missing, /healthz = %d %s", status, body)
+	}
+	noneIn(t, "AC1: a 503 /healthz for a missing bucket", body, secrets...)
+	bucket.RemoveBucket(false)
+
 	bucket.stall.Store(true)
 	start := time.Now()
 	status, h, body = e.healthz()
@@ -260,6 +272,95 @@ func TestAC3DiagnosticsMCPTool(t *testing.T) {
 	guide := e.ok(e.readToken(bob.Subject, readFactory), "get_guide", nil)["guide"].(string)
 	if !strings.Contains(guide, "- get_diagnostics") {
 		t.Error("AC3: the guide does not describe get_diagnostics")
+	}
+}
+
+func TestAC1HealthzIgnoresACallerThatHangsUp(t *testing.T) {
+	bucket := &stallingBucket{Fake: s3fake.New()}
+	e := newEnv(t, emptyVolume(t), withDatabase(pgtest.Schema(t), withBuild, func(c *server.Config) {
+		c.BlobBucket, c.BlobEndpoint, c.BlobClient = bucketName, bucketEndpoint, bucket
+	}))
+	bucket.stall.Store(true)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", e.ts.URL+server.HealthzPath, nil)
+	if resp, err := e.ts.Client().Do(req); err == nil {
+		resp.Body.Close()
+		t.Fatalf("AC1: the hung-up /healthz answered %s", resp.Status)
+	}
+	for deadline := time.Now().Add(5 * time.Second); bucket.released.Load() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("AC1: the hung-up /healthz never released its bucket read")
+		}
+	}
+	bucket.stall.Store(false)
+	if status, _, body := e.healthz(); status != 200 {
+		t.Errorf("AC1: with the bucket answering, /healthz = %d %s", status, body)
+	}
+	if strings.Contains(e.logs.String(), "healthz:") {
+		t.Errorf("AC1: a caller hanging up is logged as a failing dependency:\n%s", e.logs.String())
+	}
+	bucket.stall.Store(true)
+	if status, h, body := e.healthz(); status != http.StatusServiceUnavailable || h.Checks[server.StoreBlobs].Status != server.CheckTimeout {
+		t.Errorf("AC1: with the bucket stalled, /healthz = %d %s", status, body)
+	}
+	if !strings.Contains(e.logs.String(), "healthz: unavailable: blobs timeout") {
+		t.Errorf("AC1: the stalled bucket is not logged once a caller waits for it:\n%s", e.logs.String())
+	}
+}
+
+func TestAC3DiagnosticsReadsNoHeadPastItsTimeout(t *testing.T) {
+	stuck := make(chan struct{})
+	defer close(stuck)
+	var reads atomic.Int32
+	head := func() (factory.Head, error) {
+		reads.Add(1)
+		<-stuck
+		return factory.Head{}, errors.New("released")
+	}
+	start := time.Now()
+	d := server.Diagnose(nil, 100*time.Millisecond, head)(t.Context())
+	if took := time.Since(start); took > 2*time.Second || d.Ledger.Status == server.CheckOK || reads.Load() != 1 {
+		t.Errorf("AC3: a stalled head read took %s and answered %+v", took, d.Ledger)
+	}
+
+	db, err := ledgerpg.Open(t.Context(), pgtest.Schema(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	reads.Store(0)
+	start = time.Now()
+	d = server.Diagnose(db, 100*time.Millisecond, head)(t.Context())
+	if took := time.Since(start); took > 2*time.Second || reads.Load() != 0 || d.Ledger.Status == server.CheckOK || d.Postgres.Status == server.CheckOK {
+		t.Errorf("AC3: with Postgres not answering, diagnostics took %s, read the head %d times and answered %+v %+v", took, reads.Load(), d.Postgres.Check, d.Ledger)
+	}
+}
+
+func TestAC4DiagnosticsRefusesALeaseCredentialAndAnUnboundAccount(t *testing.T) {
+	l := newLeaseEnv(t)
+	epoch := l.claim(l.driver, l.x, "claude")
+	cred := l.mint("claude", l.x, epoch)
+	unbound, err := l.srv.Store.IssueToken(auth.AccountKey(namespace, alice.Subject), auth.KindPerson, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for who, token := range map[string]string{"a lease credential": cred, "an unbound account": unbound} {
+		if status, _, body := l.diagnostics(token); status != http.StatusForbidden || strings.Contains(body, "requests") || strings.Contains(body, "ledger") {
+			t.Errorf("AC4: diagnostics for %s = %d %s", who, status, body)
+		}
+	}
+	if status, _, body := l.diagnostics(l.person); status != 200 {
+		t.Errorf("AC3: diagnostics for the owner = %d %s", status, body)
+	}
+	req, _ := http.NewRequest("GET", l.ts.URL+server.DiagnosticsPath, nil)
+	req.Header.Add("Authorization", "Bearer "+l.person)
+	req.Header.Add("Authorization", "Bearer "+l.person)
+	if resp := l.do(req); resp.StatusCode != http.StatusUnauthorized {
+		resp.Body.Close()
+		t.Errorf("AC4: diagnostics with two Authorization headers = %s", resp.Status)
+	} else {
+		resp.Body.Close()
 	}
 }
 

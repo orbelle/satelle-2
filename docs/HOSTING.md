@@ -365,7 +365,10 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   only that the process is alive. It answers `200 OK` only when the ledger in
   Postgres answers a query and the blob bucket answers a read, each within
   its timeout (2 s, run together); otherwise `503 Service Unavailable` naming
-  each failing dependency. A dependency the server does not use (a ledger or
+  each failing dependency. The bucket read is a `GET` of the empty blob's
+  key: an object or `NoSuchKey` is an answer, while `NoSuchBucket`, a denial
+  or any other error fails it. A caller that hangs up before the answer
+  changes nothing and is not logged. A dependency the server does not use (a ledger or
   blobs on the volume) is reported as `"not used"` and does not fail it.
 - **Body:** JSON naming the build and the dependencies, never a secret,
   address, bucket, URL or credential:
@@ -400,8 +403,9 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
 - **Path:** `GET /v1/diagnostics` with `Authorization: Bearer <token>` of a
   person or agent principal of the factory (a sign-in token, an agent's
   device token or, with `--token-files`, a hub token file). Without a bearer,
-  or with one the server does not know, it answers `401`; a known account not
-  bound in the factory gets `403`.
+  or with one the server does not know, or with more than one
+  `Authorization` header, it answers `401`; a known account not bound in the
+  factory, or a lease credential, gets `403`.
 - **MCP:** the `get_diagnostics` tool answers the same report to any MCP
   connection with scope `satelle.read`.
 - **Report:** JSON with the build (`version`, `commit`, `commands`,
@@ -412,7 +416,8 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   and `round_trip_seconds` of a read), `requests` (`last_5m` and `last_60m`:
   per route, the `requests`, `per_second`, `mean_seconds`, `p95_seconds` and
   `max_seconds` of the measured `/v1` routes) and `ledger` (the head's
-  `sequence` and `hash`). It names no secret, address or credential, so an
+  `sequence` and `hash`, read within the same 2 s timeout and not read at
+  all while Postgres fails its check, when it is `"unavailable"`). It names no secret, address or credential, so an
   agent diagnoses and monitors the server without the Fly CLI.
 
 ### Build information

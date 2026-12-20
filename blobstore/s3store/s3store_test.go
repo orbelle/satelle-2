@@ -161,3 +161,30 @@ func s3Server(t *testing.T) (endpoint, user, password string, ok bool) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+func TestAC1ProbeTellsAMissingBucketFromAMissingKey(t *testing.T) {
+	ctx := context.Background()
+	f := s3fake.New()
+	s := &s3store.Store{Client: f, Bucket: "b", Spool: t.TempDir()}
+	if err := s.Probe(ctx); err != nil {
+		t.Fatalf("AC1: a bucket without the probe key: %v", err)
+	}
+	if _, err := s.Put(ctx, bytes.NewReader(nil), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Probe(ctx); err != nil {
+		t.Fatalf("AC1: a bucket holding the probe key: %v", err)
+	}
+	f.RemoveBucket(true)
+	if has, err := s.Has(ctx, blobstore.Digest(nil)); err != nil || has {
+		t.Fatalf("a HEAD cannot tell a missing bucket from a missing key, yet Has answered %v %v", has, err)
+	}
+	if err := s.Probe(ctx); !errors.Is(err, blobstore.ErrUnavailable) {
+		t.Fatalf("AC1: a missing bucket probes as %v", err)
+	}
+	f.RemoveBucket(false)
+	f.Break(errors.New("dial tcp: connection refused"))
+	if err := s.Probe(ctx); !errors.Is(err, blobstore.ErrUnavailable) {
+		t.Fatalf("AC1: a broken transport probes as %v", err)
+	}
+}
