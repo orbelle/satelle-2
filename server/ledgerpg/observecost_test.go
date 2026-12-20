@@ -1,7 +1,6 @@
 package ledgerpg
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -64,8 +63,7 @@ func TestAC1AHubOnPostgresRecordsAThousandObservationsLoadingTheHeadAtMostOnce(t
 	}
 }
 
-func TestAC3FiveThousandObservationsReachAHubOnPostgresInBatchesWithinTheCommandTimeout(t *testing.T) {
-	const commandTimeout = 10 * time.Second
+func TestAC3FiveThousandObservationsReachAHubOnPostgresInBatchesOfUpToTheBatchLimit(t *testing.T) {
 	db, _ := newDB(t)
 	store, f := initFactory(t, db)
 	grant(t, f, "nuc")
@@ -91,11 +89,12 @@ func TestAC3FiveThousandObservationsReachAHubOnPostgresInBatchesWithinTheCommand
 		last := len(batches) - 1
 		batches[last] = append(batches[last], factory.LateObservation{Origin: factory.Origin{Host: "nuc", Session: fmt.Sprintf("sess-%d", i%3)}, Observation: o})
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), commandTimeout)
-	defer cancel()
 	for i, b := range batches {
-		if _, err := c.Command(ctx, hub.Command{Op: hub.OpObserveBatch, Observations: b}); err != nil {
-			t.Fatalf("AC3: batch %d of %d failed within the client's command timeout of %v: %v", i+1, len(batches), commandTimeout, err)
+		if len(b) > hub.MaxObservationBatch {
+			t.Fatalf("AC3: batch %d holds %d observations, more than the batch limit of %d", i+1, len(b), hub.MaxObservationBatch)
+		}
+		if _, err := c.Command(t.Context(), hub.Command{Op: hub.OpObserveBatch, Observations: b}); err != nil {
+			t.Fatalf("AC3: batch %d of %d: %v", i+1, len(batches), err)
 		}
 	}
 	if _, err := c.Command(t.Context(), hub.Command{Op: hub.OpObserveBatch, Observations: batches[0]}); err != nil {

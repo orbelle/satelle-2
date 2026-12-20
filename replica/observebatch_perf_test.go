@@ -87,6 +87,20 @@ func TestAC2ACommandAnswersAsFastWhileAnotherHostStreamsObservations(t *testing.
 	perf.ReportDuration(t, "median-command-answer-while-observations-stream", slices.Min(busy), 2, 3*time.Millisecond)
 }
 
+func TestAC3AnOutboxOfFiveThousandObservationsReachesTheHubWithinTheCommandTimeout(t *testing.T) {
+	h := newHostedHub(t)
+	nuc := h.host(t, "nuc")
+	const queued = 5000
+	queueOutbox(t, h, nuc, queued)
+	var err error
+	took := perf.Span(func() { err = nuc.Sync(t.Context(), false) }).Wall
+	if err != nil {
+		t.Fatalf("AC3: the sync of %d queued observations: %v", queued, err)
+	}
+	t.Logf("AC3: %d observations in %d commands, the client's command timeout being %v", queued, h.commands.Load(), nuc.Timeout)
+	perf.ReportDuration(t, "sync-of-five-thousand-queued-observations", took, 2, 500*time.Millisecond)
+}
+
 func until(t *testing.T, want int64, n *atomic.Int64) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)

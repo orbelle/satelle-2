@@ -2,7 +2,6 @@ package replica
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -152,10 +151,8 @@ func (h *hostedHub) host(t *testing.T, actor string) *Store {
 	return s
 }
 
-func TestAC3AnOutboxOfFiveThousandObservationsReachesTheHubInBatchesWithinTheCommandTimeout(t *testing.T) {
-	h := newHostedHub(t)
-	nuc := h.host(t, "nuc")
-	const queued = 5000
+func queueOutbox(t *testing.T, h *hostedHub, nuc *Store, queued int) factory.Head {
+	t.Helper()
 	var outbox bytes.Buffer
 	enc := json.NewEncoder(&outbox)
 	for i := range queued {
@@ -169,10 +166,16 @@ func TestAC3AnOutboxOfFiveThousandObservationsReachesTheHubInBatchesWithinTheCom
 	head, err := h.f.Head()
 	check(t, err)
 	h.commands.Store(0)
-	ctx, cancel := context.WithTimeout(t.Context(), nuc.Timeout)
-	defer cancel()
-	if err := nuc.Sync(ctx, false); err != nil {
-		t.Fatalf("AC3: the sync of %d queued observations failed within the client's command timeout of %v: %v", queued, nuc.Timeout, err)
+	return head
+}
+
+func TestAC3AnOutboxOfFiveThousandObservationsReachesTheHubInBatchesOfUpToTheBatchLimit(t *testing.T) {
+	h := newHostedHub(t)
+	nuc := h.host(t, "nuc")
+	const queued = 5000
+	head := queueOutbox(t, h, nuc, queued)
+	if err := nuc.Sync(t.Context(), false); err != nil {
+		t.Fatalf("AC3: the sync of %d queued observations: %v", queued, err)
 	}
 	t.Logf("AC3: %d observations in %d commands", queued, h.commands.Load())
 	if nuc.remote.hasOutbox() {

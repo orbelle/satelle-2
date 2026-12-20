@@ -207,3 +207,35 @@ func TestAC3ServeDoesNotReexecuteWhileTheInstalledBuildIsUnchanged(t *testing.T)
 		t.Fatalf("re-executed %d time(s)\n%s", execs, log.String())
 	}
 }
+
+func TestAC1AC2NextPacesTheSweepsThatProveAReloadedBuildWithinItsHealthWindow(t *testing.T) {
+	f, _, _ := leasedStory(t)
+	clock := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	d := &Driver{Factory: f, Control: t.TempDir(), Tick: time.Hour, RetryWait: time.Hour, Clock: func() time.Time { return clock }}
+	d.health = &health{deadline: clock.Add(8 * time.Second)}
+	paced := func(pace time.Duration) (time.Time, bool) {
+		before := time.Now()
+		got := d.Next()
+		return got, !got.Before(before.Add(pace)) && !got.After(time.Now().Add(pace))
+	}
+	if got, ok := paced(2 * time.Second); !ok {
+		t.Fatalf("AC1: with %d sweeps to prove the build in 8s, the next sweep is due at %s, not 2s after it was asked", HealthSweeps, got)
+	}
+	d.health.sweeps = HealthSweeps - 1
+	if got, ok := paced(4 * time.Second); !ok {
+		t.Fatalf("AC1: with one sweep left in 8s, the next sweep is due at %s, not 4s after it was asked", got)
+	}
+	d.health.deadline = clock
+	if got, ok := paced(provingFloor); !ok {
+		t.Fatalf("AC1: a window at its deadline put the next sweep at %s, not %s after it was asked", got, provingFloor)
+	}
+	d.health = nil
+	d.RetryWait = 10 * time.Second
+	if got := d.Next(); got.Before(time.Now().Add(time.Minute)) {
+		t.Fatalf("with nothing to prove or record the next sweep is due at %s, within a minute", got)
+	}
+	d.unrecorded = true
+	if got, ok := paced(d.RetryWait); !ok {
+		t.Fatalf("AC2: an unrecorded rollback is retried at %s, not the retry wait %s after it was asked", got, d.RetryWait)
+	}
+}
