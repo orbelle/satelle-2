@@ -2,10 +2,11 @@
 
 One hosted writer serves many replicas. This repository (`orbelle/satelle-2`)
 defines the container images (the root `Dockerfile`, `satelle-hub.Dockerfile`
-and `satelle-server.Dockerfile`) and deploys nothing; infrastructure
-(`satelle-2-infra` for the hosted server, or your own host) builds and pins the
-image and owns runtime configuration, volumes, public addresses, TLS
-termination, secrets, every deploy, backups, and teardown.
+and `satelle-server.Dockerfile`). Its `Release` workflow deploys the hosted
+server image of each release; infrastructure (`satelle-2-infra` for the hosted
+server, or your own host) owns runtime configuration, volumes, public
+addresses, TLS termination, secrets, backups, and teardown, and deploys any
+other image.
 
 The image has no shell, checkout, or Git. Git carries code; the hub carries the
 ledger, authority grants, token lookup files, and blobs. **All principals can
@@ -92,14 +93,23 @@ the session's CSRF token and `Origin`, after a confirmation page, and applies
 `story.revise` through the same in-process hub entry as the person, host
 `web`. A placed story's page has no control that edits it.
 
-**Image build and deploy** (December 2026): the server image is built from
-`satelle-server.Dockerfile` and pinned by satelle-2-infra's
-`scripts/build-image.sh`, which builds one full commit SHA of this repository,
-pushes it to `registry.fly.io/<app>:<sha>` and prints the
-`registry.fly.io/<app>@sha256:<digest>` that satelle-2-infra pins; satelle-2-infra's
-`scripts/deploy.sh` deploys that pinned image. This repository deploys
-nothing: it has no image workflow, pushes to no registry and holds no deploy
-credentials.
+**Image build and deploy** (December 2026, story sto_c1497fc7): every release
+deploys its own server image before the release is published, so the hub
+always speaks the command set of the workers it releases. The `deploy` job of
+the `Release` workflow (`.github/workflows/release.yml`) builds
+`satelle-server.Dockerfile` once at the release commit, pushes
+`registry.fly.io/satelle-2-server:<commit>` and swaps that image into the
+`satelle-2-server` Fly app by image alone, with the repository secret
+`FLY_API_TOKEN` (an app deploy token the owner sets). It passes no config and
+no env and sets no secrets, and this repository holds no `fly.toml`
+(`cmd/regression/deploy_test.go`): satelle-2-infra owns only the app's
+`fly.toml` and secrets. The job fails, naming the step, and nothing is
+published when the token is missing, the image does not build, push or
+deploy, a machine's size, env or mounts differ after the deploy, or
+`https://v2.satelle.dev/v1/hub` does not report the command set of the build
+(`go run ./cmd/dist -commands`) within five minutes, naming both. The hand
+deploys through satelle-2-infra's `scripts/build-image.sh` pin and
+`scripts/deploy.sh` are retired.
 
 History note (retired, story sto_b1a7c305): `.github/workflows/image.yml` is
 removed. Its `deploy` job swapped the token-file hub image
@@ -163,8 +173,8 @@ A lease credential acts at `/v1` as its agent principal on its own item and
 epoch only, and only while that lease is live: it is refused (401) at the
 first request after the lease is fenced, released or expires, and lives on
 while the lease is renewed. It may send only `lease.check`, `renew`, `bind`,
-`push`, `pushed`, `push.diverged`, `present`, `request.ask`, `fault.record`
-and `observe`; everything else, and any other item or epoch, answers 403. The driver writes it to
+`push`, `pushed`, `push.diverged`, `present`, `lease.cannot`, `request.ask`,
+`fault.record` and `observe`; everything else, and any other item or epoch, answers 403. The driver writes it to
 `runtime/credentials/<item>-<epoch>` (mode 0600) and passes it to the
 session as `SATELLE_TOKEN_FILE`; the session never holds the device grant
 or a person's sign-in. Revoking the driver's device grant ends the lease
@@ -283,9 +293,9 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   (also `scratch`, plus the builder's CA roots at
   `/etc/ssl/certs/ca-certificates.crt`, because satelle-server makes outbound
   HTTPS calls to the OpenID Connect provider: discovery, keys, code exchange)
-  by satelle-2-infra's `scripts/build-image.sh`, pinned there to
-  `registry.fly.io/<app>@sha256:<digest>` and deployed by its
-  `scripts/deploy.sh`. This repository deploys nothing.
+  by the `Release` workflow at each release commit, pushed to
+  `registry.fly.io/satelle-2-server:<commit>` and deployed to
+  `satelle-2-server` before the release is published.
 - **Site image (public pages, SPEC 17.4.2):** `satelle-site`, built from
   `satelle-site.Dockerfile` (`scratch`, no CA roots: it makes no outbound
   call), stamped from `satelle-site.version` in `.version` and released as
