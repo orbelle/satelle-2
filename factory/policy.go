@@ -43,6 +43,7 @@ type ApplyReport struct {
 	// Via is the item whose apply station ran this apply. Empty when a
 	// person applied, which is refused once a workflow has an apply station.
 	Via      string
+	Items    []string `json:",omitempty"`
 	Placed   []Placement
 	Unplaced []Unplaced
 	// Migrated items moved station because the candidate's [migrate] map
@@ -428,8 +429,8 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			}
 			via, epoch, branch, tree = pending.Via, 0, pending.Branch, bound
 		}
-		var applying *Item
-		var landed, applyStation, advanceTo string
+		var applying []applyAdvance
+		var landed string
 		if via != "" {
 			it := s.Items[via]
 			var flow kernel.Flow
@@ -460,8 +461,12 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			if st.Next == "" {
 				return fmt.Errorf("%s is at an apply station with no next station", via)
 			}
-			applying, applyStation, advanceTo = it, it.Station, st.Next
+			applying = []applyAdvance{{it, it.Station, st.Next}}
 			rep.Via = via
+			rep.Previous = s.Policy.Revision
+		} else if fromPending && len(pending.Items) != 0 {
+			applying = s.atApply(pending.Items)
+			rep.Items = slices.Clone(pending.Items)
 			rep.Previous = s.Policy.Revision
 		} else {
 			if err := requirePerson(s.Authority, actor, "owner", "policy apply"); err != nil && !fromPending {
@@ -630,33 +635,8 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		}
 		s.record(actor, "policy.apply", rev, "", mustJSON(evidence))
 		migrateItems(s, actor, rev, moves)
-		if applying != nil && applying.Station == applyStation {
-			flow, ok := s.Policy.Workflow(applying.Workflow)
-			nxt, declared := flow.Stations[advanceTo]
-			if !ok || !declared {
-				return fmt.Errorf("%s leaves %s for %q, which the applied policy does not declare", via, applyStation, advanceTo)
-			}
-			fenced := uint64(0)
-			if applying.Lease != nil {
-				fenced = applying.Lease.Epoch
-			}
-			applying.Completed = append(applying.Completed, applying.Station)
-			applying.Station = advanceTo
-			applying.CheckWait = nil
-			if nxt.Terminal {
-				applying.Done = true
-				applying.Route = Route(flow)
-			}
-			ev := map[string]any{"policy": rev}
-			if fenced != 0 {
-				ev["fenced_epoch"] = fenced
-			}
-			s.record(actor, "item.advance", applying.ID, advanceTo, mustJSON(ev))
-			s.storyDone(applying)
-			if applying.Lease != nil {
-				applying.Lease = nil
-				applying.Epoch++
-			}
+		if err := s.advanceApplied(actor, rev, applying); err != nil {
+			return err
 		}
 		rep.Migrated = append([]Migration(nil), moves...)
 		for _, id := range slices.Sorted(maps.Keys(s.Items)) {

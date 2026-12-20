@@ -187,6 +187,7 @@ func (p *InvalidPolicy) Lines() []string {
 type Pending struct {
 	Revision string   `json:"revision"`
 	Via      string   `json:"via,omitempty"`
+	Items    []string `json:"items,omitempty"`
 	By       string   `json:"by"`
 	Since    string   `json:"since"`
 	Waited   string   `json:"waited"`
@@ -207,7 +208,7 @@ func PendingOf(s *factory.State, now time.Time) *Pending {
 	if waits == nil {
 		waits = []string{}
 	}
-	return &Pending{Revision: p.Revision, Via: p.Via, By: p.By, Since: time.UnixMilli(p.Since).UTC().Format(time.RFC3339),
+	return &Pending{Revision: p.Revision, Via: p.Via, Items: p.Items, By: p.By, Since: time.UnixMilli(p.Since).UTC().Format(time.RFC3339),
 		Waited: p.Waited(now).String(), Waits: waits, Paused: true, Overdue: p.Overdue,
 		Scoped: p.Scoped, Stations: p.Stations, Gates: p.Gates}
 }
@@ -216,6 +217,9 @@ func (p Pending) Lines(width int) []string {
 	via, overdue := "", ""
 	if p.Via != "" {
 		via = " via " + p.Via
+	}
+	if len(p.Items) != 0 {
+		via += " carrying " + strings.Join(p.Items, ", ")
 	}
 	if p.Overdue {
 		overdue = ", overdue (andon raised)"
