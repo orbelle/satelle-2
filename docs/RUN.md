@@ -161,7 +161,12 @@ cannot fail a story on a millisecond.
 `TestAC1NoTestBuiltWithoutThePerfTagMeasuresWallTimeCPUTimeOrAllocation`
 (`integration/perf_tag_test.go`) fails on any test built without the tag
 that measures (`time.Since`, `runtime.ReadMemStats`, `Getrusage`,
-`testing.AllocsPerRun`, `testing.Benchmark` or `internal/perf`).
+`testing.AllocsPerRun`, `testing.Benchmark` or `internal/perf`), and on
+any `Sub` of a time read from `time.Now()` in the same function: a
+variable, slice slot or struct field set from it. A test of how a wait is
+woken proves the cause instead of timing it: it makes every other cause
+wait longer than the test, as `hub.Server.Probe` (`HeadProbe` in
+`server.Config`) does for the head watcher's probe.
 
 A perf test measures and reports; it asserts no bound of its own. It calls
 `perf.ReportDuration`, `perf.ReportBytes` or `perf.Report`
