@@ -98,7 +98,10 @@ func (s *State) cancel(actor string, it *Item, evidence map[string]string) {
 	s.record(actor, OpStoryCancel, it.ID, it.Station, mustJSON(evidence))
 }
 
-func (s *State) checkSupersedable(id string, now int64) error {
+func (s *State) checkSupersedable(actor, id string, now int64) error {
+	if err := s.orchestrates(actor, "cancelling a superseded story", id, false); err != nil {
+		return fmt.Errorf("--superseding %s cancels %s: %w", id, id, err)
+	}
 	if it := s.Items[id]; it != nil && it.Lease != nil && it.Lease.Until > now {
 		l := it.Lease
 		return fmt.Errorf("--superseding %s: %s runs under a live lease (epoch %d, held by %s until %s); raise the superseding story once its session ends",

@@ -32,7 +32,7 @@ func TestSupersedeCancelAC1RaisingWithSupersedingCancelsTheOpenStoryInTheSameCom
 	f := confirmingRepo(t)
 	a := openStoryToSupersede(t, f)
 	before := len(ledgerEvents(t, f))
-	b, _ := raiseFile(t, f, "scout", "replacement", "--superseding", a)
+	b, _ := raiseFile(t, f, "orch", "replacement", "--superseding", a)
 	it := itemOf(t, f, a)
 	if !it.Cancelled || it.Finished() == "" {
 		t.Fatalf("AC1: %s is still open after %s superseded it: %+v", a, b, it)
@@ -142,5 +142,21 @@ func TestSupersedeCancelAC3ShowNamesTheSupersedingStory(t *testing.T) {
 	}
 	if got, _ := showJSONField(t, f.Dir, b, "superseded_by"); got != nil {
 		t.Fatalf("AC3: the superseding story %s is itself shown superseded by %v", b, got)
+	}
+}
+
+func TestSupersedeCancelAC1AnIntakeAgentOrALeasedSessionCannotCancelBySuperseding(t *testing.T) {
+	f := confirmingRepo(t)
+	a := openStoryToSupersede(t, f)
+	before := len(ledgerEvents(t, f))
+	if err := storyNewFile(t, f, "scout", "by-scout", "--superseding", a); err == nil || !strings.Contains(err.Error(), "cancelling a superseded story") {
+		t.Fatalf("AC1: an intake-only agent superseded %s: %v", a, err)
+	}
+	t.Setenv("SATELLE_ITEM", "sto_00000001")
+	if err := storyNewFile(t, f, "bob", "in-session", "--superseding", a); err == nil || !strings.Contains(err.Error(), "SATELLE_ITEM is set") {
+		t.Fatalf("AC1: a leased session superseded %s: %v", a, err)
+	}
+	if after := len(ledgerEvents(t, f)); after != before || itemOf(t, f, a).Cancelled {
+		t.Fatalf("AC1: a refused superseding raise changed the ledger (%d events before, %d after)", before, after)
 	}
 }

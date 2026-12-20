@@ -9,4 +9,6 @@
                                                    the tag follow-up-of:ID; every raised story waits unconfirmed
                                                    in the inbox until satelle story confirm; --superseding ID
                                                    cancels open story ID, superseded by the new one, in the same
-                                                   commit, and is refused while ID runs under a live lease
+                                                   commit; it needs role orchestrator (on a story it
+                                                   did not perform or review) or the owner, outside
+                                                   a lease, and is refused while ID runs under a live lease

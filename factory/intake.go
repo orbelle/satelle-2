@@ -652,7 +652,7 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 			return err
 		}
 		if st.Superseding != "" {
-			if err := s.checkSupersedable(st.Superseding, now); err != nil {
+			if err := s.checkSupersedable(actor, st.Superseding, now); err != nil {
 				return err
 			}
 		}
