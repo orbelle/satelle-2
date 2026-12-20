@@ -19,7 +19,7 @@ const todaysApproverWording = "You are the approver of this station, not a secon
 const todaysWeakeningWording = "approve only if each is intended and justified"
 
 var reviewerFraming = regexp.MustCompile(`(?i)you are|as the approver|approve only|not a second code reviewer|decide whether|` +
-	`review the diff|review this exact revision|check frozen acceptance|intended and justified|weigh the|is not high|raise a finding (for|only)`)
+	`review the diff|review this exact revision|check frozen acceptance|intended and justified|weigh the|is not high|raise a finding (for|only)|raise no finding|judge only|review the whole`)
 
 func approvalSuite(t *testing.T, weakening []factory.Finding) (*suite, string) {
 	t.Helper()
@@ -167,5 +167,31 @@ func TestAC3AnApprovalGateWithNoSkillHoldsTheAppliedPolicysApprovalSkillOverTheS
 	}
 	if strings.Contains(input, todaysApproverWording) {
 		t.Fatalf("AC3: the shipped approval skill displaced the applied policy's:\n%s", input)
+	}
+}
+
+func TestAC3AnApprovalGateWithNoSkillParsesTheApprovalSkillsFrontMatter(t *testing.T) {
+	x, _ := approvalSuite(t, nil)
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=Test", "-c", "user.email=test@example.org"}, args...)...)
+		cmd.Dir = x.control
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatal(err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	const owned = "+++\nrubric = [\"acceptance-unmet\", \"unsafe-change\"]\n+++\nApprove when the factory's own approval skill says so.\n"
+	if err := os.WriteFile(filepath.Join(x.control, ".satelle", "skills", policy.DefaultApprovalSkillName+".md"), []byte(owned), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-q", "-m", "approval skill with rubric")
+	rev := git("rev-parse", "HEAD")
+	x.p.Revision = rev
+	r, _ := x.approvalPrompt(t, rev, kernel.Gate{Kind: "approval", Role: "reviewer", Roster: "code-review"})
+	if len(r.rubric) != 2 || r.rubric[0] != "acceptance-unmet" || r.rubric[1] != "unsafe-change" {
+		t.Fatalf("AC3: the approval skill's rubric was not parsed: %v", r.rubric)
 	}
 }

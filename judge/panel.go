@@ -180,7 +180,7 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 	fmt.Fprintf(&b, "Diff %s..%s:\n%s\n", result.Base, result.Revision, diff)
 	end(kernel.PartDiff)
 	if result.Round > 1 && previous.Revision == "" {
-		fmt.Fprintf(&b, "No earlier review of round %d is on record, so review the whole diff above.\n", result.Round-1)
+		fmt.Fprintf(&b, "No earlier review of round %d is on record: the whole diff above is unreviewed.\n", result.Round-1)
 	}
 	if result.Round > 1 && previous.Revision != "" {
 		rework, err := gate.Diff(ctx, repo, previous.Revision, result.Revision)

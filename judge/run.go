@@ -325,12 +325,14 @@ func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.
 		if r.skill, err = x.p.Skill(x.control, g.Skill); err != nil {
 			return r, err
 		}
+	}
+	if r.skill != "" {
 		if r.rubric, err = rubricIDs(r.skill); err != nil {
 			return r, err
 		}
 		if g.Kind == "approval" {
 			if r.risk, err = kernel.ParseSkillRisk(r.skill); err != nil {
-				return r, fmt.Errorf("%s: skill %s: %w", name, g.Skill, err)
+				return r, fmt.Errorf("%s: skill %s: %w", name, r.skillName, err)
 			}
 		}
 	}

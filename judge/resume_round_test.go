@@ -80,7 +80,7 @@ func TestAC2ARoundAboveOneWithNoPreviousReviewReviewsTheWholeDiff(t *testing.T) 
 	if r.result.Result != "reject" && r.result.Result != "pass" {
 		t.Fatalf("AC2: round 2 with no previous review did not record a result: %+v", r.result)
 	}
-	if len(fake.calls) == 0 || !strings.Contains(fake.calls[0].Prompt, "WHOLE-DIFF") || !strings.Contains(fake.calls[0].Prompt, "review the whole diff") {
+	if len(fake.calls) == 0 || !strings.Contains(fake.calls[0].Prompt, "WHOLE-DIFF") || !strings.Contains(fake.calls[0].Prompt, "the whole diff above is unreviewed") {
 		t.Fatalf("AC2: the reviewer was not given the whole diff: %d calls", len(fake.calls))
 	}
 }
