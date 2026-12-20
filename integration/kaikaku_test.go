@@ -806,11 +806,11 @@ func TestConstitutionChangeNeedsASecondApproval(t *testing.T) {
 	for _, prompt := range given {
 		_, inForce, ok := strings.Cut(prompt, "Constitution in force")
 		inForce, _, _ = strings.Cut(inForce, "Review skill")
-		inForce, _, _ = strings.Cut(inForce, "You are the approver")
+		inForce, _, _ = strings.Cut(inForce, "The weakening check reported")
 		if !ok || !strings.Contains(inForce, "APPLIED-RULE") || strings.Contains(inForce, "PROPOSED-RULE") {
 			t.Fatalf("prompt's constitution in force:\n%s", prompt)
 		}
-		if strings.Contains(prompt, "You are the approver") {
+		if strings.Contains(prompt, "An approval is APPROVED") {
 			sawApproval = true
 			if !strings.Contains(prompt, "constitution-changed .satelle/constitution.md") {
 				t.Fatalf("approval prompt lacks the finding:\n%s", prompt)
