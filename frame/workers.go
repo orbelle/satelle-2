@@ -65,11 +65,11 @@ func WorkersOf(s *factory.State, now time.Time) []Worker {
 		}
 		var why []string
 		switch {
-		case age > WorkerLapsed:
+		case age >= WorkerLapsed:
 			w.Colour, w.Connection = WorkerRed, WorkerNotReporting
-			why = append(why, fmt.Sprintf("no report within the driver lease of %s: last report %s ago", factory.FormatAge(WorkerLapsed), w.Age))
-		case age > WorkerFresh:
-			why = append(why, fmt.Sprintf("last report %s ago, older than two report intervals (%s)", w.Age, factory.FormatAge(WorkerFresh)))
+			why = append(why, fmt.Sprintf("no report within the driver lease of %s: last report %s ago", reportAge(WorkerLapsed), reportAge(age)))
+		case age >= WorkerFresh:
+			why = append(why, fmt.Sprintf("no report within two report intervals (%s): last report %s ago", reportAge(WorkerFresh), reportAge(age)))
 		}
 		if primary && !w.Lease && w.Version != l.Version {
 			why = append(why, fmt.Sprintf("runs %s, the primary on %s runs %s", cmp.Or(w.Version, noVersion), l.Host, cmp.Or(l.Version, noVersion)))
@@ -85,4 +85,19 @@ func WorkersOf(s *factory.State, now time.Time) []Worker {
 		out = append(out, w)
 	}
 	return out
+}
+
+func reportAge(d time.Duration) string {
+	d = max(d, 0).Truncate(time.Second)
+	if d >= time.Hour {
+		return factory.FormatAge(d)
+	}
+	m, sec := int(d/time.Minute), int(d%time.Minute/time.Second)
+	switch {
+	case m == 0:
+		return fmt.Sprintf("%ds", sec)
+	case sec == 0:
+		return fmt.Sprintf("%dm", m)
+	}
+	return fmt.Sprintf("%dm%ds", m, sec)
 }

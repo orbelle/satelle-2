@@ -26,7 +26,7 @@ var panelWorkers = []frame.Worker{
 	{Host: "nuc", Version: "2.2.150", Reported: "2026-12-20T08:59:40Z", Age: "20s", Running: 2, MaxParallel: 3, Lease: true,
 		Colour: frame.WorkerGreen, Connection: frame.WorkerReporting},
 	{Host: "late", Version: "2.2.149", Reported: "2026-12-20T08:57:00Z", Age: "3m", Running: 0, MaxParallel: 1,
-		Colour: frame.WorkerYellow, Connection: frame.WorkerAttention, Why: "last report 3m ago, older than two report intervals (2m)"},
+		Colour: frame.WorkerYellow, Connection: frame.WorkerAttention, Why: "no report within two report intervals (2m): last report 3m ago"},
 	{Host: "gone", Reported: "2026-12-20T08:48:00Z", Age: "12m", MaxParallel: 2,
 		Colour: frame.WorkerRed, Connection: frame.WorkerNotReporting, Why: "no report within the driver lease of 5m: last report 12m ago"},
 }
@@ -48,7 +48,7 @@ func TestAC1TheFactoryPageHasAWorkersPanelListingEachHost(t *testing.T) {
 func TestAC2AC3AC4EachWorkerIsColouredGreenYellowOrRedWithItsReason(t *testing.T) {
 	panel := workersPage(t, panelWorkers)
 	for _, want := range []string{`<td class="name tone-running">green: reporting</td>`,
-		`<td class="name tone-waiting">yellow: reporting, needs attention</td>`, "last report 3m ago, older than two report intervals (2m)",
+		`<td class="name tone-waiting">yellow: reporting, needs attention</td>`, "no report within two report intervals (2m): last report 3m ago",
 		`<td class="name tone-held">red: not reporting</td>`, "no report within the driver lease of 5m: last report 12m ago"} {
 		if !strings.Contains(panel, want) {
 			t.Errorf("AC2 AC3 AC4: the Workers panel lacks %q:\n%s", want, panel)

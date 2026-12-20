@@ -81,7 +81,7 @@ func TestAC2AHostReportingWithinTwoIntervalsAtThePrimarysVersionIsGreen(t *testi
 func TestAC3ALateReportOrADifferentVersionIsYellowAndNamesWhy(t *testing.T) {
 	ws := WorkersOf(workersState(), workersNow)
 	for host, why := range map[string]string{
-		"late":    "last report 3m ago, older than two report intervals (2m)",
+		"late":    "no report within two report intervals (2m): last report 3m ago",
 		"old":     "runs 2.2.149, the primary on nuc runs 2.2.150",
 		"unknown": "runs no version reported, the primary on nuc runs 2.2.150",
 	} {
@@ -115,5 +115,31 @@ func TestAC1TheFrameCarriesTheWorkers(t *testing.T) {
 	f := Build(s, Settings{Now: workersNow, Host: "nuc"})
 	if len(f.Workers) != 6 {
 		t.Fatalf("AC1: the frame carries %+v", f.Workers)
+	}
+}
+
+func workerAged(t *testing.T, age time.Duration) Worker {
+	t.Helper()
+	s := workersState()
+	s.Drivers = map[string]*factory.DriverReport{"edge": {Host: "edge", Version: "2.2.150", MaxParallel: 1, At: workersNow.Add(-age).UnixMilli()}}
+	return workerNamed(t, WorkersOf(s, workersNow), "edge")
+}
+
+func TestAC2AC3AC4WorkerColoursChangeAtTwoReportIntervalsAndAtTheDriverLease(t *testing.T) {
+	for _, c := range []struct {
+		age    time.Duration
+		colour string
+		why    string
+	}{
+		{WorkerFresh - time.Millisecond, WorkerGreen, ""},
+		{WorkerFresh, WorkerYellow, "no report within two report intervals (2m): last report 2m ago"},
+		{WorkerFresh + 41*time.Second, WorkerYellow, "no report within two report intervals (2m): last report 2m41s ago"},
+		{WorkerLapsed - time.Millisecond, WorkerYellow, "no report within two report intervals (2m): last report 4m59s ago"},
+		{WorkerLapsed, WorkerRed, "no report within the driver lease of 5m: last report 5m ago"},
+		{WorkerLapsed + 7*time.Second, WorkerRed, "no report within the driver lease of 5m: last report 5m7s ago"},
+	} {
+		if w := workerAged(t, c.age); w.Colour != c.colour || w.Why != c.why {
+			t.Errorf("AC2 AC3 AC4: a report %s old is %s with %q, want %s with %q", c.age, w.Colour, w.Why, c.colour, c.why)
+		}
 	}
 }
