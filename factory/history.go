@@ -120,6 +120,21 @@ func (s *State) Superseding(id string) string {
 	return ""
 }
 
+func (s *State) SupersededBy(id string) string {
+	for _, e := range s.ItemEvents(id) {
+		if e.Operation != OpStoryCancel {
+			continue
+		}
+		var cancelled struct {
+			SupersededBy string `json:"superseded_by"`
+		}
+		if json.Unmarshal([]byte(e.Evidence), &cancelled) == nil && cancelled.SupersededBy != "" {
+			return cancelled.SupersededBy
+		}
+	}
+	return ""
+}
+
 func (s *State) ItemIndex(id string) []IndexRow {
 	var out []IndexRow
 	if s.reduced != nil {

@@ -9,4 +9,8 @@
                                                    the tag follow-up-of:ID; every raised story waits unconfirmed
                                                    in the inbox until satelle story confirm; a story whose
                                                    Depends on names a story that, through its own
-                                                   dependencies, names it back is refused naming the cycle
+                                                   dependencies, names it back is refused naming the cycle;
+                                                   --superseding ID cancels open story ID, superseded by the
+                                                   new one, in the same commit; it needs role orchestrator (on
+                                                   a story it did not perform or review) or the owner, outside
+                                                   a lease, and is refused while ID runs under a live lease

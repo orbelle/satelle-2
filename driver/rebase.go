@@ -127,17 +127,21 @@ func (d *Driver) rebase(ctx context.Context, pol *policy.Policy, it *factory.Ite
 	if len(st.Gates) == 0 {
 		return
 	}
-	// The station's gates check the updated revision now, as any presented
-	// station's (a wait is retried by later sweeps on the presentation).
+	d.rebasedGates(ctx, pol, cur, st)
+}
+
+func (d *Driver) rebasedGates(ctx context.Context, pol *policy.Policy, cur *factory.Item, st kernel.Station) {
 	s, err := d.Factory.Snapshot()
 	if err != nil {
 		d.logf("%s: gates at %s: %v", cur.ID, cur.Station, err)
 		return
 	}
-	if now := s.Items[cur.ID]; now != nil && now.Station == cur.Station {
-		if run, fallback := d.gateRoute(pol, s, now, st, d.Factory.Now()); run {
-			d.checks(ctx, s, now, st, d.primaryLedger(), fallback)
-		}
+	now := s.Items[cur.ID]
+	if now == nil || now.Station != cur.Station || d.pausedForApply(s, now) {
+		return
+	}
+	if run, fallback := d.gateRoute(pol, s, now, st, d.Factory.Now()); run {
+		d.checks(ctx, s, now, st, d.primaryLedger(), fallback)
 	}
 }
 

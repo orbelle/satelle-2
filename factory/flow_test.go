@@ -203,25 +203,55 @@ func TestOpenLimitPersonRaises(t *testing.T) {
 
 func TestOpenLimitSupersedingRaises(t *testing.T) {
 	f := flowFactory(t, limitOf(1))
+	if err := f.AddPrincipal("bob", "orch", kernel.Principal{Roles: []string{factory.OrchestratorRole}}); err != nil {
+		t.Fatal(err)
+	}
 	old := raise(t, f, "coder", flowStory(t, "a.md", "a", ""))
 	st := flowStory(t, "b.md", "b", "")
 	st.Superseding = old
-	r, err := f.NewStory("coder", st)
+	r, err := f.NewStory("orch", st)
 	if err != nil || overLimit(t, f, r.ID) != "" {
 		t.Fatalf("the superseding story was held: %v", err)
 	}
 	missing := flowStory(t, "c.md", "c", "")
 	missing.Superseding = "sto_00000000"
-	if _, err := f.NewStory("coder", missing); err == nil || !strings.Contains(err.Error(), "no story sto_00000000") {
+	if _, err := f.NewStory("orch", missing); err == nil || !strings.Contains(err.Error(), "no story sto_00000000") {
 		t.Fatalf("superseding a missing story: %v", err)
 	}
-	if err := f.CancelStory("bob", old, "replaced", r.ID); err != nil {
-		t.Fatal(err)
+	if s, err := f.Snapshot(); err != nil || !s.Items[old].Cancelled || s.SupersededBy(old) != r.ID {
+		t.Fatalf("the superseded story %s was not cancelled by %s: %v", old, r.ID, err)
 	}
 	finished := flowStory(t, "d.md", "d", "")
 	finished.Superseding = old
-	if _, err := f.NewStory("coder", finished); err == nil || !strings.Contains(err.Error(), "already cancelled") {
+	if _, err := f.NewStory("orch", finished); err == nil || !strings.Contains(err.Error(), "already cancelled") {
 		t.Fatalf("superseding a cancelled story: %v", err)
+	}
+}
+
+func TestSupersedingAC1NeedsTheAuthorityToCancelTheSupersededStory(t *testing.T) {
+	f := flowFactory(t, limitOf(10))
+	if err := f.AddPrincipal("bob", "orch", kernel.Principal{Roles: []string{factory.OrchestratorRole}}); err != nil {
+		t.Fatal(err)
+	}
+	old := raise(t, f, "coder", flowStory(t, "a.md", "a", ""))
+	before, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := flowStory(t, "b.md", "b", "")
+	st.Superseding = old
+	if _, err := f.NewStory("coder", st); err == nil || !strings.Contains(err.Error(), "cancelling a superseded story") {
+		t.Fatalf("AC1: an intake-only agent cancelled %s by superseding it: %v", old, err)
+	}
+	after, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Events) != len(before.Events) || after.Items[old].Cancelled {
+		t.Fatalf("AC1: the refused superseding raise changed the ledger: %d events before, %d after", len(before.Events), len(after.Events))
+	}
+	if _, err := f.NewStory("orch", st); err != nil {
+		t.Fatalf("AC1: an orchestrator could not supersede %s: %v", old, err)
 	}
 }
 

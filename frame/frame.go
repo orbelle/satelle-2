@@ -191,6 +191,9 @@ type Pending struct {
 	Waits    []string `json:"waits"`
 	Paused   bool     `json:"paused"`
 	Overdue  bool     `json:"overdue,omitempty"`
+	Scoped   bool     `json:"scoped,omitempty"`
+	Stations []string `json:"stations,omitempty"`
+	Gates    []string `json:"gates,omitempty"`
 }
 
 func PendingOf(s *factory.State, now time.Time) *Pending {
@@ -198,12 +201,13 @@ func PendingOf(s *factory.State, now time.Time) *Pending {
 	if p == nil {
 		return nil
 	}
-	waits := s.ApplyBlockers()
+	waits := s.ApplyWaits(now)
 	if waits == nil {
 		waits = []string{}
 	}
 	return &Pending{Revision: p.Revision, Via: p.Via, By: p.By, Since: time.UnixMilli(p.Since).UTC().Format(time.RFC3339),
-		Waited: p.Waited(now).String(), Waits: waits, Paused: true, Overdue: p.Overdue}
+		Waited: p.Waited(now).String(), Waits: waits, Paused: true, Overdue: p.Overdue,
+		Scoped: p.Scoped, Stations: p.Stations, Gates: p.Gates}
 }
 
 func (p Pending) Lines(width int) []string {
@@ -215,7 +219,7 @@ func (p Pending) Lines(width int) []string {
 		overdue = ", overdue (andon raised)"
 	}
 	lines := []string{fmt.Sprintf("policy apply pending: %s%s by %s for %s%s", p.Revision[:min(12, len(p.Revision))], via, p.By, p.Waited, overdue),
-		"  new gate runs are paused for it"}
+		p.pausedLine()}
 	if len(p.Waits) == 0 {
 		return append(lines, "  waits for nothing: it applies at the next sweep")
 	}
@@ -232,6 +236,20 @@ func (p Pending) Lines(width int) []string {
 		line += next
 	}
 	return append(lines, line)
+}
+
+func (p Pending) pausedLine() string {
+	switch {
+	case !p.Scoped:
+		return "  new gate runs are paused for it"
+	case len(p.Stations) == 0:
+		return "  it changes no gate run: none is paused for it"
+	}
+	line := "  gate runs it changes are paused for it, at " + strings.Join(p.Stations, ", ")
+	if len(p.Gates) != 0 {
+		line += " (changed gates: " + strings.Join(p.Gates, ", ") + ")"
+	}
+	return line
 }
 
 // Flow is the unstarted count (stories in the inbox or queued at their

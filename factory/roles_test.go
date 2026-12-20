@@ -321,6 +321,10 @@ func TestAC4OrchestratorDoesNotJudgeItsOwnWork(t *testing.T) {
 		"unpark": func() error { return x.f.Unpark("orc2", story, "mine") },
 		"resume": func() error { return x.f.Resume("orc2", story, Resume{Why: "mine"}) },
 		"cancel": func() error { return x.f.CancelStory("orc2", story, "mine", successor) },
+		"supersede": func() error {
+			_, err := x.f.NewStory("orc2", StoryFile{Title: "replaces mine", Workflow: "delivery", Body: "## Intent\nreplaces mine\n", Superseding: story})
+			return err
+		},
 	} {
 		if err := act(); err == nil || !strings.Contains(err.Error(), "does not judge its own work") {
 			t.Errorf("%s by its performer: %v", name, err)

@@ -137,6 +137,7 @@ func TestAC2AC4AnAgentsStoryNewAtTheLimitWaitsForAPersonAndStatusShowsIt(t *test
 // AC4 through the command: an agent's story new --superseding ID at the
 // limit raises the story.
 func TestStoryNewSupersedingFlag(t *testing.T) {
+	t.Setenv("SATELLE_ITEM", "")
 	f, repo, project := flowRepo(t, 1)
 	ctx := context.Background()
 	p, _ := writeStory(t, repo, "a.md", "a")
@@ -155,7 +156,7 @@ func TestStoryNewSupersedingFlag(t *testing.T) {
 		}
 	}
 	p, _ = writeStory(t, repo, "b.md", "b")
-	if err := storyNew(ctx, f.Dir, project, "coder", p, old); err != nil {
+	if err := storyNew(ctx, f.Dir, project, "bob", p, old); err != nil {
 		t.Fatalf("superseding at the limit: %v", err)
 	}
 }
