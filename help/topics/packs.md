@@ -12,8 +12,10 @@ in files (workflows, gates.toml, kinds, skills, principles, scripts, requests.to
 what satelle pack add will copy into .satelle/. Every pack also carries satelle.toml and agents.toml, which are
 EXAMPLE FILES, never installed and never overwriting yours: satelle.toml shows the member commands the workflows
 need, and agents.toml shows agents a roster may name (release-train's lists gemini and grok as an illustrative
-objective-review roster). Each starts with an "EXAMPLE FILE, not an installation target" header; merge what you
-need into your own .satelle/satelle.toml and .satelle/agents.toml by hand, declaring only agents you run.
+objective-review roster). A pack whose stations dispatch no agent (publish) ships no agents.toml. An example that
+carries comments starts with an "EXAMPLE FILE, not an installation target" header; one without comments (publish's
+satelle.toml) is an example because pack.toml's files does not list it. Merge what you need into your own
+.satelle/satelle.toml and .satelle/agents.toml by hand, declaring only agents you run.
 
 Reference packs embedded as examples in this repository (none can be installed with satelle pack add yet):
 
