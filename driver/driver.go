@@ -113,6 +113,7 @@ type Driver struct {
 	// DefaultProbeTimeout, recover.go).
 	ProbeTimeout time.Duration
 	Host         string
+	Path         string
 	Pull         func(context.Context) error
 	AtEpoch      func(epoch uint64) Ledger
 	Once         bool
@@ -167,6 +168,7 @@ type Driver struct {
 	heldBack      bool
 	balancing     string
 	deferredLast  map[string]string
+	programs      map[string]bool
 	pressured     string
 	hostRefused   string
 	reportRefused string
@@ -644,6 +646,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		}
 	}
 	others := otherHosts(s.Hosts(now), host)
+	have := d.lookPrograms(pol.Process.MemberNeeds())
 	adm := d.admission(pol, s, now)
 	weighed, startable, heldBack, admitted := false, false, false, adm.pressure == ""
 	deferredNow, heldTo := map[string]string{}, ""
@@ -742,6 +745,14 @@ func (d *Driver) sweep(ctx context.Context) error {
 				continue
 			}
 		}
+		if it.Station == flow.Start {
+			needs := pol.Process.Members[it.Member].Needs
+			if cause := factory.NoHostHasProgramsCause(it.Member, needs, append([]factory.HostLoad{{Host: host, Programs: have}}, others...)); cause != "" {
+				weighed = true
+				d.wait(it, cause)
+				continue
+			}
+		}
 		_, presented := s.PresentedRevision(it.ID)
 		judged := judgeStation(&pol.Process, st)
 		unattachable := len(st.Outputs) > 0 && !st.PresentsRecords()
@@ -794,6 +805,14 @@ func (d *Driver) sweep(ctx context.Context) error {
 		case st.Command != "" && !st.Performed() && d.reconcilePolicy(s, it):
 			continue
 		case st.Performed():
+			needs := pol.Process.Members[it.Member].Needs
+			if lacks := (factory.HostLoad{Host: host, Programs: have}).Lacks(needs); len(lacks) > 0 {
+				weighed = true
+				if cause := factory.NoHostHasProgramsCause(it.Member, needs, append([]factory.HostLoad{{Host: host, Programs: have}}, others...)); primary && cause != "" {
+					d.wait(it, cause)
+				}
+				continue
+			}
 			checkout, root, err := d.memberPlace(it.Member)
 			if err != nil {
 				weighed = true
@@ -882,7 +901,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 				return nil // a drain or stop came while this item was prepared
 			}
 			startable = true
-			if least, ok := lessLoaded(others, live); ok && !lapsed {
+			if least, ok := lessLoaded(factory.Capable(others, needs), live); ok && !lapsed {
 				heldBack, heldTo = true, least.Host
 				deferredNow[it.ID] = least.Host
 				d.noteBalance(it.ID, host, live, least)

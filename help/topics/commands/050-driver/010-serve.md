@@ -43,7 +43,10 @@
                                                    and can start the queued stories. A story it defers so waits
                                                    one sweep: if no host has started it by the serve's next
                                                    sweep, the serve starts it in its free slot and logs that the
-                                                   deferral lapsed. Gate runs and reviews are
+                                                   deferral lapsed. A serve claims a story only when every
+                                                   program its member's needs declares is on the serve's PATH,
+                                                   and reports which it has; a story no live host can run
+                                                   waits, naming the missing program and each host. Gate runs and reviews are
                                                    not sessions. status and tui show a hosts line with each live
                                                    host's sessions, max_parallel and which is primary.
                                                    A host above a [driver] pressure limit, or whose route to a
