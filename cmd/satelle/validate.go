@@ -97,6 +97,9 @@ func validateCommand(args []string) error {
 	if err := validateHarness(repo, *rev, p); err != nil {
 		return fmt.Errorf("%w: %w", errAgentStopped, err)
 	}
+	if err := dependencyCycles(evidence); err != nil {
+		return fmt.Errorf("%w: %w", errAgentStopped, err)
+	}
 	if *plan {
 		printPlan(p)
 		if err := printMigrations(repo, ledgerState, p); err != nil {
@@ -108,6 +111,28 @@ func validateCommand(args []string) error {
 	}
 	fmt.Printf("valid: %d workflows, %d advisories%s\n", len(p.Workflows), shown, acceptedNote(accepted))
 	return nil
+}
+
+func dependencyCycles(s *factory.State) error {
+	var errs []error
+	for _, d := range cycleDiagnostics(s) {
+		errs = append(errs, errors.New(d.Message+"; "+d.Suggestion))
+	}
+	return errors.Join(errs...)
+}
+
+func cycleDiagnostics(s *factory.State) kernel.Diagnostics {
+	if s == nil {
+		return nil
+	}
+	var ds kernel.Diagnostics
+	for _, c := range s.DependencyCycles() {
+		ds = append(ds, kernel.Diagnostic{Severity: kernel.SeverityError, File: c[0], Location: "Depends on",
+			Message:     fmt.Sprintf("open stories depend on each other in a cycle: %s -> %s", strings.Join(c, " -> "), c[0]),
+			Consequence: "none of these stories leaves its start station",
+			Suggestion:  "remove one Depends on entry (satelle story revise while it is in the inbox, or cancel it --superseded-by a story without it)"})
+	}
+	return ds
 }
 
 func promotionEvidence(repo, project string, ledger *factory.State) (*factory.State, string, error) {

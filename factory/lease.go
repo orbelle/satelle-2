@@ -60,6 +60,7 @@ type StoryGit struct {
 	// the gates of that station take it (stage 5).
 	Presented *Presentation `json:",omitempty"`
 	Origin    uint64        `json:",omitempty"`
+	Checkout  string        `json:",omitempty"`
 }
 
 // Presentation is a revision presented by satelle done: the revision, at
@@ -596,13 +597,21 @@ func (f *Factory) Present(actor, id string, epoch uint64, revision string) (Pres
 		if err != nil {
 			return err
 		}
+		if st, ok := s.stationOf(it); ok && st.PresentsRecords() {
+			if p, err = s.presentRecords(actor, it, st, epoch, revision); err != nil {
+				return err
+			}
+			s.recovered(strings.TrimPrefix(it.Lease.Owner, "agent:"), "performer", it.Lease.Session, f.now(), it.ID, it.Station)
+			it.Lease = nil
+			it.Git.Presented = &p
+			it.Git.Origin = p.Seq
+			return nil
+		}
 		if err := s.treeStation(it); err != nil {
 			return err
 		}
 		if st, _ := s.stationOf(it); len(st.Outputs) > 0 {
-			// SPEC 6: a station's outputs are attached before it presents;
-			// attachments are not built, so nothing here can present yet.
-			return fmt.Errorf("station %s requires outputs %s before presenting, and attachments (satelle attach) are not built yet; the lease is kept", it.Station, strings.Join(st.Outputs, ", "))
+			return fmt.Errorf("station %s requires outputs %s before presenting, and only an agent station without a worktree attaches them (satelle attach); the lease is kept", it.Station, strings.Join(st.Outputs, ", "))
 		}
 		if it.Git.Base == "" {
 			return fmt.Errorf("%s has no recorded base, so a presentation of its tree cannot be checked; satelle open records it", it.ID)

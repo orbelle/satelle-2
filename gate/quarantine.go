@@ -190,7 +190,7 @@ func (c check) onBase(parent context.Context, dir string, scripts *policy.Script
 		fmt.Fprintf(output, "\nSATELLE-BASE %s %s is the test %s fixes: not run on the base, not quarantined\n", t.Package, t.Name, fix)
 		return nil, false
 	}
-	if !c.fresh || c.repo == "" || !commitID.MatchString(r.Base) || r.Base == r.Revision || !outsideChange(parent, dir, r.Base, r.Revision, t.Package) {
+	if !c.fresh || c.repo == "" || !commitID.MatchString(r.Base) || r.Base == Tree(*r) || !outsideChange(parent, dir, r.Base, r.Revision, t.Package) {
 		return nil, false
 	}
 	fmt.Fprintf(output, "\nSATELLE-BASE %s %s %s\n", r.Base, t.Package, t.Name)

@@ -82,6 +82,7 @@ func (f *Factory) cancelStory(actor, id, why, supersededBy, landedAt string) err
 				return fmt.Errorf("no item %s in the ledger to supersede %s", supersededBy, id)
 			}
 			evidence["superseded_by"] = supersededBy
+			it.SupersededBy = supersededBy
 		}
 		if landedAt != "" {
 			evidence["landed_at"] = landedAt

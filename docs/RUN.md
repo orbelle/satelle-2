@@ -271,6 +271,13 @@ update = "release"
 update_every = "15m"   # optional; how often serve looks for a newer release
 ```
 
+The same table overrides the policy's admission rule for this host:
+`pressure = { cpu = 30.0 }` (the /proc/pressure "some" avg60 percentage above
+which serve starts no new session), `buffers = { unit = 4 }` (the work bound
+for a check resource or station before its upstream stations start no new
+session) and `pressure_dir` (where the pressure files are read, default
+`/proc/pressure`).
+
 Between sweeps serve then looks for a newer release, installs it by the same
 steps as `satelle update`, records `driver.updated` (host, old and new
 version, path) on the ledger and re-executes into the new build in place,
