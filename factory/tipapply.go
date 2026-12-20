@@ -134,7 +134,7 @@ func (f *Factory) RecordTipApplyTree(items []string, tree string, load PolicySou
 			return s.advanceApplied("satelle", rev, applying)
 		}
 		was := s.Pending
-		if was != nil && was.Revision == rev && slices.Equal(was.Items, items) {
+		if was.Carries(rev, items) {
 			c := *was
 			rep.Pending = &c
 			return errUnchanged
@@ -174,6 +174,16 @@ func (f *Factory) RecordTipApplyTree(items []string, tree string, load PolicySou
 		err = nil
 	}
 	return rep, err
+}
+
+func (p *PendingApply) Carries(rev string, items []string) bool {
+	if p == nil || p.Revision != rev {
+		return false
+	}
+	if len(p.Items) == 0 && p.Via != "" {
+		return slices.Equal([]string{p.Via}, items)
+	}
+	return slices.Equal(p.Items, items)
 }
 
 func TipApplyCause(tip string, err error) string {

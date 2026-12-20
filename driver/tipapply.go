@@ -3,7 +3,6 @@ package driver
 import (
 	"cmp"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -40,7 +39,7 @@ func (d *Driver) applyTip() map[string]string {
 	if len(carried) == 0 {
 		return nil
 	}
-	if p := s.Pending; p != nil && p.Revision == tip && slices.Equal(p.Items, carried) {
+	if s.Pending.Carries(tip, carried) {
 		return nil
 	}
 	rep, err := f.RecordTipApply(carried, d.tipSource(tip))

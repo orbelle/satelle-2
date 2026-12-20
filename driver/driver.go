@@ -932,7 +932,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 				continue
 			}
 			d.rebase(ctx, pol, it, st)
-		case st.Action == "apply" && s.Pending != nil && (s.Pending.Via == it.ID || slices.Contains(s.Pending.Items, it.ID)):
+		case st.Action == "apply" && tipWaits[it.ID] == "" && s.Pending != nil && (s.Pending.Via == it.ID || slices.Contains(s.Pending.Items, it.ID)):
 			d.wait(it, fmt.Sprintf("its policy apply of %s is pending; the driver applies it once no gate run it changes is in flight", short(s.Pending.Revision)))
 		case st.Action == "apply":
 			d.wait(it, cmp.Or(tipWaits[it.ID], ApplyWaitCause(s.LandedRevision(it.ID))))

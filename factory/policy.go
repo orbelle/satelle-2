@@ -704,9 +704,8 @@ func (s *State) LandedRevision(id string) string {
 
 func landedRevision(s *State, id string) string {
 	var rev string
-	for i := range s.Events {
-		e := s.Events[i]
-		if e.Operation != "item.land" || e.Subject != id {
+	for _, e := range s.ItemEvents(id) {
+		if e.Operation != "item.land" {
 			continue
 		}
 		var ev struct {

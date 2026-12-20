@@ -2,16 +2,20 @@ package integration
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 const tipWorkflow = `name = "delivery"
@@ -243,5 +247,112 @@ func TestAC4AnInvalidTipRecordsNoApplyAndTheStoriesAtApplyWaitNamingTheValidatio
 	}
 	if s.Policy.Revision == tip {
 		t.Fatalf("AC4: the invalid tip %s was applied", tip)
+	}
+}
+
+type joinedTip struct {
+	store *replica.Store
+	d     *driver.Driver
+	log   *strings.Builder
+}
+
+func (x *rebaseFixture) joined() *joinedTip {
+	t := x.t
+	t.Helper()
+	if err := x.f.AddPrincipal("bob", "driver-a", kernel.Principal{Roles: []string{factory.DriverRole}}); err != nil {
+		t.Fatal(err)
+	}
+	token, err := hub.AddToken(x.f, "bob", "driver-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(hub.Server{Factory: x.f, Auth: hub.TokenFiles{Dir: x.f.Dir}})
+	t.Cleanup(srv.Close)
+	dir := filepath.Join(x.root, "machine-a")
+	git(t, x.root, "clone", "-q", x.origin, dir)
+	runtime := filepath.Join(dir, ".satelle", "runtime")
+	if err := replica.Join(t.Context(), runtime, srv.URL, token); err != nil {
+		t.Fatal(err)
+	}
+	store, err := replica.Open(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Origin = factory.Origin{Host: "machine-a"}
+	j := &joinedTip{store: store, log: &strings.Builder{}}
+	j.d = &driver.Driver{Factory: store, Control: dir, Log: j.log, Host: "machine-a", Installed: func([]string) bool { return false }, SlotDir: x.slots}
+	return j
+}
+
+func (j *joinedTip) sweep(t *testing.T) {
+	t.Helper()
+	if err := j.store.Sync(t.Context(), false); err != nil {
+		t.Fatalf("sync: %v\n%s", err, j.log)
+	}
+	if err := j.d.Sweep(t.Context()); err != nil {
+		t.Fatalf("sweep: %v\n%s", err, j.log)
+	}
+}
+
+func TestAC1AC3AJoinedPrimaryRecordsAndMovesTheTipApplyAtTheHubBoundToTheTreeItUploaded(t *testing.T) {
+	t.Parallel()
+	x := tipRepo(t)
+	j := x.joined()
+	first, was := x.landed("first change", map[string]string{"first.txt": "1\n"})
+	j.sweep(t)
+	s := x.state()
+	pending := eventsNamed(s, factory.OpApplyPending)
+	if len(pending) != 1 || pending[0].Subject != was || pending[0].Actor != "satelle" || s.Pending == nil || s.Pending.Tree == "" ||
+		!slices.Equal(s.Pending.Items, []string{first}) {
+		t.Fatalf("AC1: pending events %+v, pending %+v, want %s carrying %s bound to an uploaded tree\n%s", pending, s.Pending, was, first, j.log)
+	}
+	var ev struct{ Tree string }
+	if err := json.Unmarshal([]byte(pending[0].Evidence), &ev); err != nil || ev.Tree != s.Pending.Tree {
+		t.Fatalf("AC1: the pending event names tree %q, want %q: %v", ev.Tree, s.Pending.Tree, err)
+	}
+	j.sweep(t)
+	if again := eventsNamed(x.state(), factory.OpApplyMoved); len(again) != 0 {
+		t.Fatalf("AC1: a sweep with main unchanged moved the pending apply: %+v", again)
+	}
+	second, tip := x.landed("second change", map[string]string{"second.txt": "2\n"})
+	j.sweep(t)
+	s = x.state()
+	want := slices.Sorted(slices.Values([]string{first, second}))
+	if p := s.Pending; p == nil || p.Revision != tip || p.Tree == "" || !slices.Equal(p.Items, want) {
+		t.Fatalf("AC3: pending %+v, want %s carrying %v bound to a tree\n%s", p, tip, want, j.log)
+	}
+	if moved := eventsNamed(s, factory.OpApplyMoved); len(moved) != 1 || moved[0].Subject != tip || !strings.Contains(moved[0].Evidence, was) {
+		t.Fatalf("AC3: moves %+v, want one from %s to %s", moved, was, tip)
+	}
+	if n := len(eventsNamed(s, factory.OpApplyPending)); n != 1 {
+		t.Fatalf("AC3: %d pending applies recorded, want one", n)
+	}
+}
+
+func TestAC4AnInvalidTipAfterAPendingApplyLeavesEveryStoryAtApplyWaitingNamingTheValidationErrors(t *testing.T) {
+	t.Parallel()
+	x := tipRepo(t)
+	x.d.ApplySource = nil
+	first, was := x.landed("first change", map[string]string{"first.txt": "1\n"})
+	x.sweep()
+	if p := x.state().Pending; p == nil || p.Revision != was {
+		t.Fatalf("AC4: pending %+v, want %s\n%s", p, was, x.log)
+	}
+	broken := strings.Replace(tipWorkflow, `apply = { action = "apply", next = "done" }`, `apply = { action = "apply", next = "nowhere" }`, 1)
+	second, tip := x.landed("a broken process change", map[string]string{".satelle/workflows/delivery.toml": broken})
+	x.sweep()
+	s := x.state()
+	_, _, verr := policy.Validate(x.repo, tip, s.Authority)
+	if verr == nil {
+		t.Fatalf("AC4: the fixture's tip %s validates", tip)
+	}
+	if moved := eventsNamed(s, factory.OpApplyMoved); len(moved) != 0 || s.Pending == nil || s.Pending.Revision != was {
+		t.Fatalf("AC4: the invalid tip %s was recorded: moves %+v pending %+v", tip, moved, s.Pending)
+	}
+	for _, id := range []string{first, second} {
+		it := s.Items[id]
+		if it.CheckWait == nil || !strings.Contains(it.CheckWait.Cause, "satelle validate fails") || !strings.Contains(it.CheckWait.Cause, verr.Error()) {
+			t.Errorf("AC4: %s waits %+v, want the validation errors %q\n%s", id, it.CheckWait, verr, x.log)
+		}
 	}
 }
