@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 const (
@@ -87,11 +88,34 @@ func (f *Factory) cancelStory(actor, id, why, supersededBy, landedAt string) err
 			evidence["landed_at"] = landedAt
 			s.recordLanding(it.Member, landedAt, false)
 		}
-		it.Hold, it.CheckWait, it.Lease = nil, nil, nil
-		it.Cancelled = true
-		s.record(actor, OpStoryCancel, id, it.Station, mustJSON(evidence))
+		s.cancel(actor, it, evidence)
 		return nil
 	})
+}
+
+func (s *State) cancel(actor string, it *Item, evidence map[string]string) {
+	it.Hold, it.CheckWait, it.Lease = nil, nil, nil
+	it.Cancelled = true
+	s.record(actor, OpStoryCancel, it.ID, it.Station, mustJSON(evidence))
+}
+
+func (s *State) checkSupersedable(actor, id string, now int64) error {
+	if err := s.orchestrates(actor, "cancelling a superseded story", id, false); err != nil {
+		return fmt.Errorf("--superseding %s cancels %s: %w", id, id, err)
+	}
+	if it := s.Items[id]; it != nil && it.Lease != nil && it.Lease.Until > now {
+		l := it.Lease
+		return fmt.Errorf("--superseding %s: %s runs under a live lease (epoch %d, held by %s until %s); raise the superseding story once its session ends",
+			id, id, l.Epoch, l.Owner, time.UnixMilli(l.Until).UTC().Format(time.RFC3339))
+	}
+	if _, err := s.finishable(id, now); err != nil {
+		return fmt.Errorf("--superseding %s: %w", id, err)
+	}
+	return nil
+}
+
+func (s *State) cancelSuperseded(actor, id, by string) {
+	s.cancel(actor, s.Items[id], map[string]string{"why": "superseded by " + by, "superseded_by": by})
 }
 
 func (s *State) closable(authorise func() error, id, why, act string, now int64) (*Item, error) {
@@ -104,6 +128,10 @@ func (s *State) closable(authorise func() error, id, why, act string, now int64)
 	if why == "" {
 		return nil, errors.New(act + " needs --why, the reason the ledger records")
 	}
+	return s.finishable(id, now)
+}
+
+func (s *State) finishable(id string, now int64) (*Item, error) {
 	it := s.Items[id]
 	switch {
 	case it == nil || it.Kind != StoryKind:

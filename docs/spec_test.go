@@ -149,3 +149,80 @@ func TestAC2SPECTestsNamesWhatShowsEachOfTheSixStatements(t *testing.T) {
 		}
 	}
 }
+
+var kernelPrinciplesParagraph = "BDD, Jidoka, Kaizen and Kaikaku are the flavour. They are the kernel's own principles, the sections below state them, and they hold in every factory. The operator's content is added to them and does not switch them off."
+
+var leastScaffoldStatements = []string{
+	"Given the text a factory hands to an agent at the start of a session, then its size is reported, and it stays within the limit the operator set.",
+	"Given a principle, skill, gate, station or command that no story used over the review period, then the review reports it for removal.",
+	"Given a change that adds a principle, skill, gate, station or command, then it names the SPEC statement it serves and what it replaces or why nothing existing serves.",
+	"Given text that Satelle or a factory hands to an agent, then each part states a fact of this factory that the agent cannot know, or a correction where this factory differs from common practice; a part that restates common practice is reported for removal.",
+	"Given a need that a long-established, widely used tool already meets, then Satelle uses that tool and adds no mechanism of its own.",
+}
+
+var agentApprovalStatement = "Given a change that passed its gates and its review by another model family, then an agent approves it and it lands with no person's approval, unless the operator's risk rule for that change asks for a person."
+
+var kernelPrincipleNames = regexp.MustCompile(`\b(BDD|Jidoka|Kaizen|Kaikaku)\b`)
+
+var operatorContentWords = regexp.MustCompile(`(?i)\b(substrate|operator's content|operator content)\b`)
+
+func readSpecPreamble(t *testing.T) []string {
+	t.Helper()
+	body, err := os.ReadFile("SPEC.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paragraphs []string
+	for _, line := range strings.Split(string(body), "\n") {
+		if strings.HasPrefix(line, "## ") {
+			break
+		}
+		if line != "" && !strings.HasPrefix(line, "# ") {
+			paragraphs = append(paragraphs, line)
+		}
+	}
+	return paragraphs
+}
+
+func TestAC1SPECPreambleStatesTheKernelPrinciples(t *testing.T) {
+	preamble := readSpecPreamble(t)
+	if !holds(preamble, kernelPrinciplesParagraph) {
+		t.Errorf("SPEC preamble lacks: %s", kernelPrinciplesParagraph)
+	}
+}
+
+func TestAC2SPECHowSatelleIsWrittenHoldsTheFiveLeastScaffoldStatements(t *testing.T) {
+	sections := readSpecSections(t)
+	for _, want := range leastScaffoldStatements {
+		if !strings.HasPrefix(want, "Given ") {
+			t.Errorf("statement does not begin Given: %s", want)
+		}
+		if !holds(sections["How Satelle is written"], want) {
+			t.Errorf("SPEC How Satelle is written lacks: %s", want)
+		}
+	}
+}
+
+func TestAC3SPECDeliveryStatesAgentApprovalUnlessTheRiskRuleAsksForAPerson(t *testing.T) {
+	sections := readSpecSections(t)
+	if !holds(sections["Delivery"], agentApprovalStatement) {
+		t.Errorf("SPEC Delivery lacks: %s", agentApprovalStatement)
+	}
+}
+
+func TestAC4SPECCallsNoKernelPrincipleSubstrateOrOperatorContent(t *testing.T) {
+	var statements []string
+	for _, s := range readSpecSections(t) {
+		statements = append(statements, s...)
+	}
+	statements = append(statements, readSpecPreamble(t)...)
+	for _, s := range statements {
+		for _, sentence := range strings.Split(s, ". ") {
+			names := kernelPrincipleNames.FindAllString(sentence, -1)
+			if len(names) == 0 || !operatorContentWords.MatchString(sentence) {
+				continue
+			}
+			t.Errorf("SPEC calls %v substrate or operator content: %s", names, sentence)
+		}
+	}
+}
