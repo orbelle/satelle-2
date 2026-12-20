@@ -112,11 +112,11 @@ func (d *Driver) runsGatesHere(pol *policy.Policy, s *factory.State, st kernel.S
 	return named && gateRunner(hosts, s.Hosts(now.UnixMilli()), d.host()) == d.host()
 }
 
-func (d *Driver) gateHostChecks(ctx context.Context, s *factory.State, blockers []string, it *factory.Item, st kernel.Station) {
+func (d *Driver) gateHostChecks(ctx context.Context, s *factory.State, it *factory.Item, st kernel.Station) {
 	if p, ok := s.PresentedRevision(it.ID); ok && p.Policy != s.Policy.Revision {
 		return
 	}
-	if d.pausedForApply(s, blockers, it) {
+	if d.pausedForApply(s, it) {
 		return
 	}
 	d.checks(ctx, s, it, st, d.Factory, "")

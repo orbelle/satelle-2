@@ -15,5 +15,5 @@
                                                    Refuses while stories wait on their gates, naming them and
                                                    --when-clear: with --when-clear (or at the apply station) it
                                                    records a pending apply the driver makes at the first sweep
-                                                   none waits, pausing gate runs of presentations
-                                                   made after it until then
+                                                   no gate run at a station it changes is in flight,
+                                                   pausing only the gate runs at those stations until then

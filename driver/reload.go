@@ -207,7 +207,22 @@ func NewReloader(path string, args, env []string) (*Reloader, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the running executable %s cannot be read: %w", path, err)
 	}
+	installed := InstalledPath(path)
+	if installed != path {
+		return &Reloader{Path: installed, Args: args, Env: env, digest: digest}, nil
+	}
 	return &Reloader{Path: path, Args: args, Env: env, digest: digest, current: digest, stamp: fileStamp(path)}, nil
+}
+
+func InstalledPath(running string) string {
+	installed, kept := strings.CutSuffix(running, PrevSuffix)
+	if !kept || installed == "" {
+		return running
+	}
+	if fi, err := os.Stat(installed); err != nil || !fi.Mode().IsRegular() {
+		return running
+	}
+	return installed
 }
 
 // Running is the digest of the executable this process runs.

@@ -5,12 +5,41 @@ import (
 	"time"
 )
 
-const nextFloor = 5 * time.Second
+const (
+	nextFloor    = 5 * time.Second
+	provingFloor = time.Second
+)
 
 func (d *Driver) Next() time.Time {
 	if at, ok := d.retryAt(); ok {
 		return at
 	}
+	next := d.scheduled()
+	if at, ok := d.proving(); ok && (next.IsZero() || at.Before(next)) {
+		return at
+	}
+	return next
+}
+
+func (d *Driver) proving() (time.Time, bool) {
+	local := time.Now()
+	h := d.window()
+	if h == nil {
+		d.mu.Lock()
+		retry := d.unrecorded
+		d.mu.Unlock()
+		if retry {
+			return local.Add(cmp.Or(d.RetryWait, time.Minute)), true
+		}
+		return time.Time{}, false
+	}
+	now := d.now()
+	left := max(HealthSweeps-h.count(), 1)
+	pace := h.due(now).Sub(now) / time.Duration(left+1)
+	return local.Add(max(pace, provingFloor)), true
+}
+
+func (d *Driver) scheduled() time.Time {
 	var next time.Time
 	floor := time.Now().Add(nextFloor)
 	due := func(at time.Time) {
