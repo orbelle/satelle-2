@@ -11,7 +11,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-const CommandSet = 5
+const CommandSet = 6
 
 const (
 	OpDriverHold         = "driver.hold"
@@ -35,6 +35,7 @@ const (
 	OpApplyOverdue       = "policy.apply-overdue"
 	OpApplyDrop          = "policy.apply-drop"
 	OpApplyPending       = "policy.apply-pending"
+	OpApplyStalled       = "policy.apply-stalled"
 	OpStoryFileRemoved   = factory.OpStoryFileRemoved
 	OpSessionLogStored   = factory.OpSessionLogStored
 	OpDriverUpdated      = factory.OpDriverUpdated
@@ -53,7 +54,7 @@ const (
 
 var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
 	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
-	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpApplyPending, OpStoryFileRemoved, OpSessionLogStored,
+	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpApplyPending, OpApplyStalled, OpStoryFileRemoved, OpSessionLogStored,
 	OpDriverUpdated, OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest, OpFlowLimit, OpCheckRun,
 	OpFactoryStopped, OpFactorySpell, OpDependencies}
 
@@ -90,6 +91,7 @@ type Act struct {
 	Usage        *factory.Usage                   `json:"usage,omitempty"`
 	Ended        *factory.Ended                   `json:"ended,omitempty"`
 	Spell        *factory.StoppedSpell            `json:"spell,omitempty"`
+	Stalled      *factory.StalledApply            `json:"stalled,omitempty"`
 	CheckRun     *factory.CheckRun                `json:"check_run,omitempty"`
 	SessionLog   *factory.SessionLog              `json:"session_log,omitempty"`
 }
@@ -170,6 +172,9 @@ func Declare(results []factory.CheckResult, declared map[string]kernel.Unavailab
 func Needs(op string) int { return Command{Op: op}.needs() }
 
 func (c Command) needs() int {
+	if c.Op == OpApplyStalled {
+		return 6
+	}
 	if c.Op == OpApplyPending {
 		return 5
 	}
@@ -294,6 +299,11 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 		err = f.DropPendingApply(a.Seq, a.Cause)
 	case OpApplyPending:
 		return c.applyPending(f)
+	case OpApplyStalled:
+		if a.Stalled == nil {
+			return r, fmt.Errorf("%s: missing stall", c.Op)
+		}
+		r.ID, r.Wrote, err = f.RaiseApplyStalled(*a.Stalled)
 	case OpFactoryStopped, OpFactorySpell:
 		if a.Spell == nil {
 			return r, fmt.Errorf("%s: missing spell", c.Op)
@@ -369,7 +379,7 @@ func (c Command) driverFence(s *factory.State, actor string, now time.Time) erro
 	}
 	it := s.Items[c.Item]
 	switch c.Op {
-	case OpApplyOverdue, OpApplyDrop, OpApplyPending, OpDriverUpdated, OpCheckRun, OpFactoryStopped, OpFactorySpell:
+	case OpApplyOverdue, OpApplyDrop, OpApplyPending, OpApplyStalled, OpDriverUpdated, OpCheckRun, OpFactoryStopped, OpFactorySpell:
 		return nil
 	case OpRecovered, OpProbeUnavailable:
 		if it == nil {

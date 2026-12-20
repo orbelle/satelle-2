@@ -44,6 +44,13 @@ func (h *hubOfCommandSet) ApplyPending(load factory.PolicySource) (factory.Apply
 	return h.Factory.ApplyPending(load)
 }
 
+func (h *hubOfCommandSet) RaiseApplyStalled(st factory.StalledApply) (string, bool, error) {
+	if err := h.HubAccepts(hub.OpApplyStalled); err != nil {
+		return "", false, err
+	}
+	return h.Factory.RaiseApplyStalled(st)
+}
+
 func TestAC1AC2ASweepWithARefusedApplyRunsTheChangedGateAndEveryStoryAtApplyNamesTheRefusalNotOnlyItsVia(t *testing.T) {
 	t.Parallel()
 	x := rebaseRepoWith(t, applyStallWorkflow, map[string]string{

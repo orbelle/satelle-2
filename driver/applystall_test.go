@@ -3,38 +3,55 @@ package driver
 import (
 	"errors"
 	"fmt"
+	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 type hubOfCommandSet struct {
 	*factory.Factory
 	commands int
 	down     error
+	probes   int
 }
 
-func (h *hubOfCommandSet) HubAccepts(op string) error {
-	if h.down != nil {
-		return h.down
-	}
+func (h *hubOfCommandSet) refuses(op string) error {
 	if needs := hub.Needs(op); h.commands < needs {
 		return hub.UpgradeError{Op: op, Protocol: 3, Commands: h.commands, Needs: needs, Refusal: "unknown command " + op}
 	}
 	return nil
 }
 
+func (h *hubOfCommandSet) HubAccepts(op string) error {
+	h.probes++
+	if h.down != nil {
+		return h.down
+	}
+	return h.refuses(op)
+}
+
 func (h *hubOfCommandSet) ApplyPending(load factory.PolicySource) (factory.ApplyReport, error) {
-	if err := h.HubAccepts(hub.OpApplyPending); err != nil {
+	if err := h.refuses(hub.OpApplyPending); err != nil {
 		return factory.ApplyReport{}, err
 	}
 	return h.Factory.ApplyPending(load)
+}
+
+func (h *hubOfCommandSet) RaiseApplyStalled(st factory.StalledApply) (string, bool, error) {
+	if err := h.refuses(hub.OpApplyStalled); err != nil {
+		return "", false, err
+	}
+	return h.Factory.RaiseApplyStalled(st)
 }
 
 func ownerRequests(p kernel.Process) kernel.Process {
@@ -299,5 +316,127 @@ func TestAC1AC3AnApplyWaitingOnAGateHostsRunInFlightIsNotStalled(t *testing.T) {
 	report()
 	if !d.applyPending(&policy.Policy{}) {
 		t.Fatalf("AC3: the apply waited once gate-a reported no changed run in flight\n%s", log.String())
+	}
+}
+
+func brokenSource(kernel.Authority, string) (kernel.Process, string, error) {
+	return kernel.Process{}, "", errors.New("the control checkout cannot read the revision")
+}
+
+func TestAC1AC2AJoinedDriverRaisesTheStalledApplysAndonAtTheHubWhenItAlreadyHasItsCapOfOpenRequests(t *testing.T) {
+	t.Setenv("SATELLE_TOKEN_FILE", "")
+	f, id, _ := stalledStoryAtUnit(t)
+	if err := f.AddPrincipal("bob", "driver", kernel.Principal{Roles: []string{factory.DriverRole}}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if _, err := f.Ask("driver", factory.AskFile{Kind: "action", Policy: "person-act", Question: fmt.Sprintf("open request %d", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewServer(hub.NewHandler(f))
+	t.Cleanup(srv.Close)
+	token, err := hub.AddToken(f, "bob", "driver")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(testutil.TempDir(t), "runtime")
+	if err := replica.Join(t.Context(), dir, srv.URL, token); err != nil {
+		t.Fatal(err)
+	}
+	joined, err := replica.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined.Timeout = time.Minute
+	var log strings.Builder
+	d := &Driver{Factory: joined, Actor: "driver", Control: testutil.TempDir(t), Log: &log, ApplySource: func(string) factory.PolicySource { return brokenSource }}
+	d.applyPending(&policy.Policy{})
+	d.applyPending(&policy.Policy{})
+	s, _ := f.Snapshot()
+	reqs := stalledRequests(s)
+	if len(reqs) != 1 || !strings.Contains(reqs[0].Andon.Question, "cannot read the revision") || !strings.Contains(reqs[0].Andon.Question, "Repair: ") {
+		t.Fatalf("AC2: %d stalled-apply requests at the hub from a joined driver with its cap of open requests\n%s", len(reqs), log.String())
+	}
+	if gateHost := (&Driver{Factory: f, Log: &log}); gateHost.pausedForApply(s, s.Items[id]) {
+		t.Fatalf("AC1: another gate host pauses the unit run of %s for the apply the joined driver could not apply\n%s", id, log.String())
+	}
+}
+
+func TestAC1AC2AnApplicationFailureAfterAHubRefusalRaisesItsOwnAndonAndPausesNoGateRun(t *testing.T) {
+	f, id, _ := stalledStoryAtUnit(t)
+	ledger := &hubOfCommandSet{Factory: f, commands: hub.Needs(hub.OpApplyPending) - 1}
+	var log strings.Builder
+	d := &Driver{Factory: ledger, Control: testutil.TempDir(t), Log: &log, ApplySource: func(string) factory.PolicySource { return brokenSource }}
+	d.applyPending(&policy.Policy{})
+	ledger.commands = hub.CommandSet
+	d.applyPending(&policy.Policy{})
+	s, _ := f.Snapshot()
+	reqs := stalledRequests(s)
+	if len(reqs) != 2 || !slices.ContainsFunc(reqs, func(it *factory.Item) bool { return strings.Contains(it.Andon.Question, "cannot read the revision") }) {
+		t.Fatalf("AC2: no andon names the application failure that followed the hub refusal: %d requests\n%s", len(reqs), log.String())
+	}
+	for _, host := range []*Driver{{Factory: ledger, Log: &log}, {Factory: f, Log: &log}} {
+		if host.pausedForApply(s, s.Items[id]) {
+			t.Fatalf("AC1: a gate host or restarted primary pauses the unit run of %s for an apply whose application fails\n%s", id, log.String())
+		}
+	}
+}
+
+func TestAC3AHubRefusalAfterAnApplicationFailurePausesAgainOnceTheHubAccepts(t *testing.T) {
+	f, id, _ := stalledStoryAtUnit(t)
+	ledger := &hubOfCommandSet{Factory: f, commands: hub.CommandSet}
+	var log strings.Builder
+	d := &Driver{Factory: ledger, Control: testutil.TempDir(t), Log: &log, ApplySource: func(string) factory.PolicySource { return brokenSource }}
+	d.applyPending(&policy.Policy{})
+	ledger.commands = hub.Needs(hub.OpApplyPending) - 1
+	d.applyPending(&policy.Policy{})
+	s, _ := f.Snapshot()
+	if reqs := stalledRequests(s); len(reqs) != 2 {
+		t.Fatalf("AC2: %d andon requests for an application failure then a hub refusal\n%s", len(reqs), log.String())
+	}
+	ledger.commands = hub.CommandSet
+	d.checking = map[string]bool{id: true}
+	d.applyPending(&policy.Policy{})
+	s, _ = f.Snapshot()
+	for _, host := range []*Driver{d, {Factory: ledger, Log: &log}} {
+		if !host.pausedForApply(s, s.Items[id]) {
+			t.Fatalf("AC3: the unit run of %s is not paused once the hub accepts the command\n%s", id, log.String())
+		}
+	}
+}
+
+func TestAC2AHubRefusalIsNamedEvenWhenTheControlCheckoutCannotFetchTheRevision(t *testing.T) {
+	f, _, source := stalledStoryAtUnit(t)
+	control := testutil.TempDir(t)
+	gitIn(t, control, "init", "-q", "-b", "main")
+	ledger := &hubOfCommandSet{Factory: f, commands: hub.Needs(hub.OpApplyPending) - 1, down: errors.New("hub unreachable: dial tcp: connection refused")}
+	var log strings.Builder
+	d := &Driver{Factory: ledger, Control: control, Log: &log, ApplySource: func(string) factory.PolicySource { return source }}
+	d.applyPending(&policy.Policy{})
+	s, _ := f.Snapshot()
+	wait := d.pendingApplyWait(s)
+	if !strings.Contains(wait, hub.OpApplyPending) || !strings.Contains(wait, "upgrade the hub") || strings.Contains(wait, "cannot fetch") {
+		t.Fatalf("AC2: a story at apply waits %q\n%s", wait, log.String())
+	}
+	reqs := stalledRequests(s)
+	if len(reqs) != 1 || !strings.Contains(reqs[0].Andon.Question, hub.OpApplyPending) || strings.Contains(reqs[0].Andon.Question, "cannot fetch") {
+		t.Fatalf("AC2: %d requests\n%s", len(reqs), log.String())
+	}
+}
+
+func TestAC1AC3AGateHostReadsAHubThatCannotBeReadAtMostOnceInItsFreshness(t *testing.T) {
+	f, id, _ := stalledStoryAtUnit(t)
+	ledger := &hubOfCommandSet{Factory: f, commands: hub.CommandSet, down: errors.New("hub unreachable: dial tcp: i/o timeout")}
+	var log strings.Builder
+	gateHost := &Driver{Factory: ledger, Log: &log}
+	s, _ := f.Snapshot()
+	for range 5 {
+		if !gateHost.pausedForApply(s, s.Items[id]) {
+			t.Fatalf("AC3: a hub that cannot be read was taken to refuse the apply\n%s", log.String())
+		}
+	}
+	if ledger.probes != 1 {
+		t.Fatalf("AC1: the gate host read a hub that cannot be read %d times in %s", ledger.probes, hubProbeFresh)
 	}
 }

@@ -437,3 +437,8 @@ func (s *Store) HubAccepts(op string) error {
 	}
 	return nil
 }
+
+func (s *Store) RaiseApplyStalled(st factory.StalledApply) (string, bool, error) {
+	r, err := s.drive(hub.OpApplyStalled, "", 0, hub.Act{Stalled: &st})
+	return r.ID, r.Wrote, err
+}
