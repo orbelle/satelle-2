@@ -104,12 +104,53 @@ func (d *Driver) noteHubFailure(err error, failed func()) bool {
 	case hub.Revoked(err):
 		_ = d.revoke(err)
 		return true
+	case hub.Busy(err):
+		// The hub answered: not a failure, but the sweep ends here and
+		// waits the Retry-After it named.
+		d.shed(err)
+		return true
 	case hub.Unreachable(err):
 		failed()
 		d.unreachable(err, nil)
 		return true
 	}
 	return false
+}
+
+// shed records a busy hub: until its Retry-After passes the sweep starts no
+// command but the driver lease's renewal, and Next waits it.
+func (d *Driver) shed(err error) {
+	wait, _ := hub.RetryAfter(err)
+	wait = max(wait, time.Second)
+	now := d.now()
+	d.mu.Lock()
+	first := !now.Before(d.busyUntil)
+	if until := now.Add(wait); until.After(d.busyUntil) {
+		d.busyUntil = until
+	}
+	d.mu.Unlock()
+	if first {
+		d.logf("hub busy: it shed a command; this sweep ends and no command but the driver lease's renewal starts for %s, as the hub asked (%v)", wait, err)
+	}
+}
+
+// busy reports whether a busy hub's Retry-After is still running.
+func (d *Driver) busy() bool {
+	now := d.now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return now.Before(d.busyUntil)
+}
+
+// busyAt is when a busy hub asked to be sent the next command, in local time.
+func (d *Driver) busyAt() (time.Time, bool) {
+	now := d.now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !now.Before(d.busyUntil) {
+		return time.Time{}, false
+	}
+	return time.Now().Add(d.busyUntil.Sub(now)), true
 }
 
 func (d *Driver) revoke(err error) error {
@@ -240,7 +281,7 @@ func (d *Driver) settleOutage() {
 		}
 		err := h.send()
 		switch {
-		case hub.Unreachable(err) && d.noteHub(err):
+		case hub.Busy(err) && d.noteHub(err), hub.Unreachable(err) && d.noteHub(err):
 			d.keepResults(id, h)
 		case d.fencedOut(err):
 			d.logf("%s: gate results at %s held through the outage were discarded at reconnection: refused as fenced (%v); the primary runs the gates again", id, h.station, err)
@@ -310,7 +351,9 @@ func (h *holdingLedger) hold(id string, results []factory.CheckResult, record fu
 	h.mu.Unlock()
 	held := heldResults{ledger: h.Ledger, station: h.station, results: results, blobs: blobs, record: record}
 	err := held.send()
-	if hub.Unreachable(err) && h.d.noteHub(err) {
+	// A busy hub answered: the results are held and sent at the next sweep,
+	// with no outage noted.
+	if (hub.Busy(err) || hub.Unreachable(err)) && h.d.noteHub(err) {
 		h.d.keepResults(id, held)
 		return fmt.Errorf("%w: %w", errHeld, err)
 	}

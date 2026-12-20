@@ -572,6 +572,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 		Intake:     runIntake,
 		Features:   []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
 		Storage:    hub.Storage{Ledger: hub.StoreVolume, Blobs: hub.StoreVolume},
+		Logf:       logger.Printf,
 		Origin:     originPolicy(cfg.EnforceOrigin, measured, logger, func() string { return store.Factory() }),
 	}
 	boundOwner := func() (string, error) {

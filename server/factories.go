@@ -636,9 +636,9 @@ func runIntake(ctx context.Context, f *factory.Factory, id string) error {
 }
 
 // loggedIntake is run, logging its failure against the factory, so that an
-// intake failure in a factory besides the default is never lost: the
-// default's hub logs its own (sto_5a4b199a, after d590ab1f's hub.Server
-// Logf; until then this is the only log of either).
+// intake failure in a factory besides the default is never lost. The
+// default's hub logs its own through hub.Server Logf; a factory's hub sets
+// no Logf, so each failure is logged once, naming its factory.
 func loggedIntake(logf func(string, ...any), slug string, run func(context.Context, *factory.Factory, string) error) func(context.Context, *factory.Factory, string) error {
 	return func(ctx context.Context, f *factory.Factory, id string) error {
 		err := run(ctx, f, id)

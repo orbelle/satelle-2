@@ -1471,13 +1471,23 @@ func (x *step) postLand() (bool, error) {
 	if x.st.Command == "" || command == "" {
 		return x.hold("no-command", fmt.Sprintf("post-land station %s names no command member %s declares (command %q)", x.it.Station, x.it.Member, x.st.Command), nil)
 	}
+	if lacks := lacking(x.pol.Members[x.it.Member].Needs, os.Getenv("PATH")); len(lacks) > 0 {
+		return x.wait("programs", fmt.Sprintf("this host lacks %s, which member %s needs; the post-land command %s runs on a host that has them", strings.Join(lacks, ", "), x.it.Member, x.st.Command))
+	}
 	if err := x.ctx.Err(); err != nil {
 		return false, err
+	}
+	if !x.have(t.Landed, x.main) {
+		return x.wait("landed", fmt.Sprintf("the landed revision %s is neither in %s nor on %s", short(t.Landed), x.checkout, x.t.remote()))
+	}
+	dir := filepath.Join(x.root, x.it.ID)
+	if err := tree(x.checkout, dir, t.Landed); err != nil {
+		return x.wait("checkout", fmt.Sprintf("a checkout of %s at the landed %s cannot be made at %s: %v", x.it.Member, short(t.Landed), dir, err))
 	}
 	if err := x.lease.renew(); err != nil {
 		return false, fmt.Errorf("the train lease could not be renewed before the post-land command; not running it: %w", err)
 	}
-	out, runErr := x.runCommand(command, "post-land command "+x.st.Command+" at "+x.it.Station)
+	out, runErr := x.runCommandIn(dir, command, "post-land command "+x.st.Command+" at "+x.it.Station)
 	if x.ctx.Err() != nil {
 		return false, x.ctx.Err()
 	}
@@ -1495,7 +1505,7 @@ func (x *step) postLand() (bool, error) {
 	}
 	// The next attempt waits for a later sweep (RetryWait), not this loop.
 	err = x.record(factory.TrainStep{Step: factory.StepFailed, Cause: "post-land", Evidence: blob,
-		Why: fmt.Sprintf("post-land command %s failed on the landed %s: %v (the landing and its stories stand)", x.st.Command, short(t.Landed), runErr)})
+		Why: fmt.Sprintf("post-land command %s failed on the landed %s: %v (the landing and its stories stand)%s", x.st.Command, short(t.Landed), runErr, lastLines(out, tailLines))})
 	x.space()
 	return false, err
 }
@@ -1568,6 +1578,10 @@ func (x *step) runLand(command string) (string, error) {
 // applied policy's Git objects) and the SATELLE_* environment. what names
 // it in the serve log.
 func (x *step) runCommand(command, what string) (string, error) {
+	return x.runCommandIn(x.checkout, command, what)
+}
+
+func (x *step) runCommandIn(dir, command, what string) (string, error) {
 	vars := landVars(x.it, x.t.remote(), x.main)
 	if policy.UsesScripts(command) {
 		scripts, err := policy.MaterialiseScripts(x.t.Control, x.pol.Revision)
@@ -1580,7 +1594,7 @@ func (x *step) runCommand(command, what string) (string, error) {
 	}
 	expanded := vars.Expand(command)
 	cmd := exec.CommandContext(x.ctx, "sh", "-c", expanded)
-	cmd.Dir = x.checkout
+	cmd.Dir = dir
 	// The lease ending kills the command and everything it started.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -1591,7 +1605,11 @@ func (x *step) runCommand(command, what string) (string, error) {
 			env = append(env, kv)
 		}
 	}
+	for _, key := range slices.Sorted(maps.Keys(x.pol.Members[x.it.Member].Env)) {
+		env = append(env, key+"="+x.pol.Members[x.it.Member].Env[key])
+	}
 	cmd.Env = append(env, vars.Env()...)
+	cmd.Env = append(cmd.Env, "SATELLE_CHECKOUT="+x.checkout)
 	// The install contract (satelle help release) finds the driver's
 	// runtime (an unsettled driver-upgrade.json) and executable here.
 	if x.t.Control != "" {
@@ -1639,11 +1657,11 @@ func (t *Train) cleanup(s *factory.State, pol *policy.Policy, it *factory.Item) 
 	defer t.recordCleaned(it.ID)
 	defer t.markCleaned(it.ID, mark)
 	landed := it.Train.Landed
-	remove := func(dir string) {
+	remove := func(dir string, force ...string) {
 		if _, err := os.Stat(dir); err != nil {
 			return
 		}
-		if _, err := gitx.Run(checkout, "worktree", "remove", dir); err != nil {
+		if _, err := gitx.Run(checkout, append(append([]string{"worktree", "remove"}, force...), dir)...); err != nil {
 			t.logf("%s: %s kept: %v", it.ID, dir, err)
 		}
 	}
@@ -1686,7 +1704,7 @@ func (t *Train) cleanup(s *factory.State, pol *policy.Policy, it *factory.Item) 
 			_ = worktree.Remove(runtime, id, l.Epoch)
 		}
 	}
-	remove(filepath.Join(root, it.ID))
+	remove(filepath.Join(root, it.ID), "--force")
 	// The candidate's own refs, each at the build it was pushed for.
 	for _, ref := range slices.Sorted(maps.Keys(it.Train.Refs)) {
 		if factory.TrainBranchOf(it.Kind, it.ID, ref) {
@@ -1729,4 +1747,27 @@ func itemBranch(s *factory.State, id string) string {
 		return it.Git.Branch
 	}
 	return gitx.StoryBranch(id)
+}
+
+const tailLines = 20
+
+func lastLines(out string, n int) string {
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if strings.TrimSpace(out) == "" {
+		return ""
+	}
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return "; its last lines:\n" + strings.Join(lines, "\n")
+}
+
+func lacking(needs []string, path string) []string {
+	var out []string
+	for _, program := range needs {
+		if !onPath(program, path) {
+			out = append(out, program)
+		}
+	}
+	return out
 }
