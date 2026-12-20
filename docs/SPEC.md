@@ -21,6 +21,10 @@ Every statement below is a behaviour that a test or a gate can show to hold. A s
 - Given a raised story, when work begins, then its acceptance criteria change only by a superseding story.
 - Given a story, then it is done only when its change has landed and every criterion is shown on the landed revision.
 - Given a piece of work, then no agent reviews its own.
+- Given a test, then it is a requirement test, naming the SPEC statement or story criterion it shows, or an implementation test.
+- Given a requirement test, then it changes only through the story that owns it or a story that supersedes that one.
+- Given an implementation test, then any story may change it, and it holds no other story.
+- Given a requirement test whose statement or criterion no longer exists, then it is reported as stale.
 
 ## Jidoka
 
@@ -58,6 +62,8 @@ Every statement below is a behaviour that a test or a gate can show to hold. A s
 - Given the workflows the operator has defined, then different workers may run different workflows, and the number of workers may change with the load.
 - Given a story, then what its agents cost is recorded and visible to the operator.
 - Given a secret, then it never enters the record, a log or a prompt.
+- Given work that any worker may take, then one worker takes it, and it is recorded done once.
+- Given a scheduled task, when it falls due, then it becomes work that a worker pulls.
 
 ## How Satelle is written
 
