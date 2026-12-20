@@ -1,4 +1,0 @@
-# EXAMPLE FILE, not an installation target: pack.toml files lists what the pack
-# installs, and this file is not among them. The publish workflow dispatches no
-# agent: satelle serve performs every station, so this pack needs no agent of
-# its own beyond those jidoka-delivery declares.

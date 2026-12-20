@@ -1,8 +1,3 @@
-# EXAMPLE FILE, not an installation target: pack.toml files lists what the pack
-# installs, and this file is not among them. Merge what you need into your own
-# .satelle/satelle.toml by hand.
-# In a factory, declare the verify command under the member whose main is
-# published (members.<name>) and name that member on the schedule.
 name = "example"
 mode = "observe"
 [members.self]
