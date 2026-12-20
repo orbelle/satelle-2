@@ -101,6 +101,9 @@ func (f *Factory) ReviseStory(actor string, st StoryFile, why string) (Result, e
 					st.Member, short(p.Revision), strings.Join(slices.Sorted(maps.Keys(p.Members)), ", "))
 			}
 		}
+		if err := kernel.CheckServiceTags(st.Member, s.Policy.MemberServices(st.Member), st.Tags); err != nil {
+			return err
+		}
 		workflow, err := s.Policy.workflowFor(StoryKind, st.Member, st.Category, st.Workflow)
 		if err != nil {
 			return err

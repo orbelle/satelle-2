@@ -425,6 +425,7 @@ type Story struct {
 	// to AC<n>) come from the story file and its kind's shape.
 	Tags       []string `json:"tags"`
 	Category   string   `json:"category"`
+	Service    string   `json:"service"`
 	Criteria   int      `json:"criteria"`
 	Obligation string   `json:"obligation,omitempty"`
 	// Hold is set for a held story: why it is held and whether a person
@@ -1015,7 +1016,7 @@ func since(st Story, claim factory.Event, last string) string {
 func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Time) Story {
 	st := Story{ID: it.ID, Member: it.Member, Title: it.Fields["title"], Station: it.Station, Route: []string{},
 		State: StateOf(s, it, now), Round: it.Rejections[it.Station],
-		Tags: append([]string{}, it.Tags...), Category: it.Category, Criteria: len(it.Criteria)}
+		Tags: append([]string{}, it.Tags...), Category: it.Category, Service: kernel.ServiceOf(it.Tags), Criteria: len(it.Criteria)}
 	for _, n := range it.Rejections {
 		st.Rejections += n
 	}

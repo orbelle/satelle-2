@@ -72,6 +72,14 @@ Which members' sessions may run a program (satelle.toml):
     or command, by path, or inside $(...) or backticks, quoted or not) in enforce mode and records would_refuse
     in observe mode, naming the program and its member.
 
+Which service each of a member's stories concerns (satelle.toml):
+
+    [members.<m>]       services = ["web", "server", "hub", "cli", "platform"]   each a plain label, listed once
+    Every story of the member then carries exactly one tag service:<name> naming one of them: story new, MCP
+    create_story, story revise and story tag refuse none, an unknown one or two, naming the member's services. A
+    member that declares no services takes no service tag. A story raised before its member declared services is
+    shown with no service and keeps its place; satelle show, status --json and MCP get_item name each story's service.
+
 The agent pool and launchers (agents.toml) and the driver (satelle.toml):
 
     [agents.<name>] harness, family, model, launch = [argv]

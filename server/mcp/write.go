@@ -30,15 +30,16 @@ type TemplateSection struct {
 }
 
 type Template struct {
-	Factory         string            `json:"factory"`
-	Shaped          bool              `json:"shaped"`
-	Sections        []TemplateSection `json:"sections"`
-	Criteria        string            `json:"criteria"`
-	Categories      []string          `json:"categories"`
-	RequireCategory bool              `json:"require_category"`
-	Tags            []string          `json:"tags"`
-	Members         []string          `json:"members"`
-	DefaultMember   string            `json:"default_member"`
+	Factory         string              `json:"factory"`
+	Shaped          bool                `json:"shaped"`
+	Sections        []TemplateSection   `json:"sections"`
+	Criteria        string              `json:"criteria"`
+	Categories      []string            `json:"categories"`
+	RequireCategory bool                `json:"require_category"`
+	Tags            []string            `json:"tags"`
+	Members         []string            `json:"members"`
+	DefaultMember   string              `json:"default_member"`
+	Services        map[string][]string `json:"services"`
 }
 
 func TemplateOf(name string, s *factory.State) Template {
@@ -50,6 +51,12 @@ func TemplateOf(name string, s *factory.State) Template {
 	}
 	if def, err := intake.Member(s, ""); err == nil {
 		t.DefaultMember = def
+	}
+	t.Services = map[string][]string{}
+	for _, m := range t.Members {
+		if services := s.Policy.MemberServices(m); len(services) != 0 {
+			t.Services[m] = slices.Clone(services)
+		}
 	}
 	if t.Shaped {
 		t.Criteria = shape.Criteria
@@ -71,7 +78,7 @@ func StoryTemplate() Tool {
 		Name:  "story_template",
 		Title: "Story template",
 		Description: "A factory's story shape from its applied policy: each section's heading, whether it is required, its template, and which section holds the acceptance criteria; " +
-			"Intent and Acceptance when no shape applies. Also the shape's categories, require_category and tags, and the declared members, so create_story passes the start gate first time.",
+			"Intent and Acceptance when no shape applies. Also the shape's categories, require_category and tags, the declared members, and each member's services: a story of a member with services carries exactly one tag service:<name> of them, so create_story passes the start gate first time.",
 		InputSchema: object(map[string]any{"factory": factoryArg}, "factory"),
 		Run: func(_ context.Context, c Call) (any, error) {
 			var args struct {
