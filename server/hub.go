@@ -28,7 +28,7 @@ func NewHub(cfg Config) (_ *Server, err error) {
 	}
 	build := web.Build{Version: cfg.Version, Commit: cfg.Commit}.Resolved()
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	a.health(HubName, build, cfg, logger).routes(mux)
 	mux.Handle("GET "+InfoPath, a.srv.Metrics.Requests(serveInfo(HubName, build)))
 	mux.Handle("/v1/", a.v1)
 	if a.claim != nil {

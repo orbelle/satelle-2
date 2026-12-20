@@ -12,6 +12,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
@@ -20,15 +22,24 @@ type Fake struct {
 	Objects map[string][]byte
 	Puts    []string
 	Fail    error
+	gone    bool
 }
 
 func New() *Fake { return &Fake{Objects: map[string][]byte{}} }
 
 func Status(code int) error {
+	return StatusOf(code, fmt.Errorf("status %d", code))
+}
+
+func StatusOf(code int, err error) error {
 	return &awshttp.ResponseError{ResponseError: &smithyhttp.ResponseError{
 		Response: &smithyhttp.Response{Response: &http.Response{StatusCode: code}},
-		Err:      fmt.Errorf("status %d", code),
+		Err:      err,
 	}}
+}
+
+func noSuchBucket() error {
+	return StatusOf(http.StatusNotFound, &smithy.GenericAPIError{Code: "NoSuchBucket", Message: "The specified bucket does not exist"})
 }
 
 func (f *Fake) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
@@ -44,6 +55,9 @@ func (f *Fake) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.gone {
+		return nil, noSuchBucket()
+	}
 	key := *in.Key
 	f.Puts = append(f.Puts, key)
 	if _, ok := f.Objects[key]; ok && aws.ToString(in.IfNoneMatch) == "*" {
@@ -59,9 +73,12 @@ func (f *Fake) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.gone {
+		return nil, noSuchBucket()
+	}
 	b, ok := f.Objects[*in.Key]
 	if !ok {
-		return nil, Status(http.StatusNotFound)
+		return nil, StatusOf(http.StatusNotFound, &types.NoSuchKey{Message: aws.String("The specified key does not exist.")})
 	}
 	return &s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader(b))}, nil
 }
@@ -72,7 +89,7 @@ func (f *Fake) HeadObject(_ context.Context, in *s3.HeadObjectInput, _ ...func(*
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.Objects[*in.Key]; !ok {
+	if _, ok := f.Objects[*in.Key]; !ok || f.gone {
 		return nil, Status(http.StatusNotFound)
 	}
 	return &s3.HeadObjectOutput{}, nil
@@ -82,6 +99,12 @@ func (f *Fake) Break(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Fail = err
+}
+
+func (f *Fake) RemoveBucket(gone bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gone = gone
 }
 
 func (f *Fake) failure() error {

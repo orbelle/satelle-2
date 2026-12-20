@@ -72,7 +72,9 @@ func (m *Metrics) Requests(next http.Handler) http.Handler {
 }
 
 func (m *Metrics) finish(route string, status int, s Steps) {
-	m.route(route).observe(s.Total.Seconds())
+	label, h := m.route(route)
+	h.observe(s.Total.Seconds())
+	m.recent.observe(m.now(), label, s.Total.Seconds())
 	if m.Log == nil {
 		return
 	}
