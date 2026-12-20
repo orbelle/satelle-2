@@ -186,18 +186,6 @@ type deferral struct {
 }
 
 func (s *State) waitingDeferrals(events []Event) []deferral {
-	raisedSource, raisedDigest := map[string]bool{}, map[string]bool{}
-	for _, it := range s.Items {
-		if it.Kind != StoryKind {
-			continue
-		}
-		if it.Source != "" && it.Source != "-" {
-			raisedSource[it.Source] = true
-		}
-		if it.SourceDigest != "" {
-			raisedDigest[it.SourceDigest] = true
-		}
-	}
 	byKey := map[string]*deferral{}
 	for _, e := range events {
 		if e.Operation != OpFlowDeferred {
@@ -221,6 +209,21 @@ func (s *State) waitingDeferrals(events []Event) []deferral {
 		}
 		byKey[key] = &deferral{d: DeferredStory{Source: ev.Source, SHA256: ev.SHA256, Title: ev.Title, At: e.At, Actor: e.Actor, Times: 1},
 			seq: e.Sequence, seqs: []uint64{e.Sequence}}
+	}
+	if len(byKey) == 0 {
+		return nil
+	}
+	raisedSource, raisedDigest := map[string]bool{}, map[string]bool{}
+	for _, it := range s.Items {
+		if it.Kind != StoryKind {
+			continue
+		}
+		if it.Source != "" && it.Source != "-" {
+			raisedSource[it.Source] = true
+		}
+		if it.SourceDigest != "" {
+			raisedDigest[it.SourceDigest] = true
+		}
 	}
 	var waiting []deferral
 	for _, x := range byKey {
