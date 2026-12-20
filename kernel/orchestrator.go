@@ -3,6 +3,7 @@ package kernel
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -50,19 +51,26 @@ func (p Process) orchestratorOrigins() string {
 }
 
 func (p Process) orchestratorGeneratedAllow() []string {
-	return []string{
+	out := []string{
 		"Run the satelle commands an operator may run outside a lease, in the control checkout: `satelle status`, `satelle show *`, `satelle story list`, `satelle story new *`, `satelle sync`, `satelle validate`, `satelle park *` and `satelle unpark *`.",
 		"Manage the driver only through `satelle service status`, `satelle service restart` and `satelle serve --drain`.",
 		"Start, read, wait on and stop only the terminals and processes this orchestrator session or satelle serve started, never anyone else's: `hc run *`, `hc read *`, `hc wait *`, `hc kill *` and `hc rm *` of its own child terminals, and the reviewer and worker sessions it launched.",
 		"Create branches and push them, never main: `git switch -c *`, `git checkout -b *` and `git push -u origin *` where the branch is not main or master.",
 		"Open and merge pull requests on the control repository and the members' origins (" + p.orchestratorOrigins() + "): `gh pr create *`, `gh pr view *` and `gh pr merge *`, never with --admin.",
 	}
+	for _, e := range []string{p.orchestratorLeastRoleEntry(), p.orchestratorReleaseEntry(), p.orchestratorUpkeepEntry()} {
+		if e != "" {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func (p Process) orchestratorGeneratedSoftDeny() []string {
 	return []string{
 		"Never start `satelle serve` in a terminal (hc run or any other); the driver runs as the factory's user service, managed only through `satelle service`.",
 		"Never kill or signal satelle serve's own processes (kill, pkill, killall, systemctl kill or a signal to its process group); restart it only with `satelle service restart` or drain it with `satelle serve --drain`.",
+		p.orchestratorPersonEntry(),
 	}
 }
 
@@ -87,7 +95,9 @@ func (p Process) OrchestratorAllowRules(harness string) []string {
 	var out []string
 	for _, e := range p.orchestratorGeneratedAllow() {
 		for _, cmd := range ProseCommands(e) {
-			out = append(out, h.Orchestrator.Syntax.Render("Bash("+cmd+")"))
+			if rule := h.Orchestrator.Syntax.Render("Bash(" + cmd + ")"); !slices.Contains(out, rule) {
+				out = append(out, rule)
+			}
 		}
 	}
 	return append(out, p.Orchestrator.RulesFor(harness).Allow...)

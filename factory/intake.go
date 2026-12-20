@@ -20,7 +20,7 @@ import (
 const StoryKind = "story"
 
 // IntakeRole may raise stories (SPEC 18). init grants it to the owner.
-const IntakeRole = "intake"
+const IntakeRole = kernel.RoleIntake
 
 // Origin and state values a story file may carry.
 const (

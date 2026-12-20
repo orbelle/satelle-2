@@ -1,0 +1,391 @@
+package hook
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
+)
+
+type herdrFactory struct {
+	t          *testing.T
+	hub        *factory.Factory
+	root       string
+	project    string
+	rev        string
+	now        time.Time
+	orchToken  string
+	tokenPath  string
+	envFiles   map[string]string
+	extraFiles map[string]string
+}
+
+func newHerdrFactory(t *testing.T) *herdrFactory {
+	t.Helper()
+	t.Setenv(TokenFileEnv, "")
+	r := newRepo(t)
+	f, err := factory.Open(filepath.Join(r.project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AddPrincipal("bob", "orchestrator", kernel.Principal{Roles: []string{factory.OrchestratorRole}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AddPrincipal("bob", "drv", kernel.Principal{Roles: []string{factory.DriverRole}}); err != nil {
+		t.Fatal(err)
+	}
+	slots := 3
+	for _, host := range []string{"omarchy-home", "omarchy-agents"} {
+		if err := f.ReportDriver("drv", factory.DriverClaim{Host: host, MaxParallel: &slots}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewServer(hub.NewHandler(f))
+	t.Cleanup(srv.Close)
+	bobToken, err := hub.AddToken(f, "bob", "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	orchToken, err := hub.AddToken(f, "bob", "orchestrator")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := testutil.TempDir(t)
+	gitRun(t, root, "init", "-q", "-b", "main")
+	write(t, filepath.Join(root, ".gitignore"), ".satelle/runtime/\n.satelle/hub.local.toml\n")
+	x := &herdrFactory{t: t, hub: f, root: root, project: filepath.Join(root, ".satelle"), now: r.now, orchToken: orchToken, envFiles: map[string]string{}}
+	x.commitPolicy(nil)
+	runtime := filepath.Join(x.project, "runtime")
+	if err := replica.Join(t.Context(), runtime, srv.URL, bobToken); err != nil {
+		t.Fatal(err)
+	}
+	x.tokenPath = OrchestratorTokenPath(runtime, "orchestrator")
+	if err := os.MkdirAll(filepath.Dir(x.tokenPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(x.tokenPath, []byte(orchToken+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
+func (x *herdrFactory) commitPolicy(change func(files map[string][]byte)) {
+	x.t.Helper()
+	files, err := policy.PackFiles("release-train")
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	if change != nil {
+		change(files)
+	}
+	for name, body := range files {
+		write(x.t, filepath.Join(x.project, name), string(body))
+	}
+	gitRun(x.t, x.root, "add", "-f", ".gitignore", ".satelle")
+	gitRun(x.t, x.root, "commit", "-q", "--allow-empty", "-m", "policy")
+	x.rev = gitRun(x.t, x.root, "rev-parse", "HEAD")
+	if _, err := policy.Load(x.root, x.rev); err != nil {
+		x.t.Fatalf("the fixture policy does not load: %v", err)
+	}
+}
+
+func (x *herdrFactory) env(terminal string, inherited map[string]string) Env {
+	envFile := filepath.Join(testutil.TempDir(x.t), "claude-env")
+	x.envFiles[terminal] = envFile
+	vars := map[string]string{HerdrTerminalEnv: terminal, ClaudeEnvFileEnv: envFile}
+	for k, v := range inherited {
+		vars[k] = v
+	}
+	return Env{Root: x.root, Project: x.project, Control: x.root, Host: "omarchy-home",
+		Applied: func() (string, error) { return x.rev, nil }, Now: func() time.Time { return x.now },
+		Principal: vars[PrincipalEnv], Getenv: func(k string) string { return vars[k] }}
+}
+
+func (x *herdrFactory) handle(env Env, event, session string, extra map[string]any) []byte {
+	x.t.Helper()
+	m := map[string]any{"session_id": session, "cwd": x.root, "hook_event_name": event}
+	for k, v := range extra {
+		m[k] = v
+	}
+	b, _ := json.Marshal(m)
+	out, err := Handle(env, event, b)
+	if err != nil {
+		x.t.Fatalf("%s: %v", event, err)
+	}
+	return out
+}
+
+func (x *herdrFactory) start(env Env, session string) string {
+	x.t.Helper()
+	return context(x.t, x.handle(env, "SessionStart", session, map[string]any{"source": "startup"}), "SessionStart")
+}
+
+func (x *herdrFactory) exports(terminal string) map[string]string {
+	x.t.Helper()
+	b, err := os.ReadFile(x.envFiles[terminal])
+	if err != nil {
+		x.t.Fatalf("terminal %s: no exports: %v", terminal, err)
+	}
+	out := map[string]string{}
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		k, v, ok := strings.Cut(strings.TrimPrefix(l, "export "), "=")
+		if !ok {
+			x.t.Fatalf("not an export: %q", l)
+		}
+		out[k] = strings.Trim(v, "'")
+	}
+	return out
+}
+
+func (x *herdrFactory) decision(env Env, session, command string) string {
+	x.t.Helper()
+	out := x.handle(env, "PreToolUse", session, map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": command}})
+	if len(out) == 0 {
+		return ""
+	}
+	var v struct {
+		HookSpecificOutput struct{ PermissionDecision string }
+	}
+	if err := json.Unmarshal(out, &v); err != nil {
+		x.t.Fatalf("PreToolUse output %s: %v", out, err)
+	}
+	return v.HookSpecificOutput.PermissionDecision
+}
+
+func replaced(t *testing.T, body []byte, old, new string) []byte {
+	t.Helper()
+	if !strings.Contains(string(body), old) {
+		t.Fatalf("the fixture policy holds no %q:\n%s", old, body)
+	}
+	return []byte(strings.Replace(string(body), old, new, 1))
+}
+
+func allowedLine(t *testing.T, ctx string) []string {
+	t.Helper()
+	for _, l := range strings.Split(ctx, "\n") {
+		if rest, ok := strings.CutPrefix(l, "Allowed without asking: "); ok {
+			return strings.Split(strings.TrimSuffix(rest, "."), ", ")
+		}
+	}
+	t.Fatalf("the brief names no allow list:\n%s", ctx)
+	return nil
+}
+
+func TestAC1AnOrchestratorLaunchedInHerdrStartsWithTheOrchestratorPrincipalAndToken(t *testing.T) {
+	x := newHerdrFactory(t)
+	ctx := x.start(x.env("t1vm", nil), "orch-1")
+	for _, want := range []string{"started in herdr terminal t1vm", "no satelle orchestrate", "agent principal orchestrator", x.tokenPath,
+		"Outside a lease this session acts as agent principal orchestrator"} {
+		if !strings.Contains(ctx, want) {
+			t.Fatalf("AC1: the brief lacks %q:\n%s", want, ctx)
+		}
+	}
+	got := x.exports("t1vm")
+	want := map[string]string{RoleEnv: OrchestratorRole, PrincipalEnv: "orchestrator", OrchestratorRevisionEnv: x.rev, TokenFileEnv: x.tokenPath}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("AC1: export %s = %q, want %q (%v)", k, got[k], v, got)
+		}
+	}
+	t.Setenv(TokenFileEnv, got[TokenFileEnv])
+	store, err := replica.Open(filepath.Join(x.project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.ActAs(got[PrincipalEnv])
+	if err := store.Sync(t.Context(), false); err != nil {
+		t.Fatalf("AC1: the exported token is not the orchestrator principal's at the hub: %v", err)
+	}
+	t.Setenv(TokenFileEnv, "")
+
+	plain := x.env("t1vn", nil)
+	plain.Getenv = func(k string) string {
+		if k == ClaudeEnvFileEnv {
+			return x.envFiles["t1vn"]
+		}
+		return ""
+	}
+	if ctx := x.start(plain, "outside-herdr"); strings.Contains(ctx, "herdr terminal") {
+		t.Fatalf("AC1: a session outside herdr was made an orchestrator:\n%s", ctx)
+	}
+	if _, err := os.Stat(x.envFiles["t1vn"]); err == nil {
+		t.Fatal("AC1: a session outside herdr was given the orchestrator's exports")
+	}
+
+	if err := os.Remove(x.tokenPath); err != nil {
+		t.Fatal(err)
+	}
+	missing := x.start(x.env("t1vp", nil), "orch-no-token")
+	if !strings.Contains(missing, "satelle hub token add orchestrator") || !strings.Contains(missing, x.tokenPath) {
+		t.Fatalf("AC1: with no token on the host the brief does not name the owner's act:\n%s", missing)
+	}
+	if _, ok := x.exports("t1vp")[TokenFileEnv]; ok {
+		t.Fatal("AC1: a missing token file was exported")
+	}
+}
+
+func TestAC2AHerdrSubAgentHasTheSamePrincipalAndAllowList(t *testing.T) {
+	x := newHerdrFactory(t)
+	orch := x.env("t1vm", nil)
+	parent := x.start(orch, "orch-1")
+	inherited := x.exports("t1vm")
+	for _, sub := range []struct {
+		terminal string
+		env      map[string]string
+	}{{"t1w2", nil}, {"t1w3", inherited}} {
+		env := x.env(sub.terminal, sub.env)
+		child := x.start(env, "sub-"+sub.terminal)
+		if !slices.Equal(allowedLine(t, child), allowedLine(t, parent)) {
+			t.Fatalf("AC2: sub-agent %s's allow list differs:\n%v\n%v", sub.terminal, allowedLine(t, child), allowedLine(t, parent))
+		}
+		got := x.exports(sub.terminal)
+		for _, k := range []string{RoleEnv, PrincipalEnv, OrchestratorRevisionEnv, TokenFileEnv} {
+			if got[k] != inherited[k] {
+				t.Fatalf("AC2: sub-agent %s exports %s = %q, the orchestrator %q", sub.terminal, k, got[k], inherited[k])
+			}
+		}
+		for _, cmd := range []string{"satelle land cnd_1", "satelle story confirm sto_1", "hc exec --on omarchy-agents satelle status"} {
+			if d := x.decision(env, "sub-"+sub.terminal, cmd); d != "allow" {
+				t.Fatalf("AC2: sub-agent %s: %q decided %q, not allow", sub.terminal, cmd, d)
+			}
+		}
+	}
+}
+
+func TestAC3TheAllowListHoldsOrchestratorCommandsReleaseStepsJoinedHostsAndUpkeep(t *testing.T) {
+	x := newHerdrFactory(t)
+	allow := allowedLine(t, x.start(x.env("t1vm", nil), "orch-1"))
+	for _, g := range kernel.GuardsOf(kernel.RoleOrchestrator) {
+		if !slices.Contains(allow, "satelle "+g.Command+" *") {
+			t.Errorf("AC3: least role orchestrator command satelle %s is not on the allow list", g.Command)
+		}
+	}
+	for _, want := range []string{"satelle land *", "satelle resume *", "satelle return *", "satelle story confirm *", "satelle policy apply *", "satelle update *",
+		"sh */publish.sh * *",
+		"hc send omarchy-agents/* *", "hc exec --on omarchy-agents *",
+		"claude --version", "claude update"} {
+		if !slices.Contains(allow, want) {
+			t.Errorf("AC3: the allow list lacks %q: %v", want, allow)
+		}
+	}
+	if slices.ContainsFunc(allow, func(c string) bool { return strings.Contains(c, "omarchy-home") }) {
+		t.Errorf("AC3: the allow list reaches this host itself through hc: %v", allow)
+	}
+	env := x.env("t1vm", nil)
+	for cmd, want := range map[string]string{
+		"satelle policy apply 0123abc":                             "allow",
+		"satelle update":                                           "allow",
+		"sh /x/scripts/publish.sh abc main":                        "allow",
+		"hc send omarchy-agents/t13g 'land cnd_2'":                 "allow",
+		"hc exec --on stranger satelle status":                     "",
+		"satelle land cnd_1 && rm -rf /":                           "",
+		"satelle land cnd_1 > /etc/passwd":                         "",
+		"git push origin main":                                     "",
+		"gh pr merge 12 --admin":                                   "",
+		"satelle story confirm sto_1; satelle principal add x y z": "",
+	} {
+		if got := x.decision(env, "orch-1", cmd); got != want {
+			t.Errorf("AC3: %q decided %q, want %q", cmd, got, want)
+		}
+	}
+	p, err := policy.Load(x.root, x.rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := OrchestratorSettings(x.root, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prose := strings.Join(readSettingsFile(t, path).AutoMode.Allow, "\n")
+	for _, want := range []string{"least role is orchestrator", "`satelle story confirm *`", "release workflow's steps", "`sh */publish.sh * *`", "`claude update`"} {
+		if !strings.Contains(prose, want) {
+			t.Errorf("AC3: the auto-mode allow lacks %q:\n%s", want, prose)
+		}
+	}
+}
+
+func TestAC4APolicyApplyChangesTheNextOrchestratorSessionsAllowList(t *testing.T) {
+	x := newHerdrFactory(t)
+	before := allowedLine(t, x.start(x.env("t1vm", nil), "orch-1"))
+	if !slices.Contains(before, "sh */publish.sh * *") {
+		t.Fatalf("AC4: the first revision's release step is missing: %v", before)
+	}
+	x.commitPolicy(func(files map[string][]byte) {
+		files["satelle.toml"] = replaced(t, files["satelle.toml"], "publish = 'sh {scripts}/publish.sh {sha} {main}'",
+			"publish = 'sh {scripts}/publish.sh {sha} {main}'\nannounce = 'sh {scripts}/announce.sh {sha}'")
+		files["workflows/release.toml"] = replaced(t, files["workflows/release.toml"],
+			`publish = { action = "run", command = "publish", rounds = 2, next = "done" }`,
+			`publish = { action = "run", command = "announce", rounds = 2, next = "done" }`)
+	})
+	restore := slices.Clone(kernel.Guards)
+	t.Cleanup(func() { kernel.Guards = restore })
+	kernel.Guards = append(slices.Clone(restore), kernel.Guard{Command: "story tag", Role: kernel.RoleOrchestrator})
+	after := allowedLine(t, x.start(x.env("t1w9", nil), "orch-2"))
+	if !slices.Contains(after, "sh */announce.sh *") || slices.Contains(after, "sh */publish.sh * *") {
+		t.Fatalf("AC4: the next session's allow list does not match the changed release workflow: %v", after)
+	}
+	if !slices.Contains(after, "satelle story tag *") {
+		t.Fatalf("AC4: the next session's allow list does not follow a changed least role: %v", after)
+	}
+	if got := x.exports("t1w9")[OrchestratorRevisionEnv]; got != x.rev {
+		t.Fatalf("AC4: the next session names revision %s, not the applied %s", got, x.rev)
+	}
+	p, err := policy.Load(x.root, x.rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OrchestratorSettings(x.root, p); err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := OrchestratorState(x.root, p); state != SettingsCurrent {
+		t.Fatalf("AC4: the regenerated settings are %s", state)
+	}
+}
+
+func TestAC5APersonsCommandIsNotOnTheAllowListAndIsNamedForTheOwner(t *testing.T) {
+	x := newHerdrFactory(t)
+	ctx := x.start(x.env("t1vm", nil), "orch-1")
+	allow := allowedLine(t, ctx)
+	env := x.env("t1vm", nil)
+	for _, g := range kernel.GuardsOf(kernel.RoleOwner) {
+		cmd := "satelle " + g.Command
+		if slices.Contains(allow, cmd+" *") || slices.Contains(allow, cmd) {
+			t.Errorf("AC5: person's command %s is on the allow list", cmd)
+		}
+		if d := x.decision(env, "orch-1", cmd+" ARG --why because"); d != "" {
+			t.Errorf("AC5: person's command %s decided %q", cmd, d)
+		}
+		if !strings.Contains(ctx, cmd) {
+			t.Errorf("AC5: the brief does not name %s for the owner", cmd)
+		}
+	}
+	if d := x.decision(env, "orch-1", "satelle policy apply --why stale --cancel"); d != "" {
+		t.Fatalf("AC5: policy apply --cancel, a person's act, decided %q", d)
+	}
+	if !strings.Contains(ctx, "names for the owner to run") {
+		t.Fatalf("AC5: the brief does not say the person's commands are named for the owner:\n%s", ctx)
+	}
+	p, err := policy.Load(x.root, x.rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := OrchestratorSettings(x.root, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	soft := strings.Join(readSettingsFile(t, path).AutoMode.SoftDeny, "\n")
+	if !strings.Contains(soft, "least role is a person") || !strings.Contains(soft, "`satelle story close`") || !strings.Contains(soft, "name it for the owner to run") {
+		t.Fatalf("AC5: the auto-mode soft deny does not keep a person's commands for the owner:\n%s", soft)
+	}
+}
