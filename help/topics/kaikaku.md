@@ -18,8 +18,12 @@ changes nothing live: hooks and gates read the applied revision with git show.
   satelle policy apply of the merged control-branch tip. It is judged by the policy in force. A land station
   declaring action = "land" (outside a train, followed by the apply station) is the primary's: at each sweep it
   lands the stories waiting there one at a time in queue order, running the member's land command as satelle land
-  does and recording the landed tip with the command's output (item.land). A refusal returns the story along the
-  station's return within its rounds with a finding naming it, and holds it naming the refusal otherwise. At a
+  does and recording the landed tip with the command's output (item.land). Before and after the command it fetches
+  the control branch: a reviewed revision already on it is recorded as landed without running the command again,
+  and the command is not run when the control branch's .satelle tree changed since the reviewed revision's base, a
+  refusal. It renews its primary lease just before the command and runs nothing once fenced. A refusal returns the
+  story along the station's return within its rounds with a finding naming it, and holds it naming the refusal
+  otherwise. At a
   land station without that action, a person with role owner lands, or an agent principal with role
   orchestrator for an item that passed every gate and that it did not perform or review: satelle land ITEM. Any
   other agent is refused.
@@ -275,7 +279,7 @@ name a private copy of the applied revision's .satelle/scripts, read from Git an
 uncommitted or checked-out edit to a script never runs; a symlink or a path leaving the directory refuses the
 command; the copy is removed afterwards) and records the first control-branch tip (local, else origin's, so a land
 command that pushes to the remote lands too) of which the reviewed revision is an ancestor, when both have the same
-.satelle tree; otherwise it refuses and records nothing. satelle policy apply
+.satelle tree; otherwise satelle land refuses and records nothing, and the primary records the refusal. satelle policy apply
 with SATELLE_ITEM then applies that tip. An agent is refused at both stations. A driver lease still passes
 SATELLE_ITEM and SATELLE_EPOCH. The item then leaves the station. validate itself
 refuses a prefix that is not three lowercase letters, two prefixes for one kind, a request prefix other than

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -153,5 +154,52 @@ func TestAC3ThePrimaryLandsSeveralStoriesAtLandOneAtATimeInQueueOrder(t *testing
 		if ev := landEvent(t, s, id); ev == nil {
 			t.Fatalf("AC3: %s has no landing recorded\n%s", id, x.log)
 		}
+	}
+}
+
+const recordingRefusingScript = `#!/bin/sh
+echo ran >> %s
+echo "the land command ran again" >&2
+exit 1
+`
+
+func TestAC1AReviewedRevisionAlreadyOnTheControlBranchIsRecordedAsLandedWithoutRunningTheLandCommandAgain(t *testing.T) {
+	t.Parallel()
+	x, log := stationLandRepo(t, recordingRefusingScript, `return = "code", rounds = 2,`)
+	id, rev := x.coded("a process change", map[string]string{"change.txt": "x\n"})
+	git(t, x.dev, "push", "-q", "origin", rev+":refs/heads/main")
+	x.sweep()
+	s := x.state()
+	it := s.Items[id]
+	if !slices.Contains(it.Completed, "update") || it.Hold != nil {
+		t.Fatalf("AC1: %s at %s (completed %v, held %+v), want the landing on the control branch recorded\n%s", id, it.Station, it.Completed, it.Hold, x.log)
+	}
+	if ev := landEvent(t, s, id); ev == nil || ev["revision"] != rev || ev["reviewed"] != rev {
+		t.Fatalf("AC1: item.land %v, want the remote tip %s fetched and recorded", ev, rev)
+	}
+	if got, err := os.ReadFile(log); err == nil {
+		t.Fatalf("AC1: the land command ran (%q) for a revision already on the control branch", got)
+	}
+}
+
+func TestAC2AStoryWhoseBaseIsBehindAProcessChangeOnTheControlBranchIsRefusedWithoutRunningTheLandCommand(t *testing.T) {
+	t.Parallel()
+	x, log := stationLandRepo(t, landingScript, "")
+	first, _ := x.coded("the first process change", map[string]string{".satelle/notes/first.md": "first\n"})
+	second, secondRev := x.coded("the second process change", map[string]string{".satelle/notes/second.md": "second\n"})
+	x.sweep()
+	s := x.state()
+	if landEvent(t, s, first) == nil {
+		t.Fatalf("AC2: the first story was not landed\n%s", x.log)
+	}
+	it := s.Items[second]
+	if it.Station != "update" || it.Hold == nil || !strings.Contains(it.Hold.Evidence, ".satelle tree") || landEvent(t, s, second) != nil {
+		t.Fatalf("AC2: %s at %s held %+v, want held at update naming the changed .satelle tree\n%s", second, it.Station, it.Hold, x.log)
+	}
+	if got, err := os.ReadFile(log); err != nil || string(got) != first+"\n" {
+		t.Fatalf("AC2: the land command ran for %q, want only %s: %v", got, first, err)
+	}
+	if err := exec.Command("git", "-C", x.origin, "merge-base", "--is-ancestor", secondRev, "refs/heads/main").Run(); err == nil {
+		t.Fatalf("AC2: the refused story's revision %s reached main", secondRev)
 	}
 }
