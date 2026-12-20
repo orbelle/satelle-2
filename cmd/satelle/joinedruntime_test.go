@@ -50,7 +50,7 @@ func TestAC1DoctorSaysAJoinedServeHasNoBinaryReloadInsteadOfClaimingRollbackGuar
 
 	var out bytes.Buffer
 	reportUpgrade(&out, control, &policy.Policy{})
-	want := fmt.Sprintf("upgrade: satelle serve (pid %d) runs %s with no binary reload (a joined serve follows its hub), so [driver] reload does not move it and rollback does not apply: it runs its build until it starts again\n", os.Getpid(), bin)
+	want := fmt.Sprintf("upgrade: satelle serve (pid %d) runs %s with no binary reload (self-reload was unavailable when it started, or it runs once), so [driver] reload does not move it and rollback does not apply: it runs its build until it starts again\n", os.Getpid(), bin)
 	if got := out.String(); got != want {
 		t.Fatalf("AC1: doctor reports\n%s\nwant\n%s", got, want)
 	}

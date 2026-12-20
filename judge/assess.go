@@ -133,6 +133,7 @@ func assessInput(p *policy.Policy, it *factory.Item, pending factory.Assessing, 
 		fmt.Fprintf(&b, "Constitution in force (applied policy %s):\n", p.Revision)
 		b.WriteString(c)
 	}
+	b.WriteString(kernel.KernelPrinciplesPrompt())
 	fmt.Fprintf(&b, "Assess skill %s (levels %s; factors %s):\n%s\n", g.Skill, strings.Join(sr.Levels, ", "), strings.Join(sr.Factors, ", "), skill)
 	probe := *it
 	probe.Criteria = factory.Criteria(p.Shapes[it.Kind], it.Fields)

@@ -3,6 +3,7 @@ package driver
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -18,9 +19,12 @@ func (d *Driver) applyPending(pol *policy.Policy) bool {
 		return false
 	}
 	p := s.Pending
-	blockers := s.ApplyBlockers()
-	if len(blockers) != 0 || d.checksRunning() != 0 {
-		d.keepWaiting(p, pol, cmpOrList(blockers, "the driver's gate runs in flight"))
+	if running := d.touchedRunsInFlight(s); len(running) != 0 {
+		d.keepWaiting(p, pol, "the gate runs in flight of "+strings.Join(running, ", "))
+		return false
+	}
+	if unaware := s.HostsUnaware(slices.DeleteFunc(touchedGateHosts(pol, s), func(h string) bool { return h == d.host() }), d.Factory.Now().UnixMilli()); len(unaware) != 0 {
+		d.keepWaiting(p, pol, "gate host "+strings.Join(unaware, ", ")+" to report the gate runs it has in flight")
 		return false
 	}
 	if d.ApplySource == nil {
@@ -61,10 +65,43 @@ func (d *Driver) applyPending(pol *policy.Policy) bool {
 	return true
 }
 
-func (d *Driver) checksRunning() int {
+func (d *Driver) touchedRunsInFlight(s *factory.State) []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return len(d.checking)
+	var out []string
+	for _, running := range []map[string]bool{d.checking, d.reviewing} {
+		for id := range running {
+			it := s.Items[id]
+			if it == nil || s.PendingTouches(it) {
+				out = append(out, id)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func (d *Driver) checkingIDs() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Sorted(maps.Keys(d.checking))
+}
+
+func touchedGateHosts(pol *policy.Policy, s *factory.State) []string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(pol.Workflows)) {
+		flow := pol.Workflows[name]
+		for _, station := range slices.Sorted(maps.Keys(flow.Stations)) {
+			if !s.Pending.Touches(name, station) {
+				continue
+			}
+			if hosts, named := pol.Process.StationGateHosts(flow.Stations[station]); named {
+				out = append(out, hosts...)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func (d *Driver) keepWaiting(p *factory.PendingApply, pol *policy.Policy, on string) {
@@ -81,16 +118,16 @@ func (d *Driver) keepWaiting(p *factory.PendingApply, pol *policy.Policy, on str
 	}
 }
 
-func (d *Driver) pausedForApply(s *factory.State, blockers []string, it *factory.Item) bool {
-	if s.Pending == nil || slices.Contains(blockers, it.ID) {
+func (d *Driver) pausedForApply(s *factory.State, it *factory.Item) bool {
+	if !s.Pending.Touches(it.Workflow, it.Station) {
 		return false
 	}
-	d.wait(it, PausedCause(s.Pending))
+	d.wait(it, PausedCause(s.Pending, it.Station))
 	return true
 }
 
-func PausedCause(p *factory.PendingApply) string {
-	return fmt.Sprintf("new gate runs are paused until the pending policy apply of %s is applied", short(p.Revision))
+func PausedCause(p *factory.PendingApply, station string) string {
+	return fmt.Sprintf("its gate run at %s is paused until the pending policy apply of %s, which changes it, is applied", station, short(p.Revision))
 }
 
 func cmpOrList(list []string, none string) string {

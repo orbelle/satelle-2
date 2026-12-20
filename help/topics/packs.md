@@ -47,8 +47,8 @@ opens an Andon request under andon's risk-approval policy (satelle help jidoka, 
 jidoka-delivery or kaikaku reports that request as an error. Every embedded pack, with the packs it requires,
 validates clean on the binary that embeds it.
 jidoka-delivery uses only built station forms: the code station
-identifies the change and a test for each criterion itself (a plan station needs outputs and a tree-less agent,
-which need satelle attach), and its update station merges main into the story branch (action = "rebase" with no
+identifies the change and a test for each criterion itself (a plan station, an agent station with worktree = false
+that attaches its plan with satelle attach, is not in the pack yet), and its update station merges main into the story branch (action = "rebase" with no
 command: opening a pull request is not built). release-train's actions (select, merge, isolate, land) are built
 and satelle serve performs them.
 
