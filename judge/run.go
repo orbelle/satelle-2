@@ -145,6 +145,9 @@ func (runner Runner) Run(ctx context.Context, f Ledger, control, id string) (Res
 	if len(missing) > 0 {
 		return Result{}, errors.New(factory.MissingRecordsCause(it.Station, missing))
 	}
+	if pres.Revision == "" {
+		found = mergeRecords(found, s.Attached(id, pres.Station, pres.Epoch))
+	}
 	if x.records, err = factory.ReadRecords(f.Blob, found); err != nil {
 		return Result{}, err
 	}
@@ -172,7 +175,11 @@ func (runner Runner) Run(ctx context.Context, f Ledger, control, id string) (Res
 	if len(reviews) == 0 {
 		return Result{}, errors.New("station has no judge or approval gate")
 	}
-	checked, err := gate.Evaluate(gate.WithQuarantine(ctx, gate.QuarantineFor(s, it), true), f, control, it, p, checks, pres.Base, pres.Revision, false)
+	checkCtx := gate.WithQuarantine(ctx, gate.QuarantineFor(s, it), true)
+	if pres.Revision == "" {
+		checkCtx = gate.WithRecords(checkCtx, x.records)
+	}
+	checked, err := gate.Evaluate(checkCtx, f, control, it, p, checks, pres.Base, pres.Revision, false)
 	if err != nil {
 		return Result{}, err
 	}
@@ -425,6 +432,15 @@ func waitsOn(s *factory.State, host string) map[string]string {
 		if prev, err := time.Parse(time.RFC3339, out[u.Agent]); err != nil || t.After(prev) {
 			out[u.Agent] = until
 		}
+	}
+	return out
+}
+
+func mergeRecords(read, presented []factory.Record) []factory.Record {
+	out := slices.Clone(read)
+	for _, r := range presented {
+		out = slices.DeleteFunc(out, func(x factory.Record) bool { return x.Name == r.Name })
+		out = append(out, r)
 	}
 	return out
 }

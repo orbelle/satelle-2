@@ -163,6 +163,22 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 			fmt.Fprintf(&b, "Output of %s (its last %d bytes at most):\n%s\n", c.Gate, tail, out)
 		}
 	}
+	if result.Revision == "" {
+		begin()
+		fmt.Fprintf(&b, "Presented records and no revision: the station read %s at %s and changed no file, so there is no diff; review the records above.\n", item.Member, result.Base)
+		end(kernel.PartDiff)
+		if result.Round > 1 && previous.Round == result.Round-1 {
+			earlier, _ := json.Marshal(previous.Findings)
+			begin()
+			fmt.Fprintf(&b, "Earlier findings: %s\n", earlier)
+			end(kernel.PartFindings)
+		}
+		if result.Round > 1 && previous.Round != result.Round-1 {
+			fmt.Fprintf(&b, "No earlier review of round %d is on record: the records above are unreviewed.\n", result.Round-1)
+		}
+		r.parts = parts
+		return b.String(), nil
+	}
 	res, resolving, err := x.resolution(ctx, repo, r)
 	if err != nil {
 		return "", err
@@ -217,7 +233,7 @@ func (x *suite) panel(ctx context.Context, review *review, checks []factory.Chec
 		return x.wait(r, "launch", err)
 	}
 	writer, scope := gate.WriterScope(x.p.Workflows[x.item.Workflow], x.item.Station)
-	candidate := gate.ReviewCandidate{Repo: repo, Base: r.Base, Revision: r.Revision, Writer: writer, Scope: scope}
+	candidate := gate.ReviewCandidate{Repo: repo, Base: r.Base, Revision: gate.Tree(*r), Writer: writer, Scope: scope}
 	if err := gate.VerifyReviewWiring(ctx, x.control, r.Policy, candidate); err != nil {
 		return x.wait(r, "launch", err)
 	}
@@ -453,7 +469,7 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 		return v, err
 	}
 	var raw []byte
-	err = gate.Detached(ctx, repo, r.result.Revision, func(dir string) error {
+	err = gate.Detached(ctx, repo, gate.Tree(r.result), func(dir string) error {
 		defer permissions(dir, true)
 		if err := permissions(dir, false); err != nil {
 			return err
@@ -481,7 +497,7 @@ func (x *suite) attempt(parent context.Context, repo, agent, input string, r *re
 		if launchErr != nil {
 			return launchErr
 		}
-		return gate.VerifyReadOnly(ctx, dir, r.result.Revision)
+		return gate.VerifyReadOnly(ctx, dir, gate.Tree(r.result))
 	})
 	var refused refusedStart
 	switch {
@@ -562,7 +578,7 @@ func (x *suite) evidence(repo string, r *review) evidenceCheck {
 			if name == "" {
 				return errors.New("no test named")
 			}
-			if out, err := gitx.Run(repo, "grep", "-l", "-w", "-F", "-e", name, r.result.Revision, "--"); err != nil || out == "" {
+			if out, err := gitx.Run(repo, "grep", "-l", "-w", "-F", "-e", name, gate.Tree(r.result), "--"); err != nil || out == "" {
 				return fmt.Errorf("no test %q in revision %.12s", name, r.result.Revision)
 			}
 			return nil
@@ -570,6 +586,13 @@ func (x *suite) evidence(repo string, r *review) evidenceCheck {
 		file, line, ok := splitLocation(ref)
 		if !ok || path.IsAbs(file) || path.Clean(file) != file || strings.HasPrefix(file, "../") {
 			return errors.New("evidence is gate:NAME, test:NAME or FILE:LINE")
+		}
+		if r.result.Revision == "" {
+			body, err := gitx.Raw(repo, nil, "show", r.result.Base+":"+file)
+			if err != nil || lineCount(body) < line {
+				return fmt.Errorf("%s has no line %d at %.12s", file, line, r.result.Base)
+			}
+			return nil
 		}
 		if changed == nil {
 			changed = map[string]bool{}

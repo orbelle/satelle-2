@@ -36,7 +36,8 @@ type Lease struct {
 	Worktree string `json:"worktree"`
 	Checkout string `json:"checkout"`
 	// Project is the control repository's .satelle directory.
-	Project string `json:"project"`
+	Project  string `json:"project"`
+	ReadOnly bool   `json:"read_only,omitempty"`
 }
 
 // Pointer is written into a worktree's private git directory (never into

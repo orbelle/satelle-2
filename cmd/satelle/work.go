@@ -468,10 +468,13 @@ func findLease(g globals, what string) (*leased, error) {
 	if it == nil || it.Git == nil {
 		return nil, refused(fmt.Errorf("the ledger has no story branch for %s", l.Item))
 	}
-	if l.Branch != it.Git.Branch {
+	switch b := gitx.Branch(l.Worktree); {
+	case l.ReadOnly && b != "":
+		return nil, refused(fmt.Errorf("%s is on branch %s, not the detached read checkout of %s", l.Worktree, b, l.Item))
+	case l.ReadOnly:
+	case l.Branch != it.Git.Branch:
 		return nil, refused(fmt.Errorf("the lease file names branch %s, but the ledger's story branch of %s is %s", l.Branch, l.Item, it.Git.Branch))
-	}
-	if b := gitx.Branch(l.Worktree); b != it.Git.Branch {
+	case b != it.Git.Branch:
 		return nil, refused(fmt.Errorf("%s is on %q, not the item branch %s; check it out again", l.Worktree, b, it.Git.Branch))
 	}
 	// Once a session is bound, the commands run in its worktree are its acts (SPEC 8.2).
@@ -628,6 +631,9 @@ func pushCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
+	if x.lease.ReadOnly {
+		return refused(fmt.Errorf("station %s reads a checkout of main and has no story branch to push; satelle attach its records, then satelle done", x.item.Station))
+	}
 	// The destination is the ledger's story branch (findLease checked that
 	// the worktree is on it), never a ref of the caller's choosing.
 	branch, id, epoch, wt := x.item.Git.Branch, x.item.ID, x.lease.Epoch, x.lease.Worktree
@@ -714,6 +720,9 @@ func doneCommand(args []string, g globals) error {
 	x, err := findLease(g, "done")
 	if err != nil {
 		return err
+	}
+	if x.lease.ReadOnly {
+		return doneRecords(x)
 	}
 	changes, err := gitx.Status(x.lease.Worktree, nil)
 	if err != nil {

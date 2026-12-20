@@ -43,6 +43,10 @@
                                                    and can start the queued stories. Gate runs and reviews are
                                                    not sessions. status and tui show a hosts line with each live
                                                    host's sessions, max_parallel and which is primary.
+                                                   A host above a [driver] pressure limit, or whose route to a
+                                                   resource has reached its [driver] buffer, starts no new
+                                                   session there and reports it, so the other hosts do not wait
+                                                   for it (satelle help workflows).
                                                    The first serve on a ledger never driven parks the items already
                                                    placed unless --adopt-existing; a station this build cannot
                                                    perform is held once (not-built), not waited on forever.

@@ -146,8 +146,12 @@ func (c check) detached(ctx context.Context, control, repo string, r *factory.Ch
 		defer scripts.Remove()
 	}
 	c.repo = repo
-	err := Detached(ctx, repo, r.Revision, func(dir string) error {
-		out = c.runCommand(ctx, dir, filepath.Dir(dir), scripts, r, CheckEnv(control, r))
+	err := Detached(ctx, repo, Tree(*r), func(dir string) error {
+		env, err := recordsEnv(ctx, filepath.Dir(dir), CheckEnv(control, r))
+		if err != nil {
+			return err
+		}
+		out = c.runCommand(ctx, dir, filepath.Dir(dir), scripts, r, env)
 		return nil
 	})
 	if err != nil {

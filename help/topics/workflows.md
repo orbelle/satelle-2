@@ -106,6 +106,18 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       host as their origin; the primary and hosts not named run none while one is live, the primary records a wait
       naming them while none is, and runs the suite itself once none has been live for a minute, the result's
       fallback saying why; no gate_hosts: the primary runs every gate; satelle help gates, SLOTS)
+      pressure = { cpu = 30.0, io = 40.0 } (a percentage per /proc/pressure file: while its "some" avg60 is
+      above the limit the host starts no new performer session and logs the pressure and the limit; gate runs,
+      reviews and the train still run; an unreadable file is shown unread and holds nothing; validate errors on a
+      limit not above 0 and at most 100),
+      buffers = { unit = 4 } (per check resource or station, the work bound for it: the stories at a station
+      that uses it plus the sessions in flight at stations upstream of it on their route; once that reaches the
+      buffer no new session starts at those upstream stations, the wait naming the resource, the count and the
+      buffer; stories past it and routes that do not use it start as usual; validate errors on a buffer below one
+      or a name that is no station and no resource). With either set, a story returned for rework starts before
+      one not yet started of the same priority. host.local.toml's [driver] pressure, buffers and pressure_dir
+      (default /proc/pressure) override them for one host; status and tui show each host's pressure, limits,
+      buffers with their counts and whether it holds sessions back
     [flow] open_limit = 50 (the factory's limit on open work; a positive integer, validate errors at
       flow.open_limit on zero, a negative or a non-integer value; no [flow] table or no key: no limit, there is no
       default). It bounds the unstarted backlog: the stories not yet started, those in the inbox (unconfirmed
@@ -118,6 +130,14 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       satelle status (and --json, flow) shows the unstarted count against the limit and the stories waiting for a
       person (awaiting_person), oldest first. Story new no longer defers; flow.deferred files an earlier limit
       deferred are still listed while waiting.
+    Dependencies: a confirmed story whose ## Depends on section (or "Depends on:" line) names a story by id, path or
+      file name stays at its workflow's start station while that story is not done: the driver records a wait
+      naming it, satelle status shows the story waiting and the stories it waits for (--json: waits_for), and the
+      next sweep after they are done places it as any other. A named story superseded (story cancel
+      --superseded-by, or story new --superseding) is replaced by its superseding story; one cancelled without a
+      superseding story holds the waiting story (obligation dependency-cancelled, the cancelled story as
+      evidence). story new and story revise refuse a story whose dependencies name it back, and satelle validate
+      errors on such a cycle among the ledger's open stories, naming it.
       window = "14d" (the window velocity, dwell and complexity are measured over) and stale_age = "14d" (an item in
       backlog or in progress longer than this is listed stale by satelle status and satelle tui with its recovery);
       each a positive duration (d, h or m), validate errors at flow.window or flow.stale_age otherwise; no key: no
@@ -505,8 +525,11 @@ no-process-route, no-andon, no-constitution, long-constitution and constitution-
 
 STATUS IN THIS BUILD (station types not built yet)
 
-- Declared outputs (outputs = [...]): needs satelle attach (not built; validate errors).
-- Agent station without worktree = true (e.g. plan): tree-less agent stations need satelle attach to present (not built; validate errors).
+- Declared outputs (outputs = [...]) on a station that is not an agent station with worktree = false: only such a
+  station attaches records (satelle attach), so validate errors. An agent station with worktree = false is built: it
+  reads a detached checkout of the member's main, attaches its outputs as records and presents them with satelle done.
+  Its gates take the records: a check gate runs on the recorded base with SATELLE_RECORDS naming a directory of them,
+  a review reads them in place of a diff, and a station with no gates moves on once they are presented.
 - action = "rebase" with command = "..." (e.g. command = "pr"): opening or updating a pull request
   is not built (validate errors).
 - wait = "..." (e.g. approved = { wait = "candidate" }): the item waits at this station until something moves it; a
