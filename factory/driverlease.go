@@ -47,6 +47,7 @@ type DriverClaim struct {
 	Checking     []string        `json:"checking,omitempty"`
 	Pressure     *Pressure       `json:"pressure,omitempty"`
 	HostAgents   []ReportedAgent `json:"host_agents,omitempty"`
+	Programs     map[string]bool `json:"programs,omitempty"`
 }
 
 const DriverStatusEvery = time.Minute

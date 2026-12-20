@@ -2,6 +2,7 @@ package driver
 
 import (
 	"bytes"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -86,7 +87,7 @@ func TestAC3ThePrimarysGateRunsReviewsAndTrainsAreNoSessionsForTheBalance(t *tes
 		{Host: "home", Running: 1, MaxParallel: 4, Primary: true, Ready: true},
 		{Host: "nuc", Running: 2, MaxParallel: 4, Ready: true},
 	}
-	if len(hosts) != 2 || hosts[0] != want[0] || hosts[1] != want[1] {
+	if !reflect.DeepEqual(hosts, want) {
 		t.Fatalf("AC3: hosts %+v, want %+v", hosts, want)
 	}
 	if _, held := lessLoaded(otherHosts(hosts, "nuc"), 2); !held {
