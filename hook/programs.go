@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
-	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -109,8 +109,14 @@ func scanPipeToShell(b *syntax.BinaryCmd, depth int, out *[]string) {
 		return
 	}
 	switch path.Base(words[0]) {
-	case "echo", "printf":
-		scanShell(strings.Join(words[1:], " "), depth+1, out)
+	case "echo":
+		text := strings.Join(echoOperands(words[1:]), " ")
+		scanShell(text, depth+1, out)
+		scanShell(interpretEscapes(text), depth+1, out)
+	case "printf":
+		if format, args, ok := printfOperands(words[1:]); ok {
+			scanShell(printfText(format, args), depth+1, out)
+		}
 	case "cat":
 		for _, r := range b.X.Redirs {
 			if script, ok := stdinText(r); ok {
@@ -118,6 +124,147 @@ func scanPipeToShell(b *syntax.BinaryCmd, depth int, out *[]string) {
 			}
 		}
 	}
+}
+
+func echoOperands(args []string) []string {
+	for len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-' && strings.Trim(args[0][1:], "neE") == "" {
+		args = args[1:]
+	}
+	return args
+}
+
+func printfOperands(args []string) (string, []string, bool) {
+	for len(args) > 0 {
+		switch {
+		case args[0] == "--":
+			args = args[1:]
+			if len(args) == 0 {
+				return "", nil, false
+			}
+			return args[0], args[1:], true
+		case args[0] == "-v" && len(args) > 1:
+			args = args[2:]
+		case strings.HasPrefix(args[0], "-v") && len(args[0]) > 2:
+			args = args[1:]
+		default:
+			return args[0], args[1:], true
+		}
+	}
+	return "", nil, false
+}
+
+func printfText(format string, args []string) string {
+	var sb strings.Builder
+	for {
+		consumed := false
+		for i := 0; i < len(format); i++ {
+			c := format[i]
+			if c == '\\' {
+				v, n := decodeEscape(format[i:])
+				sb.WriteString(v)
+				i += n - 1
+				continue
+			}
+			if c != '%' || i+1 >= len(format) {
+				sb.WriteByte(c)
+				continue
+			}
+			j := i + 1
+			for j < len(format) && strings.IndexByte("-+ #0123456789.*", format[j]) >= 0 {
+				j++
+			}
+			if j >= len(format) {
+				sb.WriteString(format[i:])
+				break
+			}
+			switch conv := format[j]; {
+			case conv == '%':
+				sb.WriteByte('%')
+			case strings.IndexByte("sbqdiouxXfFeEgGaAc", conv) >= 0:
+				arg := ""
+				if len(args) > 0 {
+					arg, args, consumed = args[0], args[1:], true
+				}
+				if conv == 'b' {
+					arg = interpretEscapes(arg)
+				}
+				sb.WriteString(arg)
+			default:
+				sb.WriteString(format[i : j+1])
+			}
+			i = j
+		}
+		if !consumed || len(args) == 0 {
+			return sb.String()
+		}
+	}
+}
+
+func decodeEscape(s string) (string, int) {
+	if len(s) < 2 {
+		return s, len(s)
+	}
+	if v, ok := simpleEscapes[s[1]]; ok {
+		return v, 2
+	}
+	base, most, n := 0, 0, 1
+	switch s[1] {
+	case '0', '1', '2', '3', '4', '5', '6', '7':
+		base, most = 8, 3
+	case 'x':
+		base, most, n = 16, 2, 2
+	case 'u':
+		base, most, n = 16, 4, 2
+	case 'U':
+		base, most, n = 16, 8, 2
+	default:
+		return s[:2], 2
+	}
+	start := n
+	for n < len(s) && n-start < most && digitValue(s[n]) < base {
+		n++
+	}
+	if n == start {
+		return s[:n], n
+	}
+	v, _ := strconv.ParseUint(s[start:n], base, 32)
+	if s[1] == 'u' || s[1] == 'U' {
+		return string(rune(v)), n
+	}
+	return string([]byte{byte(v)}), n
+}
+
+var simpleEscapes = map[byte]string{'a': "\a", 'b': "\b", 'e': "\x1b", 'E': "\x1b", 'f': "\f", 'n': "\n", 'r': "\r",
+	't': "\t", 'v': "\v", '\\': "\\", '\'': "'", '"': "\"", '?': "?"}
+
+func digitValue(c byte) int {
+	switch {
+	case c >= '0' && c <= '9':
+		return int(c - '0')
+	case c >= 'a' && c <= 'f':
+		return int(c-'a') + 10
+	case c >= 'A' && c <= 'F':
+		return int(c-'A') + 10
+	}
+	return 99
+}
+
+func interpretEscapes(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var sb strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] != '\\' {
+			sb.WriteByte(s[i])
+			i++
+			continue
+		}
+		v, n := decodeEscape(s[i:])
+		sb.WriteString(v)
+		i += n
+	}
+	return sb.String()
 }
 
 func literals(words []*syntax.Word) []string {
@@ -155,8 +302,7 @@ func writeParts(sb *strings.Builder, parts []syntax.WordPart, doubleQuoted bool)
 			sb.WriteString(unescape(p.Value, doubleQuoted))
 		case *syntax.SglQuoted:
 			if p.Dollar {
-				v, _, _ := expand.Format(&expand.Config{}, p.Value, nil)
-				sb.WriteString(v)
+				sb.WriteString(interpretEscapes(p.Value))
 			} else {
 				sb.WriteString(p.Value)
 			}
@@ -242,8 +388,13 @@ var shells = map[string]optSpec{
 }
 
 var wrappers = map[string]optSpec{
-	"env":     {short: "uCSP", long: []string{"unset", "chdir", "split-string"}},
+	"env":     {short: "uCSPa", long: []string{"unset", "chdir", "split-string", "argv0"}},
 	"sudo":    {short: "ughpCUrtTDR", long: []string{"user", "group", "host", "prompt", "close-from", "other-user", "role", "type", "command-timeout", "chdir", "chroot"}},
+	"chroot":  {long: []string{"userspec", "groups"}},
+	"taskset": {},
+	"chrt":    {short: "TPD", long: []string{"sched-runtime", "sched-period", "sched-deadline"}},
+	"unshare": {short: "SGwR", long: []string{"setuid", "setgid", "wd", "root", "map-user", "map-group", "map-users", "map-groups", "propagation"}},
+	"nsenter": {short: "tSG", long: []string{"target", "setuid", "setgid"}},
 	"doas":    {short: "uC"},
 	"exec":    {short: "a"},
 	"time":    {short: "fo", long: []string{"format", "output"}},
@@ -276,7 +427,20 @@ func resolveCommand(words []string, depth int, out *[]string) bool {
 	case "busybox":
 		return resolveCommand(args, depth+1, out)
 	case "eval":
+		if len(args) > 0 && args[0] == "--" {
+			args = args[1:]
+		}
 		scanShell(strings.Join(args, " "), depth+1, out)
+		return false
+	case "su", "runuser":
+		return resolveSu(args, depth, out)
+	case "script":
+		opts, _ := parseOptions(args, optSpec{short: "cEIOBTm", long: []string{"command", "echo", "log-in", "log-out", "log-io", "log-timing", "logging-format"}}, false)
+		for _, o := range opts {
+			if o.name == "c" || o.name == "command" {
+				scanShell(o.value, depth+1, out)
+			}
+		}
 		return false
 	case "find":
 		for i, a := range args {
@@ -297,7 +461,19 @@ func resolveCommand(words []string, depth int, out *[]string) bool {
 	switch name {
 	case "env":
 		if split, ok := hasOption(opts, "S", "split-string"); ok {
-			scanShell(strings.Join(append([]string{split}, rest...), " "), depth+1, out)
+			script := "env " + split
+			for _, w := range rest {
+				script += " " + shellQuote(w)
+			}
+			scanShell(script, depth+1, out)
+			return false
+		}
+	case "sudo":
+		if _, ok := hasOption(opts, "s", "i", "shell", "login"); ok {
+			if len(rest) == 0 {
+				return true
+			}
+			scanShell(strings.Join(rest, " "), depth+1, out)
 			return false
 		}
 	case "command":
@@ -315,10 +491,41 @@ func resolveCommand(words []string, depth int, out *[]string) bool {
 			scanShell(rest[1], depth+1, out)
 			return false
 		}
-	case "timeout":
+	case "timeout", "chroot", "chrt":
+		rest = dropFirst(rest)
+	case "taskset":
+		if _, ok := hasOption(opts, "p", "pid"); ok {
+			return false
+		}
 		rest = dropFirst(rest)
 	}
 	return resolveCommand(rest, depth+1, out)
+}
+
+func resolveSu(args []string, depth int, out *[]string) bool {
+	spec := optSpec{short: "cgGswu", long: []string{"command", "session-command", "group", "supp-group", "shell", "whitelist-environment", "user"}}
+	command := false
+	for len(args) > 0 {
+		opts, rest := parseOptions(args, spec, false)
+		if _, ok := hasOption(opts, "u", "user"); ok {
+			return resolveCommand(rest, depth+1, out)
+		}
+		for _, o := range opts {
+			if o.name == "c" || o.name == "command" || o.name == "session-command" {
+				command = true
+				scanShell(o.value, depth+1, out)
+			}
+		}
+		if len(rest) == 0 || len(args) > len(rest) && args[len(args)-len(rest)-1] == "--" {
+			break
+		}
+		args = rest[1:]
+	}
+	return !command
+}
+
+func shellQuote(word string) string {
+	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }
 
 func resolveShell(name string, args []string, spec optSpec, depth int, out *[]string) bool {
