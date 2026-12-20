@@ -60,7 +60,8 @@ PROGRAMS. A member declares the programs only its sessions may run: programs = [
 [members.NAME], each a program's base name. The claude PreToolUse hook reads, from a Bash command's text, the
 programs its commands run: the first word of each command, by base name (/usr/local/bin/fly is fly), after
 assignments (FLY_APP=x fly), through env, sudo, nice, timeout, xargs, find -exec and the like, the string a shell
-runs (sh -c, bash -lc), eval, and command substitutions. It never reads the paths a command writes, nor what a
+runs (sh -c, bash -lc, a here-document, here-string or echo piped to a shell), eval, and command substitutions,
+parsing the command as bash does, so a here-document a command only reads is data and never a command. It never reads the paths a command writes, nor what a
 script or make target it runs calls. A program another member declares is refused with rule member-program in the
 claude hooks' mode: recorded as would_refuse in observe, denied and recorded as refused in enforce, naming the
 program, the member that owns it and that member's default workflow as the route, never the command text. The

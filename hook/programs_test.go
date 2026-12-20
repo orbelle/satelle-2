@@ -30,12 +30,50 @@ func TestAC2CommandProgramsSeesThroughShellWrappersEnvAndPaths(t *testing.T) {
 		"echo fly; grep fly README.md # fly status":      {"echo", "grep"},
 		"command -v fly":                                 {"command"},
 		"if true; then fly status; fi":                   {"true", "fly"},
+		`echo $(echo "a)b"; fly status)`:                 {"echo", "fly"},
+		"sudo --user root fly status":                    {"sudo", "fly"},
+		"sudo -nu bob --chdir /tmp fly status":           {"sudo", "fly"},
+		"bash -c -o pipefail 'fly status'":               {"bash", "fly"},
+		"bash -eo pipefail -c 'fly status'":              {"bash", "fly"},
+		"watch -d fly status":                            {"watch", "fly"},
+		"watch -n 5 -x fly status":                       {"watch", "fly"},
+		"env -iS 'fly status'":                           {"env", "fly"},
+		"env -i --split-string='fly status'":             {"env", "fly"},
+		"$'fly' status":                                  {"fly"},
+		"bash -c $'fly status'":                          {"bash", "fly"},
+		`$'\x66ly' status`:                               {"fly"},
+		"bash <<< 'fly status'":                          {"bash", "fly"},
+		"bash <<'EOF'\nfly deploy\nEOF":                  {"bash", "fly"},
+		"sudo sh -s <<EOF\nfly deploy\nEOF":              {"sudo", "sh", "fly"},
+		"echo 'fly status' | sh":                         {"echo", "sh", "fly"},
+		"cat <<EOF | bash\nfly status\nEOF":              {"cat", "bash", "fly"},
+		"flock /tmp/l -c 'fly deploy'":                   {"flock", "fly"},
+		"fish -c 'fly status'":                           {"fish", "fly"},
 	} {
 		got := CommandPrograms(command)
 		slices.Sort(got)
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: %v, want %v", command, got, want)
+		}
+	}
+}
+
+func TestAC3CommandProgramsLeavesDataThatRunsNothing(t *testing.T) {
+	for command, want := range map[string][]string{
+		"cat <<'EOF' > notes.md\nfly status\nflyctl deploy\nEOF":            {"cat"},
+		"cat <<EOF\nrun fly deploy, then $(date)\nEOF":                      {"cat", "date"},
+		"git commit -m \"$(cat <<'EOF'\nfly deploy runs in infra\nEOF\n)\"": {"git", "cat"},
+		"grep -n 'fly status' <<< \"$text\"":                                {"grep"},
+		"bash scripts/check.sh fly":                                         {"bash"},
+		"echo 'fly status' | grep fly":                                      {"echo", "grep"},
+		"echo \"a)b\" # fly status":                                         {"echo"},
+	} {
+		got := CommandPrograms(command)
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%q: %v, want %v", command, got, want)
 		}
 	}
 }

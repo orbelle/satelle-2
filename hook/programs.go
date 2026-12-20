@@ -10,6 +10,8 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 const maxShellDepth = 8
@@ -32,274 +34,332 @@ func scanShell(src string, depth int, out *[]string) {
 	if depth > maxShellDepth {
 		return
 	}
-	var words []string
-	var word strings.Builder
-	inWord, skipNext := false, false
-	endWord := func() {
-		if !inWord {
-			return
-		}
-		if skipNext {
-			skipNext = false
-		} else {
-			words = append(words, word.String())
-		}
-		word.Reset()
-		inWord = false
-	}
-	endCommand := func() {
-		endWord()
-		skipNext = false
-		resolveCommand(words, depth, out)
-		words = nil
-	}
-	nested := func(inner string) { scanShell(inner, depth+1, out) }
-	rs := []rune(src)
-	for i := 0; i < len(rs); i++ {
-		c := rs[i]
-		switch {
-		case c == '\\':
-			inWord = true
-			if i+1 < len(rs) && rs[i+1] != '\n' {
-				word.WriteRune(rs[i+1])
+	_ = syntax.NewParser(syntax.Variant(syntax.LangBash)).Stmts(strings.NewReader(src), func(s *syntax.Stmt) bool {
+		syntax.Walk(s, func(n syntax.Node) bool {
+			switch n := n.(type) {
+			case *syntax.Stmt:
+				scanStmt(n, depth, out)
+			case *syntax.BinaryCmd:
+				scanPipeToShell(n, depth, out)
 			}
+			return true
+		})
+		return true
+	})
+}
+
+func scanStmt(s *syntax.Stmt, depth int, out *[]string) {
+	call, ok := s.Cmd.(*syntax.CallExpr)
+	if !ok {
+		return
+	}
+	if !resolveCommand(literals(call.Args), depth, out) {
+		return
+	}
+	for _, r := range s.Redirs {
+		if script, ok := stdinText(r); ok {
+			scanShell(script, depth+1, out)
+		}
+	}
+}
+
+func stdinText(r *syntax.Redirect) (string, bool) {
+	switch r.Op {
+	case syntax.WordHdoc:
+		return literal(r.Word), true
+	case syntax.Hdoc, syntax.DashHdoc:
+		if r.Hdoc == nil {
+			return "", false
+		}
+		if quotedDelimiter(r.Word) {
+			return rawLiteral(r.Hdoc), true
+		}
+		return literalIn(r.Hdoc, true), true
+	}
+	return "", false
+}
+
+func quotedDelimiter(w *syntax.Word) bool {
+	for _, p := range w.Parts {
+		if l, ok := p.(*syntax.Lit); !ok || strings.Contains(l.Value, "\\") {
+			return true
+		}
+	}
+	return false
+}
+
+func scanPipeToShell(b *syntax.BinaryCmd, depth int, out *[]string) {
+	if b.Op != syntax.Pipe && b.Op != syntax.PipeAll {
+		return
+	}
+	reader, ok := b.Y.Cmd.(*syntax.CallExpr)
+	if !ok {
+		return
+	}
+	var discard []string
+	if !resolveCommand(literals(reader.Args), depth, &discard) {
+		return
+	}
+	writer, ok := b.X.Cmd.(*syntax.CallExpr)
+	if !ok {
+		return
+	}
+	words := literals(writer.Args)
+	if len(words) == 0 {
+		return
+	}
+	switch path.Base(words[0]) {
+	case "echo", "printf":
+		scanShell(strings.Join(words[1:], " "), depth+1, out)
+	case "cat":
+		for _, r := range b.X.Redirs {
+			if script, ok := stdinText(r); ok {
+				scanShell(script, depth+1, out)
+			}
+		}
+	}
+}
+
+func literals(words []*syntax.Word) []string {
+	out := make([]string, 0, len(words))
+	for _, w := range words {
+		out = append(out, literal(w))
+	}
+	return out
+}
+
+func literal(w *syntax.Word) string {
+	return literalIn(w, false)
+}
+
+func rawLiteral(w *syntax.Word) string {
+	var sb strings.Builder
+	for _, p := range w.Parts {
+		if l, ok := p.(*syntax.Lit); ok {
+			sb.WriteString(l.Value)
+		}
+	}
+	return sb.String()
+}
+
+func literalIn(w *syntax.Word, doubleQuoted bool) string {
+	var sb strings.Builder
+	writeParts(&sb, w.Parts, doubleQuoted)
+	return sb.String()
+}
+
+func writeParts(sb *strings.Builder, parts []syntax.WordPart, doubleQuoted bool) {
+	for _, p := range parts {
+		switch p := p.(type) {
+		case *syntax.Lit:
+			sb.WriteString(unescape(p.Value, doubleQuoted))
+		case *syntax.SglQuoted:
+			if p.Dollar {
+				v, _, _ := expand.Format(&expand.Config{}, p.Value, nil)
+				sb.WriteString(v)
+			} else {
+				sb.WriteString(p.Value)
+			}
+		case *syntax.DblQuoted:
+			writeParts(sb, p.Parts, true)
+		}
+	}
+}
+
+func unescape(s string, doubleQuoted bool) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var sb strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) && (!doubleQuoted || strings.IndexByte("\"\\$`", s[i+1]) >= 0) {
 			i++
-		case c == '\'':
-			inWord = true
-			j := i + 1
-			for j < len(rs) && rs[j] != '\'' {
-				word.WriteRune(rs[j])
-				j++
+		}
+		sb.WriteByte(s[i])
+	}
+	return sb.String()
+}
+
+type optSpec struct {
+	short string
+	long  []string
+}
+
+type option struct{ name, value string }
+
+func parseOptions(args []string, spec optSpec, plus bool) ([]option, []string) {
+	var opts []option
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			return opts, args[i+1:]
+		case strings.HasPrefix(a, "--"):
+			name, value, attached := strings.Cut(a[2:], "=")
+			if !attached && slices.Contains(spec.long, name) && i+1 < len(args) {
+				i++
+				value = args[i]
 			}
-			i = j
-		case c == '"':
-			inWord = true
-			j := i + 1
-			for j < len(rs) && rs[j] != '"' {
-				switch {
-				case rs[j] == '\\' && j+1 < len(rs):
-					word.WriteRune(rs[j+1])
-					j += 2
-				case rs[j] == '$' && j+1 < len(rs) && rs[j+1] == '(':
-					end := closingParen(rs, j+2)
-					nested(string(rs[j+2 : end]))
-					j = end + 1
-				case rs[j] == '`':
-					end := closingBacktick(rs, j+1)
-					nested(string(rs[j+1 : end]))
-					j = end + 1
-				default:
-					word.WriteRune(rs[j])
-					j++
+			opts = append(opts, option{name, value})
+		case len(a) > 1 && (a[0] == '-' || plus && a[0] == '+'):
+			letters := a[1:]
+			for j, r := range letters {
+				if !strings.ContainsRune(spec.short, r) {
+					opts = append(opts, option{string(r), ""})
+					continue
 				}
-			}
-			i = j
-		case c == '$' && i+1 < len(rs) && rs[i+1] == '(':
-			inWord = true
-			end := closingParen(rs, i+2)
-			nested(string(rs[i+2 : end]))
-			i = end
-		case (c == '<' || c == '>') && i+1 < len(rs) && rs[i+1] == '(':
-			end := closingParen(rs, i+2)
-			nested(string(rs[i+2 : end]))
-			i = end
-		case c == '`':
-			inWord = true
-			end := closingBacktick(rs, i+1)
-			nested(string(rs[i+1 : end]))
-			i = end
-		case c == '#' && !inWord:
-			for i < len(rs) && rs[i] != '\n' {
-				i++
-			}
-			endCommand()
-		case c == '<' || c == '>':
-			if inWord && isDigits(word.String()) {
-				word.Reset()
-				inWord = false
-			}
-			endWord()
-			for i+1 < len(rs) && (rs[i+1] == '>' || rs[i+1] == '<' || rs[i+1] == '&' || rs[i+1] == '|') {
-				i++
-			}
-			skipNext = true
-			for i+1 < len(rs) && (rs[i+1] == ' ' || rs[i+1] == '\t') {
-				i++
-			}
-			if i+1 < len(rs) && isDigits(string(rs[i+1])) {
-				for i+1 < len(rs) && isDigits(string(rs[i+1])) {
+				value := letters[j+len(string(r)):]
+				if value == "" && i+1 < len(args) {
 					i++
+					value = args[i]
 				}
-				skipNext = false
-			} else if i+1 < len(rs) && rs[i+1] == '-' {
-				i++
-				skipNext = false
+				opts = append(opts, option{string(r), value})
+				break
 			}
-		case c == ';' || c == '&' || c == '|' || c == '\n' || c == '(' || c == ')':
-			endCommand()
-		case c == ' ' || c == '\t' || c == '\r':
-			endWord()
 		default:
-			inWord = true
-			word.WriteRune(c)
+			return opts, args[i:]
 		}
 	}
-	endCommand()
+	return opts, nil
 }
 
-func closingParen(rs []rune, from int) int {
-	depth := 1
-	for j := from; j < len(rs); j++ {
-		switch rs[j] {
-		case '\\':
-			j++
-		case '\'':
-			for j++; j < len(rs) && rs[j] != '\''; j++ {
-			}
-		case '(':
-			depth++
-		case ')':
-			if depth--; depth == 0 {
-				return j
-			}
+func hasOption(opts []option, names ...string) (string, bool) {
+	for _, o := range opts {
+		if slices.Contains(names, o.name) {
+			return o.value, true
 		}
 	}
-	return len(rs)
-}
-
-func closingBacktick(rs []rune, from int) int {
-	for j := from; j < len(rs); j++ {
-		switch rs[j] {
-		case '\\':
-			j++
-		case '`':
-			return j
-		}
-	}
-	return len(rs)
-}
-
-func isDigits(s string) bool {
-	return s != "" && strings.Trim(s, "0123456789") == ""
+	return "", false
 }
 
 var shellKeywords = map[string]bool{"!": true, "{": true, "}": true, "if": true, "then": true, "else": true, "elif": true,
 	"fi": true, "do": true, "done": true, "while": true, "until": true, "esac": true, "[[": true, "]]": true}
 
-var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "mksh": true, "ash": true, "fish": true, "busybox": true}
-
-var optionArgs = map[string]map[string]bool{
-	"env":        {"-u": true, "--unset": true, "-C": true, "--chdir": true},
-	"sudo":       {"-u": true, "-g": true, "-h": true, "-p": true, "-C": true, "-U": true, "-r": true, "-t": true, "-T": true, "-D": true},
-	"doas":       {"-u": true, "-C": true},
-	"exec":       {"-a": true},
-	"time":       {"-f": true, "-o": true, "--format": true, "--output": true},
-	"nice":       {"-n": true, "--adjustment": true},
-	"ionice":     {"-c": true, "-n": true, "--class": true, "--classdata": true},
-	"timeout":    {"-s": true, "-k": true, "--signal": true, "--kill-after": true},
-	"stdbuf":     {"-i": true, "-o": true, "-e": true},
-	"xargs":      {"-I": true, "-L": true, "-n": true, "-P": true, "-s": true, "-d": true, "-E": true, "-a": true, "--arg-file": true, "--delimiter": true, "--max-args": true, "--max-procs": true, "--replace": true},
-	"setsid":     {},
-	"nohup":      {},
-	"command":    {},
-	"builtin":    {},
-	"unbuffer":   {},
-	"chronic":    {},
-	"caffeinate": {},
-	"flock":      {"-w": true, "--timeout": true, "-E": true, "--conflict-exit-code": true},
-	"watch":      {"-n": true, "--interval": true, "-d": true},
+var shells = map[string]optSpec{
+	"sh": {short: "oO", long: []string{"rcfile", "init-file"}}, "bash": {short: "oO", long: []string{"rcfile", "init-file"}},
+	"zsh": {short: "oO"}, "dash": {short: "oO"}, "ksh": {short: "oO"}, "mksh": {short: "oOT"}, "ash": {short: "oO"},
+	"fish": {short: "cCdDo", long: []string{"command", "init-command", "debug", "debug-output", "features", "profile", "profile-startup"}},
 }
 
-func resolveCommand(words []string, depth int, out *[]string) {
+var wrappers = map[string]optSpec{
+	"env":     {short: "uCSP", long: []string{"unset", "chdir", "split-string"}},
+	"sudo":    {short: "ughpCUrtTDR", long: []string{"user", "group", "host", "prompt", "close-from", "other-user", "role", "type", "command-timeout", "chdir", "chroot"}},
+	"doas":    {short: "uC"},
+	"exec":    {short: "a"},
+	"time":    {short: "fo", long: []string{"format", "output"}},
+	"nice":    {short: "n", long: []string{"adjustment"}},
+	"ionice":  {short: "cn", long: []string{"class", "classdata"}},
+	"timeout": {short: "sk", long: []string{"signal", "kill-after"}},
+	"stdbuf":  {short: "ioe", long: []string{"input", "output", "error"}},
+	"xargs":   {short: "ILnPsdEa", long: []string{"arg-file", "delimiter", "max-args", "max-procs", "max-chars", "max-lines", "process-slot-var"}},
+	"setsid":  {}, "nohup": {}, "command": {}, "builtin": {}, "unbuffer": {}, "chronic": {},
+	"caffeinate": {short: "tw"},
+	"flock":      {short: "wE", long: []string{"timeout", "conflict-exit-code"}},
+	"watch":      {short: "nq", long: []string{"interval", "equexit"}},
+	"strace":     {short: "abeEIoOpPsSuUX"},
+}
+
+func resolveCommand(words []string, depth int, out *[]string) bool {
 	for len(words) > 0 && (shellKeywords[words[0]] || isAssignment(words[0])) {
 		words = words[1:]
 	}
 	if len(words) == 0 || depth > maxShellDepth {
-		return
+		return false
 	}
 	addProgram(out, words[0])
 	name := path.Base(strings.ReplaceAll(words[0], "\\", "/"))
 	args := words[1:]
-	switch {
-	case shells[name]:
-		if name == "busybox" {
-			resolveCommand(args, depth+1, out)
-			return
-		}
-		for i, a := range args {
-			if a == "-c" || (strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "c")) {
-				for _, b := range args[i+1:] {
-					if !strings.HasPrefix(b, "-") {
-						scanShell(b, depth+1, out)
-						return
-					}
-				}
-				return
-			}
-		}
-	case name == "eval":
+	if spec, ok := shells[name]; ok {
+		return resolveShell(name, args, spec, depth, out)
+	}
+	switch name {
+	case "busybox":
+		return resolveCommand(args, depth+1, out)
+	case "eval":
 		scanShell(strings.Join(args, " "), depth+1, out)
-	case name == "env":
-		resolveEnv(args, depth, out)
-	case name == "command" && (slices.Contains(args, "-v") || slices.Contains(args, "-V")):
-		return
-	case name == "find":
+		return false
+	case "find":
 		for i, a := range args {
 			if a == "-exec" || a == "-execdir" || a == "-ok" || a == "-okdir" {
 				resolveCommand(args[i+1:], depth+1, out)
 			}
 		}
-	case name == "watch":
-		scanShell(strings.Join(skipOptions(args, optionArgs[name]), " "), depth+1, out)
-	case name == "timeout":
-		rest := skipOptions(args, optionArgs[name])
-		if len(rest) > 0 {
-			rest = rest[1:]
+		return false
+	}
+	spec, ok := wrappers[name]
+	if !ok {
+		return false
+	}
+	opts, rest := parseOptions(args, spec, false)
+	if name == "env" {
+		opts, rest = parseEnv(opts, rest, spec)
+	}
+	switch name {
+	case "env":
+		if split, ok := hasOption(opts, "S", "split-string"); ok {
+			scanShell(strings.Join(append([]string{split}, rest...), " "), depth+1, out)
+			return false
 		}
-		resolveCommand(rest, depth+1, out)
-	case name == "flock":
-		for i, a := range args {
-			if a == "-c" || a == "--command" {
-				if i+1 < len(args) {
-					scanShell(args[i+1], depth+1, out)
-				}
-				return
+	case "command":
+		if _, ok := hasOption(opts, "v", "V"); ok {
+			return false
+		}
+	case "watch":
+		if _, ok := hasOption(opts, "x", "exec"); !ok {
+			scanShell(strings.Join(rest, " "), depth+1, out)
+			return false
+		}
+	case "flock":
+		rest = dropFirst(rest)
+		if len(rest) > 1 && (rest[0] == "-c" || rest[0] == "--command") {
+			scanShell(rest[1], depth+1, out)
+			return false
+		}
+	case "timeout":
+		rest = dropFirst(rest)
+	}
+	return resolveCommand(rest, depth+1, out)
+}
+
+func resolveShell(name string, args []string, spec optSpec, depth int, out *[]string) bool {
+	opts, operands := parseOptions(args, spec, true)
+	if name == "fish" {
+		for _, o := range opts {
+			if o.name == "c" || o.name == "C" || o.name == "command" || o.name == "init-command" {
+				scanShell(o.value, depth+1, out)
 			}
 		}
-		rest := skipOptions(args, optionArgs[name])
-		if len(rest) > 0 {
+		_, command := hasOption(opts, "c", "command")
+		return !command && len(operands) == 0
+	}
+	if _, command := hasOption(opts, "c"); command {
+		if len(operands) > 0 {
+			scanShell(operands[0], depth+1, out)
+		}
+		return false
+	}
+	_, stdin := hasOption(opts, "s")
+	return stdin || len(operands) == 0
+}
+
+func parseEnv(opts []option, rest []string, spec optSpec) ([]option, []string) {
+	for {
+		for len(rest) > 0 && (isAssignment(rest[0]) || rest[0] == "-") {
 			rest = rest[1:]
 		}
-		resolveCommand(rest, depth+1, out)
-	case optionArgs[name] != nil:
-		resolveCommand(skipOptions(args, optionArgs[name]), depth+1, out)
+		if len(rest) == 0 || len(rest[0]) < 2 || rest[0][0] != '-' {
+			return opts, rest
+		}
+		more, after := parseOptions(rest, spec, false)
+		opts, rest = append(opts, more...), after
 	}
 }
 
-func resolveEnv(args []string, depth int, out *[]string) {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "-S" || a == "--split-string":
-			scanShell(strings.Join(args[i+1:], " "), depth+1, out)
-			return
-		case strings.HasPrefix(a, "--split-string="):
-			scanShell(strings.Join(append([]string{strings.TrimPrefix(a, "--split-string=")}, args[i+1:]...), " "), depth+1, out)
-			return
-		case strings.HasPrefix(a, "-S"):
-			scanShell(strings.Join(append([]string{strings.TrimPrefix(a, "-S")}, args[i+1:]...), " "), depth+1, out)
-			return
-		case a == "--":
-			resolveCommand(args[i+1:], depth+1, out)
-			return
-		case optionArgs["env"][a]:
-			i++
-		case strings.HasPrefix(a, "-") || isAssignment(a):
-		default:
-			resolveCommand(args[i:], depth+1, out)
-			return
-		}
+func dropFirst(words []string) []string {
+	if len(words) == 0 {
+		return words
 	}
+	return words[1:]
 }
 
 func isAssignment(word string) bool {
@@ -313,27 +373,6 @@ func isAssignment(word string) bool {
 		}
 	}
 	return true
-}
-
-func skipOptions(args []string, withArg map[string]bool) []string {
-	for len(args) > 0 {
-		a := args[0]
-		switch {
-		case a == "--":
-			return args[1:]
-		case isAssignment(a):
-			args = args[1:]
-		case len(a) > 1 && strings.HasPrefix(a, "-"):
-			if withArg[a] && len(args) > 1 {
-				args = args[2:]
-			} else {
-				args = args[1:]
-			}
-		default:
-			return args
-		}
-	}
-	return args
 }
 
 const RuleMemberProgram = "member-program"
