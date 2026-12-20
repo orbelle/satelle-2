@@ -60,6 +60,7 @@ type remote struct {
 	acting    string
 	skew      atomic.Int64
 
+	leases    atomic.Pointer[[]byte]
 	seen      atomic.Pointer[known]
 	confirmed atomic.Int64
 	written   atomic.Int64
@@ -287,3 +288,29 @@ func (r *remote) quarantine(v view, p hub.Position, cause error) error {
 	err := put(r.path("replica/QUARANTINED"), map[string]any{"local": v.Position, "remote": p, "reason": cause.Error()})
 	return errors.Join(ErrQuarantined, cause, err)
 }
+
+func (r *remote) keepExpiries(x factory.Expiries) {
+	if x == nil {
+		return
+	}
+	b, err := json.Marshal(x)
+	if err != nil {
+		return
+	}
+	if last := r.leases.Load(); last != nil && string(*last) == string(b) {
+		return
+	}
+	if writeAtomic(r.path(factory.ExpiriesFile), b) == nil {
+		r.leases.Store(&b)
+	}
+}
+
+func (r *remote) expiries() factory.Expiries {
+	var x factory.Expiries
+	if err := get(r.path(factory.ExpiriesFile), &x); err != nil {
+		return nil
+	}
+	return x
+}
+
+func (r *remote) leased(v view) *factory.State { return factory.Overlaid(v.state, r.expiries()) }

@@ -80,27 +80,28 @@ type Reply struct {
 	Protocol int `json:"protocol"`
 	Commands int `json:"commands,omitempty"`
 	Position
-	Principal    string         `json:"principal"`
-	Integrity    string         `json:"integrity,omitempty"`
-	State        *factory.State `json:"state,omitempty"`
-	Events       []Event        `json:"events,omitempty"`
-	Prev         string         `json:"prev,omitempty"`
-	Result       *Result        `json:"result,omitempty"`
-	Identity     *Identity      `json:"identity,omitempty"`
-	Grants       []GrantInfo    `json:"grants,omitempty"`
-	Info         *HubInfo       `json:"info,omitempty"`
-	Invitation   *Invitation    `json:"invitation,omitempty"`
-	Members      []Member       `json:"members,omitempty"`
-	Active       *ActiveFold    `json:"active,omitempty"`
-	Changes      *ActiveChanges `json:"changes,omitempty"`
-	Item         *factory.Item  `json:"item,omitempty"`
-	Digest       string         `json:"digest,omitempty"`
-	Blobs        []BlobRef      `json:"blobs,omitempty"`
-	Observations *ObserveReport `json:"observations,omitempty"`
-	Committed    *Head          `json:"committed,omitempty"`
-	Replayed     bool           `json:"replayed,omitempty"`
-	Error        string         `json:"error,omitempty"`
-	Now          int64          `json:"now,omitempty"`
+	Principal    string           `json:"principal"`
+	Integrity    string           `json:"integrity,omitempty"`
+	State        *factory.State   `json:"state,omitempty"`
+	Events       []Event          `json:"events,omitempty"`
+	Prev         string           `json:"prev,omitempty"`
+	Result       *Result          `json:"result,omitempty"`
+	Identity     *Identity        `json:"identity,omitempty"`
+	Grants       []GrantInfo      `json:"grants,omitempty"`
+	Info         *HubInfo         `json:"info,omitempty"`
+	Invitation   *Invitation      `json:"invitation,omitempty"`
+	Members      []Member         `json:"members,omitempty"`
+	Active       *ActiveFold      `json:"active,omitempty"`
+	Changes      *ActiveChanges   `json:"changes,omitempty"`
+	Item         *factory.Item    `json:"item,omitempty"`
+	Digest       string           `json:"digest,omitempty"`
+	Blobs        []BlobRef        `json:"blobs,omitempty"`
+	Observations *ObserveReport   `json:"observations,omitempty"`
+	Committed    *Head            `json:"committed,omitempty"`
+	Replayed     bool             `json:"replayed,omitempty"`
+	Error        string           `json:"error,omitempty"`
+	Now          int64            `json:"now,omitempty"`
+	Expiries     factory.Expiries `json:"expiries,omitempty"`
 }
 
 type Result struct {

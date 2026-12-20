@@ -256,6 +256,7 @@ func (r *remote) follow(ctx context.Context, c *hub.Client, v *view, target *hub
 			}
 			return errors.New("hub token belongs to another principal")
 		}
+		r.keepExpiries(rep.Expiries)
 		advertised = append(advertised, rep.Position)
 		for _, wire := range rep.Events {
 			e := wire.Event(wire.Hash)
@@ -364,6 +365,9 @@ func (r *remote) send(ctx context.Context, c *hub.Client, v view, cmd hub.Comman
 	}
 	if err == nil && (rep.Hub != v.Hub || rep.Principal != r.as(v) || rep.Result == nil) {
 		return rep, r.quarantine(v, rep.Position, hub.ErrDiverged)
+	}
+	if err == nil {
+		r.keepExpiries(rep.Expiries)
 	}
 	return rep, err
 }
@@ -511,6 +515,9 @@ func (s *Store) await(ctx context.Context) (bool, error) {
 	rep, err := c.EventsSince(ctx, k.Head.Seq, s.pollSeconds())
 	if err != nil && !errors.Is(err, hub.ErrDiverged) {
 		return false, err
+	}
+	if err == nil {
+		r.keepExpiries(rep.Expiries)
 	}
 	if err == nil && k.idle(rep) {
 		r.confirmed.Store(time.Now().UnixMilli())

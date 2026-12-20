@@ -144,6 +144,7 @@ type heapStore struct {
 	mu     sync.Mutex
 	events []factory.Event
 	state  *factory.State
+	leases factory.Expiries
 }
 
 var errNoLedger = errors.New("serverload: no ledger")
@@ -195,5 +196,21 @@ func (h *heapStore) Commit(expected factory.Head, events []factory.Event, state 
 	}
 	h.events = append(h.events, events...)
 	h.state = state
+	return nil
+}
+
+func (h *heapStore) LoadExpiries() (factory.Expiries, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.leases.Put(nil), nil
+}
+
+func (h *heapStore) PutExpiries(expected factory.Head, rows []factory.Expiry) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if expected != factory.HeadOf(h.events) {
+		return factory.ErrStaleHead
+	}
+	h.leases = h.leases.Put(rows)
 	return nil
 }

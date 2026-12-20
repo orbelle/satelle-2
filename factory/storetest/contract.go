@@ -111,6 +111,46 @@ func load(t *testing.T, store factory.LedgerStore) *factory.State {
 func Contract(t *testing.T, h Harness) {
 	t.Run("observation log", func(t *testing.T) { ObservationLog(t, h) })
 
+	t.Run("AC1 lease expiries are rows updated in place at the head", func(t *testing.T) {
+		store := h.New(t)
+		genesis(t, store)
+		x := factory.ExpiriesOf(store)
+		if x == nil {
+			t.Fatal("AC1: the store keeps no lease expiries")
+		}
+		head, _, err := store.LoadHead()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, until := range []int64{1000, 2000, 1500} {
+			if err := x.PutExpiries(head, []factory.Expiry{{Subject: "sto_1", Epoch: 1, Until: until, Renewed: until - 300}}); err != nil {
+				t.Fatalf("AC1: renewal %d: %v", i, err)
+			}
+		}
+		if err := x.PutExpiries(head, []factory.Expiry{{Subject: factory.DriverLeaseSubject, Epoch: 3, Until: 900, Renewed: 600, Version: "2.1.0"}}); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := x.LoadExpiries()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 2 || rows["sto_1"].Until != 1500 || rows["sto_1"].Renewed != 1200 || rows[factory.DriverLeaseSubject].Version != "2.1.0" {
+			t.Fatalf("AC1: the expiry rows are %+v", rows)
+		}
+		if err := x.PutExpiries(head, []factory.Expiry{{Subject: "sto_1", Epoch: 2, Until: 10, Renewed: 5}}); err != nil {
+			t.Fatal(err)
+		}
+		if rows, _ = x.LoadExpiries(); rows["sto_1"].Epoch != 2 || rows["sto_1"].Until != 10 {
+			t.Fatalf("AC1: a new epoch did not replace the row: %+v", rows["sto_1"])
+		}
+		if err := x.PutExpiries(factory.Head{Seq: head.Seq + 1, Hash: "sha256:other"}, []factory.Expiry{{Subject: "sto_1", Epoch: 2, Until: 99}}); !errors.Is(err, factory.ErrStaleHead) {
+			t.Fatalf("AC1: a renewal at another head: %v", err)
+		}
+		if after, _, err := store.LoadHead(); err != nil || after != head {
+			t.Fatalf("AC1: the renewals moved the head from %v to %v (%v)", head, after, err)
+		}
+	})
+
 	t.Run("empty store has no head", func(t *testing.T) {
 		if _, _, err := h.New(t).LoadHead(); err == nil {
 			t.Fatal("an empty store loaded a head")

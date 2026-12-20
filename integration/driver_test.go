@@ -29,7 +29,9 @@ import (
 // (never finish), break-on-rework (from epoch 2 commit the rejected
 // file), await (record its pid, then work only once go-<item> exists) or
 // unpushed-hang (at epoch 1 commit without pushing, record its pid and
-// never finish; later epochs work).
+// never finish; later epochs work) or cannot (on a host that cannot-<item>
+// names, end with satelle done --cannot and the reason it gives; elsewhere
+// work).
 // Every session appends itself to writers-<item>; when watch names a pid,
 // it first records whether that process still runs.
 const fakeAgent = `#!/bin/sh
@@ -94,6 +96,14 @@ bind-quota-once)
 		exit 75
 	fi ;;
 die) exit 3 ;;
+cannot)
+	while read -r host reason; do
+		case "$PWD" in
+		*/"$host"-wt/*)
+			"$SATELLE_BIN" done --cannot "$reason" > "$dir/cannot-out-$SATELLE_ITEM-$SATELLE_EPOCH" 2>&1 || echo "exit $?" >> "$dir/cannot-out-$SATELLE_ITEM-$SATELLE_EPOCH"
+			exit 0 ;;
+		esac
+	done < "$dir/cannot-$SATELLE_ITEM" ;;
 unpushed-hang)
 	if [ "$SATELLE_EPOCH" -eq 1 ]; then
 		echo "unpushed $SATELLE_ITEM" > "unpushed-$SATELLE_ITEM.txt"

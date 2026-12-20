@@ -108,12 +108,15 @@ elsewhere and sessions run as a separate OS user.
 
 COST
 
-A replica pulls only when its hub's head moves. satelle tui and a joined satelle serve each hold one long poll on the
-hub (GET /v1/events?after=HEAD&wait=25&fold=changes) and apply its reply without a second request: the new events,
-the header, the manifest entry and the item or stub of each item the commits changed (those the events name and any
-other a commit changed), the IDs of the active set and the pinned events. The hub knows what changed from each head it
-has loaded since it started, so a follower at a head the hub never held (one behind a hub restart) reads the whole
-active fold. The replica rebuilds the hub's active fold from what it holds and verifies it against the hub's
+A replica pulls only when its hub's head moves. A lease renewal, a session's or the driver's, moves no head: the hub
+keeps each lease's expiry as a row it updates in place and sends the current expiries with every reply (expiries),
+which a replica and satelle status show over the last fold. The lapse of a lease, or the claim that takes it over, is
+the one event that records it, with the time it was last renewed. satelle tui and a joined satelle serve each hold one
+long poll on the hub (GET /v1/events?after=HEAD&wait=25&fold=changes) and apply its reply without a second request: the
+new events, the header, the manifest entry and the item or stub of each item the commits changed (those the events name
+and any other a commit changed), the IDs of the active set and the pinned events. The hub knows what changed from each
+head it has loaded since it started, so a follower at a head the hub never held (one behind a hub restart) reads the
+whole active fold. The replica rebuilds the hub's active fold from what it holds and verifies it against the hub's
 seal, so a commit costs what it changed and not the size of the ledger; the hub encodes a head's changes once for
 every follower waiting on it. A replica that cannot apply them (it holds an item only as its stub that is active
 again, or the seal does not match) reads the whole active fold (fold=active) instead, as does a join, and a hub that

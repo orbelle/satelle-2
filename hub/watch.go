@@ -3,6 +3,7 @@ package hub
 import (
 	"cmp"
 	"context"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -38,6 +39,31 @@ type headWatch struct {
 
 	derivedFor *factory.State
 	derived    *derived
+
+	leasedFor  *factory.State
+	leasedWith factory.Expiries
+	leased     *factory.State
+}
+
+func (w *headWatch) withExpiries(f *factory.Factory, s *factory.State) (*factory.State, error) {
+	if s == nil {
+		return s, nil
+	}
+	x, err := f.Expiries()
+	if err != nil {
+		return nil, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.leasedFor == s && maps.EqualFunc(w.leasedWith, x, sameExpiry) {
+		return w.leased, nil
+	}
+	w.leasedFor, w.leasedWith, w.leased = s, x, factory.Overlaid(s, x)
+	return w.leased, nil
+}
+
+func sameExpiry(a, b factory.Expiry) bool {
+	return a.Epoch == b.Epoch && a.Until == b.Until && a.Renewed == b.Renewed && a.Version == b.Version && a.Commit == b.Commit && a.Report == b.Report
 }
 
 type derived struct {
@@ -265,17 +291,36 @@ func (w *headWatch) run() {
 	}
 }
 
-func (h Server) Current() (*factory.State, error) { return h.watch().current() }
+func (h Server) Current() (*factory.State, error) {
+	w := h.watch()
+	s, err := w.current()
+	if err != nil {
+		return s, err
+	}
+	return w.withExpiries(h.Factory, s)
+}
 
 func (h Server) Verified() (*factory.State, error) {
-	return h.watch().view.Verified()
+	w := h.watch()
+	s, err := w.view.Verified()
+	if s == nil {
+		return s, err
+	}
+	leased, lerr := w.withExpiries(h.Factory, s)
+	if lerr != nil {
+		return s, cmp.Or(err, lerr)
+	}
+	return leased, err
 }
 
 func (h Server) WaitHead(ctx context.Context, after uint64, until time.Time) (*factory.State, error) {
 	w := h.watch()
 	s, err := w.current()
-	if err != nil || s.Sequence != after {
+	if err == nil && s.Sequence == after {
+		s, err = w.wait(ctx, after, s, until)
+	}
+	if err != nil {
 		return s, err
 	}
-	return w.wait(ctx, after, s, until)
+	return w.withExpiries(h.Factory, s)
 }
