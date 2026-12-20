@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -14,7 +15,55 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
 )
+
+type follower struct {
+	stop chan struct{}
+	done chan struct{}
+}
+
+func (m *machine) follow(t *testing.T) *follower {
+	t.Helper()
+	f := &follower{stop: make(chan struct{}), done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	moved := make(chan struct{}, 1)
+	go m.store.Follow(ctx, func(r replica.Followed) {
+		if r.Moved {
+			select {
+			case moved <- struct{}{}:
+			default:
+			}
+		}
+	})
+	go func() {
+		defer close(f.done)
+		defer cancel()
+		for {
+			if err := m.d.Sweep(t.Context()); err != nil && t.Context().Err() == nil {
+				m.d.Log.Write([]byte("sweep: " + err.Error() + "\n"))
+			}
+			var due <-chan time.Time
+			if next := m.d.Next(); !next.IsZero() {
+				due = time.After(time.Until(next))
+			}
+			select {
+			case <-f.stop:
+				return
+			case <-t.Context().Done():
+				return
+			case <-moved:
+			case <-due:
+			}
+		}
+	}()
+	return f
+}
+
+func (f *follower) halt() {
+	close(f.stop)
+	<-f.done
+}
 
 func hostLimitHub(t *testing.T, policyMax int) *joinedHub {
 	t.Helper()
