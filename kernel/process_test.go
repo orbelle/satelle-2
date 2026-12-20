@@ -324,9 +324,6 @@ func TestValidateRejectsUnbuiltStations(t *testing.T) {
 	}
 }
 
-// AC4: each unbuilt-station diagnostic (outputs on a worktree station, an
-// unbuilt action) states what satelle serve does: it holds the
-// item once as not-built; it never claims items wait there forever.
 func TestUnbuiltStationConsequenceMatchesServe(t *testing.T) {
 	for name, st := range map[string]Station{
 		"outputs": {Agent: "claude", Role: "dev", Worktree: true, Scope: Scope{Write: []string{"**"}}, Outputs: []string{"plan"}, Next: "done"},

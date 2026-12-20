@@ -155,10 +155,6 @@ func cmpOr(a, b string) string {
 	return b
 }
 
-// DriverHold records that the driver cannot perform the item's station in
-// this build (outputs on a station that cannot attach them, an action not
-// built): one hold with the cause, instead of a wait the
-// driver repeats forever. It reports whether it wrote.
 func (f *Factory) DriverHold(id, station, cause string) (bool, error) {
 	wrote := false
 	now := f.now().UnixMilli()
