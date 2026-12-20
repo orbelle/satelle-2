@@ -524,7 +524,7 @@ func TestAC3ARetryWaitsForAnUnkeptReplyForItsGraceOnItsOwnClockWhateverTimeTheCo
 		if err := x.f.KeepReply(r); err != nil {
 			t.Fatal(err)
 		}
-		started := time.Now()
+		graceOver := time.After(grace)
 		done := make(chan bool, 1)
 		go func() {
 			_, ok := Server{Factory: x.f, ReplyGrace: grace}.keptReply(context.Background(), r)
@@ -532,8 +532,13 @@ func TestAC3ARetryWaitsForAnUnkeptReplyForItsGraceOnItsOwnClockWhateverTimeTheCo
 		}()
 		select {
 		case ok := <-done:
-			if waited := time.Since(started); ok || waited < grace {
-				t.Fatalf("AC3: a commit stamped %v from this hub's clock was rebuilt after %v, not after its grace of %v", skew, waited, grace)
+			if ok {
+				t.Fatalf("AC3: a commit stamped %v from this hub's clock was answered with a kept reply it never had", skew)
+			}
+			select {
+			case <-graceOver:
+			default:
+				t.Fatalf("AC3: a commit stamped %v from this hub's clock was rebuilt before its grace of %v", skew, grace)
 			}
 		case <-time.After(time.Minute):
 			t.Fatalf("AC3: a commit stamped %v from this hub's clock still waits for its reply a minute on, past its grace of %v", skew, grace)

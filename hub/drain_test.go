@@ -155,7 +155,7 @@ func TestAC1AHubGivenSIGTERMAcceptsNoNewRequestFinishesThoseInFlightAndExitsWith
 	}()
 	<-polling
 
-	stopped := time.Now()
+	withinDrain := time.After(drain)
 	if err := syscall.Kill(syscall.Getpid(), syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
@@ -197,8 +197,10 @@ func TestAC1AHubGivenSIGTERMAcceptsNoNewRequestFinishesThoseInFlightAndExitsWith
 	case <-time.After(drain):
 		t.Fatal("AC1: the hub did not exit within its drain time")
 	}
-	if took := time.Since(stopped); took > drain {
-		t.Fatalf("AC1: the hub stopped %s after SIGTERM, beyond its drain time %s", took, drain)
+	select {
+	case <-withinDrain:
+		t.Fatalf("AC1: the hub stopped beyond its drain time %s after SIGTERM", drain)
+	default:
 	}
 }
 
@@ -222,18 +224,21 @@ func TestAC1AHubWhoseRequestOutlivesItsDrainTimeStillExitsWithinIt(t *testing.T)
 		cut <- err
 	}()
 	<-entered
-	stopped := time.Now()
+	drained := time.After(drain)
+	late := time.After(drain + time.Second)
 	cancel()
 	select {
 	case err := <-s.done:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(drain + 2*time.Second):
+	case <-late:
 		t.Fatal("AC1: a request beyond the drain time kept the hub running")
 	}
-	if took := time.Since(stopped); took < drain || took > drain+time.Second {
-		t.Fatalf("AC1: the hub stopped %s after it was told to, its drain time is %s", took, drain)
+	select {
+	case <-drained:
+	default:
+		t.Fatalf("AC1: the hub stopped before its drain time %s with a request in flight", drain)
 	}
 	if err := <-cut; err == nil {
 		t.Fatal("AC1: the request beyond the drain time was answered")
