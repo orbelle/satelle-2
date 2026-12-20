@@ -26,6 +26,7 @@ type DriverReport struct {
 	Pending      uint64          `json:",omitempty"`
 	Checking     []string        `json:",omitempty"`
 	Pressure     *Pressure       `json:",omitempty"`
+	Agents       []ReportedAgent `json:",omitempty"`
 	Programs     map[string]bool `json:",omitempty"`
 	At           int64
 }
@@ -137,7 +138,14 @@ func (r *DriverReport) live(now int64) bool {
 func (s *State) ReportDue(host string, c DriverClaim, now int64) bool {
 	r := s.Drivers[host]
 	return r == nil || c.MaxParallel == nil || r.MaxParallel != *c.MaxParallel || r.MaxReviewers != c.MaxReviewers || r.Ready != c.Ready || r.Admission.shape() != c.Admission.shape() ||
-		r.Pending != c.Pending || !slices.Equal(r.Checking, c.Checking) || !maps.Equal(r.Programs, c.Programs) || now-r.At >= HostReportEvery.Milliseconds()
+		r.Pending != c.Pending || !slices.Equal(r.Checking, c.Checking) || !SameAgents(r.Agents, c.HostAgents) || !maps.Equal(r.Programs, c.Programs) || now-r.At >= HostReportEvery.Milliseconds()
+}
+
+func SameAgents(a, b []ReportedAgent) bool {
+	return slices.EqualFunc(a, b, func(x, y ReportedAgent) bool {
+		return x.Agent == y.Agent && x.Availability == y.Availability && x.Until == y.Until && x.Cause == y.Cause &&
+			slices.Equal(x.InsteadOf, y.InsteadOf) && slices.Equal(x.Items, y.Items) && x.Spend == y.Spend && x.Recovering == y.Recovering
+	})
 }
 
 func (s *State) HostRunsInFlight(now int64) []string {
@@ -199,6 +207,21 @@ func (s *State) Hosts(now int64) []HostLoad {
 	return out
 }
 
+type HostAgents struct {
+	Host   string          `json:"host"`
+	Agents []ReportedAgent `json:"agents"`
+}
+
+func (s *State) WorkerAgents(now int64) []HostAgents {
+	var out []HostAgents
+	for _, host := range slices.Sorted(maps.Keys(s.Drivers)) {
+		if r := s.Drivers[host]; r.live(now) && len(r.Agents) > 0 {
+			out = append(out, HostAgents{Host: host, Agents: slices.Clone(r.Agents)})
+		}
+	}
+	return out
+}
+
 func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 	return f.update(func(s *State) error {
 		if err := s.MayHoldDriverLease(actor); err != nil {
@@ -222,7 +245,7 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 			admission = c.Admission
 		}
 		r := &DriverReport{Host: c.Host, Holder: actor, MaxParallel: limit, MaxReviewers: c.MaxReviewers, Ready: c.Ready, Admission: admission,
-			Pending: c.Pending, Checking: slices.Clone(c.Checking), Pressure: c.Pressure, Programs: maps.Clone(c.Programs), At: f.now().UnixMilli()}
+			Pending: c.Pending, Checking: slices.Clone(c.Checking), Pressure: c.Pressure, Agents: slices.Clone(c.HostAgents), Programs: maps.Clone(c.Programs), At: f.now().UnixMilli()}
 		if s.Drivers == nil {
 			s.Drivers = map[string]*DriverReport{}
 		}
@@ -239,6 +262,9 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		}
 		if c.MaxReviewers > 0 {
 			evidence["max_reviewers"] = c.MaxReviewers
+		}
+		if len(c.HostAgents) > 0 {
+			evidence["agents"] = c.HostAgents
 		}
 		s.record(actor, OpDriverReport, DriverLeaseSubject, "", mustJSON(evidence))
 		return nil
