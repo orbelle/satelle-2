@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -378,5 +380,158 @@ func TestAC2ARetryOfACommandWhoseHubStoppedBeforeKeepingItsReplyIsAnsweredWithAR
 	}
 	if !strings.Contains(rep.Result.Warning, "rebuilt from the ledger") {
 		t.Fatalf("AC2: the rebuilt reply does not say it was rebuilt: %q", rep.Result.Warning)
+	}
+}
+
+type obstructedRecord struct {
+	t     *testing.T
+	path  string
+	aside string
+}
+
+func (o *obstructedRecord) obstruct(ctx context.Context, f *factory.Factory, id string) error {
+	dir := filepath.Join(f.Dir, factory.CommandsDir)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	at, err := f.Head()
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		var rec struct{ Committed factory.Head }
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err == nil && json.Unmarshal(b, &rec) == nil && rec.Committed == at {
+			o.path = filepath.Join(dir, e.Name())
+		}
+	}
+	if o.path == "" {
+		return fmt.Errorf("no command record under %s", dir)
+	}
+	o.aside = o.path + ".aside"
+	if err := os.Rename(o.path, o.aside); err != nil {
+		return err
+	}
+	return os.Mkdir(o.path, 0o700)
+}
+
+func (o *obstructedRecord) clear() {
+	o.t.Helper()
+	if err := os.Remove(o.path); err != nil {
+		o.t.Fatal(err)
+	}
+}
+
+func sendKeyed(t *testing.T, x *driverHub, key string, c Command) (int, Reply) {
+	t.Helper()
+	body, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest("POST", x.srv.URL+"/v1/command", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer b")
+	req.Header.Set("Satelle-Protocol", "2")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(IdempotencyKey, key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var rep Reply
+	_ = json.NewDecoder(resp.Body).Decode(&rep)
+	return resp.StatusCode, rep
+}
+
+func TestAC3AReplyWhoseFirstKeepFailsIsKeptOnItsNextTryAndRepeatedToTheRetry(t *testing.T) {
+	x := newDriverHub(t)
+	o := &obstructedRecord{t: t}
+	pauses, pause := keepReplyPauses, pauseBeforeKeep
+	t.Cleanup(func() { keepReplyPauses, pauseBeforeKeep = pauses, pause })
+	keepReplyPauses = []time.Duration{0, time.Millisecond}
+	tries := 0
+	pauseBeforeKeep = func(d time.Duration) {
+		tries++
+		if d > 0 {
+			o.clear()
+		}
+	}
+	x.srv.Close()
+	x.srv = httptest.NewServer(Server{Factory: x.f, Auth: x.auth, Intake: o.obstruct, ReplyGrace: time.Minute})
+	id := raisedStory(t, x)
+	tries = 0
+	confirm := Command{Op: factory.OpStoryConfirm, Item: id, Origin: factory.Origin{Host: "nuc"}}
+	code, first := sendKeyed(t, x, "keep-retried", confirm)
+	if code != 200 || first.Result == nil || first.Committed == nil {
+		t.Fatalf("AC3: the confirm failed: %d %+v", code, first)
+	}
+	if tries != 2 || first.Result.Warning != "" {
+		t.Fatalf("AC3: a keep that failed once was not kept on its next try: %d tries, warning %q", tries, first.Result.Warning)
+	}
+	code, again := sendKeyed(t, x, "keep-retried", confirm)
+	if code != 200 || !again.Replayed || again.Committed == nil || *again.Committed != *first.Committed || head(t, x.f) != first.Committed.Seq {
+		t.Fatalf("AC3: the retry does not name the confirm's one commit: %d %+v", code, again)
+	}
+	if again.Result == nil || again.Result.ID != id || again.Result.Item == nil || again.Result.Item.Station != "code" || again.Result.Warning != "" {
+		t.Fatalf("AC3: the retry is not answered with the kept reply: %+v", again.Result)
+	}
+}
+
+func TestAC3AReplyThatCannotBeKeptSaysSoAndItsRetryIsRebuiltFromItsOneCommit(t *testing.T) {
+	x := newDriverHub(t)
+	o := &obstructedRecord{t: t}
+	pauses := keepReplyPauses
+	t.Cleanup(func() { keepReplyPauses = pauses })
+	keepReplyPauses = []time.Duration{0, time.Millisecond}
+	x.srv.Close()
+	x.srv = httptest.NewServer(Server{Factory: x.f, Auth: x.auth, Intake: o.obstruct, ReplyGrace: 50 * time.Millisecond})
+	id := raisedStory(t, x)
+	confirm := Command{Op: factory.OpStoryConfirm, Item: id, Origin: factory.Origin{Host: "nuc"}}
+	code, first := sendKeyed(t, x, "keep-failed", confirm)
+	if code != 200 || first.Result == nil || first.Committed == nil || first.Result.ID != id {
+		t.Fatalf("AC3: a confirm whose reply could not be kept failed: %d %+v", code, first)
+	}
+	if !strings.Contains(first.Result.Warning, "kept no reply to repeat") {
+		t.Fatalf("AC3: a reply the hub could not keep does not say so: %q", first.Result.Warning)
+	}
+	o.clear()
+	if err := os.Rename(o.aside, o.path); err != nil {
+		t.Fatal(err)
+	}
+	code, again := sendKeyed(t, x, "keep-failed", confirm)
+	if code != 200 || !again.Replayed || again.Committed == nil || *again.Committed != *first.Committed || head(t, x.f) != first.Committed.Seq {
+		t.Fatalf("AC3: the retry of a confirm with no kept reply does not name its one commit: %d %+v", code, again)
+	}
+	if again.Result == nil || again.Result.ID != id || !strings.Contains(again.Result.Warning, "rebuilt from the ledger") {
+		t.Fatalf("AC3: the retry is not rebuilt from the ledger: %+v", again.Result)
+	}
+}
+
+func TestAC3ARetryWaitsForAnUnkeptReplyForItsGraceOnItsOwnClockWhateverTimeTheCommittingHubStamped(t *testing.T) {
+	x := newDriverHub(t)
+	const grace = 200 * time.Millisecond
+	for _, skew := range []time.Duration{-time.Hour, time.Hour} {
+		r := factory.CommandRequest{Hub: "hub-a", Actor: "bob", Key: fmt.Sprintf("skewed-%d", skew/time.Hour), Committed: factory.Head{Seq: 1}, At: time.Now().Add(skew)}
+		if err := x.f.KeepReply(r); err != nil {
+			t.Fatal(err)
+		}
+		started := time.Now()
+		done := make(chan bool, 1)
+		go func() {
+			_, ok := Server{Factory: x.f, ReplyGrace: grace}.keptReply(context.Background(), r)
+			done <- ok
+		}()
+		select {
+		case ok := <-done:
+			if waited := time.Since(started); ok || waited < grace {
+				t.Fatalf("AC3: a commit stamped %v from this hub's clock was rebuilt after %v, not after its grace of %v", skew, waited, grace)
+			}
+		case <-time.After(time.Minute):
+			t.Fatalf("AC3: a commit stamped %v from this hub's clock still waits for its reply a minute on, past its grace of %v", skew, grace)
+		}
 	}
 }

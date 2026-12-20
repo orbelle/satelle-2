@@ -171,10 +171,6 @@ func newCommandKey() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-// authorized makes one /v1 request. With a sign-in credential, HTTP 401 refreshes
-// the credential once (under the hubs.toml.lock sibling lock, using a pair
-// another process already rotated) and retries the request once, long
-// polls included. A body is resent only if it can be rewound.
 func (c *Client) authorized(ctx context.Context, method, path string, body io.Reader, blob *[]byte) (Reply, error) {
 	token := c.bearer()
 	var start int64

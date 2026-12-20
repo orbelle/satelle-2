@@ -567,10 +567,12 @@ const replyPoll = 25 * time.Millisecond
 
 var keepReplyPauses = []time.Duration{0, 50 * time.Millisecond, 200 * time.Millisecond}
 
+var pauseBeforeKeep = time.Sleep
+
 func keepReply(f *factory.Factory, r factory.CommandRequest) error {
 	var err error
 	for _, pause := range keepReplyPauses {
-		time.Sleep(pause)
+		pauseBeforeKeep(pause)
 		if err = f.KeepReply(r); err == nil {
 			return nil
 		}
@@ -579,13 +581,13 @@ func keepReply(f *factory.Factory, r factory.CommandRequest) error {
 }
 
 func (h Server) keptReply(ctx context.Context, r factory.CommandRequest) (Result, bool) {
-	grace := cmp.Or(h.ReplyGrace, DefaultReplyGrace)
+	deadline := time.Now().Add(cmp.Or(h.ReplyGrace, DefaultReplyGrace))
 	for {
 		var kept Result
 		if len(r.Reply) > 0 && json.Unmarshal(r.Reply, &kept) == nil {
 			return kept, true
 		}
-		if time.Since(r.At) >= grace {
+		if !time.Now().Before(deadline) {
 			return Result{}, false
 		}
 		select {
