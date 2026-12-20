@@ -41,16 +41,55 @@ func ParseSessionName(name string) (string, uint64, bool) {
 
 var readTools = map[string]bool{"Read": true, "Grep": true, "Glob": true, "NotebookRead": true, "LS": true}
 
+var searchTools = map[string]bool{"Grep": true, "Glob": true, "LS": true}
+
 func (h *handler) readTarget() (string, error) {
 	var ti struct {
 		FilePath     string `json:"file_path"`
 		NotebookPath string `json:"notebook_path"`
 		Path         string `json:"path"`
+		Pattern      string `json:"pattern"`
 	}
 	if err := json.Unmarshal(h.in.ToolInput, &ti); err != nil {
 		return "", err
 	}
-	return firstNonEmpty(ti.FilePath, ti.NotebookPath, ti.Path), nil
+	if !searchTools[h.in.ToolName] {
+		return absUnder(h.in.Cwd, firstNonEmpty(ti.FilePath, ti.NotebookPath, ti.Path)), nil
+	}
+	root := absUnder(h.in.Cwd, ti.Path)
+	if h.in.ToolName == "Glob" {
+		root = absUnder(root, globRoot(ti.Pattern))
+	}
+	return root, nil
+}
+
+func absUnder(dir, p string) string {
+	if p == "" || filepath.IsAbs(p) {
+		return firstNonEmpty(p, dir)
+	}
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, p)
+}
+
+func globRoot(pattern string) string {
+	parts := strings.Split(filepath.ToSlash(pattern), "/")
+	fixed := []string{}
+	for _, p := range parts {
+		if strings.ContainsAny(p, "*?[{\\") {
+			break
+		}
+		fixed = append(fixed, p)
+	}
+	if len(fixed) == 0 {
+		return ""
+	}
+	root := strings.Join(fixed, "/")
+	if root == "" {
+		root = "/"
+	}
+	return filepath.FromSlash(root)
 }
 
 func OutsideSession(runtimeDir, item string, epoch uint64, target string) *Refusal {
@@ -59,25 +98,28 @@ func OutsideSession(runtimeDir, item string, epoch uint64, target string) *Refus
 	}
 	runtimeDir = resolveExisting(runtimeDir)
 	target = resolveExisting(target)
-	if !inside(runtimeDir, target) {
-		return nil
-	}
 	own := resolveExisting(SessionDir(runtimeDir, item, epoch))
-	if inside(own, target) {
-		return nil
+	instead := fmt.Sprintf("read your own session directory %s, or ask Satelle (satelle show, satelle context) for what the kernel holds.", own)
+	switch {
+	case inside(runtimeDir, target):
+		if inside(own, target) {
+			return nil
+		}
+		return &Refusal{RuleOutsideSession,
+			"A session reads only its own session directory under .satelle/runtime; other sessions' context, logs, drafts and the factory's state are not its context.",
+			target, instead}
+	case inside(target, runtimeDir):
+		return &Refusal{RuleOutsideSession,
+			fmt.Sprintf("A search rooted at %s reaches into .satelle/runtime (%s), where a session reads only its own session directory; other sessions' context, logs, drafts and the factory's state are not its context.", target, runtimeDir),
+			target, instead + " Search a directory that does not hold .satelle/runtime."}
 	}
-	return &Refusal{RuleOutsideSession,
-		"A session reads only its own session directory under .satelle/runtime; other sessions' context, logs, drafts and the factory's state are not its context.",
-		target, fmt.Sprintf("read your own session directory %s, or ask Satelle (satelle show, satelle context) for what the kernel holds.", own)}
+	return nil
 }
 
 func (h *handler) readOutsideSession() ([]byte, error) {
 	target, err := h.readTarget()
 	if err != nil || target == "" {
 		return nil, err
-	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(h.in.Cwd, target)
 	}
 	r := OutsideSession(h.runtime(), h.Launch.Item, h.Launch.Epoch, target)
 	if r == nil {

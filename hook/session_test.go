@@ -104,3 +104,75 @@ func TestSessionDirParseSessionNameRoundTrips(t *testing.T) {
 		}
 	}
 }
+
+func search(tool string, input map[string]any, cwd string) map[string]any {
+	return map[string]any{"tool_name": tool, "tool_input": input, "cwd": cwd}
+}
+
+func TestSessionDirAC2ASearchReachingRuntimeOutsideTheSessionDirectoryIsRecordedAsWouldRefuse(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	r.setModes("observe", "")
+	r.env.Launch = Launch{Item: "sto_a", Epoch: 2}
+	runtime := filepath.Join(r.project, "runtime")
+	own := SessionDir(runtime, "sto_a", 2)
+	write(t, filepath.Join(own, SessionContextFile), "mine\n")
+	write(t, filepath.Join(SessionDir(runtime, "sto_b", 1), SessionLogFile), "theirs\n")
+	src := filepath.Join(r.root, "src")
+	write(t, filepath.Join(src, "a.go"), "package a\n")
+
+	allowed := []map[string]any{
+		search("Grep", map[string]any{"pattern": "x"}, src),
+		search("Grep", map[string]any{"pattern": "x", "path": "src"}, r.root),
+		search("Glob", map[string]any{"pattern": "**/*.go"}, src),
+		search("Glob", map[string]any{"pattern": "src/**/*.go"}, r.root),
+		search("Glob", map[string]any{"pattern": own + "/*.md"}, src),
+		search("Grep", map[string]any{"pattern": "x"}, own),
+	}
+	for _, in := range allowed {
+		if out := r.run("PreToolUse", "s1", in); len(out) != 0 {
+			t.Fatalf("AC2: %v printed %s", in, out)
+		}
+	}
+	if ev := r.events(factory.OpWouldRefuse); len(ev) != 0 {
+		t.Fatalf("AC2: allowed searches were recorded: %+v", ev)
+	}
+
+	refused := []map[string]any{
+		search("Grep", map[string]any{"pattern": "x", "path": r.project}, src),
+		search("Grep", map[string]any{"pattern": "x", "path": r.root, "glob": "*.log"}, src),
+		search("Grep", map[string]any{"pattern": "x"}, r.root),
+		search("Grep", map[string]any{"pattern": "x"}, filepath.Join(runtime, SessionsDir)),
+		search("Glob", map[string]any{"pattern": runtime + "/**/session.log"}, src),
+		search("Glob", map[string]any{"pattern": ".satelle/runtime/sessions/*/session.log"}, r.root),
+		search("Glob", map[string]any{"pattern": "**/session.log"}, r.root),
+		search("LS", map[string]any{}, runtime),
+	}
+	for _, in := range refused {
+		if out := r.run("PreToolUse", "s1", in); len(out) != 0 {
+			t.Fatalf("AC2: observe printed %s for %v", out, in)
+		}
+	}
+	ev := r.events(factory.OpWouldRefuse)
+	if len(ev) != len(refused) {
+		t.Fatalf("AC2: want %d would_refuse, got %d: %+v", len(refused), len(ev), ev)
+	}
+	for _, e := range ev {
+		if e.Subject != "sto_a" || !strings.Contains(e.Evidence, `"rule":"`+RuleOutsideSession+`"`) {
+			t.Errorf("AC2: would_refuse %s: %s", e.Subject, e.Evidence)
+		}
+	}
+}
+
+func TestSessionDirAC2EnforceRefusesASearchRootedAboveRuntimeNamingTheRule(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	r.setModes("enforce", "")
+	r.env.Launch = Launch{Item: "sto_a", Epoch: 1}
+	reason := deny(t, r.run("PreToolUse", "s1", search("Grep", map[string]any{"pattern": "x", "path": r.project}, r.root)))
+	for _, want := range []string{"refused this read", "rule " + RuleOutsideSession, ".satelle/runtime"} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("AC2: the refusal lacks %q: %s", want, reason)
+		}
+	}
+}

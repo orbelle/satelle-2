@@ -2,9 +2,11 @@ package driver
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 
+	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hook"
 )
@@ -64,19 +66,68 @@ func (d *Driver) sweepSessions(_ context.Context, step sweepStep) {
 	}
 }
 
+type sessionLogRead struct {
+	data     []byte
+	size     int64
+	withheld string
+}
+
+func readSessionLog(path string) (sessionLogRead, error) {
+	fi, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return sessionLogRead{}, nil
+	}
+	if err != nil {
+		return sessionLogRead{}, err
+	}
+	if !fi.Mode().IsRegular() {
+		return sessionLogRead{withheld: "session.log is not a regular file (" + fi.Mode().Type().String() + "); its target is not the session's log"}, nil
+	}
+	if !singleLink(fi) {
+		return sessionLogRead{withheld: "session.log has other hard links; its content is not only the session's log"}, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return sessionLogRead{}, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return sessionLogRead{}, err
+	}
+	if !os.SameFile(fi, st) {
+		return sessionLogRead{withheld: "session.log was replaced while it was read"}, nil
+	}
+	size := st.Size()
+	if size > blobstore.MaxSize {
+		if _, err := f.Seek(size-blobstore.MaxSize, io.SeekStart); err != nil {
+			return sessionLogRead{}, err
+		}
+	}
+	data, err := io.ReadAll(io.LimitReader(f, blobstore.MaxSize))
+	if err != nil {
+		return sessionLogRead{}, err
+	}
+	return sessionLogRead{data: data, size: size}, nil
+}
+
 func (d *Driver) retireSession(id string, epoch uint64, dir string) (fenced bool) {
 	name := hook.SessionName(id, epoch)
-	log, err := os.ReadFile(filepath.Join(dir, hook.SessionLogFile))
-	if err != nil && !os.IsNotExist(err) {
+	read, err := readSessionLog(filepath.Join(dir, hook.SessionLogFile))
+	if err != nil {
 		d.logf("%s: session %s: its log cannot be read: %v", id, name, err)
 		return false
 	}
-	digest, err := d.primaryLedger().PutBlob(log)
+	if read.withheld != "" {
+		d.logf("%s: session %s: its log is withheld: %s", id, name, read.withheld)
+	}
+	digest, err := d.primaryLedger().PutBlob(read.data)
 	if err != nil {
 		d.logf("%s: session %s: its log cannot be stored: %v", id, name, err)
 		return false
 	}
-	err = d.primaryLedger().RecordSessionLog(id, factory.SessionLog{Session: name, Epoch: epoch, Log: digest, Bytes: len(log)})
+	err = d.primaryLedger().RecordSessionLog(id, factory.SessionLog{Session: name, Epoch: epoch, Log: digest, Bytes: int(read.size),
+		Dropped: read.size - int64(len(read.data)), Withheld: read.withheld})
 	if d.fencedOut(err) {
 		return true
 	}

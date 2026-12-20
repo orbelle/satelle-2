@@ -9,10 +9,12 @@ import (
 const OpSessionLogStored = "session.log.stored"
 
 type SessionLog struct {
-	Session string `json:"session"`
-	Epoch   uint64 `json:"epoch"`
-	Log     string `json:"log"`
-	Bytes   int    `json:"bytes"`
+	Session  string `json:"session"`
+	Epoch    uint64 `json:"epoch"`
+	Log      string `json:"log"`
+	Bytes    int    `json:"bytes"`
+	Dropped  int64  `json:"dropped,omitempty"`
+	Withheld string `json:"withheld,omitempty"`
 }
 
 func (s *State) SessionLogOf(id string, epoch uint64) (SessionLog, bool) {

@@ -40,8 +40,8 @@ func BriefFor(pol *policy.Policy, s *factory.State, control string, blob func(st
 }
 
 func previousLogTail(s *factory.State, blob func(string) ([]byte, error), runtimeDir, id string, epoch uint64) string {
-	if t := logTail(filepath.Join(hook.SessionDir(runtimeDir, id, epoch), hook.SessionLogFile)); t != "" {
-		return t
+	if r, err := readSessionLog(filepath.Join(hook.SessionDir(runtimeDir, id, epoch), hook.SessionLogFile)); err == nil && len(r.data) > 0 {
+		return tail(string(r.data), 40, 4096)
 	}
 	l, ok := s.SessionLogOf(id, epoch)
 	if !ok || blob == nil {

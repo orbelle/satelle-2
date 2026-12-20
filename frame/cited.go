@@ -58,6 +58,11 @@ func Cited(e factory.Event) []Citation {
 				c.result("results.", r)
 			}
 		}
+	case factory.OpSessionLogStored:
+		var l factory.SessionLog
+		if json.Unmarshal(raw, &l) == nil {
+			c.add(l.Log, "log", "")
+		}
 	case OpPolicyApply:
 		var p struct {
 			Tree string `json:"tree"`
