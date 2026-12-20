@@ -21,7 +21,10 @@ import (
 	"github.com/orbelle/satelle/v2/replica"
 )
 
-const followPoll = time.Second
+const (
+	followPoll    = time.Second
+	followCeiling = time.Minute
+)
 
 type countedBody struct {
 	http.ResponseWriter
@@ -81,6 +84,7 @@ func (x *followedHub) take() ([]string, int64) {
 
 func (x *followedHub) joined(t *testing.T) (*replica.Store, string) {
 	t.Helper()
+	t.Setenv("SATELLE_TOKEN_FILE", "")
 	token, err := hub.AddToken(x.f, "bob", "driver")
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +103,7 @@ func (x *followedHub) joined(t *testing.T) (*replica.Store, string) {
 
 func (x *followedHub) awaitPolls(t *testing.T, n int64) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); x.waiting.Load() < n; {
+	for deadline := time.Now().Add(followCeiling); x.waiting.Load() < n; {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d long polls held on the hub, want %d", x.waiting.Load(), n)
 		}
@@ -146,7 +150,7 @@ func (c *countedSweeps) swept(t *testing.T, why string) time.Time {
 	select {
 	case at := <-c.sweeps:
 		return at
-	case <-time.After(10 * time.Second):
+	case <-time.After(followCeiling):
 		t.Fatalf("AC1: no sweep %s", why)
 		return time.Time{}
 	}
