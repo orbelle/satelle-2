@@ -215,8 +215,8 @@ func TestOpenLimitSupersedingRaises(t *testing.T) {
 	if _, err := f.NewStory("coder", missing); err == nil || !strings.Contains(err.Error(), "no story sto_00000000") {
 		t.Fatalf("superseding a missing story: %v", err)
 	}
-	if err := f.CancelStory("bob", old, "replaced", r.ID); err != nil {
-		t.Fatal(err)
+	if s, err := f.Snapshot(); err != nil || !s.Items[old].Cancelled || s.SupersededBy(old) != r.ID {
+		t.Fatalf("the superseded story %s was not cancelled by %s: %v", old, r.ID, err)
 	}
 	finished := flowStory(t, "d.md", "d", "")
 	finished.Superseding = old

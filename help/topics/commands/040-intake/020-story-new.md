@@ -7,4 +7,6 @@
                                                    (origin = "improvement" alike); --follow-up-of ID (in an agent
                                                    session, the leased story by default) records follow_up_of and
                                                    the tag follow-up-of:ID; every raised story waits unconfirmed
-                                                   in the inbox until satelle story confirm
+                                                   in the inbox until satelle story confirm; --superseding ID
+                                                   cancels open story ID, superseded by the new one, in the same
+                                                   commit, and is refused while ID runs under a live lease
