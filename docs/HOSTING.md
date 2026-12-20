@@ -668,7 +668,12 @@ volume for the record of the factory:
   two factories is two bindings, two people, with separate grants. A
   device request is decided only by a person bound in the factory it asks
   for, and a lease credential is minted only from that factory's device
-  grant. A browser session proves the account alone: a factory's pages
+  grant. Whether the approver may approve (role owner in that factory, for
+  an agent principal) is checked once, at approval: a device grant approved
+  by an owner later removed keeps working until it expires (30 days) or is
+  revoked (`satelle hub grants rm`), as a single factory has always behaved.
+  Removing an owner should therefore revoke the device grants they approved;
+  signed tokens will check the approver again at each refresh. A browser session proves the account alone: a factory's pages
   serve it only where the account is bound, as the principal it is bound
   to there, and an MCP grant acts in each factory it names as the
   account's principal there. `/v1/grants` and `/v1/members` list and
@@ -716,7 +721,14 @@ volume for the record of the factory:
   is not recorded (`cleared`). A command authenticated by a token naming no
   host and naming none itself records no host, never the hub machine's
   name. The driver's host and the host `hub retire` names are checked only
-  against a token that names a host. Today
+  against a token that names a host.
+  Exit test for turning enforcement on: over one working day, on every
+  machine, `satelle_origin_mismatch_total` must not rise for outcome
+  `recorded` or `unvouched` on any factory. Rerun `satelle login` (or
+  `satelle login --device`) on each host the log names until it doesn't.
+  Only then set `SATELLE_SERVER_ENFORCE_ORIGIN=1`. After that, a rise in
+  `refused` is a host to sign in again and `cleared` a person signed in
+  without a host label, neither refused. Today
   only a lease credential carries a session: other tokens name none, so
   the session their commands send is not yet verified (the session keys of
   the split design, section 7, close that). A token file names no host,
