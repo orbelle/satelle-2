@@ -732,6 +732,15 @@ func (d *Driver) sweep(ctx context.Context) error {
 		if factory.TrainStation(flow, st) {
 			continue // the train's (train.go)
 		}
+		if s.AtDependencyStart(it) {
+			blocked := s.DependencyBlockOf(it.ID).Blocked()
+			if primary && (blocked || it.WaitsForDependencies()) {
+				d.dependencies(it)
+			}
+			if blocked {
+				continue
+			}
+		}
 		_, presented := s.PresentedRevision(it.ID)
 		judged := judgeStation(&pol.Process, st)
 		unattachable := len(st.Outputs) > 0 && !st.PresentsRecords()
@@ -965,6 +974,22 @@ func (d *Driver) hold(it *factory.Item, cause string) {
 		d.logf("%s: hold at %s: %v", it.ID, it.Station, err)
 	case wrote:
 		d.logf("%s: held at %s: %s", it.ID, it.Station, cause)
+	}
+}
+
+func (d *Driver) dependencies(it *factory.Item) {
+	b, err := d.primaryLedger().RecordDependencies(it.ID)
+	switch {
+	case d.fencedOut(err):
+	case err != nil:
+		d.logf("%s: dependencies at %s: %v", it.ID, it.Station, err)
+	case !b.Wrote:
+	case b.Cancelled != "":
+		d.logf("%s: held at %s: it depends on %s, which was cancelled", it.ID, it.Station, b.Cancelled)
+	case len(b.WaitsFor) > 0:
+		d.logf("%s: waits at %s: %s", it.ID, it.Station, factory.DependencyWaitCause(b.WaitsFor))
+	default:
+		d.logf("%s: its dependencies are done", it.ID)
 	}
 }
 

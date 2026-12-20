@@ -94,7 +94,8 @@ type CheckWait struct {
 	Since                                      time.Time
 	// Slots is the resource a queue wait waits on and its busy slots, as
 	// the wait's first result recorded them.
-	Slots *Slots `json:",omitempty"`
+	Slots    *Slots   `json:",omitempty"`
+	WaitsFor []string `json:",omitempty"`
 }
 
 // Reason says why the item waits: the gate (none for a driver wait), the

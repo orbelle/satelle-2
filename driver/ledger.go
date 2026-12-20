@@ -44,6 +44,7 @@ type Ledger interface {
 	RecordStoryFileRemoved(id, path string) error
 	RecordSessionLog(id string, l factory.SessionLog) error
 	RecordFlowLimits(id string) ([]factory.FlowBreach, error)
+	RecordDependencies(id string) (factory.DependencyBlock, error)
 	RecordDriverUpdated(u factory.DriverUpdated) error
 	RecordCheckRun(r factory.CheckRun) (bool, error)
 	RecordImprovement(id string, rep factory.ImprovementReport) (factory.ImprovementOutcome, error)

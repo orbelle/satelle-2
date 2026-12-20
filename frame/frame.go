@@ -380,6 +380,7 @@ type Story struct {
 	Progress    float64  `json:"progress"`
 	Who         *Who     `json:"who"`
 	Waiting     *string  `json:"waiting"`
+	WaitsFor    []string `json:"waits_for,omitempty"`
 	WouldRefuse int      `json:"would_refuse"`
 	// Tags, Category and Criteria (the number of acceptance criteria, AC1
 	// to AC<n>) come from the story file and its kind's shape.
@@ -1004,6 +1005,7 @@ func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Tim
 		if w := it.CheckWait; w != nil {
 			reason := w.Reason()
 			st.Waiting = &reason
+			st.WaitsFor = slices.Clone(w.WaitsFor)
 		}
 	}
 	if live(it, now) && st.State != Done && st.State != Cancelled {
