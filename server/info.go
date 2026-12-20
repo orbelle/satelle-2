@@ -7,7 +7,10 @@ import (
 	"github.com/orbelle/satelle/v2/server/web"
 )
 
-const InfoPath = "/v1/info"
+const (
+	InfoPath = "/v1/info"
+	HubName  = "satelle-hub"
+)
 
 type Info struct {
 	Name    string `json:"name"`
@@ -15,8 +18,8 @@ type Info struct {
 	Commit  string `json:"commit,omitempty"`
 }
 
-func serveInfo(b web.Build) http.HandlerFunc {
-	body, _ := json.Marshal(Info{Name: web.ServerName, Version: b.Version, Commit: b.Commit})
+func serveInfo(name string, b web.Build) http.HandlerFunc {
+	body, _ := json.Marshal(Info{Name: name, Version: b.Version, Commit: b.Commit})
 	body = append(body, '\n')
 	return func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
