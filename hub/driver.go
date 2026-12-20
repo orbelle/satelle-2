@@ -11,7 +11,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-const CommandSet = 4
+const CommandSet = 5
 
 const (
 	OpDriverHold         = "driver.hold"
@@ -34,6 +34,7 @@ const (
 	OpReconcile          = "item.reconcile"
 	OpApplyOverdue       = "policy.apply-overdue"
 	OpApplyDrop          = "policy.apply-drop"
+	OpApplyPending       = "policy.apply-pending"
 	OpStoryFileRemoved   = factory.OpStoryFileRemoved
 	OpDriverUpdated      = factory.OpDriverUpdated
 	OpImprovementFinding = factory.OpImprovementFinding
@@ -48,7 +49,7 @@ const (
 
 var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
 	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
-	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpStoryFileRemoved, OpDriverUpdated,
+	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpApplyPending, OpStoryFileRemoved, OpDriverUpdated,
 	OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest, OpFlowLimit, OpCheckRun}
 
 type Act struct {
@@ -84,6 +85,44 @@ type Act struct {
 	Usage        *factory.Usage                   `json:"usage,omitempty"`
 	Ended        *factory.Ended                   `json:"ended,omitempty"`
 	CheckRun     *factory.CheckRun                `json:"check_run,omitempty"`
+}
+
+type PendingRefusal struct {
+	Why       string `json:"why"`
+	Unchanged bool   `json:"unchanged,omitempty"`
+	Gone      bool   `json:"gone,omitempty"`
+}
+
+func refusedPending(err error) *PendingRefusal {
+	switch {
+	case errors.Is(err, factory.ErrNoPendingApply):
+		return &PendingRefusal{Why: err.Error(), Gone: true}
+	case errors.Is(err, factory.ErrPendingRefused):
+		return &PendingRefusal{Why: err.Error(), Unchanged: errors.Is(err, factory.ErrPolicyUnchanged)}
+	}
+	return nil
+}
+
+func (c Command) applyPending(f factory.Factory) (r Result, err error) {
+	if c.Tree == "" {
+		return r, fmt.Errorf("%s: a pending policy apply from a joined driver needs the policy tree it uploaded", c.Op)
+	}
+	report, err := f.ApplyPending(uploadedPolicy(f, c.checkout, c))
+	if r.Refused = refusedPending(err); r.Refused != nil {
+		return r, nil
+	}
+	r.Applied = &report
+	return r, err
+}
+
+func (r *PendingRefusal) Err() error {
+	switch {
+	case r.Gone:
+		return factory.ErrNoPendingApply
+	case r.Unchanged:
+		return factory.RefusedPending(factory.ErrPolicyUnchanged)
+	}
+	return factory.RefusedPending(errors.New(r.Why))
 }
 
 func (c Command) DriverCommand() bool {
@@ -122,6 +161,9 @@ func Declare(results []factory.CheckResult, declared map[string]kernel.Unavailab
 }
 
 func (c Command) needs() int {
+	if c.Op == OpApplyPending {
+		return 5
+	}
 	if c.Op == OpObserveBatch {
 		return 4
 	}
@@ -241,6 +283,8 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 		r.Wrote, err = f.RecordApplyOverdue(a.Seq, a.Limit, a.Cause)
 	case OpApplyDrop:
 		err = f.DropPendingApply(a.Seq, a.Cause)
+	case OpApplyPending:
+		return c.applyPending(f)
 	case OpStoryFileRemoved:
 		err = f.RecordStoryFileRemoved(id, a.Path)
 	case OpDriverUpdated:
@@ -298,7 +342,7 @@ func (c Command) driverFence(s *factory.State, actor string, now time.Time) erro
 	}
 	it := s.Items[c.Item]
 	switch c.Op {
-	case OpApplyOverdue, OpApplyDrop, OpDriverUpdated, OpCheckRun:
+	case OpApplyOverdue, OpApplyDrop, OpApplyPending, OpDriverUpdated, OpCheckRun:
 		return nil
 	case OpRecovered, OpProbeUnavailable:
 		if it == nil {

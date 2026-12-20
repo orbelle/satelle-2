@@ -31,6 +31,8 @@ func (e pendingRefusedError) Unwrap() error { return e.err }
 
 func (pendingRefusedError) Is(target error) bool { return target == ErrPendingRefused }
 
+func RefusedPending(err error) error { return pendingRefusedError{err} }
+
 type PendingApply struct {
 	Revision string
 	Branch   string

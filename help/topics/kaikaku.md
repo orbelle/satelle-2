@@ -55,7 +55,12 @@ changes nothing live: hooks and gates read the applied revision with git show.
   andon.apply_overdue naming them, status shows the apply overdue, and it keeps waiting; an owner withdraws the
   pending apply with satelle policy apply --cancel [--why REASON] (policy.pending.cancel) and gate runs resume. A
   source that cannot be read, or a story still in the way when the driver tries, leaves it pending for the next
-  sweep; only a revision the apply refuses (or one already applied) drops it, with the reason.
+  sweep; only a revision the apply refuses (or one already applied) drops it, with the reason. The driver that
+  applies is the one holding the driver lease, a joined serve as much as a local one: it reads the revision from
+  its control checkout, fetching it from origin first when the checkout lacks it or its main tip is behind, and
+  a joined serve uploads that policy to the hub with policy.apply-pending (command set 5). A revision it cannot
+  fetch keeps the apply waiting, named in the log and in the overdue andon. The other hosts fetch the applied
+  revision at their next sweep and run gates under it.
 
 - Generated harness files: .claude/settings.json and .satelle/harness/claude.manifest are generated from the
   policy and tracked, so they belong to the change that changes the policy. The order of a policy change is:

@@ -413,9 +413,7 @@ func (s *Store) applyRemote(actor, item string, epoch uint64, branch string, whe
 		return report, err
 	}
 	report.Revision = rev
-	// A joined store lives at <control>/.satelle/runtime.
-	repo := filepath.Dir(filepath.Dir(s.remote.dir))
-	files, sha, err := policy.RevisionFiles(repo, rev)
+	files, sha, err := policy.RevisionFiles(s.controlCheckout(), rev)
 	if err != nil {
 		return report, err
 	}
@@ -432,6 +430,10 @@ func (s *Store) applyRemote(actor, item string, epoch uint64, branch string, whe
 		return report, errors.New("missing apply report")
 	}
 	return *r.Applied, nil
+}
+
+func (s *Store) controlCheckout() string {
+	return filepath.Dir(filepath.Dir(s.remote.dir))
 }
 
 func (s *Store) ApplyFromStation(actor, item string, epoch uint64, branch string, load factory.PolicySource) (factory.ApplyReport, error) {
