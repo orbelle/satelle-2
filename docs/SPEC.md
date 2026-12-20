@@ -6,6 +6,8 @@ Satelle is a quality system: the process is itself work, reviewed and improved a
 
 Satelle is the kernel. It implements the operator's workflow as the operator determines it. Satelle adds flavour, not content. The second Kernel statement is the test of this.
 
+BDD, Jidoka, Kaizen and Kaikaku are the flavour. They are the kernel's own principles, the sections below state them, and they hold in every factory. The operator's content is added to them and does not switch them off.
+
 Every statement below is a behaviour that a test or a gate can show to hold. A statement that names a mechanism, a storage layout, a product or a number is design and does not belong here. Design lives with the stories and the code, and is free to change.
 
 ## Kernel
@@ -51,6 +53,7 @@ Every statement below is a behaviour that a test or a gate can show to hold. A s
 
 - Given a member's main, then it changes only by a landing, and a change lands only at the exact revision whose gates passed.
 - Given a release, then it is made only from a revision that passed the integration tests at the size of a working factory.
+- Given a change that passed its gates and its review by another model family, then an agent approves it and it lands with no person's approval, unless the operator's risk rule for that change asks for a person.
 
 ## Durable workers
 
@@ -69,6 +72,11 @@ Every statement below is a behaviour that a test or a gate can show to hold. A s
 
 - Given Satelle's code or Markdown, then it carries no comments; names, tests and the text carry the meaning.
 - Given text that Satelle or a factory hands to an agent, then it states facts and the behaviour required, never a standing instruction; what an agent may not do is refused by the kernel or held by a gate.
+- Given the text a factory hands to an agent at the start of a session, then its size is reported, and it stays within the limit the operator set.
+- Given a principle, skill, gate, station or command that no story used over the review period, then the review reports it for removal.
+- Given a change that adds a principle, skill, gate, station or command, then it names the SPEC statement it serves and what it replaces or why nothing existing serves.
+- Given text that Satelle or a factory hands to an agent, then each part states a fact of this factory that the agent cannot know, or a correction where this factory differs from common practice; a part that restates common practice is reported for removal.
+- Given a need that a long-established, widely used tool already meets, then Satelle uses that tool and adds no mechanism of its own.
 
 ## Improving on v1
 
