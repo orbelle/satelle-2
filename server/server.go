@@ -280,6 +280,113 @@ func New(cfg Config) (_ *Server, err error) {
 			return nil, err
 		}
 	}
+	a, err := assemble(cfg, logger, base, true)
+	if err != nil {
+		return nil, err
+	}
+	srv, f, claim, store, reads, pages := a.srv, a.factory, a.claim, a.srv.Store, a.pages.hub, a.pages
+	defer func() {
+		if err != nil {
+			srv.Close()
+		}
+	}()
+	ledger := func() (kernel.Authority, error) {
+		s, err := reads.Current()
+		if err != nil {
+			return nil, err
+		}
+		return s.Authority, nil
+	}
+	lease := func(item string) (*factory.Lease, time.Time, error) {
+		s, err := reads.Current()
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		now := f.Now()
+		if it := s.Items[item]; it != nil && it.Lease != nil {
+			l := *it.Lease
+			return &l, now, nil
+		}
+		return nil, now, nil
+	}
+	signIn := &auth.SignIn{
+		RP:             &auth.RP{Issuer: cfg.Issuer, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, HTTP: cfg.HTTP, Log: logger},
+		Store:          store,
+		Base:           base,
+		Site:           site,
+		Namespace:      cfg.Namespace,
+		OwnerEmail:     cfg.OwnerEmail,
+		OwnerPrincipal: cfg.OwnerPrincipal,
+		Ledger:         ledger,
+		Lease:          lease,
+		Log:            logger,
+		Clients:        cfg.Clients,
+	}
+	if claim != nil {
+		signIn.AwaitingOwner = func() bool { return !claim.Ready() }
+	}
+	if err := signIn.CheckOwner(); err != nil {
+		return nil, err
+	}
+	if owner, bound, err := store.Owner(); err != nil {
+		return nil, err
+	} else if bound && claim != nil {
+		logger.Printf("pending owner bound: principal %q; the volume awaits its seed or init", owner.Principal)
+	} else if bound {
+		logger.Printf("owner bound: principal %q; the owner settings are not read", owner.Principal)
+	} else if claim != nil {
+		logger.Printf("empty volume awaiting its owner: the first verified sign-in with the owner email binds principal %q", cfg.OwnerPrincipal)
+	} else if a, err := ledger(); err != nil {
+		return nil, err
+	} else if p, ok := a[cfg.OwnerPrincipal]; !ok || !p.Person || kernel.Require(a, cfg.OwnerPrincipal, "owner") != nil {
+		logger.Printf("owner binding refused: principal %q is not a person with role owner on the ledger", cfg.OwnerPrincipal)
+	}
+	pages.signIn, pages.index, pages.poll = signIn, newIndex(), cmp.Or(cfg.LongPoll, web.LongPoll*time.Second)
+	signIn.Factories = pages.personFactories
+	if claim == nil {
+		pages.prime(logger)
+	}
+	build := web.Build{Version: cfg.Version, Commit: cfg.Commit}.Resolved()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.Handle("GET "+InfoPath, srv.Metrics.Requests(serveInfo(web.ServerName, build)))
+	mux.HandleFunc("/{$}", signIn.Home)
+	mux.HandleFunc(auth.SignInPath, signIn.SignInPage)
+	mux.HandleFunc(auth.SignOutPath, signIn.SignOut)
+	mux.HandleFunc(auth.ConnectionsPath, signIn.Connections)
+	mux.HandleFunc(web.FactoriesPath, pages.list)
+	mux.HandleFunc(web.FactoriesPath+"/", pages.serve)
+	mux.Handle("GET "+assets.Prefix, web.Static())
+	mux.HandleFunc(auth.LoginPath, signIn.Login)
+	mux.HandleFunc(auth.CallbackPath, signIn.Callback)
+	mux.HandleFunc("GET "+auth.ProtectedResourcePath, signIn.ProtectedResource)
+	mux.HandleFunc("GET "+auth.ServerMetadataPath, signIn.ServerMetadata)
+	mux.HandleFunc(auth.AuthorizePath, signIn.Authorize)
+	mux.HandleFunc(auth.TokenPath, signIn.Token)
+	mux.HandleFunc(auth.RevokePath, signIn.Revoke)
+	mux.HandleFunc("GET "+auth.MCPProtectedResourcePath, signIn.MCPProtectedResource)
+	mux.HandleFunc(auth.RegisterPath, signIn.Register)
+	mux.HandleFunc(auth.ConsentPath, signIn.Consent)
+	mux.HandleFunc(auth.DeviceAuthorizationPath, signIn.DeviceAuthorization)
+	mux.HandleFunc(auth.DevicePath, signIn.Device)
+	mux.HandleFunc(auth.InvitePath, signIn.Invite)
+	mux.HandleFunc(auth.InviteRedeemPath, signIn.RedeemInvitation)
+	mux.Handle(auth.MCPResourcePath, &mcp.Handler{Base: base, Origins: mcpOrigins, Version: build.Version,
+		Store: store, Reach: pages.reach, Tools: mcp.Tools(), Log: logger})
+	mux.Handle("/v1/", a.v1)
+	srv.Handler, srv.SignIn = web.WithBuild(mux, build), signIn
+	return srv, nil
+}
+
+type assembly struct {
+	srv     *Server
+	v1      http.Handler
+	factory *factory.Factory
+	claim   *hub.Claim
+	pages   *factoryPages
+}
+
+func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *assembly, err error) {
 	if cfg.Data == "" {
 		return nil, errors.New("no data directory")
 	}
@@ -305,9 +412,6 @@ func New(cfg Config) (_ *Server, err error) {
 			srv.Close()
 		}
 	}()
-	// With a database, the ledger lives there (SPEC 22.4) unless the volume
-	// holds a ledger the database does not: that one stays on the volume
-	// until it is imported.
 	var ledgerDB *ledgerpg.DB
 	var factories []ledgerpg.Factory
 	if cfg.DatabaseURL != "" {
@@ -351,7 +455,7 @@ func New(cfg Config) (_ *Server, err error) {
 			}
 		} else if err := hub.Empty(cfg.Data); err != nil {
 			return nil, fmt.Errorf("%s holds no ledger and is not an empty volume: %w", cfg.Data, err)
-		} else if cfg.OwnerEmail == "" || cfg.OwnerPrincipal == "" {
+		} else if needOwner && (cfg.OwnerEmail == "" || cfg.OwnerPrincipal == "") {
 			return nil, errors.New("an empty database and volume await their owner: set SATELLE_SERVER_OWNER_EMAIL and SATELLE_SERVER_OWNER_PRINCIPAL")
 		}
 	case held:
@@ -365,7 +469,7 @@ func New(cfg Config) (_ *Server, err error) {
 		if err := hub.Empty(cfg.Data); err != nil {
 			return nil, fmt.Errorf("%s holds no ledger and is not an empty volume: %w", cfg.Data, err)
 		}
-		if cfg.OwnerEmail == "" || cfg.OwnerPrincipal == "" {
+		if needOwner && (cfg.OwnerEmail == "" || cfg.OwnerPrincipal == "") {
 			return nil, errors.New("an empty volume awaits its owner: set SATELLE_SERVER_OWNER_EMAIL and SATELLE_SERVER_OWNER_PRINCIPAL")
 		}
 	}
@@ -384,10 +488,9 @@ func New(cfg Config) (_ *Server, err error) {
 	srv.Store = store
 	awaiting := f == nil || (pgStore != nil && pgStore.ID() == "")
 	if f == nil {
-		// A seed or init publishes the ledger at data/authority.
 		f = &factory.Factory{Dir: filepath.Join(cfg.Data, "authority")}
 	}
-	var pages *factoryPages
+	pages := &factoryPages{store: store, slug: cfg.Factory}
 	authn := hub.Chain{store}
 	if cfg.TokenFiles {
 		authn = append(authn, hub.TokenFiles{Dir: f.Dir})
@@ -453,100 +556,14 @@ func New(cfg Config) (_ *Server, err error) {
 		}
 		f = claim.Factory()
 	}
-	reads := hub.Server{Factory: f, Changes: h.Changes}
-	ledger := func() (kernel.Authority, error) {
-		s, err := reads.Current()
-		if err != nil {
-			return nil, err
-		}
-		return s.Authority, nil
-	}
-	lease := func(item string) (*factory.Lease, time.Time, error) {
-		s, err := reads.Current()
-		if err != nil {
-			return nil, time.Time{}, err
-		}
-		now := f.Now()
-		if it := s.Items[item]; it != nil && it.Lease != nil {
-			l := *it.Lease
-			return &l, now, nil
-		}
-		return nil, now, nil
-	}
-	signIn := &auth.SignIn{
-		RP:             &auth.RP{Issuer: cfg.Issuer, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, HTTP: cfg.HTTP, Log: logger},
-		Store:          store,
-		Base:           base,
-		Site:           site,
-		Namespace:      cfg.Namespace,
-		OwnerEmail:     cfg.OwnerEmail,
-		OwnerPrincipal: cfg.OwnerPrincipal,
-		Ledger:         ledger,
-		Lease:          lease,
-		Log:            logger,
-		Clients:        cfg.Clients,
-	}
-	if claim != nil {
-		signIn.AwaitingOwner = func() bool { return !claim.Ready() }
-	}
-	if err := signIn.CheckOwner(); err != nil {
-		return nil, err
-	}
-	if owner, bound, err := store.Owner(); err != nil {
-		return nil, err
-	} else if bound && claim != nil {
-		logger.Printf("pending owner bound: principal %q; the volume awaits its seed or init", owner.Principal)
-	} else if bound {
-		logger.Printf("owner bound: principal %q; the owner settings are not read", owner.Principal)
-	} else if claim != nil {
-		logger.Printf("empty volume awaiting its owner: the first verified sign-in with the owner email binds principal %q", cfg.OwnerPrincipal)
-	} else if a, err := ledger(); err != nil {
-		return nil, err
-	} else if p, ok := a[cfg.OwnerPrincipal]; !ok || !p.Person || kernel.Require(a, cfg.OwnerPrincipal, "owner") != nil {
-		logger.Printf("owner binding refused: principal %q is not a person with role owner on the ledger", cfg.OwnerPrincipal)
-	}
 	var v1 http.Handler = h
 	if claim != nil {
 		v1 = claim
 	}
-	cmd := h
-	cmd.Factory = f
-	pages = &factoryPages{cmd: cmd, signIn: signIn, store: store, hub: reads, claim: claim, index: newIndex(),
-		slug: cfg.Factory, poll: cmp.Or(cfg.LongPoll, web.LongPoll*time.Second)}
-	signIn.Factories = pages.personFactories
-	if claim == nil {
-		pages.prime(logger)
-	}
-	build := web.Build{Version: cfg.Version, Commit: cfg.Commit}.Resolved()
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	mux.Handle("GET "+InfoPath, measured.Requests(serveInfo(build)))
-	mux.HandleFunc("/{$}", signIn.Home)
-	mux.HandleFunc(auth.SignInPath, signIn.SignInPage)
-	mux.HandleFunc(auth.SignOutPath, signIn.SignOut)
-	mux.HandleFunc(auth.ConnectionsPath, signIn.Connections)
-	mux.HandleFunc(web.FactoriesPath, pages.list)
-	mux.HandleFunc(web.FactoriesPath+"/", pages.serve)
-	mux.Handle("GET "+assets.Prefix, web.Static())
-	mux.HandleFunc(auth.LoginPath, signIn.Login)
-	mux.HandleFunc(auth.CallbackPath, signIn.Callback)
-	mux.HandleFunc("GET "+auth.ProtectedResourcePath, signIn.ProtectedResource)
-	mux.HandleFunc("GET "+auth.ServerMetadataPath, signIn.ServerMetadata)
-	mux.HandleFunc(auth.AuthorizePath, signIn.Authorize)
-	mux.HandleFunc(auth.TokenPath, signIn.Token)
-	mux.HandleFunc(auth.RevokePath, signIn.Revoke)
-	mux.HandleFunc("GET "+auth.MCPProtectedResourcePath, signIn.MCPProtectedResource)
-	mux.HandleFunc(auth.RegisterPath, signIn.Register)
-	mux.HandleFunc(auth.ConsentPath, signIn.Consent)
-	mux.HandleFunc(auth.DeviceAuthorizationPath, signIn.DeviceAuthorization)
-	mux.HandleFunc(auth.DevicePath, signIn.Device)
-	mux.HandleFunc(auth.InvitePath, signIn.Invite)
-	mux.HandleFunc(auth.InviteRedeemPath, signIn.RedeemInvitation)
-	mux.Handle(auth.MCPResourcePath, &mcp.Handler{Base: base, Origins: mcpOrigins, Version: build.Version,
-		Store: store, Reach: pages.reach, Tools: mcp.Tools(), Log: logger})
-	mux.Handle("/v1/", measured.Requests(v1))
-	srv.Handler, srv.Factory, srv.SignIn, srv.Claim, srv.Ledger = web.WithBuild(mux, build), f, signIn, claim, pgStore
-	return srv, nil
+	pages.cmd, pages.hub, pages.claim = h, hub.Server{Factory: f, Changes: h.Changes}, claim
+	pages.cmd.Factory = f
+	srv.Factory, srv.Claim, srv.Ledger = f, claim, pgStore
+	return &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages}, nil
 }
 
 const DefaultBlobEndpoint = "https://fly.storage.tigris.dev"
