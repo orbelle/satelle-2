@@ -102,9 +102,18 @@ type joinedHub struct {
 	h      http.Handler
 	owner  string
 	skew   atomic.Int64
+	pinned atomic.Int64
 }
 
-func (j *joinedHub) now() time.Time { return time.Now().Add(time.Duration(j.skew.Load())) }
+func (j *joinedHub) now() time.Time {
+	base := time.Now()
+	if at := j.pinned.Load(); at != 0 {
+		base = time.Unix(0, at)
+	}
+	return base.Add(time.Duration(j.skew.Load()))
+}
+
+func (j *joinedHub) pin(ahead time.Duration) { j.pinned.Store(time.Now().Add(ahead).UnixNano()) }
 
 func (j *joinedHub) lapseEveryLease() {
 	j.skew.Add(int64(factory.LeaseSeconds*time.Second + 2*time.Second))
