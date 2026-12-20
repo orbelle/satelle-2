@@ -48,7 +48,7 @@ func TestAC4AC7StatusAndTuiShowVelocityOpenWorkStaleAndComplexity(t *testing.T) 
 	if fl.Window != "10d" || v.Done != 3 || v.Raised != 4 || v.DonePerDay != 0.3 || v.RaisedPerDay != 0.4 || v.MedianSeconds != 4*24*3600 {
 		t.Fatalf("AC4: status --json velocity %+v (window %q)", v, fl.Window)
 	}
-	if fl.Open != 3 || fl.Limit != 50 || fl.Active != 2 || fl.Backlog != 1 || fl.Oldest.ID != "sto_f" || fl.Oldest.Age != "14d0h" ||
+	if fl.Open != 1 || fl.Limit != 50 || fl.Active != 2 || fl.Backlog != 1 || fl.Oldest.ID != "sto_f" || fl.Oldest.Age != "14d0h" ||
 		fl.Backlogd.ID != "sto_d" || fl.Backlogd.Age != "6d0h" {
 		t.Fatalf("AC4: status --json open work %+v", fl)
 	}
@@ -58,7 +58,7 @@ func TestAC4AC7StatusAndTuiShowVelocityOpenWorkStaleAndComplexity(t *testing.T) 
 	}
 	text := strings.ReplaceAll(strings.Join(tui.Status(f, 80), "\n"), "\n      ", " ")
 	for _, want := range []string{
-		"open work: 3 of 50 ([flow] open_limit), below the limit",
+		"open work: 1 of 50 not started ([flow] open_limit), below the limit",
 		"  2 active, 1 in backlog; oldest in progress sto_f 14d0h (at code); oldest in backlog sto_d 6d0h",
 		"velocity over 10d: 0.30 done/day (3), 0.40 raised/day (4), median raise to done 4d0h",
 		"complexity over 10d: median 0.0 rework rounds, 1 of 3 done stories revisited a station",
@@ -105,7 +105,7 @@ func TestAC4FlowGivesEachStationsWaitDwellReturnsAndSlotWaiters(t *testing.T) {
 		"  delivery/code: 2 waiting, oldest sto_f 14d0h; median dwell 24h0m over 3 visits",
 		"  delivery/unit: 0 waiting; median dwell 24h0m over 4 visits; returns unit 1",
 		"    waiting sto_e at code gate unit for 2h0m",
-		"open 3 (no limit): 2 active, 1 in backlog; oldest in progress sto_f 14d0h; oldest in backlog sto_d 6d0h",
+		"not started 1 (no limit): 2 active, 1 in backlog; oldest in progress sto_f 14d0h; oldest in backlog sto_d 6d0h",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("AC4: satelle flow lacks %q:\n%s", want, text)
@@ -138,7 +138,7 @@ func TestAC4FlowTextShowsNoneWhenNothingIsOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text := strings.Join(r.Lines(), "\n"); !strings.Contains(text, "open 0 (no limit): 0 active, 0 in backlog; oldest in progress none; oldest in backlog none") {
+	if text := strings.Join(r.Lines(), "\n"); !strings.Contains(text, "not started 0 (no limit): 0 active, 0 in backlog; oldest in progress none; oldest in backlog none") {
 		t.Fatalf("AC4: flow with nothing open:\n%s", text)
 	}
 }
