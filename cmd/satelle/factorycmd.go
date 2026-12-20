@@ -778,29 +778,20 @@ func (h *factoryHost) memberProgramChecks(now time.Time) []hostCheck {
 	var out []hostCheck
 	for _, host := range hosts {
 		for _, member := range members {
-			for _, program := range h.decl.Members[member].Needs {
+			needs := h.decl.Members[member].Needs
+			report, consequence := warn, ""
+			if len(factory.Capable(hosts, needs)) == 0 {
+				report, consequence = fail, fmt.Sprintf("; no joined host has every program member %s needs, so its stories wait at backlog", member)
+			}
+			for _, program := range needs {
 				subject := fmt.Sprintf("host %s member %s", host.Host, member)
 				if host.Programs[program] {
 					out = append(out, pass("member program", subject, fmt.Sprintf("%s: found on the PATH of host %s's satelle serve", program, host.Host)))
 					continue
 				}
-				report := warn
-				if len(capableHosts(hosts, program)) == 0 {
-					report = fail
-				}
-				out = append(out, report("member program", subject, fmt.Sprintf("%s: not found on the PATH of host %s's satelle serve, so that host claims no story of member %s", program, host.Host, member),
+				out = append(out, report("member program", subject, fmt.Sprintf("%s: not found on the PATH of host %s's satelle serve, so that host claims no story of member %s%s", program, host.Host, member, consequence),
 					fmt.Sprintf("install %s on host %s, on its satelle serve's PATH", program, host.Host)))
 			}
-		}
-	}
-	return out
-}
-
-func capableHosts(hosts []factory.HostLoad, program string) []string {
-	var out []string
-	for _, h := range hosts {
-		if h.Programs[program] {
-			out = append(out, h.Host)
 		}
 	}
 	return out
