@@ -117,7 +117,8 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       or a name that is no station and no resource). With either set, a story returned for rework starts before
       one not yet started of the same priority. host.local.toml's [driver] pressure, buffers and pressure_dir
       (default /proc/pressure) override them for one host; status and tui show each host's pressure, limits,
-      buffers with their counts and whether it holds sessions back
+      buffers with their counts and whether it holds sessions back; satelle status names a host over a pressure limit
+      as the factory's constraint while work that can run on it waits
     [flow] open_limit = 50 (the factory's limit on open work; a positive integer, validate errors at
       flow.open_limit on zero, a negative or a non-integer value; no [flow] table or no key: no limit, there is no
       default). It bounds the unstarted backlog: the stories not yet started, those in the inbox (unconfirmed

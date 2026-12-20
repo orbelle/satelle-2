@@ -9,4 +9,6 @@
                                                    session with its station, epoch, agent, duration, and the input,
                                                    output and cached tokens and cost its harness reported (claude
                                                    stream-json; none recorded for a harness that reports none), with
-                                                   a total per station and for the story. An unknown ITEM exits 1
+                                                   a total per station and for the story; time at stations: per
+                                                   station the time the story waited apart from the time it was
+                                                   worked (--json station_times). An unknown ITEM exits 1

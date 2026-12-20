@@ -356,6 +356,9 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 				body = append(body, row{text: "  session " + id})
 			}
 		}
+		if c := f.Constraint; c != nil {
+			body = append(body, plain(wrap(c.Line(), width)...)...)
+		}
 		body = window(body, selected, height, len(lines)+1)
 	}
 	if v.Flow {

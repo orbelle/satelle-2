@@ -16,14 +16,21 @@ const (
 )
 
 type DriverReport struct {
-	Host        string
-	Holder      string
-	MaxParallel int
-	Ready       bool           `json:",omitempty"`
-	Admission   *HostAdmission `json:",omitempty"`
-	Pending     uint64         `json:",omitempty"`
-	Checking    []string       `json:",omitempty"`
-	At          int64
+	Host         string
+	Holder       string
+	MaxParallel  int
+	MaxReviewers int            `json:",omitempty"`
+	Ready        bool           `json:",omitempty"`
+	Admission    *HostAdmission `json:",omitempty"`
+	Pending      uint64         `json:",omitempty"`
+	Checking     []string       `json:",omitempty"`
+	Pressure     *Pressure      `json:",omitempty"`
+	At           int64
+}
+
+type Pressure struct {
+	CPU float64 `json:"cpu"`
+	IO  float64 `json:"io"`
 }
 
 type HostPressure struct {
@@ -64,13 +71,31 @@ func (a *HostAdmission) shape() string {
 }
 
 type HostLoad struct {
-	Host        string `json:"host"`
-	Running     int    `json:"running"`
-	MaxParallel int    `json:"max_parallel"`
-	Primary     bool   `json:"primary,omitempty"`
-	Ready       bool   `json:"ready,omitempty"`
+	Host        string    `json:"host"`
+	Running     int       `json:"running"`
+	MaxParallel int       `json:"max_parallel"`
+	Primary     bool      `json:"primary,omitempty"`
+	Ready       bool      `json:"ready,omitempty"`
+	Pressure    *Pressure `json:"pressure,omitempty"`
 
 	Admission *HostAdmission `json:"admission,omitempty"`
+}
+
+func (h HostLoad) OverLimit() (HostPressure, bool) {
+	var worst HostPressure
+	over := false
+	if h.Admission == nil {
+		return worst, false
+	}
+	for _, p := range h.Admission.Pressure {
+		if p.Unread != "" || p.Limit <= 0 || p.Avg60 <= p.Limit {
+			continue
+		}
+		if !over || p.Avg60-p.Limit > worst.Avg60-worst.Limit {
+			worst, over = p, true
+		}
+	}
+	return worst, over
 }
 
 func (h HostLoad) Free() bool { return h.Running < h.MaxParallel }
@@ -98,7 +123,7 @@ func (r *DriverReport) live(now int64) bool {
 
 func (s *State) ReportDue(host string, c DriverClaim, now int64) bool {
 	r := s.Drivers[host]
-	return r == nil || c.MaxParallel == nil || r.MaxParallel != *c.MaxParallel || r.Ready != c.Ready || r.Admission.shape() != c.Admission.shape() ||
+	return r == nil || c.MaxParallel == nil || r.MaxParallel != *c.MaxParallel || r.MaxReviewers != c.MaxReviewers || r.Ready != c.Ready || r.Admission.shape() != c.Admission.shape() ||
 		r.Pending != c.Pending || !slices.Equal(r.Checking, c.Checking) || now-r.At >= HostReportEvery.Milliseconds()
 }
 
@@ -144,7 +169,7 @@ func (s *State) Hosts(now int64) []HostLoad {
 		if !r.live(now) {
 			continue
 		}
-		out = append(out, HostLoad{Host: host, MaxParallel: r.MaxParallel, Ready: r.Ready, Admission: r.Admission,
+		out = append(out, HostLoad{Host: host, MaxParallel: r.MaxParallel, Ready: r.Ready, Admission: r.Admission, Pressure: r.Pressure,
 			Primary: s.DriverLease.Live(now) && s.DriverLease.Host == host})
 	}
 	for _, it := range s.Items {
@@ -176,11 +201,15 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		if limit < 0 {
 			return fmt.Errorf("driver.report of host %s names max_parallel %d, not zero or more", c.Host, limit)
 		}
+		if c.MaxReviewers < 0 {
+			return fmt.Errorf("driver.report of host %s names max_reviewers %d, not zero or more", c.Host, c.MaxReviewers)
+		}
 		var admission *HostAdmission
 		if c.Admission.Set() {
 			admission = c.Admission
 		}
-		r := &DriverReport{Host: c.Host, Holder: actor, MaxParallel: limit, Ready: c.Ready, Admission: admission, Pending: c.Pending, Checking: slices.Clone(c.Checking), At: f.now().UnixMilli()}
+		r := &DriverReport{Host: c.Host, Holder: actor, MaxParallel: limit, MaxReviewers: c.MaxReviewers, Ready: c.Ready, Admission: admission,
+			Pending: c.Pending, Checking: slices.Clone(c.Checking), Pressure: c.Pressure, At: f.now().UnixMilli()}
 		if s.Drivers == nil {
 			s.Drivers = map[string]*DriverReport{}
 		}
@@ -188,6 +217,12 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		evidence := map[string]any{"host": c.Host, "max_parallel": limit, "ready": c.Ready, "pending": c.Pending, "checking": c.Checking}
 		if admission != nil {
 			evidence["admission"] = admission
+		}
+		if c.Pressure != nil {
+			evidence["pressure"] = c.Pressure
+		}
+		if c.MaxReviewers > 0 {
+			evidence["max_reviewers"] = c.MaxReviewers
 		}
 		s.record(actor, OpDriverReport, DriverLeaseSubject, "", mustJSON(evidence))
 		return nil

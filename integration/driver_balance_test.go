@@ -192,6 +192,12 @@ func TestAC1AC2AC4AC5TwoJoinedHostsShareEightStoriesFourEachAndAHostThatStopsRep
 		t.Fatal(err)
 	}
 	want := []factory.HostLoad{{Host: a.name, Running: 4, MaxParallel: 4, Primary: true, Ready: true}, {Host: b.name, Running: 4, MaxParallel: 4, Ready: true}}
+	for i := range fr.Hosts {
+		if fr.Hosts[i].Pressure == nil {
+			t.Fatalf("AC2: host %s reports no pressure", fr.Hosts[i].Host)
+		}
+		fr.Hosts[i].Pressure = nil
+	}
 	if len(fr.Hosts) != 2 || fr.Hosts[0] != want[0] || fr.Hosts[1] != want[1] {
 		t.Fatalf("AC4: status --json hosts %+v, want %+v", fr.Hosts, want)
 	}
