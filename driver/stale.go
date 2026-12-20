@@ -18,14 +18,21 @@ func (d *Driver) settleStale(ctx context.Context, s *factory.State, now int64) {
 		if d.probeOrphan(ctx, it) != absent {
 			continue
 		}
-		why := "absent: its lease lapsed and no process of it remains on this host"
-		if it.Finished() != "" {
-			why = "absent: its story is " + it.Finished() + " and no process of it remains on this host"
-		}
+		why := staleEnd(s, it)
 		if d.setRun(it.ID, r.Epoch, factory.RunStopped, 0, why) {
 			d.logf("%s: session %s (epoch %d) recorded ended (%s); it holds no performer slot", it.ID, r.Session, r.Epoch, why)
 		}
 	}
+}
+
+func staleEnd(s *factory.State, it *factory.Item) string {
+	if p, ok := s.EpochPresentation(it.ID, it.Run.Epoch); ok {
+		return "presented: it ran satelle done at " + short(p.Revision) + " on station " + p.Station + " and its process has exited"
+	}
+	if it.Finished() != "" {
+		return "absent: its story is " + it.Finished() + " and no process of it remains on this host"
+	}
+	return "absent: its lease lapsed and no process of it remains on this host"
 }
 
 func orphaned(it *factory.Item, now int64) bool {

@@ -91,6 +91,21 @@ func (s *State) LastPresentation(id string) (Presentation, bool) {
 	return Presentation{}, false
 }
 
+func (s *State) EpochPresentation(id string, epoch uint64) (Presentation, bool) {
+	for _, e := range s.ItemEvents(id) {
+		if e.Subject != id || e.Operation != OpPresent || e.Epoch != epoch {
+			continue
+		}
+		var p Presentation
+		if json.Unmarshal([]byte(e.Evidence), &p) != nil {
+			return Presentation{}, false
+		}
+		p.Station, p.By, p.Seq, p.Epoch = e.Station, e.Actor, e.Sequence, e.Epoch
+		return p, true
+	}
+	return Presentation{}, false
+}
+
 // StalePresentation reports the item's last presentation when it was made
 // under a policy other than the applied one but is otherwise current: a
 // judge station will not review it (ReviewPresentation) until it is
