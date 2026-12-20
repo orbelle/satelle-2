@@ -661,6 +661,10 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, fmt.Sprintf("member %q is not declared", it.Member)})
 				continue
 			}
+			if it.Unconfirmed.PersonOnly() {
+				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "waits in the inbox unconfirmed for a person, raised over the limit on unstarted work: satelle story confirm " + id + " (a person)"})
+				continue
+			}
 			if it.Unconfirmed != nil {
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "waits in the inbox unconfirmed: satelle story confirm " + id + " (role orchestrator, operator or owner)"})
 				continue

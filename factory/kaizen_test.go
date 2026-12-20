@@ -2,7 +2,6 @@ package factory_test
 
 import (
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -264,7 +263,7 @@ func TestAC3TheFilterRaisesDropsOrMergesBySignature(t *testing.T) {
 	}
 }
 
-func TestAC5AtTheOpenLimitAProposalIsDeferredAndAnAgentsImprovementStoryWaitsInTheInbox(t *testing.T) {
+func TestAC5AtTheOpenLimitAProposalIsDeferredAndAnAgentsImprovementStoryWaitsForAPerson(t *testing.T) {
 	f := kaizenLedger(t, kaizenOn(1), &kernel.FlowSettings{OpenLimit: limitOf(1)})
 	raise(t, f, "bob", flowStory(t, "stories/open.md", "open", ""))
 	done := raise(t, f, "bob", flowStory(t, "stories/done.md", "done", ""))
@@ -283,12 +282,11 @@ func TestAC5AtTheOpenLimitAProposalIsDeferredAndAnAgentsImprovementStoryWaitsInT
 	st.Origin = factory.OriginImprovement
 	id := raise(t, f, "coder", st)
 	it := snap(t, f).Items[id]
-	if !it.ParkedInInbox() || !strings.Contains(it.Hold.Evidence, "limit 1") || !strings.Contains(it.Hold.Evidence, "open_limit") {
-		t.Fatalf("AC5: the agent's improvement story %+v (hold %+v)", it, it.Hold)
+	if !it.AwaitsConfirmation() || !strings.Contains(it.Unconfirmed.OverLimit, "limit 1") || !strings.Contains(it.Unconfirmed.OverLimit, "open_limit") {
+		t.Fatalf("AC5: the agent's improvement story %+v (unconfirmed %+v)", it, it.Unconfirmed)
 	}
-	_, err = f.NewStory("coder", flowStory(t, "stories/plain.md", "plain", ""))
-	var d *factory.DeferredError
-	if !errors.As(err, &d) {
+	plain, err := f.NewStory("coder", flowStory(t, "stories/plain.md", "plain", ""))
+	if err != nil || !plain.Item.Unconfirmed.PersonOnly() {
 		t.Fatalf("AC5: an agent's plain story at the limit: %v", err)
 	}
 	p := snap(t, f).Period(time.Time{}, time.Now().Add(time.Hour))

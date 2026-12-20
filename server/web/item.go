@@ -135,6 +135,7 @@ type ItemView struct {
 	ParentHref               string
 	IntentText, BodyText     Rendered
 	Blobs                    []EvidenceRow
+	Who, Tone                string
 	V1                       *V1View
 	Inbox                    *InboxView
 }
@@ -211,6 +212,13 @@ func ItemOf(slug string, it frame.Item, seq uint64, head string) ItemView {
 	for _, st := range it.Route {
 		v.Steps = append(v.Steps, RouteStep{Station: st, Current: st == it.Station})
 	}
+	v.Tone = StateTone(it.State)
+	if l := it.Lease; l != nil && l.Live {
+		v.Who = l.Owner
+		if l.Session != "" {
+			v.Who += " (session " + l.Session + ")"
+		}
+	}
 	v.BranchHref, v.RevisionHref = ForgeLinks(it.Origin, it.Branch, it.Revision)
 	_, v.PushedHref = ForgeLinks(it.Origin, it.Branch, it.Pushed)
 	return v
@@ -223,8 +231,9 @@ var itemPage = page("item", `<h1><a href="{{.Home}}">{{.Slug}}</a>: <a href="{{.
 <tr><th>Id</th><td>{{.ID}}</td></tr>
 <tr><th>Kind</th><td>{{template "value" .Kind}}</td></tr>
 <tr><th>Member</th><td>{{template "value" .Member}}</td></tr>
+<tr><th>Who</th><td>{{template "value" .Who}}</td></tr>
 <tr><th>Workflow</th><td>{{template "value" .Workflow}}{{if .Version}} version {{.Version}}{{end}}</td></tr>
-<tr><th>State</th><td>{{.State}}</td></tr>
+<tr><th>State</th><td><span class="badge tone-{{.Tone}}">{{.State}}</span></td></tr>
 {{with .FollowUpOf}}<tr><th>Follow-up of</th><td class="follow-up-of wrap"><a href="{{$.ParentHref}}">{{.ID}}</a> ({{.State}}){{if .Title}} {{.Title}}{{end}}</td></tr>
 {{end}}
 <tr><th>Station</th><td>{{template "value" .Station}}</td></tr>
@@ -295,7 +304,15 @@ var itemPage = page("item", `<h1><a href="{{.Home}}">{{.Slug}}</a>: <a href="{{.
 {{end}}</tbody>
 </table></div>
 {{else}}<p>No waits.</p>
-{{end}}<h2>Presentations</h2>
+{{end}}<h2>Route taken</h2>
+{{if .Transitions}}<div class="table-scroll"><table class="transitions">
+<thead><tr><th class="num">Seq</th><th class="num">Time</th><th>Transition</th><th>To station</th><th>By</th></tr></thead>
+<tbody>
+{{range .Transitions}}<tr><td class="num">#{{.Seq}}</td><td class="num">{{template "value" .At}}</td><td>{{.Op}}</td><td>{{.Station}}</td><td>{{template "value" .By}}</td></tr>
+{{end}}</tbody>
+</table></div>
+{{else}}<p>No transition recorded.</p>
+{{end}}<h2>Review rounds</h2>
 {{range .Presentations}}<section class="presentation">
 <h3>#{{.Seq}} at {{.Station}}, round {{.Round}}</h3>
 <p>Revision <code>{{.Revision}}</code> on base <code>{{or .Base "-"}}</code>{{if .By}} by {{.By}}{{end}}{{if .At}} at {{.At}}{{end}}</p>
@@ -303,7 +320,7 @@ var itemPage = page("item", `<h1><a href="{{.Home}}">{{.Slug}}</a>: <a href="{{.
 <thead><tr><th>Result</th><th>Gate</th><th>Kind</th><th>Mode</th><th>Result</th><th class="wrap">Cause</th><th class="num">Queued ms</th><th class="num">Run ms</th><th>Evidence</th></tr></thead>
 <tbody>
 {{range .Gates}}<tr><td>#{{.Seq}}</td><td>{{.Gate}}</td><td>{{.Kind}}</td><td>{{.Mode}}</td><td>{{.Result}}</td><td class="wrap">{{template "value" .Cause}}{{if .Reset}} until {{.Reset}}{{end}}</td><td class="num">{{.QueuedMS}}</td><td class="num">{{.MS}}</td><td>{{if .Output}}<code>{{.Output}}</code>{{else}}{{template "value" ""}}{{end}}</td></tr>
-{{range .Judges}}<tr class="judge"><td></td><td colspan="8">judge {{or .Agent "-"}}: prompt <code>{{or .Prompt "-"}}</code> context <code>{{or .Context "-"}}</code>{{if .Output}} output <code>{{.Output}}</code>{{end}}</td></tr>
+{{range .Judges}}<tr class="judge"><td></td><td colspan="8">reviewer {{or .Agent "-"}}{{if .Family}} ({{.Family}}){{end}}: <strong>{{or .Result "-"}}</strong>; prompt <code>{{or .Prompt "-"}}</code> context <code>{{or .Context "-"}}</code>{{if .Output}} output <code>{{.Output}}</code>{{end}}{{if .Findings}}<ul class="findings">{{range .Findings}}<li><strong>{{.ID}}</strong> [{{or .Scope "-"}}] {{.Text}}</li>{{end}}</ul>{{end}}</td></tr>
 {{end}}{{range .Findings}}<tr class="finding"><td></td><td colspan="8">finding <strong>{{.ID}}</strong> [{{or .Scope "-"}}] {{.Text}}</td></tr>
 {{end}}{{end}}</tbody>
 </table></div>
