@@ -147,7 +147,7 @@ func (f *Factory) AdvanceUngatedAt(pre Precondition, id string) error {
 		}
 		flow := s.Policy.Workflows[it.Workflow]
 		st := flow.Stations[it.Station]
-		if len(st.Gates) != 0 || !st.Worktree || st.Command != "" || st.Action != "" || st.Wait != "" || st.Next == "" {
+		if len(st.Gates) != 0 || !st.Worktree && !st.PresentsRecords() || st.Command != "" || st.Action != "" || st.Wait != "" || st.Next == "" {
 			return fmt.Errorf("%s is not a presented station with no gates", it.Station)
 		}
 		p, ok := s.PresentedRevision(id)
@@ -194,7 +194,7 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 		if it.Revision != "" && first.Revision != it.Revision {
 			return errChanged
 		}
-		if st.Worktree {
+		if st.Worktree || st.PresentsRecords() {
 			// The suite must be of the presentation satelle done recorded.
 			p, ok := s.PresentedRevision(id)
 			if !ok || first.Revision != p.Revision || first.Base != p.Base || first.Policy != p.Policy {

@@ -484,6 +484,8 @@ STATUS IN THIS BUILD (station types not built yet)
 - Declared outputs (outputs = [...]) on a station that is not an agent station with worktree = false: only such a
   station attaches records (satelle attach), so validate errors. An agent station with worktree = false is built: it
   reads a detached checkout of the member's main, attaches its outputs as records and presents them with satelle done.
+  Its gates take the records: a check gate runs on the recorded base with SATELLE_RECORDS naming a directory of them,
+  a review reads them in place of a diff, and a station with no gates moves on once they are presented.
 - action = "rebase" with command = "..." (e.g. command = "pr"): opening or updating a pull request
   is not built (validate errors).
 - wait = "..." (e.g. approved = { wait = "candidate" }): the item waits at this station until something moves it; a

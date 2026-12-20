@@ -154,3 +154,109 @@ func TestAC4DoneWithoutTheRequiredRecordIsRefusedNamingIt(t *testing.T) {
 		t.Fatalf("AC4: the story moved to %s", st)
 	}
 }
+
+func recordsRepoWith(t *testing.T, plan string) *driverFixture {
+	t.Helper()
+	return driverRepoTuned(t, false, func(project string) {
+		path := filepath.Join(project, "workflows", "delivery.toml")
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, path, strings.Replace(string(b), backlogLine, "backlog = { gates = [\"story-shape\"], next = \"plan\" }\n"+plan, 1))
+		settings := filepath.Join(project, "satelle.toml")
+		b, err = os.ReadFile(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, settings, strings.Replace(string(b), "[members.self.commands]\n",
+			"[members.self.commands]\nplanned = 'grep -q \"the plan for\" \"$SATELLE_RECORDS/plan\" || { echo \"SATELLE-FINDING no-plan the plan record is not in $SATELLE_RECORDS\"; exit 1; }'\n", 1))
+		gates := filepath.Join(project, "gates.toml")
+		b, err = os.ReadFile(gates)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, gates, string(b)+"planned = { kind = \"check\", command = \"planned\", mode = \"enforce\" }\n")
+	})
+}
+
+func TestAC2RecordsReachTheStationsGatesOfEveryKind(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, gates, gate string }{
+		{"ungated", "", ""},
+		{"command check", `gates = ["planned"], return = "plan", rounds = 3, `, "planned"},
+		{"judge", `gates = ["review"], return = "plan", rounds = 3, `, "review"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			x := recordsRepoWith(t, `plan = { agent = "claude", role = "developer", worktree = false, outputs = ["plan"], `+c.gates+`next = "done" }
+`)
+			id := x.story(t, "a plan reviewed before code", "records")
+			writeFile(t, filepath.Join(x.agentDir, "review-"+id), "approve")
+			s, log := x.until(t, 8, func(s *factory.State) bool { return s.Items[id].Done })
+			presents := presentsOf(s, id)
+			if len(presents) != 1 || presents[0].Station != "plan" {
+				t.Fatalf("AC2: presentations %+v\n%s", presents, log)
+			}
+			if c.gate == "" {
+				return
+			}
+			passed := false
+			for _, r := range evidenceOf[factory.CheckResult](t, s, factory.OpGateResult, id) {
+				if r.Gate == c.gate {
+					passed = r.Result == "pass" && r.Revision == "" && r.Base == strings.TrimSpace(git(t, x.repo, "rev-parse", "main"))
+				}
+			}
+			if !passed {
+				t.Fatalf("AC2: gate %s did not pass on the records with no revision\n%s", c.gate, log)
+			}
+			if c.gate == "review" {
+				if _, err := os.Stat(filepath.Join(x.agentDir, "reviews-"+id)); err != nil {
+					t.Fatalf("AC2: no reviewer read the records: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestAC2RecordsPresentedAfterAPushedTreeReachTheStationsGates(t *testing.T) {
+	t.Parallel()
+	x := driverRepoTuned(t, false, func(project string) {
+		path := filepath.Join(project, "workflows", "delivery.toml")
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		flow := strings.Replace(string(b), "rounds = 3\nnext = \"unit\"\n", "rounds = 3\nnext = \"plan\"\n", 1)
+		flow = strings.Replace(flow, backlogLine, backlogLine+"\n"+`plan = { agent = "claude", role = "developer", worktree = false, outputs = ["plan"], gates = ["planned", "review"], return = "plan", rounds = 3, next = "done" }`, 1)
+		writeFile(t, path, flow)
+		settings := filepath.Join(project, "satelle.toml")
+		b, err = os.ReadFile(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, settings, strings.Replace(string(b), "[members.self.commands]\n",
+			"[members.self.commands]\nplanned = 'grep -q \"the plan for\" \"$SATELLE_RECORDS/plan\"'\n", 1))
+		gates := filepath.Join(project, "gates.toml")
+		b, err = os.ReadFile(gates)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, gates, string(b)+"planned = { kind = \"check\", command = \"planned\", mode = \"enforce\" }\n")
+	})
+	id := x.story(t, "a plan after the code", "work-then-records")
+	writeFile(t, filepath.Join(x.agentDir, "review-"+id), "approve")
+	s, log := x.until(t, 10, func(s *factory.State) bool { return s.Items[id].Done })
+	if s.Items[id].Git == nil || s.Items[id].Git.Pushed == "" {
+		t.Fatalf("AC2: the code station pushed no tree before the records station\n%s", log)
+	}
+	gates := map[string]string{}
+	for _, r := range evidenceOf[factory.CheckResult](t, s, factory.OpGateResult, id) {
+		if r.Revision == "" {
+			gates[r.Gate] = r.Result
+		}
+	}
+	if gates["planned"] != "pass" || gates["review"] != "pass" {
+		t.Fatalf("AC2: the records station's gates on its records: %v\n%s", gates, log)
+	}
+}

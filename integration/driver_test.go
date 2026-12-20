@@ -134,6 +134,12 @@ break-on-rework)
 	if [ "$SATELLE_EPOCH" -gt 1 ]; then echo x > broken; git add broken; fi ;;
 broken-once)
 	if grep -q "unit: unit-broken" "$dir/prompt-$SATELLE_ITEM-$SATELLE_EPOCH.txt"; then git rm -q broken; else echo x > broken; git add broken; fi ;;
+work-then-records)
+	if ! git symbolic-ref -q HEAD > /dev/null; then
+		echo "the plan for $SATELLE_ITEM" | "$SATELLE_BIN" attach plan --file - > "$dir/attach-$SATELLE_ITEM" 2>&1
+		"$SATELLE_BIN" done > "$dir/done-$SATELLE_ITEM" 2>&1 || true
+		exit 0
+	fi ;;
 records|records-missing)
 	git rev-parse HEAD > "$dir/read-$SATELLE_ITEM"
 	git symbolic-ref -q HEAD > "$dir/branch-$SATELLE_ITEM" || echo detached > "$dir/branch-$SATELLE_ITEM"

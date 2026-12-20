@@ -37,3 +37,34 @@ func TestAC3AWriteInARecordsStationCheckoutIsRefusedWithTheRuleNamed(t *testing.
 		t.Fatalf("a worktree station's in-scope write is refused: %+v", got)
 	}
 }
+
+func TestAC3BAShellWriteInARecordsStationCheckoutIsFlaggedWithTheRuleNamed(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	h := &handler{Env: r.env}
+	h.Root = r.root
+	pol := h.policy()
+	flow := pol.p.Workflows["delivery"]
+	stations := map[string]kernel.Station{}
+	for name, st := range flow.Stations {
+		stations[name] = st
+	}
+	stations["plan"] = kernel.Station{Agent: "claude", Role: "developer", Outputs: []string{"plan"}, Next: "code"}
+	flow.Stations = stations
+	pol.p.Workflows = map[string]kernel.Flow{"delivery": flow}
+	h.b = Bound{Item: &factory.Item{ID: "sto_00000000", Kind: "story", Workflow: "delivery", Station: "plan"}}
+	write(t, filepath.Join(r.root, "src", "shell.go"), "package x\n")
+	hits, err := h.tripwireHits(pol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, x := range hits {
+		if x.Path == "src/" || x.Path == "src/shell.go" {
+			found = x.Rule == RuleReadOnlyCheckout && strings.Contains(x.Reason, "writes no file")
+		}
+	}
+	if !found {
+		t.Fatalf("a shell write in the read checkout is not flagged %s: %+v", RuleReadOnlyCheckout, hits)
+	}
+}
