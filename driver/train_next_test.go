@@ -59,7 +59,7 @@ func TestAC1TrainNextHoldsTheGateTimeoutOfAProbesFirstWait(t *testing.T) {
 	}
 	before := time.Now()
 	waits := []factory.CheckResult{{Gate: "it", Kind: "check", Mode: kernel.Enforce, Result: "wait", Cause: "queue"}}
-	if _, err := x.probeWait(story, waits); err != nil {
+	if _, err := x.probeWait(factory.TrainProbe{Without: story}, waits); err != nil {
 		t.Fatal(err)
 	}
 	timeout := factory.GatesTimeout(p.Gates, x.st.Gates)

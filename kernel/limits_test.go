@@ -178,7 +178,7 @@ func fitFiles() func(string) ([]byte, error) {
 
 func TestAC7AConstitutionTooLargeForAnAgentThatReceivesItIsAnError(t *testing.T) {
 	coder := len("+++\nprinciples = [\"small\"]\n+++\n") + 1000 + 500
-	need := 3000 + 2000 + coder
+	need := 3000 + 2000 + len(KernelPrinciplesPrompt()) + coder
 	ds := fitProcess(bytesOf(need-1), bytesOf(10000), bytesOf(1<<20)).DiagnoseStartFit(fitFiles())
 	errs := ds.Errors()
 	if len(errs) != 1 {
@@ -197,7 +197,7 @@ func TestAC7AConstitutionTooLargeForAnAgentThatReceivesItIsAnError(t *testing.T)
 }
 
 func TestAC7ATightStartIsAnAcceptableAdvisory(t *testing.T) {
-	reviewNeed := 3000 + 2000 + 200
+	reviewNeed := 3000 + 2000 + len(KernelPrinciplesPrompt()) + 200
 	ds := fitProcess(nil, bytesOf(reviewNeed*4/3-1), bytesOf(1<<20)).DiagnoseStartFit(fitFiles())
 	if ds.HasErrors() || len(ds.Warnings()) != 1 {
 		t.Fatalf("want one tight-start advisory: %v", ds)

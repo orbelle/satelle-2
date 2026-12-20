@@ -1,9 +1,11 @@
 package factory
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
@@ -52,17 +54,96 @@ func GatesTimeout(gates map[string]kernel.Gate, names []string) time.Duration {
 	return out
 }
 
-// TrainProbe is one isolation rebuild: the candidate's failed revision
-// rebuilt without one story, and what its gates said (pass, reject, or
-// unbuilt when the rest does not merge).
 type TrainProbe struct {
-	Without  string   `json:"without"`
+	Without  string   `json:"without,omitempty"`
+	Alone    string   `json:"alone,omitempty"`
 	Stories  []string `json:"stories"`
 	Failed   string   `json:"failed,omitempty"` // the candidate revision it isolates
 	Revision string   `json:"revision,omitempty"`
 	Result   string   `json:"result"`
+	Failing  []string `json:"failing,omitempty"`
 	Outputs  []string `json:"outputs,omitempty"`
 	Why      string   `json:"why,omitempty"`
+}
+
+func (p TrainProbe) Story() string {
+	return cmp.Or(p.Without, p.Alone)
+}
+
+func (p TrainProbe) Label() string {
+	return ProbeLabel(p.Story(), p.Alone != "")
+}
+
+func ProbeLabel(story string, alone bool) string {
+	if alone {
+		return story + " alone"
+	}
+	return "without " + story
+}
+
+func (p TrainProbe) FailsAlone() bool {
+	return p.Alone != "" && p.Result != "" && p.Result != "pass"
+}
+
+func FailingTests(results []CheckResult) []string {
+	var out []string
+	for _, r := range results {
+		if r.Result != "reject" || r.Mode != kernel.Enforce {
+			continue
+		}
+		before := len(out)
+		for _, f := range r.Findings {
+			if f.Flake || f.Quarantined {
+				continue
+			}
+			name := f.ID
+			if f.Test != "" {
+				name = strings.TrimSpace(f.Location + " " + f.Test)
+			}
+			if name != "" && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+		if len(out) == before && !slices.Contains(out, "gate "+r.Gate) {
+			out = append(out, "gate "+r.Gate)
+		}
+	}
+	return out
+}
+
+func SharedFailures(probes []TrainProbe) []string {
+	var shared []string
+	for i, p := range probes {
+		failing := p.Failing
+		if p.Result == "unbuilt" {
+			failing = []string{"the merge onto the base"}
+		}
+		if i == 0 {
+			shared = slices.Clone(failing)
+			continue
+		}
+		shared = slices.DeleteFunc(shared, func(name string) bool { return !slices.Contains(failing, name) })
+	}
+	return shared
+}
+
+func (t *Train) AloneProbes() []TrainProbe {
+	var out []TrainProbe
+	for _, p := range t.ProbesOf() {
+		if p.Alone != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (t *Train) pendingAlone() bool {
+	for _, p := range t.AloneProbes() {
+		if p.FailsAlone() && slices.Contains(t.Stories, p.Alone) {
+			return true
+		}
+	}
+	return false
 }
 
 // TrainStarved is a candidate whose isolation probe waited past its gates'
@@ -70,6 +151,7 @@ type TrainProbe struct {
 // when the wait began, when it was found starved and the timeout it passed.
 type TrainStarved struct {
 	Without string
+	Alone   bool
 	Holder  string
 	Since   time.Time
 	At      time.Time
@@ -79,14 +161,24 @@ type TrainStarved struct {
 // ProbeResult is the evidence of an OpProbeResult event.
 type ProbeResult struct {
 	CheckResult
-	Without   string `json:"without"`
+	Without   string `json:"without,omitempty"`
+	Alone     string `json:"alone,omitempty"`
 	Candidate string `json:"candidate"`
 }
 
 // endIsolation forgets the probes of a failed revision that is no longer
 // the candidate's.
 func (t *Train) endIsolation() {
-	t.Probes, t.Probing, t.Starved = nil, "", nil
+	t.Probes = nil
+	t.endProbeWait()
+}
+
+func (t *Train) endProbeWait() {
+	t.Probing, t.ProbingAlone, t.Starved = "", false, nil
+}
+
+func (t *Train) ProbingLabel() string {
+	return ProbeLabel(t.Probing, t.ProbingAlone)
 }
 
 // ProbesOf is the probes recorded for the candidate's failed revision.
@@ -123,17 +215,28 @@ func (s *State) trainProbed(it *Item, flow kernel.Flow, st kernel.Station, step 
 		return fmt.Errorf("%s isolates no failed revision; a probe has nothing to isolate", it.ID)
 	case p == nil:
 		return errors.New("a probed step carries its probe")
-	case !slices.Contains(t.Stories, p.Without):
-		return fmt.Errorf("%s is not in candidate %s", p.Without, it.ID)
+	case (p.Without == "") == (p.Alone == ""):
+		return errors.New("a probe either leaves one story out or builds one story alone")
+	case !slices.Contains(t.Stories, p.Story()):
+		return fmt.Errorf("%s is not in candidate %s", p.Story(), it.ID)
 	}
 	for _, done := range t.ProbesOf() {
-		if done.Without == p.Without {
+		if done.Without == p.Without && done.Alone == p.Alone {
 			return errUnchanged
 		}
 	}
-	rest := slices.DeleteFunc(slices.Clone(t.Stories), func(id string) bool { return id == p.Without })
-	if !slices.Equal(p.Stories, rest) {
-		return fmt.Errorf("the probe without %s builds %v, the candidate without it is %v", p.Without, p.Stories, rest)
+	if p.Alone != "" {
+		if err := t.aloneDue(); err != nil {
+			return err
+		}
+		if !slices.Equal(p.Stories, []string{p.Alone}) {
+			return fmt.Errorf("the probe of %s alone builds %v", p.Alone, p.Stories)
+		}
+	} else {
+		rest := slices.DeleteFunc(slices.Clone(t.Stories), func(id string) bool { return id == p.Without })
+		if !slices.Equal(p.Stories, rest) {
+			return fmt.Errorf("the probe without %s builds %v, the candidate without it is %v", p.Without, p.Stories, rest)
+		}
 	}
 	if p.Failed != "" && p.Failed != t.Failed {
 		return fmt.Errorf("the probe isolates %s, the candidate's failed revision is %s", short(p.Failed), short(t.Failed))
@@ -182,14 +285,37 @@ func (s *State) trainProbed(it *Item, flow kernel.Flow, st kernel.Station, step 
 	}
 	for _, r := range step.Results {
 		r.Members = members
-		s.record("satelle", OpProbeResult, it.ID, it.Station, mustJSON(ProbeResult{CheckResult: r, Without: p.Without, Candidate: t.Failed}))
+		s.record("satelle", OpProbeResult, it.ID, it.Station, mustJSON(ProbeResult{CheckResult: r, Without: p.Without, Alone: p.Alone, Candidate: t.Failed}))
 	}
-	record(map[string]any{"story": p.Without, "stories": p.Stories, "revision": p.Revision, "result": p.Result, "failed": t.Failed})
 	done := *p
-	done.Failed, done.Stories, done.Outputs = t.Failed, slices.Clone(p.Stories), slices.Clone(p.Outputs)
+	done.Failed, done.Stories, done.Outputs, done.Failing = t.Failed, slices.Clone(p.Stories), slices.Clone(p.Outputs), FailingTests(step.Results)
+	ev := map[string]any{"story": p.Story(), "stories": p.Stories, "revision": p.Revision, "result": p.Result, "failed": t.Failed, "failing": done.Failing}
+	if p.Alone != "" {
+		ev["alone"] = true
+	}
+	record(ev)
 	t.Probes = append(t.Probes, done)
-	t.Probing, t.Starved = "", nil
+	t.endProbeWait()
 	it.CheckWait = nil
+	return nil
+}
+
+func (t *Train) aloneDue() error {
+	without := map[string]TrainProbe{}
+	for _, p := range t.ProbesOf() {
+		if p.Without != "" {
+			without[p.Without] = p
+		}
+	}
+	for _, id := range t.Stories {
+		p, ok := without[id]
+		switch {
+		case !ok:
+			return fmt.Errorf("the candidate has no recorded probe without %s; each story is rebuilt alone only after every probe without one story", id)
+		case p.Result == "pass":
+			return fmt.Errorf("the candidate passes without %s; no story is rebuilt alone", id)
+		}
+	}
 	return nil
 }
 
@@ -205,8 +331,8 @@ func (s *State) trainStarved(it *Item, st kernel.Station, step TrainStep, now ti
 	switch {
 	case !t.isolating() || t.Probing == "" || w == nil || w.Gate != "":
 		return fmt.Errorf("%s has no isolation probe waiting", it.ID)
-	case step.Story != t.Probing:
-		return fmt.Errorf("the waiting probe of %s rebuilds without %s, not %s", it.ID, t.Probing, step.Story)
+	case step.Story != t.Probing || step.Alone != t.ProbingAlone:
+		return fmt.Errorf("the waiting probe of %s is %s, not %s", it.ID, t.ProbingLabel(), ProbeLabel(step.Story, step.Alone))
 	case t.Starved != nil:
 		return errUnchanged
 	}
@@ -220,9 +346,9 @@ func (s *State) trainStarved(it *Item, st kernel.Station, step TrainStep, now ti
 		holder = "unknown"
 	}
 	s.record("satelle", OpTrainStarved, it.ID, it.Station, mustJSON(map[string]any{
-		"class": "andon", "candidate": it.ID, "failed": t.Failed, "story": step.Story, "holder": holder,
+		"class": "andon", "candidate": it.ID, "failed": t.Failed, "story": step.Story, "alone": step.Alone, "holder": holder,
 		"since": w.Since.UTC().Format(time.RFC3339Nano), "waited": waited.Round(time.Second).String(),
 		"timeout": timeout.String(), "why": step.Why}))
-	t.Starved = &TrainStarved{Without: step.Story, Holder: holder, Since: w.Since, At: now, Timeout: timeout.String()}
+	t.Starved = &TrainStarved{Without: step.Story, Alone: step.Alone, Holder: holder, Since: w.Since, At: now, Timeout: timeout.String()}
 	return nil
 }
