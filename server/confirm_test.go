@@ -106,7 +106,7 @@ func TestStoryConfirmAC5TheWebButtonAndConfirmStoryRecordTheCommandsEvent(t *tes
 		t.Fatalf("AC5: confirm_story recorded %+v", byMCP)
 	}
 	if !slices.Equal(evidenceKeys(t, byWeb[0]), evidenceKeys(t, byMCP[0])) ||
-		!slices.Equal(evidenceKeys(t, byWeb[0]), []string{"confirmed_by", "raised_at", "raised_by", "revision"}) {
+		!slices.Equal(evidenceKeys(t, byWeb[0]), []string{"confirmed_by", "over_limit", "raised_at", "raised_by", "revision"}) {
 		t.Fatalf("AC5: the web and MCP events differ: %s / %s", byWeb[0].Evidence, byMCP[0].Evidence)
 	}
 	if v, isError := e.tool(e.writeToken(bob.Subject), "confirm_story", map[string]any{"factory": readFactory, "id": viaMCP}); !isError ||
