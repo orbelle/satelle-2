@@ -490,7 +490,12 @@ func ReadStateFile(dir string) (*State, error) {
 // memory only; the file changes at the next write (see update).
 // It reads through the factory's store: the full State at its head.
 func (f *Factory) Snapshot() (*State, error) {
-	s, _, err := loadFull(f.ledger())
+	store := f.ledger()
+	s, _, err := loadFull(store)
+	if err != nil {
+		return f.attach(s), err
+	}
+	s, err = withExpiries(store, s)
 	return f.attach(s), err
 }
 

@@ -498,17 +498,12 @@ func TestAC5ARestartedJoinedServeAdoptsItsLiveSessionRenewingItsLeaseAtTheHub(t 
 	if !running(pid) {
 		t.Fatalf("AC5: the session did not outlive its serve\n%s", first.out.String())
 	}
-	handed := len(j.state(t).Events)
+	handed := renewedAt(j.state(t), id)
 	second := start()
 	within(t, 60*time.Second, "the adoption", second.out.String, func() bool { return strings.Contains(second.out.String(), "adopted session") })
 	within(t, 60*time.Second, "a renewal at the hub after the adoption", second.out.String, func() bool {
-		renewed := false
-		for _, e := range j.state(t).Events[handed:] {
-			if e.Subject == id && e.Operation == factory.OpRenew && e.Actor == a.principal && e.Epoch == 1 {
-				renewed = true
-			}
-		}
-		return renewed
+		s := j.state(t)
+		return renewedAt(s, id) > handed && s.Items[id].Lease.Epoch == 1
 	})
 	s := j.state(t)
 	adopted := false

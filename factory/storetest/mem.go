@@ -24,6 +24,7 @@ type MemStore struct {
 	events []factory.Event
 	state  []byte // the sealed state, without events
 	obs    []factory.ObsLine
+	leases factory.Expiries
 }
 
 // NewMemStore is an empty store.
@@ -177,4 +178,20 @@ func (m *MemStore) AppendObservation(line factory.ObsLine, match factory.ObsMatc
 	}
 	m.obs = append(m.obs, next)
 	return true, nil
+}
+
+func (m *MemStore) LoadExpiries() (factory.Expiries, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.leases.Put(nil), nil
+}
+
+func (m *MemStore) PutExpiries(expected factory.Head, rows []factory.Expiry) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if factory.HeadOf(m.events) != expected {
+		return factory.ErrStaleHead
+	}
+	m.leases = m.leases.Put(rows)
+	return nil
 }
