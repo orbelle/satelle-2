@@ -60,6 +60,7 @@ type alarm struct {
 	failing   time.Time
 	probing   time.Time
 	hubOK     time.Time
+	answering bool
 	latencies []latencySample
 	reclaims  []time.Time
 	expired   []expiredSession
@@ -98,7 +99,7 @@ func (d *Driver) hubAnswered(took time.Duration) {
 	now := d.now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.alarm.hubOK, d.alarm.failing, d.alarm.probing = now, time.Time{}, time.Time{}
+	d.alarm.hubOK, d.alarm.failing, d.alarm.probing, d.alarm.answering = now, time.Time{}, time.Time{}, true
 	d.alarm.latencies = append(d.alarm.latencies, latencySample{now, took})
 }
 
@@ -106,9 +107,10 @@ func (d *Driver) hubProbed(took time.Duration) {
 	now := d.now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !d.commandsProveHub() {
-		d.alarm.probing = time.Time{}
+	if d.alarm.answering {
+		d.alarm.failing, d.alarm.probing = time.Time{}, time.Time{}
 	}
+	d.alarm.answering = true
 	d.alarm.latencies = append(d.alarm.latencies, latencySample{now, took})
 }
 
@@ -117,13 +119,10 @@ func (d *Driver) hubProbeTimedOut(took time.Duration) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.alarm.latencies = append(d.alarm.latencies, latencySample{now, took})
+	d.alarm.answering = false
 	if d.alarm.probing.IsZero() {
 		d.alarm.probing = now
 	}
-}
-
-func (d *Driver) commandsProveHub() bool {
-	return d.AtEpoch != nil && !d.Once
 }
 
 func (d *Driver) hubReplied(err error, took time.Duration) {
@@ -161,6 +160,7 @@ func (d *Driver) hubFailed() {
 }
 
 func (d *Driver) failingLocked(now time.Time) {
+	d.alarm.answering = false
 	if d.alarm.failing.IsZero() {
 		d.alarm.failing = now
 	}
