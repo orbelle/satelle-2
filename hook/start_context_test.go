@@ -20,8 +20,10 @@ var imperativeVerbs = map[string]bool{
 }
 
 func satelleLines(text string) string {
-	if i := strings.Index(text, "\n## Constitution"); i >= 0 {
-		return text[:i]
+	for _, own := range []string{"\n## Constitution", "\n## Kernel principle"} {
+		if i := strings.Index(text, own); i >= 0 {
+			text = text[:i]
+		}
 	}
 	return text
 }

@@ -664,7 +664,12 @@ func (h *handler) context(full bool) string {
 		}
 	}
 	if full {
-		b.WriteString(h.constitution(pol, state, b.Len()))
+		principles := ""
+		if pol.p != nil {
+			principles = kernel.KernelPrinciplesPrompt()
+		}
+		b.WriteString(h.constitution(pol, state, b.Len()+len(principles)))
+		b.WriteString(principles)
 	}
 	return b.String()
 }

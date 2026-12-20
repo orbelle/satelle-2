@@ -31,7 +31,9 @@ func Validate(repo, rev string, auth kernel.Authority) (*Policy, kernel.Diagnost
 	if err != nil {
 		return nil, nil, err
 	}
-	ds := append(p.Diagnose(auth), p.DiagnoseStartFit(policyReader(repo, p.Revision))...)
+	read := policyReader(repo, p.Revision)
+	ds := append(p.Diagnose(auth), p.DiagnoseStartFit(read)...)
+	ds = append(ds, p.DiagnoseKernelPrinciples(read)...)
 	if ds.HasErrors() {
 		return nil, ds, ds.Errors()
 	}

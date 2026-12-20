@@ -274,13 +274,13 @@ func TestAC4MultiLineGitDiagnosticStaysOnOneLine(t *testing.T) {
 
 func TestAC8AboveTheDeclaredLimitTheHookGivesAnIndexAndRecordsIt(t *testing.T) {
 	r := newRepo(t)
-	r.applyConstitution(3000, testutil.FactoryConstitution+"\n"+strings.Repeat("A standing rule, said once. ", 120))
+	r.applyConstitution(5000, testutil.FactoryConstitution+"\n"+strings.Repeat("A standing rule, said once. ", 200))
 	l := r.memberLease("satelle-2")
 	text := context(t, r.runIn(l.Worktree, "SessionStart", "s1", nil), "SessionStart")
 	assertOrder(t, text, "Policy: revision", "Constitution: .satelle/constitution.md then .satelle/members/satelle-2/constitution.md",
-		"3000 byte context limit", "satelle constitution --member satelle-2")
+		"5000 byte context limit", "satelle constitution --member satelle-2", "## Kernel principle: bdd")
 	assertAbsent(t, text, testutil.FactoryConstitution, testutil.MemberConstitution, "## Constitution")
-	if len(text) > 3000 {
+	if len(text) > 5000 {
 		t.Fatalf("the index itself is %d bytes, above the limit", len(text))
 	}
 	if gapsNaming(r, "constitution index") != 1 {

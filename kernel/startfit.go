@@ -101,7 +101,7 @@ func (p Process) DiagnoseStartFit(read func(name string) ([]byte, error)) Diagno
 		if len(cs) == 0 {
 			continue
 		}
-		carried, files := 0, make([]string, 0, len(cs))
+		carried, files := len(KernelPrinciplesPrompt()), make([]string, 0, len(cs))
 		for _, c := range cs {
 			carried += c.Size
 			files = append(files, fmt.Sprintf("%s (%d bytes)", c.File, c.Size))
@@ -121,8 +121,8 @@ func (p Process) DiagnoseStartFit(read func(name string) ([]byte, error)) Diagno
 			}
 			s := need[agent]
 			sum := carried + s.bytes
-			what := fmt.Sprintf("member %s's constitutions %s and its largest skill with principles, %s (%d bytes), total %d bytes",
-				member, strings.Join(files, " and "), orDefault(s.name, "none"), s.bytes, sum)
+			what := fmt.Sprintf("member %s's constitutions %s, the kernel's principles (%d bytes) and its largest skill with principles, %s (%d bytes), total %d bytes",
+				member, strings.Join(files, " and "), len(KernelPrinciplesPrompt()), orDefault(s.name, "none"), s.bytes, sum)
 			loc := "agents." + agent + "." + KeyMaxPromptBytes
 			switch {
 			case limit.Bytes < sum:
