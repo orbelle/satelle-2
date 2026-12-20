@@ -216,10 +216,12 @@ var migrations = []string{
 	ALTER TABLE auth_grants ADD COLUMN factory text NOT NULL DEFAULT '';
 	ALTER TABLE auth_signin_grants ADD COLUMN factory text NOT NULL DEFAULT '';
 	ALTER TABLE auth_device_requests ADD COLUMN factory text NOT NULL DEFAULT '';
-	ALTER TABLE auth_invitations ADD COLUMN factory text NOT NULL DEFAULT '';
-	-- The factory whose rows name none: the default when they were adopted,
-	-- pinned so a later change of the default does not move them.
-	CREATE TABLE auth_legacy_factory (
+	ALTER TABLE auth_invitations ADD COLUMN factory text NOT NULL DEFAULT '';`,
+	// 9: the factory whose rows name none ('') is pinned: the default when
+	// the server first adopted them, so a later change of the default does
+	// not move them. IF NOT EXISTS: a database that ran schema 7 as commit
+	// 6cbf14f8 had it, created there, and one that ran it before has not.
+	`CREATE TABLE IF NOT EXISTS auth_legacy_factory (
 		single  boolean PRIMARY KEY DEFAULT true CHECK (single),
 		factory text NOT NULL
 	);`,

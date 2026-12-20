@@ -1,7 +1,5 @@
 package factory
 
-import "cmp"
-
 const OpDriverUpdated = "driver.updated"
 
 type DriverUpdated struct {
@@ -13,7 +11,7 @@ type DriverUpdated struct {
 
 func (f *Factory) RecordDriverUpdated(u DriverUpdated) error {
 	return f.update(func(s *State) error {
-		u.Host = cmp.Or(s.origin.Host, hostname())
+		u.Host = s.origin.host()
 		s.record("satelle", OpDriverUpdated, "", "", mustJSON(u))
 		return nil
 	})

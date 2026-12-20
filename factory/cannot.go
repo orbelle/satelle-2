@@ -39,7 +39,7 @@ func (it *Item) CannotAt(station string) []Cannot {
 }
 
 func (s *State) claimHost() string {
-	return cmp.Or(s.origin.Host, hostname())
+	return s.origin.host()
 }
 
 func (f *Factory) Cannot(actor, id string, epoch uint64, reason string) (Cannot, error) {

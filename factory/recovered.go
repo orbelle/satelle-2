@@ -118,10 +118,7 @@ func (s *State) Recovering(host string, now time.Time) map[string]Unavailable {
 // a real launch, when it was recovering here at now: role and session say
 // which launch.
 func (s *State) recovered(agent, role, session string, now time.Time, subject, station string) {
-	host := s.origin.Host
-	if host == "" {
-		host = hostname()
-	}
+	host := s.origin.host()
 	u, ok := s.Recovering(host, now)[agent]
 	if !ok {
 		return
@@ -137,10 +134,7 @@ func (s *State) recovered(agent, role, session string, now time.Time, subject, s
 func (f *Factory) RecordRecovered(subject, station string, r Recovered) (bool, error) {
 	wrote := false
 	err := f.update(func(s *State) error {
-		r.Host = s.origin.Host
-		if r.Host == "" {
-			r.Host = hostname()
-		}
+		r.Host = s.origin.host()
 		u, ok := s.Recovering(r.Host, f.now())[r.Agent]
 		if !ok {
 			return errUnchanged
@@ -167,10 +161,7 @@ func (f *Factory) RecordRecovered(subject, station string, r Recovered) (bool, e
 func (f *Factory) RecordProbeUnavailable(subject, station string, u Unavailable, decl kernel.Unavailability) (Unavailable, bool, error) {
 	wrote := false
 	err := f.update(func(s *State) error {
-		host := s.origin.Host
-		if host == "" {
-			host = hostname()
-		}
+		host := s.origin.host()
 		if _, ok := s.Recovering(host, f.now())[u.Agent]; !ok {
 			return errUnchanged
 		}

@@ -9,11 +9,14 @@ import (
 
 // The host and session an entry records come from the verified token, never
 // from fields the client sends (Fable's split design, section 7). A command
-// may leave them out, and the hub fills them from the token. A token naming
-// no host records none, whatever the command sends. A command naming another
-// host or session than its token's is a mismatch: for one release it is
-// counted and logged (OriginPolicy.Mismatch) and recorded as sent, and once
-// OriginPolicy.Enforce is set it is refused with 403 naming the repair.
+// may leave them out, and the hub fills them from the token; an entry whose
+// token names no host and whose command names none records no host, never
+// the hub machine's name. A command naming another host or session than its
+// token's is a mismatch, and one naming a host its token does not name is
+// unvouched: for one release both are counted and logged
+// (OriginPolicy.Mismatch) and recorded as sent. Once OriginPolicy.Enforce is
+// set a mismatch is refused with 403 naming the repair, and an unvouched
+// host is not recorded (the person is never refused for it).
 
 // TokenOrigin is what the token behind a bearer says of where it acts: the
 // host label its grant was issued to (a device grant's, its lease
@@ -44,7 +47,8 @@ type OriginPolicy struct {
 
 // OriginMismatch is one field of a command that its token does not vouch
 // for: Field is host, session, driver host or retire host; Token what the
-// token names ("" for none) and Sent what the command named.
+// token names ("" for none: the host is unvouched) and Sent what the
+// command named.
 type OriginMismatch struct {
 	Principal, Grant  string
 	Field             string
@@ -86,10 +90,13 @@ func (p OriginPolicy) bindOrigin(c *Command, principal string, o TokenOrigin, se
 		case *sent == "" && fill:
 			*sent = verified
 		case verified == "" && clear:
-			// The token names no host: the entry records none rather than
-			// one nobody vouched for, and the person is not locked out.
-			p.report(OriginMismatch{Principal: principal, Grant: o.Grant, Field: field, Sent: *sent})
-			*sent = ""
+			// The token names no host, and the person is never locked out
+			// for it. For one release the host sent is recorded, unvouched,
+			// and reported; once enforced the entry records no host.
+			p.report(OriginMismatch{Principal: principal, Grant: o.Grant, Field: field, Sent: *sent, Recorded: !p.Enforce})
+			if p.Enforce {
+				*sent = ""
+			}
 		default:
 			m := OriginMismatch{Principal: principal, Grant: o.Grant, Field: field, Token: verified, Sent: *sent, Refused: p.Enforce, Recorded: !p.Enforce}
 			p.report(m)
@@ -100,8 +107,10 @@ func (p OriginPolicy) bindOrigin(c *Command, principal string, o TokenOrigin, se
 	}
 	if o.Known {
 		check("host", &c.Origin.Host, o.Host, true, true)
+		c.Origin.Unhosted = c.Origin.Host == ""
 		for i := range c.Observations {
 			check("host", &c.Observations[i].Origin.Host, o.Host, true, true)
+			c.Observations[i].Origin.Unhosted = c.Observations[i].Origin.Host == ""
 		}
 		// The driver's host and the host hub retire hands the factory back
 		// to are arguments the command needs: never filled or cleared, and

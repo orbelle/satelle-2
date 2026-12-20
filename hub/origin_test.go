@@ -93,8 +93,11 @@ func TestCommandAuthenticatedOnce(t *testing.T) {
 }
 
 // For one release a mismatch is recorded as sent and reported, never
-// refused; a token naming no host records none; once enforced, a mismatch is
-// refused naming the repair and writes nothing.
+// refused, and a host a token naming none does not vouch for is recorded as
+// sent and reported as unvouched; a token naming no host whose command names
+// none records no host, never the hub machine's. Once enforced, a mismatch is
+// refused naming the repair and writes nothing, and an unvouched host is not
+// recorded, the command not refused.
 func TestOriginMismatchReportedThenRefused(t *testing.T) {
 	x := newOriginHub(t, false)
 	if status, refusal, host := x.add("nuc", "smith", ""); status != 200 || host != "nuc" || len(x.reports) != 0 {
@@ -106,14 +109,14 @@ func TestOriginMismatchReportedThenRefused(t *testing.T) {
 	if len(x.reports) != 1 || x.reports[0] != (OriginMismatch{Principal: "bob", Grant: "grant-nuc", Field: "host", Token: "nuc", Sent: "laptop", Recorded: true}) {
 		t.Fatalf("the mismatch was reported as %+v", x.reports)
 	}
-	// A command naming no host records the hub's own, as it always has; a
-	// token naming no host makes a command naming one record the same.
-	_, _, hubHost := x.add("none", "green", "")
-	if status, refusal, host := x.add("none", "brown", "laptop"); status != 200 || host != hubHost {
-		t.Fatalf("a token naming no host: %d %s, host %q, want %q, as for a command naming none", status, refusal, host, hubHost)
+	if status, refusal, host := x.add("none", "green", ""); status != 200 || host != "" || len(x.reports) != 1 {
+		t.Fatalf("a token and a command naming no host: %d %s, host %q, want none (not the hub's), reports %+v", status, refusal, host, x.reports)
 	}
-	if len(x.reports) != 2 || x.reports[1].Token != "" || x.reports[1].Sent != "laptop" || x.reports[1].Recorded || x.reports[1].Refused {
-		t.Fatalf("the cleared host was reported as %+v", x.reports)
+	if status, refusal, host := x.add("none", "brown", "laptop"); status != 200 || host != "laptop" {
+		t.Fatalf("observing, a host the token does not vouch for: %d %s, host %q, want recorded as sent", status, refusal, host)
+	}
+	if len(x.reports) != 2 || x.reports[1] != (OriginMismatch{Principal: "bob", Grant: "grant-none", Field: "host", Sent: "laptop", Recorded: true}) {
+		t.Fatalf("the unvouched host was reported as %+v", x.reports)
 	}
 
 	x = newOriginHub(t, true)
@@ -129,7 +132,28 @@ func TestOriginMismatchReportedThenRefused(t *testing.T) {
 	if len(x.reports) != 1 || !x.reports[0].Refused {
 		t.Fatalf("the refusal was reported as %+v", x.reports)
 	}
-	if status, refusal, host := x.add("none", "brown", "laptop"); status != 200 || host == "laptop" {
-		t.Fatalf("enforcing, a token naming no host: %d %s, host %q, want the host it named not recorded, and not refused", status, refusal, host)
+	if status, refusal, host := x.add("none", "brown", "laptop"); status != 200 || host != "" {
+		t.Fatalf("enforcing, a host the token does not vouch for: %d %s, host %q, want no host recorded and not refused", status, refusal, host)
+	}
+	if len(x.reports) != 2 || x.reports[1].Recorded || x.reports[1].Refused {
+		t.Fatalf("the cleared host was reported as %+v", x.reports)
+	}
+}
+
+// Turning enforcement on, over the same factory: the command a hub that
+// observes records as sent, a hub that enforces refuses.
+func TestOriginEnforcementTurnedOn(t *testing.T) {
+	x := newOriginHub(t, false)
+	if status, refusal, host := x.add("nuc", "jones", "laptop"); status != 200 || host != "laptop" {
+		t.Fatalf("observing: %d %s, host %q", status, refusal, host)
+	}
+	enforcing := Server{Factory: x.f, Auth: Chain{x.auth}, Origin: OriginPolicy{Enforce: true}}
+	x.srv = httptest.NewServer(enforcing)
+	t.Cleanup(x.srv.Close)
+	if status, refusal, _ := x.add("nuc", "smith", "laptop"); status != 403 || !strings.Contains(refusal, "sign in again from this host") {
+		t.Fatalf("enforcing: %d %s, want 403 naming the repair", status, refusal)
+	}
+	if status, refusal, host := x.add("nuc", "smith", "nuc"); status != 200 || host != "nuc" {
+		t.Fatalf("enforcing, the token's own host: %d %s, host %q", status, refusal, host)
 	}
 }

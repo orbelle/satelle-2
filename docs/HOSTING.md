@@ -676,7 +676,8 @@ volume for the record of the factory:
   binding from that factory alone. Records written before factories were
   named (every existing token, grant and binding) are given to the default
   factory at start, so they act there and nowhere else. That factory is
-  pinned in the database (`auth_legacy_factory`) at the first such start:
+  pinned in the database (`auth_legacy_factory`, created at the next start
+  of a database that lacks it) at the first such start:
   a record naming no factory, including one an older server writes during
   a rolling deploy, stays the pinned factory's even after
   `SATELLE_SERVER_DEFAULT_FACTORY` names another default. The owner settings
@@ -704,15 +705,18 @@ volume for the record of the factory:
   one release a mismatch is recorded as sent, counted in
   `satelle_origin_mismatch_total{factory,field,outcome}` and logged
   (`origin recorded: factory … principal … grant …: the token names host
-  "…", the command "…"`), never refused. Once
+  "…", the command "…"`, at most once a minute for each principal, field
+  and outcome, saying how many it held back), never refused. Once
   `SATELLE_SERVER_ENFORCE_ORIGIN=1` is set, the command is refused (403) and
   the message names the repair: sign in again from that host so its token
   is issued for the name it sends, or for a session, act from the session
   that bound the lease. A sign-in issued without a host label names no
-  host. A command it sends naming a host is not refused, and the entry does
-  not record that host (outcome `cleared`). Like any command naming none,
-  it records the hub machine's. The driver's host and the host `hub
-  retire` names are checked only against a token that names a host. Today
+  host, and its person is never refused for one. While observing, a host
+  its command names is recorded, counted as `unvouched`; once enforced it
+  is not recorded (`cleared`). A command authenticated by a token naming no
+  host and naming none itself records no host, never the hub machine's
+  name. The driver's host and the host `hub retire` names are checked only
+  against a token that names a host. Today
   only a lease credential carries a session: other tokens name none, so
   the session their commands send is not yet verified (the session keys of
   the split design, section 7, close that). A token file names no host,

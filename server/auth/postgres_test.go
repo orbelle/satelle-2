@@ -362,3 +362,41 @@ func queryInts(t *testing.T, u, sql string) []int {
 	}
 	return out
 }
+
+// A database that ran schema 7 before it created auth_legacy_factory gets
+// the table at the next start, and adoption pins its factory there.
+func TestPostgresLegacyFactoryCreatedIfMissing(t *testing.T) {
+	u := pgtest.Schema(t)
+	s, err := OpenPostgres(context.Background(), u, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	conn, err := pgx.Connect(context.Background(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	if _, err := conn.Exec(t.Context(), `DROP TABLE auth_legacy_factory; DELETE FROM auth_migrations WHERE version > 7`); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenPostgres(context.Background(), u, nil)
+	if err != nil {
+		t.Fatalf("a database at the earlier schema 7: %v", err)
+	}
+	defer s.Close()
+	s.SetDefault("press")
+	if err := s.Adopt("press"); err != nil || s.Legacy() != "press" {
+		t.Fatalf("adopt on the migrated database: %v, legacy %q", err, s.Legacy())
+	}
+	// A database that already holds the table (schema 7 as it was briefly
+	// written) migrates past it too.
+	if _, err := conn.Exec(t.Context(), `DELETE FROM auth_migrations WHERE version > 7`); err != nil {
+		t.Fatal(err)
+	}
+	again, err := OpenPostgres(context.Background(), u, nil)
+	if err != nil {
+		t.Fatalf("a database holding the table: %v", err)
+	}
+	again.Close()
+}

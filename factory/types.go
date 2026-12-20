@@ -167,7 +167,22 @@ type State struct {
 
 // Origin is where a command comes from: the host and harness session the
 // transport observed. It is recorded on every event, never taken as identity.
-type Origin struct{ Host, Session string }
+type Origin struct {
+	Host, Session string
+	// Unhosted marks an origin with no host to record: the hub vouches
+	// for the token behind the command, and it names none. The entry then
+	// records no host, never the hub machine's name. Never sent by a client.
+	Unhosted bool `json:"-"`
+}
+
+// host is the host an entry of this origin records: its own, none when it
+// is unhosted, else this machine's (a local writer's).
+func (o Origin) host() string {
+	if o.Host != "" || o.Unhosted {
+		return o.Host
+	}
+	return hostname()
+}
 
 type Item struct {
 	ID string

@@ -48,13 +48,20 @@ func TestEntryHostAndSessionComeFromTheToken(t *testing.T) {
 		t.Fatalf("the mismatch was not logged with its grant and hosts:\n%s", l.logs.String())
 	}
 
-	// A sign-in issued with no host label names no host: the host a command
-	// names is not recorded, and the person is not refused.
+	// A sign-in issued with no host label names no host: observing, the host
+	// a command names is recorded, unvouched, and counted; a command naming
+	// none records no host, not the hub machine's.
 	if status, rep := l.command(l.person, hub.Command{Op: "principal.add", Item: "smith", Grant: &kernel.Principal{Roles: []string{"worker"}}, Origin: factory.Origin{Host: "laptop"}}); status != 200 {
 		t.Fatalf("a sign-in with no host label naming a host: %d %s", status, rep.Error)
 	}
-	if e := l.lastEvent(); e.Host == "laptop" || count("host", "cleared") != 1 {
-		t.Fatalf("a sign-in with no host label recorded host %q (cleared %d)", e.Host, count("host", "cleared"))
+	if e := l.lastEvent(); e.Host != "laptop" || count("host", "unvouched") != 1 {
+		t.Fatalf("observing, a sign-in with no host label recorded host %q (unvouched %d), want laptop and 1", e.Host, count("host", "unvouched"))
+	}
+	if status, rep := l.command(l.person, hub.Command{Op: "principal.add", Item: "jones", Grant: &kernel.Principal{Roles: []string{"worker"}}}); status != 200 {
+		t.Fatalf("a sign-in with no host label naming none: %d %s", status, rep.Error)
+	}
+	if e := l.lastEvent(); e.Host != "" {
+		t.Fatalf("a sign-in with no host label naming none recorded host %q, want none", e.Host)
 	}
 
 	// A lease credential acts as its device grant's host and as the session
@@ -97,8 +104,11 @@ func TestEntryHostAndSessionEnforced(t *testing.T) {
 	}
 	refused("the driver writing as another host", l.driver, "sign in again from this host", hub.Command{Op: factory.OpClaim, Item: l.x, For: "claude", Origin: factory.Origin{Host: "elsewhere"}})
 	refused("the driver claiming the driver lease for another host", l.driver, "sign in again from this host", hub.Command{Op: factory.OpDriverClaim, Driver: &factory.DriverClaim{Host: "elsewhere", Version: "test"}})
-	if status, rep := l.command(l.person, hub.Command{Op: "principal.add", Item: "smith", Grant: &kernel.Principal{Roles: []string{"worker"}}, Origin: factory.Origin{Host: "laptop"}}); status != 200 || l.lastEvent().Host == "laptop" {
-		t.Fatalf("enforcing, a sign-in with no host label naming a host: %d %s, host %q", status, rep.Error, l.lastEvent().Host)
+	if status, rep := l.command(l.person, hub.Command{Op: "principal.add", Item: "smith", Grant: &kernel.Principal{Roles: []string{"worker"}}, Origin: factory.Origin{Host: "laptop"}}); status != 200 || l.lastEvent().Host != "" {
+		t.Fatalf("enforcing, a sign-in with no host label naming a host: %d %s, host %q, want none recorded", status, rep.Error, l.lastEvent().Host)
+	}
+	if n := l.srv.Metrics.Origins("", "host", "cleared"); n != 1 {
+		t.Fatalf("cleared hosts counted %d, want 1", n)
 	}
 	epoch := l.claim(l.driver, l.x, "claude")
 	cred := l.mint("claude", l.x, epoch)
@@ -111,5 +121,21 @@ func TestEntryHostAndSessionEnforced(t *testing.T) {
 		Observations: []factory.LateObservation{{Origin: factory.Origin{Session: "s-other"}}}})
 	if n := l.srv.Metrics.Origins("", "session", "refused"); n != 2 {
 		t.Fatalf("refused sessions counted %d, want 2", n)
+	}
+}
+
+// SATELLE_SERVER_ENFORCE_ORIGIN=1 turns enforcement on; unset or any other
+// value leaves the hub observing.
+func TestEnforceOriginSetting(t *testing.T) {
+	for value, want := range map[string]bool{"1": true, "": false, "0": false, "yes": false} {
+		cfg := server.FromEnv(func(k string) string {
+			if k == server.EnforceOriginSetting {
+				return value
+			}
+			return ""
+		})
+		if cfg.EnforceOrigin != want {
+			t.Errorf("%s=%q: EnforceOrigin %v, want %v", server.EnforceOriginSetting, value, cfg.EnforceOrigin, want)
+		}
 	}
 }
