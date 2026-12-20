@@ -247,7 +247,7 @@ func (s *State) dependencyCycle(selfID string, names []string, fields map[string
 			}
 		}
 		for _, next := range s.openDependencies(id, it.Fields) {
-			if selfID != "" && next == selfID || walk(next) {
+			if selfID != "" && next == selfID || slices.Contains(names, next) || walk(next) {
 				return true
 			}
 		}

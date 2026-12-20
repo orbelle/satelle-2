@@ -58,3 +58,29 @@ func TestAC5ValidateJSONReportsADependencyCycleAsAnError(t *testing.T) {
 		t.Fatalf("no cycle, yet %v", err)
 	}
 }
+
+func TestAC5ALedgerCycleIsNoFreshIncompatibilityOfACandidate(t *testing.T) {
+	control, rev := packControl(t, "release-train")
+	story := func(id, source, depends string) *factory.Item {
+		return &factory.Item{ID: id, Kind: factory.StoryKind, Source: source, Fields: map[string]string{"title": id, factory.DependsOnField: depends}}
+	}
+	s := &factory.State{Items: map[string]*factory.Item{
+		"sto_a": story("sto_a", "a.md", "b.md"),
+		"sto_b": story("sto_b", "b.md", "sto_a"),
+	}}
+	out, _ := stdout(t, func() error { return printValidateJSON(control, rev, nil, s, "", s) })
+	var candidate validateReport
+	if err := json.Unmarshal([]byte(out), &candidate); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if !candidate.Diagnostics.HasErrors() {
+		t.Fatalf("the candidate's report lacks the cycle: %s", out)
+	}
+	current, err := currentDiagnostics(control, rev, nil, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh := freshErrors(current, candidate.Diagnostics); len(fresh) != 0 {
+		t.Fatalf("the ledger's cycle was reported as fresh: %+v", fresh)
+	}
+}

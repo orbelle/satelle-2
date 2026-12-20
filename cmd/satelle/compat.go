@@ -58,6 +58,14 @@ func printValidateJSON(repo, rev string, auth kernel.Authority, ledger *factory.
 	return nil
 }
 
+func currentDiagnostics(control, rev string, auth kernel.Authority, state *factory.State) (kernel.Diagnostics, error) {
+	_, ds, err := validationChecks(control, rev, auth, state)
+	if err != nil {
+		return nil, err
+	}
+	return append(ds, cycleDiagnostics(state)...), nil
+}
+
 type compatResult struct {
 	Revision string
 	Current  kernel.Diagnostics
@@ -112,7 +120,7 @@ func checkCandidate(ctx context.Context, control, rev, bin string) (compatResult
 	if state != nil {
 		auth = state.Authority
 	}
-	_, current, err := validationChecks(control, rev, auth, state)
+	current, err := currentDiagnostics(control, rev, auth, state)
 	if err != nil {
 		return compatResult{}, &currentUnreadable{fmt.Errorf("this build cannot read the policy at %s: %w", short(rev), err)}
 	}

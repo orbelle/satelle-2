@@ -219,3 +219,21 @@ func TestAC5CycleClosedThroughASupersededStoryIsRefused(t *testing.T) {
 		t.Fatalf("want the cycle of %s and %s, got %v", a, next, c)
 	}
 }
+
+func TestAC5NewStorySupersedingTheSuccessorOfItsDependencysDependencyIsRefused(t *testing.T) {
+	f := flowFactory(t, nil)
+	x := raise(t, f, "bob", flowStory(t, "x.md", "x", ""))
+	a := raise(t, f, "bob", flowStory(t, "a.md", "a", "## Depends on\nx.md"))
+	st := flowStory(t, "m.md", "m", "")
+	st.Superseding = x
+	m := raise(t, f, "bob", st)
+	b := flowStory(t, "b.md", "b", "## Depends on\na.md")
+	b.Superseding = m
+	if _, err := f.NewStory("bob", b); err == nil || !strings.Contains(err.Error(), "cycle") || !strings.Contains(err.Error(), a) {
+		t.Fatalf("want the cycle through %s and %s refused, got %v", x, m, err)
+	}
+	s, _ := f.Snapshot()
+	if c := s.DependencyCycles(); len(c) != 0 {
+		t.Fatalf("cycles: %v", c)
+	}
+}
