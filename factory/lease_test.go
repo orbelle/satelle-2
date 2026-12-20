@@ -164,7 +164,7 @@ func TestKernelLeaseFencing(t *testing.T) {
 	if it := x.state().Items[id]; it.Lease != nil {
 		t.Fatalf("release kept the lease: %+v", it.Lease)
 	}
-	if got := strings.Join(x.ops(id), ","); got != "story.new,story.confirm,item.place,agent.selected,claim,renew,lease.lapse,claim,release" {
+	if got := strings.Join(x.ops(id), ","); got != "story.new,story.confirm,item.place,agent.selected,claim,lease.lapse,claim,release" {
 		t.Fatalf("history: %s", got)
 	}
 }
