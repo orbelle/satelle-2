@@ -32,32 +32,35 @@ func TestAC2AC8AJoinedDriverReportsItsBuildAndAgentsAtMostOnceAMinute(t *testing
 			t.Fatalf("AC2: a reported agent lacks its availability: %+v", l.Report.Agents)
 		}
 	}
-	renewals := func() (n, reported int) {
-		for _, e := range j.state(t).Events {
+	renewed, reports := map[int64]bool{}, map[int64]bool{first: true}
+	observe := func() (events int) {
+		s := j.state(t)
+		renewed[s.LastRenewal(factory.DriverLeaseSubject, s.DriverLease.Epoch)] = true
+		reports[s.DriverLease.Report.At] = true
+		for _, e := range s.Events {
 			if e.Operation == factory.OpDriverRenew {
-				n++
-				if strings.Contains(e.Evidence, `"report"`) {
-					reported++
-				}
+				events++
 			}
 		}
-		return n, reported
+		return events
 	}
 	for range 3 {
 		time.Sleep(5 * time.Millisecond)
 		j.skew.Add(int64(10 * time.Second))
 		a.sweep(t, t.Context())
+		observe()
 	}
-	if n, reported := renewals(); n < 3 || reported != 0 || j.state(t).DriverLease.Report.At != first {
-		t.Fatalf("AC2: within a minute the driver renewed %d times and reported %d times (report at %d, first %d)",
-			n, reported, j.state(t).DriverLease.Report.At, first)
+	if events := observe(); len(renewed) < 3 || events != 0 || len(reports) != 1 || j.state(t).DriverLease.Report.At != first {
+		t.Fatalf("AC2: within a minute the driver renewed %d times with %d driver.renew events and %d reports (report at %d, first %d)",
+			len(renewed), events, len(reports), j.state(t).DriverLease.Report.At, first)
 	}
 	j.skew.Add(int64(time.Minute))
 	time.Sleep(5 * time.Millisecond)
 	a.sweep(t, t.Context())
+	observe()
 	l = j.state(t).DriverLease
-	if _, reported := renewals(); reported != 1 || l.Report.At <= first {
-		t.Fatalf("AC2: a minute later the driver did not report again: %d reports, at %d", reported, l.Report.At)
+	if len(reports) != 2 || l.Report.At <= first {
+		t.Fatalf("AC2: a minute later the driver did not report again: %d reports, at %d", len(reports), l.Report.At)
 	}
 
 	var status frame.Frame

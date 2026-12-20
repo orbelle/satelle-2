@@ -160,6 +160,9 @@ type State struct {
 	marked      []string
 
 	unknown unknownMembers
+
+	expiries Expiries
+	renewing *[]Expiry
 }
 
 // Origin is where a command comes from: the host and harness session the
