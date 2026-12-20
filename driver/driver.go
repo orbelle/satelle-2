@@ -834,6 +834,13 @@ func (d *Driver) sweep(ctx context.Context) error {
 					continue
 				}
 			}
+			if why, skip := cannotHere(it, host, others); skip {
+				weighed = true
+				if why != "" {
+					d.wait(it, why)
+				}
+				continue
+			}
 			if !slot(it) {
 				continue // queued: the concurrency limit is reached
 			}
@@ -901,7 +908,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 				return nil // a drain or stop came while this item was prepared
 			}
 			startable = true
-			if least, ok := lessLoaded(factory.Capable(others, needs), live); ok && !lapsed {
+			if least, ok := lessLoaded(ableHosts(factory.Capable(others, needs), it), live); ok && !lapsed {
 				heldBack, heldTo = true, least.Host
 				deferredNow[it.ID] = least.Host
 				d.noteBalance(it.ID, host, live, least)
