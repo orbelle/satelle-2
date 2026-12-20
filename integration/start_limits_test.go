@@ -64,7 +64,7 @@ func TestAC3AC4AC6APerformerStartOver96KiBReachesTheAgentWholeThroughTheFile(t *
 	id := x.bigStory(t, "a very large story", 200<<10)
 	argv := filepath.Join(x.agentDir, "prompt-"+id+"-1.txt")
 	s, _ := x.until(t, 6, func(*factory.State) bool { _, err := os.Stat(argv); return err == nil })
-	contextFile := filepath.Join(x.project, "runtime", "context", id+"-1.md")
+	contextFile := sessionContextPath(x.project, id, 1)
 	whole, err := os.ReadFile(contextFile)
 	if err != nil {
 		t.Fatal(err)

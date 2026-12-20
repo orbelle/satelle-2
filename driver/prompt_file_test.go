@@ -8,7 +8,7 @@ import (
 )
 
 func TestPerformerPromptInlineOrPointer(t *testing.T) {
-	const ctx = "/srv/factory/.satelle/runtime/context/sto_1-1.md"
+	const ctx = "/srv/factory/.satelle/runtime/sessions/sto_1-1/context.md"
 	agent := kernel.Agent{Launch: []string{"agy", "-p", "{prompt}", "--file", "{prompt_file}"}}
 	small := "Station code. Work the story.\n"
 	var v Vars

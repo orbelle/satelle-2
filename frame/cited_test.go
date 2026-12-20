@@ -73,3 +73,14 @@ func TestCitedOnlyByNamedFieldsOfKnownOperationsAC2(t *testing.T) {
 		t.Errorf("AC2: CitedBy %v", all)
 	}
 }
+
+func TestSessionDirAC3AStoredSessionLogIsCitedAsTheItemsEvidence(t *testing.T) {
+	l := factory.SessionLog{Session: "sto_a-2", Epoch: 2, Log: sum("log"), Bytes: 3}
+	got := frame.Cited(factory.Event{Operation: factory.OpSessionLogStored, Evidence: evidence(t, l)})
+	if len(got) != 1 || got[0].Digest != sum("log") || got[0].Field != "log" {
+		t.Fatalf("AC3: a stored session log cites %+v", got)
+	}
+	if !frame.CitedBy([]factory.Event{{Operation: factory.OpSessionLogStored, Evidence: evidence(t, l)}})[sum("log")] {
+		t.Fatal("AC3: CitedBy omits the stored session log")
+	}
+}
