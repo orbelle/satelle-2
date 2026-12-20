@@ -115,7 +115,7 @@ func New(cfg Config) (http.Handler, error) {
 	}
 	docs := map[string]any{"Topics": helpTopics, "DocsURL": DocsURL, "Docs": repoDocs}
 	steps := []error{
-		render("/", http.StatusOK, landingPage, "", "Satelle: gates and a ledger for coding agents", map[string]any{
+		render("/", http.StatusOK, landingPage, "", "Satelle: stop vibe coding at industrial scale", map[string]any{
 			"Install": InstallCommand, "MCP": server + "/mcp", "SignIn": server + "/sign-in", "Repository": Repository,
 		}),
 		render("/product", http.StatusOK, productPage, "/product", "Satelle: how a factory works", map[string]any{}),

@@ -18,20 +18,38 @@ var landingPage = assets.Page("landing", `{{template "head" .Layout}}
 <body>
 {{template "header" .Layout}}
 <main>
-<h1>Run coding agents in Git, under gates and a ledger.</h1>
-<p class="lede">Satelle moves each piece of work through the stations your workflow names, and <strong>nothing advances until its gates pass</strong>: a scope check, your tests, a judge of another model family, a person where you ask for one. Every claim, gate result and decision is a hash-chained event on the factory's ledger, so you can see what happened, to which revision, and why.</p>
-<ul>
-<li><strong>Jidoka</strong>: stop abnormal work at its source. A failed gate or a scope breach holds only the item it concerns, with evidence.</li>
-<li><strong>Kaikaku</strong>: change the process as governed work. Workflows, gates and skills change only through a reviewed item, judged by the policy in force.</li>
-</ul>
+<h1>Stop vibe coding at industrial scale.</h1>
+<p class="lede">Everyone has a factory now: agents write the code. Satelle stops vibe coding at industrial scale by <strong>moving quality into the process instead of the pull request</strong>. Each piece of work moves through the stations your workflow names, nothing advances until its gates pass, and every claim, gate result and decision is a hash-chained event on the factory's ledger.</p>
+<div class="actions">
+<a class="button primary" href="#get-satelle">Install</a>
+<a class="button" href="#connect">Connect an AI client</a>
+</div>
 
+<h2 id="principles">The principles</h2>
+<div class="cards">
+<div class="card"><h3>BDD</h3><p>Every story is one behaviour with frozen acceptance criteria, and a test names each criterion, so the factory builds what was asked and proves it.</p></div>
+<div class="card"><h3>Jidoka</h3><p>Abnormal work stops at its source: a failed gate or a scope breach holds only the item it concerns, with evidence, while the rest of the factory runs on.</p></div>
+<div class="card"><h3>Kaizen</h3><p>Every rejection, finding and hold is on the ledger, so the factory sees where work goes wrong and improves its workflows, gates and skills step by step.</p></div>
+<div class="card"><h3>Kaikaku</h3><p>The process itself changes only as governed work: a change to a workflow, gate or skill is an item, reviewed by another model family and applied once approved.</p></div>
+</div>
+
+<h2 id="factory">A factory, its workers and its workflow</h2>
+<p>A <strong>factory</strong> is one ledger and one process governing the repositories it names. Its <strong>workers</strong> are coding agents from a pool you declare: the factory claims a story, starts a worker in a worktree, and runs the gates on what it presents. The worker never moves the story; the gates decide.</p>
+<p>The <strong>workflow is the operator's configuration</strong>, a file in the factory's control repository that you write and own. A delivery workflow might read:</p>
+<ol>
+<li><strong>code</strong>: a worker implements the story; gates: scope, build and the story's tests.</li>
+<li><strong>review</strong>: a <strong>cold reviewer</strong>, a model of another family that never saw the work being done, reads the diff against the acceptance criteria and passes or returns it with findings.</li>
+<li><strong>land</strong>: the reviewed revision merges through the release train.</li>
+</ol>
+
+<h2 id="get-satelle">Install</h2>
 <h2>Install</h2>
 <p>Install the <code>satelle</code> CLI with Go 1.25 or later, then start from the root of a repository:</p>
 <div class="command"><pre><code id="install">{{.Install}}</code></pre><button class="copy" type="button" data-copy="install" hidden>Copy</button></div>
 <div class="command"><pre><code id="start">satelle init
 satelle help start</code></pre><button class="copy" type="button" data-copy="start" hidden>Copy</button></div>
 
-<h2>Connect an AI client</h2>
+<h2 id="connect">Connect an AI client</h2>
 <p>Add this URL to your AI client as an MCP server. The client signs you in at the server, and works only in the factories you belong to.</p>
 <div class="command"><pre><code id="mcp">{{.MCP}}</code></pre><button class="copy" type="button" data-copy="mcp" hidden>Copy</button></div>
 

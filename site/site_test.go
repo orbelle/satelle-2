@@ -424,3 +424,85 @@ func TestHealthzAndMethods(t *testing.T) {
 		t.Errorf("AC1: /nowhere = %d", rec.Code)
 	}
 }
+
+var firstHeadingAndParagraph = regexp.MustCompile(`(?s)<main>\s*<h1>(.*?)</h1>\s*<p[^>]*>(.*?)</p>`)
+
+func landingBody(t *testing.T) string {
+	t.Helper()
+	rec := get(t, newSite(t), "/", nil)
+	if rec.Code != 200 {
+		t.Fatalf("GET / = %d", rec.Code)
+	}
+	return rec.Body.String()
+}
+
+func TestHomeAC1LeadsWithVibeCodingAndQualityInProcess(t *testing.T) {
+	m := firstHeadingAndParagraph.FindStringSubmatch(landingBody(t))
+	if m == nil {
+		t.Fatal("AC1: the home page has no first heading and paragraph")
+	}
+	mustContain(t, "AC1 heading", m[1], "vibe coding", "industrial scale")
+	mustContain(t, "AC1 paragraph", m[2], "stops vibe coding at industrial scale", "quality into the process instead of the pull request")
+}
+
+var principleCard = regexp.MustCompile(`(?s)<div class="card"><h3>([^<]+)</h3><p>([^<]+)</p></div>`)
+
+func TestHomeAC2NamesEachPrincipleInOneSentence(t *testing.T) {
+	body := landingBody(t)
+	mustContain(t, "AC2", body, `<h2 id="principles">The principles</h2>`)
+	got := map[string]string{}
+	for _, m := range principleCard.FindAllStringSubmatch(body, -1) {
+		got[m[1]] = m[2]
+	}
+	for _, name := range []string{"BDD", "Jidoka", "Kaizen", "Kaikaku"} {
+		text, ok := got[name]
+		if !ok {
+			t.Errorf("AC2: no section names %s", name)
+			continue
+		}
+		if n := strings.Count(text, ". ") + 1; n != 1 || !strings.HasSuffix(text, ".") {
+			t.Errorf("AC2: %s is not one sentence: %q", name, text)
+		}
+		if !strings.Contains(text, "factory") && !strings.Contains(text, "story") && !strings.Contains(text, "process") && !strings.Contains(text, "work") {
+			t.Errorf("AC2: %s does not say what it does in a factory: %q", name, text)
+		}
+	}
+}
+
+func TestHomeAC3ShowsFactoryWorkersWorkflowAndColdReviewer(t *testing.T) {
+	body := landingBody(t)
+	i := strings.Index(body, `<h2 id="factory">`)
+	if i < 0 {
+		t.Fatal("AC3: no factory section")
+	}
+	section := body[i:]
+	if j := strings.Index(section[1:], "<h2"); j >= 0 {
+		section = section[:j+1]
+	}
+	mustContain(t, "AC3", section,
+		"<strong>factory</strong>", "<strong>workers</strong>",
+		"<strong>workflow is the operator's configuration</strong>",
+		"<ol>", "<strong>code</strong>", "<strong>review</strong>", "<strong>land</strong>", "gates",
+		"<strong>cold reviewer</strong>",
+	)
+}
+
+func TestHomeAC4InstallAndConnectReachableFromFirstScreen(t *testing.T) {
+	body := landingBody(t)
+	firstScreen := body[:strings.Index(body, `<h2`)]
+	mustContain(t, "AC4", firstScreen, `href="#get-satelle"`, `href="#connect"`)
+	mustContain(t, "AC4", body, `<h2 id="get-satelle">Install</h2>`, `<h2 id="connect">Connect an AI client</h2>`,
+		`<code id="install">`+html.EscapeString(site.InstallCommand)+`</code>`, `<code id="mcp">`+testServer+`/mcp</code>`)
+}
+
+func TestHomeAC5EveryStatementIsChecked(t *testing.T) {
+	src, err := os.ReadFile("site_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"AC1", "AC2", "AC3", "AC4"} {
+		if !strings.Contains(string(src), "func TestHome"+name) {
+			t.Errorf("AC5: no test checks %s on the home page", name)
+		}
+	}
+}
