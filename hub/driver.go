@@ -35,6 +35,7 @@ const (
 	OpApplyOverdue       = "policy.apply-overdue"
 	OpApplyDrop          = "policy.apply-drop"
 	OpStoryFileRemoved   = factory.OpStoryFileRemoved
+	OpSessionLogStored   = factory.OpSessionLogStored
 	OpDriverUpdated      = factory.OpDriverUpdated
 	OpImprovementFinding = factory.OpImprovementFinding
 	OpImprovementWait    = factory.OpImprovementWait
@@ -48,8 +49,8 @@ const (
 
 var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
 	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
-	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpStoryFileRemoved, OpDriverUpdated,
-	OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest, OpFlowLimit, OpCheckRun}
+	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpStoryFileRemoved, OpSessionLogStored,
+	OpDriverUpdated, OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest, OpFlowLimit, OpCheckRun}
 
 type Act struct {
 	Station      string                           `json:"station,omitempty"`
@@ -84,6 +85,7 @@ type Act struct {
 	Usage        *factory.Usage                   `json:"usage,omitempty"`
 	Ended        *factory.Ended                   `json:"ended,omitempty"`
 	CheckRun     *factory.CheckRun                `json:"check_run,omitempty"`
+	SessionLog   *factory.SessionLog              `json:"session_log,omitempty"`
 }
 
 func (c Command) DriverCommand() bool {
@@ -243,6 +245,11 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 		err = f.DropPendingApply(a.Seq, a.Cause)
 	case OpStoryFileRemoved:
 		err = f.RecordStoryFileRemoved(id, a.Path)
+	case OpSessionLogStored:
+		if a.SessionLog == nil {
+			return r, fmt.Errorf("%s: missing session log", c.Op)
+		}
+		err = f.RecordSessionLog(id, *a.SessionLog)
 	case OpDriverUpdated:
 		if a.Updated == nil {
 			return r, fmt.Errorf("%s: missing update", c.Op)

@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -81,7 +80,7 @@ func (d *Driver) classify(id string, epoch uint64, extra map[string]any) (factor
 		decl = a.Unavailable
 	}
 	name := fmt.Sprintf("%s-%d", id, epoch)
-	output := readHead(filepath.Join(d.runtime(), "logs", name+".log"), maxOutput)
+	output := readHead(d.sessionLog(id, epoch), maxOutput)
 	exit, exited := extra[exitKey].(int)
 	if !exited {
 		exit = -1

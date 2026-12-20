@@ -1546,11 +1546,9 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 	vars, contextPath := d.sessionVars(it, epoch, w.Path, agent)
 	logPath := vars.Log
 	name := vars.Session
-	for _, p := range []string{contextPath, logPath} {
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			fail(err.Error())
-			return
-		}
+	if err := freshSessionDir(filepath.Dir(contextPath), filepath.Dir(logPath)); err != nil {
+		fail("the session directory cannot be prepared: " + err.Error())
+		return
 	}
 	if err := os.WriteFile(contextPath, []byte(prompt), 0o600); err != nil {
 		fail(err.Error())
