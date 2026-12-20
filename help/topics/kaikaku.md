@@ -66,7 +66,13 @@ changes nothing live: hooks and gates read the applied revision with git show.
   applies is the one holding the driver lease, a joined serve as much as a local one: it reads the revision from
   its control checkout, fetching it from origin first when the checkout lacks it or its main tip is behind, and
   a joined serve uploads that policy to the hub with policy.apply-pending (command set 5). A revision it cannot
-  fetch keeps the apply waiting, named in the log and in the overdue andon. The pending apply is bound to the
+  fetch keeps the apply waiting, named in the log and in the overdue andon. An apply that cannot complete (the
+  hub refuses policy.apply-pending because it serves an older command set, the source cannot be read, or the
+  revision cannot be fetched) pauses no gate run, so it never holds up the stories that would repair it: the
+  driver raises one andon request naming the cause and its repair, a story at apply waits naming the cause, and
+  each sweep the driver reads the hub's command set from /v1/hub and retries the apply once no gate run it
+  changes is in flight. Once the hub accepts the command, the apply pauses the changed gate runs again and
+  proceeds as above. The pending apply is bound to the
   policy it was requested with (its process digest, and its uploaded tree when it was requested through a hub):
   an upload of another tree or a source that loads another policy for that revision keeps it waiting and applies
   nothing. The other hosts fetch the applied revision at their next sweep and run gates under it.

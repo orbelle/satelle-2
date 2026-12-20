@@ -11,22 +11,40 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/policy"
 )
 
 func (d *Driver) applyPending(pol *policy.Policy) bool {
 	f := d.primaryLedger()
 	s, err := f.Snapshot()
-	if err != nil || s.Pending == nil {
+	if err != nil {
 		return false
 	}
 	p := s.Pending
+	if p == nil {
+		d.forgetStalls(0)
+		return false
+	}
+	stall, stalled := d.stallOf(p.Seq)
+	if refusal := d.hubRefusesApply(f); refusal != nil {
+		d.stall(p, pol, ApplyStall{Cause: refusal.Error(), Repair: hubUpgradeRepair(refusal), Hub: true})
+		return false
+	}
+	if stalled && stall.Hub {
+		d.unstall(p, "the hub accepts "+hub.OpApplyPending)
+		stalled = false
+	}
 	if running := d.touchedRunsInFlight(s); len(running) != 0 {
-		d.keepWaiting(p, pol, "the gate runs in flight of "+strings.Join(running, ", "))
+		if !stalled {
+			d.keepWaiting(p, pol, "the gate runs in flight of "+strings.Join(running, ", "))
+		}
 		return false
 	}
 	if unaware := s.HostsUnaware(slices.DeleteFunc(touchedGateHosts(pol, s), func(h string) bool { return h == d.host() }), d.Factory.Now().UnixMilli()); len(unaware) != 0 {
-		d.keepWaiting(p, pol, "gate host "+strings.Join(unaware, ", ")+" to report the gate runs it has in flight")
+		if !stalled {
+			d.keepWaiting(p, pol, "gate host "+strings.Join(unaware, ", ")+" to report the gate runs it has in flight")
+		}
 		return false
 	}
 	if d.ApplySource == nil {
@@ -37,13 +55,26 @@ func (d *Driver) applyPending(pol *policy.Policy) bool {
 	missing := d.fetchPending(p)
 	rep, err := f.ApplyPending(d.ApplySource(p.Revision))
 	if errors.Is(err, factory.ErrNoPendingApply) {
+		d.forgetStalls(0)
+		return false
+	}
+	if err != nil && errors.Is(err, hub.ErrUnreachable) {
+		d.logf("policy %s: the pending apply keeps waiting: %v", short(p.Revision), err)
+		if !stalled {
+			d.keepWaiting(p, pol, err.Error())
+		}
 		return false
 	}
 	if err != nil && !errors.Is(err, factory.ErrPendingRefused) {
-		d.logf("policy %s: the pending apply keeps waiting: %v", short(p.Revision), err)
-		d.keepWaiting(p, pol, cmp.Or(missing, err.Error()))
+		cause := cmp.Or(missing, err.Error())
+		if errors.Is(err, hub.ErrHubUpgrade) {
+			d.stall(p, pol, ApplyStall{Cause: cause, Repair: hubUpgradeRepair(err), Hub: true})
+		} else {
+			d.stall(p, pol, ApplyStall{Cause: cause, Repair: "remove that cause so the driver's next attempt, made once no gate run it changes is in flight, applies it; or an owner cancels it: satelle policy apply --cancel"})
+		}
 		return false
 	}
+	d.forgetStalls(0)
 	if err != nil {
 		why := "refused: " + err.Error()
 		if errors.Is(err, factory.ErrPolicyUnchanged) {
@@ -136,7 +167,7 @@ func (d *Driver) keepWaiting(p *factory.PendingApply, pol *policy.Policy, on str
 }
 
 func (d *Driver) pausedForApply(s *factory.State, it *factory.Item) bool {
-	if !s.Pending.Touches(it.Workflow, it.Station) {
+	if !s.Pending.Touches(it.Workflow, it.Station) || d.applyStalled(s.Pending) {
 		return false
 	}
 	d.wait(it, PausedCause(s.Pending, it.Station))
@@ -152,4 +183,123 @@ func cmpOrList(list []string, none string) string {
 		return none
 	}
 	return strings.Join(list, ", ")
+}
+
+type ApplyStall struct {
+	Cause  string
+	Repair string
+	Hub    bool
+}
+
+type AskLedger interface {
+	Ask(actor string, ask factory.AskFile) (factory.Result, error)
+}
+
+type HubAcceptance interface {
+	HubAccepts(op string) error
+}
+
+func (d *Driver) hubRefusesApply(f Ledger) error {
+	probe, ok := f.(HubAcceptance)
+	if !ok {
+		return nil
+	}
+	if err := probe.HubAccepts(hub.OpApplyPending); errors.Is(err, hub.ErrHubUpgrade) {
+		return err
+	}
+	return nil
+}
+
+func hubUpgradeRepair(err error) string {
+	needs := hub.Needs(hub.OpApplyPending)
+	var u hub.UpgradeError
+	if errors.As(err, &u) {
+		needs = u.Needs
+	}
+	return fmt.Sprintf("upgrade the hub to a build that serves command set %d or later; the driver's next sweep then applies it, pausing the gate runs it changes, or an owner cancels it: satelle policy apply --cancel", needs)
+}
+
+func (d *Driver) stallOf(seq uint64) (ApplyStall, bool) {
+	d.forgetStalls(seq)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	st, ok := d.stalls[seq]
+	return st, ok
+}
+
+func (d *Driver) applyStalled(p *factory.PendingApply) bool {
+	if p == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, ok := d.stalls[p.Seq]
+	return ok
+}
+
+func (d *Driver) pendingApplyWait(p *factory.PendingApply) string {
+	d.mu.Lock()
+	st, stalled := d.stalls[p.Seq]
+	d.mu.Unlock()
+	if stalled {
+		return fmt.Sprintf("its policy apply of %s cannot complete: %s; it waits until that clears (repair: %s)", short(p.Revision), st.Cause, st.Repair)
+	}
+	return fmt.Sprintf("its policy apply of %s is pending; the driver applies it once no gate run it changes is in flight", short(p.Revision))
+}
+
+func (d *Driver) forgetStalls(keep uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for seq := range d.stalls {
+		if seq != keep {
+			delete(d.stalls, seq)
+		}
+	}
+}
+
+func (d *Driver) stall(p *factory.PendingApply, pol *policy.Policy, st ApplyStall) {
+	d.mu.Lock()
+	was, known := d.stalls[p.Seq]
+	if d.stalls == nil {
+		d.stalls = map[uint64]ApplyStall{}
+	}
+	d.stalls[p.Seq] = st
+	d.mu.Unlock()
+	if !known || was != st {
+		d.logf("policy %s: the pending apply cannot complete (%s); it pauses no gate run and waits until that clears; repair: %s", short(p.Revision), st.Cause, st.Repair)
+	}
+	if id, err := d.raiseApplyStalled(st); err != nil && !known {
+		d.logf("policy %s: andon for the stalled apply could not be raised: %v", short(p.Revision), err)
+	} else if id != "" {
+		d.logf("policy %s: andon %s names why the pending apply cannot complete and its repair", short(p.Revision), id)
+	}
+	d.keepWaiting(p, pol, st.Cause)
+}
+
+func (d *Driver) raiseApplyStalled(st ApplyStall) (string, error) {
+	f := d.primaryLedger()
+	l, ok := f.(AskLedger)
+	if !ok {
+		return "", nil
+	}
+	s, err := f.Snapshot()
+	if err != nil || s.Pending == nil {
+		return "", err
+	}
+	if s.ApplyStalledRequest(s.Pending.Seq) != "" {
+		return "", nil
+	}
+	ask, err := s.ApplyStalledAsk(st.Cause, st.Repair)
+	if err != nil {
+		return "", err
+	}
+	r, err := l.Ask(d.actor(), ask)
+	return r.ID, err
+}
+
+func (d *Driver) unstall(p *factory.PendingApply, why string) {
+	d.mu.Lock()
+	delete(d.stalls, p.Seq)
+	d.mu.Unlock()
+	d.logf("policy %s: %s; the pending apply proceeds and pauses the gate runs it changes", short(p.Revision), why)
 }

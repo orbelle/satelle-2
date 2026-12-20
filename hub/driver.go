@@ -167,6 +167,8 @@ func Declare(results []factory.CheckResult, declared map[string]kernel.Unavailab
 	}
 }
 
+func Needs(op string) int { return Command{Op: op}.needs() }
+
 func (c Command) needs() int {
 	if c.Op == OpApplyPending {
 		return 5
