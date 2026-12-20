@@ -44,6 +44,10 @@ func (d *Driver) noteBalance(id, host string, running int, least factory.HostLoa
 	}
 }
 
+func (d *Driver) noteLapsed(id, host, deferredTo string) {
+	d.logf("balance: %s waited one sweep for host %s, which did not start it; the deferral lapsed, so host %s starts it in its free slot", id, deferredTo, host)
+}
+
 func (d *Driver) setHeldBack(held bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

@@ -40,7 +40,10 @@
                                                    max_parallel to the hub (driver.report), and a serve claims a
                                                    new story only while it runs no more sessions than every other
                                                    live host (reported within two minutes) that has a free slot
-                                                   and can start the queued stories. Gate runs and reviews are
+                                                   and can start the queued stories. A story it defers so waits
+                                                   one sweep: if no host has started it by the serve's next
+                                                   sweep, the serve starts it in its free slot and logs that the
+                                                   deferral lapsed. Gate runs and reviews are
                                                    not sessions. status and tui show a hosts line with each live
                                                    host's sessions, max_parallel and which is primary.
                                                    A host above a [driver] pressure limit, or whose route to a
