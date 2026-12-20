@@ -308,7 +308,6 @@ func cloneItem(it *Item) *Item {
 	}
 	c.Superseded = slices.Clone(it.Superseded)
 	c.Fields = maps.Clone(it.Fields)
-	c.Records = slices.Clone(it.Records)
 	c.Train = it.Train.clone()
 	return &c
 }

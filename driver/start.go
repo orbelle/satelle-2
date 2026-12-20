@@ -33,6 +33,7 @@ func BriefFor(pol *policy.Policy, s *factory.State, control string, blob func(st
 	b := Brief{Factory: name, Policy: pol, Control: control, Item: it, Station: it.Station, Risk: st.Risk,
 		Worktree: worktree, Situation: situation(s, it.ID, failures), Findings: failures, Orphans: orphansOf(s, it.ID),
 		Round: s.SessionRound(it.ID, it.Station, epoch), LeaseSeconds: factory.LeaseSeconds}
+	b.Records = StationRecords(s, blob, it.ID, st.Reads)
 	if b.Situation == Resume && epoch >= 2 {
 		b.LogTail = logTail(filepath.Join(control, ".satelle", "runtime", "logs", fmt.Sprintf("%s-%d.log", it.ID, epoch-1)))
 	}
@@ -137,4 +138,17 @@ func (d *Driver) holdOverLimit(pol *policy.Policy, it *factory.Item, st kernel.S
 		d.logf("%s: held at %s: %s", it.ID, it.Station, why)
 	}
 	return true
+}
+
+func StationRecords(s *factory.State, blob func(string) ([]byte, error), id string, reads []string) []factory.RecordBody {
+	found, _ := s.LatestRecords(id, reads)
+	out := make([]factory.RecordBody, 0, len(found))
+	for _, r := range found {
+		body, err := factory.ReadRecord(blob, r)
+		if err != nil {
+			body = []byte("unreadable: " + err.Error())
+		}
+		out = append(out, factory.RecordBody{Record: r, Body: body})
+	}
+	return out
 }

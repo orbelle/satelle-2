@@ -1013,7 +1013,7 @@ func decide(root, cwd, target string, b Bound, p *policy.Policy, checked func(st
 	if st, ok := p.Workflows[bound.Workflow].Stations[bound.Station]; ok && bound.Station != "" && st.PresentsRecords() {
 		checked(RuleReadOnlyCheckout)
 		return &Refusal{RuleReadOnlyCheckout, fmt.Sprintf("Station %s reads a checkout of the member's main and writes no file: its work is the records it attaches.", bound.Station), rel,
-			"keep the checkout as it is; attach what this station produces with satelle attach NAME - (standard input), then satelle done."}
+			"keep the checkout as it is; attach what this station produces with satelle attach NAME --file - (standard input), then satelle done."}
 	}
 	if st, ok := p.Workflows[bound.Workflow].Stations[bound.Station]; ok && bound.Station != "" {
 		checked("outside-scope")

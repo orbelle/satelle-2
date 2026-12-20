@@ -49,6 +49,7 @@ type Brief struct {
 	LogTail      string
 	Interactive  bool
 	Orphans      []Orphan
+	Records      []factory.RecordBody
 	Round        int
 	LeaseSeconds int
 }
@@ -300,6 +301,14 @@ func (b Brief) Compose() (string, kernel.Start) {
 		line("%s", sec.text)
 	}
 	end(kernel.PartStory)
+	begin()
+	for _, r := range b.Records {
+		line("")
+		line("## Record %s (sha256 %s, station %s, round %d)", r.Name, r.SHA256, r.Station, r.Round)
+		line("")
+		line("%s", strings.TrimRight(string(r.Body), "\n"))
+	}
+	end(kernel.PartRecords)
 	line("")
 	line("## Station %s (workflow %s)", b.Station, it.Workflow)
 	line("")
@@ -405,7 +414,7 @@ func (b Brief) Compose() (string, kernel.Start) {
 	line("")
 	if st.PresentsRecords() {
 		line("1. Read the checkout; write nothing in it (a write there is refused, rule read-only-checkout).")
-		line("2. \"$SATELLE_BIN\" attach NAME FILE for each record (FILE outside the checkout, or - for standard input).")
+		line("2. \"$SATELLE_BIN\" attach NAME --file F for each record (F outside the checkout, or - for standard input).")
 		line("3. \"$SATELLE_BIN\" done (presents the attached records, no revision, and returns at once; the gates run after it, not in this session). Then end the session.")
 		line("$SATELLE_BIN is the satelle that drives this session (also first on PATH); another satelle on the host may be a different version.")
 		line("Do not commit, push, merge or open pull requests. If Satelle itself is in the way, say so in your last message and end without done.")

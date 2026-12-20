@@ -2,29 +2,13 @@ package factory
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-const (
-	OpAttach   = "attach"
-	OpCheckout = "checkout"
-)
-
-type Record struct {
-	Station string
-	Name    string
-	SHA256  string
-	Epoch   uint64
-	Seq     uint64
-}
-
-var recordName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
-
-func ValidRecordName(name string) bool { return recordName.MatchString(name) }
+const OpCheckout = "checkout"
 
 func (f *Factory) RecordCheckout(actor, id string, epoch uint64, revision string) error {
 	return f.update(func(s *State) error {
@@ -44,32 +28,6 @@ func (f *Factory) RecordCheckout(actor, id string, epoch uint64, revision string
 	})
 }
 
-func (f *Factory) Attach(actor, id string, epoch uint64, name, sum string) (Record, error) {
-	var r Record
-	err := f.update(func(s *State) error {
-		r = Record{}
-		it, err := s.held(actor, id, epoch, f.now().UnixMilli())
-		if err != nil {
-			return err
-		}
-		if err := s.recordStation(it); err != nil {
-			return err
-		}
-		if !ValidRecordName(name) {
-			return fmt.Errorf("record name %q is not a lowercase name of letters, digits and hyphens", name)
-		}
-		if !ValidBlobDigest(sum) {
-			return fmt.Errorf("record %s: %q is not a blob digest", name, sum)
-		}
-		s.recordEpoch(actor, OpAttach, it.ID, it.Station, epoch, mustJSON(map[string]any{"epoch": epoch, "name": name, "sha256": sum}))
-		r = Record{Station: it.Station, Name: name, SHA256: sum, Epoch: epoch, Seq: s.Sequence}
-		it.Records = slices.DeleteFunc(it.Records, func(x Record) bool { return x.Station == r.Station && x.Name == r.Name && x.Epoch == r.Epoch })
-		it.Records = append(it.Records, r)
-		return nil
-	})
-	return r, err
-}
-
 func (s *State) recordStation(it *Item) error {
 	st, ok := s.stationOf(it)
 	switch {
@@ -82,15 +40,13 @@ func (s *State) recordStation(it *Item) error {
 }
 
 func (s *State) Attached(id, station string, epoch uint64) []Record {
-	it := s.Items[id]
-	if it == nil {
-		return nil
-	}
 	var out []Record
-	for _, r := range it.Records {
-		if r.Station == station && r.Epoch == epoch {
-			out = append(out, r)
+	for _, r := range s.Records(id) {
+		if r.Station != station || r.Epoch != epoch {
+			continue
 		}
+		out = slices.DeleteFunc(out, func(x Record) bool { return x.Name == r.Name })
+		out = append(out, r)
 	}
 	return out
 }
@@ -118,7 +74,7 @@ func (s *State) presentRecords(actor string, it *Item, st kernel.Station, epoch 
 		}
 	}
 	if len(missing) > 0 {
-		return Presentation{}, fmt.Errorf("station %s requires the records %s, and this session attached no %s; satelle attach NAME FILE first; the lease is kept",
+		return Presentation{}, fmt.Errorf("station %s requires the records %s, and this session attached no %s; satelle attach NAME --file F first; the lease is kept",
 			it.Station, strings.Join(st.Outputs, ", "), strings.Join(missing, ", "))
 	}
 	p := Presentation{Station: it.Station, Base: it.Git.Checkout, Policy: s.Policy.Revision, By: actor, Epoch: epoch}

@@ -61,13 +61,13 @@ func (p Primary) Value() string {
 
 func (fl Flow) OpenValue() string {
 	if fl.Limit <= 0 {
-		return fmt.Sprintf("%d (no limit)", fl.Open)
+		return fmt.Sprintf("%d not started (no limit)", fl.Open)
 	}
 	state := "below the limit"
 	if fl.Open >= fl.Limit {
-		state = "at the limit: story new by an agent is deferred"
+		state = fmt.Sprintf("at the limit: an agent's story new waits unconfirmed for a person (%d waiting)", len(fl.AwaitingPerson))
 	}
-	return fmt.Sprintf("%d of %d ([flow] open_limit), %s", fl.Open, fl.Limit, state)
+	return fmt.Sprintf("%d of %d not started ([flow] open_limit), %s", fl.Open, fl.Limit, state)
 }
 
 const (

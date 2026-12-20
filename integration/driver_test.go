@@ -133,7 +133,7 @@ records|records-missing)
 	printf '{"session_id":"%%s","hook_event_name":"PreToolUse","cwd":"%%s","tool_name":"Write","tool_input":{"file_path":"%%s/plan.md","content":"x"}}' "$SATELLE_SESSION" "$PWD" "$PWD" |
 		"$SATELLE_BIN" hook claude PreToolUse > "$dir/write-$SATELLE_ITEM" 2>&1 || true
 	if [ "$behaviour" = records ]; then
-		echo "the plan for $SATELLE_ITEM" | "$SATELLE_BIN" attach plan - > "$dir/attach-$SATELLE_ITEM" 2>&1
+		echo "the plan for $SATELLE_ITEM" | "$SATELLE_BIN" attach plan --file - > "$dir/attach-$SATELLE_ITEM" 2>&1
 	fi
 	"$SATELLE_BIN" done > "$dir/done-$SATELLE_ITEM" 2>&1 || true
 	exit 0 ;;

@@ -518,7 +518,8 @@ func contextCommand(args []string, g globals) error {
 	}
 	brief := driver.Brief{Factory: cmp.Or(pol.Name, x.state.Policy.Name), Policy: pol, Control: x.control, Item: x.item, Station: x.item.Station,
 		Worktree: x.lease.Worktree, Situation: driver.Reprint, Interactive: x.item.Lease != nil && x.item.Lease.Interactive,
-		Round: x.state.SessionRound(x.item.ID, x.item.Station, x.lease.Epoch), LeaseSeconds: factory.LeaseSeconds}
+		Round: x.state.SessionRound(x.item.ID, x.item.Station, x.lease.Epoch), LeaseSeconds: factory.LeaseSeconds,
+		Records: driver.StationRecords(x.state, x.f.Blob, x.item.ID, pol.Workflows[x.item.Workflow].Stations[x.item.Station].Reads)}
 	_, err = io.WriteString(os.Stdout, brief.Prompt())
 	return err
 }

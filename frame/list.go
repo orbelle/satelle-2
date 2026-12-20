@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -125,12 +126,22 @@ func (q Query) check() error {
 
 type Row struct {
 	Story
-	Kind     string `json:"kind"`
-	RaisedBy string `json:"raised_by"`
-	Raised   string `json:"raised"`
-	Activity string `json:"activity"`
-	Priority string `json:"priority"`
+	Kind     string  `json:"kind"`
+	RaisedBy string  `json:"raised_by"`
+	Raised   string  `json:"raised"`
+	Activity string  `json:"activity"`
+	Priority string  `json:"priority"`
+	Visits   []Visit `json:"visits"`
 }
+
+type Visit struct {
+	Station    string `json:"station"`
+	Visits     int    `json:"visits"`
+	Rejections int    `json:"rejections"`
+	Current    bool   `json:"current,omitempty"`
+}
+
+var moves = []string{"item.place", factory.OpAdvance, factory.OpReturn}
 
 type StateCount struct {
 	State string `json:"state"`
@@ -172,6 +183,7 @@ type entry struct {
 	activity int64
 	refusals int
 	claim    uint64
+	visits   []Visit
 	until    int64
 	title    string
 	named    bool
@@ -199,7 +211,7 @@ func (x *Index) sync(s *factory.State, now time.Time) {
 		x.entries = map[string]*entry{}
 		x.state, x.hub, x.seq, x.head = s, s.HubID, seq, head
 		for _, r := range s.IndexSince(0) {
-			x.note(r)
+			x.note(s, r)
 		}
 		for id := range s.Items {
 			x.refresh(id, now)
@@ -210,7 +222,7 @@ func (x *Index) sync(s *factory.State, now time.Time) {
 	touched := map[string]bool{}
 	every := false
 	for _, r := range s.IndexSince(x.seq) {
-		x.note(r)
+		x.note(s, r)
 		if it, ok := s.Items[r.Item]; ok {
 			touched[r.Item] = true
 			if it.Andon != nil && it.Andon.Item != "" {
@@ -237,7 +249,7 @@ func (x *Index) sync(s *factory.State, now time.Time) {
 	}
 }
 
-func (x *Index) note(r factory.IndexRow) {
+func (x *Index) note(s *factory.State, r factory.IndexRow) {
 	if r.Item == "" {
 		return
 	}
@@ -257,6 +269,36 @@ func (x *Index) note(r factory.IndexRow) {
 	case factory.OpClaim:
 		e.claim = r.Sequence
 	}
+	if slices.Contains(moves, r.Operation) && !s.Reduced() {
+		e.visit(eventAt(s, r.Item, r.Sequence).Station)
+	}
+}
+
+func (e *entry) visit(station string) {
+	if station == "" {
+		return
+	}
+	for i := range e.visits {
+		if e.visits[i].Station == station {
+			e.visits[i].Visits++
+			return
+		}
+	}
+	e.visits = append(e.visits, Visit{Station: station, Visits: 1})
+}
+
+func visitsOf(it *factory.Item, e *entry, current string) []Visit {
+	out := make([]Visit, 0, len(e.visits))
+	for _, v := range e.visits {
+		v.Rejections, v.Current = it.Rejections[v.Station], v.Station == current
+		out = append(out, v)
+	}
+	for _, station := range slices.Sorted(maps.Keys(it.Rejections)) {
+		if !slices.ContainsFunc(out, func(v Visit) bool { return v.Station == station }) && it.Rejections[station] > 0 {
+			out = append(out, Visit{Station: station, Rejections: it.Rejections[station], Current: station == current})
+		}
+	}
+	return out
 }
 
 func (x *Index) refresh(id string, now time.Time) {
@@ -283,6 +325,11 @@ func (x *Index) refresh(id string, now time.Time) {
 	row := Row{Story: story(s, it, claim, now), Kind: it.Kind, RaisedBy: e.raisedBy,
 		Raised: stamp(e.raised), Activity: stamp(e.activity), Priority: factory.PriorityName(s.PriorityOf(it))}
 	row.WouldRefuse = e.refusals
+	current := ""
+	if row.State != Done && row.State != Cancelled {
+		current = it.Station
+	}
+	row.Visits = visitsOf(it, e, current)
 	e.row, e.title = row, strings.ToLower(row.Title)
 }
 
