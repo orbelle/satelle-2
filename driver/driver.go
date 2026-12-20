@@ -690,10 +690,14 @@ func (d *Driver) sweep(ctx context.Context) error {
 		_, presented := s.PresentedRevision(it.ID)
 		judged := judgeStation(&pol.Process, st)
 		checked := presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == ""
-		if !primary && !judged && checked && len(st.Outputs) == 0 && d.runsGatesHere(pol, s, st, f.Now()) {
+		if !primary && !judged && checked && len(st.Outputs) == 0 && d.runsHostChecks(pol, s, d.Factory.Blob, it, st, f.Now()) {
 			d.gateHostChecks(ctx, s, blockers, it, st)
 		}
 		if !primary && (presented || !st.Performed() || !st.Worktree || len(st.Outputs) > 0) {
+			continue
+		}
+		if cause := d.unreadRecords(s, it, st); cause != "" {
+			d.wait(it, cause)
 			continue
 		}
 		switch {

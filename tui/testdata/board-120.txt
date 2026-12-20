@@ -1,6 +1,6 @@
 press  policy c03e1a1234 observe  hub ok                           agents:
-open work: 4 of 8 ([flow] open_limit), below the limit               claude cooling until 2026-12-18T10:00:00Z (quota)
-                                                                     gemini available
+open work: 4 of 8 not started ([flow] open_limit), below the         claude cooling until 2026-12-18T10:00:00Z (quota)
+  limit                                                              gemini available
                                                                      claude-api (paid) backup for claude on sto_1a2b3c4d
 
 [Activity] Requests Flow

@@ -430,7 +430,7 @@ func (s *State) filterProposal(src *Item, p ImprovementProposal, finding uint64)
 			"signature": sig, "count": n, "repeat": repeat, "finding": finding}))
 		return ImprovementOutcome{Outcome: ImprovementDropped, Signature: sig, Count: n}, nil
 	}
-	if limit, open := s.OpenLimit(), s.OpenStories(); limit > 0 && open >= limit {
+	if limit, open := s.OpenLimit(), s.UnstartedStories(); limit > 0 && open >= limit {
 		s.record("satelle", OpImprovementDeferred, src.ID, src.Station, mustJSON(map[string]any{
 			"signature": sig, "count": n, "open": open, "limit": limit, "finding": finding}))
 		return ImprovementOutcome{Outcome: ImprovementDeferred, Signature: sig, Count: n}, nil

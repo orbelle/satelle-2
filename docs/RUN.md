@@ -494,18 +494,21 @@ policy, changed like any other policy (above):
 open_limit = 50   # a positive integer; no [flow] table (or no key) is no limit
 ```
 
-Open is every story neither done nor cancelled, parked stories included. The
-limit applies to agent principals only: at or above it, an agent's `satelle
-story new FILE` raises nothing, exits 2 naming the limit and the count,
-records `flow.deferred` with the file's path and content digest, and leaves
-the file unchanged. A person's story new, `satelle story new FILE
+The limit bounds the unstarted backlog: the stories not yet started, those in
+the inbox (unconfirmed included) and those queued at their workflow's start
+station. A story at a later station (running, approved, waiting for the
+train) is not counted. The limit applies to agent principals only: at or
+above it, an agent's `satelle story new FILE` raises the story unconfirmed
+into the inbox with the reason (`over_limit` on `story.new`), and only a
+person confirms it (`satelle story confirm ID`); below it, the story is
+raised as with no limit. A person's story new, `satelle story new FILE
 --superseding ID` (ID an open story it replaces) and a story an open story
 names in its dependencies are raised as with no limit. `satelle status` (and
-`status --json`, under `flow`) shows the open count against the limit and the
-deferred files still waiting, oldest first; once stories are done or
-cancelled below the limit, `satelle story new FILE` raises one. `satelle
-validate` refuses zero, a negative or a non-integer value at
-`flow.open_limit`. The kernel holds no default limit.
+`status --json`, under `flow`) shows the unstarted count against the limit
+and the stories waiting for a person (`awaiting_person`), oldest first. Story
+new no longer defers: `flow.deferred` files an earlier limit deferred are
+still listed while waiting. `satelle validate` refuses zero, a negative or a
+non-integer value at `flow.open_limit`. The kernel holds no default limit.
 
 ### Choose where a story lives
 
