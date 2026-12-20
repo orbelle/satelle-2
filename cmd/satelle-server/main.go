@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/orbelle/satelle/v2/hub"
@@ -45,12 +47,34 @@ func commit() string {
 	return ""
 }
 
-const usage = "usage: satelle-server serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) [--drain DURATION] [--token-files] [--import-auth-files] [--metrics-addr HOST:PORT] | satelle-server version\n" +
+const usage = "usage: satelle-server serve [--addr HOST:PORT] (--tls-cert FILE --tls-key FILE | --behind-proxy) [--drain DURATION] [--metrics-addr HOST:PORT] | satelle-server version\n" +
 	"configuration: SATELLE_SERVER_BASE_URL, SATELLE_SERVER_OIDC_ISSUER, SATELLE_SERVER_OIDC_CLIENT_ID, SATELLE_SERVER_OIDC_CLIENT_SECRET,\n" +
-	"SATELLE_SERVER_OIDC_NAMESPACE, SATELLE_SERVER_OWNER_EMAIL, SATELLE_SERVER_OWNER_PRINCIPAL, SATELLE_SERVER_DATABASE_URL (optional: sign-in records in Postgres),\n" +
+	"SATELLE_SERVER_OIDC_NAMESPACE, SATELLE_SERVER_OWNER_EMAIL, SATELLE_SERVER_OWNER_PRINCIPAL, SATELLE_SERVER_DATABASE_URL (the ledger, sign-ins and sessions in Postgres),\n" +
+	"SATELLE_SERVER_BLOB_BUCKET (the blobs), SATELLE_SERVER_BLOB_ENDPOINT (optional: the bucket's endpoint),\n" +
 	"SATELLE_SERVER_SITE_URL (optional: the public site the signed-out page links), SATELLE_SERVER_FACTORY (optional: the factory's slug in /f/<slug>),\n" +
 	"SATELLE_SERVER_MCP_ORIGINS (optional: origins besides the base allowed to call /mcp), SATELLE_SERVER_LOG_LEVEL (optional: info or debug)\n" +
+	"satelle-server keeps no local data: it writes only to a temporary directory, so it runs on a read-only root file system.\n" +
 	"Stories are raised from the terminal (satelle story new, over /v1) or through MCP (create_story); no web page creates a story."
+
+var retiredFlags = []string{"data", "token-files", "import-auth-files"}
+
+func retired(args []string) error {
+	for _, arg := range args {
+		if arg == "--" {
+			return nil
+		}
+		name, ok := strings.CutPrefix(arg, "-")
+		if !ok {
+			continue
+		}
+		name = strings.TrimPrefix(name, "-")
+		name, _, _ = strings.Cut(name, "=")
+		if slices.Contains(retiredFlags, name) {
+			return fmt.Errorf("--%s is retired: satelle-server keeps no local data; its ledger, sign-ins and sessions are in SATELLE_SERVER_DATABASE_URL and its blobs in SATELLE_SERVER_BLOB_BUCKET", name)
+		}
+	}
+	return nil
+}
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -75,19 +99,17 @@ func run(ctx context.Context, args, environ []string, getenv func(string) string
 	return errors.New(usage)
 }
 
-// serve takes the flags of satelle hub serve, plus --token-files and
-// --import-auth-files.
 func serve(ctx context.Context, args, environ []string, getenv func(string) string, stderr io.Writer) error {
+	if err := retired(args); err != nil {
+		return err
+	}
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	addr := fs.String("addr", "127.0.0.1:27652", "listen address")
-	data := fs.String("data", "/data", "hub volume")
 	proxy := fs.Bool("behind-proxy", false, "private HTTP listener behind a TLS proxy")
 	cert := fs.String("tls-cert", "", "TLS certificate")
 	key := fs.String("tls-key", "", "TLS private key")
-	tokenFiles := fs.Bool("token-files", false, "also accept the volume's hub token files (transition, break-glass)")
 	drain := fs.Duration("drain", hub.DefaultDrain, "how long a stopping server finishes the requests in flight")
-	importAuth := fs.Bool("import-auth-files", false, "copy the volume's auth/ files into SATELLE_SERVER_DATABASE_URL once")
 	metricsAddr := fs.String("metrics-addr", "", "private address serving /metrics (private:PORT, or a private or loopback HOST:PORT)")
 	if fs.Parse(args) != nil || fs.NArg() != 0 || *drain <= 0 {
 		return errors.New(usage)
@@ -105,16 +127,16 @@ func serve(ctx context.Context, args, environ []string, getenv func(string) stri
 		return err
 	}
 	cfg := server.FromEnv(getenv)
-	cfg.Data, cfg.TokenFiles, cfg.ImportAuthFiles, cfg.Version, cfg.Commit = *data, *tokenFiles, *importAuth, Version, commit()
+	if err := server.Stateless(cfg); err != nil {
+		return err
+	}
+	cfg.Version, cfg.Commit = Version, commit()
 	cfg.Log = log.New(stderr, "", log.LstdFlags)
 	srv, err := server.New(cfg)
 	if err != nil {
 		return err
 	}
 	defer srv.Close()
-	if *tokenFiles {
-		cfg.Log.Print("token files accepted (--token-files)")
-	}
 	if *metricsAddr != "" {
 		stop, err := metrics.Serve(ctx, *metricsAddr, srv.Metrics.Handler(), stderr)
 		if err != nil {

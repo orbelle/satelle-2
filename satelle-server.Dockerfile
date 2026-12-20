@@ -9,12 +9,14 @@ RUN go mod download
 COPY . .
 ARG COMMIT=""
 RUN sh scripts/build-satelle-server.sh /satelle-server
+RUN mkdir -m 1777 /scratch-tmp
 
 FROM scratch
 # CA roots for outbound HTTPS to the OpenID Connect provider.
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /satelle-server /satelle-server
+COPY --from=build /scratch-tmp /tmp
 USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["/satelle-server", "serve"]
-CMD ["--behind-proxy", "--addr", "private:8080", "--data", "/data"]
+CMD ["--behind-proxy", "--addr", "private:8080"]

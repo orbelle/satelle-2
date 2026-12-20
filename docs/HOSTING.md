@@ -33,8 +33,8 @@ restarts the hub and each scales on its own.
 - `satelle-hub` (`cmd/satelle-hub`, `satelle-hub.Dockerfile`) serves the
   workers' `/v1/` protocol, `/healthz` and its build information
   (`GET /v1/info`, named `satelle-hub`) and nothing else: every other path
-  answers `404`. It takes the flags of `satelle-server serve` but
-  `--import-auth-files`, and reads `SATELLE_SERVER_BASE_URL` (the server's
+  answers `404`. It takes `--addr`, `--data`, `--behind-proxy`, `--tls-cert`,
+  `--tls-key`, `--token-files` and `--metrics-addr`, and reads `SATELLE_SERVER_BASE_URL` (the server's
   origin, which invitations made over `/v1` name), `SATELLE_SERVER_DATABASE_URL`,
   `SATELLE_SERVER_FACTORY` and `SATELLE_SERVER_BLOB_BUCKET` and
   `SATELLE_SERVER_BLOB_ENDPOINT`. It needs no OpenID Connect or owner setting
@@ -44,6 +44,19 @@ restarts the hub and each scales on its own.
   the web pages, sign-in, the OAuth authorization server (`satelle login`,
   device login, lease credential exchange, token refresh), invitations and
   MCP, and `/v1` for clients that still name it.
+- `satelle-server` keeps no local data (the owner's ruling, 2026-12-20): its
+  factory ledger, sign-ins and sessions are in `SATELLE_SERVER_DATABASE_URL`
+  and its blobs in `SATELLE_SERVER_BLOB_BUCKET`, both required; either unset
+  stops it, naming the setting. It has no `--data` flag and no volume mode:
+  `--data`, `--token-files` and `--import-auth-files` stop it, naming the flag
+  as retired. It writes only to a scratch directory under the temporary
+  directory (`TMPDIR`, else `/tmp`): the upload spool and a seed being
+  unpacked, removed when it stops. It runs on a read-only root file system with
+  only `/tmp` writable, and any machine can replace another in a rolling
+  deploy, losing nothing with the first machine's disk. On a database that
+  holds no factory, the owner signs in and inits (`POST /v1/init`) or inits and
+  seeds over the blank ledger (`satelle hub seed URL --replace-blank`); the
+  factory is created in Postgres and the bucket.
 - Both read the same volume or the same `SATELLE_SERVER_DATABASE_URL`, so a
   token the server issued (browser sign-in, `satelle login`, device login) is
   accepted by the hub. With the server stopped, workers' sync, commands and
@@ -312,10 +325,11 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
 - **User:** non-root UID/GID `10001:10001`.
 - **Entrypoint:** `["/satelle", "hub", "serve"]` (token-file mode);
   `["/satelle-hub", "serve"]` (`satelle-hub`, sign-in mode) and
-  `["/satelle-server", "serve"]` (`satelle-server`, sign-in mode), with the
-  same flags.
+  `["/satelle-server", "serve"]` (`satelle-server`, sign-in mode, no volume).
 - **Default command (proxy mode):**
-  `["--behind-proxy", "--addr", "private:8080", "--data", "/data"]`
+  `["--behind-proxy", "--addr", "private:8080", "--data", "/data"]`;
+  `satelle-server`'s is `["--behind-proxy", "--addr", "private:8080"]`, and its
+  image holds an empty `/tmp` writable by every user
 - **Proxy mode behaviour:**
   - `--addr private:8080` listens on **every** private (RFC1918) IPv4 address
     of the machine, one IPv4-only (`tcp4`) listener each, all serving the same
@@ -356,7 +370,8 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   `warning`. A `token.add` reply is never kept, since a token's secret is
   shown once: resent, it is refused naming the committed event.
 - **Direct-TLS alternative (self-hosted without a proxy):** override `CMD` to
-  `--addr <host>:8443 --data /data --tls-cert <cert> --tls-key <key>`.
+  `--addr <host>:8443 --data /data --tls-cert <cert> --tls-key <key>`
+  (`satelle-server`: `--addr <host>:8443 --tls-cert <cert> --tls-key <key>`).
   `--behind-proxy` and `--tls-cert`/`--tls-key` are mutually exclusive.
 
 ### Listening port
@@ -561,9 +576,9 @@ one and the `SATELLE_SERVER_*` setting that replaces it.
 | `SATELLE_SERVER_OWNER_EMAIL`, `SATELLE_SERVER_OWNER_PRINCIPAL` | Setting | The first sign-in with this verified email binds to this principal (owner claim; on an empty volume, the pending owner who seeds or inits it). Required on an empty volume and while no owner is bound; never read for binding once an owner is bound |
 | `SATELLE_SERVER_FACTORY` | Setting (optional; set it on a hosted deployment) | The factory's slug, which names it in `/f/<slug>`: 1 to 63 lower-case letters, digits and hyphens; any other value stops satelle-server, naming the setting. Unset, the slug is the applied policy's name (lower-cased, every other character replaced by `-`, at most 63), so renaming the policy moves every link; a hosted deployment therefore sets it, and the slug never moves when a policy is renamed |
 | `SATELLE_SERVER_MCP_ORIGINS` | Setting (optional) | Origins besides `<base>` whose browser pages may call `/mcp`, separated by commas or spaces; each is checked like `SATELLE_SERVER_BASE_URL` and a malformed one stops satelle-server. Unset, only `<base>` and requests without an `Origin` (non-browser clients) are allowed |
-| `SATELLE_SERVER_DATABASE_URL` | **Secret** (optional) | A Postgres connection URL (`postgres://USER:PASSWORD@HOST:PORT/DB`). When set, the sign-in records live in that database instead of `/data/auth/`, and the factory's ledger too (see "The ledger in Postgres"). Unset, satelle-server uses `/data/auth/` and the volume's ledger exactly as before. Its password never appears in a log line or error |
+| `SATELLE_SERVER_DATABASE_URL` | **Secret** (required by satelle-server; optional for satelle-hub) | A Postgres connection URL (`postgres://USER:PASSWORD@HOST:PORT/DB`). When set, the sign-in records live in that database instead of `/data/auth/`, and the factory's ledger too (see "The ledger in Postgres"). Unset, satelle-server uses `/data/auth/` and the volume's ledger exactly as before. Its password never appears in a log line or error |
 | `SATELLE_SERVER_LOG_LEVEL` | Setting (optional) | `info` (the default) or `debug`; any other value stops satelle-server. At `debug` every `/v1` request is logged (see "Request timing and metrics") |
-| `SATELLE_SERVER_BLOB_BUCKET` | Setting (optional) | An S3-compatible bucket (Tigris) for blob bodies (see "Blobs in a bucket"). Needs `SATELLE_SERVER_DATABASE_URL`, where blobs are indexed; set without it, satelle-server does not start. Unset, blobs stay on the volume as before |
+| `SATELLE_SERVER_BLOB_BUCKET` | Setting (required by satelle-server; optional for satelle-hub) | An S3-compatible bucket (Tigris) for blob bodies (see "Blobs in a bucket"). Needs `SATELLE_SERVER_DATABASE_URL`, where blobs are indexed; set without it, satelle-server does not start. Unset, blobs stay on the volume as before |
 | `SATELLE_SERVER_BLOB_ENDPOINT` | Setting (optional) | The bucket's S3 endpoint; default `https://fly.storage.tigris.dev`. Requests use path-style addressing |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | **Secret** (with a bucket) | The bucket's access key pair, read by the standard AWS credential chain; `AWS_REGION` is optional and defaults to `auto` |
 
