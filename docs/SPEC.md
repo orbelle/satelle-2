@@ -20,11 +20,11 @@ Every statement below is a behaviour that a test or a gate can show to hold. A s
 - Given a story, then it states one behaviour and its acceptance criteria, each naming the test or gate that shows it.
 - Given a raised story, when work begins, then its acceptance criteria change only by a superseding story.
 - Given a story, then it is done only when its change has landed and every criterion is shown on the landed revision.
-- Given a piece of work, then no agent reviews its own.
-- Given a test, then it is a requirement test, naming the SPEC statement or story criterion it shows, or an implementation test.
-- Given a requirement test, then it changes only through the story that owns it or a story that supersedes that one.
-- Given an implementation test, then any story may change it, and it holds no other story.
+- Given a test, then it is either a requirement test, naming the one statement or story criterion it shows, or an implementation test.
+- Given a requirement test, then it changes or is removed only through the story that owns or supersedes its criterion; a story that touches another's is held.
+- Given an implementation test, then the agent changing that code may change or remove it, and it holds no other story.
 - Given a requirement test whose statement or criterion no longer exists, then it is reported as stale.
+- Given a piece of work, then no agent reviews its own.
 
 ## Jidoka
 
@@ -60,10 +60,10 @@ Every statement below is a behaviour that a test or a gate can show to hold. A s
 - Given a worker, then it holds only the work that is open; history is read on request.
 - Given a factory of any age, then the cost of a command, a read or a sync depends on what changed, not on how much the factory has ever recorded.
 - Given the workflows the operator has defined, then different workers may run different workflows, and the number of workers may change with the load.
+- Given work that any worker may take, then one worker takes it, it is recorded done once, and no other worker runs it; a worker that stops before finishing is replaced as for a story.
+- Given a task the operator has scheduled, when it falls due, then it becomes work that a worker pulls; no person or outside push starts it.
 - Given a story, then what its agents cost is recorded and visible to the operator.
 - Given a secret, then it never enters the record, a log or a prompt.
-- Given work that any worker may take, then one worker takes it, and it is recorded done once.
-- Given a scheduled task, when it falls due, then it becomes work that a worker pulls.
 
 ## How Satelle is written
 

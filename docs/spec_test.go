@@ -16,15 +16,15 @@ type specTestRow struct {
 var shownByForm = regexp.MustCompile(`^(test [A-Za-z0-9_./]+|gate [a-z0-9-]+|story sto_[0-9a-f]{8})$`)
 
 var testClassStatements = []string{
-	"Given a test, then it is a requirement test, naming the SPEC statement or story criterion it shows, or an implementation test.",
-	"Given a requirement test, then it changes only through the story that owns it or a story that supersedes that one.",
-	"Given an implementation test, then any story may change it, and it holds no other story.",
+	"Given a test, then it is either a requirement test, naming the one statement or story criterion it shows, or an implementation test.",
+	"Given a requirement test, then it changes or is removed only through the story that owns or supersedes its criterion; a story that touches another's is held.",
+	"Given an implementation test, then the agent changing that code may change or remove it, and it holds no other story.",
 	"Given a requirement test whose statement or criterion no longer exists, then it is reported as stale.",
 }
 
 var durableWorkStatements = []string{
-	"Given work that any worker may take, then one worker takes it, and it is recorded done once.",
-	"Given a scheduled task, when it falls due, then it becomes work that a worker pulls.",
+	"Given work that any worker may take, then one worker takes it, it is recorded done once, and no other worker runs it; a worker that stops before finishing is replaced as for a story.",
+	"Given a task the operator has scheduled, when it falls due, then it becomes work that a worker pulls; no person or outside push starts it.",
 }
 
 func readSpecSections(t *testing.T) map[string][]string {
