@@ -85,9 +85,9 @@ func (s *Store) IssueMCPGrant(account, clientID, clientName string, factories []
 	if len(factories) == 0 {
 		return TokenPair{}, ErrNoFactory
 	}
-	if _, ok, err := s.Binding(account); err != nil {
+	if bound, err := s.BindingsOf(account); err != nil {
 		return TokenPair{}, err
-	} else if !ok {
+	} else if len(bound) == 0 {
 		return TokenPair{}, hub.ErrNotMember
 	}
 	g, err := s.newGrant(account, KindMCP, "", "", 0)
@@ -102,20 +102,22 @@ func (s *Store) IssueMCPGrant(account, clientID, clientName string, factories []
 	return pair, s.b.putSignIn(g)
 }
 
+// MCPAccess is the grant and account of a live MCP access token. The grant
+// names the factories it reaches; in each it acts as the principal the
+// account is bound to in that factory, and nowhere by a principal's name.
 func (s *Store) MCPAccess(bearer string) (GrantRecord, string, error) {
 	t, err := s.grant(bucketTokens, AccessPrefix, bearer)
 	if err != nil || t.Kind != KindMCP {
 		return GrantRecord{}, "", hub.ErrUnauthenticated
 	}
-	if err := s.live(t); err != nil {
+	if err := s.at(t.Factory).live(t); err != nil {
 		return GrantRecord{}, "", err
 	}
 	g, err := s.readGrant(t.GrantID)
 	if err != nil {
 		return GrantRecord{}, "", hub.ErrUnauthenticated
 	}
-	principal, err := s.principal(t)
-	return g, principal, err
+	return g, t.Account, nil
 }
 
 func (s *Store) revoke(id string) (bool, error) {
@@ -181,7 +183,17 @@ func (f FactoryGrants) ListGrants() ([]hub.GrantInfo, error) {
 	}), nil
 }
 
-func (f FactoryGrants) RevokeGrant(id string) error { return f.Store.RevokeGrant(id) }
+// RevokeGrant revokes a grant this factory lists; any other is unknown here.
+func (f FactoryGrants) RevokeGrant(id string) error {
+	all, err := f.ListGrants()
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(all, func(g hub.GrantInfo) bool { return g.ID == id }) {
+		return hub.ErrNoGrant
+	}
+	return f.Store.RevokeGrant(id)
+}
 
 func (f FactoryGrants) ReleaseGrant(id string) ([]string, error) {
 	slug, err := f.Factory()
@@ -195,7 +207,10 @@ var _ hub.Grants = FactoryGrants{}
 
 var ErrGrantEnded = errors.New("the MCP grant was revoked, no longer reaches the factory or scope satelle.write, or its account is no longer bound to the principal")
 
-func (s *Store) MCPLive(grantID, factory, principal string) error {
+// MCPLive checks that MCP grant grantID still reaches factory (a slug) with
+// scope satelle.write; the place the grant acts in checks the account's
+// binding there (mcp.Place.Bound).
+func (s *Store) MCPLive(grantID, factory string) error {
 	g, err := s.readGrant(grantID)
 	if errors.Is(err, ErrUnknownGrant) {
 		return ErrGrantEnded
@@ -207,7 +222,13 @@ func (s *Store) MCPLive(grantID, factory, principal string) error {
 		!slices.Contains(g.Factories, factory) || !slices.Contains(strings.Fields(g.Scope), ScopeWrite) {
 		return ErrGrantEnded
 	}
-	bound, ok, err := s.Binding(g.Account)
+	return nil
+}
+
+// BoundLive is ErrGrantEnded unless account is still bound to principal in
+// this view's factory.
+func (s *Store) BoundLive(account, principal string) error {
+	bound, ok, err := s.Binding(account)
 	if err != nil {
 		return fmt.Errorf("read the account's binding: %w", err)
 	}

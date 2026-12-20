@@ -52,12 +52,15 @@ func (s *SignIn) Posted(w http.ResponseWriter, r *http.Request, page string, lim
 	return Browser{Account: sess.account, CSRF: csrfToken(sess.secret), secret: sess.secret}, true
 }
 
-func (s *SignIn) Live(b Browser, principal string) error {
+func (s *SignIn) Live(b Browser, principal string) error { return s.LiveIn(s.Store, b, principal) }
+
+// LiveIn is Live in the factory of store, a view of the sign-in store.
+func (s *SignIn) LiveIn(store *Store, b Browser, principal string) error {
 	account, err := s.Store.Session(b.secret)
 	if err != nil || account != b.Account {
 		return ErrSessionEnded
 	}
-	bound, ok, err := s.Store.Binding(account)
+	bound, ok, err := store.Binding(account)
 	if err != nil {
 		return fmt.Errorf("read the account's binding: %w", err)
 	}

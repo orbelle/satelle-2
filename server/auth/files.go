@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -109,7 +110,18 @@ func (f *files) saveAccount(a Account) (Account, error) {
 	return a, f.write(path, a)
 }
 
-func (f *files) binding(account string) (Binding, bool, error) {
+// A file store serves one factory (a volume's), so its bindings are kept
+// by account alone; each records its factory, and a view reads its own.
+
+func (f *files) binding(keys []string, account string) (Binding, bool, error) {
+	b, ok, err := f.bindingOf(account)
+	if err != nil || !ok || keys != nil && !slices.Contains(keys, b.Factory) {
+		return Binding{}, false, err
+	}
+	return b, true, nil
+}
+
+func (f *files) bindingOf(account string) (Binding, bool, error) {
 	var b Binding
 	err := read(filepath.Join(f.dir, "bindings", account+".json"), &b)
 	if errors.Is(err, os.ErrNotExist) {
@@ -118,7 +130,20 @@ func (f *files) binding(account string) (Binding, bool, error) {
 	return b, err == nil, err
 }
 
-func (f *files) bindings() ([]Binding, error) {
+func (f *files) bindingsOf(account string) ([]Binding, error) {
+	b, ok, err := f.bindingOf(account)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return []Binding{b}, nil
+}
+
+func (f *files) bindings(keys []string) ([]Binding, error) {
+	all, err := f.allBindings()
+	return slices.DeleteFunc(all, func(b Binding) bool { return keys != nil && !slices.Contains(keys, b.Factory) }), err
+}
+
+func (f *files) allBindings() ([]Binding, error) {
 	if _, err := os.Stat(filepath.Join(f.dir, "bindings")); err != nil {
 		return nil, err
 	}
@@ -126,10 +151,14 @@ func (f *files) bindings() ([]Binding, error) {
 	return out, err
 }
 
+// adopt is nothing to do in a file store: it serves one factory, whose
+// records name none.
+func (f *files) adopt(string) error { return nil }
+
 func (f *files) bindOwner(b Binding) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	all, err := f.bindings()
+	all, err := f.allBindings()
 	if err != nil {
 		return false, err
 	}
@@ -444,7 +473,7 @@ func (f *files) putInvitation(id string, inv Invitation) error {
 	return f.write(f.invitationPath(id), inv)
 }
 
-func (f *files) redeemInvitation(id, account string, now time.Time) (Binding, error) {
+func (f *files) redeemInvitation(id, account string, now time.Time, ok func(string) bool) (Binding, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var inv Invitation
@@ -453,10 +482,10 @@ func (f *files) redeemInvitation(id, account string, now time.Time) (Binding, er
 	} else if err != nil {
 		return Binding{}, err
 	}
-	if !inv.Accepted.IsZero() || !now.Before(inv.Expires) {
+	if !inv.Accepted.IsZero() || !now.Before(inv.Expires) || ok != nil && !ok(inv.Factory) {
 		return Binding{}, ErrInvitationInvalid
 	}
-	all, err := f.bindings()
+	all, err := f.allBindings()
 	if err != nil {
 		return Binding{}, err
 	}
@@ -468,7 +497,7 @@ func (f *files) redeemInvitation(id, account string, now time.Time) (Binding, er
 			return Binding{}, ErrPrincipalBound
 		}
 	}
-	b := Binding{Account: account, Principal: inv.Principal, Created: now}
+	b := Binding{Factory: inv.Factory, Account: account, Principal: inv.Principal, Created: now}
 	if err := f.write(filepath.Join(f.dir, "bindings", account+".json"), b); err != nil {
 		return Binding{}, err
 	}
@@ -476,10 +505,10 @@ func (f *files) redeemInvitation(id, account string, now time.Time) (Binding, er
 	return b, f.write(f.invitationPath(id), inv)
 }
 
-func (f *files) unbind(principal string) (Binding, bool, error) {
+func (f *files) unbind(keys []string, principal string) (Binding, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	all, err := f.bindings()
+	all, err := f.bindings(keys)
 	if err != nil {
 		return Binding{}, false, err
 	}

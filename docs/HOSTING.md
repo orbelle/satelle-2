@@ -658,13 +658,26 @@ volume for the record of the factory:
   `satelle_factory_heap_bytes{factory="<hub ID>"}` (a chain of 28,293
   events took 53 MB, about 1.9 KB an event). Each factory has its own
   advisory locks, head and cache: a command for one never waits on another.
-  Sign-in accounts and bindings are shared by every factory of the
-  database, so a principal name means the same person in each; a bearer
-  acts on a factory only as a principal of that factory's ledger, and a
-  device grant for an agent principal acts on a factory only while the
-  person who approved it holds role owner there. `/v1/grants` and
-  `/v1/members` of a factory list only its own principals, and
-  `satelle hub members rm` is refused (a binding serves every factory).
+  Authentication is zero trust, and the token is the authentication: every
+  sign-in grant, device grant, lease credential, binding, device request
+  and invitation is one factory's, recorded with the hub ID of the factory
+  it was issued for (the sign-in resource the CLI named, or the factory the
+  device asked for). A token authenticates on that factory only and is
+  refused (401) on every other, on every route, whatever its principal's
+  name: nothing crosses factories by name, and the same principal name in
+  two factories is two bindings, two people, with separate grants. A
+  device request is decided only by a person bound in the factory it asks
+  for, and a lease credential is minted only from that factory's device
+  grant. A browser session proves the account alone: a factory's pages
+  serve it only where the account is bound, as the principal it is bound
+  to there, and an MCP grant acts in each factory it names as the
+  account's principal there. `/v1/grants` and `/v1/members` list and
+  revoke a factory's own only, and `satelle hub members rm` removes the
+  binding from that factory alone. Records written before factories were
+  named (every existing token, grant and binding) are given to the default
+  factory at start, so they act there and nowhere else. The owner settings
+  bind the default factory's owner only; another factory's first owner is
+  bound by the operator, after which its owner invites its members.
   With several factories, `/f`, the sign-in's list of a person's
   factories and device approval read each factory's principals from its
   head row (Postgres extracts the authority from the sealed state, read
@@ -676,6 +689,17 @@ volume for the record of the factory:
   while the server runs is served without a restart, but the pool is
   resized only at the next start. A non-default factory's intake failures
   are logged against it.
+- **Entry origin.** The host and session an entry records come from the
+  verified token, never from fields the client sends: a command that leaves
+  them out records the token's, and one that names another is refused
+  (403). The host is the one the grant was issued to (a device grant's
+  host, its lease credentials', a sign-in's host label); a sign-in issued
+  without a host label names none, so a command naming a host is refused.
+  A lease credential's session is the one bound to its lease. Today only a
+  lease credential carries a session: other tokens name none, so the
+  session their commands send is not yet verified (the session keys of the
+  split design, section 7, close that). A token file names no host, and
+  its commands' hosts stay as sent.
 - **Commands.** Each command is a compare-and-append on the factory's head:
   satelle-server runs the kernel's transaction on the full state (every event
   included) and, in one Postgres transaction, inserts the new events after

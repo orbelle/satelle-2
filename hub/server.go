@@ -309,6 +309,10 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if status, message := verifyOrigin(auth, token, scope, s, &c); status != 0 {
+			respond(status, message)
+			return
+		}
 		if err := c.unfencedDriverAct(); err != nil {
 			respond(409, err.Error())
 			return

@@ -60,7 +60,10 @@ func (s *SignIn) leaseToken(w http.ResponseWriter, form map[string][]string) {
 		tokenError(w, http.StatusBadRequest, "invalid_request", "a lease credential names a principal, an item and an epoch")
 		return
 	}
-	d, err := s.Store.AccessGrant(get("subject_token"))
+	// The subject token must be the served factory's: a device grant of
+	// another factory is unknown here.
+	view := s.Store.at(at.Factory)
+	d, err := view.AccessGrant(get("subject_token"))
 	if err != nil {
 		tokenError(w, http.StatusBadRequest, "invalid_grant", "the subject token is unknown or expired")
 		return
@@ -83,7 +86,7 @@ func (s *SignIn) leaseToken(w http.ResponseWriter, form map[string][]string) {
 		refuse(why)
 		return
 	}
-	token, err := s.Store.IssueLeaseToken(get("subject_token"), principal, item, epoch)
+	token, err := view.IssueLeaseToken(get("subject_token"), principal, item, epoch)
 	if err != nil {
 		s.logf("lease credential failed: %v", err)
 		tokenError(w, http.StatusInternalServerError, "server_error", "")

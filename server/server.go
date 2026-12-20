@@ -370,7 +370,7 @@ func New(cfg Config) (_ *Server, err error) {
 		}
 		signIn.Resources = set.resource
 		if set.Several() {
-			signIn.Factories, signIn.ApproveAgent = set.personFactories, set.approveAgent
+			signIn.Factories = set.personFactories
 			listPage, factoryPage, reach = set.list, set.serve, set.reach
 		}
 	}
@@ -536,6 +536,16 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	if err != nil {
 		return nil, err
 	}
+	if pgStore != nil {
+		// Every sign-in record is one factory's: the store serves the default
+		// factory, and the records written before factories were named are
+		// its (existing tokens bind to the default factory on migration).
+		store.SetDefault(pgStore.ID())
+		if err := store.Adopt(pgStore.ID()); err != nil {
+			store.Close()
+			return nil, fmt.Errorf("give the sign-in records to the default factory: %w", err)
+		}
+	}
 	srv.Store = store
 	awaiting := f == nil || (pgStore != nil && pgStore.ID() == "")
 	if f == nil {
@@ -586,19 +596,6 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 		h.Changes = func() <-chan struct{} { return listener.Changed(pgStore.ID()) }
 	}
 	several := len(factories) > 1
-	if several {
-		// The default factory is one of several: a device grant acts here
-		// only while its approver owns this factory, and grants and members
-		// are this factory's only (sto_5a4b199a).
-		ledger := authorityOf(f)
-		var files hub.Authenticator
-		if cfg.TokenFiles {
-			files = hub.TokenFiles{Dir: f.Dir}
-		}
-		h.Auth = factoryAuth{store: store, files: files, authority: ledger}
-		h.Grants = factoryGrants{FactoryGrants: h.Grants.(auth.FactoryGrants), authority: ledger}
-		h.Members = factoryMembers{Members: h.Members.(auth.Members), authority: ledger}
-	}
 	var claim *hub.Claim
 	if awaiting {
 		if claim, err = hub.NewClaim(cfg.Data, authn, boundOwner, cfg.TokenFiles, h); err != nil {

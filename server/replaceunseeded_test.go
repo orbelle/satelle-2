@@ -158,7 +158,7 @@ func TestAC3ReplaceUnseededRefusedOverADriversEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	driver := e.bindGrant("sub-driver", "driver", auth.KindDevice)
-	claimed, err := e.client(driver.AccessToken).Command(t.Context(), hub.Command{Op: factory.OpDriverClaim, Driver: &factory.DriverClaim{Host: "nuc", Version: "test"}})
+	claimed, err := e.client(driver.AccessToken).Command(t.Context(), hub.Command{Op: factory.OpDriverClaim, Driver: &factory.DriverClaim{Host: "sub-driver-host", Version: "test"}})
 	if err != nil {
 		t.Fatalf("driver.claim: %v", err)
 	}

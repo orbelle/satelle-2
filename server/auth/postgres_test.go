@@ -257,7 +257,7 @@ func TestImportFiles(t *testing.T) {
 	if got, err := s.Client(client.ID); err != nil || got.Name != "Claude" || !slices.Equal(got.RedirectURIs, client.RedirectURIs) || !slices.Equal(got.GrantTypes, client.GrantTypes) || got.Source != client.Source {
 		t.Fatalf("AC2: imported MCP client: %+v %v", got, err)
 	}
-	if g, p, err := s.MCPAccess(mcp.AccessToken); err != nil || p != "bob" || g.ClientID != client.ID || g.ClientName != "Claude" || !slices.Equal(g.Factories, []string{"F", "G"}) || g.Scope != ScopeRead {
+	if g, p, err := s.MCPAccess(mcp.AccessToken); err != nil || p != acct.Key() || g.ClientID != client.ID || g.ClientName != "Claude" || !slices.Equal(g.Factories, []string{"F", "G"}) || g.Scope != ScopeRead {
 		t.Fatalf("AC7: imported MCP grant: %+v %q %v", g, p, err)
 	}
 	if got, err := s.RedeemCode(mcpCode); err != nil || got.ClientName != "Claude" || !slices.Equal(got.Factories, []string{"F"}) || got.Scope != ScopeRead {

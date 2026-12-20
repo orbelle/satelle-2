@@ -258,18 +258,21 @@ func (s *factorySet) load(sv *served) error {
 	if err := checkHosted(f, sv.id, s.logger); err != nil {
 		return err
 	}
-	pages := &factoryPages{store: s.store, slug: sv.slug, signIn: s.signIn, index: newIndex(), poll: s.poll}
-	ledger := authorityOf(f)
-	var files hub.Authenticator
+	// The factory's own view of the sign-in records: its bindings, grants
+	// and tokens only, so a token issued for another factory never
+	// authenticates here, whatever its principal's name.
+	view := s.store.For(sv.id)
+	pages := &factoryPages{store: view, slug: sv.slug, signIn: s.signIn, index: newIndex(), poll: s.poll}
+	authn := hub.Chain{view}
 	if s.cfg.TokenFiles {
-		files = hub.TokenFiles{Dir: f.Dir}
+		authn = append(authn, hub.TokenFiles{Dir: f.Dir})
 	}
 	h := hub.Server{
 		Factory:    f,
 		Probe:      s.cfg.HeadProbe,
-		Auth:       factoryAuth{store: s.store, files: files, authority: ledger},
-		Grants:     factoryGrants{FactoryGrants: auth.FactoryGrants{Store: s.store, Factory: pages.factory}, authority: ledger},
-		Members:    factoryMembers{Members: auth.Members{Store: s.store, Page: s.base + auth.InvitePath}, authority: ledger},
+		Auth:       authn,
+		Grants:     auth.FactoryGrants{Store: view, Factory: pages.factory},
+		Members:    auth.Members{Store: view, Page: s.base + auth.InvitePath},
 		CheckBlobs: f.Blobs != nil,
 		Intake:     loggedIntake(s.logger.Printf, sv.slug, runIntake),
 		Features:   []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
@@ -455,15 +458,6 @@ func (s *factorySet) loaded(id string) (*served, bool) {
 	return sv, sv != nil && sv.ready.Load()
 }
 
-// boundPrincipal is the principal account is bound to ("" for none).
-func (s *factorySet) boundPrincipal(account string) (string, error) {
-	b, ok, err := s.store.Binding(account)
-	if err != nil || !ok {
-		return "", err
-	}
-	return b.Principal, nil
-}
-
 // list is /f: every factory the signed-in account is a member of. A loaded
 // factory shows its counts; one not loaded is listed from its head row and
 // is not loaded to list it.
@@ -490,17 +484,34 @@ func (s *factorySet) list(w http.ResponseWriter, r *http.Request) {
 	web.Factories(w, http.StatusOK, view)
 }
 
+// boundIn is the principal account is bound to in each factory, by hub ID.
+func (s *factorySet) boundIn(account string) (map[string]string, error) {
+	all, err := s.store.BindingsOf(account)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(all))
+	for _, b := range all {
+		out[b.Factory] = b.Principal
+	}
+	return out, nil
+}
+
 func (s *factorySet) links(account string) ([]web.FactoryLink, error) {
 	rows, err := s.rowAuthorities()
 	if err != nil {
 		return nil, err
 	}
-	principal, err := s.boundPrincipal(account)
-	if err != nil || principal == "" {
+	bound, err := s.boundIn(account)
+	if err != nil || len(bound) == 0 {
 		return nil, err
 	}
 	var out []web.FactoryLink
 	for _, row := range rows {
+		principal, ok := bound[row.id]
+		if !ok {
+			continue
+		}
 		if sv, ok := s.loaded(row.id); ok {
 			link, member, err := sv.pages.link(account)
 			if err != nil {
@@ -525,12 +536,16 @@ func (s *factorySet) personFactories(account string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	principal, err := s.boundPrincipal(account)
-	if err != nil || principal == "" {
+	bound, err := s.boundIn(account)
+	if err != nil || len(bound) == 0 {
 		return nil, err
 	}
 	var out []string
 	for _, row := range rows {
+		principal, ok := bound[row.id]
+		if !ok {
+			continue
+		}
 		if row.id == s.defaultID() {
 			got, err := s.def.pages.personFactories(account)
 			if err != nil {
@@ -546,16 +561,19 @@ func (s *factorySet) personFactories(account string) ([]string, error) {
 	return out, nil
 }
 
-// reach is the MCP's place in the factory named slug.
-func (s *factorySet) reach(slug, principal string) (mcp.Place, error) {
+// reach is the MCP's place of account in the factory named slug.
+func (s *factorySet) reach(slug, account string) (mcp.Place, error) {
 	p, err := s.pagesOf(slug)
 	if err != nil {
 		return mcp.Place{}, fmt.Errorf("factory %q is not served here", slug)
 	}
-	return p.reach(slug, principal)
+	return p.reach(slug, account)
 }
 
-// resource is the factory a sign-in resource <base>/f/<factory>/v1 names.
+// resource is the factory a sign-in resource <base>/f/<factory>/v1 names:
+// its hub ID, its principals from its head row (so a device approval loads
+// no chain) and its leases, which load the factory when a lease credential
+// is asked for.
 func (s *factorySet) resource(resource string) (auth.Served, bool) {
 	rest, ok := strings.CutPrefix(resource, s.base+HubPrefix)
 	if !ok {
@@ -565,36 +583,36 @@ func (s *factorySet) resource(resource string) (auth.Served, bool) {
 	if tail != strings.TrimPrefix(auth.ResourcePath, "/") {
 		return auth.Served{}, false
 	}
-	sv, err := s.lookup(name)
+	id, _, err := s.idOf(name)
 	if err != nil {
 		return auth.Served{}, false
 	}
-	return auth.Served{Ledger: authorityOf(sv.f), Lease: leaseOf(sv.pages.hub)}, true
+	if id == s.defaultID() {
+		return auth.Served{Factory: id, Ledger: authorityOf(s.def.f), Lease: leaseOf(s.def.pages.hub)}, true
+	}
+	return auth.Served{Factory: id,
+		Ledger: func() (kernel.Authority, error) { return s.rowAuthority(id) },
+		Lease: func(item string) (*factory.Lease, time.Time, error) {
+			sv, err := s.lookup(id)
+			if err != nil {
+				return nil, time.Time{}, err
+			}
+			return leaseOf(sv.pages.hub)(item)
+		}}, true
 }
 
-// approveAgent allows an owner's approval of a device for the agent
-// principal target when some factory holds target as an agent and approver
-// as a person with role owner, read from the head rows: no factory is
-// loaded to decide it. Each factory checks the approver again, against its
-// verified ledger, whenever the grant is presented to it (factoryAuth).
-func (s *factorySet) approveAgent(approver, target string) error {
+// rowAuthority is factory id's principals from its head row.
+func (s *factorySet) rowAuthority(id string) (kernel.Authority, error) {
 	rows, err := s.rowAuthorities()
 	if err != nil {
-		return errors.New("the factories' ledgers are not available")
+		return nil, err
 	}
-	found := false
 	for _, row := range rows {
-		a := row.authority
-		p, ok := a[target]
-		found = found || ok
-		if ok && !p.Person && a[approver].Person && kernel.Require(a, approver, "owner") == nil {
-			return nil
+		if row.id == id {
+			return row.authority, nil
 		}
 	}
-	if !found {
-		return fmt.Errorf("principal %s is not on the ledger of any factory served here", target)
-	}
-	return fmt.Errorf("only a person with role owner of a factory approves a device for its agent principal %s", target)
+	return nil, errNoFactory
 }
 
 func leaseOf(reads hub.Server) auth.LeaseLookup {
@@ -610,110 +628,6 @@ func leaseOf(reads hub.Server) auth.LeaseLookup {
 		}
 		return nil, now, nil
 	}
-}
-
-// factoryAuth authenticates a bearer for one factory of a hub of several:
-// a sign-in token through the shared store, then the factory's token files.
-// A device grant for an agent principal acts on this factory only while the
-// person who approved it holds role owner here, so an owner of one factory
-// never approves a device into another (sto_5a4b199a). The hub then refuses
-// any principal not on this factory's ledger.
-type factoryAuth struct {
-	store     *auth.Store
-	files     hub.Authenticator
-	authority func() (kernel.Authority, error)
-}
-
-func (a factoryAuth) AuthenticateKind(bearer string) (string, string, *hub.Scope, error) {
-	principal, kind, scope, approver, err := a.store.AuthenticateApprover(bearer)
-	if errors.Is(err, hub.ErrUnauthenticated) && a.files != nil {
-		return hub.Chain{a.files}.AuthenticateKind(bearer)
-	}
-	if err != nil || kind != auth.KindDevice || approver == principal {
-		return principal, kind, scope, err
-	}
-	au, err := a.authority()
-	if err != nil {
-		return "", "", nil, err
-	}
-	if !au[approver].Person || kernel.Require(au, approver, "owner") != nil {
-		return "", "", nil, hub.ErrNotMember
-	}
-	return principal, kind, scope, nil
-}
-
-func (a factoryAuth) AuthenticateScoped(bearer string) (string, *hub.Scope, error) {
-	principal, _, scope, err := a.AuthenticateKind(bearer)
-	return principal, scope, err
-}
-
-func (a factoryAuth) Authenticate(bearer string) (string, error) {
-	principal, _, scope, err := a.AuthenticateKind(bearer)
-	if err == nil && scope != nil {
-		return "", hub.ErrScoped
-	}
-	return principal, err
-}
-
-func (a factoryAuth) AuthenticateGrant(bearer string) (hub.SeedGrant, error) {
-	if _, _, _, err := a.AuthenticateKind(bearer); err != nil {
-		return hub.SeedGrant{}, err
-	}
-	return a.store.AuthenticateGrant(bearer)
-}
-
-var (
-	_ hub.KindAuthenticator   = factoryAuth{}
-	_ hub.ScopedAuthenticator = factoryAuth{}
-	_ hub.GrantAuthenticator  = factoryAuth{}
-)
-
-// factoryGrants is /v1/grants of one factory of several: the sign-in grants
-// of principals on its ledger only, so an owner of one factory neither
-// lists nor revokes another factory's grants.
-type factoryGrants struct {
-	auth.FactoryGrants
-	authority func() (kernel.Authority, error)
-}
-
-func (g factoryGrants) ListGrants() ([]hub.GrantInfo, error) {
-	all, err := g.FactoryGrants.ListGrants()
-	if err != nil {
-		return nil, err
-	}
-	a, err := g.authority()
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(all, func(x hub.GrantInfo) bool { _, ok := a[x.Principal]; return !ok }), nil
-}
-
-// errSharedBinding refuses hub members rm on a hub of several factories: a
-// sign-in binding serves every factory of the hub, so removing it from one
-// would remove the person from all of them.
-var errSharedBinding = errors.New("a sign-in binding serves every factory of this hub: remove the principal from this factory's ledger instead")
-
-// factoryMembers is /v1/members of one factory of several: the bindings of
-// principals on its ledger only; a binding is never removed through one.
-type factoryMembers struct {
-	auth.Members
-	authority func() (kernel.Authority, error)
-}
-
-func (m factoryMembers) ListMembers() ([]hub.Member, error) {
-	all, err := m.Members.ListMembers()
-	if err != nil {
-		return nil, err
-	}
-	a, err := m.authority()
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(all, func(x hub.Member) bool { _, ok := a[x.Principal]; return !ok }), nil
-}
-
-func (m factoryMembers) RemoveMember(string) (hub.Member, error) {
-	return hub.Member{}, errSharedBinding
 }
 
 func runIntake(ctx context.Context, f *factory.Factory, id string) error {

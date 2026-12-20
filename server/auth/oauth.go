@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/server/web"
 )
 
 // satelle-server as the CLI's OAuth authorization server (SPEC 17.3): RFC 9728
@@ -50,8 +51,11 @@ func (s *SignIn) Resource() string { return s.Base + ResourcePath }
 // Served is a factory the server serves at a resource: the ledger a device
 // approval or a lease exchange for that resource checks, and its leases.
 type Served struct {
-	Ledger func() (kernel.Authority, error)
-	Lease  LeaseLookup
+	// Factory is the factory's hub ID: a token issued for this resource is
+	// bound to it and authenticates on no other factory.
+	Factory string
+	Ledger  func() (kernel.Authority, error)
+	Lease   LeaseLookup
 }
 
 func (s *SignIn) servesResource(resource string) bool {
@@ -64,12 +68,20 @@ func (s *SignIn) servesResource(resource string) bool {
 // server serves at <base>/f/<factory>/v1 (sto_5a4b199a).
 func (s *SignIn) served(resource string) (Served, bool) {
 	if resource == s.Resource() {
-		return Served{Ledger: s.Ledger, Lease: s.Lease}, true
+		return Served{Factory: s.Store.Factory(), Ledger: s.Ledger, Lease: s.Lease}, true
 	}
 	if s.Resources == nil || !strings.HasPrefix(resource, s.Base+"/") {
 		return Served{}, false
 	}
 	return s.Resources(resource)
+}
+
+// servedFactory is the factory of hub ID id as the server serves it.
+func (s *SignIn) servedFactory(id string) (Served, bool) {
+	if s.Store.Same(id, s.Store.Factory()) {
+		return s.served(s.Resource())
+	}
+	return s.served(s.Base + web.FactoriesPath + "/" + id + ResourcePath)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -308,7 +320,12 @@ func (s *SignIn) Token(w http.ResponseWriter, r *http.Request) {
 		s.mcpToken(w, c)
 		return
 	}
-	pair, err := s.Store.IssueGrant(c.Account, KindPerson, form.Get("host_label"))
+	at, ok := s.served(c.Resource)
+	if !ok {
+		invalid("the factory of the authorization request is not served here")
+		return
+	}
+	pair, err := s.Store.at(at.Factory).IssueGrant(c.Account, KindPerson, form.Get("host_label"))
 	if err != nil {
 		s.logf("token request failed: issue grant: %v", err)
 		tokenError(w, http.StatusInternalServerError, "server_error", "")
@@ -338,12 +355,18 @@ func (s *SignIn) refresh(w http.ResponseWriter, form url.Values) {
 		s.refreshMCP(w, form)
 		return
 	}
-	if res := form.Get("resource"); res != "" && !s.servesResource(res) {
-		tokenError(w, http.StatusBadRequest, "invalid_target", "resource must be "+s.Resource())
-		return
+	var at *Served
+	if res := form.Get("resource"); res != "" {
+		served, ok := s.served(res)
+		if !ok {
+			tokenError(w, http.StatusBadRequest, "invalid_target", "resource must be "+s.Resource())
+			return
+		}
+		at = &served
 	}
 	pair, err := s.Store.RefreshFor(form.Get("refresh_token"), func(g GrantRecord) error {
-		if g.Kind == KindMCP {
+		// A grant refreshes for the factory it was issued for only.
+		if g.Kind == KindMCP || at != nil && !s.Store.Same(g.Factory, at.Factory) {
 			return ErrUnknownRefresh
 		}
 		return nil

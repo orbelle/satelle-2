@@ -7,6 +7,7 @@
 package auth
 
 import (
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -39,6 +40,9 @@ func AccountKey(namespace, subject string) string {
 
 // Binding maps an account to a principal of the factory.
 type Binding struct {
+	// Factory is the hub ID of the factory the binding is in ("" for one
+	// written before factories were named: the default factory's).
+	Factory   string    `json:"factory,omitempty"`
 	Account   string    `json:"account"`
 	Principal string    `json:"principal"`
 	Owner     bool      `json:"owner,omitempty"`
@@ -57,6 +61,10 @@ type Binding struct {
 // 22.5 decision 2). Dispatcher is the driver principal whose device grant
 // was exchanged for it, and Account and Host are that grant's.
 type Grant struct {
+	// Factory is the hub ID of the factory the token was issued for ("" for
+	// one issued before factories were named: the default factory's; a
+	// browser session, which proves an account and names no factory).
+	Factory    string `json:"factory,omitempty"`
 	Account    string `json:"account"`
 	Kind       string `json:"kind"`
 	Principal  string `json:"principal,omitempty"`
@@ -130,6 +138,75 @@ type Store struct {
 	Dir string // the auth/ directory of a file store; "" in Postgres
 	Now func() time.Time
 	b   backend
+	// def is the deployment's default factory and factory the one this
+	// view of the store serves; other is set when that is not the default.
+	// A record naming no factory ("") is the default factory's. Bindings,
+	// grants, tokens, device requests and invitations are each one
+	// factory's: a view reads and writes its factory's only, and a token
+	// authenticates only on the factory it was issued for (zero trust: the
+	// token is the authentication, and nothing crosses factories by a
+	// principal's name).
+	def, factory string
+	other        bool
+}
+
+// SetDefault names the deployment's default factory: the store serves it,
+// and records written before factories were named are its. Call it before
+// For.
+func (s *Store) SetDefault(id string) { s.def, s.factory, s.other = id, id, false }
+
+// For is the view of the store for factory id (a hub ID).
+func (s *Store) For(id string) *Store {
+	c := *s
+	c.factory, c.other = id, id != s.def
+	return &c
+}
+
+// Factory is the hub ID of the factory this view serves ("" for the
+// default factory before it is named).
+func (s *Store) Factory() string { return s.factory }
+
+// owns reports whether a record naming factory f is this view's. A store
+// whose default factory is not named yet (a file store, or a database
+// awaiting its first factory) serves one factory, whose every record is.
+func (s *Store) owns(f string) bool {
+	return f == s.factory || !s.other && (f == "" || s.factory == "")
+}
+
+// keys are the factory values of this view's records; nil for every value
+// (the unnamed default's).
+func (s *Store) keys() []string {
+	switch {
+	case s.other:
+		return []string{s.factory}
+	case s.factory == "":
+		return nil
+	}
+	return []string{s.factory, ""}
+}
+
+// at is the view of the factory a record names ("" the default's).
+func (s *Store) at(f string) *Store {
+	if f == "" {
+		return s.For(s.def)
+	}
+	return s.For(f)
+}
+
+// Same reports whether two records' factories are one factory.
+func (s *Store) Same(a, b string) bool {
+	return s.def == "" || cmp.Or(a, s.def) == cmp.Or(b, s.def)
+}
+
+// Adopt gives the records written before factories were named to the
+// default factory id, so that they are its and no other's (existing tokens
+// bind to the default factory on migration). Browser sessions name no
+// factory and stay so.
+func (s *Store) Adopt(id string) error {
+	if id == "" {
+		return nil
+	}
+	return s.b.adopt(id)
 }
 
 // backend keeps the records of a Store. Grants live in one of two buckets,
@@ -139,8 +216,11 @@ type backend interface {
 	// saveAccount stores a, keeping the Created of a stored account, and
 	// returns what it stored.
 	saveAccount(a Account) (Account, error)
-	binding(account string) (Binding, bool, error)
-	bindings() ([]Binding, error)
+	// binding is account's binding in a factory of keys.
+	binding(keys []string, account string) (Binding, bool, error)
+	bindings(keys []string) ([]Binding, error)
+	// bindingsOf is account's binding in every factory.
+	bindingsOf(account string) ([]Binding, error)
 	// bindOwner adds b unless an owner is bound, b's account is bound or
 	// b's principal is bound to another account; atomically, so concurrent
 	// attempts bind at most one.
@@ -179,8 +259,13 @@ type backend interface {
 	putRevoked(r RevokedGrant) error
 	revokedGrants() ([]RevokedGrant, error)
 	putInvitation(id string, inv Invitation) error
-	redeemInvitation(id, account string, now time.Time) (Binding, error)
-	unbind(principal string) (Binding, bool, error)
+	// redeemInvitation binds account in the invitation's factory, when ok
+	// accepts that factory.
+	redeemInvitation(id, account string, now time.Time, ok func(factory string) bool) (Binding, error)
+	unbind(keys []string, principal string) (Binding, bool, error)
+	// adopt gives every record naming no factory, but browser sessions, to
+	// factory id.
+	adopt(id string) error
 	putNote(kind, key string, body []byte, expires, now time.Time) error
 	note(kind, key string, now time.Time, take bool) ([]byte, bool, error)
 	attempt(kind, source string, now time.Time, window time.Duration, max int) (bool, error)
@@ -239,11 +324,24 @@ func (s *Store) Binding(account string) (Binding, bool, error) {
 	if !validKey(account) {
 		return Binding{}, false, nil
 	}
-	return s.b.binding(account)
+	return s.b.binding(s.keys(), account)
 }
 
-// Bindings lists every binding.
-func (s *Store) Bindings() ([]Binding, error) { return s.b.bindings() }
+// Bindings lists every binding of this view's factory.
+func (s *Store) Bindings() ([]Binding, error) { return s.b.bindings(s.keys()) }
+
+// BindingsOf lists account's bindings in every factory, each naming its
+// factory (the default's as its hub ID once that is named).
+func (s *Store) BindingsOf(account string) ([]Binding, error) {
+	if !validKey(account) {
+		return nil, nil
+	}
+	all, err := s.b.bindingsOf(account)
+	for i := range all {
+		all[i].Factory = cmp.Or(all[i].Factory, s.def)
+	}
+	return all, err
+}
 
 // Owner returns the bound owner, if one is bound.
 func (s *Store) Owner() (Binding, bool, error) {
@@ -267,7 +365,7 @@ func (s *Store) BindOwner(account, principal string) (bool, error) {
 	if !validKey(account) || principal == "" {
 		return false, errors.New("binding needs an account and a principal")
 	}
-	return s.b.bindOwner(Binding{Account: account, Principal: principal, Owner: true, Created: s.now().UTC()})
+	return s.b.bindOwner(Binding{Factory: s.factory, Account: account, Principal: principal, Owner: true, Created: s.now().UTC()})
 }
 
 // IssueToken starts a grant of kind for an account with one opaque access
@@ -372,14 +470,33 @@ func (s *Store) IssueLeaseToken(device, principal, item string, epoch uint64) (s
 	if principal == "" || item == "" || epoch == 0 {
 		return "", errors.New("a lease credential needs a principal, an item and an epoch")
 	}
-	return s.issue(bucketTokens, AccessPrefix, Grant{Account: d.Account, Kind: KindLease, Principal: principal,
+	return s.issue(bucketTokens, AccessPrefix, Grant{Factory: d.Factory, Account: d.Account, Kind: KindLease, Principal: principal,
 		Host: d.Host, Item: item, Epoch: epoch, Dispatcher: d.Principal, Parent: digest(device)}, LeaseGrantTTL)
 }
 
-// AccessGrant returns the live access grant of bearer, or
-// hub.ErrUnauthenticated.
+// AccessGrant returns the live access grant of bearer, issued for this
+// view's factory, or hub.ErrUnauthenticated.
 func (s *Store) AccessGrant(bearer string) (Grant, error) {
-	return s.grant(bucketTokens, AccessPrefix, bearer)
+	g, err := s.grant(bucketTokens, AccessPrefix, bearer)
+	if err == nil && !s.owns(g.Factory) {
+		return Grant{}, hub.ErrUnauthenticated
+	}
+	return g, err
+}
+
+// AuthenticateHost is the host label the grant behind bearer was issued to
+// ("" when it names none): a device grant's, its lease credentials', or a
+// sign-in's host label. The hub records it on every entry the bearer
+// writes, never a host the request names.
+func (s *Store) AuthenticateHost(bearer string) (string, error) {
+	if _, _, _, err := s.AuthenticateKind(bearer); err != nil {
+		return "", err
+	}
+	g, err := s.AccessGrant(bearer)
+	if err != nil {
+		return "", err
+	}
+	return HostLabel(g.Host), nil
 }
 
 func (s *Store) issue(bucket, prefix string, g Grant, ttl time.Duration) (string, error) {
@@ -449,27 +566,8 @@ func (s *Store) AuthenticateKind(bearer string) (string, string, *hub.Scope, err
 	return principal, kind, scope, err
 }
 
-// AuthenticateApprover is AuthenticateKind that also returns, for a device
-// grant, the principal its approving account is bound to now ("" when it
-// is bound to none), so that a hub of several factories checks the
-// approval against the factory the bearer is presented to (sto_5a4b199a).
-func (s *Store) AuthenticateApprover(bearer string) (principal, kind string, scope *hub.Scope, approver string, err error) {
-	g, principal, kind, scope, err := s.authenticateKind(bearer)
-	if err != nil || kind != KindDevice {
-		return principal, kind, scope, "", err
-	}
-	b, ok, err := s.Binding(g.Account)
-	if err != nil {
-		return "", "", nil, "", fmt.Errorf("read binding: %w", err)
-	}
-	if ok {
-		approver = b.Principal
-	}
-	return principal, kind, scope, approver, nil
-}
-
 func (s *Store) authenticateKind(bearer string) (Grant, string, string, *hub.Scope, error) {
-	g, err := s.grant(bucketTokens, AccessPrefix, bearer)
+	g, err := s.AccessGrant(bearer)
 	if err != nil {
 		return g, "", "", nil, err
 	}
@@ -483,7 +581,7 @@ func (s *Store) authenticateKind(bearer string) (Grant, string, string, *hub.Sco
 		if err != nil {
 			return g, "", "", nil, fmt.Errorf("read parent grant: %w", err)
 		}
-		if !ok || d.Kind != KindDevice || !s.now().Before(d.Expires) {
+		if !ok || d.Kind != KindDevice || !s.now().Before(d.Expires) || !s.owns(d.Factory) {
 			return g, "", "", nil, hub.ErrUnauthenticated
 		}
 		return g, g.Principal, KindLease, &hub.Scope{Item: g.Item, Epoch: g.Epoch}, nil

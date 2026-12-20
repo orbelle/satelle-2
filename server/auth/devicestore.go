@@ -21,6 +21,7 @@ const (
 // deviceRequest is one pending device authorization, named by the SHA-256
 // of its device code.
 type deviceRequest struct {
+	Factory   string // the hub ID of the factory the device asks to act on
 	UserCode  string // normalised: 8 characters, no dash
 	Principal string // asked for; "" asks for the approving person's own
 	Host      string

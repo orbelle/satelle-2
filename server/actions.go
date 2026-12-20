@@ -112,7 +112,7 @@ func storyFile(s *factory.State, v *web.StoryForm) (factory.StoryFile, error) {
 
 func (p *factoryPages) caller(b auth.Browser, principal string) hub.Caller {
 	return hub.Caller{Principal: principal, Origin: factory.Origin{Host: WebHost, Session: b.SessionDigest()},
-		Live: func() error { return p.signIn.Live(b, principal) }}
+		Live: func() error { return p.signIn.LiveIn(p.store, b, principal) }}
 }
 
 func (p *factoryPages) refused(err error) int {

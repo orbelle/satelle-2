@@ -136,7 +136,9 @@ func (p *factoryPages) personFactories(account string) ([]string, error) {
 	return []string{slug}, nil
 }
 
-func (p *factoryPages) reach(slug, principal string) (mcp.Place, error) {
+// reach is the MCP's place of account in this factory: as the principal
+// the account is bound to here, and only while it stays bound.
+func (p *factoryPages) reach(slug, account string) (mcp.Place, error) {
 	served, s, cause, err := p.resolve()
 	switch {
 	case err != nil:
@@ -146,12 +148,16 @@ func (p *factoryPages) reach(slug, principal string) (mcp.Place, error) {
 	case served != slug:
 		return mcp.Place{}, fmt.Errorf("factory %q is not served here", slug)
 	}
+	principal, member, err := p.member(account, s)
+	if err != nil {
+		return mcp.Place{}, fmt.Errorf("factory %q is unavailable: %w", slug, err)
+	}
 	pr, ok := s.Authority[principal]
-	if !ok || !pr.Person {
+	if !member || !ok || !pr.Person {
 		return mcp.Place{}, fmt.Errorf("your account is not bound to a person in factory %q", slug)
 	}
 	return mcp.Place{Factory: slug, Principal: principal, Roles: slices.Clone(pr.Roles), State: s, Blob: p.hub.Factory.Blob, Index: p.index,
-		Apply: p.cmd.Local, Current: p.hub.Current}, nil
+		Apply: p.cmd.Local, Current: p.hub.Current, Bound: func() error { return p.store.BoundLive(account, principal) }}, nil
 }
 
 func getOnly(w http.ResponseWriter, r *http.Request) bool {

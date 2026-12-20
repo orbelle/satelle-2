@@ -78,7 +78,7 @@ func contractRedeemAC2(t *testing.T, s *Store, c *clock) {
 	if _, err := s.Authenticate(tok.AccessToken); !errors.Is(err, hub.ErrNotMember) {
 		t.Fatalf("AC2: before redemption: %v", err)
 	}
-	if got, err := s.PersonAccount(tok.AccessToken); err != nil || got != acct {
+	if got, _, err := s.PersonAccount(tok.AccessToken); err != nil || got != acct {
 		t.Fatalf("AC2: person account: %q %v", got, err)
 	}
 	b, err := s.RedeemInvitation(code, acct)
@@ -92,7 +92,7 @@ func contractRedeemAC2(t *testing.T, s *Store, c *clock) {
 		t.Errorf("AC2: the invitation was not spent: %v", err)
 	}
 	dev, _ := s.IssueDeviceToken(acct, "ada", "box", time.Hour)
-	if _, err := s.PersonAccount(dev); !errors.Is(err, hub.ErrUnauthenticated) {
+	if _, _, err := s.PersonAccount(dev); !errors.Is(err, hub.ErrUnauthenticated) {
 		t.Errorf("AC2: a device grant redeems: %v", err)
 	}
 }

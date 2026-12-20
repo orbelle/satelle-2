@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,18 +22,25 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/server"
 	"github.com/orbelle/satelle/v2/server/auth"
+	"github.com/orbelle/satelle/v2/server/auth/oidctest"
 	"github.com/orbelle/satelle/v2/server/ledgerpg"
 )
 
 // manyFactories is one database holding three factory ledgers: press (the
-// default, the oldest, owned by bob), mill (owned by bob) and kiln (owned by
-// zed, with bob a reviewer and the agent worker, which press holds too).
+// default, the oldest, owned by bob, with the agent worker), mill (owned by
+// bob) and kiln (owned by zed, with the agent worker, and a person named
+// bob who is carol's account: the same principal name, another person).
+// Every sign-in token is issued for one factory: tokens maps a factory's hub
+// ID to bob's token there, and names zed's and carol's kiln tokens.
 type manyFactories struct {
 	e                 *env
 	u                 string
 	token             string
 	press, mill, kiln string
+	tokens            map[string]string
 }
+
+var zed = oidctest.Identity{Subject: "sub-zed", Email: "zed@example.com", EmailVerified: true}
 
 func newManyFactories(t *testing.T) *manyFactories {
 	t.Helper()
@@ -55,15 +63,26 @@ func newManyFactories(t *testing.T) *manyFactories {
 	defer db.Close()
 	m.mill = initIn(t, db, "mill", "bob")
 	m.kiln = initIn(t, db, "kiln", "zed", func(f *factory.Factory) {
-		for name, p := range map[string]kernel.Principal{
-			"bob":    {Person: true, Roles: []string{"reviewer"}},
-			"worker": {Roles: []string{"worker"}},
-		} {
-			if err := f.AddPrincipal("zed", name, p); err != nil {
-				t.Fatal(err)
-			}
+		if err := f.AddPrincipal("zed", "worker", kernel.Principal{Roles: []string{"worker"}}); err != nil {
+			t.Fatal(err)
 		}
 	})
+	e.restart(withDatabase(u, namedPress))
+	// The owners of mill and kiln are bound by the operator; kiln's owner
+	// invites kiln's bob, and carol's account redeems it with a sign-in
+	// token issued for kiln.
+	m.bindOwner(bob, m.mill, "bob")
+	m.bindOwner(zed, m.kiln, "zed")
+	m.tokens = map[string]string{m.press: token, m.mill: m.tokenAt(bob, "mill"), "zed": m.tokenAt(zed, "kiln")}
+	inv, err := m.client("kiln", m.tokens["zed"]).Invite(t.Context(), hub.InviteRequest{Principal: "bob", Kind: "person", Roles: []string{"reviewer"}})
+	if err != nil {
+		t.Fatalf("zed invites kiln's bob: %v\n%s", err, e.logs.String())
+	}
+	m.tokens["carol"] = m.tokenAt(carol, "kiln")
+	if status, out := e.redeemCode(m.tokens["carol"], inv.Code); status != http.StatusOK || out["principal"] != "bob" {
+		t.Fatalf("carol redeems kiln's invitation: %d %v", status, out)
+	}
+	// Nothing but the default is loaded when a test begins.
 	e.restart(withDatabase(u, namedPress))
 	return m
 }
@@ -79,6 +98,86 @@ func initIn(t *testing.T, db *ledgerpg.DB, name, owner string, more ...func(*fac
 		fn(f)
 	}
 	return store.ID()
+}
+
+// resource is the sign-in resource of the factory at /f/<name>.
+func (m *manyFactories) resource(name string) string {
+	return m.e.ts.URL + server.HubPrefix + name + "/v1"
+}
+
+// tokenAt signs id in through the CLI for the factory at /f/<name> and
+// returns the access token, issued for that factory.
+func (m *manyFactories) tokenAt(id oidctest.Identity, name string) string {
+	e := m.e
+	e.t.Helper()
+	q := e.authorizeQuery()
+	q.Set("resource", m.resource(name))
+	u, resp := e.cliSignIn(id, q)
+	if u == nil || u.Query().Get("code") == "" {
+		e.t.Fatalf("sign-in of %s for %s: no code: %s\n%s", id.Subject, name, resp.Status, e.logs.String())
+	}
+	form := e.tokenForm(u.Query().Get("code"))
+	form.Set("resource", m.resource(name))
+	status, out := e.redeem(form)
+	token, _ := out["access_token"].(string)
+	if status != 200 || token == "" {
+		e.t.Fatalf("token of %s for %s: %d %v", id.Subject, name, status, out)
+	}
+	return token
+}
+
+// bindOwner binds id's account to principal as the owner of factory, as
+// the operator does for a factory besides the default.
+func (m *manyFactories) bindOwner(id oidctest.Identity, factory, principal string) {
+	m.e.t.Helper()
+	if ok, err := m.e.srv.Store.For(factory).BindOwner(auth.AccountKey(namespace, id.Subject), principal); err != nil || !ok {
+		m.e.t.Fatalf("bind %s as the owner of %s: %v %v", principal, factory, ok, err)
+	}
+}
+
+// deviceAt asks for a device code for principal on the factory at
+// /f/<name>.
+func (m *manyFactories) deviceAt(name, principal, host string) (string, string) {
+	e := m.e
+	e.t.Helper()
+	status, out := e.postForm(auth.DeviceAuthorizationPath, url.Values{"client_id": {"satelle-cli"}, "resource": {m.resource(name)}, "host": {host}, "principal": {principal}})
+	device, _ := out["device_code"].(string)
+	code, _ := out["user_code"].(string)
+	if status != 200 || device == "" || code == "" {
+		e.t.Fatalf("device authorization for %s on %s: %d %v", principal, name, status, out)
+	}
+	return device, code
+}
+
+// deviceTokenAt is the device grant for principal on the factory at
+// /f/<name>, approved by the session approver.
+func (m *manyFactories) deviceTokenAt(name, principal string, approver *http.Cookie) string {
+	e := m.e
+	e.t.Helper()
+	device, code := m.deviceAt(name, principal, "nuc-"+principal)
+	if status, body := e.decide(approver, code, "approve"); status != 200 {
+		e.t.Fatalf("approve %s on %s: %d %s", principal, name, status, body)
+	}
+	status, out := e.poll(device)
+	token, _ := out["access_token"].(string)
+	if status != 200 || token == "" {
+		e.t.Fatalf("device grant for %s on %s: %d %v", principal, name, status, out)
+	}
+	return token
+}
+
+// send is method path with bearer token, and its status.
+func (m *manyFactories) send(method, path, token, body string) int {
+	m.e.t.Helper()
+	req, err := http.NewRequest(method, m.e.ts.URL+path, strings.NewReader(body))
+	if err != nil {
+		m.e.t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Satelle-Protocol", strconv.Itoa(hub.Protocol))
+	resp := m.e.do(req)
+	resp.Body.Close()
+	return resp.StatusCode
 }
 
 // client is a hub client of the factory at <base>/f/<name> ("" for the
@@ -112,7 +211,7 @@ func TestManyFactoriesServedAC1(t *testing.T) {
 	for _, c := range []struct{ name, want string }{
 		{"", m.press}, {"press", m.press}, {m.press, m.press}, {"mill", m.mill}, {m.mill, m.mill},
 	} {
-		snap, err := m.client(c.name, m.token).Snapshot(t.Context())
+		snap, err := m.client(c.name, m.tokens[c.want]).Snapshot(t.Context())
 		if err != nil {
 			t.Fatalf("AC1: snapshot of %q: %v\n%s", c.name, err, e.logs.String())
 		}
@@ -145,7 +244,7 @@ func TestManyFactoriesServedAC1(t *testing.T) {
 func TestManyFactoriesCommandIsolationAC2(t *testing.T) {
 	m := newManyFactories(t)
 	ctx := t.Context()
-	press, mill := m.client("", m.token), m.client("mill", m.token)
+	press, mill := m.client("", m.tokens[m.press]), m.client("mill", m.tokens[m.mill])
 	before, err := press.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -209,40 +308,194 @@ func TestManyFactoriesCommandIsolationAC2(t *testing.T) {
 
 func itoa(n uint64) string { b, _ := json.Marshal(n); return string(b) }
 
-// AC2: the factory is checked against the token: a bearer acts on a factory
-// only as a principal of that factory's ledger, and a device grant that an
-// owner of press approved for its agent worker does not act on kiln, which
-// holds a worker of its own but whose owner approved nothing.
-func TestManyFactoriesTokenBindingAC2(t *testing.T) {
+// Every token is bound to the factory it was issued for: a sign-in token, a
+// device grant and a token of another factory's owner are each refused on
+// every other factory, on every route (reads, commands, grants, members,
+// events and blobs), whatever the principal's name, and the refused
+// command writes nothing.
+func TestManyFactoriesTokenRefusedOnAnotherFactory(t *testing.T) {
 	m := newManyFactories(t)
 	e := m.e
-	device := e.deviceToken("worker")
-	if who, err := m.client("", device).Whoami(t.Context()); err != nil || who.Principal != "worker" {
-		t.Fatalf("AC2: worker's device grant on press: %+v %v", who, err)
+	worker := e.deviceToken("worker") // press's, approved by press's owner
+	if who, err := m.client("", worker).Whoami(t.Context()); err != nil || who.Principal != "worker" {
+		t.Fatalf("worker's device grant on press: %+v %v", who, err)
 	}
-	status, rep := e.bearer(server.HubPrefix+"kiln/v1/whoami", device)
-	if status != http.StatusForbidden {
-		t.Fatalf("AC2: press's device grant for worker on kiln: %d %+v", status, rep)
+	command, err := json.Marshal(addPrincipal("intruder"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	// bob is a person on kiln, so bob's own sign-in reads it; mill's owner
-	// is bob too, and the device grant's approver owns it, but mill has no
-	// worker.
-	if who, err := m.client("kiln", m.token).Whoami(t.Context()); err != nil || who.Principal != "bob" {
-		t.Fatalf("AC2: bob on kiln: %+v %v", who, err)
+	routes := []struct{ method, path, body string }{
+		{"GET", "/v1/whoami", ""}, {"GET", "/v1/snapshot", ""}, {"GET", "/v1/events?after=0", ""},
+		{"GET", "/v1/grants", ""}, {"GET", "/v1/members", ""}, {"GET", "/v1/blobs/" + strings.Repeat("0", 64), ""},
+		{"POST", "/v1/command", string(command)},
 	}
-	if status, _ := e.bearer(server.HubPrefix+"mill/v1/whoami", device); status != http.StatusForbidden {
-		t.Fatalf("AC2: worker on mill, whose ledger holds no worker: %d", status)
-	}
-	// kiln's grants list shows only kiln's principals' grants, and members
-	// are never removed through one factory of several.
-	status, rep = e.bearer(server.HubPrefix+"mill/v1/grants", m.token)
-	if status != http.StatusOK {
-		t.Fatalf("AC2: mill's grants: %d %+v", status, rep)
-	}
-	for _, g := range rep.Grants {
-		if g.Principal == "worker" {
-			t.Fatalf("AC2: mill lists press's worker grant %+v", g)
+	for _, c := range []struct {
+		token, of string
+		refused   []string
+	}{
+		{m.tokens[m.press], "bob's sign-in for press", []string{"mill", "kiln"}},
+		{worker, "press's device grant for worker", []string{"mill", "kiln"}},
+		{m.tokens[m.mill], "bob's sign-in for mill", []string{"", "kiln"}},
+		{m.tokens["carol"], "kiln's bob (carol's sign-in)", []string{"", "mill"}},
+		{m.tokens["zed"], "kiln's owner", []string{"", "mill"}},
+	} {
+		for _, name := range c.refused {
+			for _, r := range routes {
+				path := r.path
+				if name != "" {
+					path = server.HubPrefix + name + path
+				}
+				if status := m.send(r.method, path, c.token, r.body); status != http.StatusUnauthorized {
+					t.Errorf("%s on %q: %s %s answered %d, want 401", c.of, name, r.method, r.path, status)
+				}
+			}
 		}
+	}
+	for _, name := range []string{"", "mill", "kiln"} {
+		owner := map[string]string{"": m.tokens[m.press], "mill": m.tokens[m.mill], "kiln": m.tokens["zed"]}[name]
+		snap, err := m.client(name, owner).Snapshot(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := snap.State.Authority["intruder"]; ok {
+			t.Fatalf("a refused command wrote to %q", name)
+		}
+	}
+
+	// Pages: a session reads a factory's pages only where its account is
+	// bound; bob is bound in press and mill, carol only in kiln.
+	bobSession, carolSession := e.session(bob), e.session(carol)
+	for _, c := range []struct {
+		session *http.Cookie
+		page    string
+		ok      bool
+	}{{bobSession, "/f/mill", true}, {bobSession, "/f/kiln", false}, {carolSession, "/f/kiln", true}, {carolSession, "/f/mill", false}, {carolSession, "/f/press", false}} {
+		resp, _ := e.get(c.page, nil, c.session)
+		if (resp.StatusCode == http.StatusOK) != c.ok {
+			t.Errorf("pages: %s answered %s, want allowed %v", c.page, resp.Status, c.ok)
+		}
+	}
+
+	// Device approval: a device asking for kiln is decided only by a member
+	// of kiln; bob, an owner of press and mill, is not one.
+	_, code := m.deviceAt("kiln", "worker", "nuc-kiln")
+	if status, body := e.decide(bobSession, code, "approve"); status != http.StatusForbidden || !strings.Contains(body, "not a member of the factory") {
+		t.Fatalf("bob decided a device for kiln: %d %s", status, body)
+	}
+	kilnWorker := m.deviceTokenAt("kiln", "worker", e.session(zed))
+	if who, err := m.client("kiln", kilnWorker).Whoami(t.Context()); err != nil || who.Principal != "worker" {
+		t.Fatalf("kiln's device grant for worker on kiln: %+v %v", who, err)
+	}
+	for _, path := range []string{"/v1/whoami", server.HubPrefix + "mill/v1/whoami"} {
+		if status := m.send("GET", path, kilnWorker, ""); status != http.StatusUnauthorized {
+			t.Errorf("kiln's device grant at %s: %d", path, status)
+		}
+	}
+	// A press device grant is not exchanged for kiln's lease credential.
+	status, out := e.postForm(auth.TokenPath, url.Values{"grant_type": {auth.TokenExchangeGrantType}, "client_id": {"satelle-cli"},
+		"subject_token": {worker}, "subject_token_type": {auth.AccessTokenType}, "resource": {m.resource("kiln")},
+		"principal": {"worker"}, "item": {"sto_1"}, "epoch": {"1"}})
+	if status != http.StatusBadRequest || out["error"] != "invalid_grant" {
+		t.Fatalf("press's device grant exchanged on kiln: %d %v", status, out)
+	}
+}
+
+// The same principal name in two factories is two people with separate
+// grants: bob of press and mill (bob's account) and bob of kiln (carol's
+// account). Neither's token acts on the other's factory, each factory lists
+// and revokes only its own grants, and hub members rm removes kiln's bob
+// from kiln alone.
+func TestManyFactoriesSamePrincipalNameSeparateGrants(t *testing.T) {
+	m := newManyFactories(t)
+	ctx := t.Context()
+	kilnBob, pressBob := m.tokens["carol"], m.tokens[m.press]
+	if who, err := m.client("kiln", kilnBob).Whoami(ctx); err != nil || who.Principal != "bob" {
+		t.Fatalf("kiln's bob on kiln: %+v %v", who, err)
+	}
+	if who, err := m.client("", pressBob).Whoami(ctx); err != nil || who.Principal != "bob" {
+		t.Fatalf("press's bob on press: %+v %v", who, err)
+	}
+	if status := m.send("GET", server.HubPrefix+"kiln/v1/whoami", pressBob, ""); status != http.StatusUnauthorized {
+		t.Fatalf("press's bob on kiln: %d", status)
+	}
+	if status := m.send("GET", "/v1/whoami", kilnBob, ""); status != http.StatusUnauthorized {
+		t.Fatalf("kiln's bob on press: %d", status)
+	}
+
+	kilnGrants, err := m.client("kiln", m.tokens["zed"]).ListGrants(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pressGrants, err := m.client("", pressBob).ListGrants(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kilnBobGrant string
+	for _, g := range kilnGrants {
+		if g.Principal == "bob" {
+			kilnBobGrant = g.ID
+		}
+	}
+	if kilnBobGrant == "" {
+		t.Fatalf("kiln does not list its bob's grant: %+v", kilnGrants)
+	}
+	for _, g := range pressGrants {
+		if slices.ContainsFunc(kilnGrants, func(k hub.GrantInfo) bool { return k.ID == g.ID }) {
+			t.Fatalf("press and kiln both list grant %s", g.ID)
+		}
+	}
+	if _, err := m.client("", pressBob).RevokeGrant(ctx, kilnBobGrant); err == nil {
+		t.Fatal("press's owner revoked kiln's grant")
+	}
+	if _, err := m.client("kiln", kilnBob).Whoami(ctx); err != nil {
+		t.Fatalf("kiln's bob after press's owner tried to revoke its grant: %v", err)
+	}
+
+	// hub members rm works with several factories: kiln's owner removes
+	// kiln's bob, whose kiln token ends; bob of press and mill stays.
+	if _, err := m.client("kiln", m.tokens["zed"]).RemoveMember(ctx, "bob"); err != nil {
+		t.Fatalf("hub members rm bob on kiln: %v", err)
+	}
+	if status := m.send("GET", server.HubPrefix+"kiln/v1/whoami", kilnBob, ""); status == http.StatusOK {
+		t.Fatal("kiln's bob still reads kiln after members rm")
+	}
+	for name, token := range map[string]string{"": pressBob, "mill": m.tokens[m.mill]} {
+		if who, err := m.client(name, token).Whoami(ctx); err != nil || who.Principal != "bob" {
+			t.Fatalf("bob on %q after kiln removed its bob: %+v %v", name, who, err)
+		}
+	}
+	members, err := m.client("", pressBob).ListMembers(ctx)
+	if err != nil || !slices.ContainsFunc(members, func(x hub.Member) bool { return x.Principal == "bob" }) {
+		t.Fatalf("press's members after kiln removed its bob: %+v %v", members, err)
+	}
+}
+
+// Existing tokens bind to the default factory on migration: records written
+// before factories were named are adopted by the default at start, so they
+// act there and on no other factory.
+func TestManyFactoriesExistingTokensAdoptedByDefault(t *testing.T) {
+	m := newManyFactories(t)
+	conn, err := pgx.Connect(context.Background(), m.u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	for _, table := range []string{"auth_grants", "auth_signin_grants", "auth_bindings"} {
+		if _, err := conn.Exec(t.Context(), "UPDATE "+table+" SET factory = '' WHERE factory = $1", m.press); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.e.restart(withDatabase(m.u, namedPress))
+	var left int
+	query(t, m.u, "SELECT count(*) FROM auth_grants WHERE factory = '' AND bucket = 'tokens'", &left)
+	if left != 0 {
+		t.Fatalf("%d tokens name no factory after the start", left)
+	}
+	if who, err := m.client("", m.tokens[m.press]).Whoami(t.Context()); err != nil || who.Principal != "bob" {
+		t.Fatalf("an adopted token on the default factory: %+v %v", who, err)
+	}
+	if status := m.send("GET", server.HubPrefix+"mill/v1/whoami", m.tokens[m.press], ""); status != http.StatusUnauthorized {
+		t.Fatalf("an adopted token on mill: %d", status)
 	}
 }
 
@@ -257,10 +510,13 @@ func TestManyFactoriesPagesAndSignIn(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("/f: %s", resp.Status)
 	}
-	for _, slug := range []string{"press", "mill", "kiln"} {
-		if !strings.Contains(body, "/f/"+slug) {
-			t.Fatalf("/f does not list %s:\n%s", slug, body)
+	for slug, listed := range map[string]bool{"press": true, "mill": true, "kiln": false} {
+		if strings.Contains(body, "/f/"+slug) != listed {
+			t.Fatalf("/f lists %s for bob: %v, want %v:\n%s", slug, !listed, listed, body)
 		}
+	}
+	if _, body := e.get("/f", nil, e.session(carol)); !strings.Contains(body, "/f/kiln") || strings.Contains(body, "/f/press") || strings.Contains(body, "/f/mill") {
+		t.Fatalf("/f for carol lists other than kiln:\n%s", body)
 	}
 	if resp, body := e.get("/f/mill", nil, session); resp.StatusCode != http.StatusOK || !strings.Contains(body, "mill") {
 		t.Fatalf("/f/mill: %s", resp.Status)
@@ -354,7 +610,7 @@ func TestManyFactoriesListedWithoutLoadingChains(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("/f: %s", resp.Status)
 	}
-	for _, slug := range []string{"press", "mill", "kiln"} {
+	for _, slug := range []string{"press", "mill"} {
 		if !strings.Contains(body, "/f/"+slug) {
 			t.Fatalf("/f does not list %s:\n%s", slug, body)
 		}
@@ -366,14 +622,17 @@ func TestManyFactoriesListedWithoutLoadingChains(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(got)
-	if !slices.Equal(got, []string{"kiln", "mill", "press"}) {
+	if !slices.Equal(got, []string{"mill", "press"}) {
 		t.Fatalf("the sign-in's factories of bob: %v", got)
+	}
+	if got, err := e.srv.PersonFactories(auth.AccountKey(namespace, carol.Subject)); err != nil || !slices.Equal(got, []string{"kiln"}) {
+		t.Fatalf("the sign-in's factories of carol: %v %v", got, err)
 	}
 	onlyDefault("the sign-in's factory list")
 
 	// bob owns press, which holds the agent worker: approved from the rows.
 	e.deviceToken("worker")
-	// kiln alone holds kilnbot, and bob is no owner of kiln.
+	// kiln alone holds kilnbot; kiln's bob (carol) is no owner of kiln.
 	db, err := ledgerpg.Open(t.Context(), m.u, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -383,14 +642,15 @@ func TestManyFactoriesListedWithoutLoadingChains(t *testing.T) {
 	if err := kiln.AddPrincipal("zed", "kilnbot", kernel.Principal{Roles: []string{"worker"}}); err != nil {
 		t.Fatal(err)
 	}
-	_, code := e.deviceRequest("kilnbot", "nuc-kilnbot")
-	if status, body := e.decide(e.session(bob), code, "approve"); !strings.Contains(body, "only a person with role owner") {
-		t.Fatalf("bob approved a device for kiln's agent: %d %s", status, body)
+	_, code := m.deviceAt("kiln", "kilnbot", "nuc-kilnbot")
+	if status, body := e.decide(e.session(carol), code, "approve"); !strings.Contains(body, "only a person with role owner") {
+		t.Fatalf("kiln's reviewer approved a device for kiln's agent: %d %s", status, body)
 	}
-	_, code = e.deviceRequest("ghost", "nuc-ghost")
-	if status, body := e.decide(e.session(bob), code, "approve"); !strings.Contains(body, "not on the ledger of any factory") {
-		t.Fatalf("bob approved a device for a principal of no factory: %d %s", status, body)
+	_, code = m.deviceAt("mill", "ghost", "nuc-ghost")
+	if status, body := e.decide(session, code, "approve"); !strings.Contains(body, "principal ghost is not on the factory") {
+		t.Fatalf("bob approved a device for a principal mill does not hold: %d %s", status, body)
 	}
+	m.deviceTokenAt("kiln", "kilnbot", e.session(zed))
 	onlyDefault("device approval")
 
 	// mill gains the agent smith: its head moved, so its row is read again
@@ -399,7 +659,7 @@ func TestManyFactoriesListedWithoutLoadingChains(t *testing.T) {
 	if err := mill.AddPrincipal("bob", "smith", kernel.Principal{Roles: []string{"worker"}}); err != nil {
 		t.Fatal(err)
 	}
-	e.deviceToken("smith")
+	m.deviceTokenAt("mill", "smith", session)
 	onlyDefault("device approval after a head moved")
 }
 

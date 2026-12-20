@@ -463,10 +463,10 @@ func TestMCPTokensAC7(t *testing.T) {
 	if status != 200 || !strings.HasPrefix(access, auth.AccessPrefix) || !strings.HasPrefix(refresh, auth.RefreshPrefix) || out["expires_in"] != float64(3600) || out["scope"] != "satelle.read" {
 		t.Fatalf("AC7: token: %d %v", status, out)
 	}
-	g, principal, err := e.srv.Store.MCPAccess(access)
-	if err != nil || principal != "carol" || g.Kind != auth.KindMCP || g.Account != auth.AccountKey(namespace, carol.Subject) ||
+	g, account, err := e.srv.Store.MCPAccess(access)
+	if err != nil || account != auth.AccountKey(namespace, carol.Subject) || g.Kind != auth.KindMCP || g.Account != auth.AccountKey(namespace, carol.Subject) ||
 		g.ClientID != client || g.ClientName != "Claude" || !slices.Equal(g.Factories, []string{mcpFactory}) || g.Scope != "satelle.read" {
-		t.Fatalf("AC7: grant %+v as %q: %v", g, principal, err)
+		t.Fatalf("AC7: grant %+v as %q: %v", g, account, err)
 	}
 	if status, _ := e.bearer("/v1/whoami", access); status != http.StatusUnauthorized {
 		t.Errorf("AC7: an MCP token was accepted at /v1: %d", status)
@@ -671,9 +671,9 @@ func TestMCPScriptedClientAC10(t *testing.T) {
 			if status != 200 || access == "" {
 				t.Fatalf("AC10: refresh: %d %v", status, out)
 			}
-			g, principal, err := e.srv.Store.MCPAccess(access)
-			if err != nil || principal != "carol" || g.ClientID != way.client || g.ClientName != way.label || !slices.Equal(g.Factories, []string{mcpFactory}) {
-				t.Errorf("AC10: grant %+v %q %v", g, principal, err)
+			g, account, err := e.srv.Store.MCPAccess(access)
+			if err != nil || account != auth.AccountKey(namespace, carol.Subject) || g.ClientID != way.client || g.ClientName != way.label || !slices.Equal(g.Factories, []string{mcpFactory}) {
+				t.Errorf("AC10: grant %+v %q %v", g, account, err)
 			}
 		})
 	}
