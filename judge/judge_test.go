@@ -240,8 +240,6 @@ func TestResumeAC1ReviewsAfreshWithoutReusingEarlierVotes(t *testing.T) {
 	}
 }
 
-// x01 D8: the approval gate's input is its own (the approver's framing)
-// and every review carries the station's check output, not only its digest.
 func TestApprovalInputCarriesTheCheckEvidence(t *testing.T) {
 	dir := t.TempDir()
 	run := func(args ...string) string {
@@ -274,8 +272,8 @@ func TestApprovalInputCarriesTheCheckEvidence(t *testing.T) {
 		if !strings.Contains(input, "UNIT-EVIDENCE") {
 			t.Fatalf("%s input lacks the check output:\n%s", kind, input)
 		}
-		if approver := strings.Contains(input, "You are the approver"); approver != (kind == "approval") {
-			t.Fatalf("%s input: approver framing %v", kind, approver)
+		if strings.Contains(input, "You are the approver") {
+			t.Fatalf("%s input carries the binary's approver framing:\n%s", kind, input)
 		}
 	}
 }
@@ -336,7 +334,7 @@ func TestConstitutionReviewJudgesByTheAppliedConstitution(t *testing.T) {
 		}
 		_, inForce, ok := strings.Cut(input, "Constitution in force (applied policy "+base)
 		inForce, _, _ = strings.Cut(inForce, "Review skill")
-		inForce, _, _ = strings.Cut(inForce, "You are the approver")
+		inForce, _, _ = strings.Cut(inForce, "The weakening check reported")
 		if !ok || !strings.Contains(inForce, "APPLIED-RULE") || strings.Contains(inForce, "PROPOSED-RULE") {
 			t.Fatalf("%s input's constitution in force:\n%s", kind, input)
 		}
