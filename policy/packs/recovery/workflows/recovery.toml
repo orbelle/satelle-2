@@ -6,11 +6,12 @@ recovery = true
 start = "code"
 
 [stations]
-verify = { gates = ["unit", "vet"], return = "code", rounds = 2, next = "review" }
-review = { gates = ["cold-review"], return = "code", rounds = 2, next = "present" }
-present = { terminal = true }
+verify = { gates = ["unit", "vet"], return = "code", rounds = 2, next = "review", category = "test" }
+review = { gates = ["cold-review"], return = "code", rounds = 2, next = "present", category = "test" }
+present = { terminal = true, category = "release" }
 
 [stations.code]
+category = "code"
 role = "developer"
 agent = "claude"
 skill = "coder"

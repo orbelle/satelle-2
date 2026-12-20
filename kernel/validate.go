@@ -78,6 +78,7 @@ func diagnoseStation(file, name string, station Station, stations map[string]Sta
 		out = append(out, warning(file, loc+".return", "no-return-path: gated station has no return", "a rejection can only hold the item", "declare a return station and rounds, or accept a hold here"))
 	}
 	out = append(out, diagnoseMode(file, loc+".mode", station.Mode)...)
+	out = append(out, diagnoseCategory(file, loc, station)...)
 	return out
 }
 

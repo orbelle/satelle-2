@@ -52,8 +52,9 @@ type Station struct {
 	Select   Selection `json:",omitzero"`
 	Lock     string    `json:",omitempty"`
 	// Action selects a capability supplied by the substrate.
-	Action string
-	Checks []Check `toml:"-"`
+	Action   string
+	Category string  `json:",omitempty"`
+	Checks   []Check `toml:"-"`
 	// Tools is the v2.1 per-station tool grant, retired with its hook
 	// operation (appendix I: exact tool names per station are dropped). It is
 	// still decoded so a v2.1 ledger stays readable; nothing reads it.

@@ -404,14 +404,16 @@ type Story struct {
 	// Round is the rejections at the current station; Rejections counts
 	// them across every station, so a story returned to an earlier station
 	// still shows the rounds it spent.
-	Round       int      `json:"round"`
-	Rejections  int      `json:"rejections"`
-	Route       []string `json:"route"`
-	Progress    float64  `json:"progress"`
-	Who         *Who     `json:"who"`
-	Waiting     *string  `json:"waiting"`
-	WaitsFor    []string `json:"waits_for,omitempty"`
-	WouldRefuse int      `json:"would_refuse"`
+	Round           int      `json:"round"`
+	Rejections      int      `json:"rejections"`
+	Route           []string `json:"route"`
+	RouteCategories []string `json:"route_categories,omitempty"`
+	FlowCategory    string   `json:"flow_category,omitempty"`
+	Progress        float64  `json:"progress"`
+	Who             *Who     `json:"who"`
+	Waiting         *string  `json:"waiting"`
+	WaitsFor        []string `json:"waits_for,omitempty"`
+	WouldRefuse     int      `json:"would_refuse"`
 	// Tags, Category and Criteria (the number of acceptance criteria, AC1
 	// to AC<n>) come from the story file and its kind's shape.
 	Tags       []string `json:"tags"`
@@ -448,19 +450,22 @@ type Hold struct {
 // Candidate is one unfinished release candidate (an item of a train
 // workflow): the stories it carries, its revision and, when held, why.
 type Candidate struct {
-	ID           string   `json:"id"`
-	Member       string   `json:"member"`
-	Workflow     string   `json:"workflow"`
-	Station      string   `json:"station"`
-	State        string   `json:"state"`
-	Stories      []string `json:"stories"`
-	Base         string   `json:"base,omitempty"`
-	Revision     string   `json:"revision,omitempty"`
-	Holder       string   `json:"holder,omitempty"`
-	Waiting      string   `json:"waiting,omitempty"`
-	Probing      string   `json:"probing,omitempty"`
-	ProbingAlone bool     `json:"probing_alone,omitempty"`
-	Since        string   `json:"since,omitempty"`
+	ID              string   `json:"id"`
+	Member          string   `json:"member"`
+	Workflow        string   `json:"workflow"`
+	Station         string   `json:"station"`
+	State           string   `json:"state"`
+	Stories         []string `json:"stories"`
+	Route           []string `json:"route,omitempty"`
+	RouteCategories []string `json:"route_categories,omitempty"`
+	FlowCategory    string   `json:"flow_category,omitempty"`
+	Base            string   `json:"base,omitempty"`
+	Revision        string   `json:"revision,omitempty"`
+	Holder          string   `json:"holder,omitempty"`
+	Waiting         string   `json:"waiting,omitempty"`
+	Probing         string   `json:"probing,omitempty"`
+	ProbingAlone    bool     `json:"probing_alone,omitempty"`
+	Since           string   `json:"since,omitempty"`
 	// Starved names the gate slot's holder when the probe has waited past
 	// its gates' timeout (state starved).
 	Starved string `json:"starved,omitempty"`
@@ -854,6 +859,10 @@ func candidates(s *factory.State, now time.Time) []Candidate {
 	for _, it := range items {
 		c := Candidate{ID: it.ID, Member: it.Member, Workflow: it.Workflow, Station: it.Station, State: "queued",
 			Stories: append([]string{}, it.Train.Stories...), Base: it.Train.Base, Revision: it.Train.Revision}
+		if flow, ok := s.Policy.Workflow(it.Workflow); ok {
+			c.Route = factory.Route(flow)
+			c.RouteCategories, c.FlowCategory = categories(flow, c.Route), flow.Category(it.Station)
+		}
 		if w := it.CheckWait; w != nil && it.Train.Probing != "" {
 			c.Probing, c.ProbingAlone, c.Since = it.Train.Probing, it.Train.ProbingAlone, w.Since.UTC().Format(time.RFC3339)
 		}
@@ -965,6 +974,14 @@ func route(flow kernel.Flow, station string) ([]string, float64) {
 	return out, progress
 }
 
+func categories(flow kernel.Flow, route []string) []string {
+	out := make([]string, len(route))
+	for i, name := range route {
+		out[i] = flow.Category(name)
+	}
+	return out
+}
+
 func rfc3339(at string) string {
 	if t, err := time.Parse(time.RFC3339Nano, at); err == nil {
 		return t.UTC().Format(time.RFC3339)
@@ -1003,6 +1020,7 @@ func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Tim
 			st.Station = it.Stub().Station
 		case ok && it.Station != "":
 			st.Route, st.Progress = route(flow, it.Station)
+			st.RouteCategories, st.FlowCategory = categories(flow, st.Route), flow.Category(it.Station)
 		}
 	}
 	if it.InInbox() {
@@ -1021,7 +1039,9 @@ func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Tim
 		if st.Title == "" {
 			st.Title = it.Fields["intent"]
 		}
-		st.Route, st.Progress = route(substrateFlow(s, it), it.Station)
+		flow := substrateFlow(s, it)
+		st.Route, st.Progress = route(flow, it.Station)
+		st.RouteCategories, st.FlowCategory = categories(flow, st.Route), flow.Category(it.Station)
 		if st.State == Done {
 			st.Progress = 1
 		}

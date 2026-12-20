@@ -350,6 +350,9 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 		if cands := candidateRows(f.Candidates, width); len(cands) > 0 {
 			body = append(append(body, row{}), cands...)
 		}
+		if v.Full && !f.NoWorkflows {
+			body = append(append(body, row{}), flowCategoryRows(f)...)
+		}
 		if f.NoWorkflows {
 			body = append(body, row{}, row{text: "no workflows"})
 			for _, id := range f.Sessions {
@@ -399,11 +402,16 @@ func limitRows(limits []factory.FlowBreach, width int) []row {
 	return append(out, row{})
 }
 
+func flowCategoryRows(f frame.Frame) []row {
+	lines := frame.FlowCategoryLines(frame.FlowByCategory(f))
+	return append([]row{styled(bold, lines[0])}, plain(lines[1:]...)...)
+}
+
 func flowViewRows(f frame.Frame, width int) []row {
+	out := append(flowCategoryRows(f), row{})
 	if f.Phases == nil {
-		return []row{{text: "No flow figures in this frame"}}
+		return append(out, row{text: "No flow figures in this frame"})
 	}
-	var out []row
 	for _, line := range frame.PhaseLines(*f.Phases) {
 		out = append(out, plain(indentWrap(line, width, detailIndent)...)...)
 	}

@@ -70,9 +70,10 @@ func renderEveryPageOf(t *testing.T, b Build) []rendered {
 	}
 	route := []string{"backlog", "code", "unit", "done"}
 	dashboard := frame.Frame{
-		Stories: []frame.Story{{ID: "sto_run", State: "running", Station: "code", Route: route}},
-		Candidates: []frame.Candidate{{ID: "rc_1", Workflow: "release", Station: "merge", State: "queued", Stories: []string{"sto_1"}},
-			{ID: "rc_2", Workflow: "release", Station: "land", State: "running", Stories: []string{"sto_2"}, Holder: longPrincipal + "@" + longHost, Revision: "0123456789abcdef"}},
+		Stories: []frame.Story{{ID: "sto_run", State: "running", Station: "code", Route: route, FlowCategory: "code",
+			RouteCategories: []string{"backlog", "code", "test", "release"}}},
+		Candidates: []frame.Candidate{{ID: "rc_1", Workflow: "release", Station: "merge", State: "queued", Stories: []string{"sto_1"}, FlowCategory: "merge"},
+			{ID: "rc_2", Workflow: "release", Station: "land", State: "running", Stories: []string{"sto_2"}, Holder: longPrincipal + "@" + longHost, Revision: "0123456789abcdef", FlowCategory: "release"}},
 	}
 	agents, _ := AgentsOf(frame.Frame{Agents: []frame.Agent{{Agent: longAgent, State: frame.AgentCooling, Until: fullDate, Cause: "quota"}, {Agent: "claude", State: frame.AgentAvailable}}}, time.Time{})
 	return []rendered{
@@ -533,8 +534,8 @@ func TestTheDashboardTablesShowAMutedDashForEmptyValuesAC4AC6(t *testing.T) {
 	}
 	for _, c := range []struct{ panel, row string }{
 		{"agents", `<tr><td class="name">claude</td><td class="name tone-` + StateTone(frame.AgentAvailable) + `">available</td><td class="wrap">` + emptyCell + `</td></tr>`},
-		{"flow", `<tr><td class="name">backlog</td><td class="num">0</td><td class="bar tone-neutral" aria-hidden="true">` + emptyCell + `</td><td>` + emptyCell + `</td></tr>`},
-		{"flow", `<tr><td class="name">unit</td><td class="num">0</td><td class="bar tone-neutral" aria-hidden="true">` + emptyCell + `</td><td>` + emptyCell + `</td></tr>`},
+		{"flow", `<tr class="flow-category"><td class="name">plan</td><td class="num">0</td><td class="bar tone-neutral" aria-hidden="true">` + emptyCell + `</td><td>` + emptyCell + `</td></tr>`},
+		{"flow", `<tr class="flow-category"><td class="name">integration test</td><td class="num">0</td><td class="bar tone-neutral" aria-hidden="true">` + emptyCell + `</td><td>` + emptyCell + `</td></tr>`},
 		{"candidates", `<td>` + emptyCell + `</td></tr>`},
 		{"candidates", `<td>` + longPrincipal + "@" + longHost + `</td></tr>`},
 	} {
