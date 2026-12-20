@@ -609,8 +609,8 @@ func (d *Driver) sweep(ctx context.Context) error {
 		}
 	}
 	others := otherHosts(s.Hosts(now), host)
-	weighed, startable, heldBack, admitted := false, false, false, true
 	adm := d.admission(pol, s, now)
+	weighed, startable, heldBack, admitted := false, false, false, adm.pressure == ""
 	d.notePressure(adm.pressure)
 	queue := items(s)
 	if adm.report != nil {
@@ -846,6 +846,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 			if d.dispatch(ctx, pol, set, s, it, st, sel) {
 				running[sel.Chosen]++
 				live++
+				adm.started(&pol.Process, it)
 			}
 		case st.Action == "rebase":
 			if d.pausedForApply(s, blockers, it) {

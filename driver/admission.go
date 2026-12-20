@@ -73,6 +73,24 @@ func (a admission) bufferHold(p *kernel.Process, it *factory.Item) string {
 	return ""
 }
 
+func (a *admission) started(p *kernel.Process, it *factory.Item) {
+	flow, ok := p.Workflows[it.Workflow]
+	if !ok {
+		return
+	}
+	for i := range a.buffers {
+		b := &a.buffers[i]
+		if _, upstream := p.BufferRoute(flow, b.name); !upstream[it.Station] {
+			continue
+		}
+		b.upstream++
+		a.report.Buffers[i].Count = b.count()
+		if b.full() && a.report.Holding == "" {
+			a.report.Holding = fmt.Sprintf("the routes through buffer %s is full (%d of %d)", b.name, b.count(), b.size)
+		}
+	}
+}
+
 func (d *Driver) hostDriver() policy.HostDriver {
 	if d.Control == "" {
 		return policy.HostDriver{}

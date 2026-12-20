@@ -277,3 +277,28 @@ func TestAC9StatusShowsEachHostsPressureLimitsBuffersAndWhetherItHolds(t *testin
 		t.Fatal("AC9: an unchanged admission is reported again before its minute")
 	}
 }
+
+func TestAC3EachSessionStartedInASweepCountsTowardsTheBuffer(t *testing.T) {
+	pol := routePolicy()
+	pol.Driver.Buffers = map[string]int{"unit": 2}
+	d := admissionHost(t, "home", "", nil)
+	first, second, third := routed("sto_2", "delivery", "code", false), routed("sto_3", "delivery", "code", false), routed("sto_4", "delivery", "code", false)
+	a := d.admission(pol, routeState(routed("sto_1", "delivery", "unit", false), first, second, third), admissionNow)
+	if got := a.bufferHold(&pol.Process, first); got != "" {
+		t.Fatalf("AC3: a buffer with 1 of 2 bound holds: %q", got)
+	}
+	a.started(&pol.Process, first)
+	want := "the work bound for unit is 2 of its buffer 2 (1 waiting for it, 1 in sessions upstream of it)"
+	for _, it := range []*factory.Item{second, third} {
+		if got := a.bufferHold(&pol.Process, it); !strings.Contains(got, want) {
+			t.Fatalf("AC3: %s after a session started in the same sweep: %q, want %q", it.ID, got, want)
+		}
+	}
+	if a.report.Buffers[0].Count != 2 || !strings.Contains(a.report.Holding, "buffer unit is full (2 of 2)") {
+		t.Fatalf("AC3: the report is %+v", a.report)
+	}
+	a.started(&pol.Process, routed("sto_5", "docs", "write", false))
+	if a.buffers[0].upstream != 1 {
+		t.Fatalf("AC5: a session off the unit route counts towards its buffer: %+v", a.buffers[0])
+	}
+}

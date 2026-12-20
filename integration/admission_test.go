@@ -1,12 +1,14 @@
 package integration
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/policy"
 )
 
 func (x *driverFixture) pressure(t *testing.T, dir, cpu string) {
@@ -54,4 +56,59 @@ func TestAC1AC2AHostAboveItsPressureLimitStartsNoNewSessionWhileItsGatesStillRun
 
 	x.pressure(t, dir, "5.00")
 	x.until(t, 4, func(s *factory.State) bool { return claimsOf(s, b) > 0 })
+}
+
+func TestAC3OneSweepWithThreeFreeSlotsStartsOnlyTheSessionsTheBufferAllows(t *testing.T) {
+	t.Parallel()
+	j := hostLimitHub(t, 3)
+	a := j.leased(j.machine(t, "machine-a"))
+	writeFile(t, filepath.Join(a.dir, ".satelle", policy.HostFile), "[driver]\nbuffers = { unit = 1 }\n")
+	a.sweep(t, t.Context())
+	var stories []string
+	for i := range 3 {
+		stories = append(stories, j.x.story(t, fmt.Sprintf("bound for unit %d", i), "await"))
+	}
+	defer func() {
+		for _, id := range stories {
+			writeFile(t, filepath.Join(j.x.agentDir, "go-"+id), "")
+		}
+		a.d.Wait()
+	}()
+	j.sweepUntil(t, a, "the three stories at code", func(s *factory.State) bool {
+		for _, id := range stories {
+			if s.Items[id].Station != "code" {
+				return false
+			}
+		}
+		return true
+	})
+	for range 3 {
+		a.sweep(t, t.Context())
+	}
+	s := j.state(t)
+	claimed, waiting := 0, 0
+	for _, id := range stories {
+		it := s.Items[id]
+		claimed += claimsOf(s, id)
+		if w := it.CheckWait; it.Lease == nil && w != nil && strings.Contains(w.Cause, "the work bound for unit is 1 of its buffer 1 (0 waiting for it, 1 in sessions upstream of it)") {
+			waiting++
+		}
+	}
+	if claimed != 1 || waiting != 2 {
+		t.Fatalf("AC3: %d session(s) started and %d story(ies) wait on the buffer, want 1 and 2\n%s", claimed, waiting, a.log.String())
+	}
+}
+
+func TestAC7AHostAbovePressureWithNoQueuedStoryReportsItselfNotReady(t *testing.T) {
+	t.Parallel()
+	j := hostLimitHub(t, 3)
+	a := j.leased(j.machine(t, "machine-a"))
+	dir := testutil.TempDir(t)
+	writeFile(t, filepath.Join(dir, "cpu"), "some avg10=1.00 avg60=50.00 avg300=1.00 total=100\n")
+	writeFile(t, filepath.Join(a.dir, ".satelle", policy.HostFile), "[driver]\npressure_dir = \""+dir+"\"\npressure = { cpu = 30.0 }\n")
+	s := j.sweepUntil(t, a, "machine A's host report", func(s *factory.State) bool { return len(s.Hosts(j.now().UnixMilli())) == 1 })
+	h := s.Hosts(j.now().UnixMilli())[0]
+	if h.Ready || h.Admission == nil || h.Admission.Holding == "" {
+		t.Fatalf("AC7: machine A above its pressure limit reports %+v, want not ready and holding\n%s", h, a.log.String())
+	}
 }
