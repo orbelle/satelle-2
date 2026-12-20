@@ -26,6 +26,7 @@ const (
 	lockDevices int64 = 0x5a7e11e0a0000002
 	lockImport  int64 = 0x5a7e11e0a0000003
 	lockClients int64 = 0x5a7e11e0a0000004
+	lockAttempt int32 = 0x5a7e11e5
 )
 
 // MigrationLock is the advisory lock every schema migration of satelle-server's
@@ -185,6 +186,20 @@ var migrations = []string{
 	ALTER TABLE auth_device_requests
 		ADD COLUMN signed_in timestamptz,
 		ADD COLUMN approved  timestamptz;`,
+	`CREATE TABLE auth_notes (
+		kind    text NOT NULL,
+		key     text NOT NULL,
+		body    bytea NOT NULL,
+		expires timestamptz,
+		PRIMARY KEY (kind, key)
+	);
+	CREATE INDEX auth_notes_expires ON auth_notes (kind, expires) WHERE expires IS NOT NULL;
+	CREATE TABLE auth_attempts (
+		kind   text NOT NULL,
+		source text NOT NULL,
+		at     timestamptz NOT NULL
+	);
+	CREATE INDEX auth_attempts_at ON auth_attempts (kind, source, at);`,
 }
 
 // SchemaVersion is the schema version this build migrates the database to.
@@ -906,4 +921,70 @@ func (p *pg) revokedGrants() ([]RevokedGrant, error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+func (p *pg) putNote(kind, key string, body []byte, expires, now time.Time) error {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	if _, err := p.pool.Exec(ctx, `DELETE FROM auth_notes WHERE kind = $1 AND expires <= $2`, kind, ts(now)); err != nil {
+		return err
+	}
+	_, err := p.pool.Exec(ctx, `INSERT INTO auth_notes (kind, key, body, expires) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (kind, key) DO UPDATE SET body = EXCLUDED.body, expires = EXCLUDED.expires`,
+		kind, key, body, nullTS(expires))
+	return err
+}
+
+func (p *pg) note(kind, key string, now time.Time, take bool) ([]byte, bool, error) {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	query := `SELECT body, expires FROM auth_notes WHERE kind = $1 AND key = $2`
+	if take {
+		query = `DELETE FROM auth_notes WHERE kind = $1 AND key = $2 RETURNING body, expires`
+	}
+	var body []byte
+	var expires *time.Time
+	err := p.pool.QueryRow(ctx, query, kind, key).Scan(&body, &expires)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if live(fromNull(expires), now) {
+		return body, true, nil
+	}
+	if !take {
+		if _, err := p.pool.Exec(ctx, `DELETE FROM auth_notes WHERE kind = $1 AND key = $2 AND expires <= $3`, kind, key, ts(now)); err != nil {
+			return nil, false, err
+		}
+	}
+	return nil, false, nil
+}
+
+func (p *pg) attempt(kind, source string, now time.Time, window time.Duration, max int) (bool, error) {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, lockAttempt, kind+" "+source); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_attempts WHERE kind = $1 AND at <= $2`, kind, ts(now.Add(-window))); err != nil {
+		return false, err
+	}
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM auth_attempts WHERE kind = $1 AND source = $2`, kind, source).Scan(&n); err != nil {
+		return false, err
+	}
+	allowed := n < max
+	if allowed {
+		if _, err := tx.Exec(ctx, `INSERT INTO auth_attempts (kind, source, at) VALUES ($1, $2, $3)`, kind, source, ts(now)); err != nil {
+			return false, err
+		}
+	}
+	return allowed, tx.Commit(ctx)
 }
