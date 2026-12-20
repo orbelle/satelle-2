@@ -137,6 +137,8 @@ type Driver struct {
 	priors        map[string]factory.PolicyDefs // earlier policy revisions read for reconciliation
 	training      bool
 	checking      map[string]bool
+	stalls        map[uint64]ApplyStall
+	hubProbe      hubProbe
 	fellBack      map[string]string
 	improving     map[string]bool
 	improveTried  map[string]time.Time
@@ -720,7 +722,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 			continue // worked from the next sweep, once released
 		}
 		if it.AwaitsAssessment() {
-			if primary && !d.reviewingNow(it.ID) && d.reviews() < reviewLimit && !s.PendingTouches(it) {
+			if primary && !d.reviewingNow(it.ID) && d.reviews() < reviewLimit && (!s.PendingTouches(it) || d.applyStalled(s)) {
 				d.assess(ctx, pol, it)
 			}
 			continue
@@ -932,8 +934,8 @@ func (d *Driver) sweep(ctx context.Context) error {
 				continue
 			}
 			d.rebase(ctx, pol, it, st)
-		case st.Action == "apply" && tipWaits[it.ID] == "" && s.Pending != nil && (s.Pending.Via == it.ID || slices.Contains(s.Pending.Items, it.ID)):
-			d.wait(it, fmt.Sprintf("its policy apply of %s is pending; the driver applies it once no gate run it changes is in flight", short(s.Pending.Revision)))
+		case st.Action == "apply" && s.Pending != nil && (tipWaits[it.ID] == "" && (s.Pending.Via == it.ID || slices.Contains(s.Pending.Items, it.ID)) || d.applyStalled(s)):
+			d.wait(it, d.pendingApplyWait(s))
 		case st.Action == "apply":
 			d.wait(it, cmp.Or(tipWaits[it.ID], ApplyWaitCause(s.LandedRevision(it.ID))))
 		case st.Action != "":
