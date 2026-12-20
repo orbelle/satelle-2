@@ -84,7 +84,10 @@ its story.new records unconfirmed, it is never placed, and no driver claims it. 
 "improvement" raised by the kernel's improvement review waits unconfirmed too. Putting a story on the work list is
 a separate, deliberate act by a principal holding role orchestrator or operator, or the owner (a person), and the
 raiser may confirm their own story by it. Revising, parking and unparking an unconfirmed story keep it
-unconfirmed, and story new --superseding OTHER leaves OTHER unchanged while the new story waits. Stories raised
+unconfirmed, and story new --superseding OTHER cancels OTHER, superseded by the new story, in the same commit
+that raises it. The cancel is authorised as story cancel --superseded-by is: role orchestrator (on a story it did
+not perform or review) or the owner, outside a lease; anything else, or OTHER under a live lease, refuses the raise
+and nothing changes. satelle show OTHER names its successor. Stories raised
 before this rule keep the confirmed or unconfirmed state the ledger recorded for them.
 
     satelle story confirm ITEM                    # role orchestrator or operator, or the owner, outside a lease

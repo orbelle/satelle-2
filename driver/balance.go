@@ -77,11 +77,14 @@ func (d *Driver) report(s *factory.State, limit int, ready bool, admission *fact
 		return
 	}
 	host := d.host()
-	if !s.ReportDue(host, limit, ready, admission, now) {
+	c := d.leaseClaim(0)
+	c.MaxParallel, c.Ready, c.Checking, c.Admission = &limit, ready, d.checkingIDs(), admission
+	if s.Pending != nil {
+		c.Pending = s.Pending.Seq
+	}
+	if !s.ReportDue(host, c, now) {
 		return
 	}
-	c := d.leaseClaim(0)
-	c.MaxParallel, c.Ready, c.Admission = &limit, ready, admission
 	err := d.Factory.ReportDriver(driverActor, c)
 	if err != nil && d.noteHub(err) {
 		return

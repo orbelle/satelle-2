@@ -134,6 +134,9 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 		b.WriteString(c)
 	}
 	end(kernel.PartConstitution)
+	begin()
+	b.WriteString(kernel.KernelPrinciplesPrompt())
+	end(kernel.PartPrinciples)
 	if result.Kind == "approval" && len(x.weakening) > 0 {
 		// The approver sees why it is one of two (SPEC 13).
 		b.WriteString("The weakening check reported gates this revision removes, weakens or demotes, or constitution files it changes. This approval needs a second, " +
