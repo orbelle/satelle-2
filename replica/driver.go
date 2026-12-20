@@ -234,6 +234,11 @@ func (s *Store) RecordStoryFileRemoved(id, path string) error {
 	return err
 }
 
+func (s *Store) RecordSessionLog(id string, l factory.SessionLog) error {
+	_, err := s.driveItem(hub.OpSessionLogStored, id, hub.Act{SessionLog: &l})
+	return err
+}
+
 func (s *Store) RecordPullRequest(id string, pr factory.PullRequest) error {
 	_, err := s.driveItem(hub.OpPullRequest, id, hub.Act{PullRequest: &pr})
 	return err
