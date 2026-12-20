@@ -399,10 +399,10 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   period `10s`. A machine whose Postgres or bucket stops answering fails its
   check. Verify ledger continuity with an authenticated `satelle sync` and
   `satelle status --json`.
-- **Release validation:** after a release deploys commit `C`, the deploying
-  run validates it with `go run github.com/orbelle/satelle/v2/cmd/validate-release@C
-  -url https://<app>.fly.dev -commit C -machines <id>,<id>`, naming every
-  machine of the app. It asks each machine's `/healthz` through the proxy
+- **Release validation:** after a release deploys commit `C`, the Release
+  workflow's deploy job validates it with `go run ./cmd/validate-release
+  -url https://v2.satelle.dev -commit C -machines <id>,<id>`, naming every
+  machine it listed after the deploy, before anything is published. It asks each machine's `/healthz` through the proxy
   (`Fly-Force-Instance-Id`, so it needs no Fly CLI or token) until every one
   answers `200` naming commit `C` from that machine, and otherwise fails the
   run after `-timeout` (default `5m`) naming each machine still short of it
