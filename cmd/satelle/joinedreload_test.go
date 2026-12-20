@@ -64,7 +64,7 @@ func TestAC1AC2JoinedServeSettlesTheReloadedBuildsHealthWindowAndRecordsItAsItsP
 	}
 	control := t.TempDir()
 	a := driver.Attempt{State: driver.AttemptPending, From: strings.Repeat("1", 64), To: r.Running(), Path: bin, Prev: bin + driver.PrevSuffix,
-		Host: "joined-host", Deadline: time.Now().Add(time.Hour).Format(time.RFC3339Nano)}
+		Host: "joined-host", Deadline: time.Now().Add(6 * time.Second).Format(time.RFC3339Nano)}
 	raw, _ := json.Marshal(a)
 	if err := os.MkdirAll(filepath.Dir(driver.UpgradeFile(control)), 0o755); err != nil {
 		t.Fatal(err)
@@ -82,15 +82,18 @@ func TestAC1AC2JoinedServeSettlesTheReloadedBuildsHealthWindowAndRecordsItAsItsP
 	defer cancel()
 	s := d.Begin(ctx)
 	defer s.End()
-	j := joinedSweeps{Driver: d, sweeps: s}
-	for i := range driver.HealthSweeps + 1 {
-		if err := j.Sweep(ctx); err != nil {
-			t.Fatalf("sweep %d: %v\n%s", i, err, log)
-		}
+	done := make(chan error, 1)
+	go func() { done <- followHub(ctx, store, joinedSweeps{Driver: d, sweeps: s}, control, false, log) }()
+	for end := time.Now().Add(15 * time.Second); time.Now().Before(end) && exited.Load() == -1; time.Sleep(50 * time.Millisecond) {
 		if got, _ := driver.ReadAttempt(control); got == nil {
 			break
 		}
 	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	ctx = t.Context()
 	if got, err := driver.ReadAttempt(control); err != nil || got != nil || exited.Load() != -1 || pings.Load() == 0 {
 		t.Fatalf("AC1: the joined serve's health window did not settle: attempt %+v %v, exit %d, %d ping(s)\n%s", got, err, exited.Load(), pings.Load(), log)
 	}

@@ -230,6 +230,9 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 		if d.HeldBack() {
 			wait = balanceWait(every)
 		}
+		if at, ok := d.proving(); ok {
+			wait = min(wait, time.Until(at))
+		}
 		select {
 		case <-s.ctx.Done():
 			return nil
