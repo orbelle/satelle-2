@@ -386,7 +386,7 @@ func (r *remote) sync(ctx context.Context, cmd *hub.Command) (res hub.Result, er
 			if r.leaseEnded(err) {
 				return nil
 			}
-			return fmt.Errorf("hub accepted %s at %d; local refresh failed, run satelle sync: %w", cmd.Op, rep.Head.Seq, err)
+			return &hub.AcceptedError{Op: cmd.Op, Seq: rep.Head.Seq, Err: err}
 		}
 		return nil
 	})

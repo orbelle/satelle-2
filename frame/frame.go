@@ -268,6 +268,9 @@ type Flow struct {
 	Velocity       *factory.Period     `json:"velocity,omitempty"`
 	StaleAge       string              `json:"stale_age,omitempty"`
 	Stale          []factory.StaleItem `json:"stale,omitempty"`
+	StaleAfter     string              `json:"stale_after,omitempty"`
+	Unstarted      []factory.StaleItem `json:"stale_unstarted,omitempty"`
+	StaleRequest   string              `json:"stale_request,omitempty"`
 	Substrate      map[string]int      `json:"substrate_bytes,omitempty"`
 }
 
@@ -276,8 +279,9 @@ func FlowOf(s *factory.State, now time.Time) *Flow {
 	flakes := s.Flakes(now, window)
 	velocity, velocityText := s.FlowWindow()
 	stale, staleText := s.StaleAgeLimit()
+	after, afterText := s.StaleAfterLimit()
 	limit, deferred, awaiting := s.OpenLimit(), s.DeferredStories(), s.AwaitingPersonStories()
-	if limit <= 0 && len(deferred) == 0 && len(awaiting) == 0 && len(flakes) == 0 && velocity <= 0 && stale <= 0 {
+	if limit <= 0 && len(deferred) == 0 && len(awaiting) == 0 && len(flakes) == 0 && velocity <= 0 && stale <= 0 && after <= 0 {
 		return nil
 	}
 	fl := &Flow{Open: s.UnstartedStories(), Limit: limit, AwaitingPerson: awaiting, Deferred: deferred, OpenWork: s.OpenWork(now)}
@@ -299,6 +303,12 @@ func FlowOf(s *factory.State, now time.Time) *Flow {
 		fl.StaleAge, fl.Stale = staleText, s.Stale(now)
 		if fl.Stale == nil {
 			fl.Stale = []factory.StaleItem{}
+		}
+	}
+	if after > 0 {
+		fl.StaleAfter, fl.Unstarted, fl.StaleRequest = afterText, s.StaleUnstarted(now), s.OpenStaleRequest()
+		if fl.Unstarted == nil {
+			fl.Unstarted = []factory.StaleItem{}
 		}
 	}
 	return fl
@@ -436,20 +446,19 @@ type Hold struct {
 // Candidate is one unfinished release candidate (an item of a train
 // workflow): the stories it carries, its revision and, when held, why.
 type Candidate struct {
-	ID       string   `json:"id"`
-	Member   string   `json:"member"`
-	Workflow string   `json:"workflow"`
-	Station  string   `json:"station"`
-	State    string   `json:"state"`
-	Stories  []string `json:"stories"`
-	Base     string   `json:"base,omitempty"`
-	Revision string   `json:"revision,omitempty"`
-	Holder   string   `json:"holder,omitempty"`
-	Waiting  string   `json:"waiting,omitempty"`
-	// Probing is the story the isolation probe waiting for a gate slot
-	// rebuilds without, and Since when that wait began.
-	Probing string `json:"probing,omitempty"`
-	Since   string `json:"since,omitempty"`
+	ID           string   `json:"id"`
+	Member       string   `json:"member"`
+	Workflow     string   `json:"workflow"`
+	Station      string   `json:"station"`
+	State        string   `json:"state"`
+	Stories      []string `json:"stories"`
+	Base         string   `json:"base,omitempty"`
+	Revision     string   `json:"revision,omitempty"`
+	Holder       string   `json:"holder,omitempty"`
+	Waiting      string   `json:"waiting,omitempty"`
+	Probing      string   `json:"probing,omitempty"`
+	ProbingAlone bool     `json:"probing_alone,omitempty"`
+	Since        string   `json:"since,omitempty"`
 	// Starved names the gate slot's holder when the probe has waited past
 	// its gates' timeout (state starved).
 	Starved string `json:"starved,omitempty"`
@@ -841,7 +850,7 @@ func candidates(s *factory.State, now time.Time) []Candidate {
 		c := Candidate{ID: it.ID, Member: it.Member, Workflow: it.Workflow, Station: it.Station, State: "queued",
 			Stories: append([]string{}, it.Train.Stories...), Base: it.Train.Base, Revision: it.Train.Revision}
 		if w := it.CheckWait; w != nil && it.Train.Probing != "" {
-			c.Probing, c.Since = it.Train.Probing, w.Since.UTC().Format(time.RFC3339)
+			c.Probing, c.ProbingAlone, c.Since = it.Train.Probing, it.Train.ProbingAlone, w.Since.UTC().Format(time.RFC3339)
 		}
 		switch {
 		case it.Hold != nil:
@@ -851,14 +860,14 @@ func candidates(s *factory.State, now time.Time) []Candidate {
 			// its probe has waited past its gates' timeout for the slot.
 			st := it.Train.Starved
 			c.State, c.Starved = "starved", st.Holder
-			c.Waiting = fmt.Sprintf("the probe without %s has waited since %s (past its gates' timeout %s) for the gate slot held by %s",
-				st.Without, st.Since.UTC().Format(time.RFC3339), st.Timeout, st.Holder)
+			c.Waiting = fmt.Sprintf("the probe %s has waited since %s (past its gates' timeout %s) for the gate slot held by %s",
+				factory.ProbeLabel(st.Without, st.Alone), st.Since.UTC().Format(time.RFC3339), st.Timeout, st.Holder)
 		case it.Lease != nil && it.Lease.Until > now.UnixMilli():
 			c.State, c.Holder = "running", it.Lease.Owner
 		case it.CheckWait != nil:
 			c.State, c.Waiting = "waiting", it.CheckWait.Reason()
 			if c.Probing != "" {
-				c.Waiting += ": the probe without " + c.Probing + " waits for the gate slot since " + c.Since
+				c.Waiting += ": the probe " + factory.ProbeLabel(c.Probing, c.ProbingAlone) + " waits for the gate slot since " + c.Since
 			}
 		}
 		out = append(out, c)
