@@ -335,6 +335,7 @@ package	name	class	reference
 ./cmd/satelle-server	TestHelpSaysStoriesAreRaisedFromTheTerminalOrMCPAC4	unclassified	
 ./cmd/satelle-server	TestServeDatabaseSettings	unclassified	
 ./cmd/satelle-server	TestServeEmptyVolume	unclassified	
+./cmd/satelle-server	TestServeOpensMetricsOnlyOnAPrivateAddressAC2	unclassified	
 ./cmd/satelle-server	TestServeRefusesWithoutOwnerSettings	unclassified	
 ./cmd/satelle-server	TestTheStampedCommitIsTheServersCommitAC1AC3	unclassified	
 ./cmd/satelle-site	TestServeAnswersEveryPage	unclassified	
@@ -401,6 +402,7 @@ package	name	class	reference
 ./driver	TestAC3WithoutGateHostsThePrimaryRunsEveryGateAsToday	unclassified	
 ./driver	TestAC4ACacheWithinItsLimitIsLeftAsItIs	unclassified	
 ./driver	TestAC4AFlowLimitTheHubRefusesStopsTheSweepLikeAnyPrimaryCommand	unclassified	
+./driver	TestAC4AGateHostRunsNoChecksWhileARecordTheStationReadsIsMissingOrUnreadable	unclassified	
 ./driver	TestAC4APendingApplyPastTheDefaultBoundRecordsOneAndonNamingWhatItWaitsFor	unclassified	
 ./driver	TestAC4AnAgentsMaxArgBytesSendsTheStartByFile	unclassified	
 ./driver	TestAC4ArgvAndEnvironmentOverARGMAXSendTheStartByFileOrRefuseIt	unclassified	
@@ -524,6 +526,7 @@ package	name	class	reference
 ./factory	TestAC1AnOwnerPersonAbandonsAndOthersAreRefused	unclassified	
 ./factory	TestAC1AskRecordsAPersonsActAndForwardsIt	unclassified	
 ./factory	TestAC1AskRefusesAnActThatIsNotAPersonsSatelleCommand	unclassified	
+./factory	TestAC1AttachRecordAppendsOneEventWithStationRoundAndHash	unclassified	
 ./factory	TestAC1BProductionOpenUsesSynchronousFull	unclassified	
 ./factory	TestAC1CTestFixtureTagStaysOutOfProductionBuilds	unclassified	
 ./factory	TestAC1EmptiedCandidateClosesAndReleasesItsLockInTheExtraction	unclassified	
@@ -582,6 +585,7 @@ package	name	class	reference
 ./factory	TestAC2OnlyTheTenLongestLeadTimesAreListed	unclassified	
 ./factory	TestAC2OrchestratorIsRefusedTheOwnersActs	unclassified	
 ./factory	TestAC2PinnedHoldsWhatTheRulesAcrossItemsRead	unclassified	
+./factory	TestAC2RecordReadRefusesABodyNotMatchingItsHash	unclassified	
 ./factory	TestAC2ReplaceUnseededHandsTheSwapTheLedgerAndItsStories	unclassified	
 ./factory	TestAC2SlowestStoriesWithTheirPhasesAndReturnReasons	unclassified	
 ./factory	TestAC2TheDriverLeaseKeepsTheDriversLastReport	unclassified	
@@ -589,6 +593,7 @@ package	name	class	reference
 ./factory	TestAC2ThePendingApplyWaitsOnlyForPresentationsMadeBeforeItAndRecordsTheWait	unclassified	
 ./factory	TestAC2UnjoinedLocalLedgerStillWrites	unclassified	
 ./factory	TestAC3ABatchOfLateObservationsKeepsItsOrderAndOriginsAndARetryIsRecordedOnce	unclassified	
+./factory	TestAC3AC4LatestRecordsAreTheLastOfEachNameAndNameTheMissing	unclassified	
 ./factory	TestAC3AC4TheEndEventRecordsUsageAndShowTotalsItPerStationAndStory	unclassified	
 ./factory	TestAC3AProbeIsRecordedOnceWithValidEvidence	unclassified	
 ./factory	TestAC3ARepeatedWhenClearNamesTheStoriesStatusNames	unclassified	
@@ -1028,9 +1033,11 @@ package	name	class	reference
 ./frame	TestHoldReasonsCountsAndRejections	unclassified	
 ./frame	TestIndexUpdatesFromAppendedEventsAC10	unclassified	
 ./frame	TestListFiltersCombineAndLiveInTheQueryStringAC2	unclassified	
+./frame	TestListOfTwoThousandStoriesStaysWithinTheReadBudgetAC6	unclassified	
 ./frame	TestMonitorDetailsAndMine	unclassified	
 ./frame	TestOneStateVocabularyAC3	unclassified	
 ./frame	TestPlacedAndDoneStories	unclassified	
+./frame	TestProgressIsOnePillPerStationWithVisitsAndRejectionsAC3	unclassified	
 ./frame	TestSortOrdersAndTiesByIDAC5	unclassified	
 ./frame	TestStateCountsForTheFilterAC4	unclassified	
 ./frame	TestThePaidBackupInUseShowsWithItsItem	unclassified	
@@ -1267,6 +1274,7 @@ package	name	class	reference
 ./hub	TestAC1AC3AC4TheHubHoldsOneDriverLeaseAndRefusesAStaleDriverEpochAsFenced	unclassified	
 ./hub	TestAC1AC5AProxyAnswering502Or503Or504WithoutJSONIsUnreachable	unclassified	
 ./hub	TestAC1AC5PriorityIsAHubAndPageCommandAndNeverALeases	unclassified	
+./hub	TestAC1ALeaseCredentialMayAttachARecordToItsOwnItemAndEpoch	unclassified	
 ./hub	TestAC1ASeal1HubServesTheActiveFoldAndItsIdlePollsUnderSeal2	unclassified	
 ./hub	TestAC1AnActiveFoldThatDiffersFromItsSealIsRefused	unclassified	
 ./hub	TestAC1AnonymousInfoNamesTheStateButNoStoryOfUnseededWork	unclassified	
@@ -1382,6 +1390,7 @@ package	name	class	reference
 ./integration	TestAC1AC2AC3AC4AC5KeepFilesFalseLeavesTheLedgerAsTheOnlyCopy	unclassified	
 ./integration	TestAC1AC2AC3AStaleSessionIsEndedThoughThePidOfTheDriverThatRecordedItRunsAgain	unclassified	
 ./integration	TestAC1AC2AC3OrchestratorCancelsADuplicateLandedOnMain	unclassified	
+./integration	TestAC1AC2AC3SessionAttachesASealedRecordThatShowAndContextRead	unclassified	
 ./integration	TestAC1AC2AC4AC5TwoJoinedHostsShareEightStoriesFourEachAndAHostThatStopsReportingHandsItsShareOver	unclassified	
 ./integration	TestAC1AC2AC4AJoinedServeRecordsItsRuntimeSoStatusSeesItRunningUntilItExits	unclassified	
 ./integration	TestAC1AC2AC4ServerBuiltByItsDockerfileStepReportsTheReleaseVersionOfItsCommit	unclassified	
@@ -1463,6 +1472,7 @@ package	name	class	reference
 ./integration	TestAC3ASweepResumesIsolationAfterTheRecordedProbes	unclassified	
 ./integration	TestAC3AnOutageBeyondTheCachedExpiryStopsTheSessionKeepsItsTreeAndNamesItsOrphanAtTheNextDispatch	unclassified	
 ./integration	TestAC3HostCheckFailuresAppearInDoctorAndStatusNeverInTheStartContext	unclassified	
+./integration	TestAC3JudgeGateReceivesTheLatestRecordAndNamesItsHash	unclassified	
 ./integration	TestAC3NoCommandOfTheIntegrationPackageIsBuiltFromTheHostEnvironment	unclassified	
 ./integration	TestAC3NoMarkdownLinkPointsAtAMissingFile	unclassified	
 ./integration	TestAC3NoWorkflowOnSelfIsNeitherCheckedNorRegistered	unclassified	
@@ -1503,6 +1513,7 @@ package	name	class	reference
 ./integration	TestAC4GateResultsHeldThroughAnOutageAreSentAtReconnectionAndAcceptedUnderTheSameDriverEpoch	unclassified	
 ./integration	TestAC4ServerOffMainReportsTheSameDevVersionAsTheSatelleCLI	unclassified	
 ./integration	TestAC4SetupStopsWhenThePolicyItAppliesNeedsAMissingProgram	unclassified	
+./integration	TestAC4StationReadingAMissingRecordWaitsNamingIt	unclassified	
 ./integration	TestAC4StoriesWaitingForTheCheckSlotAreServedInArrivalOrderOneAtATime	unclassified	
 ./integration	TestAC4UpdateNeverReplacesABuildFromSource	unclassified	
 ./integration	TestAC4UpdateVerifiesSelfTestsAndKeepsThePreviousBuild	unclassified	
@@ -1517,6 +1528,7 @@ package	name	class	reference
 ./integration	TestAC5ContextInALeasedWorktreePrintsTheComposedConstitutionAsTheDrivenPromptDoes	unclassified	
 ./integration	TestAC5DocsNameSatelleServer	unclassified	
 ./integration	TestAC5FactoryDoctorAdvisesThatAMemberMainTrackingClaudeWiringIsIgnoredAndRemovedInAStory	unclassified	
+./integration	TestAC5KernelSourceNamesNoRecord	unclassified	
 ./integration	TestAC5OneStoryCandidateFailingItsCheckReleasesTheLockAndASecondRuns	unclassified	
 ./integration	TestAC5ThreeStoriesPresentedBeforeAPendingApplyRunTheirGatesThenItAppliesThenTheFourthRunsUnderIt	unclassified	
 ./integration	TestAC5TrackedHarnessFilesAreByteIdenticalOnTwoHosts	unclassified	
@@ -1834,6 +1846,8 @@ package	name	class	reference
 ./internal/release	TestAC5ReplaceKeepsPrevAndRollbackSwapsItBack	unclassified	
 ./internal/release	TestAC7CachedWaitsAtMostTwoSecondsAndCaches	unclassified	
 ./internal/release	TestPlatformsAndStamps	unclassified	
+./internal/reqtrace	TestNoTraceMeasuresNothing	unclassified	
+./internal/reqtrace	TestStepsAttributeToTheirRequestAC1	unclassified	
 ./internal/testutil	TestAC1AStubOfAPassingTestIsKilledByItsCleanup	unclassified	
 ./internal/testutil	TestAC1AStubOfATimedOutTestIsKilledWhenTheBinaryEnds	unclassified	
 ./internal/testutil	TestAC1ReapStopsOnlyWhatNamesTheDirectory	unclassified	
@@ -2330,15 +2344,18 @@ package	name	class	reference
 ./server	TestNoSlugYetAC2	unclassified	
 ./server	TestNoWorkspaceButOneXAC9	unclassified	
 ./server	TestOAuthMetadata	unclassified	
+./server	TestOneFilterBoxTakesKeyValueTermsShownAsRemovableChipsAC1	unclassified	
 ./server	TestOwnerBinding	unclassified	
 ./server	TestParkAtSubmissionThroughMCPAC4	unclassified	
 ./server	TestPendingOwnerClaim	unclassified	
 ./server	TestPlacedStoryPageOffersNoEditAC6	unclassified	
 ./server	TestPostsWithoutSameOriginEvidenceRefusedAC4	unclassified	
+./server	TestProgressPillsCountVisitsAndMarkRejectionsAC3	unclassified	
 ./server	TestRaisingNeverQueuesAC1AnOwnersStoryFromMCPWaitsUnconfirmed	unclassified	
 ./server	TestRaisingNeverQueuesAC7TheWebStoryPageAndTheMCPGuideSayRaisingNeverQueuesAndConfirmDoes	unclassified	
 ./server	TestRefreshLapsesAfter30Days	unclassified	
 ./server	TestRefreshRotationAndReuse	unclassified	
+./server	TestRequestsLogAtInfoOnlyWhenSlowAC1	unclassified	
 ./server	TestReviseFromTheWebAfterConfirmationAC2	unclassified	
 ./server	TestRevisingNeedsIntakeOrOperatorAndWriteScopeAC5	unclassified	
 ./server	TestRevisionEventsNameThePersonHostAndSessionAC7	unclassified	
@@ -2352,6 +2369,8 @@ package	name	class	reference
 ./server	TestSignOutAC3	unclassified	
 ./server	TestSignedOutPageAC1	unclassified	
 ./server	TestSiteURLSettingAC1	unclassified	
+./server	TestSlowedRequestIsMeasuredAC1AC2AC3AC4	unclassified	
+./server	TestStateBadgeAndColumnsWithMemberAndWhoOnTheStoryPageAC4	unclassified	
 ./server	TestStaticAssets	unclassified	
 ./server	TestStoryConfirmAC5TheWebButtonAndConfirmStoryRecordTheCommandsEvent	unclassified	
 ./server	TestStoryListAtTenThousandStoriesAC9	unclassified	
@@ -2359,7 +2378,9 @@ package	name	class	reference
 ./server	TestStoryListJSONIsFrameListAC1	unclassified	
 ./server	TestStoryListPagesByCursorAC6	unclassified	
 ./server	TestStoryNewThroughV1AndMCPIsAcceptedAC3	unclassified	
+./server	TestStoryPageShowsReviewRoundsAndTheRouteTakenWithTimesAC5	unclassified	
 ./server	TestSubmitDerivesOriginFromThePageAC3	unclassified	
+./server	TestTagsAreChipsUnderTheTitleAC2	unclassified	
 ./server	TestTokenEndpoint	unclassified	
 ./server	TestTokenFileHubHasNoMembersAC5	unclassified	
 ./server	TestTokenFilesAndSignInTokens	unclassified	
@@ -2464,6 +2485,14 @@ package	name	class	reference
 ./server/mcp	TestInsufficientScopeAC6	unclassified	
 ./server/mcp	TestProtocolAC4	unclassified	
 ./server/mcp	TestRoleRefusalIsToolErrorAC6	unclassified	
+./server/metrics	TestExpositionAC2	unclassified	
+./server/metrics	TestLongestStepAC3	unclassified	
+./server/metrics	TestMetricsAddressIsPrivateAC2	unclassified	
+./server/metrics	TestPanickingRequestEndsItsTraceAC1	unclassified	
+./server/metrics	TestRouteLabelsAreBounded	unclassified	
+./server/metrics	TestRouteNamesTheEndpointAC1	unclassified	
+./server/metrics	TestServeOnPrivateAddressAC2	unclassified	
+./server/metrics	TestSlowRequestWarnsWithItsLongestStepAC3	unclassified	
 ./server/web	TestAC1AC8EveryPanelShowsTheStatusJSONData	unclassified	
 ./server/web	TestAC2TheDriverPanelWarnsWhenNoDriverReportsForFiveMinutes	unclassified	
 ./server/web	TestAC2TheFactoryPageShowsTheHeaderFieldsWithTheirNamesAndValues	unclassified	
