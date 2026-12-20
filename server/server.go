@@ -90,13 +90,15 @@ func FromEnv(getenv func(string) string) Config {
 		OwnerPrincipal: strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_PRINCIPAL")),
 		Factory:        strings.TrimSpace(getenv(FactorySetting)),
 		MCPOrigins:     strings.FieldsFunc(getenv(MCPOriginsSetting), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
-		DatabaseURL:    strings.TrimSpace(getenv("SATELLE_SERVER_DATABASE_URL")),
+		DatabaseURL:    strings.TrimSpace(getenv(DatabaseURLSetting)),
 		BlobBucket:     strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_BUCKET")),
 		BlobEndpoint:   strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_ENDPOINT")),
 	}
 }
 
 const MCPOriginsSetting = "SATELLE_SERVER_MCP_ORIGINS"
+
+const DatabaseURLSetting = "SATELLE_SERVER_DATABASE_URL"
 
 func RetiredSettings(environ []string) error {
 	var named []string

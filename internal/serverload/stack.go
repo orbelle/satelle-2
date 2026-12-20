@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/internal/pgtest"
+	"github.com/orbelle/satelle/v2/server"
 	"github.com/orbelle/satelle/v2/server/auth"
 )
 
@@ -122,7 +123,7 @@ func Start(ctx context.Context, bin string, l Limits) (_ *Stack, err error) {
 		"-e", "SATELLE_SERVER_OIDC_NAMESPACE="+namespace,
 		"-e", "SATELLE_SERVER_OWNER_EMAIL="+ownerEmail,
 		"-e", "SATELLE_SERVER_OWNER_PRINCIPAL="+Owner,
-		"-e", "SATELLE_SERVER_DATABASE_URL="+internal,
+		"-e", server.DatabaseURLSetting+"="+internal,
 		"--entrypoint", "/satelle-server", pgtest.Image,
 		"serve", "--behind-proxy", "--addr", "private:8080", "--data", "/data"); err != nil {
 		ln.Close()
