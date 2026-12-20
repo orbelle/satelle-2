@@ -425,8 +425,8 @@ type Story struct {
 	// to AC<n>) come from the story file and its kind's shape.
 	Tags       []string `json:"tags"`
 	Category   string   `json:"category"`
-	Service    string   `json:"service"`
 	Criteria   int      `json:"criteria"`
+	Service    string   `json:"service"`
 	Obligation string   `json:"obligation,omitempty"`
 	// Hold is set for a held story: why it is held and whether a person
 	// parked it (parked) or it needs an operator's attention.

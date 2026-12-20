@@ -39,7 +39,7 @@ func TestMCPCreateStoryCarriesOneDeclaredServiceAndGetItemNamesItAC2AC3AC4(t *te
 	}
 
 	tmpl := e.ok(e.readToken(bob.Subject, readFactory), "story_template", map[string]any{"factory": readFactory})
-	if services, _ := json.Marshal(tmpl["services"]); string(services) != `{"satelle-2":["web","server","hub","cli","platform"]}` {
+	if services, _ := json.Marshal(tmpl["services"]); string(services) != `[{"member":"satelle-2","services":["web","server","hub","cli","platform"]}]` {
 		t.Errorf("AC5: story_template services %s", services)
 	}
 }

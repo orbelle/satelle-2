@@ -30,16 +30,21 @@ type TemplateSection struct {
 }
 
 type Template struct {
-	Factory         string              `json:"factory"`
-	Shaped          bool                `json:"shaped"`
-	Sections        []TemplateSection   `json:"sections"`
-	Criteria        string              `json:"criteria"`
-	Categories      []string            `json:"categories"`
-	RequireCategory bool                `json:"require_category"`
-	Tags            []string            `json:"tags"`
-	Members         []string            `json:"members"`
-	DefaultMember   string              `json:"default_member"`
-	Services        map[string][]string `json:"services"`
+	Factory         string            `json:"factory"`
+	Shaped          bool              `json:"shaped"`
+	Sections        []TemplateSection `json:"sections"`
+	Criteria        string            `json:"criteria"`
+	Categories      []string          `json:"categories"`
+	RequireCategory bool              `json:"require_category"`
+	Tags            []string          `json:"tags"`
+	Members         []string          `json:"members"`
+	DefaultMember   string            `json:"default_member"`
+	Services        []MemberServices  `json:"services"`
+}
+
+type MemberServices struct {
+	Member   string   `json:"member"`
+	Services []string `json:"services"`
 }
 
 func TemplateOf(name string, s *factory.State) Template {
@@ -52,10 +57,10 @@ func TemplateOf(name string, s *factory.State) Template {
 	if def, err := intake.Member(s, ""); err == nil {
 		t.DefaultMember = def
 	}
-	t.Services = map[string][]string{}
+	t.Services = []MemberServices{}
 	for _, m := range t.Members {
 		if services := s.Policy.MemberServices(m); len(services) != 0 {
-			t.Services[m] = slices.Clone(services)
+			t.Services = append(t.Services, MemberServices{Member: m, Services: slices.Clone(services)})
 		}
 	}
 	if t.Shaped {
