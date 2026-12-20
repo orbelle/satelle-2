@@ -1026,109 +1026,155 @@ func passed(results []factory.CheckResult) (bool, bool) {
 	return ok, wait
 }
 
-// isolate finds the story that breaks the candidate's enforced gates: a
-// single story is its own culprit; otherwise the candidate is rebuilt
-// without one story at a time and the one whose absence alone passes is
-// the culprit. No single culprit (an interaction, several failures) blames
-// no story: the candidate holds and a replacement is built from the other
-// waiting stories. Rounds bound the extractions of one candidate.
-//
-// Each probe's result is recorded as soon as its gates finish, and the
-// next probe (or the extraction) follows in the same pass; a pass resumes
-// after the probes already recorded. Each probe queues for the gate slot
-// with the train's priority under a key that names the candidate's failed
-// revision and the story it leaves out, never the rebuilt revision (which
-// changes with every rebuild), so a probe that gives up at the queue's
-// bound keeps its ticket and place for the next sweep. The places of the
-// probes still to run are reserved before the first runs, so no story
-// check takes the slot between two probes.
 func (x *step) isolate() (bool, error) {
 	t := x.it.Train
 	failing := x.failure()
 	if x.st.Rounds > 0 && x.it.Rejections[x.it.Station] >= x.st.Rounds {
 		return x.hold("rounds", fmt.Sprintf("%d extractions at %s reached its rounds (%d); the candidate still fails", x.it.Rejections[x.it.Station], x.it.Station, x.st.Rounds), failing)
 	}
-	if len(t.Stories) == 1 {
+	if len(t.Stories) == 1 && len(t.AloneProbes()) == 0 {
 		return x.extract(t.Stories[0], "gates", fmt.Sprintf("candidate %s (%s) fails %s with only %s in it", x.it.ID, short(t.Revision), x.it.Station, t.Stories[0]),
 			map[string]any{"candidate": x.it.ID, "revision": t.Revision, "base": t.Base, "failing": failing}, failing.Findings, "")
 	}
 	recorded := map[string]factory.TrainProbe{}
 	for _, p := range t.ProbesOf() {
-		recorded[p.Without] = p
+		recorded[p.Label()] = p
 	}
-	kept := x.reserveProbes(recorded)
-	defer kept.stop()
-	var probes []factory.TrainProbe
+	var without []factory.TrainProbe
+	for i, id := range t.Stories {
+		rest := append(slices.Clone(t.Stories[:i]), t.Stories[i+1:]...)
+		without = append(without, factory.TrainProbe{Without: id, Stories: rest, Failed: t.Revision})
+	}
+	probes, moved, done, err := x.runProbes(without, recorded)
+	if !done {
+		return moved, err
+	}
 	var culprits []string
-	for i, without := range t.Stories {
-		p, done := recorded[without]
-		if !done {
-			rest := append(slices.Clone(t.Stories[:i]), t.Stories[i+1:]...)
-			p = factory.TrainProbe{Without: without, Stories: rest, Failed: t.Revision}
-			moved, waited, err := x.probe(&p, kept)
-			if waited || err != nil {
-				return moved, err
-			}
-		}
+	for _, p := range probes {
 		if p.Result == "pass" {
-			culprits = append(culprits, without)
+			culprits = append(culprits, p.Without)
+		}
+	}
+	evidence := map[string]any{"candidate": x.it.ID, "revision": t.Revision, "base": t.Base, "failing": failing, "probes": probes}
+	switch {
+	case len(culprits) == 1:
+		x.removeProbeTree()
+		return x.extract(culprits[0], "gates", fmt.Sprintf("candidate %s (%s) fails %s; rebuilt without %s it passes", x.it.ID, short(t.Revision), x.it.Station, culprits[0]),
+			evidence, failing.Findings, "")
+	case len(culprits) > 1:
+		x.removeProbeTree()
+		return x.hold("ambiguous", fmt.Sprintf("candidate %s fails %s and no single story is to blame (%d of %d rebuilds without one story pass)", x.it.ID, x.it.Station, len(culprits), len(t.Stories)), evidence)
+	}
+	var alone []factory.TrainProbe
+	for _, id := range t.Stories {
+		alone = append(alone, factory.TrainProbe{Alone: id, Stories: []string{id}, Failed: t.Revision})
+	}
+	solos, moved, done, err := x.runProbes(alone, recorded)
+	if !done {
+		return moved, err
+	}
+	x.removeProbeTree()
+	for _, p := range recorded {
+		if p.Alone != "" && !slices.Contains(t.Stories, p.Alone) {
+			solos = append(solos, p)
+		}
+	}
+	evidence["alone"] = solos
+	if shared := factory.SharedFailures(solos); len(shared) > 0 {
+		return x.hold("base", fmt.Sprintf("candidate %s fails %s and every story rebuilt alone on the base %s fails it too (%s): the base is the cause, so no story is extracted",
+			x.it.ID, x.it.Station, short(t.Base), strings.Join(shared, ", ")), evidence)
+	}
+	for _, id := range t.Stories {
+		i := slices.IndexFunc(solos, func(p factory.TrainProbe) bool { return p.Alone == id })
+		if i < 0 || !solos[i].FailsAlone() {
+			continue
+		}
+		p := solos[i]
+		return x.extractAlone(p, evidence)
+	}
+	return x.hold("interaction", fmt.Sprintf("candidate %s fails %s and no single story is to blame (0 of %d rebuilds without one story pass, and every story passes alone on the base %s)",
+		x.it.ID, x.it.Station, len(t.Stories), short(t.Base)), evidence)
+}
+
+func (x *step) extractAlone(p factory.TrainProbe, evidence map[string]any) (bool, error) {
+	t := x.it.Train
+	what := cmp.Or(strings.Join(p.Failing, ", "), p.Why, "its gates reject it")
+	why := fmt.Sprintf("candidate %s (%s) fails %s; rebuilt alone on the base %s, %s fails it too: %s", x.it.ID, short(t.Revision), x.it.Station, short(t.Base), p.Alone, what)
+	var findings []factory.Finding
+	for _, name := range p.Failing {
+		findings = append(findings, factory.Finding{ID: x.it.Workflow + ":alone", Text: fmt.Sprintf("%s fails with %s alone on the base %s", name, p.Alone, short(t.Base))})
+	}
+	evidence["story"] = p.Alone
+	b, _ := json.Marshal(evidence)
+	blob, err := x.t.ledger().PutBlob(b)
+	if err != nil {
+		return false, err
+	}
+	if len(findings) == 0 {
+		findings = []factory.Finding{{ID: x.it.Workflow + ":alone", Text: firstLine(why)}}
+	}
+	return true, x.record(factory.TrainStep{Step: factory.StepExtract, Story: p.Alone, Cause: "gates", Why: why, Evidence: blob, Findings: findings, Probe: &p})
+}
+
+func (x *step) runProbes(specs []factory.TrainProbe, recorded map[string]factory.TrainProbe) (probes []factory.TrainProbe, moved, done bool, err error) {
+	kept := x.reserveProbes(specs, recorded)
+	defer kept.stop()
+	for _, p := range specs {
+		if r, ok := recorded[p.Label()]; ok {
+			probes = append(probes, r)
+			continue
+		}
+		moved, waited, err := x.probe(&p, kept)
+		if waited || err != nil {
+			return nil, moved, false, err
 		}
 		probes = append(probes, p)
 	}
-	_, _ = gitx.Run(x.checkout, "worktree", "remove", "--force", filepath.Join(x.root, x.it.ID+"-probe"))
-	evidence := map[string]any{"candidate": x.it.ID, "revision": t.Revision, "base": t.Base, "failing": failing, "probes": probes}
-	if len(culprits) == 1 {
-		return x.extract(culprits[0], "gates", fmt.Sprintf("candidate %s (%s) fails %s; rebuilt without %s it passes", x.it.ID, short(t.Revision), x.it.Station, culprits[0]),
-			evidence, failing.Findings, "")
-	}
-	cause := "interaction"
-	if len(culprits) > 1 {
-		cause = "ambiguous"
-	}
-	return x.hold(cause, fmt.Sprintf("candidate %s fails %s and no single story is to blame (%d of %d rebuilds without one story pass)", x.it.ID, x.it.Station, len(culprits), len(t.Stories)), evidence)
+	return probes, false, true, nil
 }
 
-// probe rebuilds the candidate as p says and runs the station's gates on
-// it. A finished probe is recorded (its gate results with their evidence)
-// before it returns. A probe that cannot finish now records a wait and
-// reports waited; a wait that has outlasted the gates' timeout also records
-// the candidate starved, naming the slot's holder (probeWait).
+func (x *step) removeProbeTree() {
+	_, _ = gitx.Run(x.checkout, "worktree", "remove", "--force", filepath.Join(x.root, x.it.ID+"-probe"))
+}
+
 func (x *step) probe(p *factory.TrainProbe, kept *probePlaces) (moved, waited bool, err error) {
 	t := x.it.Train
 	dir := filepath.Join(x.root, x.it.ID+"-probe")
 	rev, bad, why, _, err := x.build(dir, t.Base, p.Stories, t.Revisions)
-	kept.drop(p.Without)
+	kept.drop(p.Label())
 	switch {
 	case err != nil:
-		moved, err = x.wait("isolate", fmt.Sprintf("rebuilding without %s: %v", p.Without, err))
+		moved, err = x.wait("isolate", fmt.Sprintf("rebuilding %s: %v", p.Label(), err))
 		return moved, true, err
 	case bad != "":
 		p.Result, p.Why = "unbuilt", why
-		x.forgetProbe(p.Without)
-		return true, false, x.record(factory.TrainStep{Step: factory.StepProbed, Story: p.Without, Probe: p})
+		x.forgetProbe(*p)
+		return true, false, x.record(factory.TrainStep{Step: factory.StepProbed, Story: p.Story(), Probe: p})
 	}
 	p.Revision = rev
-	results, err := x.gatesKeyed(probeKey(x.it.ID, t.Revision, p.Without), t.Base, rev)
+	results, err := x.gatesKeyed(probeKey(x.it.ID, t.Revision, *p), t.Base, rev)
 	if err != nil {
 		moved, err = x.wait("isolate", err.Error())
 		return moved, true, err
 	}
 	ok, wait := passed(results)
 	if wait {
-		moved, err = x.probeWait(p.Without, results)
+		moved, err = x.probeWait(*p, results)
 		return moved, true, err
 	}
 	p.Result = map[bool]string{true: "pass", false: "reject"}[ok]
+	p.Failing = factory.FailingTests(results)
 	for _, r := range results {
 		p.Outputs = append(p.Outputs, r.Gate+"="+r.Result+" "+r.Output)
 	}
-	return true, false, x.record(factory.TrainStep{Step: factory.StepProbed, Story: p.Without, Revision: rev, Probe: p, Results: results})
+	return true, false, x.record(factory.TrainStep{Step: factory.StepProbed, Story: p.Story(), Revision: rev, Probe: p, Results: results})
 }
 
-// probeKey is an isolation probe's place in the gate queue: the candidate,
-// its failed revision and the story the probe leaves out.
-func probeKey(candidate, failed, without string) string {
-	return candidate + "@" + failed + "-without-" + without
+func probeKey(candidate, failed string, p factory.TrainProbe) string {
+	if p.Alone != "" {
+		return candidate + "@" + failed + "-alone-" + p.Alone
+	}
+	return candidate + "@" + failed + "-without-" + p.Without
 }
 
 // probeResources are the slots the station's command checks queue on.
@@ -1150,16 +1196,16 @@ func (x *step) probeResources() []string {
 // candidate's own run of the failed revision kept, if it ever gave one up,
 // is given up: that run is over, and a train's kept place holds story
 // checks back.
-func (x *step) reserveProbes(recorded map[string]factory.TrainProbe) *probePlaces {
+func (x *step) reserveProbes(specs []factory.TrainProbe, recorded map[string]factory.TrainProbe) *probePlaces {
 	t := x.it.Train
 	k := &probePlaces{ctx: x.ctx, resources: x.probeResources(), keys: map[string]string{}, done: make(chan struct{}), logf: x.t.logf, id: x.it.ID}
 	for _, resource := range k.resources {
 		_ = gate.Forget(x.ctx, resource, gate.QueueKey(x.it.ID, t.Revision))
 	}
-	for _, without := range t.Stories {
-		if _, done := recorded[without]; !done {
-			k.order = append(k.order, without)
-			k.keys[without] = probeKey(x.it.ID, t.Revision, without)
+	for _, p := range specs {
+		if _, done := recorded[p.Label()]; !done {
+			k.order = append(k.order, p.Label())
+			k.keys[p.Label()] = probeKey(x.it.ID, t.Revision, p)
 		}
 	}
 	k.renew()
@@ -1205,21 +1251,19 @@ func (k *probePlaces) loop(every time.Duration) {
 func (k *probePlaces) renew() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	for _, without := range k.order {
+	for _, label := range k.order {
 		for _, resource := range k.resources {
-			if err := gate.Reserve(k.ctx, resource, gate.Ticket{Priority: gate.PriorityTrain, Key: k.keys[without]}); err != nil {
-				k.logf("%s: reserving the gate place of the probe without %s: %v", k.id, without, err)
+			if err := gate.Reserve(k.ctx, resource, gate.Ticket{Priority: gate.PriorityTrain, Key: k.keys[label]}); err != nil {
+				k.logf("%s: reserving the gate place of the probe %s: %v", k.id, label, err)
 			}
 		}
 	}
 }
 
-// drop stops renewing the place of the probe without story: its turn has
-// come, and it takes that place when it queues.
-func (k *probePlaces) drop(without string) {
+func (k *probePlaces) drop(label string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.order = slices.DeleteFunc(k.order, func(s string) bool { return s == without })
+	k.order = slices.DeleteFunc(k.order, func(s string) bool { return s == label })
 }
 
 // stop ends the renewals. The places still reserved stay kept for
@@ -1230,17 +1274,14 @@ func (k *probePlaces) stop() {
 }
 
 // forgetProbe gives up the reserved places of a probe that runs no gates.
-func (x *step) forgetProbe(without string) {
+func (x *step) forgetProbe(p factory.TrainProbe) {
 	for _, resource := range x.probeResources() {
-		_ = gate.Forget(x.ctx, resource, probeKey(x.it.ID, x.it.Train.Revision, without))
+		_ = gate.Forget(x.ctx, resource, probeKey(x.it.ID, x.it.Train.Revision, p))
 	}
 }
 
-// probeWait records that the probe without story waits on a gate (the
-// first waiting result), keeping its start while the same probe waits.
-// Once that wait has lasted longer than the station's gates' timeout, it
-// records the candidate starved, once, naming the slot's holder.
-func (x *step) probeWait(story string, results []factory.CheckResult) (bool, error) {
+func (x *step) probeWait(p factory.TrainProbe, results []factory.CheckResult) (bool, error) {
+	story, alone := p.Story(), p.Alone != ""
 	var w factory.CheckResult
 	for _, r := range results {
 		if r.Result == "wait" {
@@ -1248,17 +1289,17 @@ func (x *step) probeWait(story string, results []factory.CheckResult) (bool, err
 			break
 		}
 	}
-	why := fmt.Sprintf("the probe without %s waits: gate %s: %s", story, w.Gate, cmp.Or(w.Cause, "no cause given"))
+	why := fmt.Sprintf("the probe %s waits: gate %s: %s", p.Label(), w.Gate, cmp.Or(w.Cause, "no cause given"))
 	if w.Slots != nil {
 		why += " on " + w.Slots.String()
 	}
 	since := time.Time{}
-	if cw := x.it.CheckWait; cw != nil && cw.Gate == "" && cw.Cause == "isolate" && x.it.Train.Probing == story {
+	if cw := x.it.CheckWait; cw != nil && cw.Gate == "" && cw.Cause == "isolate" && x.it.Train.Probing == story && x.it.Train.ProbingAlone == alone {
 		since = cw.Since
 	}
 	x.space()
 	x.t.logf("%s: waits at %s: isolate: %s", x.it.ID, x.it.Station, why)
-	err := x.commit(factory.TrainStep{Step: factory.StepWait, Cause: "isolate", Story: story, Why: why})
+	err := x.commit(factory.TrainStep{Step: factory.StepWait, Cause: "isolate", Story: story, Alone: alone, Why: why})
 	if err != nil || x.it.Train.Starved != nil {
 		return false, err
 	}
@@ -1283,8 +1324,8 @@ func (x *step) probeWait(story string, results []factory.CheckResult) (bool, err
 		}
 		holder = strings.Join(names, "; ")
 	}
-	starved := factory.TrainStep{Step: factory.StepStarved, Story: story, Holder: holder,
-		Why: fmt.Sprintf("the probe without %s has waited %s for the gate slot, past its gates' timeout %s, with no result; the slot is held by %s", story, waited.Round(time.Second), timeout, holder)}
+	starved := factory.TrainStep{Step: factory.StepStarved, Story: story, Alone: alone, Holder: holder,
+		Why: fmt.Sprintf("the probe %s has waited %s for the gate slot, past its gates' timeout %s, with no result; the slot is held by %s", p.Label(), waited.Round(time.Second), timeout, holder)}
 	if err := x.commit(starved); err != nil {
 		return false, err
 	}

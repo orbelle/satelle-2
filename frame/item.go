@@ -230,7 +230,8 @@ type ItemCandidate struct {
 }
 
 type ItemProbe struct {
-	Without string `json:"without"`
+	Without string `json:"without,omitempty"`
+	Alone   string `json:"alone,omitempty"`
 	Since   string `json:"since"`
 	Waited  string `json:"waited"`
 	Starved bool   `json:"starved,omitempty"`
@@ -476,6 +477,9 @@ func candidateOf(s *factory.State, it *factory.Item, now time.Time, blob func(st
 	if w := it.CheckWait; w != nil && t.Probing != "" && it.Hold == nil {
 		c.Probe = &ItemProbe{Without: t.Probing, Since: w.Since.UTC().Format(time.RFC3339),
 			Waited: now.Sub(w.Since).Round(time.Second).String()}
+		if t.ProbingAlone {
+			c.Probe.Without, c.Probe.Alone = "", t.Probing
+		}
 		if t.Starved != nil {
 			c.Probe.Starved, c.Probe.Holder = true, t.Starved.Holder
 		}

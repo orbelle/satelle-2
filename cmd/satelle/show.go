@@ -213,10 +213,13 @@ func writeShow(w io.Writer, v frame.Item) {
 			p("  failed:    %s\n", c.Failed)
 		}
 		for _, pr := range c.Probes {
-			p("  probed:    without %s: %s %s\n", pr.Without, pr.Result, cmp.Or(pr.Revision, "-"))
+			p("  probed:    %s: %s %s\n", pr.Label(), pr.Result, cmp.Or(pr.Revision, "-"))
+			if len(pr.Failing) > 0 {
+				p("    failing: %s\n", strings.Join(pr.Failing, ", "))
+			}
 		}
 		if pr := c.Probe; pr != nil {
-			p("  probe:     without %s waits for the gate slot since %s (%s)\n", pr.Without, pr.Since, pr.Waited)
+			p("  probe:     %s waits for the gate slot since %s (%s)\n", factory.ProbeLabel(cmp.Or(pr.Without, pr.Alone), pr.Alone != ""), pr.Since, pr.Waited)
 			if pr.Starved {
 				p("  starved:   past its gates' timeout; the slot is held by %s\n", pr.Holder)
 			}
