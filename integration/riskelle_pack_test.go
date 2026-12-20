@@ -38,7 +38,7 @@ p="$1"
 f=$(printf '%%s\n' "$1" | sed -n 's/^Prompt file: //p')
 if [ -n "$f" ]; then p=$(cat "$f"); fi
 case "$p" in
-*"You are the approver"*) printf '%%s' "$p" > "$dir/approver-prompt"; echo "RISK normal secret_added: test:TestNoSecret proves no secret is written"; approved "$1" ;;
+*"An approval is APPROVED"*) printf '%%s' "$p" > "$dir/approver-prompt"; echo "RISK normal secret_added: test:TestNoSecret proves no secret is written"; approved "$1" ;;
 *) printf '%%s' "$p" > "$dir/review-prompt"; approved "$1" ;;
 esac
 `

@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -155,10 +156,13 @@ type DB struct {
 // migrations it lacks, in one transaction under the advisory lock the
 // sign-in schema migrates under (auth.MigrationLock). Its errors never carry
 // the URL's password; logf, when set, is told what the migration did.
-func Open(ctx context.Context, connURL string, logf func(format string, args ...any)) (*DB, error) {
+func Open(ctx context.Context, connURL string, logf func(format string, args ...any), configure ...func(*pgxpool.Config)) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(connURL)
 	if err != nil {
 		return nil, errors.New("not a valid Postgres connection URL")
+	}
+	for _, c := range configure {
+		c(cfg)
 	}
 	if logf == nil {
 		logf = func(string, ...any) {}
@@ -271,7 +275,11 @@ type Store struct {
 	id      string
 	checked bool  // the chain and the state were verified on first load
 	broken  error // the first load found them altered: every read and write refuses
+
+	stateBytes atomic.Int64
 }
+
+func (s *Store) StateBytes() int64 { return s.stateBytes.Load() }
 
 // Store is the ledger of factory id; "" for a factory its first commit
 // creates.
@@ -479,6 +487,7 @@ func (s *Store) loadHead(c context.Context, id string) (factory.Head, *factory.S
 	if err != nil {
 		return factory.Head{}, nil, s.db.fail("load the head of "+id, err)
 	}
+	s.stateBytes.Store(int64(len(state)))
 	dec := json.NewDecoder(bytes.NewReader(state))
 	dec.DisallowUnknownFields()
 	var st factory.State
@@ -608,6 +617,7 @@ func (s *Store) Commit(expected factory.Head, events []factory.Event, state *fac
 		}
 		return s.db.fail("commit to factory "+id, err)
 	}
+	s.stateBytes.Store(int64(len(body)))
 	if genesis {
 		s.mu.Lock()
 		if s.id == "" {

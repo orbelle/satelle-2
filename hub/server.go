@@ -15,6 +15,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/reqtrace"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/pool"
 )
@@ -238,7 +239,9 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// (AC3, AC4). A wait
 			// that ends with no commit reads nothing (AC5).
 			if after == s.Sequence && seconds > 0 {
+				held := reqtrace.Time(reqtrace.Held)
 				s, err = watch.wait(r.Context(), after, s, time.Now().Add(time.Duration(seconds)*time.Second))
+				held()
 				if err != nil {
 					return
 				}
@@ -288,6 +291,10 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				respond(403, err.Error())
 				return
 			}
+		}
+		if err := c.unfencedDriverAct(); err != nil {
+			respond(409, err.Error())
+			return
 		}
 		if DriverLeaseOp(c.Op) || c.DriverEpoch != 0 {
 			if err := s.MayHoldDriverLease(actor); err != nil {

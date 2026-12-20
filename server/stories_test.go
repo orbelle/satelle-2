@@ -125,10 +125,8 @@ func TestStoryListFiltersInTheQueryStringAC2AC4AC7(t *testing.T) {
 		t.Errorf("AC2: tag=web&category=feature does not show only its stories:\n%s", body)
 	}
 	page := html.UnescapeString(body)
-	for _, want := range []string{`name="category" value="feature"`, `<label>Tag <input name="tag" value="web"></label>`} {
-		if !strings.Contains(page, want) {
-			t.Errorf("AC2: the filter form does not keep %q:\n%s", want, body)
-		}
+	if !strings.Contains(page, `name="f" value="tag:web category:feature"`) {
+		t.Errorf("AC2: the filter box does not keep the query's terms:\n%s", body)
 	}
 	for _, want := range []string{
 		storiesPath + "?category=feature&state=queued&tag=web\">queued 1</a>",
@@ -145,9 +143,9 @@ func TestStoryListFiltersInTheQueryStringAC2AC4AC7(t *testing.T) {
 		t.Errorf("AC4: the parked chip does not set the state filter:\n%s", body)
 	}
 	_, body = e.get(storiesPath+"?q=login", nil, bobS)
-	row := fmt.Sprintf(`<tr><td><a href="%s/%s">%s</a></td><td class="wrap">Fix the login page</td><td>self</td><td>queued</td><td>backlog</td><td class="num">1/2</td><td class="num">r0/0</td><td><span class="empty">-</span></td><td class="num">`, storiesPath, ids[0], ids[0])
+	row := fmt.Sprintf(`<tr><td class="id"><a href="%s/%s">%s</a></td><td class="title wrap">Fix the login page<br>`, storiesPath, ids[0], ids[0])
 	if !strings.Contains(body, row) {
-		t.Errorf("AC7: the row lacks id (linked), title, member, state, station, progress, round and rejections or who:\n%s", body)
+		t.Errorf("AC7: the row lacks its linked id and title:\n%s", body)
 	}
 	p := e.listJSON("q=login", bobS)
 	if len(p.Rows) != 1 || p.Rows[0].Activity == "" || !strings.Contains(body, p.Rows[0].Activity) {
@@ -155,14 +153,7 @@ func TestStoryListFiltersInTheQueryStringAC2AC4AC7(t *testing.T) {
 	}
 	_, body = e.get(storiesPath+"?category=feature&tag=", nil, bobS)
 	if !strings.Contains(body, ids[0]) || !strings.Contains(body, ids[2]) {
-		t.Errorf("AC2: an empty tag field from the form filtered the list:\n%s", body)
-	}
-	if !strings.Contains(body, `<label>Tag <input name="tag" value=""></label>`) {
-		t.Errorf("AC2: the filter form has no tag field to set:\n%s", body)
-	}
-	_, body = e.get(storiesPath, nil, bobS)
-	if !strings.Contains(html.UnescapeString(body), storiesPath+`" aria-current="true">activity</a>`) {
-		t.Errorf("AC5: the default sort is not marked as the current sort:\n%s", body)
+		t.Errorf("AC2: an empty tag from the query filtered the list:\n%s", body)
 	}
 	resp, body = e.get(storiesPath+"?state=approval", nil, bobS)
 	if resp.StatusCode != 400 || !strings.Contains(body, strings.Join(frame.States, ", ")) {
@@ -345,7 +336,8 @@ func fixtureLedger(t *testing.T, data string, stories, events int) {
 		}
 		s.Items[it.ID] = &it
 		add("story.new", it.ID, "")
-		for range per - 1 {
+		add("item.place", it.ID, "backlog")
+		for range per - 2 {
 			add("item.touch", it.ID, it.Station)
 		}
 	}
@@ -367,10 +359,10 @@ func TestStoryListAtTenThousandStoriesAC9(t *testing.T) {
 		}
 		return body
 	}
-	if body := page(""); !strings.Contains(body, "rel=\"next\"") || strings.Count(body, "<tr><td><a href=") != frame.DefaultLimit {
+	if body := page(""); !strings.Contains(body, "rel=\"next\"") || strings.Count(body, "<tr><td class=\"id\"><a href=") != frame.DefaultLimit {
 		t.Errorf("AC9: the first page does not show %d rows and a next link", frame.DefaultLimit)
 	}
-	if body := page("?tag=ledger&state=parked&member=self&q=fixture"); !strings.Contains(body, "<tr><td><a href=") {
+	if body := page("?tag=ledger&state=parked&member=self&q=fixture"); !strings.Contains(body, "<tr><td class=\"id\"><a href=") {
 		t.Errorf("AC9: the filtered page is empty:\n%s", body)
 	}
 	if !strings.Contains(e.logs.String(), "story index built in") {

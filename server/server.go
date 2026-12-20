@@ -33,6 +33,7 @@ import (
 	"github.com/orbelle/satelle/v2/server/auth"
 	"github.com/orbelle/satelle/v2/server/ledgerpg"
 	"github.com/orbelle/satelle/v2/server/mcp"
+	"github.com/orbelle/satelle/v2/server/metrics"
 	"github.com/orbelle/satelle/v2/server/web"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
@@ -76,7 +77,13 @@ type Config struct {
 
 	HTTP *http.Client // to the provider; nil for a default
 	Log  *log.Logger  // never given a bearer, code or secret
+
+	LogLevel    string
+	SlowRequest time.Duration
+	WarnRequest time.Duration
 }
+
+const LogLevelSetting = "SATELLE_SERVER_LOG_LEVEL"
 
 // FromEnv reads the SATELLE_SERVER_* settings.
 func FromEnv(getenv func(string) string) Config {
@@ -91,13 +98,16 @@ func FromEnv(getenv func(string) string) Config {
 		OwnerPrincipal: strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_PRINCIPAL")),
 		Factory:        strings.TrimSpace(getenv(FactorySetting)),
 		MCPOrigins:     strings.FieldsFunc(getenv(MCPOriginsSetting), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
-		DatabaseURL:    strings.TrimSpace(getenv("SATELLE_SERVER_DATABASE_URL")),
+		DatabaseURL:    strings.TrimSpace(getenv(DatabaseURLSetting)),
 		BlobBucket:     strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_BUCKET")),
 		BlobEndpoint:   strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_ENDPOINT")),
+		LogLevel:       strings.TrimSpace(getenv(LogLevelSetting)),
 	}
 }
 
 const MCPOriginsSetting = "SATELLE_SERVER_MCP_ORIGINS"
+
+const DatabaseURLSetting = "SATELLE_SERVER_DATABASE_URL"
 
 func RetiredSettings(environ []string) error {
 	var named []string
@@ -155,7 +165,8 @@ type Server struct {
 	Claim *hub.Claim
 	// Ledger is the factory's ledger in Postgres; nil when it is on the
 	// volume.
-	Ledger *ledgerpg.Store
+	Ledger  *ledgerpg.Store
+	Metrics *metrics.Metrics
 
 	closers []func()
 }
@@ -273,6 +284,15 @@ func New(cfg Config) (_ *Server, err error) {
 	if cfg.Data == "" {
 		return nil, errors.New("no data directory")
 	}
+	var debug bool
+	switch strings.ToLower(cfg.LogLevel) {
+	case "", "info":
+	case "debug":
+		debug = true
+	default:
+		return nil, fmt.Errorf("%s %q must be info or debug", LogLevelSetting, cfg.LogLevel)
+	}
+	measured := metrics.New(logger, debug, cfg.SlowRequest, cfg.WarnRequest)
 	if cfg.BlobBucket != "" && cfg.DatabaseURL == "" {
 		return nil, errors.New("SATELLE_SERVER_BLOB_BUCKET needs SATELLE_SERVER_DATABASE_URL: blobs in the bucket are indexed per factory in hub_blobs")
 	}
@@ -280,7 +300,7 @@ func New(cfg Config) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
-	srv := &Server{}
+	srv := &Server{Metrics: measured}
 	defer func() {
 		if err != nil {
 			srv.Close()
@@ -315,7 +335,7 @@ func New(cfg Config) (_ *Server, err error) {
 		pgStore = ledgerDB.Store(id)
 		listener = ledgerDB.Listen()
 		srv.closers = append(srv.closers, listener.Close)
-		f = &factory.Factory{Store: factory.NewCachedLedger(pgStore), Dir: filepath.Join(cfg.Data, HostedDir)}
+		f = &factory.Factory{Store: factory.NewCachedLedger(&timedLedger{Store: pgStore, metrics: measured}), Dir: filepath.Join(cfg.Data, HostedDir)}
 		if cfg.BlobBucket != "" {
 			if bucket, err = openBucket(cfg, filepath.Join(f.Dir, "spool")); err != nil {
 				return nil, err
@@ -502,7 +522,7 @@ func New(cfg Config) (_ *Server, err error) {
 	build := web.Build{Version: cfg.Version, Commit: cfg.Commit}.Resolved()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	mux.HandleFunc("GET "+InfoPath, serveInfo(build))
+	mux.Handle("GET "+InfoPath, measured.Requests(serveInfo(build)))
 	mux.HandleFunc("/{$}", signIn.Home)
 	mux.HandleFunc(auth.SignInPath, signIn.SignInPage)
 	mux.HandleFunc(auth.SignOutPath, signIn.SignOut)
@@ -526,7 +546,7 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.HandleFunc(auth.InviteRedeemPath, signIn.RedeemInvitation)
 	mux.Handle(auth.MCPResourcePath, &mcp.Handler{Base: base, Origins: mcpOrigins, Version: build.Version,
 		Store: store, Reach: pages.reach, Tools: mcp.Tools(), Log: logger})
-	mux.Handle("/v1/", v1)
+	mux.Handle("/v1/", measured.Requests(v1))
 	srv.Handler, srv.Factory, srv.SignIn, srv.Claim, srv.Ledger = web.WithBuild(mux, build), f, signIn, claim, pgStore
 	return srv, nil
 }
@@ -553,7 +573,7 @@ func openBucket(cfg Config, spool string) (blobstore.Store, error) {
 func openLedger(cfg Config, logger *log.Logger) (*ledgerpg.DB, []ledgerpg.Factory, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	db, err := ledgerpg.Open(ctx, cfg.DatabaseURL, logger.Printf)
+	db, err := ledgerpg.Open(ctx, cfg.DatabaseURL, logger.Printf, metrics.TracePostgres)
 	if err != nil {
 		return nil, nil, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}
@@ -600,7 +620,7 @@ func checkHosted(f *factory.Factory, id string, logger *log.Logger) error {
 func openDatabase(cfg Config, authDir string, logger *log.Logger) (*auth.Store, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	store, err := auth.OpenPostgres(ctx, cfg.DatabaseURL, logger.Printf)
+	store, err := auth.OpenPostgres(ctx, cfg.DatabaseURL, logger.Printf, metrics.TracePostgres)
 	if err != nil {
 		return nil, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}

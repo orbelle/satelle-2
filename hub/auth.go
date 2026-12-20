@@ -160,7 +160,7 @@ func (s Scope) Live(state *factory.State, principal string, now int64) error {
 // own item and live epoch (SPEC 22.5 decision 2). Everything else is
 // refused with 403 (default deny).
 var LeaseOps = []string{"lease.check", factory.OpRenew, factory.OpBind, factory.OpPush, factory.OpPushed,
-	"push.diverged", factory.OpPresent, "request.ask", "fault.record", "observe", OpObserveBatch, factory.OpContainment}
+	"push.diverged", factory.OpPresent, "request.ask", "fault.record", "observe", OpObserveBatch, factory.OpContainment, OpRecordAttach}
 
 // Permit decides whether a lease credential scoped to s may send c: an
 // operation of LeaseOps naming s's item, and s's epoch wherever the command
