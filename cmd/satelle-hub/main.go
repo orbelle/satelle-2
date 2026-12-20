@@ -85,7 +85,7 @@ func serve(ctx context.Context, args, environ []string, getenv func(string) stri
 	if fs.Parse(args) != nil || fs.NArg() != 0 {
 		return errors.New(usage)
 	}
-	l := hub.Listen{Addr: *addr, BehindProxy: *proxy, Cert: *cert, Key: *key}
+	l := hub.Listen{Addr: *addr, BehindProxy: *proxy, Cert: *cert, Key: *key, ServesHealth: true}
 	if err := l.Check(); err != nil {
 		return err
 	}

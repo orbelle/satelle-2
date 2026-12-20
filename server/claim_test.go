@@ -60,7 +60,7 @@ func TestEmptyVolumeAwaitsOwner(t *testing.T) {
 	if !e.srv.AwaitingOwner() {
 		t.Fatal("AC1: the empty volume does not await its owner")
 	}
-	if resp, body := e.get("/healthz", nil); resp.StatusCode != 200 || body != "" {
+	if resp, body := e.get("/healthz", nil); resp.StatusCode != 200 || !strings.Contains(body, `"status":"ok"`) {
 		t.Fatalf("AC1: /healthz = %s %q", resp.Status, body)
 	}
 	if resp, _ := e.get("/", nil); resp.StatusCode != 200 {

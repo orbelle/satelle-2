@@ -369,15 +369,66 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
 
 ### Health check
 
-- **Path:** `GET /healthz`
-- **Response:** unauthenticated HTTP `200 OK` with an empty body and no
-  `Satelle-Hub` or `Satelle-Protocol` headers.
+- **Path:** `GET /healthz`, unauthenticated, with no `Satelle-Hub` or
+  `Satelle-Protocol` headers.
+- **Checks:** `/healthz` checks the infrastructure the server runs on, not
+  only that the process is alive. It answers `200 OK` only when the ledger in
+  Postgres answers a query and the blob bucket answers a read, each within
+  its timeout (2 s, run together); otherwise `503 Service Unavailable` naming
+  each failing dependency. The bucket read is a `GET` of the empty blob's
+  key: an object or `NoSuchKey` is an answer, while `NoSuchBucket`, a denial
+  or any other error fails it. A caller that hangs up before the answer
+  changes nothing and is not logged. A dependency the server does not use (a ledger or
+  blobs on the volume) is reported as `"not used"` and does not fail it.
+- **Body:** JSON naming the build and the dependencies, never a secret,
+  address, bucket, URL or credential:
+
+      {"status":"ok","name":"satelle-server","version":"2.2.107","commit":"<full SHA>","commands":5,"machine":"<FLY_MACHINE_ID>",
+       "checks":{"postgres":{"status":"ok","store":"postgres","round_trip_seconds":0.0012},"blobs":{"status":"ok","store":"tigris","round_trip_seconds":0.021}}}
+
+  `commands` is the hub command set the build serves, and `machine` is the
+  machine's `FLY_MACHINE_ID` when set. A `503` sets `"status":"unavailable"`
+  and `"failing":["postgres"]` (or `blobs`), with that check's status
+  `timeout` or `unreachable`; the cause, with the error, is logged once when
+  the failing set changes (`healthz: unavailable: ...`) and again when every
+  dependency answers.
 - **Pre-seed behaviour:** returns `200 OK` even when `/data` is empty and
   awaiting its one-time seed (token-file mode) or its owner (sign-in mode), so
   the first deploy becomes healthy before seeding.
 - **Recommended probe:** `GET /healthz`, interval `15s`, timeout `3s`, grace
-  period `10s`. `/healthz` checks process liveness only; verify ledger
-  continuity with an authenticated `satelle sync` and `satelle status --json`.
+  period `10s`. A machine whose Postgres or bucket stops answering fails its
+  check. Verify ledger continuity with an authenticated `satelle sync` and
+  `satelle status --json`.
+- **Release validation:** after a release deploys commit `C`, the deploying
+  run validates it with `go run github.com/orbelle/satelle/v2/cmd/validate-release@C
+  -url https://<app>.fly.dev -commit C -machines <id>,<id>`, naming every
+  machine of the app. It asks each machine's `/healthz` through the proxy
+  (`Fly-Force-Instance-Id`, so it needs no Fly CLI or token) until every one
+  answers `200` naming commit `C` from that machine, and otherwise fails the
+  run after `-timeout` (default `5m`) naming each machine still short of it
+  and why: the failing dependency, another commit, or no answer.
+
+### Diagnostics
+
+- **Path:** `GET /v1/diagnostics` with `Authorization: Bearer <token>` of a
+  person or agent principal of the factory (a sign-in token, an agent's
+  device token or, with `--token-files`, a hub token file). Without a bearer,
+  or with one the server does not know, or with more than one
+  `Authorization` header, it answers `401`; a known account not bound in the
+  factory, or a lease credential, gets `403`.
+- **MCP:** the `get_diagnostics` tool answers the same report to any MCP
+  connection with scope `satelle.read`.
+- **Report:** JSON with the build (`version`, `commit`, `commands`,
+  `machine`), `uptime` (`machine_seconds` from `/proc/uptime`,
+  `process_seconds`), `postgres` (status, `round_trip_seconds` of a query on
+  the ledger, and `pool`: `max`, `total`, `acquired`, `idle`,
+  `constructing`, `acquires`, `empty_waits`, `wait_seconds`), `blobs` (status
+  and `round_trip_seconds` of a read), `requests` (`last_5m` and `last_60m`:
+  per route, the `requests`, `per_second`, `mean_seconds`, `p95_seconds` and
+  `max_seconds` of the measured `/v1` routes) and `ledger` (the head's
+  `sequence` and `hash`, read within the same 2 s timeout and not read at
+  all while Postgres fails its check, when it is `"unavailable"`). It names no secret, address or credential, so an
+  agent diagnoses and monitors the server without the Fly CLI.
 
 ### Build information
 
@@ -805,8 +856,8 @@ Infrastructure provisions the host from the image contract above:
    stage it as a secret on the app, and deliver it privately to the operator.
 3. Run the first deploy with the hub image, immediate replace strategy, no HA
    (count `1`), and no auto-stop.
-4. Confirm `curl -fsS "$URL/healthz"` returns an empty HTTP `200` and hand the
-   public HTTPS URL to the operator.
+4. Confirm `curl -fsS "$URL/healthz"` returns HTTP `200` naming the deployed
+   commit and hand the public HTTPS URL to the operator.
 
 **Existing hosted volume:** infrastructure backs up the volume first, skips
 volume creation and `SATELLE_SEED_TOKEN`, and deploys against the existing app

@@ -91,7 +91,7 @@ func TestAC1HubServesV1HealthzAndBuildInfoOnly(t *testing.T) {
 	token := e.deviceToken("worker")
 	h := e.startHub(nil)
 
-	if status, body := h.get("/healthz", ""); status != 200 || body != "" {
+	if status, body := h.get("/healthz", ""); status != 200 || !strings.Contains(body, `"name":"satelle-hub"`) {
 		t.Errorf("AC1: GET /healthz at satelle-hub: %d %q", status, body)
 	}
 	status, body := h.get(server.InfoPath, "")
