@@ -44,9 +44,11 @@ func TestProbeHeadReadsTheHeadRowAndACachedFactoryFollowsAnotherWriter(t *testin
 	other := &factory.Factory{Store: factory.NewCachedLedger(db.Store(store.ID())), Dir: f.Dir}
 	grant(t, other, "dave")
 	loads = counted.loads
+	ups := cached.Store.(*factory.CachedLedger).CatchUps()
 	grant(t, cached, "erin")
-	if counted.loads != loads+1 {
-		t.Errorf("a head another writer moved was loaded %d times, not once", counted.loads-loads)
+	if counted.loads != loads || cached.Store.(*factory.CachedLedger).CatchUps() != ups+1 {
+		t.Errorf("a head another writer moved was loaded whole %d times and caught up %d times, want caught up once from the changed rows (sto_c1a132a7)",
+			counted.loads-loads, cached.Store.(*factory.CachedLedger).CatchUps()-ups)
 	}
 	s, err := factory.Load(db.Store(store.ID()))
 	if err != nil {
