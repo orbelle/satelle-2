@@ -32,3 +32,19 @@ func TestScopePermitAsk(t *testing.T) {
 		}
 	}
 }
+
+func TestAC1ALeaseCredentialMayAttachARecordToItsOwnItemAndEpoch(t *testing.T) {
+	s := Scope{Item: "X", Epoch: 2}
+	if err := s.Permit(Command{Op: OpRecordAttach, Item: "X", Epoch: 2}); err != nil {
+		t.Fatalf("AC1: a session's satelle attach is refused under its lease credential: %v", err)
+	}
+	for name, c := range map[string]Command{
+		"another item":  {Op: OpRecordAttach, Item: "Y", Epoch: 2},
+		"another epoch": {Op: OpRecordAttach, Item: "X", Epoch: 3},
+		"no epoch":      {Op: OpRecordAttach, Item: "X"},
+	} {
+		if err := s.Permit(c); !errors.Is(err, ErrScoped) {
+			t.Errorf("AC1: record.attach on %s: %v, want ErrScoped", name, err)
+		}
+	}
+}
