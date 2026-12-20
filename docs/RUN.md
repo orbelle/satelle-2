@@ -289,6 +289,22 @@ with `satelle update --rollback`. A serve whose `[driver] reload` lists
 while `update = "release"` is set it installs the latest release again at its
 next look, so remove the key to stay on a pinned or rolled-back build.
 
+A host runs fewer performer sessions than the policy's `[driver]
+max_parallel` with its own limit in the same file:
+
+```toml
+[driver]
+max_parallel = 2   # this host only; 0 starts no session here
+```
+
+The host's serve keeps at most that many agent sessions while the other hosts
+keep the policy's limit. With `0` it starts none, and as primary it still runs
+the gates, the reviews and the train. A host can lower the factory's limit,
+never raise it: a value above the policy's is refused, naming both values, by
+`satelle validate` and by `satelle serve` at start, and a serve whose applied
+policy is later lowered below it logs the refusal and keeps the policy's
+limit. `satelle status` lists each host's sessions against its own limit.
+
 ## Finish the greeting example
 
 Continue in the same Bash session as the [delivery example](../README.md#optional-delivery-example).

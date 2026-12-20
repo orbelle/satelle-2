@@ -131,19 +131,23 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		if c.Host == "" {
 			return errors.New("driver.report names no host")
 		}
-		if c.MaxParallel < 1 {
-			return fmt.Errorf("driver.report of host %s names max_parallel %d, not one or more", c.Host, c.MaxParallel)
+		if c.MaxParallel == nil {
+			return fmt.Errorf("driver.report of host %s names no max_parallel", c.Host)
+		}
+		limit := *c.MaxParallel
+		if limit < 0 {
+			return fmt.Errorf("driver.report of host %s names max_parallel %d, not zero or more", c.Host, limit)
 		}
 		var admission *HostAdmission
 		if c.Admission.Set() {
 			admission = c.Admission
 		}
-		r := &DriverReport{Host: c.Host, Holder: actor, MaxParallel: c.MaxParallel, Ready: c.Ready, Admission: admission, At: f.now().UnixMilli()}
+		r := &DriverReport{Host: c.Host, Holder: actor, MaxParallel: limit, Ready: c.Ready, Admission: admission, At: f.now().UnixMilli()}
 		if s.Drivers == nil {
 			s.Drivers = map[string]*DriverReport{}
 		}
 		s.Drivers[c.Host] = r
-		evidence := map[string]any{"host": c.Host, "max_parallel": c.MaxParallel, "ready": c.Ready}
+		evidence := map[string]any{"host": c.Host, "max_parallel": limit, "ready": c.Ready}
 		if admission != nil {
 			evidence["admission"] = admission
 		}

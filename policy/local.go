@@ -26,9 +26,21 @@ type HostSettings struct {
 type HostDriver struct {
 	Update      string             `toml:"update,omitempty"`
 	UpdateEvery string             `toml:"update_every,omitempty"`
+	MaxParallel *int               `toml:"max_parallel,omitempty"`
 	Pressure    map[string]float64 `toml:"pressure,omitempty"`
 	PressureDir string             `toml:"pressure_dir,omitempty"`
 	Buffers     map[string]int     `toml:"buffers,omitempty"`
+}
+
+func (d HostDriver) Sessions(policyMax int) (int, error) {
+	factoryLimit := max(policyMax, 1)
+	if d.MaxParallel == nil {
+		return factoryLimit, nil
+	}
+	if n := *d.MaxParallel; n > factoryLimit {
+		return factoryLimit, invalid(HostFile, "driver.max_parallel", fmt.Sprintf("max_parallel = %d is above the policy's [driver] max_parallel = %d: a host can lower the factory's limit, never raise it", n, factoryLimit))
+	}
+	return *d.MaxParallel, nil
 }
 
 func (d HostDriver) Every(fallback time.Duration) time.Duration {
@@ -55,6 +67,9 @@ func LoadHostSettings(repo string) (HostSettings, error) {
 		if v, err := time.ParseDuration(e); err != nil || v <= 0 {
 			return HostSettings{}, invalid(HostFile, "driver.update_every", fmt.Sprintf("update_every = %q is not a positive duration (for example \"15m\")", e))
 		}
+	}
+	if n := settings.Driver.MaxParallel; n != nil && *n < 0 {
+		return HostSettings{}, invalid(HostFile, "driver.max_parallel", fmt.Sprintf("max_parallel = %d is not zero or more", *n))
 	}
 	for _, name := range slices.Sorted(maps.Keys(settings.Driver.Pressure)) {
 		if why := kernel.ValidPressureLimit(name, settings.Driver.Pressure[name]); why != "" {
