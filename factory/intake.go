@@ -622,18 +622,33 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 			}
 			return idNotMinted(st.ID)
 		}
-		for _, id := range slices.Sorted(maps.Keys(s.Items)) {
-			other := s.Items[id]
-			switch {
-			case st.Source != "" && st.Source != "-" && other.Source == st.Source:
-				note := ""
-				if finished := other.Finished(); finished != "" {
-					note = fmt.Sprintf(" (%s; its file may have been archived, and satelle story export %s writes it out again)", finished, id)
-				}
-				return fmt.Errorf("%s was already raised as %s%s; a path is raised once: use a new file name for a new story", st.Source, id, note)
-			case st.HasDigest(other.SourceDigest):
-				return fmt.Errorf("the same story was already raised as %s", id)
+		// The first item by ID that names the file or its content: the
+		// story's digests are computed once, not once per item, and the
+		// items are not sorted (story sto_01d454b7).
+		digest := st.Digest()
+		legacy, hasLegacy := st.legacyDigest()
+		bySource := st.Source != "" && st.Source != "-"
+		first, sameSource := "", false
+		for id, other := range s.Items {
+			if first != "" && id > first {
+				continue
 			}
+			switch {
+			case bySource && other.Source == st.Source:
+				first, sameSource = id, true
+			case other.SourceDigest != "" && (other.SourceDigest == digest || hasLegacy && other.SourceDigest == legacy):
+				first, sameSource = id, false
+			}
+		}
+		if first != "" && sameSource {
+			note := ""
+			if finished := s.Items[first].Finished(); finished != "" {
+				note = fmt.Sprintf(" (%s; its file may have been archived, and satelle story export %s writes it out again)", finished, first)
+			}
+			return fmt.Errorf("%s was already raised as %s%s; a path is raised once: use a new file name for a new story", st.Source, first, note)
+		}
+		if first != "" {
+			return fmt.Errorf("the same story was already raised as %s", first)
 		}
 		if p := s.Policy; p != nil {
 			if _, ok := p.Members[st.Member]; !ok {

@@ -139,6 +139,7 @@ var migrations = []string{
 	observationsMigration,
 	commandsMigration,
 	expiriesMigration,
+	itemsMigration,
 }
 
 // SchemaVersion is the ledger schema version this build migrates to.
@@ -152,6 +153,11 @@ type DB struct {
 	logf func(format string, args ...any)
 	// quiet commits without pg_notify (tests: a missed notice).
 	quiet bool
+	// audit checks every commit's whole state, every item re-encoded
+	// against its manifest entry, as well as the items the transaction
+	// touched (tests: a write the transaction did not name or mark is
+	// refused). A commit otherwise costs the items it changed, not the state.
+	audit bool
 }
 
 // Open connects to the database at connURL and applies the ledger schema
@@ -184,6 +190,11 @@ func Open(ctx context.Context, connURL string, logf func(format string, args ...
 	if err != nil {
 		pool.Close()
 		return nil, db.fail("cannot migrate the ledger schema", err)
+	}
+	db.pool = pool
+	if err := db.splitHeads(c); err != nil {
+		pool.Close()
+		return nil, db.fail("cannot move the ledger's states into item rows", err)
 	}
 	if from == len(migrations) {
 		logf("ledger in Postgres: schema at version %d", from)
@@ -282,6 +293,8 @@ type Store struct {
 	broken  error // the first load found them altered: every read and write refuses
 
 	stateBytes atomic.Int64
+	sizes      stateSizes
+	lastWrite  atomic.Int64 // bytes of state (header and item rows) the last commit wrote
 
 	expiries expiryCache
 }
@@ -536,23 +549,7 @@ func (s *Store) LoadHead() (factory.Head, *factory.State, error) {
 }
 
 func (s *Store) loadHead(c context.Context, id string) (factory.Head, *factory.State, error) {
-	var head factory.Head
-	var state []byte
-	err := s.db.pool.QueryRow(c, `SELECT seq, hash, state FROM hub_heads WHERE factory = $1`, id).Scan(&head.Seq, &head.Hash, &state)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return factory.Head{}, nil, ErrNoLedger
-	}
-	if err != nil {
-		return factory.Head{}, nil, s.db.fail("load the head of "+id, err)
-	}
-	s.stateBytes.Store(int64(len(state)))
-	dec := json.NewDecoder(bytes.NewReader(state))
-	dec.DisallowUnknownFields()
-	var st factory.State
-	if err := dec.Decode(&st); err != nil {
-		return factory.Head{}, nil, altered("the state at head %d: %v", head.Seq, err)
-	}
-	return head, &st, nil
+	return s.loadRows(c, id)
 }
 
 func (s *Store) ReadEvents(after uint64, limit int) ([]factory.Event, error) {
@@ -629,7 +626,10 @@ func (s *Store) Commit(expected factory.Head, events []factory.Event, state *fac
 }
 
 func (s *Store) commitThen(expected factory.Head, events []factory.Event, state *factory.State, then func(context.Context, pgx.Tx, string) error) error {
-	body, err := factory.EncodeCommit(expected, events, state)
+	rows, err := factory.EncodeRows(expected, events, state)
+	if err == nil && s.db.audit && !rows.All {
+		_, err = factory.EncodeCommit(expected, events, state)
+	}
 	if err != nil {
 		command := "no event"
 		if len(events) > 0 {
@@ -672,7 +672,7 @@ func (s *Store) commitThen(expected factory.Head, events []factory.Event, state 
 	if then != nil {
 		after = func(tx pgx.Tx) error { return then(c, tx, id) }
 	}
-	err = s.commit(c, id, genesis, expected, events, body, state, nil, after)
+	err = s.commit(c, id, genesis, expected, events, rows, state, nil, after)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation: another append won
 		return factory.ErrStaleHead
@@ -683,7 +683,8 @@ func (s *Store) commitThen(expected factory.Head, events []factory.Event, state 
 		}
 		return s.db.fail("commit to factory "+id, err)
 	}
-	s.stateBytes.Store(int64(len(body)))
+	s.stateBytes.Store(s.sizes.apply(rows))
+	s.lastWrite.Store(int64(rows.Bytes()))
 	if genesis {
 		s.mu.Lock()
 		if s.id == "" {
@@ -694,7 +695,7 @@ func (s *Store) commitThen(expected factory.Head, events []factory.Event, state 
 	return nil
 }
 
-func (s *Store) commit(c context.Context, id string, genesis bool, expected factory.Head, events []factory.Event, body []byte, state *factory.State, first, then func(pgx.Tx) error) error {
+func (s *Store) commit(c context.Context, id string, genesis bool, expected factory.Head, events []factory.Event, rows *factory.Rows, state *factory.State, first, then func(pgx.Tx) error) error {
 	tx, err := s.db.pool.Begin(c)
 	if err != nil {
 		return err
@@ -732,7 +733,8 @@ func (s *Store) commit(c context.Context, id string, genesis bool, expected fact
 		}
 	} else {
 		var head factory.Head
-		err := tx.QueryRow(c, `SELECT seq, hash FROM hub_heads WHERE factory = $1 FOR UPDATE`, id).Scan(&head.Seq, &head.Hash)
+		var whole bool
+		err := tx.QueryRow(c, `SELECT seq, hash, length(state) > 0 FROM hub_heads WHERE factory = $1 FOR UPDATE`, id).Scan(&head.Seq, &head.Hash, &whole)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoLedger
 		}
@@ -741,6 +743,13 @@ func (s *Store) commit(c context.Context, id string, genesis bool, expected fact
 		}
 		if head != expected {
 			return factory.ErrStaleHead
+		}
+		// A head an earlier layout wrote whole moves into rows first, so
+		// that the items this commit changed land beside the others.
+		if whole && !rows.All {
+			if _, err := splitHead(c, tx, id); err != nil {
+				return err
+			}
 		}
 	}
 	batch := &pgx.Batch{}
@@ -755,11 +764,12 @@ func (s *Store) commit(c context.Context, id string, genesis bool, expected fact
 	}
 	last := events[len(events)-1]
 	if genesis {
-		batch.Queue(`INSERT INTO hub_heads (factory, seq, hash, state) VALUES ($1, $2, $3, $4)`, id, last.Sequence, last.Hash, body)
+		batch.Queue(`INSERT INTO hub_heads (factory, seq, hash, state, header) VALUES ($1, $2, $3, ''::bytea, $4)`, id, last.Sequence, last.Hash, rows.Header)
 	} else {
-		batch.Queue(`UPDATE hub_heads SET seq = $2, hash = $3, state = $4 WHERE factory = $1 AND seq = $5 AND hash = $6`,
-			id, last.Sequence, last.Hash, body, expected.Seq, expected.Hash)
+		batch.Queue(`UPDATE hub_heads SET seq = $2, hash = $3, state = ''::bytea, header = $4 WHERE factory = $1 AND seq = $5 AND hash = $6`,
+			id, last.Sequence, last.Hash, rows.Header, expected.Seq, expected.Hash)
 	}
+	writes := queueItems(batch, id, rows)
 	if !s.db.quiet {
 		batch.Queue(`SELECT pg_notify($1, $2)`, Channel, id+" "+strconv.FormatUint(events[0].Sequence, 10)+" "+strconv.FormatUint(last.Sequence, 10))
 	}
@@ -773,6 +783,9 @@ func (s *Store) commit(c context.Context, id string, genesis bool, expected fact
 	tag, err := results.Exec()
 	if err == nil && tag.RowsAffected() != 1 {
 		err = factory.ErrStaleHead
+	}
+	for i := 0; err == nil && i < writes; i++ {
+		_, err = results.Exec()
 	}
 	if err == nil && !s.db.quiet {
 		_, err = results.Exec()
@@ -822,7 +835,7 @@ func (s *Store) ReplaceBlank(blank factory.Head, kept []string, seeded *factory.
 	if next == "" || next == id {
 		return fmt.Errorf("the seed's hub ID %q cannot replace factory %s", next, id)
 	}
-	body, err := json.Marshal(&sealed)
+	rows, err := factory.SplitState(&sealed)
 	if err != nil {
 		return err
 	}
@@ -875,7 +888,7 @@ func (s *Store) ReplaceBlank(blank factory.Head, kept []string, seeded *factory.
 		}
 		return nil
 	}
-	err = s.commit(c, next, true, factory.Head{}, events, body, &sealed, archive, index)
+	err = s.commit(c, next, true, factory.Head{}, events, rows, &sealed, archive, index)
 	if errors.Is(err, factory.ErrStaleHead) || errors.Is(err, ErrArchived) || errors.Is(err, factory.ErrBlankHoldsBlobs) || errors.Is(err, blobstore.ErrInvalid) {
 		return err
 	}
