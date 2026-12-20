@@ -114,6 +114,14 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       dependencies (## Depends on, or a "Depends on:" line, by path or file name) are raised as with no limit.
       satelle status (and --json, flow) shows the open count against the limit and the deferred files still
       waiting, oldest first; story new FILE raises one once the count is below the limit.
+    Dependencies: a confirmed story whose ## Depends on section (or "Depends on:" line) names a story by id, path or
+      file name stays at its workflow's start station while that story is not done: the driver records a wait
+      naming it, satelle status shows the story waiting and the stories it waits for (--json: waits_for), and the
+      next sweep after they are done places it as any other. A named story superseded (story cancel
+      --superseded-by, or story new --superseding) is replaced by its superseding story; one cancelled without a
+      superseding story holds the waiting story (obligation dependency-cancelled, the cancelled story as
+      evidence). story new and story revise refuse a story whose dependencies name it back, and satelle validate
+      errors on such a cycle among the ledger's open stories, naming it.
       window = "14d" (the window velocity, dwell and complexity are measured over) and stale_age = "14d" (an item in
       backlog or in progress longer than this is listed stale by satelle status and satelle tui with its recovery);
       each a positive duration (d, h or m), validate errors at flow.window or flow.stale_age otherwise; no key: no

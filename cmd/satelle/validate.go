@@ -97,6 +97,9 @@ func validateCommand(args []string) error {
 	if err := validateHarness(repo, *rev, p); err != nil {
 		return fmt.Errorf("%w: %w", errAgentStopped, err)
 	}
+	if err := dependencyCycles(evidence); err != nil {
+		return fmt.Errorf("%w: %w", errAgentStopped, err)
+	}
 	if *plan {
 		printPlan(p)
 		if err := printMigrations(repo, ledgerState, p); err != nil {
@@ -108,6 +111,17 @@ func validateCommand(args []string) error {
 	}
 	fmt.Printf("valid: %d workflows, %d advisories%s\n", len(p.Workflows), shown, acceptedNote(accepted))
 	return nil
+}
+
+func dependencyCycles(s *factory.State) error {
+	if s == nil {
+		return nil
+	}
+	var errs []error
+	for _, c := range s.DependencyCycles() {
+		errs = append(errs, fmt.Errorf("open stories depend on each other in a cycle: %s -> %s; remove one Depends on entry (satelle story revise)", strings.Join(c, " -> "), c[0]))
+	}
+	return errors.Join(errs...)
 }
 
 func promotionEvidence(repo, project string, ledger *factory.State) (*factory.State, string, error) {

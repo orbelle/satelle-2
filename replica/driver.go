@@ -218,6 +218,14 @@ func (s *Store) RecordApplyOverdue(seq uint64, limit time.Duration, stalled stri
 	return r.Wrote, err
 }
 
+func (s *Store) RecordDependencies(id string) (factory.DependencyBlock, error) {
+	r, err := s.driveItem(hub.OpDependencies, id, hub.Act{})
+	if r.Dependencies == nil {
+		return factory.DependencyBlock{}, err
+	}
+	return *r.Dependencies, err
+}
+
 func (s *Store) RecordFlowLimits(id string) ([]factory.FlowBreach, error) {
 	r, err := s.driveItem(hub.OpFlowLimit, id, hub.Act{})
 	return r.FlowLimits, err

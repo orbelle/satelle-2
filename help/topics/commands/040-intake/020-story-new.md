@@ -7,4 +7,6 @@
                                                    inbox naming the limit instead; --follow-up-of ID (in an agent
                                                    session, the leased story by default) records follow_up_of and
                                                    the tag follow-up-of:ID; every raised story waits unconfirmed
-                                                   in the inbox until satelle story confirm
+                                                   in the inbox until satelle story confirm; a story whose
+                                                   Depends on names a story that, through its own
+                                                   dependencies, names it back is refused naming the cycle

@@ -105,16 +105,17 @@ type Result struct {
 	Tokens  []factory.Token      `json:"tokens,omitempty"`
 	Applied *factory.ApplyReport `json:"applied,omitempty"`
 	factory.Result
-	Presented   *factory.Presentation       `json:"presented,omitempty"`
-	Warning     string                      `json:"warning,omitempty"`
-	Wrote       bool                        `json:"wrote,omitempty"`
-	Unavailable *factory.Unavailable        `json:"unavailable,omitempty"`
-	Results     []factory.CheckResult       `json:"results,omitempty"`
-	Improvement *factory.ImprovementOutcome `json:"improvement,omitempty"`
-	Imported    []factory.ImportOutcome     `json:"imported,omitempty"`
-	DriverLease *factory.DriverLease        `json:"driver_lease,omitempty"`
-	FlowLimits  []factory.FlowBreach        `json:"flow_limits,omitempty"`
-	Data        json.RawMessage             `json:"data,omitempty"`
+	Presented    *factory.Presentation       `json:"presented,omitempty"`
+	Warning      string                      `json:"warning,omitempty"`
+	Wrote        bool                        `json:"wrote,omitempty"`
+	Unavailable  *factory.Unavailable        `json:"unavailable,omitempty"`
+	Results      []factory.CheckResult       `json:"results,omitempty"`
+	Improvement  *factory.ImprovementOutcome `json:"improvement,omitempty"`
+	Imported     []factory.ImportOutcome     `json:"imported,omitempty"`
+	DriverLease  *factory.DriverLease        `json:"driver_lease,omitempty"`
+	FlowLimits   []factory.FlowBreach        `json:"flow_limits,omitempty"`
+	Dependencies *factory.DependencyBlock    `json:"dependencies,omitempty"`
+	Data         json.RawMessage             `json:"data,omitempty"`
 }
 
 type Command struct {

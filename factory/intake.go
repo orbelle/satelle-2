@@ -649,6 +649,9 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 				return err
 			}
 		}
+		if cycle := s.dependencyCycle("", storyNames(st), st.Fields()); cycle != nil {
+			return cycleError(st.Source, cycle)
+		}
 		deferred, err := s.checkOpenLimit(actor, &st)
 		if err != nil {
 			return err
@@ -680,7 +683,7 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 	}
 	it := &Item{ID: id, Kind: StoryKind, Member: st.Member, Workflow: st.Workflow, Fields: st.Fields(),
 		Source: st.Source, SourceDigest: sum, Tags: withFollowUpTag(st.Tags, st.FollowUpOf), Category: st.Category, Risk: st.Risk,
-		FollowUpOf: st.FollowUpOf}
+		FollowUpOf: st.FollowUpOf, Supersedes: st.Superseding}
 	s.Items[id] = it
 	raised := map[string]any{
 		"member": st.Member, "workflow": st.Workflow, "fields": digest(it.Fields),
