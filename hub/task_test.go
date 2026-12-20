@@ -59,6 +59,9 @@ func TestAC3ASecondCreateForTheSameDueTimeDuringADriverLeaseHandoverIsRefusedAnd
 	if code, _, err := x.send("d2", taskDue(t, 2, due)); code < 400 || !factory.TaskRunExists(err) {
 		t.Fatalf("AC3: the new primary's create of the same due time: %d %v", code, err)
 	}
+	if code, _, err := x.send("d", taskDue(t, 0, due.Add(24*time.Hour))); code != 409 || !factory.DriverFenced(err) {
+		t.Fatalf("AC3: the standby driver's create naming no driver epoch: %d %v", code, err)
+	}
 	if code, _, err := x.send("a", taskDue(t, 0, due)); code < 400 {
 		t.Fatalf("AC3: an agent's create: %d %v", code, err)
 	}

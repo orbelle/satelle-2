@@ -42,7 +42,9 @@ func (d *Driver) sweepTasks(s *factory.State) {
 		}
 		it, err := l.RunTask(driverActor, factory.TaskDue{Task: task, Due: due.UnixMilli()})
 		switch {
-		case factory.TaskRunExists(err) || factory.DriverFenced(err):
+		case factory.TaskRunExists(err):
+			continue
+		case factory.DriverFenced(err):
 			return
 		case d.noteHub(err):
 			return

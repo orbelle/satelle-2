@@ -12,6 +12,12 @@ func (s *Store) RunTask(actor string, d factory.TaskDue) (*factory.Item, error) 
 	if err != nil {
 		return nil, err
 	}
-	r, err := s.run(actor, hub.Command{Op: factory.OpTaskDue, Args: args})
+	c := hub.Command{Op: factory.OpTaskDue, Args: args}
+	var r hub.Result
+	if s.Local != nil {
+		r, err = s.run(actor, c)
+	} else {
+		r, err = s.send(c)
+	}
 	return r.Item, err
 }
