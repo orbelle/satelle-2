@@ -561,6 +561,10 @@ func (h *handler) sessionStart() ([]byte, error) {
 	}
 	h.sweep()
 	text := h.context(true)
+	state, _ := h.f.Snapshot()
+	if err := h.exportWithheld(h.policy(), state); err != nil {
+		h.gap("the withheld credentials were not exported: " + oneLine(err))
+	}
 	if h.herdrSession.Principal != "" {
 		if err := h.exportHerdr(h.herdrSession); err != nil {
 			h.gap("the orchestrator environment was not exported: " + oneLine(err))
@@ -825,6 +829,9 @@ func (h *handler) preToolUse() ([]byte, error) {
 	if shellTools[h.in.ToolName] {
 		if out, refused := h.guardPublish(); refused {
 			return out, nil
+		}
+		if out, refused, err := h.guardOwned(); refused || err != nil {
+			return out, err
 		}
 		if err := h.recordListing(); err != nil {
 			return nil, err

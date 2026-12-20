@@ -60,6 +60,15 @@ Which hosts claim a member's stories (satelle.toml):
     A satelle serve claims the member's stories only when each is on its PATH; a story no joined host can run waits
     naming the missing program and each host, and satelle factory doctor lists each joined host's programs.
 
+Which members' sessions may run a program (satelle.toml):
+
+    [[members.<m>.owns]] program = "flyctl", env = ["FLY_API_TOKEN"], config = ["FLY_CONFIG_DIR"]
+    Only the sessions of member <m> run the program: validate rejects a program two members own. A session of
+    any other member's story, and the orchestrator's, starts with each env variable unset and each config
+    variable pointing to an empty directory the session owns, so the program cannot authenticate; the claude
+    session guard refuses the program as a command word (directly, after sudo, env, exec or command, or by
+    path) in enforce mode and records would_refuse in observe mode, naming the program and its member.
+
 The agent pool and launchers (agents.toml) and the driver (satelle.toml):
 
     [agents.<name>] harness, family, model, launch = [argv]
