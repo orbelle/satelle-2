@@ -106,6 +106,9 @@ func writeShow(w io.Writer, v frame.Item) {
 	if f := v.FollowUpOf; f != nil {
 		p("follow-up of: %s\n", frame.ParentLine(f))
 	}
+	if v.Superseding != "" {
+		p("supersedes: %s\n", v.Superseding)
+	}
 	if v.Risk != "" {
 		p("risk:      %s\n", v.Risk)
 	}
