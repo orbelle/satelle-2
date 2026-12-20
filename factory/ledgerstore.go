@@ -309,13 +309,13 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 		return nil, fmt.Errorf("%w: it went back to host %s", ErrHostedRetired, r.Host)
 	}
 	if r := f.Request; r != nil && r.Key != "" && r.Committed == (Head{}) {
-		prior, ok, err := committedCommand(store, s.HubID, *r)
+		prior, ok, err := f.committedCommand(store, s.HubID, *r)
 		if err != nil {
 			return nil, err
 		}
 		if ok {
 			*r = prior
-			r.Replayed = true
+			r.Hub, r.Replayed = s.HubID, true
 			return nil, ErrReplayed
 		}
 	}
@@ -389,11 +389,11 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 		return result, nil
 	}
 	if r := f.Request; r != nil && r.Key != "" {
-		done := CommandRequest{Actor: r.Actor, Key: r.Key, Committed: HeadOf(events)}
+		done := CommandRequest{Hub: s.HubID, Actor: r.Actor, Key: r.Key, Committed: HeadOf(events)}
 		if result != nil {
 			done.Refusal = result.Error()
 		}
-		if err := commitCommand(store, s.HubID, done, r.Committed == (Head{}), head, events, next); err != nil {
+		if err := f.commitCommand(store, s.HubID, done, r.Committed == (Head{}), head, events, next); err != nil {
 			return nil, err
 		}
 		*r = done

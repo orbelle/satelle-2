@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -151,12 +152,21 @@ func TestAC2AClientSeesNoFailedRequestWhileOneOfTwoHubsRestarts(t *testing.T) {
 				if rep.Committed == nil {
 					failed("command %s: the reply names no committed event", name)
 				}
+				raised, err := c.Command(t.Context(), hub.Command{Op: "story.new", Story: &factory.StoryFile{Title: name}})
+				if err != nil {
+					failed("story %s: %v", name, err)
+					continue
+				}
+				if raised.Committed == nil || raised.Result == nil || raised.Result.Item == nil || raised.Result.Item.Fields["title"] != name {
+					failed("story %s: the reply names no committed story: %+v", name, raised.Result)
+					continue
+				}
 				read, err := c.Snapshot(t.Context())
 				if err != nil {
 					failed("read after %s: %v", name, err)
 					continue
 				}
-				if _, ok := read.State.Authority[name]; !ok || read.Position.Head.Seq < rep.Position.Head.Seq {
+				if _, ok := read.State.Authority[name]; !ok || read.State.Items[raised.Result.ID] == nil || read.Position.Head.Seq < raised.Position.Head.Seq {
 					failed("read after %s is at %d and holds it %t", name, read.Position.Head.Seq, ok)
 				}
 				if sent.Add(1) == 10 {
@@ -196,6 +206,19 @@ func TestAC2AClientSeesNoFailedRequestWhileOneOfTwoHubsRestarts(t *testing.T) {
 	if events != principals {
 		t.Fatalf("AC2 AC3: %d principal.add events for %d principals: a command committed twice", events, principals)
 	}
+	final, err := c.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	titles := map[string]int{}
+	for _, it := range final.State.Items {
+		titles[it.Fields["title"]]++
+	}
+	for title, n := range titles {
+		if n != 1 {
+			t.Fatalf("AC2 AC3: story %s was raised %d times: a command committed twice", title, n)
+		}
+	}
 }
 
 type discardReply struct{ header http.Header }
@@ -234,7 +257,7 @@ func TestAC3ACommandCutAfterItCommittedOnOneHubIsRetriedOnTheOtherAndCommitsOnce
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := c.Command(t.Context(), hub.Command{Op: "principal.add", Item: "cut", Grant: &kernel.Principal{Roles: []string{"worker"}}})
+	rep, err := c.Command(t.Context(), hub.Command{Op: "story.new", Story: &factory.StoryFile{Title: "cut"}})
 	if err != nil {
 		t.Fatalf("AC3: the retried command failed: %v", err)
 	}
@@ -242,13 +265,16 @@ func TestAC3ACommandCutAfterItCommittedOnOneHubIsRetriedOnTheOtherAndCommitsOnce
 		t.Fatalf("AC3: %d attempts, want the cut one and its retry", commands.Load())
 	}
 	var seq uint64
-	var hash string
+	var hash, item string
 	var n int
-	query(t, u, `SELECT count(*), max(seq), max(hash) FROM hub_events WHERE item = 'cut'`, &n, &seq, &hash)
+	query(t, u, `SELECT count(*), max(seq), max(hash), max(item) FROM hub_events WHERE operation = 'story.new'`, &n, &seq, &hash, &item)
 	if n != 1 {
-		t.Fatalf("AC3: the command committed %d events", n)
+		t.Fatalf("AC3: the command committed %d stories", n)
 	}
 	if !rep.Replayed || rep.Committed == nil || rep.Committed.Seq != seq || rep.Committed.Hash != hash {
 		t.Fatalf("AC3: the retry on the other hub names %+v, the command committed %d %s", rep.Committed, seq, hash)
+	}
+	if rep.Result == nil || rep.Result.ID != item || rep.Result.Item == nil || rep.Result.Item.ID != item {
+		t.Fatalf("AC3: the retry on the other hub answers %+v, the command raised %s", rep.Result, item)
 	}
 }

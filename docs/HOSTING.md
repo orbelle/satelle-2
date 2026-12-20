@@ -296,11 +296,15 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   `ReadTimeout: 5m`, `IdleTimeout: 1m`.
 - **Deploys without an outage:** with two machines on one database, a client
   sees no failed request while one restarts. The client resends a read, a blob
-  upload and a command that met a refused or closed connection or a proxy's
-  `502`, `503` or `504` for up to 5 seconds. Every command carries an
-  `Idempotency-Key` header; the hub records the key with the events it commits
-  (`hub_commands`, kept 24 hours), so a resent command commits nothing again
-  and its reply names the committed event (`committed`, with `replayed`).
+  upload and a command that met a refused, reset or closed connection, a reply
+  cut short, or a proxy's `502`, `503` or `504` for up to 5 seconds. Every
+  command carries an `Idempotency-Key` header; the hub records the key with
+  the events it commits and then keeps the reply it sent (`hub_commands` in
+  Postgres, a file per key under `commands/` in a local hub's data directory,
+  kept 24 hours), so a resent command commits nothing again and is answered
+  with the same reply, naming the committed event (`committed`, with
+  `replayed`). A `token.add` reply is never kept, since a token's secret is
+  shown once: resent, it is refused naming the committed event.
 - **Direct-TLS alternative (self-hosted without a proxy):** override `CMD` to
   `--addr <host>:8443 --data /data --tls-cert <cert> --tls-key <key>`.
   `--behind-proxy` and `--tls-cert`/`--tls-key` are mutually exclusive.

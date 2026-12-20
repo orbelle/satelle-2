@@ -419,16 +419,20 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			rep.Committed, rep.Replayed = &Head{f.Request.Committed.Seq, f.Request.Committed.Hash}, f.Request.Replayed
 		}
 		if errors.Is(err, factory.ErrReplayed) {
-			if s, err = watch.current(); err != nil {
-				respond(503, err.Error())
-				return
-			}
-			rep.Position, rep.Integrity = At(s), watch.integrity(s, proto)
-			rep.Result = &Result{Warning: factory.ErrReplayed.Error()}
 			if f.Request.Refusal != "" {
 				respond(409, f.Request.Refusal)
 				return
 			}
+			var kept Result
+			if len(f.Request.Reply) == 0 || json.Unmarshal(f.Request.Reply, &kept) != nil {
+				respond(409, fmt.Sprintf("%s was committed as event %d, and the hub kept no reply to repeat: %s", c.Op, f.Request.Committed.Seq, unkeptReply(c.Op)))
+				return
+			}
+			if s, err = watch.current(); err != nil {
+				respond(503, err.Error())
+				return
+			}
+			rep.Position, rep.Integrity, rep.Result = At(s), watch.integrity(s, proto), &kept
 			break
 		}
 		if errors.Is(err, blobstore.ErrUnavailable) {
@@ -444,6 +448,15 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				result.Warning = ErrBlobStore.Error()
 			} else if err != nil {
 				result.Warning = err.Error()
+			}
+		}
+		if f.Request != nil && f.Request.Committed != (factory.Head{}) && result.Token == "" {
+			kept := *f.Request
+			if kept.Reply, err = json.Marshal(result); err == nil {
+				err = h.Factory.KeepReply(kept)
+			}
+			if err != nil && result.Warning == "" {
+				result.Warning = fmt.Sprintf("the hub kept no reply to repeat if this command is sent again: %v", err)
 			}
 		}
 		// The commit's new head, read once; it wakes every waiting poll.
@@ -535,6 +548,13 @@ func driverAct(c Command) string {
 }
 
 const IdempotencyKey = "Idempotency-Key"
+
+func unkeptReply(op string) string {
+	if op == "token.add" {
+		return "a token's secret is shown once; remove the token and add another"
+	}
+	return "read the ledger for its outcome"
+}
 
 func validCommandKey(key string) bool {
 	if len(key) > 128 {

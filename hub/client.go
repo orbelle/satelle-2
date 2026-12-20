@@ -269,14 +269,20 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 		if v := resp.Header.Get("Satelle-Protocol"); v != strconv.Itoa(Protocol) {
 			return rep, fmt.Errorf("protocol mismatch: client %d, hub %s", Protocol, v)
 		}
-		*blob, err = io.ReadAll(io.LimitReader(resp.Body, MaxBlob+1))
-		return rep, err
+		if *blob, err = io.ReadAll(io.LimitReader(resp.Body, MaxBlob+1)); err != nil {
+			return rep, fmt.Errorf("%w: the reply was cut: %w", ErrUnreachable, err)
+		}
+		return rep, nil
 	}
 	if hubDown(resp.StatusCode) {
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&rep)
 		return rep, fmt.Errorf("%w: %w", ErrUnreachable, pool.RemoteError{StatusCode: resp.StatusCode, Message: cmp.Or(rep.Error, resp.Status)})
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&rep); err != nil {
+	replied, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return rep, fmt.Errorf("%w: hub %s: the reply was cut: %w", ErrUnreachable, resp.Status, err)
+	}
+	if err := json.Unmarshal(replied, &rep); err != nil {
 		return rep, fmt.Errorf("hub %s: invalid reply: %w", resp.Status, err)
 	}
 	if rep.Protocol != Protocol {

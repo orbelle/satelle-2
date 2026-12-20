@@ -16,6 +16,7 @@ const commandsMigration = `CREATE TABLE hub_commands (
 		seq       bigint NOT NULL,
 		hash      text NOT NULL,
 		refusal   text NOT NULL,
+		reply     bytea,
 		committed timestamptz NOT NULL DEFAULT now(),
 		PRIMARY KEY (factory, actor, key),
 		FOREIGN KEY (factory, seq) REFERENCES hub_events (factory, seq)
@@ -32,17 +33,33 @@ func (s *Store) CommittedCommand(hub string, r factory.CommandRequest) (factory.
 	}
 	c, cancel := ctx()
 	defer cancel()
-	done := factory.CommandRequest{Actor: r.Actor, Key: r.Key}
-	err = s.db.pool.QueryRow(c, `SELECT seq, hash, refusal FROM hub_commands
+	done := factory.CommandRequest{Hub: r.Hub, Actor: r.Actor, Key: r.Key}
+	var reply []byte
+	err = s.db.pool.QueryRow(c, `SELECT seq, hash, refusal, reply FROM hub_commands
 		WHERE factory = $1 AND actor = $2 AND key = $3 AND committed > now() - make_interval(secs => $4)`,
-		id, r.Actor, r.Key, factory.CommandWindow.Seconds()).Scan(&done.Committed.Seq, &done.Committed.Hash, &done.Refusal)
+		id, r.Actor, r.Key, factory.CommandWindow.Seconds()).Scan(&done.Committed.Seq, &done.Committed.Hash, &done.Refusal, &reply)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, false, nil
 	}
 	if err != nil {
 		return r, false, s.db.fail("read the command record of factory "+id, err)
 	}
+	done.Reply = reply
 	return done, true, nil
+}
+
+func (s *Store) KeepReply(r factory.CommandRequest) error {
+	id, err := s.ready()
+	if err != nil {
+		return err
+	}
+	c, cancel := ctx()
+	defer cancel()
+	if _, err := s.db.pool.Exec(c, `UPDATE hub_commands SET reply = $4 WHERE factory = $1 AND actor = $2 AND key = $3 AND seq = $5`,
+		id, r.Actor, r.Key, []byte(r.Reply), r.Committed.Seq); err != nil {
+		return s.db.fail("keep the reply of a command of factory "+id, err)
+	}
+	return nil
 }
 
 func (s *Store) CommitCommand(hub string, r factory.CommandRequest, first bool, expected factory.Head, events []factory.Event, state *factory.State) error {
