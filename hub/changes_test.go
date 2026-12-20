@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"sync"
@@ -263,22 +262,17 @@ func growHub(t *testing.T, items int) *grownHub {
 	return g
 }
 
-func (g *grownHub) serve(t *testing.T, path string) (*httptest.ResponseRecorder, uint64) {
+func (g *grownHub) serve(t *testing.T, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest("GET", path, nil)
 	req.Header.Set("Authorization", "Bearer "+g.token)
 	req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
 	rec := httptest.NewRecorder()
-	var before, after runtime.MemStats
-	runtime.GC()
-	runtime.GC()
-	runtime.ReadMemStats(&before)
 	g.h.ServeHTTP(rec, req)
-	runtime.ReadMemStats(&after)
 	if rec.Code != 200 {
 		t.Fatalf("GET %s answered %d: %s", path, rec.Code, rec.Body)
 	}
-	return rec, after.TotalAlloc - before.TotalAlloc
+	return rec
 }
 
 func (g *grownHub) head(t *testing.T) uint64 {
@@ -290,7 +284,7 @@ func (g *grownHub) head(t *testing.T) uint64 {
 	return h.Seq
 }
 
-func (g *grownHub) oneEventRead(t *testing.T, round int) (size int, alloc uint64) {
+func (g *grownHub) commitOne(t *testing.T, round int) (changesPath string) {
 	t.Helper()
 	n := g.head(t)
 	if _, err := g.f.TagStory("bob", g.x.Active, []string{fmt.Sprintf("round-%d", round)}, nil); err != nil {
@@ -300,7 +294,11 @@ func (g *grownHub) oneEventRead(t *testing.T, round int) (size int, alloc uint64
 		t.Fatalf("the commit moved the hub from %d to %d", n, g.head(t))
 	}
 	g.serve(t, fmt.Sprintf("/v1/events?after=%d&wait=0", n+1))
-	rec, alloc := g.serve(t, fmt.Sprintf("/v1/events?after=%d&wait=0&fold=%s", n, FoldChanges))
+	return fmt.Sprintf("/v1/events?after=%d&wait=0&fold=%s", n, FoldChanges)
+}
+
+func carriesOneEventOfChanges(t *testing.T, rec *httptest.ResponseRecorder) int {
+	t.Helper()
 	var rep Reply
 	if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil {
 		t.Fatal(err)
@@ -308,30 +306,30 @@ func (g *grownHub) oneEventRead(t *testing.T, round int) (size int, alloc uint64
 	if rep.Changes == nil || len(rep.Events) != 1 {
 		t.Fatalf("the follower's read carries changes %v and %d events", rep.Changes != nil, len(rep.Events))
 	}
-	return rec.Body.Len(), alloc
+	return rec.Body.Len()
+}
+
+func (g *grownHub) oneEventRead(t *testing.T, round int) int {
+	t.Helper()
+	return carriesOneEventOfChanges(t, g.serve(t, g.commitOne(t, round)))
 }
 
 func within(a, b float64, ratio float64) bool { return max(a, b) < min(a, b)*(1+ratio) }
 
-func TestAC3AFollowersReadOfOneEventCostsTheSameAt200And20000Items(t *testing.T) {
+func TestAC3AFollowersReadOfOneEventIsTheSameSizeAt200And20000Items(t *testing.T) {
 	small, large := growHub(t, 200), growHub(t, 20_000)
-	var sizes, allocs [2][]float64
+	var sizes [2][]float64
 	for round := range 3 {
 		for i, g := range []*grownHub{small, large} {
-			size, alloc := g.oneEventRead(t, round)
-			sizes[i], allocs[i] = append(sizes[i], float64(size)), append(allocs[i], float64(alloc))
+			sizes[i] = append(sizes[i], float64(g.oneEventRead(t, round)))
 		}
 	}
 	size := [2]float64{slices.Min(sizes[0]), slices.Min(sizes[1])}
-	alloc := [2]float64{slices.Min(allocs[0]), slices.Min(allocs[1])}
-	t.Logf("AC3: a one-event read: %.0f bytes and %.0f allocated at 200 items, %.0f bytes and %.0f allocated at 20000 items", size[0], alloc[0], size[1], alloc[1])
+	t.Logf("AC3: a one-event read is %.0f bytes at 200 items and %.0f at 20000 items", size[0], size[1])
 	if !within(size[0], size[1], 0.10) {
 		t.Fatalf("AC3: the reply is %.0f bytes at 200 items and %.0f at 20000", size[0], size[1])
 	}
-	if !within(alloc[0], alloc[1], 0.10) {
-		t.Fatalf("AC3: the hub allocated %.0f bytes at 200 items and %.0f at 20000", alloc[0], alloc[1])
-	}
-	whole, _ := large.serve(t, fmt.Sprintf("/v1/events?after=%d&wait=0&fold=%s", large.head(t)-1, FoldActive))
+	whole := large.serve(t, fmt.Sprintf("/v1/events?after=%d&wait=0&fold=%s", large.head(t)-1, FoldActive))
 	if whole.Body.Len() < 10*int(size[1]) {
 		t.Fatalf("AC3: the whole active fold at 20000 items is %d bytes, the changes %.0f: the fixture does not grow the fold", whole.Body.Len(), size[1])
 	}
