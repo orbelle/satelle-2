@@ -38,7 +38,9 @@ Always from the applied policy revision, read with git show, never from the work
 applied is inert. A session receives the factory's, then its member's (the item's member for a driven session,
 the checkout's for an interactive one). Every driven prompt carries it in one Constitution section, before the
 principles and the skill: the performer's, and the cold prompt of every judge and reviewer-approver, recorded with
-the verdict, so a reviewer judges against what the author worked under. A story never receives another member's
+the verdict, so a reviewer judges against what the author worked under. The kernel's own principles (BDD, Jidoka,
+Kaizen, Kaikaku) follow the constitution in every session context, before the factory's principles; a factory
+principle of the same name is added after the kernel's, never in its place, and satelle validate says so. A story never receives another member's
 constitution. Interactive sessions get the same section from the SessionStart hook, after Satelle's own lines,
 and again after compaction (satelle help hooks); satelle context in a story worktree prints the station context
 with it, as the driven prompt carries it. satelle constitution [--member M] prints exactly that composed text, each
