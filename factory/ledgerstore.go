@@ -308,6 +308,17 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	if r, ok := HostedRetired(s); ok {
 		return nil, fmt.Errorf("%w: it went back to host %s", ErrHostedRetired, r.Host)
 	}
+	if r := f.Request; r != nil && r.Key != "" && r.Committed == (Head{}) {
+		prior, ok, err := committedCommand(store, s.HubID, *r)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			*r = prior
+			r.Replayed = true
+			return nil, ErrReplayed
+		}
+	}
 	if f.DriverEpoch != 0 {
 		if err := s.DriverFence(f.DriverEpoch); err != nil {
 			return nil, err
@@ -377,7 +388,16 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 		keep = true
 		return result, nil
 	}
-	if err := store.Commit(head, events, next); err != nil {
+	if r := f.Request; r != nil && r.Key != "" {
+		done := CommandRequest{Actor: r.Actor, Key: r.Key, Committed: HeadOf(events)}
+		if result != nil {
+			done.Refusal = result.Error()
+		}
+		if err := commitCommand(store, s.HubID, done, r.Committed == (Head{}), head, events, next); err != nil {
+			return nil, err
+		}
+		*r = done
+	} else if err := store.Commit(head, events, next); err != nil {
 		return nil, err
 	}
 	s.Manifest, s.Integrity, s.Seal, s.upgraded, s.marked = next.Manifest, next.Integrity, next.Seal, false, nil

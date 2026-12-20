@@ -44,7 +44,7 @@ func commit() string {
 	return ""
 }
 
-const usage = "usage: satelle-server serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) [--token-files] [--import-auth-files] | satelle-server version\n" +
+const usage = "usage: satelle-server serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) [--drain DURATION] [--token-files] [--import-auth-files] | satelle-server version\n" +
 	"configuration: SATELLE_SERVER_BASE_URL, SATELLE_SERVER_OIDC_ISSUER, SATELLE_SERVER_OIDC_CLIENT_ID, SATELLE_SERVER_OIDC_CLIENT_SECRET,\n" +
 	"SATELLE_SERVER_OIDC_NAMESPACE, SATELLE_SERVER_OWNER_EMAIL, SATELLE_SERVER_OWNER_PRINCIPAL, SATELLE_SERVER_DATABASE_URL (optional: sign-in records in Postgres),\n" +
 	"SATELLE_SERVER_SITE_URL (optional: the public site the signed-out page links), SATELLE_SERVER_FACTORY (optional: the factory's slug in /f/<slug>),\n" +
@@ -85,11 +85,12 @@ func serve(ctx context.Context, args, environ []string, getenv func(string) stri
 	cert := fs.String("tls-cert", "", "TLS certificate")
 	key := fs.String("tls-key", "", "TLS private key")
 	tokenFiles := fs.Bool("token-files", false, "also accept the volume's hub token files (transition, break-glass)")
+	drain := fs.Duration("drain", hub.DefaultDrain, "how long a stopping server finishes the requests in flight")
 	importAuth := fs.Bool("import-auth-files", false, "copy the volume's auth/ files into SATELLE_SERVER_DATABASE_URL once")
-	if fs.Parse(args) != nil || fs.NArg() != 0 {
+	if fs.Parse(args) != nil || fs.NArg() != 0 || *drain <= 0 {
 		return errors.New(usage)
 	}
-	l := hub.Listen{Addr: *addr, BehindProxy: *proxy, Cert: *cert, Key: *key}
+	l := hub.Listen{Addr: *addr, BehindProxy: *proxy, Cert: *cert, Key: *key, Drain: *drain}
 	if err := l.Check(); err != nil {
 		return err
 	}

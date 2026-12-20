@@ -96,6 +96,8 @@ type Reply struct {
 	Digest       string         `json:"digest,omitempty"`
 	Blobs        []BlobRef      `json:"blobs,omitempty"`
 	Observations *ObserveReport `json:"observations,omitempty"`
+	Committed    *Head          `json:"committed,omitempty"`
+	Replayed     bool           `json:"replayed,omitempty"`
 	Error        string         `json:"error,omitempty"`
 	Now          int64          `json:"now,omitempty"`
 }

@@ -320,7 +320,15 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(403, "hub retire is a person's act: it needs the owner's own sign-in")
 			return
 		}
+		key := r.Header.Get(IdempotencyKey)
+		if !validCommandKey(key) {
+			respond(400, fmt.Sprintf("%s must be 1 to 128 letters, digits, '-' or '_'", IdempotencyKey))
+			return
+		}
 		f := *h.Factory
+		if key != "" {
+			f.Request = &factory.CommandRequest{Actor: actor, Key: key}
+		}
 		f.Guard = func(current *factory.State) error {
 			if now, nowScope, err := AuthenticateScoped(auth, token); err != nil || now != actor || (nowScope == nil) != (scope == nil) {
 				return errors.New("hub token revoked")
@@ -406,6 +414,22 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			result.Applied = &report
 		} else {
 			result, err = c.Apply(f, actor)
+		}
+		if f.Request != nil && f.Request.Committed != (factory.Head{}) {
+			rep.Committed, rep.Replayed = &Head{f.Request.Committed.Seq, f.Request.Committed.Hash}, f.Request.Replayed
+		}
+		if errors.Is(err, factory.ErrReplayed) {
+			if s, err = watch.current(); err != nil {
+				respond(503, err.Error())
+				return
+			}
+			rep.Position, rep.Integrity = At(s), watch.integrity(s, proto)
+			rep.Result = &Result{Warning: factory.ErrReplayed.Error()}
+			if f.Request.Refusal != "" {
+				respond(409, f.Request.Refusal)
+				return
+			}
+			break
 		}
 		if errors.Is(err, blobstore.ErrUnavailable) {
 			respond(503, ErrBlobStore.Error())
@@ -508,4 +532,18 @@ func driverAct(c Command) string {
 		return c.Op
 	}
 	return fmt.Sprintf("%s at driver epoch %d", c.Op, c.DriverEpoch)
+}
+
+const IdempotencyKey = "Idempotency-Key"
+
+func validCommandKey(key string) bool {
+	if len(key) > 128 {
+		return false
+	}
+	for _, r := range key {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
 }
