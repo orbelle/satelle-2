@@ -39,11 +39,18 @@ func pendingShip() kernel.Flow {
 
 func newPendingFixture(t *testing.T, flows ...kernel.Flow) *pendingFixture {
 	t.Helper()
+	x := newPendingFixtureOf(t, map[string]kernel.Gate{"inside": {Kind: "check", Builtin: "scope"}, "look": {Kind: "judge"}}, flows...)
+	x.proc.Gates = map[string]kernel.Gate{"inside": {Kind: "check", Builtin: "scope", Timeout: "5m"}, "look": {Kind: "judge"}}
+	return x
+}
+
+func newPendingFixtureOf(t *testing.T, gates map[string]kernel.Gate, flows ...kernel.Flow) *pendingFixture {
+	t.Helper()
 	x := &pendingFixture{t: t, f: ownedLedger(t), clock: time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)}
 	x.f.Clock = func() time.Time { return x.clock }
 	x.proc = process(append([]kernel.Flow{pendingCode()}, flows...)...)
 	x.proc.Members["self"] = kernel.Member{Commands: map[string]string{"land": "true"}}
-	x.proc.Gates = map[string]kernel.Gate{"inside": {Kind: "check", Builtin: "scope"}, "look": {Kind: "judge"}}
+	x.proc.Gates = gates
 	if _, err := x.f.ApplyPolicy("bob", "", source(x.proc, polA, nil)); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +197,7 @@ func TestAC1AnApplyStationThatMeetsWaitingStoriesRecordsAPendingApply(t *testing
 	}
 }
 
-func TestAC2ThePendingApplyWaitsOnlyForPresentationsMadeBeforeItAndRecordsTheWait(t *testing.T) {
+func TestAC2ThePendingApplyNamesOnlyRunsDueBeforeItPausesEveryChangedRunAndRecordsTheWait(t *testing.T) {
 	x := newPendingFixture(t)
 	one, two := x.present("one"), x.present("two")
 	if _, err := x.apply(tipC, true); err != nil {
@@ -198,14 +205,9 @@ func TestAC2ThePendingApplyWaitsOnlyForPresentationsMadeBeforeItAndRecordsTheWai
 	}
 	later := x.present("later")
 	s := x.state()
-	if !slices.Equal(s.ApplyBlockers(), sortedIDs(one, two)) || s.GateRunAllowed(later) || !s.GateRunAllowed(one) {
+	if !slices.Equal(s.ApplyBlockers(), sortedIDs(one, two)) || s.GateRunAllowed(later) || s.GateRunAllowed(one) || s.GateRunAllowed(two) {
 		t.Fatalf("blockers %v; later may run gates: %v", s.ApplyBlockers(), s.GateRunAllowed(later))
 	}
-	x.pass(one, polA)
-	if _, err := x.f.ApplyPending(source(x.proc, tipC, nil)); err == nil || !strings.Contains(err.Error(), two) || strings.Contains(err.Error(), later) {
-		t.Fatalf("applied with %s still waiting: %v", two, err)
-	}
-	x.pass(two, polA)
 	x.clock = x.clock.Add(7 * time.Minute)
 	rep, err := x.f.ApplyPending(source(x.proc, tipC, nil))
 	if err != nil || rep.Revision != tipC || rep.WaitedMS != (7*time.Minute).Milliseconds() {
@@ -363,16 +365,12 @@ func TestAC5AParkedPresentationAtAGatedRebaseStationIsRepresentedForItsGates(t *
 	}
 }
 
-func TestAC2APendingApplyStillInTheWayOrUnreadableIsNotRefused(t *testing.T) {
+func TestAC2APendingApplyWhoseSourceIsUnreadableIsNotRefused(t *testing.T) {
 	x := newPendingFixture(t)
-	id := x.present("waiting")
+	x.present("waiting")
 	if _, err := x.apply(tipC, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := x.f.ApplyPending(source(x.proc, tipC, nil)); err == nil || errors.Is(err, ErrPendingRefused) || !strings.Contains(err.Error(), id) {
-		t.Fatalf("a pending apply still in the way: %v", err)
-	}
-	x.pass(id, polA)
 	unreadable := func(kernel.Authority, string) (kernel.Process, string, error) {
 		return kernel.Process{}, "", errors.New("fetch failed")
 	}
