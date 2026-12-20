@@ -665,8 +665,17 @@ volume for the record of the factory:
   person who approved it holds role owner there. `/v1/grants` and
   `/v1/members` of a factory list only its own principals, and
   `satelle hub members rm` is refused (a binding serves every factory).
-  With several factories, `/f` lists every factory the account is a
-  member of, loading each.
+  With several factories, `/f`, the sign-in's list of a person's
+  factories and device approval read each factory's principals from its
+  head row (Postgres extracts the authority from the sealed state, read
+  again only once the head moves) and load no factory's chain; a factory is
+  loaded only by a request to its own `/f/<factory>` pages or hub.
+  The ledger's connection pool, shared by every factory, is pgx's default
+  for one factory and, for several, two connections a factory and two more,
+  at most 24 (or pgx's default, if larger), sized at start; a factory added
+  while the server runs is served without a restart, but the pool is
+  resized only at the next start. A non-default factory's intake failures
+  are logged against it.
 - **Commands.** Each command is a compare-and-append on the factory's head:
   satelle-server runs the kernel's transaction on the full state (every event
   included) and, in one Postgres transaction, inserts the new events after

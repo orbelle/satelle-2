@@ -70,6 +70,9 @@ type factorySet struct {
 	listed time.Time
 	built  map[string]*served
 
+	authMu      sync.Mutex
+	authorities map[string]headAuthority
+
 	// loading serialises first loads, so that each one's heap is measured
 	// with no other load beside it.
 	loading sync.Mutex
@@ -268,7 +271,7 @@ func (s *factorySet) load(sv *served) error {
 		Grants:     factoryGrants{FactoryGrants: auth.FactoryGrants{Store: s.store, Factory: pages.factory}, authority: ledger},
 		Members:    factoryMembers{Members: auth.Members{Store: s.store, Page: s.base + auth.InvitePath}, authority: ledger},
 		CheckBlobs: f.Blobs != nil,
-		Intake:     runIntake,
+		Intake:     loggedIntake(s.logger.Printf, sv.slug, runIntake),
 		Features:   []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
 		Storage:    hub.Storage{Ledger: hub.StorePostgres, Blobs: hub.StoreVolume},
 		Changes:    func() <-chan struct{} { return s.listener.Changed(sv.id) },
@@ -358,22 +361,112 @@ func (s *factorySet) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// each calls fn on every factory, the default first, loading each, until
-// fn stops it or fails.
-func (s *factorySet) each(fn func(*served) (bool, error)) error {
-	for _, id := range s.ids() {
-		sv, err := s.lookup(id)
-		if err != nil {
-			return err
-		}
-		if stop, err := fn(sv); err != nil || stop {
-			return err
-		}
-	}
-	return nil
+// factoryRow is a factory's principals as its head row holds them.
+type factoryRow struct {
+	id, slug  string
+	authority kernel.Authority
 }
 
-// list is /f: every factory the signed-in account is a member of.
+// headAuthority is a factory's authority read from its head row at seq.
+type headAuthority struct {
+	seq       uint64
+	authority kernel.Authority
+}
+
+// rowAuthorities is every factory's principals and roles, the default
+// first, read from the head rows: Postgres extracts the authority from the
+// sealed state, a factory's is read again only once its head has moved, and
+// no factory's chain is loaded. The /f page, the sign-in's factory list and
+// device approval decide from these, so they cost a small row per factory,
+// not its chain (sto_5a4b199a). Each factory still verifies its own chain
+// when a request first addresses it, and decides access from that.
+func (s *factorySet) rowAuthorities() ([]factoryRow, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	heads, err := s.db.Heads(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := s.ids()
+	for id := range heads {
+		if !slices.Contains(ids, id) {
+			if err := s.relist(); err != nil {
+				return nil, err
+			}
+			ids = s.ids()
+			break
+		}
+	}
+	out := make([]factoryRow, 0, len(ids))
+	for _, id := range ids {
+		seq, ok := heads[id]
+		if !ok {
+			continue
+		}
+		s.authMu.Lock()
+		cached, hit := s.authorities[id]
+		s.authMu.Unlock()
+		if !hit || cached.seq != seq {
+			at, a, err := s.db.Authority(ctx, id)
+			if errors.Is(err, ledgerpg.ErrNoLedger) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			cached = headAuthority{seq: at, authority: a}
+			s.authMu.Lock()
+			s.authorities[id] = cached
+			s.authMu.Unlock()
+		}
+		out = append(out, factoryRow{id: id, slug: s.slugOf(id), authority: cached.authority})
+	}
+	return out, nil
+}
+
+// slugOf is the slug a factory's pages are named by.
+func (s *factorySet) slugOf(id string) string {
+	if id == s.defaultID() {
+		if slug := s.defSlug.Load(); slug != nil {
+			return *slug
+		}
+		if s.cfg.Factory != "" {
+			return s.cfg.Factory
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, f := range s.rows {
+		if f.ID == id {
+			return Slug(f.Name)
+		}
+	}
+	return id
+}
+
+// loaded is factory id when this process has loaded it.
+func (s *factorySet) loaded(id string) (*served, bool) {
+	if id == s.defaultID() {
+		return s.def, s.def != nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sv := s.built[id]
+	return sv, sv != nil && sv.ready.Load()
+}
+
+// boundPrincipal is the principal account is bound to ("" for none).
+func (s *factorySet) boundPrincipal(account string) (string, error) {
+	b, ok, err := s.store.Binding(account)
+	if err != nil || !ok {
+		return "", err
+	}
+	return b.Principal, nil
+}
+
+// list is /f: every factory the signed-in account is a member of. A loaded
+// factory shows its counts; one not loaded is listed from its head row and
+// is not loaded to list it.
 func (s *factorySet) list(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !getOnly(w, r) {
@@ -385,30 +478,72 @@ func (s *factorySet) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := web.FactoriesView{SignedIn: true}
-	err := s.each(func(sv *served) (bool, error) {
-		link, ok, err := sv.pages.link(account)
-		if ok {
-			view.Principal = link.Principal
-			view.Factories = append(view.Factories, link)
-		}
-		return false, err
-	})
+	links, err := s.links(account)
 	if err != nil {
 		s.def.pages.unavailable(w, err)
 		return
 	}
+	for _, link := range links {
+		view.Principal = link.Principal
+		view.Factories = append(view.Factories, link)
+	}
 	web.Factories(w, http.StatusOK, view)
 }
 
-// personFactories is every factory where account is bound to a person.
+func (s *factorySet) links(account string) ([]web.FactoryLink, error) {
+	rows, err := s.rowAuthorities()
+	if err != nil {
+		return nil, err
+	}
+	principal, err := s.boundPrincipal(account)
+	if err != nil || principal == "" {
+		return nil, err
+	}
+	var out []web.FactoryLink
+	for _, row := range rows {
+		if sv, ok := s.loaded(row.id); ok {
+			link, member, err := sv.pages.link(account)
+			if err != nil {
+				return nil, err
+			}
+			if member {
+				out = append(out, link)
+			}
+			continue
+		}
+		if p, ok := row.authority[principal]; ok {
+			out = append(out, web.FactoryLink{Slug: row.slug, Href: web.FactoryPath(row.slug), Principal: principal, Roles: roles(p)})
+		}
+	}
+	return out, nil
+}
+
+// personFactories is every factory where account is bound to a person,
+// from the head rows: no factory is loaded to answer it.
 func (s *factorySet) personFactories(account string) ([]string, error) {
+	rows, err := s.rowAuthorities()
+	if err != nil {
+		return nil, err
+	}
+	principal, err := s.boundPrincipal(account)
+	if err != nil || principal == "" {
+		return nil, err
+	}
 	var out []string
-	err := s.each(func(sv *served) (bool, error) {
-		got, err := sv.pages.personFactories(account)
-		out = append(out, got...)
-		return false, err
-	})
-	return out, err
+	for _, row := range rows {
+		if row.id == s.defaultID() {
+			got, err := s.def.pages.personFactories(account)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, got...)
+			continue
+		}
+		if p, ok := row.authority[principal]; ok && p.Person {
+			out = append(out, row.slug)
+		}
+	}
+	return out, nil
 }
 
 // reach is the MCP's place in the factory named slug.
@@ -439,40 +574,20 @@ func (s *factorySet) resource(resource string) (auth.Served, bool) {
 
 // approveAgent allows an owner's approval of a device for the agent
 // principal target when some factory holds target as an agent and approver
-// with role owner: the factories already loaded first, then the others.
+// as a person with role owner, read from the head rows: no factory is
+// loaded to decide it. Each factory checks the approver again, against its
+// verified ledger, whenever the grant is presented to it (factoryAuth).
 func (s *factorySet) approveAgent(approver, target string) error {
+	rows, err := s.rowAuthorities()
+	if err != nil {
+		return errors.New("the factories' ledgers are not available")
+	}
 	found := false
-	check := func(sv *served) (bool, error) {
-		a, err := authorityOf(sv.f)()
-		if err != nil {
-			return false, nil
-		}
+	for _, row := range rows {
+		a := row.authority
 		p, ok := a[target]
 		found = found || ok
 		if ok && !p.Person && a[approver].Person && kernel.Require(a, approver, "owner") == nil {
-			return true, nil
-		}
-		return false, nil
-	}
-	loaded := s.Loaded()
-	for _, id := range loaded {
-		sv, err := s.lookup(id)
-		if err != nil {
-			continue
-		}
-		if ok, _ := check(sv); ok {
-			return nil
-		}
-	}
-	for _, id := range s.ids() {
-		if slices.Contains(loaded, id) {
-			continue
-		}
-		sv, err := s.lookup(id)
-		if err != nil {
-			continue
-		}
-		if ok, _ := check(sv); ok {
 			return nil
 		}
 	}
@@ -603,4 +718,18 @@ func (m factoryMembers) RemoveMember(string) (hub.Member, error) {
 
 func runIntake(ctx context.Context, f *factory.Factory, id string) error {
 	return intake.Run(ctx, f, id)
+}
+
+// loggedIntake is run, logging its failure against the factory, so that an
+// intake failure in a factory besides the default is never lost: the
+// default's hub logs its own (sto_5a4b199a, after d590ab1f's hub.Server
+// Logf; until then this is the only log of either).
+func loggedIntake(logf func(string, ...any), slug string, run func(context.Context, *factory.Factory, string) error) func(context.Context, *factory.Factory, string) error {
+	return func(ctx context.Context, f *factory.Factory, id string) error {
+		err := run(ctx, f, id)
+		if err != nil {
+			logf("factory %s: intake checks of %s: %v", slug, id, err)
+		}
+		return err
+	}
 }

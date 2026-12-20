@@ -24,6 +24,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/blobstore/s3store"
 	"github.com/orbelle/satelle/v2/factory"
@@ -628,7 +630,8 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	a := &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn, heap: defaultHeap}
 	if pgStore != nil {
 		a.set = &factorySet{db: ledgerDB, listener: listener, metrics: measured, logger: logger, cfg: cfg, base: base, store: store,
-			bucket: bucket, several: several, defStore: pgStore, rows: factories, listed: time.Now(), built: map[string]*served{}}
+			bucket: bucket, several: several, defStore: pgStore, rows: factories, listed: time.Now(), built: map[string]*served{},
+			authorities: map[string]headAuthority{}}
 		a.set.def = &served{f: f, v1: a.v1, pages: pages}
 		a.set.def.ready.Store(true)
 		srv.factories = a.set
@@ -652,6 +655,22 @@ func openBucket(cfg Config, spool string) (blobstore.Store, error) {
 	return store, nil
 }
 
+// MaxLedgerConns bounds the ledger pool of a database holding several
+// factories, whatever their number, inside the Postgres plan's connection
+// limit (each machine also holds the sign-in pool).
+const MaxLedgerConns = 24
+
+// ledgerPoolSize is the ledger pool for n factories: pgx's default (base)
+// for one, so a single-factory deployment is unchanged; for several, two
+// connections a factory and two for reads, never below base and never above
+// MaxLedgerConns (or base, if larger).
+func ledgerPoolSize(n int, base int32) int32 {
+	if n <= 1 {
+		return base
+	}
+	return min(max(base, int32(2*n+2)), max(base, MaxLedgerConns))
+}
+
 // openLedger opens the ledger database of cfg.DatabaseURL, migrating its
 // schema, and lists its factories, the default first: every one is served,
 // the default at the bare /v1/ and each at /f/<factory>/v1/
@@ -667,6 +686,18 @@ func openLedger(cfg Config, logger *log.Logger) (*ledgerpg.DB, []ledgerpg.Factor
 	if err != nil {
 		db.Close()
 		return nil, nil, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
+	}
+	if base := db.PoolUse().Max; ledgerPoolSize(len(factories), base) > base {
+		// Every factory shares the one pool, and a command holds two of its
+		// connections (the factory's session lock and its commit): size it
+		// to the factories served, bounded, so one factory's commands do
+		// not queue another's on Acquire (sto_5a4b199a).
+		size := ledgerPoolSize(len(factories), base)
+		db.Close()
+		if db, err = ledgerpg.Open(ctx, cfg.DatabaseURL, nil, metrics.TracePostgres, func(c *pgxpool.Config) { c.MaxConns = size }); err != nil {
+			return nil, nil, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
+		}
+		logger.Printf("ledger pool: %d connections for %d factories (pgx's default %d, at most %d)", size, len(factories), base, MaxLedgerConns)
 	}
 	if len(factories) > 1 {
 		i := 0

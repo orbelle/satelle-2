@@ -3,8 +3,11 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -122,6 +125,10 @@ func TestManyFactoriesServedAC1(t *testing.T) {
 	}
 	if _, ok := e.srv.Metrics.FactoryHeap(m.mill); !ok {
 		t.Fatal("AC1: mill's heap is not measured on its first load")
+	}
+	// The ledger pool is sized to the three factories served.
+	if got, want := e.srv.LedgerPoolMax(), server.LedgerPoolSize(3, pgxDefaultConns()); got != want || got < 8 {
+		t.Fatalf("AC1: the ledger pool holds %d connections for three factories, want %d (at least 8)", got, want)
 	}
 	if _, ok := e.srv.Metrics.FactoryHeap(m.kiln); ok {
 		t.Fatal("AC1: kiln's heap is measured before it was addressed")
@@ -313,6 +320,9 @@ func TestOneFactoryUnchangedAC4(t *testing.T) {
 	if got := e.srv.LoadedFactories(); !slices.Equal(got, []string{id}) {
 		t.Fatalf("AC4: loaded %v", got)
 	}
+	if got := e.srv.LedgerPoolMax(); got != pgxDefaultConns() {
+		t.Fatalf("AC4: a one-factory deployment's ledger pool is %d connections, pgx's default is %d", got, pgxDefaultConns())
+	}
 	if _, ok := e.srv.Metrics.FactoryHeap(id); !ok {
 		t.Fatal("AC4: the default factory's heap is not measured")
 	}
@@ -320,5 +330,104 @@ func TestOneFactoryUnchangedAC4(t *testing.T) {
 	e.srv.Metrics.Write(&b)
 	if !strings.Contains(b.String(), "satelle_factory_heap_bytes{factory=\""+id+"\"}") {
 		t.Fatalf("AC4: /metrics has no heap for the factory:\n%s", b.String())
+	}
+}
+
+// pgxDefaultConns is pgxpool's own pool size: the larger of 4 and the CPUs.
+func pgxDefaultConns() int32 { return int32(max(4, runtime.NumCPU())) }
+
+// The /f page, the sign-in's factory list and device approval read each
+// factory's principals from its head row: answering them loads no factory's
+// chain, so ten factories are not pulled into memory by one page view. A
+// factory's row is read again once its head moves.
+func TestManyFactoriesListedWithoutLoadingChains(t *testing.T) {
+	m := newManyFactories(t)
+	e := m.e
+	onlyDefault := func(when string) {
+		t.Helper()
+		if got := e.srv.LoadedFactories(); !slices.Equal(got, []string{m.press}) {
+			t.Fatalf("%s loaded %v; only the default %s should be", when, got, m.press)
+		}
+	}
+	session := e.session(bob)
+	resp, body := e.get("/f", nil, session)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/f: %s", resp.Status)
+	}
+	for _, slug := range []string{"press", "mill", "kiln"} {
+		if !strings.Contains(body, "/f/"+slug) {
+			t.Fatalf("/f does not list %s:\n%s", slug, body)
+		}
+	}
+	onlyDefault("the /f page")
+
+	got, err := e.srv.PersonFactories(auth.AccountKey(namespace, bob.Subject))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"kiln", "mill", "press"}) {
+		t.Fatalf("the sign-in's factories of bob: %v", got)
+	}
+	onlyDefault("the sign-in's factory list")
+
+	// bob owns press, which holds the agent worker: approved from the rows.
+	e.deviceToken("worker")
+	// kiln alone holds kilnbot, and bob is no owner of kiln.
+	db, err := ledgerpg.Open(t.Context(), m.u, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	kiln := &factory.Factory{Store: db.Store(m.kiln)}
+	if err := kiln.AddPrincipal("zed", "kilnbot", kernel.Principal{Roles: []string{"worker"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, code := e.deviceRequest("kilnbot", "nuc-kilnbot")
+	if status, body := e.decide(e.session(bob), code, "approve"); !strings.Contains(body, "only a person with role owner") {
+		t.Fatalf("bob approved a device for kiln's agent: %d %s", status, body)
+	}
+	_, code = e.deviceRequest("ghost", "nuc-ghost")
+	if status, body := e.decide(e.session(bob), code, "approve"); !strings.Contains(body, "not on the ledger of any factory") {
+		t.Fatalf("bob approved a device for a principal of no factory: %d %s", status, body)
+	}
+	onlyDefault("device approval")
+
+	// mill gains the agent smith: its head moved, so its row is read again
+	// and bob, mill's owner, approves a device for smith.
+	mill := &factory.Factory{Store: db.Store(m.mill)}
+	if err := mill.AddPrincipal("bob", "smith", kernel.Principal{Roles: []string{"worker"}}); err != nil {
+		t.Fatal(err)
+	}
+	e.deviceToken("smith")
+	onlyDefault("device approval after a head moved")
+}
+
+func TestLedgerPoolSize(t *testing.T) {
+	for _, c := range []struct {
+		n          int
+		base, want int32
+	}{{0, 4, 4}, {1, 4, 4}, {1, 16, 16}, {2, 4, 6}, {3, 4, 8}, {10, 4, 22}, {50, 4, server.MaxLedgerConns}, {3, 16, 16}, {50, 32, 32}} {
+		if got := server.LedgerPoolSize(c.n, c.base); got != c.want {
+			t.Errorf("%d factories over pgx's %d: %d connections, want %d", c.n, c.base, got, c.want)
+		}
+	}
+}
+
+// A failing intake of a factory besides the default is logged against that
+// factory, not lost.
+func TestIntakeFailureIsLogged(t *testing.T) {
+	var lines []string
+	logf := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+	fail := server.LoggedIntake(logf, "mill", func(context.Context, *factory.Factory, string) error { return errors.New("checks pending") })
+	if err := fail(t.Context(), nil, "sto_1"); err == nil {
+		t.Fatal("the failure was swallowed")
+	}
+	pass := server.LoggedIntake(logf, "mill", func(context.Context, *factory.Factory, string) error { return nil })
+	if err := pass(t.Context(), nil, "sto_2"); err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], "mill") || !strings.Contains(lines[0], "sto_1") || !strings.Contains(lines[0], "checks pending") {
+		t.Fatalf("logged %q", lines)
 	}
 }
