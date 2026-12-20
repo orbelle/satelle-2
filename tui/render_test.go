@@ -478,7 +478,7 @@ func TestAC1AC3TheSideBySideAgentsLayoutKeepsTheFlashingBannerAndTheAmberHub(t *
 	f := frame.Frame{Factory: "press", Mode: "observe", View: "all", Hub: frame.Hub{OK: true, SlowMedianMS: 3240},
 		Stopped: &factory.StoppedSpell{Since: "2026-12-18T09:02:00Z", Reason: "the driver lost and re-claimed its lease 3 times in 10m0s",
 			Stopped: factory.StoppedWork{Sessions: 1, Reviews: 2, Trains: 1}},
-		Agents: []frame.Agent{{Agent: "claude", State: frame.AgentAvailable}, {Agent: "gemini", State: frame.AgentAvailable}}}
+		Agents: []frame.Agent{{Agent: "claude", State: frame.AgentCooling}, {Agent: "gemini", State: frame.AgentAvailable}}}
 	for _, width := range []int{panelWidth, 160} {
 		lines, _ := draw(f, View{Full: true}, width, 0, true)
 		if !strings.Contains(lines[0], "agents") && !strings.Contains(strings.Join(lines[:4], "\n"), "claude") {

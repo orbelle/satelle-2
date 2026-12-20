@@ -211,15 +211,17 @@ func (p Pending) Lines(width int) []string {
 	return append(lines, line)
 }
 
-// Flow is the open count (every story neither done nor cancelled, parked
-// ones included) against the applied limit (0: none), and the story files
-// an agent's story new deferred that are still waiting, oldest first.
+// Flow is the unstarted count (stories in the inbox or queued at their
+// workflow's start station) against the applied limit (0: none), the
+// stories an agent raised over the limit that wait for a person, and the
+// story files an earlier limit deferred that are still waiting, oldest first.
 type Flow struct {
-	Open     int                     `json:"open"`
-	Limit    int                     `json:"limit,omitempty"`
-	Deferred []factory.DeferredStory `json:"deferred"`
-	Window   string                  `json:"flake_window,omitempty"`
-	Flakes   []factory.FlakeCount    `json:"flakes,omitempty"`
+	Open           int                      `json:"open"`
+	Limit          int                      `json:"limit,omitempty"`
+	AwaitingPerson []factory.AwaitingPerson `json:"awaiting_person"`
+	Deferred       []factory.DeferredStory  `json:"deferred"`
+	Window         string                   `json:"flake_window,omitempty"`
+	Flakes         []factory.FlakeCount     `json:"flakes,omitempty"`
 	factory.OpenWork
 	VelocityWindow string              `json:"window,omitempty"`
 	Velocity       *factory.Period     `json:"velocity,omitempty"`
@@ -233,13 +235,16 @@ func FlowOf(s *factory.State, now time.Time) *Flow {
 	flakes := s.Flakes(now, window)
 	velocity, velocityText := s.FlowWindow()
 	stale, staleText := s.StaleAgeLimit()
-	limit, deferred := s.OpenLimit(), s.DeferredStories()
-	if limit <= 0 && len(deferred) == 0 && len(flakes) == 0 && velocity <= 0 && stale <= 0 {
+	limit, deferred, awaiting := s.OpenLimit(), s.DeferredStories(), s.AwaitingPersonStories()
+	if limit <= 0 && len(deferred) == 0 && len(awaiting) == 0 && len(flakes) == 0 && velocity <= 0 && stale <= 0 {
 		return nil
 	}
-	fl := &Flow{Open: s.OpenStories(), Limit: limit, Deferred: deferred, OpenWork: s.OpenWork(now)}
+	fl := &Flow{Open: s.UnstartedStories(), Limit: limit, AwaitingPerson: awaiting, Deferred: deferred, OpenWork: s.OpenWork(now)}
 	if fl.Deferred == nil {
 		fl.Deferred = []factory.DeferredStory{}
+	}
+	if fl.AwaitingPerson == nil {
+		fl.AwaitingPerson = []factory.AwaitingPerson{}
 	}
 	if len(flakes) > 0 {
 		fl.Window, fl.Flakes = windowText, flakes

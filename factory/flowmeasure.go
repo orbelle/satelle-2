@@ -207,7 +207,7 @@ func (s *State) inBacklog(it *Item) bool {
 }
 
 func (s *State) OpenWork(now time.Time) OpenWork {
-	w := OpenWork{Open: s.OpenStories(), Limit: s.OpenLimit()}
+	w := OpenWork{Open: s.UnstartedStories(), Limit: s.OpenLimit()}
 	times := s.storyTimes()
 	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 		it := s.Items[id]

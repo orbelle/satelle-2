@@ -27,7 +27,7 @@ func TestAC4VelocityOpenWorkAndOldestFromAFixedLedger(t *testing.T) {
 		t.Fatalf("AC4: median raise to done %v %q", p.MedianToDoneSeconds, p.MedianToDone)
 	}
 	w := s.OpenWork(fixedNow)
-	if w.Open != 3 || w.Limit != 50 || w.Active != 2 || w.Backlog != 1 {
+	if w.Open != 1 || w.Limit != 50 || w.Active != 2 || w.Backlog != 1 {
 		t.Fatalf("AC4: open work %+v", w)
 	}
 	if w.OldestActive == nil || w.OldestActive.ID != "sto_f" || w.OldestActive.Age != "14d0h" ||

@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-const approvedSpecSHA256 = "ee4ba93fe72dc6b6b2987369c898cd3c95a1cce14cc95592a1ac99a39ef42fb2"
+const approvedSpecSHA256 = "a1e8bb6c09a6401ea1d932c1840f564e1838d527cee68fcb6176fa3180f60d60"
 
 var specSections = []string{"Kernel", "BDD", "Jidoka", "Kaizen", "Kaikaku", "Delivery", "Durable workers", "How Satelle is written", "Improving on v1"}
 
@@ -54,7 +54,7 @@ func TestAC2DocsHoldOnlyTheSpecificationAndOperatorGuides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := append([]string{"SPEC.md"}, operatorGuides...)
+	want := append([]string{"SPEC.md", "SPEC-tests.md", "spec_test.go"}, operatorGuides...)
 	slices.Sort(want)
 	var got []string
 	for _, e := range entries {

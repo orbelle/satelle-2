@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,71 +83,54 @@ func statusOf(t *testing.T, f *factory.Factory, project string) (string, map[str
 	return strings.Join(tui.Status(fr, 120), "\n"), j
 }
 
-// AC2, AC3 and AC5 through the commands: status and status --json show the
-// open count against the limit; an agent's story new at the limit exits
-// refused naming both, records flow.deferred and leaves its file unchanged;
-// once a story is cancelled below the limit, status lists the deferred file
-// and story new FILE raises it.
-func TestOpenLimitCommands(t *testing.T) {
+func TestAC2AC4AnAgentsStoryNewAtTheLimitWaitsForAPersonAndStatusShowsIt(t *testing.T) {
 	f, repo, project := flowRepo(t, 2)
 	ctx := context.Background()
-	var first string
-	for i, rel := range []string{"stories/a.md", "stories/b.md"} {
+	for _, rel := range []string{"stories/a.md", "stories/b.md"} {
 		p, _ := writeStory(t, repo, rel, rel)
 		if err := storyNew(ctx, f.Dir, project, "coder", p, ""); err != nil {
 			t.Fatal(err)
 		}
-		if i == 0 {
-			s, _ := f.Snapshot()
-			first = s.Stories()[0].ID
-		}
 	}
-	// AC2: the count against the limit, in text and JSON.
 	text, j := statusOf(t, f, project)
-	if !strings.Contains(text, "open work: 2 of 2 ([flow] open_limit)") {
-		t.Fatalf("status text:\n%s", text)
+	if !strings.Contains(text, "open work: 2 of 2 not started ([flow] open_limit), at the limit") {
+		t.Fatalf("AC4: status text:\n%s", text)
 	}
 	fl, _ := j["flow"].(map[string]any)
 	if fl["open"] != 2.0 || fl["limit"] != 2.0 {
-		t.Fatalf("status --json flow: %v", j["flow"])
+		t.Fatalf("AC4: status --json flow: %v", j["flow"])
 	}
 
-	// AC3: deferred, refused, file unchanged.
-	path, data := writeStory(t, repo, "stories/c.md", "c")
-	err := storyNew(ctx, f.Dir, project, "coder", path, "")
-	if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "2 stories open") || !strings.Contains(err.Error(), "limit 2") {
-		t.Fatalf("story new at the limit: %v", err)
-	}
-	if now, _ := os.ReadFile(path); string(now) != string(data) {
-		t.Fatalf("the story file changed:\n%s", now)
-	}
-	s, _ := f.Snapshot()
-	if len(s.Stories()) != 2 || len(s.DeferredStories()) != 1 || s.DeferredStories()[0].Source != "stories/c.md" {
-		t.Fatalf("after deferral: %d stories, deferred %+v", len(s.Stories()), s.DeferredStories())
-	}
-
-	// AC5: cancelled below the limit, status lists the waiting file and
-	// story new FILE raises it.
-	if err := f.CancelStory("bob", first, "obsolete", ""); err != nil {
-		t.Fatal(err)
-	}
-	text, j = statusOf(t, f, project)
-	if !strings.Contains(text, "open work: 1 of 2") || !strings.Contains(text, "deferred stories/c.md") {
-		t.Fatalf("status text after cancel:\n%s", text)
-	}
-	fl, _ = j["flow"].(map[string]any)
-	if deferred, _ := fl["deferred"].([]any); len(deferred) != 1 {
-		t.Fatalf("status --json deferred: %v", fl)
-	}
+	path, _ := writeStory(t, repo, "stories/c.md", "c")
 	if err := storyNew(ctx, f.Dir, project, "coder", path, ""); err != nil {
-		t.Fatalf("raising the deferred file below the limit: %v", err)
+		t.Fatalf("AC2: story new at the limit: %v", err)
 	}
 	if now, _ := os.ReadFile(path); !strings.Contains(string(now), "id = ") {
-		t.Fatalf("the raised file has no id:\n%s", now)
+		t.Fatalf("AC2: the raised file has no id:\n%s", now)
+	}
+	s, _ := f.Snapshot()
+	waiting := s.AwaitingPersonStories()
+	if len(waiting) != 1 || waiting[0].Title != "c" {
+		t.Fatalf("AC2: waiting for a person: %+v", waiting)
+	}
+	id := waiting[0].ID
+	text, j = statusOf(t, f, project)
+	text = strings.Join(strings.Fields(text), " ")
+	if !strings.Contains(text, "open work: 3 of 2 not started") || !strings.Contains(text, "1 waiting") ||
+		!strings.Contains(text, "waiting for a person "+id+" \"c\" raised by coder") {
+		t.Fatalf("AC4: status text at the limit:\n%s", text)
+	}
+	fl, _ = j["flow"].(map[string]any)
+	if aw, _ := fl["awaiting_person"].([]any); len(aw) != 1 || aw[0].(map[string]any)["id"] != id {
+		t.Fatalf("AC4: status --json awaiting_person: %v", fl)
+	}
+
+	if _, err := f.ConfirmStory("bob", id); err != nil {
+		t.Fatalf("AC2: a person confirms: %v", err)
 	}
 	text, _ = statusOf(t, f, project)
-	if strings.Contains(text, "deferred stories/c.md") || !strings.Contains(text, "open work: 2 of 2") {
-		t.Fatalf("status after raising the deferred file:\n%s", text)
+	if strings.Contains(text, "waiting for a person") {
+		t.Fatalf("AC4: a confirmed story is still listed:\n%s", text)
 	}
 }
 
