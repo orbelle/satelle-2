@@ -89,13 +89,13 @@ func TestAC1AC2AC4AJoinedServeRecordsItsRuntimeSoStatusSeesItRunningUntilItExits
 	if fr.Driver == nil || !fr.Driver.Running || fr.Driver.PID != first.cmd.Process.Pid || fr.Driver.Version != "2.0.0-dev" || warned(fr) {
 		t.Fatalf("AC1: status of a joined host whose serve runs: %+v %+v\n%s\n%s", fr.Driver, fr.Warnings, text, first.out.String())
 	}
-	if !strings.Contains(text, "driver 2.0.0-dev ") || !strings.Contains(text, "(running)") || strings.Contains(text, stoppedWarning) {
+	if !strings.Contains(text, "driver 2.0.0-dev ") || !strings.Contains(text, fmt.Sprintf("(running pid %d, ", first.cmd.Process.Pid)) || strings.Contains(text, stoppedWarning) {
 		t.Fatalf("AC1: status text of a joined host whose serve runs:\n%s", text)
 	}
 
 	first.stop()
 	fr, text = m.statusFrame(t)
-	if fr.Driver == nil || fr.Driver.Running || !warned(fr) || !strings.Contains(text, stoppedWarning) {
+	if fr.Driver != nil || !warned(fr) || !strings.Contains(text, stoppedWarning) {
 		t.Fatalf("AC4: status of a joined host whose serve exited: %+v %+v\n%s", fr.Driver, fr.Warnings, text)
 	}
 

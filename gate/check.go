@@ -89,7 +89,14 @@ func Intake(ctx context.Context, f *factory.Factory, control, id string) error {
 	if control == "" {
 		return intake.Run(ctx, f, id)
 	}
-	_, err := run(ctx, f, control, id, "", "", true, nil)
+	s, err := f.Snapshot()
+	if err != nil {
+		return err
+	}
+	if it := s.Items[id]; it != nil && intake.WaitsForAHost(s, it, f.Now()) {
+		return nil
+	}
+	_, err = run(ctx, f, control, id, "", "", true, nil)
 	return err
 }
 

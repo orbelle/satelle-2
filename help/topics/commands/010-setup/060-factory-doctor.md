@@ -15,6 +15,9 @@
                                                    warns, until the owner accepts that advisory);
                                                    program (each program gates.toml [needs] declares: found on PATH,
                                                    or a fail naming it and the gates that need it);
+                                                   member program (for each joined host, each program a member's
+                                                   needs declares: found on that host's satelle serve PATH, a warn
+                                                   when missing there, a fail when no joined host has it);
                                                    hub (answers a HEAD request within 10s, the checkout's sign-in or
                                                    token file, the driver principal's device grant; or "local hub:
                                                    this host is the hub"; or "not joined"); binary (satelle on PATH

@@ -42,6 +42,9 @@ func Run(ctx context.Context, f *factory.Factory, id string) error {
 	if it.Revision != "" {
 		return errors.New("presented revision changed")
 	}
+	if WaitsForAHost(s, it, f.Now()) {
+		return nil
+	}
 	if s.Policy.Gates == nil {
 		return errors.New("applied snapshot lacks gate definitions; apply a new policy revision")
 	}
@@ -108,6 +111,10 @@ func Run(ctx context.Context, f *factory.Factory, id string) error {
 		return nil
 	}
 	return f.RecordChecks(s, id, results)
+}
+
+func WaitsForAHost(s *factory.State, it *factory.Item, now time.Time) bool {
+	return s.Policy != nil && factory.NoHostHasProgramsCause(it.Member, s.Policy.Needs[it.Member], s.Hosts(now.UnixMilli())) != ""
 }
 
 // FieldsOnly reports whether station at is a start station that an intake
