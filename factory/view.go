@@ -39,6 +39,7 @@ type LedgerView struct {
 
 	fault   error
 	faultAt stamp
+	steps   []viewStep
 
 	probes, loads, own atomic.Uint64
 }
@@ -233,9 +234,14 @@ func (v *LedgerView) onto(sealed *State, newer []Event, head Head) *State {
 }
 
 func (v *LedgerView) install(s *State, head Head, at stamp) *State {
+	return v.installTouched(s, head, at, nil, false)
+}
+
+func (v *LedgerView) installTouched(s *State, head Head, at stamp, touched []string, known bool) *State {
 	if s.obs == nil {
 		s.obs = ObservationLogOf(v.store)
 	}
+	v.record(s, touched, known)
 	v.state, v.head, v.at, v.fault = s, head, at, nil
 	close(v.moved)
 	v.moved = make(chan struct{})
@@ -320,6 +326,10 @@ func wrote(key any, expected Head, events []Event, sealed *State, info os.FileIn
 		return
 	}
 	v.own.Add(1)
+	if sealed.vouch != nil {
+		v.installTouched(&s, head, stamp{info: info}, sealed.vouch.touched, true)
+		return
+	}
 	v.install(&s, head, stamp{info: info})
 }
 
@@ -349,7 +359,7 @@ func heldWrote(key any, expected Head, events []Event, sealed *State) {
 	}
 	v.events, s.Events = chain, slices.Clip(chain)
 	v.own.Add(1)
-	v.install(s, head, stamp{head: head, integrity: s.Integrity, hub: s.HubID})
+	v.installTouched(s, head, stamp{head: head, integrity: s.Integrity, hub: s.HubID}, sealed.vouch.touched, true)
 }
 
 func (v *LedgerView) successor(sealed *State) (*State, error) {
@@ -387,4 +397,78 @@ func (v *LedgerView) successor(sealed *State) (*State, error) {
 		}
 	}
 	return &s, nil
+}
+
+const viewSteps = 64
+
+type viewStep struct {
+	from, to  uint64
+	integrity string
+	changed   []string
+}
+
+func (v *LedgerView) record(s *State, touched []string, known bool) {
+	prev := v.state
+	if prev == nil || prev.HubID != s.HubID || s.Sequence < prev.Sequence || prev.Seal != SealVersion || s.Seal != SealVersion {
+		v.steps = nil
+		return
+	}
+	if prev.Sequence == s.Sequence && prev.Integrity == s.Integrity {
+		return
+	}
+	if !known {
+		if touched, known = manifestChanges(prev.Manifest, s.Manifest); !known {
+			v.steps = nil
+			return
+		}
+	}
+	if n := len(v.steps); n > 0 && (v.steps[n-1].to != prev.Sequence || v.steps[n-1].integrity != prev.Integrity) {
+		v.steps = nil
+	}
+	if len(v.steps) == viewSteps {
+		v.steps = slices.Delete(v.steps, 0, 1)
+	}
+	v.steps = append(v.steps, viewStep{from: prev.Sequence, to: s.Sequence, integrity: s.Integrity, changed: slices.Clone(touched)})
+}
+
+func manifestChanges(was, now Manifest) ([]string, bool) {
+	if was == nil || now == nil || reflect.ValueOf(was).UnsafePointer() == reflect.ValueOf(now).UnsafePointer() {
+		return nil, false
+	}
+	var ids []string
+	for id, e := range now {
+		if before, ok := was[id]; !ok || before != e {
+			ids = append(ids, id)
+		}
+	}
+	for id := range was {
+		if _, ok := now[id]; !ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids, true
+}
+
+func (v *LedgerView) ChangedSince(s *State, after uint64) ([]string, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	end := len(v.steps) - 1
+	for end >= 0 && (v.steps[end].to != s.Sequence || v.steps[end].integrity != s.Integrity) {
+		end--
+	}
+	if end < 0 {
+		return nil, false
+	}
+	var ids []string
+	for i := end; i >= 0; i-- {
+		st := v.steps[i]
+		if st.to < after || st.to == after && st.from < after {
+			return ids, true
+		}
+		if st.from < after {
+			return nil, false
+		}
+		ids = append(ids, st.changed...)
+	}
+	return ids, v.steps[0].from == after
 }

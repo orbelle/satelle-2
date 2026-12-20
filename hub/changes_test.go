@@ -42,6 +42,9 @@ func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys
 func TestAC1AFollowerOneEventBehindReadsThatEventAndOnlyTheItemItChanged(t *testing.T) {
 	h := newFoldHub(t)
 	n := h.head(t)
+	if h.active(t).Head.Seq != n {
+		t.Fatalf("AC1: the follower is not at %d", n)
+	}
 	if _, err := h.x.Factory.TagStory("bob", h.x.Active, []string{"changed"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +121,61 @@ func TestAC2ChangesAppliedToTheFollowersFoldVerifyWithTheHubsIntegrity(t *testin
 	}
 	if !bytes.Equal(got, whole) {
 		t.Fatal("AC2: the applied changes are not the hub's active fold")
+	}
+}
+
+func TestAC2ChangesCarryAnItemACommitChangedWithoutAnEventNamingIt(t *testing.T) {
+	g := growHub(t, 0)
+	n := g.head(t)
+	var followed Reply
+	if err := json.Unmarshal(g.serve(t, fmt.Sprintf("/v1/events?after=%d&wait=0&fold=%s", n-1, FoldActive)).Body.Bytes(), &followed); err != nil {
+		t.Fatal(err)
+	}
+	if followed.Active == nil || followed.Head.Seq != n {
+		t.Fatalf("AC2: the follower holds no active fold at %d", n)
+	}
+	head, s, err := g.store.LoadHead()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Events, err = g.store.ReadEvents(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	changed := s.Items[g.x.Active]
+	changed.Tags = append(changed.Tags, "changed without an event naming it")
+	last := s.Events[len(s.Events)-1]
+	e := factory.Event{Sequence: last.Sequence + 1, Prev: last.Hash, At: last.At, Actor: "bob", ActorKind: last.ActorKind,
+		Operation: "story.note", Subject: g.x.Done, Evidence: "{}"}
+	e.Hash = ledger.HashOf(e)
+	s.Events = append(s.Events, e)
+	s.Sequence = e.Sequence
+	if err := g.store.Commit(head, []factory.Event{e}, factory.Sealed(s)); err != nil {
+		t.Fatal(err)
+	}
+	var rep Reply
+	if err := json.Unmarshal(g.serve(t, fmt.Sprintf("/v1/events?after=%d&wait=0&fold=%s", n, FoldChanges)).Body.Bytes(), &rep); err != nil {
+		t.Fatal(err)
+	}
+	c := rep.Changes
+	switch {
+	case c == nil || len(rep.Events) != 1:
+		t.Fatalf("AC2: the follower read changes %v and %d events", c != nil, len(rep.Events))
+	case !slices.Contains(c.Changed, g.x.Active) || c.State.Items[g.x.Active] == nil:
+		t.Fatalf("AC2: the changes name %v and carry items %v, want %s, which the commit changed", c.Changed, sortedKeys(c.State.Items), g.x.Active)
+	}
+	if err := c.Check(rep.Position); err != nil {
+		t.Fatalf("AC2: %v", err)
+	}
+	old := factory.Held(followed.Active.State, followed.Active.Stubs, nil, nil, followed.Active.Pinned)
+	a, err := c.Apply(old)
+	if err != nil {
+		t.Fatalf("AC2: %v", err)
+	}
+	if err := a.Verify(rep.Position); err != nil {
+		t.Fatalf("AC2: the applied changes do not verify against the reply's head: %v", err)
+	}
+	if a.State.Integrity != rep.Integrity {
+		t.Fatalf("AC2: the applied fold's integrity %s, the hub reports %s", a.State.Integrity, rep.Integrity)
 	}
 }
 
@@ -214,6 +272,7 @@ func (m *memLedger) Commit(expected factory.Head, events []factory.Event, state 
 
 type grownHub struct {
 	x     historytest.Fixture
+	store *memLedger
 	f     *factory.Factory
 	h     http.Handler
 	token string
@@ -238,10 +297,19 @@ func growHub(t *testing.T, items int) *grownHub {
 			t.Fatal(err)
 		}
 		it.ID, it.Fields = id, map[string]string{"title": "finished " + id}
+		it.Source, it.SourceDigest = "stories/"+id+".md", fmt.Sprintf("sha256:%064x", 0x40000000+i)
 		s.Items[id] = &it
 		last := s.Events[len(s.Events)-1]
 		e := factory.Event{Sequence: last.Sequence + 1, Prev: last.Hash, At: last.At, Actor: "bob", ActorKind: last.ActorKind,
 			Operation: "story.note", Subject: id, Evidence: "{}"}
+		e.Hash = ledger.HashOf(e)
+		s.Events = append(s.Events, e)
+	}
+	for i := range 3 {
+		last := s.Events[len(s.Events)-1]
+		e := factory.Event{Sequence: last.Sequence + 1, Prev: last.Hash, At: last.At, Actor: "bob", ActorKind: last.ActorKind,
+			Operation: factory.OpFlowDeferred, Subject: "-",
+			Evidence: fmt.Sprintf(`{"source":"stories/deferred-%d.md","sha256":"%064x","title":"deferred %d"}`, i, i+1, i)}
 		e.Hash = ledger.HashOf(e)
 		s.Events = append(s.Events, e)
 	}
@@ -255,7 +323,7 @@ func growHub(t *testing.T, items int) *grownHub {
 		t.Fatal(err)
 	}
 	f := &factory.Factory{Dir: dir, Store: factory.NewCachedLedger(store)}
-	g := &grownHub{x: x, f: f, h: NewHandler(f), items: items}
+	g := &grownHub{x: x, store: store, f: f, h: NewHandler(f), items: items}
 	if g.token, err = AddToken(f, "bob", "bob"); err != nil {
 		t.Fatal(err)
 	}
@@ -287,6 +355,7 @@ func (g *grownHub) head(t *testing.T) uint64 {
 func (g *grownHub) commitOne(t *testing.T, round int) (changesPath string) {
 	t.Helper()
 	n := g.head(t)
+	g.serve(t, fmt.Sprintf("/v1/events?after=%d&wait=0", n))
 	if _, err := g.f.TagStory("bob", g.x.Active, []string{fmt.Sprintf("round-%d", round)}, nil); err != nil {
 		t.Fatal(err)
 	}

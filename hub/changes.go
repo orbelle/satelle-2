@@ -40,8 +40,11 @@ func (c *ActiveChanges) encode() error {
 	return nil
 }
 
-func changesOf(s *factory.State, after uint64, keep map[string]bool, pinned []uint64) *ActiveChanges {
+func changesOf(s *factory.State, after uint64, touched []string, keep map[string]bool, pinned []uint64) *ActiveChanges {
 	named := map[string]bool{}
+	for _, id := range touched {
+		named[id] = true
+	}
 	for _, e := range s.Events[after:] {
 		named[e.Subject] = true
 	}

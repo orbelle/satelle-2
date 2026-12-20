@@ -95,7 +95,11 @@ func (w *headWatch) activeChanges(s *factory.State, after uint64) *ActiveChanges
 	}
 	d.mu.Unlock()
 	shared.once.Do(func() {
-		c := changesOf(s, after, d.keep, d.pinned)
+		touched, known := w.view.ChangedSince(s, after)
+		if !known {
+			return
+		}
+		c := changesOf(s, after, touched, d.keep, d.pinned)
 		if c.encode() == nil {
 			w.encodes.Add(1)
 		}

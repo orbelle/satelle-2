@@ -275,7 +275,8 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			case FoldChanges:
 				if after > 0 && s.Seal == factory.SealVersion {
 					rep.Changes = watch.activeChanges(s, after)
-				} else {
+				}
+				if rep.Changes == nil {
 					rep.Active = watch.active(s)
 				}
 			}

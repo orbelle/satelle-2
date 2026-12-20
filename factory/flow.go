@@ -213,15 +213,21 @@ func (s *State) waitingDeferrals(events []Event) []deferral {
 	if len(byKey) == 0 {
 		return nil
 	}
-	raisedSource, raisedDigest := map[string]bool{}, map[string]bool{}
+	raisedSource, raisedDigest := make(map[string]bool, len(byKey)), make(map[string]bool, len(byKey))
+	for _, x := range byKey {
+		if x.d.Source != "" && x.d.Source != "-" {
+			raisedSource[x.d.Source] = false
+		}
+		raisedDigest[x.d.SHA256] = false
+	}
 	for _, it := range s.Items {
 		if it.Kind != StoryKind {
 			continue
 		}
-		if it.Source != "" && it.Source != "-" {
+		if _, waits := raisedSource[it.Source]; waits && it.Source != "" && it.Source != "-" {
 			raisedSource[it.Source] = true
 		}
-		if it.SourceDigest != "" {
+		if _, waits := raisedDigest[it.SourceDigest]; waits && it.SourceDigest != "" {
 			raisedDigest[it.SourceDigest] = true
 		}
 	}
