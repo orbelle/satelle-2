@@ -109,8 +109,13 @@ elsewhere and sessions run as a separate OS user.
 COST
 
 A replica pulls only when its hub's head moves. satelle tui and a joined satelle serve each hold one long poll on the
-hub (GET /v1/events?after=HEAD&wait=25&fold=active) and apply its reply, the new events and the hub's fold, without a
-second request. A joined serve sweeps its stories and trains when that reply holds new events or when a deadline it
+hub (GET /v1/events?after=HEAD&wait=25&fold=changes) and apply its reply without a second request: the new events,
+the header, the manifest entry and the item or stub of each item those events changed, the IDs of the active set and
+the pinned events. The replica rebuilds the hub's active fold from what it holds and verifies it against the hub's
+seal, so a commit costs what it changed and not the size of the ledger; the hub encodes a head's changes once for
+every follower waiting on it. A replica that cannot apply them (it holds an item only as its stub that is active
+again, or the seal does not match) reads the whole active fold (fold=active) instead, as does a join, and a hub that
+does not know fold=changes is asked for fold=active. A joined serve sweeps its stories and trains when that reply holds new events or when a deadline it
 holds falls due (a lease it waits on lapsing, a driver wait's retry, an agent's cooling ending, a select's max_wait, a
 gate's time limit, an overdue upgrade); it pulls on no timer, and --interval is the hub host's own sweep. Its claims,
 lease renewals and driver acts are hub commands, and the sessions it launches act with lease credentials. It records

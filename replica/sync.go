@@ -223,14 +223,19 @@ func (r *remote) follow(ctx context.Context, c *hub.Client, v *view, target *hub
 	if target != nil {
 		advertised = append(advertised, *target)
 	}
+	whole := false
 	for rounds := 0; ; {
 		var rep hub.Reply
 		var err error
-		if first != nil {
+		switch {
+		case first != nil:
 			rep, first = *first, nil
-		} else {
+		case pos == v.Position && !whole:
+			rep, err = c.EventsSince(ctx, pos.Head.Seq, 0)
+		default:
 			rep, err = c.EventsFold(ctx, pos.Head.Seq, 0, hub.FoldActive)
 		}
+		page := pos
 		bad := func(err error) error { return divergence{err, rep.Position} }
 		if errors.Is(err, hub.ErrDiverged) {
 			return bad(err)
@@ -289,10 +294,25 @@ func (r *remote) follow(ctx context.Context, c *hub.Client, v *view, target *hub
 		if rep.State != nil {
 			return bad(errors.New("the hub sent a full fold to a protocol 2 replica"))
 		}
-		if err := rep.Active.Verify(pos); err != nil {
+		active := rep.Active
+		if rep.Changes != nil {
+			if whole || active != nil {
+				return bad(errors.New("the hub sent changes the replica did not ask for"))
+			}
+			if err := rep.Changes.Check(pos); err != nil {
+				return bad(err)
+			}
+			a, err := applyChanges(rep.Changes, v, page, pos)
+			if err != nil {
+				whole, fresh, pos = true, nil, v.Position
+				continue
+			}
+			active = a
+		}
+		if err := active.Verify(pos); err != nil {
 			return bad(err)
 		}
-		next, err := r.fold(ctx, c, v.state, fresh, rep.Active)
+		next, err := r.fold(ctx, c, v.state, fresh, active)
 		if errors.Is(err, errHubMoved) {
 			if rounds++; rounds > 8 {
 				return fmt.Errorf("the hub kept moving while the replica fetched its active set: %w", err)
@@ -319,6 +339,20 @@ func (r *remote) follow(ctx context.Context, c *hub.Client, v *view, target *hub
 		r.remember(*v)
 		return r.advance(base, v)
 	}
+}
+
+func applyChanges(c *hub.ActiveChanges, v *view, page, pos hub.Position) (*hub.ActiveFold, error) {
+	if page != v.Position {
+		return nil, fmt.Errorf("%w: they start at event %d and the replica is at %d", hub.ErrCannotApply, page.Head.Seq, v.Position.Head.Seq)
+	}
+	a, err := c.Apply(v.state)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.Verify(pos); err != nil {
+		return nil, fmt.Errorf("%w: %v", hub.ErrCannotApply, err)
+	}
+	return a, nil
 }
 
 func (r *remote) send(ctx context.Context, c *hub.Client, v view, cmd hub.Command) (hub.Reply, error) {
@@ -474,7 +508,7 @@ func (s *Store) await(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rep, err := c.EventsFold(ctx, k.Head.Seq, s.pollSeconds(), hub.FoldActive)
+	rep, err := c.EventsSince(ctx, k.Head.Seq, s.pollSeconds())
 	if err != nil && !errors.Is(err, hub.ErrDiverged) {
 		return false, err
 	}

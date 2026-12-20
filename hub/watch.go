@@ -34,15 +34,26 @@ type headWatch struct {
 	changes func() <-chan struct{}
 	probe   time.Duration
 	runs    atomic.Uint64 // watcher starts, for tests
+	encodes atomic.Uint64
 
 	derivedFor *factory.State
 	derived    *derived
 }
 
 type derived struct {
-	sealOnce, activeOnce sync.Once
-	sealOne              *factory.State
-	active               *ActiveFold
+	sealOnce, activeOnce, setOnce sync.Once
+	sealOne                       *factory.State
+	active                        *ActiveFold
+	keep                          map[string]bool
+	pinned                        []uint64
+
+	mu      sync.Mutex
+	changes map[uint64]*sharedChanges
+}
+
+type sharedChanges struct {
+	once    sync.Once
+	changes *ActiveChanges
 }
 
 func (w *headWatch) of(s *factory.State) *derived {
@@ -68,6 +79,29 @@ func (w *headWatch) active(s *factory.State) *ActiveFold {
 	d := w.of(s)
 	d.activeOnce.Do(func() { d.active = activeFoldOf(s) })
 	return d.active
+}
+
+func (w *headWatch) activeChanges(s *factory.State, after uint64) *ActiveChanges {
+	d := w.of(s)
+	d.setOnce.Do(func() { d.keep, d.pinned = factory.ActiveSet(s), factory.Pinned(s) })
+	d.mu.Lock()
+	if d.changes == nil {
+		d.changes = map[uint64]*sharedChanges{}
+	}
+	shared := d.changes[after]
+	if shared == nil {
+		shared = &sharedChanges{}
+		d.changes[after] = shared
+	}
+	d.mu.Unlock()
+	shared.once.Do(func() {
+		c := changesOf(s, after, d.keep, d.pinned)
+		if c.encode() == nil {
+			w.encodes.Add(1)
+		}
+		shared.changes = c
+	})
+	return shared.changes
 }
 
 func (w *headWatch) activeIntegrity(s *factory.State) string {
