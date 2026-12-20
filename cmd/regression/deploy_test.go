@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,26 +15,55 @@ import (
 
 const serverImage = `registry.fly.io/satelle-2-server:$COMMIT`
 
+func flyctlCommands(wf string) [][]string {
+	var commands [][]string
+	var current []string
+	inFlyctl := false
+	end := func() {
+		if inFlyctl {
+			commands = append(commands, current)
+		}
+		current, inFlyctl = nil, false
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(wf, "\\\n", " "), "\n") {
+		for _, field := range strings.Fields(line) {
+			word := strings.Trim(field, `"'{}()`)
+			switch {
+			case word == "&&" || word == "||" || word == "|" || word == ";" || word == "":
+				end()
+				continue
+			case !inFlyctl && (word == "flyctl" || word == "fly" || strings.HasSuffix(word, "/flyctl")):
+				inFlyctl = true
+				continue
+			}
+			if inFlyctl {
+				current = append(current, word)
+			}
+			if strings.HasSuffix(field, ";") {
+				end()
+			}
+		}
+		end()
+	}
+	return commands
+}
+
 func deployBreaches(t *testing.T, wf, root string) []string {
 	t.Helper()
 	var breaches []string
-	for _, line := range strings.Split(wf, "\n") {
-		fields := strings.Fields(line)
-		for i := range fields {
-			if i == 0 || (fields[i] != "deploy" || (fields[i-1] != "flyctl" && fields[i-1] != "fly")) {
-				continue
-			}
-			for _, flag := range fields[i+1:] {
-				name, _, _ := strings.Cut(flag, "=")
-				switch name {
-				case "--config", "-c", "--env", "-e":
-					breaches = append(breaches, "the deploy passes "+name+": "+strings.TrimSpace(line))
-				}
-			}
+	for _, args := range flyctlCommands(wf) {
+		command := "flyctl " + strings.Join(args, " ")
+		if slices.Contains(args, "secrets") {
+			breaches = append(breaches, "the workflow runs flyctl secrets: "+command)
 		}
-		for i := 1; i < len(fields); i++ {
-			if fields[i] == "secrets" && (fields[i-1] == "flyctl" || fields[i-1] == "fly") {
-				breaches = append(breaches, "the workflow runs flyctl secrets: "+strings.TrimSpace(line))
+		if !slices.Contains(args, "deploy") {
+			continue
+		}
+		for _, arg := range args {
+			name, _, _ := strings.Cut(strings.TrimSuffix(arg, ";"), "=")
+			switch name {
+			case "--config", "-c", "--env", "-e":
+				breaches = append(breaches, "the deploy passes "+name+": "+command)
 			}
 		}
 	}
@@ -77,14 +107,27 @@ func TestAC2TheDeployContractFailsOnConfigEnvSecretsAndAFlyToml(t *testing.T) {
 		`flyctl deploy --image x -e A=1`,
 		`flyctl secrets set A=1 -a satelle-2-server`,
 		`fly secrets import`,
+		`flyctl deploy --image x \`,
+		`  -a satelle-2-server \`,
+		`  --config=wrapped.toml`,
+		`flyctl -a satelle-2-server deploy --env GLOBAL=1`,
+		`/usr/local/bin/flyctl --config global.toml deploy`,
+		`true && flyctl -a satelle-2-server secrets set GLOBAL=1`,
 	}, "\n")
 	got := strings.Join(deployBreaches(t, wf, root), "\n")
-	for _, want := range []string{"passes --config", "passes -c", "passes --env", "passes -e", "runs flyctl secrets: flyctl secrets set", "runs flyctl secrets: fly secrets import", "holds " + filepath.Join("deploy", "fly.toml")} {
+	for _, want := range []string{"passes --config", "passes -c", "passes --env", "passes -e", "runs flyctl secrets: flyctl secrets set", "runs flyctl secrets: flyctl secrets import", "passes --config: flyctl deploy --image x -a satelle-2-server --config=wrapped.toml", "passes --env: flyctl -a satelle-2-server deploy --env GLOBAL=1", "passes --config: flyctl --config global.toml deploy", "runs flyctl secrets: flyctl -a satelle-2-server secrets set GLOBAL=1", "holds " + filepath.Join("deploy", "fly.toml")} {
 		if !strings.Contains(got, want) {
 			t.Errorf("AC2: the contract does not fail on %q; it found:\n%s", want, got)
 		}
 	}
-	if clean := deployBreaches(t, `flyctl deploy --image "`+serverImage+`" -a satelle-2-server`, t.TempDir()); len(clean) > 0 {
+	clean := strings.Join([]string{
+		`flyctl deploy --image "` + serverImage + `" -a satelle-2-server ||`,
+		`  { echo "::error::not deployed"; exit 1; }`,
+		`flyctl machines list -a satelle-2-server --json | jq -c . > before.json`,
+		`{ flyctl auth docker && docker push x; } || exit 1`,
+		`bash -c 'echo deploy --config'`,
+	}, "\n")
+	if clean := deployBreaches(t, clean, t.TempDir()); len(clean) > 0 {
 		t.Errorf("AC2: the contract fails a clean image swap: %q", clean)
 	}
 }
@@ -169,7 +212,7 @@ func TestAC4AMissingTokenOrAFailedBuildPushOrDeployFailsTheRunNamingTheStepAndPu
 	deploy := section(t, workflow(t, "release.yml"), "  deploy:")
 	names := steps(t, deploy)
 	token := stepIndex(t, names, "Require FLY_API_TOKEN")
-	for _, later := range []string{"superfly/flyctl-actions/setup-flyctl@master", "Build the server image", "Push the server image", "Deploy the server image"} {
+	for _, later := range []string{"superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1", "Build the server image", "Push the server image", "Deploy the server image"} {
 		if stepIndex(t, names, later) < token {
 			t.Errorf("AC4: %q runs before FLY_API_TOKEN is required", later)
 		}
@@ -195,8 +238,12 @@ func TestAC5TheDeployFailsUnlessEachMachineKeepsItsSizeEnvAndMounts(t *testing.T
 		"MACHINES: '[.[] | {id, size: .config.guest, env: (.config.env // {}), mounts: [(.config.mounts // [])[] | {volume, path}]}] | sort_by(.id)'",
 		`flyctl machines list -a satelle-2-server --json | jq -S "$MACHINES" > "$RUNNER_TEMP/machines-before.json"`,
 		`flyctl machines list -a satelle-2-server --json | jq -S "$MACHINES" > "$RUNNER_TEMP/machines-after.json"`,
-		`diff -u "$RUNNER_TEMP/machines-before.json" "$RUNNER_TEMP/machines-after.json"`,
+		`cmp -s "$RUNNER_TEMP/machines-before.json" "$RUNNER_TEMP/machines-after.json"`,
+		`jq -rn --slurpfile before "$RUNNER_TEMP/machines-before.json" --slurpfile after "$RUNNER_TEMP/machines-after.json" "$CHANGED"`,
 	)
+	if strings.Contains(deploy, `cat "$RUNNER_TEMP/machines-`) || strings.Contains(deploy, "diff -u") {
+		t.Error("AC5: the deploy job prints the machines' env values to the log")
+	}
 	names := steps(t, deploy)
 	before := stepIndex(t, names, "Record each machine's size, env and mounts before the deploy")
 	swap := stepIndex(t, names, "Deploy the server image")
