@@ -15,9 +15,9 @@ every decision is made by the binary from the applied policy revision, never fro
 
 With no applied policy the hooks do three things: context at session start (Satelle is here, no workflow yet,
 see satelle help), one session.seen record per session, and print no decision (a printed allow would bypass the harness's own
-permission prompts). A missing binary, a crash or a timeout also prints no decision and appends a gap line. With a policy, pre-action refusal covers file-tool writes only (no lease, out of
-scope, into .satelle/, from an unbound session); shell and Code Mode writes are caught after the fact by the
-tripwire and the scope gate. Refusals happen only in enforce mode, promoted per harness with observe evidence, except at the factory
+permission prompts). A missing binary, a crash or a timeout also prints no decision and appends a gap line. With a policy, pre-action refusal covers file-tool writes (no lease, out of
+scope, into .satelle/, from an unbound session) and a shell command that runs a program another member owns
+(PROGRAMS below); shell and Code Mode writes are caught after the fact by the tripwire and the scope gate. Refusals happen only in enforce mode, promoted per harness with observe evidence, except at the factory
 boundary (BOUNDARY below), which is refused in every mode.
 
 CONSTITUTION. With an applied policy, the claude SessionStart hook gives Satelle's own lines, then the
@@ -53,7 +53,20 @@ why, and what to do instead, for example:
 The session bound to a worktree's lease writes inside its station's scope with nothing refused. .satelle/ process
 files are written only by a process story: one bound to a workflow with an apply station whose station scope
 declares the path. .satelle/runtime/ and .git/ are refused to every file tool. Calls no check refuses, and Bash and
-Code Mode, print no decision in either mode: a printed allow would bypass the harness's own permission prompts.
+Code Mode calls that run no program another member owns, print no decision in either mode: a printed allow would
+bypass the harness's own permission prompts.
+
+PROGRAMS. A member declares the programs only its sessions may run: programs = ["fly", "flyctl"] under
+[members.NAME], each a program's base name. The claude PreToolUse hook reads, from a Bash command's text, the
+programs its commands run: the first word of each command, by base name (/usr/local/bin/fly is fly), after
+assignments (FLY_APP=x fly), through env, sudo, nice, timeout, xargs, find -exec and the like, the string a shell
+runs (sh -c, bash -lc), eval, and command substitutions. It never reads the paths a command writes, nor what a
+script or make target it runs calls. A program another member declares is refused with rule member-program in the
+claude hooks' mode: recorded as would_refuse in observe, denied and recorded as refused in enforce, naming the
+program, the member that owns it and that member's default workflow as the route, never the command text. The
+session's member is its bound story's, else its checkout's, else self (the control checkout). The orchestrator
+is refused every declared program: it raises a story of the owning member on that member's workflow instead. A
+session of the owning member runs the program with nothing recorded.
 
 BOUNDARY. A factory's boundary is everything a session started in it may write: the control checkout, each member's
 checkout and worktree root (.satelle/members.local.toml), the factory's runtime and its declared scratch directory
@@ -204,6 +217,10 @@ mode = "observe"
 mode = "observe"
 context_limit_bytes = 10000
 
+[members.infra]
+origin = "git@github.com:me/infra.git"
+programs = ["fly", "flyctl"]
+
 [orchestrator]
 harness = "claude"
 allow = ["Run `make report` in the control checkout."]
@@ -224,11 +241,13 @@ DIAGNOSTICS: an [orchestrator] harness not in the registry is an error listing t
 DIAGNOSTICS: an [orchestrator.agy] or [orchestrator.grok] allow entry that is not a rule in that CLI's syntax, that
 matches a never-list rule, or (for agy) that is an unsandboxed(...) rule, is an error naming the entry
 (orchestrator.agy.allow[N]) and, for a match, the never-list rule.
+DIAGNOSTICS: a members.<m>.programs entry that is not a program's base name, or is listed twice, is an error naming
+the entry (members.<m>.programs[N]); a program two members declare is an error naming the program and both members.
 DIAGNOSTICS: hook-promotion (error) when a revision sets a harness to enforce without enough observe evidence from
 that harness, at hooks.<harness>.mode or, when the top-level mode promotes it, at mode.
 
 STATUS IN THIS BUILD: install, uninstall, orchestrate and the Claude hook protocol are built, in observe or enforce
-as the applied policy says; enforce refuses file-tool writes for claude only. Orchestrator renderings for agy and
+as the applied policy says; enforce refuses file-tool writes and member-program commands for claude only. Orchestrator renderings for agy and
 grok are built; agy and grok have no hooks in this build. Configuration and orchestrator renderings for pi and cursor
 arrive with harness-04-orchestrator-pi-cursor.md. doctor --live does not yet record whether grok's
 --permission-mode flag wins over a user-level always-approve, so that warning stays. satelle

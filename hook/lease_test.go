@@ -38,6 +38,11 @@ func (r *repo) state() *factory.State {
 // returns the lease file.
 func (r *repo) lease() worktree.Lease {
 	r.t.Helper()
+	return r.leaseOf("self")
+}
+
+func (r *repo) leaseOf(member string) worktree.Lease {
+	r.t.Helper()
 	f := r.ledger()
 	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
 		p := r.policyAt()
@@ -45,7 +50,7 @@ func (r *repo) lease() worktree.Lease {
 	}); err != nil && !strings.Contains(err.Error(), "already") {
 		r.t.Fatal(err)
 	}
-	st, err := f.NewStory("bob", factory.StoryFile{Title: "leased " + r.now.String()})
+	st, err := f.NewStory("bob", factory.StoryFile{Title: "leased " + member + " " + r.now.String(), Member: member})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -63,7 +68,7 @@ func (r *repo) lease() worktree.Lease {
 	if err := f.RecordWorktree("bob", it.ID, it.Lease.Epoch, w.Branch, w.Base); err != nil {
 		r.t.Fatal(err)
 	}
-	l := worktree.Lease{Item: it.ID, Epoch: it.Lease.Epoch, Until: it.Lease.Until, Holder: "bob", Member: "self", Station: it.Station,
+	l := worktree.Lease{Item: it.ID, Epoch: it.Lease.Epoch, Until: it.Lease.Until, Holder: "bob", Member: member, Station: it.Station,
 		Base: w.Base, Policy: r.rev, Branch: w.Branch, Worktree: w.Path, Checkout: r.root, Project: r.project}
 	if err := worktree.Write(filepath.Join(r.project, "runtime"), l); err != nil {
 		r.t.Fatal(err)

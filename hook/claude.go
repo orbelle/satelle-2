@@ -10,9 +10,10 @@
 //   - File tools (Write, Edit, MultiEdit, NotebookEdit): tool_input.file_path
 //     (notebook_path for NotebookEdit). The path is seen, never the bytes written.
 //     These are the only calls pre-action refusal covers.
-//   - Bash: tool_input.command, the shell text. Satelle does not parse shell for
-//     meaning (SPEC 9.1), so every path a command writes is invisible here; shell
-//     writes are caught by the after-action tripwire (stage 4) or not at all.
+//   - Bash: tool_input.command, the shell text. Satelle reads from it only the
+//     programs its commands run (rule member-program), never the paths a command
+//     writes; shell writes are caught by the after-action tripwire (stage 4) or
+//     not at all.
 //   - Claude Code Mode: the only model-facing tool is REPL and its input is one
 //     JavaScript source string in tool_input.code. The source is seen as text;
 //     the paths it writes are not. Per the Code Mode documentation, tool calls the
@@ -811,7 +812,11 @@ var fileWriteTools = map[string]bool{"Write": true, "Edit": true, "MultiEdit": t
 
 func (h *handler) preToolUse() ([]byte, error) {
 	if shellTools[h.in.ToolName] {
-		return nil, h.recordListing()
+		out, refused, err := h.guardProgram()
+		if refused {
+			return out, err
+		}
+		return nil, errors.Join(err, h.recordListing())
 	}
 	if readTools[h.in.ToolName] {
 		return h.readOutsideSession()

@@ -81,10 +81,12 @@ func (p Process) declarations() Diagnostics {
 	if _, err := ParseWindow(p.Jidoka.Window); err != nil {
 		out = append(out, diagnostic(repoFile, "jidoka.window", err.Error(), "repeat faults have no window", "use a positive duration such as 14d"))
 	}
+	out = append(out, p.diagnoseSharedPrograms()...)
 	for _, name := range names(p.Members) {
 		out = append(out, p.diagnoseRoutes(name)...)
 		m := p.Members[name]
 		out = append(out, diagnoseMemberChecks(name, m)...)
+		out = append(out, diagnoseMemberPrograms(name, m)...)
 		if m.DefaultWorkflow == "" {
 			continue
 		}
@@ -507,4 +509,57 @@ func diagnoseMemberChecks(name string, m Member) []Diagnostic {
 		seen[w] = true
 	}
 	return out
+}
+
+func diagnoseMemberPrograms(name string, m Member) []Diagnostic {
+	var out []Diagnostic
+	seen := map[string]bool{}
+	for i, program := range m.Programs {
+		loc := fmt.Sprintf("members.%s.programs[%d]", name, i)
+		switch {
+		case !ValidProgramName(program):
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("invalid program %q", program),
+				"the session guard matches a command's program by its base name", "name one program by its base name, such as fly"))
+		case seen[program]:
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("program %q is listed twice", program),
+				"the declaration is ambiguous", "list each program once"))
+		}
+		seen[program] = true
+	}
+	return out
+}
+
+func (p Process) diagnoseSharedPrograms() Diagnostics {
+	var out Diagnostics
+	owners := map[string][]string{}
+	for _, name := range names(p.Members) {
+		for _, program := range p.Members[name].Programs {
+			if !slices.Contains(owners[program], name) {
+				owners[program] = append(owners[program], name)
+			}
+		}
+	}
+	for _, program := range names(owners) {
+		if members := owners[program]; len(members) > 1 {
+			out = append(out, diagnostic(repoFile, "members."+members[1]+".programs", fmt.Sprintf("program %q is declared by members %s", program, strings.Join(members, " and ")),
+				"a program only one member's sessions may run has one owner, so the session guard cannot tell whose sessions run it",
+				"declare the program under one member's programs only"))
+		}
+	}
+	return out
+}
+
+func ValidProgramName(program string) bool {
+	return program != "" && program != "." && program != ".." && !strings.ContainsFunc(program, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '/' || r == '\\' || unicode.IsControl(r)
+	})
+}
+
+func (p Process) ProgramOwner(program string) (string, bool) {
+	for _, name := range names(p.Members) {
+		if slices.Contains(p.Members[name].Programs, program) {
+			return name, true
+		}
+	}
+	return "", false
 }
