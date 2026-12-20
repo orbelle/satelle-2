@@ -129,11 +129,11 @@ func trainRepoWith(t *testing.T, min int, land, commands string, edit func(strin
 
 func withoutPublish(t *testing.T, release string) string {
 	t.Helper()
-	const landNext, publish = `rounds = 2, next = "publish" }`, "publish = { action = \"run\", command = \"publish\", rounds = 2, next = \"done\" }\n"
+	const landNext, publish = `rounds = 2, next = "publish", category = "release" }`, "publish = { action = \"run\", command = \"publish\", rounds = 2, next = \"done\", category = \"release\" }\n"
 	if !strings.Contains(release, landNext) || !strings.Contains(release, publish) {
 		t.Fatalf("the pack's release and publish stations changed: %s", release)
 	}
-	return strings.Replace(strings.Replace(release, publish, "", 1), landNext, `rounds = 2, next = "done" }`, 1)
+	return strings.Replace(strings.Replace(release, publish, "", 1), landNext, `rounds = 2, next = "done", category = "release" }`, 1)
 }
 
 // ledger makes an owned ledger in dir with the fixture's policy applied

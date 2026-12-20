@@ -230,11 +230,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		fold := q.Get("fold")
 		switch {
-		case fold == FoldActive && proto < 2:
-			respond(400, fmt.Sprintf("fold=%s needs protocol 2; this client speaks protocol %d", FoldActive, proto))
+		case (fold == FoldActive || fold == FoldChanges) && proto < 2:
+			respond(400, fmt.Sprintf("fold=%s needs protocol 2; this client speaks protocol %d", fold, proto))
 			return
-		case fold != "" && fold != FoldFull && fold != FoldActive:
-			respond(400, fmt.Sprintf("fold must be %s or %s", FoldFull, FoldActive))
+		case fold != "" && fold != FoldFull && fold != FoldActive && fold != FoldChanges:
+			respond(400, fmt.Sprintf("fold must be %s, %s or %s", FoldFull, FoldActive, FoldChanges))
 			return
 		}
 		if wait := q.Get("wait"); wait != "" {
@@ -258,7 +258,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				rep.Position, rep.Integrity = At(s), watch.integrity(s, proto)
 			}
 		}
-		if fold == FoldActive {
+		if fold == FoldActive || fold == FoldChanges {
 			rep.Integrity = watch.activeIntegrity(s)
 		}
 		if after > s.Sequence {
@@ -280,6 +280,13 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				rep.State = watch.fold(s, proto)
 			case FoldActive:
 				rep.Active = watch.active(s)
+			case FoldChanges:
+				if after > 0 && s.Seal == factory.SealVersion {
+					rep.Changes = watch.activeChanges(s, after)
+				}
+				if rep.Changes == nil {
+					rep.Active = watch.active(s)
+				}
 			}
 		}
 	case r.URL.Path == "/v1/command" && r.Method == "POST":

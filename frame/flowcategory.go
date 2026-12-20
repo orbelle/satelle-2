@@ -146,7 +146,7 @@ func mergePlaces(order, route []flowPlace) []flowPlace {
 }
 
 func FlowCategoryLines(rows []FlowCategory) []string {
-	out := []string{"flow by category:"}
+	out := []string{"Flow by category"}
 	for _, r := range rows {
 		line := fmt.Sprintf("  %-20s %3d", r.Category, r.Total)
 		if states := r.States(); states != "" {

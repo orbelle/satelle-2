@@ -51,6 +51,7 @@ func TestKaikakuAndonThroughTheCLI(t *testing.T) {
 	text := read(t, flow)
 	text = strings.Replace(text, "version = 1", "version = 2", 1)
 	text = strings.ReplaceAll(text, `"code"`, `"implement"`)
+	text = strings.Replace(text, `category = "implement"`, `category = "code"`, 1)
 	text = strings.Replace(text, "[stations.code]", "[stations.implement]", 1)
 	writeFile(t, flow, text)
 	commit(t, repo, "rename code without a map")
@@ -228,7 +229,7 @@ func substrateWithoutRisk(t *testing.T) string {
 	text := string(data)
 	for old, now := range map[string]string{
 		`start = "intake"`: `start = "propose"`,
-		"[stations.intake]\ngates = [\"risk\"]\nreturn = \"intake\"\nrounds = 2\nnext = \"propose\"\n\n": "",
+		"[stations.intake]\ncategory = \"backlog\"\ngates = [\"risk\"]\nreturn = \"intake\"\nrounds = 2\nnext = \"propose\"\n\n": "",
 		`"weakening", "riskelle"]`: `"weakening"]`,
 	} {
 		if !strings.Contains(text, old) {

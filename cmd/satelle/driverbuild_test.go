@@ -29,6 +29,7 @@ type buildRepos struct {
 	rev          string
 	commits      []string // app's main, oldest first
 	side         string   // a commit after main on another branch
+	servePID     int
 }
 
 func (b *buildRepos) git(dir string, args ...string) string {
@@ -112,13 +113,13 @@ func TestStatusShowsTheDriverBuildAndWhetherMainIsAhead(t *testing.T) {
 	if d := driverBuild(s, b.project()); d != nil {
 		t.Fatalf("a driver build without a runtime record: %+v", d)
 	}
-	b.runtime(b.commits[0], os.Getpid())
+	b.runtime(b.commits[0], b.live())
 	d := driverBuild(s, b.project())
 	if d == nil || d.Version != "2.0.0-test" || d.Commit != b.commits[0] || !d.Running || d.Member != "app" ||
 		d.State != frame.DriverBehind || d.Ahead != 2 || d.Main != b.commits[2] {
 		t.Fatalf("behind by two: %+v", d)
 	}
-	b.runtime(b.commits[2], os.Getpid())
+	b.runtime(b.commits[2], b.live())
 	if d := driverBuild(s, b.project()); d.State != frame.DriverCurrent || d.Ahead != 0 {
 		t.Fatalf("current: %+v", d)
 	}
@@ -129,14 +130,17 @@ func TestStatusShowsTheDriverBuildAndWhetherMainIsAhead(t *testing.T) {
 	if d := driverBuild(s, b.project()); d.State != frame.DriverBehind || d.Ahead != 1 || d.Main != b.side {
 		t.Fatalf("behind the last landing: %+v", d)
 	}
-	// A process that is gone is not running; a commit no checkout holds is unknown.
-	b.runtime("0123456789abcdef0123456789abcdef01234567", 1<<30)
-	if d := driverBuild(b.state(), b.project()); d.Running || d.State != frame.DriverUnknown || d.Why == "" {
+	b.runtime(b.commits[0], 1<<30)
+	if d := driverBuild(b.state(), b.project()); d != nil {
+		t.Fatalf("a record of a gone process: %+v", d)
+	}
+	b.runtime("0123456789abcdef0123456789abcdef01234567", b.live())
+	if d := driverBuild(b.state(), b.project()); d == nil || d.State != frame.DriverUnknown || d.Why == "" {
 		t.Fatalf("unknown commit: %+v", d)
 	}
 
 	// status --json and the rendered header (status, tui --once) carry it.
-	b.runtime(b.commits[0], os.Getpid())
+	b.runtime(b.commits[0], b.live())
 	fr, err := monitorFrame(b.state(), b.project(), "")
 	if err != nil {
 		t.Fatal(err)
@@ -147,8 +151,8 @@ func TestStatusShowsTheDriverBuildAndWhetherMainIsAhead(t *testing.T) {
 			t.Errorf("status --json lacks %s: %s", want, data)
 		}
 	}
-	lines := tui.Status(fr, 120)
-	want := fmt.Sprintf("driver 2.0.0-test %.7s unknown build (running)  latest release unknown  app main %.7s is 2 ahead", b.commits[0], b.commits[2])
+	lines := tui.Status(fr, 200)
+	want := fmt.Sprintf("driver 2.0.0-test %.7s unknown build (running pid %d, local)  latest release unknown  app main %.7s is 2 ahead", b.commits[0], b.live(), b.commits[2])
 	if len(lines) < 2 || !strings.HasPrefix(lines[1], want) {
 		t.Fatalf("header %q, want %q", lines[:2], want)
 	}
@@ -158,7 +162,7 @@ func TestStatusShowsTheDriverBuildAndWhetherMainIsAhead(t *testing.T) {
 // the commit.
 func TestStatusComparesTheDeclaredDriverMember(t *testing.T) {
 	b := newBuildRepos(t, "[driver]\nmember = \"app\"\n")
-	b.runtime(b.commits[1], os.Getpid())
+	b.runtime(b.commits[1], b.live())
 	if d := driverBuild(b.state(), b.project()); d.Member != "app" || d.State != frame.DriverBehind || d.Ahead != 1 {
 		t.Fatalf("declared member: %+v", d)
 	}
@@ -169,7 +173,7 @@ func TestAC3StatusShowsTheReloadHoldTheDriverRecorded(t *testing.T) {
 	const diagnostic = `error: .satelle/workflows/release.toml:stations["approved-prs"].select.workflow: ambiguous selection`
 	hold := &driver.ReloadHold{Path: "/opt/satelle", Digest: strings.Repeat("b", 64), Revision: b.rev, Diagnostic: diagnostic, Since: "2026-12-17T10:00:00Z"}
 	host, _ := os.Hostname()
-	data, _ := json.Marshal(driver.Runtime{PID: os.Getpid(), Host: host, Started: "2026-12-16T00:00:00Z", Path: "/opt/satelle",
+	data, _ := json.Marshal(driver.Runtime{PID: b.live(), Host: host, Started: "2026-12-16T00:00:00Z", Path: "/opt/satelle",
 		Build: driver.Build{Version: "2.0.0-test", Commit: b.commits[2]}, ReloadHold: hold})
 	if err := os.MkdirAll(filepath.Dir(driver.RuntimeFile(b.control)), 0o755); err != nil {
 		t.Fatal(err)
@@ -198,7 +202,7 @@ func TestAC3StatusShowsTheReloadHoldTheDriverRecorded(t *testing.T) {
 		}
 	}
 
-	b.runtime(b.commits[2], os.Getpid())
+	b.runtime(b.commits[2], b.live())
 	if d := driverBuild(b.state(), b.project()); d == nil || d.ReloadHold != "" {
 		t.Fatalf("a runtime record without a hold shows one: %+v", d)
 	}
@@ -227,10 +231,10 @@ func TestAC1AC4StatusComparesTheDriverWithTheLatestPublishedRelease(t *testing.T
 
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv(release.BaseEnv, "http://127.0.0.1:1/releases")
-	b.runtimeOf(driver.Build{Version: "2.0.1", Commit: b.commits[2], Kind: "dev"}, os.Getpid())
+	b.runtimeOf(driver.Build{Version: "2.0.1", Commit: b.commits[2], Kind: "dev"}, b.live())
 	refreshLatest(context.Background(), b.project())
 	fr, line := header()
-	if want := fmt.Sprintf("driver 2.0.1 %.7s dev build (running)  latest release unknown", b.commits[2]); !strings.HasPrefix(line, want) {
+	if want := fmt.Sprintf("driver 2.0.1 %.7s dev build (running pid %d, local)  latest release unknown", b.commits[2], b.live()); !strings.HasPrefix(line, want) {
 		t.Fatalf("AC4: header %q, want %q", line, want)
 	}
 	if fr.Driver.Build != "dev" || fr.Driver.Latest != "" || fr.Driver.LatestWhy == "" {
@@ -244,10 +248,10 @@ func TestAC1AC4StatusComparesTheDriverWithTheLatestPublishedRelease(t *testing.T
 	if n := asked.Load(); n != 0 {
 		t.Fatalf("AC1: with no live driver status asked for the latest release %d times", n)
 	}
-	b.runtimeOf(driver.Build{Version: "2.0.1", Commit: b.commits[2], Kind: "dev"}, os.Getpid())
+	b.runtimeOf(driver.Build{Version: "2.0.1", Commit: b.commits[2], Kind: "dev"}, b.live())
 	refreshLatest(context.Background(), b.project())
 	fr, line = header()
-	if want := fmt.Sprintf("driver 2.0.1 %.7s dev build (running)  4 releases behind release 2.0.5", b.commits[2]); !strings.HasPrefix(line, want) {
+	if want := fmt.Sprintf("driver 2.0.1 %.7s dev build (running pid %d, local)  4 releases behind release 2.0.5", b.commits[2], b.live()); !strings.HasPrefix(line, want) {
 		t.Fatalf("AC1: header %q, want %q", line, want)
 	}
 	data, _ := json.Marshal(fr)
@@ -257,8 +261,8 @@ func TestAC1AC4StatusComparesTheDriverWithTheLatestPublishedRelease(t *testing.T
 		}
 	}
 
-	b.runtimeOf(driver.Build{Version: "2.0.5", Commit: b.commits[2], Kind: "release"}, os.Getpid())
-	if _, line = header(); !strings.HasPrefix(line, fmt.Sprintf("driver 2.0.5 %.7s release build (running)  latest release 2.0.5", b.commits[2])) {
+	b.runtimeOf(driver.Build{Version: "2.0.5", Commit: b.commits[2], Kind: "release"}, b.live())
+	if _, line = header(); !strings.HasPrefix(line, fmt.Sprintf("driver 2.0.5 %.7s release build (running pid %d, local)  latest release 2.0.5", b.commits[2], b.live())) {
 		t.Fatalf("AC1: a current release build: %q", line)
 	}
 }

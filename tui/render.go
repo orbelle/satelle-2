@@ -350,7 +350,7 @@ func render(f frame.Frame, v View, width, height int) ([]row, int) {
 		if cands := candidateRows(f.Candidates, width); len(cands) > 0 {
 			body = append(append(body, row{}), cands...)
 		}
-		if v.Full && !f.NoWorkflows {
+		if height == 0 && !f.NoWorkflows {
 			body = append(append(body, row{}), flowCategoryRows(f)...)
 		}
 		if f.NoWorkflows {
@@ -442,6 +442,12 @@ func driverLine(d frame.Driver) string {
 	running := "running"
 	if !d.Running {
 		running = "not running"
+	}
+	if d.PID > 0 {
+		running += fmt.Sprintf(" pid %d", d.PID)
+	}
+	if d.Role != "" {
+		running += ", " + d.Role
 	}
 	line := fmt.Sprintf("driver %s %s %s (%s)  %s", cmp.Or(d.Version, "?"), commit, buildKind(d.Build), running, releaseStanding(d))
 	member := cmp.Or(d.Member, "member")

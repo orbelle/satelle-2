@@ -201,6 +201,9 @@ func monitorFrame(s *factory.State, project, mine string) (frame.Frame, error) {
 	fr := frame.Build(s, set)
 	fr.Driver = cachedDriverBuild(s, project)
 	compareRelease(fr.Driver, cachedLatest())
+	if fr.Driver != nil {
+		fr.Driver.Role = driverRole(fr, s)
+	}
 	fr.Reload = appliedReload(s, project)
 	fr.Invalid = appliedInvalid(s, project)
 	fr.Warnings = hostWarnings(fr, s, project)

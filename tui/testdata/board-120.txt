@@ -27,3 +27,19 @@ Candidates
     carries sto_1a2b3c4d sto_00000001
     held: gate-failed: integration failed on abababa: TestTUIReadsStatusFrame timed out after 10m waiting for the hub
   cnd_5e6f7a8b release merge-candidate   running 0 stories             satelle
+
+Flow by category
+  backlog                7  2 running, 1 waiting, 2 held, 1 parked, 1 queued
+    code                 2  1 running, 1 parked
+    unit                 1  1 waiting
+    pr                   1  1 held
+    unplaced             1  1 queued
+    integration-tests    1  1 held
+    merge-candidate      1  1 running
+  plan                   0
+  code                   0
+  test                   0
+  approved               0
+  merge                  0
+  integration test       0
+  release                0

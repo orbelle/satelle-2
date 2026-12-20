@@ -3,6 +3,7 @@ package web
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +30,7 @@ func TestAC3TheFactoryPageShowsOneFlowRowPerCategoryInTheFixedOrderEachExpanding
 	if !strings.Contains(flow, "<h2>Flow by category</h2>") {
 		t.Fatalf("AC3: the flow panel heading:\n%s", flow)
 	}
-	row := regexp.MustCompile(`(?s)<tr class="flow-category"><td class="name">(?:<details><summary>)?([a-z ]+?)(?:</summary>(.*?)</details>)?</td><td class="num">(\d+)</td><td class="bar tone-([a-z]+)" aria-hidden="true">(.*?)</td><td>(.*?)</td></tr>`)
+	row := regexp.MustCompile(`(?s)<tr class="flow-category"><td class="name">(?:<details><summary>)?([a-z ]+?)(?:</summary>(.*?)</details>)?</td><td class="num">(\d+)</td><td class="load"><span class="meter" aria-hidden="true">(.*?)</span> <span class="level level-([a-z]+)">(.*?)</span></td><td>(.*?)</td></tr>`)
 	rows := row.FindAllStringSubmatch(flow, -1)
 	var order []string
 	got := map[string][]string{}
@@ -40,21 +41,18 @@ func TestAC3TheFactoryPageShowsOneFlowRowPerCategoryInTheFixedOrderEachExpanding
 	if !slices.Equal(order, kernel.FlowCategories) {
 		t.Fatalf("AC3: rows %q, want %q:\n%s", order, kernel.FlowCategories, flow)
 	}
-	for category, want := range map[string]struct{ items, tone, states string }{
-		"backlog": {"1", ToneWaiting, "1 queued"}, "plan": {"0", ToneNeutral, emptyCell}, "code": {"1", ToneHeld, "1 held"},
-		"test": {"3", ToneRunning, "1 running, 1 waiting, 1 queued"}, "approved": {"0", ToneNeutral, emptyCell},
-		"merge": {"0", ToneNeutral, emptyCell}, "integration test": {"1", ToneRunning, "1 running"}, "release": {"0", ToneNeutral, emptyCell},
+	for category, want := range map[string]struct{ items, load, states string }{
+		"backlog": {"1", "1 item, normal", "1 queued"}, "plan": {"0", "0 items, normal", emptyCell}, "code": {"1", "1 item, normal", "1 held"},
+		"test": {"3", "3 items, normal", "1 running, 1 waiting, 1 queued"}, "approved": {"0", "0 items, normal", emptyCell},
+		"merge": {"0", "0 items, normal", emptyCell}, "integration test": {"1", "1 item, normal", "1 running"}, "release": {"0", "0 items, normal", emptyCell},
 	} {
 		r := got[category]
-		if r[3] != want.items || r[4] != want.tone || r[6] != want.states {
-			t.Errorf("AC3: %s row items %s tone %s states %q, want %+v", category, r[3], r[4], r[6], want)
+		if r[3] != want.items || r[6] != want.load || r[7] != want.states {
+			t.Errorf("AC3: %s row items %s load %q states %q, want %+v", category, r[3], r[6], r[7], want)
 		}
-		if bar := strings.Count(r[5], "█"); want.items == "0" && bar != 0 || want.items != "0" && bar == 0 {
-			t.Errorf("AC3: %s row load %q", category, r[5])
+		if segs := strings.Count(r[4], "█"); strconv.Itoa(segs) != want.items {
+			t.Errorf("AC3: %s row meter %q, want %s segments", category, r[4], want.items)
 		}
-	}
-	if strings.Count(got["test"][5], "█") != flowBar {
-		t.Errorf("AC3: the fullest category's load is not the full bar: %q", got["test"][5])
 	}
 	station := regexp.MustCompile(`<li class="tone-[a-z]+"><span class="name">([a-z-]+)</span> <span class="num">(\d+)</span>`)
 	var stations []string

@@ -20,8 +20,9 @@ import (
 const ItemsPath = "/v1/items/"
 
 const (
-	FoldFull   = "1"
-	FoldActive = "active"
+	FoldFull    = "1"
+	FoldActive  = "active"
+	FoldChanges = "changes"
 )
 
 type BlobRef struct {

@@ -248,7 +248,7 @@ func TestAC3RowsShareTheHeaderOffsetsTruncateOnceAndIndentWrappedDetail(t *testi
 			if line == "" || line[0] == ' ' || line[0] == '>' {
 				continue
 			}
-			if !regexp.MustCompile(`^(In progress|Held|Requests waiting|Next|Inbox|Candidates)\b`).MatchString(line) {
+			if !regexp.MustCompile(`^(In progress|Held|Requests waiting|Next|Inbox|Candidates|Flow by category)\b`).MatchString(line) {
 				t.Fatalf("AC3: width %d: %q starts at column 0", width, line)
 			}
 		}
@@ -282,14 +282,14 @@ func TestAC4OneBlankLineSeparatesEachSectionAndNoneTrails(t *testing.T) {
 			}
 		}
 		lines := Render(board(), View{}, width, 0)
-		for _, heading := range []string{"[Activity] Requests Flow", "In progress (2)", "Held (1)", "Requests waiting (1)", "Next (1 of 1 queued)", "Candidates"} {
+		for _, heading := range []string{"[Activity] Requests Flow", "In progress (2)", "Held (1)", "Requests waiting (1)", "Next (1 of 1 queued)", "Candidates", "Flow by category"} {
 			i := slices.Index(lines, heading)
 			if i < 1 || lines[i-1] != "" {
 				t.Fatalf("AC4: width %d: %q is not one blank line after the section above it:\n%s", width, heading, strings.Join(lines, "\n"))
 			}
 		}
 		for i, line := range lines[:len(lines)-1] {
-			if line == "" && !slices.Contains([]string{"[Activity] Requests Flow", "In progress (2)", "Held (1)", "Requests waiting (1)", "Next (1 of 1 queued)", "Candidates"}, lines[i+1]) {
+			if line == "" && !slices.Contains([]string{"[Activity] Requests Flow", "In progress (2)", "Held (1)", "Requests waiting (1)", "Next (1 of 1 queued)", "Candidates", "Flow by category"}, lines[i+1]) {
 				t.Fatalf("AC4: width %d: a blank line inside a section, before %q", width, lines[i+1])
 			}
 		}

@@ -28,7 +28,7 @@ func categoryFrame() frame.Frame {
 
 func categoryLines(t *testing.T, lines []string) []string {
 	t.Helper()
-	at := slices.Index(lines, "flow by category:")
+	at := slices.Index(lines, "Flow by category")
 	if at < 0 {
 		t.Fatalf("AC4: no flow by category in:\n%s", strings.Join(lines, "\n"))
 	}

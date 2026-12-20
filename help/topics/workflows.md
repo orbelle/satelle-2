@@ -54,6 +54,12 @@ Which workflow a new story goes on (satelle.toml, read from the applied policy, 
     members.<m>.default_workflow, else the only workflow of kind story. Each routed workflow must be declared, of
     kind story, runnable by the member's commands, and its category listed in kinds/story.toml (when it lists any).
 
+Which hosts claim a member's stories (satelle.toml):
+
+    [members.<m>]       needs = ["flyctl"]   programs its stations need, each a program name or absolute path
+    A satelle serve claims the member's stories only when each is on its PATH; a story no joined host can run waits
+    naming the missing program and each host, and satelle factory doctor lists each joined host's programs.
+
 The agent pool and launchers (agents.toml) and the driver (satelle.toml):
 
     [agents.<name>] harness, family, model, launch = [argv]

@@ -21,6 +21,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv(actChild) == "1" {
 		os.Exit(runAsSatelle())
 	}
+	if dir := os.Getenv(serveStandIn); dir != "" {
+		os.Exit(runStandInServe(dir))
+	}
 	os.Exit(runGuarded(m))
 }
 

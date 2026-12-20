@@ -108,8 +108,8 @@ kaizen = ["grok"]
 		}
 		writeFile(t, filepath.Join(x.project, "gates.toml"), string(data))
 		flow := filepath.Join(x.project, "workflows", "delivery.toml")
-		text := strings.Replace(read(t, flow), `pr = { gates = ["riskelle"], return = "code", rounds = 2, next = "approval" }`+"\n", "", 1)
-		writeFile(t, flow, strings.Replace(text, `next = "pr" }`, `next = "approval" }`, 1))
+		text := strings.Replace(read(t, flow), `pr = { gates = ["riskelle"], return = "code", rounds = 2, next = "approval", category = "test" }`+"\n", "", 1)
+		writeFile(t, flow, strings.Replace(text, `next = "pr", category = "test" }`, `next = "approval", category = "test" }`, 1))
 		substrate := filepath.Join(x.project, "workflows", "substrate.toml")
 		writeFile(t, substrate, strings.Replace(read(t, substrate), `"weakening", "riskelle"]`, `"weakening"]`, 1))
 	}

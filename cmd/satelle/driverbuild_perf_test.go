@@ -19,7 +19,7 @@ func TestAC4StatusDoesNotWaitWithNoNetwork(t *testing.T) {
 	b := newBuildRepos(t, "")
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv(release.BaseEnv, "http://127.0.0.1:1/releases")
-	b.runtimeOf(driver.Build{Version: "2.0.1", Commit: b.commits[2], Kind: "dev"}, os.Getpid())
+	b.runtimeOf(driver.Build{Version: "2.0.1", Commit: b.commits[2], Kind: "dev"}, b.live())
 	start := time.Now()
 	refreshLatest(context.Background(), b.project())
 	fr, err := monitorFrame(b.state(), b.project(), "")
