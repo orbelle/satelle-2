@@ -30,6 +30,7 @@ func openDB(t *testing.T, u string) *DB {
 	if err != nil {
 		t.Fatal(err)
 	}
+	db.SetAudit(1) // tests audit every commit
 	t.Cleanup(db.Close)
 	return db
 }

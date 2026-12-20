@@ -614,7 +614,7 @@ func openBucket(cfg Config, spool string) (blobstore.Store, error) {
 // schema, and lists its factories: at most one is served until factories
 // are addressed by path (SPEC 22.4 decision 8).
 func openLedger(cfg Config, logger *log.Logger) (*ledgerpg.DB, []ledgerpg.Factory, error) {
-	audit := ledgerpg.DefaultAudit()
+	audit := ledgerpg.DefaultAudit
 	if cfg.LedgerAudit != "" {
 		n, err := strconv.Atoi(cfg.LedgerAudit)
 		if err != nil || n < 0 {

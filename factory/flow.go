@@ -171,7 +171,12 @@ type DeferredStory struct {
 // first. One file deferred again is listed once, at its first deferral, with
 // the content digest of its latest deferral.
 func (s *State) DeferredStories() []DeferredStory {
-	waiting := s.waitingDeferrals(s.PinnedEvents(OpFlowDeferred))
+	var waiting []deferral
+	if sum := s.historySummary(); sum != nil {
+		waiting = sum.waiting
+	} else {
+		waiting = s.waitingDeferrals(s.PinnedEvents(OpFlowDeferred))
+	}
 	out := make([]DeferredStory, len(waiting))
 	for i, x := range waiting {
 		out[i] = x.d
@@ -210,6 +215,12 @@ func (s *State) waitingDeferrals(events []Event) []deferral {
 		byKey[key] = &deferral{d: DeferredStory{Source: ev.Source, SHA256: ev.SHA256, Title: ev.Title, At: e.At, Actor: e.Actor, Times: 1},
 			seq: e.Sequence, seqs: []uint64{e.Sequence}}
 	}
+	return waitingOf(s, byKey)
+}
+
+// waitingOf is the deferrals of byKey no story has been raised from since:
+// none from the same source, none with the same content, oldest first.
+func waitingOf(s *State, byKey map[string]*deferral) []deferral {
 	if len(byKey) == 0 {
 		return nil
 	}

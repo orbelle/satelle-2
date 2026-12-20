@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"net/http"
 	"runtime/metrics"
@@ -38,7 +39,7 @@ type Metrics struct {
 	commit     *histogram
 	stateBytes atomic.Int64
 	polls      atomic.Int64
-	mismatches atomic.Int64
+	mismatches map[string]int64 // by factory, under mu
 }
 
 func New(logger *log.Logger, debug bool, slow, warn time.Duration) *Metrics {
@@ -60,9 +61,26 @@ func (m *Metrics) SetStateBytes(n int64) {
 	}
 }
 
-// SetAuditMismatches is the count of commits the ledger's whole-state
-// audit refused; above zero is a kernel bug to alert on.
-func (m *Metrics) SetAuditMismatches(n int64) { m.mismatches.Store(n) }
+// AddAuditMismatches counts n more commits of factory the ledger's
+// whole-state audit refused; above zero is a kernel bug to alert on.
+func (m *Metrics) AddAuditMismatches(factory string, n int64) {
+	if n <= 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.mismatches == nil {
+		m.mismatches = map[string]int64{}
+	}
+	m.mismatches[factory] += n
+}
+
+// AuditMismatches is the count of refused commits of factory.
+func (m *Metrics) AuditMismatches(factory string) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.mismatches[factory]
+}
 
 func (m *Metrics) route(route string) (string, *histogram) {
 	m.mu.Lock()
@@ -118,7 +136,12 @@ func (m *Metrics) Write(w io.Writer) {
 	fmt.Fprintf(w, "satelle_ledger_state_bytes %d\n", m.stateBytes.Load())
 	fmt.Fprintln(w, "# HELP satelle_ledger_audit_mismatches_total Commits the sampled whole-state audit refused: an item written without its transaction naming or marking it. Alert above zero.")
 	fmt.Fprintln(w, "# TYPE satelle_ledger_audit_mismatches_total counter")
-	fmt.Fprintf(w, "satelle_ledger_audit_mismatches_total %d\n", m.mismatches.Load())
+	m.mu.Lock()
+	mismatched := maps.Clone(m.mismatches)
+	m.mu.Unlock()
+	for _, f := range slices.Sorted(maps.Keys(mismatched)) {
+		fmt.Fprintf(w, "satelle_ledger_audit_mismatches_total{factory=\"%s\"} %d\n", escape(f), mismatched[f])
+	}
 	fmt.Fprintln(w, "# HELP satelle_long_polls_open Long polls (GET /v1/events with wait) open now.")
 	fmt.Fprintln(w, "# TYPE satelle_long_polls_open gauge")
 	fmt.Fprintf(w, "satelle_long_polls_open %d\n", m.polls.Load())

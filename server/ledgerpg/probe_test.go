@@ -74,6 +74,7 @@ func loggedDB(t *testing.T) (*DB, func() string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	db.SetAudit(1) // tests audit every commit
 	t.Cleanup(db.Close)
 	return db, func() string {
 		mu.Lock()

@@ -19,7 +19,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -164,14 +163,10 @@ type DB struct {
 	audit int
 }
 
-// DefaultAudit is the audit every database starts with: every commit in a
-// test binary, one commit in 200 otherwise.
-func DefaultAudit() int {
-	if testing.Testing() {
-		return 1
-	}
-	return 200
-}
+// DefaultAudit is the audit every database starts with: one commit in 200.
+// The server takes it from SATELLE_SERVER_LEDGER_AUDIT_EVERY when set
+// (SetAudit); tests audit every commit by setting it to 1.
+const DefaultAudit = 200
 
 // SetAudit sets how often a commit checks its whole state: one commit in
 // every (0: never, 1: every commit). Set it before the stores commit.
@@ -192,7 +187,7 @@ func Open(ctx context.Context, connURL string, logf func(format string, args ...
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	db := &DB{url: connURL, logf: logf, audit: DefaultAudit()}
+	db := &DB{url: connURL, logf: logf, audit: DefaultAudit}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, db.fail("cannot connect to Postgres", err)

@@ -73,6 +73,7 @@ func TestAWholeStateMovesIntoItemRowsOnFirstStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	restarted.SetAudit(1) // tests audit every commit
 	t.Cleanup(restarted.Close)
 	if !strings.Contains(strings.Join(logs, "\n"), "moved into item rows ("+fmt.Sprint(len(before.Items))+" items)") {
 		t.Errorf("the move was not logged: %q", logs)
@@ -262,5 +263,111 @@ func TestTheSameCommandsWriteTheSameBytesAt500And20000Items(t *testing.T) {
 		if m.large > 1.5*m.small {
 			t.Errorf("AC1, AC3: %s per command is %.0f at %d items, %.2f times the %.0f at %d items (at most 1.5)", m.what, m.large, large.items, m.large/m.small, m.small, small.items)
 		}
+	}
+}
+
+// sealOne is f's chain and state as a ledger written before seal 2 holds
+// them: its store.seal records no version, and the state carries seal 1
+// (no manifest, the digest of the whole state).
+func sealOne(t *testing.T, store *Store) ([]factory.Event, *factory.State) {
+	t.Helper()
+	s, err := factory.Load(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []factory.Event
+	for _, e := range s.Events {
+		if e.Operation == factory.OpSeal {
+			var ev map[string]any
+			if err := json.Unmarshal([]byte(e.Evidence), &ev); err != nil {
+				t.Fatal(err)
+			}
+			if _, first := ev["covers"]; !first {
+				continue
+			}
+			delete(ev, "seal")
+			b, err := json.Marshal(ev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.Evidence = string(b)
+		}
+		e.Sequence, e.Prev = uint64(len(events)+1), ""
+		if n := len(events); n > 0 {
+			e.Prev = events[n-1].Hash
+		}
+		e.Hash = ledger.HashOf(e)
+		events = append(events, e)
+	}
+	s.Events, s.Sequence = events, uint64(len(events))
+	one := factory.Resealed(s, 1)
+	if one.Seal != 0 || one.Manifest != nil {
+		t.Fatalf("the state is not at seal 1: seal %d, %d manifest entries", one.Seal, len(one.Manifest))
+	}
+	one.Events = nil
+	return events, one
+}
+
+// Fable's should-fix 7: a ledger at seal 1 carries no manifest, so its item
+// rows carry digests computed when it is split. Written at its genesis (the
+// split of a commit) and moved from a whole head on first start, it still
+// loads and verifies, and its first command seals it with seal 2.
+func TestASealOneStateVerifiesAfterItsSplitAndLoad(t *testing.T) {
+	db, _ := newDB(t)
+	from, f := initFactory(t, db)
+	grant(t, f, "ada")
+	for _, title := range []string{"one", "two"} {
+		if _, err := f.NewStory("bob", factory.StoryFile{Title: title}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, one := sealOne(t, from)
+
+	target, u := newDB(t)
+	store := target.Store("")
+	if err := store.Commit(factory.Head{}, events, one); err != nil {
+		t.Fatalf("a seal 1 ledger is refused at its genesis: %v", err)
+	}
+	id := store.ID()
+	if whole, rows := headLayout(t, target, id); whole != 0 || rows != len(one.Items) {
+		t.Fatalf("the seal 1 state was written %d bytes whole and %d rows, want 0 and %d", whole, rows, len(one.Items))
+	}
+	loaded, err := factory.Load(target.Store(id))
+	if err != nil {
+		t.Fatalf("the seal 1 state split into rows does not verify: %v", err)
+	}
+	if loaded.Seal != 0 || loaded.Integrity != one.Integrity {
+		t.Fatalf("the loaded state is at seal %d with integrity %s, want seal 1 with %s", loaded.Seal, loaded.Integrity, one.Integrity)
+	}
+
+	toWhole(t, u, id, target.Store(id), false)
+	restarted := openDB(t, u)
+	if whole, rows := headLayout(t, restarted, id); whole != 0 || rows != len(one.Items) {
+		t.Fatalf("after the first start the seal 1 head holds %d bytes whole and %d rows", whole, rows)
+	}
+	moved, err := factory.Load(restarted.Store(id))
+	if err != nil {
+		t.Fatalf("the seal 1 state moved into rows does not verify: %v", err)
+	}
+	if moved.Seal != 0 || moved.Integrity != one.Integrity {
+		t.Fatal("the moved state is not the seal 1 state at the head")
+	}
+	if err := restarted.Store(id).verify(); err != nil {
+		t.Fatalf("a restart's full check refuses the seal 1 ledger: %v", err)
+	}
+
+	hosted := &factory.Factory{Dir: f.Dir, Store: factory.NewCachedLedger(restarted.Store(id))}
+	if _, err := hosted.NewStory("bob", factory.StoryFile{Title: "three"}); err != nil {
+		t.Fatalf("a command on the seal 1 ledger: %v", err)
+	}
+	upgraded, err := factory.Load(restarted.Store(id))
+	if err != nil {
+		t.Fatalf("the ledger after its first command does not verify: %v", err)
+	}
+	if upgraded.Seal != factory.SealVersion || len(upgraded.Manifest) != len(upgraded.Items) {
+		t.Fatalf("the first command left the ledger at seal %d", upgraded.Seal)
+	}
+	if err := restarted.Store(id).verify(); err != nil {
+		t.Fatalf("a restart's full check refuses the upgraded ledger: %v", err)
 	}
 }

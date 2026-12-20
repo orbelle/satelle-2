@@ -671,8 +671,9 @@ volume for the record of the factory:
   against its manifest entry. A commit that fails it (an item written without
   an event naming it or a mark, a kernel bug) is refused and logged with the
   item, the next command reloads the state from the database, and
-  `satelle_ledger_audit_mismatches_total` counts it: alert on any value above
-  zero.
+  `satelle_ledger_audit_mismatches_total{factory="…"}`, a counter labelled by
+  factory, counts it: alert on any value above zero. Tests set the audit to
+  every commit through the same setting.
 - **Long polls across machines.** After each commit the append is announced
   with `pg_notify` on channel `satelle_ledger` (payload: factory, first and
   last sequence, a wake-up, never data). Each machine holds one listening
