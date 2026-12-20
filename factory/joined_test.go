@@ -170,6 +170,8 @@ var (
 		"RecordRebaseConflict":   {(*State)(nil), "sto_00000000", RebaseConflict{Output: "sha256:" + hex64}},
 		"RecordRebaseAt":         {Precondition{}, "sto_00000000", Rebase{Revision: commit, Base: commit, Main: commit}},
 		"RecordRebaseConflictAt": {Precondition{}, "sto_00000000", RebaseConflict{Output: "sha256:" + hex64}},
+		"RecordStationLand":      {(*State)(nil), "sto_00000000", StationLand{Landed: commit}},
+		"RecordStationLandAt":    {Precondition{}, "sto_00000000", StationLand{Landed: commit}},
 		"RecordVerdict":          {"sto_00000000", "review", Verdict{Result: "wait"}},
 		"ReviseStory":            {"bob", StoryFile{ID: "sto_00000000", Title: "forged"}, "rewrite"},
 		"RolledBack":             {"bob", Upgrade{To: hex64}},

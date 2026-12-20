@@ -176,6 +176,11 @@ func (s *Store) RecordRebaseConflict(before *factory.State, id string, c factory
 	return err
 }
 
+func (s *Store) RecordStationLand(before *factory.State, id string, l factory.StationLand) error {
+	_, err := s.drivePre(hub.OpStationLand, before, id, hub.Act{Land: &l})
+	return err
+}
+
 func (s *Store) RecordReconcile(before *factory.State, rc factory.Reconcile) error {
 	_, err := s.drivePre(hub.OpReconcile, before, rc.Item, hub.Act{Reconcile: &rc})
 	return err

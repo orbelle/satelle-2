@@ -780,6 +780,11 @@ func (d *Driver) sweep(ctx context.Context) error {
 		switch {
 		case unattachable:
 			d.hold(it, fmt.Sprintf("station %s requires outputs (%s), which only an agent station without a worktree attaches (satelle attach)", it.Station, strings.Join(st.Outputs, ", ")))
+		case factory.StationLands(flow, st):
+			if d.reconcilePolicy(s, it) || d.pausedForApply(s, it) {
+				continue
+			}
+			d.landStation(ctx, pol, it, st)
 		case judged && (presented || !st.Performed()):
 			if d.reconcilePolicy(s, it) {
 				continue // routed back or re-presented: the next sweep works it there
