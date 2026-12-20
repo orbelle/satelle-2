@@ -308,6 +308,7 @@ type Member struct {
 	Workflows map[string]string `toml:"workflows" json:",omitempty"`
 	Commands  map[string]string
 	Checks    []string `toml:"checks" json:",omitempty"`
+	Needs     []string `toml:"needs" json:",omitempty"`
 }
 
 func (m Member) GitHubRepo() (string, bool) {

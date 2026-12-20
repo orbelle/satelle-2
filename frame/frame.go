@@ -59,6 +59,7 @@ type Frame struct {
 	Invalid    *InvalidPolicy        `json:"invalid,omitempty"`
 	Primary    *Primary              `json:"primary,omitempty"`
 	Hosts      []factory.HostLoad    `json:"hosts,omitempty"`
+	Workers    []factory.HostAgents  `json:"workers,omitempty"`
 	FlowLimits []factory.FlowBreach  `json:"flow_limits,omitempty"`
 	Phases     *factory.Phases       `json:"phases,omitempty"`
 	Warnings   []Warning             `json:"warnings,omitempty"`
@@ -338,6 +339,7 @@ type Driver struct {
 	Modified   bool   `json:"modified,omitempty"`
 	Running    bool   `json:"running"`
 	PID        int    `json:"pid,omitempty"`
+	Role       string `json:"role,omitempty"`
 	Started    string `json:"started,omitempty"`
 	Member     string `json:"member,omitempty"`
 	Main       string `json:"main,omitempty"` // the main tip compared
@@ -597,6 +599,7 @@ func Build(s *factory.State, set Settings) Frame {
 		Pending:     PendingOf(s, set.Now),
 		Primary:     PrimaryOf(s, set.Now),
 		Hosts:       s.Hosts(set.Now.UnixMilli()),
+		Workers:     s.WorkerAgents(set.Now.UnixMilli()),
 		Stopped:     StoppedOf(s, set.Now),
 		Queues:      s.Queues(set.Now),
 	}

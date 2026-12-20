@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
@@ -24,7 +25,35 @@ const (
 
 const NoReportAfter = 5 * time.Minute
 
-const flowBar = 16
+const (
+	MeterCap  = 15
+	MeterBusy = 5
+	MeterOver = 10
+)
+
+const (
+	LevelNormal = "normal"
+	LevelBusy   = "busy"
+	LevelOver   = "over"
+)
+
+func LevelOf(n int) string {
+	switch {
+	case n > MeterOver:
+		return LevelOver
+	case n > MeterBusy:
+		return LevelBusy
+	}
+	return LevelNormal
+}
+
+func Meter(n int) []string {
+	segs := make([]string, min(max(n, 0), MeterCap))
+	for i := range segs {
+		segs[i] = LevelOf(i + 1)
+	}
+	return segs
+}
 
 type Badge struct {
 	Label string
@@ -54,7 +83,7 @@ func StateTone(state string) string {
 		return ToneRunning
 	case "waiting", "queued", "starved", frame.AgentBackup:
 		return ToneWaiting
-	case "held", frame.AgentCooling:
+	case "held", frame.AgentCooling, frame.AgentMissing:
 		return ToneHeld
 	case "parked", "cancelled":
 		return ToneParked
@@ -126,8 +155,25 @@ func DriverOf(p *frame.Primary, now time.Time) DriverPanel {
 }
 
 type AgentRow struct {
-	Name, State, Detail, Tone string
+	Agent, Name, State, Detail, Tone string
+	Workers                          []WorkerAvailability
+	Rollup                           Rollup
 }
+
+type WorkerAvailability struct {
+	Host, State, Detail, Tone string
+	Available                 bool
+}
+
+type Rollup struct {
+	Colour, Tone, Words string
+}
+
+const (
+	RollupGreen  = "green"
+	RollupYellow = "yellow"
+	RollupRed    = "red"
+)
 
 func AgentsOf(f frame.Frame, now time.Time) ([]AgentRow, string) {
 	agents, source := f.Agents, "as this hub's ledger records them"
@@ -143,25 +189,91 @@ func AgentsOf(f frame.Frame, now time.Time) ([]AgentRow, string) {
 		if a.Spend != "" {
 			name += " (" + a.Spend + ")"
 		}
-		r := AgentRow{Name: name, State: a.State, Tone: StateTone(a.State)}
-		switch a.State {
-		case frame.AgentCooling:
-			r.Detail = fmt.Sprintf("until %s (%s)", a.Until, cmp.Or(a.Cause, "?"))
-		case frame.AgentBackup:
-			r.Detail = fmt.Sprintf("for %s on %s", strings.Join(a.InsteadOf, ", "), strings.Join(a.Items, ", "))
-		default:
-			if a.Recovering {
-				r.State, r.Tone, r.Detail = "recovering", ToneWaiting, cmp.Or(a.Cause, "its cooling has passed")
-			}
+		r := AgentRow{Agent: a.Agent, Name: name, State: a.State, Tone: StateTone(a.State), Detail: agentDetail(a)}
+		if a.Recovering && a.State != frame.AgentCooling && a.State != frame.AgentBackup {
+			r.State, r.Tone = "recovering", ToneWaiting
 		}
 		rows = append(rows, r)
 	}
-	return rows, source
+	if len(f.Workers) == 0 {
+		return rows, source
+	}
+	for _, w := range f.Workers {
+		for _, a := range w.Agents {
+			if !slices.ContainsFunc(rows, func(r AgentRow) bool { return r.Agent == a.Agent }) {
+				rows = append(rows, AgentRow{Agent: a.Agent, Name: a.Agent, Tone: ToneNeutral})
+			}
+		}
+	}
+	slices.SortStableFunc(rows, func(a, b AgentRow) int { return cmp.Compare(a.Agent, b.Agent) })
+	for i := range rows {
+		rows[i].Workers, rows[i].Rollup = workersOf(rows[i].Agent, f.Workers)
+	}
+	hosts := make([]string, 0, len(f.Workers))
+	for _, w := range f.Workers {
+		hosts = append(hosts, w.Host)
+	}
+	return rows, source + "; on each worker as it reported them (" + strings.Join(hosts, ", ") + ")"
+}
+
+func agentDetail(a frame.Agent) string {
+	switch a.State {
+	case frame.AgentCooling:
+		return fmt.Sprintf("until %s (%s)", a.Until, cmp.Or(a.Cause, "?"))
+	case frame.AgentBackup:
+		return fmt.Sprintf("for %s on %s", strings.Join(a.InsteadOf, ", "), strings.Join(a.Items, ", "))
+	case frame.AgentMissing:
+		return cmp.Or(a.Cause, "not installed")
+	}
+	if a.Recovering {
+		return cmp.Or(a.Cause, "its cooling has passed")
+	}
+	return ""
+}
+
+func workersOf(agent string, workers []factory.HostAgents) ([]WorkerAvailability, Rollup) {
+	var out []WorkerAvailability
+	var down []string
+	for _, w := range workers {
+		i := slices.IndexFunc(w.Agents, func(r factory.ReportedAgent) bool { return r.Agent == agent })
+		if i < 0 {
+			out = append(out, WorkerAvailability{Host: w.Host, State: frame.AgentMissing, Tone: ToneHeld, Detail: "not in this worker's report"})
+			down = append(down, w.Host+" missing (not in this worker's report)")
+			continue
+		}
+		a := frame.AgentsReported(w.Agents[i : i+1])[0]
+		wa := WorkerAvailability{Host: w.Host, State: a.State, Tone: StateTone(a.State), Detail: agentDetail(a),
+			Available: a.State == frame.AgentAvailable || a.State == frame.AgentBackup}
+		if wa.Available && a.Recovering {
+			wa.State, wa.Tone = "recovering", ToneWaiting
+		}
+		if !wa.Available {
+			down = append(down, fmt.Sprintf("%s %s (%s)", w.Host, a.State, cmp.Or(wa.Detail, "no reason given")))
+		}
+		out = append(out, wa)
+	}
+	up := len(out) - len(down)
+	switch {
+	case len(down) == 0:
+		return out, Rollup{RollupGreen, ToneRunning, fmt.Sprintf("green: available on every reporting worker (%d of %d)", up, len(out))}
+	case up == 0:
+		return out, Rollup{RollupRed, ToneHeld, fmt.Sprintf("red: available on no reporting worker (0 of %d): %s", len(out), strings.Join(down, "; "))}
+	}
+	return out, Rollup{RollupYellow, ToneWaiting, fmt.Sprintf("yellow: available on %d of %d reporting workers; unavailable on %s", up, len(out), strings.Join(down, "; "))}
 }
 
 type StationRow struct {
-	Station, Bar, Detail, Tone string
-	Count                      int
+	Station, Level, Detail string
+	Segments               []string
+	Count                  int
+}
+
+func (r StationRow) Load() string {
+	noun := "items"
+	if r.Count == 1 {
+		noun = "item"
+	}
+	return fmt.Sprintf("%d %s, %s", r.Count, noun, r.Level)
 }
 
 func FlowOf(f frame.Frame) []StationRow {
@@ -198,15 +310,11 @@ func FlowOf(f frame.Frame) []StationRow {
 			}
 		}
 	}
-	most := 0
-	for _, t := range at {
-		most = max(most, t.total)
-	}
 	var rows []StationRow
 	for _, station := range order {
 		t := at[station]
 		if t == nil {
-			rows = append(rows, StationRow{Station: station, Tone: ToneNeutral})
+			rows = append(rows, StationRow{Station: station, Level: LevelOf(0)})
 			continue
 		}
 		var parts []string
@@ -218,17 +326,8 @@ func FlowOf(f frame.Frame) []StationRow {
 				parts = append(parts, fmt.Sprintf("%d %s", p.n, p.name))
 			}
 		}
-		tone := ToneWaiting
-		switch {
-		case t.held > 0:
-			tone = ToneHeld
-		case t.running > 0:
-			tone = ToneRunning
-		case t.parked == t.total:
-			tone = ToneParked
-		}
-		rows = append(rows, StationRow{Station: station, Count: t.total, Tone: tone, Detail: strings.Join(parts, ", "),
-			Bar: strings.Repeat("█", max(1, t.total*flowBar/most))})
+		rows = append(rows, StationRow{Station: station, Count: t.total, Level: LevelOf(t.total), Detail: strings.Join(parts, ", "),
+			Segments: Meter(t.total)})
 	}
 	return rows
 }
@@ -363,6 +462,7 @@ type FactoryView struct {
 	Counts                []Badge
 	Driver                DriverPanel
 	Agents                []AgentRow
+	AgentWorkers          bool
 	AgentSource           string
 	Flow                  []StationRow
 	Activity              Activity
@@ -379,6 +479,7 @@ func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
 		Flow: FlowOf(f), Activity: ActivityOf(f, slug, now), Candidates: CandidatesOf(f.Candidates),
 		Members: home + "/members", Reload: home, Poll: home + "/head", Stories: StoriesPath(slug)}
 	v.Agents, v.AgentSource = AgentsOf(f, now)
+	v.AgentWorkers = len(f.Workers) > 0
 	if f.Stopped != nil {
 		v.Stopped = f.Stopped.Line()
 	}
@@ -405,9 +506,10 @@ var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" 
 <section class="panel" id="agents"><h2>Agents <span class="count">{{len .Agents}}</span></h2>
 {{if .Agents}}<p class="meta">{{.AgentSource}}</p>
 <div class="table-scroll"><table class="grid-table">
-<thead><tr><th>Agent</th><th>Availability</th><th class="wrap">Detail</th></tr></thead>
+<thead><tr><th>Agent</th><th>Availability</th><th class="wrap">Detail</th>{{if .AgentWorkers}}<th class="wrap">Workers</th>{{end}}</tr></thead>
 <tbody>
-{{range .Agents}}<tr><td class="name">{{.Name}}</td><td class="name tone-{{.Tone}}">{{template "value" .State}}</td><td class="wrap">{{template "value" .Detail}}</td></tr>
+{{range .Agents}}<tr{{with .Rollup.Colour}} class="rollup rollup-{{.}}"{{end}}><td class="name">{{.Name}}</td><td class="name tone-{{.Tone}}">{{template "value" .State}}</td><td class="wrap">{{template "value" .Detail}}</td>{{if $.AgentWorkers}}<td class="wrap workers"><span class="rollup-words tone-{{.Rollup.Tone}}">{{.Rollup.Words}}</span>
+<ul class="worker-list">{{range .Workers}}<li><span class="host">{{.Host}}</span>: <span class="tone-{{.Tone}}">{{.State}}</span>{{with .Detail}} ({{.}}){{end}}</li>{{end}}</ul></td>{{end}}</tr>
 {{end}}</tbody>
 </table></div>
 {{else}}<p class="empty">No agents reported.</p>
@@ -416,7 +518,7 @@ var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" 
 {{if .Flow}}<div class="table-scroll"><table class="grid-table">
 <thead><tr><th>Station</th><th class="num">Items</th><th>Load</th><th>States</th></tr></thead>
 <tbody>
-{{range .Flow}}<tr><td class="name">{{.Station}}</td><td class="num">{{.Count}}</td><td class="bar tone-{{.Tone}}" aria-hidden="true">{{template "value" .Bar}}</td><td>{{template "value" .Detail}}</td></tr>
+{{range .Flow}}<tr><td class="name">{{.Station}}</td><td class="num">{{.Count}}</td><td class="load"><span class="meter" aria-hidden="true">{{range .Segments}}<span class="seg seg-{{.}}">█</span>{{end}}</span> <span class="level level-{{.Level}}">{{.Load}}</span></td><td>{{template "value" .Detail}}</td></tr>
 {{end}}</tbody>
 </table></div>
 {{else}}<p class="empty">No open work at any station.</p>

@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -111,7 +112,7 @@ func TestAC4AHostsDriverReportIsRecordedForStatusAndNeedsRoleDriver(t *testing.T
 		t.Fatal(err)
 	}
 	now := x.now.Load()
-	if hosts := s.Hosts(now); len(hosts) != 1 || hosts[0] != (factory.HostLoad{Host: "machine-b", MaxParallel: 4, Primary: true, Ready: true}) {
+	if hosts := s.Hosts(now); !reflect.DeepEqual(hosts, []factory.HostLoad{{Host: "machine-b", MaxParallel: 4, Primary: true, Ready: true}}) {
 		t.Fatalf("AC4: the hub's hosts %+v", hosts)
 	}
 	if hosts := s.Hosts(now + factory.HostLive.Milliseconds()); len(hosts) != 0 {

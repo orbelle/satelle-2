@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -203,7 +204,7 @@ func TestAC1AC2AC4AC5TwoJoinedHostsShareEightStoriesFourEachAndAHostThatStopsRep
 		}
 		fr.Hosts[i].Pressure = nil
 	}
-	if len(fr.Hosts) != 2 || fr.Hosts[0] != want[0] || fr.Hosts[1] != want[1] {
+	if !reflect.DeepEqual(fr.Hosts, want) {
 		t.Fatalf("AC4: status --json hosts %+v, want %+v", fr.Hosts, want)
 	}
 	if out := j.x.c.expect(0, j.x.repo, "tui", "--once"); !strings.Contains(out, "hosts: machine-a 4/4 sessions (primary), machine-b 4/4 sessions") {

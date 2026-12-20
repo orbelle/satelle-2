@@ -47,12 +47,12 @@ func TestAC1AC3StatusWarnsOnlyOfTheConditionsThatBlockThisHostsWork(t *testing.T
 		t.Fatalf("AC3: a joined host whose build is behind the primary's: %+v", ws)
 	}
 
-	b.runtimeOf(driver.Build{Version: "2.0.3", Commit: b.commits[2], Kind: "release"}, os.Getpid())
+	b.runtimeOf(driver.Build{Version: "2.0.3", Commit: b.commits[2], Kind: "release"}, b.live())
 	if ws := warningsOf(t, b, s); len(ws) != 0 {
 		t.Fatalf("AC3: a joined host running the primary's build is warned: %+v", ws)
 	}
 
-	b.runtimeOf(driver.Build{Version: "2.0.1", Commit: b.commits[2], Kind: "release"}, os.Getpid())
+	b.runtimeOf(driver.Build{Version: "2.0.1", Commit: b.commits[2], Kind: "release"}, b.live())
 	ws = warningsOf(t, b, s)
 	if len(ws) != 1 || ws[0].Level != frame.WarningAmber || ws[0].Text != "this host runs 2.0.1, 2 releases behind the primary's 2.0.3" {
 		t.Fatalf("AC3: a serve behind the primary's build: %+v", ws)
