@@ -35,6 +35,7 @@ const (
 	OpApplyOverdue       = "policy.apply-overdue"
 	OpApplyDrop          = "policy.apply-drop"
 	OpApplyPending       = "policy.apply-pending"
+	OpApplyStalled       = "policy.apply-stalled"
 	OpApplyTip           = "policy.apply-tip"
 	OpStoryFileRemoved   = factory.OpStoryFileRemoved
 	OpSessionLogStored   = factory.OpSessionLogStored
@@ -54,7 +55,7 @@ const (
 
 var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
 	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
-	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpApplyPending, OpApplyTip, OpStoryFileRemoved, OpSessionLogStored,
+	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpApplyPending, OpApplyStalled, OpApplyTip, OpStoryFileRemoved, OpSessionLogStored,
 	OpDriverUpdated, OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest, OpFlowLimit, OpCheckRun,
 	OpFactoryStopped, OpFactorySpell, OpDependencies}
 
@@ -92,6 +93,7 @@ type Act struct {
 	Items        []string                         `json:"items,omitempty"`
 	Ended        *factory.Ended                   `json:"ended,omitempty"`
 	Spell        *factory.StoppedSpell            `json:"spell,omitempty"`
+	Stalled      *factory.StalledApply            `json:"stalled,omitempty"`
 	CheckRun     *factory.CheckRun                `json:"check_run,omitempty"`
 	SessionLog   *factory.SessionLog              `json:"session_log,omitempty"`
 }
@@ -178,8 +180,10 @@ func Declare(results []factory.CheckResult, declared map[string]kernel.Unavailab
 	}
 }
 
+func Needs(op string) int { return Command{Op: op}.needs() }
+
 func (c Command) needs() int {
-	if slices.Contains(ActionsOps, c.Op) {
+	if c.Op == OpApplyStalled || slices.Contains(ActionsOps, c.Op) {
 		return 7
 	}
 	if c.Op == OpApplyTip {
@@ -309,6 +313,11 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 		err = f.DropPendingApply(a.Seq, a.Cause)
 	case OpApplyPending:
 		return c.applyPending(f)
+	case OpApplyStalled:
+		if a.Stalled == nil {
+			return r, fmt.Errorf("%s: missing stall", c.Op)
+		}
+		r.ID, r.Wrote, err = f.RaiseApplyStalled(*a.Stalled)
 	case OpApplyTip:
 		return c.applyTip(f, a)
 	case OpFactoryStopped, OpFactorySpell:
@@ -386,7 +395,7 @@ func (c Command) driverFence(s *factory.State, actor string, now time.Time) erro
 	}
 	it := s.Items[c.Item]
 	switch c.Op {
-	case OpApplyOverdue, OpApplyDrop, OpApplyPending, OpApplyTip, OpDriverUpdated, OpCheckRun, OpFactoryStopped, OpFactorySpell:
+	case OpApplyOverdue, OpApplyDrop, OpApplyPending, OpApplyStalled, OpApplyTip, OpDriverUpdated, OpCheckRun, OpFactoryStopped, OpFactorySpell:
 		return nil
 	case OpRecovered, OpProbeUnavailable:
 		if it == nil {
