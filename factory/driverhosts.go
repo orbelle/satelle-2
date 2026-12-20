@@ -18,6 +18,7 @@ const (
 type DriverReport struct {
 	Host         string
 	Holder       string
+	Version      string `json:",omitempty"`
 	MaxParallel  int
 	MaxReviewers int            `json:",omitempty"`
 	Ready        bool           `json:",omitempty"`
@@ -117,13 +118,23 @@ func (it *Item) SessionHost() string {
 	return ""
 }
 
+func (s *State) SessionsOn(host string, now int64) int {
+	n := 0
+	for _, it := range s.Items {
+		if it.HoldsPerformerSlot(now) && it.SessionHost() == host {
+			n++
+		}
+	}
+	return n
+}
+
 func (r *DriverReport) live(now int64) bool {
 	return r != nil && now-r.At < HostLive.Milliseconds()
 }
 
 func (s *State) ReportDue(host string, c DriverClaim, now int64) bool {
 	r := s.Drivers[host]
-	return r == nil || c.MaxParallel == nil || r.MaxParallel != *c.MaxParallel || r.MaxReviewers != c.MaxReviewers || r.Ready != c.Ready || r.Admission.shape() != c.Admission.shape() ||
+	return r == nil || c.MaxParallel == nil || r.Version != c.Version || r.MaxParallel != *c.MaxParallel || r.MaxReviewers != c.MaxReviewers || r.Ready != c.Ready || r.Admission.shape() != c.Admission.shape() ||
 		r.Pending != c.Pending || !slices.Equal(r.Checking, c.Checking) || now-r.At >= HostReportEvery.Milliseconds()
 }
 
@@ -208,7 +219,7 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		if c.Admission.Set() {
 			admission = c.Admission
 		}
-		r := &DriverReport{Host: c.Host, Holder: actor, MaxParallel: limit, MaxReviewers: c.MaxReviewers, Ready: c.Ready, Admission: admission,
+		r := &DriverReport{Host: c.Host, Holder: actor, Version: c.Version, MaxParallel: limit, MaxReviewers: c.MaxReviewers, Ready: c.Ready, Admission: admission,
 			Pending: c.Pending, Checking: slices.Clone(c.Checking), Pressure: c.Pressure, At: f.now().UnixMilli()}
 		if s.Drivers == nil {
 			s.Drivers = map[string]*DriverReport{}
@@ -223,6 +234,9 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		}
 		if c.MaxReviewers > 0 {
 			evidence["max_reviewers"] = c.MaxReviewers
+		}
+		if c.Version != "" {
+			evidence["version"] = c.Version
 		}
 		s.record(actor, OpDriverReport, DriverLeaseSubject, "", mustJSON(evidence))
 		return nil
