@@ -164,6 +164,9 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 	if _, ok := s.PresentedRevision(it.ID); ok {
 		return fmt.Sprintf("%s presented %s at %s and waits for its gates", it.ID, short(it.Git.Presented.Revision), it.Station)
 	}
+	if c := it.CannotOn(it.Station, s.claimHost()); c != nil && !interactive {
+		return fmt.Sprintf("%s was returned at %s by host %s, which cannot do its work (%s); another host may claim it", it.ID, it.Station, c.Host, c.Reason)
+	}
 	st, ok := s.stationOf(it)
 	switch {
 	case !ok:
@@ -248,6 +251,7 @@ func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
 			it.Superseded = append(it.Superseded, *r)
 			it.Run = nil
 		}
+		previous := s.lapsedLease(it)
 		it.Epoch++
 		it.Lease = &Lease{Owner: owner, Epoch: it.Epoch, Until: now + 1000*LeaseSeconds, Interactive: c.Interactive,
 			Dispatched: c.Selection != "", Dispatcher: dispatcher}
@@ -265,11 +269,26 @@ func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
 			claim["for"] = owner
 			claim["dispatcher"], claim["host"] = dispatcher, it.Lease.Host
 		}
+		if previous != nil {
+			claim["previous"] = previous
+		}
 		s.record(actor, OpClaim, it.ID, it.Station, mustJSON(claim))
 		out = cloneItem(it)
 		return nil
 	})
 	return out, err
+}
+
+func (s *State) lapsedLease(it *Item) map[string]any {
+	l := it.Lease
+	if l == nil {
+		return nil
+	}
+	ev := map[string]any{"epoch": l.Epoch, "holder": l.Owner, "until": l.Until}
+	if renewed := s.LastRenewal(it.ID, l.Epoch); renewed != 0 {
+		ev["renewed"] = renewed
+	}
+	return ev
 }
 
 // dispatcher refuses a claimant that may not claim for another principal:
@@ -307,6 +326,7 @@ func cloneItem(it *Item) *Item {
 		c.Run = &r
 	}
 	c.Superseded = slices.Clone(it.Superseded)
+	c.Cannot = slices.Clone(it.Cannot)
 	c.Fields = maps.Clone(it.Fields)
 	c.Train = it.Train.clone()
 	return &c
@@ -390,7 +410,13 @@ func (f *Factory) Renew(actor, id string, epoch uint64) (*Item, error) {
 				return err // a revoked driver role ends the train lease's renewal
 			}
 		}
-		it.Lease.Until = now + 1000*LeaseSeconds
+		until := now + 1000*LeaseSeconds
+		if s.renewInPlace(Expiry{Subject: it.ID, Epoch: it.Lease.Epoch, Until: until, Renewed: now}) {
+			out = cloneItem(it)
+			out.Lease.Until = until
+			return nil
+		}
+		it.Lease.Until = until
 		s.record(actor, OpRenew, it.ID, it.Station, fmt.Sprint(it.Epoch))
 		out = cloneItem(it)
 		return nil
@@ -413,7 +439,13 @@ func (f *Factory) RenewBound(id string, epoch uint64, session string) (*Item, er
 		if !it.Lease.Interactive || session == "" || it.Lease.Session != session {
 			return fmt.Errorf("only the session bound to an interactive lease renews it from a hook")
 		}
-		it.Lease.Until = now + 1000*LeaseSeconds
+		until := now + 1000*LeaseSeconds
+		if s.renewInPlace(Expiry{Subject: it.ID, Epoch: epoch, Until: until, Renewed: now}) {
+			out = cloneItem(it)
+			out.Lease.Until = until
+			return nil
+		}
+		it.Lease.Until = until
 		s.record("satelle", OpRenew, it.ID, it.Station, mustJSON(map[string]any{
 			"epoch": epoch, "holder": it.Lease.Owner, "by": "hook"}))
 		out = cloneItem(it)

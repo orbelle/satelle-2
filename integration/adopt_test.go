@@ -116,14 +116,12 @@ func (x *driverFixture) pastFactory(t *testing.T) *factory.Factory {
 	return f
 }
 
-func renewsOf(s *factory.State, id string) int {
-	n := 0
-	for _, e := range s.Events {
-		if e.Subject == id && e.Operation == "renew" {
-			n++
-		}
+func renewedAt(s *factory.State, id string) int64 {
+	it := s.Items[id]
+	if it == nil || it.Lease == nil {
+		return 0
 	}
-	return n
+	return s.LastRenewal(id, it.Lease.Epoch)
 }
 
 func opsOf(s *factory.State, id, op string) int {
@@ -202,7 +200,7 @@ func TestRestartedDriverAdoptsLiveSessions(t *testing.T) {
 	within(t, p.d.Tick/2, "the immediate renewals", p.log.String, func() bool {
 		s, _ := p.f.Snapshot()
 		for _, id := range []string{headless, held} {
-			if renewsOf(s, id) <= renewsOf(before, id) || s.Items[id].Lease.Until <= before.Items[id].Lease.Until {
+			if renewedAt(s, id) <= renewedAt(before, id) || s.Items[id].Lease.Until <= before.Items[id].Lease.Until {
 				return false
 			}
 		}
@@ -484,9 +482,10 @@ func TestServeHandsOverAdoptsAndDrains(t *testing.T) {
 	}
 	within(t, 10*time.Second, "the drain", next.out.String, func() bool { return strings.Contains(next.out.String(), "draining:") })
 	later := x.story(t, "raised while draining", "work")
-	renews := renewsOf(snapshotOf(t, x.project), id)
+	renewals := map[int64]bool{renewedAt(snapshotOf(t, x.project), id): true}
 	within(t, 10*time.Second, "renewals while draining", next.out.String, func() bool {
-		return renewsOf(snapshotOf(t, x.project), id) >= renews+2
+		renewals[renewedAt(snapshotOf(t, x.project), id)] = true
+		return len(renewals) >= 3
 	})
 	if !next.running() || !running(pid) {
 		t.Fatalf("serve stopped before its session finished\n%s", next.out.String())

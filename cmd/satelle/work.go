@@ -714,12 +714,16 @@ func diverged(x *leased, branch, from, remote string) error {
 }
 
 func doneCommand(args []string, g globals) error {
-	if len(args) != 0 {
-		return errors.New("usage: satelle done (presents the pushed HEAD; gates run after it, not in this session)")
+	reason, cannot := cannotReason(args)
+	if !cannot && len(args) != 0 || cannot && reason == "" {
+		return errors.New("usage: satelle done (presents the pushed HEAD; gates run after it, not in this session) | satelle done --cannot REASON (this host cannot do the story's work: the story goes back to its station's queue and this host is not offered it there again)")
 	}
 	x, err := findLease(g, "done")
 	if err != nil {
 		return err
+	}
+	if cannot {
+		return doneCannot(x, reason)
 	}
 	if x.lease.ReadOnly {
 		return doneRecords(x)
@@ -753,5 +757,31 @@ func doneCommand(args []string, g globals) error {
 	_ = worktree.Remove(filepath.Join(x.lease.Project, "runtime"), x.item.ID, x.lease.Epoch)
 	fmt.Printf("presented %s at %s (station %s, base %s, policy %s); the lease is released and the session may end: the driver runs the gates\n",
 		x.item.ID, shortRev(p.Revision), p.Station, shortRev(p.Base), shortRev(p.Policy))
+	return nil
+}
+
+func cannotReason(args []string) (string, bool) {
+	if len(args) == 0 {
+		return "", false
+	}
+	first := strings.TrimLeft(args[0], "-")
+	if !strings.HasPrefix(args[0], "-") || first != "cannot" && !strings.HasPrefix(first, "cannot=") {
+		return "", false
+	}
+	words := args[1:]
+	if v, ok := strings.CutPrefix(first, "cannot="); ok {
+		words = append([]string{v}, words...)
+	}
+	return strings.TrimSpace(strings.Join(words, " ")), true
+}
+
+func doneCannot(x *leased, reason string) error {
+	c, err := x.f.Cannot(x.actor, x.item.ID, x.lease.Epoch, reason)
+	if err != nil {
+		return refused(err)
+	}
+	_ = worktree.Remove(filepath.Join(x.lease.Project, "runtime"), x.item.ID, x.lease.Epoch)
+	fmt.Printf("returned %s to station %s's queue: host %s cannot do its work (%s); the lease is released, this host is not offered it at %s again, and the session may end\n",
+		x.item.ID, c.Station, c.Host, c.Reason, c.Station)
 	return nil
 }

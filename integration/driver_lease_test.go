@@ -197,13 +197,10 @@ func TestAC4AFencedPrimaryKeepsSupervisingAndRenewingTheSessionsItLaunched(t *te
 		a.sweep(t, t.Context())
 		return strings.Contains(a.log.String(), "driver lease: epoch 1 is fenced") && !a.d.Primary()
 	})
+	demoted := renewedAt(j.state(t), id)
 	within(t, 30*time.Second, "machine A's renewal of its session's lease", a.log.String, func() bool {
-		for _, e := range eventsFromHost(j.state(t), fence, a.name) {
-			if e.Operation == factory.OpRenew && e.Subject == id && e.Epoch == 1 {
-				return true
-			}
-		}
-		return false
+		s := j.state(t)
+		return renewedAt(s, id) > demoted && s.Items[id].Lease.Epoch == 1
 	})
 	for range 3 {
 		b.sweep(t, t.Context())
@@ -213,9 +210,7 @@ func TestAC4AFencedPrimaryKeepsSupervisingAndRenewingTheSessionsItLaunched(t *te
 		t.Fatalf("AC4: machine A's session was not kept: lapses %+v, lease %+v\n%s", hubEvents(s, id, factory.OpLapse), s.Items[id].Lease, b.log.String())
 	}
 	for _, e := range eventsFromHost(s, fence, a.name) {
-		if e.Operation != factory.OpRenew {
-			t.Fatalf("AC4: the fenced primary recorded %s", e.Operation)
-		}
+		t.Fatalf("AC4: the fenced primary recorded %s", e.Operation)
 	}
 	if supervised := a.d.Supervised(); len(supervised) != 1 || supervised[0] != id {
 		t.Fatalf("AC4: machine A supervises %v", supervised)

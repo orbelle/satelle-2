@@ -117,7 +117,14 @@ func (s *Store) Snapshot() (*factory.State, error) {
 	if err != nil {
 		return nil, s.remote.quarantine(v, hub.Position{}, err)
 	}
-	return v.state, nil
+	return s.remote.leased(v), nil
+}
+
+func (s *Store) Expiries() (factory.Expiries, error) {
+	if s.Local != nil {
+		return s.Local.Expiries()
+	}
+	return s.remote.expiries(), nil
 }
 
 func (s *Store) Head() (hub.Position, error) {
@@ -148,7 +155,8 @@ func (s *Store) HubSnapshot(ctx context.Context) (*factory.State, error) {
 	if hub.At(rep.State) != rep.Position {
 		return nil, hub.ErrDiverged
 	}
-	return rep.State, nil
+	s.remote.keepExpiries(rep.Expiries)
+	return factory.Overlaid(rep.State, rep.Expiries), nil
 }
 
 func Snapshot(dir string) (*factory.State, error) {
@@ -663,7 +671,7 @@ func Peek(dir string) (state *factory.State, principal string, err error) {
 	if err := r.read(&v); err != nil {
 		return nil, "", fmt.Errorf("invalid replica: %w", err)
 	}
-	return v.state, v.Principal, nil
+	return r.leased(v), v.Principal, nil
 }
 
 func (s *Store) Joined() bool { return s.remote != nil }

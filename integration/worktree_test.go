@@ -55,11 +55,16 @@ func worktreeRepoWith(t *testing.T, c *cli, edit func(project string)) (repo, pr
 
 func snapshotOf(t *testing.T, project string) *factory.State {
 	t.Helper()
-	s, err := factory.ReadSnapshot(filepath.Join(project, "runtime"))
+	runtime := filepath.Join(project, "runtime")
+	s, err := factory.ReadSnapshot(runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s
+	x, err := (&factory.Factory{Dir: runtime}).Expiries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return factory.Overlaid(s, x)
 }
 
 func eventsOf(s *factory.State, op, subject string) []string {
