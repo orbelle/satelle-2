@@ -251,6 +251,7 @@ func (h *factoryHost) doctor(ctx context.Context) []hostCheck {
 	out = append(out, h.memberChecks()...)
 	out = append(out, h.agentChecks()...)
 	out = append(out, h.programChecks()...)
+	out = append(out, h.memberProgramChecks(time.Now())...)
 	out = append(out, h.orchestratorChecks()...)
 	out = append(out, h.binaryCheck())
 	out = append(out, h.v1Checks()...)
@@ -749,6 +750,49 @@ func (h *factoryHost) programChecks() []hostCheck {
 		}
 		out = append(out, fail("program", program, fmt.Sprintf("not found on this host's PATH; %s needs it, so a story fails there", by),
 			fmt.Sprintf("install %s on this host (gates.toml [needs] %s), then satelle factory doctor", program, strings.Join(gates, ", "))))
+	}
+	return out
+}
+
+func (h *factoryHost) memberProgramChecks(now time.Time) []hostCheck {
+	if h.decl == nil {
+		return nil
+	}
+	var members []string
+	for _, name := range slices.Sorted(maps.Keys(h.decl.Members)) {
+		if len(h.decl.Members[name].Needs) > 0 {
+			members = append(members, name)
+		}
+	}
+	if len(members) == 0 {
+		return nil
+	}
+	var hosts []factory.HostLoad
+	if h.state != nil {
+		hosts = h.state.Hosts(now.UnixMilli())
+	}
+	if len(hosts) == 0 {
+		return []hostCheck{warn("member program", "joined hosts", "no joined host has reported within "+factory.HostLive.String()+", so no host is known to have the programs members "+strings.Join(members, ", ")+" need",
+			"start satelle serve on a host that has them")}
+	}
+	var out []hostCheck
+	for _, host := range hosts {
+		for _, member := range members {
+			needs := h.decl.Members[member].Needs
+			report, consequence := warn, ""
+			if len(factory.Capable(hosts, needs)) == 0 {
+				report, consequence = fail, fmt.Sprintf("; no joined host has every program member %s needs, so its stories wait at backlog", member)
+			}
+			for _, program := range needs {
+				subject := fmt.Sprintf("host %s member %s", host.Host, member)
+				if host.Programs[program] {
+					out = append(out, pass("member program", subject, fmt.Sprintf("%s: found on the PATH of host %s's satelle serve", program, host.Host)))
+					continue
+				}
+				out = append(out, report("member program", subject, fmt.Sprintf("%s: not found on the PATH of host %s's satelle serve, so that host claims no story of member %s%s", program, host.Host, member, consequence),
+					fmt.Sprintf("install %s on host %s, on its satelle serve's PATH", program, host.Host)))
+			}
+		}
 	}
 	return out
 }

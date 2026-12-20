@@ -3,6 +3,7 @@ package kernel
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -85,6 +86,7 @@ func (p Process) declarations() Diagnostics {
 		out = append(out, p.diagnoseRoutes(name)...)
 		m := p.Members[name]
 		out = append(out, diagnoseMemberChecks(name, m)...)
+		out = append(out, diagnoseMemberNeeds(name, m)...)
 		if m.DefaultWorkflow == "" {
 			continue
 		}
@@ -486,6 +488,36 @@ func (p Process) ProgramsNeeded() map[string][]string {
 			}
 		}
 	}
+	return out
+}
+
+var programName = regexp.MustCompile(`^(/[^\s/][^\s]*|[A-Za-z0-9_][A-Za-z0-9._+-]*)$`)
+
+func ProgramName(s string) bool { return programName.MatchString(s) }
+
+func diagnoseMemberNeeds(name string, m Member) []Diagnostic {
+	var out []Diagnostic
+	seen := map[string]bool{}
+	for i, program := range m.Needs {
+		if !ProgramName(program) || seen[program] {
+			out = append(out, diagnostic(repoFile, fmt.Sprintf("members.%s.needs[%d]", name, i), fmt.Sprintf("need %q is not a program name, or is repeated", program),
+				"no host can look it up on its PATH, so no host can be found to claim this member's stories", "name each program once, such as flyctl, or its absolute path"))
+		}
+		seen[program] = true
+	}
+	return out
+}
+
+func (p Process) MemberNeeds() []string {
+	var out []string
+	for _, name := range names(p.Members) {
+		for _, program := range p.Members[name].Needs {
+			if !slices.Contains(out, program) {
+				out = append(out, program)
+			}
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 
