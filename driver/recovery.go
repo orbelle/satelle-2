@@ -538,6 +538,8 @@ func (r *Recovery) prompt(p *policy.Policy, flow kernel.Flow, it *factory.Item, 
 		b.WriteString(c)
 		b.WriteString("\n")
 	}
+	b.WriteString(kernel.KernelPrinciplesPrompt())
+	b.WriteString("\n")
 	st := flow.Stations[flow.Start]
 	if st.Skill != "" {
 		if skill, err := p.Skill(r.Control, st.Skill); err == nil {

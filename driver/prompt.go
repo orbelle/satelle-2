@@ -270,12 +270,7 @@ func (b Brief) Compose() (string, kernel.Start) {
 	end(kernel.PartConstitution)
 	skill, principles := b.skill(st.Skill)
 	begin()
-	for _, kp := range kernel.KernelPrinciples() {
-		line("")
-		line("## Kernel principle: %s", kp.Name)
-		line("")
-		line("%s", kp.Text)
-	}
+	w.WriteString(kernel.KernelPrinciplesPrompt())
 	for _, name := range principles {
 		if text := b.file("principles/" + name + ".md"); text != "" {
 			line("")

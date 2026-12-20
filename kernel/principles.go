@@ -27,6 +27,14 @@ func KernelPrinciples() []Principle {
 	return out
 }
 
+func KernelPrinciplesPrompt() string {
+	var b strings.Builder
+	for _, kp := range KernelPrinciples() {
+		b.WriteString("\n## Kernel principle: " + kp.Name + "\n\n" + kp.Text + "\n")
+	}
+	return b.String()
+}
+
 func (p Process) DiagnoseKernelPrinciples(read func(name string) ([]byte, error)) Diagnostics {
 	var out Diagnostics
 	for _, name := range KernelPrincipleNames {
