@@ -11,8 +11,9 @@ A factory is the online connection to one or more repositories (its members); it
 
 This connection reaches the factories you ticked when you consented, with the scope you granted: satelle.read reads, satelle.write also allows the tools that write. Every tool names a factory and acts as the principal your account is bound to there, with that principal's roles. A refusal by role is a tool result with isError; a tool needing more scope is refused with HTTP 403 so your client can ask you to consent again.
 
-Tools, every one naming a factory except list_factories and get_guide:
+Tools, every one naming a factory except list_factories, get_guide and get_diagnostics:
 - list_factories: the factories this connection reaches and your account is bound in, with hub ID, applied policy and mode, your principal and roles, and story counts. (1.x list_workspaces.)
+- get_diagnostics: the server's own state and the infrastructure it runs on, for diagnosing and monitoring it without the Fly CLI: build version, commit and hub command set, the machine and its uptime, Postgres pool use and round-trip time, blob store round-trip time, request rate and latency by route over the last 5 and 60 minutes, and the ledger head. It names no secret, address or credential.
 - list_members(factory): the members (repositories) the applied policy declares, with origin, host and default workflow; control marks the control repository. recorded false means the policy was applied before origins were kept. (1.x list_projects.)
 - list_items(factory, filters, cursor, limit): the story list with the web list's filters; limit at most 200; pass next_cursor back as cursor.
 - get_item(factory, item_id, after, limit): one item, its ledger events by sequence, and the blobs its events cite.

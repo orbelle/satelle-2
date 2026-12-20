@@ -50,8 +50,16 @@ func proxyAddresses(addr string, ifaces []net.Addr) ([]string, error) {
 
 // The header is a transport sanity check, not authentication. Only the
 // trusted TLS terminator should have network access to this listener.
-func BehindProxy(next http.Handler) http.Handler {
+func BehindProxy(next http.Handler) http.Handler { return behindProxy(next, false) }
+
+func BehindProxyServingHealth(next http.Handler) http.Handler { return behindProxy(next, true) }
+
+func behindProxy(next http.Handler, servesHealth bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if servesHealth && (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/healthz" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if r.Method == http.MethodGet && r.URL.Path == "/healthz" {
 			w.WriteHeader(http.StatusOK)
 			return

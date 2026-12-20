@@ -37,6 +37,10 @@ type Store interface {
 	Has(ctx context.Context, digest string) (bool, error)
 }
 
+type Prober interface {
+	Probe(ctx context.Context) error
+}
+
 type Holder interface {
 	HoldsAny(ctx context.Context) (bool, error)
 }

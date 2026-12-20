@@ -133,6 +133,16 @@ func (it *Item) SessionHost() string {
 	return ""
 }
 
+func (s *State) SessionsOn(host string, now int64) int {
+	n := 0
+	for _, it := range s.Items {
+		if it.HoldsPerformerSlot(now) && it.SessionHost() == host {
+			n++
+		}
+	}
+	return n
+}
+
 func (r *DriverReport) live(now int64) bool {
 	return r != nil && now-r.At < HostLive.Milliseconds()
 }
@@ -267,6 +277,9 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		}
 		if c.MaxReviewers > 0 {
 			evidence["max_reviewers"] = c.MaxReviewers
+		}
+		if c.Version != "" {
+			evidence["version"] = c.Version
 		}
 		if len(c.HostAgents) > 0 {
 			evidence["agents"] = c.HostAgents

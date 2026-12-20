@@ -232,6 +232,26 @@ func TestAC4AMissingTokenOrAFailedBuildPushOrDeployFailsTheRunNamingTheStepAndPu
 	}
 }
 
+func TestHealthzAC5TheReleaseFailsUnlessEveryMachineHealthzAnswers200NamingTheDeployedCommit(t *testing.T) {
+	deploy := section(t, workflow(t, "release.yml"), "  deploy:")
+	requireAll(t, "AC5", "the deploy job", deploy,
+		`machines=$(jq -r '[.[].id] | join(",")' "$RUNNER_TEMP/machines-after.json")`,
+		`go run ./cmd/validate-release -url https://v2.satelle.dev -commit "$COMMIT" -machines "$machines" -timeout 5m ||`,
+		"::error title=Require every machine's /healthz to answer 200 naming the commit::satelle-2-server lists no machine",
+		"::error title=Require every machine's /healthz to answer 200 naming the commit::a satelle-2-server machine's /healthz did not answer 200 naming $COMMIT",
+	)
+	names := steps(t, deploy)
+	swap := stepIndex(t, names, "Deploy the server image")
+	listed := stepIndex(t, names, "Require each machine's size, env and mounts as before the deploy")
+	validated := stepIndex(t, names, "Require every machine's /healthz to answer 200 naming the commit")
+	if !(swap < listed && listed < validated) {
+		t.Errorf("AC5: every machine's /healthz is not validated after the deploy lists the machines: %q", names)
+	}
+	if !strings.Contains(section(t, workflow(t, "release.yml"), "  release:"), "needs: [nightly, test, load, deploy]") {
+		t.Error("AC5: the release publishes without the healthz validation passing")
+	}
+}
+
 func TestAC5TheDeployFailsUnlessEachMachineKeepsItsSizeEnvAndMounts(t *testing.T) {
 	deploy := section(t, workflow(t, "release.yml"), "  deploy:")
 	requireAll(t, "AC5", "the deploy job", deploy,

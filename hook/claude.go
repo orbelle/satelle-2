@@ -235,9 +235,11 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 
 type handler struct {
 	Env
-	in Input
-	f  *replica.Store
-	b  Bound
+	in           Input
+	f            *replica.Store
+	b            Bound
+	herdrDone    bool
+	herdrSession Herdr
 }
 
 func output(event, context string) ([]byte, error) {
@@ -559,6 +561,11 @@ func (h *handler) sessionStart() ([]byte, error) {
 	}
 	h.sweep()
 	text := h.context(true)
+	if h.herdrSession.Principal != "" {
+		if err := h.exportHerdr(h.herdrSession); err != nil {
+			h.gap("the orchestrator environment was not exported: " + oneLine(err))
+		}
+	}
 	s.ContextSent, s.LastEvent = true, h.stamp()
 	if err := h.save(s); err != nil {
 		return nil, err
@@ -615,7 +622,9 @@ func (h *handler) context(full bool) string {
 		default:
 			line("Satelle governs this repository (%s) under applied policy revision %s, in observe mode: hooks record what they would refuse (would_refuse events) and refuse nothing yet.", name, short(pol.rev))
 		}
-		if h.Orchestrator.Active() {
+		if z, ok := h.herdr(pol, state); ok {
+			b.WriteString(z.Brief(h.Getenv(ClaudeEnvFileEnv) != ""))
+		} else if h.Orchestrator.Active() {
 			line("%s", h.Orchestrator.Context())
 		}
 		if bnd, err := h.boundary(); err == nil {
@@ -660,6 +669,9 @@ func (h *handler) context(full bool) string {
 			line("The lease on this worktree (story %s) has lapsed or been fenced, so this session holds no lease until the story is claimed again.", b.Leased)
 		default:
 			line("This session is bound to no story: no live lease covers this checkout (satelle open ITEM starts one in a story worktree).")
+			if z, ok := h.herdr(pol, state); ok {
+				h.Principal = z.Principal
+			}
 			line("%s", h.principalLine(state))
 		}
 	}
@@ -814,7 +826,10 @@ func (h *handler) preToolUse() ([]byte, error) {
 		if out, refused := h.guardPublish(); refused {
 			return out, nil
 		}
-		return nil, h.recordListing()
+		if err := h.recordListing(); err != nil {
+			return nil, err
+		}
+		return h.herdrAllow()
 	}
 	if readTools[h.in.ToolName] {
 		return h.readOutsideSession()

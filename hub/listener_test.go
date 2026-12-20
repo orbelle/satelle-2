@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -88,5 +90,36 @@ func TestProxyHealthAndTransport(t *testing.T) {
 		if tc.path == "/healthz" && (len(body) != 0 || resp.Header.Get("Satelle-Hub") != "" || resp.Header.Get("Satelle-Protocol") != "") {
 			t.Fatal("health check leaked metadata")
 		}
+	}
+}
+
+func TestAC1BehindTheProxyAServerServingHealthAnswersHealthzItself(t *testing.T) {
+	var reached atomic.Int32
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"status":"unavailable","failing":["postgres"]}`))
+	})
+	srv := httptest.NewServer(BehindProxyServingHealth(next))
+	defer srv.Close()
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		req, _ := http.NewRequest(method, srv.URL+"/healthz", nil)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusServiceUnavailable || (method == http.MethodGet && !strings.Contains(string(body), "postgres")) {
+			t.Errorf("AC1: %s /healthz without X-Forwarded-Proto = %s %q, want the server's own answer", method, resp.Status, body)
+		}
+	}
+	resp, err := srv.Client().Get(srv.URL + "/v1/snapshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden || reached.Load() != 2 {
+		t.Errorf("AC1: /v1/snapshot without X-Forwarded-Proto = %s, %d requests reached the server", resp.Status, reached.Load())
 	}
 }

@@ -67,7 +67,14 @@ func (m *machine) servingAs(t *testing.T, serve *serveProc, version string) fram
 
 func TestAC1AC2AC4AJoinedServeRecordsItsRuntimeSoStatusSeesItRunningUntilItExits(t *testing.T) {
 	t.Parallel()
-	j := newJoinedHub(t)
+	j := joinedHubOver(t, driverRepoTuned(t, false, func(project string) {
+		settings := filepath.Join(project, "satelle.toml")
+		b, err := os.ReadFile(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, settings, strings.Replace(string(b), `name = "app"`, `name = "joined-runtime"`, 1))
+	}))
 	m := j.machine(t, "machine-a")
 	host := m.asThisHost(t)
 	if err := os.WriteFile(driver.RuntimeFile(m.dir), []byte(`{"pid":1073741824,"host":"`+host+`","version":"2.2.107"}`), 0o600); err != nil {
