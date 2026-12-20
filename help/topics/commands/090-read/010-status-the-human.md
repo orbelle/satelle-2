@@ -9,9 +9,14 @@
                                                    its [driver] pressure limit while work waits on it, else the station
                                                    or gate resource, and its host, with the longest median wait
                                                    whose capacity was in use in the last day, else none. A driver
-                                                   line under the header shows the build satelle serve runs on this
-                                                   host (version, commit, build kind release or dev, running or not,
-                                                   from .satelle/runtime/driver.json), how many releases it is behind
+                                                   line under the header shows the satelle serve of this factory
+                                                   running on this host, from whichever checkout of the factory it
+                                                   runs (version, commit, build kind release or dev, its pid and
+                                                   role primary, joined or local, from that checkout's
+                                                   .satelle/runtime/driver.json; a record whose pid is not a
+                                                   running satelle serve is ignored, so with no serve there is no
+                                                   driver line and a joined host is warned its serve is stopped,
+                                                   with the command to start it), how many releases it is behind
                                                    the latest published release and which (latest release unknown
                                                    with no network), and whether the member's main is ahead of
                                                    it: [driver] member, else the member whose checkout

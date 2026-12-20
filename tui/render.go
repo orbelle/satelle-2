@@ -435,6 +435,12 @@ func driverLine(d frame.Driver) string {
 	if !d.Running {
 		running = "not running"
 	}
+	if d.PID > 0 {
+		running += fmt.Sprintf(" pid %d", d.PID)
+	}
+	if d.Role != "" {
+		running += ", " + d.Role
+	}
 	line := fmt.Sprintf("driver %s %s %s (%s)  %s", cmp.Or(d.Version, "?"), commit, buildKind(d.Build), running, releaseStanding(d))
 	member := cmp.Or(d.Member, "member")
 	switch d.State {
