@@ -126,3 +126,26 @@ progress.tone-parked { accent-color: var(--state-parked); }
   font-size: var(--text-meta);
 }
 .live-foot code { font-size: 1em; }
+
+.filter-box { display: flex; align-items: center; gap: var(--space-2); }
+.filter-box input[type="search"] { flex: 1; font-family: var(--mono); font-size: var(--text-meta); }
+.filter-box .count { font-family: var(--mono); font-size: var(--text-meta); color: var(--muted); white-space: nowrap; }
+.terms { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+.term, .tag, .pill {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: var(--text-chip);
+  white-space: nowrap;
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--ink);
+  text-decoration: none;
+}
+.term { border: 1px solid var(--line); }
+.tag { color: var(--kv-default); border: 1px solid currentColor; background: none; }
+.tags { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); }
+.grid-table td.pills { white-space: nowrap; }
+.pill { border: 1px solid var(--line); margin-right: var(--space-1); }
+.pill.current { border-color: var(--state-running); }
+.pill .rejected { color: var(--state-held); font-weight: 600; }

@@ -154,6 +154,9 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 	begin()
 	writeStory(&b, item)
 	end(kernel.PartStory)
+	begin()
+	writeRecords(&b, x.records)
+	end(kernel.PartRecords)
 	for _, c := range checks {
 		fmt.Fprintf(&b, "Check %s: %s (output %s)\n", c.Gate, c.Result, c.Output)
 		if out, err := x.f.Blob(c.Output); err == nil && len(out) > 0 && x.p.Gates[c.Gate].Report == kernel.ReportWhole {
@@ -625,4 +628,10 @@ func (x *suite) gateResultOn(name string, r *review) bool {
 		}
 	}
 	return false
+}
+
+func writeRecords(b *strings.Builder, records []factory.RecordBody) {
+	for _, r := range records {
+		fmt.Fprintf(b, "Record %s (sha256 %s, station %s, round %d):\n%s\n", r.Name, r.SHA256, r.Station, r.Round, strings.TrimRight(string(r.Body), "\n"))
+	}
 }

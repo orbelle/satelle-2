@@ -30,6 +30,7 @@ FORMAT
       worktree, scope.write, scope.deny    a tree-writing station and the globs it may write
       commands                             named commands (satelle.toml members.<m>.commands) it may run
       outputs                              named attachments required before presenting
+      reads                                records (satelle attach NAME) whose latest body the session and judges receive
       gates, return, rounds                obligations, where a rejection goes, rejections before a fault
       next, terminal, wait, action         route on; end; typed wait; a kernel Git action (rebase, select, merge, isolate, land, apply)
       command, extract, select, lock       action argument, culprit route, selection, candidate lock
