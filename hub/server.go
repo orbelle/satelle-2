@@ -310,7 +310,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		committedBefore := false
 		if key != "" {
-			_, found, err := h.Factory.CommittedCommand(factory.CommandRequest{Hub: s.HubID, Actor: actor, Key: key})
+			_, found, err := h.Factory.CommittedCommandOn(s, factory.CommandRequest{Hub: s.HubID, Actor: actor, Key: key})
 			if err != nil {
 				respond(503, err.Error())
 				return

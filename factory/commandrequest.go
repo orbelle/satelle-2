@@ -74,6 +74,14 @@ func (f *Factory) CommittedCommand(r CommandRequest) (CommandRequest, bool, erro
 	return found, ok, err
 }
 
+func (f *Factory) CommittedCommandOn(s *State, r CommandRequest) (CommandRequest, bool, error) {
+	found, ok, err := f.committedCommandOn(f.ledger(), s, r)
+	if ok {
+		found.Hub, found.Replayed = r.Hub, true
+	}
+	return found, ok, err
+}
+
 func (f *Factory) KeepReply(r CommandRequest) error {
 	if x, ok := commandLedger(f.ledger()); ok {
 		return x.KeepReply(r)
