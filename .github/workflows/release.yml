@@ -109,9 +109,11 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     env:
       COMMIT: ${{ inputs.commit || github.sha }}
+      HUB_APP: satelle-2-server
+      HUB_URL: https://v2.satelle.dev
     steps:
       - uses: actions/checkout@v6
         with:
@@ -137,6 +139,37 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           (cd dist-release && sha256sum -c SHA256SUMS)
           ls -l dist-release
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Build and push the satelle-2-server image at the commit
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          set -eu
+          built=$(git rev-parse HEAD)
+          image="registry.fly.io/$HUB_APP:$built"
+          echo "BUILT=$built" >> "$GITHUB_ENV"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          flyctl auth docker
+          docker build -f satelle-server.Dockerfile --build-arg COMMIT="$built" -t "$image" .
+          docker push "$image"
+      - name: Update every satelle-2-server machine to the image, keeping its size, env and mounts
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          set -eu -o pipefail
+          flyctl machine list --app "$HUB_APP" --json > "$RUNNER_TEMP/machines-before.json"
+          ids=$(jq -r '.[].id' "$RUNNER_TEMP/machines-before.json")
+          if [ -z "$ids" ]; then
+            echo "::error::$HUB_APP has no machine to update"
+            exit 1
+          fi
+          for id in $ids; do
+            flyctl machine update "$id" --app "$HUB_APP" --image "$IMAGE" --wait-timeout 300 --yes
+          done
+          flyctl machine list --app "$HUB_APP" --json > "$RUNNER_TEMP/machines-after.json"
+          go run ./cmd/hubdeploy machines -image "$IMAGE" "$RUNNER_TEMP/machines-before.json" "$RUNNER_TEMP/machines-after.json"
+      - name: Require the hub to report the command set of the build
+        run: go run ./cmd/hubdeploy hub -base "$HUB_URL" -commit "$BUILT" -wait 5m
       - name: Tag and publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

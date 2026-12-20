@@ -64,8 +64,9 @@ server](docs/SERVER.md) has independent build and packaging targets, and
 docs pages; set `SATELLE_SITE_SERVER_URL` to the server's origin and run
 `satelle-site serve`).
 [Hosting](docs/HOSTING.md) describes the image contract. This repository keeps
-the Dockerfiles (versioned from `.version`) and deploys nothing: the hosted
-server image is built, pinned and deployed by `satelle-2-infra`.
+the Dockerfiles (versioned from `.version`); its Release workflow deploys
+each release's server image to satelle-2-server's machines, and
+`satelle-2-infra` owns the server's configuration, pins and every other deploy.
 
 Linux and macOS:
 

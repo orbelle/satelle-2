@@ -2,10 +2,11 @@
 
 One hosted writer serves many replicas. This repository (`orbelle/satelle-2`)
 defines the container images (the root `Dockerfile`, `satelle-hub.Dockerfile`
-and `satelle-server.Dockerfile`) and deploys nothing; infrastructure
-(`satelle-2-infra` for the hosted server, or your own host) builds and pins the
-image and owns runtime configuration, volumes, public addresses, TLS
-termination, secrets, every deploy, backups, and teardown.
+and `satelle-server.Dockerfile`). Its Release workflow deploys the image of
+each release to the hosted server's machines, changing only their image;
+infrastructure (`satelle-2-infra` for the hosted server, or your own host) owns
+runtime configuration, volumes, public addresses, TLS termination, secrets,
+config deploys, rollbacks, backups, and teardown.
 
 The image has no shell, checkout, or Git. Git carries code; the hub carries the
 ledger, authority grants, token lookup files, and blobs. **All principals can
@@ -97,9 +98,21 @@ the session's CSRF token and `Origin`, after a confirmation page, and applies
 `scripts/build-image.sh`, which builds one full commit SHA of this repository,
 pushes it to `registry.fly.io/<app>:<sha>` and prints the
 `registry.fly.io/<app>@sha256:<digest>` that satelle-2-infra pins; satelle-2-infra's
-`scripts/deploy.sh` deploys that pinned image. This repository deploys
-nothing: it has no image workflow, pushes to no registry and holds no deploy
-credentials.
+`scripts/deploy.sh` deploys that pinned image.
+
+**Release deploy** (story sto_a83f7679, the owner's ruling of 2026-12-20): The
+Release workflow deploys the released build, so the hub always speaks the
+command set of the workers it releases. Its release job, after the version
+check and before the release is published, builds `satelle-server.Dockerfile`
+at the released commit C, pushes `registry.fly.io/satelle-2-server:C` and runs
+`flyctl machine update MACHINE --image` on every machine of satelle-2-server,
+with the `FLY_API_TOKEN` repository secret. It then requires each machine's
+size, env and mounts to be as before (`go run ./cmd/hubdeploy machines`) and
+`https://v2.satelle.dev/v1/hub` to report the command set of the build at C
+(`go run ./cmd/hubdeploy hub`, which also requires `/v1/info` to name C). Any
+failure fails the run, and no release is published. A config change, a first
+deploy or a rollback is still satelle-2-infra's `scripts/deploy.sh`, whose
+pinned image then lags the hub until it is pinned again.
 
 History note (retired, story sto_b1a7c305): `.github/workflows/image.yml` is
 removed. Its `deploy` job swapped the token-file hub image
@@ -285,7 +298,8 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   HTTPS calls to the OpenID Connect provider: discovery, keys, code exchange)
   by satelle-2-infra's `scripts/build-image.sh`, pinned there to
   `registry.fly.io/<app>@sha256:<digest>` and deployed by its
-  `scripts/deploy.sh`. This repository deploys nothing.
+  `scripts/deploy.sh`; each release is also deployed by the Release workflow
+  (Release deploy, above).
 - **Site image (public pages, SPEC 17.4.2):** `satelle-site`, built from
   `satelle-site.Dockerfile` (`scratch`, no CA roots: it makes no outbound
   call), stamped from `satelle-site.version` in `.version` and released as

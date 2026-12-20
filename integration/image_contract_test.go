@@ -123,11 +123,10 @@ func TestVersionFileContract(t *testing.T) {
 }
 
 // TestNoImageWorkflow is AC1 (sto_b1a7c305): .github/workflows/image.yml is
-// deleted, because nothing consumed what it published (satelle-2-infra builds
-// the server image itself and refuses the satelle-hub app), and no workflow
-// left in the repository deploys, pushes an image or names the retired
-// HUB_FLY_APP swap, registry.fly.io, the retired satelle-dev name or a GHCR
-// image.
+// deleted, and no workflow names the retired HUB_FLY_APP swap, the retired
+// satelle-dev name or a GHCR image. Since sto_a83f7679 the release job of
+// release.yml builds, pushes and deploys the satelle-2-server image of the
+// commit it releases; no other workflow or job pushes an image or deploys.
 func TestNoImageWorkflow(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
@@ -144,14 +143,26 @@ func TestNoImageWorkflow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		wf := string(raw)
+		wf := executableYAML(string(raw))
 		for _, banned := range []string{
-			"HUB_FLY_APP", "hub-production", "registry.fly.io", "satelle-dev", "ghcr.io",
-			"flyctl", "FLY_API_TOKEN", "docker push", "docker/login-action",
-			"packages: write", "environment:",
+			"HUB_FLY_APP", "hub-production", "satelle-dev", "ghcr.io",
+			"docker/login-action", "packages: write", "environment:",
 		} {
 			if strings.Contains(wf, banned) {
-				t.Errorf("AC1/AC4: .github/workflows/%s contains %q; this repository deploys nothing and pushes no image", e.Name(), banned)
+				t.Errorf("AC1/AC4: .github/workflows/%s contains %q", e.Name(), banned)
+			}
+		}
+		outsideRelease := wf
+		if e.Name() == "release.yml" {
+			i := strings.Index(wf, "\n  release:\n")
+			if i < 0 {
+				t.Fatal("release.yml has no release job")
+			}
+			outsideRelease = wf[:i]
+		}
+		for _, banned := range []string{"registry.fly.io", "flyctl", "FLY_API_TOKEN", "docker push"} {
+			if strings.Contains(outsideRelease, banned) {
+				t.Errorf("sto_a83f7679: .github/workflows/%s contains %q outside the release job of release.yml, the one job that deploys", e.Name(), banned)
 			}
 		}
 	}
@@ -245,7 +256,8 @@ var ghcrImageRef = regexp.MustCompile(`ghcr\.io/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+`
 // automated image swap and the GHCR sign-in mode image are gone; the doc says
 // the server image is built and pinned by satelle-2-infra's
 // scripts/build-image.sh to registry.fly.io and deployed by its
-// scripts/deploy.sh, and that this repository deploys nothing. GHCR images
+// scripts/deploy.sh, and (sto_a83f7679) that the Release workflow deploys
+// the released build. GHCR images
 // appear only in the history note that says they are retired, and README.md
 // names none.
 func TestHostingContractHasNoFlyCLI(t *testing.T) {
@@ -276,7 +288,7 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 		"satelle-2-infra's `scripts/build-image.sh`",
 		"`registry.fly.io/<app>@sha256:<digest>`",
 		"`scripts/deploy.sh`",
-		"This repository deploys nothing",
+		"The Release workflow deploys the released build",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("AC2: docs/HOSTING.md missing %q", want)
