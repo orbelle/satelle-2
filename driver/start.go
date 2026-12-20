@@ -35,9 +35,24 @@ func BriefFor(pol *policy.Policy, s *factory.State, control string, blob func(st
 		Round: s.SessionRound(it.ID, it.Station, epoch), LeaseSeconds: factory.LeaseSeconds}
 	b.Records = StationRecords(s, blob, it.ID, st.Reads)
 	if b.Situation == Resume && epoch >= 2 {
-		b.LogTail = logTail(filepath.Join(control, ".satelle", "runtime", "logs", fmt.Sprintf("%s-%d.log", it.ID, epoch-1)))
+		b.LogTail = previousLogTail(s, blob, filepath.Join(control, ".satelle", "runtime"), it.ID, epoch-1)
 	}
 	return b
+}
+
+func previousLogTail(s *factory.State, blob func(string) ([]byte, error), runtimeDir, id string, epoch uint64) string {
+	if r, err := readSessionLog(filepath.Join(hook.SessionDir(runtimeDir, id, epoch), hook.SessionLogFile)); err == nil && len(r.data) > 0 {
+		return tail(string(r.data), 40, 4096)
+	}
+	l, ok := s.SessionLogOf(id, epoch)
+	if !ok || blob == nil {
+		return ""
+	}
+	b, err := blob(l.Log)
+	if err != nil || len(b) == 0 {
+		return ""
+	}
+	return tail(string(b), 40, 4096)
 }
 
 func (d *Driver) planStart(pol *policy.Policy, s *factory.State, it *factory.Item, st kernel.Station) *startPlan {
@@ -50,7 +65,8 @@ func (d *Driver) planStart(pol *policy.Policy, s *factory.State, it *factory.Ite
 }
 
 func (d *Driver) sessionEnv(id string, epoch uint64, name, settings string) []string {
-	env := []string{"SATELLE_ITEM=" + id, fmt.Sprintf("SATELLE_EPOCH=%d", epoch), "SATELLE_SESSION=" + name}
+	env := []string{"SATELLE_ITEM=" + id, fmt.Sprintf("SATELLE_EPOCH=%d", epoch), "SATELLE_SESSION=" + name,
+		hook.SessionDirEnv + "=" + hook.SessionDir(d.runtime(), id, epoch)}
 	if settings != "" {
 		env = append(env, hook.SettingsEnv+"="+settings)
 	}
@@ -61,8 +77,8 @@ func (d *Driver) sessionEnv(id string, epoch uint64, name, settings string) []st
 }
 
 func (d *Driver) sessionVars(it *factory.Item, epoch uint64, worktree string, agent kernel.Agent) (Vars, string) {
-	name := fmt.Sprintf("%s-%d", it.ID, epoch)
-	contextPath := filepath.Join(d.runtime(), "context", name+".md")
+	name := hook.SessionName(it.ID, epoch)
+	contextPath := filepath.Join(hook.SessionDir(d.runtime(), it.ID, epoch), hook.SessionContextFile)
 	logPath := d.sessionLog(it.ID, epoch)
 	return Vars{Session: name, Dir: worktree, Context: contextPath, Log: logPath, Model: agent.Model, Item: it.ID, Epoch: epoch}, contextPath
 }
