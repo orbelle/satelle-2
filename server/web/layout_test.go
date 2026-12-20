@@ -111,10 +111,11 @@ func renderEveryPageOf(t *testing.T, b Build) []rendered {
 			Members(r, 200, MembersView{Slug: "home", Owner: true, Members: []MemberRow{{Name: "self", Origin: "https://github.com/orbelle/satelle-2-factory.git", Control: true}, {Name: "x"}},
 				Principals: []PrincipalRow{{Name: longPrincipal, Kind: "person", Roles: "owner", Bound: true}, {Name: "worker", Kind: "agent"}}})
 		})},
-		{name: "stories", long: []string{longPrincipal, fullDate}, body: render(func(r http.ResponseWriter) {
+		{name: "stories", long: []string{fullDate}, body: render(func(r http.ResponseWriter) {
 			Stories(r, 200, StoriesView{Slug: "home", Rows: []ListRow{
-				{ID: "sto_1", Href: "/f/home/stories/sto_1", Title: "A title that wraps when the column is narrow", Member: "satelle-2", State: "running", Station: "code", Progress: "2/4", Who: longPrincipal, Activity: fullDate},
-				{ID: "sto_2", Href: "/f/home/stories/sto_2", Title: "Queued", State: "queued", Progress: "-/-"},
+				{ID: "sto_1", Href: "/f/home/stories/sto_1", Title: "A title that wraps when the column is narrow", State: "running", Tone: ToneRunning, Progress: "2/4", Activity: fullDate,
+					Tags: []TagChip{{Tag: "web", Href: "/f/home/stories?tag=web"}}, Visits: []frame.Visit{{Station: "code", Visits: 2, Rejections: 1, Current: true}}},
+				{ID: "sto_2", Href: "/f/home/stories/sto_2", Title: "Queued", State: "queued", Tone: ToneWaiting, Progress: "-/-"},
 			}})
 		})},
 		{name: "item", long: []string{longHost, longPrincipal, fullDate, laterDate, "story/sto_1", "0123456789abcdef0123456789abcdef01234567"}, body: render(func(r http.ResponseWriter) { ItemPage(r, 200, item) })},
@@ -315,7 +316,7 @@ func TestKeyValueTablesWrapOnlyTheirFreeTextRowsAC2AC6(t *testing.T) {
 func TestDatesAndCountsAlignRightAC2(t *testing.T) {
 	want := map[string][]string{
 		"connections": {"Created", "Last used"},
-		"stories":     {"Progress", "r:round/rej", "Last activity"},
+		"stories":     {"Updated"},
 		"factory":     {"Items", "Progress", "Round/rej", "Would refuse", "Since"},
 		"events":      {"Seq", "Time", "Epoch"},
 		"item":        {"Revision", "Time", "Resets", "Since", "Queued ms", "Run ms", "Seq", "At"},

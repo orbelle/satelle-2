@@ -49,6 +49,7 @@ type Brief struct {
 	LogTail      string
 	Interactive  bool
 	Orphans      []Orphan
+	Records      []factory.RecordBody
 	Round        int
 	LeaseSeconds int
 }
@@ -300,6 +301,14 @@ func (b Brief) Compose() (string, kernel.Start) {
 		line("%s", sec.text)
 	}
 	end(kernel.PartStory)
+	begin()
+	for _, r := range b.Records {
+		line("")
+		line("## Record %s (sha256 %s, station %s, round %d)", r.Name, r.SHA256, r.Station, r.Round)
+		line("")
+		line("%s", strings.TrimRight(string(r.Body), "\n"))
+	}
+	end(kernel.PartRecords)
 	line("")
 	line("## Station %s (workflow %s)", b.Station, it.Workflow)
 	line("")

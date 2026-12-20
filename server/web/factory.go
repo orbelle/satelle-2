@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/web/assets"
@@ -145,27 +146,32 @@ type Chip struct {
 	Active      bool
 }
 
+type Term struct {
+	Key, Value, Href string
+}
+
+func (t Term) Text() string {
+	if t.Key == "" {
+		return t.Value
+	}
+	return t.Key + ":" + t.Value
+}
+
+type TagChip struct {
+	Tag, Href string
+}
+
 type ListRow struct {
-	ID, Href, Title, Member, State, Station, Progress, Who, Activity string
-	Round, Rejections                                                int
-}
-
-type SortLink struct {
-	Sort, Href string
-	Active     bool
-}
-
-type Filter struct {
-	Name, Label, Value string
+	ID, Href, Title, State, Tone, Progress, Activity string
+	Tags                                             []TagChip
+	Visits                                           []frame.Visit
 }
 
 type StoriesView struct {
 	Slug, Home, Action string
-	Filters            []Filter
-	Tags               []string
-	Mine               bool
-	Sort, Limit        string
-	Sorts              []SortLink
+	Filter             string
+	Terms              []Term
+	Limit              string
 	All                Chip
 	Chips              []Chip
 	Rows               []ListRow
@@ -175,22 +181,60 @@ type StoriesView struct {
 	Stale              string
 }
 
+const FilterParam = "f"
+
+var filterKeys = map[string]string{"state": "state", "station": "station", "member": "member", "tag": "tag", "order": "sort",
+	"kind": "kind", "category": "category", "raised_by": "raised_by", "id": "id", "mine": "mine", "title": "q"}
+
+var orderAliases = map[string]string{"updated": frame.SortActivity, "created": frame.SortRaised}
+
+func FilterQuery(v url.Values) url.Values {
+	text, ok := v[FilterParam]
+	if !ok {
+		return v
+	}
+	out := url.Values{}
+	for key, values := range v {
+		if key != FilterParam {
+			out[key] = values
+		}
+	}
+	var words []string
+	for _, field := range strings.Fields(strings.Join(text, " ")) {
+		key, value, found := strings.Cut(field, ":")
+		param, known := filterKeys[key]
+		switch {
+		case !found || !known:
+			words = append(words, field)
+		case value == "":
+		case param == "tag":
+			out.Add(param, value)
+		case param == "sort":
+			out.Set(param, cmp.Or(orderAliases[value], value))
+		case param == "q":
+			words = append(words, value)
+		default:
+			out.Set(param, value)
+		}
+	}
+	if len(words) > 0 {
+		out.Set("q", strings.Join(words, " "))
+	}
+	return out
+}
+
 var stories = page("stories", `<h1><a href="{{.Home}}">{{.Slug}}</a>: stories</h1>
 {{if .Stale}}<p role="alert">Stale: the ledger on disk did not verify, so this is the last verified snapshot. {{.Stale}}</p>
-{{end}}<form method="get" action="{{.Action}}" class="filters">
-{{range .Filters}}<label>{{.Label}} <input name="{{.Name}}" value="{{.Value}}"></label>
-{{end}}{{range .Tags}}<label>Tag <input name="tag" value="{{.}}"></label>
-{{end}}<label>Tag <input name="tag" value=""></label>
-<label><input type="checkbox" name="mine" value="1"{{if .Mine}} checked{{end}}> mine</label>
-<input type="hidden" name="sort" value="{{.Sort}}">{{if .Limit}}<input type="hidden" name="limit" value="{{.Limit}}">{{end}}
-<button type="submit">Filter</button> <a href="{{.Action}}">Clear</a>
+{{end}}<form method="get" action="{{.Action}}" class="filter-box">
+<input type="search" name="f" value="{{.Filter}}" aria-label="Filter" placeholder="state:running station:code member:NAME tag:NAME order:id words">
+{{if .Limit}}<input type="hidden" name="limit" value="{{.Limit}}">{{end}}<span class="count">{{len .Rows}} / {{.Total}}</span>
 </form>
-<p class="chips">{{with .All}}<a href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>all {{.Count}}</a>{{end}}{{range .Chips}} <a href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>{{.State}} {{.Count}}</a>{{end}}</p>
-<p>Sort: {{range .Sorts}}<a href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>{{.Sort}}</a> {{end}}· {{.Total}} matching</p>
-{{if .Rows}}<div class="table-scroll"><table class="stories">
-<thead><tr><th>Story</th><th class="wrap">Title</th><th>Member</th><th>State</th><th>Station</th><th class="num">Progress</th><th class="num">r:round/rej</th><th>Who</th><th class="num">Last activity</th></tr></thead>
+{{if .Terms}}<p class="terms">{{range .Terms}}<a class="term" href="{{.Href}}" title="remove {{.Text}}">{{.Text}} <span aria-hidden="true">×</span></a> {{end}}<a href="{{.Action}}">clear</a></p>
+{{end}}<p class="chips">{{with .All}}<a href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>all {{.Count}}</a>{{end}}{{range .Chips}} <a href="{{.Href}}"{{if .Active}} aria-current="true"{{end}}>{{.State}} {{.Count}}</a>{{end}}</p>
+{{if .Rows}}<div class="table-scroll"><table class="grid-table stories">
+<thead><tr><th>ID</th><th class="wrap">Title</th><th>State</th><th>Progress</th><th class="num">Updated</th></tr></thead>
 <tbody>
-{{range .Rows}}<tr><td><a href="{{.Href}}">{{.ID}}</a></td><td class="wrap">{{.Title}}</td><td>{{template "value" .Member}}</td><td>{{template "value" .State}}</td><td>{{template "value" .Station}}</td><td class="num">{{.Progress}}</td><td class="num">r{{.Round}}/{{.Rejections}}</td><td>{{template "value" .Who}}</td><td class="num">{{template "value" .Activity}}</td></tr>
+{{range .Rows}}<tr><td class="id"><a href="{{.Href}}">{{.ID}}</a></td><td class="title wrap">{{.Title}}{{if .Tags}}<br><span class="tags">{{range .Tags}}<a class="tag" href="{{.Href}}">{{.Tag}}</a>{{end}}</span>{{end}}</td><td><span class="badge tone-{{.Tone}}">{{.State}}</span></td><td class="pills">{{range .Visits}}<span class="pill{{if .Current}} current{{end}}" title="{{.Station}}: {{.Visits}} visits, {{.Rejections}} rejections">{{.Station}} <b>{{.Visits}}</b>{{if .Rejections}} <span class="rejected">✗{{.Rejections}}</span>{{end}}</span>{{else}}{{.Progress}}{{end}}</td><td class="num">{{if .Activity}}<time datetime="{{.Activity}}">{{.Activity}}</time>{{else}}{{template "value" ""}}{{end}}</td></tr>
 {{end}}</tbody>
 </table></div>
 {{else}}<p>No story matches.</p>
@@ -207,6 +251,61 @@ func Stories(w http.ResponseWriter, status int, v StoriesView) {
 	}{layout(w, "Satelle: "+v.Slug+" stories", true, ""), v})
 }
 
+func termsOf(q frame.Query) []Term {
+	var out []Term
+	add := func(key, value string) {
+		if value != "" {
+			out = append(out, Term{Key: key, Value: value})
+		}
+	}
+	add("state", q.State)
+	add("station", q.Station)
+	add("member", q.Member)
+	for _, t := range q.Tags {
+		add("tag", t)
+	}
+	add("kind", q.Kind)
+	add("category", q.Category)
+	add("raised_by", q.RaisedBy)
+	add("id", q.ID)
+	if q.Mine != "" {
+		add("mine", "me")
+	}
+	if q.Sort != "" && q.Sort != frame.SortActivity {
+		add("order", q.Sort)
+	}
+	add("", q.Q)
+	return out
+}
+
+func without(q frame.Query, t Term) frame.Query {
+	switch t.Key {
+	case "state":
+		q.State = ""
+	case "station":
+		q.Station = ""
+	case "member":
+		q.Member = ""
+	case "tag":
+		q.Tags = slices.DeleteFunc(slices.Clone(q.Tags), func(tag string) bool { return tag == t.Value })
+	case "kind":
+		q.Kind = ""
+	case "category":
+		q.Category = ""
+	case "raised_by":
+		q.RaisedBy = ""
+	case "id":
+		q.ID = ""
+	case "mine":
+		q.Mine = ""
+	case "order":
+		q.Sort = frame.SortActivity
+	default:
+		q.Q = ""
+	}
+	return q
+}
+
 func StoriesOf(slug string, q frame.Query, p frame.Page, stale string) StoriesView {
 	base := StoriesPath(slug)
 	link := func(v url.Values) string {
@@ -215,19 +314,18 @@ func StoriesOf(slug string, q frame.Query, p frame.Page, stale string) StoriesVi
 		}
 		return base + "?" + v.Encode()
 	}
-	v := StoriesView{Slug: slug, Home: FactoryPath(slug), Action: base, Tags: q.Tags, Mine: q.Mine != "",
-		Total: p.Total, Seq: p.Seq, Stale: stale}
-	if q.Sort != frame.SortActivity {
-		v.Sort = q.Sort
-	}
+	q.Cursor = ""
+	v := StoriesView{Slug: slug, Home: FactoryPath(slug), Action: base, Total: p.Total, Seq: p.Seq, Stale: stale}
 	if q.Limit != frame.DefaultLimit {
 		v.Limit = fmt.Sprint(q.Limit)
 	}
-	for _, f := range [][3]string{{"state", "State", q.State}, {"station", "Station", q.Station}, {"member", "Member", q.Member},
-		{"kind", "Kind", q.Kind}, {"category", "Category", q.Category}, {"raised_by", "Raised by", q.RaisedBy},
-		{"q", "Title", q.Q}, {"id", "Id prefix", q.ID}} {
-		v.Filters = append(v.Filters, Filter{Name: f[0], Label: f[1], Value: f[2]})
+	var text []string
+	for _, t := range termsOf(q) {
+		t.Href = link(without(q, t).Values())
+		v.Terms = append(v.Terms, t)
+		text = append(text, t.Text())
 	}
+	v.Filter = strings.Join(text, " ")
 	all := q
 	all.State = ""
 	v.All = Chip{State: "all", Href: link(all.Values()), Active: q.State == ""}
@@ -237,15 +335,17 @@ func StoriesOf(slug string, q frame.Query, p frame.Page, stale string) StoriesVi
 		v.All.Count += c.Count
 		v.Chips = append(v.Chips, Chip{State: c.State, Count: c.Count, Href: link(chip.Values()), Active: q.State == c.State})
 	}
-	for _, s := range frame.Sorts {
-		sorted := q
-		sorted.Sort = s
-		v.Sorts = append(v.Sorts, SortLink{Sort: s, Href: link(sorted.Values()), Active: p.Sort == s})
-	}
 	for _, r := range p.Rows {
-		v.Rows = append(v.Rows, ListRow{ID: r.ID, Href: base + "/" + url.PathEscape(r.ID), Title: r.Title, Member: r.Member,
-			State: r.State, Station: r.Station, Progress: progress(r.Story), Who: who(r.Story),
-			Activity: r.Activity, Round: r.Round, Rejections: r.Rejections})
+		row := ListRow{ID: r.ID, Href: base + "/" + url.PathEscape(r.ID), Title: r.Title, State: r.State, Tone: StateTone(r.State),
+			Progress: progress(r.Story), Activity: r.Activity, Visits: r.Visits}
+		for _, tag := range r.Tags {
+			tagged := q
+			if !slices.Contains(q.Tags, tag) {
+				tagged.Tags = append(slices.Clone(q.Tags), tag)
+			}
+			row.Tags = append(row.Tags, TagChip{Tag: tag, Href: link(tagged.Values())})
+		}
+		v.Rows = append(v.Rows, row)
 	}
 	if p.Next != "" {
 		next := q.Values()
