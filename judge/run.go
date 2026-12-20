@@ -66,6 +66,7 @@ type suite struct {
 	// revision: with findings, every approval gate needs a second
 	// reviewer (SPEC 13).
 	weakening []factory.Finding
+	records   []factory.RecordBody
 }
 
 type review struct {
@@ -81,6 +82,7 @@ type review struct {
 	timeout  time.Duration
 	result   factory.CheckResult
 	parts    kernel.Start
+	resolves *resolution
 
 	// after, when set, is closed once the previous gate has started its
 	// first session (or ended without one): sessions start in the
@@ -138,6 +140,13 @@ func (runner Runner) Run(ctx context.Context, f Ledger, control, id string) (Res
 	}
 	x := &suite{Runner: runner, f: f, control: control, p: p, state: s, item: it, presentation: pres, reset: map[string]time.Time{},
 		weakening: s.WeakeningFindings(id, pres.Revision)}
+	found, missing := s.LatestRecords(id, st.Reads)
+	if len(missing) > 0 {
+		return Result{}, errors.New(factory.MissingRecordsCause(it.Station, missing))
+	}
+	if x.records, err = factory.ReadRecords(f.Blob, found); err != nil {
+		return Result{}, err
+	}
 	families, err := x.performers(flow)
 	if err != nil {
 		return Result{}, err
@@ -162,7 +171,7 @@ func (runner Runner) Run(ctx context.Context, f Ledger, control, id string) (Res
 	if len(reviews) == 0 {
 		return Result{}, errors.New("station has no judge or approval gate")
 	}
-	checked, err := gate.Evaluate(ctx, f, control, it, p, checks, pres.Base, pres.Revision, false)
+	checked, err := gate.Evaluate(gate.WithQuarantine(ctx, gate.QuarantineFor(s, it), true), f, control, it, p, checks, pres.Base, pres.Revision, false)
 	if err != nil {
 		return Result{}, err
 	}

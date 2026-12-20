@@ -240,10 +240,15 @@ func Fetch(dir, remote, branch string) (string, error) {
 }
 
 func MergeConflicts(dir, ours, theirs string) ([]string, error) {
+	_, paths, err := MergeTree(dir, ours, theirs)
+	return paths, err
+}
+
+func MergeTree(dir, ours, theirs string) (string, []string, error) {
 	out, err := Raw(dir, nil, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs)
 	var ge *Error
 	if err != nil && !(errors.As(err, &ge) && exitCode(ge.Err) == 1) {
-		return nil, err
+		return "", nil, err
 	}
 	fields := strings.Split(string(out), "\x00")
 	var paths []string
@@ -253,9 +258,9 @@ func MergeConflicts(dir, ours, theirs string) ([]string, error) {
 		}
 	}
 	if err != nil && len(paths) == 0 {
-		return nil, err
+		return "", nil, err
 	}
-	return paths, nil
+	return strings.TrimSpace(fields[0]), paths, nil
 }
 
 func exitCode(err error) int {

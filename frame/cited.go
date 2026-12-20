@@ -58,6 +58,10 @@ func Cited(e factory.Event) []Citation {
 				c.result("results.", r)
 			}
 		}
+	case factory.OpRecordAttached:
+		if r, ok := factory.RecordOf(e); ok {
+			c.add(r.SHA256, "record", "")
+		}
 	case OpPolicyApply:
 		var p struct {
 			Tree string `json:"tree"`

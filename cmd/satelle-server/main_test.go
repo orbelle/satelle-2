@@ -259,3 +259,20 @@ func TestAC3VersionNamesTheCommitWhenOneWasGiven(t *testing.T) {
 		}
 	}
 }
+
+func TestServeOpensMetricsOnlyOnAPrivateAddressAC2(t *testing.T) {
+	settings := serverSettings()
+	getenv := func(k string) string { return settings[k] }
+	serve := func(metricsAddr string) (string, error) {
+		var stderr bytes.Buffer
+		err := run(context.Background(), []string{"serve", "--addr", "127.0.0.1:0", "--tls-cert", "missing-cert", "--tls-key", "missing-key",
+			"--data", t.TempDir(), "--metrics-addr", metricsAddr}, environOf(settings), getenv, &stderr, &stderr)
+		return stderr.String(), err
+	}
+	if out, err := serve("127.0.0.1:0"); err == nil || !strings.Contains(err.Error(), "missing-cert") || !strings.Contains(out, "metrics listening on 127.0.0.1:") {
+		t.Errorf("AC2: a loopback metrics address: %v\n%s", err, out)
+	}
+	if out, err := serve("0.0.0.0:9091"); err == nil || !strings.Contains(err.Error(), "--metrics-addr") || strings.Contains(out, "metrics listening") {
+		t.Errorf("AC2: a wildcard metrics address: %v\n%s", err, out)
+	}
+}

@@ -48,6 +48,7 @@ type CheckResult struct {
 	Excluded   map[string]string `json:"excluded,omitempty"`
 	Reviews    []ReviewAttempt   `json:"reviews,omitempty"`
 	Deferred   []Finding         `json:"deferred,omitempty"`
+	Resolves   string            `json:"resolves,omitempty"`
 	// Members are the item revisions a release candidate's revision merged
 	// (story -> approved revision): its evidence binds both.
 	Members map[string]string `json:"members,omitempty"`
@@ -82,6 +83,8 @@ type Finding struct {
 	Unclassified bool     `json:"unclassified,omitempty"`
 	Test         string   `json:"test,omitempty"`
 	Flake        bool     `json:"flake,omitempty"`
+	Quarantined  bool     `json:"quarantined,omitempty"`
+	Fix          string   `json:"fix,omitempty"`
 }
 
 // CheckWait is the retry state for a presentation, not a hold. A later
@@ -279,6 +282,11 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 					return err
 				}
 			} else {
+				if r.Kind == "check" {
+					if err := s.quarantine(it, r); err != nil {
+						return err
+					}
+				}
 				s.record("satelle", OpGateResult, id, it.Station, mustJSON(r))
 				resultEvent = s.Sequence
 			}
