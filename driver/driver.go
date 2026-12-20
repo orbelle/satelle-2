@@ -205,12 +205,52 @@ func (d *Driver) pidfile(session string) string {
 // a process that is such a re-execution first adopts the sessions its
 // earlier image handed over.
 func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
+	s := d.Begin(ctx)
+	defer s.End()
+	for {
+		err := s.Sweep()
+		if errors.Is(err, ErrRevoked) {
+			return err
+		}
+		if err != nil && s.run.Err() == nil {
+			d.logf("sweep: %v", err)
+		}
+		d.afterSweep(err)
+		if s.ctx.Err() == nil && d.drained() {
+			d.logf("drained: no session, check, review or train pass is left running")
+			return nil
+		}
+		if s.Between() {
+			return nil
+		}
+		wait := every
+		if d.HeldBack() {
+			wait = balanceWait(every)
+		}
+		select {
+		case <-s.ctx.Done():
+			return nil
+		case <-s.wake:
+		case <-time.After(wait):
+		}
+	}
+}
+
+type Sweeps struct {
+	d         *Driver
+	ctx, base context.Context
+	end       context.CancelFunc
+	run       context.Context
+	stop      context.CancelFunc
+	wake      chan struct{}
+}
+
+func (d *Driver) Begin(ctx context.Context) *Sweeps {
 	ctx = gate.WithSlotDir(ctx, d.SlotDir)
-	wake := d.wakeup()
-	base, end := context.WithCancel(ctx)
-	defer end()
-	run, stop := sweepContext(base)
-	adopted, err := d.adoptHandover(run, nil)
+	s := &Sweeps{d: d, ctx: ctx, wake: d.wakeup()}
+	s.base, s.end = context.WithCancel(ctx)
+	s.run, s.stop = sweepContext(s.base)
+	adopted, err := d.adoptHandover(s.run, nil)
 	if err != nil {
 		d.logf("reload: %v", err)
 	}
@@ -218,61 +258,50 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 	d.settleAttempt()
 	if d.window() != nil {
 		d.wg.Add(1)
-		go func() { defer d.wg.Done(); d.guardHealth(base) }()
+		go func() { defer d.wg.Done(); d.guardHealth(s.base) }()
 	}
-	for {
-		err := d.Sweep(run)
-		if errors.Is(err, ErrRevoked) {
-			return err
-		}
-		if err != nil && run.Err() == nil {
-			d.logf("sweep: %v", err)
-		}
-		d.afterSweep(err)
-		if ctx.Err() == nil && d.drained() {
-			d.logf("drained: no session, check, review or train pass is left running")
-			return nil
-		}
-		if d.Reload != nil && ctx.Err() == nil && !d.drainingNow() {
-			if settings, ok := d.driverSettings(); ok {
-				d.Reload.revision = d.appliedRevision()
-				if d.Reload.OnHold == nil {
-					d.Reload.OnHold = d.recordReloadHold
-				}
-				if d.window() == nil {
-					d.selfUpdate(run)
-				}
-				if rl := d.reloadDue(ctx, settings); rl != nil && d.mayReexec() {
-					sessions, procs, err := d.reexec(ctx, rl, stop)
-					if err == nil {
-						return nil // replaced (only a test's Exec returns)
-					}
-					if ctx.Err() != nil {
-						return nil
-					}
-					d.logf("reload: %v; serve keeps running its current build", err)
-					if run.Err() != nil {
-						// The sweep context was ended for the handover:
-						// supervise the sessions again in this process.
-						run, stop = sweepContext(base)
-						for _, h := range sessions {
-							d.adopt(run, h, procs[h.Item])
-						}
-					}
-				}
-			}
-		}
-		wait := every
-		if d.HeldBack() {
-			wait = balanceWait(every)
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-wake:
-		case <-time.After(wait):
+	return s
+}
+
+func (s *Sweeps) Sweep() error { return s.d.Sweep(s.run) }
+
+func (s *Sweeps) End() { s.end() }
+
+func (s *Sweeps) Between() bool {
+	d := s.d
+	if d.Reload == nil || s.ctx.Err() != nil || d.drainingNow() {
+		return false
+	}
+	settings, ok := d.driverSettings()
+	if !ok {
+		return false
+	}
+	d.Reload.revision = d.appliedRevision()
+	if d.Reload.OnHold == nil {
+		d.Reload.OnHold = d.recordReloadHold
+	}
+	if d.window() == nil {
+		d.selfUpdate(s.run)
+	}
+	rl := d.reloadDue(s.ctx, settings)
+	if rl == nil || !d.mayReexec() {
+		return false
+	}
+	sessions, procs, err := d.reexec(s.ctx, rl, s.stop)
+	if err == nil {
+		return true
+	}
+	if s.ctx.Err() != nil {
+		return true
+	}
+	d.logf("reload: %v; serve keeps running its current build", err)
+	if s.run.Err() != nil {
+		s.run, s.stop = sweepContext(s.base)
+		for _, h := range sessions {
+			d.adopt(s.run, h, procs[h.Item])
 		}
 	}
+	return false
 }
 
 // sweepContext is the context sweeps and the sessions they start run under:
