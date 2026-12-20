@@ -3,7 +3,6 @@ package driver
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,7 +82,7 @@ func TestAProgramNotFoundIsUnrunnable(t *testing.T) {
 // driver's abandoner, as supervise does.
 func endSession(t *testing.T, d *Driver, id string, epoch uint64, output string, extra map[string]any) {
 	t.Helper()
-	log := filepath.Join(d.runtime(), "logs", fmt.Sprintf("%s-%d.log", id, epoch))
+	log := d.sessionLog(id, epoch)
 	if err := os.MkdirAll(filepath.Dir(log), 0o700); err != nil {
 		t.Fatal(err)
 	}

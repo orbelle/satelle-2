@@ -106,6 +106,9 @@ func writeShow(w io.Writer, v frame.Item) {
 	if f := v.FollowUpOf; f != nil {
 		p("follow-up of: %s\n", frame.ParentLine(f))
 	}
+	if v.Superseding != "" {
+		p("supersedes: %s\n", v.Superseding)
+	}
 	if v.Risk != "" {
 		p("risk:      %s\n", v.Risk)
 	}
@@ -242,6 +245,7 @@ func writeShow(w io.Writer, v frame.Item) {
 			}
 		}
 	}
+	writeRecords(w, v.Records)
 	writeSessions(w, v.Sessions)
 	p("gate results:\n")
 	for _, g := range v.Gates {
@@ -298,4 +302,10 @@ func writeSessions(w io.Writer, u *factory.SessionUsage) {
 		fmt.Fprintf(w, "  total %s: %d sessions %s: %s\n", plain(t.Station, false), t.Sessions, seconds(t.Seconds), factory.UsageText(t.Usage))
 	}
 	fmt.Fprintf(w, "  total story: %d sessions %s: %s\n", u.Total.Sessions, seconds(u.Total.Seconds), factory.UsageText(u.Total.Usage))
+}
+
+func writeRecords(w io.Writer, records []factory.Record) {
+	for _, r := range records {
+		fmt.Fprintf(w, "record:    %s %s at %s round %d (%d bytes, seq %d)\n", plain(r.Name, false), r.SHA256, plain(r.Station, false), r.Round, r.Size, r.Seq)
+	}
 }

@@ -17,7 +17,7 @@ p="$1"
 f=$(printf '%s\n' "$1" | sed -n 's/^Prompt file: //p')
 if [ -n "$f" ]; then p=$(cat "$f"); fi
 case "$p" in
-*"You are the approver"*)
+*"An approval is APPROVED"*)
 	touch DIR/approver-started
 	while [ ! -e DIR/approver-release ]; do sleep 0.05; done
 	echo "RISK normal the hub change is tested in depth at unit"; approved "$1" ;;

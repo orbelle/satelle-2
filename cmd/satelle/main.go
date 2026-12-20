@@ -399,7 +399,7 @@ func run(ctx context.Context) error {
 		}
 		f.Member = member
 		if joined != nil {
-			f.Hub = joined.health()
+			joined.observe(&f)
 		}
 		if statusAttention {
 			return printAttention(os.Stdout, frame.AttentionOf(f, time.Now()), statusJSON)
@@ -407,7 +407,7 @@ func run(ctx context.Context) error {
 		if statusJSON {
 			return printJSON(f)
 		}
-		if _, err = fmt.Println(strings.Join(tui.Status(f, 80), "\n")); err != nil {
+		if _, err = fmt.Println(strings.Join(tui.RenderTo(os.Stdout, f, 80), "\n")); err != nil {
 			return err
 		}
 		if notice := updateNotice(true); notice != "" {

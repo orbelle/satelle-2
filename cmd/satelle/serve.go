@@ -49,8 +49,11 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	adopt := fs.Bool("adopt-existing", false, "on a ledger never driven before, work the items already placed instead of parking them")
 	drain := fs.Bool("drain", false, "ask the satelle serve running for this factory to finish its running work and stop")
 	selfTest := fs.Bool("self-test", false, "check this build against the factory read-only (policy, ledger, a dry sweep, the hub's protocol) and exit")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *every <= 0 || *tick <= 0 || *drain && *once || *selfTest && (*drain || *once) {
-		return errors.New("usage: satelle serve [--once] [--interval 5s] [--tick 100s] [--adopt-existing] | satelle serve --drain | satelle serve --self-test")
+	recovery := fs.String("recovery", "", "run this one story through the recovery workflow on this host, without the hub, while the factory is stopped")
+	poll := fs.Duration("recovery-poll", driver.RecoveryPoll, "how often a recovery looks for the owner's merge and for the hub")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *every <= 0 || *tick <= 0 || *poll <= 0 || *drain && *once || *selfTest && (*drain || *once) ||
+		*recovery != "" && (*drain || *once || *selfTest) {
+		return errors.New("usage: satelle serve [--once] [--interval 5s] [--tick 100s] [--adopt-existing] | satelle serve --drain | satelle serve --self-test | satelle serve --recovery ITEM [--recovery-poll 30s]")
 	}
 	if *tick >= factory.LeaseSeconds*time.Second/2 {
 		// A lease renewed less often than twice per term lapses under a
@@ -69,6 +72,12 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	}
 	if item := os.Getenv("SATELLE_ITEM"); item != "" {
 		return refused(fmt.Errorf("serve is the driver, not an agent's act; SATELLE_ITEM=%s says this runs under an item's lease", item))
+	}
+	if *recovery != "" {
+		if err := personAct("satelle serve --recovery", "the owner, who approved the recovery request"); err != nil {
+			return err
+		}
+		return serveRecovery(ctx, g, *recovery, *poll)
 	}
 	if !*drain {
 		if err := serveBlockersWithoutLedger(g); err != nil {
@@ -103,8 +112,11 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	if err != nil {
 		return err
 	}
+	if err := hostLimitRefused(dir, control, host.Driver); err != nil {
+		return err
+	}
 	if local, err := policy.LoadLocal(control); err == nil && local.Hub != "" {
-		return serveJoined(ctx, dir, control, local.HubSettings, *once, *tick)
+		return serveJoined(ctx, dir, control, local.HubSettings, host.Driver, *once, *tick)
 	}
 	f, err := factory.Open(dir)
 	if err != nil {
@@ -122,6 +134,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	}
 	d := &driver.Driver{Factory: f, Control: control, Bin: bin, Origin: gitOrigin(control),
 		Log: os.Stdout, Tick: *tick, Build: buildInfo(), AtEpoch: func(n uint64) driver.Ledger { return f.AtDriverEpoch(n) }, Once: *once}
+	d.HostDriver = host.Driver
 	var harnessCommitted bool
 	d.ApplySource = func(rev string) factory.PolicySource {
 		harnessCommitted = false
@@ -276,7 +289,7 @@ func removeOwnPidFile(pidfile string) {
 // claims as the driver principal of its credential for each agent it
 // selects, and each session it launches holds only that lease's
 // credential, minted from the driver principal's device grant.
-func serveJoined(ctx context.Context, dir, control string, settings policy.HubSettings, once bool, tick time.Duration) error {
+func serveJoined(ctx context.Context, dir, control string, settings policy.HubSettings, host policy.HostDriver, once bool, tick time.Duration) error {
 	store, err := replica.Open(dir)
 	if err != nil {
 		return err
@@ -299,7 +312,7 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 	}
 	d := &driver.Driver{Factory: store, Control: control, Bin: bin, Origin: gitOrigin(control), Log: os.Stdout, Tick: tick,
 		Build: buildInfo(), Host: store.Origin.Host, Credentials: minter, Pull: func(ctx context.Context) error { return store.Sync(ctx, false) },
-		AtEpoch: func(n uint64) driver.Ledger { return store.AtDriverEpoch(n) }, Once: once, Hub: store.Reach}
+		AtEpoch: func(n uint64) driver.Ledger { return store.AtDriverEpoch(n) }, Once: once, Hub: store.Reach, HostDriver: host}
 	d.Train = &driver.Train{Ledger: store, Actor: store.Principal, Control: control, Log: os.Stdout, Tick: tick,
 		Bin: bin, Running: digestNow(bin)}
 	if !once {
@@ -325,6 +338,24 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 	d.Stop(stopGrace)
 	d.ReleaseLease()
 	return err
+}
+
+func hostLimitRefused(dir, control string, host policy.HostDriver) error {
+	if host.MaxParallel == nil {
+		return nil
+	}
+	s, err := replica.Snapshot(dir)
+	if err != nil || s.Policy == nil || s.Policy.Revision == "" {
+		return nil
+	}
+	pol, err := policy.Load(control, s.Policy.Revision)
+	if err != nil {
+		return nil
+	}
+	if _, err := host.Sessions(pol.Driver.MaxParallel); err != nil {
+		return refused(fmt.Errorf("%w; satelle serve does not start on this host until it is lowered or removed", err))
+	}
+	return nil
 }
 
 func leaseMinter(settings policy.HubSettings, principal string) (driver.LeaseMinter, error) {

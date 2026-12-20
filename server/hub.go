@@ -29,7 +29,7 @@ func NewHub(cfg Config) (_ *Server, err error) {
 	build := web.Build{Version: cfg.Version, Commit: cfg.Commit}.Resolved()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	mux.HandleFunc("GET "+InfoPath, serveInfo(HubName, build))
+	mux.Handle("GET "+InfoPath, a.srv.Metrics.Requests(serveInfo(HubName, build)))
 	mux.Handle("/v1/", a.v1)
 	if a.claim != nil {
 		logger.Printf("satelle-hub: the volume awaits its owner; the owner signs in at %s and seeds or inits through this hub", base)

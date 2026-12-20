@@ -81,7 +81,8 @@ func TestAC4AnOldPrimarysActAtAStaleItemEpochIsRefusedAsDriverFenced(t *testing.
 
 func TestAC4AHostsDriverReportIsRecordedForStatusAndNeedsRoleDriver(t *testing.T) {
 	x := newDriverHub(t)
-	report := Command{Op: factory.OpDriverReport, Driver: &factory.DriverClaim{Host: "machine-b", MaxParallel: 4, Ready: true}}
+	limit := func(n int) *int { return &n }
+	report := Command{Op: factory.OpDriverReport, Driver: &factory.DriverClaim{Host: "machine-b", MaxParallel: limit(4), Ready: true}}
 	if code, _, err := x.send("a", report); code != 403 || !strings.Contains(err.Error(), "lacks role driver") {
 		t.Fatalf("AC4: driver.report by a principal without role driver: %d %v", code, err)
 	}
@@ -89,8 +90,15 @@ func TestAC4AHostsDriverReportIsRecordedForStatusAndNeedsRoleDriver(t *testing.T
 		t.Fatal("AC4: a lease credential may send driver.report")
 	}
 	if code, _, err := x.send("d", Command{Op: factory.OpDriverReport, Driver: &factory.DriverClaim{Host: "machine-b"}}); code != 409 ||
-		!strings.Contains(err.Error(), "max_parallel 0") {
+		!strings.Contains(err.Error(), "no max_parallel") {
 		t.Fatalf("AC4: a report with no max_parallel: %d %v", code, err)
+	}
+	if code, _, err := x.send("d", Command{Op: factory.OpDriverReport, Driver: &factory.DriverClaim{Host: "machine-b", MaxParallel: limit(-1)}}); code != 409 ||
+		!strings.Contains(err.Error(), "max_parallel -1") {
+		t.Fatalf("AC4: a report with a negative max_parallel: %d %v", code, err)
+	}
+	if code, _, err := x.send("d", Command{Op: factory.OpDriverReport, Driver: &factory.DriverClaim{Host: "machine-b", MaxParallel: limit(0)}}); code != 200 {
+		t.Fatalf("AC2: a host's report of max_parallel 0: %d %v", code, err)
 	}
 	if code, _, err := x.send("d", report); code != 200 {
 		t.Fatalf("AC4: the driver's report: %d %v", code, err)

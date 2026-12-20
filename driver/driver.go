@@ -120,6 +120,7 @@ type Driver struct {
 	TrimEvery    time.Duration
 	GH           string
 	CheckEvery   time.Duration
+	HostDriver   policy.HostDriver
 
 	mu            sync.Mutex
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
@@ -165,6 +166,8 @@ type Driver struct {
 	heldBack      bool
 	balancing     string
 	reportRefused string
+	limitRefused  string
+	alarm         alarm
 	policyWaiting string
 	passesOnce    sync.Once
 	passes        []func(context.Context, sweepStep)
@@ -484,6 +487,7 @@ func (d *Driver) id() string {
 // cannot work yet (a wait). It does not wait for the sessions it starts.
 func (d *Driver) Sweep(ctx context.Context) error {
 	err := d.sweep(ctx)
+	d.watchStopped()
 	if revoked := d.revocation(); revoked != nil {
 		return revoked
 	}
@@ -575,7 +579,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 	// Performer sessions take the max_parallel slots; reviewer sessions do
 	// not: a review run counts against max_reviewers only, so coding never
 	// waits for reviews to finish (and the reverse).
-	limit := max(pol.Driver.MaxParallel, 1)
+	limit := d.performerLimit(pol.Driver)
 	reviewLimit := pol.Driver.ReviewLimit()
 	running := map[string]int{}
 	live := 0
@@ -628,6 +632,9 @@ func (d *Driver) sweep(ctx context.Context) error {
 	// session yields it; when it cannot be stopped the item waits with
 	// the reason.
 	slot := func(it *factory.Item) bool {
+		if limit < 1 {
+			return false
+		}
 		if live < limit {
 			return true
 		}
@@ -685,10 +692,14 @@ func (d *Driver) sweep(ctx context.Context) error {
 		_, presented := s.PresentedRevision(it.ID)
 		judged := judgeStation(&pol.Process, st)
 		checked := presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == ""
-		if !primary && !judged && checked && len(st.Outputs) == 0 && d.runsGatesHere(pol, s, st, f.Now()) {
+		if !primary && !judged && checked && len(st.Outputs) == 0 && d.runsHostChecks(pol, s, d.Factory.Blob, it, st, f.Now()) {
 			d.gateHostChecks(ctx, s, blockers, it, st)
 		}
 		if !primary && (presented || !st.Performed() || !st.Worktree || len(st.Outputs) > 0) {
+			continue
+		}
+		if cause := d.unreadRecords(s, it, st); cause != "" {
+			d.wait(it, cause)
 			continue
 		}
 		switch {
@@ -1546,11 +1557,9 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 	vars, contextPath := d.sessionVars(it, epoch, w.Path, agent)
 	logPath := vars.Log
 	name := vars.Session
-	for _, p := range []string{contextPath, logPath} {
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			fail(err.Error())
-			return
-		}
+	if err := freshSessionDir(filepath.Dir(contextPath), filepath.Dir(logPath)); err != nil {
+		fail("the session directory cannot be prepared: " + err.Error())
+		return
 	}
 	if err := os.WriteFile(contextPath, []byte(prompt), 0o600); err != nil {
 		fail(err.Error())
@@ -1807,6 +1816,7 @@ func (d *Driver) offlineExpiry(ctx context.Context, proc *process, k *keeper, lf
 	k.stop()
 	st := proc.terminate(ctx)
 	d.strand(lf.Item, lf.Epoch)
+	d.noteExpired(lf.Item)
 	d.logf("%s: lease epoch %d reached its cached expiry while the hub is unreachable; stopped session %s through its launcher (%s) and kept its worktree %s until the hub answers",
 		lf.Item, lf.Epoch, name, st, lf.Worktree)
 }

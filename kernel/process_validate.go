@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"iter"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -27,8 +28,10 @@ func (p Process) Diagnose(auth Authority) Diagnostics {
 		out = append(out, p.diagnoseShapeGates(file, f)...)
 		out = append(out, p.diagnoseAssess(file, f)...)
 		out = append(out, p.diagnoseApply(file, f)...)
+		out = append(out, p.diagnoseRecovery(file, f)...)
 		hasProcessRoute = hasProcessRoute || p.processRoute(f)
 	}
+	out = append(out, p.diagnoseRecoveryCount()...)
 	_, kinds := p.Kinds()
 	out = append(out, kinds...)
 	out = append(out, p.diagnoseShapes()...)
@@ -36,6 +39,7 @@ func (p Process) Diagnose(auth Authority) Diagnostics {
 	out = append(out, p.diagnoseLaunchPlaceholders()...)
 	out = append(out, p.diagnoseLandPlaceholders()...)
 	out = append(out, p.diagnoseConstitutions()...)
+	out = append(out, p.DiagnoseSchedules()...)
 	if _, ok := p.Workflows[p.Jidoka.Correction]; !hasProcessRoute || !ok {
 		out = append(out, warning(repoFile, "jidoka.correction", "no-process-route: missing policy change route or correction workflow", "repeat faults cannot lead to a governed process change", "declare a .satelle/ writer followed by policy-validate and apply, and name a correction workflow"))
 	}
@@ -203,8 +207,18 @@ func (p Process) diagnoseWork(file string, f Flow, auth Authority) Diagnostics {
 	return out
 }
 
+var RecordName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+
 func diagnoseBuildSupport(file, name, loc string, st Station) Diagnostics {
 	var out Diagnostics
+	for _, read := range st.Reads {
+		if !RecordName.MatchString(read) {
+			out = append(out, diagnostic(file, loc+".reads",
+				fmt.Sprintf("station %q reads record %q, which is not a record name", name, read),
+				"satelle attach never records such a name, so every item that reaches the station waits for it",
+				"name records with lower case letters, digits and hyphens, starting with a letter"))
+		}
+	}
 	if len(st.Outputs) > 0 {
 		out = append(out, diagnostic(file, loc+".outputs",
 			fmt.Sprintf("station %q declares outputs (%s), which need \"satelle attach\" (not built in this build; built in a later stage with satelle attach)", name, strings.Join(st.Outputs, ", ")),

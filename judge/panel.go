@@ -134,26 +134,23 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 		b.WriteString(c)
 	}
 	end(kernel.PartConstitution)
-	if result.Kind == "approval" {
-		// The approver is not a second code reviewer (x01 D8): it decides
-		// whether the presentation may go on, on the station's evidence.
-		b.WriteString("You are the approver of this station, not a second code reviewer. Decide whether this presentation may go on: " +
-			"weigh the check evidence below and the frozen criteria, and raise a finding only for a reason it may not.\n")
-	}
 	if result.Kind == "approval" && len(x.weakening) > 0 {
 		// The approver sees why it is one of two (SPEC 13).
 		b.WriteString("The weakening check reported gates this revision removes, weakens or demotes, or constitution files it changes. This approval needs a second, " +
-			"independent reviewer; approve only if each is intended and justified:\n")
+			"independent reviewer. The weakening findings:\n")
 		for _, f := range x.weakening {
 			fmt.Fprintf(&b, "- %s %s: %s\n", f.ID, f.Location, f.Text)
 		}
 	}
 	begin()
-	fmt.Fprintf(&b, "Review skill %s:\n%s\n", r.def.Skill, r.skill)
+	fmt.Fprintf(&b, "Review skill %s:\n%s\n", r.skillName, r.skill)
 	end(kernel.PartSkill)
 	begin()
 	writeStory(&b, item)
 	end(kernel.PartStory)
+	begin()
+	writeRecords(&b, x.records)
+	end(kernel.PartRecords)
 	for _, c := range checks {
 		fmt.Fprintf(&b, "Check %s: %s (output %s)\n", c.Gate, c.Result, c.Output)
 		if out, err := x.f.Blob(c.Output); err == nil && len(out) > 0 && x.p.Gates[c.Gate].Report == kernel.ReportWhole {
@@ -186,7 +183,7 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 	fmt.Fprintf(&b, "Diff %s..%s:\n%s\n", result.Base, result.Revision, diff)
 	end(kernel.PartDiff)
 	if result.Round > 1 && previous.Revision == "" {
-		fmt.Fprintf(&b, "No earlier review of round %d is on record, so review the whole diff above.\n", result.Round-1)
+		fmt.Fprintf(&b, "No earlier review of round %d is on record: the whole diff above is unreviewed.\n", result.Round-1)
 	}
 	if result.Round > 1 && previous.Revision != "" {
 		rework, err := gate.Diff(ctx, repo, previous.Revision, result.Revision)
@@ -625,4 +622,10 @@ func (x *suite) gateResultOn(name string, r *review) bool {
 		}
 	}
 	return false
+}
+
+func writeRecords(b *strings.Builder, records []factory.RecordBody) {
+	for _, r := range records {
+		fmt.Fprintf(b, "Record %s (sha256 %s, station %s, round %d):\n%s\n", r.Name, r.SHA256, r.Station, r.Round, strings.TrimRight(string(r.Body), "\n"))
+	}
 }

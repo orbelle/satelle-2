@@ -35,6 +35,7 @@ const (
 	OpApplyOverdue       = "policy.apply-overdue"
 	OpApplyDrop          = "policy.apply-drop"
 	OpStoryFileRemoved   = factory.OpStoryFileRemoved
+	OpSessionLogStored   = factory.OpSessionLogStored
 	OpDriverUpdated      = factory.OpDriverUpdated
 	OpImprovementFinding = factory.OpImprovementFinding
 	OpImprovementWait    = factory.OpImprovementWait
@@ -43,13 +44,16 @@ const (
 	OpDispatchedRunState = factory.OpRunState
 	OpPullRequest        = factory.OpPullRequest
 	OpFlowLimit          = factory.OpFlowLimit
+	OpFactoryStopped     = "andon.factory-stopped"
+	OpFactorySpell       = factory.OpFactoryStopped
 	OpCheckRun           = factory.OpCheckRun
 )
 
 var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
 	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
-	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpStoryFileRemoved, OpDriverUpdated,
-	OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest, OpFlowLimit, OpCheckRun}
+	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpStoryFileRemoved, OpSessionLogStored,
+	OpDriverUpdated, OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest, OpFlowLimit, OpCheckRun,
+	OpFactoryStopped, OpFactorySpell}
 
 type Act struct {
 	Station      string                           `json:"station,omitempty"`
@@ -83,7 +87,9 @@ type Act struct {
 	PullRequest  *factory.PullRequest             `json:"pull_request,omitempty"`
 	Usage        *factory.Usage                   `json:"usage,omitempty"`
 	Ended        *factory.Ended                   `json:"ended,omitempty"`
+	Spell        *factory.StoppedSpell            `json:"spell,omitempty"`
 	CheckRun     *factory.CheckRun                `json:"check_run,omitempty"`
+	SessionLog   *factory.SessionLog              `json:"session_log,omitempty"`
 }
 
 func (c Command) DriverCommand() bool {
@@ -241,8 +247,22 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 		r.Wrote, err = f.RecordApplyOverdue(a.Seq, a.Limit, a.Cause)
 	case OpApplyDrop:
 		err = f.DropPendingApply(a.Seq, a.Cause)
+	case OpFactoryStopped, OpFactorySpell:
+		if a.Spell == nil {
+			return r, fmt.Errorf("%s: missing spell", c.Op)
+		}
+		if c.Op == OpFactoryStopped {
+			r.ID, r.Wrote, err = f.RaiseFactoryStopped(*a.Spell)
+		} else {
+			r.Wrote, err = f.RecordFactorySpell(*a.Spell)
+		}
 	case OpStoryFileRemoved:
 		err = f.RecordStoryFileRemoved(id, a.Path)
+	case OpSessionLogStored:
+		if a.SessionLog == nil {
+			return r, fmt.Errorf("%s: missing session log", c.Op)
+		}
+		err = f.RecordSessionLog(id, *a.SessionLog)
 	case OpDriverUpdated:
 		if a.Updated == nil {
 			return r, fmt.Errorf("%s: missing update", c.Op)
@@ -298,7 +318,7 @@ func (c Command) driverFence(s *factory.State, actor string, now time.Time) erro
 	}
 	it := s.Items[c.Item]
 	switch c.Op {
-	case OpApplyOverdue, OpApplyDrop, OpDriverUpdated, OpCheckRun:
+	case OpApplyOverdue, OpApplyDrop, OpDriverUpdated, OpCheckRun, OpFactoryStopped, OpFactorySpell:
 		return nil
 	case OpRecovered, OpProbeUnavailable:
 		if it == nil {

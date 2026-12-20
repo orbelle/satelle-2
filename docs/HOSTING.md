@@ -373,6 +373,57 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   `satelle-server version 2.2.107 commit <full SHA>`. A `go build` inside the
   repository stamps `dev` and falls back to the commit Go records.
 
+### Request timing and metrics
+
+satelle-server measures its own requests, so a slow hub is diagnosed from its
+numbers rather than inferred.
+
+- **Request log:** when a `/v1` request ends, one line names its route (the
+  method and the first two path segments, such as `POST /v1/command` or
+  `GET /v1/items`; a long poll, `GET /v1/events` with a non-zero `wait`, is
+  `GET /v1/events?wait`), its status, and its total time with the time spent
+  loading state, committing and waiting on Postgres:
+
+      INFO request route="POST /v1/command" status=200 total=1.449s load=11.081ms commit=920.956ms postgres=911.436ms held=0s
+
+  `load` is reading and decoding the head's state and events from the ledger
+  in Postgres (`commit` encoding and committing a transaction there; both are
+  zero for a ledger on the volume). `postgres` is every query, batch and
+  connection wait the request made on either pool (sign-in records and the
+  ledger), so it overlaps `load` and `commit`. `held` is the time a long poll
+  waited for a commit. The line is at `INFO` when the request's own time
+  (`total` less `held`) exceeds 1 s, otherwise at `DEBUG`, which is written only
+  with `SATELLE_SERVER_LOG_LEVEL=debug`.
+- **Slow request warning:** when a request's own time exceeds 5 s, a second
+  line names the route and its longest step: `load`, `commit`, `postgres`
+  (Postgres outside load and commit, such as the advisory lock a write waits on)
+  or `serve` (everything else: authentication, folding and encoding the
+  reply):
+
+      WARN slow request route="POST /v1/command" total=6.2s: the longest step was commit (5.9s)
+
+  A long poll is not slow for waiting: its `held` time is left out of both
+  thresholds.
+- **Metrics:** `satelle-server serve --metrics-addr HOST:PORT` serves
+  `GET /metrics` (Prometheus text format 0.0.4) on its own listener, never on
+  the public handler. `--metrics-addr private:9091` listens on every private
+  address of the machine (RFC1918 IPv4 and unique-local IPv6, so Fly's 6PN
+  address too); `HOST:PORT` must be, or resolve only to, private or loopback
+  addresses (`fly-local-6pn:9091`), and a wildcard or public address stops
+  satelle-server. Unset, no metrics listener is opened. On Fly, add
+  `--metrics-addr fly-local-6pn:9091` to the command and a `[metrics]` section
+  with `port = 9091` and `path = "/metrics"`. It serves:
+
+  | Metric | Type | Meaning |
+  |---|---|---|
+  | `satelle_request_duration_seconds{route}` | histogram | Total time of each `/v1` request, by route (at most 64 routes; more are counted as `other`) |
+  | `satelle_ledger_load_duration_seconds` | histogram | Each read of the head state or events from the ledger in Postgres |
+  | `satelle_ledger_commit_duration_seconds` | histogram | Each commit to the ledger in Postgres |
+  | `satelle_ledger_state_bytes` | gauge | The folded state's size at the head, as last loaded or committed |
+  | `satelle_go_heap_bytes` | gauge | Go heap objects, live and not yet swept |
+  | `satelle_go_gc_pause_seconds` | histogram | The garbage collector's stop-the-world pauses |
+  | `satelle_long_polls_open` | gauge | Long polls open now |
+
 ### Volume mount and persistence
 
 - **Mount path:** `/data`, encrypted durable POSIX filesystem supporting
@@ -431,6 +482,7 @@ one and the `SATELLE_SERVER_*` setting that replaces it.
 | `SATELLE_SERVER_FACTORY` | Setting (optional; set it on a hosted deployment) | The factory's slug, which names it in `/f/<slug>`: 1 to 63 lower-case letters, digits and hyphens; any other value stops satelle-server, naming the setting. Unset, the slug is the applied policy's name (lower-cased, every other character replaced by `-`, at most 63), so renaming the policy moves every link; a hosted deployment therefore sets it, and the slug never moves when a policy is renamed |
 | `SATELLE_SERVER_MCP_ORIGINS` | Setting (optional) | Origins besides `<base>` whose browser pages may call `/mcp`, separated by commas or spaces; each is checked like `SATELLE_SERVER_BASE_URL` and a malformed one stops satelle-server. Unset, only `<base>` and requests without an `Origin` (non-browser clients) are allowed |
 | `SATELLE_SERVER_DATABASE_URL` | **Secret** (optional) | A Postgres connection URL (`postgres://USER:PASSWORD@HOST:PORT/DB`). When set, the sign-in records live in that database instead of `/data/auth/`, and the factory's ledger too (see "The ledger in Postgres"). Unset, satelle-server uses `/data/auth/` and the volume's ledger exactly as before. Its password never appears in a log line or error |
+| `SATELLE_SERVER_LOG_LEVEL` | Setting (optional) | `info` (the default) or `debug`; any other value stops satelle-server. At `debug` every `/v1` request is logged (see "Request timing and metrics") |
 | `SATELLE_SERVER_BLOB_BUCKET` | Setting (optional) | An S3-compatible bucket (Tigris) for blob bodies (see "Blobs in a bucket"). Needs `SATELLE_SERVER_DATABASE_URL`, where blobs are indexed; set without it, satelle-server does not start. Unset, blobs stay on the volume as before |
 | `SATELLE_SERVER_BLOB_ENDPOINT` | Setting (optional) | The bucket's S3 endpoint; default `https://fly.storage.tigris.dev`. Requests use path-style addressing |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | **Secret** (with a bucket) | The bucket's access key pair, read by the standard AWS credential chain; `AWS_REGION` is optional and defaults to `auto` |

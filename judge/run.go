@@ -66,6 +66,7 @@ type suite struct {
 	// revision: with findings, every approval gate needs a second
 	// reviewer (SPEC 13).
 	weakening []factory.Finding
+	records   []factory.RecordBody
 }
 
 type review struct {
@@ -73,15 +74,16 @@ type review struct {
 	roster []string
 	// backupOf maps each roster agent that is a declared backup of an
 	// entry to that entry: it judges only in its place.
-	backupOf map[string]string
-	skill    string
-	rubric   []string
-	risk     kernel.SkillRisk
-	checks   []factory.CheckResult
-	timeout  time.Duration
-	result   factory.CheckResult
-	parts    kernel.Start
-	resolves *resolution
+	backupOf  map[string]string
+	skill     string
+	skillName string
+	rubric    []string
+	risk      kernel.SkillRisk
+	checks    []factory.CheckResult
+	timeout   time.Duration
+	result    factory.CheckResult
+	parts     kernel.Start
+	resolves  *resolution
 
 	// after, when set, is closed once the previous gate has started its
 	// first session (or ended without one): sessions start in the
@@ -139,6 +141,13 @@ func (runner Runner) Run(ctx context.Context, f Ledger, control, id string) (Res
 	}
 	x := &suite{Runner: runner, f: f, control: control, p: p, state: s, item: it, presentation: pres, reset: map[string]time.Time{},
 		weakening: s.WeakeningFindings(id, pres.Revision)}
+	found, missing := s.LatestRecords(id, st.Reads)
+	if len(missing) > 0 {
+		return Result{}, errors.New(factory.MissingRecordsCause(it.Station, missing))
+	}
+	if x.records, err = factory.ReadRecords(f.Blob, found); err != nil {
+		return Result{}, err
+	}
 	families, err := x.performers(flow)
 	if err != nil {
 		return Result{}, err
@@ -313,16 +322,25 @@ func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.
 			return r, fmt.Errorf("%s: invalid timeout", name)
 		}
 	}
+	r.skillName = g.Skill
+	if g.Skill == "" && g.Kind == "approval" {
+		r.skillName = policy.DefaultApprovalSkillName
+		if r.skill, err = x.p.ApprovalSkill(x.control); err != nil {
+			return r, err
+		}
+	}
 	if g.Skill != "" {
 		if r.skill, err = x.p.Skill(x.control, g.Skill); err != nil {
 			return r, err
 		}
+	}
+	if r.skill != "" {
 		if r.rubric, err = rubricIDs(r.skill); err != nil {
 			return r, err
 		}
 		if g.Kind == "approval" {
 			if r.risk, err = kernel.ParseSkillRisk(r.skill); err != nil {
-				return r, fmt.Errorf("%s: skill %s: %w", name, g.Skill, err)
+				return r, fmt.Errorf("%s: skill %s: %w", name, r.skillName, err)
 			}
 		}
 	}

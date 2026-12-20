@@ -14,6 +14,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/server"
+	"github.com/orbelle/satelle/v2/server/metrics"
 )
 
 var Version = "dev"
@@ -41,11 +42,12 @@ func commit() string {
 	return ""
 }
 
-const usage = "usage: satelle-hub serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) [--token-files] | satelle-hub version\n" +
+const usage = "usage: satelle-hub serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) [--token-files] [--metrics-addr HOST:PORT] | satelle-hub version\n" +
 	"satelle-hub serves the workers' /v1 protocol, /healthz and " + server.InfoPath + " over the volume and database satelle-server uses,\n" +
 	"so a token satelle-server issued (sign-in, satelle login, device login) is accepted here.\n" +
 	"configuration: SATELLE_SERVER_BASE_URL (satelle-server's origin, which invitations name), SATELLE_SERVER_DATABASE_URL (optional: the sign-in records and the ledger in Postgres),\n" +
-	"SATELLE_SERVER_FACTORY (optional: the factory's slug), SATELLE_SERVER_BLOB_BUCKET and SATELLE_SERVER_BLOB_ENDPOINT (optional: blobs in a bucket)"
+	"SATELLE_SERVER_FACTORY (optional: the factory's slug), SATELLE_SERVER_BLOB_BUCKET and SATELLE_SERVER_BLOB_ENDPOINT (optional: blobs in a bucket),\n" +
+	"SATELLE_SERVER_LOG_LEVEL (optional: info or debug)"
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -79,12 +81,18 @@ func serve(ctx context.Context, args, environ []string, getenv func(string) stri
 	cert := fs.String("tls-cert", "", "TLS certificate")
 	key := fs.String("tls-key", "", "TLS private key")
 	tokenFiles := fs.Bool("token-files", false, "also accept the volume's hub token files (transition, break-glass)")
+	metricsAddr := fs.String("metrics-addr", "", "private address serving /metrics (private:PORT, or a private or loopback HOST:PORT)")
 	if fs.Parse(args) != nil || fs.NArg() != 0 {
 		return errors.New(usage)
 	}
 	l := hub.Listen{Addr: *addr, BehindProxy: *proxy, Cert: *cert, Key: *key}
 	if err := l.Check(); err != nil {
 		return err
+	}
+	if *metricsAddr != "" {
+		if _, err := metrics.Addresses(*metricsAddr); err != nil {
+			return err
+		}
 	}
 	if err := server.RetiredSettings(environ); err != nil {
 		return err
@@ -99,6 +107,13 @@ func serve(ctx context.Context, args, environ []string, getenv func(string) stri
 	defer srv.Close()
 	if *tokenFiles {
 		cfg.Log.Print("token files accepted (--token-files)")
+	}
+	if *metricsAddr != "" {
+		stop, err := metrics.Serve(ctx, *metricsAddr, srv.Metrics.Handler(), stderr)
+		if err != nil {
+			return err
+		}
+		defer stop()
 	}
 	return l.Serve(ctx, srv, stderr)
 }
