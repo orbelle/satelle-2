@@ -22,3 +22,23 @@ func TestAC1ValidateAcceptsTheProgramsAMemberOwnsAndRejectsAProgramTwoMembersDec
 		t.Fatalf("AC1: validate accepted a program two members declare: exit %d\n%s", code, out)
 	}
 }
+
+const ownedBySessionReport = `printf '%s|%s|' "${FLY_API_TOKEN-unset}" "$FLY_CONFIG_DIR" > "$0"; [ -d "$FLY_CONFIG_DIR" ] && for e in "$FLY_CONFIG_DIR"/* "$FLY_CONFIG_DIR"/.[!.]*; do [ -e "$e" ] && printf 'entry ' >> "$0"; done; printf 'end' >> "$0"`
+
+func TestAC2SatelleOpenStartsASessionOfAnotherMembersStoryWithoutTheCredentialsAndAnEmptyConfigDirectory(t *testing.T) {
+	t.Parallel()
+	c := newCLI(t)
+	repo, project, _, ids := worktreeRepoWith(t, c, func(project string) {
+		settings := filepath.Join(project, "satelle.toml")
+		writeFile(t, settings, read(t, settings)+"\n[members.infra]\norigin = \"git@example.com:infra.git\"\n[[members.infra.owns]]\nprogram = \"flyctl\"\nenv = [\"FLY_API_TOKEN\"]\nconfig = [\"FLY_CONFIG_DIR\"]\n")
+	})
+	mark := filepath.Join(t.TempDir(), "seen")
+	code, out, errOut := c.exec(repo, "", []string{"FLY_API_TOKEN=secret", "FLY_CONFIG_DIR=" + t.TempDir()}, "open", ids[0], "--", "sh", "-c", ownedBySessionReport, mark)
+	if code != 0 {
+		t.Fatalf("open: exit %d\n%s%s", code, out, errOut)
+	}
+	want := "unset|" + filepath.Join(project, "runtime", "open", ids[0]+"-1", "withheld", "FLY_CONFIG_DIR") + "|end"
+	if got := read(t, mark); got != want {
+		t.Fatalf("AC2: the opened session saw %q, want %q", got, want)
+	}
+}

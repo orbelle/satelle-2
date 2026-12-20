@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -16,14 +17,11 @@ func OwnedRefusalText(c kernel.OwnedCall, member string) string {
 	return fmt.Sprintf("Satelle refused this command (rule %s): %s. Why: %s. Instead: %s.", kernel.OwnedProgramRule, c.Program, c.Reason(member), c.Instead())
 }
 
-func (h *handler) sessionMember(state *factory.State) string {
-	if m := h.member(state); m != "" {
-		return m
+func (h *handler) sessionMember() string {
+	if h.b.Item == nil {
+		return ""
 	}
-	if h.b.Item != nil {
-		return cmp.Or(h.b.Item.Member, "self")
-	}
-	return ""
+	return cmp.Or(h.b.Item.Member, "self")
 }
 
 func (h *handler) guardOwned() ([]byte, bool, error) {
@@ -39,8 +37,7 @@ func (h *handler) guardOwned() ([]byte, bool, error) {
 	if pol.p == nil {
 		return nil, false, nil
 	}
-	state, _ := h.f.Snapshot()
-	member := h.sessionMember(state)
+	member := h.sessionMember()
 	call, ok := pol.p.OwnedCommand(command, member)
 	if !ok {
 		return nil, false, nil
@@ -96,17 +93,20 @@ func WithheldExports(w kernel.Withheld, dir string) string {
 	return b.String()
 }
 
-func (h *handler) exportWithheld(pol applied, state *factory.State) error {
-	if pol.p == nil || h.Getenv == nil {
+func (h *handler) exportWithheld(pol applied) error {
+	if pol.p == nil {
 		return nil
 	}
-	path := h.Getenv(ClaudeEnvFileEnv)
-	if path == "" {
-		return nil
-	}
-	w := pol.p.Withheld(h.sessionMember(state))
+	w := pol.p.Withheld(h.sessionMember())
 	if w.Empty() {
 		return nil
+	}
+	var path string
+	if h.Getenv != nil {
+		path = h.Getenv(ClaudeEnvFileEnv)
+	}
+	if path == "" {
+		return fmt.Errorf("%s is not set, so this session keeps %s unless its launch withheld them", ClaudeEnvFileEnv, strings.Join(slices.Concat(w.Env, w.Config), ", "))
 	}
 	dir := h.withheldDir()
 	for _, v := range w.Config {

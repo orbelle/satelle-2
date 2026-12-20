@@ -451,12 +451,9 @@ func (r *Recovery) code(ctx context.Context, j *recoveryJournal, s *factory.Stat
 			return err
 		}
 	}
-	env := RecoveryEnv(r.Item, sel.Chosen, name)
-	if vars.Settings != "" {
-		env = append(env, hook.SettingsEnv+"="+vars.Settings)
-	}
-	if r.Bin != "" {
-		env = append(env, "SATELLE_BIN="+r.Bin, "PATH="+SessionPATH(r.Control, r.Bin, os.Getenv("PATH")))
+	env, err := r.sessionEnv(p, it, sel.Chosen, name, filepath.Join(dir, name), vars.Settings)
+	if err != nil {
+		return err
 	}
 	headless, _ := kernel.LauncherSet{}.Get(kernel.Headless)
 	fit := FitLaunch(headless, agent, vars, prompt, contextPath, env, os.Environ())
@@ -530,6 +527,21 @@ func sessionCommitted(s factory.RecoverySession, startErr, stopped error, clean 
 func clean(path string) bool {
 	out, err := gitx.Run(path, "status", "--porcelain", "--untracked-files=normal")
 	return err == nil && strings.TrimSpace(out) == ""
+}
+
+func (r *Recovery) sessionEnv(p *policy.Policy, it *factory.Item, agent, name, sessionDir, settings string) ([]string, error) {
+	withheld, err := Withhold(p.Withheld(cmp.Or(it.Member, "self")), sessionDir)
+	if err != nil {
+		return nil, fmt.Errorf("the session's withheld credential directories cannot be prepared: %w", err)
+	}
+	env := append(RecoveryEnv(r.Item, agent, name), withheld...)
+	if settings != "" {
+		env = append(env, hook.SettingsEnv+"="+settings)
+	}
+	if r.Bin != "" {
+		env = append(env, "SATELLE_BIN="+r.Bin, "PATH="+SessionPATH(r.Control, r.Bin, os.Getenv("PATH")))
+	}
+	return env, nil
 }
 
 func (r *Recovery) prompt(p *policy.Policy, flow kernel.Flow, it *factory.Item, rec factory.Recovery, path string) string {

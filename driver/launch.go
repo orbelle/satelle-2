@@ -56,7 +56,7 @@ func FitLaunch(l kernel.Launcher, agent kernel.Agent, v Vars, prompt, file strin
 	fit.Delivery = fit.Vars.promptVars(agent, prompt, file)
 	measure := func() {
 		fit.Plan = Resolve(l, agent, fit.Vars, env)
-		fit.Exec = kernel.ExecBytes(execArgv(fit.Plan), applyEnv(environ, env))
+		fit.Exec = kernel.ExecBytes(execArgv(fit.Plan), ApplyEnv(environ, env))
 	}
 	measure()
 	argMax, known := kernel.HostArgMax()
@@ -272,7 +272,7 @@ func start(ctx context.Context, plan Plan, dir string, env []string, log io.Writ
 		cmd.ExtraFiles = []*os.File{r}
 	}
 	cmd.Dir = dir
-	cmd.Env = applyEnv(os.Environ(), env)
+	cmd.Env = ApplyEnv(os.Environ(), env)
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if !p.detached() {

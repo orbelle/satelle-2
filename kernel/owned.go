@@ -37,7 +37,7 @@ func (c OwnedCall) Reason(member string) string {
 }
 
 func (c OwnedCall) Instead() string {
-	return fmt.Sprintf("raise a story for member %s, whose sessions run %s, or get the information from satelle-server", c.Owner, c.Program)
+	return fmt.Sprintf("raise a story for member %s, whose sessions run %s", c.Owner, c.Program)
 }
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -97,18 +97,26 @@ func (p Process) OwnedPrograms() map[string]string {
 
 func (p Process) Withheld(member string) Withheld {
 	var w Withheld
+	own := map[string]bool{}
+	if member != "" {
+		for _, o := range p.Members[member].Owns {
+			for _, v := range slices.Concat(o.Env, o.Config) {
+				own[v] = true
+			}
+		}
+	}
 	for _, name := range names(p.Members) {
 		if name == member && member != "" {
 			continue
 		}
 		for _, o := range p.Members[name].Owns {
 			for _, v := range o.Env {
-				if !slices.Contains(w.Env, v) {
+				if !own[v] && !slices.Contains(w.Env, v) {
 					w.Env = append(w.Env, v)
 				}
 			}
 			for _, v := range o.Config {
-				if !slices.Contains(w.Config, v) {
+				if !own[v] && !slices.Contains(w.Config, v) {
 					w.Config = append(w.Config, v)
 				}
 			}
@@ -223,8 +231,19 @@ func CommandWords(command string) [][]string {
 		case c == '"':
 			inWord = true
 			for i++; i < len(rs) && rs[i] != '"'; i++ {
-				if rs[i] == '\\' && i+1 < len(rs) && strings.ContainsRune("\"\\$`", rs[i+1]) {
+				switch {
+				case rs[i] == '\\' && i+1 < len(rs) && strings.ContainsRune("\"\\$`", rs[i+1]):
 					i++
+				case rs[i] == '$' && i+1 < len(rs) && rs[i+1] == '(':
+					end := closingParen(rs, i+2)
+					out = append(out, CommandWords(string(rs[i+2:end]))...)
+					i = end
+					continue
+				case rs[i] == '`':
+					end := closingBacktick(rs, i+1)
+					out = append(out, CommandWords(string(rs[i+1:end]))...)
+					i = end
+					continue
 				}
 				word.WriteRune(rs[i])
 			}
@@ -247,4 +266,36 @@ func CommandWords(command string) [][]string {
 	}
 	endCommand()
 	return out
+}
+
+func closingParen(rs []rune, from int) int {
+	depth := 1
+	for i := from; i < len(rs); i++ {
+		switch rs[i] {
+		case '\\':
+			i++
+		case '\'':
+			for i++; i < len(rs) && rs[i] != '\''; i++ {
+			}
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 {
+				return i
+			}
+		}
+	}
+	return len(rs)
+}
+
+func closingBacktick(rs []rune, from int) int {
+	for i := from; i < len(rs); i++ {
+		switch rs[i] {
+		case '\\':
+			i++
+		case '`':
+			return i
+		}
+	}
+	return len(rs)
 }

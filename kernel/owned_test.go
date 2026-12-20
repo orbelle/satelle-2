@@ -66,7 +66,8 @@ func TestAC3TheGuardFindsTheProgramAsACommandWordDirectlyOrAfterAWrapperOrPath(t
 		"env -u HOME -i fly deploy", "exec flyctl ssh console", "command flyctl status", "/usr/local/bin/flyctl deploy",
 		"~/.fly/bin/flyctl status", "cd x && FLY_APP=y fly deploy", "echo hi; sudo env exec command fly status",
 		"x=$(flyctl apps list)", "go test ./... | flyctl logs", "if true; then fly status; fi", "\"flyctl\" deploy", "'fly' status",
-		"sudo -- flyctl deploy",
+		"sudo -- flyctl deploy", `x="$(flyctl apps list)"`, `echo "$(flyctl status)"`, "echo \"`flyctl status`\"",
+		`echo "a $(echo "$(sudo fly status)") b"`, `echo "$(printf '%s)' x; fly logs)"`,
 	} {
 		c, ok := p.OwnedCommand(cmd, "satelle-2")
 		if !ok || c.Owner != "satelle-2-infra" || (c.Program != "fly" && c.Program != "flyctl") {
@@ -75,7 +76,7 @@ func TestAC3TheGuardFindsTheProgramAsACommandWordDirectlyOrAfterAWrapperOrPath(t
 	}
 	for _, cmd := range []string{
 		"git commit -m 'flyctl deploy; fly status'", "echo flyctl", "grep -rn fly .", "command -v flyctl", "flyctl --version",
-		"cat docs/fly.md", "ls ~/.fly", "go test ./... # flyctl deploy",
+		"cat docs/fly.md", "ls ~/.fly", "go test ./... # flyctl deploy", `echo "flyctl $(date)"`, `git commit -m "fly \$(flyctl)"`,
 	} {
 		if c, ok := p.OwnedCommand(cmd, "satelle-2"); ok {
 			t.Errorf("AC3: %q refused as %+v", cmd, c)
@@ -97,5 +98,26 @@ func TestAC5ASessionOfNoMemberIsRefusedTheProgram(t *testing.T) {
 	c, ok := ownedProcess().OwnedCommand("flyctl status", "")
 	if !ok || c.Owner != "satelle-2-infra" || !strings.Contains(c.Reason(""), "bound to no member") {
 		t.Fatalf("AC5: %+v %v", c, ok)
+	}
+}
+
+func TestAC2AMemberKeepsACredentialVariableItDeclaresThoughAnotherMemberDeclaresItToo(t *testing.T) {
+	p := ownedProcess()
+	p.Members["satelle-2"] = Member{Owns: []Owned{{Program: "gh", Env: []string{"FLY_API_TOKEN", "GH_TOKEN"}, Config: []string{"GH_CONFIG_DIR"}}}}
+	if w := p.Withheld("satelle-2"); !slices.Equal(w.Env, []string{"FLY_ACCESS_TOKEN"}) || !slices.Equal(w.Config, []string{"FLY_CONFIG_DIR"}) {
+		t.Fatalf("AC2: satelle-2 is withheld its own credential: %+v", w)
+	}
+	if w := p.Withheld("satelle-2-infra"); !slices.Equal(w.Env, []string{"GH_TOKEN"}) || !slices.Equal(w.Config, []string{"GH_CONFIG_DIR"}) {
+		t.Fatalf("AC4: satelle-2-infra is withheld its own credential: %+v", w)
+	}
+	if w := p.Withheld(""); !slices.Equal(w.Env, []string{"FLY_ACCESS_TOKEN", "FLY_API_TOKEN", "GH_TOKEN"}) {
+		t.Fatalf("AC5: %+v", w)
+	}
+}
+
+func TestAC3TheRefusalNamesOnlyTheOwnerAndTheProgram(t *testing.T) {
+	c := OwnedCall{Program: "flyctl", Owner: "satelle-2-infra"}
+	if c.Instead() != "raise a story for member satelle-2-infra, whose sessions run flyctl" {
+		t.Fatalf("AC3: %s", c.Instead())
 	}
 }

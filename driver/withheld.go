@@ -32,6 +32,13 @@ func prepareWithheld(w kernel.Withheld, sessionDir string) error {
 	return nil
 }
 
+func Withhold(w kernel.Withheld, sessionDir string) ([]string, error) {
+	if err := prepareWithheld(w, sessionDir); err != nil {
+		return nil, err
+	}
+	return withheldEnv(w, sessionDir), nil
+}
+
 func unsets(env []string) map[string]bool {
 	out := map[string]bool{}
 	for _, e := range env {
@@ -42,7 +49,7 @@ func unsets(env []string) map[string]bool {
 	return out
 }
 
-func applyEnv(base, env []string) []string {
+func ApplyEnv(base, env []string) []string {
 	drop := unsets(env)
 	var out []string
 	for _, e := range base {

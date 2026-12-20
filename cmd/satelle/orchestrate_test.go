@@ -470,3 +470,35 @@ func TestAC12DoctorReportsEachRequiredHarnessAndLeftoverConfiguration(t *testing
 		t.Fatalf("doctor says more than the leftover about a harness outside the set:\n%s", out)
 	}
 }
+
+const fakeClaudeCredentials = `#!/bin/sh
+case "$1" in --version) echo "2.1.348 (Claude Code)"; exit 0;; esac
+{ echo "TOKEN=${FLY_API_TOKEN-unset}"; echo "CONFIG=$FLY_CONFIG_DIR"; [ -d "$FLY_CONFIG_DIR" ] && echo DIR; for e in "$FLY_CONFIG_DIR"/* "$FLY_CONFIG_DIR"/.[!.]*; do [ -e "$e" ] && echo "ENTRY=$e"; done; } > "$FAKE_OUT"
+exit 0
+`
+
+func TestAC5OrchestrateStartsTheOrchestratorWithoutTheDeclaredCredentialsAndAnEmptyConfigDirectory(t *testing.T) {
+	f := newOrchFactory(t, claudeAgent)
+	f.reapply(claudeAgent, "[[members.engine.owns]]\nprogram = 'flyctl'\nenv = ['FLY_API_TOKEN']\nconfig = ['FLY_CONFIG_DIR']\n")
+	f.cli("claude", fakeClaudeCredentials)
+	if out, err := f.install(); err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	t.Setenv("FLY_API_TOKEN", "secret")
+	t.Setenv("FLY_CONFIG_DIR", filepath.Join(testutil.TempDir(t), "fly"))
+	cmd, err := orchestrator(f.repo, nil, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("orchestrator: %v %s", err, out)
+	}
+	b, err := os.ReadFile(os.Getenv("FAKE_OUT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Fields(string(b))
+	if len(lines) != 3 || lines[0] != "TOKEN=unset" || !strings.HasPrefix(lines[1], "CONFIG="+filepath.Join(f.runtime, "orchestrator")+"/") || lines[2] != "DIR" {
+		t.Fatalf("AC5: the orchestrator saw:\n%s", b)
+	}
+}

@@ -561,8 +561,7 @@ func (h *handler) sessionStart() ([]byte, error) {
 	}
 	h.sweep()
 	text := h.context(true)
-	state, _ := h.f.Snapshot()
-	if err := h.exportWithheld(h.policy(), state); err != nil {
+	if err := h.exportWithheld(h.policy()); err != nil {
 		h.gap("the withheld credentials were not exported: " + oneLine(err))
 	}
 	if h.herdrSession.Principal != "" {

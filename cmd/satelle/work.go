@@ -278,7 +278,11 @@ func openCommand(args []string, g globals) error {
 	if len(command) == 0 {
 		command = []string{"claude"}
 	}
-	var settingsEnv []string
+	settingsEnv, err := driver.Withhold(pol.Withheld(cmp.Or(it.Member, "self")), filepath.Join(runtime, "open", fmt.Sprintf("%s-%d", id, epoch)))
+	if err != nil {
+		finishLaunch(f, actor, lf)
+		return fmt.Errorf("the session's withheld credential directories cannot be prepared: %w", err)
+	}
 	if isClaude(command) {
 		// The applied revision's hooks and autoMode go in the launch settings,
 		// whatever the story branch tracks in .claude/settings.json (SPEC 9.2),
@@ -346,7 +350,7 @@ func launch(f *replica.Store, actor string, lf worktree.Lease, command []string,
 	// on a lease that is not its own. SATELLE_BIN pins the hook shim to this
 	// same binary, the one that claimed the lease, whatever the parent's
 	// environment says.
-	cmd.Env = append(append(os.Environ(), env...), "SATELLE_ITEM="+lf.Item, fmt.Sprintf("SATELLE_EPOCH=%d", lf.Epoch))
+	cmd.Env = driver.ApplyEnv(os.Environ(), append(env, "SATELLE_ITEM="+lf.Item, fmt.Sprintf("SATELLE_EPOCH=%d", lf.Epoch)))
 	if self, err := os.Executable(); err == nil {
 		cmd.Env = append(cmd.Env, "SATELLE_BIN="+self)
 	}
