@@ -27,7 +27,7 @@ p="$1"
 f=$(printf '%s\n' "$1" | sed -n 's/^Prompt file: //p')
 if [ -n "$f" ]; then p=$(cat "$f"); fi
 case "$p" in
-*"You are the approver"*) echo "RISK high the change reaches the hub"; approved "$1" ;;
+*"An approval is APPROVED"*) echo "RISK high the change reaches the hub"; approved "$1" ;;
 *) approved "$1" ;;
 esac
 `

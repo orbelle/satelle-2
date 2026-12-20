@@ -3,7 +3,7 @@ version = "2.0.0"
 description = "Process change is a story: assess at raise, propose, validate with riskelle's report, approve on the agent's assessment, land, then apply the merged control-branch tip."
 requires = ["andon"]
 files = ["workflows/substrate.toml", "gates.toml", "constitution.md",
-         "skills/substrate.md", "skills/recover.md", "skills/constitution-review.md", "skills/riskelle.md", "skills/approve.md",
+         "skills/substrate.md", "skills/recover.md", "skills/constitution-review.md", "skills/riskelle.md", "skills/approve.md", "skills/approval.md",
          "principles/mechanism-vs-substrate.md", "principles/reference-not-restate.md",
          "scripts/land.sh", "scripts/riskelle-score.sh"]
 [[questions]]

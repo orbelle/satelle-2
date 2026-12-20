@@ -1,0 +1,5 @@
+[gates]
+scope = { kind = "check", builtin = "scope" }
+unit = { kind = "check", command = "test", timeout = "15m" }
+vet = { kind = "check", command = "vet" }
+cold-review = { kind = "judge", skill = "code-review", roster = "code-review", panel = 1, combine = "all" }

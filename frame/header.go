@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"strings"
+	"time"
 )
 
 type Field struct {
@@ -49,6 +50,8 @@ func (h Hub) Value() string {
 	switch {
 	case h.UnreachableSince != "":
 		return "unreachable since " + h.UnreachableSince
+	case h.SlowMedianMS > 0:
+		return fmt.Sprintf("slow %s", (time.Duration(h.SlowMedianMS) * time.Millisecond).Round(100*time.Millisecond))
 	case !h.OK:
 		return fmt.Sprintf("stale %dms", h.AgeMS)
 	}
