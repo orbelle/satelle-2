@@ -142,7 +142,7 @@ func TestAC2SPECTestsNamesWhatShowsEachOfTheSixStatements(t *testing.T) {
 	for statement, section := range want {
 		found := false
 		for _, r := range rows {
-			if r.statement == statement && r.section == section && shownByForm.MatchString(r.shownBy) {
+			if r.statement == statement && r.section == section && shownByForm.MatchString(r.shownBy) && r.shownBy != noRequirementTestYet {
 				found = true
 			}
 		}
