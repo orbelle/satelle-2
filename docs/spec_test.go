@@ -13,7 +13,9 @@ type specTestRow struct {
 	shownBy   string
 }
 
-var shownByForm = regexp.MustCompile(`^(test [A-Za-z0-9_./]+|gate [a-z0-9-]+|story sto_[0-9a-f]{8})$`)
+var shownByForm = regexp.MustCompile(`^(test [A-Za-z0-9_./]+|gate [a-z0-9-]+|story sto_[0-9a-f]{8}|none yet)$`)
+
+const noRequirementTestYet = "none yet"
 
 var testClassStatements = []string{
 	"Given a test, then it is either a requirement test, naming the one statement or story criterion it shows, or an implementation test.",
@@ -100,7 +102,7 @@ func TestSPECTestRowsQuoteTheSPECAndNameWhatShowsThem(t *testing.T) {
 			t.Errorf("SPEC-tests.md row is not a statement of SPEC section %s: %s", r.section, r.statement)
 		}
 		if !shownByForm.MatchString(r.shownBy) {
-			t.Errorf("SPEC-tests.md row for %q names %q, want test NAME, gate NAME or story sto_ID", r.statement, r.shownBy)
+			t.Errorf("SPEC-tests.md row for %q names %q, want test NAME, gate NAME, story sto_ID or none yet", r.statement, r.shownBy)
 		}
 		if seen[r.statement] {
 			t.Errorf("SPEC-tests.md has two rows for %s", r.statement)
@@ -140,7 +142,7 @@ func TestAC2SPECTestsNamesWhatShowsEachOfTheSixStatements(t *testing.T) {
 	for statement, section := range want {
 		found := false
 		for _, r := range rows {
-			if r.statement == statement && r.section == section && shownByForm.MatchString(r.shownBy) {
+			if r.statement == statement && r.section == section && shownByForm.MatchString(r.shownBy) && r.shownBy != noRequirementTestYet {
 				found = true
 			}
 		}
@@ -223,6 +225,100 @@ func TestAC4SPECCallsNoKernelPrincipleSubstrateOrOperatorContent(t *testing.T) {
 				continue
 			}
 			t.Errorf("SPEC calls %v substrate or operator content: %s", names, sentence)
+		}
+	}
+}
+
+var localFirstStatements = []string{
+	"Given a worker holding a story, when the server is slow or unreachable, then the worker runs that story's stations, gates and agents at the speed of its own CPU and IO, and what it recorded reaches the server once the server answers.",
+	"Given two workers that each recorded acts for the same story, then the server keeps the first to arrive and refuses the second's whole; nothing is merged or re-ordered, and the refused acts are kept and reported.",
+	"Given work no worker holds yet, then taking it needs the server's answer, and nothing else does.",
+}
+
+var sameRecordStatement = "Given a factory, then every worker sees the same record once the server has it, and nothing recorded is ever changed or lost."
+
+var unamendedSameRecordStatement = "Given a factory, then every worker sees the same record, and nothing recorded is ever changed or lost."
+
+var givenWhenThen = regexp.MustCompile(`^Given [^,]+.*?(, when [^,]+.*?)?, then .+[.]$`)
+
+func readSpecSectionText(t *testing.T, section string) []string {
+	t.Helper()
+	body, err := os.ReadFile("SPEC.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	current := ""
+	for _, line := range strings.Split(string(body), "\n") {
+		if name, ok := strings.CutPrefix(line, "## "); ok {
+			current = name
+			continue
+		}
+		if current == section {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+func TestAC1SPECDurableWorkersHoldsTheLocalFirstStatementsAndTheAmendedSameRecord(t *testing.T) {
+	statements := readSpecSections(t)["Durable workers"]
+	for _, want := range append(append([]string{}, localFirstStatements...), sameRecordStatement) {
+		if !holds(statements, want) {
+			t.Errorf("SPEC Durable workers lacks: %s", want)
+		}
+		if !givenWhenThen.MatchString(want) {
+			t.Errorf("statement is not Given/When/Then: %s", want)
+		}
+	}
+	if holds(statements, unamendedSameRecordStatement) {
+		t.Errorf("SPEC Durable workers still holds the unamended statement: %s", unamendedSameRecordStatement)
+	}
+}
+
+func TestAC2SPECTestsRegistersEachLocalFirstStatementWithNoRequirementTestYet(t *testing.T) {
+	rows := readSpecTestRows(t)
+	for _, statement := range localFirstStatements {
+		found := false
+		for _, r := range rows {
+			if r.section == "Durable workers" && r.statement == statement && r.shownBy == noRequirementTestYet {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("SPEC-tests.md has no Durable workers row reporting none yet for: %s", statement)
+		}
+	}
+}
+
+func TestSPECTestsReportsEveryStatementWithNoRequirementTestYet(t *testing.T) {
+	for _, r := range readSpecTestRows(t) {
+		if r.shownBy == noRequirementTestYet {
+			t.Logf("no requirement test yet: SPEC %s: %s", r.section, r.statement)
+		}
+	}
+}
+
+func TestAC3TheV1ParityListNamesTheLocalFirstTransportAndItsSyncPassAsKept(t *testing.T) {
+	kept := map[string]bool{}
+	for _, line := range readSpecSectionText(t, "Improving on v1") {
+		if !strings.HasPrefix(line, "| ") {
+			continue
+		}
+		cells := strings.Split(strings.Trim(line, "| "), " | ")
+		if len(cells) == 2 && cells[1] == "Kept" {
+			kept[cells[0]] = true
+		}
+	}
+	for _, want := range []string{"Local-first transport", "30 s sync pass"} {
+		found := false
+		for behaviour := range kept {
+			if strings.Contains(behaviour, want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("the v1 parity list under Improving on v1 does not name %q as Kept", want)
 		}
 	}
 }
