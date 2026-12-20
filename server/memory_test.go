@@ -25,6 +25,7 @@ var keptInMemory = map[string]string{
 	"ledgerpg.Listener.waits":     "the wake-up channels of the long polls this process holds, raised by pg_notify",
 	"ledgerpg.Store.serial":       "orders this process's own transactions before the advisory lock in the database",
 	"ledgerpg.Store.mu":           "the factory id and the first load's verification, read again from the database by a new process",
+	"ledgerpg.expiryCache.mu":     "a copy of hub_lease_expiries, read again from the table once it is older than the cache age; this process's renewals are committed to the table before the copy",
 	"web.forgeHosts":              "a constant table",
 	"web.filterKeys":              "a constant table",
 	"web.orderAliases":            "a constant table",

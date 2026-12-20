@@ -23,7 +23,7 @@ const (
 )
 
 func (d *Driver) leaseClaim(epoch uint64) factory.DriverClaim {
-	return factory.DriverClaim{Host: d.host(), Version: d.Build.Version, Commit: d.Build.Commit, Epoch: epoch}
+	return factory.DriverClaim{Host: d.host(), Version: d.Build.Version, Commit: d.Build.Commit, Epoch: epoch, Programs: d.hostPrograms()}
 }
 
 func (d *Driver) setDeclared(agents map[string]kernel.Agent) {
