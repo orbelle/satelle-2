@@ -3,6 +3,7 @@ package factory
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -76,6 +77,49 @@ type exclusive interface {
 // guarantee: a writer that skips the lock is still refused as stale.
 type Serialized interface {
 	Serialize(fn func() error) error
+}
+
+// SerializedContext is a Serialized store that waits for its lock only for
+// a request that still waits for its answer: a command whose ctx has ended
+// before it takes the lock is not run (it returns ctx's error), and one
+// whose line is longer than ctx's deadline allows is refused at once with a
+// *ShedError, so the hub never queues work its client will not wait for.
+type SerializedContext interface {
+	SerializeContext(ctx context.Context, fn func() error) error
+}
+
+// ErrShed is a command the hub refused without running it, because the
+// line for the factory's lock is longer than its client waits: the client
+// sends it again after RetryAfter with the same idempotency key.
+var ErrShed = errors.New("the hub is busy: the line for the factory's lock is longer than the request's deadline")
+
+// ShedError is ErrShed with the wait the hub expects before a retry finds a
+// shorter line.
+type ShedError struct {
+	RetryAfter time.Duration
+	Err        error // the request's end, when it ended while in line
+}
+
+func (e *ShedError) Error() string {
+	msg := fmt.Sprintf("%v; retry after %s", ErrShed, e.RetryAfter.Round(time.Second))
+	if e.Err != nil {
+		msg += fmt.Sprintf(" (%v)", e.Err)
+	}
+	return msg
+}
+
+func (e *ShedError) Is(target error) bool { return target == ErrShed }
+
+func (e *ShedError) Unwrap() error { return e.Err }
+
+// gone is the request's end once nobody waits for its answer: its client
+// went away, or its deadline (the client's own timeout) passed; nil while
+// the client waits.
+func (f *Factory) gone() error {
+	if f.Context == nil {
+		return nil
+	}
+	return f.Context.Err()
 }
 
 // CheckCommit checks that a commit is one a store may accept: events chain
@@ -402,6 +446,11 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 		if err := auditChange(s, next, whole); err != nil {
 			return nil, err
 		}
+	}
+	// The client that sent the command went away while it ran: nothing is
+	// committed for it, and its retry runs it again under the same key.
+	if err := f.gone(); err != nil {
+		return nil, err
 	}
 	if next == nil {
 		if len(renewing) > 0 {
@@ -967,6 +1016,18 @@ func (c *CachedLedger) Serialize(fn func() error) error {
 		return x.Serialize(fn)
 	}
 	return fn()
+}
+
+// SerializeContext runs fn under the lock of the store it caches, waiting
+// for it only while ctx lives when the store can (SerializedContext).
+func (c *CachedLedger) SerializeContext(ctx context.Context, fn func() error) error {
+	if x, ok := c.Store.(SerializedContext); ok {
+		return x.SerializeContext(ctx, fn)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.Serialize(fn)
 }
 
 func (c *CachedLedger) Commit(expected Head, events []Event, state *State) error {

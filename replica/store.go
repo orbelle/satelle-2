@@ -218,13 +218,42 @@ func (s *Store) run(actor string, c hub.Command) (hub.Result, error) {
 		return hub.Result{}, errors.New("actor does not match hub token")
 	}
 	c.Expected = s.Principal
-	ctx, cancel := context.WithTimeout(context.Background(), s.Timeout)
-	defer cancel()
-	res, err := s.remote.sync(ctx, &c)
+	res, err := s.sendCommand(c)
 	if res.Warning != "" {
 		fmt.Fprintln(os.Stderr, "intake checks pending:", res.Warning)
 	}
 	return res, err
+}
+
+// ShedRetries is how many times a command the hub shed (503 with
+// Retry-After) is sent again, after the wait the hub named.
+const ShedRetries = 3
+
+// sendCommand sends c to the hub, each try bounded by the store's timeout; a try
+// the hub refused without running it, naming when to retry, is sent again
+// after that wait under the same idempotency key, so the command is
+// committed at most once however many times it is sent.
+func (s *Store) sendCommand(c hub.Command) (hub.Result, error) {
+	key, err := hub.NewCommandKey()
+	if err != nil {
+		return hub.Result{}, err
+	}
+	for try := 0; ; try++ {
+		ctx, cancel := context.WithTimeout(context.Background(), s.Timeout)
+		cmd := c
+		cmd.Key = key
+		res, err := s.remote.sync(ctx, &cmd)
+		cancel()
+		wait, shed := hub.RetryAfter(err)
+		if !shed || try >= ShedRetries {
+			return res, err
+		}
+		after := s.after
+		if after == nil {
+			after = time.After
+		}
+		<-after(wait)
+	}
 }
 
 func (s *Store) AddPrincipal(actor, name string, p kernel.Principal) error {

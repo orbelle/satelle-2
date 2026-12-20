@@ -258,6 +258,11 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		}
 		r := &DriverReport{Host: c.Host, Holder: actor, Version: c.Version, Commit: c.Commit, MaxParallel: limit, MaxReviewers: c.MaxReviewers, Ready: c.Ready, Admission: admission,
 			Pending: c.Pending, Checking: slices.Clone(c.Checking), Pressure: c.Pressure, Agents: slices.Clone(c.HostAgents), Programs: maps.Clone(c.Programs), At: f.now().UnixMilli()}
+		// A report is a heartbeat: where the store keeps rows in place it
+		// updates the host's row and appends no event.
+		if s.renewInPlace(Expiry{Subject: HostReportSubject + c.Host, Until: r.At, Renewed: r.At, Host: r}) {
+			return nil
+		}
 		if s.Drivers == nil {
 			s.Drivers = map[string]*DriverReport{}
 		}

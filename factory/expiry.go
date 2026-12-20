@@ -13,7 +13,15 @@ type Expiry struct {
 	Version string        `json:"version,omitempty"`
 	Commit  string        `json:"commit,omitempty"`
 	Report  *DriverStatus `json:"report,omitempty"`
+	// Host is a joined host's driver report (driver.report), kept in place
+	// under the subject HostReportSubject + host instead of as an event: a
+	// heartbeat changes no work, so it does not grow the chain.
+	Host *DriverReport `json:"host,omitempty"`
 }
+
+// HostReportSubject prefixes the subject of a host's driver report row.
+// No item ID contains "/".
+const HostReportSubject = "driver.report/"
 
 type Expiries map[string]Expiry
 
@@ -58,6 +66,27 @@ func (x Expiries) Rows() []Expiry {
 func (x Expiries) leaseRow(l *Lease, subject string) (Expiry, bool) {
 	row, ok := x[subject]
 	return row, ok && l != nil && row.Epoch == l.Epoch
+}
+
+// hostReports are the driver reports the rows hold, by host, over drivers;
+// nil when the rows hold none.
+func (x Expiries) hostReports(drivers map[string]*DriverReport) map[string]*DriverReport {
+	var out map[string]*DriverReport
+	for _, row := range x {
+		if row.Host == nil || row.Subject != HostReportSubject+row.Host.Host {
+			continue
+		}
+		if out == nil {
+			out = maps.Clone(drivers)
+			if out == nil {
+				out = map[string]*DriverReport{}
+			}
+		}
+		if was := out[row.Host.Host]; was == nil || was.At <= row.Host.At {
+			out[row.Host.Host] = row.Host
+		}
+	}
+	return out
 }
 
 func (x Expiries) driverRow(l *DriverLease) (Expiry, bool) {
@@ -106,6 +135,9 @@ func Overlaid(s *State, x Expiries) *State {
 		l.renewedTo(row)
 		c.DriverLease = &l
 	}
+	if hosts := x.hostReports(s.Drivers); hosts != nil {
+		c.Drivers = hosts
+	}
 	return &c
 }
 
@@ -139,6 +171,11 @@ func (s *State) overlay(x Expiries) func() {
 				*l = chained
 			}
 		})
+	}
+	if hosts := x.hostReports(s.Drivers); hosts != nil {
+		chained := s.Drivers
+		s.Drivers = hosts
+		undo = append(undo, func() { s.Drivers = chained })
 	}
 	return func() {
 		for _, u := range undo {

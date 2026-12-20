@@ -27,9 +27,11 @@ func TestAC1EachJoinedWorkerReportsItsAgentsAndOnlyLiveWorkersCount(t *testing.T
 	if len(got) != 2 || got[0].Host != "home" || !SameAgents(got[0].Agents, home) || got[1].Host != "nuc" || !SameAgents(got[1].Agents, nuc) {
 		t.Fatalf("AC1: the workers' agents %+v", got)
 	}
-	reports := driverEvents(t, f, OpDriverReport)
-	if len(reports) != 2 || reports[1]["host"] != "nuc" || reports[1]["agents"] == nil {
-		t.Fatalf("AC1: the ledger does not record nuc's agents in its driver.report: %v", reports)
+	if r := s.Drivers["nuc"]; r == nil || !SameAgents(r.Agents, nuc) {
+		t.Fatalf("AC1: the hub does not keep nuc's agents in its driver report: %+v", r)
+	}
+	if reports := driverEvents(t, f, OpDriverReport); len(reports) != 0 {
+		t.Fatalf("AC1: driver.report appended events %v", reports)
 	}
 	got = s.WorkerAgents(now.Add(2 * time.Second).UnixMilli())
 	if len(got) != 1 || got[0].Host != "nuc" {

@@ -180,6 +180,40 @@ func commandKey(ctx context.Context) string {
 	return key
 }
 
+// NewCommandKey is a fresh idempotency key.
+func NewCommandKey() (string, error) { return newCommandKey() }
+
+// RetryAfterError is a command the hub refused without running it (503)
+// and said when to send again: After.
+type RetryAfterError struct {
+	After time.Duration
+	Err   error
+}
+
+func (e *RetryAfterError) Error() string {
+	return fmt.Sprintf("%v (retry after %s)", e.Err, e.After)
+}
+
+func (e *RetryAfterError) Unwrap() error { return e.Err }
+
+// RetryAfter is the wait the hub asked for before err's command is sent
+// again, if it asked for one.
+func RetryAfter(err error) (time.Duration, bool) {
+	var r *RetryAfterError
+	if errors.As(err, &r) {
+		return r.After, true
+	}
+	return 0, false
+}
+
+func retryAfter(v string) (time.Duration, bool) {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return time.Duration(n) * time.Second, true
+}
+
 func newCommandKey() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -268,6 +302,11 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 	if key := commandKey(ctx); key != "" {
 		req.Header.Set(IdempotencyKey, key)
 	}
+	if deadline, ok := ctx.Deadline(); ok {
+		if left := time.Until(deadline); left > 0 {
+			req.Header.Set(TimeoutHeader, strconv.FormatInt(left.Milliseconds(), 10))
+		}
+	}
 	req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
 	if strings.HasPrefix(path, "/v1/seed/") {
 		req.Header.Set("Content-Type", "application/x-tar")
@@ -290,7 +329,11 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 	}
 	if hubDown(resp.StatusCode) {
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&rep)
-		return rep, fmt.Errorf("%w: %w", ErrUnreachable, pool.RemoteError{StatusCode: resp.StatusCode, Message: cmp.Or(rep.Error, resp.Status)})
+		err := fmt.Errorf("%w: %w", ErrUnreachable, pool.RemoteError{StatusCode: resp.StatusCode, Message: cmp.Or(rep.Error, resp.Status)})
+		if after, ok := retryAfter(resp.Header.Get("Retry-After")); ok && resp.StatusCode == http.StatusServiceUnavailable {
+			return rep, &RetryAfterError{After: after, Err: err}
+		}
+		return rep, err
 	}
 	replied, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -357,9 +400,11 @@ func (c *Client) Command(ctx context.Context, cmd Command) (Reply, error) {
 	if err != nil {
 		return Reply{}, err
 	}
-	key, err := newCommandKey()
-	if err != nil {
-		return Reply{}, err
+	key := cmd.Key
+	if key == "" {
+		if key, err = newCommandKey(); err != nil {
+			return Reply{}, err
+		}
 	}
 	rep, err := c.call(context.WithValue(ctx, commandKeyOf{}, key), "POST", "/v1/command", bytes.NewReader(b), nil)
 	var remote pool.RemoteError
