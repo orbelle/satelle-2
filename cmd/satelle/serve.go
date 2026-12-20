@@ -135,14 +135,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	d := &driver.Driver{Factory: f, Control: control, Bin: bin, Origin: gitOrigin(control),
 		Log: os.Stdout, Tick: *tick, Build: buildInfo(), AtEpoch: func(n uint64) driver.Ledger { return f.AtDriverEpoch(n) }, Once: *once}
 	d.HostDriver = host.Driver
-	var harnessCommitted bool
-	d.ApplySource = func(rev string) factory.PolicySource {
-		harnessCommitted = false
-		return appliedSource(control, rev, nil, &harnessCommitted)
-	}
-	d.Applied = func(rep factory.ApplyReport) {
-		harnessApplied(control, rep.Revision, harnessCommitted, os.Stdout)
-	}
+	appliesPending(d, control)
 	if !*once {
 		// [driver] reload decides, between sweeps, whether this process
 		// re-executes itself from bin with its original argv and environment.
@@ -313,6 +306,7 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 	d := &driver.Driver{Factory: store, Control: control, Bin: bin, Origin: gitOrigin(control), Log: os.Stdout, Tick: tick,
 		Build: buildInfo(), Host: store.Origin.Host, Credentials: minter, Pull: func(ctx context.Context) error { return store.Sync(ctx, false) },
 		AtEpoch: func(n uint64) driver.Ledger { return store.AtDriverEpoch(n) }, Once: once, Hub: store.Reach, HostDriver: host}
+	appliesPending(d, control)
 	d.Train = &driver.Train{Ledger: store, Actor: store.Principal, Control: control, Log: os.Stdout, Tick: tick,
 		Bin: bin, Running: digestNow(bin)}
 	if !once {
@@ -338,6 +332,17 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 	d.Stop(stopGrace)
 	d.ReleaseLease()
 	return err
+}
+
+func appliesPending(d *driver.Driver, control string) {
+	var harnessCommitted bool
+	d.ApplySource = func(rev string) factory.PolicySource {
+		harnessCommitted = false
+		return appliedSource(control, rev, nil, &harnessCommitted)
+	}
+	d.Applied = func(rep factory.ApplyReport) {
+		harnessApplied(control, rep.Revision, harnessCommitted, os.Stdout)
+	}
 }
 
 func hostLimitRefused(dir, control string, host policy.HostDriver) error {

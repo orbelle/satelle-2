@@ -421,7 +421,12 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			if pending == nil {
 				return ErrNoPendingApply
 			}
-			via, epoch, branch, tree = pending.Via, 0, pending.Branch, pending.Tree
+			bound, err := pending.bind(req.Tree)
+			if err != nil {
+				waits = true
+				return err
+			}
+			via, epoch, branch, tree = pending.Via, 0, pending.Branch, bound
 		}
 		var applying *Item
 		var landed, applyStation, advanceTo string
@@ -506,6 +511,12 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		if fromPending && rev != pending.Revision {
 			return fmt.Errorf("the pending policy apply names %s, but its source resolved %s", short(pending.Revision), short(rev))
 		}
+		if fromPending {
+			if err := pending.holds(proc); err != nil {
+				waits = true
+				return err
+			}
+		}
 		rep.Revision = rev
 		if tree != "" {
 			if err := checkPolicyTree(s, rev, tree, proc); err != nil {
@@ -545,7 +556,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 				return checkPresentations(s, rev, blockers)
 			}
 		} else if waits := s.waitingOnGates(rev, 0); len(waits) != 0 {
-			c := *s.recordPending(actor, rev, control, via, tree, waits, f.now())
+			c := *s.recordPending(actor, rev, control, via, tree, proc, waits, f.now())
 			rep.Pending = &c
 			return nil
 		}
