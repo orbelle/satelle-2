@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -58,12 +59,71 @@ func (s *State) Dependencies(id string) []string {
 	return s.dependsOn(id, it.Fields)
 }
 
+type supersessionScan struct {
+	n         int
+	last      string
+	cancelled map[string]string
+	raised    map[string]string
+}
+
+func (s *State) recordedSupersessions() supersessionScan {
+	events := s.bodies()
+	sc := s.supersedes
+	if sc.n > len(events) || sc.n > 0 && events[sc.n-1].Hash != sc.last {
+		sc = supersessionScan{}
+	}
+	cloned := false
+	add := func(m *map[string]string, k, v string) {
+		if !cloned {
+			sc.cancelled, sc.raised, cloned = maps.Clone(sc.cancelled), maps.Clone(sc.raised), true
+		}
+		if *m == nil {
+			*m = map[string]string{}
+		}
+		(*m)[k] = v
+	}
+	for _, e := range events[sc.n:] {
+		switch e.Operation {
+		case OpStoryCancel:
+			if !strings.Contains(e.Evidence, `"superseded_by"`) {
+				continue
+			}
+			var ev struct {
+				SupersededBy string `json:"superseded_by"`
+			}
+			if json.Unmarshal([]byte(e.Evidence), &ev) == nil && ev.SupersededBy != "" {
+				add(&sc.cancelled, e.Subject, ev.SupersededBy)
+			}
+		case "story.new":
+			if !strings.Contains(e.Evidence, `"superseding"`) {
+				continue
+			}
+			var ev struct{ Superseding string }
+			if json.Unmarshal([]byte(e.Evidence), &ev) == nil && ev.Superseding != "" {
+				add(&sc.raised, e.Subject, ev.Superseding)
+			}
+		}
+	}
+	sc.n = len(events)
+	if sc.n > 0 {
+		sc.last = events[sc.n-1].Hash
+	}
+	s.supersedes = sc
+	return sc
+}
+
 func (s *State) supersededBy(id string) string {
-	if it := s.Items[id]; it != nil && it.SupersededBy != "" && s.Items[it.SupersededBy] != nil {
-		return it.SupersededBy
+	it := s.Items[id]
+	if it == nil {
+		return ""
+	}
+	recorded := s.recordedSupersessions()
+	if by := cmpOr(it.SupersededBy, recorded.cancelled[id]); by != "" && s.Items[by] != nil {
+		return by
 	}
 	for _, other := range slices.Sorted(maps.Keys(s.Items)) {
-		if x := s.Items[other]; x.Supersedes == id && x.Kind == StoryKind && !x.Cancelled {
+		x := s.Items[other]
+		if cmpOr(x.Supersedes, recorded.raised[other]) == id && x.Kind == StoryKind && !x.Cancelled {
 			return other
 		}
 	}
@@ -157,8 +217,19 @@ func (f *Factory) RecordDependencies(id string) (DependencyBlock, error) {
 	return out, err
 }
 
+func (s *State) openDependencies(selfID string, fields map[string]string) []string {
+	var out []string
+	for _, dep := range s.dependsOn(selfID, fields) {
+		dep = s.successor(dep)
+		if it := s.Items[dep]; it.Finished() == "" && !slices.Contains(out, dep) {
+			out = append(out, dep)
+		}
+	}
+	return out
+}
+
 func (s *State) dependencyCycle(selfID string, names []string, fields map[string]string) []string {
-	start := s.dependsOn(selfID, fields)
+	start := s.openDependencies(selfID, fields)
 	path := []string{}
 	seen := map[string]bool{}
 	var walk func(id string) bool
@@ -175,8 +246,8 @@ func (s *State) dependencyCycle(selfID string, names []string, fields map[string
 				return true
 			}
 		}
-		for _, next := range s.dependsOn(id, it.Fields) {
-			if walk(next) {
+		for _, next := range s.openDependencies(id, it.Fields) {
+			if selfID != "" && next == selfID || walk(next) {
 				return true
 			}
 		}
@@ -184,6 +255,9 @@ func (s *State) dependencyCycle(selfID string, names []string, fields map[string
 		return false
 	}
 	for _, id := range start {
+		if id == selfID || slices.Contains(names, id) {
+			continue
+		}
 		if walk(id) {
 			return path
 		}

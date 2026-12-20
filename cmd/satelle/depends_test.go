@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -26,5 +27,34 @@ func TestAC5ValidateRefusesADependencyCycleInTheLedger(t *testing.T) {
 	}
 	if err := dependencyCycles(nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAC5ValidateJSONReportsADependencyCycleAsAnError(t *testing.T) {
+	control, _ := packControl(t, "release-train")
+	story := func(id, source, depends string) *factory.Item {
+		return &factory.Item{ID: id, Kind: factory.StoryKind, Source: source, Fields: map[string]string{"title": id, factory.DependsOnField: depends}}
+	}
+	s := &factory.State{Items: map[string]*factory.Item{
+		"sto_a": story("sto_a", "a.md", "b.md"),
+		"sto_b": story("sto_b", "b.md", "sto_a"),
+	}}
+	out, err := stdout(t, func() error { return printValidateJSON(control, "HEAD", nil, s, "", s) })
+	var r validateReport
+	if jerr := json.Unmarshal([]byte(out), &r); jerr != nil {
+		t.Fatalf("%v: %s", jerr, out)
+	}
+	var cycles []string
+	for _, d := range r.Diagnostics {
+		if strings.Contains(d.Message, "cycle") {
+			cycles = append(cycles, d.Message)
+		}
+	}
+	if err == nil || len(cycles) != 1 || !strings.Contains(cycles[0], "sto_a -> sto_b -> sto_a") || !r.Diagnostics.HasErrors() {
+		t.Fatalf("want one cycle error and a failing exit, got %v %q", err, cycles)
+	}
+	delete(s.Items, "sto_b")
+	if _, err := stdout(t, func() error { return printValidateJSON(control, "HEAD", nil, s, "", s) }); err != nil {
+		t.Fatalf("no cycle, yet %v", err)
 	}
 }

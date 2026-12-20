@@ -183,3 +183,39 @@ func TestAC5StoryReviseRefusesDependencyCycle(t *testing.T) {
 		t.Fatalf("want the cycle refused, got %v", err)
 	}
 }
+
+func TestAC5FinishedStoryNamingTheNewStoryIsNoCycle(t *testing.T) {
+	f := flowFactory(t, nil)
+	done := raise(t, f, "bob", flowStory(t, "old.md", "old", "## Depends on\nnew.md"))
+	closeStory(t, f, done)
+	cancelled := raise(t, f, "bob", flowStory(t, "gone.md", "gone", "## Depends on\nnew.md"))
+	if err := f.CancelStory("bob", cancelled, "dropped", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.NewStory("bob", flowStory(t, "new.md", "new", "## Depends on\nold.md\ngone.md")); err != nil {
+		t.Fatalf("a finished story is not part of a cycle: %v", err)
+	}
+	s, _ := f.Snapshot()
+	if c := s.DependencyCycles(); len(c) != 0 {
+		t.Fatalf("cycles: %v", c)
+	}
+}
+
+func TestAC5CycleClosedThroughASupersededStoryIsRefused(t *testing.T) {
+	f := flowFactory(t, nil)
+	a := raise(t, f, "bob", flowStory(t, "a.md", "a", "## Depends on\nold.md"))
+	old := raise(t, f, "bob", flowStory(t, "old.md", "old", ""))
+	st := flowStory(t, "b.md", "b", "## Depends on\na.md")
+	st.Superseding = old
+	if _, err := f.NewStory("bob", st); err == nil || !strings.Contains(err.Error(), "cycle") || !strings.Contains(err.Error(), a) {
+		t.Fatalf("want the cycle through %s refused, got %v", old, err)
+	}
+	next := raise(t, f, "bob", flowStory(t, "next.md", "next", "## Depends on\na.md"))
+	if err := f.CancelStory("bob", old, "replaced", next); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := f.Snapshot()
+	if c := s.DependencyCycles(); len(c) != 1 || !slices.Contains(c[0], a) || !slices.Contains(c[0], next) {
+		t.Fatalf("want the cycle of %s and %s, got %v", a, next, c)
+	}
+}

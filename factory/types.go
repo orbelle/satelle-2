@@ -147,6 +147,7 @@ type State struct {
 	obs         ObservationLog
 	reduced     *reduction
 	scanned     eventScan
+	supersedes  supersessionScan
 	vouch       *vouch
 	manifestIDs []string
 	marked      []string

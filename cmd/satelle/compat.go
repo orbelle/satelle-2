@@ -35,6 +35,9 @@ type validateReport struct {
 func printValidateJSON(repo, rev string, auth kernel.Authority, ledger *factory.State, runtime string, evidence *factory.State) error {
 	report := validateReport{Revision: rev, Version: Version, Diagnostics: kernel.Diagnostics{}}
 	_, ds, unavailable, err := validationChecksWith(repo, rev, auth, ledger, runtime, evidence)
+	if err == nil {
+		ds = append(ds, cycleDiagnostics(evidence)...)
+	}
 	report.Unavailable = unavailable
 	if ds != nil {
 		report.Diagnostics = ds
