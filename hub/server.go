@@ -303,13 +303,27 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if c.DriverEpoch != 0 {
+		key := r.Header.Get(IdempotencyKey)
+		if !validCommandKey(key) {
+			respond(400, fmt.Sprintf("%s must be 1 to 128 letters, digits, '-' or '_'", IdempotencyKey))
+			return
+		}
+		committedBefore := false
+		if key != "" {
+			_, found, err := h.Factory.CommittedCommand(factory.CommandRequest{Hub: s.HubID, Actor: actor, Key: key})
+			if err != nil {
+				respond(503, err.Error())
+				return
+			}
+			committedBefore = found
+		}
+		if c.DriverEpoch != 0 && !committedBefore {
 			if err := s.DriverFence(c.DriverEpoch); err != nil {
 				respond(409, err.Error())
 				return
 			}
 		}
-		if c.DriverCommand() {
+		if c.DriverCommand() && !committedBefore {
 			if status, message := h.admitDriver(r.Context(), s, actor, c); status != 0 {
 				respond(status, message)
 				return
@@ -329,12 +343,8 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(403, "hub retire is a person's act: it needs the owner's own sign-in")
 			return
 		}
-		key := r.Header.Get(IdempotencyKey)
-		if !validCommandKey(key) {
-			respond(400, fmt.Sprintf("%s must be 1 to 128 letters, digits, '-' or '_'", IdempotencyKey))
-			return
-		}
 		f := *h.Factory
+		f.DriverEpoch = c.DriverEpoch
 		if key != "" {
 			f.Request = &factory.CommandRequest{Actor: actor, Key: key}
 		}
@@ -396,7 +406,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		}
-		if h.CheckBlobs {
+		if h.CheckBlobs && !committedBefore {
 			if status, message := checkBlobs(r.Context(), h.Factory.BlobStore(), c); status != 0 {
 				respond(status, message)
 				return

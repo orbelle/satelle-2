@@ -25,6 +25,7 @@ type CommandRequest struct {
 	Refusal         string
 	Reply           json.RawMessage
 	Replayed        bool
+	Pending         bool
 	At              time.Time
 }
 
@@ -38,17 +39,31 @@ func (f *Factory) committedCommand(store LedgerStore, hub string, r CommandReque
 	if x, ok := commandLedger(store); ok {
 		return x.CommittedCommand(hub, r)
 	}
-	return commandFiles(f.Dir).find(hub, r, time.Now())
+	return commandFiles(f.Dir).find(hub, r, time.Now(), nil)
+}
+
+func (f *Factory) committedCommandOn(store LedgerStore, s *State, r CommandRequest) (CommandRequest, bool, error) {
+	if x, ok := commandLedger(store); ok {
+		return x.CommittedCommand(s.HubID, r)
+	}
+	return commandFiles(f.Dir).find(s.HubID, r, time.Now(), func(h Head) bool { return chainHolds(s.Events, h) })
 }
 
 func (f *Factory) commitCommand(store LedgerStore, hub string, r CommandRequest, first bool, expected Head, events []Event, state *State) error {
 	if x, ok := commandLedger(store); ok {
 		return x.CommitCommand(hub, r, first, expected, events, state)
 	}
+	files := commandFiles(f.Dir)
+	intent := r
+	intent.Pending = true
+	if err := files.record(intent, time.Now()); err != nil {
+		return err
+	}
 	if err := store.Commit(expected, events, state); err != nil {
 		return err
 	}
-	return commandFiles(f.Dir).record(r, time.Now())
+	_ = files.record(r, time.Now())
+	return nil
 }
 
 func (f *Factory) CommittedCommand(r CommandRequest) (CommandRequest, bool, error) {
@@ -113,6 +128,7 @@ type commandFile struct {
 	Committed Head            `json:"committed"`
 	Refusal   string          `json:"refusal,omitempty"`
 	Reply     json.RawMessage `json:"reply,omitempty"`
+	Pending   bool            `json:"pending,omitempty"`
 }
 
 var commandPrune = struct {
@@ -127,7 +143,7 @@ func (d commandFiles) path(hub, actor, key string) string {
 	return filepath.Join(d.dir(), hex.EncodeToString(sum[:])+".json")
 }
 
-func (d commandFiles) find(hub string, r CommandRequest, now time.Time) (CommandRequest, bool, error) {
+func (d commandFiles) find(hub string, r CommandRequest, now time.Time, holds func(Head) bool) (CommandRequest, bool, error) {
 	if d == "" {
 		return r, false, nil
 	}
@@ -145,7 +161,18 @@ func (d commandFiles) find(hub string, r CommandRequest, now time.Time) (Command
 	if rec.Hub != hub || rec.Actor != r.Actor || rec.Key != r.Key || now.Sub(rec.At) > CommandWindow {
 		return r, false, nil
 	}
-	return CommandRequest{Hub: hub, Actor: rec.Actor, Key: rec.Key, Committed: rec.Committed, Refusal: rec.Refusal, Reply: rec.Reply, At: rec.At}, true, nil
+	found := CommandRequest{Hub: hub, Actor: rec.Actor, Key: rec.Key, Committed: rec.Committed, Refusal: rec.Refusal, Reply: rec.Reply, Pending: rec.Pending, At: rec.At}
+	if found.Pending && holds != nil {
+		if !holds(rec.Committed) {
+			return r, false, nil
+		}
+		found.Pending = false
+	}
+	return found, true, nil
+}
+
+func chainHolds(chain []Event, h Head) bool {
+	return h.Seq >= 1 && h.Seq <= uint64(len(chain)) && chain[h.Seq-1].Hash == h.Hash
 }
 
 func (d commandFiles) record(r CommandRequest, now time.Time) error {
@@ -159,7 +186,7 @@ func (d commandFiles) record(r CommandRequest, now time.Time) error {
 	if at.IsZero() {
 		at = now
 	}
-	b, err := json.Marshal(commandFile{At: at, Hub: r.Hub, Actor: r.Actor, Key: r.Key, Committed: r.Committed, Refusal: r.Refusal, Reply: r.Reply})
+	b, err := json.Marshal(commandFile{At: at, Hub: r.Hub, Actor: r.Actor, Key: r.Key, Committed: r.Committed, Refusal: r.Refusal, Reply: r.Reply, Pending: r.Pending})
 	if err != nil {
 		return err
 	}

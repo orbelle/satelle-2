@@ -425,6 +425,11 @@ func (o *obstructedRecord) clear() {
 
 func sendKeyed(t *testing.T, x *driverHub, key string, c Command) (int, Reply) {
 	t.Helper()
+	return sendKeyedAs(t, x, "b", key, c)
+}
+
+func sendKeyedAs(t *testing.T, x *driverHub, bearer, key string, c Command) (int, Reply) {
+	t.Helper()
 	body, err := json.Marshal(c)
 	if err != nil {
 		t.Fatal(err)
@@ -433,7 +438,7 @@ func sendKeyed(t *testing.T, x *driverHub, key string, c Command) (int, Reply) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer b")
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Satelle-Protocol", "2")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(IdempotencyKey, key)
@@ -533,5 +538,32 @@ func TestAC3ARetryWaitsForAnUnkeptReplyForItsGraceOnItsOwnClockWhateverTimeTheCo
 		case <-time.After(time.Minute):
 			t.Fatalf("AC3: a commit stamped %v from this hub's clock still waits for its reply a minute on, past its grace of %v", skew, grace)
 		}
+	}
+}
+
+func TestAC3ADriverActRetriedAfterItsDriverLeaseMovedOnIsAnsweredWithItsOneCommitAndANewActIsStillFenced(t *testing.T) {
+	x := newDriverHub(t)
+	if code, _, err := x.send("d", Command{Op: factory.OpDriverClaim, Driver: &factory.DriverClaim{Host: "machine-a"}}); code != 200 {
+		t.Fatalf("the first claim: %d %v", code, err)
+	}
+	wait := Command{Op: OpDriverWait, Item: x.id, Act: &Act{Station: "code", Cause: "primary act"}, DriverEpoch: 1, Origin: factory.Origin{Host: "nuc"}}
+	code, first := sendKeyedAs(t, x, "d", "driver-wait", wait)
+	if code != 200 || first.Committed == nil {
+		t.Fatalf("AC3: the primary's act at its epoch: %d %+v", code, first)
+	}
+	x.now.Add(factory.LeaseSeconds*1000 + 1000)
+	if code, _, err := x.send("d2", Command{Op: factory.OpDriverClaim, Driver: &factory.DriverClaim{Host: "machine-b"}}); code != 200 {
+		t.Fatalf("the standby's claim after 300s: %d %v", code, err)
+	}
+	from := head(t, x.f)
+	code, again := sendKeyedAs(t, x, "d", "driver-wait", wait)
+	if code != 200 || !again.Replayed || again.Committed == nil || *again.Committed != *first.Committed {
+		t.Fatalf("AC3: the retry of an act committed before its driver lease moved on is not answered with its one commit: %d %+v", code, again)
+	}
+	if head(t, x.f) != from {
+		t.Fatal("AC3: the retry of a committed act committed again")
+	}
+	if code, _ := sendKeyedAs(t, x, "d", "driver-wait-new", wait); code != 409 || head(t, x.f) != from {
+		t.Fatalf("AC3: a new act at the old driver epoch was not fenced: %d", code)
 	}
 }

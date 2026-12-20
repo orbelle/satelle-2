@@ -310,7 +310,7 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 		return nil, fmt.Errorf("%w: it went back to host %s", ErrHostedRetired, r.Host)
 	}
 	if r := f.Request; r != nil && r.Key != "" && r.Committed == (Head{}) {
-		prior, ok, err := f.committedCommand(store, s.HubID, *r)
+		prior, ok, err := f.committedCommandOn(store, s, *r)
 		if err != nil {
 			return nil, err
 		}
