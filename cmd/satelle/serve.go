@@ -309,6 +309,9 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 		}
 		defer stopDrains()
 	}
+	if !once {
+		d.RecordRuntime()
+	}
 	serviceReady(os.Stdout)
 	err = followHub(ctx, store, d, control, once, os.Stdout)
 	if once {

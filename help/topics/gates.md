@@ -124,6 +124,9 @@ are busy (satelle status and satelle show print it, as unit: queue on go-test, 4
 log as unit=wait (queue on go-test, 4 of 4 slots busy)); the suite keeps its place for the next sweep
 (five minutes), and an unchanged wait is recorded once. A kept place is skipped by waiters of its own class, but
 a story check waits behind a train's kept place, so story checks cannot starve a release train between sweeps.
+[driver] gate_hosts names, per resource, the hosts whose serve runs a station's suite when it has a command check on
+that resource; the slots are then that host's (satelle help workflows). validate errors on a resource no command
+check declares, an empty host list or a malformed host name.
 
 A named check runs via sh -c in a fresh detached checkout (default timeout 15m; queue time excluded).
 The checkout is $TMPDIR/satelle-check-*/tree, and the command runs with TMPDIR set to that satelle-check-* directory,
@@ -149,6 +152,20 @@ passes, each test recorded as a flake finding (gate:flake, flake = true), and no
 again the check rejects with those tests as its findings, as before. Nothing runs again when the output names no
 test, a package failed without one (a build failure, a package timeout), a data race was reported, more than
 10 tests failed, or the check printed a SATELLE-FINDING. The rerun command may name {scripts} or SATELLE_SCRIPTS
-like the check command. Adding a rerun, or changing it or the member command it names, is a weakening. Build, vet and lint checks are never run again. satelle status lists each test's flakes over the
+like the check command. A test that fails again alone, in a package outside the change (go list -deps -test of
+its package names no directory, testdata or embedded file the story changed, nor go.mod or go.sum), runs once
+more with the rerun command in a detached checkout of the story's base, in the same slot (SATELLE-BASE in the
+output). Passing there, it rejects the story as before. A base run that fails without reporting that test
+failing (a build or setup failure, a failing rerun command) quarantines nothing and the story is rejected.
+Failing there too, it is quarantined: the check passes with a gate:quarantine finding (quarantined = true)
+holding the last lines of both failures, no round is spent, and the ledger raises one fix story for the test
+(origin quarantine, on the story's member and workflow, event test.quarantined). Only a story's own check and
+review stations quarantine; a release train never does. While that fix story is open, the member's command
+checks, at story stations and on the train, add -skip=PATH to GOFLAGS, PATH matching only that test or subtest
+(^TestX$/^sub$), when no other directory of the module declares a function of its top-level name; otherwise the
+test runs. A quarantined test that fails anyway in its own package is a gate:quarantined finding naming its fix
+story, never charged and never raising another. The fix story itself, and a train carrying it, run the test and
+are charged for it: that test, or a test or subtest containing it, failing there is never run on the base nor
+quarantined again, whatever the fix changed. Once the fix story is done or cancelled the test runs and counts again. Adding a rerun, or changing it or the member command it names, is a weakening. Build, vet and lint checks are never run again. satelle status lists each test's flakes over the
 [jidoka] window (7d when none), most frequent first (status --json: flow.flakes). The Nth rejection with rounds=N would hold; earlier ones would
 return. In observe both follow next. Use satelle status --observe and satelle classify EVENT tp or fp.

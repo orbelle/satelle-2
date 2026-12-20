@@ -1,0 +1,124 @@
+package server_test
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+var keptInMemory = map[string]string{
+	"auth.RP.mu":              "the provider's discovery document and signing keys, fetched from the provider again on a miss",
+	"auth.RP.keys":            "the provider's signing keys, fetched from the provider again on a miss",
+	"auth.files.mu":           "the file store of a hub with no database, which runs on one machine",
+	"auth.files.devMu":        "the file store of a hub with no database, which runs on one machine",
+	"auth.memDevices.reqs":    "the file store's device requests; with a database they are in auth_device_requests",
+	"auth.memDevices.failed":  "the file store's wrong-code counts; with a database they are in auth_device_failures",
+	"auth.memNotes.mu":        "the file store's notes and attempts; with a database they are in auth_notes and auth_attempts",
+	"auth.memNotes.notes":     "the file store's notes; with a database they are in auth_notes",
+	"auth.memNotes.attempts":  "the file store's attempts; with a database they are in auth_attempts",
+	"ledgerpg.Listener.mu":    "the wake-up channels of the long polls this process holds, raised by pg_notify",
+	"ledgerpg.Listener.waits": "the wake-up channels of the long polls this process holds, raised by pg_notify",
+	"ledgerpg.Store.serial":   "orders this process's own transactions before the advisory lock in the database",
+	"ledgerpg.Store.mu":       "the factory id and the first load's verification, read again from the database by a new process",
+	"web.forgeHosts":          "a constant table",
+	"mcp.Tool.InputSchema":    "a tool's declared schema, a constant",
+	"mcp.createArgs.Sections": "one request's arguments, gone when it returns",
+	"mcp.createArgs.given":    "one request's arguments, gone when it returns",
+}
+
+func memoryKind(expr ast.Expr) bool {
+	switch t := expr.(type) {
+	case *ast.MapType:
+		return true
+	case *ast.StarExpr:
+		return memoryKind(t.X)
+	case *ast.SelectorExpr:
+		if pkg, ok := t.X.(*ast.Ident); ok {
+			return pkg.Name == "sync" && t.Sel.Name != "WaitGroup" && t.Sel.Name != "Once" || pkg.Name == "atomic"
+		}
+	}
+	return false
+}
+
+func TestServerKeepsOnlyCachesInMemoryAC5(t *testing.T) {
+	found := map[string]bool{}
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == "oidctest" {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			return err
+		}
+		pkg := file.Name.Name
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				switch s := spec.(type) {
+				case *ast.ValueSpec:
+					kept := s.Type != nil && memoryKind(s.Type)
+					for _, v := range s.Values {
+						if lit, ok := v.(*ast.CompositeLit); ok && memoryKind(lit.Type) {
+							kept = true
+						}
+					}
+					if kept {
+						for _, n := range s.Names {
+							found[pkg+"."+n.Name] = true
+						}
+					}
+				case *ast.TypeSpec:
+					st, ok := s.Type.(*ast.StructType)
+					if !ok {
+						continue
+					}
+					for _, f := range st.Fields.List {
+						if !memoryKind(f.Type) {
+							continue
+						}
+						for _, n := range f.Names {
+							found[pkg+"."+s.Name.Name+"."+n.Name] = true
+						}
+					}
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unexplained, gone []string
+	for name := range found {
+		if keptInMemory[name] == "" {
+			unexplained = append(unexplained, name)
+		}
+	}
+	for name, why := range keptInMemory {
+		if why != "" && !found[name] {
+			gone = append(gone, name)
+		}
+	}
+	slices.Sort(unexplained)
+	slices.Sort(gone)
+	if len(unexplained) > 0 {
+		t.Errorf("AC5: kept in memory across requests and not a cache rebuilt from the database: %v", unexplained)
+	}
+	if len(gone) > 0 {
+		t.Errorf("AC5: listed as kept in memory but no longer in the source: %v", gone)
+	}
+}

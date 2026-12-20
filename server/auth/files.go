@@ -25,6 +25,8 @@ type files struct {
 
 	devMu sync.Mutex
 	mem   memDevices
+
+	memNotes
 }
 
 func openFiles(dir string) (*files, error) {
