@@ -175,9 +175,9 @@ func TestChecksOnNormalPath(t *testing.T) {
 		Workflows: map[string]Flow{"change": {
 			Name: "change", Kind: "process", Prefix: "pro", Version: 1, Start: "write",
 			Stations: map[string]Station{
-				"write": {Worktree: true, Scope: Scope{Write: []string{".satelle/**"}}, Next: "check"},
-				"check": {Gates: []string{"approve", "scope", "test"}, Next: "apply"},
-				"apply": {Action: "apply"},
+				"write": {Worktree: true, Scope: Scope{Write: []string{".satelle/**"}}, Next: "check", Category: "code"},
+				"check": {Gates: []string{"approve", "scope", "test"}, Next: "apply", Category: "test"},
+				"apply": {Action: "apply", Category: "release"},
 			},
 		}},
 	}
@@ -187,7 +187,7 @@ func TestChecksOnNormalPath(t *testing.T) {
 	requireDiagnostics(t, ds.Errors(), "scope gate")
 	requireDiagnostics(t, ds.Warnings(), "no-stop-at-source", "no-process-route", "no-return-path", "no-andon")
 	stations := p.Workflows["change"].Stations
-	stations["check"] = Station{Gates: []string{"scope", "policy", "test", "approve"}, Failure: "write", Rounds: 2, Next: "apply"}
+	stations["check"] = Station{Gates: []string{"scope", "policy", "test", "approve"}, Failure: "write", Rounds: 2, Next: "apply", Category: "test"}
 	if got := p.Diagnose(nil); len(got) != 1 || !strings.Contains(got[0].Message, "no-andon") {
 		t.Fatal(got)
 	}
@@ -210,14 +210,14 @@ func TestValidateCommandIsTheProcessRoute(t *testing.T) {
 		Workflows: map[string]Flow{
 			"substrate": {Name: "substrate", Kind: "story", Prefix: "sto", Version: 1, Start: "propose",
 				Stations: map[string]Station{
-					"propose":  {Worktree: true, Scope: Scope{Write: []string{".satelle/**"}}, Next: "validate"},
-					"validate": {Gates: []string{"scope", "validate", "approve"}, Failure: "propose", Rounds: 2, Next: "review"},
-					"review":   {Gates: []string{"approve"}, Failure: "propose", Rounds: 2, Next: "apply"},
-					"apply":    {Action: "apply", Next: "done"},
-					"done":     {Terminal: true},
+					"propose":  {Worktree: true, Scope: Scope{Write: []string{".satelle/**"}}, Next: "validate", Category: "code"},
+					"validate": {Gates: []string{"scope", "validate", "approve"}, Failure: "propose", Rounds: 2, Next: "review", Category: "test"},
+					"review":   {Gates: []string{"approve"}, Failure: "propose", Rounds: 2, Next: "apply", Category: "test"},
+					"apply":    {Action: "apply", Next: "done", Category: "release"},
+					"done":     {Terminal: true, Category: "release"},
 				}},
 			"correction": {Name: "correction", Kind: "story", Prefix: "sto", Version: 1, Start: "done",
-				Stations: map[string]Station{"done": {Terminal: true}}},
+				Stations: map[string]Station{"done": {Terminal: true, Category: "release"}}},
 		},
 	}
 	p.Jidoka.Correction = "correction"

@@ -172,3 +172,7 @@ progress.tone-parked { accent-color: var(--state-parked); }
 .pill { border: 1px solid var(--line); margin-right: var(--space-1); }
 .pill.current { border-color: var(--state-running); }
 .pill .rejected { color: var(--state-held); font-weight: 600; }
+
+.grid-table tr.flow-category summary { cursor: pointer; }
+.flow-stations { list-style: none; margin: var(--space-1) 0 0; padding: 0 0 0 var(--space-3); }
+.flow-stations li { white-space: nowrap; font-family: var(--mono); font-size: var(--text-meta); }

@@ -140,10 +140,11 @@ version = 1
 start = "code"
 
 [stations]
-review = { gates = ["unit", "cold-review"], return = "code", rounds = 3, next = "done" }
-done = { terminal = true }
+review = { gates = ["unit", "cold-review"], return = "code", rounds = 3, next = "done", category = "test" }
+done = { terminal = true, category = "release" }
 
 [stations.code]
+category = "code"
 role = "developer"
 agent = "claude"
 worktree = true

@@ -23,12 +23,12 @@ func upgradeRepo(t *testing.T, install string) *trainFixture {
 	t.Helper()
 	commands := fmt.Sprintf("install = %q\n\n[driver]\nreload = [\"binary\"]\n", install)
 	return trainRepoWith(t, 1, "sh .satelle/scripts/land.sh {sha} {main} {remote}", commands, func(release string) string {
-		const land = `rounds = 2, next = "done" }`
+		const land = `rounds = 2, next = "done", category = "release" }`
 		if !strings.Contains(release, land) {
 			t.Fatalf("the pack's release station changed: %s", release)
 		}
-		return strings.Replace(release, land, `rounds = 2, next = "install" }`+"\n"+
-			`install = { action = "run", command = "install", settle = "upgrade", rounds = 2, next = "done" }`, 1)
+		return strings.Replace(release, land, `rounds = 2, next = "install", category = "release" }`+"\n"+
+			`install = { action = "run", command = "install", settle = "upgrade", rounds = 2, next = "done", category = "release" }`, 1)
 	}, nil)
 }
 

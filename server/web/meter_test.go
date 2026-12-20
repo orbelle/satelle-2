@@ -9,14 +9,17 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 func flowFrame(counts map[string][]string) frame.Frame {
 	var f frame.Frame
 	route := []string{"code", "unit", "review"}
-	for _, station := range route {
+	categories := []string{kernel.CategoryCode, kernel.CategoryTest, kernel.CategoryApproved}
+	for at, station := range route {
 		for i, state := range counts[station] {
-			f.Stories = append(f.Stories, frame.Story{ID: fmt.Sprintf("sto_%s%02d", station, i), State: state, Station: station, Route: route})
+			f.Stories = append(f.Stories, frame.Story{ID: fmt.Sprintf("sto_%s%02d", station, i), State: state, Station: station, Route: route,
+				RouteCategories: categories, FlowCategory: categories[at]})
 		}
 	}
 	return f
@@ -30,12 +33,12 @@ func repeat(state string, n int) []string {
 	return out
 }
 
-func flowRow(t *testing.T, f frame.Frame, station string) string {
+func flowRow(t *testing.T, f frame.Frame, category string) string {
 	t.Helper()
 	flow := panel(t, renderFactory(t, FactoryOf("my-repo", f, time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC))), "flow")
-	m := regexp.MustCompile(`<tr><td class="name">` + station + `</td>.*?</tr>`).FindString(flow)
+	m := regexp.MustCompile(`<tr class="flow-category"><td class="name">(?:<details><summary>)?` + category + `(?:</summary>.*?</details>)?</td>.*?</tr>`).FindString(flow)
 	if m == "" {
-		t.Fatalf("no flow row for %s:\n%s", station, flow)
+		t.Fatalf("no flow row for %s:\n%s", category, flow)
 	}
 	return m
 }
@@ -112,10 +115,10 @@ func TestAC3RowStatesCountAndLevelInWords(t *testing.T) {
 
 func TestAC4ItemStatesStayInTheStatesColumn(t *testing.T) {
 	states := append(append(repeat("running", 2), repeat("held", 1)...), repeat("queued", 9)...)
-	row := flowRow(t, flowFrame(map[string][]string{"unit": states}), "unit")
+	row := flowRow(t, flowFrame(map[string][]string{"unit": states}), kernel.CategoryTest)
 	cells := regexp.MustCompile(`<td[^>]*>(.*?)</td>`).FindAllStringSubmatch(row, -1)
 	if len(cells) != 4 {
-		t.Fatalf("AC4: the row has %d cells, want station, items, load and states:\n%s", len(cells), row)
+		t.Fatalf("AC4: the row has %d cells, want category, items, load and states:\n%s", len(cells), row)
 	}
 	if cells[3][1] != "2 running, 1 held, 9 queued" {
 		t.Errorf("AC4: the states column reads %q", cells[3][1])

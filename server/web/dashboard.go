@@ -292,12 +292,18 @@ func WorkersOf(ws []frame.Worker) []WorkerRow {
 }
 
 type StationRow struct {
-	Station, Level, Detail string
-	Segments               []string
-	Count                  int
+	Station, Detail, Tone string
+	Count                 int
 }
 
-func (r StationRow) Load() string {
+type CategoryRow struct {
+	Category, Level, Detail string
+	Segments                []string
+	Count                   int
+	Stations                []StationRow
+}
+
+func (r CategoryRow) Load() string {
 	noun := "items"
 	if r.Count == 1 {
 		noun = "item"
@@ -305,73 +311,31 @@ func (r StationRow) Load() string {
 	return fmt.Sprintf("%d %s, %s", r.Count, noun, r.Level)
 }
 
-func FlowOf(f frame.Frame) []StationRow {
-	var order []string
-	type tally struct{ total, running, waiting, held, parked, queued int }
-	at := map[string]*tally{}
-	for _, s := range f.Stories {
-		if s.Inbox != "" || s.State == "done" || s.State == "cancelled" {
-			continue
+func FlowOf(f frame.Frame) []CategoryRow {
+	categories := frame.FlowByCategory(f)
+	rows := make([]CategoryRow, 0, len(categories))
+	for _, c := range categories {
+		r := CategoryRow{Category: c.Category, Count: c.Total, Level: LevelOf(c.Total), Segments: Meter(c.Total), Detail: c.States()}
+		for _, st := range c.Stations {
+			r.Stations = append(r.Stations, StationRow{Station: st.Station, Count: st.Total, Tone: flowTone(st.FlowTally), Detail: st.States()})
 		}
-		station := cmp.Or(s.Station, "unplaced")
-		order = merge(order, s.Route)
-		if !slices.Contains(order, station) {
-			order = append(order, station)
-		}
-		t := at[station]
-		if t == nil {
-			t = &tally{}
-			at[station] = t
-		}
-		t.total++
-		switch StateTone(s.State) {
-		case ToneRunning:
-			t.running++
-		case ToneHeld:
-			t.held++
-		case ToneParked:
-			t.parked++
-		default:
-			if s.State == "waiting" {
-				t.waiting++
-			} else {
-				t.queued++
-			}
-		}
-	}
-	var rows []StationRow
-	for _, station := range order {
-		t := at[station]
-		if t == nil {
-			rows = append(rows, StationRow{Station: station, Level: LevelOf(0)})
-			continue
-		}
-		var parts []string
-		for _, p := range []struct {
-			n    int
-			name string
-		}{{t.running, "running"}, {t.waiting, "waiting"}, {t.held, "held"}, {t.parked, "parked"}, {t.queued, "queued"}} {
-			if p.n > 0 {
-				parts = append(parts, fmt.Sprintf("%d %s", p.n, p.name))
-			}
-		}
-		rows = append(rows, StationRow{Station: station, Count: t.total, Level: LevelOf(t.total), Detail: strings.Join(parts, ", "),
-			Segments: Meter(t.total)})
+		rows = append(rows, r)
 	}
 	return rows
 }
 
-func merge(order, route []string) []string {
-	at := 0
-	for _, station := range route {
-		if i := slices.Index(order, station); i >= 0 {
-			at = i + 1
-			continue
-		}
-		order = slices.Insert(order, at, station)
-		at++
+func flowTone(t frame.FlowTally) string {
+	switch {
+	case t.Total == 0:
+		return ToneNeutral
+	case t.Held > 0:
+		return ToneHeld
+	case t.Running > 0:
+		return ToneRunning
+	case t.Parked == t.Total:
+		return ToneParked
 	}
-	return order
+	return ToneWaiting
 }
 
 type StoryRow struct {
@@ -494,7 +458,7 @@ type FactoryView struct {
 	AgentWorkers          bool
 	AgentSource           string
 	Workers               []WorkerRow
-	Flow                  []StationRow
+	Flow                  []CategoryRow
 	Activity              Activity
 	Candidates            []CandidateRow
 	Members, Reload, Poll string
@@ -553,15 +517,14 @@ var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" 
 </table></div>
 {{else}}<p class="empty">No agents reported.</p>
 {{end}}</section>
-<section class="panel" id="flow"><h2>Flow by station</h2>
-{{if .Flow}}<div class="table-scroll"><table class="grid-table">
-<thead><tr><th>Station</th><th class="num">Items</th><th>Load</th><th>States</th></tr></thead>
+<section class="panel" id="flow"><h2>Flow by category</h2>
+<div class="table-scroll"><table class="grid-table">
+<thead><tr><th>Category</th><th class="num">Items</th><th>Load</th><th>States</th></tr></thead>
 <tbody>
-{{range .Flow}}<tr><td class="name">{{.Station}}</td><td class="num">{{.Count}}</td><td class="load"><span class="meter" aria-hidden="true">{{range .Segments}}<span class="seg seg-{{.}}">█</span>{{end}}</span> <span class="level level-{{.Level}}">{{.Load}}</span></td><td>{{template "value" .Detail}}</td></tr>
+{{range .Flow}}<tr class="flow-category"><td class="name">{{if .Stations}}<details><summary>{{.Category}}</summary><ul class="flow-stations">{{range .Stations}}<li class="tone-{{.Tone}}"><span class="name">{{.Station}}</span> <span class="num">{{.Count}}</span>{{if .Detail}} <small>{{.Detail}}</small>{{end}}</li>{{end}}</ul></details>{{else}}{{.Category}}{{end}}</td><td class="num">{{.Count}}</td><td class="load"><span class="meter" aria-hidden="true">{{range .Segments}}<span class="seg seg-{{.}}">█</span>{{end}}</span> <span class="level level-{{.Level}}">{{.Load}}</span></td><td>{{template "value" .Detail}}</td></tr>
 {{end}}</tbody>
 </table></div>
-{{else}}<p class="empty">No open work at any station.</p>
-{{end}}</section>
+</section>
 {{with .Activity}}<section class="panel span-all" id="in-progress"><h2>In progress ({{len .InProgress}})</h2>
 {{if .InProgress}}{{template "stories" .InProgress}}{{else}}<p class="empty">Nothing in progress.</p>
 {{end}}</section>

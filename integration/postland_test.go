@@ -20,12 +20,12 @@ func postLandRepo(t *testing.T, rounds int, rebuild string) *trainFixture {
 	t.Helper()
 	commands := fmt.Sprintf("rebuild = %q\n", rebuild)
 	return trainRepoWith(t, 1, "sh .satelle/scripts/land.sh {sha} {main} {remote}", commands, func(release string) string {
-		const land = `rounds = 2, next = "done" }`
+		const land = `rounds = 2, next = "done", category = "release" }`
 		if !strings.Contains(release, land) {
 			t.Fatalf("the pack's release station changed: %s", release)
 		}
-		return strings.Replace(release, land, `rounds = 2, next = "rebuild" }`+"\n"+
-			fmt.Sprintf(`rebuild = { action = "run", command = "rebuild", rounds = %d, next = "done" }`, rounds), 1)
+		return strings.Replace(release, land, `rounds = 2, next = "rebuild", category = "release" }`+"\n"+
+			fmt.Sprintf(`rebuild = { action = "run", command = "rebuild", rounds = %d, next = "done", category = "release" }`, rounds), 1)
 	}, nil)
 }
 
