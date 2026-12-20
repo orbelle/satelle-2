@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/server/web"
 )
@@ -130,8 +131,11 @@ type SignIn struct {
 	// Lease reads an item's lease from the ledger, for the token exchange
 	// that mints lease credentials; nil mints none.
 	Lease LeaseLookup
-	Log   *log.Logger
-	Now   func() time.Time
+	// TokenFiles resolves the default factory's hub token files for the
+	// token endpoint's exchange; nil has none (Served.TokenFiles).
+	TokenFiles hub.Authenticator
+	Log        *log.Logger
+	Now        func() time.Time
 	// DeviceInterval is the polling interval device requests return;
 	// DefaultDeviceInterval when zero.
 	DeviceInterval time.Duration

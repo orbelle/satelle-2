@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/hub/hubtoken"
 )
 
 type MCPClient struct {
@@ -106,6 +107,27 @@ func (s *Store) IssueMCPGrant(account, clientID, clientName string, factories []
 // names the factories it reaches; in each it acts as the principal the
 // account is bound to in that factory, and nowhere by a principal's name.
 func (s *Store) MCPAccess(bearer string) (GrantRecord, string, error) {
+	if hubtoken.Looks(bearer) {
+		// A signed MCP token is verified in memory; the grant's factories
+		// and scope are its claims.
+		if s.tokens == nil || s.tokens.Verifier == nil {
+			return GrantRecord{}, "", hub.ErrUnauthenticated
+		}
+		c, err := s.tokens.Verifier.VerifyAt(bearer, hubtoken.AudienceMCP, s.now())
+		if err != nil || c.Kind != KindMCP || !validKey(c.Subject) {
+			return GrantRecord{}, "", hub.ErrUnauthenticated
+		}
+		// The MCP endpoint is web's, not a hub route: it reads the grant,
+		// so a narrowed or revoked grant reaches less at once.
+		g, err := s.readGrant(c.Grant)
+		if err != nil || g.Kind != KindMCP || g.Account != c.Subject {
+			return GrantRecord{}, "", hub.ErrUnauthenticated
+		}
+		return g, c.Subject, nil
+	}
+	if err := s.opaque(); err != nil {
+		return GrantRecord{}, "", err
+	}
 	t, err := s.grant(bucketTokens, AccessPrefix, bearer)
 	if err != nil || t.Kind != KindMCP {
 		return GrantRecord{}, "", hub.ErrUnauthenticated
@@ -131,7 +153,18 @@ func (s *Store) revoke(id string) (bool, error) {
 			return false, err
 		}
 	}
-	return s.b.revokeSignIn(id)
+	revoked, err := s.b.revokeSignIn(id)
+	if err != nil {
+		return revoked, err
+	}
+	// Its signed tokens live up to hubtoken.TTL: deny the grant in memory
+	// here and in every app, at once (sto_3491dfaf AC7).
+	if ok || revoked {
+		if err := s.deny(id, s.now().UTC()); err != nil {
+			return revoked, err
+		}
+	}
+	return revoked, nil
 }
 
 func (s *Store) RevokedGrants() ([]RevokedGrant, error) {

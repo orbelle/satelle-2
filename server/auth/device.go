@@ -226,6 +226,23 @@ func (s *SignIn) deviceToken(w http.ResponseWriter, form map[string][]string) {
 		return
 	}
 	s.logf("device grant issued for principal %q on host %q", principal, host)
+	view := s.Store.at(d.Factory)
+	if signed, err := view.signs(); signed || err != nil {
+		// The 30-day secret is the device credential, presented only to
+		// this endpoint (as a refresh token); the host acts with ten-minute
+		// signed tokens it exchanges it for (sto_3491dfaf).
+		access, exp, _, err := view.ExchangeDevice(token)
+		if err != nil {
+			s.logf("device token failed: %v", err)
+			tokenError(w, http.StatusInternalServerError, "server_error", "")
+			return
+		}
+		writeJSON(w, http.StatusOK, TokenResponse{
+			AccessToken: access, TokenType: "Bearer", ExpiresIn: max(0, int64(time.Until(exp)/time.Second)),
+			RefreshToken: token, Principal: principal, Kind: KindDevice, Host: host,
+		})
+		return
+	}
 	writeJSON(w, http.StatusOK, TokenResponse{
 		AccessToken: token, TokenType: "Bearer", ExpiresIn: int64(DeviceGrantTTL / time.Second),
 		Principal: principal, Kind: KindDevice, Host: host,

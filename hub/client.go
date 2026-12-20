@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/hub/hubtoken"
 	"github.com/orbelle/satelle/v2/pool"
 )
 
@@ -105,7 +107,48 @@ func newClient(endpoint, token, ca string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{url: strings.TrimRight(u.String(), "/"), token: token, http: client, Retry: DefaultRetry}, nil
+	c := &Client{url: strings.TrimRight(u.String(), "/"), token: token, http: client, Retry: DefaultRetry}
+	if tokenFileSecret(token) {
+		// A hub token file is accepted by a hub on its own volume; a server
+		// refuses it on /v1 and exchanges it at its token endpoint for a
+		// signed token (sto_3491dfaf AC10), which the first 401 does.
+		c.refresh = func(ctx context.Context, _ string) (string, error) { return c.exchangeTokenFile(ctx, token) }
+	}
+	return c, nil
+}
+
+// tokenFileSecret reports whether token is shaped as a hub token file's
+// secret (64 hex digits).
+func tokenFileSecret(token string) bool {
+	if len(token) != 64 {
+		return false
+	}
+	for _, r := range token {
+		if !strings.ContainsRune("0123456789abcdef", r) {
+			return false
+		}
+	}
+	return true
+}
+
+// exchangeTokenFile exchanges a hub token file's secret at the hub's token
+// endpoint for a signed token.
+func (c *Client) exchangeTokenFile(ctx context.Context, secret string) (string, error) {
+	d, err := Discover(ctx, c.http, c.url)
+	if err != nil {
+		return "", fmt.Errorf("exchange the hub token file: %w", err)
+	}
+	tr, err := tokenRequest(ctx, c.http, d.TokenEndpoint, neturl.Values{
+		"grant_type":         {TokenExchangeGrantType},
+		"client_id":          {d.ClientID},
+		"resource":           {d.Resource},
+		"subject_token":      {secret},
+		"subject_token_type": {TokenFileType},
+	})
+	if err != nil {
+		return "", fmt.Errorf("exchange the hub token file: %w", err)
+	}
+	return tr.AccessToken, nil
 }
 
 // httpClient follows no redirects and, with ca, trusts only that PEM CA
@@ -233,6 +276,16 @@ func newCommandKey() (string, error) {
 
 func (c *Client) authorized(ctx context.Context, method, path string, body io.Reader, blob *[]byte) (Reply, error) {
 	token := c.bearer()
+	if c.refresh != nil && hubtoken.PastHalf(token, time.Now()) {
+		// A signed token is refreshed at half its life, under the host's
+		// lock, so every process on the host shares one refresh.
+		if fresh, err := c.refresh(ctx, token); err == nil && fresh != "" {
+			c.mu.Lock()
+			c.token = fresh
+			c.mu.Unlock()
+			token = fresh
+		}
+	}
 	var start int64
 	seeker, rewind := body.(io.Seeker)
 	if rewind {

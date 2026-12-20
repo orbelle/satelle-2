@@ -540,7 +540,7 @@ func (s *SignIn) mcpToken(w http.ResponseWriter, c Code) {
 
 func (s *SignIn) writeMCPPair(w http.ResponseWriter, pair TokenPair) {
 	writeJSON(w, http.StatusOK, TokenResponse{
-		AccessToken: pair.AccessToken, TokenType: "Bearer", ExpiresIn: int64(AccessTTL / time.Second),
+		AccessToken: pair.AccessToken, TokenType: "Bearer", ExpiresIn: s.Store.accessSeconds(),
 		RefreshToken: pair.RefreshToken, Kind: KindMCP, Scope: pair.Grant.Scope,
 	})
 }

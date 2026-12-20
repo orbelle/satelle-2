@@ -16,7 +16,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/hub/hubtoken"
 )
 
 // Account is an upstream identity, keyed on (namespace, subject).
@@ -148,6 +151,9 @@ type Store struct {
 	// principal's name).
 	def, factory string
 	other        bool
+	// tokens is the signed-token configuration (UseTokens), shared by
+	// every view; nil issues and accepts opaque tokens only.
+	tokens *Tokens
 }
 
 // SetDefault names the deployment's default factory: the store serves it,
@@ -258,6 +264,10 @@ type backend interface {
 	touchClient(id string, at time.Time) error
 	putRevoked(r RevokedGrant) error
 	revokedGrants() ([]RevokedGrant, error)
+	// denyGrant records grant id revoked at at, and announces it to every
+	// app; deniedSince lists the grants revoked at or after t.
+	denyGrant(id string, at time.Time) error
+	deniedSince(t time.Time) ([]Denied, error)
 	putInvitation(id string, inv Invitation) error
 	// redeemInvitation binds account in the invitation's factory, when ok
 	// accepts that factory.
@@ -439,6 +449,8 @@ func (s *Store) IssueDeviceToken(account, principal, host string, ttl time.Durat
 	return s.IssueApprovedDevice(account, principal, host, ttl, time.Time{}, time.Time{})
 }
 
+// The token it returns is the device credential: opaque and stored, and
+// with signed tokens presented only to the token endpoint (ExchangeDevice).
 func (s *Store) IssueApprovedDevice(account, principal, host string, ttl time.Duration, signedIn, approved time.Time) (string, error) {
 	if principal == "" {
 		return "", errors.New("a device grant needs a principal")
@@ -448,7 +460,7 @@ func (s *Store) IssueApprovedDevice(account, principal, host string, ttl time.Du
 		return "", err
 	}
 	g.SignedIn, g.Approved = signedIn.UTC(), approved.UTC()
-	access, err := s.issueAccess(g, ttl)
+	access, err := s.issueOpaque(g, ttl)
 	if err != nil {
 		return "", err
 	}
@@ -460,18 +472,44 @@ func (s *Store) IssueApprovedDevice(account, principal, host string, ttl time.Du
 // grant: it acts as principal on item at epoch only, dispatched by that
 // driver principal, and ends when that device grant is revoked.
 func (s *Store) IssueLeaseToken(device, principal, item string, epoch uint64) (string, error) {
+	token, _, err := s.IssueLeaseTokenUntil(device, principal, item, epoch, time.Time{})
+	return token, err
+}
+
+// IssueLeaseTokenUntil is IssueLeaseToken for a lease that ends at until
+// (zero for no bound): with signed tokens the credential is a signed lease
+// token naming the item and epoch, living hubtoken.TTL or to until,
+// whichever is sooner, under the device grant's id, so revoking the
+// driver's grant denies it too. It returns the token and its expiry.
+func (s *Store) IssueLeaseTokenUntil(device, principal, item string, epoch uint64, until time.Time) (string, time.Time, error) {
+	if principal == "" || item == "" || epoch == 0 {
+		return "", time.Time{}, errors.New("a lease credential needs a principal, an item and an epoch")
+	}
+	if signed, err := s.signs(); err != nil {
+		return "", time.Time{}, err
+	} else if signed {
+		driver, host, grant, err := s.DeviceSubject(device)
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		c := hubtoken.Claims{Factory: s.factoryID(s.factory), Kind: KindLease, Grant: grant, Host: host,
+			Item: item, Epoch: epoch, Dispatcher: driver}
+		c.Subject = principal
+		if !until.IsZero() {
+			c.ExpiresAt = jwt.NewNumericDate(until)
+		}
+		return s.tokens.Signer.SignAt(c, hubtoken.Audience(s.factoryID(s.factory)), s.now())
+	}
 	d, err := s.AccessGrant(device)
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 	if d.Kind != KindDevice || d.Principal == "" {
-		return "", errors.New("only a device grant is exchanged for a lease credential")
+		return "", time.Time{}, errNotDevice
 	}
-	if principal == "" || item == "" || epoch == 0 {
-		return "", errors.New("a lease credential needs a principal, an item and an epoch")
-	}
-	return s.issue(bucketTokens, AccessPrefix, Grant{Factory: d.Factory, Account: d.Account, Kind: KindLease, Principal: principal,
+	token, err := s.issue(bucketTokens, AccessPrefix, Grant{Factory: d.Factory, Account: d.Account, Kind: KindLease, Principal: principal,
 		Host: d.Host, Item: item, Epoch: epoch, Dispatcher: d.Principal, Parent: digest(device)}, LeaseGrantTTL)
+	return token, s.now().Add(LeaseGrantTTL), err
 }
 
 // AccessGrant returns the live access grant of bearer, issued for this
@@ -489,6 +527,13 @@ func (s *Store) AccessGrant(bearer string) (Grant, error) {
 // sign-in's host label. The hub records it on every entry the bearer
 // writes, never a host the request names.
 func (s *Store) AuthenticateHost(bearer string) (string, error) {
+	if hubtoken.Looks(bearer) {
+		c, err := s.verify(bearer)
+		if err != nil {
+			return "", err
+		}
+		return HostLabel(c.Host), nil
+	}
 	if _, _, _, err := s.AuthenticateKind(bearer); err != nil {
 		return "", err
 	}
@@ -561,7 +606,21 @@ func (s *Store) AuthenticateScoped(bearer string) (string, *hub.Scope, error) {
 // AuthenticateKind is AuthenticateScoped that also reports, from the same
 // token record, the kind of the grant behind the bearer (person, device or
 // lease), so the hub never looks the kind up again after authenticating.
+//
+// A signed token is verified from the configured public keys and the deny
+// list alone, with no lookup (sto_3491dfaf); an opaque one is looked up
+// only while the opaque-token setting allows it.
 func (s *Store) AuthenticateKind(bearer string) (string, string, *hub.Scope, error) {
+	if hubtoken.Looks(bearer) {
+		c, err := s.verify(bearer)
+		if err != nil {
+			return "", "", nil, err
+		}
+		return fromClaims(c)
+	}
+	if err := s.opaque(); err != nil {
+		return "", "", nil, err
+	}
 	_, principal, kind, scope, err := s.authenticateKind(bearer)
 	return principal, kind, scope, err
 }
@@ -597,6 +656,13 @@ func (s *Store) authenticateKind(bearer string) (Grant, string, string, *hub.Sco
 }
 
 func (s *Store) AuthenticateGrant(bearer string) (hub.SeedGrant, error) {
+	if hubtoken.Looks(bearer) {
+		c, err := s.verify(bearer)
+		if err != nil {
+			return hub.SeedGrant{}, err
+		}
+		return s.signedGrant(c)
+	}
 	principal, kind, scope, err := s.AuthenticateKind(bearer)
 	if err != nil {
 		return hub.SeedGrant{}, err

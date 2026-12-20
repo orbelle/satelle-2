@@ -93,13 +93,17 @@ func (c Chain) Authenticate(bearer string) (string, error) {
 }
 
 func (c Chain) AuthenticateKind(bearer string) (string, string, *Scope, error) {
+	last := ErrUnauthenticated
 	for _, a := range c {
 		principal, kind, scope, err := authenticate(a, bearer)
 		if !errors.Is(err, ErrUnauthenticated) {
 			return principal, kind, scope, err
 		}
+		if err.Error() != ErrUnauthenticated.Error() {
+			last = err // a reason worth saying (expired, revoked, ...)
+		}
 	}
-	return "", "", nil, ErrUnauthenticated
+	return "", "", nil, last
 }
 
 // ErrScoped refuses a lease credential (SPEC 17.3, 22.5 decision 2) where it

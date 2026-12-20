@@ -366,7 +366,7 @@ func (l Login) Run(ctx context.Context) (Credential, error) {
 		return Credential{}, err
 	}
 	if l.Invite != "" {
-		principal, err := redeemInvitation(ctx, c, d.InvitationEndpoint, tr.AccessToken, l.Invite)
+		principal, access, err := redeemInvitation(ctx, c, d.InvitationEndpoint, tr.AccessToken, l.Invite)
 		if err != nil {
 			discard := Credential{Resource: d.Resource, AccessToken: tr.AccessToken, RefreshToken: tr.RefreshToken}
 			if rerr := RevokeCredential(ctx, discard, l.Hub, l.CA); rerr != nil {
@@ -375,36 +375,43 @@ func (l Login) Run(ctx context.Context) (Credential, error) {
 			return Credential{}, err
 		}
 		tr.Principal = principal
+		if access.AccessToken != "" {
+			// The token signed in with names no principal yet.
+			tr.AccessToken, tr.ExpiresIn = access.AccessToken, access.ExpiresIn
+		}
 	}
 	return tr.credential(d.Resource, KindPerson)
 }
 
 var ErrInvitationNotValid = errors.New("the invitation is not valid")
 
-func redeemInvitation(ctx context.Context, c *http.Client, endpoint, bearer, code string) (string, error) {
+func redeemInvitation(ctx context.Context, c *http.Client, endpoint, bearer, code string) (string, tokenReply, error) {
+	var fresh tokenReply
 	body, err := json.Marshal(map[string]string{"code": code})
 	if err != nil {
-		return "", err
+		return "", fresh, err
 	}
 	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return "", fresh, err
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("signed in, but the invitation was not redeemed: hub unreachable: %w", err)
+		return "", fresh, fmt.Errorf("signed in, but the invitation was not redeemed: hub unreachable: %w", err)
 	}
 	defer resp.Body.Close()
 	var out struct {
 		Principal   string `json:"principal"`
+		AccessToken string `json:"access_token"`
+		ExpiresIn   int64  `json:"expires_in"`
 		Error       string `json:"error"`
 		Description string `json:"error_description"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
-		return "", fmt.Errorf("signed in, but the invitation was not redeemed: %s: invalid reply", resp.Status)
+		return "", fresh, fmt.Errorf("signed in, but the invitation was not redeemed: %s: invalid reply", resp.Status)
 	}
 	desc := strings.ToValidUTF8(out.Description, "?")
 	if len(desc) > 200 {
@@ -412,13 +419,14 @@ func redeemInvitation(ctx context.Context, c *http.Client, endpoint, bearer, cod
 	}
 	switch {
 	case resp.StatusCode == http.StatusOK && out.Principal != "":
-		return out.Principal, nil
+		fresh.AccessToken, fresh.ExpiresIn = out.AccessToken, out.ExpiresIn
+		return out.Principal, fresh, nil
 	case resp.StatusCode == http.StatusBadRequest && out.Error == "invalid_invitation":
-		return "", fmt.Errorf("signed in, but %w (spent, expired or unknown); no binding was made: ask the owner for a new invitation", ErrInvitationNotValid)
+		return "", fresh, fmt.Errorf("signed in, but %w (spent, expired or unknown); no binding was made: ask the owner for a new invitation", ErrInvitationNotValid)
 	case resp.StatusCode == http.StatusConflict:
-		return "", fmt.Errorf("signed in, but the invitation was refused (409): %s; the invitation is not spent", desc)
+		return "", fresh, fmt.Errorf("signed in, but the invitation was refused (409): %s; the invitation is not spent", desc)
 	}
-	return "", fmt.Errorf("signed in, but the invitation was not redeemed: %s %s %s", resp.Status, out.Error, desc)
+	return "", fresh, fmt.Errorf("signed in, but the invitation was not redeemed: %s %s %s", resp.Status, out.Error, desc)
 }
 
 // wait waits for the loopback callback, at most timeout. It tells Progress

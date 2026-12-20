@@ -263,10 +263,9 @@ func (s *factorySet) load(sv *served) error {
 	// authenticates here, whatever its principal's name.
 	view := s.store.For(sv.id)
 	pages := &factoryPages{store: view, slug: sv.slug, signIn: s.signIn, index: newIndex(), poll: s.poll}
+	// Signed tokens only (and opaque ones by the setting): the factory's
+	// token files are exchanged at the token endpoint (sto_3491dfaf AC10).
 	authn := hub.Chain{view}
-	if s.cfg.TokenFiles {
-		authn = append(authn, hub.TokenFiles{Dir: f.Dir})
-	}
 	h := hub.Server{
 		Factory:    f,
 		Probe:      s.cfg.HeadProbe,
@@ -589,9 +588,9 @@ func (s *factorySet) resource(resource string) (auth.Served, bool) {
 		return auth.Served{}, false
 	}
 	if id == s.defaultID() {
-		return auth.Served{Factory: id, Ledger: authorityOf(s.def.f), Lease: leaseOf(s.def.pages.hub)}, true
+		return auth.Served{Factory: id, Ledger: authorityOf(s.def.f), Lease: leaseOf(s.def.pages.hub), TokenFiles: s.tokenFiles(id)}, true
 	}
-	return auth.Served{Factory: id,
+	return auth.Served{Factory: id, TokenFiles: s.tokenFiles(id),
 		Ledger: func() (kernel.Authority, error) { return s.rowAuthority(id) },
 		Lease: func(item string) (*factory.Lease, time.Time, error) {
 			sv, err := s.lookup(id)
@@ -633,6 +632,29 @@ func leaseOf(reads hub.Server) auth.LeaseLookup {
 
 func runIntake(ctx context.Context, f *factory.Factory, id string) error {
 	return intake.Run(ctx, f, id)
+}
+
+// tokenFiles is factory id's hub token files, read from its directory once
+// it is loaded, for the token endpoint's exchange; nil without
+// --token-files.
+func (s *factorySet) tokenFiles(id string) hub.Authenticator {
+	if !s.cfg.TokenFiles {
+		return nil
+	}
+	return factoryTokenFiles{set: s, id: id}
+}
+
+type factoryTokenFiles struct {
+	set *factorySet
+	id  string
+}
+
+func (t factoryTokenFiles) Authenticate(bearer string) (string, error) {
+	sv, err := t.set.lookup(t.id)
+	if err != nil || sv.f == nil {
+		return "", hub.ErrUnauthenticated
+	}
+	return hub.TokenFiles{Dir: sv.f.Dir}.Authenticate(bearer)
 }
 
 // factoryLogf is a factory's hub log: every line names the factory, so that

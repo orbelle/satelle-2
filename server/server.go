@@ -74,11 +74,23 @@ type Config struct {
 	// for the oldest.
 	DefaultFactory string
 	MCPOrigins     []string // SATELLE_SERVER_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
-	Version        string
-	Commit         string
-	LongPoll       time.Duration
-	HeadProbe      time.Duration
-	Clients        *auth.ClientFetcher
+	// TokenPublicKeys (SATELLE_SERVER_TOKEN_PUBLIC_KEYS) lists the Ed25519
+	// public keys signed hub tokens are verified with, "kid:key,...";
+	// TokenSigningKey (SATELLE_SERVER_TOKEN_SIGNING_KEY, a secret, "kid:seed")
+	// is the key web signs them with. Public keys and no signing key verify
+	// only; neither generates a key for this process alone, logged
+	// (sto_3491dfaf).
+	TokenPublicKeys string
+	TokenSigningKey string
+	// OpaqueTokensUntil (SATELLE_SERVER_OPAQUE_TOKENS_UNTIL, a date or an
+	// RFC 3339 time) accepts an opaque access token of the previous release
+	// on a hub request until then; "" refuses every one.
+	OpaqueTokensUntil string
+	Version           string
+	Commit            string
+	LongPoll          time.Duration
+	HeadProbe         time.Duration
+	Clients           *auth.ClientFetcher
 
 	HTTP *http.Client // to the provider; nil for a default
 	Log  *log.Logger  // never given a bearer, code or secret
@@ -96,22 +108,25 @@ const LogLevelSetting = "SATELLE_SERVER_LOG_LEVEL"
 // FromEnv reads the SATELLE_SERVER_* settings.
 func FromEnv(getenv func(string) string) Config {
 	return Config{
-		BaseURL:        strings.TrimSpace(getenv("SATELLE_SERVER_BASE_URL")),
-		SiteURL:        strings.TrimSpace(getenv("SATELLE_SERVER_SITE_URL")),
-		Issuer:         strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_ISSUER")),
-		ClientID:       strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_CLIENT_ID")),
-		ClientSecret:   getenv("SATELLE_SERVER_OIDC_CLIENT_SECRET"),
-		Namespace:      strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_NAMESPACE")),
-		OwnerEmail:     strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_EMAIL")),
-		OwnerPrincipal: strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_PRINCIPAL")),
-		Factory:        strings.TrimSpace(getenv(FactorySetting)),
-		DefaultFactory: strings.TrimSpace(getenv(DefaultFactorySetting)),
-		MCPOrigins:     strings.FieldsFunc(getenv(MCPOriginsSetting), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
-		DatabaseURL:    strings.TrimSpace(getenv(DatabaseURLSetting)),
-		BlobBucket:     strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_BUCKET")),
-		BlobEndpoint:   strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_ENDPOINT")),
-		LogLevel:       strings.TrimSpace(getenv(LogLevelSetting)),
-		Machine:        strings.TrimSpace(getenv(MachineSetting)),
+		BaseURL:           strings.TrimSpace(getenv("SATELLE_SERVER_BASE_URL")),
+		SiteURL:           strings.TrimSpace(getenv("SATELLE_SERVER_SITE_URL")),
+		Issuer:            strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_ISSUER")),
+		ClientID:          strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_CLIENT_ID")),
+		ClientSecret:      getenv("SATELLE_SERVER_OIDC_CLIENT_SECRET"),
+		Namespace:         strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_NAMESPACE")),
+		OwnerEmail:        strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_EMAIL")),
+		OwnerPrincipal:    strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_PRINCIPAL")),
+		Factory:           strings.TrimSpace(getenv(FactorySetting)),
+		DefaultFactory:    strings.TrimSpace(getenv(DefaultFactorySetting)),
+		MCPOrigins:        strings.FieldsFunc(getenv(MCPOriginsSetting), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
+		TokenPublicKeys:   strings.TrimSpace(getenv(TokenPublicKeysSetting)),
+		TokenSigningKey:   strings.TrimSpace(getenv(TokenSigningKeySetting)),
+		OpaqueTokensUntil: strings.TrimSpace(getenv(OpaqueTokensUntilSetting)),
+		DatabaseURL:       strings.TrimSpace(getenv(DatabaseURLSetting)),
+		BlobBucket:        strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_BUCKET")),
+		BlobEndpoint:      strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_ENDPOINT")),
+		LogLevel:          strings.TrimSpace(getenv(LogLevelSetting)),
+		Machine:           strings.TrimSpace(getenv(MachineSetting)),
 	}
 }
 
@@ -334,6 +349,9 @@ func New(cfg Config) (_ *Server, err error) {
 		Log:            logger,
 		Clients:        cfg.Clients,
 	}
+	if cfg.TokenFiles {
+		signIn.TokenFiles = hub.TokenFiles{Dir: f.Dir}
+	}
 	if claim != nil {
 		signIn.AwaitingOwner = func() bool { return !claim.Ready() }
 	}
@@ -396,6 +414,7 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.HandleFunc("GET "+auth.ServerMetadataPath, signIn.ServerMetadata)
 	mux.HandleFunc(auth.AuthorizePath, signIn.Authorize)
 	mux.HandleFunc(auth.TokenPath, signIn.Token)
+	mux.HandleFunc("GET "+KeySetPath, serveKeySet(store.TokenConfig()))
 	mux.HandleFunc(auth.RevokePath, signIn.Revoke)
 	mux.HandleFunc("GET "+auth.MCPProtectedResourcePath, signIn.MCPProtectedResource)
 	mux.HandleFunc(auth.RegisterPath, signIn.Register)
@@ -547,14 +566,26 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 		}
 	}
 	srv.Store = store
+	tokens, err := signedTokens(cfg, logger, measured)
+	if err != nil {
+		store.Close()
+		return nil, err
+	}
+	store.UseTokens(tokens)
+	srv.watchRevocations(logger)
 	awaiting := f == nil || (pgStore != nil && pgStore.ID() == "")
 	if f == nil {
 		f = &factory.Factory{Dir: filepath.Join(cfg.Data, "authority")}
 	}
 	pages := &factoryPages{store: store, slug: cfg.Factory}
+	// The hub accepts signed tokens (and, by the opaque-token setting,
+	// opaque ones): a hub token file is exchanged at the token endpoint and
+	// never accepted on /v1 (sto_3491dfaf AC10). The claim of an empty
+	// volume still knows the token files it seeds with.
 	authn := hub.Chain{store}
+	claimAuthn := authn
 	if cfg.TokenFiles {
-		authn = append(authn, hub.TokenFiles{Dir: f.Dir})
+		claimAuthn = hub.Chain{store, hub.TokenFiles{Dir: f.Dir}}
 	}
 	h := hub.Server{
 		Factory:    f,
@@ -599,7 +630,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	several := len(factories) > 1
 	var claim *hub.Claim
 	if awaiting {
-		if claim, err = hub.NewClaim(cfg.Data, authn, boundOwner, cfg.TokenFiles, h); err != nil {
+		if claim, err = hub.NewClaim(cfg.Data, claimAuthn, boundOwner, cfg.TokenFiles, h); err != nil {
 			return nil, err
 		}
 		if pgStore != nil {

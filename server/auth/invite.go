@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/hub/hubtoken"
 )
 
 type Invitation struct {
@@ -76,6 +77,17 @@ func (s *Store) redeem(code, account string, ok func(string) bool) (Binding, err
 
 // PersonAccount is the account and factory of a live sign-in access token.
 func (s *Store) PersonAccount(bearer string) (account, factory string, err error) {
+	if hubtoken.Looks(bearer) {
+		c, err := s.verifyIssued(bearer)
+		if err != nil || c.Kind != KindPerson || !validKey(c.Account) {
+			return "", "", hub.ErrUnauthenticated
+		}
+		// Web reads the grant: a revoked sign-in redeems nothing.
+		if _, err := s.readGrant(c.Grant); err != nil {
+			return "", "", hub.ErrUnauthenticated
+		}
+		return c.Account, c.Factory, nil
+	}
 	g, err := s.grant(bucketTokens, AccessPrefix, bearer)
 	if err != nil {
 		return "", "", err

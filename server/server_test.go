@@ -106,7 +106,7 @@ func (e *env) config() server.Config {
 	return server.Config{
 		Data: e.data, BaseURL: e.ts.URL, Issuer: e.iss.URL, ClientID: clientID, ClientSecret: clientSecret,
 		Namespace: namespace, OwnerEmail: "bob@example.com", OwnerPrincipal: "bob",
-		Log: log.New(e.logs, "", 0),
+		Log: log.New(e.logs, "", 0), TokenSigningKey: testSigningKey,
 	}
 }
 

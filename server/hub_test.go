@@ -31,7 +31,7 @@ type hubEnv struct {
 func (e *env) startHub(edit func(*server.Config)) *hubEnv {
 	e.t.Helper()
 	h := &hubEnv{t: e.t, logs: &syncBuffer{}}
-	cfg := server.Config{Data: e.data, BaseURL: e.ts.URL, Version: "2.2.7", Commit: "abc1234def", Log: log.New(h.logs, "", 0)}
+	cfg := server.Config{Data: e.data, BaseURL: e.ts.URL, Version: "2.2.7", Commit: "abc1234def", Log: log.New(h.logs, "", 0), TokenPublicKeys: testPublicKeys}
 	if edit != nil {
 		edit(&cfg)
 	}
@@ -216,7 +216,7 @@ func TestAC1AC2AC4HubOnItsOwnVolumeServesTheFactoryLedgerInTheServersDatabase(t 
 	hubData := emptyVolume(t)
 	onHubVolume := withDatabase(u, func(c *server.Config) { c.Data = hubData })
 
-	fresh, err := server.NewHub(server.Config{Data: hubData, BaseURL: e.ts.URL, DatabaseURL: u, Log: log.New(io.Discard, "", 0)})
+	fresh, err := server.NewHub(server.Config{Data: hubData, BaseURL: e.ts.URL, DatabaseURL: u, Log: log.New(io.Discard, "", 0), TokenPublicKeys: testPublicKeys})
 	if err != nil {
 		t.Fatalf("AC1: satelle-hub refuses an empty database and volume without owner settings: %v", err)
 	}

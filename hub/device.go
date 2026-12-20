@@ -23,6 +23,9 @@ const DeviceGrantType = "urn:ietf:params:oauth:grant-type:device_code"
 const (
 	TokenExchangeGrantType = "urn:ietf:params:oauth:grant-type:token-exchange"
 	AccessTokenType        = "urn:ietf:params:oauth:token-type:access_token"
+	// TokenFileType is the subject token type of a hub token file
+	// exchanged at the token endpoint for a signed token (sto_3491dfaf).
+	TokenFileType = "urn:satelle:params:oauth:token-type:token-file"
 )
 
 // DevicePrompt is what the CLI shows: the code to enter at the page.

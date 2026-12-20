@@ -216,6 +216,13 @@ var migrations = []string{
 	ALTER TABLE auth_signin_grants ADD COLUMN factory text NOT NULL DEFAULT '';
 	ALTER TABLE auth_device_requests ADD COLUMN factory text NOT NULL DEFAULT '';
 	ALTER TABLE auth_invitations ADD COLUMN factory text NOT NULL DEFAULT '';`,
+	// sto_3491dfaf: the grants revoked recently, which every app keeps
+	// in its in-memory deny list until their signed tokens have expired.
+	`CREATE TABLE auth_denied_grants (
+		grant_id text PRIMARY KEY,
+		revoked  timestamptz NOT NULL
+	);
+	CREATE INDEX auth_denied_grants_revoked ON auth_denied_grants (revoked);`,
 }
 
 // SchemaVersion is the schema version this build migrates the database to.

@@ -27,6 +27,7 @@ var keptInMemory = map[string]string{
 	"ledgerpg.Store.mu":             "the factory id and the first load's verification, read again from the database by a new process",
 	"ledgerpg.expiryCache.mu":       "a copy of hub_lease_expiries, read again from the table once it is older than the cache age; this process's renewals are committed to the table before the copy",
 	"web.forgeHosts":                "a constant table",
+	"metrics.Metrics.opaque":        "a count of opaque tokens accepted, a metric",
 	"web.filterKeys":                "a constant table",
 	"web.orderAliases":              "a constant table",
 	"ledgerpg.Store.stateBytes":     "the size of the state this process last loaded or sealed, reported as a metric and replaced on the next load",
