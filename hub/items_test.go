@@ -555,7 +555,7 @@ func TestAC4AProtocol2ClientAtAProtocol1HubIsToldTheHubMustBeUpgraded(t *testing
 
 func TestAC4TheProtocol1FoldIsComputedOncePerHead(t *testing.T) {
 	h := newFoldHub(t)
-	w := watchOf(h.x.Factory, nil)
+	w := watchOf(h.x.Factory, nil, 0)
 	s, err := w.current()
 	if err != nil {
 		t.Fatal(err)

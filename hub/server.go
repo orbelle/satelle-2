@@ -42,6 +42,7 @@ type Server struct {
 	// watcher waits on it and then reads the head; nil probes the head every
 	// watchInterval.
 	Changes    func() <-chan struct{}
+	Probe      time.Duration
 	CheckBlobs bool
 	Features   []string
 	ReplyGrace time.Duration
@@ -90,7 +91,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = enc.Encode(rep)
 	}
 	if r.URL.Path == InfoPath && r.Method == "GET" && len(r.Header.Values("Authorization")) == 0 {
-		s, err := watchOf(h.Factory, h.Changes).current()
+		s, err := h.watch().current()
 		if err != nil {
 			respond(503, err.Error())
 			return
@@ -121,7 +122,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// One cached State per head: a request reads only the head (AC1). The
 	// State is shared by every request and is never changed here.
-	watch := watchOf(h.Factory, h.Changes)
+	watch := h.watch()
 	s, err := watch.current()
 	if err != nil {
 		respond(503, err.Error())
