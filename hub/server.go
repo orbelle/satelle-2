@@ -291,6 +291,10 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if err := c.unfencedDriverAct(); err != nil {
+			respond(409, err.Error())
+			return
+		}
 		if DriverLeaseOp(c.Op) || c.DriverEpoch != 0 {
 			if err := s.MayHoldDriverLease(actor); err != nil {
 				respond(403, fmt.Sprintf("%s is the driver's act: %v", driverAct(c), err))
