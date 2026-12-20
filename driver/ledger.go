@@ -16,6 +16,7 @@ type Ledger interface {
 	Now() time.Time
 	Claim(actor string, c factory.Claim) (*factory.Item, error)
 	RecordWorktree(actor, id string, epoch uint64, branch, base string) error
+	RecordCheckout(actor, id string, epoch uint64, revision string) error
 	RecordLaunch(id string, epoch uint64, run factory.Run, evidence any) error
 	SetRunState(id string, epoch uint64, state string, group int, why string) (bool, error)
 	EndRun(id string, epoch uint64, why string, end factory.RunEnd) (bool, error)
@@ -43,6 +44,7 @@ type Ledger interface {
 	RecordStoryFileRemoved(id, path string) error
 	RecordSessionLog(id string, l factory.SessionLog) error
 	RecordFlowLimits(id string) ([]factory.FlowBreach, error)
+	RecordDependencies(id string) (factory.DependencyBlock, error)
 	RecordDriverUpdated(u factory.DriverUpdated) error
 	RecordCheckRun(r factory.CheckRun) (bool, error)
 	RecordImprovement(id string, rep factory.ImprovementReport) (factory.ImprovementOutcome, error)

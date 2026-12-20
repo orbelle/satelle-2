@@ -82,8 +82,8 @@ func TestAC1AC2AC4AJoinedServeRecordsItsRuntimeSoStatusSeesItRunningUntilItExits
 	})
 	m.servingAs(t, first, "2.0.0-dev")
 	raw, err := os.ReadFile(driver.RuntimeFile(m.dir))
-	if err != nil || !strings.Contains(string(raw), `"no_reload": true`) && !strings.Contains(string(raw), `"no_reload":true`) {
-		t.Fatalf("AC1: the joined serve's runtime record does not say it has no binary reload: %s %v", raw, err)
+	if err != nil || strings.Contains(string(raw), `"no_reload"`) || !strings.Contains(string(raw), `"path"`) {
+		t.Fatalf("AC1: the joined serve's runtime record does not name the build it reloads from: %s %v", raw, err)
 	}
 	fr, text := m.statusFrame(t)
 	if fr.Driver == nil || !fr.Driver.Running || fr.Driver.PID != first.cmd.Process.Pid || fr.Driver.Version != "2.0.0-dev" || warned(fr) {
@@ -107,7 +107,7 @@ func TestAC1AC2AC4AJoinedServeRecordsItsRuntimeSoStatusSeesItRunningUntilItExits
 	second := m.serve(t)
 	fr = m.servingAs(t, second, "2.9.9")
 	r, err := driver.ReadRuntime(m.dir)
-	if err != nil || r.PID != second.cmd.Process.Pid || r.Path != next || !r.NoReload || r.Version != "2.9.9" || fr.Driver.Version != "2.9.9" || warned(fr) {
+	if err != nil || r.PID != second.cmd.Process.Pid || r.Path != next || r.NoReload || r.Version != "2.9.9" || fr.Driver.Version != "2.9.9" || warned(fr) {
 		t.Fatalf("AC2: the joined serve started on the new binary records %+v (%v), status %+v %+v", r, err, fr.Driver, fr.Warnings)
 	}
 	second.stop()

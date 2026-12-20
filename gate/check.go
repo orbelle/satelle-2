@@ -69,6 +69,7 @@ var ErrStale = errors.New("the item changed since its checks were chosen")
 // RunExpect is Run bound to e (see Expect).
 type Ledger interface {
 	Blobs
+	Blob(sum string) ([]byte, error)
 	Snapshot() (*factory.State, error)
 	AdvanceUngated(before *factory.State, id string) error
 	RecordChecks(before *factory.State, id string, results []factory.CheckResult) error
@@ -113,7 +114,7 @@ func run(ctx context.Context, f Ledger, control, id, base, revision string, inta
 	}
 	// A presented worktree station with nothing to check moves on. Propose is
 	// that station: its checks are the next station's, and no driver runs yet.
-	if len(st.Gates) == 0 && st.Worktree && st.Wait == "" && st.Action == "" && st.Command == "" && st.Next != "" {
+	if len(st.Gates) == 0 && (st.Worktree || st.PresentsRecords()) && st.Wait == "" && st.Action == "" && st.Command == "" && st.Next != "" {
 		p, ok := s.PresentedRevision(id)
 		if !ok {
 			return nil, fmt.Errorf("%s has nothing presented at %s; satelle done presents its tree", id, it.Station)
@@ -132,24 +133,22 @@ func run(ctx context.Context, f Ledger, control, id, base, revision string, inta
 	if len(st.Gates) == 0 || st.Wait != "" || st.Action != "" && !rebase || st.Command != "" || st.Next == "" {
 		return nil, fmt.Errorf("%s is not a checks-only station", it.Station)
 	}
-	if len(st.Outputs) > 0 {
-		// Declared outputs are presented with satelle attach, which is not
-		// built: the station cannot be satisfied by its gates alone.
-		return nil, fmt.Errorf("station %s requires outputs %s, which need attachments (satelle attach is not built yet)", it.Station, strings.Join(st.Outputs, ", "))
+	if len(st.Outputs) > 0 && !st.PresentsRecords() {
+		return nil, fmt.Errorf("station %s requires outputs %s, which only an agent station without a worktree attaches (satelle attach)", it.Station, strings.Join(st.Outputs, ", "))
 	}
 	if expect != nil {
 		if now := ExpectOf(s, id); now != *expect {
 			return nil, fmt.Errorf("%w: expected %+v, now %+v", ErrStale, *expect, now)
 		}
 	}
-	if !st.Worktree && !intake && it.Git != nil && it.Git.Pushed != "" && (revision != it.Git.Pushed || base != it.Git.Base) {
+	if !st.Worktree && !st.PresentsRecords() && !intake && it.Git != nil && it.Git.Pushed != "" && (revision != it.Git.Pushed || base != it.Git.Base) {
 		// Downstream of the tree, checks run on the recorded pushed tip.
 		return nil, fmt.Errorf("%s's recorded revision is %s on base %s; the checks must run on exactly those", id, it.Git.Pushed, it.Git.Base)
 	}
 	if it.Revision != "" && it.Revision != revision {
 		return nil, errors.New("presented revision changed")
 	}
-	if (st.Worktree || rebase) && !intake {
+	if (st.Worktree || st.PresentsRecords() || rebase) && !intake {
 		// A worktree station's gates check exactly what satelle done presented;
 		// a rebase station's, exactly what the driver's update recorded.
 		p, ok := s.PresentedRevision(id)
@@ -181,6 +180,11 @@ func run(ctx context.Context, f Ledger, control, id, base, revision string, inta
 	}
 	if p.Revision != s.Policy.Revision {
 		return nil, errors.New("applied revision changed")
+	}
+	if st.PresentsRecords() && !intake {
+		if ctx, err = presentedRecords(ctx, s, f.Blob, id); err != nil {
+			return nil, err
+		}
 	}
 	results, err := Evaluate(WithQuarantine(ctx, QuarantineFor(s, it), true), f, control, it, p, st.Gates, base, revision, intake)
 	if err != nil || len(results) == 0 {
@@ -256,8 +260,8 @@ func Evaluate(ctx context.Context, f Blobs, control string, it *factory.Item, p 
 		default:
 			return nil, fmt.Errorf("%s: unsupported builtin %s", name, g.Builtin)
 		}
-		if g.Builtin != "fields" && (!commitID.MatchString(base) || !commitID.MatchString(revision)) {
-			return nil, errors.New("checks require full base and revision commit IDs")
+		if g.Builtin != "fields" && (!commitID.MatchString(base) || !commitID.MatchString(revision) && !(revision == "" && st.PresentsRecords())) {
+			return nil, errors.New("checks require full base and revision commit IDs, or a full base under records presented with no revision")
 		}
 		checks = append(checks, c)
 	}
@@ -421,7 +425,7 @@ func (c check) execute(ctx context.Context, control string, it *factory.Item, r 
 	if c.definition.Builtin == "scope" {
 		ctx, cancel := context.WithTimeout(ctx, c.timeout)
 		defer cancel()
-		paths, err := git(ctx, repo, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", r.Base+".."+r.Revision, "--")
+		paths, err := git(ctx, repo, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", r.Base+".."+Tree(*r), "--")
 		if err != nil {
 			return unavailable(r, "launch", err)
 		}

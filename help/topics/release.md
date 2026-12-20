@@ -263,7 +263,9 @@ SATELLE_*, GIT_DIR and GIT_WORK_TREE), so it pushes with whatever the serve proc
 Git credential helpers, forge tokens such as GH_TOKEN. Satelle adds and checks no credential; give the serve
 process only the access landing needs. Check gates differ: they run with GIT_* and SATELLE_* removed, then
 given SATELLE_CONTROL (the control checkout), SATELLE_POLICY (the applied policy revision the gate runs under),
-SATELLE_BASE (the revision the change is measured from) and SATELLE_DRIVER_BIN (the satelle running the gate).
+SATELLE_BASE (the revision the change is measured from) and SATELLE_DRIVER_BIN (the satelle running the gate). At an
+agent station with worktree = false, which presents records and no revision, a check gate runs on a checkout of the
+recorded base and is also given SATELLE_RECORDS, a directory holding each presented record as a file named for it.
 
 A KERNEL CANDIDATE AND THE APPLIED POLICY
 

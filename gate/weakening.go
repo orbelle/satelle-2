@@ -312,7 +312,7 @@ func firstNonEmpty(s ...string) string {
 // whose policy cannot be read is itself a finding, since it may remove
 // every gate (the validate gate rejects it on its own account).
 func weakeningOutput(r *factory.CheckResult, applied *policy.Policy, repo string) []byte {
-	candidate, err := policy.Load(repo, r.Revision)
+	candidate, err := policy.Load(repo, Tree(*r))
 	if err != nil {
 		r.Findings = []factory.Finding{{ID: WeakeningUnreadable, Text: "the revision's policy cannot be read, so its gates cannot be compared: " + err.Error()}}
 	} else {
