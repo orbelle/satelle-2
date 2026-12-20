@@ -10,3 +10,4 @@ Each row names a statement of `docs/SPEC.md`, quoted exactly under its section, 
 | BDD | Given a requirement test whose statement or criterion no longer exists, then it is reported as stale. | story sto_5085d2e0 |
 | Durable workers | Given work that any worker may take, then one worker takes it, it is recorded done once, and no other worker runs it; a worker that stops before finishing is replaced as for a story. | story sto_c1e854d5 |
 | Durable workers | Given a task the operator has scheduled, when it falls due, then it becomes work that a worker pulls; no person or outside push starts it. | story sto_b232a20d |
+| Hosting | Given a factory's declared hosts, each running its max_parallel sessions, then the hub carries that load within its machine's CPU baseline, answers every command within its bound and fails no request. | test cmd/perf.TestAC2LoadFailsWhenMeanCPUExceedsTheBaselineAnyRequestFailsOrACommandP95ExceedsItsBound |

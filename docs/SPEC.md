@@ -68,6 +68,10 @@ Every statement below is a behaviour that a test or a gate can show to hold. A s
 - Given a story, then what its agents cost is recorded and visible to the operator.
 - Given a secret, then it never enters the record, a log or a prompt.
 
+## Hosting
+
+- Given a factory's declared hosts, each running its max_parallel sessions, then the hub carries that load within its machine's CPU baseline, answers every command within its bound and fails no request.
+
 ## How Satelle is written
 
 - Given Satelle's code or Markdown, then it carries no comments; names, tests and the text carry the meaning.
