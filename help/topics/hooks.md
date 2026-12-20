@@ -167,6 +167,19 @@ harness whose rendering is not built yet (naming its story). satelle doctor repo
 orchestrator file (current, stale or missing; not built yet) and the CLI's state, and configuration Satelle left for
 a harness outside the set.
 
+HERDR. A Claude session started in a herdr terminal (HC_TERMINAL_ID set) in the control checkout, outside every
+lease, is the factory's orchestrator with no satelle orchestrate, and so is every herdr sub-agent it starts there. Its
+principal is SATELLE_PRINCIPAL when that principal is an agent with role orchestrator, else orchestrator, else the first
+such principal. SessionStart writes SATELLE_ROLE, SATELLE_PRINCIPAL, SATELLE_ORCHESTRATOR_REVISION and, on a joined
+checkout whose hub credential is another principal's, SATELLE_TOKEN_FILE (runtime/credentials/principal-NAME) to
+CLAUDE_ENV_FILE; without CLAUDE_ENV_FILE the brief names that exact prefix for each satelle command. Its allow list is
+generated from the applied policy at each session start: the orchestrator's commands above, every command whose least
+role is orchestrator, the release workflow's steps, host upkeep of the programs agents and gates declare, and for each
+other joined host hc send to its terminal named after the principal and hc exec --on it. PreToolUse allows a simple
+command on the list, read as the shell reads it; hc exec --on a joined host is allowed only when its inner command is.
+A command whose least role is a person (owner) is never allowed and is named for the owner to run. [orchestrator]
+least_roles raises a guarded command's least role (intake, orchestrator, owner), never lowers it.
+
 AGY AND GROK. With agy or grok required, install (or install --harness agy|grok) and policy apply write only runtime
 files, never repository configuration. For agy: .satelle/runtime/harness/REV/agy-orchestrator.json, a settings object
 holding only permissions.allow and permissions.deny in agy's action-rule syntax (deny is the kernel never-list as
@@ -208,6 +221,7 @@ context_limit_bytes = 10000
 harness = "claude"
 allow = ["Run `make report` in the control checkout."]
 soft_deny = ["Never edit the release notes by hand."]
+least_roles = { "story confirm" = "owner" }
 
 [orchestrator.agy]
 allow = ["command(make report)"]

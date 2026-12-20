@@ -26,7 +26,8 @@ type Herdr struct {
 	Terminal, Principal, Revision string
 	Joined                        bool
 	TokenFile, TokenMissing       string
-	Allow, Person                 []string
+	Allow, Person, Hosts          []string
+	Guards                        []kernel.Guard
 }
 
 func OrchestratorPrincipal(s *factory.State, declared string) string {
@@ -51,7 +52,7 @@ func OrchestratorTokenPath(runtime, principal string) string {
 	return filepath.Join(runtime, "credentials", "principal-"+principal)
 }
 
-func OrchestratorAllowList(p *policy.Policy, hosts []string, self string) []string {
+func OrchestratorAllowList(p *policy.Policy, hosts []string, self, principal string) []string {
 	var out []string
 	add := func(cmd string) {
 		if cmd != "" && !slices.Contains(out, cmd) && kernel.NeverDenies(cmd) == "" {
@@ -68,41 +69,107 @@ func OrchestratorAllowList(p *policy.Policy, hosts []string, self string) []stri
 			add(cmd)
 		}
 	}
-	for _, cmd := range kernel.JoinedHostCommands(hosts, self) {
+	for _, cmd := range kernel.JoinedHostCommands(hosts, self, principal) {
 		add(cmd)
 	}
 	return out
 }
 
-func PersonCommands() []string {
-	var out []string
-	for _, g := range kernel.GuardsOf(kernel.RoleOwner) {
-		out = append(out, "satelle "+g.Command)
+func (z Herdr) exports() [][2]string {
+	vars := [][2]string{{RoleEnv, OrchestratorRole}, {PrincipalEnv, z.Principal}, {OrchestratorRevisionEnv, z.Revision}}
+	if z.TokenFile != "" {
+		vars = append(vars, [2]string{TokenFileEnv, z.TokenFile})
 	}
-	return out
+	return vars
+}
+
+func (z Herdr) Exports() string {
+	var b strings.Builder
+	for _, v := range z.exports() {
+		fmt.Fprintf(&b, "export %s=%s\n", v[0], shellQuote(v[1]))
+	}
+	return b.String()
+}
+
+func (z Herdr) Prefix() string {
+	var words []string
+	for _, v := range z.exports() {
+		words = append(words, v[0]+"="+shellQuote(v[1]))
+	}
+	return strings.Join(words, " ")
+}
+
+func (z Herdr) withoutPrefix(words []string) []string {
+	vars := z.exports()
+	if len(words) < len(vars) {
+		return words
+	}
+	for i, v := range vars {
+		if words[i] != v[0]+"="+v[1] {
+			return words
+		}
+	}
+	return words[len(vars):]
+}
+
+func (z Herdr) conditionEnv(name, value string) bool {
+	if value == "" || strings.Trim(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.") != "" {
+		return false
+	}
+	return slices.ContainsFunc(z.Guards, func(g kernel.Guard) bool { return slices.Contains(g.With, name+"=") })
 }
 
 func (z Herdr) Allows(command string) bool {
-	c := strings.Join(strings.Fields(command), " ")
-	if c == "" || !kernel.SimpleCommand(command) || kernel.NeverDenies(c) != "" {
+	return z.allows(command, true)
+}
+
+func (z Herdr) allows(command string, outer bool) bool {
+	if !kernel.SimpleCommand(command) || kernel.NeverDenies(strings.Join(strings.Fields(command), " ")) != "" {
 		return false
 	}
-	if _, person := kernel.PersonGuard(strings.Fields(c)); person {
+	words, ok := kernel.ShellWords(command)
+	if !ok {
+		return false
+	}
+	inv := kernel.ParseInvocation(z.withoutPrefix(words))
+	if len(inv.Argv) == 0 {
+		return false
+	}
+	for name, value := range inv.Env {
+		if !z.conditionEnv(name, value) {
+			return false
+		}
+	}
+	c := strings.Join(append(envWords(inv.Env), inv.Argv...), " ")
+	if kernel.NeverDenies(c) != "" {
+		return false
+	}
+	if _, person := kernel.PersonGuard(z.Guards, inv); person {
+		return false
+	}
+	if inv.Argv[0] == "hc" && len(inv.Argv) > 1 && inv.Argv[1] == "exec" {
+		rest := inv.Argv[2:]
+		if !outer || len(inv.Env) > 0 || len(rest) < 3 || rest[0] != "--on" || !slices.Contains(z.Hosts, rest[1]) {
+			return false
+		}
+		inner := strings.Join(rest[2:], " ")
+		if again, ok := kernel.ShellWords(inner); !ok || len(rest) > 3 && !slices.Equal(again, rest[2:]) {
+			return false
+		}
+		return z.allows(inner, false)
+	}
+	if inv.Argv[0] == "hc" && !outer {
 		return false
 	}
 	return slices.ContainsFunc(z.Allow, func(rule string) bool { return kernel.RuleMatches(rule, c) })
 }
 
-func (z Herdr) Exports() string {
-	vars := [][2]string{{RoleEnv, OrchestratorRole}, {PrincipalEnv, z.Principal}, {OrchestratorRevisionEnv, z.Revision}}
-	if z.TokenFile != "" {
-		vars = append(vars, [2]string{TokenFileEnv, z.TokenFile})
+func envWords(env map[string]string) []string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(env)) {
+		out = append(out, name+"="+env[name])
 	}
-	var b strings.Builder
-	for _, v := range vars {
-		fmt.Fprintf(&b, "export %s=%s\n", v[0], shellQuote(v[1]))
-	}
-	return b.String()
+	return out
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -121,7 +188,10 @@ func (z Herdr) Brief(envFile bool) string {
 		fmt.Fprintf(&b, "This checkout's own hub credential is principal %s's.\n", z.Principal)
 	}
 	if !envFile {
-		fmt.Fprintf(&b, "Claude Code gave this session no %s, so its shell does not carry the principal: prefix each satelle command with %s=%s.\n", ClaudeEnvFileEnv, PrincipalEnv, z.Principal)
+		fmt.Fprintf(&b, "Claude Code gave this session no %s, so its shell does not carry the orchestrator's environment: prefix each satelle command with %s, exactly, and the allow list below holds the command with that prefix too.\n", ClaudeEnvFileEnv, z.Prefix())
+	}
+	if len(z.Hosts) > 0 {
+		fmt.Fprintf(&b, "On the joined hosts (%s), hc send reaches only the herdr terminal named %s, that host's orchestrator (started there with hc run --name %s), and hc exec --on HOST runs only a command this allow list holds itself, never a person's command or another hc.\n", strings.Join(z.Hosts, ", "), z.Principal, z.Principal)
 	}
 	fmt.Fprintf(&b, "Allowed without asking: %s.\n", strings.Join(z.Allow, ", "))
 	fmt.Fprintf(&b, "Commands whose least role is a person, which this session never runs and names for the owner to run with their arguments: %s.\n", strings.Join(z.Person, ", "))
@@ -150,7 +220,9 @@ func (h *handler) herdr(pol applied, state *factory.State) (Herdr, bool) {
 	if principal == "" {
 		return Herdr{}, false
 	}
-	z := Herdr{Terminal: term, Principal: principal, Revision: pol.rev, Joined: h.f.Local == nil, Person: PersonCommands()}
+	hosts := slices.Collect(maps.Keys(state.Drivers))
+	z := Herdr{Terminal: term, Principal: principal, Revision: pol.rev, Joined: h.f.Local == nil,
+		Person: pol.p.PersonCommands(), Guards: pol.p.Guards(), Hosts: kernel.JoinedHosts(hosts, h.Host)}
 	if z.Joined && h.f.Principal != principal {
 		path := OrchestratorTokenPath(h.runtime(), principal)
 		if _, err := os.Stat(path); err == nil {
@@ -159,7 +231,7 @@ func (h *handler) herdr(pol applied, state *factory.State) (Herdr, bool) {
 			z.TokenMissing = path
 		}
 	}
-	z.Allow = OrchestratorAllowList(pol.p, slices.Collect(maps.Keys(state.Drivers)), h.Host)
+	z.Allow = OrchestratorAllowList(pol.p, hosts, h.Host, principal)
 	h.herdrSession = z
 	return z, true
 }

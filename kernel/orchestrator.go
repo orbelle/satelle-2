@@ -125,7 +125,7 @@ func NeverListMatch(entry string) string {
 }
 
 func (p Process) OrchestratorDiagnostics() Diagnostics {
-	var out Diagnostics
+	out := p.leastRoleDiagnostics()
 	o := p.Orchestrator
 	if o.Harness != "" {
 		if _, ok := LookupHarness(o.Harness); !ok {

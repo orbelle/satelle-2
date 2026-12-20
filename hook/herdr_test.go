@@ -223,6 +223,21 @@ func TestAC1AnOrchestratorLaunchedInHerdrStartsWithTheOrchestratorPrincipalAndTo
 		t.Fatal("AC1: a session outside herdr was given the orchestrator's exports")
 	}
 
+	bare := x.env("t1vq", nil)
+	bareVars := map[string]string{HerdrTerminalEnv: "t1vq"}
+	bare.Getenv = func(k string) string { return bareVars[k] }
+	bareCtx := x.start(bare, "orch-no-env-file")
+	prefix := "SATELLE_ROLE='orchestrator' SATELLE_PRINCIPAL='orchestrator' SATELLE_ORCHESTRATOR_REVISION='" + x.rev + "' SATELLE_TOKEN_FILE='" + x.tokenPath + "'"
+	if !strings.Contains(bareCtx, "prefix each satelle command with "+prefix+",") {
+		t.Fatalf("AC1: with no %s the brief does not name the whole orchestrator prefix %s:\n%s", ClaudeEnvFileEnv, prefix, bareCtx)
+	}
+	if d := x.decision(bare, "orch-no-env-file", prefix+" satelle land cnd_1"); d != "allow" {
+		t.Fatalf("AC1: the prefixed land decided %q, not allow", d)
+	}
+	if d := x.decision(bare, "orch-no-env-file", "SATELLE_ROLE=orchestrator SATELLE_PRINCIPAL=bob satelle land cnd_1"); d != "" {
+		t.Fatalf("AC1: a prefix other than the session's decided %q", d)
+	}
+
 	if err := os.Remove(x.tokenPath); err != nil {
 		t.Fatal(err)
 	}
@@ -266,14 +281,21 @@ func TestAC2AHerdrSubAgentHasTheSamePrincipalAndAllowList(t *testing.T) {
 func TestAC3TheAllowListHoldsOrchestratorCommandsReleaseStepsJoinedHostsAndUpkeep(t *testing.T) {
 	x := newHerdrFactory(t)
 	allow := allowedLine(t, x.start(x.env("t1vm", nil), "orch-1"))
-	for _, g := range kernel.GuardsOf(kernel.RoleOrchestrator) {
-		if !slices.Contains(allow, "satelle "+g.Command+" *") {
-			t.Errorf("AC3: least role orchestrator command satelle %s is not on the allow list", g.Command)
+	p, err := policy.Load(x.root, x.rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range p.GuardsOf(kernel.RoleOrchestrator) {
+		for _, pattern := range g.Patterns() {
+			if !slices.Contains(allow, pattern) {
+				t.Errorf("AC3: least role orchestrator command %s is not on the allow list", pattern)
+			}
 		}
 	}
-	for _, want := range []string{"satelle land *", "satelle resume *", "satelle return *", "satelle story confirm *", "satelle policy apply *", "satelle update *",
+	for _, want := range []string{"satelle land *", "satelle resume *", "satelle return *", "satelle story confirm *", "SATELLE_ITEM=* satelle policy apply *", "satelle update *",
+		"satelle story cancel * --superseded-by *", "satelle story cancel * --landed-at *",
 		"sh */publish.sh * *",
-		"hc send omarchy-agents/* *", "hc exec --on omarchy-agents *",
+		"hc send omarchy-agents/orchestrator *", "hc exec --on omarchy-agents *",
 		"claude --version", "claude update"} {
 		if !slices.Contains(allow, want) {
 			t.Errorf("AC3: the allow list lacks %q: %v", want, allow)
@@ -284,24 +306,31 @@ func TestAC3TheAllowListHoldsOrchestratorCommandsReleaseStepsJoinedHostsAndUpkee
 	}
 	env := x.env("t1vm", nil)
 	for cmd, want := range map[string]string{
-		"satelle policy apply 0123abc":                             "allow",
-		"satelle update":                                           "allow",
-		"sh /x/scripts/publish.sh abc main":                        "allow",
-		"hc send omarchy-agents/t13g 'land cnd_2'":                 "allow",
-		"hc exec --on stranger satelle status":                     "",
-		"satelle land cnd_1 && rm -rf /":                           "",
-		"satelle land cnd_1 > /etc/passwd":                         "",
-		"git push origin main":                                     "",
-		"gh pr merge 12 --admin":                                   "",
-		"satelle story confirm sto_1; satelle principal add x y z": "",
+		"SATELLE_ITEM=sto_1 satelle policy apply 0123abc": "allow",
+		"satelle update": "allow",
+		"satelle story cancel sto_1 --why dup --superseded-by sto_2":           "allow",
+		"sh /x/scripts/publish.sh abc main":                                    "allow",
+		"hc send omarchy-agents/orchestrator 'land cnd_2'":                     "allow",
+		"hc send omarchy-agents/t13g 'land cnd_2'":                             "",
+		"hc exec --on omarchy-agents satelle status":                           "allow",
+		"hc exec --on omarchy-agents 'satelle land cnd_1'":                     "allow",
+		"hc exec --on omarchy-agents satelle story close sto_1":                "",
+		"hc exec --on omarchy-agents git push --force origin x":                "",
+		"hc exec --on omarchy-agents rm -rf /":                                 "",
+		"hc exec --on omarchy-agents hc exec --on omarchy-home satelle status": "",
+		"hc exec --on omarchy-agents hc send omarchy-home/orchestrator hi":     "",
+		"hc exec --on stranger satelle status":                                 "",
+		"SATELLE_ITEM=sto_1 LD_PRELOAD=/x.so satelle policy apply 0123abc":     "",
+		"satelle land $(cat x)":                                                "",
+		"satelle land cnd_1 && rm -rf /":                                       "",
+		"satelle land cnd_1 > /etc/passwd":                                     "",
+		"git push origin main":                                                 "",
+		"gh pr merge 12 --admin":                                               "",
+		"satelle story confirm sto_1; satelle principal add x y z":             "",
 	} {
 		if got := x.decision(env, "orch-1", cmd); got != want {
 			t.Errorf("AC3: %q decided %q, want %q", cmd, got, want)
 		}
-	}
-	p, err := policy.Load(x.root, x.rev)
-	if err != nil {
-		t.Fatal(err)
 	}
 	path, err := OrchestratorSettings(x.root, p)
 	if err != nil {
@@ -327,16 +356,25 @@ func TestAC4APolicyApplyChangesTheNextOrchestratorSessionsAllowList(t *testing.T
 		files["workflows/release.toml"] = replaced(t, files["workflows/release.toml"],
 			`publish = { action = "run", command = "publish", rounds = 2, next = "done" }`,
 			`publish = { action = "run", command = "announce", rounds = 2, next = "done" }`)
+		files["satelle.toml"] = append(files["satelle.toml"], []byte("\n[orchestrator.least_roles]\n\"story confirm\" = \"owner\"\n")...)
 	})
-	restore := slices.Clone(kernel.Guards)
-	t.Cleanup(func() { kernel.Guards = restore })
-	kernel.Guards = append(slices.Clone(restore), kernel.Guard{Command: "story tag", Role: kernel.RoleOrchestrator})
-	after := allowedLine(t, x.start(x.env("t1w9", nil), "orch-2"))
+	if !slices.Contains(before, "satelle story confirm *") {
+		t.Fatalf("AC4: the first revision's least role orchestrator command is missing: %v", before)
+	}
+	env := x.env("t1w9", nil)
+	ctx := x.start(env, "orch-2")
+	after := allowedLine(t, ctx)
 	if !slices.Contains(after, "sh */announce.sh *") || slices.Contains(after, "sh */publish.sh * *") {
 		t.Fatalf("AC4: the next session's allow list does not match the changed release workflow: %v", after)
 	}
-	if !slices.Contains(after, "satelle story tag *") {
-		t.Fatalf("AC4: the next session's allow list does not follow a changed least role: %v", after)
+	if slices.Contains(after, "satelle story confirm *") {
+		t.Fatalf("AC4: the next session's allow list keeps a command the applied policy raised to owner: %v", after)
+	}
+	if d := x.decision(env, "orch-2", "satelle story confirm sto_1"); d != "" {
+		t.Fatalf("AC4: story confirm, raised to owner by the applied policy, decided %q", d)
+	}
+	if !strings.Contains(ctx, "satelle story confirm") {
+		t.Fatalf("AC4: the brief does not name story confirm for the owner once its least role is owner:\n%s", ctx)
 	}
 	if got := x.exports("t1w9")[OrchestratorRevisionEnv]; got != x.rev {
 		t.Fatalf("AC4: the next session names revision %s, not the applied %s", got, x.rev)
@@ -358,7 +396,11 @@ func TestAC5APersonsCommandIsNotOnTheAllowListAndIsNamedForTheOwner(t *testing.T
 	ctx := x.start(x.env("t1vm", nil), "orch-1")
 	allow := allowedLine(t, ctx)
 	env := x.env("t1vm", nil)
-	for _, g := range kernel.GuardsOf(kernel.RoleOwner) {
+	p, err := policy.Load(x.root, x.rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range p.GuardsOf(kernel.RoleOwner) {
 		cmd := "satelle " + g.Command
 		if slices.Contains(allow, cmd+" *") || slices.Contains(allow, cmd) {
 			t.Errorf("AC5: person's command %s is on the allow list", cmd)
@@ -370,15 +412,38 @@ func TestAC5APersonsCommandIsNotOnTheAllowListAndIsNamedForTheOwner(t *testing.T
 			t.Errorf("AC5: the brief does not name %s for the owner", cmd)
 		}
 	}
-	if d := x.decision(env, "orch-1", "satelle policy apply --why stale --cancel"); d != "" {
-		t.Fatalf("AC5: policy apply --cancel, a person's act, decided %q", d)
+	for _, cmd := range []string{
+		"satelle policy apply --why stale --cancel",
+		"satelle policy apply -cancel",
+		"satelle policy apply '--cancel'",
+		`satelle policy apply "--cancel"`,
+		`satelle policy apply --can""cel`,
+		"satelle policy apply --cancel=true",
+		"satelle policy apply 0123abc",
+		"SATELLE_ITEM=sto_1 satelle policy apply --cancel",
+		"satelle policy apply --{cancel,x}",
+		"satelle story cancel sto_1 --why dup",
+		"satelle story cancel sto_1 --why 'a --superseded-by b'",
+		"satelle story cancel sto_1 --why dup --superseded-by",
+		"satelle story cancel sto_1 --why dup # --superseded-by sto_2",
+		`satelle sto""ry close sto_1`,
+		"satelle story stale keep --why old sto_1",
+		"satelle story import-1x export.jsonl --member m",
+		"satelle hub grants ls",
+		"hc exec --on omarchy-agents satelle policy apply -cancel",
+	} {
+		if d := x.decision(env, "orch-1", cmd); d != "" {
+			t.Errorf("AC5: %q, a person's command, decided %q", cmd, d)
+		}
+	}
+	for _, want := range []string{"satelle story stale", "satelle story import-1x", "satelle hub grants",
+		"satelle story cancel (without --superseded-by or --landed-at)", "satelle policy apply (without SATELLE_ITEM=)"} {
+		if !strings.Contains(ctx, want) {
+			t.Errorf("AC5: the brief does not name %s for the owner", want)
+		}
 	}
 	if !strings.Contains(ctx, "names for the owner to run") {
 		t.Fatalf("AC5: the brief does not say the person's commands are named for the owner:\n%s", ctx)
-	}
-	p, err := policy.Load(x.root, x.rev)
-	if err != nil {
-		t.Fatal(err)
 	}
 	path, err := OrchestratorSettings(x.root, p)
 	if err != nil {

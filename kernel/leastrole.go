@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 )
@@ -12,9 +13,12 @@ const (
 	RoleIntake       = "intake"
 )
 
+var roleRank = map[string]int{RoleIntake: 1, RoleOrchestrator: 2, RoleOwner: 3}
+
 type Guard struct {
 	Command, Role string
 	Person        bool
+	With          []string `json:",omitempty"`
 }
 
 var Guards = []Guard{
@@ -23,14 +27,18 @@ var Guards = []Guard{
 	{Command: "resume", Role: RoleOrchestrator},
 	{Command: "return", Role: RoleOrchestrator},
 	{Command: "land", Role: RoleOrchestrator},
-	{Command: "policy apply", Role: RoleOrchestrator},
+	{Command: "policy apply", Role: RoleOrchestrator, With: []string{"SATELLE_ITEM="}},
 	{Command: "story new", Role: RoleIntake},
 	{Command: "story confirm", Role: RoleOrchestrator},
-	{Command: "story cancel", Role: RoleOrchestrator},
+	{Command: "story cancel", Role: RoleOrchestrator, With: []string{"--superseded-by", "--landed-at"}},
 	{Command: "candidate abandon", Role: RoleOrchestrator},
 	{Command: "update", Role: RoleOrchestrator, Person: true},
+	{Command: "policy apply", Role: RoleOwner},
+	{Command: "story cancel", Role: RoleOwner},
 	{Command: "story close", Role: RoleOwner},
 	{Command: "story done", Role: RoleOwner},
+	{Command: "story stale", Role: RoleOwner},
+	{Command: "story import-1x", Role: RoleOwner},
 	{Command: "principal add", Role: RoleOwner},
 	{Command: "advisory accept", Role: RoleOwner},
 	{Command: "policy apply --cancel", Role: RoleOwner},
@@ -38,11 +46,34 @@ var Guards = []Guard{
 	{Command: "hub seed", Role: RoleOwner},
 	{Command: "hub invite", Role: RoleOwner},
 	{Command: "hub members", Role: RoleOwner},
+	{Command: "hub grants", Role: RoleOwner, Person: true},
 }
 
-func GuardsOf(role string) []Guard {
-	var out []Guard
+func GuardedCommands() []string {
+	var out []string
 	for _, g := range Guards {
+		if !slices.Contains(out, g.Command) {
+			out = append(out, g.Command)
+		}
+	}
+	return out
+}
+
+func (p Process) Guards() []Guard {
+	out := make([]Guard, len(Guards))
+	for i, g := range Guards {
+		g.With = slices.Clone(g.With)
+		if role, ok := p.Orchestrator.LeastRoles[g.Command]; ok && roleRank[role] > roleRank[g.Role] {
+			g.Role = role
+		}
+		out[i] = g
+	}
+	return out
+}
+
+func (p Process) GuardsOf(role string) []Guard {
+	var out []Guard
+	for _, g := range p.Guards() {
 		if g.Role == role {
 			out = append(out, g)
 		}
@@ -50,19 +81,166 @@ func GuardsOf(role string) []Guard {
 	return out
 }
 
-func PersonGuard(argv []string) (Guard, bool) {
-	if len(argv) > 0 && argv[0] == "satelle" {
-		argv = argv[1:]
-	}
-	for _, g := range GuardsOf(RoleOwner) {
-		if guardNames(g, argv) {
-			return g, true
+func GuardsOf(role string) []Guard { return Process{}.GuardsOf(role) }
+
+func (p Process) leastRoleDiagnostics() Diagnostics {
+	var out Diagnostics
+	known := GuardedCommands()
+	for _, cmd := range names(p.Orchestrator.LeastRoles) {
+		role := p.Orchestrator.LeastRoles[cmd]
+		loc := fmt.Sprintf("orchestrator.least_roles[%q]", cmd)
+		if !slices.Contains(known, cmd) {
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("satelle %s is not a guarded command; guarded commands: %s", cmd, strings.Join(known, ", ")),
+				"the least role names no command", "name a guarded command"))
+			continue
+		}
+		if roleRank[role] == 0 {
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("least role %q is not intake, orchestrator or owner", role),
+				"the command's least role is unchanged", "name intake, orchestrator or owner"))
+			continue
+		}
+		for _, g := range Guards {
+			if g.Command == cmd && roleRank[role] < roleRank[g.Role] {
+				out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("least role %s is below the kernel's %s for satelle %s", role, g.Role, cmd),
+					"the hub still refuses the command below its kernel role, so the allow list would promise what the hub refuses", "raise a least role, never lower one"))
+				break
+			}
 		}
 	}
-	return Guard{}, false
+	return out
 }
 
-func guardNames(g Guard, argv []string) bool {
+type Invocation struct {
+	Env  map[string]string
+	Argv []string
+}
+
+func ShellWords(command string) ([]string, bool) {
+	var out []string
+	var w strings.Builder
+	inWord, single, double := false, false, false
+	for i := 0; i < len(command); i++ {
+		c := command[i]
+		switch {
+		case single:
+			if c == '\'' {
+				single = false
+			} else {
+				w.WriteByte(c)
+			}
+		case double:
+			switch c {
+			case '"':
+				double = false
+			case '$', '`':
+				return nil, false
+			case '\\':
+				if i+1 < len(command) && strings.IndexByte("\"\\$`", command[i+1]) >= 0 {
+					i++
+				}
+				w.WriteByte(command[i])
+			default:
+				w.WriteByte(c)
+			}
+		case c == ' ' || c == '\t':
+			if inWord {
+				out = append(out, w.String())
+				w.Reset()
+				inWord = false
+			}
+		case c == '#' && !inWord:
+			return nil, false
+		case strings.IndexByte(";&|<>()$`*?[]{}~!\n\r\x00", c) >= 0:
+			return nil, false
+		default:
+			inWord = true
+			switch c {
+			case '\'':
+				single = true
+			case '"':
+				double = true
+			case '\\':
+				if i+1 >= len(command) || command[i+1] == '\n' {
+					return nil, false
+				}
+				i++
+				w.WriteByte(command[i])
+			default:
+				w.WriteByte(c)
+			}
+		}
+	}
+	if single || double {
+		return nil, false
+	}
+	if inWord {
+		out = append(out, w.String())
+	}
+	return out, true
+}
+
+func assignment(word string) (string, string, bool) {
+	name, value, ok := strings.Cut(word, "=")
+	if !ok || name == "" {
+		return "", "", false
+	}
+	for i, r := range name {
+		if !(r == '_' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || i > 0 && r >= '0' && r <= '9') {
+			return "", "", false
+		}
+	}
+	return name, value, true
+}
+
+func ParseInvocation(words []string) Invocation {
+	inv := Invocation{Env: map[string]string{}}
+	for len(words) > 0 {
+		name, value, ok := assignment(words[0])
+		if !ok {
+			break
+		}
+		inv.Env[name] = value
+		words = words[1:]
+	}
+	inv.Argv = words
+	return inv
+}
+
+func flagName(word string) (string, string, bool) {
+	if !strings.HasPrefix(word, "-") || word == "-" || word == "--" {
+		return "", "", false
+	}
+	name, value, _ := strings.Cut(strings.TrimLeft(word, "-"), "=")
+	return name, value, true
+}
+
+func hasFlag(args []string, flag string) bool {
+	want := strings.TrimLeft(flag, "-")
+	return slices.ContainsFunc(args, func(a string) bool {
+		name, _, ok := flagName(a)
+		return ok && name == want
+	})
+}
+
+func hasFlagValue(args []string, flag string) bool {
+	want := strings.TrimLeft(flag, "-")
+	for i, a := range args {
+		if a == "--" {
+			return false
+		}
+		name, value, ok := flagName(a)
+		if !ok || name != want {
+			continue
+		}
+		if strings.Contains(a, "=") {
+			return value != ""
+		}
+		return i+1 < len(args) && args[i+1] != "" && !strings.HasPrefix(args[i+1], "-")
+	}
+	return false
+}
+
+func (g Guard) words() ([]string, []string) {
 	var words, flags []string
 	for _, w := range strings.Fields(g.Command) {
 		if strings.HasPrefix(w, "-") {
@@ -71,15 +249,107 @@ func guardNames(g Guard, argv []string) bool {
 			words = append(words, w)
 		}
 	}
+	return words, flags
+}
+
+func (g Guard) score(inv Invocation) (int, bool) {
+	words, flags := g.words()
+	argv := inv.Argv
 	if len(argv) < len(words) || !slices.Equal(argv[:len(words)], words) {
-		return false
+		return 0, false
 	}
+	rest := argv[len(words):]
 	for _, f := range flags {
-		if !slices.ContainsFunc(argv[len(words):], func(a string) bool { return a == f || strings.HasPrefix(a, f+"=") }) {
-			return false
+		if !hasFlag(rest, f) {
+			return 0, false
 		}
 	}
-	return true
+	score := len(flags)
+	if len(g.With) > 0 {
+		if !slices.ContainsFunc(g.With, func(w string) bool {
+			if name, ok := strings.CutSuffix(w, "="); ok {
+				return inv.Env[name] != ""
+			}
+			return hasFlagValue(rest, w)
+		}) {
+			return 0, false
+		}
+		score++
+	}
+	return score, true
+}
+
+func (inv Invocation) Satelle() (Invocation, bool) {
+	if len(inv.Argv) == 0 || path.Base(inv.Argv[0]) != "satelle" {
+		return inv, false
+	}
+	inv.Argv = inv.Argv[1:]
+	return inv, true
+}
+
+func LeastRole(guards []Guard, inv Invocation) (Guard, bool) {
+	inv, ok := inv.Satelle()
+	if !ok {
+		return Guard{}, false
+	}
+	var best Guard
+	bestScore, found := -1, false
+	for _, g := range guards {
+		s, ok := g.score(inv)
+		if !ok {
+			continue
+		}
+		if s > bestScore || s == bestScore && roleRank[g.Role] > roleRank[best.Role] {
+			best, bestScore, found = g, s, true
+		}
+	}
+	return best, found
+}
+
+func PersonGuard(guards []Guard, inv Invocation) (Guard, bool) {
+	g, ok := LeastRole(guards, inv)
+	if !ok || g.Role != RoleOwner {
+		return Guard{}, false
+	}
+	return g, true
+}
+
+func (g Guard) Patterns() []string {
+	base := "satelle " + g.Command + " *"
+	if len(g.With) == 0 {
+		return []string{base}
+	}
+	var out []string
+	for _, w := range g.With {
+		if name, ok := strings.CutSuffix(w, "="); ok {
+			out = append(out, name+"=* "+base)
+		} else {
+			out = append(out, base+" "+w+" *")
+		}
+	}
+	return out
+}
+
+func (p Process) PersonCommands() []string {
+	guards := p.Guards()
+	var out []string
+	for _, g := range guards {
+		if g.Role != RoleOwner {
+			continue
+		}
+		cmd := "satelle " + g.Command
+		var without []string
+		for _, o := range guards {
+			if o.Command == g.Command && o.Role != RoleOwner {
+				without = append(without, o.With...)
+			}
+		}
+		if len(without) > 0 {
+			cmd += " (without " + strings.Join(without, " or ") + ")"
+		}
+		out = append(out, cmd)
+	}
+	return out
 }
 
 func quoted(cmds []string) string {
@@ -93,20 +363,24 @@ func quoted(cmds []string) string {
 	return strings.Join(q[:len(q)-1], ", ") + " and " + q[len(q)-1]
 }
 
-func (p Process) orchestratorLeastRoleEntry() string {
+func (p Process) OrchestratorCommands() []string {
 	var cmds []string
-	for _, g := range GuardsOf(RoleOrchestrator) {
-		cmds = append(cmds, "satelle "+g.Command+" *")
+	for _, g := range p.GuardsOf(RoleOrchestrator) {
+		for _, pattern := range g.Patterns() {
+			if !slices.Contains(cmds, pattern) {
+				cmds = append(cmds, pattern)
+			}
+		}
 	}
-	return "Run the satelle commands whose least role is orchestrator, in the control checkout as the orchestrator principal: " + quoted(cmds) + "."
+	return cmds
+}
+
+func (p Process) orchestratorLeastRoleEntry() string {
+	return "Run the satelle commands whose least role is orchestrator, in the control checkout as the orchestrator principal: " + quoted(p.OrchestratorCommands()) + "."
 }
 
 func (p Process) orchestratorPersonEntry() string {
-	var cmds []string
-	for _, g := range GuardsOf(RoleOwner) {
-		cmds = append(cmds, "satelle "+g.Command)
-	}
-	return "Never run a command whose least role is a person (owner): " + quoted(cmds) + "; when one is needed, name it for the owner to run, with its arguments and why."
+	return "Never run a command whose least role is a person (owner): " + quoted(p.PersonCommands()) + "; when one is needed, name it for the owner to run, with its arguments and why."
 }
 
 func (p Process) TrainFlows() []string {
@@ -209,13 +483,23 @@ func (p Process) orchestratorUpkeepEntry() string {
 	return "Keep this host's programs current, those the factory's agents and gates declare: " + quoted(cmds) + "."
 }
 
-func JoinedHostCommands(hosts []string, self string) []string {
+func JoinedHosts(hosts []string, self string) []string {
 	var out []string
 	for _, h := range slices.Compact(slices.Sorted(slices.Values(hosts))) {
-		if h == "" || h == self || strings.ContainsAny(h, " */`") {
-			continue
+		if h != "" && h != self && !strings.ContainsAny(h, " */`'\"\\$") {
+			out = append(out, h)
 		}
-		out = append(out, "hc send "+h+"/* *", "hc exec --on "+h+" *")
+	}
+	return out
+}
+
+func JoinedHostCommands(hosts []string, self, orchestrator string) []string {
+	var out []string
+	for _, h := range JoinedHosts(hosts, self) {
+		if orchestrator != "" {
+			out = append(out, "hc send "+h+"/"+orchestrator+" *")
+		}
+		out = append(out, "hc exec --on "+h+" *")
 	}
 	return out
 }

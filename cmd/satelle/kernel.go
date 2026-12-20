@@ -205,7 +205,7 @@ func openStore(dir string) (*replica.Store, error) {
 }
 
 func orchestratorTokenPrincipal() string {
-	if os.Getenv("SATELLE_ITEM") != "" || os.Getenv("SATELLE_TOKEN_FILE") == "" || os.Getenv(hook.RoleEnv) != hook.OrchestratorRole {
+	if os.Getenv("SATELLE_EPOCH") != "" || os.Getenv(hook.TokenFileEnv) == "" || os.Getenv(hook.RoleEnv) != hook.OrchestratorRole {
 		return ""
 	}
 	return os.Getenv(principalEnv)
