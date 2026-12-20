@@ -1,66 +1,127 @@
 package web
 
 import (
-	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-func workersPage(t *testing.T, ws []frame.Worker) string {
+func workersFrame(t *testing.T) (frame.Frame, time.Time) {
 	t.Helper()
-	rec := httptest.NewRecorder()
-	f := frame.Frame{Factory: "home", Workers: ws}
-	Factory(rec, 200, FactoryOf("home", f, time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)))
-	body := rec.Body.String()
-	i := strings.Index(body, `id="workers"`)
-	if i < 0 {
-		t.Fatalf("the page has no Workers panel:\n%s", body)
+	f, err := factory.InitOwned(testutil.TempDir(t), "my-repo", factory.Owner{Name: "bob", OSUser: "bob"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	return body[i : i+strings.Index(body[i:], "</section>")]
-}
-
-var panelWorkers = []frame.Worker{
-	{Host: "nuc", Version: "2.2.150", Reported: "2026-12-20T08:59:40Z", Age: "20s", Running: 2, MaxParallel: 3, Lease: true,
-		Colour: frame.WorkerGreen, Connection: frame.WorkerReporting},
-	{Host: "late", Version: "2.2.149", Reported: "2026-12-20T08:57:00Z", Age: "3m", Running: 0, MaxParallel: 1,
-		Colour: frame.WorkerYellow, Connection: frame.WorkerAttention, Why: "no report within two report intervals (2m): last report 3m ago"},
-	{Host: "gone", Reported: "2026-12-20T08:48:00Z", Age: "12m", MaxParallel: 2,
-		Colour: frame.WorkerRed, Connection: frame.WorkerNotReporting, Why: "no report within the driver lease of 5m: last report 12m ago"},
-}
-
-func TestAC1TheFactoryPageHasAWorkersPanelListingEachHost(t *testing.T) {
-	panel := workersPage(t, panelWorkers)
-	for _, want := range []string{"<h2>Workers", "<th>Host</th>", "<th>Connection</th>", "Last report", "<th>Version</th>", "Sessions", "Driver lease",
-		`<td class="name">nuc</td>`, `<time datetime="2026-12-20T08:59:40Z" title="2026-12-20T08:59:40Z">20s ago</time>`, `<td class="name">2.2.150</td>`,
-		`<td class="num">2 of 3</td>`, `<td class="name">yes, primary</td>`, `<td class="name">late</td>`, `<td class="num">0 of 1</td>`, `<td class="name">no</td>`} {
-		if !strings.Contains(panel, want) {
-			t.Errorf("AC1: the Workers panel lacks %q:\n%s", want, panel)
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	f.Clock = func() time.Time { return now }
+	primary := &factory.DriverStatus{Build: "release", Agents: []factory.ReportedAgent{{Agent: "claude", Availability: "available"},
+		{Agent: "gemini", Availability: "available"}, {Agent: "qwen", Availability: "available"}}}
+	if _, err := f.ClaimDriver("satelle", factory.DriverClaim{Host: "home", Version: "2.1.0", Report: primary}); err != nil {
+		t.Fatal(err)
+	}
+	limit := 2
+	reports := map[string][]factory.ReportedAgent{
+		"home": {{Agent: "claude", Availability: "available"}, {Agent: "gemini", Availability: "available"},
+			{Agent: "pi", Availability: "available"}},
+		"nuc": {{Agent: "claude", Availability: "available"},
+			{Agent: "gemini", Availability: "cooling", Until: "2026-12-20T10:00:00Z", Cause: "signed out"},
+			{Agent: "pi", Availability: "missing", Cause: "not installed (pi not found)"},
+			{Agent: "qwen", Availability: "cooling", Until: "2026-12-20T11:00:00Z", Cause: "quota"}},
+	}
+	for _, host := range []string{"home", "nuc"} {
+		if err := f.ReportDriver("satelle", factory.DriverClaim{Host: host, MaxParallel: &limit, HostAgents: reports[host]}); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if empty := workersPage(t, nil); !strings.Contains(empty, "No host has joined this hub and reported.") {
-		t.Errorf("AC1: an empty Workers panel reads:\n%s", empty)
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return frame.Build(s, frame.Settings{Now: now}), now
+}
+
+func agentRow(t *testing.T, agents, agent string) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?s)<tr[^>]*><td class="name">` + agent + `</td>.*?</tr>`).FindString(agents)
+	if m == "" {
+		t.Fatalf("no row for %s:\n%s", agent, agents)
+	}
+	return m
+}
+
+func TestAC1EachAgentRowShowsItsAvailabilityOnEachJoinedWorkerNamingIt(t *testing.T) {
+	fr, now := workersFrame(t)
+	if len(fr.Workers) != 2 || fr.Workers[0].Host != "home" || fr.Workers[1].Host != "nuc" {
+		t.Fatalf("AC1: status --json carries workers %+v", fr.Workers)
+	}
+	agents := panel(t, renderFactory(t, FactoryOf("home", fr, now)), "agents")
+	for agent, want := range map[string][]string{
+		"claude": {`<span class="host">home</span>: <span class="tone-running">available</span>`, `<span class="host">nuc</span>: <span class="tone-running">available</span>`},
+		"gemini": {`<span class="host">home</span>: <span class="tone-running">available</span>`,
+			`<span class="host">nuc</span>: <span class="tone-held">cooling</span> (until 2026-12-20T10:00:00Z (signed out))`},
+		"pi":   {`<span class="host">nuc</span>: <span class="tone-held">missing</span> (not installed (pi not found))`},
+		"qwen": {`<span class="host">home</span>: <span class="tone-held">missing</span> (not in this worker&#39;s report)`},
+	} {
+		row := agentRow(t, agents, agent)
+		for _, w := range want {
+			if !strings.Contains(row, w) {
+				t.Errorf("AC1: %s's row lacks %q:\n%s", agent, w, row)
+			}
+		}
+	}
+	if !strings.Contains(agents, "on each worker as it reported them (home, nuc)") {
+		t.Errorf("AC1: the panel does not say whose reports the workers column shows:\n%s", agents)
 	}
 }
 
-func TestAC2AC3AC4EachWorkerIsColouredGreenYellowOrRedWithItsReason(t *testing.T) {
-	panel := workersPage(t, panelWorkers)
-	for _, want := range []string{`<td class="name tone-running">green: reporting</td>`,
-		`<td class="name tone-waiting">yellow: reporting, needs attention</td>`, "no report within two report intervals (2m): last report 3m ago",
-		`<td class="name tone-held">red: not reporting</td>`, "no report within the driver lease of 5m: last report 12m ago"} {
-		if !strings.Contains(panel, want) {
-			t.Errorf("AC2 AC3 AC4: the Workers panel lacks %q:\n%s", want, panel)
+func TestAC2AnAgentEveryReportingWorkerReportsAvailableIsGreen(t *testing.T) {
+	fr, now := workersFrame(t)
+	row := agentRow(t, panel(t, renderFactory(t, FactoryOf("home", fr, now)), "agents"), "claude")
+	if !strings.HasPrefix(row, `<tr class="rollup rollup-green">`) {
+		t.Errorf("AC2: claude, available on home and nuc, is not green:\n%s", row)
+	}
+}
+
+func TestAC3AnAgentSomeWorkersReportUnavailableOrMissingIsYellowNamingThemAndTheirReasons(t *testing.T) {
+	fr, now := workersFrame(t)
+	agents := panel(t, renderFactory(t, FactoryOf("home", fr, now)), "agents")
+	for agent, reason := range map[string]string{
+		"gemini": "unavailable on nuc cooling (until 2026-12-20T10:00:00Z (signed out))",
+		"pi":     "unavailable on nuc missing (not installed (pi not found))",
+	} {
+		row := agentRow(t, agents, agent)
+		if !strings.HasPrefix(row, `<tr class="rollup rollup-yellow">`) {
+			t.Errorf("AC3: %s, down on one of two workers, is not yellow:\n%s", agent, row)
+		}
+		if !strings.Contains(row, "available on 1 of 2 reporting workers; "+reason) {
+			t.Errorf("AC3: %s's row does not name the worker and reason %q:\n%s", agent, reason, row)
 		}
 	}
 }
 
-func TestAC5EachWorkerColourIsAlsoStatedInWords(t *testing.T) {
-	panel := workersPage(t, panelWorkers)
-	for _, w := range panelWorkers {
-		if !strings.Contains(panel, ">"+w.Words()+"<") || !strings.HasPrefix(w.Words(), w.Colour+": ") {
-			t.Errorf("AC5: %s's colour %s is not stated in words:\n%s", w.Host, w.Colour, panel)
+func TestAC4AnAgentNoReportingWorkerReportsAvailableIsRed(t *testing.T) {
+	fr, now := workersFrame(t)
+	row := agentRow(t, panel(t, renderFactory(t, FactoryOf("home", fr, now)), "agents"), "qwen")
+	if !strings.HasPrefix(row, `<tr class="rollup rollup-red">`) {
+		t.Errorf("AC4: qwen, missing on home and cooling on nuc, is not red:\n%s", row)
+	}
+}
+
+func TestAC5EachColourIsAlsoStatedInWords(t *testing.T) {
+	fr, now := workersFrame(t)
+	agents := panel(t, renderFactory(t, FactoryOf("home", fr, now)), "agents")
+	for agent, words := range map[string]string{
+		"claude": "green: available on every reporting worker (2 of 2)",
+		"gemini": "yellow: available on 1 of 2 reporting workers",
+		"qwen":   "red: available on no reporting worker (0 of 2)",
+	} {
+		if row := agentRow(t, agents, agent); !strings.Contains(row, words) {
+			t.Errorf("AC5: %s's row does not state its colour in words %q:\n%s", agent, words, row)
 		}
 	}
 }

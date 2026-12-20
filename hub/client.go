@@ -340,6 +340,18 @@ func (c *Client) EventsFold(ctx context.Context, after uint64, wait int, fold st
 	return c.call(ctx, "GET", fmt.Sprintf("/v1/events?after=%d&wait=%d&fold=%s", after, wait, fold), nil, nil)
 }
 
+func (c *Client) EventsSince(ctx context.Context, after uint64, wait int) (Reply, error) {
+	if after == 0 {
+		return c.EventsFold(ctx, after, wait, FoldActive)
+	}
+	rep, err := c.EventsFold(ctx, after, wait, FoldChanges)
+	var remote pool.RemoteError
+	if errors.As(err, &remote) && remote.StatusCode == 400 {
+		return c.EventsFold(ctx, after, wait, FoldActive)
+	}
+	return rep, err
+}
+
 func (c *Client) Command(ctx context.Context, cmd Command) (Reply, error) {
 	b, err := json.Marshal(cmd)
 	if err != nil {

@@ -36,11 +36,11 @@ func driverBuild(s *factory.State, project string) *frame.Driver {
 		return nil
 	}
 	control := filepath.Dir(project)
-	r, err := driver.ReadRuntime(control)
-	if err != nil {
+	r, ok := hostServe(project)
+	if !ok {
 		return nil
 	}
-	d := &frame.Driver{Version: r.Version, Commit: r.Commit, Modified: r.Modified, Running: r.Alive(), PID: r.PID,
+	d := &frame.Driver{Version: r.Version, Commit: r.Commit, Modified: r.Modified, Running: true, PID: r.PID,
 		Started: r.Started, State: frame.DriverUnknown, Build: r.Kind}
 	if r.ReloadHold != nil {
 		d.ReloadHold = r.ReloadHold.Describe()
@@ -136,6 +136,56 @@ func driverBuild(s *factory.State, project string) *frame.Driver {
 	return d
 }
 
+func hostServe(project string) (driver.Runtime, bool) {
+	serves, readable := driver.HostServes()
+	if !readable {
+		r, err := driver.ReadRuntime(filepath.Dir(project))
+		return r, err == nil && r.Alive()
+	}
+	own := filepath.Join(project, "runtime")
+	slices.SortStableFunc(serves, func(a, b driver.HostServe) int {
+		return cmp.Compare(boolRank(!driver.SameDir(a.Runtime, own)), boolRank(!driver.SameDir(b.Runtime, own)))
+	})
+	name := factoryName(project)
+	host, _ := os.Hostname()
+	for _, sv := range serves {
+		if !driver.SameDir(sv.Runtime, own) && (name == "" || factoryName(filepath.Dir(sv.Runtime)) != name) {
+			continue
+		}
+		r, err := driver.ReadRuntime(filepath.Dir(filepath.Dir(sv.Runtime)))
+		if err == nil && r.PID == sv.PID && r.Host == host {
+			return r, true
+		}
+	}
+	return driver.Runtime{}, false
+}
+
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func factoryName(project string) string {
+	cfg, err := readSettings(project)
+	if err != nil || cfg == nil {
+		return ""
+	}
+	return cfg.Name
+}
+
+func driverRole(fr frame.Frame, s *factory.State) string {
+	host, _ := os.Hostname()
+	switch {
+	case fr.Primary != nil && fr.Primary.Live && fr.Primary.Host == host:
+		return "primary"
+	case s != nil && host != "" && s.Drivers[host] != nil:
+		return "joined"
+	}
+	return "local"
+}
+
 func compareRelease(d *frame.Driver, c release.Check) {
 	if d == nil {
 		return
@@ -163,7 +213,7 @@ func refreshLatest(ctx context.Context, project string) {
 	if project == "" {
 		return
 	}
-	if r, err := driver.ReadRuntime(filepath.Dir(project)); err != nil || !r.Alive() {
+	if _, ok := hostServe(project); !ok {
 		return
 	}
 	release.NewSource().Cached(ctx, true, time.Now())

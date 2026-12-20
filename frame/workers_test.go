@@ -113,8 +113,8 @@ func TestAC1TheFrameCarriesTheWorkers(t *testing.T) {
 	s := workersState()
 	s.Blank = true
 	f := Build(s, Settings{Now: workersNow, Host: "nuc"})
-	if len(f.Workers) != 6 {
-		t.Fatalf("AC1: the frame carries %+v", f.Workers)
+	if len(f.Connections) != 6 {
+		t.Fatalf("AC1: the frame carries %+v", f.Connections)
 	}
 }
 

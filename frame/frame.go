@@ -55,19 +55,20 @@ type Frame struct {
 	// Flow is the open work against the applied [flow] open_limit and the
 	// deferred story files still waiting, oldest first; absent when no limit
 	// is applied and nothing waits.
-	Flow       *Flow                 `json:"flow,omitempty"`
-	Invalid    *InvalidPolicy        `json:"invalid,omitempty"`
-	Primary    *Primary              `json:"primary,omitempty"`
-	Hosts      []factory.HostLoad    `json:"hosts,omitempty"`
-	Workers    []Worker              `json:"workers,omitempty"`
-	FlowLimits []factory.FlowBreach  `json:"flow_limits,omitempty"`
-	Phases     *factory.Phases       `json:"phases,omitempty"`
-	Warnings   []Warning             `json:"warnings,omitempty"`
-	Checks     []factory.CheckRun    `json:"checks,omitempty"`
-	Stopped    *factory.StoppedSpell `json:"stopped,omitempty"`
-	Queues     []factory.Queue       `json:"queues,omitempty"`
-	Constraint *factory.Constraint   `json:"constraint,omitempty"`
-	Sections   map[string]any        `json:"-"`
+	Flow        *Flow                 `json:"flow,omitempty"`
+	Invalid     *InvalidPolicy        `json:"invalid,omitempty"`
+	Primary     *Primary              `json:"primary,omitempty"`
+	Hosts       []factory.HostLoad    `json:"hosts,omitempty"`
+	Workers     []factory.HostAgents  `json:"workers,omitempty"`
+	Connections []Worker              `json:"connections,omitempty"`
+	FlowLimits  []factory.FlowBreach  `json:"flow_limits,omitempty"`
+	Phases      *factory.Phases       `json:"phases,omitempty"`
+	Warnings    []Warning             `json:"warnings,omitempty"`
+	Checks      []factory.CheckRun    `json:"checks,omitempty"`
+	Stopped     *factory.StoppedSpell `json:"stopped,omitempty"`
+	Queues      []factory.Queue       `json:"queues,omitempty"`
+	Constraint  *factory.Constraint   `json:"constraint,omitempty"`
+	Sections    map[string]any        `json:"-"`
 }
 
 func HostsLine(hosts []factory.HostLoad) string {
@@ -335,6 +336,7 @@ type Driver struct {
 	Modified   bool   `json:"modified,omitempty"`
 	Running    bool   `json:"running"`
 	PID        int    `json:"pid,omitempty"`
+	Role       string `json:"role,omitempty"`
 	Started    string `json:"started,omitempty"`
 	Member     string `json:"member,omitempty"`
 	Main       string `json:"main,omitempty"` // the main tip compared
@@ -594,7 +596,8 @@ func Build(s *factory.State, set Settings) Frame {
 		Pending:     PendingOf(s, set.Now),
 		Primary:     PrimaryOf(s, set.Now),
 		Hosts:       s.Hosts(set.Now.UnixMilli()),
-		Workers:     WorkersOf(s, set.Now),
+		Workers:     s.WorkerAgents(set.Now.UnixMilli()),
+		Connections: WorkersOf(s, set.Now),
 		Stopped:     StoppedOf(s, set.Now),
 		Queues:      s.Queues(set.Now),
 	}
