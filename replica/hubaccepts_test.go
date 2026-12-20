@@ -37,13 +37,23 @@ func TestAC3TheDriverReadsWhetherTheHubAcceptsThePendingApply(t *testing.T) {
 }
 
 func TestAC3AHubThatAnswersWithAnErrorIsUnreachableNotAccepting(t *testing.T) {
+	for name, body := range map[string]string{
+		"with its command set":    `{"protocol":2,"commands":5,"error":"the hub is starting"}`,
+		"without its command set": `{"protocol":2,"error":"cannot read the pending owner"}`,
+		"with command set 0":      `{"protocol":2,"commands":0,"error":"the hub is starting"}`,
+	} {
+		t.Run(name, func(t *testing.T) { hubAnswering503(t, body) })
+	}
+}
+
+func hubAnswering503(t *testing.T, body string) {
 	h := newHostedHub(t)
 	handler := hub.NewHandler(h.f)
 	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" && r.URL.Path == hub.InfoPath {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = w.Write([]byte(`{"protocol":2,"commands":5,"error":"the hub is starting"}`))
+			_, _ = w.Write([]byte(body))
 			return
 		}
 		handler.ServeHTTP(w, r)
@@ -52,6 +62,6 @@ func TestAC3AHubThatAnswersWithAnErrorIsUnreachableNotAccepting(t *testing.T) {
 	h.url = failing.URL
 	nuc := h.host(t, "nuc")
 	if err := nuc.HubAccepts(hub.OpApplyPending); !errors.Is(err, ErrHubUnreachable) {
-		t.Fatalf("AC3: a hub answering 503 for %s: %v", hub.OpApplyPending, err)
+		t.Fatalf("AC3: a hub answering 503 %s for %s: %v", body, hub.OpApplyPending, err)
 	}
 }
