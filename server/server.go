@@ -71,6 +71,7 @@ type Config struct {
 	Version        string
 	Commit         string
 	LongPoll       time.Duration
+	HeadProbe      time.Duration
 	Clients        *auth.ClientFetcher
 
 	HTTP *http.Client // to the provider; nil for a default
@@ -374,6 +375,7 @@ func New(cfg Config) (_ *Server, err error) {
 	}
 	h := hub.Server{
 		Factory:    f,
+		Probe:      cfg.HeadProbe,
 		Auth:       authn,
 		Grants:     auth.FactoryGrants{Store: store, Factory: func() (string, error) { return pages.factory() }},
 		Members:    auth.Members{Store: store, Page: base + auth.InvitePath},
@@ -433,7 +435,7 @@ func New(cfg Config) (_ *Server, err error) {
 		}
 		f = claim.Factory()
 	}
-	reads := hub.Server{Factory: f, Changes: h.Changes}
+	reads := hub.Server{Factory: f, Changes: h.Changes, Probe: h.Probe}
 	ledger := func() (kernel.Authority, error) {
 		s, err := reads.Current()
 		if err != nil {
