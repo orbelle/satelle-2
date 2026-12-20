@@ -148,11 +148,14 @@ func controlLedger(repo string) (*factory.State, string, error) {
 // policy: every entry names a declared member and an existing checkout
 // directory. They are machine facts, not policy: reported, never counted.
 func localDiagnostics(repo string, p *policy.Policy) kernel.Diagnostics {
-	return append(memberDiagnostics(repo, p), hostDiagnostics(repo)...)
+	return append(memberDiagnostics(repo, p), hostDiagnostics(repo, p)...)
 }
 
-func hostDiagnostics(repo string) kernel.Diagnostics {
-	_, err := policy.LoadHostSettings(repo)
+func hostDiagnostics(repo string, p *policy.Policy) kernel.Diagnostics {
+	host, err := policy.LoadHostSettings(repo)
+	if err == nil && p != nil {
+		_, err = host.Driver.Sessions(p.Driver.MaxParallel)
+	}
 	if err == nil {
 		return nil
 	}
@@ -162,6 +165,9 @@ func hostDiagnostics(repo string) kernel.Diagnostics {
 	var de kernel.Diagnostic
 	if errors.As(err, &de) {
 		d.Location, d.Message = de.Location, de.Message
+	}
+	if d.Location == "driver.max_parallel" {
+		d.Suggestion = "set [driver] max_parallel to the policy's max_parallel or fewer (0 starts no session on this host), or remove the key"
 	}
 	return kernel.Diagnostics{d}
 }
