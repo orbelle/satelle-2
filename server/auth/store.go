@@ -181,6 +181,9 @@ type backend interface {
 	putInvitation(id string, inv Invitation) error
 	redeemInvitation(id, account string, now time.Time) (Binding, error)
 	unbind(principal string) (Binding, bool, error)
+	putNote(kind, key string, body []byte, expires, now time.Time) error
+	note(kind, key string, now time.Time, take bool) ([]byte, bool, error)
+	attempt(kind, source string, now time.Time, window time.Duration, max int) (bool, error)
 	close() error
 }
 
