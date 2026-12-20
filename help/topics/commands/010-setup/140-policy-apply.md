@@ -1,6 +1,6 @@
     satelle policy apply REV [--branch B] [--when-clear]
                                                    least role orchestrator (SATELLE_ITEM at its apply station); with
-                                                   no item, a person with role owner records REV (the branch tip).
+                                                   no item, least role owner (a person) records REV (the branch tip).
                                                    Once a workflow has an apply station, only an item there
                                                    applies, and only the revision its land station recorded.
                                                    Until the driver performs that station, role orchestrator (an
