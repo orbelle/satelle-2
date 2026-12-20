@@ -41,7 +41,7 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"doctor":   doctorCommand,
 		"help":     helpCommand, "version": versionCommand, "advisory": advisoryCommand, "policy": policyCommand, "principal": principalCommand,
 		"story":  func(args []string, g globals) error { return storyCommand(ctx, args, g) },
-		"member": memberCommand, "open": openCommand, "commit": commitCommand, "push": pushCommand, "done": doneCommand,
+		"member": memberCommand, "open": openCommand, "commit": commitCommand, "push": pushCommand, "done": doneCommand, "attach": attachCommand,
 		"serve": func(args []string, g globals) error { return serveCommand(ctx, args, g) },
 		"ask":   askCommand, "answer": answerCommand, "fault": faultCommand,
 		"park":      func(args []string, g globals) error { return parkCommand("park", args, g) },

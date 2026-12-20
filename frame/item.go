@@ -32,6 +32,7 @@ type Item struct {
 	Category      string                   `json:"category,omitempty"`
 	Tags          []string                 `json:"tags,omitempty"`
 	FollowUpOf    *Parent                  `json:"follow_up_of,omitempty"`
+	Superseding   string                   `json:"superseding"`
 	Risk          string                   `json:"risk,omitempty"`
 	Criteria      []factory.Criterion      `json:"criteria,omitempty"`
 	Revision      string                   `json:"revision,omitempty"`
@@ -45,6 +46,7 @@ type Item struct {
 	Hold          *ItemHold                `json:"hold"`
 	Gates         []ItemGate               `json:"gates"`
 	Presentations []Presentation           `json:"presentations"`
+	Transitions   []Transition             `json:"transitions"`
 	Unpresented   []ItemGate               `json:"unpresented"`
 	Requests      []ItemRequest            `json:"requests"`
 	Evidence      []ItemEvidence           `json:"evidence"`
@@ -57,6 +59,7 @@ type Item struct {
 	Digest        string                   `json:"digest,omitempty"`
 	V1            *V1History               `json:"v1,omitempty"`
 	Sessions      *factory.SessionUsage    `json:"sessions,omitempty"`
+	Records       []factory.Record         `json:"records,omitempty"`
 }
 
 type V1History struct {
@@ -152,10 +155,21 @@ type Wait struct {
 }
 
 type JudgeDigests struct {
-	Agent   string `json:"agent,omitempty"`
-	Prompt  string `json:"prompt"`
-	Context string `json:"context"`
-	Output  string `json:"output,omitempty"`
+	Agent    string            `json:"agent,omitempty"`
+	Family   string            `json:"family,omitempty"`
+	Result   string            `json:"result,omitempty"`
+	Findings []factory.Finding `json:"findings,omitempty"`
+	Prompt   string            `json:"prompt"`
+	Context  string            `json:"context"`
+	Output   string            `json:"output,omitempty"`
+}
+
+type Transition struct {
+	Seq     uint64 `json:"seq"`
+	Op      string `json:"op"`
+	Station string `json:"station"`
+	At      string `json:"at"`
+	By      string `json:"by"`
 }
 
 type ItemGate struct {
@@ -276,7 +290,7 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 	if it.Stubbed() {
 		st := it.Stub()
 		return Item{ID: st.ID, Kind: st.Kind, Title: st.Title, State: st.Finished, Station: st.Station, Route: []string{},
-			Gates: []ItemGate{}, Presentations: []Presentation{}, Unpresented: []ItemGate{}, Requests: []ItemRequest{},
+			Gates: []ItemGate{}, Presentations: []Presentation{}, Transitions: []Transition{}, Unpresented: []ItemGate{}, Requests: []ItemRequest{},
 			Evidence: []ItemEvidence{}, Held: "stub", Digest: it.HeldDigest()}, nil
 	}
 	if blob == nil {
@@ -289,9 +303,9 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 	v := Item{ID: it.ID, Kind: it.Kind, Title: cmp.Or(it.Fields["title"], it.Fields["intent"]),
 		Member: cmp.Or(it.Member, it.Repo), Workflow: it.Workflow, Station: it.Station, Route: []string{},
 		Intent: cmp.Or(it.Fields["intent"], it.Fields["description"]), Body: it.Fields["body"], Category: it.Category, Tags: it.Tags, Risk: it.Risk, Criteria: it.Criteria,
-		Revision: it.Revision, Gates: []ItemGate{}, Presentations: []Presentation{}, Unpresented: []ItemGate{}, Requests: []ItemRequest{},
+		Revision: it.Revision, Gates: []ItemGate{}, Presentations: []Presentation{}, Transitions: []Transition{}, Unpresented: []ItemGate{}, Requests: []ItemRequest{},
 		Evidence: []ItemEvidence{}, CarriedBy: s.TrainCarrying()[it.ID], FollowUpOf: ParentOf(s, it, now),
-		Sessions: s.SessionUsage(it.ID, now)}
+		Superseding: s.Superseding(it.ID), Sessions: s.SessionUsage(it.ID, now), Records: s.Records(it.ID)}
 	if s.Policy != nil {
 		v.Origin = s.Policy.Origins[v.Member]
 	}
@@ -337,6 +351,8 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 					_ = v.V1.Load(data)
 				}
 			}
+		case "item.place", factory.OpAdvance, factory.OpReturn:
+			v.Transitions = append(v.Transitions, Transition{Seq: e.Sequence, Op: e.Operation, Station: e.Station, At: e.At, By: e.Actor})
 		case factory.OpLaunch:
 			var l struct {
 				Session string
@@ -399,7 +415,8 @@ func gateOf(e factory.Event, r factory.CheckResult) ItemGate {
 		Revision: r.Revision, Base: r.Base, Round: r.Round, Presented: r.Presented, Cause: r.Cause, Reset: r.Reset,
 		Findings: findings, QueuedMS: r.QueuedMS, MS: r.MS, Output: r.Output}
 	for _, a := range r.Reviews {
-		g.Judges = append(g.Judges, JudgeDigests{Agent: a.Agent, Prompt: a.Prompt, Context: a.Context, Output: a.Output})
+		g.Judges = append(g.Judges, JudgeDigests{Agent: a.Agent, Family: a.Family, Result: a.Result, Findings: a.Findings,
+			Prompt: a.Prompt, Context: a.Context, Output: a.Output})
 	}
 	return g
 }

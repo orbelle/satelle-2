@@ -103,8 +103,12 @@ func AttentionOf(f Frame, now time.Time) []Attention {
 		if st.Unconfirmed == nil {
 			continue
 		}
+		cause := "raised by " + st.Unconfirmed.RaisedBy + ", waits unconfirmed in the inbox"
+		if st.Unconfirmed.PersonOnly() {
+			cause += " for a person: " + st.Unconfirmed.OverLimit
+		}
 		add(Attention{ID: st.ID, Kind: AttentionUnconfirmed, Since: st.Unconfirmed.At,
-			Cause:   "raised by " + st.Unconfirmed.RaisedBy + ", waits unconfirmed in the inbox",
+			Cause:   cause,
 			Command: "satelle story confirm " + st.ID})
 	}
 	return out

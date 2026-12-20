@@ -39,16 +39,17 @@ type DriverClaim struct {
 	Epoch   uint64        `json:"epoch,omitempty"`
 	Report  *DriverStatus `json:"report,omitempty"`
 
-	MaxParallel int  `json:"max_parallel,omitempty"`
+	MaxParallel *int `json:"max_parallel,omitempty"`
 	Ready       bool `json:"ready,omitempty"`
 }
 
 const DriverStatusEvery = time.Minute
 
 type DriverStatus struct {
-	Build  string          `json:"build,omitempty"`
-	Agents []ReportedAgent `json:"agents"`
-	At     int64           `json:"at,omitempty"`
+	Build   string          `json:"build,omitempty"`
+	Agents  []ReportedAgent `json:"agents"`
+	At      int64           `json:"at,omitempty"`
+	Stopped *StoppedSpell   `json:"stopped,omitempty"`
 }
 
 type ReportedAgent struct {

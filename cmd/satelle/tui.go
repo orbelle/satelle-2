@@ -6,6 +6,7 @@ import (
 	"flag"
 	"time"
 
+	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/hub"
@@ -60,7 +61,7 @@ func tuiCommand(ctx context.Context, a interface {
 			fr, err := monitorFrame(s, project, name)
 			fr.Member = member
 			if j, ok := a.(*joinedReader); ok {
-				fr.Hub = j.health()
+				j.observe(&fr)
 			}
 			return fr, err
 		}
@@ -96,13 +97,18 @@ type ledgerMark struct {
 	Sessions uint64
 	OK       bool
 	Since    string
+	Slow     int64
+	Stopped  string
 	Err      string
 }
 
 func (j *joinedReader) mark() ledgerMark {
 	at, err := j.Store.Head()
 	h := j.health()
-	m := ledgerMark{At: at, OK: h.OK, Since: h.UnreachableSince}
+	m := ledgerMark{At: at, OK: h.OK, Since: h.UnreachableSince, Slow: h.SlowMedianMS}
+	if sp := driver.StoppedSpellIn(j.runtime); sp != nil {
+		m.Stopped = sp.Line()
+	}
 	if j.Local != nil {
 		seen, obsErr := j.sessions.probe(factory.ObservationLogOf(j.Local.LedgerStore()))
 		m.Sessions, err = seen, errors.Join(err, obsErr)

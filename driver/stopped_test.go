@@ -1,0 +1,393 @@
+package driver
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/tui"
+)
+
+type fakeClock struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+func (c *fakeClock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.at }
+
+func (c *fakeClock) pass(d time.Duration) { c.mu.Lock(); c.at = c.at.Add(d); c.mu.Unlock() }
+
+func ownerRequestsFactory(t *testing.T) *factory.Factory {
+	t.Helper()
+	f, err := factory.InitOwned(testutil.TempDir(t), "demo", factory.Owner{Name: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := kernel.Process{}
+	p.Name = "demo"
+	p.Members = map[string]kernel.Member{"self": {}}
+	p.RequestDeclarations.Policies = map[string]struct {
+		Mode, Role string
+		Version    int
+	}{"person-act": {Mode: "person", Role: "owner", Version: 1}}
+	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
+		return p, "0123456789abcdef0123456789abcdef01234567", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func stoppedDriver(t *testing.T, f Ledger, probe func() error) (*Driver, *fakeClock, *bytes.Buffer) {
+	t.Helper()
+	control := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(control, ".satelle", "runtime"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clock := &fakeClock{at: time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)}
+	log := &bytes.Buffer{}
+	return &Driver{Control: control, Factory: f, Log: log, Clock: clock.now, Hub: probe}, clock, log
+}
+
+func stoppedRequests(t *testing.T, f *factory.Factory) []*factory.Item {
+	t.Helper()
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []*factory.Item
+	for _, it := range s.Items {
+		if it.Kind == factory.RequestKind && it.Andon != nil && strings.HasPrefix(it.Andon.Cause, factory.FactoryStoppedCause) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func spellEvents(t *testing.T, f *factory.Factory) []factory.Event {
+	t.Helper()
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []factory.Event
+	for _, e := range s.Events {
+		if e.Operation == factory.OpFactoryStopped {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func statusLines(t *testing.T, f *factory.Factory, d *Driver) string {
+	t.Helper()
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr := frame.Build(s, frame.Settings{Now: d.now()})
+	fr.Stopped = StoppedSpellIn(d.runtime())
+	return strings.Join(tui.Render(fr, tui.View{}, 200, 0), "\n")
+}
+
+func TestAC5AC1AC2AC4ADriverAgainstATimingOutHubShowsTheBannerRaisesOneRequestAndRecordsTheSpell(t *testing.T) {
+	f := ownerRequestsFactory(t)
+	var down atomic.Bool
+	down.Store(true)
+	var answered atomic.Int64
+	timeout := fmt.Errorf("%w: %w", hub.ErrUnreachable, context.DeadlineExceeded)
+	var clock *fakeClock
+	d, clock, log := stoppedDriver(t, f, func() error {
+		if down.Load() {
+			return timeout
+		}
+		answered.CompareAndSwap(0, clock.now().UnixMilli())
+		return nil
+	})
+	sweep := func(n int) {
+		for range n {
+			_ = d.Sweep(context.Background())
+			clock.pass(15 * time.Second)
+		}
+	}
+	sweep(8)
+	if StoppedSpellIn(d.runtime()) != nil {
+		t.Fatalf("AC1: the factory is shown stopped before the hub was silent for %s", StoppedHubSilence)
+	}
+	sweep(1)
+	sp := StoppedSpellIn(d.runtime())
+	if sp == nil || len(sp.Causes) != 1 || sp.Causes[0] != factory.StoppedHubSilent {
+		t.Fatalf("AC1: after the hub was silent for %s the spell is %+v", StoppedHubSilence, sp)
+	}
+	out := statusLines(t, f, d)
+	for _, want := range []string{"FACTORY STOPPED since " + sp.Since, "no hub command has succeeded", "stopped: 0 sessions, 0 reviews, 0 trains"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("AC1/AC5: status lacks %q:\n%s", want, out)
+		}
+	}
+	since, _ := time.Parse(time.RFC3339, sp.Since)
+	for clock.now().Sub(since) < StoppedRequestAfter-15*time.Second {
+		sweep(1)
+	}
+	if n := len(stoppedRequests(t, f)); n != 0 {
+		t.Fatalf("AC2: %d requests raised before the spell lasted %s", n, StoppedRequestAfter)
+	}
+	sweep(4)
+	reqs := stoppedRequests(t, f)
+	if len(reqs) != 1 {
+		t.Fatalf("AC2/AC5: %d requests raised after the spell lasted %s, want 1", len(reqs), StoppedRequestAfter)
+	}
+	req := reqs[0].Andon
+	if req.Role != factory.OwnerRole || req.Kind != "action" || req.Policy != "person-act" || !strings.Contains(req.Question, "no hub command has succeeded") {
+		t.Fatalf("AC2: the request is not an action for the owner with the reason: %+v", req)
+	}
+	if evidence := strings.Join(req.Evidence, "\n"); !strings.Contains(evidence, "hub median latency") || !strings.Contains(evidence, "re-claimed 0 times") {
+		t.Fatalf("AC2: the request lacks the evidence: %q", evidence)
+	}
+	sweep(10)
+	if n := len(stoppedRequests(t, f)); n != 1 {
+		t.Fatalf("AC2/AC5: %d requests for one spell, want 1", n)
+	}
+	down.Store(false)
+	for answered.Load() == 0 || clock.now().Sub(time.UnixMilli(answered.Load())) < StoppedClearAfter-15*time.Second {
+		sweep(1)
+	}
+	if StoppedSpellIn(d.runtime()) == nil {
+		t.Fatalf("AC4: the banner went before the condition was clear for %s", StoppedClearAfter)
+	}
+	if n := len(spellEvents(t, f)); n != 0 {
+		t.Fatalf("AC4: the spell was recorded before it ended (%d events)", n)
+	}
+	sweep(2)
+	if sp := StoppedSpellIn(d.runtime()); sp != nil {
+		t.Fatalf("AC4: the banner stays after the condition was clear for %s: %+v", StoppedClearAfter, sp)
+	}
+	if out := statusLines(t, f, d); strings.Contains(out, "FACTORY STOPPED") {
+		t.Fatalf("AC4: status still shows the banner:\n%s", out)
+	}
+	sweep(10)
+	events := spellEvents(t, f)
+	if len(events) != 1 {
+		t.Fatalf("AC4/AC5: the spell is recorded %d times, want once\n%s", len(events), log)
+	}
+	ev := events[0].Evidence
+	for _, want := range []string{`"since":"` + sp.Since + `"`, `"until":"`, `"causes":["` + factory.StoppedHubSilent + `"]`, `"request":"` + reqs[0].ID + `"`} {
+		if !strings.Contains(ev, want) {
+			t.Fatalf("AC4: the recorded spell lacks %s: %s", want, ev)
+		}
+	}
+	if again, err := f.RecordFactorySpell(factory.StoppedSpell{Since: sp.Since, Until: "later"}); again || err != nil {
+		t.Fatalf("AC4: the spell was recorded again: %v %v", again, err)
+	}
+}
+
+func TestAC1LeaseChurnAndASessionStoppedAtItsCachedExpiryStopTheFactoryWithWhatIsStopped(t *testing.T) {
+	d, clock, _ := stoppedDriver(t, ownerRequestsFactory(t), func() error { return nil })
+	for range StoppedChurnCount - 1 {
+		d.noteReclaim()
+		clock.pass(time.Minute)
+	}
+	d.watchStopped()
+	if sp := StoppedSpellIn(d.runtime()); sp != nil {
+		t.Fatalf("AC1: %d re-claims stop the factory: %+v", StoppedChurnCount-1, sp)
+	}
+	d.noteReclaim()
+	d.own = map[string]*owned{"sto_a": nil}
+	d.held = map[string]heldResults{"sto_b": {}}
+	d.training = true
+	d.watchStopped()
+	sp := StoppedSpellIn(d.runtime())
+	if sp == nil || sp.Causes[0] != factory.StoppedLeaseChurn || sp.Evidence.LeaseReclaims != StoppedChurnCount {
+		t.Fatalf("AC1: %d re-claims in %s do not stop the factory: %+v", StoppedChurnCount, StoppedChurnWindow, sp)
+	}
+	if sp.Stopped != (factory.StoppedWork{Sessions: 1, Reviews: 1, Trains: 1}) {
+		t.Fatalf("AC1: what is stopped is %+v", sp.Stopped)
+	}
+	if !strings.Contains(sp.Line(), "stopped: 1 session, 1 review, 1 train") || !strings.Contains(sp.Line(), "lost and re-claimed its lease 3 times") {
+		t.Fatalf("AC1: the banner reads %q", sp.Line())
+	}
+
+	e, _, _ := stoppedDriver(t, ownerRequestsFactory(t), func() error { return nil })
+	e.noteExpired("sto_c")
+	e.watchStopped()
+	sp = StoppedSpellIn(e.runtime())
+	if sp == nil || sp.Causes[0] != factory.StoppedSessionExpiry || !strings.Contains(sp.Reason, "sto_c") {
+		t.Fatalf("AC1: a session stopped at its cached lease expiry does not stop the factory: %+v", sp)
+	}
+}
+
+func TestAC3ASlowHubIsMeasuredAndReportedSlowNotOK(t *testing.T) {
+	var d *Driver
+	var clock *fakeClock
+	d, clock, _ = stoppedDriver(t, ownerRequestsFactory(t), func() error {
+		clock.pass(3 * time.Second)
+		return nil
+	})
+	for range 5 {
+		if ok, err := d.reachable(context.Background()); !ok || err != nil {
+			t.Fatalf("AC3: a slow hub that answers is unreachable: %v", err)
+		}
+		d.watchStopped()
+		clock.pass(5 * time.Second)
+	}
+	l, ok := HubLatencyIn(d.runtime())
+	if !ok || l.MedianMS != 3000 || !l.Slow() {
+		t.Fatalf("AC3: the hub's median latency is %+v", l)
+	}
+	if sp := StoppedSpellIn(d.runtime()); sp != nil {
+		t.Fatalf("AC3: a slow hub that answers stops the factory: %+v", sp)
+	}
+	fr := frame.Frame{Factory: "demo", Mode: "observe", View: "all", Hub: frame.Hub{OK: true, SlowMedianMS: l.MedianMS}}
+	header := tui.Render(fr, tui.View{}, 120, 0)[0]
+	if !strings.Contains(header, "hub slow 3s") || strings.Contains(header, "hub ok") {
+		t.Fatalf("AC3: the header reads %q", header)
+	}
+	fast := HubLatency{MedianMS: 1500, Samples: 4}
+	if fast.Slow() {
+		t.Fatal("AC3: a median under 2s is slow")
+	}
+}
+
+type slowLeaseLedger struct {
+	Ledger
+	clock *fakeClock
+}
+
+func (l slowLeaseLedger) ClaimDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error) {
+	l.clock.pass(3 * time.Second)
+	return l.Ledger.ClaimDriver(actor, c)
+}
+
+func (l slowLeaseLedger) RenewDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error) {
+	l.clock.pass(3 * time.Second)
+	return l.Ledger.RenewDriver(actor, c)
+}
+
+func TestAC3SlowLeaseClaimsAndRenewalsCountTheirRealDurationSoTheHubStaysSlow(t *testing.T) {
+	f := ownerRequestsFactory(t)
+	var d *Driver
+	var clock *fakeClock
+	d, clock, _ = stoppedDriver(t, f, func() error {
+		clock.pass(3 * time.Second)
+		return nil
+	})
+	d.Factory = slowLeaseLedger{Ledger: f, clock: clock}
+	d.AtEpoch = func(n uint64) Ledger { return f.AtDriverEpoch(n) }
+	d.Tick = time.Nanosecond
+	for range 4 {
+		if ok, err := d.reachable(context.Background()); !ok || err != nil {
+			t.Fatalf("AC3: a slow hub that answers is unreachable: %v", err)
+		}
+		s, err := f.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !d.lead(s) {
+			t.Fatal("AC3: the driver does not hold its lease")
+		}
+		d.watchStopped()
+		clock.pass(5 * time.Second)
+	}
+	l, ok := HubLatencyIn(d.runtime())
+	if !ok || l.Samples != 8 || l.MedianMS != 3000 || !l.Slow() {
+		t.Fatalf("AC3: lease claims and renewals pull the median down: %+v", l)
+	}
+}
+
+func TestAC4ASessionStoppedAtItsCachedExpiryClearsTwoMinutesAfterItAndIsRecordedOnce(t *testing.T) {
+	f := ownerRequestsFactory(t)
+	d, clock, log := stoppedDriver(t, f, func() error { return nil })
+	expiredAt := clock.now()
+	d.noteExpired("sto_c")
+	for clock.now().Sub(expiredAt) < StoppedClearAfter {
+		d.watchStopped()
+		if StoppedSpellIn(d.runtime()) == nil {
+			t.Fatalf("AC4: the banner went %s after the session expired, before the condition was clear for %s", clock.now().Sub(expiredAt), StoppedClearAfter)
+		}
+		clock.pass(15 * time.Second)
+	}
+	d.watchStopped()
+	if sp := StoppedSpellIn(d.runtime()); sp != nil {
+		t.Fatalf("AC4: the banner stays %s after the only session expiry: %+v", clock.now().Sub(expiredAt), sp)
+	}
+	for range 10 {
+		d.watchStopped()
+		clock.pass(15 * time.Second)
+	}
+	events := spellEvents(t, f)
+	if len(events) != 1 {
+		t.Fatalf("AC4: the spell is recorded %d times, want once\n%s", len(events), log)
+	}
+	until := rfc3339(expiredAt.Add(StoppedClearAfter))
+	for _, want := range []string{`"since":"` + rfc3339(expiredAt) + `"`, `"until":"` + until + `"`, `"causes":["` + factory.StoppedSessionExpiry + `"]`} {
+		if !strings.Contains(events[0].Evidence, want) {
+			t.Fatalf("AC4: the recorded spell lacks %s: %s", want, events[0].Evidence)
+		}
+	}
+}
+
+type timingOutLeaseLedger struct {
+	Ledger
+	clock *fakeClock
+	down  *atomic.Bool
+}
+
+func (l timingOutLeaseLedger) ClaimDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error) {
+	if l.down.Load() {
+		l.clock.pass(10 * time.Second)
+		return factory.DriverLease{}, fmt.Errorf("%w: %w", hub.ErrUnreachable, context.DeadlineExceeded)
+	}
+	return l.Ledger.ClaimDriver(actor, c)
+}
+
+func (l timingOutLeaseLedger) RenewDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error) {
+	if l.down.Load() {
+		l.clock.pass(10 * time.Second)
+		return factory.DriverLease{}, fmt.Errorf("%w: %w", hub.ErrUnreachable, context.DeadlineExceeded)
+	}
+	return l.Ledger.RenewDriver(actor, c)
+}
+
+func TestAC2TimedOutLeaseClaimsAndRenewalsCountTheirDurationInTheHubLatencyEvidence(t *testing.T) {
+	f := ownerRequestsFactory(t)
+	d, clock, _ := stoppedDriver(t, f, func() error { return nil })
+	var down atomic.Bool
+	d.Factory = timingOutLeaseLedger{Ledger: f, clock: clock, down: &down}
+	d.AtEpoch = func(n uint64) Ledger { return f.AtDriverEpoch(n) }
+	d.Tick = time.Nanosecond
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.lead(s) {
+		t.Fatal("AC2: the driver does not claim its lease")
+	}
+	down.Store(true)
+	time.Sleep(time.Millisecond)
+	if !d.lead(s) {
+		t.Fatal("AC2: a timed-out renewal drops the lease at once")
+	}
+	d.mu.Lock()
+	d.lease = nil
+	d.mu.Unlock()
+	if d.lead(s) {
+		t.Fatal("AC2: a timed-out claim leads")
+	}
+	d.watchStopped()
+	l, ok := HubLatencyIn(d.runtime())
+	if !ok || l.Samples != 3 || l.MedianMS != 10000 {
+		t.Fatalf("AC2: timed-out lease claims and renewals are missing from the hub latency evidence: %+v", l)
+	}
+}

@@ -150,8 +150,8 @@ func TestAC5StoryNewRefusesDependencyCycle(t *testing.T) {
 		t.Fatalf("want the cycle refused naming %s, got %v", first, err)
 	}
 	s, _ := f.Snapshot()
-	if s.OpenStories() != 1 || len(s.DependencyCycles()) != 0 {
-		t.Fatalf("open %d, cycles %v", s.OpenStories(), s.DependencyCycles())
+	if s.UnstartedStories() != 1 || len(s.DependencyCycles()) != 0 {
+		t.Fatalf("open %d, cycles %v", s.UnstartedStories(), s.DependencyCycles())
 	}
 }
 

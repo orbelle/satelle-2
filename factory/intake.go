@@ -65,7 +65,7 @@ type StoryFile struct {
 	Superseding string `toml:"-" json:",omitempty"`
 	FollowUpOf  string `toml:"-" json:",omitempty"`
 	Park        bool   `toml:"-" json:",omitempty"`
-	inboxWhy    string
+	overLimit   string
 	// Sections maps each ## section's field name to its text.
 	Sections map[string]string `toml:"-"`
 	Body     string            `toml:"-"`
@@ -589,11 +589,10 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 		return Result{}, fmt.Errorf("story: %w", err)
 	}
 	var r Result
-	var deferral *DeferredError
 	now := f.now().UnixMilli()
 	asked := st.FollowUpOf
 	err := f.update(func(s *State) error {
-		r, deferral, st.inboxWhy, st.FollowUpOf = Result{}, nil, "", asked
+		r, st.overLimit, st.FollowUpOf = Result{}, "", asked
 		if !s.Blank {
 			return errors.New("this ledger runs the v2 compiled substrate; story new needs a ledger created by satelle init")
 		}
@@ -656,21 +655,13 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 		if cycle := s.dependencyCycle("", names, st.Fields()); cycle != nil {
 			return cycleError(st.Source, cycle)
 		}
-		deferred, err := s.checkOpenLimit(actor, &st)
-		if err != nil {
+		if err := s.checkOpenLimit(actor, &st); err != nil {
 			return err
 		}
-		if deferred != nil {
-			// Committed: the deferral is recorded, and nothing is raised.
-			deferral = deferred
-			return nil
-		}
+		var err error
 		r, err = s.raiseStory(actor, st, workflow)
 		return err
 	})
-	if err == nil && deferral != nil {
-		return Result{}, deferral
-	}
 	return r, err
 }
 
@@ -711,15 +702,17 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 	if unconfirmed {
 		raised["unconfirmed"] = true
 	}
+	if st.overLimit != "" {
+		raised["over_limit"] = st.overLimit
+	}
 	s.record(actor, "story.new", id, "", mustJSON(raised))
 	if unconfirmed {
 		s.markUnconfirmed(actor, it)
+		it.Unconfirmed.OverLimit = st.overLimit
 	}
 	switch {
 	case st.State == StateDone:
 		markDone(s, actor, it, st.Revision)
-	case st.inboxWhy != "":
-		s.parkInbox(actor, it, st.inboxWhy)
 	case st.Park:
 		s.parkAtSubmission(actor, it)
 	case workflow != "":

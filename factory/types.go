@@ -91,8 +91,9 @@ type AppliedPolicy struct {
 	// harnesses already enforce, so a later apply does not ask for promotion
 	// evidence again (SPEC 10.2). Nil (applied before they were recorded)
 	// reads as observe for every harness.
-	Hooks    map[string]kernel.Hook `json:",omitempty"`
-	Families map[string]string      `json:",omitempty"`
+	Hooks     map[string]kernel.Hook     `json:",omitempty"`
+	Families  map[string]string          `json:",omitempty"`
+	Schedules map[string]kernel.Schedule `json:",omitempty"`
 }
 
 type State struct {
@@ -218,6 +219,7 @@ type Item struct {
 	Andon *Andon `json:",omitempty"`
 	// Train is set on a release train's candidate item (train.go).
 	Train *Train `json:",omitempty"`
+	Task  *Task  `json:",omitempty"`
 
 	stub   *Stub
 	digest string

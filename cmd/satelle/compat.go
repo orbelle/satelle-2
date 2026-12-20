@@ -18,6 +18,7 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/replica"
 )
@@ -127,7 +128,7 @@ func candidateEnv() []string {
 	for _, v := range os.Environ() {
 		name, _, _ := strings.Cut(v, "=")
 		switch name {
-		case "SATELLE_ITEM", "SATELLE_EPOCH", "SATELLE_SESSION":
+		case "SATELLE_ITEM", "SATELLE_EPOCH", "SATELLE_SESSION", hook.SessionDirEnv:
 			continue
 		}
 		env = append(env, v)

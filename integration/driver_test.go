@@ -36,6 +36,15 @@ const fakeAgent = `#!/bin/sh
 set -e
 dir=%s
 export FAKE_AGENT_DIR="$dir"
+if [ -n "${SATELLE_RECOVERY:-}" ]; then
+	printf '%%s' "$1" > "$dir/recovery-prompt-$SATELLE_SESSION.txt"
+	env | grep '^SATELLE_' | sort > "$dir/recovery-env-$SATELLE_SESSION"
+	"$SATELLE_BIN" serve --recovery "$SATELLE_RECOVERY" > "$dir/recovery-serve-$SATELLE_SESSION" 2>&1 || echo "exit $?" >> "$dir/recovery-serve-$SATELLE_SESSION"
+	echo "recovered $SATELLE_RECOVERY" >> "recovered-$SATELLE_RECOVERY.txt"
+	git add "recovered-$SATELLE_RECOVERY.txt"
+	git -c user.name=Fixture -c user.email=fixture@example.com -c commit.gpgsign=false commit -q -m "recover $SATELLE_RECOVERY"
+	exit 0
+fi
 # What the session was given (login-06 AC5, AC6): its environment, its
 # arguments, and the bearer file it names with that file's mode.
 env > "$dir/env-$SATELLE_ITEM-$SATELLE_EPOCH"
@@ -56,6 +65,10 @@ if [ -f "$prev" ]; then
 	mv "$dir/.watched-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/watched-$SATELLE_ITEM-$SATELLE_EPOCH"
 fi
 printf '%%s' "$1" > "$dir/prompt-$SATELLE_ITEM-$SATELLE_EPOCH.txt"
+if [ -n "${SATELLE_SESSION_DIR:-}" ] && [ -d "$SATELLE_SESSION_DIR" ]; then
+	ls -A "$SATELLE_SESSION_DIR" > "$dir/sessiondir-$SATELLE_ITEM-$SATELLE_EPOCH"
+	echo "written by epoch $SATELLE_EPOCH" > "$SATELLE_SESSION_DIR/agent-note"
+fi
 behaviour=$(cat "$dir/behaviour-$SATELLE_ITEM" 2>/dev/null || echo work)
 # Unavailable services print before anything else: quota (exit 75 with a
 # SATELLE-WAIT first line, its reset from reset-<item>) and expired (a
@@ -449,11 +462,7 @@ func (x *driverFixture) until(t *testing.T, n int, done func(*factory.State) boo
 			return s, log.String()
 		}
 	}
-	logs, _ := filepath.Glob(filepath.Join(x.project, "runtime", "logs", "*.log"))
-	for _, p := range logs {
-		b, _ := os.ReadFile(p)
-		fmt.Fprintf(&log, "--- %s\n%s", filepath.Base(p), b)
-	}
+	log.WriteString(sessionLogsText(filepath.Join(x.project, "runtime")))
 	t.Fatalf("not reached after %d sweeps:\n%s", n, log.String())
 	return nil, ""
 }
@@ -633,7 +642,7 @@ func TestServeRunsStoriesInParallel(t *testing.T) {
 		if len(l) != 1 || l[0].Worktree != filepath.Join(x.wtRoot, id) {
 			t.Fatalf("%s launches: %+v\n%s", id, l, log)
 		}
-		if out, err := os.ReadFile(filepath.Join(x.project, "runtime", "logs", id+"-1.log")); err != nil || strings.Contains(string(out), "no peer") {
+		if out, err := sessionLogText(t, x.project, id, 1); err != nil || strings.Contains(out, "no peer") {
 			t.Fatalf("%s did not run beside the other: %s %v", id, out, err)
 		}
 	}
@@ -732,7 +741,7 @@ func TestServeRedispatchesALapsedLeaseThenHolds(t *testing.T) {
 	}
 	n := len(s.Events)
 	x.serve(t, "--tick", "100ms")
-	if after := snapshotOf(t, x.project); len(after.Events) != n {
+	if after := snapshotOf(t, x.project); slices.ContainsFunc(after.Events[n:], func(e factory.Event) bool { return e.Operation != factory.OpSessionLogStored }) {
 		t.Fatalf("a held story was dispatched again: %+v", after.Events[n:])
 	}
 	var fr frame.Frame

@@ -241,6 +241,11 @@ func (s *Store) RecordStoryFileRemoved(id, path string) error {
 	return err
 }
 
+func (s *Store) RecordSessionLog(id string, l factory.SessionLog) error {
+	_, err := s.driveItem(hub.OpSessionLogStored, id, hub.Act{SessionLog: &l})
+	return err
+}
+
 func (s *Store) RecordPullRequest(id string, pr factory.PullRequest) error {
 	_, err := s.driveItem(hub.OpPullRequest, id, hub.Act{PullRequest: &pr})
 	return err
@@ -359,4 +364,14 @@ func (s *Store) Reach() error {
 		return nil
 	}
 	return err
+}
+
+func (s *Store) RaiseFactoryStopped(sp factory.StoppedSpell) (string, bool, error) {
+	r, err := s.drive(hub.OpFactoryStopped, "", 0, hub.Act{Spell: &sp})
+	return r.ID, r.Wrote, err
+}
+
+func (s *Store) RecordFactorySpell(sp factory.StoppedSpell) (bool, error) {
+	r, err := s.drive(hub.OpFactorySpell, "", 0, hub.Act{Spell: &sp})
+	return r.Wrote, err
 }
