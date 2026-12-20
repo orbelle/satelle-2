@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"slices"
@@ -47,7 +48,9 @@ func (s *SignIn) leaseToken(w http.ResponseWriter, form map[string][]string) {
 	case get("requested_token_type") != "" && get("requested_token_type") != AccessTokenType:
 		tokenError(w, http.StatusBadRequest, "invalid_request", "requested_token_type must be "+AccessTokenType)
 		return
-	case get("resource") != "" && get("resource") != s.Resource():
+	}
+	at, ok := s.served(cmp.Or(get("resource"), s.Resource()))
+	if !ok {
 		tokenError(w, http.StatusBadRequest, "invalid_target", "resource must be "+s.Resource())
 		return
 	}
@@ -70,7 +73,7 @@ func (s *SignIn) leaseToken(w http.ResponseWriter, form map[string][]string) {
 		refuse("only the driver's device grant is exchanged for a lease credential")
 		return
 	}
-	lease, now, why, err := s.leaseRefusal(d.Principal, principal, item, epoch)
+	lease, now, why, err := at.leaseRefusal(d.Principal, principal, item, epoch)
 	if err != nil {
 		s.logf("lease credential failed: %v", err)
 		tokenError(w, http.StatusInternalServerError, "server_error", "")
@@ -98,7 +101,7 @@ func (s *SignIn) leaseToken(w http.ResponseWriter, form map[string][]string) {
 // for item at epoch ("" when it may): driver must hold role driver, and the
 // item's lease must be live at epoch, owned by principal and dispatched by
 // driver. It returns the lease and the hub's clock when it may.
-func (s *SignIn) leaseRefusal(driver, principal, item string, epoch uint64) (*factory.Lease, time.Time, string, error) {
+func (s Served) leaseRefusal(driver, principal, item string, epoch uint64) (*factory.Lease, time.Time, string, error) {
 	if s.Lease == nil || s.Ledger == nil {
 		return nil, time.Time{}, "this hub mints no lease credentials", nil
 	}

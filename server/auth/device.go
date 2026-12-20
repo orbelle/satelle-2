@@ -130,7 +130,7 @@ func (s *SignIn) DeviceAuthorization(w http.ResponseWriter, r *http.Request) {
 	case form.Get("client_id") != CLIClientID:
 		tokenError(w, http.StatusBadRequest, "invalid_client", "unknown client_id")
 		return
-	case form.Get("resource") != s.Resource():
+	case !s.servesResource(form.Get("resource")):
 		tokenError(w, http.StatusBadRequest, "invalid_target", "resource must be "+s.Resource())
 		return
 	case principal != "" && !principalName.MatchString(principal):
@@ -366,6 +366,9 @@ func (s *SignIn) Device(w http.ResponseWriter, r *http.Request) {
 func (s *SignIn) mayApprove(approver, target string) error {
 	if target == approver {
 		return nil
+	}
+	if s.ApproveAgent != nil {
+		return s.ApproveAgent(approver, target)
 	}
 	if s.Ledger == nil {
 		return errors.New("no ledger to check the principal")

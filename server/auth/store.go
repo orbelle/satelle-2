@@ -445,33 +445,57 @@ func (s *Store) AuthenticateScoped(bearer string) (string, *hub.Scope, error) {
 // token record, the kind of the grant behind the bearer (person, device or
 // lease), so the hub never looks the kind up again after authenticating.
 func (s *Store) AuthenticateKind(bearer string) (string, string, *hub.Scope, error) {
+	_, principal, kind, scope, err := s.authenticateKind(bearer)
+	return principal, kind, scope, err
+}
+
+// AuthenticateApprover is AuthenticateKind that also returns, for a device
+// grant, the principal its approving account is bound to now ("" when it
+// is bound to none), so that a hub of several factories checks the
+// approval against the factory the bearer is presented to (sto_5a4b199a).
+func (s *Store) AuthenticateApprover(bearer string) (principal, kind string, scope *hub.Scope, approver string, err error) {
+	g, principal, kind, scope, err := s.authenticateKind(bearer)
+	if err != nil || kind != KindDevice {
+		return principal, kind, scope, "", err
+	}
+	b, ok, err := s.Binding(g.Account)
+	if err != nil {
+		return "", "", nil, "", fmt.Errorf("read binding: %w", err)
+	}
+	if ok {
+		approver = b.Principal
+	}
+	return principal, kind, scope, approver, nil
+}
+
+func (s *Store) authenticateKind(bearer string) (Grant, string, string, *hub.Scope, error) {
 	g, err := s.grant(bucketTokens, AccessPrefix, bearer)
 	if err != nil {
-		return "", "", nil, err
+		return g, "", "", nil, err
 	}
 	if g.Kind == KindLease {
 		if g.Principal == "" || g.Item == "" || g.Epoch == 0 || !validKey(g.Parent) {
-			return "", "", nil, hub.ErrUnauthenticated
+			return g, "", "", nil, hub.ErrUnauthenticated
 		}
 		// The device grant it was minted from must still be live: revoking
 		// the driver's grant ends its sessions' credentials at once.
 		d, ok, err := s.b.grant(bucketTokens, g.Parent)
 		if err != nil {
-			return "", "", nil, fmt.Errorf("read parent grant: %w", err)
+			return g, "", "", nil, fmt.Errorf("read parent grant: %w", err)
 		}
 		if !ok || d.Kind != KindDevice || !s.now().Before(d.Expires) {
-			return "", "", nil, hub.ErrUnauthenticated
+			return g, "", "", nil, hub.ErrUnauthenticated
 		}
-		return g.Principal, KindLease, &hub.Scope{Item: g.Item, Epoch: g.Epoch}, nil
+		return g, g.Principal, KindLease, &hub.Scope{Item: g.Item, Epoch: g.Epoch}, nil
 	}
 	if g.Kind == "" || g.Kind == KindMCP {
-		return "", "", nil, hub.ErrUnauthenticated
+		return g, "", "", nil, hub.ErrUnauthenticated
 	}
 	if err := s.live(g); err != nil {
-		return "", "", nil, err
+		return g, "", "", nil, err
 	}
 	principal, err := s.principal(g)
-	return principal, g.Kind, nil, err
+	return g, principal, g.Kind, nil, err
 }
 
 func (s *Store) AuthenticateGrant(bearer string) (hub.SeedGrant, error) {

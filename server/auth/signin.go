@@ -137,6 +137,17 @@ type SignIn struct {
 	DeviceInterval time.Duration
 	Clients        *ClientFetcher
 	Factories      func(account string) ([]string, error)
+	// Resources, when set, serves the resource of each other factory of a
+	// hub of several factories (<base>/f/<factory>/v1, sto_5a4b199a): its
+	// sign-in, device and lease requests are accepted and checked against
+	// that factory's ledger. nil serves Resource() only.
+	Resources func(resource string) (Served, bool)
+	// ApproveAgent, when set, decides an approval of a device for an agent
+	// principal on a hub of several factories: nil when some factory holds
+	// target as an agent principal and approver with role owner. A device
+	// request names no factory, so the grant is checked again against each
+	// factory it is presented to. nil checks Ledger.
+	ApproveAgent func(approver, target string) error
 }
 
 type flow struct {

@@ -38,6 +38,21 @@ type Metrics struct {
 	commit     *histogram
 	stateBytes atomic.Int64
 	polls      atomic.Int64
+	heaps      sync.Map // factory hub ID -> int64 bytes
+}
+
+// SetFactoryHeap records the heap a factory's chain took when this process
+// loaded it (its CachedLedger, LedgerView and story index), measured as the
+// live heap after a collection before and after the load (sto_5a4b199a).
+func (m *Metrics) SetFactoryHeap(factory string, bytes int64) { m.heaps.Store(factory, max(bytes, 0)) }
+
+// FactoryHeap is the heap SetFactoryHeap recorded for factory.
+func (m *Metrics) FactoryHeap(factory string) (int64, bool) {
+	v, ok := m.heaps.Load(factory)
+	if !ok {
+		return 0, false
+	}
+	return v.(int64), true
 }
 
 func New(logger *log.Logger, debug bool, slow, warn time.Duration) *Metrics {
@@ -114,6 +129,15 @@ func (m *Metrics) Write(w io.Writer) {
 	fmt.Fprintln(w, "# HELP satelle_long_polls_open Long polls (GET /v1/events with wait) open now.")
 	fmt.Fprintln(w, "# TYPE satelle_long_polls_open gauge")
 	fmt.Fprintf(w, "satelle_long_polls_open %d\n", m.polls.Load())
+	var heaps []string
+	m.heaps.Range(func(k, _ any) bool { heaps = append(heaps, k.(string)); return true })
+	slices.Sort(heaps)
+	fmt.Fprintln(w, "# HELP satelle_factory_heap_bytes Live heap a factory's chain took when this process loaded it, by factory.")
+	fmt.Fprintln(w, "# TYPE satelle_factory_heap_bytes gauge")
+	for _, f := range heaps {
+		n, _ := m.FactoryHeap(f)
+		fmt.Fprintf(w, "satelle_factory_heap_bytes{factory=\"%s\"} %d\n", escape(f), n)
+	}
 	samples := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}, {Name: "/sched/pauses/total/gc:seconds"}}
 	metrics.Read(samples)
 	fmt.Fprintln(w, "# HELP satelle_go_heap_bytes Bytes of live and not yet swept heap objects.")

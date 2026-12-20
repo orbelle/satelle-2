@@ -559,6 +559,7 @@ one and the `SATELLE_SERVER_*` setting that replaces it.
 | `SATELLE_SERVER_OIDC_CLIENT_SECRET` | **Secret** | That client's secret |
 | `SATELLE_SERVER_OIDC_NAMESPACE` | Setting | Name of the provider instance accounts are keyed under (`clerk` for the hosted deployment); never change it on a volume, since accounts and bindings are keyed under it |
 | `SATELLE_SERVER_OWNER_EMAIL`, `SATELLE_SERVER_OWNER_PRINCIPAL` | Setting | The first sign-in with this verified email binds to this principal (owner claim; on an empty volume, the pending owner who seeds or inits it). Required on an empty volume and while no owner is bound; never read for binding once an owner is bound |
+| `SATELLE_SERVER_DEFAULT_FACTORY` | Setting (optional) | The hub ID of the factory the bare `/v1/` serves when the database holds several factory ledgers; unset, the oldest. A hub ID that is no factory of the database stops satelle-server, naming the setting. Every factory is served at `/f/<factory>/v1/` whatever it is |
 | `SATELLE_SERVER_FACTORY` | Setting (optional; set it on a hosted deployment) | The factory's slug, which names it in `/f/<slug>`: 1 to 63 lower-case letters, digits and hyphens; any other value stops satelle-server, naming the setting. Unset, the slug is the applied policy's name (lower-cased, every other character replaced by `-`, at most 63), so renaming the policy moves every link; a hosted deployment therefore sets it, and the slug never moves when a policy is renamed |
 | `SATELLE_SERVER_MCP_ORIGINS` | Setting (optional) | Origins besides `<base>` whose browser pages may call `/mcp`, separated by commas or spaces; each is checked like `SATELLE_SERVER_BASE_URL` and a malformed one stops satelle-server. Unset, only `<base>` and requests without an `Origin` (non-browser clients) are allowed |
 | `SATELLE_SERVER_DATABASE_URL` | **Secret** (optional) | A Postgres connection URL (`postgres://USER:PASSWORD@HOST:PORT/DB`). When set, the sign-in records live in that database instead of `/data/auth/`, and the factory's ledger too (see "The ledger in Postgres"). Unset, satelle-server uses `/data/auth/` and the volume's ledger exactly as before. Its password never appears in a log line or error |
@@ -640,8 +641,32 @@ volume for the record of the factory:
   the start says so in the log. With both empty, the pending owner's
   `POST /v1/init` creates the factory in Postgres; `satelle hub seed` is
   refused (409), since a seed is imported into the database, not unpacked on
-  the volume. A database holding more than one factory is refused at start
-  until factories are addressed by path.
+  the volume.
+- **Several factories in one database** (sto_5a4b199a). A database holding
+  more than one factory ledger is served whole: the default factory (the
+  oldest, or the hub ID `SATELLE_SERVER_DEFAULT_FACTORY` names) keeps the
+  bare `/v1/` and the deployment's resource `<base>/v1`, so a
+  single-factory deployment and its hosts change nothing; every factory,
+  the default included, is also served at `/f/<factory>/v1/`, where
+  `<factory>` is its hub ID or the slug of its name. A host of another
+  factory uses the hub URL `<base>/f/<factory>` (the same URL as its
+  pages), and signs in to that resource, `<base>/f/<factory>/v1`, whose
+  metadata is at `/.well-known/oauth-protected-resource/f/<factory>/v1`.
+  Only the default factory is loaded at start; each other factory's store,
+  cached ledger, ledger view and story index are built on the first
+  request that names it, and the live heap that load took is published as
+  `satelle_factory_heap_bytes{factory="<hub ID>"}` (a chain of 28,293
+  events took 53 MB, about 1.9 KB an event). Each factory has its own
+  advisory locks, head and cache: a command for one never waits on another.
+  Sign-in accounts and bindings are shared by every factory of the
+  database, so a principal name means the same person in each; a bearer
+  acts on a factory only as a principal of that factory's ledger, and a
+  device grant for an agent principal acts on a factory only while the
+  person who approved it holds role owner there. `/v1/grants` and
+  `/v1/members` of a factory list only its own principals, and
+  `satelle hub members rm` is refused (a binding serves every factory).
+  With several factories, `/f` lists every factory the account is a
+  member of, loading each.
 - **Commands.** Each command is a compare-and-append on the factory's head:
   satelle-server runs the kernel's transaction on the full state (every event
   included) and, in one Postgres transaction, inserts the new events after

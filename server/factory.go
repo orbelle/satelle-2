@@ -188,18 +188,36 @@ func (p *factoryPages) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := web.FactoriesView{SignedIn: true}
-	principal, ok, err := p.member(account, s)
+	link, ok, err := p.linkOf(account, slug, s)
 	if err != nil {
 		p.unavailable(w, err)
 		return
 	}
 	if ok {
-		f := frame.Build(s, frame.Settings{Now: time.Now()})
-		view.Principal = principal
-		view.Factories = []web.FactoryLink{{Slug: slug, Href: web.FactoryPath(slug), Principal: principal,
-			Roles: roles(s.Authority[principal]), Counts: web.Badges(f.Counts)}}
+		view.Principal = link.Principal
+		view.Factories = []web.FactoryLink{link}
 	}
 	web.Factories(w, http.StatusOK, view)
+}
+
+// link is the factory's entry on the account's factory list; false when the
+// account is no member of it or it awaits its owner or a policy.
+func (p *factoryPages) link(account string) (web.FactoryLink, bool, error) {
+	slug, s, cause, err := p.resolve()
+	if err != nil || cause != "" {
+		return web.FactoryLink{}, false, err
+	}
+	return p.linkOf(account, slug, s)
+}
+
+func (p *factoryPages) linkOf(account, slug string, s *factory.State) (web.FactoryLink, bool, error) {
+	principal, ok, err := p.member(account, s)
+	if err != nil || !ok {
+		return web.FactoryLink{}, false, err
+	}
+	f := frame.Build(s, frame.Settings{Now: time.Now()})
+	return web.FactoryLink{Slug: slug, Href: web.FactoryPath(slug), Principal: principal,
+		Roles: roles(s.Authority[principal]), Counts: web.Badges(f.Counts)}, true, nil
 }
 
 func roles(p kernel.Principal) string {
