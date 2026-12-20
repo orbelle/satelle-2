@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -21,12 +22,14 @@ type DriverReport struct {
 	Version      string `json:",omitempty"`
 	Commit       string `json:",omitempty"`
 	MaxParallel  int
-	MaxReviewers int            `json:",omitempty"`
-	Ready        bool           `json:",omitempty"`
-	Admission    *HostAdmission `json:",omitempty"`
-	Pending      uint64         `json:",omitempty"`
-	Checking     []string       `json:",omitempty"`
-	Pressure     *Pressure      `json:",omitempty"`
+	MaxReviewers int             `json:",omitempty"`
+	Ready        bool            `json:",omitempty"`
+	Admission    *HostAdmission  `json:",omitempty"`
+	Pending      uint64          `json:",omitempty"`
+	Checking     []string        `json:",omitempty"`
+	Pressure     *Pressure       `json:",omitempty"`
+	Agents       []ReportedAgent `json:",omitempty"`
+	Programs     map[string]bool `json:",omitempty"`
 	At           int64
 }
 
@@ -80,7 +83,18 @@ type HostLoad struct {
 	Ready       bool      `json:"ready,omitempty"`
 	Pressure    *Pressure `json:"pressure,omitempty"`
 
-	Admission *HostAdmission `json:"admission,omitempty"`
+	Admission *HostAdmission  `json:"admission,omitempty"`
+	Programs  map[string]bool `json:"programs,omitempty"`
+}
+
+func (h HostLoad) Lacks(needs []string) []string {
+	var out []string
+	for _, program := range needs {
+		if !h.Programs[program] {
+			out = append(out, program)
+		}
+	}
+	return out
 }
 
 func (h HostLoad) OverLimit() (HostPressure, bool) {
@@ -126,7 +140,14 @@ func (r *DriverReport) live(now int64) bool {
 func (s *State) ReportDue(host string, c DriverClaim, now int64) bool {
 	r := s.Drivers[host]
 	return r == nil || c.MaxParallel == nil || r.MaxParallel != *c.MaxParallel || r.MaxReviewers != c.MaxReviewers || r.Ready != c.Ready || r.Admission.shape() != c.Admission.shape() ||
-		r.Pending != c.Pending || !slices.Equal(r.Checking, c.Checking) || r.Version != c.Version || r.Commit != c.Commit || now-r.At >= HostReportEvery.Milliseconds()
+		r.Pending != c.Pending || !slices.Equal(r.Checking, c.Checking) || r.Version != c.Version || r.Commit != c.Commit || !SameAgents(r.Agents, c.HostAgents) || !maps.Equal(r.Programs, c.Programs) || now-r.At >= HostReportEvery.Milliseconds()
+}
+
+func SameAgents(a, b []ReportedAgent) bool {
+	return slices.EqualFunc(a, b, func(x, y ReportedAgent) bool {
+		return x.Agent == y.Agent && x.Availability == y.Availability && x.Until == y.Until && x.Cause == y.Cause &&
+			slices.Equal(x.InsteadOf, y.InsteadOf) && slices.Equal(x.Items, y.Items) && x.Spend == y.Spend && x.Recovering == y.Recovering
+	})
 }
 
 func (s *State) HostRunsInFlight(now int64) []string {
@@ -171,7 +192,7 @@ func (s *State) Hosts(now int64) []HostLoad {
 		if !r.live(now) {
 			continue
 		}
-		out = append(out, HostLoad{Host: host, MaxParallel: r.MaxParallel, Ready: r.Ready, Admission: r.Admission, Pressure: r.Pressure,
+		out = append(out, HostLoad{Host: host, MaxParallel: r.MaxParallel, Ready: r.Ready, Admission: r.Admission, Pressure: r.Pressure, Programs: r.Programs,
 			Primary: s.DriverLease.Live(now) && s.DriverLease.Host == host})
 	}
 	for _, it := range s.Items {
@@ -183,6 +204,21 @@ func (s *State) Hosts(now int64) []HostLoad {
 			if out[i].Host == host {
 				out[i].Running++
 			}
+		}
+	}
+	return out
+}
+
+type HostAgents struct {
+	Host   string          `json:"host"`
+	Agents []ReportedAgent `json:"agents"`
+}
+
+func (s *State) WorkerAgents(now int64) []HostAgents {
+	var out []HostAgents
+	for _, host := range slices.Sorted(maps.Keys(s.Drivers)) {
+		if r := s.Drivers[host]; r.live(now) && len(r.Agents) > 0 {
+			out = append(out, HostAgents{Host: host, Agents: slices.Clone(r.Agents)})
 		}
 	}
 	return out
@@ -211,7 +247,7 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 			admission = c.Admission
 		}
 		r := &DriverReport{Host: c.Host, Holder: actor, Version: c.Version, Commit: c.Commit, MaxParallel: limit, MaxReviewers: c.MaxReviewers, Ready: c.Ready, Admission: admission,
-			Pending: c.Pending, Checking: slices.Clone(c.Checking), Pressure: c.Pressure, At: f.now().UnixMilli()}
+			Pending: c.Pending, Checking: slices.Clone(c.Checking), Pressure: c.Pressure, Agents: slices.Clone(c.HostAgents), Programs: maps.Clone(c.Programs), At: f.now().UnixMilli()}
 		if s.Drivers == nil {
 			s.Drivers = map[string]*DriverReport{}
 		}
@@ -226,10 +262,44 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		if c.Pressure != nil {
 			evidence["pressure"] = c.Pressure
 		}
+		if len(c.Programs) > 0 {
+			evidence["programs"] = c.Programs
+		}
 		if c.MaxReviewers > 0 {
 			evidence["max_reviewers"] = c.MaxReviewers
+		}
+		if len(c.HostAgents) > 0 {
+			evidence["agents"] = c.HostAgents
 		}
 		s.record(actor, OpDriverReport, DriverLeaseSubject, "", mustJSON(evidence))
 		return nil
 	})
+}
+
+func Capable(hosts []HostLoad, needs []string) []HostLoad {
+	if len(needs) == 0 {
+		return hosts
+	}
+	var out []HostLoad
+	for _, h := range hosts {
+		if len(h.Lacks(needs)) == 0 {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func NoHostHasProgramsCause(member string, needs []string, joined []HostLoad) string {
+	if len(needs) == 0 || len(Capable(joined, needs)) > 0 {
+		return ""
+	}
+	var lacking []string
+	for _, h := range joined {
+		lacking = append(lacking, fmt.Sprintf("host %s lacks %s", h.Host, strings.Join(h.Lacks(needs), ", ")))
+	}
+	if len(lacking) == 0 {
+		lacking = []string{"no host has reported"}
+	}
+	return fmt.Sprintf("no joined host has every program member %s needs (%s): %s; a host claims the story once the program is on its satelle serve's PATH",
+		member, strings.Join(needs, ", "), strings.Join(lacking, "; "))
 }

@@ -59,6 +59,7 @@ type Frame struct {
 	Invalid    *InvalidPolicy        `json:"invalid,omitempty"`
 	Primary    *Primary              `json:"primary,omitempty"`
 	Hosts      []factory.HostLoad    `json:"hosts,omitempty"`
+	Workers    []factory.HostAgents  `json:"workers,omitempty"`
 	FlowLimits []factory.FlowBreach  `json:"flow_limits,omitempty"`
 	Phases     *factory.Phases       `json:"phases,omitempty"`
 	Warnings   []Warning             `json:"warnings,omitempty"`
@@ -187,6 +188,7 @@ func (p *InvalidPolicy) Lines() []string {
 type Pending struct {
 	Revision string   `json:"revision"`
 	Via      string   `json:"via,omitempty"`
+	Items    []string `json:"items,omitempty"`
 	By       string   `json:"by"`
 	Since    string   `json:"since"`
 	Waited   string   `json:"waited"`
@@ -207,7 +209,7 @@ func PendingOf(s *factory.State, now time.Time) *Pending {
 	if waits == nil {
 		waits = []string{}
 	}
-	return &Pending{Revision: p.Revision, Via: p.Via, By: p.By, Since: time.UnixMilli(p.Since).UTC().Format(time.RFC3339),
+	return &Pending{Revision: p.Revision, Via: p.Via, Items: p.Items, By: p.By, Since: time.UnixMilli(p.Since).UTC().Format(time.RFC3339),
 		Waited: p.Waited(now).String(), Waits: waits, Paused: true, Overdue: p.Overdue,
 		Scoped: p.Scoped, Stations: p.Stations, Gates: p.Gates}
 }
@@ -216,6 +218,9 @@ func (p Pending) Lines(width int) []string {
 	via, overdue := "", ""
 	if p.Via != "" {
 		via = " via " + p.Via
+	}
+	if len(p.Items) != 0 {
+		via += " carrying " + strings.Join(p.Items, ", ")
 	}
 	if p.Overdue {
 		overdue = ", overdue (andon raised)"
@@ -334,6 +339,7 @@ type Driver struct {
 	Modified   bool   `json:"modified,omitempty"`
 	Running    bool   `json:"running"`
 	PID        int    `json:"pid,omitempty"`
+	Role       string `json:"role,omitempty"`
 	Started    string `json:"started,omitempty"`
 	Member     string `json:"member,omitempty"`
 	Main       string `json:"main,omitempty"` // the main tip compared
@@ -593,6 +599,7 @@ func Build(s *factory.State, set Settings) Frame {
 		Pending:     PendingOf(s, set.Now),
 		Primary:     PrimaryOf(s, set.Now),
 		Hosts:       s.Hosts(set.Now.UnixMilli()),
+		Workers:     s.WorkerAgents(set.Now.UnixMilli()),
 		Stopped:     StoppedOf(s, set.Now),
 		Queues:      s.Queues(set.Now),
 	}

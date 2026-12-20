@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -19,7 +21,37 @@ const expiriesMigration = `CREATE TABLE hub_lease_expiries (
 		PRIMARY KEY (factory, subject)
 	);`
 
+var expiryCacheAge = 2 * time.Second
+
+type expiryCache struct {
+	mu   sync.Mutex
+	rows factory.Expiries
+	at   time.Time
+}
+
 func (s *Store) LoadExpiries() (factory.Expiries, error) {
+	s.expiries.mu.Lock()
+	defer s.expiries.mu.Unlock()
+	if s.expiries.rows != nil && time.Since(s.expiries.at) < expiryCacheAge {
+		return s.expiries.rows, nil
+	}
+	x, err := s.queryExpiries()
+	if err != nil {
+		return nil, err
+	}
+	s.expiries.rows, s.expiries.at = x, time.Now()
+	return x, nil
+}
+
+func (s *Store) remember(rows []factory.Expiry) {
+	s.expiries.mu.Lock()
+	defer s.expiries.mu.Unlock()
+	if s.expiries.rows != nil {
+		s.expiries.rows = s.expiries.rows.Put(rows)
+	}
+}
+
+func (s *Store) queryExpiries() (factory.Expiries, error) {
 	x := factory.Expiries{}
 	id, err := s.ready()
 	if errors.Is(err, ErrNoLedger) {
@@ -92,5 +124,6 @@ func (s *Store) PutExpiries(expected factory.Head, rows []factory.Expiry) error 
 	if err := tx.Commit(c); err != nil {
 		return s.db.fail("renew a lease of "+id, err)
 	}
+	s.remember(rows)
 	return nil
 }

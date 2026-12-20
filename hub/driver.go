@@ -11,7 +11,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-const CommandSet = 5
+const CommandSet = 6
 
 const (
 	OpDriverHold         = "driver.hold"
@@ -35,6 +35,7 @@ const (
 	OpApplyOverdue       = "policy.apply-overdue"
 	OpApplyDrop          = "policy.apply-drop"
 	OpApplyPending       = "policy.apply-pending"
+	OpApplyTip           = "policy.apply-tip"
 	OpStoryFileRemoved   = factory.OpStoryFileRemoved
 	OpSessionLogStored   = factory.OpSessionLogStored
 	OpDriverUpdated      = factory.OpDriverUpdated
@@ -53,7 +54,7 @@ const (
 
 var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
 	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
-	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpApplyPending, OpStoryFileRemoved, OpSessionLogStored,
+	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpApplyPending, OpApplyTip, OpStoryFileRemoved, OpSessionLogStored,
 	OpDriverUpdated, OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest, OpFlowLimit, OpCheckRun,
 	OpFactoryStopped, OpFactorySpell, OpDependencies}
 
@@ -88,6 +89,7 @@ type Act struct {
 	Failure      *factory.ImprovementFailure      `json:"failure,omitempty"`
 	PullRequest  *factory.PullRequest             `json:"pull_request,omitempty"`
 	Usage        *factory.Usage                   `json:"usage,omitempty"`
+	Items        []string                         `json:"items,omitempty"`
 	Ended        *factory.Ended                   `json:"ended,omitempty"`
 	Spell        *factory.StoppedSpell            `json:"spell,omitempty"`
 	CheckRun     *factory.CheckRun                `json:"check_run,omitempty"`
@@ -118,6 +120,15 @@ func (c Command) applyPending(f factory.Factory) (r Result, err error) {
 	if r.Refused = refusedPending(err); r.Refused != nil {
 		return r, nil
 	}
+	r.Applied = &report
+	return r, err
+}
+
+func (c Command) applyTip(f factory.Factory, a Act) (r Result, err error) {
+	if c.Tree == "" {
+		return r, fmt.Errorf("%s: the apply of main's tip from a joined driver needs the policy tree it uploaded", c.Op)
+	}
+	report, err := f.RecordTipApplyTree(a.Items, c.Tree, uploadedPolicy(f, c.checkout, c))
 	r.Applied = &report
 	return r, err
 }
@@ -168,6 +179,9 @@ func Declare(results []factory.CheckResult, declared map[string]kernel.Unavailab
 }
 
 func (c Command) needs() int {
+	if c.Op == OpApplyTip {
+		return 6
+	}
 	if c.Op == OpApplyPending {
 		return 5
 	}
@@ -292,6 +306,8 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 		err = f.DropPendingApply(a.Seq, a.Cause)
 	case OpApplyPending:
 		return c.applyPending(f)
+	case OpApplyTip:
+		return c.applyTip(f, a)
 	case OpFactoryStopped, OpFactorySpell:
 		if a.Spell == nil {
 			return r, fmt.Errorf("%s: missing spell", c.Op)
@@ -367,7 +383,7 @@ func (c Command) driverFence(s *factory.State, actor string, now time.Time) erro
 	}
 	it := s.Items[c.Item]
 	switch c.Op {
-	case OpApplyOverdue, OpApplyDrop, OpApplyPending, OpDriverUpdated, OpCheckRun, OpFactoryStopped, OpFactorySpell:
+	case OpApplyOverdue, OpApplyDrop, OpApplyPending, OpApplyTip, OpDriverUpdated, OpCheckRun, OpFactoryStopped, OpFactorySpell:
 		return nil
 	case OpRecovered, OpProbeUnavailable:
 		if it == nil {
