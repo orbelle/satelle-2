@@ -164,6 +164,9 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 	if _, ok := s.PresentedRevision(it.ID); ok {
 		return fmt.Sprintf("%s presented %s at %s and waits for its gates", it.ID, short(it.Git.Presented.Revision), it.Station)
 	}
+	if c := it.CannotOn(it.Station, s.claimHost()); c != nil && !interactive {
+		return fmt.Sprintf("%s was returned at %s by host %s, which cannot do its work (%s); another host may claim it", it.ID, it.Station, c.Host, c.Reason)
+	}
 	st, ok := s.stationOf(it)
 	switch {
 	case !ok:
@@ -307,6 +310,7 @@ func cloneItem(it *Item) *Item {
 		c.Run = &r
 	}
 	c.Superseded = slices.Clone(it.Superseded)
+	c.Cannot = slices.Clone(it.Cannot)
 	c.Fields = maps.Clone(it.Fields)
 	c.Train = it.Train.clone()
 	return &c

@@ -418,6 +418,7 @@ func (b Brief) Compose() (string, kernel.Start) {
 		line("2. \"$SATELLE_BIN\" attach NAME --file F for each record (F outside the checkout, or - for standard input).")
 		line("3. \"$SATELLE_BIN\" done (presents the attached records, no revision, and returns at once; the gates run after it, not in this session). Then end the session.")
 		line("$SATELLE_BIN is the satelle that drives this session (also first on PATH); another satelle on the host may be a different version.")
+		line(CannotLine)
 		line("Do not commit, push, merge or open pull requests. If Satelle itself is in the way, say so in your last message and end without done.")
 	} else {
 		line("1. Make the change in the worktree and stage it with git add.")
@@ -425,12 +426,15 @@ func (b Brief) Compose() (string, kernel.Start) {
 		line("3. \"$SATELLE_BIN\" push (pushes story/%s, and only it).", it.ID)
 		line("4. \"$SATELLE_BIN\" done (presents the pushed HEAD and returns at once; the gates run after it, not in this session). Then end the session.")
 		line("$SATELLE_BIN is the satelle that drives this session (also first on PATH); another satelle on the host may be a different version.")
+		line(CannotLine)
 		line("Do not push any other branch, merge, or open pull requests; never push main. If Satelle itself is in the way, say so in your last message and end without done.")
 	}
 	out := w.String()
 	start.Finish(len(out))
 	return out, start
 }
+
+const CannotLine = "If this host cannot do the story's work (a program, credential or access it lacks), end the session with \"$SATELLE_BIN\" done --cannot REASON: the story goes back to its station's queue with the reason, and this host is not offered it there again."
 
 func ordinal(n int) string {
 	suffix := "th"
