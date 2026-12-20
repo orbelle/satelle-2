@@ -312,7 +312,7 @@ func cmpCandidate(id string) string {
 	return " and the fault on " + id
 }
 
-func (d *Driver) actor() string { return "satelle" }
+func (d *Driver) actor() string { return cmp.Or(d.Actor, "satelle") }
 
 // window is the health window in progress (nil when none).
 func (d *Driver) window() *health {
