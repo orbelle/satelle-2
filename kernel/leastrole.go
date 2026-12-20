@@ -233,9 +233,9 @@ func hasFlagValue(args []string, flag string) bool {
 			continue
 		}
 		if strings.Contains(a, "=") {
-			return value != ""
+			return strings.TrimSpace(value) != ""
 		}
-		return i+1 < len(args) && args[i+1] != "" && !strings.HasPrefix(args[i+1], "-")
+		return i+1 < len(args) && strings.TrimSpace(args[i+1]) != "" && !strings.HasPrefix(args[i+1], "-")
 	}
 	return false
 }
@@ -312,6 +312,21 @@ func PersonGuard(guards []Guard, inv Invocation) (Guard, bool) {
 		return Guard{}, false
 	}
 	return g, true
+}
+
+func (p Process) PersonPattern(pattern string) bool {
+	_, ok := PersonGuard(p.Guards(), ParseInvocation(strings.Fields(pattern)))
+	return ok
+}
+
+func (p Process) WithoutPersonPatterns(patterns []string) []string {
+	var out []string
+	for _, cmd := range patterns {
+		if !p.PersonPattern(cmd) {
+			out = append(out, cmd)
+		}
+	}
+	return out
 }
 
 func (g Guard) Patterns() []string {
@@ -410,7 +425,7 @@ func (f Flow) Route() []string {
 func (p Process) ReleaseSteps() []string {
 	var out []string
 	add := func(cmd string) {
-		if !slices.Contains(out, cmd) && NeverListMatch("`"+cmd+"`") == "" {
+		if !slices.Contains(out, cmd) && NeverListMatch("`"+cmd+"`") == "" && !p.PersonPattern(cmd) {
 			out = append(out, cmd)
 		}
 	}

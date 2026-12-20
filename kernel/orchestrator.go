@@ -52,7 +52,7 @@ func (p Process) orchestratorOrigins() string {
 
 func (p Process) orchestratorGeneratedAllow() []string {
 	out := []string{
-		"Run the satelle commands an operator may run outside a lease, in the control checkout: `satelle status`, `satelle show *`, `satelle story list`, `satelle story new *`, `satelle sync`, `satelle validate`, `satelle park *` and `satelle unpark *`.",
+		"Run the satelle commands an operator may run outside a lease, in the control checkout: " + quoted(p.WithoutPersonPatterns([]string{"satelle status", "satelle show *", "satelle story list", "satelle story new *", "satelle sync", "satelle validate", "satelle park *", "satelle unpark *"})) + ".",
 		"Manage the driver only through `satelle service status`, `satelle service restart` and `satelle serve --drain`.",
 		"Start, read, wait on and stop only the terminals and processes this orchestrator session or satelle serve started, never anyone else's: `hc run *`, `hc read *`, `hc wait *`, `hc kill *` and `hc rm *` of its own child terminals, and the reviewer and worker sessions it launched.",
 		"Create branches and push them, never main: `git switch -c *`, `git checkout -b *` and `git push -u origin *` where the branch is not main or master.",

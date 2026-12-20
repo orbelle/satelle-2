@@ -30,6 +30,24 @@ func TestAC4LeastRolesComeFromThePolicyAndOnlyRise(t *testing.T) {
 	}
 }
 
+func TestAC4CommandsRaisedToOwnerLeaveTheGeneratedAllow(t *testing.T) {
+	p := Process{}
+	p.Orchestrator.LeastRoles = map[string]string{"land": RoleOwner, "park": RoleOwner, "unpark": RoleOwner, "story new": RoleOwner}
+	rules := strings.Join(p.OrchestratorAllowRules("claude"), "\n")
+	prose := strings.Join(p.OrchestratorAllowProse(), "\n")
+	for _, cmd := range []string{"satelle land *", "satelle park *", "satelle unpark *", "satelle story new *"} {
+		if strings.Contains(rules, cmd) || strings.Contains(prose, "`"+cmd+"`") {
+			t.Errorf("AC4: %s, raised to owner, stays on the generated allow:\n%s\n%s", cmd, rules, prose)
+		}
+		if !p.PersonPattern(cmd) {
+			t.Errorf("AC4: %s, raised to owner, is not a person's pattern", cmd)
+		}
+	}
+	if !strings.Contains(prose, "`satelle status`") || (Process{}).PersonPattern("satelle land *") {
+		t.Fatalf("AC4: the unraised commands left the generated allow:\n%s", prose)
+	}
+}
+
 func TestAC5ALeastRoleIsReadAsTheShellAndTheCLIReadTheCommand(t *testing.T) {
 	for command, want := range map[string]string{
 		"satelle policy apply --cancel":                            RoleOwner,
@@ -46,6 +64,9 @@ func TestAC5ALeastRoleIsReadAsTheShellAndTheCLIReadTheCommand(t *testing.T) {
 		"satelle story cancel sto_1 --why x --landed-at=abc":       RoleOrchestrator,
 		"satelle story cancel sto_1 --why 'a --superseded-by b'":   RoleOwner,
 		"satelle story cancel sto_1 --why x --superseded-by":       RoleOwner,
+		"satelle story cancel sto_1 --why x --superseded-by '   '": RoleOwner,
+		"satelle story cancel sto_1 --why x --superseded-by='  '":  RoleOwner,
+		"satelle story cancel sto_1 --why x --landed-at ' '":       RoleOwner,
 		"satelle story cancel sto_1 -- --superseded-by sto_2":      RoleOwner,
 		"/usr/bin/satelle story close sto_1":                       RoleOwner,
 		`satelle 'story' close sto_1`:                              RoleOwner,

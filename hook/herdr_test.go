@@ -356,7 +356,7 @@ func TestAC4APolicyApplyChangesTheNextOrchestratorSessionsAllowList(t *testing.T
 		files["workflows/release.toml"] = replaced(t, files["workflows/release.toml"],
 			`publish = { action = "run", command = "publish", rounds = 2, next = "done" }`,
 			`publish = { action = "run", command = "announce", rounds = 2, next = "done" }`)
-		files["satelle.toml"] = append(files["satelle.toml"], []byte("\n[orchestrator.least_roles]\n\"story confirm\" = \"owner\"\n")...)
+		files["satelle.toml"] = append(files["satelle.toml"], []byte("\n[orchestrator.least_roles]\n\"story confirm\" = \"owner\"\nland = \"owner\"\npark = \"owner\"\nunpark = \"owner\"\n\"story new\" = \"owner\"\n")...)
 	})
 	if !slices.Contains(before, "satelle story confirm *") {
 		t.Fatalf("AC4: the first revision's least role orchestrator command is missing: %v", before)
@@ -367,8 +367,32 @@ func TestAC4APolicyApplyChangesTheNextOrchestratorSessionsAllowList(t *testing.T
 	if !slices.Contains(after, "sh */announce.sh *") || slices.Contains(after, "sh */publish.sh * *") {
 		t.Fatalf("AC4: the next session's allow list does not match the changed release workflow: %v", after)
 	}
-	if slices.Contains(after, "satelle story confirm *") {
-		t.Fatalf("AC4: the next session's allow list keeps a command the applied policy raised to owner: %v", after)
+	for _, raised := range []string{"satelle story confirm *", "satelle land *", "satelle park *", "satelle unpark *", "satelle story new *"} {
+		if !slices.Contains(before, raised) {
+			t.Fatalf("AC4: the first revision's allow list lacks %s: %v", raised, before)
+		}
+		if slices.Contains(after, raised) {
+			t.Errorf("AC4: the next session's allow list keeps %s, which the applied policy raised to owner: %v", raised, after)
+		}
+	}
+	p, err := policy.Load(x.root, x.rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settingsPath, err := OrchestratorSettings(x.root, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settingsAllow := strings.Join(readSettingsFile(t, settingsPath).AutoMode.Allow, "\n")
+	for _, raised := range []string{"`satelle land *`", "`satelle park *`", "`satelle unpark *`", "`satelle story new *`", "`satelle story confirm *`"} {
+		if strings.Contains(settingsAllow, raised) {
+			t.Errorf("AC4: the auto-mode allow keeps %s, which the applied policy raised to owner:\n%s", raised, settingsAllow)
+		}
+	}
+	for _, cmd := range []string{"satelle land cnd_1", "satelle park sto_1 --why x", "satelle unpark sto_1", "satelle story new --title x"} {
+		if d := x.decision(env, "orch-2", cmd); d != "" {
+			t.Errorf("AC4: %q, raised to owner by the applied policy, decided %q", cmd, d)
+		}
 	}
 	if d := x.decision(env, "orch-2", "satelle story confirm sto_1"); d != "" {
 		t.Fatalf("AC4: story confirm, raised to owner by the applied policy, decided %q", d)
@@ -378,13 +402,6 @@ func TestAC4APolicyApplyChangesTheNextOrchestratorSessionsAllowList(t *testing.T
 	}
 	if got := x.exports("t1w9")[OrchestratorRevisionEnv]; got != x.rev {
 		t.Fatalf("AC4: the next session names revision %s, not the applied %s", got, x.rev)
-	}
-	p, err := policy.Load(x.root, x.rev)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := OrchestratorSettings(x.root, p); err != nil {
-		t.Fatal(err)
 	}
 	if state, _ := OrchestratorState(x.root, p); state != SettingsCurrent {
 		t.Fatalf("AC4: the regenerated settings are %s", state)
@@ -425,6 +442,10 @@ func TestAC5APersonsCommandIsNotOnTheAllowListAndIsNamedForTheOwner(t *testing.T
 		"satelle story cancel sto_1 --why dup",
 		"satelle story cancel sto_1 --why 'a --superseded-by b'",
 		"satelle story cancel sto_1 --why dup --superseded-by",
+		"satelle story cancel sto_1 --why dup --superseded-by '   '",
+		"satelle story cancel sto_1 --why dup --superseded-by='   '",
+		"satelle story cancel sto_1 --why dup --landed-at '   '",
+		"hc exec --on omarchy-agents satelle story cancel sto_1 --why dup --superseded-by '   '",
 		"satelle story cancel sto_1 --why dup # --superseded-by sto_2",
 		`satelle sto""ry close sto_1`,
 		"satelle story stale keep --why old sto_1",

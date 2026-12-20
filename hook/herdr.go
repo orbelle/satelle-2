@@ -55,7 +55,7 @@ func OrchestratorTokenPath(runtime, principal string) string {
 func OrchestratorAllowList(p *policy.Policy, hosts []string, self, principal string) []string {
 	var out []string
 	add := func(cmd string) {
-		if cmd != "" && !slices.Contains(out, cmd) && kernel.NeverDenies(cmd) == "" {
+		if cmd != "" && !slices.Contains(out, cmd) && kernel.NeverDenies(cmd) == "" && !p.PersonPattern(cmd) {
 			out = append(out, cmd)
 		}
 	}
