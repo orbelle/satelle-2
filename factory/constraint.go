@@ -168,6 +168,24 @@ func (s *State) primaryHost(now time.Time) string {
 	return ""
 }
 
+func (s *State) gateStationRunner(workflow, station, primary string, now time.Time) string {
+	if s.Policy == nil {
+		return primary
+	}
+	proc := kernel.Process{GateDeclarations: kernel.GateDeclarations{Gates: s.Policy.Gates},
+		Repository: kernel.Repository{Driver: kernel.Driver{GateHosts: s.Policy.GateHosts}}}
+	hosts, named := proc.StationGateHosts(s.Policy.Workflows[workflow].Stations[station])
+	if !named {
+		return primary
+	}
+	for _, h := range hosts {
+		if r := s.Drivers[h]; r != nil && r.live(now.UnixMilli()) {
+			return h
+		}
+	}
+	return primary
+}
+
 func (s *State) stationCapacity(q Queue, now time.Time) int {
 	switch q.StationKind {
 	case StationPerformer:
@@ -305,14 +323,6 @@ func (s *State) Queues(now time.Time) []Queue {
 		}
 		get(queueKey{QueueStation, r.workflow, r.station, "", ""}).busy += d
 	}
-	lastRunHost := map[[2]string]string{}
-	lastRunAt := map[[2]string]time.Time{}
-	for _, r := range runs {
-		k := [2]string{r.workflow, r.station}
-		if r.host != "" && !r.to.Before(lastRunAt[k]) {
-			lastRunHost[k], lastRunAt[k] = r.host, r.to
-		}
-	}
 	primary := s.primaryHost(now)
 	var out []Queue
 	for _, k := range slices.SortedFunc(maps.Keys(at), func(a, b queueKey) int {
@@ -331,7 +341,7 @@ func (s *State) Queues(now time.Time) []Queue {
 				case StationReview:
 					q.RunsOn = primary
 				case StationGate:
-					q.RunsOn = cmp.Or(lastRunHost[[2]string{q.Workflow, q.Station}], primary)
+					q.RunsOn = s.gateStationRunner(q.Workflow, q.Station, primary, now)
 				}
 			}
 			capacity = s.stationCapacity(*q, now)

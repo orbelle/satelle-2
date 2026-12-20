@@ -270,6 +270,10 @@ func TestShowJSONIsTheFrameItemTheWebShowsAC1(t *testing.T) {
 	if want.Lease != nil {
 		want.Lease.Live = got.Lease.Live
 	}
+	if n := len(want.StationTimes) - 1; n >= 0 && len(got.StationTimes) == n+1 && want.StationTimes[n].Station == want.Station {
+		open, live := &want.StationTimes[n], got.StationTimes[n]
+		open.Waited, open.WaitSeconds, open.Worked, open.WorkSeconds = live.Waited, live.WaitSeconds, live.Worked, live.WorkSeconds
+	}
 	a, _ := json.Marshal(got)
 	b, _ := json.Marshal(want)
 	if !bytes.Equal(a, b) || got.Version != 1 || got.Presentations == nil || got.Requests == nil {

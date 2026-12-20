@@ -595,7 +595,8 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
 			Kinds: kinds, Members: members, Origins: origins, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
 			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc), Families: agentFamilies(proc),
-			Commands: memberCommands(proc.Members), Previous: rep.Previous, Kept: touched.kept, Schedules: proc.Schedules}
+			Commands: memberCommands(proc.Members), Previous: rep.Previous, Kept: touched.kept, Schedules: proc.Schedules,
+			GateHosts: proc.Driver.GateHosts}
 		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
 		s.Policy.Jidoka.Correction = proc.Jidoka.Correction

@@ -98,6 +98,7 @@ type AppliedPolicy struct {
 	Previous  string                       `json:",omitempty"`
 	Kept      []string                     `json:",omitempty"`
 	Schedules map[string]kernel.Schedule   `json:",omitempty"`
+	GateHosts map[string][]string          `json:",omitempty"`
 }
 
 type State struct {

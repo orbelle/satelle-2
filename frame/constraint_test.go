@@ -330,8 +330,38 @@ func TestAC1AGateStationsCapacityIsItsGateResourcesSlots(t *testing.T) {
 	if nuc := queueOf(t, qs, factory.QueueStation, "unit", "nuc"); nuc.InUse != 0.04 || nuc.StationKind != factory.StationGate {
 		t.Errorf("AC1: unit on nuc ran 2h01m of its 2 go-test slots: %+v", nuc)
 	}
-	if all := queueOf(t, qs, factory.QueueStation, "unit", ""); all.InUse != 0.04 || all.RunsOn != "nuc" {
-		t.Errorf("AC1: unit runs on one host at a time, last nuc, and ran 2h01m of its 2 go-test slots: %+v", all)
+	s.Policy.GateHosts = map[string][]string{"go-test": {"nuc"}}
+	if all := queueOf(t, s.Queues(constraintNow), factory.QueueStation, "unit", ""); all.InUse != 0.04 || all.RunsOn != "nuc" {
+		t.Errorf("AC1: unit runs on its gate host nuc alone and ran 2h01m of its 2 go-test slots: %+v", all)
+	}
+}
+
+func TestAC3AnUnroutedGateStationWaitsOnTheCurrentPrimaryNotTheHostThatLastRanIt(t *testing.T) {
+	s := constraintFixture(true)
+	s.DriverLease = &factory.DriverLease{Host: "home", Until: constraintNow.Add(time.Minute).UnixMilli()}
+	s.Drivers["nuc"].Admission = limitedAt(80, 0)
+	l := constraintLedger{s}
+	l.story("sto_u", 3)
+	l.event(2, "", factory.OpAdvance, "sto_u", "unit", "{}")
+	unit := queueOf(t, s.Queues(constraintNow), factory.QueueStation, "unit", "")
+	if unit.RunsOn != "home" {
+		t.Errorf("AC3: unit has no gate_hosts, so it runs on primary home though nuc ran it last: %+v", unit)
+	}
+	gateOnly := []factory.Queue{unit}
+	if c := factory.ConstraintOf(gateOnly, s.Hosts(constraintNow.UnixMilli())); c.Kind == factory.ConstraintHost {
+		t.Errorf("AC3: standby nuc over its limit is not the constraint for unit work waiting on primary home: %+v", c)
+	}
+	s.Drivers["home"].Admission = limitedAt(70, 0)
+	if c := factory.ConstraintOf(gateOnly, s.Hosts(constraintNow.UnixMilli())); c.Kind != factory.ConstraintHost || c.Host != "home" {
+		t.Errorf("AC3: primary home over its limit while unit work waits on it: %+v", c)
+	}
+	s.Policy.GateHosts = map[string][]string{"go-test": {"gatebox", "nuc"}}
+	if unit := queueOf(t, s.Queues(constraintNow), factory.QueueStation, "unit", ""); unit.RunsOn != "nuc" {
+		t.Errorf("AC3: unit routed to gate hosts gatebox and nuc runs on nuc, the first live one: %+v", unit)
+	}
+	s.Drivers["nuc"].At = constraintNow.Add(-time.Hour).UnixMilli()
+	if unit := queueOf(t, s.Queues(constraintNow), factory.QueueStation, "unit", ""); unit.RunsOn != "home" {
+		t.Errorf("AC3: with no gate host live, the primary runs unit: %+v", unit)
 	}
 }
 
