@@ -52,8 +52,11 @@ func TestAC1OneServeHoldsTheDriverLeaseRecordingItsBuild(t *testing.T) {
 		claims[0]["host"] != "machine-a" || claims[0]["subject"] != DriverLeaseSubject {
 		t.Fatalf("AC1: driver.claim events %v", claims)
 	}
-	if len(renewals) != 1 || renewals[0]["version"] != "2.0.2" || renewals[0]["commit"] != "def456" {
+	if len(renewals) != 0 {
 		t.Fatalf("AC1: driver.renew events %v", renewals)
+	}
+	if x, err := f.Expiries(); err != nil || x[DriverLeaseSubject].Version != "2.0.2" || x[DriverLeaseSubject].Commit != "def456" {
+		t.Fatalf("AC1: the renewal's expiry row %+v %v", x, err)
 	}
 	s, _ := f.Snapshot()
 	if s.DriverLease.Version != "2.0.2" || s.DriverLease.Commit != "def456" || s.DriverLease.Epoch != 1 {
@@ -192,12 +195,11 @@ func TestAC2TheDriverLeaseKeepsTheDriversLastReport(t *testing.T) {
 	if l.Report == nil || l.Report.At != at.UnixMilli() || len(l.Report.Agents) != 1 || l.Version != "2.1.1" {
 		t.Fatalf("AC2: a renewal's report: %+v", l)
 	}
-	renewals := driverEvents(t, f, OpDriverRenew)
-	if _, ok := renewals[0]["report"]; ok || len(renewals) != 2 {
-		t.Fatalf("AC2: a renewal without a report recorded one: %v", renewals)
+	if renewals := driverEvents(t, f, OpDriverRenew); len(renewals) != 0 {
+		t.Fatalf("AC2: a renewal chained an event: %v", renewals)
 	}
-	if r, ok := renewals[1]["report"].(map[string]any); !ok || r["build"] != "release" || r["at"] != float64(at.UnixMilli()) {
-		t.Fatalf("AC2: the renewal does not record its report: %v", renewals[1])
+	if s, err := f.Snapshot(); err != nil || s.DriverLease.Report == nil || s.DriverLease.Report.Build != "release" || s.DriverLease.Report.At != at.UnixMilli() {
+		t.Fatalf("AC2: the renewal does not keep its report: %+v %v", s.DriverLease, err)
 	}
 	if err := f.ReleaseDriver("m1", DriverClaim{Host: "machine-a", Epoch: 1}); err != nil {
 		t.Fatal(err)

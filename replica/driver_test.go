@@ -179,7 +179,7 @@ func TestAC2AC3JoinedDriverRecordsWhatALocalDriverRecords(t *testing.T) {
 	if !slices.Equal(want, got) {
 		t.Fatalf("a joined driver recorded\n%v\na local driver\n%v", got, want)
 	}
-	for _, op := range []string{factory.OpSelected, factory.OpClaim, factory.OpWorktree, factory.OpLaunch, factory.OpRunState, factory.OpRenew,
+	for _, op := range []string{factory.OpSelected, factory.OpClaim, factory.OpWorktree, factory.OpLaunch, factory.OpRunState,
 		factory.OpLapse, factory.OpUnavailable, factory.OpHold} {
 		if !slices.Contains(got, op) {
 			t.Fatalf("%s missing from %v", op, got)

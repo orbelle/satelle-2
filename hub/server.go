@@ -83,6 +83,9 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rep.Error = message
 		if h.Factory != nil {
 			rep.Now = h.Factory.Now().UnixMilli()
+			if rep.Hub != "" {
+				rep.Expiries, _ = h.Factory.Expiries()
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
@@ -136,7 +139,12 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// A lease credential lives only as long as its lease (SPEC 17.3): it
 		// is refused at the first request after the lease is fenced,
 		// released or expires, reads included.
-		if err := scope.Live(s, actor, h.Factory.Now().UnixMilli()); err != nil {
+		leased, err := watch.withExpiries(h.Factory, s)
+		if err != nil {
+			respond(503, err.Error())
+			return
+		}
+		if err := scope.Live(leased, actor, h.Factory.Now().UnixMilli()); err != nil {
 			respond(401, err.Error())
 			return
 		}
@@ -325,7 +333,12 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if c.DriverCommand() && !committedBefore {
-			if status, message := h.admitDriver(r.Context(), s, actor, c); status != 0 {
+			leased, err := watch.withExpiries(h.Factory, s)
+			if err != nil {
+				respond(503, err.Error())
+				return
+			}
+			if status, message := h.admitDriver(r.Context(), leased, actor, c); status != 0 {
 				respond(status, message)
 				return
 			}

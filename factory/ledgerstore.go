@@ -325,8 +325,19 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 			return nil, err
 		}
 	}
+	expiries := ExpiriesOf(store)
+	var rows Expiries
+	if expiries != nil {
+		if rows, err = expiries.LoadExpiries(); err != nil {
+			return nil, err
+		}
+	}
 	if f.Guard != nil {
-		if err := f.Guard(s); err != nil {
+		restore := s.overlay(rows)
+		err := f.Guard(s)
+		restore()
+		s.expiries = nil
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -354,7 +365,14 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 			"from": LegacySchema, "to": Schema, "hub": s.HubID}))
 	}
 	sealWith(s, cmp.Or(f.sealAt, SealVersion))
+	var renewing []Expiry
+	restore := s.overlay(rows)
+	if expiries != nil {
+		s.renewing = &renewing
+	}
 	result := fn(s)
+	restore()
+	s.expiries, s.renewing = nil, nil
 	var stop refusal
 	if result != nil && !errors.As(result, &stop) {
 		keep = incremental && s.unchangedSince(head, before, core)
@@ -386,6 +404,11 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 		}
 	}
 	if next == nil {
+		if len(renewing) > 0 {
+			if err := expiries.PutExpiries(head, renewing); err != nil {
+				return nil, err
+			}
+		}
 		keep = true
 		return result, nil
 	}
@@ -404,6 +427,11 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	s.Manifest, s.Integrity, s.Seal, s.upgraded, s.marked = next.Manifest, next.Integrity, next.Seal, false, nil
 	keep = true
 	notifyCommit(store)
+	if len(renewing) > 0 {
+		if err := expiries.PutExpiries(HeadOf(s.Events), renewing); err != nil {
+			return nil, err
+		}
+	}
 	return result, nil
 }
 
@@ -537,6 +565,9 @@ func (f *Factory) read(fn func(*State) error) error {
 	run := func(store LedgerStore) error {
 		s, _, err := loadFull(store)
 		if err != nil {
+			return err
+		}
+		if s, err = withExpiries(store, s); err != nil {
 			return err
 		}
 		f.attach(s)
