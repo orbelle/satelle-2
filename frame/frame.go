@@ -178,7 +178,7 @@ func PendingOf(s *factory.State, now time.Time) *Pending {
 	if p == nil {
 		return nil
 	}
-	waits := s.ApplyBlockers()
+	waits := s.ApplyWaits(now)
 	if waits == nil {
 		waits = []string{}
 	}

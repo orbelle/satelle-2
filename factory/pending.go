@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/policy"
 )
 
 const (
@@ -82,6 +83,7 @@ func touchedBy(was *AppliedPolicy, proc kernel.Process) touchedRuns {
 		}
 		old, now := was.Gates[g], proc.Gates[g]
 		c := readsUnrecordedPolicy(old) || readsUnrecordedPolicy(now) || !sameJSON(old, now) ||
+			runsPolicyScripts(was.Commands, old) || runsPolicyScripts(memberCommands(proc.Members), now) ||
 			(now.Builtin == "fields" || now.Shape) && !sameJSON(was.Shapes, proc.Shapes) ||
 			commandChanged(was.Commands, proc.Members, now.Command) || commandChanged(was.Commands, proc.Members, now.Rerun)
 		changed[g] = c
@@ -121,7 +123,25 @@ func readsUnrecordedPolicy(g kernel.Gate) bool {
 	case "weakening", "policy-validate", "migration-preview":
 		return true
 	}
-	return g.Kind == "judge"
+	switch g.Kind {
+	case "judge", "approval", kernel.AssessKind:
+		return true
+	}
+	return false
+}
+
+func runsPolicyScripts(commands map[string]map[string]string, g kernel.Gate) bool {
+	if policy.UsesScripts(g.Command) || policy.UsesScripts(g.Rerun) {
+		return true
+	}
+	for _, cmds := range commands {
+		for _, name := range []string{g.Command, g.Rerun} {
+			if name != "" && policy.UsesScripts(cmds[name]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func sameJSON(a, b any) bool {
@@ -195,7 +215,7 @@ func (s *State) waitingOnTouched(rev string, before uint64, p *PendingApply) []s
 	var out []string
 	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 		it := s.Items[id]
-		if p.Touches(it.Workflow, it.Station) && it.CheckWait == nil && s.waitsOnGate(it, rev, before) && (before == 0 || s.arrived(it) <= before) {
+		if p.Touches(it.Workflow, it.Station) && (it.CheckWait == nil || it.CheckWait.Gate != "") && s.waitsOnGate(it, rev, before) && (before == 0 || s.arrived(it) <= before) {
 			out = append(out, id)
 		}
 	}
@@ -275,6 +295,12 @@ func (s *State) ApplyBlockers() []string {
 		return nil
 	}
 	return s.waitingOnTouched(s.Pending.Revision, s.Pending.Seq, s.Pending)
+}
+
+func (s *State) ApplyWaits(now time.Time) []string {
+	out := slices.Concat(s.ApplyBlockers(), s.HostRunsInFlight(now.UnixMilli()))
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func (s *State) GateRunAllowed(id string) bool {
@@ -361,7 +387,7 @@ func (f *Factory) DropPendingApply(seq uint64, why string) error {
 
 func (s *State) dropPending(actor, why string, now time.Time) {
 	p := s.Pending
-	ev := map[string]any{"pending": p.Seq, "waited_ms": p.Waited(now).Milliseconds(), "waits": s.ApplyBlockers()}
+	ev := map[string]any{"pending": p.Seq, "waited_ms": p.Waited(now).Milliseconds(), "waits": s.ApplyWaits(now)}
 	if why != "" {
 		ev["why"] = why
 	}
@@ -378,7 +404,7 @@ func (f *Factory) RecordApplyOverdue(seq uint64, limit time.Duration, stalled st
 		if p == nil || p.Seq != seq || p.Overdue || now.Sub(time.UnixMilli(p.Since)) < limit {
 			return errUnchanged
 		}
-		blockers := s.ApplyBlockers()
+		blockers := s.ApplyWaits(now)
 		s.record("satelle", OpApplyOverdue, p.Revision, "", mustJSON(map[string]any{
 			"pending": p.Seq, "waits": blockers, "waited_ms": p.Waited(now).Milliseconds(), "limit_ms": limit.Milliseconds(),
 			"why": fmt.Sprintf("policy apply of %s has waited %s, past its limit of %s, for %s", short(p.Revision), p.Waited(now), limit,

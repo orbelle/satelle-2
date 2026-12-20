@@ -518,11 +518,11 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		if pending != nil && !fromPending {
 			if (req.WhenClear || via != "") && pending.Revision == rev && pending.Via == via {
 				c := *pending
-				c.Waits = s.ApplyBlockers()
+				c.Waits = s.ApplyWaits(f.now())
 				rep.Pending = &c
 				return errUnchanged
 			}
-			return pendingRefusal(pending, s.ApplyBlockers(), f.now())
+			return pendingRefusal(pending, s.ApplyWaits(f.now()), f.now())
 		}
 		if ds := CheckHookPromotion(s, proc); len(ds) != 0 {
 			return ds
@@ -536,7 +536,12 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			return err
 		}
 		touched := touchedBy(s.Policy, proc)
-		if !fromPending && !req.WhenClear && via == "" {
+		if fromPending {
+			if running := s.HostRunsInFlight(f.now().UnixMilli()); len(running) != 0 {
+				waits = true
+				return fmt.Errorf("the gate runs in flight on gate hosts of %s use what it changes, so the pending policy apply of %s waits for them", strings.Join(running, ", "), short(rev))
+			}
+		} else if !req.WhenClear && via == "" {
 			if blockers := s.inTheWay(rev); len(blockers) != 0 {
 				return checkPresentations(s, rev, blockers)
 			}

@@ -3,6 +3,7 @@ package driver
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -20,6 +21,10 @@ func (d *Driver) applyPending(pol *policy.Policy) bool {
 	p := s.Pending
 	if running := d.touchedRunsInFlight(s); len(running) != 0 {
 		d.keepWaiting(p, pol, "the gate runs in flight of "+strings.Join(running, ", "))
+		return false
+	}
+	if unaware := s.HostsUnaware(slices.DeleteFunc(touchedGateHosts(pol, s), func(h string) bool { return h == d.host() }), d.Factory.Now().UnixMilli()); len(unaware) != 0 {
+		d.keepWaiting(p, pol, "gate host "+strings.Join(unaware, ", ")+" to report the gate runs it has in flight")
 		return false
 	}
 	if d.ApplySource == nil {
@@ -64,14 +69,39 @@ func (d *Driver) touchedRunsInFlight(s *factory.State) []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var out []string
-	for id := range d.checking {
-		it := s.Items[id]
-		if it == nil || s.Pending.Touches(it.Workflow, it.Station) {
-			out = append(out, id)
+	for _, running := range []map[string]bool{d.checking, d.reviewing} {
+		for id := range running {
+			it := s.Items[id]
+			if it == nil || s.Pending.Touches(it.Workflow, it.Station) {
+				out = append(out, id)
+			}
 		}
 	}
 	slices.Sort(out)
-	return out
+	return slices.Compact(out)
+}
+
+func (d *Driver) checkingIDs() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Sorted(maps.Keys(d.checking))
+}
+
+func touchedGateHosts(pol *policy.Policy, s *factory.State) []string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(pol.Workflows)) {
+		flow := pol.Workflows[name]
+		for _, station := range slices.Sorted(maps.Keys(flow.Stations)) {
+			if !s.Pending.Touches(name, station) {
+				continue
+			}
+			if hosts, named := pol.Process.StationGateHosts(flow.Stations[station]); named {
+				out = append(out, hosts...)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func (d *Driver) keepWaiting(p *factory.PendingApply, pol *policy.Policy, on string) {

@@ -43,19 +43,22 @@ changes nothing live: hooks and gates read the applied revision with git show.
   a new one, so a plain policy apply then refuses and names --when-clear. satelle policy apply REV --when-clear,
   or the apply station, compares the revision with the applied policy: a station is changed when it, its
   workflow's mode or one of its gates differs (a gate's definition, the member command it runs, or the kind
-  shapes a fields gate reads); a scope gate changes with any station of its workflow, and a judge or a builtin
-  that reads the policy (weakening, policy-validate, migration-preview) with every apply, since the skills,
-  constitution and pool it reads are not in the ledger. With no story due a gate run at a changed station it
+  shapes a fields gate reads); a scope gate changes with any station of its workflow, and a judge, approval or
+  assess gate, a check whose command runs the policy's {scripts}, or a builtin that reads the policy
+  (weakening, policy-validate, migration-preview) with every apply, since the skills, constitution, pool and
+  scripts it reads are not in the ledger. With no story due a gate run at a changed station it
   applies at once; otherwise it records policy.pending naming the revision, the changed stations and gates and
   the stories it waits for, returns at once and applies nothing. While it is pending only gate runs and reviews at a changed station are
   paused; every other gate run goes on, and sessions start at agent stations as without it. The driver applies
-  the revision (by satelle, with waited_ms and requested_by) in the first sweep in which none of its own gate
-  runs at a changed station is in flight, whether or not other runs or reviews are; the result of a run at an
+  the revision (by satelle, with waited_ms and requested_by) in the first sweep in which no gate run or review
+  at a changed station is in flight, whether or not other runs or reviews are: each gate host named for a changed
+  station reports the pending apply and the gate runs it has in flight with its driver.report, and the driver
+  waits for that report and for those runs; the result of a run at an
   unchanged station still in flight is recorded when it ends. The paused stories are re-presented
   under the new policy and their gates run then. No candidate opens while it is pending. A parked or held story
   never blocks the apply. satelle status, satelle show and a repeated satelle policy apply print the pending
   revision, the changed stations and gates, and only the stories whose run at a changed station may still be in
-  flight: due there since before the apply was recorded and not yet paused. Past [driver] apply_wait (default
+  flight: due there since before the apply was recorded and not yet paused, or reported in flight by a gate host. Past [driver] apply_wait (default
   10m) the driver records one andon.apply_overdue naming them, status shows the apply overdue, and it keeps
   waiting; an owner withdraws the pending apply with satelle policy apply --cancel [--why REASON]
   (policy.pending.cancel) and gate runs resume. A source that cannot be read leaves it pending for the next

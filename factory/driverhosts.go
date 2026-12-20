@@ -19,7 +19,9 @@ type DriverReport struct {
 	Host        string
 	Holder      string
 	MaxParallel int
-	Ready       bool `json:",omitempty"`
+	Ready       bool     `json:",omitempty"`
+	Pending     uint64   `json:",omitempty"`
+	Checking    []string `json:",omitempty"`
 	At          int64
 }
 
@@ -54,9 +56,45 @@ func (r *DriverReport) live(now int64) bool {
 	return r != nil && now-r.At < HostLive.Milliseconds()
 }
 
-func (s *State) ReportDue(host string, maxParallel int, ready bool, now int64) bool {
+func (s *State) ReportDue(host string, c DriverClaim, now int64) bool {
 	r := s.Drivers[host]
-	return r == nil || r.MaxParallel != maxParallel || r.Ready != ready || now-r.At >= HostReportEvery.Milliseconds()
+	return r == nil || c.MaxParallel == nil || r.MaxParallel != *c.MaxParallel || r.Ready != c.Ready ||
+		r.Pending != c.Pending || !slices.Equal(r.Checking, c.Checking) || now-r.At >= HostReportEvery.Milliseconds()
+}
+
+func (s *State) HostRunsInFlight(now int64) []string {
+	if s.Pending == nil {
+		return nil
+	}
+	var out []string
+	for _, host := range slices.Sorted(maps.Keys(s.Drivers)) {
+		r := s.Drivers[host]
+		if !r.live(now) || s.DriverLease.Live(now) && s.DriverLease.Host == host {
+			continue
+		}
+		for _, id := range r.Checking {
+			if it := s.Items[id]; it != nil && active(it) && s.Pending.Touches(it.Workflow, it.Station) && !slices.Contains(out, id) {
+				out = append(out, id)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (s *State) HostsUnaware(hosts []string, now int64) []string {
+	if s.Pending == nil {
+		return nil
+	}
+	var out []string
+	for _, host := range hosts {
+		r := s.Drivers[host]
+		if r.live(now) && r.Pending != s.Pending.Seq && !slices.Contains(out, host) {
+			out = append(out, host)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func (s *State) Hosts(now int64) []HostLoad {
@@ -98,13 +136,13 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		if limit < 0 {
 			return fmt.Errorf("driver.report of host %s names max_parallel %d, not zero or more", c.Host, limit)
 		}
-		r := &DriverReport{Host: c.Host, Holder: actor, MaxParallel: limit, Ready: c.Ready, At: f.now().UnixMilli()}
+		r := &DriverReport{Host: c.Host, Holder: actor, MaxParallel: limit, Ready: c.Ready, Pending: c.Pending, Checking: slices.Clone(c.Checking), At: f.now().UnixMilli()}
 		if s.Drivers == nil {
 			s.Drivers = map[string]*DriverReport{}
 		}
 		s.Drivers[c.Host] = r
 		s.record(actor, OpDriverReport, DriverLeaseSubject, "", mustJSON(map[string]any{
-			"host": c.Host, "max_parallel": limit, "ready": c.Ready}))
+			"host": c.Host, "max_parallel": limit, "ready": c.Ready, "pending": c.Pending, "checking": c.Checking}))
 		return nil
 	})
 }
