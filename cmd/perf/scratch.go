@@ -3,7 +3,6 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"net"
 	"net/http"
 	"strings"
@@ -73,11 +72,7 @@ func startScratchHub(dir string) (*scratchHub, error) {
 		return nil, err
 	}
 	srv := &http.Server{Handler: hub.Server{Factory: f, Auth: oneBearer{token, scratchPrincipal}}}
-	go func() {
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			ln.Close()
-		}
-	}()
+	go srv.Serve(ln)
 	return &scratchHub{URL: "http://" + ln.Addr().String(), Token: token, srv: srv}, nil
 }
 
