@@ -16,6 +16,11 @@ import (
 
 func balancedHub(t *testing.T) *joinedHub {
 	t.Helper()
+	return balancedHubOf(t, hostSlots)
+}
+
+func balancedHubOf(t *testing.T, slots int) *joinedHub {
+	t.Helper()
 	return joinedHubOver(t, driverRepoTuned(t, false, func(project string) {
 		for file, from := range map[string]string{"satelle.toml": "max_parallel = 2\n", "agents.toml": "max_parallel = 2\nlaunch"} {
 			path := filepath.Join(project, file)
@@ -23,7 +28,7 @@ func balancedHub(t *testing.T) *joinedHub {
 			if err != nil || !strings.Contains(string(b), from) {
 				t.Fatalf("%s does not hold %q: %v", file, from, err)
 			}
-			to := "max_parallel = 4\n"
+			to := fmt.Sprintf("max_parallel = %d\n", slots)
 			if file == "agents.toml" {
 				to = "launch"
 			}
@@ -236,7 +241,6 @@ func TestAC1AC2AC4AC5TwoJoinedHostsShareEightStoriesFourEachAndAHostThatStopsRep
 		return func(s *factory.State) bool { return len(sessionsByHost(s, j.now().UnixMilli())[b.name]) >= n }
 	}
 	w.until(t, 1, "machine B's claim of one waiting story", runsOnB(1))
-	w.round(t)
 	if line := "balance: host machine-b runs 1 session(s), more than host machine-a's 0 of 4"; !strings.Contains(b.log.String(), line) {
 		t.Fatalf("AC1: machine B does not log that it holds the other waiting stories back for machine A (%q)\n%s", line, logs())
 	}
