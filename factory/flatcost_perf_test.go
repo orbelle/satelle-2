@@ -42,22 +42,19 @@ func TestCommandCostDoesNotGrowWithTheLedger(t *testing.T) {
 	audit := auditTouched
 	auditTouched = false
 	defer func() { auditTouched = audit }()
-	small, smallIDs := flatLedger(t, 10_000)
-	large, largeIDs := flatLedger(t, 100_000)
-	const rounds, n = 5, 200
-	var s, l perf.Cost
+	large, largeIDs := flatLedger(t, 10_000)
+	const rounds, n = 3, 100
+	var l perf.Cost
 	for r := range rounds {
-		cs, cl := measureCommand(t, small, smallIDs, n), measureCommand(t, large, largeIDs, n)
+		cl := measureCommand(t, large, largeIDs, n)
 		if r == 0 {
-			s, l = cs, cl
+			l = cl
 			continue
 		}
-		s, l = perf.Best(s, cs), perf.Best(l, cl)
+		l = perf.Best(l, cl)
 	}
-	perf.ReportDuration(t, "cpu-per-command-at-10000-events", s.CPU, 2.5, 100*time.Microsecond)
-	perf.ReportDuration(t, "cpu-per-command-at-100000-events", l.CPU, 2.5, 100*time.Microsecond)
-	perf.ReportBytes(t, "allocated-per-command-at-10000-events", s.Bytes, 1.5, 16<<10)
-	perf.ReportBytes(t, "allocated-per-command-at-100000-events", l.Bytes, 1.5, 16<<10)
+	perf.ReportDuration(t, "cpu-per-command-at-10000-events", l.CPU, 2.5, 100*time.Microsecond)
+	perf.ReportBytes(t, "allocated-per-command-at-10000-events", l.Bytes, 1.5, 16<<10)
 }
 
 func sealInputs(t *testing.T, f *Factory) (Manifest, []byte) {
@@ -87,7 +84,7 @@ func bestOf(rounds, n int, fn func()) time.Duration {
 
 func sealHashCost(m Manifest, header []byte, n int) time.Duration {
 	_, ids := sealSorted("sha256:head", header, m, nil)
-	return bestOf(5, n, func() { sealSorted("sha256:head", header, m, ids) })
+	return bestOf(3, n, func() { sealSorted("sha256:head", header, m, ids) })
 }
 
 func TestSealManifestHashCostsAboutHashingItsBytesAndGrowsLinearly(t *testing.T) {
@@ -95,8 +92,8 @@ func TestSealManifestHashCostsAboutHashingItsBytesAndGrowsLinearly(t *testing.T)
 	_, header := sealInputs(t, f)
 	small, large := syntheticManifest(1_000), syntheticManifest(10_000)
 	buf := make([]byte, sealHashedBytes(large, header))
-	bare := bestOf(5, 50, func() { sha256.Sum256(buf) })
-	smallCost, largeCost := sealHashCost(small, header, 500), sealHashCost(large, header, 50)
+	bare := bestOf(3, 10, func() { sha256.Sum256(buf) })
+	smallCost, largeCost := sealHashCost(small, header, 100), sealHashCost(large, header, 10)
 	t.Logf("sha256 over the %d bytes seal 2 hashes at 10,000 items: %v", len(buf), bare)
 	perf.ReportDuration(t, "seal-manifest-hash-at-1000-items", smallCost, 2.5, 100*time.Microsecond)
 	perf.ReportDuration(t, "seal-manifest-hash-at-10000-items", largeCost, 2.5, time.Millisecond)

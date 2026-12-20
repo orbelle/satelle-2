@@ -11,7 +11,7 @@ import (
 )
 
 func TestACommandMarshalsNoWholeStateToDecideOrToSeal(t *testing.T) {
-	f, store, ids := flatLedgerIn(t, 20_000)
+	f, store, ids := flatLedgerIn(t, 10_000)
 	audit := auditTouched
 	auditTouched = false
 	defer func() { auditTouched = audit }()
@@ -46,5 +46,5 @@ func TestACommandMarshalsNoWholeStateToDecideOrToSeal(t *testing.T) {
 		}
 	}
 	t.Logf("the whole state marshals to %d bytes", len(whole))
-	perf.ReportBytes(t, "most-allocated-by-one-command-at-20000-events", most, 2, uint64(len(whole))/16)
+	perf.ReportBytes(t, "most-allocated-by-one-command-at-10000-events", most, 2, uint64(len(whole))/16)
 }

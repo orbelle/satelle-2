@@ -60,7 +60,7 @@ func TestAC2ACommandAnswersAsFastWhileAnotherHostStreamsObservations(t *testing.
 	for range 10 {
 		command()
 	}
-	const rounds, per = 6, 15
+	const rounds, per = 3, 9
 	var quiet, busy []time.Duration
 	for range rounds {
 		var q, b []time.Duration

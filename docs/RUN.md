@@ -171,14 +171,16 @@ wall time and bytes allocated of a piece of work.
 
 ```sh
 scripts/perf.sh BASE        # e.g. scripts/perf.sh origin/main
-PERF_ROUNDS=5 scripts/perf.sh BASE
+PERF_ROUNDS=5 scripts/perf.sh BASE   # up to 5 rounds for a package that exceeds BASE
 scripts/perf-under-load.sh BASE     # perf.sh 3 times beside a CPU-bound load on half the cores
 ```
 
 `scripts/perf.sh` (`go run ./cmd/perf`) builds the perf tests of the work
-tree (HEAD) and of BASE (a copy of that commit), then runs them one at a
-time, alternating BASE and HEAD, for three rounds, so both sides see the
-same host load. It keeps the lowest value of each metric on each side and
+tree (HEAD) and of BASE (a copy of that commit), four packages at a time, then runs them one at a
+time, BASE and HEAD in turn, so both sides see the same host load. A
+package whose metrics at HEAD exceed BASE's is measured again, the order
+of the sides alternating, up to three rounds (`PERF_ROUNDS`); a package
+within its bounds is not measured again. It keeps the lowest value of each metric on each side and
 fails only when HEAD's value exceeds BASE's by more than the metric's
 ratio and by more than its floor, or when a perf test fails at HEAD. Each
 failure names the test and the metric. A metric BASE does not report is

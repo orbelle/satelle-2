@@ -92,8 +92,8 @@ func (x *fixture) perf(base string) (int, string) {
 func TestAC2PerfAgainstTheRevisionItRunsOnPasses(t *testing.T) {
 	x := newFixture(t, "0")
 	code, out := x.perf("HEAD")
-	if code != 0 || !strings.Contains(out, "perf: pass against BASE") {
-		t.Fatalf("AC2: perf against the revision it runs on exited %d:\n%s", code, out)
+	if code != 0 || !strings.Contains(out, "perf: pass against BASE") || !strings.Contains(out, "best of 1 interleaved round(s)") || strings.Contains(out, "measuring again") {
+		t.Fatalf("AC2: perf against the revision it runs on exited %d or measured a passing package again:\n%s", code, out)
 	}
 	for _, metric := range []string{"allocated-per-command-bytes", "cpu-per-command-ns"} {
 		if !strings.Contains(out, "ok TestCommandCostDoesNotGrowWithTheLedger "+metric) {
@@ -112,6 +112,9 @@ func TestAC4PerfFailsAndNamesTheTestWhenARevisionRestoresAFullStateLoadPerComman
 	code, out := x.perf("HEAD~1")
 	if code != 1 {
 		t.Fatalf("AC4: perf exited %d, want 1:\n%s", code, out)
+	}
+	if !strings.Contains(out, "round 2 of 2: measuring again ., where HEAD exceeds") {
+		t.Errorf("AC4: the exceeding package was not measured again before failing:\n%s", out)
 	}
 	if !strings.Contains(out, "FAIL TestCommandCostDoesNotGrowWithTheLedger allocated-per-command-bytes") {
 		t.Errorf("AC4: the failure does not name the test and its metric:\n%s", out)

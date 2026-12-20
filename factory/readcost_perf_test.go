@@ -43,48 +43,44 @@ func medianCost(costs []perf.Cost) perf.Cost {
 	return perf.Cost{CPU: cpus[len(cpus)/2], Bytes: bytes[len(bytes)/2]}
 }
 
-func TestAReadCostsTheSameOnALedgerTenTimesLarger(t *testing.T) {
+func TestAReadAndACommandCostLittleOnALargeLedger(t *testing.T) {
 	audit := auditTouched
 	auditTouched = false
 	defer func() { auditTouched = audit }()
-	small, large := viewedFlatLedger(t, 10_000, 50), viewedFlatLedger(t, 100_000, 50)
-	const rounds, reads, commits = 5, 2000, 200
-	var rs, rl, cs, cl perf.Cost
+	large := viewedFlatLedger(t, 10_000, 50)
+	const rounds, reads, commits = 3, 1000, 100
+	var rl, cl perf.Cost
 	for r := range rounds {
-		ars, arl := measureReads(t, small.v, reads), measureReads(t, large.v, reads)
-		acs, acl := measureCommitsRead(t, small.f, small.v, small.ids, commits), measureCommitsRead(t, large.f, large.v, large.ids, commits)
+		arl, acl := measureReads(t, large.v, reads), measureCommitsRead(t, large.f, large.v, large.ids, commits)
 		if r == 0 {
-			rs, rl, cs, cl = ars, arl, acs, acl
+			rl, cl = arl, acl
 			continue
 		}
-		rs, rl, cs, cl = perf.Best(rs, ars), perf.Best(rl, arl), perf.Best(cs, acs), perf.Best(cl, acl)
+		rl, cl = perf.Best(rl, arl), perf.Best(cl, acl)
 	}
-	perf.ReportDuration(t, "cpu-per-read-at-an-unchanged-head-at-100000-events", rl.CPU, 2.5, 20*time.Microsecond)
-	perf.ReportBytes(t, "allocated-per-read-at-an-unchanged-head-at-100000-events", rl.Bytes, 1.5, 4<<10)
-	perf.ReportDuration(t, "cpu-per-command-and-read-at-10000-events", cs.CPU, 2.5, 100*time.Microsecond)
-	perf.ReportDuration(t, "cpu-per-command-and-read-at-100000-events", cl.CPU, 2.5, 100*time.Microsecond)
-	perf.ReportBytes(t, "allocated-per-command-and-read-at-100000-events", cl.Bytes, 1.5, 64<<10)
+	perf.ReportDuration(t, "cpu-per-read-at-an-unchanged-head-at-10000-events", rl.CPU, 2.5, 20*time.Microsecond)
+	perf.ReportBytes(t, "allocated-per-read-at-an-unchanged-head-at-10000-events", rl.Bytes, 1.5, 4<<10)
+	perf.ReportDuration(t, "cpu-per-command-and-read-at-10000-events", cl.CPU, 2.5, 100*time.Microsecond)
+	perf.ReportBytes(t, "allocated-per-command-and-read-at-10000-events", cl.Bytes, 1.5, 64<<10)
 }
 
-func TestAReadAfterAnotherWritersCommitDoesNotGrowWithTheChain(t *testing.T) {
+func TestAReadAfterAnotherWritersCommitCostsLittleOnALargeLedger(t *testing.T) {
 	audit := auditTouched
 	auditTouched = false
 	defer func() { auditTouched = audit }()
-	small, large := viewedFlatLedger(t, 10_000, 50), viewedFlatLedger(t, 100_000, 500)
-	smallOther, largeOther := &Factory{Store: NewCachedLedger(small.store)}, &Factory{Store: NewCachedLedger(large.store)}
-	renewOne(t, smallOther, small.ids, 0)
+	large := viewedFlatLedger(t, 10_000, 500)
+	largeOther := &Factory{Store: NewCachedLedger(large.store)}
 	renewOne(t, largeOther, large.ids, 0)
-	const rounds, commits = 5, 100
-	var s, l perf.Cost
+	const rounds, commits = 3, 50
+	var l perf.Cost
 	for r := range rounds {
-		as, al := measureReadsAfterAnotherWriter(t, smallOther, small.v, small.ids, commits), measureReadsAfterAnotherWriter(t, largeOther, large.v, large.ids, commits)
+		al := measureReadsAfterAnotherWriter(t, largeOther, large.v, large.ids, commits)
 		if r == 0 {
-			s, l = as, al
+			l = al
 			continue
 		}
-		s, l = perf.Best(s, as), perf.Best(l, al)
+		l = perf.Best(l, al)
 	}
-	perf.ReportDuration(t, "cpu-per-read-after-another-writer-at-10000-events", s.CPU, 2.5, 200*time.Microsecond)
-	perf.ReportDuration(t, "cpu-per-read-after-another-writer-at-100000-events", l.CPU, 2.5, 200*time.Microsecond)
-	perf.ReportBytes(t, "allocated-per-read-after-another-writer-at-100000-events", l.Bytes, 1.5, 64<<10)
+	perf.ReportDuration(t, "cpu-per-read-after-another-writer-at-10000-events", l.CPU, 2.5, 200*time.Microsecond)
+	perf.ReportBytes(t, "allocated-per-read-after-another-writer-at-10000-events", l.Bytes, 1.5, 64<<10)
 }

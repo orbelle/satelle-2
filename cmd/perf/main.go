@@ -18,16 +18,20 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/orbelle/satelle/v2/internal/perf"
 )
 
-const usage = "usage: perf [-rounds N] BASE"
+const (
+	usage      = "usage: perf [-rounds N] BASE"
+	buildSlots = 4
+)
 
 func main() {
 	fl := flag.NewFlagSet("perf", flag.ContinueOnError)
-	rounds := fl.Int("rounds", 3, "runs of every perf test on each side, interleaved")
+	rounds := fl.Int("rounds", 3, "most runs of a perf test on each side, interleaved; a package runs again only while HEAD exceeds BASE")
 	if err := fl.Parse(os.Args[1:]); err != nil || fl.NArg() != 1 || *rounds < 1 {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
@@ -44,7 +48,18 @@ type side struct {
 	pkgs map[string][]string
 	bins map[string]string
 	best map[string]perf.Sample
+	from map[string]string
 	fail map[string]string
+}
+
+func exceeding(head, base *side) []string {
+	pkgs := map[string]bool{}
+	for key, h := range head.best {
+		if b, ok := base.best[key]; ok && h.Exceeds(b.Value) {
+			pkgs[head.from[key]] = true
+		}
+	}
+	return sortedKeys(pkgs)
 }
 
 func Run(ctx context.Context, dir, base string, rounds int, out io.Writer) int {
@@ -74,7 +89,7 @@ func Run(ctx context.Context, dir, base string, rounds int, out io.Writer) int {
 	bas := &side{name: "BASE " + shortRev(rev), root: baseRoot}
 	failed := false
 	for _, s := range []*side{head, bas} {
-		s.best, s.fail, s.bins = map[string]perf.Sample{}, map[string]string{}, map[string]string{}
+		s.best, s.from, s.fail, s.bins = map[string]perf.Sample{}, map[string]string{}, map[string]string{}, map[string]string{}
 		if s.pkgs, err = Packages(s.root); err != nil {
 			say("listing the perf tests of %s: %v", s.name, err)
 			return 2
@@ -84,32 +99,52 @@ func Run(ctx context.Context, dir, base string, rounds int, out io.Writer) int {
 		say("HEAD has no test behind the perf build tag")
 		return 0
 	}
+	var (
+		mu     sync.Mutex
+		wg     sync.WaitGroup
+		builds = make(chan struct{}, buildSlots)
+	)
 	for i, pkg := range sortedKeys(head.pkgs) {
 		for _, s := range []*side{head, bas} {
 			if s.pkgs[pkg] == nil {
 				continue
 			}
 			bin := filepath.Join(tmp, fmt.Sprintf("%s-%d.test", strings.Fields(s.name)[0], i))
-			if b, err := goTest(ctx, s.root, "-c", "-trimpath", "-tags", "perf", "-o", bin, "./"+pkg); err != nil {
-				say("%s: %s does not build with the perf tag: %v\n%s", s.name, pkg, err, b)
-				if s == head {
-					failed = true
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				builds <- struct{}{}
+				b, err := goTest(ctx, s.root, "-c", "-trimpath", "-tags", "perf", "-o", bin, "./"+pkg)
+				<-builds
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil {
+					say("%s: %s does not build with the perf tag: %v\n%s", s.name, pkg, err, b)
+					if s == head {
+						failed = true
+					}
+					return
 				}
-				continue
-			}
-			s.bins[pkg] = bin
+				s.bins[pkg] = bin
+			}()
 		}
 	}
-	for r := range rounds {
-		for _, pkg := range sortedKeys(head.pkgs) {
+	wg.Wait()
+	pending, ran := sortedKeys(head.pkgs), 0
+	for ; ran < rounds && len(pending) > 0 && ctx.Err() == nil; ran++ {
+		if ran > 0 {
+			say("round %d of %d: measuring again %s, where HEAD exceeds %s", ran+1, rounds, strings.Join(pending, " "), bas.name)
+		}
+		for _, pkg := range pending {
 			order := []*side{bas, head}
-			if r%2 == 1 {
+			if ran%2 == 1 {
 				order = []*side{head, bas}
 			}
 			for _, s := range order {
 				s.runOnce(ctx, pkg)
 			}
 		}
+		pending = exceeding(head, bas)
 	}
 	if ctx.Err() != nil {
 		say("stopped: %v", context.Cause(ctx))
@@ -139,7 +174,7 @@ func Run(ctx context.Context, dir, base string, rounds int, out io.Writer) int {
 		say("fail against %s", bas.name)
 		return 1
 	}
-	say("pass against %s, best of %d interleaved rounds", bas.name, rounds)
+	say("pass against %s, best of %d interleaved round(s)", bas.name, ran)
 	return 0
 }
 
@@ -160,6 +195,7 @@ func (s *side) runOnce(ctx context.Context, pkg string) {
 			if b, seen := s.best[sample.Key()]; !seen || sample.Value < b.Value {
 				s.best[sample.Key()] = sample
 			}
+			s.from[sample.Key()] = pkg
 		}
 	}
 	if err == nil {
