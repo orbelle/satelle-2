@@ -42,7 +42,7 @@ type LedgerView struct {
 	steps   []viewStep
 	history *historyScan
 
-	probes, loads, own atomic.Uint64
+	probes, loads, own, catchUps atomic.Uint64
 }
 
 // stamp is a head probe: the state file's FileInfo for the file store; the
@@ -212,6 +212,9 @@ func (v *LedgerView) currentStore() (*State, error) {
 			return v.state, nil
 		}
 	}
+	if s := v.catchUp(); s != nil {
+		return s, nil
+	}
 	head, sealed, err := v.store.LoadHead()
 	if err != nil {
 		return nil, err
@@ -244,6 +247,37 @@ func (v *LedgerView) currentStore() (*State, error) {
 	v.events = chain
 	return v.install(sealed, head, at), nil
 }
+
+// catchUp moves the cached state to the store's head from the events and
+// the item rows changed since its head (ChangeReader), when another process
+// committed: nil when the store cannot name them, and the view loads whole.
+// Called with v.mu held.
+func (v *LedgerView) catchUp() *State {
+	cr, ok := v.store.(ChangeReader)
+	if !ok || v.state == nil || v.state.Seal != SealVersion {
+		return nil
+	}
+	head, header, touched, rows, err := cr.LoadChanges(v.head)
+	if err != nil || head.Seq <= v.head.Seq {
+		return nil
+	}
+	newer, err := readTo(v.store, v.head.Seq, head)
+	if err != nil || verifyOnto(v.head, newer) != nil {
+		return nil
+	}
+	chain := append(v.events, newer...)
+	s := caughtUp(v.state, head, header, touched, rows, slices.Clip(chain))
+	if s == nil {
+		return nil
+	}
+	v.events = chain
+	v.catchUps.Add(1)
+	return v.installTouched(s, head, stamp{head: head, integrity: s.Integrity, hub: s.HubID}, touched, true)
+}
+
+// CatchUps counts the heads the view reached from the rows changed since
+// its head, not a whole load.
+func (v *LedgerView) CatchUps() uint64 { return v.catchUps.Load() }
 
 func (v *LedgerView) onto(sealed *State, newer []Event, head Head) *State {
 	if verifyOnto(v.head, newer) != nil {

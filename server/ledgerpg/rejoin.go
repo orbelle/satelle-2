@@ -36,7 +36,8 @@ const headsMoveV4 = `CREATE OR REPLACE FUNCTION hub_heads_move() RETURNS trigger
 // under the lock schema migrations take and each factory's commit lock, it
 // joins every head's header and item rows into hub_heads.state, after
 // verifying them against the head's seal, restores the version 4 trigger,
-// drops hub_items and hub_heads.header and removes migration row 5. A
+// drops hub_items, hub_heads.header and hub_changes and removes migration
+// rows 5 and 6. A
 // database already at version 4 is left as it is. Run it with no server
 // on the database; the next start of a build with item rows moves the
 // states into rows again. It returns the factories it joined.
@@ -74,12 +75,20 @@ func rejoin(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
 	if err := tx.QueryRow(ctx, `SELECT coalesce(max(version), 0) FROM ledger_migrations`).Scan(&have); err != nil {
 		return nil, err
 	}
-	const rows = 5 // the migration that made item rows
+	const rows = 5    // the migration that made item rows
+	const changes = 6 // the record of the items each commit changed
 	switch {
 	case have == rows-1:
 		return nil, nil
-	case have != rows:
-		return nil, fmt.Errorf("the schema is at version %d; rejoin takes version %d back to %d", have, rows, rows-1)
+	case have != rows && have != changes:
+		return nil, fmt.Errorf("the schema is at version %d; rejoin takes version %d or %d back to %d", have, rows, changes, rows-1)
+	}
+	if have == changes {
+		for _, sql := range []string{`DROP TABLE hub_changes`, `DELETE FROM ledger_migrations WHERE version = 6`} {
+			if _, err := tx.Exec(ctx, sql); err != nil {
+				return nil, err
+			}
+		}
 	}
 	heads, err := tx.Query(ctx, `SELECT factory FROM hub_heads ORDER BY factory`)
 	if err != nil {

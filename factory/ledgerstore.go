@@ -858,6 +858,7 @@ type CachedLedger struct {
 	wrote  string
 
 	restores atomic.Uint64
+	catchUps atomic.Uint64
 }
 
 // NewCachedLedger caches the chain of store.
@@ -945,7 +946,8 @@ func (c *CachedLedger) extend(events []Event) {
 }
 
 func (c *CachedLedger) hold() (*State, Head, func(*State, bool), error) {
-	if s, head, gen, err := c.holdAtHead(); err != nil {
+	s, head, gen, stale, err := c.holdAtHead()
+	if err != nil {
 		return nil, Head{}, nil, err
 	} else if s != nil {
 		return s, head, c.returnedAt(gen, s.Integrity), nil
@@ -953,7 +955,13 @@ func (c *CachedLedger) hold() (*State, Head, func(*State, bool), error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.held = nil
-	s, head, err := c.load()
+	if stale.state != nil && !c.lent && c.gen == gen && c.warm && c.head == stale.at {
+		if s, head := c.catchUp(stale.state); s != nil {
+			s.Events = c.lend()
+			return s, head, c.returnedAt(c.gen, s.Integrity), nil
+		}
+	}
+	s, head, err = c.load()
 	if err != nil {
 		return nil, Head{}, nil, err
 	}
@@ -964,13 +972,20 @@ func (c *CachedLedger) hold() (*State, Head, func(*State, bool), error) {
 	return s, head, c.returnedAt(c.gen, s.Integrity), nil
 }
 
-func (c *CachedLedger) holdAtHead() (s *State, head Head, gen uint64, err error) {
+// staleHeld is the held state a probe found behind the store's head (another
+// process committed), and the head it was held at.
+type staleHeld struct {
+	state *State
+	at    Head
+}
+
+func (c *CachedLedger) holdAtHead() (s *State, head Head, gen uint64, stale staleHeld, err error) {
 	c.mu.Lock()
 	held, at := c.held, c.head
 	gen = c.gen
 	if held == nil || c.lent {
 		c.mu.Unlock()
-		return nil, Head{}, gen, nil
+		return nil, Head{}, gen, staleHeld{}, nil
 	}
 	c.held, c.lent = nil, true
 	c.mu.Unlock()
@@ -986,8 +1001,52 @@ func (c *CachedLedger) holdAtHead() (s *State, head Head, gen uint64, err error)
 	}()
 	if head, err = probeHead(c.Store); err == nil && head == at {
 		s = held
+	} else if err == nil && head.Seq > at.Seq {
+		stale = staleHeld{state: held, at: at}
 	}
-	return s, head, gen, err
+	return s, head, gen, stale, err
+}
+
+// catchUp moves the cache from the held state at its head to the store's
+// head (another process committed) by reading only the events after its
+// head and the item rows changed since (ChangeReader): a command arriving
+// at a process that is behind catches up, then runs (sto_c1a132a7). nil
+// when the store cannot name the changes: the caller loads whole. Called
+// with c.mu held.
+func (c *CachedLedger) catchUp(held *State) (*State, Head) {
+	cr, ok := c.Store.(ChangeReader)
+	if !ok {
+		return nil, Head{}
+	}
+	from := c.head
+	head, header, touched, rows, err := cr.LoadChanges(from)
+	if err != nil || head.Seq <= from.Seq {
+		return nil, Head{}
+	}
+	newer, err := readTo(c.Store, from.Seq, head)
+	if err != nil || verifyOnto(from, newer) != nil {
+		return nil, Head{}
+	}
+	c.extend(newer)
+	c.gen, c.wrote = c.gen+1, ""
+	s := caughtUp(held, head, header, touched, rows, slices.Clip(c.events))
+	if s == nil {
+		return nil, Head{}
+	}
+	c.catchUps.Add(1)
+	return s, head
+}
+
+// CatchUps counts the commands that caught the cache up from the rows
+// changed since its head instead of loading the state whole.
+func (c *CachedLedger) CatchUps() uint64 { return c.catchUps.Load() }
+
+// LoadChanges reads the changes of the store it caches (ChangeReader).
+func (c *CachedLedger) LoadChanges(after Head) (Head, []byte, []string, []ItemRow, error) {
+	if cr, ok := c.Store.(ChangeReader); ok {
+		return cr.LoadChanges(after)
+	}
+	return Head{}, nil, nil, nil, ErrNoChanges
 }
 
 const chainSlack = 256

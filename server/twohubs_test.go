@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -343,4 +344,74 @@ func checkedLine(body string) string {
 	}
 	line, _, _ := strings.Cut(rest, "</p>")
 	return line
+}
+
+// A machine behind the head, because the other machine committed, catches
+// up from the events and the item rows changed since its head, for reads
+// (the view) and for commands (the command cache), and never loads the
+// state whole to do it (sto_c1a132a7 AC2).
+func TestTwoHubsCatchUpFromChangedRows(t *testing.T) {
+	h := newTwoHubs(t)
+	ca, cb := h.client(h.ta), h.client(h.tb)
+	// Warm both machines: each has run a command and served a read.
+	for i, c := range []*hub.Client{ca, cb, ca} {
+		if _, err := c.Command(t.Context(), addPrincipal(fmt.Sprintf("warm%d", i))); err != nil {
+			t.Fatalf("warm %d: %v", i, err)
+		}
+		if _, err := c.Snapshot(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := cb.Snapshot(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	view := factory.View(h.a.Factory)
+	cache := h.a.Factory.Store.(*factory.CachedLedger)
+	loads, viewUps, cacheUps := view.Loads(), view.CatchUps(), cache.CatchUps()
+	for round := range 3 {
+		name := fmt.Sprintf("other%d", round)
+		rep, err := cb.Command(t.Context(), addPrincipal(name))
+		if err != nil {
+			t.Fatalf("round %d: command on the other hub: %v", round, err)
+		}
+		snap, err := ca.Snapshot(t.Context())
+		if err != nil {
+			t.Fatalf("round %d: read: %v", round, err)
+		}
+		if snap.Position != rep.Position {
+			t.Fatalf("round %d: the hub behind serves %+v, the commit is at %+v", round, snap.Position, rep.Position)
+		}
+		if _, ok := snap.State.Authority[name]; !ok {
+			t.Fatalf("round %d: the hub behind does not serve %s", round, name)
+		}
+		mine, err := cb.Command(t.Context(), addPrincipal("b"+name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		own, err := ca.Command(t.Context(), addPrincipal("a"+name))
+		if err != nil {
+			t.Fatalf("round %d: command on the hub behind: %v", round, err)
+		}
+		if own.Position.Head.Seq != mine.Position.Head.Seq+1 {
+			t.Fatalf("round %d: the hub behind committed at %d after %d", round, own.Position.Head.Seq, mine.Position.Head.Seq)
+		}
+	}
+	if got := view.CatchUps() - viewUps; got < 3 {
+		t.Errorf("the view caught up %d times from changed rows, want at least 3", got)
+	}
+	if got := view.Loads() - loads; got != 0 {
+		t.Errorf("the view loaded the state whole %d times to catch up", got)
+	}
+	if got := cache.CatchUps() - cacheUps; got < 3 {
+		t.Errorf("the command cache caught up %d times from changed rows, want at least 3", got)
+	}
+	var changes, commits uint64
+	query(t, h.u, `SELECT (SELECT count(*) FROM hub_changes), (SELECT count(DISTINCT seq) FROM hub_changes)`, &changes, &commits)
+	if changes == 0 || changes != commits {
+		t.Fatalf("hub_changes holds %d rows for %d commits", changes, commits)
+	}
+	h.e.restart(withDatabase(h.u, namedPress))
+	if _, err := h.e.client(h.token).Snapshot(t.Context()); err != nil {
+		t.Fatalf("a fresh hub does not verify the chain both wrote: %v\n%s", err, h.e.logs.String())
+	}
 }

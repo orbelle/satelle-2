@@ -41,11 +41,17 @@ const Channel = "satelle_ledger"
 // guarantee; the lock only saves work.
 const lockFactory int32 = 0x5a7e11e0
 
-// lockTransaction is the class of the session advisory lock a factory
-// transaction holds from load to commit (Store.Serialize; its object is
-// hashtext(factory)). It differs from lockFactory, which the commit takes on
+// lockTransaction is the class of the transaction-scoped advisory lock a
+// factory transaction holds from load to commit (Store.Serialize; its object
+// is hashtext(factory)), in a database transaction of its own that does
+// nothing else. It differs from lockFactory, which the commit takes on
 // another connection of the same process.
 const lockTransaction int32 = 0x5a7e11e1
+
+// lockIdle ends the lock's transaction when it has been idle that long: a
+// machine that stops answering (frozen, or gone without closing its
+// connection) holds a factory's lock at most that long.
+var lockIdle = 30 * time.Second
 
 // opTimeout bounds one store operation against the database.
 const opTimeout = 30 * time.Second
@@ -140,6 +146,7 @@ var migrations = []string{
 	commandsMigration,
 	expiriesMigration,
 	itemsMigration,
+	changesMigration,
 }
 
 // SchemaVersion is the ledger schema version this build migrates to.
@@ -463,8 +470,9 @@ func (s *Store) verify() error {
 }
 
 // Serialize runs fn, a whole factory transaction, under a per-factory
-// advisory lock held on its own connection (SPEC 22.4 decision 2): writers
-// on every machine wait for one another instead of spending retries. A
+// advisory lock held by a database transaction of its own (SPEC 22.4
+// decision 2, sto_c1a132a7): writers on every machine wait for one another
+// instead of spending retries, and the lock ends with that transaction. A
 // store before its genesis runs fn unlocked.
 func (s *Store) Serialize(fn func() error) error {
 	return s.SerializeContext(context.Background(), fn)
@@ -507,19 +515,16 @@ func (s *Store) SerializeContext(req context.Context, fn func() error) error {
 	}
 	c, cancel := ctxOf(req)
 	defer cancel()
-	conn, err := s.db.pool.Acquire(c)
+	// The factory's writer is a transaction, not a session or a process
+	// (sto_c1a132a7): the lock is transaction-scoped, held by a transaction
+	// open from load to commit and rolled back after, so it ends with the
+	// transaction however this machine ends (killed, its connection lost, or
+	// idle past lockIdle) and passes a transaction-mode pooler. The commit's
+	// own head row lock and compare (commit) stay the guarantee: a machine
+	// whose lock ended under it is refused as stale, never forks the chain.
+	lock, err := s.db.pool.Begin(c)
 	if err != nil {
 		if rerr := req.Err(); rerr != nil {
-			return &factory.ShedError{RetryAfter: s.line.retryAfter(), Err: rerr}
-		}
-		return s.db.fail("lock factory "+id, err)
-	}
-	defer conn.Release()
-	if _, err := conn.Exec(c, `SELECT pg_advisory_lock($1, hashtext($2))`, lockTransaction, id); err != nil {
-		if rerr := req.Err(); rerr != nil {
-			// The wait was cancelled with the request: the session may still
-			// hold the lock it was granted as it was cancelled, so drop it.
-			conn.Conn().Close(context.Background())
 			return &factory.ShedError{RetryAfter: s.line.retryAfter(), Err: rerr}
 		}
 		return s.db.fail("lock factory "+id, err)
@@ -527,11 +532,22 @@ func (s *Store) SerializeContext(req context.Context, fn func() error) error {
 	defer func() {
 		c, cancel := ctx()
 		defer cancel()
-		if _, err := conn.Exec(c, `SELECT pg_advisory_unlock($1, hashtext($2))`, lockTransaction, id); err != nil {
-			// The lock dies with its session: drop the connection.
-			conn.Conn().Close(c)
-		}
+		lock.Rollback(c)
 	}()
+	if _, err := lock.Exec(c, `SELECT set_config('idle_in_transaction_session_timeout', $1, true)`, strconv.FormatInt(lockIdle.Milliseconds(), 10)); err != nil {
+		if rerr := req.Err(); rerr != nil {
+			return &factory.ShedError{RetryAfter: s.line.retryAfter(), Err: rerr}
+		}
+		return s.db.fail("lock factory "+id, err)
+	}
+	if _, err := lock.Exec(c, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, lockTransaction, id); err != nil {
+		if rerr := req.Err(); rerr != nil {
+			// The wait was cancelled with the request: rolling back the
+			// transaction drops whatever it was granted.
+			return &factory.ShedError{RetryAfter: s.line.retryAfter(), Err: rerr}
+		}
+		return s.db.fail("lock factory "+id, err)
+	}
 	if err := req.Err(); err != nil {
 		// The client went, or its deadline passed, while this command
 		// waited for another machine's transaction: nobody waits for it.
@@ -797,7 +813,7 @@ func (s *Store) commit(c context.Context, id string, genesis bool, expected fact
 		batch.Queue(`UPDATE hub_heads SET seq = $2, hash = $3, state = ''::bytea, header = $4 WHERE factory = $1 AND seq = $5 AND hash = $6`,
 			id, last.Sequence, last.Hash, rows.Header, expected.Seq, expected.Hash)
 	}
-	writes := queueItems(batch, id, rows)
+	writes := queueRows(batch, id, expected, last.Sequence, rows)
 	if !s.db.quiet {
 		batch.Queue(`SELECT pg_notify($1, $2)`, Channel, id+" "+strconv.FormatUint(events[0].Sequence, 10)+" "+strconv.FormatUint(last.Sequence, 10))
 	}
