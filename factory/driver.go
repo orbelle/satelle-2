@@ -64,6 +64,9 @@ func (f *Factory) Lapse(id string, epoch uint64, cause string, redispatch int, e
 		}
 		count := s.lapses(it) + 1
 		ev := map[string]any{"epoch": epoch, "cause": cause, "holder": it.Lease.Owner, "lapses": count, "redispatch": redispatch}
+		if renewed := s.LastRenewal(id, epoch); renewed != 0 {
+			ev["renewed"] = renewed
+		}
 		for k, v := range evidence {
 			if _, set := ev[k]; !set {
 				ev[k] = v

@@ -159,7 +159,11 @@ func (f *Factory) ClaimDriver(actor string, c DriverClaim) (DriverLease, error) 
 		}
 		if prev != nil {
 			l.Epoch = prev.Epoch + 1
-			ev["previous"] = map[string]any{"epoch": prev.Epoch, "host": prev.Host, "holder": prev.Holder, "released": prev.Released}
+			previous := map[string]any{"epoch": prev.Epoch, "host": prev.Host, "holder": prev.Holder, "released": prev.Released, "until": prev.Until}
+			if renewed := s.LastRenewal(DriverLeaseSubject, prev.Epoch); renewed != 0 {
+				previous["renewed"] = renewed
+			}
+			ev["previous"] = previous
 		}
 		s.DriverLease = l
 		s.recordEpoch(actor, OpDriverClaim, DriverLeaseSubject, "", l.Epoch, mustJSON(ev))
@@ -181,7 +185,15 @@ func (f *Factory) RenewDriver(actor string, c DriverClaim) (DriverLease, error) 
 		if err != nil {
 			return err
 		}
-		l.Until, l.Version, l.Commit, l.Report = now+1000*LeaseSeconds, c.Version, c.Commit, c.report(now, l.Report)
+		row := Expiry{Subject: DriverLeaseSubject, Epoch: l.Epoch, Until: now + 1000*LeaseSeconds, Renewed: now,
+			Version: c.Version, Commit: c.Commit, Report: c.report(now, l.Report)}
+		if s.renewInPlace(row) {
+			out = *l
+			out.renewedTo(row)
+			out.Report = row.Report
+			return nil
+		}
+		l.Until, l.Version, l.Commit, l.Report = row.Until, row.Version, row.Commit, row.Report
 		ev := map[string]any{"host": c.Host, "version": c.Version, "commit": c.Commit, "until": l.Until}
 		if c.Report != nil {
 			ev["report"] = l.Report
