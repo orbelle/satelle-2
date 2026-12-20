@@ -447,6 +447,8 @@ func TestAC5APersonsCommandIsNotOnTheAllowListAndIsNamedForTheOwner(t *testing.T
 		"satelle story cancel sto_1 --why dup --landed-at '   '",
 		"hc exec --on omarchy-agents satelle story cancel sto_1 --why dup --superseded-by '   '",
 		"satelle story cancel sto_1 --why dup # --superseded-by sto_2",
+		"satelle story cancel sto_1 --why dup --superseded-by sto_2 --superseded-by ''",
+		"hc exec --on omarchy-agents satelle story cancel sto_1 --why dup --superseded-by sto_2 --superseded-by='   '",
 		`satelle sto""ry close sto_1`,
 		"satelle story stale keep --why old sto_1",
 		"satelle story import-1x export.jsonl --member m",

@@ -224,20 +224,27 @@ func hasFlag(args []string, flag string) bool {
 
 func hasFlagValue(args []string, flag string) bool {
 	want := strings.TrimLeft(flag, "-")
-	for i, a := range args {
+	last := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		if a == "--" {
-			return false
+			break
 		}
 		name, value, ok := flagName(a)
 		if !ok || name != want {
 			continue
 		}
-		if strings.Contains(a, "=") {
-			return strings.TrimSpace(value) != ""
+		switch {
+		case strings.Contains(a, "="):
+			last = strings.TrimSpace(value)
+		case i+1 < len(args) && !strings.HasPrefix(args[i+1], "-"):
+			last = strings.TrimSpace(args[i+1])
+			i++
+		default:
+			last = ""
 		}
-		return i+1 < len(args) && strings.TrimSpace(args[i+1]) != "" && !strings.HasPrefix(args[i+1], "-")
 	}
-	return false
+	return last != ""
 }
 
 func (g Guard) words() ([]string, []string) {
@@ -362,12 +369,17 @@ func (p Process) PersonCommands() []string {
 		if len(without) > 0 {
 			cmd += " (without " + strings.Join(without, " or ") + ")"
 		}
-		out = append(out, cmd)
+		if !slices.Contains(out, cmd) {
+			out = append(out, cmd)
+		}
 	}
 	return out
 }
 
 func quoted(cmds []string) string {
+	if len(cmds) == 0 {
+		return ""
+	}
 	q := make([]string, len(cmds))
 	for i, c := range cmds {
 		q[i] = "`" + c + "`"
@@ -391,7 +403,11 @@ func (p Process) OrchestratorCommands() []string {
 }
 
 func (p Process) orchestratorLeastRoleEntry() string {
-	return "Run the satelle commands whose least role is orchestrator, in the control checkout as the orchestrator principal: " + quoted(p.OrchestratorCommands()) + "."
+	cmds := p.OrchestratorCommands()
+	if len(cmds) == 0 {
+		return ""
+	}
+	return "Run the satelle commands whose least role is orchestrator, in the control checkout as the orchestrator principal: " + quoted(cmds) + "."
 }
 
 func (p Process) orchestratorPersonEntry() string {
