@@ -180,6 +180,8 @@ type Driver struct {
 	CheckCaches     []string            `toml:"check_caches" json:",omitempty"`
 	CheckCacheLimit string              `toml:"check_cache_limit" json:",omitempty"`
 	GateHosts       map[string][]string `toml:"gate_hosts" json:",omitempty"`
+	Pressure        map[string]float64  `toml:"pressure" json:",omitempty"`
+	Buffers         map[string]int      `toml:"buffers" json:",omitempty"`
 }
 
 // DefaultHealth is the health window of a binary reload when [driver]

@@ -76,9 +76,32 @@ func HostsLine(hosts []factory.HostLoad) string {
 		if !h.Ready {
 			part += " (can start none of the queued stories)"
 		}
+		part += AdmissionLine(h.Admission)
 		parts = append(parts, part)
 	}
 	return "hosts: " + strings.Join(parts, ", ")
+}
+
+func AdmissionLine(a *factory.HostAdmission) string {
+	if !a.Set() {
+		return ""
+	}
+	var parts []string
+	for _, p := range a.Pressure {
+		if p.Unread != "" {
+			parts = append(parts, fmt.Sprintf("%s pressure unread (limit %g): %s", p.Resource, p.Limit, p.Unread))
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s pressure %.2f of limit %g", p.Resource, p.Avg60, p.Limit))
+	}
+	for _, b := range a.Buffers {
+		parts = append(parts, fmt.Sprintf("buffer %s %d of %d", b.Name, b.Count, b.Buffer))
+	}
+	held := "holding no session back"
+	if a.Holding != "" {
+		held = "holding sessions back: " + a.Holding
+	}
+	return " [" + strings.Join(append(parts, held), "; ") + "]"
 }
 
 type Primary struct {

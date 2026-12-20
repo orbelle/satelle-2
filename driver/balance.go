@@ -71,16 +71,16 @@ func (d *Driver) reportDue(s *factory.State) (time.Time, bool) {
 	return time.UnixMilli(r.At).Add(factory.HostReportEvery), true
 }
 
-func (d *Driver) report(s *factory.State, limit int, ready bool, now int64) {
+func (d *Driver) report(s *factory.State, limit int, ready bool, admission *factory.HostAdmission, now int64) {
 	if !d.reports() {
 		return
 	}
 	host := d.host()
-	if !s.ReportDue(host, limit, ready, now) {
+	if !s.ReportDue(host, limit, ready, admission, now) {
 		return
 	}
 	c := d.leaseClaim(0)
-	c.MaxParallel, c.Ready = limit, ready
+	c.MaxParallel, c.Ready, c.Admission = limit, ready, admission
 	err := d.Factory.ReportDriver(driverActor, c)
 	if err != nil && d.noteHub(err) {
 		return

@@ -4,9 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
+
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 // Local paths and credentials are never part of a policy revision.
@@ -20,8 +24,11 @@ type HostSettings struct {
 }
 
 type HostDriver struct {
-	Update      string `toml:"update,omitempty"`
-	UpdateEvery string `toml:"update_every,omitempty"`
+	Update      string             `toml:"update,omitempty"`
+	UpdateEvery string             `toml:"update_every,omitempty"`
+	Pressure    map[string]float64 `toml:"pressure,omitempty"`
+	PressureDir string             `toml:"pressure_dir,omitempty"`
+	Buffers     map[string]int     `toml:"buffers,omitempty"`
 }
 
 func (d HostDriver) Every(fallback time.Duration) time.Duration {
@@ -48,6 +55,19 @@ func LoadHostSettings(repo string) (HostSettings, error) {
 		if v, err := time.ParseDuration(e); err != nil || v <= 0 {
 			return HostSettings{}, invalid(HostFile, "driver.update_every", fmt.Sprintf("update_every = %q is not a positive duration (for example \"15m\")", e))
 		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(settings.Driver.Pressure)) {
+		if why := kernel.ValidPressureLimit(name, settings.Driver.Pressure[name]); why != "" {
+			return HostSettings{}, invalid(HostFile, "driver.pressure."+name, why)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(settings.Driver.Buffers)) {
+		if why := kernel.ValidBuffer(name, settings.Driver.Buffers[name]); why != "" {
+			return HostSettings{}, invalid(HostFile, "driver.buffers."+name, why)
+		}
+	}
+	if d := settings.Driver.PressureDir; d != "" && !filepath.IsAbs(d) {
+		return HostSettings{}, invalid(HostFile, "driver.pressure_dir", fmt.Sprintf("pressure_dir = %q is not an absolute directory", d))
 	}
 	return settings, nil
 }
