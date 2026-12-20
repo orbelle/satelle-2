@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -200,11 +201,12 @@ func (d *directReader) Snapshot() (*factory.State, error) {
 	}
 	d.principal = rep.Principal
 	d.at.Store(rep.State.Sequence)
-	return rep.State, nil
+	return factory.Overlaid(rep.State, rep.Expiries), nil
 }
 
 func (d *directReader) follow(ctx context.Context, changed func()) {
 	after := d.at.Load()
+	var expiries factory.Expiries
 	var retry time.Duration
 	for ctx.Err() == nil {
 		rep, err := d.client.Events(ctx, after, int(replica.PollWait/time.Second))
@@ -222,7 +224,9 @@ func (d *directReader) follow(ctx context.Context, changed func()) {
 			continue
 		}
 		retry = 0
-		if rep.Head.Seq != after {
+		renewed := !reflect.DeepEqual(rep.Expiries, expiries)
+		expiries = rep.Expiries
+		if rep.Head.Seq != after || renewed {
 			after = rep.Head.Seq
 			changed()
 		}

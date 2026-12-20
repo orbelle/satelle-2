@@ -482,6 +482,9 @@ func (s *Store) await(ctx context.Context) (bool, error) {
 	if err != nil && !errors.Is(err, hub.ErrDiverged) {
 		return false, err
 	}
+	if err == nil {
+		r.keepExpiries(rep.Expiries)
+	}
 	if err == nil && k.idle(rep) {
 		r.confirmed.Store(time.Now().UnixMilli())
 		return false, nil
