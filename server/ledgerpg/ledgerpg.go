@@ -137,6 +137,7 @@ var migrations = []string{
 	CREATE TRIGGER hub_heads_no_truncate BEFORE TRUNCATE ON hub_heads
 		FOR EACH STATEMENT EXECUTE FUNCTION hub_events_append_only();`,
 	observationsMigration,
+	commandsMigration,
 }
 
 // SchemaVersion is the ledger schema version this build migrates to.
@@ -567,6 +568,10 @@ func (s *Store) readEvents(c context.Context, id string, after uint64, limit int
 // factory.ErrStaleHead. A zero expected head creates the factory, named by
 // the state's hub ID. After commit the append is announced on Channel.
 func (s *Store) Commit(expected factory.Head, events []factory.Event, state *factory.State) error {
+	return s.commitThen(expected, events, state, nil)
+}
+
+func (s *Store) commitThen(expected factory.Head, events []factory.Event, state *factory.State, then func(context.Context, pgx.Tx, string) error) error {
 	body, err := factory.EncodeCommit(expected, events, state)
 	if err != nil {
 		command := "no event"
@@ -606,7 +611,11 @@ func (s *Store) Commit(expected factory.Head, events []factory.Event, state *fac
 	}
 	c, cancel := ctx()
 	defer cancel()
-	err = s.commit(c, id, genesis, expected, events, body, state, nil, nil)
+	var after func(pgx.Tx) error
+	if then != nil {
+		after = func(tx pgx.Tx) error { return then(c, tx, id) }
+	}
+	err = s.commit(c, id, genesis, expected, events, body, state, nil, after)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation: another append won
 		return factory.ErrStaleHead

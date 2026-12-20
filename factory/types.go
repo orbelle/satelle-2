@@ -327,6 +327,7 @@ type Factory struct {
 	// Guard checks a remote command against the current history under the store lock.
 	Guard       func(*State) error
 	DriverEpoch uint64
+	Request     *CommandRequest
 	// Store is where the ledger lives; nil is the file store at Dir
 	// (state.json). Dir still holds blobs and tokens.
 	Store LedgerStore

@@ -146,6 +146,11 @@ func (w *headWatch) wait(ctx context.Context, after uint64, s *factory.State, de
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
+		case <-Draining(ctx):
+			if latest != nil {
+				return latest, nil
+			}
+			return s, nil
 		case <-timer.C:
 			if latest != nil {
 				return latest, nil
