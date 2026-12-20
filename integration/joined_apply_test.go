@@ -77,7 +77,7 @@ func TestAC1AC2AC3TheJoinedPrimaryFetchesAndAppliesAPendingPolicyAndTheOtherHost
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, gates, strings.Replace(string(before), `command = "unit", mode = "enforce" }`, `command = "unit", mode = "enforce", timeout = "6m" }`, 1))
+	writeFile(t, gates, strings.Replace(string(before), `builtin = "scope" }`, `builtin = "scope", timeout = "6m" }`, 1))
 	v2 := commit(t, j.x.repo, "policy v2")
 	git(t, j.x.repo, "push", "-q", "origin", "main")
 	ownerToken, err := hub.AddToken(j.f, j.owner, j.owner)
