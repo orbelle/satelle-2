@@ -148,7 +148,7 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       satelle story stale keep for every story listed, its archive option satelle story stale archive, which
       cancels them; one such request is open at a time). A positive duration, validate errors at flow.stale_after
       otherwise; no key: nothing is listed or raised. The request needs a requests.toml policy with role owner
-      and mode decision (or person); without one the stories are still listed.
+      and mode decision (a person-mode policy is refused); without one the stories are still listed.
       [flow.limits] lead_time = "1d", [flow.limits.wait] code = "2h" and [flow.limits.rounds] code = 4 (the
       factory's limits on one story: its lead time from leaving the workflow's start station, the waiting of its
       current visit to a station, and its visits to a station; durations d, h or m, rounds a positive integer, each
