@@ -49,8 +49,11 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	adopt := fs.Bool("adopt-existing", false, "on a ledger never driven before, work the items already placed instead of parking them")
 	drain := fs.Bool("drain", false, "ask the satelle serve running for this factory to finish its running work and stop")
 	selfTest := fs.Bool("self-test", false, "check this build against the factory read-only (policy, ledger, a dry sweep, the hub's protocol) and exit")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *every <= 0 || *tick <= 0 || *drain && *once || *selfTest && (*drain || *once) {
-		return errors.New("usage: satelle serve [--once] [--interval 5s] [--tick 100s] [--adopt-existing] | satelle serve --drain | satelle serve --self-test")
+	recovery := fs.String("recovery", "", "run this one story through the recovery workflow on this host, without the hub, while the factory is stopped")
+	poll := fs.Duration("recovery-poll", driver.RecoveryPoll, "how often a recovery looks for the owner's merge and for the hub")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *every <= 0 || *tick <= 0 || *poll <= 0 || *drain && *once || *selfTest && (*drain || *once) ||
+		*recovery != "" && (*drain || *once || *selfTest) {
+		return errors.New("usage: satelle serve [--once] [--interval 5s] [--tick 100s] [--adopt-existing] | satelle serve --drain | satelle serve --self-test | satelle serve --recovery ITEM [--recovery-poll 30s]")
 	}
 	if *tick >= factory.LeaseSeconds*time.Second/2 {
 		// A lease renewed less often than twice per term lapses under a
@@ -69,6 +72,12 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	}
 	if item := os.Getenv("SATELLE_ITEM"); item != "" {
 		return refused(fmt.Errorf("serve is the driver, not an agent's act; SATELLE_ITEM=%s says this runs under an item's lease", item))
+	}
+	if *recovery != "" {
+		if err := personAct("satelle serve --recovery", "the owner, who approved the recovery request"); err != nil {
+			return err
+		}
+		return serveRecovery(ctx, g, *recovery, *poll)
 	}
 	if !*drain {
 		if err := serveBlockersWithoutLedger(g); err != nil {

@@ -59,3 +59,7 @@ or
     ID FILE:LINE AC1,AC2 SCOPE TEXT
 
 A finding id must be one of the rubric ids above.
+
+## A weakening
+
+When the weakening check reports findings, approve only if each is intended and justified.
