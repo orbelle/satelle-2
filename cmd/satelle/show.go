@@ -109,6 +109,9 @@ func writeShow(w io.Writer, v frame.Item) {
 	if v.Superseding != "" {
 		p("supersedes: %s\n", v.Superseding)
 	}
+	if v.SupersededBy != "" {
+		p("superseded by: %s\n", v.SupersededBy)
+	}
 	if v.Risk != "" {
 		p("risk:      %s\n", v.Risk)
 	}

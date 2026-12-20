@@ -270,10 +270,11 @@ func TestAC9StatusShowsEachHostsPressureLimitsBuffersAndWhetherItHolds(t *testin
 	if line := frame.HostsLine([]factory.HostLoad{{Host: "home", MaxParallel: 2, Ready: true}}); line != "hosts: home 0/2 sessions" {
 		t.Fatalf("AC8: a host with no admission set shows %q", line)
 	}
-	if !s.ReportDue("nuc", 4, false, &factory.HostAdmission{Buffers: []factory.HostBuffer{{Name: "unit", Count: 0, Buffer: 1}}}, f.Now().UnixMilli()) {
+	limit := 4
+	if !s.ReportDue("nuc", factory.DriverClaim{MaxParallel: &limit, Admission: &factory.HostAdmission{Buffers: []factory.HostBuffer{{Name: "unit", Count: 0, Buffer: 1}}}}, f.Now().UnixMilli()) {
 		t.Fatal("AC9: a buffer count that changed is not reported again")
 	}
-	if s.ReportDue("nuc", 4, false, a.report, f.Now().UnixMilli()) {
+	if s.ReportDue("nuc", factory.DriverClaim{MaxParallel: &limit, Admission: a.report}, f.Now().UnixMilli()) {
 		t.Fatal("AC9: an unchanged admission is reported again before its minute")
 	}
 }
