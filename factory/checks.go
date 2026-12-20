@@ -182,6 +182,9 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank || s.Policy == nil {
 			return errChanged
 		}
+		if s.Policy.carries(pre.Policy, it.Workflow, it.Station) {
+			pre.Policy = s.Policy.Revision
+		}
 		if err := pre.check(s, id, reviews); err != nil {
 			return err
 		}
@@ -220,7 +223,7 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 		for i, r := range results {
 			declared := s.Policy.Gates[r.Gate].Kind
 			validKind := r.Kind == declared && (r.Kind == "check" || r.Kind == kernel.AssessKind || reviews && (r.Kind == "judge" || r.Kind == "approval"))
-			if !validKind || r.Gate != st.Gates[i] || r.Policy != s.Policy.Revision ||
+			if !validKind || r.Gate != st.Gates[i] || !s.Policy.admits(r.Policy, it.Workflow, it.Station) ||
 				r.Revision != first.Revision || r.Base != first.Base ||
 				!blobName.MatchString(r.GateDigest) || !blobName.MatchString(r.Output) {
 				return fmt.Errorf("invalid evidence for gate %q", r.Gate)

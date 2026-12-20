@@ -571,7 +571,6 @@ func (d *Driver) sweep(ctx context.Context) error {
 			primary = false
 		}
 	}
-	blockers := s.ApplyBlockers()
 	// Performer sessions take the max_parallel slots; reviewer sessions do
 	// not: a review run counts against max_reviewers only, so coding never
 	// waits for reviews to finish (and the reverse).
@@ -686,7 +685,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		judged := judgeStation(&pol.Process, st)
 		checked := presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == ""
 		if !primary && !judged && checked && len(st.Outputs) == 0 && d.runsHostChecks(pol, s, d.Factory.Blob, it, st, f.Now()) {
-			d.gateHostChecks(ctx, s, blockers, it, st)
+			d.gateHostChecks(ctx, s, it, st)
 		}
 		if !primary && (presented || !st.Performed() || !st.Worktree || len(st.Outputs) > 0) {
 			continue
@@ -704,7 +703,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 			if d.reconcilePolicy(s, it) {
 				continue // routed back or re-presented: the next sweep works it there
 			}
-			if d.pausedForApply(s, blockers, it) {
+			if d.pausedForApply(s, it) {
 				continue
 			}
 			if d.Judge == nil {
@@ -724,7 +723,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 			if p, ok := s.PresentedRevision(it.ID); ok && p.Policy != s.Policy.Revision && d.reconcilePolicy(s, it) {
 				continue
 			}
-			if d.pausedForApply(s, blockers, it) {
+			if d.pausedForApply(s, it) {
 				continue
 			}
 			run, fallback := d.gateRoute(pol, s, it, st, f.Now())
@@ -822,12 +821,12 @@ func (d *Driver) sweep(ctx context.Context) error {
 				live++
 			}
 		case st.Action == "rebase":
-			if d.pausedForApply(s, blockers, it) {
+			if d.pausedForApply(s, it) {
 				continue
 			}
 			d.rebase(ctx, pol, it, st)
 		case st.Action == "apply" && s.Pending != nil && s.Pending.Via == it.ID:
-			d.wait(it, fmt.Sprintf("its policy apply of %s is pending; the driver applies it once no presentation made before it waits on its gates", short(s.Pending.Revision)))
+			d.wait(it, fmt.Sprintf("its policy apply of %s is pending; the driver applies it once no gate run it changes is in flight", short(s.Pending.Revision)))
 		case st.Action == "apply":
 			d.wait(it, ApplyWaitCause(it.ID, s.LandedRevision(it.ID)))
 		case st.Action != "":

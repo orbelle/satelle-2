@@ -41,20 +41,24 @@ changes nothing live: hooks and gates read the applied revision with git show.
   prefix of a kind with items stays refused.
 - Applying when clear: a story presented and waiting on its gates under the applied policy would be stranded by
   a new one, so a plain policy apply then refuses and names --when-clear. satelle policy apply REV --when-clear,
-  or the apply station meeting stories waiting on gates, records policy.pending naming the revision and the
-  stories it waits for, returns at once and applies nothing. A story waits on its gates while its presentation,
-  made before the pending apply, stands at the station it was presented at or has moved on to a station whose
-  check gates or rebase the driver runs; a review station does not count. Those gate runs start and finish under
-  the policy they were presented under, and the driver applies the revision (by satelle, with waited_ms and
-  requested_by) in the first sweep in which none remains and none of its gate runs is still running, whether or
-  not reviews are in flight; the last gate run to finish wakes it. Gate runs and reviews of anything presented
-  after it are paused and no candidate opens; a presentation made while it waits is re-presented under the new
-  policy. A parked or held story never blocks the apply; it is re-presented under the applied policy when
-  unparked or recovered. satelle status, satelle show and a repeated satelle policy apply print the pending
-  revision and the same stories in the way. Past [driver] apply_wait (default 10m) the driver records one
-  andon.apply_overdue naming them, status shows the apply overdue, and it keeps waiting; an owner withdraws the
-  pending apply with satelle policy apply --cancel [--why REASON] (policy.pending.cancel) and gate runs resume. A
-  source that cannot be read, or a story still in the way when the driver tries, leaves it pending for the next
+  or the apply station, compares the revision with the applied policy: a station is changed when it, its
+  workflow's mode or one of its gates differs (a gate's definition, the member command it runs, or the kind
+  shapes a fields gate reads); a scope gate changes with any station of its workflow, and a judge or a builtin
+  that reads the policy (weakening, policy-validate, migration-preview) with every apply, since the skills,
+  constitution and pool it reads are not in the ledger. With no story due a gate run at a changed station it
+  applies at once; otherwise it records policy.pending naming the revision, the changed stations and gates and
+  the stories it waits for, returns at once and applies nothing. While it is pending only gate runs and reviews at a changed station are
+  paused; every other gate run goes on, and sessions start at agent stations as without it. The driver applies
+  the revision (by satelle, with waited_ms and requested_by) in the first sweep in which none of its own gate
+  runs at a changed station is in flight, whether or not other runs or reviews are; the result of a run at an
+  unchanged station still in flight is recorded when it ends. The paused stories are re-presented
+  under the new policy and their gates run then. No candidate opens while it is pending. A parked or held story
+  never blocks the apply. satelle status, satelle show and a repeated satelle policy apply print the pending
+  revision, the changed stations and gates, and only the stories whose run at a changed station may still be in
+  flight: due there since before the apply was recorded and not yet paused. Past [driver] apply_wait (default
+  10m) the driver records one andon.apply_overdue naming them, status shows the apply overdue, and it keeps
+  waiting; an owner withdraws the pending apply with satelle policy apply --cancel [--why REASON]
+  (policy.pending.cancel) and gate runs resume. A source that cannot be read leaves it pending for the next
   sweep; only a revision the apply refuses (or one already applied) drops it, with the reason.
 
 - Generated harness files: .claude/settings.json and .satelle/harness/claude.manifest are generated from the

@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,7 @@ func storyAtUnit(t *testing.T) (*factory.Factory, string, factory.PolicySource) 
 		}
 	}
 	next := reconcileProcess(4)
+	next.Gates["unit"] = kernel.Gate{Kind: "check", Command: "unit", Mode: kernel.Enforce, Timeout: "6m"}
 	source := func(kernel.Authority, string) (kernel.Process, string, error) { return next, revB, nil }
 	rep, err := f.ApplyPolicyWhen("bob", factory.ApplyRequest{WhenClear: true}, source)
 	if err != nil || rep.Pending == nil || len(rep.Pending.Waits) != 1 || rep.Pending.Waits[0] != id {
@@ -59,9 +61,6 @@ func TestAC2APendingApplyWithNothingWaitingAppliesWhileAReviewIsInFlight(t *test
 	f, id, source := storyAtUnit(t)
 	var log strings.Builder
 	d := &Driver{Factory: f, Log: &log, ApplySource: func(string) factory.PolicySource { return source }}
-	if d.applyPending(&policy.Policy{}) {
-		t.Fatalf("AC2: applied while %s waits on its unit gate\n%s", id, log.String())
-	}
 	s, _ := f.Snapshot()
 	if err := f.RecordChecks(s, id, []factory.CheckResult{{Gate: "unit", Kind: "check", Mode: kernel.Enforce, Result: "pass",
 		Revision: revC, Base: revA, Policy: revA, GateDigest: digestZ, Command: "unit", Output: digestZ}}); err != nil {
@@ -85,6 +84,7 @@ func TestAC4APendingApplyPastTheDefaultBoundRecordsOneAndonNamingWhatItWaitsFor(
 	f.Clock = func() time.Time { return start.Add(9 * time.Minute) }
 	var log strings.Builder
 	d := &Driver{Factory: f, Log: &log, ApplySource: func(string) factory.PolicySource { return source }}
+	d.checking = map[string]bool{id: true}
 	pol := &policy.Policy{}
 	d.applyPending(pol)
 	if s, _ := f.Snapshot(); s.Pending.Overdue {
@@ -105,5 +105,33 @@ func TestAC4APendingApplyPastTheDefaultBoundRecordsOneAndonNamingWhatItWaitsFor(
 	}
 	if lines := strings.Join(frame.PendingOf(s, f.Now()).Lines(100), "\n"); !strings.Contains(lines, "overdue") || !strings.Contains(lines, id) {
 		t.Fatalf("AC4: status of the overdue apply:\n%s", lines)
+	}
+}
+
+func TestAC3ThePendingApplyWaitsOnlyForTheChangedGateRunsInFlight(t *testing.T) {
+	f, id, source := storyAtUnit(t)
+	r, err := f.NewStory("bob", factory.StoryFile{Title: "Untouched", Body: "## Intent\nuntouched\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ConfirmStory("bob", r.ID); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := f.Snapshot()
+	if p := s.Pending; p == nil || !slices.Equal(p.Stations, []string{"delivery/approval", "delivery/unit"}) || !slices.Equal(p.Gates, []string{"unit"}) {
+		t.Fatalf("AC3: the pending apply touches %+v", p)
+	}
+	var log strings.Builder
+	d := &Driver{Factory: f, Log: &log, ApplySource: func(string) factory.PolicySource { return source }}
+	d.checking = map[string]bool{id: true, r.ID: true}
+	if d.applyPending(&policy.Policy{}) {
+		t.Fatalf("AC3: applied while the changed unit run of %s is in flight\n%s", id, log.String())
+	}
+	d.checking = map[string]bool{r.ID: true}
+	if !d.applyPending(&policy.Policy{}) {
+		t.Fatalf("AC3: the apply waited with only %s's unchanged run in flight and %s's changed run due\n%s", r.ID, id, log.String())
+	}
+	if s, _ = f.Snapshot(); s.Policy.Revision != revB || s.Pending != nil {
+		t.Fatalf("AC3: policy %s pending %+v", s.Policy.Revision, s.Pending)
 	}
 }

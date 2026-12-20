@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -40,7 +41,127 @@ type PendingApply struct {
 	Since    int64
 	Seq      uint64
 	Waits    []string
-	Overdue  bool `json:",omitempty"`
+	Overdue  bool     `json:",omitempty"`
+	Scoped   bool     `json:",omitempty"`
+	Stations []string `json:",omitempty"`
+	Gates    []string `json:",omitempty"`
+}
+
+func (p *PendingApply) Touches(workflow, station string) bool {
+	if p == nil {
+		return false
+	}
+	return !p.Scoped || slices.Contains(p.Stations, stationKey(workflow, station))
+}
+
+func stationKey(workflow, station string) string {
+	return workflow + "/" + station
+}
+
+func (p *AppliedPolicy) carries(rev, workflow, station string) bool {
+	return p != nil && rev != "" && rev == p.Previous && slices.Contains(p.Kept, stationKey(workflow, station))
+}
+
+func (p *AppliedPolicy) admits(rev, workflow, station string) bool {
+	return p != nil && (rev == p.Revision || p.carries(rev, workflow, station))
+}
+
+type touchedRuns struct {
+	stations, kept, gates []string
+}
+
+func touchedBy(was *AppliedPolicy, proc kernel.Process) touchedRuns {
+	var out touchedRuns
+	if was == nil {
+		return out
+	}
+	changed := map[string]bool{}
+	gateChanged := func(g string) bool {
+		if c, ok := changed[g]; ok {
+			return c
+		}
+		old, now := was.Gates[g], proc.Gates[g]
+		c := readsUnrecordedPolicy(old) || readsUnrecordedPolicy(now) || !sameJSON(old, now) ||
+			(now.Builtin == "fields" || now.Shape) && !sameJSON(was.Shapes, proc.Shapes) ||
+			commandChanged(was.Commands, proc.Members, now.Command) || commandChanged(was.Commands, proc.Members, now.Rerun)
+		changed[g] = c
+		return c
+	}
+	for _, name := range slices.Sorted(maps.Keys(was.Workflows)) {
+		old := was.Workflows[name]
+		flow, hasFlow := proc.Workflows[name]
+		scopes := !sameJSON(old.Stations, flow.Stations)
+		scoped := func(g string) bool {
+			return scopes && (was.Gates[g].Builtin == "scope" || proc.Gates[g].Builtin == "scope")
+		}
+		for _, station := range slices.Sorted(maps.Keys(old.Stations)) {
+			prev := old.Stations[station]
+			st, had := flow.Stations[station]
+			touched := !hasFlow || !had || !sameJSON(prev, st) ||
+				kernel.EffectiveMode(kernel.Mode(was.Mode), old.Mode, prev.Mode) != kernel.EffectiveMode(kernel.EffectiveMode(proc.Mode), flow.Mode, st.Mode) ||
+				slices.ContainsFunc(prev.Gates, gateChanged) || slices.ContainsFunc(st.Gates, gateChanged) ||
+				slices.ContainsFunc(prev.Gates, scoped) || slices.ContainsFunc(st.Gates, scoped)
+			if touched {
+				out.stations = append(out.stations, stationKey(name, station))
+			} else {
+				out.kept = append(out.kept, stationKey(name, station))
+			}
+		}
+	}
+	for _, g := range slices.Sorted(maps.Keys(changed)) {
+		if changed[g] {
+			out.gates = append(out.gates, g)
+		}
+	}
+	return out
+}
+
+func readsUnrecordedPolicy(g kernel.Gate) bool {
+	switch g.Builtin {
+	case "weakening", "policy-validate", "migration-preview":
+		return true
+	}
+	return g.Kind == "judge"
+}
+
+func sameJSON(a, b any) bool {
+	x, err := json.Marshal(a)
+	if err != nil {
+		return false
+	}
+	y, err := json.Marshal(b)
+	return err == nil && string(x) == string(y)
+}
+
+func commandChanged(was map[string]map[string]string, members map[string]kernel.Member, name string) bool {
+	if name == "" {
+		return false
+	}
+	for m, member := range members {
+		if was[m][name] != member.Commands[name] {
+			return true
+		}
+	}
+	for m, cmds := range was {
+		if cmds[name] != members[m].Commands[name] {
+			return true
+		}
+	}
+	return false
+}
+
+func memberCommands(members map[string]kernel.Member) map[string]map[string]string {
+	var out map[string]map[string]string
+	for name, m := range members {
+		if len(m.Commands) == 0 {
+			continue
+		}
+		if out == nil {
+			out = map[string]map[string]string{}
+		}
+		out[name] = maps.Clone(m.Commands)
+	}
+	return out
 }
 
 type ApplyRequest struct {
@@ -70,14 +191,30 @@ func (s *State) inTheWay(rev string) []string {
 	return out
 }
 
-func (s *State) waitingOnGates(rev string, before uint64) []string {
+func (s *State) waitingOnTouched(rev string, before uint64, p *PendingApply) []string {
 	var out []string
 	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
-		if s.waitsOnGate(s.Items[id], rev, before) {
+		it := s.Items[id]
+		if p.Touches(it.Workflow, it.Station) && it.CheckWait == nil && s.waitsOnGate(it, rev, before) && (before == 0 || s.arrived(it) <= before) {
 			out = append(out, id)
 		}
 	}
 	return out
+}
+
+func (s *State) arrived(it *Item) uint64 {
+	events := s.ItemEvents(it.ID)
+	at := uint64(0)
+	for i := len(events) - 1; i >= 0; i-- {
+		switch events[i].Station {
+		case "":
+		case it.Station:
+			at = events[i].Sequence
+		default:
+			return at
+		}
+	}
+	return at
 }
 
 func (s *State) waitsOnGate(it *Item, rev string, before uint64) bool {
@@ -137,11 +274,12 @@ func (s *State) ApplyBlockers() []string {
 	if s.Pending == nil {
 		return nil
 	}
-	return s.waitingOnGates(s.Pending.Revision, s.Pending.Seq)
+	return s.waitingOnTouched(s.Pending.Revision, s.Pending.Seq, s.Pending)
 }
 
 func (s *State) GateRunAllowed(id string) bool {
-	return s.Pending == nil || slices.Contains(s.ApplyBlockers(), id)
+	it := s.Items[id]
+	return s.Pending == nil || it == nil || !s.Pending.Touches(it.Workflow, it.Station)
 }
 
 func (s *State) describeWaiting(ids []string) string {
@@ -176,9 +314,10 @@ func (f *Factory) ApplyPending(load PolicySource) (ApplyReport, error) {
 	return f.applyPolicy("satelle", ApplyRequest{}, load, true)
 }
 
-func (s *State) recordPending(actor, rev, control, via, tree string, waits []string, now time.Time) *PendingApply {
-	p := &PendingApply{Revision: rev, Branch: control, Via: via, Tree: tree, By: actor, Since: now.UnixMilli(), Waits: waits}
-	ev := map[string]any{"branch": control, "waits": waits, "previous": s.Policy.Revision}
+func (s *State) recordPending(actor, rev, control, via, tree string, waits []string, touched touchedRuns, now time.Time) *PendingApply {
+	p := &PendingApply{Revision: rev, Branch: control, Via: via, Tree: tree, By: actor, Since: now.UnixMilli(), Waits: waits,
+		Scoped: true, Stations: touched.stations, Gates: touched.gates}
+	ev := map[string]any{"branch": control, "waits": waits, "previous": s.Policy.Revision, "stations": touched.stations, "gates": touched.gates}
 	if via != "" {
 		ev["via"] = via
 	}

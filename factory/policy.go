@@ -533,19 +533,17 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		if err != nil {
 			return err
 		}
-		if fromPending {
-			if blockers := s.waitingOnGates(rev, pending.Seq); len(blockers) != 0 {
-				waits = true
-				return fmt.Errorf("%s still waits for its gates, so the pending policy apply of %s waits too", s.describeWaiting(blockers), short(rev))
-			}
-		} else if !req.WhenClear && via == "" {
+		touched := touchedBy(s.Policy, proc)
+		if !fromPending && !req.WhenClear && via == "" {
 			if blockers := s.inTheWay(rev); len(blockers) != 0 {
 				return checkPresentations(s, rev, blockers)
 			}
-		} else if waits := s.waitingOnGates(rev, 0); len(waits) != 0 {
-			c := *s.recordPending(actor, rev, control, via, tree, waits, f.now())
-			rep.Pending = &c
-			return nil
+		} else if !fromPending {
+			if waits := s.waitingOnTouched(rev, 0, &PendingApply{Scoped: true, Stations: touched.stations}); len(waits) != 0 {
+				c := *s.recordPending(actor, rev, control, via, tree, waits, touched, f.now())
+				rep.Pending = &c
+				return nil
+			}
 		}
 		members := map[string]string{}
 		var origins map[string]string
@@ -578,7 +576,8 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		}
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
 			Kinds: kinds, Members: members, Origins: origins, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
-			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc), Families: agentFamilies(proc)}
+			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc), Families: agentFamilies(proc),
+			Commands: memberCommands(proc.Members), Previous: rep.Previous, Kept: touched.kept}
 		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
 		s.Policy.Jidoka.Correction = proc.Jidoka.Correction
