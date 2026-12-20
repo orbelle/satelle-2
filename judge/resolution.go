@@ -191,9 +191,8 @@ func changedFiles(repo string, args ...string) ([]string, error) {
 
 func (res resolution) write(b *strings.Builder, revision string) {
 	fmt.Fprintf(b, "Resolution review: revision %s differs from %s, which passed gate %s at round %d, only by merges of %s and their conflict resolution. "+
-		"Judge only whether the resolution keeps both sides: the story's change as it passed and %s's change. "+
-		"Raise no finding outside the resolution: a finding locates one of the resolved files.\n",
-		revision, res.pass.Revision, res.pass.Gate, res.pass.Round, res.main, res.main)
+		"A blocking finding that locates no resolved file is deferred.\n",
+		revision, res.pass.Revision, res.pass.Gate, res.pass.Round, res.main)
 	var by []string
 	for _, a := range res.pass.Reviews {
 		if a.Result == "pass" {

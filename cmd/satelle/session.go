@@ -12,7 +12,7 @@ import (
 
 const principalEnv = "SATELLE_PRINCIPAL"
 
-var agentSessionMarkers = []string{principalEnv, "SATELLE_AGENT", "CLAUDECODE", "GEMINI_CLI", "GROK_SESSION_ID", "AI_AGENT"}
+var agentSessionMarkers = []string{principalEnv, "SATELLE_AGENT", "SATELLE_RECOVERY", "CLAUDECODE", "GEMINI_CLI", "GROK_SESSION_ID", "AI_AGENT"}
 
 func agentSession() string {
 	for _, marker := range agentSessionMarkers {

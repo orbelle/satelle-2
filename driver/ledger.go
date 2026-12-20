@@ -52,4 +52,6 @@ type Ledger interface {
 	RenewDriver(actor string, c factory.DriverClaim) (factory.DriverLease, error)
 	ReleaseDriver(actor string, c factory.DriverClaim) error
 	ReportDriver(actor string, c factory.DriverClaim) error
+	RaiseFactoryStopped(sp factory.StoppedSpell) (string, bool, error)
+	RecordFactorySpell(sp factory.StoppedSpell) (bool, error)
 }

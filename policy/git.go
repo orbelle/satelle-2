@@ -13,24 +13,32 @@ import (
 // Skill reads a regular skill blob from the already resolved policy, never
 // from the branch under review. Both A.0 skill layouts are supported.
 func (p *Policy) Skill(repo, name string) (string, error) {
+	skill, found, err := p.findSkill(repo, name)
+	if err == nil && !found {
+		err = fmt.Errorf("missing review skill %q at %s", name, p.Revision)
+	}
+	return skill, err
+}
+
+func (p *Policy) findSkill(repo, name string) (string, bool, error) {
 	if p.Revision == "" || !fs.ValidPath(name) || name == "." {
-		return "", fmt.Errorf("invalid revision or skill %q", name)
+		return "", false, fmt.Errorf("invalid revision or skill %q", name)
 	}
 	for _, file := range []string{".satelle/skills/" + name + ".md", ".satelle/skills/" + name + "/SKILL.md"} {
 		entry, err := git(repo, "ls-tree", "--full-tree", p.Revision, "--", ":(literal)"+file)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		if len(entry) == 0 {
 			continue
 		}
 		if !strings.HasPrefix(string(entry), "100") {
-			return "", invalid(strings.TrimPrefix(file, ".satelle/"), "skill", "expected a regular skill file")
+			return "", false, invalid(strings.TrimPrefix(file, ".satelle/"), "skill", "expected a regular skill file")
 		}
 		data, err := git(repo, "show", "--no-textconv", p.Revision+":"+file)
-		return string(data), err
+		return string(data), err == nil, err
 	}
-	return "", fmt.Errorf("missing review skill %q at %s", name, p.Revision)
+	return "", false, nil
 }
 
 func git(repo string, args ...string) ([]byte, error) {

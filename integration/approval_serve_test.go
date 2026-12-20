@@ -15,7 +15,7 @@ p="$1"
 f=$(printf '%s\n' "$1" | sed -n 's/^Prompt file: //p')
 if [ -n "$f" ]; then p=$(cat "$f"); fi
 case "$p" in
-*"You are the approver"*) echo "RISK normal the hub change is tested in depth at unit"; approved "$1" ;;
+*"An approval is APPROVED"*) echo "RISK normal the hub change is tested in depth at unit"; approved "$1" ;;
 *) approved "$1" ;;
 esac
 `
@@ -111,7 +111,7 @@ p="$1"
 f=$(printf '%s\n' "$1" | sed -n 's/^Prompt file: //p')
 if [ -n "$f" ]; then p=$(cat "$f"); fi
 case "$p" in
-*"You are the approver"*) printf '%s\n' "RISK normal ok" APPROVED "AC1 gate:approve only the first" "AC2 no-such-file.go:3 missing" ;;
+*"An approval is APPROVED"*) printf '%s\n' "RISK normal ok" APPROVED "AC1 gate:approve only the first" "AC2 no-such-file.go:3 missing" ;;
 *) approved "$1" ;;
 esac
 `))
