@@ -438,6 +438,7 @@ type FactoryView struct {
 	Counts                []Badge
 	Driver                DriverPanel
 	Agents                []AgentRow
+	AgentWorkers          bool
 	AgentSource           string
 	Flow                  []StationRow
 	Activity              Activity
@@ -454,6 +455,7 @@ func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
 		Flow: FlowOf(f), Activity: ActivityOf(f, slug, now), Candidates: CandidatesOf(f.Candidates),
 		Members: home + "/members", Reload: home, Poll: home + "/head", Stories: StoriesPath(slug)}
 	v.Agents, v.AgentSource = AgentsOf(f, now)
+	v.AgentWorkers = len(f.Workers) > 0
 	if f.Stopped != nil {
 		v.Stopped = f.Stopped.Line()
 	}
@@ -480,10 +482,10 @@ var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" 
 <section class="panel" id="agents"><h2>Agents <span class="count">{{len .Agents}}</span></h2>
 {{if .Agents}}<p class="meta">{{.AgentSource}}</p>
 <div class="table-scroll"><table class="grid-table">
-<thead><tr><th>Agent</th><th>Availability</th><th class="wrap">Detail</th><th class="wrap">Workers</th></tr></thead>
+<thead><tr><th>Agent</th><th>Availability</th><th class="wrap">Detail</th>{{if .AgentWorkers}}<th class="wrap">Workers</th>{{end}}</tr></thead>
 <tbody>
-{{range .Agents}}<tr{{with .Rollup.Colour}} class="rollup rollup-{{.}}"{{end}}><td class="name">{{.Name}}</td><td class="name tone-{{.Tone}}">{{template "value" .State}}</td><td class="wrap">{{template "value" .Detail}}</td><td class="wrap workers">{{if .Rollup.Colour}}<span class="rollup-words tone-{{.Rollup.Tone}}">{{.Rollup.Words}}</span>
-<ul class="worker-list">{{range .Workers}}<li><span class="host">{{.Host}}</span>: <span class="tone-{{.Tone}}">{{.State}}</span>{{with .Detail}} ({{.}}){{end}}</li>{{end}}</ul>{{else}}{{template "value" ""}}{{end}}</td></tr>
+{{range .Agents}}<tr{{with .Rollup.Colour}} class="rollup rollup-{{.}}"{{end}}><td class="name">{{.Name}}</td><td class="name tone-{{.Tone}}">{{template "value" .State}}</td><td class="wrap">{{template "value" .Detail}}</td>{{if $.AgentWorkers}}<td class="wrap workers"><span class="rollup-words tone-{{.Rollup.Tone}}">{{.Rollup.Words}}</span>
+<ul class="worker-list">{{range .Workers}}<li><span class="host">{{.Host}}</span>: <span class="tone-{{.Tone}}">{{.State}}</span>{{with .Detail}} ({{.}}){{end}}</li>{{end}}</ul></td>{{end}}</tr>
 {{end}}</tbody>
 </table></div>
 {{else}}<p class="empty">No agents reported.</p>

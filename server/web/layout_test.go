@@ -532,7 +532,7 @@ func TestTheDashboardTablesShowAMutedDashForEmptyValuesAC4AC6(t *testing.T) {
 		return factory[start : start+end]
 	}
 	for _, c := range []struct{ panel, row string }{
-		{"agents", `<tr><td class="name">claude</td><td class="name tone-` + StateTone(frame.AgentAvailable) + `">available</td><td class="wrap">` + emptyCell + `</td><td class="wrap workers">` + emptyCell + `</td></tr>`},
+		{"agents", `<tr><td class="name">claude</td><td class="name tone-` + StateTone(frame.AgentAvailable) + `">available</td><td class="wrap">` + emptyCell + `</td></tr>`},
 		{"flow", `<tr><td class="name">backlog</td><td class="num">0</td><td class="bar tone-neutral" aria-hidden="true">` + emptyCell + `</td><td>` + emptyCell + `</td></tr>`},
 		{"flow", `<tr><td class="name">unit</td><td class="num">0</td><td class="bar tone-neutral" aria-hidden="true">` + emptyCell + `</td><td>` + emptyCell + `</td></tr>`},
 		{"candidates", `<td>` + emptyCell + `</td></tr>`},
