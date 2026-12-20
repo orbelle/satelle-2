@@ -1,15 +1,18 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/pool"
@@ -257,4 +260,123 @@ func TestAC3AHubRestartedOnItsLocalLedgerStillAnswersACommandSentAgainWithItsOne
 			t.Fatalf("AC3: the command sent again after a restart moved the ledger from %d to %d", first.Committed.Seq, seq)
 		}
 	})
+}
+
+type cutWhileRunning struct {
+	next    http.Handler
+	retried chan struct{}
+	mu      sync.Mutex
+	sent    map[string]int
+	running sync.WaitGroup
+}
+
+func (c *cutWhileRunning) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	key := r.Header.Get(IdempotencyKey)
+	if r.URL.Path != "/v1/command" || key == "" {
+		c.next.ServeHTTP(w, r)
+		return
+	}
+	c.mu.Lock()
+	c.sent[key]++
+	sent := c.sent[key]
+	c.mu.Unlock()
+	if sent == 2 {
+		close(c.retried)
+	}
+	if sent != 1 {
+		c.next.ServeHTTP(w, r)
+		return
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		cancel()
+		return
+	}
+	first := r.Clone(ctx)
+	first.Body = io.NopCloser(bytes.NewReader(body))
+	c.running.Add(1)
+	go func() {
+		defer c.running.Done()
+		c.next.ServeHTTP(discard{header: http.Header{}}, first)
+	}()
+	cancel()
+	if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+		conn.Close()
+	}
+}
+
+type heldIntake struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (h heldIntake) run(ctx context.Context, f *factory.Factory, id string) error {
+	close(h.entered)
+	<-h.release
+	return ctx.Err()
+}
+
+func raisedStory(t *testing.T, x *driverHub) string {
+	t.Helper()
+	code, rep, err := x.send("b", Command{Op: "story.new", Story: &factory.StoryFile{Title: "held at intake"}})
+	if code != 200 || rep.Result == nil || rep.Result.ID == "" {
+		t.Fatalf("story.new: %d %v", code, err)
+	}
+	return rep.Result.ID
+}
+
+func TestAC3ARetryThatArrivesWhileTheFirstRequestIsStillKeepingItsReplyIsAnsweredWithThatReplyAfterItsClientWentAway(t *testing.T) {
+	x := newDriverHub(t)
+	held := heldIntake{entered: make(chan struct{}), release: make(chan struct{})}
+	cut := &cutWhileRunning{next: Server{Factory: x.f, Auth: x.auth, Intake: held.run, ReplyGrace: time.Minute}, retried: make(chan struct{}), sent: map[string]int{}}
+	x.srv = httptest.NewServer(cut)
+	t.Cleanup(x.srv.Close)
+	t.Cleanup(cut.running.Wait)
+	id := raisedStory(t, x)
+	go func() {
+		<-held.entered
+		<-cut.retried
+		time.Sleep(50 * time.Millisecond)
+		close(held.release)
+	}()
+	from := head(t, x.f)
+	code, rep, err := x.send("b", Command{Op: factory.OpStoryConfirm, Item: id})
+	if code != 200 {
+		t.Fatalf("AC3: a confirm retried while its first request was still at intake failed: %d %v", code, err)
+	}
+	if !rep.Replayed || rep.Committed == nil || rep.Committed.Seq <= from || head(t, x.f) != rep.Committed.Seq {
+		t.Fatalf("AC3: the retry does not name the confirm's one commit: %+v, from %d to %d", rep, from, head(t, x.f))
+	}
+	if rep.Result == nil || rep.Result.ID != id || rep.Result.Item == nil || rep.Result.Item.Station != "code" {
+		t.Fatalf("AC3: the retry does not repeat the confirm's reply: %+v", rep.Result)
+	}
+	if rep.Result.Warning != "" {
+		t.Fatalf("AC3: the first request's client going away reached its kept reply: %q", rep.Result.Warning)
+	}
+}
+
+func TestAC2ARetryOfACommandWhoseHubStoppedBeforeKeepingItsReplyIsAnsweredWithAReplyRebuiltFromItsOneCommit(t *testing.T) {
+	x := newDriverHub(t)
+	held := heldIntake{entered: make(chan struct{}), release: make(chan struct{})}
+	cut := &cutWhileRunning{next: Server{Factory: x.f, Auth: x.auth, Intake: held.run, ReplyGrace: 200 * time.Millisecond}, retried: make(chan struct{}), sent: map[string]int{}}
+	x.srv = httptest.NewServer(cut)
+	t.Cleanup(x.srv.Close)
+	t.Cleanup(cut.running.Wait)
+	t.Cleanup(func() { close(held.release) })
+	id := raisedStory(t, x)
+	from := head(t, x.f)
+	code, rep, err := x.send("b", Command{Op: factory.OpStoryConfirm, Item: id})
+	if code != 200 {
+		t.Fatalf("AC2: a confirm whose hub kept no reply failed on retry: %d %v", code, err)
+	}
+	if !rep.Replayed || rep.Committed == nil || rep.Committed.Seq <= from || head(t, x.f) != rep.Committed.Seq {
+		t.Fatalf("AC3: the retry does not name the confirm's one commit: %+v, from %d to %d", rep, from, head(t, x.f))
+	}
+	if rep.Result == nil || rep.Result.ID != id || rep.Result.Item == nil || rep.Result.Item.Station != "code" {
+		t.Fatalf("AC2: the rebuilt reply names no placed story: %+v", rep.Result)
+	}
+	if !strings.Contains(rep.Result.Warning, "rebuilt from the ledger") {
+		t.Fatalf("AC2: the rebuilt reply does not say it was rebuilt: %q", rep.Result.Warning)
+	}
 }

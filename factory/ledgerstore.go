@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -389,7 +390,7 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 		return result, nil
 	}
 	if r := f.Request; r != nil && r.Key != "" {
-		done := CommandRequest{Hub: s.HubID, Actor: r.Actor, Key: r.Key, Committed: HeadOf(events)}
+		done := CommandRequest{Hub: s.HubID, Actor: r.Actor, Key: r.Key, Committed: HeadOf(events), At: time.Now()}
 		if result != nil {
 			done.Refusal = result.Error()
 		}

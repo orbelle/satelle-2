@@ -25,6 +25,7 @@ type CommandRequest struct {
 	Refusal         string
 	Reply           json.RawMessage
 	Replayed        bool
+	At              time.Time
 }
 
 type CommandLedger interface {
@@ -48,6 +49,14 @@ func (f *Factory) commitCommand(store LedgerStore, hub string, r CommandRequest,
 		return err
 	}
 	return commandFiles(f.Dir).record(r, time.Now())
+}
+
+func (f *Factory) CommittedCommand(r CommandRequest) (CommandRequest, bool, error) {
+	found, ok, err := f.committedCommand(f.ledger(), r.Hub, r)
+	if ok {
+		found.Hub, found.Replayed = r.Hub, true
+	}
+	return found, ok, err
 }
 
 func (f *Factory) KeepReply(r CommandRequest) error {
@@ -136,7 +145,7 @@ func (d commandFiles) find(hub string, r CommandRequest, now time.Time) (Command
 	if rec.Hub != hub || rec.Actor != r.Actor || rec.Key != r.Key || now.Sub(rec.At) > CommandWindow {
 		return r, false, nil
 	}
-	return CommandRequest{Hub: hub, Actor: rec.Actor, Key: rec.Key, Committed: rec.Committed, Refusal: rec.Refusal, Reply: rec.Reply}, true, nil
+	return CommandRequest{Hub: hub, Actor: rec.Actor, Key: rec.Key, Committed: rec.Committed, Refusal: rec.Refusal, Reply: rec.Reply, At: rec.At}, true, nil
 }
 
 func (d commandFiles) record(r CommandRequest, now time.Time) error {
@@ -146,7 +155,11 @@ func (d commandFiles) record(r CommandRequest, now time.Time) error {
 	if err := os.MkdirAll(d.dir(), 0o700); err != nil {
 		return err
 	}
-	b, err := json.Marshal(commandFile{At: now, Hub: r.Hub, Actor: r.Actor, Key: r.Key, Committed: r.Committed, Refusal: r.Refusal, Reply: r.Reply})
+	at := r.At
+	if at.IsZero() {
+		at = now
+	}
+	b, err := json.Marshal(commandFile{At: at, Hub: r.Hub, Actor: r.Actor, Key: r.Key, Committed: r.Committed, Refusal: r.Refusal, Reply: r.Reply})
 	if err != nil {
 		return err
 	}

@@ -303,7 +303,11 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   Postgres, a file per key under `commands/` in a local hub's data directory,
   kept 24 hours), so a resent command commits nothing again and is answered
   with the same reply, naming the committed event (`committed`, with
-  `replayed`). A `token.add` reply is never kept, since a token's secret is
+  `replayed`). A resend that arrives while the machine that committed it is
+  still keeping its reply waits up to 3 seconds after the commit for it; a
+  reply never kept, because that machine stopped or its write failed, is
+  rebuilt from the ledger (the item the committed event names) and says so in
+  `warning`. A `token.add` reply is never kept, since a token's secret is
   shown once: resent, it is refused naming the committed event.
 - **Direct-TLS alternative (self-hosted without a proxy):** override `CMD` to
   `--addr <host>:8443 --data /data --tls-cert <cert> --tls-key <key>`.

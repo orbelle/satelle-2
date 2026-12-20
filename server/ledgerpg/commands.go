@@ -35,9 +35,9 @@ func (s *Store) CommittedCommand(hub string, r factory.CommandRequest) (factory.
 	defer cancel()
 	done := factory.CommandRequest{Hub: r.Hub, Actor: r.Actor, Key: r.Key}
 	var reply []byte
-	err = s.db.pool.QueryRow(c, `SELECT seq, hash, refusal, reply FROM hub_commands
+	err = s.db.pool.QueryRow(c, `SELECT seq, hash, refusal, reply, committed FROM hub_commands
 		WHERE factory = $1 AND actor = $2 AND key = $3 AND committed > now() - make_interval(secs => $4)`,
-		id, r.Actor, r.Key, factory.CommandWindow.Seconds()).Scan(&done.Committed.Seq, &done.Committed.Hash, &done.Refusal, &reply)
+		id, r.Actor, r.Key, factory.CommandWindow.Seconds()).Scan(&done.Committed.Seq, &done.Committed.Hash, &done.Refusal, &reply, &done.At)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, false, nil
 	}

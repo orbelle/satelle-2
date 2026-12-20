@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,6 +44,7 @@ type Server struct {
 	Changes    func() <-chan struct{}
 	CheckBlobs bool
 	Features   []string
+	ReplyGrace time.Duration
 	Storage    Storage
 	Blank      *BlankSeed
 }
@@ -430,14 +432,17 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				respond(409, f.Request.Refusal)
 				return
 			}
-			var kept Result
-			if len(f.Request.Reply) == 0 || json.Unmarshal(f.Request.Reply, &kept) != nil {
+			if c.Op == "token.add" {
 				respond(409, fmt.Sprintf("%s was committed as event %d, and the hub kept no reply to repeat: %s", c.Op, f.Request.Committed.Seq, unkeptReply(c.Op)))
 				return
 			}
+			kept, ok := h.keptReply(r.Context(), *f.Request)
 			if s, err = watch.current(); err != nil {
 				respond(503, err.Error())
 				return
+			}
+			if !ok {
+				kept = rebuiltReply(s, c.Op, f.Request.Committed)
 			}
 			rep.Position, rep.Integrity, rep.Result = At(s), watch.integrity(s, proto), &kept
 			break
@@ -451,7 +456,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if placesStory(c.Op) && result.Item != nil && result.Item.Station != "" && h.Intake != nil {
-			if err := h.Intake(r.Context(), h.Factory, result.ID); errors.Is(err, blobstore.ErrUnavailable) {
+			if err := h.Intake(context.WithoutCancel(r.Context()), h.Factory, result.ID); errors.Is(err, blobstore.ErrUnavailable) {
 				result.Warning = ErrBlobStore.Error()
 			} else if err != nil {
 				result.Warning = err.Error()
@@ -460,7 +465,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if f.Request != nil && f.Request.Committed != (factory.Head{}) && result.Token == "" {
 			kept := *f.Request
 			if kept.Reply, err = json.Marshal(result); err == nil {
-				err = h.Factory.KeepReply(kept)
+				err = keepReply(h.Factory, kept)
 			}
 			if err != nil && result.Warning == "" {
 				result.Warning = fmt.Sprintf("the hub kept no reply to repeat if this command is sent again: %v", err)
@@ -555,6 +560,59 @@ func driverAct(c Command) string {
 }
 
 const IdempotencyKey = "Idempotency-Key"
+
+const DefaultReplyGrace = 3 * time.Second
+
+const replyPoll = 25 * time.Millisecond
+
+var keepReplyPauses = []time.Duration{0, 50 * time.Millisecond, 200 * time.Millisecond}
+
+func keepReply(f *factory.Factory, r factory.CommandRequest) error {
+	var err error
+	for _, pause := range keepReplyPauses {
+		time.Sleep(pause)
+		if err = f.KeepReply(r); err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+func (h Server) keptReply(ctx context.Context, r factory.CommandRequest) (Result, bool) {
+	grace := cmp.Or(h.ReplyGrace, DefaultReplyGrace)
+	for {
+		var kept Result
+		if len(r.Reply) > 0 && json.Unmarshal(r.Reply, &kept) == nil {
+			return kept, true
+		}
+		if time.Since(r.At) >= grace {
+			return Result{}, false
+		}
+		select {
+		case <-ctx.Done():
+			return Result{}, false
+		case <-time.After(replyPoll):
+		}
+		found, ok, err := h.Factory.CommittedCommand(r)
+		if err == nil && ok {
+			r = found
+		}
+	}
+}
+
+func rebuiltReply(s *factory.State, op string, committed factory.Head) Result {
+	var rebuilt Result
+	if committed.Seq >= 1 && committed.Seq <= uint64(len(s.Events)) {
+		if ev := s.Events[committed.Seq-1]; ev.Sequence == committed.Seq {
+			rebuilt.ID = ev.Subject
+			if it := s.Items[ev.Subject]; it != nil {
+				rebuilt.Item = it
+			}
+		}
+	}
+	rebuilt.Warning = fmt.Sprintf("%s was committed as event %d, and the hub that committed it kept no reply to repeat: this reply is rebuilt from the ledger, so %s", op, committed.Seq, unkeptReply(op))
+	return rebuilt
+}
 
 func unkeptReply(op string) string {
 	if op == "token.add" {
