@@ -55,19 +55,20 @@ type Frame struct {
 	// Flow is the open work against the applied [flow] open_limit and the
 	// deferred story files still waiting, oldest first; absent when no limit
 	// is applied and nothing waits.
-	Flow       *Flow                 `json:"flow,omitempty"`
-	Invalid    *InvalidPolicy        `json:"invalid,omitempty"`
-	Primary    *Primary              `json:"primary,omitempty"`
-	Hosts      []factory.HostLoad    `json:"hosts,omitempty"`
-	Workers    []factory.HostAgents  `json:"workers,omitempty"`
-	FlowLimits []factory.FlowBreach  `json:"flow_limits,omitempty"`
-	Phases     *factory.Phases       `json:"phases,omitempty"`
-	Warnings   []Warning             `json:"warnings,omitempty"`
-	Checks     []factory.CheckRun    `json:"checks,omitempty"`
-	Stopped    *factory.StoppedSpell `json:"stopped,omitempty"`
-	Queues     []factory.Queue       `json:"queues,omitempty"`
-	Constraint *factory.Constraint   `json:"constraint,omitempty"`
-	Sections   map[string]any        `json:"-"`
+	Flow        *Flow                 `json:"flow,omitempty"`
+	Invalid     *InvalidPolicy        `json:"invalid,omitempty"`
+	Primary     *Primary              `json:"primary,omitempty"`
+	Hosts       []factory.HostLoad    `json:"hosts,omitempty"`
+	Workers     []factory.HostAgents  `json:"workers,omitempty"`
+	Connections []Worker              `json:"connections,omitempty"`
+	FlowLimits  []factory.FlowBreach  `json:"flow_limits,omitempty"`
+	Phases      *factory.Phases       `json:"phases,omitempty"`
+	Warnings    []Warning             `json:"warnings,omitempty"`
+	Checks      []factory.CheckRun    `json:"checks,omitempty"`
+	Stopped     *factory.StoppedSpell `json:"stopped,omitempty"`
+	Queues      []factory.Queue       `json:"queues,omitempty"`
+	Constraint  *factory.Constraint   `json:"constraint,omitempty"`
+	Sections    map[string]any        `json:"-"`
 }
 
 func HostsLine(hosts []factory.HostLoad) string {
@@ -188,6 +189,7 @@ func (p *InvalidPolicy) Lines() []string {
 type Pending struct {
 	Revision string   `json:"revision"`
 	Via      string   `json:"via,omitempty"`
+	Items    []string `json:"items,omitempty"`
 	By       string   `json:"by"`
 	Since    string   `json:"since"`
 	Waited   string   `json:"waited"`
@@ -208,7 +210,7 @@ func PendingOf(s *factory.State, now time.Time) *Pending {
 	if waits == nil {
 		waits = []string{}
 	}
-	return &Pending{Revision: p.Revision, Via: p.Via, By: p.By, Since: time.UnixMilli(p.Since).UTC().Format(time.RFC3339),
+	return &Pending{Revision: p.Revision, Via: p.Via, Items: p.Items, By: p.By, Since: time.UnixMilli(p.Since).UTC().Format(time.RFC3339),
 		Waited: p.Waited(now).String(), Waits: waits, Paused: true, Overdue: p.Overdue,
 		Scoped: p.Scoped, Stations: p.Stations, Gates: p.Gates}
 }
@@ -217,6 +219,9 @@ func (p Pending) Lines(width int) []string {
 	via, overdue := "", ""
 	if p.Via != "" {
 		via = " via " + p.Via
+	}
+	if len(p.Items) != 0 {
+		via += " carrying " + strings.Join(p.Items, ", ")
 	}
 	if p.Overdue {
 		overdue = ", overdue (andon raised)"
@@ -596,6 +601,7 @@ func Build(s *factory.State, set Settings) Frame {
 		Primary:     PrimaryOf(s, set.Now),
 		Hosts:       s.Hosts(set.Now.UnixMilli()),
 		Workers:     s.WorkerAgents(set.Now.UnixMilli()),
+		Connections: WorkersOf(s, set.Now),
 		Stopped:     StoppedOf(s, set.Now),
 		Queues:      s.Queues(set.Now),
 	}

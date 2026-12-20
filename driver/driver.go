@@ -602,6 +602,10 @@ func (d *Driver) sweep(ctx context.Context) error {
 	if d.halted(ctx) {
 		return nil // no new work: what runs is supervised until it ends
 	}
+	var tipWaits map[string]string
+	if primary {
+		tipWaits = d.applyTip()
+	}
 	if primary && d.applyPending(pol) {
 		return nil
 	}
@@ -930,10 +934,10 @@ func (d *Driver) sweep(ctx context.Context) error {
 				continue
 			}
 			d.rebase(ctx, pol, it, st)
-		case st.Action == "apply" && s.Pending != nil && (s.Pending.Via == it.ID || d.applyStalled(s)):
+		case st.Action == "apply" && s.Pending != nil && (tipWaits[it.ID] == "" && (s.Pending.Via == it.ID || slices.Contains(s.Pending.Items, it.ID)) || d.applyStalled(s)):
 			d.wait(it, d.pendingApplyWait(s))
 		case st.Action == "apply":
-			d.wait(it, ApplyWaitCause(it.ID, s.LandedRevision(it.ID)))
+			d.wait(it, cmp.Or(tipWaits[it.ID], ApplyWaitCause(s.LandedRevision(it.ID))))
 		case st.Action != "":
 			d.hold(it, fmt.Sprintf("the %s action is not built yet", st.Action))
 		case st.Wait != "":
@@ -950,12 +954,11 @@ func (d *Driver) sweep(ctx context.Context) error {
 	return nil
 }
 
-func ApplyWaitCause(id, landed string) string {
-	rev := "REV"
-	if landed != "" {
-		rev = landed
+func ApplyWaitCause(landed string) string {
+	if landed == "" {
+		return "waits for its land station to record the revision it landed"
 	}
-	return "the apply action is not built yet; an orchestrator, or a person with role owner, runs SATELLE_ITEM=" + id + " satelle policy apply " + rev + " --when-clear"
+	return "waits for the control branch's tip to contain its landing " + short(landed) + "; the primary then records one apply of that tip"
 }
 
 // train starts a pass of the trains unless one still runs, the driver

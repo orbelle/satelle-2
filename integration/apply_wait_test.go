@@ -18,7 +18,7 @@ apply = { action = "apply", next = "done" }
 done = { terminal = true }
 `
 
-func TestAC3TheDriversWaitAtAnApplyStationNamesTheOrchestratorsAndTheOwnersCommand(t *testing.T) {
+func TestAC3TheDriversWaitAtAnApplyStationNamesTheLandingMainsTipHasNotReached(t *testing.T) {
 	t.Parallel()
 	x := rebaseRepoWith(t, applyWaitWorkflow, nil, nil)
 	id, rev := x.coded("a process change", map[string]string{"change.txt": "x\n"})
@@ -31,7 +31,10 @@ func TestAC3TheDriversWaitAtAnApplyStationNamesTheOrchestratorsAndTheOwnersComma
 		t.Fatalf("AC3: %s at %s with wait %+v\n%s", id, it.Station, it.CheckWait, x.log)
 	}
 	cause := it.CheckWait.Cause
-	for _, want := range []string{"an orchestrator", "a person with role owner", "SATELLE_ITEM=" + id + " satelle policy apply " + rev + " --when-clear"} {
+	if strings.Contains(cause, "not built yet") {
+		t.Errorf("AC3: the wait %q still calls the apply action unbuilt", cause)
+	}
+	for _, want := range []string{"tip", rev[:12]} {
 		if !strings.Contains(cause, want) {
 			t.Errorf("AC3: the wait %q does not name %q", cause, want)
 		}
