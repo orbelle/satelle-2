@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -54,6 +55,11 @@ type Config struct {
 	// ImportAuthFiles copies the volume's auth/ files into the database
 	// once, at the first start with DatabaseURL.
 	ImportAuthFiles bool
+	// LedgerAudit (SATELLE_SERVER_LEDGER_AUDIT_EVERY) is how often a commit
+	// to the ledger in Postgres also checks the whole state: one commit in
+	// that many, 0 for never, 1 for every commit; "" is
+	// ledgerpg.DefaultAudit.
+	LedgerAudit string
 
 	BlobBucket   string
 	BlobEndpoint string
@@ -102,6 +108,7 @@ func FromEnv(getenv func(string) string) Config {
 		Factory:        strings.TrimSpace(getenv(FactorySetting)),
 		MCPOrigins:     strings.FieldsFunc(getenv(MCPOriginsSetting), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
 		DatabaseURL:    strings.TrimSpace(getenv(DatabaseURLSetting)),
+		LedgerAudit:    strings.TrimSpace(getenv(LedgerAuditSetting)),
 		BlobBucket:     strings.TrimSpace(getenv(BlobBucketSetting)),
 		BlobEndpoint:   strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_ENDPOINT")),
 		LogLevel:       strings.TrimSpace(getenv(LogLevelSetting)),
@@ -112,6 +119,8 @@ func FromEnv(getenv func(string) string) Config {
 const MCPOriginsSetting = "SATELLE_SERVER_MCP_ORIGINS"
 
 const DatabaseURLSetting = "SATELLE_SERVER_DATABASE_URL"
+
+const LedgerAuditSetting = "SATELLE_SERVER_LEDGER_AUDIT_EVERY"
 
 func RetiredSettings(environ []string) error {
 	var named []string
@@ -644,12 +653,21 @@ func openBucket(cfg Config, spool string) (blobstore.Store, error) {
 // schema, and lists its factories: at most one is served until factories
 // are addressed by path (SPEC 22.4 decision 8).
 func openLedger(cfg Config, logger *log.Logger) (*ledgerpg.DB, []ledgerpg.Factory, error) {
+	audit := ledgerpg.DefaultAudit
+	if cfg.LedgerAudit != "" {
+		n, err := strconv.Atoi(cfg.LedgerAudit)
+		if err != nil || n < 0 {
+			return nil, nil, fmt.Errorf("%s: %q is not a whole number of commits (0: never, 1: every commit)", LedgerAuditSetting, cfg.LedgerAudit)
+		}
+		audit = n
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	db, err := ledgerpg.Open(ctx, cfg.DatabaseURL, logger.Printf, metrics.TracePostgres)
 	if err != nil {
 		return nil, nil, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}
+	db.SetAudit(audit)
 	factories, err := db.Factories(ctx)
 	if err != nil {
 		db.Close()

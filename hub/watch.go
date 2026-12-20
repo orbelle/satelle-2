@@ -36,6 +36,8 @@ type headWatch struct {
 	probe   time.Duration
 	runs    atomic.Uint64 // watcher starts, for tests
 	encodes atomic.Uint64
+	// activeEncodes counts the active folds encoded: one per head served.
+	activeEncodes atomic.Uint64
 
 	derivedFor *factory.State
 	derived    *derived
@@ -94,6 +96,12 @@ type sharedChanges struct {
 	changes *ActiveChanges
 }
 
+// sets is the head's active set and pinned events, derived once per head.
+func (d *derived) sets(s *factory.State) (map[string]bool, []uint64) {
+	d.setOnce.Do(func() { d.keep, d.pinned = factory.ActiveSet(s), factory.Pinned(s) })
+	return d.keep, d.pinned
+}
+
 func (w *headWatch) of(s *factory.State) *derived {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -115,13 +123,20 @@ func (w *headWatch) sealOne(s *factory.State) *factory.State {
 
 func (w *headWatch) active(s *factory.State) *ActiveFold {
 	d := w.of(s)
-	d.activeOnce.Do(func() { d.active = activeFoldOf(s) })
+	d.activeOnce.Do(func() {
+		keep, pinned := d.sets(s)
+		a := activeFoldWith(s, keep, pinned)
+		if a.encode() == nil {
+			w.activeEncodes.Add(1)
+		}
+		d.active = a
+	})
 	return d.active
 }
 
 func (w *headWatch) activeChanges(s *factory.State, after uint64) *ActiveChanges {
 	d := w.of(s)
-	d.setOnce.Do(func() { d.keep, d.pinned = factory.ActiveSet(s), factory.Pinned(s) })
+	d.sets(s)
 	d.mu.Lock()
 	if d.changes == nil {
 		d.changes = map[uint64]*sharedChanges{}

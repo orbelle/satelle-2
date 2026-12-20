@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/orbelle/satelle/v2/ledger"
@@ -514,7 +515,7 @@ func sealedChange(s *State, events []Event, before, core []byte) (*State, error)
 	next.Events = nil
 	next.Integrity, s.manifestIDs = sealSorted(HeadOf(s.Events).Hash, header, s.Manifest, s.manifestIDs)
 	next.manifestIDs = s.manifestIDs
-	next.vouch = &vouch{touched: touched, integrity: next.Integrity}
+	next.vouch = &vouch{touched: touched, integrity: next.Integrity, header: header}
 	return &next, nil
 }
 
@@ -855,6 +856,8 @@ type CachedLedger struct {
 	lent   bool
 	gen    uint64
 	wrote  string
+
+	restores atomic.Uint64
 }
 
 // NewCachedLedger caches the chain of store.
@@ -945,7 +948,7 @@ func (c *CachedLedger) hold() (*State, Head, func(*State, bool), error) {
 	if s, head, gen, err := c.holdAtHead(); err != nil {
 		return nil, Head{}, nil, err
 	} else if s != nil {
-		return s, head, c.returnedAt(gen), nil
+		return s, head, c.returnedAt(gen, s.Integrity), nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -958,7 +961,7 @@ func (c *CachedLedger) hold() (*State, Head, func(*State, bool), error) {
 		return s, head, func(*State, bool) {}, nil
 	}
 	s.Events = c.lend()
-	return s, head, c.returnedAt(c.gen), nil
+	return s, head, c.returnedAt(c.gen, s.Integrity), nil
 }
 
 func (c *CachedLedger) holdAtHead() (s *State, head Head, gen uint64, err error) {
@@ -997,18 +1000,30 @@ func (c *CachedLedger) lend() []Event {
 	return c.events
 }
 
-func (c *CachedLedger) returnedAt(gen uint64) func(*State, bool) {
+func (c *CachedLedger) returnedAt(gen uint64, integrity string) func(*State, bool) {
 	return func(s *State, keep bool) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.lent = false
 		unchanged := c.gen == gen || c.gen == gen+1 && c.wrote != "" && c.wrote == s.Integrity
-		if keep && unchanged && c.warm && s.Sequence == c.head.Seq && HeadOf(s.Events) == c.head {
+		switch {
+		case keep && unchanged && c.warm && s.Sequence == c.head.Seq && HeadOf(s.Events) == c.head:
 			s.origin, s.clock, s.entropy, s.obs, s.reduced, s.marked = Origin{}, nil, nil, nil, nil, nil
 			c.held = s
+		case !keep && c.gen == gen && c.warm:
+			// Dropped after changing the state, nothing committed: read
+			// back only what it named, not every item.
+			if r := restoreHeld(c.Store, s, c.head, integrity, c.events); r != nil {
+				c.held = r
+				c.restores.Add(1)
+			}
 		}
 	}
 }
+
+// Restores counts the held states rebuilt from the rows a dropped
+// transaction named, instead of a whole load.
+func (c *CachedLedger) Restores() uint64 { return c.restores.Load() }
 
 // Serialize runs fn under the lock of the store it caches, if it has one.
 func (c *CachedLedger) Serialize(fn func() error) error {
