@@ -175,14 +175,19 @@ func TestAC5HelpCommandsNamesEachGuardedCommandsLeastRole(t *testing.T) {
 			if !strings.HasPrefix(l, "    satelle "+g.Command+" ") {
 				continue
 			}
-			entry = l
+			one := l
 			for _, next := range lines[i+1:] {
 				if !strings.HasPrefix(next, strings.Repeat(" ", 20)) {
 					break
 				}
-				entry += " " + strings.TrimSpace(next)
+				one += " " + strings.TrimSpace(next)
 			}
-			break
+			if entry == "" || strings.Contains(one, "least role ") {
+				entry = one
+			}
+			if strings.Contains(one, "least role ") {
+				break
+			}
 		}
 		if entry == "" {
 			t.Errorf("help commands has no entry for satelle %s", g.Command)

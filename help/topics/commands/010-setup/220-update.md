@@ -1,4 +1,4 @@
-    satelle update [--to VERSION]                  an installed release build only: download the latest (or that) release for this
+    satelle update [--to VERSION]                  least role orchestrator, on an installed release build only: download the latest (or that) release for this
                                                    host, verify it against SHA256SUMS, run its self-test, replace the installed
                                                    file keeping the old one as NAME.prev, install the release's verified
                                                    satelle-upgrade-guard beside it (the old one kept as .prev), print

@@ -11,10 +11,11 @@ import (
 	"golang.org/x/term"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-const orchestratorName = "orchestrator"
+const orchestratorName = hook.OrchestratorPrincipal
 
 const agentCannotGrant = "an agent session cannot run it: granting a principal is a person's act"
 

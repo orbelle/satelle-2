@@ -152,6 +152,11 @@ func OrchestratorSettingsFor(root string, p *policy.Policy, harness string) (str
 			return "", err
 		}
 	}
+	if harness == "claude" {
+		if _, err := OrchestratorLocalSettings(root, p); err != nil {
+			return "", err
+		}
+	}
 	return OrchestratorPathFor(root, p.Revision, harness), nil
 }
 

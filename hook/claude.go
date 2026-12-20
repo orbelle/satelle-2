@@ -143,7 +143,7 @@ func (o OrchestratorSession) Context() string {
 	if rev == "" {
 		rev = "unknown"
 	}
-	return fmt.Sprintf("This session is the factory's orchestrator, started by satelle orchestrate on harness %s with the orchestrator settings of applied revision %s: it raises and routes work, launches and supervises agent sessions and the driver, and never performs a station's work itself.", o.Harness, short(rev))
+	return fmt.Sprintf("This session is the factory's orchestrator, on harness %s with the orchestrator principal and settings of applied revision %s (satelle orchestrate, or any session started in the control checkout, a herdr sub-agent included): it raises and routes work, launches and supervises agent sessions and the driver, and never performs a station's work itself.", o.Harness, short(rev))
 }
 
 // Launch is a launched session's identity.

@@ -111,10 +111,13 @@ func orchestrator(cwd string, args []string, w io.Writer) (*exec.Cmd, error) {
 	argv := append(append([]string{program}, args...), extra...)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(),
-		hook.RoleEnv+"="+hook.OrchestratorRole,
-		hook.OrchestratorRevisionEnv+"="+rev,
-		hook.SettingsEnv+"="+path,
-		"SATELLE_ITEM=", "SATELLE_EPOCH=")
+	cmd.Env = append(os.Environ(), hook.OrchestratorEnviron(hook.OrchestratorSessionEnv(root, pol, harness))...)
+	reportOrchestratorToken(w, root)
 	return cmd, nil
+}
+
+func reportOrchestratorToken(w io.Writer, root string) {
+	if path, missing := hook.OrchestratorTokenMissing(root); missing {
+		fmt.Fprintf(w, "this joined checkout holds no orchestrator token at %s, so the orchestrator acts with the checkout's hub token; a person runs satelle hub token add %s from their own terminal and saves the bearer it prints there (%s)\n", path, hook.OrchestratorPrincipal, agentCannotGrant)
+	}
 }

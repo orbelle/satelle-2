@@ -154,12 +154,28 @@ driver, and never performs a station's work itself. Its allow entries name exact
 operator runs outside a lease (status, show, story list, story new, sync, validate, park, unpark); the driver only
 through satelle service status, satelle service restart and satelle serve --drain; hc run, read, wait, kill and rm of
 its own child terminals and the sessions it launched, never anyone else's; branches and pushes (never main); and
-opening and merging pull requests on the control repository and the members' origins. Its soft_deny says never to
-start satelle serve in a terminal or to kill or signal serve's processes. [orchestrator] allow and soft_deny are
-appended after these, in order. Its hard_deny and permissions.deny are the worker's, one kernel never-list.
+opening and merging pull requests on the control repository and the members' origins; every command whose least role
+is orchestrator (park, unpark, resume, return, land, candidate abandon, policy apply, story confirm, story cancel,
+update); the steps of each release workflow (a workflow with a land station): its station and check-gate commands as
+the members it selects from declare them, each {placeholder} a *; hc send to the joined hosts' orchestrators (the
+terminal named orchestrator on each hc machine) and hc exec --on HOST satelle; and PROGRAM --version and PROGRAM
+update for the programs the policy declares (the required harnesses' programs, gate needs and hc). Its soft_deny says
+never to start satelle serve in a terminal or to kill or signal serve's processes, and never to run a command whose
+least role is a person (owner), naming instead the exact command for the owner to run. [orchestrator] allow and
+soft_deny are appended after these, in order. Its hard_deny and permissions.deny are the worker's, one kernel
+never-list.
+
+The same install and apply write the control checkout's .claude/settings.local.json (machine state, never in a story
+worktree), merged into what is there: autoMode as above, permissions.defaultMode auto, the never-list and credential
+denies added to permissions.deny, and env SATELLE_ROLE=orchestrator, SATELLE_PRINCIPAL=orchestrator,
+SATELLE_ORCHESTRATOR_REVISION, SATELLE_SETTINGS, SATELLE_ITEM and SATELLE_EPOCH empty, and, in a joined checkout
+holding one, SATELLE_TOKEN_FILE=.satelle/runtime/credentials/orchestrator. So any claude session started in the
+control checkout (a herdr pane, or a herdr sub-agent the orchestrator starts with hc run there) is the orchestrator,
+with its principal, token and allow list, and nobody types satelle orchestrate. A joined checkout without that token
+file is reported by satelle orchestrate: a person runs satelle hub token add orchestrator and saves the bearer there.
 
 satelle orchestrate [--harness NAME] [-- ARGS...] starts it in the control checkout: claude --settings FILE
---permission-mode auto ARGS, with SATELLE_ROLE=orchestrator, so its SessionStart context says it is the factory's
+--permission-mode auto ARGS, with the same environment as the control checkout's settings, so its SessionStart context says it is the factory's
 orchestrator and names the harness and the revision of its settings. NAME is --harness, else [orchestrator] harness,
 else claude when claude is required. It refuses, before launching anything, a harness outside the required set, a
 missing or wrong CLI, no applied policy, a missing or stale orchestrator file (run satelle install), and a required
