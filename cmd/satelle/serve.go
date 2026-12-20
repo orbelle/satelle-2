@@ -113,6 +113,9 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	if err != nil {
 		return err
 	}
+	if err := hostLimitRefused(dir, control, host.Driver); err != nil {
+		return err
+	}
 	if local, err := policy.LoadLocal(control); err == nil && local.Hub != "" {
 		return serveJoined(ctx, dir, control, local.HubSettings, host, claim, *once, *tick)
 	}
@@ -132,6 +135,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	}
 	d := &driver.Driver{Factory: f, Control: control, Bin: bin, Origin: gitOrigin(control),
 		Log: os.Stdout, Tick: *tick, Build: buildInfo(), AtEpoch: func(n uint64) driver.Ledger { return f.AtDriverEpoch(n) }, Once: *once}
+	d.HostDriver = host.Driver
 	var harnessCommitted bool
 	d.ApplySource = func(rev string) factory.PolicySource {
 		harnessCommitted = false
@@ -317,7 +321,7 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 	bin := driver.InstalledPath(exe)
 	d := &driver.Driver{Factory: store, Control: control, Bin: bin, Origin: gitOrigin(control), Log: os.Stdout, Tick: tick,
 		Build: buildInfo(), Host: store.Origin.Host, Credentials: minter, Pull: func(ctx context.Context) error { return store.Sync(ctx, false) },
-		AtEpoch: func(n uint64) driver.Ledger { return store.AtDriverEpoch(n) }, Once: once, Hub: store.Reach}
+		AtEpoch: func(n uint64) driver.Ledger { return store.AtDriverEpoch(n) }, Once: once, Hub: store.Reach, HostDriver: host.Driver}
 	d.Train = &driver.Train{Ledger: store, Actor: store.Principal, Control: control, Log: os.Stdout, Tick: tick,
 		Bin: bin}
 	if !once {
@@ -350,6 +354,24 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 	d.Stop(stopGrace)
 	d.ReleaseLease()
 	return err
+}
+
+func hostLimitRefused(dir, control string, host policy.HostDriver) error {
+	if host.MaxParallel == nil {
+		return nil
+	}
+	s, err := replica.Snapshot(dir)
+	if err != nil || s.Policy == nil || s.Policy.Revision == "" {
+		return nil
+	}
+	pol, err := policy.Load(control, s.Policy.Revision)
+	if err != nil {
+		return nil
+	}
+	if _, err := host.Sessions(pol.Driver.MaxParallel); err != nil {
+		return refused(fmt.Errorf("%w; satelle serve does not start on this host until it is lowered or removed", err))
+	}
+	return nil
 }
 
 func leaseMinter(settings policy.HubSettings, principal string) (driver.LeaseMinter, error) {
