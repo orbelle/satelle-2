@@ -107,7 +107,7 @@ func (c Command) applyPending(f factory.Factory) (r Result, err error) {
 	if c.Tree == "" {
 		return r, fmt.Errorf("%s: a pending policy apply from a joined driver needs the policy tree it uploaded", c.Op)
 	}
-	report, err := f.ApplyPending(uploadedPolicy(f, c.checkout, c))
+	report, err := f.ApplyPendingTree(c.Tree, uploadedPolicy(f, c.checkout, c))
 	if r.Refused = refusedPending(err); r.Refused != nil {
 		return r, nil
 	}

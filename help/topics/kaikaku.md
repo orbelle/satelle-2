@@ -59,8 +59,10 @@ changes nothing live: hooks and gates read the applied revision with git show.
   applies is the one holding the driver lease, a joined serve as much as a local one: it reads the revision from
   its control checkout, fetching it from origin first when the checkout lacks it or its main tip is behind, and
   a joined serve uploads that policy to the hub with policy.apply-pending (command set 5). A revision it cannot
-  fetch keeps the apply waiting, named in the log and in the overdue andon. The other hosts fetch the applied
-  revision at their next sweep and run gates under it.
+  fetch keeps the apply waiting, named in the log and in the overdue andon. The pending apply is bound to the
+  policy it was requested with (its process digest, and its uploaded tree when it was requested through a hub):
+  an upload of another tree or a source that loads another policy for that revision keeps it waiting and applies
+  nothing. The other hosts fetch the applied revision at their next sweep and run gates under it.
 
 - Generated harness files: .claude/settings.json and .satelle/harness/claude.manifest are generated from the
   policy and tracked, so they belong to the change that changes the policy. The order of a policy change is:
