@@ -796,6 +796,9 @@ func (h *handler) preToolUse() ([]byte, error) {
 	if shellTools[h.in.ToolName] {
 		return nil, h.recordListing()
 	}
+	if readTools[h.in.ToolName] {
+		return h.readOutsideSession()
+	}
 	if !fileWriteTools[h.in.ToolName] {
 		return nil, nil
 	}

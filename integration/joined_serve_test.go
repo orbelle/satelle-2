@@ -310,14 +310,14 @@ func (j *joinedHub) sweepUntil(t *testing.T, m *machine, what string, cond func(
 	return nil
 }
 
+func (j *joinedHub) storedLog(t *testing.T, id string, epoch uint64) string {
+	t.Helper()
+	out, _ := sessionLogText(t, j.x.project, id, epoch)
+	return out
+}
+
 func (m *machine) sessionLogs() string {
-	var out strings.Builder
-	logs, _ := filepath.Glob(filepath.Join(m.dir, ".satelle", "runtime", "logs", "*.log"))
-	for _, p := range logs {
-		b, _ := os.ReadFile(p)
-		fmt.Fprintf(&out, "--- %s\n%s", filepath.Base(p), b)
-	}
-	return out.String()
+	return sessionLogsText(filepath.Join(m.dir, ".satelle", "runtime"))
 }
 
 func hubEvents(s *factory.State, id, op string) []factory.Event {
@@ -357,7 +357,7 @@ func TestAC1AC3AC4AJoinedServeDispatchesAStoryWithItsLeaseHeldAtTheHub(t *testin
 	id := j.x.story(t, "joined dispatch", "work")
 	s := j.sweepUntil(t, m, id+" presented", presentedAt(id, 1))
 	waitFor(t, "the session's end", m.log.String, func() bool { return strings.Contains(m.log.String(), "session "+id+"-1 ended") })
-	if logs := m.sessionLogs(); !strings.Contains(logs, "presented "+id+" at") || strings.Contains(logs, "holds no lease") {
+	if logs := m.sessionLogs() + j.storedLog(t, id, 1); !strings.Contains(logs, "presented "+id+" at") || strings.Contains(logs, "holds no lease") {
 		t.Fatalf("AC4: satelle done with the lease credential did not present and exit cleanly:\n%s", logs)
 	}
 
