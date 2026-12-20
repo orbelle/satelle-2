@@ -493,6 +493,9 @@ func TestHomeAC4InstallAndConnectReachableFromFirstScreen(t *testing.T) {
 	mustContain(t, "AC4", firstScreen, `href="#get-satelle"`, `href="#connect"`)
 	mustContain(t, "AC4", body, `<h2 id="get-satelle">Install</h2>`, `<h2 id="connect">Connect an AI client</h2>`,
 		`<code id="install">`+html.EscapeString(site.InstallCommand)+`</code>`, `<code id="mcp">`+testServer+`/mcp</code>`)
+	if n := strings.Count(body, ">Install</h2>"); n != 1 {
+		t.Errorf("AC4: the home page has %d Install headings, want 1", n)
+	}
 }
 
 func TestHomeAC5EveryStatementIsChecked(t *testing.T) {

@@ -43,7 +43,6 @@ var landingPage = assets.Page("landing", `{{template "head" .Layout}}
 </ol>
 
 <h2 id="get-satelle">Install</h2>
-<h2>Install</h2>
 <p>Install the <code>satelle</code> CLI with Go 1.25 or later, then start from the root of a repository:</p>
 <div class="command"><pre><code id="install">{{.Install}}</code></pre><button class="copy" type="button" data-copy="install" hidden>Copy</button></div>
 <div class="command"><pre><code id="start">satelle init
