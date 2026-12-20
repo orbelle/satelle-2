@@ -93,16 +93,10 @@ func TestAC3FiveThousandObservationsReachAHubOnPostgresInBatchesWithinTheCommand
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), commandTimeout)
 	defer cancel()
-	start := time.Now()
 	for i, b := range batches {
 		if _, err := c.Command(ctx, hub.Command{Op: hub.OpObserveBatch, Observations: b}); err != nil {
-			t.Fatalf("AC3: batch %d of %d failed after %v: %v", i+1, len(batches), time.Since(start), err)
+			t.Fatalf("AC3: batch %d of %d failed within the client's command timeout of %v: %v", i+1, len(batches), commandTimeout, err)
 		}
-	}
-	took := time.Since(start)
-	t.Logf("AC3: %d observations in %d batches on Postgres, %v", queued, len(batches), took)
-	if took >= commandTimeout {
-		t.Errorf("AC3: %d observations took %v, beyond the client's command timeout of %v", queued, took, commandTimeout)
 	}
 	if _, err := c.Command(t.Context(), hub.Command{Op: hub.OpObserveBatch, Observations: batches[0]}); err != nil {
 		t.Fatalf("AC3: a retried batch: %v", err)

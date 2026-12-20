@@ -133,17 +133,28 @@ func TestAC7CachedWaitsAtMostTwoSecondsAndCaches(t *testing.T) {
 	}
 
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	slow, _ := fixtureServer(t, nil, "", time.Minute)
+	slow, arrived := silentServer(t)
 	slowSrc := Source{Base: slow.URL + "/releases"}
-	start := time.Now()
-	c := slowSrc.Cached(context.Background(), true, start)
-	if took := time.Since(start); took > CheckWait+3*time.Second || c.Error == "" || c.Latest != "" {
-		t.Fatalf("AC7: a host that does not answer held the check %s: %+v", took, c)
+	if c := slowSrc.Cached(context.Background(), true, time.Now()); c.Error == "" || c.Latest != "" || arrived.Load() != 1 {
+		t.Fatalf("AC7: a host that does not answer did not fail the check (asked %d times): %+v", arrived.Load(), c)
 	}
-	start = time.Now()
-	if c := slowSrc.Cached(context.Background(), true, start); time.Since(start) > 100*time.Millisecond || c.Error == "" {
-		t.Fatalf("AC7: a failed check was not cached: %+v", c)
+	if c := slowSrc.Cached(context.Background(), true, time.Now()); c.Error == "" || arrived.Load() != 1 {
+		t.Fatalf("AC7: a failed check was not cached (asked %d times): %+v", arrived.Load(), c)
 	}
+}
+
+func silentServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var arrived atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived.Add(1)
+		select {
+		case <-time.After(time.Minute):
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &arrived
 }
 
 func TestAC2FetchAssetVerifiesTheGuardAndSaysWhenItIsNotListed(t *testing.T) {

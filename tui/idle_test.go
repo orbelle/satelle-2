@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"math"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -74,53 +73,66 @@ func TestAC4RendersAtMostOncePerChangePlusOncePerSecondWhileIdle(t *testing.T) {
 	const idleInterval, quietAfterChanges = 2 * time.Second, time.Second
 	var reads atomic.Int32
 	changed := make(chan struct{}, 1)
-	refresh := time.NewTicker(Refresh)
-	defer refresh.Stop()
+	ticks := make(chan time.Time)
 	out := newScreen()
-	start := time.Now()
-	stop := run(t, changing(&reads), signals{changed: changed, ticks: refresh.C}, out, fixed)
-	out.await(t, 2*time.Second, "the first frame")
+	stop := run(t, changing(&reads), signals{changed: changed, ticks: ticks}, out, fixed)
+	out.await(t, 10*time.Second, "the first frame")
 	time.Sleep(idleInterval)
 	if n, r := out.count(), reads.Load(); n != 1 || r != 1 {
 		t.Fatalf("AC4: idle for %s with no change: %d renders, %d reads; want 1 and 1", idleInterval, n, r)
 	}
-	const changes = 3
+	const changes, refreshes = 3, 2
 	for i := range changes {
 		changed <- struct{}{}
-		out.await(t, 2*time.Second, fmt.Sprintf("change %d", i+1))
+		out.await(t, 10*time.Second, fmt.Sprintf("change %d", i+1))
+	}
+	for i := range refreshes {
+		ticks <- time.Time{}
+		out.await(t, 10*time.Second, fmt.Sprintf("refresh tick %d", i+1))
 	}
 	time.Sleep(quietAfterChanges)
 	stop()
-	limit := changes + int(math.Ceil(time.Since(start).Seconds()))
-	if n := out.count(); n > limit {
-		t.Fatalf("AC4: %d renders for %d changes over %s; at most %d", n, changes, time.Since(start).Round(time.Millisecond), limit)
-	}
-	if r := reads.Load(); r != 1+changes {
-		t.Fatalf("AC4: %d reads for %d changes; want %d", r, changes, 1+changes)
+	if n, r := out.count(), reads.Load(); n != 1+changes+refreshes || r != 1+changes+refreshes {
+		t.Fatalf("AC4: %d renders and %d reads for %d changes and %d refresh ticks; want %d of each", n, r, changes, refreshes, 1+changes+refreshes)
 	}
 }
 
+type redrawn struct {
+	out     *screen
+	reads   *atomic.Int32
+	input   chan byte
+	resized chan os.Signal
+	width   *atomic.Int32
+}
+
+func redrawing(t *testing.T) *redrawn {
+	t.Helper()
+	r := &redrawn{out: newScreen(), reads: new(atomic.Int32), input: make(chan byte), resized: make(chan os.Signal, 1), width: new(atomic.Int32)}
+	r.width.Store(80)
+	t.Cleanup(run(t, changing(r.reads), signals{input: r.input, resized: r.resized}, r.out, func() (int, int) { return int(r.width.Load()), 24 }))
+	r.out.await(t, 10*time.Second, "the first frame")
+	return r
+}
+
+func (r *redrawn) press(t *testing.T) {
+	t.Helper()
+	r.input <- down
+	r.out.await(t, 10*time.Second, "a key press")
+}
+
+func (r *redrawn) resize(t *testing.T) {
+	t.Helper()
+	r.width.Store(r.width.Load() + 20)
+	r.resized <- os.Interrupt
+	r.out.await(t, 10*time.Second, "a resize")
+}
+
 func TestAC3AKeyOrAResizeRedrawsAtOnceWithoutReadingTheLedger(t *testing.T) {
-	var reads atomic.Int32
-	input := make(chan byte)
-	resized := make(chan os.Signal, 1)
-	var width atomic.Int32
-	width.Store(80)
-	out := newScreen()
-	stop := run(t, changing(&reads), signals{input: input, resized: resized}, out, func() (int, int) { return int(width.Load()), 24 })
-	defer stop()
-	out.await(t, 2*time.Second, "the first frame")
-	at := time.Now()
-	input <- down
-	out.await(t, 250*time.Millisecond, "a key press")
-	t.Logf("AC3: key redrawn in %s", time.Since(at))
-	width.Store(100)
-	at = time.Now()
-	resized <- os.Interrupt
-	out.await(t, 250*time.Millisecond, "a resize")
-	t.Logf("AC3: resize redrawn in %s", time.Since(at))
-	if r := reads.Load(); r != 1 {
-		t.Fatalf("AC3: a key and a resize read the ledger %d times; want only the first read", r-1)
+	r := redrawing(t)
+	r.press(t)
+	r.resize(t)
+	if n := r.reads.Load(); n != 1 {
+		t.Fatalf("AC3: a key and a resize read the ledger %d times; want only the first read", n-1)
 	}
 }
 

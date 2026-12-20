@@ -58,7 +58,7 @@ func (h Server) Local(ctx context.Context, by Caller, c Command) (Result, error)
 			result.Warning = err.Error()
 		}
 	}
-	_, _ = watchOf(h.Factory, h.Changes).current()
+	_, _ = h.watch().current()
 	return result, nil
 }
 

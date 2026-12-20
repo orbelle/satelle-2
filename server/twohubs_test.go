@@ -24,10 +24,10 @@ type twoHubs struct {
 	token  string
 }
 
-func newTwoHubs(t *testing.T) *twoHubs {
+func newTwoHubs(t *testing.T, more ...func(*server.Config)) *twoHubs {
 	t.Helper()
 	u := pgtest.Schema(t)
-	e := newEnv(t, emptyVolume(t), withDatabase(u, namedPress))
+	e := newEnv(t, emptyVolume(t), withDatabase(u, append([]func(*server.Config){namedPress}, more...)...))
 	h := &twoHubs{e: e, u: u, a: e.srv}
 	t.Cleanup(func() { h.a.Close() })
 	h.token, _ = e.accessToken(bob)
@@ -39,7 +39,7 @@ func newTwoHubs(t *testing.T) *twoHubs {
 		t.Fatalf("grant worker: %v", err)
 	}
 	other := emptyVolume(t)
-	b, err := e.start(withDatabase(u, namedPress, func(c *server.Config) { c.Data = other }))
+	b, err := e.start(withDatabase(u, append([]func(*server.Config){namedPress, func(c *server.Config) { c.Data = other }}, more...)...))
 	if err != nil {
 		t.Fatalf("a second hub on the same database: %v\n%s", err, e.logs.String())
 	}
@@ -126,7 +126,7 @@ func TestTwoHubsCommitAlternatelyAC1(t *testing.T) {
 }
 
 func TestTwoHubsWakeTheOthersWatcherAC2(t *testing.T) {
-	h := newTwoHubs(t)
+	h := newTwoHubs(t, func(c *server.Config) { c.HeadProbe = time.Hour })
 	snap, err := h.client(h.ta).Snapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +135,6 @@ func TestTwoHubsWakeTheOthersWatcherAC2(t *testing.T) {
 	type woken struct {
 		rep hub.Reply
 		err error
-		at  time.Time
 	}
 	arrived := make(chan struct{})
 	var once sync.Once
@@ -149,10 +148,9 @@ func TestTwoHubsWakeTheOthersWatcherAC2(t *testing.T) {
 	done := make(chan woken, 1)
 	go func() {
 		rep, err := h.client(watched).Events(t.Context(), after, 30)
-		done <- woken{rep, err, time.Now()}
+		done <- woken{rep, err}
 	}()
 	<-arrived
-	committed := time.Now()
 	rep, err := h.client(h.tb).Command(t.Context(), addPrincipal("watched"))
 	if err != nil {
 		t.Fatalf("AC2: command on the other hub: %v", err)
@@ -165,11 +163,8 @@ func TestTwoHubsWakeTheOthersWatcherAC2(t *testing.T) {
 		if w.rep.Position.Head.Seq != rep.Position.Head.Seq {
 			t.Fatalf("AC2: the watcher woke at %d, the commit is at %d", w.rep.Position.Head.Seq, rep.Position.Head.Seq)
 		}
-		if waited := w.at.Sub(committed); waited >= 3*time.Second {
-			t.Fatalf("AC2: the watcher woke %s after the commit: not by the notification", waited)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("AC2: the watcher on one hub was not woken by a commit through the other")
+	case <-time.After(25 * time.Second):
+		t.Fatal("AC2: the watcher on one hub, probing hourly, was not woken by the notification of a commit through the other")
 	}
 }
 

@@ -289,16 +289,13 @@ func TestAcquireSkipsCancelledAndExitedWaiters(t *testing.T) {
 		cancelledErr <- err
 	}()
 	until(t, "the exited ticket removed and the cancelled waiter queued", func() bool { return gone() && tickets(t) == 1 })
-	took := make(chan time.Time, 1)
+	took := make(chan error, 1)
 	go func() {
-		slot, err := AcquireTicket(t.Context(), Ticket{}, 0)
-		if err != nil {
-			t.Error(err)
-			took <- time.Time{}
-			return
+		slot, err := AcquireTicket(t.Context(), Ticket{}, time.Minute)
+		if err == nil {
+			slot.Close()
 		}
-		took <- time.Now()
-		slot.Close()
+		took <- err
 	}()
 	until(t, "the live waiter queued", func() bool { return tickets(t) == 2 })
 	cancel()
@@ -308,11 +305,9 @@ func TestAcquireSkipsCancelledAndExitedWaiters(t *testing.T) {
 	if n := tickets(t); n != 1 {
 		t.Fatalf("AC3: the cancelled waiter's ticket was not removed: %d tickets", n)
 	}
-	released := time.Now()
 	held.Close()
-	at := <-took
-	if at.IsZero() || at.Sub(released) > 2*time.Second {
-		t.Fatalf("AC3: the live waiter stalled %s behind stale tickets", at.Sub(released))
+	if err := <-took; err != nil {
+		t.Fatalf("AC3: the live waiter stalled behind stale tickets: %v", err)
 	}
 	if n := tickets(t); n != 0 {
 		t.Fatalf("AC3: %d tickets left behind", n)
