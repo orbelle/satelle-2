@@ -113,7 +113,7 @@ func (j *joinedHub) now() time.Time {
 	return base.Add(time.Duration(j.skew.Load()))
 }
 
-func (j *joinedHub) pin() { j.pinned.Store(time.Now().UnixNano()) }
+func (j *joinedHub) pin(ahead time.Duration) { j.pinned.Store(time.Now().Add(ahead).UnixNano()) }
 
 func (j *joinedHub) lapseEveryLease() {
 	j.skew.Add(int64(factory.LeaseSeconds*time.Second + 2*time.Second))

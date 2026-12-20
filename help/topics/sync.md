@@ -115,7 +115,8 @@ holds falls due (a lease it waits on lapsing, a driver wait's retry, an agent's 
 gate's time limit, an overdue upgrade); it pulls on no timer, and --interval is the hub host's own sweep. Its claims,
 lease renewals and driver acts are hub commands, and the sessions it launches act with lease credentials. It records
 itself at the hub as host = in hub.local.toml, else as the machine's hostname, and judges every lease by the hub's
-clock, which each hub reply carries (now). When the hub does not answer, the poll is retried after 1s,
+clock, which each hub reply carries (now). A command waits 10s for each hub answer, or the duration hub.local.toml
+names as timeout = (timeout = "1m" on a host too busy to answer in 10s). When the hub does not answer, the poll is retried after 1s,
 doubling to 30s, and the serve prints the replica's age once per outage; commands are still refused until the hub
 takes them. An unreachable hub (no answer, or 503 awaiting owner) stops new work, not running work: the serve logs
 "hub unreachable since T" once, claims nothing, runs no gate and queues no command, and asks again after 5s, doubling

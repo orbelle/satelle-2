@@ -37,6 +37,7 @@ const (
 	hostSlots   = 4
 	shareSweeps = 3
 	hubPatience = 5 * time.Minute
+	aheadOfWall = 2 * time.Hour
 )
 
 type sweeps struct {
@@ -45,7 +46,6 @@ type sweeps struct {
 	logs    func() string
 	waiting func(*factory.State) []string
 	idle    idleHosts
-	paced   bool
 }
 
 func (w *sweeps) round(t *testing.T) {
@@ -63,18 +63,10 @@ func (w *sweeps) round(t *testing.T) {
 		}
 	}
 	w.j.skew.Add(int64(sweepTick))
-	w.keepPace()
-}
-
-func (w *sweeps) keepPace() {
-	if behind := time.Since(w.j.now()); w.paced && behind > 0 {
-		w.j.skew.Add(int64(behind))
-	}
 }
 
 func (w *sweeps) reportAfresh(t *testing.T) {
 	t.Helper()
-	w.keepPace()
 	w.j.skew.Add(int64(factory.HostReportEvery))
 	for _, m := range w.hosts {
 		m.sweep(t, t.Context())
@@ -82,6 +74,17 @@ func (w *sweeps) reportAfresh(t *testing.T) {
 	if hosts := w.j.state(t).Hosts(w.j.now().UnixMilli()); len(hosts) != len(w.hosts) {
 		t.Fatalf("after a report interval every host reports, but the live hosts are %+v\n%s", hosts, w.logs())
 	}
+}
+
+func (m *machine) patient(t *testing.T) {
+	t.Helper()
+	settings := filepath.Join(m.dir, ".satelle", "hub.local.toml")
+	b, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, settings, string(b)+fmt.Sprintf("timeout = %q\n", hubPatience))
+	m.store.Timeout = hubPatience
 }
 
 type idleHosts map[string]int
@@ -124,15 +127,15 @@ func sessionsByHost(s *factory.State, now int64) map[string][]string {
 func TestAC1AC2AC4AC5TwoJoinedHostsShareEightStoriesFourEachAndAHostThatStopsReportingHandsItsShareOver(t *testing.T) {
 	t.Parallel()
 	j := balancedHub(t)
-	j.pin()
+	j.pin(aheadOfWall)
 	a, b := j.leased(j.machine(t, "machine-a")), j.leased(j.machine(t, "machine-b"))
 	for _, m := range []*machine{a, b} {
-		m.store.Timeout = hubPatience
+		m.patient(t)
 	}
 	logs := func() string {
 		return a.log.String() + a.sessionLogs() + "\n--- machine B\n" + b.log.String() + b.sessionLogs()
 	}
-	w := &sweeps{j: j, hosts: []*machine{a, b}, logs: logs, idle: idleHosts{}, paced: true}
+	w := &sweeps{j: j, hosts: []*machine{a, b}, logs: logs, idle: idleHosts{}}
 	w.until(t, 2, "both hosts' driver reports", func(s *factory.State) bool { return len(s.Hosts(j.now().UnixMilli())) == 2 })
 
 	var stories []string
@@ -202,7 +205,7 @@ func TestAC1AC2AC4AC5TwoJoinedHostsShareEightStoriesFourEachAndAHostThatStopsRep
 	extra := []string{j.x.story(t, "left over 1", "await"), j.x.story(t, "left over 2", "await")}
 	stories = append(stories, extra...)
 	w.until(t, 3, "the two left-over stories queued at code", func(s *factory.State) bool { return atCode(s, extra...) })
-	w.hosts, w.paced = []*machine{b}, false
+	w.hosts = []*machine{b}
 
 	by := sessionsByHost(j.state(t), j.now().UnixMilli())
 	settle := func(m *machine) {

@@ -100,7 +100,8 @@ await)
 	mv "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 	i=0
 	while [ ! -e "$dir/go-$SATELLE_ITEM" ]; do
-		i=$((i+1)); [ $i -gt 6000 ] && { echo "never released"; exit 5; }
+		[ -d "$dir" ] || { echo "never released"; exit 5; }
+		i=$((i+1)); [ $i -gt 72000 ] && { echo "never released"; exit 5; }
 		sleep 0.05
 	done ;;
 background|background-await)
