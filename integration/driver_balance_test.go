@@ -76,7 +76,9 @@ func (w *sweeps) reportAfresh(t *testing.T) {
 	t.Helper()
 	w.keepPace()
 	w.j.skew.Add(int64(factory.HostReportEvery))
-	w.round(t)
+	for _, m := range w.hosts {
+		m.sweep(t, t.Context())
+	}
 	if hosts := w.j.state(t).Hosts(w.j.now().UnixMilli()); len(hosts) != len(w.hosts) {
 		t.Fatalf("after a report interval every host reports, but the live hosts are %+v\n%s", hosts, w.logs())
 	}
