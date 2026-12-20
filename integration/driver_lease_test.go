@@ -56,7 +56,7 @@ func TestAC1AC2AC9OnePrimaryRunsTheGatesAndTheStandbyDispatchesAgentStationsOnly
 	a, b := j.leased(j.machine(t, "machine-a")), j.leased(j.machine(t, "machine-b"))
 	a.d.Installed = func([]string) bool { return false }
 	id := j.x.story(t, "one primary", "work")
-	a.sweep(t, t.Context())
+	j.sweepUntil(t, a, id+" at code", func(s *factory.State) bool { return s.Items[id].Station == "code" })
 	b.sweep(t, t.Context())
 
 	l := j.state(t).DriverLease
@@ -84,7 +84,6 @@ func TestAC1AC2AC9OnePrimaryRunsTheGatesAndTheStandbyDispatchesAgentStationsOnly
 		t.Fatalf("AC9: tui --once does not show the primary's host and epoch:\n%s", out)
 	}
 
-	j.sweepUntil(t, a, id+" at code", func(s *factory.State) bool { return s.Items[id].Station == "code" })
 	j.sweepUntil(t, b, id+" presented by machine B's session", presentedAt(id, 1))
 	if claims := hubEvents(j.state(t), id, factory.OpClaim); len(claims) != 1 || claims[0].Actor != b.principal {
 		t.Fatalf("AC1: the standby did not dispatch the agent station: %+v", claims)
