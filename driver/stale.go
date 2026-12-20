@@ -25,9 +25,14 @@ func (d *Driver) settleStale(ctx context.Context, s *factory.State, now int64) {
 	}
 }
 
+const notStartedStale = "did not start: it was never recorded live and no process of it remains on this host"
+
 func staleEnd(s *factory.State, it *factory.Item) string {
 	if p, ok := s.EpochPresentation(it.ID, it.Run.Epoch); ok {
 		return "presented: it ran satelle done at " + short(p.Revision) + " on station " + p.Station + " and its process has exited"
+	}
+	if it.Run.State == factory.RunStarting {
+		return notStartedStale
 	}
 	if it.Finished() != "" {
 		return "absent: its story is " + it.Finished() + " and no process of it remains on this host"
