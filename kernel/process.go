@@ -80,6 +80,13 @@ func (r Repository) StaleAge() string {
 	return r.Flow.StaleAge
 }
 
+func (r Repository) StaleAfter() string {
+	if r.Flow == nil {
+		return ""
+	}
+	return r.Flow.StaleAfter
+}
+
 type StorySettings struct {
 	KeepFiles *bool `toml:"keep_files" json:",omitempty"`
 }
@@ -94,10 +101,11 @@ type FlowSettings struct {
 	// cancelled, parked stories included) before story new by an agent
 	// principal is deferred (SPEC 5). Nil is no limit; validate refuses
 	// zero and negative values, so a declared limit is always positive.
-	OpenLimit *int        `toml:"open_limit" json:",omitempty"`
-	Window    string      `toml:"window" json:",omitempty"`
-	StaleAge  string      `toml:"stale_age" json:",omitempty"`
-	Limits    *FlowLimits `toml:"limits" json:",omitempty"`
+	OpenLimit  *int        `toml:"open_limit" json:",omitempty"`
+	Window     string      `toml:"window" json:",omitempty"`
+	StaleAge   string      `toml:"stale_age" json:",omitempty"`
+	StaleAfter string      `toml:"stale_after" json:",omitempty"`
+	Limits     *FlowLimits `toml:"limits" json:",omitempty"`
 }
 
 type FlowLimits struct {

@@ -268,6 +268,9 @@ type Flow struct {
 	Velocity       *factory.Period     `json:"velocity,omitempty"`
 	StaleAge       string              `json:"stale_age,omitempty"`
 	Stale          []factory.StaleItem `json:"stale,omitempty"`
+	StaleAfter     string              `json:"stale_after,omitempty"`
+	Unstarted      []factory.StaleItem `json:"stale_unstarted,omitempty"`
+	StaleRequest   string              `json:"stale_request,omitempty"`
 	Substrate      map[string]int      `json:"substrate_bytes,omitempty"`
 }
 
@@ -276,8 +279,9 @@ func FlowOf(s *factory.State, now time.Time) *Flow {
 	flakes := s.Flakes(now, window)
 	velocity, velocityText := s.FlowWindow()
 	stale, staleText := s.StaleAgeLimit()
+	after, afterText := s.StaleAfterLimit()
 	limit, deferred, awaiting := s.OpenLimit(), s.DeferredStories(), s.AwaitingPersonStories()
-	if limit <= 0 && len(deferred) == 0 && len(awaiting) == 0 && len(flakes) == 0 && velocity <= 0 && stale <= 0 {
+	if limit <= 0 && len(deferred) == 0 && len(awaiting) == 0 && len(flakes) == 0 && velocity <= 0 && stale <= 0 && after <= 0 {
 		return nil
 	}
 	fl := &Flow{Open: s.UnstartedStories(), Limit: limit, AwaitingPerson: awaiting, Deferred: deferred, OpenWork: s.OpenWork(now)}
@@ -299,6 +303,12 @@ func FlowOf(s *factory.State, now time.Time) *Flow {
 		fl.StaleAge, fl.Stale = staleText, s.Stale(now)
 		if fl.Stale == nil {
 			fl.Stale = []factory.StaleItem{}
+		}
+	}
+	if after > 0 {
+		fl.StaleAfter, fl.Unstarted, fl.StaleRequest = afterText, s.StaleUnstarted(now), s.OpenStaleRequest()
+		if fl.Unstarted == nil {
+			fl.Unstarted = []factory.StaleItem{}
 		}
 	}
 	return fl
