@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // OpFlowDeferred records a story new by an agent that an earlier limit on
@@ -253,6 +254,11 @@ func (s *State) AwaitingPersonStories() []AwaitingPerson {
 		}
 		out = append(out, AwaitingPerson{ID: id, Title: it.Fields["title"], RaisedBy: it.Unconfirmed.RaisedBy, At: it.Unconfirmed.At, Reason: it.Unconfirmed.OverLimit})
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].At < out[j].At })
+	sort.SliceStable(out, func(i, j int) bool { return raisedAt(out[i].At).Before(raisedAt(out[j].At)) })
 	return out
+}
+
+func raisedAt(at string) time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, at)
+	return t
 }

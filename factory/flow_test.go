@@ -250,6 +250,22 @@ func TestOpenLimitDependencyRaises(t *testing.T) {
 	}
 }
 
+func TestAC2ADependencyNamedOnlyByAFinishedStoryWaitsForAPerson(t *testing.T) {
+	f := flowFactory(t, limitOf(1))
+	main := raise(t, f, "coder", flowStory(t, "main.md", "main", "## Depends on\ndep.md"))
+	raise(t, f, "bob", flowStory(t, "other.md", "other", ""))
+	if err := f.CancelStory("bob", main, "dropped", ""); err != nil {
+		t.Fatal(err)
+	}
+	r, err := f.NewStory("coder", flowStory(t, "dep.md", "dep", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overLimit(t, f, r.ID) == "" {
+		t.Fatal("AC2: a dependency named only by a cancelled story was raised freely at the limit")
+	}
+}
+
 func TestNoOpenLimitNeverHolds(t *testing.T) {
 	f := flowFactory(t, nil)
 	for i := range 60 {
@@ -283,5 +299,20 @@ func TestAC4TheStoriesWaitingForAPersonAreListedOldestFirst(t *testing.T) {
 	s, _ = f.Snapshot()
 	if w = s.AwaitingPersonStories(); len(w) != 1 || w[0].ID != second.ID {
 		t.Fatalf("AC4: after a person confirms, %+v", w)
+	}
+}
+
+func TestAC4StoriesRaisedInTheSameSecondAreListedOldestFirst(t *testing.T) {
+	s := flowfixture.Ledger(time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), "", "", 2)
+	for id, at := range map[string]string{"sto_a": "2026-12-20T10:00:00.5Z", "sto_b": "2026-12-20T10:00:00Z", "sto_c": "2026-12-20T09:59:59.999Z"} {
+		s.Items[id] = &factory.Item{ID: id, Kind: factory.StoryKind, Member: "self", Workflow: "delivery",
+			Unconfirmed: &factory.Unconfirmed{RaisedBy: "coder", At: at, OverLimit: "over"}}
+	}
+	var ids []string
+	for _, w := range s.AwaitingPersonStories() {
+		ids = append(ids, w.ID)
+	}
+	if strings.Join(ids, ",") != "sto_c,sto_b,sto_a" {
+		t.Fatalf("AC4: want oldest first sto_c,sto_b,sto_a, got %v", ids)
 	}
 }
