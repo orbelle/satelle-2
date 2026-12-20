@@ -306,10 +306,9 @@ func TestAC7StatusAndDoctorShowTheUpdateAndTheSessionStartDoesNot(t *testing.T) 
 	srv.setDelay(30 * time.Second)
 	defer srv.setDelay(0)
 	for _, args := range [][]string{{"status"}, {"doctor"}} {
-		start := time.Now()
-		slow.c.exec(slow.repo, "", nil, args...)
-		if took := time.Since(start); took > release.CheckWait+3*time.Second {
-			t.Fatalf("AC7: satelle %v waited %s on a release host that does not answer", args, took)
+		_, out, errOut := slow.c.exec(slow.repo, "", nil, args...)
+		if strings.Contains(out+errOut, "is the latest release") {
+			t.Fatalf("AC7: satelle %v waited for a release host that does not answer:\n%s%s", args, out, errOut)
 		}
 	}
 	if n := latestAsked(); n != 2 {

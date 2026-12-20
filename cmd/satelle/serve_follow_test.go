@@ -189,7 +189,7 @@ func TestAC1JoinedServeSweepsOnHeadMovesAndDeadlinesNeverOnATimer(t *testing.T) 
 	sw.swept(t, "after the head moved again")
 	at := sw.swept(t, "when the deadline fell due")
 	if at.Before(due.Add(-10 * time.Millisecond)) {
-		t.Fatalf("AC1: the deadline sweep came %s early", due.Sub(at))
+		t.Fatalf("AC1: the deadline sweep came at %s, before its deadline %s", at.Format(time.RFC3339Nano), due.Format(time.RFC3339Nano))
 	}
 	sw.none(t, 2*followPoll, "came with no head move and no deadline")
 	requests, _ := x.take()
