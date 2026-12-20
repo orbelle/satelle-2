@@ -144,6 +144,12 @@ func TestAC1AC4AHostsOwnMaxParallelHoldsItToTwoSessionsWhileTheOtherKeepsThePoli
 
 	hosts, out := statusHosts(t, j)
 	want := []factory.HostLoad{{Host: a.name, Running: 3, MaxParallel: 3, Primary: true, Ready: true}, {Host: b.name, Running: 2, MaxParallel: 2, Ready: true}}
+	for i := range hosts {
+		if hosts[i].Pressure == nil {
+			t.Fatalf("AC2: host %s reports no pressure", hosts[i].Host)
+		}
+		hosts[i].Pressure = nil
+	}
 	if len(hosts) != 2 || hosts[0] != want[0] || hosts[1] != want[1] {
 		t.Fatalf("AC4: status --json hosts %+v, want %+v", hosts, want)
 	}

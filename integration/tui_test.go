@@ -68,6 +68,7 @@ done={terminal=true}
 		if f.Phases != nil {
 			f.Phases.From, f.Phases.To = "", ""
 		}
+		clearWaitClock(&f)
 		return f
 	}
 	want := read("status", "--json")

@@ -243,7 +243,7 @@ func startHub(t *testing.T, c *cli, repo, dir, secret string) (string, string, f
 
 // sameFrame compares two status outputs. A --json frame carries the
 // wall-clock time it was built (Frame.At), so two runs are compared as
-// frames with At cleared; plain output carries no time and compares as text.
+// frames with At and the queues' waits cleared; plain output carries no time and compares as text.
 func sameFrame(t *testing.T, isJSON bool, a, b string) bool {
 	t.Helper()
 	if !isJSON {
@@ -261,8 +261,19 @@ func sameFrame(t *testing.T, isJSON bool, a, b string) bool {
 		if f.Phases != nil {
 			f.Phases.From, f.Phases.To = "", ""
 		}
+		clearWaitClock(f)
 	}
 	return reflect.DeepEqual(fa, fb)
+}
+
+func clearWaitClock(f *frame.Frame) {
+	for i := range f.Queues {
+		q := &f.Queues[i]
+		q.Longest, q.LongestSeconds, q.Median, q.MedianSeconds = "", 0, "", 0
+	}
+	if c := f.Constraint; c != nil {
+		c.MedianWait, c.MedianWaitSeconds = "", 0
+	}
 }
 
 // directHubForms checks status and tui --hub after the command, with a
