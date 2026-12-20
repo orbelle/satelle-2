@@ -144,13 +144,13 @@ func TestAC1AC2HealthzAnswersOnlyWhenPostgresAndTheBucketAnswer(t *testing.T) {
 	bucket.RemoveBucket(false)
 
 	bucket.stall.Store(true)
-	start := time.Now()
-	status, h, body = e.healthz()
+	stalled := returnsWithin(t, 5*time.Second, "AC1: /healthz on a stalled bucket", func() healthAnswer {
+		status, h, body := e.healthz()
+		return healthAnswer{status, h, body}
+	})
+	status, h, body = stalled.status, stalled.health, stalled.body
 	if status != http.StatusServiceUnavailable || !slices.Equal(h.Failing, []string{server.StoreBlobs}) || h.Checks[server.StoreBlobs].Status != server.CheckTimeout {
 		t.Errorf("AC1: with the bucket not answering in its timeout, /healthz = %d %s", status, body)
-	}
-	if took := time.Since(start); took > 5*time.Second {
-		t.Errorf("AC1: /healthz waited %s on a stalled bucket", took)
 	}
 	bucket.stall.Store(false)
 	if status, _, body := e.healthz(); status != 200 {
@@ -318,10 +318,11 @@ func TestAC3DiagnosticsReadsNoHeadPastItsTimeout(t *testing.T) {
 		<-stuck
 		return factory.Head{}, errors.New("released")
 	}
-	start := time.Now()
-	d := server.Diagnose(nil, 100*time.Millisecond, head)(t.Context())
-	if took := time.Since(start); took > 2*time.Second || d.Ledger.Status == server.CheckOK || reads.Load() != 1 {
-		t.Errorf("AC3: a stalled head read took %s and answered %+v", took, d.Ledger)
+	d := returnsWithin(t, 2*time.Second, "AC3: diagnostics on a stalled head read", func() server.Diagnostics {
+		return server.Diagnose(nil, 100*time.Millisecond, head)(t.Context())
+	})
+	if d.Ledger.Status == server.CheckOK || reads.Load() != 1 {
+		t.Errorf("AC3: a stalled head read answered %+v", d.Ledger)
 	}
 
 	db, err := ledgerpg.Open(t.Context(), pgtest.Schema(t), nil)
@@ -330,10 +331,11 @@ func TestAC3DiagnosticsReadsNoHeadPastItsTimeout(t *testing.T) {
 	}
 	db.Close()
 	reads.Store(0)
-	start = time.Now()
-	d = server.Diagnose(db, 100*time.Millisecond, head)(t.Context())
-	if took := time.Since(start); took > 2*time.Second || reads.Load() != 0 || d.Ledger.Status == server.CheckOK || d.Postgres.Status == server.CheckOK {
-		t.Errorf("AC3: with Postgres not answering, diagnostics took %s, read the head %d times and answered %+v %+v", took, reads.Load(), d.Postgres.Check, d.Ledger)
+	d = returnsWithin(t, 2*time.Second, "AC3: diagnostics with Postgres not answering", func() server.Diagnostics {
+		return server.Diagnose(db, 100*time.Millisecond, head)(t.Context())
+	})
+	if reads.Load() != 0 || d.Ledger.Status == server.CheckOK || d.Postgres.Status == server.CheckOK {
+		t.Errorf("AC3: with Postgres not answering, diagnostics read the head %d times and answered %+v %+v", reads.Load(), d.Postgres.Check, d.Ledger)
 	}
 }
 
@@ -376,4 +378,24 @@ func TestAC4DiagnosticsRefusesTheUnauthenticated(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("WWW-Authenticate") != "Bearer" {
 		t.Errorf("AC4: diagnostics with basic auth = %s %s", resp.Status, body)
 	}
+}
+
+type healthAnswer struct {
+	status int
+	health server.Healthz
+	body   string
+}
+
+func returnsWithin[T any](t *testing.T, bound time.Duration, what string, call func() T) T {
+	t.Helper()
+	answer := make(chan T, 1)
+	go func() { answer <- call() }()
+	select {
+	case v := <-answer:
+		return v
+	case <-time.After(bound):
+		t.Fatalf("%s did not answer within %s", what, bound)
+	}
+	var zero T
+	return zero
 }
