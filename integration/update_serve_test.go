@@ -31,7 +31,7 @@ func TestAC3UpdateMovesTheServeRunningTheBinaryItReplaces(t *testing.T) {
 		t.Fatalf("AC1: the runtime record names build kind %q, want %q", r.Kind, release.BuildRelease)
 	}
 	status := x.c.expect(0, x.repo, "status")
-	if want := fmt.Sprintf("driver %s %.7s release build (running)  2 releases behind release %s", olderVersion, olderCommit, fixtureVersion); !strings.Contains(status, want) {
+	if want := []string{fmt.Sprintf("driver %s %.7s release build (running pid %d, primary)", olderVersion, olderCommit, r.PID), fmt.Sprintf("2 releases behind release %s", fixtureVersion)}; !strings.Contains(status, want[0]) || !strings.Contains(status, want[1]) {
 		t.Fatalf("AC1: status lacks %q:\n%s", want, status)
 	}
 
@@ -46,7 +46,7 @@ func TestAC3UpdateMovesTheServeRunningTheBinaryItReplaces(t *testing.T) {
 		t.Fatalf("AC3: the serve did not reload in place: %+v\n%s", moved, serve.out.String())
 	}
 	status = x.c.expect(0, x.repo, "status")
-	if want := fmt.Sprintf("driver %s %.7s release build (running)  latest release %s", fixtureVersion, releaseCommit, fixtureVersion); !strings.Contains(status, want) {
+	if want := []string{fmt.Sprintf("driver %s %.7s release build (running pid %d, primary)", fixtureVersion, releaseCommit, moved.PID), fmt.Sprintf("latest release %s", fixtureVersion)}; !strings.Contains(status, want[0]) || !strings.Contains(status, want[1]) {
 		t.Fatalf("AC3: status after the reload lacks %q:\n%s", want, status)
 	}
 	x.c.expect(0, x.repo, "serve", "--drain")
@@ -86,9 +86,9 @@ func TestAC2UpdateNamesTheStepThatMovesAServeOnAnotherBinary(t *testing.T) {
 	c.bin = h.bin
 	moved := &driverFixture{c: &c, repo: x.repo, project: x.project, agentDir: x.agentDir, wtRoot: x.wtRoot}
 	next := moved.startServe(t, "--adopt-existing", "--interval", "100ms", "--tick", "200ms")
-	moved.servingBuild(t, next, fixtureVersion)
+	started := moved.servingBuild(t, next, fixtureVersion)
 	status := moved.c.expect(0, x.repo, "status")
-	if want := fmt.Sprintf("driver %s %.7s release build (running)  latest release %s", fixtureVersion, releaseCommit, fixtureVersion); !strings.Contains(status, want) {
+	if want := []string{fmt.Sprintf("driver %s %.7s release build (running pid %d, primary)", fixtureVersion, releaseCommit, started.PID), fmt.Sprintf("latest release %s", fixtureVersion)}; !strings.Contains(status, want[0]) || !strings.Contains(status, want[1]) {
 		t.Fatalf("AC2: status after the step lacks %q:\n%s", want, status)
 	}
 	moved.c.expect(0, x.repo, "serve", "--drain")
