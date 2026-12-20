@@ -12,6 +12,14 @@ type rowStore struct {
 	*flatStore
 	rowReads int
 	corrupt  func(*ItemRow)
+	refuse   error // a commit's audit refusal
+}
+
+func (m *rowStore) Commit(expected Head, events []Event, state *State) error {
+	if m.refuse != nil {
+		return m.refuse
+	}
+	return m.flatStore.Commit(expected, events, state)
 }
 
 func (m *rowStore) LoadItemRows(ids []string) (Head, []byte, []ItemRow, error) {
@@ -155,5 +163,60 @@ func TestViewedReadsTheHeadTheViewHoldsWithoutALoad(t *testing.T) {
 	}
 	if s.Items[ids[2]].Fields["renewed"] != "7" || s.Sequence != storedState(t, store.flatStore).Sequence {
 		t.Fatal("Viewed is not the state at the head")
+	}
+}
+
+// Fable's D1: a command that changes an item and fails before it records an
+// event on it (here, after recording one on another item) leaves no change
+// in memory, with the test binary's audit off as in production: the restore
+// digests every held item again and loads the state whole on a mismatch, so
+// no later commit naming the item writes the change.
+func TestAChangeToAnItemACommandNeverNamedDoesNotSurviveItsFailure(t *testing.T) {
+	audit := auditTouched
+	auditTouched = false
+	defer func() { auditTouched = audit }()
+	f, store, ids := rowLedger(t)
+	c := f.Store.(*CachedLedger)
+	title := storedState(t, store.flatStore).Items[ids[4]].Fields["title"]
+	if err := dropAfter(f, ids[1:2], ids[4:5]); !errors.Is(err, errDropped) {
+		t.Fatalf("the transaction returned %v", err)
+	}
+	if c.Restores() != 0 || c.held != nil {
+		t.Fatal("the held state was restored with a change to an item the command never named")
+	}
+	if err := renewItem(f, ids[4], 9); err != nil {
+		t.Fatal(err)
+	}
+	stored := storedState(t, store.flatStore)
+	if got := stored.Items[ids[4]].Fields["title"]; got != title {
+		t.Fatalf("the next commit naming %s wrote the failed command's change: title %q, want %q", ids[4], got, title)
+	}
+	if held, want := sealedBytes(c.held), sealedBytes(Sealed(stored)); string(held) != string(want) {
+		t.Fatal("the held state is not the state the store holds")
+	}
+}
+
+// A commit the store's audit refuses leaves no held state: the next command
+// loads the state whole.
+func TestACommitTheAuditRefusesLeavesNoHeldState(t *testing.T) {
+	f, store, ids := rowLedger(t)
+	c := f.Store.(*CachedLedger)
+	store.refuse = &ItemMismatch{Item: ids[1]}
+	if err := renewItem(f, ids[1], 3); err == nil {
+		t.Fatal("the refused commit succeeded")
+	}
+	store.refuse = nil
+	if c.held != nil || c.Restores() != 0 {
+		t.Fatal("a commit the audit refused left a held state")
+	}
+	loads := store.loads
+	if err := renewItem(f, ids[2], 4); err != nil {
+		t.Fatal(err)
+	}
+	if store.loads != loads+1 {
+		t.Fatalf("the command after an audit refusal loaded the whole state %d times, want once", store.loads-loads)
+	}
+	if storedState(t, store.flatStore).Items[ids[1]].Fields["renewed"] == "3" {
+		t.Fatal("the refused commit's change was written")
 	}
 }

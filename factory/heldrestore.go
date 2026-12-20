@@ -20,10 +20,10 @@ type ItemRowReader interface {
 // marks and the subjects of its events) are read again, every other item
 // is kept, and the result must carry the head's seal (integrity, the seal
 // the state held when it was lent) over the header and the manifest, each
-// re-read item checked against its row's digests. A transaction changes
-// only what it names, so the rest is the head's; the whole-state audit
-// (sampled by the store, every time in tests) still checks it. nil when it
-// cannot be restored: the next transaction loads the state whole.
+// re-read item checked against its row's digests, and every other held item
+// digested again against the manifest, so a change the transaction made to
+// an item it never named is not kept. nil when it cannot be restored: the
+// next transaction loads the state whole.
 func restoreHeld(store LedgerStore, s *State, head Head, integrity string, chain []Event) *State {
 	rr, ok := store.(ItemRowReader)
 	if !ok || s == nil || s.Items == nil || s.Manifest == nil || integrity == "" || uint64(len(chain)) < head.Seq {
@@ -83,7 +83,10 @@ func restoreHeld(store LedgerStore, s *State, head Head, integrity string, chain
 	if len(r.Manifest) != len(r.Items) || seal2(head.Hash, headerJSON(&r), r.Manifest) != integrity {
 		return nil
 	}
-	if auditTouched && checkSeal2(&r, head.Hash, true) != nil {
+	// A transaction may have changed an item it never named (refused before
+	// it recorded an event on it): every held item is digested again against
+	// the manifest (no rows read), and any mismatch loads the state whole.
+	if checkSeal2(&r, head.Hash, true) != nil {
 		return nil
 	}
 	return &r
