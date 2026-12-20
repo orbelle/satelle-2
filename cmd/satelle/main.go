@@ -410,6 +410,11 @@ func run(ctx context.Context) error {
 		if _, err = fmt.Println(strings.Join(tui.RenderTo(os.Stdout, f, 80), "\n")); err != nil {
 			return err
 		}
+		if f.Constraint != nil {
+			if _, err = fmt.Println(f.Constraint.Line()); err != nil {
+				return err
+			}
+		}
 		if notice := updateNotice(true); notice != "" {
 			if _, err = fmt.Println(notice); err != nil {
 				return err

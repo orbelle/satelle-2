@@ -270,6 +270,10 @@ func TestShowJSONIsTheFrameItemTheWebShowsAC1(t *testing.T) {
 	if want.Lease != nil {
 		want.Lease.Live = got.Lease.Live
 	}
+	if n := len(want.StationTimes) - 1; n >= 0 && len(got.StationTimes) == n+1 && want.StationTimes[n].Station == want.Station {
+		open, live := &want.StationTimes[n], got.StationTimes[n]
+		open.Waited, open.WaitSeconds, open.Worked, open.WorkSeconds = live.Waited, live.WaitSeconds, live.Worked, live.WorkSeconds
+	}
 	a, _ := json.Marshal(got)
 	b, _ := json.Marshal(want)
 	if !bytes.Equal(a, b) || got.Version != 1 || got.Presentations == nil || got.Requests == nil {
@@ -305,5 +309,17 @@ func TestShowJSONEvidenceFromFrameCitedAC2(t *testing.T) {
 	}
 	if len(out.Evidence) != 1 || out.Evidence[0]["digest"] != output || out.Evidence[0]["gate"] != "unit" || out.Evidence[0]["field"] != "output" {
 		t.Fatalf("AC2: show --json evidence %v", out.Evidence)
+	}
+}
+
+func TestAC6ShowGivesTheWaitApartFromTheWorkAtEachStation(t *testing.T) {
+	v := frame.Item{ID: "sto_x", Kind: "story", Title: "X", StationTimes: []factory.StationSplit{
+		{Station: "code", Kind: factory.StationPerformer, Visits: 2, WaitLabel: "waiting for a slot", WorkLabel: "agent", Waited: "14m", WaitSeconds: 840, Worked: "1h2m", WorkSeconds: 3720},
+		{Station: "unit", Kind: factory.StationGate, Visits: 1, WaitLabel: "waiting for the gate", WorkLabel: "gate", Waited: "1h1m", WaitSeconds: 3660, Worked: "3m", WorkSeconds: 180}}}
+	var b bytes.Buffer
+	writeShow(&b, v)
+	want := "time at stations:\n  code: waited 14m (waiting for a slot), worked 1h2m (agent), 2 visits\n  unit: waited 1h1m (waiting for the gate), worked 3m (gate), 1 visit\n"
+	if !strings.Contains(b.String(), want) {
+		t.Fatalf("AC6: show prints\n%s", b.String())
 	}
 }

@@ -252,6 +252,7 @@ func writeShow(w io.Writer, v frame.Item) {
 		}
 	}
 	writeRecords(w, v.Records)
+	writeStationTimes(w, v.StationTimes)
 	writeSessions(w, v.Sessions)
 	p("gate results:\n")
 	for _, g := range v.Gates {
@@ -283,6 +284,16 @@ func writeShow(w io.Writer, v frame.Item) {
 	}
 	if len(v.Evidence) == 0 {
 		p("  none\n")
+	}
+}
+
+func writeStationTimes(w io.Writer, times []factory.StationSplit) {
+	if len(times) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "time at stations:\n")
+	for _, t := range times {
+		fmt.Fprintf(w, "  %s\n", plain(t.Line(), false))
 	}
 }
 

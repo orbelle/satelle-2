@@ -251,7 +251,7 @@ func TestAC9StatusShowsEachHostsPressureLimitsBuffersAndWhetherItHolds(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.report(s, 4, false, a.report, f.Now().UnixMilli())
+	d.report(s, 4, 2, false, a.report, f.Now().UnixMilli())
 	if s, err = f.Snapshot(); err != nil {
 		t.Fatal(err)
 	}
@@ -271,10 +271,10 @@ func TestAC9StatusShowsEachHostsPressureLimitsBuffersAndWhetherItHolds(t *testin
 		t.Fatalf("AC8: a host with no admission set shows %q", line)
 	}
 	limit := 4
-	if !s.ReportDue("nuc", factory.DriverClaim{MaxParallel: &limit, Admission: &factory.HostAdmission{Buffers: []factory.HostBuffer{{Name: "unit", Count: 0, Buffer: 1}}}}, f.Now().UnixMilli()) {
+	if !s.ReportDue("nuc", factory.DriverClaim{MaxParallel: &limit, MaxReviewers: 2, Admission: &factory.HostAdmission{Buffers: []factory.HostBuffer{{Name: "unit", Count: 0, Buffer: 1}}}}, f.Now().UnixMilli()) {
 		t.Fatal("AC9: a buffer count that changed is not reported again")
 	}
-	if s.ReportDue("nuc", factory.DriverClaim{MaxParallel: &limit, Admission: a.report}, f.Now().UnixMilli()) {
+	if s.ReportDue("nuc", factory.DriverClaim{MaxParallel: &limit, MaxReviewers: 2, Admission: a.report}, f.Now().UnixMilli()) {
 		t.Fatal("AC9: an unchanged admission is reported again before its minute")
 	}
 }
