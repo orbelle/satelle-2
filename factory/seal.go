@@ -193,6 +193,7 @@ func sealOver(head string, header []byte, m Manifest, ids []string) (string, boo
 type vouch struct {
 	touched   []string
 	integrity string
+	header    []byte // the header the seal was computed over
 }
 
 func checkVouched(s *State) error {

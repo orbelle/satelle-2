@@ -74,6 +74,7 @@ func loggedDB(t *testing.T) (*DB, func() string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	db.SetAudit(1) // tests audit every commit
 	t.Cleanup(db.Close)
 	return db, func() string {
 		mu.Lock()
@@ -99,6 +100,9 @@ func TestACommitRefusedForASealThatDoesNotMatchIsLogged(t *testing.T) {
 	}
 }
 
+// The whole-state check is the store's audit, on for every commit in tests
+// and sampled in production: a commit otherwise checks and writes only the
+// items its transaction touched (story sto_01d454b7).
 func TestAMissedTouchIsRefusedLoggedAndReloadedWithoutStoringAStaleManifest(t *testing.T) {
 	db, logged := loggedDB(t)
 	store, f := initFactory(t, db)
