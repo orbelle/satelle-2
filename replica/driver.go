@@ -416,8 +416,7 @@ func (s *Store) Reach() error {
 	if s.remote == nil {
 		return nil
 	}
-	k, err := s.remote.current()
-	if err != nil {
+	if _, err := s.remote.current(); err != nil {
 		return err
 	}
 	c, err := s.remote.client()
@@ -426,10 +425,10 @@ func (s *Store) Reach() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(s.Timeout, 10*time.Second))
 	defer cancel()
-	_, err = c.EventsFold(ctx, k.Head.Seq, 0, hub.FoldActive)
-	if errors.Is(err, hub.ErrDiverged) {
-		return nil
-	}
+	// The cheapest authenticated answer the hub gives: whoami reads the
+	// cached head and folds, encodes and sends nothing of the ledger, where
+	// fold=active built the whole active fold for a sweep that discarded it.
+	_, err = c.Whoami(ctx)
 	return err
 }
 

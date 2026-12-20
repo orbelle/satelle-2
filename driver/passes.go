@@ -42,6 +42,9 @@ func (d *Driver) runSweepPasses(ctx context.Context, step sweepStep) {
 		}
 	})
 	for _, run := range d.passes {
+		if d.busy() {
+			return // a busy hub ends the sweep at its first shed
+		}
 		run(ctx, step)
 	}
 }

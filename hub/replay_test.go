@@ -265,11 +265,16 @@ func TestAC3AHubRestartedOnItsLocalLedgerStillAnswersACommandSentAgainWithItsOne
 }
 
 type cutWhileRunning struct {
-	next    http.Handler
-	retried chan struct{}
-	mu      sync.Mutex
-	sent    map[string]int
-	running sync.WaitGroup
+	next http.Handler
+	// committed, when set, is closed once the first request has committed:
+	// its client goes only then (a client gone before the command takes the
+	// factory's lock has it dropped, never run).
+	committed <-chan struct{}
+	retried   chan struct{}
+	once      sync.Once
+	mu        sync.Mutex
+	sent      map[string]int
+	running   sync.WaitGroup
 }
 
 func (c *cutWhileRunning) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -283,7 +288,7 @@ func (c *cutWhileRunning) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sent := c.sent[key]
 	c.mu.Unlock()
 	if sent == 2 {
-		close(c.retried)
+		c.once.Do(func() { close(c.retried) })
 	}
 	if sent != 1 {
 		c.next.ServeHTTP(w, r)
@@ -302,26 +307,40 @@ func (c *cutWhileRunning) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer c.running.Done()
 		c.next.ServeHTTP(discard{header: http.Header{}}, first)
 	}()
+	if c.committed != nil {
+		<-c.committed
+	}
 	cancel()
 	if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
 		conn.Close()
 	}
 }
 
-type heldIntake struct {
+// heldKeep holds the next command's reply before the hub keeps it, after
+// its commit: the point where its client may have gone and a retry finds a
+// committed command with no kept reply yet.
+type heldKeep struct {
 	entered chan struct{}
 	release chan struct{}
+	once    sync.Once
 }
 
-func (h heldIntake) run(ctx context.Context, f *factory.Factory, id string) error {
-	close(h.entered)
-	<-h.release
-	return ctx.Err()
+func holdKeep(t *testing.T) *heldKeep {
+	h := &heldKeep{entered: make(chan struct{}), release: make(chan struct{})}
+	pause := pauseBeforeKeep
+	t.Cleanup(func() { pauseBeforeKeep = pause })
+	pauseBeforeKeep = func(d time.Duration) {
+		if d == 0 {
+			h.once.Do(func() { close(h.entered) })
+			<-h.release
+		}
+	}
+	return h
 }
 
 func raisedStory(t *testing.T, x *driverHub) string {
 	t.Helper()
-	code, rep, err := x.send("b", Command{Op: "story.new", Story: &factory.StoryFile{Title: "held at intake"}})
+	code, rep, err := x.send("b", Command{Op: "story.new", Story: &factory.StoryFile{Title: "held before its reply is kept"}})
 	if code != 200 || rep.Result == nil || rep.Result.ID == "" {
 		t.Fatalf("story.new: %d %v", code, err)
 	}
@@ -330,12 +349,13 @@ func raisedStory(t *testing.T, x *driverHub) string {
 
 func TestAC3ARetryThatArrivesWhileTheFirstRequestIsStillKeepingItsReplyIsAnsweredWithThatReplyAfterItsClientWentAway(t *testing.T) {
 	x := newDriverHub(t)
-	held := heldIntake{entered: make(chan struct{}), release: make(chan struct{})}
-	cut := &cutWhileRunning{next: Server{Factory: x.f, Auth: x.auth, Intake: held.run, ReplyGrace: time.Minute}, retried: make(chan struct{}), sent: map[string]int{}}
+	cut := &cutWhileRunning{next: Server{Factory: x.f, Auth: x.auth, ReplyGrace: time.Minute}, retried: make(chan struct{}), sent: map[string]int{}}
 	x.srv = httptest.NewServer(cut)
 	t.Cleanup(x.srv.Close)
 	t.Cleanup(cut.running.Wait)
 	id := raisedStory(t, x)
+	held := holdKeep(t)
+	cut.committed = held.entered
 	go func() {
 		<-held.entered
 		<-cut.retried
@@ -360,13 +380,14 @@ func TestAC3ARetryThatArrivesWhileTheFirstRequestIsStillKeepingItsReplyIsAnswere
 
 func TestAC2ARetryOfACommandWhoseHubStoppedBeforeKeepingItsReplyIsAnsweredWithAReplyRebuiltFromItsOneCommit(t *testing.T) {
 	x := newDriverHub(t)
-	held := heldIntake{entered: make(chan struct{}), release: make(chan struct{})}
-	cut := &cutWhileRunning{next: Server{Factory: x.f, Auth: x.auth, Intake: held.run, ReplyGrace: 200 * time.Millisecond}, retried: make(chan struct{}), sent: map[string]int{}}
+	cut := &cutWhileRunning{next: Server{Factory: x.f, Auth: x.auth, ReplyGrace: 200 * time.Millisecond}, retried: make(chan struct{}), sent: map[string]int{}}
 	x.srv = httptest.NewServer(cut)
 	t.Cleanup(x.srv.Close)
 	t.Cleanup(cut.running.Wait)
-	t.Cleanup(func() { close(held.release) })
 	id := raisedStory(t, x)
+	held := holdKeep(t)
+	cut.committed = held.entered
+	t.Cleanup(func() { close(held.release) })
 	from := head(t, x.f)
 	code, rep, err := x.send("b", Command{Op: factory.OpStoryConfirm, Item: id})
 	if code != 200 {
@@ -458,17 +479,20 @@ func TestAC3AReplyWhoseFirstKeepFailsIsKeptOnItsNextTryAndRepeatedToTheRetry(t *
 	pauses, pause := keepReplyPauses, pauseBeforeKeep
 	t.Cleanup(func() { keepReplyPauses, pauseBeforeKeep = pauses, pause })
 	keepReplyPauses = []time.Duration{0, time.Millisecond}
+	x.srv.Close()
+	x.srv = httptest.NewServer(Server{Factory: x.f, Auth: x.auth, ReplyGrace: time.Minute})
+	id := raisedStory(t, x)
 	tries := 0
 	pauseBeforeKeep = func(d time.Duration) {
 		tries++
-		if d > 0 {
+		if d == 0 {
+			if err := o.obstruct(context.Background(), x.f, id); err != nil {
+				t.Error(err)
+			}
+		} else {
 			o.clear()
 		}
 	}
-	x.srv.Close()
-	x.srv = httptest.NewServer(Server{Factory: x.f, Auth: x.auth, Intake: o.obstruct, ReplyGrace: time.Minute})
-	id := raisedStory(t, x)
-	tries = 0
 	confirm := Command{Op: factory.OpStoryConfirm, Item: id, Origin: factory.Origin{Host: "nuc"}}
 	code, first := sendKeyed(t, x, "keep-retried", confirm)
 	if code != 200 || first.Result == nil || first.Committed == nil {
@@ -489,12 +513,19 @@ func TestAC3AReplyWhoseFirstKeepFailsIsKeptOnItsNextTryAndRepeatedToTheRetry(t *
 func TestAC3AReplyThatCannotBeKeptSaysSoAndItsRetryIsRebuiltFromItsOneCommit(t *testing.T) {
 	x := newDriverHub(t)
 	o := &obstructedRecord{t: t}
-	pauses := keepReplyPauses
-	t.Cleanup(func() { keepReplyPauses = pauses })
+	pauses, pause := keepReplyPauses, pauseBeforeKeep
+	t.Cleanup(func() { keepReplyPauses, pauseBeforeKeep = pauses, pause })
 	keepReplyPauses = []time.Duration{0, time.Millisecond}
 	x.srv.Close()
-	x.srv = httptest.NewServer(Server{Factory: x.f, Auth: x.auth, Intake: o.obstruct, ReplyGrace: 50 * time.Millisecond})
+	x.srv = httptest.NewServer(Server{Factory: x.f, Auth: x.auth, ReplyGrace: 50 * time.Millisecond})
 	id := raisedStory(t, x)
+	pauseBeforeKeep = func(d time.Duration) {
+		if d == 0 {
+			if err := o.obstruct(context.Background(), x.f, id); err != nil {
+				t.Error(err)
+			}
+		}
+	}
 	confirm := Command{Op: factory.OpStoryConfirm, Item: id, Origin: factory.Origin{Host: "nuc"}}
 	code, first := sendKeyed(t, x, "keep-failed", confirm)
 	if code != 200 || first.Result == nil || first.Committed == nil || first.Result.ID != id {

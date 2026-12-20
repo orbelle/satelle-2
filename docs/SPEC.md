@@ -57,7 +57,10 @@ Every statement below is a behaviour that a test or a gate can show to hold. A s
 
 ## Durable workers
 
-- Given a factory, then every worker sees the same record, and nothing recorded is ever changed or lost.
+- Given a factory, then every worker sees the same record once the server has it, and nothing recorded is ever changed or lost.
+- Given a worker holding a story, when the server is slow or unreachable, then the worker runs that story's stations, gates and agents at the speed of its own CPU and IO, and what it recorded reaches the server once the server answers.
+- Given two workers that each recorded acts for the same story, then the server keeps the first to arrive and refuses the second's whole; nothing is merged or re-ordered, and the refused acts are kept and reported.
+- Given work no worker holds yet, then taking it needs the server's answer, and nothing else does.
 - Given a worker that stops without warning, when another worker is available, then the stopped worker's stories are finished from the record and the pushed work, with nothing redone that was recorded as done.
 - Given a new worker, when it is started by an agent with no person present, then it joins the factory, proves it can complete the workflows it will run, and takes work.
 - Given a worker, then it holds only the work that is open; history is read on request.
@@ -85,3 +88,10 @@ Every statement below is a behaviour that a test or a gate can show to hold. A s
 ## Improving on v1
 
 - Given a behaviour Satelle 1 had, then Satelle 2 has it, improves it, or records why it was dropped in the v1 parity list.
+
+The v1 parity list:
+
+| v1 behaviour | In Satelle 2 |
+| --- | --- |
+| Local-first transport: a worker records each act on its own disk first, and the work it holds never waits on the server | Kept |
+| The 30 s sync pass that sends what a worker recorded to the server | Kept |
