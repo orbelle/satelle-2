@@ -257,7 +257,8 @@ func TestAC1AC4AGateOrReviewStationWaitingBeforeItsFirstRunCountsItsCapacityInUs
 		t.Errorf("AC1: review on home ran 6h of its 3 review slots: %+v", home)
 	}
 	c := factory.ConstraintOf(qs, s.Hosts(constraintNow.UnixMilli()))
-	if c.Kind != factory.QueueStation || c.Station != "review" || c.Host != "" || c.MedianWaitSeconds != 9*3600 {
+	if c.Kind != factory.QueueStation || c.Station != "review" || c.Host != "home" || c.MedianWaitSeconds != 9*3600 ||
+		!strings.Contains(c.Line(), "station review (delivery) on home") {
 		t.Errorf("AC4: a backed-up review station is not the constraint: %+v", c)
 	}
 }
@@ -362,6 +363,58 @@ func TestAC3AnUnroutedGateStationWaitsOnTheCurrentPrimaryNotTheHostThatLastRanIt
 	s.Drivers["nuc"].At = constraintNow.Add(-time.Hour).UnixMilli()
 	if unit := queueOf(t, s.Queues(constraintNow), factory.QueueStation, "unit", ""); unit.RunsOn != "home" {
 		t.Errorf("AC3: with no gate host live, the primary runs unit: %+v", unit)
+	}
+}
+
+func TestAC1AC4AReviewQueueWaitIsTheReviewStationsQueueNotAGateResource(t *testing.T) {
+	s := constraintFixture(true)
+	s.Policy.Workflows["delivery"].Stations["review"] = kernel.Station{Gates: []string{"cold"}, Failure: "code", Next: "done"}
+	s.Policy.Gates["cold"] = kernel.Gate{Kind: "judge"}
+	s.DriverLease = &factory.DriverLease{Host: "home", Until: constraintNow.Add(time.Minute).UnixMilli()}
+	l := constraintLedger{s}
+	l.story("sto_r1", 30)
+	l.event(12, "", factory.OpAdvance, "sto_r1", "review", "{}")
+	l.event(1, "home", factory.OpGateResult, "sto_r1", "review", `{"gate":"cold","kind":"judge","result":"pass","ms":600000}`)
+	l.event(1, "", factory.OpAdvance, "sto_r1", "done", "{}")
+	l.story("sto_q", 20)
+	l.event(19, "", factory.OpAdvance, "sto_q", "review", "{}")
+	l.event(18, "home", factory.OpGateResult, "sto_q", "review", `{"gate":"cold","kind":"judge","result":"wait","cause":"queue"}`)
+	s.Items["sto_q"].CheckWait = &factory.CheckWait{Gate: "cold", Cause: "queue", Since: constraintNow.Add(-18 * time.Hour)}
+	qs := s.Queues(constraintNow)
+	for _, q := range qs {
+		if q.Kind == factory.QueueGateResource && q.Resource == factory.DefaultResource {
+			t.Errorf("AC1: a review queue wait is not a wait for gate resource default: %+v", q)
+		}
+	}
+	review := queueOf(t, qs, factory.QueueStation, "review", "")
+	if review.Waiting != 1 || review.InUse != 0 || review.RunsOn != "home" {
+		t.Errorf("AC1: sto_q waits at review, which ran 10m on home: %+v", review)
+	}
+	if c := factory.ConstraintOf(qs, s.Hosts(constraintNow.UnixMilli())); c.Kind != factory.QueueStation || c.Station != "review" || c.Host != "home" {
+		t.Errorf("AC4: review waits longest and ran under 1%% of the last day, so it is the constraint: %+v", c)
+	}
+}
+
+func TestAC3AGateStationWaitsOnItsCurrentRunnerNotAHostThatEarlierReturnedAResult(t *testing.T) {
+	s := constraintFixture(true)
+	s.DriverLease = &factory.DriverLease{Host: "home", Until: constraintNow.Add(time.Minute).UnixMilli()}
+	s.Drivers["nuc"].Admission = limitedAt(80, 0)
+	l := constraintLedger{s}
+	l.story("sto_u", 3)
+	l.event(2, "", factory.OpAdvance, "sto_u", "unit", "{}")
+	l.event(1.5, "nuc", factory.OpGateResult, "sto_u", "unit", `{"gate":"unit","kind":"check","result":"wait","cause":"unavailable"}`)
+	qs := s.Queues(constraintNow)
+	unit := queueOf(t, qs, factory.QueueStation, "unit", "")
+	if unit.Waiting != 1 || unit.RunsOn != "home" {
+		t.Errorf("AC3: sto_u waits at unit for primary home: %+v", unit)
+	}
+	for _, q := range qs {
+		if q.Kind == factory.QueueStation && q.Station == "unit" && q.Host == "nuc" && q.Waiting > 0 {
+			t.Errorf("AC3: sto_u does not wait on nuc, which returned its last result: %+v", q)
+		}
+	}
+	if c := factory.ConstraintOf([]factory.Queue{unit}, s.Hosts(constraintNow.UnixMilli())); c.Kind == factory.ConstraintHost {
+		t.Errorf("AC3: standby nuc over its limit is not the constraint for unit work on primary home: %+v", c)
 	}
 }
 

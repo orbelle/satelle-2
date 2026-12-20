@@ -121,6 +121,17 @@ func (s *State) gateResource(gate string) (string, int, bool) {
 	return cmp.Or(g.Resource, DefaultResource), g.Slots(), true
 }
 
+func (s *State) waitResource(w *CheckWait) (string, bool) {
+	if w == nil || w.Cause != "queue" {
+		return "", false
+	}
+	if w.Slots != nil {
+		return cmp.Or(w.Slots.Resource, DefaultResource), true
+	}
+	resource, _, ok := s.gateResource(w.Gate)
+	return resource, ok
+}
+
 func (s *State) liveDrivers(now time.Time) []*DriverReport {
 	var out []*DriverReport
 	for _, host := range slices.Sorted(maps.Keys(s.Drivers)) {
@@ -268,11 +279,8 @@ func (s *State) Queues(now time.Time) []Queue {
 		if !v.open || v.final {
 			continue
 		}
-		if w := it.CheckWait; w != nil && w.Cause == "queue" {
-			resource := DefaultResource
-			if w.Slots != nil && w.Slots.Resource != "" {
-				resource = w.Slots.Resource
-			}
+		if resource, ok := s.waitResource(it.CheckWait); ok {
+			w := it.CheckWait
 			q := get(queueKey{QueueGateResource, "", "", resource, queueHost[id]})
 			q.waits = append(q.waits, max(now.Sub(w.Since), 0).Seconds())
 			if w.Slots != nil && w.Slots.Capacity > 0 {
@@ -282,7 +290,6 @@ func (s *State) Queues(now time.Time) []Queue {
 		}
 		sp := s.split(it, v)
 		var wait time.Duration
-		host := ""
 		switch sp.kind {
 		case StationPerformer:
 			if v.leased {
@@ -296,12 +303,10 @@ func (s *State) Queues(now time.Time) []Queue {
 			default:
 				wait = now.Sub(v.from)
 			}
-		case StationGate, StationReview:
-			wait, host = sp.wait, v.host
 		default:
 			wait = sp.wait
 		}
-		q := get(queueKey{QueueStation, it.Workflow, v.station, "", host})
+		q := get(queueKey{QueueStation, it.Workflow, v.station, "", ""})
 		q.StationKind = sp.kind
 		q.waits = append(q.waits, max(wait, 0).Seconds())
 	}
@@ -393,7 +398,7 @@ func ConstraintOf(queues []Queue, hosts []HostLoad) Constraint {
 	var top *Queue
 	for i := range queues {
 		q := &queues[i]
-		if q.Waiting == 0 || q.InUse <= 0 {
+		if q.Waiting == 0 || q.InUse <= 0 && q.busy <= 0 {
 			continue
 		}
 		if top == nil || q.MedianSeconds > top.MedianSeconds || q.MedianSeconds == top.MedianSeconds && q.Waiting > top.Waiting {
@@ -404,7 +409,7 @@ func ConstraintOf(queues []Queue, hosts []HostLoad) Constraint {
 		return Constraint{Kind: ConstraintNone, Waiting: total,
 			Why: fmt.Sprintf("%d waiting, none of it on a station or gate resource whose capacity was in use in the last day", total)}
 	}
-	return Constraint{Kind: top.Kind, Host: top.Host, Resource: top.Resource, Workflow: top.Workflow, Station: top.Station,
+	return Constraint{Kind: top.Kind, Host: cmp.Or(top.Host, top.RunsOn), Resource: top.Resource, Workflow: top.Workflow, Station: top.Station,
 		Waiting: top.Waiting, MedianWait: top.Median, MedianWaitSeconds: top.MedianSeconds, InUse: top.InUse}
 }
 
