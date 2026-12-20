@@ -3,11 +3,13 @@ package hub
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/blobstore/s3store"
@@ -150,6 +152,11 @@ const bucketURL = "https://fly.storage.tigris.dev/satelle-blobs"
 
 func bucketHub(t *testing.T, intakeCheck bool) (*Client, *factory.Factory, *s3fake.Fake) {
 	t.Helper()
+	return bucketHubLogging(t, intakeCheck, nil)
+}
+
+func bucketHubLogging(t *testing.T, intakeCheck bool, logf func(string, ...any)) (*Client, *factory.Factory, *s3fake.Fake) {
+	t.Helper()
 	f, err := factory.InitOwned(t.TempDir(), "test", factory.Owner{Name: "owner"})
 	if err != nil {
 		t.Fatal(err)
@@ -161,7 +168,7 @@ func bucketHub(t *testing.T, intakeCheck bool) (*Client, *factory.Factory, *s3fa
 	bucket := s3fake.New()
 	store := &s3store.Store{Client: bucket, Bucket: "satelle-blobs", Spool: t.TempDir()}
 	f.Blobs = blobstore.Indexed{Store: store, Index: &memIndex{rows: map[string]int64{}}, Factory: func() string { return "factory-a" }}
-	h := Server{Factory: f, CheckBlobs: true}
+	h := Server{Factory: f, CheckBlobs: true, Logf: logf}
 	if intakeCheck {
 		h.Intake = intake.Run
 	}
@@ -194,7 +201,8 @@ func TestPolicyApplyWithTheBucketUnreachableAnswers503WithoutTheBucketURL_AC5_AC
 }
 
 func TestIntakeWithTheBucketUnreachableWarnsWithoutTheBucketURL_AC5_AC7(t *testing.T) {
-	c, f, bucket := bucketHub(t, true)
+	logged := make(chan string, 8)
+	c, f, bucket := bucketHubLogging(t, true, func(format string, args ...any) { logged <- fmt.Sprintf(format, args...) })
 	ctx := context.Background()
 	flow := kernel.Flow{Name: "sample", Kind: "story", Prefix: "sto", Version: 1, Start: "backlog", Mode: kernel.Enforce,
 		Stations: map[string]kernel.Station{"backlog": {Gates: []string{"probe"}, Next: "done"}, "done": {Terminal: true}}}
@@ -214,10 +222,21 @@ func TestIntakeWithTheBucketUnreachableWarnsWithoutTheBucketURL_AC5_AC7(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Result == nil || rep.Result.Item.Station == "" || rep.Result.Warning != ErrBlobStore.Error() {
+	// Intake runs after the answer (hub root cause, story 2 AC3): the answer
+	// places the story, and the intake that could not store its evidence
+	// is logged by the hub, without the bucket URL.
+	if rep.Result == nil || rep.Result.Item.Station == "" {
 		t.Fatalf("AC7: story.confirm with the bucket unreachable: %+v", rep.Result)
 	}
-	if strings.Contains(rep.Result.Warning, bucketURL) {
-		t.Fatalf("AC5: the warning carries the bucket URL: %q", rep.Result.Warning)
+	select {
+	case line := <-logged:
+		if !strings.Contains(line, ErrBlobStore.Error()) {
+			t.Fatalf("AC7: the hub's log of the intake does not say the blob store is unavailable: %q", line)
+		}
+		if strings.Contains(line, bucketURL) {
+			t.Fatalf("AC5: the log carries the bucket URL: %q", line)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("AC7: the intake that could not store its evidence was not logged")
 	}
 }

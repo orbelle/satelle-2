@@ -43,6 +43,18 @@ type headWatch struct {
 	leasedFor  *factory.State
 	leasedWith factory.Expiries
 	leased     *factory.State
+
+	// fresh is the state last read at the head with the change notice that
+	// was current before that read: while no notice has come since, and for
+	// at most changeFallback, a read is served from it without probing the
+	// store (no Postgres round trip, nothing under the view's mutex).
+	fresh atomic.Pointer[freshHead]
+}
+
+type freshHead struct {
+	state   *factory.State
+	changed <-chan struct{}
+	at      time.Time
 }
 
 func (w *headWatch) withExpiries(f *factory.Factory, s *factory.State) (*factory.State, error) {
@@ -63,7 +75,7 @@ func (w *headWatch) withExpiries(f *factory.Factory, s *factory.State) (*factory
 }
 
 func sameExpiry(a, b factory.Expiry) bool {
-	return a.Epoch == b.Epoch && a.Until == b.Until && a.Renewed == b.Renewed && a.Version == b.Version && a.Commit == b.Commit && a.Report == b.Report
+	return a.Epoch == b.Epoch && a.Until == b.Until && a.Renewed == b.Renewed && a.Version == b.Version && a.Commit == b.Commit && a.Report == b.Report && a.Host == b.Host
 }
 
 type derived struct {
@@ -191,7 +203,47 @@ func watchOf(f *factory.Factory, changes func() <-chan struct{}, probe time.Dura
 }
 
 // current is the verified State at the head; a new head wakes every poll.
-func (w *headWatch) current() (*factory.State, error) { return w.view.Current() }
+// With a change announcer (Server.Changes) it is the state last read, while
+// no change has been announced since that read began: a read then does no
+// round trip to the store.
+func (w *headWatch) current() (*factory.State, error) {
+	w.mu.Lock()
+	changes := w.changes
+	w.mu.Unlock()
+	if f := w.fresh.Load(); f != nil && changes != nil && time.Since(f.at) < changeFallback && changes() == f.changed {
+		// The same notice channel: the announcer still watches the same
+		// factory (a replaced factory announces on another) and has
+		// announced nothing since the state was read.
+		select {
+		case <-f.changed:
+		default:
+			// A commit this process made is installed in the view itself.
+			if _, latest := w.view.Moved(); latest != nil && latest != f.state {
+				return w.latest()
+			}
+			return f.state, nil
+		}
+	}
+	return w.latest()
+}
+
+// latest probes the store's head and returns the verified State at it: for
+// a request that must see its own commit.
+func (w *headWatch) latest() (*factory.State, error) {
+	w.mu.Lock()
+	changes := w.changes
+	w.mu.Unlock()
+	var changed <-chan struct{}
+	if changes != nil {
+		changed = changes() // taken before the probe: a change during it is not missed
+	}
+	at := time.Now()
+	s, err := w.view.Current()
+	if err == nil && changed != nil {
+		w.fresh.Store(&freshHead{state: s, changed: changed, at: at})
+	}
+	return s, err
+}
 
 // wait blocks until the head is no longer at after, the deadline passes or
 // ctx ends. It reads nothing from the store itself: it returns the state the

@@ -124,8 +124,12 @@ type Result struct {
 }
 
 type Command struct {
-	Tree     string            `json:"tree,omitempty"`
-	Upload   map[string][]byte `json:"-"`
+	Tree   string            `json:"tree,omitempty"`
+	Upload map[string][]byte `json:"-"`
+	// Key is the idempotency key the client sends the command under; ""
+	// sends it under a fresh one. A command sent again after a 503 with
+	// Retry-After keeps its key, so it is committed at most once.
+	Key      string `json:"-"`
 	checkout string
 	Grant    *kernel.Principal `json:"grant,omitempty"`
 	Op       string            `json:"op"`

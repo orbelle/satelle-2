@@ -149,8 +149,14 @@ func (r *DriverReport) live(now int64) bool {
 
 func (s *State) ReportDue(host string, c DriverClaim, now int64) bool {
 	r := s.Drivers[host]
-	return r == nil || c.MaxParallel == nil || r.MaxParallel != *c.MaxParallel || r.MaxReviewers != c.MaxReviewers || r.Ready != c.Ready || r.Admission.shape() != c.Admission.shape() ||
-		r.Pending != c.Pending || !slices.Equal(r.Checking, c.Checking) || r.Version != c.Version || r.Commit != c.Commit || !SameAgents(r.Agents, c.HostAgents) || !maps.Equal(r.Programs, c.Programs) || now-r.At >= HostReportEvery.Milliseconds()
+	return !r.sameAs(c) || now-r.At >= HostReportEvery.Milliseconds()
+}
+
+// sameAs reports whether c reports what r holds, its time apart (and its
+// pressure, a sample that moves with every report).
+func (r *DriverReport) sameAs(c DriverClaim) bool {
+	return r != nil && c.MaxParallel != nil && r.MaxParallel == *c.MaxParallel && r.MaxReviewers == c.MaxReviewers && r.Ready == c.Ready && r.Admission.shape() == c.Admission.shape() &&
+		r.Pending == c.Pending && slices.Equal(r.Checking, c.Checking) && r.Version == c.Version && r.Commit == c.Commit && SameAgents(r.Agents, c.HostAgents) && maps.Equal(r.Programs, c.Programs)
 }
 
 func SameAgents(a, b []ReportedAgent) bool {
@@ -258,6 +264,16 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		}
 		r := &DriverReport{Host: c.Host, Holder: actor, Version: c.Version, Commit: c.Commit, MaxParallel: limit, MaxReviewers: c.MaxReviewers, Ready: c.Ready, Admission: admission,
 			Pending: c.Pending, Checking: slices.Clone(c.Checking), Pressure: c.Pressure, Agents: slices.Clone(c.HostAgents), Programs: maps.Clone(c.Programs), At: f.now().UnixMilli()}
+		// A report that changes nothing but its time is a heartbeat: from a
+		// client that reads the hub's rows, and where the store keeps rows in
+		// place, it updates the host's row and appends no event. A changed
+		// report, or one from an older client, is appended: hosts that read
+		// state.Drivers from the chain alone keep seeing it, and the ledger
+		// shows when a host's version or capacity changed.
+		if c.ReadsRows && s.Drivers[c.Host].sameAs(c) &&
+			s.renewInPlace(Expiry{Subject: HostReportSubject + c.Host, Until: r.At, Renewed: r.At, Host: r}) {
+			return nil
+		}
 		if s.Drivers == nil {
 			s.Drivers = map[string]*DriverReport{}
 		}

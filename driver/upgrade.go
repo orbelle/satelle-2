@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/hub"
 )
 
 // A binary reload is an upgrade attempt guarded from outside the binary
@@ -342,8 +343,13 @@ func (d *Driver) afterSweep(sweepErr error) {
 	if h == nil {
 		return
 	}
+	// A busy hub answered: it shed work, which is the hub's load and never
+	// the new build's fault, so it is neither an outage nor a failed sweep.
 	hubErr := d.reach()
-	if !h.tick(hubErr == nil, sweepErr == nil && !d.waitingForPolicy(), d.now()) {
+	if hub.Busy(hubErr) {
+		hubErr = nil
+	}
+	if !h.tick(hubErr == nil, (sweepErr == nil || hub.Busy(sweepErr)) && !d.waitingForPolicy(), d.now()) {
 		if hubErr != nil {
 			d.logf("upgrade: the hub is unreachable; this sweep does not count and the deadline moves by the outage (now %s)", h.due(d.now()).UTC().Format(time.RFC3339))
 		}
