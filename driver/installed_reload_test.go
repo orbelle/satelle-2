@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/internal/release"
 	"github.com/orbelle/satelle/v2/kernel"
 )
@@ -101,14 +102,26 @@ func TestAC1AC2ServeReexecutesOntoTheBuildUpdateInstallsAtItsInstalledPathAndHan
 	}
 	newDigest, _ := Digest(bin)
 
+	if a, err := ReadAttempt(control); err != nil || a == nil || a.To != newDigest {
+		t.Fatalf("the reload left no upgrade attempt for the new build: %+v %v", a, err)
+	}
+	if err := f.AddPrincipal("bob", "joined-host", kernel.Principal{Roles: []string{factory.DriverRole}}); err != nil {
+		t.Fatal(err)
+	}
+
 	r2, err := NewReloader(bin, []string{bin, "serve"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var log2 syncLog
-	d2 := &Driver{Factory: f, Control: control, Log: &log2, Tick: time.Hour, Reload: r2, Build: Build{Version: "2.2.150"}}
+	exited := -1
+	d2 := &Driver{Factory: f, Control: control, Log: &log2, Tick: time.Hour, Reload: r2, Build: Build{Version: "2.2.150"}, Actor: "joined-host",
+		Notify: func(string) error { return nil }, Exit: func(code int) { exited = code }}
 	s2 := d2.Begin(t.Context())
 	defer s2.End()
+	if d2.window() == nil {
+		t.Fatalf("the reloaded serve opened no health window\n%s", log2.String())
+	}
 	rt, err := ReadRuntime(control)
 	if err != nil || rt.Version != "2.2.150" || rt.Digest != newDigest || rt.Path != bin || !rt.Reexec || rt.NoReload {
 		t.Fatalf("the host's runtime record after the reload: %+v %v", rt, err)
@@ -118,6 +131,25 @@ func TestAC1AC2ServeReexecutesOntoTheBuildUpdateInstallsAtItsInstalledPathAndHan
 	}
 	if groupState(proc.group) != live {
 		t.Fatal("the live session was stopped by the reload")
+	}
+	for range HealthSweeps {
+		s2.After(nil)
+	}
+	if d2.window() != nil || exited != -1 {
+		t.Fatalf("the reloaded serve's health window did not settle (exit %d)\n%s", exited, log2.String())
+	}
+	if a, err := ReadAttempt(control); err != nil || a != nil {
+		t.Fatalf("the upgrade attempt is still pending: %+v %v", a, err)
+	}
+	snap, _ := f.Snapshot()
+	upgraded := ""
+	for _, e := range snap.Events {
+		if e.Operation == factory.OpDriverUpgraded {
+			upgraded = e.Actor
+		}
+	}
+	if upgraded != "joined-host" || !strings.Contains(log2.String(), "recorded driver.upgraded") {
+		t.Fatalf("driver.upgraded recorded by %q, want the serve's own principal joined-host\n%s", upgraded, log2.String())
 	}
 }
 

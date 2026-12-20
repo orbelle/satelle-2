@@ -321,7 +321,7 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 	bin := driver.InstalledPath(exe)
 	d := &driver.Driver{Factory: store, Control: control, Bin: bin, Origin: gitOrigin(control), Log: os.Stdout, Tick: tick,
 		Build: buildInfo(), Host: store.Origin.Host, Credentials: minter, Pull: func(ctx context.Context) error { return store.Sync(ctx, false) },
-		AtEpoch: func(n uint64) driver.Ledger { return store.AtDriverEpoch(n) }, Once: once, Hub: store.Reach, HostDriver: host.Driver}
+		AtEpoch: func(n uint64) driver.Ledger { return store.AtDriverEpoch(n) }, Once: once, Hub: store.Reach, HostDriver: host.Driver, Actor: store.Principal}
 	d.Train = &driver.Train{Ledger: store, Actor: store.Principal, Control: control, Log: os.Stdout, Tick: tick,
 		Bin: bin}
 	if !once {
@@ -413,7 +413,13 @@ type joinedSweeps struct {
 	sweeps *driver.Sweeps
 }
 
-func (j joinedSweeps) Sweep(context.Context) error { return j.sweeps.Sweep() }
+func (j joinedSweeps) Sweep(context.Context) error {
+	err := j.sweeps.Sweep()
+	if !errors.Is(err, driver.ErrRevoked) {
+		j.sweeps.After(err)
+	}
+	return err
+}
 
 func (j joinedSweeps) Between() bool { return j.sweeps.Between() }
 

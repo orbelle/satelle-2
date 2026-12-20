@@ -2,9 +2,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/orbelle/satelle/v2/driver"
+	"github.com/orbelle/satelle/v2/factory"
 )
 
 type reexecutingSweeps struct {
@@ -40,5 +47,64 @@ func TestAC1JoinedServeReexecutesBetweenSweepsOnceAReloadIsDue(t *testing.T) {
 	}
 	if sw.betweens != 2 || strings.Contains(log.String(), "sweep:") {
 		t.Fatalf("AC1: %d look(s) between sweeps, want 2\n%s", sw.betweens, log)
+	}
+}
+
+func TestAC1AC2JoinedServeSettlesTheReloadedBuildsHealthWindowAndRecordsItAsItsPrincipal(t *testing.T) {
+	t.Setenv("SATELLE_TOKEN_FILE", "")
+	x := newFollowedHub(t)
+	store, _ := x.joined(t)
+	bin := filepath.Join(t.TempDir(), "satelle")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho 2.2.150\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r, err := driver.NewReloader(bin, []string{bin, "serve"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control := t.TempDir()
+	a := driver.Attempt{State: driver.AttemptPending, From: strings.Repeat("1", 64), To: r.Running(), Path: bin, Prev: bin + driver.PrevSuffix,
+		Host: "joined-host", Deadline: time.Now().Add(time.Hour).Format(time.RFC3339Nano)}
+	raw, _ := json.Marshal(a)
+	if err := os.MkdirAll(filepath.Dir(driver.UpgradeFile(control)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(driver.UpgradeFile(control), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log := &syncedLog{}
+	var pings atomic.Int32
+	exited := atomic.Int32{}
+	exited.Store(-1)
+	d := &driver.Driver{Factory: store, Control: control, Log: log, Reload: r, Hub: store.Reach, Actor: store.Principal,
+		Notify: func(string) error { pings.Add(1); return nil }, Exit: func(code int) { exited.Store(int32(code)) }}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := d.Begin(ctx)
+	defer s.End()
+	j := joinedSweeps{Driver: d, sweeps: s}
+	for i := range driver.HealthSweeps + 1 {
+		if err := j.Sweep(ctx); err != nil {
+			t.Fatalf("sweep %d: %v\n%s", i, err, log)
+		}
+		if got, _ := driver.ReadAttempt(control); got == nil {
+			break
+		}
+	}
+	if got, err := driver.ReadAttempt(control); err != nil || got != nil || exited.Load() != -1 || pings.Load() == 0 {
+		t.Fatalf("AC1: the joined serve's health window did not settle: attempt %+v %v, exit %d, %d ping(s)\n%s", got, err, exited.Load(), pings.Load(), log)
+	}
+	if err := store.Sync(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := x.f.Snapshot()
+	by := ""
+	for _, e := range snap.Events {
+		if e.Operation == factory.OpDriverUpgraded {
+			by = e.Actor
+		}
+	}
+	if by != store.Principal || !strings.Contains(log.String(), "recorded driver.upgraded") {
+		t.Fatalf("AC2: driver.upgraded recorded at the hub by %q, want %q\n%s", by, store.Principal, log)
 	}
 }

@@ -121,6 +121,7 @@ type Driver struct {
 	GH           string
 	CheckEvery   time.Duration
 	HostDriver   policy.HostDriver
+	Actor        string
 
 	mu            sync.Mutex
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
@@ -217,7 +218,7 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 		if err != nil && s.run.Err() == nil {
 			d.logf("sweep: %v", err)
 		}
-		d.afterSweep(err)
+		s.After(err)
 		if s.ctx.Err() == nil && d.drained() {
 			d.logf("drained: no session, check, review or train pass is left running")
 			return nil
@@ -268,6 +269,8 @@ func (d *Driver) Begin(ctx context.Context) *Sweeps {
 func (s *Sweeps) Sweep() error { return s.d.Sweep(s.run) }
 
 func (s *Sweeps) End() { s.end() }
+
+func (s *Sweeps) After(err error) { s.d.afterSweep(err) }
 
 func (s *Sweeps) Between() bool {
 	d := s.d
