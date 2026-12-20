@@ -56,6 +56,9 @@ func (s *Store) signs() (bool, error) {
 }
 
 // factoryID is the hub ID of the factory a record names ("" the default's).
+// A store whose default factory was unnamed at start signs its tokens for
+// the unnamed default, which its default factory accepts whatever init or
+// a replace-blank seed names it since.
 func (s *Store) factoryID(f string) string { return cmp.Or(f, s.def) }
 
 // signGrant mints a signed access token of grant g: its principal, factory,
@@ -98,14 +101,18 @@ func (s *Store) verify(bearer string) (hubtoken.Claims, error) {
 	if s.tokens == nil || s.tokens.Verifier == nil {
 		return hubtoken.Claims{}, hub.ErrUnauthenticated
 	}
-	c, err := s.tokens.Verifier.VerifyAt(bearer, hubtoken.Audience(s.factory), s.now())
-	if errors.Is(err, hubtoken.ErrAudience) && !s.other && s.factory != "" {
+	factory := s.factory
+	if factory == "" && !s.other {
+		factory = s.defaultID() // named by init since this process started
+	}
+	c, err := s.tokens.Verifier.VerifyAt(bearer, hubtoken.Audience(factory), s.now())
+	if errors.Is(err, hubtoken.ErrAudience) && !s.other && factory != "" {
 		// Issued by this deployment before its default factory was named
 		// (a volume moved into the database): the default's, as Adopt
 		// gives the records of that time to it, and to no other factory.
 		c, err = s.tokens.Verifier.VerifyAt(bearer, hubtoken.Audience(""), s.now())
 	}
-	if err == nil && c.Factory != s.factory && (c.Factory != "" || s.other) {
+	if err == nil && c.Factory != factory && (c.Factory != "" || s.other) {
 		err = hubtoken.ErrAudience
 	}
 	if err != nil {
@@ -375,7 +382,9 @@ func (s *Store) ReconcileDenied() error {
 	if s.tokens == nil {
 		return nil
 	}
-	list, err := s.b.deniedSince(s.now().Add(-hubtoken.TTL))
+	// By the wall clock, not s.now: the reconcile runs in the background,
+	// beside requests that may read a store clock set for them.
+	list, err := s.b.deniedSince(time.Now().Add(-hubtoken.TTL))
 	if err != nil {
 		return err
 	}

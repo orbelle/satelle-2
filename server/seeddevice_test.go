@@ -18,6 +18,16 @@ import (
 
 func (e *env) approvedDevice(id oidctest.Identity, principal, host string, afterSignIn func()) string {
 	e.t.Helper()
+	token, _ := e.approvedDeviceCredential(id, principal, host, afterSignIn)
+	return token
+}
+
+// approvedDeviceCredential is approvedDevice's signed device token and the
+// device credential the device flow answers as its refresh token: the
+// 30-day secret the host exchanges for a fresh signed token once the
+// 10-minute one has expired.
+func (e *env) approvedDeviceCredential(id oidctest.Identity, principal, host string, afterSignIn func()) (string, string) {
+	e.t.Helper()
 	device, user := e.deviceRequest(principal, host)
 	session := e.session(id)
 	if afterSignIn != nil {
@@ -28,10 +38,11 @@ func (e *env) approvedDevice(id oidctest.Identity, principal, host string, after
 	}
 	status, out := e.poll(device)
 	token, _ := out["access_token"].(string)
-	if status != http.StatusOK || token == "" {
+	credential, _ := out["refresh_token"].(string)
+	if status != http.StatusOK || token == "" || credential == "" {
 		e.t.Fatalf("device token: %d %v", status, out)
 	}
-	return token
+	return token, credential
 }
 
 func (e *env) later(d time.Duration) { e.clock.Add(int64(d)) }
@@ -150,8 +161,11 @@ func refusedEverywhere(t *testing.T, e *env, device, reason string) {
 func TestAC2DeviceGrantOlderThanTheWindowIsRefused(t *testing.T) {
 	e := newEnv(t, emptyVolume(t), nil)
 	blankHub(t, e)
-	device := e.approvedDevice(bob, "", "home-box", nil)
+	_, credential := e.approvedDeviceCredential(bob, "", "home-box", nil)
 	e.later(hub.SeedSignInWindow + time.Minute)
+	// The 10-minute token has expired: the host exchanges its device
+	// credential for a fresh one, which still names the old approval.
+	device := e.signedDevice(credential)
 	refusedEverywhere(t, e, device, "older than the 1h window")
 }
 
@@ -167,20 +181,22 @@ func TestAC2DeviceGrantApprovedByAnotherAccountIsRefused(t *testing.T) {
 	blankHub(t, e)
 	e.bind(carol, "carol")
 	now := e.srv.Store.Now()
-	device, err := e.srv.Store.IssueApprovedDevice(auth.AccountKey(namespace, carol.Subject), "bob", "home-box", auth.DeviceGrantTTL, now, now)
+	credential, err := e.srv.Store.IssueApprovedDevice(auth.AccountKey(namespace, carol.Subject), "bob", "home-box", auth.DeviceGrantTTL, now, now)
 	if err != nil {
 		t.Fatal(err)
 	}
+	device := e.signedDevice(credential)
 	refusedEverywhere(t, e, device, "acts as bob but was approved by carol")
 }
 
 func TestAC2DeviceGrantWithNoRecordedApprovalIsRefused(t *testing.T) {
 	e := newEnv(t, emptyVolume(t), nil)
 	blankHub(t, e)
-	device, err := e.srv.Store.IssueDeviceToken(auth.AccountKey(namespace, bob.Subject), "bob", "home-box", auth.DeviceGrantTTL)
+	credential, err := e.srv.Store.IssueDeviceToken(auth.AccountKey(namespace, bob.Subject), "bob", "home-box", auth.DeviceGrantTTL)
 	if err != nil {
 		t.Fatal(err)
 	}
+	device := e.signedDevice(credential)
 	refusedEverywhere(t, e, device, "records no approval by a fresh sign-in")
 }
 
@@ -188,10 +204,11 @@ func TestAC2DeviceGrantForAnAgentPrincipalIsRefused(t *testing.T) {
 	e := newEnv(t, emptyVolume(t), nil)
 	e.accessToken(bob)
 	now := e.srv.Store.Now()
-	device, err := e.srv.Store.IssueApprovedDevice(auth.AccountKey(namespace, bob.Subject), "driver", "home-box", auth.DeviceGrantTTL, now, now)
+	credential, err := e.srv.Store.IssueApprovedDevice(auth.AccountKey(namespace, bob.Subject), "driver", "home-box", auth.DeviceGrantTTL, now, now)
 	if err != nil {
 		t.Fatal(err)
 	}
+	device := e.signedDevice(credential)
 	g, err := e.srv.Store.AuthenticateGrant(device)
 	if err != nil || !strings.Contains(g.Refused, "acts as driver but was approved by bob") {
 		t.Fatalf("AC2: the agent's device grant: %+v %v", g, err)
@@ -211,8 +228,9 @@ func TestAC2DeviceGrantForAnAgentPrincipalIsRefused(t *testing.T) {
 func TestAC2StaleDeviceGrantCannotSeedAHubAwaitingItsOwner(t *testing.T) {
 	e := newEnv(t, emptyVolume(t), nil)
 	e.accessToken(bob)
-	device := e.approvedDevice(bob, "", "home-box", nil)
+	_, credential := e.approvedDeviceCredential(bob, "", "home-box", nil)
 	e.later(hub.SeedSignInWindow + time.Minute)
+	device := e.signedDevice(credential)
 	if code, body := getSeed(t, e, device); code != http.StatusForbidden || !strings.Contains(body, "older than the 1h window") || !strings.Contains(body, "fresh sign-in") {
 		t.Fatalf("AC2: seed with a stale device grant = %d %s", code, body)
 	}

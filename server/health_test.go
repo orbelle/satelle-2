@@ -223,6 +223,8 @@ func TestAC3DiagnosticsForAPersonAndAnAgent(t *testing.T) {
 	}
 	e := newEnv(t, data, func(c *server.Config) { withBuild(c); c.TokenFiles = true })
 	person, _ := e.accessToken(bob)
+	// A token file is exchanged for a signed token before it reaches /v1.
+	agent = e.exchangeTokenFile(agent)
 	for range 3 {
 		if _, err := e.client(person).Snapshot(t.Context()); err != nil {
 			t.Fatal(err)

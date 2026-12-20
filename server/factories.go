@@ -258,6 +258,9 @@ func (s *factorySet) load(sv *served) error {
 	if err := checkHosted(f, sv.id, s.logger); err != nil {
 		return err
 	}
+	// The server's super admins hold role owner here too: its first owner,
+	// for a factory that has none bound (sto_59ef3821 AC3).
+	registerAdmins(f, sv.slug, s.admins(), s.logger)
 	// The factory's own view of the sign-in records: its bindings, grants
 	// and tokens only, so a token issued for another factory never
 	// authenticates here, whatever its principal's name.
@@ -271,7 +274,7 @@ func (s *factorySet) load(sv *served) error {
 		Probe:      s.cfg.HeadProbe,
 		Auth:       authn,
 		Grants:     auth.FactoryGrants{Store: view, Factory: pages.factory},
-		Members:    auth.Members{Store: view, Page: s.base + auth.InvitePath},
+		Members:    auth.Members{Store: view, Page: s.base + auth.InvitePath, Admins: auth.AdminPrincipals(s.admins())},
 		CheckBlobs: f.Blobs != nil,
 		Intake:     runIntake,
 		Logf:       factoryLogf(s.logger.Printf, sv.slug),
@@ -632,6 +635,12 @@ func leaseOf(reads hub.Server) auth.LeaseLookup {
 
 func runIntake(ctx context.Context, f *factory.Factory, id string) error {
 	return intake.Run(ctx, f, id)
+}
+
+// admins are the super admins of the server's settings (checked at start).
+func (s *factorySet) admins() []auth.Admin {
+	a, _ := auth.ParseAdmins(s.cfg.AdminEmails, s.cfg.AdminSubjects)
+	return a
 }
 
 // tokenFiles is factory id's hub token files, read from its directory once

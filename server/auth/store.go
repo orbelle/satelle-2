@@ -154,12 +154,29 @@ type Store struct {
 	// tokens is the signed-token configuration (UseTokens), shared by
 	// every view; nil issues and accepts opaque tokens only.
 	tokens *Tokens
+	// defID names the default factory once init has (NameDefault).
+	defID func() string
 }
 
 // SetDefault names the deployment's default factory: the store serves it,
 // and records written before factories were named are its. Call it before
 // For.
 func (s *Store) SetDefault(id string) { s.def, s.factory, s.other = id, id, false }
+
+// NameDefault gives a store whose default factory is not named yet the
+// means to learn its name once init gives it one (the database's ledger,
+// read in memory): it then accepts the tokens another replica, started
+// after init, signs for that factory.
+func (s *Store) NameDefault(id func() string) { s.defID = id }
+
+// defaultID is the default factory's hub ID: as set, or as the ledger
+// names it since.
+func (s *Store) defaultID() string {
+	if s.def == "" && s.defID != nil {
+		return s.defID()
+	}
+	return s.def
+}
 
 // For is the view of the store for factory id (a hub ID).
 func (s *Store) For(id string) *Store {
@@ -231,6 +248,9 @@ type backend interface {
 	// b's principal is bound to another account; atomically, so concurrent
 	// attempts bind at most one.
 	bindOwner(b Binding) (bool, error)
+	// bindAdmin adds b unless b's account or principal is bound in its
+	// factory.
+	bindAdmin(b Binding) (bool, error)
 	putGrant(bucket, id string, g Grant) error
 	grant(bucket, id string) (Grant, bool, error)
 	grants(bucket string) ([]TokenRecord, error)

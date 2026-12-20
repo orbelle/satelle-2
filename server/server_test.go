@@ -626,8 +626,13 @@ func TestTokenFilesAndSignInTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if code, rep := e.bearer("/v1/snapshot", fileToken); code != 200 || rep.Principal != "bob" {
-		t.Errorf("AC5: --token-files: token file = %d %q", code, rep.Principal)
+	// sto_3491dfaf AC10: a token file is never accepted on /v1; with
+	// --token-files it is exchanged at the token endpoint for a signed token.
+	if code, _ := e.bearer("/v1/snapshot", fileToken); code != 401 {
+		t.Errorf("AC5: --token-files: a token file on /v1 = %d", code)
+	}
+	if code, rep := e.bearer("/v1/snapshot", e.exchangeTokenFile(fileToken)); code != 200 || rep.Principal != "bob" {
+		t.Errorf("AC5: --token-files: the exchanged token file = %d %q", code, rep.Principal)
 	}
 	if code, rep := e.bearer("/v1/snapshot", signInToken); code != 200 || rep.Principal != "bob" {
 		t.Errorf("AC5: --token-files: sign-in token = %d %q", code, rep.Principal)
@@ -640,6 +645,9 @@ func TestTokenFilesAndSignInTokens(t *testing.T) {
 	e.use(srv)
 	if code, rep := e.bearer("/v1/snapshot", fileToken); code != 401 || rep.State != nil {
 		t.Errorf("AC5: without --token-files a token file = %d", code)
+	}
+	if status, out := e.tokenFileExchange(fileToken); status == 200 {
+		t.Errorf("AC5: without --token-files a token file was exchanged: %v", out)
 	}
 	if code, rep := e.bearer("/v1/snapshot", signInToken); code != 200 || rep.Principal != "bob" || rep.State == nil {
 		t.Errorf("AC5: without --token-files a sign-in token = %d %q", code, rep.Principal)

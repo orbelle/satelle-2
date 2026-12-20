@@ -134,8 +134,13 @@ type SignIn struct {
 	// TokenFiles resolves the default factory's hub token files for the
 	// token endpoint's exchange; nil has none (Served.TokenFiles).
 	TokenFiles hub.Authenticator
-	Log        *log.Logger
-	Now        func() time.Time
+	// Admins are the super admins of the server's environment, each bound
+	// at sign-in in every factory served (ServedFactories, beside the
+	// default) to its principal, which holds role owner there.
+	Admins          []Admin
+	ServedFactories func() []string
+	Log             *log.Logger
+	Now             func() time.Time
 	// DeviceInterval is the polling interval device requests return;
 	// DefaultDeviceInterval when zero.
 	DeviceInterval time.Duration
@@ -432,6 +437,9 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 		s.logf("sign-in failed: record account: %v", err)
 		http.Error(w, "sign-in failed", http.StatusInternalServerError)
 		return
+	}
+	if err := s.bindAdmin(acct); err != nil {
+		s.logf("super admin binding failed: %v", err)
 	}
 	if err := s.bindOwner(acct); err != nil {
 		s.logf("sign-in failed: owner binding: %v", err)

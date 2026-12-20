@@ -186,7 +186,7 @@ func TestDatabaseImportsAuthFiles(t *testing.T) {
 	importing := withDatabase(u, func(c *server.Config) { c.ImportAuthFiles = true })
 	e.restart(importing)
 	logs := e.logs.String()
-	if !strings.Contains(logs, "imported the auth files under "+authDir+" into the database in one transaction: 1 accounts, 2 bindings, 1 tokens, 1 sessions, 0 codes") {
+	if !strings.Contains(logs, "imported the auth files under "+authDir+" into the database in one transaction: 1 accounts, 2 bindings, 0 tokens, 1 sessions, 0 codes") {
 		t.Fatalf("AC4: no import counts logged:\n%s", logs)
 	}
 	if treeOf(t, authDir) != before {

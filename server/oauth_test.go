@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/hub/hubtoken"
 	"github.com/orbelle/satelle/v2/server/auth"
 	"github.com/orbelle/satelle/v2/server/auth/oidctest"
 )
@@ -367,18 +368,23 @@ func TestTokenEndpoint(t *testing.T) {
 	t.Run("valid within 60 seconds", func(t *testing.T) {
 		code := e.code(bob)
 		e.at(50 * time.Second)
+		// The signed token is issued at the redemption's time: the clock
+		// stays there while it is used.
+		defer e.at(0)
 		status, out := e.redeem(e.tokenForm(code))
-		e.at(0)
 		if status != 200 {
 			t.Fatalf("AC4: valid redemption: %d %v", status, out)
 		}
 		token, _ := out["access_token"].(string)
-		if !strings.HasPrefix(token, auth.AccessPrefix) || len(token) != len(auth.AccessPrefix)+64 || out["token_type"] != "Bearer" {
+		if !hubtoken.Looks(token) || out["token_type"] != "Bearer" {
 			t.Errorf("AC4: token reply %v", out)
 		}
-		// Story 02 AC1: the access token lasts 1h.
-		if out["expires_in"] != float64(60*60) {
-			t.Errorf("AC4: expires_in %v, want 1h", out["expires_in"])
+		// sto_3491dfaf: the access token is signed and lasts 10 minutes.
+		if out["expires_in"] != float64(600) {
+			t.Errorf("AC4: expires_in %v, want 10m", out["expires_in"])
+		}
+		if c, lives := signedClaims(t, token); c.Subject != "bob" || c.Kind != auth.KindPerson || c.Grant == "" || lives != hubtoken.TTL {
+			t.Errorf("AC4: token claims %+v, lives %s", c, lives)
 		}
 		if out["principal"] != "bob" {
 			t.Errorf("AC4: principal %v, want bob", out["principal"])
@@ -386,17 +392,12 @@ func TestTokenEndpoint(t *testing.T) {
 		if code, rep := e.bearer("/v1/snapshot", token); code != 200 || rep.Principal != "bob" {
 			t.Errorf("AC4: the access token at /v1: %d %q", code, rep.Principal)
 		}
-		// Stored only as its SHA-256 digest, with a 1h expiry (story 02 AC1).
+		// A signed access token is not stored (sto_3491dfaf).
 		sum := sha256.Sum256([]byte(token))
-		var g auth.Grant
-		raw, err := os.ReadFile(filepath.Join(data, "auth", "tokens", hexDigest(sum[:])+".json"))
-		if err != nil || json.Unmarshal(raw, &g) != nil {
-			t.Fatalf("AC4: no token record under its digest: %v", err)
+		if _, err := os.Stat(filepath.Join(data, "auth", "tokens", hexDigest(sum[:])+".json")); !os.IsNotExist(err) {
+			t.Fatalf("AC4: a signed access token has a record under its digest: %v", err)
 		}
-		if d := g.Expires.Sub(g.Created); d != time.Hour {
-			t.Errorf("AC4: token lasts %s", d)
-		}
-		err = filepath.WalkDir(filepath.Join(data, "auth"), func(path string, d os.DirEntry, err error) error {
+		err := filepath.WalkDir(filepath.Join(data, "auth"), func(path string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err
 			}

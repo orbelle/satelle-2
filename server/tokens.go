@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub/hubtoken"
 	"github.com/orbelle/satelle/v2/server/auth"
 	"github.com/orbelle/satelle/v2/server/metrics"
@@ -79,6 +81,21 @@ func parseUntil(s string) (time.Time, error) {
 		return t.Add(24 * time.Hour), nil // to the end of that day, UTC
 	}
 	return time.Time{}, errors.New("want a date (2006-01-02) or an RFC 3339 time")
+}
+
+// registerAdmins records each super admin's principal as a person with
+// role owner on factory f's ledger, once (sto_59ef3821 AC3); a failure is
+// logged and the server serves on.
+func registerAdmins(f *factory.Factory, slug string, admins []auth.Admin, logger *log.Logger) {
+	for _, p := range auth.AdminPrincipals(admins) {
+		added, err := f.EnsureOwner(p)
+		switch {
+		case err != nil:
+			logger.Printf("super admin %q not registered on factory %s: %v", p, cmp.Or(slug, "default"), err)
+		case added:
+			logger.Printf("super admin %q registered with role owner on factory %s", p, cmp.Or(slug, "default"))
+		}
+	}
 }
 
 // watchRevocations keeps the store's deny list current until the server

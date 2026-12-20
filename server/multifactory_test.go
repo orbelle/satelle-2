@@ -79,8 +79,14 @@ func newManyFactories(t *testing.T) *manyFactories {
 		t.Fatalf("zed invites kiln's bob: %v\n%s", err, e.logs.String())
 	}
 	m.tokens["carol"] = m.tokenAt(carol, "kiln")
-	if status, out := e.redeemCode(m.tokens["carol"], inv.Code); status != http.StatusOK || out["principal"] != "bob" {
-		t.Fatalf("carol redeems kiln's invitation: %d %v", status, out)
+	redeemed, rep := e.redeemCode(m.tokens["carol"], inv.Code)
+	if redeemed != http.StatusOK || rep["principal"] != "bob" {
+		t.Fatalf("carol redeems kiln's invitation: %d %v", redeemed, rep)
+	}
+	// The token carol signed in with names no principal: the redeem answers
+	// a fresh one naming kiln's bob.
+	if m.tokens["carol"], _ = rep["access_token"].(string); m.tokens["carol"] == "" {
+		t.Fatalf("carol's redeem answered no access token: %v", rep)
 	}
 	// Nothing but the default is loaded when a test begins.
 	e.restart(withDatabase(u, namedPress))

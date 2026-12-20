@@ -562,6 +562,10 @@ one and the `SATELLE_SERVER_*` setting that replaces it.
 | `SATELLE_SERVER_DEFAULT_FACTORY` | Setting (optional) | The hub ID of the factory the bare `/v1/` serves when the database holds several factory ledgers; unset, the oldest. A hub ID that is no factory of the database stops satelle-server, naming the setting. Every factory is served at `/f/<factory>/v1/` whatever it is |
 | `SATELLE_SERVER_FACTORY` | Setting (optional; set it on a hosted deployment) | The factory's slug, which names it in `/f/<slug>`: 1 to 63 lower-case letters, digits and hyphens; any other value stops satelle-server, naming the setting. Unset, the slug is the applied policy's name (lower-cased, every other character replaced by `-`, at most 63), so renaming the policy moves every link; a hosted deployment therefore sets it, and the slug never moves when a policy is renamed |
 | `SATELLE_SERVER_MCP_ORIGINS` | Setting (optional) | Origins besides `<base>` whose browser pages may call `/mcp`, separated by commas or spaces; each is checked like `SATELLE_SERVER_BASE_URL` and a malformed one stops satelle-server. Unset, only `<base>` and requests without an `Origin` (non-browser clients) are allowed |
+| `SATELLE_SERVER_TOKEN_PUBLIC_KEYS` | Setting | The Ed25519 public keys every app verifies signed hub tokens with, `kid:key` (base64url) separated by commas; two during a key rotation. With none and no signing key the server signs with a key of its own process, logged, whose tokens end with it (sto_3491dfaf). Web also publishes them at `/.well-known/jwks.json`. |
+| `SATELLE_SERVER_TOKEN_SIGNING_KEY` | Secret (web only) | The key web signs hub tokens with, `kid:seed` (the 32-byte Ed25519 seed, base64url). An app with public keys and no signing key verifies tokens and issues none. Rotation: add the new public key to every app, switch web's signing key, remove the old public key ten minutes later. A token lives ten minutes; a host refreshes it at half life. |
+| `SATELLE_SERVER_OPAQUE_TOKENS_UNTIL` | Setting (optional) | A date (`2006-01-02`, to its end, UTC) or RFC 3339 time until which an opaque access token of the previous release is accepted on `/v1` by lookup, counted in `satelle_opaque_tokens_total`; unset or past, it is refused naming `satelle update`. Turn it off before a second factory is onboarded. |
+| `SATELLE_SERVER_ADMIN_EMAILS`, `SATELLE_SERVER_ADMIN_SUBJECTS` | Setting (optional) | Super admins, comma-separated, each an identity or `principal=identity` (a bare email's principal is its local part): registered at start with role owner on every factory the server serves, recorded on each ledger once, bound at their first sign-in (a verified email, or the subject at the provider), and listed by `satelle hub members` as admin (sto_59ef3821). |
 | `SATELLE_SERVER_DATABASE_URL` | **Secret** (optional) | A Postgres connection URL (`postgres://USER:PASSWORD@HOST:PORT/DB`). When set, the sign-in records live in that database instead of `/data/auth/`, and the factory's ledger too (see "The ledger in Postgres"). Unset, satelle-server uses `/data/auth/` and the volume's ledger exactly as before. Its password never appears in a log line or error |
 | `SATELLE_SERVER_LOG_LEVEL` | Setting (optional) | `info` (the default) or `debug`; any other value stops satelle-server. At `debug` every `/v1` request is logged (see "Request timing and metrics") |
 | `SATELLE_SERVER_BLOB_BUCKET` | Setting (optional) | An S3-compatible bucket (Tigris) for blob bodies (see "Blobs in a bucket"). Needs `SATELLE_SERVER_DATABASE_URL`, where blobs are indexed; set without it, satelle-server does not start. Unset, blobs stay on the volume as before |
@@ -677,7 +681,10 @@ volume for the record of the factory:
   named (every existing token, grant and binding) are given to the default
   factory at start, so they act there and nowhere else. The owner settings
   bind the default factory's owner only; another factory's first owner is
-  bound by the operator, after which its owner invites its members.
+  bound by the operator, after which its owner invites its members. The
+  super admins (`SATELLE_SERVER_ADMIN_EMAILS`, `SATELLE_SERVER_ADMIN_SUBJECTS`)
+  hold role owner on every factory from the server's start, so they are a
+  new factory's first owner with no operator step.
   With several factories, `/f`, the sign-in's list of a person's
   factories and device approval read each factory's principals from its
   head row (Postgres extracts the authority from the sealed state, read

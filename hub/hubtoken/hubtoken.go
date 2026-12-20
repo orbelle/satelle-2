@@ -391,7 +391,12 @@ func (d *DenyList) Add(grant string, at time.Time) {
 }
 
 // Has reports whether grant is denied, dropping expired entries.
-func (d *DenyList) Has(grant string) bool { return d.HasAt(grant, d.now()) }
+func (d *DenyList) Has(grant string) bool {
+	if d == nil {
+		return false
+	}
+	return d.HasAt(grant, d.now())
+}
 
 // HasAt is Has by the clock reading now.
 func (d *DenyList) HasAt(grant string, now time.Time) bool {

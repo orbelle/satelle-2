@@ -720,6 +720,48 @@ func landedRevision(s *State, id string) string {
 
 var principalShape = regexp.MustCompile(`^(agent:)?[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
+// EnsureOwner records name as a person holding the owner roles, as a
+// server's super-admin settings name it at start (sto_59ef3821 AC3): by the
+// reserved actor satelle, on a blank or commissioned ledger alike, and only
+// once: a principal already a person holding role owner is left as it is
+// and nothing is recorded. It reports whether it recorded the grant.
+func (f *Factory) EnsureOwner(name string) (bool, error) {
+	valid := principalShape.MatchString(name) && !strings.HasPrefix(name, "agent:") && !slices.Contains(ReservedActors, name)
+	isOwner := func(s *State) bool {
+		p, ok := s.Authority[name]
+		return ok && p.Person && slices.Contains(p.Roles, "owner")
+	}
+	if s, err := f.Snapshot(); valid && err == nil && isOwner(s) {
+		return false, nil
+	}
+	added := false
+	err := f.update(func(s *State) error {
+		added = false
+		if !valid {
+			return fmt.Errorf("super admin principal %q must be a plain name and not one of %s", name, strings.Join(ReservedActors, ", "))
+		}
+		if isOwner(s) {
+			return nil
+		}
+		prior, replaced := s.Authority[name]
+		roles := slices.Clone(prior.Roles)
+		for _, r := range OwnerRoles {
+			if !slices.Contains(roles, r) {
+				roles = append(roles, r)
+			}
+		}
+		if s.Authority == nil {
+			s.Authority = kernel.Authority{}
+		}
+		s.Authority[name] = kernel.Principal{Person: true, Roles: roles, OSUser: prior.OSUser}
+		s.recordAs("satelle", ledger.KindSatelle, "principal.add", name, "", mustJSON(map[string]any{
+			"kind": ledger.KindPerson, "roles": roles, "replaced": replaced, "by": "the server's super-admin settings"}))
+		added = true
+		return nil
+	})
+	return added, err
+}
+
 // AddPrincipal grants a principal its kind and roles at the hub, replacing
 // an earlier grant of the same name (SPEC 3.2: trust, set by a person); a
 // person re-granted without an OS user keeps the one it had. Only
