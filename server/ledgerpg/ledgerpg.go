@@ -279,6 +279,8 @@ type Store struct {
 	broken  error // the first load found them altered: every read and write refuses
 
 	stateBytes atomic.Int64
+
+	expiries expiryCache
 }
 
 func (s *Store) StateBytes() int64 { return s.stateBytes.Load() }

@@ -44,7 +44,7 @@ type known struct {
 }
 
 func (k known) idle(rep hub.Reply) bool {
-	return len(rep.Events) == 0 && rep.State == nil && rep.Active == nil && rep.Position == k.Position && rep.Principal == k.Principal &&
+	return len(rep.Events) == 0 && rep.State == nil && rep.Active == nil && rep.Changes == nil && rep.Position == k.Position && rep.Principal == k.Principal &&
 		(k.Head.Seq == 0 || rep.Prev == k.Head.Hash) && (rep.Integrity == "" || rep.Integrity == k.Integrity)
 }
 

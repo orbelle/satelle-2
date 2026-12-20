@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -150,7 +151,7 @@ func TestAC1AC4AHostsOwnMaxParallelHoldsItToTwoSessionsWhileTheOtherKeepsThePoli
 		}
 		hosts[i].Pressure = nil
 	}
-	if len(hosts) != 2 || hosts[0] != want[0] || hosts[1] != want[1] {
+	if !reflect.DeepEqual(hosts, want) {
 		t.Fatalf("AC4: status --json hosts %+v, want %+v", hosts, want)
 	}
 	if !strings.Contains(out, "hosts: machine-a 3/3 sessions (primary), machine-b 2/2 sessions") {

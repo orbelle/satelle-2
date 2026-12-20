@@ -533,8 +533,8 @@ func TestTheDashboardTablesShowAMutedDashForEmptyValuesAC4AC6(t *testing.T) {
 	}
 	for _, c := range []struct{ panel, row string }{
 		{"agents", `<tr><td class="name">claude</td><td class="name tone-` + StateTone(frame.AgentAvailable) + `">available</td><td class="wrap">` + emptyCell + `</td></tr>`},
-		{"flow", `<tr><td class="name">backlog</td><td class="num">0</td><td class="bar tone-neutral" aria-hidden="true">` + emptyCell + `</td><td>` + emptyCell + `</td></tr>`},
-		{"flow", `<tr><td class="name">unit</td><td class="num">0</td><td class="bar tone-neutral" aria-hidden="true">` + emptyCell + `</td><td>` + emptyCell + `</td></tr>`},
+		{"flow", `<tr><td class="name">backlog</td><td class="num">0</td><td class="load"><span class="meter" aria-hidden="true"></span> <span class="level level-normal">0 items, normal</span></td><td>` + emptyCell + `</td></tr>`},
+		{"flow", `<tr><td class="name">unit</td><td class="num">0</td><td class="load"><span class="meter" aria-hidden="true"></span> <span class="level level-normal">0 items, normal</span></td><td>` + emptyCell + `</td></tr>`},
 		{"candidates", `<td>` + emptyCell + `</td></tr>`},
 		{"candidates", `<td>` + longPrincipal + "@" + longHost + `</td></tr>`},
 	} {
