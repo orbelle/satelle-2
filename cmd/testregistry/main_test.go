@@ -167,56 +167,84 @@ func TestAlphaNew(t *testing.T) {}
 	}
 }
 
-func TestAC3AHandEditedRegistryIsReportedByTheRowThatDiffers(t *testing.T) {
+func driftIn(t *testing.T, root string) []string {
+	t.Helper()
+	d, err := drift(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func TestAC1ATestAddedAfterTheRegistryWasGeneratedPassesTheCheckAndIsAddedUnclassified(t *testing.T) {
 	root := fixture(t)
-	generated := generateIn(t, root)
-	have, want, err := expected(root)
-	if err != nil {
-		t.Fatal(err)
+	generateIn(t, root)
+	writeFiles(t, root, map[string]string{
+		"beta/b_test.go": "package beta\n\nimport \"testing\"\n\nfunc TestBetaNew(t *testing.T) {}\n",
+	})
+	if d := driftIn(t, root); len(d) != 0 {
+		t.Fatalf("a new test fails the check:\n%s", strings.Join(d, "\n"))
 	}
-	if d := differences(have, want); len(d) != 0 {
-		t.Fatalf("a generated registry differs from itself: %v", d)
-	}
-	edited := strings.Replace(generated, "./alpha\tTestAlphaFromOutside\tunclassified\t\n", "./alpha\tTestAlphaGone\tunclassified\t\n", 1)
-	writeFiles(t, root, map[string]string{registryFile: edited})
-	have, want, err = expected(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := strings.Join(differences(have, want), "\n")
-	if !strings.Contains(d, `line 5: "./alpha\tTestAlphaGone\tunclassified\t"`) || !strings.Contains(d, `"./alpha\tTestAlphaFromOutside\tunclassified\t"`) {
-		t.Fatalf("differences do not name the rows:\n%s", d)
-	}
-	lines := strings.Split(generated, "\n")
-	lines[1], lines[2] = lines[2], lines[1]
-	writeFiles(t, root, map[string]string{registryFile: strings.Join(lines, "\n")})
-	have, want, err = expected(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	d = strings.Join(differences(have, want), "\n")
-	if !strings.Contains(d, fmt.Sprintf("line 2: %q", lines[1])) {
-		t.Fatalf("rows out of order are not reported by the row:\n%s", d)
-	}
-	writeFiles(t, root, map[string]string{registryFile: strings.TrimSuffix(generated, "\n")})
-	have, want, err = expected(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	last := strings.Split(strings.TrimSuffix(generated, "\n"), "\n")
-	d = strings.Join(differences(have, want), "\n")
-	if !strings.Contains(d, fmt.Sprintf("line %d: %q", len(last), last[len(last)-1])) {
-		t.Fatalf("a missing final newline is not reported by the row:\n%s", d)
+	if got := generateIn(t, root); !strings.Contains(got, "./beta\tTestBetaNew\tunclassified\t\n") {
+		t.Fatalf("the generator did not add the new test as unclassified:\n%s", got)
 	}
 }
 
-func TestAC3TheMembersRegistryIsWhatTheGeneratorWrites(t *testing.T) {
-	have, want, err := expected(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatalf("%v\nrun go run ./cmd/testregistry from the module root", err)
+func TestAC2ARowForARemovedTestPassesTheCheckAndTheStaleListingReportsIt(t *testing.T) {
+	root := fixture(t)
+	generateIn(t, root)
+	if err := os.Remove(filepath.Join(root, "alpha", "a_external_test.go")); err != nil {
+		t.Fatal(err)
 	}
-	if d := differences(have, want); len(d) != 0 {
-		t.Fatalf("%s differs from the generator's output; run go run ./cmd/testregistry from the module root:\n%s", registryFile, strings.Join(d, "\n"))
+	if d := driftIn(t, root); len(d) != 0 {
+		t.Fatalf("a removed test fails the check:\n%s", strings.Join(d, "\n"))
+	}
+	var out bytes.Buffer
+	err := run([]string{"-root", root, "-stale"}, &out)
+	if !errors.Is(err, errStale) {
+		t.Fatalf("err = %v, want the stale listing to fail", err)
+	}
+	if got := out.String(); got != "./alpha TestAlphaFromOutside unclassified : no test TestAlphaFromOutside in ./alpha\n" {
+		t.Fatalf("stale listing:\n%s", got)
+	}
+}
+
+func TestAC3ARowWhoseClassOrReferenceWasEditedByHandFailsTheCheckNamingTheRow(t *testing.T) {
+	for _, edited := range []string{
+		"./alpha\tTestAlphaFromOutside\trequired\t",
+		"./alpha\tTestAlphaFromOutside\trequirement\t",
+		"./alpha\tTestAlphaFromOutside\trequirement\tsto_5085d2e0 criterion 1",
+		"./alpha\tTestAlphaFromOutside\timplementation\tSPEC Kernel 1",
+		"./alpha\tTestAlphaFromOutside\tunclassified",
+	} {
+		root := fixture(t)
+		generated := generateIn(t, root)
+		writeFiles(t, root, map[string]string{registryFile: strings.Replace(generated, "./alpha\tTestAlphaFromOutside\tunclassified\t\n", edited+"\n", 1)})
+		d := strings.Join(driftIn(t, root), "\n")
+		if !strings.Contains(d, fmt.Sprintf("line 5: %q", edited)) {
+			t.Fatalf("row %q: the check does not name the row:\n%s", edited, d)
+		}
+	}
+	root := fixture(t)
+	generated := generateIn(t, root)
+	lines := strings.Split(generated, "\n")
+	writeFiles(t, root, map[string]string{registryFile: generated + lines[3] + "\n"})
+	if d := strings.Join(driftIn(t, root), "\n"); !strings.Contains(d, fmt.Sprintf("line 7: %q repeats line 4", lines[3])) {
+		t.Fatalf("a repeated row is not named:\n%s", d)
+	}
+	writeFiles(t, root, map[string]string{registryFile: strings.Replace(generated, "\tunclassified\t\n", "\timplementation\t\n", 1)})
+	if d := driftIn(t, root); len(d) != 0 {
+		t.Fatalf("a row classified by hand fails the check:\n%s", strings.Join(d, "\n"))
+	}
+}
+
+func TestAC4TheMembersRegistryKeepsEveryRowAsTheGeneratorKeepsIt(t *testing.T) {
+	d, err := drift(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d) != 0 {
+		t.Fatalf("%s has rows the generator would not keep:\n%s", registryFile, strings.Join(d, "\n"))
 	}
 }
 
@@ -227,6 +255,10 @@ func TestAC4TheStaleListingPrintsEveryRequirementRowWhoseReferenceDoesNotExist(t
 		"sto_5085d2e0.md": "+++\nid = 'sto_5085d2e0'\ntitle = 'x'\n+++\n## Description\n1. not a criterion\n\n## Acceptance criteria\n1. Given one.\n2. Given two.\n\n## Out of scope\n3. Nothing.\n",
 		"sto_aaaa0001.md": "+++\nid = \"sto_aaaa0001\"\ntitle = 'y'\n+++\n## Acceptance criteria\n- AC1: Given one.\n",
 		"sto_cccc0003.md": "+++\nid = 'sto_cccc0003'\ntitle = 'z'\n+++\nid = 'sto_dddd0004'\n## Acceptance criteria\n1. Given one.\n1. Given two.\n  * Given three.\n 4) Given four.\n```\n## Not a heading\n```\n- Given five.\n\n## Notes\n- Not a criterion.\n",
+	})
+	writeFiles(t, root, map[string]string{
+		"beta/b_test.go":  "package beta\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\nfunc TestB(t *testing.T) {}\nfunc TestC(t *testing.T) {}\nfunc TestD(t *testing.T) {}\n",
+		"gamma/g_test.go": "package gamma\n\nimport \"testing\"\n\nfunc TestE(t *testing.T) {}\nfunc TestF(t *testing.T) {}\nfunc TestG(t *testing.T) {}\nfunc TestH(t *testing.T) {}\n",
 	})
 	writeFiles(t, root, map[string]string{registryFile: header + "\n" +
 		".\tTestRoot\trequirement\tSPEC Kernel 2\n" +
