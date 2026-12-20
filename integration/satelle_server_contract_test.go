@@ -77,7 +77,8 @@ func TestSatelleServerImageContract(t *testing.T) {
 		"\nEXPOSE 8080\n",
 		"\nENTRYPOINT [\"/satelle-server\", \"serve\"]\n",
 		`CMD ["--behind-proxy", "--addr", "private:8080"]`,
-		"COPY --from=build /scratch-tmp /tmp\n",
+		"RUN mkdir -p /rootfs && mkdir -m 1777 /rootfs/tmp\n",
+		"COPY --from=build /rootfs/ /\n",
 		"\nARG COMMIT=\"\"\n",
 		serverBuildStep,
 	} {
