@@ -74,15 +74,16 @@ type review struct {
 	roster []string
 	// backupOf maps each roster agent that is a declared backup of an
 	// entry to that entry: it judges only in its place.
-	backupOf map[string]string
-	skill    string
-	rubric   []string
-	risk     kernel.SkillRisk
-	checks   []factory.CheckResult
-	timeout  time.Duration
-	result   factory.CheckResult
-	parts    kernel.Start
-	resolves *resolution
+	backupOf  map[string]string
+	skill     string
+	skillName string
+	rubric    []string
+	risk      kernel.SkillRisk
+	checks    []factory.CheckResult
+	timeout   time.Duration
+	result    factory.CheckResult
+	parts     kernel.Start
+	resolves  *resolution
 
 	// after, when set, is closed once the previous gate has started its
 	// first session (or ended without one): sessions start in the
@@ -321,16 +322,25 @@ func (x *suite) prepare(name string, g kernel.Gate, flow kernel.Flow, st kernel.
 			return r, fmt.Errorf("%s: invalid timeout", name)
 		}
 	}
+	r.skillName = g.Skill
+	if g.Skill == "" && g.Kind == "approval" {
+		r.skillName = policy.DefaultApprovalSkillName
+		if r.skill, err = x.p.ApprovalSkill(x.control); err != nil {
+			return r, err
+		}
+	}
 	if g.Skill != "" {
 		if r.skill, err = x.p.Skill(x.control, g.Skill); err != nil {
 			return r, err
 		}
+	}
+	if r.skill != "" {
 		if r.rubric, err = rubricIDs(r.skill); err != nil {
 			return r, err
 		}
 		if g.Kind == "approval" {
 			if r.risk, err = kernel.ParseSkillRisk(r.skill); err != nil {
-				return r, fmt.Errorf("%s: skill %s: %w", name, g.Skill, err)
+				return r, fmt.Errorf("%s: skill %s: %w", name, r.skillName, err)
 			}
 		}
 	}

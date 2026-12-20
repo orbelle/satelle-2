@@ -41,6 +41,7 @@ type Repository struct {
 	Kaizen     *KaizenSettings              `json:",omitempty"`
 	Stories    *StorySettings               `json:",omitempty"`
 	Principals map[string]DeclaredPrincipal `json:",omitempty"`
+	Schedules  map[string]Schedule          `toml:"schedules" json:",omitempty"`
 }
 
 type KaizenSettings struct {
