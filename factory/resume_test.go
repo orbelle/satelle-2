@@ -230,3 +230,10 @@ func TestAC6AHeldStorysRecoveryNamesResume(t *testing.T) {
 		t.Fatalf("parked recovery %q", text)
 	}
 }
+
+func TestSessionDirAC3AbandonedRecoveryPointsAtTheStoredSessionLogs(t *testing.T) {
+	got := resumeRecovery("sto_x", ResumeAbandoned)
+	if strings.Contains(got, "runtime/logs") || !strings.Contains(got, "satelle show sto_x") {
+		t.Fatalf("AC3: the abandoned recovery is %q", got)
+	}
+}

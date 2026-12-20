@@ -58,6 +58,11 @@ func Cited(e factory.Event) []Citation {
 				c.result("results.", r)
 			}
 		}
+	case factory.OpSessionLogStored:
+		var l factory.SessionLog
+		if json.Unmarshal(raw, &l) == nil {
+			c.add(l.Log, "log", "")
+		}
 	case factory.OpRecordAttached:
 		if r, ok := factory.RecordOf(e); ok {
 			c.add(r.SHA256, "record", "")
