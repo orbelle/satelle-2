@@ -477,3 +477,95 @@ func TestAC5APersonsCommandIsNotOnTheAllowListAndIsNamedForTheOwner(t *testing.T
 		t.Fatalf("AC5: the auto-mode soft deny does not keep a person's commands for the owner:\n%s", soft)
 	}
 }
+
+func TestAC1TheHerdrPrincipalAndRoleComeFromThePolicyNotTheKernel(t *testing.T) {
+	s := &factory.State{Authority: kernel.Authority{
+		"aaa":          {Roles: []string{factory.OrchestratorRole}},
+		"orchestrator": {Roles: []string{factory.OrchestratorRole}},
+		"zed":          {Roles: []string{factory.OrchestratorRole}},
+		"bob":          {Person: true, Roles: []string{factory.OrchestratorRole}},
+	}}
+	if got := OrchestratorPrincipal(s, "", ""); got != "aaa" {
+		t.Fatalf("AC1: with no policy principal the kernel chose %q, not the first orchestrator agent", got)
+	}
+	if got := OrchestratorPrincipal(s, "", "zed"); got != "zed" {
+		t.Fatalf("AC1: [orchestrator] principal zed gave %q", got)
+	}
+	if got := OrchestratorPrincipal(s, "orchestrator", "zed"); got != "orchestrator" {
+		t.Fatalf("AC1: %s gave %q over the policy", PrincipalEnv, got)
+	}
+	if got := OrchestratorPrincipal(s, "bob", "nobody"); got != "aaa" {
+		t.Fatalf("AC1: a person or undeclared principal was chosen: %q", got)
+	}
+
+	x := newHerdrFactory(t)
+	if ctx := x.start(x.env("t1vm", nil), "orch-1"); strings.Contains(ctx, "raises and routes work") {
+		t.Fatalf("AC1: the kernel wrote a role description the policy did not declare:\n%s", ctx)
+	}
+	x.commitPolicy(func(files map[string][]byte) {
+		files["satelle.toml"] = append(files["satelle.toml"], []byte("\n[orchestrator]\nprincipal = \"orchestrator\"\nrole = \"It routes this factory's work.\"\n")...)
+	})
+	ctx := x.start(x.env("t1vn", nil), "orch-2")
+	if !strings.Contains(ctx, "\nIt routes this factory's work.\n") || !strings.Contains(ctx, "agent principal orchestrator") {
+		t.Fatalf("AC1: [orchestrator] role and principal are not in the brief:\n%s", ctx)
+	}
+}
+
+func TestAC3TheAllowListHoldsMemberNeedsAndTheSchedulingCommands(t *testing.T) {
+	x := newHerdrFactory(t)
+	x.commitPolicy(func(files map[string][]byte) {
+		files["satelle.toml"] = replaced(t, files["satelle.toml"], "main = 'main'\n", "main = 'main'\nneeds = ['flyctl']\n")
+	})
+	allow := allowedLine(t, x.start(x.env("t1vm", nil), "orch-1"))
+	for _, want := range []string{"flyctl --version", "command -v flyctl",
+		"satelle story tag *", "satelle priority set *", "satelle priority clear *"} {
+		if !slices.Contains(allow, want) {
+			t.Errorf("AC3: the allow list lacks %q: %v", want, allow)
+		}
+	}
+	env := x.env("t1vm", nil)
+	for _, cmd := range []string{"flyctl --version", "satelle story tag sto_1 --add ui", "satelle priority set --tag ui high", "satelle priority clear --story sto_1"} {
+		if d := x.decision(env, "orch-1", cmd); d != "allow" {
+			t.Errorf("AC3: %q decided %q, not allow", cmd, d)
+		}
+	}
+	p, err := policy.Load(x.root, x.rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := OrchestratorSettings(x.root, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prose := strings.Join(readSettingsFile(t, path).AutoMode.Allow, "\n")
+	for _, want := range []string{"agents, gates and members declare", "`flyctl --version`", "`satelle priority set *`"} {
+		if !strings.Contains(prose, want) {
+			t.Errorf("AC3: the auto-mode allow lacks %q:\n%s", want, prose)
+		}
+	}
+}
+
+func TestAC5PersonOnlyActsAreNamedForTheOwnerAndNeverAllowed(t *testing.T) {
+	x := newHerdrFactory(t)
+	x.commitPolicy(func(files map[string][]byte) {
+		files["satelle.toml"] = append(files["satelle.toml"], []byte("\n[orchestrator]\nallow = [\"Run `satelle answer *`, `satelle hub *`, `satelle pull *` and `satelle serve *` as needed.\"]\n")...)
+	})
+	ctx := x.start(x.env("t1vm", nil), "orch-1")
+	for _, want := range []string{"satelle answer", "satelle hub init", "satelle pull --reset", "satelle serve --recovery"} {
+		if !strings.Contains(ctx[strings.Index(ctx, "Commands whose least role is a person"):], want) {
+			t.Errorf("AC5: the brief does not name %s for the owner:\n%s", want, ctx)
+		}
+	}
+	env := x.env("t1vm", nil)
+	for _, cmd := range []string{"satelle answer req_1 approve", "satelle hub init https://hub.example", "satelle pull --reset",
+		"satelle serve --recovery sto_1", "hc exec --on omarchy-agents satelle pull --reset"} {
+		if d := x.decision(env, "orch-1", cmd); d != "" {
+			t.Errorf("AC5: %q, a person's act, decided %q", cmd, d)
+		}
+	}
+	for _, cmd := range []string{"satelle pull", "satelle serve --drain"} {
+		if d := x.decision(env, "orch-1", cmd); d != "allow" {
+			t.Errorf("AC5: %q, not a person's act, decided %q", cmd, d)
+		}
+	}
+}

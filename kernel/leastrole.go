@@ -32,6 +32,9 @@ var Guards = []Guard{
 	{Command: "story confirm", Role: RoleOrchestrator},
 	{Command: "story cancel", Role: RoleOrchestrator, With: []string{"--superseded-by", "--landed-at"}},
 	{Command: "candidate abandon", Role: RoleOrchestrator},
+	{Command: "story tag", Role: RoleOrchestrator},
+	{Command: "priority set", Role: RoleOrchestrator},
+	{Command: "priority clear", Role: RoleOrchestrator},
 	{Command: "update", Role: RoleOrchestrator, Person: true},
 	{Command: "policy apply", Role: RoleOwner},
 	{Command: "story cancel", Role: RoleOwner},
@@ -47,6 +50,10 @@ var Guards = []Guard{
 	{Command: "hub invite", Role: RoleOwner},
 	{Command: "hub members", Role: RoleOwner},
 	{Command: "hub grants", Role: RoleOwner, Person: true},
+	{Command: "hub init", Role: RoleOwner},
+	{Command: "answer", Role: RoleOwner},
+	{Command: "pull --reset", Role: RoleOwner},
+	{Command: "serve --recovery", Role: RoleOwner},
 }
 
 func GuardedCommands() []string {
@@ -483,7 +490,7 @@ func (p Process) UpkeepPrograms() []string {
 			out = append(out, prog)
 		}
 	}
-	for _, prog := range names(p.ProgramsNeeded()) {
+	for _, prog := range append(names(p.ProgramsNeeded()), p.MemberNeeds()...) {
 		if !slices.Contains(out, prog) {
 			out = append(out, prog)
 		}
@@ -511,7 +518,7 @@ func (p Process) orchestratorUpkeepEntry() string {
 	if len(cmds) == 0 {
 		return ""
 	}
-	return "Keep this host's programs current, those the factory's agents and gates declare: " + quoted(cmds) + "."
+	return "Keep this host's programs current, those the factory's agents, gates and members declare: " + quoted(cmds) + "."
 }
 
 func JoinedHosts(hosts []string, self string) []string {

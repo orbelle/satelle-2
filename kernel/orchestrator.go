@@ -90,6 +90,18 @@ func (p Process) OrchestratorSoftDenyProse() []string {
 	return append(p.orchestratorGeneratedSoftDeny(), p.Orchestrator.SoftDeny...)
 }
 
+func (p Process) OrchestratorAllowCommands() []string {
+	var out []string
+	for _, e := range append(p.orchestratorGeneratedAllow(), p.Orchestrator.Allow...) {
+		for _, cmd := range ProseCommands(e) {
+			if !slices.Contains(out, cmd) {
+				out = append(out, cmd)
+			}
+		}
+	}
+	return out
+}
+
 func (p Process) OrchestratorAllowRules(harness string) []string {
 	h, _ := LookupHarness(harness)
 	var out []string

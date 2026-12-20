@@ -1,5 +1,5 @@
     satelle serve --recovery ITEM [--recovery-poll 30s]
-                                                   the owner's blocker-breaker while the factory is stopped: refused
+                                                   least role owner (a person): the owner's blocker-breaker while the factory is stopped: refused
                                                    unless it is (naming the alarm's condition); the first run raises
                                                    the recovery request rcv_<8> for satelle answer RCV approve; once
                                                    approved, runs ITEM alone on this host without the hub through

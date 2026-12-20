@@ -24,18 +24,19 @@ const (
 
 type Herdr struct {
 	Terminal, Principal, Revision string
+	Role                          string
 	Joined                        bool
 	TokenFile, TokenMissing       string
 	Allow, Person, Hosts          []string
 	Guards                        []kernel.Guard
 }
 
-func OrchestratorPrincipal(s *factory.State, declared string) string {
+func OrchestratorPrincipal(s *factory.State, declared, policy string) string {
 	holds := func(name string) bool {
 		p, ok := s.Authority[name]
 		return ok && !p.Person && slices.Contains(p.Roles, factory.OrchestratorRole)
 	}
-	for _, name := range []string{declared, "orchestrator"} {
+	for _, name := range []string{declared, policy} {
 		if name != "" && holds(name) {
 			return name
 		}
@@ -59,15 +60,8 @@ func OrchestratorAllowList(p *policy.Policy, hosts []string, self, principal str
 			out = append(out, cmd)
 		}
 	}
-	for _, rule := range p.OrchestratorAllowRules("claude") {
-		if inner, ok := strings.CutPrefix(rule, "Bash("); ok {
-			add(strings.TrimSuffix(inner, ")"))
-		}
-	}
-	for _, e := range p.Orchestrator.Allow {
-		for _, cmd := range kernel.ProseCommands(e) {
-			add(cmd)
-		}
+	for _, cmd := range p.OrchestratorAllowCommands() {
+		add(cmd)
 	}
 	for _, cmd := range kernel.JoinedHostCommands(hosts, self, principal) {
 		add(cmd)
@@ -176,7 +170,10 @@ func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''
 
 func (z Herdr) Brief(envFile bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "This session is the factory's orchestrator, started in herdr terminal %s in the control checkout with no satelle orchestrate: it acts as agent principal %s with the allow list of applied revision %s, and every herdr sub-agent it starts in this checkout starts the same way. It raises and routes work, launches and supervises agent sessions and the driver, and never performs a station's work itself.\n", z.Terminal, z.Principal, short(z.Revision))
+	fmt.Fprintf(&b, "This session is the factory's orchestrator, started in herdr terminal %s in the control checkout with no satelle orchestrate: it acts as agent principal %s with the allow list of applied revision %s, and every herdr sub-agent it starts in this checkout starts the same way.\n", z.Terminal, z.Principal, short(z.Revision))
+	if z.Role != "" {
+		fmt.Fprintf(&b, "%s\n", strings.TrimSpace(z.Role))
+	}
 	switch {
 	case !z.Joined:
 		b.WriteString("This factory's ledger is local to this host, so its commands need no hub token.\n")
@@ -216,12 +213,12 @@ func (h *handler) herdr(pol applied, state *factory.State) (Herdr, bool) {
 	if _, _, ok := worktree.ReadPointer(h.Root); ok {
 		return Herdr{}, false
 	}
-	principal := OrchestratorPrincipal(state, h.Getenv(PrincipalEnv))
+	principal := OrchestratorPrincipal(state, h.Getenv(PrincipalEnv), pol.p.Orchestrator.Principal)
 	if principal == "" {
 		return Herdr{}, false
 	}
 	hosts := slices.Collect(maps.Keys(state.Drivers))
-	z := Herdr{Terminal: term, Principal: principal, Revision: pol.rev, Joined: h.f.Local == nil,
+	z := Herdr{Terminal: term, Principal: principal, Revision: pol.rev, Role: pol.p.Orchestrator.Role, Joined: h.f.Local == nil,
 		Person: pol.p.PersonCommands(), Guards: pol.p.Guards(), Hosts: kernel.JoinedHosts(hosts, h.Host)}
 	if z.Joined && h.f.Principal != principal {
 		path := OrchestratorTokenPath(h.runtime(), principal)

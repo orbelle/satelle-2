@@ -18,7 +18,7 @@ func TestAC4LeastRolesComeFromThePolicyAndOnlyRise(t *testing.T) {
 	if ds := p.leastRoleDiagnostics(); len(ds) != 0 {
 		t.Fatalf("AC4: raising a least role is diagnosed: %v", ds)
 	}
-	for cmd, role := range map[string]string{"story close": RoleOrchestrator, "story tag": RoleOrchestrator, "land": "admin"} {
+	for cmd, role := range map[string]string{"story close": RoleOrchestrator, "status": RoleOrchestrator, "land": "admin"} {
 		q := Process{}
 		q.Orchestrator.LeastRoles = map[string]string{cmd: role}
 		if ds := q.leastRoleDiagnostics(); !ds.HasErrors() {
