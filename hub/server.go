@@ -624,12 +624,24 @@ const DefaultCommandDeadline = 10 * time.Second
 const TimeoutHeader = "Satelle-Timeout"
 
 func commandDeadline(r *http.Request) time.Duration {
-	ms, err := strconv.ParseInt(r.Header.Get(TimeoutHeader), 10, 64)
-	if err != nil || ms <= 0 {
-		return DefaultCommandDeadline
+	d := DefaultCommandDeadline
+	if ms, err := strconv.ParseInt(r.Header.Get(TimeoutHeader), 10, 64); err == nil && ms > 0 {
+		d = min(time.Duration(ms)*time.Millisecond, MaxCommandDeadline)
 	}
-	return min(time.Duration(ms)*time.Millisecond, MaxCommandDeadline)
+	return d - transitMargin(d)
 }
+
+// transitMargin is taken off the client's deadline: the hub's deadline
+// starts when the request arrives, with the client's remaining time, so
+// without it the hub would end one network transit after its client and
+// could commit for a client that has already gone. It is 10% of the
+// deadline and at least 500 ms, but never more than half of it.
+func transitMargin(d time.Duration) time.Duration {
+	return min(max(d/10, MinTransitMargin), d/2)
+}
+
+// MinTransitMargin is the least transitMargin takes off a deadline.
+const MinTransitMargin = 500 * time.Millisecond
 
 // MaxCommandDeadline bounds the deadline a client may set: a command waits
 // for the factory's lock no longer (so a revoked token, authenticated only

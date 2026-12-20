@@ -45,8 +45,8 @@ func TestAShedCommandIsAnswered503WithRetryAfterAndRunsNothing(t *testing.T) {
 	}
 	_, err = c.Command(context.Background(), Command{Op: "story.new", Story: &factory.StoryFile{Title: "shed"}, Origin: factory.Origin{Host: "nuc"}})
 	after, ok := RetryAfter(err)
-	if !ok || after != 3*time.Second || !Unreachable(err) {
-		t.Fatalf("AC2: a shed command was answered %v", err)
+	if !ok || after != 3*time.Second || !Busy(err) || Unreachable(err) {
+		t.Fatalf("AC2: a shed command was answered %v, want busy and not unreachable", err)
 	}
 	if store.ran.Load() != 0 || head(t, x.f) != before {
 		t.Fatalf("AC2: a shed command ran (%d) or committed (head %d, was %d)", store.ran.Load(), head(t, x.f), before)
@@ -237,14 +237,20 @@ func TestACommandAuthenticatesItsBearerOnce(t *testing.T) {
 // Review of d590ab1f, finding 2: a client's deadline is capped at 30 s, so
 // a command never waits for the lock (honouring a token authenticated only
 // at entry) longer, and a long-deadline client is shed like any other.
-func TestTheClientsDeadlineIsCappedAt30Seconds(t *testing.T) {
+// Finding 4: the hub's deadline ends a transit margin before the client's
+// (10%, at least 500 ms, at most half), so it never commits for a client
+// that has already given up.
+func TestTheClientsDeadlineIsCappedAt30SecondsLessATransitMargin(t *testing.T) {
 	for header, want := range map[string]time.Duration{
-		"":        DefaultCommandDeadline,
-		"x":       DefaultCommandDeadline,
-		"5000":    5 * time.Second,
-		"30000":   30 * time.Second,
-		"600000":  30 * time.Second,
-		"9999999": 30 * time.Second,
+		"":        DefaultCommandDeadline - time.Second,
+		"x":       DefaultCommandDeadline - time.Second,
+		"2000":    1500 * time.Millisecond,
+		"800":     400 * time.Millisecond,
+		"5000":    4500 * time.Millisecond,
+		"10000":   9 * time.Second,
+		"30000":   27 * time.Second,
+		"600000":  27 * time.Second,
+		"9999999": 27 * time.Second,
 	} {
 		r := httptest.NewRequest("POST", "/v1/command", nil)
 		if header != "" {
@@ -321,5 +327,36 @@ func TestACachedHeadThatLagsAnotherProcessesCommitDoesNotAnswerDiverged(t *testi
 	code, rep := get(fmt.Sprintf("/v1/events?after=%d&wait=0", moved))
 	if code != 200 || rep.Head.Seq != moved {
 		t.Fatalf("a replica at another process's new head %d was answered %d %q at %d", moved, code, rep.Error, rep.Head.Seq)
+	}
+}
+
+// Review of d590ab1f, finding 7: a 503 with Retry-After is busy only when
+// the hub itself answered it; a proxy's 503 in front of a hub that is down
+// is still the hub unreachable.
+func TestA503WithRetryAfterIsBusyOnlyWhenTheHubAnsweredIt(t *testing.T) {
+	for _, tc := range []struct {
+		name, body  string
+		busy, unrch bool
+	}{
+		{"the hub", `{"protocol":2,"error":"the hub is busy"}`, true, false},
+		{"a proxy", "<html>service unavailable</html>", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(srv.Close)
+			c, err := NewClient(srv.URL, "b")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Retry = 0
+			_, err = c.Command(context.Background(), Command{Op: "story.new", Story: &factory.StoryFile{Title: "shed"}})
+			if _, ok := RetryAfter(err); !ok || Busy(err) != tc.busy || Unreachable(err) != tc.unrch {
+				t.Fatalf("%s's 503: %v: busy %v unreachable %v, want %v %v", tc.name, err, Busy(err), Unreachable(err), tc.busy, tc.unrch)
+			}
+		})
 	}
 }

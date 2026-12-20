@@ -1124,6 +1124,10 @@ func (d *Driver) runChecks(ctx context.Context, l Ledger, it *factory.Item, expe
 			d.logf("%s: checks at %s not run: the hub did not answer; the next sweep after it answers runs them", it.ID, it.Station)
 			return
 		}
+		if hub.Busy(err) {
+			d.logf("%s: checks at %s not run: the hub is busy; the next sweep runs them", it.ID, it.Station)
+			return
+		}
 		if d.fencedOut(err) {
 			d.logf("%s: gate results at %s discarded: refused as fenced; the primary runs them again on the same revision", it.ID, it.Station)
 			return
@@ -1524,9 +1528,12 @@ func (d *Driver) keeping(ctx context.Context, principal, id string, epoch uint64
 			case errors.Is(err, factory.ErrFenced):
 				close(k.gone)
 				return
-			case hub.Unreachable(err) && until > 0 && d.Factory.Now().UnixMilli() >= until:
+			case (hub.Unreachable(err) || hub.Busy(err)) && until > 0 && d.Factory.Now().UnixMilli() >= until:
 				close(k.expired)
 				return
+			case hub.Busy(err):
+				expiry.Reset(d.untilIn(until))
+				d.logf("%s: renewal of epoch %d: the hub is busy; the session runs on until its cached lease expiry %s", id, epoch, time.UnixMilli(until).UTC().Format(time.RFC3339))
 			case hub.Unreachable(err):
 				d.noteHub(err)
 				expiry.Reset(d.untilIn(until))

@@ -229,31 +229,87 @@ func (s *Store) run(actor string, c hub.Command) (hub.Result, error) {
 // Retry-After) is sent again, after the wait the hub named.
 const ShedRetries = 3
 
-// sendCommand sends c to the hub, each try bounded by the store's timeout; a try
-// the hub refused without running it, naming when to retry, is sent again
-// after that wait under the same idempotency key, so the command is
-// committed at most once however many times it is sent.
+// CommandBudget bounds one command, every send and wait together (or one
+// and a half of the store's timeout, when that is longer): hooks and
+// renewals call it, so a hub that sheds everything answers its caller in
+// this time, never after minutes.
+const CommandBudget = 30 * time.Second
+
+// minSend is the least time left worth sending a command again.
+const minSend = time.Second
+
+// sendCommand sends c to the hub, each try bounded by the store's timeout and
+// the whole call by its budget. A try the hub refused without running it,
+// naming when to retry, is sent again after that wait under the same
+// idempotency key, so the command is committed at most once however many
+// times it is sent. A try whose own deadline passed is sent once more under
+// the same key: the hub may have committed it after the client gave up, and
+// then it answers with the reply it kept, so the caller is not told a
+// committed command failed. A renewal is never sent again past its lease.
 func (s *Store) sendCommand(c hub.Command) (hub.Result, error) {
 	key, err := hub.NewCommandKey()
 	if err != nil {
 		return hub.Result{}, err
 	}
-	for try := 0; ; try++ {
-		ctx, cancel := context.WithTimeout(context.Background(), s.Timeout)
+	end := time.Now().Add(max(CommandBudget, s.Timeout*3/2))
+	sheds, resent := 0, false
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), min(s.Timeout, time.Until(end)))
 		cmd := c
 		cmd.Key = key
 		res, err := s.remote.sync(ctx, &cmd)
+		expired := errors.Is(ctx.Err(), context.DeadlineExceeded)
 		cancel()
+		if err == nil {
+			return res, nil
+		}
 		wait, shed := hub.RetryAfter(err)
-		if !shed || try >= ShedRetries {
+		switch {
+		case shed && sheds < ShedRetries:
+			sheds++
+		case !shed && expired && !resent && !hub.AcceptedUnread(err) && (hub.Unreachable(err) || errors.Is(err, context.DeadlineExceeded)):
+			resent, wait = true, 0
+		default:
 			return res, err
 		}
-		after := s.after
-		if after == nil {
-			after = time.After
+		if time.Until(end)-wait < minSend || s.pastLease(c, wait) {
+			return res, err
 		}
-		<-after(wait)
+		if wait > 0 {
+			after := s.after
+			if after == nil {
+				after = time.After
+			}
+			<-after(wait)
+		}
 	}
+}
+
+// pastLease reports whether c renews a lease that has ended, or ends,
+// before it could be sent again after wait: such a renewal is not sent
+// again, as the hub would refuse it.
+func (s *Store) pastLease(c hub.Command, wait time.Duration) bool {
+	var until int64
+	switch c.Op {
+	case "renew", "renew.bound", factory.OpDriverRenew:
+	default:
+		return false
+	}
+	st, err := s.Snapshot()
+	if err != nil {
+		return true
+	}
+	switch c.Op {
+	case factory.OpDriverRenew:
+		if l := st.DriverLease; l != nil && l.Epoch == c.Epoch {
+			until = l.Until
+		}
+	default:
+		if it := st.Items[c.Item]; it != nil && it.Lease != nil && it.Lease.Epoch == c.Epoch {
+			until = it.Lease.Until
+		}
+	}
+	return s.Now().Add(wait+minSend).UnixMilli() >= until
 }
 
 func (s *Store) AddPrincipal(actor, name string, p kernel.Principal) error {

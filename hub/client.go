@@ -28,6 +28,15 @@ var ErrUnreachable = errors.New("hub unreachable")
 
 func Unreachable(err error) bool { return errors.Is(err, ErrUnreachable) }
 
+// ErrBusy is a hub that answered but would not run the command now: it shed
+// it (503 with Retry-After) from a line longer than the client's deadline.
+// The hub is up, so a busy error never wraps ErrUnreachable: an outage
+// backoff, a stopped-factory spell or an upgrade's health window reads it as
+// the hub answering.
+var ErrBusy = errors.New("hub busy")
+
+func Busy(err error) bool { return errors.Is(err, ErrBusy) }
+
 type AcceptedError struct {
 	Op  string
 	Seq uint64
@@ -330,11 +339,17 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 	}
 	if hubDown(resp.StatusCode) {
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&rep)
-		err := fmt.Errorf("%w: %w", ErrUnreachable, pool.RemoteError{StatusCode: resp.StatusCode, Message: cmp.Or(rep.Error, resp.Status)})
+		refusal := pool.RemoteError{StatusCode: resp.StatusCode, Message: cmp.Or(rep.Error, resp.Status)}
 		if after, ok := retryAfter(resp.Header.Get("Retry-After")); ok && resp.StatusCode == http.StatusServiceUnavailable {
-			return rep, &RetryAfterError{After: after, Err: err}
+			// The hub itself answered (its reply names a protocol): it is
+			// busy, not down. A 503 from a proxy in front of it is not.
+			cause := ErrUnreachable
+			if rep.Protocol != 0 {
+				cause = ErrBusy
+			}
+			return rep, &RetryAfterError{After: after, Err: fmt.Errorf("%w: %w", cause, refusal)}
 		}
-		return rep, err
+		return rep, fmt.Errorf("%w: %w", ErrUnreachable, refusal)
 	}
 	replied, err := io.ReadAll(resp.Body)
 	if err != nil {

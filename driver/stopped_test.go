@@ -536,6 +536,9 @@ func TestAC1LeaseCommandsTheHubRejectsWithAnErrorAreNotTheHubAnswering(t *testin
 		{"protocol mismatch", fmt.Errorf("protocol mismatch: client %d, hub %d", hub.Protocol, hub.Protocol+1), true},
 		{"lease held elsewhere", fmt.Errorf("%w by bob on host other at epoch 7", factory.ErrDriverHeld), false},
 		{"epoch fenced", fmt.Errorf("%w (%w): the driver lease is at epoch 8", factory.ErrFenced, factory.ErrDriverFenced), false},
+		// Review of d590ab1f, finding 7: a hub that sheds the renewal is
+		// busy, and answering.
+		{"hub busy", busyHub(), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := ownerRequestsFactory(t)

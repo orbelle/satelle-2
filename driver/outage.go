@@ -240,7 +240,7 @@ func (d *Driver) settleOutage() {
 		}
 		err := h.send()
 		switch {
-		case hub.Unreachable(err) && d.noteHub(err):
+		case hub.Busy(err), hub.Unreachable(err) && d.noteHub(err):
 			d.keepResults(id, h)
 		case d.fencedOut(err):
 			d.logf("%s: gate results at %s held through the outage were discarded at reconnection: refused as fenced (%v); the primary runs the gates again", id, h.station, err)
@@ -310,7 +310,9 @@ func (h *holdingLedger) hold(id string, results []factory.CheckResult, record fu
 	h.mu.Unlock()
 	held := heldResults{ledger: h.Ledger, station: h.station, results: results, blobs: blobs, record: record}
 	err := held.send()
-	if hub.Unreachable(err) && h.d.noteHub(err) {
+	// A busy hub answered: the results are held and sent at the next sweep,
+	// with no outage noted.
+	if hub.Busy(err) || hub.Unreachable(err) && h.d.noteHub(err) {
 		h.d.keepResults(id, held)
 		return fmt.Errorf("%w: %w", errHeld, err)
 	}
