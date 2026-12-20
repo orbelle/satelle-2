@@ -560,8 +560,8 @@ func TestObservationLogIsSpecified(t *testing.T) {
 }
 
 // sto_a1782106 AC6: satelle help workflows and docs/RUN.md
-// each state the [flow] open_limit key, what counts as open and who the
-// limit applies to; the kernel's own default is none (asserted in
+// each state the [flow] open_limit key, that it counts the unstarted backlog,
+// who the limit applies to and that a person confirms what waits over it (sto_1c1110f2 AC1, AC2); the kernel's own default is none (asserted in
 // policy/flow_test.go and factory/flow_test.go).
 func TestOpenLimitIsDocumented(t *testing.T) {
 	topic, ok := Lookup("workflows")
@@ -581,7 +581,7 @@ func TestOpenLimitIsDocumented(t *testing.T) {
 		"help workflows": topic.Body,
 	} {
 		body = flat(body)
-		for _, want := range []string{"[flow]", "open_limit", "neither done nor cancelled", "parked", "agent principals", "flow.deferred", "no default"} {
+		for _, want := range []string{"[flow]", "open_limit", "unstarted backlog", "start station", "agent principals", "only a person confirms it", "awaiting_person", "no default"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s lacks %q", where, want)
 			}

@@ -15,6 +15,7 @@ type Flow struct {
 	Stations map[string]Station
 	Migrate  Migration `json:",omitzero"`
 	Risk     FlowRisk  `toml:"risk" json:",omitzero"`
+	Recovery bool      `json:",omitempty"`
 }
 
 type Migration struct {

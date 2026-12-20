@@ -108,13 +108,16 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       fallback saying why; no gate_hosts: the primary runs every gate; satelle help gates, SLOTS)
     [flow] open_limit = 50 (the factory's limit on open work; a positive integer, validate errors at
       flow.open_limit on zero, a negative or a non-integer value; no [flow] table or no key: no limit, there is no
-      default). Open is every story neither done nor cancelled, parked stories included. It applies to agent
-      principals only: an agent's satelle story new at or above the limit raises nothing, exits 2 naming the limit
-      and the count, records flow.deferred (the file's path and content digest) and leaves the file unchanged. A
+      default). It bounds the unstarted backlog: the stories not yet started, those in the inbox (unconfirmed
+      included) and those queued at their workflow's start station; a story at a later station (running, approved,
+      waiting for the train) is not counted. It applies to agent principals only: an agent's satelle story new at
+      or above the limit raises the story unconfirmed into the inbox with the reason (over_limit on story.new), and
+      only a person confirms it (satelle story confirm ID); below the limit it is raised as with no limit. A
       person, story new --superseding ID (an open story it replaces) and a story an open story names in its
       dependencies (## Depends on, or a "Depends on:" line, by path or file name) are raised as with no limit.
-      satelle status (and --json, flow) shows the open count against the limit and the deferred files still
-      waiting, oldest first; story new FILE raises one once the count is below the limit.
+      satelle status (and --json, flow) shows the unstarted count against the limit and the stories waiting for a
+      person (awaiting_person), oldest first. Story new no longer defers; flow.deferred files an earlier limit
+      deferred are still listed while waiting.
       window = "14d" (the window velocity, dwell and complexity are measured over) and stale_age = "14d" (an item in
       backlog or in progress longer than this is listed stale by satelle status and satelle tui with its recovery);
       each a positive duration (d, h or m), validate errors at flow.window or flow.stale_age otherwise; no key: no
@@ -139,8 +142,8 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       unavailable agent as improvement.wait (retried), and the story stays done. The filter raises a proposal as a
       story with origin = "improvement" on the workflow (member: member, else the reviewed story's) only once its
       signature appears in at least repeat done stories' records (else improvement.dropped with the count), merges
-      it into an open proposal with the same signature (improvement.merged, not raised), and at the open_limit
-      records improvement.deferred. No [kaizen] table: no review runs; validate errors on a skill without roster,
+      it into an open proposal with the same signature (improvement.merged, not raised), and with the unstarted
+      backlog at the open_limit records improvement.deferred. No [kaizen] table: no review runs; validate errors on a skill without roster,
       repeat or workflow, a non-positive repeat or an undeclared roster, workflow or member.
     [stories] keep_files = false (the ledger is the only copy of a raised story: story new removes the file it
       raised from, and satelle serve removes a done or cancelled story's file from the control checkout; absent or
@@ -361,6 +364,66 @@ service start without running the new build, and the restored serve records driv
 that build again until the executable's content changes. A re-execution due while the hub is unreachable, or while
 this build's own window is open, waits. Without the unit (docs/RUN.md) serve warns at reload that rollback is best
 effort and satelle doctor reports it. satelle help release (SETTLE ON THE UPGRADE, INSTALL CONTRACT).
+
+RECOVERY
+
+A factory that is stopped (the hub does not answer, or the driver cannot hold its lease: the factory-stopped alarm,
+satelle help sync) cannot move the story that would fix it. A recovery workflow is the blocker-breaker: one story
+the owner approves runs on this host without the hub, is reviewed by the factory's own gates, lands by a pull
+request the owner merges, and is recorded once the hub answers. A workflow declares itself one with
+recovery = true; a factory declares at most one, and no story is ever placed on it (it is never a default, a
+route or a named workflow of story new). The recovery pack (policy/packs/recovery) is the reference:
+
+    name = "recovery"
+    kind = "story"
+    prefix = "sto"
+    version = 1
+    recovery = true
+    start = "code"
+    [stations]
+    verify = { gates = ["unit", "vet"], return = "code", rounds = 2, next = "review" }
+    review = { gates = ["cold-review"], return = "code", rounds = 2, next = "present" }
+    present = { terminal = true }
+    [stations.code]
+    role = "developer"
+    agent = "claude"
+    skill = "coder"
+    worktree = true
+    scope.write = ["**"]
+    commands = ["test", "vet"]
+    gates = ["scope"]
+    return = "code"
+    rounds = 2
+    next = "verify"
+
+satelle validate refuses a recovery workflow whose start is not an agent station with a worktree, that has another
+agent station, a gate other than a check or a judge, a wait, an action or a post-land command, no judge gate on its
+route, or whose next routes never reach a terminal station.
+
+    satelle serve --recovery ITEM     refused unless the factory is stopped (runtime/factory-stopped, which the
+                                      running serve publishes), naming the alarm's condition; the first run raises
+                                      the recovery request (rcv_<8>) on this host and prints it
+    satelle answer RCV approve        the owner (a person with role owner, the OS user's principal, at a terminal)
+                                      approves it; nothing else does
+    satelle serve --recovery ITEM     runs the story: code (one session of the station's agent in the worktree
+                                      <worktrees>/ITEM-recovery on branch recovery/ITEM, from the member's main;
+                                      the session commits with git, as satelle commit, push and done need the hub),
+                                      then each station's gates on the session's commit (checks, and a judge of a
+                                      family other than the session's), back to code with the findings while the
+                                      start's rounds allow, then present: push recovery/ITEM and run the member's
+                                      pr command (SATELLE_PR_ACTION=open). Then one request asks the owner to merge
+                                      the pull request, with the check results and review verdicts as evidence;
+                                      no agent merges. serve --recovery waits for the merge on the member's main
+                                      (--recovery-poll, default 30s), then for the hub, and sends the recovery:
+                                      story.recovered (the approval, sessions, gate results, reviews, pull request,
+                                      merge request and merge revision, with their evidence) and story.done at the
+                                      merge revision, recorded by the driver principal; the owner types no
+                                      satelle story done.
+
+The recovery's journal is .satelle/runtime/recovery/ITEM/ (recovery.json, the sessions' prompts and logs, and the
+evidence blobs); one serve --recovery runs per story per host, and a run interrupted resumes from it. The lease of
+a recovery session is local: the journal's lock on this host, with no hub claim, so the story's hub lease (if any)
+must have ended before the hub records the recovery.
 
 POLICY APPLY AND ITEMS IN FLIGHT
 

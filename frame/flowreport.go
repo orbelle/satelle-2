@@ -119,7 +119,7 @@ func (r FlowReport) Lines() []string {
 	if r.Open.Limit > 0 {
 		limit = fmt.Sprintf("limit %d", r.Open.Limit)
 	}
-	out = append(out, fmt.Sprintf("open %d (%s): %d active, %d in backlog; oldest in progress %s; oldest in backlog %s",
+	out = append(out, fmt.Sprintf("not started %d (%s): %d active, %d in backlog; oldest in progress %s; oldest in backlog %s",
 		r.Open.Open, limit, r.Open.Active, r.Open.Backlog, oldestOf(r.Open.OldestActive), oldestOf(r.Open.OldestBacklog)))
 	out = append(out, periodLine("velocity", r.Velocity))
 	out = append(out, "stations (waiting now, oldest wait; median dwell and visits over the window; returns to rework by causing gate):")
