@@ -28,6 +28,23 @@ var ErrUnreachable = errors.New("hub unreachable")
 
 func Unreachable(err error) bool { return errors.Is(err, ErrUnreachable) }
 
+type AcceptedError struct {
+	Op  string
+	Seq uint64
+	Err error
+}
+
+func (e *AcceptedError) Error() string {
+	return fmt.Sprintf("hub accepted %s at %d; local refresh failed, run satelle sync: %v", e.Op, e.Seq, e.Err)
+}
+
+func (e *AcceptedError) Unwrap() error { return e.Err }
+
+func AcceptedUnread(err error) bool {
+	var a *AcceptedError
+	return errors.As(err, &a)
+}
+
 func Revoked(err error) bool {
 	var remote pool.RemoteError
 	return errors.As(err, &remote) && remote.StatusCode == http.StatusForbidden

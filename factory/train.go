@@ -112,10 +112,9 @@ type Train struct {
 	Upgrade *TrainUpgrade `json:",omitempty"`
 	// Probes are the isolation rebuilds recorded for the Failed revision,
 	// in the order they finished: a later sweep resumes after them.
-	Probes []TrainProbe `json:",omitempty"`
-	// Probing is the story the isolation probe now waiting for a gate slot
-	// rebuilds without (the candidate's CheckWait is that wait).
-	Probing string `json:",omitempty"`
+	Probes       []TrainProbe `json:",omitempty"`
+	Probing      string       `json:",omitempty"`
+	ProbingAlone bool         `json:",omitempty"`
 	// Starved is set once the waiting probe has waited past its gates'
 	// timeout with no result (one andon-class event records it).
 	Starved     *TrainStarved `json:",omitempty"`
@@ -211,6 +210,7 @@ type TrainStep struct {
 	// Probe is a probed step's rebuild: the story it leaves out, the
 	// stories and revision it built and what its gates said.
 	Probe *TrainProbe `json:"probe,omitempty"`
+	Alone bool        `json:"alone,omitempty"`
 	// Holder names who holds the gate slot a starved probe waits for.
 	Holder  string   `json:"holder,omitempty"`
 	Commits []string `json:"commits,omitempty"`
@@ -712,8 +712,11 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		}
 		// A probe's wait is one wait while the same probe waits: its start
 		// stays, so how long the probe has waited is the wait's age.
-		if w := it.CheckWait; w != nil && w.Gate == "" && w.Cause == step.Cause && t.Probing == step.Story {
+		if w := it.CheckWait; w != nil && w.Gate == "" && w.Cause == step.Cause && t.Probing == step.Story && t.ProbingAlone == step.Alone {
 			return errUnchanged
+		}
+		if step.Alone && step.Story == "" {
+			return errors.New("a wait of a probe of one story alone names the story")
 		}
 		if step.Story != "" && (t.Failed == "" || t.Failed != t.Revision || !slices.Contains(t.Stories, step.Story)) {
 			return fmt.Errorf("a wait names a probe without %s, and %s isolates no failed revision carrying it", step.Story, it.ID)
@@ -722,9 +725,12 @@ func (s *State) trainStep(actor string, it *Item, step TrainStep, now int64) err
 		if step.Story != "" {
 			ev["story"] = step.Story
 		}
+		if step.Alone {
+			ev["alone"] = "true"
+		}
 		s.record("satelle", OpDriverWait, it.ID, it.Station, mustJSON(ev))
 		it.CheckWait = &CheckWait{Cause: step.Cause, Since: time.UnixMilli(now)}
-		t.Probing, t.Starved = step.Story, nil
+		t.Probing, t.ProbingAlone, t.Starved = step.Story, step.Alone, nil
 		return nil
 	}
 	return fmt.Errorf("unknown train step %q", step.Step)
@@ -740,7 +746,7 @@ func (s *State) trainHold(it *Item, cause string, step TrainStep) error {
 	}
 	it.Hold = &Hold{Station: it.Station, Obligation: cause, Evidence: evidence, Role: st.Role, Recovery: recovery}
 	it.Lease, it.CheckWait = nil, nil
-	it.Train.Probing, it.Train.Starved = "", nil
+	it.Train.endProbeWait()
 	s.record("satelle", OpHold, it.ID, it.Station, evidence)
 	return nil
 }
@@ -860,9 +866,19 @@ func (s *State) trainExtract(actor string, it *Item, flow kernel.Flow, st kernel
 	if to == "" {
 		return fmt.Errorf("workflow %s declares no extract station", flow.Name)
 	}
+	alone := step.Probe != nil
+	if alone {
+		if err := t.failedAlone(step); err != nil {
+			return err
+		}
+	}
 	story := s.Items[step.Story]
 	failed := s.trainFailures(it, step)
-	record(map[string]any{"story": step.Story, "to": to, "revision": t.Revision, "approved": t.Revisions[step.Story]})
+	ev := map[string]any{"story": step.Story, "to": to, "revision": t.Revision, "approved": t.Revisions[step.Story]}
+	if alone {
+		ev["alone"], ev["failing"] = step.Probe.Revision, step.Probe.Failing
+	}
+	record(ev)
 	if story != nil && active(story) && story.Lease == nil {
 		sflow, ok := s.Policy.Workflow(story.Workflow)
 		if _, declared := sflow.Stations[to]; !ok || !declared {
@@ -880,6 +896,11 @@ func (s *State) trainExtract(actor string, it *Item, flow kernel.Flow, st kernel
 	t.Stories = slices.DeleteFunc(slices.Clone(t.Stories), func(id string) bool { return id == step.Story })
 	delete(t.Revisions, step.Story)
 	t.Extracted = append(t.Extracted, step.Story)
+	if alone && t.pendingAlone() {
+		it.CheckWait = nil
+		t.endProbeWait()
+		return nil
+	}
 	t.Base, t.Revision, t.Passed, t.Failed = "", "", nil, ""
 	t.endIsolation()
 	it.CheckWait = nil
@@ -908,6 +929,50 @@ func (s *State) trainExtract(actor string, it *Item, flow kernel.Flow, st kernel
 	return nil
 }
 
+func (t *Train) failedAlone(step TrainStep) error {
+	if !t.isolating() {
+		return fmt.Errorf("the candidate isolates no failed revision; %s cannot leave for its rebuild alone", step.Story)
+	}
+	for _, p := range t.AloneProbes() {
+		if p.Alone != step.Story {
+			continue
+		}
+		if !p.FailsAlone() {
+			return fmt.Errorf("%s rebuilt alone on the base passes; it is not extracted for it", step.Story)
+		}
+		if step.Probe.Alone != p.Alone || step.Probe.Revision != p.Revision {
+			return fmt.Errorf("the extraction names the probe of %s at %s, the recorded one is at %s", step.Probe.Story(), short(step.Probe.Revision), short(p.Revision))
+		}
+		step.Probe.Failing = p.Failing
+		return nil
+	}
+	return fmt.Errorf("no probe of %s alone is recorded for the failed revision %s", step.Story, short(t.Failed))
+}
+
+func (s *State) aloneFailures(it *Item, step TrainStep) []map[string]any {
+	var failed []map[string]any
+	for _, e := range s.ItemEvents(it.ID) {
+		if e.Subject != it.ID || e.Operation != OpProbeResult {
+			continue
+		}
+		var r ProbeResult
+		if json.Unmarshal([]byte(e.Evidence), &r) != nil || r.Alone != step.Story || r.Candidate != it.Train.Failed || r.Revision != step.Probe.Revision {
+			continue
+		}
+		if r.Result == "reject" {
+			failed = append(failed, map[string]any{"gate": r.Gate, "findings": r.Findings, "output": r.Output, "alone": r.Revision})
+		}
+	}
+	if len(failed) == 0 {
+		findings := step.Findings
+		if findings == nil {
+			findings = []Finding{}
+		}
+		failed = append(failed, map[string]any{"gate": step.Cause, "findings": findings, "output": cmp.Or(step.Output, step.Evidence)})
+	}
+	return failed
+}
+
 func (s *State) trainEmptied(it *Item, step TrainStep) {
 	t := it.Train
 	why := fmt.Sprintf("every story %s carried was extracted (the last, %s, for %s); it carries nothing and closes, releasing the train lock of member %s",
@@ -928,6 +993,9 @@ func (s *State) trainEmptied(it *Item, step TrainStep) {
 func (s *State) trainFailures(it *Item, step TrainStep) []map[string]any {
 	var failed []map[string]any
 	seen := map[string]bool{}
+	if step.Probe != nil {
+		return s.aloneFailures(it, step)
+	}
 	if rev := it.Train.Revision; rev != "" {
 		events := s.ItemEvents(it.ID)
 		for i := len(events) - 1; i >= 0; i-- {
