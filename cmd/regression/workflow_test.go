@@ -151,7 +151,7 @@ func TestAC3ReleasePublishesOnlyAfterAPassingRegressionRunOnTheCommit(t *testing
 	requireAll(t, "AC1", "the test job", section(t, wf, "  test:"), "ref: ${{ inputs.commit || github.sha }}", "go test -count=1")
 	release := section(t, wf, "  release:")
 	requireAll(t, "AC1", "the release job", release,
-		"needs: [nightly, test, load]",
+		"needs: [nightly, test, load, deploy]",
 		"contents: write",
 		`gh release create "$TAG" --target "$COMMIT"`,
 	)
@@ -185,7 +185,7 @@ func TestAC2ReleaseChecksTheLatestNightlyRunBeforeAnyBuild(t *testing.T) {
 		}
 	}
 	if !strings.Contains(section(t, wf, "  test:"), "needs: nightly") || !strings.Contains(section(t, wf, "  load:"), "needs: nightly") ||
-		!strings.Contains(section(t, wf, "  release:"), "needs: [nightly, test, load]") {
+		!strings.Contains(section(t, wf, "  release:"), "needs: [nightly, test, load, deploy]") {
 		t.Error("AC2: a job builds before the nightly check passes")
 	}
 }
@@ -260,7 +260,7 @@ func TestAC3ReleaseRunsTheServerLoadTestOnceOnItsCommitAndAFailureBlocksIt(t *te
 	if strings.Contains(load, "continue-on-error") || strings.Contains(section(t, wf, "  release:"), "if:") {
 		t.Error("AC3: the release publishes after a failed load test")
 	}
-	if !strings.Contains(section(t, wf, "  release:"), "needs: [nightly, test, load]") {
+	if !strings.Contains(section(t, wf, "  release:"), "needs: [nightly, test, load, deploy]") {
 		t.Error("AC3: the release job does not wait for the load test")
 	}
 	for _, name := range []string{"regression.yml", "platforms.yml"} {
