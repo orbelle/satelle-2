@@ -1,6 +1,7 @@
 package replica
 
 import (
+	"cmp"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -18,6 +19,10 @@ import (
 type shedding struct {
 	next  http.Handler
 	sheds int
+	// skip is how many commands pass before the sheds begin; retryAfter is
+	// the wait named, 2 s when empty.
+	skip       int
+	retryAfter string
 
 	mu    sync.Mutex
 	keys  []string
@@ -30,11 +35,11 @@ func (s *shedding) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	shed := false
 	if r.URL.Path == "/v1/command" {
 		s.keys = append(s.keys, r.Header.Get(hub.IdempotencyKey))
-		shed = len(s.keys) <= s.sheds
+		shed = len(s.keys) > s.skip && len(s.keys) <= s.skip+s.sheds
 	}
 	s.mu.Unlock()
 	if shed {
-		w.Header().Set("Retry-After", "2")
+		w.Header().Set("Retry-After", cmp.Or(s.retryAfter, "2"))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = w.Write([]byte(`{"protocol":2,"error":"the hub is busy"}`))
@@ -93,8 +98,10 @@ func TestAC3ACommandShedWithRetryAfterIsSentAgainAfterItUnderTheSameKey(t *testi
 	s2 := join(t, f, srv2.URL, "bob")
 	s2.after = s.after
 	waits = nil
-	if _, err := s2.NewStory("bob", factory.StoryFile{Title: "never accepted"}); !hub.Unreachable(err) {
-		t.Fatalf("AC3: a command the hub always sheds: %v", err)
+	// Review of d590ab1f, finding 7: once the retries are spent the caller
+	// is told the hub is busy, never that it is unreachable.
+	if _, err := s2.NewStory("bob", factory.StoryFile{Title: "never accepted"}); !hub.Busy(err) || hub.Unreachable(err) {
+		t.Fatalf("AC3: a command the hub always sheds: %v, want busy and not unreachable", err)
 	}
 	if len(always.keys) != ShedRetries+1 || len(waits) != ShedRetries {
 		t.Fatalf("AC3: a command the hub always sheds was sent %d times after %d waits", len(always.keys), len(waits))

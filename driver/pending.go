@@ -73,7 +73,7 @@ func (d *Driver) applyPending(pol *policy.Policy) bool {
 		d.stall(p, pol, ApplyStall{Cause: err.Error(), Repair: hubUpgradeRepair(err), Hub: true})
 		return false
 	}
-	if err != nil && errors.Is(err, hub.ErrUnreachable) {
+	if err != nil && (errors.Is(err, hub.ErrUnreachable) || hub.Busy(err)) {
 		d.logf("policy %s: the pending apply keeps waiting: %v", short(p.Revision), err)
 		if !stalled {
 			d.keepWaiting(p, pol, err.Error())

@@ -134,7 +134,8 @@ func (d *Driver) commandsProveHub() bool {
 
 func (d *Driver) hubReplied(err error, took time.Duration) {
 	switch {
-	case err == nil || factory.DriverFenced(err) || factory.DriverHeld(err):
+	case err == nil || factory.DriverFenced(err) || factory.DriverHeld(err) || hub.Busy(err):
+		// A busy hub shed the command: it answered, and is not silent.
 		d.hubAnswered(took)
 	case !hub.Unreachable(err) && !hub.Revoked(err):
 		d.hubTimedOut(took)

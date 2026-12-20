@@ -66,3 +66,42 @@ func TestAHostReportIsKeptInPlaceOnlyWhenUnchangedFromAClientThatReadsRows(t *te
 		}
 	}
 }
+
+// Review of d590ab1f, finding 8: a report from a client that reads rows is
+// kept in place only when nothing but its time changed; a change to the
+// host's version, capacity, agents or programs is appended, so the ledger
+// shows when it changed.
+func TestAHostReportThatChangesAFactIsAppendedSoTheLedgerShowsIt(t *testing.T) {
+	limit, more := 2, 3
+	base := DriverClaim{Host: "machine-b", Version: "2.2.199", MaxParallel: &limit, ReadsRows: true,
+		HostAgents: []ReportedAgent{{Agent: "claude", Availability: "available"}}, Programs: map[string]bool{"go": true}}
+	for name, change := range map[string]func(*DriverClaim){
+		"version":      func(c *DriverClaim) { c.Version = "2.2.200" },
+		"max_parallel": func(c *DriverClaim) { c.MaxParallel = &more },
+		"agents":       func(c *DriverClaim) { c.HostAgents = []ReportedAgent{{Agent: "claude", Availability: "exhausted"}} },
+		"programs":     func(c *DriverClaim) { c.Programs = map[string]bool{"go": true, "node": true} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, now := trainLedger(t)
+			report := func(c DriverClaim) int {
+				t.Helper()
+				before := len(driverEvents(t, f, OpDriverReport))
+				if err := f.ReportDriver("m2", c); err != nil {
+					t.Fatal(err)
+				}
+				return len(driverEvents(t, f, OpDriverReport)) - before
+			}
+			report(base)
+			*now = now.Add(HostReportEvery)
+			if n := report(base); n != 0 {
+				t.Fatalf("an unchanged report appended %d events", n)
+			}
+			changed := base
+			change(&changed)
+			*now = now.Add(HostReportEvery)
+			if n := report(changed); n != 1 {
+				t.Fatalf("a report that changes the host's %s appended %d events, want 1", name, n)
+			}
+		})
+	}
+}
