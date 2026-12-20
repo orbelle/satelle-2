@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -182,15 +183,21 @@ func recordsRepoWith(t *testing.T, plan string) *driverFixture {
 
 func TestAC2RecordsReachTheStationsGatesOfEveryKind(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ name, gates, gate string }{
-		{"ungated", "", ""},
-		{"command check", `gates = ["planned"], return = "plan", rounds = 3, `, "planned"},
-		{"judge", `gates = ["review"], return = "plan", rounds = 3, `, "review"},
+	const reviewStation = `next = "plan-review" }
+plan-review = { gates = ["review"], return = "plan", rounds = 3, next = "done" }
+`
+	for _, c := range []struct{ name, gates, next, gate string }{
+		{"ungated", "", "", ""},
+		{"command check", `gates = ["planned"], return = "plan", rounds = 3, `, "", "planned"},
+		{"judge", `gates = ["review"], return = "plan", rounds = 3, `, "", "review"},
+		{"ungated then a review station", "", reviewStation, "review"},
+		{"command check then a review station", `gates = ["planned"], return = "plan", rounds = 3, `, reviewStation, "review"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			x := recordsRepoWith(t, `plan = { agent = "claude", role = "developer", worktree = false, outputs = ["plan"], `+c.gates+`next = "done" }
+			next := cmp.Or(c.next, `next = "done" }
 `)
+			x := recordsRepoWith(t, `plan = { agent = "claude", role = "developer", worktree = false, outputs = ["plan"], `+c.gates+next)
 			id := x.story(t, "a plan reviewed before code", "records")
 			writeFile(t, filepath.Join(x.agentDir, "review-"+id), "approve")
 			s, log := x.until(t, 8, func(s *factory.State) bool { return s.Items[id].Done })

@@ -167,6 +167,15 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 		begin()
 		fmt.Fprintf(&b, "Presented records and no revision: the station read %s at %s and changed no file, so there is no diff; review the records above.\n", item.Member, result.Base)
 		end(kernel.PartDiff)
+		if result.Round > 1 && previous.Round == result.Round-1 {
+			earlier, _ := json.Marshal(previous.Findings)
+			begin()
+			fmt.Fprintf(&b, "Earlier findings: %s\n", earlier)
+			end(kernel.PartFindings)
+		}
+		if result.Round > 1 && previous.Round != result.Round-1 {
+			fmt.Fprintf(&b, "No earlier review of round %d is on record: the records above are unreviewed.\n", result.Round-1)
+		}
 		r.parts = parts
 		return b.String(), nil
 	}

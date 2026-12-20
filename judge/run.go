@@ -146,11 +146,7 @@ func (runner Runner) Run(ctx context.Context, f Ledger, control, id string) (Res
 		return Result{}, errors.New(factory.MissingRecordsCause(it.Station, missing))
 	}
 	if pres.Revision == "" {
-		presented, ok := s.PresentedRecords(id)
-		if !ok {
-			return Result{}, fmt.Errorf("%s presented no revision and no records at %s", id, it.Station)
-		}
-		found = mergeRecords(found, presented)
+		found = mergeRecords(found, s.Attached(id, pres.Station, pres.Epoch))
 	}
 	if x.records, err = factory.ReadRecords(f.Blob, found); err != nil {
 		return Result{}, err
