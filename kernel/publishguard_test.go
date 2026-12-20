@@ -64,6 +64,7 @@ func TestAC6TheGuardRefusesDispatchingRegressionOrReleaseAndSatelleUpdateNamingT
 		"satelle update":                                               "update",
 		"\"$SATELLE_BIN\" update --to 2.2.191":                         "update",
 		"/usr/local/bin/satelle -root /f update":                       "update",
+		"~/.local/bin/satelle-2 update":                                "update",
 		"echo start; env SATELLE_X=1 satelle update && satelle status": "update",
 	} {
 		g, ok := p.GuardedPublish(command)

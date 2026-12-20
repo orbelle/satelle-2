@@ -111,20 +111,21 @@ type Driver struct {
 	Applied     func(factory.ApplyReport)
 	// ProbeTimeout bounds one run of an agent's probe (default
 	// DefaultProbeTimeout, recover.go).
-	ProbeTimeout time.Duration
-	Host         string
-	Path         string
-	Pull         func(context.Context) error
-	AtEpoch      func(epoch uint64) Ledger
-	Once         bool
-	Scratch      string
-	TrimEvery    time.Duration
-	GH           string
-	ActionsEvery time.Duration
-	MainTip      func(member string) (string, error)
-	CheckEvery   time.Duration
-	HostDriver   policy.HostDriver
-	Actor        string
+	ProbeTimeout   time.Duration
+	Host           string
+	Path           string
+	Pull           func(context.Context) error
+	AtEpoch        func(epoch uint64) Ledger
+	Once           bool
+	Scratch        string
+	TrimEvery      time.Duration
+	GH             string
+	ActionsEvery   time.Duration
+	DispatchWindow time.Duration
+	MainTip        func(member string) (string, error)
+	CheckEvery     time.Duration
+	HostDriver     policy.HostDriver
+	Actor          string
 
 	mu            sync.Mutex
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period

@@ -60,7 +60,7 @@ func ExpectOf(s *factory.State, id string) Expect {
 	} else if it.Git != nil {
 		e.Base, e.Revision = it.Git.Base, it.Git.Pushed
 	} else if it.Revision != "" {
-		e.Revision = it.Revision
+		e.Base, e.Revision = it.Revision, it.Revision
 	}
 	return e
 }

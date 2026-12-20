@@ -16,7 +16,11 @@ if ! command -v "$fly" >/dev/null 2>&1; then
 	echo "verify: $fly is not installed here, so the machines of $app cannot be listed" >&2
 	exit 1
 fi
-machines=$("$fly" machines list --app "$app" --json | tr ',{}' '\n\n\n' | sed -n 's/^ *"id": *"\([^"]*\)".*/\1/p')
+if ! command -v jq >/dev/null 2>&1; then
+	echo "verify: jq is not installed here, so the machines of $app cannot be read" >&2
+	exit 1
+fi
+machines=$("$fly" machines list --app "$app" --json | jq -r '.[].id')
 if [ -z "$machines" ]; then
 	echo "verify: $app has no machine" >&2
 	exit 1

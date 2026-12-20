@@ -11,7 +11,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-const CommandSet = 6
+const CommandSet = 7
 
 const (
 	OpDriverHold         = "driver.hold"
@@ -179,6 +179,9 @@ func Declare(results []factory.CheckResult, declared map[string]kernel.Unavailab
 }
 
 func (c Command) needs() int {
+	if slices.Contains(ActionsOps, c.Op) {
+		return 7
+	}
 	if c.Op == OpApplyTip {
 		return 6
 	}

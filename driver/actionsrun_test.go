@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/policy"
 )
 
 var (
@@ -83,7 +85,12 @@ func (g actionsGH) calls() string {
 	return string(b)
 }
 
-func publishFactory(t *testing.T, clock *time.Time, stations map[string]kernel.Station, start string) *factory.Factory {
+func publishFactory(t *testing.T, clock *time.Time, stations map[string]kernel.Station, start string, with ...func(*kernel.Process)) *factory.Factory {
+	t.Helper()
+	return publishFactoryAt(t, clock, stations, start, strings.Repeat("a", 40), with...)
+}
+
+func publishFactoryAt(t *testing.T, clock *time.Time, stations map[string]kernel.Station, start, rev string, with ...func(*kernel.Process)) *factory.Factory {
 	t.Helper()
 	f, err := factory.InitOwned(testutil.TempDir(t), "demo", factory.Owner{Name: "bob"})
 	if err != nil {
@@ -93,8 +100,11 @@ func publishFactory(t *testing.T, clock *time.Time, stations map[string]kernel.S
 	proc := kernel.Process{Workflows: map[string]kernel.Flow{"publish": {Name: "publish", Kind: "publish", Prefix: "pub", Version: 1, Start: start, Stations: stations}}}
 	proc.Name, proc.Members = "demo", map[string]kernel.Member{"self": {Origin: "git@github.com:me/app.git", Main: "main"}}
 	proc.Schedules = map[string]kernel.Schedule{"publish": {Workflow: "publish", Every: "1h", Moved: true}}
+	for _, w := range with {
+		w(&proc)
+	}
 	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
-		return proc, strings.Repeat("a", 40), nil
+		return proc, rev, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +114,8 @@ func publishFactory(t *testing.T, clock *time.Time, stations map[string]kernel.S
 func publishRunStations() map[string]kernel.Station {
 	return map[string]kernel.Station{
 		"regression": {Action: "run", Actions: "regression.yml", Next: "publish"},
-		"publish":    {Action: "run", Actions: "release.yml", Next: "update"},
+		"publish":    {Action: "run", Actions: "release.yml", Next: "verify"},
+		"verify":     {Gates: []string{"verify"}, Next: "update"},
 		"update":     {Action: "update", Next: "done"},
 		"done":       {Terminal: true},
 	}
@@ -191,7 +202,7 @@ func TestAC1AC2ThePrimaryDispatchesEachRunOnTheItemsCommitWaitsAndRecordsItAsThe
 	}
 	g.run("release.yml", "Release "+tipCommit, 202, "completed", "success", "[]")
 	s = sweepActions(t, d, f)
-	if it = s.Items[it.ID]; it.Station != "update" {
+	if it = s.Items[it.ID]; it.Station != "verify" {
 		t.Fatalf("AC2: after a passing Release the item is at %s\n%s", it.Station, log.String())
 	}
 	if !strings.Contains(g.calls(), "workflow run release.yml --repo me/app --ref main -f commit="+tipCommit) {
@@ -317,5 +328,186 @@ func TestAC5OnePublishItemIsRaisedForMainsTipWhenMainMovedAndNoneIsOpen(t *testi
 	}
 	if s = sweepActions(t, d, f); len(s.TaskRuns("publish")) != 2 {
 		t.Fatalf("AC5: more than one publish item for one tip: %+v", s.TaskRuns("publish"))
+	}
+}
+
+func verifiedPublish(t *testing.T) (*factory.Factory, *Driver, actionsGH, string, string, *strings.Builder) {
+	t.Helper()
+	control := testutil.TempDir(t)
+	healthy := filepath.Join(testutil.TempDir(t), "healthy")
+	pack := filepath.Join("..", "policy", "packs", "publish")
+	files := map[string]string{
+		"satelle.toml": "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"git@github.com:me/app.git\"\nmain = \"main\"\n" +
+			"[members.self.commands]\nverify = \"sh {scripts}/healthy.sh " + healthy + "\"\n" +
+			"[schedules.publish]\nworkflow = \"publish\"\nevery = \"1h\"\nmoved = true\n",
+		"scripts/healthy.sh": "grep -qx \"$(git rev-parse HEAD)\" \"$1\"\n",
+	}
+	for _, name := range []string{"workflows/publish.toml", "gates.toml"} {
+		b, err := os.ReadFile(filepath.Join(pack, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = string(b)
+	}
+	for name, body := range files {
+		path := filepath.Join(control, ".satelle", name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitIn(t, control, "init", "-q", "-b", "main")
+	gitIn(t, control, "add", ".satelle")
+	gitIn(t, control, "commit", "-q", "-m", "publish pack")
+	tip := gitIn(t, control, "rev-parse", "HEAD")
+	pol, err := policy.Load(control, tip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := factory.InitOwned(testutil.TempDir(t), "demo", factory.Owner{Name: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, 12, 20, 5, 30, 0, 0, time.UTC)
+	f.Clock = func() time.Time { return clock }
+	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) { return pol.Process, tip, nil }); err != nil {
+		t.Fatal(err)
+	}
+	g := newActionsGH(t)
+	log := &strings.Builder{}
+	d := &Driver{Factory: f, Control: control, Log: log, GH: g.bin, ActionsEvery: time.Nanosecond,
+		MainTip: func(string) (string, error) { return tip, nil }}
+	it := onlyPublishItem(t, sweepActions(t, d, f))
+	g.run("regression.yml", "Regression on "+tip, 101, "completed", "success", "[]")
+	sweepActions(t, d, f)
+	g.run("release.yml", "Release "+tip, 202, "completed", "success", "[]")
+	if s := sweepActions(t, d, f); s.Items[it.ID].Station != "verify" {
+		t.Fatalf("AC2: after Regression and Release the item is at %s\n%s", s.Items[it.ID].Station, log.String())
+	}
+	return f, d, g, it.ID, healthy, log
+}
+
+func verifyNow(t *testing.T, d *Driver, f *factory.Factory, id string) *factory.State {
+	t.Helper()
+	s := actionsState(t, f)
+	d.runChecks(context.Background(), f, s.Items[id], gate.ExpectOf(s, id))
+	return actionsState(t, f)
+}
+
+func TestAC2APublishItemPassesRegressionPublishVerifyAndUpdateInThatOrder(t *testing.T) {
+	f, d, _, id, healthy, log := verifiedPublish(t)
+	s := actionsState(t, f)
+	tip := s.Items[id].Revision
+	if err := os.WriteFile(healthy, []byte(tip+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s = verifyNow(t, d, f, id)
+	if it := s.Items[id]; it.Station != "update" || it.Hold != nil {
+		t.Fatalf("AC2: a passing verify leaves the item at %s (hold %+v)\n%s", it.Station, it.Hold, log.String())
+	}
+	reportWorker(t, f, "nuc", "2.2.191", tip)
+	s = sweepActions(t, d, f)
+	it := s.Items[id]
+	if !it.Done || strings.Join(it.Completed, ",") != "regression,publish,verify,update" {
+		t.Fatalf("AC2: the item passed %v and done %v\n%s", it.Completed, it.Done, log.String())
+	}
+	var ops []string
+	for _, e := range s.ItemEvents(id) {
+		if e.Operation == factory.OpUpdateSettled || e.Operation == factory.OpRunConcluded {
+			ops = append(ops, e.Operation)
+		}
+	}
+	if strings.Join(ops, ",") != "run.concluded,run.concluded,fleet.updated" {
+		t.Fatalf("AC4: the ledger records %v", ops)
+	}
+}
+
+func TestAC3AFailingVerifyHoldsTheItemAtVerifyAndUpdateNeverRuns(t *testing.T) {
+	f, d, _, id, healthy, log := verifiedPublish(t)
+	if err := os.WriteFile(healthy, []byte(oldCommit+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := verifyNow(t, d, f, id)
+	it := s.Items[id]
+	if it.Station != "verify" || it.Hold == nil {
+		t.Fatalf("AC3: a failing verify leaves the item at %s (hold %+v)\n%s", it.Station, it.Hold, log.String())
+	}
+	reportWorker(t, f, "nuc", "2.2.191", it.Revision)
+	if s = sweepActions(t, d, f); s.Items[id].Station != "verify" || s.Items[id].Done {
+		t.Fatalf("AC3: update ran after the failing verify: at %s\n%s", s.Items[id].Station, log.String())
+	}
+}
+
+func TestAC1ADispatchIsRecordedBeforeGHRunsSoARestartedPrimaryNeverDispatchesItTwice(t *testing.T) {
+	clock := time.Date(2026, 12, 20, 5, 30, 0, 0, time.UTC)
+	f := publishFactory(t, &clock, publishRunStations(), "regression")
+	g := newActionsGH(t)
+	var log strings.Builder
+	driver := func() *Driver {
+		return &Driver{Factory: f, Control: t.TempDir(), Log: &log, GH: g.bin, ActionsEvery: time.Nanosecond, Clock: func() time.Time { return clock },
+			MainTip: func(string) (string, error) { return tipCommit, nil }}
+	}
+	d := driver()
+	it := onlyPublishItem(t, sweepActions(t, d, f))
+	s := sweepActions(t, d, f)
+	if p := s.Items[it.ID].Dispatched; p == nil || p.Run != 0 || p.Requested == 0 || strings.Count(g.calls(), "workflow run") != 1 {
+		t.Fatalf("AC1: the dispatch is not recorded before its run appears: %+v\n%s", p, g.calls())
+	}
+	restarted := driver()
+	sweepActions(t, restarted, f)
+	if n := strings.Count(g.calls(), "workflow run"); n != 1 {
+		t.Fatalf("AC1: a restarted primary dispatched again: %d dispatches", n)
+	}
+	g.run("regression.yml", "Regression on "+tipCommit, 101, "in_progress", "", "[]")
+	if s = sweepActions(t, restarted, f); s.Items[it.ID].Dispatched == nil || s.Items[it.ID].Dispatched.Run != 101 {
+		t.Fatalf("AC1: the restarted primary did not find the dispatched run: %+v\n%s", s.Items[it.ID].Dispatched, log.String())
+	}
+	if n := strings.Count(g.calls(), "workflow run"); n != 1 {
+		t.Fatalf("AC1: %d dispatches", n)
+	}
+}
+
+func TestAC1ADispatchWhoseRunNeverAppearsIsDispatchedAgainAfterTheWindow(t *testing.T) {
+	clock := time.Date(2026, 12, 20, 5, 30, 0, 0, time.UTC)
+	f := publishFactory(t, &clock, publishRunStations(), "regression")
+	g := newActionsGH(t)
+	var log strings.Builder
+	d := &Driver{Factory: f, Control: t.TempDir(), Log: &log, GH: g.bin, ActionsEvery: time.Nanosecond, DispatchWindow: time.Hour, Clock: func() time.Time { return clock },
+		MainTip: func(string) (string, error) { return tipCommit, nil }}
+	onlyPublishItem(t, sweepActions(t, d, f))
+	sweepActions(t, d, f)
+	sweepActions(t, d, f)
+	if n := strings.Count(g.calls(), "workflow run"); n != 1 {
+		t.Fatalf("AC1: %d dispatches inside the window", n)
+	}
+	clock = clock.Add(2 * time.Hour)
+	sweepActions(t, d, f)
+	if n := strings.Count(g.calls(), "workflow run"); n != 2 {
+		t.Fatalf("AC1: a dispatch whose run never appeared was not dispatched again after the window: %d\n%s", n, log.String())
+	}
+}
+
+func TestAC4AWorkerBehindIsNudgedOnceSoItsUpdateBackoffHolds(t *testing.T) {
+	clock := time.Date(2026, 12, 20, 5, 30, 0, 0, time.UTC)
+	f := publishFactory(t, &clock, map[string]kernel.Station{"update": {Action: "update", Next: "done"}, "done": {Terminal: true}}, "update")
+	var log strings.Builder
+	d := &Driver{Factory: f, Control: t.TempDir(), Log: &log, ActionsEvery: time.Nanosecond,
+		MainTip: func(string) (string, error) { return tipCommit, nil }}
+	s := sweepActions(t, d, f)
+	worker := &Driver{Factory: f, Host: "nuc", Build: Build{Version: "2.2.190", Commit: oldCommit}, Log: &log,
+		SelfUpdate: &SelfUpdate{next: clock.Add(time.Hour)}}
+	worker.runSweepPasses(context.Background(), sweepStep{State: s})
+	if !worker.SelfUpdate.next.IsZero() {
+		t.Fatal("AC4: a worker behind is not nudged to update")
+	}
+	backoff := clock.Add(10 * time.Minute)
+	worker.SelfUpdate.next = backoff
+	for range 3 {
+		worker.runSweepPasses(context.Background(), sweepStep{State: s})
+	}
+	if !worker.SelfUpdate.next.Equal(backoff) || strings.Count(log.String(), "update: ") != 1 {
+		t.Fatalf("AC4: the update's backoff was wiped by later sweeps: next %v\n%s", worker.SelfUpdate.next, log.String())
 	}
 }

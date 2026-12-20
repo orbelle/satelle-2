@@ -297,9 +297,11 @@ publish, and never supersedes a run.
 
 PUBLISHING AS A WORKFLOW: a station with action = "run" and actions = "FILE" (a GitHub Actions workflow of the
 member's github.com origin, such as regression.yml) is the primary's: when an item reaches it, satelle serve
-dispatches the workflow on main with commit set to the item's commit (gh workflow run), records the run
-(run.dispatched), waits for it across sweeps, and records its run id, URL and conclusion as the station's gate
-result. success moves the item to next; any other conclusion holds it there (run-failed) with the failing job
+dispatches the workflow on main with commit set to the item's commit (gh workflow run). It records the dispatch
+in the ledger before gh runs (run.requested, naming the runs already on the commit), so a restarted or new
+primary finds the run it started and never dispatches it twice; a request whose run does not appear within 15
+minutes is dispatched again. It records the run (run.dispatched), waits for it across sweeps, and records its
+conclusion (run.concluded) and its run id, URL and conclusion as the station's gate result. success moves the item to next; any other conclusion holds it there (run-failed) with the failing job
 and step as evidence, and no later station runs. A station with action = "update" waits for every joined worker:
 each worker behind the item's commit updates and reloads at its next pause between sweeps ([driver] update =
 "release"), and reports its version and commit; the item moves on once every live worker reports the item's

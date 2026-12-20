@@ -17,7 +17,10 @@ import (
 	"github.com/orbelle/satelle/v2/policy"
 )
 
-const DefaultActionsEvery = 30 * time.Second
+const (
+	DefaultActionsEvery   = 30 * time.Second
+	DefaultDispatchWindow = 15 * time.Minute
+)
 
 type ActionsLedger interface {
 	RecordDispatch(actor string, r factory.ActionsRun) error
@@ -28,7 +31,8 @@ type ActionsLedger interface {
 type actionsWatch struct {
 	running bool
 	at      time.Time
-	before  map[string][]int64
+	failed  map[string]bool
+	nudged  string
 }
 
 type ghActionsRun struct {
@@ -145,38 +149,54 @@ func (d *Driver) driveRun(ctx context.Context, l ActionsLedger, s *factory.State
 		return
 	}
 	run := factory.ActionsRun{Item: it.ID, Workflow: st.Actions, Repo: repo, Commit: commit}
-	if p := it.Dispatched; p != nil && it.DispatchedAt == it.Station && p.Commit == commit && p.Workflow == st.Actions {
+	p := it.Dispatched
+	if p != nil && (it.DispatchedAt != it.Station || p.Commit != commit || p.Workflow != st.Actions) {
+		p = nil
+	}
+	if p != nil && p.Run > 0 {
 		run.Run, run.URL = p.Run, p.URL
 		d.pollRun(ctx, l, it, run)
 		return
 	}
 	key := it.ID + "\x00" + it.Station + "\x00" + commit
-	d.mu.Lock()
-	before, dispatched := d.actions.before[key]
-	d.mu.Unlock()
-	if !dispatched {
+	var before []int64
+	if p != nil {
+		before = p.Before
+	}
+	if p == nil || d.redispatchDue(key, p) {
 		runs, err := d.commitRuns(ctx, repo, st.Actions, commit)
 		if err != nil {
 			d.logf("actions: %s at %s: the runs of %s are not read, so it is not dispatched: %v", it.ID, it.Station, st.Actions, err)
 			return
 		}
+		before = nil
 		for _, r := range runs {
 			before = append(before, r.DatabaseID)
+		}
+		request := run
+		request.Before = before
+		if d.actionsRefused(it, l.RecordDispatch(driverActor, request)) {
+			return
 		}
 		main := "main"
 		if pol != nil {
 			main = cmp.Or(pol.Members[it.Member].Main, main)
 		}
-		if _, err := d.gh(ctx, "workflow", "run", st.Actions, "--repo", repo, "--ref", main, "-f", "commit="+commit); err != nil {
+		_, err = d.gh(ctx, "workflow", "run", st.Actions, "--repo", repo, "--ref", main, "-f", "commit="+commit)
+		d.mu.Lock()
+		if d.actions.failed == nil {
+			d.actions.failed = map[string]bool{}
+		}
+		if err != nil {
+			d.actions.failed[key] = true
+		} else {
+			delete(d.actions.failed, key)
+		}
+		d.mu.Unlock()
+		if err != nil {
 			d.logf("actions: %s at %s: %s is not dispatched on %s: %v; the next sweep tries again", it.ID, it.Station, st.Actions, short(commit), err)
 			return
 		}
-		d.mu.Lock()
-		if d.actions.before == nil {
-			d.actions.before = map[string][]int64{}
-		}
-		d.actions.before[key] = before
-		d.mu.Unlock()
 		d.logf("actions: %s at %s: dispatched %s on %s for %s", it.ID, it.Station, st.Actions, main, short(commit))
 	}
 	runs, err := d.commitRuns(ctx, repo, st.Actions, commit)
@@ -189,17 +209,21 @@ func (d *Driver) driveRun(ctx context.Context, l ActionsLedger, s *factory.State
 			continue
 		}
 		run.Run, run.URL = r.DatabaseID, r.URL
-		err := l.RecordDispatch(driverActor, run)
-		if d.actionsRefused(it, err) {
+		if d.actionsRefused(it, l.RecordDispatch(driverActor, run)) {
 			return
 		}
-		d.mu.Lock()
-		delete(d.actions.before, key)
-		d.mu.Unlock()
 		d.logf("actions: %s at %s: %s run %d runs %s (%s)", it.ID, it.Station, st.Actions, r.DatabaseID, short(commit), r.URL)
 		d.pollRun(ctx, l, it, run)
 		return
 	}
+}
+
+func (d *Driver) redispatchDue(key string, p *factory.ActionsRun) bool {
+	d.mu.Lock()
+	failed := d.actions.failed[key]
+	d.mu.Unlock()
+	window := cmp.Or(d.DispatchWindow, DefaultDispatchWindow)
+	return failed || d.now().Sub(time.UnixMilli(p.Requested)) > window
 }
 
 func (d *Driver) actionsRefused(it *factory.Item, err error) bool {
@@ -295,13 +319,19 @@ func (d *Driver) updateDue(s *factory.State) {
 	}
 	for _, a := range actionItems(s, "update") {
 		commit := factory.ItemCommit(a.it)
-		if commit != "" && len(factory.WorkersBehind([]factory.WorkerVersion{{Host: d.host(), Version: d.Build.Version, Commit: d.Build.Commit}}, commit)) > 0 {
-			if !u.next.IsZero() {
-				d.logf("update: %s at %s publishes %s and this worker runs %s; it updates and reloads between sweeps", a.it.ID, a.it.Station, short(commit), cmp.Or(d.Build.Version, d.Build.Commit, "an unknown build"))
-			}
-			u.next = time.Time{}
+		if commit == "" || len(factory.WorkersBehind([]factory.WorkerVersion{{Host: d.host(), Version: d.Build.Version, Commit: d.Build.Commit}}, commit)) == 0 {
+			continue
+		}
+		d.mu.Lock()
+		nudged := d.actions.nudged == commit
+		d.actions.nudged = commit
+		d.mu.Unlock()
+		if nudged {
 			return
 		}
+		d.logf("update: %s at %s publishes %s and this worker runs %s; it updates and reloads at its next pause between sweeps", a.it.ID, a.it.Station, short(commit), cmp.Or(d.Build.Version, d.Build.Commit, "an unknown build"))
+		u.next = time.Time{}
+		return
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 
 const (
 	OpRunDispatched = "run.dispatched"
+	OpRunRequested  = "run.requested"
 	OpRunConcluded  = "run.concluded"
 	OpUpdateSettled = "fleet.updated"
 	RunGateKind     = "run"
@@ -23,14 +24,16 @@ const (
 var ErrWorkersBehind = errors.New("not every joined worker reports the published version")
 
 type ActionsRun struct {
-	Item        string `json:"item"`
-	Workflow    string `json:"workflow"`
-	Repo        string `json:"repo,omitempty"`
-	Commit      string `json:"commit"`
-	Run         int64  `json:"run"`
-	URL         string `json:"url,omitempty"`
-	Conclusion  string `json:"conclusion,omitempty"`
-	FailingStep string `json:"failing_step,omitempty"`
+	Item        string  `json:"item"`
+	Workflow    string  `json:"workflow"`
+	Repo        string  `json:"repo,omitempty"`
+	Commit      string  `json:"commit"`
+	Run         int64   `json:"run"`
+	URL         string  `json:"url,omitempty"`
+	Conclusion  string  `json:"conclusion,omitempty"`
+	FailingStep string  `json:"failing_step,omitempty"`
+	Before      []int64 `json:"before,omitempty"`
+	Requested   int64   `json:"requested,omitempty"`
 }
 
 func (r ActionsRun) Passed() bool { return r.Conclusion == RunSuccess }
@@ -83,19 +86,31 @@ func (f *Factory) RecordDispatch(actor string, r ActionsRun) error {
 		if err != nil {
 			return err
 		}
-		if r.Run <= 0 || r.Workflow != st.Actions || r.Commit == "" || r.Commit != ItemCommit(it) {
+		if r.Run < 0 || r.Workflow != st.Actions || r.Commit == "" || r.Commit != ItemCommit(it) {
 			return fmt.Errorf("the dispatch for %s at %s names run %d of %q on %q, not a run of %s on the item's commit %q",
 				r.Item, it.Station, r.Run, r.Workflow, r.Commit, st.Actions, ItemCommit(it))
 		}
-		if d := it.Dispatched; d != nil && it.DispatchedAt == it.Station && d.Commit == r.Commit {
-			if d.Run == r.Run {
-				return errUnchanged
-			}
+		d := it.Dispatched
+		if d != nil && (it.DispatchedAt != it.Station || d.Commit != r.Commit || d.Workflow != r.Workflow) {
+			d = nil
+		}
+		switch {
+		case d != nil && d.Run > 0 && d.Run == r.Run:
+			return errUnchanged
+		case d != nil && d.Run > 0:
 			return fmt.Errorf("%s already dispatched run %d of %s at %s", r.Item, d.Run, d.Workflow, it.Station)
+		case r.Run == 0:
+			r.Requested = f.now().UnixMilli()
+		case d != nil:
+			r.Before, r.Requested = d.Before, d.Requested
 		}
 		r.Conclusion, r.FailingStep = "", ""
 		it.Dispatched, it.DispatchedAt = &r, it.Station
-		s.record(actor, OpRunDispatched, it.ID, it.Station, mustJSON(r))
+		op := OpRunDispatched
+		if r.Run == 0 {
+			op = OpRunRequested
+		}
+		s.record(actor, op, it.ID, it.Station, mustJSON(r))
 		return nil
 	})
 }
@@ -110,9 +125,11 @@ func (f *Factory) RecordRunConcluded(actor string, r ActionsRun) error {
 			return err
 		}
 		d := it.Dispatched
-		if d == nil || it.DispatchedAt != it.Station || d.Run != r.Run || d.Commit != r.Commit || d.Workflow != r.Workflow || r.Conclusion == "" {
+		if d == nil || it.DispatchedAt != it.Station || d.Run <= 0 || d.Run != r.Run || d.Commit != r.Commit || d.Workflow != r.Workflow || r.Conclusion == "" {
 			return fmt.Errorf("%s has not dispatched run %d at %s, or the run has no conclusion", r.Item, r.Run, it.Station)
 		}
+		r.Before, r.Requested = nil, 0
+		s.record(actor, OpRunConcluded, it.ID, it.Station, mustJSON(r))
 		result := "reject"
 		if r.Passed() {
 			result = "pass"
@@ -213,6 +230,7 @@ func (f *Factory) RecordUpdateSettled(actor string, u UpdateSettle) error {
 		if behind := WorkersBehind(workers, commit); len(behind) > 0 {
 			return fmt.Errorf("%w: %s", ErrWorkersBehind, strings.Join(behind, "; "))
 		}
+		s.record(actor, OpUpdateSettled, it.ID, it.Station, mustJSON(map[string]any{"commit": commit, "workers": workers}))
 		gate := CheckResult{Gate: it.Station, Kind: UpdateGateKind, Mode: kernel.Enforce, Result: "pass", Revision: commit,
 			Policy: s.Policy.Revision, Workers: workers}
 		s.record(actor, OpGateResult, it.ID, it.Station, mustJSON(gate))

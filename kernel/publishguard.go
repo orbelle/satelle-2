@@ -60,6 +60,14 @@ func (p Process) publishStations() (dispatch map[string]PublishGuard, update *Pu
 	return dispatch, update
 }
 
+func (p Process) UpdateGuard() (PublishGuard, bool) {
+	_, update := p.publishStations()
+	if update == nil {
+		return PublishGuard{}, false
+	}
+	return *update, true
+}
+
 func operands(args []string, valued map[string]bool) []string {
 	var out []string
 	for i := 0; i < len(args); i++ {
@@ -77,7 +85,8 @@ func operands(args []string, valued map[string]bool) []string {
 
 func satelleProgram(word string) bool {
 	word = strings.Trim(word, `"'`)
-	return path.Base(word) == "satelle" || strings.Contains(word, "SATELLE_BIN")
+	base := path.Base(word)
+	return base == "satelle" || base == "satelle-2" || strings.Contains(word, "SATELLE_BIN")
 }
 
 func (p Process) GuardedPublish(command string) (PublishGuard, bool) {
