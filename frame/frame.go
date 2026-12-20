@@ -335,6 +335,7 @@ type Driver struct {
 	Modified   bool   `json:"modified,omitempty"`
 	Running    bool   `json:"running"`
 	PID        int    `json:"pid,omitempty"`
+	Role       string `json:"role,omitempty"`
 	Started    string `json:"started,omitempty"`
 	Member     string `json:"member,omitempty"`
 	Main       string `json:"main,omitempty"` // the main tip compared
