@@ -425,11 +425,11 @@ func (s *Store) HubAccepts(op string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(s.Timeout, time.Minute))
 	defer cancel()
 	rep, err := c.Info(ctx)
-	if err != nil && rep.Protocol == 0 {
-		return fmt.Errorf("%w: %v", ErrHubUnreachable, err)
-	}
-	if have, needs := max(rep.Commands, 1), hub.Needs(op); have < needs {
+	if have, needs := max(rep.Commands, 1), hub.Needs(op); rep.Protocol != 0 && have < needs {
 		return hub.UpgradeError{Op: op, Protocol: rep.Protocol, Commands: have, Needs: needs, Refusal: fmt.Sprintf("it serves command set %d", have)}
+	}
+	if err != nil || rep.Protocol == 0 {
+		return fmt.Errorf("%w: %v", ErrHubUnreachable, cmp.Or(err, errors.New("it names no protocol")))
 	}
 	return nil
 }

@@ -27,8 +27,13 @@ func (d *Driver) applyPending(pol *policy.Policy) bool {
 		return false
 	}
 	stall, stalled := d.stallOf(p.Seq)
-	if refusal := d.hubRefusesApply(f); refusal != nil {
+	refusal, unread := d.probeHub(f)
+	if refusal != nil {
 		d.stall(p, pol, ApplyStall{Cause: refusal.Error(), Repair: hubUpgradeRepair(refusal), Hub: true})
+		return false
+	}
+	if unread != nil && stalled && stall.Hub {
+		d.logf("policy %s: the pending apply stays stalled: the hub's command set cannot be read: %v", short(p.Revision), unread)
 		return false
 	}
 	if stalled && stall.Hub {
@@ -44,6 +49,12 @@ func (d *Driver) applyPending(pol *policy.Policy) bool {
 	if unaware := s.HostsUnaware(slices.DeleteFunc(touchedGateHosts(pol, s), func(h string) bool { return h == d.host() }), d.Factory.Now().UnixMilli()); len(unaware) != 0 {
 		if !stalled {
 			d.keepWaiting(p, pol, "gate host "+strings.Join(unaware, ", ")+" to report the gate runs it has in flight")
+		}
+		return false
+	}
+	if running := s.HostRunsInFlight(d.Factory.Now().UnixMilli()); len(running) != 0 {
+		if !stalled {
+			d.keepWaiting(p, pol, "the gate runs in flight on gate hosts of "+strings.Join(running, ", "))
 		}
 		return false
 	}
@@ -167,7 +178,7 @@ func (d *Driver) keepWaiting(p *factory.PendingApply, pol *policy.Policy, on str
 }
 
 func (d *Driver) pausedForApply(s *factory.State, it *factory.Item) bool {
-	if !s.Pending.Touches(it.Workflow, it.Station) || d.applyStalled(s.Pending) {
+	if !s.Pending.Touches(it.Workflow, it.Station) || d.applyStalled(s) {
 		return false
 	}
 	d.wait(it, PausedCause(s.Pending, it.Station))
@@ -186,9 +197,18 @@ func cmpOrList(list []string, none string) string {
 }
 
 type ApplyStall struct {
-	Cause  string
-	Repair string
-	Hub    bool
+	Cause    string
+	Repair   string
+	Hub      bool
+	Unraised string
+}
+
+const hubProbeFresh = 30 * time.Second
+
+type hubProbe struct {
+	at      time.Time
+	refusal error
+	read    bool
 }
 
 type AskLedger interface {
@@ -199,15 +219,32 @@ type HubAcceptance interface {
 	HubAccepts(op string) error
 }
 
-func (d *Driver) hubRefusesApply(f Ledger) error {
+func (d *Driver) probeHub(f Ledger) (refusal, unread error) {
 	probe, ok := f.(HubAcceptance)
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	if err := probe.HubAccepts(hub.OpApplyPending); errors.Is(err, hub.ErrHubUpgrade) {
-		return err
+	err := probe.HubAccepts(hub.OpApplyPending)
+	if err != nil && !errors.Is(err, hub.ErrHubUpgrade) {
+		return nil, err
 	}
-	return nil
+	d.mu.Lock()
+	d.hubProbe = hubProbe{at: d.Factory.Now(), refusal: err, read: true}
+	d.mu.Unlock()
+	return err, nil
+}
+
+func (d *Driver) hubRefusal() error {
+	d.mu.Lock()
+	last := d.hubProbe
+	d.mu.Unlock()
+	if last.read && d.Factory.Now().Sub(last.at) < hubProbeFresh {
+		return last.refusal
+	}
+	if refusal, unread := d.probeHub(d.primaryLedger()); unread == nil {
+		return refusal
+	}
+	return last.refusal
 }
 
 func hubUpgradeRepair(err error) string {
@@ -227,22 +264,40 @@ func (d *Driver) stallOf(seq uint64) (ApplyStall, bool) {
 	return st, ok
 }
 
-func (d *Driver) applyStalled(p *factory.PendingApply) bool {
+func (d *Driver) applyStalled(s *factory.State) bool {
+	p := s.Pending
 	if p == nil {
 		return false
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	_, ok := d.stalls[p.Seq]
-	return ok
+	d.mu.Unlock()
+	if ok {
+		return true
+	}
+	if id, onHub := s.ApplyStalledRequestOn(p.Seq); id != "" && !onHub {
+		return true
+	}
+	return d.hubRefusal() != nil
 }
 
-func (d *Driver) pendingApplyWait(p *factory.PendingApply) string {
+func (d *Driver) pendingApplyWait(s *factory.State) string {
+	p := s.Pending
 	d.mu.Lock()
 	st, stalled := d.stalls[p.Seq]
 	d.mu.Unlock()
 	if stalled {
-		return fmt.Sprintf("its policy apply of %s cannot complete: %s; it waits until that clears (repair: %s)", short(p.Revision), st.Cause, st.Repair)
+		wait := fmt.Sprintf("its policy apply of %s cannot complete: %s; it waits until that clears (repair: %s)", short(p.Revision), st.Cause, st.Repair)
+		if st.Unraised != "" {
+			wait += fmt.Sprintf("; the andon request naming it could not be raised: %s", st.Unraised)
+		}
+		return wait
+	}
+	if refusal := d.hubRefusal(); refusal != nil {
+		return fmt.Sprintf("its policy apply of %s cannot complete: %v; it waits until that clears (repair: %s)", short(p.Revision), refusal, hubUpgradeRepair(refusal))
+	}
+	if id, onHub := s.ApplyStalledRequestOn(p.Seq); id != "" && !onHub {
+		return fmt.Sprintf("its policy apply of %s cannot complete, as andon %s names with its repair; it waits until that clears", short(p.Revision), id)
 	}
 	return fmt.Sprintf("its policy apply of %s is pending; the driver applies it once no gate run it changes is in flight", short(p.Revision))
 }
@@ -263,21 +318,47 @@ func (d *Driver) stall(p *factory.PendingApply, pol *policy.Policy, st ApplyStal
 	if d.stalls == nil {
 		d.stalls = map[uint64]ApplyStall{}
 	}
+	st.Unraised = was.Unraised
 	d.stalls[p.Seq] = st
 	d.mu.Unlock()
-	if !known || was != st {
+	if !known || was.Cause != st.Cause || was.Repair != st.Repair {
 		d.logf("policy %s: the pending apply cannot complete (%s); it pauses no gate run and waits until that clears; repair: %s", short(p.Revision), st.Cause, st.Repair)
 	}
-	if id, err := d.raiseApplyStalled(st); err != nil && !known {
-		d.logf("policy %s: andon for the stalled apply could not be raised: %v", short(p.Revision), err)
-	} else if id != "" {
+	id, err := d.raiseApplyStalled(st)
+	unraised := ""
+	if err != nil {
+		unraised = err.Error()
+	}
+	if unraised != st.Unraised {
+		if err != nil {
+			d.logf("policy %s: andon for the stalled apply could not be raised: %v", short(p.Revision), err)
+		}
+		d.mu.Lock()
+		if cur, ok := d.stalls[p.Seq]; ok {
+			cur.Unraised = unraised
+			d.stalls[p.Seq] = cur
+		}
+		d.mu.Unlock()
+	}
+	if id != "" {
 		d.logf("policy %s: andon %s names why the pending apply cannot complete and its repair", short(p.Revision), id)
 	}
 	d.keepWaiting(p, pol, st.Cause)
 }
 
+type ApplyStalledRaiser interface {
+	RaiseApplyStalled(cause, repair string, hub bool) (string, bool, error)
+}
+
 func (d *Driver) raiseApplyStalled(st ApplyStall) (string, error) {
 	f := d.primaryLedger()
+	if r, ok := f.(ApplyStalledRaiser); ok {
+		id, wrote, err := r.RaiseApplyStalled(st.Cause, st.Repair, st.Hub)
+		if !wrote {
+			id = ""
+		}
+		return id, err
+	}
 	l, ok := f.(AskLedger)
 	if !ok {
 		return "", nil
@@ -289,7 +370,7 @@ func (d *Driver) raiseApplyStalled(st ApplyStall) (string, error) {
 	if s.ApplyStalledRequest(s.Pending.Seq) != "" {
 		return "", nil
 	}
-	ask, err := s.ApplyStalledAsk(st.Cause, st.Repair)
+	ask, err := s.ApplyStalledAsk(st.Cause, st.Repair, st.Hub)
 	if err != nil {
 		return "", err
 	}
