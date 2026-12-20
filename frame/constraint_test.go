@@ -240,6 +240,7 @@ func TestAC1AC4AGateOrReviewStationWaitingBeforeItsFirstRunCountsItsCapacityInUs
 	s.Policy.Workflows["delivery"].Stations["review"] = kernel.Station{Gates: []string{"cold"}, Failure: "code", Next: "done"}
 	s.Policy.Gates["cold"] = kernel.Gate{Kind: "judge"}
 	s.Drivers["nuc"].MaxReviewers, s.Drivers["home"].MaxReviewers = 3, 3
+	s.DriverLease = &factory.DriverLease{Host: "home", Until: constraintNow.Add(time.Minute).UnixMilli()}
 	l := constraintLedger{s}
 	l.story("sto_r1", 30)
 	l.event(12, "", factory.OpAdvance, "sto_r1", "review", "{}")
@@ -249,8 +250,8 @@ func TestAC1AC4AGateOrReviewStationWaitingBeforeItsFirstRunCountsItsCapacityInUs
 	l.event(9, "", factory.OpAdvance, "sto_r2", "review", "{}")
 	qs := s.Queues(constraintNow)
 	review := queueOf(t, qs, factory.QueueStation, "review", "")
-	if review.Waiting != 1 || review.MedianSeconds != 9*3600 || review.InUse != 0.04 || review.StationKind != factory.StationReview {
-		t.Errorf("AC1: review on any host ran 6h of 6 live review slots and waits 9h: %+v", review)
+	if review.Waiting != 1 || review.MedianSeconds != 9*3600 || review.InUse != 0.08 || review.StationKind != factory.StationReview || review.RunsOn != "home" {
+		t.Errorf("AC1: review runs on primary home, ran 6h of its 3 review slots and waits 9h: %+v", review)
 	}
 	if home := queueOf(t, qs, factory.QueueStation, "review", "home"); home.InUse != 0.08 {
 		t.Errorf("AC1: review on home ran 6h of its 3 review slots: %+v", home)
@@ -258,6 +259,27 @@ func TestAC1AC4AGateOrReviewStationWaitingBeforeItsFirstRunCountsItsCapacityInUs
 	c := factory.ConstraintOf(qs, s.Hosts(constraintNow.UnixMilli()))
 	if c.Kind != factory.QueueStation || c.Station != "review" || c.Host != "" || c.MedianWaitSeconds != 9*3600 {
 		t.Errorf("AC4: a backed-up review station is not the constraint: %+v", c)
+	}
+}
+
+func TestAC3AStandbyOverItsLimitIsNotTheConstraintForReviewOrGateWorkThatRunsOnThePrimary(t *testing.T) {
+	qs := []factory.Queue{
+		{Kind: factory.QueueStation, Workflow: "delivery", Station: "review", StationKind: factory.StationReview, RunsOn: "home", Waiting: 2, MedianSeconds: 600, Median: "10m", InUse: 0.5},
+		{Kind: factory.QueueStation, Workflow: "delivery", Station: "unit", StationKind: factory.StationGate, RunsOn: "home", Waiting: 1, MedianSeconds: 300, Median: "5m", InUse: 0.5},
+	}
+	home := factory.HostLoad{Host: "home", Primary: true, Pressure: &factory.Pressure{CPU: 10}, PressureLimit: 30}
+	standby := factory.HostLoad{Host: "nuc", MaxParallel: 2, Pressure: &factory.Pressure{CPU: 80}, PressureLimit: 30}
+	if c := factory.ConstraintOf(qs, []factory.HostLoad{home, standby}); c.Kind != factory.QueueStation || c.Station != "review" {
+		t.Errorf("AC3: standby nuc over its limit while only primary review and gate work waits: %+v", c)
+	}
+	home.Pressure.CPU = 70
+	if c := factory.ConstraintOf(qs, []factory.HostLoad{home, standby}); c.Kind != factory.ConstraintHost || c.Host != "home" || c.Waiting != 3 {
+		t.Errorf("AC3: primary home over its limit while review and gate work waits on it: %+v", c)
+	}
+	qs[1].RunsOn = ""
+	home.Pressure.CPU = 10
+	if c := factory.ConstraintOf(qs, []factory.HostLoad{home, standby}); c.Kind != factory.QueueStation {
+		t.Errorf("AC3: a gate with no known runner waits on the primary, not standby nuc: %+v", c)
 	}
 }
 
@@ -308,7 +330,7 @@ func TestAC1AGateStationsCapacityIsItsGateResourcesSlots(t *testing.T) {
 	if nuc := queueOf(t, qs, factory.QueueStation, "unit", "nuc"); nuc.InUse != 0.04 || nuc.StationKind != factory.StationGate {
 		t.Errorf("AC1: unit on nuc ran 2h01m of its 2 go-test slots: %+v", nuc)
 	}
-	if all := queueOf(t, qs, factory.QueueStation, "unit", ""); all.InUse != 0.02 {
-		t.Errorf("AC1: unit on any host ran 2h01m of 2 live hosts' 2 go-test slots: %+v", all)
+	if all := queueOf(t, qs, factory.QueueStation, "unit", ""); all.InUse != 0.04 || all.RunsOn != "nuc" {
+		t.Errorf("AC1: unit runs on one host at a time, last nuc, and ran 2h01m of its 2 go-test slots: %+v", all)
 	}
 }

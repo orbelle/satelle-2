@@ -15,7 +15,10 @@
                                                    with waiting, longest_wait and median_wait of the work waiting
                                                    now, station_kind and in_use_last_day (the share of the last
                                                    day its capacity was in use: a performer station's slots are
-                                                   max_parallel, a review station's max_reviewers and a gate
-                                                   station's its gate resource slots, of the live hosts for any
-                                                   host); constraint: kind host (resource cpu or io, the
+                                                   max_parallel of the live hosts for any host, a review
+                                                   station's max_reviewers and a gate station's its gate
+                                                   resource slots, of the one host that runs it; runs_on names
+                                                   that host for any host: the primary for review, the host
+                                                   that last ran the gates, else the primary, for a gate
+                                                   station); constraint: kind host (resource cpu or io, the
                                                    pressure and its limit), station, gate resource or none (why)

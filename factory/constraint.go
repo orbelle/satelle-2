@@ -26,6 +26,7 @@ type Queue struct {
 	Station        string  `json:"station,omitempty"`
 	Resource       string  `json:"resource,omitempty"`
 	Host           string  `json:"host"`
+	RunsOn         string  `json:"runs_on,omitempty"`
 	StationKind    string  `json:"station_kind,omitempty"`
 	Waiting        int     `json:"waiting"`
 	Longest        string  `json:"longest_wait,omitempty"`
@@ -54,8 +55,10 @@ func (q Queue) WaitsOn(h HostLoad) bool {
 		return true
 	case q.StationKind == StationPerformer:
 		return h.MaxParallel > 0
+	case q.StationKind == StationGate || q.StationKind == StationReview:
+		return q.RunsOn == h.Host || q.RunsOn == "" && h.Primary
 	}
-	return q.StationKind == StationGate || q.StationKind == StationReview
+	return false
 }
 
 func HostName(host string) string {
@@ -128,23 +131,21 @@ func (s *State) liveDrivers(now time.Time) []*DriverReport {
 	return out
 }
 
-func (s *State) hostSlots(host string, now time.Time, slots func(*DriverReport) int) int {
+func (s *State) performerSlots(host string, now time.Time) int {
 	if host != "" {
 		if r := s.Drivers[host]; r != nil {
-			return max(slots(r), 1)
+			return max(r.MaxParallel, 1)
 		}
 		return 1
 	}
 	n := 0
 	for _, r := range s.liveDrivers(now) {
-		n += slots(r)
+		n += r.MaxParallel
 	}
 	return max(n, 1)
 }
 
 func reviewSlots(r *DriverReport) int { return cmp.Or(r.MaxReviewers, kernel.DefaultMaxReviewers) }
-
-func performerSlots(r *DriverReport) int { return r.MaxParallel }
 
 func (s *State) gateStationSlots(workflow, station string) int {
 	slots := 1
@@ -160,18 +161,25 @@ func (s *State) gateStationSlots(workflow, station string) int {
 	return slots
 }
 
+func (s *State) primaryHost(now time.Time) string {
+	if s.DriverLease.Live(now.UnixMilli()) {
+		return s.DriverLease.Host
+	}
+	return ""
+}
+
 func (s *State) stationCapacity(q Queue, now time.Time) int {
 	switch q.StationKind {
 	case StationPerformer:
-		return s.hostSlots(q.Host, now, performerSlots)
+		return s.performerSlots(q.Host, now)
 	case StationReview:
-		return s.hostSlots(q.Host, now, reviewSlots)
-	case StationGate:
-		hosts := 1
-		if q.Host == "" {
-			hosts = max(len(s.liveDrivers(now)), 1)
+		host := cmp.Or(q.Host, q.RunsOn)
+		if r := s.Drivers[host]; host != "" && r != nil {
+			return max(reviewSlots(r), 1)
 		}
-		return s.gateStationSlots(q.Workflow, q.Station) * hosts
+		return kernel.DefaultMaxReviewers
+	case StationGate:
+		return s.gateStationSlots(q.Workflow, q.Station)
 	}
 	return 1
 }
@@ -297,6 +305,15 @@ func (s *State) Queues(now time.Time) []Queue {
 		}
 		get(queueKey{QueueStation, r.workflow, r.station, "", ""}).busy += d
 	}
+	lastRunHost := map[[2]string]string{}
+	lastRunAt := map[[2]string]time.Time{}
+	for _, r := range runs {
+		k := [2]string{r.workflow, r.station}
+		if r.host != "" && !r.to.Before(lastRunAt[k]) {
+			lastRunHost[k], lastRunAt[k] = r.host, r.to
+		}
+	}
+	primary := s.primaryHost(now)
 	var out []Queue
 	for _, k := range slices.SortedFunc(maps.Keys(at), func(a, b queueKey) int {
 		return cmp.Or(cmp.Compare(a.kind, b.kind), cmp.Compare(a.workflow, b.workflow), cmp.Compare(a.station, b.station),
@@ -309,6 +326,14 @@ func (s *State) Queues(now time.Time) []Queue {
 		capacity := max(q.capacity, 1)
 		if q.Kind == QueueStation {
 			q.StationKind = cmp.Or(s.stationKind(q.Workflow, q.Station), q.StationKind)
+			if q.Host == "" {
+				switch q.StationKind {
+				case StationReview:
+					q.RunsOn = primary
+				case StationGate:
+					q.RunsOn = cmp.Or(lastRunHost[[2]string{q.Workflow, q.Station}], primary)
+				}
+			}
 			capacity = s.stationCapacity(*q, now)
 		}
 		q.InUse = round2(min(q.busy/(InUseWindow.Seconds()*float64(capacity)), 1))
