@@ -39,8 +39,10 @@ type DriverClaim struct {
 	Epoch   uint64        `json:"epoch,omitempty"`
 	Report  *DriverStatus `json:"report,omitempty"`
 
-	MaxParallel *int `json:"max_parallel,omitempty"`
-	Ready       bool `json:"ready,omitempty"`
+	MaxParallel   *int      `json:"max_parallel,omitempty"`
+	Ready         bool      `json:"ready,omitempty"`
+	Pressure      *Pressure `json:"pressure,omitempty"`
+	PressureLimit float64   `json:"pressure_limit,omitempty"`
 }
 
 const DriverStatusEvery = time.Minute

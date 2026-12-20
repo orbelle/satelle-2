@@ -72,7 +72,7 @@ func (d *Driver) reportDue(s *factory.State) (time.Time, bool) {
 	return time.UnixMilli(r.At).Add(factory.HostReportEvery), true
 }
 
-func (d *Driver) report(s *factory.State, limit int, ready bool, now int64) {
+func (d *Driver) report(s *factory.State, limit int, pressureLimit float64, ready bool, now int64) {
 	if !d.reports() {
 		return
 	}
@@ -82,6 +82,7 @@ func (d *Driver) report(s *factory.State, limit int, ready bool, now int64) {
 	}
 	c := d.leaseClaim(0)
 	c.MaxParallel, c.Ready = &limit, ready
+	c.Pressure, c.PressureLimit = ReadPressure(d.pressureDir()), pressureLimit
 	err := d.Factory.ReportDriver(driverActor, c)
 	if err != nil && d.noteHub(err) {
 		return

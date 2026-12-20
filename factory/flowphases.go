@@ -129,6 +129,21 @@ type flowVisit struct {
 	checked  bool
 	reviewed bool
 	selected time.Time
+	host     string
+	leasedAt time.Time
+	spans    []span
+}
+
+type span struct {
+	host     string
+	from, to time.Time
+}
+
+func (v *flowVisit) unlease(at time.Time) {
+	if v.leased && !v.leasedAt.IsZero() {
+		v.spans = append(v.spans, span{v.host, v.leasedAt, at})
+	}
+	v.leasedAt = time.Time{}
 }
 
 func (v flowVisit) dwell() time.Duration { return max(v.to.Sub(v.from), 0) }
@@ -141,7 +156,8 @@ func (v *flowVisit) idleUntil(at time.Time) {
 }
 
 func (v *flowVisit) close(at time.Time) {
-	v.to, v.open = at, false
+	v.unlease(at)
+	v.to, v.open, v.leased = at, false, false
 	v.idleUntil(at)
 }
 
@@ -210,6 +226,9 @@ func (s *State) foldVisits(it *Item, events []Event, selects []time.Time, now ti
 				}
 				batch[r.Gate] = true
 				out[len(out)-1].checked = true
+				if e.Host != "" {
+					out[len(out)-1].host = e.Host
+				}
 				if r.Kind == "judge" || r.Kind == "approval" {
 					out[len(out)-1].reviewed = true
 					reviewMS = max(reviewMS, r.MS)
@@ -232,16 +251,19 @@ func (s *State) foldVisits(it *Item, events []Event, selects []time.Time, now ti
 			if v := last(); v != nil && !v.leased {
 				v.idleUntil(at)
 				v.claimed, v.leased = true, true
+				v.host, v.leasedAt = claimHost(e), at
 			}
 		case OpLapse, OpRelease, OpHold, OpPark:
 			flush()
 			if v := last(); v != nil && v.leased {
+				v.unlease(at)
 				v.leased = false
 				v.idleFrom = at
 			}
 		case OpPresent:
 			flush()
 			if v := last(); v != nil {
+				v.unlease(at)
 				v.leased = false
 				v.idleUntil(at)
 			}
@@ -255,6 +277,9 @@ func (s *State) foldVisits(it *Item, events []Event, selects []time.Time, now ti
 	flush()
 	if v := last(); v != nil {
 		v.to = now
+		if v.leased && !v.leasedAt.IsZero() {
+			v.spans = append(v.spans, span{v.host, v.leasedAt, now})
+		}
 	}
 	for i := range out {
 		v := &out[i]

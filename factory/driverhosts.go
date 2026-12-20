@@ -16,19 +16,48 @@ const (
 )
 
 type DriverReport struct {
-	Host        string
-	Holder      string
-	MaxParallel int
-	Ready       bool `json:",omitempty"`
-	At          int64
+	Host          string
+	Holder        string
+	MaxParallel   int
+	Ready         bool      `json:",omitempty"`
+	Pressure      *Pressure `json:",omitempty"`
+	PressureLimit float64   `json:",omitempty"`
+	At            int64
+}
+
+type Pressure struct {
+	CPU float64 `json:"cpu"`
+	IO  float64 `json:"io"`
 }
 
 type HostLoad struct {
-	Host        string `json:"host"`
-	Running     int    `json:"running"`
-	MaxParallel int    `json:"max_parallel"`
-	Primary     bool   `json:"primary,omitempty"`
-	Ready       bool   `json:"ready,omitempty"`
+	Host          string    `json:"host"`
+	Running       int       `json:"running"`
+	MaxParallel   int       `json:"max_parallel"`
+	Primary       bool      `json:"primary,omitempty"`
+	Ready         bool      `json:"ready,omitempty"`
+	Pressure      *Pressure `json:"pressure,omitempty"`
+	PressureLimit float64   `json:"pressure_limit,omitempty"`
+	Reported      string    `json:"reported,omitempty"`
+}
+
+const (
+	ResourceCPU = "cpu"
+	ResourceIO  = "io"
+)
+
+func (h HostLoad) OverLimit() (string, float64, bool) {
+	p := h.Pressure
+	if p == nil || h.PressureLimit <= 0 {
+		return "", 0, false
+	}
+	switch {
+	case p.CPU > h.PressureLimit && p.CPU-h.PressureLimit >= p.IO-h.PressureLimit:
+		return ResourceCPU, p.CPU, true
+	case p.IO > h.PressureLimit:
+		return ResourceIO, p.IO, true
+	}
+	return "", 0, false
 }
 
 func (h HostLoad) Free() bool { return h.Running < h.MaxParallel }
@@ -67,7 +96,8 @@ func (s *State) Hosts(now int64) []HostLoad {
 			continue
 		}
 		out = append(out, HostLoad{Host: host, MaxParallel: r.MaxParallel, Ready: r.Ready,
-			Primary: s.DriverLease.Live(now) && s.DriverLease.Host == host})
+			Primary:  s.DriverLease.Live(now) && s.DriverLease.Host == host,
+			Pressure: r.Pressure, PressureLimit: r.PressureLimit, Reported: time.UnixMilli(r.At).UTC().Format(time.RFC3339)})
 	}
 	for _, it := range s.Items {
 		if !it.HoldsPerformerSlot(now) {
@@ -98,13 +128,22 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		if limit < 0 {
 			return fmt.Errorf("driver.report of host %s names max_parallel %d, not zero or more", c.Host, limit)
 		}
-		r := &DriverReport{Host: c.Host, Holder: actor, MaxParallel: limit, Ready: c.Ready, At: f.now().UnixMilli()}
+		if c.PressureLimit < 0 || c.PressureLimit > 100 {
+			return fmt.Errorf("driver.report of host %s names pressure_limit %g, not a percentage from 0 to 100", c.Host, c.PressureLimit)
+		}
+		r := &DriverReport{Host: c.Host, Holder: actor, MaxParallel: limit, Ready: c.Ready, Pressure: c.Pressure, PressureLimit: c.PressureLimit, At: f.now().UnixMilli()}
 		if s.Drivers == nil {
 			s.Drivers = map[string]*DriverReport{}
 		}
 		s.Drivers[c.Host] = r
-		s.record(actor, OpDriverReport, DriverLeaseSubject, "", mustJSON(map[string]any{
-			"host": c.Host, "max_parallel": limit, "ready": c.Ready}))
+		ev := map[string]any{"host": c.Host, "max_parallel": limit, "ready": c.Ready}
+		if c.Pressure != nil {
+			ev["pressure"] = c.Pressure
+		}
+		if c.PressureLimit > 0 {
+			ev["pressure_limit"] = c.PressureLimit
+		}
+		s.record(actor, OpDriverReport, DriverLeaseSubject, "", mustJSON(ev))
 		return nil
 	})
 }

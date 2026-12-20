@@ -64,6 +64,8 @@ and re-executes in place without stopping a running session; without the key it 
 [driver] max_parallel in host.local.toml lowers the policy's max_parallel for that host only (0 starts no agent
 session there; as primary it still runs gates, reviews and the train); a value above the policy's is refused by
 satelle validate and satelle serve, naming both. satelle status lists each host's sessions against its own limit.
+[driver] pressure_limit in host.local.toml sets that host's CPU and IO pressure limit (percent, PSI some avg60) in
+place of the policy's [driver] pressure_limit; satelle status names a host over it as the constraint.
 satelle update names each satelle serve running on this host and the step that moves it onto the updated binary; a
 serve started from that binary reloads onto it by itself (satelle help release, A PUBLISHED RELEASE AND THE DRIVER).
 

@@ -4,7 +4,11 @@
                                                    stale items, flakes and substrate bytes); lists
                                                    active and held release candidates below the stories. A primary
                                                    line names the driver lease's holder: host, epoch, principal and
-                                                   build (--json: primary). A driver
+                                                   build (--json: primary). A constraint line names the one place
+                                                   that limits throughput: a host whose CPU or IO pressure is over
+                                                   [driver] pressure_limit while work waits on it, else the station
+                                                   or gate resource, and its host, with the longest median wait
+                                                   whose capacity was in use in the last day, else none. A driver
                                                    line under the header shows the build satelle serve runs on this
                                                    host (version, commit, build kind release or dev, running or not,
                                                    from .satelle/runtime/driver.json), how many releases it is behind

@@ -171,8 +171,9 @@ type Driver struct {
 	// compare with the build the driver runs. Unset, the member whose
 	// checkout on this host holds the build's commit (or that the last
 	// landed release candidate landed on) is compared.
-	Member    string `toml:"member" json:",omitempty"`
-	ApplyWait string `toml:"apply_wait" json:",omitempty"`
+	Member        string  `toml:"member" json:",omitempty"`
+	ApplyWait     string  `toml:"apply_wait" json:",omitempty"`
+	PressureLimit float64 `toml:"pressure_limit" json:",omitempty"`
 	// Health is the health window of a binary reload (a Go duration,
 	// default DefaultHealth): the re-executed build must complete three
 	// sweeps that reach the hub within it, or it exits with status 75 and

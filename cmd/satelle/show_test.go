@@ -307,3 +307,15 @@ func TestShowJSONEvidenceFromFrameCitedAC2(t *testing.T) {
 		t.Fatalf("AC2: show --json evidence %v", out.Evidence)
 	}
 }
+
+func TestAC6ShowGivesTheWaitApartFromTheWorkAtEachStation(t *testing.T) {
+	v := frame.Item{ID: "sto_x", Kind: "story", Title: "X", StationTimes: []factory.StationSplit{
+		{Station: "code", Kind: factory.StationPerformer, Visits: 2, WaitLabel: "waiting for a slot", WorkLabel: "agent", Waited: "14m", WaitSeconds: 840, Worked: "1h2m", WorkSeconds: 3720},
+		{Station: "unit", Kind: factory.StationGate, Visits: 1, WaitLabel: "waiting for the gate", WorkLabel: "gate", Waited: "1h1m", WaitSeconds: 3660, Worked: "3m", WorkSeconds: 180}}}
+	var b bytes.Buffer
+	writeShow(&b, v)
+	want := "time at stations:\n  code: waited 14m (waiting for a slot), worked 1h2m (agent), 2 visits\n  unit: waited 1h1m (waiting for the gate), worked 3m (gate), 1 visit\n"
+	if !strings.Contains(b.String(), want) {
+		t.Fatalf("AC6: show prints\n%s", b.String())
+	}
+}

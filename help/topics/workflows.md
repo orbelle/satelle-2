@@ -105,7 +105,10 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       checks naming it: the first named host that is live runs a station's suite and records its results, with that
       host as their origin; the primary and hosts not named run none while one is live, the primary records a wait
       naming them while none is, and runs the suite itself once none has been live for a minute, the result's
-      fallback saying why; no gate_hosts: the primary runs every gate; satelle help gates, SLOTS)
+      fallback saying why; no gate_hosts: the primary runs every gate; satelle help gates, SLOTS),
+      pressure_limit = 30 (the CPU or IO pressure, Linux PSI some avg60 in percent, above which a host is the
+      factory's constraint while work waits on it; each satelle serve reports its pressure and limit with its host
+      report; 0 or no key: no limit; validate errors outside 0 to 100; a host's host.local.toml can set its own)
     [flow] open_limit = 50 (the factory's limit on open work; a positive integer, validate errors at
       flow.open_limit on zero, a negative or a non-integer value; no [flow] table or no key: no limit, there is no
       default). It bounds the unstarted backlog: the stories not yet started, those in the inbox (unconfirmed

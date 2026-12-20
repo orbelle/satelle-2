@@ -64,6 +64,8 @@ type Frame struct {
 	Warnings   []Warning             `json:"warnings,omitempty"`
 	Checks     []factory.CheckRun    `json:"checks,omitempty"`
 	Stopped    *factory.StoppedSpell `json:"stopped,omitempty"`
+	Queues     []factory.Queue       `json:"queues,omitempty"`
+	Constraint *factory.Constraint   `json:"constraint,omitempty"`
 	Sections   map[string]any        `json:"-"`
 }
 
@@ -541,7 +543,10 @@ func Build(s *factory.State, set Settings) Frame {
 		Primary:     PrimaryOf(s, set.Now),
 		Hosts:       s.Hosts(set.Now.UnixMilli()),
 		Stopped:     StoppedOf(s, set.Now),
+		Queues:      s.Queues(set.Now),
 	}
+	constraint := factory.ConstraintOf(f.Queues, f.Hosts)
+	f.Constraint = &constraint
 	claims := map[string]factory.Event{}
 	refusals := map[string]int{}
 	mine := map[string]bool{}

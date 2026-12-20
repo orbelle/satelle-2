@@ -149,7 +149,7 @@ func TestAC1AC2AC4AStandbySweepsAgainWhenItsDriverReportFallsDue(t *testing.T) {
 		t.Fatalf("a standby that has not reported wakes at %v, before its primary's lease ends", unreported)
 	}
 	before := time.Now()
-	d.report(s, 4, true, f.Now().UnixMilli())
+	d.report(s, 4, 0, true, f.Now().UnixMilli())
 	after := time.Now()
 	s, err = f.Snapshot()
 	if err != nil {
@@ -173,7 +173,7 @@ func TestAC1AC2AC4ServeOnceRecordsNoDriverReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.report(s, 4, true, f.Now().UnixMilli())
+	d.report(s, 4, 0, true, f.Now().UnixMilli())
 	if s, err = f.Snapshot(); err != nil {
 		t.Fatal(err)
 	}
