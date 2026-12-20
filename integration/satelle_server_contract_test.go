@@ -58,9 +58,8 @@ func TestBinaryImportBoundary(t *testing.T) {
 // the server as a scratch image with the builder's CA
 // roots, running as 10001:10001 with ENTRYPOINT ["/satelle-server", "serve"],
 // stamped by scripts/build-satelle-server.sh with the release version of its
-// commit. satelle-2-infra's
-// scripts/build-image.sh builds the hosted image from it; no workflow here
-// builds or pushes it (TestNoImageWorkflow). The root Dockerfile is pinned by
+// commit. The deploy job of release.yml builds the hosted image from it at
+// each release commit (TestNoImageWorkflow). The root Dockerfile is pinned by
 // TestNoFlyConfigInRepo.
 func TestSatelleServerImageContract(t *testing.T) {
 	t.Parallel()
