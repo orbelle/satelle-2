@@ -38,6 +38,7 @@ type Metrics struct {
 	commit     *histogram
 	stateBytes atomic.Int64
 	polls      atomic.Int64
+	mismatches atomic.Int64
 }
 
 func New(logger *log.Logger, debug bool, slow, warn time.Duration) *Metrics {
@@ -58,6 +59,10 @@ func (m *Metrics) SetStateBytes(n int64) {
 		m.stateBytes.Store(n)
 	}
 }
+
+// SetAuditMismatches is the count of commits the ledger's whole-state
+// audit refused; above zero is a kernel bug to alert on.
+func (m *Metrics) SetAuditMismatches(n int64) { m.mismatches.Store(n) }
 
 func (m *Metrics) route(route string) (string, *histogram) {
 	m.mu.Lock()
@@ -111,6 +116,9 @@ func (m *Metrics) Write(w io.Writer) {
 	fmt.Fprintln(w, "# HELP satelle_ledger_state_bytes Size of the folded state at the head, as last loaded or committed.")
 	fmt.Fprintln(w, "# TYPE satelle_ledger_state_bytes gauge")
 	fmt.Fprintf(w, "satelle_ledger_state_bytes %d\n", m.stateBytes.Load())
+	fmt.Fprintln(w, "# HELP satelle_ledger_audit_mismatches_total Commits the sampled whole-state audit refused: an item written without its transaction naming or marking it. Alert above zero.")
+	fmt.Fprintln(w, "# TYPE satelle_ledger_audit_mismatches_total counter")
+	fmt.Fprintf(w, "satelle_ledger_audit_mismatches_total %d\n", m.mismatches.Load())
 	fmt.Fprintln(w, "# HELP satelle_long_polls_open Long polls (GET /v1/events with wait) open now.")
 	fmt.Fprintln(w, "# TYPE satelle_long_polls_open gauge")
 	fmt.Fprintf(w, "satelle_long_polls_open %d\n", m.polls.Load())

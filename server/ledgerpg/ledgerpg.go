@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -153,12 +154,28 @@ type DB struct {
 	logf func(format string, args ...any)
 	// quiet commits without pg_notify (tests: a missed notice).
 	quiet bool
-	// audit checks every commit's whole state, every item re-encoded
-	// against its manifest entry, as well as the items the transaction
-	// touched (tests: a write the transaction did not name or mark is
-	// refused). A commit otherwise costs the items it changed, not the state.
-	audit bool
+	// audit is how often a commit also checks its whole state, every item
+	// re-encoded against its manifest entry, besides the items its
+	// transaction touched: one commit in audit (0: never, 1: every commit).
+	// A commit that fails it is refused, logged and counted
+	// (Store.AuditMismatches), and the next command reloads: a write the
+	// transaction did not name or mark is never silent. A commit otherwise
+	// costs the items it changed, not the state.
+	audit int
 }
+
+// DefaultAudit is the audit every database starts with: every commit in a
+// test binary, one commit in 200 otherwise.
+func DefaultAudit() int {
+	if testing.Testing() {
+		return 1
+	}
+	return 200
+}
+
+// SetAudit sets how often a commit checks its whole state: one commit in
+// every (0: never, 1: every commit). Set it before the stores commit.
+func (db *DB) SetAudit(every int) { db.audit = max(every, 0) }
 
 // Open connects to the database at connURL and applies the ledger schema
 // migrations it lacks, in one transaction under the advisory lock the
@@ -175,7 +192,7 @@ func Open(ctx context.Context, connURL string, logf func(format string, args ...
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	db := &DB{url: connURL, logf: logf}
+	db := &DB{url: connURL, logf: logf, audit: DefaultAudit()}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, db.fail("cannot connect to Postgres", err)
@@ -192,7 +209,7 @@ func Open(ctx context.Context, connURL string, logf func(format string, args ...
 		return nil, db.fail("cannot migrate the ledger schema", err)
 	}
 	db.pool = pool
-	if err := db.splitHeads(c); err != nil {
+	if err := db.splitHeads(ctx); err != nil {
 		pool.Close()
 		return nil, db.fail("cannot move the ledger's states into item rows", err)
 	}
@@ -295,11 +312,24 @@ type Store struct {
 	stateBytes atomic.Int64
 	sizes      stateSizes
 	lastWrite  atomic.Int64 // bytes of state (header and item rows) the last commit wrote
+	commits    atomic.Int64 // commits checked, counting toward the next audit
+	mismatches atomic.Int64 // commits the whole-state audit refused
 
 	expiries expiryCache
 }
 
 func (s *Store) StateBytes() int64 { return s.stateBytes.Load() }
+
+// AuditMismatches counts the commits this process's whole-state audit
+// refused: an item written without its transaction naming or marking it.
+// Anything above zero is a kernel bug to alert on.
+func (s *Store) AuditMismatches() int64 { return s.mismatches.Load() }
+
+// audited reports whether this commit is one the whole-state audit checks.
+func (s *Store) audited() bool {
+	every := int64(s.db.audit)
+	return every > 0 && s.commits.Add(1)%every == 0
+}
 
 // Store is the ledger of factory id; "" for a factory its first commit
 // creates.
@@ -627,8 +657,11 @@ func (s *Store) Commit(expected factory.Head, events []factory.Event, state *fac
 
 func (s *Store) commitThen(expected factory.Head, events []factory.Event, state *factory.State, then func(context.Context, pgx.Tx, string) error) error {
 	rows, err := factory.EncodeRows(expected, events, state)
-	if err == nil && s.db.audit && !rows.All {
-		_, err = factory.EncodeCommit(expected, events, state)
+	if err == nil && !rows.All && s.audited() {
+		if _, err = factory.EncodeCommit(expected, events, state); err != nil {
+			s.mismatches.Add(1)
+			err = fmt.Errorf("the whole-state audit: %w", err)
+		}
 	}
 	if err != nil {
 		command := "no event"

@@ -1,6 +1,7 @@
 package ledgerpg
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -51,7 +52,9 @@ const itemsMigration = `CREATE TABLE hub_items (
 // splitHeads moves every head row that still holds its whole state into
 // the header and hub_items, each factory in its own transaction under its
 // commit lock: the first start of a build with item rows.
-func (db *DB) splitHeads(c context.Context) error {
+func (db *DB) splitHeads(ctx context.Context) error {
+	c, cancel := context.WithTimeout(ctx, opTimeout)
+	defer cancel()
 	rows, err := db.pool.Query(c, `SELECT factory FROM hub_heads WHERE length(state) > 0 ORDER BY factory`)
 	if err != nil {
 		return err
@@ -61,11 +64,15 @@ func (db *DB) splitHeads(c context.Context) error {
 		return err
 	}
 	for _, id := range ids {
-		tx, err := db.pool.Begin(c)
-		if err != nil {
-			return err
-		}
+		// Each factory has its own time: one slow move does not stop the
+		// others, or the server's start, within one operation's timeout.
 		n, err := func() (int, error) {
+			c, cancel := context.WithTimeout(ctx, opTimeout)
+			defer cancel()
+			tx, err := db.pool.Begin(c)
+			if err != nil {
+				return 0, err
+			}
 			defer tx.Rollback(c)
 			if _, err := tx.Exec(c, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, lockFactory, id); err != nil {
 				return 0, err
@@ -102,11 +109,11 @@ func splitHead(c context.Context, tx pgx.Tx, id string) (int, error) {
 	if len(whole) == 0 {
 		return -1, nil
 	}
-	var st factory.State
-	if err := json.Unmarshal(whole, &st); err != nil {
+	st, err := decodeWhole(whole)
+	if err != nil {
 		return 0, fmt.Errorf("%w: %v", errUnreadable, err)
 	}
-	rows, err := factory.SplitState(&st)
+	rows, err := factory.SplitState(st)
 	if err != nil {
 		return 0, fmt.Errorf("%w: %v", errUnreadable, err)
 	}
@@ -117,6 +124,18 @@ func splitHead(c context.Context, tx pgx.Tx, id string) (int, error) {
 		return 0, err
 	}
 	return len(rows.Items), nil
+}
+
+// decodeWhole decodes a whole state as the head row of an earlier layout
+// holds it, strictly, as that layout's load did.
+func decodeWhole(whole []byte) (*factory.State, error) {
+	dec := json.NewDecoder(bytes.NewReader(whole))
+	dec.DisallowUnknownFields()
+	var st factory.State
+	if err := dec.Decode(&st); err != nil {
+		return nil, err
+	}
+	return &st, nil
 }
 
 // queueItems queues the writes of rows' items: every item of the state
@@ -174,12 +193,12 @@ func (s *Store) loadRows(c context.Context, id string) (factory.Head, *factory.S
 		return factory.Head{}, nil, s.db.fail("load the head of "+id, err)
 	}
 	if len(whole) > 0 {
-		var st factory.State
-		if err := json.Unmarshal(whole, &st); err != nil {
+		st, err := decodeWhole(whole)
+		if err != nil {
 			return factory.Head{}, nil, altered("the state at head %d: %v", head.Seq, err)
 		}
 		s.stateBytes.Store(s.sizes.reset(len(whole), nil))
-		return head, &st, nil
+		return head, st, nil
 	}
 	rows, err := tx.Query(c, `SELECT item, body, digest, stub FROM hub_items WHERE factory = $1`, id)
 	if err != nil {

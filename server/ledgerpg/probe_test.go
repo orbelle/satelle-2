@@ -99,12 +99,11 @@ func TestACommitRefusedForASealThatDoesNotMatchIsLogged(t *testing.T) {
 	}
 }
 
-// The whole-state check runs in the store's audit mode: a commit otherwise
-// checks and writes only the items its transaction touched (story
-// sto_01d454b7), so an unmarked write is caught by the audits in tests.
+// The whole-state check is the store's audit, on for every commit in tests
+// and sampled in production: a commit otherwise checks and writes only the
+// items its transaction touched (story sto_01d454b7).
 func TestAMissedTouchIsRefusedLoggedAndReloadedWithoutStoringAStaleManifest(t *testing.T) {
 	db, logged := loggedDB(t)
-	db.audit = true
 	store, f := initFactory(t, db)
 	counted := &countingStore{Store: store}
 	hosted := &factory.Factory{Store: factory.NewCachedLedger(counted), Dir: f.Dir}
@@ -145,7 +144,6 @@ func TestAMissedTouchIsRefusedLoggedAndReloadedWithoutStoringAStaleManifest(t *t
 
 func TestARefusedCommandThatSwappedUnmarkedItemsIsRefusedAtTheNextCommitAndReloaded(t *testing.T) {
 	db, _ := newDB(t)
-	db.audit = true
 	store, f := initFactory(t, db)
 	counted := &countingStore{Store: store}
 	hosted := &factory.Factory{Store: factory.NewCachedLedger(counted), Dir: f.Dir}

@@ -514,7 +514,7 @@ func sealedChange(s *State, events []Event, before, core []byte) (*State, error)
 	next.Events = nil
 	next.Integrity, s.manifestIDs = sealSorted(HeadOf(s.Events).Hash, header, s.Manifest, s.manifestIDs)
 	next.manifestIDs = s.manifestIDs
-	next.vouch = &vouch{touched: touched, integrity: next.Integrity}
+	next.vouch = &vouch{touched: touched, integrity: next.Integrity, header: header}
 	return &next, nil
 }
 

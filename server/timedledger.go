@@ -37,6 +37,7 @@ func (t *timedLedger) Commit(expected factory.Head, events []factory.Event, stat
 	err := t.Store.Commit(expected, events, state)
 	t.metrics.ObserveCommit(stop())
 	t.metrics.SetStateBytes(t.Store.StateBytes())
+	t.metrics.SetAuditMismatches(t.Store.AuditMismatches())
 	return err
 }
 
@@ -45,5 +46,6 @@ func (t *timedLedger) CommitCommand(hub string, r factory.CommandRequest, first 
 	err := t.Store.CommitCommand(hub, r, first, expected, events, state)
 	t.metrics.ObserveCommit(stop())
 	t.metrics.SetStateBytes(t.Store.StateBytes())
+	t.metrics.SetAuditMismatches(t.Store.AuditMismatches())
 	return err
 }

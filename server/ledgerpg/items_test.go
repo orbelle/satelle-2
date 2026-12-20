@@ -195,6 +195,7 @@ func seedItems(t *testing.T, store *Store, f *factory.Factory, n int) []string {
 func measureCommands(t *testing.T, n int, cpu func(func()) time.Duration) commandCost {
 	t.Helper()
 	db, _ := newDB(t)
+	db.SetAudit(0) // the cost of a commit, not of the sampled whole-state audit
 	store, f := initFactory(t, db)
 	ids := seedItems(t, store, f, n)
 	c := context.Background()

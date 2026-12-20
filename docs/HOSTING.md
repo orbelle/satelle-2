@@ -627,8 +627,11 @@ volume for the record of the factory:
   verified on load), `hub_events` (one row per event, primary key
   `(factory, seq)`, `UNIQUE (factory, prev_hash)` and `UNIQUE (factory,
   hash)`, with the canonical event bytes), `hub_heads` (one row per factory:
-  the head sequence and hash, and the sealed state at that head, as
-  `state.json` holds it beside the events) and `hub_blobs` (the blob index:
+  the head sequence and hash, and the sealed state's header at that head:
+  the state without its items and manifest), `hub_items` (one row per item
+  of the state at the head: its stored JSON and its manifest entry, the item
+  and stub digests; a commit writes the items it changed, not the state,
+  since ledger schema version 5) and `hub_blobs` (the blob index:
   one row of factory, SHA-256 and size per blob a factory uploaded; see
   "Blobs in a bucket"). The migrations are recorded in
   `ledger_migrations` and applied under the same advisory lock as the
@@ -662,6 +665,14 @@ volume for the record of the factory:
   fails verification when a machine loads the factory: satelle-server still
   starts, logs the failure, and the factory refuses every read and write,
   saying to run `satelle doctor --fix` against it.
+- **Whole-state audit.** A commit checks and writes the items its
+  transaction touched; one commit in `SATELLE_SERVER_LEDGER_AUDIT_EVERY`
+  (default 200; `0` never, `1` every commit) also re-encodes every item
+  against its manifest entry. A commit that fails it (an item written without
+  an event naming it or a mark, a kernel bug) is refused and logged with the
+  item, the next command reloads the state from the database, and
+  `satelle_ledger_audit_mismatches_total` counts it: alert on any value above
+  zero.
 - **Long polls across machines.** After each commit the append is announced
   with `pg_notify` on channel `satelle_ledger` (payload: factory, first and
   last sequence, a wake-up, never data). Each machine holds one listening
@@ -801,6 +812,29 @@ rotating and placing them is a person's act (SPEC 21, What needs a person).
   events on `/data` without data loss. **Do not** roll back the `/data` volume
   for a binary-only rollback; restoring an older volume snapshot diverges and
   quarantines every replica.
+
+#### Release with ledger schema version 5 (item rows, sto_01d454b7)
+
+This release changes the ledger schema in a way an image rollback alone
+cannot undo:
+
+- **Back up first.** Take a Postgres backup (a snapshot or `pg_dump` of the
+  database) immediately before the deploy.
+- **Deploy with no overlap.** Stop the old machine before the new one starts
+  (immediate replace; never blue-green, rolling or canary). At its first start
+  the new build moves every factory's state from `hub_heads.state` into
+  `hub_heads.header` and `hub_items`, and the state column is then empty: an
+  old process still running finds no state at its next load and refuses the
+  factory until it is replaced. No data is damaged either way.
+- **Rollback.** An older image refuses to start on schema version 5. To roll
+  back: stop every server on the database, run the new image's
+  `satelle-server ledger-rejoin` with `SATELLE_SERVER_DATABASE_URL` set (it
+  joins each head's header and item rows back into `hub_heads.state` after
+  verifying them against the head's seal, restores the version 4 trigger,
+  drops `hub_items` and `hub_heads.header` and removes migration row 5, in
+  one transaction), then deploy the previous image. A later start of this
+  release moves the states into rows again. If `ledger-rejoin` refuses a
+  factory as altered, restore the backup instead.
 
 ---
 
