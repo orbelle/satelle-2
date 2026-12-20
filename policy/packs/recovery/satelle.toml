@@ -1,0 +1,15 @@
+# EXAMPLE FILE, not an installation target: pack.toml files lists what the pack
+# installs, and this file is not among them. Merge what you need into your own
+# .satelle/satelle.toml by hand.
+# Member commands: the recovery stations name test and vet, which the member a
+# recovery story concerns declares. In a factory, declare them under that member
+# (members.<name>), beside the pr command the present station runs.
+name = "example"
+mode = "observe"
+[members.self]
+origin = "git@github.com:me/my-repo.git"
+main = "main"
+[members.self.commands]
+test = "go test -count=1 ./..."
+vet = "go vet ./..."
+pr = "sh {scripts}/pr.sh"

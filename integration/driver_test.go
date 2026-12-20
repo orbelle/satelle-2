@@ -36,6 +36,15 @@ const fakeAgent = `#!/bin/sh
 set -e
 dir=%s
 export FAKE_AGENT_DIR="$dir"
+if [ -n "${SATELLE_RECOVERY:-}" ]; then
+	printf '%%s' "$1" > "$dir/recovery-prompt-$SATELLE_SESSION.txt"
+	env | grep '^SATELLE_' | sort > "$dir/recovery-env-$SATELLE_SESSION"
+	"$SATELLE_BIN" serve --recovery "$SATELLE_RECOVERY" > "$dir/recovery-serve-$SATELLE_SESSION" 2>&1 || echo "exit $?" >> "$dir/recovery-serve-$SATELLE_SESSION"
+	echo "recovered $SATELLE_RECOVERY" >> "recovered-$SATELLE_RECOVERY.txt"
+	git add "recovered-$SATELLE_RECOVERY.txt"
+	git -c user.name=Fixture -c user.email=fixture@example.com -c commit.gpgsign=false commit -q -m "recover $SATELLE_RECOVERY"
+	exit 0
+fi
 # What the session was given (login-06 AC5, AC6): its environment, its
 # arguments, and the bearer file it names with that file's mode.
 env > "$dir/env-$SATELLE_ITEM-$SATELLE_EPOCH"

@@ -9,7 +9,7 @@ const approvedFunc = `approved() {
 	if [ -n "$ap_f" ] && [ -f "$ap_f" ]; then ap_p=$(cat "$ap_f"); fi
 	echo APPROVED
 	case "$ap_p" in
-	*"You are the approver"*)
+	*"An approval is APPROVED"*)
 		ap_e=$(printf '%s\n' "$ap_p" | sed -n 's/^Check \([^:]*\): pass .*/gate:\1/p' | head -n 1)
 		[ -n "$ap_e" ] || ap_e=$(printf '%s\n' "$ap_p" | sed -n 's|^+++ b/\(.*\)$|\1:1|p' | head -n 1)
 		printf '%s\n' "$ap_p" | sed -n '/^Frozen criteria/,/^Diff /p' | sed -n 's/^\(AC[0-9][0-9]*\): .*/\1/p' |
@@ -25,7 +25,7 @@ func withApproved(script string) string {
 
 func approvedFor(prompt string) []byte {
 	out := "APPROVED\n"
-	if !strings.Contains(prompt, "You are the approver") {
+	if !strings.Contains(prompt, "An approval is APPROVED") {
 		return []byte(out)
 	}
 	evidence := ""

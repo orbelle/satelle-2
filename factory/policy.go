@@ -112,20 +112,22 @@ func (p *AppliedPolicy) workflowFor(kind, member, category, named string) (strin
 			return "", fmt.Errorf("workflow %q is not declared in the applied policy %s", named, short(p.Revision))
 		case f.Kind != kind:
 			return "", fmt.Errorf("workflow %q carries kind %q, not %q", named, f.Kind, kind)
+		case f.Recovery:
+			return "", fmt.Errorf("workflow %q is a recovery workflow: only satelle serve --recovery runs a story through it", named)
 		}
 		return named, p.runnable(member, named)
 	}
 	if r := p.Routes[member][category]; category != "" && r != "" {
-		if f, ok := p.Workflows[r]; ok && f.Kind == kind {
+		if f, ok := p.Workflows[r]; ok && f.Kind == kind && !f.Recovery {
 			return r, p.runnable(member, r)
 		}
 	}
-	if d := p.Members[member]; d != "" && p.Workflows[d].Kind == kind {
+	if d := p.Members[member]; d != "" && p.Workflows[d].Kind == kind && !p.Workflows[d].Recovery {
 		return d, p.runnable(member, d)
 	}
 	var of []string
 	for _, name := range slices.Sorted(maps.Keys(p.Workflows)) {
-		if p.Workflows[name].Kind == kind {
+		if p.Workflows[name].Kind == kind && !p.Workflows[name].Recovery {
 			of = append(of, name)
 		}
 	}
@@ -578,7 +580,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		}
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
 			Kinds: kinds, Members: members, Origins: origins, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
-			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc), Families: agentFamilies(proc)}
+			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc), Families: agentFamilies(proc), Schedules: proc.Schedules}
 		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
 		s.Policy.Jidoka.Correction = proc.Jidoka.Correction

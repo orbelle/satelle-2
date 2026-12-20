@@ -74,8 +74,38 @@ jobs:
         timeout-minutes: 40
         run: go test -count=1 -timeout 35m ./...
 
+  load:
+    needs: nightly
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    outputs:
+      record: ${{ steps.load.outputs.record }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Server load test at production scale, once on the commit
+        id: load
+        env:
+          SERVER_LOAD_RECORD: ${{ runner.temp }}/server-load.json
+        run: |
+          set -u
+          status=0
+          go test -tags serverload -count=1 -timeout 45m -run '^TestAC1AC2AC4ServerLoadAtProductionScale$' ./integration || status=$?
+          if [ -s "$SERVER_LOAD_RECORD" ]; then
+            jq -r '.breaches[] | "::error title=Server load limit broken::" + .' "$SERVER_LOAD_RECORD"
+            echo "record=$(jq -c . "$SERVER_LOAD_RECORD")" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$status"
+
   release:
-    needs: [nightly, test]
+    needs: [nightly, test, load]
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -113,8 +143,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.build.outputs.tag }}
           NIGHTLY: ${{ needs.nightly.outputs.notes }}
+          LOAD: ${{ needs.load.outputs.record }}
         run: |
           set -eu
+          printf '%s\n' "$LOAD" | jq . > server-load.json
+          LOAD_NOTES=$(jq -r .notes server-load.json)
           latest=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
           mark=--latest
           if [ -n "$latest" ] && [ "$(printf '%s\n%s\n' "$latest" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; then
@@ -130,5 +163,7 @@ jobs:
 
           Update an installed release: \`satelle update\`. Pin this release: \`satelle update --to ${TAG#v}\` or \`curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/install.sh | SATELLE_VERSION=${TAG#v} sh\`
 
+          $LOAD_NOTES The full record is server-load.json.
+
           $NIGHTLY" \
-            dist-release/*
+            dist-release/* server-load.json
