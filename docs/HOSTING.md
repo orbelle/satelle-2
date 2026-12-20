@@ -271,11 +271,13 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   `orbelle/satelle-2` and tag it with the commit SHA and, if you like, the
   version.
 - **Version:** `satelle-hub.version` in `.version` holds the line
-  (`MAJOR.MINOR`); the hub image stamps `MAJOR.MINOR.0-dev` as
-  `main.Version`, while `make build`, published releases and the server
-  image stamp `MAJOR.MINOR.N` (docs/RUN.md, Version numbering). The server
-  has no version line of its own: it is the release version of the commit
-  it is built from.
+  (`MAJOR.MINOR`). The sign-in-mode hub image (`satelle-hub.Dockerfile`, by
+  `scripts/build-satelle-hub.sh`), the server image
+  (`satelle-server.Dockerfile`, by `scripts/build-satelle-server.sh`),
+  `make build` and published releases stamp `MAJOR.MINOR.N`, the release
+  version of the commit they are built from (docs/RUN.md, Version
+  numbering). Only the token-file hub image built from the root
+  `Dockerfile` stamps `MAJOR.MINOR.0-dev` as `main.Version`.
 - **Build:** static Linux binary (`CGO_ENABLED=0`) in a `scratch` image.
 - **Server image (hosted, sign-in mode):** built from `satelle-server.Dockerfile`
   (also `scratch`, plus the builder's CA roots at

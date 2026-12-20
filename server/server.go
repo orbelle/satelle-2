@@ -435,7 +435,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 			}
 		} else if err := hub.Empty(cfg.Data); err != nil {
 			return nil, fmt.Errorf("%s holds no ledger and is not an empty volume: %w", cfg.Data, err)
-		} else if cfg.OwnerEmail == "" || cfg.OwnerPrincipal == "" {
+		} else if needOwner && (cfg.OwnerEmail == "" || cfg.OwnerPrincipal == "") {
 			return nil, errors.New("an empty database and volume await their owner: set SATELLE_SERVER_OWNER_EMAIL and SATELLE_SERVER_OWNER_PRINCIPAL")
 		}
 	case held:

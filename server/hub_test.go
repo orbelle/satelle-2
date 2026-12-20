@@ -7,12 +7,15 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/server"
 	"github.com/orbelle/satelle/v2/server/auth"
 	"github.com/orbelle/satelle/v2/web/assets"
@@ -203,5 +206,71 @@ func TestAC4WorkersSyncCommandAndClaimThroughTheHubWithTheServerStopped(t *testi
 	}
 	if _, err := driver.Command(ctx, hub.Command{Op: factory.OpDriverRelease, Epoch: claimed.Result.DriverLease.Epoch, Driver: &factory.DriverClaim{Host: "nuc-driver"}}); err != nil {
 		t.Errorf("AC4: driver release through satelle-hub with satelle-server stopped: %v", err)
+	}
+}
+
+func TestAC1AC2AC4HubOnItsOwnVolumeServesTheFactoryLedgerInTheServersDatabase(t *testing.T) {
+	u := pgtest.Schema(t)
+	e := newEnv(t, emptyVolume(t), withDatabase(u))
+	t.Cleanup(func() { e.srv.Close() })
+	hubData := emptyVolume(t)
+	onHubVolume := withDatabase(u, func(c *server.Config) { c.Data = hubData })
+
+	fresh, err := server.NewHub(server.Config{Data: hubData, BaseURL: e.ts.URL, DatabaseURL: u, Log: log.New(io.Discard, "", 0)})
+	if err != nil {
+		t.Fatalf("AC1: satelle-hub refuses an empty database and volume without owner settings: %v", err)
+	}
+	if !fresh.AwaitingOwner() {
+		t.Error("AC1: satelle-hub on an empty database does not await the owner")
+	}
+	fresh.Close()
+
+	signIn, _ := e.accessToken(bob)
+	if _, err := e.client(signIn).Init(t.Context(), "press"); err != nil {
+		t.Fatalf("init through satelle-server: %v\n%s", err, e.logs.String())
+	}
+	id := e.srv.Ledger.ID()
+	grant := hub.Command{Op: "principal.add", Item: "driver", Grant: &kernel.Principal{Roles: []string{factory.DriverRole}}}
+	if _, err := e.client(signIn).Command(t.Context(), grant); err != nil {
+		t.Fatalf("grant driver: %v", err)
+	}
+	driverToken := e.deviceToken("driver")
+
+	h := e.startHub(onHubVolume)
+	if h.srv.Ledger == nil || h.srv.Ledger.ID() != id || h.srv.AwaitingOwner() {
+		t.Fatalf("AC2: satelle-hub on its own volume does not serve factory %s from the database: %v", id, h.srv.Ledger)
+	}
+	if _, err := os.Lstat(filepath.Join(hubData, "authority")); !os.IsNotExist(err) {
+		t.Fatalf("AC2: satelle-hub keeps a ledger on its volume: %v", err)
+	}
+
+	e.ts.Close()
+	if err := e.srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for token, want := range map[string]string{signIn: "bob", driverToken: "driver"} {
+		rep, err := h.client(token).Snapshot(ctx)
+		if err != nil || rep.Principal != want || rep.State == nil {
+			t.Fatalf("AC2, AC4: satelle-hub with satelle-server stopped refused the token issued to %s: %v %q", want, err, rep.Principal)
+		}
+	}
+	driver := h.client(driverToken)
+	events, err := driver.Events(ctx, 0, 0)
+	if err != nil || len(events.Events) == 0 {
+		t.Fatalf("AC4: sync through satelle-hub from the database with satelle-server stopped: %v", err)
+	}
+	claimed, err := driver.Command(ctx, hub.Command{Op: factory.OpDriverClaim, Driver: &factory.DriverClaim{Host: "nuc-driver"}})
+	if err != nil || claimed.Result == nil || claimed.Result.DriverLease == nil {
+		t.Fatalf("AC4: claim through satelle-hub into the database with satelle-server stopped: %v", err)
+	}
+	var head uint64
+	query(t, u, `SELECT seq FROM hub_heads`, &head)
+	if head != claimed.Position.Head.Seq {
+		t.Errorf("AC4: the claim is not committed to the database: head %d, reply at %d", head, claimed.Position.Head.Seq)
+	}
+	worker := hub.Command{Op: "principal.add", Item: "worker", Grant: &kernel.Principal{Roles: []string{"worker"}}}
+	if _, err := h.client(signIn).Command(ctx, worker); err != nil {
+		t.Errorf("AC4: a command through satelle-hub with satelle-server stopped: %v", err)
 	}
 }
