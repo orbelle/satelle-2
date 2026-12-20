@@ -154,7 +154,7 @@ func TestAC2StatusJSONShowsEachHostsLastReportedPressure(t *testing.T) {
 	}
 	for _, h := range hosts {
 		want := map[string]factory.Pressure{"nuc": {CPU: 12.5, IO: 3.25}, "home": {CPU: 4, IO: 1}}[h.Host]
-		if h.Pressure == nil || *h.Pressure != want || h.PressureLimit != 30 || h.Reported != "2026-12-20T12:00:00Z" {
+		if h.Pressure == nil || *h.Pressure != want || h.PressureLimit != 30 {
 			t.Errorf("AC2: host %s: %+v", h.Host, h)
 		}
 	}

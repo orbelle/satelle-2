@@ -38,7 +38,6 @@ type HostLoad struct {
 	Ready         bool      `json:"ready,omitempty"`
 	Pressure      *Pressure `json:"pressure,omitempty"`
 	PressureLimit float64   `json:"pressure_limit,omitempty"`
-	Reported      string    `json:"reported,omitempty"`
 }
 
 const (
@@ -97,7 +96,7 @@ func (s *State) Hosts(now int64) []HostLoad {
 		}
 		out = append(out, HostLoad{Host: host, MaxParallel: r.MaxParallel, Ready: r.Ready,
 			Primary:  s.DriverLease.Live(now) && s.DriverLease.Host == host,
-			Pressure: r.Pressure, PressureLimit: r.PressureLimit, Reported: time.UnixMilli(r.At).UTC().Format(time.RFC3339)})
+			Pressure: r.Pressure, PressureLimit: r.PressureLimit})
 	}
 	for _, it := range s.Items {
 		if !it.HoldsPerformerSlot(now) {
