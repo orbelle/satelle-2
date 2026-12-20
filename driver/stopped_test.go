@@ -706,3 +706,43 @@ func TestAC1AC4TheDriverReReportsOnlyWhenASpellStartsGetsItsRequestOrEnds(t *tes
 		t.Fatal("AC1: the spell's reason never changed, so routine updates went untested")
 	}
 }
+
+func TestAC1AJoinedDriverHoldingItsLeaseStopsTheFactoryWhenItsSessionCommandsTimeOutWhileReadsAnswer(t *testing.T) {
+	f := ownerRequestsFactory(t)
+	timeout := fmt.Errorf("%w: %w", hub.ErrUnreachable, context.DeadlineExceeded)
+	d, clock, log := stoppedDriver(t, f, func() error { return nil })
+	d.AtEpoch = func(n uint64) Ledger { return f.AtDriverEpoch(n) }
+	d.Tick = time.Hour
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.lead(s) {
+		t.Fatalf("the driver did not claim its lease\n%s", log)
+	}
+	start := clock.now()
+	var shown time.Time
+	for clock.now().Sub(start) < StoppedHubSilence+time.Minute && shown.IsZero() {
+		if ok, err := d.reachable(context.Background()); !ok || err != nil {
+			t.Fatalf("AC1: a hub whose reads answer is unreachable: %v", err)
+		}
+		s, err := f.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !d.lead(s) {
+			t.Fatal("AC1: a driver whose lease is fresh stopped leading")
+		}
+		if clock.now().Sub(start)%(30*time.Second) == 0 {
+			d.noteHub(timeout)
+		}
+		d.watchStopped()
+		if sp := StoppedSpellIn(d.runtime()); sp != nil && slices.Contains(sp.Causes, factory.StoppedHubSilent) {
+			shown = clock.now()
+		}
+		clock.pass(5 * time.Second)
+	}
+	if shown.IsZero() || shown.Sub(start) > StoppedHubSilence+15*time.Second {
+		t.Fatalf("AC1: session commands timing out under a held lease while reads answer showed no stop within %s (shown at %s)\n%s", StoppedHubSilence+15*time.Second, shown.Sub(start), log)
+	}
+}

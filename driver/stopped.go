@@ -108,7 +108,10 @@ func (d *Driver) hubProbed(took time.Duration) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.alarm.answering {
-		d.alarm.failing, d.alarm.probing = time.Time{}, time.Time{}
+		d.alarm.probing = time.Time{}
+		if !d.commandsProveHub() {
+			d.alarm.failing = time.Time{}
+		}
 	}
 	d.alarm.answering = true
 	d.alarm.latencies = append(d.alarm.latencies, latencySample{now, took})
@@ -123,6 +126,10 @@ func (d *Driver) hubProbeTimedOut(took time.Duration) {
 	if d.alarm.probing.IsZero() {
 		d.alarm.probing = now
 	}
+}
+
+func (d *Driver) commandsProveHub() bool {
+	return d.AtEpoch != nil && !d.Once
 }
 
 func (d *Driver) hubReplied(err error, took time.Duration) {
