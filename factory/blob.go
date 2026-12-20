@@ -61,7 +61,7 @@ func (f *Factory) Blob(sum string) ([]byte, error) {
 		return nil, fmt.Errorf("blob %s: %w", sum, err)
 	}
 	if BlobDigest(data) != sum {
-		return nil, fmt.Errorf("blob %s: digest mismatch", sum)
+		return nil, fmt.Errorf("blob %s: %w", sum, blobstore.ErrMismatch)
 	}
 	return data, nil
 }

@@ -24,7 +24,7 @@ func TestAC2TheHeaderIsFactoryPolicyHubPrimaryHostsAndOpenWork(t *testing.T) {
 		{"hub", "ok"},
 		{"primary", "nuc epoch 3 (driver, build 2.2.123 abcdef1, until 2026-12-19T13:00:00Z)"},
 		{"hosts", "nuc 2/4 sessions (primary), laptop 0/1 sessions"},
-		{"open work", "12 of 20 ([flow] open_limit), below the limit"},
+		{"open work", "12 of 20 not started ([flow] open_limit), below the limit"},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("AC2: header\n%q\nwant\n%q", got, want)

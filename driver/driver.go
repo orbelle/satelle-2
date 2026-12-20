@@ -165,6 +165,7 @@ type Driver struct {
 	heldBack      bool
 	balancing     string
 	reportRefused string
+	alarm         alarm
 	policyWaiting string
 	passesOnce    sync.Once
 	passes        []func(context.Context, sweepStep)
@@ -484,6 +485,7 @@ func (d *Driver) id() string {
 // cannot work yet (a wait). It does not wait for the sessions it starts.
 func (d *Driver) Sweep(ctx context.Context) error {
 	err := d.sweep(ctx)
+	d.watchStopped()
 	if revoked := d.revocation(); revoked != nil {
 		return revoked
 	}
@@ -685,10 +687,14 @@ func (d *Driver) sweep(ctx context.Context) error {
 		_, presented := s.PresentedRevision(it.ID)
 		judged := judgeStation(&pol.Process, st)
 		checked := presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == ""
-		if !primary && !judged && checked && len(st.Outputs) == 0 && d.runsGatesHere(pol, s, st, f.Now()) {
+		if !primary && !judged && checked && len(st.Outputs) == 0 && d.runsHostChecks(pol, s, d.Factory.Blob, it, st, f.Now()) {
 			d.gateHostChecks(ctx, s, blockers, it, st)
 		}
 		if !primary && (presented || !st.Performed() || !st.Worktree || len(st.Outputs) > 0) {
+			continue
+		}
+		if cause := d.unreadRecords(s, it, st); cause != "" {
+			d.wait(it, cause)
 			continue
 		}
 		switch {
@@ -1807,6 +1813,7 @@ func (d *Driver) offlineExpiry(ctx context.Context, proc *process, k *keeper, lf
 	k.stop()
 	st := proc.terminate(ctx)
 	d.strand(lf.Item, lf.Epoch)
+	d.noteExpired(lf.Item)
 	d.logf("%s: lease epoch %d reached its cached expiry while the hub is unreachable; stopped session %s through its launcher (%s) and kept its worktree %s until the hub answers",
 		lf.Item, lf.Epoch, name, st, lf.Worktree)
 }

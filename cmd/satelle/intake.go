@@ -96,6 +96,8 @@ func storySubmit(ctx context.Context, dir, project, actor, path, superseding, fo
 	printInboxOutcome(r.Item)
 	switch {
 	case r.Item == nil:
+	case r.Item.AwaitsConfirmation() && r.Item.Unconfirmed.PersonOnly():
+		fmt.Fprintf(os.Stderr, "%s waits unconfirmed in the inbox for a person: %s\n", r.ID, r.Item.Unconfirmed.OverLimit)
 	case r.Item.AwaitsConfirmation() && r.Item.ParkedInInbox():
 		fmt.Fprintf(os.Stderr, "%s parked and unconfirmed in the inbox: raising never queues a story; satelle story confirm %s confirms it and satelle unpark %s releases it\n", r.ID, r.ID, r.ID)
 	case r.Item.AwaitsConfirmation():
