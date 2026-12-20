@@ -78,6 +78,11 @@ func trainRepo(t *testing.T, min int, land string) *trainFixture {
 // extra files in the control repository.
 func trainRepoWith(t *testing.T, min int, land, commands string, edit func(string) string, extra map[string]string) *trainFixture {
 	t.Helper()
+	return trainRepoWithMember(t, min, land, "", commands, edit, extra)
+}
+
+func trainRepoWithMember(t *testing.T, min int, land, member, commands string, edit func(string) string, extra map[string]string) *trainFixture {
+	t.Helper()
 	// The fixture identity is the process's (TestMain); the train runs in
 	// process under the test's own gate slots, so the test may run in parallel.
 	x := &trainFixture{t: t, root: testutil.TempDir(t), log: &strings.Builder{}, slots: t.TempDir()}
@@ -97,8 +102,8 @@ func trainRepoWith(t *testing.T, min int, land, commands string, edit func(strin
 	files := map[string]string{
 		".satelle/scripts/publish.sh": string(publish),
 		".satelle/.gitignore":         "runtime/\n*.local.toml\n",
-		".satelle/satelle.toml": fmt.Sprintf("name = \"app\"\nmode = \"observe\"\n[members.self]\norigin = %q\nmain = \"main\"\n"+
-			"[members.self.commands]\nintegration = \"sh check.sh\"\nland = %q\n%s", x.origin, land, commands),
+		".satelle/satelle.toml": fmt.Sprintf("name = \"app\"\nmode = \"observe\"\n[members.self]\norigin = %q\nmain = \"main\"\n%s"+
+			"[members.self.commands]\nintegration = \"sh check.sh\"\nland = %q\n%s", x.origin, member, land, commands),
 		".satelle/gates.toml":              "[gates]\nintegration = { kind = \"check\", command = \"integration\", timeout = \"5m\", mode = \"enforce\" }\n",
 		".satelle/workflows/delivery.toml": "name = \"delivery\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"code\"\n[stations]\ncode = { role = \"developer\", task = \"code\", worktree = true, next = \"approved\" }\napproved = { wait = \"candidate\", next = \"done\" }\ndone = { terminal = true }\n",
 		".satelle/workflows/release.toml":  strings.Replace(withoutPublish(t, string(release)), "min = 1", fmt.Sprintf("min = %d", min), 1),

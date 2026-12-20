@@ -87,6 +87,7 @@ func (p Process) declarations() Diagnostics {
 		m := p.Members[name]
 		out = append(out, diagnoseMemberChecks(name, m)...)
 		out = append(out, diagnoseMemberNeeds(name, m)...)
+		out = append(out, diagnoseMemberEnv(name, m)...)
 		if m.DefaultWorkflow == "" {
 			continue
 		}
@@ -504,6 +505,26 @@ func diagnoseMemberNeeds(name string, m Member) []Diagnostic {
 				"no host can look it up on its PATH, so no host can be found to claim this member's stories", "name each program once, such as flyctl, or its absolute path"))
 		}
 		seen[program] = true
+	}
+	return out
+}
+
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func diagnoseMemberEnv(name string, m Member) []Diagnostic {
+	var out []Diagnostic
+	for _, key := range names(m.Env) {
+		loc := "members." + name + ".env." + key
+		switch {
+		case !envName.MatchString(key):
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("%q is not an environment variable name", key),
+				"the member's commands cannot be given it", "name it with letters, digits and underscores, not starting with a digit"))
+		case strings.HasPrefix(key, "SATELLE_"), key == "GIT_DIR", key == "GIT_WORK_TREE":
+			out = append(out, diagnostic(repoFile, loc, fmt.Sprintf("%s is set by Satelle, not by a member", key),
+				"Satelle sets or removes it for every land and post-land command", "choose another name"))
+		case strings.ContainsRune(m.Env[key], 0):
+			out = append(out, diagnostic(repoFile, loc, "the value holds a NUL byte", "no process environment can carry it", "remove the NUL byte"))
+		}
 	}
 	return out
 }

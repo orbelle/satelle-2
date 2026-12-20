@@ -730,3 +730,17 @@ func TestAC4SyncSaysAPersonMaySeedFromAMachineSignedInByTheirOwnDeviceGrant(t *t
 		}
 	}
 }
+
+func TestAC1AC2AC4HelpDocumentsThePostLandCheckoutEnvironmentTailAndNeeds(t *testing.T) {
+	topic, ok := Lookup("release")
+	if !ok {
+		t.Fatal("no release topic")
+	}
+	flat := strings.Join(strings.Fields(topic.Body), " ")
+	for _, want := range []string{"detached checkout of the member at the landed revision", "SATELLE_CHECKOUT", "[members.X.env]",
+		"its last 20 lines in the step's why", "does not run it: the candidate waits at the station (cause programs)"} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("satelle help release lacks %q", want)
+		}
+	}
+}
