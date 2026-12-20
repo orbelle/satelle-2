@@ -1,0 +1,2 @@
+# BDD: behaviour first
+A story states one behaviour as given, when, then, with acceptance criteria each named by its ID. Write the test that shows a criterion before the code that meets it, and name the criterion in the test. Criteria are frozen once raised: change one only by a superseding story. A story is done only when every criterion is shown on the landed revision. No agent reviews its own work.
