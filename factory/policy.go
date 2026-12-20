@@ -585,7 +585,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
 		s.Policy.Jidoka.Correction = proc.Jidoka.Correction
 		s.Policy.OpenLimit = proc.OpenLimit()
-		s.Policy.FlowWindow, s.Policy.StaleAge = proc.FlowWindow(), proc.StaleAge()
+		s.Policy.FlowWindow, s.Policy.StaleAge, s.Policy.StaleAfter = proc.FlowWindow(), proc.StaleAge(), proc.StaleAfter()
 		s.Policy.FlowLimits = proc.FlowLimits()
 		if k := proc.KaizenSettings(); k.Skill != "" {
 			s.Policy.Kaizen = &k

@@ -122,6 +122,13 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       backlog or in progress longer than this is listed stale by satelle status and satelle tui with its recovery);
       each a positive duration (d, h or m), validate errors at flow.window or flow.stale_age otherwise; no key: no
       velocity window and nothing is listed stale, there is no default.
+      stale_after = "30d" (a story unconfirmed in the inbox, or queued unstarted at its workflow's start station,
+      longer than this since it was raised, confirmed, placed or last kept is listed by satelle status --attention
+      with its age, and the driver raises one decision request to the owner listing them: its keep option runs
+      satelle story stale keep for every story listed, its archive option satelle story stale archive, which
+      cancels them; one such request is open at a time). A positive duration, validate errors at flow.stale_after
+      otherwise; no key: nothing is listed or raised. The request needs a requests.toml policy with role owner
+      and mode decision (or person); without one the stories are still listed.
       [flow.limits] lead_time = "1d", [flow.limits.wait] code = "2h" and [flow.limits.rounds] code = 4 (the
       factory's limits on one story: its lead time from leaving the workflow's start station, the waiting of its
       current visit to a station, and its visits to a station; durations d, h or m, rounds a positive integer, each

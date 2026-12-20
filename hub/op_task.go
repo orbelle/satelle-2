@@ -19,7 +19,7 @@ var _ = RegisterOp(Op{Name: factory.OpTaskDue, Apply: func(c Command, f factory.
 }})
 
 func (c Command) unfencedDriverAct() error {
-	if c.Op == factory.OpTaskDue && c.DriverEpoch == 0 {
+	if (c.Op == factory.OpTaskDue || c.Op == factory.OpStaleBacklog) && c.DriverEpoch == 0 {
 		return fmt.Errorf("%w (%w): %s is the driver's act and names no driver epoch", factory.ErrFenced, factory.ErrDriverFenced, c.Op)
 	}
 	return nil
