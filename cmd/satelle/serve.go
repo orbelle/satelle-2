@@ -112,8 +112,11 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	if err != nil {
 		return err
 	}
+	if err := hostLimitRefused(dir, control, host.Driver); err != nil {
+		return err
+	}
 	if local, err := policy.LoadLocal(control); err == nil && local.Hub != "" {
-		return serveJoined(ctx, dir, control, local.HubSettings, *once, *tick)
+		return serveJoined(ctx, dir, control, local.HubSettings, host.Driver, *once, *tick)
 	}
 	f, err := factory.Open(dir)
 	if err != nil {
@@ -131,6 +134,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	}
 	d := &driver.Driver{Factory: f, Control: control, Bin: bin, Origin: gitOrigin(control),
 		Log: os.Stdout, Tick: *tick, Build: buildInfo(), AtEpoch: func(n uint64) driver.Ledger { return f.AtDriverEpoch(n) }, Once: *once}
+	d.HostDriver = host.Driver
 	appliesPending(d, control)
 	if !*once {
 		// [driver] reload decides, between sweeps, whether this process
@@ -278,7 +282,7 @@ func removeOwnPidFile(pidfile string) {
 // claims as the driver principal of its credential for each agent it
 // selects, and each session it launches holds only that lease's
 // credential, minted from the driver principal's device grant.
-func serveJoined(ctx context.Context, dir, control string, settings policy.HubSettings, once bool, tick time.Duration) error {
+func serveJoined(ctx context.Context, dir, control string, settings policy.HubSettings, host policy.HostDriver, once bool, tick time.Duration) error {
 	store, err := replica.Open(dir)
 	if err != nil {
 		return err
@@ -301,7 +305,7 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 	}
 	d := &driver.Driver{Factory: store, Control: control, Bin: bin, Origin: gitOrigin(control), Log: os.Stdout, Tick: tick,
 		Build: buildInfo(), Host: store.Origin.Host, Credentials: minter, Pull: func(ctx context.Context) error { return store.Sync(ctx, false) },
-		AtEpoch: func(n uint64) driver.Ledger { return store.AtDriverEpoch(n) }, Once: once, Hub: store.Reach}
+		AtEpoch: func(n uint64) driver.Ledger { return store.AtDriverEpoch(n) }, Once: once, Hub: store.Reach, HostDriver: host}
 	appliesPending(d, control)
 	d.Train = &driver.Train{Ledger: store, Actor: store.Principal, Control: control, Log: os.Stdout, Tick: tick,
 		Bin: bin, Running: digestNow(bin)}
@@ -339,6 +343,24 @@ func appliesPending(d *driver.Driver, control string) {
 	d.Applied = func(rep factory.ApplyReport) {
 		harnessApplied(control, rep.Revision, harnessCommitted, os.Stdout)
 	}
+}
+
+func hostLimitRefused(dir, control string, host policy.HostDriver) error {
+	if host.MaxParallel == nil {
+		return nil
+	}
+	s, err := replica.Snapshot(dir)
+	if err != nil || s.Policy == nil || s.Policy.Revision == "" {
+		return nil
+	}
+	pol, err := policy.Load(control, s.Policy.Revision)
+	if err != nil {
+		return nil
+	}
+	if _, err := host.Sessions(pol.Driver.MaxParallel); err != nil {
+		return refused(fmt.Errorf("%w; satelle serve does not start on this host until it is lowered or removed", err))
+	}
+	return nil
 }
 
 func leaseMinter(settings policy.HubSettings, principal string) (driver.LeaseMinter, error) {
