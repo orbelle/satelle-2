@@ -39,7 +39,7 @@ type DriverClaim struct {
 	Epoch   uint64        `json:"epoch,omitempty"`
 	Report  *DriverStatus `json:"report,omitempty"`
 
-	MaxParallel int  `json:"max_parallel,omitempty"`
+	MaxParallel *int `json:"max_parallel,omitempty"`
 	Ready       bool `json:"ready,omitempty"`
 }
 

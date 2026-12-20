@@ -91,16 +91,20 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		if c.Host == "" {
 			return errors.New("driver.report names no host")
 		}
-		if c.MaxParallel < 0 {
-			return fmt.Errorf("driver.report of host %s names max_parallel %d, not zero or more", c.Host, c.MaxParallel)
+		if c.MaxParallel == nil {
+			return fmt.Errorf("driver.report of host %s names no max_parallel", c.Host)
 		}
-		r := &DriverReport{Host: c.Host, Holder: actor, MaxParallel: c.MaxParallel, Ready: c.Ready, At: f.now().UnixMilli()}
+		limit := *c.MaxParallel
+		if limit < 0 {
+			return fmt.Errorf("driver.report of host %s names max_parallel %d, not zero or more", c.Host, limit)
+		}
+		r := &DriverReport{Host: c.Host, Holder: actor, MaxParallel: limit, Ready: c.Ready, At: f.now().UnixMilli()}
 		if s.Drivers == nil {
 			s.Drivers = map[string]*DriverReport{}
 		}
 		s.Drivers[c.Host] = r
 		s.record(actor, OpDriverReport, DriverLeaseSubject, "", mustJSON(map[string]any{
-			"host": c.Host, "max_parallel": c.MaxParallel, "ready": c.Ready}))
+			"host": c.Host, "max_parallel": limit, "ready": c.Ready}))
 		return nil
 	})
 }

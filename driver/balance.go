@@ -81,7 +81,7 @@ func (d *Driver) report(s *factory.State, limit int, ready bool, now int64) {
 		return
 	}
 	c := d.leaseClaim(0)
-	c.MaxParallel, c.Ready = limit, ready
+	c.MaxParallel, c.Ready = &limit, ready
 	err := d.Factory.ReportDriver(driverActor, c)
 	if err != nil && d.noteHub(err) {
 		return
