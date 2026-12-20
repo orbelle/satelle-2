@@ -42,12 +42,16 @@ func (c *Client) UploadPolicy(ctx context.Context, files map[string][]byte) (str
 }
 
 func (h Server) uploaded(c Command) factory.PolicySource {
+	return uploadedPolicy(*h.Factory, h.Checkout, c)
+}
+
+func uploadedPolicy(f factory.Factory, checkout string, c Command) factory.PolicySource {
 	return func(auth kernel.Authority, branch string) (kernel.Process, string, error) {
 		var zero kernel.Process
 		if !commitID.MatchString(c.Revision) || c.Branch != branch {
 			return zero, "", errors.New("expected a resolved commit and the control branch")
 		}
-		index, err := h.Factory.Blob(c.Tree)
+		index, err := f.Blob(c.Tree)
 		if err != nil {
 			return zero, "", err
 		}
@@ -58,7 +62,7 @@ func (h Server) uploaded(c Command) factory.PolicySource {
 		files := make(map[string][]byte, len(names))
 		remaining := MaxBlob
 		for name, sum := range names {
-			b, err := h.Factory.Blob(sum)
+			b, err := f.Blob(sum)
 			if err != nil {
 				return zero, "", err
 			}
@@ -83,14 +87,14 @@ func (h Server) uploaded(c Command) factory.PolicySource {
 			return zero, "", fmt.Errorf("members.self.main must match control branch %s", branch)
 		}
 		// Keep the independent Git check wherever a checkout actually exists.
-		if h.Checkout != "" {
-			local, sha, err := policy.RevisionFiles(h.Checkout, c.Revision)
+		if checkout != "" {
+			local, sha, err := policy.RevisionFiles(checkout, c.Revision)
 			if err != nil {
 				return zero, "", err
 			}
 			want, err := manifest(local)
 			if err != nil || sha != c.Revision || factory.BlobDigest(want) != c.Tree ||
-				!slices.Contains(policy.MainTips(h.Checkout, branch), sha) {
+				!slices.Contains(policy.MainTips(checkout, branch), sha) {
 				return zero, "", errors.New("uploaded policy does not match hub control branch tip")
 			}
 		}

@@ -412,6 +412,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			report, err = f.ApplyPolicyWhen(actor, factory.ApplyRequest{Via: c.Item, Epoch: c.Epoch, Branch: c.Branch, Tree: c.Tree, WhenClear: c.WhenClear}, load)
 			result.Applied = &report
 		} else {
+			c.checkout = h.Checkout
 			result, err = c.Apply(f, actor)
 		}
 		if errors.Is(err, blobstore.ErrUnavailable) {

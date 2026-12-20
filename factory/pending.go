@@ -33,11 +33,14 @@ func (e pendingRefusedError) Unwrap() error { return e.err }
 
 func (pendingRefusedError) Is(target error) bool { return target == ErrPendingRefused }
 
+func RefusedPending(err error) error { return pendingRefusedError{err} }
+
 type PendingApply struct {
 	Revision string
 	Branch   string
 	Via      string `json:",omitempty"`
 	Tree     string `json:",omitempty"`
+	Digest   string `json:",omitempty"`
 	By       string
 	Since    int64
 	Seq      uint64
@@ -351,13 +354,34 @@ func (f *Factory) ApplyPolicyWhen(actor string, req ApplyRequest, load PolicySou
 }
 
 func (f *Factory) ApplyPending(load PolicySource) (ApplyReport, error) {
-	return f.applyPolicy("satelle", ApplyRequest{}, load, true)
+	return f.ApplyPendingTree("", load)
 }
 
-func (s *State) recordPending(actor, rev, control, via, tree string, waits []string, touched touchedRuns, now time.Time) *PendingApply {
-	p := &PendingApply{Revision: rev, Branch: control, Via: via, Tree: tree, By: actor, Since: now.UnixMilli(), Waits: waits,
+func (f *Factory) ApplyPendingTree(tree string, load PolicySource) (ApplyReport, error) {
+	return f.applyPolicy("satelle", ApplyRequest{Tree: tree}, load, true)
+}
+
+func (p *PendingApply) bind(tree string) (string, error) {
+	if tree != "" && p.Tree != "" && tree != p.Tree {
+		return "", fmt.Errorf("the pending policy apply of %s is bound to the policy tree %s, not %s", short(p.Revision), p.Tree, tree)
+	}
+	return cmpOr(p.Tree, tree), nil
+}
+
+func (p *PendingApply) holds(proc kernel.Process) error {
+	if p.Digest != "" && digest(proc) != p.Digest {
+		return fmt.Errorf("the pending policy apply of %s is bound to the policy it was requested with; its source loaded another", short(p.Revision))
+	}
+	return nil
+}
+
+func (s *State) recordPending(actor, rev, control, via, tree string, proc kernel.Process, waits []string, touched touchedRuns, now time.Time) *PendingApply {
+	p := &PendingApply{Revision: rev, Branch: control, Via: via, Tree: tree, Digest: digest(proc), By: actor, Since: now.UnixMilli(), Waits: waits,
 		Scoped: true, Stations: touched.stations, Gates: touched.gates}
-	ev := map[string]any{"branch": control, "waits": waits, "previous": s.Policy.Revision, "stations": touched.stations, "gates": touched.gates}
+	ev := map[string]any{"branch": control, "waits": waits, "previous": s.Policy.Revision, "digest": p.Digest, "stations": touched.stations, "gates": touched.gates}
+	if tree != "" {
+		ev["tree"] = tree
+	}
 	if via != "" {
 		ev["via"] = via
 	}
