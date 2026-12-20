@@ -151,10 +151,11 @@ func New(cfg Config) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	health = append(health, '\n')
 	mux.HandleFunc("GET "+HealthzPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(append(health, '\n'))
+		_, _ = w.Write(health)
 	})
 	mux.Handle("GET "+assets.Prefix, assets.Handler())
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

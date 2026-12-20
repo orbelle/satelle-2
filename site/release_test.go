@@ -2,7 +2,10 @@ package site_test
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/server"
@@ -48,5 +51,34 @@ func TestReleaseAC2SiteHealthzAnswers200NamingItsCommitAndMachine(t *testing.T) 
 	}
 	if site.HealthzPath != server.HealthzPath || site.MachineSetting != server.MachineSetting {
 		t.Errorf("AC2: the site's healthz path %q and machine setting %q differ from the server's %q and %q", site.HealthzPath, site.MachineSetting, server.HealthzPath, server.MachineSetting)
+	}
+}
+
+func TestReleaseAC2SiteHealthzServesConcurrentRequestsWithoutSharingWrites(t *testing.T) {
+	commit := "c0ffee1234567890c0ffee1234567890c0ffee12"
+	h, err := site.New(site.Config{Server: testServer, Version: "2.2.107", Commit: commit, Machine: "e784079b449483"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := get(t, h, site.HealthzPath, nil).Body.String()
+	if !strings.HasSuffix(want, "}\n") || strings.Count(want, "\n") != 1 {
+		t.Fatalf("AC2: /healthz body %q is not one JSON line", want)
+	}
+	var wg sync.WaitGroup
+	bodies := make([]string, 32)
+	for i := range bodies {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, site.HealthzPath, nil))
+			bodies[i] = rec.Body.String()
+		}()
+	}
+	wg.Wait()
+	for i, got := range bodies {
+		if got != want {
+			t.Errorf("AC2: concurrent /healthz %d = %q, want %q", i, got, want)
+		}
 	}
 }
