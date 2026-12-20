@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/blobstore"
@@ -45,44 +44,64 @@ func (c ChainCheck) Line() string {
 
 func (c ChainCheck) Failed() bool { return c.Err != nil || c.Broken != 0 }
 
-type chainChecks struct {
-	mu       sync.Mutex
-	last     ChainCheck
-	passed   ChainCheck
-	sessions map[string]time.Time
+const (
+	noteChainCheck   = "chain-check"
+	attemptVerifyNow = "chain-verify"
+	lastCheck        = "last"
+	passedCheck      = "passed"
+)
+
+type chainChecks struct{ store *auth.Store }
+
+type chainNote struct {
+	At     time.Time `json:"at"`
+	Seq    uint64    `json:"seq"`
+	Head   string    `json:"head"`
+	Broken uint64    `json:"broken,omitempty"`
+	Why    string    `json:"why,omitempty"`
+	Err    string    `json:"err,omitempty"`
 }
 
-func (c *chainChecks) record(check ChainCheck) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.last = check
-	if !check.Failed() {
-		c.passed = check
+func noteOf(c ChainCheck) chainNote {
+	n := chainNote{At: c.At, Seq: c.Seq, Head: c.Head, Broken: c.Broken, Why: c.Why}
+	if c.Err != nil {
+		n.Err = c.Err.Error()
 	}
+	return n
 }
 
-func (c *chainChecks) latest() (last, passed ChainCheck) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.last, c.passed
-}
-
-func (c *chainChecks) admit(session string, now time.Time) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.sessions == nil {
-		c.sessions = map[string]time.Time{}
+func (n chainNote) check() ChainCheck {
+	c := ChainCheck{At: n.At, Seq: n.Seq, Head: n.Head, Broken: n.Broken, Why: n.Why}
+	if n.Err != "" {
+		c.Err = errors.New(n.Err)
 	}
-	for k, at := range c.sessions {
-		if now.Sub(at) >= VerifyEvery {
-			delete(c.sessions, k)
+	return c
+}
+
+func (c chainChecks) record(check ChainCheck) error {
+	n := noteOf(check)
+	if err := c.store.PutNote(noteChainCheck, lastCheck, n, time.Time{}, check.At); err != nil {
+		return err
+	}
+	if check.Failed() {
+		return nil
+	}
+	return c.store.PutNote(noteChainCheck, passedCheck, n, time.Time{}, check.At)
+}
+
+func (c chainChecks) latest() (last, passed ChainCheck) {
+	for key, into := range map[string]*ChainCheck{lastCheck: &last, passedCheck: &passed} {
+		var n chainNote
+		if ok, err := c.store.Note(noteChainCheck, key, &n, time.Now()); err == nil && ok {
+			*into = n.check()
 		}
 	}
-	if _, recent := c.sessions[session]; recent {
-		return false
-	}
-	c.sessions[session] = now
-	return true
+	return last, passed
+}
+
+func (c chainChecks) admit(session string, now time.Time) bool {
+	ok, err := c.store.Attempt(attemptVerifyNow, session, now, VerifyEvery, 1)
+	return err == nil && ok
 }
 
 func (p *factoryPages) verifyChain(now time.Time) ChainCheck {
@@ -92,7 +111,7 @@ func (p *factoryPages) verifyChain(now time.Time) ChainCheck {
 		check.Seq, check.Head = ledger.Head(events)
 		check.Broken, check.Why = ledger.Mismatch(events)
 	}
-	p.chain.record(check)
+	_ = p.chain().record(check)
 	return check
 }
 
@@ -110,7 +129,7 @@ func (p *factoryPages) ledgerPath(slug string) string { return web.FactoryPath(s
 func (p *factoryPages) chainView(slug string, s *factory.State, stale error) *web.Chain {
 	seq, head := ledger.Head(s.Events)
 	c := &web.Chain{Seq: seq, Head: head, Verify: p.ledgerPath(slug) + "/verify"}
-	last, passed := p.chain.latest()
+	last, passed := p.chain().latest()
 	if !passed.At.IsZero() {
 		c.Checked, c.CheckedTo = passed.At.UTC().Format(time.RFC3339), passed.Seq
 	}
@@ -128,7 +147,7 @@ func (p *factoryPages) ledgerPage(w http.ResponseWriter, r *http.Request, slug s
 }
 
 func (p *factoryPages) verifyNow(w http.ResponseWriter, r *http.Request, slug string, s *factory.State, stale error) {
-	if !p.chain.admit(sessionKey(r), time.Now()) {
+	if !p.chain().admit(sessionKey(r), time.Now()) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(VerifyEvery.Seconds())))
 		http.Error(w, "Verify now runs at most once a minute per session; try again later", http.StatusTooManyRequests)
 		return
@@ -297,3 +316,5 @@ func storyPage(page string) (string, string, bool) {
 	}
 	return id, sub, true
 }
+
+func (p *factoryPages) chain() chainChecks { return chainChecks{store: p.store} }
