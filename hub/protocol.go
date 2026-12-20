@@ -92,6 +92,7 @@ type Reply struct {
 	Invitation   *Invitation      `json:"invitation,omitempty"`
 	Members      []Member         `json:"members,omitempty"`
 	Active       *ActiveFold      `json:"active,omitempty"`
+	Changes      *ActiveChanges   `json:"changes,omitempty"`
 	Item         *factory.Item    `json:"item,omitempty"`
 	Digest       string           `json:"digest,omitempty"`
 	Blobs        []BlobRef        `json:"blobs,omitempty"`
