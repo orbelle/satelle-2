@@ -49,15 +49,21 @@
 }
 
 .factory-stopped {
-  color: #fff;
-  background: var(--state-held);
-  padding: var(--space-2) var(--space-3);
+  color: var(--ink);
   margin: 0 0 var(--space-3);
-  font-weight: 700;
-  animation: factory-stopped-flash 1s steps(2, start) infinite;
+  font-size: var(--text-meta);
 }
-@keyframes factory-stopped-flash { to { visibility: hidden; } }
-@media (prefers-reduced-motion: reduce) { .factory-stopped { animation: none; } }
+.factory-stopped summary { cursor: pointer; }
+.factory-stopped .status-dot {
+  display: inline-block;
+  width: 0.55em;
+  height: 0.55em;
+  border-radius: 50%;
+  background: var(--warn);
+  margin-right: var(--space-2);
+  vertical-align: middle;
+}
+.factory-stopped .fields { margin: var(--space-2) 0 0; }
 
 .fields {
   display: grid;

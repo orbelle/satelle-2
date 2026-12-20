@@ -193,3 +193,37 @@ func TestAC7NothingLoadsFromAnotherOrigin(t *testing.T) {
 		t.Errorf("AC7: CSP %q", CSP)
 	}
 }
+
+func TestAC1AC5TheStoppedNoticeIsQuietAndMeetsWCAGAAInBothThemes(t *testing.T) {
+	dash := css(t, "css/dash.css")
+	rule := block(t, dash, ".factory-stopped")
+	if !strings.Contains(rule, "color: var(--ink);") {
+		t.Errorf("AC1: the notice is not in the page's text colour: %s", rule)
+	}
+	for _, loud := range []string{"background", "animation"} {
+		if strings.Contains(rule, loud) {
+			t.Errorf("AC1: the notice has %s: %s", loud, rule)
+		}
+	}
+	if strings.Contains(dash, "@keyframes factory-stopped") {
+		t.Error("AC1: the notice still flashes")
+	}
+	if dot := block(t, dash, ".factory-stopped .status-dot"); !strings.Contains(dot, "background: var(--warn);") {
+		t.Errorf("AC1: the status dot is not the warning colour: %s", dot)
+	}
+	tokens := css(t, "css/tokens.css")
+	light := palette(block(t, tokens, ":root"))
+	dark := palette(block(t, tokens, ":root"), block(t, tokens, `[data-theme="dark"]`))
+	for theme, p := range map[string]map[string]string{"light": light, "dark": dark} {
+		for _, fg := range []string{"--ink", "--muted"} {
+			for _, bg := range []string{"--bg", "--panel"} {
+				if c := contrast(p[fg], p[bg]); c < 4.5 {
+					t.Errorf("AC5: %s notice text %s on %s is %.2f:1, below WCAG AA 4.5:1", theme, fg, bg, c)
+				}
+			}
+		}
+		if c := contrast(p["--state-waiting"], p["--bg"]); c < 3 {
+			t.Errorf("AC5: %s status dot on --bg is %.2f:1, below 3:1", theme, c)
+		}
+	}
+}

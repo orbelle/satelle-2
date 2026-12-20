@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -463,7 +464,64 @@ type FactoryView struct {
 	Candidates            []CandidateRow
 	Members, Reload, Poll string
 	Stories               string
-	Stopped               string
+	Stopped               *StoppedNotice
+}
+
+type StoppedNotice struct {
+	Line, Since string
+	Detail      []Field
+}
+
+var stoppedCauses = map[string]string{
+	factory.StoppedHubSilent:     "hub not answering",
+	factory.StoppedLeaseChurn:    "driver lease churning",
+	factory.StoppedSessionExpiry: "sessions stopped at lease expiry",
+}
+
+func ShortTime(stamp string, now time.Time) string {
+	at, err := time.Parse(time.RFC3339, stamp)
+	if err != nil {
+		return stamp
+	}
+	at, now = at.UTC(), now.UTC()
+	if at.Format(time.DateOnly) == now.Format(time.DateOnly) {
+		return at.Format("15:04Z")
+	}
+	return at.Format("2006-01-02 15:04Z")
+}
+
+func StoppedNoticeOf(sp *factory.StoppedSpell, now time.Time) *StoppedNotice {
+	if sp == nil {
+		return nil
+	}
+	var why []string
+	for _, c := range sp.Causes {
+		why = append(why, cmp.Or(stoppedCauses[c], c))
+	}
+	if len(why) == 0 && sp.Reason != "" {
+		why = append(why, sp.Reason)
+	}
+	line := "Stopped since " + ShortTime(sp.Since, now)
+	if len(why) > 0 {
+		line += ", " + strings.Join(why, ", ")
+	}
+	n := &StoppedNotice{Line: line, Since: sp.Since, Detail: []Field{
+		{Label: "failing since", Value: sp.Since},
+		{Label: "reason", Value: cmp.Or(sp.Reason, "-")},
+	}}
+	if sp.Evidence.LastHubOK != "" {
+		n.Detail = append(n.Detail, Field{Label: "last hub success", Value: sp.Evidence.LastHubOK})
+	}
+	n.Detail = append(n.Detail,
+		Field{Label: "stopped at lease expiry", Value: cmp.Or(strings.Join(sp.Evidence.StoppedSessions, ", "), "none")},
+		Field{Label: "sessions stopped", Value: strconv.Itoa(sp.Stopped.Sessions)},
+		Field{Label: "reviews stopped", Value: strconv.Itoa(sp.Stopped.Reviews)},
+		Field{Label: "trains stopped", Value: strconv.Itoa(sp.Stopped.Trains)},
+		Field{Label: "evidence", Value: sp.Evidence.String()})
+	if sp.Request != "" {
+		n.Detail = append(n.Detail, Field{Label: "request", Value: sp.Request})
+	}
+	return n
 }
 
 func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
@@ -474,15 +532,17 @@ func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
 		Members: home + "/members", Reload: home, Poll: home + "/head", Stories: StoriesPath(slug)}
 	v.Agents, v.AgentSource = AgentsOf(f, now)
 	v.AgentWorkers = len(f.Workers) > 0
-	if f.Stopped != nil {
-		v.Stopped = f.Stopped.Line()
-	}
+	v.Stopped = StoppedNoticeOf(f.Stopped, now)
 	return v
 }
 
 var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" data-seq="{{.Seq}}"{{end}}<div class="dash">
 <div class="dash-head">
-{{if .Stopped}}<p class="factory-stopped" role="alert">{{.Stopped}}</p>
+{{with .Stopped}}<details class="factory-stopped" role="status"><summary><span class="status-dot" aria-hidden="true"></span><time datetime="{{.Since}}" title="{{.Since}}">{{.Line}}</time></summary>
+<dl class="fields">
+{{range .Detail}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>
+{{end}}</dl>
+</details>
 {{end}}<h1>{{.Slug}}</h1>
 <dl class="fields" id="header">
 {{range .Header}}<dt>{{.Name}}</dt><dd>{{.Value}}</dd>

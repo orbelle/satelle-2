@@ -25,7 +25,7 @@ func (f Frame) Header() []Field {
 	out := []Field{
 		{FieldFactory, cmp.Or(f.Factory, "-")},
 		{FieldPolicy, PolicyValue(f.Policy, f.Mode)},
-		{FieldHub, f.Hub.Value()},
+		{FieldHub, f.HubValue()},
 	}
 	if f.Primary != nil {
 		out = append(out, Field{FieldPrimary, f.Primary.Value()})
@@ -44,6 +44,13 @@ func PolicyValue(revision, mode string) string {
 		return cmp.Or(strings.TrimSpace("- "+mode), "-")
 	}
 	return strings.TrimSpace(fmt.Sprintf("%.12s %s", revision, mode))
+}
+
+func (f Frame) HubValue() string {
+	if f.Stopped != nil && f.Stopped.HubSilent() && f.Hub.UnreachableSince == "" {
+		return "not answering since " + f.Stopped.Since
+	}
+	return f.Hub.Value()
 }
 
 func (h Hub) Value() string {

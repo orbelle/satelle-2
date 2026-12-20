@@ -64,6 +64,8 @@ func (sp StoppedSpell) Line() string {
 	return fmt.Sprintf("FACTORY STOPPED since %s: %s; stopped: %s", sp.Since, sp.Reason, sp.Stopped)
 }
 
+func (sp StoppedSpell) HubSilent() bool { return slices.Contains(sp.Causes, StoppedHubSilent) }
+
 func plural(n int, noun string) string {
 	if n == 1 {
 		return "1 " + noun
