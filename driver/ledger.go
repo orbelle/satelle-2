@@ -42,6 +42,7 @@ type Ledger interface {
 	DropPendingApply(seq uint64, why string) error
 	RecordApplyOverdue(seq uint64, limit time.Duration, stalled string) (bool, error)
 	RecordStoryFileRemoved(id, path string) error
+	RecordSessionLog(id string, l factory.SessionLog) error
 	RecordFlowLimits(id string) ([]factory.FlowBreach, error)
 	RecordDriverUpdated(u factory.DriverUpdated) error
 	RecordCheckRun(r factory.CheckRun) (bool, error)

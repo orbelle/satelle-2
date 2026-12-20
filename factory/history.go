@@ -104,6 +104,22 @@ func (s *State) ItemEvents(id string) []Event {
 	return out
 }
 
+func (s *State) Superseding(id string) string {
+	for _, e := range s.ItemEvents(id) {
+		if e.Operation != "story.new" {
+			continue
+		}
+		var raised struct {
+			Superseding string `json:"superseding"`
+		}
+		if json.Unmarshal([]byte(e.Evidence), &raised) != nil {
+			return ""
+		}
+		return raised.Superseding
+	}
+	return ""
+}
+
 func (s *State) ItemIndex(id string) []IndexRow {
 	var out []IndexRow
 	if s.reduced != nil {

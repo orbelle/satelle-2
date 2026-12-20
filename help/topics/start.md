@@ -61,6 +61,9 @@ versions and satelle update; the latest version is cached for an hour and a refr
 [driver] update = "release" in the host's .satelle/host.local.toml (update_every, default 15m, how often it looks),
 satelle serve updates itself between sweeps by the same steps, records driver.updated with the old and new version
 and re-executes in place without stopping a running session; without the key it never updates itself.
+[driver] max_parallel in host.local.toml lowers the policy's max_parallel for that host only (0 starts no agent
+session there; as primary it still runs gates, reviews and the train); a value above the policy's is refused by
+satelle validate and satelle serve, naming both. satelle status lists each host's sessions against its own limit.
 satelle update names each satelle serve running on this host and the step that moves it onto the updated binary; a
 serve started from that binary reloads onto it by itself (satelle help release, A PUBLISHED RELEASE AND THE DRIVER).
 
