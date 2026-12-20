@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/hub"
 )
 
 const (
@@ -57,13 +58,17 @@ type spell struct {
 
 type alarm struct {
 	failing   time.Time
+	probing   time.Time
 	hubOK     time.Time
+	answering bool
 	latencies []latencySample
 	reclaims  []time.Time
 	expired   []expiredSession
 	spell     *spell
 	ended     []factory.StoppedSpell
 	published string
+	written   bool
+	announced string
 }
 
 func StoppedSpellIn(runtime string) *factory.StoppedSpell {
@@ -94,8 +99,56 @@ func (d *Driver) hubAnswered(took time.Duration) {
 	now := d.now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.alarm.hubOK, d.alarm.failing = now, time.Time{}
+	d.alarm.hubOK, d.alarm.failing, d.alarm.probing, d.alarm.answering = now, time.Time{}, time.Time{}, true
 	d.alarm.latencies = append(d.alarm.latencies, latencySample{now, took})
+}
+
+func (d *Driver) hubProbed(took time.Duration) {
+	now := d.now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.alarm.answering {
+		d.alarm.probing = time.Time{}
+		if !d.commandsProveHub() {
+			d.alarm.failing = time.Time{}
+		}
+	}
+	d.alarm.answering = true
+	d.alarm.latencies = append(d.alarm.latencies, latencySample{now, took})
+}
+
+func (d *Driver) hubProbeTimedOut(took time.Duration) {
+	now := d.now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.alarm.latencies = append(d.alarm.latencies, latencySample{now, took})
+	d.alarm.answering = false
+	if d.alarm.probing.IsZero() {
+		d.alarm.probing = now
+	}
+}
+
+func (d *Driver) commandsProveHub() bool {
+	return d.AtEpoch != nil && !d.Once
+}
+
+func (d *Driver) hubReplied(err error, took time.Duration) {
+	switch {
+	case err == nil || factory.DriverFenced(err) || factory.DriverHeld(err):
+		d.hubAnswered(took)
+	case !hub.Unreachable(err) && !hub.Revoked(err):
+		d.hubTimedOut(took)
+	}
+}
+
+func (a *alarm) silentSince() time.Time {
+	switch {
+	case a.failing.IsZero():
+		return a.probing
+	case a.probing.IsZero() || a.failing.Before(a.probing):
+		return a.failing
+	}
+	return a.probing
 }
 
 func (d *Driver) hubTimedOut(took time.Duration) {
@@ -114,6 +167,7 @@ func (d *Driver) hubFailed() {
 }
 
 func (d *Driver) failingLocked(now time.Time) {
+	d.alarm.answering = false
 	if d.alarm.failing.IsZero() {
 		d.alarm.failing = now
 	}
@@ -190,10 +244,10 @@ func (d *Driver) watchStopped() {
 	latency := HubLatency{MedianMS: median(a.latencies).Milliseconds(), Samples: len(a.latencies), At: rfc3339(now)}
 	var causes, reasons []string
 	var held time.Time
-	if !a.failing.IsZero() && now.Sub(a.failing) >= StoppedHubSilence {
+	if silent := a.silentSince(); !silent.IsZero() && now.Sub(silent) >= StoppedHubSilence {
 		held = now
 		causes = append(causes, factory.StoppedHubSilent)
-		reasons = append(reasons, fmt.Sprintf("no hub command has succeeded for %s (failing since %s)", now.Sub(a.failing).Round(time.Second), rfc3339(a.failing)))
+		reasons = append(reasons, fmt.Sprintf("no hub command has succeeded for %s (failing since %s)", now.Sub(silent).Round(time.Second), rfc3339(silent)))
 	}
 	if len(a.reclaims) >= StoppedChurnCount {
 		held = now
@@ -228,6 +282,14 @@ func (d *Driver) watchStopped() {
 		if held.After(sp.last) {
 			sp.last = held
 		}
+		sessions := slices.Clone(sp.evidence.StoppedSessions)
+		for _, id := range evidence.StoppedSessions {
+			if !slices.Contains(sessions, id) {
+				sessions = append(sessions, id)
+			}
+		}
+		evidence.StoppedSessions = sessions
+		evidence.LeaseReclaims = max(evidence.LeaseReclaims, sp.evidence.LeaseReclaims)
 		sp.stopped, sp.evidence = work, evidence
 		sp.reason = strings.Join(reasons, "; ")
 		for _, c := range causes {
@@ -276,12 +338,13 @@ func (d *Driver) writeRuntime(latency HubLatency, sp *factory.StoppedSpell) {
 	if sp != nil {
 		b, _ = json.Marshal(sp)
 	}
+	announce := spellIdentity(sp)
 	d.mu.Lock()
-	changed := d.alarm.published != string(b)
-	d.alarm.published = string(b)
-	if changed {
+	changed := !d.alarm.written || d.alarm.published != string(b)
+	if d.alarm.written && d.alarm.announced != announce {
 		d.reported = time.Time{}
 	}
+	d.alarm.published, d.alarm.written, d.alarm.announced = string(b), true, announce
 	d.mu.Unlock()
 	if !changed {
 		return
@@ -291,6 +354,13 @@ func (d *Driver) writeRuntime(latency HubLatency, sp *factory.StoppedSpell) {
 		return
 	}
 	_ = os.WriteFile(filepath.Join(dir, StoppedFile), b, 0o600)
+}
+
+func spellIdentity(sp *factory.StoppedSpell) string {
+	if sp == nil {
+		return ""
+	}
+	return sp.Since + "\x00" + sp.Request
 }
 
 func (d *Driver) askOwner(now time.Time) {
