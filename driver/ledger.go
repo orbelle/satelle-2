@@ -39,6 +39,7 @@ type Ledger interface {
 	Upgraded(actor string, u factory.Upgrade) error
 	RolledBack(actor string, u factory.Upgrade) error
 	ApplyPending(load factory.PolicySource) (factory.ApplyReport, error)
+	RecordTipApply(items []string, load factory.PolicySource) (factory.ApplyReport, error)
 	DropPendingApply(seq uint64, why string) error
 	RecordApplyOverdue(seq uint64, limit time.Duration, stalled string) (bool, error)
 	RecordStoryFileRemoved(id, path string) error

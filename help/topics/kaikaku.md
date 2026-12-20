@@ -16,11 +16,17 @@ changes nothing live: hooks and gates read the applied revision with git show.
   the policy writer. Once it has one, a person running policy apply with no item is refused: process changes are
   items on that workflow (intake -> propose -> validate -> review -> land -> apply). The apply station's declared action is
   satelle policy apply of the merged control-branch tip. It is judged by the policy in force. Until the driver
-  performs the agent-less land and apply stations, a person with role owner does, or an agent principal with
-  role orchestrator for an item that passed every gate and that it did not perform or review: satelle land
-  ITEM, then satelle policy apply with SATELLE_ITEM. Any other agent is refused. The driver's own wait at the
-  apply station (the apply action is not built yet, naming SATELLE_ITEM=ITEM satelle policy apply REV
-  --when-clear) does not stop that apply; a wait on a gate, the andon cord or a hold does, and is named.
+  performs the agent-less land station, a person with role owner does, or an agent principal with role
+  orchestrator for an item that passed every gate and that it did not perform or review: satelle land ITEM. Any
+  other agent is refused.
+- The apply station acts by itself: at each sweep the primary fetches the control branch and takes its tip. The
+  stories waiting at apply whose landed commit that tip contains are carried by one pending apply of the tip
+  (policy.pending, naming them as items), which applies when clear like any other; when it applies, each moves
+  to done naming the applied revision. A story landing while that apply is pending moves it to the new tip
+  (policy.pending.moved) instead of recording a second one. The tip is checked as satelle validate checks it
+  first: when it fails, no apply is recorded and the stories at apply wait naming the validation errors. A story
+  whose landing the tip does not yet contain waits naming that landing. An orchestrator or owner may still
+  apply through one item with SATELLE_ITEM=ITEM satelle policy apply REV --when-clear.
 - Weakening: the validate station's weakening check compares, per station of every workflow, the applied
   policy's gate sets and modes with the revision's, and reports each gate removed (also when its station is
   still declared but no longer on the workflow's route), weakened (another command or builtin, a wider scope,

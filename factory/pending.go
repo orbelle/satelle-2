@@ -38,9 +38,10 @@ func RefusedPending(err error) error { return pendingRefusedError{err} }
 type PendingApply struct {
 	Revision string
 	Branch   string
-	Via      string `json:",omitempty"`
-	Tree     string `json:",omitempty"`
-	Digest   string `json:",omitempty"`
+	Via      string   `json:",omitempty"`
+	Items    []string `json:",omitempty"`
+	Tree     string   `json:",omitempty"`
+	Digest   string   `json:",omitempty"`
 	By       string
 	Since    int64
 	Seq      uint64
