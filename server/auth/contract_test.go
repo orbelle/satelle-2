@@ -68,6 +68,8 @@ func TestStoreContract(t *testing.T) {
 		{"codes", contractCodes},
 		{"device requests", contractDeviceRequests},
 		{"device lockout", contractDeviceLockout},
+		{"notes", contractNotesAC5},
+		{"attempts", contractAttemptsAC5},
 	}
 	for _, st := range stores {
 		t.Run(st.name, func(t *testing.T) {

@@ -449,6 +449,17 @@ pending device requests with the wrong-code counts of `/device`, and
 invitations (the table exists; nothing issues invitations yet). The ledger
 moves there too (next section).
 
+No satelle-server keeps in memory anything another machine needs: upstream
+sign-in flows and pending MCP consents are kept in `auth_notes` until used
+or expired, the registration limit of `/oauth/register` and the once a
+minute of Verify now count in `auth_attempts`, and the ledger page's last
+chain check is a note too. A sign-in started on one machine finishes on
+any, and any number of machines serve one database. What a machine holds
+in memory is a cache it rebuilds from the database (the ledger's chain,
+probed against the head row on every read) or the wake-ups of its own long
+polls; `server/memory_test.go` lists each. Without a database these are
+held in memory beside the `/data/auth/` files, on the one machine.
+
 - **Start.** satelle-server connects and applies the versioned schema
   migrations it lacks (recorded in `auth_migrations`) in one transaction
   under a Postgres advisory lock, so machines starting together apply each
