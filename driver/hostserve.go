@@ -65,17 +65,6 @@ func drainArg(arg string) bool {
 	return strings.HasPrefix(arg, "-") && name == "drain" && value != "false"
 }
 
-func (r Runtime) Serving(dir string) bool {
-	if host, _ := os.Hostname(); r.PID <= 0 || host != r.Host {
-		return false
-	}
-	serves, readable := HostServes()
-	if !readable {
-		return r.Alive()
-	}
-	return slices.ContainsFunc(serves, func(s HostServe) bool { return s.PID == r.PID && SameDir(s.Runtime, dir) })
-}
-
 func SameDir(a, b string) bool {
 	ra, errA := filepath.EvalSymlinks(a)
 	rb, errB := filepath.EvalSymlinks(b)
