@@ -387,11 +387,11 @@ func TestAC8ReplicaUploadsEvidenceBeforeTheCommandNamesIt(t *testing.T) {
 	}
 }
 
-func TestAC2JoinedDriverLeavesAPendingApplyToTheHub(t *testing.T) {
+func TestAC1AJoinedDriverWithNothingPendingAppliesNothing(t *testing.T) {
 	x := newDrivenLedger(t)
 	d := join(t, x.f, x.serve(t), "driver")
-	if _, err := d.ApplyPending(nil); !errors.Is(err, ErrApplyAtHub) {
-		t.Fatalf("pending apply from a joined driver: %v", err)
+	if _, err := d.ApplyPending(nil); !errors.Is(err, factory.ErrNoPendingApply) {
+		t.Fatalf("pending apply from a joined driver with nothing pending: %v", err)
 	}
 	if d.Now().IsZero() {
 		t.Fatal("no clock")

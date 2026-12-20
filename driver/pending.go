@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/gitx"
 	"github.com/orbelle/satelle/v2/policy"
 )
 
@@ -32,13 +34,14 @@ func (d *Driver) applyPending(pol *policy.Policy) bool {
 		d.keepWaiting(p, pol, "a policy source to apply it with")
 		return false
 	}
+	missing := d.fetchPending(p)
 	rep, err := f.ApplyPending(d.ApplySource(p.Revision))
 	if errors.Is(err, factory.ErrNoPendingApply) {
 		return false
 	}
 	if err != nil && !errors.Is(err, factory.ErrPendingRefused) {
 		d.logf("policy %s: the pending apply keeps waiting: %v", short(p.Revision), err)
-		d.keepWaiting(p, pol, err.Error())
+		d.keepWaiting(p, pol, cmp.Or(missing, err.Error()))
 		return false
 	}
 	if err != nil {
@@ -63,6 +66,20 @@ func (d *Driver) applyPending(pol *policy.Policy) bool {
 		d.Applied(rep)
 	}
 	return true
+}
+
+func (d *Driver) fetchPending(p *factory.PendingApply) string {
+	branch := cmp.Or(p.Branch, factory.DefaultBranch)
+	if _, err := gitx.GitDir(d.Control); err != nil || gitx.HasCommit(d.Control, p.Revision) && slices.Contains(policy.MainTips(d.Control, branch), p.Revision) {
+		return ""
+	}
+	if err := fetchRevision(d.Control, p.Revision); err != nil {
+		missing := fmt.Sprintf("the revision %s, which the control checkout lacks and cannot fetch from %s", p.Revision, controlRemote)
+		d.logf("policy %s: the pending apply needs %s: %v", short(p.Revision), missing, err)
+		return missing
+	}
+	d.logf("policy %s: fetched the pending revision from %s", short(p.Revision), controlRemote)
+	return ""
 }
 
 func (d *Driver) touchedRunsInFlight(s *factory.State) []string {
