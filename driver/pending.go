@@ -72,7 +72,7 @@ func (d *Driver) touchedRunsInFlight(s *factory.State) []string {
 	for _, running := range []map[string]bool{d.checking, d.reviewing} {
 		for id := range running {
 			it := s.Items[id]
-			if it == nil || s.Pending.Touches(it.Workflow, it.Station) {
+			if it == nil || s.PendingTouches(it) {
 				out = append(out, id)
 			}
 		}

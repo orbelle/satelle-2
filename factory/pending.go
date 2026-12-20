@@ -215,7 +215,7 @@ func (s *State) waitingOnTouched(rev string, before uint64, p *PendingApply) []s
 	var out []string
 	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 		it := s.Items[id]
-		if p.Touches(it.Workflow, it.Station) && (it.CheckWait == nil || it.CheckWait.Gate != "") && s.waitsOnGate(it, rev, before) && (before == 0 || s.arrived(it) <= before) {
+		if p.Touches(it.Workflow, it.Station) && (it.CheckWait == nil || it.CheckWait.Gate != "" && it.CheckWait.Gate != "andon") && s.waitsOnGate(it, rev, before) && (before == 0 || s.arrived(it) <= before) {
 			out = append(out, id)
 		}
 	}
@@ -305,7 +305,21 @@ func (s *State) ApplyWaits(now time.Time) []string {
 
 func (s *State) GateRunAllowed(id string) bool {
 	it := s.Items[id]
-	return s.Pending == nil || it == nil || !s.Pending.Touches(it.Workflow, it.Station)
+	return it == nil || !s.PendingTouches(it)
+}
+
+func (s *State) PendingTouches(it *Item) bool {
+	if s.Pending == nil {
+		return false
+	}
+	if it.AwaitsAssessment() {
+		start := ""
+		if s.Policy != nil {
+			start = s.Policy.Workflows[it.Assessing.Workflow].Start
+		}
+		return s.Pending.Touches(it.Assessing.Workflow, start)
+	}
+	return s.Pending.Touches(it.Workflow, it.Station)
 }
 
 func (s *State) describeWaiting(ids []string) string {

@@ -668,7 +668,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 			continue // worked from the next sweep, once released
 		}
 		if it.AwaitsAssessment() {
-			if primary && !d.reviewingNow(it.ID) && d.reviews() < reviewLimit {
+			if primary && !d.reviewingNow(it.ID) && d.reviews() < reviewLimit && !s.PendingTouches(it) {
 				d.assess(ctx, pol, it)
 			}
 			continue

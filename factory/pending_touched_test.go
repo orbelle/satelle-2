@@ -220,3 +220,47 @@ func TestAC3APendingApplyWaitsForAChangedRunAGateHostReportsInFlight(t *testing.
 		t.Fatalf("AC3: the apply once no changed run is in flight: %+v %v", rep, err)
 	}
 }
+
+func TestAC4AStoryWaitingOnAnAndonRequestAtAChangedStationIsNotListed(t *testing.T) {
+	x := newProbedFixture(t)
+	atUnit := x.presentOn("at unit", "probed")
+	x.pass(atUnit, polA)
+	x.at(atUnit, "unit")
+	if _, err := x.apply(tipC, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.f.update(func(s *State) error {
+		s.touch(atUnit)
+		s.Items[atUnit].CheckWait = &CheckWait{Gate: "andon", Cause: "an open request", Policy: polA}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := x.state().ApplyBlockers(); len(got) != 0 {
+		t.Fatalf("AC4: a story waiting on an andon request is listed as a run the apply waits for: %v", got)
+	}
+}
+
+func TestAC3ARiskAssessmentDueAtAChangedStartStationIsPausedAndOneElsewhereRuns(t *testing.T) {
+	f := assessedInbox(t, kernel.Enforce, normalHigh)
+	r, err := raiseConfirmed(f, "bob", inboxStory(t, "Given a, when b, then c."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pend := func(station string) *State {
+		t.Helper()
+		if err := f.update(func(s *State) error {
+			s.Pending = &PendingApply{Revision: revB, Scoped: true, Stations: []string{stationKey("delivery", station)}}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return mustState(t, f)
+	}
+	if s := pend("backlog"); !s.Items[r.ID].AwaitsAssessment() || !s.PendingTouches(s.Items[r.ID]) || s.GateRunAllowed(r.ID) {
+		t.Fatalf("AC3: the assessment of %s at the changed start station is not paused: %+v", r.ID, s.Items[r.ID])
+	}
+	if s := pend("review"); s.PendingTouches(s.Items[r.ID]) || !s.GateRunAllowed(r.ID) {
+		t.Fatalf("AC3: the assessment of %s waits for an apply that changes only review", r.ID)
+	}
+}
