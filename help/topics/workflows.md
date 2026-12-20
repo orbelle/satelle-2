@@ -232,6 +232,30 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
     while its probe or next launch is due), cooling until T (cause), or backup for X with the items it
     serves. validate errors on a probe whose first element is empty.
 
+SCHEDULED TASKS: satelle.toml declares a schedule for a workflow of kind task, and the work repeats with no
+person or outside push to start it:
+
+    [schedules.daily]
+    workflow = "nightly"
+    every = "1d"
+    offset = "2h"
+    member = "self"
+
+workflow names a workflow whose kind is "task". every is a positive count and a unit d, h or m. offset is
+optional and shorter than every (here due at 02:00 UTC each day). member is optional when the factory declares
+one member. Due times are every apart from the Unix epoch in UTC, shifted by offset. Only the serve that holds the driver
+lease sweeps: when the latest due time has no run, it records task.due and one item of kind task is placed on
+the workflow, with an ID derived from the task and the due time (tsk_ and eight hex of their digest). The hub
+refuses a second run for the same task and due time, so a driver-lease handover never creates two; a stale
+primary's create is fenced. After an outage only the latest due time gets a run, never the ones it missed. A
+run is claimed, leased and gated like any item: a worker that stops lets its lease lapse and another worker
+finishes it, and it reaches done once. When the next due time arrives and the previous run is not done (it
+failed a gate, or is still at a station), that run is held (task-superseded) with evidence naming the next
+run, its rejections and the failed gate results, and the new run is created. validate errors on a schedule
+naming an undeclared workflow, a workflow of another kind, an undeclared member, or an unreadable every or
+offset. status --json lists tasks: each task with its workflow, every, last_run, last_due, result (done,
+cancelled, held, running or waiting), station and next_due.
+
 EXAMPLE: a docs review in which a writer drafts, a proofreading command checks, and an editor agent of
 another family judges.
 
