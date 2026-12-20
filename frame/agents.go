@@ -3,8 +3,10 @@ package frame
 import (
 	"encoding/json"
 	"slices"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 // Availability states of an agent (Agent.State, SPEC 22.3 decision 5).
@@ -12,6 +14,7 @@ const (
 	AgentAvailable = "available"
 	AgentCooling   = "cooling"
 	AgentBackup    = "backup"
+	AgentMissing   = "missing"
 )
 
 // Agent is one agent's availability: available; cooling until Until
@@ -89,6 +92,10 @@ func agents(s *factory.State, set Settings, backups []Backup) []Agent {
 		out = append(out, a)
 	}
 	return out
+}
+
+func HostAgents(s *factory.State, declared map[string]kernel.Agent, host string, now time.Time) []Agent {
+	return agents(s, Settings{Agents: declared, Host: host, Now: now}, nil)
 }
 
 func cmpOr(v, def string) string {

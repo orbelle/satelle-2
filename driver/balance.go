@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
@@ -86,6 +87,7 @@ func (d *Driver) report(s *factory.State, limit, reviewers int, ready bool, admi
 	if s.Pending != nil {
 		c.Pending = s.Pending.Seq
 	}
+	c.HostAgents = d.hostAgents(s, now)
 	if !s.ReportDue(host, c, now) {
 		return
 	}
@@ -105,6 +107,20 @@ func (d *Driver) report(s *factory.State, limit, reviewers int, ready bool, admi
 	if !same && why != "" {
 		d.logf("%s", why)
 	}
+}
+
+func (d *Driver) hostAgents(s *factory.State, now int64) []factory.ReportedAgent {
+	d.mu.Lock()
+	declared := d.declared
+	d.mu.Unlock()
+	as := frame.HostAgents(s, declared, d.host(), time.UnixMilli(now))
+	for i, a := range as {
+		if spec, ok := declared[a.Agent]; ok && !d.installed(spec.Launch) {
+			as[i].State, as[i].Until, as[i].Recovering = frame.AgentMissing, "", false
+			as[i].Cause = fmt.Sprintf("not installed (%s not found)", firstOr(spec.Launch, "no launch command"))
+		}
+	}
+	return frame.ReportAgents(as)
 }
 
 func (d *Driver) performerLimit(declared kernel.Driver) int {
