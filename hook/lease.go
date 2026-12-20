@@ -143,6 +143,10 @@ func (h *handler) tripwireHits(pol applied) ([]hit, error) {
 				return nil, err
 			}
 			for _, c := range changes {
+				if st.PresentsRecords() {
+					hits = append(hits, hit{h.Root, c.Path, c.XY, RuleReadOnlyCheckout, fmt.Sprintf("station %s reads a checkout of the member's main and writes no file", it.Station)})
+					continue
+				}
 				if why := st.Scope.Outside(it.Station, c.Path); why != "" {
 					hits = append(hits, hit{h.Root, c.Path, c.XY, "outside-scope", why})
 				}

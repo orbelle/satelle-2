@@ -39,3 +39,11 @@ func (t *timedLedger) Commit(expected factory.Head, events []factory.Event, stat
 	t.metrics.SetStateBytes(t.Store.StateBytes())
 	return err
 }
+
+func (t *timedLedger) CommitCommand(hub string, r factory.CommandRequest, first bool, expected factory.Head, events []factory.Event, state *factory.State) error {
+	stop := reqtrace.Time(reqtrace.Commit)
+	err := t.Store.CommitCommand(hub, r, first, expected, events, state)
+	t.metrics.ObserveCommit(stop())
+	t.metrics.SetStateBytes(t.Store.StateBytes())
+	return err
+}

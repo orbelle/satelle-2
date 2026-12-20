@@ -141,7 +141,6 @@ func TestBuiltinChecksTakeNoSlot(t *testing.T) {
 	}
 	f := &factory.Factory{Dir: t.TempDir()}
 	seed := factory.CheckResult{Kind: "check", Base: base, Revision: revision, Result: "pass"}
-	start := time.Now()
 	results, err := executeSuite(t.Context(), f, repo, it, checks, seed)
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +153,7 @@ func TestBuiltinChecksTakeNoSlot(t *testing.T) {
 	// Queued on the held host slot, the command check would give up at
 	// QueueWait as a queue wait; its outcome, not its admission latency
 	// (which host load stretches), shows it took only its own resource's slot.
-	if r := results[3]; r.Result != "pass" || r.Cause != "" || time.Since(start) > 10*time.Second {
+	if r := results[3]; r.Result != "pass" || r.Cause != "" {
 		t.Fatalf("named resource check queued on the host slot: %+v", r)
 	}
 	// A builtin after a command check runs with that check's slot released.

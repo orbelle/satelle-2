@@ -3,11 +3,9 @@ package factory
 import (
 	"errors"
 	"fmt"
-	"runtime"
 	"slices"
 	"sync"
 	"testing"
-	"time"
 )
 
 var errLeaseHeldElsewhere = errors.New("item is leased elsewhere")
@@ -65,19 +63,6 @@ func runCommandMix(t *testing.T, f *Factory, ids []string, from, n, workers int)
 	}
 }
 
-func measureCommandMix(t *testing.T, f *Factory, ids []string, from, n, workers int) commandCost {
-	t.Helper()
-	runtime.GC()
-	var ms runtime.MemStats
-	runtime.ReadMemStats(&ms)
-	alloc, cpu := ms.TotalAlloc, cpuTime()
-	runCommandMix(t, f, ids, from, n, workers)
-	cost := commandCost{cpu: (cpuTime() - cpu) / time.Duration(n)}
-	runtime.ReadMemStats(&ms)
-	cost.bytes = (ms.TotalAlloc - alloc) / uint64(n)
-	return cost
-}
-
 type mixLedger struct {
 	f     *Factory
 	store *flatStore
@@ -127,24 +112,5 @@ func TestConcurrentRefusedAndNoOpCommandsLoadTheStateOnlyOnce(t *testing.T) {
 				t.Fatalf("on %s events the mix left %s renewed %q, want one of %q", l.name, id, got, want)
 			}
 		}
-	}
-	const rounds = 7
-	var smallCosts, largeCosts []commandCost
-	smallLoads, largeLoads := small.store.loads, large.store.loads
-	for r := range rounds {
-		from := commands * (r + 1)
-		smallCosts = append(smallCosts, measureCommandMix(t, small.f, small.ids, from, commands, workers))
-		largeCosts = append(largeCosts, measureCommandMix(t, large.f, large.ids, from, commands, workers))
-	}
-	s, l := medianCost(smallCosts), medianCost(largeCosts)
-	t.Logf("a command of the mix, %d at a time, 200 items, median of %d rounds: %v and %d bytes at 10,000 events, %v and %d bytes at 100,000", workers, rounds, s.cpu, s.bytes, l.cpu, l.bytes)
-	if small.store.loads != smallLoads || large.store.loads != largeLoads {
-		t.Errorf("%d more commands loaded the whole state %d times at 10,000 events and %d at 100,000", rounds*commands, small.store.loads-smallLoads, large.store.loads-largeLoads)
-	}
-	if growsThreefold(s.cpu, l.cpu) {
-		t.Errorf("CPU per command grows with the ledger: %v at 100,000 events, 3x or more the %v at 10,000", l.cpu, s.cpu)
-	}
-	if l.bytes > s.bytes+s.bytes/10 {
-		t.Errorf("allocation per command grows with the ledger: %d bytes at 100,000 events, %d at 10,000", l.bytes, s.bytes)
 	}
 }

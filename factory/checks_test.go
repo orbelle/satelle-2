@@ -36,7 +36,9 @@ func TestCheckCommitRevalidatesInputsAndBoundsWait(t *testing.T) {
 	}
 	results := []CheckResult{{Kind: "check", Gate: "probe", Result: "pass", Policy: revA, Output: sum, GateDigest: BlobDigest([]byte("probe"))}}
 	before := snapshot()
-	if _, err := f.ApplyPolicy("bob", "", source(p, revB, nil)); err != nil {
+	changed := process(flow)
+	changed.Gates = map[string]kernel.Gate{"probe": {Kind: "check", Builtin: "fields", Fields: []kernel.Check{{Field: "title", Op: "present"}, {Field: "body", Op: "present"}}}}
+	if _, err := f.ApplyPolicy("bob", "", source(changed, revB, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.RecordChecks(before, story.ID, results); !errors.Is(err, errChanged) {

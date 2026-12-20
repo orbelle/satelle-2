@@ -495,6 +495,9 @@ func flowLines(fl frame.Flow) []string {
 	if fl.StaleAge != "" {
 		out = append(out, staleLines(fl.StaleAge, fl.Stale)...)
 	}
+	if fl.StaleAfter != "" {
+		out = append(out, unstartedLines(fl.StaleAfter, fl.Unstarted)...)
+	}
 	if len(fl.Substrate) > 0 {
 		out = append(out, substrateLine(fl.Substrate))
 	}
@@ -906,6 +909,17 @@ func staleLines(age string, stale []factory.StaleItem) []string {
 	out := []string{fmt.Sprintf("stale (older than %s): %d", age, len(stale))}
 	for _, x := range stale {
 		out = append(out, fmt.Sprintf("  %s %s %s at %s: %s", x.ID, x.Where, x.Age, cmp.Or(x.Station, "inbox"), x.Recovery))
+	}
+	return out
+}
+
+func unstartedLines(after string, stale []factory.StaleItem) []string {
+	if len(stale) == 0 {
+		return []string{fmt.Sprintf("unstarted past stale_after %s: none", after)}
+	}
+	out := []string{fmt.Sprintf("unstarted past stale_after %s: %d", after, len(stale))}
+	for _, x := range stale {
+		out = append(out, fmt.Sprintf("  %s %s %s at %s: %s", x.ID, x.Where, x.Age, x.Station, x.Recovery))
 	}
 	return out
 }

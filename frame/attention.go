@@ -17,6 +17,7 @@ const (
 	AttentionStory       = "story"
 	AttentionRequest     = "request"
 	AttentionStale       = "stale"
+	AttentionUnstarted   = "unstarted"
 	AttentionUnconfirmed = "unconfirmed"
 	AttentionCheck       = "check"
 )
@@ -85,6 +86,11 @@ func AttentionOf(f Frame, now time.Time) []Attention {
 			Command: "satelle answer " + r.ID + " " + answer})
 	}
 	if f.Flow != nil {
+		for _, x := range f.Flow.Unstarted {
+			add(Attention{ID: x.ID, Kind: AttentionUnstarted, Since: x.Since, Age: x.Age,
+				Cause:   fmt.Sprintf("waiting %s and unstarted past the factory's stale_after %s (%s)", x.Where, f.Flow.StaleAfter, x.Station),
+				Command: x.Recovery})
+		}
 		for _, x := range f.Flow.Stale {
 			add(Attention{ID: x.ID, Kind: AttentionStale, Since: x.Since, Age: x.Age,
 				Cause:   fmt.Sprintf("waiting %s past the factory's wait limit %s (%s)", x.Where, f.Flow.StaleAge, x.Station),

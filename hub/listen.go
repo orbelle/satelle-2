@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,16 @@ type Listen struct {
 	Addr        string
 	BehindProxy bool
 	Cert, Key   string
+	Drain       time.Duration
+}
+
+const DefaultDrain = 25 * time.Second
+
+type drainKey struct{}
+
+func Draining(ctx context.Context) <-chan struct{} {
+	ch, _ := ctx.Value(drainKey{}).(chan struct{})
+	return ch
 }
 
 // Check refuses an incomplete or ambiguous choice of TLS, and a proxy
@@ -49,7 +60,11 @@ func (l Listen) Serve(ctx context.Context, handler http.Handler, log io.Writer) 
 		addrs = resolved
 		handler = BehindProxy(handler)
 	}
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Minute, IdleTimeout: time.Minute}
+	draining := make(chan struct{})
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Minute, IdleTimeout: time.Minute,
+		BaseContext: func(net.Listener) context.Context {
+			return context.WithValue(context.Background(), drainKey{}, draining)
+		}}
 	// Every listener is IPv4-only ("tcp4"): a private IPv4 address never
 	// becomes an IPv6 or wildcard socket. All share one handler and stop together.
 	network := "tcp"
@@ -68,7 +83,6 @@ func (l Listen) Serve(ctx context.Context, handler http.Handler, log io.Writer) 
 		lns = append(lns, ln)
 		fmt.Fprintln(log, "hub listening on", ln.Addr())
 	}
-	go func() { <-ctx.Done(); _ = srv.Close() }()
 	errs := make(chan error, len(lns))
 	for _, ln := range lns {
 		go func() {
@@ -79,12 +93,27 @@ func (l Listen) Serve(ctx context.Context, handler http.Handler, log io.Writer) 
 			}
 		}()
 	}
-	err := <-errs
-	_ = srv.Close() // one listener ending ends them all
-	for range lns[1:] {
+	var err error
+	waiting := len(lns)
+	select {
+	case <-ctx.Done():
+	case err = <-errs:
+		waiting--
+	}
+	drain := cmp.Or(l.Drain, DefaultDrain)
+	fmt.Fprintf(log, "hub draining: no new request, up to %s for those in flight\n", drain)
+	close(draining)
+	shut, cancel := context.WithTimeout(context.Background(), drain)
+	defer cancel()
+	if serr := srv.Shutdown(shut); serr != nil {
+		fmt.Fprintf(log, "hub drain time %s passed: the requests still open are cut\n", drain)
+		_ = srv.Close()
+	}
+	for range waiting {
 		<-errs
 	}
-	if errors.Is(err, http.ErrServerClosed) {
+	fmt.Fprintln(log, "hub stopped")
+	if err == nil || errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
 	return err

@@ -94,10 +94,11 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	if err := serveBlockers(control, dir); err != nil {
 		return err
 	}
-	bin, err := os.Executable()
+	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
+	bin := driver.InstalledPath(exe)
 	if err := driver.UseSatelle(control, bin); err != nil {
 		return err
 	}
@@ -116,7 +117,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 		return err
 	}
 	if local, err := policy.LoadLocal(control); err == nil && local.Hub != "" {
-		return serveJoined(ctx, dir, control, local.HubSettings, host.Driver, *once, *tick)
+		return serveJoined(ctx, dir, control, local.HubSettings, host, claim, *once, *tick)
 	}
 	f, err := factory.Open(dir)
 	if err != nil {
@@ -135,42 +136,11 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	d := &driver.Driver{Factory: f, Control: control, Bin: bin, Origin: gitOrigin(control),
 		Log: os.Stdout, Tick: *tick, Build: buildInfo(), AtEpoch: func(n uint64) driver.Ledger { return f.AtDriverEpoch(n) }, Once: *once}
 	d.HostDriver = host.Driver
-	var harnessCommitted bool
-	d.ApplySource = func(rev string) factory.PolicySource {
-		harnessCommitted = false
-		return appliedSource(control, rev, nil, &harnessCommitted)
-	}
-	d.Applied = func(rep factory.ApplyReport) {
-		harnessApplied(control, rep.Revision, harnessCommitted, os.Stdout)
-	}
+	appliesPending(d, control)
 	if !*once {
-		// [driver] reload decides, between sweeps, whether this process
-		// re-executes itself from bin with its original argv and environment.
-		if d.Reload, err = driver.NewReloader(bin, os.Args, os.Environ()); err != nil {
-			fmt.Printf("satelle serve: self-reload is unavailable: %v\n", err)
-		} else {
-			d.Reload.Claim = claim // the re-executed image keeps it
-			d.Reload.Admit = func(path, rev string) error { return admitBuild(ctx, control, rev, path) }
-		}
+		selfReload(ctx, d, control, exe, host, claim)
 	}
-	if host.Driver.Update == policy.UpdateRelease && !*once {
-		switch {
-		case !isRelease():
-			fmt.Printf("satelle serve: [driver] update = %q is ignored: this satelle (%s) is built from source, and a build from source is never replaced\n", policy.UpdateRelease, Version)
-		case d.Reload == nil:
-			fmt.Printf("satelle serve: [driver] update = %q is ignored: self-reload is unavailable, so serve could not restart into an update\n", policy.UpdateRelease)
-		default:
-			every := host.Driver.Every(driver.DefaultUpdateEvery)
-			d.SelfUpdate = &driver.SelfUpdate{Every: every, Update: func(ctx context.Context) (string, string, error) { return driverUpdate(ctx, bin) }}
-			fmt.Printf("satelle serve: [driver] update = %q: serve updates itself from the releases at %s between sweeps, looking every %s\n", policy.UpdateRelease, release.Base(), every)
-		}
-	}
-	d.Train = &driver.Train{Ledger: f, Actor: "satelle", Control: control, Log: os.Stdout, Tick: *tick, Bin: bin}
-	if d.Reload != nil {
-		d.Train.Running = d.Reload.Running
-	} else {
-		d.Train.Running = digestNow(bin)
-	}
+	d.Train = &driver.Train{Ledger: f, Actor: "satelle", Control: control, Log: os.Stdout, Tick: *tick, Bin: bin, Running: running(d, exe)}
 	if *once {
 		serviceReady(os.Stdout)
 		err := d.Sweep(ctx)
@@ -192,6 +162,37 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 	d.Stop(stopGrace)
 	d.ReleaseLease()
 	return err
+}
+
+func selfReload(ctx context.Context, d *driver.Driver, control, exe string, host policy.HostSettings, claim *driver.ServeClaim) {
+	var err error
+	if d.Reload, err = driver.NewReloader(exe, os.Args, os.Environ()); err != nil {
+		fmt.Printf("satelle serve: self-reload is unavailable: %v\n", err)
+	} else {
+		d.Reload.Claim = claim
+		d.Reload.Admit = func(path, rev string) error { return admitBuild(ctx, control, rev, path) }
+	}
+	if host.Driver.Update != policy.UpdateRelease {
+		return
+	}
+	switch {
+	case !isRelease():
+		fmt.Printf("satelle serve: [driver] update = %q is ignored: this satelle (%s) is built from source, and a build from source is never replaced\n", policy.UpdateRelease, Version)
+	case d.Reload == nil:
+		fmt.Printf("satelle serve: [driver] update = %q is ignored: self-reload is unavailable, so serve could not restart into an update\n", policy.UpdateRelease)
+	default:
+		every := host.Driver.Every(driver.DefaultUpdateEvery)
+		installed := d.Reload.Path
+		d.SelfUpdate = &driver.SelfUpdate{Every: every, Update: func(ctx context.Context) (string, string, error) { return driverUpdate(ctx, installed) }}
+		fmt.Printf("satelle serve: [driver] update = %q: serve updates itself from the releases at %s between sweeps, looking every %s\n", policy.UpdateRelease, release.Base(), every)
+	}
+}
+
+func running(d *driver.Driver, exe string) func() string {
+	if d.Reload != nil {
+		return d.Reload.Running
+	}
+	return digestNow(exe)
 }
 
 func drainOnSignal(ctx context.Context, dir string, d *driver.Driver) (func(), error) {
@@ -289,7 +290,7 @@ func removeOwnPidFile(pidfile string) {
 // claims as the driver principal of its credential for each agent it
 // selects, and each session it launches holds only that lease's
 // credential, minted from the driver principal's device grant.
-func serveJoined(ctx context.Context, dir, control string, settings policy.HubSettings, host policy.HostDriver, once bool, tick time.Duration) error {
+func serveJoined(ctx context.Context, dir, control string, settings policy.HubSettings, host policy.HostSettings, claim *driver.ServeClaim, once bool, tick time.Duration) error {
 	store, err := replica.Open(dir)
 	if err != nil {
 		return err
@@ -306,15 +307,21 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 	if err != nil {
 		return err
 	}
-	bin, err := os.Executable()
+	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
+	bin := driver.InstalledPath(exe)
 	d := &driver.Driver{Factory: store, Control: control, Bin: bin, Origin: gitOrigin(control), Log: os.Stdout, Tick: tick,
 		Build: buildInfo(), Host: store.Origin.Host, Credentials: minter, Pull: func(ctx context.Context) error { return store.Sync(ctx, false) },
-		AtEpoch: func(n uint64) driver.Ledger { return store.AtDriverEpoch(n) }, Once: once, Hub: store.Reach, HostDriver: host}
+		AtEpoch: func(n uint64) driver.Ledger { return store.AtDriverEpoch(n) }, Once: once, Hub: store.Reach, HostDriver: host.Driver, Actor: store.Principal}
+	appliesPending(d, control)
 	d.Train = &driver.Train{Ledger: store, Actor: store.Principal, Control: control, Log: os.Stdout, Tick: tick,
-		Bin: bin, Running: digestNow(bin)}
+		Bin: bin}
+	if !once {
+		selfReload(ctx, d, control, exe, host, claim)
+	}
+	d.Train.Running = running(d, exe)
 	if !once {
 		stopDrains, err := drainOnSignal(ctx, dir, d)
 		if err != nil {
@@ -322,11 +329,14 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 		}
 		defer stopDrains()
 	}
+	var t sweeper = d
 	if !once {
-		d.RecordRuntime()
+		s := d.Begin(ctx)
+		defer s.End()
+		t = joinedSweeps{Driver: d, sweeps: s}
 	}
 	serviceReady(os.Stdout)
-	err = followHub(ctx, store, d, control, once, os.Stdout)
+	err = followHub(ctx, store, t, control, once, os.Stdout)
 	if once {
 		d.Wait()
 		d.ReleaseLease()
@@ -338,6 +348,17 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 	d.Stop(stopGrace)
 	d.ReleaseLease()
 	return err
+}
+
+func appliesPending(d *driver.Driver, control string) {
+	var harnessCommitted bool
+	d.ApplySource = func(rev string) factory.PolicySource {
+		harnessCommitted = false
+		return appliedSource(control, rev, nil, &harnessCommitted)
+	}
+	d.Applied = func(rep factory.ApplyReport) {
+		harnessApplied(control, rep.Revision, harnessCommitted, os.Stdout)
+	}
 }
 
 func hostLimitRefused(dir, control string, host policy.HostDriver) error {
@@ -390,6 +411,25 @@ func watchdogPing(log io.Writer) {
 	if err := driver.SdNotify("WATCHDOG=1"); err != nil {
 		fmt.Fprintf(log, "watchdog: %v\n", err)
 	}
+}
+
+type joinedSweeps struct {
+	*driver.Driver
+	sweeps *driver.Sweeps
+}
+
+func (j joinedSweeps) Sweep(context.Context) error {
+	err := j.sweeps.Sweep()
+	if !errors.Is(err, driver.ErrRevoked) {
+		j.sweeps.After(err)
+	}
+	return err
+}
+
+func (j joinedSweeps) Between() bool { return j.sweeps.Between() }
+
+type reexecutes interface {
+	Between() bool
 }
 
 type sweeper interface {
@@ -450,6 +490,9 @@ func followHub(ctx context.Context, store *replica.Store, t sweeper, control str
 		}
 		if drains && dr.Drained() {
 			fmt.Fprintln(log, "satelle serve: drained: no session, check, review or train pass is left running")
+			return nil
+		}
+		if r, ok := t.(reexecutes); ok && r.Between() {
 			return nil
 		}
 		if alive != nil {

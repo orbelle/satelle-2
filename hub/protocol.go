@@ -96,6 +96,8 @@ type Reply struct {
 	Digest       string         `json:"digest,omitempty"`
 	Blobs        []BlobRef      `json:"blobs,omitempty"`
 	Observations *ObserveReport `json:"observations,omitempty"`
+	Committed    *Head          `json:"committed,omitempty"`
+	Replayed     bool           `json:"replayed,omitempty"`
 	Error        string         `json:"error,omitempty"`
 	Now          int64          `json:"now,omitempty"`
 }
@@ -105,27 +107,30 @@ type Result struct {
 	Tokens  []factory.Token      `json:"tokens,omitempty"`
 	Applied *factory.ApplyReport `json:"applied,omitempty"`
 	factory.Result
-	Presented   *factory.Presentation       `json:"presented,omitempty"`
-	Warning     string                      `json:"warning,omitempty"`
-	Wrote       bool                        `json:"wrote,omitempty"`
-	Unavailable *factory.Unavailable        `json:"unavailable,omitempty"`
-	Results     []factory.CheckResult       `json:"results,omitempty"`
-	Improvement *factory.ImprovementOutcome `json:"improvement,omitempty"`
-	Imported    []factory.ImportOutcome     `json:"imported,omitempty"`
-	DriverLease *factory.DriverLease        `json:"driver_lease,omitempty"`
-	FlowLimits  []factory.FlowBreach        `json:"flow_limits,omitempty"`
-	Data        json.RawMessage             `json:"data,omitempty"`
+	Presented    *factory.Presentation       `json:"presented,omitempty"`
+	Warning      string                      `json:"warning,omitempty"`
+	Wrote        bool                        `json:"wrote,omitempty"`
+	Unavailable  *factory.Unavailable        `json:"unavailable,omitempty"`
+	Results      []factory.CheckResult       `json:"results,omitempty"`
+	Improvement  *factory.ImprovementOutcome `json:"improvement,omitempty"`
+	Imported     []factory.ImportOutcome     `json:"imported,omitempty"`
+	DriverLease  *factory.DriverLease        `json:"driver_lease,omitempty"`
+	FlowLimits   []factory.FlowBreach        `json:"flow_limits,omitempty"`
+	Dependencies *factory.DependencyBlock    `json:"dependencies,omitempty"`
+	Refused      *PendingRefusal             `json:"pending_refused,omitempty"`
+	Data         json.RawMessage             `json:"data,omitempty"`
 }
 
 type Command struct {
-	Tree   string            `json:"tree,omitempty"`
-	Upload map[string][]byte `json:"-"`
-	Grant  *kernel.Principal `json:"grant,omitempty"`
-	Op     string            `json:"op"`
-	Item   string            `json:"item,omitempty"`
-	Epoch  uint64            `json:"epoch,omitempty"`
-	Origin factory.Origin    `json:"origin"`
-	Base   *Position         `json:"base,omitempty"`
+	Tree     string            `json:"tree,omitempty"`
+	Upload   map[string][]byte `json:"-"`
+	checkout string
+	Grant    *kernel.Principal `json:"grant,omitempty"`
+	Op       string            `json:"op"`
+	Item     string            `json:"item,omitempty"`
+	Epoch    uint64            `json:"epoch,omitempty"`
+	Origin   factory.Origin    `json:"origin"`
+	Base     *Position         `json:"base,omitempty"`
 	// Expected is a precondition, never the source of identity.
 	Expected    string             `json:"expected,omitempty"`
 	Story       *factory.StoryFile `json:"story,omitempty"`

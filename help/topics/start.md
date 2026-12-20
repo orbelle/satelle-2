@@ -64,8 +64,8 @@ and re-executes in place without stopping a running session; without the key it 
 [driver] max_parallel in host.local.toml lowers the policy's max_parallel for that host only (0 starts no agent
 session there; as primary it still runs gates, reviews and the train); a value above the policy's is refused by
 satelle validate and satelle serve, naming both. satelle status lists each host's sessions against its own limit.
-[driver] pressure_limit in host.local.toml sets that host's CPU and IO pressure limit (percent, PSI some avg60) in
-place of the policy's [driver] pressure_limit; satelle status names a host over it as the constraint.
+[driver] pressure in host.local.toml sets that host's CPU and IO pressure limits (percent, PSI some avg60) in
+place of the policy's [driver] pressure; satelle status names a host over one as the constraint.
 satelle update names each satelle serve running on this host and the step that moves it onto the updated binary; a
 serve started from that binary reloads onto it by itself (satelle help release, A PUBLISHED RELEASE AND THE DRIVER).
 
@@ -274,10 +274,12 @@ workflows) and the release train it drives (stations with action = "select", "me
 satelle help release), and service install/restart/status/uninstall (a systemd user unit per factory that keeps
 its serve running; Linux only so far).
 Not yet built: word gates, satelle pack (list/show/add), launched Andon screener, grok/pi/cursor harness hooks,
-satelle work (kernel loop), resume, cancel, escape, and the agent commands run and attach.
-Station types not built in this build (validate reports an error for the first three):
-- Declared outputs (e.g. plan with outputs = ["plan"]): needs satelle attach (not built yet).
-- Agent station without worktree = true (tree-less agent station): needs satelle attach to present (not built yet).
+satelle work (kernel loop), resume, cancel, escape, and the agent command run.
+An agent station with worktree = false (e.g. plan with outputs = ["plan"]) is built: its session reads a detached
+checkout of the member's main at a recorded revision, writes nothing there (rule read-only-checkout), attaches its
+records with satelle attach and presents them with satelle done, no revision and no story branch.
+Station types not built in this build (validate reports an error for the first two):
+- Declared outputs on a station that is not an agent station without a worktree: only satelle attach presents them.
 - action = "rebase" with a command (e.g. pr = { action = "rebase", command = "pr" }): PR open/update is not built yet; the
   driver's rebase itself is built (it merges the member's main into the story branch before review; satelle help
   workflows).

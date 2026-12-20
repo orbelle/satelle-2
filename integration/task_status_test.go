@@ -77,7 +77,7 @@ func TestAC7StatusJSONListsADeclaredTaskWithItsLastRunResultAndNextDueTime(t *te
 	now := time.Now().UTC()
 	st := status()
 	next, err := time.Parse(time.RFC3339, st.Tasks[0].NextDue)
-	if err != nil || !next.After(now) || next.Sub(now) > 24*time.Hour || next.Hour() != 2 || next.Minute() != 0 {
+	if err != nil || !next.After(now) || next.After(now.Add(24*time.Hour)) || next.Hour() != 2 || next.Minute() != 0 {
 		t.Fatalf("AC7: next due %q at %s: %v", st.Tasks[0].NextDue, now, err)
 	}
 	if st.Tasks[0].LastRun != "" || st.Tasks[0].Result != "" {

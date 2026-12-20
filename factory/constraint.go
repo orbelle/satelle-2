@@ -359,7 +359,7 @@ func ConstraintOf(queues []Queue, hosts []HostLoad) Constraint {
 	}
 	var best *Constraint
 	for _, h := range hosts {
-		resource, pressure, over := h.OverLimit()
+		p, over := h.OverLimit()
 		if !over {
 			continue
 		}
@@ -372,7 +372,7 @@ func ConstraintOf(queues []Queue, hosts []HostLoad) Constraint {
 		if waiting == 0 {
 			continue
 		}
-		c := Constraint{Kind: ConstraintHost, Host: h.Host, Resource: resource, Pressure: pressure, PressureLimit: h.PressureLimit, Waiting: waiting}
+		c := Constraint{Kind: ConstraintHost, Host: h.Host, Resource: p.Resource, Pressure: p.Avg60, PressureLimit: p.Limit, Waiting: waiting}
 		if best == nil || c.Pressure-c.PressureLimit > best.Pressure-best.PressureLimit {
 			best = &c
 		}

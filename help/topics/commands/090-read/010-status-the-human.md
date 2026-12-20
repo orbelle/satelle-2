@@ -6,7 +6,7 @@
                                                    line names the driver lease's holder: host, epoch, principal and
                                                    build (--json: primary). A constraint line names the one place
                                                    that limits throughput: a host whose CPU or IO pressure is over
-                                                   [driver] pressure_limit while work waits on it, else the station
+                                                   its [driver] pressure limit while work waits on it, else the station
                                                    or gate resource, and its host, with the longest median wait
                                                    whose capacity was in use in the last day, else none. A driver
                                                    line under the header shows the build satelle serve runs on this

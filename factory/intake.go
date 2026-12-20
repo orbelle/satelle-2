@@ -648,12 +648,29 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 				return err
 			}
 		}
+		names := storyNames(st)
+		if it := s.Items[st.Superseding]; it != nil {
+			names = append(names, itemNames(it)...)
+		}
+		if cycle := s.dependencyCycle("", names, st.Fields()); cycle != nil {
+			return cycleError(st.Source, cycle)
+		}
 		if err := s.checkOpenLimit(actor, &st); err != nil {
 			return err
 		}
+		if st.Superseding != "" {
+			if err := s.checkSupersedable(actor, st.Superseding, now); err != nil {
+				return err
+			}
+		}
 		var err error
-		r, err = s.raiseStory(actor, st, workflow)
-		return err
+		if r, err = s.raiseStory(actor, st, workflow); err != nil {
+			return err
+		}
+		if st.Superseding != "" {
+			s.cancelSuperseded(actor, st.Superseding, r.ID)
+		}
+		return nil
 	})
 	return r, err
 }
@@ -671,7 +688,7 @@ func (s *State) raiseStory(actor string, st StoryFile, workflow string) (Result,
 	}
 	it := &Item{ID: id, Kind: StoryKind, Member: st.Member, Workflow: st.Workflow, Fields: st.Fields(),
 		Source: st.Source, SourceDigest: sum, Tags: withFollowUpTag(st.Tags, st.FollowUpOf), Category: st.Category, Risk: st.Risk,
-		FollowUpOf: st.FollowUpOf}
+		FollowUpOf: st.FollowUpOf, Supersedes: st.Superseding}
 	s.Items[id] = it
 	raised := map[string]any{
 		"member": st.Member, "workflow": st.Workflow, "fields": digest(it.Fields),

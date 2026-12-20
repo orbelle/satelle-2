@@ -29,6 +29,8 @@ func Level(v, def string) int {
 // or the pool selects one by task. Any other station is the driver's.
 func (s Station) Performed() bool { return s.Agent != "" || s.Task != "" }
 
+func (s Station) PresentsRecords() bool { return s.Performed() && !s.Worktree }
+
 // Suits reports why agent a cannot take station st by declaration ("" when
 // it can): the task it suits, the risk it may take and, at a tree-writing
 // station, that it is not read-only. The driver passes the station with its
@@ -218,9 +220,6 @@ func (p Process) diagnosePool() Diagnostics {
 	}
 	if p.Driver.MaxParallel < 0 || p.Driver.Redispatch < 0 {
 		out = append(out, diagnostic(repoFile, "driver", "negative driver limit", "the driver cannot honour it", "use non-negative max_parallel and redispatch"))
-	}
-	if l := p.Driver.PressureLimit; l < 0 || l > 100 {
-		out = append(out, diagnostic(repoFile, "driver.pressure_limit", fmt.Sprintf("pressure_limit %g is out of range", l), "no host pressure could be compared with it", "use a percentage from 0 (no limit) to 100"))
 	}
 	if p.Driver.MaxReviewers < 0 {
 		out = append(out, diagnostic(repoFile, "driver.max_reviewers", "negative max_reviewers", "no review run could take a review slot", fmt.Sprintf("use a positive max_reviewers, or omit it for the default %d", DefaultMaxReviewers)))

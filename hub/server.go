@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,8 +42,10 @@ type Server struct {
 	// watcher waits on it and then reads the head; nil probes the head every
 	// watchInterval.
 	Changes    func() <-chan struct{}
+	Probe      time.Duration
 	CheckBlobs bool
 	Features   []string
+	ReplyGrace time.Duration
 	Storage    Storage
 	Blank      *BlankSeed
 }
@@ -88,7 +91,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = enc.Encode(rep)
 	}
 	if r.URL.Path == InfoPath && r.Method == "GET" && len(r.Header.Values("Authorization")) == 0 {
-		s, err := watchOf(h.Factory, h.Changes).current()
+		s, err := h.watch().current()
 		if err != nil {
 			respond(503, err.Error())
 			return
@@ -119,7 +122,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// One cached State per head: a request reads only the head (AC1). The
 	// State is shared by every request and is never changed here.
-	watch := watchOf(h.Factory, h.Changes)
+	watch := h.watch()
 	s, err := watch.current()
 	if err != nil {
 		respond(503, err.Error())
@@ -301,13 +304,27 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if c.DriverEpoch != 0 {
+		key := r.Header.Get(IdempotencyKey)
+		if !validCommandKey(key) {
+			respond(400, fmt.Sprintf("%s must be 1 to 128 letters, digits, '-' or '_'", IdempotencyKey))
+			return
+		}
+		committedBefore := false
+		if key != "" {
+			_, found, err := h.Factory.CommittedCommandOn(s, factory.CommandRequest{Hub: s.HubID, Actor: actor, Key: key})
+			if err != nil {
+				respond(503, err.Error())
+				return
+			}
+			committedBefore = found
+		}
+		if c.DriverEpoch != 0 && !committedBefore {
 			if err := s.DriverFence(c.DriverEpoch); err != nil {
 				respond(409, err.Error())
 				return
 			}
 		}
-		if c.DriverCommand() {
+		if c.DriverCommand() && !committedBefore {
 			if status, message := h.admitDriver(r.Context(), s, actor, c); status != 0 {
 				respond(status, message)
 				return
@@ -328,6 +345,10 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f := *h.Factory
+		f.DriverEpoch = c.DriverEpoch
+		if key != "" {
+			f.Request = &factory.CommandRequest{Actor: actor, Key: key}
+		}
 		f.Guard = func(current *factory.State) error {
 			if now, nowScope, err := AuthenticateScoped(auth, token); err != nil || now != actor || (nowScope == nil) != (scope == nil) {
 				return errors.New("hub token revoked")
@@ -386,7 +407,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		}
-		if h.CheckBlobs {
+		if h.CheckBlobs && !committedBefore {
 			if status, message := checkBlobs(r.Context(), h.Factory.BlobStore(), c); status != 0 {
 				respond(status, message)
 				return
@@ -412,7 +433,31 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			report, err = f.ApplyPolicyWhen(actor, factory.ApplyRequest{Via: c.Item, Epoch: c.Epoch, Branch: c.Branch, Tree: c.Tree, WhenClear: c.WhenClear}, load)
 			result.Applied = &report
 		} else {
+			c.checkout = h.Checkout
 			result, err = c.Apply(f, actor)
+		}
+		if f.Request != nil && f.Request.Committed != (factory.Head{}) {
+			rep.Committed, rep.Replayed = &Head{f.Request.Committed.Seq, f.Request.Committed.Hash}, f.Request.Replayed
+		}
+		if errors.Is(err, factory.ErrReplayed) {
+			if f.Request.Refusal != "" {
+				respond(409, f.Request.Refusal)
+				return
+			}
+			if c.Op == "token.add" {
+				respond(409, fmt.Sprintf("%s was committed as event %d, and the hub kept no reply to repeat: %s", c.Op, f.Request.Committed.Seq, unkeptReply(c.Op)))
+				return
+			}
+			kept, ok := h.keptReply(r.Context(), *f.Request)
+			if s, err = watch.current(); err != nil {
+				respond(503, err.Error())
+				return
+			}
+			if !ok {
+				kept = rebuiltReply(s, c.Op, f.Request.Committed)
+			}
+			rep.Position, rep.Integrity, rep.Result = At(s), watch.integrity(s, proto), &kept
+			break
 		}
 		if errors.Is(err, blobstore.ErrUnavailable) {
 			respond(503, ErrBlobStore.Error())
@@ -423,10 +468,19 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if placesStory(c.Op) && result.Item != nil && result.Item.Station != "" && h.Intake != nil {
-			if err := h.Intake(r.Context(), h.Factory, result.ID); errors.Is(err, blobstore.ErrUnavailable) {
+			if err := h.Intake(context.WithoutCancel(r.Context()), h.Factory, result.ID); errors.Is(err, blobstore.ErrUnavailable) {
 				result.Warning = ErrBlobStore.Error()
 			} else if err != nil {
 				result.Warning = err.Error()
+			}
+		}
+		if f.Request != nil && f.Request.Committed != (factory.Head{}) && result.Token == "" {
+			kept := *f.Request
+			if kept.Reply, err = json.Marshal(result); err == nil {
+				err = keepReply(h.Factory, kept)
+			}
+			if err != nil && result.Warning == "" {
+				result.Warning = fmt.Sprintf("the hub kept no reply to repeat if this command is sent again: %v", err)
 			}
 		}
 		// The commit's new head, read once; it wakes every waiting poll.
@@ -515,4 +569,80 @@ func driverAct(c Command) string {
 		return c.Op
 	}
 	return fmt.Sprintf("%s at driver epoch %d", c.Op, c.DriverEpoch)
+}
+
+const IdempotencyKey = "Idempotency-Key"
+
+const DefaultReplyGrace = 3 * time.Second
+
+const replyPoll = 25 * time.Millisecond
+
+var keepReplyPauses = []time.Duration{0, 50 * time.Millisecond, 200 * time.Millisecond}
+
+var pauseBeforeKeep = time.Sleep
+
+func keepReply(f *factory.Factory, r factory.CommandRequest) error {
+	var err error
+	for _, pause := range keepReplyPauses {
+		pauseBeforeKeep(pause)
+		if err = f.KeepReply(r); err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+func (h Server) keptReply(ctx context.Context, r factory.CommandRequest) (Result, bool) {
+	deadline := time.Now().Add(cmp.Or(h.ReplyGrace, DefaultReplyGrace))
+	for {
+		var kept Result
+		if len(r.Reply) > 0 && json.Unmarshal(r.Reply, &kept) == nil {
+			return kept, true
+		}
+		if !time.Now().Before(deadline) {
+			return Result{}, false
+		}
+		select {
+		case <-ctx.Done():
+			return Result{}, false
+		case <-time.After(replyPoll):
+		}
+		found, ok, err := h.Factory.CommittedCommand(r)
+		if err == nil && ok {
+			r = found
+		}
+	}
+}
+
+func rebuiltReply(s *factory.State, op string, committed factory.Head) Result {
+	var rebuilt Result
+	if committed.Seq >= 1 && committed.Seq <= uint64(len(s.Events)) {
+		if ev := s.Events[committed.Seq-1]; ev.Sequence == committed.Seq {
+			rebuilt.ID = ev.Subject
+			if it := s.Items[ev.Subject]; it != nil {
+				rebuilt.Item = it
+			}
+		}
+	}
+	rebuilt.Warning = fmt.Sprintf("%s was committed as event %d, and the hub that committed it kept no reply to repeat: this reply is rebuilt from the ledger, so %s", op, committed.Seq, unkeptReply(op))
+	return rebuilt
+}
+
+func unkeptReply(op string) string {
+	if op == "token.add" {
+		return "a token's secret is shown once; remove the token and add another"
+	}
+	return "read the ledger for its outcome"
+}
+
+func validCommandKey(key string) bool {
+	if len(key) > 128 {
+		return false
+	}
+	for _, r := range key {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
 }

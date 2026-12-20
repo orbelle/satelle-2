@@ -4,9 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
+
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 // Local paths and credentials are never part of a policy revision.
@@ -20,17 +24,12 @@ type HostSettings struct {
 }
 
 type HostDriver struct {
-	Update        string   `toml:"update,omitempty"`
-	UpdateEvery   string   `toml:"update_every,omitempty"`
-	MaxParallel   *int     `toml:"max_parallel,omitempty"`
-	PressureLimit *float64 `toml:"pressure_limit,omitempty"`
-}
-
-func (d HostDriver) Pressure(policyLimit float64) float64 {
-	if d.PressureLimit != nil {
-		return *d.PressureLimit
-	}
-	return policyLimit
+	Update      string             `toml:"update,omitempty"`
+	UpdateEvery string             `toml:"update_every,omitempty"`
+	MaxParallel *int               `toml:"max_parallel,omitempty"`
+	Pressure    map[string]float64 `toml:"pressure,omitempty"`
+	PressureDir string             `toml:"pressure_dir,omitempty"`
+	Buffers     map[string]int     `toml:"buffers,omitempty"`
 }
 
 func (d HostDriver) Sessions(policyMax int) (int, error) {
@@ -72,8 +71,18 @@ func LoadHostSettings(repo string) (HostSettings, error) {
 	if n := settings.Driver.MaxParallel; n != nil && *n < 0 {
 		return HostSettings{}, invalid(HostFile, "driver.max_parallel", fmt.Sprintf("max_parallel = %d is not zero or more", *n))
 	}
-	if l := settings.Driver.PressureLimit; l != nil && (*l < 0 || *l > 100) {
-		return HostSettings{}, invalid(HostFile, "driver.pressure_limit", fmt.Sprintf("pressure_limit = %g is not a percentage from 0 (no limit) to 100", *l))
+	for _, name := range slices.Sorted(maps.Keys(settings.Driver.Pressure)) {
+		if why := kernel.ValidPressureLimit(name, settings.Driver.Pressure[name]); why != "" {
+			return HostSettings{}, invalid(HostFile, "driver.pressure."+name, why)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(settings.Driver.Buffers)) {
+		if why := kernel.ValidBuffer(name, settings.Driver.Buffers[name]); why != "" {
+			return HostSettings{}, invalid(HostFile, "driver.buffers."+name, why)
+		}
+	}
+	if d := settings.Driver.PressureDir; d != "" && !filepath.IsAbs(d) {
+		return HostSettings{}, invalid(HostFile, "driver.pressure_dir", fmt.Sprintf("pressure_dir = %q is not an absolute directory", d))
 	}
 	return settings, nil
 }

@@ -94,7 +94,8 @@ type CheckWait struct {
 	Since                                      time.Time
 	// Slots is the resource a queue wait waits on and its busy slots, as
 	// the wait's first result recorded them.
-	Slots *Slots `json:",omitempty"`
+	Slots    *Slots   `json:",omitempty"`
+	WaitsFor []string `json:",omitempty"`
 }
 
 // Reason says why the item waits: the gate (none for a driver wait), the
@@ -147,7 +148,7 @@ func (f *Factory) AdvanceUngatedAt(pre Precondition, id string) error {
 		}
 		flow := s.Policy.Workflows[it.Workflow]
 		st := flow.Stations[it.Station]
-		if len(st.Gates) != 0 || !st.Worktree || st.Command != "" || st.Action != "" || st.Wait != "" || st.Next == "" {
+		if len(st.Gates) != 0 || !st.Worktree && !st.PresentsRecords() || st.Command != "" || st.Action != "" || st.Wait != "" || st.Next == "" {
 			return fmt.Errorf("%s is not a presented station with no gates", it.Station)
 		}
 		p, ok := s.PresentedRevision(id)
@@ -182,6 +183,9 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank || s.Policy == nil {
 			return errChanged
 		}
+		if s.Policy.carries(pre.Policy, it.Workflow, it.Station) {
+			pre.Policy = s.Policy.Revision
+		}
 		if err := pre.check(s, id, reviews); err != nil {
 			return err
 		}
@@ -194,7 +198,7 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 		if it.Revision != "" && first.Revision != it.Revision {
 			return errChanged
 		}
-		if st.Worktree {
+		if st.Worktree || st.PresentsRecords() {
 			// The suite must be of the presentation satelle done recorded.
 			p, ok := s.PresentedRevision(id)
 			if !ok || first.Revision != p.Revision || first.Base != p.Base || first.Policy != p.Policy {
@@ -204,8 +208,8 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 			// Downstream of the tree, the suite must be of the recorded tip.
 			return errChanged
 		}
-		if len(st.Outputs) > 0 {
-			return errors.New("a station with declared outputs needs attachments, which are not built")
+		if len(st.Outputs) > 0 && !st.PresentsRecords() {
+			return errors.New("a station with declared outputs presents them as records, which only an agent station without a worktree attaches")
 		}
 		var reviewed uint64
 		if reviews {
@@ -220,7 +224,7 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 		for i, r := range results {
 			declared := s.Policy.Gates[r.Gate].Kind
 			validKind := r.Kind == declared && (r.Kind == "check" || r.Kind == kernel.AssessKind || reviews && (r.Kind == "judge" || r.Kind == "approval"))
-			if !validKind || r.Gate != st.Gates[i] || r.Policy != s.Policy.Revision ||
+			if !validKind || r.Gate != st.Gates[i] || !s.Policy.admits(r.Policy, it.Workflow, it.Station) ||
 				r.Revision != first.Revision || r.Base != first.Base ||
 				!blobName.MatchString(r.GateDigest) || !blobName.MatchString(r.Output) {
 				return fmt.Errorf("invalid evidence for gate %q", r.Gate)

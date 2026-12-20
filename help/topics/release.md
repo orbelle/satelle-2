@@ -36,14 +36,20 @@ station or a branch; any workflow may compose the same actions. satelle serve dr
     isolate  an enforced failure on a candidate of one item returns that item; on more, the driver rebuilds the
              candidate without one item at a time and reruns the gates. Exactly one passing rebuild names the culprit:
              it returns to the declared extract station with the failing output as its finding (satelle show ITEM)
-             and the rest are rebuilt, retested and continue. No single culprit (an interaction) holds the candidate
-             with the probe evidence. rounds bounds the extractions before the candidate holds. A candidate whose
+             and the rest are rebuilt, retested and continue. When every rebuild without one item fails, the driver
+             rebuilds each item alone on the candidate's base: every item whose rebuild alone fails is extracted in
+             turn, its findings naming the tests that failed in it, and the rest are rebuilt, retested and continue.
+             A failure every rebuild alone shows holds the candidate with cause base (the base is the cause, no
+             item is extracted); every item passing alone (an interaction), or several passing rebuilds without one
+             item (ambiguous), holds the candidate with the probe evidence. satelle show lists each probe with the
+             tests that failed in it. rounds bounds the extractions before the candidate holds; the extractions of
+             one isolation count as one round. A candidate whose
              last story is extracted (a conflict or a failing check) carries nothing and closes: it ends cancelled
              with train.emptied naming the reason and the extracted stories, and its lease and its member's train
              lock are released in the same step, so the next candidate opens or a held one unparks at once; an
              extracted story approved again rides a new candidate, never the closed one. Each probe's gates
              queue for the gate slot with the train's priority, under a key naming the candidate's failed revision and
-             the story the probe leaves out, so a probe that gives up after the queue wait keeps its ticket and place
+             the story the probe leaves out or builds alone, so a probe that gives up after the queue wait keeps its ticket and place
              for the next sweep; while it is away no story check passes it (it waits behind the kept place), and the
              places of the probes still to run are reserved before the first runs and renewed while an earlier probe
              runs, however long its check takes, so no story check takes the slot between two probes. Each probe's
@@ -263,7 +269,9 @@ SATELLE_*, GIT_DIR and GIT_WORK_TREE), so it pushes with whatever the serve proc
 Git credential helpers, forge tokens such as GH_TOKEN. Satelle adds and checks no credential; give the serve
 process only the access landing needs. Check gates differ: they run with GIT_* and SATELLE_* removed, then
 given SATELLE_CONTROL (the control checkout), SATELLE_POLICY (the applied policy revision the gate runs under),
-SATELLE_BASE (the revision the change is measured from) and SATELLE_DRIVER_BIN (the satelle running the gate).
+SATELLE_BASE (the revision the change is measured from) and SATELLE_DRIVER_BIN (the satelle running the gate). At an
+agent station with worktree = false, which presents records and no revision, a check gate runs on a checkout of the
+recorded base and is also given SATELLE_RECORDS, a directory holding each presented record as a file named for it.
 
 A KERNEL CANDIDATE AND THE APPLIED POLICY
 
@@ -324,7 +332,7 @@ to another. The driver role is checked on every step and renewal, so revoking it
 DIAGNOSTICS
 
 A candidate that cannot go on holds with a cause: not-built (a station action this build cannot perform, or a judge
-or approval gate on a train station), interaction or ambiguous (isolation found no single culprit), gate-failed or not-enforced (a gate that is not
+or approval gate on a train station), interaction or ambiguous (isolation found no single culprit), base (every story rebuilt alone on the base fails), gate-failed or not-enforced (a gate that is not
 enforce), candidate-ref (a ref of the build's name exists at another commit), rounds (the
 declared rounds are spent), land (the land command failed: its output is the evidence), post-land (a post-land
 command failed past its rounds; the landing stands), upgrade (the installed build was rolled back by the

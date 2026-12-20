@@ -5,16 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/kernel"
+	"github.com/orbelle/satelle/v2/policy"
 )
 
 var (
-	ErrApplyAtHub  = errors.New("a pending policy apply is applied by the hub host's driver; a joined driver leaves it to the hub")
 	ErrAssessAtHub = errors.New("a risk assessment is recorded by the hub host's driver; no hub command records it, so a joined driver leaves it to the hub")
 )
 
@@ -218,6 +219,14 @@ func (s *Store) RecordApplyOverdue(seq uint64, limit time.Duration, stalled stri
 	return r.Wrote, err
 }
 
+func (s *Store) RecordDependencies(id string) (factory.DependencyBlock, error) {
+	r, err := s.driveItem(hub.OpDependencies, id, hub.Act{})
+	if r.Dependencies == nil {
+		return factory.DependencyBlock{}, err
+	}
+	return *r.Dependencies, err
+}
+
 func (s *Store) RecordFlowLimits(id string) ([]factory.FlowBreach, error) {
 	r, err := s.driveItem(hub.OpFlowLimit, id, hub.Act{})
 	return r.FlowLimits, err
@@ -275,7 +284,44 @@ func (s *Store) ApplyPending(load factory.PolicySource) (factory.ApplyReport, er
 	if s.Local != nil {
 		return s.local().ApplyPending(load)
 	}
-	return factory.ApplyReport{}, ErrApplyAtHub
+	var report factory.ApplyReport
+	state, err := s.Snapshot()
+	if err != nil {
+		return report, err
+	}
+	if state.Pending == nil {
+		return report, factory.ErrNoPendingApply
+	}
+	control := factory.DefaultBranch
+	if state.Policy != nil && state.Policy.Branch != "" {
+		control = state.Policy.Branch
+	}
+	_, rev, err := load(state.Authority, control)
+	if err != nil {
+		return report, err
+	}
+	if rev != state.Pending.Revision {
+		return report, fmt.Errorf("the pending policy apply names %s, but its source resolved %s", state.Pending.Revision, rev)
+	}
+	files, sha, err := policy.RevisionFiles(s.controlCheckout(), rev)
+	if err != nil {
+		return report, err
+	}
+	if sha != rev {
+		return report, errors.New("policy commit changed")
+	}
+	upload := *s
+	upload.Timeout = time.Minute
+	r, err := upload.send(hub.Command{Op: hub.OpApplyPending, Branch: control, Revision: rev, Upload: files, Act: &hub.Act{}})
+	switch {
+	case err != nil:
+		return report, err
+	case r.Refused != nil:
+		return report, r.Refused.Err()
+	case r.Applied == nil:
+		return report, errors.New("missing apply report")
+	}
+	return *r.Applied, nil
 }
 
 func (s *Store) ActAs(principal string) {

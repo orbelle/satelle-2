@@ -1,43 +1,55 @@
 package driver
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/factory"
 )
 
 func TestAC2TheDriverReportsItsHostsCPUAndIOPressureWithItsLimit(t *testing.T) {
-	dir := t.TempDir()
-	for name, body := range map[string]string{
-		"cpu": "some avg10=40.00 avg60=34.60 avg300=20.00 total=123\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
-		"io":  "some avg10=1.00 avg60=2.50 avg300=3.00 total=9\nfull avg10=1.00 avg60=9.00 avg300=1.00 total=9\n",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	host := admissionHost(t, "nuc", "pressure = { cpu = 30.0 }\n", map[string]string{"cpu": "34.60", "io": "2.50"})
 	d, f := reportingDriver(t, false)
-	d.PressureDir = dir
+	d.Control = host.Control
 	s, err := f.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.report(s, 4, 2, 30, true, f.Now().UnixMilli())
+	a := d.admission(routePolicy(), s, f.Now().UnixMilli())
+	d.report(s, 4, 2, true, a.report, f.Now().UnixMilli())
 	if s, err = f.Snapshot(); err != nil {
 		t.Fatal(err)
 	}
 	r := s.Drivers["nuc"]
-	if r == nil || r.Pressure == nil || *r.Pressure != (factory.Pressure{CPU: 34.6, IO: 2.5}) || r.PressureLimit != 30 {
+	if r == nil || r.Pressure == nil || *r.Pressure != (factory.Pressure{CPU: 34.6, IO: 2.5}) || r.MaxReviewers != 2 {
 		t.Fatalf("AC2: the driver report is %+v", r)
 	}
 	hosts := s.Hosts(f.Now().UnixMilli())
-	if len(hosts) != 1 || hosts[0].Pressure == nil || hosts[0].Pressure.CPU != 34.6 {
+	if len(hosts) != 1 || hosts[0].Pressure == nil || hosts[0].Pressure.IO != 2.5 {
 		t.Fatalf("AC2: hosts %+v", hosts)
 	}
-	if res, p, over := hosts[0].OverLimit(); !over || res != factory.ResourceCPU || p != 34.6 {
-		t.Fatalf("AC3: nuc at cpu 34.6 over 30: %v %v %v", res, p, over)
+	if p, over := hosts[0].OverLimit(); !over || p.Resource != "cpu" || p.Avg60 != 34.6 || p.Limit != 30 {
+		t.Fatalf("AC3: nuc at cpu 34.6 over 30: %+v %v", p, over)
+	}
+}
+
+func TestAC2AHostWithNoPressureLimitStillReportsItsPressure(t *testing.T) {
+	host := admissionHost(t, "nuc", "", map[string]string{"cpu": "4.00", "io": "1.50"})
+	d, f := reportingDriver(t, false)
+	d.Control = host.Control
+	s, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.report(s, 4, 2, true, nil, f.Now().UnixMilli())
+	if s, err = f.Snapshot(); err != nil {
+		t.Fatal(err)
+	}
+	r := s.Drivers["nuc"]
+	if r == nil || r.Pressure == nil || *r.Pressure != (factory.Pressure{CPU: 4, IO: 1.5}) || r.Admission != nil {
+		t.Fatalf("AC2: the driver report is %+v", r)
+	}
+	if _, over := s.Hosts(f.Now().UnixMilli())[0].OverLimit(); over {
+		t.Fatal("AC3: a host with no limit is never over it")
 	}
 }
 

@@ -53,6 +53,11 @@ func storySubmit(ctx context.Context, dir, project, actor, path, superseding, fo
 	if err != nil {
 		return fmt.Errorf("%s: %w (satelle help stories shows the format)", path, err)
 	}
+	if superseding != "" {
+		if err := personOnly("story new --superseding"); err != nil {
+			return err
+		}
+	}
 	st.Source = storySource(project, path)
 	st.Superseding, st.Park, st.FollowUpOf = superseding, park, cmp.Or(followUpOf, sessionStory())
 	f, actor, err := guardedLedger(dir, actor)

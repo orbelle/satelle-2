@@ -33,6 +33,7 @@ type Item struct {
 	Tags          []string                 `json:"tags,omitempty"`
 	FollowUpOf    *Parent                  `json:"follow_up_of,omitempty"`
 	Superseding   string                   `json:"superseding"`
+	SupersededBy  string                   `json:"superseded_by,omitempty"`
 	Risk          string                   `json:"risk,omitempty"`
 	Criteria      []factory.Criterion      `json:"criteria,omitempty"`
 	Revision      string                   `json:"revision,omitempty"`
@@ -231,7 +232,8 @@ type ItemCandidate struct {
 }
 
 type ItemProbe struct {
-	Without string `json:"without"`
+	Without string `json:"without,omitempty"`
+	Alone   string `json:"alone,omitempty"`
 	Since   string `json:"since"`
 	Waited  string `json:"waited"`
 	Starved bool   `json:"starved,omitempty"`
@@ -306,7 +308,7 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 		Intent: cmp.Or(it.Fields["intent"], it.Fields["description"]), Body: it.Fields["body"], Category: it.Category, Tags: it.Tags, Risk: it.Risk, Criteria: it.Criteria,
 		Revision: it.Revision, Gates: []ItemGate{}, Presentations: []Presentation{}, Transitions: []Transition{}, Unpresented: []ItemGate{}, Requests: []ItemRequest{},
 		Evidence: []ItemEvidence{}, CarriedBy: s.TrainCarrying()[it.ID], FollowUpOf: ParentOf(s, it, now),
-		Superseding: s.Superseding(it.ID), Sessions: s.SessionUsage(it.ID, now), Records: s.Records(it.ID),
+		Superseding: s.Superseding(it.ID), SupersededBy: s.SupersededBy(it.ID), Sessions: s.SessionUsage(it.ID, now), Records: s.Records(it.ID),
 		StationTimes: s.StationSplits(it.ID, now)}
 	if s.Policy != nil {
 		v.Origin = s.Policy.Origins[v.Member]
@@ -478,6 +480,9 @@ func candidateOf(s *factory.State, it *factory.Item, now time.Time, blob func(st
 	if w := it.CheckWait; w != nil && t.Probing != "" && it.Hold == nil {
 		c.Probe = &ItemProbe{Without: t.Probing, Since: w.Since.UTC().Format(time.RFC3339),
 			Waited: now.Sub(w.Since).Round(time.Second).String()}
+		if t.ProbingAlone {
+			c.Probe.Without, c.Probe.Alone = "", t.Probing
+		}
 		if t.Starved != nil {
 			c.Probe.Starved, c.Probe.Holder = true, t.Starved.Holder
 		}

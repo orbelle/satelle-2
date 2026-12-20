@@ -81,6 +81,7 @@ type AppliedPolicy struct {
 	OpenLimit      int                    `json:",omitempty"`
 	FlowWindow     string                 `json:",omitempty"`
 	StaleAge       string                 `json:",omitempty"`
+	StaleAfter     string                 `json:",omitempty"`
 	FlowLimits     *kernel.FlowLimits     `json:",omitempty"`
 	Kaizen         *kernel.KaizenSettings `json:",omitempty"`
 	DropStoryFiles bool                   `json:",omitempty"`
@@ -91,9 +92,12 @@ type AppliedPolicy struct {
 	// harnesses already enforce, so a later apply does not ask for promotion
 	// evidence again (SPEC 10.2). Nil (applied before they were recorded)
 	// reads as observe for every harness.
-	Hooks     map[string]kernel.Hook     `json:",omitempty"`
-	Families  map[string]string          `json:",omitempty"`
-	Schedules map[string]kernel.Schedule `json:",omitempty"`
+	Hooks     map[string]kernel.Hook       `json:",omitempty"`
+	Families  map[string]string            `json:",omitempty"`
+	Commands  map[string]map[string]string `json:",omitempty"`
+	Previous  string                       `json:",omitempty"`
+	Kept      []string                     `json:",omitempty"`
+	Schedules map[string]kernel.Schedule   `json:",omitempty"`
 }
 
 type State struct {
@@ -148,6 +152,7 @@ type State struct {
 	obs         ObservationLog
 	reduced     *reduction
 	scanned     eventScan
+	supersedes  supersessionScan
 	vouch       *vouch
 	manifestIDs []string
 	marked      []string
@@ -209,8 +214,10 @@ type Item struct {
 	Git *StoryGit `json:",omitempty"`
 	// Run is the last session the driver launched for the item and what is
 	// known of its process: the tree is reused only once it is stopped.
-	Run        *Run  `json:",omitempty"`
-	Superseded []Run `json:",omitempty"`
+	Run          *Run   `json:",omitempty"`
+	Superseded   []Run  `json:",omitempty"`
+	SupersededBy string `json:",omitempty"`
+	Supersedes   string `json:",omitempty"`
 	// Andon is set on a request item (kind request): the question, its
 	// policy and, once a person answers, the answer.
 	Andon *Andon `json:",omitempty"`
@@ -320,6 +327,7 @@ type Factory struct {
 	// Guard checks a remote command against the current history under the store lock.
 	Guard       func(*State) error
 	DriverEpoch uint64
+	Request     *CommandRequest
 	// Store is where the ledger lives; nil is the file store at Dir
 	// (state.json). Dir still holds blobs and tokens.
 	Store LedgerStore

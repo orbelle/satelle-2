@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"cmp"
 	"context"
 	"sync"
 	"sync/atomic"
@@ -31,6 +32,7 @@ type headWatch struct {
 	waiters int
 	running bool
 	changes func() <-chan struct{}
+	probe   time.Duration
 	runs    atomic.Uint64 // watcher starts, for tests
 
 	derivedFor *factory.State
@@ -102,16 +104,23 @@ func (w *headWatch) snapshot(s *factory.State, proto int) *factory.State {
 
 var watches sync.Map // *factory.LedgerView -> *headWatch
 
-func watchOf(f *factory.Factory, changes func() <-chan struct{}) *headWatch {
+func (h Server) watch() *headWatch { return watchOf(h.Factory, h.Changes, h.Probe) }
+
+func watchOf(f *factory.Factory, changes func() <-chan struct{}, probe time.Duration) *headWatch {
 	v := factory.View(f)
 	found, ok := watches.Load(v)
 	if !ok {
 		found, _ = watches.LoadOrStore(v, &headWatch{view: v})
 	}
 	w := found.(*headWatch)
-	if changes != nil {
+	if changes != nil || probe != 0 {
 		w.mu.Lock()
-		w.changes = changes
+		if changes != nil {
+			w.changes = changes
+		}
+		if probe != 0 {
+			w.probe = probe
+		}
 		w.mu.Unlock()
 	}
 	return w
@@ -137,6 +146,11 @@ func (w *headWatch) wait(ctx context.Context, after uint64, s *factory.State, de
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
+		case <-Draining(ctx):
+			if latest != nil {
+				return latest, nil
+			}
+			return s, nil
 		case <-timer.C:
 			if latest != nil {
 				return latest, nil
@@ -189,12 +203,12 @@ func (w *headWatch) Running() bool {
 func (w *headWatch) run() {
 	for {
 		w.mu.Lock()
-		changes := w.changes
+		changes, probe := w.changes, w.probe
 		w.mu.Unlock()
-		interval := watchInterval
+		interval := cmp.Or(probe, watchInterval)
 		var changed <-chan struct{}
 		if changes != nil {
-			interval, changed = changeFallback, changes()
+			interval, changed = cmp.Or(probe, changeFallback), changes()
 		}
 		// Take the signals before probing, so a commit during the probe is
 		// not missed.
@@ -213,14 +227,14 @@ func (w *headWatch) run() {
 	}
 }
 
-func (h Server) Current() (*factory.State, error) { return watchOf(h.Factory, h.Changes).current() }
+func (h Server) Current() (*factory.State, error) { return h.watch().current() }
 
 func (h Server) Verified() (*factory.State, error) {
-	return watchOf(h.Factory, h.Changes).view.Verified()
+	return h.watch().view.Verified()
 }
 
 func (h Server) WaitHead(ctx context.Context, after uint64, until time.Time) (*factory.State, error) {
-	w := watchOf(h.Factory, h.Changes)
+	w := h.watch()
 	s, err := w.current()
 	if err != nil || s.Sequence != after {
 		return s, err

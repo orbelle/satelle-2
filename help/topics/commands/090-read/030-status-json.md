@@ -10,7 +10,7 @@
                                                    recovery, and the substrate bytes every session receives;
                                                    each story's sessions and usage totals as satelle show lists them;
                                                    hosts: each joined host's pressure (cpu and io, PSI some avg60,
-                                                   as it last reported them) and pressure_limit; queues:
+                                                   as it last reported them) and admission (its limits); queues:
                                                    each station and gate resource per host (host empty: any host)
                                                    with waiting, longest_wait and median_wait of the work waiting
                                                    now, station_kind and in_use_last_day (the share of the last

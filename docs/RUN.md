@@ -208,6 +208,54 @@ instead.
   passed on and the merge commits on main since. A passing run closes it.
   Raising a factory story from that issue is still done by hand.
 
+## Cost and timing tests
+
+A test whose pass depends on wall time, CPU time or allocation bytes
+carries the build tag `perf`, so `go test ./...` without tags (the story
+gates, `make check`, the nightly regression) never runs it, and a busy host
+cannot fail a story on a millisecond.
+`TestAC1NoTestBuiltWithoutThePerfTagMeasuresWallTimeCPUTimeOrAllocation`
+(`integration/perf_tag_test.go`) fails on any test built without the tag
+that measures (`time.Since`, `runtime.ReadMemStats`, `Getrusage`,
+`testing.AllocsPerRun`, `testing.Benchmark` or `internal/perf`), and on
+any `Sub` of a time read from `time.Now()` in the same function: a
+variable, slice slot or struct field set from it. A test of how a wait is
+woken proves the cause instead of timing it: it makes every other cause
+wait longer than the test, as `hub.Server.Probe` (`HeadProbe` in
+`server.Config`) does for the head watcher's probe.
+
+A perf test measures and reports; it asserts no bound of its own. It calls
+`perf.ReportDuration`, `perf.ReportBytes` or `perf.Report`
+(`internal/perf`) with a metric name, the value, a ratio and an absolute
+floor; lower is better. `perf.Measure` and `perf.Span` take the CPU time,
+wall time and bytes allocated of a piece of work.
+
+```sh
+scripts/perf.sh BASE        # e.g. scripts/perf.sh origin/main
+PERF_ROUNDS=5 scripts/perf.sh BASE   # up to 5 rounds for a package that exceeds BASE
+scripts/perf-under-load.sh BASE     # perf.sh 3 times beside a CPU-bound load on half the cores
+```
+
+`scripts/perf.sh` (`go run ./cmd/perf`) builds the perf tests of the work
+tree (HEAD) and of BASE (a copy of that commit), four packages at a time, then runs them one at a
+time, BASE and HEAD in turn, so both sides see the same host load. A
+package whose metrics at HEAD exceed BASE's is measured again, the order
+of the sides alternating, up to three rounds (`PERF_ROUNDS`); a package
+within its bounds is not measured again. It keeps the lowest value of each metric on each side and
+fails only when HEAD's value exceeds BASE's by more than the metric's
+ratio and by more than its floor, or when a perf test fails at HEAD. Each
+failure names the test and the metric. A metric BASE does not report is
+shown, not compared. The test binaries are built with `-trimpath`, so
+BASE's unchanged packages come from the build cache.
+
+`scripts/perf-under-load.sh BASE [RUNS]` runs `scripts/perf.sh BASE` RUNS
+times (3 by default) beside one CPU-bound process for every second core,
+and stops both the load and the run in progress once
+`PERF_UNDER_LOAD_SECONDS` (600 by default) have passed, failing the runs
+that did not finish. It proves perf.sh holds on a busy host; run it on a
+gate host with no coding sessions, or once on a shared host, never on
+every core and never unbounded.
+
 ## GitHub checks as a factory signal
 
 A member names the GitHub Actions workflows whose runs the factory watches
@@ -270,6 +318,13 @@ To let `satelle serve` update itself, set in the host's
 update = "release"
 update_every = "15m"   # optional; how often serve looks for a newer release
 ```
+
+The same table overrides the policy's admission rule for this host:
+`pressure = { cpu = 30.0 }` (the /proc/pressure "some" avg60 percentage above
+which serve starts no new session), `buffers = { unit = 4 }` (the work bound
+for a check resource or station before its upstream stations start no new
+session) and `pressure_dir` (where the pressure files are read, default
+`/proc/pressure`).
 
 Between sweeps serve then looks for a newer release, installs it by the same
 steps as `satelle update`, records `driver.updated` (host, old and new

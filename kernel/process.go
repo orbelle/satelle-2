@@ -80,6 +80,13 @@ func (r Repository) StaleAge() string {
 	return r.Flow.StaleAge
 }
 
+func (r Repository) StaleAfter() string {
+	if r.Flow == nil {
+		return ""
+	}
+	return r.Flow.StaleAfter
+}
+
 type StorySettings struct {
 	KeepFiles *bool `toml:"keep_files" json:",omitempty"`
 }
@@ -94,10 +101,11 @@ type FlowSettings struct {
 	// cancelled, parked stories included) before story new by an agent
 	// principal is deferred (SPEC 5). Nil is no limit; validate refuses
 	// zero and negative values, so a declared limit is always positive.
-	OpenLimit *int        `toml:"open_limit" json:",omitempty"`
-	Window    string      `toml:"window" json:",omitempty"`
-	StaleAge  string      `toml:"stale_age" json:",omitempty"`
-	Limits    *FlowLimits `toml:"limits" json:",omitempty"`
+	OpenLimit  *int        `toml:"open_limit" json:",omitempty"`
+	Window     string      `toml:"window" json:",omitempty"`
+	StaleAge   string      `toml:"stale_age" json:",omitempty"`
+	StaleAfter string      `toml:"stale_after" json:",omitempty"`
+	Limits     *FlowLimits `toml:"limits" json:",omitempty"`
 }
 
 type FlowLimits struct {
@@ -171,9 +179,8 @@ type Driver struct {
 	// compare with the build the driver runs. Unset, the member whose
 	// checkout on this host holds the build's commit (or that the last
 	// landed release candidate landed on) is compared.
-	Member        string  `toml:"member" json:",omitempty"`
-	ApplyWait     string  `toml:"apply_wait" json:",omitempty"`
-	PressureLimit float64 `toml:"pressure_limit" json:",omitempty"`
+	Member    string `toml:"member" json:",omitempty"`
+	ApplyWait string `toml:"apply_wait" json:",omitempty"`
 	// Health is the health window of a binary reload (a Go duration,
 	// default DefaultHealth): the re-executed build must complete three
 	// sweeps that reach the hub within it, or it exits with status 75 and
@@ -182,6 +189,8 @@ type Driver struct {
 	CheckCaches     []string            `toml:"check_caches" json:",omitempty"`
 	CheckCacheLimit string              `toml:"check_cache_limit" json:",omitempty"`
 	GateHosts       map[string][]string `toml:"gate_hosts" json:",omitempty"`
+	Pressure        map[string]float64  `toml:"pressure" json:",omitempty"`
+	Buffers         map[string]int      `toml:"buffers" json:",omitempty"`
 }
 
 // DefaultHealth is the health window of a binary reload when [driver]

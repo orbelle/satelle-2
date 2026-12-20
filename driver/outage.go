@@ -75,11 +75,11 @@ func (d *Driver) reachable(ctx context.Context) (bool, error) {
 	case hub.Revoked(err):
 		return false, d.revoke(err)
 	case hub.Unreachable(err):
-		d.hubTimedOut(took)
+		d.hubProbeTimedOut(took)
 		d.unreachable(err, down)
 		return false, nil
 	}
-	d.hubAnswered(took)
+	d.hubProbed(took)
 	if down != nil {
 		d.reconnected(ctx, down)
 	} else {

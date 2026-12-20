@@ -51,8 +51,8 @@ func constraintFixture(waiting bool) *factory.State {
 		Gates: map[string]kernel.Gate{"unit": {Kind: "check", Resource: "go-test", Capacity: &one}}}
 	at := constraintNow.UnixMilli()
 	l.s.Drivers = map[string]*factory.DriverReport{
-		"nuc":  {Host: "nuc", MaxParallel: 2, Ready: true, Pressure: &factory.Pressure{CPU: 12.5, IO: 3.25}, PressureLimit: 30, At: at},
-		"home": {Host: "home", MaxParallel: 3, Ready: true, Pressure: &factory.Pressure{CPU: 4, IO: 1}, PressureLimit: 30, At: at},
+		"nuc":  {Host: "nuc", MaxParallel: 2, Ready: true, Pressure: &factory.Pressure{CPU: 12.5, IO: 3.25}, Admission: limitedAt(12.5, 3.25), At: at},
+		"home": {Host: "home", MaxParallel: 3, Ready: true, Pressure: &factory.Pressure{CPU: 4, IO: 1}, Admission: limitedAt(4, 1), At: at},
 	}
 	adv := factory.OpAdvance
 	l.story("sto_a", 30)
@@ -154,7 +154,7 @@ func TestAC2StatusJSONShowsEachHostsLastReportedPressure(t *testing.T) {
 	}
 	for _, h := range hosts {
 		want := map[string]factory.Pressure{"nuc": {CPU: 12.5, IO: 3.25}, "home": {CPU: 4, IO: 1}}[h.Host]
-		if h.Pressure == nil || *h.Pressure != want || h.PressureLimit != 30 {
+		if h.Pressure == nil || *h.Pressure != want || h.Admission == nil || h.Admission.Pressure[0].Limit != 30 {
 			t.Errorf("AC2: host %s: %+v", h.Host, h)
 		}
 	}
@@ -165,18 +165,18 @@ func TestAC2StatusJSONShowsEachHostsLastReportedPressure(t *testing.T) {
 
 func TestAC3AHostOverItsPressureLimitIsTheConstraintNotTheQueueItCauses(t *testing.T) {
 	s := constraintFixture(true)
-	s.Drivers["nuc"].Pressure = &factory.Pressure{CPU: 34.6, IO: 5}
+	s.Drivers["nuc"].Pressure, s.Drivers["nuc"].Admission = &factory.Pressure{CPU: 34.6, IO: 5}, limitedAt(34.6, 5)
 	f := Build(s, Settings{Now: constraintNow, Host: "nuc"})
 	c := f.Constraint
-	if c == nil || c.Kind != factory.ConstraintHost || c.Host != "nuc" || c.Resource != factory.ResourceCPU || c.Pressure != 34.6 || c.PressureLimit != 30 {
+	if c == nil || c.Kind != factory.ConstraintHost || c.Host != "nuc" || c.Resource != "cpu" || c.Pressure != 34.6 || c.PressureLimit != 30 {
 		t.Fatalf("AC3: constraint %+v", c)
 	}
 	line := c.Line()
 	if !strings.Contains(line, "host nuc cpu pressure 34.6% over its limit of 30%") || strings.Contains(line, "go-test") || strings.Contains(line, "station") {
 		t.Errorf("AC3: constraint line %q", line)
 	}
-	s.Drivers["nuc"].Pressure = &factory.Pressure{CPU: 5, IO: 41}
-	if c := Build(s, Settings{Now: constraintNow, Host: "nuc"}).Constraint; c.Kind != factory.ConstraintHost || c.Resource != factory.ResourceIO || c.Host != "nuc" {
+	s.Drivers["nuc"].Pressure, s.Drivers["nuc"].Admission = &factory.Pressure{CPU: 5, IO: 41}, limitedAt(5, 41)
+	if c := Build(s, Settings{Now: constraintNow, Host: "nuc"}).Constraint; c.Kind != factory.ConstraintHost || c.Resource != "io" || c.Host != "nuc" {
 		t.Errorf("AC3: io over the limit: %+v", c)
 	}
 }
@@ -202,7 +202,7 @@ func TestAC4WithNoHostOverItsLimitTheLongestMedianWaitInUseIsTheConstraint(t *te
 
 func TestAC5WithNoWorkWaitingStatusReportsNoConstraint(t *testing.T) {
 	s := constraintFixture(false)
-	s.Drivers["nuc"].Pressure = &factory.Pressure{CPU: 90, IO: 90}
+	s.Drivers["nuc"].Pressure, s.Drivers["nuc"].Admission = &factory.Pressure{CPU: 90, IO: 90}, limitedAt(90, 90)
 	f := Build(s, Settings{Now: constraintNow, Host: "nuc"})
 	if c := f.Constraint; c == nil || c.Kind != factory.ConstraintNone || c.Line() != "constraint: none (no work waits)" {
 		t.Fatalf("AC5: constraint %+v", c)
@@ -267,17 +267,17 @@ func TestAC3AStandbyOverItsLimitIsNotTheConstraintForReviewOrGateWorkThatRunsOnT
 		{Kind: factory.QueueStation, Workflow: "delivery", Station: "review", StationKind: factory.StationReview, RunsOn: "home", Waiting: 2, MedianSeconds: 600, Median: "10m", InUse: 0.5},
 		{Kind: factory.QueueStation, Workflow: "delivery", Station: "unit", StationKind: factory.StationGate, RunsOn: "home", Waiting: 1, MedianSeconds: 300, Median: "5m", InUse: 0.5},
 	}
-	home := factory.HostLoad{Host: "home", Primary: true, Pressure: &factory.Pressure{CPU: 10}, PressureLimit: 30}
-	standby := factory.HostLoad{Host: "nuc", MaxParallel: 2, Pressure: &factory.Pressure{CPU: 80}, PressureLimit: 30}
+	home := factory.HostLoad{Host: "home", Primary: true, Admission: limitedAt(10, 0)}
+	standby := factory.HostLoad{Host: "nuc", MaxParallel: 2, Admission: limitedAt(80, 0)}
 	if c := factory.ConstraintOf(qs, []factory.HostLoad{home, standby}); c.Kind != factory.QueueStation || c.Station != "review" {
 		t.Errorf("AC3: standby nuc over its limit while only primary review and gate work waits: %+v", c)
 	}
-	home.Pressure.CPU = 70
+	home.Admission = limitedAt(70, 0)
 	if c := factory.ConstraintOf(qs, []factory.HostLoad{home, standby}); c.Kind != factory.ConstraintHost || c.Host != "home" || c.Waiting != 3 {
 		t.Errorf("AC3: primary home over its limit while review and gate work waits on it: %+v", c)
 	}
 	qs[1].RunsOn = ""
-	home.Pressure.CPU = 10
+	home.Admission = limitedAt(10, 0)
 	if c := factory.ConstraintOf(qs, []factory.HostLoad{home, standby}); c.Kind != factory.QueueStation {
 		t.Errorf("AC3: a gate with no known runner waits on the primary, not standby nuc: %+v", c)
 	}
@@ -312,11 +312,11 @@ func TestAC3AHostOverItsLimitIsNotTheConstraintForWorkThatCannotRunOnIt(t *testi
 		{Kind: factory.QueueStation, Workflow: "delivery", Station: "approved", StationKind: factory.StationWait, Waiting: 4, MedianSeconds: 9000, Median: "2h30m"},
 		{Kind: factory.QueueStation, Workflow: "delivery", Station: "code", StationKind: factory.StationPerformer, Waiting: 2, MedianSeconds: 600, Median: "10m", InUse: 0.5},
 	}
-	gatebox := factory.HostLoad{Host: "gatebox", MaxParallel: 0, Pressure: &factory.Pressure{CPU: 80}, PressureLimit: 30}
+	gatebox := factory.HostLoad{Host: "gatebox", MaxParallel: 0, Admission: limitedAt(80, 0)}
 	if c := factory.ConstraintOf(qs, []factory.HostLoad{gatebox}); c.Kind != factory.QueueStation || c.Station != "code" {
 		t.Errorf("AC3: a host with no performer slots over its limit while only performer and release waits wait: %+v", c)
 	}
-	nuc := factory.HostLoad{Host: "nuc", MaxParallel: 2, Pressure: &factory.Pressure{CPU: 80}, PressureLimit: 30}
+	nuc := factory.HostLoad{Host: "nuc", MaxParallel: 2, Admission: limitedAt(80, 0)}
 	if c := factory.ConstraintOf(qs, []factory.HostLoad{gatebox, nuc}); c.Kind != factory.ConstraintHost || c.Host != "nuc" || c.Waiting != 2 {
 		t.Errorf("AC3: nuc over its limit while code waits for its slots: %+v", c)
 	}
@@ -333,4 +333,8 @@ func TestAC1AGateStationsCapacityIsItsGateResourcesSlots(t *testing.T) {
 	if all := queueOf(t, qs, factory.QueueStation, "unit", ""); all.InUse != 0.04 || all.RunsOn != "nuc" {
 		t.Errorf("AC1: unit runs on one host at a time, last nuc, and ran 2h01m of its 2 go-test slots: %+v", all)
 	}
+}
+
+func limitedAt(cpu, io float64) *factory.HostAdmission {
+	return &factory.HostAdmission{Pressure: []factory.HostPressure{{Resource: "cpu", Avg60: cpu, Limit: 30}, {Resource: "io", Avg60: io, Limit: 30}}}
 }
