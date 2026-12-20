@@ -806,9 +806,10 @@ func (d *Driver) sweep(ctx context.Context) error {
 			continue
 		case st.Performed():
 			needs := pol.Process.Members[it.Member].Needs
-			if lacks := (factory.HostLoad{Host: host, Programs: have}).Lacks(needs); len(lacks) > 0 {
+			joined := append([]factory.HostLoad{{Host: host, Programs: have}}, others...)
+			if lacks := joined[0].Lacks(needs); len(lacks) > 0 {
 				weighed = true
-				if cause := factory.NoHostHasProgramsCause(it.Member, needs, append([]factory.HostLoad{{Host: host, Programs: have}}, others...)); primary && cause != "" {
+				if cause, _ := cannotHere(it, host, joined, needs); primary && cause != "" {
 					d.wait(it, cause)
 				}
 				continue
@@ -834,7 +835,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 					continue
 				}
 			}
-			if why, skip := cannotHere(it, host, others); skip {
+			if why, skip := cannotHere(it, host, joined, needs); skip {
 				weighed = true
 				if why != "" {
 					d.wait(it, why)
