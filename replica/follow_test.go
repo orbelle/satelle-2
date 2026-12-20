@@ -175,6 +175,11 @@ func TestAC2ReplyVerifiedOntoHeadAsPullDoes(t *testing.T) {
 				it.Station = "approved"
 			}
 		}
+		if rep.Changes != nil {
+			for _, it := range rep.Changes.State.Items {
+				it.Station = "approved"
+			}
+		}
 		maps.Copy(w.Header(), rec.Header())
 		w.WriteHeader(rec.Code)
 		check(t, json.NewEncoder(w).Encode(rep))
