@@ -15,6 +15,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/orbelle/satelle/v2/hub"
 )
 
 func main() {
@@ -23,6 +25,7 @@ func main() {
 	out := flag.String("out", "dist-release", "output directory of -release")
 	only := flag.String("only", "", "with -release, build only this GOOS/GOARCH (a local check; the workflow builds every platform)")
 	ver := flag.Bool("version", false, "print the version this checkout builds as: MAJOR.MINOR.N on main, MAJOR.MINOR.N-dev off it")
+	commands := flag.Bool("commands", false, "print the hub command set this checkout builds, which the release checks the deployed server reports")
 	mainRef := flag.String("main", "", "the ref of main the version counts on (default refs/remotes/origin/main, else refs/heads/main)")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -30,6 +33,10 @@ func main() {
 		os.Exit(2)
 	}
 	var err error
+	if *commands {
+		fmt.Println(hub.CommandSet)
+		return
+	}
 	if *ver {
 		fmt.Println(buildVersion(".", *mainRef))
 		return
