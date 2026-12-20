@@ -188,15 +188,10 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 	if e.Probe != "" {
 		return nil, recordProbe(e, event, in)
 	}
-	f, err := replica.Open(e.runtime())
+	f, err := openLedger(e, in.SessionID)
 	if err != nil {
 		return nil, fmt.Errorf("ledger: %w", err)
 	}
-	f.Origin = factory.Origin{Host: e.Host, Session: in.SessionID}
-	f.Clock = e.Now
-	f.Timeout = time.Second
-	f.Epoch = e.Launch.Epoch
-	f.LeaseItem = e.Launch.Item
 	if event == "SessionStart" {
 		if err := f.Refresh(time.Second, true); err != nil {
 			age, _ := f.Age()
@@ -231,6 +226,30 @@ func Handle(e Env, event string, stdin []byte) ([]byte, error) {
 		return nil, h.postToolUse()
 	}
 	return nil, fmt.Errorf("unknown event %q", event)
+}
+
+// HubBudget bounds every hub call one hook run makes, all of them together:
+// the shim runs the hook under "timeout -k 1 8" (8 s, Shim), so its hub calls
+// (a refresh, a bind, a renewal, a containment hold) end with time left for
+// the rest of the hook, and a busy hub's Retry-After is never waited past
+// it. What a hook only records (observations) goes to the replica's outbox
+// and is sent later; it never waits on the hub for that.
+const HubBudget = 6 * time.Second
+
+// openLedger opens the hook's replica with every hub call it sends bounded by
+// HubBudget from now.
+func openLedger(e Env, session string) (*replica.Store, error) {
+	f, err := replica.Open(e.runtime())
+	if err != nil {
+		return nil, err
+	}
+	f.Origin = factory.Origin{Host: e.Host, Session: session}
+	f.Clock = e.Now
+	f.Timeout = time.Second
+	f.Deadline = time.Now().Add(HubBudget)
+	f.Epoch = e.Launch.Epoch
+	f.LeaseItem = e.Launch.Item
+	return f, nil
 }
 
 type handler struct {

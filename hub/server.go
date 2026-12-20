@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -48,6 +49,9 @@ type Server struct {
 	ReplyGrace time.Duration
 	Storage    Storage
 	Blank      *BlankSeed
+	// Logf logs what the hub does after an answer (intake checks that
+	// failed); nil logs nothing.
+	Logf func(string, ...any)
 }
 
 var ErrBlobStore = blobstore.ErrUnavailable
@@ -79,6 +83,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	proto, protoErr := servedProtocol(r.Header.Get("Satelle-Protocol"), OldestProtocol)
 	w.Header().Set("Satelle-Protocol", strconv.Itoa(proto))
 	rep := Reply{Protocol: proto, Commands: CommandSet}
+	var afterAnswer func()
 	respond := func(status int, message string) {
 		rep.Error = message
 		if h.Factory != nil {
@@ -88,10 +93,25 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		enc := json.NewEncoder(w)
+		if afterAnswer == nil {
+			w.WriteHeader(status)
+			enc := json.NewEncoder(w)
+			enc.SetEscapeHTML(false)
+			_ = enc.Encode(rep)
+			return
+		}
+		var body bytes.Buffer
+		enc := json.NewEncoder(&body)
 		enc.SetEscapeHTML(false)
 		_ = enc.Encode(rep)
+		// The length is sent and the answer flushed, so the client has the
+		// whole answer while the work after it (intake) still runs.
+		w.Header().Set("Content-Length", strconv.Itoa(body.Len()))
+		w.WriteHeader(status)
+		_, _ = w.Write(body.Bytes())
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
 	}
 	if r.URL.Path == InfoPath && r.Method == "GET" && len(r.Header.Values("Authorization")) == 0 {
 		s, err := h.watch().current()
@@ -180,6 +200,14 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(400, fmt.Sprintf("GET %s needs protocol 2; this client speaks protocol %d", ItemsPath, proto))
 			return
 		}
+		if at, err := strconv.ParseUint(r.URL.Query().Get("at"), 10, 64); err == nil && at > s.Sequence {
+			// As for events: never diverged on a cached head that lags.
+			if s, err = watch.latest(); err != nil {
+				respond(503, err.Error())
+				return
+			}
+			rep.Position, rep.Integrity = At(s), watch.integrity(s, proto)
+		}
 		if status, message := h.serveItem(r.Context(), s, r.URL.Path, r.URL.Query().Get("at"), &rep); status != 200 {
 			respond(status, message)
 			return
@@ -215,7 +243,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if rep.Invitation != nil {
-			if s, err = watch.current(); err != nil {
+			if s, err = watch.latest(); err != nil {
 				respond(503, err.Error())
 				return
 			}
@@ -227,6 +255,15 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			respond(400, "expected after=N")
 			return
+		}
+		if after > s.Sequence {
+			// The cached head may lag a commit another process made: read
+			// the head before telling a replica it has diverged.
+			if s, err = watch.latest(); err != nil {
+				respond(503, err.Error())
+				return
+			}
+			rep.Position, rep.Integrity = At(s), watch.integrity(s, proto)
 		}
 		fold := q.Get("fold")
 		switch {
@@ -364,15 +401,26 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(403, "hub retire is a person's act: it needs the owner's own sign-in")
 			return
 		}
+		if c.Driver != nil {
+			c.Driver.ReadsRows = r.Header.Get(ReadsRowsHeader) == ReadsHostRows
+		}
 		f := *h.Factory
 		f.DriverEpoch = c.DriverEpoch
+		// The command runs for its request: dropped before it takes the
+		// factory's lock once its client has gone or its deadline passed,
+		// and refused at once when the line is longer than the deadline.
+		cmdCtx, cancelCmd := context.WithTimeout(r.Context(), commandDeadline(r))
+		defer cancelCmd()
+		f.Context = cmdCtx
 		if key != "" {
 			f.Request = &factory.CommandRequest{Actor: actor, Key: key}
 		}
+		// The token was authenticated once, at the request's entry, and the
+		// identity it named is what the guard checks under the lock: the
+		// lock is never held across a second authentication. A command
+		// waits for the lock no longer than its deadline, so a revocation
+		// stops every command that has not yet taken the lock when it lands.
 		f.Guard = func(current *factory.State) error {
-			if now, nowScope, err := AuthenticateScoped(auth, token); err != nil || now != actor || (nowScope == nil) != (scope == nil) {
-				return errors.New("hub token revoked")
-			}
 			if scope != nil {
 				// Checked again under the store lock: a lease fenced since
 				// the request began ends the credential here too.
@@ -469,7 +517,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			kept, ok := h.keptReply(r.Context(), *f.Request)
-			if s, err = watch.current(); err != nil {
+			if s, err = watch.latest(); err != nil {
 				respond(503, err.Error())
 				return
 			}
@@ -483,16 +531,20 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(503, ErrBlobStore.Error())
 			return
 		}
+		if after, ok := shedFor(err); ok {
+			w.Header().Set("Retry-After", strconv.Itoa(int(after/time.Second)))
+			respond(503, err.Error())
+			return
+		}
 		if err != nil {
 			respond(409, err.Error())
 			return
 		}
 		if placesStory(c.Op) && result.Item != nil && result.Item.Station != "" && h.Intake != nil {
-			if err := h.Intake(context.WithoutCancel(r.Context()), h.Factory, result.ID); errors.Is(err, blobstore.ErrUnavailable) {
-				result.Warning = ErrBlobStore.Error()
-			} else if err != nil {
-				result.Warning = err.Error()
-			}
+			// Intake is the story's second transaction: it runs after the
+			// answer, which carries the one write the command made.
+			id := result.ID
+			afterAnswer = func() { h.intakeAfterAnswer(context.WithoutCancel(r.Context()), id) }
 		}
 		if f.Request != nil && f.Request.Committed != (factory.Head{}) && result.Token == "" {
 			kept := *f.Request
@@ -504,7 +556,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		// The commit's new head, read once; it wakes every waiting poll.
-		s, err = watch.current()
+		s, err = watch.latest()
 		if err != nil {
 			respond(503, err.Error())
 			return
@@ -558,6 +610,78 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(200, "")
+	if afterAnswer != nil {
+		afterAnswer()
+	}
+}
+
+// DefaultCommandDeadline is how long a command waits for the factory's lock
+// when its client names no deadline: replica.DefaultTimeout, the hosts'.
+const DefaultCommandDeadline = 10 * time.Second
+
+// TimeoutHeader carries how long the client waits for the answer, in
+// milliseconds; a command waits for the factory's lock no longer.
+const TimeoutHeader = "Satelle-Timeout"
+
+func commandDeadline(r *http.Request) time.Duration {
+	d := DefaultCommandDeadline
+	if ms, err := strconv.ParseInt(r.Header.Get(TimeoutHeader), 10, 64); err == nil && ms > 0 {
+		d = min(time.Duration(ms)*time.Millisecond, MaxCommandDeadline)
+	}
+	return d - transitMargin(d)
+}
+
+// transitMargin is taken off the client's deadline: the hub's deadline
+// starts when the request arrives, with the client's remaining time, so
+// without it the hub would end one network transit after its client and
+// could commit for a client that has already gone. It is 10% of the
+// deadline and at least 500 ms, but never more than half of it.
+func transitMargin(d time.Duration) time.Duration {
+	return min(max(d/10, MinTransitMargin), d/2)
+}
+
+// MinTransitMargin is the least transitMargin takes off a deadline.
+const MinTransitMargin = 500 * time.Millisecond
+
+// MaxCommandDeadline bounds the deadline a client may set: a command waits
+// for the factory's lock no longer (so a revoked token, authenticated only
+// at entry, is honoured no longer), and a client asking for more is shed
+// like any other when the line is longer.
+const MaxCommandDeadline = 30 * time.Second
+
+// ReadsRowsHeader, sent as ReadsHostRows, says the client reads host reports
+// from the expiry rows the hub's replies carry (factory.DriverClaim.ReadsRows).
+// An older hub ignores it.
+const (
+	ReadsRowsHeader = "Satelle-Reads"
+	ReadsHostRows   = "host-rows"
+)
+
+// shedFor is the Retry-After of a command the hub refused without running
+// it: shed from a line longer than its deadline, or dropped because its
+// request ended before it took the factory's lock.
+func shedFor(err error) (time.Duration, bool) {
+	var shed *factory.ShedError
+	switch {
+	case errors.As(err, &shed):
+		return max(shed.RetryAfter.Round(time.Second), time.Second), true
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return time.Second, true
+	}
+	return 0, false
+}
+
+// intakeAfterAnswer runs the intake checks of a story the command placed,
+// after its answer was sent: a failure is the story's to show at its
+// station, as the driver's checks are, and is logged here.
+func (h Server) intakeAfterAnswer(ctx context.Context, id string) {
+	err := h.Intake(ctx, h.Factory, id)
+	if errors.Is(err, blobstore.ErrUnavailable) {
+		err = ErrBlobStore // never the bucket's address
+	}
+	if err != nil && h.Logf != nil {
+		h.Logf("intake checks of %s pending: %v", id, err)
+	}
 }
 
 func (h Server) admitDriver(ctx context.Context, s *factory.State, actor string, c Command) (int, string) {

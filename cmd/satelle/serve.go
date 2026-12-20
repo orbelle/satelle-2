@@ -312,6 +312,9 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 		return err
 	}
 	bin := driver.InstalledPath(exe)
+	// A busy hub ends the driver's sweep at its first shed; the driver waits
+	// the Retry-After itself, so the store does not wait and resend.
+	store.NoShedRetry = true
 	d := &driver.Driver{Factory: store, Control: control, Bin: bin, Origin: gitOrigin(control), Log: os.Stdout, Tick: tick,
 		Build: buildInfo(), Host: store.Origin.Host, Credentials: minter, Pull: func(ctx context.Context) error { return store.Sync(ctx, false) },
 		AtEpoch: func(n uint64) driver.Ledger { return store.AtDriverEpoch(n) }, Once: once, Hub: store.Reach, HostDriver: host.Driver, Actor: store.Principal}

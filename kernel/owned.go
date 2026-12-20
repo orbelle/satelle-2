@@ -3,7 +3,6 @@ package kernel
 import (
 	"fmt"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -39,8 +38,6 @@ func (c OwnedCall) Reason(member string) string {
 func (c OwnedCall) Instead() string {
 	return fmt.Sprintf("raise a story for member %s, whose sessions run %s", c.Owner, c.Program)
 }
-
-var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func diagnoseMemberOwns(name string, m Member) []Diagnostic {
 	var out []Diagnostic

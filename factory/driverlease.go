@@ -48,6 +48,13 @@ type DriverClaim struct {
 	Pressure     *Pressure       `json:"pressure,omitempty"`
 	HostAgents   []ReportedAgent `json:"host_agents,omitempty"`
 	Programs     map[string]bool `json:"programs,omitempty"`
+
+	// ReadsRows is set by the hub, never sent: the reporting client reads
+	// host reports from the hub's expiry rows (it sent ReadsRowsHeader).
+	// Only such a client's unchanged report is kept in place; an older
+	// client's, and any report that changes, is appended as an event, so a
+	// host that reads state.Drivers from the chain alone still sees it.
+	ReadsRows bool `json:"-"`
 }
 
 const DriverStatusEvery = time.Minute

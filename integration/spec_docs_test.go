@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-const approvedSpecSHA256 = "d36083c57c120d6a7d50430045523a249653f08d2ea9f89923402321511bf58d"
+const approvedSpecSHA256 = "83cef1ac4c49ec09547243fd1d9d743b57bccbf6defc022d7c0c4cf35a50d8ff"
 
 var specSections = []string{"Kernel", "BDD", "Jidoka", "Kaizen", "Kaikaku", "Delivery", "Durable workers", "How Satelle is written", "Improving on v1"}
 

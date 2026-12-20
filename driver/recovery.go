@@ -806,7 +806,7 @@ func (r *Recovery) record(ctx context.Context, j *recoveryJournal) error {
 				return nil
 			}
 		}
-		if !hub.Unreachable(err) {
+		if !hub.Unreachable(err) && !hub.Busy(err) {
 			return fmt.Errorf("the recovery of %s is not recorded: %w", r.Item, err)
 		}
 		r.logf("waiting for the hub to record the recovery: %v", err)
