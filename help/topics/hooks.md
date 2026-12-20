@@ -81,6 +81,21 @@ host's temporary directories, where other processes create entries all the time;
 recorded (rule outside-factory) and, for a bound session, holds its item (obligation containment, released by satelle
 unpark once a person has undone the write), in every mode.
 
+SESSION DIRECTORY. Each story session the driver launches starts in a directory made for it,
+.satelle/runtime/sessions/ITEM-EPOCH/, emptied at launch, holding only its context (context.md) and its log
+(session.log); SATELLE_SESSION_DIR names it. A launched session's read (Read, Grep, Glob, NotebookRead, LS) of a path
+under .satelle/runtime outside that directory, another session's context or log, a draft or the factory's state, is
+checked with rule outside-session in the claude hooks' mode: recorded as would_refuse in observe, denied naming the rule
+and recorded as refused in enforce. A search (Grep, Glob, LS) is checked at its root: its path, or the session's
+working directory when it names none, joined for Glob with the fixed part of its pattern; a root that holds
+.satelle/runtime, such as .satelle or the control checkout, is checked the same way. Once the session's lease has
+ended and its process has stopped, the driver's sweep stores the log as a blob, records session.log.stored on the item
+naming it, and removes the directory; satelle show lists the blob under Evidence (field log) and MCP serves it as an
+attachment. A session.log that is a symbolic link, has other hard links or is replaced while read is not followed:
+the record names why it was withheld and the blob is empty. A log over the blob limit (16 MiB) keeps its last 16 MiB;
+the record names the bytes dropped from its head. The next session of the story reads the last one only through the
+log tail the kernel puts in its context.
+
 A later story that configures an OS sandbox must first show, under the real sandbox and with no stub, that a session
 can still finish its story: satelle push reaches the factory's own remotes (network and Git key), the placeholder
 entries the sandbox puts in the tree (.bashrc, .gitconfig, .mcp.json and others) do not make satelle done refuse it,
