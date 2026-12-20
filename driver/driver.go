@@ -166,6 +166,7 @@ type Driver struct {
 
 	heldBack      bool
 	balancing     string
+	deferredLast  map[string]string
 	pressured     string
 	hostRefused   string
 	reportRefused string
@@ -645,6 +646,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 	others := otherHosts(s.Hosts(now), host)
 	adm := d.admission(pol, s, now)
 	weighed, startable, heldBack, admitted := false, false, false, adm.pressure == ""
+	deferredNow, heldTo := map[string]string{}, ""
 	d.notePressure(adm.pressure)
 	queue := items(s)
 	if adm.report != nil {
@@ -816,7 +818,9 @@ func (d *Driver) sweep(ctx context.Context) error {
 			if !slot(it) {
 				continue // queued: the concurrency limit is reached
 			}
-			if heldBack {
+			deferredTo, lapsed := d.deferredLast[it.ID]
+			if heldBack && !lapsed {
+				deferredNow[it.ID] = heldTo
 				continue
 			}
 			if adm.pressure != "" {
@@ -878,8 +882,9 @@ func (d *Driver) sweep(ctx context.Context) error {
 				return nil // a drain or stop came while this item was prepared
 			}
 			startable = true
-			if least, ok := lessLoaded(others, live); ok {
-				heldBack = true
+			if least, ok := lessLoaded(others, live); ok && !lapsed {
+				heldBack, heldTo = true, least.Host
+				deferredNow[it.ID] = least.Host
 				d.noteBalance(it.ID, host, live, least)
 				continue
 			}
@@ -887,6 +892,9 @@ func (d *Driver) sweep(ctx context.Context) error {
 				running[sel.Chosen]++
 				live++
 				adm.started(&pol.Process, it)
+				if lapsed {
+					d.noteLapsed(it.ID, host, deferredTo)
+				}
 			}
 		case st.Action == "rebase":
 			if d.pausedForApply(s, it) {
@@ -904,6 +912,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		}
 	}
 	d.setHeldBack(heldBack)
+	d.deferredLast = deferredNow
 	d.report(s, limit, pol.Driver.ReviewLimit(), live >= limit || startable || !weighed && admitted, adm.report, now)
 	if primary && !d.halted(ctx) {
 		d.improve(ctx, s, pol)
