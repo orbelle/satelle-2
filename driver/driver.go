@@ -1712,7 +1712,9 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		Start: &start}
 	record := func(p Plan) error {
 		rec.Launcher, rec.Fallback, rec.Alive, rec.Stop, rec.Mode = p.Launcher, p.Fallback, p.Alive, p.Stop, p.Mode
-		return f.RecordLaunch(id, epoch, factory.Run{Session: name, Launcher: p.Launcher, Alive: p.Alive, Stop: p.Stop, Dir: w.Path, Driver: d.id()}, rec)
+		return d.recordLaunch(ctx, k, id, epoch, func() error {
+			return f.RecordLaunch(id, epoch, factory.Run{Session: name, Launcher: p.Launcher, Alive: p.Alive, Stop: p.Stop, Dir: w.Path, Driver: d.id()}, rec)
+		})
 	}
 	register := func(group int) error {
 		_, err := f.SetRunState(id, epoch, factory.RunLive, group, "")
@@ -1731,6 +1733,10 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 	}, register)
 	switch {
 	case out == notStarted:
+		if hub.AcceptedUnread(err) {
+			d.gaveUpOnHub(ctx, k, id, epoch, err, abandon)
+			return
+		}
 		if r := d.currentRun(id); r != nil && r.Epoch == epoch && r.State == factory.RunStarting {
 			// Not started: a command that could not run, a child refused at
 			// the gate, or a launcher's session its probe found absent.
