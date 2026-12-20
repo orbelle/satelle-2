@@ -274,7 +274,8 @@ func (s *factorySet) load(sv *served) error {
 		Grants:     auth.FactoryGrants{Store: view, Factory: pages.factory},
 		Members:    auth.Members{Store: view, Page: s.base + auth.InvitePath},
 		CheckBlobs: f.Blobs != nil,
-		Intake:     loggedIntake(s.logger.Printf, sv.slug, runIntake),
+		Intake:     runIntake,
+		Logf:       factoryLogf(s.logger.Printf, sv.slug),
 		Features:   []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
 		Storage:    hub.Storage{Ledger: hub.StorePostgres, Blobs: hub.StoreVolume},
 		Changes:    func() <-chan struct{} { return s.listener.Changed(sv.id) },
@@ -634,16 +635,12 @@ func runIntake(ctx context.Context, f *factory.Factory, id string) error {
 	return intake.Run(ctx, f, id)
 }
 
-// loggedIntake is run, logging its failure against the factory, so that an
-// intake failure in a factory besides the default is never lost: the
-// default's hub logs its own (sto_5a4b199a, after d590ab1f's hub.Server
-// Logf; until then this is the only log of either).
-func loggedIntake(logf func(string, ...any), slug string, run func(context.Context, *factory.Factory, string) error) func(context.Context, *factory.Factory, string) error {
-	return func(ctx context.Context, f *factory.Factory, id string) error {
-		err := run(ctx, f, id)
-		if err != nil {
-			logf("factory %s: intake checks of %s: %v", slug, id, err)
-		}
-		return err
+// factoryLogf is a factory's hub log: every line names the factory, so that
+// an intake failure in a factory besides the default is logged once, by
+// its hub (hub.Server.Logf), and is never lost or mistaken for the
+// default's (sto_5a4b199a).
+func factoryLogf(logf func(string, ...any), slug string) func(string, ...any) {
+	return func(format string, args ...any) {
+		logf("factory %s: "+format, append([]any{slug}, args...)...)
 	}
 }

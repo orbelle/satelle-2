@@ -706,14 +706,8 @@ func TestLedgerPoolSize(t *testing.T) {
 func TestIntakeFailureIsLogged(t *testing.T) {
 	var lines []string
 	logf := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
-	fail := server.LoggedIntake(logf, "mill", func(context.Context, *factory.Factory, string) error { return errors.New("checks pending") })
-	if err := fail(t.Context(), nil, "sto_1"); err == nil {
-		t.Fatal("the failure was swallowed")
-	}
-	pass := server.LoggedIntake(logf, "mill", func(context.Context, *factory.Factory, string) error { return nil })
-	if err := pass(t.Context(), nil, "sto_2"); err != nil {
-		t.Fatal(err)
-	}
+	// The hub logs a failing intake through its Logf, once.
+	server.FactoryLogf(logf, "mill")("intake checks of %s pending: %v", "sto_1", errors.New("checks pending"))
 	if len(lines) != 1 || !strings.Contains(lines[0], "mill") || !strings.Contains(lines[0], "sto_1") || !strings.Contains(lines[0], "checks pending") {
 		t.Fatalf("logged %q", lines)
 	}

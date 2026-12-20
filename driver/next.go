@@ -14,6 +14,14 @@ func (d *Driver) Next() time.Time {
 	if at, ok := d.retryAt(); ok {
 		return at
 	}
+	if at, ok := d.busyAt(); ok {
+		// A busy hub is sent nothing before its Retry-After, but the
+		// driver lease's renewal when that falls due first.
+		if renew, due := d.renewDue(); due && renew.Before(at) {
+			return renew
+		}
+		return at
+	}
 	next := d.scheduled()
 	if at, ok := d.proving(); ok && (next.IsZero() || at.Before(next)) {
 		return at

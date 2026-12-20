@@ -566,6 +566,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 		Intake:     runIntake,
 		Features:   []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
 		Storage:    hub.Storage{Ledger: hub.StoreVolume, Blobs: hub.StoreVolume},
+		Logf:       logger.Printf,
 	}
 	boundOwner := func() (string, error) {
 		b, ok, err := store.Owner()

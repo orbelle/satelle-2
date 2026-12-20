@@ -126,8 +126,12 @@ process. Nothing in the kernel or the driver names the command, the member or wh
     rebuild = { action = "run", command = "rebuild", rounds = 2, next = "done" }
     done    = { terminal = true }
 
+    [members.app]
+    needs = ["make"]                       # programs a host must have on its PATH to run the member's commands
+    [members.app.env]
+    DEPLOY_TARGET = "staging"              # the member's declared environment for its land and post-land commands
     [members.app.commands]
-    rebuild = "git pull --ff-only {remote} {main} && make build"   # any named command; the member must declare it
+    rebuild = "make build && make -C \"$SATELLE_CHECKOUT\" install"   # any named command; the member must declare it
 
 Validation (satelle validate): run is a built action; command is required and must be a named command the member
 declares (a member that lacks it cannot run the workflow); the station must follow the land station on the normal path
@@ -136,13 +140,16 @@ agent, task, skill or worktree, and no gates, return or extract (nothing can be 
 set, is not negative. A land station's next is the terminal station or a run station.
 
 When the land step succeeds the stories it carried are recorded done at the landed revision first, and the candidate
-moves to the run station keeping its lease, so the same pass runs the command: sh -c in the member checkout with the
-land command's placeholders ({sha} is the landed revision, {main}, {remote}, {base}, {item}, {branch}, {scripts} from
-the applied policy's Git objects) and its SATELLE_* environment (see LAND CONTRACT). The output is stored as an
-evidence blob. Exit 0 records a ran step and moves the candidate to next; at the terminal station the landed stories'
+moves to the run station keeping its lease, so the same pass runs the command: sh -c in a clean detached checkout of
+the member at the landed revision (the candidate's worktree under the member's worktree root, reset to {sha}; the
+member checkout itself is SATELLE_CHECKOUT), with the land command's placeholders ({sha} is the landed revision,
+{main}, {remote}, {base}, {item}, {branch}, {scripts} from the applied policy's Git objects), the member's declared
+environment ([members.X.env]) and its SATELLE_* environment (see LAND CONTRACT). A host that lacks a program the
+member needs ([members.X] needs) does not run it: the candidate waits at the station (cause programs) and no round
+is counted. The output is stored as an evidence blob. Exit 0 records a ran step and moves the candidate to next; at the terminal station the landed stories'
 worktrees and branches are cleaned up, once: the driver then records train.cleaned on the candidate, which keeps it
 in the active set until then, and no later driver cleans it again. A non-zero exit records a failed step (cause post-land) with the output as
-evidence and is retried on a later sweep; once rounds failures are counted (at the first with no rounds) the
+evidence and its last 20 lines in the step's why, which the hold quotes, and is retried on a later sweep; once rounds failures are counted (at the first with no rounds) the
 candidate holds. A held post-land candidate keeps its landing: its stories stay done, main is never rolled back, and
 satelle unpark ITEM runs the command again at the same station (it never rebuilds). After the landing the ledger
 refuses any step but ran, failed, hold and wait. The candidate stays the member's unfinished candidate while its
@@ -260,7 +267,10 @@ is renewed just before the command runs; a lease that lapses unrenewed kills the
 Command: the member's declared land command (satelle.toml [members.X.commands] land), run by sh -c in the member
 checkout (members.local.toml checkout; the control repository itself for members.self). Placeholders, shell-quoted:
 {sha} {main} {remote} {base} {item} {branch} {scripts}. Environment: SATELLE_SHA, SATELLE_MAIN, SATELLE_REMOTE,
-SATELLE_BASE, SATELLE_ITEM, SATELLE_BRANCH, and SATELLE_SCRIPTS when the command names {scripts} or SATELLE_SCRIPTS.
+SATELLE_BASE, SATELLE_ITEM, SATELLE_BRANCH, SATELLE_CHECKOUT (the member checkout), and SATELLE_SCRIPTS when the
+command names {scripts} or SATELLE_SCRIPTS. The member's declared environment ([members.X.env]: names of letters,
+digits and underscores, never SATELLE_*, GIT_DIR or GIT_WORK_TREE) is added to the inherited one, and the SATELLE_*
+variables follow it.
 Land placeholders, the same for satelle land and the release train: {sha} {main} {remote} {base} {item} {branch} {scripts}.
 satelle validate errors on any other {name} a land or post-land command names, naming the placeholder and the member.
 

@@ -663,8 +663,17 @@ func (f *Factory) update(fn func(*State) error) error {
 			return err
 		}
 	}
+	if f.Context != nil {
+		// A command whose client has gone is not run at all.
+		if err := f.Context.Err(); err != nil {
+			return err
+		}
+	}
 	if x, ok := store.(exclusive); ok {
 		return x.exclusive(func(held LedgerStore) error { return f.transact(held, fn) })
+	}
+	if x, ok := store.(SerializedContext); ok && f.Context != nil {
+		return x.SerializeContext(f.Context, func() error { return f.transact(store, fn) })
 	}
 	if x, ok := store.(Serialized); ok {
 		return x.Serialize(func() error { return f.transact(store, fn) })

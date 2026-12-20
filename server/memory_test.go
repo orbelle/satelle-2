@@ -23,7 +23,7 @@ var keptInMemory = map[string]string{
 	"auth.memNotes.attempts":        "the file store's attempts; with a database they are in auth_attempts",
 	"ledgerpg.Listener.mu":          "the wake-up channels of the long polls this process holds, raised by pg_notify",
 	"ledgerpg.Listener.waits":       "the wake-up channels of the long polls this process holds, raised by pg_notify",
-	"ledgerpg.Store.serial":         "orders this process's own transactions before the advisory lock in the database",
+	"ledgerpg.line.mu":              "this process's line for the factory's lock (how many wait, how long one holds it), which sheds a command its deadline cannot wait for",
 	"ledgerpg.Store.mu":             "the factory id and the first load's verification, read again from the database by a new process",
 	"ledgerpg.expiryCache.mu":       "a copy of hub_lease_expiries, read again from the table once it is older than the cache age; this process's renewals are committed to the table before the copy",
 	"web.forgeHosts":                "a constant table",

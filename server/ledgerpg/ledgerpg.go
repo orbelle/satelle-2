@@ -270,8 +270,11 @@ type Store struct {
 	db *DB
 
 	// serial orders this process's transactions on the factory, so that
-	// at most one of its connections waits on the advisory lock.
-	serial sync.Mutex
+	// at most one of its connections waits on the advisory lock. It is a
+	// channel so that a request whose client has gone stops waiting for it.
+	serialOnce sync.Once
+	serial     chan struct{}
+	line       line
 
 	mu      sync.Mutex
 	id      string
@@ -301,6 +304,12 @@ var ErrNoLedger = errors.New("ledgerpg: the factory has no ledger in the databas
 
 func ctx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), opTimeout)
+}
+
+// ctxOf bounds one store operation for a request: it ends with the request
+// (its client gone, or its deadline passed) or after opTimeout.
+func ctxOf(req context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(req, opTimeout)
 }
 
 // ready returns the factory id once the store is bound and its first load
@@ -420,23 +429,61 @@ func (s *Store) verify() error {
 // on every machine wait for one another instead of spending retries. A
 // store before its genesis runs fn unlocked.
 func (s *Store) Serialize(fn func() error) error {
+	return s.SerializeContext(context.Background(), fn)
+}
+
+// SerializeContext is Serialize for a request (factory.SerializedContext):
+// a command whose request has ended (its client gone, or its deadline
+// passed) is dropped before it takes the factory's lock, in this process or
+// in the database, and is not run; a command whose expected wait in this
+// process's line is longer than its request's deadline is refused at once
+// with a *factory.ShedError naming when to retry.
+func (s *Store) SerializeContext(req context.Context, fn func() error) error {
 	id, err := s.ready()
 	if errors.Is(err, ErrNoLedger) {
+		if err := req.Err(); err != nil {
+			return err
+		}
 		return fn()
 	}
 	if err != nil {
 		return err
 	}
-	s.serial.Lock()
-	defer s.serial.Unlock()
-	c, cancel := ctx()
+	if err := req.Err(); err != nil {
+		return err
+	}
+	wait, ok := s.line.join(req, time.Now())
+	if !ok {
+		return &factory.ShedError{RetryAfter: wait}
+	}
+	defer s.line.leave()
+	s.serialOnce.Do(func() { s.serial = make(chan struct{}, 1) })
+	select {
+	case s.serial <- struct{}{}:
+	case <-req.Done():
+		return &factory.ShedError{RetryAfter: s.line.retryAfter(), Err: req.Err()}
+	}
+	defer func() { <-s.serial }()
+	if err := req.Err(); err != nil {
+		return &factory.ShedError{RetryAfter: s.line.retryAfter(), Err: err}
+	}
+	c, cancel := ctxOf(req)
 	defer cancel()
 	conn, err := s.db.pool.Acquire(c)
 	if err != nil {
+		if rerr := req.Err(); rerr != nil {
+			return &factory.ShedError{RetryAfter: s.line.retryAfter(), Err: rerr}
+		}
 		return s.db.fail("lock factory "+id, err)
 	}
 	defer conn.Release()
 	if _, err := conn.Exec(c, `SELECT pg_advisory_lock($1, hashtext($2))`, lockTransaction, id); err != nil {
+		if rerr := req.Err(); rerr != nil {
+			// The wait was cancelled with the request: the session may still
+			// hold the lock it was granted as it was cancelled, so drop it.
+			conn.Conn().Close(context.Background())
+			return &factory.ShedError{RetryAfter: s.line.retryAfter(), Err: rerr}
+		}
 		return s.db.fail("lock factory "+id, err)
 	}
 	defer func() {
@@ -447,6 +494,13 @@ func (s *Store) Serialize(fn func() error) error {
 			conn.Conn().Close(c)
 		}
 	}()
+	if err := req.Err(); err != nil {
+		// The client went, or its deadline passed, while this command
+		// waited for another machine's transaction: nobody waits for it.
+		return &factory.ShedError{RetryAfter: s.line.retryAfter(), Err: err}
+	}
+	start := time.Now()
+	defer func() { s.line.held(time.Since(start)) }()
 	return fn()
 }
 
