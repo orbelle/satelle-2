@@ -17,6 +17,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden renders under testdata")
@@ -35,11 +36,15 @@ func board() frame.Frame {
 	wait := "unit: queue on go-test, 4 of 4 slots busy"
 	f.Stories[2].Waiting = &wait
 	f.Stories[3].Hold.Reason = "diff touched cmd/satelle and docs/SPEC.md, both outside the story's declared scope of tui/**"
+	route := []string{"approved-prs", "merge-candidate", "integration-tests", "release", "done"}
+	categories := []string{kernel.CategoryApproved, kernel.CategoryMerge, kernel.CategoryIntegrationTest, kernel.CategoryRelease, kernel.CategoryRelease}
 	f.Candidates = []frame.Candidate{
 		{ID: "cnd_1a2b3c4d", Member: "self", Workflow: "release", Station: "integration-tests", State: "held",
+			Route: route, RouteCategories: categories, FlowCategory: kernel.CategoryIntegrationTest,
 			Stories: []string{"sto_1a2b3c4d", "sto_00000001"}, Revision: strings.Repeat("ab", 20),
 			Obligation: "gate-failed", Reason: "integration failed on abababa: TestTUIReadsStatusFrame timed out after 10m waiting for the hub"},
-		{ID: "cnd_5e6f7a8b", Member: "self", Workflow: "release", Station: "merge-candidate", State: "running", Holder: "satelle"},
+		{ID: "cnd_5e6f7a8b", Member: "self", Workflow: "release", Station: "merge-candidate", State: "running", Holder: "satelle",
+			Route: route, RouteCategories: categories, FlowCategory: kernel.CategoryMerge},
 	}
 	return f
 }

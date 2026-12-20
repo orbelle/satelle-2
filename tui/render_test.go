@@ -15,8 +15,9 @@ import (
 
 func fixture() frame.Frame {
 	route := []string{"backlog", "plan", "code", "unit", "pr", "approval", "approved", "done"}
+	categories := []string{"backlog", "plan", "code", "test", "test", "test", "approved", "release"}
 	wait := "unit: quota"
-	return frame.Frame{
+	f := frame.Frame{
 		Factory: "press", Mode: "observe", Policy: "c03e1a1234", Hub: frame.Hub{OK: true}, View: "all",
 		Stories: []frame.Story{
 			{ID: "sto_1a2b3c4d", Title: "Lease holder", Station: "code", Route: route, State: "running", Round: 2, Rejections: 3, WouldRefuse: 1,
@@ -34,6 +35,15 @@ func fixture() frame.Frame {
 			{ID: "req_12345678", Kind: "decision", Item: "sto_00000001", Question: "Which plan?", Options: []string{"free", "paid"}, Screening: &frame.Screening{Verdict: "forward", Screener: "grok", Family: "xai"}},
 		},
 	}
+	for i := range f.Stories {
+		s := &f.Stories[i]
+		if s.Station == "" {
+			continue
+		}
+		s.RouteCategories = categories
+		s.FlowCategory = categories[slices.Index(s.Route, s.Station)]
+	}
+	return f
 }
 
 func TestGolden(t *testing.T) {
@@ -62,14 +72,14 @@ Next (1 of 1 queued)
   sto_00000003 [........] -/- unplaced queued  r0/0  !0 -           Queued
 
 Flow by category
-  backlog                5  1 running, 1 waiting, 1 held, 1 parked, 1 queued
-    code                 2  1 running, 1 parked
-    unit                 1  1 waiting
-    pr                   1  1 held
+  backlog                1  1 queued
     unplaced             1  1 queued
   plan                   0
-  code                   0
-  test                   0
+  code                   2  1 running, 1 parked
+    code                 2  1 running, 1 parked
+  test                   2  1 waiting, 1 held
+    unit                 1  1 waiting
+    pr                   1  1 held
   approved               0
   merge                  0
   integration test       0

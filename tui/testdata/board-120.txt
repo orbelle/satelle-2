@@ -29,17 +29,17 @@ Candidates
   cnd_5e6f7a8b release merge-candidate   running 0 stories             satelle
 
 Flow by category
-  backlog                7  2 running, 1 waiting, 2 held, 1 parked, 1 queued
+  backlog                1  1 queued
+    unplaced             1  1 queued
+  plan                   0
+  code                   2  1 running, 1 parked
     code                 2  1 running, 1 parked
+  test                   2  1 waiting, 1 held
     unit                 1  1 waiting
     pr                   1  1 held
-    unplaced             1  1 queued
-    integration-tests    1  1 held
-    merge-candidate      1  1 running
-  plan                   0
-  code                   0
-  test                   0
   approved               0
-  merge                  0
-  integration test       0
+  merge                  1  1 running
+    merge-candidate      1  1 running
+  integration test       1  1 held
+    integration-tests    1  1 held
   release                0

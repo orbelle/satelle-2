@@ -11,15 +11,6 @@ import (
 
 func categoryFrame() frame.Frame {
 	f := fixture()
-	categories := []string{"backlog", "plan", "code", "test", "test", "test", "approved", "release"}
-	for i := range f.Stories {
-		s := &f.Stories[i]
-		if s.Station == "" {
-			continue
-		}
-		s.RouteCategories = categories
-		s.FlowCategory = categories[slices.Index(s.Route, s.Station)]
-	}
 	f.Candidates = []frame.Candidate{{ID: "cnd_1a2b3c4d", Workflow: "release", Station: "integration-tests", State: "running",
 		Route: []string{"approved-prs", "merge-candidate", "integration-tests", "release", "done"}, FlowCategory: kernel.CategoryIntegrationTest,
 		RouteCategories: []string{"approved", "merge", "integration test", "release", "release"}}}

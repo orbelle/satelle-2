@@ -45,8 +45,9 @@ func (f Flow) DefaultCategory(name string) string {
 	case "rebase":
 		return CategoryTest
 	}
+	next, hasNext := f.Stations[st.Next]
 	switch {
-	case st.Terminal, st.Command == "land":
+	case st.Terminal, st.Command != "" && hasNext && next.Action == "apply":
 		return CategoryRelease
 	case st.Wait != "":
 		return CategoryApproved
