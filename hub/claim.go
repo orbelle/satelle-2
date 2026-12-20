@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unicode"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -51,6 +52,38 @@ type Claim struct {
 	// create initialises the ledger in a store instead of on the volume
 	// (InStore).
 	create func(name, owner string) (Position, error)
+	// adopt reports whether another machine has since created the ledger
+	// in the store (AdoptFrom); adopted is when it was last asked.
+	adopt   func() (bool, error)
+	adopted atomic.Int64
+}
+
+// AdoptFrom lets the claim end when another machine on the same store
+// creates the factory (sto_c1a132a7): adopt reports whether the store now
+// holds it, binding to it. Requests ask it at most once a second, and the
+// server asks it on every notice of an append (TryAdopt).
+func (c *Claim) AdoptFrom(adopt func() (bool, error)) { c.adopt = adopt }
+
+// TryAdopt asks the store whether the factory exists now; once it does the
+// claim serves it and never reopens.
+func (c *Claim) TryAdopt() bool {
+	if c.ready.Load() {
+		return true
+	}
+	if c.adopt == nil {
+		return false
+	}
+	c.adopted.Store(time.Now().UnixNano())
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ready.Load() {
+		return true
+	}
+	if ok, err := c.adopt(); err != nil || !ok {
+		return false
+	}
+	c.ready.Store(true)
+	return true
 }
 
 // ErrSeedIntoStore is a seed sent to a hub whose ledger lives in a
@@ -93,6 +126,10 @@ func (c *Claim) Factory() *factory.Factory { return c.next.Factory }
 
 func (c *Claim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if c.ready.Load() {
+		c.next.ServeHTTP(w, r)
+		return
+	}
+	if c.adopt != nil && time.Since(time.Unix(0, c.adopted.Load())) >= time.Second && c.TryAdopt() {
 		c.next.ServeHTTP(w, r)
 		return
 	}

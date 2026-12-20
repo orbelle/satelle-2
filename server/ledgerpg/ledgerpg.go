@@ -337,6 +337,35 @@ func (s *Store) audited() bool {
 // creates.
 func (db *DB) Store(id string) *Store { return &Store{db: db, id: id} }
 
+// Adopt binds a store made for no factory yet to the database's one
+// factory, once another machine has created it (sto_c1a132a7): a machine
+// that started before its factory existed serves it as soon as it does,
+// without a restart. It reports whether the store is bound.
+func (s *Store) Adopt() (bool, error) {
+	if s.ID() != "" {
+		return true, nil
+	}
+	c, cancel := ctx()
+	defer cancel()
+	factories, err := s.db.Factories(c)
+	if err != nil {
+		return false, err
+	}
+	switch len(factories) {
+	case 0:
+		return false, nil
+	case 1:
+	default:
+		return false, fmt.Errorf("the database holds %d factory ledgers: satelle-server serves one until factories are addressed by path", len(factories))
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.id == "" {
+		s.id, s.checked, s.broken = factories[0].ID, false, nil
+	}
+	return true, nil
+}
+
 // ID is the factory the store is bound to ("" before its genesis commit).
 func (s *Store) ID() string {
 	s.mu.Lock()

@@ -415,3 +415,51 @@ func TestTwoHubsCatchUpFromChangedRows(t *testing.T) {
 		t.Fatalf("a fresh hub does not verify the chain both wrote: %v\n%s", err, h.e.logs.String())
 	}
 }
+
+// A machine started before its factory exists (an app scaled out before the
+// owner's init) serves the factory once another machine creates it, without
+// a restart: on the append's notice, or at its next request (sto_c1a132a7).
+func TestTwoHubsAdoptAFactoryTheOtherCreated(t *testing.T) {
+	u := pgtest.Schema(t)
+	e := newEnv(t, emptyVolume(t), withDatabase(u, namedPress))
+	a := e.srv
+	t.Cleanup(func() { a.Close() })
+	other := emptyVolume(t)
+	b, err := e.start(withDatabase(u, namedPress, func(c *server.Config) { c.Data = other }))
+	if err != nil {
+		t.Fatalf("a second hub on the empty database: %v\n%s", err, e.logs.String())
+	}
+	t.Cleanup(func() { b.Close() })
+	b.Store.Now, b.SignIn.Now = a.Store.Now, a.SignIn.Now
+	if !b.AwaitingOwner() {
+		t.Fatal("the second hub does not await its owner on an empty database")
+	}
+	token, _ := e.accessToken(bob)
+	if _, err := e.client(token).Init(t.Context(), "press"); err != nil {
+		t.Fatalf("init: %v\n%s", err, e.logs.String())
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for b.AwaitingOwner() && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if b.AwaitingOwner() {
+		t.Fatal("the second hub still awaits its owner after the first created the factory")
+	}
+	tb := httptest.NewServer(b)
+	t.Cleanup(tb.Close)
+	c, err := hub.NewClient(tb.URL, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := c.Command(t.Context(), addPrincipal("late"))
+	if err != nil {
+		t.Fatalf("a command on the second hub: %v\n%s", err, e.logs.String())
+	}
+	snap, err := e.client(token).Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Position != rep.Position {
+		t.Fatalf("the first hub serves %+v, the second committed at %+v", snap.Position, rep.Position)
+	}
+}

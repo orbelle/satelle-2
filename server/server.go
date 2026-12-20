@@ -583,6 +583,29 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 			})
 		}
 		f = claim.Factory()
+		if pgStore != nil {
+			// Another machine on the database may create the factory: this
+			// one serves it from then on, without a restart (sto_c1a132a7).
+			claim.AdoptFrom(func() (bool, error) {
+				ok, err := pgStore.Adopt()
+				if ok {
+					logger.Printf("factory %s was created by another machine: serving it", pgStore.ID())
+				}
+				return ok, err
+			})
+			stop := make(chan struct{})
+			srv.closers = append(srv.closers, func() { close(stop) })
+			go func() {
+				for !claim.TryAdopt() {
+					select {
+					case <-stop:
+						return
+					case <-listener.Changed(""):
+					case <-time.After(5 * time.Second):
+					}
+				}
+			}()
+		}
 	}
 	var v1 http.Handler = h
 	if claim != nil {

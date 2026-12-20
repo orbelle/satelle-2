@@ -40,7 +40,8 @@ func (l *Listener) Close() {
 }
 
 // Changed returns a channel closed at the next notice of an append to
-// factory, or when the listener's connection drops or listens anew. Take it
+// factory ("": to any factory), or when the listener's connection drops or
+// listens anew. Take it
 // before reading the store, so that an append between the read and the wait
 // is not missed.
 func (l *Listener) Changed(factory string) <-chan struct{} {
@@ -140,5 +141,6 @@ func (l *Listener) listen(ctx context.Context) (bool, error) {
 		}
 		factory, _, _ := strings.Cut(n.Payload, " ")
 		l.wake(factory)
+		l.wake("")
 	}
 }
