@@ -106,6 +106,18 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       host as their origin; the primary and hosts not named run none while one is live, the primary records a wait
       naming them while none is, and runs the suite itself once none has been live for a minute, the result's
       fallback saying why; no gate_hosts: the primary runs every gate; satelle help gates, SLOTS)
+      pressure = { cpu = 30.0, io = 40.0 } (a percentage per /proc/pressure file: while its "some" avg60 is
+      above the limit the host starts no new performer session and logs the pressure and the limit; gate runs,
+      reviews and the train still run; an unreadable file is shown unread and holds nothing; validate errors on a
+      limit not above 0 and at most 100),
+      buffers = { unit = 4 } (per check resource or station, the work bound for it: the stories at a station
+      that uses it plus the sessions in flight at stations upstream of it on their route; once that reaches the
+      buffer no new session starts at those upstream stations, the wait naming the resource, the count and the
+      buffer; stories past it and routes that do not use it start as usual; validate errors on a buffer below one
+      or a name that is no station and no resource). With either set, a story returned for rework starts before
+      one not yet started of the same priority. host.local.toml's [driver] pressure, buffers and pressure_dir
+      (default /proc/pressure) override them for one host; status and tui show each host's pressure, limits,
+      buffers with their counts and whether it holds sessions back
     [flow] open_limit = 50 (the factory's limit on open work; a positive integer, validate errors at
       flow.open_limit on zero, a negative or a non-integer value; no [flow] table or no key: no limit, there is no
       default). It bounds the unstarted backlog: the stories not yet started, those in the inbox (unconfirmed

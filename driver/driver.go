@@ -166,6 +166,8 @@ type Driver struct {
 
 	heldBack      bool
 	balancing     string
+	pressured     string
+	hostRefused   string
 	reportRefused string
 	limitRefused  string
 	alarm         alarm
@@ -642,7 +644,13 @@ func (d *Driver) sweep(ctx context.Context) error {
 		}
 	}
 	others := otherHosts(s.Hosts(now), host)
-	weighed, startable, heldBack := false, false, false
+	adm := d.admission(pol, s, now)
+	weighed, startable, heldBack, admitted := false, false, false, adm.pressure == ""
+	d.notePressure(adm.pressure)
+	queue := items(s)
+	if adm.report != nil {
+		reworkFirst(&pol.Process, s, queue)
+	}
 	// yield stops the item's own session, still running after it
 	// presented, when every performer slot is taken: the story has moved
 	// on and its slot is needed. It reports why when it cannot.
@@ -682,7 +690,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		return true
 	}
 	set, setErr := pol.LauncherSet()
-	for _, it := range items(s) {
+	for _, it := range queue {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -806,6 +814,17 @@ func (d *Driver) sweep(ctx context.Context) error {
 			if heldBack {
 				continue
 			}
+			if adm.pressure != "" {
+				admitted = false
+				continue
+			}
+			if why := adm.bufferHold(&pol.Process, it); why != "" {
+				admitted = false
+				if primary {
+					d.wait(it, why)
+				}
+				continue
+			}
 			if setErr != nil {
 				d.wait(it, "the launchers cannot be read: "+setErr.Error())
 				continue
@@ -862,6 +881,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 			if d.dispatch(ctx, pol, set, s, it, st, sel) {
 				running[sel.Chosen]++
 				live++
+				adm.started(&pol.Process, it)
 			}
 		case st.Action == "rebase":
 			if d.pausedForApply(s, blockers, it) {
@@ -879,7 +899,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		}
 	}
 	d.setHeldBack(heldBack)
-	d.report(s, limit, live >= limit || !weighed || startable, now)
+	d.report(s, limit, live >= limit || startable || !weighed && admitted, adm.report, now)
 	if primary && !d.halted(ctx) {
 		d.improve(ctx, s, pol)
 		d.applyPending(pol)
