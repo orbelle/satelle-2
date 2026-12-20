@@ -58,7 +58,7 @@ func TestAC4SatelleFlowGivesTheOrchestratorTheSameDataLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"open 1 (limit 2): 0 active, 1 in backlog", "  delivery/backlog: 1 waiting, oldest ", "since 2000-01-01", "  after: "} {
+	for _, want := range []string{"not started 1 (limit 2): 0 active, 1 in backlog", "  delivery/backlog: 1 waiting, oldest ", "since 2000-01-01", "  after: "} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("AC4: flow lacks %q:\n%s", want, text)
 		}

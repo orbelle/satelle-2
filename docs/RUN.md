@@ -97,8 +97,10 @@ refused while the latest nightly run on main failed.
    run. If it passed, or none has run yet, the release goes on and its notes
    name that run's id, commit and result, or say none has run.
    Then it runs `go vet ./...` and `go test -count=1 ./...` on the commit,
-   with Postgres and the integration package included; a
-   failure publishes nothing.
+   with Postgres and the integration package included, and beside them the
+   server load test once on the same commit (see
+   [Server load test](#server-load-test)); a failure of either publishes
+   nothing.
 2. It checks out the commit, refuses one that is not a commit of
    main, and runs `go run ./cmd/dist -release`, which computes the commit's
    version (see Version numbering), refuses a commit that is not on main's
@@ -108,7 +110,9 @@ refused while the latest nightly run on main failed.
    `satelle-upgrade-guard-<os>-<arch>` for each of those platforms, adds
    `install.sh` and writes `SHA256SUMS` over every asset.
 3. It tags the commit `vMAJOR.MINOR.N` and publishes the release with those
-   assets, marked latest unless a later version is already published.
+   assets and the load test's record, `server-load.json`, marked latest
+   unless a later version is already published. The notes carry the load
+   test's numbers.
 4. A failed dispatch or run fails the `publish` station: the failure and its
    output are recorded on the candidate, retried on a later sweep and, past
    its rounds, the candidate holds at `publish`. The landing stands: its
@@ -119,6 +123,58 @@ refused while the latest nightly run on main failed.
 `make dist-release` builds the same assets locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform); it never
 publishes.
+
+## Server load test
+
+Every release is gated by a load test of satelle-server at production scale,
+`TestAC1AC2AC4ServerLoadAtProductionScale` in
+`integration/server_load_test.go`. It is built only with the `serverload`
+tag, so no story gate, the release's `go test ./...` and the nightly
+regression never run it; the release workflow's `load` job runs it once on
+the release's commit and the release job waits for it:
+
+```
+go test -tags serverload -count=1 -timeout 45m -run '^TestAC1AC2AC4ServerLoadAtProductionScale$' ./integration
+```
+
+It needs docker and Go, nothing else, and runs the same way on a host
+(about 15 minutes). `internal/serverload` holds the harness and
+`serverload.Production` its numbers:
+
+- It generates a ledger of 30,000 events (500 stories, then tag changes)
+  whose folded state is at least 3 MiB, with blobs that make its seed
+  archive at least 500 MiB.
+- It builds satelle-server, starts Postgres (`postgres:17-alpine`) and
+  satelle-server each in a container on one docker network, satelle-server
+  limited to one CPU (`GOMAXPROCS=1`) at a 25% quota (`--cpus 0.25`) and
+  1 GiB of memory without swap, behind a local proxy that forwards as Fly's
+  does (`--behind-proxy`). The owner's sign-in and the driver's device grant
+  are minted in the database, so no OIDC provider is needed.
+- It inits a blank ledger and seeds the generated one over it, as `satelle
+  hub seed URL --replace-blank` does. The seed must succeed with
+  satelle-server's anonymous memory (its cgroup's `anon`, read every second)
+  under its limit and no out-of-memory kill. A phase in which no reading was
+  taken, or a reading failed, breaks the memory limit, since its peak is
+  then unknown.
+- For 10 minutes a simulated driver keeps one long poll, renews the driver
+  lease every 30 s and sends a command every 2 s, while two simulated TUIs
+  pull the whole ledger and then long-poll. The 95th percentile of commands
+  must be under 1 s, no request may take more than 5 s (a long poll beyond
+  its 25 s wait), no request may fail, and the median of the driver's
+  requests in the last minute may be no more than 50% over the first
+  minute's; a minute in which the driver completed no request breaks that
+  limit too. When the 10 minutes end no new request starts, and the requests
+  still in flight run to their answer or failure and are judged with the
+  rest.
+
+A broken limit fails the test with a line naming the limit, which the `load`
+job also prints as an error annotation. Every run writes its record to
+the file `SERVER_LOAD_RECORD` names: the commit, the ledger's size, the
+seed's time, the commands' p50, p95 and slowest request, the minute
+medians and satelle-server's memory peak with the number of readings it
+was taken from. The release attaches it as
+`server-load.json` and puts its summary in the notes, so a regression
+between releases shows in their records.
 
 ## Where the full suite runs
 
@@ -485,18 +541,21 @@ policy, changed like any other policy (above):
 open_limit = 50   # a positive integer; no [flow] table (or no key) is no limit
 ```
 
-Open is every story neither done nor cancelled, parked stories included. The
-limit applies to agent principals only: at or above it, an agent's `satelle
-story new FILE` raises nothing, exits 2 naming the limit and the count,
-records `flow.deferred` with the file's path and content digest, and leaves
-the file unchanged. A person's story new, `satelle story new FILE
+The limit bounds the unstarted backlog: the stories not yet started, those in
+the inbox (unconfirmed included) and those queued at their workflow's start
+station. A story at a later station (running, approved, waiting for the
+train) is not counted. The limit applies to agent principals only: at or
+above it, an agent's `satelle story new FILE` raises the story unconfirmed
+into the inbox with the reason (`over_limit` on `story.new`), and only a
+person confirms it (`satelle story confirm ID`); below it, the story is
+raised as with no limit. A person's story new, `satelle story new FILE
 --superseding ID` (ID an open story it replaces) and a story an open story
 names in its dependencies are raised as with no limit. `satelle status` (and
-`status --json`, under `flow`) shows the open count against the limit and the
-deferred files still waiting, oldest first; once stories are done or
-cancelled below the limit, `satelle story new FILE` raises one. `satelle
-validate` refuses zero, a negative or a non-integer value at
-`flow.open_limit`. The kernel holds no default limit.
+`status --json`, under `flow`) shows the unstarted count against the limit
+and the stories waiting for a person (`awaiting_person`), oldest first. Story
+new no longer defers: `flow.deferred` files an earlier limit deferred are
+still listed while waiting. `satelle validate` refuses zero, a negative or a
+non-integer value at `flow.open_limit`. The kernel holds no default limit.
 
 ### Choose where a story lives
 

@@ -64,7 +64,7 @@ func TestAC2AHealthyFactorysHeaderIsItsFieldsAndNothingElse(t *testing.T) {
 		"press  policy b3f45682aec0 observe  hub ok",
 		"primary: nuc epoch 3 (driver, build 2.2.123 abcdef1, until 2026-12-19T13:00:00Z)",
 		"hosts: nuc 1/4 sessions (primary), spare 0/2 sessions",
-		"open work: 5 of 20 ([flow] open_limit), below the limit",
+		"open work: 5 of 20 not started ([flow] open_limit), below the limit",
 	}
 	for _, width := range []int{80, 120, 200} {
 		got := headerOf(Render(f, View{}, width, 0))

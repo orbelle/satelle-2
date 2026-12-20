@@ -2,12 +2,14 @@ package tui
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 )
 
@@ -443,5 +445,66 @@ func TestAC4ShortPaneDetailGivesUpSpacingBeforeItsEvents(t *testing.T) {
 	tall := Render(fixture(), View{Detail: true}, 80, len(full)+1)
 	if !slices.Equal(tall[:len(full)], full) {
 		t.Fatalf("a pane with room lost its spacing:\n%s", strings.Join(tall, "\n"))
+	}
+}
+
+func TestAC1TheTUIHeaderFlashesARedFactoryStoppedBannerWithTheReasonSinceAndWhatIsStopped(t *testing.T) {
+	f := frame.Frame{Factory: "press", Mode: "observe", View: "all", Hub: frame.Hub{OK: true},
+		Stopped: &factory.StoppedSpell{Since: "2026-12-18T09:02:00Z", Reason: "the driver lost and re-claimed its lease 3 times in 10m0s",
+			Stopped: factory.StoppedWork{Sessions: 1, Reviews: 2, Trains: 1}}}
+	lines, _ := draw(f, View{}, 200, 0, true)
+	want := "\x1b[" + alarmStyle + "mFACTORY STOPPED since 2026-12-18T09:02:00Z: the driver lost and re-claimed its lease 3 times in 10m0s; stopped: 1 session, 2 reviews, 1 train\x1b[0m"
+	if lines[0] != want {
+		t.Fatalf("AC1: the first line is %q, want %q", lines[0], want)
+	}
+	if !strings.HasPrefix(alarmStyle, "5;") || !strings.Contains(alarmStyle, "41") {
+		t.Fatalf("AC1: the banner style %q is not flashing red", alarmStyle)
+	}
+	f.Stopped = nil
+	if plain := Render(f, View{}, 200, 0); strings.Contains(strings.Join(plain, "\n"), "FACTORY STOPPED") {
+		t.Fatal("AC4: the banner shows with no stop")
+	}
+}
+
+func TestAC3ASlowHubIsAmberWithItsMedianNeverOK(t *testing.T) {
+	f := frame.Frame{Factory: "press", Mode: "observe", View: "all", Hub: frame.Hub{OK: true, SlowMedianMS: 3240}}
+	lines, _ := draw(f, View{}, 200, 0, true)
+	if !strings.Contains(lines[0], "\x1b["+amber+"mhub slow 3.2s\x1b[0m") || strings.Contains(lines[0], "hub ok") {
+		t.Fatalf("AC3: the header reads %q", lines[0])
+	}
+}
+
+func TestAC1AC3TheSideBySideAgentsLayoutKeepsTheFlashingBannerAndTheAmberHub(t *testing.T) {
+	f := frame.Frame{Factory: "press", Mode: "observe", View: "all", Hub: frame.Hub{OK: true, SlowMedianMS: 3240},
+		Stopped: &factory.StoppedSpell{Since: "2026-12-18T09:02:00Z", Reason: "the driver lost and re-claimed its lease 3 times in 10m0s",
+			Stopped: factory.StoppedWork{Sessions: 1, Reviews: 2, Trains: 1}},
+		Agents: []frame.Agent{{Agent: "claude", State: frame.AgentCooling}, {Agent: "gemini", State: frame.AgentAvailable}}}
+	for _, width := range []int{panelWidth, 160} {
+		lines, _ := draw(f, View{Full: true}, width, 0, true)
+		if !strings.Contains(lines[0], "agents") && !strings.Contains(strings.Join(lines[:4], "\n"), "claude") {
+			t.Fatalf("width %d does not lay the agents beside the header:\n%s", width, strings.Join(lines, "\n"))
+		}
+		if !strings.HasPrefix(lines[0], "\x1b["+alarmStyle+"mFACTORY STOPPED") {
+			t.Fatalf("AC1: at width %d the banner is not flashing red: %q", width, lines[0])
+		}
+		joined := strings.Join(lines, "\n")
+		if !strings.Contains(joined, "\x1b["+amber+"mhub slow 3.2s\x1b[0m") || strings.Contains(joined, "hub ok") {
+			t.Fatalf("AC3: at width %d the hub is not amber:\n%q", width, joined)
+		}
+		var banner []string
+		for _, m := range regexp.MustCompile(regexp.QuoteMeta("\x1b["+alarmStyle+"m")+"(.*?)"+regexp.QuoteMeta("\x1b[0m")).FindAllStringSubmatch(joined, -1) {
+			banner = append(banner, strings.TrimSpace(m[1]))
+		}
+		if !strings.Contains(strings.Join(banner, " "), "stopped: 1 session, 2 reviews, 1 train") {
+			t.Fatalf("AC1: at width %d the red banner reads %q", width, banner)
+		}
+	}
+}
+
+func TestAC3AnUnreachableHubIsNeverAmber(t *testing.T) {
+	f := frame.Frame{Factory: "press", Mode: "observe", View: "all", Hub: frame.Hub{UnreachableSince: "2026-12-18T09:00:00Z", SlowMedianMS: 30000}}
+	lines, _ := draw(f, View{}, 200, 0, true)
+	if strings.Contains(lines[0], amber) || !strings.Contains(lines[0], "\x1b["+red+"mhub unreachable since 2026-12-18T09:00:00Z\x1b[0m") {
+		t.Fatalf("AC3: an unreachable hub reads %q", lines[0])
 	}
 }

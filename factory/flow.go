@@ -8,34 +8,25 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
-// OpFlowDeferred records a story new by an agent that the factory's limit on
+// OpFlowDeferred records a story new by an agent that an earlier limit on
 // open work deferred: its evidence names the story file's source and content
-// digest, the open count and the limit. Nothing is raised.
+// digest, the open count and the limit. Nothing was raised. Story new no
+// longer defers; the events already recorded are still listed while waiting.
 const OpFlowDeferred = "flow.deferred"
 
 // DependsOnField is the field of a "## Depends on" section.
 const DependsOnField = "depends-on"
 
-// DeferredError is story new refused by the limit on open work. The
-// deferral is recorded (flow.deferred); the story is not raised.
-type DeferredError struct {
-	Source, SHA256 string
-	Open, Limit    int
-}
-
-func (e *DeferredError) Error() string {
-	return fmt.Sprintf("open work is at the factory's limit: %d stories open, limit %d ([flow] open_limit in satelle.toml); %s was not raised and is recorded as deferred (%s); satelle status lists it, and satelle story new raises it once stories are done or cancelled below the limit",
-		e.Open, e.Limit, e.Source, OpFlowDeferred)
-}
-
-// OpenStories counts the open stories: every story neither done nor
-// cancelled, parked and held stories included.
-func (s *State) OpenStories() int {
+// UnstartedStories counts the stories the factory has not started: those
+// waiting in the inbox, unconfirmed included, and those queued at their
+// workflow's start station. A story at a later station is not counted.
+func (s *State) UnstartedStories() int {
 	n := 0
 	for _, it := range s.Items {
-		if it.Kind == StoryKind && it.Finished() == "" {
+		if it.Kind == StoryKind && it.Finished() == "" && s.inBacklog(it) {
 			n++
 		}
 	}
@@ -50,39 +41,38 @@ func (s *State) OpenLimit() int {
 	return s.Policy.OpenLimit
 }
 
+func overLimitReason(unstarted, limit int) string {
+	return fmt.Sprintf("the factory's unstarted backlog is at its limit: %d stories not started, limit %d ([flow] open_limit in satelle.toml); raised by an agent, it waits unconfirmed in the inbox until a person confirms it (satelle story confirm ID)", unstarted, limit)
+}
+
 // checkOpenLimit decides story new against the applied limit on open work.
-// It returns a non-nil DeferredError, having recorded flow.deferred, when an
-// agent principal raises a story with the open count at or above the limit.
-// A person, a story superseding an open one (--superseding), a story an open
-// story names in its dependencies and a bootstrap story recorded as done are
-// raised as with no limit. A --superseding naming no open story is an error.
-func (s *State) checkOpenLimit(actor string, st *StoryFile) (*DeferredError, error) {
+// An agent principal raising a story with the unstarted count at or above
+// the limit has the story marked over the limit: it is raised unconfirmed
+// into the inbox, and only a person confirms it. A person, a story
+// superseding an open one (--superseding), a story an open story names in
+// its dependencies and a bootstrap story recorded as done are raised as with
+// no limit. A --superseding naming no open story is an error.
+func (s *State) checkOpenLimit(actor string, st *StoryFile) error {
 	if st.Superseding != "" {
 		switch other := s.Items[st.Superseding]; {
 		case other == nil || other.Kind != StoryKind:
-			return nil, fmt.Errorf("--superseding %s: no story %s in the ledger", st.Superseding, st.Superseding)
+			return fmt.Errorf("--superseding %s: no story %s in the ledger", st.Superseding, st.Superseding)
 		case other.Finished() != "":
-			return nil, fmt.Errorf("--superseding %s: %s is already %s; only an open story is superseded", st.Superseding, st.Superseding, other.Finished())
+			return fmt.Errorf("--superseding %s: %s is already %s; only an open story is superseded", st.Superseding, st.Superseding, other.Finished())
 		}
 	}
 	limit := s.OpenLimit()
 	p, ok := s.Authority[actor]
 	switch {
 	case limit <= 0, !ok, p.Person, st.State == StateDone, st.Superseding != "":
-		return nil, nil
+		return nil
 	}
-	open := s.OpenStories()
-	if open < limit || s.namedAsDependency(*st) != "" {
-		return nil, nil
+	unstarted := s.UnstartedStories()
+	if unstarted < limit || s.namedAsDependency(*st) != "" {
+		return nil
 	}
-	if st.Origin == OriginImprovement {
-		st.inboxWhy = fmt.Sprintf("open work is at the factory's limit: %d stories open, limit %d ([flow] open_limit in satelle.toml); this improvement story waits in the inbox until a person unparks it (satelle unpark ID)", open, limit)
-		return nil, nil
-	}
-	d := &DeferredError{Source: st.Source, SHA256: st.Digest(), Open: open, Limit: limit}
-	s.record(actor, OpFlowDeferred, st.Source, "", mustJSON(map[string]any{
-		"source": d.Source, "sha256": d.SHA256, "title": st.Title, "open": open, "limit": limit}))
-	return d, nil
+	st.overLimit = overLimitReason(unstarted, limit)
+	return nil
 }
 
 // namedAsDependency returns the ID of an open story whose dependencies name
@@ -241,4 +231,34 @@ func (s *State) waitingDeferrals(events []Event) []deferral {
 	}
 	sort.Slice(waiting, func(i, j int) bool { return waiting[i].seq < waiting[j].seq })
 	return waiting
+}
+
+// AwaitingPerson is a story an agent raised over the limit on unstarted
+// work that still waits unconfirmed for a person.
+type AwaitingPerson struct {
+	ID       string `json:"id"`
+	Title    string `json:"title,omitempty"`
+	RaisedBy string `json:"raised_by"`
+	At       string `json:"at"`
+	Reason   string `json:"reason"`
+}
+
+// AwaitingPersonStories lists the stories raised over the limit still
+// waiting for a person to confirm them, oldest first.
+func (s *State) AwaitingPersonStories() []AwaitingPerson {
+	var out []AwaitingPerson
+	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
+		it := s.Items[id]
+		if !it.AwaitsConfirmation() || !it.Unconfirmed.PersonOnly() {
+			continue
+		}
+		out = append(out, AwaitingPerson{ID: id, Title: it.Fields["title"], RaisedBy: it.Unconfirmed.RaisedBy, At: it.Unconfirmed.At, Reason: it.Unconfirmed.OverLimit})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return raisedAt(out[i].At).Before(raisedAt(out[j].At)) })
+	return out
+}
+
+func raisedAt(at string) time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, at)
+	return t
 }

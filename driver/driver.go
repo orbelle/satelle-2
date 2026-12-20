@@ -167,6 +167,7 @@ type Driver struct {
 	pressured     string
 	hostRefused   string
 	reportRefused string
+	alarm         alarm
 	policyWaiting string
 	passesOnce    sync.Once
 	passes        []func(context.Context, sweepStep)
@@ -486,6 +487,7 @@ func (d *Driver) id() string {
 // cannot work yet (a wait). It does not wait for the sessions it starts.
 func (d *Driver) Sweep(ctx context.Context) error {
 	err := d.sweep(ctx)
+	d.watchStopped()
 	if revoked := d.revocation(); revoked != nil {
 		return revoked
 	}
@@ -1830,6 +1832,7 @@ func (d *Driver) offlineExpiry(ctx context.Context, proc *process, k *keeper, lf
 	k.stop()
 	st := proc.terminate(ctx)
 	d.strand(lf.Item, lf.Epoch)
+	d.noteExpired(lf.Item)
 	d.logf("%s: lease epoch %d reached its cached expiry while the hub is unreachable; stopped session %s through its launcher (%s) and kept its worktree %s until the hub answers",
 		lf.Item, lf.Epoch, name, st, lf.Worktree)
 }
