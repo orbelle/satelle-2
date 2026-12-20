@@ -15,14 +15,16 @@ func TestKaizenAndFlowKeysAreValidated(t *testing.T) {
 		p    Process
 		want string
 	}{
-		"bad window":     {Process{Repository: Repository{Flow: &FlowSettings{Window: "fortnight"}}}, "flow.window"},
-		"bad stale age":  {Process{Repository: Repository{Flow: &FlowSettings{StaleAge: "0d"}}}, "flow.stale_age"},
-		"zero repeat":    {Process{Repository: Repository{Kaizen: &KaizenSettings{Skill: "k", Roster: "r", Repeat: &zero, Workflow: "w"}}}, "kaizen.repeat"},
-		"no skill":       {Process{Repository: Repository{Kaizen: &KaizenSettings{Roster: "r"}}}, "kaizen.skill"},
-		"no roster":      {Process{Repository: Repository{Kaizen: &KaizenSettings{Skill: "k", Repeat: &two, Workflow: "w"}}}, "kaizen.roster"},
-		"no repeat":      {Process{Repository: Repository{Kaizen: &KaizenSettings{Skill: "k", Roster: "r", Workflow: "w"}}}, "kaizen.repeat"},
-		"no workflow":    {Process{Repository: Repository{Kaizen: &KaizenSettings{Skill: "k", Roster: "r", Repeat: &two}}}, "kaizen.workflow"},
-		"unknown member": {Process{Repository: Repository{Kaizen: &KaizenSettings{Skill: "k", Roster: "r", Repeat: &two, Workflow: "w", Member: "m"}}}, "kaizen.member"},
+		"bad window":       {Process{Repository: Repository{Flow: &FlowSettings{Window: "fortnight"}}}, "flow.window"},
+		"bad stale age":    {Process{Repository: Repository{Flow: &FlowSettings{StaleAge: "0d"}}}, "flow.stale_age"},
+		"bad stale after":  {Process{Repository: Repository{Flow: &FlowSettings{StaleAfter: "soon"}}}, "flow.stale_after"},
+		"zero stale after": {Process{Repository: Repository{Flow: &FlowSettings{StaleAfter: "0d"}}}, "flow.stale_after"},
+		"zero repeat":      {Process{Repository: Repository{Kaizen: &KaizenSettings{Skill: "k", Roster: "r", Repeat: &zero, Workflow: "w"}}}, "kaizen.repeat"},
+		"no skill":         {Process{Repository: Repository{Kaizen: &KaizenSettings{Roster: "r"}}}, "kaizen.skill"},
+		"no roster":        {Process{Repository: Repository{Kaizen: &KaizenSettings{Skill: "k", Repeat: &two, Workflow: "w"}}}, "kaizen.roster"},
+		"no repeat":        {Process{Repository: Repository{Kaizen: &KaizenSettings{Skill: "k", Roster: "r", Workflow: "w"}}}, "kaizen.repeat"},
+		"no workflow":      {Process{Repository: Repository{Kaizen: &KaizenSettings{Skill: "k", Roster: "r", Repeat: &two}}}, "kaizen.workflow"},
+		"unknown member":   {Process{Repository: Repository{Kaizen: &KaizenSettings{Skill: "k", Roster: "r", Repeat: &two, Workflow: "w", Member: "m"}}}, "kaizen.member"},
 	}
 	for name, c := range cases {
 		c.p.AgentDeclarations.Rosters = map[string][]string{"r": {}}
@@ -36,7 +38,7 @@ func TestKaizenAndFlowKeysAreValidated(t *testing.T) {
 			t.Errorf("%s: no diagnostic at %s in %v", name, c.want, ds)
 		}
 	}
-	ok := Process{Repository: Repository{Flow: &FlowSettings{Window: "14d", StaleAge: "7d"},
+	ok := Process{Repository: Repository{Flow: &FlowSettings{Window: "14d", StaleAge: "7d", StaleAfter: "30d"},
 		Kaizen: &KaizenSettings{Skill: "k", Roster: "r", Repeat: &two, Workflow: "w"}}}
 	ok.AgentDeclarations.Rosters = map[string][]string{"r": {}}
 	ok.Workflows = map[string]Flow{"w": {Kind: "story"}}

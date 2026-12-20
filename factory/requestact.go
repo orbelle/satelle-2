@@ -20,7 +20,7 @@ const (
 )
 
 var PersonActs = []string{
-	"principal add", "story cancel", "story close", "story done", "advisory accept",
+	"principal add", "story stale", "story cancel", "story close", "story done", "advisory accept",
 	"policy apply --cancel", "policy apply", "hub seed", "hub members", "hub grants",
 }
 

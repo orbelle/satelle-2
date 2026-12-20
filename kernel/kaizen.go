@@ -10,6 +10,7 @@ func (p Process) diagnoseFlow() Diagnostics {
 	for _, key := range []struct{ name, value, use string }{
 		{"window", p.Flow.Window, "velocity, dwell and complexity have no window"},
 		{"stale_age", p.Flow.StaleAge, "no item can be listed stale"},
+		{"stale_after", p.Flow.StaleAfter, "no unstarted story can be brought to the owner as stale"},
 	} {
 		if _, err := ParseWindow(key.value); err != nil {
 			out = append(out, diagnostic(repoFile, "flow."+key.name, err.Error(), key.use, "use a positive duration such as 14d, or remove the key"))
