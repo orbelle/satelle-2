@@ -17,11 +17,12 @@ func run(args []string, out io.Writer) error {
 	root := fl.String("root", ".", "the module root holding "+registryFile)
 	listStale := fl.Bool("stale", false, "list the requirement rows whose SPEC statement or story criterion does not exist, and write nothing")
 	storyDir := fl.String("stories", "", "a directory of story files (satelle story export) to find story criteria in")
+	criteriaHeading := fl.String("criteria", "Acceptance criteria", "the heading of the story section whose list items are the criteria AC1, AC2, ... (the story kind's criteria)")
 	if err := fl.Parse(args); err != nil {
 		return err
 	}
 	if fl.NArg() != 0 {
-		return fmt.Errorf("usage: testregistry [-root DIR] [-stale [-stories DIR]]")
+		return fmt.Errorf("usage: testregistry [-root DIR] [-stale [-stories DIR [-criteria HEADING]]]")
 	}
 	previous, exists, err := readRegistry(*root)
 	if err != nil {
@@ -37,7 +38,7 @@ func run(args []string, out io.Writer) error {
 		}
 		var st stories
 		if *storyDir != "" {
-			if st, err = readStories(*storyDir); err != nil {
+			if st, err = readStories(*storyDir, *criteriaHeading); err != nil {
 				return err
 			}
 		}

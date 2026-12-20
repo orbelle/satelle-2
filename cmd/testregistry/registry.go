@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"fmt"
 	"go/ast"
@@ -16,6 +15,9 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 const registryFile = "testregistry.tsv"
@@ -240,6 +242,9 @@ func differences(have, want []byte) []string {
 	had := map[string]bool{}
 	var out []string
 	for i, l := range haveLines {
+		if had[l] {
+			out = append(out, fmt.Sprintf("line %d: %q repeats an earlier row", i+1, l))
+		}
 		had[l] = true
 		if !wanted[l] {
 			out = append(out, fmt.Sprintf("line %d: %q is not what the generator writes", i+1, l))
@@ -250,10 +255,16 @@ func differences(have, want []byte) []string {
 			out = append(out, fmt.Sprintf("missing row: the generator writes %q", l))
 		}
 	}
-	if len(out) == 0 && !bytes.Equal(have, want) {
-		out = append(out, "the rows are out of the generator's order (package, then name)")
+	if len(out) != 0 || bytes.Equal(have, want) {
+		return out
 	}
-	return out
+	for i := range haveLines {
+		if haveLines[i] != wantLines[i] {
+			return append(out, fmt.Sprintf("line %d: %q is out of the generator's order (package, then name): the generator writes %q there", i+1, haveLines[i], wantLines[i]))
+		}
+	}
+	last := len(haveLines)
+	return append(out, fmt.Sprintf("line %d: %q does not end in the newline the generator writes after every row", last, haveLines[last-1]))
 }
 
 type spec map[string]int
@@ -278,59 +289,33 @@ func readSpec(path string) (spec, error) {
 
 type stories map[string]map[int]bool
 
-var frontMatterID = regexp.MustCompile(`^id\s*=\s*['"](sto_[0-9a-f]+)['"]\s*$`)
-var numberedCriterion = regexp.MustCompile(`^([1-9][0-9]*)\. `)
-var namedCriterion = regexp.MustCompile(`^- AC([1-9][0-9]*):`)
-
-func readStories(dir string) (stories, error) {
+func readStories(dir, criteriaHeading string) (stories, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
+	field := kernel.SectionField(criteriaHeading)
 	all := stories{}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
 			continue
 		}
-		f, err := os.Open(filepath.Join(dir, e.Name()))
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if err != nil {
 			return nil, err
 		}
-		id := ""
-		criteria := map[int]bool{}
-		inCriteria := false
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-		for sc.Scan() {
-			line := sc.Text()
-			if m := frontMatterID.FindStringSubmatch(line); m != nil && id == "" {
-				id = m[1]
-				continue
-			}
-			if strings.HasPrefix(line, "## ") {
-				inCriteria = strings.TrimSpace(strings.TrimPrefix(line, "## ")) == "Acceptance criteria"
-				continue
-			}
-			if !inCriteria {
-				continue
-			}
-			m := numberedCriterion.FindStringSubmatch(line)
-			if m == nil {
-				m = namedCriterion.FindStringSubmatch(line)
-			}
-			if m != nil {
-				n, _ := strconv.Atoi(m[1])
-				criteria[n] = true
-			}
-		}
-		err = sc.Err()
-		f.Close()
+		st, err := factory.ParseStory(data)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", e.Name(), err)
 		}
-		if id != "" {
-			all[id] = criteria
+		if st.ID == "" {
+			continue
 		}
+		criteria := map[int]bool{}
+		for i := range kernel.ParseCriteria(st.Sections[field]) {
+			criteria[i+1] = true
+		}
+		all[st.ID] = criteria
 	}
 	return all, nil
 }

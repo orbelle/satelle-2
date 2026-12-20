@@ -1391,6 +1391,7 @@ package	name	class	reference
 ./integration	TestAC1AC2ASlowCheckRunsBesideTheSweepWhileAnotherStoryIsDispatched	unclassified	
 ./integration	TestAC1AC2AStandbyRecordsNoWaitAndReleasesNoLaunchHoldOfThePrimarys	unclassified	
 ./integration	TestAC1AC2AnAdoptedSessionWhoseAgentExitsHasTheProcessesItLeftEndedAndNamed	unclassified	
+./integration	TestAC1AC2AttentionTextAndJSONAgreeApartFromTheAgeWhenTheCallsAreSecondsApart	unclassified	
 ./integration	TestAC1AC2ConstitutionAndFactoryDoctorInAMemberCheckoutOrAStoryWorktreeResolveToTheFactory	unclassified	
 ./integration	TestAC1AC2TheDriverReviewsEachDoneStoryColdAndNothingWaitsOnIt	unclassified	
 ./integration	TestAC1AC3AC4AJoinedServeDispatchesAStoryWithItsLeaseHeldAtTheHub	unclassified	
@@ -1434,6 +1435,7 @@ package	name	class	reference
 ./integration	TestAC2AQueueWaitAtUnitWithAGateHostThatNeverReportedWaitsTheBoundForTheGateHost	unclassified	
 ./integration	TestAC2ASessionRidesOutAnOutageShorterThanItsLeaseAndItsNextRenewalSucceeds	unclassified	
 ./integration	TestAC2AStoryWorktreeOfAMemberOrOfTheControlRepositoryResolvesToTheSameFactory	unclassified	
+./integration	TestAC2AttentionAgeIsReadInEveryShapeItIsWritten	unclassified	
 ./integration	TestAC2DocsHoldOnlyTheSpecificationAndOperatorGuides	unclassified	
 ./integration	TestAC2EveryDeclaredProgramFoundPasses	unclassified	
 ./integration	TestAC2FactorySetupRegistersSelfWithTheControlCheckoutAndARootBesideIt	unclassified	
@@ -2342,6 +2344,7 @@ package	name	class	reference
 ./server	TestRevisionEventsNameThePersonHostAndSessionAC7	unclassified	
 ./server	TestRevocationEndpoint	unclassified	
 ./server	TestSameOriginFormPostsAcceptedAC2	unclassified	
+./server	TestServerKeepsOnlyCachesInMemoryAC5	unclassified	
 ./server	TestSessionRevokedBeforeThePostWritesNothingAC8	unclassified	
 ./server	TestSignInInit	unclassified	
 ./server	TestSignInReturnPathAC2AC8	unclassified	
@@ -2362,6 +2365,11 @@ package	name	class	reference
 ./server	TestTokenFilesAndSignInTokens	unclassified	
 ./server	TestTokenPairAndGrantRecord	unclassified	
 ./server	TestToolsListNamesTheWritersAndTheGuideDescribesTheInboxAC8	unclassified	
+./server	TestTwoHubsCommitAlternatelyAC1	unclassified	
+./server	TestTwoHubsCommitAtOnceAC4	unclassified	
+./server	TestTwoHubsDeviceSignInAC3	unclassified	
+./server	TestTwoHubsKeepNoStateInMemoryAC5	unclassified	
+./server	TestTwoHubsWakeTheOthersWatcherAC2	unclassified	
 ./server	TestTwoProcessesRefreshOnce	unclassified	
 ./server	TestTwoServersInOneProcessEachShowTheirOwnBuildAC1AC3	unclassified	
 ./server	TestUnboundAccountRefusedEveryBlobRouteAC7	unclassified	

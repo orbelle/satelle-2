@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -193,8 +194,19 @@ func TestAC3AHandEditedRegistryIsReportedByTheRowThatDiffers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := differences(have, want); len(d) == 0 {
-		t.Fatal("rows out of order are not reported")
+	d = strings.Join(differences(have, want), "\n")
+	if !strings.Contains(d, fmt.Sprintf("line 2: %q", lines[1])) {
+		t.Fatalf("rows out of order are not reported by the row:\n%s", d)
+	}
+	writeFiles(t, root, map[string]string{registryFile: strings.TrimSuffix(generated, "\n")})
+	have, want, err = expected(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := strings.Split(strings.TrimSuffix(generated, "\n"), "\n")
+	d = strings.Join(differences(have, want), "\n")
+	if !strings.Contains(d, fmt.Sprintf("line %d: %q", len(last), last[len(last)-1])) {
+		t.Fatalf("a missing final newline is not reported by the row:\n%s", d)
 	}
 }
 
@@ -213,7 +225,8 @@ func TestAC4TheStaleListingPrintsEveryRequirementRowWhoseReferenceDoesNotExist(t
 	stories := t.TempDir()
 	writeFiles(t, stories, map[string]string{
 		"sto_5085d2e0.md": "+++\nid = 'sto_5085d2e0'\ntitle = 'x'\n+++\n## Description\n1. not a criterion\n\n## Acceptance criteria\n1. Given one.\n2. Given two.\n\n## Out of scope\n3. Nothing.\n",
-		"sto_aaaa0001.md": "+++\nid = \"sto_aaaa0001\"\n+++\n## Acceptance criteria\n- AC1: Given one.\n",
+		"sto_aaaa0001.md": "+++\nid = \"sto_aaaa0001\"\ntitle = 'y'\n+++\n## Acceptance criteria\n- AC1: Given one.\n",
+		"sto_cccc0003.md": "+++\nid = 'sto_cccc0003'\ntitle = 'z'\n+++\nid = 'sto_dddd0004'\n## Acceptance criteria\n1. Given one.\n1. Given two.\n  * Given three.\n 4) Given four.\n```\n## Not a heading\n```\n- Given five.\n\n## Notes\n- Not a criterion.\n",
 	})
 	writeFiles(t, root, map[string]string{registryFile: header + "\n" +
 		".\tTestRoot\trequirement\tSPEC Kernel 2\n" +
@@ -224,7 +237,11 @@ func TestAC4TheStaleListingPrintsEveryRequirementRowWhoseReferenceDoesNotExist(t
 		"./beta\tTestA\trequirement\tSPEC Durable workers 1\n" +
 		"./beta\tTestB\trequirement\tSPEC Delivery 1\n" +
 		"./beta\tTestC\trequirement\tsto_aaaa0001 AC1\n" +
-		"./beta\tTestD\timplementation\t\n"})
+		"./beta\tTestD\timplementation\t\n" +
+		"./gamma\tTestE\trequirement\tsto_cccc0003 AC2\n" +
+		"./gamma\tTestF\trequirement\tsto_cccc0003 AC5\n" +
+		"./gamma\tTestG\trequirement\tsto_cccc0003 AC6\n" +
+		"./gamma\tTestH\trequirement\tsto_dddd0004 AC1\n"})
 	var out bytes.Buffer
 	err := run([]string{"-root", root, "-stale", "-stories", stories}, &out)
 	if !errors.Is(err, errStale) {
@@ -236,13 +253,15 @@ func TestAC4TheStaleListingPrintsEveryRequirementRowWhoseReferenceDoesNotExist(t
 		"./alpha TestAlphaFromOutside requirement sto_5085d2e0 AC3: story sto_5085d2e0 has no criterion AC3\n",
 		"./alpha TestAlphaImplementation requirement sto_beef0002 AC1: no story sto_beef0002\n",
 		"./beta TestB requirement SPEC Delivery 1: docs/SPEC.md has no statement 1 under ## Delivery\n",
+		"./gamma TestG requirement sto_cccc0003 AC6: story sto_cccc0003 has no criterion AC6\n",
+		"./gamma TestH requirement sto_dddd0004 AC1: no story sto_dddd0004\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("listing lacks %q:\n%s", want, got)
 		}
 	}
-	if n := strings.Count(got, "\n"); n != 4 {
-		t.Errorf("listing has %d rows, want 4:\n%s", n, got)
+	if n := strings.Count(got, "\n"); n != 6 {
+		t.Errorf("listing has %d rows, want 6:\n%s", n, got)
 	}
 
 	out.Reset()
