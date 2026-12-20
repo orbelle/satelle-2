@@ -24,7 +24,35 @@ const (
 
 const NoReportAfter = 5 * time.Minute
 
-const flowBar = 16
+const (
+	MeterCap  = 15
+	MeterBusy = 5
+	MeterOver = 10
+)
+
+const (
+	LevelNormal = "normal"
+	LevelBusy   = "busy"
+	LevelOver   = "over"
+)
+
+func LevelOf(n int) string {
+	switch {
+	case n > MeterOver:
+		return LevelOver
+	case n > MeterBusy:
+		return LevelBusy
+	}
+	return LevelNormal
+}
+
+func Meter(n int) []string {
+	segs := make([]string, min(max(n, 0), MeterCap))
+	for i := range segs {
+		segs[i] = LevelOf(i + 1)
+	}
+	return segs
+}
 
 type Badge struct {
 	Label string
@@ -160,8 +188,17 @@ func AgentsOf(f frame.Frame, now time.Time) ([]AgentRow, string) {
 }
 
 type StationRow struct {
-	Station, Bar, Detail, Tone string
-	Count                      int
+	Station, Level, Detail string
+	Segments               []string
+	Count                  int
+}
+
+func (r StationRow) Load() string {
+	noun := "items"
+	if r.Count == 1 {
+		noun = "item"
+	}
+	return fmt.Sprintf("%d %s, %s", r.Count, noun, r.Level)
 }
 
 func FlowOf(f frame.Frame) []StationRow {
@@ -198,15 +235,11 @@ func FlowOf(f frame.Frame) []StationRow {
 			}
 		}
 	}
-	most := 0
-	for _, t := range at {
-		most = max(most, t.total)
-	}
 	var rows []StationRow
 	for _, station := range order {
 		t := at[station]
 		if t == nil {
-			rows = append(rows, StationRow{Station: station, Tone: ToneNeutral})
+			rows = append(rows, StationRow{Station: station, Level: LevelOf(0)})
 			continue
 		}
 		var parts []string
@@ -218,17 +251,8 @@ func FlowOf(f frame.Frame) []StationRow {
 				parts = append(parts, fmt.Sprintf("%d %s", p.n, p.name))
 			}
 		}
-		tone := ToneWaiting
-		switch {
-		case t.held > 0:
-			tone = ToneHeld
-		case t.running > 0:
-			tone = ToneRunning
-		case t.parked == t.total:
-			tone = ToneParked
-		}
-		rows = append(rows, StationRow{Station: station, Count: t.total, Tone: tone, Detail: strings.Join(parts, ", "),
-			Bar: strings.Repeat("█", max(1, t.total*flowBar/most))})
+		rows = append(rows, StationRow{Station: station, Count: t.total, Level: LevelOf(t.total), Detail: strings.Join(parts, ", "),
+			Segments: Meter(t.total)})
 	}
 	return rows
 }
@@ -416,7 +440,7 @@ var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" 
 {{if .Flow}}<div class="table-scroll"><table class="grid-table">
 <thead><tr><th>Station</th><th class="num">Items</th><th>Load</th><th>States</th></tr></thead>
 <tbody>
-{{range .Flow}}<tr><td class="name">{{.Station}}</td><td class="num">{{.Count}}</td><td class="bar tone-{{.Tone}}" aria-hidden="true">{{template "value" .Bar}}</td><td>{{template "value" .Detail}}</td></tr>
+{{range .Flow}}<tr><td class="name">{{.Station}}</td><td class="num">{{.Count}}</td><td class="load"><span class="meter" aria-hidden="true">{{range .Segments}}<span class="seg seg-{{.}}">█</span>{{end}}</span> <span class="level level-{{.Level}}">{{.Load}}</span></td><td>{{template "value" .Detail}}</td></tr>
 {{end}}</tbody>
 </table></div>
 {{else}}<p class="empty">No open work at any station.</p>

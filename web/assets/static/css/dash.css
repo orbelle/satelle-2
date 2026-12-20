@@ -92,8 +92,8 @@
 }
 .grid-table tr:last-child td { border-bottom: 0; }
 .grid-table tbody tr:hover { background: var(--row-hover); }
-.grid-table td.id, .grid-table td.num, .grid-table td.name, .grid-table td.counts, .grid-table td.bar { white-space: nowrap; }
-.grid-table td.id, .grid-table td.num, .grid-table td.bar { font-family: var(--mono); font-size: var(--text-meta); }
+.grid-table td.id, .grid-table td.num, .grid-table td.name, .grid-table td.counts, .grid-table td.load { white-space: nowrap; }
+.grid-table td.id, .grid-table td.num, .grid-table td.load { font-family: var(--mono); font-size: var(--text-meta); }
 .grid-table .num { text-align: right; }
 .grid-table td.title { min-width: 16rem; }
 .grid-table small { color: var(--muted); }
@@ -120,6 +120,11 @@
 .tone-done { color: var(--state-done); }
 .tone-neutral { color: var(--ink); }
 td.tone-running, td.tone-waiting, td.tone-held, td.tone-parked, td.tone-done { font-weight: 600; }
+.meter { letter-spacing: 1px; }
+.seg-normal { color: var(--state-running); }
+.seg-busy { color: var(--state-waiting); }
+.seg-over { color: var(--state-held); }
+.level { color: var(--muted); }
 
 progress {
   width: 4rem;
