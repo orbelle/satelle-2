@@ -297,6 +297,8 @@ package	name	class	reference
 ./cmd/satelle	TestShowJSONIsTheFrameItemTheWebShowsAC1	unclassified	
 ./cmd/satelle	TestShowLandedCandidate	unclassified	
 ./cmd/satelle	TestShowStoryInEveryState	unclassified	
+./cmd/satelle	TestShowSupersedingAC1AStoryRaisedWithSupersedingNamesItInJSON	unclassified	
+./cmd/satelle	TestShowSupersedingAC2AStoryRaisedWithoutItHasAnEmptyField	unclassified	
 ./cmd/satelle	TestSlowRefreshReportsBudgetNotOutage	unclassified	
 ./cmd/satelle	TestStatusComparesTheDeclaredDriverMember	unclassified	
 ./cmd/satelle	TestStatusListsEachDeclaredAgentsAvailability	unclassified	
@@ -1445,6 +1447,7 @@ package	name	class	reference
 ./integration	TestAC1AC3AJoinedServeOnAnotherCloneLoadsAPolicyAppliedFromTheFirstWithoutAPull	unclassified	
 ./integration	TestAC1AC3AResumeAtCodeAfterAnApprovalRejectLetsTheNextApprovalLaunch	unclassified	
 ./integration	TestAC1AC3ReviewStartsOnHarnessFilesTheCandidatesPolicyGeneratesUnderTheAppliedRules	unclassified	
+./integration	TestAC1AC4AHostsOwnMaxParallelHoldsItToTwoSessionsWhileTheOtherKeepsThePolicysThree	unclassified	
 ./integration	TestAC1AC4AMissingProgramFailsDoctorAndStopsSetup	unclassified	
 ./integration	TestAC1AC4SetupGrantsOnlyTheAppliedPolicysPrincipals	unclassified	
 ./integration	TestAC1AC4TheHostedServerListsAndAcceptsEveryDriverCommand	unclassified	
@@ -1473,6 +1476,7 @@ package	name	class	reference
 ./integration	TestAC2AC5UpdateInstallsTheVerifiedGuardAndKeepsThePrevious	unclassified	
 ./integration	TestAC2AC8AJoinedDriverReportsItsBuildAndAgentsAtMostOnceAMinute	unclassified	
 ./integration	TestAC2AFailedPublishIsRecordedWithoutUndoingTheLanding	unclassified	
+./integration	TestAC2AHostWithMaxParallelZeroStartsNoSessionYetRunsTheGatesReviewsAndTrainAsPrimary	unclassified	
 ./integration	TestAC2AJoinedServeThatCannotFetchTheAppliedRevisionWaitsOnceStartsNothingAndRetries	unclassified	
 ./integration	TestAC2APendingApplyWhoseSourceFailsKeepsWaiting	unclassified	
 ./integration	TestAC2APlantedHostNamesNoPathOutsideTheTestsRoot	unclassified	
@@ -1501,6 +1505,7 @@ package	name	class	reference
 ./integration	TestAC3AC4AnOldPrimaryWhoseSnapshotShowsANewerEpochIsAStandbyAtOnce	unclassified	
 ./integration	TestAC3AC5AReviewerOverMaxPromptBytesIsPassedOverForTheNextEntry	unclassified	
 ./integration	TestAC3ADirectoryNoFactoryGovernsIsRefusedNamingItAndTheRootFlag	unclassified	
+./integration	TestAC3AHostLimitAboveThePolicysIsRefusedByValidateAndServeNamingBothValues	unclassified	
 ./integration	TestAC3ALedgerThisBuildUnderstandsIsReadAndWrittenAsBefore	unclassified	
 ./integration	TestAC3AReviewedStoryThroughAConflictingUpdateGetsAResolutionOnlySecondReview	unclassified	
 ./integration	TestAC3ASessionUnderTheGeneratedSettingsCommitsTestsPushesAndPresents	unclassified	
@@ -2111,6 +2116,7 @@ package	name	class	reference
 ./policy	TestAC2PolicyFixturesOfThePreviousReleaseStillValidate	unclassified	
 ./policy	TestAC2ReferencePacksReportNoErrorThePreviousReleaseDidNot	unclassified	
 ./policy	TestAC2TheFactoryShapedFixtureReportsTheAmbiguousSelectionAsAnAdvisory	unclassified	
+./policy	TestAC3AHostMaxParallelLowersThePolicysLimitAndIsRefusedAboveIt	unclassified	
 ./policy	TestAC3GatesTomlCapacityZeroFailsValidation	unclassified	
 ./policy	TestAC4AFlowLimitNamesADeclaredStation	unclassified	
 ./policy	TestAC4FlowLimitsAreReadFromSatelleToml	unclassified	
