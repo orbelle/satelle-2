@@ -163,8 +163,8 @@ A lease credential acts at `/v1` as its agent principal on its own item and
 epoch only, and only while that lease is live: it is refused (401) at the
 first request after the lease is fenced, released or expires, and lives on
 while the lease is renewed. It may send only `lease.check`, `renew`, `bind`,
-`push`, `pushed`, `push.diverged`, `present`, `request.ask`, `fault.record`
-and `observe`; everything else, and any other item or epoch, answers 403. The driver writes it to
+`push`, `pushed`, `push.diverged`, `present`, `lease.cannot`, `request.ask`,
+`fault.record` and `observe`; everything else, and any other item or epoch, answers 403. The driver writes it to
 `runtime/credentials/<item>-<epoch>` (mode 0600) and passes it to the
 session as `SATELLE_TOKEN_FILE`; the session never holds the device grant
 or a person's sign-in. Revoking the driver's device grant ends the lease
