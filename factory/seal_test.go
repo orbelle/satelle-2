@@ -381,12 +381,6 @@ func cloneMap[K comparable, V any](m map[K]V) map[K]V {
 	return out
 }
 
-// AC6: this factory's ledger copied as a fixture: one renewal committed
-// under seal 1 and under seal 2, and the stored state grown only by the
-// manifest (and the seal version).
-// SATELLE_LEDGER_FIXTURE names the ledger (a factory's
-// .satelle/runtime/state.json); it is copied, never written. Without it the
-// fixture is a ledger of the same shape built here.
 func TestSealTwoGrowsTheStoredStateOnlyByItsManifestOnThisFactory(t *testing.T) {
 	src := os.Getenv("SATELLE_LEDGER_FIXTURE")
 	if src == "" {
