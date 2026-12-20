@@ -216,17 +216,24 @@ func TestIdleHostsHeartbeatForAnHourWithoutAppendingAnEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	limit := 2
+	report := func() {
+		t.Helper()
+		for _, host := range []string{"home", "nuc"} {
+			// Clients that read the hub's rows (as the hub marks them from
+			// their header).
+			if err := f.ReportDriver(host, factory.DriverClaim{Host: host, MaxParallel: &limit, Ready: true, ReadsRows: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	report() // each host's first report is a change, appended
 	before := probed(t, store)
 	for range 60 {
 		now = now.Add(time.Minute)
 		if _, err := f.RenewDriver("home", factory.DriverClaim{Host: "home", Epoch: 1}); err != nil {
 			t.Fatal(err)
 		}
-		for _, host := range []string{"home", "nuc"} {
-			if err := f.ReportDriver(host, factory.DriverClaim{Host: host, MaxParallel: &limit, Ready: true}); err != nil {
-				t.Fatal(err)
-			}
-		}
+		report()
 	}
 	if after := probed(t, store); after != before {
 		t.Fatalf("AC1: an idle hour of heartbeats appended %d events", after.Seq-before.Seq)

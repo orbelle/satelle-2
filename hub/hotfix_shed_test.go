@@ -2,7 +2,9 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -229,5 +231,95 @@ func TestACommandAuthenticatesItsBearerOnce(t *testing.T) {
 	}
 	if n := auth.n.Load(); n != 1 {
 		t.Fatalf("one command authenticated its bearer %d times", n)
+	}
+}
+
+// Review of d590ab1f, finding 2: a client's deadline is capped at 30 s, so
+// a command never waits for the lock (honouring a token authenticated only
+// at entry) longer, and a long-deadline client is shed like any other.
+func TestTheClientsDeadlineIsCappedAt30Seconds(t *testing.T) {
+	for header, want := range map[string]time.Duration{
+		"":        DefaultCommandDeadline,
+		"x":       DefaultCommandDeadline,
+		"5000":    5 * time.Second,
+		"30000":   30 * time.Second,
+		"600000":  30 * time.Second,
+		"9999999": 30 * time.Second,
+	} {
+		r := httptest.NewRequest("POST", "/v1/command", nil)
+		if header != "" {
+			r.Header.Set(TimeoutHeader, header)
+		}
+		if got := commandDeadline(r); got != want {
+			t.Errorf("%s %q: a deadline of %v, want %v", TimeoutHeader, header, got, want)
+		}
+	}
+}
+
+// Review of d590ab1f, finding 1, at the hub: a driver report from a client
+// that does not say it reads rows (a host still on 2.2.198) is appended
+// every time; the same unchanged report from a client that does is kept in
+// place.
+func TestTheHubAppendsAnOlderClientsReportAndKeepsANewerOnesInPlace(t *testing.T) {
+	x := newDriverHub(t)
+	limit := 1
+	report := Command{Op: factory.OpDriverReport, Driver: &factory.DriverClaim{Host: "machine-a", MaxParallel: &limit}, Origin: factory.Origin{Host: "machine-a"}}
+	if code, _, err := x.send("d", report); code != 200 { // first report: a change, appended
+		t.Fatalf("driver.report: %d %v", code, err)
+	}
+	from := head(t, x.f)
+	x.now.Add(int64(factory.HostReportEvery / time.Millisecond))
+	if code, _, err := x.send("d", report); code != 200 || head(t, x.f) != from {
+		t.Fatalf("an unchanged report from a client that reads rows: %d %v, head %d from %d", code, err, head(t, x.f), from)
+	}
+	x.now.Add(int64(factory.HostReportEvery / time.Millisecond))
+	old := report
+	old.Key = "older-client"
+	code, _ := sendKeyedAs(t, x, "d", "older-client", old) // no Satelle-Reads header
+	if code != 200 || head(t, x.f) != from+1 {
+		t.Fatalf("an older client's unchanged report was not appended: %d, head %d from %d", code, head(t, x.f), from)
+	}
+}
+
+// Review of d590ab1f, finding 3: a hub process whose cached head lags a
+// commit another process made reads the head again before it tells a
+// replica it has diverged.
+func TestACachedHeadThatLagsAnotherProcessesCommitDoesNotAnswerDiverged(t *testing.T) {
+	dir := t.TempDir()
+	owner, err := factory.InitOwned(dir, "x", factory.Owner{Name: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Process A: its own view of the ledger and a change announcer that has
+	// not yet heard of B's commit.
+	a := &factory.Factory{Dir: dir, Store: &countingStore{LedgerStore: factory.NewFileStore(dir)}}
+	quiet := make(chan struct{})
+	srv := httptest.NewServer(Server{Factory: a, Auth: bearers{"b": "bob"}, Changes: func() <-chan struct{} { return quiet }})
+	t.Cleanup(srv.Close)
+	get := func(path string) (int, Reply) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", srv.URL+path, nil)
+		req.Header.Set("Authorization", "Bearer b")
+		req.Header.Set("Satelle-Protocol", "2")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var rep Reply
+		_ = json.NewDecoder(resp.Body).Decode(&rep)
+		return resp.StatusCode, rep
+	}
+	if code, _ := get("/v1/whoami"); code != 200 { // A caches the head
+		t.Fatalf("whoami: %d", code)
+	}
+	// Process B commits.
+	if err := owner.AddPrincipal("bob", "ada", kernel.Principal{Roles: []string{"developer"}}); err != nil {
+		t.Fatal(err)
+	}
+	moved := head(t, owner)
+	code, rep := get(fmt.Sprintf("/v1/events?after=%d&wait=0", moved))
+	if code != 200 || rep.Head.Seq != moved {
+		t.Fatalf("a replica at another process's new head %d was answered %d %q at %d", moved, code, rep.Error, rep.Head.Seq)
 	}
 }

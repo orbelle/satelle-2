@@ -308,6 +308,7 @@ func (c *Client) once(ctx context.Context, method, path string, body io.Reader, 
 		}
 	}
 	req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
+	req.Header.Set(ReadsRowsHeader, ReadsHostRows)
 	if strings.HasPrefix(path, "/v1/seed/") {
 		req.Header.Set("Content-Type", "application/x-tar")
 	} else if method == "POST" {

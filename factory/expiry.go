@@ -173,9 +173,27 @@ func (s *State) overlay(x Expiries) func() {
 		})
 	}
 	if hosts := x.hostReports(s.Drivers); hosts != nil {
-		chained := s.Drivers
+		chained, overlaid := s.Drivers, maps.Clone(hosts)
 		s.Drivers = hosts
-		undo = append(undo, func() { s.Drivers = chained })
+		undo = append(undo, func() {
+			// Back to the chained reports, keeping what the command itself
+			// wrote over the overlay (a report it appended).
+			out := maps.Clone(chained)
+			for host, r := range s.Drivers {
+				if overlaid[host] != r {
+					if out == nil {
+						out = map[string]*DriverReport{}
+					}
+					out[host] = r
+				}
+			}
+			for host := range overlaid {
+				if _, kept := s.Drivers[host]; !kept {
+					delete(out, host)
+				}
+			}
+			s.Drivers = out
+		})
 	}
 	return func() {
 		for _, u := range undo {

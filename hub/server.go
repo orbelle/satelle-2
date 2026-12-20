@@ -200,6 +200,14 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(400, fmt.Sprintf("GET %s needs protocol 2; this client speaks protocol %d", ItemsPath, proto))
 			return
 		}
+		if at, err := strconv.ParseUint(r.URL.Query().Get("at"), 10, 64); err == nil && at > s.Sequence {
+			// As for events: never diverged on a cached head that lags.
+			if s, err = watch.latest(); err != nil {
+				respond(503, err.Error())
+				return
+			}
+			rep.Position, rep.Integrity = At(s), watch.integrity(s, proto)
+		}
 		if status, message := h.serveItem(r.Context(), s, r.URL.Path, r.URL.Query().Get("at"), &rep); status != 200 {
 			respond(status, message)
 			return
@@ -247,6 +255,15 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			respond(400, "expected after=N")
 			return
+		}
+		if after > s.Sequence {
+			// The cached head may lag a commit another process made: read
+			// the head before telling a replica it has diverged.
+			if s, err = watch.latest(); err != nil {
+				respond(503, err.Error())
+				return
+			}
+			rep.Position, rep.Integrity = At(s), watch.integrity(s, proto)
 		}
 		fold := q.Get("fold")
 		switch {
@@ -383,6 +400,9 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if c.Op == OpHubRetire && credential != KindPerson && credential != CredentialTokenFile {
 			respond(403, "hub retire is a person's act: it needs the owner's own sign-in")
 			return
+		}
+		if c.Driver != nil {
+			c.Driver.ReadsRows = r.Header.Get(ReadsRowsHeader) == ReadsHostRows
 		}
 		f := *h.Factory
 		f.DriverEpoch = c.DriverEpoch
@@ -608,8 +628,22 @@ func commandDeadline(r *http.Request) time.Duration {
 	if err != nil || ms <= 0 {
 		return DefaultCommandDeadline
 	}
-	return min(time.Duration(ms)*time.Millisecond, 10*time.Minute)
+	return min(time.Duration(ms)*time.Millisecond, MaxCommandDeadline)
 }
+
+// MaxCommandDeadline bounds the deadline a client may set: a command waits
+// for the factory's lock no longer (so a revoked token, authenticated only
+// at entry, is honoured no longer), and a client asking for more is shed
+// like any other when the line is longer.
+const MaxCommandDeadline = 30 * time.Second
+
+// ReadsRowsHeader, sent as ReadsHostRows, says the client reads host reports
+// from the expiry rows the hub's replies carry (factory.DriverClaim.ReadsRows).
+// An older hub ignores it.
+const (
+	ReadsRowsHeader = "Satelle-Reads"
+	ReadsHostRows   = "host-rows"
+)
 
 // shedFor is the Retry-After of a command the hub refused without running
 // it: shed from a line longer than its deadline, or dropped because its
