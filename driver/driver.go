@@ -121,6 +121,7 @@ type Driver struct {
 	GH           string
 	CheckEvery   time.Duration
 	HostDriver   policy.HostDriver
+	Actor        string
 
 	mu            sync.Mutex
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
@@ -165,6 +166,8 @@ type Driver struct {
 
 	heldBack      bool
 	balancing     string
+	pressured     string
+	hostRefused   string
 	reportRefused string
 	limitRefused  string
 	alarm         alarm
@@ -207,12 +210,55 @@ func (d *Driver) pidfile(session string) string {
 // a process that is such a re-execution first adopts the sessions its
 // earlier image handed over.
 func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
+	s := d.Begin(ctx)
+	defer s.End()
+	for {
+		err := s.Sweep()
+		if errors.Is(err, ErrRevoked) {
+			return err
+		}
+		if err != nil && s.run.Err() == nil {
+			d.logf("sweep: %v", err)
+		}
+		s.After(err)
+		if s.ctx.Err() == nil && d.drained() {
+			d.logf("drained: no session, check, review or train pass is left running")
+			return nil
+		}
+		if s.Between() {
+			return nil
+		}
+		wait := every
+		if d.HeldBack() {
+			wait = balanceWait(every)
+		}
+		if at, ok := d.proving(); ok {
+			wait = min(wait, time.Until(at))
+		}
+		select {
+		case <-s.ctx.Done():
+			return nil
+		case <-s.wake:
+		case <-time.After(wait):
+		}
+	}
+}
+
+type Sweeps struct {
+	d         *Driver
+	ctx, base context.Context
+	end       context.CancelFunc
+	run       context.Context
+	stop      context.CancelFunc
+	wake      chan struct{}
+}
+
+func (d *Driver) Begin(ctx context.Context) *Sweeps {
 	ctx = gate.WithSlotDir(ctx, d.SlotDir)
-	wake := d.wakeup()
-	base, end := context.WithCancel(ctx)
-	defer end()
-	run, stop := sweepContext(base)
-	adopted, err := d.adoptHandover(run, nil)
+	s := &Sweeps{d: d, ctx: ctx, wake: d.wakeup()}
+	s.base, s.end = context.WithCancel(ctx)
+	s.run, s.stop = sweepContext(s.base)
+	adopted, err := d.adoptHandover(s.run, nil)
 	if err != nil {
 		d.logf("reload: %v", err)
 	}
@@ -220,61 +266,52 @@ func (d *Driver) Serve(ctx context.Context, every time.Duration) error {
 	d.settleAttempt()
 	if d.window() != nil {
 		d.wg.Add(1)
-		go func() { defer d.wg.Done(); d.guardHealth(base) }()
+		go func() { defer d.wg.Done(); d.guardHealth(s.base) }()
 	}
-	for {
-		err := d.Sweep(run)
-		if errors.Is(err, ErrRevoked) {
-			return err
-		}
-		if err != nil && run.Err() == nil {
-			d.logf("sweep: %v", err)
-		}
-		d.afterSweep(err)
-		if ctx.Err() == nil && d.drained() {
-			d.logf("drained: no session, check, review or train pass is left running")
-			return nil
-		}
-		if d.Reload != nil && ctx.Err() == nil && !d.drainingNow() {
-			if settings, ok := d.driverSettings(); ok {
-				d.Reload.revision = d.appliedRevision()
-				if d.Reload.OnHold == nil {
-					d.Reload.OnHold = d.recordReloadHold
-				}
-				if d.window() == nil {
-					d.selfUpdate(run)
-				}
-				if rl := d.reloadDue(ctx, settings); rl != nil && d.mayReexec() {
-					sessions, procs, err := d.reexec(ctx, rl, stop)
-					if err == nil {
-						return nil // replaced (only a test's Exec returns)
-					}
-					if ctx.Err() != nil {
-						return nil
-					}
-					d.logf("reload: %v; serve keeps running its current build", err)
-					if run.Err() != nil {
-						// The sweep context was ended for the handover:
-						// supervise the sessions again in this process.
-						run, stop = sweepContext(base)
-						for _, h := range sessions {
-							d.adopt(run, h, procs[h.Item])
-						}
-					}
-				}
-			}
-		}
-		wait := every
-		if d.HeldBack() {
-			wait = balanceWait(every)
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-wake:
-		case <-time.After(wait):
+	return s
+}
+
+func (s *Sweeps) Sweep() error { return s.d.Sweep(s.run) }
+
+func (s *Sweeps) End() { s.end() }
+
+func (s *Sweeps) After(err error) { s.d.afterSweep(err) }
+
+func (s *Sweeps) Between() bool {
+	d := s.d
+	if d.Reload == nil || s.ctx.Err() != nil || d.drainingNow() {
+		return false
+	}
+	settings, ok := d.driverSettings()
+	if !ok {
+		return false
+	}
+	d.Reload.revision = d.appliedRevision()
+	if d.Reload.OnHold == nil {
+		d.Reload.OnHold = d.recordReloadHold
+	}
+	if d.window() == nil {
+		d.selfUpdate(s.run)
+	}
+	rl := d.reloadDue(s.ctx, settings)
+	if rl == nil || !d.mayReexec() {
+		return false
+	}
+	sessions, procs, err := d.reexec(s.ctx, rl, s.stop)
+	if err == nil {
+		return true
+	}
+	if s.ctx.Err() != nil {
+		return true
+	}
+	d.logf("reload: %v; serve keeps running its current build", err)
+	if s.run.Err() != nil {
+		s.run, s.stop = sweepContext(s.base)
+		for _, h := range sessions {
+			d.adopt(s.run, h, procs[h.Item])
 		}
 	}
+	return false
 }
 
 // sweepContext is the context sweeps and the sessions they start run under:
@@ -607,7 +644,13 @@ func (d *Driver) sweep(ctx context.Context) error {
 		}
 	}
 	others := otherHosts(s.Hosts(now), host)
-	weighed, startable, heldBack := false, false, false
+	adm := d.admission(pol, s, now)
+	weighed, startable, heldBack, admitted := false, false, false, adm.pressure == ""
+	d.notePressure(adm.pressure)
+	queue := items(s)
+	if adm.report != nil {
+		reworkFirst(&pol.Process, s, queue)
+	}
 	// yield stops the item's own session, still running after it
 	// presented, when every performer slot is taken: the story has moved
 	// on and its slot is needed. It reports why when it cannot.
@@ -647,7 +690,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		return true
 	}
 	set, setErr := pol.LauncherSet()
-	for _, it := range items(s) {
+	for _, it := range queue {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -689,13 +732,23 @@ func (d *Driver) sweep(ctx context.Context) error {
 		if factory.TrainStation(flow, st) {
 			continue // the train's (train.go)
 		}
+		if s.AtDependencyStart(it) {
+			blocked := s.DependencyBlockOf(it.ID).Blocked()
+			if primary && (blocked || it.WaitsForDependencies()) {
+				d.dependencies(it)
+			}
+			if blocked {
+				continue
+			}
+		}
 		_, presented := s.PresentedRevision(it.ID)
 		judged := judgeStation(&pol.Process, st)
+		unattachable := len(st.Outputs) > 0 && !st.PresentsRecords()
 		checked := presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == ""
 		if !primary && !judged && checked && len(st.Outputs) == 0 && d.runsHostChecks(pol, s, d.Factory.Blob, it, st, f.Now()) {
 			d.gateHostChecks(ctx, s, blockers, it, st)
 		}
-		if !primary && (presented || !st.Performed() || !st.Worktree || len(st.Outputs) > 0) {
+		if !primary && (presented || !st.Performed() || unattachable) {
 			continue
 		}
 		if cause := d.unreadRecords(s, it, st); cause != "" {
@@ -703,10 +756,8 @@ func (d *Driver) sweep(ctx context.Context) error {
 			continue
 		}
 		switch {
-		case len(st.Outputs) > 0:
-			// Declared outputs are presented with satelle attach: until it
-			// exists nothing may present or advance here.
-			d.hold(it, fmt.Sprintf("station %s requires outputs (%s), which need satelle attach; it is not built yet", it.Station, strings.Join(st.Outputs, ", ")))
+		case unattachable:
+			d.hold(it, fmt.Sprintf("station %s requires outputs (%s), which only an agent station without a worktree attaches (satelle attach)", it.Station, strings.Join(st.Outputs, ", ")))
 		case judged && (presented || !st.Performed()):
 			if d.reconcilePolicy(s, it) {
 				continue // routed back or re-presented: the next sweep works it there
@@ -741,8 +792,6 @@ func (d *Driver) sweep(ctx context.Context) error {
 			d.checks(ctx, s, it, st, d.primaryLedger(), fallback)
 		case st.Command != "" && !st.Performed() && d.reconcilePolicy(s, it):
 			continue
-		case st.Performed() && !st.Worktree:
-			d.hold(it, "an agent station that writes no tree presents with satelle attach, which is not built yet")
 		case st.Performed():
 			checkout, root, err := d.memberPlace(it.Member)
 			if err != nil {
@@ -752,7 +801,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 				}
 				continue
 			}
-			if primary && it.Lease == nil && !it.Run.Unresolved() && it.Git != nil {
+			if primary && st.Worktree && it.Lease == nil && !it.Run.Unresolved() && it.Git != nil {
 				blocked, err := gitx.CheckWorktree(checkout, root, it.ID, it.Git.Pushed)
 				if err != nil {
 					weighed = true
@@ -769,6 +818,17 @@ func (d *Driver) sweep(ctx context.Context) error {
 				continue // queued: the concurrency limit is reached
 			}
 			if heldBack {
+				continue
+			}
+			if adm.pressure != "" {
+				admitted = false
+				continue
+			}
+			if why := adm.bufferHold(&pol.Process, it); why != "" {
+				admitted = false
+				if primary {
+					d.wait(it, why)
+				}
 				continue
 			}
 			if setErr != nil {
@@ -827,6 +887,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 			if d.dispatch(ctx, pol, set, s, it, st, sel) {
 				running[sel.Chosen]++
 				live++
+				adm.started(&pol.Process, it)
 			}
 		case st.Action == "rebase":
 			if d.pausedForApply(s, blockers, it) {
@@ -844,7 +905,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		}
 	}
 	d.setHeldBack(heldBack)
-	d.report(s, limit, live >= limit || !weighed || startable, now)
+	d.report(s, limit, live >= limit || startable || !weighed && admitted, adm.report, now)
 	if primary && !d.halted(ctx) {
 		d.improve(ctx, s, pol)
 		d.applyPending(pol)
@@ -913,6 +974,22 @@ func (d *Driver) hold(it *factory.Item, cause string) {
 		d.logf("%s: hold at %s: %v", it.ID, it.Station, err)
 	case wrote:
 		d.logf("%s: held at %s: %s", it.ID, it.Station, cause)
+	}
+}
+
+func (d *Driver) dependencies(it *factory.Item) {
+	b, err := d.primaryLedger().RecordDependencies(it.ID)
+	switch {
+	case d.fencedOut(err):
+	case err != nil:
+		d.logf("%s: dependencies at %s: %v", it.ID, it.Station, err)
+	case !b.Wrote:
+	case b.Cancelled != "":
+		d.logf("%s: held at %s: it depends on %s, which was cancelled", it.ID, it.Station, b.Cancelled)
+	case len(b.WaitsFor) > 0:
+		d.logf("%s: waits at %s: %s", it.ID, it.Station, factory.DependencyWaitCause(b.WaitsFor))
+	default:
+		d.logf("%s: its dependencies are done", it.ID)
 	}
 }
 
@@ -1512,18 +1589,32 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		return
 	}
 	main := cmp.Or(pol.Members[it.Member].Main, "main")
-	w, err := gitx.EnsureWorktree(checkout, root, id, main, it.Git.Pushed)
-	if blocked := (*gitx.WorktreeBlocked)(nil); errors.As(err, &blocked) {
-		abandon(factory.LapseBlocked, "the story's worktree cannot be prepared: "+err.Error(), d.blockedEvidence(it, blocked))
-		return
-	}
-	if err != nil {
-		fail("the worktree cannot be prepared: " + err.Error())
-		return
-	}
-	if err := f.RecordWorktree(principal, id, epoch, w.Branch, w.Base); err != nil {
-		fail("the worktree cannot be recorded: " + err.Error())
-		return
+	var w gitx.Worktree
+	if st.PresentsRecords() {
+		c, err := gitx.EnsureCheckout(checkout, root, id, main)
+		if err != nil {
+			fail("the read checkout cannot be prepared: " + err.Error())
+			return
+		}
+		if err := f.RecordCheckout(principal, id, epoch, c.Revision); err != nil {
+			fail("the read checkout cannot be recorded: " + err.Error())
+			return
+		}
+		w = gitx.Worktree{Path: c.Path, Base: c.Revision}
+	} else {
+		w, err = gitx.EnsureWorktree(checkout, root, id, main, it.Git.Pushed)
+		if blocked := (*gitx.WorktreeBlocked)(nil); errors.As(err, &blocked) {
+			abandon(factory.LapseBlocked, "the story's worktree cannot be prepared: "+err.Error(), d.blockedEvidence(it, blocked))
+			return
+		}
+		if err != nil {
+			fail("the worktree cannot be prepared: " + err.Error())
+			return
+		}
+		if err := f.RecordWorktree(principal, id, epoch, w.Branch, w.Base); err != nil {
+			fail("the worktree cannot be recorded: " + err.Error())
+			return
+		}
 	}
 	s, err := f.Snapshot()
 	if err != nil {
@@ -1536,8 +1627,12 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		return
 	}
 	base := cur.Git.Base
+	if st.PresentsRecords() {
+		base = w.Base
+	}
 	lf := worktree.Lease{Item: id, Epoch: epoch, Until: cur.Lease.Until, Holder: principal, Member: it.Member, Station: it.Station,
-		Base: base, Policy: s.Policy.Revision, Branch: w.Branch, Worktree: w.Path, Checkout: checkout, Project: filepath.Join(d.Control, ".satelle")}
+		Base: base, Policy: s.Policy.Revision, Branch: w.Branch, Worktree: w.Path, Checkout: checkout, Project: filepath.Join(d.Control, ".satelle"),
+		ReadOnly: st.PresentsRecords()}
 	if err := worktree.Write(d.runtime(), lf); err != nil {
 		fail("the lease file cannot be written: " + err.Error())
 		return

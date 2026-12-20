@@ -113,7 +113,8 @@ await)
 	mv "$dir/.pid-$SATELLE_ITEM-$SATELLE_EPOCH" "$dir/pid-$SATELLE_ITEM-$SATELLE_EPOCH"
 	i=0
 	while [ ! -e "$dir/go-$SATELLE_ITEM" ]; do
-		i=$((i+1)); [ $i -gt 1800 ] && { echo "never released"; exit 5; }
+		[ -d "$dir" ] || { echo "never released"; exit 5; }
+		i=$((i+1)); [ $i -gt 72000 ] && { echo "never released"; exit 5; }
 		sleep 0.05
 	done ;;
 background|background-await)
@@ -138,6 +139,24 @@ break-on-rework)
 	if [ "$SATELLE_EPOCH" -gt 1 ]; then echo x > broken; git add broken; fi ;;
 broken-once)
 	if grep -q "unit: unit-broken" "$dir/prompt-$SATELLE_ITEM-$SATELLE_EPOCH.txt"; then git rm -q broken; else echo x > broken; git add broken; fi ;;
+work-then-records)
+	if ! git symbolic-ref -q HEAD > /dev/null; then
+		echo "the plan for $SATELLE_ITEM" | "$SATELLE_BIN" attach plan --file - > "$dir/attach-$SATELLE_ITEM" 2>&1
+		"$SATELLE_BIN" done > "$dir/done-$SATELLE_ITEM" 2>&1 || true
+		exit 0
+	fi ;;
+records|records-missing)
+	git rev-parse HEAD > "$dir/read-$SATELLE_ITEM"
+	git symbolic-ref -q HEAD > "$dir/branch-$SATELLE_ITEM" || echo detached > "$dir/branch-$SATELLE_ITEM"
+	printf '{"session_id":"%%s","hook_event_name":"SessionStart","cwd":"%%s"}' "$SATELLE_SESSION" "$PWD" |
+		"$SATELLE_BIN" hook claude SessionStart > /dev/null 2>&1 || true
+	printf '{"session_id":"%%s","hook_event_name":"PreToolUse","cwd":"%%s","tool_name":"Write","tool_input":{"file_path":"%%s/plan.md","content":"x"}}' "$SATELLE_SESSION" "$PWD" "$PWD" |
+		"$SATELLE_BIN" hook claude PreToolUse > "$dir/write-$SATELLE_ITEM" 2>&1 || true
+	if [ "$behaviour" = records ]; then
+		echo "the plan for $SATELLE_ITEM" | "$SATELLE_BIN" attach plan --file - > "$dir/attach-$SATELLE_ITEM" 2>&1
+	fi
+	"$SATELLE_BIN" done > "$dir/done-$SATELLE_ITEM" 2>&1 || true
+	exit 0 ;;
 wait-peer)
 	touch "$dir/started-$SATELLE_ITEM"
 	i=0

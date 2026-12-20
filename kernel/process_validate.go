@@ -219,17 +219,19 @@ func diagnoseBuildSupport(file, name, loc string, st Station) Diagnostics {
 				"name records with lower case letters, digits and hyphens, starting with a letter"))
 		}
 	}
-	if len(st.Outputs) > 0 {
-		out = append(out, diagnostic(file, loc+".outputs",
-			fmt.Sprintf("station %q declares outputs (%s), which need \"satelle attach\" (not built in this build; built in a later stage with satelle attach)", name, strings.Join(st.Outputs, ", ")),
-			"the station can never present: satelle serve holds each item that reaches it once as not-built, and it stays there until the workflow changes or a person unparks it",
-			"remove outputs until satelle attach is built"))
+	for _, output := range st.Outputs {
+		if !RecordName.MatchString(output) {
+			out = append(out, diagnostic(file, loc+".outputs",
+				fmt.Sprintf("station %q requires record %q, which is not a record name", name, output),
+				"satelle attach never records such a name, so satelle done at the station is always refused",
+				"name records with lower case letters, digits and hyphens, starting with a letter"))
+		}
 	}
-	if st.Performed() && !st.Worktree {
-		out = append(out, diagnostic(file, loc+".worktree",
-			fmt.Sprintf("agent station %q declares no worktree; tree-less agent stations need \"satelle attach\" to present (not built in this build; built in a later stage with satelle attach)", name),
-			"the driver cannot present a tree-less agent station: satelle serve holds each item that reaches it once as not-built, and it stays there until the workflow changes or a person unparks it",
-			"set worktree = true (with scope and a scope gate) or remove this station until satelle attach is built"))
+	if len(st.Outputs) > 0 && !st.PresentsRecords() {
+		out = append(out, diagnostic(file, loc+".outputs",
+			fmt.Sprintf("station %q declares outputs (%s), which only an agent station without a worktree attaches (satelle attach)", name, strings.Join(st.Outputs, ", ")),
+			"the station can never present its outputs: satelle serve holds each item that reaches it once as not-built, and it stays there until the workflow changes or a person unparks it",
+			"declare outputs on an agent station with worktree = false, or remove them"))
 	}
 	if st.Action != "" && !slices.Contains(BuiltActions, st.Action) {
 		out = append(out, diagnostic(file, loc+".action",

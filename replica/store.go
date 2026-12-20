@@ -82,7 +82,24 @@ func open(dir string, reset bool) (*Store, error) {
 		return nil, r.quarantine(view{}, hub.Position{}, err)
 	}
 	r.principal = m.Principal
-	return &Store{remote: r, Principal: m.Principal, Timeout: 10 * time.Second}, nil
+	timeout, err := hubTimeout(cfg.Timeout)
+	if err != nil {
+		return nil, err
+	}
+	return &Store{remote: r, Principal: m.Principal, Timeout: timeout}, nil
+}
+
+const DefaultTimeout = 10 * time.Second
+
+func hubTimeout(setting string) (time.Duration, error) {
+	if setting == "" {
+		return DefaultTimeout, nil
+	}
+	d, err := time.ParseDuration(setting)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("hub.local.toml timeout %q is not a positive duration such as \"30s\"", setting)
+	}
+	return d, nil
 }
 
 func (s *Store) local() *factory.Factory {

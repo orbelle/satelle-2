@@ -48,13 +48,14 @@ const (
 	OpFactoryStopped     = "andon.factory-stopped"
 	OpFactorySpell       = factory.OpFactoryStopped
 	OpCheckRun           = factory.OpCheckRun
+	OpDependencies       = "driver.dependencies"
 )
 
 var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
 	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
-	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpApplyPending, OpStoryFileRemoved,
-	OpSessionLogStored, OpDriverUpdated, OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest,
-	OpFlowLimit, OpCheckRun, OpFactoryStopped, OpFactorySpell}
+	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpApplyPending, OpStoryFileRemoved, OpSessionLogStored,
+	OpDriverUpdated, OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest, OpFlowLimit, OpCheckRun,
+	OpFactoryStopped, OpFactorySpell, OpDependencies}
 
 type Act struct {
 	Station      string                           `json:"station,omitempty"`
@@ -336,6 +337,10 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 			return r, fmt.Errorf("%s: missing check run", c.Op)
 		}
 		r.Wrote, err = f.RecordCheckRun(*a.CheckRun)
+	case OpDependencies:
+		var b factory.DependencyBlock
+		b, err = f.RecordDependencies(id)
+		r.Dependencies, r.Wrote = &b, b.Wrote
 	case OpFlowLimit:
 		r.FlowLimits, err = f.RecordFlowLimits(id)
 		r.Wrote = len(r.FlowLimits) > 0

@@ -644,6 +644,10 @@ func (h *handler) context(full bool) string {
 	}
 	if state != nil {
 		switch b := h.b; {
+		case b.Item != nil && readsCheckout(pol.p, b.Item):
+			line("This session is bound to story %s of member %s: %s%s, lease epoch %d until %s, a read-only checkout of main at %s.", b.Item.ID, firstNonEmpty(h.member(state), b.Item.Member, "self"), b.Item.Fields["title"], h.where(pol.p, b.Item),
+				b.Item.Lease.Epoch, time.UnixMilli(b.Item.Lease.Until).UTC().Format(time.RFC3339), short(b.Item.Git.Checkout))
+			line("satelle attach and satelle done attach and present this station's records, with no revision; the gates run after done, not in this session.")
 		case b.Item != nil:
 			line("This session is bound to story %s of member %s: %s%s, lease epoch %d until %s, branch %s.", b.Item.ID, firstNonEmpty(h.member(state), b.Item.Member, "self"), b.Item.Fields["title"], h.where(pol.p, b.Item),
 				b.Item.Lease.Epoch, time.UnixMilli(b.Item.Lease.Until).UTC().Format(time.RFC3339), b.Item.Git.Branch)
@@ -663,6 +667,14 @@ func (h *handler) context(full bool) string {
 		b.WriteString(h.constitution(pol, state, b.Len()))
 	}
 	return b.String()
+}
+
+func readsCheckout(p *policy.Policy, it *factory.Item) bool {
+	if p == nil || it.Git == nil {
+		return false
+	}
+	st, ok := p.Workflows[it.Workflow].Stations[it.Station]
+	return ok && st.PresentsRecords()
 }
 
 func (h *handler) principalLine(state *factory.State) string {
@@ -1001,6 +1013,11 @@ func decide(root, cwd, target string, b Bound, p *policy.Policy, checked func(st
 			"open a story lease with satelle open ITEM and write in its worktree."}
 	}
 	bound := b.Item
+	if st, ok := p.Workflows[bound.Workflow].Stations[bound.Station]; ok && bound.Station != "" && st.PresentsRecords() {
+		checked(RuleReadOnlyCheckout)
+		return &Refusal{RuleReadOnlyCheckout, fmt.Sprintf("Station %s reads a checkout of the member's main and writes no file: its work is the records it attaches.", bound.Station), rel,
+			"keep the checkout as it is; attach what this station produces with satelle attach NAME --file - (standard input), then satelle done."}
+	}
 	if st, ok := p.Workflows[bound.Workflow].Stations[bound.Station]; ok && bound.Station != "" {
 		checked("outside-scope")
 		if why := st.Scope.Outside(bound.Station, rel); why != "" {
