@@ -91,8 +91,6 @@ func TestServeRefusesABadServerURL(t *testing.T) {
 	}
 }
 
-// TestVersionAndUsage is AC9: satelle-site prints its own version stamp
-// (main.Version, from satelle-site.version), and refuses unknown commands.
 func TestVersionAndUsage(t *testing.T) {
 	old, oldCommit := Version, Commit
 	Version, Commit = "1.2.3", "abc123"
