@@ -28,5 +28,5 @@ func RecordsCause(s *factory.State, blob func(string) ([]byte, error), it *facto
 }
 
 func (d *Driver) runsHostChecks(pol *policy.Policy, s *factory.State, blob func(string) ([]byte, error), it *factory.Item, st kernel.Station, now time.Time) bool {
-	return RecordsCause(s, blob, it, st) == "" && d.runsGatesHere(pol, s, st, now)
+	return RecordsCause(s, blob, it, st) == "" && d.runsGatesHere(pol, s, it, st, now)
 }
