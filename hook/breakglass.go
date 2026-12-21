@@ -58,11 +58,11 @@ func declaredMode(control, rev, harness string) kernel.Mode {
 }
 
 func (h *handler) enforcedAt(rev string) bool {
-	if declaredMode(h.control(), rev, h.Harness) == kernel.Enforce {
-		return true
+	if m := declaredMode(h.control(), rev, h.Harness); m != "" {
+		return m == kernel.Enforce
 	}
 	state, err := h.f.Snapshot()
-	return err == nil && state.Policy != nil && state.Policy.Revision == rev && kernel.Mode(state.Policy.Mode) == kernel.Enforce
+	return err == nil && state.Policy != nil && state.Policy.Revision == rev && kernel.EffectiveMode(kernel.Mode(state.Policy.Mode), state.Policy.Hooks[h.Harness].Mode) == kernel.Enforce
 }
 
 func PolicyUnreadableText(rev string, cause error) string {

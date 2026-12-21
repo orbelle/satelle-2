@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 func (r *repo) commitUnloadable(mode string) {
@@ -136,5 +137,78 @@ func TestAC4AClosedBreakGlassNoLongerAllowsAndAPublishOrPolicyFaultIsRefusedAgai
 	r.commitPublishWorkflow()
 	if reason := deny(t, r.run("PreToolUse", "orchestrator", bash(publish))); !strings.Contains(reason, "rule publish-workflow") {
 		t.Fatalf("AC4: after close: %s", reason)
+	}
+}
+
+func TestAC2AHarnessWhoseHooksObserveUnderAnEnforcingTopLevelModeDoesNotFailClosed(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	proc := r.policyAt().Process
+	write(r.t, filepath.Join(r.root, ".satelle", "satelle.toml"), "name = \"demo\"\nmode = \"enforce\"\nfield_this_build_does_not_know = true\n[hooks.grok]\nmode = \"observe\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n")
+	gitRun(r.t, r.root, "add", "-f", ".satelle/satelle.toml")
+	gitRun(r.t, r.root, "commit", "-q", "-m", "grok hooks observe a policy this build cannot load")
+	r.rev = gitRun(r.t, r.root, "rev-parse", "HEAD")
+	proc.Mode = kernel.Enforce
+	proc.Hooks = map[string]kernel.Hook{"grok": {Mode: kernel.Observe}}
+	r.applyObserved(proc, "claude", "pi")
+	r.env.Harness = "grok"
+	if out := r.run("PreToolUse", "orchestrator", bash("git push origin HEAD")); len(out) != 0 {
+		t.Fatalf("AC2: grok hooks declared observe refuse: %s", out)
+	}
+	r.env.Harness = "pi"
+	if reason := deny(t, r.run("PreToolUse", "orchestrator", bash("git push origin HEAD"))); !strings.Contains(reason, "rule "+RulePolicyUnreadable) {
+		t.Fatalf("AC2: pi hooks, enforce by the top-level mode: %s", reason)
+	}
+}
+
+func TestAC2WhenSatelleTomlCannotBeParsedTheAppliedHarnessHooksModeDecides(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	proc := r.policyAt().Process
+	proc.Mode = kernel.Observe
+	proc.Hooks = map[string]kernel.Hook{"grok": {Mode: kernel.Enforce}}
+	write(r.t, filepath.Join(r.root, ".satelle", "satelle.toml"), "name = \"demo\"\nmode = [\n")
+	gitRun(r.t, r.root, "add", "-f", ".satelle/satelle.toml")
+	gitRun(r.t, r.root, "commit", "-q", "-m", "a satelle.toml that does not parse")
+	r.rev = gitRun(r.t, r.root, "rev-parse", "HEAD")
+	r.applyObserved(proc, "grok")
+	if s := r.state(); s.Policy.Revision != r.rev || s.Policy.Mode != string(kernel.Observe) || s.Policy.Hooks["grok"].Mode != kernel.Enforce {
+		t.Fatalf("AC2: the applied policy %+v", s.Policy)
+	}
+	r.env.Harness = "grok"
+	if reason := deny(t, r.run("PreToolUse", "orchestrator", bash("git push origin HEAD"))); !strings.Contains(reason, "rule "+RulePolicyUnreadable) {
+		t.Fatalf("AC2: grok hooks the applied policy enforces: %s", reason)
+	}
+	r.env.Harness = "pi"
+	if out := r.run("PreToolUse", "orchestrator", bash("git push origin HEAD")); len(out) != 0 {
+		t.Fatalf("AC2: pi hooks, observe by the applied top-level mode, refuse: %s", out)
+	}
+}
+
+func (r *repo) applyObserved(proc kernel.Process, harnesses ...string) {
+	r.t.Helper()
+	f := r.ledger()
+	for _, harness := range harnesses {
+		r.observedRuns(f, harness)
+	}
+	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
+		return proc, r.rev, nil
+	}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *repo) observedRuns(f *factory.Factory, harness string) {
+	r.t.Helper()
+	for i := range 3 {
+		st, err := f.NewStory("bob", factory.StoryFile{Title: "observed " + harness + " " + string(rune('a'+i))})
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		for range 4 {
+			if _, err := f.Observe(factory.OpHookRun, st.ID, map[string]any{"harness": harness, "checks": []string{"scope"}}, false); err != nil {
+				r.t.Fatal(err)
+			}
+		}
 	}
 }

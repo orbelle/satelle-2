@@ -76,3 +76,33 @@ func TestAC1ANonPrimaryRemoteRefusesWhileAnyDeclaredHarnessHookRunsInObserveMode
 		t.Fatalf("AC1: every declared harness enforces: %v", err)
 	}
 }
+
+func TestAC1AJoinedServeRefusesToDriveOnceTheHubItSyncsWithShowsAnObservePrimary(t *testing.T) {
+	x := newFollowedHub(t)
+	store, _ := x.joined(t)
+	store.Origin.Host = "remote-1"
+	if err := remoteRefusedNow(store, t.TempDir()); err != nil {
+		t.Fatalf("AC1: the stale snapshot, with no primary, refuses: %v", err)
+	}
+	if _, err := x.f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
+		var p kernel.Process
+		p.Name, p.Mode = "followed", kernel.Observe
+		return p, strings.Repeat("c4", 20), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.f.ClaimDriver("satelle", factory.DriverClaim{Host: "nuc"}); err != nil {
+		t.Fatal(err)
+	}
+	sw := &countedSweeps{sweeps: make(chan time.Time, 16)}
+	log := &syncedLog{}
+	for _, once := range []bool{true, false} {
+		err := followHub(t.Context(), store, sw, t.TempDir(), once, log)
+		if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "refuses to drive on remote-1") || !strings.Contains(err.Error(), "primary is nuc") || !strings.Contains(err.Error(), "repair: run the factory in enforce mode") {
+			t.Fatalf("AC1: once %v: a joined serve drives after its sync shows an observe primary: %v\n%s", once, err, log)
+		}
+	}
+	if len(sw.sweeps) != 0 {
+		t.Fatalf("AC1: %d sweep(s) ran on a refused remote", len(sw.sweeps))
+	}
+}

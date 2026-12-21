@@ -10,6 +10,7 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 func appliedHookModes(p *factory.AppliedPolicy, control string) map[string]kernel.Mode {
@@ -52,4 +53,12 @@ func remoteModeRefused(s *factory.State, control, host string, now time.Time) er
 		name = s.Config.Name
 	}
 	return refused(fmt.Errorf("satelle serve refuses to drive on %s: it is a remote joined to factory %s, whose primary is %s, and the applied policy %.12s runs hooks in observe mode (%s), so they would refuse nothing an agent session does here; repair: run the factory in enforce mode (mode = \"enforce\" in .satelle/satelle.toml, with every [hooks.<harness>] mode it declares enforce or unset, through a process story, applied), then start satelle serve here", host, name, l.Host, s.Policy.Revision, strings.Join(lax, ", ")))
+}
+
+func remoteRefusedNow(store *replica.Store, control string) error {
+	s, err := store.Snapshot()
+	if err != nil {
+		return err
+	}
+	return remoteModeRefused(s, control, store.Origin.Host, time.Now())
 }
