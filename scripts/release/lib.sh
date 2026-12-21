@@ -3,8 +3,13 @@ set -eu
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 SERVER_APP=${RELEASE_SERVER_APP:-satelle-2-server}
 SITE_APP=${RELEASE_SITE_APP:-satelle-2-site}
+SERVER_URL=${RELEASE_SERVER_URL:-https://v2.satelle.dev}
+SITE_URL=${RELEASE_SITE_URL:-https://satelle-2-site.fly.dev}
+REGISTRY=${RELEASE_REGISTRY:-}
+REMOTE=${RELEASE_REMOTE:-origin}
 BOTH="$SERVER_APP and $SITE_APP"
 MAIN=${RELEASE_MAIN:-refs/remotes/origin/main}
+GH_REPO=${GH_REPO:-orbelle/satelle-2}
 RECORD=satelle-2-release.json
 SCRATCH=''
 
@@ -53,25 +58,22 @@ start() {
 	esac
 	[ ${#COMMIT} -eq 40 ] || refuse "reading the commit" "$BOTH" "$COMMIT is not a full 40-hex commit"
 	DIR=${RELEASE_DIR:-${TMPDIR:-/tmp}/satelle-2-release/$COMMIT}
+	export GH_REPO
 }
 
-image() {
-	printf '%s:%s' "$1" "$COMMIT"
+check_commit() {
+	git -C "$ROOT" cat-file -e "$COMMIT^{commit}" 2>/dev/null || refuse "checking the commit" "$BOTH" "$COMMIT is not a commit of $ROOT"
+	git -C "$ROOT" rev-parse -q --verify "$MAIN^{commit}" >/dev/null || refuse "checking the commit" "$BOTH" "$MAIN is not a ref of $ROOT"
+	git -C "$ROOT" merge-base --is-ancestor "$COMMIT" "$MAIN" || refuse "checking the commit" "$BOTH" "$COMMIT is not a commit of $MAIN"
 }
 
-archive() {
-	printf '%s-%s.oci.tar' "$1" "$COMMIT"
+record_value() {
+	jq -er "$1" "$DIR/$RECORD" 2>/dev/null
 }
 
-sha256_of() {
-	sha256sum "$1" | cut -d ' ' -f 1
-}
-
-built_value() {
-	sed -n "s/^$1=//p" "$DIR/built" | head -n 1
-}
-
-require_built() {
-	[ -f "$DIR/built" ] || refuse "reading the build" "$BOTH" "$DIR/built is missing: run scripts/release/build.sh $COMMIT first"
-	[ "$(built_value commit)" = "$COMMIT" ] || refuse "reading the build" "$BOTH" "$DIR/built is not the build of $COMMIT"
+require_record() {
+	[ -f "$DIR/$RECORD" ] || refuse "reading the release record" "$BOTH" "$DIR/$RECORD is missing: run scripts/release/build.sh $COMMIT first"
+	[ "$(record_value .commit || true)" = "$COMMIT" ] || refuse "reading the release record" "$BOTH" "$DIR/$RECORD is not the build of $COMMIT"
+	VERSION=$(record_value .version) || refuse "reading the release record" "$BOTH" "$DIR/$RECORD names no version"
+	TAG=v$VERSION
 }
