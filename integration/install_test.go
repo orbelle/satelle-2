@@ -691,7 +691,7 @@ func TestReleaseWorkflow(t *testing.T) {
 	if strings.Join(triggers, " ") != "workflow_dispatch:" {
 		t.Fatalf("AC1: the workflow triggers on %v, want workflow_dispatch only", triggers)
 	}
-	for _, banned := range []string{"-race", "make test", "make check", "check-goals", "push:", "pull_request", "schedule:"} {
+	for _, banned := range []string{"-race", "make test", "make check", "check-goals", "push:", "schedule:"} {
 		if strings.Contains(wf, banned) {
 			t.Errorf("AC1: the workflow contains %q", banned)
 		}

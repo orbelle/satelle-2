@@ -64,9 +64,10 @@ commit of main is one landing of the release train).
 
 - A build of a commit of main reports `MAJOR.MINOR.N` and its commit: `make
   build` stamps it (`go run ./cmd/dist -version` prints it), and so do the
-  release build and `satelle-server.Dockerfile` (through
-  `scripts/build-satelle-server.sh`), so satelle-server reports the version of
-  the satelle release built from the same commit.
+  release build. `satelle-server.Dockerfile` (through
+  `scripts/build-satelle-server.sh`) stamps the commit it is built at: the
+  images a release promotes are built at its pull request's head commit, so
+  they report that commit and its `-dev` version.
 - A build of a commit that is not on main's first-parent history (a story
   branch, an unlanded change) reports `MAJOR.MINOR.N-dev`, where N counts the
   landings of main it builds on.
@@ -89,44 +90,64 @@ nightly regression (see
 [Where the full suite runs](#where-the-full-suite-runs)), and a release is
 refused while the latest nightly run on main failed.
 
-1. The workflow first reads the latest completed `Regression` run on main
-   (`go run ./cmd/regression nightly`), nightly or dispatched; a cancelled or
-   skipped run is passed over. If that run failed, the release is refused
-   before anything is built, naming the run, its commit and its URL: fix
-   main and dispatch `regression.yml` on main, or wait for the next nightly
-   run. If it passed, or none has run yet, the release goes on and its notes
-   name that run's id, commit and result, or say none has run.
-   Then it runs `go vet ./...` and `go test -count=1 ./...` on the commit,
-   with Postgres and the integration package included, and beside them the
-   server load test once on the same commit (see
-   [Server load test](#server-load-test)); a failure of either publishes
-   nothing.
-2. It checks out the commit, refuses one that is not a commit of
-   main, and runs `go run ./cmd/dist -release`, which computes the commit's
+A release's outcome is decided before its pull request merges: every check
+a release depends on runs on the pull request, and the `Release` workflow
+only promotes what the pull request built and tested.
+
+1. Every pull request to main runs the `Release checks` workflow
+   (`.github/workflows/release-checks.yml`) on its head commit, with every
+   job of a release but publishing it. It first reads the latest completed
+   `Regression` run on main (`go run ./cmd/regression nightly`), nightly or
+   dispatched; a cancelled or skipped run is passed over. If that run
+   failed, the check fails before anything is built, naming the run, its
+   commit and its URL: fix main and dispatch `regression.yml` on main, or
+   wait for the next nightly run. Then it runs `go vet ./...` and
+   `go test -count=1 ./...` with Postgres and the integration package
+   included, and beside them the server load test once (see
+   [Server load test](#server-load-test)). After both pass, and the site's
+   link check and page render check, it builds `satelle-server.Dockerfile`
+   and `satelle-site.Dockerfile` once at the head commit and pushes
+   `ghcr.io/orbelle/satelle-2-server:pr-<head>` and
+   `ghcr.io/orbelle/satelle-2-site:pr-<head>`, signed in with the run's own
+   `GITHUB_TOKEN` (`packages: write`). When the registry refuses a push, the
+   check fails naming the package and the access it needs: the package must
+   grant orbelle/satelle-2 the Write role (a pull request from a fork gets
+   no `packages: write` at all). Last it keeps the `release-record`
+   artifact: the nightly run's notes, the load test's record
+   (`server-load.json`) and `images.json` (the pull request, its head commit
+   and each image by digest).
+2. `Release` runs one job and no test. It checks out the commit, refuses
+   one that is not a commit of main, finds the pull request to main that
+   merged it and refuses when there is none. It refuses when the pull
+   request's head commit has another tree than the commit (bring the pull
+   request up to date with main before it lands), and when the pull
+   request's `Release checks` did not pass at that head commit, naming the
+   pull request.
+3. It runs `go run ./cmd/dist -release`, which computes the commit's
    version (see Version numbering), refuses a commit that is not on main's
    first-parent history and a tag of that version on another commit, then
    builds `satelle` for linux and darwin, amd64 and arm64, with the version,
    commit and `release` stamped, adds `scripts/upgrade-guard.sh` as
    `satelle-upgrade-guard-<os>-<arch>` for each of those platforms, adds
    `install.sh` and writes `SHA256SUMS` over every asset.
-3. Beside the assets, after the tests and the load test pass, it builds the
-   images and deploys nothing (see [Hosting](HOSTING.md)): after the site's
-   link check and page render check pass, it builds
-   `satelle-server.Dockerfile` and `satelle-site.Dockerfile` once at the
-   commit and pushes `ghcr.io/orbelle/satelle-2-server:<commit>` and
-   `ghcr.io/orbelle/satelle-2-site:<commit>`, signed in with the run's own
-   `GITHUB_TOKEN`. A failure of any of these fails the run naming the step,
-   and nothing is published.
-4. It tags the commit `vMAJOR.MINOR.N` and publishes the release with those
+4. It promotes the pull request's images without rebuilding them
+   (`docker buildx imagetools create`): each `pr-<head>` image is tagged
+   `vMAJOR.MINOR.N` and `<commit>`, and its digest must be the one the pull
+   request recorded. A missing image refuses the release naming the pull
+   request. The images report the head commit they were built at and its
+   `MAJOR.MINOR.N-dev` version, never the release's.
+5. It tags the commit `vMAJOR.MINOR.N` and publishes the release with those
    assets, the load test's record, `server-load.json`, and `images.json`
-   (the tag, the commit and each image by digest), not marked latest. The
-   notes carry the load test's numbers and the images. satelle-2-infra
-   deploys the images; once it has the server at the commit deployed and
+   (the tag, the commit, each image by digest, the pull request and the
+   head commit the images were built at, `built`), not marked latest. The
+   notes carry the load test's numbers, the nightly run and the images.
+   satelle-2-infra deploys the images; once it has the server deployed and
    validated, it reports so by dispatching the `Latest` workflow
-   (`.github/workflows/latest.yml`) with the commit, which marks the release
-   latest unless a later version already is. Until then `satelle update` and
-   the install script keep to the previous release.
-5. A failed dispatch or run fails the `publish` station: the failure and its
+   (`.github/workflows/latest.yml`) with the commit, which requires the hub
+   to serve the `built` commit and marks the release latest unless a later
+   version already is. Until then `satelle update` and the install script
+   keep to the previous release.
+6. A failed dispatch or run fails the `publish` station: the failure and its
    output are recorded on the candidate, retried on a later sweep and, past
    its rounds, the candidate holds at `publish`. The landing stands: its
    stories stay done and main is never rolled back (`satelle unpark CANDIDATE`
@@ -142,9 +163,9 @@ publishes.
 Every release is gated by a load test of satelle-server at production scale,
 `TestAC1AC2AC4ServerLoadAtProductionScale` in
 `integration/server_load_test.go`. It is built only with the `serverload`
-tag, so no story gate, the release's `go test ./...` and the nightly
-regression never run it; the release workflow's `load` job runs it once on
-the release's commit and the release job waits for it:
+tag, so no story gate, the `go test ./...` of `Release checks` and the
+nightly regression never run it; the `load` job of `Release checks` runs it
+once on the pull request's head commit and the images job waits for it:
 
 ```
 go test -tags serverload -count=1 -timeout 45m -run '^TestAC1AC2AC4ServerLoadAtProductionScale$' ./integration

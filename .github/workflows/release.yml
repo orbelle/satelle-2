@@ -16,109 +16,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  nightly:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  release:
     permissions:
-      contents: read
+      contents: write
+      packages: write
       actions: read
-    outputs:
-      notes: ${{ steps.latest.outputs.notes }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - name: Refuse the release while the latest nightly regression run failed
-        id: latest
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -eu -o pipefail
-          go run ./cmd/regression nightly | tee -a "$GITHUB_OUTPUT"
-
-  test:
-    needs: nightly
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_PASSWORD: release
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-    env:
-      SATELLE_TEST_POSTGRES_URL: postgres://postgres:release@localhost:5432/postgres?sslmode=disable
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.commit || github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - name: go vet
-        run: go vet ./...
-      - name: go test, the integration package included
-        timeout-minutes: 40
-        run: go test -count=1 -timeout 35m ./...
-
-  load:
-    needs: nightly
-    runs-on: ubuntu-latest
-    timeout-minutes: 50
-    permissions:
-      contents: read
-    outputs:
-      record: ${{ steps.load.outputs.record }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.commit || github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - name: Server load test at production scale, once on the commit
-        id: load
-        env:
-          SERVER_LOAD_RECORD: ${{ runner.temp }}/server-load.json
-        run: |
-          set -u
-          status=0
-          go test -tags serverload -count=1 -timeout 45m -run '^TestAC1AC2AC4ServerLoadAtProductionScale$' ./integration || status=$?
-          if [ -s "$SERVER_LOAD_RECORD" ]; then
-            jq -r '.breaches[] | "::error title=Server load limit broken::" + .' "$SERVER_LOAD_RECORD"
-            echo "record=$(jq -c . "$SERVER_LOAD_RECORD")" >> "$GITHUB_OUTPUT"
-          fi
-          exit "$status"
-
-  images:
-    needs: [nightly, test, load]
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
     env:
       COMMIT: ${{ inputs.commit || github.sha }}
       SERVER_IMAGE: ghcr.io/orbelle/satelle-2-server
       SITE_IMAGE: ghcr.io/orbelle/satelle-2-site
-      SOURCE: https://github.com/${{ github.repository }}
-    outputs:
-      server: ${{ steps.server.outputs.ref }}
-      site: ${{ steps.site.outputs.ref }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -126,72 +37,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Require a commit of main
-        run: |
-          set -eu
-          git fetch --quiet origin main
-          if ! git merge-base --is-ancestor "$COMMIT" origin/main; then
-            echo "::error::$COMMIT is not a commit of main: dispatch the release for a landed commit of main"
-            exit 1
-          fi
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - name: Check the site's links and pages
-        run: |
-          set -eu -o pipefail
-          go test -count=1 -run '^(TestLinkCheck|TestPageRenderCheck)$' -v ./site | tee "$RUNNER_TEMP/site-check.log" ||
-            { echo "::error title=Check the site's links and pages::the site's link check or page render check failed at $COMMIT, so nothing is published"; exit 1; }
-          for check in TestLinkCheck TestPageRenderCheck; do
-            grep -q -- "--- PASS: $check " "$RUNNER_TEMP/site-check.log" ||
-              { echo "::error title=Check the site's links and pages::$check did not run at $COMMIT, so nothing is published"; exit 1; }
-          done
-      - name: Build the server image
-        run: |
-          set -eu
-          docker build -f satelle-server.Dockerfile --build-arg COMMIT="$COMMIT" --label "org.opencontainers.image.source=$SOURCE" --label "org.opencontainers.image.revision=$COMMIT" -t "$SERVER_IMAGE:$COMMIT" . ||
-            { echo "::error title=Build the server image::satelle-server.Dockerfile did not build at $COMMIT, so nothing is published"; exit 1; }
-      - name: Build the site image
-        run: |
-          set -eu
-          docker build -f satelle-site.Dockerfile --build-arg COMMIT="$COMMIT" --label "org.opencontainers.image.source=$SOURCE" --label "org.opencontainers.image.revision=$COMMIT" -t "$SITE_IMAGE:$COMMIT" . ||
-            { echo "::error title=Build the site image::satelle-site.Dockerfile did not build at $COMMIT, so nothing is published"; exit 1; }
-      - name: Sign in to the image registry with the run's own token
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin ||
-            { echo "::error title=Sign in to the image registry with the run's own token::ghcr.io refused the run's GITHUB_TOKEN, so nothing is published"; exit 1; }
-      - name: Push the server image
-        id: server
-        run: |
-          set -eu
-          docker push "$SERVER_IMAGE:$COMMIT" ||
-            { echo "::error title=Push the server image::$SERVER_IMAGE:$COMMIT was not pushed (the package must grant orbelle/satelle-2 the Write role), so nothing is published"; exit 1; }
-          echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SERVER_IMAGE:$COMMIT")" >> "$GITHUB_OUTPUT"
-      - name: Push the site image
-        id: site
-        run: |
-          set -eu
-          docker push "$SITE_IMAGE:$COMMIT" ||
-            { echo "::error title=Push the site image::$SITE_IMAGE:$COMMIT was not pushed (the package must grant orbelle/satelle-2 the Write role), so nothing is published"; exit 1; }
-          echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SITE_IMAGE:$COMMIT")" >> "$GITHUB_OUTPUT"
-
-  release:
-    needs: [nightly, test, load, images]
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      COMMIT: ${{ inputs.commit || github.sha }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.commit || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Require a commit of main
+        id: main
         run: |
           set -eu
           git fetch --quiet --tags origin main
@@ -199,6 +45,47 @@ jobs:
             echo "::error::$COMMIT is not a commit of main: dispatch the release for a landed commit of main"
             exit 1
           fi
+          echo "commit=$(git rev-parse --verify "$COMMIT^{commit}")" >> "$GITHUB_OUTPUT"
+      - name: Find the pull request that merged the commit
+        id: pr
+        env:
+          FULL: ${{ steps.main.outputs.commit }}
+        run: |
+          set -eu -o pipefail
+          found=$(gh api "repos/$GH_REPO/commits/$FULL/pulls" --jq '[.[] | select(.merged_at != null and .base.ref == "main")] | first | select(.) | "\(.number) \(.head.sha)"')
+          if [ -z "$found" ]; then
+            echo "::error title=Find the pull request that merged the commit::no pull request to main merged $FULL, so no Release checks ran on it and nothing is published"
+            exit 1
+          fi
+          echo "number=${found%% *}" >> "$GITHUB_OUTPUT"
+          echo "head=${found##* }" >> "$GITHUB_OUTPUT"
+      - name: Require the pull request's checks to have run on the commit's tree
+        env:
+          FULL: ${{ steps.main.outputs.commit }}
+          PR: ${{ steps.pr.outputs.number }}
+          HEAD: ${{ steps.pr.outputs.head }}
+        run: |
+          set -eu
+          git fetch --quiet origin "refs/pull/$PR/head"
+          if ! git diff --quiet "$HEAD" "$FULL"; then
+            echo "::error title=Require the pull request's checks to have run on the commit's tree::pull request $PR's checks ran on $HEAD, whose tree is not $FULL's, so its images are not the commit's and nothing is published; bring the pull request up to date with main before it lands"
+            exit 1
+          fi
+      - name: Fetch the record of the pull request's passing Release checks
+        env:
+          PR: ${{ steps.pr.outputs.number }}
+          HEAD: ${{ steps.pr.outputs.head }}
+        run: |
+          set -eu -o pipefail
+          run=$(gh run list --workflow release-checks.yml --commit "$HEAD" --event pull_request --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run" ]; then
+            echo "::error title=Fetch the record of the pull request's passing Release checks::pull request $PR's Release checks did not run to success at $HEAD, so it pushed no images to promote and nothing is published"
+            exit 1
+          fi
+          gh run download "$run" -n release-record -D release-record ||
+            { echo "::error title=Fetch the record of the pull request's passing Release checks::run $run of pull request $PR's Release checks kept no release-record, so nothing is published"; exit 1; }
+          jq -e --arg head "$HEAD" '.built == $head' release-record/images.json > /dev/null ||
+            { echo "::error title=Fetch the record of the pull request's passing Release checks::run $run of pull request $PR's Release checks recorded images not built at $HEAD, so nothing is published"; exit 1; }
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -210,23 +97,50 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           (cd dist-release && sha256sum -c SHA256SUMS)
           ls -l dist-release
+      - name: Sign in to the image registry with the run's own token
+        run: |
+          set -eu
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin ||
+            { echo "::error title=Sign in to the image registry with the run's own token::ghcr.io refused the run's GITHUB_TOKEN, so nothing is published"; exit 1; }
+      - name: Promote the pull request's images to the version and the commit
+        id: images
+        env:
+          FULL: ${{ steps.main.outputs.commit }}
+          PR: ${{ steps.pr.outputs.number }}
+          HEAD: ${{ steps.pr.outputs.head }}
+          TAG: ${{ steps.build.outputs.tag }}
+        run: |
+          set -eu -o pipefail
+          for image in server site; do
+            case $image in server) repo=$SERVER_IMAGE ;; site) repo=$SITE_IMAGE ;; esac
+            built=$(jq -r --arg image "$image" '.[$image]' release-record/images.json)
+            docker buildx imagetools create -t "$repo:$TAG" -t "$repo:$FULL" "$repo:pr-$HEAD" ||
+              { echo "::error title=Promote the pull request's images to the version and the commit::$repo:pr-$HEAD, which pull request $PR's Release checks pushed, is missing or was not retagged, so nothing is published"; exit 1; }
+            digest=$(docker buildx imagetools inspect "$repo:$FULL" --format '{{json .Manifest}}' | jq -r .digest)
+            if [ "$repo@$digest" != "$built" ]; then
+              echo "::error title=Promote the pull request's images to the version and the commit::$repo:$FULL is $digest, not the $built pull request $PR's Release checks pushed, so nothing is published"
+              exit 1
+            fi
+            echo "$image=$built" >> "$GITHUB_OUTPUT"
+          done
       - name: Tag and publish, not latest, and hand the deploy to satelle-2-infra
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.build.outputs.tag }}
-          NIGHTLY: ${{ needs.nightly.outputs.notes }}
-          LOAD: ${{ needs.load.outputs.record }}
-          SERVER: ${{ needs.images.outputs.server }}
-          SITE: ${{ needs.images.outputs.site }}
+          SERVER: ${{ steps.images.outputs.server }}
+          SITE: ${{ steps.images.outputs.site }}
+          PR: ${{ steps.pr.outputs.number }}
+          HEAD: ${{ steps.pr.outputs.head }}
         run: |
           set -eu
-          printf '%s\n' "$LOAD" | jq . > server-load.json
+          cp release-record/server-load.json server-load.json
           LOAD_NOTES=$(jq -r .notes server-load.json)
-          jq -n --arg tag "$TAG" --arg commit "$COMMIT" --arg server "$SERVER" --arg site "$SITE" '{tag: $tag, commit: $commit, server: $server, site: $site}' > images.json
+          NIGHTLY=$(cat release-record/nightly.txt)
+          jq -n --arg tag "$TAG" --arg commit "$COMMIT" --arg server "$SERVER" --arg site "$SITE" --arg pr "$PR" --arg built "$HEAD" '{tag: $tag, commit: $commit, server: $server, site: $site, pull_request: $pr, built: $built}' > images.json
           gh release create "$TAG" --target "$COMMIT" --latest=false --title "Satelle $TAG" --notes "Satelle 2 ${TAG#v}, commit $COMMIT.
 
-          Images, built from $COMMIT (images.json): server \`$SERVER\`, site \`$SITE\`. satelle-2-infra deploys them; this release becomes latest, and hosts update to it, only once satelle-2-infra reports the server at $COMMIT deployed and validated (the Latest workflow, latest.yml).
+          Images, built and tested by pull request $PR's Release checks at $HEAD, the tree of $COMMIT, and promoted to $TAG and $COMMIT without a rebuild (images.json): server \`$SERVER\`, site \`$SITE\`. satelle-2-infra deploys them; this release becomes latest, and hosts update to it, only once satelle-2-infra reports the server at $COMMIT deployed and validated (the Latest workflow, latest.yml).
 
           Install (Linux or macOS; verifies the download against SHA256SUMS; a Satelle 1.x \`satelle\` on PATH is left alone and this installs as \`satelle-2\` beside it):
 

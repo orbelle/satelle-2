@@ -140,15 +140,6 @@ type commandCost struct {
 	wal, stored float64
 }
 
-func walLSN(t *testing.T, db *DB) string {
-	t.Helper()
-	var lsn string
-	if err := db.pool.QueryRow(context.Background(), `SELECT pg_current_wal_insert_lsn()::text`).Scan(&lsn); err != nil {
-		t.Fatal(err)
-	}
-	return lsn
-}
-
 // seedItems grows the factory to n items in one commit: copies of a story
 // raised by a command, under fresh IDs, sealed by the factory package.
 func seedItems(t *testing.T, store *Store, f *factory.Factory, n int) []string {
@@ -193,7 +184,7 @@ func seedItems(t *testing.T, store *Store, f *factory.Factory, n int) []string {
 // by a hub's cached ledger on Postgres: tags added to and removed from ten
 // stories, and ten stories raised. cpu measures the CPU of a span (nil:
 // none). It returns their cost per command.
-func measureCommands(t *testing.T, n int, cpu func(func()) time.Duration) commandCost {
+func measureCommands(t *testing.T, n int, cpu func(func()) time.Duration, wal func(*testing.T, *DB) func() float64) commandCost {
 	t.Helper()
 	db, _ := newDB(t)
 	db.SetAudit(0) // the cost of a commit, not of the sampled whole-state audit
@@ -209,8 +200,10 @@ func measureCommands(t *testing.T, n int, cpu func(func()) time.Duration) comman
 	if _, err := hosted.TagStory("bob", ids[0], []string{"warm"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = db.pool.Exec(c, "CHECKPOINT") // the same full-page writes after it in both runs, where the role may
-	from := walLSN(t, db)
+	var walAfter func() float64
+	if wal != nil {
+		walAfter = wal(t, db)
+	}
 	var written int64
 	const commands = 100
 	run := func() {
@@ -236,11 +229,10 @@ func measureCommands(t *testing.T, n int, cpu func(func()) time.Duration) comman
 	} else {
 		spent = cpu(run)
 	}
-	var wal float64
-	if err := db.pool.QueryRow(c, `SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(), $1::pg_lsn)`, from).Scan(&wal); err != nil {
-		t.Fatal(err)
+	cost := commandCost{items: n, cpu: spent / commands, stored: float64(written) / commands}
+	if walAfter != nil {
+		cost.wal = walAfter() / commands
 	}
-	cost := commandCost{items: n, cpu: spent / commands, wal: wal / commands, stored: float64(written) / commands}
 	t.Logf("%d items (state %d bytes): %.0f bytes of WAL and %.0f bytes of rows written per command", n, store.StateBytes(), cost.wal, cost.stored)
 	return cost
 }
@@ -255,8 +247,8 @@ func measureCommands(t *testing.T, n int, cpu func(func()) time.Duration) comman
 // other packages' tests inflate them: that ratio is a measurement, under the
 // perf build (TestTheSameCommandsWriteTheSameWALAt500And20000Items).
 func TestTheSameCommandsWriteTheSameBytesAt500And20000Items(t *testing.T) {
-	small := measureCommands(t, 500, nil)
-	large := measureCommands(t, 20000, nil)
+	small := measureCommands(t, 500, nil, nil)
+	large := measureCommands(t, 20000, nil, nil)
 	if large.stored > 1.5*small.stored {
 		t.Errorf("AC1, AC3: row bytes written per command is %.0f at %d items, %.2f times the %.0f at %d items (at most 1.5)", large.stored, large.items, large.stored/small.stored, small.stored, small.items)
 	}
