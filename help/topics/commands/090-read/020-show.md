@@ -14,3 +14,9 @@
                                                    a total per station and for the story; time at stations: per
                                                    station the time the story waited apart from the time it was
                                                    worked (--json station_times). An unknown ITEM exits 1
+    satelle show ITEM --log EPOCH [--raw]          the log of the item's ended session at EPOCH, from its stored blob,
+                                                   read on this machine or fetched from the hub on a joined host: a
+                                                   claude stream-json log rendered in order as the assistant's text,
+                                                   each tool call and its result (or error) and the final result or
+                                                   error; --raw prints the stored bytes. An epoch with no stored log
+                                                   is refused naming the epochs that have one

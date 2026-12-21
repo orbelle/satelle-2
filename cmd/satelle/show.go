@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -16,24 +18,31 @@ import (
 	"github.com/orbelle/satelle/v2/frame"
 )
 
-const showUsage = "usage: satelle show ITEM [--json]"
+const showUsage = "usage: satelle show ITEM [--json] | satelle show ITEM --log EPOCH [--raw]"
 
-// showCommand is satelle show ITEM [--json]: one item's full state from the
-// ledger (a joined replica refreshes first), never a write.
 func showCommand(args []string, g globals) error {
-	var id string
-	asJSON := false
-	for _, a := range args {
+	var id, epochArg string
+	asJSON, raw, wantLog := false, false, false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		switch {
 		case a == "--json" || a == "-json":
 			asJSON = true
+		case a == "--raw" || a == "-raw":
+			raw = true
+		case a == "--log" || a == "-log":
+			if wantLog || i+1 >= len(args) {
+				return errors.New(showUsage)
+			}
+			wantLog, epochArg = true, args[i+1]
+			i++
 		case strings.HasPrefix(a, "-") || id != "":
 			return errors.New(showUsage)
 		default:
 			id = a
 		}
 	}
-	if id == "" {
+	if id == "" || raw && !wantLog || wantLog && asJSON {
 		return errors.New(showUsage)
 	}
 	dir, _, err := ledgerPaths(g.dir)
@@ -48,8 +57,16 @@ func showCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	blobs := &factory.Factory{Dir: dir}
-	v, err := buildShow(s, id, time.Now(), blobs.Blob)
+	local := &factory.Factory{Dir: dir}
+	if wantLog {
+		return showLog(os.Stdout, s, id, epochArg, raw, func(sum string) ([]byte, error) {
+			if data, err := local.Blob(sum); err == nil {
+				return data, nil
+			}
+			return r.Blob(sum)
+		})
+	}
+	v, err := buildShow(s, id, time.Now(), local.Blob)
 	if err != nil {
 		return err
 	}
@@ -58,6 +75,49 @@ func showCommand(args []string, g globals) error {
 	}
 	writeShow(os.Stdout, v)
 	return nil
+}
+
+func showLog(w io.Writer, s *factory.State, id, epochArg string, raw bool, blob func(string) ([]byte, error)) error {
+	if s.Items[id] == nil {
+		return fmt.Errorf("no item %q", id)
+	}
+	epoch, err := strconv.ParseUint(epochArg, 10, 64)
+	if err != nil || epoch == 0 {
+		return fmt.Errorf("--log takes an epoch, a positive whole number: %q", epochArg)
+	}
+	l, ok := s.SessionLogOf(id, epoch)
+	if !ok {
+		have := s.SessionLogEpochs(id)
+		if len(have) == 0 {
+			return fmt.Errorf("%s has no session log for epoch %d, and no stored session log for any epoch", id, epoch)
+		}
+		names := make([]string, len(have))
+		for i, e := range have {
+			names[i] = strconv.FormatUint(e, 10)
+		}
+		return fmt.Errorf("%s has no session log for epoch %d; epochs with one: %s", id, epoch, strings.Join(names, ", "))
+	}
+	data, err := blob(l.Log)
+	if err != nil {
+		return fmt.Errorf("the log of %s epoch %d (%s) is neither on this machine nor fetched from the hub: %w", id, epoch, l.Log, err)
+	}
+	if raw {
+		_, err := w.Write(data)
+		return err
+	}
+	var out strings.Builder
+	if err := factory.RenderSessionLog(bytes.NewReader(data), &out); err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "%s epoch %d session %s log %s (%d bytes)\n", id, epoch, plain(l.Session, false), l.Log, len(data))
+	if l.Dropped > 0 {
+		fmt.Fprintf(w, "dropped: %d bytes before the stored log\n", l.Dropped)
+	}
+	if l.Withheld != "" {
+		fmt.Fprintf(w, "withheld: %s\n", plain(l.Withheld, false))
+	}
+	_, err = io.WriteString(w, plain(out.String(), true))
+	return err
 }
 
 func buildShow(s *factory.State, id string, now time.Time, blob func(string) ([]byte, error)) (frame.Item, error) {

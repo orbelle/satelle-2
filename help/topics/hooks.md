@@ -90,8 +90,8 @@ and recorded as refused in enforce. A search (Grep, Glob, LS) is checked at its 
 working directory when it names none, joined for Glob with the fixed part of its pattern; a root that holds
 .satelle/runtime, such as .satelle or the control checkout, is checked the same way. Once the session's lease has
 ended and its process has stopped, the driver's sweep stores the log as a blob, records session.log.stored on the item
-naming it, and removes the directory; satelle show lists the blob under Evidence (field log) and MCP serves it as an
-attachment. A session.log that is a symbolic link, has other hard links or is replaced while read is not followed:
+naming it, and removes the directory; satelle show lists the blob under Evidence (field log), satelle show ITEM --log
+EPOCH prints it on any joined host, fetching it from the hub, and MCP serves it as an attachment. A session.log that is a symbolic link, has other hard links or is replaced while read is not followed:
 the record names why it was withheld and the blob is empty. A log over the blob limit (16 MiB) keeps its last 16 MiB;
 the record names the bytes dropped from its head. The next session of the story reads the last one only through the
 log tail the kernel puts in its context.

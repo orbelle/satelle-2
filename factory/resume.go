@@ -71,7 +71,7 @@ func resumeRecovery(id, cause string) string {
 	case ResumeRebase:
 		return "merge main into the story branch in its worktree, resolve the conflicts and push the branch, " + then
 	case ResumeAbandoned:
-		return "find why the sessions ended without satelle done (each ended session's log is a blob on the item: satelle show " + id + ", Evidence, field log), " + then
+		return "find why the sessions ended without satelle done (read each ended session's log with satelle show " + id + " --log EPOCH, which fetches it from the hub on any joined host; satelle show " + id + " lists the sessions and their epochs), " + then
 	case ResumeProcess:
 		return "the approval was refused for a process failure (satelle show " + id + "); run the stations again from the declared return with --return, " + then
 	}
