@@ -190,7 +190,11 @@ func (d *Driver) notePressure(why string) {
 }
 
 func returnedForRework(p *kernel.Process, it *factory.Item) bool {
-	return Reworks(p.Workflows[it.Workflow], it, it.Station) > 0
+	flow := p.Workflows[it.Workflow]
+	if factory.StationLands(flow, flow.Stations[it.Station]) {
+		return false
+	}
+	return Reworks(flow, it, it.Station) > 0
 }
 
 func reworkFirst(p *kernel.Process, s *factory.State, queue []*factory.Item) {

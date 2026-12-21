@@ -30,6 +30,7 @@ const (
 	OpGateReviews        = "gate.reviews"
 	OpRebase             = factory.OpRebase
 	OpRebaseConflict     = "driver.rebase-conflict"
+	OpStationLand        = factory.OpStationLand
 	OpAdopt              = "session.adopt"
 	OpReconcile          = "item.reconcile"
 	OpApplyOverdue       = "policy.apply-overdue"
@@ -58,7 +59,7 @@ const (
 
 var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
 	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
-	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpApplyPending, OpApplyStalled, OpApplyTip, OpStoryFileRemoved, OpSessionLogStored,
+	OpRebase, OpRebaseConflict, OpStationLand, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpApplyPending, OpApplyStalled, OpApplyTip, OpStoryFileRemoved, OpSessionLogStored,
 	OpDriverUpdated, OpDriverUpdateFailed, OpHooksRepinned, OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest, OpFlowLimit, OpCheckRun,
 	OpFactoryStopped, OpFactorySpell, OpDependencies, OpRequestMoot}
 
@@ -75,6 +76,7 @@ type Act struct {
 	Recovered    *factory.Recovered               `json:"recovered,omitempty"`
 	Rebase       *factory.Rebase                  `json:"rebase,omitempty"`
 	Conflict     *factory.RebaseConflict          `json:"conflict,omitempty"`
+	Land         *factory.StationLand             `json:"land,omitempty"`
 	Results      []factory.CheckResult            `json:"results,omitempty"`
 	Reconcile    *factory.Reconcile               `json:"reconcile,omitempty"`
 	Run          *factory.Run                     `json:"run,omitempty"`
@@ -290,7 +292,7 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 			return r, fmt.Errorf("%s: missing verdict", c.Op)
 		}
 		r.Wrote, err = f.RecordVerdict(id, a.Station, *a.Verdict)
-	case OpGateResults, OpGateAdvance, OpGateReviews, OpRebase, OpRebaseConflict, OpReconcile:
+	case OpGateResults, OpGateAdvance, OpGateReviews, OpRebase, OpRebaseConflict, OpStationLand, OpReconcile:
 		var pre factory.Precondition
 		if pre, err = c.precondition(a); err != nil {
 			return r, err
@@ -307,6 +309,8 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 			err = f.RecordRebaseAt(pre, id, *a.Rebase)
 		case c.Op == OpRebaseConflict && a.Conflict != nil:
 			err = f.RecordRebaseConflictAt(pre, id, *a.Conflict)
+		case c.Op == OpStationLand && a.Land != nil:
+			err = f.RecordStationLandAt(pre, id, *a.Land)
 		case c.Op == OpReconcile && a.Reconcile != nil && a.Reconcile.Item == id:
 			err = f.RecordReconcileAt(pre, *a.Reconcile)
 		default:
@@ -480,6 +484,9 @@ func (c Command) actBlobs() []string {
 	}
 	if a.Conflict != nil {
 		add(a.Conflict.Output)
+	}
+	if a.Land != nil {
+		add(a.Land.Output)
 	}
 	if a.Improvement != nil {
 		add(a.Improvement.Output)

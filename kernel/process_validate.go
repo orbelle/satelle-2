@@ -432,6 +432,9 @@ func (p Process) diagnoseSettle(file, name, loc string, st Station) Diagnostics 
 // diagnoseLandNext checks that a land station is followed by the terminal
 // station or a post-land command station: nothing else can follow a landing.
 func diagnoseLandNext(file, name, loc string, f Flow, st Station) Diagnostics {
+	if f.Stations[f.Start].Action != "select" {
+		return diagnoseStationLand(file, name, loc, f, st)
+	}
 	next, ok := f.Stations[st.Next]
 	if st.Next == "" || !ok || next.Terminal || next.Action == "run" {
 		return nil
@@ -440,6 +443,35 @@ func diagnoseLandNext(file, name, loc string, f Flow, st Station) Diagnostics {
 		fmt.Sprintf("land station %q is followed by %q, which is neither terminal nor a post-land station (action = \"run\")", name, st.Next),
 		"a landed candidate's stories are done; nothing but a post-land command can follow the landing",
 		"name the terminal station, or a post-land station with action = \"run\" and a command")}
+}
+
+func diagnoseStationLand(file, name, loc string, f Flow, st Station) Diagnostics {
+	var out Diagnostics
+	if next, ok := f.Stations[st.Next]; !ok || next.Action != "apply" {
+		out = append(out, diagnostic(file, loc+".next",
+			fmt.Sprintf("land station %q stands outside a train and is followed by %q, which is not an apply station", name, st.Next),
+			"outside a train the primary lands the control repository's reviewed revision, which only an apply station takes on",
+			"name a station with action = \"apply\" as next, or move the land station to a train"))
+	}
+	if st.Command == "" {
+		out = append(out, diagnostic(file, loc+".command",
+			fmt.Sprintf("land station %q names no command", name),
+			"the primary has no land command to run",
+			"name the member's land command"))
+	}
+	if st.Performed() || st.Worktree || len(st.Gates) > 0 {
+		out = append(out, diagnostic(file, loc+".action",
+			fmt.Sprintf("land station %q outside a train takes no agent, task, worktree or gates", name),
+			"the primary runs the land command there; nothing else would run",
+			"move the agent work or gates to a station before the land station"))
+	}
+	if st.Failure != "" && st.Rounds <= 0 {
+		out = append(out, diagnostic(file, loc+".rounds",
+			fmt.Sprintf("land station %q declares return %q without positive rounds", name, st.Failure),
+			"a refused land would hold the story instead of taking the return",
+			"set rounds to a positive limit of land refusals"))
+	}
+	return out
 }
 
 func actionBuilder(string) string {

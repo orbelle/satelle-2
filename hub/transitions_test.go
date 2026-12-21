@@ -46,6 +46,8 @@ var notTransitions = map[string]string{
 	`OpGateReviews Act.Pre.Station`:                                     "the station the reviews were read at: the item must be at it, else the hub refuses",
 	`OpRebase Act.Pre.Station`:                                          "the station the rebase was read at: the item must be at it, else the hub refuses",
 	`OpRebaseConflict Act.Pre.Station`:                                  "the station the rebase was read at: the item must be at it, else the hub refuses",
+	`OpStationLand Act.Pre.Station`:                                     "the station the land was read at: the item must be at it, else the hub refuses",
+	`OpStationLand Act.Land.Station`:                                    "the land station the item must be at, else the hub refuses",
 	`OpReconcile Act.Pre.Station`:                                       "the station the item was read at: the item must be at it, else the hub refuses",
 	`OpRebase Act.Rebase.Station`:                                       "the rebase station the item must be at, else the hub refuses",
 	`OpRebaseConflict Act.Conflict.Station`:                             "the rebase station the item must be at, else the hub refuses",

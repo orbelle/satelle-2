@@ -43,6 +43,7 @@ type rebaseFixture struct {
 	d                         *driver.Driver
 	log                       *strings.Builder
 	slots                     string // the test's own gate slot directory
+	fetchStory                bool
 }
 
 func rebaseRepo(t *testing.T) *rebaseFixture {
@@ -74,7 +75,7 @@ func rebaseRepoWith(t *testing.T, workflow string, extra map[string]string, prin
 		"README.md":                        "app\n",
 	}
 	for name, body := range extra {
-		files[name] = body
+		files[name] = strings.ReplaceAll(body, "{origin}", x.origin)
 	}
 	for name, body := range files {
 		writeFile(t, filepath.Join(x.repo, name), body)
@@ -170,6 +171,9 @@ func (x *rebaseFixture) codedWith(title string, files map[string]string, actor s
 	}
 	if _, err := x.f.Present(actor, id, epoch, rev); err != nil {
 		t.Fatal(err)
+	}
+	if x.fetchStory {
+		git(t, x.repo, "fetch", "-q", "origin", w.Branch)
 	}
 	if _, err := gate.Run(gate.WithSlotDir(t.Context(), x.slots), x.f, x.repo, id, w.Base, rev); err != nil {
 		t.Fatal(err)
