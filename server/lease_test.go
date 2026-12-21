@@ -33,7 +33,7 @@ func leaseVolume(t *testing.T) (string, []string) {
 	return data, leaseFactory(t, f)
 }
 
-func leaseFactory(t *testing.T, f *factory.Factory) []string {
+func leaseFactory(t *testing.T, f *factory.Factory, shapes ...func(*kernel.Process)) []string {
 	t.Helper()
 	for name, roles := range map[string][]string{
 		"driver": {factory.DriverRole}, "driver2": {factory.DriverRole},
@@ -49,6 +49,9 @@ func leaseFactory(t *testing.T, f *factory.Factory) []string {
 			"done": {Terminal: true},
 		}}}}
 	proc.Name, proc.Members = "demo", map[string]kernel.Member{"self": {}}
+	for _, shape := range shapes {
+		shape(&proc)
+	}
 	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) { return proc, policyRevision, nil }); err != nil {
 		t.Fatal(err)
 	}

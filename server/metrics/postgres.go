@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -40,16 +42,29 @@ func Written(sql string, args []any) int64 {
 	return n
 }
 
-func writes(sql string) bool {
-	verb, rest, _ := strings.Cut(strings.TrimSpace(sql), " ")
-	switch strings.ToUpper(verb) {
+func sqlWords(sql string) []string {
+	return strings.FieldsFunc(strings.ToUpper(sql), func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune("(),;", r)
+	})
+}
+
+func writingVerb(word string) bool {
+	switch word {
 	case "INSERT", "UPDATE", "DELETE", "MERGE", "COPY":
 		return true
-	case "WITH":
-		upper := strings.ToUpper(rest)
-		return strings.Contains(upper, "INSERT ") || strings.Contains(upper, "UPDATE ") || strings.Contains(upper, "DELETE ")
 	}
 	return false
+}
+
+func writes(sql string) bool {
+	words := sqlWords(sql)
+	if len(words) == 0 {
+		return false
+	}
+	if words[0] == "WITH" {
+		return slices.ContainsFunc(words[1:], func(w string) bool { return w != "COPY" && writingVerb(w) })
+	}
+	return writingVerb(words[0])
 }
 
 func argBytes(a any) int64 {

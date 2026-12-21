@@ -8,12 +8,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,9 +47,37 @@ type costBudget struct {
 
 type costRun struct {
 	*leaseEnv
-	measured map[string]routeCost
-	quiet    uint64
+	measured    map[string]routeCost
+	quiet       uint64
+	driverEpoch uint64
+	epoch       uint64
+	agent       string
 }
+
+type costGroup func(*costRun)
+
+var costShapes []func(*kernel.Process)
+
+func shapeCostProcess(shape func(*kernel.Process)) bool {
+	costShapes = append(costShapes, shape)
+	return true
+}
+
+var costProcess *kernel.Process
+
+var costLateShapes []func(*kernel.Process)
+
+func shapeLateCostProcess(shape func(*kernel.Process)) bool {
+	costLateShapes = append(costLateShapes, shape)
+	return true
+}
+
+var _ = shapeCostProcess(func(p *kernel.Process) {
+	costProcess = p
+	self := p.Members["self"]
+	self.DefaultWorkflow = "delivery"
+	p.Members["self"] = self
+})
 
 func leaseDatabase(t *testing.T) (string, []string) {
 	t.Helper()
@@ -68,7 +98,7 @@ func leaseDatabase(t *testing.T) (string, []string) {
 	if err := f.AddPrincipal("bob", "worker", kernel.Principal{Roles: []string{"worker"}}); err != nil {
 		t.Fatal(err)
 	}
-	return u, leaseFactory(t, f)
+	return u, leaseFactory(t, f, costShapes...)
 }
 
 func (r *costRun) send(method, path, bearer string, body []byte) (int, []byte) {
@@ -141,16 +171,114 @@ func (r *costRun) command(bearer string, c hub.Command) (int, hub.Reply) {
 	status, raw := r.measure("POST /v1/command "+c.Op, "POST", "/v1/command", bearer, body)
 	var rep hub.Reply
 	_ = json.Unmarshal(raw, &rep)
+	switch {
+	case status != 200:
+		r.t.Errorf("AC1: %s answered %d: %s", c.Op, status, rep.Error)
+	case rep.Result != nil && rep.Result.Refused != nil:
+		r.t.Errorf("AC1: %s was refused: %s", c.Op, rep.Result.Refused.Why)
+	}
 	return status, rep
 }
 
-func runCostScenario(t *testing.T, expiryCacheAge time.Duration) *costRun {
+func (r *costRun) setup(bearer string, c hub.Command) hub.Reply {
+	r.t.Helper()
+	status, rep := r.leaseEnv.command(bearer, c)
+	if status != 200 {
+		r.t.Fatalf("setup %s: %d %s", c.Op, status, rep.Error)
+	}
+	return rep
+}
+
+func (r *costRun) story(title string) string {
+	r.t.Helper()
+	return r.storyOn("delivery", title)
+}
+
+func (r *costRun) storyOn(workflow, title string) string {
+	r.t.Helper()
+	rep := r.setup(r.person, hub.Command{Op: "story.new", Story: &factory.StoryFile{Title: title, Workflow: workflow, Body: "## Intent\nA story the cost scenario drives."}})
+	id := rep.Result.Item.ID
+	r.setup(r.person, hub.Command{Op: factory.OpStoryConfirm, Item: id})
+	return id
+}
+
+var costGroups = []costGroup{(*costRun).leaseOps, (*costRun).gateOps, (*costRun).driverOps, (*costRun).trainOps, (*costRun).storyOps}
+
+func (r *costRun) applyProcess(proc kernel.Process, revision string) {
+	r.t.Helper()
+	if _, err := r.srv.Factory.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) { return proc, revision, nil }); err != nil {
+		r.t.Fatalf("policy apply %s: %v", revision, err)
+	}
+}
+
+func (r *costRun) grantOf(principal string) string {
+	r.t.Helper()
+	status, raw := r.send("GET", "/v1/grants", r.person, nil)
+	var rep hub.Reply
+	if err := json.Unmarshal(raw, &rep); status != 200 || err != nil {
+		r.t.Fatalf("list grants: %d %s", status, raw)
+	}
+	for _, g := range rep.Grants {
+		if g.Principal == principal {
+			return g.ID
+		}
+	}
+	r.t.Fatalf("no grant of %s in %s", principal, raw)
+	return ""
+}
+
+func measuredOnce(t *testing.T, m *metrics.Metrics, route string, act func() error) routeCost {
+	t.Helper()
+	before := m.Cost(route)
+	err := act()
+	waitFor(t, func() bool { return m.Cost(route).Requests > before.Requests })
+	after := m.Cost(route)
+	if after.Requests != before.Requests+1 {
+		t.Fatalf("%d requests on route %s, want 1", after.Requests-before.Requests, route)
+	}
+	if err != nil {
+		t.Errorf("AC1: %s: %v", route, err)
+	}
+	return routeCost{Status: statusOf(err), Statements: after.Statements - before.Statements, Written: after.Written - before.Written}
+}
+
+func seedHub(t *testing.T) (*env, string) {
+	t.Helper()
+	e := newEnv(t, emptyVolume(t), withDatabase(pgtest.Schema(t), func(c *server.Config) { c.LedgerAudit = "0" }))
+	t.Cleanup(func() { e.srv.Close() })
+	token, _ := blankHub(t, e)
+	return e, token
+}
+
+func seedRouteCosts(t *testing.T) map[string]routeCost {
+	t.Helper()
+	out := map[string]routeCost{}
+	e, token := seedHub(t)
+	out["POST /v1/seed/replace-blank"] = measuredOnce(t, e.srv.Metrics, "POST /v1/seed", func() error {
+		local, backup := localLedger(t)
+		_, err := e.client(token).SeedWith(t.Context(), local, "bob", hub.SeedOptions{SignIn: true, ReplaceBlank: true, Backup: backup})
+		return err
+	})
+	e, token = seedHub(t)
+	strayStory(t, e, token)
+	out["POST /v1/seed/replace-unseeded"] = measuredOnce(t, e.srv.Metrics, "POST /v1/seed", func() error {
+		_, _, err := seedUnseeded(t, e, token)
+		return err
+	})
+	return out
+}
+
+func runCostScenario(t *testing.T, adjust func(*costRun), groups []costGroup) *costRun {
 	t.Helper()
 	u, ids := leaseDatabase(t)
 	e := newEnv(t, emptyVolume(t), withDatabase(u, func(c *server.Config) { c.LedgerAudit = "0" }))
 	t.Cleanup(func() { e.srv.Close() })
 	r := &costRun{leaseEnv: leaseEnvOn(t, e, ids), measured: map[string]routeCost{}}
-	r.srv.Ledger.SetExpiryCacheAge(expiryCacheAge)
+	r.srv.Factory.EventClock = r.srv.Factory.Clock
+	r.srv.Ledger.SetExpiryClock(r.srv.Factory.Clock)
+	if adjust != nil {
+		adjust(r)
+	}
 	r.quiet = ^uint64(0)
 	for range 5 {
 		_, _, c := r.cost("GET", "/v1/whoami", r.person, nil)
@@ -169,8 +297,21 @@ func runCostScenario(t *testing.T, expiryCacheAge time.Duration) *costRun {
 	r.get("GET /v1/items/{id}", fmt.Sprintf("%s%s?at=%d", hub.ItemsPath, x, head.Sequence), r.person)
 	r.get("GET /v1/observations", hub.ObservationsPath, r.person)
 	r.get("GET /v1/grants", "/v1/grants", r.person)
+	r.get("GET /v1/info", server.InfoPath, "")
 	r.get("GET /v1/members", "/v1/members", r.person)
-	r.get("GET /v1/invitations", "/v1/invitations", r.person)
+	invite, _ := json.Marshal(hub.InviteRequest{Principal: "ada", Kind: "person", Roles: []string{"reviewer"}})
+	status, raw := r.measure("POST /v1/invitations", "POST", "/v1/invitations", r.person, invite)
+	var invited hub.Reply
+	if err := json.Unmarshal(raw, &invited); status != 200 || err != nil || invited.Invitation == nil {
+		t.Fatalf("invite ada: %d %s", status, raw)
+	}
+	if _, _, err := r.inviteLogin(ada, invited.Invitation.Code); err != nil {
+		t.Fatalf("ada redeems the invitation: %v", err)
+	}
+	if status, raw := r.measure("DELETE /v1/members/{principal}", "DELETE", "/v1/members/ada", r.person, nil); status != 200 {
+		t.Fatalf("remove ada: %d %s", status, raw)
+	}
+	r.measure("DELETE /v1/grants/{id}", "DELETE", "/v1/grants/"+r.grantOf("driver2"), r.person, nil)
 	r.get("GET /v1/events", "/v1/events?after=0", r.person)
 	r.get("GET /v1/events?wait", fmt.Sprintf("/v1/events?after=%d&wait=1s", head.Sequence), r.person)
 	blob := []byte("the hub records every act as an event")
@@ -178,16 +319,15 @@ func runCostScenario(t *testing.T, expiryCacheAge time.Duration) *costRun {
 	digest := "sha256:" + hex.EncodeToString(sum[:])
 	r.measure("PUT /v1/blobs/{digest}", "PUT", "/v1/blobs/"+digest, r.person, blob)
 	r.get("GET /v1/blobs/{digest}", "/v1/blobs/"+digest, r.person)
-	r.measure("POST /v1/seed/replace-blank", "POST", hub.ReplaceBlankPath+head.HubID, r.person, []byte("{}"))
-	r.measure("POST /v1/seed/replace-unseeded", "POST", hub.ReplaceUnseededPath+head.HubID, r.person, []byte("{}"))
 
-	status, rep := r.command(r.driver, hub.Command{Op: factory.OpDriverClaim, Driver: &factory.DriverClaim{Host: "nuc-driver", Version: "test"}})
+	var rep hub.Reply
+	status, rep = r.command(r.driver, hub.Command{Op: factory.OpDriverClaim, Driver: &factory.DriverClaim{Host: "nuc-driver", Version: "test"}})
 	if status != 200 || rep.Result == nil || rep.Result.DriverLease == nil {
 		t.Fatalf("driver.claim: %d %s", status, rep.Error)
 	}
 	driverEpoch := rep.Result.DriverLease.Epoch
 	r.command(r.driver, hub.Command{Op: factory.OpDriverRenew, Epoch: driverEpoch, Driver: &factory.DriverClaim{Host: "nuc-driver", Version: "test"}})
-	parallel := 2
+	parallel := 20
 	r.command(r.driver, hub.Command{Op: factory.OpDriverReport, Epoch: driverEpoch, Driver: &factory.DriverClaim{Host: "nuc-driver", Version: "test", Ready: true, MaxParallel: &parallel}})
 	status, rep = r.command(r.driver, hub.Command{Op: factory.OpClaim, Item: x, For: "claude", DriverEpoch: driverEpoch})
 	if status != 200 || rep.Result == nil || rep.Result.Item == nil || rep.Result.Item.Lease == nil {
@@ -210,21 +350,22 @@ func runCostScenario(t *testing.T, expiryCacheAge time.Duration) *costRun {
 	r.command(r.person, hub.Command{Op: factory.OpStoryTag, Item: y, Add: []string{"measured"}})
 	r.command(r.person, hub.Command{Op: factory.OpPrioritySet, Tag: "measured", Level: "urgent"})
 	r.command(r.person, hub.Command{Op: factory.OpPriorityClear, Tag: "measured"})
+	r.command(r.person, hub.Command{Op: factory.OpPark, Item: y, Evidence: "parked while the cost is measured"})
+	r.command(r.person, hub.Command{Op: factory.OpUnpark, Item: y, Evidence: "unparked while the cost is measured"})
+	r.command(r.person, hub.Command{Op: "replica.diverged", Evidence: `{"local":{"hub":"hub_1","head":{"seq":7,"hash":"sha256:0"}},"remote":{"hub":"hub_1","head":{"seq":9,"hash":"sha256:1"}},"archive":"/var/lib/satelle/diverged-7","outbox":"sha256:2"}`})
 
-	last := []string{factory.OpRelease, factory.OpDriverRelease, hub.OpHubRetire}
-	for _, op := range hub.Accepted() {
-		if _, done := r.measured["POST /v1/command "+op]; done || slices.Contains(last, op) {
-			continue
-		}
-		if slices.Contains(hub.DriverOps, op) {
-			r.command(r.driver, hub.Command{Op: op, Item: y, DriverEpoch: driverEpoch})
-			continue
-		}
-		r.command(r.person, hub.Command{Op: op, Item: y})
+	r.driverEpoch, r.epoch, r.agent = driverEpoch, epoch, agent
+	for _, group := range groups {
+		group(r)
 	}
 	r.command(r.driver, hub.Command{Op: factory.OpRelease, Item: x, Epoch: epoch, DriverEpoch: driverEpoch})
 	r.command(r.driver, hub.Command{Op: factory.OpDriverRelease, Epoch: driverEpoch, Driver: &factory.DriverClaim{Host: "nuc-driver", Version: "test"}})
-	r.command(r.person, hub.Command{Op: hub.OpHubRetire})
+	settled, err := r.srv.Factory.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seeded := hub.At(settled)
+	r.command(r.person, hub.Command{Op: hub.OpHubRetire, Seeded: &seeded, Host: "nuc-restore"})
 	return r
 }
 
@@ -274,14 +415,15 @@ func overBudget(budget costBudget, measured map[string]routeCost) []string {
 }
 
 func TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget(t *testing.T) {
-	r := runCostScenario(t, time.Hour)
+	r := runCostScenario(t, nil, costGroups)
+	maps.Copy(r.measured, seedRouteCosts(t))
 	for _, op := range hub.Accepted() {
 		if _, ok := r.measured["POST /v1/command "+op]; !ok {
 			t.Errorf("AC1: command op %s was not measured", op)
 		}
 	}
-	if *recordCostBudget {
-		b := costBudget{About: "The Postgres statements and the bytes of INSERT, UPDATE and DELETE arguments of one request on each hub route and command op, from TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget on a hub whose ledger is in Postgres; status is the answer the scenario gets. written carries " + strconv.Itoa(costWrittenSlack) + " bytes over the recorded run, for timestamps whose trailing zeros are trimmed. Record it again with -record-cost-budget only when a story accepts a higher cost.", Routes: map[string]routeCost{}}
+	if *recordCostBudget && !t.Failed() {
+		b := costBudget{About: "The Postgres statements and the argument bytes of the INSERT, UPDATE, DELETE, MERGE and COPY statements of one request on each hub route and command op, from TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget on a hub whose ledger is in Postgres; status is the answer the scenario gets. written carries " + strconv.Itoa(costWrittenSlack) + " bytes over the recorded run, for timestamps whose trailing zeros are trimmed. Record it again with -record-cost-budget only when a story accepts a higher cost.", Routes: map[string]routeCost{}}
 		for name, c := range r.measured {
 			if c.Written > 0 {
 				c.Written += costWrittenSlack
@@ -304,7 +446,10 @@ func TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget(t *testing.T) 
 }
 
 func TestAC4TheBudgetFailsWithTwoPointTwoPointOneNinetyFoursPerRequestExpiryRead(t *testing.T) {
-	r := runCostScenario(t, 0)
+	r := runCostScenario(t, func(r *costRun) {
+		var reads atomic.Int64
+		r.srv.Ledger.SetExpiryClock(func() time.Time { return time.Unix(0, 0).Add(time.Duration(reads.Add(1)) * time.Hour) })
+	}, costGroups)
 	breaches := overBudget(loadCostBudget(t), r.measured)
 	var statements []string
 	for _, b := range breaches {

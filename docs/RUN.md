@@ -210,9 +210,16 @@ It runs:
 - `TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget`
   (`server/cost_test.go`): a hub whose ledger is in Postgres answers one
   request on each `/v1` route and one command of each op `hub.Accepted`
-  lists, a driver and an agent on a lease included. The server's pgx
+  lists, a driver and an agent on a lease included. Every command op is
+  sent on its success path, with the items, leases, gates, trains and
+  pending applies it needs set up first, and must answer 200: a command
+  the hub refuses commits nothing and would guard nothing. The seed routes
+  are measured on a blank and on an unseeded hub of their own. The hub's
+  clock stands still, so the lease expiries are read from Postgres once
+  and then served from the cache for the whole run. The server's pgx
   tracer counts the statements each request sends and the argument bytes
-  of its INSERT, UPDATE and DELETE statements
+  of its INSERT, UPDATE, DELETE, MERGE and COPY statements, and of a WITH
+  statement holding one, whatever whitespace follows the verb
   (`satelle_postgres_statements_total` and
   `satelle_postgres_written_bytes_total` by route on `/metrics`). Each
   must stay within `server/testdata/cost-budget.json` and answer the status
@@ -221,7 +228,8 @@ It runs:
   `go test ./server -run '^TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget$' -record-cost-budget`.
 - `TestAC4TheBudgetFailsWithTwoPointTwoPointOneNinetyFoursPerRequestExpiryRead`:
   the same requests with the lease expiries read from Postgres on every
-  request, as 2.2.194 did, go over the budget.
+  request, as 2.2.194 did, go over the budget: the expiry cache's clock
+  moves an hour on every read, so the cache never serves a request.
 - `TestAC2TheSameCommandsWriteTheSameBytesAt500And20000Items`, and under
   the `perf` tag `TestAC2TheSameCommandsCostTheSameCPUAt500And20000Items`
   and `TestAC2TheSameCommandsWriteTheSameWALAt500And20000Items`

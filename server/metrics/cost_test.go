@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func TestAC1OnlyTheArgumentsOfWritingStatementsCountAsWritten(t *testing.T) {
+func TestAC1OnlyTheArgumentsOfWritingStatementsCountAsWrittenWhateverWhitespaceFollowsTheVerb(t *testing.T) {
 	state := json.RawMessage(`{"id":"sto_1"}`)
 	for _, c := range []struct {
 		sql  string
@@ -27,6 +27,14 @@ func TestAC1OnlyTheArgumentsOfWritingStatementsCountAsWritten(t *testing.T) {
 		{"WITH moved AS (UPDATE hub_heads SET seq = $1 RETURNING seq) SELECT seq FROM moved", []any{uint64(3), true, time.Unix(0, 0)}, 8 + 1 + 8},
 		{"WITH heads AS (SELECT seq FROM hub_heads) SELECT seq FROM heads", []any{"fac_1"}, 0},
 		{"begin", nil, 0},
+		{"INSERT\tINTO hub_events (factory) VALUES ($1)", []any{"fac_1"}, 5},
+		{"\n\t\tUPDATE\n\t\thub_items SET body = $2 WHERE factory = $1", []any{"fac_1", state}, 5 + int64(len(state))},
+		{"DELETE\nFROM hub_lease_expiries WHERE factory = $1", []any{"fac_1"}, 5},
+		{"MERGE\r\nINTO hub_items USING hub_heads ON true WHEN MATCHED THEN DO NOTHING", []any{"fac_1"}, 5},
+		{"COPY\thub_events FROM STDIN", []any{"fac_1"}, 5},
+		{"WITH\nmoved AS (\n\tINSERT\tINTO hub_heads (seq) VALUES ($1) RETURNING seq) SELECT seq FROM moved", []any{uint64(3)}, 8},
+		{"WITH moved AS(DELETE\nFROM hub_heads RETURNING seq) SELECT seq FROM moved", []any{"fac_1"}, 5},
+		{"WITH\theads AS (SELECT updated_at FROM hub_heads) SELECT inserted FROM heads", []any{"fac_1"}, 0},
 	} {
 		if got := Written(c.sql, c.args); got != c.want {
 			t.Errorf("AC1: %q with %v wrote %d bytes, want %d", c.sql, c.args, got, c.want)
