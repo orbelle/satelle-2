@@ -213,8 +213,26 @@ func (s *State) renewInPlace(row Expiry) bool {
 	if s.renewing == nil {
 		return false
 	}
+	s.dropRenewal(row.Subject)
 	*s.renewing = append(*s.renewing, row)
 	return true
+}
+
+func (s *State) dropRenewal(subject string) {
+	if s.renewing != nil {
+		*s.renewing = slices.DeleteFunc(*s.renewing, func(row Expiry) bool { return row.Subject == subject })
+	}
+}
+
+func (s *State) reportOf(host string) *DriverReport {
+	if s.renewing != nil {
+		for _, row := range slices.Backward(*s.renewing) {
+			if row.Subject == HostReportSubject+host && row.Host != nil {
+				return row.Host
+			}
+		}
+	}
+	return s.Drivers[host]
 }
 
 func withExpiries(store LedgerStore, s *State) (*State, error) {

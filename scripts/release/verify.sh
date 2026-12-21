@@ -10,7 +10,7 @@ ATTEMPTS=${RELEASE_VERIFY_ATTEMPTS:-30}
 INTERVAL=${RELEASE_VERIFY_INTERVAL:-10}
 scratch
 
-services=$(record_value '.services[] | .app + " " + .url') || refuse "reading the release record" "$BOTH" "$DIR/$RECORD names no service"
+services=$(record_value '.images[] | .app + " " + .url') || refuse "reading the release record" "$BOTH" "$DIR/$RECORD names no service"
 printf '%s\n' "$services" >"$SCRATCH/services"
 while read -r app url; do
 	n=0

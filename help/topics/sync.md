@@ -135,7 +135,12 @@ when it answers. A session whose cached lease expiry passes during the outage is
 expiry and its worktree kept; when the hub answers its unpushed commits are kept as orphan/<id>-<epoch> and named in
 the next dispatch's context. Gate results finished during the outage are sent when it answers and accepted only if
 the driver epoch and the item's presentation are unchanged; otherwise they are discarded and the gate runs again.
-Hook observations go to the outbox and the next command flushes them, recorded as late, in batches of up to 500 (observe.batch, command set 4; one at a time to an older hub). A 401 refreshes the
+Hook observations and the driver's host reports go to the outbox on disk, and the host sends them at most once per
+interval (30s) as one batch of up to 500 in the order they were made: host.batch (command set 8) when it holds a host
+report, observe.batch (command set 4) when it holds only observations, one at a time to an older hub. An unchanged
+host report is buffered once per report interval. A batch the hub did not answer stays on disk and is sent again
+when it answers; the hub applies an observation once by its ID and a host report once by its sequence. A lease
+renewal and every other command fenced on an epoch is sent at once, never held for the batch. A 401 refreshes the
 credential once and retries; a 403 to the serve's own read stops serve (its role or grant was revoked); a 409 fenced
 on a driver-lease command makes it a standby. Reads pull on demand when the replica is older than 2s.
 

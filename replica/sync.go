@@ -496,7 +496,7 @@ func (s *Store) await(ctx context.Context) (bool, error) {
 	if r.quarantined() {
 		return false, ErrQuarantined
 	}
-	if r.hasOutbox() {
+	if r.flushes() {
 		before, _ := r.position()
 		if err := s.Sync(ctx, false); err != nil {
 			return false, err

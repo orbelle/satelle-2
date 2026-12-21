@@ -44,7 +44,7 @@ func TestAC5HelpReleaseSaysGitHubRunsNoTestsAndAPushToMainSwapsTheImagesInBefore
 		"No test run uses the race detector",
 		"GitHub runs no tests: tests run in the factory's stations",
 		"The satelle repository's release train runs its scripts/release/ commands on a factory host for the landed commit, in this order",
-		"writes a release record (satelle-2-release.json) naming the commit, the version and each image's digest, and builds no CLI binary",
+		"writes a release record (release.json) naming the commit, the version vX.Y.Z and each image's kind (server or site), digest, archive and sha256, the record satelle-2-infra reads to deploy the release, and builds no CLI binary",
 		"tag.sh pushes the tag vVERSION at the commit",
 		"the GitHub release vVERSION carries every CLI binary and SHA256SUMS",
 		"The satelle repository runs no fly or flyctl command: satelle-2-infra owns every change to Fly",

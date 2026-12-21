@@ -10,7 +10,7 @@ REMOTE=${RELEASE_REMOTE:-origin}
 BOTH="$SERVER_APP and $SITE_APP"
 MAIN=${RELEASE_MAIN:-refs/remotes/origin/main}
 GH_REPO=${GH_REPO:-orbelle/satelle-2}
-RECORD=satelle-2-release.json
+RECORD=release.json
 SCRATCH=''
 
 fail() {
@@ -74,6 +74,6 @@ record_value() {
 require_record() {
 	[ -f "$DIR/$RECORD" ] || refuse "reading the release record" "$BOTH" "$DIR/$RECORD is missing: run scripts/release/build.sh $COMMIT first"
 	[ "$(record_value .commit || true)" = "$COMMIT" ] || refuse "reading the release record" "$BOTH" "$DIR/$RECORD is not the build of $COMMIT"
-	VERSION=$(record_value .version) || refuse "reading the release record" "$BOTH" "$DIR/$RECORD names no version"
-	TAG=v$VERSION
+	TAG=$(record_value .version) || refuse "reading the release record" "$BOTH" "$DIR/$RECORD names no version"
+	printf '%s\n' "$TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || refuse "reading the release record" "$BOTH" "$DIR/$RECORD names version $TAG, not vX.Y.Z"
 }

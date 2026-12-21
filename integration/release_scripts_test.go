@@ -416,25 +416,33 @@ func requireOneLineFailure(t *testing.T, ac string, r releaseRun, wants ...strin
 }
 
 type releaseRecord struct {
-	Commit   string   `json:"commit"`
-	Version  string   `json:"version"`
-	Tag      string   `json:"tag"`
-	CLI      []string `json:"cli"`
-	Services []struct {
-		App    string `json:"app"`
-		URL    string `json:"url"`
-		Image  string `json:"image"`
-		Digest string `json:"digest"`
-	} `json:"services"`
+	Commit  string   `json:"commit"`
+	Version string   `json:"version"`
+	CLI     []string `json:"cli"`
+	Images  []struct {
+		Kind    string `json:"kind"`
+		App     string `json:"app"`
+		URL     string `json:"url"`
+		Image   string `json:"image"`
+		Digest  string `json:"digest"`
+		Archive string `json:"archive"`
+		SHA256  string `json:"sha256"`
+	} `json:"images"`
 }
 
 func (x *trainHost) record() releaseRecord {
 	x.t.Helper()
 	var r releaseRecord
-	if err := json.Unmarshal(readBytes(x.t, filepath.Join(x.dir, "satelle-2-release.json")), &r); err != nil {
+	if err := json.Unmarshal(readBytes(x.t, filepath.Join(x.dir, "release.json")), &r); err != nil {
 		x.t.Fatalf("the release record is not JSON: %v", err)
 	}
 	return r
+}
+
+func fileSHA256(t *testing.T, path string) string {
+	t.Helper()
+	sum := sha256.Sum256(readBytes(t, path))
+	return hex.EncodeToString(sum[:])
 }
 
 func requireAbsent(t *testing.T, ac, path string) {
@@ -453,21 +461,26 @@ func TestSto_6eb5ac00AC1BuildBuildsTheServiceImagesOnceAndRecordsEachDigestAndNo
 		t.Errorf("AC1: build ran\n%s\nwant the version, the asset names, then each image built and pushed once", got)
 	}
 	rec := x.record()
-	if rec.Commit != x.commit || rec.Version != "2.2.7" || rec.Tag != "v2.2.7" {
-		t.Errorf("AC1: the record names commit %q, version %q and tag %q", rec.Commit, rec.Version, rec.Tag)
+	if rec.Commit != x.commit || rec.Version != "v2.2.7" {
+		t.Errorf("AC1: the record names commit %q and version %q", rec.Commit, rec.Version)
 	}
 	if strings.Join(rec.CLI, " ") != "satelle-linux-amd64 satelle-darwin-arm64 install.sh SHA256SUMS" {
 		t.Errorf("AC1: the record names CLI assets %q", rec.CLI)
 	}
-	if len(rec.Services) != 2 {
-		t.Fatalf("AC1: the record names %d services", len(rec.Services))
+	if len(rec.Images) != 2 {
+		t.Fatalf("AC1: the record names %d images", len(rec.Images))
 	}
+	written := map[string]bool{"release.json": true}
 	for i, app := range []string{"satelle-2-server", "satelle-2-site"} {
-		svc := rec.Services[i]
+		svc := rec.Images[i]
 		pushed := x.registry.tag(app, x.commit)
-		if svc.App != app || svc.URL != x.urls[app] || svc.Image != x.regAddr+"/"+app || pushed == "" || svc.Digest != pushed {
+		if svc.Kind != []string{"server", "site"}[i] || svc.App != app || svc.URL != x.urls[app] || svc.Image != x.regAddr+"/"+app || pushed == "" || svc.Digest != pushed {
 			t.Errorf("AC1: the record's %s entry is %+v; the registry holds %s:%s at %q", app, svc, app, x.commit, pushed)
 		}
+		if svc.Archive != app+"-"+x.commit+".oci.tar" || fileSHA256(t, filepath.Join(x.dir, svc.Archive)) != svc.SHA256 {
+			t.Errorf("AC1: the record names the %s archive %q with sha256 %q", app, svc.Archive, svc.SHA256)
+		}
+		written[svc.Archive] = true
 		out, err := dockerCommand("image", "inspect", "--format", "{{index .Config.Labels \"version\"}} {{index .Config.Labels \"commit\"}}", x.regAddr+"/"+app+":"+x.commit).Output()
 		if err != nil {
 			t.Fatalf("AC1: docker image inspect %s: %v", app, err)
@@ -481,8 +494,8 @@ func TestSto_6eb5ac00AC1BuildBuildsTheServiceImagesOnceAndRecordsEachDigestAndNo
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if e.Name() != "satelle-2-release.json" {
-			t.Errorf("AC1: the build wrote %s beside the release record; it builds no CLI binary", e.Name())
+		if !written[e.Name()] {
+			t.Errorf("AC1: the build wrote %s beside the release record and the image archives; it builds no CLI binary", e.Name())
 		}
 	}
 	x.resetCalls()
@@ -556,12 +569,12 @@ func TestSto_6eb5ac00AC3VerifyChecksEachServiceAndTheCLIRelease(t *testing.T) {
 		requireAbsent(t, "AC3 "+c.name, filepath.Join(x.dir, "verified"))
 	}
 	x.server.set(200, x.commit)
-	path := filepath.Join(x.dir, "satelle-2-release.json")
+	path := filepath.Join(x.dir, "release.json")
 	var raw map[string]any
 	if err := json.Unmarshal(readBytes(t, path), &raw); err != nil {
 		t.Fatal(err)
 	}
-	raw["services"].([]any)[1].(map[string]any)["url"] = "http://127.0.0.1:1"
+	raw["images"].([]any)[1].(map[string]any)["url"] = "http://127.0.0.1:1"
 	body, _ := json.Marshal(raw)
 	writeFile(t, path, string(body))
 	r := x.run("verify", all)
@@ -596,7 +609,7 @@ func TestSto_6eb5ac00AC5TheTrainOrderBuildTagVerifyAndEveryRefusal(t *testing.T)
 			t.Errorf("AC5: a refused command ran %q", call)
 		}
 	}
-	requireAbsent(t, "AC5 refusals", filepath.Join(x.dir, "satelle-2-release.json"))
+	requireAbsent(t, "AC5 refusals", filepath.Join(x.dir, "release.json"))
 	if len(x.registry.tags) != 0 {
 		t.Errorf("AC5: a refused build pushed %v", x.registry.tags)
 	}
@@ -605,7 +618,7 @@ func TestSto_6eb5ac00AC5TheTrainOrderBuildTagVerifyAndEveryRefusal(t *testing.T)
 	broken := x.commitAll("a site image that does not build")
 	r = x.runCommit("build", broken)
 	requireOneLineFailure(t, "AC5 a site image that does not build", r, "release build", "building the site image", "satelle-2-site")
-	requireAbsent(t, "AC5 a failed image build", filepath.Join(x.dir, "satelle-2-release.json"))
+	requireAbsent(t, "AC5 a failed image build", filepath.Join(x.dir, "release.json"))
 	r = x.runCommit("tag", broken)
 	requireOneLineFailure(t, "AC5 tag of a failed build", r, "release tag", "reading the release record")
 
@@ -625,7 +638,7 @@ func TestSto_6eb5ac00AC5TheTrainOrderBuildTagVerifyAndEveryRefusal(t *testing.T)
 	x.resetCalls()
 	x.server.set(200, x.commit)
 	x.site.set(200, x.commit)
-	if err := os.Remove(filepath.Join(x.dir, "satelle-2-release.json")); err != nil {
+	if err := os.Remove(filepath.Join(x.dir, "release.json")); err != nil {
 		t.Fatal(err)
 	}
 	for _, step := range []string{"build", "tag", "verify"} {
@@ -638,7 +651,7 @@ func TestSto_6eb5ac00AC5TheTrainOrderBuildTagVerifyAndEveryRefusal(t *testing.T)
 		t.Errorf("AC5: the train ran\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	rec := x.record()
-	if rec.Commit != x.commit || rec.Tag != "v2.2.7" || len(rec.Services) != 2 || rec.Services[0].Digest != x.registry.tag("satelle-2-server", x.commit) || rec.Services[1].Digest != x.registry.tag("satelle-2-site", x.commit) {
+	if rec.Commit != x.commit || rec.Version != "v2.2.7" || len(rec.Images) != 2 || rec.Images[0].Digest != x.registry.tag("satelle-2-server", x.commit) || rec.Images[1].Digest != x.registry.tag("satelle-2-site", x.commit) {
 		t.Errorf("AC5: the release record is %+v", rec)
 	}
 	if got := x.remoteTag("v2.2.7"); got != x.commit {
@@ -681,7 +694,7 @@ func scannedForFly(rel string) bool {
 	switch {
 	case strings.HasSuffix(rel, "_test.go"), strings.HasSuffix(rel, ".md"):
 		return false
-	case strings.HasPrefix(rel, "policy/packs/"):
+	case strings.HasPrefix(rel, "policy/packs/"), strings.HasPrefix(rel, "integration/testdata/satelle-2-infra/"):
 		return false
 	}
 	return true

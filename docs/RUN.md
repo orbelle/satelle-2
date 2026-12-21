@@ -107,11 +107,17 @@ against a local registry and stub git, gh and services.
    `satelle-server.Dockerfile` and `satelle-site.Dockerfile` once each at
    the commit, with `VERSION` and `COMMIT` stamped, as
    `$RELEASE_REGISTRY/satelle-2-server:<commit>` and
-   `$RELEASE_REGISTRY/satelle-2-site:<commit>`, pushes each and writes the
-   release record `satelle-2-release.json`, naming the commit, the version,
-   the tag, the CLI assets the release must carry (`go run ./cmd/dist
-   -assets`) and, for each service, its app, its URL, its image and the
-   pushed digest. It builds no CLI binary.
+   `$RELEASE_REGISTRY/satelle-2-site:<commit>`, pushes each, saves each with
+   `docker save` as an OCI image layout archive,
+   `satelle-2-server-<commit>.oci.tar` and `satelle-2-site-<commit>.oci.tar`,
+   and writes the release record `release.json` beside them: the record
+   satelle-2-infra's `scripts/release-deploy.sh` reads. It names the commit
+   (40 hex), the version `vX.Y.Z`, the CLI assets the release must carry
+   (`go run ./cmd/dist -assets`) and, for each image, its kind (`server` or
+   `site`), app, service URL, image, pushed digest, archive and the
+   archive's sha256. `integration/release_record_contract_test.go` runs a
+   pinned copy of `release-deploy.sh --dry-run` against a record `build.sh`
+   wrote. It builds no CLI binary.
 2. `scripts/release/tag.sh COMMIT` reads the release record, refuses a
    commit that is not on main and a tag `vVERSION` that `$RELEASE_REMOTE`
    (default `origin`) already holds at another commit, and pushes the tag at
@@ -128,8 +134,9 @@ against a local registry and stub git, gh and services.
    `$RELEASE_VERIFY_INTERVAL`, default 10 seconds) and fails naming the
    service or the missing asset.
 
-satelle-2-infra deploys each service from the release record's digest
-between `tag.sh` and `verify.sh`; satelle-2 takes no part in it.
+satelle-2-infra deploys each service from the release record and the
+archives beside it between `tag.sh` and `verify.sh`; satelle-2 takes no part
+in it.
 
 `make dist-release` builds the same assets locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform); it never

@@ -118,9 +118,13 @@ release-services train runs `scripts/release/` on a factory host for the
 landed commit (docs/RUN.md, Publish a release): `build.sh` builds
 `satelle-server.Dockerfile` and `satelle-site.Dockerfile` once each at the
 commit and pushes them as `$RELEASE_REGISTRY/satelle-2-server:<commit>` and
-`$RELEASE_REGISTRY/satelle-2-site:<commit>`, writing the release record
-`satelle-2-release.json`, which names the commit, the version, each
-service's URL and each image's digest; `tag.sh` pushes the tag `vVERSION`;
+`$RELEASE_REGISTRY/satelle-2-site:<commit>`, saves each as an OCI image
+layout archive and writes the release record `release.json`, which names the
+commit, the version `vX.Y.Z` and, per image, its kind (`server` or `site`),
+service URL, digest, archive and sha256: the record satelle-2-infra's
+`scripts/release-deploy.sh` reads, which
+`integration/release_record_contract_test.go` proves against a pinned copy;
+`tag.sh` pushes the tag `vVERSION`;
 and `verify.sh` checks each service's `/healthz` names the commit and the
 GitHub release carries every CLI asset. satelle-2 runs no `fly` or `flyctl`
 command, pushes nothing to `registry.fly.io` and never reads `FLY_API_TOKEN`:

@@ -177,8 +177,9 @@ No test run uses the race detector. The satelle repository's GitHub runs no test
 stations, and its release train's integration-tests station runs the integration gate before a candidate lands. The
 satelle repository's release train runs its scripts/release/ commands on a factory host for the landed commit, in this
 order: build.sh builds the server and site images once at the commit with VERSION and COMMIT stamped, pushes them to
-RELEASE_REGISTRY and writes a release record (satelle-2-release.json) naming the commit, the version and each image's
-digest, and builds no CLI binary; tag.sh pushes the tag vVERSION at the commit; verify.sh checks that each service the
+RELEASE_REGISTRY, saves each as an OCI archive and writes a release record (release.json) naming the commit, the
+version vX.Y.Z and each image's kind (server or site), digest, archive and sha256, the record satelle-2-infra reads to
+deploy the release, and builds no CLI binary; tag.sh pushes the tag vVERSION at the commit; verify.sh checks that each service the
 record names answers /healthz 200 naming the commit, and that the GitHub release vVERSION carries every CLI binary and
 SHA256SUMS. The tag starts the repository's one GitHub workflow, cli-release.yml, which builds the CLI binaries with
 SHA256SUMS and publishes the GitHub release; it runs no test, builds no image, pushes to no registry and deploys

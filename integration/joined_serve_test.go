@@ -287,6 +287,7 @@ func (j *joinedHub) machine(t *testing.T, name string) *machine {
 		t.Fatal(err)
 	}
 	m.store.Origin, m.store.Clock = factory.Origin{Host: name}, j.now
+	m.store.SetBatchEvery(time.Nanosecond)
 	m.d = j.driverOn(m)
 	t.Cleanup(func() { m.d.Stop(time.Minute) })
 	return m
@@ -304,6 +305,9 @@ func (m *machine) sweep(t *testing.T, ctx context.Context) {
 	}
 	if err := m.d.Sweep(ctx); err != nil && ctx.Err() == nil {
 		t.Fatalf("%s: sweep: %v\n%s", m.name, err, m.log.String())
+	}
+	if err := m.store.Sync(ctx, false); err != nil && ctx.Err() == nil {
+		t.Fatalf("%s: sync after the sweep: %v\n%s", m.name, err, m.log.String())
 	}
 }
 
