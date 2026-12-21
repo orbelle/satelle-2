@@ -307,15 +307,18 @@ func ledgerCounts(store *ledgerpg.Store, f *factory.Factory) func() metrics.Ledg
 	}
 }
 
+// followPoll is how often follow looks without a notice, should one be
+// lost.
+const followPoll = time.Minute
+
 // follow keeps every factory this process serves on the ledger other
 // machines change (sto_c1a132a7, Fable N1). While the process awaits its
-// owner it adopts the factory another machine creates. Each factory's store
-// then follows its own id: when a seed through another machine archives it,
-// the default factory's store rebinds to the seed's factory and drops what
-// it cached; another factory's entry is dropped, so the next request that
-// names it, by the seed's id or its slug, builds the seed's factory anew.
-// It acts on the notice of any factory's first append, with a 5 s poll
-// behind it should a notice be lost.
+// owner it adopts the factory another machine creates. When a seed through
+// another machine archives the default factory, its store rebinds to the
+// seed's factory and drops what it cached; another loaded factory that is
+// archived is dropped, so the next request that names it builds whatever
+// the database then holds. It acts on the notice of any factory's first
+// append, with a poll once a minute behind it should a notice be lost.
 func (s *factorySet) follow(claim *hub.Claim, srv *Server) {
 	stop := make(chan struct{})
 	srv.closers = append(srv.closers, func() { close(stop) })
@@ -339,47 +342,53 @@ func (s *factorySet) follow(claim *hub.Claim, srv *Server) {
 						s.logger.Printf("factories: cannot list them again after a seed: %v", err)
 					}
 				}
-				s.rebindBuilt()
+				s.dropArchived()
 			}
 			select {
 			case <-stop:
 				return
 			case <-created:
-			case <-time.After(5 * time.Second):
+			case <-time.After(followPoll):
 			}
 		}
 	}()
 }
 
-// rebindBuilt drops each loaded factory a seed has replaced.
-func (s *factorySet) rebindBuilt() {
+// dropArchived removes each loaded factory, other than the default, that
+// the database has archived.
+func (s *factorySet) dropArchived() {
 	s.mu.Lock()
-	built := make([]*served, 0, len(s.built))
-	for _, sv := range s.built {
-		if sv.ready.Load() && sv.store != nil {
-			built = append(built, sv)
+	ids := make([]string, 0, len(s.built))
+	for id, sv := range s.built {
+		if sv.ready.Load() {
+			ids = append(ids, id)
 		}
 	}
 	s.mu.Unlock()
-	for _, sv := range built {
-		moved, err := sv.store.Rebind()
-		if err != nil {
-			s.logger.Printf("factory %s: cannot check whether a seed replaced it: %v", sv.id, err)
-			continue
-		}
-		if !moved {
-			continue
-		}
-		s.mu.Lock()
-		if s.built[sv.id] == sv {
-			delete(s.built, sv.id)
-		}
-		s.mu.Unlock()
-		if err := s.relist(); err != nil {
-			s.logger.Printf("factories: cannot list them again after a seed: %v", err)
-		}
-		s.metrics.ForgetLedger(sv.id)
-		s.logger.Printf("factory %s was replaced by a seed through another machine: %s is served from its next request", sv.id, sv.store.ID())
+	if len(ids) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	archived, err := s.db.Archived(ctx, ids)
+	if err != nil {
+		s.logger.Printf("factories: cannot check which are archived: %v", err)
+		return
+	}
+	if len(archived) == 0 {
+		return
+	}
+	s.mu.Lock()
+	for _, id := range archived {
+		delete(s.built, id)
+	}
+	s.mu.Unlock()
+	for _, id := range archived {
+		s.metrics.ForgetLedger(id)
+		s.logger.Printf("factory %s was archived through another machine: no longer served here", id)
+	}
+	if err := s.relist(); err != nil {
+		s.logger.Printf("factories: cannot list them again after an archive: %v", err)
 	}
 }
 

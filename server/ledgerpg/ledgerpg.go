@@ -398,11 +398,14 @@ func (s *Store) Rebind() (bool, error) {
 	return true, nil
 }
 
-// replacement is the live factory a seed put in archived's place, following
-// a seed that was itself replaced; "" when none is recorded.
+// replacement is the factory a seed put in archived's place, following a
+// seed that was itself replaced; "" when none is recorded. When several
+// seeds name the same factory (none should), the newest wins: the latest
+// created factory, then the greatest hub ID, so every machine picks the
+// same one.
 func (db *DB) replacement(c context.Context, archived string) (string, error) {
 	for range 8 {
-		rows, err := db.pool.Query(c, `SELECT e.factory, f.archived, e.event FROM hub_events e JOIN hub_factories f USING (factory) WHERE e.operation = $1`, factory.OpHubSeeded)
+		rows, err := db.pool.Query(c, `SELECT e.factory, f.archived, e.event FROM hub_events e JOIN hub_factories f USING (factory) WHERE e.operation = $1 ORDER BY f.created DESC, e.factory DESC`, factory.OpHubSeeded)
 		if err != nil {
 			return "", err
 		}
@@ -417,7 +420,7 @@ func (db *DB) replacement(c context.Context, archived string) (string, error) {
 			}
 			var e factory.Event
 			var named factory.Seeded
-			if json.Unmarshal(raw, &e) != nil || json.Unmarshal([]byte(e.Evidence), &named) != nil || named.Hub != archived {
+			if next != "" || json.Unmarshal(raw, &e) != nil || json.Unmarshal([]byte(e.Evidence), &named) != nil || named.Hub != archived {
 				continue
 			}
 			next, gone = id, old
@@ -429,6 +432,15 @@ func (db *DB) replacement(c context.Context, archived string) (string, error) {
 		archived = next
 	}
 	return "", fmt.Errorf("factory %s: more than 8 seeds replaced one another", archived)
+}
+
+// Archived is which of ids the database has archived (a seed replaced it).
+func (db *DB) Archived(ctx context.Context, ids []string) ([]string, error) {
+	rows, err := db.pool.Query(ctx, `SELECT factory FROM hub_factories WHERE archived AND factory = ANY($1) ORDER BY factory`, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // OnlyFactory makes the store's genesis refuse a database that already
