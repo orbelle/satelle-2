@@ -667,10 +667,6 @@ func claudeShim(t *testing.T, repo, event string) string {
 	return cfg.Hooks[event][0].Hooks[0].Command
 }
 
-// AC1: the release workflow runs only when dispatched (a push to main
-// publishes nothing), only on a commit of main, runs no test suite, builds
-// with the release build (which checks .version and its tag first, AC2) and
-// publishes the tag and release with every built asset.
 func TestReleaseWorkflow(t *testing.T) {
 	raw := string(readBytes(t, filepath.Join(repoRoot(t), ".github", "workflows", "release.yml")))
 	wf := executableYAML(raw)
@@ -688,10 +684,10 @@ func TestReleaseWorkflow(t *testing.T) {
 			inOn = false
 		}
 	}
-	if strings.Join(triggers, " ") != "workflow_dispatch:" {
-		t.Fatalf("AC1: the workflow triggers on %v, want workflow_dispatch only", triggers)
+	if strings.Join(triggers, " ") != "push: workflow_dispatch:" {
+		t.Fatalf("AC2 (sto_87f192c7): the workflow triggers on %v, want a push to main and workflow_dispatch", triggers)
 	}
-	for _, banned := range []string{"-race", "make test", "make check", "check-goals", "push:", "pull_request", "schedule:"} {
+	for _, banned := range []string{"-race", "make test", "make check", "check-goals", "go test", "go vet", "pull_request", "schedule:"} {
 		if strings.Contains(wf, banned) {
 			t.Errorf("AC1: the workflow contains %q", banned)
 		}
@@ -700,7 +696,8 @@ func TestReleaseWorkflow(t *testing.T) {
 		`git merge-base --is-ancestor "$COMMIT" origin/main`,
 		"go run ./cmd/dist -release -main refs/remotes/origin/main -out dist-release",
 		"sha256sum -c SHA256SUMS",
-		`gh release create "$TAG" --target "$COMMIT" --latest=false`,
+		`gh release create "$TAG" --target "$COMMIT" "$mark"`,
+		"mark=--latest=false",
 		"dist-release/*",
 		"contents: write",
 		"releases/latest/download/install.sh | sh",
@@ -709,9 +706,14 @@ func TestReleaseWorkflow(t *testing.T) {
 			t.Errorf("AC1: the workflow lacks %q", want)
 		}
 	}
-	// The other workflow does not publish.
-	if other := string(readBytes(t, filepath.Join(repoRoot(t), ".github", "workflows", "platforms.yml"))); strings.Contains(other, "gh release") || strings.Contains(other, "contents: write") {
-		t.Error("AC1: platforms.yml publishes")
+	entries, err := os.ReadDir(filepath.Join(repoRoot(t), ".github", "workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if other := string(readBytes(t, filepath.Join(repoRoot(t), ".github", "workflows", e.Name()))); e.Name() != "release.yml" && (strings.Contains(other, "gh release") || strings.Contains(other, "contents: write")) {
+			t.Errorf("AC3 (sto_87f192c7): %s publishes; only release.yml does", e.Name())
+		}
 	}
 }
 

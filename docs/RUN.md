@@ -77,61 +77,46 @@ commit of main is one landing of the release train).
 
 ## Publish a release
 
-A release is published for every landed train: the release-train pack's
-`publish` station runs after the land station (`publish = { action = "run",
-command = "publish", rounds = 2, next = "done" }`) and the member's `publish`
-command, `sh {scripts}/publish.sh {sha} {main}`, dispatches the `Release`
-workflow (`.github/workflows/release.yml`) with `gh` for the landed commit
-and waits for its run. A person can dispatch it too, for example `gh workflow
-run release.yml --ref main -f commit=SHA`. A push to main publishes nothing.
-No test run uses the race detector. The full suite runs once a day in the
-nightly regression (see
-[Where the full suite runs](#where-the-full-suite-runs)), and a release is
-refused while the latest nightly run on main failed.
+satelle-2 is released and deployed the way satelle-server v1 is. The split:
+satelle-2 owns the image and its rollout; satelle-2-infra owns `fly.toml`,
+secrets and the first deploy; Tests run in the factory's stations, so
+GitHub runs no tests (see
+[Where the full suite runs](#where-the-full-suite-runs)).
 
-1. The workflow first reads the latest completed `Regression` run on main
-   (`go run ./cmd/regression nightly`), nightly or dispatched; a cancelled or
-   skipped run is passed over. If that run failed, the release is refused
-   before anything is built, naming the run, its commit and its URL: fix
-   main and dispatch `regression.yml` on main, or wait for the next nightly
-   run. If it passed, or none has run yet, the release goes on and its notes
-   name that run's id, commit and result, or say none has run.
-   Then it runs `go vet ./...` and `go test -count=1 ./...` on the commit,
-   with Postgres and the integration package included, and beside them the
-   server load test once on the same commit (see
-   [Server load test](#server-load-test)); a failure of either publishes
-   nothing.
-2. It checks out the commit, refuses one that is not a commit of
-   main, and runs `go run ./cmd/dist -release`, which computes the commit's
-   version (see Version numbering), refuses a commit that is not on main's
-   first-parent history and a tag of that version on another commit, then
-   builds `satelle` for linux and darwin, amd64 and arm64, with the version,
-   commit and `release` stamped, adds `scripts/upgrade-guard.sh` as
-   `satelle-upgrade-guard-<os>-<arch>` for each of those platforms, adds
-   `install.sh` and writes `SHA256SUMS` over every asset.
-3. Beside the assets, after the tests and the load test pass, it builds the
-   images and deploys nothing (see [Hosting](HOSTING.md)): after the site's
-   link check and page render check pass, it builds
-   `satelle-server.Dockerfile` and `satelle-site.Dockerfile` once at the
-   commit and pushes `ghcr.io/orbelle/satelle-2-server:<commit>` and
-   `ghcr.io/orbelle/satelle-2-site:<commit>`, signed in with the run's own
-   `GITHUB_TOKEN`. A failure of any of these fails the run naming the step,
-   and nothing is published.
-4. It tags the commit `vMAJOR.MINOR.N` and publishes the release with those
-   assets, the load test's record, `server-load.json`, and `images.json`
-   (the tag, the commit and each image by digest), not marked latest. The
-   notes carry the load test's numbers and the images. satelle-2-infra
-   deploys the images; once it has the server at the commit deployed and
-   validated, it reports so by dispatching the `Latest` workflow
-   (`.github/workflows/latest.yml`) with the commit, which marks the release
-   latest unless a later version already is. Until then `satelle update` and
-   the install script keep to the previous release.
-5. A failed dispatch or run fails the `publish` station: the failure and its
-   output are recorded on the candidate, retried on a later sweep and, past
-   its rounds, the candidate holds at `publish`. The landing stands: its
-   stories stay done and main is never rolled back (`satelle unpark CANDIDATE`
-   publishes again). The host that drives the train needs `gh` signed in with
-   the right to dispatch workflows on the member's repository.
+A push to main runs the `Release` workflow (`.github/workflows/release.yml`):
+the release train lands a candidate on main and that push releases it. A
+person can run it again for a commit of main with `gh workflow run
+release.yml --ref main -f commit=SHA`. One run at a time: a later push waits
+for the run before it.
+
+1. The `deploy` job checks out the commit, refuses one that is not a commit
+   of main and refuses to start without the repository secret
+   `FLY_API_TOKEN`. It builds `satelle-server.Dockerfile` and
+   `satelle-site.Dockerfile` once each at the commit, signs in to Fly's
+   registry (`flyctl auth docker`) and pushes
+   `registry.fly.io/satelle-2-server:<commit>` and
+   `registry.fly.io/satelle-2-site:<commit>`. A failed build or push fails
+   the run naming the step, and nothing is deployed or published.
+2. Only then it swaps each image in with `flyctl deploy --image` by digest
+   with no `--config`, the server (`satelle-2-server`) first and then the
+   site (`satelle-2-site`). With no `--config`, no `--env`, no `flyctl
+   secrets` and no `fly.toml` in this repository, a swap keeps each app's
+   config as satelle-2-infra last applied it.
+3. It waits for each app's `/healthz` (`https://v2.satelle.dev/healthz`,
+   then `https://satelle-2-site.fly.dev/healthz`) to name the commit and for
+   the server's `/v1/hub` to report the build's command set. A failed check
+   fails the run naming the app, and nothing is published.
+4. The `release` job then runs `go run ./cmd/dist -release`, which computes
+   the commit's version, the next `vMAJOR.MINOR.N` (see Version numbering),
+   refuses a commit that is not on main's first-parent history and a tag of
+   that version on another commit, then builds `satelle` for linux and
+   darwin, amd64 and arm64, with the version, commit and `release` stamped,
+   adds `scripts/upgrade-guard.sh` as `satelle-upgrade-guard-<os>-<arch>`
+   for each of those platforms, adds `install.sh` and writes `SHA256SUMS`
+   over every asset.
+5. It tags the commit and publishes the release with those assets, marked
+   latest unless a later version already is, so `satelle update` and the
+   install script reach a release only once its server and site serve it.
 
 `make dist-release` builds the same assets locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform); it never
@@ -139,12 +124,11 @@ publishes.
 
 ## Server load test
 
-Every release is gated by a load test of satelle-server at production scale,
+A load test of satelle-server at production scale,
 `TestAC1AC2AC4ServerLoadAtProductionScale` in
-`integration/server_load_test.go`. It is built only with the `serverload`
-tag, so no story gate, the release's `go test ./...` and the nightly
-regression never run it; the release workflow's `load` job runs it once on
-the release's commit and the release job waits for it:
+`integration/server_load_test.go`, measures a commit on a host. It is built
+only with the `serverload` tag, so no story gate and no `go test ./...` runs
+it, and GitHub does not run it: run it by hand on the commit to measure:
 
 ```
 go test -tags serverload -count=1 -timeout 45m -run '^TestAC1AC2AC4ServerLoadAtProductionScale$' ./integration
@@ -180,52 +164,28 @@ It needs docker and Go, nothing else, and runs the same way on a host
   still in flight run to their answer or failure and are judged with the
   rest.
 
-A broken limit fails the test with a line naming the limit, which the `load`
-job also prints as an error annotation. Every run writes its record to
-the file `SERVER_LOAD_RECORD` names: the commit, the ledger's size, the
-seed's time, the commands' p50, p95 and slowest request, the minute
-medians and satelle-server's memory peak with the number of readings it
-was taken from. The release attaches it as
-`server-load.json` and puts its summary in the notes, so a regression
-between releases shows in their records.
+A broken limit fails the test with a line naming the limit. Every run
+writes its record to the file `SERVER_LOAD_RECORD` names (for example
+`server-load.json`): the commit, the ledger's size, the seed's time, the
+commands' p50, p95 and slowest request, the minute medians and
+satelle-server's memory peak with the number of readings it was taken
+from, so two commits' records can be compared.
 
 ## Where the full suite runs
 
-The full suite (`go vet ./...` and `go test -count=1 ./...` with
-Postgres, the internal, integration and acceptance tests included) runs in
-the `Regression` workflow (`.github/workflows/regression.yml`) on GitHub, off
-the story path. Story gates and the release train's gates do not run it:
-they run fast checks of the changed packages, and a regression is caught here
-instead.
-
-- It runs on main once a night and when dispatched
-  (`gh workflow run regression.yml --ref main`). It runs `go vet` and the
-  whole suite, the integration package included, once and without the race
-  detector, which no test run uses. A release is refused while the latest
-  run failed (see [Publish a release](#publish-a-release)).
-- After a job checks that the commit is on main, `go vet` and four parts of
-  the suite run at once, each its own job: part 1 is every package but the
-  integration package, and parts 2 to 4 each run a third of the integration
-  package's tests, so every test runs in exactly one part
-  (`go run ./cmd/regression part -part N -of 4` prints a part's `go test`
-  arguments). The integration package is the longest, so splitting it keeps
-  the run within a few minutes. A report job joins the parts' results.
-- Postgres is a `postgres:17-alpine` service container, named to the tests
-  by `SATELLE_TEST_POSTGRES_URL`.
-- Each run records the commit it tested: in its title, its summary and its
-  `regression-<commit>` artifact, which also holds the `go test -json`
-  output.
-- A failing run opens the issue titled
-  `Regression: the full suite fails on main`, or updates it when it is
-  already open, listing the failing tests, the last commit a regression run
-  passed on and the merge commits on main since. A passing run closes it.
-  Raising a factory story from that issue is still done by hand.
+GitHub runs no tests. Tests run in the factory's stations, on its hosts:
+story stations run the fast checks of the changed packages, and the release
+train's `integration-tests` station runs the integration gate on the merged
+candidate before it lands. `make check` runs the full suite (`go vet ./...`
+and `go test -count=1 ./...` with Postgres, the internal, integration and
+acceptance tests included) on a host, once and without the race detector.
+No test run uses the race detector.
 
 ## Cost and timing tests
 
 A test whose pass depends on wall time, CPU time or allocation bytes
 carries the build tag `perf`, so `go test ./...` without tags (the story
-gates, `make check`, the nightly regression) never runs it, and a busy host
+gates, `make check`) never runs it, and a busy host
 cannot fail a story on a millisecond.
 `TestAC1NoTestBuiltWithoutThePerfTagMeasuresWallTimeCPUTimeOrAllocation`
 (`integration/perf_tag_test.go`) fails on any test built without the tag
@@ -276,7 +236,7 @@ in `checks`, beside its origin on github.com:
 
     [members.app]
     origin = "git@github.com:owner/app.git"
-    checks = ["Regression", "Native platform checks", "Release"]
+    checks = ["Release"]
 
 The primary driver reads, every five minutes and through `gh`, the latest
 completed run of each such workflow on the member's main and on each of its
