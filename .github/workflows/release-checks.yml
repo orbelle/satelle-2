@@ -1,0 +1,182 @@
+name: Release checks
+run-name: Release checks ${{ github.event.pull_request.head.sha }}
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      notes: ${{ steps.latest.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Refuse the release while the latest nightly regression run failed
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu -o pipefail
+          go run ./cmd/regression nightly | tee -a "$GITHUB_OUTPUT"
+
+  test:
+    needs: nightly
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: release
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SATELLE_TEST_POSTGRES_URL: postgres://postgres:release@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: go vet
+        run: go vet ./...
+      - name: go test, the integration package included
+        timeout-minutes: 40
+        run: go test -count=1 -timeout 35m ./...
+
+  load:
+    needs: nightly
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    outputs:
+      record: ${{ steps.load.outputs.record }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Server load test at production scale, once on the commit
+        id: load
+        env:
+          SERVER_LOAD_RECORD: ${{ runner.temp }}/server-load.json
+        run: |
+          set -u
+          status=0
+          go test -tags serverload -count=1 -timeout 45m -run '^TestAC1AC2AC4ServerLoadAtProductionScale$' ./integration || status=$?
+          if [ -s "$SERVER_LOAD_RECORD" ]; then
+            jq -r '.breaches[] | "::error title=Server load limit broken::" + .' "$SERVER_LOAD_RECORD"
+            echo "record=$(jq -c . "$SERVER_LOAD_RECORD")" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$status"
+
+  images:
+    needs: [nightly, test, load]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      HEAD: ${{ github.event.pull_request.head.sha }}
+      PR: ${{ github.event.pull_request.number }}
+      SERVER_IMAGE: ghcr.io/orbelle/satelle-2-server
+      SITE_IMAGE: ghcr.io/orbelle/satelle-2-site
+      SOURCE: https://github.com/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Check the site's links and pages
+        run: |
+          set -eu -o pipefail
+          go test -count=1 -run '^(TestLinkCheck|TestPageRenderCheck)$' -v ./site | tee "$RUNNER_TEMP/site-check.log" ||
+            { echo "::error title=Check the site's links and pages::the site's link check or page render check failed at $HEAD, so no image is pushed"; exit 1; }
+          for check in TestLinkCheck TestPageRenderCheck; do
+            grep -q -- "--- PASS: $check " "$RUNNER_TEMP/site-check.log" ||
+              { echo "::error title=Check the site's links and pages::$check did not run at $HEAD, so no image is pushed"; exit 1; }
+          done
+      - name: Build the server image
+        run: |
+          set -eu
+          docker build -f satelle-server.Dockerfile --build-arg COMMIT="$HEAD" --label "org.opencontainers.image.source=$SOURCE" --label "org.opencontainers.image.revision=$HEAD" -t "$SERVER_IMAGE:pr-$HEAD" . ||
+            { echo "::error title=Build the server image::satelle-server.Dockerfile did not build at $HEAD"; exit 1; }
+      - name: Build the site image
+        run: |
+          set -eu
+          docker build -f satelle-site.Dockerfile --build-arg COMMIT="$HEAD" --label "org.opencontainers.image.source=$SOURCE" --label "org.opencontainers.image.revision=$HEAD" -t "$SITE_IMAGE:pr-$HEAD" . ||
+            { echo "::error title=Build the site image::satelle-site.Dockerfile did not build at $HEAD"; exit 1; }
+      - name: Sign in to the image registry with the run's own token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin ||
+            { echo "::error title=Sign in to the image registry with the run's own token::ghcr.io refused the run's GITHUB_TOKEN: the run needs packages: write, which a pull request from a fork does not get; push the branch to $GITHUB_REPOSITORY"; exit 1; }
+      - name: Push the server image
+        id: server
+        run: |
+          set -eu
+          docker push "$SERVER_IMAGE:pr-$HEAD" ||
+            { echo "::error title=Push the server image::ghcr.io refused $SERVER_IMAGE:pr-$HEAD: the package orbelle/satelle-2-server must grant the repository $GITHUB_REPOSITORY the Write role (package settings, Manage Actions access)"; exit 1; }
+          echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SERVER_IMAGE:pr-$HEAD")" >> "$GITHUB_OUTPUT"
+      - name: Push the site image
+        id: site
+        run: |
+          set -eu
+          docker push "$SITE_IMAGE:pr-$HEAD" ||
+            { echo "::error title=Push the site image::ghcr.io refused $SITE_IMAGE:pr-$HEAD: the package orbelle/satelle-2-site must grant the repository $GITHUB_REPOSITORY the Write role (package settings, Manage Actions access)"; exit 1; }
+          echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SITE_IMAGE:pr-$HEAD")" >> "$GITHUB_OUTPUT"
+      - name: Record what Release promotes
+        env:
+          NIGHTLY: ${{ needs.nightly.outputs.notes }}
+          LOAD: ${{ needs.load.outputs.record }}
+          SERVER: ${{ steps.server.outputs.ref }}
+          SITE: ${{ steps.site.outputs.ref }}
+        run: |
+          set -eu
+          mkdir -p release-record
+          printf '%s\n' "$LOAD" | jq . > release-record/server-load.json
+          printf '%s\n' "$NIGHTLY" > release-record/nightly.txt
+          jq -n --arg pr "$PR" --arg built "$HEAD" --arg server "$SERVER" --arg site "$SITE" '{pull_request: $pr, built: $built, server: $server, site: $site}' > release-record/images.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-record
+          path: release-record
+          if-no-files-found: error

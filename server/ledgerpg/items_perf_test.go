@@ -3,6 +3,7 @@
 package ledgerpg
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"testing"
@@ -49,8 +50,8 @@ func manifestHash(n int) time.Duration {
 // changes with every head; a flat CPU needs a seal that can be kept.
 func TestTheSameCommandsCostTheSameCPUAt500And20000Items(t *testing.T) {
 	span := func(fn func()) time.Duration { return perf.Span(fn).CPU }
-	small := measureCommands(t, 500, span)
-	large := measureCommands(t, 20000, span)
+	small := measureCommands(t, 500, span, nil)
+	large := measureCommands(t, 20000, span, nil)
 	seal := manifestHash(large.items) - manifestHash(small.items)
 	t.Logf("CPU per command: %v at %d items, %v at %d (%.2f times); hashing the seal 2 manifest once costs %v more at %d items",
 		small.cpu, small.items, large.cpu, large.items, float64(large.cpu)/float64(small.cpu), seal, large.items)
@@ -66,12 +67,29 @@ func TestTheSameCommandsCostTheSameCPUAt500And20000Items(t *testing.T) {
 // same commands write the same WAL per command at 500 and at 20,000 items
 // within 1.5 times.
 func TestTheSameCommandsWriteTheSameWALAt500And20000Items(t *testing.T) {
-	small := measureCommands(t, 500, nil)
-	large := measureCommands(t, 20000, nil)
+	small := measureCommands(t, 500, nil, walWritten)
+	large := measureCommands(t, 20000, nil, walWritten)
 	t.Logf("WAL bytes per command: %.0f at %d items, %.0f at %d (%.2f times)", small.wal, small.items, large.wal, large.items, large.wal/small.wal)
 	if large.wal > 1.5*small.wal {
 		t.Errorf("AC1, AC3: WAL bytes per command is %.0f at %d items, %.2f times the %.0f at %d items (at most 1.5)", large.wal, large.items, large.wal/small.wal, small.wal, small.items)
 	}
 	perf.ReportBytes(t, "wal-per-command-at-20000-items", uint64(large.wal), 1.5, 4096)
 	perf.ReportBytes(t, "wal-per-command-at-500-items", uint64(small.wal), 1.5, 4096)
+}
+
+func walWritten(t *testing.T, db *DB) func() float64 {
+	t.Helper()
+	c := context.Background()
+	_, _ = db.pool.Exec(c, "CHECKPOINT")
+	var from string
+	if err := db.pool.QueryRow(c, `SELECT pg_current_wal_insert_lsn()::text`).Scan(&from); err != nil {
+		t.Fatal(err)
+	}
+	return func() float64 {
+		var wal float64
+		if err := db.pool.QueryRow(c, `SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(), $1::pg_lsn)`, from).Scan(&wal); err != nil {
+			t.Fatal(err)
+		}
+		return wal
+	}
 }
