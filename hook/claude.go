@@ -248,6 +248,7 @@ type handler struct {
 	orchestratorDone    bool
 	orchestratorSession SignedInOrchestrator
 	signInMissing       string
+	orchestratorSkipped string
 	scratchDone         bool
 	scratchDir          string
 }
@@ -643,7 +644,7 @@ func (h *handler) context(full bool) string {
 			b.WriteString(z.Brief())
 			if z.Terminal != "" {
 				line("%s", ScratchAuthority)
-			} else {
+			} else if pol.p != nil {
 				b.WriteString(OrchestratorBrief(pol.p, h.control(), firstNonEmpty(h.Harness, pol.p.Orchestrator.Harness)))
 			}
 		}
@@ -748,6 +749,9 @@ func (h *handler) principalLine(pol applied, state *factory.State) string {
 	}
 	if h.leased() {
 		return "This session runs under a station's launch, and no live lease covers it here: its guarded commands are refused, never run as the host's person; satelle help commands names each one's least role."
+	}
+	if h.orchestratorSkipped != "" {
+		return fmt.Sprintf("This session is no orchestrator here: %s.", h.orchestratorSkipped)
 	}
 	why := ""
 	if h.signInMissing != "" {

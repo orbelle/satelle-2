@@ -169,13 +169,19 @@ func (h *handler) orchestrator(pol applied, state *factory.State) (SignedInOrche
 		return h.orchestratorSession, h.orchestratorSession.Person != ""
 	}
 	h.orchestratorDone = true
-	if pol.p == nil || state == nil || h.leased() {
+	if h.leased() {
+		return SignedInOrchestrator{}, false
+	}
+	if state == nil {
+		h.orchestratorSkipped = "the factory state could not be read, so no sign-in was checked"
 		return SignedInOrchestrator{}, false
 	}
 	if filepath.Clean(h.Root) != filepath.Clean(h.control()) {
+		h.orchestratorSkipped = "this checkout is not the control checkout " + h.control() + ", where an orchestrator session starts"
 		return SignedInOrchestrator{}, false
 	}
 	if _, _, ok := worktree.ReadPointer(h.Root); ok {
+		h.orchestratorSkipped = "this checkout is a story worktree, and an orchestrator session starts in the control checkout"
 		return SignedInOrchestrator{}, false
 	}
 	person, err := h.signedIn()
@@ -194,7 +200,7 @@ func (h *handler) orchestrator(pol applied, state *factory.State) (SignedInOrche
 	if h.Getenv != nil {
 		z.Terminal = h.Getenv(HerdrTerminalEnv)
 	}
-	if z.Terminal != "" {
+	if z.Terminal != "" && pol.p != nil {
 		hosts := slices.Collect(maps.Keys(state.Drivers))
 		z.Role, z.PersonCommands, z.Guards = pol.p.Orchestrator.Role, pol.p.PersonCommands(), pol.p.Guards()
 		z.Hosts = kernel.JoinedHosts(hosts, h.Host)

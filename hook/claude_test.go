@@ -677,3 +677,44 @@ func TestAC3AC4SessionRecordNamesTheOrchestratorTheSignedInPersonAuthorised(t *t
 		}
 	}
 }
+
+func TestAC3ABlankInstallNamesTheOrchestratorTheSignedInOwnerAuthorised(t *testing.T) {
+	r := newRepo(t)
+	r.signIn("bob")
+	text := context(t, r.run("SessionStart", "s-blank", map[string]any{"source": "startup"}), "SessionStart")
+	want := "Outside a lease this session acts as orchestrator session " + factory.OrchestratorPrincipal("bob", "testhost", "s-blank") + ", authorised by bob"
+	for _, w := range []string{"no workflow yet", "authorised by bob, who is signed in on this machine", "it needs no orchestrator token", want} {
+		if !strings.Contains(text, w) {
+			t.Errorf("blank install context lacks %q:\n%s", w, text)
+		}
+	}
+	if strings.Contains(text, "No person with role") {
+		t.Errorf("blank install with the owner signed in says no such person is signed in:\n%s", text)
+	}
+}
+
+func TestAC3AStoryWorktreeSessionIsNotToldNoPersonIsSignedIn(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	r.signIn("bob")
+	r.env.Control = r.root
+	r.env.Root = testutil.TempDir(t)
+	gitRun(t, r.env.Root, "init", "-q", "-b", "main")
+	f, err := replica.Open(r.env.runtime())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &handler{Env: r.env, f: f}
+	state, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol := h.policy()
+	if _, ok := h.orchestrator(pol, state); ok {
+		t.Fatal("a session outside the control checkout is named an orchestrator")
+	}
+	line := h.principalLine(pol, state)
+	if strings.Contains(line, "No person with role") || !strings.Contains(line, "not the control checkout") {
+		t.Errorf("principal line outside the control checkout: %s", line)
+	}
+}
