@@ -34,14 +34,15 @@ func (db *DB) Heads(ctx context.Context) (map[string]uint64, error) {
 }
 
 // Authority is the authority of factory id's sealed state at its head and
-// that head's sequence. Postgres extracts it from the state, so the process
+// that head's sequence. Postgres extracts it from the state, or from its
+// header once the state is kept as a header and item rows, so the process
 // reads the principals and their roles, never the items or the chain. It is
 // the head row as stored, not verified against the chain: a hub decides
 // access only from a factory it has loaded and verified.
 func (db *DB) Authority(ctx context.Context, id string) (uint64, kernel.Authority, error) {
 	var seq uint64
 	var raw []byte
-	err := db.pool.QueryRow(ctx, `SELECT seq, convert_from(state, 'UTF8')::jsonb -> 'Authority' FROM hub_heads WHERE factory = $1`, id).Scan(&seq, &raw)
+	err := db.pool.QueryRow(ctx, `SELECT seq, convert_from(CASE WHEN length(state) > 0 THEN state ELSE header END, 'UTF8')::jsonb -> 'Authority' FROM hub_heads WHERE factory = $1`, id).Scan(&seq, &raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil, ErrNoLedger
 	}
