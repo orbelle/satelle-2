@@ -72,7 +72,7 @@ func Drive(ctx context.Context, url string, tokens Tokens, stories []string, l L
 	if err != nil {
 		return nil, err
 	}
-	claim, err := driver.Command(ctx, hub.Command{Op: factory.OpDriverClaim, Driver: &factory.DriverClaim{Host: "load-host"}})
+	claim, err := claimDriver(ctx, driver)
 	if err != nil {
 		return nil, fmt.Errorf("claim the driver lease: %w", err)
 	}
@@ -185,4 +185,29 @@ func follower(ctx, run context.Context, rec *recorder, who string, head uint64, 
 		}
 		pull = pull && head < rep.Position.Head.Seq
 	}
+}
+
+const claimAttempts = 6
+
+func claimDriver(ctx context.Context, driver *hub.Client) (hub.Reply, error) {
+	var last error
+	for range claimAttempts {
+		attempt, cancel := context.WithTimeout(ctx, hub.MaxCommandDeadline)
+		rep, err := driver.Command(attempt, hub.Command{Op: factory.OpDriverClaim, Driver: &factory.DriverClaim{Host: "load-host"}})
+		cancel()
+		if err == nil || !hub.Busy(err) {
+			return rep, err
+		}
+		last = err
+		wait, ok := hub.RetryAfter(err)
+		if !ok {
+			wait = time.Second
+		}
+		select {
+		case <-ctx.Done():
+			return rep, ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+	return hub.Reply{}, last
 }
