@@ -3,7 +3,11 @@ package hub
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"maps"
+	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -52,6 +56,62 @@ type headWatch struct {
 	// at most changeFallback, a read is served from it without probing the
 	// store (no Postgres round trip, nothing under the view's mutex).
 	fresh atomic.Pointer[freshHead]
+
+	marks     map[markKey]*headMark
+	markOrder []markKey
+}
+
+type markKey struct {
+	seq       uint64
+	integrity string
+}
+
+type headMark struct {
+	header         map[string]string
+	active, pinned string
+}
+
+const headMarks = 64
+
+func markOf(s *factory.State, keep map[string]bool, pinned []uint64) *headMark {
+	ids := slices.Sorted(maps.Keys(keep))
+	a, p := sha256.New(), sha256.New()
+	for _, id := range ids {
+		a.Write([]byte(id + "\n"))
+	}
+	for _, seq := range pinned {
+		p.Write(strconv.AppendUint(nil, seq, 10))
+		p.Write([]byte("\n"))
+	}
+	return &headMark{header: factory.HeaderDigests(s), active: hex.EncodeToString(a.Sum(nil)), pinned: hex.EncodeToString(p.Sum(nil))}
+}
+
+func (w *headWatch) mark(s *factory.State, d *derived) *headMark {
+	d.markOnce.Do(func() {
+		keep, pinned := d.sets(s)
+		d.mark = markOf(s, keep, pinned)
+		k := markKey{s.Sequence, s.Integrity}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.marks == nil {
+			w.marks = map[markKey]*headMark{}
+		}
+		if _, ok := w.marks[k]; !ok {
+			w.markOrder = append(w.markOrder, k)
+		}
+		w.marks[k] = d.mark
+		for len(w.markOrder) > headMarks {
+			delete(w.marks, w.markOrder[0])
+			w.markOrder = w.markOrder[1:]
+		}
+	})
+	return d.mark
+}
+
+func (w *headWatch) markAt(seq uint64, integrity string) *headMark {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.marks[markKey{seq, integrity}]
 }
 
 type freshHead struct {
@@ -82,14 +142,20 @@ func sameExpiry(a, b factory.Expiry) bool {
 }
 
 type derived struct {
-	sealOnce, activeOnce, setOnce sync.Once
-	sealOne                       *factory.State
-	active                        *ActiveFold
-	keep                          map[string]bool
-	pinned                        []uint64
+	sealOnce, activeOnce, setOnce, markOnce sync.Once
+	sealOne                                 *factory.State
+	active                                  *ActiveFold
+	keep                                    map[string]bool
+	pinned                                  []uint64
+	mark                                    *headMark
 
 	mu      sync.Mutex
-	changes map[uint64]*sharedChanges
+	changes map[changesKey]*sharedChanges
+}
+
+type changesKey struct {
+	after uint64
+	kept  string
 }
 
 type sharedChanges struct {
@@ -124,6 +190,7 @@ func (w *headWatch) sealOne(s *factory.State) *factory.State {
 
 func (w *headWatch) active(s *factory.State) *ActiveFold {
 	d := w.of(s)
+	w.mark(s, d)
 	d.activeOnce.Do(func() {
 		keep, pinned := d.sets(s)
 		a := activeFoldWith(s, keep, pinned)
@@ -135,17 +202,24 @@ func (w *headWatch) active(s *factory.State) *ActiveFold {
 	return d.active
 }
 
-func (w *headWatch) activeChanges(s *factory.State, after uint64) *ActiveChanges {
+func (w *headWatch) activeChanges(s *factory.State, after uint64, kept string) *ActiveChanges {
 	d := w.of(s)
-	d.sets(s)
+	m := w.mark(s, d)
+	var at *headMark
+	if kept != "" {
+		if at = w.markAt(after, kept); at == nil {
+			kept = ""
+		}
+	}
+	key := changesKey{after, kept}
 	d.mu.Lock()
 	if d.changes == nil {
-		d.changes = map[uint64]*sharedChanges{}
+		d.changes = map[changesKey]*sharedChanges{}
 	}
-	shared := d.changes[after]
+	shared := d.changes[key]
 	if shared == nil {
 		shared = &sharedChanges{}
-		d.changes[after] = shared
+		d.changes[key] = shared
 	}
 	d.mu.Unlock()
 	shared.once.Do(func() {
@@ -154,6 +228,7 @@ func (w *headWatch) activeChanges(s *factory.State, after uint64) *ActiveChanges
 			return
 		}
 		c := changesOf(s, after, touched, d.keep, d.pinned)
+		c.keep(m, at)
 		if c.encode() == nil {
 			w.encodes.Add(1)
 		}

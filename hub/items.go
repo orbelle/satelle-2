@@ -23,6 +23,7 @@ const (
 	FoldFull    = "1"
 	FoldActive  = "active"
 	FoldChanges = "changes"
+	KeptParam   = "kept"
 )
 
 type BlobRef struct {

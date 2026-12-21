@@ -16,6 +16,7 @@ const (
 	KindRenew   = "renew"
 	KindPoll    = "poll"
 	KindPage    = "page"
+	KindReach   = "reach"
 )
 
 type Sample struct {
@@ -83,14 +84,18 @@ func Drive(ctx context.Context, url string, tokens Tokens, stories []string, l L
 	defer cancel()
 	rec := &recorder{start: time.Now()}
 	var wg sync.WaitGroup
-	follow := func(who string, c *hub.Client, from uint64, pull bool) {
+	follow := func(who string, c *hub.Client, from uint64, pull bool, integrity string) {
 		defer wg.Done()
-		follower(ctx, run, rec, who, from, pull, l.Wait, func(ctx context.Context, head uint64, wait int) (hub.Reply, error) {
-			return c.EventsFold(ctx, head, wait, hub.FoldActive)
-		})
+		events := keptFold(c, integrity)
+		if l.Fold != "" {
+			events = func(ctx context.Context, head uint64, wait int) (hub.Reply, error) {
+				return c.EventsFold(ctx, head, wait, l.Fold)
+			}
+		}
+		follower(ctx, run, rec, who, from, pull, l.Wait, events)
 	}
 	wg.Add(1)
-	go follow("driver", driver, claim.Position.Head.Seq, false)
+	go follow("driver", driver, claim.Position.Head.Seq, false, claim.Integrity)
 	for i := range l.TUIs {
 		tui, err := hub.NewClient(url, tokens.Owner)
 		if err != nil {
@@ -99,7 +104,7 @@ func Drive(ctx context.Context, url string, tokens Tokens, stories []string, l L
 			return nil, err
 		}
 		wg.Add(1)
-		go follow(fmt.Sprintf("tui%d", i+1), tui, 0, true)
+		go follow(fmt.Sprintf("tui%d", i+1), tui, 0, true, "")
 	}
 	renew := time.NewTicker(l.Renew)
 	defer renew.Stop()
@@ -116,6 +121,10 @@ func Drive(ctx context.Context, url string, tokens Tokens, stories []string, l L
 		case <-renew.C:
 			_ = rec.time("driver", KindRenew, 0, func() error {
 				_, err := driver.Command(ctx, hub.Command{Op: factory.OpDriverRenew, Epoch: epoch, Driver: &factory.DriverClaim{Host: "load-host"}})
+				return err
+			})
+			_ = rec.time("driver", KindReach, 0, func() error {
+				_, err := driver.Whoami(ctx)
 				return err
 			})
 		case <-command.C:
@@ -137,6 +146,19 @@ func Drive(ctx context.Context, url string, tokens Tokens, stories []string, l L
 }
 
 type fold func(ctx context.Context, head uint64, wait int) (hub.Reply, error)
+
+func keptFold(c *hub.Client, integrity string) fold {
+	return func(ctx context.Context, head uint64, wait int) (hub.Reply, error) {
+		rep, err := c.EventsKept(ctx, head, wait, integrity)
+		if err != nil {
+			return rep, err
+		}
+		if n := len(rep.Events); n == 0 || rep.Events[n-1].Seq == rep.Head.Seq {
+			integrity = rep.Integrity
+		}
+		return rep, nil
+	}
+}
 
 func follower(ctx, run context.Context, rec *recorder, who string, head uint64, pull bool, wait time.Duration, events fold) {
 	seconds := int(wait / time.Second)

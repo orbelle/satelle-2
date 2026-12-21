@@ -734,11 +734,15 @@ volume for the record of the factory:
   an event naming it or a mark, a kernel bug) is refused and logged with the
   item, the next command reloads the state from the database, and
   `satelle_ledger_audit_mismatches_total{factory="…",kind="commit"}` counts
-  it: alert on any value above zero. A refused command's held state is
-  digested again every time; a command that changed nothing (a no-op) only
-  on the same one-in-N sample, on a counter of its own, and a mismatch there
-  refuses the command, reloads the state and counts as `kind="noop"`. Tests set the audit to
-  every commit through the same setting.
+  it: alert on any value above zero. A command the Guard or the kernel
+  refuses keeps the held state without digesting an item or reloading: a
+  refusal that changed an item it never named or marked (a kernel bug) is
+  found by a later sampled commit audit, which refuses that commit and
+  reloads, unless a commit that names the item writes it first. A
+  command that changed nothing (a no-op) is digested again on the same
+  one-in-N sample, on a counter of its own, and a mismatch there refuses the
+  command, reloads the state and counts as `kind="noop"`. Tests set the
+  audit to every commit through the same setting.
 - **Long polls across machines.** After each commit the append is announced
   with `pg_notify` on channel `satelle_ledger` (payload: factory, first and
   last sequence, a wake-up, never data). Each machine holds one listening

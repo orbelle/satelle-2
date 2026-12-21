@@ -92,7 +92,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rep.Error = message
 		if h.Factory != nil {
 			rep.Now = h.Factory.Now().UnixMilli()
-			if rep.Hub != "" {
+			if rep.Hub != "" && rep.Identity == nil {
 				rep.Expiries, _ = h.Factory.Expiries()
 			}
 		}
@@ -323,7 +323,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				rep.Active = watch.active(s)
 			case FoldChanges:
 				if after > 0 && s.Seal == factory.SealVersion {
-					rep.Changes = watch.activeChanges(s, after)
+					rep.Changes = watch.activeChanges(s, after, q.Get(KeptParam))
 				}
 				if rep.Changes == nil {
 					rep.Active = watch.active(s)

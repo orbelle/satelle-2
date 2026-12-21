@@ -231,7 +231,7 @@ func (r *remote) follow(ctx context.Context, c *hub.Client, v *view, target *hub
 		case first != nil:
 			rep, first = *first, nil
 		case pos == v.Position && !whole:
-			rep, err = c.EventsSince(ctx, pos.Head.Seq, 0)
+			rep, err = c.EventsKept(ctx, pos.Head.Seq, 0, v.state.Integrity)
 		default:
 			rep, err = c.EventsFold(ctx, pos.Head.Seq, 0, hub.FoldActive)
 		}
@@ -512,7 +512,7 @@ func (s *Store) await(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rep, err := c.EventsSince(ctx, k.Head.Seq, s.pollSeconds())
+	rep, err := c.EventsKept(ctx, k.Head.Seq, s.pollSeconds(), k.Integrity)
 	if err != nil && !errors.Is(err, hub.ErrDiverged) {
 		return false, err
 	}

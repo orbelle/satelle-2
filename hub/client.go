@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -400,10 +401,18 @@ func (c *Client) EventsFold(ctx context.Context, after uint64, wait int, fold st
 }
 
 func (c *Client) EventsSince(ctx context.Context, after uint64, wait int) (Reply, error) {
+	return c.EventsKept(ctx, after, wait, "")
+}
+
+func (c *Client) EventsKept(ctx context.Context, after uint64, wait int, integrity string) (Reply, error) {
 	if after == 0 {
 		return c.EventsFold(ctx, after, wait, FoldActive)
 	}
-	rep, err := c.EventsFold(ctx, after, wait, FoldChanges)
+	path := fmt.Sprintf("/v1/events?after=%d&wait=%d&fold=%s", after, wait, FoldChanges)
+	if integrity != "" {
+		path += "&" + KeptParam + "=" + url.QueryEscape(integrity)
+	}
+	rep, err := c.call(ctx, "GET", path, nil, nil)
 	var remote pool.RemoteError
 	if errors.As(err, &remote) && remote.StatusCode == 400 {
 		return c.EventsFold(ctx, after, wait, FoldActive)

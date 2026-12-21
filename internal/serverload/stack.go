@@ -40,6 +40,7 @@ type Tokens struct {
 
 type Stack struct {
 	URL         string
+	MetricsURL  string
 	PostgresURL string
 	Tokens      Tokens
 	NanoCPUs    int64
@@ -154,10 +155,16 @@ func Start(ctx context.Context, bin string, l Limits) (_ *Stack, err error) {
 	}
 	s.URL = "http://" + ln.Addr().String()
 	internal := fmt.Sprintf("postgres://postgres:%s@%s-postgres:5432/postgres?sslmode=disable", password, name)
-	if s.server, err = docker(ctx, "run", "-d", "--name", name+"-server", "--network", name,
+	args := []string{"run", "-d", "--name", name + "-server", "--network", name,
 		"--cpus", strconv.FormatFloat(l.CPUs, 'f', -1, 64), "--memory", strconv.FormatInt(l.Memory, 10), "--memory-swap", strconv.FormatInt(l.Memory, 10),
 		"-e", "GOMAXPROCS=1",
-		"-v", bin+":/satelle-server:ro", "-p", "127.0.0.1::8080",
+		"-v", bin + ":/satelle-server:ro", "-p", "127.0.0.1::8080"}
+	serve := []string{"serve", "--behind-proxy", "--addr", "private:8080"}
+	if l.Profile {
+		args = append(args, "-p", "127.0.0.1::"+metricsPort)
+		serve = append(serve, "--metrics-addr", "private:"+metricsPort)
+	}
+	if s.server, err = docker(ctx, append(append(args,
 		"-e", "SATELLE_SERVER_BASE_URL="+s.URL,
 		"-e", "SATELLE_SERVER_OIDC_ISSUER=https://issuer.invalid",
 		"-e", "SATELLE_SERVER_OIDC_CLIENT_ID=load",
@@ -171,8 +178,7 @@ func Start(ctx context.Context, bin string, l Limits) (_ *Stack, err error) {
 		"-e", server.BlobBucketSetting+"="+Bucket,
 		"-e", "SATELLE_SERVER_BLOB_ENDPOINT=http://"+name+"-bucket:9000",
 		"-e", "AWS_ACCESS_KEY_ID=load", "-e", "AWS_SECRET_ACCESS_KEY=load", "-e", "AWS_REGION=auto",
-		"--entrypoint", "/satelle-server", pgtest.Image,
-		"serve", "--behind-proxy", "--addr", "private:8080"); err != nil {
+		"--entrypoint", "/satelle-server", pgtest.Image), serve...)...); err != nil {
 		ln.Close()
 		return nil, err
 	}
@@ -189,6 +195,14 @@ func Start(ctx context.Context, bin string, l Limits) (_ *Stack, err error) {
 	if err != nil {
 		ln.Close()
 		return nil, err
+	}
+	if l.Profile {
+		metricsAddr, err := published(ctx, s.server, metricsPort)
+		if err != nil {
+			ln.Close()
+			return nil, err
+		}
+		s.MetricsURL = "http://" + metricsAddr
 	}
 	target := &url.URL{Scheme: "http", Host: serverAddr}
 	proxy := &httputil.ReverseProxy{Director: func(r *http.Request) {

@@ -20,6 +20,10 @@ type Limits struct {
 	P95   time.Duration
 	Max   time.Duration
 	Drift float64
+
+	Fold    string
+	Profile bool
+	Refused int
 }
 
 var Production = Limits{

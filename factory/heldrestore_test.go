@@ -2,6 +2,7 @@ package factory
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -228,28 +229,52 @@ func TestACommitTheAuditRefusesLeavesNoHeldState(t *testing.T) {
 	}
 }
 
-// A command that changes an item and then returns an error, naming nothing
-// and recording no event, leaves no change in memory (the audit off, as in
-// production): the next commit naming the item writes the item as stored.
-func TestACommandThatChangesAnItemAndRefusesLeavesNoChange(t *testing.T) {
+func TestAC2ARefusedCommandDigestsNoItemAndReloadsNothing(t *testing.T) {
 	audit := auditTouched
 	auditTouched = false
 	defer func() { auditTouched = audit }()
 	f, store, ids := rowLedger(t)
 	c := f.Store.(*CachedLedger)
-	title := storedState(t, store.flatStore).Items[ids[4]].Fields["title"]
-	if err := dropAfter(f, nil, ids[4:5]); !errors.Is(err, errDropped) {
-		t.Fatalf("the command returned %v", err)
+	guarded := *f
+	guarded.Guard = func(*State) error { return errDropped }
+	refusals := map[string]func() error{
+		"kernel": func() error { return f.update(func(*State) error { return errDropped }) },
+		"guard":  func() error { return guarded.update(func(*State) error { return nil }) },
 	}
-	if c.held != nil && c.held.Items[ids[4]].Fields["title"] != title {
-		t.Fatal("the refused command's change is held in memory")
+	for _, by := range []string{"kernel", "guard"} {
+		loads, restores, rows := store.loads, c.Restores(), store.rowReads
+		var err error
+		refused := allocatedBy(func() { err = refusals[by]() })
+		if !errors.Is(err, errDropped) {
+			t.Fatalf("AC2: the %s refusal answered %v", by, err)
+		}
+		if c.held == nil {
+			t.Fatalf("AC2: the %s refusal dropped the held state", by)
+		}
+		digest := allocatedBy(func() { ManifestOf(c.held.Items) })
+		if refused >= digest {
+			t.Fatalf("AC2: the %s refusal allocated %d bytes, as much as one digest of every item (%d)", by, refused, digest)
+		}
+		if store.loads != loads || c.Restores() != restores || store.rowReads != rows {
+			t.Fatalf("AC2: the %s refusal loaded %d times, restored %d and read %d rows", by, store.loads-loads, c.Restores()-restores, store.rowReads-rows)
+		}
 	}
+	loads := store.loads
 	if err := renewItem(f, ids[4], 9); err != nil {
-		t.Fatalf("the next commit naming the item: %v", err)
+		t.Fatal(err)
 	}
-	if got := storedState(t, store.flatStore).Items[ids[4]].Fields["title"]; got != title {
-		t.Fatalf("the next commit wrote the refused command's change: title %q, want %q", got, title)
+	if store.loads != loads {
+		t.Fatalf("AC2: the command after the refusals loaded the state %d times", store.loads-loads)
 	}
+}
+
+func allocatedBy(fn func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	fn()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
 }
 
 // A refused command that changed nothing keeps its held state: no load.
@@ -310,10 +335,7 @@ func TestASampledNoOpThatChangedAnItemIsRefusedAndTheStateReloaded(t *testing.T)
 	}
 }
 
-// A no-op off the sample keeps its held state unchecked (no digest), and a
-// clean sampled one keeps it too; a real refusal never asks the sample:
-// it is digested every time.
-func TestOnlyNoOpsAreSampledAndRealRefusalsAreAlwaysChecked(t *testing.T) {
+func TestOnlyNoOpsAreSampled(t *testing.T) {
 	f, store, ids := rowLedger(t)
 	c := f.Store.(*CachedLedger)
 	loads := store.loads
@@ -329,20 +351,17 @@ func TestOnlyNoOpsAreSampledAndRealRefusalsAreAlwaysChecked(t *testing.T) {
 	if store.noopAudits != 2 || store.noopMismatches != 0 {
 		t.Fatalf("two no-ops asked the sample %d times and found %d mismatches", store.noopAudits, store.noopMismatches)
 	}
-	store.sampleNoop = false
-	if err := dropAfter(f, nil, ids[4:5]); !errors.Is(err, errDropped) {
+	store.sampleNoop = true
+	if err := f.update(func(*State) error { return errDropped }); !errors.Is(err, errDropped) {
 		t.Fatalf("the refusal answered %v", err)
 	}
 	if store.noopAudits != 2 {
-		t.Fatal("a real refusal asked the no-op sample")
-	}
-	if c.held != nil && c.held.Items[ids[4]].Fields["title"] == "unnamed" {
-		t.Fatal("a real refusal off the no-op sample kept its change")
+		t.Fatal("a refusal asked the no-op sample")
 	}
 	if err := renewItem(f, ids[3], 5); err != nil {
 		t.Fatal(err)
 	}
-	if store.loads != loads+1 {
-		t.Fatalf("the no-ops and the refusal cost %d loads, want the one after the refusal's change", store.loads-loads)
+	if store.loads != loads {
+		t.Fatalf("the no-ops and the refusal cost %d loads, want none", store.loads-loads)
 	}
 }

@@ -19,7 +19,33 @@ type ActiveChanges struct {
 	Active  []string       `json:"active"`
 	Pinned  []uint64       `json:"pinned"`
 
+	Kept       []string `json:"kept,omitempty"`
+	ActiveKept bool     `json:"active_kept,omitempty"`
+	PinnedKept bool     `json:"pinned_kept,omitempty"`
+
 	encoded []byte
+}
+
+func (c *ActiveChanges) keep(m, at *headMark) {
+	if m == nil || at == nil {
+		return
+	}
+	var kept []string
+	for name, sum := range at.header {
+		if m.header[name] == sum && factory.KeepableMember(name) {
+			kept = append(kept, name)
+		}
+	}
+	slices.Sort(kept)
+	if len(kept) > 0 {
+		c.State, c.Kept = factory.OmitHeader(c.State, kept), kept
+	}
+	if m.active == at.active {
+		c.Active, c.ActiveKept = nil, true
+	}
+	if m.pinned == at.pinned {
+		c.Pinned, c.PinnedKept = nil, true
+	}
 }
 
 type plainChanges ActiveChanges
@@ -131,18 +157,41 @@ func (c *ActiveChanges) Apply(old *factory.State) (*ActiveFold, error) {
 			delete(manifest, id)
 		}
 	}
-	active := make(map[string]bool, len(c.Active))
-	for _, id := range c.Active {
+	ids := c.Active
+	if c.ActiveKept {
+		ids = nil
+		for id, it := range old.Items {
+			if it != nil && !it.Stubbed() {
+				ids = append(ids, id)
+			}
+		}
+	}
+	active := make(map[string]bool, len(ids))
+	for _, id := range ids {
 		if _, ok := manifest[id]; !ok {
 			return nil, fmt.Errorf("%w: item %s is active and not in the manifest", ErrCannotApply, id)
 		}
 		active[id] = true
+	}
+	pinned := c.Pinned
+	if c.PinnedKept {
+		pinned = slices.Clone(old.PinnedSequences())
+	}
+	if pinned == nil {
+		pinned = []uint64{}
 	}
 	sent := make(map[string]factory.Stub, len(c.Stubs))
 	for _, st := range c.Stubs {
 		sent[st.ID] = st
 	}
 	header := *c.State
+	if len(c.Kept) > 0 {
+		h, err := factory.KeepHeader(c.State, old, c.Kept)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrCannotApply, err)
+		}
+		header = *h
+	}
 	header.Manifest = manifest
 	header.Items = make(map[string]*factory.Item, len(active))
 	stubs := make([]factory.Stub, 0, len(manifest)-len(active))
@@ -168,5 +217,5 @@ func (c *ActiveChanges) Apply(old *factory.State) (*ActiveFold, error) {
 		}
 	}
 	slices.SortFunc(stubs, func(a, b factory.Stub) int { return strings.Compare(a.ID, b.ID) })
-	return &ActiveFold{State: &header, Stubs: stubs, Pinned: c.Pinned}, nil
+	return &ActiveFold{State: &header, Stubs: stubs, Pinned: pinned}, nil
 }
