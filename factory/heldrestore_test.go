@@ -220,3 +220,46 @@ func TestACommitTheAuditRefusesLeavesNoHeldState(t *testing.T) {
 		t.Fatal("the refused commit's change was written")
 	}
 }
+
+// A command that changes an item and then returns an error, naming nothing
+// and recording no event, leaves no change in memory (the audit off, as in
+// production): the next commit naming the item writes the item as stored.
+func TestACommandThatChangesAnItemAndRefusesLeavesNoChange(t *testing.T) {
+	audit := auditTouched
+	auditTouched = false
+	defer func() { auditTouched = audit }()
+	f, store, ids := rowLedger(t)
+	c := f.Store.(*CachedLedger)
+	title := storedState(t, store.flatStore).Items[ids[4]].Fields["title"]
+	if err := dropAfter(f, nil, ids[4:5]); !errors.Is(err, errDropped) {
+		t.Fatalf("the command returned %v", err)
+	}
+	if c.held != nil && c.held.Items[ids[4]].Fields["title"] != title {
+		t.Fatal("the refused command's change is held in memory")
+	}
+	if err := renewItem(f, ids[4], 9); err != nil {
+		t.Fatalf("the next commit naming the item: %v", err)
+	}
+	if got := storedState(t, store.flatStore).Items[ids[4]].Fields["title"]; got != title {
+		t.Fatalf("the next commit wrote the refused command's change: title %q, want %q", got, title)
+	}
+}
+
+// A refused command that changed nothing keeps its held state: no load.
+func TestACommandRefusedWithoutAChangeKeepsTheHeldState(t *testing.T) {
+	f, store, ids := rowLedger(t)
+	c := f.Store.(*CachedLedger)
+	loads := store.loads
+	if err := dropAfter(f, nil, nil); !errors.Is(err, errDropped) {
+		t.Fatalf("the command returned %v", err)
+	}
+	if c.held == nil {
+		t.Fatal("a refusal that changed nothing dropped the held state")
+	}
+	if err := renewItem(f, ids[4], 9); err != nil {
+		t.Fatal(err)
+	}
+	if store.loads != loads {
+		t.Fatalf("the command after a refusal that changed nothing loaded the state %d times", store.loads-loads)
+	}
+}
