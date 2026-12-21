@@ -387,10 +387,6 @@ func protocolMismatch(hubProtocol int, refusal string) error {
 	return fmt.Errorf("protocol mismatch: client %d, hub %d", Protocol, hubProtocol)
 }
 
-func (c *Client) Snapshot(ctx context.Context) (Reply, error) {
-	return c.call(ctx, "GET", "/v1/snapshot", nil, nil)
-}
-
 func (c *Client) Events(ctx context.Context, after uint64, wait int) (Reply, error) {
 	return c.EventsFold(ctx, after, wait, FoldFull)
 }
