@@ -32,6 +32,18 @@ func pinHooks(t *testing.T, control, binary string) {
 	}
 }
 
+func installedHarness(t *testing.T, root, harness string) {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(hook.ManifestFile))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(hook.Manifest{Harness: harness})
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func liveDriver(t *testing.T, control, binary, version string) {
 	t.Helper()
 	host, _ := os.Hostname()
@@ -51,12 +63,13 @@ func TestAC1DoctorReportsAHookBinaryOlderThanTheDriver(t *testing.T) {
 	old := versionedSatelle(t, bins, "satelle-dev", "2.2.79")
 	current := versionedSatelle(t, bins, "satelle", "2.2.206")
 	pinHooks(t, control, old)
+	installedHarness(t, control, "fixture-harness")
 	liveDriver(t, control, current, "2.2.206")
 
 	var out strings.Builder
 	doctorHookBinary(&out, control)
 	line := out.String()
-	for _, want := range []string{old, "2.2.79", "2.2.206", "satelle install --harness claude --binary " + current, control} {
+	for _, want := range []string{old, "2.2.79", "2.2.206", "satelle install --harness fixture-harness --binary " + current, control} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("doctor's line lacks %q:\n%s", want, line)
 		}
@@ -75,7 +88,7 @@ func runningAs(t *testing.T, path, version string) {
 
 func repointCommand(t *testing.T, line string) string {
 	t.Helper()
-	_, after, ok := strings.Cut(line, "satelle install --harness claude --binary ")
+	_, after, ok := strings.Cut(line, "satelle install --binary ")
 	if !ok {
 		t.Fatalf("no repoint command in %q", line)
 	}
@@ -138,7 +151,7 @@ func TestAC2StatusShowsTheHookPolicyFault(t *testing.T) {
 	current := versionedSatelle(t, bins, "satelle", "2.2.206")
 	pinHooks(t, control, old)
 	liveDriver(t, control, current, "2.2.206")
-	if _, err := hook.RecordPolicyFault(runtimeDir, hook.PolicyFault{Binary: old, Version: "2.2.79", Revision: "6f3e6ad0", Cause: "strict mode: driver.pressure unknown", At: "2026-12-20T19:55:00Z"}); err != nil {
+	if _, err := hook.RecordPolicyFault(runtimeDir, hook.PolicyFault{Binary: old, Version: "2.2.79", Harness: "fault-harness", Revision: "6f3e6ad0", Cause: "strict mode: driver.pressure unknown", At: "2026-12-20T19:55:00Z"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -147,7 +160,7 @@ func TestAC2StatusShowsTheHookPolicyFault(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := out.String()
-	for _, want := range []string{"Host check failed: hook " + old, "2.2.79", "6f3e6ad", "driver.pressure unknown", "satelle install --harness claude --binary " + current} {
+	for _, want := range []string{"Host check failed: hook " + old, "2.2.79", "6f3e6ad", "driver.pressure unknown", "satelle install --harness fault-harness --binary " + current} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("status's host checks lack %q:\n%s", want, text)
 		}
@@ -172,6 +185,7 @@ func TestAC3UpdateReportsEveryHookPinOnTheHost(t *testing.T) {
 	unpinned := testutil.TempDir(t)
 	pinHooks(t, moved, target)
 	pinHooks(t, left, dev)
+	installedHarness(t, left, "fixture-harness")
 
 	var out strings.Builder
 	reportHookPins(&out, []string{moved, left, unpinned}, resolvedPath(target), "2.2.206", pinVersion)
@@ -182,7 +196,7 @@ func TestAC3UpdateReportsEveryHookPinOnTheHost(t *testing.T) {
 	if !strings.Contains(lines[0], hook.PinFile(moved)) || !strings.Contains(lines[0], "now run 2.2.206") {
 		t.Fatalf("the pin naming the installed binary runs the new build: %s", lines[0])
 	}
-	for _, want := range []string{"left " + hook.PinFile(left), dev, "2.2.79", "satelle install --harness claude --binary " + resolvedPath(target)} {
+	for _, want := range []string{"left " + hook.PinFile(left), dev, "2.2.79", "satelle install --harness fixture-harness --binary " + resolvedPath(target)} {
 		if !strings.Contains(lines[1], want) {
 			t.Fatalf("the pin it left lacks %q: %s", want, lines[1])
 		}
@@ -202,5 +216,27 @@ func TestAC3HostCheckoutsIncludeEachControlsMembers(t *testing.T) {
 	got := hostCheckouts([]string{control})
 	if len(got) != 2 || got[0] != resolvedPath(control) || got[1] != resolvedPath(member) {
 		t.Fatalf("checkouts: %v", got)
+	}
+}
+
+func TestAC2TheRepointCommandNamesTheHarnessTheHooksRecordedOrNone(t *testing.T) {
+	control := testutil.TempDir(t)
+	runtimeDir := filepath.Join(control, ".satelle", "runtime")
+	bins := testutil.TempDir(t)
+	old := versionedSatelle(t, bins, "satelle-dev", "2.2.79")
+	current := versionedSatelle(t, bins, "satelle", "2.2.206")
+	pinHooks(t, control, old)
+	liveDriver(t, control, current, "2.2.206")
+	if _, err := hook.RecordPolicyFault(runtimeDir, hook.PolicyFault{Binary: old, Version: "2.2.79", Revision: "6f3e6ad0", Cause: "unknown key", At: "2026-12-20T19:55:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Join(hookFaultLines(control, runtimeDir), "\n")
+	if !strings.Contains(lines, "satelle install --binary "+current) || strings.Contains(lines, "--harness") {
+		t.Fatalf("with no harness recorded or installed the repoint names none: %s", lines)
+	}
+	installedHarness(t, control, "fixture-harness")
+	lines = strings.Join(hookFaultLines(control, runtimeDir), "\n")
+	if !strings.Contains(lines, "satelle install --harness fixture-harness --binary "+current) {
+		t.Fatalf("the installed manifest's harness is named: %s", lines)
 	}
 }

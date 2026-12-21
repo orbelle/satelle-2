@@ -27,7 +27,7 @@ func TestAC2HookThatCannotReadThePolicyRecordsAFaultOncePerBinary(t *testing.T) 
 	other := filepath.Join(bins, "satelle-other")
 	write(t, old, "old\n")
 	write(t, other, "other\n")
-	r.env.Binary, r.env.Version = old, "2.2.79"
+	r.env.Binary, r.env.Version, r.env.Harness = old, "2.2.79", "fixture-harness"
 	runtimeDir := filepath.Join(r.project, "runtime")
 
 	for _, s := range []string{"s1", "s2", "s3"} {
@@ -36,11 +36,11 @@ func TestAC2HookThatCannotReadThePolicyRecordsAFaultOncePerBinary(t *testing.T) 
 		}
 	}
 	ev := policyFaultEvents(r)
-	if len(ev) != 1 || !strings.Contains(ev[0], old) || !strings.Contains(ev[0], `"version":"2.2.79"`) || !strings.Contains(ev[0], r.rev) {
+	if len(ev) != 1 || !strings.Contains(ev[0], old) || !strings.Contains(ev[0], `"version":"2.2.79"`) || !strings.Contains(ev[0], r.rev) || !strings.Contains(ev[0], `"harness":"fixture-harness"`) {
 		t.Fatalf("want one fault naming the binary, its version and the revision, got %v", ev)
 	}
 	faults := PolicyFaults(runtimeDir)
-	if len(faults) != 1 || faults[0].Binary != old || faults[0].Version != "2.2.79" || faults[0].Revision != r.rev || faults[0].Cause == "" {
+	if len(faults) != 1 || faults[0].Binary != old || faults[0].Version != "2.2.79" || faults[0].Revision != r.rev || faults[0].Harness != "fixture-harness" || faults[0].Cause == "" {
 		t.Fatalf("the fault is kept on the host for satelle status: %+v", faults)
 	}
 	if d := faults[0].Describe(); !strings.Contains(d, old) || !strings.Contains(d, "2.2.79") || !strings.Contains(d, "allowed everything") {

@@ -132,6 +132,7 @@ type Env struct {
 	Getenv       func(string) string
 	Binary       string
 	Version      string
+	Harness      string
 }
 
 type OrchestratorSession struct {

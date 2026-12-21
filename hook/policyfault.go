@@ -27,6 +27,7 @@ func (e *PolicyUnreadable) Unwrap() error { return e.Err }
 type PolicyFault struct {
 	Binary   string `json:"binary"`
 	Version  string `json:"version"`
+	Harness  string `json:"harness,omitempty"`
 	Revision string `json:"revision"`
 	Cause    string `json:"cause"`
 	At       string `json:"at"`
@@ -119,7 +120,7 @@ func (h *handler) policyFault(pol applied) {
 		}
 		return
 	}
-	f := PolicyFault{Binary: h.Binary, Version: h.Version, Revision: unreadable.Revision, Cause: oneLine(unreadable.Err), At: h.Now().UTC().Format(time.RFC3339)}
+	f := PolicyFault{Binary: h.Binary, Version: h.Version, Harness: h.Harness, Revision: unreadable.Revision, Cause: oneLine(unreadable.Err), At: h.Now().UTC().Format(time.RFC3339)}
 	recorded, err := RecordPolicyFault(h.runtime(), f)
 	if err != nil {
 		h.gap("the hook policy fault was not recorded: " + oneLine(err))
@@ -128,7 +129,7 @@ func (h *handler) policyFault(pol applied) {
 	if !recorded {
 		return
 	}
-	evidence := map[string]string{"at": h.stamp(), "what": "fault: hook binary " + f.Describe(), "harness": "claude",
+	evidence := map[string]string{"at": h.stamp(), "what": "fault: hook binary " + f.Describe(), "harness": f.Harness,
 		"fault": "policy-unreadable", "binary": f.Binary, "version": f.Version, "revision": f.Revision}
 	if _, err := h.f.Observe(factory.OpHookGap, "hook", evidence, false); err != nil {
 		AppendGap(h.runtime(), h.in.Event, fmt.Errorf("%s (not recorded: %v)", evidence["what"], err))

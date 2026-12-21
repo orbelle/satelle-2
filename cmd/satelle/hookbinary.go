@@ -16,7 +16,12 @@ import (
 	"github.com/orbelle/satelle/v2/policy"
 )
 
-const repointHooks = "satelle install --harness claude --binary "
+func repointHooks(harness string) string {
+	if harness == "" {
+		return "satelle install --binary "
+	}
+	return "satelle install --harness " + harness + " --binary "
+}
 
 func versionOfLine(line string) string {
 	fields := strings.Fields(line)
@@ -59,14 +64,14 @@ func repointTarget(r driver.Runtime) string {
 	return ""
 }
 
-func repointAdvice(r driver.Runtime) string {
+func repointAdvice(r driver.Runtime, harness string) string {
 	if target := repointTarget(r); target != "" {
-		return repointHooks + target
+		return repointHooks(harness) + target
 	}
 	if r.Version != "" {
-		return repointHooks + "followed by the absolute path of a satelle at " + versionOfLine(r.Version) + " or newer"
+		return repointHooks(harness) + "followed by the absolute path of a satelle at " + versionOfLine(r.Version) + " or newer"
 	}
-	return repointHooks + "followed by the absolute path of a current satelle"
+	return repointHooks(harness) + "followed by the absolute path of a current satelle"
 }
 
 func staleHookLine(control string, b hook.Binary, r driver.Runtime) string {
@@ -74,7 +79,7 @@ func staleHookLine(control string, b hook.Binary, r driver.Runtime) string {
 		return ""
 	}
 	return fmt.Sprintf("hook binary: %s (from %s) is %s, older than the driver's %s on this host (%s); its hooks may not read the applied policy. Repoint it with: %s (in %s)",
-		b.Path, b.Source, versionOfLine(b.Version), versionOfLine(r.Version), cmp.Or(r.Path, "an unrecorded executable"), repointAdvice(r), control)
+		b.Path, b.Source, versionOfLine(b.Version), versionOfLine(r.Version), cmp.Or(r.Path, "an unrecorded executable"), repointAdvice(r, hook.InstalledHarness(control)), control)
 }
 
 func doctorHookBinary(w io.Writer, control string) {
@@ -98,12 +103,13 @@ func pinnedBinary(control string) string {
 func hookFaultChecks(control, runtimeDir string) []hostCheck {
 	pinned := resolvedPath(pinnedBinary(control))
 	r, _ := hostDriver(control)
-	fix := repointAdvice(r)
+	installed := hook.InstalledHarness(control)
 	var out []hostCheck
 	for _, f := range hook.PolicyFaults(runtimeDir) {
 		if pinned != "" && pinned != resolvedPath(f.Binary) {
 			continue
 		}
+		fix := repointAdvice(r, cmp.Or(f.Harness, installed))
 		out = append(out, fail("hook", f.Binary, f.Describe()+", recorded "+f.At, fix+" in "+control))
 	}
 	return out
@@ -149,7 +155,7 @@ func reportHookPins(w io.Writer, checkouts []string, target, version string, ver
 			continue
 		}
 		fmt.Fprintf(w, "satelle update: left %s: it names %s (%s), not %s, so the hooks of %s still run it; to move them: %s%s (in %s)\n",
-			file, pinned, cmp.Or(versionOf(pinned), "it printed no version"), target, c, repointHooks, target, c)
+			file, pinned, cmp.Or(versionOf(pinned), "it printed no version"), target, c, repointHooks(hook.InstalledHarness(c)), target, c)
 	}
 }
 

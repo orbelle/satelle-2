@@ -109,6 +109,7 @@ func hookCommand(args []string) (err error) {
 		Getenv:       os.Getenv,
 		Binary:       hookExecutable(),
 		Version:      Version,
+		Harness:      args[0],
 	}, event, stdin)
 	if herr != nil {
 		hook.AppendGap(runtime, event, herr)
