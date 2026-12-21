@@ -44,10 +44,8 @@ func TestAC5HelpReleaseSaysGitHubRunsNoTestsAndAPushToMainSwapsTheImagesInBefore
 		"No test run uses the race detector",
 		"GitHub runs no tests: tests run in the factory's stations",
 		"The satelle repository's release train runs its scripts/release/ commands on a factory host for the landed commit, and GitHub Actions runs none of them",
-		"swaps each in with flyctl deploy --image by digest and no --config, the server first",
-		"verify.sh checks each deployed app's", "An app that does not exist in Fly or has no machines is skipped",
-		"refuses naming infisical login when it cannot",
-		"satelle-2-infra owns fly.toml, secrets and the first deploy",
+		"attaching each image archive and a release record (satelle-2-release.json) naming the commit, the version and each archive's sha256",
+		"The satelle repository runs no fly or flyctl command: satelle-2-infra owns every change to Fly",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("AC5: help release lacks %q", want)
@@ -55,5 +53,10 @@ func TestAC5HelpReleaseSaysGitHubRunsNoTestsAndAPushToMainSwapsTheImagesInBefore
 	}
 	if strings.Contains(body, "nightly regression") {
 		t.Error("AC1: help release still says a nightly regression runs the suite on GitHub")
+	}
+	for _, gone := range []string{"deploy.sh", "verify.sh", "flyctl deploy", "FLY_API_TOKEN"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("AC2 (sto_e93d01db): help release still names %q", gone)
+		}
 	}
 }

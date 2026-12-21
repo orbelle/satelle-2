@@ -177,11 +177,11 @@ No test run uses the race detector. The satelle repository's GitHub runs no test
 stations, and its release train's integration-tests station runs the integration gate before a candidate lands. The
 satelle repository's release train runs its scripts/release/ commands on a factory host for the landed commit, and
 GitHub Actions runs none of them: build.sh builds the binaries, SHA256SUMS and the server and site images once at the
-commit, publish.sh publishes the GitHub release with gh, deploy.sh pushes the images to Fly's registry and swaps each
-in with flyctl deploy --image by digest and no --config, the server first, and verify.sh checks each deployed app's
-/healthz names the commit. An app that does not exist in Fly or has no machines is skipped with one line naming it and
-the satelle-2-infra first deploy it waits for, and the other deploys. deploy.sh reads FLY_API_TOKEN from its environment or else from Infisical, and refuses naming
-infisical login when it cannot. satelle-2-infra owns fly.toml, secrets and the first deploy.
+commit with VERSION and COMMIT stamped and saves each image as an OCI archive, and publish.sh publishes the GitHub
+release with gh at the commit, attaching each image archive and a release record (satelle-2-release.json) naming the
+commit, the version and each archive's sha256. Each command exits non-zero with one line naming the step and the cause,
+and changes nothing after the failed step. The satelle repository runs no fly or flyctl command: satelle-2-infra owns
+every change to Fly, and deploys each released image by digest.
 
 A PUBLISHED RELEASE AND THE DRIVER
 
