@@ -3,6 +3,7 @@ package hook
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -200,6 +201,7 @@ func TestAC5AboveTheContextLimitTheStoryListIsCutFirstAndTheRoleAndRulesAreSentW
 	for i := range 30 {
 		ids = append(ids, r.raiseUnconfirmed(fmt.Sprintf("story %d", i)))
 	}
+	slices.Sort(ids)
 	whole := r.orchestratorContext("startup")
 	for _, id := range ids {
 		if !strings.Contains(whole, "- "+id+" at") {
@@ -222,8 +224,13 @@ func TestAC5AboveTheContextLimitTheStoryListIsCutFirstAndTheRoleAndRulesAreSentW
 			listed++
 		}
 	}
-	if listed == 0 || listed == len(ids) || !strings.Contains(text, "- "+ids[0]+" at") {
-		t.Fatalf("%d of %d stories listed; the list is not cut from its end:\n%s", listed, len(ids), text)
+	if listed == 0 || listed == len(ids) {
+		t.Fatalf("%d of %d stories listed; the list is not cut:\n%s", listed, len(ids), text)
+	}
+	for i, id := range ids {
+		if strings.Contains(text, "- "+id+" at") != (i < listed) {
+			t.Fatalf("the list is not cut from its end: %s at position %d of %d listed:\n%s", id, i, listed, text)
+		}
 	}
 	cut := fmt.Sprintf("%d of the %d stories are not listed here", len(ids)-listed, len(ids))
 	assertOrder(t, text, role, ScratchAuthority, allow, deny, "- "+ids[0]+" at", cut, "[hooks.claude] context_limit_bytes", WaitingStoriesCommand+" print them", "## Kernel principle")
