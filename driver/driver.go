@@ -187,6 +187,7 @@ type Driver struct {
 	gateLogged    map[string]string        // item@station: the gate wait last logged on a host that is not the primary
 	hostRefused   string
 	reportRefused string
+	reportedAt    time.Time
 	limitRefused  string
 	alarm         alarm
 	policyWaiting string

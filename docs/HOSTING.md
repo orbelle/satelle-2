@@ -118,8 +118,10 @@ the factory's stations, and GitHub runs no tests. The release train runs
 Publish a release). `build.sh` builds `satelle-server.Dockerfile` and
 `satelle-site.Dockerfile` once each at the commit, as
 `satelle-2-server:<commit>` and `satelle-2-site:<commit>`, and saves each as
-an OCI image layout archive with the release record `satelle-2-release.json`,
-which names the commit, the version and each archive's sha256 and image id.
+an OCI image layout archive with the release record `release.json`, which
+names the commit, the version `vX.Y.Z` and each image's kind (`server` or
+`site`), archive, sha256 and image id: the record satelle-2-infra's
+`scripts/release-deploy.sh` reads.
 `publish.sh` publishes the release at the commit with the next version and
 attaches both archives and the record. satelle-2 runs no `fly` or `flyctl`
 command, pushes nothing to `registry.fly.io` and never reads `FLY_API_TOKEN`:

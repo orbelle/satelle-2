@@ -44,7 +44,7 @@ func TestAC5HelpReleaseSaysGitHubRunsNoTestsAndAPushToMainSwapsTheImagesInBefore
 		"No test run uses the race detector",
 		"GitHub runs no tests: tests run in the factory's stations",
 		"The satelle repository's release train runs its scripts/release/ commands on a factory host for the landed commit, and GitHub Actions runs none of them",
-		"attaching each image archive and a release record (satelle-2-release.json) naming the commit, the version and each archive's sha256",
+		"attaching each image archive and a release record (release.json) naming the commit, the version vX.Y.Z and each image's kind (server or site), archive and sha256",
 		"The satelle repository runs no fly or flyctl command: satelle-2-infra owns every change to Fly",
 	} {
 		if !strings.Contains(body, want) {

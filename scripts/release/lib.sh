@@ -5,7 +5,7 @@ SERVER_APP=${RELEASE_SERVER_APP:-satelle-2-server}
 SITE_APP=${RELEASE_SITE_APP:-satelle-2-site}
 BOTH="$SERVER_APP and $SITE_APP"
 MAIN=${RELEASE_MAIN:-refs/remotes/origin/main}
-RECORD=satelle-2-release.json
+RECORD=release.json
 SCRATCH=''
 
 fail() {
