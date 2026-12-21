@@ -2,11 +2,11 @@
 
 Satelle is an AI software factory. Stories go in; reviewed, released changes come out.
 
-Satelle runs factories. A factory is a set of repositories that share one process, held once and never copied between them. Agents are free to think and deliver; Satelle runs the workflow around them. Work is pooled across hosts, so an orchestrator directs and any number of workers, local or remote, pull. A factory can also run whole on one machine.
+Satelle runs factories. A factory is one repository that owns the substrate, and the child repositories its agents work in. The substrate is held once, in the factory, and never copied to a child. Agents are free to think and deliver; Satelle runs the workflow around them. Work is pooled across hosts, so an orchestrator directs and any number of workers, local or remote, pull. A factory can also run whole on one machine.
 
 Satelle is the kernel. The ledger is the record. Satelle runs the workflows, tasks, gates and steps it is given; it contains none of its own.
 
-A new install is a blank factory. Every workflow, gate, skill, agent and rule is substrate: configuration the factory owns, which Satelle reads and enforces.
+A new install is a blank factory: it has no workflow, and the binary carries none, not even as an example. Every workflow, gate, skill, agent and rule is substrate: configuration the factory owns, which Satelle reads and enforces.
 
 This document is the only statement of how Satelle behaves. Where the code, help, a principle or a story disagrees with it, the work stops at one request to the owner.
 
@@ -28,7 +28,8 @@ This document is the only statement of how Satelle behaves. Where the code, help
 - Satelle works with any agent program. Claude, Grok and Agy are each supported in every role: orchestrator, worker and reviewer.
 - The factory chooses which agent takes which role. Changing the agent changes configuration, not code.
 - What differs between agent programs is held in one adapter for each. Nothing else in the kernel names one.
-- The rules do not depend on a feature only one agent has. Gates, leases and the ledger enforce them for all; an agent's own hooks only give earlier warning.
+- An agent working in a child repository is controlled by hooks. The factory defines them once, and each adapter fits them to its agent program.
+- Hooks control what an agent may do as it works. Gates decide whether its work moves on. Both read the same substrate.
 
 ## Host
 
@@ -61,6 +62,19 @@ These apply once a factory has a hub.
 - A remote is a worker started on demand. It signs in as a device, joins, works and leaves like any other.
 - An agent session has its own credential, for its role. It never acts as the person or as the host.
 - An act only a person may take is confirmed by that person in the browser.
+
+## What a person sees
+
+The factory page shows one factory's operations across all its machines.
+
+- Needs You comes first: each decision only a person can make, with what is asked, why, and the choices. When there is none, it says so.
+- Then the factory at a glance: running or stopped and why, the work in each workflow step, and the machines and agents doing it.
+- Everything opens to its detail: factory, then workflow step, story or machine, then the single event. Detail is not shown until it is opened.
+- Steps and names come from the factory's own workflows.
+
+The terminal dashboard shows this machine only: its connections, its factories, the work running here, and its configuration. For anything wider it gives the link to the factory page.
+
+- Each fact is shown in one place.
 
 ## Culture
 
