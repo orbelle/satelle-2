@@ -315,7 +315,7 @@ func newReleaseHost(t *testing.T) *releaseHost {
 	}
 	t.Cleanup(func() {
 		for _, app := range []string{"satelle-2-server", "satelle-2-site"} {
-			_ = exec.Command("docker", "image", "rm", "-f", x.host+"/"+app+":"+x.commit).Run()
+			_ = dockerCommand("image", "rm", "-f", x.host+"/"+app+":"+x.commit).Run()
 		}
 	})
 	return x
@@ -341,14 +341,7 @@ func (x *releaseHost) runCommit(command, commit string, env ...string) releaseRu
 	x.t.Helper()
 	cmd := exec.Command("sh", filepath.Join(x.repo, "scripts", "release", command+".sh"), commit)
 	cmd.Dir = x.repo
-	var keep []string
-	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "FLY_") || strings.HasPrefix(kv, "INFISICAL_") || strings.HasPrefix(kv, "GH_") || strings.HasPrefix(kv, "GITHUB_") || strings.HasPrefix(kv, "PATH=") || strings.HasPrefix(kv, "RELEASE_") {
-			continue
-		}
-		keep = append(keep, kv)
-	}
-	cmd.Env = append(keep,
+	cmd.Env = append(toolchainEnv(dockerNamed()...),
 		"PATH="+x.stubs+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"RELEASE_DIR="+x.dir,
 		"RELEASE_MAIN=refs/heads/main",
@@ -483,7 +476,7 @@ func TestAC2AC3AC5TheFourReleaseCommandsRunInOrderAgainstALocalRegistry(t *testi
 		}
 	}
 	for _, app := range []string{"satelle-2-server", "satelle-2-site"} {
-		out, err := exec.Command("docker", "image", "inspect", "--format", "{{index .Config.Labels \"version\"}} {{index .Config.Labels \"commit\"}}", x.host+"/"+app+":"+x.commit).Output()
+		out, err := dockerCommand("image", "inspect", "--format", "{{index .Config.Labels \"version\"}} {{index .Config.Labels \"commit\"}}", x.host+"/"+app+":"+x.commit).Output()
 		if err != nil {
 			t.Fatalf("AC1: docker image inspect %s: %v", app, err)
 		}
@@ -689,4 +682,22 @@ func TestSto10f3c127AC2VerifyChecksOnlyTheDeployedAppAndReportsTheSkippedOne(t *
 	x.setHealth("satelle-2-server", strings.Repeat("0", 40))
 	r = x.run("verify")
 	requireOneLineFailure(t, "AC2 the deployed server names another commit", r, "release verify", "checking /healthz", "satelle-2-server")
+}
+
+var dockerVariables = []string{"DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY", "DOCKER_BUILDKIT", "BUILDX_CONFIG", "XDG_RUNTIME_DIR"}
+
+func dockerNamed() []string {
+	var named []string
+	for _, k := range dockerVariables {
+		if v, ok := os.LookupEnv(k); ok {
+			named = append(named, k+"="+v)
+		}
+	}
+	return named
+}
+
+func dockerCommand(args ...string) *exec.Cmd {
+	cmd := exec.Command("docker", args...)
+	cmd.Env = toolchainEnv(dockerNamed()...)
+	return cmd
 }
