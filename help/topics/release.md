@@ -178,8 +178,9 @@ stations, and its release train's integration-tests station runs the integration
 satelle repository's release train runs its scripts/release/ commands on a factory host for the landed commit, and
 GitHub Actions runs none of them: build.sh builds the binaries, SHA256SUMS and the server and site images once at the
 commit with VERSION and COMMIT stamped and saves each image as an OCI archive, and publish.sh publishes the GitHub
-release with gh at the commit, attaching each image archive and a release record (satelle-2-release.json) naming the
-commit, the version and each archive's sha256. Each command exits non-zero with one line naming the step and the cause,
+release with gh at the commit, attaching each image archive and a release record (release.json) naming the commit,
+the version vX.Y.Z and each image's kind (server or site), archive and sha256, the record satelle-2-infra reads to
+deploy the release. Each command exits non-zero with one line naming the step and the cause,
 and changes nothing after the failed step. The satelle repository runs no fly or flyctl command: satelle-2-infra owns
 every change to Fly, and deploys each released image by digest.
 

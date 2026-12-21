@@ -68,11 +68,10 @@ done
 {
 	printf '{\n'
 	printf '  "commit": "%s",\n' "$COMMIT"
-	printf '  "version": "%s",\n' "${TAG#v}"
-	printf '  "tag": "%s",\n' "$TAG"
+	printf '  "version": "%s",\n' "$TAG"
 	printf '  "images": [\n'
-	printf '    {"app": "%s", "image": "%s", "archive": "%s", "sha256": "%s", "id": "%s"},\n' "$SERVER_APP" "$(image "$SERVER_APP")" "$(archive "$SERVER_APP")" "$server_sha256" "$server_id"
-	printf '    {"app": "%s", "image": "%s", "archive": "%s", "sha256": "%s", "id": "%s"}\n' "$SITE_APP" "$(image "$SITE_APP")" "$(archive "$SITE_APP")" "$site_sha256" "$site_id"
+	printf '    {"kind": "server", "app": "%s", "image": "%s", "archive": "%s", "sha256": "%s", "id": "%s"},\n' "$SERVER_APP" "$(image "$SERVER_APP")" "$(archive "$SERVER_APP")" "$server_sha256" "$server_id"
+	printf '    {"kind": "site", "app": "%s", "image": "%s", "archive": "%s", "sha256": "%s", "id": "%s"}\n' "$SITE_APP" "$(image "$SITE_APP")" "$(archive "$SITE_APP")" "$site_sha256" "$site_id"
 	printf '  ]\n'
 	printf '}\n'
 } >"$DIR/images/$RECORD"

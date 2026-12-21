@@ -110,8 +110,11 @@ cause, and changes nothing after that step.
    `satelle-2-site:<commit>`. It saves each image with `docker save` as an
    OCI image layout archive, `satelle-2-server-<commit>.oci.tar` and
    `satelle-2-site-<commit>.oci.tar`, and writes the release record
-   `satelle-2-release.json`, naming the commit, the version, the tag and, for
-   each image, its app, archive, the archive's sha256 and the image id.
+   `release.json`, the record satelle-2-infra's `scripts/release-deploy.sh`
+   reads: the commit (40 hex), the version `vX.Y.Z` and, for each image, its
+   kind (`server` or `site`), app, archive, the archive's sha256 and the
+   image id. `integration/release_record_contract_test.go` runs a pinned copy
+   of `release-deploy.sh --dry-run` against a record `build.sh` wrote.
 2. `scripts/release/publish.sh COMMIT` checks `SHA256SUMS`, checks each
    archive's sha256 against the build and the release record, then tags the
    commit and publishes the release through `gh release create` with the
