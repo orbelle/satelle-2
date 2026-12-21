@@ -2,6 +2,7 @@ package hook
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -568,4 +569,52 @@ func TestAC5PersonOnlyActsAreNamedForTheOwnerAndNeverAllowed(t *testing.T) {
 			t.Errorf("AC5: %q, not a person's act, decided %q", cmd, d)
 		}
 	}
+}
+
+func TestAC2AC3AC5AHerdrOrchestratorReceivesTheScratchRuleTheLedgersWaitingListAndItsCut(t *testing.T) {
+	x := newHerdrFactory(t)
+	var ids []string
+	for i := range 30 {
+		st, err := x.hub.NewStory("bob", factory.StoryFile{Title: fmt.Sprintf("raised and not confirmed %d", i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, st.ID)
+	}
+	slices.Sort(ids)
+	compact := func(session string) string {
+		return context(t, x.handle(x.env("t1vm", nil), "SessionStart", session, map[string]any{"source": "compact"}), "SessionStart")
+	}
+	whole := compact("orch-1")
+	if !strings.Contains(whole, ScratchAuthority) {
+		t.Fatalf("AC2: the herdr orchestrator's brief lacks the scratch rule:\n%s", whole)
+	}
+	for _, id := range ids {
+		if !strings.Contains(whole, "- "+id+" at the inbox: waits unconfirmed for an orchestrator's satelle story confirm "+id) {
+			t.Fatalf("AC3: the herdr orchestrator's brief does not list %s from the ledger:\n%s", id, whole)
+		}
+	}
+	limit := len(whole) - 400
+	x.commitPolicy(func(files map[string][]byte) {
+		files["satelle.toml"] = replaced(t, files["satelle.toml"], "[hooks.claude]\n", fmt.Sprintf("[hooks.claude]\ncontext_limit_bytes = %d\n", limit))
+	})
+	text := compact("orch-2")
+	if len(text) > limit {
+		t.Fatalf("AC5: the context is %d bytes, above the %d byte limit:\n%s", len(text), limit, text)
+	}
+	listed := 0
+	for _, id := range ids {
+		if strings.Contains(text, "- "+id+" at") {
+			listed++
+		}
+	}
+	if listed == 0 || listed == len(ids) {
+		t.Fatalf("AC5: %d of %d stories listed; the list is not cut:\n%s", listed, len(ids), text)
+	}
+	for i, id := range ids {
+		if strings.Contains(text, "- "+id+" at") != (i < listed) {
+			t.Fatalf("AC5: the list is not cut from its end at %s:\n%s", id, text)
+		}
+	}
+	assertOrder(t, text, ScratchAuthority, "- "+ids[0]+" at", fmt.Sprintf("%d of the %d stories are not listed here", len(ids)-listed, len(ids)), WaitingStoriesCommand+" print them")
 }
