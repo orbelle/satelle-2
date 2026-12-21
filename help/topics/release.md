@@ -177,8 +177,9 @@ No test run uses the race detector. The satelle repository's GitHub runs no test
 stations, and its release train's integration-tests station runs the integration gate before a candidate lands. A
 push to main runs the satelle repository's release.yml, which builds the server and site images once at the commit,
 pushes them to Fly's registry, swaps each in with flyctl deploy --image by digest and no --config, the server first,
-and publishes the release only once each app's /healthz names the commit. satelle-2-infra owns fly.toml, secrets and
-the first deploy.
+and publishes the release only once each app's /healthz names the commit, checking only the apps it deployed. An app
+that does not exist in Fly or has no machines is skipped with one line naming it and the satelle-2-infra first deploy it
+waits for, and the others deploy. satelle-2-infra owns fly.toml, secrets and the first deploy.
 
 A PUBLISHED RELEASE AND THE DRIVER
 

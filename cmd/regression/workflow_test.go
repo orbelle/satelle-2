@@ -219,14 +219,19 @@ func TestAC2APushToMainBuildsAndPushesEachImageOnceThenSwapsEachInByDigestServer
 		`docker build -f satelle-server.Dockerfile --build-arg COMMIT="$COMMIT" -t "$SERVER_IMAGE:$COMMIT" .`,
 		`docker build -f satelle-site.Dockerfile --build-arg COMMIT="$COMMIT" -t "$SITE_IMAGE:$COMMIT" .`,
 		"flyctl auth docker",
-		`docker push "$SERVER_IMAGE:$COMMIT"`,
-		`docker push "$SITE_IMAGE:$COMMIT"`,
-		`echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SERVER_IMAGE:$COMMIT")" >> "$GITHUB_OUTPUT"`,
-		`echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SITE_IMAGE:$COMMIT")" >> "$GITHUB_OUTPUT"`,
 		"FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}",
 	)
-	if strings.Count(wf, "docker build") != 2 || strings.Count(wf, "docker push") != 2 || strings.Count(wf, "flyctl deploy") != 2 {
-		t.Error("AC2: release.yml does not build, push and swap in the server and site images once each")
+	script := repoFile(t, "scripts", "release", "deploy.sh")
+	requireAll(t, "AC2", "scripts/release/deploy.sh", script,
+		"registry=${FLY_REGISTRY:-registry.fly.io}",
+		"image=$registry/$app:$COMMIT",
+		`docker push "$image"`,
+		`ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$image")`,
+		`flyctl deploy --app "$app" --image "$ref"`,
+	)
+	if strings.Count(wf, "docker build") != 2 || strings.Count(wf, "docker push") != 0 || strings.Count(wf, "flyctl deploy") != 0 ||
+		strings.Count(script, "docker push") != 1 || strings.Count(script, "flyctl deploy") != 1 {
+		t.Error("AC2: release.yml does not build each image once and leave each push and swap to scripts/release/deploy.sh")
 	}
 	for _, m := range regexp.MustCompile(`secrets\.(\w+)`).FindAllStringSubmatch(wf, -1) {
 		if m[1] != "FLY_API_TOKEN" && m[1] != "GITHUB_TOKEN" {
@@ -242,23 +247,19 @@ func TestAC2APushToMainBuildsAndPushesEachImageOnceThenSwapsEachInByDigestServer
 	buildServer := stepIndex(t, names, "Build the server image")
 	buildSite := stepIndex(t, names, "Build the site image")
 	signIn := stepIndex(t, names, "Sign in to the Fly registry")
-	pushServer := stepIndex(t, names, "Push the server image")
-	pushSite := stepIndex(t, names, "Push the site image")
-	swapServer := stepIndex(t, names, "Swap in the server image")
-	swapSite := stepIndex(t, names, "Swap in the site image")
-	order := []int{main, token, buildServer, buildSite, signIn, pushServer, pushSite, swapServer, swapSite}
+	pushSwap := stepIndex(t, names, "Push and swap in each provisioned app")
+	order := []int{main, token, buildServer, buildSite, signIn, pushSwap}
 	for i := 1; i < len(order); i++ {
 		if order[i-1] >= order[i] {
-			t.Fatalf("AC2: the deploy job's steps are not check, build, sign in, push, then swap the server and then the site: %q", names)
+			t.Fatalf("AC2: the deploy job's steps are not check, build, sign in, then push and swap: %q", names)
 		}
 	}
-	for _, swap := range []struct{ step, ref, app string }{
-		{"Swap in the server image", "REF: ${{ steps.server.outputs.ref }}", `flyctl deploy --app "$SERVER_APP" --image "$REF"`},
-		{"Swap in the site image", "REF: ${{ steps.site.outputs.ref }}", `flyctl deploy --app "$SITE_APP" --image "$REF"`},
-	} {
-		requireAll(t, "AC2", swap.step, stepBody(t, deploy, swap.step), swap.ref, swap.app, "FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}")
-	}
-	for _, step := range []string{"Build the server image", "Build the site image", "Push the server image", "Push the site image"} {
+	requireAll(t, "AC2", "Push and swap in each provisioned app", stepBody(t, deploy, "Push and swap in each provisioned app"),
+		`sh scripts/release/deploy.sh "$RUNNER_TEMP/deploy-record" "$SERVER_APP" "$SITE_APP"`,
+		"FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}",
+		"so nothing is published",
+	)
+	for _, step := range []string{"Build the server image", "Build the site image"} {
 		requireAll(t, "AC2", step, stepBody(t, deploy, step), "::error title="+step+"::", "so nothing is deployed or published")
 	}
 }
@@ -271,16 +272,19 @@ func TestAC3TheReleaseIsPublishedAtTheCommitOnlyAfterEachAppsHealthzNamesIt(t *t
 	wf := workflow(t, "release.yml")
 	deploy := section(t, wf, "  deploy:")
 	names := steps(deploy)
-	check := "Require each app's /healthz to name the commit"
-	if stepIndex(t, names, check) != len(names)-1 || stepIndex(t, names, "Swap in the site image") > stepIndex(t, names, check) {
-		t.Errorf("AC3: the /healthz check is not the deploy job's last step, after both swaps: %q", names)
+	check := "Require each deployed app's /healthz to name the commit"
+	if stepIndex(t, names, check) != len(names)-1 || stepIndex(t, names, "Push and swap in each provisioned app") > stepIndex(t, names, check) {
+		t.Errorf("AC3: the /healthz check is not the deploy job's last step, after the swaps: %q", names)
 	}
 	requireAll(t, "AC3", "the /healthz check", stepBody(t, deploy, check),
-		"set -eu -o pipefail",
-		`for app in "$SERVER_APP $SERVER_URL" "$SITE_APP $SITE_URL"; do`,
-		`commit=$(curl -fsS --max-time 10 "$url/healthz" | jq -r '.commit // "none"') || commit=unreachable`,
+		`HUB_APP="$SERVER_APP" WANT_COMMANDS="$want" sh scripts/release/verify.sh "$RUNNER_TEMP/deploy-record" "$SERVER_APP=$SERVER_URL" "$SITE_APP=$SITE_URL"`,
+		"so nothing is published",
+	)
+	requireAll(t, "AC3", "scripts/release/verify.sh", repoFile(t, "scripts", "release", "verify.sh"),
+		`if body=$(curl -fsS --max-time 10 "$url/healthz"); then`,
+		`commit=$(printf '%s' "$body" | jq -r '.commit // "none"' 2> /dev/null) || commit=none`,
 		`if [ "$commit" != "$COMMIT" ]; then`,
-		`::error title=Require each app's /healthz to name the commit::$name ($url/healthz) names commit $commit, not $COMMIT, so nothing is published`,
+		`echo "verify: $app ($url/healthz) names commit $commit, not $COMMIT" >&2`,
 	)
 	requireAll(t, "AC3", "the deploy job", deploy, "SERVER_URL: https://v2.satelle.dev", "SITE_URL: https://satelle-2-site.fly.dev")
 	release := section(t, wf, "  release:")
@@ -360,8 +364,11 @@ func TestAC4NoWorkflowBreachesTheDeployContract(t *testing.T) {
 	for name, wf := range workflows(t) {
 		breaches = append(breaches, deployBreaches(name, wf)...)
 	}
+	for _, name := range []string{"deploy.sh", "verify.sh"} {
+		breaches = append(breaches, deployBreaches("scripts/release/"+name, repoFile(t, "scripts", "release", name))...)
+	}
 	if len(breaches) > 0 {
-		t.Errorf("AC4: .github/workflows breaks the deploy contract:\n%s", strings.Join(breaches, "\n"))
+		t.Errorf("AC4: .github/workflows or scripts/release breaks the deploy contract:\n%s", strings.Join(breaches, "\n"))
 	}
 	if found := rootFlyConfig(filepath.Join("..", "..")); len(found) > 0 {
 		t.Errorf("AC4: %q at the repository root would make satelle-2 the source of the apps' config", found)
