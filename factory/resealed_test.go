@@ -75,7 +75,7 @@ func TestAC1ASeal1StateResealedWithSeal2IsVerifiedInPart(t *testing.T) {
 	}
 	two := Resealed(s, SealVersion)
 	head := HeadOf(s.Events)
-	if err := checkSeal2(two, head.Hash, true); err != nil {
+	if err := checkManifestSeal(two, head.Hash, true); err != nil {
 		t.Fatalf("AC1: the seal 2 fold of a seal 1 ledger: %v", err)
 	}
 	held := *two

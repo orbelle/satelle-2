@@ -51,7 +51,8 @@ type Server struct {
 	Blank      *BlankSeed
 	// Logf logs what the hub does after an answer (intake checks that
 	// failed); nil logs nothing.
-	Logf func(string, ...any)
+	Logf    func(string, ...any)
+	Release string
 }
 
 var ErrBlobStore = blobstore.ErrUnavailable
@@ -81,6 +82,9 @@ func NewHandler(f *factory.Factory) http.Handler { return Server{Factory: f} }
 func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	proto, protoErr := servedProtocol(r.Header.Get("Satelle-Protocol"), OldestProtocol)
+	if protoErr == nil {
+		protoErr = sealRefusal(proto, h.Release)
+	}
 	w.Header().Set("Satelle-Protocol", strconv.Itoa(proto))
 	rep := Reply{Protocol: proto, Commands: CommandSet}
 	var afterAnswer func()

@@ -503,13 +503,13 @@ func TestAC4AProtocol1ClientPullsAndSnapshotsTheFullFoldSealedWithSeal1(t *testi
 	if code, header, _ := h.raw(t, "GET", "/v1/blobs/"+h.cited[0], "1", h.token, ""); code != 200 || header.Get("Satelle-Protocol") != "1" {
 		t.Fatalf("AC4: a protocol 1 blob read: %d %q", code, header.Get("Satelle-Protocol"))
 	}
-	if code, header, rep := h.raw(t, "GET", "/v1/snapshot", "3", h.token, ""); code != 400 || rep.Protocol != Protocol || header.Get("Satelle-Protocol") != strconv.Itoa(Protocol) {
+	if code, header, rep := h.raw(t, "GET", "/v1/snapshot", "4", h.token, ""); code != 400 || rep.Protocol != Protocol || header.Get("Satelle-Protocol") != strconv.Itoa(Protocol) {
 		t.Fatalf("AC4: a client of an unknown protocol: %d %d", code, rep.Protocol)
 	}
 }
 
 func TestAC4AfterTheMarkedReleaseProtocol1IsRefusedNamingTheUpgrade(t *testing.T) {
-	if OldestProtocol != 1 || Protocol != 2 {
+	if OldestProtocol != 1 || Protocol != 3 {
 		t.Fatalf("AC4: this release serves protocols %d to %d", OldestProtocol, Protocol)
 	}
 	for _, c := range []struct {
@@ -522,7 +522,8 @@ func TestAC4AfterTheMarkedReleaseProtocol1IsRefusedNamingTheUpgrade(t *testing.T
 		{"2", 1, 2, ""},
 		{"2", 2, 2, ""},
 		{"1", 2, 1, "upgrade satelle"},
-		{"3", 1, Protocol, "protocol mismatch"},
+		{"3", 1, 3, ""},
+		{"4", 1, Protocol, "protocol mismatch"},
 		{"0", 1, Protocol, "protocol mismatch"},
 		{"one", 1, Protocol, "protocol mismatch"},
 	} {

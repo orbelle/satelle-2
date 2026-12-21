@@ -227,7 +227,7 @@ func (d *DB) publish(c *sql.Conn, base Head, m Meta, s *factory.State) error {
 		return ErrMoved
 	}
 	seq, hash := s.Head()
-	if seq < base.Seq || s.Sequence != seq || s.HubID != m.Hub || s.Seal != factory.SealVersion {
+	if seq < base.Seq || s.Sequence != seq || s.HubID != m.Hub || !factory.SealHasManifest(s.Seal) {
 		return fmt.Errorf("replica.db: a state at %d under seal %d of hub %s cannot follow head %d", seq, s.Seal, s.HubID, base.Seq)
 	}
 	if base.Seq > 0 {

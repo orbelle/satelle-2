@@ -68,6 +68,8 @@ func TestAC3TheReleaseRunsTheCostTestsUnderACgroupOfSixPointTwoFivePercentOfOneC
 		"TestAC2TheSameCommandsCostTheSameCPUAt500And20000Items",
 		"TestAC2TheSameCommandsWriteTheSameWALAt500And20000Items",
 		"TestAC4UnderOverloadNoCommandCommitsForAGoneClientAndTheHubRecovers",
+		"TestAC1TheSealOfAOneItemCommitCostsTheSameCPUAt800And20000Items",
+		"TestAC4ACommitOnTheFactoryProfileLedgerCostsAtMostFiveMillisecondsOfCPU",
 	} {
 		found := false
 		for _, n := range names {
@@ -78,7 +80,7 @@ func TestAC3TheReleaseRunsTheCostTestsUnderACgroupOfSixPointTwoFivePercentOfOneC
 		}
 	}
 	sources := ""
-	for _, dir := range []string{"server", filepath.Join("server", "ledgerpg")} {
+	for _, dir := range []string{"server", filepath.Join("server", "ledgerpg"), "factory"} {
 		files, err := filepath.Glob(filepath.Join("..", "..", dir, "*_test.go"))
 		if err != nil {
 			t.Fatal(err)
@@ -93,7 +95,7 @@ func TestAC3TheReleaseRunsTheCostTestsUnderACgroupOfSixPointTwoFivePercentOfOneC
 	}
 	for _, n := range names {
 		if !strings.Contains(sources, "func "+n+"(t *testing.T)") {
-			t.Errorf("AC3: the cgroup runs %s, which no test in server or server/ledgerpg defines", n)
+			t.Errorf("AC3: the cgroup runs %s, which no test in server, server/ledgerpg or factory defines", n)
 		}
 	}
 }

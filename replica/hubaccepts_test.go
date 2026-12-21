@@ -18,7 +18,7 @@ func TestAC3TheDriverReadsWhetherTheHubAcceptsThePendingApply(t *testing.T) {
 	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" && r.URL.Path == hub.InfoPath {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `{"protocol":2,"commands":%d,"info":{"commands":[]}}`, commands)
+			_, _ = fmt.Fprintf(w, `{"protocol":3,"commands":%d,"info":{"commands":[]}}`, commands)
 			return
 		}
 		handler.ServeHTTP(w, r)
@@ -42,19 +42,19 @@ func TestAC3AHubThatAnswersWithAnErrorIsUnreachableNotAccepting(t *testing.T) {
 		status int
 		body   string
 	}{
-		{"503 with its command set", http.StatusServiceUnavailable, `{"protocol":2,"commands":5,"error":"the hub is starting"}`},
-		{"503 without its command set", http.StatusServiceUnavailable, `{"protocol":2,"error":"cannot read the pending owner"}`},
-		{"503 with command set 0", http.StatusServiceUnavailable, `{"protocol":2,"commands":0,"error":"the hub is starting"}`},
-		{"502 without its command set", http.StatusBadGateway, `{"protocol":2,"error":"bad gateway"}`},
+		{"503 with its command set", http.StatusServiceUnavailable, `{"protocol":3,"commands":5,"error":"the hub is starting"}`},
+		{"503 without its command set", http.StatusServiceUnavailable, `{"protocol":3,"error":"cannot read the pending owner"}`},
+		{"503 with command set 0", http.StatusServiceUnavailable, `{"protocol":3,"commands":0,"error":"the hub is starting"}`},
+		{"502 without its command set", http.StatusBadGateway, `{"protocol":3,"error":"bad gateway"}`},
 		{"504 without a body", http.StatusGatewayTimeout, ``},
-		{"500 without its command set", http.StatusInternalServerError, `{"protocol":2,"error":"cannot read the ledger"}`},
-		{"500 with command set 0", http.StatusInternalServerError, `{"protocol":2,"commands":0,"error":"cannot read the ledger"}`},
-		{"401 without its command set", http.StatusUnauthorized, `{"protocol":2,"error":"sign in"}`},
-		{"403 without its command set", http.StatusForbidden, `{"protocol":2,"error":"forbidden"}`},
+		{"500 without its command set", http.StatusInternalServerError, `{"protocol":3,"error":"cannot read the ledger"}`},
+		{"500 with command set 0", http.StatusInternalServerError, `{"protocol":3,"commands":0,"error":"cannot read the ledger"}`},
+		{"401 without its command set", http.StatusUnauthorized, `{"protocol":3,"error":"sign in"}`},
+		{"403 without its command set", http.StatusForbidden, `{"protocol":3,"error":"forbidden"}`},
 		{"404 without a protocol", http.StatusNotFound, `404 page not found`},
-		{"429 without its command set", http.StatusTooManyRequests, `{"protocol":2,"error":"slow down"}`},
-		{"200 that does not describe itself", http.StatusOK, `{"protocol":2}`},
-		{"200 with command set 0 that does not describe itself", http.StatusOK, `{"protocol":2,"commands":0}`},
+		{"429 without its command set", http.StatusTooManyRequests, `{"protocol":3,"error":"slow down"}`},
+		{"200 that does not describe itself", http.StatusOK, `{"protocol":3}`},
+		{"200 with command set 0 that does not describe itself", http.StatusOK, `{"protocol":3,"commands":0}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) { hubAnswering(t, c.status, c.body) })

@@ -88,7 +88,7 @@ func EncodeRows(expected Head, events []Event, state *State) (*Rows, error) {
 }
 
 func encodeAllRows(expected Head, events []Event, state *State) (*Rows, error) {
-	if state == nil || state.Seal != SealVersion || state.Integrity == "" {
+	if state == nil || !SealHasManifest(state.Seal) || state.Integrity == "" {
 		if err := CheckCommit(expected, events, state); err != nil {
 			return nil, err
 		}
@@ -109,7 +109,7 @@ func encodeAllRows(expected Head, events []Event, state *State) (*Rows, error) {
 	if len(state.Manifest) != len(state.Items) {
 		return nil, fmt.Errorf("commit: the state is not sealed to head %d: the manifest names items the state does not hold", head.Seq)
 	}
-	if state.Integrity != seal2(head.Hash, headerJSON(state), state.Manifest) {
+	if state.Integrity != sealOf(state.Seal, head.Hash, headerJSON(state), state.Manifest) {
 		return nil, fmt.Errorf("commit: the state is not sealed to head %d: the header or manifest does not match the seal", head.Seq)
 	}
 	return rows, nil
@@ -140,7 +140,7 @@ func SplitState(s *State) (*Rows, error) {
 			return nil, err
 		}
 		row := ItemRow{ID: id, Body: body}
-		if s.Seal == SealVersion {
+		if SealHasManifest(s.Seal) {
 			e := s.Manifest[id]
 			row.Item, row.Stub = e.Item, e.Stub
 		} else {
@@ -227,7 +227,7 @@ func DecodeRows(header []byte, rows []ItemRow) (*State, error) {
 	if s.Items == nil && len(rows) > 0 {
 		return nil, errors.New("the header has no item map, but items are stored")
 	}
-	if s.Seal == SealVersion {
+	if SealHasManifest(s.Seal) {
 		s.Manifest = make(Manifest, len(rows))
 	}
 	for _, r := range rows {

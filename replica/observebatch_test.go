@@ -288,7 +288,7 @@ func TestAC3AnOutboxReachesAHubOfCommandSetThreeOneObservationAtATime(t *testing
 				batches.Add(1)
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusBadRequest)
-				_, _ = w.Write([]byte(`{"protocol":2,"commands":3,"error":"json: unknown field \"observations\""}`))
+				_, _ = w.Write([]byte(`{"protocol":3,"commands":3,"error":"json: unknown field \"observations\""}`))
 				return
 			}
 			singles.Add(1)

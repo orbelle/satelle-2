@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -56,7 +57,7 @@ func TestAC3ARetryOfACommandWhoseCommitFailedAfterItsIntentWasRecordedIsCheckedF
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Satelle-Protocol", "2")
+	req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(IdempotencyKey, key)
 	resp, err := srv.Client().Do(req)

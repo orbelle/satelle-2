@@ -7,16 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"maps"
 	"slices"
 )
 
-// SealVersion is the seal this binary writes (SPEC 7.1 decision 4): seal 2
-// binds the head hash to the state's header and a manifest of item
-// digests, so that a replica can verify the items it holds without the
-// rest. A state without State.Seal is sealed with seal 1, the digest of the
-// whole state without its events, and is still read.
-const SealVersion = 2
+const SealVersion = 3
+
+func SealHasManifest(version int) bool { return version == 2 || version == 3 }
 
 // ItemDigests is one manifest entry: the digest of an item as stored and
 // the digest of its stub.
@@ -145,49 +143,136 @@ func headerJSON(s *State) []byte {
 	return encodeObject(slices.DeleteFunc(ms, func(m member) bool { return slices.Contains(unsealedMembers, m.name) }))
 }
 
-// seal2 is "sha256:" + hex(sha256("seal 2\n" || head || "\n" || header ||
-// "\n" || "<id> <item digest> <stub digest>\n" per entry sorted by ID)).
 func seal2(head string, header []byte, m Manifest) string {
-	sum, _ := sealSorted(head, header, m, nil)
-	return sum
-}
-
-func sealSorted(head string, header []byte, m Manifest, ids []string) (string, []string) {
-	if sum, ok := sealOver(head, header, m, ids); ok {
-		return sum, ids
-	}
-	ids = make([]string, 0, len(m))
-	for id := range m {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	sum, _ := sealOver(head, header, m, ids)
-	return sum, ids
-}
-
-func sealOver(head string, header []byte, m Manifest, ids []string) (string, bool) {
-	if len(ids) != len(m) {
-		return "", false
-	}
+	ids := slices.Sorted(maps.Keys(m))
 	h := sha256.New()
 	h.Write([]byte("seal 2\n" + head + "\n"))
 	h.Write(header)
 	h.Write([]byte("\n"))
 	var line []byte
-	for i, id := range ids {
-		e, ok := m[id]
-		if !ok || i > 0 && ids[i-1] >= id {
-			return "", false
-		}
-		line = append(line[:0], id...)
-		line = append(line, ' ')
-		line = append(line, e.Item...)
-		line = append(line, ' ')
-		line = append(line, e.Stub...)
-		line = append(line, '\n')
+	for _, id := range ids {
+		line = entryLine(line[:0], id, m[id])
 		h.Write(line)
 	}
-	return "sha256:" + hex.EncodeToString(h.Sum(nil)), true
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
+func entryLine(line []byte, id string, e ItemDigests) []byte {
+	line = append(line, id...)
+	line = append(line, ' ')
+	line = append(line, e.Item...)
+	line = append(line, ' ')
+	line = append(line, e.Stub...)
+	return append(line, '\n')
+}
+
+func sealOf(version int, head string, header []byte, m Manifest) string {
+	if version == 2 {
+		return seal2(head, header, m)
+	}
+	return newSealTree(m).seal(head, header)
+}
+
+const (
+	sealLeaves      = 4096
+	sealGroupLeaves = 64
+	sealGroups      = sealLeaves / sealGroupLeaves
+)
+
+var emptyLeaf = sha256.Sum256(nil)
+
+type sealTree struct {
+	ids   [sealLeaves][]string
+	leaf  [sealLeaves][sha256.Size]byte
+	group [sealGroups][sha256.Size]byte
+}
+
+func leafOf(id string) int {
+	h := fnv.New32a()
+	h.Write([]byte(id))
+	return int(h.Sum32() % sealLeaves)
+}
+
+func newSealTree(m Manifest) *sealTree {
+	t := new(sealTree)
+	for id := range m {
+		l := leafOf(id)
+		t.ids[l] = append(t.ids[l], id)
+	}
+	var line []byte
+	for l := range t.ids {
+		slices.Sort(t.ids[l])
+		line = t.hashLeaf(l, m, line)
+	}
+	for g := range t.group {
+		t.hashGroup(g)
+	}
+	return t
+}
+
+func (t *sealTree) hashLeaf(l int, m Manifest, line []byte) []byte {
+	if len(t.ids[l]) == 0 {
+		t.leaf[l] = emptyLeaf
+		return line
+	}
+	h := sha256.New()
+	for _, id := range t.ids[l] {
+		line = entryLine(line[:0], id, m[id])
+		h.Write(line)
+	}
+	h.Sum(t.leaf[l][:0])
+	return line
+}
+
+func (t *sealTree) hashGroup(g int) {
+	h := sha256.New()
+	for l := g * sealGroupLeaves; l < (g+1)*sealGroupLeaves; l++ {
+		h.Write(t.leaf[l][:])
+	}
+	h.Sum(t.group[g][:0])
+}
+
+func (t *sealTree) update(m Manifest, ids []string) {
+	var leaves []int
+	for _, id := range ids {
+		l := leafOf(id)
+		i, held := slices.BinarySearch(t.ids[l], id)
+		_, listed := m[id]
+		switch {
+		case listed && !held:
+			t.ids[l] = slices.Insert(t.ids[l], i, id)
+		case !listed && held:
+			t.ids[l] = slices.Delete(t.ids[l], i, i+1)
+		}
+		leaves = append(leaves, l)
+	}
+	slices.Sort(leaves)
+	leaves = slices.Compact(leaves)
+	var line []byte
+	group := -1
+	for _, l := range leaves {
+		line = t.hashLeaf(l, m, line)
+		if g := l / sealGroupLeaves; g != group {
+			if group >= 0 {
+				t.hashGroup(group)
+			}
+			group = g
+		}
+	}
+	if group >= 0 {
+		t.hashGroup(group)
+	}
+}
+
+func (t *sealTree) seal(head string, header []byte) string {
+	h := sha256.New()
+	h.Write([]byte("seal 3\n" + head + "\n"))
+	h.Write(header)
+	h.Write([]byte("\n"))
+	for g := range t.group {
+		h.Write(t.group[g][:])
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
 type vouch struct {
@@ -260,9 +345,6 @@ func (s *State) retouch(events []Event) (map[string]*Item, []string, bool) {
 		switch {
 		case !held:
 			delete(s.Manifest, id)
-			if i, found := slices.BinarySearch(s.manifestIDs, id); found {
-				s.manifestIDs = slices.Delete(s.manifestIDs, i, i+1)
-			}
 			differ = true
 			continue
 		case it == nil:
@@ -272,20 +354,13 @@ func (s *State) retouch(events []Event) (map[string]*Item, []string, bool) {
 				s.Manifest[id] = d
 				differ = true
 			}
-			if i, found := slices.BinarySearch(s.manifestIDs, id); !found && s.manifestIDs != nil {
-				s.manifestIDs = slices.Insert(s.manifestIDs, i, id)
-			}
 		}
 		items[id] = it
 	}
 	return items, ids, differ
 }
 
-// checkSeal2 checks a seal 2 state against head: each item against its
-// manifest entry (naming the first that differs, by ID), the manifest
-// against the items when full (a state's whole item set), and the seal
-// over the header and manifest.
-func checkSeal2(s *State, head string, full bool) error {
+func checkManifestSeal(s *State, head string, full bool) error {
 	ids := make([]string, 0, len(s.Items))
 	for id := range s.Items {
 		ids = append(ids, id)
@@ -307,7 +382,7 @@ func checkSeal2(s *State, head string, full bool) error {
 			}
 		}
 	}
-	if s.Integrity != seal2(head, headerJSON(s), s.Manifest) {
+	if s.Integrity != sealOf(s.Seal, head, headerJSON(s), s.Manifest) {
 		return errors.New("the header or manifest does not match the seal")
 	}
 	return nil
@@ -322,12 +397,12 @@ func VerifyPartial(head Head, s *State, stubs []Stub) error {
 	switch {
 	case s == nil || s.HubID == "" || s.Integrity == "":
 		return errors.New("missing sealed hub snapshot")
-	case s.Seal != SealVersion:
-		return fmt.Errorf("a partial state is verified only under seal %d; this one is sealed with seal %d", SealVersion, max(s.Seal, 1))
+	case !SealHasManifest(s.Seal):
+		return fmt.Errorf("a partial state is verified only under seal 2 or %d; this one is sealed with seal %d", SealVersion, max(s.Seal, 1))
 	case s.Sequence != head.Seq:
 		return fmt.Errorf("the state at sequence %d is not at head %d", s.Sequence, head.Seq)
 	}
-	if err := checkSeal2(s, head.Hash, false); err != nil {
+	if err := checkManifestSeal(s, head.Hash, false); err != nil {
 		return fmt.Errorf("partial state: %w", err)
 	}
 	for _, st := range stubs {
@@ -345,10 +420,10 @@ func Resealed(s *State, version int) *State {
 	}
 	_, head := s.Head()
 	c.Manifest, c.Integrity, c.Seal = nil, "", 0
-	if version == SealVersion {
-		c.Seal = SealVersion
+	if SealHasManifest(version) {
+		c.Seal = version
 		c.Manifest = ManifestOf(c.Items)
-		c.Integrity = seal2(head, headerJSON(&c), c.Manifest)
+		c.Integrity = sealOf(version, head, headerJSON(&c), c.Manifest)
 		return &c
 	}
 	c.Integrity = integrityAt(&c, head)
@@ -422,7 +497,7 @@ func encodeChecked(s *State, head string) ([]byte, error) {
 	if len(s.Manifest) != len(s.Items) {
 		return nil, errors.New("the manifest names items the state does not hold")
 	}
-	if s.Integrity != seal2(head, headerJSON(s), s.Manifest) {
+	if s.Integrity != sealOf(s.Seal, head, headerJSON(s), s.Manifest) {
 		return nil, errors.New("the header or manifest does not match the seal")
 	}
 	for i := range ms {

@@ -263,8 +263,8 @@ func integrityOf(s *State) string {
 // hash of the chain's last event, under s.Seal: seal 2 over its header and
 // the manifest of its items, seal 1 over the whole state.
 func integrityAt(s *State, head string) string {
-	if s.Seal == SealVersion {
-		return seal2(head, headerJSON(s), ManifestOf(s.Items))
+	if SealHasManifest(s.Seal) {
+		return sealOf(s.Seal, head, headerJSON(s), ManifestOf(s.Items))
 	}
 	c := *s
 	c.Events, c.Integrity = nil, ""
@@ -391,13 +391,13 @@ func checkIntegrity(s *State) error {
 		return fmt.Errorf("state.json: the integrity digest is missing from a sealed ledger: the file was rewritten outside Satelle (tampering); %s", repair)
 	case s.Integrity == "":
 		return nil
-	case s.Seal != 0 && s.Seal != SealVersion:
-		return fmt.Errorf("state.json: seal %d is not one this binary knows (1 or %d): the file was changed outside Satelle (tampering) or written by a newer Satelle; %s", s.Seal, SealVersion, repair)
+	case s.Seal != 0 && !SealHasManifest(s.Seal):
+		return fmt.Errorf("state.json: seal %d is not one this binary knows (1, 2 or %d): the file was changed outside Satelle (tampering) or written by a newer Satelle; %s", s.Seal, SealVersion, repair)
 	case max(s.Seal, 1) < sealedWith(s):
 		return fmt.Errorf("state.json: the chain records seal %d but the state claims seal %d: the file was changed outside Satelle (tampering); %s", sealedWith(s), max(s.Seal, 1), repair)
-	case s.Seal == SealVersion:
-		if err := checkSeal2(s, head, true); err != nil {
-			return fmt.Errorf("state.json: %v (the integrity digest, seal %d, bound to event %d): the file was changed outside Satelle (tampering); %s", err, SealVersion, s.Sequence, repair)
+	case SealHasManifest(s.Seal):
+		if err := checkManifestSeal(s, head, true); err != nil {
+			return fmt.Errorf("state.json: %v (the integrity digest, seal %d, bound to event %d): the file was changed outside Satelle (tampering); %s", err, s.Seal, s.Sequence, repair)
 		}
 	case s.Integrity != integrityOf(s) && !trialSeal(s):
 		return fmt.Errorf("state.json: items, authority or policy do not match the integrity digest bound to event %d: the file was changed outside Satelle (tampering); %s", s.Sequence, repair)
