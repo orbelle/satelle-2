@@ -98,6 +98,9 @@ func (h *handler) boundary() (Boundary, error) {
 	if err == nil && !b.Contains(h.Root) {
 		b.Session = resolveExisting(h.Root)
 	}
+	if dir := h.scratch(); err == nil && dir != "" {
+		b.Scratch = resolveExisting(dir)
+	}
 	return b, err
 }
 
