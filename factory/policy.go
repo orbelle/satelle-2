@@ -571,9 +571,15 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		members := map[string]string{}
 		var origins map[string]string
 		var routes map[string]map[string]string
-		var needs map[string][]string
+		var needs, services map[string][]string
 		for name, m := range proc.Members {
 			members[name] = m.DefaultWorkflow
+			if len(m.Services) != 0 {
+				if services == nil {
+					services = map[string][]string{}
+				}
+				services[name] = slices.Clone(m.Services)
+			}
 			if len(m.Needs) != 0 {
 				if needs == nil {
 					needs = map[string][]string{}
@@ -605,7 +611,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			}
 		}
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
-			Kinds: kinds, Members: members, Origins: origins, Needs: needs, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
+			Kinds: kinds, Members: members, Origins: origins, Needs: needs, Services: services, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
 			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc), Families: agentFamilies(proc),
 			Commands: memberCommands(proc.Members), Previous: rep.Previous, Kept: touched.kept, Schedules: proc.Schedules,
 			GateHosts: proc.Driver.GateHosts}

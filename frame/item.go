@@ -31,6 +31,7 @@ type Item struct {
 	Body          string                   `json:"body,omitempty"`
 	Category      string                   `json:"category,omitempty"`
 	Tags          []string                 `json:"tags,omitempty"`
+	Service       string                   `json:"service"`
 	FollowUpOf    *Parent                  `json:"follow_up_of,omitempty"`
 	Superseding   string                   `json:"superseding"`
 	SupersededBy  string                   `json:"superseded_by,omitempty"`
@@ -305,7 +306,7 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 	}
 	v := Item{ID: it.ID, Kind: it.Kind, Title: cmp.Or(it.Fields["title"], it.Fields["intent"]),
 		Member: cmp.Or(it.Member, it.Repo), Workflow: it.Workflow, Station: it.Station, Route: []string{},
-		Intent: cmp.Or(it.Fields["intent"], it.Fields["description"]), Body: it.Fields["body"], Category: it.Category, Tags: it.Tags, Risk: it.Risk, Criteria: it.Criteria,
+		Intent: cmp.Or(it.Fields["intent"], it.Fields["description"]), Body: it.Fields["body"], Category: it.Category, Tags: it.Tags, Service: kernel.ServiceOf(it.Tags), Risk: it.Risk, Criteria: it.Criteria,
 		Revision: it.Revision, Gates: []ItemGate{}, Presentations: []Presentation{}, Transitions: []Transition{}, Unpresented: []ItemGate{}, Requests: []ItemRequest{},
 		Evidence: []ItemEvidence{}, CarriedBy: s.TrainCarrying()[it.ID], FollowUpOf: ParentOf(s, it, now),
 		Superseding: s.Superseding(it.ID), SupersededBy: s.SupersededBy(it.ID), Sessions: s.SessionUsage(it.ID, now), Records: s.Records(it.ID),

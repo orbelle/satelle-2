@@ -311,6 +311,7 @@ type Member struct {
 	Needs     []string          `toml:"needs" json:",omitempty"`
 	Owns      []Owned           `toml:"owns" json:",omitempty"`
 	Env       map[string]string `toml:"env" json:",omitempty"`
+	Services  []string          `toml:"services" json:",omitempty"`
 }
 
 func (m Member) GitHubRepo() (string, bool) {
