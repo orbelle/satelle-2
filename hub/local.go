@@ -12,7 +12,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-var LocalOps = []string{"story.new", factory.OpStoryRevise, factory.OpStoryConfirm, "request.answer", factory.OpStoryTag, factory.OpPrioritySet, factory.OpPriorityClear, factory.OpPark, factory.OpUnpark}
+var LocalOps = []string{"story.new", factory.OpStoryRevise, factory.OpStoryConfirm, "request.answer", factory.OpStoryTag, factory.OpPrioritySet, factory.OpPriorityClear, factory.OpPark, factory.OpUnpark, factory.OpStoryCancel, factory.OpResume, factory.OpCandidateClose, factory.OpRequestClose}
 
 type Caller struct {
 	Principal string

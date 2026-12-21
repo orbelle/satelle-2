@@ -57,16 +57,14 @@ func (f *Factory) cancelStory(actor, id, why, supersededBy, landedAt string) err
 	why, supersededBy = strings.TrimSpace(why), strings.TrimSpace(supersededBy)
 	now := f.now().UnixMilli()
 	return f.update(func(s *State) error {
-		authorise := func() error {
-			return requirePerson(s.Authority, actor, OwnerRole, "cancelling a story without a superseding story or a landed commit")
-		}
+		act := "cancelling a story"
 		switch {
 		case supersededBy != "":
-			authorise = func() error { return s.orchestrates(actor, "cancelling a superseded story", id, false) }
+			act = "cancelling a superseded story"
 		case landedAt != "":
-			authorise = func() error { return s.orchestrates(actor, "cancelling a story that landed elsewhere", id, false) }
+			act = "cancelling a story that landed elsewhere"
 		}
-		it, err := s.closable(authorise, id, why, "cancelling a story", now)
+		it, err := s.closable(func() error { return s.cleansUp(actor, act, id) }, id, why, "cancelling a story", now)
 		if err != nil {
 			return err
 		}

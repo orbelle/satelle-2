@@ -64,9 +64,13 @@ func AttentionOf(f Frame, now time.Time) []Attention {
 		if c.State != "held" {
 			continue
 		}
+		command := "satelle unpark " + c.ID + " --why REASON"
+		if c.Landed != "" {
+			command += ", or satelle candidate close " + c.ID + " --why REASON"
+		}
 		add(Attention{ID: c.ID, Kind: AttentionCandidate, Since: c.HeldSince,
 			Cause:   held("release candidate of "+c.Member+" held at "+c.Station, c.Obligation, c.Reason),
-			Command: "satelle unpark " + c.ID + " --why REASON"})
+			Command: command})
 	}
 	for _, st := range f.Stories {
 		if st.State != Held || st.Hold == nil || st.Hold.Parked {

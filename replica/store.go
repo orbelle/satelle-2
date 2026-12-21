@@ -693,6 +693,16 @@ func (s *Store) AbandonTrain(actor, id, why string) (*factory.Item, error) {
 	return r.Item, err
 }
 
+func (s *Store) CloseCandidate(actor, id, why string) (*factory.Item, error) {
+	r, err := s.run(actor, hub.Command{Op: factory.OpCandidateClose, Item: id, Evidence: why})
+	return r.Item, err
+}
+
+func (s *Store) CloseRequest(actor, id, why string) error {
+	_, err := s.run(actor, hub.Command{Op: factory.OpRequestClose, Item: id, Evidence: why})
+	return err
+}
+
 func (s *Store) TagStory(actor, id string, add, rm []string) (*factory.Item, error) {
 	r, err := s.run(actor, hub.Command{Op: factory.OpStoryTag, Item: id, Add: add, Remove: rm})
 	return r.Item, err

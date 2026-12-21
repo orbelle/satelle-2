@@ -1,5 +1,5 @@
     satelle resume ITEM --why REASON [--return]
-                                                   least role orchestrator (or owner) releases a story held for rounds, a rebase
+                                                   least role orchestrator (or a person with role operator or owner) releases a story held for rounds, a rebase
                                                    conflict, abandonment or a check wait past its bound, once the cause
                                                    is fixed: it is queued at the held station (or with --return at
                                                    that station's declared return), that station's rounds reset, and item.resume records the
