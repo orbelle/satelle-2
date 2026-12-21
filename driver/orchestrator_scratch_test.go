@@ -56,6 +56,17 @@ func startScript(t *testing.T, dir string, relative bool) <-chan error {
 	return done
 }
 
+func waitForScript(t *testing.T, dir string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(ScriptProcesses(dir)) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("AC5: no script is found as started from %s", dir)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestScratchAC5TheSweepRemovesAnEndedOrStaleOrchestratorScratchAndEndsItsScripts(t *testing.T) {
 	d := &Driver{Control: testutil.TempDir(t)}
 	now := time.Now().UTC()
@@ -65,7 +76,9 @@ func TestScratchAC5TheSweepRemovesAnEndedOrStaleOrchestratorScratchAndEndsItsScr
 	byPath := startScript(t, ended, false)
 	byCwd := startScript(t, stale, true)
 	kept := startScript(t, live, false)
-	time.Sleep(200 * time.Millisecond)
+	for _, dir := range []string{ended, stale, live} {
+		waitForScript(t, dir)
+	}
 
 	d.sweepSessions(context.Background(), sweepStep{Primary: true, State: &factory.State{Items: map[string]*factory.Item{}}})
 
