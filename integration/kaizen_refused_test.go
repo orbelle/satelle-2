@@ -112,6 +112,8 @@ func TestARefusedImprovementRecordNeverRunsTheReviewAgain(t *testing.T) {
 	}
 	s := p.sweepUntil(t, ctx, "both reviews recorded", 120*time.Second, settled)
 	// More sweeps, past every back-off: nothing runs again.
+	// Not a poll: sweeping for a whole second is the window in which a
+	// fourth review would run were the daily cap not held.
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if err := p.d.Sweep(ctx); err != nil {
 			t.Fatal(err)
@@ -165,6 +167,8 @@ func TestAStoryIsReviewedAtMostThreeTimesADay(t *testing.T) {
 	p.sweepUntil(t, ctx, "the daily cap", 120*time.Second, func(*factory.State) bool {
 		return strings.Contains(p.log.String(), q+": improvement review waits a day")
 	})
+	// Not a poll: sweeping for a whole second is the window in which a
+	// fourth review would run were the daily cap not held.
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if err := p.d.Sweep(ctx); err != nil {
 			t.Fatal(err)
@@ -191,6 +195,8 @@ func TestAStoryIsReviewedAtMostThreeTimesADay(t *testing.T) {
 	restarted.d.Judge = nil
 	restarted.d.RetryWait = 50 * time.Millisecond
 	defer restarted.d.Wait()
+	// Not a poll: sweeping for a whole second after the restart is the
+	// window in which the cap, were it not kept on disk, would let it run.
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if err := restarted.d.Sweep(ctx); err != nil {
 			t.Fatal(err)
