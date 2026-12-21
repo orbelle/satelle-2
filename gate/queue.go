@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -77,6 +78,101 @@ const CausePressure = "pressure"
 // its timeout while over names one waits (CausePressure) and runs again.
 func WithPressure(ctx context.Context, over func() string) context.Context {
 	return context.WithValue(ctx, pressureKey{}, over)
+}
+
+// MaxPressureWaits is how many timeouts under pressure a check waits out on
+// one revision; the next timeout rejects as a timeout, naming the pressure
+// on each run, so a gate that hangs (and may raise the pressure itself)
+// cannot rerun forever.
+const MaxPressureWaits = 2
+
+// pressureWaits counts each check's pressure waits on a revision in this
+// process (gate@revision); an outcome other than a pressure wait clears it.
+var pressureWaits = struct {
+	sync.Mutex
+	n map[string]int
+}{n: map[string]int{}}
+
+// pressureWaited records one more pressure wait of key and reports whether
+// it is within MaxPressureWaits; past it the count starts again.
+func pressureWaited(key string) (int, bool) {
+	pressureWaits.Lock()
+	defer pressureWaits.Unlock()
+	n := pressureWaits.n[key] + 1
+	if n > MaxPressureWaits {
+		delete(pressureWaits.n, key)
+		return n, false
+	}
+	pressureWaits.n[key] = n
+	return n, true
+}
+
+func pressureCleared(key string) {
+	pressureWaits.Lock()
+	defer pressureWaits.Unlock()
+	delete(pressureWaits.n, key)
+}
+
+// pressureSample samples ctx's WithPressure while a check runs.
+type pressureSample struct {
+	mu          sync.Mutex
+	over, total int
+	last        string
+	stopped     chan struct{}
+	finished    chan struct{}
+	read        func() string
+}
+
+// samplePressure starts sampling ctx's pressure every interval; nil when
+// ctx carries none.
+func samplePressure(ctx context.Context, every time.Duration) *pressureSample {
+	read, _ := ctx.Value(pressureKey{}).(func() string)
+	if read == nil {
+		return nil
+	}
+	p := &pressureSample{read: read, stopped: make(chan struct{}), finished: make(chan struct{})}
+	go func() {
+		defer close(p.finished)
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-p.stopped:
+				return
+			case <-t.C:
+				p.take()
+			}
+		}
+	}()
+	return p
+}
+
+func (p *pressureSample) take() {
+	why := p.read()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.total++
+	if why != "" {
+		p.over++
+		p.last = why
+	}
+}
+
+// stop ends the sampling with a last reading and returns the pressure the
+// host was over when it was over for most of the run ("" otherwise).
+func (p *pressureSample) stop() string {
+	if p == nil {
+		return ""
+	}
+	close(p.stopped)
+	<-p.finished
+	p.take()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.over*2 <= p.total {
+		return ""
+	}
+	return p.last
 }
 
 // pressured is what ctx's WithPressure names now ("" for none).

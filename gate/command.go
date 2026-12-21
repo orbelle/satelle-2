@@ -268,28 +268,40 @@ func (c check) runCommand(parent context.Context, dir, scratch string, scripts *
 	}
 	var output capture
 	cmd.Stdout, cmd.Stderr = &output, &output
+	sample := samplePressure(parent, min(max(c.timeout/20, 10*time.Millisecond), 15*time.Second))
 	err := RunLowered(cmd)
 	Finish(cmd)
+	over := sample.stop()
+	key := r.Gate + "@" + r.Revision
 	r.Truncated = output.truncated
 	switch {
 	case parent.Err() != nil:
 		r.Result, r.Cause, r.Exit = "wait", "launch", -1
 	case ctx.Err() != nil:
 		// A gate runs below serve's priority: on a host over its pressure
-		// limit a timeout says the host was busy, not that the tree is slow.
-		if why := pressured(parent); why != "" {
-			r.Result, r.Cause, r.Exit = "wait", CausePressure, -1
-			fmt.Fprintf(&output, "\nsatelle: check exceeded %s while %s; it runs again\n", c.timeout, why)
+		// limit for most of the run a timeout says the host was busy, not
+		// that the tree is slow, up to MaxPressureWaits times a revision.
+		if over != "" {
+			if n, ok := pressureWaited(key); ok {
+				r.Result, r.Cause, r.Exit = "wait", CausePressure, -1
+				fmt.Fprintf(&output, "\nsatelle: check exceeded %s while %s (pressure wait %d of %d); it runs again\n", c.timeout, over, n, MaxPressureWaits)
+				break
+			}
+			reject(r, -1, "timeout", fmt.Sprintf("check exceeded %s on %d runs of this revision, each while %s", c.timeout, MaxPressureWaits+1, over))
+			r.Cause = "timeout"
 			break
 		}
+		pressureCleared(key)
 		reject(r, -1, "timeout", "check exceeded "+c.timeout.String())
 		r.Cause = "timeout"
 	case err == nil || errors.Is(err, exec.ErrWaitDelay):
 		// WaitDelay can close pipes inherited by a child after the shell passed.
+		pressureCleared(key)
 		r.Result = "pass"
 	case cmd.ProcessState == nil || cmd.ProcessState.Success():
 		return unavailable(r, "launch", err)
 	default:
+		pressureCleared(key)
 		declared := classifyExit(r, cmd.ProcessState.ExitCode(), output.data.String())
 		rep := parseTests(output.data.String())
 		testFindings(r, rep, declared)
