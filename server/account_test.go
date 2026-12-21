@@ -191,10 +191,11 @@ func TestConnectionsAC4(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nuc, err := e.srv.Store.IssueDeviceToken(bobAcct, "worker", "nuc-agents", auth.DeviceGrantTTL)
+	nucCredential, err := e.srv.Store.IssueDeviceToken(bobAcct, "worker", "nuc-agents", auth.DeviceGrantTTL)
 	if err != nil {
 		t.Fatal(err)
 	}
+	nuc := e.signedDevice(nucCredential)
 	carols, err := e.srv.Store.IssueGrant(carolAcct, auth.KindPerson, "carol-box")
 	if err != nil {
 		t.Fatal(err)

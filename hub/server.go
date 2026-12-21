@@ -139,7 +139,14 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil || actor == "" {
-		respond(401, ErrUnauthenticated.Error())
+		// A signed token's refusal says why (expired, another factory's,
+		// an unknown key, revoked), and an opaque token's after the
+		// opaque-token setting names satelle update; nothing else is said.
+		message := ErrUnauthenticated.Error()
+		if errors.Is(err, ErrUnauthenticated) {
+			message = err.Error()
+		}
+		respond(401, message)
 		return
 	}
 	if target, err := h.Factory.RetiredTo(); err != nil || target != "" {

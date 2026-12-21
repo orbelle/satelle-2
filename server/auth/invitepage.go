@@ -77,7 +77,15 @@ func (s *SignIn) RedeemInvitation(w http.ResponseWriter, r *http.Request) {
 		tokenError(w, out.status, out.code, out.message)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"principal": b.Principal})
+	reply := map[string]any{"principal": b.Principal}
+	// A signed token names the principal it was issued for: the one the
+	// client holds names none yet, so it gets one that does.
+	if token, expires, err := s.Store.Reissue(bearer); err != nil {
+		s.logf("invitation redeemed, but no new access token: %v", err)
+	} else if token != "" {
+		reply["access_token"], reply["expires_in"] = token, expires
+	}
+	writeJSON(w, http.StatusOK, reply)
 }
 
 func (s *SignIn) Invite(w http.ResponseWriter, r *http.Request) {

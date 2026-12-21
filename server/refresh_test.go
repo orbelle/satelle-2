@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/hub/hubtoken"
 	"github.com/orbelle/satelle/v2/pool"
 	"github.com/orbelle/satelle/v2/server/auth"
 	"github.com/orbelle/satelle/v2/server/auth/oidctest"
@@ -89,25 +90,24 @@ func TestTokenPairAndGrantRecord(t *testing.T) {
 	}
 	access, _ := out["access_token"].(string)
 	refresh, _ := out["refresh_token"].(string)
-	if !strings.HasPrefix(access, auth.AccessPrefix) || len(access) != len(auth.AccessPrefix)+64 {
-		t.Errorf("AC1: access token %q is not opaque", access)
+	claims, lives := signedClaims(t, access)
+	if claims.Subject != "bob" || claims.Kind != auth.KindPerson || claims.Grant == "" || claims.Host != "bob-laptop" || lives != hubtoken.TTL {
+		t.Errorf("AC1: signed access token claims %+v, lives %s", claims, lives)
 	}
 	if !strings.HasPrefix(refresh, auth.RefreshPrefix) || len(refresh) != len(auth.RefreshPrefix)+64 {
 		t.Errorf("AC1: refresh token %q is not opaque", refresh)
 	}
-	if out["expires_in"] != float64(3600) || out["principal"] != "bob" {
+	if out["expires_in"] != float64(600) || out["principal"] != "bob" {
 		t.Errorf("AC1: reply %v", out)
 	}
-	var tok auth.Grant
-	raw, err := os.ReadFile(filepath.Join(data, "auth", "tokens", digestOf(access)+".json"))
-	if err != nil || json.Unmarshal(raw, &tok) != nil {
-		t.Fatalf("AC1: no access token record under its digest: %v", err)
+	// sto_3491dfaf: a signed access token is not stored; its grant is named
+	// in its claims.
+	if _, err := os.Stat(filepath.Join(data, "auth", "tokens", digestOf(access)+".json")); !os.IsNotExist(err) {
+		t.Errorf("AC1: a signed access token has a record under its digest: %v", err)
 	}
-	if tok.Expires.Sub(tok.Created) != time.Hour || tok.GrantID == "" {
-		t.Errorf("AC1: access token record %+v", tok)
-	}
+	tok := auth.Grant{GrantID: claims.Grant}
 	var rt auth.Refresh
-	raw, err = os.ReadFile(filepath.Join(data, "auth", "refresh", digestOf(refresh)+".json"))
+	raw, err := os.ReadFile(filepath.Join(data, "auth", "refresh", digestOf(refresh)+".json"))
 	if err != nil || json.Unmarshal(raw, &rt) != nil {
 		t.Fatalf("AC1: no refresh token record under its digest: %v", err)
 	}

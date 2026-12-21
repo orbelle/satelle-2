@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/server/web"
 )
@@ -130,8 +131,17 @@ type SignIn struct {
 	// Lease reads an item's lease from the ledger, for the token exchange
 	// that mints lease credentials; nil mints none.
 	Lease LeaseLookup
-	Log   *log.Logger
-	Now   func() time.Time
+	// TokenFiles resolves the default factory's hub token files for the
+	// token endpoint's exchange; nil has none (Served.TokenFiles).
+	TokenFiles hub.Authenticator
+	// Admins are the super admins of the server's environment, each bound
+	// at sign-in to its principal in the factories that list it.
+	Admins []Admin
+	// AdminFactories are the factories served whose ledgers list a super
+	// admin's principal (registered from the settings at start).
+	AdminFactories func(principal string) []string
+	Log            *log.Logger
+	Now            func() time.Time
 	// DeviceInterval is the polling interval device requests return;
 	// DefaultDeviceInterval when zero.
 	DeviceInterval time.Duration
@@ -428,6 +438,9 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 		s.logf("sign-in failed: record account: %v", err)
 		http.Error(w, "sign-in failed", http.StatusInternalServerError)
 		return
+	}
+	if err := s.bindAdmin(acct); err != nil {
+		s.logf("super admin binding failed: %v", err)
 	}
 	if err := s.bindOwner(acct); err != nil {
 		s.logf("sign-in failed: owner binding: %v", err)

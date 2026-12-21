@@ -3,10 +3,12 @@ package auth
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/hub/hubtoken"
 )
 
 type Invitation struct {
@@ -75,6 +77,17 @@ func (s *Store) redeem(code, account string, ok func(string) bool) (Binding, err
 
 // PersonAccount is the account and factory of a live sign-in access token.
 func (s *Store) PersonAccount(bearer string) (account, factory string, err error) {
+	if hubtoken.Looks(bearer) {
+		c, err := s.verifyIssued(bearer)
+		if err != nil || c.Kind != KindPerson || !validKey(c.Account) {
+			return "", "", hub.ErrUnauthenticated
+		}
+		// Web reads the grant: a revoked sign-in redeems nothing.
+		if _, err := s.readGrant(c.Grant); err != nil {
+			return "", "", hub.ErrUnauthenticated
+		}
+		return c.Account, c.Factory, nil
+	}
 	g, err := s.grant(bucketTokens, AccessPrefix, bearer)
 	if err != nil {
 		return "", "", err
@@ -154,6 +167,9 @@ func (s *Store) revokeMember(b Binding) error {
 type Members struct {
 	Store *Store
 	Page  string
+	// Admins are the principals of the server's super admins this
+	// factory's ledger lists, shown whether bound or not.
+	Admins func() []string
 }
 
 func (m Members) Invite(principal, invitedBy string) (hub.Invitation, error) {
@@ -170,8 +186,17 @@ func (m Members) ListMembers() ([]hub.Member, error) {
 		return nil, err
 	}
 	out := make([]hub.Member, 0, len(all))
+	var admins []string
+	if m.Admins != nil {
+		admins = m.Admins()
+	}
 	for _, b := range all {
-		out = append(out, hub.Member{Principal: b.Principal, Owner: b.Owner, Since: b.Created})
+		out = append(out, hub.Member{Principal: b.Principal, Owner: b.Owner, Admin: slices.Contains(admins, b.Principal), Since: b.Created})
+	}
+	for _, p := range admins {
+		if !slices.ContainsFunc(out, func(x hub.Member) bool { return x.Principal == p }) {
+			out = append(out, hub.Member{Principal: p, Admin: true})
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Principal < out[j].Principal })
 	return out, nil

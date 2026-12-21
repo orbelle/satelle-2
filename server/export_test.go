@@ -27,8 +27,8 @@ func (s *Server) PersonFactories(account string) ([]string, error) {
 	return s.SignIn.Factories(account)
 }
 
-// LoggedIntake logs a failing intake against its factory.
-var LoggedIntake = loggedIntake
+// FactoryLogf is a factory's hub log, each line naming the factory.
+var FactoryLogf = factoryLogf
 
 // LedgerPoolSize is the ledger pool for n factories over pgx's base.
 var LedgerPoolSize = ledgerPoolSize

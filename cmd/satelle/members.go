@@ -106,7 +106,16 @@ func printMembers(w io.Writer, members []hub.Member) {
 		if m.Owner {
 			binding = "owner"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", m.Principal, binding, m.Since.UTC().Format(time.RFC3339))
+		since := m.Since.UTC().Format(time.RFC3339)
+		if m.Admin {
+			// A super admin of the server's settings: role owner on every
+			// factory it serves, bound at its first sign-in.
+			binding += ",admin"
+			if m.Since.IsZero() {
+				binding, since = "admin", "-"
+			}
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", m.Principal, binding, since)
 	}
 	tw.Flush()
 }

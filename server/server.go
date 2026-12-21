@@ -84,7 +84,29 @@ type Config struct {
 	// command is recorded as sent, counted and logged (one release, to see
 	// who would be refused).
 	EnforceOrigin bool
-	MCPOrigins    []string // SATELLE_SERVER_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
+
+	MCPOrigins []string // SATELLE_SERVER_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
+	// TokenPublicKeys (SATELLE_SERVER_TOKEN_PUBLIC_KEYS) lists the Ed25519
+	// public keys signed hub tokens are verified with, "kid:key,...";
+	// TokenSigningKey (SATELLE_SERVER_TOKEN_SIGNING_KEY, a secret, "kid:seed")
+	// is the key web signs them with. Public keys and no signing key verify
+	// only; neither generates a key for this process alone, logged
+	// (sto_3491dfaf).
+	TokenPublicKeys string
+	TokenSigningKey string
+	// OpaqueTokensUntil (SATELLE_SERVER_OPAQUE_TOKENS_UNTIL, a date or an
+	// RFC 3339 time) accepts an opaque access token of the previous release
+	// on a hub request until then; "" refuses every one.
+	OpaqueTokensUntil string
+	// AuthPool, when set, configures the sign-in records' Postgres pool
+	// too (a test counts its statements with a tracer).
+	AuthPool func(*pgxpool.Config)
+	// AdminEmails (SATELLE_SERVER_ADMIN_EMAILS) and AdminSubjects
+	// (SATELLE_SERVER_ADMIN_SUBJECTS) list the super admins, each an
+	// identity or principal=identity: registered at start with role owner
+	// on every factory served (sto_59ef3821 AC3).
+	AdminEmails   string
+	AdminSubjects string
 	Version       string
 	Commit        string
 	LongPoll      time.Duration
@@ -107,24 +129,29 @@ const LogLevelSetting = "SATELLE_SERVER_LOG_LEVEL"
 // FromEnv reads the SATELLE_SERVER_* settings.
 func FromEnv(getenv func(string) string) Config {
 	return Config{
-		BaseURL:        strings.TrimSpace(getenv("SATELLE_SERVER_BASE_URL")),
-		SiteURL:        strings.TrimSpace(getenv("SATELLE_SERVER_SITE_URL")),
-		Issuer:         strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_ISSUER")),
-		ClientID:       strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_CLIENT_ID")),
-		ClientSecret:   getenv("SATELLE_SERVER_OIDC_CLIENT_SECRET"),
-		Namespace:      strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_NAMESPACE")),
-		OwnerEmail:     strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_EMAIL")),
-		OwnerPrincipal: strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_PRINCIPAL")),
-		Factory:        strings.TrimSpace(getenv(FactorySetting)),
-		DefaultFactory: strings.TrimSpace(getenv(DefaultFactorySetting)),
-		EnforceOrigin:  strings.TrimSpace(getenv(EnforceOriginSetting)) == "1",
-		MCPOrigins:     strings.FieldsFunc(getenv(MCPOriginsSetting), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
-		DatabaseURL:    strings.TrimSpace(getenv(DatabaseURLSetting)),
-		LedgerAudit:    strings.TrimSpace(getenv(LedgerAuditSetting)),
-		BlobBucket:     strings.TrimSpace(getenv(BlobBucketSetting)),
-		BlobEndpoint:   strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_ENDPOINT")),
-		LogLevel:       strings.TrimSpace(getenv(LogLevelSetting)),
-		Machine:        strings.TrimSpace(getenv(MachineSetting)),
+		BaseURL:           strings.TrimSpace(getenv("SATELLE_SERVER_BASE_URL")),
+		SiteURL:           strings.TrimSpace(getenv("SATELLE_SERVER_SITE_URL")),
+		Issuer:            strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_ISSUER")),
+		ClientID:          strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_CLIENT_ID")),
+		ClientSecret:      getenv("SATELLE_SERVER_OIDC_CLIENT_SECRET"),
+		Namespace:         strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_NAMESPACE")),
+		OwnerEmail:        strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_EMAIL")),
+		OwnerPrincipal:    strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_PRINCIPAL")),
+		Factory:           strings.TrimSpace(getenv(FactorySetting)),
+		DefaultFactory:    strings.TrimSpace(getenv(DefaultFactorySetting)),
+		MCPOrigins:        strings.FieldsFunc(getenv(MCPOriginsSetting), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
+		TokenPublicKeys:   strings.TrimSpace(getenv(TokenPublicKeysSetting)),
+		TokenSigningKey:   strings.TrimSpace(getenv(TokenSigningKeySetting)),
+		OpaqueTokensUntil: strings.TrimSpace(getenv(OpaqueTokensUntilSetting)),
+		AdminEmails:       strings.TrimSpace(getenv("SATELLE_SERVER_ADMIN_EMAILS")),
+		AdminSubjects:     strings.TrimSpace(getenv("SATELLE_SERVER_ADMIN_SUBJECTS")),
+		DatabaseURL:       strings.TrimSpace(getenv(DatabaseURLSetting)),
+		BlobBucket:        strings.TrimSpace(getenv(BlobBucketSetting)),
+		BlobEndpoint:      strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_ENDPOINT")),
+		LogLevel:          strings.TrimSpace(getenv(LogLevelSetting)),
+		Machine:           strings.TrimSpace(getenv(MachineSetting)),
+		EnforceOrigin:     strings.TrimSpace(getenv(EnforceOriginSetting)) == "1",
+		LedgerAudit:       strings.TrimSpace(getenv(LedgerAuditSetting)),
 	}
 }
 
@@ -349,6 +376,32 @@ func New(cfg Config) (_ *Server, err error) {
 		Log:            logger,
 		Clients:        cfg.Clients,
 	}
+	if cfg.TokenFiles {
+		signIn.TokenFiles = hub.TokenFiles{Dir: f.Dir}
+	}
+	signIn.Admins = a.admins
+	signIn.AdminFactories = func(principal string) []string {
+		// The factories whose ledgers list the admin's principal: only
+		// there is its account bound to it.
+		var ids []string
+		if ok, _ := a.factory.SuperAdmin(principal); ok {
+			ids = append(ids, store.Factory())
+		}
+		if a.set == nil {
+			return ids
+		}
+		for _, id := range a.set.ids() {
+			if id == store.Factory() {
+				continue
+			}
+			if sv, err := a.set.lookup(id); err == nil && sv.f != nil {
+				if ok, _ := sv.f.SuperAdmin(principal); ok {
+					ids = append(ids, id)
+				}
+			}
+		}
+		return ids
+	}
 	if claim != nil {
 		signIn.AwaitingOwner = func() bool { return !claim.Ready() }
 	}
@@ -413,6 +466,7 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.HandleFunc("GET "+auth.ServerMetadataPath, signIn.ServerMetadata)
 	mux.HandleFunc(auth.AuthorizePath, signIn.Authorize)
 	mux.HandleFunc(auth.TokenPath, signIn.Token)
+	mux.HandleFunc("GET "+KeySetPath, serveKeySet(store.TokenConfig()))
 	mux.HandleFunc(auth.RevokePath, signIn.Revoke)
 	mux.HandleFunc("GET "+auth.MCPProtectedResourcePath, signIn.MCPProtectedResource)
 	mux.HandleFunc(auth.RegisterPath, signIn.Register)
@@ -442,6 +496,8 @@ type assembly struct {
 	// volume); heap is what loading the default factory's chain took.
 	set  *factorySet
 	heap int64
+	// admins are the super admins of the settings (sto_59ef3821 AC3).
+	admins []auth.Admin
 }
 
 func (a *assembly) health(name string, build web.Build, cfg Config, logger *log.Logger) *health {
@@ -597,27 +653,54 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 		// factory, and the records written before factories were named are
 		// its (existing tokens bind to the default factory on migration).
 		store.SetDefault(pgStore.ID())
+		store.NameDefault(pgStore.ID)
 		if err := store.Adopt(pgStore.ID()); err != nil {
 			store.Close()
 			return nil, fmt.Errorf("give the sign-in records to the default factory: %w", err)
 		}
 	}
 	srv.Store = store
+	tokens, err := signedTokens(cfg, logger, measured)
+	if err != nil {
+		store.Close()
+		return nil, err
+	}
+	store.UseTokens(tokens)
+	srv.watchRevocations(logger)
+	admins, err := auth.ParseAdmins(cfg.AdminEmails, cfg.AdminSubjects)
+	if err != nil {
+		return nil, fmt.Errorf("SATELLE_SERVER_ADMIN_EMAILS, SATELLE_SERVER_ADMIN_SUBJECTS: %w", err)
+	}
+	if len(admins) > 0 {
+		// The registration is kept in the sealed state's principal record,
+		// which a binary of an earlier release refuses to decode.
+		logger.Printf("warning: super admins are set (SATELLE_SERVER_ADMIN_EMAILS, SATELLE_SERVER_ADMIN_SUBJECTS): their registration is kept in the sealed state, which hosts of an earlier release, and the previous image on rollback, cannot decode; set them only once every host runs %s or later", cmp.Or(cfg.Version, "this release"))
+	}
 	awaiting := f == nil || (pgStore != nil && pgStore.ID() == "")
 	if f == nil {
 		f = &factory.Factory{Dir: filepath.Join(cfg.Data, "authority")}
 	}
 	pages := &factoryPages{store: store, slug: cfg.Factory}
+	// With signed tokens the hub accepts them (and, by the opaque-token
+	// setting, opaque ones): a hub token file is exchanged at the token
+	// endpoint and never accepted on /v1 (sto_3491dfaf AC10). With signed
+	// tokens off (no keys) token files are accepted on /v1 as before. The
+	// claim of an empty volume knows the token files it seeds with.
 	authn := hub.Chain{store}
+	claimAuthn := authn
 	if cfg.TokenFiles {
-		authn = append(authn, hub.TokenFiles{Dir: f.Dir})
+		claimAuthn = hub.Chain{store, hub.TokenFiles{Dir: f.Dir}}
+		if !store.SignsTokens() {
+			// Signed tokens off (no keys): token files on /v1 as before.
+			authn = claimAuthn
+		}
 	}
 	h := hub.Server{
 		Factory:    f,
 		Probe:      cfg.HeadProbe,
 		Auth:       authn,
 		Grants:     auth.FactoryGrants{Store: store, Factory: func() (string, error) { return pages.factory() }},
-		Members:    auth.Members{Store: store, Page: base + auth.InvitePath},
+		Members:    auth.Members{Store: store, Page: base + auth.InvitePath, Admins: adminsOn(f, admins)},
 		CheckBlobs: f.Blobs != nil,
 		Intake:     runIntake,
 		Features:   []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
@@ -656,7 +739,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	several := len(factories) > 1
 	var claim *hub.Claim
 	if awaiting {
-		if claim, err = hub.NewClaim(cfg.Data, authn, boundOwner, cfg.TokenFiles, h); err != nil {
+		if claim, err = hub.NewClaim(cfg.Data, claimAuthn, boundOwner, cfg.TokenFiles, h); err != nil {
 			return nil, err
 		}
 		if pgStore != nil {
@@ -698,7 +781,10 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	pages.cmd, pages.hub, pages.claim = h, hub.Server{Factory: f, Changes: h.Changes, Probe: h.Probe}, claim
 	pages.cmd.Factory = f
 	srv.Factory, srv.Claim, srv.Ledger = f, claim, pgStore
-	a := &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn, heap: defaultHeap, stateless: stateless}
+	a := &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn, heap: defaultHeap, admins: admins, stateless: stateless}
+	if !awaiting {
+		registerAdmins(f, store, "", cfg.Namespace, admins, logger)
+	}
 	if pgStore != nil {
 		a.set = &factorySet{db: ledgerDB, listener: listener, metrics: measured, logger: logger, cfg: cfg, base: base, store: store,
 			bucket: bucket, several: several, defStore: pgStore, rows: factories, listed: time.Now(), built: map[string]*served{},
@@ -827,7 +913,11 @@ func checkHosted(f *factory.Factory, id string, logger *log.Logger) error {
 func openDatabase(cfg Config, authDir string, logger *log.Logger) (*auth.Store, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	store, err := auth.OpenPostgres(ctx, cfg.DatabaseURL, logger.Printf, metrics.TracePostgres)
+	configure := []func(*pgxpool.Config){metrics.TracePostgres}
+	if cfg.AuthPool != nil {
+		configure = append(configure, cfg.AuthPool)
+	}
+	store, err := auth.OpenPostgres(ctx, cfg.DatabaseURL, logger.Printf, configure...)
 	if err != nil {
 		return nil, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}

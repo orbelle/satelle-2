@@ -2,6 +2,7 @@ package auth
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -38,6 +39,15 @@ func (s *SignIn) leaseToken(w http.ResponseWriter, form map[string][]string) {
 		}
 		return ""
 	}
+	if get("client_id") == CLIClientID && get("subject_token_type") == hub.TokenFileType {
+		at, ok := s.served(cmp.Or(get("resource"), s.Resource()))
+		if !ok {
+			tokenError(w, http.StatusBadRequest, "invalid_target", "resource must be "+s.Resource())
+			return
+		}
+		s.tokenFileExchange(w, at, get("subject_token"))
+		return
+	}
 	switch {
 	case get("client_id") != CLIClientID:
 		tokenError(w, http.StatusBadRequest, "invalid_client", "unknown client_id")
@@ -63,20 +73,20 @@ func (s *SignIn) leaseToken(w http.ResponseWriter, form map[string][]string) {
 	// The subject token must be the served factory's: a device grant of
 	// another factory is unknown here.
 	view := s.Store.at(at.Factory)
-	d, err := view.AccessGrant(get("subject_token"))
-	if err != nil {
-		tokenError(w, http.StatusBadRequest, "invalid_grant", "the subject token is unknown or expired")
-		return
-	}
+	driver, host, _, err := view.DeviceSubject(get("subject_token"))
 	refuse := func(why string) {
 		s.logf("lease credential refused for %q on %s epoch %d: %s", principal, item, epoch, why)
 		tokenError(w, http.StatusForbidden, "access_denied", why)
 	}
-	if d.Kind != KindDevice || d.Principal == "" {
-		refuse("only the driver's device grant is exchanged for a lease credential")
+	if errors.Is(err, errNotDevice) {
+		refuse(err.Error())
 		return
 	}
-	lease, now, why, err := at.leaseRefusal(d.Principal, principal, item, epoch)
+	if err != nil {
+		tokenError(w, http.StatusBadRequest, "invalid_grant", "the subject token is unknown or expired")
+		return
+	}
+	lease, now, why, err := at.leaseRefusal(driver, principal, item, epoch)
 	if err != nil {
 		s.logf("lease credential failed: %v", err)
 		tokenError(w, http.StatusInternalServerError, "server_error", "")
@@ -86,17 +96,21 @@ func (s *SignIn) leaseToken(w http.ResponseWriter, form map[string][]string) {
 		refuse(why)
 		return
 	}
-	token, err := view.IssueLeaseToken(get("subject_token"), principal, item, epoch)
+	// A signed lease credential lives no longer than ten minutes or the
+	// lease, by the hub's clock (sto_3491dfaf AC6).
+	// The lease's expiry is on the hub's clock: the token gets what remains.
+	until := view.now().Add(time.Duration(lease.Until-now.UnixMilli()) * time.Millisecond)
+	token, exp, err := view.IssueLeaseTokenUntil(get("subject_token"), principal, item, epoch, until)
 	if err != nil {
 		s.logf("lease credential failed: %v", err)
 		tokenError(w, http.StatusInternalServerError, "server_error", "")
 		return
 	}
-	s.logf("lease credential issued for principal %q on %s epoch %d, dispatched by %q on host %q", principal, item, epoch, d.Principal, d.Host)
+	s.logf("lease credential issued for principal %q on %s epoch %d, dispatched by %q on host %q", principal, item, epoch, driver, host)
 	writeJSON(w, http.StatusOK, TokenResponse{
 		AccessToken: token, IssuedTokenType: AccessTokenType, TokenType: "Bearer",
-		ExpiresIn: max(0, (lease.Until-now.UnixMilli())/1000), Principal: principal, Kind: KindLease,
-		Host: d.Host, Item: item, Epoch: epoch,
+		ExpiresIn: max(0, int64(exp.Sub(view.now())/time.Second)), Principal: principal, Kind: KindLease,
+		Host: host, Item: item, Epoch: epoch,
 	})
 }
 

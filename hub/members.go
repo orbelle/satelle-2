@@ -24,9 +24,12 @@ type Invitation struct {
 }
 
 type Member struct {
-	Principal string    `json:"principal"`
-	Owner     bool      `json:"owner,omitempty"`
-	Since     time.Time `json:"since"`
+	Principal string `json:"principal"`
+	Owner     bool   `json:"owner,omitempty"`
+	// Admin is a super admin of the server's settings: role owner on every
+	// factory the server serves, whether or not it has signed in yet.
+	Admin bool      `json:"admin,omitempty"`
+	Since time.Time `json:"since"`
 }
 
 type Members interface {

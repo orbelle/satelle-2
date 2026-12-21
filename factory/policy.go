@@ -720,6 +720,76 @@ func landedRevision(s *State, id string) string {
 
 var principalShape = regexp.MustCompile(`^(agent:)?[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
+// adminEvidence marks the principal.add a server's super-admin settings
+// record (sto_59ef3821 AC3).
+const adminEvidence = "super_admin"
+
+// superAdmin reports whether the server's super-admin settings registered
+// name on this ledger: kept in the principal record, so no event is read.
+func (s *State) superAdmin(name string) bool { return s.Authority[name].SuperAdmin }
+
+// SuperAdmin reports whether the server's super-admin settings registered
+// name on this factory's ledger (EnsureOwner): the factory lists it, and
+// only there is the admin's account bound to it at sign-in.
+func (f *Factory) SuperAdmin(name string) (bool, error) {
+	s, err := f.Snapshot()
+	if err != nil {
+		return false, err
+	}
+	return s.superAdmin(name), nil
+}
+
+// ErrAnotherPrincipal refuses to raise a principal of the same name as a
+// super admin that is not the admin's: trust never passes by name.
+var ErrAnotherPrincipal = errors.New("a principal of that name is another's on this factory")
+
+// EnsureOwner records name as a person holding the owner roles, as a
+// server's super-admin settings name it at start (sto_59ef3821 AC3): by the
+// reserved actor satelle, on a blank or commissioned ledger alike, and only
+// once. It raises only a principal that is new to the ledger, one these
+// settings registered before, or one claimed (bound in this factory to the
+// admin's own account); any other of that name is another's, and
+// ErrAnotherPrincipal refuses it. It reports whether it recorded the grant.
+func (f *Factory) EnsureOwner(name string, claimed bool) (bool, error) {
+	valid := principalShape.MatchString(name) && !strings.HasPrefix(name, "agent:") && !slices.Contains(ReservedActors, name)
+	done := func(s *State) bool {
+		p, ok := s.Authority[name]
+		return ok && p.Person && slices.Contains(p.Roles, "owner") && s.superAdmin(name)
+	}
+	if s, err := f.Snapshot(); valid && err == nil && done(s) {
+		return false, nil
+	}
+	added := false
+	err := f.update(func(s *State) error {
+		added = false
+		if !valid {
+			return fmt.Errorf("super admin principal %q must be a plain name and not one of %s", name, strings.Join(ReservedActors, ", "))
+		}
+		if done(s) {
+			return nil
+		}
+		prior, replaced := s.Authority[name]
+		if replaced && !claimed && !s.superAdmin(name) {
+			return fmt.Errorf("%w: principal %q", ErrAnotherPrincipal, name)
+		}
+		roles := slices.Clone(prior.Roles)
+		for _, r := range OwnerRoles {
+			if !slices.Contains(roles, r) {
+				roles = append(roles, r)
+			}
+		}
+		if s.Authority == nil {
+			s.Authority = kernel.Authority{}
+		}
+		s.Authority[name] = kernel.Principal{Person: true, Roles: roles, OSUser: prior.OSUser, SuperAdmin: true}
+		s.recordAs("satelle", ledger.KindSatelle, "principal.add", name, "", mustJSON(map[string]any{
+			"kind": ledger.KindPerson, "roles": roles, "replaced": replaced, adminEvidence: true}))
+		added = true
+		return nil
+	})
+	return added, err
+}
+
 // AddPrincipal grants a principal its kind and roles at the hub, replacing
 // an earlier grant of the same name (SPEC 3.2: trust, set by a person); a
 // person re-granted without an OS user keeps the one it had. Only
@@ -774,6 +844,9 @@ func (f *Factory) AddPrincipal(actor, name string, p kernel.Principal) error {
 		}
 		if p.Person && p.OSUser == "" && prior.Person && prior.OSUser != "" {
 			p.OSUser = prior.OSUser // a re-grant that names no OS user keeps the mapping
+		}
+		if p.Person && prior.Person {
+			p.SuperAdmin = prior.SuperAdmin // a re-grant keeps the server's registration
 		}
 		acting := s.actorKind(actor) // before the grant can change the actor's own kind
 		if s.Authority == nil {

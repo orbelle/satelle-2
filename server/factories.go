@@ -259,13 +259,19 @@ func (s *factorySet) load(sv *served) error {
 	if err := checkHosted(f, sv.id, s.logger); err != nil {
 		return err
 	}
+	// The server's super admins hold role owner here too: its first owner,
+	// for a factory that has none bound (sto_59ef3821 AC3).
+	registerAdmins(f, s.store.For(sv.id), sv.slug, s.cfg.Namespace, s.admins(), s.logger)
 	// The factory's own view of the sign-in records: its bindings, grants
 	// and tokens only, so a token issued for another factory never
 	// authenticates here, whatever its principal's name.
 	view := s.store.For(sv.id)
 	pages := &factoryPages{store: view, slug: sv.slug, signIn: s.signIn, index: newIndex(), poll: s.poll}
+	// With signed tokens, the factory's token files are exchanged at the
+	// token endpoint and never accepted here (sto_3491dfaf AC10); with
+	// signed tokens off (no keys), they are accepted here as before.
 	authn := hub.Chain{view}
-	if s.cfg.TokenFiles {
+	if s.cfg.TokenFiles && !view.SignsTokens() {
 		authn = append(authn, hub.TokenFiles{Dir: f.Dir})
 	}
 	h := hub.Server{
@@ -273,9 +279,10 @@ func (s *factorySet) load(sv *served) error {
 		Probe:      s.cfg.HeadProbe,
 		Auth:       authn,
 		Grants:     auth.FactoryGrants{Store: view, Factory: pages.factory},
-		Members:    auth.Members{Store: view, Page: s.base + auth.InvitePath},
+		Members:    auth.Members{Store: view, Page: s.base + auth.InvitePath, Admins: adminsOn(f, s.admins())},
 		CheckBlobs: f.Blobs != nil,
-		Intake:     loggedIntake(s.logger.Printf, sv.slug, runIntake),
+		Intake:     runIntake,
+		Logf:       factoryLogf(s.logger.Printf, sv.slug),
 		Origin:     originPolicy(s.cfg.EnforceOrigin, s.metrics, s.logger, func() string { return sv.id }),
 		Features:   []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
 		Storage:    hub.Storage{Ledger: hub.StorePostgres, Blobs: hub.StoreVolume},
@@ -692,9 +699,9 @@ func (s *factorySet) resource(resource string) (auth.Served, bool) {
 		return auth.Served{}, false
 	}
 	if id == s.defaultID() {
-		return auth.Served{Factory: id, Ledger: authorityOf(s.def.f), Lease: leaseOf(s.def.pages.hub)}, true
+		return auth.Served{Factory: id, Ledger: authorityOf(s.def.f), Lease: leaseOf(s.def.pages.hub), TokenFiles: s.tokenFiles(id)}, true
 	}
-	return auth.Served{Factory: id,
+	return auth.Served{Factory: id, TokenFiles: s.tokenFiles(id),
 		Ledger: func() (kernel.Authority, error) { return s.rowAuthority(id) },
 		Lease: func(item string) (*factory.Lease, time.Time, error) {
 			sv, err := s.lookup(id)
@@ -738,16 +745,41 @@ func runIntake(ctx context.Context, f *factory.Factory, id string) error {
 	return intake.Run(ctx, f, id)
 }
 
-// loggedIntake is run, logging its failure against the factory, so that an
-// intake failure in a factory besides the default is never lost. The
-// default's hub logs its own through hub.Server Logf; a factory's hub sets
-// no Logf, so each failure is logged once, naming its factory.
-func loggedIntake(logf func(string, ...any), slug string, run func(context.Context, *factory.Factory, string) error) func(context.Context, *factory.Factory, string) error {
-	return func(ctx context.Context, f *factory.Factory, id string) error {
-		err := run(ctx, f, id)
-		if err != nil {
-			logf("factory %s: intake checks of %s: %v", slug, id, err)
-		}
-		return err
+// admins are the super admins of the server's settings (checked at start).
+func (s *factorySet) admins() []auth.Admin {
+	a, _ := auth.ParseAdmins(s.cfg.AdminEmails, s.cfg.AdminSubjects)
+	return a
+}
+
+// tokenFiles is factory id's hub token files, read from its directory once
+// it is loaded, for the token endpoint's exchange; nil without
+// --token-files.
+func (s *factorySet) tokenFiles(id string) hub.Authenticator {
+	if !s.cfg.TokenFiles {
+		return nil
+	}
+	return factoryTokenFiles{set: s, id: id}
+}
+
+type factoryTokenFiles struct {
+	set *factorySet
+	id  string
+}
+
+func (t factoryTokenFiles) Authenticate(bearer string) (string, error) {
+	sv, err := t.set.lookup(t.id)
+	if err != nil || sv.f == nil {
+		return "", hub.ErrUnauthenticated
+	}
+	return hub.TokenFiles{Dir: sv.f.Dir}.Authenticate(bearer)
+}
+
+// factoryLogf is a factory's hub log: every line names the factory, so that
+// an intake failure in a factory besides the default is logged once, by
+// its hub (hub.Server.Logf), and is never lost or mistaken for the
+// default's (sto_5a4b199a).
+func factoryLogf(logf func(string, ...any), slug string) func(string, ...any) {
+	return func(format string, args ...any) {
+		logf("factory %s: "+format, append([]any{slug}, args...)...)
 	}
 }

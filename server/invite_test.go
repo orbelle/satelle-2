@@ -323,10 +323,11 @@ func TestInviteRefusalsAC5(t *testing.T) {
 	e.bind(carol, "carol")
 	owner, _ := e.accessToken(bob)
 	carolToken, _ := e.accessToken(carol)
-	agent, err := e.srv.Store.IssueDeviceToken(auth.AccountKey(namespace, bob.Subject), "worker", "nuc", time.Hour)
+	agentCredential, err := e.srv.Store.IssueDeviceToken(auth.AccountKey(namespace, bob.Subject), "worker", "nuc", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
+	agent := e.signedDevice(agentCredential)
 	for name, token := range map[string]string{"a person without owner": carolToken, "an agent principal": agent} {
 		_, err := e.client(token).Invite(context.Background(), hub.InviteRequest{Principal: "ada", Kind: "person", Roles: []string{"operator"}})
 		if statusOfErr(err) != 403 {

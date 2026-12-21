@@ -39,7 +39,8 @@ type Metrics struct {
 	commit     *histogram
 	stateBytes atomic.Int64
 	polls      atomic.Int64
-	heaps      sync.Map         // factory hub ID -> int64 bytes
+	heaps      sync.Map // factory hub ID -> int64 bytes
+	opaque     atomic.Int64
 	origins    sync.Map         // originKey -> *atomic.Int64
 	mismatches map[string]int64 // by factory, under mu
 	ledgers    sync.Map         // key -> func() LedgerCounts
@@ -79,6 +80,14 @@ func (m *Metrics) Origins(factory, field, outcome string) int64 {
 	}
 	return 0
 }
+
+// CountOpaqueToken counts an opaque access token of the previous release
+// accepted on a hub request by lookup, while the opaque-token setting
+// allows it (sto_3491dfaf AC9).
+func (m *Metrics) CountOpaqueToken() { m.opaque.Add(1) }
+
+// OpaqueTokens is the count of opaque access tokens accepted.
+func (m *Metrics) OpaqueTokens() int64 { return m.opaque.Load() }
 
 // SetFactoryHeap records the heap a factory's chain took when this process
 // loaded it (its CachedLedger, LedgerView and story index), measured as the
@@ -177,6 +186,9 @@ func (m *Metrics) Write(w io.Writer) {
 	for i, r := range routes {
 		held[i].write(w, "satelle_request_duration_seconds", `route="`+escape(r)+`"`)
 	}
+	fmt.Fprintln(w, "# HELP satelle_opaque_tokens_total Opaque access tokens of the previous release accepted on a hub request by lookup.")
+	fmt.Fprintln(w, "# TYPE satelle_opaque_tokens_total counter")
+	fmt.Fprintf(w, "satelle_opaque_tokens_total %d\n", m.opaque.Load())
 	fmt.Fprintln(w, "# HELP satelle_ledger_load_duration_seconds Time to read and decode the ledger's head state and events from Postgres.")
 	fmt.Fprintln(w, "# TYPE satelle_ledger_load_duration_seconds histogram")
 	m.load.write(w, "satelle_ledger_load_duration_seconds", "")

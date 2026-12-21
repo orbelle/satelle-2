@@ -65,13 +65,20 @@ var ErrOriginMismatch = errors.New("the command names a host or session its toke
 func authenticateOrigin(a Authenticator, bearer string) (string, string, *Scope, TokenOrigin, error) {
 	switch x := a.(type) {
 	case Chain:
+		// The last refusal that says more than ErrUnauthenticated is kept
+		// (an expired signed token, or an opaque one after the opaque-token
+		// setting), as Chain.AuthenticateKind keeps it.
+		last := ErrUnauthenticated
 		for _, one := range x {
 			principal, kind, scope, origin, err := authenticateOrigin(one, bearer)
 			if !errors.Is(err, ErrUnauthenticated) {
 				return principal, kind, scope, origin, err
 			}
+			if err != ErrUnauthenticated {
+				last = err
+			}
 		}
-		return "", "", nil, TokenOrigin{}, ErrUnauthenticated
+		return "", "", nil, TokenOrigin{}, last
 	case OriginAuthenticator:
 		return x.AuthenticateOrigin(bearer)
 	}

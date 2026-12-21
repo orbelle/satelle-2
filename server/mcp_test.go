@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/hub/hubtoken"
 	"github.com/orbelle/satelle/v2/server"
 	"github.com/orbelle/satelle/v2/server/auth"
 	"github.com/orbelle/satelle/v2/server/auth/oidctest"
@@ -460,8 +461,11 @@ func TestMCPTokensAC7(t *testing.T) {
 	status, out := e.redeem(e.mcpTokenForm(client, code))
 	access, _ := out["access_token"].(string)
 	refresh, _ := out["refresh_token"].(string)
-	if status != 200 || !strings.HasPrefix(access, auth.AccessPrefix) || !strings.HasPrefix(refresh, auth.RefreshPrefix) || out["expires_in"] != float64(3600) || out["scope"] != "satelle.read" {
+	if status != 200 || !hubtoken.Looks(access) || !strings.HasPrefix(refresh, auth.RefreshPrefix) || out["expires_in"] != float64(600) || out["scope"] != "satelle.read" {
 		t.Fatalf("AC7: token: %d %v", status, out)
+	}
+	if c, lives := signedClaims(t, access); c.Kind != auth.KindMCP || lives != hubtoken.TTL || !slices.Equal(c.Factories, []string{mcpFactory}) || c.Scope != "satelle.read" {
+		t.Fatalf("AC7: the signed MCP token's claims %+v (lives %s)", c, lives)
 	}
 	g, account, err := e.srv.Store.MCPAccess(access)
 	if err != nil || account != auth.AccountKey(namespace, carol.Subject) || g.Kind != auth.KindMCP || g.Account != auth.AccountKey(namespace, carol.Subject) ||

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -13,7 +14,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +24,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/hub/hubtoken"
 	"github.com/orbelle/satelle/v2/pool"
 )
 
@@ -105,7 +109,48 @@ func newClient(endpoint, token, ca string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{url: strings.TrimRight(u.String(), "/"), token: token, http: client, Retry: DefaultRetry}, nil
+	c := &Client{url: strings.TrimRight(u.String(), "/"), token: token, http: client, Retry: DefaultRetry}
+	if tokenFileSecret(token) {
+		// A hub token file is accepted by a hub on its own volume; a server
+		// refuses it on /v1 and exchanges it at its token endpoint for a
+		// signed token (sto_3491dfaf AC10), which the first 401 does.
+		c.refresh = func(ctx context.Context, _ string) (string, error) { return c.exchangeTokenFile(ctx, token) }
+	}
+	return c, nil
+}
+
+// tokenFileSecret reports whether token is shaped as a hub token file's
+// secret (64 hex digits).
+func tokenFileSecret(token string) bool {
+	if len(token) != 64 {
+		return false
+	}
+	for _, r := range token {
+		if !strings.ContainsRune("0123456789abcdef", r) {
+			return false
+		}
+	}
+	return true
+}
+
+// exchangeTokenFile exchanges a hub token file's secret at the hub's token
+// endpoint for a signed token.
+func (c *Client) exchangeTokenFile(ctx context.Context, secret string) (string, error) {
+	d, err := Discover(ctx, c.http, c.url)
+	if err != nil {
+		return "", fmt.Errorf("exchange the hub token file: %w", err)
+	}
+	tr, err := tokenRequest(ctx, c.http, d.TokenEndpoint, neturl.Values{
+		"grant_type":         {TokenExchangeGrantType},
+		"client_id":          {d.ClientID},
+		"resource":           {d.Resource},
+		"subject_token":      {secret},
+		"subject_token_type": {TokenFileType},
+	})
+	if err != nil {
+		return "", fmt.Errorf("exchange the hub token file: %w", err)
+	}
+	return tr.AccessToken, nil
 }
 
 // httpClient follows no redirects and, with ca, trusts only that PEM CA
@@ -231,8 +276,83 @@ func newCommandKey() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
+// RefreshTimeout bounds a proactive refresh of a signed token at half its
+// life, apart from the command's own deadline.
+var RefreshTimeout = 3 * time.Second
+
+// RefreshBackoff is how long, after a proactive refresh failed, no process
+// of the host tries it again while the token is still valid: a slow or
+// failing token endpoint costs one command RefreshTimeout, not every one.
+var RefreshBackoff = 30 * time.Second
+
+// refreshMarker is the file that records a failed proactive refresh of
+// token, beside hubs.toml, named by the token's digest; "" when there is
+// no place for it.
+func refreshMarker(token string) string {
+	path, err := CredentialsPath()
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(token))
+	return filepath.Join(filepath.Dir(path), "refresh-backoff", hex.EncodeToString(sum[:16]))
+}
+
+// refreshBackedOff reports whether a proactive refresh of token failed
+// within RefreshBackoff.
+func refreshBackedOff(token string, now time.Time) bool {
+	m := refreshMarker(token)
+	if m == "" {
+		return false
+	}
+	fi, err := os.Stat(m)
+	return err == nil && now.Sub(fi.ModTime()) < RefreshBackoff
+}
+
+// noteRefreshFailed records a failed proactive refresh of token, dropping
+// markers of tokens long expired.
+func noteRefreshFailed(token string) {
+	m := refreshMarker(token)
+	if m == "" {
+		return
+	}
+	dir := filepath.Dir(m)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return
+	}
+	if old, err := os.ReadDir(dir); err == nil {
+		for _, e := range old {
+			if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > hubtoken.TTL {
+				_ = os.Remove(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	_ = os.WriteFile(m, nil, 0o600)
+	now := time.Now()
+	_ = os.Chtimes(m, now, now)
+}
+
 func (c *Client) authorized(ctx context.Context, method, path string, body io.Reader, blob *[]byte) (Reply, error) {
 	token := c.bearer()
+	if c.refresh != nil && hubtoken.PastHalf(token, time.Now()) && !refreshBackedOff(token, time.Now()) {
+		// A signed token is refreshed at half its life, under the host's
+		// lock, so every process on the host shares one refresh. The
+		// refresh has its own short deadline, not the command's: a slow
+		// token endpoint costs the command at most that, and the token,
+		// still valid, is used when the refresh fails.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RefreshTimeout)
+		fresh, err := c.refresh(rctx, token)
+		cancel()
+		if err == nil && fresh != "" {
+			c.mu.Lock()
+			c.token = fresh
+			c.mu.Unlock()
+			token = fresh
+		} else {
+			// Go on with the token, still valid; no process of the host
+			// tries again for RefreshBackoff.
+			noteRefreshFailed(token)
+		}
+	}
 	var start int64
 	seeker, rewind := body.(io.Seeker)
 	if rewind {

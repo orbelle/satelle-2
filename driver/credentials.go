@@ -7,6 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/hub/hubtoken"
 )
 
 // LeaseMinter mints an agent session's lease credential (SPEC 17.3, 22.5
@@ -51,6 +54,23 @@ func (d *Driver) writeCredential(ctx context.Context, principal, item string, ep
 		return "", err
 	}
 	return path, nil
+}
+
+// renewCredential re-mints a session's lease credential once the signed
+// token in its file is past half its life, as the lease is renewed: a
+// signed lease credential lives ten minutes at most, or to the lease's
+// expiry (sto_3491dfaf AC6). An opaque credential, or none, is left.
+func (d *Driver) renewCredential(ctx context.Context, principal, item string, epoch uint64) {
+	if d.Credentials == nil {
+		return
+	}
+	raw, err := os.ReadFile(d.credentialPath(item, epoch))
+	if err != nil || !hubtoken.PastHalf(strings.TrimSpace(string(raw)), time.Now()) {
+		return
+	}
+	if _, err := d.writeCredential(ctx, principal, item, epoch); err != nil {
+		d.logf("%s: renew the lease credential of epoch %d: %v", item, epoch, err)
+	}
 }
 
 // dropCredential removes a session's lease credential once its session has

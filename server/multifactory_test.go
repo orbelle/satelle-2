@@ -79,8 +79,14 @@ func newManyFactories(t *testing.T) *manyFactories {
 		t.Fatalf("zed invites kiln's bob: %v\n%s", err, e.logs.String())
 	}
 	m.tokens["carol"] = m.tokenAt(carol, "kiln")
-	if status, out := e.redeemCode(m.tokens["carol"], inv.Code); status != http.StatusOK || out["principal"] != "bob" {
-		t.Fatalf("carol redeems kiln's invitation: %d %v", status, out)
+	redeemed, rep := e.redeemCode(m.tokens["carol"], inv.Code)
+	if redeemed != http.StatusOK || rep["principal"] != "bob" {
+		t.Fatalf("carol redeems kiln's invitation: %d %v", redeemed, rep)
+	}
+	// The token carol signed in with names no principal: the redeem answers
+	// a fresh one naming kiln's bob.
+	if m.tokens["carol"], _ = rep["access_token"].(string); m.tokens["carol"] == "" {
+		t.Fatalf("carol's redeem answered no access token: %v", rep)
 	}
 	// Nothing but the default is loaded when a test begins.
 	e.restart(withDatabase(u, namedPress))
@@ -759,14 +765,8 @@ func TestLedgerPoolSize(t *testing.T) {
 func TestIntakeFailureIsLogged(t *testing.T) {
 	var lines []string
 	logf := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
-	fail := server.LoggedIntake(logf, "mill", func(context.Context, *factory.Factory, string) error { return errors.New("checks pending") })
-	if err := fail(t.Context(), nil, "sto_1"); err == nil {
-		t.Fatal("the failure was swallowed")
-	}
-	pass := server.LoggedIntake(logf, "mill", func(context.Context, *factory.Factory, string) error { return nil })
-	if err := pass(t.Context(), nil, "sto_2"); err != nil {
-		t.Fatal(err)
-	}
+	// The hub logs a failing intake through its Logf, once.
+	server.FactoryLogf(logf, "mill")("intake checks of %s pending: %v", "sto_1", errors.New("checks pending"))
 	if len(lines) != 1 || !strings.Contains(lines[0], "mill") || !strings.Contains(lines[0], "sto_1") || !strings.Contains(lines[0], "checks pending") {
 		t.Fatalf("logged %q", lines)
 	}

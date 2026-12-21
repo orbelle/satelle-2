@@ -88,4 +88,8 @@ type Principal struct {
 	// OSUser maps a local operating-system user to this principal. Locally
 	// this is attribution, not authentication (SPEC 15.4).
 	OSUser string `json:",omitempty"`
+	// SuperAdmin marks a principal the server's super-admin settings
+	// registered with role owner (sto_59ef3821 AC3): the factory lists the
+	// admin, and only here is the admin's account bound to it at sign-in.
+	SuperAdmin bool `json:",omitempty"`
 }

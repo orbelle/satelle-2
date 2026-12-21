@@ -259,7 +259,27 @@ func SignInClient(hubURL, principal, ca string) (*Client, Credential, error) {
 		fresh, err := RefreshCredential(ctx, c.http, hubURL, cred.Principal, failed)
 		return fresh.AccessToken, err
 	}
+	if deviceCredential(cred) {
+		// Never present a device credential on a hub request: exchange it
+		// first (sto_3491dfaf AC5).
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		fresh, err := c.refresh(ctx, cred.AccessToken)
+		cancel()
+		if err == nil {
+			c.token, cred.AccessToken = fresh, fresh
+		}
+		// Else a hub of the previous release (no signed tokens) or one not
+		// reached: the credential is sent as before, and a hub that takes
+		// only signed tokens refuses it naming satelle update.
+	}
 	return c, cred, nil
+}
+
+// deviceCredential reports whether entry c holds a device grant's opaque
+// credential as its access token (written by the previous release): with
+// signed tokens it is presented only to the token endpoint.
+func deviceCredential(c Credential) bool {
+	return c.Kind == KindDevice && c.RefreshToken == "" && strings.HasPrefix(c.AccessToken, "sdat_")
 }
 
 // ErrSignInEnded is a sign-in the hub no longer honours: its refresh token
@@ -287,7 +307,13 @@ func RefreshCredential(ctx context.Context, hc *http.Client, hubURL, principal, 
 			out = e
 			return nil, errUnchanged
 		}
-		if e.RefreshToken == "" {
+		redeem := e.RefreshToken
+		if redeem == "" && deviceCredential(e) {
+			// A device grant of the previous release: its 30-day access
+			// token is the device credential, exchanged from now on.
+			redeem = e.AccessToken
+		}
+		if redeem == "" {
 			return nil, fmt.Errorf("%w: the sign-in to %s as %s expired; run satelle login %s", ErrSignInEnded, url, principal, url)
 		}
 		d, err := Discover(ctx, hc, url)
@@ -296,7 +322,7 @@ func RefreshCredential(ctx context.Context, hc *http.Client, hubURL, principal, 
 		}
 		tr, err := tokenRequest(ctx, hc, d.TokenEndpoint, neturl.Values{
 			"grant_type":    {"refresh_token"},
-			"refresh_token": {e.RefreshToken},
+			"refresh_token": {redeem},
 			"client_id":     {d.ClientID},
 			"resource":      {d.Resource},
 		})
@@ -308,7 +334,12 @@ func RefreshCredential(ctx context.Context, hc *http.Client, hubURL, principal, 
 			return nil, err
 		}
 		if tr.RefreshToken == "" {
-			return nil, errors.New("refresh: the hub returned no refresh token")
+			if e.Kind != KindDevice {
+				return nil, errors.New("refresh: the hub returned no refresh token")
+			}
+			// A device credential is kept: the host's processes share it,
+			// and it is presented only to the token endpoint.
+			tr.RefreshToken = redeem
 		}
 		e.AccessToken, e.RefreshToken, e.Expires = tr.AccessToken, tr.RefreshToken, tr.expiry()
 		all[i], out = e, e

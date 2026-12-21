@@ -23,6 +23,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/orbelle/satelle/v2/hub/hubtoken"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/server"
 	"github.com/orbelle/satelle/v2/server/auth"
@@ -50,6 +51,7 @@ type Stack struct {
 	server   string
 	cgroup   string
 	proxy    *http.Server
+	minted   *minted
 
 	mu       sync.Mutex
 	peak     int64
@@ -103,16 +105,28 @@ func Start(ctx context.Context, bin string, l Limits) (_ *Stack, err error) {
 	if err := awaitPostgres(ctx, s.PostgresURL); err != nil {
 		return nil, err
 	}
-	if s.Tokens, err = mintTokens(ctx, s.PostgresURL); err != nil {
-		return nil, err
-	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
 	s.URL = "http://" + ln.Addr().String()
+	// A signing key of this run alone (sto_3491dfaf): satelle-server signs
+	// and verifies hub tokens with it, and the harness mints its two
+	// tokens with it. It reaches the container through docker's
+	// environment, never its command line or a log.
+	signer, err := hubtoken.Generate("load")
+	if err != nil {
+		ln.Close()
+		return nil, err
+	}
+	signer.Issuer = s.URL
+	if s.Tokens, err = mintTokens(ctx, s.PostgresURL, signer); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	s.minted = newMinted(signer, s.Tokens)
 	internal := fmt.Sprintf("postgres://postgres:%s@%s-postgres:5432/postgres?sslmode=disable", password, name)
-	if s.server, err = docker(ctx, "run", "-d", "--name", name+"-server", "--network", name,
+	if s.server, err = dockerEnv(ctx, []string{server.TokenSigningKeySetting + "=" + signer.Seed()}, "run", "-d", "--name", name+"-server", "--network", name,
 		"--cpus", strconv.FormatFloat(l.CPUs, 'f', -1, 64), "--memory", strconv.FormatInt(l.Memory, 10), "--memory-swap", strconv.FormatInt(l.Memory, 10),
 		"-e", "GOMAXPROCS=1",
 		"-v", bin+":/satelle-server:ro", "-v", "/data", "-p", "127.0.0.1::8080",
@@ -124,6 +138,7 @@ func Start(ctx context.Context, bin string, l Limits) (_ *Stack, err error) {
 		"-e", "SATELLE_SERVER_OWNER_EMAIL="+ownerEmail,
 		"-e", "SATELLE_SERVER_OWNER_PRINCIPAL="+Owner,
 		"-e", server.DatabaseURLSetting+"="+internal,
+		"-e", server.TokenSigningKeySetting,
 		"--entrypoint", "/satelle-server", pgtest.Image,
 		"serve", "--behind-proxy", "--addr", "private:8080", "--data", "/data"); err != nil {
 		ln.Close()
@@ -147,6 +162,9 @@ func Start(ctx context.Context, bin string, l Limits) (_ *Stack, err error) {
 	proxy := &httputil.ReverseProxy{Director: func(r *http.Request) {
 		r.URL.Scheme, r.URL.Host = target.Scheme, target.Host
 		r.Header.Set("X-Forwarded-Proto", "https")
+		if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+			r.Header.Set("Authorization", "Bearer "+s.minted.bearer(bearer))
+		}
 	}}
 	proxy.ErrorLog = log.New(io.Discard, "", 0)
 	s.proxy = &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
@@ -208,12 +226,14 @@ func (s *Stack) awaitHealthy(ctx context.Context, health string) error {
 	}
 }
 
-func mintTokens(ctx context.Context, pgURL string) (Tokens, error) {
+func mintTokens(ctx context.Context, pgURL string, signer *hubtoken.Signer) (Tokens, error) {
 	store, err := auth.OpenPostgres(ctx, pgURL, func(string, ...any) {})
 	if err != nil {
 		return Tokens{}, err
 	}
 	defer store.Close()
+	deny := &hubtoken.DenyList{}
+	store.UseTokens(&auth.Tokens{Signer: signer, Verifier: &hubtoken.Verifier{Keys: signer.Public(), Issuer: signer.Issuer, Deny: deny}, Deny: deny})
 	a, err := store.SaveAccount(auth.Account{Namespace: namespace, Subject: "sub-" + Owner, Email: ownerEmail, EmailVerified: true})
 	if err != nil {
 		return Tokens{}, err
@@ -225,10 +245,60 @@ func mintTokens(ctx context.Context, pgURL string) (Tokens, error) {
 	if t.Owner, err = store.IssueToken(a.Key(), auth.KindPerson, 24*time.Hour); err != nil {
 		return Tokens{}, err
 	}
-	if t.Driver, err = store.IssueDeviceToken(a.Key(), Driver, "load-host", 24*time.Hour); err != nil {
+	credential, err := store.IssueDeviceToken(a.Key(), Driver, "load-host", 24*time.Hour)
+	if err != nil {
+		return Tokens{}, err
+	}
+	// The device credential is presented only to the token endpoint: the
+	// driver's bearer is the signed device token it is exchanged for.
+	if t.Driver, _, _, err = store.ExchangeDevice(credential); err != nil {
 		return Tokens{}, err
 	}
 	return t, nil
+}
+
+// minted keeps the harness's two signed tokens live through a run longer
+// than their 10-minute life: the proxy in front of satelle-server swaps
+// each for a token of the same claims, signed again with the run's key
+// once the last one is past half its life, as a client's refresh at the
+// token endpoint would give it (sto_3491dfaf).
+type minted struct {
+	signer  *hubtoken.Signer
+	claims  map[string]hubtoken.Claims
+	mu      sync.Mutex
+	current map[string]string
+}
+
+func newMinted(signer *hubtoken.Signer, t Tokens) *minted {
+	m := &minted{signer: signer, claims: map[string]hubtoken.Claims{}, current: map[string]string{}}
+	for _, token := range []string{t.Owner, t.Driver} {
+		if c, err := hubtoken.Unverified(token); err == nil && len(c.Audience) == 1 {
+			m.claims[token], m.current[token] = c, token
+		}
+	}
+	return m
+}
+
+// bearer is the live token standing for the harness's token; any other
+// bearer passes as it is.
+func (m *minted) bearer(token string) string {
+	if m == nil {
+		return token
+	}
+	c, ok := m.claims[token]
+	if !ok {
+		return token
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if current := m.current[token]; !hubtoken.PastHalf(current, time.Now()) {
+		return current
+	}
+	c.ExpiresAt = nil
+	if fresh, _, err := m.signer.Sign(c, c.Audience[0]); err == nil {
+		m.current[token] = fresh
+	}
+	return m.current[token]
 }
 
 func awaitPostgres(ctx context.Context, u string) error {
@@ -391,8 +461,17 @@ func (s *Stack) Close() {
 }
 
 func docker(ctx context.Context, args ...string) (string, error) {
+	return dockerEnv(ctx, nil, args...)
+}
+
+// dockerEnv runs docker with env added to its environment, so a secret
+// passed to a container by "-e NAME" stays off the command line.
+func dockerEnv(ctx context.Context, env []string, args ...string) (string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, "docker", args...)
+	if env != nil {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("docker %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))

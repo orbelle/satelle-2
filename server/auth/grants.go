@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/hub/hubtoken"
 )
 
 // Sign-in grants (SPEC 17.3, story 02). A grant is one sign-in of one
@@ -146,8 +147,23 @@ func (s *Store) readGrant(id string) (GrantRecord, error) {
 	return g, nil
 }
 
-// issueAccess mints an access token of grant g lasting ttl.
+// issueAccess mints an access token of grant g lasting ttl: with signed
+// tokens a signed token (hubtoken.TTL at most, never stored), else an
+// opaque one. A store that verifies but holds no signing key issues none.
 func (s *Store) issueAccess(g GrantRecord, ttl time.Duration) (string, error) {
+	if signed, err := s.signs(); err != nil {
+		return "", err
+	} else if signed {
+		token, _, err := s.signGrant(g)
+		return token, err
+	}
+	return s.issueOpaque(g, ttl)
+}
+
+// issueOpaque mints an opaque access token of grant g lasting ttl, stored
+// only as its SHA-256: a device credential, or any access token of a store
+// with no signed tokens.
+func (s *Store) issueOpaque(g GrantRecord, ttl time.Duration) (string, error) {
 	t := Grant{Factory: g.Factory, Account: g.Account, Kind: g.Kind, Host: g.Host, GrantID: g.ID}
 	if !g.actsAsBinding() {
 		t.Principal = g.Principal
@@ -308,6 +324,24 @@ func (s *Store) grantOf(secret string) (string, error) {
 // 7009: revoking either ends the whole grant). It reports whether a grant
 // was revoked; an unknown token revokes nothing and is not an error.
 func (s *Store) RevokeToken(secret string) (bool, error) {
+	if hubtoken.Looks(secret) {
+		// A signed token names its grant; only a token this server signed
+		// revokes it.
+		c, err := s.verifyIssued(secret)
+		if err != nil {
+			c, err = s.verifyMCP(secret)
+		}
+		if err != nil || c.Grant == "" {
+			return false, nil
+		}
+		if c.Kind == KindLease || c.Kind == hubtoken.KindTokenFile {
+			// A lease token names its driver's device grant, and an agent
+			// session must not stop its host by revoking it; a token-file
+			// token is ended by deleting the file.
+			return false, nil
+		}
+		return s.revoke(c.Grant)
+	}
 	id, err := s.grantOf(secret)
 	if err != nil || id == "" {
 		return false, err

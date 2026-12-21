@@ -317,7 +317,8 @@ func TestSignInCLI(t *testing.T) {
 		t.Errorf("AC8: hub.local.toml changed:\n%s\n%s", localBefore, localAfter)
 	}
 	// Precedence: SATELLE_TOKEN_FILE comes before the sign-in credential.
-	if code, _, msg := c.exec(joined, "", []string{"SATELLE_TOKEN_FILE=" + tokenFile}, "sync"); code == 0 || !strings.Contains(msg, "invalid hub token") {
+	// The hub refuses the token file at its token endpoint (sto_3491dfaf).
+	if code, _, msg := c.exec(joined, "", []string{"SATELLE_TOKEN_FILE=" + tokenFile}, "sync"); code == 0 || !strings.Contains(msg, "accepts no hub token files") {
 		t.Errorf("AC8: SATELLE_TOKEN_FILE did not take precedence: %d %s", code, msg)
 	}
 

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/server/web"
 )
@@ -56,6 +57,10 @@ type Served struct {
 	Factory string
 	Ledger  func() (kernel.Authority, error)
 	Lease   LeaseLookup
+	// TokenFiles resolves the factory's hub token files, which the token
+	// endpoint exchanges for signed tokens (sto_3491dfaf AC10); nil has
+	// none.
+	TokenFiles hub.Authenticator
 }
 
 func (s *SignIn) servesResource(resource string) bool {
@@ -68,7 +73,7 @@ func (s *SignIn) servesResource(resource string) bool {
 // server serves at <base>/f/<factory>/v1 (sto_5a4b199a).
 func (s *SignIn) served(resource string) (Served, bool) {
 	if resource == s.Resource() {
-		return Served{Factory: s.Store.Factory(), Ledger: s.Ledger, Lease: s.Lease}, true
+		return Served{Factory: s.Store.Factory(), Ledger: s.Ledger, Lease: s.Lease, TokenFiles: s.TokenFiles}, true
 	}
 	if s.Resources == nil || !strings.HasPrefix(resource, s.Base+"/") {
 		return Served{}, false
@@ -341,7 +346,7 @@ func (s *SignIn) Token(w http.ResponseWriter, r *http.Request) {
 
 func (s *SignIn) writePair(w http.ResponseWriter, pair TokenPair) {
 	writeJSON(w, http.StatusOK, TokenResponse{
-		AccessToken: pair.AccessToken, TokenType: "Bearer", ExpiresIn: int64(AccessTTL / time.Second),
+		AccessToken: pair.AccessToken, TokenType: "Bearer", ExpiresIn: s.Store.accessSeconds(),
 		RefreshToken: pair.RefreshToken, Principal: pair.Grant.Principal, Kind: pair.Grant.Kind,
 	})
 }
@@ -363,6 +368,12 @@ func (s *SignIn) refresh(w http.ResponseWriter, form url.Values) {
 			return
 		}
 		at = &served
+	}
+	if cred := form.Get("refresh_token"); strings.HasPrefix(cred, AccessPrefix) {
+		// A host's device credential: exchanged for a signed device token,
+		// never rotated (the host's processes share it).
+		s.deviceRefresh(w, at, cred)
+		return
 	}
 	pair, err := s.Store.RefreshFor(form.Get("refresh_token"), func(g GrantRecord) error {
 		// A grant refreshes for the factory it was issued for only.
