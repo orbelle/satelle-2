@@ -78,6 +78,47 @@ func TestAC1OrchestratorOrOperatorCancelsWithoutEvidence(t *testing.T) {
 	}
 }
 
+func TestAC1AnOperatorCancelsWithSupersededByOrLandedAt(t *testing.T) {
+	f := closeFixture(t)
+	cleanupPrincipals(t, f)
+	superseded, landed, successor := raiseStory(t, f, "superseded"), raiseStory(t, f, "landed"), raiseStory(t, f, "successor")
+	for _, id := range []string{superseded, landed} {
+		if err := f.Park("bob", id, "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, _ := f.Snapshot()
+	for name, try := range map[string]func() error{
+		"intake person superseded": func() error { return f.CancelStory("ivy", superseded, "replaced", successor) },
+		"intake person landed":     func() error { return f.CancelLandedStory("ivy", landed, "landed", landedSHA) },
+		"agent landed":             func() error { return f.CancelLandedStory("dev", landed, "landed", landedSHA) },
+	} {
+		if err := try(); err == nil {
+			t.Errorf("AC1 %s: not refused", name)
+		}
+	}
+	if after, _ := f.Snapshot(); after.Sequence != before.Sequence {
+		t.Fatalf("AC1: a refusal recorded %d events", after.Sequence-before.Sequence)
+	}
+	if err := f.CancelStory("olive", superseded, "replaced", successor); err != nil {
+		t.Fatalf("AC1 an operator cancels a superseded story: %v", err)
+	}
+	if err := f.CancelLandedStory("olive", landed, "landed by hand", landedSHA); err != nil {
+		t.Fatalf("AC1 an operator cancels a story landed elsewhere: %v", err)
+	}
+	s, _ := f.Snapshot()
+	for id, key := range map[string]string{superseded: "superseded_by", landed: "landed_at"} {
+		e, ok := subjectEvent(s, id, OpStoryCancel)
+		var ev map[string]string
+		if !ok || json.Unmarshal([]byte(e.Evidence), &ev) != nil || e.Actor != "olive" || ev[key] == "" {
+			t.Fatalf("AC1 %s story.cancel: %+v", id, e)
+		}
+		if !s.Items[id].Cancelled {
+			t.Fatalf("AC1 %s not cancelled", id)
+		}
+	}
+}
+
 func heldLandedCandidate(t *testing.T) (*Factory, string, string) {
 	t.Helper()
 	f := postLandLedger(t)
@@ -230,6 +271,22 @@ func TestAC3MootRequestsCloseThemselvesNamingWhy(t *testing.T) {
 	}
 	if after, _ := f.Snapshot(); after.Sequence != s.Sequence {
 		t.Fatal("AC3 a sweep with nothing moot recorded an event")
+	}
+}
+
+func TestAC3AnAcceptMainRequestClosesWhenItsCandidateLanded(t *testing.T) {
+	f, id, _ := heldLandedCandidate(t)
+	raisedRequest(t, f, "req_0000e001", Andon{Kind: "approval", Question: "accept main", Cause: FailureUntraceable, Item: id, Revision: revA})
+	closed, err := f.CloseMootRequests(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(closed, ",") != "req_0000e001" {
+		t.Fatalf("AC3 closed %v", closed)
+	}
+	s, _ := f.Snapshot()
+	if e := requestClosed(t, s, "req_0000e001"); e.Actor != "satelle" || !strings.Contains(e.Evidence, id+" landed "+short(revB)) {
+		t.Fatalf("AC3 accept-main close for a landed candidate names no why: %+v", e)
 	}
 }
 
