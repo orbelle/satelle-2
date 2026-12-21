@@ -801,12 +801,15 @@ volume for the record of the factory:
   saying to run `satelle doctor --fix` against it.
 - **Whole-state audit.** A commit checks and writes the items its
   transaction touched; one commit in `SATELLE_SERVER_LEDGER_AUDIT_EVERY`
-  (default 200; `0` never, `1` every commit) also re-encodes every item
+  (default 20; `0` never, `1` every commit) also re-encodes every item
   against its manifest entry. A commit that fails it (an item written without
   an event naming it or a mark, a kernel bug) is refused and logged with the
   item, the next command reloads the state from the database, and
-  `satelle_ledger_audit_mismatches_total{factory="…"}`, a counter labelled by
-  factory, counts it: alert on any value above zero. Tests set the audit to
+  `satelle_ledger_audit_mismatches_total{factory="…",kind="commit"}` counts
+  it: alert on any value above zero. A refused command's held state is
+  digested again every time; a command that changed nothing (a no-op) only
+  on the same one-in-N sample, on a counter of its own, and a mismatch there
+  refuses the command, reloads the state and counts as `kind="noop"`. Tests set the audit to
   every commit through the same setting.
 - **Long polls across machines.** After each commit the append is announced
   with `pg_notify` on channel `satelle_ledger` (payload: factory, first and

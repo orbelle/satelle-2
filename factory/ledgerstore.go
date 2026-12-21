@@ -434,6 +434,26 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 			}
 			return nil, fmt.Errorf("audit: the command was refused (%w) after changing the state or its chain without naming or marking what it changed", result)
 		}
+		// A refused command may have changed an item it never named or
+		// marked before it refused: the held state is kept only while every
+		// held item still matches its manifest entry. Otherwise it is
+		// restored as after a dropped transaction (every held item digested
+		// again) or loaded whole, so no refused command's change survives.
+		// A no-op (errUnchanged) is checked on the store's audit sample
+		// only; a mismatch there refuses it and the next command reloads.
+		switch {
+		case !keep:
+		case errors.Is(result, errUnchanged):
+			if auditsNoop(store) {
+				if err := checkSeal2(s, head.Hash, true); err != nil {
+					keep = false
+					noopMismatch(store)
+					return nil, fmt.Errorf("audit: a command that changed nothing (%v) left the state changed without naming or marking it: %w", result.Error(), err)
+				}
+			}
+		case checkSeal2(s, head.Hash, true) != nil:
+			keep = false
+		}
 		return nil, result
 	}
 	if s.obs != nil {

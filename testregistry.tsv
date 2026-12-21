@@ -2534,7 +2534,7 @@ package	name	class	reference
 ./server/ledgerpg	TestACommitRefusedForASealThatDoesNotMatchIsLogged	unclassified	
 ./server/ledgerpg	TestACommitWithoutAnEventIsRefusedSoTheHeadMovesWithTheState	unclassified	
 ./server/ledgerpg	TestAMissedTouchIsRefusedLoggedAndReloadedWithoutStoringAStaleManifest	unclassified	
-./server/ledgerpg	TestARefusedCommandThatSwappedUnmarkedItemsIsRefusedAtTheNextCommitAndReloaded	unclassified	
+./server/ledgerpg	TestARefusedCommandThatSwappedUnmarkedItemsLeavesNoHeldStateAndTheNextCommitReloads	unclassified	
 ./server/ledgerpg	TestAlteredLedgerRefusesWritesOnLoad	unclassified	
 ./server/ledgerpg	TestAppendWakesLongPollOnAnotherProcess	unclassified	
 ./server/ledgerpg	TestBlobIndexUnreachableIsAnErrorNeverAbsent_AC7	unclassified	

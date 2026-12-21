@@ -86,17 +86,19 @@ func (f *Factory) UnparkItem(actor, id, why string) (Result, error) {
 		switch {
 		case it.Train != nil:
 			flow := s.Policy.Workflows[it.Workflow]
-			if main := it.Train.Untraceable; main != "" {
-				s.recordLanding(it.Member, main, false)
-				t := it.Train.clone()
-				t.Untraceable = ""
-				it.Train = t
-			}
+			// Every refusal before any change: a refused unpark leaves the
+			// candidate and the member's landings as they were.
 			for _, other := range s.Items {
 				if other.ID != id && other.Train != nil && other.Workflow == it.Workflow && other.Member == it.Member &&
 					active(other) && other.Hold == nil {
 					return fmt.Errorf("%w: %s runs for member %s; unpark after it lands", ErrTrainLocked, other.ID, it.Member)
 				}
+			}
+			if main := it.Train.Untraceable; main != "" {
+				s.recordLanding(it.Member, main, false)
+				t := it.Train.clone()
+				t.Untraceable = ""
+				it.Train = t
 			}
 			switch m := MergeStation(flow); {
 			case it.Train.Landed != "":

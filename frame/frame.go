@@ -348,10 +348,14 @@ type Driver struct {
 	State      string `json:"state"`
 	Why        string `json:"why,omitempty"`
 	ReloadHold string `json:"reload_hold,omitempty"`
-	Build      string `json:"build,omitempty"`
-	Latest     string `json:"latest,omitempty"`
-	Releases   int    `json:"releases_behind,omitempty"`
-	LatestWhy  string `json:"latest_why,omitempty"`
+	// Upgrade says why the build serve runs is still unproven past its
+	// health window's deadline (slow sweeps, a hub that did not answer),
+	// with the times; empty otherwise.
+	Upgrade   string `json:"upgrade,omitempty"`
+	Build     string `json:"build,omitempty"`
+	Latest    string `json:"latest,omitempty"`
+	Releases  int    `json:"releases_behind,omitempty"`
+	LatestWhy string `json:"latest_why,omitempty"`
 }
 
 // Counts summarises the frame's stories by where they stand, so a monitor
@@ -426,6 +430,7 @@ type Story struct {
 	Tags       []string `json:"tags"`
 	Category   string   `json:"category"`
 	Criteria   int      `json:"criteria"`
+	Service    string   `json:"service"`
 	Obligation string   `json:"obligation,omitempty"`
 	// Hold is set for a held story: why it is held and whether a person
 	// parked it (parked) or it needs an operator's attention.
@@ -1015,7 +1020,7 @@ func since(st Story, claim factory.Event, last string) string {
 func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Time) Story {
 	st := Story{ID: it.ID, Member: it.Member, Title: it.Fields["title"], Station: it.Station, Route: []string{},
 		State: StateOf(s, it, now), Round: it.Rejections[it.Station],
-		Tags: append([]string{}, it.Tags...), Category: it.Category, Criteria: len(it.Criteria)}
+		Tags: append([]string{}, it.Tags...), Category: it.Category, Service: kernel.ServiceOf(it.Tags), Criteria: len(it.Criteria)}
 	for _, n := range it.Rejections {
 		st.Rejections += n
 	}

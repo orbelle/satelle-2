@@ -64,6 +64,9 @@ func TestAC3EachConditionThatBlocksThisHostIsAWarningWithItsAct(t *testing.T) {
 			WarningRed, "this host lacks the applied policy b3f45682aec0", "fetch it: git pull in the control checkout"},
 		{"build behind the primary's", &Driver{Version: "2.2.107", Running: true}, HostFacts{Host: "laptop", Joined: true, Build: "2.2.107", Behind: 16},
 			WarningAmber, "this host runs 2.2.107, 16 releases behind the primary's 2.2.123", "satelle update, then restart satelle serve"},
+		{"unproven upgrade", &Driver{Version: "2.2.210", Running: true, Upgrade: "build 0123456789ab is unproven: the hub did not answer 2 sweeps"}, HostFacts{Host: "nuc", Joined: true},
+			WarningAmber, "this host's satelle serve runs an unproven upgrade: build 0123456789ab is unproven: the hub did not answer 2 sweeps",
+			"nothing to roll back: sweeps that reach the hub prove it (satelle doctor shows the attempt)"},
 		{"reload held", &Driver{Version: "2.2.123", Running: true, ReloadHold: "reload held since T: the build rejects the policy"}, HostFacts{Host: "laptop", Joined: true},
 			WarningAmber, "this host's satelle serve keeps its current build: the new build rejects the applied policy", "repair the policy or install a build that accepts it"},
 	} {

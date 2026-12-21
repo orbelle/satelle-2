@@ -16,17 +16,28 @@ type timedLedger struct {
 	// load and commit histograms but leaves satelle_ledger_state_bytes to
 	// the default factory.
 	other bool
-	// counted is the store's audit mismatches already added to the
-	// metrics' counter for its factory.
-	counted atomic.Int64
+	// counted and countedNoop are the store's audit mismatches (commits
+	// and no-ops) already added to the metrics' counter for its factory.
+	counted, countedNoop atomic.Int64
 }
 
 // countMismatches adds the audit mismatches the store refused since the
 // last commit to its factory's counter.
+// NoopMismatch counts a no-op the audit refused at once: no commit follows
+// it to count it.
+func (t *timedLedger) NoopMismatch() {
+	t.Store.NoopMismatch()
+	t.countMismatches()
+}
+
 func (t *timedLedger) countMismatches() {
 	n := t.Store.AuditMismatches()
 	if prev := t.counted.Swap(n); n > prev {
-		t.metrics.AddAuditMismatches(t.Store.ID(), n-prev)
+		t.metrics.AddAuditMismatches(t.Store.ID(), metrics.AuditCommit, n-prev)
+	}
+	n = t.Store.NoopMismatches()
+	if prev := t.countedNoop.Swap(n); n > prev {
+		t.metrics.AddAuditMismatches(t.Store.ID(), metrics.AuditNoop, n-prev)
 	}
 }
 
