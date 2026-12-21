@@ -1,0 +1,104 @@
+package replica
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
+)
+
+// sessionDoneLedger is a hub whose story had a session (epoch 1) and is done,
+// with its improvement review due.
+func sessionDoneLedger(t *testing.T) (*factory.Factory, string) {
+	t.Helper()
+	f, err := factory.InitOwned(t.TempDir(), "test", factory.Owner{Name: "bob"})
+	check(t, err)
+	check(t, f.AddPrincipal("bob", "driver", kernel.Principal{Roles: []string{factory.DriverRole}}))
+	check(t, f.AddPrincipal("bob", "agent", kernel.Principal{Roles: []string{"developer"}}))
+	repeat := 2
+	proc := kernel.Process{Workflows: map[string]kernel.Flow{"test": {Name: "test", Kind: "story", Prefix: "sto", Version: 1, Start: "code",
+		Stations: map[string]kernel.Station{
+			"code": {Role: "developer", Agent: "agent", Worktree: true, Scope: kernel.Scope{Write: []string{"**"}}, Next: "done"},
+			"done": {Terminal: true}}}}}
+	proc.Name, proc.Members = "test", map[string]kernel.Member{"self": {}}
+	proc.Kaizen = &kernel.KaizenSettings{Skill: "kaizen-review", Roster: "kaizen", Repeat: &repeat, Workflow: "test"}
+	_, err = f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
+		return proc, strings.Repeat("a", 40), nil
+	})
+	check(t, err)
+	r, err := f.NewStory("bob", factory.StoryFile{Title: "had a session"})
+	check(t, err)
+	_, err = f.ConfirmStory("bob", r.ID)
+	check(t, err)
+	claimed, err := f.Claim("agent", factory.Claim{Item: r.ID})
+	check(t, err)
+	n := claimed.Epoch
+	tip := strings.Repeat("c", 40)
+	check(t, f.RecordWorktree("agent", r.ID, n, "story/"+r.ID, base))
+	check(t, f.Push("agent", r.ID, n, "", tip))
+	check(t, f.PushConfirmed("agent", r.ID, n, tip))
+	_, err = f.Present("agent", r.ID, n, tip)
+	check(t, err)
+	s, err := f.Snapshot()
+	check(t, err)
+	check(t, f.AdvanceUngated(s, r.ID))
+	s, err = f.Snapshot()
+	check(t, err)
+	if it := s.Items[r.ID]; !it.Done || it.Epoch == 0 {
+		t.Fatalf("story not done after a session: done %v epoch %d", it.Done, it.Epoch)
+	}
+	if due := s.ImprovementsDue(); !slices.Equal(due, []string{r.ID}) {
+		t.Fatalf("improvement reviews due %v", due)
+	}
+	return f, r.ID
+}
+
+// A joined replica holds a done story as its stub, which carries no epoch, so
+// it names epoch 0; the hub must still take the story's improvement record
+// (a hotfix: every review of a story that had a session was refused with
+// "is at epoch N, not 0" and run again each minute).
+func TestJoinedDriverRecordsTheImprovementOfAStoryDoneAtEpochN(t *testing.T) {
+	for _, op := range []string{factory.OpImprovementFinding, factory.OpImprovementFailed} {
+		t.Run(op, func(t *testing.T) {
+			f, id := sessionDoneLedger(t)
+			x := &drivenLedger{f: f}
+			d := join(t, f, x.serve(t), "driver")
+			check(t, d.Sync(t.Context(), false))
+			rs, err := d.Snapshot()
+			check(t, err)
+			if it := rs.Items[id]; it == nil || !it.Done || !it.Stubbed() {
+				t.Fatalf("the replica holds the done story as %+v, not its stub", it)
+			}
+			after := head(t, f)
+			wrote, err := d.RecordImprovementWait(id, "timeout", "gemini: slow")
+			if err != nil || !wrote {
+				t.Fatalf("improvement.wait on a story done at epoch N: %v %v", wrote, err)
+			}
+			output, err := d.PutBlob([]byte(`{"change":false}`))
+			check(t, err)
+			if op == factory.OpImprovementFinding {
+				out, err := d.RecordImprovement(id, factory.ImprovementReport{Agent: "gemini", Family: "google", Output: output})
+				if err != nil || out.Outcome != factory.ImprovementNone {
+					t.Fatalf("improvement finding on a story done at epoch N: %+v %v", out, err)
+				}
+			} else {
+				check(t, d.RecordImprovementFailure(id, factory.ImprovementFailure{Agent: "gemini", Family: "google", Cause: "reply", Reason: "no JSON", Output: output}))
+			}
+			if ops := x.ops(t, after); !slices.Equal(ops, []string{factory.OpImprovementWait, op}) {
+				t.Fatalf("recorded %v", ops)
+			}
+			s, err := f.Snapshot()
+			check(t, err)
+			if due := s.ImprovementsDue(); len(due) != 0 {
+				t.Fatalf("reviews still due %v", due)
+			}
+			_, err = d.RecordImprovement(id, factory.ImprovementReport{Agent: "gemini"})
+			if err == nil || !errors.Is(err, factory.ErrNoImprovementDue) {
+				t.Fatalf("a second finding: %v", err)
+			}
+		})
+	}
+}
