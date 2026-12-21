@@ -249,8 +249,8 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"`registry.fly.io/satelle-2-server:<commit>`",
-		"`registry.fly.io/satelle-2-site:<commit>`",
+		"`$RELEASE_REGISTRY/satelle-2-server:<commit>`",
+		"`$RELEASE_REGISTRY/satelle-2-site:<commit>`",
 		"satelle-2 builds and publishes the images",
 		"satelle-2-infra owns every change to Fly",
 		"satelle-2 runs no `fly` or `flyctl` command",

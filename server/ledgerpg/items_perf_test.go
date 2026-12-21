@@ -84,3 +84,13 @@ func walWritten(t *testing.T, db *DB) func() float64 {
 		return wal
 	}
 }
+
+func TestAC4ACommitOnTheFactoryProfileLedgerCostsAtMostFiveMillisecondsOfCPU(t *testing.T) {
+	span := func(fn func()) time.Duration { return perf.Span(fn).CPU }
+	cost := measureCommands(t, 800, span, nil)
+	t.Logf("CPU per commit on Postgres at %d items, the factory profile's: %v", cost.items, cost.cpu)
+	if cost.cpu > 5*time.Millisecond {
+		t.Errorf("AC4: a commit at %d items costs %v of CPU (at most 5ms)", cost.items, cost.cpu)
+	}
+	perf.ReportDuration(t, "cpu-per-commit-at-800-items", cost.cpu, 2, 250*time.Microsecond)
+}

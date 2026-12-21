@@ -65,15 +65,17 @@ docs pages; set `SATELLE_SITE_SERVER_URL` to the server's origin and run
 `satelle-site serve`).
 [Hosting](docs/HOSTING.md) describes the image contract. This repository keeps
 the Dockerfiles (versioned from `.version`). satelle-2 builds and publishes
-its release as host commands in `scripts/release/`, which the release train
-runs for the landed commit: `build.sh` builds the binaries, `SHA256SUMS` and
-the server and site images once, and `publish.sh` publishes the GitHub release
-with each image attached as an OCI archive and a release record naming the
-commit, the version and each archive's sha256
-([Publish a release](docs/RUN.md#publish-a-release)). GitHub Actions runs none
-of it, and satelle-2 runs no `fly` or `flyctl` command. satelle-2-infra owns
-every change to Fly: it deploys each released image by digest. Tests run in
-the factory's stations; GitHub runs no tests.
+its release: the release-services train runs `scripts/release/` on a factory
+host for the landed commit, in order `build.sh`, which builds the server and
+site images once and writes a release record naming each image's digest,
+`tag.sh`, which pushes the tag `vVERSION`, and `verify.sh`, which checks each
+deployed service and the CLI release
+([Publish a release](docs/RUN.md#publish-a-release)). The tag starts
+`.github/workflows/cli-release.yml`, the one GitHub workflow: it builds the
+CLI binaries and `SHA256SUMS` and publishes the GitHub release, which the CLI
+is downloaded from. satelle-2 runs no `fly` or `flyctl` command.
+satelle-2-infra owns every change to Fly: it deploys each released image by
+digest. Tests run in the factory's stations; GitHub runs no tests.
 
 Linux and macOS:
 

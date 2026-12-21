@@ -262,6 +262,16 @@ func (s *Store) RecordDriverUpdated(u factory.DriverUpdated) error {
 	return err
 }
 
+func (s *Store) RecordDriverUpdateFailed(u factory.DriverUpdateFailed) error {
+	_, err := s.drive(hub.OpDriverUpdateFailed, "", 0, hub.Act{UpdateFailed: &u})
+	return err
+}
+
+func (s *Store) RecordHooksRepinned(r factory.HooksRepinned) error {
+	_, err := s.drive(hub.OpHooksRepinned, "", 0, hub.Act{Repinned: &r})
+	return err
+}
+
 func (s *Store) RecordCheckRun(r factory.CheckRun) (bool, error) {
 	res, err := s.drive(hub.OpCheckRun, "", 0, hub.Act{CheckRun: &r})
 	return res.Wrote, err
@@ -443,6 +453,11 @@ func (s *Store) Reach() error {
 func (s *Store) RaiseFactoryStopped(sp factory.StoppedSpell) (string, bool, error) {
 	r, err := s.drive(hub.OpFactoryStopped, "", 0, hub.Act{Spell: &sp})
 	return r.ID, r.Wrote, err
+}
+
+func (s *Store) CloseMootRequests(current []string) ([]string, error) {
+	r, err := s.drive(hub.OpRequestMoot, "", 0, hub.Act{Items: current})
+	return r.Closed, err
 }
 
 func (s *Store) RecordFactorySpell(sp factory.StoppedSpell) (bool, error) {

@@ -78,7 +78,7 @@ func restoreHeld(store LedgerStore, s *State, head Head, integrity string, chain
 	if len(r.Events) != 0 || r.Manifest != nil || len(r.Items) != 0 || r.Seal != SealVersion || r.Integrity != integrity || r.Sequence != head.Seq {
 		return nil
 	}
-	r.Items, r.Manifest, r.manifestIDs = s.Items, s.Manifest, s.manifestIDs
+	r.Items, r.Manifest = s.Items, s.Manifest
 	r.Events, r.scanned, r.supersedes = chain[:head.Seq:head.Seq], s.scanned, s.supersedes
 	byID := make(map[string]ItemRow, len(rows))
 	for _, row := range rows {
@@ -86,13 +86,9 @@ func restoreHeld(store LedgerStore, s *State, head Head, integrity string, chain
 	}
 	for _, id := range touched {
 		row, stored := byID[id]
-		i, listed := slices.BinarySearch(r.manifestIDs, id)
 		if !stored {
 			delete(r.Items, id)
 			delete(r.Manifest, id)
-			if listed {
-				r.manifestIDs = slices.Delete(r.manifestIDs, i, i+1)
-			}
 			continue
 		}
 		it := new(Item)
@@ -105,17 +101,14 @@ func restoreHeld(store LedgerStore, s *State, head Head, integrity string, chain
 			return nil
 		}
 		r.Items[id], r.Manifest[id] = it, e
-		if !listed && r.manifestIDs != nil {
-			r.manifestIDs = slices.Insert(r.manifestIDs, i, id)
-		}
 	}
-	if len(r.Manifest) != len(r.Items) || seal2(head.Hash, headerJSON(&r), r.Manifest) != integrity {
+	if len(r.Manifest) != len(r.Items) || sealOf(r.Seal, head.Hash, headerJSON(&r), r.Manifest) != integrity {
 		return nil
 	}
 	// A transaction may have changed an item it never named (refused before
 	// it recorded an event on it): every held item is digested again against
 	// the manifest (no rows read), and any mismatch loads the state whole.
-	if checkSeal2(&r, head.Hash, true) != nil {
+	if checkManifestSeal(&r, head.Hash, true) != nil {
 		return nil
 	}
 	return &r

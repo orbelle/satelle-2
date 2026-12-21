@@ -85,50 +85,63 @@ stations, so GitHub runs no tests (see
 [Where the full suite runs](#where-the-full-suite-runs)).
 
 The release train runs `scripts/release/` on a factory host for the landed
-commit. satelle-2 has no GitHub workflow: GitHub holds the repository and the
-published release, and GitHub Actions builds, pushes, deploys and publishes
-nothing (the release-train pack's own publish station dispatches a forge
-workflow, release.yml by default, for a repository that has one; satelle-2
-does not). Each command takes the full 40-hex commit, keeps its state in
-`$RELEASE_DIR` (default `${TMPDIR:-/tmp}/satelle-2-release/<commit>`), and
-on a failure exits non-zero with one line naming the step, the app and the
-cause, and changes nothing after that step.
+commit. satelle-2 is one repository holding the CLI and the services: the
+services are built on factory hosts under the orchestrator's queue, and the
+CLI, which users download from the GitHub release, is built by GitHub. Its
+one workflow, `.github/workflows/cli-release.yml`, runs on a pushed `v*` tag:
+GitHub builds the CLI and publishes its release, and runs no test, builds no
+image, pushes to no registry and deploys nothing
+(`cmd/regression/workflow_test.go` fails if any workflow does). Each command
+takes the full 40-hex commit, keeps its state in `$RELEASE_DIR` (default
+`${TMPDIR:-/tmp}/satelle-2-release/<commit>`), and on a failure exits
+non-zero with one line naming the step, the service or asset and the cause,
+and changes nothing after that step. The release-services train runs them in
+this order, and `integration/release_scripts_test.go` runs the same order
+against a local registry and stub git, gh and services.
 
-1. `scripts/release/build.sh COMMIT` refuses a commit that is not on main
-   (`$RELEASE_MAIN`, default `refs/remotes/origin/main`) and a commit
-   already built, checks the commit out into a scratch worktree and runs
-   the cost gate there under 6.25% of one core (see [Cost gate](#cost-gate)),
-   writing its output to `$RELEASE_DIR/cost-gate.log`. A failed cost gate
-   fails the build naming `running the cost gate`, before anything is built,
-   so nothing is published or deployed. Then it runs `go
-   run ./cmd/dist -release`, which computes the commit's version, the next
-   `vMAJOR.MINOR.N` (see Version numbering), refuses a commit that is not on
-   main's first-parent history and a tag of that version on another commit,
-   then builds `satelle` for linux and darwin, amd64 and arm64, with the
-   version, commit and `release` stamped, adds `scripts/upgrade-guard.sh` as
-   `satelle-upgrade-guard-<os>-<arch>` for each of those platforms, adds
-   `install.sh` and writes `SHA256SUMS` over every asset. It checks
-   `SHA256SUMS` and builds `satelle-server.Dockerfile` and
-   `satelle-site.Dockerfile` once each at the commit, with `VERSION` and
-   `COMMIT` stamped, as `satelle-2-server:<commit>` and
-   `satelle-2-site:<commit>`. It saves each image with `docker save` as an
-   OCI image layout archive, `satelle-2-server-<commit>.oci.tar` and
-   `satelle-2-site-<commit>.oci.tar`, and writes the release record
-   `release.json`, the record satelle-2-infra's `scripts/release-deploy.sh`
-   reads: the commit (40 hex), the version `vX.Y.Z` and, for each image, its
-   kind (`server` or `site`), app, archive, the archive's sha256 and the
-   image id. `integration/release_record_contract_test.go` runs a pinned copy
-   of `release-deploy.sh --dry-run` against a record `build.sh` wrote.
-2. `scripts/release/publish.sh COMMIT` checks `SHA256SUMS`, checks each
-   archive's sha256 against the build and the release record, then tags the
-   commit and publishes the release through `gh release create` with the
-   binaries, `SHA256SUMS`, both image archives and the release record
-   attached, marked latest unless a later version already is, and refuses a
-   tag that is already released.
+1. `scripts/release/build.sh COMMIT` refuses an unset `$RELEASE_REGISTRY`, a
+   commit that is not on main (`$RELEASE_MAIN`, default
+   `refs/remotes/origin/main`) and a commit already built, checks the commit
+   out into a scratch worktree and runs the cost gate there under 6.25% of
+   one core (see [Cost gate](#cost-gate)), writing its output to
+   `$RELEASE_DIR/cost-gate.log`. A failed cost gate fails the build naming
+   `running the cost gate`, before anything is built, so nothing is pushed,
+   tagged or deployed. Then it reads the commit's version with `go run
+   ./cmd/dist -version` (see Version numbering), refusing a `-dev` version.
+   It builds
+   `satelle-server.Dockerfile` and `satelle-site.Dockerfile` once each at
+   the commit, with `VERSION` and `COMMIT` stamped, as
+   `$RELEASE_REGISTRY/satelle-2-server:<commit>` and
+   `$RELEASE_REGISTRY/satelle-2-site:<commit>`, pushes each, saves each with
+   `docker save` as an OCI image layout archive,
+   `satelle-2-server-<commit>.oci.tar` and `satelle-2-site-<commit>.oci.tar`,
+   and writes the release record `release.json` beside them: the record
+   satelle-2-infra's `scripts/release-deploy.sh` reads. It names the commit
+   (40 hex), the version `vX.Y.Z`, the CLI assets the release must carry
+   (`go run ./cmd/dist -assets`) and, for each image, its kind (`server` or
+   `site`), app, service URL, image, pushed digest, archive and the
+   archive's sha256. `integration/release_record_contract_test.go` runs a
+   pinned copy of `release-deploy.sh --dry-run` against a record `build.sh`
+   wrote. It builds no CLI binary.
+2. `scripts/release/tag.sh COMMIT` reads the release record, refuses a
+   commit that is not on main and a tag `vVERSION` that `$RELEASE_REMOTE`
+   (default `origin`) already holds at another commit, and pushes the tag at
+   the commit. The tag starts `cli-release.yml`, which builds `satelle` for
+   linux and darwin, amd64 and arm64 with `go run ./cmd/dist -release`,
+   checks the commit builds as the pushed tag, checks `SHA256SUMS` and
+   publishes the GitHub release with every asset through `gh release
+   create`.
+3. `scripts/release/verify.sh COMMIT` checks each service the release
+   record names: its `/healthz` answers `200` naming the commit. It then
+   checks that the GitHub release `vVERSION` carries every CLI asset the
+   record names, `SHA256SUMS` among them. It retries each check
+   (`$RELEASE_VERIFY_ATTEMPTS`, default 30, every
+   `$RELEASE_VERIFY_INTERVAL`, default 10 seconds) and fails naming the
+   service or the missing asset.
 
-satelle-2-infra's release deploy takes the release record and the archives
-from the published release, checks each archive against its sha256, and
-deploys each image by digest; satelle-2 takes no part in it.
+satelle-2-infra deploys each service from the release record and the
+archives beside it between `tag.sh` and `verify.sh`; satelle-2 takes no part
+in it.
 
 `make dist-release` builds the same assets locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform); it never
@@ -368,13 +381,27 @@ session) and `pressure_dir` (where the pressure files are read, default
 Between sweeps serve then looks for a newer release, installs it by the same
 steps as `satelle update`, records `driver.updated` (host, old and new
 version, path) on the ledger and re-executes into the new build in place,
-handing its live sessions over so none is stopped. With the key absent serve
+handing its live sessions over so none is stopped. A failed download,
+checksum or self-test leaves the installed build in place, and serve records
+`driver.update-failed` (host, its version, the release it tried, path and
+error) once per release it could not install. With the key absent serve
 never updates itself, and a serve built from source ignores it. Pin a host by
 leaving the key out and running `satelle update --to VERSION`; undo an update
 with `satelle update --rollback`. A serve whose `[driver] reload` lists
 `binary` (the default) re-executes into the file either command installs;
 while `update = "release"` is set it installs the latest release again at its
 next look, so remove the key to stay on a pinned or rolled-back build.
+
+When serve starts, and after it installs a release, it re-pins the hooks of
+its control repository and member checkouts whose
+`.satelle/runtime/hook-binary` names a binary older than the one serve runs
+(or one that prints no version) to serve's own binary, and records
+`hook.repinned` (host, checkout, the old binary and its version, the new
+binary and its version). A pin naming a newer build, and a checkout with no
+pin, are left alone. Serve reports the oldest build its pinned hooks run with
+its host report, and `satelle status` names each live host whose serve or
+hooks run a build older than the latest release, with both versions and the
+repair.
 
 A host runs fewer performer sessions than the policy's `[driver]
 max_parallel` with its own limit in the same file:

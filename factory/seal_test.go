@@ -37,6 +37,7 @@ func hexSum(b []byte) string {
 // fixed for a small state.
 func TestSeal2Bytes(t *testing.T) {
 	s, head := sealFixture()
+	s.Seal = 2
 	// The stubs: a done item at its route's final station, a cancelled one
 	// at its own, an active one at its own.
 	stubs := map[string]string{
@@ -123,7 +124,7 @@ func toSealOne(t *testing.T, dir string) {
 }
 
 // AC2: a new ledger is sealed with seal 2 from its first store.seal.
-func TestNewLedgerIsSealedWithSeal2(t *testing.T) {
+func TestNewLedgerIsSealedWithSeal3(t *testing.T) {
 	s, err := ownedLedger(t).Snapshot()
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +133,7 @@ func TestNewLedgerIsSealedWithSeal2(t *testing.T) {
 	for _, e := range s.Events {
 		if e.Operation == OpSeal {
 			seals++
-			if !strings.Contains(e.Evidence, `"seal":2`) {
+			if !strings.Contains(e.Evidence, `"seal":3`) {
 				t.Fatalf("store.seal %s", e.Evidence)
 			}
 		}
@@ -173,7 +174,7 @@ func TestSeal1LedgerIsUpgradedOnFirstWrite(t *testing.T) {
 	}
 	after := x.state()
 	added := after.Events[before.Sequence:]
-	if len(added) < 2 || added[0].Operation != OpSeal || added[0].Evidence != `{"seal":2}` || added[1].Operation != "story.new" {
+	if len(added) < 2 || added[0].Operation != OpSeal || added[0].Evidence != `{"seal":3}` || added[1].Operation != "story.new" {
 		t.Fatalf("the first write committed %+v", added)
 	}
 	if after.Seal != SealVersion || len(after.Manifest) != len(after.Items) || after.Integrity != integrityOf(after) {
@@ -202,10 +203,13 @@ func countOps(s *State, op string) int {
 // Satelle is refused as tampering under either seal, naming the item when
 // it is one.
 func TestTamperingIsRefusedUnderEitherSeal(t *testing.T) {
-	for _, version := range []int{1, 2} {
+	for _, version := range []int{1, 2, 3} {
 		x := newLeaseFixture(t)
-		if version == 1 {
+		switch version {
+		case 1:
 			toSealOne(t, x.f.Dir)
+		case 2:
+			toSealTwo(t, x.f.Dir)
 		}
 		item := x.ids[0]
 		path := filepath.Join(x.f.Dir, "state.json")
@@ -220,13 +224,13 @@ func TestTamperingIsRefusedUnderEitherSeal(t *testing.T) {
 			"policy":     {`"Revision":"` + polA, `"Revision":"` + tipB, ""},
 			"integrity":  {`"Integrity":"sha256:`, `"Integrity":"sha256:0`, ""},
 		}
-		if version == 2 {
+		if version >= 2 {
 			m := x.state().Manifest
 			changes["manifest item digest"] = change{m[item].Item, hexSum([]byte("other")), item}
 			changes["manifest stub digest"] = change{m[item].Stub, hexSum([]byte("other")), item}
 			changes["manifest entry added"] = change{`"Manifest":{`, `"Manifest":{"sto_zzz":{"Item":"x","Stub":"y"},`, "sto_zzz"}
-			changes["seal version"] = change{`"Seal":2`, `"Seal":1`, ""}
-			changes["seal dropped"] = change{`,"Seal":2`, ``, ""}
+			changes["seal version"] = change{fmt.Sprintf(`"Seal":%d`, version), `"Seal":1`, ""}
+			changes["seal dropped"] = change{fmt.Sprintf(`,"Seal":%d`, version), ``, ""}
 		}
 		for name, c := range changes {
 			tampered := bytes.Replace(data, []byte(c.from), []byte(c.to), 1)
@@ -238,7 +242,7 @@ func TestTamperingIsRefusedUnderEitherSeal(t *testing.T) {
 			}
 			// Seal 1 has no item digests: only seal 2 names the item.
 			_, err := Open(x.f.Dir)
-			if err == nil || !strings.Contains(err.Error(), "tampering") || version == 2 && c.names != "" && !strings.Contains(err.Error(), c.names) {
+			if err == nil || !strings.Contains(err.Error(), "tampering") || version >= 2 && c.names != "" && !strings.Contains(err.Error(), c.names) {
 				t.Fatalf("seal %d %s: %v", version, name, err)
 			}
 			if _, err := x.f.NewStory("bob", StoryFile{Title: "after " + name}); err == nil {
@@ -429,7 +433,7 @@ func TestSealTwoGrowsTheStoredStateOnlyByItsManifestOnThisFactory(t *testing.T) 
 		stored[version] = raw
 	}
 	one, two := stored[1], stored[2]
-	if one.Seal != 0 || one.Manifest != nil || two.Seal != SealVersion || len(two.Manifest) != len(two.Items) {
+	if one.Seal != 0 || one.Manifest != nil || two.Seal != 2 || len(two.Manifest) != len(two.Items) {
 		t.Fatalf("seal 1 state: seal %d; seal 2 state: seal %d, %d entries", one.Seal, two.Seal, len(two.Manifest))
 	}
 	// Beside its chain (one store.seal more), the seal 2 state differs from

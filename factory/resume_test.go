@@ -183,7 +183,7 @@ func TestAC4ResumeRefusesAnUnheldParkedOrLeasedStory(t *testing.T) {
 
 func TestAC5ResumeNeedsAnOwnerOrAnOrchestrator(t *testing.T) {
 	f, id := roundsHeld(t)
-	if err := f.AddPrincipal("bob", "alice", kernel.Principal{Person: true, Roles: []string{"operator"}}); err != nil {
+	if err := f.AddPrincipal("bob", "alice", kernel.Principal{Person: true, Roles: []string{"intake"}}); err != nil {
 		t.Fatal(err)
 	}
 	before := len(snap(t, f).Events)

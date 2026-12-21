@@ -417,6 +417,7 @@ func overBudget(budget costBudget, measured map[string]routeCost) []string {
 func TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget(t *testing.T) {
 	r := runCostScenario(t, nil, costGroups)
 	maps.Copy(r.measured, seedRouteCosts(t))
+	maps.Copy(r.measured, stationLandCost(t))
 	for _, op := range hub.Accepted() {
 		if _, ok := r.measured["POST /v1/command "+op]; !ok {
 			t.Errorf("AC1: command op %s was not measured", op)

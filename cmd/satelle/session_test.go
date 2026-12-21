@@ -157,9 +157,11 @@ func TestAC1OrchestratorRunsTheFlowCommandsThroughTheCLI(t *testing.T) {
 	if err := resumeCommand([]string{ids[1]}, g); err == nil || !strings.Contains(err.Error(), "--why") {
 		t.Fatalf("resume without why: %v", err)
 	}
-	err := storyCancel([]string{ids[1], "--why", "not wanted"}, g)
-	if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "role owner") {
+	if err := storyCancel([]string{ids[1], "--why", "not wanted"}, g); err != nil {
 		t.Fatalf("cancel without a successor: %v", err)
+	}
+	if got := lastActor(t, f, factory.OpStoryCancel); got != "orc/agent" {
+		t.Fatalf("cancel without a successor recorded by %s", got)
 	}
 }
 

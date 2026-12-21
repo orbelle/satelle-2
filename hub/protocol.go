@@ -15,7 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const Protocol = 2
+const Protocol = 3
 
 const OldestProtocol = 1
 
@@ -30,6 +30,17 @@ func servedProtocol(header string, oldest int) (int, error) {
 		return v, fmt.Errorf("protocol %d is no longer served: this hub speaks protocol %d; upgrade satelle on this machine to a build of protocol %d (satelle update)", v, Protocol, Protocol)
 	}
 	return v, nil
+}
+
+func sealRefusal(v int, release string) error {
+	if v != 2 {
+		return nil
+	}
+	reads := fmt.Sprintf("a satelle of /v1 protocol %d", Protocol)
+	if release != "" {
+		reads = "satelle " + release
+	}
+	return fmt.Errorf("this hub seals its ledger with seal %d, which %s reads; this satelle speaks protocol 2 and reads seal 2 only: upgrade satelle on this machine (satelle update)", factory.SealVersion, reads)
 }
 
 // OpUpgradeOverdue asks the hub to hold a candidate whose upgrade was not
@@ -129,6 +140,7 @@ type Result struct {
 	FlowLimits   []factory.FlowBreach        `json:"flow_limits,omitempty"`
 	Dependencies *factory.DependencyBlock    `json:"dependencies,omitempty"`
 	Refused      *PendingRefusal             `json:"pending_refused,omitempty"`
+	Closed       []string                    `json:"closed,omitempty"`
 	Data         json.RawMessage             `json:"data,omitempty"`
 }
 
@@ -393,6 +405,10 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		r.Result, err = f.UnparkItem(actor, id, c.Evidence)
 	case factory.OpTrainAbandon:
 		r.Item, err = f.AbandonTrain(actor, id, c.Evidence)
+	case factory.OpCandidateClose:
+		r.Item, err = f.CloseCandidate(actor, id, c.Evidence)
+	case factory.OpRequestClose:
+		err = f.CloseRequest(actor, id, c.Evidence)
 	case factory.OpReturn:
 		err = f.Return(actor, id, c.Evidence)
 	case factory.OpResume:

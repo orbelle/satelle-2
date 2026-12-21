@@ -17,7 +17,7 @@ func TestAC3TheReleaseRunsTheCostTestsUnderACgroupOfSixPointTwoFivePercentOfOneC
 		`fail "running the cost gate" "$SERVER_APP" "$(last_line "$DIR/cost-gate.log")"`,
 	)
 	at := strings.Index(build, gate)
-	for _, later := range []string{`git -C "$ROOT" worktree add`, "go run ./cmd/dist -release", "docker build", "docker save", `>"$DIR/built.tmp"`} {
+	for _, later := range []string{`git -C "$ROOT" worktree add`, "go run ./cmd/dist -version", "docker build", "docker push", "docker save", `>"$SCRATCH/$RECORD"`, `mv "$SCRATCH/$RECORD" "$DIR/$RECORD"`} {
 		i := strings.Index(build, later)
 		if i < 0 || at < 0 {
 			t.Errorf("AC3: scripts/release/build.sh lacks %q or the cost gate", later)
@@ -68,6 +68,8 @@ func TestAC3TheReleaseRunsTheCostTestsUnderACgroupOfSixPointTwoFivePercentOfOneC
 		"TestAC2TheSameCommandsCostTheSameCPUAt500And20000Items",
 		"TestAC2TheSameCommandsWriteTheSameWALAt500And20000Items",
 		"TestAC4UnderOverloadNoCommandCommitsForAGoneClientAndTheHubRecovers",
+		"TestAC1TheSealOfAOneItemCommitCostsTheSameCPUAt800And20000Items",
+		"TestAC4ACommitOnTheFactoryProfileLedgerCostsAtMostFiveMillisecondsOfCPU",
 	} {
 		found := false
 		for _, n := range names {
@@ -78,7 +80,7 @@ func TestAC3TheReleaseRunsTheCostTestsUnderACgroupOfSixPointTwoFivePercentOfOneC
 		}
 	}
 	sources := ""
-	for _, dir := range []string{"server", filepath.Join("server", "ledgerpg")} {
+	for _, dir := range []string{"server", filepath.Join("server", "ledgerpg"), "factory"} {
 		files, err := filepath.Glob(filepath.Join("..", "..", dir, "*_test.go"))
 		if err != nil {
 			t.Fatal(err)
@@ -93,7 +95,7 @@ func TestAC3TheReleaseRunsTheCostTestsUnderACgroupOfSixPointTwoFivePercentOfOneC
 	}
 	for _, n := range names {
 		if !strings.Contains(sources, "func "+n+"(t *testing.T)") {
-			t.Errorf("AC3: the cgroup runs %s, which no test in server or server/ledgerpg defines", n)
+			t.Errorf("AC3: the cgroup runs %s, which no test in server, server/ledgerpg or factory defines", n)
 		}
 	}
 }

@@ -704,7 +704,7 @@ func serveHub(ctx context.Context, args []string, dir string) error {
 }
 
 func hostedHandler(dir string) (http.Handler, error) {
-	h := hub.Server{Intake: func(ctx context.Context, f *factory.Factory, id string) error { return gate.Intake(ctx, f, "", id) }}
+	h := hub.Server{Release: Version, Intake: func(ctx context.Context, f *factory.Factory, id string) error { return gate.Intake(ctx, f, "", id) }}
 	if dir != "" {
 		mounted := filepath.Join(dir, "authority")
 		if _, err := os.Lstat(mounted); err == nil {
