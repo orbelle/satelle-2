@@ -45,6 +45,12 @@ func (h *handler) guardPublish() ([]byte, bool) {
 	if h.b.Item != nil {
 		evidence["epoch"] = h.b.Item.Lease.Epoch
 	}
+	if h.underBreakGlass(evidence) {
+		if _, err := h.f.Observe(factory.OpWouldRefuse, subject, evidence, false); err != nil {
+			fmt.Fprintf(os.Stderr, "satelle: the break-glass act could not be recorded: %v\n", err)
+		}
+		return nil, false
+	}
 	if _, err := h.f.Observe(factory.OpRefused, subject, evidence, false); err != nil {
 		fmt.Fprintf(os.Stderr, "satelle: the refusal could not be recorded: %v\n", err)
 	}

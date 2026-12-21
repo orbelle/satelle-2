@@ -303,6 +303,14 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 	if store.Local != nil {
 		return errors.New("hub.local.toml names a hub but this runtime is not a joined replica; run satelle join")
 	}
+	if err := store.Sync(ctx, false); err != nil && ctx.Err() == nil {
+		fmt.Fprintf(os.Stdout, "satelle serve: %v\n", err)
+	}
+	if s, err := store.Snapshot(); err != nil {
+		return err
+	} else if err := remoteModeRefused(s, control, store.Origin.Host, time.Now()); err != nil {
+		return err
+	}
 	minter, err := leaseMinter(settings, store.Principal)
 	if err != nil {
 		return err

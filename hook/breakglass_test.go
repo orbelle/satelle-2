@@ -1,0 +1,119 @@
+package hook
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/factory"
+)
+
+func (r *repo) commitUnloadable(mode string) {
+	r.t.Helper()
+	write(r.t, filepath.Join(r.root, ".satelle", "satelle.toml"), "name = \"demo\"\nmode = \""+mode+"\"\nfield_this_build_does_not_know = true\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n")
+	gitRun(r.t, r.root, "add", "-f", ".satelle/satelle.toml")
+	gitRun(r.t, r.root, "commit", "-q", "-m", "a policy this build cannot load")
+	r.rev = gitRun(r.t, r.root, "rev-parse", "HEAD")
+}
+
+func TestAC2InEnforceModeAHookThatCannotLoadTheAppliedPolicyRefusesToolCallsNamingTheLoadError(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	r.commitUnloadable("enforce")
+	for _, call := range []map[string]any{bash("git push origin HEAD"), r.writeTool(filepath.Join(r.root, "src", "a.go"))} {
+		reason := deny(t, r.run("PreToolUse", "orchestrator", call))
+		for _, want := range []string{"rule " + RulePolicyUnreadable, "cannot load the applied policy " + r.rev[:12], "field_this_build_does_not_know", "fails closed"} {
+			if !strings.Contains(reason, want) {
+				t.Errorf("AC2: the refusal of %v lacks %q: %s", call["tool_name"], want, reason)
+			}
+		}
+	}
+	ev := r.events(factory.OpRefused)
+	if len(ev) != 2 {
+		t.Fatalf("AC2: want 2 refused events, got %+v", ev)
+	}
+	if got := evidenceOf(t, ev[0]); got["rule"] != RulePolicyUnreadable || got["policy"] != r.rev || !strings.Contains(got["reason"].(string), "field_this_build_does_not_know") {
+		t.Fatalf("AC2: the refused event %s", ev[0].Evidence)
+	}
+	if out := r.run("PreToolUse", "orchestrator", map[string]any{"tool_name": "Read", "tool_input": map[string]any{"file_path": filepath.Join(r.root, "README.md")}}); len(out) != 0 {
+		t.Fatalf("AC2: a read is refused: %s", out)
+	}
+}
+
+func TestAC2InObserveModeAHookThatCannotLoadTheAppliedPolicyStillAllows(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	r.commitUnloadable("observe")
+	if out := r.run("PreToolUse", "orchestrator", bash("git push origin HEAD")); len(out) != 0 {
+		t.Fatalf("AC2: observe mode refuses: %s", out)
+	}
+}
+
+func TestAC3AC4UnderAnOpenBreakGlassOutOfScopeActsAreAllowedAndRecordedNamingItThenRefusedOnceItExpires(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	r.commitOwned("enforce")
+	b, err := r.ledger().OpenBreakGlass("bob", "sev-1: the hub is down", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := r.run("PreToolUse", "orchestrator", bash("flyctl deploy")); len(out) != 0 {
+		t.Fatalf("AC3: the out-of-scope act is refused under an open break-glass: %s", out)
+	}
+	ev := r.events(factory.OpWouldRefuse)
+	if len(ev) != 1 {
+		t.Fatalf("AC3: want the act recorded once, got %+v", ev)
+	}
+	got := evidenceOf(t, ev[0])
+	if got["breakglass"] != b.ID || got["breakglass_person"] != "bob" || got["mode"] != "breakglass" || got["rule"] != "owned-program" || got["command"] != "flyctl deploy" {
+		t.Fatalf("AC3: the record does not name the break-glass: %s", ev[0].Evidence)
+	}
+	if n := len(r.events(factory.OpRefused)); n != 0 {
+		t.Fatalf("AC3: %d refusals under the break-glass", n)
+	}
+
+	r.now = r.now.Add(time.Hour)
+	reason := deny(t, r.run("PreToolUse", "orchestrator", bash("flyctl deploy")))
+	if !strings.Contains(reason, "rule owned-program") {
+		t.Fatalf("AC4: after expiry: %s", reason)
+	}
+	if got := evidenceOf(t, r.events(factory.OpRefused)[0]); got["breakglass"] != nil {
+		t.Fatalf("AC4: the refusal names an expired break-glass: %v", got)
+	}
+}
+
+func TestAC4AClosedBreakGlassNoLongerAllowsAndAPublishOrPolicyFaultIsRefusedAgain(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	r.commitPublishWorkflow()
+	b, err := r.ledger().OpenBreakGlass("bob", "sev-1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const publish = "gh workflow run Release -f commit=abc"
+	if out := r.run("PreToolUse", "orchestrator", bash(publish)); len(out) != 0 {
+		t.Fatalf("AC3: a publish is refused under the break-glass: %s", out)
+	}
+	if ev := r.events(factory.OpWouldRefuse); len(ev) != 1 || evidenceOf(t, ev[0])["breakglass"] != b.ID {
+		t.Fatalf("AC3: the publish is not recorded naming the break-glass: %+v", ev)
+	}
+	r.commitUnloadable("enforce")
+	if out := r.run("PreToolUse", "orchestrator", r.writeTool(filepath.Join(r.root, "src", "a.go"))); len(out) != 0 {
+		t.Fatalf("AC3: a fail-closed call is refused under the break-glass: %s", out)
+	}
+	if ev := r.events(factory.OpWouldRefuse); len(ev) != 2 || evidenceOf(t, ev[1])["rule"] != RulePolicyUnreadable || evidenceOf(t, ev[1])["breakglass"] != b.ID {
+		t.Fatalf("AC3: the fail-closed call is not recorded naming the break-glass: %+v", ev)
+	}
+
+	if _, err := r.ledger().CloseBreakGlass("bob"); err != nil {
+		t.Fatal(err)
+	}
+	if reason := deny(t, r.run("PreToolUse", "orchestrator", r.writeTool(filepath.Join(r.root, "src", "a.go")))); !strings.Contains(reason, "rule "+RulePolicyUnreadable) {
+		t.Fatalf("AC4: after close: %s", reason)
+	}
+	r.commitPublishWorkflow()
+	if reason := deny(t, r.run("PreToolUse", "orchestrator", bash(publish))); !strings.Contains(reason, "rule publish-workflow") {
+		t.Fatalf("AC4: after close: %s", reason)
+	}
+}

@@ -479,6 +479,7 @@ type FactoryView struct {
 	Candidates       []CandidateRow
 	Members, Stories string
 	Stopped          string
+	BreakGlass       string
 	Built            string
 }
 
@@ -494,12 +495,16 @@ func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
 	if f.Stopped != nil {
 		v.Stopped = f.Stopped.Line()
 	}
+	if f.BreakGlass != nil {
+		v.BreakGlass = f.BreakGlass.Line()
+	}
 	return v
 }
 
 var factoryHome = page("factory", `<div class="dash">
 <div class="dash-head">
 {{if .Stopped}}<p class="factory-stopped" role="alert">{{.Stopped}}</p>
+{{end}}{{if .BreakGlass}}<p class="factory-breakglass" role="alert">{{.BreakGlass}}</p>
 {{end}}<h1>{{.Slug}}</h1>
 <dl class="fields" id="header">
 {{range .Header}}<dt>{{.Name}}</dt><dd>{{.Value}}</dd>

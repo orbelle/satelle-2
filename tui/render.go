@@ -155,6 +155,11 @@ func headRows(f frame.Frame, width int, agents []row, full bool) []row {
 			lines = append(lines, styled(alarmStyle, line))
 		}
 	}
+	if f.BreakGlass != nil {
+		for _, line := range indentWrap(f.BreakGlass.Line(), width, "  ") {
+			lines = append(lines, styled(alarmStyle, line))
+		}
+	}
 	lines = append(lines, headerLine(f, full))
 	if f.Hub.UnreachableSince != "" {
 		lines = append(lines, plain(wrapList("hub unreachable since "+f.Hub.UnreachableSince+", no claim or gate run starts until it answers", width, "  ")...)...)

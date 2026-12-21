@@ -59,6 +59,14 @@
 @keyframes factory-stopped-flash { to { visibility: hidden; } }
 @media (prefers-reduced-motion: reduce) { .factory-stopped { animation: none; } }
 
+.factory-breakglass {
+  color: #fff;
+  background: var(--state-held);
+  padding: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-3);
+  font-weight: 700;
+}
+
 .fields {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

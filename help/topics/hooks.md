@@ -139,6 +139,23 @@ replica's count of sessions recorded is the one at the hub's latest anchor.
 ESCAPE. A person's escape recorded in the ledger (scope all, or the item) makes enforce behave as observe until its
 window ends; the would_refuse it records says escaped. An escape recorded by anyone not a person is ignored.
 
+BREAK-GLASS. A sev-1 is a person's recorded, time-limited act, never an agent's: satelle breakglass open --why REASON
+--for DURATION, run by a person with role owner outside any agent session, records breakglass.open on the hub (at most
+24h, one at a time) until it expires or satelle breakglass close ends it. While it is open, satelle status and the
+factory page show it, and the hooks allow what enforce refuses (a refused file-tool write, an owned program, a publish
+workflow dispatch or satelle update, a call refused because the policy cannot be loaded), recording each as would_refuse
+with mode breakglass, the break-glass ID and its person. Once it ends, the same act is refused again. What a session is
+told in chat changes none of this.
+
+FAIL CLOSED. When the hook cannot load the applied policy (a stale binary, an unreadable revision) and the factory runs
+in enforce mode (the applied revision's satelle.toml, read leniently, or the ledger's applied mode says so), every shell
+and file-tool call is refused under rule policy-unreadable, naming the load error; reads are allowed. In observe mode
+such a hook still allows and records the policy fault.
+
+REMOTE HOSTS. satelle serve on a host joined to another host's hub, while another host holds the live driver lease (a
+non-primary remote), refuses to drive unless the applied policy runs its claude hooks in enforce mode, naming enforce
+mode as the repair: an observe-mode remote would refuse nothing an agent session does there.
+
 WHICH BINARY RUNS. The shim runs one process per hook, "satelle hook-v2 claude EVENT", a top-level command only Satelle 2 has
 (satelle hook claude EVENT is kept as an alias for people). Satelle 1.x rejects hook-v2 and exits nonzero, so a 1.x
 binary first on PATH is never asked to run a hook. The shim forwards the output only when the process exits 0; on any

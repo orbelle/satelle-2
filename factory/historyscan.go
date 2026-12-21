@@ -158,6 +158,11 @@ func (sc *historyFold) add(s *State, e Event) {
 			}
 		}
 		return
+	case OpBreakGlassOpen, OpBreakGlassClose:
+		if until, ok := breakGlassUntil(e); ok {
+			sc.addTimed(until, e.Sequence)
+		}
+		return
 	case OpSelected:
 		var ev struct{ Chosen string }
 		if json.Unmarshal([]byte(e.Evidence), &ev) == nil && ev.Chosen != "" {
