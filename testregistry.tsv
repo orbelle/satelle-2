@@ -501,6 +501,7 @@ package	name	class	reference
 ./driver	TestUseSatelleAC6	unclassified	
 ./driver	TestWantedAgents	unclassified	
 ./engine	TestACommandReportsPassedFailedAndCannot	unclassified	
+./engine	TestAFailureOfAnotherRevisionIsAnotherFailure	unclassified	
 ./engine	TestAGateOfAnotherFamilyIsNotPassedByTheFamilyThatDidTheWork	unclassified	
 ./engine	TestAPassCarriesOverARebaseOnlyWhenTheChangeIsTheSame	unclassified	
 ./engine	TestAPassClearsTheCountOfItsOwnStepOnly	unclassified	
@@ -508,6 +509,7 @@ package	name	class	reference
 ./engine	TestAQueueStartsAsItSays	unclassified	
 ./engine	TestAQueueThatAPersonStarts	unclassified	
 ./engine	TestAReleaseThatSendsAStoryBackReachesTheSameEndWhereverItIsKilled	unclassified	
+./engine	TestARevisionReadBeforeWorkEndedIsNotRecordedAfterIt	unclassified	
 ./engine	TestARouteIsOnlyForThoseItNames	unclassified	
 ./engine	TestARouteWithWhenIsOnlyForTheItemsItMatches	unclassified	
 ./engine	TestASendBackCountsOnlyWhenTheCommandPassed	unclassified	

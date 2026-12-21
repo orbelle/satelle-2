@@ -206,6 +206,55 @@ func TestOneFailureIsCountedOnceWhateverIsDescribedLater(t *testing.T) {
 	}
 }
 
+func TestAFailureOfAnotherRevisionIsAnotherFailure(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, noFail(t))
+	w.exits("story-shape", 1, 1)
+	w.create("sto_1", Created{})
+	w.settle()
+	if it := w.item("sto_1"); it.Step != "backlog" || it.Failures["backlog"] != 1 {
+		t.Fatalf("at %s after %d failures", it.Step, it.Failures["backlog"])
+	}
+	w.must(w.book.Describe("sto_1", "bug", nil, owner))
+	w.write("sto_1", "change.txt", "another change\n")
+	w.settle()
+	w.went("sto_1", "backlog hold blocked")
+}
+
+type late struct {
+	Revisions
+	then func()
+}
+
+func (l late) Revision(ctx context.Context, id string) (Revision, error) {
+	r, err := l.Revisions.Revision(ctx, id)
+	l.then()
+	return r, err
+}
+
+func TestARevisionReadBeforeWorkEndedIsNotRecordedAfterIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, loaded(t, factoryDir))
+	w.create("sto_1", Created{})
+	w.settleTo("sto_1", KindAgent)
+	a := w.due(KindAgent, "sto_1")[0]
+	var after Revision
+	w.loop.Revisions = late{w, func() {
+		w.must(w.book.Do(a, satelle, "host-2"))
+		w.write("sto_1", "change.txt", "the work of another loop\n")
+		var err error
+		after, err = w.Revision(context.Background(), "sto_1")
+		w.must(err)
+		r := a.Answer(Passed, "done")
+		r.After, r.Session = &after, "work-1"
+		w.must(w.book.Finish(r, satelle))
+	}}
+	w.must((&session{Loop: w.loop}).observe(context.Background()))
+	if got := w.item("sto_1").Revision; !got.equal(after) {
+		t.Fatalf("the ledger has gone back to revision %s", got.ID)
+	}
+}
+
 func TestDecideWorksOutEachItemOnce(t *testing.T) {
 	w := newWorld(t, loaded(t, factoryDir))
 	for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4"} {
@@ -266,11 +315,15 @@ func TestATaskCountsOnlyForTheRevisionItCarried(t *testing.T) {
 
 func TestARouteWithWhenIsOnlyForTheItemsItMatches(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, loaded(t, edited(t, "delivery.toml", "from = [\"*\"]\nto = \"blocked\"", "from = [\"*\"]\nto = \"blocked\"\nwhen = { tag = \"urgent\" }")))
+	urgent := []string{"delivery.toml", "from = [\"*\"]\nto = \"blocked\"", "from = [\"*\"]\nto = \"blocked\"\nwhen = { tag = \"urgent\" }"}
+	w := newWorld(t, loaded(t, edited(t, urgent...)))
 	w.create("sto_1", Created{})
 	w.create("sto_2", Created{Tags: []string{"urgent"}})
 	w.refused(w.book.Move("sto_1", "blocked", "", "", owner), "the route from backlog to blocked is only when tag = urgent")
 	w.must(w.book.Move("sto_2", "blocked", "", "", owner))
+	_, err := w.book.Apply(loaded(t, edited(t, append(urgent, "factory.toml", "max = 5", "max = 4")...)), owner)
+	w.must(err)
+	w.must(w.book.Adopt("sto_1", "", "nothing else can stop it", owner))
 	w.must(w.book.Describe("sto_1", "", []string{"urgent"}, owner))
 	w.must(w.book.Move("sto_1", "blocked", "", "", owner))
 }

@@ -107,6 +107,7 @@ type Item struct {
 	Sessions []string
 	Families []string
 
+	Stayed  bool
 	Counted bool
 	Stay    string
 	Queue   string
@@ -284,7 +285,7 @@ func (f *folder) fold(e ledger.Event) error {
 		case OpMoved:
 			f.moved(it, at, v)
 		case OpStayed:
-			it.Stay = v.Reason
+			it.Stay, it.Stayed = v.Reason, true
 			if v.Cause == CauseFail && !it.Counted {
 				it.Failures[it.Step]++
 				it.Counted = true
@@ -325,6 +326,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Queued = nil
 	it.Request = nil
 	it.Stay = ""
+	it.Stayed = false
 	it.Counted = false
 }
 
@@ -339,7 +341,7 @@ func (it *Item) held(worker string) bool {
 }
 
 func (it *Item) changed(seq uint64, at time.Time) {
-	if it.Stay == "" {
+	if !it.Stayed {
 		return
 	}
 	work := it.Work
@@ -417,9 +419,7 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 	was := f.step(it)
 	switch v.Cause {
 	case CauseFail, CauseHold:
-		if !it.Counted {
-			it.Failures[v.Step]++
-		}
+		it.Failures[v.Step]++
 	case CausePass:
 		delete(it.Failures, v.Step)
 	}
