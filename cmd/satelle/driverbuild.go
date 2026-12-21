@@ -45,6 +45,9 @@ func driverBuild(s *factory.State, project string) *frame.Driver {
 	if r.ReloadHold != nil {
 		d.ReloadHold = r.ReloadHold.Describe()
 	}
+	if a, err := driver.ReadAttempt(control); err == nil && a != nil {
+		d.Upgrade = a.UnprovenLine()
+	}
 	if s == nil || s.Policy == nil {
 		d.Why = "no policy is applied"
 		return d

@@ -115,6 +115,10 @@ func Warnings(f Frame, h HostFacts) []Warning {
 		out = append(out, Warning{WarningAmber, fmt.Sprintf("this host runs %s, %d %s behind the primary's %s", h.Build, h.Behind, n, f.Primary.Version),
 			"satelle update, then restart satelle serve"})
 	}
+	if running && f.Driver.Upgrade != "" {
+		out = append(out, Warning{WarningAmber, "this host's satelle serve runs an unproven upgrade: " + f.Driver.Upgrade,
+			"nothing to roll back: sweeps that reach the hub prove it (satelle doctor shows the attempt)"})
+	}
 	if running && f.Driver.ReloadHold != "" {
 		out = append(out, Warning{WarningAmber, "this host's satelle serve keeps its current build: the new build rejects the applied policy",
 			"repair the policy or install a build that accepts it"})
