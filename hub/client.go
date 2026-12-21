@@ -274,12 +274,22 @@ func newCommandKey() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
+// RefreshTimeout bounds a proactive refresh of a signed token at half its
+// life, apart from the command's own deadline.
+var RefreshTimeout = 10 * time.Second
+
 func (c *Client) authorized(ctx context.Context, method, path string, body io.Reader, blob *[]byte) (Reply, error) {
 	token := c.bearer()
 	if c.refresh != nil && hubtoken.PastHalf(token, time.Now()) {
 		// A signed token is refreshed at half its life, under the host's
-		// lock, so every process on the host shares one refresh.
-		if fresh, err := c.refresh(ctx, token); err == nil && fresh != "" {
+		// lock, so every process on the host shares one refresh. The
+		// refresh has its own short deadline, not the command's: a slow
+		// token endpoint costs the command at most that, and the token,
+		// still valid, is used when the refresh fails.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RefreshTimeout)
+		fresh, err := c.refresh(rctx, token)
+		cancel()
+		if err == nil && fresh != "" {
 			c.mu.Lock()
 			c.token = fresh
 			c.mu.Unlock()

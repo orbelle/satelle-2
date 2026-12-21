@@ -101,7 +101,19 @@ func (e *env) deviceRequest(principal, host string) (string, string) {
 	return device, user
 }
 
+// poll polls the token endpoint for device code device as a client of
+// this release does: asking for a signed token (hub.SignedTokenType), so a
+// hub with signing keys answers a signed device token with the device
+// credential as its refresh token.
 func (e *env) poll(device string) (int, map[string]any) {
+	e.t.Helper()
+	return e.postForm(auth.TokenPath, url.Values{"grant_type": {auth.DeviceGrantType}, "device_code": {device}, "client_id": {"satelle-cli"},
+		"requested_token_type": {hub.SignedTokenType}})
+}
+
+// pollOld polls for device code device as a client of the release before
+// signed tokens does: with no requested_token_type.
+func (e *env) pollOld(device string) (int, map[string]any) {
 	e.t.Helper()
 	return e.postForm(auth.TokenPath, url.Values{"grant_type": {auth.DeviceGrantType}, "device_code": {device}, "client_id": {"satelle-cli"}})
 }

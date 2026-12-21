@@ -720,18 +720,54 @@ func landedRevision(s *State, id string) string {
 
 var principalShape = regexp.MustCompile(`^(agent:)?[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
+// adminEvidence marks the principal.add a server's super-admin settings
+// record (sto_59ef3821 AC3).
+const adminEvidence = "super_admin"
+
+// superAdmin reports whether the server's super-admin settings registered
+// name on this ledger.
+func (s *State) superAdmin(name string) bool {
+	for _, e := range s.Events {
+		if e.Operation != "principal.add" || e.Subject != name || e.Actor != "satelle" {
+			continue
+		}
+		var ev map[string]any
+		if json.Unmarshal([]byte(e.Evidence), &ev) == nil && ev[adminEvidence] == true {
+			return true
+		}
+	}
+	return false
+}
+
+// SuperAdmin reports whether the server's super-admin settings registered
+// name on this factory's ledger (EnsureOwner): the factory lists it, and
+// only there is the admin's account bound to it at sign-in.
+func (f *Factory) SuperAdmin(name string) (bool, error) {
+	s, err := f.Snapshot()
+	if err != nil {
+		return false, err
+	}
+	return s.superAdmin(name), nil
+}
+
+// ErrAnotherPrincipal refuses to raise a principal of the same name as a
+// super admin that is not the admin's: trust never passes by name.
+var ErrAnotherPrincipal = errors.New("a principal of that name is another's on this factory")
+
 // EnsureOwner records name as a person holding the owner roles, as a
 // server's super-admin settings name it at start (sto_59ef3821 AC3): by the
 // reserved actor satelle, on a blank or commissioned ledger alike, and only
-// once: a principal already a person holding role owner is left as it is
-// and nothing is recorded. It reports whether it recorded the grant.
-func (f *Factory) EnsureOwner(name string) (bool, error) {
+// once. It raises only a principal that is new to the ledger, one these
+// settings registered before, or one claimed (bound in this factory to the
+// admin's own account); any other of that name is another's, and
+// ErrAnotherPrincipal refuses it. It reports whether it recorded the grant.
+func (f *Factory) EnsureOwner(name string, claimed bool) (bool, error) {
 	valid := principalShape.MatchString(name) && !strings.HasPrefix(name, "agent:") && !slices.Contains(ReservedActors, name)
-	isOwner := func(s *State) bool {
+	done := func(s *State) bool {
 		p, ok := s.Authority[name]
-		return ok && p.Person && slices.Contains(p.Roles, "owner")
+		return ok && p.Person && slices.Contains(p.Roles, "owner") && s.superAdmin(name)
 	}
-	if s, err := f.Snapshot(); valid && err == nil && isOwner(s) {
+	if s, err := f.Snapshot(); valid && err == nil && done(s) {
 		return false, nil
 	}
 	added := false
@@ -740,10 +776,13 @@ func (f *Factory) EnsureOwner(name string) (bool, error) {
 		if !valid {
 			return fmt.Errorf("super admin principal %q must be a plain name and not one of %s", name, strings.Join(ReservedActors, ", "))
 		}
-		if isOwner(s) {
+		if done(s) {
 			return nil
 		}
 		prior, replaced := s.Authority[name]
+		if replaced && !claimed && !s.superAdmin(name) {
+			return fmt.Errorf("%w: principal %q", ErrAnotherPrincipal, name)
+		}
 		roles := slices.Clone(prior.Roles)
 		for _, r := range OwnerRoles {
 			if !slices.Contains(roles, r) {
@@ -755,7 +794,7 @@ func (f *Factory) EnsureOwner(name string) (bool, error) {
 		}
 		s.Authority[name] = kernel.Principal{Person: true, Roles: roles, OSUser: prior.OSUser}
 		s.recordAs("satelle", ledger.KindSatelle, "principal.add", name, "", mustJSON(map[string]any{
-			"kind": ledger.KindPerson, "roles": roles, "replaced": replaced, "by": "the server's super-admin settings"}))
+			"kind": ledger.KindPerson, "roles": roles, "replaced": replaced, adminEvidence: true}))
 		added = true
 		return nil
 	})

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -79,6 +80,18 @@ func AdminPrincipals(admins []Admin) []string {
 	return out
 }
 
+// AdminAccount reports whether account (an account key) is the account of
+// a super admin named principal: by its subject at the server's provider.
+// An admin named by email is known by its account only at sign-in.
+func AdminAccount(admins []Admin, principal, namespace, account string) bool {
+	for _, a := range admins {
+		if a.Principal == principal && a.Subject != "" && AccountKey(namespace, a.Subject) == account {
+			return true
+		}
+	}
+	return false
+}
+
 // adminOf is the super admin account acct is, by its verified email or its
 // subject in the server's namespace.
 func (s *SignIn) adminOf(acct Account) (Admin, bool) {
@@ -93,29 +106,25 @@ func (s *SignIn) adminOf(acct Account) (Admin, bool) {
 	return Admin{}, false
 }
 
-// bindAdmin binds a super admin's account to its principal in every
-// factory the server serves, beside any owner binding: its role owner is
-// on each factory's ledger from the server's start.
+// bindAdmin binds a super admin's account to its principal in each
+// factory whose ledger lists the admin (AdminFactories), unless the
+// principal or the account is already bound there.
 func (s *SignIn) bindAdmin(acct Account) error {
 	a, ok := s.adminOf(acct)
-	if !ok {
+	if !ok || s.AdminFactories == nil {
 		return nil
 	}
-	ids := []string{s.Store.Factory()}
-	if s.ServedFactories != nil {
-		ids = append(ids, s.ServedFactories()...)
-	}
 	var errs []error
-	for _, id := range slices.Compact(ids) {
-		view := s.Store.For(id)
-		if id == s.Store.Factory() {
-			view = s.Store
+	for _, id := range s.AdminFactories(a.Principal) {
+		view := s.Store
+		if id != s.Store.Factory() {
+			view = s.Store.For(id)
 		}
 		bound, err := view.BindAdmin(acct.Key(), a.Principal)
 		if err != nil {
 			errs = append(errs, err)
 		} else if bound {
-			s.logf("super admin bound: principal %q on factory %s", a.Principal, id)
+			s.logf("super admin bound: principal %q on factory %s", a.Principal, cmp.Or(id, "default"))
 		}
 	}
 	return errors.Join(errs...)

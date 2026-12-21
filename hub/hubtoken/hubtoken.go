@@ -28,6 +28,14 @@ import (
 // and by expiry within TTL.
 const TTL = 10 * time.Minute
 
+// Leeway is the clock skew a verifier allows on expiry and issue time; a
+// deny entry is kept TTL plus Leeway, so no token of a revoked grant
+// outlives it.
+const Leeway = 5 * time.Second
+
+// denyKeep is how long a deny entry is kept.
+const denyKeep = TTL + Leeway
+
 // Kinds of signed token: a person's sign-in, a host's device grant, an
 // agent session's lease credential, a hub token file exchanged at the token
 // endpoint, and an MCP client's access.
@@ -321,7 +329,7 @@ func (v *Verifier) VerifyAt(token, audience string, now time.Time) (Claims, erro
 	p := jwt.NewParser(
 		jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg()}),
 		jwt.WithExpirationRequired(), jwt.WithIssuedAt(),
-		jwt.WithTimeFunc(func() time.Time { return now }), jwt.WithLeeway(5*time.Second),
+		jwt.WithTimeFunc(func() time.Time { return now }), jwt.WithLeeway(Leeway),
 	)
 	_, err := p.ParseWithClaims(token, &c, func(t *jwt.Token) (any, error) {
 		kid, _ := t.Header["kid"].(string)
@@ -358,8 +366,8 @@ func (v *Verifier) VerifyAt(token, audience string, now time.Time) (Claims, erro
 }
 
 // DenyList is the revoked grants whose signed tokens may still be live: an
-// entry is dropped TTL after it was added, when every token of its grant
-// has expired. It is in memory, so a request only looks here; it is filled
+// entry is dropped TTL plus Leeway after it was added, when every token of
+// its grant has expired. It is in memory, so a request only looks here; it is filled
 // by the revoking app at once, by notification from the database, and by a
 // reconcile every minute.
 type DenyList struct {
@@ -375,9 +383,9 @@ func (d *DenyList) now() time.Time {
 	return time.Now()
 }
 
-// Add denies grant from at (its revocation time) for TTL.
+// Add denies grant from at (its revocation time) for TTL plus Leeway.
 func (d *DenyList) Add(grant string, at time.Time) {
-	if d == nil || grant == "" || d.now().Sub(at) > TTL {
+	if d == nil || grant == "" || d.now().Sub(at) > denyKeep {
 		return
 	}
 	d.mu.Lock()
@@ -406,7 +414,7 @@ func (d *DenyList) HasAt(grant string, now time.Time) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	at, ok := d.entries[grant]
-	if ok && now.Sub(at) > TTL {
+	if ok && now.Sub(at) > denyKeep {
 		delete(d.entries, grant)
 		return false
 	}
@@ -422,7 +430,7 @@ func (d *DenyList) Len() int {
 	defer d.mu.Unlock()
 	now := d.now()
 	for g, at := range d.entries {
-		if now.Sub(at) > TTL {
+		if now.Sub(at) > denyKeep {
 			delete(d.entries, g)
 		}
 	}

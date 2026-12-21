@@ -17,6 +17,13 @@ import (
 // DeviceGrantType is RFC 8628's grant type at the token endpoint.
 const DeviceGrantType = "urn:ietf:params:oauth:grant-type:device_code"
 
+// SignedTokenType is RFC 8693's JWT token type: a client of this release
+// asks for it when it polls a device login, and is answered a signed access
+// token with the device credential as its refresh token. A client of the
+// release before asks for none and, while the hub accepts opaque tokens,
+// gets the 30-day credential as its access token, as it always did.
+const SignedTokenType = "urn:ietf:params:oauth:token-type:jwt"
+
 // TokenExchangeGrantType is RFC 8693's grant type at the token endpoint, by
 // which the driver exchanges its device grant for a session's lease
 // credential; AccessTokenType is the type of both tokens.
@@ -166,7 +173,8 @@ func (l DeviceLogin) Run(ctx context.Context) (Credential, error) {
 	if wait == nil {
 		wait = sleep
 	}
-	poll := url.Values{"grant_type": {DeviceGrantType}, "device_code": {da.DeviceCode}, "client_id": {d.ClientID}}
+	poll := url.Values{"grant_type": {DeviceGrantType}, "device_code": {da.DeviceCode}, "client_id": {d.ClientID},
+		"requested_token_type": {SignedTokenType}}
 	for {
 		if err := wait(ctx, interval); err != nil {
 			return Credential{}, fmt.Errorf("device sign-in not completed: %w", err)

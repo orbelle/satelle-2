@@ -524,7 +524,12 @@ func (s *Store) IssueLeaseTokenUntil(device, principal, item string, epoch uint6
 	}
 	if signed, err := s.signs(); err != nil {
 		return "", time.Time{}, err
-	} else if signed {
+	} else if signed && (hubtoken.Looks(device) || !s.opaqueHolds()) {
+		// A driver of this release presents a signed device token and
+		// re-mints its sessions' credentials; one of the release before
+		// presents its opaque device credential and never re-mints, so while
+		// opaque tokens are accepted its sessions get the opaque seven-day
+		// credential they always had (below).
 		driver, host, grant, err := s.DeviceSubject(device)
 		if err != nil {
 			return "", time.Time{}, err

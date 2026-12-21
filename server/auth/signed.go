@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -24,11 +25,14 @@ type Tokens struct {
 	Verifier *hubtoken.Verifier
 	Deny     *hubtoken.DenyList
 	// OpaqueUntil is the opaque-token setting: an opaque access token is
-	// accepted on a hub request, by lookup, until then; zero refuses every
-	// one.
+	// accepted on a hub request, by lookup, until then; zero has no
+	// cut-off, as before signed tokens.
 	OpaqueUntil time.Time
 	// Opaque counts an opaque token accepted (a metric); nil counts nothing.
 	Opaque func()
+
+	mcpMu sync.Mutex
+	mcp   map[string]mcpEntry // MCP token id -> its grant, read once
 }
 
 // ErrOpaqueRetired refuses an opaque access token once the opaque-token
@@ -47,13 +51,22 @@ func (s *Store) TokenConfig() *Tokens { return s.tokens }
 // verifies signed tokens but holds no key to sign them.
 func (s *Store) signs() (bool, error) {
 	switch {
-	case s.tokens == nil:
-		return false, nil
+	case !s.signed():
+		return false, nil // no keys: opaque tokens, as before signed tokens
 	case s.tokens.Signer == nil:
 		return false, hubtoken.ErrNoSigner
 	}
 	return true, nil
 }
+
+// signed reports whether the store works with signed tokens: it holds
+// public keys to verify them (and maybe a key to sign them). Without, it
+// issues and accepts opaque tokens only, as before sto_3491dfaf.
+func (s *Store) signed() bool { return s.tokens != nil && s.tokens.Verifier != nil }
+
+// SignsTokens reports whether the store works with signed tokens (keys are
+// configured); false, the server serves as the release before them.
+func (s *Store) SignsTokens() bool { return s.signed() }
 
 // factoryID is the hub ID of the factory a record names ("" the legacy
 // factory's, pinned at adoption; "" still while none is).
@@ -190,20 +203,78 @@ func fromClaims(c hubtoken.Claims) (string, string, *hub.Scope, error) {
 }
 
 // opaque decides whether an opaque access token may be looked up on a hub
-// request: always without a signed-token configuration; with one, only
-// while the opaque-token setting is on and before its date (counted).
+// request (counted): always, unless the opaque-token setting names a date
+// that has passed. Unset, there is no cut-off, as before signed tokens.
 func (s *Store) opaque() error {
 	t := s.tokens
 	if t == nil {
 		return nil
 	}
-	if t.OpaqueUntil.IsZero() || !s.now().Before(t.OpaqueUntil) {
+	if !t.OpaqueUntil.IsZero() && !s.now().Before(t.OpaqueUntil) {
 		return ErrOpaqueRetired
 	}
 	if t.Opaque != nil {
 		t.Opaque()
 	}
 	return nil
+}
+
+// mcpGrant is the grant behind verified MCP token c, read once per token
+// (by its id) and kept until the token expires.
+func (t *Tokens) mcpGrant(c hubtoken.Claims, read func(string) (GrantRecord, error)) (GrantRecord, error) {
+	t.mcpMu.Lock()
+	defer t.mcpMu.Unlock()
+	now := time.Now()
+	if e, ok := t.mcp[c.ID]; ok && c.ID != "" {
+		return e.g, nil
+	}
+	g, err := read(c.Grant)
+	if err != nil {
+		return g, err
+	}
+	if t.mcp == nil {
+		t.mcp = map[string]mcpEntry{}
+	}
+	for id, e := range t.mcp {
+		if now.After(e.exp) {
+			delete(t.mcp, id)
+		}
+	}
+	exp := now.Add(hubtoken.TTL)
+	if c.ExpiresAt != nil {
+		exp = c.ExpiresAt.Time
+	}
+	if c.ID != "" {
+		t.mcp[c.ID] = mcpEntry{g: g, exp: exp}
+	}
+	return g, nil
+}
+
+// forgetMCP drops the grants read for grant id's MCP tokens, so a narrowed
+// grant is read again at their next request.
+func (t *Tokens) forgetMCP(id string) {
+	if t == nil {
+		return
+	}
+	t.mcpMu.Lock()
+	defer t.mcpMu.Unlock()
+	for k, e := range t.mcp {
+		if e.g.ID == id {
+			delete(t.mcp, k)
+		}
+	}
+}
+
+type mcpEntry struct {
+	g   GrantRecord
+	exp time.Time
+}
+
+// opaqueHolds reports whether opaque tokens are still accepted: no
+// opaque-token date, or one not yet passed.
+func (s *Store) opaqueHolds() bool {
+	t := s.tokens
+	return t == nil || t.OpaqueUntil.IsZero() || s.now().Before(t.OpaqueUntil)
 }
 
 // signedGrant is the seed grant of verified claims, judged at now.
@@ -316,19 +387,41 @@ func (s *SignIn) deviceRefresh(w http.ResponseWriter, at *Served, credential str
 	if at != nil {
 		view = s.Store.at(at.Factory)
 	}
+	refused := func(err error) {
+		s.logf("device credential refused: %v", err)
+		tokenError(w, http.StatusBadRequest, "invalid_grant", "device credential invalid, expired or revoked; run satelle login --device again")
+	}
+	if signed, err := view.signs(); err == nil && !signed {
+		// No keys: the credential is the access token, as before signed
+		// tokens; answered so, a client of this release stops exchanging it.
+		d, err := view.AccessGrant(credential)
+		if err == nil && (d.Kind != KindDevice || d.Principal == "") {
+			err = errNotDevice
+		}
+		if err != nil {
+			refused(err)
+			return
+		}
+		writeJSON(w, http.StatusOK, TokenResponse{
+			AccessToken: credential, TokenType: "Bearer", ExpiresIn: max(0, int64(d.Expires.Sub(view.now())/time.Second)),
+			RefreshToken: credential, Principal: d.Principal, Kind: KindDevice, Host: d.Host,
+		})
+		return
+	}
 	access, exp, g, err := view.ExchangeDevice(credential)
 	switch {
 	case errors.Is(err, hubtoken.ErrNoSigner):
 		tokenError(w, http.StatusBadRequest, "unsupported_grant_type", err.Error())
 		return
 	case err != nil:
-		s.logf("device credential refused: %v", err)
-		tokenError(w, http.StatusBadRequest, "invalid_grant", "device credential invalid, expired or revoked; run satelle login --device again")
+		refused(err)
 		return
 	}
+	// The credential goes back as the refresh token: a client of the
+	// release before treats a refresh reply without one as a failure.
 	writeJSON(w, http.StatusOK, TokenResponse{
 		AccessToken: access, TokenType: "Bearer", ExpiresIn: max(0, int64(exp.Sub(s.now())/time.Second)),
-		Principal: g.Principal, Kind: KindDevice, Host: g.Host,
+		RefreshToken: credential, Principal: g.Principal, Kind: KindDevice, Host: g.Host,
 	})
 }
 
@@ -370,7 +463,7 @@ type Denied struct {
 // once, and into the store, which announces it to every other app (pg
 // notify) and keeps it for their reconcile.
 func (s *Store) deny(id string, at time.Time) error {
-	if s.tokens == nil || id == "" {
+	if !s.signed() || id == "" {
 		return nil
 	}
 	s.tokens.Deny.Add(id, at)
@@ -381,12 +474,12 @@ func (s *Store) deny(id string, at time.Time) error {
 // into the deny list: at start and every minute in the background, so an
 // app that missed a notification still refuses a revoked grant's tokens.
 func (s *Store) ReconcileDenied() error {
-	if s.tokens == nil {
+	if !s.signed() {
 		return nil
 	}
 	// By the wall clock, not s.now: the reconcile runs in the background,
 	// beside requests that may read a store clock set for them.
-	list, err := s.b.deniedSince(time.Now().Add(-hubtoken.TTL))
+	list, err := s.b.deniedSince(time.Now().Add(-hubtoken.TTL - hubtoken.Leeway))
 	if err != nil {
 		return err
 	}
@@ -400,7 +493,7 @@ func (s *Store) ReconcileDenied() error {
 // reconciles at once and every minute, and, on a database, adds each
 // revocation announced by any app as it is announced.
 func (s *Store) WatchRevocations(ctx context.Context, logf func(string, ...any)) {
-	if s.tokens == nil {
+	if !s.signed() {
 		return
 	}
 	if logf == nil {

@@ -135,12 +135,13 @@ type SignIn struct {
 	// token endpoint's exchange; nil has none (Served.TokenFiles).
 	TokenFiles hub.Authenticator
 	// Admins are the super admins of the server's environment, each bound
-	// at sign-in in every factory served (ServedFactories, beside the
-	// default) to its principal, which holds role owner there.
-	Admins          []Admin
-	ServedFactories func() []string
-	Log             *log.Logger
-	Now             func() time.Time
+	// at sign-in to its principal in the factories that list it.
+	Admins []Admin
+	// AdminFactories are the factories served whose ledgers list a super
+	// admin's principal (registered from the settings at start).
+	AdminFactories func(principal string) []string
+	Log            *log.Logger
+	Now            func() time.Time
 	// DeviceInterval is the polling interval device requests return;
 	// DefaultDeviceInterval when zero.
 	DeviceInterval time.Duration

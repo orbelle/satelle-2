@@ -297,19 +297,33 @@ func TestHubtokenDenyList(t *testing.T) {
 	if _, err := v.VerifyAt(kept, aud, t0.Add(time.Second)); err != nil {
 		t.Errorf("another grant's token: %v", err)
 	}
-	// Ten minutes on the entry is still there; past them it is dropped.
+	// Ten minutes on the entry is still there, and through the verifier's
+	// leeway on expiry (a token issued at the revocation is accepted up to
+	// TTL plus Leeway); past them it is dropped.
 	now = t0.Add(hubtoken.TTL)
 	if !d.Has("grt_0123456789abcdef") {
 		t.Error("entry dropped at TTL")
 	}
-	now = t0.Add(hubtoken.TTL + time.Second)
-	if d.Has("grt_0123456789abcdef") || d.Len() != 0 {
-		t.Error("entry kept past TTL")
+	now = t0.Add(hubtoken.TTL + hubtoken.Leeway)
+	if !d.Has("grt_0123456789abcdef") {
+		t.Error("entry dropped within the leeway after TTL")
 	}
-	// A revocation older than TTL is not added at all.
-	d.Add("grt_old", now.Add(-hubtoken.TTL-time.Minute))
+	if _, err := v.VerifyAt(token, aud, now.Add(-time.Second)); !errors.Is(err, hubtoken.ErrDenied) {
+		t.Errorf("a denied grant's token within the leeway after its expiry: %v, want denied", err)
+	}
+	now = t0.Add(hubtoken.TTL + hubtoken.Leeway + time.Second)
+	if d.Has("grt_0123456789abcdef") || d.Len() != 0 {
+		t.Error("entry kept past TTL plus Leeway")
+	}
+	// A revocation older than TTL plus Leeway is not added at all; one
+	// within it is.
+	d.Add("grt_old", now.Add(-hubtoken.TTL-hubtoken.Leeway-time.Second))
 	if d.Len() != 0 {
-		t.Error("a revocation older than TTL was added")
+		t.Error("a revocation older than TTL plus Leeway was added")
+	}
+	d.Add("grt_recent", now.Add(-hubtoken.TTL-time.Second))
+	if !d.Has("grt_recent") {
+		t.Error("a revocation within TTL plus Leeway was not added")
 	}
 	var none *hubtoken.DenyList
 	none.Add("grt_x", now)

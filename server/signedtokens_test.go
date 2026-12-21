@@ -454,8 +454,11 @@ func TestSignedTokensAC5ClientRefreshAtHalfLife(t *testing.T) {
 		"client_id": {"satelle-cli"}, "resource": {e.ts.URL + "/v1"}})
 	e.at(0)
 	old, _ := out["access_token"].(string)
-	if status != 200 || !hubtoken.Looks(old) || out["refresh_token"] != nil {
-		t.Fatalf("AC5: the device credential exchanged: %d, refresh_token %v", status, out["refresh_token"])
+	// The reply carries the credential back as its refresh token (S3): a
+	// client of the release before treats a refresh reply without one as a
+	// failure.
+	if status != 200 || !hubtoken.Looks(old) || out["refresh_token"] != credential {
+		t.Fatalf("AC5: the device credential exchanged: %d, refresh_token is the credential: %v", status, out["refresh_token"] == credential)
 	}
 	if !hubtoken.PastHalf(old, time.Now()) {
 		t.Fatal("AC5: the token is not past half its life")
@@ -647,7 +650,8 @@ func TestSignedTokensAC8PrincipalNotOnLedger(t *testing.T) {
 }
 
 // AC9: with the opaque-token setting in the future, an opaque access
-// token is accepted by lookup and counted; with it empty or past, it is
+// token is accepted by lookup and counted; with it empty there is no
+// cut-off (review T3): accepted and counted too; with it past, it is
 // refused 401 naming satelle update.
 func TestSignedTokensAC9OpaqueTokens(t *testing.T) {
 	data := volume(t)
@@ -671,15 +675,17 @@ func TestSignedTokensAC9OpaqueTokens(t *testing.T) {
 	if n := e.srv.Metrics.OpaqueTokens() - before; n != 1 {
 		t.Errorf("AC9: opaque tokens counted %d, want 1", n)
 	}
-	for name, edit := range map[string]func(*server.Config){
-		"empty": nil,
-		"past":  func(c *server.Config) { c.OpaqueTokensUntil = "2020-01-01" },
-	} {
-		e.restart(edit)
-		status, body := stGet(e, "/v1/whoami", opaque)
-		if status != 401 || !strings.Contains(body, "satelle update") {
-			t.Errorf("AC9: an opaque token with the setting %s: %d %.300s", name, status, body)
-		}
+	e.restart(nil) // the setting empty: no cut-off
+	before = e.srv.Metrics.OpaqueTokens()
+	if status, body := stGet(e, "/v1/whoami", opaque); status != 200 || !strings.Contains(body, `"bob"`) {
+		t.Errorf("AC9: an opaque token with the setting empty: %d %.200s", status, body)
+	}
+	if n := e.srv.Metrics.OpaqueTokens() - before; n != 1 {
+		t.Errorf("AC9: opaque tokens counted with the setting empty: %d, want 1", n)
+	}
+	e.restart(func(c *server.Config) { c.OpaqueTokensUntil = "2020-01-01" })
+	if status, body := stGet(e, "/v1/whoami", opaque); status != 401 || !strings.Contains(body, "satelle update") {
+		t.Errorf("AC9: an opaque token with the setting past: %d %.300s", status, body)
 	}
 }
 
@@ -726,5 +732,268 @@ func TestSignedTokensAC10TokenFiles(t *testing.T) {
 	if status, _ := e.postForm(auth.TokenPath, url.Values{"grant_type": {auth.TokenExchangeGrantType}, "client_id": {"satelle-cli"},
 		"resource": {e.ts.URL + "/v1"}, "subject_token": {secret}, "subject_token_type": {hub.TokenFileType}}); status == 200 {
 		t.Error("AC10: a server without token files exchanged one")
+	}
+}
+
+// stRevoke posts token to the RFC 7009 revocation endpoint; it answers 200
+// whether or not anything was revoked.
+func stRevoke(e *env, token string) {
+	e.t.Helper()
+	resp, err := http.PostForm(e.ts.URL+auth.RevokePath, url.Values{"token": {token}, "client_id": {"satelle-cli"}})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		e.t.Fatalf("revoke: %s", resp.Status)
+	}
+}
+
+// stApproved runs a device login for principal on host, approved by bob,
+// and returns the poll's reply; old polls as a client of the release
+// before signed tokens (no requested_token_type).
+func stApproved(e *env, principal, host string, old bool) map[string]any {
+	e.t.Helper()
+	device, code := e.deviceRequest(principal, host)
+	if status, body := e.decide(e.session(bob), code, "approve"); status != 200 {
+		e.t.Fatalf("approve %s: %d %s", principal, status, body)
+	}
+	poll := e.poll
+	if old {
+		poll = e.pollOld
+	}
+	status, out := poll(device)
+	if status != 200 {
+		e.t.Fatalf("device token for %s: %d %v", principal, status, out)
+	}
+	return out
+}
+
+// Review T1: a driver of the release before (its device login asked for no
+// signed token, so it holds the 30-day opaque credential) never re-mints
+// its sessions' credentials: while opaque tokens are accepted its lease
+// exchange answers the opaque seven-day lease credential, which /v1
+// accepts for its item and epoch only. A driver of this release, holding a
+// signed device token, gets a signed lease token.
+func TestReviewT1OldDriverGetsTheOpaqueLeaseCredential(t *testing.T) {
+	l := newLeaseEnv(t)
+	out := stApproved(l.env, "driver", "nuc-old", true)
+	old, _ := out["access_token"].(string)
+	if !strings.HasPrefix(old, auth.AccessPrefix) || hubtoken.Looks(old) {
+		t.Fatalf("T1: the old driver's device login answered no opaque credential: %v", out["expires_in"])
+	}
+	epoch := l.claim(old, l.x, "claude")
+	status, rep := l.exchange(old, "claude", l.x, epoch)
+	cred, _ := rep["access_token"].(string)
+	if status != 200 || !strings.HasPrefix(cred, auth.AccessPrefix) || hubtoken.Looks(cred) {
+		t.Fatalf("T1: the old driver's lease exchange: %d, opaque %v %s", status, strings.HasPrefix(cred, auth.AccessPrefix), errorOf(rep))
+	}
+	if exp, _ := rep["expires_in"].(float64); time.Duration(exp)*time.Second < auth.LeaseGrantTTL-time.Minute || time.Duration(exp)*time.Second > auth.LeaseGrantTTL {
+		t.Errorf("T1: the opaque lease credential expires in %vs, want about seven days", exp)
+	}
+	if status, rep := l.command(cred, hub.Command{Op: "lease.check", Item: l.x, Epoch: epoch}); status != 200 || rep.Principal != "claude" {
+		t.Errorf("T1: the opaque lease credential on its own lease: %d %s", status, rep.Error)
+	}
+	if status, _ := l.command(cred, hub.Command{Op: "lease.check", Item: l.y, Epoch: 1}); status != 403 {
+		t.Errorf("T1: the opaque lease credential on another item: %d, want 403", status)
+	}
+	if status, _ := l.command(cred, hub.Command{Op: "lease.check", Item: l.x, Epoch: epoch + 1}); status != 403 {
+		t.Errorf("T1: the opaque lease credential at another epoch: %d, want 403", status)
+	}
+	// The driver of this release, on the other item.
+	epochY := l.claim(l.driver, l.y, "codex")
+	signed := l.mint("codex", l.y, epochY)
+	c := stClaims(t, l.env, signed, auth.KindLease)
+	if c.Item != l.y || c.Epoch != epochY || c.Dispatcher != "driver" {
+		t.Errorf("T1: the signed device token's lease token: item %q epoch %d dispatcher %q", c.Item, c.Epoch, c.Dispatcher)
+	}
+}
+
+// Review T1: once the opaque-token date has passed, an opaque device
+// credential presented at the lease exchange gets a signed lease token,
+// living at most ten minutes.
+func TestReviewT1OpaqueSubjectGetsASignedLeaseOnceTheDatePassed(t *testing.T) {
+	l := newLeaseEnvWith(t, func(c *server.Config) { c.OpaqueTokensUntil = "2020-01-01" })
+	out := stApproved(l.env, "driver", "nuc-new", false)
+	credential, _ := out["refresh_token"].(string)
+	if !strings.HasPrefix(credential, auth.AccessPrefix) {
+		t.Fatal("T1: the device login answered no device credential")
+	}
+	epoch := l.claim(l.driver, l.x, "claude")
+	status, rep := l.exchange(credential, "claude", l.x, epoch)
+	token, _ := rep["access_token"].(string)
+	if status != 200 {
+		t.Fatalf("T1: the lease exchange with the opaque credential past the date: %d %s", status, errorOf(rep))
+	}
+	c := stClaims(t, l.env, token, auth.KindLease)
+	if c.Subject != "claude" || c.Item != l.x || c.Epoch != epoch || c.Dispatcher != "driver" {
+		t.Errorf("T1: the lease token: sub %q item %q epoch %d dispatcher %q", c.Subject, c.Item, c.Epoch, c.Dispatcher)
+	}
+	if exp, _ := rep["expires_in"].(float64); exp > float64(hubtoken.TTL/time.Second) {
+		t.Errorf("T1: the lease token expires in %vs, want at most ten minutes", exp)
+	}
+}
+
+// Review T3: a server deployed before infra sets any key (neither
+// TokenSigningKey nor TokenPublicKeys) behaves as the release before
+// signed tokens: it logs so, signs nothing with a key of its own, issues
+// opaque access tokens at sign-in and device login alike (whatever the
+// client asks for), accepts them on /v1, refreshes a device credential as
+// itself, and publishes no key.
+func TestReviewT3NoKeysServesAsTheReleaseBefore(t *testing.T) {
+	e := newEnv(t, volume(t), func(c *server.Config) { c.TokenSigningKey = ""; c.TokenPublicKeys = "" })
+	if !strings.Contains(e.logs.String(), "signed tokens: off") {
+		t.Errorf("T3: no log line says signed tokens are off:\n%s", e.logs.String())
+	}
+	if tc := e.srv.Store.TokenConfig(); tc != nil && (tc.Signer != nil || tc.Verifier != nil || tc.Deny != nil) {
+		t.Error("T3: a server with no keys holds a signer, a verifier or a deny list (a per-process key)")
+	}
+	status, out := e.redeem(e.tokenForm(e.code(bob)))
+	access, _ := out["access_token"].(string)
+	if status != 200 || !strings.HasPrefix(access, auth.AccessPrefix) || hubtoken.Looks(access) || out["expires_in"] != float64(auth.AccessTTL/time.Second) {
+		t.Fatalf("T3: sign-in with no keys: %d, opaque %v, expires_in %v", status, strings.HasPrefix(access, auth.AccessPrefix), out["expires_in"])
+	}
+	if status, body := stGet(e, "/v1/whoami", access); status != 200 || !strings.Contains(body, `"bob"`) {
+		t.Errorf("T3: the opaque sign-in token on /v1: %d %.200s", status, body)
+	}
+	for name, old := range map[string]bool{"this release": false, "the release before": true} {
+		out := stApproved(e, "worker", "nuc-worker", old)
+		device, _ := out["access_token"].(string)
+		if !strings.HasPrefix(device, auth.AccessPrefix) || hubtoken.Looks(device) || out["expires_in"] != float64(auth.DeviceGrantTTL/time.Second) {
+			t.Errorf("T3: device login by a client of %s with no keys: opaque %v, expires_in %v", name, strings.HasPrefix(device, auth.AccessPrefix), out["expires_in"])
+		}
+		if status, body := stGet(e, "/v1/whoami", device); status != 200 || !strings.Contains(body, `"worker"`) {
+			t.Errorf("T3: the opaque device credential of %s on /v1: %d %.200s", name, status, body)
+		}
+		// A client of this release that holds it as a refresh token is
+		// answered the credential itself, and stops exchanging it.
+		status, rep := e.postForm(auth.TokenPath, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {device},
+			"client_id": {"satelle-cli"}, "resource": {e.ts.URL + "/v1"}})
+		if status != 200 || rep["access_token"] != device || rep["refresh_token"] != device {
+			t.Errorf("T3: the device credential refreshed with no keys: %d, access is the credential %v, refresh is the credential %v",
+				status, rep["access_token"] == device, rep["refresh_token"] == device)
+		}
+	}
+	status, body := stGet(e, server.KeySetPath, "")
+	if status != 200 || !strings.Contains(body, `"keys":[]`) {
+		t.Errorf("T3: %s with no keys: %d %.200s", server.KeySetPath, status, body)
+	}
+}
+
+// Review T3: a server with keys and no opaque-token date accepts an opaque
+// token of the release before on /v1 (counted), with no cut-off, and says
+// so in its log.
+func TestReviewT3NoOpaqueDateHasNoCutOff(t *testing.T) {
+	data := volume(t)
+	e := newEnv(t, data, nil)
+	if logs := e.logs.String(); !strings.Contains(logs, "no cut-off") || !strings.Contains(logs, "signed tokens: signing with key") {
+		t.Errorf("T3: the log does not say signed tokens are on with no opaque cut-off:\n%s", logs)
+	}
+	e.accessToken(bob) // binds bob as the owner
+	old, err := auth.Open(filepath.Join(data, "auth"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opaque, err := old.IssueToken(auth.AccountKey(namespace, bob.Subject), auth.KindPerson, time.Hour)
+	if err != nil || hubtoken.Looks(opaque) {
+		t.Fatalf("an opaque token of the previous release: %v", err)
+	}
+	before := e.srv.Metrics.OpaqueTokens()
+	if status, body := stGet(e, "/v1/whoami", opaque); status != 200 || !strings.Contains(body, `"bob"`) {
+		t.Errorf("T3: an opaque token with no opaque date: %d %.200s", status, body)
+	}
+	if n := e.srv.Metrics.OpaqueTokens() - before; n != 1 {
+		t.Errorf("T3: opaque tokens counted %d, want 1", n)
+	}
+}
+
+// Review S2: an agent session cannot revoke its driver's device grant: an
+// RFC 7009 revocation with its lease token revokes nothing, and the
+// driver's device token and the lease token go on working; a person's
+// signed token still revokes its own grant.
+func TestReviewS2LeaseTokenCannotRevokeItsDriversGrant(t *testing.T) {
+	l := newLeaseEnv(t)
+	epoch := l.claim(l.driver, l.x, "claude")
+	lease := l.mint("claude", l.x, epoch)
+	stRevoke(l.env, lease)
+	d, _ := hubtoken.Unverified(l.driver)
+	if l.srv.Store.TokenConfig().Deny.Has(d.Grant) {
+		t.Error("S2: the driver's device grant is on the deny list after its session's revoke")
+	}
+	if status, _ := stGet(l.env, "/v1/whoami", l.driver); status != 200 {
+		t.Errorf("S2: the driver's device token after its session's revoke: %d, want 200", status)
+	}
+	if status, rep := l.command(lease, hub.Command{Op: "lease.check", Item: l.x, Epoch: epoch}); status != 200 {
+		t.Errorf("S2: the lease token after its own revoke attempt: %d %s", status, rep.Error)
+	}
+
+	access, _ := l.pair(bob)
+	stRevoke(l.env, access)
+	if status, _ := stGet(l.env, "/v1/whoami", access); status != 401 {
+		t.Errorf("S2: a person's token after revoking its grant: %d, want 401", status)
+	}
+}
+
+// Review S3: the device login answers by the client's release. A client
+// of this release asks for a signed token (requested_token_type) and gets
+// one with the device credential as its refresh token; a client of the
+// release before asks for none and, while opaque tokens are accepted, gets
+// the 30-day credential as its access token, as it always did, which /v1
+// accepts. The refresh_token grant with the credential answers the
+// credential back as its refresh token. Once the opaque date has passed,
+// the old client gets the signed reply too.
+func TestReviewS3DeviceLoginAnswersByClientRelease(t *testing.T) {
+	e := newEnv(t, volume(t), nil)
+	out := stApproved(e, "worker", "nuc-old", true)
+	old, _ := out["access_token"].(string)
+	if !strings.HasPrefix(old, auth.AccessPrefix) || hubtoken.Looks(old) || out["expires_in"] != float64(2592000) || out["refresh_token"] != nil {
+		t.Errorf("S3: the old client's reply: opaque %v, expires_in %v, refresh_token %v", strings.HasPrefix(old, auth.AccessPrefix), out["expires_in"], out["refresh_token"] != nil)
+	}
+	if status, body := stGet(e, "/v1/whoami", old); status != 200 || !strings.Contains(body, `"worker"`) {
+		t.Errorf("S3: the old client's credential on /v1: %d %.200s", status, body)
+	}
+
+	out = stApproved(e, "worker", "nuc-new", false)
+	access, _ := out["access_token"].(string)
+	credential, _ := out["refresh_token"].(string)
+	stClaims(t, e, access, auth.KindDevice)
+	if !strings.HasPrefix(credential, auth.AccessPrefix) || out["expires_in"].(float64) > float64(hubtoken.TTL/time.Second) {
+		t.Errorf("S3: this release's reply: refresh_token is the credential %v, expires_in %v", strings.HasPrefix(credential, auth.AccessPrefix), out["expires_in"])
+	}
+	status, rep := e.postForm(auth.TokenPath, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {credential},
+		"client_id": {"satelle-cli"}, "resource": {e.ts.URL + "/v1"}})
+	fresh, _ := rep["access_token"].(string)
+	if status != 200 || !hubtoken.Looks(fresh) || rep["refresh_token"] != credential {
+		t.Errorf("S3: the refresh_token grant with the credential: %d, signed %v, refresh_token is the credential %v", status, hubtoken.Looks(fresh), rep["refresh_token"] == credential)
+	}
+
+	e.restart(func(c *server.Config) { c.OpaqueTokensUntil = "2020-01-01" })
+	out = stApproved(e, "worker", "nuc-late", true)
+	late, _ := out["access_token"].(string)
+	if !hubtoken.Looks(late) || !strings.HasPrefix(fmt.Sprint(out["refresh_token"]), auth.AccessPrefix) {
+		t.Errorf("S3: the old client's reply past the opaque date: signed %v, refresh_token the credential %v", hubtoken.Looks(late), strings.HasPrefix(fmt.Sprint(out["refresh_token"]), auth.AccessPrefix))
+	}
+}
+
+// Review T3: with no keys the server takes a hub token file on /v1 as the
+// release before did (with TokenFiles): it has no signing key to exchange
+// one for a signed token, so refusing it on /v1 would leave a token-file
+// host with no way in.
+func TestReviewT3NoKeysAcceptsTokenFilesAsBefore(t *testing.T) {
+	data := volume(t)
+	f, err := factory.Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := hub.AddToken(f, "bob", "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, data, func(c *server.Config) { c.TokenFiles = true; c.TokenSigningKey = ""; c.TokenPublicKeys = "" })
+	if status, body := stGet(e, "/v1/whoami", secret); status != 200 || !strings.Contains(body, `"bob"`) {
+		t.Errorf("T3: a hub token file on /v1 with no keys: %d %.200s", status, body)
+	}
+	if id, err := e.client(secret).Whoami(context.Background()); err != nil || id.Principal != "bob" {
+		t.Errorf("T3: the hub client with a token file and no keys: %q %v", id.Principal, err)
 	}
 }

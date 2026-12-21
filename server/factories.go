@@ -260,21 +260,25 @@ func (s *factorySet) load(sv *served) error {
 	}
 	// The server's super admins hold role owner here too: its first owner,
 	// for a factory that has none bound (sto_59ef3821 AC3).
-	registerAdmins(f, sv.slug, s.admins(), s.logger)
+	registerAdmins(f, s.store.For(sv.id), sv.slug, s.cfg.Namespace, s.admins(), s.logger)
 	// The factory's own view of the sign-in records: its bindings, grants
 	// and tokens only, so a token issued for another factory never
 	// authenticates here, whatever its principal's name.
 	view := s.store.For(sv.id)
 	pages := &factoryPages{store: view, slug: sv.slug, signIn: s.signIn, index: newIndex(), poll: s.poll}
-	// Signed tokens only (and opaque ones by the setting): the factory's
-	// token files are exchanged at the token endpoint (sto_3491dfaf AC10).
+	// With signed tokens, the factory's token files are exchanged at the
+	// token endpoint and never accepted here (sto_3491dfaf AC10); with
+	// signed tokens off (no keys), they are accepted here as before.
 	authn := hub.Chain{view}
+	if s.cfg.TokenFiles && !view.SignsTokens() {
+		authn = append(authn, hub.TokenFiles{Dir: f.Dir})
+	}
 	h := hub.Server{
 		Factory:    f,
 		Probe:      s.cfg.HeadProbe,
 		Auth:       authn,
 		Grants:     auth.FactoryGrants{Store: view, Factory: pages.factory},
-		Members:    auth.Members{Store: view, Page: s.base + auth.InvitePath, Admins: auth.AdminPrincipals(s.admins())},
+		Members:    auth.Members{Store: view, Page: s.base + auth.InvitePath, Admins: adminsOn(f, s.admins())},
 		CheckBlobs: f.Blobs != nil,
 		Intake:     runIntake,
 		Logf:       factoryLogf(s.logger.Printf, sv.slug),

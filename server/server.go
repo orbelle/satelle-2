@@ -371,8 +371,27 @@ func New(cfg Config) (_ *Server, err error) {
 		signIn.TokenFiles = hub.TokenFiles{Dir: f.Dir}
 	}
 	signIn.Admins = a.admins
-	if a.set != nil {
-		signIn.ServedFactories = a.set.ids
+	signIn.AdminFactories = func(principal string) []string {
+		// The factories whose ledgers list the admin's principal: only
+		// there is its account bound to it.
+		var ids []string
+		if ok, _ := a.factory.SuperAdmin(principal); ok {
+			ids = append(ids, store.Factory())
+		}
+		if a.set == nil {
+			return ids
+		}
+		for _, id := range a.set.ids() {
+			if id == store.Factory() {
+				continue
+			}
+			if sv, err := a.set.lookup(id); err == nil && sv.f != nil {
+				if ok, _ := sv.f.SuperAdmin(principal); ok {
+					ids = append(ids, id)
+				}
+			}
+		}
+		return ids
 	}
 	if claim != nil {
 		signIn.AwaitingOwner = func() bool { return !claim.Ready() }
@@ -607,21 +626,26 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 		f = &factory.Factory{Dir: filepath.Join(cfg.Data, "authority")}
 	}
 	pages := &factoryPages{store: store, slug: cfg.Factory}
-	// The hub accepts signed tokens (and, by the opaque-token setting,
-	// opaque ones): a hub token file is exchanged at the token endpoint and
-	// never accepted on /v1 (sto_3491dfaf AC10). The claim of an empty
-	// volume still knows the token files it seeds with.
+	// With signed tokens the hub accepts them (and, by the opaque-token
+	// setting, opaque ones): a hub token file is exchanged at the token
+	// endpoint and never accepted on /v1 (sto_3491dfaf AC10). With signed
+	// tokens off (no keys) token files are accepted on /v1 as before. The
+	// claim of an empty volume knows the token files it seeds with.
 	authn := hub.Chain{store}
 	claimAuthn := authn
 	if cfg.TokenFiles {
 		claimAuthn = hub.Chain{store, hub.TokenFiles{Dir: f.Dir}}
+		if !store.SignsTokens() {
+			// Signed tokens off (no keys): token files on /v1 as before.
+			authn = claimAuthn
+		}
 	}
 	h := hub.Server{
 		Factory:    f,
 		Probe:      cfg.HeadProbe,
 		Auth:       authn,
 		Grants:     auth.FactoryGrants{Store: store, Factory: func() (string, error) { return pages.factory() }},
-		Members:    auth.Members{Store: store, Page: base + auth.InvitePath, Admins: auth.AdminPrincipals(admins)},
+		Members:    auth.Members{Store: store, Page: base + auth.InvitePath, Admins: adminsOn(f, admins)},
 		CheckBlobs: f.Blobs != nil,
 		Intake:     runIntake,
 		Features:   []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
@@ -688,7 +712,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	srv.Factory, srv.Claim, srv.Ledger = f, claim, pgStore
 	a := &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn, heap: defaultHeap, admins: admins}
 	if !awaiting {
-		registerAdmins(f, "", admins, logger)
+		registerAdmins(f, store, "", cfg.Namespace, admins, logger)
 	}
 	if pgStore != nil {
 		a.set = &factorySet{db: ledgerDB, listener: listener, metrics: measured, logger: logger, cfg: cfg, base: base, store: store,

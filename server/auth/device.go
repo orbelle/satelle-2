@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/server/web"
 )
@@ -227,7 +229,8 @@ func (s *SignIn) deviceToken(w http.ResponseWriter, form map[string][]string) {
 	}
 	s.logf("device grant issued for principal %q on host %q", principal, host)
 	view := s.Store.at(d.Factory)
-	if signed, err := view.signs(); signed || err != nil {
+	asked := slices.Contains(form["requested_token_type"], hub.SignedTokenType)
+	if signed, err := view.signs(); err != nil || signed && (asked || !view.opaqueHolds()) {
 		// The 30-day secret is the device credential, presented only to
 		// this endpoint (as a refresh token); the host acts with ten-minute
 		// signed tokens it exchanges it for (sto_3491dfaf).

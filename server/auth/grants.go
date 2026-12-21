@@ -334,6 +334,12 @@ func (s *Store) RevokeToken(secret string) (bool, error) {
 		if err != nil || c.Grant == "" {
 			return false, nil
 		}
+		if c.Kind == KindLease || c.Kind == hubtoken.KindTokenFile {
+			// A lease token names its driver's device grant, and an agent
+			// session must not stop its host by revoking it; a token-file
+			// token is ended by deleting the file.
+			return false, nil
+		}
 		return s.revoke(c.Grant)
 	}
 	id, err := s.grantOf(secret)

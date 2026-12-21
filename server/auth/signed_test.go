@@ -363,9 +363,12 @@ func TestSignedTokensAC1StoreIssuesSignedTokens(t *testing.T) {
 	if _, lexp, err := s.IssueLeaseTokenUntil(device, "claude", "sto_1", 7, c.t.Add(time.Hour)); err != nil || !lexp.Equal(c.t.Add(hubtoken.TTL)) {
 		t.Errorf("AC6: a lease ending later gives a token ending %v (%v), want ten minutes", lexp, err)
 	}
-	// The lease exchange also takes the device credential as its subject.
-	if lease2, _, err := s.IssueLeaseTokenUntil(cred, "claude", "sto_1", 7, until); err != nil || !hubtoken.Looks(lease2) {
-		t.Errorf("AC1: lease exchanged for the device credential: %v", err)
+	// The lease exchange also takes the device credential as its subject:
+	// a driver of the release before presents it and never re-mints, so
+	// while opaque tokens are accepted it gets the opaque seven-day lease
+	// credential (review T1, TestReviewT1...).
+	if lease2, _, err := s.IssueLeaseTokenUntil(cred, "claude", "sto_1", 7, until); err != nil || !validSecret(lease2, AccessPrefix) {
+		t.Errorf("AC1: lease exchanged for the device credential: opaque %v, %v", validSecret(lease2, AccessPrefix), err)
 	}
 
 	mcp, err := s.IssueMCPGrant(acct, "client-1", "Claude", []string{"press"}, "read")
@@ -586,7 +589,8 @@ func TestSignedTokensAC4VerifyOnlyTwoKeys(t *testing.T) {
 
 // AC7: a revoked grant's refresh token and device credential are refused,
 // and its access tokens at once from the deny list with no lookup; the
-// entry is dropped ten minutes after the revocation.
+// entry is dropped ten minutes and the verifier's leeway after the
+// revocation.
 func TestSignedTokensAC7RevokedGrant(t *testing.T) {
 	s, c, acct := signedStore(t)
 	pair, err := s.IssueGrant(acct, KindPerson, "laptop")
@@ -637,13 +641,19 @@ func TestSignedTokensAC7RevokedGrant(t *testing.T) {
 	if !s.tokens.Deny.Has(g.ID) || !s.tokens.Deny.Has(pair.Grant.ID) {
 		t.Fatal("AC7: the revoked grants are not on the deny list")
 	}
-	c.t = c.t.Add(hubtoken.TTL + time.Second)
-	if s.tokens.Deny.Len() != 0 {
-		t.Errorf("AC7: %d deny entries ten minutes after the revocation, want 0", s.tokens.Deny.Len())
+	revokedAt := c.t
+	c.t = revokedAt.Add(hubtoken.TTL + time.Second)
+	if !s.tokens.Deny.Has(g.ID) {
+		t.Error("AC7: the deny entry was dropped within the verifier's leeway after TTL")
 	}
-	// Reconcile reads them back from the store only within TTL.
+	c.t = revokedAt.Add(hubtoken.TTL + hubtoken.Leeway + time.Second)
+	if s.tokens.Deny.Len() != 0 {
+		t.Errorf("AC7: %d deny entries past TTL plus Leeway after the revocation, want 0", s.tokens.Deny.Len())
+	}
+	// Reconcile reads them back from the store only within TTL plus
+	// Leeway (by the wall clock: these revocations are at the store's).
 	if err := s.ReconcileDenied(); err != nil || s.tokens.Deny.Len() != 0 {
-		t.Errorf("AC7: reconcile past TTL: %d entries, %v", s.tokens.Deny.Len(), err)
+		t.Errorf("AC7: reconcile past TTL plus Leeway: %d entries, %v", s.tokens.Deny.Len(), err)
 	}
 }
 
@@ -712,8 +722,8 @@ func TestSignedTokensAC7DenyListAcrossApps(t *testing.T) {
 }
 
 // AC9: an opaque access token is looked up and counted while the
-// opaque-token setting is on; off or past its date it is refused naming
-// satelle update.
+// opaque-token setting is in the future, and with it unset (no cut-off,
+// review T3); past its date it is refused naming satelle update.
 func TestSignedTokensAC9OpaqueSetting(t *testing.T) {
 	s, c, acct := signedStore(t)
 	cfg := s.tokens
@@ -735,17 +745,22 @@ func TestSignedTokensAC9OpaqueSetting(t *testing.T) {
 	if counter.Load() != 1 {
 		t.Errorf("AC9: opaque tokens counted %d, want 1", counter.Load())
 	}
-	for name, until := range map[string]time.Time{"off": {}, "past its date": c.t.Add(-time.Second)} {
-		cfg.OpaqueUntil = until
-		_, _, _, err := s.AuthenticateKind(opaque)
-		if !errors.Is(err, ErrOpaqueRetired) || !errors.Is(err, hub.ErrUnauthenticated) || !strings.Contains(err.Error(), "satelle update") {
-			t.Errorf("AC9: an opaque token with the setting %s: %v", name, err)
-		}
-		if _, err := s.AuthenticateGrant(opaque); !errors.Is(err, ErrOpaqueRetired) {
-			t.Errorf("AC9: AuthenticateGrant with the setting %s: %v", name, err)
-		}
+	cfg.OpaqueUntil = time.Time{} // unset: no cut-off
+	if p, _, _, err := s.AuthenticateKind(opaque); err != nil || p != "bob" {
+		t.Errorf("AC9: an opaque token with the setting unset: %q %v", p, err)
 	}
-	if counter.Load() != 1 {
+	if counter.Load() != 2 {
+		t.Errorf("AC9: opaque tokens counted with the setting unset: %d, want 2", counter.Load())
+	}
+	cfg.OpaqueUntil = c.t.Add(-time.Second)
+	_, _, _, err = s.AuthenticateKind(opaque)
+	if !errors.Is(err, ErrOpaqueRetired) || !errors.Is(err, hub.ErrUnauthenticated) || !strings.Contains(err.Error(), "satelle update") {
+		t.Errorf("AC9: an opaque token with the setting past its date: %v", err)
+	}
+	if _, err := s.AuthenticateGrant(opaque); !errors.Is(err, ErrOpaqueRetired) {
+		t.Errorf("AC9: AuthenticateGrant with the setting past its date: %v", err)
+	}
+	if counter.Load() != 2 {
 		t.Errorf("AC9: refused opaque tokens were counted: %d", counter.Load())
 	}
 }
@@ -774,5 +789,224 @@ func TestSignedTokensAC10TokenFileExchange(t *testing.T) {
 	}
 	if _, _, _, err := s.For("mill").AuthenticateKind(token); err == nil {
 		t.Error("AC10: a token-file token was accepted on another factory")
+	}
+}
+
+// Review T1: a driver of the release before presents its opaque device
+// credential at the lease exchange and never re-mints, so while opaque
+// tokens are accepted (the setting unset, or not yet passed) it gets the
+// opaque seven-day lease credential it always had, scoped to its item and
+// epoch; a signed device token gets a signed lease token; once the opaque
+// date has passed an opaque subject gets a signed one too.
+func TestReviewT1LeaseCredentialFollowsItsSubject(t *testing.T) {
+	s, c, acct := signedStore(t)
+	cred, err := s.IssueApprovedDevice(acct, "worker", "nuc", 30*24*time.Hour, c.t, c.t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, _, g, err := s.ExchangeDevice(cred)
+	if err != nil {
+		t.Fatal(err)
+	}
+	until := c.t.Add(3 * time.Minute)
+	for name, opaqueUntil := range map[string]time.Time{"unset": {}, "in the future": c.t.Add(24 * time.Hour)} {
+		s.tokens.OpaqueUntil = opaqueUntil
+		lease, exp, err := s.IssueLeaseTokenUntil(cred, "claude", "sto_1", 7, until)
+		if err != nil || !validSecret(lease, AccessPrefix) || hubtoken.Looks(lease) {
+			t.Fatalf("T1: the opaque credential's lease with the opaque setting %s: opaque %v, %v", name, validSecret(lease, AccessPrefix), err)
+		}
+		if !exp.Equal(c.t.Add(LeaseGrantTTL)) {
+			t.Errorf("T1: the opaque lease credential ends %v, want seven days on (%v)", exp, c.t.Add(LeaseGrantTTL))
+		}
+		p, kind, scope, err := s.AuthenticateKind(lease)
+		if err != nil || p != "claude" || kind != KindLease || scope == nil || scope.Item != "sto_1" || scope.Epoch != 7 {
+			t.Errorf("T1: the opaque lease credential authenticates as %q %q %+v: %v", p, kind, scope, err)
+		}
+		// Seven days, not the lease's three minutes nor ten: a session
+		// its driver never re-mints for keeps working.
+		c.t = c.t.Add(time.Hour)
+		if p, _, _, err := s.AuthenticateKind(lease); err != nil || p != "claude" {
+			t.Errorf("T1: the opaque lease credential an hour on: %q %v", p, err)
+		}
+		c.t = c.t.Add(-time.Hour)
+	}
+
+	s.tokens.OpaqueUntil = time.Time{}
+	lease, exp, err := s.IssueLeaseTokenUntil(device, "claude", "sto_1", 7, until)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := signedClaims(t, lease, hubtoken.Audience("press"), KindLease)
+	if l.Subject != "claude" || l.Item != "sto_1" || l.Epoch != 7 || l.Dispatcher != "worker" || l.Grant != g.ID || !exp.Equal(until) {
+		t.Errorf("T1: the signed device token's lease: %+v ending %v", l, exp)
+	}
+
+	s.tokens.OpaqueUntil = c.t.Add(-time.Second)
+	lease, exp, err = s.IssueLeaseTokenUntil(cred, "claude", "sto_1", 7, c.t.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("T1: the opaque credential's lease once the opaque date passed: %v", err)
+	}
+	l = signedClaims(t, lease, hubtoken.Audience("press"), KindLease)
+	if l.Dispatcher != "worker" || l.Grant != g.ID || l.Item != "sto_1" || !exp.Equal(c.t.Add(hubtoken.TTL)) {
+		t.Errorf("T1: the opaque subject's lease once the opaque date passed: %+v ending %v, want signed, ten minutes", l, exp)
+	}
+}
+
+// Review T3: with no keys configured (the configuration a server gets
+// with neither key setting: no signer, no verifier) the store behaves as
+// before signed tokens: it issues opaque tokens everywhere, accepts them
+// with no cut-off (counted), and revoking needs no deny list.
+func TestReviewT3NoKeysIsTheReleaseBefore(t *testing.T) {
+	s, c := newStore(t)
+	s.SetDefault("press")
+	var counter atomic.Int64
+	s.UseTokens(&Tokens{Opaque: func() { counter.Add(1) }})
+	acct := AccountKey("fixture", "sub-bob")
+	if ok, err := s.BindOwner(acct, "bob"); err != nil || !ok {
+		t.Fatalf("bind owner: %v %v", ok, err)
+	}
+	pair, err := s.IssueGrant(acct, KindPerson, "laptop")
+	if err != nil || !validSecret(pair.AccessToken, AccessPrefix) || hubtoken.Looks(pair.AccessToken) {
+		t.Fatalf("T3: sign-in access token with no keys: opaque %v, %v", validSecret(pair.AccessToken, AccessPrefix), err)
+	}
+	if tok, err := s.IssueToken(acct, KindPerson, time.Hour); err != nil || hubtoken.Looks(tok) {
+		t.Errorf("T3: IssueToken with no keys is signed: %v", err)
+	}
+	if p, _, _, err := s.AuthenticateKind(pair.AccessToken); err != nil || p != "bob" {
+		t.Errorf("T3: the opaque access token: %q %v", p, err)
+	}
+	if counter.Load() != 1 {
+		t.Errorf("T3: opaque tokens counted %d, want 1", counter.Load())
+	}
+	cred, err := s.IssueApprovedDevice(acct, "worker", "nuc", 30*24*time.Hour, c.t, c.t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, kind, _, err := s.AuthenticateKind(cred); err != nil || p != "worker" || kind != KindDevice {
+		t.Errorf("T3: the device credential as access token: %q %q %v", p, kind, err)
+	}
+	lease, _, err := s.IssueLeaseTokenUntil(cred, "claude", "sto_1", 7, c.t.Add(time.Minute))
+	if err != nil || !validSecret(lease, AccessPrefix) {
+		t.Errorf("T3: the lease credential with no keys: opaque %v, %v", validSecret(lease, AccessPrefix), err)
+	}
+	if ok, err := s.RevokeToken(pair.AccessToken); err != nil || !ok {
+		t.Errorf("T3: revoke with no keys: %v %v", ok, err)
+	}
+	if _, _, _, err := s.AuthenticateKind(pair.AccessToken); err == nil {
+		t.Error("T3: a revoked opaque token is still accepted")
+	}
+	if err := s.ReconcileDenied(); err != nil {
+		t.Errorf("T3: reconcile with no keys: %v", err)
+	}
+}
+
+// Review S2: an agent session cannot revoke its driver's device grant
+// with its lease token, nor a hub token file's holder anything with its
+// exchanged token; a person's, a device's and an MCP client's signed
+// tokens still revoke their own grants.
+func TestReviewS2LeaseTokenCannotRevokeItsDriversGrant(t *testing.T) {
+	s, c, acct := signedStore(t)
+	cred, err := s.IssueApprovedDevice(acct, "worker", "nuc", 24*time.Hour, c.t, c.t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, _, g, err := s.ExchangeDevice(cred)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, _, err := s.IssueLeaseTokenUntil(device, "claude", "sto_1", 1, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.RevokeToken(lease); ok || err != nil {
+		t.Errorf("S2: revoking with a lease token: %v %v, want nothing revoked", ok, err)
+	}
+	if s.tokens.Deny.Has(g.ID) {
+		t.Error("S2: the driver's device grant is on the deny list")
+	}
+	if p, _, _, err := s.AuthenticateKind(device); err != nil || p != "worker" {
+		t.Errorf("S2: the driver's device token after the session's revoke: %q %v", p, err)
+	}
+	if _, _, _, err := s.ExchangeDevice(cred); err != nil {
+		t.Errorf("S2: the driver's device credential after the session's revoke: %v", err)
+	}
+	file, _, err := s.ExchangeTokenFile("bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.RevokeToken(file); ok || err != nil {
+		t.Errorf("S2: revoking with a token-file token: %v %v, want nothing revoked", ok, err)
+	}
+
+	pair, err := s.IssueGrant(acct, KindPerson, "laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcp, err := s.IssueMCPGrant(acct, "client-1", "Claude", []string{"press"}, "read")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, token := range map[string]string{"person": pair.AccessToken, "device": device, "MCP": mcp.AccessToken} {
+		if ok, err := s.RevokeToken(token); !ok || err != nil {
+			t.Errorf("S2: revoking with a %s token: %v %v, want its grant revoked", name, ok, err)
+		}
+	}
+	if _, _, _, err := s.AuthenticateKind(device); !errors.Is(err, hub.ErrUnauthenticated) {
+		t.Errorf("S2: the device token after its own revoke: %v", err)
+	}
+}
+
+// Review S4: MCPAccess reads an MCP token's grant once, not on every
+// request; narrowing the grant (RemoveFactory) is seen at the token's next
+// request, and revoking it refuses the token at once with no read.
+func TestReviewS4MCPGrantReadOncePerToken(t *testing.T) {
+	s, _, acct := signedStore(t)
+	mcp, err := s.IssueMCPGrant(acct, "client-1", "Claude", []string{"press", "mill"}, "read")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, calls := counted(s)
+	const requests = 20
+	for range requests {
+		g, account, err := view.MCPAccess(mcp.AccessToken)
+		if err != nil || account != acct || g.ID != mcp.Grant.ID || !slices.Equal(g.Factories, []string{"press", "mill"}) {
+			t.Fatalf("S4: MCP access: %v %v", g.Factories, err)
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("S4: %d MCP requests with one token made %d backend calls, want 1 (the grant read once)", requests, n)
+	}
+	// A second token of the grant is read once more, for itself.
+	pair, err := s.Refresh(mcp.RefreshToken)
+	if err != nil || !hubtoken.Looks(pair.AccessToken) {
+		t.Fatalf("S4: refresh the MCP grant: %v", err)
+	}
+	calls.Store(0)
+	for range requests {
+		if _, _, err := view.MCPAccess(pair.AccessToken); err != nil {
+			t.Fatalf("S4: the refreshed MCP token: %v", err)
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("S4: %d requests with a second token made %d backend calls, want 1", requests, n)
+	}
+
+	left, err := s.RemoveFactory(mcp.Grant.ID, "mill")
+	if err != nil || !slices.Equal(left, []string{"press"}) {
+		t.Fatalf("S4: narrow the grant: %v %v", left, err)
+	}
+	if g, _, err := view.MCPAccess(mcp.AccessToken); err != nil || !slices.Equal(g.Factories, []string{"press"}) {
+		t.Errorf("S4: the token's next request after narrowing reaches %v (%v), want [press]", g.Factories, err)
+	}
+
+	if err := s.RevokeGrant(mcp.Grant.ID); err != nil {
+		t.Fatal(err)
+	}
+	calls.Store(0)
+	if _, _, err := view.MCPAccess(mcp.AccessToken); !errors.Is(err, hub.ErrUnauthenticated) {
+		t.Errorf("S4: a revoked grant's MCP token: %v", err)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Errorf("S4: refusing a revoked MCP token made %d backend calls, want 0 (the deny list)", n)
 	}
 }

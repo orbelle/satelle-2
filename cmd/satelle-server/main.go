@@ -50,8 +50,8 @@ const usage = "usage: satelle-server serve [--addr HOST:PORT] [--data DIR] (--tl
 	"SATELLE_SERVER_OIDC_NAMESPACE, SATELLE_SERVER_OWNER_EMAIL, SATELLE_SERVER_OWNER_PRINCIPAL, SATELLE_SERVER_DATABASE_URL (optional: sign-in records in Postgres),\n" +
 	"SATELLE_SERVER_SITE_URL (optional: the public site the signed-out page links), SATELLE_SERVER_FACTORY (optional: the factory's slug in /f/<slug>),\n" +
 	"SATELLE_SERVER_MCP_ORIGINS (optional: origins besides the base allowed to call /mcp), SATELLE_SERVER_LOG_LEVEL (optional: info or debug)\n" +
-	"SATELLE_SERVER_TOKEN_PUBLIC_KEYS (kid:key,... the Ed25519 keys hub tokens are verified with), SATELLE_SERVER_TOKEN_SIGNING_KEY (kid:seed, a secret: the key web signs them with),\n" +
-	"SATELLE_SERVER_OPAQUE_TOKENS_UNTIL (optional: a date until which opaque tokens of the previous release are accepted on /v1),\n" +
+	"SATELLE_SERVER_TOKEN_PUBLIC_KEYS (optional: kid:key,... the Ed25519 keys hub tokens are verified with), SATELLE_SERVER_TOKEN_SIGNING_KEY (optional: kid:seed, a secret: the key web signs them with; neither set: opaque tokens as before),\n" +
+	"SATELLE_SERVER_OPAQUE_TOKENS_UNTIL (optional: a date after which opaque tokens are refused on /v1; unset: no cut-off),\n" +
 	"SATELLE_SERVER_ADMIN_EMAILS, SATELLE_SERVER_ADMIN_SUBJECTS (optional: super admins, identity or principal=identity, role owner on every factory served)\n" +
 	"Stories are raised from the terminal (satelle story new, over /v1) or through MCP (create_story); no web page creates a story."
 

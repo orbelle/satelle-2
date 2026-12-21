@@ -117,9 +117,10 @@ func (s *Store) MCPAccess(bearer string) (GrantRecord, string, error) {
 		if err != nil || c.Kind != KindMCP || !validKey(c.Subject) {
 			return GrantRecord{}, "", hub.ErrUnauthenticated
 		}
-		// The MCP endpoint is web's, not a hub route: it reads the grant,
-		// so a narrowed or revoked grant reaches less at once.
-		g, err := s.readGrant(c.Grant)
+		// The grant is read once per token, not per request: a revoked
+		// grant is refused at once by the deny list (Verify), and a narrowed
+		// one is read again (RemoveFactory forgets it).
+		g, err := s.tokens.mcpGrant(c, s.readGrant)
 		if err != nil || g.Kind != KindMCP || g.Account != c.Subject {
 			return GrantRecord{}, "", hub.ErrUnauthenticated
 		}
@@ -194,7 +195,11 @@ func (s *Store) RemoveFactory(id, factory string) ([]string, error) {
 		return nil, s.RevokeGrant(id)
 	}
 	g.Factories = left
-	return left, s.b.putSignIn(g)
+	if err := s.b.putSignIn(g); err != nil {
+		return nil, err
+	}
+	s.tokens.forgetMCP(id) // its tokens reach less from their next request
+	return left, nil
 }
 
 type FactoryGrants struct {
