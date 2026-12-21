@@ -489,7 +489,10 @@ func reviewedLedger(t *testing.T) (*factory.Factory, []string) {
 func TestAC1AC2JoinedDriverRecordsTheImprovementReviewAtTheHub(t *testing.T) {
 	f, ids := reviewedLedger(t)
 	x := &drivenLedger{f: f}
-	d := join(t, f, x.serve(t), "driver")
+	joined := join(t, f, x.serve(t), "driver")
+	lease, err := joined.ClaimDriver("", factory.DriverClaim{Host: "machine-a"})
+	check(t, err)
+	d := joined.AtDriverEpoch(lease.Epoch)
 	after := head(t, f)
 	wrote, err := d.RecordImprovementWait(ids[0], "timeout", "gemini: slow")
 	check(t, err)

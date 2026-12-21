@@ -2,11 +2,15 @@ package replica
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
@@ -56,6 +60,21 @@ func sessionDoneLedger(t *testing.T) (*factory.Factory, string) {
 	return f, r.ID
 }
 
+// K4: an item-fenced driver act on a finished story (its session log) names
+// the hub's epoch, so the hub takes it.
+func TestJoinedDriverActOnAStoryDoneAtEpochNNamesItsEpoch(t *testing.T) {
+	f, id := sessionDoneLedger(t)
+	x := &drivenLedger{f: f}
+	joined := join(t, f, x.serve(t), "driver")
+	check(t, joined.Sync(t.Context(), false))
+	lease, err := joined.ClaimDriver("", factory.DriverClaim{Host: "machine-a"})
+	check(t, err)
+	d := joined.AtDriverEpoch(lease.Epoch)
+	if err := d.RecordStoryFileRemoved(id, ".satelle/stories/gone.md"); err != nil && strings.Contains(err.Error(), "is at epoch") {
+		t.Fatalf("an item act on a story done at epoch 1 named another epoch: %v", err)
+	}
+}
+
 // A joined replica holds a done story as its stub, which carries no epoch, so
 // it names epoch 0; the hub must still take the story's improvement record
 // (a hotfix: every review of a story that had a session was refused with
@@ -65,12 +84,19 @@ func TestJoinedDriverRecordsTheImprovementOfAStoryDoneAtEpochN(t *testing.T) {
 		t.Run(op, func(t *testing.T) {
 			f, id := sessionDoneLedger(t)
 			x := &drivenLedger{f: f}
-			d := join(t, f, x.serve(t), "driver")
-			check(t, d.Sync(t.Context(), false))
+			joined := join(t, f, x.serve(t), "driver")
+			check(t, joined.Sync(t.Context(), false))
+			lease, err := joined.ClaimDriver("", factory.DriverClaim{Host: "machine-a"})
+			check(t, err)
+			d := joined.AtDriverEpoch(lease.Epoch)
 			rs, err := d.Snapshot()
 			check(t, err)
 			if it := rs.Items[id]; it == nil || !it.Done || !it.Stubbed() {
 				t.Fatalf("the replica holds the done story as %+v, not its stub", it)
+			}
+			// K4: a driver act on the finished story names the hub's epoch, not 0.
+			if n, err := d.itemEpoch(id); err != nil || n != 1 {
+				t.Fatalf("the replica names epoch %d for a story done at epoch 1: %v", n, err)
 			}
 			after := head(t, f)
 			wrote, err := d.RecordImprovementWait(id, "timeout", "gemini: slow")
@@ -100,5 +126,70 @@ func TestJoinedDriverRecordsTheImprovementOfAStoryDoneAtEpochN(t *testing.T) {
 				t.Fatalf("a second finding: %v", err)
 			}
 		})
+	}
+}
+
+// F1: an improvement record names no story epoch, so it reads nothing from the
+// hub; another act on a finished story reads the epoch alone, and a failed
+// read is returned, never sent as epoch 0.
+func TestAFinishedStorysEpochIsReadAloneAndOnlyWhenTheActIsFencedOnIt(t *testing.T) {
+	f, id := sessionDoneLedger(t)
+	var reads, whole atomic.Int64
+	var fail atomic.Bool
+	h := hub.NewHandler(f)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, hub.ItemsPath) {
+			if r.URL.Query().Get("only") != hub.OnlyEpoch {
+				whole.Add(1)
+			} else {
+				reads.Add(1)
+				if fail.Load() {
+					http.Error(w, "item store down", http.StatusInternalServerError)
+					return
+				}
+			}
+		}
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	joined := join(t, f, srv.URL, "driver")
+	joined.NoShedRetry = true
+	check(t, joined.Sync(t.Context(), false))
+	lease, err := joined.ClaimDriver("", factory.DriverClaim{Host: "machine-a"})
+	check(t, err)
+	d := joined.AtDriverEpoch(lease.Epoch)
+	wholeBefore := whole.Load()
+
+	if _, err := d.RecordImprovementWait(id, "timeout", "gemini: slow"); err != nil {
+		t.Fatalf("improvement wait: %v", err)
+	}
+	if n := reads.Load(); n != 0 {
+		t.Fatalf("an improvement record read the story's epoch %d times", n)
+	}
+
+	fail.Store(true)
+	x := &drivenLedger{f: f}
+	before := head(t, f)
+	err = d.RecordStoryFileRemoved(id, ".satelle/stories/gone.md")
+	if err == nil || !strings.Contains(err.Error(), "the epoch of finished "+id) {
+		t.Fatalf("an act on a finished story whose epoch could not be read: %v", err)
+	}
+	if ops := x.ops(t, before); len(ops) != 0 {
+		t.Fatalf("the act was sent anyway: %v", ops)
+	}
+
+	if reads.Load() == 0 {
+		t.Fatal("the act on a finished story did not read its epoch")
+	}
+	fail.Store(false)
+	failed := reads.Load()
+	if err := d.RecordStoryFileRemoved(id, ".satelle/stories/gone.md"); err != nil && strings.Contains(err.Error(), "is at epoch") {
+		t.Fatalf("an act on a finished story named another epoch: %v", err)
+	}
+	if n := reads.Load() - failed; n != 1 {
+		t.Fatalf("epoch reads for one act %d, want 1", n)
+	}
+	if n := whole.Load() - wholeBefore; n != 0 {
+		t.Fatalf("the driver read the whole item %d times for its epoch", n)
 	}
 }

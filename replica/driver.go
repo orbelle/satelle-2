@@ -42,13 +42,32 @@ func (s *Store) Blob(sum string) ([]byte, error) {
 	return c.Blob(ctx, sum)
 }
 
-func (s *Store) itemEpoch(id string) uint64 {
-	if st, err := s.Snapshot(); err == nil {
-		if it := st.Items[id]; it != nil {
-			return it.Epoch
-		}
+// itemEpoch is the epoch a driver act on id names. A finished story is held
+// as its stub, which carries no epoch, so its epoch is read from the hub; a
+// failed read is returned rather than naming 0, which the hub would refuse.
+func (s *Store) itemEpoch(id string) (uint64, error) {
+	st, err := s.Snapshot()
+	if err != nil {
+		return 0, nil // the act goes on; the hub fences it
 	}
-	return 0
+	it := st.Items[id]
+	if it == nil {
+		return 0, nil
+	}
+	if !it.Stubbed() || s.remote == nil {
+		return it.Epoch, nil
+	}
+	c, err := s.remote.client()
+	if err != nil {
+		return 0, fmt.Errorf("the epoch of finished %s: %w", id, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(s.Timeout, time.Minute))
+	defer cancel()
+	n, err := c.ItemEpoch(ctx, id, st.Sequence)
+	if err != nil {
+		return 0, fmt.Errorf("the epoch of finished %s: %w", id, err)
+	}
+	return n, nil
 }
 
 func (s *Store) drive(op, id string, epoch uint64, a hub.Act) (hub.Result, error) {
@@ -62,7 +81,16 @@ func (s *Store) send(c hub.Command) (hub.Result, error) {
 }
 
 func (s *Store) driveItem(op, id string, a hub.Act) (hub.Result, error) {
-	return s.drive(op, id, s.itemEpoch(id), a)
+	if hub.ImprovementOp(op) {
+		// The hub does not fence an improvement record on the story's
+		// epoch, only on the driver's: nothing to read.
+		return s.drive(op, id, 0, a)
+	}
+	n, err := s.itemEpoch(id)
+	if err != nil {
+		return hub.Result{}, err
+	}
+	return s.drive(op, id, n, a)
 }
 
 func (s *Store) drivePre(op string, before *factory.State, id string, a hub.Act) (hub.Result, error) {

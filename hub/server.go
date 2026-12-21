@@ -229,7 +229,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			rep.Position, rep.Integrity = At(s), watch.integrity(s, proto)
 		}
-		if status, message := h.serveItem(r.Context(), s, r.URL.Path, r.URL.Query().Get("at"), &rep); status != 200 {
+		if status, message := h.serveItem(r.Context(), s, r.URL.Path, r.URL.Query().Get("at"), r.URL.Query().Get("only"), &rep); status != 200 {
 			respond(status, message)
 			return
 		}
