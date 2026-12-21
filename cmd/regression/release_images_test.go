@@ -12,11 +12,6 @@ import (
 	"github.com/orbelle/satelle/v2/hub"
 )
 
-const (
-	serverImage = `ghcr.io/orbelle/satelle-2-server`
-	siteImage   = `ghcr.io/orbelle/satelle-2-site`
-)
-
 var flyWord = regexp.MustCompile(`(?i)\bfly(ctl)?\b|\bFLY_[A-Z_]*|registry\.fly\.io|\.fly\.dev|superfly/|fly-force-instance-id|\bflyctl\b`)
 
 var machineCheck = regexp.MustCompile(`(?i)\bmachines?\b|\bmounts\b|config\.guest|validate-release|\s-a\s+satelle-2-|--app\b`)
@@ -109,7 +104,7 @@ func TestAC1TheCheckFindsEachFlyNameAndMachineCheck(t *testing.T) {
 		}
 	}
 	for _, line := range []string{
-		`docker push "` + serverImage + `:$COMMIT"`,
+		`gh release create "$TAG" --target "$COMMIT" --latest=false`,
 		`curl -fsS --max-time 10 https://v2.satelle.dev/healthz | jq -r '.commit // "none"'`,
 		`go test -count=1 -run '^(TestLinkCheck|TestPageRenderCheck)$' -v ./site`,
 		`gh release edit "$TAG" --latest`,
@@ -120,72 +115,86 @@ func TestAC1TheCheckFindsEachFlyNameAndMachineCheck(t *testing.T) {
 	}
 }
 
-func TestAC2TheReleaseBuildsAndPushesTheServerAndSiteImagesFromItsCommitToTheRegistryInfraPullsFrom(t *testing.T) {
+var imageWork = regexp.MustCompile(`(?i)\bdocker\b|\bpodman\b|\bbuildah\b|\bbuildx\b|docker/[a-z-]+-action|ghcr\.io|packages:\s*write|\bimages?:|\bimages\.json\b|\.Dockerfile\b`)
+
+func imageBreaches(name, wf string) []string {
+	var breaches []string
+	for i, line := range strings.Split(wf, "\n") {
+		if strings.TrimSpace(line) == "image: postgres:17-alpine" {
+			continue
+		}
+		if m := imageWork.FindString(line); m != "" {
+			breaches = append(breaches, name+":"+strconv.Itoa(i+1)+": "+m)
+		}
+	}
+	return breaches
+}
+
+func TestAC1AC2ReleaseAndLatestBuildPushAndNameNoImage(t *testing.T) {
+	var breaches []string
+	for _, name := range []string{"release.yml", "latest.yml"} {
+		breaches = append(breaches, imageBreaches(name, workflow(t, name))...)
+	}
+	if len(breaches) > 0 {
+		t.Errorf("AC1/AC2: a workflow builds, signs in for, pushes or names a container image:\n%s", strings.Join(breaches, "\n"))
+	}
 	wf := workflow(t, "release.yml")
-	images := section(t, wf, "  images:")
-	requireAll(t, "AC2", "the images job", images,
-		"needs: [nightly, test, load]",
-		"packages: write",
-		"COMMIT: ${{ inputs.commit || github.sha }}",
-		"ref: ${{ inputs.commit || github.sha }}",
-		"SERVER_IMAGE: "+serverImage,
-		"SITE_IMAGE: "+siteImage,
-		`docker build -f satelle-server.Dockerfile --build-arg COMMIT="$COMMIT"`,
-		`-t "$SERVER_IMAGE:$COMMIT" .`,
-		`docker build -f satelle-site.Dockerfile --build-arg COMMIT="$COMMIT"`,
-		`-t "$SITE_IMAGE:$COMMIT" .`,
-		`--label "org.opencontainers.image.revision=$COMMIT"`,
-		"GH_TOKEN: ${{ github.token }}",
-		`docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin`,
-		`docker push "$SERVER_IMAGE:$COMMIT"`,
-		`docker push "$SITE_IMAGE:$COMMIT"`,
-		"server: ${{ steps.server.outputs.ref }}",
-		"site: ${{ steps.site.outputs.ref }}",
-		`echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SERVER_IMAGE:$COMMIT")" >> "$GITHUB_OUTPUT"`,
-		`echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SITE_IMAGE:$COMMIT")" >> "$GITHUB_OUTPUT"`,
-		"::error title=Build the server image::",
-		"::error title=Build the site image::",
-		"::error title=Push the server image::",
-		"::error title=Push the site image::",
-	)
-	if strings.Count(wf, "docker build") != 2 || strings.Count(wf, "docker push") != 2 {
-		t.Error("AC2: release.yml does not build and push exactly the server and site images once each")
+	if strings.Contains(wf, "\n  images:\n") || strings.Contains(wf, "needs.images") {
+		t.Error("AC1: release.yml still has an images job")
 	}
-	if regexp.MustCompile(`secrets\.`).MatchString(images) || strings.Count(wf, "secrets.") != 1 || !strings.Contains(wf, "secrets.GITHUB_TOKEN") {
-		t.Error("AC2: release.yml needs a secret other than the run's own GITHUB_TOKEN")
-	}
-	if strings.Contains(images, "gh release") || strings.Contains(images, "contents: write") || strings.Contains(images, "continue-on-error") || strings.Contains(images, "if:") {
-		t.Error("AC2: the images job can publish or go on after a failed step")
-	}
-	names := steps(t, images)
-	main := stepIndex(t, names, "Require a commit of main")
-	check := stepIndex(t, names, "Check the site's links and pages")
-	login := stepIndex(t, names, "Sign in to the image registry with the run's own token")
-	for _, build := range []string{"Build the server image", "Build the site image"} {
-		if i := stepIndex(t, names, build); !(main < i && check < i && i < login) {
-			t.Errorf("AC2: %q does not run after the commit and the site are checked and before sign-in: %q", build, names)
-		}
-	}
-	for _, push := range []string{"Push the server image", "Push the site image"} {
-		if stepIndex(t, names, push) < login {
-			t.Errorf("AC2: %q runs before sign-in: %q", push, names)
-		}
+	if strings.Contains(wf, "packages:") {
+		t.Error("AC1: release.yml requests the packages permission")
 	}
 	release := section(t, wf, "  release:")
-	requireAll(t, "AC2", "the release job", release,
-		"needs: [nightly, test, load, images]",
-		"SERVER: ${{ needs.images.outputs.server }}",
-		"SITE: ${{ needs.images.outputs.site }}",
-		`jq -n --arg tag "$TAG" --arg commit "$COMMIT" --arg server "$SERVER" --arg site "$SITE" '{tag: $tag, commit: $commit, server: $server, site: $site}' > images.json`,
+	requireAll(t, "AC1", "the release job", release,
+		"needs: [nightly, test, load]",
 		`gh release create "$TAG" --target "$COMMIT"`,
-		"satelle-2-infra deploys them",
-		"dist-release/* server-load.json images.json",
+		"satelle-2-infra builds the server and site images from $COMMIT and deploys them",
+		"dist-release/* server-load.json\n",
 		"(cd dist-release && sha256sum -c SHA256SUMS)",
 	)
+	if strings.Contains(release, "if:") || strings.Contains(release, "continue-on-error") {
+		t.Error("AC1: the release job publishes without every test job passing")
+	}
+}
+
+func TestAC2TheImageCheckFindsEachBuildPushAndRegistry(t *testing.T) {
+	for _, line := range []string{
+		`docker build -f satelle-server.Dockerfile --build-arg COMMIT="$COMMIT" -t x .`,
+		`docker push "$SITE_IMAGE:$COMMIT"`,
+		`printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin`,
+		`SERVER_IMAGE: ghcr.io/orbelle/satelle-2-server`,
+		`      packages: write`,
+		`  images:`,
+		`- uses: docker/build-push-action@v6`,
+		`- uses: docker/login-action@v3`,
+		`docker buildx build --push .`,
+		`podman push x`,
+		`dist-release/* server-load.json images.json`,
+	} {
+		if len(imageBreaches("sample", line)) == 0 {
+			t.Errorf("AC2: the check passes %q", line)
+		}
+	}
+	for _, line := range []string{
+		`        image: postgres:17-alpine`,
+		`gh release create "$TAG" --target "$COMMIT" --latest=false`,
+		`go test -count=1 -run '^(TestLinkCheck|TestPageRenderCheck)$' -v ./site`,
+		`satelle-2-infra builds the server and site images from $COMMIT and deploys them`,
+	} {
+		if got := imageBreaches("sample", line); len(got) > 0 {
+			t.Errorf("AC2: the check fails a clean line %q: %q", line, got)
+		}
+	}
 }
 
 func TestAC2TheReleaseRunsTheSiteChecksItNames(t *testing.T) {
-	body := stepBody(t, section(t, workflow(t, "release.yml"), "  images:"), "Check the site's links and pages")
+	release := section(t, workflow(t, "release.yml"), "  release:")
+	names := steps(t, release)
+	if stepIndex(t, names, "Check the site's links and pages") > stepIndex(t, names, "Tag and publish, not latest, and hand the images and the deploy to satelle-2-infra") {
+		t.Errorf("AC1: the release publishes before the site is checked: %q", names)
+	}
+	body := stepBody(t, release, "Check the site's links and pages")
 	requireAll(t, "AC2", "the site check step", body,
 		"set -eu -o pipefail",
 		`go test -count=1 -run '^(TestLinkCheck|TestPageRenderCheck)$' -v ./site`,

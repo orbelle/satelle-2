@@ -109,19 +109,16 @@ refused while the latest nightly run on main failed.
    commit and `release` stamped, adds `scripts/upgrade-guard.sh` as
    `satelle-upgrade-guard-<os>-<arch>` for each of those platforms, adds
    `install.sh` and writes `SHA256SUMS` over every asset.
-3. Beside the assets, after the tests and the load test pass, it builds the
-   images and deploys nothing (see [Hosting](HOSTING.md)): after the site's
-   link check and page render check pass, it builds
-   `satelle-server.Dockerfile` and `satelle-site.Dockerfile` once at the
-   commit and pushes `ghcr.io/orbelle/satelle-2-server:<commit>` and
-   `ghcr.io/orbelle/satelle-2-site:<commit>`, signed in with the run's own
-   `GITHUB_TOKEN`. A failure of any of these fails the run naming the step,
-   and nothing is published.
-4. It tags the commit `vMAJOR.MINOR.N` and publishes the release with those
-   assets, the load test's record, `server-load.json`, and `images.json`
-   (the tag, the commit and each image by digest), not marked latest. The
-   notes carry the load test's numbers and the images. satelle-2-infra
-   deploys the images; once it has the server at the commit deployed and
+3. After the tests and the load test pass, it runs the site's link check
+   and page render check at the commit. It builds no container image, signs
+   in to no registry and pushes nothing: satelle-2-infra builds and deploys
+   the images (see [Hosting](HOSTING.md)). A failure of any of these fails
+   the run naming the step, and nothing is published.
+4. It tags the commit `vMAJOR.MINOR.N` and publishes the binaries and the
+   release with those assets and the load test's record, `server-load.json`,
+   not marked latest. The notes carry the load test's numbers. satelle-2-infra
+   builds the server and site images once at the commit and deploys them;
+   once it has the server at the commit deployed and
    validated, it reports so by dispatching the `Latest` workflow
    (`.github/workflows/latest.yml`) with the commit, which marks the release
    latest unless a later version already is. Until then `satelle update` and

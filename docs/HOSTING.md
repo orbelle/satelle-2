@@ -2,11 +2,11 @@
 
 One hosted writer serves many replicas. This repository (`orbelle/satelle-2`)
 defines the container images (the root `Dockerfile`, `satelle-hub.Dockerfile`
-and `satelle-server.Dockerfile`). Its `Release` workflow deploys the hosted
-server image of each release; infrastructure (`satelle-2-infra` for the hosted
-server, or your own host) owns runtime configuration, volumes, public
-addresses, TLS termination, secrets, backups, and teardown, and deploys any
-other image.
+and `satelle-server.Dockerfile`). Its `Release` workflow publishes the
+binaries and the release only; infrastructure (`satelle-2-infra` for the hosted
+server and site, or your own host) builds and deploys every image and owns
+runtime configuration, volumes, public addresses, TLS termination, secrets,
+backups, and teardown.
 
 The image has no shell, checkout, or Git. Git carries code; the hub carries the
 ledger, authority grants, token lookup files, and blobs. **All principals can
@@ -23,8 +23,7 @@ hub protocol). The server's binary (`cmd/satelle-server`), its
 name; they were renamed from `satelle-dev`, which is retired.
 Hosted names that would collide with 1.x, which still owns `satelle-server`
 (its Fly app, repository and image), use an interim name with a 2: the
-server's app and its image are `satelle-2-server`
-(`ghcr.io/orbelle/satelle-2-server`).
+server's app and its image are `satelle-2-server`.
 
 **Two binaries from one repository** (the owner's ruling, 2026-12-20): the
 hub and the server are built and deployed apart, so a web change never
@@ -106,31 +105,28 @@ the session's CSRF token and `Origin`, after a confirmation page, and applies
 `story.revise` through the same in-process hub entry as the person, host
 `web`. A placed story's page has no control that edits it.
 
-**Image build, no deploy** (owner ruling 2026-12-21, story sto_e5050ad1,
-superseding the deploy jobs of stories sto_c1497fc7 and sto_55910e27):
-satelle-2 ships product and deploys nothing; satelle-2-infra deploys every
-app and holds every deploy credential. The `images` job of the `Release`
-workflow (`.github/workflows/release.yml`) runs the site's link check and page
-render check (`TestLinkCheck` and `TestPageRenderCheck` in `site/`) at the
-release commit, builds `satelle-server.Dockerfile` and `satelle-site.Dockerfile`
-once there and pushes `ghcr.io/orbelle/satelle-2-server:<commit>` and
-`ghcr.io/orbelle/satelle-2-site:<commit>`, signed in with the run's own
-`GITHUB_TOKEN` (`packages: write`), so a product change never needs a deploy
-secret. Each package grants orbelle/satelle-2 the Write role (a one-time
-package setting an owner of the organisation makes). The release job then
-publishes the release with `images.json` (the tag, the commit and each image
-by digest), not marked latest: that publication is the hand-off to
-satelle-2-infra, which pulls the images, deploys them and validates them. Once
-the server at the commit is deployed and validated, satelle-2-infra reports it
-by dispatching the `Latest` workflow (`.github/workflows/latest.yml`) with the
-commit; it requires a release tag on that commit of main, requires
-`https://v2.satelle.dev/healthz` to name the commit and
-`https://v2.satelle.dev/v1/hub` to report the command set of the build
-(`go run ./cmd/dist -commands`), and only then marks the release latest,
-unless a later version already is. Until then hosts do not update to it. The
-workflows name no deploy token, deploy tool or app and check no machine
-(`cmd/regression/release_images_test.go`), and this repository holds no
-`fly.toml`.
+**No image build, no deploy** (owner rulings 2026-12-21, stories sto_e5050ad1
+and sto_146afb62, superseding the deploy jobs of stories sto_c1497fc7 and
+sto_55910e27): satelle-2 ships product and deploys nothing; satelle-2-infra
+deploys every app and holds every deploy credential. The `Release` workflow
+(`.github/workflows/release.yml`) builds no container image, signs in to no
+registry and pushes nothing: after the tests and the load test pass, its
+release job runs the site's link check and page render check
+(`TestLinkCheck` and `TestPageRenderCheck` in `site/`) at the release commit
+and publishes the binaries and the release, not marked latest. That
+publication is the hand-off: satelle-2-infra builds `satelle-server.Dockerfile`
+and `satelle-site.Dockerfile` once at the release commit, pushes each image to
+Fly's registry, deploys it and validates it, so each image is built once,
+where it is deployed. Once the server at the commit is deployed and
+validated, satelle-2-infra reports it by dispatching the `Latest` workflow
+(`.github/workflows/latest.yml`) with the commit; it requires a release tag on
+that commit of main, requires `https://v2.satelle.dev/healthz` to name the
+commit and `https://v2.satelle.dev/v1/hub` to report the command set of the
+build (`go run ./cmd/dist -commands`), and only then marks the release
+latest, unless a later version already is. Until then hosts do not update to
+it. The workflows build, push and name no image, name no deploy token, deploy
+tool or app and check no machine (`cmd/regression/release_images_test.go`),
+and this repository holds no `fly.toml`.
 
 History note (retired, story sto_b1a7c305): `.github/workflows/image.yml` is
 removed. Its `deploy` job swapped the token-file hub image
@@ -314,14 +310,13 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   (also `scratch`, plus the builder's CA roots at
   `/etc/ssl/certs/ca-certificates.crt`, because satelle-server makes outbound
   HTTPS calls to the OpenID Connect provider: discovery, keys, code exchange)
-  by the `Release` workflow at each release commit and pushed to
-  `ghcr.io/orbelle/satelle-2-server:<commit>`; satelle-2-infra deploys it.
+  by satelle-2-infra at each release commit, which deploys it; the `Release`
+  workflow builds no image.
 - **Site image (public pages, SPEC 17.4.2):** `satelle-site`, built from
   `satelle-site.Dockerfile` (`scratch`, no CA roots: it makes no outbound
   call) by `scripts/build-satelle-site.sh`, stamped with the release version
-  `MAJOR.MINOR.N` and the commit like the server, by the `Release` workflow at
-  each release commit and pushed to `ghcr.io/orbelle/satelle-2-site:<commit>`;
-  satelle-2-infra deploys it. It has no tag of its own. It runs as `10001:10001`
+  `MAJOR.MINOR.N` and the commit like the server, by satelle-2-infra at each
+  release commit, which deploys it. It has no tag of its own. It runs as `10001:10001`
   with `ENTRYPOINT ["/satelle-site", "serve"]` and
   `CMD ["--addr", "0.0.0.0:8080"]`, answers `GET /healthz` with `200` and a
   JSON body naming its name, version, commit and machine (`FLY_MACHINE_ID`),

@@ -147,16 +147,9 @@ func TestNoImageWorkflow(t *testing.T) {
 				t.Errorf("AC1/AC4: .github/workflows/%s contains %q", e.Name(), banned)
 			}
 		}
-		if e.Name() == "release.yml" {
-			start, end := strings.Index(wf, "\n  images:\n"), strings.Index(wf, "\n  release:\n")
-			if start < 0 || end < start {
-				t.Fatal("release.yml has no images job before its release job")
-			}
-			wf = wf[:start] + wf[end:]
-		}
-		for _, banned := range []string{"ghcr.io", "packages: write", "docker push"} {
+		for _, banned := range []string{"ghcr.io", "packages: write", "docker push", "docker build", "docker login"} {
 			if strings.Contains(wf, banned) {
-				t.Errorf("AC2 (sto_e5050ad1): .github/workflows/%s contains %q outside release.yml's images job", e.Name(), banned)
+				t.Errorf("AC1 (sto_146afb62): .github/workflows/%s contains %q; satelle-2-infra alone builds and pushes images", e.Name(), banned)
 			}
 		}
 	}
@@ -270,11 +263,10 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"`ghcr.io/orbelle/satelle-2-server:<commit>`",
-		"`ghcr.io/orbelle/satelle-2-site:<commit>`",
 		"deploys nothing",
 		"satelle-2-infra deploys every app",
-		"`images.json`",
+		"builds no container image",
+		"satelle-2-infra builds `satelle-server.Dockerfile` and `satelle-site.Dockerfile` once at the release commit",
 		"not marked latest",
 		"`Latest` workflow (`.github/workflows/latest.yml`)",
 	} {
@@ -290,9 +282,9 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 	retiredOnly(t, "AC2: docs/HOSTING.md", doc, "ghcr.io/orbelle/satelle-hub")
 	for _, ref := range ghcrImageRef.FindAllString(doc, -1) {
 		switch ref {
-		case "ghcr.io/orbelle/satelle-hub", "ghcr.io/orbelle/satelle-2-server", "ghcr.io/orbelle/satelle-2-site":
+		case "ghcr.io/orbelle/satelle-hub":
 		default:
-			t.Errorf("AC4: docs/HOSTING.md names %s; only ghcr.io/orbelle/satelle-hub, ghcr.io/orbelle/satelle-2-server and ghcr.io/orbelle/satelle-2-site may appear, and satelle-dev is retired", ref)
+			t.Errorf("AC3 (sto_146afb62): docs/HOSTING.md names %s; only the retired ghcr.io/orbelle/satelle-hub may appear, and Release pushes no image", ref)
 		}
 	}
 	for _, gone := range []string{"registry.fly.io", "FLY_API_TOKEN", "FLY_SITE_API_TOKEN", "flyctl"} {
