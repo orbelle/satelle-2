@@ -1,11 +1,12 @@
 package engine
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,32 +24,21 @@ type Set struct {
 }
 
 type Workflow struct {
-	Name   string
-	Start  string
-	Stuck  string
-	Steps  map[string]Step
-	Routes []Route
+	Name, Start, Stuck string
+	Steps              map[string]Step
+	Routes             []Route
 }
 
 type Step struct {
-	Agent    string
-	Skill    string
-	Command  string
-	Person   string
-	Writes   []string
-	Commands []string
-	Needs    []string
-	Gates    [][]string
-	Queue    string
-	Pass     string
-	Fail     string
-	Stuck    string
-	Hold     *Hold
-	Limit    Duration
-	When     When
-	End      bool
-	Park     bool
-	Carried  string
+	Agent, Skill, Command, Person string
+	Writes, Commands, Needs       []string
+	Gates                         [][]string
+	Queue, Pass, Fail, Stuck      string
+	Hold                          *Hold
+	Limit                         Duration
+	When                          When
+	End, Park                     bool
+	Carried                       string
 }
 
 type Hold struct {
@@ -57,34 +47,27 @@ type Hold struct {
 }
 
 type Route struct {
-	From  []string
-	To    string
-	By    []string
-	Gates [][]string
-	When  When
+	From, By []string
+	To       string
+	Gates    [][]string
+	When     When
 }
 
 type Gate struct {
-	Command     string
-	Review      string
-	Agents      []string
-	Combine     string
-	OtherFamily bool `toml:"other_family"`
-	Person      string
-	Ask         string
-	Answer      string
-	Limit       Duration
-	Carry       bool
-	When        When
+	Command, Review, Person, Ask, Answer string
+	Agents                               []string
+	Combine                              string
+	OtherFamily                          bool `toml:"other_family"`
+	Carry                                bool
+	Limit                                Duration
+	When                                 When
 }
 
 type Queue struct {
-	Workflow string
-	Start    string
-	Min      int
-	Max      int
-	Wait     Duration
-	AtOnce   int `toml:"at_once"`
+	Workflow, Start string
+	Min, Max        int
+	AtOnce          int `toml:"at_once"`
+	Wait            Duration
 }
 
 type Rules struct {
@@ -92,11 +75,7 @@ type Rules struct {
 	Rule    []Rule
 }
 
-type Rule struct {
-	Category string
-	Tag      string
-	Workflow string
-}
+type Rule struct{ Category, Tag, Workflow string }
 
 type Depends struct {
 	Tag   string
@@ -104,31 +83,19 @@ type Depends struct {
 }
 
 type Group struct {
-	Name  string
-	Steps []string
-	Busy  int
-	Over  int
+	Name       string
+	Steps      []string
+	Busy, Over int
 }
 
 type When struct {
-	Category string
-	Tag      string
-	Paths    []string
+	Category, Tag string
+	Paths         []string
 }
 
 const (
 	Prior = "@prior"
 	Any   = "*"
-
-	carriedPass  = "pass"
-	carriedFail  = "fail"
-	carriedQueue = "queue"
-
-	startAuto = "auto"
-
-	combineAll      = "all"
-	combineAny      = "any"
-	combineMajority = "majority"
 )
 
 type Duration time.Duration
@@ -139,21 +106,15 @@ func (d *Duration) UnmarshalText(b []byte) error {
 	if days, rest, ok := strings.Cut(s, "d"); ok {
 		n, err := strconv.Atoi(days)
 		if err != nil {
-			return fmt.Errorf("%q is not a length of time such as 90s, 15m or 5d", b)
+			n = -1
 		}
-		whole, s = time.Duration(n)*24*time.Hour, rest
+		whole, s = time.Duration(n)*24*time.Hour, cmp.Or(rest, "0s")
 	}
-	if s != "" {
-		part, err := time.ParseDuration(s)
-		if err != nil {
-			return fmt.Errorf("%q is not a length of time such as 90s, 15m or 5d", b)
-		}
-		whole += part
+	part, err := time.ParseDuration(s)
+	if err != nil || part < 0 || whole < 0 {
+		return fmt.Errorf("%q is not a length of time such as 90s, 15m or 5d", b)
 	}
-	if whole < 0 {
-		return fmt.Errorf("%q is less than nothing", b)
-	}
-	*d = Duration(whole)
+	*d = Duration(whole + part)
 	return nil
 }
 
@@ -192,30 +153,13 @@ func (w When) unmet(category string, tags, paths []string) string {
 }
 
 func touches(patterns, paths []string) bool {
-	return slices.ContainsFunc(patterns, func(pattern string) bool {
-		return slices.ContainsFunc(paths, func(p string) bool {
-			return matches(strings.Split(pattern, "/"), strings.Split(p, "/"))
-		})
-	})
-}
-
-func matches(pattern, name []string) bool {
-	if len(pattern) == 0 {
-		return len(name) == 0
-	}
-	if pattern[0] == "**" {
-		for i := range len(name) + 1 {
-			if matches(pattern[1:], name[i:]) {
-				return true
-			}
+	for _, p := range patterns {
+		glob := strings.NewReplacer(`\*\*/`, `(.*/)?`, `\*\*`, `.*`, `\*`, `[^/]*`, `\?`, `[^/]`).Replace(regexp.QuoteMeta(p))
+		if slices.ContainsFunc(paths, regexp.MustCompile("^"+glob+"$").MatchString) {
+			return true
 		}
-		return false
 	}
-	if len(name) == 0 {
-		return false
-	}
-	ok, err := path.Match(pattern[0], name[0])
-	return err == nil && ok && matches(pattern[1:], name[1:])
+	return false
 }
 
 func (w Workflow) covers(r Route, step string) bool {

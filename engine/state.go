@@ -1,0 +1,385 @@
+package engine
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+const (
+	OpApplied   = "engine.applied"
+	OpCreated   = "engine.created"
+	OpDescribed = "engine.described"
+	OpRevised   = "engine.revised"
+	OpStarted   = "engine.started"
+	OpFinished  = "engine.finished"
+	OpLapsed    = "engine.lapsed"
+	OpSkipped   = "engine.skipped"
+	OpRequested = "engine.requested"
+	OpDeclined  = "engine.declined"
+	OpMoved     = "engine.moved"
+	OpStayed    = "engine.stayed"
+	OpAdopted   = "engine.adopted"
+)
+
+type Verdict string
+
+const (
+	Passed  Verdict = "passed"
+	Failed  Verdict = "failed"
+	Cannot  Verdict = "cannot"
+	Skipped Verdict = "skipped"
+)
+
+type Actor struct {
+	Name  string
+	Kind  string
+	Roles []string `json:",omitempty"`
+}
+
+func (a Actor) is(name string) bool { return a.Name == name || slices.Contains(a.Roles, name) }
+
+type Revision struct {
+	ID     string
+	Change string   `json:",omitempty"`
+	Paths  []string `json:",omitempty"`
+}
+
+func (r Revision) equal(o Revision) bool {
+	return r.ID == o.ID && r.Change == o.Change && slices.Equal(r.Paths, o.Paths)
+}
+
+type Applied struct {
+	Current string
+	Sets    map[string]*Set
+}
+
+func (a Applied) set(version string) *Set {
+	return cmp.Or(a.Sets[version], &Set{})
+}
+
+type State struct {
+	Items map[string]*Item
+	Order []string
+}
+
+type Item struct {
+	ID, Workflow, Version, Category string
+	Tags                            []string
+	Revision                        Revision
+
+	Step, Prior           string
+	Visit                 int
+	EnteredBy             uint64
+	Entered, Began, Since time.Time
+	Last                  Action
+
+	Tries, Failures    map[string]int
+	Open               map[string]Attempt
+	Results            map[string]Outcome
+	Work, Queued       *Outcome
+	Request            *Action
+	Sessions, Families []string
+
+	Stay, Queue, Task string
+	Ended             bool
+	Carries           []Carried
+}
+
+type Attempt struct {
+	Action
+	Started time.Time
+	Asked   bool
+}
+
+type Outcome struct {
+	Verdict               Verdict
+	Reason, Rule, Version string
+	Revision              Revision
+	Seq                   uint64
+}
+
+type Carried struct {
+	Item     string
+	Revision Revision
+}
+
+type Back struct{ Item, Reason string }
+
+type appliedEvent struct {
+	Version string
+	Set     *Set
+}
+
+type Created struct {
+	Workflow, Version, Queue, Category, Reason string    `json:",omitempty"`
+	Tags                                       []string  `json:",omitempty"`
+	Revision                                   Revision  `json:",omitzero"`
+	Carries                                    []Carried `json:",omitempty"`
+}
+
+type Report struct {
+	Verdict                 Verdict
+	Reason, Session, Family string `json:",omitempty"`
+	Back                    []Back `json:",omitempty"`
+}
+
+type Result struct {
+	Item           string `json:"-"`
+	Gate           string `json:",omitempty"`
+	Part           int    `json:",omitempty"`
+	Visit, Attempt int
+	Revision       string
+	After          *Revision `json:",omitempty"`
+	Report
+}
+
+func key(gate string, part int) string {
+	if gate == "" {
+		return ""
+	}
+	return gate + "#" + strconv.Itoa(part)
+}
+
+func Fold(events []ledger.Event) (Applied, State, error) {
+	f := newFolder()
+	for _, e := range events {
+		if err := f.follow(e); err != nil {
+			return Applied{}, State{}, err
+		}
+	}
+	return f.applied, f.state, nil
+}
+
+type folder struct {
+	applied Applied
+	state   State
+	head    ledger.Event
+}
+
+func newFolder() *folder {
+	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}}}
+}
+
+func (f *folder) follow(e ledger.Event) error {
+	if e.Sequence != f.head.Sequence+1 || e.Prev != f.head.Hash || !ledger.ValidKind(e.ActorKind) || e.Hash != ledger.HashOf(e) {
+		return fmt.Errorf("event %d does not follow event %d: the chain is broken", e.Sequence, f.head.Sequence)
+	}
+	if strings.HasPrefix(e.Operation, "engine.") {
+		err := f.fold(e)
+		if it := f.state.Items[e.Subject]; err == nil && it != nil {
+			if _, ok := f.applied.set(it.Version).Workflows[it.Workflow].Steps[it.Step]; !ok {
+				err = fmt.Errorf("the ledger does not hold step %s of %s that it is at", it.Step, it.Workflow)
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	f.head = e
+	return nil
+}
+
+func with[T any](e ledger.Event, do func(T)) error {
+	var v T
+	if err := json.Unmarshal([]byte(e.Evidence), &v); err != nil {
+		return err
+	}
+	do(v)
+	return nil
+}
+
+func (f *folder) fold(e ledger.Event) error {
+	at, err := time.Parse(time.RFC3339Nano, e.At)
+	if err != nil {
+		return err
+	}
+	switch e.Operation {
+	case OpApplied:
+		return with(e, func(v appliedEvent) {
+			f.applied.Current = v.Version
+			f.applied.Sets[v.Version] = v.Set
+		})
+	case OpCreated:
+		return with(e, func(v Created) { f.created(e, at, v) })
+	}
+	it := f.state.Items[e.Subject]
+	if it == nil {
+		return fmt.Errorf("there is no item %s", e.Subject)
+	}
+	it.Since = at
+	switch e.Operation {
+	case OpDescribed:
+		return with(e, func(v Created) {
+			it.Category, it.Tags = v.Category, v.Tags
+			it.changed(at)
+		})
+	case OpRevised:
+		return with(e, func(v Revision) { it.revise(v, at) })
+	case OpFinished:
+		return with(e, func(v Result) { f.finished(it, at, v) })
+	}
+	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted}, e.Operation) {
+		return errors.New("this version does not know the operation")
+	}
+	return with(e, func(v Action) {
+		v.seq, v.Item = e.Sequence, e.Subject
+		k := key(v.Gate, v.Part)
+		switch e.Operation {
+		case OpStarted:
+			it.Tries[k] = v.Attempt
+			it.Open[k] = Attempt{Action: v, Started: at}
+			if it.Began.IsZero() && it.Request == nil {
+				it.Began = at
+			}
+		case OpLapsed:
+			maps.DeleteFunc(it.Open, func(_ string, a Attempt) bool { return a.Worker == v.Worker })
+		case OpSkipped:
+			it.Results[k] = Outcome{Verdict: Skipped, Rule: v.Rule, Revision: it.Revision, Version: it.Version, Seq: v.seq}
+		case OpRequested:
+			it.Request = &v
+		case OpDeclined:
+			it.Request = nil
+		case OpMoved:
+			f.moved(it, at, v)
+		case OpStayed:
+			it.Stay = v.Reason
+			if v.Cause == "fail" {
+				it.Failures[it.Step]++
+			}
+		case OpAdopted:
+			f.leave(it)
+			it.Version, it.Failures = v.Onto, map[string]int{}
+			it.enter(v.To, v.seq, at)
+		}
+	})
+}
+
+func (f *folder) created(e ledger.Event, at time.Time, v Created) {
+	it := &Item{ID: e.Subject, Workflow: v.Workflow, Version: v.Version, Category: v.Category, Tags: v.Tags,
+		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries, Since: at,
+		Tries: map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}}
+	it.enter(e.Station, e.Sequence, at)
+	f.state.Items[it.ID] = it
+	f.state.Order = append(f.state.Order, it.ID)
+	for _, c := range v.Carries {
+		if story := f.state.Items[c.Item]; story != nil {
+			story.Task, story.Queued = it.ID, nil
+		}
+	}
+}
+
+func (it *Item) enter(step string, seq uint64, at time.Time) {
+	it.Step, it.EnteredBy, it.Entered, it.Began = step, seq, at, time.Time{}
+	it.Visit++
+	it.Open = map[string]Attempt{}
+	it.Work, it.Queued, it.Request, it.Stay = nil, nil, nil, ""
+}
+
+func (it *Item) held(worker string) bool {
+	return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), func(a Attempt) bool { return worker != "" && a.Worker == worker })
+}
+
+func (it *Item) changed(at time.Time) {
+	work := it.Work
+	if it.Stay != "" {
+		it.enter(it.Step, it.EnteredBy, at)
+		if work != nil && work.Verdict == Passed {
+			it.Work = work
+		}
+	}
+}
+
+func (it *Item) revise(r Revision, at time.Time) {
+	old := it.Revision
+	if it.Revision = r; r.ID != old.ID {
+		maps.DeleteFunc(it.Open, func(k string, _ Attempt) bool { return k != "" })
+		it.changed(at)
+	}
+}
+
+func (f *folder) finished(it *Item, at time.Time, v Result) {
+	k := key(v.Gate, v.Part)
+	open := it.Open[k]
+	if v.Session != "" && v.Gate == "" && !slices.Contains(it.Sessions, v.Session) {
+		it.Sessions = append(it.Sessions, v.Session)
+	}
+	if open.Kind == KindAsk && v.Verdict == Passed && !open.Asked {
+		open.Asked, open.Worker = true, ""
+		it.Open[k] = open
+		return
+	}
+	delete(it.Open, k)
+	if v.Gate != "" {
+		it.Results[k] = Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq}
+		return
+	}
+	if v.After != nil {
+		if v.After.ID != it.Revision.ID && v.Family != "" && !slices.Contains(it.Families, v.Family) {
+			it.Families = append(it.Families, v.Family)
+		}
+		it.revise(*v.After, at)
+	}
+	it.Work = &Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq}
+	for _, b := range v.Back {
+		f.release(it, b.Item, Failed, b.Reason, at)
+	}
+}
+
+func (f *folder) release(task *Item, id string, v Verdict, reason string, at time.Time) {
+	i := slices.IndexFunc(task.Carries, func(c Carried) bool { return c.Item == id })
+	story := f.state.Items[id]
+	if i < 0 || story == nil {
+		return
+	}
+	if v != "" {
+		story.Queued = &Outcome{Verdict: v, Reason: reason, Revision: task.Carries[i].Revision}
+	}
+	story.Task, story.Since = "", at
+	task.Carries = slices.Delete(slices.Clone(task.Carries), i, i+1)
+}
+
+func (f *folder) leave(it *Item) {
+	if task := f.state.Items[it.Task]; task != nil {
+		f.release(task, it.ID, "", "", it.Since)
+	}
+}
+
+func (f *folder) step(it *Item) Step {
+	return f.applied.set(it.Version).Workflows[it.Workflow].Steps[it.Step]
+}
+
+func (f *folder) moved(it *Item, at time.Time, v Action) {
+	f.leave(it)
+	was := f.step(it)
+	if v.Cause == "fail" || v.Cause == "hold" {
+		it.Failures[v.Step]++
+	}
+	if was.Park && len(v.Evidence) == 0 {
+		v.Evidence = it.Last.Evidence
+	}
+	it.Version, it.Last = v.Onto, v
+	it.enter(v.To, v.seq, at)
+	now := f.step(it)
+	if now.Park && !was.Park {
+		it.Prior = v.Step
+	}
+	if was.Park && !now.Park {
+		it.Prior, it.Failures = "", map[string]int{}
+	}
+	if it.Ended = now.End; !now.End {
+		return
+	}
+	verdict := map[string]Verdict{"pass": Passed, "fail": Failed}[now.Carried]
+	for _, c := range slices.Clone(it.Carries) {
+		f.release(it, c.Item, verdict, fmt.Sprintf("%s ended at %s", it.ID, v.To), at)
+	}
+}

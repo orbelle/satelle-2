@@ -1,0 +1,437 @@
+package engine
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+)
+
+type Kind string
+
+const (
+	KindCommand Kind = "command"
+	KindAgent   Kind = "agent"
+	KindCold    Kind = "cold"
+	KindPerson  Kind = "person"
+	KindAsk     Kind = "ask"
+	KindCheck   Kind = "check"
+	KindTask    Kind = "task"
+	KindOffer   Kind = "offer"
+	KindMove    Kind = "move"
+	KindSkip    Kind = "skip"
+	KindStay    Kind = "stay"
+	KindExpire  Kind = "expire"
+	KindDecline Kind = "decline"
+	KindWait    Kind = "wait"
+)
+
+type Action struct {
+	Kind                                       Kind       `json:",omitempty"`
+	Item                                       string     `json:"-"`
+	Workflow, Version, Source, Step            string     `json:",omitempty"`
+	Visit                                      int        `json:",omitempty"`
+	Revision                                   Revision   `json:",omitzero"`
+	Reason, Gate                               string     `json:",omitempty"`
+	Part, Attempt                              int        `json:",omitempty"`
+	Command, Agent, Skill, Person, Worker      string     `json:",omitempty"`
+	Writes, Commands                           []string   `json:",omitempty"`
+	OtherFamily                                bool       `json:",omitempty"`
+	Sessions, Families, Evidence               []string   `json:",omitempty"`
+	Carries                                    []Carried  `json:",omitempty"`
+	To, Onto, At, Cause, Rule, Queue, By, Role string     `json:",omitempty"`
+	Gates                                      [][]string `json:",omitempty"`
+	seq                                        uint64
+}
+
+func (a Action) begins() bool {
+	return slices.Contains([]Kind{KindCommand, KindAgent, KindCold, KindPerson, KindAsk}, a.Kind)
+}
+
+func Decide(applied Applied, state State, now time.Time) []Action {
+	d := decider{applied, state, now}
+	var due []Action
+	for _, id := range state.Order {
+		due = append(due, d.item(state.Items[id])...)
+	}
+	return append(due, d.queues()...)
+}
+
+type decider struct {
+	applied Applied
+	state   State
+	now     time.Time
+}
+
+type view struct {
+	decider
+	it   *Item
+	set  *Set
+	flow Workflow
+	step Step
+}
+
+func (d decider) view(it *Item) view {
+	set := d.applied.set(it.Version)
+	flow := set.Workflows[it.Workflow]
+	return view{d, it, set, flow, flow.Steps[it.Step]}
+}
+
+func (d decider) item(it *Item) []Action {
+	v := d.view(it)
+	switch {
+	case v.step.End:
+		return nil
+	case it.Request != nil:
+		return v.request()
+	case v.step.Park:
+		return v.wait("set aside from %s: %s", it.Prior, it.Last.Reason)
+	case it.Stay != "":
+		return v.wait("waits here until it changes: %s", it.Stay)
+	}
+	if reason := v.depends(); reason != "" {
+		return v.wait("%s", reason)
+	}
+	if rule := v.unmet(v.step.When); rule != "" && it.Began.IsZero() && it.Task == "" {
+		return v.move(v.step.Pass, "skip", "the step is skipped, "+rule, rule, nil)
+	}
+	began := it.Began
+	if began.IsZero() && !v.step.works() && (v.step.Queue != "" || len(v.step.Gates) == 0) {
+		began = it.Entered
+	}
+	if !began.IsZero() && v.over(v.step.Limit, began) {
+		return v.settle(Cannot, []string{fmt.Sprintf("the limit of %s at this step ran out", v.step.Limit)}, nil)
+	}
+	if it.Task != "" {
+		return v.wait("carried by %s", it.Task)
+	}
+	if q := it.Queued; q != nil && q.Revision.ID == it.Revision.ID {
+		return v.settle(q.Verdict, []string{q.Reason}, nil)
+	}
+	if open, ok := it.Open[""]; ok {
+		return v.wait("the step's work is under way, attempt %d", open.Attempt)
+	}
+	if it.Work == nil {
+		needs := [][]string{}
+		for _, g := range v.step.Needs {
+			needs = append(needs, []string{g})
+		}
+		if verdict, reasons, due := v.judge(needs, it.EnteredBy, false); verdict != Passed {
+			return v.settle(verdict, reasons, due)
+		}
+		if v.step.works() {
+			return []Action{v.do()}
+		}
+	} else if it.Work.Verdict != Passed {
+		return v.settle(it.Work.Verdict, []string{it.Work.Reason}, nil)
+	}
+	verdict, reasons, due := v.judge(v.step.Gates, it.EnteredBy, false)
+	if verdict == Passed && v.step.Queue != "" {
+		due = v.wait("waits in queue %s", v.step.Queue)
+		due[0].Queue = v.step.Queue
+		return due
+	}
+	return v.settle(verdict, reasons, due)
+}
+
+func (v view) unmet(w When) string { return w.unmet(v.it.Category, v.it.Tags, v.it.Revision.Paths) }
+
+func (d decider) over(limit Duration, since time.Time) bool {
+	return limit != 0 && !d.now.Before(since.Add(time.Duration(limit)))
+}
+
+func (v view) base(kind Kind, reason string) Action {
+	return Action{Kind: kind, Item: v.it.ID, Workflow: v.it.Workflow, Version: v.it.Version, Source: v.set.Source,
+		Step: v.it.Step, Visit: v.it.Visit, Revision: v.it.Revision, Reason: reason}
+}
+
+func (v view) wait(format string, args ...any) []Action {
+	return []Action{v.base(KindWait, fmt.Sprintf(format, args...))}
+}
+
+func (v view) move(to, cause, reason, rule string, evidence []string) []Action {
+	a := v.base(KindMove, reason)
+	a.To, a.Onto, a.Cause, a.Rule, a.Evidence = to, v.it.Version, cause, rule, evidence
+	return []Action{a}
+}
+
+func (v view) do() Action {
+	s := v.step
+	a := v.ask("", 0, Gate{Command: s.Command, Person: s.Person})
+	if s.Agent != "" {
+		a.Kind = KindAgent
+	}
+	a.Reason, a.Agent, a.Skill, a.Writes, a.Commands = "the step names it", s.Agent, s.Skill, s.Writes, s.Commands
+	return a
+}
+
+func (v view) settle(verdict Verdict, reasons []string, due []Action) []Action {
+	reason := strings.Join(reasons, "; ")
+	to, cause := v.step.Fail, "fail"
+	switch verdict {
+	case "":
+		return due
+	case Passed:
+		if v.step.Pass == "" {
+			return v.wait("the step passed and names no pass")
+		}
+		return v.move(v.step.Pass, "pass", cmp.Or(reason, "the step passed"), "", nil)
+	case Cannot:
+		to, cause = cmp.Or(v.step.Stuck, v.flow.Stuck), "stuck"
+	case Failed:
+		n := v.it.Failures[v.it.Step] + 1
+		if h := v.step.Hold; h != nil && n >= h.Rounds {
+			to, cause, reason = h.To, "hold", fmt.Sprintf("failure %d of the %d that hold allows: %s", n, h.Rounds, reason)
+		}
+	}
+	due = v.move(to, cause, reason, "", reasons)
+	if to == "" {
+		due[0].Kind = KindStay
+	}
+	return due
+}
+
+func (v view) judge(groups [][]string, since uint64, fresh bool) (Verdict, []string, []Action) {
+	reasons := []string{}
+	for _, group := range groups {
+		var due []Action
+		var failed, cannot []string
+		for _, name := range group {
+			verdict, reason, next := v.gate(name, since, fresh)
+			due = append(due, next...)
+			line := strings.TrimSuffix(fmt.Sprintf("%s %s: %s", name, verdict, reason), ": ")
+			switch verdict {
+			case Passed, Skipped:
+				reasons = append(reasons, line)
+			case Failed:
+				failed = append(failed, line)
+			case Cannot:
+				cannot = append(cannot, line)
+			}
+		}
+		switch {
+		case len(due) != 0:
+			return "", nil, due
+		case len(failed) != 0:
+			return Failed, append(failed, cannot...), nil
+		case len(cannot) != 0:
+			return Cannot, cannot, nil
+		}
+	}
+	return Passed, reasons, nil
+}
+
+func (v view) gate(name string, since uint64, fresh bool) (Verdict, string, []Action) {
+	g := v.set.Gates[name]
+	if rule := v.unmet(g.When); rule != "" {
+		if r, ok := v.it.Results[key(name, 0)]; ok && r.Verdict == Skipped && r.Rule == rule && r.Revision.ID == v.it.Revision.ID {
+			return Skipped, rule, nil
+		}
+		a := v.base(KindSkip, "the gate is skipped, "+rule)
+		a.Gate, a.Rule = name, rule
+		return "", "", []Action{a}
+	}
+	if v.it.Revision.ID == "" {
+		return "", "", v.wait("gate %s has no revision to judge", name)
+	}
+	parts := max(1, len(g.Agents))
+	var due []Action
+	var reasons []string
+	count := map[Verdict]int{}
+	for part := range parts {
+		k := key(name, part)
+		if open, ok := v.it.Open[k]; ok {
+			due = append(due, v.pending(name, part, g, open))
+			continue
+		}
+		r, ok := v.it.Results[k]
+		if !ok || !v.stands(name, g, r, since, fresh) {
+			due = append(due, v.ask(name, part, g))
+			continue
+		}
+		if count[r.Verdict]++; r.Verdict != Passed {
+			reasons = append(reasons, r.Reason)
+		}
+	}
+	if len(due) != 0 {
+		return "", "", due
+	}
+	need := cmp.Or(map[string]int{"any": 1, "majority": parts/2 + 1}[g.Combine], parts)
+	switch reason := strings.Join(reasons, "; "); {
+	case count[Passed] >= need:
+		return Passed, "", nil
+	case count[Passed]+count[Cannot] >= need:
+		return Cannot, reason, nil
+	default:
+		return Failed, reason, nil
+	}
+}
+
+func (v view) stands(name string, g Gate, r Outcome, since uint64, fresh bool) bool {
+	if r.Verdict == Skipped || fresh && r.Seq <= since {
+		return false
+	}
+	if r.Verdict != Passed {
+		return r.Seq > since && r.Revision.ID == v.it.Revision.ID
+	}
+	if !reflect.DeepEqual(v.applied.set(r.Version).Gates[name], g) {
+		return false
+	}
+	return r.Revision.ID == v.it.Revision.ID || g.Carry && r.Revision.Change != "" && r.Revision.Change == v.it.Revision.Change
+}
+
+func (v view) ask(name string, part int, g Gate) Action {
+	a := v.base(KindCommand, "gate "+name+" has no result that stands for this revision")
+	a.Gate, a.Part = name, part
+	switch {
+	case g.Review != "":
+		a.Kind, a.Agent, a.Skill, a.OtherFamily = KindCold, g.Agents[part], g.Review, g.OtherFamily
+		a.Sessions, a.Families = v.it.Sessions, v.it.Families
+	case g.Person != "":
+		a.Kind, a.Person = KindPerson, g.Person
+	case g.Ask != "":
+		a.Kind, a.Command = KindAsk, g.Ask
+	default:
+		a.Command = g.Command
+	}
+	a.Attempt = v.it.Tries[key(name, part)] + 1
+	a.Evidence, a.Carries = v.it.Last.Evidence, v.it.Carries
+	return a
+}
+
+func (v view) pending(name string, part int, g Gate, open Attempt) Action {
+	a := v.base(KindWait, fmt.Sprintf("gate %s is under way, attempt %d", name, open.Attempt))
+	if v.over(g.Limit, open.Started) {
+		a = v.base(KindExpire, fmt.Sprintf("the limit of %s ran out", g.Limit))
+	} else if open.Asked {
+		a = v.base(KindCheck, "gate "+name+" has been asked and not answered")
+		a.Command = g.Answer
+	}
+	a.Gate, a.Part, a.Attempt, a.Person = name, part, open.Attempt, g.Person
+	return a
+}
+
+func (v view) request() []Action {
+	r := v.it.Request
+	verdict, reasons, due := v.judge(r.Gates, r.seq, true)
+	if verdict == "" {
+		return due
+	}
+	why := strings.Join(reasons, "; ")
+	if verdict == Passed {
+		to, onto, err := v.target(r.To, r.At)
+		if err == nil {
+			due = v.move(to, "request", r.Reason, "", reasons)
+			due[0].Onto, due[0].By, due[0].Role = onto, r.By, r.Role
+			return due
+		}
+		why = err.Error()
+	}
+	due = v.move(r.To, "", why, "", nil)
+	due[0].Kind = KindDecline
+	return due
+}
+
+func (v view) target(to, step string) (string, string, error) {
+	if to == Prior {
+		to = v.it.Prior
+	} else if s := v.flow.Steps[to]; !v.step.Park || s.End || s.Park {
+		return to, v.it.Version, nil
+	}
+	return v.resume(to, step)
+}
+
+func (v view) resume(to, step string) (string, string, error) {
+	flow, ok := v.applied.set(v.applied.Current).Workflows[v.it.Workflow]
+	if !ok {
+		return "", "", refuse("the applied workflows no longer hold %s", v.it.Workflow)
+	}
+	has := func(name string) bool {
+		s, ok := flow.Steps[name]
+		return ok && !s.End && !s.Park
+	}
+	switch {
+	case has(to) && step != "" && step != to:
+		return "", "", refuse("it goes on at %s, which the applied workflow still has", to)
+	case !has(to) && step == "":
+		return "", "", refuse("the applied workflow has no step %s to go on at, so name the step to use", to)
+	case !has(to) && !has(step):
+		return "", "", refuse("the applied workflow has no step %s to work at", step)
+	}
+	return cmp.Or(step, to), v.applied.Current, nil
+}
+
+func (v view) depends() string {
+	d := v.set.Depends
+	if d.Tag == "" || v.it.Step != v.flow.Start || !v.it.Began.IsZero() {
+		return ""
+	}
+	for _, tag := range v.it.Tags {
+		id, ok := strings.CutPrefix(tag, d.Tag+":")
+		if !ok {
+			continue
+		}
+		other := v.state.Items[id]
+		if other == nil {
+			return fmt.Sprintf("waits for %s, which is not in the ledger", id)
+		}
+		if !other.Ended || !slices.Contains(d.MetBy, other.Step) {
+			return fmt.Sprintf("waits for %s, which is at %s", id, other.Step)
+		}
+	}
+	return ""
+}
+
+func (d decider) queues() (due []Action) {
+	waiting := map[string][]*Item{}
+	for _, id := range d.state.Order {
+		it := d.state.Items[id]
+		if next := d.item(it); len(next) == 1 && next[0].Queue != "" {
+			waiting[next[0].Queue] = append(waiting[next[0].Queue], it)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(waiting)) {
+		slices.SortStableFunc(waiting[name], func(a, b *Item) int { return a.Since.Compare(b.Since) })
+		version := d.applied.Current
+		if _, ok := d.applied.set(version).Queues[name]; !ok {
+			version = waiting[name][0].Version
+		}
+		due = append(due, d.queue(name, version, waiting[name]))
+	}
+	return due
+}
+
+func (d decider) queue(name, version string, waiting []*Item) Action {
+	set := d.applied.set(version)
+	q := set.Queues[name]
+	a := Action{Kind: KindWait, Queue: name, Workflow: q.Workflow, Version: version, Source: set.Source, Step: set.Workflows[q.Workflow].Start}
+	running := 0
+	for _, it := range d.state.Items {
+		if it.Queue == name && !it.Ended {
+			running++
+		}
+	}
+	full := q.Max != 0 && len(waiting) >= q.Max
+	switch holds := fmt.Sprintf("queue %s holds %d and ", name, len(waiting)); {
+	case q.AtOnce != 0 && running >= q.AtOnce:
+		a.Reason = holds + fmt.Sprintf("has %d of %d tasks open", running, q.AtOnce)
+	case len(waiting) < q.Min:
+		a.Reason = holds + fmt.Sprintf("starts with %d", q.Min)
+	case q.Start != "auto":
+		a.Kind, a.Person, a.Reason = KindOffer, q.Start, holds+"waits to be started by "+q.Start
+	case !full && !d.over(q.Wait, waiting[0].Since) && q.Wait != 0:
+		a.Reason = holds + fmt.Sprintf("waits up to %s for more", q.Wait)
+	default:
+		a.Kind, a.Reason = KindTask, holds+"is ready"
+	}
+	if full {
+		waiting = waiting[:q.Max]
+	}
+	for _, it := range waiting {
+		a.Carries = append(a.Carries, Carried{it.ID, Revision{ID: it.Revision.ID, Change: it.Revision.Change}})
+	}
+	return a
+}

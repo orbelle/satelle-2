@@ -4,21 +4,23 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 )
 
 type file struct {
-	Name      string
-	Start     string
-	Stuck     string
-	Steps     map[string]stepFile
-	Route     []routeFile
+	Name, Start, Stuck string
+	Steps              map[string]struct {
+		Step
+		Gates []any
+	}
+	Route []struct {
+		Route
+		Gates []any
+	}
 	Gates     map[string]Gate
 	Queues    map[string]Queue
 	Workflows *Rules
@@ -26,22 +28,9 @@ type file struct {
 	Groups    []Group
 }
 
-type stepFile struct {
-	Step
-	Gates []any
-}
-
-type routeFile struct {
-	Route
-	Gates []any
-}
-
 func Load(dir string) (*Set, error) {
 	names, err := filepath.Glob(filepath.Join(dir, "*.toml"))
-	if err != nil {
-		return nil, err
-	}
-	if len(names) == 0 {
+	if err != nil || len(names) == 0 {
 		return nil, fmt.Errorf("%s holds no TOML files", dir)
 	}
 	set := &Set{Workflows: map[string]Workflow{}, Gates: map[string]Gate{}, Queues: map[string]Queue{}}
@@ -63,58 +52,44 @@ func (s *Set) add(name string, from map[string]string) error {
 	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&f); err != nil {
 		var strict *toml.StrictMissingError
 		if errors.As(err, &strict) {
-			var keys []string
-			for _, e := range strict.Errors {
-				line, _ := e.Position()
-				keys = append(keys, fmt.Sprintf("%s on line %d", strings.Join(e.Key(), "."), line))
-			}
-			return fmt.Errorf("unknown key %s", strings.Join(keys, ", "))
+			line, _ := strict.Errors[0].Position()
+			return fmt.Errorf("unknown key %s on line %d", strings.Join(strict.Errors[0].Key(), "."), line)
 		}
 		return err
 	}
-	once := func(what string) error {
-		if first, ok := from[what]; ok {
-			return fmt.Errorf("%s is already written in %s", what, first)
+	var twice error
+	once := func(what string) {
+		if first, ok := from[what]; ok && twice == nil {
+			twice = fmt.Errorf("%s is already written in %s", what, first)
 		}
 		from[what] = filepath.Base(name)
-		return nil
 	}
 	if f.Name != "" {
-		if err := once("workflow " + f.Name); err != nil {
-			return err
-		}
+		once("workflow " + f.Name)
 		if s.Workflows[f.Name], err = f.workflow(); err != nil {
 			return err
 		}
 	} else if f.Start != "" || f.Stuck != "" || len(f.Steps) != 0 || len(f.Route) != 0 {
 		return errors.New("it describes a workflow and gives it no name")
 	}
-	for _, k := range slices.Sorted(maps.Keys(f.Gates)) {
-		if err := once("gate " + k); err != nil {
-			return err
-		}
-		s.Gates[k] = f.Gates[k]
+	for k, g := range f.Gates {
+		once("gate " + k)
+		s.Gates[k] = g
 	}
-	for _, k := range slices.Sorted(maps.Keys(f.Queues)) {
-		if err := once("queue " + k); err != nil {
-			return err
-		}
-		s.Queues[k] = f.Queues[k]
+	for k, q := range f.Queues {
+		once("queue " + k)
+		s.Queues[k] = q
 	}
 	if f.Workflows != nil {
-		if err := once("table workflows"); err != nil {
-			return err
-		}
+		once("table workflows")
 		s.Rules = *f.Workflows
 	}
 	if f.Depends != nil {
-		if err := once("table depends"); err != nil {
-			return err
-		}
+		once("table depends")
 		s.Depends = *f.Depends
 	}
 	s.Groups = append(s.Groups, f.Groups...)
-	return nil
+	return twice
 }
 
 func (f file) workflow() (Workflow, error) {

@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+. "$(dirname "$0")/common.sh"
+: > candidate.next
+for item in $SATELLE_CARRIES; do
+	echo "== $item" >> candidate.next
+	cat "$WORLD/items/$item/change.txt" >> candidate.next
+done
+mv candidate.next candidate.txt

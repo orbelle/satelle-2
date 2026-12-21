@@ -1,0 +1,308 @@
+package engine
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+)
+
+type Runner interface {
+	Run(ctx context.Context, a Action) Report
+}
+
+type Revisions interface {
+	Revision(ctx context.Context, item string) (Revision, error)
+}
+
+const cannotExit = 75
+
+type Commands struct {
+	Scripts func(source string) string
+	Work    func(item string) string
+	Env     []string
+}
+
+func (c Commands) Run(ctx context.Context, a Action) Report {
+	scratch, err := os.MkdirTemp("", "satelle-")
+	if err != nil {
+		return Report{Verdict: Cannot, Reason: err.Error()}
+	}
+	defer os.RemoveAll(scratch)
+	back := filepath.Join(scratch, "back")
+	out, err := os.Create(filepath.Join(scratch, "out"))
+	if err != nil {
+		return Report{Verdict: Cannot, Reason: err.Error()}
+	}
+	defer out.Close()
+	var carries []string
+	for _, item := range a.Carries {
+		carries = append(carries, item.Item)
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(c.Scripts(a.Source), a.Command))
+	cmd.Dir = c.Work(a.Item)
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.Env = append(append(os.Environ(), c.Env...), "SATELLE_ITEM="+a.Item, "SATELLE_WORKFLOW="+a.Workflow, "SATELLE_VERSION="+a.Version,
+		"SATELLE_STEP="+a.Step, "SATELLE_GATE="+a.Gate, fmt.Sprintf("SATELLE_ATTEMPT=%d", a.Attempt), "SATELLE_REVISION="+a.Revision.ID,
+		"SATELLE_CARRIES="+strings.Join(carries, " "), "SATELLE_SEND_BACK="+back)
+	err = cmd.Run()
+	if cmd.ProcessState == nil {
+		return Report{Verdict: Cannot, Reason: err.Error()}
+	}
+	output, _ := os.ReadFile(out.Name())
+	lines := strings.Split(strings.TrimSpace(strings.ToValidUTF8(string(output), "?")), "\n")
+	verdict := cmp.Or(map[int]Verdict{0: Passed, cannotExit: Cannot}[cmd.ProcessState.ExitCode()], Failed)
+	r := Report{Verdict: verdict, Reason: strings.TrimSpace(lines[len(lines)-1])}
+	if err != nil {
+		r.Reason = cmp.Or(r.Reason, a.Command+": "+err.Error())
+	}
+	data, err := os.ReadFile(back)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return Report{Verdict: Cannot, Reason: err.Error()}
+	}
+	for text := range strings.Lines(string(data)) {
+		item, reason, _ := strings.Cut(strings.TrimSpace(text), " ")
+		if item != "" {
+			r.Back = append(r.Back, Back{item, cmp.Or(reason, r.Reason)})
+		}
+	}
+	return r
+}
+
+func (a Action) result(r Report) Result {
+	return Result{Item: a.Item, Visit: a.Visit, Gate: a.Gate, Part: a.Part, Attempt: a.Attempt, Revision: a.Revision.ID, Report: r}
+}
+
+func (a Action) Answer(v Verdict, reason string) Result {
+	return a.result(Report{Verdict: v, Reason: reason})
+}
+
+type Loop struct {
+	Book      *Book
+	By        Actor
+	Worker    string
+	Runners   map[Kind]Runner
+	Revisions Revisions
+	NewID     func() (string, error)
+	Every     time.Duration
+	Take      func(Action) bool
+	Tell      func(string)
+}
+
+type job struct {
+	action Action
+	report Report
+	cancel context.CancelFunc
+}
+
+type session struct {
+	*Loop
+	running map[string]job
+	checked map[string]bool
+	done    chan job
+}
+
+func (l *Loop) Run(ctx context.Context) error {
+	for {
+		if err := l.Settle(ctx); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(l.Every):
+		}
+	}
+}
+
+func (l *Loop) Settle(ctx context.Context) error {
+	if l.Every <= 0 {
+		return errors.New("the loop is not told how often to look again")
+	}
+	for _, id := range l.live(func(it *Item) bool { return it.held(l.Worker) }) {
+		if err := l.told(l.Book.Lapse(id, l.Worker, "the worker stopped before it was finished", l.By)); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	s := &session{l, map[string]job{}, map[string]bool{}, make(chan job)}
+	defer func() {
+		cancel()
+		for range s.running {
+			<-s.done
+		}
+	}()
+	again := time.NewTicker(l.Every)
+	defer again.Stop()
+	for {
+		if err := s.observe(ctx); err != nil {
+			return err
+		}
+		changed, err := s.round(ctx)
+		if err != nil {
+			return err
+		}
+		if changed {
+			continue
+		}
+		if len(s.running) == 0 {
+			return ctx.Err()
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case d := <-s.done:
+			if err := s.finish(ctx, d); err != nil {
+				return err
+			}
+		case <-again.C:
+			for _, j := range s.running {
+				if j.action.Kind != KindCheck {
+					clear(s.checked)
+				}
+			}
+		}
+	}
+}
+
+func (l *Loop) told(err error) error {
+	var r Refusal
+	if errors.As(err, &r) {
+		if l.Tell != nil {
+			l.Tell(r.Error())
+		}
+		return nil
+	}
+	return err
+}
+
+func (l *Loop) live(want func(*Item) bool) (ids []string) {
+	l.Book.View(func(_ Applied, state State) {
+		ids = slices.DeleteFunc(slices.Clone(state.Order), func(id string) bool { return !want(state.Items[id]) })
+	})
+	return ids
+}
+
+func (s *session) observe(ctx context.Context) error {
+	known := map[string]Revision{}
+	for _, id := range s.live(func(it *Item) bool {
+		_, working := it.Open[""]
+		known[it.ID] = it.Revision
+		return !working && !it.Ended
+	}) {
+		r, err := s.Revisions.Revision(ctx, id)
+		if err != nil {
+			err = refuse("the revision of %s cannot be read: %v", id, err)
+		} else if !r.equal(known[id]) {
+			err = s.Book.Revise(id, r, s.By)
+		}
+		if err := s.told(err); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *session) round(ctx context.Context) (bool, error) {
+	due, err := s.Book.Due()
+	if err != nil {
+		return false, err
+	}
+	changed := false
+	for _, a := range due {
+		switch {
+		case a.Kind == KindWait || a.Kind == KindOffer:
+			continue
+		case a.Kind == KindCheck:
+			if _, busy := s.running[a.id()]; !busy && !s.checked[a.id()] {
+				s.checked[a.id()] = true
+				s.start(ctx, a)
+			}
+			continue
+		case a.begins() && a.Kind != KindPerson && s.Take != nil && !s.Take(a):
+			continue
+		case a.Kind == KindTask:
+			if a.Item, err = s.NewID(); err != nil {
+				return changed, err
+			}
+		}
+		if err := s.Book.Do(a, s.By, s.Worker); err != nil {
+			if err = s.told(err); err != nil {
+				return changed, err
+			}
+		} else if changed = true; a.begins() && a.Kind != KindPerson {
+			s.start(ctx, a)
+		}
+	}
+	for _, r := range s.running {
+		if !s.current(r.action) {
+			r.cancel()
+		}
+	}
+	return changed, nil
+}
+
+func (a Action) id() string {
+	return fmt.Sprintf("%s %s %d %s", a.Item, key(a.Gate, a.Part), a.Attempt, a.Kind)
+}
+
+func (s *session) current(a Action) bool {
+	return len(s.live(func(it *Item) bool {
+		open, ok := it.Open[key(a.Gate, a.Part)]
+		return it.ID == a.Item && ok && it.Visit == a.Visit && open.Attempt == a.Attempt
+	})) == 1
+}
+
+func (s *session) start(ctx context.Context, a Action) {
+	ctx, cancel := context.WithCancel(ctx)
+	j := job{a, Report{Verdict: Cannot, Reason: fmt.Sprintf("nothing here can run the %s", a.Kind)}, cancel}
+	s.running[a.id()] = j
+	go func() {
+		if r := s.Runners[a.Kind]; r != nil {
+			j.report = r.Run(ctx, a)
+		}
+		s.done <- j
+	}()
+}
+
+func (s *session) finish(ctx context.Context, d job) error {
+	a := d.action
+	d.cancel()
+	delete(s.running, a.id())
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !s.current(a) {
+		return s.told(refuse("the result of attempt %d for %s came too late to count", a.Attempt, a.Item))
+	}
+	if a.Kind == KindCheck && d.report.Verdict == Cannot {
+		return nil
+	}
+	now, err := s.Revisions.Revision(ctx, a.Item)
+	if err != nil {
+		d.report = Report{Verdict: Cannot, Reason: "the revision cannot be read: " + err.Error(), Session: d.report.Session}
+	}
+	r := a.result(d.report)
+	if err == nil && a.Gate == "" {
+		r.After = &now
+	}
+	if err == nil && a.Gate != "" && now.ID != a.Revision.ID {
+		err = s.Book.Revise(a.Item, now, s.By)
+	} else {
+		err = s.Book.Finish(r, s.By)
+	}
+	var refused Refusal
+	if errors.As(err, &refused) && s.current(a) {
+		err = s.Book.Finish(a.Answer(Cannot, refused.Error()), s.By)
+	}
+	return s.told(err)
+}

@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+. "$(dirname "$0")/common.sh"
+! grep -q integration-fault candidate.txt || { echo "the integration tests fail"; exit 1; }

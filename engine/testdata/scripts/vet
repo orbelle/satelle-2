@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+. "$(dirname "$0")/common.sh"
+! grep -q TODO change.txt || { echo "change.txt still has a TODO"; exit 1; }

@@ -107,8 +107,8 @@ func TestCheckPassesTheFourWorkflowsWithNothingToReport(t *testing.T) {
 
 func TestCheckRefusesWhatCannotRun(t *testing.T) {
 	for _, c := range []struct{ file, old, new, want string }{
-		{"delivery.toml", `pass = "plan"`, `pass = "nowhere"`, `pass names "nowhere"`},
-		{"delivery.toml", `to = "blocked" }`, `to = "nowhere" }`, `hold names "nowhere"`},
+		{"delivery.toml", `pass = "plan"`, `pass = "nowhere"`, `names step "nowhere"`},
+		{"delivery.toml", `to = "blocked" }`, `to = "nowhere" }`, `names step "nowhere"`},
 		{"delivery.toml", `gates = ["unit"]`, `gates = ["units"]`, `names gate "units"`},
 		{"delivery.toml", `needs = ["unit", "review"]`, `needs = ["reviews"]`, `names gate "reviews"`},
 		{"delivery.toml", `queue = "release"`, `queue = "ship"`, `queue "ship" does not exist`},
@@ -120,7 +120,7 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 		{"release.toml", "end = true\ncarried = \"queue\"", "end = true", "does not say what becomes of the items carried"},
 		{"release.toml", `carried = "queue"`, `carried = "lost"`, `carried is "lost"`},
 		{"factory.toml", `workflow = "release"`, `workflow = "ship"`, `workflow "ship" does not exist`},
-		{"factory.toml", `agents = ["reviewer"]`, `agents = ["reviewer", "second"]`, "does not say how they combine"},
+		{"factory.toml", `agents = ["reviewer"]`, `agents = ["reviewer", "second"]`, "does not say how its agents combine"},
 		{"factory.toml", `met_by = ["done"]`, `met_by = ["code"]`, "not an end of any workflow"},
 		{"factory.toml", `default = "delivery"`, `default = "none"`, `names workflow "none"`},
 		{"factory.toml", `steps = ["code"`, `steps = ["cod"`, `names step "cod"`},

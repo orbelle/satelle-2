@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+. "$(dirname "$0")/common.sh"
+found=
+for item in $SATELLE_CARRIES; do
+	if grep -q integration-fault "$WORLD/items/$item/change.txt"; then
+		echo "$item its change breaks the integration tests" >> "$SATELLE_SEND_BACK"
+		found=yes
+	fi
+done
+test -n "$found" || { echo "no story is proved at fault"; exit 1; }
