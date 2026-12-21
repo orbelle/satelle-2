@@ -372,7 +372,13 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	}
 	expiries := ExpiriesOf(store)
 	var rows Expiries
-	if expiries != nil {
+	if fresh, ok := expiries.(FreshExpiries); ok {
+		// Under the writer lock: the rows as they are, not a cached copy
+		// another machine's renewal may have outdated.
+		if rows, err = fresh.LoadExpiriesNow(); err != nil {
+			return nil, err
+		}
+	} else if expiries != nil {
 		if rows, err = expiries.LoadExpiries(); err != nil {
 			return nil, err
 		}

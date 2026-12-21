@@ -33,6 +33,7 @@ var keptInMemory = map[string]string{
 	"ledgerpg.Store.lastWrite":    "the bytes of state this process's last commit wrote, read by the cost gate's test and never read to decide",
 	"ledgerpg.Store.commits":      "this process's count of commits toward its next sampled whole-state audit; a new process starts the count again",
 	"ledgerpg.Store.mismatches":   "this process's count of commits its whole-state audit refused, reported as a metric and never read to decide",
+	"ledgerpg.Store.only":         "set once at start when the database holds no factory yet: the genesis then refuses a database another machine has given its factory (sto_c1a132a7); configuration, not state",
 	"server.timedLedger.counted":  "the store's audit mismatches already added to the metric's counter, so each is counted once; never read to decide",
 	"metrics.Metrics.mismatches":  "this process's own count of commits the ledger's audit refused, reported by its metrics endpoint and never read to decide",
 	"ledgerpg.stateSizes.mu":      "the sizes of the header and item rows this process last loaded or wrote, for the state-bytes metric, replaced on the next load",

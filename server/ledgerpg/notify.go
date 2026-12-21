@@ -40,8 +40,7 @@ func (l *Listener) Close() {
 }
 
 // Changed returns a channel closed at the next notice of an append to
-// factory ("": to any factory), or when the listener's connection drops or
-// listens anew. Take it
+// factory, or when the listener's connection drops or listens anew. Take it
 // before reading the store, so that an append between the read and the wait
 // is not missed.
 func (l *Listener) Changed(factory string) <-chan struct{} {
@@ -139,8 +138,19 @@ func (l *Listener) listen(ctx context.Context) (bool, error) {
 		if err != nil {
 			return true, err
 		}
-		factory, _, _ := strings.Cut(n.Payload, " ")
+		factory, rest, _ := strings.Cut(n.Payload, " ")
 		l.wake(factory)
-		l.wake("")
+		if strings.HasPrefix(rest, "1 ") {
+			l.wake(created)
+		}
 	}
 }
+
+// created is the waiters' key for a factory's first append.
+const created = "\x00created"
+
+// Created returns a channel closed at the next notice of a factory's first
+// append (an init, or a seed replacing a blank factory), or when the
+// listener's connection drops or listens anew: a machine then adopts or
+// rebinds to the factory another machine created (sto_c1a132a7).
+func (l *Listener) Created() <-chan struct{} { return l.Changed(created) }

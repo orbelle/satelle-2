@@ -34,6 +34,14 @@ type ExpiryKeeper interface {
 	ExpiryStore() ExpiryStore
 }
 
+// FreshExpiries is an expiry store whose LoadExpiries may serve a copy
+// cached for reads; LoadExpiriesNow reads the rows themselves, as a command
+// does under the factory's writer lock (sto_c1a132a7): a lease renewed
+// through another machine is never folded as lapsed.
+type FreshExpiries interface {
+	LoadExpiriesNow() (Expiries, error)
+}
+
 func ExpiriesOf(store LedgerStore) ExpiryStore {
 	if k, ok := store.(ExpiryKeeper); ok {
 		return k.ExpiryStore()

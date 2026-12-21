@@ -463,3 +463,63 @@ func TestTwoHubsAdoptAFactoryTheOtherCreated(t *testing.T) {
 		t.Fatalf("the first hub serves %+v, the second committed at %+v", snap.Position, rep.Position)
 	}
 }
+
+// A seed that replaces the blank factory through one machine is served by
+// every other machine without a restart: each rebinds to the seeded factory
+// on the notice of its first append, and drops what it cached of the
+// archived one (sto_c1a132a7).
+func TestTwoHubsServeTheSeedTheOtherTook(t *testing.T) {
+	u := pgtest.Schema(t)
+	e := newEnv(t, emptyVolume(t), withDatabase(u))
+	m1 := e.srv
+	t.Cleanup(func() { m1.Close() })
+	token, blank := blankHub(t, e)
+	other := emptyVolume(t)
+	m2, err := e.start(withDatabase(u, func(c *server.Config) { c.Data = other }))
+	if err != nil {
+		t.Fatalf("a second hub on the blank factory: %v\n%s", err, e.logs.String())
+	}
+	t.Cleanup(func() { m2.Close() })
+	m2.Store.Now, m2.SignIn.Now = m1.Store.Now, m1.SignIn.Now
+	t2 := httptest.NewServer(m2)
+	t.Cleanup(t2.Close)
+	c2, err := hub.NewClient(t2.URL, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap, err := c2.Snapshot(t.Context()); err != nil || snap.Position != blank {
+		t.Fatalf("the second hub serves %+v before the seed, want the blank %+v: %v", snap.Position, blank, err)
+	}
+	local, backup := localLedger(t)
+	out, err := e.client(token).SeedWith(t.Context(), local, "bob", hub.SeedOptions{SignIn: true, ReplaceBlank: true, Backup: backup})
+	if err != nil {
+		t.Fatalf("replace-blank through the first hub: %v\n%s", err, e.logs.String())
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	var snap hub.Reply
+	for {
+		snap, err = c2.Snapshot(t.Context())
+		if err == nil && snap.Position == out.Hosted || time.Now().After(deadline) {
+			break
+		}
+		// A poll: the second hub rebinds on the notice of the seeded
+		// factory's first append, which arrives asynchronously.
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err != nil || snap.Position != out.Hosted {
+		t.Fatalf("the second hub serves %+v after the seed through the first, want %+v without a restart: %v\n%s", snap.Position, out.Hosted, err, e.logs.String())
+	}
+	if m2.Ledger.ID() != out.Seeded.Hub {
+		t.Fatalf("the second hub's store is bound to %s, want %s", m2.Ledger.ID(), out.Seeded.Hub)
+	}
+	rep, err := c2.Command(t.Context(), addPrincipal("after-seed"))
+	if err != nil {
+		t.Fatalf("a command on the second hub after the seed: %v\n%s", err, e.logs.String())
+	}
+	if rep.Position.Hub != out.Seeded.Hub || rep.Position.Head.Seq != out.Hosted.Head.Seq+1 {
+		t.Fatalf("the second hub committed at %+v, want the next event of %+v", rep.Position, out.Hosted)
+	}
+	if first, err := e.client(token).Snapshot(t.Context()); err != nil || first.Position != rep.Position {
+		t.Fatalf("the first hub serves %+v, the second committed at %+v: %v", first.Position, rep.Position, err)
+	}
+}

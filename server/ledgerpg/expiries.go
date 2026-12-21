@@ -43,6 +43,22 @@ func (s *Store) LoadExpiries() (factory.Expiries, error) {
 	return x, nil
 }
 
+// LoadExpiriesNow reads the expiry rows themselves, never the cache
+// (factory.FreshExpiries): a command reads them under the factory's writer
+// lock, so a renewal through another machine is never hidden from it by a
+// copy this machine cached (sto_c1a132a7, Fable M1). It refreshes the cache
+// that reads outside a command use.
+func (s *Store) LoadExpiriesNow() (factory.Expiries, error) {
+	x, err := s.queryExpiries()
+	if err != nil {
+		return nil, err
+	}
+	s.expiries.mu.Lock()
+	defer s.expiries.mu.Unlock()
+	s.expiries.rows, s.expiries.at = x, time.Now()
+	return x, nil
+}
+
 func (s *Store) remember(rows []factory.Expiry) {
 	s.expiries.mu.Lock()
 	defer s.expiries.mu.Unlock()

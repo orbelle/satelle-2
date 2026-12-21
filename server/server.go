@@ -499,6 +499,9 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 			id = factories[0].ID
 		}
 		pgStore = ledgerDB.Store(id)
+		if id == "" {
+			pgStore.OnlyFactory()
+		}
 		listener = ledgerDB.Listen()
 		srv.closers = append(srv.closers, listener.Close)
 		f = &factory.Factory{Store: factory.NewCachedLedger(&timedLedger{Store: pgStore, metrics: measured}), Dir: filepath.Join(cfg.Data, HostedDir)}
@@ -611,6 +614,11 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 			hosted := f
 			claim.InStore(hosted, func(name, owner string) (hub.Position, error) {
 				if _, err := factory.InitOwnedIn(hosted.Store, name, factory.Owner{Name: owner}); err != nil {
+					if errors.Is(err, ledgerpg.ErrFactoryExists) {
+						// Another machine initialised the database first: this
+						// one serves its factory from the next request.
+						_, _ = pgStore.Adopt()
+					}
 					return hub.Position{}, fmt.Errorf("init: %w", err)
 				}
 				s, err := hosted.Snapshot()
@@ -632,19 +640,10 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 				}
 				return ok, err
 			})
-			stop := make(chan struct{})
-			srv.closers = append(srv.closers, func() { close(stop) })
-			go func() {
-				for !claim.TryAdopt() {
-					select {
-					case <-stop:
-						return
-					case <-listener.Changed(""):
-					case <-time.After(5 * time.Second):
-					}
-				}
-			}()
 		}
+	}
+	if pgStore != nil {
+		follow(pgStore, f, claim, listener, logger, srv)
 	}
 	var v1 http.Handler = h
 	if claim != nil {
@@ -654,6 +653,42 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	pages.cmd.Factory = f
 	srv.Factory, srv.Claim, srv.Ledger = f, claim, pgStore
 	return &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn, stateless: stateless}, nil
+}
+
+// follow keeps the machine on the database's one live factory as other
+// machines change it (sto_c1a132a7): while it awaits its owner, it adopts
+// the factory another machine creates; once it serves one, it rebinds to
+// the factory a seed replaced it with through another machine, dropping
+// what it cached of the archived one. It acts on the notice of a factory's
+// first append, with a 5 s poll behind it should a notice be lost.
+func follow(store *ledgerpg.Store, f *factory.Factory, claim *hub.Claim, listener *ledgerpg.Listener, logger *log.Logger, srv *Server) {
+	stop := make(chan struct{})
+	srv.closers = append(srv.closers, func() { close(stop) })
+	cached, _ := f.Store.(*factory.CachedLedger)
+	go func() {
+		for {
+			created := listener.Created() // taken before the check: a notice during it is not missed
+			if claim == nil || claim.TryAdopt() {
+				from := store.ID()
+				moved, err := store.Rebind()
+				switch {
+				case err != nil:
+					logger.Printf("factory %s: cannot check whether another machine replaced it: %v", from, err)
+				case moved:
+					if cached != nil {
+						cached.Drop()
+					}
+					logger.Printf("factory %s was replaced by %s through another machine: serving %s", from, store.ID(), store.ID())
+				}
+			}
+			select {
+			case <-stop:
+				return
+			case <-created:
+			case <-time.After(5 * time.Second):
+			}
+		}
+	}()
 }
 
 const DefaultBlobEndpoint = "https://fly.storage.tigris.dev"
@@ -825,9 +860,7 @@ func publishHosted(store *ledgerpg.Store, cached *factory.CachedLedger, dir stri
 	if cached != nil {
 		cached.Drop()
 	}
-	return eachSeeded(seeded, "tokens", func(name string, data []byte) error {
-		return writeNew(filepath.Join(dir, "tokens", name), data)
-	})
+	return nil
 }
 
 func eachSeeded(seeded, sub string, fn func(name string, data []byte) error) error {
@@ -848,17 +881,4 @@ func eachSeeded(seeded, sub string, fn func(name string, data []byte) error) err
 		}
 	}
 	return nil
-}
-
-func writeNew(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	if existing, err := os.ReadFile(path); err == nil {
-		if string(existing) != string(data) {
-			return fmt.Errorf("%s exists with other content", path)
-		}
-		return nil
-	}
-	return os.WriteFile(path, data, 0o600)
 }

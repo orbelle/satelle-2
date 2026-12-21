@@ -50,7 +50,9 @@ const lockTransaction int32 = 0x5a7e11e1
 
 // lockIdle ends the lock's transaction when it has been idle that long: a
 // machine that stops answering (frozen, or gone without closing its
-// connection) holds a factory's lock at most that long.
+// connection) holds a factory's lock at most that long. A machine running a
+// command keeps the transaction busy every lockIdle/3, so no command,
+// however long, loses its lock to the limit.
 var lockIdle = 30 * time.Second
 
 // opTimeout bounds one store operation against the database.
@@ -318,6 +320,7 @@ type Store struct {
 	mismatches atomic.Int64 // commits the whole-state audit refused
 
 	expiries expiryCache
+	only     atomic.Bool // OnlyFactory
 }
 
 func (s *Store) StateBytes() int64 { return s.stateBytes.Load() }
@@ -365,6 +368,51 @@ func (s *Store) Adopt() (bool, error) {
 	}
 	return true, nil
 }
+
+// Rebind moves a store bound to a factory that has since been archived (a
+// seed replaced it, through another machine) to the database's one live
+// factory (sto_c1a132a7). It reports whether the store moved; the caller
+// drops what it cached of the archived factory.
+func (s *Store) Rebind() (bool, error) {
+	id := s.ID()
+	if id == "" {
+		return false, nil
+	}
+	c, cancel := ctx()
+	defer cancel()
+	var archived bool
+	if err := s.db.pool.QueryRow(c, `SELECT archived FROM hub_factories WHERE factory = $1`, id).Scan(&archived); err != nil || !archived {
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = nil
+		}
+		return false, err
+	}
+	factories, err := s.db.Factories(c)
+	if err != nil || len(factories) != 1 {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.id != id {
+		return false, nil
+	}
+	s.id, s.checked, s.broken = factories[0].ID, false, nil
+	s.expiries.mu.Lock()
+	s.expiries.rows = nil
+	s.expiries.mu.Unlock()
+	return true, nil
+}
+
+// OnlyFactory makes the store's genesis refuse a database that already
+// holds a live factory, under one lock for every machine: two machines
+// initialising an empty database at once create one ledger, and the other
+// adopts it (sto_c1a132a7). The server serves one factory until factories
+// are addressed by path.
+func (s *Store) OnlyFactory() { s.only.Store(true) }
+
+// ErrFactoryExists refuses an init on a database another machine has
+// already given its factory.
+var ErrFactoryExists = errors.New("the database already holds this server's factory")
 
 // ID is the factory the store is bound to ("" before its genesis commit).
 func (s *Store) ID() string {
@@ -582,6 +630,25 @@ func (s *Store) SerializeContext(req context.Context, fn func() error) error {
 		// waited for another machine's transaction: nobody waits for it.
 		return &factory.ShedError{RetryAfter: s.line.retryAfter(), Err: err}
 	}
+	// The lock's transaction is kept from idling out while fn runs, however
+	// long: lockIdle ends it only for a machine that stopped answering.
+	alive, beat := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(beat)
+		tick := time.NewTicker(lockIdle / 3)
+		defer tick.Stop()
+		for {
+			select {
+			case <-alive:
+				return
+			case <-tick.C:
+				c, cancel := ctx()
+				_, _ = lock.Exec(c, `SELECT 1`)
+				cancel()
+			}
+		}
+	}()
+	defer func() { close(alive); <-beat }()
 	start := time.Now()
 	defer func() { s.line.held(time.Since(start)) }()
 	return fn()
@@ -751,7 +818,7 @@ func (s *Store) commitThen(expected factory.Head, events []factory.Event, state 
 		return factory.ErrStaleHead
 	}
 	if err != nil {
-		if errors.Is(err, factory.ErrStaleHead) {
+		if errors.Is(err, factory.ErrStaleHead) || errors.Is(err, ErrFactoryExists) {
 			return err
 		}
 		return s.db.fail("commit to factory "+id, err)
@@ -793,6 +860,19 @@ func (s *Store) commit(c context.Context, id string, genesis bool, expected fact
 		}
 		if archived {
 			return fmt.Errorf("factory %s is archived: %w", id, ErrArchived)
+		}
+	}
+	if genesis && first == nil && s.only.Load() {
+		if _, err := tx.Exec(c, `SELECT pg_advisory_xact_lock($1, hashtext(''))`, lockFactory); err != nil {
+			return err
+		}
+		var other string
+		err := tx.QueryRow(c, `SELECT factory FROM hub_factories WHERE NOT archived LIMIT 1`).Scan(&other)
+		if err == nil {
+			return fmt.Errorf("%w: factory %s", ErrFactoryExists, other)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
 		}
 	}
 	if genesis {
