@@ -61,6 +61,18 @@ func main() {
 }
 `
 
+const costGatePasses = `#!/bin/sh
+printf 'cost-gate %s\n' "$(cd "$(dirname "$0")/.." && pwd)" >>"$RELEASE_TEST_LOG"
+echo "cost-gate: the cost tests passed under cpu.max 6250 100000 (6.25% of one core)"
+`
+
+const costGateFails = `#!/bin/sh
+printf 'cost-gate %s\n' "$(cd "$(dirname "$0")/.." && pwd)" >>"$RELEASE_TEST_LOG"
+echo "--- FAIL: TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget"
+echo "cost-gate: the cost tests failed under cpu.max 6250 100000 (6.25% of one core) in: server"
+exit 1
+`
+
 const trainWrap = `#!/bin/sh
 printf '%s %s\n' "$(basename "$0")" "$*" >>"$RELEASE_TEST_LOG"
 exec REAL "$@"
@@ -243,6 +255,7 @@ func newTrainHost(t *testing.T) *trainHost {
 		}
 	}
 	writeFile(t, filepath.Join(x.repo, "go.mod"), "module fixture\n\ngo 1.22\n")
+	writeFile(t, filepath.Join(x.repo, "scripts", "cost-gate.sh"), costGatePasses)
 	writeFile(t, filepath.Join(x.repo, "cmd", "dist", "main.go"), trainDist)
 	writeFile(t, filepath.Join(x.repo, "satelle-server.Dockerfile"), "FROM scratch\nARG COMMIT\nARG VERSION\nLABEL commit=$COMMIT version=$VERSION\nCOPY server.txt /server.txt\n")
 	writeFile(t, filepath.Join(x.repo, "satelle-site.Dockerfile"), "FROM scratch\nARG COMMIT\nARG VERSION\nLABEL commit=$COMMIT version=$VERSION\nCOPY site.txt /site.txt\n")
@@ -387,6 +400,24 @@ func (x *trainHost) calls() []string {
 	return lines
 }
 
+func (x *trainHost) costGates() []string {
+	x.t.Helper()
+	raw, err := os.ReadFile(x.log)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	var dirs []string
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if dir, ok := strings.CutPrefix(line, "cost-gate "); ok {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
 func (x *trainHost) resetCalls() {
 	_ = os.Remove(x.log)
 }
@@ -470,7 +501,7 @@ func TestSto_6eb5ac00AC1BuildBuildsTheServiceImagesOnceAndRecordsEachDigestAndNo
 	if len(rec.Images) != 2 {
 		t.Fatalf("AC1: the record names %d images", len(rec.Images))
 	}
-	written := map[string]bool{"release.json": true}
+	written := map[string]bool{"release.json": true, "cost-gate.log": true}
 	for i, app := range []string{"satelle-2-server", "satelle-2-site"} {
 		svc := rec.Images[i]
 		pushed := x.registry.tag(app, x.commit)
@@ -670,6 +701,44 @@ func TestSto_6eb5ac00AC4NoFileRunsFlyOrFlyctlOrReadsFlyAPIToken(t *testing.T) {
 	}
 	t.Run("finds each breach", TestSto_e93d01dbAC2TheScanFindsEachFlyBreach)
 	t.Run("finds none in the tree", TestSto_e93d01dbAC2NoFileRunsFlyPushesToFlysRegistryOrReadsTheFlyToken)
+}
+
+func TestSto_300b8267AC3AFailedCostGateStopsTheBuildAndNothingIsPublished(t *testing.T) {
+	x := newTrainHost(t)
+	if r := x.run("build"); r.code != 0 {
+		t.Fatalf("AC3: build failed: %s %s", r.stdout, r.stderr)
+	}
+	if gates := x.costGates(); len(gates) != 1 || gates[0] == x.repo || strings.HasPrefix(gates[0], x.repo+string(os.PathSeparator)) {
+		t.Errorf("AC3: the build ran the cost gate in %q, want once in the commit's scratch worktree", gates)
+	}
+	if !strings.Contains(string(readBytes(t, filepath.Join(x.dir, "cost-gate.log"))), "cost-gate: the cost tests passed") {
+		t.Error("AC3: the build keeps no record of the cost gate")
+	}
+
+	x.resetCalls()
+	x.dir = filepath.Join(x.root, "failed")
+	writeFile(t, filepath.Join(x.repo, "scripts", "cost-gate.sh"), costGateFails)
+	over := x.commitAll("a commit over its cost budget")
+	r := x.runCommit("build", over)
+	requireOneLineFailure(t, "AC3 the cost gate fails", r, "release build", "running the cost gate", "satelle-2-server", "the cost tests failed under cpu.max 6250 100000 (6.25% of one core) in: server")
+	requireAbsent(t, "AC3 a failed cost gate", filepath.Join(x.dir, "release.json"))
+	for _, app := range []string{"satelle-2-server", "satelle-2-site"} {
+		requireAbsent(t, "AC3 a failed cost gate", filepath.Join(x.dir, app+"-"+over+".oci.tar"))
+		if pushed := x.registry.tag(app, over); pushed != "" {
+			t.Errorf("AC3: a failed cost gate pushed %s:%s", app, over)
+		}
+		if dockerCommand("image", "inspect", x.regAddr+"/"+app+":"+over).Run() == nil {
+			t.Errorf("AC3: a failed cost gate built %s", app)
+		}
+	}
+	if gates := x.costGates(); len(gates) != 1 {
+		t.Errorf("AC3: the failed build ran the cost gate in %q, want once", gates)
+	}
+	r = x.runCommit("tag", over)
+	requireOneLineFailure(t, "AC3 tag after a failed cost gate", r, "release tag", "reading the release record")
+	if calls := x.calls(); len(calls) != 0 {
+		t.Errorf("AC3: after a failed cost gate the release ran %q", calls)
+	}
 }
 
 var (

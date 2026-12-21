@@ -49,3 +49,17 @@ func TestNoTraceMeasuresNothing(t *testing.T) {
 		t.Errorf("%d traces open", count.Load())
 	}
 }
+
+func TestAC1StatementsAndWrittenBytesCountForTheirRequestOnly(t *testing.T) {
+	trace, end := Begin()
+	Statement(0)
+	Statement(120)
+	var other sync.WaitGroup
+	other.Go(func() { Statement(1 << 20) })
+	other.Wait()
+	end()
+	Statement(1 << 20)
+	if trace.Statements() != 2 || trace.Written() != 120 {
+		t.Errorf("AC1: %d statements and %d bytes written, want 2 and 120 from this goroutine only", trace.Statements(), trace.Written())
+	}
+}

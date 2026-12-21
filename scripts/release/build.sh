@@ -8,6 +8,7 @@ need_tool docker "checking the tools" "$BOTH"
 need_tool jq "checking the tools" "$BOTH"
 need_tool tar "checking the tools" "$BOTH"
 need_tool sha256sum "checking the tools" "$BOTH"
+need_tool systemd-run "checking the tools" "$BOTH"
 [ -n "$REGISTRY" ] || refuse "checking the registry" "$BOTH" "RELEASE_REGISTRY is not set: name the registry the services are deployed from"
 check_commit
 if [ -f "$DIR/$RECORD" ]; then
@@ -19,6 +20,11 @@ SRC=$SCRATCH/src
 git -C "$ROOT" worktree add --quiet --detach "$SRC" "$COMMIT" >"$SCRATCH/log" 2>&1 ||
 	fail "checking out $COMMIT" "$BOTH" "$(last_line "$SCRATCH/log")"
 trap 'git -C "$ROOT" worktree remove --force "$SRC" >/dev/null 2>&1 || true; cleanup' EXIT
+
+mkdir -p "$DIR"
+say "running the cost gate at $COMMIT under 6.25% of one core"
+sh "$SRC/scripts/cost-gate.sh" >"$DIR/cost-gate.log" 2>&1 ||
+	fail "running the cost gate" "$SERVER_APP" "$(last_line "$DIR/cost-gate.log")"
 
 VERSION=$(cd "$SRC" && go run ./cmd/dist -version -main "$MAIN" 2>"$SCRATCH/version.log") ||
 	fail "reading the version" "$BOTH" "$(last_line "$SCRATCH/version.log")"

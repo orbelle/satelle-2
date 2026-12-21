@@ -171,7 +171,7 @@ func TestAC3NoTestInTheNormalBuildReadsARunnerWideMeasure(t *testing.T) {
 	}
 	var wal bool
 	for _, m := range perfBuild {
-		if m.Test == "TestTheSameCommandsWriteTheSameWALAt500And20000Items" {
+		if m.Test == "TestAC2TheSameCommandsWriteTheSameWALAt500And20000Items" {
 			wal = true
 		}
 	}
