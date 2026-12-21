@@ -276,15 +276,12 @@ func clearWaitClock(f *frame.Frame) {
 	}
 }
 
-// directHubForms checks status and tui --hub after the command, with a
-// token file or a satelle login credential (sto_b1a7c303).
 func directHubForms(t *testing.T, c *cli, dir, url, tokenPath, owner string) {
 	t.Helper()
 	token, err := os.ReadFile(tokenPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// No credential store, and one holding the owner's sign-in for this hub.
 	none := []string{"XDG_CONFIG_HOME=" + testutil.TempDir(t)}
 	config := testutil.TempDir(t)
 	writeFile(t, filepath.Join(config, "satelle", "hubs.toml"), fmt.Sprintf(
@@ -299,8 +296,6 @@ func directHubForms(t *testing.T, c *cli, dir, url, tokenPath, owner string) {
 		}
 		return out, errOut
 	}
-	// AC1: status --hub URL --token-file PATH prints the same frame as the
-	// global-flag form.
 	for _, format := range [][]string{nil, {"--json"}} {
 		before, _ := run(none, 0, append([]string{"--hub", url, "--token-file", tokenPath, "status"}, format...)...)
 		after, _ := run(none, 0, append(append([]string{"status"}, format...), "--hub", url, "--token-file", tokenPath)...)
@@ -309,8 +304,6 @@ func directHubForms(t *testing.T, c *cli, dir, url, tokenPath, owner string) {
 		}
 	}
 	frame, _ := run(none, 0, "--hub", url, "--token-file", tokenPath, "status")
-	// AC2: a satelle login credential reads without a token file; with
-	// neither, status and tui exit non-zero naming both ways in.
 	if got, _ := run(signedIn, 0, "status", "--hub", url); got != frame {
 		t.Fatalf("AC2: signed-in status --hub:\n%s\nwant\n%s", got, frame)
 	}
@@ -325,9 +318,7 @@ func directHubForms(t *testing.T, c *cli, dir, url, tokenPath, owner string) {
 			t.Fatalf("AC2: %v without a credential: %s", args, msg)
 		}
 	}
-	// AC3: --hub with a local setting, the legacy -server, or a command other
-	// than status or tui is refused with the existing messages.
-	local := "local settings cannot be combined with -server"
+	local := "local settings cannot be combined with --hub"
 	writes := "use --hub for status or tui; join a replica for writes"
 	for _, tc := range []struct {
 		args []string
@@ -336,8 +327,6 @@ func directHubForms(t *testing.T, c *cli, dir, url, tokenPath, owner string) {
 		{[]string{"-dir", dir, "status", "--hub", url, "--token-file", tokenPath}, local},
 		{[]string{"-dir", dir, "--hub", url, "--token-file", tokenPath, "status"}, local},
 		{[]string{"-dir", dir, "tui", "--once", "--hub", url}, local},
-		{[]string{"-config", tokenPath, "status", "--hub", url}, local},
-		{[]string{"-server", url, "status", "--hub", url}, writes},
 		{[]string{"--hub", url, "story", "list"}, writes},
 		{[]string{"story", "list", "--hub", url}, writes},
 		{[]string{"story", "list", "--hub=" + url}, writes},
@@ -346,8 +335,6 @@ func directHubForms(t *testing.T, c *cli, dir, url, tokenPath, owner string) {
 			t.Fatalf("AC3: %v: %s, want %q", tc.args, msg, tc.msg)
 		}
 	}
-	// AC4: help commands states where --hub goes, and every documented form
-	// parses and reads the hub, with a token file and signed in.
 	help := strings.Join(strings.Fields(c.expect(0, dir, "help", "commands")), " ")
 	for _, doc := range []string{
 		"given before or after the command",

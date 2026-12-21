@@ -284,34 +284,32 @@ func readSettings(project string) (*settings, error) {
 	return &s, nil
 }
 
-func projectPaths(op string) (string, string, error) {
-	dir, declaration, _, err := governedPaths(op)
-	return dir, declaration, err
+func projectPaths() (string, error) {
+	dir, _, err := governedPaths()
+	return dir, err
 }
 
-func governedPaths(op string) (string, string, governed, error) {
+func governedPaths() (string, governed, error) {
 	start, err := factoryStart()
 	if err != nil {
-		return "", "", governed{}, err
+		return "", governed{}, err
 	}
 	g, err := resolveFactory(start)
 	if err != nil {
-		return "", "", governed{}, err
+		return "", governed{}, err
 	}
 	dir := filepath.Join(g.project, "runtime")
-	if op != "diagnose" {
-		info, err := os.Lstat(dir)
-		if errors.Is(err, os.ErrNotExist) {
-			return "", "", governed{}, fmt.Errorf("no local authority at %s; use -server or specify -dir explicitly", dir)
-		}
-		if err != nil {
-			return "", "", governed{}, err
-		}
-		if !info.IsDir() {
-			return "", "", governed{}, fmt.Errorf("%s must be a real directory", dir)
-		}
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", governed{}, fmt.Errorf("no local authority at %s; join a hub or specify -dir explicitly", dir)
 	}
-	return dir, filepath.Join(g.project, "factory.json"), g, nil
+	if err != nil {
+		return "", governed{}, err
+	}
+	if !info.IsDir() {
+		return "", governed{}, fmt.Errorf("%s must be a real directory", dir)
+	}
+	return dir, g, nil
 }
 
 // tracked reports whether Git tracks path in the repository at root.

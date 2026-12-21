@@ -216,31 +216,23 @@ func TestValidateAfterGlobalFlagsOnBlankInstall(t *testing.T) {
 	c.run(repo, false, "", "-actor", "someone", "validate", "extra")
 }
 
-// A v2.1 (schema 2) ledger stays readable by status and status --json and is
-// upgraded to schema 3 by its first write.
 func TestSchema2LedgerRemainsReadable(t *testing.T) {
 	t.Parallel()
 	c := newCLI(t)
 	root := testutil.TempDir(t)
-	dir, forge := filepath.Join(root, "authority"), filepath.Join(root, "forge")
-	if err := os.Mkdir(forge, 0700); err != nil {
-		t.Fatal(err)
-	}
-	c.run(root, true, "", "-dir", dir, "init")
-	c.run(root, true, "", "-dir", dir, "-forge", forge, "commission-example")
-	c.run(root, true, `{"Op":"submit","ID":"legacy","Fields":{"intent":"keep working"}}`, "-dir", dir, "-actor", "worker", "do")
-
+	dir := filepath.Join(root, ".satelle", "runtime")
 	path := filepath.Join(dir, "state.json")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := []byte(mustRead(t, filepath.Join("testdata", "pre-s09", "state.json")))
+	writeFile(t, filepath.Join(root, ".satelle", "satelle.toml"), "name = \"app\"\nmode = \"observe\"\n\n[members.self]\norigin = \"git@example.com:app.git\"\n")
+	writeFile(t, filepath.Join(dir, "lock"), "")
 	var raw map[string]any
 	if err := json.Unmarshal(data, &raw); err != nil {
 		t.Fatal(err)
 	}
 	raw["Schema"] = 2
-	delete(raw, "HubID")
+	for _, key := range []string{"HubID", "Integrity", "Seal", "Manifest"} {
+		delete(raw, key)
+	}
 	for _, e := range raw["Events"].([]any) {
 		event := e.(map[string]any)
 		for key := range event {
@@ -251,7 +243,8 @@ func TestSchema2LedgerRemainsReadable(t *testing.T) {
 			}
 		}
 	}
-	if data, err = json.Marshal(raw); err != nil {
+	data, err := json.Marshal(raw)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := writeLocked(path, data, 0600); err != nil {
@@ -259,16 +252,16 @@ func TestSchema2LedgerRemainsReadable(t *testing.T) {
 	}
 
 	var fr frame.Frame
-	if err := json.Unmarshal([]byte(c.run(root, true, "", "-dir", dir, "status", "--json")), &fr); err != nil {
+	if err := json.Unmarshal([]byte(c.run(root, true, "", "status", "--json")), &fr); err != nil {
 		t.Fatal(err)
 	}
-	if fr.Factory != "local" || len(fr.Stories) != 1 || fr.Stories[0].ID != "legacy" || fr.Stories[0].Station != "plan" || fr.Ledger.Schema != 3 {
+	if len(fr.Stories) != 1 || fr.Stories[0].ID != "sto_7af4bb7c" || fr.Stories[0].Title != "Legacy story raised before S09" || fr.Ledger.Schema != 3 {
 		t.Fatalf("schema 2 frame: %+v", fr)
 	}
 	if now, _ := os.ReadFile(path); !bytes.Equal(now, data) {
 		t.Fatal("reading rewrote the schema 2 ledger")
 	}
-	c.run(root, true, `{"Op":"submit","ID":"next","Fields":{"intent":"more"}}`, "-dir", dir, "-actor", "worker", "do")
+	c.run(root, true, "+++\ntitle = \"next\"\n+++\n", "-actor", "bob", "story", "new", "-")
 	after, err := factory.ReadSnapshot(dir)
 	if err != nil || after.Schema != 3 || after.HubID == "" {
 		t.Fatalf("not upgraded: %+v %v", after, err)
@@ -276,6 +269,4 @@ func TestSchema2LedgerRemainsReadable(t *testing.T) {
 	if err := ledger.Verify(after.Events); err != nil {
 		t.Fatal(err)
 	}
-	// Kernel stories need a ledger made by satelle init, not the v2 substrate.
-	c.run(root, false, "+++\ntitle = \"x\"\n+++\n", "-dir", dir, "-actor", "operator", "story", "new", "-")
 }

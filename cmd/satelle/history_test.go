@@ -11,36 +11,9 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-func TestAC4TheReportMarksFinishedItemsHeldAtTheHub(t *testing.T) {
+func TestAC4TheRawStatusNotesAnActiveSet(t *testing.T) {
 	x := historytest.Build(t, testutil.TempDir(t))
 	full, reduced := historytest.Snapshot(t, x)
-	if !reflect.DeepEqual(report(full), report(reduced)) {
-		t.Fatalf("AC4: a kernel ledger's report differs: %v %v", report(full), report(reduced))
-	}
-	v2full, v2reduced := *full, *reduced
-	v2full.Blank, v2reduced.Blank = false, false
-	a := report(&v2full).(map[string]any)["Stories"].(map[string]storyView)
-	b := report(&v2reduced).(map[string]any)["Stories"].(map[string]storyView)
-	if len(a) != len(b) {
-		t.Fatalf("AC4: %d stories on the full chain, %d reduced", len(a), len(b))
-	}
-	for id, row := range a {
-		if row.Held != "" {
-			t.Fatalf("AC4: the full chain marks %s held", id)
-		}
-		if !reduced.Items[id].Stubbed() {
-			if !reflect.DeepEqual(row, b[id]) {
-				t.Fatalf("AC4: active-set row %s: %+v %+v", id, row, b[id])
-			}
-			continue
-		}
-		if b[id].Held != "hub" || b[id].Station != reduced.Items[id].Stub().Station || b[id].Cancelled != row.Cancelled {
-			t.Fatalf("AC4: stub row %s: %+v, full %+v", id, b[id], row)
-		}
-	}
-	if b[x.Done].Held != "hub" || b[x.Cancelled].Held != "hub" || b[x.Leased].Held != "" {
-		t.Fatalf("AC4: report rows %+v", b)
-	}
 	if rawNote(full) != "" || !strings.Contains(rawNote(reduced), "--hub") {
 		t.Fatalf("AC4: status --raw notes: %q %q", rawNote(full), rawNote(reduced))
 	}

@@ -15,7 +15,6 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-// G16: only the applied command at the exact committed revision counts.
 func TestCheckEvidenceOnGit(t *testing.T) {
 	c := newCLI(t)
 	root := testutil.TempDir(t)
@@ -43,8 +42,6 @@ check={gates=["inside","probe","fresh"],scope.write=["src/**","green"],scope.den
 `)
 	writeFile(t, filepath.Join(root, "denied"), "old\n")
 	base := commit(t, root, "applied")
-	// S10: an enforce check is enforced by the driver's gate results, so
-	// apply no longer warns that it runs in observe mode.
 	if out := c.expect(0, root, "policy", "apply", base); strings.Contains(out, "resolves to enforce") {
 		t.Fatalf("stale enforcement advisory: %s", out)
 	}
@@ -53,9 +50,6 @@ check={gates=["inside","probe","fresh"],scope.write=["src/**","green"],scope.den
 		t.Fatal(err)
 	}
 	id := c.confirm(root, c.run(root, true, "+++\ntitle='fixture'\n+++\n", "story", "new", "-"))
-	if _, err := f.Do("agent", factory.Command{ID: id, Op: "gate.result", Evidence: "pass"}); err == nil {
-		t.Fatal("accepted an agent result")
-	}
 	writeFile(t, filepath.Join(root, "green"), "yes")
 	pass := commit(t, root, "passing change")
 	git(t, root, "mv", "denied", "moved")
@@ -64,14 +58,12 @@ check={gates=["inside","probe","fresh"],scope.write=["src/**","green"],scope.den
 	writeFile(t, filepath.Join(project, "satelle.toml"), "name='candidate'\n[members.self.commands]\nverify='exit 0'\n")
 	fail := commit(t, root, "candidate changes its check")
 	writeFile(t, filepath.Join(root, "green"), "untracked")
-	git(t, root, "replace", base, fail) // cannot substitute the applied policy
-	git(t, root, "replace", pass, fail) // or the presented revision
+	git(t, root, "replace", base, fail)
+	git(t, root, "replace", pass, fail)
 	tmp := t.TempDir()
 	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
 		t.Setenv(key, tmp)
 	}
-	// Simulate temp cleanup after a crash. An unrelated offline registration
-	// must survive when the next check cleans up its own stale registration.
 	missing := func(name string) {
 		t.Helper()
 		dir := filepath.Join(tmp, name, "tree")
@@ -142,9 +134,6 @@ check={gates=["inside","probe","fresh"],scope.write=["src/**","green"],scope.den
 		}
 	}
 	it := s.Items[id]
-	// S10: the enforce check (probe) returns the story within its rounds
-	// and then holds it, for real; the observe check (inside) is only
-	// recorded as what it would have done.
 	if it.Hold == nil || it.Hold.Obligation != "probe" || len(it.Completed) != 1 || it.Rejections["check"] != 2 ||
 		strings.Join(actions, ",") != "return:check,hold:" || strings.Join(moves, ",") != "item.return,hold" {
 		t.Fatalf("%+v %v %v", it, actions, moves)

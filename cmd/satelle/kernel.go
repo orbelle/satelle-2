@@ -131,7 +131,7 @@ func versionLine() string {
 
 func usage(w io.Writer) {
 	fmt.Fprint(w, help.Overview())
-	fmt.Fprintln(w, "\nAll global flags (most serve the v2.1 commands):")
+	fmt.Fprintln(w, "\nAll global flags:")
 	flag.CommandLine.SetOutput(w)
 	flag.PrintDefaults()
 }
@@ -170,12 +170,9 @@ func helpCommand(args []string, _ globals) error {
 	return nil
 }
 
-// ledgerPaths resolves the ledger directory and the project (.satelle)
-// directory. With -dir, a satelle.toml beside the ledger directory makes
-// that its project, so -dir does not skip the project's checks.
 func ledgerPaths(dir string) (string, string, error) {
 	if dir == "" {
-		state, _, err := projectPaths("story")
+		state, err := projectPaths()
 		if err != nil {
 			return "", "", err
 		}

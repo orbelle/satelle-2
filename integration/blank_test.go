@@ -38,7 +38,7 @@ func TestBlankInstallAndOptInHostHook(t *testing.T) {
 		t.Helper()
 		return run(ok, input, bin, append([]string{"-dir", dir}, args...)...)
 	}
-	call(false, "", "-forge", repo, "init")
+	call(false, "", "-actor", "worker", "init")
 	call(true, "", "init")
 	var s factory.State
 	if err := json.Unmarshal(call(true, "", "status", "--raw"), &s); err != nil || !s.Blank || s.Sequence != 1 || s.Events[0].Operation != factory.OpSeal ||
@@ -48,23 +48,6 @@ func TestBlankInstallAndOptInHostHook(t *testing.T) {
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 || entries[0].Name() != "lock" || entries[1].Name() != "state.json" {
 		t.Fatalf("unexpected installation files: %v %v", entries, err)
 	}
-	call(false, `{"Op":"submit","ID":"job"}`, "-actor", "worker", "do")
-	cfg, auth := filepath.Join(root, "flows.json"), filepath.Join(root, "authority.json")
-	if err := writeLocked(cfg, []byte(`{"Name":"press","Substrate":"workflows","Workflows":{
-		"notes":{"Start":"draft","Stations":{"draft":{"Role":"writer","Next":"ready","Tools":["write"]},"ready":{}}}
-	}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeLocked(auth, []byte(`{"machine":{"Roles":["writer"]}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	call(false, "", "-config", cfg, "commission")
-	call(true, "", "-config", cfg, "-authority", auth, "commission")
-	call(false, "", "-config", cfg, "-authority", auth, "commission")
-	call(false, `{"Op":"submit","ID":"job","Repo":"notes"}`, "-actor", "worker", "do")
-	call(true, `{"Op":"submit","ID":"job","Repo":"notes"}`, "-actor", "machine", "do")
-	call(true, `{"Op":"claim","ID":"job"}`, "-actor", "machine", "do")
-	call(false, `{"Op":"fault","ID":"job","Epoch":1,"Evidence":"missing input"}`, "-actor", "machine", "do")
 	if entries, err := os.ReadDir(repo); err != nil || len(entries) != 0 {
 		t.Fatalf("touched agent home or repository: %v %v", entries, err)
 	}

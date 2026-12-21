@@ -12,10 +12,19 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/testutil"
-	"github.com/orbelle/satelle/v2/pool"
 	"github.com/orbelle/satelle/v2/tui"
 )
+
+type actorTokens map[string]string
+
+func (a actorTokens) Authenticate(bearer string) (string, error) {
+	if actor, ok := a[bearer]; ok {
+		return actor, nil
+	}
+	return "", hub.ErrUnauthenticated
+}
 
 func TestTUIReadsStatusFrame(t *testing.T) {
 	t.Parallel()
@@ -72,7 +81,7 @@ done={terminal=true}
 		return f
 	}
 	want := read("status", "--json")
-	if want.Counts.Queued != 2 || want.Counts.Done != 1 { // AC3
+	if want.Counts.Queued != 2 || want.Counts.Done != 1 {
 		t.Fatalf("status --json counts: %+v", want.Counts)
 	}
 	if got := read("tui", "--json", "--once"); !reflect.DeepEqual(got, want) {
@@ -80,7 +89,7 @@ done={terminal=true}
 	}
 	plain := c.run(project, true, "", "tui", "--once", "--all")
 	if strings.ContainsAny(plain, "\x1b\r") || !strings.Contains(plain, "applied  policy "+rev[:6]) ||
-		!strings.Contains(plain, "0 running  0 held  0 approvals  0 parked  2 queued  1 done") || // AC3
+		!strings.Contains(plain, "0 running  0 held  0 approvals  0 parked  2 queued  1 done") ||
 		!strings.Contains(plain, "Next (2 of 2 queued)") || strings.Contains(plain, "Landed") || !strings.Contains(plain, "1/2 queue") ||
 		!strings.Contains(plain, id) || !strings.Contains(plain, other) || plain != strings.Join(tui.Render(want, tui.View{}, 80, 0), "\n")+"\n" {
 		t.Fatal(plain)
@@ -95,14 +104,11 @@ done={terminal=true}
 	if mine := c.expect(0, root, "tui", "--mine", "--once"); !strings.Contains(mine, id) || strings.Contains(mine, other) {
 		t.Fatal(mine)
 	}
-	server := httptest.NewServer(pool.NewHandler(f, pool.WithCredentials(map[string]string{"other": "fixture"})))
+	server := httptest.NewServer(hub.Server{Factory: f, Auth: actorTokens{"fixture": "other"}})
 	defer server.Close()
 	token := filepath.Join(testutil.TempDir(t), "token")
 	writeFile(t, token, "fixture\n")
 	remote := []string{"tui", "--once", "--json", "--hub", server.URL, "--actor", "other", "--token-file", token}
-	// sto_10b5dbf6 AC6: the local frame carries the applied policy's
-	// effective reload; a frame read from a hub has no control checkout to
-	// read it from, as it has no driver build.
 	if want.Reload != "binary, policy (default)" {
 		t.Fatalf("status --json reload %q", want.Reload)
 	}

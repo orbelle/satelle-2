@@ -67,7 +67,7 @@ func TestProjectWithoutRuntimeNeverInheritsOrCreatesState(t *testing.T) {
 		if err := initProject(nested); err == nil {
 			t.Fatal("reinitialised an existing checkout")
 		}
-		if _, _, err := projectPaths("report"); err == nil {
+		if _, err := projectPaths(); err == nil {
 			t.Fatal("borrowed parent authority")
 		}
 		if entries, err := os.ReadDir(project); err != nil || len(entries) != 1 {
@@ -105,7 +105,7 @@ func TestWorktreeBoundaryAndLinkedRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(child)
-	if _, _, err := projectPaths("status"); err == nil {
+	if _, err := projectPaths(); err == nil {
 		t.Fatal("followed linked authority")
 	}
 }

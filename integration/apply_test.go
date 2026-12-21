@@ -86,9 +86,6 @@ rounds = 3
 next = "review"
 `
 
-// Stage 2: a person's first apply records the revision, validates it against
-// the hub's grants, places waiting stories, and story new then places at
-// once; once a substrate workflow is applied, apply is refused.
 func TestPolicyApplyPlacesStories(t *testing.T) {
 	t.Parallel()
 	c := newCLI(t)
@@ -100,7 +97,6 @@ func TestPolicyApplyPlacesStories(t *testing.T) {
 	c.expect(0, repo, "init")
 	project := filepath.Join(repo, ".satelle")
 
-	// A story file is raised once, and gets its ID written back.
 	boot := filepath.Join(repo, "stories", "s01.md")
 	writeFile(t, boot, "+++\ntitle = \"S01 ledger\"\norigin = \"bootstrap\"\n+++\n## Intent\nA ledger.\n")
 	first := c.confirm(repo, c.expect(0, repo, "story", "new", boot))
@@ -120,11 +116,8 @@ func TestPolicyApplyPlacesStories(t *testing.T) {
 	if out := c.expect(1, repo, "story"); !strings.Contains(out, "## Acceptance") || !strings.Contains(out, "usage: satelle story new") {
 		t.Fatalf("story usage: %s", out)
 	}
-	// -dir beside satelle.toml still checks the member.
 	c.expect(2, repo, "-dir", filepath.Join(project, "runtime"), "story", "new", writeTemp(t, "+++\ntitle = \"ghost\"\nmember = \"ghost\"\n+++\n"))
-	c.expect(1, repo, "-server", "http://127.0.0.1:1", "story", "new", boot)
 
-	// The policy names agent claude with role developer; the hub grants none yet.
 	writeFile(t, filepath.Join(project, "satelle.toml"), "name = \"app\"\nmode = \"observe\"\n\n[members.self]\norigin = \"git@example.com:app.git\"\n\n[members.self.commands]\ntest = \"go test ./...\"\n")
 	writeFile(t, filepath.Join(project, "agents.toml"), "[agents.claude]\nharness = \"claude\"\nfamily = \"anthropic\"\nlaunch = [\"claude\", \"-p\", \"{prompt}\"]\n")
 	writeFile(t, filepath.Join(project, "gates.toml"), "[gates]\nscope = { kind = \"check\", builtin = \"scope\" }\nunit = { kind = \"check\", command = \"test\" }\n")
@@ -161,13 +154,11 @@ func TestPolicyApplyPlacesStories(t *testing.T) {
 		t.Fatalf("frame: policy %s, %v", fr.Policy, states)
 	}
 
-	// An invalid revision is refused with its diagnostics.
 	writeFile(t, filepath.Join(project, "workflows", "broken.toml"), "name = \"broken\"\nkind = \"story\"\nprefix = \"sto\"\nversion = 1\nstart = \"nowhere\"\n[stations]\nx = { terminal = true }\n")
 	commit(t, repo, "broken")
 	if out := c.expect(2, repo, "policy", "apply", "HEAD"); !strings.Contains(out, "workflows/broken.toml") {
 		t.Fatal(out)
 	}
-	// A substrate workflow may be applied once; then apply is refused.
 	if err := os.Remove(filepath.Join(project, "workflows", "broken.toml")); err != nil {
 		t.Fatal(err)
 	}
