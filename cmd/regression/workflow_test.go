@@ -32,6 +32,9 @@ func workflow(t *testing.T, name string) string {
 func workflows(t *testing.T) map[string]string {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Join("..", "..", ".github", "workflows"))
+	if os.IsNotExist(err) {
+		return map[string]string{}
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,29 +42,7 @@ func workflows(t *testing.T) map[string]string {
 	for _, e := range entries {
 		all[e.Name()] = workflow(t, e.Name())
 	}
-	if len(all) == 0 {
-		t.Fatal("no workflow in .github/workflows")
-	}
 	return all
-}
-
-func section(t *testing.T, wf, header string) string {
-	t.Helper()
-	start := strings.Index(wf, "\n"+header+"\n")
-	if start < 0 {
-		t.Fatalf("no %q in the workflow", header)
-	}
-	rest := wf[start+len(header)+2:]
-	indent := len(header) - len(strings.TrimLeft(header, " "))
-	var out []string
-	for _, line := range strings.Split(rest, "\n") {
-		trimmed := strings.TrimLeft(line, " ")
-		if trimmed != "" && len(line)-len(trimmed) <= indent {
-			break
-		}
-		out = append(out, line)
-	}
-	return strings.Join(out, "\n")
 }
 
 func requireAll(t *testing.T, ac, name, text string, wants ...string) {
@@ -73,43 +54,6 @@ func requireAll(t *testing.T, ac, name, text string, wants ...string) {
 	}
 }
 
-func steps(job string) []string {
-	var names []string
-	for _, line := range strings.Split(job, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if name, ok := strings.CutPrefix(trimmed, "- name: "); ok {
-			names = append(names, name)
-		} else if uses, ok := strings.CutPrefix(trimmed, "- uses: "); ok {
-			names = append(names, uses)
-		}
-	}
-	return names
-}
-
-func stepIndex(t *testing.T, names []string, name string) int {
-	t.Helper()
-	for i, n := range names {
-		if n == name {
-			return i
-		}
-	}
-	t.Fatalf("the job has no step %q: %q", name, names)
-	return -1
-}
-
-func stepBody(t *testing.T, job, name string) string {
-	t.Helper()
-	start := strings.Index(job, "      - name: "+name+"\n")
-	if start < 0 {
-		t.Fatalf("the job has no step %q", name)
-	}
-	rest := job[start+1:]
-	if end := strings.Index(rest, "\n      - "); end >= 0 {
-		rest = rest[:end]
-	}
-	return rest
-}
-
 var (
 	testStep     = regexp.MustCompile(`\bgo (test|vet)\b|\bmake (test|check)\b|check-goals|cmd/regression|-tags[ =]\S*serverload|\./integration\b|\bgolangci-lint\b`)
 	ghcrName     = regexp.MustCompile(`ghcr\.io`)
@@ -117,7 +61,18 @@ var (
 	flyCommand   = regexp.MustCompile(`(^|[\s;&|({"'])(flyctl|fly)\s[^|;&]*`)
 	configFlag   = regexp.MustCompile(`\s(--config|-c|--env|-e)(\s|=|$)`)
 	secretsWord  = regexp.MustCompile(`\bsecrets\b`)
+	releaseStep  = regexp.MustCompile(`\bdocker\s+(build|buildx|push|login|image\s+push)\b|\bpodman\s+(build|push)\b|\bbuildah\b|\bcrane\s+(push|copy|append)\b|\bskopeo\s+copy\b|\b(flyctl|fly)\s[^|;&]*\b(deploy|auth\s+docker|machine\s+(run|update)|image\s+update)\b|\bgh\s+release\s+(create|upload|edit)\b|\bgo\s+(build|run\s+\./cmd/dist)\b|\bscripts/release/|\bgoreleaser\b|\bcontents:\s*write\b|\bpackages:\s*write\b|docker/(build-push|login|setup-buildx)-action|superfly/flyctl-actions|softprops/action-gh-release|ncipollo/release-action|actions/(create-release|upload-release-asset)`)
 )
+
+func releaseBreaches(name, wf string) []string {
+	var breaches []string
+	for i, line := range joinContinued(wf) {
+		if m := releaseStep.FindString(line); m != "" {
+			breaches = append(breaches, name+":"+strconv.Itoa(i+1)+": "+m)
+		}
+	}
+	return breaches
+}
 
 func joinContinued(wf string) []string {
 	var lines []string
@@ -198,110 +153,61 @@ func TestAC2RegressionWorkflowReportsEveryFinishedRunToTheIssue(t *testing.T) {
 	}
 }
 
-func TestAC2APushToMainBuildsAndPushesEachImageOnceThenSwapsEachInByDigestServerFirst(t *testing.T) {
-	wf := workflow(t, "release.yml")
-	on := section(t, wf, "on:")
-	requireAll(t, "AC2", "release.yml triggers", on, "push:\n    branches: [main]", "workflow_dispatch:")
-	for _, banned := range []string{"pull_request", "schedule:", "tags:"} {
-		if strings.Contains(on, banned) {
-			t.Errorf("AC2: release.yml runs on %q", banned)
-		}
-	}
-	requireAll(t, "AC2", "release.yml", wf, "group: release", "cancel-in-progress: false")
-	deploy := section(t, wf, "  deploy:")
-	requireAll(t, "AC2", "the deploy job", deploy,
-		"COMMIT: ${{ inputs.commit || github.sha }}",
-		"ref: ${{ inputs.commit || github.sha }}",
-		"SERVER_APP: satelle-2-server",
-		"SITE_APP: satelle-2-site",
-		"SERVER_IMAGE: registry.fly.io/satelle-2-server",
-		"SITE_IMAGE: registry.fly.io/satelle-2-site",
-		`docker build -f satelle-server.Dockerfile --build-arg COMMIT="$COMMIT" -t "$SERVER_IMAGE:$COMMIT" .`,
-		`docker build -f satelle-site.Dockerfile --build-arg COMMIT="$COMMIT" -t "$SITE_IMAGE:$COMMIT" .`,
-		"flyctl auth docker",
-		`docker push "$SERVER_IMAGE:$COMMIT"`,
-		`docker push "$SITE_IMAGE:$COMMIT"`,
-		`echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SERVER_IMAGE:$COMMIT")" >> "$GITHUB_OUTPUT"`,
-		`echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SITE_IMAGE:$COMMIT")" >> "$GITHUB_OUTPUT"`,
-		"FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}",
-	)
-	if strings.Count(wf, "docker build") != 2 || strings.Count(wf, "docker push") != 2 || strings.Count(wf, "flyctl deploy") != 2 {
-		t.Error("AC2: release.yml does not build, push and swap in the server and site images once each")
-	}
-	for _, m := range regexp.MustCompile(`secrets\.(\w+)`).FindAllStringSubmatch(wf, -1) {
-		if m[1] != "FLY_API_TOKEN" && m[1] != "GITHUB_TOKEN" {
-			t.Errorf("AC2: release.yml reads the secret %s; only FLY_API_TOKEN and the run's GITHUB_TOKEN", m[1])
-		}
-	}
-	if strings.Contains(deploy, "continue-on-error") || strings.Contains(deploy, "if:") {
-		t.Error("AC2: the deploy job goes on after a failed step")
-	}
-	names := steps(deploy)
-	main := stepIndex(t, names, "Require a commit of main")
-	token := stepIndex(t, names, "Require FLY_API_TOKEN")
-	buildServer := stepIndex(t, names, "Build the server image")
-	buildSite := stepIndex(t, names, "Build the site image")
-	signIn := stepIndex(t, names, "Sign in to the Fly registry")
-	pushServer := stepIndex(t, names, "Push the server image")
-	pushSite := stepIndex(t, names, "Push the site image")
-	swapServer := stepIndex(t, names, "Swap in the server image")
-	swapSite := stepIndex(t, names, "Swap in the site image")
-	order := []int{main, token, buildServer, buildSite, signIn, pushServer, pushSite, swapServer, swapSite}
-	for i := 1; i < len(order); i++ {
-		if order[i-1] >= order[i] {
-			t.Fatalf("AC2: the deploy job's steps are not check, build, sign in, push, then swap the server and then the site: %q", names)
-		}
-	}
-	for _, swap := range []struct{ step, ref, app string }{
-		{"Swap in the server image", "REF: ${{ steps.server.outputs.ref }}", `flyctl deploy --app "$SERVER_APP" --image "$REF"`},
-		{"Swap in the site image", "REF: ${{ steps.site.outputs.ref }}", `flyctl deploy --app "$SITE_APP" --image "$REF"`},
-	} {
-		requireAll(t, "AC2", swap.step, stepBody(t, deploy, swap.step), swap.ref, swap.app, "FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}")
-	}
-	for _, step := range []string{"Build the server image", "Build the site image", "Push the server image", "Push the site image"} {
-		requireAll(t, "AC2", step, stepBody(t, deploy, step), "::error title="+step+"::", "so nothing is deployed or published")
-	}
-}
-
 func TestAC3ReleasePublishesOnlyAfterAPassingRegressionRunOnTheCommit(t *testing.T) {
-	TestAC3TheReleaseIsPublishedAtTheCommitOnlyAfterEachAppsHealthzNamesIt(t)
+	TestAC4NoWorkflowBuildsPushesDeploysOrPublishes(t)
 }
 
-func TestAC3TheReleaseIsPublishedAtTheCommitOnlyAfterEachAppsHealthzNamesIt(t *testing.T) {
-	wf := workflow(t, "release.yml")
-	deploy := section(t, wf, "  deploy:")
-	names := steps(deploy)
-	check := "Require each app's /healthz to name the commit"
-	if stepIndex(t, names, check) != len(names)-1 || stepIndex(t, names, "Swap in the site image") > stepIndex(t, names, check) {
-		t.Errorf("AC3: the /healthz check is not the deploy job's last step, after both swaps: %q", names)
+func TestAC4TheReleaseContractFindsEachBreach(t *testing.T) {
+	for _, line := range []string{
+		`docker build -f satelle-server.Dockerfile -t x .`,
+		`docker buildx build --push .`,
+		`docker push "$SERVER_IMAGE:$COMMIT"`,
+		`docker login registry.fly.io`,
+		`podman push x`,
+		`flyctl deploy --app "$SERVER_APP" --image "$REF"`,
+		`fly deploy --image x`,
+		`flyctl auth docker`,
+		`flyctl machine update m --image x`,
+		`gh release create "$TAG" --target "$COMMIT"`,
+		`gh release upload v2.2.0 dist/*`,
+		`go build ./cmd/satelle`,
+		`go run ./cmd/dist -release -out dist-release`,
+		`sh scripts/release/deploy.sh "$COMMIT"`,
+		"      contents: write",
+		"      packages: write",
+		"- uses: docker/build-push-action@v6",
+		"- uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1",
+		"- uses: softprops/action-gh-release@v2",
+		"goreleaser release --clean",
+		"flyctl deploy \\\n            --image x",
+	} {
+		if len(releaseBreaches("sample", line)) == 0 {
+			t.Errorf("AC4: the release contract passes %q", line)
+		}
 	}
-	requireAll(t, "AC3", "the /healthz check", stepBody(t, deploy, check),
-		"set -eu -o pipefail",
-		`for app in "$SERVER_APP $SERVER_URL" "$SITE_APP $SITE_URL"; do`,
-		`commit=$(curl -fsS --max-time 10 "$url/healthz" | jq -r '.commit // "none"') || commit=unreachable`,
-		`if [ "$commit" != "$COMMIT" ]; then`,
-		`::error title=Require each app's /healthz to name the commit::$name ($url/healthz) names commit $commit, not $COMMIT, so nothing is published`,
-	)
-	requireAll(t, "AC3", "the deploy job", deploy, "SERVER_URL: https://v2.satelle.dev", "SITE_URL: https://satelle-2-site.fly.dev")
-	release := section(t, wf, "  release:")
-	requireAll(t, "AC3", "the release job", release,
-		"needs: deploy",
-		"contents: write",
-		"ref: ${{ inputs.commit || github.sha }}",
-		`git merge-base --is-ancestor "$COMMIT" origin/main`,
-		"tag=$(go run ./cmd/dist -release -main refs/remotes/origin/main -out dist-release)",
-		"(cd dist-release && sha256sum -c SHA256SUMS)",
-		`gh release create "$TAG" --target "$COMMIT" "$mark"`,
-		"dist-release/*",
-	)
-	if strings.Contains(release, "if:") || strings.Contains(release, "continue-on-error") {
-		t.Error("AC3: the release job publishes after a failed /healthz check")
+	for _, line := range []string{
+		"      contents: read",
+		"- uses: actions/checkout@v6",
+		"run: echo hello",
+		"gh issue comment 1 --body ok",
+		"docker version",
+	} {
+		if got := releaseBreaches("sample", line); len(got) > 0 {
+			t.Errorf("AC4: the release contract fails a clean line %q: %q", line, got)
+		}
 	}
-	if strings.Count(wf, "gh release create") != 1 || strings.Contains(section(t, wf, "permissions:"), "write") || strings.Contains(deploy, "contents: write") {
-		t.Error("AC3: only the release job may publish")
+}
+
+func TestAC4NoWorkflowBuildsPushesDeploysOrPublishes(t *testing.T) {
+	var breaches []string
+	for name, wf := range workflows(t) {
+		breaches = append(breaches, releaseBreaches(name, wf)...)
 	}
-	if _, err := os.Stat(filepath.Join("..", "..", ".github", "workflows", "latest.yml")); !os.IsNotExist(err) {
-		t.Errorf("AC3: latest.yml remains, though the release is marked latest by the run that checked /healthz (%v)", err)
+	if len(breaches) > 0 {
+		t.Errorf("AC4: a GitHub workflow builds, pushes, deploys or publishes; the release is scripts/release/, run by the release train:\n%s", strings.Join(breaches, "\n"))
+	}
+	if _, err := os.Stat(filepath.Join("..", "..", ".github", "workflows", "release.yml")); !os.IsNotExist(err) {
+		t.Errorf("AC4: .github/workflows/release.yml remains (%v)", err)
 	}
 }
 
@@ -382,7 +288,8 @@ func TestAC5ReadmeAndTheReleaseDocsStateTheSplit(t *testing.T) {
 		requireAll(t, "AC5", filepath.Join(doc...), flat(repoFile(t, doc...)), split...)
 	}
 	requireAll(t, "AC5", "docs/RUN.md", flat(repoFile(t, "docs", "RUN.md")),
-		"A push to main runs the `Release` workflow (`.github/workflows/release.yml`)",
+		"The release train runs `scripts/release/` on a factory host for the landed commit",
+		"GitHub Actions builds, pushes, deploys and publishes nothing",
 		"`flyctl deploy --image` by digest with no `--config`",
 		"GitHub runs no tests",
 	)
@@ -390,6 +297,7 @@ func TestAC5ReadmeAndTheReleaseDocsStateTheSplit(t *testing.T) {
 		"`registry.fly.io/satelle-2-server:<commit>`",
 		"`registry.fly.io/satelle-2-site:<commit>`",
 		"`FLY_API_TOKEN`",
+		"No GitHub workflow builds, pushes, deploys or publishes",
 	)
 }
 

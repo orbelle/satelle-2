@@ -83,40 +83,50 @@ secrets and the first deploy; Tests run in the factory's stations, so
 GitHub runs no tests (see
 [Where the full suite runs](#where-the-full-suite-runs)).
 
-A push to main runs the `Release` workflow (`.github/workflows/release.yml`):
-the release train lands a candidate on main and that push releases it. A
-person can run it again for a commit of main with `gh workflow run
-release.yml --ref main -f commit=SHA`. One run at a time: a later push waits
-for the run before it.
+The release train runs `scripts/release/` on a factory host for the landed
+commit. satelle-2 has no GitHub workflow: GitHub holds the repository and the
+published release, and GitHub Actions builds, pushes, deploys and publishes
+nothing (the release-train pack's own publish station dispatches a forge
+workflow, release.yml by default, for a repository that has one; satelle-2
+does not). Each command takes the full 40-hex commit, keeps its state in
+`$RELEASE_DIR` (default `${TMPDIR:-/tmp}/satelle-2-release/<commit>`), and
+on a failure exits non-zero with one line naming the step, the app and the
+cause, and changes nothing after that step.
 
-1. The `deploy` job checks out the commit, refuses one that is not a commit
-   of main and refuses to start without the repository secret
-   `FLY_API_TOKEN`. It builds `satelle-server.Dockerfile` and
-   `satelle-site.Dockerfile` once each at the commit, signs in to Fly's
-   registry (`flyctl auth docker`) and pushes
+1. `scripts/release/build.sh COMMIT` refuses a commit that is not on main
+   (`$RELEASE_MAIN`, default `refs/remotes/origin/main`) and a commit
+   already built, checks the commit out into a scratch worktree, runs `go
+   run ./cmd/dist -release`, which computes the commit's version, the next
+   `vMAJOR.MINOR.N` (see Version numbering), refuses a commit that is not on
+   main's first-parent history and a tag of that version on another commit,
+   then builds `satelle` for linux and darwin, amd64 and arm64, with the
+   version, commit and `release` stamped, adds `scripts/upgrade-guard.sh` as
+   `satelle-upgrade-guard-<os>-<arch>` for each of those platforms, adds
+   `install.sh` and writes `SHA256SUMS` over every asset. It checks
+   `SHA256SUMS` and builds `satelle-server.Dockerfile` and
+   `satelle-site.Dockerfile` once each at the commit as
    `registry.fly.io/satelle-2-server:<commit>` and
-   `registry.fly.io/satelle-2-site:<commit>`. A failed build or push fails
-   the run naming the step, and nothing is deployed or published.
-2. Only then it swaps each image in with `flyctl deploy --image` by digest
-   with no `--config`, the server (`satelle-2-server`) first and then the
-   site (`satelle-2-site`). With no `--config`, no `--env`, no `flyctl
-   secrets` and no `fly.toml` in this repository, a swap keeps each app's
-   config as satelle-2-infra last applied it.
-3. It waits for each app's `/healthz` (`https://v2.satelle.dev/healthz`,
-   then `https://satelle-2-site.fly.dev/healthz`) to name the commit and for
-   the server's `/v1/hub` to report the build's command set. A failed check
-   fails the run naming the app, and nothing is published.
-4. The `release` job then runs `go run ./cmd/dist -release`, which computes
-   the commit's version, the next `vMAJOR.MINOR.N` (see Version numbering),
-   refuses a commit that is not on main's first-parent history and a tag of
-   that version on another commit, then builds `satelle` for linux and
-   darwin, amd64 and arm64, with the version, commit and `release` stamped,
-   adds `scripts/upgrade-guard.sh` as `satelle-upgrade-guard-<os>-<arch>`
-   for each of those platforms, adds `install.sh` and writes `SHA256SUMS`
-   over every asset.
-5. It tags the commit and publishes the release with those assets, marked
-   latest unless a later version already is, so `satelle update` and the
-   install script reach a release only once its server and site serve it.
+   `registry.fly.io/satelle-2-site:<commit>`.
+2. `scripts/release/publish.sh COMMIT` tags the commit and publishes the
+   release with those assets through `gh release create`, marked latest
+   unless a later version already is, and refuses a tag that is already
+   released.
+3. `scripts/release/deploy.sh COMMIT` uses `FLY_API_TOKEN` from its
+   environment, or else reads the one deploy token from satelle-2-infra's
+   Infisical project as satelle-2-infra's scripts do, never prints it, and
+   refuses naming `infisical login` when it cannot. It refuses an image that
+   is not the one `build.sh` built, pushes both images, and only once both
+   pushes succeed swaps each in with `flyctl deploy --image` by digest with
+   no `--config`, the server (`satelle-2-server`) first and then the site
+   (`satelle-2-site`). With no `--config`, no `--env`, no `flyctl secrets`
+   and no `fly.toml` in this repository, a swap keeps each app's config as
+   satelle-2-infra last applied it. flyctl runs with an empty `HOME` in an
+   empty directory.
+4. `scripts/release/verify.sh COMMIT` waits for each app's `/healthz`
+   (`https://v2.satelle.dev/healthz`, then
+   `https://satelle-2-site.fly.dev/healthz`) to name the commit and, when
+   the build is on this host, for the server's `/v1/hub` to report the
+   build's command set.
 
 `make dist-release` builds the same assets locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform); it never

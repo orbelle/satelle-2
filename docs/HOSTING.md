@@ -3,8 +3,9 @@
 One hosted writer serves many replicas. This repository (`orbelle/satelle-2`)
 defines the container images (the root `Dockerfile`, `satelle-hub.Dockerfile`
 and `satelle-server.Dockerfile`). satelle-2 owns the image and its rollout:
-its `Release` workflow builds the hosted server and site images and swaps
-them in. satelle-2-infra owns `fly.toml`, secrets and the first deploy, and
+the release train runs its `scripts/release/` commands, which build the
+hosted server and site images and swap them in. satelle-2-infra owns
+`fly.toml`, secrets and the first deploy, and
 infrastructure (`satelle-2-infra` for the hosted apps, or your own host)
 owns runtime configuration, volumes, public addresses, TLS termination,
 backups and teardown. Tests run in the factory's stations, never on GitHub.
@@ -107,32 +108,32 @@ the session's CSRF token and `Origin`, after a confirmation page, and applies
 `story.revise` through the same in-process hub entry as the person, host
 `web`. A placed story's page has no control that edits it.
 
-**Release and rollout** (owner ruling 2026-12-21, story sto_87f192c7,
-superseding sto_e5050ad1 and sto_146afb62): satelle-2 is released and
-deployed as satelle-server v1, vire and id4me are. satelle-2 owns the image
-and its rollout; satelle-2-infra owns `fly.toml`, secrets and the first
-deploy; Tests run in the factory's stations, and GitHub runs no tests. A
-push to main runs the `Release` workflow (`.github/workflows/release.yml`).
-Its `deploy` job builds `satelle-server.Dockerfile` and
-`satelle-site.Dockerfile` once each at the commit, pushes
+**Release and rollout** (owner ruling 2026-12-21 06:00Z, story
+sto_0eb1b1ae, superseding the workflow of sto_87f192c7): CI/CD is satelle
+work. satelle-2 owns the image and its rollout; satelle-2-infra owns
+`fly.toml`, secrets and the first deploy; Tests run in the factory's
+stations, and GitHub runs no tests. The release train runs
+`scripts/release/` on a factory host for the landed commit (docs/RUN.md,
+Publish a release). `build.sh` builds `satelle-server.Dockerfile` and
+`satelle-site.Dockerfile` once each at the commit; `deploy.sh` pushes
 `registry.fly.io/satelle-2-server:<commit>` and
-`registry.fly.io/satelle-2-site:<commit>` with the repository secret
-`FLY_API_TOKEN`, and only once both pushes succeed swaps each in with
+`registry.fly.io/satelle-2-site:<commit>` with the deploy token
+`FLY_API_TOKEN`, from its environment or else from satelle-2-infra's
+Infisical project, and only once both pushes succeed swaps each in with
 `flyctl deploy --image` by digest, the server first. A swap passes no
-`--config` and no `--env`, the workflow runs no `flyctl secrets` command
-and this repository holds no `fly.toml`, so a swap keeps the config
+`--config` and no `--env`, the scripts run no `flyctl secrets` command and
+this repository holds no `fly.toml`, so a swap keeps the config
 satelle-2-infra last applied; a swap needs the app's machines, which
-satelle-2-infra's first deploy makes. The job then waits for
+satelle-2-infra's first deploy makes. `verify.sh` waits for
 `https://v2.satelle.dev/healthz` and `https://satelle-2-site.fly.dev/healthz`
 to name the commit and for `https://v2.satelle.dev/v1/hub` to report the
 command set of the build (`go run ./cmd/dist -commands`); a failed check
-names the app and publishes nothing. Only then does the `release` job
-publish the release at the commit with the next version, marked latest
-unless a later version already is, so hosts update to a release only once
-its server and site serve it. `cmd/regression/workflow_test.go` holds the
-workflows to this: no test step, no `ghcr.io` name or `packages`
-permission, no `--config` or `--env` on flyctl, no `flyctl secrets` command
-and no `fly.toml` at the repository root.
+names the app. `publish.sh` publishes the release at the commit with the
+next version. No GitHub workflow builds, pushes, deploys or publishes:
+`cmd/regression/workflow_test.go` fails if one does, and holds any workflow
+to no test step, no `ghcr.io` name or `packages` permission, no `--config`
+or `--env` on flyctl, no `flyctl secrets` command and no `fly.toml` at the
+repository root.
 
 History note (retired, story sto_b1a7c305): `.github/workflows/image.yml` is
 removed. Its `deploy` job swapped the token-file hub image
@@ -316,14 +317,14 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   (also `scratch`, plus the builder's CA roots at
   `/etc/ssl/certs/ca-certificates.crt`, because satelle-server makes outbound
   HTTPS calls to the OpenID Connect provider: discovery, keys, code exchange)
-  by the `Release` workflow at each commit of main, pushed to
+  by `scripts/release/build.sh` at each landed commit of main, pushed to
   `registry.fly.io/satelle-2-server:<commit>` and swapped into
   `satelle-2-server`.
 - **Site image (public pages, SPEC 17.4.2):** `satelle-site`, built from
   `satelle-site.Dockerfile` (`scratch`, no CA roots: it makes no outbound
   call) by `scripts/build-satelle-site.sh`, stamped with the release version
-  `MAJOR.MINOR.N` and the commit like the server, by the `Release` workflow at
-  each commit of main, pushed to `registry.fly.io/satelle-2-site:<commit>`
+  `MAJOR.MINOR.N` and the commit like the server, by
+  `scripts/release/build.sh` at each landed commit of main, pushed to `registry.fly.io/satelle-2-site:<commit>`
   and swapped into `satelle-2-site` after the server. It has no tag of its own. It runs as `10001:10001`
   with `ENTRYPOINT ["/satelle-site", "serve"]` and
   `CMD ["--addr", "0.0.0.0:8080"]`, answers `GET /healthz` with `200` and a
@@ -470,7 +471,7 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   `satelle-server 2.2.107 d542f57` (the commit's first seven characters).
 - **Stamps:** `satelle-server.Dockerfile` runs `scripts/build-satelle-server.sh`,
   which stamps the version `go run ./cmd/dist -version` derives, the one the
-  release workflow gives the commit: `MAJOR.MINOR.N`, N the landings of main
+  release gives the commit: `MAJOR.MINOR.N`, N the landings of main
   since tag `vMAJOR.MINOR.0`, so a release commit's server and its `satelle`
   print the same version. The derivation reads the build context's Git
   history, so build from a clone that holds the line tag and main (with
