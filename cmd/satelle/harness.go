@@ -107,6 +107,9 @@ func hookCommand(args []string) (err error) {
 		Item:         item,
 		Orchestrator: orchestratorSession(),
 		Getenv:       os.Getenv,
+		Binary:       hookExecutable(),
+		Version:      Version,
+		Harness:      args[0],
 	}, event, stdin)
 	if herr != nil {
 		hook.AppendGap(runtime, event, herr)
@@ -115,6 +118,17 @@ func hookCommand(args []string) (err error) {
 		fmt.Printf("%s\n", out)
 	}
 	return nil
+}
+
+func hookExecutable() string {
+	bin, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(bin); err == nil {
+		return real
+	}
+	return bin
 }
 
 type checkoutOfMember struct{ top, project, name string }
