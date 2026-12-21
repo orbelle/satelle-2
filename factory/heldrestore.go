@@ -14,6 +14,35 @@ type ItemRowReader interface {
 	LoadItemRows(ids []string) (Head, []byte, []ItemRow, error)
 }
 
+// NoopAuditor samples the no-op commands (an update that returned
+// errUnchanged) whose held state is digested again, at the store's
+// whole-state audit rate on a counter of its own, and counts the mismatches
+// that check finds. A store that does not sample checks every no-op.
+type NoopAuditor interface {
+	AuditNoop() bool
+	NoopMismatch()
+}
+
+// auditsNoop reports whether this no-op's held state is digested again.
+func auditsNoop(store LedgerStore) bool {
+	if a, ok := store.(NoopAuditor); ok {
+		return a.AuditNoop()
+	}
+	return true
+}
+
+func noopMismatch(store LedgerStore) {
+	if a, ok := store.(NoopAuditor); ok {
+		a.NoopMismatch()
+	}
+}
+
+// AuditNoop samples as the cached store does; one that does not sample
+// checks every no-op.
+func (c *CachedLedger) AuditNoop() bool { return auditsNoop(c.Store) }
+
+func (c *CachedLedger) NoopMismatch() { noopMismatch(c.Store) }
+
 // restoreHeld is the held state s back at head after a transaction that
 // changed it and committed nothing (refused after a change, or its client
 // gone): the header and the rows of the items the transaction named (its

@@ -408,3 +408,34 @@ func TestLoadItemRowsReadsTheHeaderAndOnlyTheRowsNamed(t *testing.T) {
 		t.Fatalf("no ids read %d rows at %v: %v", len(none), h, err)
 	}
 }
+
+// The no-op audit samples at the commit audit's rate on a counter of its
+// own, and counts the mismatches it finds.
+func TestTheNoOpAuditSamplesAtTheAuditRateOnItsOwnCounter(t *testing.T) {
+	db, _ := newDB(t)
+	db.SetAudit(3)
+	s := db.Store("hub_noop")
+	var noops, commits []bool
+	for range 6 {
+		noops = append(noops, s.AuditNoop())
+	}
+	for range 3 {
+		commits = append(commits, s.audited())
+	}
+	if want := []bool{false, false, true, false, false, true}; fmt.Sprint(noops) != fmt.Sprint(want) {
+		t.Fatalf("the no-op sample at one in 3 is %v, want %v", noops, want)
+	}
+	if want := []bool{false, false, true}; fmt.Sprint(commits) != fmt.Sprint(want) {
+		t.Fatalf("the commit audit's own count moved with the no-ops: %v, want %v", commits, want)
+	}
+	s.NoopMismatch()
+	if s.NoopMismatches() != 1 || s.AuditMismatches() != 0 {
+		t.Fatalf("a no-op mismatch counted %d no-op and %d commit mismatches", s.NoopMismatches(), s.AuditMismatches())
+	}
+	db.SetAudit(0)
+	for range 4 {
+		if s.AuditNoop() {
+			t.Fatal("audit 0 sampled a no-op")
+		}
+	}
+}

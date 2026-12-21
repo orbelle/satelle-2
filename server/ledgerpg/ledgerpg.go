@@ -309,6 +309,10 @@ type Store struct {
 	lastWrite  atomic.Int64 // bytes of state (header and item rows) the last commit wrote
 	commits    atomic.Int64 // commits checked, counting toward the next audit
 	mismatches atomic.Int64 // commits the whole-state audit refused
+	// noops counts the no-op commands toward the next sampled check of
+	// their held state; noopMismatches the ones that check refused.
+	noops          atomic.Int64
+	noopMismatches atomic.Int64
 
 	expiries expiryCache
 }
@@ -325,6 +329,21 @@ func (s *Store) audited() bool {
 	every := int64(s.db.audit)
 	return every > 0 && s.commits.Add(1)%every == 0
 }
+
+// AuditNoop reports whether this no-op command's held state is one the
+// whole-state audit digests again (factory.NoopAuditor): at the commit
+// audit's rate, on a counter of its own.
+func (s *Store) AuditNoop() bool {
+	every := int64(s.db.audit)
+	return every > 0 && s.noops.Add(1)%every == 0
+}
+
+// NoopMismatch counts a no-op command the audit refused: its held state no
+// longer matched the manifest.
+func (s *Store) NoopMismatch() { s.noopMismatches.Add(1) }
+
+// NoopMismatches counts the no-op commands this process's audit refused.
+func (s *Store) NoopMismatches() int64 { return s.noopMismatches.Load() }
 
 // Store is the ledger of factory id; "" for a factory its first commit
 // creates.

@@ -433,7 +433,19 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 		// held item still matches its manifest entry. Otherwise it is
 		// restored as after a dropped transaction (every held item digested
 		// again) or loaded whole, so no refused command's change survives.
-		if keep && checkSeal2(s, head.Hash, true) != nil {
+		// A no-op (errUnchanged) is checked on the store's audit sample
+		// only; a mismatch there refuses it and the next command reloads.
+		switch {
+		case !keep:
+		case errors.Is(result, errUnchanged):
+			if auditsNoop(store) {
+				if err := checkSeal2(s, head.Hash, true); err != nil {
+					keep = false
+					noopMismatch(store)
+					return nil, fmt.Errorf("audit: a command that changed nothing (%v) left the state changed without naming or marking it: %w", result.Error(), err)
+				}
+			}
+		case checkSeal2(s, head.Hash, true) != nil:
 			keep = false
 		}
 		return nil, result
