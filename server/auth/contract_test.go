@@ -143,8 +143,6 @@ func contractBindings(t *testing.T, s *Store, _ *clock) {
 	}
 }
 
-// AC5: a super admin binds without becoming the owner, once per account and
-// principal, and leaves the owner claim open.
 func contractSuperAdminBindingsAC5(t *testing.T, s *Store, _ *clock) {
 	a, b, c := AccountKey("n", "a"), AccountKey("n", "b"), AccountKey("n", "c")
 	if _, err := s.BindSuperAdmin("short", "alice"); err == nil {

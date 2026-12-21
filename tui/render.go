@@ -486,9 +486,6 @@ func releaseStanding(d frame.Driver) string {
 // backupsLine names the backup agents in use (SPEC 22.3 decision 3): each
 // with the item it serves, the agent it stands in for and, when its use is
 // paid, that it is.
-// flowLines are the unstarted work against the factory's limit, the stories
-// raised over it that wait for a principal with an over-limit role, and the
-// deferred story files still waiting, oldest first.
 func flowLines(fl frame.Flow) []string {
 	out := []string{frame.FieldOpenWork + ": " + fl.OpenValue()}
 	roles := strings.Join(fl.ConfirmRoles(), " or ")
