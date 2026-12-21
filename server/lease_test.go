@@ -14,6 +14,7 @@ import (
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/pool"
+	"github.com/orbelle/satelle/v2/server"
 	"github.com/orbelle/satelle/v2/server/auth"
 )
 
@@ -73,8 +74,14 @@ type leaseEnv struct {
 
 func newLeaseEnv(t *testing.T) *leaseEnv {
 	t.Helper()
+	return newLeaseEnvWith(t, nil)
+}
+
+// newLeaseEnvWith is newLeaseEnv with the server's configuration edited.
+func newLeaseEnvWith(t *testing.T, cfg func(*server.Config)) *leaseEnv {
+	t.Helper()
 	data, ids := leaseVolume(t)
-	l := &leaseEnv{env: newEnv(t, data, nil), x: ids[0], y: ids[1]}
+	l := &leaseEnv{env: newEnv(t, data, cfg), x: ids[0], y: ids[1]}
 	l.clock.Store(time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC).UnixMilli())
 	l.srv.Factory.Clock = func() time.Time { return time.UnixMilli(l.clock.Load()) }
 	bobS := l.session(bob)

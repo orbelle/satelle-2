@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/server"
 	"github.com/orbelle/satelle/v2/server/auth"
+	"github.com/orbelle/satelle/v2/server/ledgerpg"
 )
 
 type twoHubs struct {
@@ -521,5 +523,126 @@ func TestTwoHubsServeTheSeedTheOtherTook(t *testing.T) {
 	}
 	if first, err := e.client(token).Snapshot(t.Context()); err != nil || first.Position != rep.Position {
 		t.Fatalf("the first hub serves %+v, the second committed at %+v: %v", first.Position, rep.Position, err)
+	}
+}
+
+// secondMachine starts another server on the database of e, serving the
+// same default factory, with a client for the factory at name ("" for the
+// default).
+func secondMachine(t *testing.T, e *env, u string, edit ...func(*server.Config)) (*server.Server, func(name, token string) *hub.Client) {
+	t.Helper()
+	other := emptyVolume(t)
+	srv, err := e.start(withDatabase(u, append(edit, func(c *server.Config) { c.Data = other })...))
+	if err != nil {
+		t.Fatalf("a second machine: %v\n%s", err, e.logs.String())
+	}
+	t.Cleanup(func() { srv.Close() })
+	srv.Store.Now, srv.SignIn.Now = e.srv.Store.Now, e.srv.SignIn.Now
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	return srv, func(name, token string) *hub.Client {
+		endpoint := ts.URL
+		if name != "" {
+			endpoint += server.HubPrefix + name
+		}
+		c, err := hub.NewClient(endpoint, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+}
+
+// Fable N1 and N4 (sto_c1a132a7): with several factories in the database,
+// two machines take commands for each; each factory's caches on a machine
+// follow that factory's own commits through the other machine, catching up
+// from the changed rows, and the catch-ups are counted per factory in the
+// metrics.
+func TestTwoMachinesServeSeveralFactories(t *testing.T) {
+	m := newManyFactories(t)
+	m2, on2 := secondMachine(t, m.e, m.u, namedPress)
+	machines := []func(name, token string) *hub.Client{m.client, on2}
+	for _, name := range []string{"mill", ""} {
+		token := m.tokens[m.mill]
+		if name == "" {
+			token = m.token
+		}
+		var last hub.Position
+		for i := range 4 {
+			c := machines[i%2](name, token)
+			rep, err := c.Command(t.Context(), addPrincipal(fmt.Sprintf("p%d", i)))
+			if err != nil {
+				t.Fatalf("factory %q, command %d on machine %d: %v\n%s", name, i, i%2+1, err, m.e.logs.String())
+			}
+			if i > 0 && (rep.Position.Hub != last.Hub || rep.Position.Head.Seq != last.Head.Seq+1) {
+				t.Fatalf("factory %q, command %d on machine %d committed at %+v after %+v", name, i, i%2+1, rep.Position, last)
+			}
+			last = rep.Position
+		}
+		for i, on := range machines {
+			snap, err := on(name, token).Snapshot(t.Context())
+			if err != nil || snap.Position != last {
+				t.Fatalf("factory %q: machine %d serves %+v, want %+v: %v", name, i+1, snap.Position, last, err)
+			}
+		}
+	}
+	var metrics strings.Builder
+	m2.Metrics.Write(&metrics)
+	for _, id := range []string{m.mill, m.press} {
+		want := `satelle_ledger_catchups_total{factory="` + id + `",cache="command"} `
+		at := strings.Index(metrics.String(), want)
+		if at < 0 {
+			t.Fatalf("N4: machine 2 reports no command catch-ups for %s:\n%s", id, metrics.String())
+		}
+		if n := strings.Fields(metrics.String()[at+len(want):])[0]; n == "0" {
+			t.Errorf("N4: machine 2's command cache of %s never caught up from the changed rows", id)
+		}
+	}
+}
+
+// Fable N1: a seed replacing the blank default factory through one machine
+// is served by the other without a restart while the database holds
+// another factory, which neither machine moves off.
+func TestTwoMachinesServeTheSeedBesideAnotherFactory(t *testing.T) {
+	u := pgtest.Schema(t)
+	e := newEnv(t, emptyVolume(t), withDatabase(u))
+	m1 := e.srv
+	t.Cleanup(func() { m1.Close() })
+	token, blank := blankHub(t, e)
+	db, err := ledgerpg.Open(t.Context(), u, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mill := initIn(t, db, "mill", "bob")
+	_, on2 := secondMachine(t, e, u)
+	if snap, err := on2("", token).Snapshot(t.Context()); err != nil || snap.Position != blank {
+		t.Fatalf("machine 2 serves %+v before the seed, want the blank %+v: %v", snap.Position, blank, err)
+	}
+	local, backup := localLedger(t)
+	out, err := e.client(token).SeedWith(t.Context(), local, "bob", hub.SeedOptions{SignIn: true, ReplaceBlank: true, Backup: backup})
+	if err != nil {
+		t.Fatalf("replace-blank through machine 1: %v\n%s", err, e.logs.String())
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	var snap hub.Reply
+	for {
+		snap, err = on2("", token).Snapshot(t.Context())
+		if err == nil && snap.Position == out.Hosted || time.Now().After(deadline) {
+			break
+		}
+		// A poll: machine 2 rebinds on the notice of the seeded factory's
+		// first append, which arrives asynchronously.
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err != nil || snap.Position != out.Hosted {
+		t.Fatalf("machine 2 serves %+v after the seed, want %+v without a restart: %v\n%s", snap.Position, out.Hosted, err, e.logs.String())
+	}
+	if rep, err := on2("", token).Command(t.Context(), addPrincipal("after-seed")); err != nil || rep.Position.Hub != out.Seeded.Hub {
+		t.Fatalf("a command on machine 2 after the seed: %+v %v\n%s", rep.Position, err, e.logs.String())
+	}
+	live, err := db.Factories(t.Context())
+	if err != nil || !slices.ContainsFunc(live, func(f ledgerpg.Factory) bool { return f.ID == mill }) {
+		t.Fatalf("the other factory %s is no longer live: %+v %v", mill, live, err)
 	}
 }

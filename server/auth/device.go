@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -126,11 +127,12 @@ func (s *SignIn) DeviceAuthorization(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	principal, host := form.Get("principal"), form.Get("host")
+	at, served := s.served(form.Get("resource"))
 	switch {
 	case form.Get("client_id") != CLIClientID:
 		tokenError(w, http.StatusBadRequest, "invalid_client", "unknown client_id")
 		return
-	case form.Get("resource") != s.Resource():
+	case !served:
 		tokenError(w, http.StatusBadRequest, "invalid_target", "resource must be "+s.Resource())
 		return
 	case principal != "" && !principalName.MatchString(principal):
@@ -148,7 +150,7 @@ func (s *SignIn) DeviceAuthorization(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	interval := s.deviceInterval()
 	code, err := s.Store.addDevice(digest(device), deviceRequest{
-		Principal: principal, Host: host, Expires: now.Add(DeviceRequestTTL), Interval: interval,
+		Factory: at.Factory, Principal: principal, Host: host, Expires: now.Add(DeviceRequestTTL), Interval: interval,
 	}, now)
 	if errors.Is(err, errTooManyDevices) {
 		tokenError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "too many pending device requests")
@@ -217,7 +219,7 @@ func (s *SignIn) deviceToken(w http.ResponseWriter, form map[string][]string) {
 		return
 	}
 	account, principal, host := d.Account, d.Granted, d.Host
-	token, err := s.Store.IssueApprovedDevice(account, principal, host, DeviceGrantTTL, d.SignedIn, d.Approved)
+	token, err := s.Store.at(d.Factory).IssueApprovedDevice(account, principal, host, DeviceGrantTTL, d.SignedIn, d.Approved)
 	if err != nil {
 		s.logf("device token failed: %v", err)
 		tokenError(w, http.StatusInternalServerError, "server_error", "")
@@ -271,17 +273,25 @@ func (s *SignIn) Device(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view.SignedIn = true
-	b, bound, err := s.Store.Binding(account)
+	// The account must be a member of some factory to see the page; a
+	// device request is decided only by a member of the factory it asks
+	// for, as that factory binds the account.
+	bound, err := s.Store.BindingsOf(account)
 	if err != nil {
 		s.logf("device page: read binding: %v", err)
 		http.Error(w, "device sign-in failed", http.StatusInternalServerError)
 		return
 	}
-	if !bound {
+	if len(bound) == 0 {
 		http.Error(w, "not a member of this factory", http.StatusForbidden)
 		return
 	}
-	view.Principal, view.CSRF = b.Principal, csrfToken(c.Value)
+	view.Principal, view.CSRF = bound[0].Principal, csrfToken(c.Value)
+	for _, b := range bound {
+		if s.Store.Same(b.Factory, s.Store.Factory()) {
+			view.Principal = b.Principal
+		}
+	}
 	if r.Method != http.MethodPost {
 		render(http.StatusOK, web.DeviceEnter, "")
 		return
@@ -307,18 +317,30 @@ func (s *SignIn) Device(w http.ResponseWriter, r *http.Request) {
 	}
 	decision := form.Get("decision")
 	var target string
-	var refused error
+	var refused, readErr error
+	var b Binding
 	locked, d, found, err := s.Store.tryUserCode(keys, code, s.now(), func(d *deviceRequest) bool {
+		var member bool
+		if b, member, readErr = s.Store.at(d.Factory).Binding(account); readErr != nil {
+			return false
+		}
+		if !member {
+			refused = errNotFactoryMember
+			b.Principal = view.Principal
+		}
 		target = d.Principal
 		if target == "" {
 			target = b.Principal
+		}
+		if refused != nil {
+			return false
 		}
 		switch decision {
 		case "deny":
 			d.State = deviceDenied
 			return true
 		case "approve":
-			if refused = s.mayApprove(b.Principal, target); refused != nil {
+			if refused = s.mayApprove(d.Factory, b.Principal, target); refused != nil {
 				return false
 			}
 			d.State, d.Account, d.Granted, d.SignedIn, d.Approved = deviceApproved, account, target, signedIn, s.Store.now().UTC()
@@ -326,7 +348,7 @@ func (s *SignIn) Device(w http.ResponseWriter, r *http.Request) {
 		}
 		return false
 	})
-	if err != nil {
+	if err = cmp.Or(err, readErr); err != nil {
 		s.logf("device page: %v", err)
 		http.Error(w, "device sign-in failed", http.StatusInternalServerError)
 		return
@@ -343,6 +365,11 @@ func (s *SignIn) Device(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view.UserCode, view.Host, view.Asked = d.UserCode[:4]+"-"+d.UserCode[4:], d.Host, target
+	if errors.Is(refused, errNotFactoryMember) {
+		s.logf("device request of host %q for %q refused: the deciding account is not a member of the factory it asks for", d.Host, target)
+		render(http.StatusForbidden, web.DeviceError, "Refused: "+refused.Error())
+		return
+	}
 	switch {
 	case decision != "" && decision != "deny" && decision != "approve":
 		http.Error(w, "unknown decision", http.StatusBadRequest)
@@ -360,17 +387,23 @@ func (s *SignIn) Device(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// mayApprove applies SPEC 17.3: a person may approve a device for their own
-// principal; only a person with role owner approves one for an agent
-// principal; nobody, an owner included, approves one for another person.
-func (s *SignIn) mayApprove(approver, target string) error {
+// errNotFactoryMember refuses a device decision by an account bound to no
+// principal of the factory the device asks for.
+var errNotFactoryMember = errors.New("you are not a member of the factory this device asks to act on")
+
+// mayApprove applies SPEC 17.3 on the factory the device asks for: a person
+// may approve a device for their own principal; only a person with role
+// owner approves one for an agent principal; nobody, an owner included,
+// approves one for another person.
+func (s *SignIn) mayApprove(factory, approver, target string) error {
 	if target == approver {
 		return nil
 	}
-	if s.Ledger == nil {
+	at, ok := s.servedFactory(factory)
+	if !ok || at.Ledger == nil {
 		return errors.New("no ledger to check the principal")
 	}
-	authority, err := s.Ledger()
+	authority, err := at.Ledger()
 	if err != nil {
 		return errors.New("the factory's ledger is not available")
 	}

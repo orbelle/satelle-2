@@ -22,8 +22,16 @@ type redeemOutcome struct {
 	message string
 }
 
-func (s *SignIn) redeem(code, account, via string) (Binding, redeemOutcome) {
-	b, err := s.Store.RedeemInvitation(strings.TrimSpace(code), account)
+// redeem binds account by an invitation: of the factory of a CLI's sign-in
+// token (factory), or of any factory for a browser session (anyFactory).
+func (s *SignIn) redeem(code, account string, anyFactory bool, factory, via string) (Binding, redeemOutcome) {
+	var b Binding
+	var err error
+	if anyFactory {
+		b, err = s.Store.RedeemInvitation(strings.TrimSpace(code), account)
+	} else {
+		b, err = s.Store.RedeemInvitationFor(strings.TrimSpace(code), account, factory)
+	}
 	switch {
 	case errors.Is(err, ErrInvitationInvalid):
 		s.logf("invitation redemption refused (%s): spent, expired or unknown code", via)
@@ -50,7 +58,7 @@ func (s *SignIn) RedeemInvitation(w http.ResponseWriter, r *http.Request) {
 		tokenError(w, http.StatusUnauthorized, "invalid_token", "a sign-in access token is required")
 		return
 	}
-	account, err := s.Store.PersonAccount(bearer)
+	account, factory, err := s.Store.PersonAccount(bearer)
 	if err != nil {
 		tokenError(w, http.StatusUnauthorized, "invalid_token", "a live sign-in access token is required")
 		return
@@ -64,7 +72,7 @@ func (s *SignIn) RedeemInvitation(w http.ResponseWriter, r *http.Request) {
 		tokenError(w, http.StatusBadRequest, "invalid_request", "the body must be {\"code\": CODE}")
 		return
 	}
-	b, out := s.redeem(body.Code, account, "CLI")
+	b, out := s.redeem(body.Code, account, false, factory, "CLI")
 	if out.status != http.StatusOK {
 		tokenError(w, out.status, out.code, out.message)
 		return
@@ -126,7 +134,7 @@ func (s *SignIn) Invite(w http.ResponseWriter, r *http.Request) {
 		render(http.StatusBadRequest, web.InviteEnter, "Enter the invitation code you were given.")
 		return
 	}
-	b, out := s.redeem(form.Get("code"), account, "browser")
+	b, out := s.redeem(form.Get("code"), account, true, "", "browser")
 	switch out.status {
 	case http.StatusOK:
 		view.Principal = b.Principal

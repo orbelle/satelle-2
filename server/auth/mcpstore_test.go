@@ -93,9 +93,9 @@ func contractMCPGrants(t *testing.T, s *Store, c *clock) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, principal, err := s.MCPAccess(pair.AccessToken)
-	if err != nil || principal != "carol" || g.Kind != KindMCP || g.ClientID != "sdmc_x" || g.ClientName != "Claude" || !slices.Equal(g.Factories, []string{"lab", "other"}) || g.Scope != "satelle.read" {
-		t.Fatalf("AC7: %+v %q %v", g, principal, err)
+	g, account, err := s.MCPAccess(pair.AccessToken)
+	if err != nil || account != acct || g.Kind != KindMCP || g.ClientID != "sdmc_x" || g.ClientName != "Claude" || !slices.Equal(g.Factories, []string{"lab", "other"}) || g.Scope != "satelle.read" {
+		t.Fatalf("AC7: %+v %q %v", g, account, err)
 	}
 	if _, _, _, err := s.AuthenticateKind(pair.AccessToken); !errors.Is(err, hub.ErrUnauthenticated) {
 		t.Errorf("AC7: an MCP token authenticated at /v1: %v", err)

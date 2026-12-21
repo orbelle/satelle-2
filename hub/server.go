@@ -37,6 +37,9 @@ type Server struct {
 	// nil answers 404 there.
 	Grants  Grants
 	Members Members
+	// Origin decides what a command naming a host or session other than its
+	// token's does: counted and recorded as sent, or refused (Enforce).
+	Origin OriginPolicy
 	// Changes, when set, returns a channel closed at the next change of the
 	// ledger: an append announced from any machine, or the announcements'
 	// listener dropping or listening anew (SPEC 22.4 decision 3). The head
@@ -130,7 +133,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auth := h.authenticator()
-	actor, credential, scope, err := authenticate(auth, token)
+	actor, credential, scope, origin, err := authenticateOrigin(auth, token)
 	if errors.Is(err, ErrNotMember) || errors.Is(err, ErrScoped) {
 		respond(403, err.Error())
 		return
@@ -356,6 +359,10 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				respond(403, err.Error())
 				return
 			}
+		}
+		if status, message := h.verifyOrigin(actor, origin, scope, s, &c); status != 0 {
+			respond(status, message)
+			return
 		}
 		if err := c.unfencedDriverAct(); err != nil {
 			respond(409, err.Error())

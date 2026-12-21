@@ -200,6 +200,31 @@ var migrations = []string{
 		at     timestamptz NOT NULL
 	);
 	CREATE INDEX auth_attempts_at ON auth_attempts (kind, source, at);`,
+	// 8: every binding, token, grant, device request and invitation is one
+	// factory's (the owner's ruling of 2026-12-20: the token is the
+	// authentication, nothing crosses factories by name). A row naming no
+	// factory ('') is the factory pinned in auth_legacy_factory: the default
+	// when the server first adopted them.
+	`ALTER TABLE auth_bindings ADD COLUMN factory text NOT NULL DEFAULT '';
+	ALTER TABLE auth_bindings DROP CONSTRAINT auth_bindings_pkey;
+	ALTER TABLE auth_bindings DROP CONSTRAINT auth_bindings_principal_key;
+	ALTER TABLE auth_bindings ADD PRIMARY KEY (factory, account);
+	ALTER TABLE auth_bindings ADD CONSTRAINT auth_bindings_factory_principal_key UNIQUE (factory, principal);
+	DROP INDEX auth_bindings_one_owner;
+	CREATE UNIQUE INDEX auth_bindings_one_owner ON auth_bindings (factory) WHERE owner;
+	CREATE INDEX auth_bindings_account ON auth_bindings (account);
+	ALTER TABLE auth_grants ADD COLUMN factory text NOT NULL DEFAULT '';
+	ALTER TABLE auth_signin_grants ADD COLUMN factory text NOT NULL DEFAULT '';
+	ALTER TABLE auth_device_requests ADD COLUMN factory text NOT NULL DEFAULT '';
+	ALTER TABLE auth_invitations ADD COLUMN factory text NOT NULL DEFAULT '';`,
+	// 9: the factory whose rows name none ('') is pinned: the default when
+	// the server first adopted them, so a later change of the default does
+	// not move them. IF NOT EXISTS: a database that ran schema 7 as commit
+	// 6cbf14f8 had it, created there, and one that ran it before has not.
+	`CREATE TABLE IF NOT EXISTS auth_legacy_factory (
+		single  boolean PRIMARY KEY DEFAULT true CHECK (single),
+		factory text NOT NULL
+	);`,
 }
 
 // SchemaVersion is the schema version this build migrates the database to.
@@ -364,29 +389,37 @@ func (p *pg) saveAccount(a Account) (Account, error) {
 	return a, err
 }
 
-const bindingColumns = `account, principal, owner, created`
+const bindingColumns = `factory, account, principal, owner, created`
 
 func scanBinding(row pgx.Row) (Binding, error) {
 	var b Binding
-	err := row.Scan(&b.Account, &b.Principal, &b.Owner, &b.Created)
+	err := row.Scan(&b.Factory, &b.Account, &b.Principal, &b.Owner, &b.Created)
 	b.Created = b.Created.UTC()
 	return b, err
 }
 
-func (p *pg) binding(account string) (Binding, bool, error) {
+func (p *pg) binding(keys []string, account string) (Binding, bool, error) {
 	ctx, cancel := p.ctx()
 	defer cancel()
-	b, err := scanBinding(p.pool.QueryRow(ctx, `SELECT `+bindingColumns+` FROM auth_bindings WHERE account = $1`, account))
+	b, err := scanBinding(p.pool.QueryRow(ctx, `SELECT `+bindingColumns+` FROM auth_bindings WHERE account = $1 AND ($2::text[] IS NULL OR factory = ANY($2)) ORDER BY factory DESC LIMIT 1`, account, keys))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Binding{}, false, nil
 	}
 	return b, err == nil, err
 }
 
-func (p *pg) bindings() ([]Binding, error) {
+func (p *pg) bindings(keys []string) ([]Binding, error) {
+	return p.queryBindings(`SELECT `+bindingColumns+` FROM auth_bindings WHERE $1::text[] IS NULL OR factory = ANY($1) ORDER BY account, factory`, keys)
+}
+
+func (p *pg) bindingsOf(account string) ([]Binding, error) {
+	return p.queryBindings(`SELECT `+bindingColumns+` FROM auth_bindings WHERE account = $1 ORDER BY factory`, account)
+}
+
+func (p *pg) queryBindings(q string, args ...any) ([]Binding, error) {
 	ctx, cancel := p.ctx()
 	defer cancel()
-	rows, err := p.pool.Query(ctx, `SELECT `+bindingColumns+` FROM auth_bindings ORDER BY account`)
+	rows, err := p.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -408,8 +441,8 @@ func (p *pg) bindings() ([]Binding, error) {
 func (p *pg) bindOwner(b Binding) (bool, error) {
 	ctx, cancel := p.ctx()
 	defer cancel()
-	tag, err := p.pool.Exec(ctx, `INSERT INTO auth_bindings (account, principal, owner, created) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
-		b.Account, b.Principal, b.Owner, ts(b.Created))
+	tag, err := p.pool.Exec(ctx, `INSERT INTO auth_bindings (factory, account, principal, owner, created) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
+		b.Factory, b.Account, b.Principal, b.Owner, ts(b.Created))
 	if err != nil {
 		return false, err
 	}
@@ -419,17 +452,17 @@ func (p *pg) bindOwner(b Binding) (bool, error) {
 func (p *pg) putGrant(bucket, id string, g Grant) error {
 	ctx, cancel := p.ctx()
 	defer cancel()
-	_, err := p.pool.Exec(ctx, `INSERT INTO auth_grants (digest, bucket, account, kind, principal, host, item, epoch, dispatcher, parent, grant_id, created, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-		id, bucket, g.Account, g.Kind, g.Principal, g.Host, g.Item, int64(g.Epoch), g.Dispatcher, g.Parent, g.GrantID, ts(g.Created), ts(g.Expires))
+	_, err := p.pool.Exec(ctx, `INSERT INTO auth_grants (digest, bucket, account, kind, principal, host, item, epoch, dispatcher, parent, grant_id, created, expires, factory) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+		id, bucket, g.Account, g.Kind, g.Principal, g.Host, g.Item, int64(g.Epoch), g.Dispatcher, g.Parent, g.GrantID, ts(g.Created), ts(g.Expires), g.Factory)
 	return err
 }
 
-const grantColumns = `digest, account, kind, principal, host, item, epoch, dispatcher, parent, grant_id, created, expires`
+const grantColumns = `digest, account, kind, principal, host, item, epoch, dispatcher, parent, grant_id, created, expires, factory`
 
 func scanGrant(row pgx.Row) (TokenRecord, error) {
 	var r TokenRecord
 	var epoch int64
-	err := row.Scan(&r.ID, &r.Account, &r.Kind, &r.Principal, &r.Host, &r.Item, &epoch, &r.Dispatcher, &r.Parent, &r.GrantID, &r.Created, &r.Expires)
+	err := row.Scan(&r.ID, &r.Account, &r.Kind, &r.Principal, &r.Host, &r.Item, &epoch, &r.Dispatcher, &r.Parent, &r.GrantID, &r.Created, &r.Expires, &r.Factory)
 	r.Epoch = uint64(epoch)
 	r.Created, r.Expires = r.Created.UTC(), r.Expires.UTC()
 	return r, err
@@ -477,10 +510,10 @@ func (p *pg) deleteGrant(bucket, id string) (bool, error) {
 func (p *pg) putSignIn(g GrantRecord) error {
 	ctx, cancel := p.ctx()
 	defer cancel()
-	_, err := p.pool.Exec(ctx, `INSERT INTO auth_signin_grants (id, account, principal, kind, host, created, last_used, expires, client_id, client_name, factories, scope, signed_in, approved)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+	_, err := p.pool.Exec(ctx, `INSERT INTO auth_signin_grants (id, account, principal, kind, host, created, last_used, expires, client_id, client_name, factories, scope, signed_in, approved, factory)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		ON CONFLICT (id) DO UPDATE SET principal = EXCLUDED.principal, last_used = EXCLUDED.last_used, factories = EXCLUDED.factories`,
-		g.ID, g.Account, g.Principal, g.Kind, g.Host, ts(g.Created), ts(g.LastUsed), nullTS(g.Expires), g.ClientID, g.ClientName, texts(g.Factories), g.Scope, nullTS(g.SignedIn), nullTS(g.Approved))
+		g.ID, g.Account, g.Principal, g.Kind, g.Host, ts(g.Created), ts(g.LastUsed), nullTS(g.Expires), g.ClientID, g.ClientName, texts(g.Factories), g.Scope, nullTS(g.SignedIn), nullTS(g.Approved), g.Factory)
 	return err
 }
 
@@ -498,14 +531,14 @@ func list(v []string) []string {
 	return v
 }
 
-const signInColumns = `id, account, principal, kind, host, created, last_used, expires, client_id, client_name, factories, scope, signed_in, approved`
+const signInColumns = `id, account, principal, kind, host, created, last_used, expires, client_id, client_name, factories, scope, signed_in, approved, factory`
 
 func scanSignIn(row pgx.Row) (GrantRecord, error) {
 	var (
 		g                           GrantRecord
 		expires, signedIn, approved *time.Time
 	)
-	err := row.Scan(&g.ID, &g.Account, &g.Principal, &g.Kind, &g.Host, &g.Created, &g.LastUsed, &expires, &g.ClientID, &g.ClientName, &g.Factories, &g.Scope, &signedIn, &approved)
+	err := row.Scan(&g.ID, &g.Account, &g.Principal, &g.Kind, &g.Host, &g.Created, &g.LastUsed, &expires, &g.ClientID, &g.ClientName, &g.Factories, &g.Scope, &signedIn, &approved, &g.Factory)
 	g.Created, g.LastUsed, g.Expires, g.Factories = g.Created.UTC(), g.LastUsed.UTC(), fromNull(expires), list(g.Factories)
 	g.SignedIn, g.Approved = fromNull(signedIn), fromNull(approved)
 	return g, err
@@ -710,7 +743,7 @@ func (d *pgDevices) count() (int, error) {
 	return n, err
 }
 
-const deviceColumns = `digest, user_code, principal, host, expires, interval_ns, last_poll, state, account, granted, signed_in, approved`
+const deviceColumns = `digest, user_code, principal, host, expires, interval_ns, last_poll, state, account, granted, signed_in, approved, factory`
 
 func scanDevice(row pgx.Row) (string, deviceRequest, error) {
 	var (
@@ -722,7 +755,7 @@ func scanDevice(row pgx.Row) (string, deviceRequest, error) {
 		signedIn *time.Time
 		approved *time.Time
 	)
-	err := row.Scan(&key, &r.UserCode, &r.Principal, &r.Host, &r.Expires, &interval, &lastPoll, &state, &r.Account, &r.Granted, &signedIn, &approved)
+	err := row.Scan(&key, &r.UserCode, &r.Principal, &r.Host, &r.Expires, &interval, &lastPoll, &state, &r.Account, &r.Granted, &signedIn, &approved, &r.Factory)
 	r.Expires, r.Interval, r.LastPoll, r.State = r.Expires.UTC(), time.Duration(interval), fromNull(lastPoll), deviceState(state)
 	r.SignedIn, r.Approved = fromNull(signedIn), fromNull(approved)
 	return key, r, err
@@ -751,13 +784,13 @@ func (d *pgDevices) byUserCode(code string, now time.Time) (string, deviceReques
 }
 
 func (d *pgDevices) put(key string, r deviceRequest) error {
-	_, err := d.tx.Exec(d.ctx, `INSERT INTO auth_device_requests (digest, user_code_digest, user_code, principal, host, expires, interval_ns, last_poll, state, account, granted, signed_in, approved)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+	_, err := d.tx.Exec(d.ctx, `INSERT INTO auth_device_requests (digest, user_code_digest, user_code, principal, host, expires, interval_ns, last_poll, state, account, granted, signed_in, approved, factory)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		ON CONFLICT (digest) DO UPDATE SET user_code_digest = EXCLUDED.user_code_digest, user_code = EXCLUDED.user_code,
 			principal = EXCLUDED.principal, host = EXCLUDED.host, expires = EXCLUDED.expires, interval_ns = EXCLUDED.interval_ns,
 			last_poll = EXCLUDED.last_poll, state = EXCLUDED.state, account = EXCLUDED.account, granted = EXCLUDED.granted,
-			signed_in = EXCLUDED.signed_in, approved = EXCLUDED.approved`,
-		key, digest(r.UserCode), r.UserCode, r.Principal, r.Host, ts(r.Expires), int64(r.Interval), nullTS(r.LastPoll), int16(r.State), r.Account, r.Granted, nullTS(r.SignedIn), nullTS(r.Approved))
+			signed_in = EXCLUDED.signed_in, approved = EXCLUDED.approved, factory = EXCLUDED.factory`,
+		key, digest(r.UserCode), r.UserCode, r.Principal, r.Host, ts(r.Expires), int64(r.Interval), nullTS(r.LastPoll), int16(r.State), r.Account, r.Granted, nullTS(r.SignedIn), nullTS(r.Approved), r.Factory)
 	return err
 }
 
@@ -789,12 +822,12 @@ func (d *pgDevices) putFailures(key string, f failures) error {
 func (p *pg) putInvitation(id string, inv Invitation) error {
 	ctx, cancel := p.ctx()
 	defer cancel()
-	_, err := p.pool.Exec(ctx, `INSERT INTO auth_invitations (digest, principal, invited_by, created, expires) VALUES ($1, $2, $3, $4, $5)`,
-		id, inv.Principal, inv.InvitedBy, ts(inv.Created), ts(inv.Expires))
+	_, err := p.pool.Exec(ctx, `INSERT INTO auth_invitations (digest, principal, invited_by, created, expires, factory) VALUES ($1, $2, $3, $4, $5, $6)`,
+		id, inv.Principal, inv.InvitedBy, ts(inv.Created), ts(inv.Expires), inv.Factory)
 	return err
 }
 
-func (p *pg) redeemInvitation(id, account string, now time.Time) (Binding, error) {
+func (p *pg) redeemInvitation(id, account string, now time.Time, ok func(string) bool) (Binding, error) {
 	ctx, cancel := p.ctx()
 	defer cancel()
 	tx, err := p.pool.Begin(ctx)
@@ -803,29 +836,30 @@ func (p *pg) redeemInvitation(id, account string, now time.Time) (Binding, error
 	}
 	defer tx.Rollback(ctx)
 	var (
+		factory   string
 		principal string
 		expires   time.Time
 		accepted  *time.Time
 	)
-	err = tx.QueryRow(ctx, `SELECT principal, expires, accepted FROM auth_invitations WHERE digest = $1 FOR UPDATE`, id).Scan(&principal, &expires, &accepted)
+	err = tx.QueryRow(ctx, `SELECT factory, principal, expires, accepted FROM auth_invitations WHERE digest = $1 FOR UPDATE`, id).Scan(&factory, &principal, &expires, &accepted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Binding{}, ErrInvitationInvalid
 	}
 	if err != nil {
 		return Binding{}, err
 	}
-	if accepted != nil || !now.Before(expires) {
+	if accepted != nil || !now.Before(expires) || ok != nil && !ok(factory) {
 		return Binding{}, ErrInvitationInvalid
 	}
-	b := Binding{Account: account, Principal: principal, Created: ts(now)}
-	tag, err := tx.Exec(ctx, `INSERT INTO auth_bindings (account, principal, owner, created) VALUES ($1, $2, false, $3) ON CONFLICT DO NOTHING`,
-		b.Account, b.Principal, b.Created)
+	b := Binding{Factory: factory, Account: account, Principal: principal, Created: ts(now)}
+	tag, err := tx.Exec(ctx, `INSERT INTO auth_bindings (factory, account, principal, owner, created) VALUES ($1, $2, $3, false, $4) ON CONFLICT DO NOTHING`,
+		b.Factory, b.Account, b.Principal, b.Created)
 	if err != nil {
 		return Binding{}, err
 	}
 	if tag.RowsAffected() != 1 {
 		var accountBound bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_bindings WHERE account = $1)`, account).Scan(&accountBound); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_bindings WHERE account = $1 AND factory = $2)`, account, factory).Scan(&accountBound); err != nil {
 			return Binding{}, err
 		}
 		if accountBound {
@@ -839,14 +873,51 @@ func (p *pg) redeemInvitation(id, account string, now time.Time) (Binding, error
 	return b, tx.Commit(ctx)
 }
 
-func (p *pg) unbind(principal string) (Binding, bool, error) {
+func (p *pg) unbind(keys []string, principal string) (Binding, bool, error) {
 	ctx, cancel := p.ctx()
 	defer cancel()
-	b, err := scanBinding(p.pool.QueryRow(ctx, `DELETE FROM auth_bindings WHERE principal = $1 RETURNING `+bindingColumns, principal))
+	b, err := scanBinding(p.pool.QueryRow(ctx, `DELETE FROM auth_bindings WHERE ctid = (SELECT ctid FROM auth_bindings WHERE principal = $1 AND ($2::text[] IS NULL OR factory = ANY($2)) LIMIT 1) RETURNING `+bindingColumns, principal, keys))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Binding{}, false, nil
 	}
 	return b, err == nil, err
+}
+
+// adopt pins the factory whose rows name none to id, unless one is pinned
+// already, and gives the rows written before factories were named to the
+// pinned factory, under the migration lock, so machines starting together
+// adopt them once. A binding is adopted unless that factory already binds
+// its account or principal. It returns the pinned factory.
+func (p *pg) adopt(id string) (string, error) {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, lockMigrate); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO auth_legacy_factory (factory) VALUES ($1) ON CONFLICT DO NOTHING`, id); err != nil {
+		return "", err
+	}
+	if err := tx.QueryRow(ctx, `SELECT factory FROM auth_legacy_factory`).Scan(&id); err != nil {
+		return "", err
+	}
+	for _, q := range []string{
+		`UPDATE auth_bindings b SET factory = $1 WHERE factory = '' AND NOT EXISTS (SELECT 1 FROM auth_bindings o
+			WHERE o.factory = $1 AND (o.account = b.account OR o.principal = b.principal OR o.owner AND b.owner))`,
+		`UPDATE auth_grants SET factory = $1 WHERE factory = '' AND bucket = 'tokens'`,
+		`UPDATE auth_signin_grants SET factory = $1 WHERE factory = ''`,
+		`UPDATE auth_device_requests SET factory = $1 WHERE factory = ''`,
+		`UPDATE auth_invitations SET factory = $1 WHERE factory = ''`,
+	} {
+		if _, err := tx.Exec(ctx, q, id); err != nil {
+			return "", err
+		}
+	}
+	return id, tx.Commit(ctx)
 }
 
 func (p *pg) registerClient(c MCPClient, max int, idle time.Time) (bool, error) {

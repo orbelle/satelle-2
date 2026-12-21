@@ -10,6 +10,8 @@ import (
 )
 
 type Invitation struct {
+	// Factory is the hub ID of the factory the invitation binds into.
+	Factory   string    `json:"factory,omitempty"`
 	Principal string    `json:"principal"`
 	InvitedBy string    `json:"invited_by"`
 	Created   time.Time `json:"created"`
@@ -38,35 +40,52 @@ func (s *Store) Invite(principal, invitedBy string) (string, Invitation, error) 
 		return "", Invitation{}, err
 	}
 	now := s.now().UTC()
-	inv := Invitation{Principal: principal, InvitedBy: invitedBy, Created: now, Expires: now.Add(InvitationTTL)}
+	inv := Invitation{Factory: s.factory, Principal: principal, InvitedBy: invitedBy, Created: now, Expires: now.Add(InvitationTTL)}
 	if err := s.b.putInvitation(digest(code), inv); err != nil {
 		return "", Invitation{}, err
 	}
 	return code, inv, nil
 }
 
+// RedeemInvitation binds account to the invited principal in the factory
+// the invitation was made in. A browser session proves the account alone,
+// so it redeems an invitation of any factory; RedeemInvitationFor limits a
+// redemption to one factory.
 func (s *Store) RedeemInvitation(code, account string) (Binding, error) {
+	return s.redeem(code, account, nil)
+}
+
+// RedeemInvitationFor redeems only an invitation of factory (a sign-in
+// token's): an invitation of another factory is ErrInvitationInvalid.
+func (s *Store) RedeemInvitationFor(code, account, factory string) (Binding, error) {
+	return s.redeem(code, account, func(f string) bool { return s.Same(f, factory) })
+}
+
+func (s *Store) redeem(code, account string, ok func(string) bool) (Binding, error) {
 	if !validSecret(code, InvitePrefix) {
 		return Binding{}, ErrInvitationInvalid
 	}
 	if !validKey(account) {
 		return Binding{}, errors.New("redemption needs an account")
 	}
-	return s.b.redeemInvitation(digest(code), account, s.now().UTC())
+	b, err := s.b.redeemInvitation(digest(code), account, s.now().UTC(), ok)
+	b.Factory = s.legacyOr(b.Factory)
+	return b, err
 }
 
-func (s *Store) PersonAccount(bearer string) (string, error) {
-	g, err := s.AccessGrant(bearer)
+// PersonAccount is the account and factory of a live sign-in access token.
+func (s *Store) PersonAccount(bearer string) (account, factory string, err error) {
+	g, err := s.grant(bucketTokens, AccessPrefix, bearer)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if g.Kind != KindPerson {
-		return "", hub.ErrUnauthenticated
+		return "", "", hub.ErrUnauthenticated
 	}
-	if err := s.live(g); err != nil {
-		return "", err
+	if err := s.at(g.Factory).live(g); err != nil {
+		return "", "", err
 	}
-	return g.Account, nil
+	return g.Account, s.legacyOr(g.Factory), nil
 }
 
 func (s *Store) RemoveMember(principal string) (Binding, error) {
@@ -87,7 +106,7 @@ func (s *Store) RemoveMember(principal string) (Binding, error) {
 	if b.Owner {
 		return Binding{}, hub.ErrOwnerBinding
 	}
-	removed, ok, err := s.b.unbind(principal)
+	removed, ok, err := s.b.unbind(s.keys(), principal)
 	if err != nil {
 		return Binding{}, err
 	}
@@ -104,11 +123,19 @@ func (s *Store) revokeMember(b Binding) error {
 	}
 	var errs []error
 	for _, g := range grants {
+		if !s.owns(g.Factory) {
+			continue
+		}
 		if g.actsAsBinding() && g.Account == b.Account || g.Kind == KindDevice && g.Principal == b.Principal {
 			if _, err := s.revoke(g.ID); err != nil {
 				errs = append(errs, err)
 			}
 		}
+	}
+	// A browser session proves the account in every factory: it ends only
+	// when the account is bound in no factory left.
+	if left, err := s.b.bindingsOf(b.Account); err != nil || len(left) > 0 {
+		return errors.Join(append(errs, err)...)
 	}
 	sessions, err := s.b.grants(bucketSessions)
 	if err != nil {

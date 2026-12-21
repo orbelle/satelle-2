@@ -25,11 +25,12 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/blobstore/s3store"
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/hub"
-	"github.com/orbelle/satelle/v2/intake"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/server/auth"
 	"github.com/orbelle/satelle/v2/server/ledgerpg"
@@ -74,12 +75,21 @@ type Config struct {
 	OwnerEmail     string // SATELLE_SERVER_OWNER_EMAIL
 	OwnerPrincipal string // SATELLE_SERVER_OWNER_PRINCIPAL
 	Factory        string
-	MCPOrigins     []string // SATELLE_SERVER_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
-	Version        string
-	Commit         string
-	LongPoll       time.Duration
-	HeadProbe      time.Duration
-	Clients        *auth.ClientFetcher
+	// DefaultFactory (SATELLE_SERVER_DEFAULT_FACTORY) is the hub ID of the
+	// factory the bare /v1/ serves when the database holds several; ""
+	// for the oldest.
+	DefaultFactory string
+	// EnforceOrigin (SATELLE_SERVER_ENFORCE_ORIGIN=1) refuses a command
+	// naming a host or session other than its token's; unset, such a
+	// command is recorded as sent, counted and logged (one release, to see
+	// who would be refused).
+	EnforceOrigin bool
+	MCPOrigins    []string // SATELLE_SERVER_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
+	Version       string
+	Commit        string
+	LongPoll      time.Duration
+	HeadProbe     time.Duration
+	Clients       *auth.ClientFetcher
 
 	HTTP *http.Client // to the provider; nil for a default
 	Log  *log.Logger  // never given a bearer, code or secret
@@ -106,6 +116,8 @@ func FromEnv(getenv func(string) string) Config {
 		OwnerEmail:     strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_EMAIL")),
 		OwnerPrincipal: strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_PRINCIPAL")),
 		Factory:        strings.TrimSpace(getenv(FactorySetting)),
+		DefaultFactory: strings.TrimSpace(getenv(DefaultFactorySetting)),
+		EnforceOrigin:  strings.TrimSpace(getenv(EnforceOriginSetting)) == "1",
 		MCPOrigins:     strings.FieldsFunc(getenv(MCPOriginsSetting), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
 		DatabaseURL:    strings.TrimSpace(getenv(DatabaseURLSetting)),
 		LedgerAudit:    strings.TrimSpace(getenv(LedgerAuditSetting)),
@@ -181,7 +193,8 @@ type Server struct {
 	Ledger  *ledgerpg.Store
 	Metrics *metrics.Metrics
 
-	closers []func()
+	factories *factorySet
+	closers   []func()
 }
 
 // Close releases the database connections, if any.
@@ -360,7 +373,23 @@ func New(cfg Config) (_ *Server, err error) {
 	pages.signIn, pages.index, pages.poll = signIn, newIndex(), cmp.Or(cfg.LongPoll, web.LongPoll*time.Second)
 	signIn.Factories = pages.personFactories
 	if claim == nil {
-		pages.prime(logger)
+		heap := heapAround(func() { pages.prime(logger) })
+		if a.set != nil && a.set.defaultID() != "" {
+			srv.Metrics.SetFactoryHeap(a.set.defaultID(), a.heap+heap)
+		}
+	}
+	set := a.set
+	listPage, factoryPage, reach := pages.list, pages.serve, pages.reach
+	if set != nil {
+		set.signIn, set.poll = signIn, pages.poll
+		if slug, err := pages.factory(); err == nil && slug != "" {
+			set.defSlug.Store(&slug)
+		}
+		signIn.Resources = set.resource
+		if set.Several() {
+			signIn.Factories = set.personFactories
+			listPage, factoryPage, reach = set.list, set.serve, set.reach
+		}
 	}
 	build := web.Build{Version: cfg.Version, Commit: cfg.Commit}.Resolved()
 	mux := http.NewServeMux()
@@ -371,8 +400,12 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.HandleFunc(auth.SignInPath, signIn.SignInPage)
 	mux.HandleFunc(auth.SignOutPath, signIn.SignOut)
 	mux.HandleFunc(auth.ConnectionsPath, signIn.Connections)
-	mux.HandleFunc(web.FactoriesPath, pages.list)
-	mux.HandleFunc(web.FactoriesPath+"/", pages.serve)
+	mux.HandleFunc(web.FactoriesPath, listPage)
+	mux.HandleFunc(web.FactoriesPath+"/", factoryPage)
+	if set != nil {
+		mux.HandleFunc(HubPrefix+"{factory}/v1/", set.serveHub)
+		mux.HandleFunc("GET "+auth.ProtectedResourceRoot+HubPrefix+"{factory}/v1", signIn.ProtectedResource)
+	}
 	mux.Handle("GET "+assets.Prefix, web.Static())
 	mux.HandleFunc(auth.LoginPath, signIn.Login)
 	mux.HandleFunc(auth.CallbackPath, signIn.Callback)
@@ -389,23 +422,26 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.HandleFunc(auth.InvitePath, signIn.Invite)
 	mux.HandleFunc(auth.InviteRedeemPath, signIn.RedeemInvitation)
 	mux.Handle(auth.MCPResourcePath, &mcp.Handler{Base: base, Origins: mcpOrigins, Version: build.Version,
-		Store: store, Reach: pages.reach, Tools: append(mcp.Tools(), mcp.Diagnostics(func(ctx context.Context) any { return health.Diagnostics(ctx) })), Log: logger})
+		Store: store, Reach: reach, Tools: append(mcp.Tools(), mcp.Diagnostics(func(ctx context.Context) any { return health.Diagnostics(ctx) })), Log: logger})
 	mux.Handle("/v1/", a.v1)
 	srv.Handler, srv.SignIn = web.WithBuild(mux, build), signIn
 	return srv, nil
 }
 
 type assembly struct {
-	srv     *Server
-	v1      http.Handler
-	factory *factory.Factory
-	claim   *hub.Claim
-	pages   *factoryPages
-	ledger  *ledgerpg.DB
-	bucket  blobstore.Store
-	authn   hub.Chain
-
+	srv       *Server
+	v1        http.Handler
+	factory   *factory.Factory
+	claim     *hub.Claim
+	pages     *factoryPages
+	ledger    *ledgerpg.DB
+	bucket    blobstore.Store
+	authn     hub.Chain
 	stateless bool
+	// set is every factory of the database (nil for a ledger on the
+	// volume); heap is what loading the default factory's chain took.
+	set  *factorySet
+	heap int64
 }
 
 func (a *assembly) health(name string, build web.Build, cfg Config, logger *log.Logger) *health {
@@ -489,13 +525,14 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 		}
 	}
 	var f *factory.Factory
+	var defaultHeap int64
 	var pgStore *ledgerpg.Store
 	var listener *ledgerpg.Listener
 	var bucket blobstore.Store
 	switch {
 	case ledgerDB != nil:
 		id := ""
-		if len(factories) == 1 {
+		if len(factories) > 0 {
 			id = factories[0].ID
 		}
 		pgStore = ledgerDB.Store(id)
@@ -516,7 +553,9 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 			if held {
 				logger.Printf("the volume's ledger under %s is not read: factory %s's ledger is in Postgres", cfg.Data, id)
 			}
-			if err := checkHosted(f, id, logger); err != nil {
+			var err error
+			defaultHeap = heapAround(func() { err = checkHosted(f, id, logger) })
+			if err != nil {
 				return nil, err
 			}
 		} else if err := hub.Empty(cfg.Data); err != nil {
@@ -553,6 +592,16 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	if err != nil {
 		return nil, err
 	}
+	if pgStore != nil {
+		// Every sign-in record is one factory's: the store serves the default
+		// factory, and the records written before factories were named are
+		// its (existing tokens bind to the default factory on migration).
+		store.SetDefault(pgStore.ID())
+		if err := store.Adopt(pgStore.ID()); err != nil {
+			store.Close()
+			return nil, fmt.Errorf("give the sign-in records to the default factory: %w", err)
+		}
+	}
 	srv.Store = store
 	awaiting := f == nil || (pgStore != nil && pgStore.ID() == "")
 	if f == nil {
@@ -570,12 +619,11 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 		Grants:     auth.FactoryGrants{Store: store, Factory: func() (string, error) { return pages.factory() }},
 		Members:    auth.Members{Store: store, Page: base + auth.InvitePath},
 		CheckBlobs: f.Blobs != nil,
-		Intake: func(ctx context.Context, f *factory.Factory, id string) error {
-			return intake.Run(ctx, f, id)
-		},
-		Features: []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
-		Storage:  hub.Storage{Ledger: hub.StoreVolume, Blobs: hub.StoreVolume},
-		Logf:     logger.Printf,
+		Intake:     runIntake,
+		Features:   []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
+		Storage:    hub.Storage{Ledger: hub.StoreVolume, Blobs: hub.StoreVolume},
+		Logf:       logger.Printf,
+		Origin:     originPolicy(cfg.EnforceOrigin, measured, logger, func() string { return store.Factory() }),
 	}
 	boundOwner := func() (string, error) {
 		b, ok, err := store.Owner()
@@ -605,6 +653,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	if listener != nil {
 		h.Changes = func() <-chan struct{} { return listener.Changed(pgStore.ID()) }
 	}
+	several := len(factories) > 1
 	var claim *hub.Claim
 	if awaiting {
 		if claim, err = hub.NewClaim(cfg.Data, authn, boundOwner, cfg.TokenFiles, h); err != nil {
@@ -642,9 +691,6 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 			})
 		}
 	}
-	if pgStore != nil {
-		follow(pgStore, f, claim, listener, logger, srv)
-	}
 	var v1 http.Handler = h
 	if claim != nil {
 		v1 = claim
@@ -652,43 +698,17 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	pages.cmd, pages.hub, pages.claim = h, hub.Server{Factory: f, Changes: h.Changes, Probe: h.Probe}, claim
 	pages.cmd.Factory = f
 	srv.Factory, srv.Claim, srv.Ledger = f, claim, pgStore
-	return &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn, stateless: stateless}, nil
-}
-
-// follow keeps the machine on the database's one live factory as other
-// machines change it (sto_c1a132a7): while it awaits its owner, it adopts
-// the factory another machine creates; once it serves one, it rebinds to
-// the factory a seed replaced it with through another machine, dropping
-// what it cached of the archived one. It acts on the notice of a factory's
-// first append, with a 5 s poll behind it should a notice be lost.
-func follow(store *ledgerpg.Store, f *factory.Factory, claim *hub.Claim, listener *ledgerpg.Listener, logger *log.Logger, srv *Server) {
-	stop := make(chan struct{})
-	srv.closers = append(srv.closers, func() { close(stop) })
-	cached, _ := f.Store.(*factory.CachedLedger)
-	go func() {
-		for {
-			created := listener.Created() // taken before the check: a notice during it is not missed
-			if claim == nil || claim.TryAdopt() {
-				from := store.ID()
-				moved, err := store.Rebind()
-				switch {
-				case err != nil:
-					logger.Printf("factory %s: cannot check whether another machine replaced it: %v", from, err)
-				case moved:
-					if cached != nil {
-						cached.Drop()
-					}
-					logger.Printf("factory %s was replaced by %s through another machine: serving %s", from, store.ID(), store.ID())
-				}
-			}
-			select {
-			case <-stop:
-				return
-			case <-created:
-			case <-time.After(5 * time.Second):
-			}
-		}
-	}()
+	a := &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn, heap: defaultHeap, stateless: stateless}
+	if pgStore != nil {
+		a.set = &factorySet{db: ledgerDB, listener: listener, metrics: measured, logger: logger, cfg: cfg, base: base, store: store,
+			bucket: bucket, several: several, defStore: pgStore, rows: factories, listed: time.Now(), built: map[string]*served{},
+			authorities: map[string]headAuthority{}}
+		a.set.def = &served{f: f, v1: a.v1, pages: pages}
+		a.set.def.ready.Store(true)
+		srv.factories = a.set
+		a.set.follow(claim, srv)
+	}
+	return a, nil
 }
 
 const DefaultBlobEndpoint = "https://fly.storage.tigris.dev"
@@ -707,9 +727,26 @@ func openBucket(cfg Config, spool string) (blobstore.Store, error) {
 	return store, nil
 }
 
+// MaxLedgerConns bounds the ledger pool of a database holding several
+// factories, whatever their number, inside the Postgres plan's connection
+// limit (each machine also holds the sign-in pool).
+const MaxLedgerConns = 24
+
+// ledgerPoolSize is the ledger pool for n factories: pgx's default (base)
+// for one, so a single-factory deployment is unchanged; for several, two
+// connections a factory and two for reads, never below base and never above
+// MaxLedgerConns (or base, if larger).
+func ledgerPoolSize(n int, base int32) int32 {
+	if n <= 1 {
+		return base
+	}
+	return min(max(base, int32(2*n+2)), max(base, MaxLedgerConns))
+}
+
 // openLedger opens the ledger database of cfg.DatabaseURL, migrating its
-// schema, and lists its factories: at most one is served until factories
-// are addressed by path (SPEC 22.4 decision 8).
+// schema, and lists its factories, the default first: every one is served,
+// the default at the bare /v1/ and each at /f/<factory>/v1/
+// (sto_5a4b199a).
 func openLedger(cfg Config, logger *log.Logger) (*ledgerpg.DB, []ledgerpg.Factory, error) {
 	audit := ledgerpg.DefaultAudit
 	if cfg.LedgerAudit != "" {
@@ -731,13 +768,34 @@ func openLedger(cfg Config, logger *log.Logger) (*ledgerpg.DB, []ledgerpg.Factor
 		db.Close()
 		return nil, nil, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}
-	if len(factories) > 1 {
+	if base := db.PoolUse().Max; ledgerPoolSize(len(factories), base) > base {
+		// Every factory shares the one pool, and a command holds two of its
+		// connections (the factory's session lock and its commit): size it
+		// to the factories served, bounded, so one factory's commands do
+		// not queue another's on Acquire (sto_5a4b199a).
+		size := ledgerPoolSize(len(factories), base)
 		db.Close()
+		if db, err = ledgerpg.Open(ctx, cfg.DatabaseURL, logger.Printf, metrics.TracePostgres, func(c *pgxpool.Config) { c.MaxConns = size }); err != nil {
+			return nil, nil, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
+		}
+		db.SetAudit(audit)
+		logger.Printf("ledger pool: %d connections for %d factories (pgx's default %d, at most %d)", size, len(factories), base, MaxLedgerConns)
+	}
+	if len(factories) > 1 {
+		i := 0
+		if cfg.DefaultFactory != "" {
+			if i = slices.IndexFunc(factories, func(f ledgerpg.Factory) bool { return f.ID == cfg.DefaultFactory }); i < 0 {
+				db.Close()
+				return nil, nil, fmt.Errorf("%s %q is not a factory of the database", DefaultFactorySetting, cfg.DefaultFactory)
+			}
+		}
+		factories[0], factories[i] = factories[i], factories[0]
 		var ids []string
-		for _, f := range factories {
+		for _, f := range factories[1:] {
 			ids = append(ids, f.ID)
 		}
-		return nil, nil, fmt.Errorf("the database holds %d factory ledgers (%s): satelle-server serves one until factories are addressed by path", len(factories), strings.Join(ids, ", "))
+		logger.Printf("the database holds %d factory ledgers: %s is the default at /v1/; %s are served at %s<factory>/v1/ and loaded on their first request",
+			len(factories), factories[0].ID, strings.Join(ids, ", "), HubPrefix)
 	}
 	return db, factories, nil
 }

@@ -37,9 +37,12 @@ const (
 	codeForbidden      = -32003
 )
 
+// Grant is an MCP grant: the account that consented and the factories it
+// reaches. In each factory it acts as the principal the account is bound
+// to there (Place.Principal), never by a principal's name from another.
 type Grant struct {
 	ID        string
-	Principal string
+	Account   string
 	Factories []string
 	Scope     string
 }
@@ -55,11 +58,14 @@ type Place struct {
 	Index     *frame.Index                   `json:"-"`
 	Apply     Apply                          `json:"-"`
 	Current   func() (*factory.State, error) `json:"-"`
+	// Bound checks the account is still bound to Principal in the factory.
+	Bound func() error `json:"-"`
 }
 
 type Apply func(ctx context.Context, by hub.Caller, c hub.Command) (hub.Result, error)
 
-type Reach func(factory, principal string) (Place, error)
+// Reach is the place of an account in the factory a slug names.
+type Reach func(factory, account string) (Place, error)
 
 type Call struct {
 	Grant     Grant
@@ -73,6 +79,18 @@ func (c Call) Live(factory string) error {
 		return errors.New("this connection cannot re-check its grant, so it writes nothing")
 	}
 	return c.live(factory)
+}
+
+// LiveAt is Live for place's factory, and checks the account is still
+// bound to place's principal there.
+func (c Call) LiveAt(place Place) error {
+	if err := c.Live(place.Factory); err != nil {
+		return err
+	}
+	if place.Bound == nil {
+		return errors.New("this connection cannot re-check its binding, so it writes nothing")
+	}
+	return place.Bound()
 }
 
 func (c Call) Bind(v any) error {
@@ -97,7 +115,7 @@ func (c Call) Factory(name string) (Place, error) {
 	if c.reach == nil {
 		return Place{}, fmt.Errorf("factory %q is not served here", name)
 	}
-	return c.reach(name, c.Grant.Principal)
+	return c.reach(name, c.Grant.Account)
 }
 
 type Tool struct {
@@ -169,11 +187,11 @@ func (h *Handler) insufficient(w http.ResponseWriter, id json.RawMessage, tool s
 }
 
 func (h *Handler) grant(token string) (Grant, error) {
-	g, principal, err := h.Store.MCPAccess(token)
+	g, account, err := h.Store.MCPAccess(token)
 	if err != nil {
 		return Grant{}, err
 	}
-	return Grant{ID: g.ID, Principal: principal, Factories: slices.Clone(g.Factories), Scope: g.Scope}, nil
+	return Grant{ID: g.ID, Account: account, Factories: slices.Clone(g.Factories), Scope: g.Scope}, nil
 }
 
 type request struct {
@@ -361,7 +379,7 @@ func (h *Handler) live(g Grant) func(string) error {
 	if h.Store == nil {
 		return nil
 	}
-	return func(factory string) error { return h.Store.MCPLive(g.ID, factory, g.Principal) }
+	return func(factory string) error { return h.Store.MCPLive(g.ID, factory) }
 }
 
 func toolResult(text string, isError bool) map[string]any {

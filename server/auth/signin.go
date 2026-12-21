@@ -137,6 +137,11 @@ type SignIn struct {
 	DeviceInterval time.Duration
 	Clients        *ClientFetcher
 	Factories      func(account string) ([]string, error)
+	// Resources, when set, serves the resource of each other factory of a
+	// hub of several factories (<base>/f/<factory>/v1, sto_5a4b199a): its
+	// sign-in, device and lease requests are accepted and checked against
+	// that factory's ledger. nil serves Resource() only.
+	Resources func(resource string) (Served, bool)
 }
 
 type flow struct {

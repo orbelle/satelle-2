@@ -30,11 +30,11 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	reach := func(factory, principal string) (mcp.Place, error) {
-		if principal != "carol" {
+	reach := func(factory, account string) (mcp.Place, error) {
+		if account != auth.AccountKey("ns", "carol") {
 			return mcp.Place{}, errors.New("your account is not bound to a person in factory " + factory)
 		}
-		return mcp.Place{Factory: factory, Principal: principal, Roles: []string{"intake"}}, nil
+		return mcp.Place{Factory: factory, Principal: "carol", Roles: []string{"intake"}, Bound: func() error { return nil }}, nil
 	}
 	tools := append(mcp.Tools(), mcp.Tool{
 		Name: "raise", Write: true,

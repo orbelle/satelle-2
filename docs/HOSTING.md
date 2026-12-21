@@ -594,6 +594,7 @@ one and the `SATELLE_SERVER_*` setting that replaces it.
 | `SATELLE_SERVER_OIDC_CLIENT_SECRET` | **Secret** | That client's secret |
 | `SATELLE_SERVER_OIDC_NAMESPACE` | Setting | Name of the provider instance accounts are keyed under (`clerk` for the hosted deployment); never change it on a volume, since accounts and bindings are keyed under it |
 | `SATELLE_SERVER_OWNER_EMAIL`, `SATELLE_SERVER_OWNER_PRINCIPAL` | Setting | The first sign-in with this verified email binds to this principal (owner claim; on an empty volume, the pending owner who seeds or inits it). Required on an empty volume and while no owner is bound; never read for binding once an owner is bound |
+| `SATELLE_SERVER_DEFAULT_FACTORY` | Setting (optional) | The hub ID of the factory the bare `/v1/` serves when the database holds several factory ledgers; unset, the oldest. A hub ID that is no factory of the database stops satelle-server, naming the setting. Every factory is served at `/f/<factory>/v1/` whatever it is |
 | `SATELLE_SERVER_FACTORY` | Setting (optional; set it on a hosted deployment) | The factory's slug, which names it in `/f/<slug>`: 1 to 63 lower-case letters, digits and hyphens; any other value stops satelle-server, naming the setting. Unset, the slug is the applied policy's name (lower-cased, every other character replaced by `-`, at most 63), so renaming the policy moves every link; a hosted deployment therefore sets it, and the slug never moves when a policy is renamed |
 | `SATELLE_SERVER_MCP_ORIGINS` | Setting (optional) | Origins besides `<base>` whose browser pages may call `/mcp`, separated by commas or spaces; each is checked like `SATELLE_SERVER_BASE_URL` and a malformed one stops satelle-server. Unset, only `<base>` and requests without an `Origin` (non-browser clients) are allowed |
 | `SATELLE_SERVER_DATABASE_URL` | **Secret** (required by satelle-server; optional for satelle-hub) | A Postgres connection URL (`postgres://USER:PASSWORD@HOST:PORT/DB`). When set, the sign-in records live in that database instead of `/data/auth/`, and the factory's ledger too (see "The ledger in Postgres"). Unset, satelle-server does not start and names the setting; satelle-hub uses `/data/auth/` and the volume's ledger. Its password never appears in a log line or error |
@@ -678,8 +679,98 @@ volume for the record of the factory:
   the start says so in the log. With both empty, the pending owner's
   `POST /v1/init` creates the factory in Postgres; `satelle hub seed` is
   refused (409), since a seed is imported into the database, not unpacked on
-  the volume. A database holding more than one factory is refused at start
-  until factories are addressed by path.
+  the volume.
+- **Several factories in one database** (sto_5a4b199a). A database holding
+  more than one factory ledger is served whole: the default factory (the
+  oldest, or the hub ID `SATELLE_SERVER_DEFAULT_FACTORY` names) keeps the
+  bare `/v1/` and the deployment's resource `<base>/v1`, so a
+  single-factory deployment and its hosts change nothing; every factory,
+  the default included, is also served at `/f/<factory>/v1/`, where
+  `<factory>` is its hub ID or the slug of its name. A host of another
+  factory uses the hub URL `<base>/f/<factory>` (the same URL as its
+  pages), and signs in to that resource, `<base>/f/<factory>/v1`, whose
+  metadata is at `/.well-known/oauth-protected-resource/f/<factory>/v1`.
+  Only the default factory is loaded at start; each other factory's store,
+  cached ledger, ledger view and story index are built on the first
+  request that names it, and the live heap that load took is published as
+  `satelle_factory_heap_bytes{factory="<hub ID>"}` (a chain of 28,293
+  events took 53 MB, about 1.9 KB an event). Each factory has its own
+  advisory locks, head and cache: a command for one never waits on another.
+  Authentication is zero trust, and the token is the authentication: every
+  sign-in grant, device grant, lease credential, binding, device request
+  and invitation is one factory's, recorded with the hub ID of the factory
+  it was issued for (the sign-in resource the CLI named, or the factory the
+  device asked for). A token authenticates on that factory only and is
+  refused (401) on every other, on every route, whatever its principal's
+  name: nothing crosses factories by name, and the same principal name in
+  two factories is two bindings, two people, with separate grants. A
+  device request is decided only by a person bound in the factory it asks
+  for, and a lease credential is minted only from that factory's device
+  grant. Whether the approver may approve (role owner in that factory, for
+  an agent principal) is checked once, at approval: a device grant approved
+  by an owner later removed keeps working until it expires (30 days) or is
+  revoked (`satelle hub grants rm`), as a single factory has always behaved.
+  Removing an owner should therefore revoke the device grants they approved;
+  signed tokens will check the approver again at each refresh. A browser session proves the account alone: a factory's pages
+  serve it only where the account is bound, as the principal it is bound
+  to there, and an MCP grant acts in each factory it names as the
+  account's principal there. `/v1/grants` and `/v1/members` list and
+  revoke a factory's own only, and `satelle hub members rm` removes the
+  binding from that factory alone. Records written before factories were
+  named (every existing token, grant and binding) are given to the default
+  factory at start, so they act there and nowhere else. That factory is
+  pinned in the database (`auth_legacy_factory`, created at the next start
+  of a database that lacks it) at the first such start:
+  a record naming no factory, including one an older server writes during
+  a rolling deploy, stays the pinned factory's even after
+  `SATELLE_SERVER_DEFAULT_FACTORY` names another default. The owner settings
+  bind the default factory's owner only; another factory's first owner is
+  bound by the operator, after which its owner invites its members.
+  With several factories, `/f`, the sign-in's list of a person's
+  factories and device approval read each factory's principals from its
+  head row (Postgres extracts the authority from the sealed state, read
+  again only once the head moves) and load no factory's chain; a factory is
+  loaded only by a request to its own `/f/<factory>` pages or hub.
+  The ledger's connection pool, shared by every factory, is pgx's default
+  for one factory and, for several, two connections a factory and two more,
+  at most 24 (or pgx's default, if larger), sized at start; a factory added
+  while the server runs is served without a restart, but the pool is
+  resized only at the next start. A non-default factory's intake failures
+  are logged against it.
+- **Entry origin.** The host and session an entry records come from the
+  verified token, found in the same lookup that authenticates the command.
+  A command that leaves them out records the token's. The host is the one
+  the grant was issued to (a device grant's host, its lease credentials', a
+  sign-in's host label); a lease credential's session is the one bound to
+  its lease. A command naming another host or session is a mismatch.
+  Hosts fill their origin from `os.Hostname()` or the `host` of
+  `hub.local.toml`, and a grant holds the label given at sign-in, so for
+  one release a mismatch is recorded as sent, counted in
+  `satelle_origin_mismatch_total{factory,field,outcome}` and logged
+  (`origin recorded: factory … principal … grant …: the token names host
+  "…", the command "…"`, at most once a minute for each principal, field
+  and outcome, saying how many it held back), never refused. Once
+  `SATELLE_SERVER_ENFORCE_ORIGIN=1` is set, the command is refused (403) and
+  the message names the repair: sign in again from that host so its token
+  is issued for the name it sends, or for a session, act from the session
+  that bound the lease. A sign-in issued without a host label names no
+  host, and its person is never refused for one. While observing, a host
+  its command names is recorded, counted as `unvouched`; once enforced it
+  is not recorded (`cleared`). A command authenticated by a token naming no
+  host and naming none itself records no host, never the hub machine's
+  name. The driver's host and the host `hub retire` names are checked only
+  against a token that names a host.
+  Exit test for turning enforcement on: over one working day, on every
+  machine, `satelle_origin_mismatch_total` must not rise for outcome
+  `recorded` or `unvouched` on any factory. Rerun `satelle login` (or
+  `satelle login --device`) on each host the log names until it doesn't.
+  Only then set `SATELLE_SERVER_ENFORCE_ORIGIN=1`. After that, a rise in
+  `refused` is a host to sign in again and `cleared` a person signed in
+  without a host label, neither refused. Today
+  only a lease credential carries a session: other tokens name none, so
+  the session their commands send is not yet verified (the session keys of
+  the split design, section 7, close that). A token file names no host,
+  and its commands' hosts stay as sent.
 - **Commands.** Each command is a compare-and-append on the factory's head:
   satelle-server runs the kernel's transaction on the full state (every event
   included) and, in one Postgres transaction, inserts the new events after

@@ -340,10 +340,10 @@ func (s *Store) audited() bool {
 // creates.
 func (db *DB) Store(id string) *Store { return &Store{db: db, id: id} }
 
-// Adopt binds a store made for no factory yet to the database's one
-// factory, once another machine has created it (sto_c1a132a7): a machine
-// that started before its factory existed serves it as soon as it does,
-// without a restart. It reports whether the store is bound.
+// Adopt binds a store opened before the database held a factory to the
+// factory another machine has since created, the oldest when there are
+// several (the server's default rule), and reports whether it is bound
+// (sto_c1a132a7).
 func (s *Store) Adopt() (bool, error) {
 	if s.ID() != "" {
 		return true, nil
@@ -351,15 +351,8 @@ func (s *Store) Adopt() (bool, error) {
 	c, cancel := ctx()
 	defer cancel()
 	factories, err := s.db.Factories(c)
-	if err != nil {
+	if err != nil || len(factories) == 0 {
 		return false, err
-	}
-	switch len(factories) {
-	case 0:
-		return false, nil
-	case 1:
-	default:
-		return false, fmt.Errorf("the database holds %d factory ledgers: satelle-server serves one until factories are addressed by path", len(factories))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -369,10 +362,12 @@ func (s *Store) Adopt() (bool, error) {
 	return true, nil
 }
 
-// Rebind moves a store bound to a factory that has since been archived (a
-// seed replaced it, through another machine) to the database's one live
-// factory (sto_c1a132a7). It reports whether the store moved; the caller
-// drops what it cached of the archived factory.
+// Rebind moves a store bound to a factory a seed has since archived,
+// through another machine, to the factory that seed created: the live
+// factory whose hub.seeded event names the archived one (sto_c1a132a7).
+// Each store follows its own factory, so a database holding several
+// rebinds only the stores of the replaced one. It reports whether the store
+// moved; the caller drops what it cached of the archived factory.
 func (s *Store) Rebind() (bool, error) {
 	id := s.ID()
 	if id == "" {
@@ -387,8 +382,8 @@ func (s *Store) Rebind() (bool, error) {
 		}
 		return false, err
 	}
-	factories, err := s.db.Factories(c)
-	if err != nil || len(factories) != 1 {
+	next, err := s.db.replacement(c, id)
+	if err != nil || next == "" {
 		return false, err
 	}
 	s.mu.Lock()
@@ -396,11 +391,44 @@ func (s *Store) Rebind() (bool, error) {
 	if s.id != id {
 		return false, nil
 	}
-	s.id, s.checked, s.broken = factories[0].ID, false, nil
+	s.id, s.checked, s.broken = next, false, nil
 	s.expiries.mu.Lock()
 	s.expiries.rows = nil
 	s.expiries.mu.Unlock()
 	return true, nil
+}
+
+// replacement is the live factory a seed put in archived's place, following
+// a seed that was itself replaced; "" when none is recorded.
+func (db *DB) replacement(c context.Context, archived string) (string, error) {
+	for range 8 {
+		rows, err := db.pool.Query(c, `SELECT e.factory, f.archived, e.event FROM hub_events e JOIN hub_factories f USING (factory) WHERE e.operation = $1`, factory.OpHubSeeded)
+		if err != nil {
+			return "", err
+		}
+		next, gone := "", false
+		for rows.Next() {
+			var id string
+			var old bool
+			var raw []byte
+			if err := rows.Scan(&id, &old, &raw); err != nil {
+				rows.Close()
+				return "", err
+			}
+			var e factory.Event
+			var named factory.Seeded
+			if json.Unmarshal(raw, &e) != nil || json.Unmarshal([]byte(e.Evidence), &named) != nil || named.Hub != archived {
+				continue
+			}
+			next, gone = id, old
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil || next == "" || !gone {
+			return next, err
+		}
+		archived = next
+	}
+	return "", fmt.Errorf("factory %s: more than 8 seeds replaced one another", archived)
 }
 
 // OnlyFactory makes the store's genesis refuse a database that already

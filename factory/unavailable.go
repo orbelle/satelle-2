@@ -211,10 +211,7 @@ func (s *State) consecutive(agent string) int {
 // doubled for each consecutive unavailable launch before it, up to
 // kernel.MaxCooldown. A cause that does not cool records no until.
 func (s *State) recordUnavailable(u Unavailable, decl kernel.Unavailability, now time.Time, subject, station string) Unavailable {
-	u.Host = s.origin.Host
-	if u.Host == "" {
-		u.Host = hostname()
-	}
+	u.Host = s.origin.host()
 	u.Scope = ScopeOf(u.Cause)
 	u.Until, u.Cooldown, u.Consecutive = "", "", 0
 	if Cools(u.Cause) {

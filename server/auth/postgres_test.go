@@ -257,7 +257,7 @@ func TestImportFiles(t *testing.T) {
 	if got, err := s.Client(client.ID); err != nil || got.Name != "Claude" || !slices.Equal(got.RedirectURIs, client.RedirectURIs) || !slices.Equal(got.GrantTypes, client.GrantTypes) || got.Source != client.Source {
 		t.Fatalf("AC2: imported MCP client: %+v %v", got, err)
 	}
-	if g, p, err := s.MCPAccess(mcp.AccessToken); err != nil || p != "bob" || g.ClientID != client.ID || g.ClientName != "Claude" || !slices.Equal(g.Factories, []string{"F", "G"}) || g.Scope != ScopeRead {
+	if g, p, err := s.MCPAccess(mcp.AccessToken); err != nil || p != acct.Key() || g.ClientID != client.ID || g.ClientName != "Claude" || !slices.Equal(g.Factories, []string{"F", "G"}) || g.Scope != ScopeRead {
 		t.Fatalf("AC7: imported MCP grant: %+v %q %v", g, p, err)
 	}
 	if got, err := s.RedeemCode(mcpCode); err != nil || got.ClientName != "Claude" || !slices.Equal(got.Factories, []string{"F"}) || got.Scope != ScopeRead {
@@ -361,4 +361,42 @@ func queryInts(t *testing.T, u, sql string) []int {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// A database that ran schema 7 before it created auth_legacy_factory gets
+// the table at the next start, and adoption pins its factory there.
+func TestPostgresLegacyFactoryCreatedIfMissing(t *testing.T) {
+	u := pgtest.Schema(t)
+	s, err := OpenPostgres(context.Background(), u, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	conn, err := pgx.Connect(context.Background(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	if _, err := conn.Exec(t.Context(), `DROP TABLE auth_legacy_factory; DELETE FROM auth_migrations WHERE version > 7`); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenPostgres(context.Background(), u, nil)
+	if err != nil {
+		t.Fatalf("a database at the earlier schema 7: %v", err)
+	}
+	defer s.Close()
+	s.SetDefault("press")
+	if err := s.Adopt("press"); err != nil || s.Legacy() != "press" {
+		t.Fatalf("adopt on the migrated database: %v, legacy %q", err, s.Legacy())
+	}
+	// A database that already holds the table (schema 7 as it was briefly
+	// written) migrates past it too.
+	if _, err := conn.Exec(t.Context(), `DELETE FROM auth_migrations WHERE version > 7`); err != nil {
+		t.Fatal(err)
+	}
+	again, err := OpenPostgres(context.Background(), u, nil)
+	if err != nil {
+		t.Fatalf("a database holding the table: %v", err)
+	}
+	again.Close()
 }

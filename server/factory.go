@@ -136,7 +136,9 @@ func (p *factoryPages) personFactories(account string) ([]string, error) {
 	return []string{slug}, nil
 }
 
-func (p *factoryPages) reach(slug, principal string) (mcp.Place, error) {
+// reach is the MCP's place of account in this factory: as the principal
+// the account is bound to here, and only while it stays bound.
+func (p *factoryPages) reach(slug, account string) (mcp.Place, error) {
 	served, s, cause, err := p.resolve()
 	switch {
 	case err != nil:
@@ -146,12 +148,16 @@ func (p *factoryPages) reach(slug, principal string) (mcp.Place, error) {
 	case served != slug:
 		return mcp.Place{}, fmt.Errorf("factory %q is not served here", slug)
 	}
+	principal, member, err := p.member(account, s)
+	if err != nil {
+		return mcp.Place{}, fmt.Errorf("factory %q is unavailable: %w", slug, err)
+	}
 	pr, ok := s.Authority[principal]
-	if !ok || !pr.Person {
+	if !member || !ok || !pr.Person {
 		return mcp.Place{}, fmt.Errorf("your account is not bound to a person in factory %q", slug)
 	}
 	return mcp.Place{Factory: slug, Principal: principal, Roles: slices.Clone(pr.Roles), State: s, Blob: p.hub.Factory.Blob, Index: p.index,
-		Apply: p.cmd.Local, Current: p.hub.Current}, nil
+		Apply: p.cmd.Local, Current: p.hub.Current, Bound: func() error { return p.store.BoundLive(account, principal) }}, nil
 }
 
 func getOnly(w http.ResponseWriter, r *http.Request) bool {
@@ -188,18 +194,36 @@ func (p *factoryPages) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := web.FactoriesView{SignedIn: true}
-	principal, ok, err := p.member(account, s)
+	link, ok, err := p.linkOf(account, slug, s)
 	if err != nil {
 		p.unavailable(w, err)
 		return
 	}
 	if ok {
-		f := frame.Build(s, frame.Settings{Now: time.Now()})
-		view.Principal = principal
-		view.Factories = []web.FactoryLink{{Slug: slug, Href: web.FactoryPath(slug), Principal: principal,
-			Roles: roles(s.Authority[principal]), Counts: web.Badges(f.Counts)}}
+		view.Principal = link.Principal
+		view.Factories = []web.FactoryLink{link}
 	}
 	web.Factories(w, http.StatusOK, view)
+}
+
+// link is the factory's entry on the account's factory list; false when the
+// account is no member of it or it awaits its owner or a policy.
+func (p *factoryPages) link(account string) (web.FactoryLink, bool, error) {
+	slug, s, cause, err := p.resolve()
+	if err != nil || cause != "" {
+		return web.FactoryLink{}, false, err
+	}
+	return p.linkOf(account, slug, s)
+}
+
+func (p *factoryPages) linkOf(account, slug string, s *factory.State) (web.FactoryLink, bool, error) {
+	principal, ok, err := p.member(account, s)
+	if err != nil || !ok {
+		return web.FactoryLink{}, false, err
+	}
+	f := frame.Build(s, frame.Settings{Now: time.Now()})
+	return web.FactoryLink{Slug: slug, Href: web.FactoryPath(slug), Principal: principal,
+		Roles: roles(s.Authority[principal]), Counts: web.Badges(f.Counts)}, true, nil
 }
 
 func roles(p kernel.Principal) string {

@@ -39,7 +39,59 @@ type Metrics struct {
 	commit     *histogram
 	stateBytes atomic.Int64
 	polls      atomic.Int64
+	heaps      sync.Map         // factory hub ID -> int64 bytes
+	origins    sync.Map         // originKey -> *atomic.Int64
 	mismatches map[string]int64 // by factory, under mu
+	ledgers    sync.Map         // key -> func() LedgerCounts
+}
+
+// LedgerCounts is how one factory's ledger caches in this process came up
+// to date: by reading only the rows changed since their head (catch-ups,
+// sto_c1a132a7) or by loading the whole state again (loads).
+type LedgerCounts struct {
+	Factory                     string
+	ViewCatchUps, CacheCatchUps uint64
+	ViewLoads                   uint64
+}
+
+// WatchLedger reports counts, read at each scrape, under key until
+// ForgetLedger(key); the factory a key reports may change (a store rebinds).
+func (m *Metrics) WatchLedger(key string, counts func() LedgerCounts) { m.ledgers.Store(key, counts) }
+
+// ForgetLedger stops reporting key.
+func (m *Metrics) ForgetLedger(key string) { m.ledgers.Delete(key) }
+
+type originKey struct{ factory, field, outcome string }
+
+// CountOrigin counts a command field its token does not vouch for (Fable's
+// split design, section 7): field is host, session, driver host or retire
+// host; outcome is recorded (as sent), refused, or cleared (the token names
+// no host and the entry records none).
+func (m *Metrics) CountOrigin(factory, field, outcome string) {
+	n, _ := m.origins.LoadOrStore(originKey{factory, field, outcome}, new(atomic.Int64))
+	n.(*atomic.Int64).Add(1)
+}
+
+// Origins is the count of one (factory, field, outcome).
+func (m *Metrics) Origins(factory, field, outcome string) int64 {
+	if n, ok := m.origins.Load(originKey{factory, field, outcome}); ok {
+		return n.(*atomic.Int64).Load()
+	}
+	return 0
+}
+
+// SetFactoryHeap records the heap a factory's chain took when this process
+// loaded it (its CachedLedger, LedgerView and story index), measured as the
+// live heap after a collection before and after the load (sto_5a4b199a).
+func (m *Metrics) SetFactoryHeap(factory string, bytes int64) { m.heaps.Store(factory, max(bytes, 0)) }
+
+// FactoryHeap is the heap SetFactoryHeap recorded for factory.
+func (m *Metrics) FactoryHeap(factory string) (int64, bool) {
+	v, ok := m.heaps.Load(factory)
+	if !ok {
+		return 0, false
+	}
+	return v.(int64), true
 }
 
 func New(logger *log.Logger, debug bool, slow, warn time.Duration) *Metrics {
@@ -145,6 +197,39 @@ func (m *Metrics) Write(w io.Writer) {
 	fmt.Fprintln(w, "# HELP satelle_long_polls_open Long polls (GET /v1/events with wait) open now.")
 	fmt.Fprintln(w, "# TYPE satelle_long_polls_open gauge")
 	fmt.Fprintf(w, "satelle_long_polls_open %d\n", m.polls.Load())
+	var heaps []string
+	m.heaps.Range(func(k, _ any) bool { heaps = append(heaps, k.(string)); return true })
+	slices.Sort(heaps)
+	fmt.Fprintln(w, "# HELP satelle_factory_heap_bytes Live heap a factory's chain took when this process loaded it, by factory.")
+	fmt.Fprintln(w, "# TYPE satelle_factory_heap_bytes gauge")
+	for _, f := range heaps {
+		n, _ := m.FactoryHeap(f)
+		fmt.Fprintf(w, "satelle_factory_heap_bytes{factory=\"%s\"} %d\n", escape(f), n)
+	}
+	var ledgers []LedgerCounts
+	m.ledgers.Range(func(_, v any) bool { ledgers = append(ledgers, v.(func() LedgerCounts)()); return true })
+	slices.SortFunc(ledgers, func(a, b LedgerCounts) int { return strings.Compare(a.Factory, b.Factory) })
+	fmt.Fprintln(w, "# HELP satelle_ledger_catchups_total Times a factory's ledger cache came up to date by reading only the rows changed since its head (another machine's commits), by factory and cache (view: reads; command: commands).")
+	fmt.Fprintln(w, "# TYPE satelle_ledger_catchups_total counter")
+	for _, l := range ledgers {
+		fmt.Fprintf(w, "satelle_ledger_catchups_total{factory=\"%s\",cache=\"view\"} %d\n", escape(l.Factory), l.ViewCatchUps)
+		fmt.Fprintf(w, "satelle_ledger_catchups_total{factory=\"%s\",cache=\"command\"} %d\n", escape(l.Factory), l.CacheCatchUps)
+	}
+	fmt.Fprintln(w, "# HELP satelle_ledger_view_loads_total Times a factory's read cache loaded its whole state again rather than catching up, by factory.")
+	fmt.Fprintln(w, "# TYPE satelle_ledger_view_loads_total counter")
+	for _, l := range ledgers {
+		fmt.Fprintf(w, "satelle_ledger_view_loads_total{factory=\"%s\"} %d\n", escape(l.Factory), l.ViewLoads)
+	}
+	var origins []originKey
+	m.origins.Range(func(k, _ any) bool { origins = append(origins, k.(originKey)); return true })
+	slices.SortFunc(origins, func(a, b originKey) int {
+		return strings.Compare(a.factory+"\x00"+a.field+"\x00"+a.outcome, b.factory+"\x00"+b.field+"\x00"+b.outcome)
+	})
+	fmt.Fprintln(w, "# HELP satelle_origin_mismatch_total Command fields naming a host or session the token does not vouch for, by factory, field and outcome.")
+	fmt.Fprintln(w, "# TYPE satelle_origin_mismatch_total counter")
+	for _, k := range origins {
+		fmt.Fprintf(w, "satelle_origin_mismatch_total{factory=\"%s\",field=\"%s\",outcome=\"%s\"} %d\n", escape(k.factory), escape(k.field), escape(k.outcome), m.Origins(k.factory, k.field, k.outcome))
+	}
 	samples := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}, {Name: "/sched/pauses/total/gc:seconds"}}
 	metrics.Read(samples)
 	fmt.Fprintln(w, "# HELP satelle_go_heap_bytes Bytes of live and not yet swept heap objects.")

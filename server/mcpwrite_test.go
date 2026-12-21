@@ -287,7 +287,12 @@ type midCall struct {
 
 func (m midCall) call(t *testing.T, args map[string]any) (map[string]any, bool) {
 	t.Helper()
-	reach := func(slug, principal string) (mcp.Place, error) {
+	reach := func(slug, account string) (mcp.Place, error) {
+		b, _, err := m.e.srv.Store.Binding(account)
+		if err != nil {
+			return mcp.Place{}, err
+		}
+		principal := b.Principal
 		s, err := factory.Open(m.e.data)
 		if err != nil {
 			return mcp.Place{}, err
@@ -300,7 +305,8 @@ func (m midCall) call(t *testing.T, args map[string]any) (map[string]any, bool) 
 			m.change()
 			return hub.Server{Factory: m.e.srv.Factory}.Local(ctx, by, c)
 		}
-		return mcp.Place{Factory: slug, Principal: principal, Roles: st.Authority[principal].Roles, State: st, Apply: apply}, nil
+		return mcp.Place{Factory: slug, Principal: principal, Roles: st.Authority[principal].Roles, State: st, Apply: apply,
+			Bound: func() error { return m.e.srv.Store.BoundLive(account, principal) }}, nil
 	}
 	h := &mcp.Handler{Base: m.e.ts.URL, Store: m.e.srv.Store, Reach: reach, Tools: mcp.Tools()}
 	body, _ := json.Marshal(rpc("tools/call", map[string]any{"name": "create_story", "arguments": args}))
@@ -360,14 +366,14 @@ func TestMCPLiveChecksGrantFactoryScopeAndBindingAC6(t *testing.T) {
 	e, _ := writeEnv(t, twoMembers())
 	write := e.grantFor(bob, writeScope, readFactory)
 	read := e.grantFor(bob, auth.ScopeRead, readFactory)
-	if err := e.srv.Store.MCPLive(write.Grant.ID, readFactory, "bob"); err != nil {
+	if err := e.srv.Store.MCPLive(write.Grant.ID, readFactory); err != nil {
 		t.Fatalf("AC6: a live write grant: %v", err)
 	}
 	for name, err := range map[string]error{
-		"another factory":  e.srv.Store.MCPLive(write.Grant.ID, "other", "bob"),
-		"another actor":    e.srv.Store.MCPLive(write.Grant.ID, readFactory, "carol"),
-		"read scope":       e.srv.Store.MCPLive(read.Grant.ID, readFactory, "bob"),
-		"an unknown grant": e.srv.Store.MCPLive("nope", readFactory, "bob"),
+		"another factory":  e.srv.Store.MCPLive(write.Grant.ID, "other"),
+		"another actor":    e.srv.Store.BoundLive(auth.AccountKey(namespace, bob.Subject), "carol"),
+		"read scope":       e.srv.Store.MCPLive(read.Grant.ID, readFactory),
+		"an unknown grant": e.srv.Store.MCPLive("nope", readFactory),
 	} {
 		if !errors.Is(err, auth.ErrGrantEnded) {
 			t.Errorf("AC6: %s: %v", name, err)

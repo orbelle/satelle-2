@@ -52,9 +52,9 @@ func TestMCPClaudeShapedMetadataDocumentCompletesFlowAC1AC5(t *testing.T) {
 	if status != 200 || access == "" {
 		t.Fatalf("AC5: refresh: %d %v", status, out)
 	}
-	g, principal, err := e.srv.Store.MCPAccess(access)
-	if err != nil || principal != "carol" || g.ClientID != client || !slices.Equal(g.Factories, []string{mcpFactory}) {
-		t.Errorf("AC5: grant %+v %q %v", g, principal, err)
+	g, account, err := e.srv.Store.MCPAccess(access)
+	if err != nil || account != auth.AccountKey(namespace, carol.Subject) || g.ClientID != client || !slices.Equal(g.Factories, []string{mcpFactory}) {
+		t.Errorf("AC5: grant %+v %q %v", g, account, err)
 	}
 	if strings.Contains(e.logs.String(), "authorization request refused") {
 		t.Errorf("AC1: an authorization request was refused:\n%s", e.logs.String())

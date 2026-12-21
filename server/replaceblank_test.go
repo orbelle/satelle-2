@@ -3,6 +3,7 @@ package server_test
 import (
 	"encoding/json"
 	"errors"
+	"github.com/orbelle/satelle/v2/server/auth/oidctest"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,6 +31,20 @@ func blankHub(t *testing.T, e *env) (string, hub.Position) {
 		t.Fatalf("init: %v\n%s", err, e.logs.String())
 	}
 	return token, rep.Position
+}
+
+// tokenOnHost signs id in through the CLI with host label host: the
+// sign-in's token acts as that host.
+func (e *env) tokenOnHost(id oidctest.Identity, host string) string {
+	e.t.Helper()
+	form := e.tokenForm(e.code(id))
+	form.Set("host_label", host)
+	status, out := e.redeem(form)
+	token, _ := out["access_token"].(string)
+	if status != 200 || token == "" {
+		e.t.Fatalf("token: %d %v", status, out)
+	}
+	return token
 }
 
 func localLedger(t *testing.T) (*factory.Factory, string) {
@@ -228,10 +243,10 @@ func TestAC5RetireAtTheHubRefusesEveryLaterCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	device := e.bindGrant(bob.Subject, "bob", auth.KindDevice)
-	if _, err := e.client(device.AccessToken).Retire(t.Context(), out.Seeded, "host-a"); status(err) != http.StatusForbidden {
+	if _, err := e.client(device.AccessToken).Retire(t.Context(), out.Seeded, "sub-bob-host"); status(err) != http.StatusForbidden || !strings.Contains(err.Error(), "person's act") {
 		t.Fatalf("AC5: retire with a device credential: %v", err)
 	}
-	if _, err := e.client(token).Retire(t.Context(), out.Seeded, "host-a"); err != nil {
+	if _, err := e.client(e.tokenOnHost(bob, "host-a")).Retire(t.Context(), out.Seeded, "host-a"); err != nil {
 		t.Fatalf("AC5: retire: %v", err)
 	}
 	snap, err := e.client(token).Snapshot(t.Context())
@@ -246,7 +261,7 @@ func TestAC5RetireAtTheHubRefusesEveryLaterCommand(t *testing.T) {
 	if _, err := e.client(token).Command(t.Context(), grant); status(err) != http.StatusGone {
 		t.Fatalf("AC5: a command after the retire: %v", err)
 	}
-	if _, err := e.client(token).Retire(t.Context(), out.Seeded, "host-a"); err == nil {
+	if _, err := e.client(e.tokenOnHost(bob, "host-a")).Retire(t.Context(), out.Seeded, "host-a"); err == nil {
 		t.Fatal("AC5: a second retire was accepted")
 	}
 }
@@ -264,7 +279,7 @@ func TestAC5RetireRefusedAfterALaterEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.client(token).Retire(t.Context(), out.Seeded, "host-a")
+	_, err = e.client(e.tokenOnHost(bob, "host-a")).Retire(t.Context(), out.Seeded, "host-a")
 	if status(err) != http.StatusConflict || !strings.Contains(err.Error(), "principal.add worker") {
 		t.Fatalf("AC5: retire after a later event: %v", err)
 	}
@@ -519,7 +534,7 @@ func TestAC1AC2ReplaceBlankCarryingUnanchoredObservationsRecordsOnlyHubSeeded(t 
 					t.Fatalf("the hub's observation log is not the seeded one: %v", err)
 				}
 			}
-			if _, err := e.client(token).Retire(t.Context(), out.Seeded, "host-a"); err != nil {
+			if _, err := e.client(e.tokenOnHost(bob, "host-a")).Retire(t.Context(), out.Seeded, "host-a"); err != nil {
 				t.Fatalf("retire after a seed carrying observations: %v", err)
 			}
 			snap, err = e.client(token).Snapshot(t.Context())

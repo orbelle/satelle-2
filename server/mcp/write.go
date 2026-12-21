@@ -175,7 +175,7 @@ func StoryFileOf(s *factory.State, args createArgs) (factory.StoryFile, error) {
 
 func (c Call) caller(place Place) hub.Caller {
 	return hub.Caller{Principal: place.Principal, Origin: factory.Origin{Host: Host, Session: c.Grant.ID},
-		Live: func() error { return c.Live(place.Factory) }}
+		Live: func() error { return c.LiveAt(place) }}
 }
 
 func outcome(place Place, id, member, warning string) Raised {

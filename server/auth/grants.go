@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -26,7 +27,10 @@ import (
 // GrantRecord is a sign-in grant's metadata. Its ID is not a secret: hub
 // grants ls shows it and hub grants rm takes it.
 type GrantRecord struct {
-	ID        string    `json:"id"`
+	ID string `json:"id"`
+	// Factory is the hub ID of the factory the grant was issued for ("" for
+	// one issued before factories were named: the default factory's).
+	Factory   string    `json:"factory,omitempty"`
 	Account   string    `json:"account"`
 	Principal string    `json:"principal,omitempty"` // bound at issue; listing uses the current binding
 	Kind      string    `json:"kind"`
@@ -113,7 +117,7 @@ func (s *Store) newGrant(account, kind, host, principal string, ttl time.Duratio
 		return GrantRecord{}, err
 	}
 	now := s.now().UTC()
-	g := GrantRecord{ID: GrantPrefix + hex.EncodeToString(b[:]), Account: account, Principal: principal, Kind: kind, Host: HostLabel(host), Created: now, LastUsed: now}
+	g := GrantRecord{ID: GrantPrefix + hex.EncodeToString(b[:]), Factory: s.factory, Account: account, Principal: principal, Kind: kind, Host: HostLabel(host), Created: now, LastUsed: now}
 	if ttl > 0 {
 		g.Expires = now.Add(ttl)
 	}
@@ -144,7 +148,7 @@ func (s *Store) readGrant(id string) (GrantRecord, error) {
 
 // issueAccess mints an access token of grant g lasting ttl.
 func (s *Store) issueAccess(g GrantRecord, ttl time.Duration) (string, error) {
-	t := Grant{Account: g.Account, Kind: g.Kind, Host: g.Host, GrantID: g.ID}
+	t := Grant{Factory: g.Factory, Account: g.Account, Kind: g.Kind, Host: g.Host, GrantID: g.ID}
 	if !g.actsAsBinding() {
 		t.Principal = g.Principal
 	}
@@ -246,7 +250,7 @@ func (s *Store) RefreshFor(secret string, check func(GrantRecord) error) (TokenP
 		}
 		return TokenPair{}, ErrRefreshLapsed
 	}
-	if b, ok, err := s.Binding(g.Account); err != nil {
+	if b, ok, err := s.at(g.Factory).Binding(g.Account); err != nil {
 		return TokenPair{}, err
 	} else if ok && g.actsAsBinding() {
 		g.Principal = b.Principal
@@ -272,7 +276,7 @@ func (s *Store) live(t Grant) error {
 	if err != nil {
 		return err
 	}
-	if !g.Expires.IsZero() && !s.now().Before(g.Expires) {
+	if !s.owns(g.Factory) || !g.Expires.IsZero() && !s.now().Before(g.Expires) {
 		return hub.ErrUnauthenticated
 	}
 	if now := s.now().UTC(); now.Sub(g.LastUsed) >= lastUsedEvery {
@@ -315,7 +319,11 @@ func (s *Store) RevokeToken(secret string) (bool, error) {
 // account's current principal (the one bound at issue when the binding is
 // gone), a device grant the principal it acts as. Lapsed grants are pruned
 // first.
-func (s *Store) Grants() ([]GrantRecord, error) {
+func (s *Store) Grants() ([]GrantRecord, error) { return s.grants(true) }
+
+// grants lists every live grant, of this view's factory when mine is set
+// (and MCP grants, which name their factories by slug).
+func (s *Store) grants(mine bool) ([]GrantRecord, error) {
 	if err := s.b.pruneSignIns(s.now()); err != nil {
 		return nil, err
 	}
@@ -323,11 +331,14 @@ func (s *Store) Grants() ([]GrantRecord, error) {
 	if err != nil {
 		return nil, err
 	}
+	if mine {
+		all = slices.DeleteFunc(all, func(g GrantRecord) bool { return g.Kind != KindMCP && !s.owns(g.Factory) })
+	}
 	for i, g := range all {
 		if !g.actsAsBinding() {
 			continue
 		}
-		if b, ok, err := s.Binding(g.Account); err != nil {
+		if b, ok, err := s.at(g.Factory).Binding(g.Account); err != nil {
 			return nil, err
 		} else if ok {
 			all[i].Principal = b.Principal
@@ -364,6 +375,11 @@ func (s *Store) RevokeGrant(id string) error {
 	if !grantID.MatchString(id) {
 		return hub.ErrNoGrant
 	}
+	if g, ok, err := s.b.signIn(id); err != nil {
+		return err
+	} else if ok && g.Kind != KindMCP && !s.owns(g.Factory) {
+		return hub.ErrNoGrant
+	}
 	ok, err := s.revoke(id)
 	if err != nil {
 		return err
@@ -379,7 +395,7 @@ var _ hub.KindAuthenticator = (*Store)(nil)
 var _ hub.GrantAuthenticator = (*Store)(nil)
 
 func (s *Store) AccountGrants(account string) ([]GrantRecord, error) {
-	all, err := s.Grants()
+	all, err := s.grants(false)
 	if err != nil {
 		return nil, err
 	}
