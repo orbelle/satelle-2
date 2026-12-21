@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -207,7 +206,7 @@ func TestAC2AStoryWhoseBaseIsBehindAProcessChangeOnTheControlBranchIsRefusedWith
 	if got, err := os.ReadFile(log); err != nil || string(got) != first+"\n" {
 		t.Fatalf("AC2: the land command ran for %q, want only %s: %v", got, first, err)
 	}
-	if err := exec.Command("git", "-C", x.origin, "merge-base", "--is-ancestor", secondRev, "refs/heads/main").Run(); err == nil {
+	if err := fixtureCommand(t, "git", "-C", x.origin, "merge-base", "--is-ancestor", secondRev, "refs/heads/main").Run(); err == nil {
 		t.Fatalf("AC2: the refused story's revision %s reached main", secondRev)
 	}
 }
