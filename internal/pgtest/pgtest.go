@@ -31,7 +31,7 @@ import (
 const Env = "SATELLE_TEST_POSTGRES_URL"
 
 // Image is the container image started when Env is unset.
-const Image = "postgres:17-alpine"
+const Image = "ghcr.io/orbelle/postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325"
 
 var (
 	once    sync.Once

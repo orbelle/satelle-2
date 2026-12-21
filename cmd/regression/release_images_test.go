@@ -124,7 +124,7 @@ func TestAC2TheReleaseBuildsAndPushesTheServerAndSiteImagesFromItsCommitToTheReg
 	wf := workflow(t, "release.yml")
 	images := section(t, wf, "  images:")
 	requireAll(t, "AC2", "the images job", images,
-		"needs: [nightly, test, load]",
+		"needs: [nightly, checked, test, load]",
 		"packages: write",
 		"COMMIT: ${{ inputs.commit || github.sha }}",
 		"ref: ${{ inputs.commit || github.sha }}",
@@ -154,7 +154,7 @@ func TestAC2TheReleaseBuildsAndPushesTheServerAndSiteImagesFromItsCommitToTheReg
 	if regexp.MustCompile(`secrets\.`).MatchString(images) || strings.Count(wf, "secrets.") != 1 || !strings.Contains(wf, "secrets.GITHUB_TOKEN") {
 		t.Error("AC2: release.yml needs a secret other than the run's own GITHUB_TOKEN")
 	}
-	if strings.Contains(images, "gh release") || strings.Contains(images, "contents: write") || strings.Contains(images, "continue-on-error") || strings.Contains(images, "if:") {
+	if strings.Contains(images, "gh release") || strings.Contains(images, "contents: write") || strings.Contains(images, "continue-on-error") || strings.Count(images, "if:") != 1 || !strings.Contains(images, imagesGate) {
 		t.Error("AC2: the images job can publish or go on after a failed step")
 	}
 	names := steps(t, images)
@@ -173,7 +173,7 @@ func TestAC2TheReleaseBuildsAndPushesTheServerAndSiteImagesFromItsCommitToTheReg
 	}
 	release := section(t, wf, "  release:")
 	requireAll(t, "AC2", "the release job", release,
-		"needs: [nightly, test, load, images]",
+		"needs: [nightly, checked, test, load, images]",
 		"SERVER: ${{ needs.images.outputs.server }}",
 		"SITE: ${{ needs.images.outputs.site }}",
 		`jq -n --arg tag "$TAG" --arg commit "$COMMIT" --arg server "$SERVER" --arg site "$SITE" '{tag: $tag, commit: $commit, server: $server, site: $site}' > images.json`,

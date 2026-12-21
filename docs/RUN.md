@@ -96,11 +96,19 @@ refused while the latest nightly run on main failed.
    main and dispatch `regression.yml` on main, or wait for the next nightly
    run. If it passed, or none has run yet, the release goes on and its notes
    name that run's id, commit and result, or say none has run.
-   Then it runs `go vet ./...` and `go test -count=1 ./...` on the commit,
-   with Postgres and the integration package included, and beside them the
+   Then it reuses the checks the commit's pull request already passed:
+   `go run ./cmd/regression checked` finds the merged pull request whose
+   merge commit is the release's commit and a passing `Native platform
+   checks` run of it whose `checked` artifact names the commit's tree. When
+   there is one, the release runs neither `go test` nor the load test again,
+   takes the load record from that artifact and goes straight to building
+   and publishing, in about 5 minutes. When no pull request checked that
+   tree (a commit pushed to main, or main moved under the pull request), it
+   runs `go vet ./...` and `go test -count=1 ./...` on the commit, with
+   Postgres and the integration package included, and beside them the
    server load test once on the same commit (see
    [Server load test](#server-load-test)); a failure of either publishes
-   nothing.
+   nothing. The notes say which it did.
 2. It checks out the commit, refuses one that is not a commit of
    main, and runs `go run ./cmd/dist -release`, which computes the commit's
    version (see Version numbering), refuses a commit that is not on main's
@@ -142,9 +150,14 @@ publishes.
 Every release is gated by a load test of satelle-server at production scale,
 `TestAC1AC2AC4ServerLoadAtProductionScale` in
 `integration/server_load_test.go`. It is built only with the `serverload`
-tag, so no story gate, the release's `go test ./...` and the nightly
-regression never run it; the release workflow's `load` job runs it once on
-the release's commit and the release job waits for it:
+tag, so no story gate, `go test ./...` and the nightly regression never
+run it. Every pull request to main runs it in the `load` job of `Native
+platform checks` (`.github/workflows/platforms.yml`), beside the native
+checks; both jobs, `native (ubuntu-latest)` and `load`, are required checks
+of main's branch protection. The `load` job keeps the tree it checked and
+its record as the `checked` artifact, which the release reuses. The release
+workflow's own `load` job runs it once on a release commit no pull request
+checked, and the release job waits for it:
 
 ```
 go test -tags serverload -count=1 -timeout 45m -run '^TestAC1AC2AC4ServerLoadAtProductionScale$' ./integration
@@ -157,7 +170,8 @@ It needs docker and Go, nothing else, and runs the same way on a host
 - It generates a ledger of 30,000 events (500 stories, then tag changes)
   whose folded state is at least 3 MiB, with blobs that make its seed
   archive at least 500 MiB.
-- It builds satelle-server, starts Postgres (`postgres:17-alpine`) and
+- It builds satelle-server, starts Postgres (`postgres:17-alpine`, from
+  its mirror on ghcr.io/orbelle; see [Container images](#container-images)) and
   satelle-server each in a container on one docker network, satelle-server
   limited to one CPU (`GOMAXPROCS=1`) at a 25% quota (`--cpus 0.25`) and
   1 GiB of memory without swap, behind a local proxy that forwards as Fly's
@@ -210,8 +224,9 @@ instead.
   (`go run ./cmd/regression part -part N -of 4` prints a part's `go test`
   arguments). The integration package is the longest, so splitting it keeps
   the run within a few minutes. A report job joins the parts' results.
-- Postgres is a `postgres:17-alpine` service container, named to the tests
-  by `SATELLE_TEST_POSTGRES_URL`.
+- Postgres is a `postgres:17-alpine` service container, pulled from its
+  mirror on ghcr.io/orbelle, named to the tests by
+  `SATELLE_TEST_POSTGRES_URL`.
 - Each run records the commit it tested: in its title, its summary and its
   `regression-<commit>` artifact, which also holds the `go test -json`
   output.
@@ -220,6 +235,23 @@ instead.
   already open, listing the failing tests, the last commit a regression run
   passed on and the merge commits on main since. A passing run closes it.
   Raising a factory story from that issue is still done by hand.
+
+## Container images
+
+No workflow and no test harness pulls an image from Docker Hub. Every image
+a workflow, a test or a Dockerfile starts or builds from (Postgres, the
+bucket and the server stack of the load test, which run in the Postgres
+image, `golang` for the Dockerfiles' build stage, `seaweedfs` for the blob
+store's contract suite) comes from ghcr.io/orbelle at the digest
+`scripts/mirrored-images.tsv` pins, one line per image: the Docker Hub
+source, the mirror and the digest. `scripts/mirror-images.sh`, run by a
+person whose GitHub token may write orbelle's packages, copies each source at
+its digest to its mirror and checks the mirror has that digest. To move an
+image to a new version, change its line and every reference to the mirror,
+run the script, and land the change; a test fails while a reference names an
+image the list does not pin. The workflows sign in to ghcr.io with the run's
+own token, so each mirror package grants `orbelle/satelle-2` read access, or
+is public.
 
 ## Cost and timing tests
 

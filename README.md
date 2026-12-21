@@ -141,7 +141,8 @@ way:
 - `SATELLE_TEST_POSTGRES_URL` set (a `postgres://` URL whose user may create
   schemas): the tests use it, each test in its own schema, dropped afterwards.
 - Unset: `make check` and `make test-postgres` start a throwaway
-  `postgres:17-alpine` container with docker (rootless or rootful) on a free
+  `postgres:17-alpine` container, from its mirror on ghcr.io/orbelle at a
+  pinned digest ([docs/RUN.md](docs/RUN.md#container-images)), with docker (rootless or rootful) on a free
   loopback port below the host's ephemeral range, export
   its URL as `SATELLE_TEST_POSTGRES_URL`, run the tests and remove the
   container (`cmd/with-postgres`; [docs/RUN.md](docs/RUN.md#prerequisites)
@@ -154,9 +155,9 @@ way:
 The blob store's contract suite runs against a fake S3 client always, and
 against a real S3-compatible store when one is available:
 `SATELLE_TEST_S3_ENDPOINT` (with `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY`), or else a throwaway `chrislusf/seaweedfs` container
-when docker holds that image (`docker pull chrislusf/seaweedfs`); the tests
-never pull it.
+`AWS_SECRET_ACCESS_KEY`), or else a throwaway `seaweedfs` container when
+docker holds its mirror (`docker pull` the `ghcr.io/orbelle/seaweedfs` line of
+`scripts/mirrored-images.tsv`, with its digest); the tests never pull it.
 
 For example, against a server you already run:
 
@@ -165,6 +166,18 @@ SATELLE_TEST_POSTGRES_URL=postgres://postgres:secret@127.0.0.1:5432/postgres?ssl
 ```
 
 Run from the repository root. Use `go test -count=1 ./...` for detailed failures.
+
+## When CI is down
+
+The Release workflow builds and pushes the server image; that is the default
+and the only path while GitHub Actions runs. When CI is down,
+`scripts/push-image.sh` builds the server image on any machine with docker
+and pushes `ghcr.io/orbelle/satelle-2-server:<commit>` for the commit checked
+out. It refuses a tree with changes and a commit not on `origin/main`, and
+signs in with `GITHUB_TOKEN` (or `gh auth token`), which must be allowed to
+write orbelle's packages. It is the path for when CI is down, never the
+default: it publishes no release, and the next Release run builds the same
+commit's image again.
 
 Tests write lightly, since their ledgers and repositories are thrown away. In
 a test binary, and in the satelle the integration suite builds with the build

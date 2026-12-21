@@ -15,6 +15,7 @@ permissions:
   contents: read
   actions: read
   issues: write
+  packages: read
 
 jobs:
   commit:
@@ -66,7 +67,10 @@ jobs:
         part: [1, 2, 3, 4]
     services:
       postgres:
-        image: postgres:17-alpine
+        image: ghcr.io/orbelle/postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
         env:
           POSTGRES_PASSWORD: regression
         ports:

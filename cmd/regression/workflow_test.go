@@ -75,7 +75,7 @@ func TestAC1RegressionWorkflowRunsTheFullSuiteNightlyAndOnDispatchOnMain(t *test
 		"ref: ${{ inputs.commit || github.sha }}",
 		"run: go vet ./...",
 		`go test -count=1 -timeout 15m -json "${part[@]}"`,
-		"image: postgres:17-alpine",
+		"image: ghcr.io/orbelle/postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325",
 		"--health-cmd pg_isready",
 		"SATELLE_TEST_POSTGRES_URL: postgres://postgres:regression@localhost:5432/postgres?sslmode=disable",
 		"run-name: Regression on ${{ inputs.commit || github.sha }}",
@@ -127,11 +127,11 @@ func TestAC1ReleaseRunsNoRaceDetectorButTestsEveryPackageBeforePublishing(t *tes
 	}
 	test := section(t, wf, "  test:")
 	requireAll(t, "AC1", "the test job", test,
-		"needs: nightly",
+		"needs: [nightly, checked]",
 		"ref: ${{ inputs.commit || github.sha }}",
 		"run: go vet ./...",
 		"run: go test -count=1 -timeout 35m ./...",
-		"image: postgres:17-alpine",
+		"image: ghcr.io/orbelle/postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325",
 		"SATELLE_TEST_POSTGRES_URL: postgres://postgres:release@localhost:5432/postgres?sslmode=disable",
 	)
 	if strings.Contains(test, "-short") || strings.Contains(test, "-run ") || strings.Contains(test, "-skip") {
@@ -151,13 +151,11 @@ func TestAC3ReleasePublishesOnlyAfterAPassingRegressionRunOnTheCommit(t *testing
 	requireAll(t, "AC1", "the test job", section(t, wf, "  test:"), "ref: ${{ inputs.commit || github.sha }}", "go test -count=1")
 	release := section(t, wf, "  release:")
 	requireAll(t, "AC1", "the release job", release,
-		"needs: [nightly, test, load, images]",
+		"needs: [nightly, checked, test, load, images]",
 		"contents: write",
 		`gh release create "$TAG" --target "$COMMIT"`,
+		releaseGate,
 	)
-	if strings.Contains(release, "if:") {
-		t.Error("AC1: the release job publishes without every job it needs passing")
-	}
 	if strings.Count(wf, "gh release create") != 1 {
 		t.Error("AC1: release.yml publishes from more than the release job")
 	}
@@ -184,8 +182,9 @@ func TestAC2ReleaseChecksTheLatestNightlyRunBeforeAnyBuild(t *testing.T) {
 			t.Errorf("AC2: the nightly job runs %q", build)
 		}
 	}
-	if !strings.Contains(section(t, wf, "  test:"), "needs: nightly") || !strings.Contains(section(t, wf, "  load:"), "needs: nightly") ||
-		!strings.Contains(section(t, wf, "  release:"), "needs: [nightly, test, load, images]") {
+	if !strings.Contains(section(t, wf, "  test:"), "needs: [nightly, checked]") || !strings.Contains(section(t, wf, "  load:"), "needs: [nightly, checked]") ||
+		!strings.Contains(section(t, wf, "  checked:"), "needs: nightly") ||
+		!strings.Contains(section(t, wf, "  release:"), "needs: [nightly, checked, test, load, images]") {
 		t.Error("AC2: a job builds before the nightly check passes")
 	}
 }
@@ -242,7 +241,7 @@ func TestAC3ReleaseRunsTheServerLoadTestOnceOnItsCommitAndAFailureBlocksIt(t *te
 	wf := workflow(t, "release.yml")
 	load := section(t, wf, "  load:")
 	requireAll(t, "AC3", "the load job", load,
-		"needs: nightly",
+		"needs: [nightly, checked]",
 		"ref: ${{ inputs.commit || github.sha }}",
 		serverLoadRun,
 		"|| status=$?",
@@ -252,21 +251,19 @@ func TestAC3ReleaseRunsTheServerLoadTestOnceOnItsCommitAndAFailureBlocksIt(t *te
 	if strings.Count(wf, "-tags serverload") != 1 || strings.Count(load, "go test") != 1 {
 		t.Error("AC3: the server load test does not run exactly once in release.yml")
 	}
-	for _, other := range []string{"  nightly:", "  test:", "  release:"} {
+	for _, other := range []string{"  nightly:", "  checked:", "  test:", "  release:"} {
 		if strings.Contains(section(t, wf, other), "serverload") {
 			t.Errorf("AC3: the %s job runs the server load test too", strings.TrimSpace(other))
 		}
 	}
-	if strings.Contains(load, "continue-on-error") || strings.Contains(section(t, wf, "  release:"), "if:") {
+	if strings.Contains(load, "continue-on-error") || !strings.Contains(section(t, wf, "  release:"), releaseGate) {
 		t.Error("AC3: the release publishes after a failed load test")
 	}
-	if !strings.Contains(section(t, wf, "  release:"), "needs: [nightly, test, load, images]") {
+	if !strings.Contains(section(t, wf, "  release:"), "needs: [nightly, checked, test, load, images]") {
 		t.Error("AC3: the release job does not wait for the load test")
 	}
-	for _, name := range []string{"regression.yml", "platforms.yml"} {
-		if strings.Contains(workflow(t, name), "serverload") {
-			t.Errorf("AC3: %s runs the server load test, which runs once per release", name)
-		}
+	if strings.Contains(workflow(t, "regression.yml"), "serverload") {
+		t.Error("AC3: regression.yml runs the server load test")
 	}
 	src := repoFile(t, "integration", "server_load_test.go")
 	if !strings.HasPrefix(src, "//go:build serverload\n") || !strings.Contains(src, "func TestAC1AC2AC4ServerLoadAtProductionScale(t *testing.T)") ||
@@ -283,7 +280,7 @@ func TestAC4ReleaseRecordsTheServerLoadNumbersBesideIt(t *testing.T) {
 		`echo "record=$(jq -c . "$SERVER_LOAD_RECORD")" >> "$GITHUB_OUTPUT"`,
 	)
 	requireAll(t, "AC4", "the release job", section(t, wf, "  release:"),
-		"LOAD: ${{ needs.load.outputs.record }}",
+		"LOAD: ${{ needs.load.outputs.record || needs.checked.outputs.record }}",
 		`printf '%s\n' "$LOAD" | jq . > server-load.json`,
 		"LOAD_NOTES=$(jq -r .notes server-load.json)",
 		"$LOAD_NOTES The full record is server-load.json.",

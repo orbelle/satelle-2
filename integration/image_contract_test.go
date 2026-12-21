@@ -154,7 +154,7 @@ func TestNoImageWorkflow(t *testing.T) {
 			}
 			wf = wf[:start] + wf[end:]
 		}
-		for _, banned := range []string{"ghcr.io", "packages: write", "docker push"} {
+		for _, banned := range []string{"ghcr.io/orbelle/satelle-2-", "packages: write", "docker push"} {
 			if strings.Contains(wf, banned) {
 				t.Errorf("AC2 (sto_e5050ad1): .github/workflows/%s contains %q outside release.yml's images job", e.Name(), banned)
 			}

@@ -27,7 +27,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: regression nightly | regression report -commit SHA -vet OUTCOME -test OUTCOME [-results FILE] [-run-url URL] | regression part -part N -of M [-root DIR]")
+		fmt.Fprintln(stderr, "usage: regression nightly | regression report -commit SHA -vet OUTCOME -test OUTCOME [-results FILE] [-run-url URL] | regression part -part N -of M [-root DIR] | regression checked -commit SHA")
 		return 2
 	}
 	var err error
@@ -38,6 +38,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = report(args[1:], stdout)
 	case "part":
 		err = partCommand(args[1:], stdout)
+	case "checked":
+		err = checked(args[1:], stdout)
 	default:
 		fmt.Fprintf(stderr, "regression: unknown command %q\n", args[0])
 		return 2

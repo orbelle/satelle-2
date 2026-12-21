@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  packages: read
 # A newer run for the same ref cancels the one it supersedes.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -28,6 +29,10 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - name: Sign in to ghcr.io to pull the mirrored test images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - run: go build -trimpath -buildvcs=false -o bin/ ./cmd/satelle
         env:
           CGO_ENABLED: '0'
@@ -36,3 +41,39 @@ jobs:
           set -o pipefail
           go test -count=1 -timeout 25m -json ./... | tee "${RUNNER_TEMP}/test-results.json"
       - run: go run ./cmd/check-goals "${RUNNER_TEMP}/test-results.json"
+
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Sign in to ghcr.io to pull the mirrored test images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Server load test at production scale
+        env:
+          SERVER_LOAD_RECORD: ${{ runner.temp }}/checked/server-load.json
+        run: |
+          set -u
+          mkdir -p "$RUNNER_TEMP/checked"
+          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/checked/tree"
+          status=0
+          go test -tags serverload -count=1 -timeout 45m -run '^TestAC1AC2AC4ServerLoadAtProductionScale$' ./integration || status=$?
+          if [ -s "$SERVER_LOAD_RECORD" ]; then
+            jq -r '.breaches[] | "::error title=Server load limit broken::" + .' "$SERVER_LOAD_RECORD"
+          fi
+          exit "$status"
+      - name: Keep the checked tree and the load record for the Release
+        uses: actions/upload-artifact@v4
+        with:
+          name: checked
+          path: |
+            ${{ runner.temp }}/checked/tree
+            ${{ runner.temp }}/checked/server-load.json
+          if-no-files-found: error

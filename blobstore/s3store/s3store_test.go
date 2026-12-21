@@ -72,7 +72,7 @@ func TestPutAnswersOtherStatusesAsErrors_AC7(t *testing.T) {
 	}
 }
 
-const s3Image = "chrislusf/seaweedfs"
+const s3Image = "ghcr.io/orbelle/seaweedfs:latest@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168"
 
 func TestS3ContainerContract_AC1_AC9(t *testing.T) {
 	endpoint, user, password, ok := s3Server(t)

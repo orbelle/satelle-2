@@ -40,15 +40,50 @@ jobs:
           set -eu -o pipefail
           go run ./cmd/regression nightly | tee -a "$GITHUB_OUTPUT"
 
-  test:
+  checked:
     needs: nightly
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      checked: ${{ steps.checked.outputs.checked }}
+      record: ${{ steps.checked.outputs.record }}
+      notes: ${{ steps.checked.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Reuse the merged pull request's native and load checks on the same tree
+        id: checked
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          set -eu -o pipefail
+          go run ./cmd/regression checked -commit "$COMMIT" | tee -a "$GITHUB_OUTPUT"
+
+  test:
+    needs: [nightly, checked]
+    if: needs.checked.outputs.checked != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
+      packages: read
     services:
       postgres:
-        image: postgres:17-alpine
+        image: ghcr.io/orbelle/postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
         env:
           POSTGRES_PASSWORD: release
         ports:
@@ -75,11 +110,13 @@ jobs:
         run: go test -count=1 -timeout 35m ./...
 
   load:
-    needs: nightly
+    needs: [nightly, checked]
+    if: needs.checked.outputs.checked != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
       contents: read
+      packages: read
     outputs:
       record: ${{ steps.load.outputs.record }}
     steps:
@@ -90,6 +127,10 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - name: Sign in to ghcr.io to pull the mirrored test images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: Server load test at production scale, once on the commit
         id: load
         env:
@@ -105,7 +146,8 @@ jobs:
           exit "$status"
 
   images:
-    needs: [nightly, test, load]
+    needs: [nightly, checked, test, load]
+    if: ${{ !cancelled() && needs.nightly.result == 'success' && needs.checked.result == 'success' && (needs.checked.outputs.checked == 'true' || (needs.test.result == 'success' && needs.load.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -178,7 +220,8 @@ jobs:
           echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SITE_IMAGE:$COMMIT")" >> "$GITHUB_OUTPUT"
 
   release:
-    needs: [nightly, test, load, images]
+    needs: [nightly, checked, test, load, images]
+    if: ${{ !cancelled() && needs.nightly.result == 'success' && needs.checked.result == 'success' && (needs.checked.outputs.checked == 'true' || (needs.test.result == 'success' && needs.load.result == 'success')) && needs.images.result == 'success' }}
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -216,7 +259,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.build.outputs.tag }}
           NIGHTLY: ${{ needs.nightly.outputs.notes }}
-          LOAD: ${{ needs.load.outputs.record }}
+          LOAD: ${{ needs.load.outputs.record || needs.checked.outputs.record }}
+          CHECKED: ${{ needs.checked.outputs.notes }}
           SERVER: ${{ needs.images.outputs.server }}
           SITE: ${{ needs.images.outputs.site }}
         run: |
@@ -237,6 +281,8 @@ jobs:
           Update an installed release: \`satelle update\`. Pin this release: \`satelle update --to ${TAG#v}\` or \`curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/install.sh | SATELLE_VERSION=${TAG#v} sh\`
 
           $LOAD_NOTES The full record is server-load.json.
+
+          $CHECKED
 
           $NIGHTLY" \
             dist-release/* server-load.json images.json
