@@ -74,6 +74,7 @@ func (r *costRun) leaseOps() {
 	r.command(agent, hub.Command{Op: "push.diverged", Item: diverged, Epoch: epoch, To: remote, Branch: "orphan/" + diverged + "-" + tip[:12]})
 	r.command(agent, hub.Command{Op: factory.OpCannot, Item: diverged, Epoch: epoch, Evidence: "this host has no Go toolchain to build the story"})
 	r.command(r.driver, hub.Command{Op: "lease.orphan", Item: diverged, Epoch: epoch, DriverEpoch: r.driverEpoch, Revision: tip, Branch: "orphan/" + diverged + "-" + tip[:12]})
+	r.command(r.person, hub.Command{Op: factory.OpRetry, Item: diverged, Evidence: "a Go toolchain is installed on every host"})
 
 	contained := r.story("lease contained")
 	epoch, agent = r.leaseClaim(contained)

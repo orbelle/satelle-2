@@ -39,7 +39,7 @@ func cannotHere(it *factory.Item, host string, hosts []factory.HostLoad, needs [
 	case returned == 0:
 		return factory.NoHostHasProgramsCause(it.Member, needs, joined), true
 	case lacking == 0:
-		return fmt.Sprintf("every joined host returned it with satelle done --cannot (%s); it waits at %s for a host that can do its work", strings.Join(named, "; "), it.Station), true
+		return fmt.Sprintf("every joined host returned it with satelle done --cannot (%s); it waits at %s for a host that can do its work, or until the cause is fixed and satelle retry %s --why REASON offers it to every host again", strings.Join(named, "; "), it.Station, it.ID), true
 	}
 	return fmt.Sprintf("no joined host can do it: each lacks a program member %s needs (%s) or returned it with satelle done --cannot (%s); it waits at %s for a host that can do its work",
 		it.Member, strings.Join(needs, ", "), strings.Join(named, "; "), it.Station), true

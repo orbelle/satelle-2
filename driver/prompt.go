@@ -49,6 +49,7 @@ type Brief struct {
 	LogTail      string
 	Interactive  bool
 	Orphans      []Orphan
+	Retries      []factory.Retried
 	Records      []factory.RecordBody
 	Round        int
 	LeaseSeconds int
@@ -387,6 +388,19 @@ func (b Brief) Compose() (string, kernel.Start) {
 	}
 	end(kernel.PartFindings)
 	begin()
+	if len(b.Retries) > 0 {
+		line("")
+		line("## Offered again after hosts returned it")
+		line("")
+		line("Hosts returned this story at %s with satelle done --cannot, and it was offered to every host again once the cause was fixed:", b.Station)
+		for _, r := range b.Retries {
+			var hosts []string
+			for _, c := range r.Cleared {
+				hosts = append(hosts, fmt.Sprintf("host %s: %s", c.Host, c.Reason))
+			}
+			line("- %s by %s: %s (returns cleared: %s)", cmpOr(r.At, "-"), cmpOr(r.Person, "-"), r.Why, strings.Join(hosts, "; "))
+		}
+	}
 	if b.Situation == Resume {
 		line("")
 		line("## Resume")

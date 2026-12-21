@@ -25,6 +25,7 @@ var Guards = []Guard{
 	{Command: "park", Role: RoleOrchestrator, Person: true},
 	{Command: "unpark", Role: RoleOrchestrator, Person: true},
 	{Command: "resume", Role: RoleOrchestrator},
+	{Command: "retry", Role: RoleOrchestrator},
 	{Command: "return", Role: RoleOrchestrator},
 	{Command: "land", Role: RoleOrchestrator},
 	{Command: "policy apply", Role: RoleOrchestrator, With: []string{"SATELLE_ITEM="}},

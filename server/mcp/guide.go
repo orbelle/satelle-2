@@ -31,6 +31,7 @@ Tools, every one naming a factory except list_factories, get_guide and get_diagn
 - unpark_story(factory, id, why): a tool that writes. Needs scope satelle.write and role orchestrator or operator. Releases a parked story as satelle unpark ID --why REASON does: from the inbox it goes to its start gates, from a station it is queued there again.
 - cancel_story(factory, id, why, superseded_by): a tool that writes. Needs scope satelle.write and role orchestrator or operator. Cancels an unconfirmed, parked, waiting or held story under no live lease as satelle story cancel ID --why REASON [--superseded-by OTHER] does; the story.cancel event names who cancelled it and why.
 - resume_story(factory, id, why, return): a tool that writes. Needs scope satelle.write and role orchestrator or operator. Resumes a held item as satelle resume ID --why REASON [--return] does; a rebase hold is resumed from the control checkout.
+- retry_story(factory, id, why): a tool that writes. Needs scope satelle.write and role orchestrator or operator. Offers a story that hosts returned with satelle done --cannot to every host again as satelle retry ID --why REASON does: the returns at its station are cleared, it is queued there, and item.retry records the reason the next session's context carries. A story no host returned is refused.
 - close_candidate(factory, id, why): a tool that writes. Needs scope satelle.write and role orchestrator or operator. Closes a landed release candidate held at a post-land station as satelle candidate close CANDIDATE --why REASON does: the hold ends with the reason, the post-land command does not run again, and the landing and its stories stand.
 - close_request(factory, id, why): a tool that writes. Needs scope satelle.write and role orchestrator or operator. Closes an open request satelle raised as satelle request close REQ --why REASON does. The primary driver closes a request satelle raised by itself once its condition no longer holds, naming why.
 
@@ -57,7 +58,7 @@ Replacing a story: nothing in create_story links a new story to one it replaces.
 Call get_guide with a factory to see the principal and roles you act as there.`
 
 func Tools() []Tool {
-	return []Tool{GetGuide(), ListFactories(), ListMembers(), ListItems(), GetItem(), GetAttachment(), GetLedger(), Status(), ListRequests(), StoryTemplate(), CreateStory(), ReviseStory(), ConfirmStory(), SetPriority(), TagStory(), ParkStory(), UnparkStory(), CancelStory(), ResumeStory(), CloseCandidate(), CloseRequest()}
+	return []Tool{GetGuide(), ListFactories(), ListMembers(), ListItems(), GetItem(), GetAttachment(), GetLedger(), Status(), ListRequests(), StoryTemplate(), CreateStory(), ReviseStory(), ConfirmStory(), SetPriority(), TagStory(), ParkStory(), UnparkStory(), CancelStory(), ResumeStory(), RetryStory(), CloseCandidate(), CloseRequest()}
 }
 
 func GetGuide() Tool {

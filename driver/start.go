@@ -33,7 +33,8 @@ func BriefFor(pol *policy.Policy, s *factory.State, control string, blob func(st
 	}
 	b := Brief{Factory: name, Policy: pol, Control: control, Item: it, Station: it.Station, Risk: st.Risk,
 		Worktree: worktree, Situation: situation(s, it.ID, failures), Findings: failures, Orphans: orphansOf(s, it.ID),
-		Round: s.SessionRound(it.ID, it.Station, epoch), LeaseSeconds: factory.LeaseSeconds}
+		Retries: s.RetriesAt(it.ID, it.Station),
+		Round:   s.SessionRound(it.ID, it.Station, epoch), LeaseSeconds: factory.LeaseSeconds}
 	b.Records = StationRecords(s, blob, it.ID, st.Reads)
 	if b.Situation == Resume && epoch >= 2 {
 		b.LogTail = previousLogTail(s, blob, filepath.Join(control, ".satelle", "runtime"), it.ID, epoch-1)

@@ -291,6 +291,11 @@
       "statements": 17,
       "written": 12750
     },
+    "POST /v1/command item.retry": {
+      "status": 200,
+      "statements": 17,
+      "written": 7891
+    },
     "POST /v1/command item.return": {
       "status": 200,
       "statements": 17,

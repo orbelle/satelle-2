@@ -16,3 +16,13 @@ func (s *Store) Cannot(actor, id string, epoch uint64, reason string) (factory.C
 	err = json.Unmarshal(r.Data, &out)
 	return out, err
 }
+
+func (s *Store) Retry(actor, id, why string) (factory.Retried, error) {
+	var out factory.Retried
+	r, err := s.run(actor, hub.Command{Op: factory.OpRetry, Item: id, Evidence: why})
+	if err != nil {
+		return out, err
+	}
+	err = json.Unmarshal(r.Data, &out)
+	return out, err
+}

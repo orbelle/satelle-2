@@ -111,6 +111,25 @@ func ResumeStory() Tool {
 	}
 }
 
+func RetryStory() Tool {
+	return Tool{
+		Name:  "retry_story",
+		Title: "Retry story",
+		Description: "Offer a story that hosts returned with satelle done --cannot to every host again (item.retry), as satelle retry ID --why REASON does, as the principal your account is bound to there; " + cleanupRoles + ". " +
+			"The returns at its station are cleared, it is queued there for every host, and the reason is recorded and carried in the next session's context. A story no host returned at its station, a held story and a live lease are refused. " +
+			"The answer names id, state, inbox state and station.",
+		Write:       true,
+		InputSchema: cleanupSchema("The id of a story hosts returned, for example sto_1a2b3c4d.", nil),
+		Run: func(ctx context.Context, c Call) (any, error) {
+			args, err := bindCleanup(c, "retry_story")
+			if err != nil {
+				return nil, err
+			}
+			return applySchedule(ctx, c, args.Factory, hub.Command{Op: factory.OpRetry, Item: args.ID, Evidence: args.Why})
+		},
+	}
+}
+
 func CloseCandidate() Tool {
 	return Tool{
 		Name:  "close_candidate",
