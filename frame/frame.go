@@ -55,20 +55,22 @@ type Frame struct {
 	// Flow is the open work against the applied [flow] open_limit and the
 	// deferred story files still waiting, oldest first; absent when no limit
 	// is applied and nothing waits.
-	Flow        *Flow                 `json:"flow,omitempty"`
-	Invalid     *InvalidPolicy        `json:"invalid,omitempty"`
-	Primary     *Primary              `json:"primary,omitempty"`
-	Hosts       []factory.HostLoad    `json:"hosts,omitempty"`
-	Workers     []factory.HostAgents  `json:"workers,omitempty"`
-	Connections []Worker              `json:"connections,omitempty"`
-	FlowLimits  []factory.FlowBreach  `json:"flow_limits,omitempty"`
-	Phases      *factory.Phases       `json:"phases,omitempty"`
-	Warnings    []Warning             `json:"warnings,omitempty"`
-	Checks      []factory.CheckRun    `json:"checks,omitempty"`
-	Stopped     *factory.StoppedSpell `json:"stopped,omitempty"`
-	Queues      []factory.Queue       `json:"queues,omitempty"`
-	Constraint  *factory.Constraint   `json:"constraint,omitempty"`
-	Sections    map[string]any        `json:"-"`
+	Flow          *Flow                 `json:"flow,omitempty"`
+	Invalid       *InvalidPolicy        `json:"invalid,omitempty"`
+	Primary       *Primary              `json:"primary,omitempty"`
+	Hosts         []factory.HostLoad    `json:"hosts,omitempty"`
+	Workers       []factory.HostAgents  `json:"workers,omitempty"`
+	Connections   []Worker              `json:"connections,omitempty"`
+	Orchestrators []Orchestrator        `json:"orchestrators,omitempty"`
+	Allocation    *Allocation           `json:"orchestrator_allocation,omitempty"`
+	FlowLimits    []factory.FlowBreach  `json:"flow_limits,omitempty"`
+	Phases        *factory.Phases       `json:"phases,omitempty"`
+	Warnings      []Warning             `json:"warnings,omitempty"`
+	Checks        []factory.CheckRun    `json:"checks,omitempty"`
+	Stopped       *factory.StoppedSpell `json:"stopped,omitempty"`
+	Queues        []factory.Queue       `json:"queues,omitempty"`
+	Constraint    *factory.Constraint   `json:"constraint,omitempty"`
+	Sections      map[string]any        `json:"-"`
 }
 
 func HostsLine(hosts []factory.HostLoad) string {
@@ -622,6 +624,7 @@ func Build(s *factory.State, set Settings) Frame {
 		Stopped:     StoppedOf(s, set.Now),
 		Queues:      s.Queues(set.Now),
 	}
+	f.Orchestrators, f.Allocation = OrchestratorsOf(s, set.Now)
 	constraint := factory.ConstraintOf(f.Queues, f.Hosts)
 	f.Constraint = &constraint
 	claims := map[string]factory.Event{}

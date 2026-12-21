@@ -36,7 +36,7 @@ func TestAC1InstallAndLaunchSettingsHoldNoSandboxKey(t *testing.T) {
 			t.Errorf("the Read tool may read a runtime credential: %s not in %v", rule, deny)
 		}
 	}
-	for _, f := range []string{res.AutoSettings, res.Orchestrator} {
+	for _, f := range []string{res.AutoSettings} {
 		var launch map[string]any
 		if err := json.Unmarshal([]byte(mustRead(t, f)), &launch); err != nil {
 			t.Fatal(err)

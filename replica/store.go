@@ -206,7 +206,7 @@ func (s *Store) Refresh(budget time.Duration, force bool) error {
 	if !ok {
 		return ErrQuarantined
 	}
-	if !force && age < 2*time.Second && !s.remote.hasOutbox() {
+	if !force && age < 2*time.Second && !s.remote.flushDue() {
 		return nil
 	}
 	if !s.Deadline.IsZero() {

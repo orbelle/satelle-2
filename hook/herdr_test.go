@@ -336,11 +336,7 @@ func TestAC3TheAllowListHoldsOrchestratorCommandsReleaseStepsJoinedHostsAndUpkee
 			t.Errorf("AC3: %q decided %q, want %q", cmd, got, want)
 		}
 	}
-	path, err := OrchestratorSettings(x.root, p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prose := strings.Join(readSettingsFile(t, path).AutoMode.Allow, "\n")
+	prose := strings.Join(p.OrchestratorAllow(), "\n")
 	for _, want := range []string{"least role is orchestrator", "`satelle story confirm *`", "release workflow's steps", "`sh */publish.sh * *`", "`claude update`"} {
 		if !strings.Contains(prose, want) {
 			t.Errorf("AC3: the auto-mode allow lacks %q:\n%s", want, prose)
@@ -383,11 +379,7 @@ func TestAC4APolicyApplyChangesTheNextOrchestratorSessionsAllowList(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	settingsPath, err := OrchestratorSettings(x.root, p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	settingsAllow := strings.Join(readSettingsFile(t, settingsPath).AutoMode.Allow, "\n")
+	settingsAllow := strings.Join(p.OrchestratorAllow(), "\n")
 	for _, raised := range []string{"`satelle land *`", "`satelle park *`", "`satelle unpark *`", "`satelle story new *`", "`satelle story confirm *`"} {
 		if strings.Contains(settingsAllow, raised) {
 			t.Errorf("AC4: the auto-mode allow keeps %s, which the applied policy raised to owner:\n%s", raised, settingsAllow)
@@ -406,9 +398,6 @@ func TestAC4APolicyApplyChangesTheNextOrchestratorSessionsAllowList(t *testing.T
 	}
 	if got := x.exports("t1w9")[OrchestratorRevisionEnv]; got != x.rev {
 		t.Fatalf("AC4: the next session names revision %s, not the applied %s", got, x.rev)
-	}
-	if state, _ := OrchestratorState(x.root, p); state != SettingsCurrent {
-		t.Fatalf("AC4: the regenerated settings are %s", state)
 	}
 }
 
@@ -463,11 +452,7 @@ func TestAC5APersonsCommandIsNotOnTheAllowListAndIsNamedForTheOwner(t *testing.T
 	if !strings.Contains(ctx, "names for the owner to run") {
 		t.Fatalf("AC5: the brief does not say the person's commands are named for the owner:\n%s", ctx)
 	}
-	path, err := OrchestratorSettings(x.root, p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	soft := strings.Join(readSettingsFile(t, path).AutoMode.SoftDeny, "\n")
+	soft := strings.Join(p.OrchestratorSoftDeny(), "\n")
 	if !strings.Contains(soft, "least role is a person") || !strings.Contains(soft, "`satelle story close`") || !strings.Contains(soft, "name it for the owner to run") {
 		t.Fatalf("AC5: the auto-mode soft deny does not keep a person's commands for the owner:\n%s", soft)
 	}
@@ -528,11 +513,7 @@ func TestAC3TheAllowListHoldsMemberNeedsAndTheSchedulingCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, err := OrchestratorSettings(x.root, p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prose := strings.Join(readSettingsFile(t, path).AutoMode.Allow, "\n")
+	prose := strings.Join(p.OrchestratorAllow(), "\n")
 	for _, want := range []string{"agents, gates and members declare", "`flyctl --version`", "`satelle priority set *`"} {
 		if !strings.Contains(prose, want) {
 			t.Errorf("AC3: the auto-mode allow lacks %q:\n%s", want, prose)

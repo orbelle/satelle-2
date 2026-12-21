@@ -127,6 +127,10 @@ type Driver struct {
 	HostDriver     policy.HostDriver
 	Actor          string
 
+	LaunchOrchestrator   OrchestratorLauncher
+	AllocateOrchestrator bool
+	orch                 *orchestratorRun
+
 	mu            sync.Mutex
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
 	settings      kernel.Driver        // the [driver] table the last sweep applied
@@ -183,6 +187,7 @@ type Driver struct {
 	gateLogged    map[string]string        // item@station: the gate wait last logged on a host that is not the primary
 	hostRefused   string
 	reportRefused string
+	reportedAt    time.Time
 	limitRefused  string
 	alarm         alarm
 	policyWaiting string
@@ -641,6 +646,9 @@ func (d *Driver) sweep(ctx context.Context) error {
 	// not: a review run counts against max_reviewers only, so coding never
 	// waits for reviews to finish (and the reverse).
 	limit := d.performerLimit(pol.Driver)
+	if d.orchestrating() {
+		limit = 0
+	}
 	reviewLimit := pol.Driver.ReviewLimit()
 	running := map[string]int{}
 	live := 0

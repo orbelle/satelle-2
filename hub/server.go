@@ -141,6 +141,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	auth := h.authenticator()
 	actor, credential, scope, err := authenticate(auth, token)
+	if errors.Is(err, ErrUnauthenticated) && h.Factory != nil {
+		if p, ok := orchestratorCredential(h.Factory.Dir, token); ok {
+			actor, credential, scope, err = p, KindOrchestrator, nil, nil
+		}
+	}
 	if errors.Is(err, ErrNotMember) || errors.Is(err, ErrScoped) {
 		respond(403, err.Error())
 		return
@@ -160,6 +165,12 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		respond(503, err.Error())
 		return
+	}
+	if credential == KindOrchestrator {
+		if err := s.OrchestratorLapsed(actor, h.Factory.Now().UnixMilli()); err != nil || s.Orchestrators[actor] == nil {
+			respond(401, fmt.Sprintf("orchestrator session credential: %v", cmp.Or(err, errors.New("no such session"))))
+			return
+		}
 	}
 	if _, ok := s.Authority[actor]; !ok || actor == "" {
 		respond(403, "unknown principal")
@@ -359,6 +370,9 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(403, pool.ErrActorMismatch.Error())
 			return
 		}
+		if o := s.Orchestrators[actor]; credential == KindOrchestrator && o != nil {
+			c.Origin = factory.Origin{Host: o.Host, Session: o.Session}
+		}
 		if scope != nil {
 			if err := scope.Permit(c); err != nil {
 				respond(403, err.Error())
@@ -420,8 +434,14 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(403, "hub retire is a person's act: it needs the owner's own sign-in")
 			return
 		}
+		readsRows := r.Header.Get(ReadsRowsHeader) == ReadsHostRows
 		if c.Driver != nil {
-			c.Driver.ReadsRows = r.Header.Get(ReadsRowsHeader) == ReadsHostRows
+			c.Driver.ReadsRows = readsRows
+		}
+		for _, e := range c.Batch {
+			if e.Report != nil {
+				e.Report.ReadsRows = readsRows
+			}
 		}
 		f := *h.Factory
 		f.DriverEpoch = c.DriverEpoch
@@ -445,6 +465,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				// Checked again under the store lock: a lease fenced since
 				// the request began ends the credential here too.
 				if err := scope.Live(current, actor, f.Now().UnixMilli()); err != nil {
+					return err
+				}
+			}
+			if credential == KindOrchestrator {
+				if err := current.OrchestratorLapsed(actor, f.Now().UnixMilli()); err != nil {
 					return err
 				}
 			}
