@@ -37,9 +37,8 @@ func TestAC1AGateCommandAndItsChildrenRunAtNiceTenAndIdleIOWhileServeKeepsItsOwn
 	if errno != 0 {
 		t.Fatal(errno)
 	}
-	if 20-ownNice >= GateNice {
-		t.Skipf("this test runs at nice %d, already at or below the gate's", 20-ownNice)
-	}
+	// A serve already below the gate's priority keeps its children there.
+	want := max(20-ownNice, GateNice)
 	dir := t.TempDir()
 	out := filepath.Join(dir, "child")
 	// The shell's child reads its own nice; the shell sleeps first so the
@@ -54,8 +53,8 @@ func TestAC1AGateCommandAndItsChildrenRunAtNiceTenAndIdleIOWhileServeKeepsItsOwn
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := niceOf(t, string(b)); got != GateNice {
-		t.Fatalf("AC1: the gate's child runs at nice %d, want %d", got, GateNice)
+	if got := niceOf(t, string(b)); got != want {
+		t.Fatalf("AC1: the gate's child runs at nice %d, want %d", got, want)
 	}
 	if now, _ := unix.Getpriority(unix.PRIO_PROCESS, 0); now != ownNice {
 		t.Fatalf("AC1: serve's priority changed from %d to %d", ownNice, now)
@@ -66,6 +65,11 @@ func TestAC1AGateCommandAndItsChildrenRunAtNiceTenAndIdleIOWhileServeKeepsItsOwn
 }
 
 func TestAC1AStartedGateGroupIsInTheIdleIOClass(t *testing.T) {
+	own, err := unix.Getpriority(unix.PRIO_PROCESS, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := max(20-own, GateNice)
 	cmd := Command(t.Context(), t.TempDir(), "sleep", "5")
 	if err := Start(cmd); err != nil {
 		t.Fatal(err)
@@ -83,7 +87,7 @@ func TestAC1AStartedGateGroupIsInTheIdleIOClass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if 20-nice != GateNice {
-		t.Fatalf("AC1: the gate process runs at nice %d, want %d", 20-nice, GateNice)
+	if 20-nice != want {
+		t.Fatalf("AC1: the gate process runs at nice %d, want %d", 20-nice, want)
 	}
 }
