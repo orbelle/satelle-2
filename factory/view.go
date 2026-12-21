@@ -40,6 +40,7 @@ type LedgerView struct {
 	fault   error
 	faultAt stamp
 	steps   []viewStep
+	history *historyScan
 
 	probes, loads, own atomic.Uint64
 }
@@ -107,6 +108,21 @@ func (v *LedgerView) Probes() uint64 { return v.probes.Load() }
 func (v *LedgerView) Loads() uint64  { return v.loads.Load() }
 
 func (v *LedgerView) Own() uint64 { return v.own.Load() }
+
+// HistoryScanned counts the events the view's history scan has consumed
+// (Pinned, ActiveSet and the waiting deferrals of its heads): each event
+// once, when the first head carrying it is asked for them.
+func (v *LedgerView) HistoryScanned() uint64 {
+	v.mu.Lock()
+	sc := v.history
+	v.mu.Unlock()
+	if sc == nil {
+		return 0
+	}
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	return sc.fold.scanned
+}
 
 // Moved returns a channel closed when the view next loads a new state, and
 // the state it holds now (nil before its first load).
@@ -255,6 +271,10 @@ func (v *LedgerView) installTouched(s *State, head Head, at stamp, touched []str
 		s.obs = ObservationLogOf(v.store)
 	}
 	v.record(s, touched, known)
+	if v.history == nil {
+		v.history = newHistoryScan()
+	}
+	s.history = v.history.historyOf(s)
 	v.state, v.head, v.at, v.fault = s, head, at, nil
 	close(v.moved)
 	v.moved = make(chan struct{})

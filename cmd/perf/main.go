@@ -25,11 +25,17 @@ import (
 )
 
 const (
-	usage      = "usage: perf [-rounds N] BASE"
+	usage      = "usage: perf [-rounds N] BASE | perf load -h"
 	buildSlots = 4
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "load" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		code := LoadMain(ctx, os.Args[2:], os.Stdout)
+		stop()
+		os.Exit(code)
+	}
 	fl := flag.NewFlagSet("perf", flag.ContinueOnError)
 	rounds := fl.Int("rounds", 3, "most runs of a perf test on each side, interleaved; a package runs again only while HEAD exceeds BASE")
 	if err := fl.Parse(os.Args[1:]); err != nil || fl.NArg() != 1 || *rounds < 1 {

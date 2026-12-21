@@ -17,13 +17,13 @@ const (
 	frameStart = `{{template "head" .Layout}}
 <body class="server">
 {{template "header" .Layout}}
-<main class="page"{{template "main-data" .}}>
+<main class="page">
 `
 	frameEnd = `</main>
 {{template "footer" .Layout}}
 </body>
 </html>
-{{define "main-data"}}{{end}}{{define "value"}}{{if .}}{{.}}{{else}}<span class="empty">-</span>{{end}}{{end}}`
+{{define "value"}}{{if .}}{{.}}{{else}}<span class="empty">-</span>{{end}}{{end}}`
 )
 
 func page(name, text string) *template.Template {

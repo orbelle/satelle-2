@@ -85,10 +85,10 @@ func TestSlowedRequestIsMeasuredAC1AC2AC3AC4(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if line := lineWith(e.logs.String(), `DEBUG request route="GET /v1/snapshot" status=200 total=`); line == "" {
-		t.Fatalf("AC1: a fast request is not logged at debug:\n%s", e.logs.String())
+	if line := lineWith(e.logs.String(), `INFO request route="GET /v1/snapshot" status=200 total=`); line == "" {
+		t.Fatalf("AC1: a fast request is not logged:\n%s", e.logs.String())
 	} else {
-		for _, field := range []string{"total", "load", "commit", "postgres", "held"} {
+		for _, field := range []string{"total", "cpu", "gc_cpu", "load", "commit", "postgres", "held"} {
 			duration(t, line, field)
 		}
 	}
@@ -203,14 +203,14 @@ func TestSlowedRequestIsMeasuredAC1AC2AC3AC4(t *testing.T) {
 	}
 }
 
-func TestRequestsLogAtInfoOnlyWhenSlowAC1(t *testing.T) {
+func TestEveryRequestLogsAtInfoAC2(t *testing.T) {
 	e := newEnv(t, volume(t), nil)
 	token, _ := e.accessToken(bob)
 	if code, _ := e.bearer("/v1/snapshot", token); code != 200 {
 		t.Fatalf("snapshot: %d", code)
 	}
-	if strings.Contains(e.logs.String(), "request route=") {
-		t.Errorf("AC1: a fast request logged at info level:\n%s", e.logs.String())
+	if lineWith(e.logs.String(), `INFO request route="GET /v1/snapshot" status=200 total=`, " cpu=") == "" {
+		t.Errorf("AC2: a fast request is not logged at info level with its CPU:\n%s", e.logs.String())
 	}
 	if e.srv.Metrics.Slow != time.Second || e.srv.Metrics.Warn != 5*time.Second {
 		t.Errorf("AC1, AC3: thresholds %s and %s, want 1s and 5s", e.srv.Metrics.Slow, e.srv.Metrics.Warn)

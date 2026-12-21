@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -125,8 +126,9 @@ func (s *Store) revokeMember(b Binding) error {
 }
 
 type Members struct {
-	Store *Store
-	Page  string
+	Store       *Store
+	Page        string
+	SuperAdmins []SuperAdmin
 }
 
 func (m Members) Invite(principal, invitedBy string) (hub.Invitation, error) {
@@ -142,9 +144,15 @@ func (m Members) ListMembers() ([]hub.Member, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]hub.Member, 0, len(all))
+	admins := SuperAdminPrincipals(m.SuperAdmins)
+	out := make([]hub.Member, 0, len(all)+len(admins))
 	for _, b := range all {
-		out = append(out, hub.Member{Principal: b.Principal, Owner: b.Owner, Since: b.Created})
+		out = append(out, hub.Member{Principal: b.Principal, Owner: b.Owner, SuperAdmin: slices.Contains(admins, b.Principal), Since: b.Created})
+	}
+	for _, p := range admins {
+		if !slices.ContainsFunc(out, func(o hub.Member) bool { return o.Principal == p }) {
+			out = append(out, hub.Member{Principal: p, SuperAdmin: true})
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Principal < out[j].Principal })
 	return out, nil

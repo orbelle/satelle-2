@@ -127,6 +127,10 @@ type Driver struct {
 	HostDriver     policy.HostDriver
 	Actor          string
 
+	LaunchOrchestrator   OrchestratorLauncher
+	AllocateOrchestrator bool
+	orch                 *orchestratorRun
+
 	mu            sync.Mutex
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period
 	settings      kernel.Driver        // the [driver] table the last sweep applied
@@ -145,10 +149,12 @@ type Driver struct {
 	fellBack      map[string]string
 	improving     map[string]bool
 	improveTried  map[string]time.Time
-	token         string
-	checkRuns     checkWatch
-	actions       actionsWatch
-	wg            sync.WaitGroup
+	// improveRecords holds finished reviews whose record waits to be retried.
+	improveRecords map[string]*improvementRecord
+	token          string
+	checkRuns      checkWatch
+	actions        actionsWatch
+	wg             sync.WaitGroup
 	// draining is set by Drain: no new work is started, and Serve returns
 	// once what runs has finished; wake ends Serve's wait between sweeps.
 	draining bool
@@ -177,8 +183,11 @@ type Driver struct {
 	deferredLast  map[string]string
 	programs      map[string]bool
 	pressured     string
+	pressureHeld  map[string]*pressureHold // item@station: its gate run's wait for the host's pressure
+	gateLogged    map[string]string        // item@station: the gate wait last logged on a host that is not the primary
 	hostRefused   string
 	reportRefused string
+	reportedAt    time.Time
 	limitRefused  string
 	alarm         alarm
 	policyWaiting string
@@ -281,7 +290,10 @@ func (d *Driver) Begin(ctx context.Context) *Sweeps {
 	return s
 }
 
-func (s *Sweeps) Sweep() error { return s.d.Sweep(s.run) }
+func (s *Sweeps) Sweep() error {
+	s.d.sweepBegan()
+	return s.d.Sweep(s.run)
+}
 
 func (s *Sweeps) End() { s.end() }
 
@@ -634,6 +646,9 @@ func (d *Driver) sweep(ctx context.Context) error {
 	// not: a review run counts against max_reviewers only, so coding never
 	// waits for reviews to finish (and the reverse).
 	limit := d.performerLimit(pol.Driver)
+	if d.orchestrating() {
+		limit = 0
+	}
 	reviewLimit := pol.Driver.ReviewLimit()
 	running := map[string]int{}
 	live := 0
@@ -751,7 +766,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		if factory.TrainStation(flow, st) {
 			continue // the train's (train.go)
 		}
-		if s.AtDependencyStart(it) {
+		if s.DependencyGated(it) {
 			blocked := s.DependencyBlockOf(it.ID).Blocked()
 			if primary && (blocked || it.WaitsForDependencies()) {
 				d.dependencies(it)
@@ -773,7 +788,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		unattachable := len(st.Outputs) > 0 && !st.PresentsRecords()
 		checked := presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == ""
 		if !primary && !judged && checked && len(st.Outputs) == 0 && d.runsHostChecks(pol, s, d.Factory.Blob, it, st, f.Now()) {
-			d.gateHostChecks(ctx, s, it, st)
+			d.gateHostChecks(ctx, pol, s, it, st)
 		}
 		if !primary && (presented || !st.Performed() || unattachable) {
 			continue
@@ -821,7 +836,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 			if !run {
 				continue
 			}
-			d.checks(ctx, s, it, st, d.primaryLedger(), fallback)
+			d.checks(ctx, pol, s, it, st, d.primaryLedger(), fallback)
 		case st.Command != "" && !st.Performed() && d.reconcilePolicy(s, it):
 			continue
 		case st.Performed():
@@ -1065,7 +1080,7 @@ func (d *Driver) wait(it *factory.Item, cause string) {
 
 const admitWait = 5 * time.Second
 
-func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item, st kernel.Station, ledger Ledger, fallback string) {
+func (d *Driver) checks(ctx context.Context, pol *policy.Policy, s *factory.State, it *factory.Item, st kernel.Station, ledger Ledger, fallback string) {
 	if w := it.CheckWait; w != nil && w.Gate != "" {
 		d.mu.Lock()
 		last := d.tried[it.ID]
@@ -1090,7 +1105,7 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 	expect := gate.ExpectOf(s, it.ID)
 	queued, finished := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	run := gate.WithQueued(ctx, func() { once.Do(func() { close(queued) }) })
+	run := gate.WithQueued(d.pressureContext(ctx, pol), func() { once.Do(func() { close(queued) }) })
 	if fallback != "" {
 		run = gate.WithFallback(run, fallback)
 		d.logf("%s: %s", it.ID, fallback)
@@ -1742,7 +1757,12 @@ func (d *Driver) session(ctx context.Context, pol *policy.Policy, set kernel.Lau
 		}
 		vars.Settings = settings
 	}
-	env := d.sessionEnv(id, epoch, name, vars.Settings)
+	withheld := pol.Withheld(cmp.Or(it.Member, "self"))
+	if err := prepareWithheld(withheld, filepath.Dir(contextPath)); err != nil {
+		fail("the session's withheld credential directories cannot be prepared: " + err.Error())
+		return
+	}
+	env := append(d.sessionEnv(id, epoch, name, vars.Settings), withheldEnv(withheld, filepath.Dir(contextPath))...)
 	if d.Credentials != nil && !k.lost() && ctx.Err() == nil {
 		path, err := d.writeCredential(ctx, principal, id, epoch)
 		if err != nil {

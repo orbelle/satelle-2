@@ -55,20 +55,22 @@ type Frame struct {
 	// Flow is the open work against the applied [flow] open_limit and the
 	// deferred story files still waiting, oldest first; absent when no limit
 	// is applied and nothing waits.
-	Flow        *Flow                 `json:"flow,omitempty"`
-	Invalid     *InvalidPolicy        `json:"invalid,omitempty"`
-	Primary     *Primary              `json:"primary,omitempty"`
-	Hosts       []factory.HostLoad    `json:"hosts,omitempty"`
-	Workers     []factory.HostAgents  `json:"workers,omitempty"`
-	Connections []Worker              `json:"connections,omitempty"`
-	FlowLimits  []factory.FlowBreach  `json:"flow_limits,omitempty"`
-	Phases      *factory.Phases       `json:"phases,omitempty"`
-	Warnings    []Warning             `json:"warnings,omitempty"`
-	Checks      []factory.CheckRun    `json:"checks,omitempty"`
-	Stopped     *factory.StoppedSpell `json:"stopped,omitempty"`
-	Queues      []factory.Queue       `json:"queues,omitempty"`
-	Constraint  *factory.Constraint   `json:"constraint,omitempty"`
-	Sections    map[string]any        `json:"-"`
+	Flow          *Flow                 `json:"flow,omitempty"`
+	Invalid       *InvalidPolicy        `json:"invalid,omitempty"`
+	Primary       *Primary              `json:"primary,omitempty"`
+	Hosts         []factory.HostLoad    `json:"hosts,omitempty"`
+	Workers       []factory.HostAgents  `json:"workers,omitempty"`
+	Connections   []Worker              `json:"connections,omitempty"`
+	Orchestrators []Orchestrator        `json:"orchestrators,omitempty"`
+	Allocation    *Allocation           `json:"orchestrator_allocation,omitempty"`
+	FlowLimits    []factory.FlowBreach  `json:"flow_limits,omitempty"`
+	Phases        *factory.Phases       `json:"phases,omitempty"`
+	Warnings      []Warning             `json:"warnings,omitempty"`
+	Checks        []factory.CheckRun    `json:"checks,omitempty"`
+	Stopped       *factory.StoppedSpell `json:"stopped,omitempty"`
+	Queues        []factory.Queue       `json:"queues,omitempty"`
+	Constraint    *factory.Constraint   `json:"constraint,omitempty"`
+	Sections      map[string]any        `json:"-"`
 }
 
 func HostsLine(hosts []factory.HostLoad) string {
@@ -265,12 +267,14 @@ func (p Pending) pausedLine() string {
 // stories an agent raised over the limit that wait for a person, and the
 // story files an earlier limit deferred that are still waiting, oldest first.
 type Flow struct {
-	Open           int                      `json:"open"`
-	Limit          int                      `json:"limit,omitempty"`
-	AwaitingPerson []factory.AwaitingPerson `json:"awaiting_person"`
-	Deferred       []factory.DeferredStory  `json:"deferred"`
-	Window         string                   `json:"flake_window,omitempty"`
-	Flakes         []factory.FlakeCount     `json:"flakes,omitempty"`
+	Open           int                       `json:"open"`
+	Limit          int                       `json:"limit,omitempty"`
+	InForce        *factory.OpenLimitInForce `json:"limit_in_force,omitempty"`
+	OverLimitRoles []string                  `json:"over_limit_roles,omitempty"`
+	AwaitingPerson []factory.AwaitingPerson  `json:"awaiting_person"`
+	Deferred       []factory.DeferredStory   `json:"deferred"`
+	Window         string                    `json:"flake_window,omitempty"`
+	Flakes         []factory.FlakeCount      `json:"flakes,omitempty"`
 	factory.OpenWork
 	VelocityWindow string              `json:"window,omitempty"`
 	Velocity       *factory.Period     `json:"velocity,omitempty"`
@@ -288,11 +292,15 @@ func FlowOf(s *factory.State, now time.Time) *Flow {
 	velocity, velocityText := s.FlowWindow()
 	stale, staleText := s.StaleAgeLimit()
 	after, afterText := s.StaleAfterLimit()
-	limit, deferred, awaiting := s.OpenLimit(), s.DeferredStories(), s.AwaitingPersonStories()
+	inForce, deferred, awaiting := s.OpenLimitAt(now), s.DeferredStories(), s.AwaitingPersonStories()
+	limit := inForce.Limit
 	if limit <= 0 && len(deferred) == 0 && len(awaiting) == 0 && len(flakes) == 0 && velocity <= 0 && stale <= 0 && after <= 0 {
 		return nil
 	}
 	fl := &Flow{Open: s.UnstartedStories(), Limit: limit, AwaitingPerson: awaiting, Deferred: deferred, OpenWork: s.OpenWork(now)}
+	if limit > 0 {
+		fl.InForce, fl.OverLimitRoles = &inForce, s.OverLimitRoles()
+	}
 	if fl.Deferred == nil {
 		fl.Deferred = []factory.DeferredStory{}
 	}
@@ -348,10 +356,14 @@ type Driver struct {
 	State      string `json:"state"`
 	Why        string `json:"why,omitempty"`
 	ReloadHold string `json:"reload_hold,omitempty"`
-	Build      string `json:"build,omitempty"`
-	Latest     string `json:"latest,omitempty"`
-	Releases   int    `json:"releases_behind,omitempty"`
-	LatestWhy  string `json:"latest_why,omitempty"`
+	// Upgrade says why the build serve runs is still unproven past its
+	// health window's deadline (slow sweeps, a hub that did not answer),
+	// with the times; empty otherwise.
+	Upgrade   string `json:"upgrade,omitempty"`
+	Build     string `json:"build,omitempty"`
+	Latest    string `json:"latest,omitempty"`
+	Releases  int    `json:"releases_behind,omitempty"`
+	LatestWhy string `json:"latest_why,omitempty"`
 }
 
 // Counts summarises the frame's stories by where they stand, so a monitor
@@ -426,6 +438,7 @@ type Story struct {
 	Tags       []string `json:"tags"`
 	Category   string   `json:"category"`
 	Criteria   int      `json:"criteria"`
+	Service    string   `json:"service"`
 	Obligation string   `json:"obligation,omitempty"`
 	// Hold is set for a held story: why it is held and whether a person
 	// parked it (parked) or it needs an operator's attention.
@@ -610,6 +623,7 @@ func Build(s *factory.State, set Settings) Frame {
 		Stopped:     StoppedOf(s, set.Now),
 		Queues:      s.Queues(set.Now),
 	}
+	f.Orchestrators, f.Allocation = OrchestratorsOf(s, set.Now)
 	constraint := factory.ConstraintOf(f.Queues, f.Hosts)
 	f.Constraint = &constraint
 	claims := map[string]factory.Event{}
@@ -1015,7 +1029,7 @@ func since(st Story, claim factory.Event, last string) string {
 func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Time) Story {
 	st := Story{ID: it.ID, Member: it.Member, Title: it.Fields["title"], Station: it.Station, Route: []string{},
 		State: StateOf(s, it, now), Round: it.Rejections[it.Station],
-		Tags: append([]string{}, it.Tags...), Category: it.Category, Criteria: len(it.Criteria)}
+		Tags: append([]string{}, it.Tags...), Category: it.Category, Service: kernel.ServiceOf(it.Tags), Criteria: len(it.Criteria)}
 	for _, n := range it.Rejections {
 		st.Rejections += n
 	}
@@ -1063,7 +1077,7 @@ func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Tim
 		st.Hold = &Hold{Station: it.Hold.Station, Reason: reason(it.Hold.Evidence), Parked: st.State == Parked,
 			Recovery: factory.HoldRecovery(it), Release: factory.ReleaseCommand(it)}
 	case Waiting:
-		if w := it.CheckWait; w != nil {
+		if w := s.DependencyWait(it); w != nil {
 			reason := w.Reason()
 			st.Waiting = &reason
 			st.WaitsFor = slices.Clone(w.WaitsFor)

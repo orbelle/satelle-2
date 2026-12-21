@@ -173,12 +173,16 @@ candidate at publish; the landing stands and its stories stay done. satelle unpa
 candidate stays the member's unfinished candidate while the run is watched, so the next candidate opens after it.
 Publishing is substrate: a factory that does not publish drops the station and points land's next at done.
 
-No test run uses the race detector. The full suite runs once a day in the nightly regression (the satelle
-repository's regression.yml, on its daily schedule or when dispatched): go vet and go test -count=1 ./..., the
-integration package included, in jobs that run at once: one runs every package but the integration package and
-three each run a third of the integration package's tests, so every test runs once. The satelle repository's release.yml runs the same go vet and go test, and refuses
-the release before building while the latest completed nightly regression run on main failed, naming that run. A
-release that goes on names the latest nightly run's id, commit and result in its notes, or says none has run.
+No test run uses the race detector. The satelle repository's GitHub runs no tests: tests run in the factory's
+stations, and its release train's integration-tests station runs the integration gate before a candidate lands. The
+satelle repository's release train runs its scripts/release/ commands on a factory host for the landed commit, and
+GitHub Actions runs none of them: build.sh builds the binaries, SHA256SUMS and the server and site images once at the
+commit with VERSION and COMMIT stamped and saves each image as an OCI archive, and publish.sh publishes the GitHub
+release with gh at the commit, attaching each image archive and a release record (release.json) naming the commit,
+the version vX.Y.Z and each image's kind (server or site), archive and sha256, the record satelle-2-infra reads to
+deploy the release. Each command exits non-zero with one line naming the step and the cause,
+and changes nothing after the failed step. The satelle repository runs no fly or flyctl command: satelle-2-infra owns
+every change to Fly, and deploys each released image by digest.
 
 A PUBLISHED RELEASE AND THE DRIVER
 

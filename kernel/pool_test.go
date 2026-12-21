@@ -169,3 +169,22 @@ func TestDriverMaxReviewersValidation(t *testing.T) {
 		}
 	}
 }
+
+// AC2 (sto_69e4c958): a negative [driver] max_gates is an error at
+// driver.max_gates; zero or unset is no limit.
+func TestDriverMaxGatesValidation(t *testing.T) {
+	p := Process{}
+	p.Name = "x"
+	for n, refused := range map[int]bool{-1: true, 0: false, 2: false} {
+		p.Driver.MaxGates = n
+		found := false
+		for _, d := range p.Diagnose(Authority{}) {
+			if d.Severity == SeverityError && d.Location == "driver.max_gates" {
+				found = true
+			}
+		}
+		if found != refused {
+			t.Errorf("AC2: max_gates = %d refused %v, want %v", n, found, refused)
+		}
+	}
+}

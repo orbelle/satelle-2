@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 type Field struct {
@@ -32,6 +34,9 @@ func (f Frame) Header() []Field {
 	}
 	if len(f.Hosts) > 0 {
 		out = append(out, Field{FieldHosts, strings.TrimPrefix(HostsLine(f.Hosts), "hosts: ")})
+	}
+	if len(f.Orchestrators) > 0 || f.Allocation != nil {
+		out = append(out, Field{FieldOrchestrators, OrchestratorsValue(f.Orchestrators, f.Allocation)})
 	}
 	if f.Flow != nil {
 		out = append(out, Field{FieldOpenWork, f.Flow.OpenValue()})
@@ -68,9 +73,12 @@ func (fl Flow) OpenValue() string {
 	}
 	state := "below the limit"
 	if fl.Open >= fl.Limit {
-		state = fmt.Sprintf("at the limit: an agent's story new waits unconfirmed for a person (%d waiting)", len(fl.AwaitingPerson))
+		state = fmt.Sprintf("at the limit: an agent's story new waits unconfirmed for role %s (%d waiting)", strings.Join(fl.ConfirmRoles(), " or "), len(fl.AwaitingPerson))
 	}
-	return fmt.Sprintf("%d of %d not started ([flow] open_limit), %s", fl.Open, fl.Limit, state)
+	if fl.InForce == nil || fl.InForce.Days <= 0 {
+		return fmt.Sprintf("%d of %d not started ([flow] open_limit), %s", fl.Open, fl.Limit, state)
+	}
+	return fmt.Sprintf("%d of %d not started (limit in force: %s), %s", fl.Open, fl.Limit, fl.InForce.Computed(), state)
 }
 
 const (
@@ -115,9 +123,20 @@ func Warnings(f Frame, h HostFacts) []Warning {
 		out = append(out, Warning{WarningAmber, fmt.Sprintf("this host runs %s, %d %s behind the primary's %s", h.Build, h.Behind, n, f.Primary.Version),
 			"satelle update, then restart satelle serve"})
 	}
+	if running && f.Driver.Upgrade != "" {
+		out = append(out, Warning{WarningAmber, "this host's satelle serve runs an unproven upgrade: " + f.Driver.Upgrade,
+			"nothing to roll back: sweeps that reach the hub prove it (satelle doctor shows the attempt)"})
+	}
 	if running && f.Driver.ReloadHold != "" {
 		out = append(out, Warning{WarningAmber, "this host's satelle serve keeps its current build: the new build rejects the applied policy",
 			"repair the policy or install a build that accepts it"})
 	}
 	return out
+}
+
+func (fl Flow) ConfirmRoles() []string {
+	if len(fl.OverLimitRoles) == 0 {
+		return kernel.DefaultOverLimitRoles
+	}
+	return fl.OverLimitRoles
 }

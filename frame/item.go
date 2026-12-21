@@ -31,6 +31,7 @@ type Item struct {
 	Body          string                   `json:"body,omitempty"`
 	Category      string                   `json:"category,omitempty"`
 	Tags          []string                 `json:"tags,omitempty"`
+	Service       string                   `json:"service"`
 	FollowUpOf    *Parent                  `json:"follow_up_of,omitempty"`
 	Superseding   string                   `json:"superseding"`
 	SupersededBy  string                   `json:"superseded_by,omitempty"`
@@ -45,6 +46,7 @@ type Item struct {
 	Waits         []Wait                   `json:"waits,omitempty"`
 	Pending       *Pending                 `json:"pending_apply,omitempty"`
 	Hold          *ItemHold                `json:"hold"`
+	Answers       []factory.Answer         `json:"answers,omitempty"`
 	Gates         []ItemGate               `json:"gates"`
 	Presentations []Presentation           `json:"presentations"`
 	Transitions   []Transition             `json:"transitions"`
@@ -148,12 +150,13 @@ type ItemHold struct {
 }
 
 type Wait struct {
-	Seq     uint64 `json:"seq,omitempty"`
-	Gate    string `json:"gate,omitempty"`
-	Cause   string `json:"cause"`
-	Reset   string `json:"reset,omitempty"`
-	Since   string `json:"since,omitempty"`
-	Current bool   `json:"current,omitempty"`
+	Seq      uint64   `json:"seq,omitempty"`
+	Gate     string   `json:"gate,omitempty"`
+	Cause    string   `json:"cause"`
+	Reset    string   `json:"reset,omitempty"`
+	Since    string   `json:"since,omitempty"`
+	Current  bool     `json:"current,omitempty"`
+	WaitsFor []string `json:"waits_for,omitempty"`
 }
 
 type JudgeDigests struct {
@@ -305,11 +308,11 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 	}
 	v := Item{ID: it.ID, Kind: it.Kind, Title: cmp.Or(it.Fields["title"], it.Fields["intent"]),
 		Member: cmp.Or(it.Member, it.Repo), Workflow: it.Workflow, Station: it.Station, Route: []string{},
-		Intent: cmp.Or(it.Fields["intent"], it.Fields["description"]), Body: it.Fields["body"], Category: it.Category, Tags: it.Tags, Risk: it.Risk, Criteria: it.Criteria,
+		Intent: cmp.Or(it.Fields["intent"], it.Fields["description"]), Body: it.Fields["body"], Category: it.Category, Tags: it.Tags, Service: kernel.ServiceOf(it.Tags), Risk: it.Risk, Criteria: it.Criteria,
 		Revision: it.Revision, Gates: []ItemGate{}, Presentations: []Presentation{}, Transitions: []Transition{}, Unpresented: []ItemGate{}, Requests: []ItemRequest{},
 		Evidence: []ItemEvidence{}, CarriedBy: s.TrainCarrying()[it.ID], FollowUpOf: ParentOf(s, it, now),
 		Superseding: s.Superseding(it.ID), SupersededBy: s.SupersededBy(it.ID), Sessions: s.SessionUsage(it.ID, now), Records: s.Records(it.ID),
-		StationTimes: s.StationSplits(it.ID, now)}
+		StationTimes: s.StationSplits(it.ID, now), Answers: s.Answers(it.ID)}
 	if s.Policy != nil {
 		v.Origin = s.Policy.Origins[v.Member]
 	}
@@ -329,13 +332,13 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 		v.Lease = &ItemLease{Owner: l.Owner, Epoch: l.Epoch, Until: time.UnixMilli(l.Until).UTC().Format(time.RFC3339),
 			Session: l.Session, Live: l.Until > now.UnixMilli()}
 	}
-	if w := it.CheckWait; w != nil && !it.Done && !it.Cancelled {
+	if w := s.DependencyWait(it); w != nil && !it.Done && !it.Cancelled {
 		v.Waiting = w.Reason()
 		since := ""
 		if !w.Since.IsZero() {
 			since = w.Since.UTC().Format(time.RFC3339)
 		}
-		v.Waits = append(v.Waits, Wait{Gate: w.Gate, Cause: w.Cause, Reset: w.Reset, Since: since, Current: true})
+		v.Waits = append(v.Waits, Wait{Gate: w.Gate, Cause: w.Cause, Reset: w.Reset, Since: since, Current: true, WaitsFor: slices.Clone(w.WaitsFor)})
 	}
 	if h := it.Hold; h != nil {
 		v.Hold = &ItemHold{Station: h.Station, Obligation: h.Obligation, Reason: HoldReason(h), Role: h.Role,

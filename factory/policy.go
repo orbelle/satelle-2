@@ -571,9 +571,15 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		members := map[string]string{}
 		var origins map[string]string
 		var routes map[string]map[string]string
-		var needs map[string][]string
+		var needs, services map[string][]string
 		for name, m := range proc.Members {
 			members[name] = m.DefaultWorkflow
+			if len(m.Services) != 0 {
+				if services == nil {
+					services = map[string][]string{}
+				}
+				services[name] = slices.Clone(m.Services)
+			}
 			if len(m.Needs) != 0 {
 				if needs == nil {
 					needs = map[string][]string{}
@@ -605,14 +611,14 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 			}
 		}
 		s.Policy = &AppliedPolicy{Revision: rev, Branch: control, Name: proc.Name, Mode: string(kernel.EffectiveMode(proc.Mode)),
-			Kinds: kinds, Members: members, Origins: origins, Needs: needs, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
+			Kinds: kinds, Members: members, Origins: origins, Needs: needs, Services: services, Routes: routes, Missing: missing, Workflows: proc.Workflows, Shapes: proc.Shapes,
 			Gates: proc.Gates, Requests: proc.RequestDeclarations, Hooks: appliedHookModes(proc), Families: agentFamilies(proc),
 			Commands: memberCommands(proc.Members), Previous: rep.Previous, Kept: touched.kept, Schedules: proc.Schedules,
 			GateHosts: proc.Driver.GateHosts}
 		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
 		s.Policy.Jidoka.Correction = proc.Jidoka.Correction
-		s.Policy.OpenLimit = proc.OpenLimit()
+		s.Policy.OpenLimit, s.Policy.OpenDays, s.Policy.OverLimitRoles = proc.OpenLimit(), proc.OpenDays(), proc.OverLimitRoles()
 		s.Policy.FlowWindow, s.Policy.StaleAge, s.Policy.StaleAfter = proc.FlowWindow(), proc.StaleAge(), proc.StaleAfter()
 		s.Policy.FlowLimits = proc.FlowLimits()
 		if k := proc.KaizenSettings(); k.Skill != "" {
@@ -655,8 +661,8 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, fmt.Sprintf("member %q is not declared", it.Member)})
 				continue
 			}
-			if it.Unconfirmed.PersonOnly() {
-				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "waits in the inbox unconfirmed for a person, raised over the limit on unstarted work: satelle story confirm " + id + " (a person)"})
+			if it.Unconfirmed.RaisedOverLimit() {
+				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "waits in the inbox unconfirmed, raised over the limit on unstarted work: satelle story confirm " + id + " (role " + strings.Join(s.OverLimitRoles(), " or ") + ")"})
 				continue
 			}
 			if it.Unconfirmed != nil {
@@ -837,4 +843,26 @@ func agentFamilies(proc kernel.Process) map[string]string {
 		out[name] = a.Family
 	}
 	return out
+}
+
+func (s *State) AtApplyStation(it *Item) bool {
+	if it == nil || !active(it) || s.Policy == nil {
+		return false
+	}
+	flow, ok := s.Policy.Workflow(it.Workflow)
+	return ok && flow.Stations[it.Station].Action == "apply"
+}
+
+func (s *State) AwaitsApply(it *Item) (string, bool) {
+	if it == nil || it.Hold != nil || it.CheckWait != nil || !s.AtApplyStation(it) {
+		return "", false
+	}
+	if s.Pending != nil && (slices.Contains(s.Pending.Items, it.ID) || s.Pending.Via == it.ID) {
+		return "", false
+	}
+	rev := landedRevision(s, it.ID)
+	if rev == "" || s.passedGates(it) != nil {
+		return "", false
+	}
+	return rev, true
 }

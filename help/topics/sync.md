@@ -135,7 +135,12 @@ when it answers. A session whose cached lease expiry passes during the outage is
 expiry and its worktree kept; when the hub answers its unpushed commits are kept as orphan/<id>-<epoch> and named in
 the next dispatch's context. Gate results finished during the outage are sent when it answers and accepted only if
 the driver epoch and the item's presentation are unchanged; otherwise they are discarded and the gate runs again.
-Hook observations go to the outbox and the next command flushes them, recorded as late, in batches of up to 500 (observe.batch, command set 4; one at a time to an older hub). A 401 refreshes the
+Hook observations and the driver's host reports go to the outbox on disk, and the host sends them at most once per
+interval (30s) as one batch of up to 500 in the order they were made: host.batch (command set 8) when it holds a host
+report, observe.batch (command set 4) when it holds only observations, one at a time to an older hub. An unchanged
+host report is buffered once per report interval. A batch the hub did not answer stays on disk and is sent again
+when it answers; the hub applies an observation once by its ID and a host report once by its sequence. A lease
+renewal and every other command fenced on an epoch is sent at once, never held for the batch. A 401 refreshes the
 credential once and retries; a 403 to the serve's own read stops serve (its role or grant was revoked); a 409 fenced
 on a driver-lease command makes it a standby. Reads pull on demand when the replica is older than 2s.
 
@@ -149,7 +154,10 @@ spell's start, end and cause are recorded once (andon.factory_stopped). A hub wh
 over 2s, yet within the client timeout, shows as "hub slow" in amber with the median, never "hub ok".
 
 A join streams the hub's events from 0 in pages of 1,000 (GET /v1/events), verifying each link as it arrives, and
-takes the fold on the last page; GET /v1/snapshot serves only reads with --hub. This build speaks /v1 protocol 2. A
+takes the fold on the last page; GET /v1/snapshot serves only reads with --hub and story list --all. The hub writes
+a snapshot from the state it holds as it sends it, and sends at most two at once: a third is answered 503 with
+Retry-After, and satelle sends it again after that wait, doubling it up to 8s, for up to a minute. A story list on a
+replica checked within its 2s read budget reads the replica and sends the hub nothing. This build speaks /v1 protocol 2. A
 protocol 2 hub still serves a protocol 1 satelle for one release, with the full fold sealed for it; the release after
 refuses it and names the upgrade (satelle update).
 

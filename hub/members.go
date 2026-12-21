@@ -24,9 +24,10 @@ type Invitation struct {
 }
 
 type Member struct {
-	Principal string    `json:"principal"`
-	Owner     bool      `json:"owner,omitempty"`
-	Since     time.Time `json:"since"`
+	Principal  string    `json:"principal"`
+	Owner      bool      `json:"owner,omitempty"`
+	SuperAdmin bool      `json:"super_admin,omitempty"`
+	Since      time.Time `json:"since,omitzero"`
 }
 
 type Members interface {

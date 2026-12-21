@@ -227,6 +227,7 @@ item=${SATELLE_SESSION%%%%-*}
 case "$SATELLE_SESSION" in
 *-kaizen-*)
 	echo "$1" > "$dir/kaizen-prompt-$item"
+	echo run >> "$dir/kaizen-runs-$item"
 	case "$(cat "$dir/kaizen-$item" 2>/dev/null || echo none)" in
 	none) echo '{"change": false}' ;;
 	hold)

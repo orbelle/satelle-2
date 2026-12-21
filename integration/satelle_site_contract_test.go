@@ -73,18 +73,9 @@ func TestSiteImportBoundary(t *testing.T) {
 	}
 }
 
-// TestSatelleSiteImageContract is AC9: satelle-site has its own release
-// identity: satelle-site.Dockerfile builds it alone into a scratch image,
-// stamped from satelle-site.version in .version (one line), run as
-// 10001:10001 with ENTRYPOINT ["/satelle-site", "serve"]; HOSTING.md names
-// its tag form and image.
 func TestSatelleSiteImageContract(t *testing.T) {
 	root := repoRoot(t)
-	raw, err := os.ReadFile(filepath.Join(root, "satelle-site.Dockerfile"))
-	if err != nil {
-		t.Fatalf("AC9: read satelle-site.Dockerfile: %v", err)
-	}
-	dockerfile := string(raw)
+	dockerfile := readRepo(t, root, "satelle-site.Dockerfile")
 	for _, want := range []string{
 		"\nFROM scratch\n",
 		"COPY --from=build /satelle-site /satelle-site\n",
@@ -92,9 +83,8 @@ func TestSatelleSiteImageContract(t *testing.T) {
 		"\nEXPOSE 8080\n",
 		"\nENTRYPOINT [\"/satelle-site\", \"serve\"]\n",
 		`CMD ["--addr", "0.0.0.0:8080"]`,
-		`sed -n 's/^satelle-site\.version:[[:space:]]*//p' .version`,
-		"-X main.Version=${v}",
-		"./cmd/satelle-site",
+		"\nARG COMMIT=\"\"\n",
+		"\nRUN sh scripts/build-satelle-site.sh /satelle-site\n",
 	} {
 		if !strings.Contains(dockerfile, want) {
 			t.Errorf("AC9: satelle-site.Dockerfile missing %q", want)
@@ -108,29 +98,52 @@ func TestSatelleSiteImageContract(t *testing.T) {
 			t.Errorf("AC9: satelle-site.Dockerfile names %q", banned)
 		}
 	}
-	version, err := os.ReadFile(filepath.Join(root, ".version"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	re := regexp.MustCompile(`(?m)^satelle-site\.version:[ \t]*([A-Za-z0-9._-]+)[ \t]*$`)
-	if n := len(re.FindAllString(string(version), -1)); n != 1 {
-		t.Errorf("AC9: .version must hold exactly one satelle-site.version line, found %d", n)
-	}
-	hosting, err := os.ReadFile(filepath.Join(root, "docs", "HOSTING.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	flat := strings.Join(strings.Fields(string(hosting)), " ")
-	for _, want := range []string{"`satelle-site.Dockerfile`", "`satelle-site.version`", "`satelle-site/vX.Y.Z`", "image digest", "`SATELLE_SITE_SERVER_URL`"} {
-		if !strings.Contains(flat, want) {
+	hosting := strings.Join(strings.Fields(readRepo(t, root, "docs", "HOSTING.md")), " ")
+	for _, want := range []string{"`satelle-site.Dockerfile`", "`scripts/build-satelle-site.sh`", "`registry.fly.io/satelle-2-site:<commit>`", "`SATELLE_SITE_SERVER_URL`"} {
+		if !strings.Contains(hosting, want) {
 			t.Errorf("AC9: docs/HOSTING.md lacks %s", want)
 		}
 	}
-	makefile, err := os.ReadFile(filepath.Join(root, "Makefile"))
+}
+
+func TestReleaseAC5TheSiteIsStampedWithTheReleaseVersionAndNeedsNoSiteTag(t *testing.T) {
+	root := repoRoot(t)
+	script := readRepo(t, root, "scripts", "build-satelle-site.sh")
+	for _, want := range []string{
+		"version=${VERSION:-$(go run ./cmd/dist -version)}",
+		"commit=${COMMIT:-",
+		`-ldflags "-X main.Version=$version -X main.Commit=$commit"`,
+		"./cmd/satelle-site",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("AC5: scripts/build-satelle-site.sh lacks %q", want)
+		}
+	}
+	server := readRepo(t, root, "scripts", "build-satelle-server.sh")
+	if !strings.Contains(server, "version=${VERSION:-$(go run ./cmd/dist -version)}") {
+		t.Error("AC5: the server is no longer stamped with the release version, so the site's stamp does not match it")
+	}
+	if regexp.MustCompile(`(?m)^satelle-site\.version:`).MatchString(readRepo(t, root, ".version")) {
+		t.Error("AC5: .version still holds a satelle-site.version line, a version of the site apart from the release's")
+	}
+	makefile := readRepo(t, root, "Makefile")
+	build := makefile[strings.Index(makefile, "\nbuild-site:"):]
+	build = build[:strings.Index(build[1:], "\n\n")+1]
+	if !strings.Contains(build, `-X main.Version=$(VERSION)`) || !strings.Contains(build, "./cmd/satelle-site") || strings.Contains(makefile, `satelle-site\.version`) {
+		t.Errorf("AC5: make build-site is not stamped with the release version:%s", build)
+	}
+	for _, rel := range []string{"scripts/release/build.sh", "scripts/release/publish.sh", "scripts/release/lib.sh", "satelle-site.Dockerfile", "scripts/build-satelle-site.sh", "Makefile", "docs/HOSTING.md", "docs/RUN.md", "cmd/dist/main.go", "cmd/dist/release.go"} {
+		if strings.Contains(readRepo(t, root, strings.Split(rel, "/")...), "satelle-site/v") {
+			t.Errorf("AC5: %s still names a satelle-site/v tag", rel)
+		}
+	}
+}
+
+func readRepo(t *testing.T, root string, parts ...string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(append([]string{root}, parts...)...))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(makefile), "build-site:") || !strings.Contains(string(makefile), "satelle-site\\.version") {
-		t.Error("AC9: the Makefile has no build-site target stamped from satelle-site.version")
-	}
+	return string(raw)
 }

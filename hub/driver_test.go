@@ -147,7 +147,17 @@ func TestAC6DriverCommandsNeedRoleDriverTheCurrentEpochAndNoLeaseCredential(t *t
 			continue
 		}
 		c.Epoch = 7
-		if code, _, err := x.send("d", c); code != 409 || !strings.Contains(err.Error(), factory.ErrFenced.Error()) {
+		code, _, err := x.send("d", c)
+		if c.Op == OpImprovementFinding || c.Op == OpImprovementWait || c.Op == OpImprovementFailed {
+			// An improvement record reads a finished story and holds no
+			// lease: it is not fenced on the item's epoch (a replica holds a
+			// done story as a stub and names epoch 0).
+			if err != nil && strings.Contains(err.Error(), factory.ErrFenced.Error()) {
+				t.Fatalf("%s fenced on the item's epoch: %d %v", c.Op, code, err)
+			}
+			continue
+		}
+		if code != 409 || !strings.Contains(err.Error(), factory.ErrFenced.Error()) {
 			t.Fatalf("%s at an epoch that is not the item's: %d %v", c.Op, code, err)
 		}
 	}
@@ -303,7 +313,7 @@ func TestAC1AC4ACommandSetSixHubAsksForAnUpgradeForTheActionsOps(t *testing.T) {
 	for _, op := range ActionsOps {
 		_, err := cl.Command(context.Background(), Command{Op: op, Args: json.RawMessage(`{}`)})
 		var up UpgradeError
-		if !errors.Is(err, ErrHubUpgrade) || !errors.As(err, &up) || up.Commands != 6 || up.Needs != CommandSet {
+		if !errors.Is(err, ErrHubUpgrade) || !errors.As(err, &up) || up.Commands != 6 || up.Needs != 7 {
 			t.Fatalf("AC1/AC4: %s at a command-set-6 hub: %v", op, err)
 		}
 	}

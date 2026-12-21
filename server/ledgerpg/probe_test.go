@@ -74,6 +74,7 @@ func loggedDB(t *testing.T) (*DB, func() string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	db.SetAudit(1) // tests audit every commit
 	t.Cleanup(db.Close)
 	return db, func() string {
 		mu.Lock()
@@ -99,6 +100,9 @@ func TestACommitRefusedForASealThatDoesNotMatchIsLogged(t *testing.T) {
 	}
 }
 
+// The whole-state check is the store's audit, on for every commit in tests
+// and sampled in production: a commit otherwise checks and writes only the
+// items its transaction touched (story sto_01d454b7).
 func TestAMissedTouchIsRefusedLoggedAndReloadedWithoutStoringAStaleManifest(t *testing.T) {
 	db, logged := loggedDB(t)
 	store, f := initFactory(t, db)
@@ -139,7 +143,12 @@ func TestAMissedTouchIsRefusedLoggedAndReloadedWithoutStoringAStaleManifest(t *t
 	}
 }
 
-func TestARefusedCommandThatSwappedUnmarkedItemsIsRefusedAtTheNextCommitAndReloaded(t *testing.T) {
+// A refused command that deleted one unmarked item and inserted another
+// leaves no held state: every held item is digested again after a refusal,
+// so the next command runs on one reload, commits, and the swap never
+// reaches the store (before, the swap was held and the next commit was
+// refused as a manifest mismatch).
+func TestARefusedCommandThatSwappedUnmarkedItemsLeavesNoHeldStateAndTheNextCommitReloads(t *testing.T) {
 	db, _ := newDB(t)
 	store, f := initFactory(t, db)
 	counted := &countingStore{Store: store}
@@ -157,12 +166,9 @@ func TestARefusedCommandThatSwappedUnmarkedItemsIsRefusedAtTheNextCommitAndReloa
 		t.Fatal("a renewal of a story no one leases was not refused")
 	}
 	hosted.Guard = nil
-	if _, err := hosted.NewStory("bob", factory.StoryFile{Title: "two"}); !errors.As(err, new(*factory.ItemMismatch)) {
-		t.Fatalf("the commit after a refused command that deleted one unmarked item and inserted another was not refused as a manifest mismatch: %v", err)
-	}
 	loads := counted.loads
-	if _, err := hosted.NewStory("bob", factory.StoryFile{Title: "three"}); err != nil {
-		t.Fatalf("the command after the refusal did not run on a reloaded state: %v", err)
+	if _, err := hosted.NewStory("bob", factory.StoryFile{Title: "two"}); err != nil {
+		t.Fatalf("the command after a refused command that deleted one unmarked item and inserted another did not run on a reloaded state: %v", err)
 	}
 	if counted.loads != loads+1 {
 		t.Errorf("the refusal was followed by %d loads, not one reload", counted.loads-loads)

@@ -47,6 +47,23 @@ func guardedLedger(dir, actor string) (*replica.Store, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	if os.Getenv(orchestratorEnv) != "" && interactiveSession() {
+		self, err := allocatedOrchestrator(f, s, time.Now().UnixMilli())
+		if err != nil {
+			return nil, "", refused(err)
+		}
+		return f, self, actingAs(actor, self)
+	}
+	if interactiveSession() {
+		g, self, err := interactiveOrchestrator(f, s, dir, marker, time.Now())
+		if err != nil {
+			if _, declared := sessionPrincipal(s, marker, "", "", "", time.Now().UnixMilli()); declared != nil {
+				err = fmt.Errorf("%w; %w", err, declared)
+			}
+			return nil, "", refused(err)
+		}
+		return g, self, actingAs(actor, self)
+	}
 	self, err := sessionPrincipal(s, marker, os.Getenv("SATELLE_ITEM"), os.Getenv("SATELLE_EPOCH"), os.Getenv(principalEnv), time.Now().UnixMilli())
 	if err != nil {
 		return nil, "", refused(err)
@@ -58,6 +75,13 @@ func guardedLedger(dir, actor string) (*replica.Store, string, error) {
 		return nil, "", refused(fmt.Errorf("this checkout's hub token is %s's, not %s's, this agent session's principal; %s", f.Principal, self, principalRepair))
 	}
 	return f, self, nil
+}
+
+func actingAs(actor, self string) error {
+	if actor != "" && actor != self {
+		return refused(fmt.Errorf("-actor %s is not %s, this agent session's principal; an agent session acts only as itself", actor, self))
+	}
+	return nil
 }
 
 func sessionPrincipal(s *factory.State, marker, item, epoch, declared string, now int64) (string, error) {

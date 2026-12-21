@@ -124,7 +124,7 @@ func TestAC2AnAgentsStoryAtTheLimitWaitsUnconfirmedForAPerson(t *testing.T) {
 		t.Fatalf("AC2: story new at the limit refused: %v", err)
 	}
 	why := overLimit(t, f, r.ID)
-	if !strings.Contains(why, "2 stories not started") || !strings.Contains(why, "limit 2") || !strings.Contains(why, "person") {
+	if !strings.Contains(why, "2 stories not started") || !strings.Contains(why, "limit 2") || !strings.Contains(why, "role owner or operator") {
 		t.Fatalf("AC2: the story does not wait unconfirmed with the reason: %q", why)
 	}
 	if ev := storyNewEvidence(t, f, r.ID); ev["over_limit"] != why || ev["unconfirmed"] != true {
@@ -134,8 +134,8 @@ func TestAC2AnAgentsStoryAtTheLimitWaitsUnconfirmedForAPerson(t *testing.T) {
 	if it := s.Items[r.ID]; it.Station != "" || it.ParkedInInbox() {
 		t.Fatalf("AC2: the story left the inbox or was parked: %+v", it)
 	}
-	if _, err := f.ConfirmStory("orch", r.ID); err == nil || !strings.Contains(err.Error(), "only a person confirms it") {
-		t.Fatalf("AC2: an agent orchestrator confirmed a story over the limit: %v", err)
+	if _, err := f.ConfirmStory("orch", r.ID); err == nil || !strings.Contains(err.Error(), "lacks role owner or operator") {
+		t.Fatalf("AC2: an agent orchestrator without an over-limit role confirmed a story over the limit: %v", err)
 	}
 	if overLimit(t, f, r.ID) == "" {
 		t.Fatal("AC2: a refused confirm released the story")

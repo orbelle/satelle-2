@@ -117,7 +117,8 @@ func TestAC2AC4AnAgentsStoryNewAtTheLimitWaitsForAPersonAndStatusShowsIt(t *test
 	text, j = statusOf(t, f, project)
 	text = strings.Join(strings.Fields(text), " ")
 	if !strings.Contains(text, "open work: 3 of 2 not started") || !strings.Contains(text, "1 waiting") ||
-		!strings.Contains(text, "waiting for a person "+id+" \"c\" raised by coder") {
+		!strings.Contains(text, "waiting for role owner or operator: "+id+" \"c\" raised by coder") ||
+		!strings.Contains(text, "satelle story confirm "+id+" (role owner or operator)") || strings.Contains(text, "a person") {
 		t.Fatalf("AC4: status text at the limit:\n%s", text)
 	}
 	fl, _ = j["flow"].(map[string]any)
@@ -129,7 +130,7 @@ func TestAC2AC4AnAgentsStoryNewAtTheLimitWaitsForAPersonAndStatusShowsIt(t *test
 		t.Fatalf("AC2: a person confirms: %v", err)
 	}
 	text, _ = statusOf(t, f, project)
-	if strings.Contains(text, "waiting for a person") {
+	if strings.Contains(text, "waiting for role") {
 		t.Fatalf("AC4: a confirmed story is still listed:\n%s", text)
 	}
 }

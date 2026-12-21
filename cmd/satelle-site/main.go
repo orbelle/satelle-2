@@ -22,8 +22,6 @@ import (
 	"github.com/orbelle/satelle/v2/site"
 )
 
-// Version is stamped from satelle-site.version in .version; Commit is the
-// Git commit the binary is built from.
 var (
 	Version = "dev"
 	Commit  = ""
@@ -68,7 +66,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	if fs.Parse(args) != nil || fs.NArg() != 0 {
 		return errors.New(usage)
 	}
-	h, err := site.New(site.Config{Server: getenv(site.ServerSetting), Version: Version})
+	h, err := site.New(site.Config{Server: getenv(site.ServerSetting), Version: Version, Commit: Commit, Machine: getenv(site.MachineSetting)})
 	if err != nil {
 		return err
 	}

@@ -2,6 +2,7 @@ package hook
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -332,11 +333,7 @@ func TestAC3TheAllowListHoldsOrchestratorCommandsReleaseStepsJoinedHostsAndUpkee
 			t.Errorf("AC3: %q decided %q, want %q", cmd, got, want)
 		}
 	}
-	path, err := OrchestratorSettings(x.root, p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prose := strings.Join(readSettingsFile(t, path).AutoMode.Allow, "\n")
+	prose := strings.Join(p.OrchestratorAllow(), "\n")
 	for _, want := range []string{"least role is orchestrator", "`satelle story confirm *`", "release workflow's steps", "`sh */publish.sh * *`", "`claude update`"} {
 		if !strings.Contains(prose, want) {
 			t.Errorf("AC3: the auto-mode allow lacks %q:\n%s", want, prose)
@@ -379,11 +376,7 @@ func TestAC4APolicyApplyChangesTheNextOrchestratorSessionsAllowList(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	settingsPath, err := OrchestratorSettings(x.root, p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	settingsAllow := strings.Join(readSettingsFile(t, settingsPath).AutoMode.Allow, "\n")
+	settingsAllow := strings.Join(p.OrchestratorAllow(), "\n")
 	for _, raised := range []string{"`satelle land *`", "`satelle park *`", "`satelle unpark *`", "`satelle story new *`", "`satelle story confirm *`"} {
 		if strings.Contains(settingsAllow, raised) {
 			t.Errorf("AC4: the auto-mode allow keeps %s, which the applied policy raised to owner:\n%s", raised, settingsAllow)
@@ -402,9 +395,6 @@ func TestAC4APolicyApplyChangesTheNextOrchestratorSessionsAllowList(t *testing.T
 	}
 	if got := x.exports("t1w9")[OrchestratorRevisionEnv]; got != x.rev {
 		t.Fatalf("AC4: the next session names revision %s, not the applied %s", got, x.rev)
-	}
-	if state, _ := OrchestratorState(x.root, p); state != SettingsCurrent {
-		t.Fatalf("AC4: the regenerated settings are %s", state)
 	}
 }
 
@@ -468,11 +458,7 @@ func TestAC5APersonsCommandIsNotOnTheAllowListAndIsNamedForTheOwner(t *testing.T
 	if !strings.Contains(ctx, "names for the owner to run") {
 		t.Fatalf("AC5: the brief does not say the person's commands are named for the owner:\n%s", ctx)
 	}
-	path, err := OrchestratorSettings(x.root, p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	soft := strings.Join(readSettingsFile(t, path).AutoMode.SoftDeny, "\n")
+	soft := strings.Join(p.OrchestratorSoftDeny(), "\n")
 	if !strings.Contains(soft, "least role is a person") || !strings.Contains(soft, "`satelle story close`") || !strings.Contains(soft, "name it for the owner to run") {
 		t.Fatalf("AC5: the auto-mode soft deny does not keep a person's commands for the owner:\n%s", soft)
 	}
@@ -533,11 +519,7 @@ func TestAC3TheAllowListHoldsMemberNeedsAndTheSchedulingCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, err := OrchestratorSettings(x.root, p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prose := strings.Join(readSettingsFile(t, path).AutoMode.Allow, "\n")
+	prose := strings.Join(p.OrchestratorAllow(), "\n")
 	for _, want := range []string{"agents, gates and members declare", "`flyctl --version`", "`satelle priority set *`"} {
 		if !strings.Contains(prose, want) {
 			t.Errorf("AC3: the auto-mode allow lacks %q:\n%s", want, prose)
@@ -568,4 +550,52 @@ func TestAC5PersonOnlyActsAreNamedForTheOwnerAndNeverAllowed(t *testing.T) {
 			t.Errorf("AC5: %q, not a person's act, decided %q", cmd, d)
 		}
 	}
+}
+
+func TestAC2AC3AC5AHerdrOrchestratorReceivesTheScratchRuleTheLedgersWaitingListAndItsCut(t *testing.T) {
+	x := newHerdrFactory(t)
+	var ids []string
+	for i := range 30 {
+		st, err := x.hub.NewStory("bob", factory.StoryFile{Title: fmt.Sprintf("raised and not confirmed %d", i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, st.ID)
+	}
+	slices.Sort(ids)
+	compact := func(session string) string {
+		return context(t, x.handle(x.env("t1vm", nil), "SessionStart", session, map[string]any{"source": "compact"}), "SessionStart")
+	}
+	whole := compact("orch-1")
+	if !strings.Contains(whole, ScratchAuthority) {
+		t.Fatalf("AC2: the herdr orchestrator's brief lacks the scratch rule:\n%s", whole)
+	}
+	for _, id := range ids {
+		if !strings.Contains(whole, "- "+id+" at the inbox: waits unconfirmed for an orchestrator's satelle story confirm "+id) {
+			t.Fatalf("AC3: the herdr orchestrator's brief does not list %s from the ledger:\n%s", id, whole)
+		}
+	}
+	limit := len(whole) - 400
+	x.commitPolicy(func(files map[string][]byte) {
+		files["satelle.toml"] = replaced(t, files["satelle.toml"], "[hooks.claude]\n", fmt.Sprintf("[hooks.claude]\ncontext_limit_bytes = %d\n", limit))
+	})
+	text := compact("orch-2")
+	if len(text) > limit {
+		t.Fatalf("AC5: the context is %d bytes, above the %d byte limit:\n%s", len(text), limit, text)
+	}
+	listed := 0
+	for _, id := range ids {
+		if strings.Contains(text, "- "+id+" at") {
+			listed++
+		}
+	}
+	if listed == 0 || listed == len(ids) {
+		t.Fatalf("AC5: %d of %d stories listed; the list is not cut:\n%s", listed, len(ids), text)
+	}
+	for i, id := range ids {
+		if strings.Contains(text, "- "+id+" at") != (i < listed) {
+			t.Fatalf("AC5: the list is not cut from its end at %s:\n%s", id, text)
+		}
+	}
+	assertOrder(t, text, ScratchAuthority, "- "+ids[0]+" at", fmt.Sprintf("%d of the %d stories are not listed here", len(ids)-listed, len(ids)), WaitingStoriesCommand+" print them")
 }

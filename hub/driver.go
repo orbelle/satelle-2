@@ -11,7 +11,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-const CommandSet = 7
+const CommandSet = 8
 
 const (
 	OpDriverHold         = "driver.hold"
@@ -185,6 +185,9 @@ func Declare(results []factory.CheckResult, declared map[string]kernel.Unavailab
 func Needs(op string) int { return Command{Op: op}.needs() }
 
 func (c Command) needs() int {
+	if c.Op == OpHostBatch {
+		return 8
+	}
 	if c.Op == OpApplyStalled || slices.Contains(ActionsOps, c.Op) {
 		return 7
 	}
@@ -403,6 +406,16 @@ func (c Command) driverFence(s *factory.State, actor string, now time.Time) erro
 		return nil
 	case OpRecovered, OpProbeUnavailable:
 		if it == nil {
+			return nil
+		}
+	case OpImprovementFinding, OpImprovementWait, OpImprovementFailed:
+		// An improvement review reads a finished story: it holds no lease
+		// and starts no session, so it is not fenced on the item's epoch.
+		// A replica holds a finished story as its stub, which carries no
+		// epoch, so it could not name the epoch anyway (it sent 0 and was
+		// refused for every story that ever had a session). The factory
+		// admits the record only while the story's review is due.
+		if it != nil {
 			return nil
 		}
 	}

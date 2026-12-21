@@ -216,7 +216,7 @@ func TestAC1AC2AC4HubOnItsOwnVolumeServesTheFactoryLedgerInTheServersDatabase(t 
 	hubData := emptyVolume(t)
 	onHubVolume := withDatabase(u, func(c *server.Config) { c.Data = hubData })
 
-	fresh, err := server.NewHub(server.Config{Data: hubData, BaseURL: e.ts.URL, DatabaseURL: u, Log: log.New(io.Discard, "", 0)})
+	fresh, err := server.NewHub(server.Config{Data: hubData, BaseURL: e.ts.URL, DatabaseURL: u, LedgerAudit: "1", Log: log.New(io.Discard, "", 0)})
 	if err != nil {
 		t.Fatalf("AC1: satelle-hub refuses an empty database and volume without owner settings: %v", err)
 	}

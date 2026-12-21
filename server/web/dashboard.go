@@ -262,6 +262,21 @@ func workersOf(agent string, workers []factory.HostAgents) ([]WorkerAvailability
 	return out, Rollup{RollupYellow, ToneWaiting, fmt.Sprintf("yellow: available on %d of %d reporting workers; unavailable on %s", up, len(out), strings.Join(down, "; "))}
 }
 
+type OrchestratorRow struct {
+	Session, Host, AuthorisedBy, Until string
+}
+
+func OrchestratorsOf(os []frame.Orchestrator, a *frame.Allocation) []OrchestratorRow {
+	var rows []OrchestratorRow
+	for _, o := range os {
+		rows = append(rows, OrchestratorRow{Session: o.Principal, Host: o.Host, AuthorisedBy: o.AuthorisedBy(), Until: o.Until})
+	}
+	if a != nil && !slices.ContainsFunc(os, func(o frame.Orchestrator) bool { return o.Worker == a.Worker && o.Host == a.Host }) {
+		rows = append(rows, OrchestratorRow{Session: "allocated, not yet started", Host: a.Host, AuthorisedBy: "worker " + a.Worker + ", allocated by the hub", Until: "-"})
+	}
+	return rows
+}
+
 type WorkerRow struct {
 	Host, Version, Reported, Age, Sessions, Lease, Status, Why, Tone string
 }
@@ -448,22 +463,23 @@ func CandidatesOf(cs []frame.Candidate) []CandidateRow {
 }
 
 type FactoryView struct {
-	Slug, Mode            string
-	Seq                   uint64
-	Head                  string
-	Header                []frame.Field
-	Counts                []Badge
-	Driver                DriverPanel
-	Agents                []AgentRow
-	AgentWorkers          bool
-	AgentSource           string
-	Workers               []WorkerRow
-	Flow                  []CategoryRow
-	Activity              Activity
-	Candidates            []CandidateRow
-	Members, Reload, Poll string
-	Stories               string
-	Stopped               string
+	Slug, Mode       string
+	Seq              uint64
+	Head             string
+	Header           []frame.Field
+	Counts           []Badge
+	Driver           DriverPanel
+	Agents           []AgentRow
+	AgentWorkers     bool
+	AgentSource      string
+	Workers          []WorkerRow
+	Orchestrators    []OrchestratorRow
+	Flow             []CategoryRow
+	Activity         Activity
+	Candidates       []CandidateRow
+	Members, Stories string
+	Stopped          string
+	Built            string
 }
 
 func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
@@ -471,16 +487,17 @@ func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
 	v := FactoryView{Slug: slug, Mode: ModeLabel(f.Mode), Header: f.Header(),
 		Seq: f.Ledger.Seq, Head: f.Ledger.Head, Counts: Badges(f.Counts), Driver: DriverOf(f.Primary, now),
 		Workers: WorkersOf(f.Connections), Flow: FlowOf(f), Activity: ActivityOf(f, slug, now), Candidates: CandidatesOf(f.Candidates),
-		Members: home + "/members", Reload: home, Poll: home + "/head", Stories: StoriesPath(slug)}
+		Members: home + "/members", Stories: StoriesPath(slug), Built: f.At}
 	v.Agents, v.AgentSource = AgentsOf(f, now)
 	v.AgentWorkers = len(f.Workers) > 0
+	v.Orchestrators = OrchestratorsOf(f.Orchestrators, f.Allocation)
 	if f.Stopped != nil {
 		v.Stopped = f.Stopped.Line()
 	}
 	return v
 }
 
-var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" data-seq="{{.Seq}}"{{end}}<div class="dash">
+var factoryHome = page("factory", `<div class="dash">
 <div class="dash-head">
 {{if .Stopped}}<p class="factory-stopped" role="alert">{{.Stopped}}</p>
 {{end}}<h1>{{.Slug}}</h1>
@@ -505,6 +522,15 @@ var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" 
 {{end}}</tbody>
 </table></div>
 {{else}}<p class="empty">No host has joined this hub and reported.</p>
+{{end}}</section>
+<section class="panel span-all" id="orchestrators"><h2>Orchestrators <span class="count">{{len .Orchestrators}}</span></h2>
+{{if .Orchestrators}}<div class="table-scroll"><table class="grid-table">
+<thead><tr><th>Session</th><th>Host</th><th>Authorised by</th><th class="num">Until</th></tr></thead>
+<tbody>
+{{range .Orchestrators}}<tr><td class="name">{{.Session}}</td><td class="name">{{.Host}}</td><td class="wrap">{{.AuthorisedBy}}</td><td class="name num">{{template "value" .Until}}</td></tr>
+{{end}}</tbody>
+</table></div>
+{{else}}<p class="empty">No orchestrator session is live and no worker holds the orchestrator role.</p>
 {{end}}</section>
 <section class="panel" id="agents"><h2>Agents <span class="count">{{len .Agents}}</span></h2>
 {{if .Agents}}<p class="meta">{{.AgentSource}}</p>
@@ -560,7 +586,7 @@ var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" 
 {{end}}{{if .More}}<p class="meta">+{{.More}} more queued</p>
 {{end}}</section>
 {{end}}</div>
-<p class="live-foot">Built at ledger sequence {{.Seq}}, head <code>{{.Head}}</code>. <a href="{{.Reload}}">Reload</a></p>
+<p class="built-foot">Built at ledger sequence {{.Seq}}, head <code>{{.Head}}</code>, at <time datetime="{{.Built}}">{{.Built}}</time>. Reload the page to see later changes.</p>
 </div>
 {{define "badges"}}<span class="badges">{{range .}}<span class="badge tone-{{.Tone}}{{if not .Count}} zero{{end}}">{{.Count}} {{.Label}}</span>{{end}}</span>{{end}}
 {{define "since"}}{{if .Since}}<time datetime="{{.Since}}" title="{{.Since}}">{{.SinceAge}}</time>{{else}}{{template "value" ""}}{{end}}{{end}}
@@ -578,5 +604,5 @@ func Factory(w http.ResponseWriter, status int, v FactoryView) {
 	_ = factoryHome.Execute(w, struct {
 		Layout assets.Layout
 		FactoryView
-	}{live(layout(w, "Satelle: "+v.Slug, true, "")), v})
+	}{layout(w, "Satelle: "+v.Slug, true, ""), v})
 }

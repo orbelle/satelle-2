@@ -59,9 +59,10 @@ type AppliedPolicy struct {
 	// it does not declare fall back to ledger.Prefixes.
 	Kinds map[string]string
 	// Members maps each declared member to its default workflow ("" none).
-	Members map[string]string
-	Origins map[string]string   `json:",omitempty"`
-	Needs   map[string][]string `json:",omitempty"`
+	Members  map[string]string
+	Origins  map[string]string   `json:",omitempty"`
+	Needs    map[string][]string `json:",omitempty"`
+	Services map[string][]string `json:",omitempty"`
 	// Routes maps member -> story category -> workflow, from the applied
 	// [members.<m>.workflows] tables: a story that names no workflow is
 	// placed by its category before the member's default workflow.
@@ -81,6 +82,8 @@ type AppliedPolicy struct {
 	// open before story new by an agent is deferred. Zero (no key) is no
 	// limit; there is no default.
 	OpenLimit      int                    `json:",omitempty"`
+	OpenDays       int                    `json:",omitempty"`
+	OverLimitRoles []string               `json:",omitempty"`
 	FlowWindow     string                 `json:",omitempty"`
 	StaleAge       string                 `json:",omitempty"`
 	StaleAfter     string                 `json:",omitempty"`
@@ -144,6 +147,9 @@ type State struct {
 	TagPriorities map[string]TagPriority   `json:",omitempty"`
 	Traceable     map[string]Traceability  `json:",omitempty"`
 
+	Orchestrators          map[string]*OrchestratorSession `json:",omitempty"`
+	OrchestratorAllocation *OrchestratorAllocation         `json:",omitempty"`
+
 	origin Origin // who is writing in this transaction; never stored
 	// upgraded marks a schema 2 file upgraded in memory on load: the next
 	// transaction records ledger.upgrade. Never stored.
@@ -155,6 +161,7 @@ type State struct {
 	obs         ObservationLog
 	reduced     *reduction
 	scanned     eventScan
+	history     *headHistory
 	supersedes  supersessionScan
 	vouch       *vouch
 	manifestIDs []string
@@ -341,7 +348,8 @@ type Factory struct {
 	// Context is the request a hub runs the command for; nil for none. A
 	// command whose request has ended before it takes the factory's lock is
 	// not run, and one whose client went away is not committed.
-	Context context.Context
+	Context  context.Context
+	OnCommit func()
 	// Store is where the ledger lives; nil is the file store at Dir
 	// (state.json). Dir still holds blobs and tokens.
 	Store LedgerStore

@@ -165,6 +165,7 @@ var (
 		"RecordFault":            {"bob", "sto_00000000", FaultReport{Gate: "unit"}},
 		"RecordLate":             {"bob", lateObservation(OpHookRun, `{"x":1}`)},
 		"RecordLateBatch":        {"bob", []LateObservation{{Observation: lateObservation(OpHookRun, `{"x":1}`)}}},
+		"RecordHostBatch":        {"bob", hostEntries(lateObservation(OpHookRun, `{"x":1}`))},
 		"RecordLanding":          {"bob", "sto_00000000", uint64(1), commit},
 		"RecordRebase":           {(*State)(nil), "sto_00000000", Rebase{Revision: commit, Base: commit, Main: commit}},
 		"RecordRebaseConflict":   {(*State)(nil), "sto_00000000", RebaseConflict{Output: "sha256:" + hex64}},
@@ -338,4 +339,8 @@ func TestAC2JoinedReplicaFoundThroughATrailingSlash(t *testing.T) {
 			t.Errorf("AC2: refuseJoined(%q): %v, want ErrJoinedReplica", d, err)
 		}
 	}
+}
+
+func hostEntries(o Observation) []HostEntry {
+	return []HostEntry{{Observation: &o}}
 }

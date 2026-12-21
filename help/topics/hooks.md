@@ -96,6 +96,18 @@ the record names why it was withheld and the blob is empty. A log over the blob 
 the record names the bytes dropped from its head. The next session of the story reads the last one only through the
 log tail the kernel puts in its context.
 
+ORCHESTRATOR SCRATCH. An orchestrator session (an interactive session outside every lease, or a herdr orchestrator) gets its own scratch
+directory at SessionStart, .satelle/runtime/sessions/orchestrator-SESSION/, keyed by the harness session id; the
+boundary names it as its scratch and the session's context names its path. A compacted or resumed session keeps the
+same directory and its files. It is the only place under .satelle/runtime the session writes: a file-tool write
+anywhere else under the runtime is refused in every mode, observe included (rule outside-scratch), naming the scratch
+path. A read under another session's directory in .satelle/runtime/sessions is checked with rule outside-session as
+for a story session. After each shell call the tripwire compares the entries under .satelle/runtime, the kernel's
+stores and session directories aside, and records a new entry outside the scratch against the session (rule
+outside-scratch); it holds nothing. Once the session's SessionEnd has run, or its record has been silent for six
+hours, the driver's sweep ends every process started from a script in the directory (named by path, or run from it
+as the working directory, with their children) and removes it.
+
 A later story that configures an OS sandbox must first show, under the real sandbox and with no stub, that a session
 can still finish its story: satelle push reaches the factory's own remotes (network and Git key), the placeholder
 entries the sandbox puts in the tree (.bashrc, .gitconfig, .mcp.json and others) do not make satelle done refuse it,
@@ -146,31 +158,38 @@ install also warns when a file it wrote is ignored by Git, such as .claude/ in a
 generated file that differs from what the tree's policy would generate is drift: satelle validate and satelle policy
 apply refuse it until a process story runs satelle install --harness claude and commits the files.
 
-ORCHESTRATOR. With claude required, install and policy apply also write
-.satelle/runtime/harness/REV/claude-orchestrator.json: the hooks of claude-settings.json, permissions.deny and an
-autoMode block for the factory's orchestrator. Its environment names the factory, the control repository and each
-member with its origin, and says the session raises and routes work, launches and supervises agent sessions and the
-driver, and never performs a station's work itself. Its allow entries name exact commands: the satelle commands an
-operator runs outside a lease (status, show, story list, story new, sync, validate, park, unpark); the driver only
-through satelle service status, satelle service restart and satelle serve --drain; hc run, read, wait, kill and rm of
-its own child terminals and the sessions it launched, never anyone else's; branches and pushes (never main); and
-opening and merging pull requests on the control repository and the members' origins. Its soft_deny says never to
-start satelle serve in a terminal or to kill or signal serve's processes. [orchestrator] allow and soft_deny are
-appended after these, in order. Its hard_deny and permissions.deny are the worker's, one kernel never-list.
+ORCHESTRATOR SESSIONS. A factory always has an orchestrator, and Satelle writes no orchestrator settings: install and
+policy apply write none, and there is no satelle orchestrate. An interactive agent session (CLAUDECODE, GEMINI_CLI,
+GROK_SESSION_ID or AI_AGENT set) outside every item lease (no SATELLE_ITEM, SATELLE_EPOCH, SATELLE_AGENT,
+SATELLE_RECOVERY or SATELLE_PRINCIPAL) on a machine where a person with role operator or owner is signed in runs each
+guarded command as an orchestrator session. Its first guarded command asks the hub, with the person's sign-in, to open
+one (orchestrator.open): the hub names it orchestrator:PERSON:DIGEST, DIGEST drawn from the host and the harness
+session id (CLAUDE_CODE_SESSION_ID, GEMINI_SESSION_ID, GROK_SESSION_ID or SATELLE_SESSION), gives it role orchestrator
+while it is live, and issues a session-bound credential the CLI keeps at runtime/orchestrator/sessions/NAME (mode
+0600). Every later command carries that credential and never the person's: its event's actor is the session, its host
+and session are the session's, and the open names the person whose sign-in authorised it. A session lives 15 minutes
+from its last renewal and its commands renew it; the hub refuses a lapsed session's credential. Any number of sessions
+on one or more machines are orchestrators at once, and satelle status (orchestrators) and the factory page at
+/f/FACTORY list each with its host and authorising person. A headless session a workflow station launched under an
+item lease is never one: it acts as its lease's agent, so an orchestrator command is refused there.
 
-satelle orchestrate [--harness NAME] [-- ARGS...] starts it in the control checkout: claude --settings FILE
---permission-mode auto ARGS, with SATELLE_ROLE=orchestrator, so its SessionStart context says it is the factory's
-orchestrator and names the harness and the revision of its settings. NAME is --harness, else [orchestrator] harness,
-else claude when claude is required. It refuses, before launching anything, a harness outside the required set, a
-missing or wrong CLI, no applied policy, a missing or stale orchestrator file (run satelle install), and a required
-harness whose rendering is not built yet (naming its story). satelle doctor reports, per required harness, the
-orchestrator file (current, stale or missing; not built yet) and the CLI's state, and configuration Satelle left for
-a harness outside the set.
+WORKER ALLOCATION. While no person-signed-in orchestrator session is live, the primary satelle serve's sweep asks the
+hub (orchestrator.sweep) to allocate the orchestrator role to one registered worker, a joined host whose report is
+live and whose principal has role driver, and the hub records it (orchestrator.allocate). That worker's satelle serve
+opens a worker orchestrator session, keeps its credential at runtime/credentials/orchestrator-HOST, runs the
+orchestrator headless in the control checkout with SATELLE_ORCHESTRATOR and SATELLE_TOKEN_FILE set, and claims no
+story while it holds the role. When a person-signed-in session becomes live the hub ends the allocation
+(orchestrator.release); the worker stops and closes its orchestrator session and works stories again.
 
 HERDR. A Claude session started in a herdr terminal (HC_TERMINAL_ID set) in the control checkout, outside every lease,
-is the factory's orchestrator with no satelle orchestrate, and so is every herdr sub-agent it starts there. Its
+is the factory's orchestrator, and so is every herdr sub-agent it starts there. Its
 principal is SATELLE_PRINCIPAL when that principal is an agent with role orchestrator, else [orchestrator] principal,
-else the first such principal by name; its brief carries [orchestrator] role, the policy's description of the role.
+else the first such principal by name. With SATELLE_ROLE=orchestrator its SessionStart context is the orchestrator
+brief, rebuilt from the applied policy and the ledger at every SessionStart, compaction included: [orchestrator] role,
+the facts of its environment, the scratch rule (files the session keeps for itself are working space and never
+authority), its allow and soft_deny prose, the never-list, and each story held, waiting on an orchestrator's act or
+on a dependency; past [hooks.claude] context_limit_bytes the story list is cut first and the cut names satelle story
+list --state held, --state waiting, --state unconfirmed and --state queued.
 SessionStart writes SATELLE_ROLE, SATELLE_PRINCIPAL, SATELLE_ORCHESTRATOR_REVISION and, on a joined checkout whose hub
 credential is another principal's, SATELLE_TOKEN_FILE (runtime/credentials/principal-NAME) to CLAUDE_ENV_FILE; without
 CLAUDE_ENV_FILE the brief names that exact prefix for each satelle command. Its allow list is generated from the
@@ -181,31 +200,8 @@ simple command on the list, read as the shell reads it; hc exec --on a joined ho
 command is. A command whose least role is a person (owner) is never allowed and is named for the owner to run.
 [orchestrator] least_roles raises a guarded command's least role (intake, orchestrator, owner), never lowers it.
 
-AGY AND GROK. With agy or grok required, install (or install --harness agy|grok) and policy apply write only runtime
-files, never repository configuration. For agy: .satelle/runtime/harness/REV/agy-orchestrator.json, a settings object
-holding only permissions.allow and permissions.deny in agy's action-rule syntax (deny is the kernel never-list as
-command(...) and read_file(...) rules; allow is the orchestrator's commands above as command(...) rules), with no
-hooks key and no unsandboxed(...) rule, and agy-orchestrator.unenforced.json beside it. satelle orchestrate --harness
-agy runs agy --settings FILE --mode auto --prompt-interactive CONTEXT ARGS, never --dangerously-skip-permissions;
-CONTEXT is the orchestrator context, the facts of its environment, its allow and soft_deny prose and the whole
-never-list. For grok: .satelle/runtime/harness/REV/grok-orchestrator.json, listing deny (the never-list rules, the
-same strings as Claude's), allow (the orchestrator's commands as Bash(...) rules), the rules text (as CONTEXT above)
-and the unenforced entries. satelle orchestrate --harness grok runs grok --permission-mode auto with one --deny per
-deny rule, one --allow per allow rule and --rules TEXT, then ARGS, never --always-approve or bypassPermissions.
-[orchestrator.agy] allow and [orchestrator.grok] allow, in that CLI's own syntax, are appended after the generated
-allow rules.
-
-Neither CLI has a pre-action hook in this build, so a never-list entry no rule expresses (bypassing branch protection
-other than by gh pr merge --admin, production targets and unnamed deploys, deleting projects or cloud resources other
-than by the commands the rules name, secrets beyond .env files, approving as a person) is named as unenforced for that
-CLI by install, orchestrate and doctor, and holds there only by the context text. Orchestrate and doctor also report,
-by path and key, settings that can widen the orchestrator: for agy a workspace .antigravity/settings.json setting
-permissions.allow, toolPermission, agentMode or hooks, or an .agents/hooks.json, in the checkout or above it; for grok
-the checkout's .grok/config.toml [permission] allow or .claude/settings.local.json permissions.allow. For grok they
-warn when the user-level ~/.grok/config.toml (or $GROK_HOME/config.toml) sets [ui] permission_mode to always-approve or
-bypassPermissions, or [ui] yolo, which may override --permission-mode auto; the warning stays until
-.satelle/runtime/harness/grok-mode.json lists the installed grok's version line under flag_wins, which doctor --live
-is to record. Satelle reads these files and never edits them.
+AGY AND GROK. install and policy apply write no files for agy or grok. install and doctor name, per required harness
+without hooks, each never-list entry no rule or hook enforces on it (unenforced until its pre-action hook exists).
 
 FORMAT (.satelle/satelle.toml)
 
@@ -244,11 +240,9 @@ matches a never-list rule, or (for agy) that is an unsandboxed(...) rule, is an 
 DIAGNOSTICS: hook-promotion (error) when a revision sets a harness to enforce without enough observe evidence from
 that harness, at hooks.<harness>.mode or, when the top-level mode promotes it, at mode.
 
-STATUS IN THIS BUILD: install, uninstall, orchestrate and the Claude hook protocol are built, in observe or enforce
-as the applied policy says; enforce refuses file-tool writes for claude only. Orchestrator renderings for agy and
-grok are built; agy and grok have no hooks in this build. Configuration and orchestrator renderings for pi and cursor
-arrive with harness-04-orchestrator-pi-cursor.md. doctor --live does not yet record whether grok's
---permission-mode flag wins over a user-level always-approve, so that warning stays. satelle
+STATUS IN THIS BUILD: install, uninstall, orchestrator sessions and the Claude hook protocol are built, in observe
+or enforce as the applied policy says; enforce refuses file-tool writes for claude only. agy and grok have no hooks in
+this build. Configuration for pi and cursor arrives with harness-04-orchestrator-pi-cursor.md. satelle
 escape is not built: the hooks honour a person's escape already in the ledger, but no command writes one yet, and the
 hold after jidoka.refusals refusals (SPEC 9.5) is not built. The generated files are committed by the process story
 that changes the policy (satelle help policy: edit policy, install, validate, commit, merge, apply): in a story

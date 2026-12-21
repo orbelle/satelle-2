@@ -107,6 +107,9 @@ func hookCommand(args []string) (err error) {
 		Item:         item,
 		Orchestrator: orchestratorSession(),
 		Getenv:       os.Getenv,
+		Binary:       hookExecutable(),
+		Version:      Version,
+		Harness:      args[0],
 	}, event, stdin)
 	if herr != nil {
 		hook.AppendGap(runtime, event, herr)
@@ -115,6 +118,17 @@ func hookCommand(args []string) (err error) {
 		fmt.Printf("%s\n", out)
 	}
 	return nil
+}
+
+func hookExecutable() string {
+	bin, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(bin); err == nil {
+		return real
+	}
+	return bin
 }
 
 type checkoutOfMember struct{ top, project, name string }
@@ -183,7 +197,7 @@ func harnessCommandTo(w io.Writer, op string, args []string) error {
 			return fmt.Errorf("--binary: %w", err)
 		}
 	}
-	pol, rev, err := harnessPolicy(root)
+	pol, _, err := harnessPolicy(root)
 	if err != nil {
 		return err
 	}
@@ -229,9 +243,8 @@ func harnessCommandTo(w io.Writer, op string, args []string) error {
 			continue
 		}
 		if !hh.Hooks {
-			if err := installOrchestrator(w, root, pol, rev, h); err != nil {
-				return err
-			}
+			fmt.Fprintf(w, "harness %s: Satelle writes no settings for it; an interactive session on it is an orchestrator through the hub's session credential\n", h)
+			reportUnenforced(w, h)
 			continue
 		}
 		if err := installClaude(w, root, *binary); err != nil {
@@ -241,67 +254,10 @@ func harnessCommandTo(w io.Writer, op string, args []string) error {
 	return nil
 }
 
-func installOrchestrator(w io.Writer, root string, pol *policy.Policy, rev, harness string) error {
-	if rev == worktreePolicy || pol.Revision == "" {
-		fmt.Fprintf(w, "harness %s: Satelle generates its orchestrator rules only for an applied revision, in the control checkout; nothing written here\n", harness)
-		return nil
-	}
-	path, err := hook.OrchestratorSettingsFor(root, pol, harness)
-	if err != nil {
-		return fmt.Errorf("harness %s: %w", harness, err)
-	}
-	fmt.Fprintf(w, "Orchestrator rules for %s: %s. Start the factory's orchestrator on %s with:\n  satelle orchestrate --harness %s\n(it runs %s in this checkout)\n", harness, path, harness, harness, orchestratorLine(harness, path))
-	reportUnenforced(w, harness)
-	return nil
-}
-
-func orchestratorLine(harness, path string) string {
-	switch harness {
-	case "agy":
-		return "agy --settings " + path + " --mode auto --prompt-interactive CONTEXT"
-	case "grok":
-		return "grok --permission-mode auto with a --deny and an --allow for each rule in " + path + " and --rules with its rules text"
-	}
-	return harness
-}
-
 func reportUnenforced(w io.Writer, harness string) {
 	h, _ := kernel.LookupHarness(harness)
 	for _, e := range h.Unenforced() {
 		fmt.Fprintf(w, "harness %s: unenforced until its pre-action hook exists: %s (never-list: %s)\n", harness, e.Gap, e.Prose)
-	}
-}
-
-func reportOrchestratorHost(w io.Writer, root, harness, version string) {
-	reportUnenforced(w, harness)
-	for _, wide := range hook.WideningSettings(root, harness) {
-		fmt.Fprintf(w, "harness %s: %s\n", harness, wide)
-	}
-	if harness == "grok" {
-		home, _ := os.UserHomeDir()
-		for _, line := range hook.GrokModeWarnings(root, home, version) {
-			fmt.Fprintf(w, "harness grok: %s\n", line)
-		}
-	}
-}
-
-func regenerateOrchestrators(root, rev string, w io.Writer) {
-	pol, err := policy.Load(root, rev)
-	if err != nil {
-		return
-	}
-	for _, name := range pol.RequiredHarnesses() {
-		h, ok := kernel.LookupHarness(name)
-		if !ok || !h.Built() || h.Hooks {
-			continue
-		}
-		path, err := hook.OrchestratorSettingsFor(root, pol, name)
-		if err != nil {
-			fmt.Fprintf(w, "warning: the policy is applied, but the %s orchestrator rules were not written: %v; run satelle install --harness %s\n", name, err, name)
-			continue
-		}
-		fmt.Fprintf(w, "wrote the %s orchestrator rules %s (start it with satelle orchestrate --harness %s)\n", name, path, name)
-		reportUnenforced(w, name)
 	}
 }
 
@@ -337,15 +293,7 @@ func installClaude(w io.Writer, root, binary string) error {
 	}
 	fmt.Fprintf(w, "Generated permissions from policy revision %s. Auto-mode settings for sessions Satelle launches:\n  claude --settings %s\n", rev, res.AutoSettings)
 	fmt.Fprintln(w, "A session started outside Satelle does not see the autoMode block (Claude reads it only from user, managed or --settings); Satelle edits no user-level settings.")
-	reportOrchestrator(w, res.Orchestrator)
 	return nil
-}
-
-func reportOrchestrator(w io.Writer, path string) {
-	if path == "" {
-		return
-	}
-	fmt.Fprintf(w, "Orchestrator settings: %s. Start the factory's orchestrator with:\n  satelle orchestrate\n(it runs claude --settings %s --permission-mode auto in this checkout)\n", path, path)
 }
 
 func configuredHarnesses(root string) ([]string, error) {
@@ -579,15 +527,12 @@ func regenerateHarness(root string, w io.Writer) {
 		}
 		return
 	}
-	res, _, rev, err := installHarness(root)
+	_, _, rev, err := installHarness(root)
 	if err != nil {
 		fmt.Fprintf(w, "warning: the policy is applied, but the claude harness rules were not regenerated: %v; run satelle install\n", err)
 		return
 	}
 	fmt.Fprintf(w, "regenerated the claude harness rules from %s\n", rev)
-	if res.Orchestrator != "" {
-		fmt.Fprintf(w, "wrote the orchestrator settings %s (start it with satelle orchestrate)\n", res.Orchestrator)
-	}
 	reportDirty(w, root, before)
 }
 

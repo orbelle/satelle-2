@@ -60,6 +60,26 @@ Which hosts claim a member's stories (satelle.toml):
     A satelle serve claims the member's stories only when each is on its PATH; a story no joined host can run waits
     naming the missing program and each host, and satelle factory doctor lists each joined host's programs.
 
+Which members' sessions may run a program (satelle.toml):
+
+    [[members.<m>.owns]] program = "flyctl", env = ["FLY_API_TOKEN"], config = ["FLY_CONFIG_DIR"]
+    Only a session bound to the live lease of a story of member <m> runs the program: validate rejects a program
+    two members own. Every other session (another member's story from satelle serve, satelle open or a recovery,
+    an orchestrator session, or a session bound to no live lease) starts with each env variable another member
+    declares unset and each such config variable pointing to an empty directory the session owns, so the program
+    cannot authenticate; the claude SessionStart writes the same to CLAUDE_ENV_FILE and records a hook gap when
+    it is unset. The claude session guard refuses the program as a command word (directly, after sudo, env, exec
+    or command, by path, or inside $(...) or backticks, quoted or not) in enforce mode and records would_refuse
+    in observe mode, naming the program and its member.
+
+Which service each of a member's stories concerns (satelle.toml):
+
+    [members.<m>]       services = ["web", "server", "hub", "cli", "platform"]   each a plain label, listed once
+    Every story of the member then carries exactly one tag service:<name> naming one of them: story new, MCP
+    create_story, story revise and story tag refuse none, an unknown one or two, naming the member's services. A
+    member that declares no services takes no service tag. A story raised before its member declared services is
+    shown with no service and keeps its place; satelle show, status --json and MCP get_item name each story's service.
+
 The agent pool and launchers (agents.toml) and the driver (satelle.toml):
 
     [agents.<name>] harness, family, model, launch = [argv]
@@ -105,7 +125,9 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       sessions at once across every review and a station's gates, which run concurrently; default 2; validate
       errors on a negative value at driver.max_reviewers; each reviewer agent's max_parallel bounds its own
       reviewer sessions too; a review run never takes the host check slot (gate.lock), so command checks keep
-      running while long reviews are under way: satelle help gates, SLOTS), redispatch = 1 (lapses before a hold),
+      running while long reviews are under way: satelle help gates, SLOTS), max_gates = 2 (gate runs, a station's
+      check suite, at once on each host; a further run waits and satelle status names the limit; unset or 0: no
+      limit; validate errors on a negative value), redispatch = 1 (lapses before a hold),
       git_name = "Satelle", git_email = "satelle@example.com" (the author and committer of the driver's own
       commits, a candidate's merge commits; both or neither, validate errors on one alone or a malformed value;
       default Satelle <satelle@localhost>, never the host's git config user.name and user.email),
@@ -138,19 +160,28 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       flow.open_limit on zero, a negative or a non-integer value; no [flow] table or no key: no limit, there is no
       default). It bounds the unstarted backlog: the stories not yet started, those in the inbox (unconfirmed
       included) and those queued at their workflow's start station; a story at a later station (running, approved,
-      waiting for the train) is not counted. It applies to agent principals only: an agent's satelle story new at
-      or above the limit raises the story unconfirmed into the inbox with the reason (over_limit on story.new), and
-      only a person confirms it (satelle story confirm ID); below the limit it is raised as with no limit. A
-      person, story new --superseding ID (an open story it replaces) and a story an open story names in its
-      dependencies (## Depends on, or a "Depends on:" line, by path or file name) are raised as with no limit.
-      satelle status (and --json, flow) shows the unstarted count against the limit and the stories waiting for a
-      person (awaiting_person), oldest first. Story new no longer defers; flow.deferred files an earlier limit
-      deferred are still listed while waiting.
+      waiting for the train) is not counted, nor is a cancelled story (one raised to record work done outside the
+      factory and cancelled with --landed-at included). It applies to agent principals only: an agent's satelle
+      story new at or above the limit raises the story unconfirmed into the inbox with the reason (over_limit on
+      story.new), and only a principal holding a role over_limit_roles names confirms it (satelle story confirm
+      ID), a person or an agent alike; below the limit it is raised as with no limit. A person, story new
+      --superseding ID (an open story it replaces) and a story an open story names in its dependencies (## Depends
+      on, or a "Depends on:" line, by path or file name) are raised as with no limit. satelle status (and --json,
+      flow) shows the unstarted count against the limit in force, how it was computed (limit_in_force) and the
+      stories waiting for a role to confirm them (awaiting_person), oldest first. Story new no longer defers;
+      flow.deferred files an earlier limit deferred are still listed while waiting.
+    [flow] open_days = 3 (optional, a positive integer; needs open_limit): the limit in force is the larger of
+      open_limit and open_days times the stories done per day over the last 7 days (stories done, never
+      cancelled, counted by their last advance, story done or story close in the window; rounded up).
+    [flow] over_limit_roles = ["owner", "operator"] (the default): the roles whose holders confirm a story raised
+      over the limit.
     Dependencies: a confirmed story whose ## Depends on section (or "Depends on:" line) names a story by id, path or
-      file name stays at its workflow's start station while that story is not done: the driver records a wait
-      naming it, satelle status shows the story waiting and the stories it waits for (--json: waits_for), and the
-      next sweep after they are done places it as any other. A named story superseded (story cancel
-      --superseded-by, or story new --superseding) is replaced by its superseding story; one cancelled without a
+      file name waits at whatever station it is queued at (its start, or a later one it was confirmed, resumed or
+      unparked at; any but a terminal or train station) while that story is not done: no claim takes it, the
+      driver records a wait naming it, and from the moment it is queued, before any sweep, satelle status and
+      satelle show show the story waiting and the stories it waits for by id (satelle status --json: waits_for;
+      satelle show --json: waits[].waits_for). The next sweep after they are done works it as any other. A named
+      story superseded (story cancel --superseded-by, or story new --superseding) is replaced by its superseding story; one cancelled without a
       superseding story holds the waiting story (obligation dependency-cancelled, the cancelled story as
       evidence). story new and story revise refuse a story whose dependencies name it back, and satelle validate
       errors on such a cycle among the ledger's open stories, naming it.
@@ -315,9 +346,9 @@ and step as evidence, and no later station runs. A station with action = "update
 each worker behind the item's commit updates and reloads at its next pause between sweeps ([driver] update =
 "release"), and reports its version and commit; the item moves on once every live worker reports the item's
 commit (fleet.updated). The publish pack (satelle help packs) ships the publish workflow: regression (the
-Regression run), publish (the Release run, which deploys the server image before it publishes), verify (every
-server machine's /healthz names the commit and command set, in the Satelle-Commit and Satelle-Commands
-headers) and update. When a workflow declares such stations, an agent session's gh workflow run of those
+Regression run), publish (the Release run, which publishes the release and its images and deploys nothing; the
+infrastructure deploys them), verify (every server machine's /healthz names the commit and command set, in the
+Satelle-Commit and Satelle-Commands headers) and update. When a workflow declares such stations, an agent session's gh workflow run of those
 workflows and satelle update are refused in every mode (rule publish-workflow), naming the workflow and station.
 
 EXAMPLE: a docs review in which a writer drafts, a proofreading command checks, and an editor agent of

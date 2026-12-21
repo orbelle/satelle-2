@@ -147,6 +147,7 @@ func updateCommand(args []string, g globals) error {
 		return err
 	}
 	reportServes(os.Stdout, liveServes(updateHere(g)), target, want)
+	updateHookPins(os.Stdout, updateHere(g), target, want)
 	return nil
 }
 

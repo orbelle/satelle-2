@@ -955,7 +955,19 @@ func (x *step) gates(base, revision string) ([]factory.CheckResult, error) {
 			return nil, fmt.Errorf("gate %s is a %s; a train station runs check gates only in this build", g, k)
 		}
 	}
-	return gate.Evaluate(gate.WithQuarantine(gate.WithPriority(x.ctx, gate.PriorityTrain), gate.QuarantineFor(x.s, x.it), false), x.t.ledger(), x.t.Control, x.it, x.pol, x.st.Gates, base, revision, false)
+	// A train gate that times out while its host is over its pressure
+	// limit waits and runs again, as a story's check does.
+	host, _ := os.Hostname()
+	// The host settings are read when the pressure is sampled; a file
+	// that cannot be read leaves only the policy's limits, as admission does.
+	ctx := pressureContext(x.ctx, cmp.Or(host, "this host"), func() []string {
+		local, err := policy.LoadHostSettings(x.t.Control)
+		if err != nil {
+			x.t.logf("%s: gate pressure: %v; the policy's pressure limits apply", x.it.ID, err)
+		}
+		return overLimits(x.pol, local.Driver)
+	})
+	return gate.Evaluate(gate.WithQuarantine(gate.WithPriority(ctx, gate.PriorityTrain), gate.QuarantineFor(x.s, x.it), false), x.t.ledger(), x.t.Control, x.it, x.pol, x.st.Gates, base, revision, false)
 }
 
 // gatesKeyed is gates queued under key: a probe keeps one place by it
@@ -1620,7 +1632,9 @@ func (x *step) runCommandIn(dir, command, what string) (string, error) {
 	}
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
-	err := cmd.Run()
+	// A station command (an install, a smoke run) is a gate process too:
+	// below satelle serve's priority, so it cannot starve the hub client.
+	err := gate.RunLowered(cmd)
 	x.t.logf("%s: %s %q: %s", x.it.ID, what, expanded, landOutcome(err))
 	return out.String(), err
 }

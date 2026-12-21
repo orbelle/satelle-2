@@ -278,7 +278,11 @@ func openCommand(args []string, g globals) error {
 	if len(command) == 0 {
 		command = []string{"claude"}
 	}
-	var settingsEnv []string
+	settingsEnv, err := driver.Withhold(pol.Withheld(cmp.Or(it.Member, "self")), filepath.Join(runtime, "open", fmt.Sprintf("%s-%d", id, epoch)))
+	if err != nil {
+		finishLaunch(f, actor, lf)
+		return fmt.Errorf("the session's withheld credential directories cannot be prepared: %w", err)
+	}
 	if isClaude(command) {
 		// The applied revision's hooks and autoMode go in the launch settings,
 		// whatever the story branch tracks in .claude/settings.json (SPEC 9.2),
@@ -346,7 +350,7 @@ func launch(f *replica.Store, actor string, lf worktree.Lease, command []string,
 	// on a lease that is not its own. SATELLE_BIN pins the hook shim to this
 	// same binary, the one that claimed the lease, whatever the parent's
 	// environment says.
-	cmd.Env = append(append(os.Environ(), env...), "SATELLE_ITEM="+lf.Item, fmt.Sprintf("SATELLE_EPOCH=%d", lf.Epoch))
+	cmd.Env = driver.ApplyEnv(os.Environ(), append(env, "SATELLE_ITEM="+lf.Item, fmt.Sprintf("SATELLE_EPOCH=%d", lf.Epoch)))
 	if self, err := os.Executable(); err == nil {
 		cmd.Env = append(cmd.Env, "SATELLE_BIN="+self)
 	}
@@ -650,6 +654,9 @@ func pushCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
+	if remote, err = catchUp(wt, branch, from, remote, head); err != nil {
+		return err
+	}
 	switch {
 	case remote == from && head == from:
 		fmt.Printf("%s is already pushed at %s\n", branch, shortRev(head))
@@ -683,6 +690,55 @@ func pushCommand(args []string, g globals) error {
 	}
 	fmt.Printf("pushed %s to origin %s (recorded; from %s)\n", shortRev(head), branch, shortRev(from))
 	return nil
+}
+
+// catchUp fast-forwards origin's story branch to the recorded tip when
+// origin is behind it: the hub recorded a push (during a hub outage, say)
+// that never reached origin, so origin's tip is an ancestor of the recorded
+// tip, or the branch is missing. Origin holds nothing the recorded tip
+// lacks, so this is no divergence and no fault: the recorded tip is pushed
+// (with a lease on origin's tip) and the push goes on from it to head. A
+// head that is not the recorded tip and does not descend from it would
+// replace the recorded tip with history cut elsewhere: nothing is pushed
+// and the push is refused, naming the repair. It returns origin's tip as it
+// now stands; any other remote is left to the caller (diverged when origin
+// holds a commit the recorded tip does not contain).
+func catchUp(wt, branch, from, remote, head string) (string, error) {
+	if remote == from || from == "" || !gitx.HasCommit(wt, from) {
+		return remote, nil
+	}
+	if remote != "" {
+		// A remote tip that is not here cannot be in the recorded tip's
+		// history, which is: an error reads as not behind.
+		if behind, err := gitx.IsAncestor(wt, remote, from); err != nil || !behind {
+			return remote, nil
+		}
+	}
+	was := "at " + shortRev(remote)
+	if remote == "" {
+		was = "missing"
+	}
+	if head != from {
+		if on, err := gitx.IsAncestor(wt, from, head); err != nil || !on {
+			return "", refused(fmt.Errorf("origin %s is %s, behind the recorded tip %s, but HEAD %s does not descend from the recorded tip; nothing was pushed: merge or rebase onto %s (git merge %s, or git rebase %s), then satelle push",
+				branch, was, shortRev(from), shortRev(head), shortRev(from), from, from))
+		}
+	}
+	if err := gitx.PushWithLease(wt, "origin", branch, remote, from); err != nil {
+		now, rerr := gitx.RemoteTip(wt, "origin", branch)
+		if rerr != nil || now != from {
+			return "", fmt.Errorf("origin %s is %s, behind the recorded tip %s, and fast-forwarding it failed; retry satelle push: %w",
+				branch, was, shortRev(from), err)
+		}
+	}
+	if remote == "" {
+		fmt.Printf("origin %s was missing (deleted, or a recorded push never reached it): recreated it at the recorded tip %s, no fault\n",
+			branch, shortRev(from))
+	} else {
+		fmt.Printf("origin %s was %s, behind the recorded tip %s (a recorded push that never reached it): fast-forwarded it to %s, no fault\n",
+			branch, was, shortRev(from), shortRev(from))
+	}
+	return from, nil
 }
 
 // diverged records a remote story branch that is not where the hub recorded

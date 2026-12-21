@@ -13,9 +13,9 @@ import (
 	"testing"
 )
 
-const approvedSpecSHA256 = "83cef1ac4c49ec09547243fd1d9d743b57bccbf6defc022d7c0c4cf35a50d8ff"
+const approvedSpecSHA256 = "452b5ae39252666f1a46cdd9896392181b9ddea829eec669317ef3f5f5b48039"
 
-var specSections = []string{"Kernel", "BDD", "Jidoka", "Kaizen", "Kaikaku", "Delivery", "Durable workers", "How Satelle is written", "Improving on v1"}
+var specSections = []string{"Kernel", "BDD", "Jidoka", "Kaizen", "Kaikaku", "Delivery", "Durable workers", "Hosting", "How Satelle is written", "Improving on v1"}
 
 var operatorGuides = []string{"COMMISSION.md", "GOALS.md", "HOSTING.md", "PLATFORMS.md", "RUN.md", "SERVER.md"}
 

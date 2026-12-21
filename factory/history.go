@@ -222,7 +222,17 @@ func observationOp(op string) bool {
 	return false
 }
 
+// Pinned is the sequences of the events a reduced state keeps beside its
+// active items' events. A State a LedgerView installed derives it from the
+// view's incremental scan; any other is scanned whole.
 func Pinned(s *State) []uint64 {
+	if sum := s.historySummary(); sum != nil {
+		return slices.Clip(sum.pinned)
+	}
+	return pinnedScan(s)
+}
+
+func pinnedScan(s *State) []uint64 {
 	var at time.Time
 	if n := len(s.Events); n > 0 {
 		at, _ = time.Parse(time.RFC3339Nano, s.Events[n-1].At)
@@ -372,6 +382,13 @@ func ActiveSet(s *State) map[string]bool {
 }
 
 func lastTraceableCandidates(s *State) map[string]string {
+	if sum := s.historySummary(); sum != nil {
+		return sum.traceable
+	}
+	return traceableScan(s)
+}
+
+func traceableScan(s *State) map[string]string {
 	out := map[string]string{}
 	for _, e := range s.Events {
 		if e.Operation != OpTrainStep {

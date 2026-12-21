@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -47,6 +48,7 @@ type Stack struct {
 
 	network  string
 	postgres string
+	bucket   string
 	server   string
 	cgroup   string
 	proxy    *http.Server
@@ -69,6 +71,44 @@ func Build(ctx context.Context, out, commit string) error {
 		return fmt.Errorf("build satelle-server: %v\n%s", err, b)
 	}
 	return nil
+}
+
+// buildBucket builds the harness's S3-compatible bucket (s3bucket) for the
+// docker image the stack runs it in.
+func buildBucket(ctx context.Context, out string) error {
+	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-buildvcs=false", "-o", out, "github.com/orbelle/satelle/v2/internal/serverload/s3bucket")
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("build s3bucket: %v\n%s", err, b)
+	}
+	return nil
+}
+
+// Bucket is the name satelle-server's blob bucket has in the stack.
+const Bucket = "satelle-load"
+
+// startBucket runs s3bucket on the stack's network, as the bucket beside
+// satelle-server, which keeps no local data, and waits until it listens.
+func (s *Stack) startBucket(ctx context.Context, name, bin string) error {
+	bucketBin := filepath.Join(filepath.Dir(bin), "s3bucket")
+	if err := buildBucket(ctx, bucketBin); err != nil {
+		return err
+	}
+	var err error
+	if s.bucket, err = docker(ctx, "run", "-d", "--name", name+"-bucket", "--network", name,
+		"-v", bucketBin+":/s3bucket:ro", "--entrypoint", "/s3bucket", pgtest.Image); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if logs, _ := dockerLogs(ctx, s.bucket); strings.Contains(logs, "s3bucket listening") {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the harness's bucket did not start listening in 30s%s", report(ctx, s.bucket))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func Start(ctx context.Context, bin string, l Limits) (_ *Stack, err error) {
@@ -106,6 +146,9 @@ func Start(ctx context.Context, bin string, l Limits) (_ *Stack, err error) {
 	if s.Tokens, err = mintTokens(ctx, s.PostgresURL); err != nil {
 		return nil, err
 	}
+	if err := s.startBucket(ctx, name, bin); err != nil {
+		return nil, err
+	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -115,7 +158,7 @@ func Start(ctx context.Context, bin string, l Limits) (_ *Stack, err error) {
 	if s.server, err = docker(ctx, "run", "-d", "--name", name+"-server", "--network", name,
 		"--cpus", strconv.FormatFloat(l.CPUs, 'f', -1, 64), "--memory", strconv.FormatInt(l.Memory, 10), "--memory-swap", strconv.FormatInt(l.Memory, 10),
 		"-e", "GOMAXPROCS=1",
-		"-v", bin+":/satelle-server:ro", "-v", "/data", "-p", "127.0.0.1::8080",
+		"-v", bin+":/satelle-server:ro", "-p", "127.0.0.1::8080",
 		"-e", "SATELLE_SERVER_BASE_URL="+s.URL,
 		"-e", "SATELLE_SERVER_OIDC_ISSUER=https://issuer.invalid",
 		"-e", "SATELLE_SERVER_OIDC_CLIENT_ID=load",
@@ -124,8 +167,13 @@ func Start(ctx context.Context, bin string, l Limits) (_ *Stack, err error) {
 		"-e", "SATELLE_SERVER_OWNER_EMAIL="+ownerEmail,
 		"-e", "SATELLE_SERVER_OWNER_PRINCIPAL="+Owner,
 		"-e", server.DatabaseURLSetting+"="+internal,
+		// satelle-server keeps no local data: its blobs are in the bucket
+		// beside it, which checks no key.
+		"-e", server.BlobBucketSetting+"="+Bucket,
+		"-e", "SATELLE_SERVER_BLOB_ENDPOINT=http://"+name+"-bucket:9000",
+		"-e", "AWS_ACCESS_KEY_ID=load", "-e", "AWS_SECRET_ACCESS_KEY=load", "-e", "AWS_REGION=auto",
 		"--entrypoint", "/satelle-server", pgtest.Image,
-		"serve", "--behind-proxy", "--addr", "private:8080", "--data", "/data"); err != nil {
+		"serve", "--behind-proxy", "--addr", "private:8080"); err != nil {
 		ln.Close()
 		return nil, err
 	}
@@ -152,7 +200,7 @@ func Start(ctx context.Context, bin string, l Limits) (_ *Stack, err error) {
 	s.proxy = &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
 	go s.proxy.Serve(ln)
 	if err := s.awaitHealthy(ctx, "http://"+serverAddr+"/healthz"); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w%s", err, report(ctx, s.server))
 	}
 	s.cgroup = hostCgroup(ctx, s.server)
 	s.sampling.Add(1)
@@ -258,7 +306,8 @@ func awaitPostgres(ctx context.Context, u string) error {
 func published(ctx context.Context, container, port string) (string, error) {
 	out, err := docker(ctx, "port", container, port+"/tcp")
 	if err != nil {
-		return "", err
+		// A container that stopped publishes nothing: say why it stopped.
+		return "", fmt.Errorf("%w%s", err, report(ctx, container))
 	}
 	for _, line := range strings.Split(out, "\n") {
 		if addr := strings.TrimSpace(line); strings.HasPrefix(addr, "127.0.0.1:") {
@@ -380,7 +429,7 @@ func (s *Stack) Close() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	for _, c := range []string{s.server, s.postgres} {
+	for _, c := range []string{s.server, s.bucket, s.postgres} {
 		if c != "" {
 			_, _ = docker(ctx, "rm", "-f", "-v", c)
 		}
@@ -388,6 +437,26 @@ func (s *Stack) Close() {
 	if s.network != "" {
 		_, _ = docker(ctx, "network", "rm", s.network)
 	}
+}
+
+// report is a container's state and the end of its log, for an error that
+// a container which stopped or never came up would otherwise leave bare.
+func report(ctx context.Context, container string) string {
+	state, err := docker(ctx, "inspect", "-f", "status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}", container)
+	if err != nil {
+		state = "not inspected: " + err.Error()
+	}
+	logs, err := dockerLogs(ctx, container)
+	if err != nil {
+		logs = "not read: " + err.Error()
+	}
+	return fmt.Sprintf("\ncontainer %.12s: %s\nits log (last 40 lines):\n%s", container, state, logs)
+}
+
+// dockerLogs is the last 40 lines a container wrote, stdout and stderr.
+func dockerLogs(ctx context.Context, container string) (string, error) {
+	b, err := exec.CommandContext(ctx, "docker", "logs", "--tail", "40", container).CombinedOutput()
+	return strings.TrimSpace(string(b)), err
 }
 
 func docker(ctx context.Context, args ...string) (string, error) {
@@ -398,4 +467,37 @@ func docker(ctx context.Context, args ...string) (string, error) {
 		return "", fmt.Errorf("docker %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSpace(stdout.String()), nil
+}
+
+func (s *Stack) CPU(ctx context.Context) (time.Duration, error) {
+	var stat string
+	if s.cgroup != "" {
+		b, err := os.ReadFile(filepath.Join(s.cgroup, "cpu.stat"))
+		if err != nil {
+			return 0, err
+		}
+		stat = string(b)
+	} else {
+		out, err := docker(ctx, "exec", s.server, "cat", "/sys/fs/cgroup/cpu.stat")
+		if err != nil {
+			return 0, err
+		}
+		stat = out
+	}
+	return cgroupCPU(stat)
+}
+
+func cgroupCPU(stat string) (time.Duration, error) {
+	sc := bufio.NewScanner(strings.NewReader(stat))
+	for sc.Scan() {
+		key, value, ok := strings.Cut(sc.Text(), " ")
+		if ok && key == "usage_usec" {
+			n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+			if err != nil {
+				return 0, fmt.Errorf("cpu.stat usage_usec %q: %w", value, err)
+			}
+			return time.Duration(n) * time.Microsecond, nil
+		}
+	}
+	return 0, errors.New("cpu.stat names no usage_usec")
 }

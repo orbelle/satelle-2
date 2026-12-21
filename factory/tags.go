@@ -131,6 +131,11 @@ func (f *Factory) TagStory(actor, id string, add, rm []string) (*Item, error) {
 		if len(added) == 0 && len(removed) == 0 {
 			return fmt.Errorf("story %s already carries tags %s: nothing changes", id, cmpOr(strings.Join(it.Tags, ", "), "(none)"))
 		}
+		if touchesServices(it.Tags, add, rm) {
+			if err := kernel.CheckServiceTags(it.Member, s.Policy.MemberServices(it.Member), tags); err != nil {
+				return err
+			}
+		}
 		if len(tags) == 0 {
 			tags = nil
 		}
@@ -148,4 +153,8 @@ func orEmpty(list []string) []string {
 		return []string{}
 	}
 	return list
+}
+
+func touchesServices(tags, add, rm []string) bool {
+	return len(kernel.ServiceTags(tags)) != 0 || len(kernel.ServiceTags(add)) != 0 || len(kernel.ServiceTags(rm)) != 0
 }

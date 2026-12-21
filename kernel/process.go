@@ -101,11 +101,29 @@ type FlowSettings struct {
 	// cancelled, parked stories included) before story new by an agent
 	// principal is deferred (SPEC 5). Nil is no limit; validate refuses
 	// zero and negative values, so a declared limit is always positive.
-	OpenLimit  *int        `toml:"open_limit" json:",omitempty"`
-	Window     string      `toml:"window" json:",omitempty"`
-	StaleAge   string      `toml:"stale_age" json:",omitempty"`
-	StaleAfter string      `toml:"stale_after" json:",omitempty"`
-	Limits     *FlowLimits `toml:"limits" json:",omitempty"`
+	OpenLimit      *int        `toml:"open_limit" json:",omitempty"`
+	OpenDays       *int        `toml:"open_days" json:",omitempty"`
+	OverLimitRoles []string    `toml:"over_limit_roles" json:",omitempty"`
+	Window         string      `toml:"window" json:",omitempty"`
+	StaleAge       string      `toml:"stale_age" json:",omitempty"`
+	StaleAfter     string      `toml:"stale_after" json:",omitempty"`
+	Limits         *FlowLimits `toml:"limits" json:",omitempty"`
+}
+
+var DefaultOverLimitRoles = []string{RoleOwner, "operator"}
+
+func (r Repository) OpenDays() int {
+	if r.Flow == nil || r.Flow.OpenDays == nil {
+		return 0
+	}
+	return *r.Flow.OpenDays
+}
+
+func (r Repository) OverLimitRoles() []string {
+	if r.Flow == nil {
+		return nil
+	}
+	return slices.Clone(r.Flow.OverLimitRoles)
 }
 
 type FlowLimits struct {
@@ -139,6 +157,10 @@ type Driver struct {
 	// running at once on this host (0: 1). Reviewer sessions do not count
 	// against it: they have their own limit, MaxReviewers.
 	MaxParallel int `toml:"max_parallel"`
+	// MaxGates is how many gate runs (a station's check suite) the driver
+	// runs at once on each host; a further run waits, its item naming the
+	// limit (0: unlimited).
+	MaxGates int `toml:"max_gates" json:",omitempty"`
 	// MaxReviewers is how many judge or approval runs hold a review slot at
 	// once on this host, and how many cold reviewer sessions (judge and
 	// approval gates) run at once across every review the driver runs and
@@ -309,7 +331,9 @@ type Member struct {
 	Commands  map[string]string
 	Checks    []string          `toml:"checks" json:",omitempty"`
 	Needs     []string          `toml:"needs" json:",omitempty"`
+	Owns      []Owned           `toml:"owns" json:",omitempty"`
 	Env       map[string]string `toml:"env" json:",omitempty"`
+	Services  []string          `toml:"services" json:",omitempty"`
 }
 
 func (m Member) GitHubRepo() (string, bool) {

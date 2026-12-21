@@ -126,7 +126,7 @@ func (f *files) bindings() ([]Binding, error) {
 	return out, err
 }
 
-func (f *files) bindOwner(b Binding) (bool, error) {
+func (f *files) bind(b Binding) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	all, err := f.bindings()
@@ -134,7 +134,7 @@ func (f *files) bindOwner(b Binding) (bool, error) {
 		return false, err
 	}
 	for _, o := range all {
-		if o.Owner || o.Account == b.Account || o.Principal == b.Principal {
+		if o.Owner && b.Owner || o.Account == b.Account || o.Principal == b.Principal {
 			return false, nil
 		}
 	}

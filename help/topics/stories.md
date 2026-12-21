@@ -2,9 +2,10 @@ Raise work as story files; the ledger mints the ID, numbers the acceptance crite
 
 MECHANISM
 
-satelle story template [KIND] prints a fill-in story file from the applied policy: the sections, criteria, tags and
+satelle story template [KIND] [--member M] prints a fill-in story file from the applied policy: the sections, criteria, tags and
 categories its .satelle/kinds/<kind>.toml declares (before any policy declares one, only the front matter: no
-section is prescribed). Fill
+section is prescribed), and for a member M that declares services the tags line shows service:<one of M's
+services>. Fill
 it in, then satelle story new FILE (or - for stdin) records it: it checks that the raiser holds role intake and
 that the member is declared, mints <prefix>_<8 hex> (sto_ unless the applied policy declares another prefix for
 kind story), records the file's repository path and a digest of its content, and writes the ID back into the
@@ -35,10 +36,12 @@ and run satelle story new again to raise it under a minted ID.
 LIMIT ON OPEN WORK: when the applied satelle.toml sets [flow] open_limit = N and N or more stories are not yet
 started (in the inbox, unconfirmed included, or queued at their workflow's start station; a story at a later
 station is not counted), story new by an agent principal raises the story unconfirmed into the inbox with the
-reason, and only a person confirms it (satelle story confirm ID). Below the limit an agent's story is raised as
+reason, and only a principal holding a role [flow] over_limit_roles names (owner or operator by default), a
+person or an agent, confirms it (satelle story confirm ID). With [flow] open_days = D the limit in force is the
+larger of open_limit and D times the stories done per day over the last 7 days. Below the limit an agent's story is raised as
 with no limit. A person, story new FILE --superseding ID (ID an open story this one replaces) and a story an open
 story names in its dependencies are raised as with no limit. satelle status shows the unstarted count, the limit
-and the stories waiting for a person, oldest first (satelle help workflows). An agent's story with origin =
+in force and how it was computed, and the stories waiting for a role to confirm them, oldest first (satelle help workflows). An agent's story with origin =
 "improvement" is held the same way, unconfirmed and unparked. The raised and done rates satelle
 status shows never refuse anything.
 
@@ -170,7 +173,8 @@ are set at raise and change after it, outside a lease, by role orchestrator or o
 
 The ledger records one story.tag event naming the tags added and removed, the resulting set and who ran it; the
 title, description and acceptance criteria do not change. A tag that is not a plain name, or that the kind's
-shape does not list, is refused and nothing is recorded; so is a story that is done or cancelled, a change that
+shape does not list, is refused and nothing is recorded; so is a change that leaves a story of a member declaring
+services without exactly one service:<name> of them, or gives one to a member declaring none; so is a story that is done or cancelled, a change that
 changes nothing, and any run inside an agent session's lease (SATELLE_ITEM set, a lease credential, or an agent
 principal holding a live lease): a session does not reorder the queue. satelle serve claims queued stories by
 priority, then age: priority:urgent, priority:high, no priority tag, priority:low, and the oldest raised first

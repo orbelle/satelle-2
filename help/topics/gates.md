@@ -108,6 +108,15 @@ judge runner (satelle judge ID runs one by hand; satelle help judges). Word gate
 
 SLOTS
 
+Gate processes (a check's command and its children, and a train station's command) run at nice 10 and the
+lowest best-effort IO level on Linux, below satelle serve, so a host's gates never starve its own hub client;
+elsewhere they run at serve's priority. A check that exceeds its timeout while its host was over a [driver]
+pressure limit for most of the run waits (cause pressure) and runs again instead of rejecting the work, twice
+on a revision at most: the third such timeout rejects as a timeout naming the pressure. A new gate run also waits
+while its host is over a pressure limit: a station with gate_hosts goes to the first live named host under
+its limit (a host already running the item's gates keeps them), and a run no other host can take waits until
+its host is under the limit, or ten minutes at most; satelle status shows the wait on the item.
+
 Only command checks queue for a host slot. A command check with resource = "NAME" queues on that resource's
 slot (gate-NAME.lock); one without resource shares the default host check slot (gate.lock). Checks sharing a
 resource serialise; checks on distinct resources (say go-test and pr) run side by side. A resource admits one

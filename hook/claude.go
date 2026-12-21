@@ -130,6 +130,9 @@ type Env struct {
 	Budget       time.Duration
 	Orchestrator OrchestratorSession
 	Getenv       func(string) string
+	Binary       string
+	Version      string
+	Harness      string
 }
 
 type OrchestratorSession struct {
@@ -259,6 +262,8 @@ type handler struct {
 	b            Bound
 	herdrDone    bool
 	herdrSession Herdr
+	scratchDone  bool
+	scratchDir   string
 }
 
 func output(event, context string) ([]byte, error) {
@@ -570,6 +575,9 @@ func (h *handler) policy() applied {
 		return applied{err: err}
 	}
 	p, err := policy.Load(h.control(), rev)
+	if err != nil {
+		err = &PolicyUnreadable{Revision: rev, Err: err}
+	}
 	return applied{rev: rev, p: p, err: err}
 }
 
@@ -579,7 +587,15 @@ func (h *handler) sessionStart() ([]byte, error) {
 		return nil, err
 	}
 	h.sweep()
+	if _, err := h.makeScratch(); err != nil {
+		h.gap("the orchestrator scratch directory was not made: " + oneLine(err))
+	}
 	text := h.context(true)
+	pol := h.policy()
+	h.policyFault(pol)
+	if err := h.exportWithheld(pol); err != nil {
+		h.gap("the withheld credentials were not exported: " + oneLine(err))
+	}
 	if h.herdrSession.Principal != "" {
 		if err := h.exportHerdr(h.herdrSession); err != nil {
 			h.gap("the orchestrator environment was not exported: " + oneLine(err))
@@ -643,8 +659,12 @@ func (h *handler) context(full bool) string {
 		}
 		if z, ok := h.herdr(pol, state); ok {
 			b.WriteString(z.Brief(h.Getenv(ClaudeEnvFileEnv) != ""))
+			line("%s", ScratchAuthority)
 		} else if h.Orchestrator.Active() {
-			line("%s", h.Orchestrator.Context())
+			b.WriteString(h.orchestratorBrief(pol))
+		}
+		if dir := h.scratch(); dir != "" {
+			line("%s", ScratchLine(dir))
 		}
 		if bnd, err := h.boundary(); err == nil {
 			line("%s Host setup and work across factories belong to a session started outside every factory.", bnd.Containment().Line())
@@ -699,10 +719,53 @@ func (h *handler) context(full bool) string {
 		if pol.p != nil {
 			principles = kernel.KernelPrinciplesPrompt()
 		}
+		if h.orchestrating() {
+			b.WriteString(h.waiting(pol, state, b.Len()+len(principles)))
+		}
 		b.WriteString(h.constitution(pol, state, b.Len()+len(principles)))
 		b.WriteString(principles)
 	}
 	return b.String()
+}
+
+func (h *handler) orchestratorBrief(pol applied) string {
+	if pol.p == nil {
+		return h.Orchestrator.Context() + "\n"
+	}
+	text := OrchestratorBrief(pol.p, h.control(), h.Orchestrator.Harness)
+	if from := h.Orchestrator.Revision; from != "" && !sameRevision(from, pol.rev) {
+		text += fmt.Sprintf("\nThis session was started with the orchestrator settings of revision %s; the policy has since been applied at revision %s, whose role and rules are the ones above. The harness's own permission rules stay those of revision %s until the orchestrator is started again with satelle orchestrate.\n", short(from), short(pol.rev), short(from))
+	}
+	return text
+}
+
+func sameRevision(a, b string) bool {
+	return a != "" && b != "" && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a))
+}
+
+func (h *handler) waiting(pol applied, state *factory.State, used int) string {
+	if state == nil {
+		return ""
+	}
+	stories := WaitingStories(state)
+	limit, budget := 0, -1
+	if pol.p != nil {
+		limit = pol.p.Hooks["claude"].ContextLimitBytes
+	}
+	if limit > 0 {
+		budget = limit - used
+		if pol.err == nil && pol.p != nil {
+			if text := pol.p.ConstitutionPrompt(h.member(state)); text != "" {
+				budget -= 1 + len(text)
+			}
+		}
+	}
+	seq, _ := state.Head()
+	text, cut := WaitingSection(stories, fmt.Sprintf("event %d, %s", seq, h.stamp()), budget)
+	if cut > 0 {
+		h.gap(fmt.Sprintf("orchestrator story list cut: %d of %d stories not listed, above the claude context limit of %d bytes", cut, len(stories), limit))
+	}
+	return text
 }
 
 func readsCheckout(p *policy.Policy, it *factory.Item) bool {
@@ -845,12 +908,21 @@ func (h *handler) preToolUse() ([]byte, error) {
 		if out, refused := h.guardPublish(); refused {
 			return out, nil
 		}
+		if out, refused, err := h.guardOwned(); refused || err != nil {
+			return out, err
+		}
 		if err := h.recordListing(); err != nil {
+			return nil, err
+		}
+		if err := h.recordRuntimeListing(); err != nil {
 			return nil, err
 		}
 		return h.herdrAllow()
 	}
 	if readTools[h.in.ToolName] {
+		if out, handled, err := h.readOtherSession(); handled || err != nil {
+			return out, err
+		}
 		return h.readOutsideSession()
 	}
 	if !fileWriteTools[h.in.ToolName] {
@@ -861,6 +933,9 @@ func (h *handler) preToolUse() ([]byte, error) {
 		return nil, err
 	}
 	if out, refused, err := h.outsideBoundary(firstNonEmpty(ti.FilePath, ti.NotebookPath)); refused || err != nil {
+		return out, err
+	}
+	if out, handled, err := h.outsideScratch(firstNonEmpty(ti.FilePath, ti.NotebookPath)); handled || err != nil {
 		return out, err
 	}
 	if h.Member != "" {

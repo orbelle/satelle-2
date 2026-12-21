@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/orbelle/satelle/v2/ledger"
@@ -427,6 +428,26 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 			}
 			return nil, fmt.Errorf("audit: the command was refused (%w) after changing the state or its chain without naming or marking what it changed", result)
 		}
+		// A refused command may have changed an item it never named or
+		// marked before it refused: the held state is kept only while every
+		// held item still matches its manifest entry. Otherwise it is
+		// restored as after a dropped transaction (every held item digested
+		// again) or loaded whole, so no refused command's change survives.
+		// A no-op (errUnchanged) is checked on the store's audit sample
+		// only; a mismatch there refuses it and the next command reloads.
+		switch {
+		case !keep:
+		case errors.Is(result, errUnchanged):
+			if auditsNoop(store) {
+				if err := checkSeal2(s, head.Hash, true); err != nil {
+					keep = false
+					noopMismatch(store)
+					return nil, fmt.Errorf("audit: a command that changed nothing (%v) left the state changed without naming or marking it: %w", result.Error(), err)
+				}
+			}
+		case checkSeal2(s, head.Hash, true) != nil:
+			keep = false
+		}
 		return nil, result
 	}
 	if s.obs != nil {
@@ -476,6 +497,9 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	s.Manifest, s.Integrity, s.Seal, s.upgraded, s.marked = next.Manifest, next.Integrity, next.Seal, false, nil
 	keep = true
 	notifyCommit(store)
+	if f.OnCommit != nil {
+		f.OnCommit()
+	}
 	if len(renewing) > 0 {
 		if err := expiries.PutExpiries(HeadOf(s.Events), renewing); err != nil {
 			return nil, err
@@ -514,7 +538,7 @@ func sealedChange(s *State, events []Event, before, core []byte) (*State, error)
 	next.Events = nil
 	next.Integrity, s.manifestIDs = sealSorted(HeadOf(s.Events).Hash, header, s.Manifest, s.manifestIDs)
 	next.manifestIDs = s.manifestIDs
-	next.vouch = &vouch{touched: touched, integrity: next.Integrity}
+	next.vouch = &vouch{touched: touched, integrity: next.Integrity, header: header}
 	return &next, nil
 }
 
@@ -855,6 +879,8 @@ type CachedLedger struct {
 	lent   bool
 	gen    uint64
 	wrote  string
+
+	restores atomic.Uint64
 }
 
 // NewCachedLedger caches the chain of store.
@@ -945,7 +971,7 @@ func (c *CachedLedger) hold() (*State, Head, func(*State, bool), error) {
 	if s, head, gen, err := c.holdAtHead(); err != nil {
 		return nil, Head{}, nil, err
 	} else if s != nil {
-		return s, head, c.returnedAt(gen), nil
+		return s, head, c.returnedAt(gen, s.Integrity), nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -958,7 +984,7 @@ func (c *CachedLedger) hold() (*State, Head, func(*State, bool), error) {
 		return s, head, func(*State, bool) {}, nil
 	}
 	s.Events = c.lend()
-	return s, head, c.returnedAt(c.gen), nil
+	return s, head, c.returnedAt(c.gen, s.Integrity), nil
 }
 
 func (c *CachedLedger) holdAtHead() (s *State, head Head, gen uint64, err error) {
@@ -997,18 +1023,30 @@ func (c *CachedLedger) lend() []Event {
 	return c.events
 }
 
-func (c *CachedLedger) returnedAt(gen uint64) func(*State, bool) {
+func (c *CachedLedger) returnedAt(gen uint64, integrity string) func(*State, bool) {
 	return func(s *State, keep bool) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.lent = false
 		unchanged := c.gen == gen || c.gen == gen+1 && c.wrote != "" && c.wrote == s.Integrity
-		if keep && unchanged && c.warm && s.Sequence == c.head.Seq && HeadOf(s.Events) == c.head {
+		switch {
+		case keep && unchanged && c.warm && s.Sequence == c.head.Seq && HeadOf(s.Events) == c.head:
 			s.origin, s.clock, s.entropy, s.obs, s.reduced, s.marked = Origin{}, nil, nil, nil, nil, nil
 			c.held = s
+		case !keep && c.gen == gen && c.warm:
+			// Dropped after changing the state, nothing committed: read
+			// back only what it named, not every item.
+			if r := restoreHeld(c.Store, s, c.head, integrity, c.events); r != nil {
+				c.held = r
+				c.restores.Add(1)
+			}
 		}
 	}
 }
+
+// Restores counts the held states rebuilt from the rows a dropped
+// transaction named, instead of a whole load.
+func (c *CachedLedger) Restores() uint64 { return c.restores.Load() }
 
 // Serialize runs fn under the lock of the store it caches, if it has one.
 func (c *CachedLedger) Serialize(fn func() error) error {

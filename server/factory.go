@@ -7,15 +7,14 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/internal/reqtrace"
 	"github.com/orbelle/satelle/v2/kernel"
-	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/server/auth"
 	"github.com/orbelle/satelle/v2/server/mcp"
 	"github.com/orbelle/satelle/v2/server/web"
@@ -56,7 +55,6 @@ type factoryPages struct {
 	hub    hub.Server
 	claim  *hub.Claim
 	slug   string
-	poll   time.Duration
 	index  *frame.Index
 }
 
@@ -255,6 +253,9 @@ func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if name := pageName(page); name != "" {
+		reqtrace.Name(name)
+	}
 	switch page {
 	case "":
 		p.home(w, slug, s)
@@ -262,8 +263,6 @@ func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 		p.members(w, slug, s, principal)
 	case "stories", "stories/":
 		p.stories(w, r, slug, s, principal, stale)
-	case "head":
-		p.head(w, r, s)
 	case "ledger":
 		p.ledgerPage(w, r, slug, s, stale)
 	case "ledger/verify":
@@ -295,6 +294,31 @@ func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 			p.item(w, slug, s, id, principal, browser)
 		}
 	}
+}
+
+func pageName(page string) string {
+	switch page {
+	case "":
+		return "home"
+	case "members", "ledger", "ledger/verify", "ledger.jsonl":
+		return page
+	case "stories", "stories/":
+		return "stories"
+	}
+	if id, ok := strings.CutPrefix(page, "requests/"); ok && id != "" && !strings.Contains(id, "/") {
+		return "request"
+	}
+	if _, ok := strings.CutPrefix(page, "blobs/"); ok {
+		return "blob"
+	}
+	_, sub, ok := storyPage(page)
+	switch {
+	case !ok:
+		return ""
+	case sub == "events", sub == "body", sub == "intent", sub == "revise", sub == "confirm":
+		return "item " + sub
+	}
+	return "item"
 }
 
 func servesStale(path string) bool {
@@ -339,31 +363,6 @@ func (p *factoryPages) stories(w http.ResponseWriter, r *http.Request, slug stri
 		return
 	}
 	web.Stories(w, http.StatusOK, web.StoriesOf(slug, q, page, fault))
-}
-
-type Head struct {
-	Seq  uint64 `json:"seq"`
-	Head string `json:"head"`
-}
-
-func (p *factoryPages) head(w http.ResponseWriter, r *http.Request, s *factory.State) {
-	if raw := r.URL.Query().Get("after"); raw != "" {
-		after, err := strconv.ParseUint(raw, 10, 64)
-		if err != nil {
-			http.Error(w, "expected after=N", http.StatusBadRequest)
-			return
-		}
-		if after == s.Sequence {
-			if s, err = p.hub.WaitHead(r.Context(), after, time.Now().Add(p.poll)); err != nil {
-				return
-			}
-		}
-	}
-	h := w.Header()
-	h.Set("Content-Type", "application/json")
-	h.Set("X-Content-Type-Options", "nosniff")
-	seq, head := ledger.Head(s.Events)
-	_ = json.NewEncoder(w).Encode(Head{Seq: seq, Head: head})
 }
 
 func (p *factoryPages) members(w http.ResponseWriter, slug string, s *factory.State, principal string) {

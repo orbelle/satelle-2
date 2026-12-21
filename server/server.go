@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -54,6 +55,11 @@ type Config struct {
 	// ImportAuthFiles copies the volume's auth/ files into the database
 	// once, at the first start with DatabaseURL.
 	ImportAuthFiles bool
+	// LedgerAudit (SATELLE_SERVER_LEDGER_AUDIT_EVERY) is how often a commit
+	// to the ledger in Postgres also checks the whole state: one commit in
+	// that many, 0 for never, 1 for every commit; "" is
+	// ledgerpg.DefaultAudit.
+	LedgerAudit string
 
 	BlobBucket   string
 	BlobEndpoint string
@@ -67,11 +73,11 @@ type Config struct {
 	Namespace      string // SATELLE_SERVER_OIDC_NAMESPACE
 	OwnerEmail     string // SATELLE_SERVER_OWNER_EMAIL
 	OwnerPrincipal string // SATELLE_SERVER_OWNER_PRINCIPAL
+	SuperAdmins    string
 	Factory        string
 	MCPOrigins     []string // SATELLE_SERVER_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
 	Version        string
 	Commit         string
-	LongPoll       time.Duration
 	HeadProbe      time.Duration
 	Clients        *auth.ClientFetcher
 
@@ -99,10 +105,12 @@ func FromEnv(getenv func(string) string) Config {
 		Namespace:      strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_NAMESPACE")),
 		OwnerEmail:     strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_EMAIL")),
 		OwnerPrincipal: strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_PRINCIPAL")),
+		SuperAdmins:    getenv(auth.SuperAdminsSetting),
 		Factory:        strings.TrimSpace(getenv(FactorySetting)),
 		MCPOrigins:     strings.FieldsFunc(getenv(MCPOriginsSetting), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
 		DatabaseURL:    strings.TrimSpace(getenv(DatabaseURLSetting)),
-		BlobBucket:     strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_BUCKET")),
+		LedgerAudit:    strings.TrimSpace(getenv(LedgerAuditSetting)),
+		BlobBucket:     strings.TrimSpace(getenv(BlobBucketSetting)),
 		BlobEndpoint:   strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_ENDPOINT")),
 		LogLevel:       strings.TrimSpace(getenv(LogLevelSetting)),
 		Machine:        strings.TrimSpace(getenv(MachineSetting)),
@@ -112,6 +120,8 @@ func FromEnv(getenv func(string) string) Config {
 const MCPOriginsSetting = "SATELLE_SERVER_MCP_ORIGINS"
 
 const DatabaseURLSetting = "SATELLE_SERVER_DATABASE_URL"
+
+const LedgerAuditSetting = "SATELLE_SERVER_LEDGER_AUDIT_EVERY"
 
 func RetiredSettings(environ []string) error {
 	var named []string
@@ -326,6 +336,7 @@ func New(cfg Config) (_ *Server, err error) {
 		Lease:          lease,
 		Log:            logger,
 		Clients:        cfg.Clients,
+		SuperAdmins:    a.admins,
 	}
 	if claim != nil {
 		signIn.AwaitingOwner = func() bool { return !claim.Ready() }
@@ -339,6 +350,8 @@ func New(cfg Config) (_ *Server, err error) {
 		logger.Printf("pending owner bound: principal %q; the volume awaits its seed or init", owner.Principal)
 	} else if bound {
 		logger.Printf("owner bound: principal %q; the owner settings are not read", owner.Principal)
+	} else if claim != nil && a.stateless {
+		logger.Printf("empty database awaiting its owner: the first verified sign-in with the owner email binds principal %q", cfg.OwnerPrincipal)
 	} else if claim != nil {
 		logger.Printf("empty volume awaiting its owner: the first verified sign-in with the owner email binds principal %q", cfg.OwnerPrincipal)
 	} else if a, err := ledger(); err != nil {
@@ -346,7 +359,7 @@ func New(cfg Config) (_ *Server, err error) {
 	} else if p, ok := a[cfg.OwnerPrincipal]; !ok || !p.Person || kernel.Require(a, cfg.OwnerPrincipal, "owner") != nil {
 		logger.Printf("owner binding refused: principal %q is not a person with role owner on the ledger", cfg.OwnerPrincipal)
 	}
-	pages.signIn, pages.index, pages.poll = signIn, newIndex(), cmp.Or(cfg.LongPoll, web.LongPoll*time.Second)
+	pages.signIn, pages.index = signIn, newIndex()
 	signIn.Factories = pages.personFactories
 	if claim == nil {
 		pages.prime(logger)
@@ -355,7 +368,7 @@ func New(cfg Config) (_ *Server, err error) {
 	mux := http.NewServeMux()
 	health := a.health(web.ServerName, build, cfg, logger)
 	health.routes(mux)
-	mux.Handle("GET "+InfoPath, srv.Metrics.Requests(serveInfo(web.ServerName, build)))
+	mux.Handle("GET "+InfoPath, serveInfo(web.ServerName, build))
 	mux.HandleFunc("/{$}", signIn.Home)
 	mux.HandleFunc(auth.SignInPath, signIn.SignInPage)
 	mux.HandleFunc(auth.SignOutPath, signIn.SignOut)
@@ -380,7 +393,7 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.Handle(auth.MCPResourcePath, &mcp.Handler{Base: base, Origins: mcpOrigins, Version: build.Version,
 		Store: store, Reach: pages.reach, Tools: append(mcp.Tools(), mcp.Diagnostics(func(ctx context.Context) any { return health.Diagnostics(ctx) })), Log: logger})
 	mux.Handle("/v1/", a.v1)
-	srv.Handler, srv.SignIn = web.WithBuild(mux, build), signIn
+	srv.Handler, srv.SignIn = srv.Metrics.Requests(web.WithBuild(mux, build)), signIn
 	return srv, nil
 }
 
@@ -393,6 +406,9 @@ type assembly struct {
 	ledger  *ledgerpg.DB
 	bucket  blobstore.Store
 	authn   hub.Chain
+	admins  []auth.SuperAdmin
+
+	stateless bool
 }
 
 func (a *assembly) health(name string, build web.Build, cfg Config, logger *log.Logger) *health {
@@ -403,9 +419,38 @@ func (a *assembly) health(name string, build web.Build, cfg Config, logger *log.
 		head: func() (factory.Head, error) { return srv.Factory.Head() }}
 }
 
+func Stateless(cfg Config) error {
+	for _, s := range []struct{ name, value string }{
+		{DatabaseURLSetting, cfg.DatabaseURL},
+		{BlobBucketSetting, cfg.BlobBucket},
+	} {
+		if s.value == "" {
+			return fmt.Errorf("%s is not set: satelle-server keeps no local data, so its ledger, sign-ins and sessions are in Postgres and its blobs in the bucket", s.name)
+		}
+	}
+	if cfg.TokenFiles {
+		return errors.New("token files are retired: satelle-server keeps no local data")
+	}
+	if cfg.ImportAuthFiles {
+		return errors.New("auth file imports are retired: satelle-server keeps no local data")
+	}
+	return nil
+}
+
+const BlobBucketSetting = "SATELLE_SERVER_BLOB_BUCKET"
+
+const ScratchPrefix = "satelle-server-"
+
 func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *assembly, err error) {
-	if cfg.Data == "" {
-		return nil, errors.New("no data directory")
+	stateless := cfg.Data == ""
+	if stateless {
+		if err := Stateless(cfg); err != nil {
+			return nil, err
+		}
+	}
+	admins, err := auth.ParseSuperAdmins(cfg.SuperAdmins, cfg.OwnerEmail, cfg.OwnerPrincipal)
+	if err != nil {
+		return nil, err
 	}
 	var debug bool
 	switch strings.ToLower(cfg.LogLevel) {
@@ -419,16 +464,24 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	if cfg.BlobBucket != "" && cfg.DatabaseURL == "" {
 		return nil, errors.New("SATELLE_SERVER_BLOB_BUCKET needs SATELLE_SERVER_DATABASE_URL: blobs in the bucket are indexed per factory in hub_blobs")
 	}
-	held, err := holdsLedger(cfg.Data)
-	if err != nil {
-		return nil, err
-	}
 	srv := &Server{Metrics: measured}
 	defer func() {
 		if err != nil {
 			srv.Close()
 		}
 	}()
+	if stateless {
+		scratch, err := os.MkdirTemp("", ScratchPrefix)
+		if err != nil {
+			return nil, fmt.Errorf("a stateless server needs a writable temporary directory: %w", err)
+		}
+		srv.closers = append(srv.closers, func() { os.RemoveAll(scratch) })
+		cfg.Data = scratch
+	}
+	held, err := holdsLedger(cfg.Data)
+	if err != nil {
+		return nil, err
+	}
 	var ledgerDB *ledgerpg.DB
 	var factories []ledgerpg.Factory
 	if cfg.DatabaseURL != "" {
@@ -472,6 +525,8 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 			}
 		} else if err := hub.Empty(cfg.Data); err != nil {
 			return nil, fmt.Errorf("%s holds no ledger and is not an empty volume: %w", cfg.Data, err)
+		} else if needOwner && (cfg.OwnerEmail == "" || cfg.OwnerPrincipal == "") && stateless {
+			return nil, errors.New("an empty database awaits its owner: set SATELLE_SERVER_OWNER_EMAIL and SATELLE_SERVER_OWNER_PRINCIPAL")
 		} else if needOwner && (cfg.OwnerEmail == "" || cfg.OwnerPrincipal == "") {
 			return nil, errors.New("an empty database and volume await their owner: set SATELLE_SERVER_OWNER_EMAIL and SATELLE_SERVER_OWNER_PRINCIPAL")
 		}
@@ -517,7 +572,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 		Probe:      cfg.HeadProbe,
 		Auth:       authn,
 		Grants:     auth.FactoryGrants{Store: store, Factory: func() (string, error) { return pages.factory() }},
-		Members:    auth.Members{Store: store, Page: base + auth.InvitePath},
+		Members:    auth.Members{Store: store, Page: base + auth.InvitePath, SuperAdmins: admins},
 		CheckBlobs: f.Blobs != nil,
 		Intake: func(ctx context.Context, f *factory.Factory, id string) error {
 			return intake.Run(ctx, f, id)
@@ -582,7 +637,10 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	pages.cmd, pages.hub, pages.claim = h, hub.Server{Factory: f, Changes: h.Changes, Probe: h.Probe}, claim
 	pages.cmd.Factory = f
 	srv.Factory, srv.Claim, srv.Ledger = f, claim, pgStore
-	return &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn}, nil
+	if err := grantSuperAdmins(f, claim == nil, admins, logger); err != nil {
+		return nil, err
+	}
+	return &assembly{srv: srv, v1: v1, factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn, admins: admins, stateless: stateless}, nil
 }
 
 const DefaultBlobEndpoint = "https://fly.storage.tigris.dev"
@@ -605,12 +663,21 @@ func openBucket(cfg Config, spool string) (blobstore.Store, error) {
 // schema, and lists its factories: at most one is served until factories
 // are addressed by path (SPEC 22.4 decision 8).
 func openLedger(cfg Config, logger *log.Logger) (*ledgerpg.DB, []ledgerpg.Factory, error) {
+	audit := ledgerpg.DefaultAudit
+	if cfg.LedgerAudit != "" {
+		n, err := strconv.Atoi(cfg.LedgerAudit)
+		if err != nil || n < 0 {
+			return nil, nil, fmt.Errorf("%s: %q is not a whole number of commits (0: never, 1: every commit)", LedgerAuditSetting, cfg.LedgerAudit)
+		}
+		audit = n
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	db, err := ledgerpg.Open(ctx, cfg.DatabaseURL, logger.Printf, metrics.TracePostgres)
 	if err != nil {
 		return nil, nil, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}
+	db.SetAudit(audit)
 	factories, err := db.Factories(ctx)
 	if err != nil {
 		db.Close()
@@ -781,4 +848,24 @@ func writeNew(path string, data []byte) error {
 		return nil
 	}
 	return os.WriteFile(path, data, 0o600)
+}
+
+func grantSuperAdmins(f *factory.Factory, ready bool, admins []auth.SuperAdmin, logger *log.Logger) error {
+	if len(admins) == 0 {
+		return nil
+	}
+	names := auth.SuperAdminPrincipals(admins)
+	if !ready {
+		logger.Printf("super admins %s are granted role owner once the factory's ledger is seeded or initialised and the server restarts", strings.Join(names, ", "))
+		return nil
+	}
+	granted, err := f.GrantSuperAdmins(names)
+	if err != nil {
+		return fmt.Errorf("%s: %w", auth.SuperAdminsSetting, err)
+	}
+	if len(granted) > 0 {
+		logger.Printf("super admins granted role owner on the ledger: %s", strings.Join(granted, ", "))
+	}
+	logger.Printf("super admins: %s", strings.Join(names, ", "))
+	return nil
 }

@@ -167,7 +167,6 @@ type InstallResult struct {
 	// AutoSettings is the inline --settings file carrying the autoMode block
 	// and the applied hooks (LaunchSettings), empty on a blank install.
 	AutoSettings string
-	Orchestrator string
 	Skipped      []string // generated rules already present by hand (never deleted)
 }
 
@@ -244,9 +243,6 @@ func Install(o InstallOptions) (InstallResult, error) {
 	res.Skipped = g.Skipped
 	if o.Policy != nil && o.Policy.Revision != "" {
 		if res.AutoSettings, err = LaunchSettings(o.Root, o.Policy, o.Origin); err != nil {
-			return res, err
-		}
-		if res.Orchestrator, err = OrchestratorSettings(o.Root, o.Policy); err != nil {
 			return res, err
 		}
 	}
@@ -451,6 +447,14 @@ func UninstallReport(o InstallOptions) ([]string, error) {
 func Installed(root string) (bool, error) {
 	m, err := readManifest(root)
 	return m != nil, err
+}
+
+func InstalledHarness(root string) string {
+	m, err := readManifest(root)
+	if err != nil || m == nil {
+		return ""
+	}
+	return m.Harness
 }
 
 func readManifest(root string) (*Manifest, error) {
