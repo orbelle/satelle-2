@@ -35,6 +35,7 @@ type Trace struct {
 	outside time.Duration
 	name    string
 	outcome string
+	refusal string
 }
 
 var (
@@ -141,6 +142,14 @@ func Outcome(outcome string) {
 	}
 }
 
+func Refusal(reason string) {
+	if t := current(); t != nil {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.refusal = reason
+	}
+}
+
 func (t *Trace) Named() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -151,6 +160,12 @@ func (t *Trace) Outcome() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.outcome
+}
+
+func (t *Trace) Refusal() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.refusal
 }
 
 func (t *Trace) Holding() bool {
