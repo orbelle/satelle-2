@@ -700,7 +700,7 @@ func TestReleaseWorkflow(t *testing.T) {
 		`git merge-base --is-ancestor "$COMMIT" origin/main`,
 		"go run ./cmd/dist -release -main refs/remotes/origin/main -out dist-release",
 		"sha256sum -c SHA256SUMS",
-		`gh release create "$TAG" --target "$COMMIT" "$mark"`,
+		`gh release create "$TAG" --target "$COMMIT" --latest=false`,
 		"dist-release/*",
 		"contents: write",
 		"releases/latest/download/install.sh | sh",

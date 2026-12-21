@@ -344,9 +344,9 @@ and step as evidence, and no later station runs. A station with action = "update
 each worker behind the item's commit updates and reloads at its next pause between sweeps ([driver] update =
 "release"), and reports its version and commit; the item moves on once every live worker reports the item's
 commit (fleet.updated). The publish pack (satelle help packs) ships the publish workflow: regression (the
-Regression run), publish (the Release run, which deploys the server image before it publishes), verify (every
-server machine's /healthz names the commit and command set, in the Satelle-Commit and Satelle-Commands
-headers) and update. When a workflow declares such stations, an agent session's gh workflow run of those
+Regression run), publish (the Release run, which publishes the release and its images and deploys nothing; the
+infrastructure deploys them), verify (every server machine's /healthz names the commit and command set, in the
+Satelle-Commit and Satelle-Commands headers) and update. When a workflow declares such stations, an agent session's gh workflow run of those
 workflows and satelle update are refused in every mode (rule publish-workflow), naming the workflow and station.
 
 EXAMPLE: a docs review in which a writer drafts, a proofreading command checks, and an editor agent of

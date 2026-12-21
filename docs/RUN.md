@@ -109,19 +109,23 @@ refused while the latest nightly run on main failed.
    commit and `release` stamped, adds `scripts/upgrade-guard.sh` as
    `satelle-upgrade-guard-<os>-<arch>` for each of those platforms, adds
    `install.sh` and writes `SHA256SUMS` over every asset.
-3. Beside the assets, after the tests and the load test pass, it deploys the
-   server: it builds `satelle-server.Dockerfile` once at the commit, pushes
-   `registry.fly.io/satelle-2-server:<commit>`, deploys that image to the
-   `satelle-2-server` Fly app with the repository secret `FLY_API_TOKEN`,
-   checks each machine keeps its size, env and mounts, and waits for
-   `https://v2.satelle.dev/v1/hub` to report the command set of the build
-   (see [Hosting](HOSTING.md)). A failure of any of these fails the run
-   naming the step, and nothing is published. The public site is not
-   deployed by this workflow: satelle-2-infra deploys it.
+3. Beside the assets, after the tests and the load test pass, it builds the
+   images and deploys nothing (see [Hosting](HOSTING.md)): after the site's
+   link check and page render check pass, it builds
+   `satelle-server.Dockerfile` and `satelle-site.Dockerfile` once at the
+   commit and pushes `ghcr.io/orbelle/satelle-2-server:<commit>` and
+   `ghcr.io/orbelle/satelle-2-site:<commit>`, signed in with the run's own
+   `GITHUB_TOKEN`. A failure of any of these fails the run naming the step,
+   and nothing is published.
 4. It tags the commit `vMAJOR.MINOR.N` and publishes the release with those
-   assets and the load test's record, `server-load.json`, marked latest
-   unless a later version is already published. The notes carry the load
-   test's numbers.
+   assets, the load test's record, `server-load.json`, and `images.json`
+   (the tag, the commit and each image by digest), not marked latest. The
+   notes carry the load test's numbers and the images. satelle-2-infra
+   deploys the images; once it has the server at the commit deployed and
+   validated, it reports so by dispatching the `Latest` workflow
+   (`.github/workflows/latest.yml`) with the commit, which marks the release
+   latest unless a later version already is. Until then `satelle update` and
+   the install script keep to the previous release.
 5. A failed dispatch or run fails the `publish` station: the failure and its
    output are recorded on the candidate, retried on a later sweep and, past
    its rounds, the candidate holds at `publish`. The landing stands: its
