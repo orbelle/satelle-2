@@ -21,6 +21,7 @@ func TestStoryCloseAndCancel(t *testing.T) {
 	viaOrigin := x.story(t, "merged at origin only", "")
 	obsolete := x.story(t, "obsolete", "")
 	successor := x.story(t, "the successor", "")
+	byOperator := x.story(t, "cancelled by an operator", "")
 	for _, id := range []string{landed, viaOrigin, successor} {
 		c.expect(0, x.repo, "park", id, "--why", "worked outside the factory")
 	}
@@ -65,7 +66,6 @@ func TestStoryCloseAndCancel(t *testing.T) {
 		c.expect(2, x.repo, "story", "close", landed, "--landed", onMain)
 		c.expect(2, x.repo, "story", "close", landed, "--landed", onMain, "--why", "  ")
 		c.expect(2, x.repo, "-actor", "claude", "story", "cancel", obsolete, "--why", "obsolete")
-		c.expect(2, x.repo, "-actor", "ann", "story", "cancel", obsolete, "--why", "obsolete")
 		c.expect(2, x.repo, "story", "cancel", obsolete)
 		for _, args := range [][]string{
 			{"story", "close", landed, "--landed", onMain, "--why", "merged"},
@@ -129,20 +129,35 @@ func TestStoryCloseAndCancel(t *testing.T) {
 		t.Fatalf("cancel: %s", out)
 	}
 	c.expect(0, x.repo, "story", "cancel", successor, "--why", "dropped")
+	out = c.expect(0, x.repo, "-actor", "ann", "story", "cancel", byOperator, "--why", "obsolete")
+	if !strings.Contains(out, byOperator+" cancelled") {
+		t.Fatalf("operator cancel: %s", out)
+	}
 	s = snapshotOf(t, x.project)
+	if ev := evidenceOf[map[string]string](t, s, factory.OpStoryCancel, byOperator); len(ev) != 1 || ev[0]["why"] != "obsolete" {
+		t.Fatalf("operator story.cancel: %v", ev)
+	}
+	for i := len(s.Events) - 1; i >= 0; i-- {
+		if e := s.Events[i]; e.Operation == factory.OpStoryCancel {
+			if e.Actor != "ann" {
+				t.Fatalf("operator story.cancel recorded by %s", e.Actor)
+			}
+			break
+		}
+	}
 	if ev := evidenceOf[map[string]string](t, s, factory.OpStoryCancel, obsolete); len(ev) != 1 || ev[0]["why"] != "replaced" || ev[0]["superseded_by"] != successor {
 		t.Fatalf("story.cancel: %v", ev)
 	}
 	if ev := evidenceOf[map[string]string](t, s, factory.OpStoryCancel, successor); len(ev) != 1 || ev[0]["superseded_by"] != "" {
 		t.Fatalf("story.cancel without superseded_by: %v", ev)
 	}
-	for _, id := range []string{obsolete, successor} {
+	for _, id := range []string{obsolete, successor, byOperator} {
 		if it := s.Items[id]; !it.Cancelled || it.Hold != nil {
 			t.Fatalf("cancelled %s: %+v", id, it)
 		}
 	}
 	var rows []struct{ ID, State string }
-	if err := json.Unmarshal([]byte(c.expect(0, x.repo, "story", "list", "--state", "cancelled", "--json")), &rows); err != nil || len(rows) != 2 {
+	if err := json.Unmarshal([]byte(c.expect(0, x.repo, "story", "list", "--state", "cancelled", "--json")), &rows); err != nil || len(rows) != 3 {
 		t.Fatalf("story list --state cancelled: %+v %v", rows, err)
 	}
 	claims := claimsOf(s, obsolete)
@@ -194,9 +209,7 @@ func TestAC1AC2AC3OrchestratorCancelsADuplicateLandedOnMain(t *testing.T) {
 		run(2, "story", "cancel", duplicate, "--why", "landed", "--landed-at", onMain, "--superseded-by", plain)
 	})
 	unchanged("AC3", func() {
-		if out := run(2, "story", "cancel", plain, "--why", "not wanted"); !strings.Contains(out, "role owner") {
-			t.Fatalf("AC3 refusal: %s", out)
-		}
+		run(2, "story", "cancel", plain, "--why", "  ")
 	})
 	if s := snapshotOf(t, x.project); s.Items[duplicate].Cancelled || s.Items[plain].Cancelled {
 		t.Fatal("a refused cancel cancelled a story")
@@ -224,5 +237,11 @@ func TestAC1AC2AC3OrchestratorCancelsADuplicateLandedOnMain(t *testing.T) {
 	}
 	if s.Items[plain].Cancelled {
 		t.Fatal("AC1 cancelled the other story")
+	}
+	if out := run(0, "story", "cancel", plain, "--why", "not wanted"); !strings.Contains(out, plain+" cancelled") {
+		t.Fatalf("orchestrator cancel without --landed-at: %s", out)
+	}
+	if !snapshotOf(t, x.project).Items[plain].Cancelled {
+		t.Fatal("the orchestrator's cancel left the story active")
 	}
 }

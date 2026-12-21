@@ -18,7 +18,7 @@ import (
 
 const (
 	storyCloseUse  = "usage: satelle story close ID --landed REV --why REASON (the owner, for a parked or waiting story whose work reached its member's main outside the factory)"
-	storyCancelUse = "usage: satelle story cancel ID --why REASON [--superseded-by OTHER | --landed-at COMMIT] (an orchestrator with --superseded-by or --landed-at, else the owner)"
+	storyCancelUse = "usage: satelle story cancel ID --why REASON [--superseded-by OTHER | --landed-at COMMIT] (role orchestrator, or a person with role operator or owner)"
 )
 
 // storyFlags parses ID followed by the named string flags. A missing or

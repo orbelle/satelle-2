@@ -108,11 +108,11 @@ func copyRelease(t *testing.T, from string) string {
 }
 
 func TestSto_90526904AC1AC2AC3TheReleaseRecordIsTheOneReleaseDeployReads(t *testing.T) {
-	x := newReleaseHost(t)
+	x := newTrainHost(t)
 	if r := x.run("build"); r.code != 0 {
 		t.Fatalf("AC1: build failed: %s %s", r.stdout, r.stderr)
 	}
-	images := filepath.Join(x.dir, "images")
+	images := x.dir
 	if _, err := os.Stat(filepath.Join(images, "satelle-2-release.json")); !os.IsNotExist(err) {
 		t.Errorf("AC1: build still writes satelle-2-release.json (%v)", err)
 	}
@@ -140,14 +140,6 @@ func TestSto_90526904AC1AC2AC3TheReleaseRecordIsTheOneReleaseDeployReads(t *test
 		if got := fileSHA256(t, filepath.Join(images, archive)); img["sha256"] != got {
 			t.Errorf("AC1: release.json gives %s the sha256 %v, the archive has %s", archive, img["sha256"], got)
 		}
-	}
-
-	x.resetCalls()
-	if r := x.run("publish"); r.code != 0 {
-		t.Fatalf("AC1: publish failed: %s %s", r.stdout, r.stderr)
-	}
-	if calls := x.calls(); len(calls) != 1 || !strings.Contains(string(readBytes(t, x.log)), " "+filepath.Join(images, "release.json")) {
-		t.Errorf("AC1: publish does not attach release.json: %q", calls)
 	}
 
 	infra := newInfraHost(t)

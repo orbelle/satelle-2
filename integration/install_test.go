@@ -669,25 +669,20 @@ func claudeShim(t *testing.T, repo, event string) string {
 
 func TestReleaseWorkflow(t *testing.T) {
 	root := repoRoot(t)
-	build := string(readBytes(t, filepath.Join(root, "scripts", "release", "build.sh")))
-	publish := string(readBytes(t, filepath.Join(root, "scripts", "release", "publish.sh")))
-	for _, want := range []string{
-		`git -C "$ROOT" merge-base --is-ancestor "$COMMIT" "$MAIN"`,
-		`go run ./cmd/dist -release -main "$MAIN" -out "$DIR/assets"`,
-		"sha256sum -c SHA256SUMS",
-	} {
-		if !strings.Contains(build, want) {
-			t.Errorf("AC1 (sto_0eb1b1ae): scripts/release/build.sh lacks %q", want)
-		}
+	lib := string(readBytes(t, filepath.Join(root, "scripts", "release", "lib.sh")))
+	cli := string(readBytes(t, filepath.Join(root, ".github", "workflows", "cli-release.yml")))
+	if want := `git -C "$ROOT" merge-base --is-ancestor "$COMMIT" "$MAIN"`; !strings.Contains(lib, want) {
+		t.Errorf("AC1 (sto_0eb1b1ae): scripts/release/lib.sh lacks %q", want)
 	}
 	for _, want := range []string{
-		`gh release create "$TAG" --target "$COMMIT" "$mark"`,
-		"mark=--latest=false",
-		`"$DIR"/assets/*`,
+		"go run ./cmd/dist -release -main refs/remotes/origin/main -out dist-release",
+		"sha256sum -c SHA256SUMS",
+		`gh release create "$GITHUB_REF_NAME" --verify-tag`,
+		"dist-release/*",
 		"releases/latest/download/install.sh | sh",
 	} {
-		if !strings.Contains(publish, want) {
-			t.Errorf("AC1 (sto_0eb1b1ae): scripts/release/publish.sh lacks %q", want)
+		if !strings.Contains(cli, want) {
+			t.Errorf("AC2 (sto_6eb5ac00): .github/workflows/cli-release.yml lacks %q", want)
 		}
 	}
 	entries, err := os.ReadDir(filepath.Join(root, ".github", "workflows"))
@@ -695,8 +690,11 @@ func TestReleaseWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
+		if e.Name() == "cli-release.yml" {
+			continue
+		}
 		if other := string(readBytes(t, filepath.Join(root, ".github", "workflows", e.Name()))); strings.Contains(other, "gh release") || strings.Contains(other, "contents: write") {
-			t.Errorf("AC4 (sto_0eb1b1ae): .github/workflows/%s publishes; scripts/release/publish.sh does", e.Name())
+			t.Errorf("AC2 (sto_6eb5ac00): .github/workflows/%s publishes; only cli-release.yml does", e.Name())
 		}
 	}
 }
