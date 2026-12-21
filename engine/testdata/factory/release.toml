@@ -1,0 +1,59 @@
+name = "release"
+start = "merge"
+stuck = "blocked"
+
+[steps.merge]
+command = "merge-candidate"
+pass = "integration-tests"
+fail = "blocked"
+
+[steps.integration-tests]
+gates = ["integration"]
+pass = "land"
+fail = "find-cause"
+
+[steps.find-cause]
+command = "find-cause"
+pass = "merge"
+fail = "blocked"
+
+[steps.land]
+needs = ["integration"]
+command = "land"
+pass = "publish-cli"
+fail = "merge"
+
+[steps.publish-cli]
+command = "publish-cli"
+pass = "deploy"
+fail = "blocked"
+
+[steps.deploy]
+command = "deploy"
+gates = ["healthy"]
+pass = "done"
+fail = "blocked"
+
+[steps.done]
+end = true
+carried = "pass"
+
+[steps.blocked]
+park = true
+
+[steps.cancelled]
+end = true
+carried = "queue"
+
+[[route]]
+from = ["*"]
+to = "blocked"
+
+[[route]]
+from = ["blocked"]
+to = "@prior"
+
+[[route]]
+from = ["*", "blocked"]
+to = "cancelled"
+by = ["owner", "orchestrator"]

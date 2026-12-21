@@ -1,0 +1,79 @@
+[gates.story-shape]
+command = "story-shape"
+
+[gates.plan-review]
+review = "plan-review"
+agents = ["reviewer"]
+
+[gates.cancel-review]
+review = "cancel-review"
+agents = ["reviewer"]
+
+[gates.scope]
+command = "scope"
+
+[gates.vet]
+command = "vet"
+
+[gates.unit]
+command = "test"
+
+[gates.review]
+review = "code-review"
+agents = ["reviewer"]
+other_family = true
+
+[gates.security]
+review = "security-review"
+agents = ["reviewer"]
+when = { tag = "risk:high" }
+
+[gates.owner]
+person = "owner"
+when = { tag = "risk:high" }
+
+[gates.integration]
+command = "integration"
+
+[gates.healthy]
+command = "healthy"
+
+[gates.facts]
+review = "fact-check"
+agents = ["reviewer"]
+
+[gates.editor]
+person = "editor"
+
+[gates.legal]
+ask = "legal-ask"
+answer = "legal-answer"
+limit = "5d"
+
+[gates.validate]
+command = "validate"
+
+[queues.release]
+workflow = "release"
+start = "auto"
+min = 1
+max = 5
+wait = "15m"
+at_once = 1
+
+[workflows]
+default = "delivery"
+
+[[workflows.rule]]
+category = "substrate"
+workflow = "substrate"
+
+[depends]
+tag = "after"
+met_by = ["done"]
+
+[[groups]]
+name = "Build"
+steps = ["code", "unit-tests"]
+busy = 4
+over = 8

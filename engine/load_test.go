@@ -1,0 +1,146 @@
+package engine
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+const factoryDir = "testdata/factory"
+
+func loaded(t *testing.T, dir string) *Set {
+	t.Helper()
+	set, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return set
+}
+
+func edited(t *testing.T, changes ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if len(changes)%3 != 0 {
+		t.Fatal("a change is a file, the old text and the new")
+	}
+	entries, err := os.ReadDir(factoryDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(factoryDir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(data)
+		for i := 0; i < len(changes); i += 3 {
+			if changes[i] == e.Name() {
+				if !strings.Contains(text, changes[i+1]) {
+					t.Fatalf("%s does not contain %q", e.Name(), changes[i+1])
+				}
+				text = strings.Replace(text, changes[i+1], changes[i+2], 1)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, e.Name()), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestLoadReadsEveryPartOfTheFourWorkflows(t *testing.T) {
+	set := loaded(t, factoryDir)
+	if len(set.Workflows) != 4 || len(set.Gates) != 15 || len(set.Queues) != 1 || len(set.Groups) != 1 {
+		t.Fatalf("%d workflows, %d gates, %d queues, %d groups", len(set.Workflows), len(set.Gates), len(set.Queues), len(set.Groups))
+	}
+	code := set.Workflows["delivery"].Steps["code"]
+	if !reflect.DeepEqual(code.Gates, [][]string{{"scope", "vet"}}) || code.Agent != "coder" || code.Hold.Rounds != 3 || code.Hold.To != "blocked" {
+		t.Fatalf("code: %+v", code)
+	}
+	if got := set.Workflows["delivery"].Steps["approval"].Gates; !reflect.DeepEqual(got, [][]string{{"review"}, {"security"}, {"owner"}}) {
+		t.Fatalf("approval: %v", got)
+	}
+	routes := set.Workflows["delivery"].Routes
+	if len(routes) != 3 || !reflect.DeepEqual(routes[2].By, []string{"owner", "orchestrator"}) || !reflect.DeepEqual(routes[2].Gates, [][]string{{"cancel-review"}}) {
+		t.Fatalf("routes: %+v", routes)
+	}
+	if !set.Gates["review"].OtherFamily || set.Gates["legal"].Limit.String() != "120h0m0s" || set.Gates["owner"].When.Tag != "risk:high" {
+		t.Fatalf("gates: %+v", set.Gates)
+	}
+	if q := set.Queues["release"]; q.AtOnce != 1 || q.Max != 5 || q.Wait.String() != "15m0s" {
+		t.Fatalf("queue: %+v", q)
+	}
+	if set.Choose("bug", nil) != "delivery" || set.Choose("substrate", nil) != "substrate" {
+		t.Fatal("the rules do not choose the workflow")
+	}
+	if set.Depends.Tag != "after" || !reflect.DeepEqual(set.Depends.MetBy, []string{"done"}) {
+		t.Fatalf("depends: %+v", set.Depends)
+	}
+}
+
+func TestLoadRefusesWhatItDoesNotKnow(t *testing.T) {
+	for _, c := range []struct{ file, old, new, want string }{
+		{"delivery.toml", "[steps.code]\n", "[steps.code]\ncolour = 1\n", "steps.code.colour"},
+		{"factory.toml", "at_once = 1", "at_least = 1", "queues.release.at_least"},
+		{"delivery.toml", "rounds = 3, to", "rounds = 3, sound = 1, to", "sound on line 14"},
+		{"delivery.toml", `by = ["owner"`, `per = ["owner"`, "route.per"},
+		{"delivery.toml", `name = "delivery"`, "", "gives it no name"},
+		{"article.toml", `name = "article"`, `name = "delivery"`, "workflow delivery is already written in article.toml"},
+		{"factory.toml", `limit = "5d"`, `limit = "soon"`, "not a length of time"},
+		{"delivery.toml", `["story-shape"]`, `[7]`, "neither a name nor a list of names"},
+	} {
+		_, err := Load(edited(t, c.file, c.old, c.new))
+		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), ".toml") {
+			t.Errorf("%s with %q: %v, want %q", c.file, c.new, err, c.want)
+		}
+	}
+}
+
+func TestCheckPassesTheFourWorkflowsWithNothingToReport(t *testing.T) {
+	notes, err := Check(loaded(t, factoryDir))
+	if err != nil || len(notes) != 0 {
+		t.Fatalf("notes %v, err %v", notes, err)
+	}
+}
+
+func TestCheckRefusesWhatCannotRun(t *testing.T) {
+	for _, c := range []struct{ file, old, new, want string }{
+		{"delivery.toml", `pass = "plan"`, `pass = "nowhere"`, `pass names "nowhere"`},
+		{"delivery.toml", `to = "blocked" }`, `to = "nowhere" }`, `hold names "nowhere"`},
+		{"delivery.toml", `gates = ["unit"]`, `gates = ["units"]`, `names gate "units"`},
+		{"delivery.toml", `needs = ["unit", "review"]`, `needs = ["reviews"]`, `names gate "reviews"`},
+		{"delivery.toml", `queue = "release"`, `queue = "ship"`, `queue "ship" does not exist`},
+		{"delivery.toml", `start = "backlog"`, `start = "front"`, `starts at "front"`},
+		{"delivery.toml", `from = ["blocked"]`, `from = ["code"]`, "only for a route from a parked step"},
+		{"delivery.toml", `from = ["blocked"]`, `from = ["done"]`, "nothing leaves an end"},
+		{"delivery.toml", "park = true", "park = true\ngates = [\"unit\"]", "would never run"},
+		{"delivery.toml", `command = "pr"`, "command = \"pr\"\nagent = \"coder\"", "more than one of"},
+		{"release.toml", "end = true\ncarried = \"queue\"", "end = true", "does not say what becomes of the items carried"},
+		{"release.toml", `carried = "queue"`, `carried = "lost"`, `carried is "lost"`},
+		{"factory.toml", `workflow = "release"`, `workflow = "ship"`, `workflow "ship" does not exist`},
+		{"factory.toml", `agents = ["reviewer"]`, `agents = ["reviewer", "second"]`, "does not say how they combine"},
+		{"factory.toml", `met_by = ["done"]`, `met_by = ["code"]`, "not an end of any workflow"},
+		{"factory.toml", `default = "delivery"`, `default = "none"`, `names workflow "none"`},
+		{"factory.toml", `steps = ["code"`, `steps = ["cod"`, `names step "cod"`},
+		{"factory.toml", "start = \"auto\"\n", "", "does not say how it starts"},
+	} {
+		_, err := Check(loaded(t, edited(t, c.file, c.old, c.new)))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s with %q: %v, want %q", c.file, c.new, err, c.want)
+		}
+	}
+}
+
+func TestCheckReportsMattersOfJudgementAndDoesNotRefuseThem(t *testing.T) {
+	for _, c := range []struct{ file, old, new, want string }{
+		{"article.toml", "[steps.done]", "[steps.spare]\ncommand = \"publish\"\npass = \"done\"\n\n[steps.done]", "nothing reaches step spare"},
+		{"article.toml", "gates = [\"facts\"]\npass = \"sign-off\"", `pass = "done"`, "at step draft reaches done with no gate"},
+	} {
+		notes, err := Check(loaded(t, edited(t, c.file, c.old, c.new)))
+		if err != nil || !strings.Contains(strings.Join(notes, "\n"), c.want) {
+			t.Errorf("notes %v, err %v, want %q", notes, err, c.want)
+		}
+	}
+}

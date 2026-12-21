@@ -1,0 +1,69 @@
+name = "delivery"
+start = "backlog"
+stuck = "blocked"
+
+[steps.backlog]
+gates = ["story-shape"]
+pass = "plan"
+
+[steps.plan]
+agent = "planner"
+skill = "plan"
+gates = ["plan-review"]
+pass = "code"
+fail = "plan"
+hold = { rounds = 3, to = "blocked" }
+
+[steps.code]
+agent = "coder"
+skill = "coder"
+writes = ["**"]
+commands = ["build", "vet", "test"]
+gates = [["scope", "vet"]]
+pass = "unit-tests"
+fail = "code"
+hold = { rounds = 3, to = "blocked" }
+
+[steps.unit-tests]
+gates = ["unit"]
+pass = "pr"
+fail = "code"
+
+[steps.pr]
+command = "pr"
+pass = "approval"
+fail = "code"
+
+[steps.approval]
+gates = ["review", "security", "owner"]
+pass = "approved"
+fail = "code"
+
+[steps.approved]
+needs = ["unit", "review"]
+queue = "release"
+pass = "done"
+fail = "code"
+
+[steps.done]
+end = true
+
+[steps.blocked]
+park = true
+
+[steps.cancelled]
+end = true
+
+[[route]]
+from = ["*"]
+to = "blocked"
+
+[[route]]
+from = ["blocked"]
+to = "@prior"
+
+[[route]]
+from = ["*", "blocked"]
+to = "cancelled"
+by = ["owner", "orchestrator"]
+gates = ["cancel-review"]

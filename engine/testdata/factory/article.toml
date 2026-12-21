@@ -1,0 +1,30 @@
+name = "article"
+start = "draft"
+
+[steps.draft]
+agent = "writer"
+skill = "write-article"
+writes = ["attachments"]
+gates = ["facts"]
+pass = "sign-off"
+fail = "draft"
+
+[steps.sign-off]
+gates = ["editor", "legal"]
+pass = "publish"
+fail = "draft"
+
+[steps.publish]
+needs = ["editor", "legal"]
+command = "publish"
+pass = "done"
+
+[steps.done]
+end = true
+
+[steps.dropped]
+end = true
+
+[[route]]
+from = ["*"]
+to = "dropped"
