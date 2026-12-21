@@ -12,12 +12,10 @@ import (
 	"github.com/orbelle/satelle/v2/policy"
 )
 
-const RoleEnv, OrchestratorRole, OrchestratorRevisionEnv = "SATELLE_ROLE", "orchestrator", "SATELLE_ORCHESTRATOR_REVISION"
-
 func OrchestratorBrief(p *policy.Policy, control, harness string) string {
 	h, _ := kernel.LookupHarness(harness)
 	var b strings.Builder
-	b.WriteString(OrchestratorSession{Harness: harness, Revision: p.Revision}.Context())
+	fmt.Fprintf(&b, "This session is an orchestrator of the factory on harness %s under applied revision %s: it raises and routes work, launches and supervises agent sessions and the driver, and never performs a station's work itself.", harness, short(p.Revision))
 	if role := strings.TrimSpace(p.Orchestrator.Role); role != "" {
 		b.WriteString("\n\n" + role)
 	}

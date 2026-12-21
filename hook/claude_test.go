@@ -2,6 +2,7 @@ package hook
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -67,6 +68,15 @@ func write(t *testing.T, path, text string) {
 	}
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func (r *repo) signIn(person string) {
+	r.env.SignedIn = func(*replica.Store) (string, error) {
+		if person == "" {
+			return "", errors.New("no person is mapped to this machine's user")
+		}
+		return person, nil
 	}
 }
 
@@ -624,8 +634,9 @@ func TestParallelStopAndSessionEndKeepOneRecord(t *testing.T) {
 	}
 }
 
-func TestAC3SessionRecordNamesItsAgentPrincipal(t *testing.T) {
+func TestAC3AC4SessionRecordNamesTheOrchestratorTheSignedInPersonAuthorised(t *testing.T) {
 	r := newRepo(t)
+	r.apply()
 	f, err := factory.Open(filepath.Join(r.project, "runtime"))
 	if err != nil {
 		t.Fatal(err)
@@ -633,26 +644,36 @@ func TestAC3SessionRecordNamesItsAgentPrincipal(t *testing.T) {
 	if err := f.AddPrincipal("bob", "orc", kernel.Principal{Roles: []string{factory.OrchestratorRole}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct{ principal, session, want string }{
-		{"", "s-none", "No agent principal is declared for this session (SATELLE_PRINCIPAL)"},
-		{"bob", "s-person", "SATELLE_PRINCIPAL names \"bob\", which is not a declared agent principal"},
-		{"orc", "s-orc", "acts as agent principal orc (roles orchestrator)"},
+	if err := f.AddPrincipal("bob", "dev", kernel.Principal{Person: true, Roles: []string{"intake"}}); err != nil {
+		t.Fatal(err)
+	}
+	vars := map[string]string{"SATELLE_PRINCIPAL": "orc", "SATELLE_ROLE": "orchestrator"}
+	r.env.Getenv = func(k string) string { return vars[k] }
+	for _, c := range []struct{ signedIn, session, want, record string }{
+		{"", "s-none", "No person with role owner or operator is signed in on this machine (no person is mapped), so this session's orchestrator commands are refused", ""},
+		{"dev", "s-dev", "No person with role owner or operator is signed in on this machine (dev is signed in with neither role), so this session's orchestrator commands are refused and it never acts as the host's person: such a person signs in with satelle login.", ""},
+		{"bob", "s-bob", "Outside a lease this session acts as orchestrator session " + factory.OrchestratorPrincipal("bob", "testhost", "s-bob") + ", authorised by bob", factory.OrchestratorPrincipal("bob", "testhost", "s-bob")},
 	} {
-		r.env.Principal = c.principal
+		r.env.SignedIn = func(*replica.Store) (string, error) {
+			if c.signedIn == "" {
+				return "", errors.New("no person is mapped")
+			}
+			return c.signedIn, nil
+		}
 		text := context(t, r.run("SessionStart", c.session, map[string]any{"source": "startup"}), "SessionStart")
 		if !strings.Contains(text, c.want) {
 			t.Errorf("%s: context lacks %q:\n%s", c.session, c.want, text)
 		}
-		if n := strings.Count(text, "\n"); n > 20 {
-			t.Errorf("%s: context is %d lines", c.session, n)
+		if c.record == "" && strings.Contains(text, "authorised by") {
+			t.Errorf("%s: a session with no operator or owner signed in is named an orchestrator:\n%s", c.session, text)
 		}
 		b, err := os.ReadFile(filepath.Join(r.project, "runtime", "hook", "sessions", c.session+".json"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		var rec struct{ Principal string }
-		if err := json.Unmarshal(b, &rec); err != nil || rec.Principal != c.principal {
-			t.Errorf("%s: session record principal %q (%v)", c.session, rec.Principal, err)
+		if err := json.Unmarshal(b, &rec); err != nil || rec.Principal != c.record {
+			t.Errorf("%s: session record principal %q, want %q (%v)", c.session, rec.Principal, c.record, err)
 		}
 	}
 }

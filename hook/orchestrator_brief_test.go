@@ -67,7 +67,7 @@ func (r *repo) raiseUnconfirmed(title string) string {
 func TestAC1CompactionSendsTheFullOrchestratorBriefANewSessionReceives(t *testing.T) {
 	r := newRepo(t)
 	p := r.applyOrchestrator("The orchestrator of demo keeps the flow moving.", "Raise stories with `satelle story new *`.", "Never edit a member checkout by hand.", 0)
-	r.env.Orchestrator = OrchestratorSession{Harness: "claude", Revision: r.rev}
+	r.signIn("bob")
 	brief := OrchestratorBrief(p, r.root, "claude")
 	startup := r.orchestratorContext("startup")
 	compact := r.orchestratorContext("compact")
@@ -90,7 +90,7 @@ func TestAC1CompactionSendsTheFullOrchestratorBriefANewSessionReceives(t *testin
 func TestAC2TheBriefSaysScratchFilesAreWorkingSpaceAndThePolicyConstitutionAndLedgerDecide(t *testing.T) {
 	r := newRepo(t)
 	p := r.applyOrchestrator("", "Raise stories with `satelle story new *`.", "Never edit a member checkout by hand.", 0)
-	r.env.Orchestrator = OrchestratorSession{Harness: "claude", Revision: r.rev}
+	r.signIn("bob")
 	for name, text := range map[string]string{
 		"claude brief": OrchestratorBrief(p, r.root, "claude"),
 		"grok brief":   OrchestratorBrief(p, r.root, "grok"),
@@ -108,7 +108,7 @@ func TestAC2TheBriefSaysScratchFilesAreWorkingSpaceAndThePolicyConstitutionAndLe
 func TestAC3TheBriefListsHeldOrchestratorActAndDependencyWaitsFromTheLedgerAtThatMoment(t *testing.T) {
 	r := newRepo(t)
 	r.applyOrchestrator("", "Raise stories with `satelle story new *`.", "Never edit a member checkout by hand.", 0)
-	r.env.Orchestrator = OrchestratorSession{Harness: "claude", Revision: r.rev}
+	r.signIn("bob")
 	held := r.lease()
 	f := r.ledger()
 	if ok, err := f.HoldContained(held.Item, held.Epoch, "wrote /etc/x"); err != nil || !ok {
@@ -212,7 +212,7 @@ func TestAC5TheCutNamesTheListsThatHoldEveryStoryTheBriefLists(t *testing.T) {
 func TestAC3WithNothingWaitingTheBriefSaysSo(t *testing.T) {
 	r := newRepo(t)
 	r.applyOrchestrator("", "Raise stories with `satelle story new *`.", "Never edit a member checkout by hand.", 0)
-	r.env.Orchestrator = OrchestratorSession{Harness: "claude", Revision: r.rev}
+	r.signIn("bob")
 	if text := r.orchestratorContext("compact"); !strings.Contains(text, "No story is held, waiting on an orchestrator's act or waiting on a dependency in the ledger at event") {
 		t.Fatalf("an empty list is not stated:\n%s", text)
 	}
@@ -221,8 +221,7 @@ func TestAC3WithNothingWaitingTheBriefSaysSo(t *testing.T) {
 func TestAC4AfterCompactionTheBriefCarriesTheNewlyAppliedRevisionsRoleAllowAndSoftDeny(t *testing.T) {
 	r := newRepo(t)
 	r.applyOrchestrator("Role of the first revision.", "Run `satelle status` from the first revision.", "Never do the first revision's forbidden thing.", 0)
-	first := r.rev
-	r.env.Orchestrator = OrchestratorSession{Harness: "claude", Revision: first}
+	r.signIn("bob")
 	if text := r.orchestratorContext("startup"); !strings.Contains(text, "Role of the first revision.") {
 		t.Fatalf("startup lacks the first role:\n%s", text)
 	}
@@ -232,8 +231,7 @@ func TestAC4AfterCompactionTheBriefCarriesTheNewlyAppliedRevisionsRoleAllowAndSo
 		t.Fatalf("the brief after compaction is not the new revision's:\n%s", text)
 	}
 	for _, want := range []string{"Role of the second revision.", "Run `satelle sync` from the second revision.",
-		"Never do the second revision's forbidden thing.", "applied revision " + r.rev[:12],
-		"started with the orchestrator settings of revision " + first[:12] + "; the policy has since been applied at revision " + r.rev[:12]} {
+		"Never do the second revision's forbidden thing.", "applied revision " + r.rev[:12]} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("the brief after compaction lacks %q:\n%s", want, text)
 		}
@@ -245,7 +243,7 @@ func TestAC5AboveTheContextLimitTheStoryListIsCutFirstAndTheRoleAndRulesAreSentW
 	r := newRepo(t)
 	role, allow, deny := "The orchestrator of demo keeps the flow moving.", "Raise stories with `satelle story new *`.", "Never edit a member checkout by hand."
 	r.applyOrchestrator(role, allow, deny, 1<<20)
-	r.env.Orchestrator = OrchestratorSession{Harness: "claude", Revision: r.rev}
+	r.signIn("bob")
 	var ids []string
 	for i := range 30 {
 		ids = append(ids, r.raiseUnconfirmed(fmt.Sprintf("story %d", i)))
@@ -259,7 +257,6 @@ func TestAC5AboveTheContextLimitTheStoryListIsCutFirstAndTheRoleAndRulesAreSentW
 	}
 	limit := len(whole) - 400
 	p := r.applyOrchestrator(role, allow, deny, limit)
-	r.env.Orchestrator.Revision = r.rev
 	text := r.orchestratorContext("compact")
 	if len(text) > limit {
 		t.Fatalf("the context is %d bytes, above the %d byte limit:\n%s", len(text), limit, text)

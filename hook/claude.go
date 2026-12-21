@@ -123,30 +123,15 @@ type Env struct {
 	// Probe is the nonce of a doctor --agents --live probe (SATELLE_PROBE):
 	// the hook records the session it saw (runtime/probes/NONCE.json) and
 	// does nothing else: it binds no lease and records no event.
-	Probe        string
-	Principal    string
-	Member       string
-	Item         string
-	Budget       time.Duration
-	Orchestrator OrchestratorSession
-	Getenv       func(string) string
-	Binary       string
-	Version      string
-	Harness      string
-}
-
-type OrchestratorSession struct {
-	Harness, Revision string
-}
-
-func (o OrchestratorSession) Active() bool { return o.Harness != "" }
-
-func (o OrchestratorSession) Context() string {
-	rev := o.Revision
-	if rev == "" {
-		rev = "unknown"
-	}
-	return fmt.Sprintf("This session is the factory's orchestrator, started by satelle orchestrate on harness %s with the orchestrator settings of applied revision %s: it raises and routes work, launches and supervises agent sessions and the driver, and never performs a station's work itself.", o.Harness, short(rev))
+	Probe    string
+	Member   string
+	Item     string
+	Budget   time.Duration
+	SignedIn func(*replica.Store) (string, error)
+	Getenv   func(string) string
+	Binary   string
+	Version  string
+	Harness  string
 }
 
 // Launch is a launched session's identity.
@@ -257,13 +242,14 @@ func openLedger(e Env, session string) (*replica.Store, error) {
 
 type handler struct {
 	Env
-	in           Input
-	f            *replica.Store
-	b            Bound
-	herdrDone    bool
-	herdrSession Herdr
-	scratchDone  bool
-	scratchDir   string
+	in                  Input
+	f                   *replica.Store
+	b                   Bound
+	orchestratorDone    bool
+	orchestratorSession SignedInOrchestrator
+	signInMissing       string
+	scratchDone         bool
+	scratchDir          string
 }
 
 func output(event, context string) ([]byte, error) {
@@ -357,7 +343,7 @@ func (h *handler) open() (*session, error) {
 		return s, err
 	}
 	s = &session{Harness: "claude", Session: h.in.SessionID, Host: h.Host, Cwd: h.in.Cwd, Source: h.in.Source,
-		Start: h.stamp(), StartHEAD: h.git("rev-parse", "HEAD"), LastEvent: h.stamp(), Principal: h.Principal}
+		Start: h.stamp(), StartHEAD: h.git("rev-parse", "HEAD"), LastEvent: h.stamp()}
 	return s, nil
 }
 
@@ -596,11 +582,7 @@ func (h *handler) sessionStart() ([]byte, error) {
 	if err := h.exportWithheld(pol); err != nil {
 		h.gap("the withheld credentials were not exported: " + oneLine(err))
 	}
-	if h.herdrSession.Principal != "" {
-		if err := h.exportHerdr(h.herdrSession); err != nil {
-			h.gap("the orchestrator environment was not exported: " + oneLine(err))
-		}
-	}
+	s.Principal = h.orchestratorSession.Principal
 	s.ContextSent, s.LastEvent = true, h.stamp()
 	if err := h.save(s); err != nil {
 		return nil, err
@@ -657,11 +639,13 @@ func (h *handler) context(full bool) string {
 		default:
 			line("Satelle governs this repository (%s) under applied policy revision %s, in observe mode: hooks record what they would refuse (would_refuse events) and refuse nothing yet.", name, short(pol.rev))
 		}
-		if z, ok := h.herdr(pol, state); ok {
-			b.WriteString(z.Brief(h.Getenv(ClaudeEnvFileEnv) != ""))
-			line("%s", ScratchAuthority)
-		} else if h.Orchestrator.Active() {
-			b.WriteString(h.orchestratorBrief(pol))
+		if z, ok := h.orchestrator(pol, state); ok {
+			b.WriteString(z.Brief())
+			if z.Terminal != "" {
+				line("%s", ScratchAuthority)
+			} else {
+				b.WriteString(OrchestratorBrief(pol.p, h.control(), firstNonEmpty(h.Harness, "claude")))
+			}
 		}
 		if dir := h.scratch(); dir != "" {
 			line("%s", ScratchLine(dir))
@@ -708,10 +692,7 @@ func (h *handler) context(full bool) string {
 			line("The lease on this worktree (story %s) has lapsed or been fenced, so this session holds no lease until the story is claimed again.", b.Leased)
 		default:
 			line("This session is bound to no story: no live lease covers this checkout (satelle open ITEM starts one in a story worktree).")
-			if z, ok := h.herdr(pol, state); ok {
-				h.Principal = z.Principal
-			}
-			line("%s", h.principalLine(state))
+			line("%s", h.principalLine(pol, state))
 		}
 	}
 	if full {
@@ -726,21 +707,6 @@ func (h *handler) context(full bool) string {
 		b.WriteString(principles)
 	}
 	return b.String()
-}
-
-func (h *handler) orchestratorBrief(pol applied) string {
-	if pol.p == nil {
-		return h.Orchestrator.Context() + "\n"
-	}
-	text := OrchestratorBrief(pol.p, h.control(), h.Orchestrator.Harness)
-	if from := h.Orchestrator.Revision; from != "" && !sameRevision(from, pol.rev) {
-		text += fmt.Sprintf("\nThis session was started with the orchestrator settings of revision %s; the policy has since been applied at revision %s, whose role and rules are the ones above. The harness's own permission rules stay those of revision %s until the orchestrator is started again with satelle orchestrate.\n", short(from), short(pol.rev), short(from))
-	}
-	return text
-}
-
-func sameRevision(a, b string) bool {
-	return a != "" && b != "" && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a))
 }
 
 func (h *handler) waiting(pol applied, state *factory.State, used int) string {
@@ -776,15 +742,18 @@ func readsCheckout(p *policy.Policy, it *factory.Item) bool {
 	return ok && st.PresentsRecords()
 }
 
-func (h *handler) principalLine(state *factory.State) string {
-	p, declared := state.Authority[h.Principal]
-	switch {
-	case h.Principal == "":
-		return "No agent principal is declared for this session (SATELLE_PRINCIPAL): guarded commands are refused here, never run as the host's person; satelle help commands names each one's least role."
-	case !declared || p.Person:
-		return fmt.Sprintf("SATELLE_PRINCIPAL names %q, which is not a declared agent principal: guarded commands are refused here until a person declares it from their own terminal (satelle principal add %s --kind agent --roles orchestrator; an agent session cannot).", h.Principal, h.Principal)
+func (h *handler) principalLine(pol applied, state *factory.State) string {
+	if z, ok := h.orchestrator(pol, state); ok {
+		return fmt.Sprintf("Outside a lease this session acts as orchestrator session %s, authorised by %s: the ledger records its commands as that session, never as %s.", z.Principal, z.Person, z.Person)
 	}
-	return fmt.Sprintf("Outside a lease this session acts as agent principal %s (roles %s): the ledger records its commands as %s.", h.Principal, strings.Join(p.Roles, ", "), h.Principal)
+	if h.leased() {
+		return "This session runs under a station's launch, and no live lease covers it here: its guarded commands are refused, never run as the host's person; satelle help commands names each one's least role."
+	}
+	why := ""
+	if h.signInMissing != "" {
+		why = " (" + h.signInMissing + ")"
+	}
+	return fmt.Sprintf("No person with role %s is signed in on this machine%s, so this session's orchestrator commands are refused and it never acts as the host's person: such a person signs in with satelle login.", strings.Join(factory.OrchestratorSignInRoles, " or "), why)
 }
 
 const constitutionBudget = 3 * time.Second

@@ -147,7 +147,8 @@ The 8-second bound uses "timeout -k 1 8" and applies only where the timeout util
 is unbounded until the harness's own 10-second limit. satelle install says which
 binary the hooks will run, and satelle install --harness claude --binary /abs/path/satelle pins one in
 .satelle/runtime/hook-binary (machine-local, ignored by Git). SATELLE_BIN in the session's environment overrides
-PATH; a pin wins over both.
+PATH; a pin wins over both. satelle doctor names a SATELLE_BIN, in the environment or a settings file, older than the
+satelle the hooks run, with both versions and the repair.
 
 PERMISSIONS. install derives permissions.allow from the named commands of the stations of every workflow, looked up
 from every member that declares the full command set of the workflow (its runners): the member a story is
@@ -160,9 +161,11 @@ apply refuse it until a process story runs satelle install --harness claude and 
 
 ORCHESTRATOR SESSIONS. A factory always has an orchestrator, and Satelle writes no orchestrator settings: install and
 policy apply write none, and there is no satelle orchestrate. An interactive agent session (CLAUDECODE, GEMINI_CLI,
-GROK_SESSION_ID or AI_AGENT set) outside every item lease (no SATELLE_ITEM, SATELLE_EPOCH, SATELLE_AGENT,
-SATELLE_RECOVERY or SATELLE_PRINCIPAL) on a machine where a person with role operator or owner is signed in runs each
-guarded command as an orchestrator session. Its first guarded command asks the hub, with the person's sign-in, to open
+GROK_SESSION_ID or AI_AGENT set) outside every item lease (no SATELLE_ITEM, SATELLE_EPOCH, SATELLE_AGENT or
+SATELLE_RECOVERY) on a machine where a person with role operator or owner is signed in runs each guarded command as an
+orchestrator session, whatever SATELLE_PRINCIPAL or SATELLE_ROLE its environment holds: no environment variable,
+launcher or settings file makes a session an orchestrator. With no such person signed in, its orchestrator commands are
+refused, naming the sign-in repair (satelle login). Its first guarded command asks the hub, with the person's sign-in, to open
 one (orchestrator.open): the hub names it orchestrator:PERSON:DIGEST, DIGEST drawn from the host and the harness
 session id (CLAUDE_CODE_SESSION_ID, GEMINI_SESSION_ID, GROK_SESSION_ID or SATELLE_SESSION), gives it role orchestrator
 while it is live, and issues a session-bound credential the CLI keeps at runtime/orchestrator/sessions/NAME (mode
@@ -181,23 +184,25 @@ orchestrator headless in the control checkout with SATELLE_ORCHESTRATOR and SATE
 story while it holds the role. When a person-signed-in session becomes live the hub ends the allocation
 (orchestrator.release); the worker stops and closes its orchestrator session and works stories again.
 
-HERDR. A Claude session started in a herdr terminal (HC_TERMINAL_ID set) in the control checkout, outside every lease,
-is the factory's orchestrator, and so is every herdr sub-agent it starts there. Its
-principal is SATELLE_PRINCIPAL when that principal is an agent with role orchestrator, else [orchestrator] principal,
-else the first such principal by name. With SATELLE_ROLE=orchestrator its SessionStart context is the orchestrator
-brief, rebuilt from the applied policy and the ledger at every SessionStart, compaction included: [orchestrator] role,
-the facts of its environment, the scratch rule (files the session keeps for itself are working space and never
-authority), its allow and soft_deny prose, the never-list, and each story held, waiting on an orchestrator's act or
-on a dependency; past [hooks.claude] context_limit_bytes the story list is cut first and the cut names satelle story
-list --state held, --state waiting, --state unconfirmed and --state queued.
-SessionStart writes SATELLE_ROLE, SATELLE_PRINCIPAL, SATELLE_ORCHESTRATOR_REVISION and, on a joined checkout whose hub
-credential is another principal's, SATELLE_TOKEN_FILE (runtime/credentials/principal-NAME) to CLAUDE_ENV_FILE; without
-CLAUDE_ENV_FILE the brief names that exact prefix for each satelle command. Its allow list is generated from the
-applied policy at each session start: the orchestrator's commands above, every command whose least role is
-orchestrator, the release workflow's steps, host upkeep of the programs agents, gates and members declare, and for
-each other joined host hc send to its terminal named after the principal and hc exec --on it. PreToolUse allows a
-simple command on the list, read as the shell reads it; hc exec --on a joined host is allowed only when its inner
-command is. A command whose least role is a person (owner) is never allowed and is named for the owner to run.
+SESSION START. SessionStart decides the orchestrator from who is signed in, never from the environment: a session in
+the control checkout outside every item lease, on a machine where a person with role operator or owner is signed in (the
+checkout's hub sign-in, or on a local ledger the person mapped to the OS user), is named an orchestrator authorised by
+that person, whose first guarded command opens its hub-issued orchestrator session; it is asked for no orchestrator
+token. Its context is the orchestrator brief, rebuilt from the applied policy and the ledger at every SessionStart,
+compaction included: [orchestrator] role, the facts of its environment, the scratch rule (files the session keeps for
+itself are working space and never authority), its allow and soft_deny prose, the never-list, and each story held,
+waiting on an orchestrator's act or on a dependency; past [hooks.claude] context_limit_bytes the story list is cut
+first and the cut names satelle story list --state held, --state waiting, --state unconfirmed and --state queued.
+SessionStart writes no SATELLE_ROLE, SATELLE_PRINCIPAL or SATELLE_ORCHESTRATOR_REVISION export and no shell script for
+the orchestrator, so the role carries to every platform.
+
+HERDR. A signed-in orchestrator session started in a herdr terminal (HC_TERMINAL_ID set), and every herdr sub-agent it
+starts there, also gets an allow list generated from the applied policy at each session start: the orchestrator's
+commands above, every command whose least role is orchestrator, the release workflow's steps, host upkeep of the
+programs agents, gates and members declare, and for each other joined host hc send to its terminal named after the
+[orchestrator] principal (else the first agent with role orchestrator) and hc exec --on it. PreToolUse allows a simple
+command on the list, read as the shell reads it; hc exec --on a joined host is allowed only when its inner command is.
+A command whose least role is a person (owner) is never allowed and is named for the owner to run.
 [orchestrator] least_roles raises a guarded command's least role (intake, orchestrator, owner), never lowers it.
 
 AGY AND GROK. install and policy apply write no files for agy or grok. install and doctor name, per required harness

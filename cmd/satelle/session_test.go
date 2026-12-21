@@ -38,6 +38,19 @@ func orchestratedRepo(t *testing.T) (*factory.Factory, string, globals) {
 	return f, repo, globals{dir: f.Dir}
 }
 
+func signedInOrchestrator(t *testing.T, f *factory.Factory, session string) string {
+	t.Helper()
+	owner, err := localOwner()
+	if err != nil {
+		t.Skip("no OS user:", err)
+	}
+	if err := f.AddPrincipal("bob", owner.Name, kernel.Principal{Person: true, Roles: []string{factory.OperatorRole}, OSUser: owner.OSUser}); err != nil {
+		t.Fatal(err)
+	}
+	interactive(t, session)
+	return factory.OrchestratorPrincipal(owner.Name, orchestratorHost(), session)
+}
+
 func lastActor(t *testing.T, f *factory.Factory, op string) string {
 	t.Helper()
 	s, err := f.Snapshot()
@@ -76,10 +89,10 @@ func TestAC3AnAgentSessionWithNoLeaseNeverActsAsTheHostsPerson(t *testing.T) {
 		actor, principal string
 		want             []string
 	}{
-		"no declared principal": {"", "", []string{"CLAUDECODE is set", "no declared principal", principalEnv + "=NAME", "satelle principal add NAME --kind agent --roles orchestrator"}},
-		"the host's person":     {"bob", "", []string{"no declared principal", principalEnv + "=NAME"}},
-		"a person by principal": {"", "bob", []string{"never as person \"bob\""}},
-		"an undeclared agent":   {"", "ghost", []string{"\"ghost\" is not declared", principalEnv + "=NAME"}},
+		"no declared principal": {"", "", []string{"CLAUDECODE is set", "never acts as the host's person", "satelle login"}},
+		"the host's person":     {"bob", "", []string{"CLAUDECODE is set", "never acts as the host's person", "satelle login"}},
+		"a person by principal": {"", "bob", []string{principalEnv + " is set", "never acts as the host's person", "satelle login"}},
+		"an undeclared agent":   {"", "ghost", []string{principalEnv + " is set", "satelle login"}},
 	} {
 		t.Setenv(principalEnv, c.principal)
 		err := parkCommand("park", []string{id, "--why", "hold"}, globals{dir: g.dir, actor: c.actor})
@@ -96,25 +109,26 @@ func TestAC3AnAgentSessionWithNoLeaseNeverActsAsTheHostsPerson(t *testing.T) {
 		t.Fatalf("refusals wrote %d events", after-before)
 	}
 	t.Setenv(principalEnv, "orc")
+	principal := signedInOrchestrator(t, f, "sess-park")
 	if err := parkCommand("park", []string{id, "--why", "hold"}, g); err != nil {
 		t.Fatal(err)
 	}
-	if got := lastActor(t, f, factory.OpPark); got != "orc/agent" {
-		t.Fatalf("park recorded by %s", got)
+	if got := lastActor(t, f, factory.OpPark); got != principal+"/agent" {
+		t.Fatalf("park recorded by %s, not the orchestrator session %s", got, principal)
 	}
 }
 
 func TestAC1OrchestratorRunsTheFlowCommandsThroughTheCLI(t *testing.T) {
 	f, repo, g := orchestratedRepo(t)
-	t.Setenv("CLAUDECODE", "1")
 	t.Setenv(principalEnv, "orc")
+	principal := signedInOrchestrator(t, f, "sess-flow")
 	var ids []string
 	for _, rel := range []string{"stories/a.md", "stories/b.md"} {
 		p, _ := writeStory(t, repo, rel, rel)
 		if err := storyNew(context.Background(), f.Dir, "", "", p, ""); err != nil {
 			t.Fatal(err)
 		}
-		if got := lastActor(t, f, "story.new"); got != "orc/agent" {
+		if got := lastActor(t, f, "story.new"); got != principal+"/agent" {
 			t.Fatalf("story new recorded by %s", got)
 		}
 		s, _ := f.Snapshot()
@@ -123,7 +137,7 @@ func TestAC1OrchestratorRunsTheFlowCommandsThroughTheCLI(t *testing.T) {
 		if _, err := stdout(t, func() error { return storyCommand(context.Background(), []string{"confirm", ids[len(ids)-1]}, g) }); err != nil {
 			t.Fatal(err)
 		}
-		if got := lastActor(t, f, factory.OpStoryConfirm); got != "orc/agent" {
+		if got := lastActor(t, f, factory.OpStoryConfirm); got != principal+"/agent" {
 			t.Fatalf("story confirm recorded by %s", got)
 		}
 	}
@@ -150,7 +164,7 @@ func TestAC1OrchestratorRunsTheFlowCommandsThroughTheCLI(t *testing.T) {
 		if err := step.run(); err != nil {
 			t.Fatalf("%s: %v", step.name, err)
 		}
-		if got := lastActor(t, f, step.op); got != "orc/agent" {
+		if got := lastActor(t, f, step.op); got != principal+"/agent" {
 			t.Fatalf("%s recorded by %s", step.name, got)
 		}
 	}
@@ -160,7 +174,7 @@ func TestAC1OrchestratorRunsTheFlowCommandsThroughTheCLI(t *testing.T) {
 	if err := storyCancel([]string{ids[1], "--why", "not wanted"}, g); err != nil {
 		t.Fatalf("cancel without a successor: %v", err)
 	}
-	if got := lastActor(t, f, factory.OpStoryCancel); got != "orc/agent" {
+	if got := lastActor(t, f, factory.OpStoryCancel); got != principal+"/agent" {
 		t.Fatalf("cancel without a successor recorded by %s", got)
 	}
 }
@@ -212,22 +226,15 @@ func TestAC3AnAgentSessionCannotBorrowAnotherIdentity(t *testing.T) {
 	id := s.Stories()[0].ID
 	t.Setenv("CLAUDECODE", "1")
 	before := sequence(t, f)
-	for name, c := range map[string]struct {
-		actor, principal, item, epoch string
-		want                          string
-	}{
-		"an epoch with no lease":            {"", "", "", "1", "not a live lease"},
-		"an item and epoch nobody holds":    {"", "orc", id, "1", "not a live lease"},
-		"-actor names the host's person":    {"bob", "orc", "", "", "-actor bob is not orc"},
-		"-actor names another orchestrator": {"orc2", "orc", "", "", "-actor orc2 is not orc"},
-		"-actor with no declared principal": {"orc", "", "", "", "no declared principal"},
+	for name, c := range map[string]struct{ principal, item, epoch string }{
+		"an epoch with no lease":         {"", "", "1"},
+		"an item and epoch nobody holds": {"orc", id, "1"},
 	} {
 		t.Setenv(principalEnv, c.principal)
 		t.Setenv("SATELLE_ITEM", c.item)
 		t.Setenv("SATELLE_EPOCH", c.epoch)
-		_, _, err := guardedLedger(g.dir, c.actor)
-		if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: %v, want %q", name, err, c.want)
+		if _, _, err := guardedLedger(g.dir, ""); !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "not a live lease") {
+			t.Errorf("%s: %v, want %q", name, err, "not a live lease")
 		}
 	}
 	t.Setenv("SATELLE_ITEM", "")
@@ -263,6 +270,21 @@ func TestAC3AnAgentSessionCannotBorrowAnotherIdentity(t *testing.T) {
 			t.Errorf("%s in an unleased agent session: %v", name, err)
 		}
 	}
+	if after := sequence(t, f); after != before {
+		t.Fatalf("refusals wrote %d events", after-before)
+	}
+	principal := signedInOrchestrator(t, f, "sess-borrow")
+	for name, c := range map[string]struct{ actor, principal string }{
+		"-actor names the host's person":    {"bob", "orc"},
+		"-actor names another orchestrator": {"orc2", "orc"},
+		"-actor names a declared principal": {"orc", ""},
+	} {
+		t.Setenv(principalEnv, c.principal)
+		want := "-actor " + c.actor + " is not " + principal
+		if _, _, err := guardedLedger(g.dir, c.actor); !errors.Is(err, errRefused) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", name, err, want)
+		}
+	}
 	t.Setenv(principalEnv, "orc")
 	for name, run := range map[string]func() error{
 		"hub invite": func() error {
@@ -280,12 +302,8 @@ func TestAC3AnAgentSessionCannotBorrowAnotherIdentity(t *testing.T) {
 			t.Errorf("AC2: %s by an orchestrator does not name role owner: %v", name, err)
 		}
 	}
-	t.Setenv(principalEnv, "")
-	if after := sequence(t, f); after != before {
-		t.Fatalf("refusals wrote %d events", after-before)
-	}
 	t.Setenv(principalEnv, "orc")
-	if _, actor, err := guardedLedger(g.dir, "orc"); err != nil || actor != "orc" {
+	if _, actor, err := guardedLedger(g.dir, principal); err != nil || actor != principal {
 		t.Fatalf("its own name: %s %v", actor, err)
 	}
 }
@@ -323,15 +341,16 @@ func TestAC3PolicyApplyCancelInAnAgentSessionIsNeverTheHostsPerson(t *testing.T)
 	t.Setenv("CLAUDECODE", "1")
 	t.Setenv(principalEnv, "")
 	before := sequence(t, f)
-	if err := cancelPendingApply(g, "stale"); !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "no declared principal") {
-		t.Fatalf("no declared principal: %v", err)
-	}
-	t.Setenv(principalEnv, "orc")
-	if err := cancelPendingApply(g, "stale"); err == nil || !strings.Contains(err.Error(), "role owner") || errors.Is(err, factory.ErrNoPendingApply) {
-		t.Fatalf("orchestrator: %v", err)
+	if err := cancelPendingApply(g, "stale"); !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "satelle login") {
+		t.Fatalf("no person signed in: %v", err)
 	}
 	if after := sequence(t, f); after != before {
 		t.Fatalf("refusals wrote %d events", after-before)
+	}
+	t.Setenv(principalEnv, "orc")
+	signedInOrchestrator(t, f, "sess-cancel")
+	if err := cancelPendingApply(g, "stale"); err == nil || !strings.Contains(err.Error(), "role owner") || errors.Is(err, factory.ErrNoPendingApply) {
+		t.Fatalf("orchestrator: %v", err)
 	}
 }
 
@@ -347,8 +366,8 @@ func TestAC3AGrokSessionIsAnAgentSession(t *testing.T) {
 	t.Setenv(principalEnv, "")
 	before := sequence(t, f)
 	err := parkCommand("park", []string{id, "--why", "hold"}, g)
-	if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "GROK_SESSION_ID is set") || !strings.Contains(err.Error(), principalEnv+"=NAME") {
-		t.Fatalf("an unleased grok session with no principal: %v", err)
+	if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "GROK_SESSION_ID is set") || !strings.Contains(err.Error(), "satelle login") {
+		t.Fatalf("an unleased grok session with no person signed in: %v", err)
 	}
 	if after := sequence(t, f); after != before {
 		t.Fatalf("the refusal wrote %d events", after-before)
@@ -363,9 +382,8 @@ func TestAC3StoryReviseInAnUnleasedAgentSessionIsNeverTheHostsPerson(t *testing.
 	before := sequence(t, f)
 	t.Setenv("CLAUDECODE", "1")
 	for name, c := range map[string]struct{ actor, principal, want string }{
-		"no declared principal":   {"", "", "no declared principal"},
-		"the host's person named": {"bob", "", "no declared principal"},
-		"an orchestrator":         {"", "orc", "not a person"},
+		"no person signed in":     {"", "", "satelle login"},
+		"the host's person named": {"bob", "", "satelle login"},
 	} {
 		t.Setenv(principalEnv, c.principal)
 		err := storyCommand(context.Background(), []string{"revise", path, "--why", "agent"}, globals{dir: g.dir, actor: c.actor})
@@ -375,6 +393,11 @@ func TestAC3StoryReviseInAnUnleasedAgentSessionIsNeverTheHostsPerson(t *testing.
 	}
 	if after := sequence(t, f); after != before {
 		t.Fatalf("refusals wrote %d events", after-before)
+	}
+	t.Setenv(principalEnv, "orc")
+	signedInOrchestrator(t, f, "sess-revise")
+	if err := storyCommand(context.Background(), []string{"revise", path, "--why", "agent"}, g); !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "not a person") {
+		t.Errorf("an orchestrator: %v, want %q", err, "not a person")
 	}
 	if it := stationOf(t, f, id); it.InboxRevision() != 1 {
 		t.Fatalf("story %s revised by an agent session: revision %d", id, it.InboxRevision())
