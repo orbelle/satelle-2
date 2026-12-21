@@ -44,6 +44,8 @@ func (f *Factory) Retry(actor, id, why string) (Retried, error) {
 			return fmt.Errorf("%w: %s is at no station", ErrRetry, id)
 		case it.Lease != nil && it.Lease.Until > f.now().UnixMilli():
 			return fmt.Errorf("%w: %s holds a live lease (epoch %d, %s); a host is working it", ErrRetry, id, it.Lease.Epoch, it.Lease.Owner)
+		case it.Lease != nil && it.Lease.Dispatched:
+			return fmt.Errorf("%w: %s's dispatched lease (epoch %d) expired unsettled; the driver records its lapse first, retry it after", ErrRetry, id, it.Lease.Epoch)
 		case it.Hold != nil:
 			return fmt.Errorf("%w: %s is held at %s for %s; release the hold first (%s)", ErrRetry, id, it.Hold.Station, it.Hold.Obligation,
 				cmpOr(HoldRecovery(it), "its own recovery releases it"))
@@ -56,10 +58,9 @@ func (f *Factory) Retry(actor, id, why string) (Retried, error) {
 		if len(it.Cannot) == 0 {
 			it.Cannot = nil
 		}
-		if it.CheckWait != nil && it.CheckWait.Gate == "" {
+		if it.CheckWait.IsCannot() {
 			it.CheckWait = nil
 		}
-		it.Lease = nil
 		out = Retried{Station: it.Station, Cleared: cleared, Person: actor, Why: why, Policy: s.Policy.Revision}
 		s.record(actor, OpRetry, id, it.Station, mustJSON(out))
 		out.At = s.Events[len(s.Events)-1].At

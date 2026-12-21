@@ -3,8 +3,10 @@ package factory
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
 )
@@ -124,5 +126,95 @@ func TestAC2RetryOfAStoryNoHostReturnedIsRefusedNamingWhy(t *testing.T) {
 	}
 	if _, err := x.f.Retry("orc", id, "the token is set"); !errors.Is(err, ErrRetry) || !strings.Contains(err.Error(), "is held at code") {
 		t.Fatalf("AC2: a retry of a held story: %v", err)
+	}
+}
+
+func TestAC1RetryClearsOnlyTheCannotWaitAndKeepsEveryOtherDriverWait(t *testing.T) {
+	x := newLeaseFixture(t)
+	retryPrincipals(t, x.f)
+	id := x.ids[0]
+	returnedByEveryHost(t, x, id)
+	cannot := "every joined host " + CannotWaitMarker + " (host nuc: no Fly token on nuc; host laptop: no Fly token on laptop); it waits at code for a host that can do its work"
+	if _, err := x.f.DriverWait(id, "code", cannot); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.f.Retry("orc", id, "the token is set"); err != nil {
+		t.Fatal(err)
+	}
+	if w := x.state().Items[id].CheckWait; w != nil {
+		t.Fatalf("AC1: the cannot wait stands after the retry: %+v", w)
+	}
+	returnedByEveryHost(t, x, id)
+	if _, err := x.f.DriverWaitQuota(id, "code", "claude cools until 10:00", "2026-12-15T10:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	quota := *x.state().Items[id].CheckWait
+	x.clock = x.clock.Add(time.Minute)
+	if _, err := x.f.Retry("orc", id, "the token is set"); err != nil {
+		t.Fatal(err)
+	}
+	if w := x.state().Items[id].CheckWait; w == nil || w.Cause != kernel.CauseQuota || !w.Since.Equal(quota.Since) || w.Reset != quota.Reset {
+		t.Fatalf("AC1: the retry dropped the quota wait %+v: %+v", quota, w)
+	}
+	if (&CheckWait{Cause: "waits for sto_1 " + CannotWaitMarker, WaitsFor: []string{"sto_1"}}).IsCannot() ||
+		(&CheckWait{Gate: "andon", Cause: CannotWaitMarker}).IsCannot() || (&CheckWait{Cause: kernel.CauseQuota}).IsCannot() {
+		t.Fatal("AC1: a dependency, gate or quota wait reads as a cannot wait")
+	}
+}
+
+func TestAC1RetryIsRefusedWhileADispatchedLeaseExpiredUnsettled(t *testing.T) {
+	x := newLeaseFixture(t)
+	retryPrincipals(t, x.f)
+	id := x.ids[0]
+	x.f.Origin = Origin{Host: "nuc"}
+	a, err := x.f.Claim("claude", Claim{Item: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.f.Cannot("claude", id, a.Lease.Epoch, "no Fly token on nuc"); err != nil {
+		t.Fatal(err)
+	}
+	x.f.Origin = Origin{Host: "laptop"}
+	b, err := x.f.Claim("claude", Claim{Item: id, Selection: `{"chosen":"claude"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.clock = x.clock.Add((LeaseSeconds + 1) * time.Second)
+	before := x.state().Sequence
+	_, err = x.f.Retry("orc", id, "the token is set")
+	if !errors.Is(err, ErrRetry) || !strings.Contains(err.Error(), "dispatched lease (epoch "+strconv.FormatUint(b.Lease.Epoch, 10)+") expired unsettled") {
+		t.Fatalf("AC1: a retry over an unsettled dispatched lease: %v", err)
+	}
+	s := x.state()
+	if s.Sequence != before || len(s.Items[id].Cannot) != 1 || s.Items[id].Lease == nil || !s.Items[id].Lease.Dispatched {
+		t.Fatalf("AC1: the refused retry changed the story: %+v", s.Items[id])
+	}
+	if _, err := x.f.Lapse(id, b.Lease.Epoch, LapseExpired, 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := x.f.Retry("orc", id, "the token is set"); err != nil || len(r.Cleared) != 1 || r.Cleared[0].Host != "nuc" {
+		t.Fatalf("AC1: a retry once the lapse is recorded: %+v %v", r, err)
+	}
+}
+
+func TestAC3TheMCPRetryRefusesAnUnsettledDispatchedLeaseAsTheCLIDoes(t *testing.T) {
+	x := newLeaseFixture(t)
+	retryPrincipals(t, x.f)
+	id := x.ids[0]
+	x.f.Origin = Origin{Host: "nuc"}
+	a, err := x.f.Claim("claude", Claim{Item: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.f.Cannot("claude", id, a.Lease.Epoch, "no token"); err != nil {
+		t.Fatal(err)
+	}
+	x.f.Origin = Origin{Host: "laptop"}
+	if _, err := x.f.Claim("claude", Claim{Item: id, Selection: `{"chosen":"claude"}`}); err != nil {
+		t.Fatal(err)
+	}
+	x.clock = x.clock.Add((LeaseSeconds + 1) * time.Second)
+	if _, err := x.f.Retry("olive", id, "the token is set"); !errors.Is(err, ErrRetry) || !strings.Contains(err.Error(), "expired unsettled") {
+		t.Fatalf("AC3: an operator's retry over an unsettled dispatched lease: %v", err)
 	}
 }
