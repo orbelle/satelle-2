@@ -844,3 +844,25 @@ func agentFamilies(proc kernel.Process) map[string]string {
 	}
 	return out
 }
+
+func (s *State) AtApplyStation(it *Item) bool {
+	if it == nil || !active(it) || s.Policy == nil {
+		return false
+	}
+	flow, ok := s.Policy.Workflow(it.Workflow)
+	return ok && flow.Stations[it.Station].Action == "apply"
+}
+
+func (s *State) AwaitsApply(it *Item) (string, bool) {
+	if it == nil || it.Hold != nil || it.CheckWait != nil || !s.AtApplyStation(it) {
+		return "", false
+	}
+	if s.Pending != nil && (slices.Contains(s.Pending.Items, it.ID) || s.Pending.Via == it.ID) {
+		return "", false
+	}
+	rev := landedRevision(s, it.ID)
+	if rev == "" || s.passedGates(it) != nil {
+		return "", false
+	}
+	return rev, true
+}
