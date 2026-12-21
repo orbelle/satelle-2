@@ -84,7 +84,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Satelle-Protocol", strconv.Itoa(proto))
 	rep := Reply{Protocol: proto, Commands: CommandSet}
 	var afterAnswer func()
+	command, wrote, shed := false, false, false
 	respond := func(status int, message string) {
+		if command {
+			reqtrace.Outcome(outcome(status, wrote, shed))
+		}
 		rep.Error = message
 		if h.Factory != nil {
 			rep.Now = h.Factory.Now().UnixMilli()
@@ -327,6 +331,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	case r.URL.Path == "/v1/command" && r.Method == "POST":
+		command = true
 		var c Command
 		if err := pool.DecodeCommand(w, r, 0, &c); err != nil {
 			respond(400, err.Error())
@@ -406,6 +411,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f := *h.Factory
 		f.DriverEpoch = c.DriverEpoch
+		f.OnCommit = func() { wrote = true }
 		// The command runs for its request: dropped before it takes the
 		// factory's lock once its client has gone or its deadline passed,
 		// and refused at once when the line is longer than the deadline.
@@ -532,6 +538,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if after, ok := shedFor(err); ok {
+			shed = true
 			w.Header().Set("Retry-After", strconv.Itoa(int(after/time.Second)))
 			respond(503, err.Error())
 			return
@@ -656,6 +663,20 @@ const (
 	ReadsRowsHeader = "Satelle-Reads"
 	ReadsHostRows   = "host-rows"
 )
+
+func outcome(status int, wrote, shed bool) string {
+	switch {
+	case shed:
+		return reqtrace.Shed
+	case status >= 500:
+		return reqtrace.Unavailable
+	case status >= 400:
+		return reqtrace.Refused
+	case wrote:
+		return reqtrace.Committed
+	}
+	return reqtrace.Noop
+}
 
 // shedFor is the Retry-After of a command the hub refused without running
 // it: shed from a line longer than its deadline, or dropped because its

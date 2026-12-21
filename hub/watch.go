@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/internal/reqtrace"
 )
 
 // watchInterval is how often the head watcher probes the store for a commit
@@ -384,7 +385,9 @@ func (h Server) WaitHead(ctx context.Context, after uint64, until time.Time) (*f
 	w := h.watch()
 	s, err := w.current()
 	if err == nil && s.Sequence == after {
+		held := reqtrace.Time(reqtrace.Held)
 		s, err = w.wait(ctx, after, s, until)
+		held()
 	}
 	if err != nil {
 		return s, err

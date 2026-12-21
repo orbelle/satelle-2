@@ -32,8 +32,12 @@ func longPoll(r *http.Request) bool {
 	return err == nil && seconds > 0
 }
 
+const UnmatchedRoute = "unmatched"
+
 type Steps struct {
 	Total, Load, Commit, Postgres, Held time.Duration
+	CPU, GC                             time.Duration
+	Outcome                             string
 	outside                             time.Duration
 }
 
@@ -62,31 +66,47 @@ func (m *Metrics) Requests(next http.Handler) http.Handler {
 		}
 		trace, end := reqtrace.Begin()
 		defer end()
+		share, background, backgroundGC := process.begin(trace)
+		m.recent.background(m.now(), background, backgroundGC)
 		rec := &statusWriter{ResponseWriter: w}
 		start := time.Now()
-		next.ServeHTTP(rec, r)
+		var cpu, gc time.Duration
+		func() {
+			defer func() { cpu, gc = process.end(share) }()
+			next.ServeHTTP(rec, r)
+		}()
 		total := time.Since(start)
-		m.finish(route, rec.code(), Steps{Total: total, Load: trace.Spent(reqtrace.Load), Commit: trace.Spent(reqtrace.Commit),
-			Postgres: trace.Spent(reqtrace.Postgres), Held: trace.Spent(reqtrace.Held), outside: trace.PostgresOutside()})
+		status := rec.code()
+		switch name := trace.Named(); {
+		case status == http.StatusNotFound && r.Pattern == "" && !strings.HasPrefix(r.URL.Path, "/v1/"):
+			route = UnmatchedRoute
+		case name != "":
+			route += " " + name
+		}
+		m.finish(route, status, Steps{Total: total, Load: trace.Spent(reqtrace.Load), Commit: trace.Spent(reqtrace.Commit),
+			Postgres: trace.Spent(reqtrace.Postgres), Held: trace.Spent(reqtrace.Held), CPU: cpu, GC: gc, Outcome: trace.Outcome(),
+			outside: trace.PostgresOutside()})
 	})
 }
 
 func (m *Metrics) finish(route string, status int, s Steps) {
 	label, h := m.route(route)
 	h.observe(s.Total.Seconds())
-	m.recent.observe(m.now(), label, s.Total.Seconds())
+	m.spend(label, s)
+	now := m.now()
+	m.recent.observe(now, label, s.Total.Seconds(), s.CPU, s.GC)
+	if s.Outcome != "" {
+		m.recent.command(now, s.Outcome)
+	}
 	if m.Log == nil {
 		return
 	}
-	slow := s.Work() > m.Slow
-	if slow || m.Debug {
-		level := "DEBUG"
-		if slow {
-			level = "INFO"
-		}
-		m.Log.Printf("%s request route=%q status=%d total=%s load=%s commit=%s postgres=%s held=%s",
-			level, route, status, round(s.Total), round(s.Load), round(s.Commit), round(s.Postgres), round(s.Held))
+	outcome := ""
+	if s.Outcome != "" {
+		outcome = " outcome=" + s.Outcome
 	}
+	m.Log.Printf("INFO request route=%q status=%d total=%s cpu=%s gc_cpu=%s load=%s commit=%s postgres=%s held=%s%s",
+		route, status, round(s.Total), round(s.CPU), round(s.GC), round(s.Load), round(s.Commit), round(s.Postgres), round(s.Held), outcome)
 	if s.Work() > m.Warn {
 		step, d := s.Longest()
 		m.Log.Printf("WARN slow request route=%q total=%s: the longest step was %s (%s)", route, round(s.Total), step, round(d))
@@ -112,6 +132,13 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 		w.status = http.StatusOK
 	}
 	return w.ResponseWriter.Write(b)
+}
+
+func (w *statusWriter) Flush() {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	_ = http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
