@@ -99,7 +99,7 @@ func TestSatelleSiteImageContract(t *testing.T) {
 		}
 	}
 	hosting := strings.Join(strings.Fields(readRepo(t, root, "docs", "HOSTING.md")), " ")
-	for _, want := range []string{"`satelle-site.Dockerfile`", "`scripts/build-satelle-site.sh`", "`registry.fly.io/satelle-2-site:<commit>`", "`FLY_SITE_API_TOKEN`", "`SATELLE_SITE_SERVER_URL`"} {
+	for _, want := range []string{"`satelle-site.Dockerfile`", "`scripts/build-satelle-site.sh`", "`SATELLE_SITE_SERVER_URL`"} {
 		if !strings.Contains(hosting, want) {
 			t.Errorf("AC9: docs/HOSTING.md lacks %s", want)
 		}

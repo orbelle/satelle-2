@@ -115,14 +115,9 @@ refused while the latest nightly run on main failed.
    `satelle-2-server` Fly app with the repository secret `FLY_API_TOKEN`,
    checks each machine keeps its size, env and mounts, and waits for
    `https://v2.satelle.dev/v1/hub` to report the command set of the build
-   (see [Hosting](HOSTING.md)). Then it deploys the public site from the
-   same commit: with the repository secret `FLY_SITE_API_TOKEN` it pushes
-   `registry.fly.io/satelle-2-site:<commit>`, built once from
-   `satelle-site.Dockerfile` after the site's link check and page render
-   check pass, deploys it to the `satelle-2-site` Fly app, checks each site
-   machine keeps its size, env and mounts and waits for every site machine's
-   `/healthz` to answer `200` naming the commit. A failure of any of these
-   fails the run naming the step, and nothing is published.
+   (see [Hosting](HOSTING.md)). A failure of any of these fails the run
+   naming the step, and nothing is published. The public site is not
+   deployed by this workflow: satelle-2-infra deploys it.
 4. It tags the commit `vMAJOR.MINOR.N` and publishes the release with those
    assets and the load test's record, `server-load.json`, marked latest
    unless a later version is already published. The notes carry the load
