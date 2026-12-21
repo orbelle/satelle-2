@@ -654,6 +654,9 @@ func pushCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
+	if remote, err = catchUp(wt, branch, from, remote); err != nil {
+		return err
+	}
 	switch {
 	case remote == from && head == from:
 		fmt.Printf("%s is already pushed at %s\n", branch, shortRev(head))
@@ -687,6 +690,41 @@ func pushCommand(args []string, g globals) error {
 	}
 	fmt.Printf("pushed %s to origin %s (recorded; from %s)\n", shortRev(head), branch, shortRev(from))
 	return nil
+}
+
+// catchUp fast-forwards origin's story branch to the recorded tip when
+// origin is behind it: the hub recorded a push (during a hub outage, say)
+// that never reached origin, so origin's tip is an ancestor of the recorded
+// tip, or the branch is missing. Origin holds nothing the recorded tip
+// lacks, so this is no divergence and no fault: the recorded tip is pushed
+// (with a lease on origin's tip) and the push goes on from it. It returns
+// origin's tip as it now stands; any other remote is left to the caller
+// (diverged when origin holds a commit the recorded tip does not contain).
+func catchUp(wt, branch, from, remote string) (string, error) {
+	if remote == from || from == "" || !gitx.HasCommit(wt, from) {
+		return remote, nil
+	}
+	if remote != "" {
+		// A remote tip that is not here cannot be in the recorded tip's
+		// history, which is: an error reads as not behind.
+		if behind, err := gitx.IsAncestor(wt, remote, from); err != nil || !behind {
+			return remote, nil
+		}
+	}
+	was := "at " + shortRev(remote)
+	if remote == "" {
+		was = "missing"
+	}
+	if err := gitx.PushWithLease(wt, "origin", branch, remote, from); err != nil {
+		now, rerr := gitx.RemoteTip(wt, "origin", branch)
+		if rerr != nil || now != from {
+			return "", fmt.Errorf("origin %s is %s, behind the recorded tip %s, and fast-forwarding it failed; retry satelle push: %w",
+				branch, was, shortRev(from), err)
+		}
+	}
+	fmt.Printf("origin %s was %s, behind the recorded tip %s (a recorded push that never reached it): fast-forwarded it to %s, no fault\n",
+		branch, was, shortRev(from), shortRev(from))
+	return from, nil
 }
 
 // diverged records a remote story branch that is not where the hub recorded
