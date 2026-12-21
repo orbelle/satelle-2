@@ -2,7 +2,7 @@
 
 Satelle is an AI software factory. Stories go in; reviewed, released changes come out.
 
-Satelle runs factories. A factory is a set of repositories that share one process, held once and never copied between them. Agents are free to think and deliver; Satelle runs the workflow around them. Work is pooled across hosts, so an orchestrator directs and any number of workers, local or remote, pull.
+Satelle runs factories. A factory is a set of repositories that share one process, held once and never copied between them. Agents are free to think and deliver; Satelle runs the workflow around them. Work is pooled across hosts, so an orchestrator directs and any number of workers, local or remote, pull. A factory can also run whole on one machine.
 
 Satelle is the kernel. The ledger is the record. Satelle runs the workflows, tasks, gates and steps it is given; it contains none of its own.
 
@@ -23,6 +23,13 @@ This document is the only statement of how Satelle behaves. Where the code, help
 
 - Each question is decided by one layer. No layer checks again what another has decided.
 
+## Agents
+
+- Satelle works with any agent program. Claude, Grok and Agy are each supported in every role: orchestrator, worker and reviewer.
+- The factory chooses which agent takes which role. Changing the agent changes configuration, not code.
+- What differs between agent programs is held in one adapter for each. Nothing else in the kernel names one.
+- The rules do not depend on a feature only one agent has. Gates, leases and the ledger enforce them for all; an agent's own hooks only give earlier warning.
+
 ## Host
 
     satelle (one binary) -- satelle update --> latest release
@@ -36,7 +43,15 @@ This document is the only statement of how Satelle behaves. Where the code, help
 - A host is set up by install, login and join. Nothing after that needs a person at the host.
 - An update keeps the host's sign-in, factories and roles, and does not need the hub to answer.
 
+## One machine
+
+- A factory on one machine needs no hub, sign-in or network. The machine keeps the ledger and is both orchestrator and worker.
+- It uses the same binary, workflows, gates and records as a factory on many machines. There is no second way of working to maintain.
+- It becomes a factory on many machines by moving its ledger to a hub once. Nothing recorded is lost.
+
 ## Roles
+
+These apply once a factory has a hub.
 
 - Every joined host is a worker.
 - A person's sign-in makes a host eligible to orchestrate. It does not make it an orchestrator: a person, or an agent session they start there, takes the role and can hand it back.
@@ -83,8 +98,8 @@ The two workflows below are the ones this factory runs. They are an example, not
 
 ## Work and records
 
-- One worker holds a story or task at a time, by a lease from the hub.
-- A worker runs the story it holds at its own speed. What it records reaches the hub when the hub answers.
+- One worker holds a story or task at a time, by a lease.
+- A worker runs the story it holds at its own speed. Where there is a hub, what it records reaches the hub when the hub answers.
 - When a worker stops, another continues from the record. Finished steps are not repeated.
 - What the ledger records is not changed or lost.
 - A secret never enters the ledger, a log or a prompt.
