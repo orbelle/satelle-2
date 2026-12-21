@@ -170,25 +170,20 @@ func TestOneFailureIsCountedOnceWhateverIsDescribedLater(t *testing.T) {
 	w := newWorld(t, noFail(t))
 	w.create("sto_1", Created{})
 	w.write("sto_1", "change.txt", "integration-fault\n")
+	w.settle()
+	w.exits("story-shape", 1)
 	w.create("sto_2", Created{})
-	w.exits("story-shape", 0, 1)
 	w.settle()
 	w.pass(15 * time.Minute)
 	w.settle()
 	step := map[string]string{"sto_1": "approved", "sto_2": "backlog"}
-	if w.item("sto_1").Step != "approved" {
-		step = map[string]string{"sto_1": "backlog", "sto_2": "approved"}
-	}
 	check := func(when, id string, count int) {
 		t.Helper()
 		if it := w.item(id); it.Step != step[id] || it.Stay == "" || it.Failures[it.Step] != count {
 			t.Fatalf("%s: %s is at %s, stays for %q, %d failures\n%s", when, id, it.Step, it.Stay, it.Failures[it.Step], w.history(id))
 		}
 	}
-	for id, at := range step {
-		if at == "approved" && id == "sto_2" {
-			continue
-		}
+	for id := range step {
 		check("at first", id, 1)
 		for range 3 {
 			w.must(w.book.Describe(id, "bug", []string{"seen"}, owner))
@@ -290,6 +285,68 @@ func TestOnlySatelleReportsTheResultOfWhatSatelleRuns(t *testing.T) {
 	}
 }
 
+func TestOnlySatelleCarriesOutWhatIsDue(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, loaded(t, factoryDir))
+	seen := map[Kind]bool{}
+	w.loop.Take = func(Action) bool { return false }
+	w.create("sto_1", Created{})
+	w.settle()
+	for range 40 {
+		all, err := w.book.Due()
+		w.must(err)
+		for _, a := range all {
+			if a.Kind == KindWait || a.Kind == KindOffer || a.Kind == KindCheck {
+				continue
+			}
+			seen[a.Kind] = true
+			for _, by := range []Actor{orchestrator, owner, {Name: "satelle", Kind: ledger.KindAgent}} {
+				w.refused(w.book.Do(a, by, "host-2"), "only Satelle carries out what is due")
+			}
+		}
+		if len(all) == 0 {
+			break
+		}
+		a := all[0]
+		if a.Kind == KindWait {
+			break
+		}
+		w.must(w.book.Do(a, satelle, "host-2"))
+		if a.begins() {
+			r := a.Answer(Passed, "")
+			r.Session, r.Family = "session-"+string(a.Kind)+a.Step, string(a.Kind)
+			w.must(w.book.Finish(r, satelle))
+		}
+	}
+	for _, kind := range []Kind{KindCommand, KindAgent, KindCold, KindMove, KindSkip} {
+		if !seen[kind] {
+			t.Errorf("no %s was due, so it was not tried", kind)
+		}
+	}
+	if got := w.item("sto_1").Step; got != "approved" {
+		t.Fatalf("it is at %s\n%s", got, w.history("sto_1"))
+	}
+}
+
+func TestAPassedGateDoesNotStandOnceItsDefinitionHasChanged(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, loaded(t, factoryDir))
+	w.create("sto_1", Created{})
+	w.settle()
+	w.must(w.book.Move("sto_1", "blocked", "", "the unit gate is wrong", owner))
+	_, err := w.book.Apply(loaded(t, edited(t, "factory.toml", "[gates.unit]\n", "[gates.unit]\nlimit = \"1h\"\n")), owner)
+	w.must(err)
+	tests, reviews := w.ran("test"), len(w.seen)
+	w.must(w.book.Move("sto_1", Prior, "", "it is fixed", owner))
+	w.settle()
+	if got := w.item("sto_1").Step; got != "approved" {
+		t.Fatalf("it is at %s", got)
+	}
+	if w.ran("test") != tests+1 || len(w.seen) != reviews {
+		t.Fatalf("the changed gate ran %d more times and the unchanged one %d", w.ran("test")-tests, len(w.seen)-reviews)
+	}
+}
+
 func TestATaskCountsOnlyForTheRevisionItCarried(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, loaded(t, factoryDir))
@@ -343,6 +400,8 @@ func TestAQueueThatAPersonStarts(t *testing.T) {
 	a.Item, _ = w.newID()
 	w.refused(w.book.Do(a, orchestrator, ""), "started by person, and conductor is not one")
 	w.refused(w.book.Do(a, satelle, ""), "started by person, and satelle is not one")
+	w.refused(w.book.Do(a, Actor{Name: "person", Kind: ledger.KindAgent}, ""), "started by person, and person is not one")
+	w.refused(w.book.Do(a, Actor{Name: "bot", Kind: ledger.KindAgent, Roles: []string{"person"}}, ""), "started by person, and bot is not one")
 	w.must(w.book.Do(a, bystander, ""))
 	w.until("sto_1", "done")
 }

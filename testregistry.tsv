@@ -505,6 +505,7 @@ package	name	class	reference
 ./engine	TestAGateOfAnotherFamilyIsNotPassedByTheFamilyThatDidTheWork	unclassified	
 ./engine	TestAPassCarriesOverARebaseOnlyWhenTheChangeIsTheSame	unclassified	
 ./engine	TestAPassClearsTheCountOfItsOwnStepOnly	unclassified	
+./engine	TestAPassedGateDoesNotStandOnceItsDefinitionHasChanged	unclassified	
 ./engine	TestAQueueLimitCoversOnlyTheWaitInTheQueue	unclassified	
 ./engine	TestAQueueStartsAsItSays	unclassified	
 ./engine	TestAQueueThatAPersonStarts	unclassified	
@@ -545,6 +546,7 @@ package	name	class	reference
 ./engine	TestNeedsHoldForTheRevisionTheStepsOwnWorkLeaves	unclassified	
 ./engine	TestNoNameOfAWorkflowIsInTheCode	unclassified	
 ./engine	TestOneFailureIsCountedOnceWhateverIsDescribedLater	unclassified	
+./engine	TestOnlySatelleCarriesOutWhatIsDue	unclassified	
 ./engine	TestOnlySatelleReportsTheResultOfWhatSatelleRuns	unclassified	
 ./engine	TestReleaseGoesWhereEachFailRouteSays	unclassified	
 ./engine	TestReleaseSendsBackTheStoryAtFaultAndReleasesTheOthers	unclassified	

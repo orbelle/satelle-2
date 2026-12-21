@@ -186,6 +186,9 @@ func (b *Book) revise(id string, r Revision, by Actor, unmoved func(*Item) bool)
 
 func (b *Book) Do(a Action, by Actor, worker string) error {
 	return b.record(by, func() (entry, error) {
+		if a.Kind != KindOffer && by.Kind != ledger.KindSatelle {
+			return entry{}, refuse("only Satelle carries out what is due, and %s is not Satelle", by.Name)
+		}
 		if a.Kind == KindTask || a.Kind == KindOffer {
 			return b.start(a, by)
 		}
@@ -217,7 +220,11 @@ func (b *Book) Do(a Action, by Actor, worker string) error {
 func (b *Book) start(a Action, by Actor) (entry, error) {
 	id := a.Item
 	a.Item = ""
-	if a.Kind == KindOffer && !by.is(a.Person) && by.Kind != a.Person {
+	allowed := by.is(a.Person)
+	if a.Person == ledger.KindPerson {
+		allowed = by.Kind == ledger.KindPerson
+	}
+	if a.Kind == KindOffer && !allowed {
 		return entry{}, refuse("queue %s is started by %s, and %s is not one", a.Queue, a.Person, by.Name)
 	}
 	_, due := decider{b.f.applied, b.f.state, b.now()}.due()
