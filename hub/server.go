@@ -194,6 +194,17 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case r.URL.Path == "/v1/snapshot" && r.Method == "GET":
+		// A snapshot is the whole state: where reads are served from memory
+		// until a change notice (Changes), it reads the head first, so that
+		// a commit through another machine is in the next snapshot this one
+		// serves, not only once its notice arrives (sto_c1a132a7 AC2).
+		if h.Changes != nil {
+			if s, err = watch.latest(); err != nil {
+				respond(503, err.Error())
+				return
+			}
+			rep.Position, rep.Integrity = At(s), watch.integrity(s, proto)
+		}
 		rep.State = watch.snapshot(s, proto)
 	case strings.HasPrefix(r.URL.Path, ItemsPath) && r.Method == "GET":
 		if proto < 2 {
