@@ -437,6 +437,11 @@ func (s *Store) RaiseFactoryStopped(sp factory.StoppedSpell) (string, bool, erro
 	return r.ID, r.Wrote, err
 }
 
+func (s *Store) CloseMootRequests(current []string) ([]string, error) {
+	r, err := s.drive(hub.OpRequestMoot, "", 0, hub.Act{Items: current})
+	return r.Closed, err
+}
+
 func (s *Store) RecordFactorySpell(sp factory.StoppedSpell) (bool, error) {
 	r, err := s.drive(hub.OpFactorySpell, "", 0, hub.Act{Spell: &sp})
 	return r.Wrote, err

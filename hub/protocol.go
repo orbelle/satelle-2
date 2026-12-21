@@ -120,6 +120,7 @@ type Result struct {
 	FlowLimits   []factory.FlowBreach        `json:"flow_limits,omitempty"`
 	Dependencies *factory.DependencyBlock    `json:"dependencies,omitempty"`
 	Refused      *PendingRefusal             `json:"pending_refused,omitempty"`
+	Closed       []string                    `json:"closed,omitempty"`
 	Data         json.RawMessage             `json:"data,omitempty"`
 }
 
@@ -381,6 +382,10 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 		r.Result, err = f.UnparkItem(actor, id, c.Evidence)
 	case factory.OpTrainAbandon:
 		r.Item, err = f.AbandonTrain(actor, id, c.Evidence)
+	case factory.OpCandidateClose:
+		r.Item, err = f.CloseCandidate(actor, id, c.Evidence)
+	case factory.OpRequestClose:
+		err = f.CloseRequest(actor, id, c.Evidence)
 	case factory.OpReturn:
 		err = f.Return(actor, id, c.Evidence)
 	case factory.OpResume:

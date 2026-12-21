@@ -51,13 +51,14 @@ const (
 	OpFactorySpell       = factory.OpFactoryStopped
 	OpCheckRun           = factory.OpCheckRun
 	OpDependencies       = "driver.dependencies"
+	OpRequestMoot        = "request.moot"
 )
 
 var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
 	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
 	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpApplyPending, OpApplyStalled, OpApplyTip, OpStoryFileRemoved, OpSessionLogStored,
 	OpDriverUpdated, OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest, OpFlowLimit, OpCheckRun,
-	OpFactoryStopped, OpFactorySpell, OpDependencies}
+	OpFactoryStopped, OpFactorySpell, OpDependencies, OpRequestMoot}
 
 type Act struct {
 	Station      string                           `json:"station,omitempty"`
@@ -320,6 +321,8 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 		r.ID, r.Wrote, err = f.RaiseApplyStalled(*a.Stalled)
 	case OpApplyTip:
 		return c.applyTip(f, a)
+	case OpRequestMoot:
+		r.Closed, err = f.CloseMootRequests(a.Items)
 	case OpFactoryStopped, OpFactorySpell:
 		if a.Spell == nil {
 			return r, fmt.Errorf("%s: missing spell", c.Op)
@@ -395,7 +398,7 @@ func (c Command) driverFence(s *factory.State, actor string, now time.Time) erro
 	}
 	it := s.Items[c.Item]
 	switch c.Op {
-	case OpApplyOverdue, OpApplyDrop, OpApplyPending, OpApplyStalled, OpApplyTip, OpDriverUpdated, OpCheckRun, OpFactoryStopped, OpFactorySpell:
+	case OpApplyOverdue, OpApplyDrop, OpApplyPending, OpApplyStalled, OpApplyTip, OpDriverUpdated, OpCheckRun, OpFactoryStopped, OpFactorySpell, OpRequestMoot:
 		return nil
 	case OpRecovered, OpProbeUnavailable:
 		if it == nil {

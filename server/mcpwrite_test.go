@@ -405,7 +405,9 @@ func TestMCPCreateStoryLinksNothingAndTheGuideSaysHowAC8(t *testing.T) {
 	}
 }
 
-var writingTools = []string{"create_story", "revise_story", "confirm_story", "set_priority", "tag_story", "park_story", "unpark_story"}
+var cleanupTools = []string{"cancel_story", "resume_story", "close_candidate", "close_request"}
+
+var writingTools = []string{"create_story", "revise_story", "confirm_story", "set_priority", "tag_story", "park_story", "unpark_story", "cancel_story", "resume_story", "close_candidate", "close_request"}
 
 func TestMCPOnlyTheIntakeAndSchedulingToolsWriteAC9(t *testing.T) {
 	e, _ := writeEnv(t, twoMembers())
@@ -419,7 +421,7 @@ func TestMCPOnlyTheIntakeAndSchedulingToolsWriteAC9(t *testing.T) {
 			writers = append(writers, name)
 		}
 		for _, verb := range []string{"update", "move", "attach", "cancel", "answer", "advance", "close"} {
-			if strings.HasPrefix(name, verb) {
+			if strings.HasPrefix(name, verb) && !slices.Contains(cleanupTools, name) {
 				t.Errorf("AC9: tool %s offers %s", name, verb)
 			}
 		}

@@ -108,15 +108,15 @@ func TestCloseAndCancelRefusals(t *testing.T) {
 	}
 	before, _ := f.Snapshot()
 	for name, try := range map[string]func() error{
-		"close agent":      func() error { return f.CloseStory("dev", other, landedSHA, "why") },
-		"close non-owner":  func() error { return f.CloseStory("ann", other, landedSHA, "why") },
-		"close no why":     func() error { return f.CloseStory("bob", other, landedSHA, "  ") },
-		"close leased":     func() error { return f.CloseStory("bob", id, landedSHA, "why") },
-		"close unknown":    func() error { return f.CloseStory("bob", "sto_00000000", landedSHA, "why") },
-		"cancel agent":     func() error { return f.CancelStory("dev", other, "why", "") },
-		"cancel non-owner": func() error { return f.CancelStory("ann", other, "why", "") },
-		"cancel no why":    func() error { return f.CancelStory("bob", other, "", "") },
-		"cancel leased":    func() error { return f.CancelStory("bob", id, "why", "") },
+		"close agent":     func() error { return f.CloseStory("dev", other, landedSHA, "why") },
+		"close non-owner": func() error { return f.CloseStory("ann", other, landedSHA, "why") },
+		"close no why":    func() error { return f.CloseStory("bob", other, landedSHA, "  ") },
+		"close leased":    func() error { return f.CloseStory("bob", id, landedSHA, "why") },
+		"close unknown":   func() error { return f.CloseStory("bob", "sto_00000000", landedSHA, "why") },
+		"cancel agent":    func() error { return f.CancelStory("dev", other, "why", "") },
+		"cancel driver":   func() error { return f.CancelStory("m1", other, "why", "") },
+		"cancel no why":   func() error { return f.CancelStory("bob", other, "", "") },
+		"cancel leased":   func() error { return f.CancelStory("bob", id, "why", "") },
 	} {
 		if err := try(); err == nil {
 			t.Errorf("%s: not refused", name)
@@ -200,22 +200,18 @@ func TestAC1AC3OrchestratorCancelsAStoryLandedElsewhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	duplicate := raiseStory(t, f, "duplicate")
-	plain := raiseStory(t, f, "plain")
 	if err := f.Park("bob", duplicate, "moved to the second host"); err != nil {
 		t.Fatal(err)
 	}
 
 	before, _ := f.Snapshot()
 	for name, try := range map[string]func() error{
-		"AC3 orchestrator with neither": func() error { return f.CancelStory("orc", plain, "not wanted", "") },
-		"abbreviated commit":            func() error { return f.CancelLandedStory("orc", duplicate, "landed", "0123abc") },
-		"developer":                     func() error { return f.CancelLandedStory("dev", duplicate, "landed", landedSHA) },
-		"no why":                        func() error { return f.CancelLandedStory("orc", duplicate, " ", landedSHA) },
+		"abbreviated commit": func() error { return f.CancelLandedStory("orc", duplicate, "landed", "0123abc") },
+		"developer":          func() error { return f.CancelLandedStory("dev", duplicate, "landed", landedSHA) },
+		"no why":             func() error { return f.CancelLandedStory("orc", duplicate, " ", landedSHA) },
 	} {
 		if err := try(); err == nil {
 			t.Errorf("%s: not refused", name)
-		} else if name == "AC3 orchestrator with neither" && !strings.Contains(err.Error(), "role owner") {
-			t.Errorf("%s: not refused as a person's act: %v", name, err)
 		}
 	}
 	if after, _ := f.Snapshot(); after.Sequence != before.Sequence {

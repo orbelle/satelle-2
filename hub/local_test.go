@@ -82,7 +82,7 @@ func TestLocalRefusesAgentsAndOtherCommandsAC6(t *testing.T) {
 	if _, err := h.Local(context.Background(), hub.Caller{Principal: "robot", Live: live}, story("Agent")); !errors.Is(err, hub.ErrNotPerson) {
 		t.Fatalf("AC6: an agent's page command: %v", err)
 	}
-	for _, op := range []string{"story.cancel", "story.done", "policy.apply", "claim"} {
+	for _, op := range []string{"story.close", "story.done", "policy.apply", "claim"} {
 		if _, err := h.Local(context.Background(), hub.Caller{Principal: "bob", Live: live}, hub.Command{Op: op, Item: "sto_00000000"}); err == nil || !strings.Contains(err.Error(), "not a command a page applies") {
 			t.Fatalf("AC10: %s from a page: %v", op, err)
 		}

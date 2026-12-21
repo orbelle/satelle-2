@@ -294,7 +294,7 @@ func TestAC3TheAllowListHoldsOrchestratorCommandsReleaseStepsJoinedHostsAndUpkee
 		}
 	}
 	for _, want := range []string{"satelle land *", "satelle resume *", "satelle return *", "satelle story confirm *", "SATELLE_ITEM=* satelle policy apply *", "satelle update *",
-		"satelle story cancel * --superseded-by *", "satelle story cancel * --landed-at *",
+		"satelle story cancel *", "satelle candidate close *", "satelle request close *",
 		"sh */publish.sh * *",
 		"hc send omarchy-agents/orchestrator *", "hc exec --on omarchy-agents *",
 		"claude --version", "claude update"} {
@@ -310,6 +310,9 @@ func TestAC3TheAllowListHoldsOrchestratorCommandsReleaseStepsJoinedHostsAndUpkee
 		"SATELLE_ITEM=sto_1 satelle policy apply 0123abc": "allow",
 		"satelle update": "allow",
 		"satelle story cancel sto_1 --why dup --superseded-by sto_2":           "allow",
+		"satelle story cancel sto_1 --why dup":                                 "allow",
+		"satelle candidate close cnd_1 --why live":                             "allow",
+		"satelle request close req_1 --why moot":                               "allow",
 		"sh /x/scripts/publish.sh abc main":                                    "allow",
 		"hc send omarchy-agents/orchestrator 'land cnd_2'":                     "allow",
 		"hc send omarchy-agents/t13g 'land cnd_2'":                             "",
@@ -440,16 +443,7 @@ func TestAC5APersonsCommandIsNotOnTheAllowListAndIsNamedForTheOwner(t *testing.T
 		"satelle policy apply 0123abc",
 		"SATELLE_ITEM=sto_1 satelle policy apply --cancel",
 		"satelle policy apply --{cancel,x}",
-		"satelle story cancel sto_1 --why dup",
-		"satelle story cancel sto_1 --why 'a --superseded-by b'",
-		"satelle story cancel sto_1 --why dup --superseded-by",
-		"satelle story cancel sto_1 --why dup --superseded-by '   '",
-		"satelle story cancel sto_1 --why dup --superseded-by='   '",
-		"satelle story cancel sto_1 --why dup --landed-at '   '",
-		"hc exec --on omarchy-agents satelle story cancel sto_1 --why dup --superseded-by '   '",
 		"satelle story cancel sto_1 --why dup # --superseded-by sto_2",
-		"satelle story cancel sto_1 --why dup --superseded-by sto_2 --superseded-by ''",
-		"hc exec --on omarchy-agents satelle story cancel sto_1 --why dup --superseded-by sto_2 --superseded-by='   '",
 		`satelle sto""ry close sto_1`,
 		"satelle story stale keep --why old sto_1",
 		"satelle story import-1x export.jsonl --member m",
@@ -461,7 +455,7 @@ func TestAC5APersonsCommandIsNotOnTheAllowListAndIsNamedForTheOwner(t *testing.T
 		}
 	}
 	for _, want := range []string{"satelle story stale", "satelle story import-1x", "satelle hub grants",
-		"satelle story cancel (without --superseded-by or --landed-at)", "satelle policy apply (without SATELLE_ITEM=)"} {
+		"satelle policy apply (without SATELLE_ITEM=)"} {
 		if !strings.Contains(ctx, want) {
 			t.Errorf("AC5: the brief does not name %s for the owner", want)
 		}
