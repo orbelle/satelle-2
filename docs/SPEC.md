@@ -141,6 +141,9 @@ The two workflows below are the ones this factory runs. They are an example, not
 - Three services, each one binary and one app: web (public pages), server (sign-in, MCP and factory pages) and hub (the workers' protocol).
 - No service keeps data on its machine.
 - Each deploys alone. Workers keep working while web or server deploys.
+- An agent can find the cause of a fault from what a service reports, without trial and error and without a shell on its machine. All three services report through one shared component.
+- The report covers the service (requests, time and CPU for each route and background task, errors, database and storage), and its host (CPU, throttling, memory, disk, restarts, recent logs). It names what is using the most.
+- The public health address says only whether the service is up and its version. The full report needs a sign-in, reads only, and holds no secret.
 - Tests, builds, releases and deploys are Satelle workflows and tasks, run on the factory's own machines.
 - A Git host stores code and release files. No step, check or approval runs there or waits on it.
 
