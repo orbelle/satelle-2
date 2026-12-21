@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,9 +61,11 @@ func TestAC1AGateThatAlwaysTimesOutUnderPressureIsRejectedOnTheThirdTimeout(t *t
 // G7: a host over its limit only at the end of the run did not starve the
 // check: its timeout rejects.
 func TestAC1ATimeoutWithPressureOnlyAtTheEndRejects(t *testing.T) {
-	start := time.Now()
+	// The sampler reads about 20 times in a 200ms run (every 10ms) and once
+	// at the end; pressure from the 15th reading on is over for a minority.
+	var reads atomic.Int32
 	late := WithPressure(t.Context(), func() string {
-		if time.Since(start) > 180*time.Millisecond {
+		if reads.Add(1) >= 15 {
 			return pressureWhy
 		}
 		return ""
