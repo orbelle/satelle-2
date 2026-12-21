@@ -4,6 +4,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG COMMIT=""
+ARG VERSION=""
 RUN sh scripts/build-satelle-site.sh /satelle-site
 
 FROM scratch

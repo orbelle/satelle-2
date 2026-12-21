@@ -236,6 +236,11 @@
       "statements": 20,
       "written": 12309
     },
+    "POST /v1/command host.batch": {
+      "status": 200,
+      "statements": 22,
+      "written": 12323
+    },
     "POST /v1/command hub.retire": {
       "status": 200,
       "statements": 15,
@@ -330,6 +335,26 @@
       "status": 200,
       "statements": 10,
       "written": 459
+    },
+    "POST /v1/command orchestrator.close": {
+      "status": 200,
+      "statements": 22,
+      "written": 53876
+    },
+    "POST /v1/command orchestrator.open": {
+      "status": 200,
+      "statements": 26,
+      "written": 54849
+    },
+    "POST /v1/command orchestrator.renew": {
+      "status": 200,
+      "statements": 13,
+      "written": 12335
+    },
+    "POST /v1/command orchestrator.sweep": {
+      "status": 200,
+      "statements": 26,
+      "written": 54629
     },
     "POST /v1/command park": {
       "status": 200,

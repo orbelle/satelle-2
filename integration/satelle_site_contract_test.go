@@ -99,7 +99,7 @@ func TestSatelleSiteImageContract(t *testing.T) {
 		}
 	}
 	hosting := strings.Join(strings.Fields(readRepo(t, root, "docs", "HOSTING.md")), " ")
-	for _, want := range []string{"`satelle-site.Dockerfile`", "`scripts/build-satelle-site.sh`", "`ghcr.io/orbelle/satelle-2-site:<commit>`", "`SATELLE_SITE_SERVER_URL`"} {
+	for _, want := range []string{"`satelle-site.Dockerfile`", "`scripts/build-satelle-site.sh`", "`registry.fly.io/satelle-2-site:<commit>`", "`SATELLE_SITE_SERVER_URL`"} {
 		if !strings.Contains(hosting, want) {
 			t.Errorf("AC9: docs/HOSTING.md lacks %s", want)
 		}
@@ -110,7 +110,7 @@ func TestReleaseAC5TheSiteIsStampedWithTheReleaseVersionAndNeedsNoSiteTag(t *tes
 	root := repoRoot(t)
 	script := readRepo(t, root, "scripts", "build-satelle-site.sh")
 	for _, want := range []string{
-		"version=$(go run ./cmd/dist -version)",
+		"version=${VERSION:-$(go run ./cmd/dist -version)}",
 		"commit=${COMMIT:-",
 		`-ldflags "-X main.Version=$version -X main.Commit=$commit"`,
 		"./cmd/satelle-site",
@@ -120,7 +120,7 @@ func TestReleaseAC5TheSiteIsStampedWithTheReleaseVersionAndNeedsNoSiteTag(t *tes
 		}
 	}
 	server := readRepo(t, root, "scripts", "build-satelle-server.sh")
-	if !strings.Contains(server, "version=$(go run ./cmd/dist -version)") {
+	if !strings.Contains(server, "version=${VERSION:-$(go run ./cmd/dist -version)}") {
 		t.Error("AC5: the server is no longer stamped with the release version, so the site's stamp does not match it")
 	}
 	if regexp.MustCompile(`(?m)^satelle-site\.version:`).MatchString(readRepo(t, root, ".version")) {
@@ -132,7 +132,7 @@ func TestReleaseAC5TheSiteIsStampedWithTheReleaseVersionAndNeedsNoSiteTag(t *tes
 	if !strings.Contains(build, `-X main.Version=$(VERSION)`) || !strings.Contains(build, "./cmd/satelle-site") || strings.Contains(makefile, `satelle-site\.version`) {
 		t.Errorf("AC5: make build-site is not stamped with the release version:%s", build)
 	}
-	for _, rel := range []string{".github/workflows/release.yml", "satelle-site.Dockerfile", "scripts/build-satelle-site.sh", "Makefile", "docs/HOSTING.md", "docs/RUN.md", "cmd/dist/main.go", "cmd/dist/release.go"} {
+	for _, rel := range []string{"scripts/release/build.sh", "scripts/release/publish.sh", "scripts/release/lib.sh", "satelle-site.Dockerfile", "scripts/build-satelle-site.sh", "Makefile", "docs/HOSTING.md", "docs/RUN.md", "cmd/dist/main.go", "cmd/dist/release.go"} {
 		if strings.Contains(readRepo(t, root, strings.Split(rel, "/")...), "satelle-site/v") {
 			t.Errorf("AC5: %s still names a satelle-site/v tag", rel)
 		}

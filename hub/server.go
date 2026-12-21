@@ -84,7 +84,12 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Satelle-Protocol", strconv.Itoa(proto))
 	rep := Reply{Protocol: proto, Commands: CommandSet}
 	var afterAnswer func()
+	var snapshot *factory.State
+	command, op, wrote, shed := false, "", false, false
 	respond := func(status int, message string) {
+		if command {
+			recordOutcome(status, op, message, wrote, shed)
+		}
 		rep.Error = message
 		if h.Factory != nil {
 			rep.Now = h.Factory.Now().UnixMilli()
@@ -93,6 +98,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if snapshot != nil && status == 200 {
+			w.WriteHeader(status)
+			_ = writeSnapshot(w, rep, snapshot)
+			return
+		}
 		if afterAnswer == nil {
 			w.WriteHeader(status)
 			enc := json.NewEncoder(w)
@@ -131,6 +141,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	auth := h.authenticator()
 	actor, credential, scope, err := authenticate(auth, token)
+	if errors.Is(err, ErrUnauthenticated) && h.Factory != nil {
+		if p, ok := orchestratorCredential(h.Factory.Dir, token); ok {
+			actor, credential, scope, err = p, KindOrchestrator, nil, nil
+		}
+	}
 	if errors.Is(err, ErrNotMember) || errors.Is(err, ErrScoped) {
 		respond(403, err.Error())
 		return
@@ -150,6 +165,12 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		respond(503, err.Error())
 		return
+	}
+	if credential == KindOrchestrator {
+		if err := s.OrchestratorLapsed(actor, h.Factory.Now().UnixMilli()); err != nil || s.Orchestrators[actor] == nil {
+			respond(401, fmt.Sprintf("orchestrator session credential: %v", cmp.Or(err, errors.New("no such session"))))
+			return
+		}
 	}
 	if _, ok := s.Authority[actor]; !ok || actor == "" {
 		respond(403, "unknown principal")
@@ -193,8 +214,15 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(status, message)
 			return
 		}
-	case r.URL.Path == "/v1/snapshot" && r.Method == "GET":
-		rep.State = watch.snapshot(s, proto)
+	case r.URL.Path == SnapshotPath && r.Method == "GET":
+		release, ok := admitSnapshot()
+		if !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(int(SnapshotRetryAfter/time.Second)))
+			respond(503, ErrSnapshotsBusy.Error())
+			return
+		}
+		defer release()
+		snapshot = watch.snapshot(s, proto)
 	case strings.HasPrefix(r.URL.Path, ItemsPath) && r.Method == "GET":
 		if proto < 2 {
 			respond(400, fmt.Sprintf("GET %s needs protocol 2; this client speaks protocol %d", ItemsPath, proto))
@@ -327,11 +355,13 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	case r.URL.Path == "/v1/command" && r.Method == "POST":
+		command = true
 		var c Command
 		if err := pool.DecodeCommand(w, r, 0, &c); err != nil {
 			respond(400, err.Error())
 			return
 		}
+		op = c.Op
 		if field := c.namedTarget(); field != "" {
 			respond(400, fmt.Sprintf("%v: %s carries no target, and this one names %s", ErrMalformed, c.Op, field))
 			return
@@ -339,6 +369,9 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if c.Expected != "" && c.Expected != actor {
 			respond(403, pool.ErrActorMismatch.Error())
 			return
+		}
+		if o := s.Orchestrators[actor]; credential == KindOrchestrator && o != nil {
+			c.Origin = factory.Origin{Host: o.Host, Session: o.Session}
 		}
 		if scope != nil {
 			if err := scope.Permit(c); err != nil {
@@ -401,11 +434,18 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(403, "hub retire is a person's act: it needs the owner's own sign-in")
 			return
 		}
+		readsRows := r.Header.Get(ReadsRowsHeader) == ReadsHostRows
 		if c.Driver != nil {
-			c.Driver.ReadsRows = r.Header.Get(ReadsRowsHeader) == ReadsHostRows
+			c.Driver.ReadsRows = readsRows
+		}
+		for _, e := range c.Batch {
+			if e.Report != nil {
+				e.Report.ReadsRows = readsRows
+			}
 		}
 		f := *h.Factory
 		f.DriverEpoch = c.DriverEpoch
+		f.OnCommit = func() { wrote = true }
 		// The command runs for its request: dropped before it takes the
 		// factory's lock once its client has gone or its deadline passed,
 		// and refused at once when the line is longer than the deadline.
@@ -425,6 +465,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				// Checked again under the store lock: a lease fenced since
 				// the request began ends the credential here too.
 				if err := scope.Live(current, actor, f.Now().UnixMilli()); err != nil {
+					return err
+				}
+			}
+			if credential == KindOrchestrator {
+				if err := current.OrchestratorLapsed(actor, f.Now().UnixMilli()); err != nil {
 					return err
 				}
 			}
@@ -532,6 +577,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if after, ok := shedFor(err); ok {
+			shed = true
 			w.Header().Set("Retry-After", strconv.Itoa(int(after/time.Second)))
 			respond(503, err.Error())
 			return
@@ -656,6 +702,20 @@ const (
 	ReadsRowsHeader = "Satelle-Reads"
 	ReadsHostRows   = "host-rows"
 )
+
+func outcome(status int, wrote, shed bool) string {
+	switch {
+	case shed:
+		return reqtrace.Shed
+	case status >= 500:
+		return reqtrace.Unavailable
+	case status >= 400:
+		return reqtrace.Refused
+	case wrote:
+		return reqtrace.Committed
+	}
+	return reqtrace.Noop
+}
 
 // shedFor is the Retry-After of a command the hub refused without running
 // it: shed from a line longer than its deadline, or dropped because its

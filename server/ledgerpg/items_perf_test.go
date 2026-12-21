@@ -3,6 +3,7 @@
 package ledgerpg
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"testing"
@@ -43,8 +44,8 @@ func manifestHash(n int) time.Duration {
 
 func TestAC2TheSameCommandsCostTheSameCPUAt500And20000Items(t *testing.T) {
 	span := func(fn func()) time.Duration { return perf.Span(fn).CPU }
-	small := measureCommands(t, 500, span)
-	large := measureCommands(t, 20000, span)
+	small := measureCommands(t, 500, span, nil)
+	large := measureCommands(t, 20000, span, nil)
 	seal := manifestHash(large.items) - manifestHash(small.items)
 	r := scaleRatio(float64(large.cpu), float64(small.cpu))
 	t.Logf("CPU per command: %v at %d items, %v at %d (%.2f times); hashing the seal 2 manifest once costs %v more at %d items", small.cpu, small.items, large.cpu, large.items, r, seal, large.items)
@@ -56,8 +57,8 @@ func TestAC2TheSameCommandsCostTheSameCPUAt500And20000Items(t *testing.T) {
 }
 
 func TestAC2TheSameCommandsWriteTheSameWALAt500And20000Items(t *testing.T) {
-	small := measureCommands(t, 500, nil)
-	large := measureCommands(t, 20000, nil)
+	small := measureCommands(t, 500, nil, walWritten)
+	large := measureCommands(t, 20000, nil, walWritten)
 	r := scaleRatio(large.wal, small.wal)
 	t.Logf("WAL bytes per command: %.0f at %d items, %.0f at %d (%.2f times)", small.wal, small.items, large.wal, large.items, r)
 	if r >= 1.5 {
@@ -65,4 +66,21 @@ func TestAC2TheSameCommandsWriteTheSameWALAt500And20000Items(t *testing.T) {
 	}
 	perf.ReportBytes(t, "wal-per-command-at-20000-items", uint64(large.wal), 1.5, 4096)
 	perf.ReportBytes(t, "wal-per-command-at-500-items", uint64(small.wal), 1.5, 4096)
+}
+
+func walWritten(t *testing.T, db *DB) func() float64 {
+	t.Helper()
+	c := context.Background()
+	_, _ = db.pool.Exec(c, "CHECKPOINT")
+	var from string
+	if err := db.pool.QueryRow(c, `SELECT pg_current_wal_insert_lsn()::text`).Scan(&from); err != nil {
+		t.Fatal(err)
+	}
+	return func() float64 {
+		var wal float64
+		if err := db.pool.QueryRow(c, `SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(), $1::pg_lsn)`, from).Scan(&wal); err != nil {
+			t.Fatal(err)
+		}
+		return wal
+	}
 }

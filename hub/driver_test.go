@@ -313,7 +313,7 @@ func TestAC1AC4ACommandSetSixHubAsksForAnUpgradeForTheActionsOps(t *testing.T) {
 	for _, op := range ActionsOps {
 		_, err := cl.Command(context.Background(), Command{Op: op, Args: json.RawMessage(`{}`)})
 		var up UpgradeError
-		if !errors.Is(err, ErrHubUpgrade) || !errors.As(err, &up) || up.Commands != 6 || up.Needs != CommandSet {
+		if !errors.Is(err, ErrHubUpgrade) || !errors.As(err, &up) || up.Commands != 6 || up.Needs != 7 {
 			t.Fatalf("AC1/AC4: %s at a command-set-6 hub: %v", op, err)
 		}
 	}

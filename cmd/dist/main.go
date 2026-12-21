@@ -1,6 +1,3 @@
-// Command dist builds local distribution archives, or (-release) the assets
-// of a Satelle 2 release. It never publishes them: the release workflow
-// (.github/workflows/release.yml) tags and publishes what -release builds.
 package main
 
 import (

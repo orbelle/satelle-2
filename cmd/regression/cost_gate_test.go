@@ -9,40 +9,51 @@ import (
 )
 
 func TestAC3TheReleaseRunsTheCostTestsUnderACgroupOfSixPointTwoFivePercentOfOneCoreAndPublishesNothingOnAFailure(t *testing.T) {
-	wf := workflow(t, "release.yml")
-	cost := section(t, wf, "  cost:")
-	requireAll(t, "AC3", "the cost job", cost,
-		"needs: nightly",
-		"ref: ${{ inputs.commit || github.sha }}",
-		"image: postgres:17-alpine",
-		"SATELLE_TEST_POSTGRES_URL: postgres://postgres:release@localhost:5432/postgres?sslmode=disable",
-		"sh scripts/cost-gate.sh --sudo || status=$?",
-		`exit "$status"`,
+	build := repoFile(t, "scripts", "release", "build.sh")
+	gate := `sh "$SRC/scripts/cost-gate.sh" >"$DIR/cost-gate.log" 2>&1 ||`
+	requireAll(t, "AC3", "scripts/release/build.sh", build,
+		`need_tool systemd-run "checking the tools" "$BOTH"`,
+		gate,
+		`fail "running the cost gate" "$SERVER_APP" "$(last_line "$DIR/cost-gate.log")"`,
 	)
-	if strings.Contains(cost, "continue-on-error") || strings.Contains(cost, "if:") {
-		t.Error("AC3: the cost job can pass on a failed cost test")
+	at := strings.Index(build, gate)
+	for _, later := range []string{`git -C "$ROOT" worktree add`, "go run ./cmd/dist -release", "docker build", "docker save", `>"$DIR/built.tmp"`} {
+		i := strings.Index(build, later)
+		if i < 0 || at < 0 {
+			t.Errorf("AC3: scripts/release/build.sh lacks %q or the cost gate", later)
+			continue
+		}
+		if later == `git -C "$ROOT" worktree add` {
+			if i > at {
+				t.Error("AC3: the cost gate runs before the commit is checked out")
+			}
+			continue
+		}
+		if i < at {
+			t.Errorf("AC3: %q runs before the cost gate, so a failed cost gate does not stop it", later)
+		}
 	}
-	requireAll(t, "AC3", "the images job", section(t, wf, "  images:"), "needs: [nightly, test, load, cost]")
-	release := section(t, wf, "  release:")
-	requireAll(t, "AC3", "the release job", release, "needs: [nightly, test, load, cost, images]")
-	if strings.Contains(release, "if:") || strings.Contains(section(t, wf, "  images:"), "if: always()") {
-		t.Error("AC3: the release publishes after a failed cost job")
+	if strings.Count(build, "scripts/cost-gate.sh") != 1 {
+		t.Error("AC3: scripts/release/build.sh runs the cost gate other than once")
 	}
 
 	script := repoFile(t, "scripts", "cost-gate.sh")
+	scope := "systemd-run --user --scope --quiet -p CPUQuota=$quota"
 	requireAll(t, "AC3", "scripts/cost-gate.sh", script,
 		"quota=6.25%",
 		`cpu_max="6250 100000"`,
-		"-p CPUQuota=$quota",
-		`sudo systemd-run --scope --quiet --uid=$(id -u) --gid=$(id -g)`,
+		scope,
 		`/proc/self/cgroup)/cpu.max`,
 		`if [ "$max" != "$COST_CPU_MAX" ]; then`,
-		"exit $status",
+		`if [ -n "$failed" ]; then`,
+		"exit 1",
 	)
-	if build, scope := strings.Index(script, "go test -c"), strings.Index(script, "$scope -p CPUQuota"); build < 0 || scope < build {
-		t.Error("AC3: the cost tests are not built before the cgroup runs them")
+	if strings.Contains(script, "set +e") || strings.Contains(script, "|| true") {
+		t.Error("AC3: scripts/cost-gate.sh passes on a failed cost test")
 	}
-	if strings.Contains(script[strings.Index(script, "$scope -p CPUQuota"):], "go test ") {
+	if compile, at := strings.Index(script, "go test -c"), strings.Index(script, scope); compile < 0 || at < compile {
+		t.Error("AC3: the cost tests are not built before the cgroup runs them")
+	} else if strings.Contains(script[at:], "go test ") {
 		t.Error("AC3: the cgroup compiles the tests instead of only running them")
 	}
 	ran := regexp.MustCompile(`-test\.run "\^\(([^)]*)\)\\\$"`).FindAllStringSubmatch(script, -1)

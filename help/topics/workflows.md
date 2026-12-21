@@ -65,7 +65,7 @@ Which members' sessions may run a program (satelle.toml):
     [[members.<m>.owns]] program = "flyctl", env = ["FLY_API_TOKEN"], config = ["FLY_CONFIG_DIR"]
     Only a session bound to the live lease of a story of member <m> runs the program: validate rejects a program
     two members own. Every other session (another member's story from satelle serve, satelle open or a recovery,
-    satelle orchestrate, or a session bound to no live lease) starts with each env variable another member
+    an orchestrator session, or a session bound to no live lease) starts with each env variable another member
     declares unset and each such config variable pointing to an empty directory the session owns, so the program
     cannot authenticate; the claude SessionStart writes the same to CLAUDE_ENV_FILE and records a hook gap when
     it is unset. The claude session guard refuses the program as a command word (directly, after sudo, env, exec
@@ -176,10 +176,12 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
     [flow] over_limit_roles = ["owner", "operator"] (the default): the roles whose holders confirm a story raised
       over the limit.
     Dependencies: a confirmed story whose ## Depends on section (or "Depends on:" line) names a story by id, path or
-      file name stays at its workflow's start station while that story is not done: the driver records a wait
-      naming it, satelle status shows the story waiting and the stories it waits for (--json: waits_for), and the
-      next sweep after they are done places it as any other. A named story superseded (story cancel
-      --superseded-by, or story new --superseding) is replaced by its superseding story; one cancelled without a
+      file name waits at whatever station it is queued at (its start, or a later one it was confirmed, resumed or
+      unparked at; any but a terminal or train station) while that story is not done: no claim takes it, the
+      driver records a wait naming it, and from the moment it is queued, before any sweep, satelle status and
+      satelle show show the story waiting and the stories it waits for by id (satelle status --json: waits_for;
+      satelle show --json: waits[].waits_for). The next sweep after they are done works it as any other. A named
+      story superseded (story cancel --superseded-by, or story new --superseding) is replaced by its superseding story; one cancelled without a
       superseding story holds the waiting story (obligation dependency-cancelled, the cancelled story as
       evidence). story new and story revise refuse a story whose dependencies name it back, and satelle validate
       errors on such a cycle among the ledger's open stories, naming it.

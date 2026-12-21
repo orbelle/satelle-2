@@ -34,7 +34,7 @@ func TestAC5HelpReleaseSaysAPublishedReleaseReachesADriverThroughSatelleUpdate(t
 	}
 }
 
-func TestAC5HelpReleaseSaysNoTestRunUsesTheRaceDetectorAndTheNightlyRegressionRunsTheSuiteOnceADay(t *testing.T) {
+func TestAC5HelpReleaseSaysGitHubRunsNoTestsAndAPushToMainSwapsTheImagesInBeforePublishing(t *testing.T) {
 	topic, ok := Lookup("release")
 	if !ok {
 		t.Fatal("no topic release")
@@ -42,13 +42,21 @@ func TestAC5HelpReleaseSaysNoTestRunUsesTheRaceDetectorAndTheNightlyRegressionRu
 	body := strings.Join(strings.Fields(topic.Body), " ")
 	for _, want := range []string{
 		"No test run uses the race detector",
-		"The full suite runs once a day in the nightly regression",
-		"go test -count=1 ./..., the integration package included",
-		"refuses the release before building while the latest completed nightly regression run on main failed, naming that run",
-		"names the latest nightly run's id, commit and result in its notes, or says none has run",
+		"GitHub runs no tests: tests run in the factory's stations",
+		"The satelle repository's release train runs its scripts/release/ commands on a factory host for the landed commit, and GitHub Actions runs none of them",
+		"attaching each image archive and a release record (release.json) naming the commit, the version vX.Y.Z and each image's kind (server or site), archive and sha256",
+		"The satelle repository runs no fly or flyctl command: satelle-2-infra owns every change to Fly",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("AC5: help release lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "nightly regression") {
+		t.Error("AC1: help release still says a nightly regression runs the suite on GitHub")
+	}
+	for _, gone := range []string{"deploy.sh", "verify.sh", "flyctl deploy", "FLY_API_TOKEN"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("AC2 (sto_e93d01db): help release still names %q", gone)
 		}
 	}
 }

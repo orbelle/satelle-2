@@ -202,7 +202,7 @@ func (r *costRun) storyOn(workflow, title string) string {
 	return id
 }
 
-var costGroups = []costGroup{(*costRun).leaseOps, (*costRun).gateOps, (*costRun).driverOps, (*costRun).trainOps, (*costRun).storyOps}
+var costGroups = []costGroup{(*costRun).leaseOps, (*costRun).gateOps, (*costRun).driverOps, (*costRun).trainOps, (*costRun).storyOps, (*costRun).orchestratorOps}
 
 func (r *costRun) applyProcess(proc kernel.Process, revision string) {
 	r.t.Helper()

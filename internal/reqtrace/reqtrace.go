@@ -18,11 +18,24 @@ const (
 	Held     Step = "held"
 )
 
+const (
+	Committed   = "committed"
+	Refused     = "refused"
+	Shed        = "shed"
+	Noop        = "no-op"
+	Unavailable = "unavailable"
+)
+
+var Outcomes = []string{Committed, Refused, Shed, Noop, Unavailable}
+
 type Trace struct {
 	mu         sync.Mutex
 	steps      map[Step]time.Duration
 	open       map[Step]int
 	outside    time.Duration
+	name       string
+	outcome    string
+	refusal    string
 	statements int
 	written    int64
 }
@@ -134,4 +147,52 @@ func goroutine() uint64 {
 	field, _, _ := strings.Cut(strings.TrimPrefix(string(buf[:n]), "goroutine "), " ")
 	id, _ := strconv.ParseUint(field, 10, 64)
 	return id
+}
+
+func Name(name string) {
+	if t := current(); t != nil {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.name = name
+	}
+}
+
+func Outcome(outcome string) {
+	if t := current(); t != nil {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.outcome = outcome
+	}
+}
+
+func Refusal(reason string) {
+	if t := current(); t != nil {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.refusal = reason
+	}
+}
+
+func (t *Trace) Named() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.name
+}
+
+func (t *Trace) Outcome() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.outcome
+}
+
+func (t *Trace) Refusal() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.refusal
+}
+
+func (t *Trace) Holding() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.open[Held] > 0
 }

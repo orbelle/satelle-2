@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -466,4 +467,37 @@ func docker(ctx context.Context, args ...string) (string, error) {
 		return "", fmt.Errorf("docker %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSpace(stdout.String()), nil
+}
+
+func (s *Stack) CPU(ctx context.Context) (time.Duration, error) {
+	var stat string
+	if s.cgroup != "" {
+		b, err := os.ReadFile(filepath.Join(s.cgroup, "cpu.stat"))
+		if err != nil {
+			return 0, err
+		}
+		stat = string(b)
+	} else {
+		out, err := docker(ctx, "exec", s.server, "cat", "/sys/fs/cgroup/cpu.stat")
+		if err != nil {
+			return 0, err
+		}
+		stat = out
+	}
+	return cgroupCPU(stat)
+}
+
+func cgroupCPU(stat string) (time.Duration, error) {
+	sc := bufio.NewScanner(strings.NewReader(stat))
+	for sc.Scan() {
+		key, value, ok := strings.Cut(sc.Text(), " ")
+		if ok && key == "usage_usec" {
+			n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+			if err != nil {
+				return 0, fmt.Errorf("cpu.stat usage_usec %q: %w", value, err)
+			}
+			return time.Duration(n) * time.Microsecond, nil
+		}
+	}
+	return 0, errors.New("cpu.stat names no usage_usec")
 }

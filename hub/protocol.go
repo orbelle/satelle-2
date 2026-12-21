@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/factory"
@@ -36,6 +37,14 @@ func servedProtocol(header string, oldest int) (int, error) {
 const OpUpgradeOverdue = "train.upgrade-overdue"
 
 const OpObserveBatch = "observe.batch"
+
+const OpHostBatch = "host.batch"
+
+type BatchEntry struct {
+	Origin      factory.Origin       `json:"origin"`
+	Observation *factory.Observation `json:"observation,omitempty"`
+	Report      *factory.DriverClaim `json:"report,omitempty"`
+}
 
 const MaxObservationBatch = 500
 const MaxBlob = blobstore.MaxSize
@@ -155,6 +164,7 @@ type Command struct {
 	Evidence     string                    `json:"evidence,omitempty"`
 	Observation  *factory.Observation      `json:"observation,omitempty"`
 	Observations []factory.LateObservation `json:"observations,omitempty"`
+	Batch        []BatchEntry              `json:"batch,omitempty"`
 	Event        uint64                    `json:"event,omitempty"`
 	Ask          *factory.AskFile          `json:"ask,omitempty"`
 	Answer       string                    `json:"answer,omitempty"`
@@ -324,6 +334,8 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 			return r, fmt.Errorf("%w: %s carries 1 to %d observations, and this one carries %d", ErrMalformed, c.Op, MaxObservationBatch, len(c.Observations))
 		}
 		err = f.RecordLateBatch(actor, c.Observations)
+	case OpHostBatch:
+		return c.applyHostBatch(f, actor)
 	case factory.OpLaunch, factory.OpRunState:
 		if c.Dispatched {
 			return c.applyDriver(f)
@@ -459,6 +471,26 @@ func (c Command) applyRunState(f factory.Factory, actor string) (r Result, err e
 		return r, fmt.Errorf("session.state: %w", err)
 	}
 	_, err = f.SetOwnRunState(actor, c.Item, c.Epoch, st.State, st.Pid, st.Why)
+	return r, err
+}
+
+func (c Command) applyHostBatch(f factory.Factory, actor string) (r Result, err error) {
+	if len(c.Batch) == 0 || len(c.Batch) > MaxObservationBatch {
+		return r, fmt.Errorf("%w: %s carries 1 to %d entries, and this one carries %d", ErrMalformed, c.Op, MaxObservationBatch, len(c.Batch))
+	}
+	for i, e := range c.Batch {
+		if (e.Observation == nil) == (e.Report == nil) {
+			return r, fmt.Errorf("%w: %s entry %d carries one observation or one report", ErrMalformed, c.Op, i+1)
+		}
+	}
+	entries := make([]factory.HostEntry, len(c.Batch))
+	for i, e := range c.Batch {
+		entries[i] = factory.HostEntry{Origin: e.Origin, Observation: e.Observation, Report: e.Report}
+	}
+	refused, err := f.RecordHostBatch(actor, entries)
+	if len(refused) > 0 {
+		r.Warning = fmt.Sprintf("%s refused %d of its reports: %s", c.Op, len(refused), strings.Join(refused, "; "))
+	}
 	return r, err
 }
 

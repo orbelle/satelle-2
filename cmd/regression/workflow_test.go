@@ -2,9 +2,9 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -29,23 +29,20 @@ func workflow(t *testing.T, name string) string {
 	return strings.Join(lines, "\n")
 }
 
-func section(t *testing.T, wf, header string) string {
+func workflows(t *testing.T) map[string]string {
 	t.Helper()
-	start := strings.Index(wf, "\n"+header+"\n")
-	if start < 0 {
-		t.Fatalf("no %q in the workflow", header)
+	entries, err := os.ReadDir(filepath.Join("..", "..", ".github", "workflows"))
+	if os.IsNotExist(err) {
+		return map[string]string{}
 	}
-	rest := wf[start+len(header)+2:]
-	indent := len(header) - len(strings.TrimLeft(header, " "))
-	var out []string
-	for _, line := range strings.Split(rest, "\n") {
-		trimmed := strings.TrimLeft(line, " ")
-		if trimmed != "" && len(line)-len(trimmed) <= indent {
-			break
-		}
-		out = append(out, line)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return strings.Join(out, "\n")
+	all := map[string]string{}
+	for _, e := range entries {
+		all[e.Name()] = workflow(t, e.Name())
+	}
+	return all
 }
 
 func requireAll(t *testing.T, ac, name, text string, wants ...string) {
@@ -57,157 +54,274 @@ func requireAll(t *testing.T, ac, name, text string, wants ...string) {
 	}
 }
 
-func TestAC1RegressionWorkflowRunsTheFullSuiteNightlyAndOnDispatchOnMain(t *testing.T) {
-	wf := workflow(t, "regression.yml")
-	on := section(t, wf, "on:")
-	if !regexp.MustCompile(`schedule:\n\s+- cron: '\d+ \d+ \* \* \*'`).MatchString(on) {
-		t.Errorf("AC1: no nightly schedule in:\n%s", on)
-	}
-	requireAll(t, "AC1", "regression.yml triggers", on, "workflow_dispatch:", "commit:", "type: string")
-	for _, banned := range []string{"push:", "pull_request", "workflow_call"} {
-		if strings.Contains(on, banned) {
-			t.Errorf("AC1: regression.yml runs on %q, on the story path", banned)
+var (
+	testStep     = regexp.MustCompile(`\bgo (test|vet)\b|\bmake (test|check)\b|check-goals|cmd/regression|-tags[ =]\S*serverload|\./integration\b|\bgolangci-lint\b`)
+	ghcrName     = regexp.MustCompile(`ghcr\.io`)
+	packagesPerm = regexp.MustCompile(`(?m)^\s*packages:`)
+	flyCommand   = regexp.MustCompile(`(^|[\s;&|({"'])(flyctl|fly)\s[^|;&]*`)
+	configFlag   = regexp.MustCompile(`\s(--config|-c|--env|-e)(\s|=|$)`)
+	secretsWord  = regexp.MustCompile(`\bsecrets\b`)
+	releaseStep  = regexp.MustCompile(`\bdocker\s+(build|buildx|push|login|image\s+push)\b|\bpodman\s+(build|push)\b|\bbuildah\b|\bcrane\s+(push|copy|append)\b|\bskopeo\s+copy\b|\b(flyctl|fly)\s[^|;&]*\b(deploy|auth\s+docker|machine\s+(run|update)|image\s+update)\b|\bgh\s+release\s+(create|upload|edit)\b|\bgo\s+(build|run\s+\./cmd/dist)\b|\bscripts/release/|\bgoreleaser\b|\bcontents:\s*write\b|\bpackages:\s*write\b|docker/(build-push|login|setup-buildx)-action|superfly/flyctl-actions|softprops/action-gh-release|ncipollo/release-action|actions/(create-release|upload-release-asset)`)
+)
+
+func releaseBreaches(name, wf string) []string {
+	var breaches []string
+	for i, line := range joinContinued(wf) {
+		if m := releaseStep.FindString(line); m != "" {
+			breaches = append(breaches, name+":"+strconv.Itoa(i+1)+": "+m)
 		}
 	}
-	requireAll(t, "AC1", "regression.yml", wf,
-		`git merge-base --is-ancestor "$COMMIT" origin/main`,
-		"COMMIT: ${{ inputs.commit || github.sha }}",
-		"ref: ${{ inputs.commit || github.sha }}",
-		"run: go vet ./...",
-		`go test -count=1 -timeout 15m -json "${part[@]}"`,
-		"image: postgres:17-alpine",
-		"--health-cmd pg_isready",
-		"SATELLE_TEST_POSTGRES_URL: postgres://postgres:regression@localhost:5432/postgres?sslmode=disable",
-		"run-name: Regression on ${{ inputs.commit || github.sha }}",
-		`git rev-parse HEAD > "$RUNNER_TEMP/tested-commit"`,
-		`>> "$GITHUB_STEP_SUMMARY"`,
-		"name: regression-${{ inputs.commit || github.sha }}",
-		"${{ runner.temp }}/tested-commit",
-	)
-	if strings.Contains(wf, "$GITHUB_SHA") {
-		t.Error("AC1: regression.yml tests the head of the ref instead of the commit it was given")
+	return breaches
+}
+
+func joinContinued(wf string) []string {
+	var lines []string
+	var held strings.Builder
+	for _, line := range strings.Split(wf, "\n") {
+		if strings.HasSuffix(strings.TrimRight(line, " "), "\\") {
+			held.WriteString(strings.TrimSuffix(strings.TrimRight(line, " "), "\\"))
+			held.WriteString(" ")
+			continue
+		}
+		held.WriteString(line)
+		lines = append(lines, held.String())
+		held.Reset()
 	}
-	if strings.Contains(wf, "-short") {
-		t.Error("AC1: regression.yml shortens the suite")
+	return lines
+}
+
+func deployBreaches(name, wf string) []string {
+	var breaches []string
+	for i, line := range joinContinued(wf) {
+		at := name + ":" + strconv.Itoa(i+1) + ": "
+		if m := testStep.FindString(line); m != "" {
+			breaches = append(breaches, at+"test step "+m)
+		}
+		if ghcrName.MatchString(line) {
+			breaches = append(breaches, at+"ghcr.io")
+		}
+		if packagesPerm.MatchString(line) {
+			breaches = append(breaches, at+"packages permission")
+		}
+		for _, cmd := range flyCommand.FindAllString(line, -1) {
+			if m := configFlag.FindString(cmd); m != "" {
+				breaches = append(breaches, at+"flyctl"+strings.TrimRight(m, " =")+": "+strings.TrimSpace(cmd))
+			}
+			if secretsWord.MatchString(cmd) {
+				breaches = append(breaches, at+"flyctl secrets: "+strings.TrimSpace(cmd))
+			}
+		}
 	}
+	return breaches
+}
+
+func rootFlyConfig(root string) []string {
+	var found []string
+	for _, name := range []string{"fly.toml", "fly.yaml", "fly.yml"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err == nil {
+			found = append(found, name)
+		}
+	}
+	return found
+}
+
+func TestAC1NoWorkflowRunsGoTestTheSuitesOrThePlatformChecks(t *testing.T) {
+	for name, wf := range workflows(t) {
+		for _, line := range joinContinued(wf) {
+			if m := testStep.FindString(line); m != "" {
+				t.Errorf("AC1: %s runs %q: %s", name, m, strings.TrimSpace(line))
+			}
+		}
+	}
+	for _, gone := range []string{"regression.yml", "platforms.yml"} {
+		if _, err := os.Stat(filepath.Join("..", "..", ".github", "workflows", gone)); !os.IsNotExist(err) {
+			t.Errorf("AC1: .github/workflows/%s is not removed (%v)", gone, err)
+		}
+	}
+}
+
+func TestAC1RegressionWorkflowRunsTheFullSuiteNightlyAndOnDispatchOnMain(t *testing.T) {
+	TestAC1NoWorkflowRunsGoTestTheSuitesOrThePlatformChecks(t)
 }
 
 func TestAC2RegressionWorkflowReportsEveryFinishedRunToTheIssue(t *testing.T) {
-	wf := workflow(t, "regression.yml")
-	requireAll(t, "AC2", "regression.yml", wf, "issues: write", "actions: read")
-	report := section(t, wf, "  report:")
-	requireAll(t, "AC2", "the report job", report,
-		"needs: [commit, vet, suite]",
-		"if: ${{ !cancelled() && needs.vet.result != 'skipped' && needs.suite.result != 'skipped' }}",
-		"pattern: regression-part-*",
-		`cat "$RUNNER_TEMP"/parts/test-results-*.json > "$RUNNER_TEMP/test-results.json"`,
-		"VET: ${{ needs.vet.result }}",
-		"TEST: ${{ needs.suite.result }}",
-		`go run ./cmd/regression report -commit "$COMMIT" -vet "$VET" -test "$TEST" -results "$RUNNER_TEMP/test-results.json" -run-url "$RUN_URL"`,
-		"fetch-depth: 0",
-		"if: needs.vet.result != 'success' || needs.suite.result != 'success'",
-	)
-	if strings.Contains(wf, "if: always() && needs.") || strings.Contains(report, "if: always()") {
-		t.Error("AC2: regression.yml reports a cancelled run to the issue")
-	}
-	for _, job := range []string{"  vet:", "  suite:"} {
-		if strings.Contains(section(t, wf, job), "continue-on-error") {
-			t.Errorf("AC2: the %s job passes when its step fails, so the report reads success", strings.TrimSpace(job))
+	TestAC1NoWorkflowRunsGoTestTheSuitesOrThePlatformChecks(t)
+	for name, wf := range workflows(t) {
+		if strings.Contains(wf, "issues: write") || strings.Contains(wf, "regression report") {
+			t.Errorf("AC1: %s still reports a test run to an issue", name)
 		}
-	}
-}
-
-func TestAC1ReleaseRunsNoRaceDetectorButTestsEveryPackageBeforePublishing(t *testing.T) {
-	wf := workflow(t, "release.yml")
-	if strings.Contains(wf, "-race") {
-		t.Error("AC1: release.yml runs the race detector")
-	}
-	if strings.Contains(wf, "regression.yml") {
-		t.Error("AC1: release.yml calls the regression workflow")
-	}
-	test := section(t, wf, "  test:")
-	requireAll(t, "AC1", "the test job", test,
-		"needs: nightly",
-		"ref: ${{ inputs.commit || github.sha }}",
-		"run: go vet ./...",
-		"run: go test -count=1 -timeout 35m ./...",
-		"image: postgres:17-alpine",
-		"SATELLE_TEST_POSTGRES_URL: postgres://postgres:release@localhost:5432/postgres?sslmode=disable",
-	)
-	if strings.Contains(test, "-short") || strings.Contains(test, "-run ") || strings.Contains(test, "-skip") {
-		t.Error("AC1: the release shortens the suite")
-	}
-	out, err := exec.Command("go", "list", "../../...").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(out), "github.com/orbelle/satelle/v2/integration\n") {
-		t.Error("AC1: ./... does not hold the integration package")
 	}
 }
 
 func TestAC3ReleasePublishesOnlyAfterAPassingRegressionRunOnTheCommit(t *testing.T) {
-	wf := workflow(t, "release.yml")
-	requireAll(t, "AC1", "the test job", section(t, wf, "  test:"), "ref: ${{ inputs.commit || github.sha }}", "go test -count=1")
-	release := section(t, wf, "  release:")
-	requireAll(t, "AC1", "the release job", release,
-		"needs: [nightly, test, load, cost, images]",
-		"contents: write",
+	TestAC4NoWorkflowBuildsPushesDeploysOrPublishes(t)
+}
+
+func TestAC4TheReleaseContractFindsEachBreach(t *testing.T) {
+	for _, line := range []string{
+		`docker build -f satelle-server.Dockerfile -t x .`,
+		`docker buildx build --push .`,
+		`docker push "$SERVER_IMAGE:$COMMIT"`,
+		`docker login registry.fly.io`,
+		`podman push x`,
+		`flyctl deploy --app "$SERVER_APP" --image "$REF"`,
+		`fly deploy --image x`,
+		`flyctl auth docker`,
+		`flyctl machine update m --image x`,
 		`gh release create "$TAG" --target "$COMMIT"`,
-	)
-	if strings.Contains(release, "if:") {
-		t.Error("AC1: the release job publishes without every job it needs passing")
+		`gh release upload v2.2.0 dist/*`,
+		`go build ./cmd/satelle`,
+		`go run ./cmd/dist -release -out dist-release`,
+		`sh scripts/release/deploy.sh "$COMMIT"`,
+		"      contents: write",
+		"      packages: write",
+		"- uses: docker/build-push-action@v6",
+		"- uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1",
+		"- uses: softprops/action-gh-release@v2",
+		"goreleaser release --clean",
+		"flyctl deploy \\\n            --image x",
+	} {
+		if len(releaseBreaches("sample", line)) == 0 {
+			t.Errorf("AC4: the release contract passes %q", line)
+		}
 	}
-	if strings.Count(wf, "gh release create") != 1 {
-		t.Error("AC1: release.yml publishes from more than the release job")
-	}
-	if strings.Contains(section(t, wf, "  nightly:")+section(t, wf, "  test:"), "contents: write") || strings.Contains(section(t, wf, "permissions:"), "write") {
-		t.Error("AC1: only the release job may write contents")
+	for _, line := range []string{
+		"      contents: read",
+		"- uses: actions/checkout@v6",
+		"run: echo hello",
+		"gh issue comment 1 --body ok",
+		"docker version",
+	} {
+		if got := releaseBreaches("sample", line); len(got) > 0 {
+			t.Errorf("AC4: the release contract fails a clean line %q: %q", line, got)
+		}
 	}
 }
 
-func TestAC2ReleaseChecksTheLatestNightlyRunBeforeAnyBuild(t *testing.T) {
-	wf := workflow(t, "release.yml")
-	jobs := section(t, wf, "jobs:")
-	if !strings.HasPrefix(strings.TrimLeft(jobs, "\n"), "  nightly:") {
-		t.Errorf("AC2: the nightly check is not the first job:\n%s", jobs)
+func TestAC4NoWorkflowBuildsPushesDeploysOrPublishes(t *testing.T) {
+	var breaches []string
+	for name, wf := range workflows(t) {
+		breaches = append(breaches, releaseBreaches(name, wf)...)
 	}
-	nightly := section(t, wf, "  nightly:")
-	requireAll(t, "AC2", "the nightly job", nightly,
-		"actions: read",
-		"notes: ${{ steps.latest.outputs.notes }}",
+	if len(breaches) > 0 {
+		t.Errorf("AC4: a GitHub workflow builds, pushes, deploys or publishes; the release is scripts/release/, run by the release train:\n%s", strings.Join(breaches, "\n"))
+	}
+	if _, err := os.Stat(filepath.Join("..", "..", ".github", "workflows", "release.yml")); !os.IsNotExist(err) {
+		t.Errorf("AC4: .github/workflows/release.yml remains (%v)", err)
+	}
+}
+
+func TestAC4TheDeployContractFindsEachBreach(t *testing.T) {
+	for _, line := range []string{
+		"run: go test -count=1 ./...",
+		"run: go vet ./...",
+		"go test -tags serverload -run X ./integration",
+		"go run ./cmd/regression part -part 1 -of 4",
+		"go run ./cmd/check-goals results.json",
+		"make test",
+		"SERVER_IMAGE: ghcr.io/orbelle/satelle-2-server",
+		"      packages: write",
+		`flyctl deploy --config fly.toml --image "$REF"`,
+		`flyctl deploy --app x -c fly.toml`,
+		`flyctl deploy --image "$REF" --env KEY=value`,
+		`flyctl deploy --image "$REF" -e KEY=value`,
+		`flyctl deploy --app x --config=fly.toml`,
+		"flyctl deploy --app x \\\n            --config fly.toml",
+		`fly deploy --image x --config fly.toml`,
+		`flyctl secrets set KEY=value --app x`,
+		`flyctl -a x secrets import`,
+		`fly secrets list`,
+	} {
+		if len(deployBreaches("sample", line)) == 0 {
+			t.Errorf("AC4: the contract passes %q", line)
+		}
+	}
+	for _, line := range []string{
+		`flyctl deploy --app "$SERVER_APP" --image "$REF" ||`,
+		"flyctl auth docker",
+		"FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}",
+		`docker push "$SERVER_IMAGE:$COMMIT"`,
 		"set -eu -o pipefail",
-		`go run ./cmd/regression nightly | tee -a "$GITHUB_OUTPUT"`,
+		"go run ./cmd/dist -release -main refs/remotes/origin/main -out dist-release",
+		"- uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1",
+	} {
+		if got := deployBreaches("sample", line); len(got) > 0 {
+			t.Errorf("AC4: the contract fails a clean line %q: %q", line, got)
+		}
+	}
+	root := t.TempDir()
+	if got := rootFlyConfig(root); len(got) != 0 {
+		t.Fatalf("AC4: an empty root has %q", got)
+	}
+	if err := os.WriteFile(filepath.Join(root, "fly.toml"), []byte("app = \"x\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := rootFlyConfig(root); len(got) != 1 || got[0] != "fly.toml" {
+		t.Errorf("AC4: a fly.toml at the root is not found: %q", got)
+	}
+}
+
+func TestAC4NoWorkflowBreachesTheDeployContract(t *testing.T) {
+	var breaches []string
+	for name, wf := range workflows(t) {
+		breaches = append(breaches, deployBreaches(name, wf)...)
+	}
+	if len(breaches) > 0 {
+		t.Errorf("AC4: .github/workflows breaks the deploy contract:\n%s", strings.Join(breaches, "\n"))
+	}
+	if found := rootFlyConfig(filepath.Join("..", "..")); len(found) > 0 {
+		t.Errorf("AC4: %q at the repository root would make satelle-2 the source of the apps' config", found)
+	}
+}
+
+func flat(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+func TestAC5ReadmeAndTheReleaseDocsStateTheSplit(t *testing.T) {
+	split := []string{
+		"satelle-2 builds and publishes",
+		"satelle-2-infra owns every change to Fly",
+		"Tests run in the factory's stations",
+	}
+	for _, doc := range [][]string{{"README.md"}, {"docs", "RUN.md"}, {"docs", "HOSTING.md"}} {
+		requireAll(t, "AC5", filepath.Join(doc...), flat(repoFile(t, doc...)), split...)
+	}
+	requireAll(t, "AC5", "docs/RUN.md", flat(repoFile(t, "docs", "RUN.md")),
+		"The release train runs `scripts/release/` on a factory host for the landed commit",
+		"GitHub Actions builds, pushes, deploys and publishes nothing",
+		"satelle-2 runs no `fly` or `flyctl` command",
+		"GitHub runs no tests",
 	)
-	for _, build := range []string{"go build", "go test", "cmd/dist", "needs:"} {
-		if strings.Contains(nightly, build) {
-			t.Errorf("AC2: the nightly job runs %q", build)
-		}
-	}
-	if !strings.Contains(section(t, wf, "  test:"), "needs: nightly") || !strings.Contains(section(t, wf, "  load:"), "needs: nightly") ||
-		!strings.Contains(section(t, wf, "  release:"), "needs: [nightly, test, load, cost, images]") {
-		t.Error("AC2: a job builds before the nightly check passes")
+	requireAll(t, "AC5", "docs/HOSTING.md", flat(repoFile(t, "docs", "HOSTING.md")),
+		"`registry.fly.io/satelle-2-server:<commit>`",
+		"`registry.fly.io/satelle-2-site:<commit>`",
+		"never reads `FLY_API_TOKEN`",
+		"No GitHub workflow builds, pushes, deploys or publishes",
+	)
+}
+
+func TestSto_e93d01dbAC3NoWorkflowBuildsPushesDeploysOrPublishesAndReleaseYmlIsGone(t *testing.T) {
+	TestAC4NoWorkflowBuildsPushesDeploysOrPublishes(t)
+	if _, err := os.Stat(filepath.Join("..", "..", ".github", "workflows", "release.yml")); !os.IsNotExist(err) {
+		t.Errorf("AC3: .github/workflows/release.yml is not deleted (%v)", err)
 	}
 }
 
-func TestAC3ReleaseNotesCarryTheNightlyRun(t *testing.T) {
-	release := section(t, workflow(t, "release.yml"), "  release:")
-	requireAll(t, "AC3", "the release job", release, "NIGHTLY: ${{ needs.nightly.outputs.notes }}", "$NIGHTLY\" \\")
-}
-
-func TestAC4RegressionRunsDailyAndOnDispatch(t *testing.T) {
-	on := section(t, workflow(t, "regression.yml"), "on:")
-	var triggers []string
-	for _, line := range strings.Split(on, "\n") {
-		if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && strings.HasSuffix(strings.TrimSpace(line), ":") {
-			triggers = append(triggers, strings.TrimSpace(line))
+func TestSto_e93d01dbAC3TheRegressionTestFailsOnAWorkflowThatReleases(t *testing.T) {
+	for name, wf := range map[string]string{
+		"build.yml":   "jobs:\n  b:\n    steps:\n      - run: docker build -f satelle-server.Dockerfile .\n",
+		"push.yml":    "jobs:\n  p:\n    steps:\n      - run: docker push satelle-2-server:x\n",
+		"deploy.yml":  "jobs:\n  d:\n    steps:\n      - run: flyctl deploy --app satelle-2-server --image x\n",
+		"publish.yml": "jobs:\n  r:\n    steps:\n      - run: gh release create v2.2.7 dist/*\n",
+		"release.yml": "jobs:\n  r:\n    steps:\n      - run: sh scripts/release/publish.sh \"$COMMIT\"\n",
+	} {
+		if len(releaseBreaches(name, wf)) == 0 {
+			t.Errorf("AC3: the regression test passes %s:\n%s", name, wf)
 		}
 	}
-	if strings.Join(triggers, " ") != "schedule: workflow_dispatch:" {
-		t.Errorf("AC4: regression.yml triggers %q, want schedule and workflow_dispatch", triggers)
-	}
-	if !regexp.MustCompile(`schedule:\n\s+- cron: '\d+ \d+ \* \* \*'`).MatchString(on) {
-		t.Errorf("AC4: no daily schedule in:\n%s", on)
+	if got := releaseBreaches("ok.yml", "jobs:\n  l:\n    steps:\n      - uses: actions/checkout@v6\n      - run: echo hello\n"); len(got) > 0 {
+		t.Errorf("AC3: the regression test fails a workflow that releases nothing: %q", got)
 	}
 }
 
@@ -215,86 +329,20 @@ func TestAC4RunDocSaysWhereTheFullSuiteRunsAndThatStoryGatesDoNot(t *testing.T) 
 	doc := repoFile(t, "docs", "RUN.md")
 	start := strings.Index(doc, "## Where the full suite runs\n")
 	if start < 0 {
-		t.Fatal("AC4: docs/RUN.md has no \"Where the full suite runs\" section")
+		t.Fatal("AC5: docs/RUN.md has no \"Where the full suite runs\" section")
 	}
 	text := doc[start:]
 	if end := strings.Index(text[3:], "\n## "); end >= 0 {
 		text = text[:end+3]
 	}
-	text = strings.Join(strings.Fields(text), " ")
-	requireAll(t, "AC4", "docs/RUN.md", text,
-		"`Regression` workflow (`.github/workflows/regression.yml`)",
-		"`go vet ./...` and `go test -count=1 ./...` with Postgres",
-		"Story gates and the release train's gates do not run it",
-		"once a night",
-		"once and without the race detector, which no test run uses",
-		"Regression: the full suite fails on main",
-		"A passing run closes it",
+	requireAll(t, "AC5", "docs/RUN.md", flat(text),
+		"GitHub runs no tests",
+		"the release train's `integration-tests` station",
+		"No test run uses the race detector",
 	)
-	if !strings.Contains(strings.Join(strings.Fields(doc), " "), "No test run uses the race detector. The full suite runs once a day in the nightly regression") {
-		t.Error("AC4: Publish a release does not say no test run uses the race detector")
-	}
-}
-
-const serverLoadRun = "go test -tags serverload -count=1 -timeout 45m -run '^TestAC1AC2AC4ServerLoadAtProductionScale$' ./integration"
-
-func TestAC3ReleaseRunsTheServerLoadTestOnceOnItsCommitAndAFailureBlocksIt(t *testing.T) {
-	wf := workflow(t, "release.yml")
-	load := section(t, wf, "  load:")
-	requireAll(t, "AC3", "the load job", load,
-		"needs: nightly",
-		"ref: ${{ inputs.commit || github.sha }}",
-		serverLoadRun,
-		"|| status=$?",
-		`exit "$status"`,
-		`jq -r '.breaches[] | "::error title=Server load limit broken::" + .' "$SERVER_LOAD_RECORD"`,
-	)
-	if strings.Count(wf, "-tags serverload") != 1 || strings.Count(load, "go test") != 1 {
-		t.Error("AC3: the server load test does not run exactly once in release.yml")
-	}
-	for _, other := range []string{"  nightly:", "  test:", "  release:"} {
-		if strings.Contains(section(t, wf, other), "serverload") {
-			t.Errorf("AC3: the %s job runs the server load test too", strings.TrimSpace(other))
+	for _, gone := range []string{"regression.yml", "platforms.yml", "Regression: the full suite fails on main"} {
+		if strings.Contains(flat(text), gone) {
+			t.Errorf("AC1: docs/RUN.md still says the suite runs in %q", gone)
 		}
 	}
-	if strings.Contains(load, "continue-on-error") || strings.Contains(section(t, wf, "  release:"), "if:") {
-		t.Error("AC3: the release publishes after a failed load test")
-	}
-	if !strings.Contains(section(t, wf, "  release:"), "needs: [nightly, test, load, cost, images]") {
-		t.Error("AC3: the release job does not wait for the load test")
-	}
-	for _, name := range []string{"regression.yml", "platforms.yml"} {
-		if strings.Contains(workflow(t, name), "serverload") {
-			t.Errorf("AC3: %s runs the server load test, which runs once per release", name)
-		}
-	}
-	src := repoFile(t, "integration", "server_load_test.go")
-	if !strings.HasPrefix(src, "//go:build serverload\n") || !strings.Contains(src, "func TestAC1AC2AC4ServerLoadAtProductionScale(t *testing.T)") ||
-		!strings.Contains(src, "serverload.Production") || !strings.Contains(src, "t.Errorf(\"%s\", breach)") {
-		t.Error("AC3: integration/server_load_test.go is not the build-tagged production-scale test that fails on each breach")
-	}
-}
-
-func TestAC4ReleaseRecordsTheServerLoadNumbersBesideIt(t *testing.T) {
-	wf := workflow(t, "release.yml")
-	requireAll(t, "AC4", "the load job", section(t, wf, "  load:"),
-		"record: ${{ steps.load.outputs.record }}",
-		"SERVER_LOAD_RECORD: ${{ runner.temp }}/server-load.json",
-		`echo "record=$(jq -c . "$SERVER_LOAD_RECORD")" >> "$GITHUB_OUTPUT"`,
-	)
-	requireAll(t, "AC4", "the release job", section(t, wf, "  release:"),
-		"LOAD: ${{ needs.load.outputs.record }}",
-		`printf '%s\n' "$LOAD" | jq . > server-load.json`,
-		"LOAD_NOTES=$(jq -r .notes server-load.json)",
-		"$LOAD_NOTES The full record is server-load.json.",
-		"dist-release/* server-load.json",
-	)
-	doc := strings.Join(strings.Fields(repoFile(t, "docs", "RUN.md")), " ")
-	requireAll(t, "AC4", "docs/RUN.md", doc,
-		"## Server load test",
-		serverLoadRun,
-		"`server-load.json`",
-		"p50, p95 and slowest request",
-		"memory peak",
-	)
 }

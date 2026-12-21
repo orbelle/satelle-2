@@ -147,6 +147,9 @@ type State struct {
 	TagPriorities map[string]TagPriority   `json:",omitempty"`
 	Traceable     map[string]Traceability  `json:",omitempty"`
 
+	Orchestrators          map[string]*OrchestratorSession `json:",omitempty"`
+	OrchestratorAllocation *OrchestratorAllocation         `json:",omitempty"`
+
 	origin Origin // who is writing in this transaction; never stored
 	// upgraded marks a schema 2 file upgraded in memory on load: the next
 	// transaction records ledger.upgrade. Never stored.
@@ -345,7 +348,8 @@ type Factory struct {
 	// Context is the request a hub runs the command for; nil for none. A
 	// command whose request has ended before it takes the factory's lock is
 	// not run, and one whose client went away is not committed.
-	Context context.Context
+	Context  context.Context
+	OnCommit func()
 	// Store is where the ledger lives; nil is the file store at Dir
 	// (state.json). Dir still holds blobs and tokens.
 	Store LedgerStore

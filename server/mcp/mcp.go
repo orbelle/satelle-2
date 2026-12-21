@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/internal/reqtrace"
 	"github.com/orbelle/satelle/v2/server/auth"
 )
 
@@ -273,6 +274,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, g Grant, req request) {
 	ok := func(result any) { writeJSON(w, http.StatusOK, response{JSONRPC: "2.0", ID: req.ID, Result: result}) }
+	if slices.Contains(methods, req.Method) {
+		reqtrace.Name(req.Method)
+	}
 	switch req.Method {
 	case "initialize":
 		var p struct {
@@ -299,6 +303,8 @@ func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request, g Grant, req 
 		fail(w, http.StatusOK, req.ID, codeMethodNotFound, "method "+strconv.Quote(req.Method)+" is not offered")
 	}
 }
+
+var methods = []string{"initialize", "ping", "tools/list", "tools/call"}
 
 func (h *Handler) instructions() string {
 	names := make([]string, 0, len(h.Tools))
@@ -338,6 +344,7 @@ func (h *Handler) call(w http.ResponseWriter, r *http.Request, g Grant, req requ
 		return
 	}
 	t := h.Tools[i]
+	reqtrace.Name(t.Name)
 	if !g.Can(t.scope()) {
 		h.logf("grant %s refused tool %s: scope %q", g.ID, t.Name, g.Scope)
 		h.insufficient(w, req.ID, t.Name)

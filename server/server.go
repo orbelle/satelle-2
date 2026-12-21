@@ -78,7 +78,6 @@ type Config struct {
 	MCPOrigins     []string // SATELLE_SERVER_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
 	Version        string
 	Commit         string
-	LongPoll       time.Duration
 	HeadProbe      time.Duration
 	Clients        *auth.ClientFetcher
 
@@ -360,7 +359,7 @@ func New(cfg Config) (_ *Server, err error) {
 	} else if p, ok := a[cfg.OwnerPrincipal]; !ok || !p.Person || kernel.Require(a, cfg.OwnerPrincipal, "owner") != nil {
 		logger.Printf("owner binding refused: principal %q is not a person with role owner on the ledger", cfg.OwnerPrincipal)
 	}
-	pages.signIn, pages.index, pages.poll = signIn, newIndex(), cmp.Or(cfg.LongPoll, web.LongPoll*time.Second)
+	pages.signIn, pages.index = signIn, newIndex()
 	signIn.Factories = pages.personFactories
 	if claim == nil {
 		pages.prime(logger)
@@ -369,7 +368,7 @@ func New(cfg Config) (_ *Server, err error) {
 	mux := http.NewServeMux()
 	health := a.health(web.ServerName, build, cfg, logger)
 	health.routes(mux)
-	mux.Handle("GET "+InfoPath, srv.Metrics.Requests(serveInfo(web.ServerName, build)))
+	mux.Handle("GET "+InfoPath, serveInfo(web.ServerName, build))
 	mux.HandleFunc("/{$}", signIn.Home)
 	mux.HandleFunc(auth.SignInPath, signIn.SignInPage)
 	mux.HandleFunc(auth.SignOutPath, signIn.SignOut)
@@ -394,7 +393,7 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.Handle(auth.MCPResourcePath, &mcp.Handler{Base: base, Origins: mcpOrigins, Version: build.Version,
 		Store: store, Reach: pages.reach, Tools: append(mcp.Tools(), mcp.Diagnostics(func(ctx context.Context) any { return health.Diagnostics(ctx) })), Log: logger})
 	mux.Handle("/v1/", a.v1)
-	srv.Handler, srv.SignIn = web.WithBuild(mux, build), signIn
+	srv.Handler, srv.SignIn = srv.Metrics.Requests(web.WithBuild(mux, build)), signIn
 	return srv, nil
 }
 
@@ -641,7 +640,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	if err := grantSuperAdmins(f, claim == nil, admins, logger); err != nil {
 		return nil, err
 	}
-	return &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn, admins: admins, stateless: stateless}, nil
+	return &assembly{srv: srv, v1: v1, factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn, admins: admins, stateless: stateless}, nil
 }
 
 const DefaultBlobEndpoint = "https://fly.storage.tigris.dev"

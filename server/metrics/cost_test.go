@@ -45,14 +45,16 @@ func TestAC1OnlyTheArgumentsOfWritingStatementsCountAsWrittenWhateverWhitespaceF
 func TestAC1EachRequestsStatementsAndWrittenBytesAreCountedByRoute(t *testing.T) {
 	m := New(nil, false, 0, 0)
 	tracer := postgresTracer{}
-	h := m.Requests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/command", func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		tracer.TraceQueryEnd(tracer.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{SQL: "SELECT 1"}), nil, pgx.TraceQueryEndData{})
 		if r.Method == "POST" {
 			tracer.TraceQueryEnd(tracer.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{SQL: "INSERT INTO hub_events VALUES ($1)", Args: []any{"twelve bytes"}}), nil, pgx.TraceQueryEndData{})
 			tracer.TraceBatchQuery(ctx, nil, pgx.TraceBatchQueryData{SQL: "UPDATE hub_heads SET seq = $1", Args: []any{int64(2)}})
 		}
-	}))
+	})
+	h := m.Requests(mux)
 	for _, method := range []string{"GET", "POST", "POST"} {
 		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, "/v1/command", nil))
 	}

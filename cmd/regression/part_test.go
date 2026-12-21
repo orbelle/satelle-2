@@ -115,24 +115,3 @@ func TestAC2PartRefusesAPartOutsideItsCountAndAnEmptyIntegrationPackage(t *testi
 		t.Errorf("AC2: regression part printed %q and exited %d: %s", stdout.String(), code, stderr.String())
 	}
 }
-
-func TestAC4TheNightlyRunsVetAndTheSuitesPartsAtOnceWithTheIntegrationPackageInThree(t *testing.T) {
-	wf := workflow(t, "regression.yml")
-	for _, job := range []string{"  vet:", "  suite:"} {
-		if needs := regexp.MustCompile(`(?m)^    needs: (.*)$`).FindStringSubmatch(section(t, wf, job)); needs == nil || needs[1] != "commit" {
-			t.Errorf("AC4: the %s job waits on %v, want only the commit check", strings.TrimSpace(job), needs)
-		}
-	}
-	requireAll(t, "AC4", "the suite job", section(t, wf, "  suite:"), "fail-fast: false", "part: [1, 2, 3, 4]", "-of 4")
-	parts := map[string]bool{}
-	for part := 2; part <= 4; part++ {
-		args, err := PartArgs(filepath.Join("..", ".."), part, 4)
-		if err != nil {
-			t.Fatal(err)
-		}
-		parts[args[1]] = true
-	}
-	if len(parts) != 3 {
-		t.Errorf("AC4: the integration package is not split in three distinct parts: %d", len(parts))
-	}
-}

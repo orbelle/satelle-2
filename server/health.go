@@ -43,14 +43,15 @@ type Check struct {
 }
 
 type Healthz struct {
-	Status   string           `json:"status"`
-	Failing  []string         `json:"failing,omitempty"`
-	Name     string           `json:"name"`
-	Version  string           `json:"version"`
-	Commit   string           `json:"commit,omitempty"`
-	Commands int              `json:"commands"`
-	Machine  string           `json:"machine,omitempty"`
-	Checks   map[string]Check `json:"checks"`
+	Status   string                     `json:"status"`
+	Failing  []string                   `json:"failing,omitempty"`
+	Name     string                     `json:"name"`
+	Version  string                     `json:"version"`
+	Commit   string                     `json:"commit,omitempty"`
+	Commands int                        `json:"commands"`
+	Machine  string                     `json:"machine,omitempty"`
+	Checks   map[string]Check           `json:"checks"`
+	Summary  map[string]metrics.Summary `json:"summary"`
 }
 
 type Uptime struct {
@@ -79,6 +80,10 @@ type Diagnostics struct {
 	Postgres PostgresDiagnostics              `json:"postgres"`
 	Blobs    Check                            `json:"blobs"`
 	Requests map[string][]metrics.RouteWindow `json:"requests"`
+	Usage    map[string]metrics.Usage         `json:"usage"`
+	Process  metrics.ProcessCPU               `json:"process"`
+	Heap     metrics.Heap                     `json:"heap"`
+	Summary  map[string]metrics.Summary       `json:"summary"`
 	Ledger   LedgerHead                       `json:"ledger"`
 }
 
@@ -147,7 +152,7 @@ func (h *health) logf(format string, args ...any) {
 func (h *health) healthz(ctx context.Context) Healthz {
 	postgres, blobs := h.check(ctx)
 	out := Healthz{Status: CheckOK, Name: h.name, Version: h.build.Version, Commit: h.build.Commit, Commands: hub.CommandSet,
-		Machine: h.machine, Checks: map[string]Check{StorePostgres: postgres.check, StoreBlobs: blobs.check}}
+		Machine: h.machine, Checks: map[string]Check{StorePostgres: postgres.check, StoreBlobs: blobs.check}, Summary: h.summary()}
 	var causes []string
 	for _, p := range []struct {
 		name string
@@ -194,7 +199,9 @@ func (h *health) Diagnostics(ctx context.Context) Diagnostics {
 	out := Diagnostics{Name: h.name, Version: h.build.Version, Commit: h.build.Commit, Commands: hub.CommandSet, Machine: h.machine,
 		Uptime:   Uptime{MachineSeconds: machineUptime(), ProcessSeconds: time.Since(h.started).Seconds()},
 		Postgres: PostgresDiagnostics{Check: postgres.check}, Blobs: blobs.check,
-		Requests: map[string][]metrics.RouteWindow{"last_5m": h.metrics.Recent(5 * time.Minute), "last_60m": h.metrics.Recent(time.Hour)}}
+		Requests: map[string][]metrics.RouteWindow{"last_5m": h.metrics.Recent(5 * time.Minute), "last_60m": h.metrics.Recent(time.Hour)},
+		Usage:    map[string]metrics.Usage{"last_5m": h.metrics.Usage(5 * time.Minute), "last_60m": h.metrics.Usage(time.Hour)},
+		Process:  metrics.Process(), Heap: metrics.ReadHeap(), Summary: h.summary()}
 	if h.ledger != nil {
 		use := h.ledger.PoolUse()
 		out.Postgres.Pool = &use
@@ -206,6 +213,10 @@ func (h *health) Diagnostics(ctx context.Context) Diagnostics {
 		}
 	}
 	return out
+}
+
+func (h *health) summary() map[string]metrics.Summary {
+	return map[string]metrics.Summary{"last_5m": h.metrics.Summary(5 * time.Minute), "last_60m": h.metrics.Summary(time.Hour)}
 }
 
 func (h *health) readHead(ctx context.Context) (factory.Head, error) {
@@ -254,7 +265,7 @@ func (h *health) serveDiagnostics(w http.ResponseWriter, r *http.Request) {
 
 func (h *health) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+HealthzPath, h.serveHealthz)
-	mux.Handle("GET "+DiagnosticsPath, h.metrics.Requests(http.HandlerFunc(h.serveDiagnostics)))
+	mux.HandleFunc("GET "+DiagnosticsPath, h.serveDiagnostics)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

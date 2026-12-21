@@ -379,15 +379,3 @@ func (h Server) Verified() (*factory.State, error) {
 	}
 	return leased, err
 }
-
-func (h Server) WaitHead(ctx context.Context, after uint64, until time.Time) (*factory.State, error) {
-	w := h.watch()
-	s, err := w.current()
-	if err == nil && s.Sequence == after {
-		s, err = w.wait(ctx, after, s, until)
-	}
-	if err != nil {
-		return s, err
-	}
-	return w.withExpiries(h.Factory, s)
-}
