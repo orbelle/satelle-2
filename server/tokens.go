@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -123,6 +124,39 @@ func grantSuperAdminsOn(f *factory.Factory, view, def *auth.Store, slug string, 
 	}
 	if len(granted) > 0 {
 		logger.Printf("super admins granted role owner on factory %s: %s", name, strings.Join(granted, ", "))
+	}
+}
+
+// bindSuperAdminsOn binds, as a factory loads, each super admin whose
+// grant its ledger records to the account the default factory binds that
+// principal to (the admin's own, bound at its verified sign-in), unless
+// the account or the principal is already bound there: an admin who signed
+// in before the factory was loaded is bound without the sign-in loading it
+// (Fable B3-1).
+func bindSuperAdminsOn(f *factory.Factory, view, def *auth.Store, slug string, admins []auth.SuperAdmin, logger *log.Logger) {
+	if len(admins) == 0 {
+		return
+	}
+	bindings, err := def.Bindings()
+	if err != nil {
+		logger.Printf("super admins not bound on factory %s: read the default's bindings: %v", cmp.Or(slug, "default"), err)
+		return
+	}
+	for _, p := range auth.SuperAdminPrincipals(admins) {
+		i := slices.IndexFunc(bindings, func(b auth.Binding) bool { return b.Principal == p })
+		if i < 0 {
+			continue
+		}
+		if ok, _ := f.SuperAdminGranted(p); !ok {
+			continue
+		}
+		bound, err := view.BindSuperAdmin(bindings[i].Account, p)
+		switch {
+		case err != nil:
+			logger.Printf("super admin %q not bound on factory %s: %v", p, cmp.Or(slug, "default"), err)
+		case bound:
+			logger.Printf("super admin bound: principal %q on factory %s", p, cmp.Or(slug, "default"))
+		}
 	}
 }
 

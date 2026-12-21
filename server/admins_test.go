@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/server"
 	"github.com/orbelle/satelle/v2/server/auth"
 	"github.com/orbelle/satelle/v2/server/auth/oidctest"
+	"github.com/orbelle/satelle/v2/server/ledgerpg"
 )
 
 // satelleGrants counts each principal's super-admin grants (principal.add
@@ -131,5 +133,54 @@ func TestNoSecondSuperAdminField(t *testing.T) {
 	})
 	if cfg.SuperAdmins != "" {
 		t.Errorf("a retired admin setting was read: %q", cfg.SuperAdmins)
+	}
+}
+
+// Fable B3-1: a super admin's sign-in loads no factory: with ten more in
+// the database it binds the admin on the factories already loaded, and a
+// factory loaded afterwards binds the admin as it loads.
+func TestSuperAdminSignInLoadsNoFactory(t *testing.T) {
+	m := newManyFactories(t)
+	db, err := ledgerpg.Open(t.Context(), m.u, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	more := make([]string, 10)
+	for i := range more {
+		more[i] = initIn(t, db, fmt.Sprintf("extra%d", i), "bob")
+	}
+	m.e.restart(withDatabase(m.u, namedPress, func(c *server.Config) { c.SuperAdmins = "dana=dana@example.com" }))
+	unloaded := append([]string{m.mill, m.kiln}, more...)
+	loaded := func(id string) bool { _, ok := m.e.srv.Metrics.FactoryHeap(id); return ok }
+	for _, id := range unloaded {
+		if loaded(id) {
+			t.Fatalf("factory %s is loaded before any request names it", id)
+		}
+	}
+	if r := m.e.signIn(oidctest.Identity{Subject: "sub-dana", Email: "dana@example.com", EmailVerified: true}); r.StatusCode >= 400 {
+		t.Fatalf("dana's sign-in: %s", r.Status)
+	}
+	for _, id := range unloaded {
+		if loaded(id) {
+			t.Errorf("B3-1: the super admin's sign-in loaded factory %s", id)
+		}
+	}
+	key := auth.AccountKey(namespace, "sub-dana")
+	if b, ok, _ := m.e.srv.Store.Binding(key); !ok || b.Principal != "dana" {
+		t.Fatalf("dana is not bound on the default: %+v", b)
+	}
+	if _, ok, _ := m.e.srv.Store.For(m.mill).Binding(key); ok {
+		t.Fatal("dana is bound on mill, which is not loaded")
+	}
+	// mill's first request loads it, which grants and binds dana there.
+	if _, err := m.client("mill", m.tokens[m.mill]).Snapshot(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if b, ok, err := m.e.srv.Store.For(m.mill).Binding(key); err != nil || !ok || b.Principal != "dana" || b.Owner {
+		t.Errorf("B3-1: dana is not bound on mill as it loads: %+v %v %v", b, ok, err)
+	}
+	if loaded(m.kiln) || loaded(more[0]) {
+		t.Error("loading mill loaded another factory")
 	}
 }

@@ -379,20 +379,17 @@ func New(cfg Config) (_ *Server, err error) {
 		signIn.TokenFiles = hub.TokenFiles{Dir: f.Dir}
 	}
 	signIn.SuperAdminFactories = func(principal string) []string {
-		// The other factories whose ledgers record the admin's grant:
-		// only there is its account bound to it.
+		// The other factories this process has loaded whose ledgers record
+		// the admin's grant: only there is its account bound to it. A
+		// factory not loaded yet is never loaded here (Fable B3-1): it binds
+		// the admin when it loads (bindSuperAdminsOn).
 		if a.set == nil {
 			return nil
 		}
 		var ids []string
-		for _, id := range a.set.ids() {
-			if id == store.Factory() {
-				continue
-			}
-			if sv, err := a.set.lookup(id); err == nil && sv.f != nil {
-				if ok, _ := sv.f.SuperAdminGranted(principal); ok {
-					ids = append(ids, id)
-				}
+		for _, sv := range a.set.loadedOthers() {
+			if ok, _ := sv.f.SuperAdminGranted(principal); ok {
+				ids = append(ids, sv.id)
 			}
 		}
 		return ids

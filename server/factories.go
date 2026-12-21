@@ -231,6 +231,20 @@ func (s *factorySet) Loaded() []string {
 	return out
 }
 
+// loadedOthers is every factory other than the default this process has
+// loaded; it builds none.
+func (s *factorySet) loadedOthers() []*served {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]*served, 0, len(s.built))
+	for _, sv := range s.built {
+		if sv.ready.Load() && sv.f != nil {
+			out = append(out, sv)
+		}
+	}
+	return out
+}
+
 // build loads factory sv.id from the database and assembles its hub and
 // pages, as assemble does for the default factory, measuring the heap its
 // chain takes.
@@ -262,6 +276,7 @@ func (s *factorySet) load(sv *served) error {
 	// The server's super admins hold role owner here too: its first owner,
 	// for a factory that has none bound (sto_59ef3821 AC3).
 	grantSuperAdminsOn(f, s.store.For(sv.id), s.store, sv.slug, s.admins(), s.logger)
+	bindSuperAdminsOn(f, s.store.For(sv.id), s.store, sv.slug, s.admins(), s.logger)
 	// The factory's own view of the sign-in records: its bindings, grants
 	// and tokens only, so a token issued for another factory never
 	// authenticates here, whatever its principal's name.
