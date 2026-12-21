@@ -72,16 +72,16 @@ func (d *Driver) landStation(ctx context.Context, pol *policy.Policy, it *factor
 	if ctx.Err() != nil {
 		return
 	}
-	if err := d.renewLead(); err != nil {
-		switch {
-		case d.noteHub(err), d.fencedOut(err):
-		default:
-			d.logf("%s: land at %s not run: the primary lease could not be renewed: %v", cur.ID, cur.Station, err)
+	asked, err := d.renewLead()
+	if err != nil {
+		d.logf("%s: land at %s not run: the primary lease could not be renewed: %v", cur.ID, cur.Station, err)
+		if !d.noteHub(err) {
+			d.fencedOut(err)
 		}
 		return
 	}
 	vars := LandVarsOf(d.Control, cur.ID, reviewed.Revision, cmp.Or(pol.Members[member].Main, "main"))
-	landCtx, stop := d.leadWhile(ctx)
+	landCtx, stop := d.leadWhile(ctx, asked)
 	out, runErr := RunLand(landCtx, d.Control, pol.Revision, command, vars)
 	lost := stop()
 	if ctx.Err() != nil {
@@ -128,21 +128,27 @@ func (d *Driver) recordStationLand(before *factory.State, cur *factory.Item, l f
 	}
 }
 
-var errNotLeading = errors.New("this serve does not hold the primary lease")
+var (
+	errNotLeading = errors.New("this serve does not hold the primary lease")
+	errLeadLapsed = errors.New("the primary lease lapsed unrenewed")
+)
 
-func (d *Driver) leadWhile(ctx context.Context) (context.Context, func() error) {
+func leadLapse(asked time.Time) time.Duration {
+	return time.Until(asked.Add(factory.LeaseSeconds * time.Second * 9 / 10))
+}
+
+func (d *Driver) leadWhile(ctx context.Context, asked time.Time) (context.Context, func() error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	if d.AtEpoch == nil {
 		return ctx, func() error { cancel(nil); return nil }
 	}
+	lapse := time.AfterFunc(leadLapse(asked), func() { cancel(errLeadLapsed) })
 	every := min(d.tick(), factory.LeaseSeconds*time.Second/3)
 	done, finished := make(chan struct{}), make(chan struct{})
-	var lost error
 	go func() {
 		defer close(finished)
 		ticker := time.NewTicker(every)
 		defer ticker.Stop()
-		renewed := time.Now()
 		for {
 			select {
 			case <-done:
@@ -151,51 +157,50 @@ func (d *Driver) leadWhile(ctx context.Context) (context.Context, func() error) 
 				return
 			case <-ticker.C:
 			}
-			err := d.renewLead()
+			asked, err := d.renewLead()
 			switch {
 			case err == nil:
-				renewed = time.Now()
-				continue
+				lapse.Reset(leadLapse(asked))
 			case errors.Is(err, errNotLeading), factory.DriverFenced(err), hub.Revoked(err):
-			case time.Since(renewed) < factory.LeaseSeconds*time.Second-every:
-				continue
+				cancel(err)
+				return
 			}
-			lost = err
-			cancel(err)
-			return
 		}
 	}()
 	return ctx, func() error {
 		close(done)
 		<-finished
+		lapse.Stop()
+		lost := context.Cause(ctx)
 		cancel(nil)
 		return lost
 	}
 }
 
-func (d *Driver) renewLead() error {
+func (d *Driver) renewLead() (time.Time, error) {
+	asked := time.Now()
 	if d.AtEpoch == nil {
-		return nil
+		return asked, nil
 	}
 	d.mu.Lock()
 	held, leading := d.lease, d.leading != nil
 	d.mu.Unlock()
 	if held == nil {
 		if leading {
-			return nil
+			return asked, nil
 		}
-		return errNotLeading
+		return asked, errNotLeading
 	}
 	l, err := d.Factory.RenewDriver(driverActor, d.leaseClaim(held.Epoch))
 	if err != nil {
-		return err
+		return asked, err
 	}
 	d.mu.Lock()
 	if d.lease == held {
-		d.lease, d.renewed = &l, time.Now()
+		d.lease, d.renewed = &l, asked
 	}
 	d.mu.Unlock()
-	return nil
+	return asked, nil
 }
 
 func FetchControl(repo, control string) error {

@@ -1,7 +1,10 @@
 package driver
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -32,5 +35,24 @@ func TestAC3StoriesAtALandStationKeepTheirQueueOrderWhenHostPressurePutsReworkFi
 	}
 	if queue[0] != reworked {
 		t.Fatalf("AC3: the reworked story at code is %s, want it first as before", queue[0].ID)
+	}
+}
+
+func TestAC1TheLandCommandStopsWhenThePrimaryLeaseLapsesWhileItsRenewalHasNotReturned(t *testing.T) {
+	d := &Driver{Tick: time.Hour, AtEpoch: func(uint64) Ledger { return nil }}
+	asked := time.Now().Add(-factory.LeaseSeconds*time.Second*9/10 + 200*time.Millisecond)
+	ctx, stop := d.leadWhile(context.Background(), asked)
+	select {
+	case <-ctx.Done():
+		t.Fatal("AC1: the land command was stopped before its lease lapsed")
+	case <-time.After(50 * time.Millisecond):
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("AC1: the land command outlived the primary lease it was granted under")
+	}
+	if lost := stop(); !errors.Is(lost, errLeadLapsed) {
+		t.Fatalf("AC1: the stopped land reports %v, want the lapsed lease", lost)
 	}
 }
