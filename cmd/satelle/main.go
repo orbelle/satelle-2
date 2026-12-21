@@ -114,9 +114,6 @@ func run(ctx context.Context) error {
 	if op == "hook" || op == "hook-v2" { // hook-v2 is the shim's entry: only Satelle 2 has it
 		return hookCommand(flag.Args()[1:])
 	}
-	if op == "orchestrate" {
-		return orchestrateCommand(flag.Args()[1:])
-	}
 	if op == "install" || op == "uninstall" {
 		args := flag.Args()[1:]
 		if *harness != "" { // -harness given before the command

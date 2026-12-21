@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/hook"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 func TestAC4AnApplyCompletedBySatelleServeWritesNoStaleTrackedHarnessFile(t *testing.T) {
@@ -61,9 +62,10 @@ func TestAC4AnApplyCompletedBySatelleServeWritesNoStaleTrackedHarnessFile(t *tes
 			t.Fatalf("AC4: the apply wrote tracked %s", f)
 		}
 	}
-	for _, f := range []string{"claude-settings.json", "claude-orchestrator.json"} {
-		if _, err := os.Stat(filepath.Join(hook.RuntimeHarnessDir(repo, rev), f)); err != nil {
-			t.Fatalf("AC4: the apply did not write the runtime %s: %v", f, err)
-		}
+	if _, err := os.Stat(filepath.Join(repo, ".satelle", "runtime", "harness", rev, "claude-settings.json")); err != nil {
+		t.Fatalf("AC4: the apply did not write the runtime launch settings: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".satelle", "runtime", "harness", rev, kernel.ClaudeOrchestratorFile)); err == nil {
+		t.Fatal("the apply wrote orchestrator settings")
 	}
 }

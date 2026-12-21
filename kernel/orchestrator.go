@@ -187,7 +187,7 @@ func (p Process) OrchestratorDiagnostics() Diagnostics {
 		for i, rule := range o.RulesFor(harness).Allow {
 			loc := fmt.Sprintf("orchestrator.%s.allow[%d]", harness, i)
 			if err := syntax.checkRule(rule); err != nil {
-				out = append(out, diagnostic(repoFile, loc, err.Error(), "satelle orchestrate --harness "+harness+" would pass "+harness+" a rule it cannot hold", "write the rule in "+harness+"'s own syntax"))
+				out = append(out, diagnostic(repoFile, loc, err.Error(), "the rule is not in "+harness+"'s own syntax, so "+harness+" cannot hold it", "write the rule in "+harness+"'s own syntax"))
 				continue
 			}
 			if deny := syntax.NeverMatch(rule); deny != "" {
