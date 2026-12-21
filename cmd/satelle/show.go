@@ -103,6 +103,9 @@ func writeShow(w io.Writer, v frame.Item) {
 	if v.Category != "" || len(v.Tags) > 0 {
 		p("labels:    %s %s\n", cmp.Or(v.Category, "-"), strings.Join(v.Tags, " "))
 	}
+	if v.Kind == factory.StoryKind {
+		p("service:   %s\n", cmp.Or(v.Service, "-"))
+	}
 	if f := v.FollowUpOf; f != nil {
 		p("follow-up of: %s\n", frame.ParentLine(f))
 	}
@@ -162,6 +165,14 @@ func writeShow(w io.Writer, v frame.Item) {
 		p("  recovery: %s\n", cmp.Or(h.Recovery, "-"))
 	} else {
 		p("hold:      none\n")
+	}
+	if len(v.Answers) > 0 {
+		p("answers:\n")
+		for _, a := range v.Answers {
+			p("  #%d %s by %s\n", a.Sequence, cmp.Or(a.At, "-"), cmp.Or(a.By, "-"))
+			p("    hold:   %s\n", a.HoldLine())
+			p("    answer: %s\n", a.Text)
+		}
 	}
 	if r := v.Request; r != nil {
 		p("request:   %s %s (%s)\n", r.Kind, r.Status, cmp.Or(r.Role, "-"))

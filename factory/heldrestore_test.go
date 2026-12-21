@@ -13,7 +13,14 @@ type rowStore struct {
 	rowReads int
 	corrupt  func(*ItemRow)
 	refuse   error // a commit's audit refusal
+
+	sampleNoop     bool // the no-op audit's answer (NoopAuditor)
+	noopAudits     int  // no-ops that asked it
+	noopMismatches int
 }
+
+func (m *rowStore) AuditNoop() bool { m.noopAudits++; return m.sampleNoop }
+func (m *rowStore) NoopMismatch()   { m.noopMismatches++ }
 
 func (m *rowStore) Commit(expected Head, events []Event, state *State) error {
 	if m.refuse != nil {
@@ -218,5 +225,124 @@ func TestACommitTheAuditRefusesLeavesNoHeldState(t *testing.T) {
 	}
 	if storedState(t, store.flatStore).Items[ids[1]].Fields["renewed"] == "3" {
 		t.Fatal("the refused commit's change was written")
+	}
+}
+
+// A command that changes an item and then returns an error, naming nothing
+// and recording no event, leaves no change in memory (the audit off, as in
+// production): the next commit naming the item writes the item as stored.
+func TestACommandThatChangesAnItemAndRefusesLeavesNoChange(t *testing.T) {
+	audit := auditTouched
+	auditTouched = false
+	defer func() { auditTouched = audit }()
+	f, store, ids := rowLedger(t)
+	c := f.Store.(*CachedLedger)
+	title := storedState(t, store.flatStore).Items[ids[4]].Fields["title"]
+	if err := dropAfter(f, nil, ids[4:5]); !errors.Is(err, errDropped) {
+		t.Fatalf("the command returned %v", err)
+	}
+	if c.held != nil && c.held.Items[ids[4]].Fields["title"] != title {
+		t.Fatal("the refused command's change is held in memory")
+	}
+	if err := renewItem(f, ids[4], 9); err != nil {
+		t.Fatalf("the next commit naming the item: %v", err)
+	}
+	if got := storedState(t, store.flatStore).Items[ids[4]].Fields["title"]; got != title {
+		t.Fatalf("the next commit wrote the refused command's change: title %q, want %q", got, title)
+	}
+}
+
+// A refused command that changed nothing keeps its held state: no load.
+func TestACommandRefusedWithoutAChangeKeepsTheHeldState(t *testing.T) {
+	f, store, ids := rowLedger(t)
+	c := f.Store.(*CachedLedger)
+	loads := store.loads
+	if err := dropAfter(f, nil, nil); !errors.Is(err, errDropped) {
+		t.Fatalf("the command returned %v", err)
+	}
+	if c.held == nil {
+		t.Fatal("a refusal that changed nothing dropped the held state")
+	}
+	if err := renewItem(f, ids[4], 9); err != nil {
+		t.Fatal(err)
+	}
+	if store.loads != loads {
+		t.Fatalf("the command after a refusal that changed nothing loaded the state %d times", store.loads-loads)
+	}
+}
+
+// changeThenNoop changes an item it never names, then reports that it
+// changed nothing (errUnchanged).
+func changeThenNoop(f *Factory, id string) error {
+	return f.update(func(s *State) error {
+		s.Items[id].Fields["title"] = "unnamed"
+		return errUnchanged
+	})
+}
+
+// A no-op command (errUnchanged) on the audit's sample whose held state no
+// longer matches the manifest is refused, counted as a no-op mismatch, and
+// the next command reloads: the change is never written.
+func TestASampledNoOpThatChangedAnItemIsRefusedAndTheStateReloaded(t *testing.T) {
+	audit := auditTouched
+	auditTouched = false
+	defer func() { auditTouched = audit }()
+	f, store, ids := rowLedger(t)
+	c := f.Store.(*CachedLedger)
+	store.sampleNoop = true
+	title := storedState(t, store.flatStore).Items[ids[4]].Fields["title"]
+	err := changeThenNoop(f, ids[4])
+	if err == nil || errors.Is(err, errUnchanged) || !strings.HasPrefix(err.Error(), "audit:") {
+		t.Fatalf("the sampled no-op that changed an item answered %v, not an audit refusal", err)
+	}
+	if store.noopMismatches != 1 || c.held != nil {
+		t.Fatalf("the mismatch was counted %d times and the held state kept: %v", store.noopMismatches, c.held != nil)
+	}
+	loads := store.loads
+	if err := renewItem(f, ids[4], 9); err != nil {
+		t.Fatal(err)
+	}
+	if store.loads != loads+1 {
+		t.Fatalf("the command after the refused no-op loaded the state %d times, want once", store.loads-loads)
+	}
+	if got := storedState(t, store.flatStore).Items[ids[4]].Fields["title"]; got != title {
+		t.Fatalf("the no-op's change was written: title %q, want %q", got, title)
+	}
+}
+
+// A no-op off the sample keeps its held state unchecked (no digest), and a
+// clean sampled one keeps it too; a real refusal never asks the sample:
+// it is digested every time.
+func TestOnlyNoOpsAreSampledAndRealRefusalsAreAlwaysChecked(t *testing.T) {
+	f, store, ids := rowLedger(t)
+	c := f.Store.(*CachedLedger)
+	loads := store.loads
+	for _, sampled := range []bool{false, true} {
+		store.sampleNoop = sampled
+		if err := f.update(func(*State) error { return errUnchanged }); !errors.Is(err, errUnchanged) {
+			t.Fatalf("a clean no-op (sampled %v) answered %v", sampled, err)
+		}
+		if c.held == nil {
+			t.Fatalf("a clean no-op (sampled %v) dropped the held state", sampled)
+		}
+	}
+	if store.noopAudits != 2 || store.noopMismatches != 0 {
+		t.Fatalf("two no-ops asked the sample %d times and found %d mismatches", store.noopAudits, store.noopMismatches)
+	}
+	store.sampleNoop = false
+	if err := dropAfter(f, nil, ids[4:5]); !errors.Is(err, errDropped) {
+		t.Fatalf("the refusal answered %v", err)
+	}
+	if store.noopAudits != 2 {
+		t.Fatal("a real refusal asked the no-op sample")
+	}
+	if c.held != nil && c.held.Items[ids[4]].Fields["title"] == "unnamed" {
+		t.Fatal("a real refusal off the no-op sample kept its change")
+	}
+	if err := renewItem(f, ids[3], 5); err != nil {
+		t.Fatal(err)
+	}
+	if store.loads != loads+1 {
+		t.Fatalf("the no-ops and the refusal cost %d loads, want the one after the refusal's change", store.loads-loads)
 	}
 }

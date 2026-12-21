@@ -150,6 +150,7 @@ func (x *suite) inputs(ctx context.Context, repo string, r *review, previous fac
 	end(kernel.PartSkill)
 	begin()
 	writeStory(&b, item)
+	writeAnswers(&b, x.state.Answers(item.ID))
 	end(kernel.PartStory)
 	begin()
 	writeRecords(&b, x.records)
@@ -648,6 +649,16 @@ func (x *suite) gateResultOn(name string, r *review) bool {
 		}
 	}
 	return false
+}
+
+func writeAnswers(b *strings.Builder, answers []factory.Answer) {
+	if len(answers) == 0 {
+		return
+	}
+	b.WriteString("Answers recorded on the story, each given with satelle resume --why to the hold it names (oldest first, newest last):\n")
+	for _, a := range answers {
+		fmt.Fprintf(b, "- %s\n", a.Line())
+	}
 }
 
 func writeRecords(b *strings.Builder, records []factory.RecordBody) {

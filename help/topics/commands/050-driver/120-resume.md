@@ -3,7 +3,9 @@
                                                    conflict, abandonment or a check wait past its bound, once the cause
                                                    is fixed: it is queued at the held station (or with --return at
                                                    that station's declared return), that station's rounds reset, and item.resume records the
-                                                   hold, station, person and reason. A rebase hold is first checked:
+                                                   hold, station, person and reason. The reason is the story's answer
+                                                   to that hold: satelle show ITEM lists it, and every judge's
+                                                   next prompt on the story carries it. A rebase hold is first checked:
                                                    the story branch on origin must merge cleanly with main (else the
                                                    conflicting files are named and the hold stays) and its tip becomes
                                                    the recorded tip. Refused (exit 2): a principal with neither role,

@@ -1,6 +1,8 @@
     satelle show ITEM [--json]                     one item in full: kind, title, member, workflow, state, station,
                                                    route, the story it supersedes (--json superseding, empty for
-                                                   none), hold (obligation, reason, recovery), gate results (gate,
+                                                   none), hold (obligation, reason, recovery), answers (each
+                                                   satelle resume --why reason, who gave it and when, with the hold
+                                                   it answered; --json answers), gate results (gate,
                                                    kind, mode, result, findings) and evidence blob digests; for a
                                                    release candidate also its stories with approved revisions,
                                                    extracted stories, base and candidate revision, refs, passed

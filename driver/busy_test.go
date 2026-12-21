@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,10 +106,11 @@ func TestTheNextSweepWaitsTheRetryAfterButNotPastTheLeaseRenewal(t *testing.T) {
 	}
 }
 
-// Review of d590ab1f, finding 7: an upgrade's health window counts a sweep
-// whose hub is busy as one that reached it, so a busy hub never rolls a good
-// build back.
-func TestABusyHubCountsTowardsTheHealthWindow(t *testing.T) {
+// Review of d590ab1f, finding 7, and of 4568a8a2: a busy hub never rolls a
+// good build back, but a sweep the hub shed proves nothing either: it does
+// not count, does not move the deadline as an outage would, and extends the
+// window past its deadline instead of failing it.
+func TestABusyHubNeitherProvesNorFailsTheHealthWindow(t *testing.T) {
 	t0 := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
 	clock := &fakeClock{at: t0}
 	control := t.TempDir()
@@ -123,10 +125,13 @@ func TestABusyHubCountsTowardsTheHealthWindow(t *testing.T) {
 		d.afterSweep(busyHub())
 		clock.pass(10 * time.Second)
 	}
-	if n := h.count(); n != HealthSweeps-1 {
-		t.Fatalf("%d sweeps against a busy hub counted, want %d", n, HealthSweeps-1)
+	if n := h.count(); n != 0 {
+		t.Fatalf("%d sweeps the hub shed counted as proof, want 0", n)
 	}
 	if !h.due(clock.now()).Equal(t0.Add(2 * time.Minute)) {
 		t.Fatalf("a busy hub moved the deadline to %s, as an outage would", h.due(clock.now()))
+	}
+	if v, why := h.judge(t0.Add(3 * time.Minute)); v != windowExtended || !strings.Contains(why, "the hub did not answer 2 sweeps") {
+		t.Fatalf("past the deadline after busy sweeps: verdict %v (%s), want extended", v, why)
 	}
 }
