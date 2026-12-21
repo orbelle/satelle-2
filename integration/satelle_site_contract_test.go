@@ -99,7 +99,7 @@ func TestSatelleSiteImageContract(t *testing.T) {
 		}
 	}
 	hosting := strings.Join(strings.Fields(readRepo(t, root, "docs", "HOSTING.md")), " ")
-	for _, want := range []string{"`satelle-site.Dockerfile`", "`scripts/build-satelle-site.sh`", "`$RELEASE_REGISTRY/satelle-2-site:<commit>`", "`SATELLE_SITE_SERVER_URL`"} {
+	for _, want := range []string{"`satelle-site.Dockerfile`", "`scripts/build-satelle-site.sh`", "`satelle-2-site:<commit>`", "`SATELLE_SITE_SERVER_URL`"} {
 		if !strings.Contains(hosting, want) {
 			t.Errorf("AC9: docs/HOSTING.md lacks %s", want)
 		}

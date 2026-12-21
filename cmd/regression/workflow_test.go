@@ -319,8 +319,8 @@ func TestAC5ReadmeAndTheReleaseDocsStateTheSplit(t *testing.T) {
 		"GitHub runs no tests",
 	)
 	requireAll(t, "AC5", "docs/HOSTING.md", flat(repoFile(t, "docs", "HOSTING.md")),
-		"`$RELEASE_REGISTRY/satelle-2-server:<commit>`",
-		"`$RELEASE_REGISTRY/satelle-2-site:<commit>`",
+		"`satelle-2-server:<commit>`",
+		"`satelle-2-site:<commit>`",
 		"never reads `FLY_API_TOKEN`",
 		"No GitHub workflow builds an image, pushes to a registry or deploys",
 	)

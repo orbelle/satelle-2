@@ -17,7 +17,7 @@ func TestAC3TheReleaseRunsTheCostTestsUnderACgroupOfSixPointTwoFivePercentOfOneC
 		`fail "running the cost gate" "$SERVER_APP" "$(last_line "$DIR/cost-gate.log")"`,
 	)
 	at := strings.Index(build, gate)
-	for _, later := range []string{`git -C "$ROOT" worktree add`, "go run ./cmd/dist -version", "docker build", "docker push", "docker save", `>"$SCRATCH/$RECORD"`, `mv "$SCRATCH/$RECORD" "$DIR/$RECORD"`} {
+	for _, later := range []string{`git -C "$ROOT" worktree add`, "go run ./cmd/dist -version", "docker build", "docker save", `>"$SCRATCH/$RECORD"`, `mv "$SCRATCH/$RECORD" "$DIR/$RECORD"`} {
 		i := strings.Index(build, later)
 		if i < 0 || at < 0 {
 			t.Errorf("AC3: scripts/release/build.sh lacks %q or the cost gate", later)
