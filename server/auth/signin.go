@@ -137,6 +137,7 @@ type SignIn struct {
 	DeviceInterval time.Duration
 	Clients        *ClientFetcher
 	Factories      func(account string) ([]string, error)
+	SuperAdmins    []SuperAdmin
 }
 
 type flow struct {
@@ -426,6 +427,11 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.bindOwner(acct); err != nil {
 		s.logf("sign-in failed: owner binding: %v", err)
+		http.Error(w, "sign-in failed", http.StatusInternalServerError)
+		return
+	}
+	if err := s.bindSuperAdmin(acct); err != nil {
+		s.logf("sign-in failed: super admin binding: %v", err)
 		http.Error(w, "sign-in failed", http.StatusInternalServerError)
 		return
 	}

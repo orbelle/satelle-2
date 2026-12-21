@@ -165,3 +165,18 @@ func TestAC4InboxStoriesWaitAsTheirOwnRow(t *testing.T) {
 		t.Fatalf("AC4: inbox row %+v", inbox)
 	}
 }
+
+func TestAC1OpenWorkCountsTheLimitInForceAtTheGivenTime(t *testing.T) {
+	s := fixedLedger("10d", "", 1)
+	s.Policy.OpenDays = 7
+	at := day(17, 0)
+	if got := s.OpenLimitAt(at); got.Done != 3 || got.Limit != 3 {
+		t.Fatalf("AC1: limit in force at day 17 %+v", got)
+	}
+	if w := s.OpenWork(at); w.Limit != 3 {
+		t.Fatalf("AC1: open work at day 17 counts limit %d, not the limit in force at that time", w.Limit)
+	}
+	if w := s.OpenWork(fixedNow.AddDate(1, 0, 0)); w.Limit != 1 {
+		t.Fatalf("AC1: open work a year on counts limit %d, want the floor 1", w.Limit)
+	}
+}

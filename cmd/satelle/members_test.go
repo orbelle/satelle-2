@@ -34,8 +34,20 @@ func TestPrintMembersAC6(t *testing.T) {
 	printMembers(&b, []hub.Member{{Principal: "ada", Since: since}, {Principal: "bob", Owner: true, Since: since}})
 	lines := strings.Split(strings.TrimSpace(b.String()), "\n")
 	if len(lines) != 3 || strings.Fields(lines[0])[0] != "PRINCIPAL" ||
-		strings.Join(strings.Fields(lines[1]), " ") != "ada member 2026-12-17T09:00:00Z" ||
-		strings.Join(strings.Fields(lines[2]), " ") != "bob owner 2026-12-17T09:00:00Z" {
+		strings.Join(strings.Fields(lines[1]), " ") != "ada member - 2026-12-17T09:00:00Z" ||
+		strings.Join(strings.Fields(lines[2]), " ") != "bob owner - 2026-12-17T09:00:00Z" {
 		t.Errorf("AC6: members table:\n%s", b.String())
+	}
+}
+
+func TestAC5HubMembersShowsTheSuperAdmins(t *testing.T) {
+	var b strings.Builder
+	since := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	printMembers(&b, []hub.Member{{Principal: "bob", Owner: true, SuperAdmin: true, Since: since}, {Principal: "dana", SuperAdmin: true}})
+	lines := strings.Split(strings.TrimSpace(b.String()), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], "SUPER ADMIN") ||
+		strings.Join(strings.Fields(lines[1]), " ") != "bob owner yes 2026-12-17T09:00:00Z" ||
+		strings.Join(strings.Fields(lines[2]), " ") != "dana unbound yes -" {
+		t.Errorf("AC5: members table:\n%s", b.String())
 	}
 }

@@ -286,7 +286,7 @@ func TestAC5AtTheOpenLimitAProposalIsDeferredAndAnAgentsImprovementStoryWaitsFor
 		t.Fatalf("AC5: the agent's improvement story %+v (unconfirmed %+v)", it, it.Unconfirmed)
 	}
 	plain, err := f.NewStory("coder", flowStory(t, "stories/plain.md", "plain", ""))
-	if err != nil || !plain.Item.Unconfirmed.PersonOnly() {
+	if err != nil || !plain.Item.Unconfirmed.RaisedOverLimit() {
 		t.Fatalf("AC5: an agent's plain story at the limit: %v", err)
 	}
 	p := snap(t, f).Period(time.Time{}, time.Now().Add(time.Hour))

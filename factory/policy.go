@@ -618,7 +618,7 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 		s.Policy.Jidoka.Repeat = proc.Jidoka.Repeat
 		s.Policy.Jidoka.Window = proc.Jidoka.Window
 		s.Policy.Jidoka.Correction = proc.Jidoka.Correction
-		s.Policy.OpenLimit = proc.OpenLimit()
+		s.Policy.OpenLimit, s.Policy.OpenDays, s.Policy.OverLimitRoles = proc.OpenLimit(), proc.OpenDays(), proc.OverLimitRoles()
 		s.Policy.FlowWindow, s.Policy.StaleAge, s.Policy.StaleAfter = proc.FlowWindow(), proc.StaleAge(), proc.StaleAfter()
 		s.Policy.FlowLimits = proc.FlowLimits()
 		if k := proc.KaizenSettings(); k.Skill != "" {
@@ -661,8 +661,8 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 				rep.Unplaced = append(rep.Unplaced, Unplaced{id, fmt.Sprintf("member %q is not declared", it.Member)})
 				continue
 			}
-			if it.Unconfirmed.PersonOnly() {
-				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "waits in the inbox unconfirmed for a person, raised over the limit on unstarted work: satelle story confirm " + id + " (a person)"})
+			if it.Unconfirmed.RaisedOverLimit() {
+				rep.Unplaced = append(rep.Unplaced, Unplaced{id, "waits in the inbox unconfirmed, raised over the limit on unstarted work: satelle story confirm " + id + " (role " + strings.Join(s.OverLimitRoles(), " or ") + ")"})
 				continue
 			}
 			if it.Unconfirmed != nil {
