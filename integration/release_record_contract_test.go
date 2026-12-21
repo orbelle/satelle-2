@@ -205,3 +205,27 @@ func TestSto_90526904AC1AC2AC3TheReleaseRecordIsTheOneReleaseDeployReads(t *test
 		})
 	}
 }
+
+func TestSto_fbeba1e1AC2ReleaseDeployAcceptsTheRecordOfABuildThatPushedNothing(t *testing.T) {
+	x := newTrainHost(t)
+	if r := x.run("build"); r.code != 0 {
+		t.Fatalf("AC2: build failed: %s %s", r.stdout, r.stderr)
+	}
+	x.requireUnpushedRecord("AC2")
+	r := newInfraHost(t).dryRun(x.dir)
+	if r.code != 0 {
+		t.Fatalf("AC2: release-deploy.sh --dry-run refused the record of a build that pushed nothing: %s%s", r.stdout, r.stderr)
+	}
+	rec := x.record()
+	for _, want := range []string{"record   v2.2.7 at commit " + x.commit, "dry run: nothing pushed or deployed"} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("AC2: release-deploy.sh --dry-run printed no %q:\n%s", want, r.stdout)
+		}
+	}
+	for _, img := range rec.Images {
+		want := "verify   " + img.App + ": " + img.Archive + " sha256 " + img.SHA256 + ", as the record names"
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("AC2: release-deploy.sh did not verify the %s archive (%q):\n%s", img.App, want, r.stdout)
+		}
+	}
+}
