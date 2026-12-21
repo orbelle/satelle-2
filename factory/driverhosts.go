@@ -276,12 +276,6 @@ func (f *Factory) reportIn(s *State, actor string, c DriverClaim) error {
 	}
 	r := &DriverReport{Host: c.Host, Holder: actor, Version: c.Version, Commit: c.Commit, MaxParallel: limit, MaxReviewers: c.MaxReviewers, Ready: c.Ready, Admission: admission,
 		Pending: c.Pending, Checking: slices.Clone(c.Checking), Pressure: c.Pressure, Agents: slices.Clone(c.HostAgents), Programs: maps.Clone(c.Programs), Seq: c.Seq, At: f.now().UnixMilli()}
-	// A report that changes nothing but its time is a heartbeat: from a
-	// client that reads the hub's rows, and where the store keeps rows in
-	// place, it updates the host's row and appends no event. A changed
-	// report, or one from an older client, is appended: hosts that read
-	// state.Drivers from the chain alone keep seeing it, and the ledger
-	// shows when a host's version or capacity changed.
 	if c.ReadsRows && s.Drivers[c.Host].sameAs(c) &&
 		s.renewInPlace(Expiry{Subject: HostReportSubject + c.Host, Until: r.At, Renewed: r.At, Host: r}) {
 		return nil
