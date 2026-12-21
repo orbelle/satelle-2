@@ -8,18 +8,21 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"net/http/pprof"
 	"runtime/metrics"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/orbelle/satelle/v2/internal/reqtrace"
 )
 
 const (
 	DefaultSlow = time.Second
 	DefaultWarn = 5 * time.Second
-	maxRoutes   = 64
+	maxRoutes   = 1024
 	otherRoute  = "other"
 )
 
@@ -41,6 +44,28 @@ type Metrics struct {
 	stateBytes atomic.Int64
 	polls      atomic.Int64
 	mismatches map[mismatchKey]int64 // by factory and kind, under mu
+	spent      map[string]*spent
+	commands   map[string]uint64
+}
+
+type spent struct{ cpu, gc float64 }
+
+func (m *Metrics) spend(route string, s Steps) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.spent == nil {
+		m.spent, m.commands = map[string]*spent{}, map[string]uint64{}
+	}
+	sp, ok := m.spent[route]
+	if !ok {
+		sp = &spent{}
+		m.spent[route] = sp
+	}
+	sp.cpu += s.CPU.Seconds()
+	sp.gc += s.GC.Seconds()
+	if s.Outcome != "" {
+		m.commands[s.Outcome]++
+	}
 }
 
 func New(logger *log.Logger, debug bool, slow, warn time.Duration) *Metrics {
@@ -116,11 +141,17 @@ func (m *Metrics) Handler() http.Handler {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		m.Write(w)
 	})
+	mux.HandleFunc("GET /debug/pprof/", pprof.Index)
+	mux.HandleFunc("GET /debug/pprof/cmdline", pprof.Cmdline)
+	mux.HandleFunc("GET /debug/pprof/profile", pprof.Profile)
+	mux.HandleFunc("GET /debug/pprof/symbol", pprof.Symbol)
+	mux.HandleFunc("POST /debug/pprof/symbol", pprof.Symbol)
+	mux.HandleFunc("GET /debug/pprof/trace", pprof.Trace)
 	return mux
 }
 
 func (m *Metrics) Write(w io.Writer) {
-	fmt.Fprintln(w, "# HELP satelle_request_duration_seconds Time to serve a /v1 request, by route.")
+	fmt.Fprintln(w, "# HELP satelle_request_duration_seconds Time to serve a request, by route.")
 	fmt.Fprintln(w, "# TYPE satelle_request_duration_seconds histogram")
 	m.mu.Lock()
 	routes := make([]string, 0, len(m.routes))
@@ -136,6 +167,7 @@ func (m *Metrics) Write(w io.Writer) {
 	for i, r := range routes {
 		held[i].write(w, "satelle_request_duration_seconds", `route="`+escape(r)+`"`)
 	}
+	m.writeCPU(w)
 	fmt.Fprintln(w, "# HELP satelle_ledger_load_duration_seconds Time to read and decode the ledger's head state and events from Postgres.")
 	fmt.Fprintln(w, "# TYPE satelle_ledger_load_duration_seconds histogram")
 	m.load.write(w, "satelle_ledger_load_duration_seconds", "")
@@ -175,6 +207,45 @@ func (m *Metrics) Write(w io.Writer) {
 		pauses.fold(samples[1].Value.Float64Histogram())
 	}
 	pauses.write(w, "satelle_go_gc_pause_seconds", "")
+}
+
+func (m *Metrics) writeCPU(w io.Writer) {
+	m.mu.Lock()
+	routes := slices.Sorted(maps.Keys(m.spent))
+	held := make([]spent, len(routes))
+	for i, r := range routes {
+		held[i] = *m.spent[r]
+	}
+	commands := maps.Clone(m.commands)
+	m.mu.Unlock()
+	fmt.Fprintln(w, "# HELP satelle_request_cpu_seconds_total Process CPU spent while serving requests, by route: the process's CPU split evenly among the requests in flight (a long poll's share is taken only while it waits alone).")
+	fmt.Fprintln(w, "# TYPE satelle_request_cpu_seconds_total counter")
+	for i, r := range routes {
+		fmt.Fprintf(w, "satelle_request_cpu_seconds_total{route=\"%s\"} %g\n", escape(r), held[i].cpu)
+	}
+	fmt.Fprintln(w, "# HELP satelle_request_gc_cpu_seconds_total Garbage collector CPU spent while serving requests, by route, split as satelle_request_cpu_seconds_total.")
+	fmt.Fprintln(w, "# TYPE satelle_request_gc_cpu_seconds_total counter")
+	for i, r := range routes {
+		fmt.Fprintf(w, "satelle_request_gc_cpu_seconds_total{route=\"%s\"} %g\n", escape(r), held[i].gc)
+	}
+	p := Process()
+	fmt.Fprintln(w, "# HELP satelle_process_cpu_seconds_total User and system CPU of the process.")
+	fmt.Fprintln(w, "# TYPE satelle_process_cpu_seconds_total counter")
+	fmt.Fprintf(w, "satelle_process_cpu_seconds_total %g\n", p.CPUSeconds)
+	fmt.Fprintln(w, "# HELP satelle_process_gc_cpu_seconds_total CPU of the garbage collector.")
+	fmt.Fprintln(w, "# TYPE satelle_process_gc_cpu_seconds_total counter")
+	fmt.Fprintf(w, "satelle_process_gc_cpu_seconds_total %g\n", p.GCCPUSeconds)
+	fmt.Fprintln(w, "# HELP satelle_background_cpu_seconds_total Process CPU spent while no request was in flight.")
+	fmt.Fprintln(w, "# TYPE satelle_background_cpu_seconds_total counter")
+	fmt.Fprintf(w, "satelle_background_cpu_seconds_total %g\n", p.BackgroundCPUSeconds)
+	fmt.Fprintln(w, "# HELP satelle_commands_total Hub commands, by outcome: committed, refused, shed, no-op or unavailable.")
+	fmt.Fprintln(w, "# TYPE satelle_commands_total counter")
+	for _, o := range reqtrace.Outcomes {
+		fmt.Fprintf(w, "satelle_commands_total{outcome=\"%s\"} %d\n", o, commands[o])
+	}
+	fmt.Fprintln(w, "# HELP satelle_go_heap_in_use_bytes Bytes in in-use heap spans.")
+	fmt.Fprintln(w, "# TYPE satelle_go_heap_in_use_bytes gauge")
+	fmt.Fprintf(w, "satelle_go_heap_in_use_bytes %d\n", ReadHeap().InUseBytes)
 }
 
 func escape(s string) string {

@@ -14,6 +14,7 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/internal/reqtrace"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/server/auth"
@@ -255,6 +256,9 @@ func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if name := pageName(page); name != "" {
+		reqtrace.Name(name)
+	}
 	switch page {
 	case "":
 		p.home(w, slug, s)
@@ -295,6 +299,31 @@ func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 			p.item(w, slug, s, id, principal, browser)
 		}
 	}
+}
+
+func pageName(page string) string {
+	switch page {
+	case "":
+		return "home"
+	case "members", "head", "ledger", "ledger/verify", "ledger.jsonl":
+		return page
+	case "stories", "stories/":
+		return "stories"
+	}
+	if id, ok := strings.CutPrefix(page, "requests/"); ok && id != "" && !strings.Contains(id, "/") {
+		return "request"
+	}
+	if _, ok := strings.CutPrefix(page, "blobs/"); ok {
+		return "blob"
+	}
+	_, sub, ok := storyPage(page)
+	switch {
+	case !ok:
+		return ""
+	case sub == "events", sub == "body", sub == "intent", sub == "revise", sub == "confirm":
+		return "item " + sub
+	}
+	return "item"
 }
 
 func servesStale(path string) bool {

@@ -125,8 +125,8 @@ func TestAC6TheImageCommandPassesNoData(t *testing.T) {
 		t.Fatal(err)
 	}
 	dockerfile := string(raw)
-	if !strings.Contains(dockerfile, "\nCMD [\"--behind-proxy\", \"--addr\", \"private:8080\"]\n") {
-		t.Errorf("AC6: the image command is not the proxy listener alone:\n%s", dockerfile)
+	if !strings.Contains(dockerfile, "\nCMD [\"--behind-proxy\", \"--addr\", \"private:8080\", \"--metrics-addr\", \"private:9091\"]\n") {
+		t.Errorf("AC6, sto_9a88f9c3 AC1: the image command is not the proxy listener and the private metrics listener alone:\n%s", dockerfile)
 	}
 	for _, refused := range []string{"--data", "/data", "VOLUME", "--token-files", "--import-auth-files"} {
 		if strings.Contains(dockerfile, refused) {
