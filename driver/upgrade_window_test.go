@@ -133,7 +133,7 @@ func TestAnUnreachableHubDuringTheWindowExtendsIt(t *testing.T) {
 	clk.set(at(60))
 	d.afterSweep(unreachable) // the hub timed out this sweep; reach answered
 	clk.set(at(100))
-	d.afterSweep(fmt.Errorf("claim: %w", hub.ErrBusy)) // the hub shed it: it answered, so it counts
+	d.afterSweep(fmt.Errorf("claim: %w", hub.ErrBusy)) // the hub shed it: no proof, and never a failure
 	clk.set(at(119))
 	d.afterSweep(unreachable)
 	clk.set(at(125))
@@ -141,7 +141,7 @@ func TestAnUnreachableHubDuringTheWindowExtendsIt(t *testing.T) {
 		t.Fatalf("a hub that did not answer failed the window (exit %d)\n%s", c, log.String())
 	}
 	a, _ := ReadAttempt(control)
-	if a == nil || a.State != AttemptPending || !strings.Contains(a.Unproven, "the hub did not answer 2 sweeps (unreachable or busy, last at 2026-12-21T00:17:59Z)") {
+	if a == nil || a.State != AttemptPending || !strings.Contains(a.Unproven, "the hub did not answer 3 sweeps (unreachable or busy, last at 2026-12-21T00:17:59Z)") || !strings.Contains(a.Unproven, "1 of 3 reached the hub") {
 		t.Fatalf("attempt %+v", a)
 	}
 	// The hub stays away until the ceiling: inconclusive, never a rollback.
@@ -217,5 +217,67 @@ func TestAWindowWithNoSweepFailsAtTheDeadline(t *testing.T) {
 	}
 	if v, _ := h.judge(t0.Add(121 * time.Second)); v != windowUnhealthy {
 		t.Fatalf("verdict %v, want unhealthy", v)
+	}
+}
+
+// Review of 4568a8a2, U1: a build kept past the ceiling is still judged on
+// its own checks: its first failure sets the attempt pending again with that
+// failure, and it exits 75 so the guard restores the previous build; status
+// shows the failure, not the stale hub reason.
+func TestALocalFailureAfterAnInconclusiveWindowRollsBack(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 0, 16, 0, 0, time.UTC)
+	d, clk, code, log, control := windowDriver(t, t0)
+	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+	clk.set(at(20))
+	d.afterSweep(nil)
+	clk.set(at(60))
+	d.afterSweep(fmt.Errorf("sweep: pull: %w", hub.ErrUnreachable))
+	clk.set(at(31 * 60))
+	if c := guardOnce(d, code); c != 0 {
+		t.Fatalf("exit %d at the ceiling", c)
+	}
+	if a, _ := ReadAttempt(control); a == nil || a.State != AttemptInconclusive {
+		t.Fatalf("attempt at the ceiling %+v", a)
+	}
+	clk.set(at(40 * 60))
+	d.afterSweep(errors.New("self-test: the ledger schema \"4\" is refused"))
+	if c := guardOnce(d, code); c != ExitUnhealthy {
+		t.Fatalf("a build failing its own checks after the ceiling was kept (exit %d)\n%s", c, log.String())
+	}
+	a, _ := ReadAttempt(control)
+	if a == nil || a.State != AttemptPending || !strings.Contains(a.Failed, "self-test: the ledger schema '4' is refused") {
+		t.Fatalf("the guard needs the attempt pending with the failure: %+v", a)
+	}
+	if line := a.UnprovenLine(); !strings.Contains(line, "failed its own checks") || strings.Contains(line, "hub did not answer") {
+		t.Fatalf("status line %q", line)
+	}
+	if desc := a.Describe(); !strings.Contains(desc, "pending upgrade") || !strings.Contains(desc, "failed its own checks") {
+		t.Fatalf("doctor line %q", desc)
+	}
+}
+
+// Review of 4568a8a2: a build whose sweeps only ever wait for the applied
+// policy is not kept on that basis, also with a sweep running at the
+// deadline.
+func TestABuildOnlyWaitingForThePolicyIsNotKept(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 0, 16, 0, 0, time.UTC)
+	d, clk, code, log, control := windowDriver(t, t0)
+	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+	d.policyWait("policy: waiting for the applied revision")
+	for s := 20; s < 120; s += 40 {
+		clk.set(at(s))
+		d.afterSweep(nil)
+	}
+	clk.set(at(115))
+	d.sweepBegan()
+	clk.set(at(121))
+	if c := guardOnce(d, code); c != ExitUnhealthy {
+		t.Fatalf("a build only waiting for the policy was kept (exit %d)\n%s", c, log.String())
+	}
+	if !strings.Contains(log.String(), "only waited for the applied policy") {
+		t.Fatalf("log:\n%s", log.String())
+	}
+	if a, _ := ReadAttempt(control); a == nil || a.State != AttemptPending || a.Failed == "" {
+		t.Fatalf("attempt %+v", a)
 	}
 }

@@ -97,6 +97,10 @@ type Attempt struct {
 	Unproven string `json:"unproven,omitempty"`
 	Extended string `json:"extended,omitempty"`
 	Ceiling  string `json:"ceiling,omitempty"`
+	// Failed is the failure of the build's own checks that ended its
+	// window (the attempt pending again, so the guard restores the
+	// previous build), also after a window that ended inconclusive.
+	Failed string `json:"failed,omitempty"`
 }
 
 // UpgradeFile is the upgrade attempt file in the control repository.
@@ -137,6 +141,10 @@ func (a *Attempt) Describe() string {
 // UnprovenLine says why a build's upgrade is still unproven past its
 // deadline and until when, or "" when its window was never extended.
 func (a *Attempt) UnprovenLine() string {
+	if a.Failed != "" {
+		return fmt.Sprintf("build %.12s failed its own checks: %s; it exits with status %d and the guard restores the previous build",
+			a.To, a.Failed, ExitUnhealthy)
+	}
 	if a.Unproven == "" {
 		return ""
 	}
@@ -221,6 +229,7 @@ type health struct {
 	failure  string
 	missed   int
 	missedAt time.Time
+	neutral  int // sweeps that proved nothing (waiting for the applied policy)
 	// extended is when the window was first extended past its deadline;
 	// inconclusive is set at the ceiling; written is the Unproven last
 	// written to the attempt file.
@@ -233,8 +242,8 @@ type health struct {
 type sweepResult int
 
 const (
-	sweepOK      sweepResult = iota // the sweep succeeded (or the hub shed it: busy)
-	sweepHub                        // the sweep failed because the hub did not answer
+	sweepOK      sweepResult = iota // the sweep completed against the hub
+	sweepHub                        // the hub did not answer the sweep (unreachable, or busy: it shed it)
 	sweepLocal                      // the sweep failed the build's own checks
 	sweepNeutral                    // the sweep proves nothing either way (waiting for the applied policy)
 )
@@ -302,6 +311,8 @@ func (h *health) tick(hub bool, o sweepResult, why string, now time.Time) bool {
 	case sweepLocal:
 		h.failed++
 		h.failure = why
+	case sweepNeutral:
+		h.neutral++
 	}
 	return h.sweeps >= HealthSweeps
 }
@@ -325,7 +336,15 @@ func (h *health) dueLocked(now time.Time) time.Time {
 func (h *health) judge(now time.Time) (verdict, string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.settled || h.inconclusive {
+	if h.settled {
+		return windowOpen, ""
+	}
+	if h.inconclusive {
+		// Kept past the ceiling, the build is still judged on its own
+		// checks: the first failure of its own ends it.
+		if h.failed > 0 {
+			return windowUnhealthy, ""
+		}
 		return windowOpen, ""
 	}
 	past := now.After(h.dueLocked(now))
@@ -336,9 +355,13 @@ func (h *health) judge(now time.Time) (verdict, string) {
 	if h.failed > 0 {
 		return windowUnhealthy, ""
 	}
-	// No sweep completed or running, and the hub never failed one: nothing
-	// shows the build sweeps at all.
-	if h.sweeps == 0 && h.missed == 0 && h.running.IsZero() && h.down.IsZero() {
+	// Nothing shows the build sweeps against the hub: no sweep completed
+	// against it and the hub never failed one. A sweep in progress is
+	// evidence only while no sweep has completed (a build that only ever
+	// waits for the applied policy is not kept on that basis), and never
+	// at the ceiling.
+	evidence := h.sweeps > 0 || h.missed > 0 || !h.down.IsZero()
+	if !evidence && (ceiling || h.neutral > 0 || h.running.IsZero()) {
 		return windowUnhealthy, ""
 	}
 	if h.extended.IsZero() {
@@ -377,6 +400,47 @@ func utc(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 func (h *health) expired(now time.Time) bool {
 	v, _ := h.judge(now)
 	return v == windowUnhealthy
+}
+
+// fail writes the failure that ends the window into the attempt file at
+// path, with the state pending again (a window that ended inconclusive
+// included), so the guard restores the previous build when this build
+// exits; the failure is cut to what the guard's sed reads.
+func (h *health) fail(path, why string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.settled {
+		return nil
+	}
+	a, err := readAttemptFile(path)
+	if err != nil || a == nil || a.To != h.attempt.To {
+		return err
+	}
+	a.State = AttemptPending
+	a.Failed = guardText(why)
+	if err := writeJSON(path, a); err != nil {
+		return err
+	}
+	h.attempt.State, h.attempt.Failed = a.State, a.Failed
+	return nil
+}
+
+// guardText is s on one line without quotes or backslashes, at most 300
+// bytes, so the guard's sed reads the attempt file around it.
+func guardText(s string) string {
+	s = strings.Map(func(r rune) rune {
+		switch r {
+		case '"', '\\':
+			return '\''
+		case '\n', '\r', '\t':
+			return ' '
+		}
+		return r
+	}, s)
+	if len(s) > 300 {
+		s = s[:300] + "..."
+	}
+	return s
 }
 
 // current is the attempt as the window last recorded it.
@@ -596,17 +660,18 @@ func (d *Driver) afterSweep(sweepErr error) {
 	d.logf("upgrade: build %.12s completed %d sweeps that reached the hub; recorded driver.upgraded%s", a.To, h.count(), moved)
 }
 
-// sweepOutcome reads a completed sweep's error: a hub that shed the sweep
-// (busy) answered, so it counts; a hub that could not be reached is the
-// hub's, never the build's; any other error is the build's own failure.
+// sweepOutcome reads a completed sweep's error: only a sweep that completed
+// against the hub proves the build; a hub that shed the sweep (busy) or
+// could not be reached is the hub's, never the build's (it extends the
+// window and never fails it); any other error is the build's own failure.
 // A sweep waiting for the applied policy proves nothing either way.
 func sweepOutcome(err error, waitingForPolicy bool) (sweepResult, string) {
 	switch {
 	case waitingForPolicy:
 		return sweepNeutral, ""
-	case err == nil || hub.Busy(err):
+	case err == nil:
 		return sweepOK, ""
-	case hub.Unreachable(err):
+	case hub.Busy(err), hub.Unreachable(err):
 		return sweepHub, ""
 	}
 	return sweepLocal, err.Error()
@@ -617,7 +682,10 @@ func (h *health) failedLine() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.failed == 0 {
-		return "no sweep completed"
+		if h.neutral > 0 {
+			return fmt.Sprintf("no sweep completed against the hub; %d only waited for the applied policy", h.neutral)
+		}
+		return "no sweep completed against the hub"
 	}
 	return fmt.Sprintf("%d sweeps failed its own checks, the last: %s", h.failed, h.failure)
 }
@@ -658,6 +726,9 @@ func (d *Driver) guardHealth(ctx context.Context) {
 					h.attempt.To, utc(h.due(d.now())), why, utc(h.ceiling))
 			}
 		case windowUnhealthy:
+			if err := h.fail(UpgradeFile(d.Control), h.failedLine()); err != nil {
+				d.logf("upgrade: recording the failure in %s: %v", UpgradeFile(d.Control), err)
+			}
 			d.logf("upgrade: build %.12s did not complete %d sweeps that reach the hub by %s (%d done, %s); exiting with status %d so the service's guard restores the previous build",
 				h.attempt.To, HealthSweeps, utc(h.due(d.now())), h.count(), h.failedLine(), ExitUnhealthy)
 			exit := d.Exit
