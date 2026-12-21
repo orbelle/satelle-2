@@ -166,6 +166,14 @@ func writeShow(w io.Writer, v frame.Item) {
 	} else {
 		p("hold:      none\n")
 	}
+	if len(v.Answers) > 0 {
+		p("answers:\n")
+		for _, a := range v.Answers {
+			p("  #%d %s by %s\n", a.Sequence, cmp.Or(a.At, "-"), cmp.Or(a.By, "-"))
+			p("    hold:   %s\n", a.HoldLine())
+			p("    answer: %s\n", a.Text)
+		}
+	}
 	if r := v.Request; r != nil {
 		p("request:   %s %s (%s)\n", r.Kind, r.Status, cmp.Or(r.Role, "-"))
 		p("  question: %s\n", r.Question)

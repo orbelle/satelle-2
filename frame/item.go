@@ -46,6 +46,7 @@ type Item struct {
 	Waits         []Wait                   `json:"waits,omitempty"`
 	Pending       *Pending                 `json:"pending_apply,omitempty"`
 	Hold          *ItemHold                `json:"hold"`
+	Answers       []factory.Answer         `json:"answers,omitempty"`
 	Gates         []ItemGate               `json:"gates"`
 	Presentations []Presentation           `json:"presentations"`
 	Transitions   []Transition             `json:"transitions"`
@@ -310,7 +311,7 @@ func ItemOf(s *factory.State, id string, now time.Time, blob func(string) ([]byt
 		Revision: it.Revision, Gates: []ItemGate{}, Presentations: []Presentation{}, Transitions: []Transition{}, Unpresented: []ItemGate{}, Requests: []ItemRequest{},
 		Evidence: []ItemEvidence{}, CarriedBy: s.TrainCarrying()[it.ID], FollowUpOf: ParentOf(s, it, now),
 		Superseding: s.Superseding(it.ID), SupersededBy: s.SupersededBy(it.ID), Sessions: s.SessionUsage(it.ID, now), Records: s.Records(it.ID),
-		StationTimes: s.StationSplits(it.ID, now)}
+		StationTimes: s.StationSplits(it.ID, now), Answers: s.Answers(it.ID)}
 	if s.Policy != nil {
 		v.Origin = s.Policy.Origins[v.Member]
 	}
