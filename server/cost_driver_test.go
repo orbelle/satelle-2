@@ -123,7 +123,7 @@ func (r *costRun) driverAct(op, id string, a hub.Act) {
 
 func driverWrote(op string, res *hub.Result) bool {
 	switch op {
-	case hub.OpLapseUnavailable, hub.OpStoryFileRemoved, hub.OpSessionLogStored, hub.OpDriverUpdated, hub.OpImprovementFailed, hub.OpPullRequest:
+	case hub.OpLapseUnavailable, hub.OpStoryFileRemoved, hub.OpSessionLogStored, hub.OpDriverUpdated, hub.OpDriverUpdateFailed, hub.OpHooksRepinned, hub.OpImprovementFailed, hub.OpPullRequest:
 		return true
 	case hub.OpImprovementFinding:
 		return res.Improvement != nil && res.Improvement.Outcome != ""
@@ -179,6 +179,8 @@ func (r *costRun) driverOps() {
 	r.driverAct(hub.OpRecovered, unavailable, hub.Act{Station: "code", Recovered: &factory.Recovered{Agent: driverAgent, Probe: []string{driverAgent, "--version"}, Output: output}})
 
 	r.driverAct(hub.OpDriverUpdated, "", hub.Act{Updated: &factory.DriverUpdated{From: "test", To: "test-next", Path: "/usr/local/bin/satelle"}})
+	r.driverAct(hub.OpDriverUpdateFailed, "", hub.Act{UpdateFailed: &factory.DriverUpdateFailed{From: "test", Release: "test-next", Path: "/usr/local/bin/satelle", Error: "the self-test of test-next failed"}})
+	r.driverAct(hub.OpHooksRepinned, "", hub.Act{Repinned: &factory.HooksRepinned{Checkout: "/srv/factory", Was: "/usr/local/bin/satelle-old", WasVersion: "test-old", Binary: "/usr/local/bin/satelle", Version: "test"}})
 
 	reviewed := r.driverReviewed("driver reviewed")
 	r.driverAct(hub.OpImprovementWait, reviewed, hub.Act{Cause: kernel.CauseBusy, Reason: "every agent of the roster is busy"})

@@ -381,13 +381,27 @@ session) and `pressure_dir` (where the pressure files are read, default
 Between sweeps serve then looks for a newer release, installs it by the same
 steps as `satelle update`, records `driver.updated` (host, old and new
 version, path) on the ledger and re-executes into the new build in place,
-handing its live sessions over so none is stopped. With the key absent serve
+handing its live sessions over so none is stopped. A failed download,
+checksum or self-test leaves the installed build in place, and serve records
+`driver.update-failed` (host, its version, the release it tried, path and
+error) once per release it could not install. With the key absent serve
 never updates itself, and a serve built from source ignores it. Pin a host by
 leaving the key out and running `satelle update --to VERSION`; undo an update
 with `satelle update --rollback`. A serve whose `[driver] reload` lists
 `binary` (the default) re-executes into the file either command installs;
 while `update = "release"` is set it installs the latest release again at its
 next look, so remove the key to stay on a pinned or rolled-back build.
+
+When serve starts, and after it installs a release, it re-pins the hooks of
+its control repository and member checkouts whose
+`.satelle/runtime/hook-binary` names a binary older than the one serve runs
+(or one that prints no version) to serve's own binary, and records
+`hook.repinned` (host, checkout, the old binary and its version, the new
+binary and its version). A pin naming a newer build, and a checkout with no
+pin, are left alone. Serve reports the oldest build its pinned hooks run with
+its host report, and `satelle status` names each live host whose serve or
+hooks run a build older than the latest release, with both versions and the
+repair.
 
 A host runs fewer performer sessions than the policy's `[driver]
 max_parallel` with its own limit in the same file:
