@@ -17,8 +17,7 @@
 <link rel="stylesheet" href="{{asset "css/dash.css"}}">
 {{range .Styles}}<link rel="stylesheet" href="{{asset .}}">
 {{end}}<script src="{{asset "js/site.js"}}"></script>
-{{range .Scripts}}<script src="{{asset .}}" defer></script>
-{{end}}</head>{{end}}
+</head>{{end}}
 
 {{define "header"}}<header class="site-header"><div class="site-header-inner">
 <a class="brand" href="{{.Home}}"><span class="mark">{{template "mark"}}</span>&nbsp;satelle</a>

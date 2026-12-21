@@ -17,7 +17,6 @@ const (
 	NoPolicy      = "no policy applied yet"
 	NotMember     = "not a member of this factory"
 	Preview       = 5
-	LongPoll      = 25
 )
 
 func FactoryPath(slug string) string { return FactoriesPath + "/" + slug }
@@ -131,11 +130,6 @@ func Members(w http.ResponseWriter, status int, v MembersView) {
 		Layout assets.Layout
 		MembersView
 	}{layout(w, "Satelle: "+v.Slug+" members", true, ""), v})
-}
-
-func live(l assets.Layout) assets.Layout {
-	l.Scripts = []string{"js/live.js"}
-	return l
 }
 
 func StoriesPath(slug string) string { return FactoryPath(slug) + "/stories" }
