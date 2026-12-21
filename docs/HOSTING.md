@@ -812,6 +812,7 @@ after `-fly-settle` (30 s). `-scratch` serves a hub in the same process from
 the code it was built from, which measures latency and events per hour but no
 machine's CPU.
 
+### Single-machine, single-writer rule
 
 - Run **exactly one machine and one volume per factory** (no high availability,
   never scale out). A ledger in Postgres no longer needs this rule (commits
