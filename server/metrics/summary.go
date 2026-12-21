@@ -13,6 +13,8 @@ import (
 )
 
 const (
+	maxRefusals  = 64
+	otherRefusal = "other"
 	StepTotal    = "total"
 	StepLoad     = "load"
 	StepCommit   = "commit"
@@ -132,6 +134,13 @@ func (w *rolling) slot(at time.Time) *rollingSlot {
 	return slot
 }
 
+func countRefusal(refusals map[string]uint64, reason string, n uint64) {
+	if _, ok := refusals[reason]; !ok && len(refusals) >= maxRefusals {
+		reason = otherRefusal
+	}
+	refusals[reason] += n
+}
+
 func (w *rolling) observe(at time.Time, route string, status int, s Steps) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -152,7 +161,7 @@ func (w *rolling) observe(at time.Time, route string, status int, s Steps) {
 		slot.commands[s.Outcome]++
 	}
 	if s.Refusal != "" {
-		slot.refusals[s.Refusal]++
+		countRefusal(slot.refusals, s.Refusal, 1)
 	}
 }
 
@@ -180,7 +189,7 @@ func (w *rolling) summary(now time.Time, span, uptime time.Duration) Summary {
 			out.Commands[o] += n
 		}
 		for reason, n := range slot.refusals {
-			out.Refusals[reason] += n
+			countRefusal(out.Refusals, reason, n)
 		}
 		for route, r := range slot.routes {
 			m, ok := merged[route]

@@ -1,7 +1,7 @@
 package hub
 
 import (
-	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -30,10 +30,8 @@ var refusalCauses = []struct {
 	{"actor-mismatch", pool.ErrActorMismatch},
 }
 
-var opName = regexp.MustCompile(`^[a-z][a-z0-9.-]{0,47}$`)
-
 func refusalReason(status int, op, message string) string {
-	if !opName.MatchString(op) {
+	if !slices.Contains(Accepted(), op) {
 		op = "unknown-op"
 	}
 	cause := ""

@@ -34,7 +34,9 @@ func TestRefusalReasonNamesTheOperationAndCauseOnlyAC1(t *testing.T) {
 		want        string
 	}{
 		{409, factory.OpClaim, fmt.Sprintf("item sto_12345678 held by claude: %v", factory.ErrFenced), factory.OpClaim + " 409 fenced"},
-		{409, "kaizen.record", "principal \"bob\" may not record sto_1", "kaizen.record 409"},
+		{409, "story.new", "principal \"bob\" may not raise sto_1", "story.new 409"},
+		{409, "bob", "unknown operation \"bob\"", "unknown-op 409"},
+		{409, "no.such.op", "unknown operation \"no.such.op\"", "unknown-op 409"},
 		{400, "", "malformed json", "unknown-op 400"},
 		{409, "Bearer s3cret token", "unknown operation", "unknown-op 409"},
 	} {

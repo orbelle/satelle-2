@@ -38,18 +38,38 @@ func summaryRoute(t *testing.T, s metrics.Summary, route string) metrics.RouteSu
 	return s.Routes[i]
 }
 
-func checkSummary(t *testing.T, where string, spans map[string]metrics.Summary, committed, refused, mcpCalls uint64) {
+func checkSummary(t *testing.T, where string, raw json.RawMessage, committed, refused, mcpCalls uint64) {
 	t.Helper()
+	var spans map[string]metrics.Summary
+	var fields map[string]struct {
+		Routes []map[string]any `json:"routes"`
+	}
+	if err := json.Unmarshal(raw, &spans); err != nil {
+		t.Fatalf("AC3: %s summary %s: %v", where, raw, err)
+	}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatalf("AC3: %s summary %s: %v", where, raw, err)
+	}
 	for _, span := range []string{"last_5m", "last_60m"} {
 		s, ok := spans[span]
 		if !ok {
-			t.Fatalf("AC3: %s has no %s: %+v", where, span, spans)
+			t.Fatalf("AC3: %s has no %s: %s", where, span, raw)
+		}
+		if len(fields[span].Routes) != len(s.Routes) || len(s.Routes) == 0 {
+			t.Fatalf("AC3: %s %s: routes %s", where, span, raw)
+		}
+		for _, r := range fields[span].Routes {
+			for _, key := range []string{"cpu_seconds", "gc_cpu_seconds"} {
+				if _, ok := r[key].(float64); !ok {
+					t.Errorf("AC3: %s %s: route %v has no %s", where, span, r["route"], key)
+				}
+			}
 		}
 		command := summaryRoute(t, s, "POST /v1/command")
 		if command.Statuses["200"] != committed || command.Statuses["409"] != refused || command.Requests != committed+refused {
 			t.Errorf("AC3: %s %s: POST /v1/command %+v, want %d 200 and %d 409", where, span, command, committed, refused)
 		}
-		if s.Commands[reqtrace.Committed] != committed || s.Commands[reqtrace.Refused] != refused || s.Refusals["no.such.op 409"] != refused {
+		if s.Commands[reqtrace.Committed] != committed || s.Commands[reqtrace.Refused] != refused || s.Refusals["unknown-op 409"] != refused || len(s.Refusals) != 1 {
 			t.Errorf("AC3: %s %s: commands %v, refusals %v", where, span, s.Commands, s.Refusals)
 		}
 		if m := summaryRoute(t, s, "POST /mcp"); m.Statuses["200"] != mcpCalls || m.Requests != mcpCalls {
@@ -96,14 +116,22 @@ func TestAC1AC2AC3HealthzAndTheMCPStatusToolCountCommandsAndCalls(t *testing.T) 
 	if status != 200 {
 		t.Fatalf("AC1: /healthz %d %s", status, body)
 	}
-	checkSummary(t, "/healthz", h.Summary, committed, refused, mcpCalls)
+	var healthz struct {
+		Summary json.RawMessage `json:"summary"`
+	}
+	if err := json.Unmarshal([]byte(body), &healthz); err != nil {
+		t.Fatalf("AC1: /healthz %s: %v", body, err)
+	}
+	if len(h.Summary) != 2 {
+		t.Fatalf("AC1: /healthz summary %s", healthz.Summary)
+	}
+	checkSummary(t, "/healthz", healthz.Summary, committed, refused, mcpCalls)
 	noneIn(t, "AC1: /healthz", body, append(raised, person, reader, "bob", bob.Subject, bob.Email, e.data)...)
 
 	v := e.ok(reader, "get_diagnostics", nil)
-	raw, _ := json.Marshal(v["summary"])
-	var spans map[string]metrics.Summary
-	if err := json.Unmarshal(raw, &spans); err != nil {
-		t.Fatalf("AC2: get_diagnostics summary %s: %v", raw, err)
+	raw, err := json.Marshal(v["summary"])
+	if err != nil {
+		t.Fatalf("AC2: get_diagnostics summary %v: %v", v["summary"], err)
 	}
-	checkSummary(t, "get_diagnostics", spans, committed, refused, mcpCalls)
+	checkSummary(t, "get_diagnostics", raw, committed, refused, mcpCalls)
 }

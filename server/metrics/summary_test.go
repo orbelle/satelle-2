@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -90,5 +91,34 @@ func TestSummaryProcessCPUSpansTheWindowAC1(t *testing.T) {
 	before := m.Summary(time.Hour).ProcessCPUSeconds
 	if before > 0.04 {
 		t.Errorf("AC1: an older process reports only the CPU since the window's first reading: %v", before)
+	}
+}
+
+func TestSummaryRefusalReasonsAreCappedAC1(t *testing.T) {
+	at := time.Date(2026, 12, 21, 5, 0, 30, 0, time.UTC)
+	m := New(nil, false, 0, 0)
+	m.Now = func() time.Time { return at }
+	for minute := range 3 {
+		for i := range maxRefusals + 10 {
+			reason := "story.claim 409 " + strconv.Itoa(minute) + "-" + strconv.Itoa(i)
+			m.finish("POST /v1/command", 409, Steps{Total: time.Millisecond, Outcome: reqtrace.Refused, Refusal: reason})
+		}
+		at = at.Add(time.Minute)
+	}
+	for i := range m.rolling.slots {
+		if n := len(m.rolling.slots[i].refusals); n > maxRefusals+1 {
+			t.Errorf("AC1: one minute holds %d refusal reasons, want at most %d and %q", n, maxRefusals, otherRefusal)
+		}
+	}
+	hour := m.Summary(time.Hour)
+	if len(hour.Refusals) > maxRefusals+1 || hour.Refusals[otherRefusal] == 0 {
+		t.Errorf("AC1: the last hour names %d refusal reasons, want %d and %q", len(hour.Refusals), maxRefusals, otherRefusal)
+	}
+	var total uint64
+	for _, n := range hour.Refusals {
+		total += n
+	}
+	if want := uint64(3 * (maxRefusals + 10)); total != want || hour.Commands[reqtrace.Refused] != want {
+		t.Errorf("AC1: %d refusals counted by reason and %d by outcome, want %d", total, hour.Commands[reqtrace.Refused], want)
 	}
 }
