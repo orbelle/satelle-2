@@ -433,6 +433,19 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   `timeout` or `unreachable`; the cause, with the error, is logged once when
   the failing set changes (`healthz: unavailable: ...`) and again when every
   dependency answers.
+- **Request summary:** the body's `summary` carries `last_5m` and `last_60m`,
+  each with `routes` (per route: `requests`, `statuses` counted by status
+  code with `200`, `409` and `503` always present, `steps` giving the
+  `median_seconds` and `p95_seconds` of `total`, `load`, `commit`, `postgres`
+  and `held`, and `cpu_seconds` and `gc_cpu_seconds`), `process_cpu_seconds`,
+  `process_gc_cpu_seconds`, `heap_in_use_bytes`, `commands` by outcome
+  (`committed`, `refused`, `shed`, `no-op`, `unavailable`) and `refusals`
+  counted by reason (the command's operation, its status and a named cause
+  such as `fenced`). Routes are the method and first two path segments
+  (`POST /v1/command`, `POST /mcp`), so it names no principal, item or
+  secret. The MCP tool `get_diagnostics` returns the same summary. A
+  request's CPU is the process CPU spent while it ran, shared among the
+  requests running then.
 - **Pre-seed behaviour:** returns `200 OK` even when `/data` is empty and
   awaiting its one-time seed (token-file mode) or its owner (sign-in mode), so
   the first deploy becomes healthy before seeding.

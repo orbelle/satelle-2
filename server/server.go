@@ -391,8 +391,8 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.HandleFunc(auth.DevicePath, signIn.Device)
 	mux.HandleFunc(auth.InvitePath, signIn.Invite)
 	mux.HandleFunc(auth.InviteRedeemPath, signIn.RedeemInvitation)
-	mux.Handle(auth.MCPResourcePath, &mcp.Handler{Base: base, Origins: mcpOrigins, Version: build.Version,
-		Store: store, Reach: pages.reach, Tools: append(mcp.Tools(), mcp.Diagnostics(func(ctx context.Context) any { return health.Diagnostics(ctx) })), Log: logger})
+	mux.Handle(auth.MCPResourcePath, srv.Metrics.Requests(&mcp.Handler{Base: base, Origins: mcpOrigins, Version: build.Version,
+		Store: store, Reach: pages.reach, Tools: append(mcp.Tools(), mcp.Diagnostics(func(ctx context.Context) any { return health.Diagnostics(ctx) })), Log: logger}))
 	mux.Handle("/v1/", a.v1)
 	srv.Handler, srv.SignIn = web.WithBuild(mux, build), signIn
 	return srv, nil

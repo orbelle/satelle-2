@@ -34,6 +34,8 @@ func longPoll(r *http.Request) bool {
 
 type Steps struct {
 	Total, Load, Commit, Postgres, Held time.Duration
+	CPU, GC                             time.Duration
+	Outcome, Refusal                    string
 	outside                             time.Duration
 }
 
@@ -62,19 +64,27 @@ func (m *Metrics) Requests(next http.Handler) http.Handler {
 		}
 		trace, end := reqtrace.Begin()
 		defer end()
+		share, _, _ := process.begin(trace)
 		rec := &statusWriter{ResponseWriter: w}
 		start := time.Now()
-		next.ServeHTTP(rec, r)
+		var cpu, gc time.Duration
+		func() {
+			defer func() { cpu, gc = process.end(share) }()
+			next.ServeHTTP(rec, r)
+		}()
 		total := time.Since(start)
 		m.finish(route, rec.code(), Steps{Total: total, Load: trace.Spent(reqtrace.Load), Commit: trace.Spent(reqtrace.Commit),
-			Postgres: trace.Spent(reqtrace.Postgres), Held: trace.Spent(reqtrace.Held), outside: trace.PostgresOutside()})
+			Postgres: trace.Spent(reqtrace.Postgres), Held: trace.Spent(reqtrace.Held), CPU: cpu, GC: gc,
+			Outcome: trace.Outcome(), Refusal: trace.Refusal(), outside: trace.PostgresOutside()})
 	})
 }
 
 func (m *Metrics) finish(route string, status int, s Steps) {
 	label, h := m.route(route)
 	h.observe(s.Total.Seconds())
-	m.recent.observe(m.now(), label, s.Total.Seconds())
+	now := m.now()
+	m.recent.observe(now, label, s.Total.Seconds())
+	m.rolling.observe(now, label, status, s)
 	if m.Log == nil {
 		return
 	}
