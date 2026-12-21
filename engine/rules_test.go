@@ -384,6 +384,19 @@ func TestTwoLoopsOnOneLedgerDoAllTheWorkOnce(t *testing.T) {
 	w.write("sto_5", "change.txt", "TODO\n")
 	w.store.races = 7
 	loops := []*Loop{w.loop, w.another("host-2")}
+	for _, l := range loops {
+		l.Take = func(Action) bool {
+			busy := 0
+			_, state := w.fold()
+			for _, it := range state.Items {
+				if it.held(l.Worker) {
+					busy++
+				}
+			}
+			return busy < 2
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	ended := make(chan error, len(loops))
@@ -435,6 +448,7 @@ func TestTwoLoopsOnOneLedgerDoAllTheWorkOnce(t *testing.T) {
 			}
 		}
 	}
+	t.Logf("started by %v", workers)
 	if len(open) != 0 || workers["host-1"] == 0 || workers["host-2"] == 0 {
 		t.Fatalf("left open %v, started by %v", open, workers)
 	}
