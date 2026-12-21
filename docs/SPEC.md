@@ -97,6 +97,15 @@ A workflow is substrate. The kernel holds no workflow, step or gate name, and wo
 - A story that fails a step goes back to the step the workflow names, with the evidence.
 - What is released is exactly what was tested and approved.
 
+A workflow is built from these and nothing else:
+
+- A step, done by an agent, a command or a person.
+- A gate on a step: a command that checks, an agent that judges, or a person who decides.
+- A route: where the work goes when a step passes, and where it goes when it fails.
+- A task that takes several stories together, and can send any one of them back.
+
+Merging, landing, releasing, deploying and risk rules are commands and gates the factory writes. The kernel has no word for them.
+
 The two workflows below are the ones this factory runs. They are an example, not part of the kernel.
 
     Delivery, parallel per story
