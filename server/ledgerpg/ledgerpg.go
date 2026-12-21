@@ -163,10 +163,10 @@ type DB struct {
 	audit int
 }
 
-// DefaultAudit is the audit every database starts with: one commit in 200.
+// DefaultAudit is the audit every database starts with: one commit in 20.
 // The server takes it from SATELLE_SERVER_LEDGER_AUDIT_EVERY when set
 // (SetAudit); tests audit every commit by setting it to 1.
-const DefaultAudit = 200
+const DefaultAudit = 20
 
 // SetAudit sets how often a commit checks its whole state: one commit in
 // every (0: never, 1: every commit). Set it before the stores commit.
