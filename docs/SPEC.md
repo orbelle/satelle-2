@@ -67,14 +67,19 @@ These apply once a factory has a hub.
 
 ## What a person sees
 
-The factory page shows one factory's operations across all its machines.
+The web is where a person sees and runs a factory, across all its machines. It needs no program on the person's own machine. It has six places: Overview, Needs You, Stories, Releases, Machines and Factory.
 
-- Needs You comes first: each decision only a person can make, with what is asked, why, and the choices. When there is none, it says so.
-- Then the factory at a glance: running or stopped and why; the load in each group of steps, as a bar; each release queue and what it carries; and each machine with its load, its running stories and its agents.
+- Most acts are done there: raise, hold, return or cancel a story; answer a decision; start or pause a release; stop a machine taking work; invite a person; propose a change to the substrate. Setting up a machine is done at that machine.
+- Each act is a record in the ledger, made as the person signed in. A machine then carries it out. The web never runs work itself.
+- Needs You is a place of its own, with its count shown everywhere: each decision only a person can make, with what is asked, why, and the choices. When there is none, it says so.
+- Overview is the factory at a glance: running or stopped and why; the load in each group of steps, as a bar; each release queue and what it carries; and each machine with its load, its running stories and its agents.
+- Stories can be filtered by words, status, category and any tag, and a filter can be shared as a link. A story shows its behaviour and criteria, its progress, every gate with who judged it and why, and its ledger.
+- The ledger is the record, and the story's page is built from it alone. An agent's session may be kept and linked to its record; nothing depends on it.
+- A page costs the server the same however large the ledger is, and does no work when nothing has changed.
 - Everything opens to its detail: factory, then workflow step, story or machine, then the single event. Detail is not shown until it is opened.
 - Steps and names come from the factory's own workflows.
 
-The terminal dashboard shows this machine only: its connections, its factories, the work running here, and its configuration. For anything wider it gives the link to the factory page.
+The terminal dashboard shows this machine only: its connections, its factories, the work running here, and its configuration. For anything wider it gives the link to the web. A factory on one machine with no hub has no web pages; there, the terminal and commands do the same acts.
 
 - Each fact is shown in one place.
 
