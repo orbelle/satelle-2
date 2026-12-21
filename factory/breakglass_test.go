@@ -12,6 +12,7 @@ func TestAC3OnlyAnOwnerPersonOpensABreakGlassWithAReasonAndALimitedDuration(t *t
 	f := ownedLedger(t)
 	now := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 	f.Clock = func() time.Time { return now }
+	f.EventClock = f.Clock
 	if err := f.AddPrincipal("bob", "claude", kernel.Principal{Roles: []string{"developer", OrchestratorRole, OwnerRole}}); err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +69,7 @@ func TestAC4ABreakGlassEndsWhenItExpiresOrItsPersonClosesIt(t *testing.T) {
 	f := ownedLedger(t)
 	now := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 	f.Clock = func() time.Time { return now }
+	f.EventClock = f.Clock
 	b, err := f.OpenBreakGlass("bob", "sev-1", time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +97,7 @@ func TestAC4ABreakGlassEndsWhenItExpiresOrItsPersonClosesIt(t *testing.T) {
 func TestAC3WithoutAPolicyMaximumABreakGlassLastsAsLongAsItsPersonSays(t *testing.T) {
 	f := ownedLedger(t)
 	f.Clock = func() time.Time { return time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC) }
+	f.EventClock = f.Clock
 	b, err := f.OpenBreakGlass("bob", "sev-1", 72*time.Hour)
 	if err != nil {
 		t.Fatalf("AC3: no [breakglass] max_duration is no maximum: %v", err)

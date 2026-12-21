@@ -17,6 +17,7 @@ import (
 )
 
 func TestAC7HooksOnAJoinedMachineLeaveObservationsOnlyAtTheHub(t *testing.T) {
+	t.Setenv("SATELLE_TOKEN_FILE", "")
 	r := newRepo(t)
 	f, err := factory.Open(filepath.Join(r.project, "runtime"))
 	if err != nil {
@@ -49,6 +50,7 @@ func TestAC7HooksOnAJoinedMachineLeaveObservationsOnlyAtTheHub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	store.SetBatchEvery(time.Nanosecond)
 	if err := store.Sync(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
