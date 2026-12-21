@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -39,13 +40,41 @@ func hostDriver(control string) (driver.Runtime, bool) {
 	return r, true
 }
 
+var selfSatelle = func() (string, string) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", Version
+	}
+	return resolvedPath(self), Version
+}
+
+func repointTarget(r driver.Runtime) string {
+	if filepath.IsAbs(r.Path) {
+		return r.Path
+	}
+	self, version := selfSatelle()
+	if filepath.IsAbs(self) && !olderVersion(version, r.Version) {
+		return self
+	}
+	return ""
+}
+
+func repointAdvice(r driver.Runtime) string {
+	if target := repointTarget(r); target != "" {
+		return repointHooks + target
+	}
+	if r.Version != "" {
+		return repointHooks + "followed by the absolute path of a satelle at " + versionOfLine(r.Version) + " or newer"
+	}
+	return repointHooks + "followed by the absolute path of a current satelle"
+}
+
 func staleHookLine(control string, b hook.Binary, r driver.Runtime) string {
 	if b.Path == "" || !olderVersion(b.Version, r.Version) {
 		return ""
 	}
-	target := cmp.Or(r.Path, "PATH")
-	return fmt.Sprintf("hook binary: %s (from %s) is %s, older than the driver's %s on this host (%s); its hooks may not read the applied policy. Repoint it with: %s%s (in %s)",
-		b.Path, b.Source, versionOfLine(b.Version), versionOfLine(r.Version), cmp.Or(r.Path, "an unrecorded executable"), repointHooks, target, control)
+	return fmt.Sprintf("hook binary: %s (from %s) is %s, older than the driver's %s on this host (%s); its hooks may not read the applied policy. Repoint it with: %s (in %s)",
+		b.Path, b.Source, versionOfLine(b.Version), versionOfLine(r.Version), cmp.Or(r.Path, "an unrecorded executable"), repointAdvice(r), control)
 }
 
 func doctorHookBinary(w io.Writer, control string) {
@@ -68,10 +97,8 @@ func pinnedBinary(control string) string {
 
 func hookFaultChecks(control, runtimeDir string) []hostCheck {
 	pinned := resolvedPath(pinnedBinary(control))
-	fix := repointHooks + "PATH-OF-A-CURRENT-SATELLE"
-	if r, ok := hostDriver(control); ok && r.Path != "" {
-		fix = repointHooks + r.Path
-	}
+	r, _ := hostDriver(control)
+	fix := repointAdvice(r)
 	var out []hostCheck
 	for _, f := range hook.PolicyFaults(runtimeDir) {
 		if pinned != "" && pinned != resolvedPath(f.Binary) {

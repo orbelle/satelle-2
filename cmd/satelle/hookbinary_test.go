@@ -66,6 +66,51 @@ func TestAC1DoctorReportsAHookBinaryOlderThanTheDriver(t *testing.T) {
 	}
 }
 
+func runningAs(t *testing.T, path, version string) {
+	t.Helper()
+	prior := selfSatelle
+	selfSatelle = func() (string, string) { return path, version }
+	t.Cleanup(func() { selfSatelle = prior })
+}
+
+func repointCommand(t *testing.T, line string) string {
+	t.Helper()
+	_, after, ok := strings.Cut(line, "satelle install --harness claude --binary ")
+	if !ok {
+		t.Fatalf("no repoint command in %q", line)
+	}
+	path, _, _ := strings.Cut(after, " ")
+	return path
+}
+
+func TestAC1DoctorRepointsToAnAbsolutePathWhenTheDriverRecordsNone(t *testing.T) {
+	control := testutil.TempDir(t)
+	bins := testutil.TempDir(t)
+	old := versionedSatelle(t, bins, "satelle-dev", "2.2.79")
+	current := versionedSatelle(t, bins, "satelle", "2.2.206")
+	pinHooks(t, control, old)
+	liveDriver(t, control, "", "2.2.206")
+
+	runningAs(t, current, "2.2.206")
+	var out strings.Builder
+	doctorHookBinary(&out, control)
+	target := repointCommand(t, out.String())
+	if target != current {
+		t.Fatalf("with no recorded driver path the repoint names this satelle, %s: %s", current, out.String())
+	}
+	if err := hook.CheckPin(target); err != nil {
+		t.Fatalf("the repoint command is accepted by install: %v", err)
+	}
+
+	runningAs(t, old, "2.2.79")
+	out.Reset()
+	doctorHookBinary(&out, control)
+	line := out.String()
+	if !strings.Contains(line, "the absolute path of a satelle at 2.2.206 or newer") || strings.Contains(line, "--binary PATH") || strings.Contains(line, "--binary "+old) {
+		t.Fatalf("an older running satelle is not offered, and no relative placeholder is printed: %s", line)
+	}
+}
+
 func TestAC1DoctorSaysNothingWhenTheHookBinaryIsNotOlder(t *testing.T) {
 	control := testutil.TempDir(t)
 	bins := testutil.TempDir(t)

@@ -45,11 +45,16 @@ func policyFaultFile(runtimeDir, binary, version string) string {
 
 func RecordPolicyFault(runtimeDir string, f PolicyFault) (bool, error) {
 	path := policyFaultFile(runtimeDir, f.Binary, f.Version)
-	if _, err := os.Lstat(path); err == nil {
-		return false, nil
-	}
 	if info, err := os.Stat(f.Binary); err == nil {
 		f.Size, f.ModTime = info.Size(), info.ModTime().UnixNano()
+	}
+	if _, err := os.Lstat(path); err == nil {
+		if prior, ok := readPolicyFault(path); ok && prior.Size == f.Size && prior.ModTime == f.ModTime {
+			return false, nil
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return false, err
@@ -78,19 +83,22 @@ func (f PolicyFault) Current() bool {
 	return err == nil && info.Size() == f.Size && info.ModTime().UnixNano() == f.ModTime
 }
 
+func readPolicyFault(path string) (PolicyFault, bool) {
+	var f PolicyFault
+	b, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(b, &f) != nil || f.Binary == "" {
+		return PolicyFault{}, false
+	}
+	return f, true
+}
+
 func PolicyFaults(runtimeDir string) []PolicyFault {
 	paths, _ := filepath.Glob(filepath.Join(PolicyFaultDir(runtimeDir), "*.json"))
 	var out []PolicyFault
 	for _, p := range paths {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			continue
+		if f, ok := readPolicyFault(p); ok && f.Current() {
+			out = append(out, f)
 		}
-		var f PolicyFault
-		if json.Unmarshal(b, &f) != nil || f.Binary == "" || !f.Current() {
-			continue
-		}
-		out = append(out, f)
 	}
 	slices.SortFunc(out, func(a, b PolicyFault) int { return strings.Compare(a.Binary+a.Version, b.Binary+b.Version) })
 	return out

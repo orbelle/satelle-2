@@ -62,8 +62,20 @@ func TestAC2HookThatCannotReadThePolicyRecordsAFaultOncePerBinary(t *testing.T) 
 		t.Fatalf("a fault whose binary changed since is no longer shown: %+v", faults)
 	}
 
+	r.env.Binary = old
+	r.run("SessionStart", "s4b", nil)
+	r.run("SessionStart", "s4c", nil)
+	if ev := policyFaultEvents(r); len(ev) != 3 || !strings.Contains(ev[2], old) || !strings.Contains(ev[2], `"version":"2.2.79"`) {
+		t.Fatalf("a binary rebuilt in place under the same version that still cannot read the policy records its fault again, once: %v", ev)
+	}
+	if faults := PolicyFaults(runtimeDir); len(faults) != 2 {
+		t.Fatalf("the rebuilt binary's fault is shown again: %+v", faults)
+	}
+
 	r.apply()
 	r.run("SessionStart", "s6", nil)
+	r.env.Binary = other
+	r.run("SessionStart", "s7", nil)
 	if faults := PolicyFaults(runtimeDir); len(faults) != 0 {
 		t.Fatalf("a session that reads the policy clears its binary's fault: %+v", faults)
 	}
