@@ -348,10 +348,14 @@ type Driver struct {
 	State      string `json:"state"`
 	Why        string `json:"why,omitempty"`
 	ReloadHold string `json:"reload_hold,omitempty"`
-	Build      string `json:"build,omitempty"`
-	Latest     string `json:"latest,omitempty"`
-	Releases   int    `json:"releases_behind,omitempty"`
-	LatestWhy  string `json:"latest_why,omitempty"`
+	// Upgrade says why the build serve runs is still unproven past its
+	// health window's deadline (slow sweeps, a hub that did not answer),
+	// with the times; empty otherwise.
+	Upgrade   string `json:"upgrade,omitempty"`
+	Build     string `json:"build,omitempty"`
+	Latest    string `json:"latest,omitempty"`
+	Releases  int    `json:"releases_behind,omitempty"`
+	LatestWhy string `json:"latest_why,omitempty"`
 }
 
 // Counts summarises the frame's stories by where they stand, so a monitor

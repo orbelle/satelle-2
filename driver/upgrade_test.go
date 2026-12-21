@@ -85,11 +85,11 @@ func TestHealthWindowMovesByAnOutage_AC6(t *testing.T) {
 	t0 := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
 	h := &health{deadline: t0.Add(2 * time.Minute)}
 	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
-	if h.tick(true, true, at(10)) {
+	if h.tick(true, sweepOK, "", at(10)) {
 		t.Fatal("complete after one sweep")
 	}
 	for s := 60; s < 150; s += 5 { // the hub is unreachable from 60s to 150s: a 90s outage across the deadline
-		if h.tick(false, false, at(s)) {
+		if h.tick(false, sweepNeutral, "", at(s)) {
 			t.Fatal("an unreachable tick completed the window")
 		}
 		if h.expired(at(s + 4)) {
@@ -99,19 +99,19 @@ func TestHealthWindowMovesByAnOutage_AC6(t *testing.T) {
 	if h.count() != 1 {
 		t.Fatalf("%d sweeps counted, want 1", h.count())
 	}
-	if h.tick(true, false, at(150)) || h.count() != 1 { // the hub is back; this sweep failed: nothing counts
+	if h.tick(true, sweepLocal, "self-test failed", at(150)) || h.count() != 1 { // the hub is back; this sweep failed: nothing counts
 		t.Fatal("a failed sweep counted")
 	}
 	if want := t0.Add(2*time.Minute + 90*time.Second); !h.due(at(150)).Equal(want) {
 		t.Fatalf("deadline %s, want %s (moved by the 90s outage)", h.due(at(150)), want)
 	}
-	if h.tick(true, true, at(160)) {
+	if h.tick(true, sweepOK, "", at(160)) {
 		t.Fatal("complete after two sweeps")
 	}
 	if h.expired(at(205)) {
 		t.Fatal("expired inside the moved deadline")
 	}
-	if !h.tick(true, true, at(205)) {
+	if !h.tick(true, sweepOK, "", at(205)) {
 		t.Fatal("three sweeps that reach the hub did not complete the window")
 	}
 	h.settle()
