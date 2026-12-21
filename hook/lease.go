@@ -77,7 +77,7 @@ func (h *handler) postToolUse() error {
 		return pol.err // blank install: nothing to check
 	}
 	h.renew()
-	return errors.Join(h.outsideFactory(pol), h.tripwire(pol))
+	return errors.Join(h.outsideFactory(pol), h.tripwire(pol), h.runtimeTripwire(pol))
 }
 
 // renew is the interactive session's renewal (SPEC 7): one call once a third
