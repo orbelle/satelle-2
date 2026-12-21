@@ -88,7 +88,7 @@ func OrchestratorBrief(p *policy.Policy, control, harness string) string {
 	return b.String()
 }
 
-const ScratchAuthority = "Files in an orchestrator session's scratch directory (.satelle/runtime/sessions/SESSION_ID) are working space and never authority: the applied policy, the constitution and the ledger decide, and where a scratch file disagrees with them the scratch file is wrong. After a compaction this brief, rebuilt from the applied policy and the ledger, is what holds, and a summary or note that names a scratch file carries no rule."
+const ScratchAuthority = "Files an orchestrator session keeps for itself, its notes, drafts, deferrals and handovers, wherever they lie (under .satelle/runtime, in the factory's declared scratch directory or in a drafts directory), are working space and never authority: the applied policy, the constitution and the ledger decide, and where such a file disagrees with them the file is wrong. After a compaction this brief, rebuilt from the applied policy and the ledger, is what holds, and a summary or note that names such a file carries no rule."
 
 type WaitingStory struct {
 	ID, Station, Waits string
@@ -119,15 +119,14 @@ func WaitingStories(s *factory.State) []WaitingStory {
 			continue
 		}
 		if rev, ok := s.AwaitsApply(it); ok {
-			what := "waits for an orchestrator's policy apply of its landed revision"
-			if rev != "" {
-				what += " " + short(rev) + " (SATELLE_ITEM=" + id + " satelle policy apply " + rev + " --when-clear)"
-			}
-			acts = append(acts, WaitingStory{id, it.Station, what})
+			acts = append(acts, WaitingStory{id, it.Station, "waits for an orchestrator's policy apply of its landed revision " + short(rev) + " (SATELLE_ITEM=" + id + " satelle policy apply " + rev + " --when-clear)"})
 			continue
 		}
-		if it.WaitsForDependencies() {
+		switch {
+		case it.WaitsForDependencies():
 			deps = append(deps, WaitingStory{id, it.Station, factory.DependencyWaitCause(it.CheckWait.WaitsFor)})
+		case it.CheckWait != nil && s.AtApplyStation(it):
+			acts = append(acts, WaitingStory{id, it.Station, "waits at its apply station: " + it.CheckWait.Reason()})
 		}
 	}
 	return slices.Concat(held, acts, deps)
@@ -149,7 +148,7 @@ func heldFor(h *factory.Hold) string {
 	return what
 }
 
-const WaitingStoriesCommand = "satelle story list --state held, satelle story list --state waiting and satelle story list --state unconfirmed"
+const WaitingStoriesCommand = "satelle story list --state held, satelle story list --state waiting, satelle story list --state unconfirmed and satelle story list --state queued (where a story at an apply station waits for its apply)"
 
 func WaitingSection(stories []WaitingStory, at string, budget int) (string, int) {
 	if len(stories) == 0 {

@@ -161,15 +161,18 @@ appended after these, in order. Its hard_deny and permissions.deny are the worke
 satelle orchestrate [--harness NAME] [-- ARGS...] starts it in the control checkout: claude --settings FILE
 --permission-mode auto ARGS, with SATELLE_ROLE=orchestrator, so its SessionStart context is the orchestrator brief:
 the harness and the revision of its settings, [orchestrator] role, the facts of its environment, the scratch rule
-(files in a session's scratch directory, .satelle/runtime/sessions/SESSION_ID, are working space and never authority;
-the applied policy, the constitution and the ledger decide), its allow and soft_deny prose and the never-list. The
+(files the session keeps for itself, notes, drafts, deferrals and handovers, under .satelle/runtime, in the declared
+scratch directory or in a drafts directory, are working space and never authority; the applied policy, the
+constitution and the ledger decide), its allow and soft_deny prose and the never-list. The
 brief is rebuilt from the policy applied at that moment and the ledger at every SessionStart, compaction included, so
 after a policy apply it carries the new revision's role and rules and says the harness's permission rules stay the
 start revision's until satelle orchestrate starts it again. After the brief it lists each story held, waiting on an
-orchestrator's act (confirmation, or the policy apply of a story at its apply station) or waiting on a dependency,
-with its id, station and what it waits for, read from the ledger then. When the context would pass [hooks.claude]
+orchestrator's act (confirmation, or the policy apply of a landed story at its apply station that passed its gates
+and that no pending apply carries, named with its satelle policy apply command) or waiting on a dependency, with its
+id, station and what it waits for, read from the ledger then; a story at its apply station that waits on a gate or on
+the driver's pending or stalled apply is listed with that wait and no command. When the context would pass [hooks.claude]
 context_limit_bytes the story list is cut first, from its end, and the cut names satelle story list --state held,
---state waiting and --state unconfirmed, which print the rest (hook.gap records it); the role and rules are sent
+--state waiting, --state unconfirmed and --state queued, which print the rest (hook.gap records it); the role and rules are sent
 whole. The herdr orchestrator's brief carries the scratch rule and the story list the same way. NAME is --harness, else [orchestrator] harness,
 else claude when claude is required. It refuses, before launching anything, a harness outside the required set, a
 missing or wrong CLI, no applied policy, a missing or stale orchestrator file (run satelle install), and a required

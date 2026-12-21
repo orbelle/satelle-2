@@ -96,8 +96,8 @@ func TestAC2TheBriefSaysScratchFilesAreWorkingSpaceAndThePolicyConstitutionAndLe
 		"grok brief":   OrchestratorBrief(p, r.root, "grok"),
 		"compaction":   r.orchestratorContext("compact"),
 	} {
-		for _, want := range []string{"scratch directory (.satelle/runtime/sessions/", "are working space and never authority",
-			"the applied policy, the constitution and the ledger decide", "where a scratch file disagrees with them the scratch file is wrong"} {
+		for _, want := range []string{"notes, drafts, deferrals and handovers", "under .satelle/runtime, in the factory's declared scratch directory or in a drafts directory",
+			"are working space and never authority", "the applied policy, the constitution and the ledger decide", "where such a file disagrees with them the file is wrong"} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("%s lacks %q:\n%s", name, want, text)
 			}
@@ -141,22 +141,71 @@ func TestAC3TheBriefListsHeldOrchestratorActAndDependencyWaitsFromTheLedgerAtTha
 	}
 }
 
-func TestAC3AStoryAtItsApplyStationWaitsOnTheOrchestratorsPolicyApply(t *testing.T) {
-	landed := strings.Repeat("ab", 20)
+func TestAC3OnlyAStoryThePolicyApplyWouldTakeIsListedWithTheApplyCommand(t *testing.T) {
+	landed, reviewed := strings.Repeat("ab", 20), strings.Repeat("cd", 20)
+	passed := func(id string) []factory.Event {
+		return []factory.Event{
+			{Subject: id, Operation: factory.OpGateResult, Station: "code", Evidence: `{"gate":"review","result":"pass","revision":"` + reviewed + `"}`},
+			{Subject: id, Operation: "item.land", Station: "land", Evidence: `{"revision":"` + landed + `"}`},
+		}
+	}
+	story := func(id string, wait *factory.CheckWait) *factory.Item {
+		return &factory.Item{ID: id, Kind: factory.StoryKind, Workflow: "process", Station: "apply", CheckWait: wait}
+	}
+	pendingCause := "its policy apply of " + landed[:12] + " is pending; the driver applies it once no gate run it changes is in flight"
 	s := &factory.State{
 		Items: map[string]*factory.Item{
-			"sto_00000001": {ID: "sto_00000001", Kind: factory.StoryKind, Workflow: "process", Station: "apply"},
-			"sto_00000002": {ID: "sto_00000002", Kind: factory.StoryKind, Workflow: "process", Station: "land"},
+			"sto_00000001": story("sto_00000001", nil),
+			"sto_00000002": story("sto_00000002", nil),
+			"sto_00000003": story("sto_00000003", &factory.CheckWait{Cause: pendingCause}),
+			"sto_00000004": story("sto_00000004", &factory.CheckWait{Gate: "review", Cause: "the reviewer's quota is spent"}),
+			"sto_00000005": story("sto_00000005", nil),
+			"sto_00000006": story("sto_00000006", nil),
+			"sto_00000007": {ID: "sto_00000007", Kind: factory.StoryKind, Workflow: "process", Station: "land"},
 		},
-		Policy: &factory.AppliedPolicy{Workflows: map[string]kernel.Flow{"process": {Stations: map[string]kernel.Station{
-			"apply": {Action: "apply", Next: "done"}, "land": {Next: "apply"}}}}},
-		Events: []factory.Event{{Subject: "sto_00000001", Operation: "item.land", Evidence: `{"revision":"` + landed + `"}`}},
+		Policy: &factory.AppliedPolicy{Workflows: map[string]kernel.Flow{"process": {Start: "code", Stations: map[string]kernel.Station{
+			"code": {Gates: []string{"review"}, Next: "land"}, "land": {Next: "apply"},
+			"apply": {Action: "apply", Next: "done"}, "done": {Terminal: true}}}}},
+		Pending: &factory.PendingApply{Revision: landed, Items: []string{"sto_00000006"}},
+		Events: slices.Concat(passed("sto_00000001"), passed("sto_00000003"), passed("sto_00000004"), passed("sto_00000006"),
+			[]factory.Event{{Subject: "sto_00000002", Operation: factory.OpGateResult, Station: "code", Evidence: `{"gate":"review","result":"pass","revision":"` + reviewed + `"}`},
+				{Subject: "sto_00000005", Operation: "item.land", Station: "land", Evidence: `{"revision":"` + landed + `"}`}}),
 	}
-	got := WaitingStories(s)
-	if len(got) != 1 || got[0].ID != "sto_00000001" || got[0].Station != "apply" ||
-		!strings.Contains(got[0].Waits, "waits for an orchestrator's policy apply of its landed revision "+landed[:12]) ||
-		!strings.Contains(got[0].Waits, "SATELLE_ITEM=sto_00000001 satelle policy apply "+landed+" --when-clear") {
-		t.Fatalf("waiting stories: %+v", got)
+	got := map[string]string{}
+	for _, w := range WaitingStories(s) {
+		if w.Station != "apply" {
+			t.Fatalf("%s is listed at %s: %+v", w.ID, w.Station, w)
+		}
+		got[w.ID] = w.Waits
+	}
+	command := "SATELLE_ITEM=sto_00000001 satelle policy apply " + landed + " --when-clear"
+	if w := got["sto_00000001"]; !strings.Contains(w, "waits for an orchestrator's policy apply of its landed revision "+landed[:12]) || !strings.Contains(w, command) {
+		t.Fatalf("a landed story that passed its gates is not listed with its apply: %q", w)
+	}
+	if w := got["sto_00000003"]; w != "waits at its apply station: "+pendingCause {
+		t.Fatalf("a story whose apply is pending is not listed with the driver's wait: %q", w)
+	}
+	if w := got["sto_00000004"]; w != "waits at its apply station: review: the reviewer's quota is spent" {
+		t.Fatalf("a story waiting on a gate at its apply station is not listed with that wait: %q", w)
+	}
+	for id, why := range map[string]string{"sto_00000002": "no revision has landed", "sto_00000005": "it has not passed its gates",
+		"sto_00000006": "the driver's pending apply carries it", "sto_00000007": "it is not at its apply station"} {
+		if w, ok := got[id]; ok {
+			t.Fatalf("%s is listed although %s: %q", id, why, w)
+		}
+	}
+	for id, w := range got {
+		if id != "sto_00000001" && strings.Contains(w, "satelle policy apply") {
+			t.Fatalf("%s is told to run policy apply, which the kernel would refuse or the driver already does: %q", id, w)
+		}
+	}
+}
+
+func TestAC5TheCutNamesTheListsThatHoldEveryStoryTheBriefLists(t *testing.T) {
+	for _, state := range []string{"held", "waiting", "unconfirmed", "queued"} {
+		if !strings.Contains(WaitingStoriesCommand, "satelle story list --state "+state) {
+			t.Fatalf("the cut does not name satelle story list --state %s: %s", state, WaitingStoriesCommand)
+		}
 	}
 }
 
