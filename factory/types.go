@@ -147,6 +147,9 @@ type State struct {
 	TagPriorities map[string]TagPriority   `json:",omitempty"`
 	Traceable     map[string]Traceability  `json:",omitempty"`
 
+	Orchestrators          map[string]*OrchestratorSession `json:",omitempty"`
+	OrchestratorAllocation *OrchestratorAllocation         `json:",omitempty"`
+
 	origin Origin // who is writing in this transaction; never stored
 	// upgraded marks a schema 2 file upgraded in memory on load: the next
 	// transaction records ledger.upgrade. Never stored.

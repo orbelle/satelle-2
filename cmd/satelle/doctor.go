@@ -119,19 +119,13 @@ func doctorHarnesses(ctx context.Context, w io.Writer, repo string, p *policy.Po
 			fmt.Fprintf(w, "harness %s: not registered (registered: %s); Satelle configures nothing for it\n", name, strings.Join(kernel.HarnessNames(), ", "))
 			continue
 		}
-		config := "not built yet (" + h.Orchestrator.Pending + " adds it)"
-		if h.Built() {
-			state, path := hook.OrchestratorStateFor(repo, p, name)
-			config = fmt.Sprintf("orchestrator settings %s for %s (%s)", state, short(p.Revision), path)
-			if state != hook.SettingsCurrent {
-				config += "; run satelle install"
-			}
+		if !h.Built() {
+			fmt.Fprintf(w, "harness %s: configuration: not built yet (%s adds it)\n", name, h.Orchestrator.Pending)
 		}
-		fmt.Fprintf(w, "harness %s: configuration: %s\n", name, config)
 		cli := agentcheck.CheckCLI(ctx, name, p.HarnessProgram(name), lookPath)
 		fmt.Fprintf(w, "harness %s: %s\n", name, cli.Line())
 		if h.Built() && !h.Hooks {
-			reportOrchestratorHost(w, repo, name, cli.Version)
+			reportUnenforced(w, name)
 		}
 	}
 	configured, err := configuredHarnesses(repo)

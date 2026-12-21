@@ -70,6 +70,7 @@ type Client struct {
 	refresh func(ctx context.Context, failed string) (string, error)
 	skew    func(time.Duration)
 	Retry   time.Duration
+	after   func(time.Duration) <-chan time.Time
 }
 
 const DefaultRetry = 5 * time.Second
@@ -385,10 +386,6 @@ func protocolMismatch(hubProtocol int, refusal string) error {
 		return fmt.Errorf("protocol mismatch: client %d, hub %d: %s", Protocol, hubProtocol, refusal)
 	}
 	return fmt.Errorf("protocol mismatch: client %d, hub %d", Protocol, hubProtocol)
-}
-
-func (c *Client) Snapshot(ctx context.Context) (Reply, error) {
-	return c.call(ctx, "GET", "/v1/snapshot", nil, nil)
 }
 
 func (c *Client) Events(ctx context.Context, after uint64, wait int) (Reply, error) {

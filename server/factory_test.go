@@ -1,15 +1,14 @@
 package server_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
@@ -179,7 +178,7 @@ func TestFactoryHomeAC4AC5(t *testing.T) {
 	data := appliedVolume(t)
 	titles := []string{"s1", "s2", "s3", "s4", "s5", "s6", "s7"}
 	raise(t, data, titles...)
-	e := newEnv(t, data, func(c *server.Config) { c.LongPoll = time.Minute })
+	e := newEnv(t, data, nil)
 	bobS := e.session(bob)
 	resp, body := e.get("/f/satelle-2-factory", nil, bobS)
 	if resp.StatusCode != 200 {
@@ -206,41 +205,11 @@ func TestFactoryHomeAC4AC5(t *testing.T) {
 	if m == nil || m[1] != fmt.Sprint(last.Sequence) || m[2] != last.Hash {
 		t.Errorf("AC4/AC5: the page does not show the head it was built at (%d %s): %v", last.Sequence, last.Hash, m)
 	}
-	if !strings.Contains(body, `<a href="/f/satelle-2-factory">Reload</a>`) {
-		t.Errorf("AC5: no reload link:\n%s", body)
+	if strings.Contains(body, "data-live") || strings.Contains(body, "data-seq") || strings.Contains(body, "/static/js/live.") {
+		t.Errorf("AC1: the page carries a live poll:\n%s", body)
 	}
-	if !strings.Contains(body, `data-live="/f/satelle-2-factory/head"`) || !strings.Contains(body, fmt.Sprintf(`data-seq="%d"`, last.Sequence)) || !strings.Contains(body, "/static/js/live.") {
-		t.Errorf("AC5: the page does not carry its long poll:\n%s", body)
-	}
-	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "connect-src 'self'") || strings.Contains(csp, "unsafe-inline") {
-		t.Errorf("AC5: CSP %q", csp)
-	}
-
-	poll := func(after uint64) server.Head {
-		resp, body := e.get(fmt.Sprintf("/f/satelle-2-factory/head?after=%d", after), nil, bobS)
-		var h server.Head
-		if resp.StatusCode != 200 || json.Unmarshal([]byte(body), &h) != nil {
-			t.Errorf("AC5: head poll: %s %q", resp.Status, body)
-		}
-		return h
-	}
-	done := make(chan server.Head, 1)
-	go func() { done <- poll(last.Sequence) }()
-	raise(t, data, "s8")
-	if h := <-done; h.Seq <= last.Sequence {
-		t.Errorf("AC5: a poll at the unmoved head answered %+v, not the head the raise moved to, within the minute it holds", h)
-	}
-	if h := poll(0); h.Seq <= last.Sequence {
-		t.Errorf("AC5: a stale poll did not answer the head: %+v", h)
-	}
-	live, err := os.ReadFile(filepath.Join("..", "web", "assets", "static", "js", "live.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"data-live", "?after=", "DOMParser"} {
-		if !strings.Contains(string(live), want) {
-			t.Errorf("AC5: live.js lacks %q", want)
-		}
+	if resp, _ := e.get("/f/satelle-2-factory/head?after=0", nil, bobS); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("AC2: the head route answers %s, want 404", resp.Status)
 	}
 }
 
@@ -289,7 +258,7 @@ func TestFactoryPageAccessAC8(t *testing.T) {
 	e := newEnv(t, appliedVolume(t), nil)
 	bobS := e.session(bob)
 	aliceS := e.session(alice)
-	for _, path := range []string{"/f/satelle-2-factory", "/f/satelle-2-factory/members", "/f/satelle-2-factory/head"} {
+	for _, path := range []string{"/f/satelle-2-factory", "/f/satelle-2-factory/members"} {
 		if resp, body := e.get(path, nil, aliceS); resp.StatusCode != 403 || !strings.Contains(body, "not a member of this factory") {
 			t.Errorf("AC8: unbound %s = %s %q", path, resp.Status, body)
 		}
@@ -353,55 +322,49 @@ func TestAPrincipalWithoutRolesLeavesTheCellToTheMutedDashAC4(t *testing.T) {
 	}
 }
 
-func TestAC3AC8TheHeadPollUpdatesTheDriverPanel(t *testing.T) {
+var pageScript = regexp.MustCompile(`<script[^>]*\ssrc="([^"]+)"`)
+
+func TestAC3TheFactoryPageIsRenderedOnlyWhenAPersonLoadsIt(t *testing.T) {
 	data := appliedVolume(t)
 	raise(t, data, "s1")
-	e := newEnv(t, data, func(c *server.Config) { c.LongPoll = time.Minute })
+	e := newEnv(t, data, nil)
+	var renders atomic.Int64
+	inner := *e.handler.Load()
+	var counting http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/f/satelle-2-factory" {
+			renders.Add(1)
+		}
+		inner.ServeHTTP(w, r)
+	})
+	e.handler.Store(&counting)
 	bobS := e.session(bob)
 	resp, body := e.get("/f/satelle-2-factory", nil, bobS)
-	m := regexp.MustCompile(`data-seq="(\d+)"`).FindStringSubmatch(body)
-	if resp.StatusCode != 200 || m == nil || !strings.Contains(body, "No driver is reporting") {
+	if resp.StatusCode != 200 {
 		t.Fatalf("AC3: %s\n%s", resp.Status, body)
 	}
-	moved := make(chan server.Head, 1)
-	go func() {
-		_, body := e.get("/f/satelle-2-factory/head?after="+m[1], nil, bobS)
-		var h server.Head
-		_ = json.Unmarshal([]byte(body), &h)
-		moved <- h
-	}()
-	f, err := factory.Open(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.ClaimDriver("satelle", factory.DriverClaim{Host: "nuc", Version: "2.1.0", Commit: strings.Repeat("ab", 20),
-		Report: &factory.DriverStatus{Build: "release", Agents: []factory.ReportedAgent{{Agent: "claude", Availability: "available"}}}}); err != nil {
-		t.Fatal(err)
-	}
-	h := <-moved
-	if fmt.Sprint(h.Seq) == m[1] {
-		t.Fatalf("AC3: the head poll answered %+v, not the head the claim moved to, within the minute it holds", h)
-	}
-	_, body = e.get("/f/satelle-2-factory", nil, bobS)
-	for _, want := range []string{fmt.Sprintf(`data-seq="%d"`, h.Seq), "version</dt><dd>2.1.0", "build</dt><dd>release", "commit</dt><dd>" + strings.Repeat("ab", 6),
-		`<td class="name">claude</td><td class="name tone-running">available</td>`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("AC8: after the head moved the page lacks %q:\n%s", want, body)
+	for _, m := range pageScript.FindAllStringSubmatch(body, -1) {
+		resp, script := e.get(m[1], nil, bobS)
+		if resp.StatusCode != 200 {
+			t.Fatalf("AC3: script %s = %s", m[1], resp.Status)
+		}
+		if p := pollingCall.FindString(script); p != "" {
+			t.Errorf("AC3: the page's script %s polls or refetches (%q)", m[1], p)
 		}
 	}
-	if strings.Contains(body, "No driver is reporting") {
-		t.Errorf("AC8: the driver panel still warns after the report:\n%s", body)
+	titles := make([]string, 100)
+	for i := range titles {
+		titles[i] = fmt.Sprintf("change %d", i)
 	}
-	live, err := os.ReadFile(filepath.Join("..", "web", "assets", "static", "js", "live.js"))
-	if err != nil {
-		t.Fatal(err)
+	raise(t, data, titles...)
+	if n := renders.Load(); n != 1 {
+		t.Errorf("AC3: after 200 ledger changes the page was rendered %d times, want 1 (at load)", n)
 	}
-	for _, want := range []string{"querySelector('main[data-live]')", "main.innerHTML = next.innerHTML", "String(head.seq) !== seq", "return redraw()"} {
-		if !strings.Contains(string(live), want) {
-			t.Errorf("AC3: live.js does not redraw the panels in place: lacks %q", want)
-		}
+	if resp, _ := e.get("/f/satelle-2-factory", nil, bobS); resp.StatusCode != 200 {
+		t.Fatalf("AC3: reload %s", resp.Status)
 	}
-	if strings.Contains(string(live), "location.reload") {
-		t.Error("AC3: live.js reloads the whole page")
+	if n := renders.Load(); n != 2 {
+		t.Errorf("AC3: after the person reloads the page was rendered %d times, want 2", n)
 	}
 }
+
+var pollingCall = regexp.MustCompile(`fetch\(|XMLHttpRequest|EventSource|WebSocket|setInterval|location\.reload|sendBeacon`)

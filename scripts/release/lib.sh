@@ -4,13 +4,8 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 SERVER_APP=${RELEASE_SERVER_APP:-satelle-2-server}
 SITE_APP=${RELEASE_SITE_APP:-satelle-2-site}
 BOTH="$SERVER_APP and $SITE_APP"
-REGISTRY=${RELEASE_REGISTRY:-registry.fly.io}
-SERVER_URL=${RELEASE_SERVER_URL:-https://v2.satelle.dev}
-SITE_URL=${RELEASE_SITE_URL:-https://satelle-2-site.fly.dev}
 MAIN=${RELEASE_MAIN:-refs/remotes/origin/main}
-INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:-abb2cc19-a3ef-41ad-a624-552d89dc441a}
-INFISICAL_ENV=${INFISICAL_ENV:-prod}
-INFISICAL_DOMAIN=${INFISICAL_DOMAIN:-https://app.infisical.com/api}
+RECORD=satelle-2-release.json
 SCRATCH=''
 
 fail() {
@@ -61,7 +56,15 @@ start() {
 }
 
 image() {
-	printf '%s/%s:%s' "$REGISTRY" "$1" "$COMMIT"
+	printf '%s:%s' "$1" "$COMMIT"
+}
+
+archive() {
+	printf '%s-%s.oci.tar' "$1" "$COMMIT"
+}
+
+sha256_of() {
+	sha256sum "$1" | cut -d ' ' -f 1
 }
 
 built_value() {

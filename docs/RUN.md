@@ -77,10 +77,11 @@ commit of main is one landing of the release train).
 
 ## Publish a release
 
-satelle-2 is released and deployed the way satelle-server v1 is. The split:
-satelle-2 owns the image and its rollout; satelle-2-infra owns `fly.toml`,
-secrets and the first deploy; Tests run in the factory's stations, so
-GitHub runs no tests (see
+satelle-2 builds and publishes its release; satelle-2-infra deploys it.
+satelle-2 runs no `fly` or `flyctl` command, pushes nothing to Fly's
+registry and never reads a Fly token; satelle-2-infra owns every change to
+Fly, deploying each released image by digest. Tests run in the factory's
+stations, so GitHub runs no tests (see
 [Where the full suite runs](#where-the-full-suite-runs)).
 
 The release train runs `scripts/release/` on a factory host for the landed
@@ -104,34 +105,23 @@ cause, and changes nothing after that step.
    `satelle-upgrade-guard-<os>-<arch>` for each of those platforms, adds
    `install.sh` and writes `SHA256SUMS` over every asset. It checks
    `SHA256SUMS` and builds `satelle-server.Dockerfile` and
-   `satelle-site.Dockerfile` once each at the commit as
-   `registry.fly.io/satelle-2-server:<commit>` and
-   `registry.fly.io/satelle-2-site:<commit>`.
-2. `scripts/release/publish.sh COMMIT` tags the commit and publishes the
-   release with those assets through `gh release create`, marked latest
-   unless a later version already is, and refuses a tag that is already
-   released.
-3. `scripts/release/deploy.sh COMMIT` uses `FLY_API_TOKEN` from its
-   environment, or else reads the one deploy token from satelle-2-infra's
-   Infisical project as satelle-2-infra's scripts do, never prints it, and
-   refuses naming `infisical login` when it cannot. It refuses an image that
-   is not the one `build.sh` built, then asks Fly for each app's machines
-   (`flyctl machines list`): an app that does not exist in Fly or has no
-   machines is skipped, with nothing pushed or swapped for it and one line
-   naming it and satelle-2-infra's first deploy it waits for, so an app
-   satelle-2-infra has not yet provisioned never blocks the other; any other
-   answer from Fly fails before anything is pushed. It pushes each
-   provisioned app's image, and only once the pushes succeed swaps each in
-   with `flyctl deploy --image` by digest with no `--config`, the server (`satelle-2-server`) first and then the site
-   (`satelle-2-site`). With no `--config`, no `--env`, no `flyctl secrets`
-   and no `fly.toml` in this repository, a swap keeps each app's config as
-   satelle-2-infra last applied it. flyctl runs with an empty `HOME` in an
-   empty directory. It records each app as deployed or skipped.
-4. `scripts/release/verify.sh COMMIT` waits for each deployed app's `/healthz`
-   (`https://v2.satelle.dev/healthz`, then
-   `https://satelle-2-site.fly.dev/healthz`) to name the commit and, when
-   the build is on this host, for the server's `/v1/hub` to report the
-   build's command set, and reports each skipped app without checking it.
+   `satelle-site.Dockerfile` once each at the commit, with `VERSION` and
+   `COMMIT` stamped, as `satelle-2-server:<commit>` and
+   `satelle-2-site:<commit>`. It saves each image with `docker save` as an
+   OCI image layout archive, `satelle-2-server-<commit>.oci.tar` and
+   `satelle-2-site-<commit>.oci.tar`, and writes the release record
+   `satelle-2-release.json`, naming the commit, the version, the tag and, for
+   each image, its app, archive, the archive's sha256 and the image id.
+2. `scripts/release/publish.sh COMMIT` checks `SHA256SUMS`, checks each
+   archive's sha256 against the build and the release record, then tags the
+   commit and publishes the release through `gh release create` with the
+   binaries, `SHA256SUMS`, both image archives and the release record
+   attached, marked latest unless a later version already is, and refuses a
+   tag that is already released.
+
+satelle-2-infra's release deploy takes the release record and the archives
+from the published release, checks each archive against its sha256, and
+deploys each image by digest; satelle-2 takes no part in it.
 
 `make dist-release` builds the same assets locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform); it never

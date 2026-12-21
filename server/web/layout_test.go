@@ -105,7 +105,7 @@ func renderEveryPageOf(t *testing.T, b Build) []rendered {
 			}})
 		})},
 		{name: "factory", long: []string{longPrincipal + "@" + longHost, longAgent}, body: render(func(r http.ResponseWriter) {
-			Factory(r, 200, FactoryView{Slug: "home", Mode: "observe", Seq: 7, Poll: "/f/home/head", Activity: activity,
+			Factory(r, 200, FactoryView{Slug: "home", Mode: "observe", Seq: 7, Activity: activity,
 				Agents: agents, AgentSource: "as the driver reported them", Flow: FlowOf(dashboard), Candidates: CandidatesOf(dashboard.Candidates)})
 		})},
 		{name: "members", long: []string{longPrincipal}, body: render(func(r http.ResponseWriter) {
@@ -371,11 +371,15 @@ func TestConnectionsShowADashForEmptyValuesAndRevokeInAnActionColumnAC2AC4(t *te
 	}
 }
 
-func TestFactoryKeepsItsLiveAttributesOnTheSharedMainAC5(t *testing.T) {
+func TestAC1TheFactoryPageCarriesNoLiveScriptOrPollAttribute(t *testing.T) {
 	rec := httptest.NewRecorder()
-	Factory(rec, 200, FactoryView{Slug: "home", Seq: 42, Poll: "/f/home/head"})
-	if body := rec.Body.String(); !strings.Contains(body, `<main class="page" data-live="/f/home/head" data-seq="42">`) {
-		t.Errorf("AC5: the factory page's main lost its live attributes:\n%s", body)
+	Factory(rec, 200, FactoryView{Slug: "home", Seq: 42})
+	body := rec.Body.String()
+	if !strings.Contains(body, `<main class="page">`) || strings.Contains(body, "data-live") || strings.Contains(body, "js/live.") {
+		t.Errorf("AC1: the factory page carries a live poll:\n%s", body)
+	}
+	if got := pageScripts.FindAllStringSubmatch(body, -1); len(got) != 1 || !strings.Contains(got[0][1], "/js/site.") {
+		t.Errorf("AC1: the factory page's scripts are %v, want site.js alone", got)
 	}
 }
 

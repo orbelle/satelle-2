@@ -60,11 +60,8 @@ func TestAC4FirstApplyWritesNoTrackedHarnessFileAndNamesTheProcessStoryRoute(t *
 	if _, err := os.Stat(filepath.Join(c.root, ".satelle", "runtime", "harness", rev, "claude-settings.json")); err != nil {
 		t.Fatalf("AC4: apply must still write the ignored launch settings: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(c.root, ".satelle", "runtime", "harness", rev, "claude-orchestrator.json")); err != nil {
-		t.Fatalf("AC4: apply must write the orchestrator settings of the applied revision: %v", err)
-	}
-	if !strings.Contains(out, "wrote the orchestrator settings") {
-		t.Fatalf("AC4: apply does not say it wrote the orchestrator settings: %s", out)
+	if _, err := os.Stat(filepath.Join(c.root, ".satelle", "runtime", "harness", rev, "claude-orchestrator.json")); err == nil {
+		t.Fatalf("AC4: apply wrote the removed orchestrator settings")
 	}
 }
 

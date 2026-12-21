@@ -148,7 +148,7 @@ func TestNoImageWorkflow(t *testing.T) {
 			}
 		}
 		if strings.Contains(wf, "docker push") {
-			t.Errorf("AC4 (sto_0eb1b1ae): .github/workflows/%s pushes an image; scripts/release/deploy.sh does", e.Name())
+			t.Errorf("AC3 (sto_e93d01db): .github/workflows/%s pushes an image; no GitHub workflow does", e.Name())
 		}
 	}
 }
@@ -251,10 +251,9 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 	for _, want := range []string{
 		"`registry.fly.io/satelle-2-server:<commit>`",
 		"`registry.fly.io/satelle-2-site:<commit>`",
-		"satelle-2 owns the image and its rollout",
-		"satelle-2-infra owns `fly.toml`, secrets and the first deploy",
-		"`flyctl deploy --image` by digest, the server first",
-		"passes no `--config` and no `--env`",
+		"satelle-2 builds and publishes the images",
+		"satelle-2-infra owns every change to Fly",
+		"satelle-2 runs no `fly` or `flyctl` command",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("AC5 (sto_87f192c7): docs/HOSTING.md missing %q", want)
@@ -283,7 +282,7 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 		"--config fly.toml",
 	} {
 		if strings.Contains(doc, banned) {
-			t.Errorf("docs/HOSTING.md must not contain Fly CLI command %q; satelle-2-infra owns every Fly operation but the image swap", banned)
+			t.Errorf("docs/HOSTING.md must not contain Fly CLI command %q; satelle-2-infra owns every Fly operation", banned)
 		}
 	}
 

@@ -84,6 +84,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Satelle-Protocol", strconv.Itoa(proto))
 	rep := Reply{Protocol: proto, Commands: CommandSet}
 	var afterAnswer func()
+	var snapshot *factory.State
 	command, op, wrote, shed := false, "", false, false
 	respond := func(status int, message string) {
 		if command {
@@ -97,6 +98,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if snapshot != nil && status == 200 {
+			w.WriteHeader(status)
+			_ = writeSnapshot(w, rep, snapshot)
+			return
+		}
 		if afterAnswer == nil {
 			w.WriteHeader(status)
 			enc := json.NewEncoder(w)
@@ -135,6 +141,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	auth := h.authenticator()
 	actor, credential, scope, err := authenticate(auth, token)
+	if errors.Is(err, ErrUnauthenticated) && h.Factory != nil {
+		if p, ok := orchestratorCredential(h.Factory.Dir, token); ok {
+			actor, credential, scope, err = p, KindOrchestrator, nil, nil
+		}
+	}
 	if errors.Is(err, ErrNotMember) || errors.Is(err, ErrScoped) {
 		respond(403, err.Error())
 		return
@@ -154,6 +165,12 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		respond(503, err.Error())
 		return
+	}
+	if credential == KindOrchestrator {
+		if err := s.OrchestratorLapsed(actor, h.Factory.Now().UnixMilli()); err != nil || s.Orchestrators[actor] == nil {
+			respond(401, fmt.Sprintf("orchestrator session credential: %v", cmp.Or(err, errors.New("no such session"))))
+			return
+		}
 	}
 	if _, ok := s.Authority[actor]; !ok || actor == "" {
 		respond(403, "unknown principal")
@@ -197,8 +214,15 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(status, message)
 			return
 		}
-	case r.URL.Path == "/v1/snapshot" && r.Method == "GET":
-		rep.State = watch.snapshot(s, proto)
+	case r.URL.Path == SnapshotPath && r.Method == "GET":
+		release, ok := admitSnapshot()
+		if !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(int(SnapshotRetryAfter/time.Second)))
+			respond(503, ErrSnapshotsBusy.Error())
+			return
+		}
+		defer release()
+		snapshot = watch.snapshot(s, proto)
 	case strings.HasPrefix(r.URL.Path, ItemsPath) && r.Method == "GET":
 		if proto < 2 {
 			respond(400, fmt.Sprintf("GET %s needs protocol 2; this client speaks protocol %d", ItemsPath, proto))
@@ -346,6 +370,9 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(403, pool.ErrActorMismatch.Error())
 			return
 		}
+		if o := s.Orchestrators[actor]; credential == KindOrchestrator && o != nil {
+			c.Origin = factory.Origin{Host: o.Host, Session: o.Session}
+		}
 		if scope != nil {
 			if err := scope.Permit(c); err != nil {
 				respond(403, err.Error())
@@ -438,6 +465,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				// Checked again under the store lock: a lease fenced since
 				// the request began ends the credential here too.
 				if err := scope.Live(current, actor, f.Now().UnixMilli()); err != nil {
+					return err
+				}
+			}
+			if credential == KindOrchestrator {
+				if err := current.OrchestratorLapsed(actor, f.Now().UnixMilli()); err != nil {
 					return err
 				}
 			}
