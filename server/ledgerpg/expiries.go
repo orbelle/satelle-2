@@ -27,12 +27,23 @@ type expiryCache struct {
 	mu   sync.Mutex
 	rows factory.Expiries
 	at   time.Time
+	age  *time.Duration
+}
+
+func (s *Store) SetExpiryCacheAge(age time.Duration) {
+	s.expiries.mu.Lock()
+	defer s.expiries.mu.Unlock()
+	s.expiries.age = &age
 }
 
 func (s *Store) LoadExpiries() (factory.Expiries, error) {
 	s.expiries.mu.Lock()
 	defer s.expiries.mu.Unlock()
-	if s.expiries.rows != nil && time.Since(s.expiries.at) < expiryCacheAge {
+	age := expiryCacheAge
+	if s.expiries.age != nil {
+		age = *s.expiries.age
+	}
+	if s.expiries.rows != nil && time.Since(s.expiries.at) < age {
 		return s.expiries.rows, nil
 	}
 	x, err := s.queryExpiries()

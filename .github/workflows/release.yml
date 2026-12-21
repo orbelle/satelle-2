@@ -74,6 +74,45 @@ jobs:
         timeout-minutes: 40
         run: go test -count=1 -timeout 35m ./...
 
+  cost:
+    needs: nightly
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: release
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SATELLE_TEST_POSTGRES_URL: postgres://postgres:release@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Cost budget, scale invariance and overload tests under a cgroup of 6.25% of one core
+        timeout-minutes: 70
+        run: |
+          set -u
+          status=0
+          sh scripts/cost-gate.sh --sudo || status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=Cost gate::a hub route or command op went over its Postgres budget, a command's cost grew with the factory, or the hub did not recover from overload, under 6.25% of one core, so nothing is published"
+          fi
+          exit "$status"
+
   load:
     needs: nightly
     runs-on: ubuntu-latest
@@ -105,7 +144,7 @@ jobs:
           exit "$status"
 
   images:
-    needs: [nightly, test, load]
+    needs: [nightly, test, load, cost]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -178,7 +217,7 @@ jobs:
           echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SITE_IMAGE:$COMMIT")" >> "$GITHUB_OUTPUT"
 
   release:
-    needs: [nightly, test, load, images]
+    needs: [nightly, test, load, cost, images]
     permissions:
       contents: write
     runs-on: ubuntu-latest

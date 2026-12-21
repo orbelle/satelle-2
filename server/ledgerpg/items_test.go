@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -245,20 +246,18 @@ func measureCommands(t *testing.T, n int, cpu func(func()) time.Duration) comman
 	return cost
 }
 
-// The cost gate's scale invariance in bytes (story sto_01d454b7, AC1 and
-// AC3): the same 100 commands on a factory of 500 items and of 20,000
-// write the same bytes per command, within 1.5 times: a commit writes the
-// items it changed, not the state. Its CPU is gated in the perf build
-// (items_perf_test.go).
-// The row bytes a command writes are its own tables' bytes, so the ratio
-// holds on a Postgres other tests share. The WAL bytes are Postgres-wide, so
-// other packages' tests inflate them: that ratio is a measurement, under the
-// perf build (TestTheSameCommandsWriteTheSameWALAt500And20000Items).
-func TestTheSameCommandsWriteTheSameBytesAt500And20000Items(t *testing.T) {
+func scaleRatio(a, b float64) float64 {
+	if a <= 0 || b <= 0 {
+		return math.Inf(1)
+	}
+	return max(a, b) / min(a, b)
+}
+
+func TestAC2TheSameCommandsWriteTheSameBytesAt500And20000Items(t *testing.T) {
 	small := measureCommands(t, 500, nil)
 	large := measureCommands(t, 20000, nil)
-	if large.stored > 1.5*small.stored {
-		t.Errorf("AC1, AC3: row bytes written per command is %.0f at %d items, %.2f times the %.0f at %d items (at most 1.5)", large.stored, large.items, large.stored/small.stored, small.stored, small.items)
+	if r := scaleRatio(large.stored, small.stored); r >= 1.5 {
+		t.Errorf("AC2: row bytes written per command is %.0f at %d items and %.0f at %d items, %.2f times apart (under 1.5)", large.stored, large.items, small.stored, small.items, r)
 	}
 }
 

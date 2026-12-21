@@ -99,8 +99,9 @@ refused while the latest nightly run on main failed.
    Then it runs `go vet ./...` and `go test -count=1 ./...` on the commit,
    with Postgres and the integration package included, and beside them the
    server load test once on the same commit (see
-   [Server load test](#server-load-test)); a failure of either publishes
-   nothing.
+   [Server load test](#server-load-test)) and the cost gate under 6.25% of
+   one core (see [Cost gate](#cost-gate)); a failure of any of them
+   publishes nothing.
 2. It checks out the commit, refuses one that is not a commit of
    main, and runs `go run ./cmd/dist -release`, which computes the commit's
    version (see Version numbering), refuses a commit that is not on main's
@@ -188,6 +189,49 @@ medians and satelle-server's memory peak with the number of readings it
 was taken from. The release attaches it as
 `server-load.json` and puts its summary in the notes, so a regression
 between releases shows in their records.
+
+## Cost gate
+
+Every release is gated on what one act costs the hub, under a cgroup of
+6.25% of one core, the share a shared-cpu-1x Fly machine allows. The
+release workflow's `cost` job runs `scripts/cost-gate.sh --sudo`; the
+images and the release wait for it. The script builds the test binaries
+first, then runs them in a `systemd-run` scope with `CPUQuota=6.25%` and
+fails unless the scope's `cpu.max` reads `6250 100000`. Without `--sudo`
+it uses the user's own systemd manager (`systemd-run --user`), so the same
+gate runs on a host with Go and docker or `SATELLE_TEST_POSTGRES_URL`:
+
+```
+sh scripts/cost-gate.sh
+```
+
+It runs:
+
+- `TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget`
+  (`server/cost_test.go`): a hub whose ledger is in Postgres answers one
+  request on each `/v1` route and one command of each op `hub.Accepted`
+  lists, a driver and an agent on a lease included. The server's pgx
+  tracer counts the statements each request sends and the argument bytes
+  of its INSERT, UPDATE and DELETE statements
+  (`satelle_postgres_statements_total` and
+  `satelle_postgres_written_bytes_total` by route on `/metrics`). Each
+  must stay within `server/testdata/cost-budget.json` and answer the status
+  recorded there; an op or route without a budget fails too. A story that
+  accepts a higher cost records the file again:
+  `go test ./server -run '^TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget$' -record-cost-budget`.
+- `TestAC4TheBudgetFailsWithTwoPointTwoPointOneNinetyFoursPerRequestExpiryRead`:
+  the same requests with the lease expiries read from Postgres on every
+  request, as 2.2.194 did, go over the budget.
+- `TestAC2TheSameCommandsWriteTheSameBytesAt500And20000Items`, and under
+  the `perf` tag `TestAC2TheSameCommandsCostTheSameCPUAt500And20000Items`
+  and `TestAC2TheSameCommandsWriteTheSameWALAt500And20000Items`
+  (`server/ledgerpg`): the same 100 commands on a ledger of 500 items and
+  one of 20,000 write the same row bytes and WAL and cost the same CPU per
+  command, within a factor of 1.5.
+- `TestAC4UnderOverloadNoCommandCommitsForAGoneClientAndTheHubRecovers`
+  (`server/ledgerpg`): offered more than the store sustains, no command
+  commits after its client has gone, and the hub answers again once the
+  load drops.
 
 ## Where the full suite runs
 

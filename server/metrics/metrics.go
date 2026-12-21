@@ -41,6 +41,35 @@ type Metrics struct {
 	stateBytes atomic.Int64
 	polls      atomic.Int64
 	mismatches map[mismatchKey]int64 // by factory and kind, under mu
+	costs      map[string]*RouteCost
+}
+
+type RouteCost struct {
+	Requests   uint64
+	Statements uint64
+	Written    uint64
+}
+
+func (m *Metrics) addCost(route string, statements int, written int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.costs[route]
+	if !ok {
+		c = &RouteCost{}
+		m.costs[route] = c
+	}
+	c.Requests++
+	c.Statements += uint64(max(statements, 0))
+	c.Written += uint64(max(written, 0))
+}
+
+func (m *Metrics) Cost(route string) RouteCost {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c, ok := m.costs[route]; ok {
+		return *c
+	}
+	return RouteCost{}
 }
 
 func New(logger *log.Logger, debug bool, slow, warn time.Duration) *Metrics {
@@ -51,7 +80,7 @@ func New(logger *log.Logger, debug bool, slow, warn time.Duration) *Metrics {
 		warn = DefaultWarn
 	}
 	return &Metrics{Log: logger, Debug: debug, Slow: slow, Warn: warn, started: time.Now(),
-		routes: map[string]*histogram{}, load: newHistogram(LatencyBuckets), commit: newHistogram(LatencyBuckets)}
+		routes: map[string]*histogram{}, costs: map[string]*RouteCost{}, load: newHistogram(LatencyBuckets), commit: newHistogram(LatencyBuckets)}
 }
 
 func (m *Metrics) ObserveLoad(d time.Duration)   { m.load.observe(d.Seconds()) }
@@ -135,6 +164,24 @@ func (m *Metrics) Write(w io.Writer) {
 	m.mu.Unlock()
 	for i, r := range routes {
 		held[i].write(w, "satelle_request_duration_seconds", `route="`+escape(r)+`"`)
+	}
+	m.mu.Lock()
+	costs := make([]RouteCost, len(routes))
+	for i, r := range routes {
+		if c, ok := m.costs[r]; ok {
+			costs[i] = *c
+		}
+	}
+	m.mu.Unlock()
+	fmt.Fprintln(w, "# HELP satelle_postgres_statements_total Postgres statements a /v1 request sent, by route.")
+	fmt.Fprintln(w, "# TYPE satelle_postgres_statements_total counter")
+	for i, r := range routes {
+		fmt.Fprintf(w, "satelle_postgres_statements_total{route=\"%s\"} %d\n", escape(r), costs[i].Statements)
+	}
+	fmt.Fprintln(w, "# HELP satelle_postgres_written_bytes_total Bytes of the arguments of the INSERT, UPDATE and DELETE statements a /v1 request sent, by route.")
+	fmt.Fprintln(w, "# TYPE satelle_postgres_written_bytes_total counter")
+	for i, r := range routes {
+		fmt.Fprintf(w, "satelle_postgres_written_bytes_total{route=\"%s\"} %d\n", escape(r), costs[i].Written)
 	}
 	fmt.Fprintln(w, "# HELP satelle_ledger_load_duration_seconds Time to read and decode the ledger's head state and events from Postgres.")
 	fmt.Fprintln(w, "# TYPE satelle_ledger_load_duration_seconds histogram")
