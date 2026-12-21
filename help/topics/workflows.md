@@ -166,7 +166,7 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       story.new), and only a principal holding a role over_limit_roles names confirms it (satelle story confirm
       ID), a person or an agent alike; below the limit it is raised as with no limit. A person, story new
       --superseding ID (an open story it replaces) and a story an open story names in its dependencies (## Depends
-      on, or a "Depends on:" line, by path or file name) are raised as with no limit. satelle status (and --json,
+      on, a "Depends on:" line or a depends-on:ID tag, by path or file name) are raised as with no limit. satelle status (and --json,
       flow) shows the unstarted count against the limit in force, how it was computed (limit_in_force) and the
       stories waiting for a role to confirm them (awaiting_person), oldest first. Story new no longer defers;
       flow.deferred files an earlier limit deferred are still listed while waiting.
@@ -175,10 +175,11 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       cancelled, counted by their last advance, story done or story close in the window; rounded up).
     [flow] over_limit_roles = ["owner", "operator"] (the default): the roles whose holders confirm a story raised
       over the limit.
-    Dependencies: a confirmed story whose ## Depends on section (or "Depends on:" line) names a story by id, path or
-      file name waits at whatever station it is queued at (its start, or a later one it was confirmed, resumed or
-      unparked at; any but a terminal or train station) while that story is not done: no claim takes it, the
-      driver records a wait naming it, and from the moment it is queued, before any sweep, satelle status and
+    Dependencies: a confirmed story whose ## Depends on section, "Depends on:" line or depends-on:ID tag names a story
+      by id, path or file name waits at whatever station it is queued at (its start, or a later one it was
+      confirmed, resumed or unparked at; any but a terminal or train station), whether satelle story confirm, the
+      web or MCP confirm_story confirmed it, while that story is not done: no claim takes it, the driver records a
+      wait naming it, and from the moment it is queued, before any sweep, satelle status and
       satelle show show the story waiting and the stories it waits for by id (satelle status --json: waits_for;
       satelle show --json: waits[].waits_for). The next sweep after they are done works it as any other. A named
       story superseded (story cancel --superseded-by, or story new --superseding) is replaced by its superseding story; one cancelled without a
