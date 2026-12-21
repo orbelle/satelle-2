@@ -72,6 +72,8 @@ type Steps struct {
 	Total, Load, Commit, Postgres, Held time.Duration
 	CPU, GC                             time.Duration
 	Outcome, Refusal                    string
+	Statements                          int
+	Written                             int64
 	outside                             time.Duration
 }
 
@@ -112,7 +114,7 @@ func (m *Metrics) Requests(next http.Handler) http.Handler {
 		total := time.Since(start)
 		status := rec.code()
 		route = served(r, route, trace.Named())
-		m.finish(route, status, Steps{Total: total, Load: trace.Spent(reqtrace.Load), Commit: trace.Spent(reqtrace.Commit),
+		m.finish(route, status, Steps{Statements: trace.Statements(), Written: trace.Written(), Total: total, Load: trace.Spent(reqtrace.Load), Commit: trace.Spent(reqtrace.Commit),
 			Postgres: trace.Spent(reqtrace.Postgres), Held: trace.Spent(reqtrace.Held), CPU: cpu, GC: gc, Outcome: trace.Outcome(),
 			Refusal: trace.Refusal(), outside: trace.PostgresOutside()})
 	})
@@ -122,6 +124,7 @@ func (m *Metrics) finish(route string, status int, s Steps) {
 	label, h := m.route(route)
 	h.observe(s.Total.Seconds())
 	m.spend(label, s)
+	m.addCost(label, s.Statements, s.Written)
 	now := m.now()
 	m.recent.observe(now, label, s.Total.Seconds(), s.CPU, s.GC)
 	if s.Outcome != "" {

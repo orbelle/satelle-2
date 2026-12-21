@@ -42,6 +42,7 @@ var keptInMemory = map[string]string{
 	"ledgerpg.stateSizes.items":      "the sizes of the item rows this process last loaded or wrote, for the state-bytes metric, replaced on the next load",
 	"metrics.Metrics.mu":             "this process's own request timings, reported by its metrics endpoint and never read to decide",
 	"metrics.Metrics.routes":         "this process's own request timings, reported by its metrics endpoint and never read to decide",
+	"metrics.Metrics.costs":          "this process's own count of the Postgres statements and bytes written per route, reported by its metrics endpoint and never read to decide",
 	"metrics.Metrics.stateBytes":     "this process's own last state size, reported by its metrics endpoint and never read to decide",
 	"metrics.Metrics.polls":          "this process's own count of open long polls, reported by its metrics endpoint and never read to decide",
 	"metrics.histogram.mu":           "this process's own request timings, reported by its metrics endpoint and never read to decide",

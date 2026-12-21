@@ -96,7 +96,11 @@ cause, and changes nothing after that step.
 
 1. `scripts/release/build.sh COMMIT` refuses a commit that is not on main
    (`$RELEASE_MAIN`, default `refs/remotes/origin/main`) and a commit
-   already built, checks the commit out into a scratch worktree, runs `go
+   already built, checks the commit out into a scratch worktree and runs
+   the cost gate there under 6.25% of one core (see [Cost gate](#cost-gate)),
+   writing its output to `$RELEASE_DIR/cost-gate.log`. A failed cost gate
+   fails the build naming `running the cost gate`, before anything is built,
+   so nothing is published or deployed. Then it runs `go
    run ./cmd/dist -release`, which computes the commit's version, the next
    `vMAJOR.MINOR.N` (see Version numbering), refuses a commit that is not on
    main's first-parent history and a tag of that version on another commit,
@@ -178,6 +182,60 @@ writes its record to the file `SERVER_LOAD_RECORD` names (for example
 commands' p50, p95 and slowest request, the minute medians and
 satelle-server's memory peak with the number of readings it was taken
 from, so two commits' records can be compared.
+
+## Cost gate
+
+Every release is gated on what one act costs the hub, under a cgroup of
+6.25% of one core, the share a shared-cpu-1x Fly machine allows.
+`scripts/release/build.sh` runs `scripts/cost-gate.sh` at the commit before
+it builds anything, and a failure stops the release. The script builds the
+test binaries first, then runs them in a scope of the user's own systemd
+manager (`systemd-run --user`) with `CPUQuota=6.25%`, fails unless the
+scope's `cpu.max` reads `6250 100000`, and ends with one line naming the
+packages whose cost tests failed. Postgres is the one
+`SATELLE_TEST_POSTGRES_URL` names, or a throwaway `postgres:17-alpine`
+container started with docker. A host with Go, docker and a systemd user
+manager runs the same gate:
+
+```
+sh scripts/cost-gate.sh
+```
+
+It runs:
+
+- `TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget`
+  (`server/cost_test.go`): a hub whose ledger is in Postgres answers one
+  request on each `/v1` route and one command of each op `hub.Accepted`
+  lists, a driver and an agent on a lease included. Every command op is
+  sent on its success path, with the items, leases, gates, trains and
+  pending applies it needs set up first, and must answer 200: a command
+  the hub refuses commits nothing and would guard nothing. The seed routes
+  are measured on a blank and on an unseeded hub of their own. The hub's
+  clock stands still, so the lease expiries are read from Postgres once
+  and then served from the cache for the whole run. The server's pgx
+  tracer counts the statements each request sends and the argument bytes
+  of its INSERT, UPDATE, DELETE, MERGE and COPY statements, and of a WITH
+  statement holding one, whatever whitespace follows the verb
+  (`satelle_postgres_statements_total` and
+  `satelle_postgres_written_bytes_total` by route on `/metrics`). Each
+  must stay within `server/testdata/cost-budget.json` and answer the status
+  recorded there; an op or route without a budget fails too. A story that
+  accepts a higher cost records the file again:
+  `go test ./server -run '^TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget$' -record-cost-budget`.
+- `TestAC4TheBudgetFailsWithTwoPointTwoPointOneNinetyFoursPerRequestExpiryRead`:
+  the same requests with the lease expiries read from Postgres on every
+  request, as 2.2.194 did, go over the budget: the expiry cache's clock
+  moves an hour on every read, so the cache never serves a request.
+- `TestAC2TheSameCommandsWriteTheSameBytesAt500And20000Items`, and under
+  the `perf` tag `TestAC2TheSameCommandsCostTheSameCPUAt500And20000Items`
+  and `TestAC2TheSameCommandsWriteTheSameWALAt500And20000Items`
+  (`server/ledgerpg`): the same 100 commands on a ledger of 500 items and
+  one of 20,000 write the same row bytes and WAL and cost the same CPU per
+  command, within a factor of 1.5.
+- `TestAC4UnderOverloadNoCommandCommitsForAGoneClientAndTheHubRecovers`
+  (`server/ledgerpg`): offered more than the store sustains, no command
+  commits after its client has gone, and the hub answers again once the
+  load drops.
 
 ## Where the full suite runs
 

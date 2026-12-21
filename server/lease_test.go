@@ -30,6 +30,11 @@ func leaseVolume(t *testing.T) (string, []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return data, leaseFactory(t, f)
+}
+
+func leaseFactory(t *testing.T, f *factory.Factory, shapes ...func(*kernel.Process)) []string {
+	t.Helper()
 	for name, roles := range map[string][]string{
 		"driver": {factory.DriverRole}, "driver2": {factory.DriverRole},
 		"claude": {"developer"}, "codex": {"developer"}, "lazy": {"worker"},
@@ -44,6 +49,9 @@ func leaseVolume(t *testing.T) (string, []string) {
 			"done": {Terminal: true},
 		}}}}
 	proc.Name, proc.Members = "demo", map[string]kernel.Member{"self": {}}
+	for _, shape := range shapes {
+		shape(&proc)
+	}
 	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) { return proc, policyRevision, nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +66,7 @@ func leaseVolume(t *testing.T) (string, []string) {
 		}
 		ids = append(ids, r.ID)
 	}
-	return data, ids
+	return ids
 }
 
 // leaseEnv is satelle-server over leaseVolume, on a hub clock the test moves,
@@ -74,7 +82,12 @@ type leaseEnv struct {
 func newLeaseEnv(t *testing.T) *leaseEnv {
 	t.Helper()
 	data, ids := leaseVolume(t)
-	l := &leaseEnv{env: newEnv(t, data, nil), x: ids[0], y: ids[1]}
+	return leaseEnvOn(t, newEnv(t, data, nil), ids)
+}
+
+func leaseEnvOn(t *testing.T, e *env, ids []string) *leaseEnv {
+	t.Helper()
+	l := &leaseEnv{env: e, x: ids[0], y: ids[1]}
 	l.clock.Store(time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC).UnixMilli())
 	l.srv.Factory.Clock = func() time.Time { return time.UnixMilli(l.clock.Load()) }
 	bobS := l.session(bob)
