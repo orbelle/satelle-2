@@ -654,7 +654,7 @@ func pushCommand(args []string, g globals) error {
 	if err != nil {
 		return err
 	}
-	if remote, err = catchUp(wt, branch, from, remote); err != nil {
+	if remote, err = catchUp(wt, branch, from, remote, head); err != nil {
 		return err
 	}
 	switch {
@@ -697,10 +697,13 @@ func pushCommand(args []string, g globals) error {
 // that never reached origin, so origin's tip is an ancestor of the recorded
 // tip, or the branch is missing. Origin holds nothing the recorded tip
 // lacks, so this is no divergence and no fault: the recorded tip is pushed
-// (with a lease on origin's tip) and the push goes on from it. It returns
-// origin's tip as it now stands; any other remote is left to the caller
-// (diverged when origin holds a commit the recorded tip does not contain).
-func catchUp(wt, branch, from, remote string) (string, error) {
+// (with a lease on origin's tip) and the push goes on from it to head. A
+// head that is not the recorded tip and does not descend from it would
+// replace the recorded tip with history cut elsewhere: nothing is pushed
+// and the push is refused, naming the repair. It returns origin's tip as it
+// now stands; any other remote is left to the caller (diverged when origin
+// holds a commit the recorded tip does not contain).
+func catchUp(wt, branch, from, remote, head string) (string, error) {
 	if remote == from || from == "" || !gitx.HasCommit(wt, from) {
 		return remote, nil
 	}
@@ -715,6 +718,12 @@ func catchUp(wt, branch, from, remote string) (string, error) {
 	if remote == "" {
 		was = "missing"
 	}
+	if head != from {
+		if on, err := gitx.IsAncestor(wt, from, head); err != nil || !on {
+			return "", refused(fmt.Errorf("origin %s is %s, behind the recorded tip %s, but HEAD %s does not descend from the recorded tip; nothing was pushed: merge or rebase onto %s (git merge %s, or git rebase %s), then satelle push",
+				branch, was, shortRev(from), shortRev(head), shortRev(from), from, from))
+		}
+	}
 	if err := gitx.PushWithLease(wt, "origin", branch, remote, from); err != nil {
 		now, rerr := gitx.RemoteTip(wt, "origin", branch)
 		if rerr != nil || now != from {
@@ -722,8 +731,13 @@ func catchUp(wt, branch, from, remote string) (string, error) {
 				branch, was, shortRev(from), err)
 		}
 	}
-	fmt.Printf("origin %s was %s, behind the recorded tip %s (a recorded push that never reached it): fast-forwarded it to %s, no fault\n",
-		branch, was, shortRev(from), shortRev(from))
+	if remote == "" {
+		fmt.Printf("origin %s was missing (deleted, or a recorded push never reached it): recreated it at the recorded tip %s, no fault\n",
+			branch, shortRev(from))
+	} else {
+		fmt.Printf("origin %s was %s, behind the recorded tip %s (a recorded push that never reached it): fast-forwarded it to %s, no fault\n",
+			branch, was, shortRev(from), shortRev(from))
+	}
 	return from, nil
 }
 

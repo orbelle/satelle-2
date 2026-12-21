@@ -271,7 +271,7 @@ func TestPushFastForwardsAnOriginBehindTheRecordedTip(t *testing.T) {
 	}
 	// The branch is gone from origin: it holds nothing the recorded tip lacks.
 	git(t, repo, "push", "-q", "origin", "--delete", ref)
-	if out := c.expect(0, wt, "push"); !strings.Contains(out, "was missing") || originAt() != cc {
+	if out := c.expect(0, wt, "push"); !strings.Contains(out, "was missing") || !strings.Contains(out, "recreated it at the recorded tip") || originAt() != cc {
 		t.Fatalf("push over a missing origin branch: origin %s, want %s: %s", originAt(), cc, out)
 	}
 	s := snapshotOf(t, project)
@@ -283,6 +283,58 @@ func TestPushFastForwardsAnOriginBehindTheRecordedTip(t *testing.T) {
 	}
 	if out := git(t, wt, "branch", "--list", "orphan/*"); strings.TrimSpace(out) != "" {
 		t.Fatalf("orphan branches kept: %s", out)
+	}
+}
+
+// Review of 09e93c0f, P1: with origin behind the recorded tip, a HEAD that
+// does not descend from the recorded tip (cut from origin's older tip) is
+// refused before anything is pushed, naming the repair: the catch-up never
+// lets the push replace the recorded tip with other history.
+func TestPushRefusesAHeadOffTheRecordedHistoryWhenOriginIsBehind(t *testing.T) {
+	t.Parallel()
+	c := newCLI(t)
+	repo, project, root, ids := worktreeRepo(t, c)
+	id := ids[0]
+	c.expect(0, repo, "open", id, "--no-launch")
+	wt := filepath.Join(root, id)
+	ref := "refs/heads/story/" + id
+	commitIn := func(name string) string {
+		t.Helper()
+		writeFile(t, filepath.Join(wt, name), name)
+		git(t, wt, "add", name)
+		c.expect(0, wt, "commit", "-m", name)
+		return strings.TrimSpace(git(t, wt, "rev-parse", "HEAD"))
+	}
+	a := commitIn("a.txt")
+	c.expect(0, wt, "push")
+	m := commitIn("m.txt")
+	c.expect(0, wt, "push")
+	// Origin falls back to a; HEAD is cut from a, beside the recorded m.
+	git(t, repo, "push", "-q", "--force", "origin", a+":"+ref)
+	git(t, wt, "reset", "-q", "--hard", a)
+	off := commitIn("off.txt")
+	out := c.expect(2, wt, "push")
+	if !strings.Contains(out, "does not descend from the recorded tip") || !strings.Contains(out, "rebase") || !strings.Contains(out, "nothing was pushed") {
+		t.Fatalf("push of a HEAD off the recorded history: %s", out)
+	}
+	if got, _, _ := strings.Cut(strings.TrimSpace(git(t, repo, "ls-remote", "origin", ref)), "\t"); got != a {
+		t.Fatalf("origin moved to %s, want it left at %s (HEAD %s, recorded %s)", got, a, off, m)
+	}
+	s := snapshotOf(t, project)
+	if it := s.Items[id]; it.Git.Pushed != m {
+		t.Fatalf("recorded tip %s, want %s kept", it.Git.Pushed, m)
+	}
+	if faults := eventsOf(s, factory.OpFault, id); len(faults) != 0 {
+		t.Fatalf("faults: %v", faults)
+	}
+	// The repair: rebase onto the recorded tip, then push.
+	git(t, wt, "rebase", "-q", m)
+	head := strings.TrimSpace(git(t, wt, "rev-parse", "HEAD"))
+	if out := c.expect(0, wt, "push"); !strings.Contains(out, "fast-forwarded") {
+		t.Fatalf("push after the rebase: %s", out)
+	}
+	if got, _, _ := strings.Cut(strings.TrimSpace(git(t, repo, "ls-remote", "origin", ref)), "\t"); got != head {
+		t.Fatalf("origin at %s, want the rebased HEAD %s", got, head)
 	}
 }
 
