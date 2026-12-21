@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,7 +15,6 @@ import (
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/reqtrace"
 	"github.com/orbelle/satelle/v2/kernel"
-	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/server/auth"
 	"github.com/orbelle/satelle/v2/server/mcp"
 	"github.com/orbelle/satelle/v2/server/web"
@@ -57,7 +55,6 @@ type factoryPages struct {
 	hub    hub.Server
 	claim  *hub.Claim
 	slug   string
-	poll   time.Duration
 	index  *frame.Index
 }
 
@@ -266,8 +263,6 @@ func (p *factoryPages) serve(w http.ResponseWriter, r *http.Request) {
 		p.members(w, slug, s, principal)
 	case "stories", "stories/":
 		p.stories(w, r, slug, s, principal, stale)
-	case "head":
-		p.head(w, r, s)
 	case "ledger":
 		p.ledgerPage(w, r, slug, s, stale)
 	case "ledger/verify":
@@ -305,7 +300,7 @@ func pageName(page string) string {
 	switch page {
 	case "":
 		return "home"
-	case "members", "head", "ledger", "ledger/verify", "ledger.jsonl":
+	case "members", "ledger", "ledger/verify", "ledger.jsonl":
 		return page
 	case "stories", "stories/":
 		return "stories"
@@ -368,31 +363,6 @@ func (p *factoryPages) stories(w http.ResponseWriter, r *http.Request, slug stri
 		return
 	}
 	web.Stories(w, http.StatusOK, web.StoriesOf(slug, q, page, fault))
-}
-
-type Head struct {
-	Seq  uint64 `json:"seq"`
-	Head string `json:"head"`
-}
-
-func (p *factoryPages) head(w http.ResponseWriter, r *http.Request, s *factory.State) {
-	if raw := r.URL.Query().Get("after"); raw != "" {
-		after, err := strconv.ParseUint(raw, 10, 64)
-		if err != nil {
-			http.Error(w, "expected after=N", http.StatusBadRequest)
-			return
-		}
-		if after == s.Sequence {
-			if s, err = p.hub.WaitHead(r.Context(), after, time.Now().Add(p.poll)); err != nil {
-				return
-			}
-		}
-	}
-	h := w.Header()
-	h.Set("Content-Type", "application/json")
-	h.Set("X-Content-Type-Options", "nosniff")
-	seq, head := ledger.Head(s.Events)
-	_ = json.NewEncoder(w).Encode(Head{Seq: seq, Head: head})
 }
 
 func (p *factoryPages) members(w http.ResponseWriter, slug string, s *factory.State, principal string) {

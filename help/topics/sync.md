@@ -149,7 +149,10 @@ spell's start, end and cause are recorded once (andon.factory_stopped). A hub wh
 over 2s, yet within the client timeout, shows as "hub slow" in amber with the median, never "hub ok".
 
 A join streams the hub's events from 0 in pages of 1,000 (GET /v1/events), verifying each link as it arrives, and
-takes the fold on the last page; GET /v1/snapshot serves only reads with --hub. This build speaks /v1 protocol 2. A
+takes the fold on the last page; GET /v1/snapshot serves only reads with --hub and story list --all. The hub writes
+a snapshot from the state it holds as it sends it, and sends at most two at once: a third is answered 503 with
+Retry-After, and satelle sends it again after that wait, doubling it up to 8s, for up to a minute. A story list on a
+replica checked within its 2s read budget reads the replica and sends the hub nothing. This build speaks /v1 protocol 2. A
 protocol 2 hub still serves a protocol 1 satelle for one release, with the full fold sealed for it; the release after
 refuses it and names the upgrade (satelle update).
 

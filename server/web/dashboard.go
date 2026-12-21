@@ -448,22 +448,22 @@ func CandidatesOf(cs []frame.Candidate) []CandidateRow {
 }
 
 type FactoryView struct {
-	Slug, Mode            string
-	Seq                   uint64
-	Head                  string
-	Header                []frame.Field
-	Counts                []Badge
-	Driver                DriverPanel
-	Agents                []AgentRow
-	AgentWorkers          bool
-	AgentSource           string
-	Workers               []WorkerRow
-	Flow                  []CategoryRow
-	Activity              Activity
-	Candidates            []CandidateRow
-	Members, Reload, Poll string
-	Stories               string
-	Stopped               string
+	Slug, Mode       string
+	Seq              uint64
+	Head             string
+	Header           []frame.Field
+	Counts           []Badge
+	Driver           DriverPanel
+	Agents           []AgentRow
+	AgentWorkers     bool
+	AgentSource      string
+	Workers          []WorkerRow
+	Flow             []CategoryRow
+	Activity         Activity
+	Candidates       []CandidateRow
+	Members, Stories string
+	Stopped          string
+	Built            string
 }
 
 func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
@@ -471,7 +471,7 @@ func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
 	v := FactoryView{Slug: slug, Mode: ModeLabel(f.Mode), Header: f.Header(),
 		Seq: f.Ledger.Seq, Head: f.Ledger.Head, Counts: Badges(f.Counts), Driver: DriverOf(f.Primary, now),
 		Workers: WorkersOf(f.Connections), Flow: FlowOf(f), Activity: ActivityOf(f, slug, now), Candidates: CandidatesOf(f.Candidates),
-		Members: home + "/members", Reload: home, Poll: home + "/head", Stories: StoriesPath(slug)}
+		Members: home + "/members", Stories: StoriesPath(slug), Built: f.At}
 	v.Agents, v.AgentSource = AgentsOf(f, now)
 	v.AgentWorkers = len(f.Workers) > 0
 	if f.Stopped != nil {
@@ -480,7 +480,7 @@ func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
 	return v
 }
 
-var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" data-seq="{{.Seq}}"{{end}}<div class="dash">
+var factoryHome = page("factory", `<div class="dash">
 <div class="dash-head">
 {{if .Stopped}}<p class="factory-stopped" role="alert">{{.Stopped}}</p>
 {{end}}<h1>{{.Slug}}</h1>
@@ -560,7 +560,7 @@ var factoryHome = page("factory", `{{define "main-data"}} data-live="{{.Poll}}" 
 {{end}}{{if .More}}<p class="meta">+{{.More}} more queued</p>
 {{end}}</section>
 {{end}}</div>
-<p class="live-foot">Built at ledger sequence {{.Seq}}, head <code>{{.Head}}</code>. <a href="{{.Reload}}">Reload</a></p>
+<p class="built-foot">Built at ledger sequence {{.Seq}}, head <code>{{.Head}}</code>, at <time datetime="{{.Built}}">{{.Built}}</time>. Reload the page to see later changes.</p>
 </div>
 {{define "badges"}}<span class="badges">{{range .}}<span class="badge tone-{{.Tone}}{{if not .Count}} zero{{end}}">{{.Count}} {{.Label}}</span>{{end}}</span>{{end}}
 {{define "since"}}{{if .Since}}<time datetime="{{.Since}}" title="{{.Since}}">{{.SinceAge}}</time>{{else}}{{template "value" ""}}{{end}}{{end}}
@@ -578,5 +578,5 @@ func Factory(w http.ResponseWriter, status int, v FactoryView) {
 	_ = factoryHome.Execute(w, struct {
 		Layout assets.Layout
 		FactoryView
-	}{live(layout(w, "Satelle: "+v.Slug, true, "")), v})
+	}{layout(w, "Satelle: "+v.Slug, true, ""), v})
 }

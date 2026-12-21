@@ -266,11 +266,8 @@ func TestAC4NoWorkflowBreachesTheDeployContract(t *testing.T) {
 	for name, wf := range workflows(t) {
 		breaches = append(breaches, deployBreaches(name, wf)...)
 	}
-	for _, name := range []string{"deploy.sh", "verify.sh"} {
-		breaches = append(breaches, deployBreaches("scripts/release/"+name, repoFile(t, "scripts", "release", name))...)
-	}
 	if len(breaches) > 0 {
-		t.Errorf("AC4: .github/workflows or scripts/release breaks the deploy contract:\n%s", strings.Join(breaches, "\n"))
+		t.Errorf("AC4: .github/workflows breaks the deploy contract:\n%s", strings.Join(breaches, "\n"))
 	}
 	if found := rootFlyConfig(filepath.Join("..", "..")); len(found) > 0 {
 		t.Errorf("AC4: %q at the repository root would make satelle-2 the source of the apps' config", found)
@@ -283,8 +280,8 @@ func flat(text string) string {
 
 func TestAC5ReadmeAndTheReleaseDocsStateTheSplit(t *testing.T) {
 	split := []string{
-		"satelle-2 owns the image and its rollout",
-		"satelle-2-infra owns `fly.toml`, secrets and the first deploy",
+		"satelle-2 builds and publishes",
+		"satelle-2-infra owns every change to Fly",
 		"Tests run in the factory's stations",
 	}
 	for _, doc := range [][]string{{"README.md"}, {"docs", "RUN.md"}, {"docs", "HOSTING.md"}} {
@@ -293,15 +290,39 @@ func TestAC5ReadmeAndTheReleaseDocsStateTheSplit(t *testing.T) {
 	requireAll(t, "AC5", "docs/RUN.md", flat(repoFile(t, "docs", "RUN.md")),
 		"The release train runs `scripts/release/` on a factory host for the landed commit",
 		"GitHub Actions builds, pushes, deploys and publishes nothing",
-		"`flyctl deploy --image` by digest with no `--config`",
+		"satelle-2 runs no `fly` or `flyctl` command",
 		"GitHub runs no tests",
 	)
 	requireAll(t, "AC5", "docs/HOSTING.md", flat(repoFile(t, "docs", "HOSTING.md")),
 		"`registry.fly.io/satelle-2-server:<commit>`",
 		"`registry.fly.io/satelle-2-site:<commit>`",
-		"`FLY_API_TOKEN`",
+		"never reads `FLY_API_TOKEN`",
 		"No GitHub workflow builds, pushes, deploys or publishes",
 	)
+}
+
+func TestSto_e93d01dbAC3NoWorkflowBuildsPushesDeploysOrPublishesAndReleaseYmlIsGone(t *testing.T) {
+	TestAC4NoWorkflowBuildsPushesDeploysOrPublishes(t)
+	if _, err := os.Stat(filepath.Join("..", "..", ".github", "workflows", "release.yml")); !os.IsNotExist(err) {
+		t.Errorf("AC3: .github/workflows/release.yml is not deleted (%v)", err)
+	}
+}
+
+func TestSto_e93d01dbAC3TheRegressionTestFailsOnAWorkflowThatReleases(t *testing.T) {
+	for name, wf := range map[string]string{
+		"build.yml":   "jobs:\n  b:\n    steps:\n      - run: docker build -f satelle-server.Dockerfile .\n",
+		"push.yml":    "jobs:\n  p:\n    steps:\n      - run: docker push satelle-2-server:x\n",
+		"deploy.yml":  "jobs:\n  d:\n    steps:\n      - run: flyctl deploy --app satelle-2-server --image x\n",
+		"publish.yml": "jobs:\n  r:\n    steps:\n      - run: gh release create v2.2.7 dist/*\n",
+		"release.yml": "jobs:\n  r:\n    steps:\n      - run: sh scripts/release/publish.sh \"$COMMIT\"\n",
+	} {
+		if len(releaseBreaches(name, wf)) == 0 {
+			t.Errorf("AC3: the regression test passes %s:\n%s", name, wf)
+		}
+	}
+	if got := releaseBreaches("ok.yml", "jobs:\n  l:\n    steps:\n      - uses: actions/checkout@v6\n      - run: echo hello\n"); len(got) > 0 {
+		t.Errorf("AC3: the regression test fails a workflow that releases nothing: %q", got)
+	}
 }
 
 func TestAC4RunDocSaysWhereTheFullSuiteRunsAndThatStoryGatesDoNot(t *testing.T) {

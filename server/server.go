@@ -78,7 +78,6 @@ type Config struct {
 	MCPOrigins     []string // SATELLE_SERVER_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
 	Version        string
 	Commit         string
-	LongPoll       time.Duration
 	HeadProbe      time.Duration
 	Clients        *auth.ClientFetcher
 
@@ -360,7 +359,7 @@ func New(cfg Config) (_ *Server, err error) {
 	} else if p, ok := a[cfg.OwnerPrincipal]; !ok || !p.Person || kernel.Require(a, cfg.OwnerPrincipal, "owner") != nil {
 		logger.Printf("owner binding refused: principal %q is not a person with role owner on the ledger", cfg.OwnerPrincipal)
 	}
-	pages.signIn, pages.index, pages.poll = signIn, newIndex(), cmp.Or(cfg.LongPoll, web.LongPoll*time.Second)
+	pages.signIn, pages.index = signIn, newIndex()
 	signIn.Factories = pages.personFactories
 	if claim == nil {
 		pages.prime(logger)
