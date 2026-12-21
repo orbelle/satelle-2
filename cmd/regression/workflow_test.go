@@ -266,8 +266,11 @@ func TestAC4NoWorkflowBreachesTheDeployContract(t *testing.T) {
 	for name, wf := range workflows(t) {
 		breaches = append(breaches, deployBreaches(name, wf)...)
 	}
+	for _, name := range []string{"deploy.sh", "verify.sh"} {
+		breaches = append(breaches, deployBreaches("scripts/release/"+name, repoFile(t, "scripts", "release", name))...)
+	}
 	if len(breaches) > 0 {
-		t.Errorf("AC4: .github/workflows breaks the deploy contract:\n%s", strings.Join(breaches, "\n"))
+		t.Errorf("AC4: .github/workflows or scripts/release breaks the deploy contract:\n%s", strings.Join(breaches, "\n"))
 	}
 	if found := rootFlyConfig(filepath.Join("..", "..")); len(found) > 0 {
 		t.Errorf("AC4: %q at the repository root would make satelle-2 the source of the apps' config", found)

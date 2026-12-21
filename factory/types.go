@@ -345,7 +345,8 @@ type Factory struct {
 	// Context is the request a hub runs the command for; nil for none. A
 	// command whose request has ended before it takes the factory's lock is
 	// not run, and one whose client went away is not committed.
-	Context context.Context
+	Context  context.Context
+	OnCommit func()
 	// Store is where the ledger lives; nil is the file store at Dir
 	// (state.json). Dir still holds blobs and tokens.
 	Store LedgerStore

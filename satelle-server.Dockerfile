@@ -16,4 +16,4 @@ COPY --from=build /rootfs/ /
 USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["/satelle-server", "serve"]
-CMD ["--behind-proxy", "--addr", "private:8080"]
+CMD ["--behind-proxy", "--addr", "private:8080", "--metrics-addr", "private:9091"]

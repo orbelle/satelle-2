@@ -178,8 +178,9 @@ stations, and its release train's integration-tests station runs the integration
 satelle repository's release train runs its scripts/release/ commands on a factory host for the landed commit, and
 GitHub Actions runs none of them: build.sh builds the binaries, SHA256SUMS and the server and site images once at the
 commit, publish.sh publishes the GitHub release with gh, deploy.sh pushes the images to Fly's registry and swaps each
-in with flyctl deploy --image by digest and no --config, the server first, and verify.sh checks each app's /healthz
-names the commit. deploy.sh reads FLY_API_TOKEN from its environment or else from Infisical, and refuses naming
+in with flyctl deploy --image by digest and no --config, the server first, and verify.sh checks each deployed app's
+/healthz names the commit. An app that does not exist in Fly or has no machines is skipped with one line naming it and
+the satelle-2-infra first deploy it waits for, and the other deploys. deploy.sh reads FLY_API_TOKEN from its environment or else from Infisical, and refuses naming
 infisical login when it cannot. satelle-2-infra owns fly.toml, secrets and the first deploy.
 
 A PUBLISHED RELEASE AND THE DRIVER

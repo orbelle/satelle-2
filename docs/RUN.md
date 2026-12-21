@@ -115,18 +115,23 @@ cause, and changes nothing after that step.
    environment, or else reads the one deploy token from satelle-2-infra's
    Infisical project as satelle-2-infra's scripts do, never prints it, and
    refuses naming `infisical login` when it cannot. It refuses an image that
-   is not the one `build.sh` built, pushes both images, and only once both
-   pushes succeed swaps each in with `flyctl deploy --image` by digest with
-   no `--config`, the server (`satelle-2-server`) first and then the site
+   is not the one `build.sh` built, then asks Fly for each app's machines
+   (`flyctl machines list`): an app that does not exist in Fly or has no
+   machines is skipped, with nothing pushed or swapped for it and one line
+   naming it and satelle-2-infra's first deploy it waits for, so an app
+   satelle-2-infra has not yet provisioned never blocks the other; any other
+   answer from Fly fails before anything is pushed. It pushes each
+   provisioned app's image, and only once the pushes succeed swaps each in
+   with `flyctl deploy --image` by digest with no `--config`, the server (`satelle-2-server`) first and then the site
    (`satelle-2-site`). With no `--config`, no `--env`, no `flyctl secrets`
    and no `fly.toml` in this repository, a swap keeps each app's config as
    satelle-2-infra last applied it. flyctl runs with an empty `HOME` in an
-   empty directory.
-4. `scripts/release/verify.sh COMMIT` waits for each app's `/healthz`
+   empty directory. It records each app as deployed or skipped.
+4. `scripts/release/verify.sh COMMIT` waits for each deployed app's `/healthz`
    (`https://v2.satelle.dev/healthz`, then
    `https://satelle-2-site.fly.dev/healthz`) to name the commit and, when
    the build is on this host, for the server's `/v1/hub` to report the
-   build's command set.
+   build's command set, and reports each skipped app without checking it.
 
 `make dist-release` builds the same assets locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform); it never

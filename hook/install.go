@@ -453,6 +453,14 @@ func Installed(root string) (bool, error) {
 	return m != nil, err
 }
 
+func InstalledHarness(root string) string {
+	m, err := readManifest(root)
+	if err != nil || m == nil {
+		return ""
+	}
+	return m.Harness
+}
+
 func readManifest(root string) (*Manifest, error) {
 	b, err := readOptional(manifestPath(root))
 	if err != nil {

@@ -1074,7 +1074,7 @@ func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Tim
 		st.Hold = &Hold{Station: it.Hold.Station, Reason: reason(it.Hold.Evidence), Parked: st.State == Parked,
 			Recovery: factory.HoldRecovery(it), Release: factory.ReleaseCommand(it)}
 	case Waiting:
-		if w := it.CheckWait; w != nil {
+		if w := s.DependencyWait(it); w != nil {
 			reason := w.Reason()
 			st.Waiting = &reason
 			st.WaitsFor = slices.Clone(w.WaitsFor)

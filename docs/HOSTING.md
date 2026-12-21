@@ -119,16 +119,21 @@ Publish a release). `build.sh` builds `satelle-server.Dockerfile` and
 `registry.fly.io/satelle-2-server:<commit>` and
 `registry.fly.io/satelle-2-site:<commit>` with the deploy token
 `FLY_API_TOKEN`, from its environment or else from satelle-2-infra's
-Infisical project, and only once both pushes succeed swaps each in with
-`flyctl deploy --image` by digest, the server first. A swap passes no
+Infisical project, and only once the pushes succeed swaps each in with
+`flyctl deploy --image` by digest, the server first. It first asks Fly for
+each app's machines: an app that does not exist in Fly or has no machines
+is skipped, as satelle-server v1 skips one, with nothing pushed or swapped
+for it and one line naming it and satelle-2-infra's first deploy it waits
+for, and the other app deploys. A swap passes no
 `--config` and no `--env`, the scripts run no `flyctl secrets` command and
 this repository holds no `fly.toml`, so a swap keeps the config
 satelle-2-infra last applied; a swap needs the app's machines, which
-satelle-2-infra's first deploy makes. `verify.sh` waits for
-`https://v2.satelle.dev/healthz` and `https://satelle-2-site.fly.dev/healthz`
-to name the commit and for `https://v2.satelle.dev/v1/hub` to report the
-command set of the build (`go run ./cmd/dist -commands`); a failed check
-names the app. `publish.sh` publishes the release at the commit with the
+satelle-2-infra's first deploy makes. `verify.sh` waits for each deployed
+app's `/healthz` (`https://v2.satelle.dev/healthz`,
+`https://satelle-2-site.fly.dev/healthz`) to name the commit and for
+`https://v2.satelle.dev/v1/hub` to report the command set of the build
+(`go run ./cmd/dist -commands`), and reports each skipped app; a failed
+check names the app. `publish.sh` publishes the release at the commit with the
 next version. No GitHub workflow builds, pushes, deploys or publishes:
 `cmd/regression/workflow_test.go` fails if one does, and holds any workflow
 to no test step, no `ghcr.io` name or `packages` permission, no `--config`
@@ -342,7 +347,8 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   `["/satelle-server", "serve"]` (`satelle-server`, sign-in mode, no volume).
 - **Default command (proxy mode):**
   `["--behind-proxy", "--addr", "private:8080", "--data", "/data"]`;
-  `satelle-server`'s is `["--behind-proxy", "--addr", "private:8080"]`, and its
+  `satelle-server`'s is `["--behind-proxy", "--addr", "private:8080",
+  "--metrics-addr", "private:9091"]`, and its
   image holds an empty `/tmp` writable by every user
 - **Proxy mode behaviour:**
   - `--addr private:8080` listens on **every** private (RFC1918) IPv4 address
@@ -453,8 +459,16 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   the ledger, and `pool`: `max`, `total`, `acquired`, `idle`,
   `constructing`, `acquires`, `empty_waits`, `wait_seconds`), `blobs` (status
   and `round_trip_seconds` of a read), `requests` (`last_5m` and `last_60m`:
-  per route, the `requests`, `per_second`, `mean_seconds`, `p95_seconds` and
-  `max_seconds` of the measured `/v1` routes) and `ledger` (the head's
+  per route, the `requests`, `per_second`, `mean_seconds`, `p95_seconds`,
+  `max_seconds`, `cpu_seconds` and `gc_cpu_seconds` of every route), `usage`
+  (`last_5m` and `last_60m`: `cpu_seconds`, the process CPU in the window, as
+  `request_cpu_seconds` spent while a request was in flight and
+  `background_cpu_seconds` while none was, `gc_cpu_seconds` with
+  `background_gc_cpu_seconds`, and `commands` by outcome: `committed`,
+  `refused`, `shed`, `no-op` and `unavailable`), `process` (the process's
+  `cpu_seconds`, `gc_cpu_seconds`, `background_cpu_seconds` and
+  `background_gc_cpu_seconds` since it started), `heap` (`in_use_bytes`,
+  `objects_bytes`, `gc_cycles`) and `ledger` (the head's
   `sequence` and `hash`, read within the same 2 s timeout and not read at
   all while Postgres fails its check, when it is `"unavailable"`). It names no secret, address or credential, so an
   agent diagnoses and monitors the server without the Fly CLI.
@@ -487,22 +501,35 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
 satelle-server measures its own requests, so a slow hub is diagnosed from its
 numbers rather than inferred.
 
-- **Request log:** when a `/v1` request ends, one line names its route (the
-  method and the first two path segments, such as `POST /v1/command` or
-  `GET /v1/items`; a long poll, `GET /v1/events` with a non-zero `wait`, is
-  `GET /v1/events?wait`), its status, and its total time with the time spent
-  loading state, committing and waiting on Postgres:
+- **Request log:** when any request ends (`/v1`, `/mcp`, the `/f/` pages,
+  sign-in and OAuth, `/healthz`), one line names its route (the method and the
+  first two path segments, such as `POST /v1/command`, `GET /v1/items` or
+  `GET /f/<slug>`; a long poll, `GET /v1/events` with a non-zero `wait`, is
+  `GET /v1/events?wait`; an MCP request adds its tool, or the JSON-RPC method
+  when it calls none, as `POST /mcp get_item`; a path no handler serves is
+  `unmatched`), its status, its total time, the process CPU and garbage
+  collector CPU spent on it (`cpu`, `gc_cpu`), the time spent loading state,
+  committing and waiting on Postgres, and for a hub command its `outcome`:
 
-      INFO request route="POST /v1/command" status=200 total=1.449s load=11.081ms commit=920.956ms postgres=911.436ms held=0s
+      INFO request route="POST /v1/command" status=200 total=1.449s cpu=4.12ms gc_cpu=310µs load=11.081ms commit=920.956ms postgres=911.436ms held=0s outcome=committed
+
+  Go measures no CPU per goroutine, so the process's CPU (`getrusage`) and its
+  garbage collector's CPU are read at each request's start and end and the
+  CPU since the last reading is split evenly among the requests in flight; a
+  long poll waiting for a commit takes a share only when no other request is
+  in flight. CPU spent while no request is in flight is background CPU,
+  reported by the diagnostics and the metrics. The routes' CPU and the
+  background CPU sum to the process's CPU.
 
   `load` is reading and decoding the head's state and events from the ledger
   in Postgres (`commit` encoding and committing a transaction there; both are
   zero for a ledger on the volume). `postgres` is every query, batch and
   connection wait the request made on either pool (sign-in records and the
   ledger), so it overlaps `load` and `commit`. `held` is the time a long poll
-  waited for a commit. The line is at `INFO` when the request's own time
-  (`total` less `held`) exceeds 1 s, otherwise at `DEBUG`, which is written only
-  with `SATELLE_SERVER_LOG_LEVEL=debug`.
+  waited for a commit. Every request's line is at `INFO`. A command's
+  `outcome` is `committed` (it wrote to the ledger), `no-op` (it answered
+  without writing), `refused` (a `4xx`), `shed` (refused with `Retry-After`
+  before it ran) or `unavailable` (any other `5xx`).
 - **Slow request warning:** when a request's own time exceeds 5 s, a second
   line names the route and its longest step: `load`, `commit`, `postgres`
   (Postgres outside load and commit, such as the advisory lock a write waits on)
@@ -519,13 +546,24 @@ numbers rather than inferred.
   address of the machine (RFC1918 IPv4 and unique-local IPv6, so Fly's 6PN
   address too); `HOST:PORT` must be, or resolve only to, private or loopback
   addresses (`fly-local-6pn:9091`), and a wildcard or public address stops
-  satelle-server. Unset, no metrics listener is opened. On Fly, add
-  `--metrics-addr fly-local-6pn:9091` to the command and a `[metrics]` section
-  with `port = 9091` and `path = "/metrics"`. It serves:
+  satelle-server. Unset, no metrics listener is opened. The image's default
+  command passes `--metrics-addr private:9091`, so on Fly only a `[metrics]`
+  section with `port = 9091` and `path = "/metrics"` is added. The same
+  listener serves Go's profiles under `/debug/pprof/` (`profile` for CPU,
+  `heap`, `allocs`, `goroutine`, `trace`), read over the private network, for
+  example `go tool pprof http://[<6PN address>]:9091/debug/pprof/profile?seconds=30`.
+  It serves:
 
   | Metric | Type | Meaning |
   |---|---|---|
-  | `satelle_request_duration_seconds{route}` | histogram | Total time of each `/v1` request, by route (at most 64 routes; more are counted as `other`) |
+  | `satelle_request_duration_seconds{route}` | histogram | Total time of each request, by route (at most 64 routes; more are counted as `other`) |
+  | `satelle_request_cpu_seconds_total{route}` | counter | Process CPU spent on requests, by route, split as in the request log |
+  | `satelle_request_gc_cpu_seconds_total{route}` | counter | Garbage collector CPU spent on requests, by route |
+  | `satelle_process_cpu_seconds_total` | counter | The process's user and system CPU |
+  | `satelle_process_gc_cpu_seconds_total` | counter | The garbage collector's CPU |
+  | `satelle_background_cpu_seconds_total` | counter | Process CPU spent while no request was in flight |
+  | `satelle_commands_total{outcome}` | counter | Hub commands by outcome |
+  | `satelle_go_heap_in_use_bytes` | gauge | Bytes in in-use heap spans |
   | `satelle_ledger_load_duration_seconds` | histogram | Each read of the head state or events from the ledger in Postgres |
   | `satelle_ledger_commit_duration_seconds` | histogram | Each commit to the ledger in Postgres |
   | `satelle_ledger_state_bytes` | gauge | The folded state's size at the head, as last loaded or committed |

@@ -47,10 +47,12 @@ func StateOf(s *factory.State, it *factory.Item, now time.Time) string {
 		return Parked
 	case it.Hold != nil:
 		return Held
-	case it.CheckWait != nil, it.Train != nil && it.Train.Starved != nil:
+	case it.CheckWait != nil && len(it.CheckWait.WaitsFor) == 0, it.Train != nil && it.Train.Starved != nil:
 		return Waiting
 	case live(it, now):
 		return Running
+	case s.DependencyWait(it) != nil:
+		return Waiting
 	case it.Kind != "" && it.Station == "":
 		return Unplaced
 	case presented:

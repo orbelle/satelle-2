@@ -497,6 +497,9 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	s.Manifest, s.Integrity, s.Seal, s.upgraded, s.marked = next.Manifest, next.Integrity, next.Seal, false, nil
 	keep = true
 	notifyCommit(store)
+	if f.OnCommit != nil {
+		f.OnCommit()
+	}
 	if len(renewing) > 0 {
 		if err := expiries.PutExpiries(HeadOf(s.Events), renewing); err != nil {
 			return nil, err

@@ -53,13 +53,15 @@ func TestLongestStepAC3(t *testing.T) {
 func TestSlowRequestWarnsWithItsLongestStepAC3(t *testing.T) {
 	var logs bytes.Buffer
 	m := New(log.New(&logs, "", 0), false, 0, 0)
-	m.finish("POST /v1/command", 200, Steps{Total: 6 * time.Second, Commit: 5 * time.Second, Postgres: 5 * time.Second})
+	m.finish("POST /v1/command", 200, Steps{Total: 6 * time.Second, Commit: 5 * time.Second, Postgres: 5 * time.Second, CPU: 40 * time.Millisecond, GC: time.Millisecond, Outcome: reqtrace.Committed})
 	m.finish("GET /v1/snapshot", 200, Steps{Total: 2 * time.Second})
-	m.finish("GET /v1/snapshot", 200, Steps{Total: 10 * time.Millisecond})
+	m.finish("GET /v1/snapshot", 200, Steps{Total: 10 * time.Millisecond, CPU: 3 * time.Millisecond})
 	m.finish(LongPollRoute, 200, Steps{Total: 30 * time.Second, Held: 30 * time.Second})
-	want := "INFO request route=\"POST /v1/command\" status=200 total=6s load=0s commit=5s postgres=5s held=0s\n" +
+	want := "INFO request route=\"POST /v1/command\" status=200 total=6s cpu=40ms gc_cpu=1ms load=0s commit=5s postgres=5s held=0s outcome=committed\n" +
 		"WARN slow request route=\"POST /v1/command\" total=6s: the longest step was commit (5s)\n" +
-		"INFO request route=\"GET /v1/snapshot\" status=200 total=2s load=0s commit=0s postgres=0s held=0s\n"
+		"INFO request route=\"GET /v1/snapshot\" status=200 total=2s cpu=0s gc_cpu=0s load=0s commit=0s postgres=0s held=0s\n" +
+		"INFO request route=\"GET /v1/snapshot\" status=200 total=10ms cpu=3ms gc_cpu=0s load=0s commit=0s postgres=0s held=0s\n" +
+		"INFO request route=\"GET /v1/events?wait\" status=200 total=30s cpu=0s gc_cpu=0s load=0s commit=0s postgres=0s held=30s\n"
 	if logs.String() != want {
 		t.Errorf("AC1, AC3: logged\n%s\nwant\n%s", logs.String(), want)
 	}

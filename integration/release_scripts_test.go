@@ -200,6 +200,17 @@ case $(basename "$0") in
 flyctl)
 	printf 'token=%s\n' "${FLY_API_TOKEN:-}" >>"$RELEASE_TEST_TOKENS"
 	[ ! -e fly.toml ] || { echo "Error: a fly.toml in the working directory"; exit 1; }
+	if [ "$1 $2" = "machines list" ]; then
+		[ -z "${STUB_FLY_LIST_FAIL:-}" ] || { echo "Error: $STUB_FLY_LIST_FAIL" >&2; exit 1; }
+		for a in ${STUB_FLY_MISSING:-}; do
+			[ "$a" != "$4" ] || { echo "Error: failed to list VMs: app not found (Request ID: stub)" >&2; exit 1; }
+		done
+		for a in ${STUB_FLY_EMPTY:-}; do
+			[ "$a" != "$4" ] || { echo "[]"; exit 0; }
+		done
+		echo '[{"id":"m1"},{"id":"m2"}]'
+		exit 0
+	fi
 	case " $* " in
 	*" --app $STUB_FLYCTL_FAIL "*) echo "Error: the stub refuses $STUB_FLYCTL_FAIL"; exit 1 ;;
 	esac
@@ -374,7 +385,7 @@ func (x *releaseHost) calls() []string {
 	}
 	var lines []string
 	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		if strings.HasPrefix(line, "registry ") || strings.HasPrefix(line, "flyctl ") || strings.HasPrefix(line, "gh release create") {
+		if strings.HasPrefix(line, "registry ") || strings.HasPrefix(line, "flyctl deploy ") || strings.HasPrefix(line, "gh release create") {
 			lines = append(lines, line)
 		}
 	}
@@ -428,6 +439,7 @@ func TestAC1ReleaseScriptsHaveBuildPublishDeployAndVerify(t *testing.T) {
 			`"$FLYCTL" deploy --app "$app" --image "$ref"`,
 			`eval "${kind}_ref=\$REGISTRY/\$app@\$digest"`,
 			`for pair in "server $SERVER_APP" "site $SITE_APP"; do`,
+			`"$FLYCTL" machines list --app "$app" --json`,
 		},
 		"verify.sh": {`"$url/healthz"`, `fail "checking /healthz" "$app"`},
 		"lib.sh":    {"REGISTRY=${RELEASE_REGISTRY:-registry.fly.io}", "SERVER_APP=${RELEASE_SERVER_APP:-satelle-2-server}", "SITE_APP=${RELEASE_SITE_APP:-satelle-2-site}", `printf '%s/%s:%s' "$REGISTRY" "$1" "$COMMIT"`},
@@ -542,7 +554,7 @@ func TestAC2AC3AC5TheFourReleaseCommandsRunInOrderAgainstALocalRegistry(t *testi
 		t.Error("AC2: deploy printed the token")
 	}
 	tokens := string(readBytes(t, x.tokens))
-	if strings.Count(tokens, "token="+token+"\n") != 2 {
+	if strings.Count(tokens, "token="+token+"\n") != 4 || strings.Count(tokens, "token=") != 4 {
 		t.Errorf("AC2: flyctl did not run with the token read from Infisical: %q", tokens)
 	}
 	if got := x.calls(); strings.Join(got, "\n") != serverSwap+"\n"+siteSwap {
@@ -575,4 +587,106 @@ func TestAC3VerifyWithoutABuildRecordsTheVerification(t *testing.T) {
 	writeFile(t, blocked, "")
 	r = x.run("verify", "RELEASE_DIR="+filepath.Join(blocked, "build"))
 	requireOneLineFailure(t, "AC3 the verification cannot be recorded", r, "release verify", "recording the verification", "satelle-2-server and satelle-2-site", "cannot write")
+}
+
+func (x *releaseHost) built() {
+	x.t.Helper()
+	if r := x.run("build"); r.code != 0 {
+		x.t.Fatalf("build failed: %s %s", r.stdout, r.stderr)
+	}
+}
+
+func linesNaming(text, app string) []string {
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, app) {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func requireSkipLine(t *testing.T, ac, stdout, app, why string) {
+	t.Helper()
+	lines := linesNaming(stdout, app)
+	if len(lines) != 1 {
+		t.Fatalf("%s: deploy prints %d lines naming %s, not one:\n%s", ac, len(lines), app, stdout)
+	}
+	for _, want := range []string{"skipped " + app, "not provisioned in Fly", why, "nothing pushed or swapped", "satelle-2-infra's first deploy of " + app} {
+		if !strings.Contains(lines[0], want) {
+			t.Errorf("%s: the skip line %q lacks %q", ac, lines[0], want)
+		}
+	}
+}
+
+func TestSto10f3c127AC1AC3DeploySkipsAnAppNotProvisionedInFlyAndDeploysTheOther(t *testing.T) {
+	const token = "FlyV1 fm2_fixture-deploy-token"
+	for _, tc := range []struct {
+		name, env, skipped, deployed, kind, why string
+	}{
+		{"the site has no Fly app", "STUB_FLY_MISSING=satelle-2-site", "satelle-2-site", "satelle-2-server", "server", "no app named satelle-2-site exists"},
+		{"the site has no machines", "STUB_FLY_EMPTY=satelle-2-site", "satelle-2-site", "satelle-2-server", "server", "the app has no machines"},
+		{"the server has no Fly app", "STUB_FLY_MISSING=satelle-2-server", "satelle-2-server", "satelle-2-site", "site", "no app named satelle-2-server exists"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := newReleaseHost(t)
+			x.built()
+			x.resetCalls()
+			r := x.run("deploy", "FLY_API_TOKEN="+token, tc.env)
+			if r.code != 0 {
+				t.Fatalf("AC3: deploy exits %d with %s not provisioned: %s %s", r.code, tc.skipped, r.stdout, r.stderr)
+			}
+			requireSkipLine(t, "AC1", r.stdout, tc.skipped, tc.why)
+			digest := x.registry.digest(tc.deployed + ":" + x.commit)
+			want := []string{
+				"registry push " + tc.deployed + ":" + x.commit + " " + digest,
+				"flyctl deploy --app " + tc.deployed + " --image " + x.host + "/" + tc.deployed + "@" + digest,
+			}
+			if got := x.calls(); digest == "" || strings.Join(got, "\n") != strings.Join(want, "\n") {
+				t.Errorf("AC1 AC3: deploy ran\n%s\nwant only %s pushed and swapped\n%s", strings.Join(got, "\n"), tc.deployed, strings.Join(want, "\n"))
+			}
+			if x.registry.digest(tc.skipped+":"+x.commit) != "" {
+				t.Errorf("AC1: %s was pushed though it is not provisioned", tc.skipped)
+			}
+			record := string(readBytes(t, filepath.Join(x.dir, "deployed")))
+			if !strings.Contains(record, "skipped="+tc.skipped+"\n") || !strings.Contains(record, tc.kind+"_ref="+x.host+"/"+tc.deployed+"@"+digest+"\n") {
+				t.Errorf("AC3: the deploy record does not hold the swapped %s and the skipped %s:\n%s", tc.deployed, tc.skipped, record)
+			}
+		})
+	}
+}
+
+func TestSto10f3c127AC1DeployRefusesWhenFlyCannotSayWhetherAnAppExists(t *testing.T) {
+	x := newReleaseHost(t)
+	x.built()
+	x.resetCalls()
+	r := x.run("deploy", "FLY_API_TOKEN=FlyV1 fm2_fixture-deploy-token", "STUB_FLY_LIST_FAIL=unauthorized")
+	requireOneLineFailure(t, "AC1 Fly refuses the machines list", r, "release deploy", "finding satelle-2-server in Fly", "satelle-2-server", "unauthorized")
+	if calls := x.calls(); len(calls) != 0 {
+		t.Errorf("AC1: deploy pushed or swapped after Fly could not say whether an app exists: %q", calls)
+	}
+}
+
+func TestSto10f3c127AC2VerifyChecksOnlyTheDeployedAppAndReportsTheSkippedOne(t *testing.T) {
+	x := newReleaseHost(t)
+	x.built()
+	if r := x.run("deploy", "FLY_API_TOKEN=FlyV1 fm2_fixture-deploy-token", "STUB_FLY_MISSING=satelle-2-site"); r.code != 0 {
+		t.Fatalf("AC2: deploy failed: %s %s", r.stdout, r.stderr)
+	}
+	x.setHealth("satelle-2-server", x.commit)
+	x.setHealth("satelle-2-site", strings.Repeat("0", 40))
+	r := x.run("verify")
+	if r.code != 0 {
+		t.Fatalf("AC2: verify fails on the skipped site: %s %s", r.stdout, r.stderr)
+	}
+	site := linesNaming(r.stdout, "satelle-2-site")
+	if len(site) != 1 || !strings.Contains(site[0], "skipped satelle-2-site") || !strings.Contains(site[0], "not deployed") {
+		t.Errorf("AC2: verify does not report the skipped site in one line:\n%s", r.stdout)
+	}
+	if !strings.Contains(r.stdout, "satelle-2-server ("+x.server+"/healthz) names commit "+x.commit) {
+		t.Errorf("AC2: verify does not report the server's commit:\n%s", r.stdout)
+	}
+	x.setHealth("satelle-2-server", strings.Repeat("0", 40))
+	r = x.run("verify")
+	requireOneLineFailure(t, "AC2 the deployed server names another commit", r, "release verify", "checking /healthz", "satelle-2-server")
 }

@@ -164,6 +164,14 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 	if _, ok := s.PresentedRevision(it.ID); ok {
 		return fmt.Sprintf("%s presented %s at %s and waits for its gates", it.ID, short(it.Git.Presented.Revision), it.Station)
 	}
+	if s.DependencyGated(it) {
+		switch b := s.DependencyBlockOf(it.ID); {
+		case b.Cancelled != "":
+			return fmt.Sprintf("%s depends on %s, which was cancelled without a superseding story", it.ID, b.Cancelled)
+		case len(b.WaitsFor) > 0:
+			return fmt.Sprintf("%s %s", it.ID, DependencyWaitCause(b.WaitsFor))
+		}
+	}
 	if c := it.CannotOn(it.Station, s.claimHost()); c != nil && !interactive {
 		return fmt.Sprintf("%s was returned at %s by host %s, which cannot do its work (%s); another host may claim it", it.ID, it.Station, c.Host, c.Reason)
 	}

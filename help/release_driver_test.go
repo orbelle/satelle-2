@@ -45,7 +45,7 @@ func TestAC5HelpReleaseSaysGitHubRunsNoTestsAndAPushToMainSwapsTheImagesInBefore
 		"GitHub runs no tests: tests run in the factory's stations",
 		"The satelle repository's release train runs its scripts/release/ commands on a factory host for the landed commit, and GitHub Actions runs none of them",
 		"swaps each in with flyctl deploy --image by digest and no --config, the server first",
-		"verify.sh checks each app's /healthz names the commit",
+		"verify.sh checks each deployed app's", "An app that does not exist in Fly or has no machines is skipped",
 		"refuses naming infisical login when it cannot",
 		"satelle-2-infra owns fly.toml, secrets and the first deploy",
 	} {
