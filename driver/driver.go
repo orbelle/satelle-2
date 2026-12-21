@@ -177,6 +177,7 @@ type Driver struct {
 	deferredLast  map[string]string
 	programs      map[string]bool
 	pressured     string
+	pressureHeld  map[string]time.Time // item@station -> when its gate run first waited for the host's pressure
 	hostRefused   string
 	reportRefused string
 	limitRefused  string
@@ -773,7 +774,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		unattachable := len(st.Outputs) > 0 && !st.PresentsRecords()
 		checked := presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == ""
 		if !primary && !judged && checked && len(st.Outputs) == 0 && d.runsHostChecks(pol, s, d.Factory.Blob, it, st, f.Now()) {
-			d.gateHostChecks(ctx, s, it, st)
+			d.gateHostChecks(ctx, pol, s, it, st)
 		}
 		if !primary && (presented || !st.Performed() || unattachable) {
 			continue

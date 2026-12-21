@@ -1620,7 +1620,9 @@ func (x *step) runCommandIn(dir, command, what string) (string, error) {
 	}
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
-	err := cmd.Run()
+	// A station command (an install, a smoke run) is a gate process too:
+	// below satelle serve's priority, so it cannot starve the hub client.
+	err := gate.RunLowered(cmd)
 	x.t.logf("%s: %s %q: %s", x.it.ID, what, expanded, landOutcome(err))
 	return out.String(), err
 }

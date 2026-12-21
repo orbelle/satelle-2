@@ -37,6 +37,26 @@ func Command(ctx context.Context, dir, bin string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// Start starts a gate process (one Command prepared, or another started
+// in a process group of its own) and lowers it and its children below
+// satelle serve: nice GateNice and the idle IO class on Linux, unchanged
+// elsewhere. Serve's own priority is untouched.
+func Start(cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	lower(cmd.Process.Pid)
+	return nil
+}
+
+// RunLowered is cmd.Run for a gate process: Start, then Wait.
+func RunLowered(cmd *exec.Cmd) error {
+	if err := Start(cmd); err != nil {
+		return err
+	}
+	return cmd.Wait()
+}
+
 // Finish stops any remaining children of a gate process.
 func Finish(cmd *exec.Cmd) {
 	if cmd.Process != nil {
@@ -248,7 +268,7 @@ func (c check) runCommand(parent context.Context, dir, scratch string, scripts *
 	}
 	var output capture
 	cmd.Stdout, cmd.Stderr = &output, &output
-	err := cmd.Run()
+	err := RunLowered(cmd)
 	Finish(cmd)
 	r.Truncated = output.truncated
 	switch {
