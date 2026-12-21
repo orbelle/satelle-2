@@ -154,8 +154,9 @@ and file-tool call is refused under rule policy-unreadable, naming the load erro
 such a hook still allows and records the policy fault.
 
 REMOTE HOSTS. satelle serve on a host joined to another host's hub, while another host holds the live driver lease (a
-non-primary remote), refuses to drive unless the applied policy runs its claude hooks in enforce mode, naming enforce
-mode as the repair: an observe-mode remote would refuse nothing an agent session does there.
+non-primary remote), refuses to drive unless the applied policy's top-level mode in satelle.toml and every
+[hooks.<harness>] mode it declares are enforce, naming each that is not and enforce mode as the repair: an observe-mode
+remote would refuse nothing an agent session does there.
 
 WHICH BINARY RUNS. The shim runs one process per hook, "satelle hook-v2 claude EVENT", a top-level command only Satelle 2 has
 (satelle hook claude EVENT is kept as an alias for people). Satelle 1.x rejects hook-v2 and exits nonzero, so a 1.x
