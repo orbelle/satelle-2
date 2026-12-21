@@ -405,6 +405,7 @@ func TestAC6PendingObservationsWithTheHubUnreachableNeverReportAMove(t *testing.
 func TestAC1AFlushOfPendingObservationsReportsAMoveOnlyWhenTheHeadMoved(t *testing.T) {
 	f, srv, _ := newHub(t)
 	s := join(t, f, srv.URL, "bob")
+	s.SetBatchEvery(time.Nanosecond)
 	_, err := s.Observe(factory.OpWouldRefuse, "item", map[string]string{"why": "queued"}, false)
 	check(t, err)
 	pending, err := s.remote.outbox()

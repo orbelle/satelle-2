@@ -361,7 +361,7 @@ func (s *Store) ActAs(principal string) {
 
 func (r *remote) as(v view) string { return cmp.Or(r.acting, v.Principal) }
 
-func (r *remote) flushes() bool { return r.acting == "" && r.hasOutbox() }
+func (r *remote) flushes() bool { return r.acting == "" && r.flushDue() }
 
 func hostname() string {
 	host, _ := os.Hostname()
@@ -408,8 +408,11 @@ func (s *Store) ReportDriver(actor string, c factory.DriverClaim) error {
 	if s.Local != nil {
 		return s.Local.ReportDriver(actor, c)
 	}
-	_, err := s.driverLease(factory.OpDriverReport, 0, c)
-	return err
+	if s.remote.acting != "" {
+		_, err := s.driverLease(factory.OpDriverReport, 0, c)
+		return err
+	}
+	return s.bufferReport(c)
 }
 
 func (s *Store) Reach() error {

@@ -49,7 +49,7 @@ var ErrNotBoundOwner = errors.New("only the hub's bound owner may seed over its 
 var Commands = []string{"principal.add", "token.add", "token.rm", "token.ls", "story.new", factory.OpStoryRevise, "story.done",
 	factory.OpStoryClose, factory.OpStoryRecovered, factory.OpStoryCancel, factory.OpClaim, factory.OpRenew, factory.OpRelease, "lease.check",
 	factory.OpWorktree, factory.OpBind, "renew.bound", factory.OpPush, factory.OpPushed, "push.diverged",
-	factory.OpPresent, factory.OpClassify, "advisory.accept", "observe", OpObserveBatch, factory.OpLaunch, factory.OpRunState,
+	factory.OpPresent, factory.OpClassify, "advisory.accept", "observe", OpObserveBatch, OpHostBatch, factory.OpLaunch, factory.OpRunState,
 	"lease.orphan", "replica.diverged", "request.ask", "request.answer", factory.OpRequestAct, factory.OpRequestActed, "fault.record", "item.land",
 	factory.OpApplyCancel, factory.OpPark, factory.OpUnpark, factory.OpTrainAbandon, factory.OpReturn, factory.OpResume, factory.OpTrainOpen, factory.OpTrainClaim,
 	factory.OpTrainStep, factory.OpTrainCleaned, factory.OpContainment, factory.OpDriverUpgraded, factory.OpDriverRolledBack, OpUpgradeOverdue, OpHubRetire,

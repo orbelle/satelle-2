@@ -74,7 +74,13 @@ func (d *Driver) reportDue(s *factory.State) (time.Time, bool) {
 	if r == nil {
 		return time.Time{}, false
 	}
-	return time.UnixMilli(r.At).Add(factory.HostReportEvery), true
+	at := time.UnixMilli(r.At)
+	d.mu.Lock()
+	if d.reportedAt.After(at) {
+		at = d.reportedAt
+	}
+	d.mu.Unlock()
+	return at.Add(factory.HostReportEvery), true
 }
 
 func (d *Driver) report(s *factory.State, limit, reviewers int, ready bool, admission *factory.HostAdmission, now int64) {
@@ -101,6 +107,9 @@ func (d *Driver) report(s *factory.State, limit, reviewers int, ready bool, admi
 		why = fmt.Sprintf("driver report: host %s with max_parallel %d: %v; the other hosts do not count this one when they balance", host, limit, err)
 	}
 	d.mu.Lock()
+	if err == nil {
+		d.reportedAt = d.Factory.Now()
+	}
 	same := d.reportRefused == why
 	d.reportRefused = why
 	d.mu.Unlock()
