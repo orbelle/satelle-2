@@ -62,10 +62,6 @@ func (r *remote) leaseEnded(err error) bool {
 	return r.leaseFile != "" && errors.As(err, &refused) && refused.StatusCode == http.StatusUnauthorized
 }
 
-// signIn is the sign-in client of hubs.toml: the entry of the principal
-// this replica joined as when there is one, else the resource's default
-// entry (its one person entry, or its only entry, such as a headless box's
-// one device grant).
 func (r *remote) signIn() (*hub.Client, hub.Credential, error) {
 	c, cred, err := hub.SignInClient(r.url, r.principal, r.ca)
 	if r.principal != "" && errors.Is(err, hub.ErrNotSignedIn) {

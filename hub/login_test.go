@@ -202,7 +202,7 @@ func TestCredentialFile(t *testing.T) {
 	if err != nil || got.AccessToken != "sdat_a2" {
 		t.Errorf("AC5: a.example entry %+v %v", got, err)
 	}
-	if _, err := RemoveCredential(a.Resource, ""); err != nil {
+	if _, err := RemoveCredential(a.Resource); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := SignedIn("https://a.example", ""); !errors.Is(err, ErrNotSignedIn) {
@@ -211,14 +211,11 @@ func TestCredentialFile(t *testing.T) {
 	if got, err := SignedIn("https://b.example", "bob"); err != nil || got.AccessToken != "sdat_b" {
 		t.Errorf("logout touched another entry: %+v %v", got, err)
 	}
-	// Several entries and no person among them: refuse, naming them.
-	all = []Credential{{Resource: "r", Principal: "w1", Kind: "device"}, {Resource: "r", Principal: "w2", Kind: "device"}}
-	if _, err := SelectCredential(all, "r", ""); err == nil || !strings.Contains(err.Error(), "w1") || !strings.Contains(err.Error(), "w2") {
-		t.Errorf("ambiguous entries: %v", err)
-	}
-	all = append(all, Credential{Resource: "r", Principal: "bob", Kind: KindPerson})
-	if c, err := SelectCredential(all, "r", ""); err != nil || c.Principal != "bob" {
-		t.Errorf("the one person entry: %+v %v", c, err)
+	all = []Credential{{Resource: "https://r.example/v1", Principal: "w1", Kind: KindDevice}, {Resource: "https://r.example/v1", Principal: "bob", Kind: KindPerson}}
+	for _, principal := range []string{"", "bob"} {
+		if _, err := SelectCredential(all, "https://r.example/v1", principal); err == nil || !strings.Contains(err.Error(), "w1") || !strings.Contains(err.Error(), "bob") || !strings.Contains(err.Error(), "satelle login https://r.example,") {
+			t.Errorf("a file with two sign-ins for one hub, acting as %q: %v", principal, err)
+		}
 	}
 	// An expired entry names satelle login.
 	if err := SaveCredential(Credential{Resource: "https://c.example/v1", Principal: "bob", Kind: KindPerson, AccessToken: "x", Expires: time.Now().Add(-time.Minute)}); err != nil {

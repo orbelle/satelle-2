@@ -148,80 +148,50 @@ func updateCredentials(edit func([]Credential) ([]Credential, error)) error {
 	return hostfs.SyncDir(dir)
 }
 
-// SaveCredential writes c's entry, replacing only the entry of the same
-// (resource, principal); every other entry is left as it was.
 func SaveCredential(c Credential) error {
 	if c.Resource == "" || c.Principal == "" || c.AccessToken == "" {
 		return errors.New("a credential needs a resource, a principal and a token")
 	}
 	return updateCredentials(func(all []Credential) ([]Credential, error) {
-		out := all[:0]
-		for _, e := range all {
-			if e.Resource != c.Resource || e.Principal != c.Principal {
-				out = append(out, e)
-			}
-		}
-		return append(out, c), nil
+		return append(withoutResource(all, c.Resource), c), nil
 	})
 }
 
-// RemoveCredential deletes the entry SelectCredential chooses for resource
-// and principal, and returns it.
-func RemoveCredential(resource, principal string) (Credential, error) {
-	var removed Credential
+func RemoveCredential(resource string) ([]Credential, error) {
+	var removed []Credential
 	err := updateCredentials(func(all []Credential) ([]Credential, error) {
-		c, err := SelectCredential(all, resource, principal)
-		if err != nil {
-			return nil, err
+		if removed = forResource(all, resource); len(removed) == 0 {
+			return nil, fmt.Errorf("%w to %s", ErrNotSignedIn, resource)
 		}
-		removed = c
-		out := all[:0]
-		for _, e := range all {
-			if e.Resource != c.Resource || e.Principal != c.Principal {
-				out = append(out, e)
-			}
-		}
-		return out, nil
+		return withoutResource(all, resource), nil
 	})
 	return removed, err
 }
 
-// SelectCredential chooses an entry of resource: principal's when one is
-// given; else the one person entry when there is exactly one; else the
-// resource's only entry; otherwise it refuses, naming the entries. It
-// returns ErrNotSignedIn when none fits.
+func forResource(all []Credential, resource string) []Credential {
+	return slices.DeleteFunc(slices.Clone(all), func(c Credential) bool { return c.Resource != resource })
+}
+
+func withoutResource(all []Credential, resource string) []Credential {
+	return slices.DeleteFunc(slices.Clone(all), func(c Credential) bool { return c.Resource == resource })
+}
+
 func SelectCredential(all []Credential, resource, principal string) (Credential, error) {
-	var mine, persons []Credential
-	for _, c := range all {
-		if c.Resource != resource {
-			continue
-		}
-		mine = append(mine, c)
-		if c.Kind == KindPerson {
-			persons = append(persons, c)
-		}
-	}
-	if principal != "" {
-		for _, c := range mine {
-			if c.Principal == principal {
-				return c, nil
-			}
-		}
-		return Credential{}, fmt.Errorf("%w to %s as %s", ErrNotSignedIn, resource, principal)
-	}
+	mine := forResource(all, resource)
 	switch {
-	case len(persons) == 1:
-		return persons[0], nil
-	case len(mine) == 1:
-		return mine[0], nil
 	case len(mine) == 0:
 		return Credential{}, fmt.Errorf("%w to %s", ErrNotSignedIn, resource)
+	case len(mine) > 1:
+		names := make([]string, len(mine))
+		for i, c := range mine {
+			names[i] = c.Principal + " (" + c.Kind + ")"
+		}
+		url := strings.TrimSuffix(resource, "/v1")
+		return Credential{}, fmt.Errorf("a host holds one sign-in for each hub, but hubs.toml holds %d for %s: %s; run satelle login %s, which replaces them", len(mine), url, strings.Join(names, ", "), url)
+	case principal != "" && mine[0].Principal != principal:
+		return Credential{}, fmt.Errorf("%w to %s as %s: this host is signed in as %s", ErrNotSignedIn, resource, principal, mine[0].Principal)
 	}
-	names := make([]string, len(mine))
-	for i, c := range mine {
-		names[i] = c.Principal + " (" + c.Kind + ")"
-	}
-	return Credential{}, fmt.Errorf("hubs.toml holds several entries for %s: %s; name one with --actor", resource, strings.Join(names, ", "))
+	return mine[0], nil
 }
 
 // SignedIn returns the sign-in entry hubs.toml holds for hubURL, or

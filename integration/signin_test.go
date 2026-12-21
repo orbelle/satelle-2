@@ -326,7 +326,7 @@ func TestSignInCLI(t *testing.T) {
 		!strings.Contains(out, "kind:       person") || !strings.Contains(out, "owner") {
 		t.Errorf("story 02 AC6: whoami: %q", out)
 	}
-	if out := c.expect(0, repo, "hub", "grants", "ls"); !strings.Contains(out, "LAST USED") || strings.Count(out, "grt_") < 3 || !strings.Contains(out, " bob ") {
+	if out := c.expect(0, repo, "hub", "grants", "ls"); !strings.Contains(out, "LAST USED") || strings.Count(out, "grt_") != 2 || !strings.Contains(out, " bob ") {
 		t.Errorf("story 02 AC7: hub grants ls: %q", out)
 	}
 	signedIn := credentials(t, config)[0]

@@ -350,3 +350,23 @@ func TestPrintGrantsMCPAC8(t *testing.T) {
 		t.Errorf("AC8: a CLI grant's row %q", got)
 	}
 }
+
+func TestANewSignInReplacesTheHostsSignInAndRevokesItsGrant(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	srv, revoked := signInHub(t)
+	saveEntry(t, srv.URL)
+	device := hub.Credential{Resource: srv.URL + "/v1", Principal: "worker", Kind: hub.KindDevice, Host: "nuc", AccessToken: "access-2", Expires: time.Now().Add(time.Hour).UTC().Truncate(time.Second)}
+	out, err := stdout(t, func() error { return replaceSignIn(t.Context(), device, srv.URL, "") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all, err := hub.LoadCredentials(); err != nil || len(all) != 1 || all[0] != device {
+		t.Errorf("hubs.toml holds %+v %v, want the new sign-in alone", all, err)
+	}
+	if got := revoked(); !slices.Equal(got, []string{"refresh-1"}) {
+		t.Errorf("revoked %v, want the replaced sign-in's grant", got)
+	}
+	if !strings.Contains(out, "Replaced this host's sign-in as bob (person)") {
+		t.Errorf("output:\n%s", out)
+	}
+}

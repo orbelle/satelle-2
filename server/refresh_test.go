@@ -351,11 +351,11 @@ func TestRevocationEndpoint(t *testing.T) {
 		t.Errorf("AC5: metadata does not advertise the revocation endpoint: %s", body)
 	}
 	cred := e.signedInHome(bob, "bob")
-	removed, err := hub.RemoveCredential(cred.Resource, "")
+	removed, err := hub.RemoveCredential(cred.Resource)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := hub.RevokeCredential(t.Context(), removed, e.ts.URL, ""); err != nil {
+	if err := hub.RevokeCredential(t.Context(), removed[0], e.ts.URL, ""); err != nil {
 		t.Fatalf("AC5: revoke: %v", err)
 	}
 	if code, _ := e.bearer("/v1/snapshot", cred.AccessToken); code != 401 {
@@ -388,7 +388,7 @@ func TestRevocationEndpoint(t *testing.T) {
 		t.Errorf("AC5: refresh after revoking its access token: %d", status)
 	}
 	// An unreachable hub: the revocation is not confirmed.
-	if err := hub.RevokeCredential(t.Context(), removed, "http://127.0.0.1:1", ""); err == nil {
+	if err := hub.RevokeCredential(t.Context(), removed[0], "http://127.0.0.1:1", ""); err == nil {
 		t.Error("AC5: revocation at an unreachable hub confirmed")
 	}
 }

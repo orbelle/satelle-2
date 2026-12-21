@@ -192,13 +192,8 @@ func TestLeaseCredentialExchange(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	resource := l.ts.URL + "/v1"
-	for _, c := range []hub.Credential{
-		{Resource: resource, Principal: "driver", Kind: hub.KindDevice, AccessToken: l.driver},
-		{Resource: resource, Principal: "bob", Kind: hub.KindPerson, AccessToken: l.person},
-	} {
-		if err := hub.SaveCredential(c); err != nil {
-			t.Fatal(err)
-		}
+	if err := hub.SaveCredential(hub.Credential{Resource: resource, Principal: "driver", Kind: hub.KindDevice, AccessToken: l.driver}); err != nil {
+		t.Fatal(err)
 	}
 
 	// The claim names the agent principal it is for: the lease's owner is
@@ -260,6 +255,9 @@ func TestLeaseCredentialExchange(t *testing.T) {
 	}
 	if _, err := (hub.LeaseExchange{Hub: l.ts.URL, Driver: "driver"}).LeaseCredential(ctx, "codex", l.x, epoch); err == nil {
 		t.Error("AC1: the client accepted a refused exchange")
+	}
+	if err := hub.SaveCredential(hub.Credential{Resource: resource, Principal: "bob", Kind: hub.KindPerson, AccessToken: l.person}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := (hub.LeaseExchange{Hub: l.ts.URL, Driver: "bob"}).LeaseCredential(ctx, "claude", l.x, epoch); err == nil {
 		t.Error("AC1: a person's sign-in in hubs.toml was exchanged")

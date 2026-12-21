@@ -236,8 +236,8 @@ hub URL's origin and its resource path), runs PKCE `S256` with a loopback
 listener on `127.0.0.1` (which refuses a callback whose `state` is missing or
 differs, without a token request), and stores the credential in
 `$XDG_CONFIG_HOME/satelle/hubs.toml` (mode `0600`; not 1.x's
-`credentials.toml`), one `person` entry per (resource, principal) holding the
-access and refresh tokens, printing
+`credentials.toml`), the host's one entry for that hub, holding the
+access and refresh tokens; a new sign-in replaces it and revokes its grant, printing
 `Signed in to URL as PRINCIPAL`. In a control checkout not yet joined it also
 joins: `.satelle/hub.local.toml` records the URL with `auth = "login"` and no
 `token_file`, and no file under `.satelle/` holds the bearer. A checkout

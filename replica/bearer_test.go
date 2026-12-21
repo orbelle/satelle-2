@@ -7,11 +7,7 @@ import (
 	"github.com/orbelle/satelle/v2/hub"
 )
 
-// AC3 (story sto_454b688c): a replica uses the hubs.toml entry of the
-// principal it joined as, so a checkout joined by a device sign-in for
-// worker acts as worker on a host that also holds a person's sign-in; with
-// no joined principal it uses the resource's default entry.
-func TestBearerUsesJoinedPrincipal(t *testing.T) {
+func TestAReplicaActsWithTheHostsOneSignIn(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	exp := time.Now().Add(time.Hour).UTC()
 	for _, c := range []hub.Credential{
@@ -21,12 +17,11 @@ func TestBearerUsesJoinedPrincipal(t *testing.T) {
 		if err := hub.SaveCredential(c); err != nil {
 			t.Fatal(err)
 		}
-	}
-	for principal, want := range map[string]string{"worker": "sdat_worker", "bob": "sdat_bob", "": "sdat_bob", "gone": "sdat_bob"} {
-		r := &remote{url: "https://hub.example", principal: principal}
-		if _, cred, err := r.signIn(); err != nil || cred.AccessToken != want {
-			got := cred.AccessToken
-			t.Errorf("AC3: replica joined as %q uses %q (%v), want %q", principal, got, err, want)
+		for _, joined := range []string{"", "worker", "bob"} {
+			r := &remote{url: "https://hub.example", principal: joined}
+			if _, cred, err := r.signIn(); err != nil || cred.AccessToken != c.AccessToken {
+				t.Errorf("a replica joined as %q acts as %q (%v), want the host's sign-in %q", joined, cred.Principal, err, c.Principal)
+			}
 		}
 	}
 }

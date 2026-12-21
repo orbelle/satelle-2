@@ -145,12 +145,10 @@ func TestDeviceLoginCLIFromASignedOutBrowserAC2(t *testing.T) {
 	base := d.ts.URL
 	host, _ := os.Hostname()
 
-	// A person's own sign-in on this host, which device sign-ins leave alone.
 	outside := testutil.TempDir(t)
 	if code, out, errOut := d.login(c, outside, &signInBob); code != 0 {
 		t.Fatalf("login as bob: %d %s%s", code, out, errOut)
 	}
-	bobEntry := credentials(t, config)[0]
 	bobB := d.deviceBrowser(signInBob)
 
 	// AC1, AC3: --device --as worker in a control checkout; bob (owner)
@@ -176,11 +174,8 @@ func TestDeviceLoginCLIFromASignedOutBrowserAC2(t *testing.T) {
 	}
 	creds := credentials(t, config)
 	worker, ok := entry(creds, "worker")
-	if len(creds) != 2 || !ok || worker.Kind != "device" || worker.Host != host || worker.Resource != base+"/v1" || worker.AccessToken == "" {
+	if len(creds) != 1 || !ok || worker.Kind != "device" || worker.Host != host || worker.Resource != base+"/v1" || worker.AccessToken == "" {
 		t.Fatalf("AC3: hubs.toml entries %+v", creds)
-	}
-	if b, _ := entry(creds, "bob"); b != bobEntry {
-		t.Errorf("AC3: the person's entry changed: %+v", b)
 	}
 	raw, err := os.ReadFile(filepath.Join(repo, ".satelle", "hub.local.toml"))
 	if err != nil {
@@ -193,14 +188,11 @@ func TestDeviceLoginCLIFromASignedOutBrowserAC2(t *testing.T) {
 	if _, principal, err := replica.Peek(filepath.Join(repo, ".satelle", "runtime")); err != nil || principal != "worker" {
 		t.Errorf("AC3: the checkout joined as %q: %v", principal, err)
 	}
-	// sync acts as worker though bob's person entry is on the host: the
-	// replica uses the entry of the principal it joined as.
 	if got := c.expect(0, repo, "sync"); !strings.Contains(got, d.head()) {
 		t.Errorf("AC3: sync as worker: %q", got)
 	}
 	c.expect(0, repo, "story", "list")
 
-	// AC3: a second --device --as grok adds grok's entry; the others stay.
 	code, out, errOut = d.deviceLogin(c, outside, func(code string) {
 		if status, body := d.decide(bobB, code, "approve"); status != 200 {
 			t.Fatalf("AC3: approve grok: %d %s", status, body)
@@ -211,14 +203,8 @@ func TestDeviceLoginCLIFromASignedOutBrowserAC2(t *testing.T) {
 		t.Fatalf("AC3: device login as grok: %d %s%s", code, out, errOut)
 	}
 	creds = credentials(t, config)
-	if len(creds) != 3 {
-		t.Fatalf("AC3: entries %+v", creds)
-	}
-	if b, _ := entry(creds, "bob"); b != bobEntry {
-		t.Errorf("AC3: the person's entry changed: %+v", b)
-	}
-	if w, _ := entry(creds, "worker"); w != worker {
-		t.Errorf("AC3: worker's entry changed: %+v", w)
+	if len(creds) != 1 {
+		t.Fatalf("a host holds one sign-in for each hub: %+v", creds)
 	}
 	if g, ok := entry(creds, "grok"); !ok || g.Kind != "device" || g.AccessToken == worker.AccessToken {
 		t.Errorf("AC3: grok's entry %+v", g)
@@ -234,8 +220,8 @@ func TestDeviceLoginCLIFromASignedOutBrowserAC2(t *testing.T) {
 	if code == 0 || !strings.Contains(errOut, "access_denied") {
 		t.Errorf("AC5: denied device login: %d %s%s", code, out, errOut)
 	}
-	if got := credentials(t, config); len(got) != 3 {
-		t.Errorf("AC5: a denial stored %+v", got)
+	if got := credentials(t, config); len(got) != 1 || got[0] != creds[0] {
+		t.Errorf("AC5: a denial changed %+v", got)
 	}
 
 	// AC4: carol, without role owner, may not approve worker.

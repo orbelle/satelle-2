@@ -19,7 +19,7 @@ import (
 	"golang.org/x/term"
 )
 
-const loginUsage = "usage: satelle login [URL] [--invite CODE] [--device [--as PRINCIPAL]] [--no-browser] [--ca FILE] | satelle logout [URL] [--as PRINCIPAL] [--ca FILE] | satelle whoami [URL] [--ca FILE]"
+const loginUsage = "usage: satelle login [URL] [--invite CODE] [--device [--as PRINCIPAL]] [--no-browser] [--ca FILE] | satelle logout [URL] [--ca FILE] | satelle whoami [URL] [--ca FILE]"
 
 // splitURL takes an optional leading URL argument, so flags may follow it.
 func splitURL(args []string) (string, []string) {
@@ -50,7 +50,7 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 	fs.SetOutput(io.Discard)
 	noBrowser := fs.Bool("no-browser", false, "print the sign-in URL instead of opening a browser")
 	ca := fs.String("ca", "", "private CA certificate file")
-	as := fs.String("as", "", "the principal a device sign-in asks for, or whose entry logout deletes")
+	as := fs.String("as", "", "the principal a device sign-in asks for")
 	device := fs.Bool("device", false, "sign in with a code approved from a browser on any machine (RFC 8628)")
 	invite := fs.String("invite", "", "redeem a one-time invitation code after signing in")
 	if fs.Parse(rest) != nil {
@@ -61,7 +61,7 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 	} else if fs.NArg() != 0 {
 		return errors.New(loginUsage)
 	}
-	if op == "login" && *as != "" && !*device || *device && *noBrowser || op == "logout" && (*noBrowser || *device || *invite != "") || *invite != "" && *device {
+	if *as != "" && !*device || *device && *noBrowser || op == "logout" && (*noBrowser || *device || *invite != "") || *invite != "" && *device {
 		return errors.New(loginUsage)
 	}
 	project, settings, err := checkoutHub()
@@ -82,17 +82,16 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 	if op == "logout" {
 		// The entry goes first, so a hub that cannot be reached never keeps
 		// it; the grant is then revoked at the hub (RFC 7009).
-		c, err := hub.RemoveCredential(hub.ResourceOf(url), *as)
+		removed, err := hub.RemoveCredential(hub.ResourceOf(url))
 		if err != nil {
 			return refused(err)
 		}
-		fmt.Printf("Signed out of %s (%s)\n", url, c.Principal)
-		if err := hub.RevokeCredential(ctx, c, url, *ca); err != nil {
-			fmt.Fprintf(os.Stderr, "satelle: server-side revocation was not confirmed: %v\n"+
-				"satelle: the hubs.toml entry is deleted; revoke the grant from another sign-in with satelle hub grants rm\n", err)
-			return nil
+		for _, c := range removed {
+			fmt.Printf("Signed out of %s (%s)\n", url, c.Principal)
+			if revokeGrant(ctx, c, url, *ca) {
+				fmt.Println("The hub revoked this sign-in's grant")
+			}
 		}
-		fmt.Println("The hub revoked this sign-in's grant")
 		return nil
 	}
 	if g.actor != "" || os.Getenv("SATELLE_ITEM") != "" {
@@ -119,7 +118,7 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 	if err != nil {
 		return refused(err)
 	}
-	if err := hub.SaveCredential(cred); err != nil {
+	if err := replaceSignIn(ctx, cred, url, *ca); err != nil {
 		return err
 	}
 	if cred.Kind == hub.KindDevice {
@@ -148,6 +147,33 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 		return fmt.Errorf("signed in, but joining this checkout failed: %w", err)
 	}
 	return printSync(dir)
+}
+
+func replaceSignIn(ctx context.Context, cred hub.Credential, url, ca string) error {
+	held, err := hub.LoadCredentials()
+	if err != nil {
+		return err
+	}
+	if err := hub.SaveCredential(cred); err != nil {
+		return err
+	}
+	for _, c := range held {
+		if c.Resource != cred.Resource || c.AccessToken == cred.AccessToken {
+			continue
+		}
+		fmt.Printf("Replaced this host's sign-in as %s (%s)\n", c.Principal, c.Kind)
+		revokeGrant(ctx, c, url, ca)
+	}
+	return nil
+}
+
+func revokeGrant(ctx context.Context, c hub.Credential, url, ca string) bool {
+	err := hub.RevokeCredential(ctx, c, url, ca)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "satelle: server-side revocation was not confirmed: %v\n"+
+			"satelle: the hubs.toml entry is deleted; revoke the grant from another sign-in with satelle hub grants rm\n", err)
+	}
+	return err == nil
 }
 
 // whoamiCommand is satelle whoami [URL] (SPEC 17.3): the hub URL, and the

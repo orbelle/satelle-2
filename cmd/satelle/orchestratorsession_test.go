@@ -206,13 +206,18 @@ func TestAC1AnInteractiveSessionWhereAPersonIsSignedInActsAsAnOrchestratorSessio
 
 func TestAC2TwoSessionsAreBothOrchestratorsAndStatusAndTheFactoryPageListEach(t *testing.T) {
 	h := newSignedInHub(t)
-	bob, carol := h.signIn(t, "bob"), h.signIn(t, "carol")
+	bobsConfig, carolsConfig := t.TempDir(), t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", bobsConfig)
+	bob := h.signIn(t, "bob")
+	t.Setenv("XDG_CONFIG_HOME", carolsConfig)
+	carol := h.signIn(t, "carol")
 	host := orchestratorHost()
-	runs := []struct{ dir, person, session, story string }{
-		{bob, "bob", "sess-bob", h.story(t, "a")},
-		{carol, "carol", "sess-carol", h.story(t, "b")},
+	runs := []struct{ config, dir, person, session, story string }{
+		{bobsConfig, bob, "bob", "sess-bob", h.story(t, "a")},
+		{carolsConfig, carol, "carol", "sess-carol", h.story(t, "b")},
 	}
 	for _, r := range runs {
+		t.Setenv("XDG_CONFIG_HOME", r.config)
 		interactive(t, r.session)
 		if err := parkCommand("park", []string{r.story, "--why", "hold"}, globals{dir: r.dir}); err != nil {
 			t.Fatalf("AC2: %s's session: %v", r.person, err)

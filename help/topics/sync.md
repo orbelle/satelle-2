@@ -22,7 +22,7 @@ FORMAT
     satelle hub join URL --token-file FILE [--ca FILE]  # principal token; private machine settings
     satelle login [URL] [--no-browser] [--ca FILE]  # hosted hub sign-in; the bearer stays in hubs.toml
     satelle login [URL] --device [--as PRINCIPAL]   # the browser is elsewhere: approve a code at <base>/device
-    satelle logout [URL] [--as PRINCIPAL]          # revoke the grant at the hub, delete that hubs.toml entry
+    satelle logout [URL]                       # revoke the grant at the hub, delete that hubs.toml entry
     satelle whoami                             # hub URL, principal, kind and roles
     satelle hub grants ls | rm ID              # sign-in grants (owner: all; a person: their own)
     satelle hub invite PRINCIPAL --person --roles R,...  # owner: a one-time code for a colleague
@@ -77,8 +77,8 @@ again. Once the hub has retired the factory to one host, a restore on any other 
 A machine whose browser is elsewhere (a build box, or your home machine while you sit at another) runs
 satelle login URL --device [--as PRINCIPAL]: it prints its host label, a code and <base>/device; a person signs
 in at that page in any browser, enters the code and approves. A person approves only their own principal (no
---as); only an owner approves an agent principal; nobody approves another person. The device grant is the
-hubs.toml entry of kind device for that principal, beside any other entry on the machine.
+--as); only an owner approves an agent principal; nobody approves another person. The device grant is a
+hubs.toml entry of kind device. A host holds one sign-in for each hub: a new sign-in, of either kind, replaces it.
 
 A person may seed from a machine signed in by their own device grant: satelle hub seed URL (and --replace-blank or
 --replace-unseeded) accepts the owner's device grant as the owner's credential when the owner's own account approved it at /device for

@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,52 +10,38 @@ import (
 	"time"
 )
 
-// AC3: a device sign-in for worker and then for grok on the same host add
-// their own entries (kind device, host label) beside a person's sign-in,
-// which is untouched; hubs.toml stays mode 0600. With no acting principal
-// the person's entry is chosen; a headless box holding only worker's device
-// grant uses it.
-func TestDeviceEntriesSideBySide(t *testing.T) {
+func TestAHostHoldsOneSignInForEachHub(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
 	res := "https://hub.example/v1"
 	exp := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	other := Credential{Resource: "https://other.example/v1", Principal: "bob", Kind: KindPerson, AccessToken: "sdat_other", Expires: exp}
 	person := Credential{Resource: res, Principal: "bob", Kind: KindPerson, AccessToken: "sdat_bob", Expires: exp}
-	for _, c := range []Credential{
-		person,
-		{Resource: res, Principal: "worker", Kind: KindDevice, Host: "nuc-agents", AccessToken: "sdat_worker", Expires: exp},
-		{Resource: res, Principal: "grok", Kind: KindDevice, Host: "nuc-agents", AccessToken: "sdat_grok", Expires: exp},
-	} {
+	device := Credential{Resource: res, Principal: "worker", Kind: KindDevice, Host: "nuc-agents", AccessToken: "sdat_worker", Expires: exp}
+	if err := SaveCredential(other); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []Credential{person, device, person} {
 		if err := SaveCredential(c); err != nil {
 			t.Fatal(err)
 		}
+		all, err := LoadCredentials()
+		if err != nil || len(all) != 2 {
+			t.Fatalf("after signing in as %s: %+v %v", c.Principal, all, err)
+		}
+		if got, err := SignedIn("https://hub.example", ""); err != nil || got != c {
+			t.Errorf("the host acts as %+v %v, want its latest sign-in %+v", got, err, c)
+		}
+	}
+	if got, err := SignedIn("https://other.example", ""); err != nil || got != other {
+		t.Errorf("another hub's sign-in changed: %+v %v", got, err)
+	}
+	if _, err := SignedIn("https://hub.example", "worker"); !errors.Is(err, ErrNotSignedIn) || !strings.Contains(err.Error(), "signed in as bob") {
+		t.Errorf("a principal the host is not signed in as: %v", err)
 	}
 	info, err := os.Stat(filepath.Join(config, "satelle", "hubs.toml"))
 	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("AC3: hubs.toml mode %v %v", info, err)
-	}
-	all, err := LoadCredentials()
-	if err != nil || len(all) != 3 {
-		t.Fatalf("AC3: entries %+v %v", all, err)
-	}
-	for principal, token := range map[string]string{"bob": "sdat_bob", "worker": "sdat_worker", "grok": "sdat_grok"} {
-		if c, err := SignedIn("https://hub.example", principal); err != nil || c.AccessToken != token {
-			t.Errorf("AC3: the entry of %s: %+v %v", principal, c, err)
-		}
-	}
-	if c, _ := SignedIn("https://hub.example", "worker"); c.Kind != KindDevice || c.Host != "nuc-agents" {
-		t.Errorf("AC3: worker's entry %+v", c)
-	}
-	if c, err := SignedIn("https://hub.example", ""); err != nil || c != person {
-		t.Errorf("AC3: no acting principal on a host with a person's sign-in: %+v %v", c, err)
-	}
-	// A headless box: only worker's device grant.
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	if err := SaveCredential(Credential{Resource: res, Principal: "worker", Kind: KindDevice, Host: "build-box", AccessToken: "sdat_w", Expires: exp}); err != nil {
-		t.Fatal(err)
-	}
-	if c, err := SignedIn("https://hub.example", ""); err != nil || c.Principal != "worker" {
-		t.Errorf("AC3: no acting principal on a box with one device grant: %+v %v", c, err)
+		t.Fatalf("hubs.toml mode %v %v", info, err)
 	}
 }
 
