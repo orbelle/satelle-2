@@ -84,10 +84,10 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Satelle-Protocol", strconv.Itoa(proto))
 	rep := Reply{Protocol: proto, Commands: CommandSet}
 	var afterAnswer func()
-	command, wrote, shed := false, false, false
+	command, op, wrote, shed := false, "", false, false
 	respond := func(status int, message string) {
 		if command {
-			reqtrace.Outcome(outcome(status, wrote, shed))
+			recordOutcome(status, op, message, wrote, shed)
 		}
 		rep.Error = message
 		if h.Factory != nil {
@@ -337,6 +337,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(400, err.Error())
 			return
 		}
+		op = c.Op
 		if field := c.namedTarget(); field != "" {
 			respond(400, fmt.Sprintf("%v: %s carries no target, and this one names %s", ErrMalformed, c.Op, field))
 			return

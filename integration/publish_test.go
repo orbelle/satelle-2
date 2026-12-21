@@ -108,17 +108,18 @@ func TestAC2AFailedPublishIsRecordedWithoutUndoingTheLanding(t *testing.T) {
 
 func TestAC2ThePublishWorkflowTagsTheDispatchedCommit(t *testing.T) {
 	t.Parallel()
-	workflow := mustRead(t, filepath.Join(repoRoot(t), ".github", "workflows", "release.yml"))
+	build := mustRead(t, filepath.Join(repoRoot(t), "scripts", "release", "build.sh"))
+	publish := mustRead(t, filepath.Join(repoRoot(t), "scripts", "release", "publish.sh"))
 	pack, err := fs.Sub(policy.Packs, "packs/release-train")
 	if err != nil {
 		t.Fatal(err)
 	}
 	script, _ := fs.ReadFile(pack, "scripts/publish.sh")
-	for _, want := range []string{"run-name: Release ${{ inputs.commit || github.sha }}", "      commit:", "ref: ${{ inputs.commit || github.sha }}",
-		"COMMIT: ${{ inputs.commit || github.sha }}", "go run ./cmd/dist -release -main refs/remotes/origin/main", `gh release create "$TAG" --target "$COMMIT"`} {
-		if !strings.Contains(workflow, want) {
-			t.Errorf("AC2: release.yml lacks %q", want)
-		}
+	if !strings.Contains(build, `go run ./cmd/dist -release -main "$MAIN"`) || !strings.Contains(build, `git -C "$ROOT" worktree add --quiet --detach "$SRC" "$COMMIT"`) {
+		t.Error("AC2: scripts/release/build.sh does not build the given commit")
+	}
+	if !strings.Contains(publish, `gh release create "$TAG" --target "$COMMIT"`) {
+		t.Error("AC2: scripts/release/publish.sh does not tag the given commit")
 	}
 	for _, want := range []string{`title="Release $sha"`, `gh workflow run "$workflow" --ref "$main" -f commit="$sha"`, `workflow=${3:-release.yml}`} {
 		if !strings.Contains(string(script), want) {

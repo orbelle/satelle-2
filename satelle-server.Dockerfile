@@ -1,13 +1,10 @@
-# satelle-server image (SPEC 17.3): the satelle.dev server with sign-in. The
-# Release workflow builds the hosted image from this file at each release
-# commit and deploys it to satelle-2-server before it publishes. The root
-# Dockerfile (satelle-hub) is separate.
 FROM golang:1.25-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG COMMIT=""
+ARG VERSION=""
 RUN sh scripts/build-satelle-server.sh /satelle-server
 RUN mkdir -p /rootfs && mkdir -m 1777 /rootfs/tmp
 

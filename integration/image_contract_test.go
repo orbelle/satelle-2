@@ -130,7 +130,7 @@ func TestNoImageWorkflow(t *testing.T) {
 	}
 	dir := filepath.Join(root, ".github", "workflows")
 	entries, err := os.ReadDir(dir)
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
@@ -147,8 +147,8 @@ func TestNoImageWorkflow(t *testing.T) {
 				t.Errorf("AC4 (sto_87f192c7): .github/workflows/%s contains %q", e.Name(), banned)
 			}
 		}
-		if e.Name() != "release.yml" && strings.Contains(wf, "docker push") {
-			t.Errorf("AC2 (sto_87f192c7): .github/workflows/%s pushes an image; only release.yml does", e.Name())
+		if strings.Contains(wf, "docker push") {
+			t.Errorf("AC4 (sto_0eb1b1ae): .github/workflows/%s pushes an image; scripts/release/deploy.sh does", e.Name())
 		}
 	}
 }
@@ -209,7 +209,7 @@ func TestPlatformChecksWorkflowContract(t *testing.T) {
 		}
 	}
 	entries, err := os.ReadDir(filepath.Join(root, ".github", "workflows"))
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {

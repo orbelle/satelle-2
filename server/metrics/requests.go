@@ -71,7 +71,7 @@ func served(r *http.Request, route, name string) string {
 type Steps struct {
 	Total, Load, Commit, Postgres, Held time.Duration
 	CPU, GC                             time.Duration
-	Outcome                             string
+	Outcome, Refusal                    string
 	outside                             time.Duration
 }
 
@@ -114,7 +114,7 @@ func (m *Metrics) Requests(next http.Handler) http.Handler {
 		route = served(r, route, trace.Named())
 		m.finish(route, status, Steps{Total: total, Load: trace.Spent(reqtrace.Load), Commit: trace.Spent(reqtrace.Commit),
 			Postgres: trace.Spent(reqtrace.Postgres), Held: trace.Spent(reqtrace.Held), CPU: cpu, GC: gc, Outcome: trace.Outcome(),
-			outside: trace.PostgresOutside()})
+			Refusal: trace.Refusal(), outside: trace.PostgresOutside()})
 	})
 }
 
@@ -127,6 +127,7 @@ func (m *Metrics) finish(route string, status int, s Steps) {
 	if s.Outcome != "" {
 		m.recent.command(now, s.Outcome)
 	}
+	m.rolling.observe(now, label, status, s)
 	if m.Log == nil {
 		return
 	}
