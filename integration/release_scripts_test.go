@@ -226,8 +226,8 @@ func requireOneLineFailure(t *testing.T, ac string, r releaseRun, wants ...strin
 type releaseRecord struct {
 	Commit  string `json:"commit"`
 	Version string `json:"version"`
-	Tag     string `json:"tag"`
 	Images  []struct {
+		Kind    string `json:"kind"`
 		App     string `json:"app"`
 		Image   string `json:"image"`
 		Archive string `json:"archive"`
@@ -297,7 +297,7 @@ func TestSto_e93d01dbAC1ReleaseScriptsHaveBuildAndPublishOnly(t *testing.T) {
 			"is built once",
 		},
 		"publish.sh": {`gh release create "$TAG" --target "$COMMIT" "$mark"`, `"$DIR"/assets/* "$@" "$DIR/images/$RECORD"`},
-		"lib.sh":     {"SERVER_APP=${RELEASE_SERVER_APP:-satelle-2-server}", "SITE_APP=${RELEASE_SITE_APP:-satelle-2-site}", "RECORD=satelle-2-release.json"},
+		"lib.sh":     {"SERVER_APP=${RELEASE_SERVER_APP:-satelle-2-server}", "SITE_APP=${RELEASE_SITE_APP:-satelle-2-site}", "RECORD=release.json"},
 	} {
 		body := read(name)
 		for _, want := range wants {
@@ -325,7 +325,7 @@ func TestSto_e93d01dbAC1AC4BuildAndPublishTheReleaseAtACommit(t *testing.T) {
 	if r := x.run("build"); r.code != 0 {
 		t.Fatalf("AC1: build failed: %s %s", r.stdout, r.stderr)
 	}
-	for _, want := range []string{"assets/SHA256SUMS", "assets/satelle-linux-amd64", "built", "images/satelle-2-release.json"} {
+	for _, want := range []string{"assets/SHA256SUMS", "assets/satelle-linux-amd64", "built", "images/release.json"} {
 		if _, err := os.Stat(filepath.Join(x.dir, want)); err != nil {
 			t.Errorf("AC1: the build lacks %s: %v", want, err)
 		}
@@ -340,16 +340,16 @@ func TestSto_e93d01dbAC1AC4BuildAndPublishTheReleaseAtACommit(t *testing.T) {
 		}
 	}
 	var record releaseRecord
-	if err := json.Unmarshal(readBytes(t, filepath.Join(x.dir, "images", "satelle-2-release.json")), &record); err != nil {
+	if err := json.Unmarshal(readBytes(t, filepath.Join(x.dir, "images", "release.json")), &record); err != nil {
 		t.Fatalf("AC1: the release record is not JSON: %v", err)
 	}
-	if record.Commit != x.commit || record.Version != "2.2.7" || record.Tag != "v2.2.7" || len(record.Images) != 2 {
-		t.Fatalf("AC1: the release record names commit %q, version %q, tag %q and %d images", record.Commit, record.Version, record.Tag, len(record.Images))
+	if record.Commit != x.commit || record.Version != "v2.2.7" || len(record.Images) != 2 {
+		t.Fatalf("AC1: the release record names commit %q, version %q and %d images", record.Commit, record.Version, len(record.Images))
 	}
 	for i, app := range []string{"satelle-2-server", "satelle-2-site"} {
 		img := record.Images[i]
 		archive := filepath.Join(x.dir, "images", img.Archive)
-		if img.App != app || img.Image != app+":"+x.commit || img.Archive != app+"-"+x.commit+".oci.tar" || !strings.HasPrefix(img.ID, "sha256:") {
+		if img.Kind != []string{"server", "site"}[i] || img.App != app || img.Image != app+":"+x.commit || img.Archive != app+"-"+x.commit+".oci.tar" || !strings.HasPrefix(img.ID, "sha256:") {
 			t.Errorf("AC1: the record's %s entry is %+v", app, img)
 		}
 		if got := fileSHA256(t, archive); got != img.SHA256 {
@@ -398,7 +398,7 @@ func TestSto_e93d01dbAC1AC4BuildAndPublishTheReleaseAtACommit(t *testing.T) {
 		filepath.Join(x.dir, "assets", "satelle-linux-amd64"),
 		filepath.Join(x.dir, "images", record.Images[0].Archive),
 		filepath.Join(x.dir, "images", record.Images[1].Archive),
-		filepath.Join(x.dir, "images", "satelle-2-release.json"),
+		filepath.Join(x.dir, "images", "release.json"),
 	} {
 		if !strings.Contains(got[0], want) {
 			t.Errorf("AC1: the release does not attach %s: %s", want, got[0])
@@ -448,7 +448,7 @@ func scannedForFly(rel string) bool {
 	switch {
 	case strings.HasSuffix(rel, "_test.go"), strings.HasSuffix(rel, ".md"):
 		return false
-	case strings.HasPrefix(rel, "policy/packs/"):
+	case strings.HasPrefix(rel, "policy/packs/"), strings.HasPrefix(rel, "integration/testdata/satelle-2-infra/"):
 		return false
 	}
 	return true
