@@ -391,7 +391,7 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	var before []byte
 	var whole, core []byte
 	if incremental {
-		before, core = zeroAndCore(s, headerMembers(s))
+		before, core = zeroAndCore(s, heldMembers(s))
 		if auditTouched {
 			whole = sealedBytes(s)
 		}
@@ -482,6 +482,9 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 		return nil, err
 	}
 	s.Manifest, s.Integrity, s.Seal, s.upgraded, s.marked = next.Manifest, next.Integrity, next.Seal, false, nil
+	if v := next.vouch; v != nil && v.members != nil {
+		s.sums = &headerSums{integrity: next.Integrity, of: v.sums, members: v.members}
+	}
 	keep = true
 	notifyCommit(store)
 	if f.OnCommit != nil {
@@ -507,7 +510,10 @@ func sealedWhole(s *State, events []Event, before []byte) (*State, error) {
 }
 
 func sealedChange(s *State, events []Event, before, core []byte) (*State, error) {
-	ms := headerMembers(s)
+	ms, row, err := headerAndRow(s)
+	if err != nil {
+		return nil, err
+	}
 	header, nowCore := encodeObject(ms), coreOf(s, ms)
 	if !bytes.Equal(nowCore, core) {
 		return sealedWhole(s, events, nil)
@@ -526,8 +532,37 @@ func sealedChange(s *State, events []Event, before, core []byte) (*State, error)
 	next.Events = nil
 	next.Integrity, s.manifestIDs = sealSorted(HeadOf(s.Events).Hash, header, s.Manifest, s.manifestIDs)
 	next.manifestIDs = s.manifestIDs
-	next.vouch = &vouch{touched: touched, integrity: next.Integrity, header: header, sums: memberSums(ms)}
+	next.vouch = &vouch{touched: touched, integrity: next.Integrity, header: header, sums: memberSums(ms), members: ms, row: sealedRow(row, next.Integrity)}
 	return &next, nil
+}
+
+func headerAndRow(s *State) ([]member, []member, error) {
+	if len(s.unknown) > 0 || s.Integrity == "" {
+		return headerMembers(s), nil, nil
+	}
+	b, err := headerRow(s)
+	if err != nil {
+		return nil, nil, err
+	}
+	row, err := ownedMembers(b)
+	if err != nil {
+		return nil, nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(row), func(m member) bool { return slices.Contains(unsealedMembers, m.name) }), row, nil
+}
+
+func sealedRow(row []member, integrity string) []byte {
+	i := slices.IndexFunc(row, func(m member) bool { return m.name == "Integrity" })
+	if i < 0 || integrity == "" {
+		return nil
+	}
+	v, err := json.Marshal(integrity)
+	if err != nil {
+		return nil
+	}
+	out := slices.Clone(row)
+	out[i].value = v
+	return encodeObject(out)
 }
 
 var auditTouched bool

@@ -135,3 +135,51 @@ func TestAC4TheWholeStateAuditChecksWhatEncodeCommitChecksWithoutWritingTheState
 		t.Fatalf("AC4: a header the seal does not cover: audit %v, encode %v", err, encodeErr)
 	}
 }
+
+func TestAC4TheSealedRowAndTheMembersAHeadDecodesMatchTheWholeEncodingAndDecoding(t *testing.T) {
+	s, _ := sealFixture()
+	s.Manifest = ManifestOf(s.Items)
+	s.Integrity = "sha256:" + string(bytes.Repeat([]byte("cd"), 32))
+	s.Accepted = map[string]Acceptance{"load@a.md:1": {}}
+	s.DriverLease = &DriverLease{Epoch: 3, Holder: "driver", Host: "host-a", Since: 10, Until: 20}
+	ms, row, err := headerAndRow(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := headerJSON(s); !bytes.Equal(encodeObject(ms), want) {
+		t.Fatalf("AC4: header\n%s\nwant\n%s", encodeObject(ms), want)
+	}
+	next := *s
+	next.Integrity = "sha256:" + string(bytes.Repeat([]byte("ef"), 32))
+	want, err := headerRow(&next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sealedRow(row, next.Integrity); !bytes.Equal(got, want) {
+		t.Fatalf("AC4: sealed row\n%s\nwant\n%s", got, want)
+	}
+	var prev State
+	if err := prev.decode(encodeObject(ms)); err != nil {
+		t.Fatal(err)
+	}
+	prev.Integrity = s.Integrity
+	prev.sums = &headerSums{integrity: s.Integrity, members: ms}
+	moved := *s
+	moved.Sequence++
+	moved.Accepted = map[string]Acceptance{"load@a.md:1": {}, "load@b.md:2": {}}
+	moved.DriverLease = &DriverLease{Epoch: 4, Holder: "driver", Host: "host-b", Since: 20, Until: 30}
+	movedMs := headerMembers(&moved)
+	var got, whole State
+	if err := got.decodeHeader(&prev, &vouch{header: encodeObject(movedMs), members: movedMs}); err != nil {
+		t.Fatal(err)
+	}
+	if err := whole.decode(encodeObject(movedMs)); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := headerJSON(&got), headerJSON(&whole); !bytes.Equal(a, b) {
+		t.Fatalf("AC4: the header decoded by member\n%s\nwant\n%s", a, b)
+	}
+	if len(got.Accepted) != 2 || got.DriverLease.Epoch != 4 {
+		t.Fatalf("AC4: the members decoded by member differ: %+v", got)
+	}
+}

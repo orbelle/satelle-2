@@ -61,12 +61,15 @@ func EncodeRows(expected Head, events []Event, state *State) (*Rows, error) {
 	if len(state.Manifest) != len(state.Items) {
 		return nil, fail(errors.New("the manifest does not list exactly the state's items"))
 	}
-	header, sealed, err := headerRowAndSealed(state)
-	if err != nil {
-		return nil, err
-	}
-	if state.Integrity != state.vouch.integrity || !bytes.Equal(sealed, state.vouch.header) {
-		return nil, fail(errors.New("the header or manifest does not match the seal"))
+	header := state.vouch.row
+	if header == nil || state.Integrity != state.vouch.integrity {
+		var sealed []byte
+		if header, sealed, err = headerRowAndSealed(state); err != nil {
+			return nil, err
+		}
+		if state.Integrity != state.vouch.integrity || !bytes.Equal(sealed, state.vouch.header) {
+			return nil, fail(errors.New("the header or manifest does not match the seal"))
+		}
 	}
 	rows := make([]ItemRow, 0, len(state.vouch.touched))
 	for _, id := range state.vouch.touched {
@@ -220,7 +223,7 @@ func headerRowAndSealed(s *State) (row, sealed []byte, err error) {
 	if len(s.unknown) > 0 {
 		return row, headerJSON(s), nil
 	}
-	ms, err := objectMembers(row)
+	ms, err := ownedMembers(row)
 	if err != nil {
 		return nil, nil, err
 	}

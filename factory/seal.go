@@ -138,7 +138,7 @@ func headerMembers(s *State) []member {
 	if err != nil {
 		panic(err)
 	}
-	ms, err := objectMembers(b)
+	ms, err := ownedMembers(b)
 	if err != nil {
 		panic(err)
 	}
@@ -224,6 +224,8 @@ type vouch struct {
 	integrity string
 	header    []byte // the header the seal was computed over
 	sums      map[string]string
+	members   []member
+	row       []byte
 }
 
 func checkVouched(s *State) error {
@@ -417,7 +419,7 @@ func encodeChecked(s *State, head string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	ms, err := objectMembers(b)
+	ms, err := ownedMembers(b)
 	if err != nil {
 		return nil, err
 	}
