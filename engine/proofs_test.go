@@ -93,7 +93,14 @@ func TestAnItemIsMovedToTheAppliedWorkflowWhereItsOwnHasNoStop(t *testing.T) {
 
 func deliver(t *testing.T, w *world) {
 	w.create("sto_1", Created{Tags: []string{"risk:high"}})
-	w.exits("vet", 1)
+	w.write("sto_1", "change.txt", "TODO\n")
+}
+
+func releaseOneSentBack(t *testing.T, w *world) {
+	for _, id := range []string{"sto_1", "sto_2"} {
+		w.create(id, Created{})
+	}
+	w.write("sto_2", "change.txt", "integration-fault\n")
 }
 
 func finishDelivery(w *world) error {
@@ -105,27 +112,69 @@ func finishDelivery(w *world) error {
 			return err
 		}
 		_, state := w.fold()
-		it := state.Items["sto_1"]
-		if it.Ended {
-			return nil
-		}
-		if open, ok := it.Open["owner#0"]; ok {
-			if err := w.book.Finish(open.Answer(Passed, "yes"), owner); err != nil {
-				return err
+		live := false
+		for _, id := range state.Order {
+			it := state.Items[id]
+			live = live || !it.Ended
+			if open, ok := it.Open["owner#0"]; ok {
+				if err := w.book.Finish(open.Answer(Passed, "yes"), owner); err != nil {
+					return err
+				}
 			}
+		}
+		if !live {
+			return nil
 		}
 		w.pass(15 * time.Minute)
 	}
 	return errors.New("it never ended")
 }
 
-func TestTheLoopReachesTheSameEndWhereverItIsKilled(t *testing.T) {
+func (w *world) paths() []string {
+	_, state := w.fold()
+	var stories, tasks []string
+	for _, id := range state.Order {
+		if state.Items[id].Queue == "" {
+			stories = append(stories, id+" "+w.path(id))
+		} else {
+			tasks = append(tasks, w.path(id))
+		}
+	}
+	return append(stories, tasks...)
+}
+
+func (w *world) repeats() {
+	w.t.Helper()
+	finished := map[string]bool{}
+	for _, e := range w.store.events {
+		switch e.Operation {
+		case OpStarted:
+			w.must(with(e, func(a Action) {
+				if finished[spot(e.Subject, a.Visit, a.Gate, a.Part, a.Revision.ID)] {
+					w.t.Errorf("event %d repeats finished work: %s", e.Sequence, e.Evidence)
+				}
+			}))
+		case OpFinished:
+			w.must(with(e, func(r Result) { finished[spot(e.Subject, r.Visit, r.Gate, r.Part, r.Revision)] = true }))
+		}
+	}
+}
+
+func spot(item string, visit int, gate string, part int, revision string) string {
+	if gate == "" {
+		revision = ""
+	}
+	return fmt.Sprintf("%s %d %s#%d %s", item, visit, gate, part, revision)
+}
+
+func killedAfterEveryEvent(t *testing.T, begin func(*testing.T, *world), deployed ...string) {
 	t.Parallel()
 	whole := newWorld(t, loaded(t, factoryDir))
-	deliver(t, whole)
+	begin(t, whole)
 	first := len(whole.store.events)
 	whole.must(finishDelivery(whole))
-	want, last := whole.path("sto_1"), len(whole.store.events)
+	whole.repeats()
+	want, last := whole.paths(), len(whole.store.events)
 	if last-first < 40 {
 		t.Fatalf("only %d events to be killed after", last-first)
 	}
@@ -133,7 +182,7 @@ func TestTheLoopReachesTheSameEndWhereverItIsKilled(t *testing.T) {
 		t.Run(strconv.Itoa(at), func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t, loaded(t, factoryDir))
-			deliver(t, w)
+			begin(t, w)
 			w.store.dies = at
 			if err := finishDelivery(w); !errors.Is(err, errKilled) {
 				t.Fatalf("it was not killed: %v", err)
@@ -142,41 +191,27 @@ func TestTheLoopReachesTheSameEndWhereverItIsKilled(t *testing.T) {
 				t.Fatalf("killed at %d events, want %d", len(w.store.events), at)
 			}
 			w.store.dies = 0
-			if err := os.RemoveAll(filepath.Join(w.dir, "exits", "lock")); err != nil {
-				t.Fatal(err)
-			}
 			w.open("host-1")
 			w.must(finishDelivery(w))
-			if got := w.path("sto_1"); w.item("sto_1").Step != "done" || !same(got, want) {
-				t.Fatalf("went\n%s\nwant\n%s", got, want)
+			if got := w.paths(); !slices.Equal(got, want) {
+				t.Fatalf("went\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 			}
-			if !strings.Contains(w.state("deployed"), "the change of sto_1") {
-				t.Fatal("it was not released")
-			}
-			finished := map[string]bool{}
-			for _, e := range w.store.events {
-				if e.Operation == OpStarted {
-					w.must(with(e, func(a Action) {
-						if a.Item = e.Subject; finished[spot(a.Item, a.Visit, a.Gate, a.Revision.ID)] {
-							t.Errorf("event %d repeats finished work: %s", e.Sequence, e.Evidence)
-						}
-					}))
-				}
-				if e.Operation == OpFinished {
-					w.must(with(e, func(r Result) { finished[spot(e.Subject, r.Visit, r.Gate, r.Revision)] = true }))
+			for _, text := range deployed {
+				if !strings.Contains(w.state("deployed"), text) {
+					t.Fatalf("%q was not released", text)
 				}
 			}
+			w.repeats()
 		})
 	}
 }
 
-func spot(item string, visit int, gate, revision string) string {
-	return fmt.Sprint(item, visit, gate, revision)
+func TestTheLoopReachesTheSameEndWhereverItIsKilled(t *testing.T) {
+	killedAfterEveryEvent(t, deliver, "the change of sto_1")
 }
 
-func same(a, b string) bool {
-	trim := func(s string) string { return strings.ReplaceAll(s, "code fail code", "code") }
-	return trim(a) == trim(b)
+func TestAReleaseThatSendsAStoryBackReachesTheSameEndWhereverItIsKilled(t *testing.T) {
+	killedAfterEveryEvent(t, releaseOneSentBack, "the change of sto_2")
 }
 
 func TestAWorkerThatStopsLosesOnlyWhatItHeld(t *testing.T) {
@@ -609,6 +644,7 @@ func declared(t *testing.T) map[string]string {
 	for _, g := range set.Groups {
 		add("group", g.Name)
 	}
+	delete(names, "orchestrator")
 	return names
 }
 

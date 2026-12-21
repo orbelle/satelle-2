@@ -107,6 +107,7 @@ type Item struct {
 	Sessions []string
 	Families []string
 
+	Counted bool
 	Stay    string
 	Queue   string
 	Task    string
@@ -247,17 +248,16 @@ func (f *folder) fold(e ledger.Event) error {
 	if it == nil {
 		return fmt.Errorf("there is no item %s", e.Subject)
 	}
-	it.Since = at
 	switch e.Operation {
 	case OpDescribed:
 		return with(e, func(v Created) {
 			it.Category, it.Tags = v.Category, v.Tags
-			it.changed(at)
+			it.Stay = ""
 		})
 	case OpRevised:
-		return with(e, func(v Revision) { it.revise(v, at) })
+		return with(e, func(v Revision) { it.revise(v, e.Sequence, at) })
 	case OpFinished:
-		return with(e, func(v Result) { f.finished(it, at, v) })
+		return with(e, func(v Result) { f.finished(it, e.Sequence, at, v) })
 	}
 	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted}, e.Operation) {
 		return errors.New("this version does not know the operation")
@@ -275,6 +275,7 @@ func (f *folder) fold(e ledger.Event) error {
 		case OpLapsed:
 			maps.DeleteFunc(it.Open, func(_ string, a Attempt) bool { return a.Worker == v.Worker })
 		case OpSkipped:
+			it.judged(at)
 			it.Results[k] = Outcome{Verdict: Skipped, Rule: v.Rule, Revision: it.Revision, Version: it.Version, Seq: v.seq}
 		case OpRequested:
 			it.Request = &v
@@ -284,12 +285,15 @@ func (f *folder) fold(e ledger.Event) error {
 			f.moved(it, at, v)
 		case OpStayed:
 			it.Stay = v.Reason
-			if v.Cause == CauseFail {
+			if v.Cause == CauseFail && !it.Counted {
 				it.Failures[it.Step]++
+				it.Counted = true
 			}
 		case OpAdopted:
-			f.leave(it)
-			it.Version, it.Failures = v.Onto, map[string]int{}
+			f.leave(it, at)
+			it.Version = v.Onto
+			delete(it.Failures, v.Step)
+			delete(it.Failures, v.To)
 			it.enter(v.To, v.seq, at)
 		}
 	})
@@ -297,7 +301,7 @@ func (f *folder) fold(e ledger.Event) error {
 
 func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it := &Item{ID: e.Subject, Workflow: v.Workflow, Version: v.Version, Category: v.Category, Tags: v.Tags,
-		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries, Since: at,
+		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries,
 		Tries: map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}}
 	it.enter(e.Station, e.Sequence, at)
 	f.state.Items[it.ID] = it
@@ -314,40 +318,49 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Visit++
 	it.EnteredBy = seq
 	it.Entered = at
+	it.Since = at
 	it.Began = time.Time{}
 	it.Open = map[string]Attempt{}
 	it.Work = nil
 	it.Queued = nil
 	it.Request = nil
 	it.Stay = ""
+	it.Counted = false
+}
+
+func (it *Item) judged(at time.Time) {
+	if it.Request == nil {
+		it.Since = at
+	}
 }
 
 func (it *Item) held(worker string) bool {
 	return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), func(a Attempt) bool { return worker != "" && a.Worker == worker })
 }
 
-func (it *Item) changed(at time.Time) {
+func (it *Item) changed(seq uint64, at time.Time) {
 	if it.Stay == "" {
 		return
 	}
 	work := it.Work
-	it.enter(it.Step, it.EnteredBy, at)
+	it.enter(it.Step, seq, at)
 	if work != nil && work.Verdict == Passed {
 		it.Work = work
 	}
 }
 
-func (it *Item) revise(r Revision, at time.Time) {
+func (it *Item) revise(r Revision, seq uint64, at time.Time) {
 	same := r.ID == it.Revision.ID
 	it.Revision = r
 	if same {
 		return
 	}
 	maps.DeleteFunc(it.Open, func(k string, _ Attempt) bool { return k != "" })
-	it.changed(at)
+	it.Since = at
+	it.changed(seq, at)
 }
 
-func (f *folder) finished(it *Item, at time.Time, v Result) {
+func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 	k := key(v.Gate, v.Part)
 	open := it.Open[k]
 	if v.Session != "" && v.Gate == "" && !slices.Contains(it.Sessions, v.Session) {
@@ -359,6 +372,7 @@ func (f *folder) finished(it *Item, at time.Time, v Result) {
 		return
 	}
 	delete(it.Open, k)
+	it.judged(at)
 	if v.Gate != "" {
 		it.Results[k] = Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq}
 		return
@@ -367,7 +381,7 @@ func (f *folder) finished(it *Item, at time.Time, v Result) {
 		if v.After.ID != it.Revision.ID && v.Family != "" && !slices.Contains(it.Families, v.Family) {
 			it.Families = append(it.Families, v.Family)
 		}
-		it.revise(*v.After, at)
+		it.revise(*v.After, seq, at)
 	}
 	it.Work = &Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq}
 	for _, b := range v.Back {
@@ -388,9 +402,9 @@ func (f *folder) release(task *Item, id string, v Verdict, reason string, at tim
 	task.Carries = slices.Delete(slices.Clone(task.Carries), i, i+1)
 }
 
-func (f *folder) leave(it *Item) {
+func (f *folder) leave(it *Item, at time.Time) {
 	if task := f.state.Items[it.Task]; task != nil {
-		f.release(task, it.ID, "", "", it.Since)
+		f.release(task, it.ID, "", "", at)
 	}
 }
 
@@ -399,10 +413,15 @@ func (f *folder) step(it *Item) Step {
 }
 
 func (f *folder) moved(it *Item, at time.Time, v Action) {
-	f.leave(it)
+	f.leave(it, at)
 	was := f.step(it)
-	if v.Cause == CauseFail || v.Cause == CauseHold {
-		it.Failures[v.Step]++
+	switch v.Cause {
+	case CauseFail, CauseHold:
+		if !it.Counted {
+			it.Failures[v.Step]++
+		}
+	case CausePass:
+		delete(it.Failures, v.Step)
 	}
 	if was.Park && len(v.Evidence) == 0 {
 		v.Evidence = it.Last.Evidence
@@ -414,7 +433,9 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 		it.Prior = v.Step
 	}
 	if was.Park && !now.Park {
-		it.Prior, it.Failures = "", map[string]int{}
+		delete(it.Failures, it.Prior)
+		delete(it.Failures, v.To)
+		it.Prior = ""
 	}
 	it.Ended = now.End
 	if !it.Ended {

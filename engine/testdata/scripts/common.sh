@@ -1,13 +1,12 @@
-name=$(basename "$0")
+name=${0##*/}
 echo "$SATELLE_ITEM" >> "$WORLD/ran/$name"
-until mkdir "$WORLD/exits/lock" 2>/dev/null; do sleep 0.01; done
 code=0
-if [ -s "$WORLD/exits/$name" ]; then
-	read -r code < "$WORLD/exits/$name"
-	sed 1d "$WORLD/exits/$name" > "$WORLD/exits/$name.next"
-	mv "$WORLD/exits/$name.next" "$WORLD/exits/$name"
-fi
-rmdir "$WORLD/exits/lock"
+for told in "$WORLD/exits/$name".*; do
+	if [ -e "$told" ] && mv "$told" "$WORLD/exits/taken.$$" 2>/dev/null; then
+		read -r code < "$WORLD/exits/taken.$$"
+		break
+	fi
+done
 if [ "$code" != 0 ]; then
 	echo "$name was told to exit $code"
 	exit "$code"

@@ -138,8 +138,8 @@ func (c *checker) gate(name string, g Gate) {
 
 func (c *checker) queue(name string, q Queue) {
 	at := "queue " + name
-	if q.Start == "" {
-		c.faults.add("%s: it does not say how it starts", at)
+	if !slices.Contains([]string{"auto", "orchestrator", "person"}, q.Start) {
+		c.faults.add("%s: start is %q, not auto, orchestrator or person", at, q.Start)
 	}
 	if min(q.Min, q.Max, q.AtOnce) < 0 || q.Max != 0 && q.Min > q.Max {
 		c.faults.add("%s: with its min, max and at_once it would never start", at)

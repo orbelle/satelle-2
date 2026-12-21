@@ -198,23 +198,32 @@ func (l *Loop) live(want func(*Item) bool) (ids []string) {
 }
 
 func (s *session) observe(ctx context.Context) error {
-	known := map[string]Revision{}
 	for _, id := range s.live(func(it *Item) bool {
 		_, working := it.Open[""]
-		known[it.ID] = it.Revision
 		return !working && !it.Ended
 	}) {
+		unmoved := s.mark(id)
 		r, err := s.Revisions.Revision(ctx, id)
 		if err != nil {
 			err = refuse("the revision of %s cannot be read: %v", id, err)
-		} else if !r.equal(known[id]) {
-			err = s.Book.Revise(id, r, s.By)
+		} else if len(s.live(func(it *Item) bool { return it.ID == id && it.Revision.equal(r) })) == 0 {
+			err = s.Book.revise(id, r, s.By, unmoved)
 		}
 		if err := s.told(err); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (l *Loop) mark(id string) (unmoved func(*Item) bool) {
+	var revision Revision
+	var tries int
+	l.Book.View(func(_ Applied, state State) {
+		revision = state.Items[id].Revision
+		tries = state.Items[id].Tries[""]
+	})
+	return func(it *Item) bool { return it.Revision.equal(revision) && it.Tries[""] == tries }
 }
 
 func (s *session) round(ctx context.Context) (bool, error) {
@@ -295,16 +304,18 @@ func (s *session) finish(ctx context.Context, d job) error {
 	if a.Kind == KindCheck && d.report.Verdict == Cannot {
 		return nil
 	}
+	unmoved := s.mark(a.Item)
 	now, err := s.Revisions.Revision(ctx, a.Item)
 	if err != nil {
-		d.report = Report{Verdict: Cannot, Reason: "the revision cannot be read: " + err.Error(), Session: d.report.Session}
+		d.report.Verdict = Cannot
+		d.report.Reason = "the revision cannot be read: " + err.Error()
 	}
 	r := a.result(d.report)
 	if err == nil && a.Gate == "" {
 		r.After = &now
 	}
 	if err == nil && a.Gate != "" && now.ID != a.Revision.ID {
-		err = s.Book.Revise(a.Item, now, s.By)
+		err = s.Book.revise(a.Item, now, s.By, unmoved)
 	} else {
 		err = s.Book.Finish(r, s.By)
 	}

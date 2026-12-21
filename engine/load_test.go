@@ -124,7 +124,8 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 		{"factory.toml", `met_by = ["done"]`, `met_by = ["code"]`, "not an end of any workflow"},
 		{"factory.toml", `default = "delivery"`, `default = "none"`, `names workflow "none"`},
 		{"factory.toml", `steps = ["code"`, `steps = ["cod"`, `names step "cod"`},
-		{"factory.toml", "start = \"auto\"\n", "", "does not say how it starts"},
+		{"factory.toml", "start = \"auto\"\n", "", `start is "", not auto, orchestrator or person`},
+		{"factory.toml", `start = "auto"`, `start = "orchestrater"`, `start is "orchestrater", not auto, orchestrator or person`},
 	} {
 		_, err := Check(loaded(t, edited(t, c.file, c.old, c.new)))
 		if err == nil || !strings.Contains(err.Error(), c.want) {

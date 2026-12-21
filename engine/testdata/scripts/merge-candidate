@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-. "$(dirname "$0")/common.sh"
+. "${0%/*}/common.sh"
 : > candidate.next
 for item in $SATELLE_CARRIES; do
 	echo "== $item" >> candidate.next

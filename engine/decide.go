@@ -71,12 +71,8 @@ func (a Action) begins() bool {
 }
 
 func Decide(applied Applied, state State, now time.Time) []Action {
-	d := decider{applied, state, now}
-	var due []Action
-	for _, id := range state.Order {
-		due = append(due, d.item(state.Items[id])...)
-	}
-	return append(due, d.queues()...)
+	items, queues := decider{applied, state, now}.due()
+	return append(items, queues...)
 }
 
 type decider struct {
@@ -117,43 +113,52 @@ func (d decider) item(it *Item) []Action {
 	if rule := v.unmet(v.step.When); rule != "" && it.Began.IsZero() && it.Task == "" {
 		return v.move(v.step.Pass, CauseSkip, "the step is skipped, "+rule, rule, nil)
 	}
-	began := it.Began
-	if began.IsZero() && !v.step.works() && (v.step.Queue != "" || len(v.step.Gates) == 0) {
-		began = it.Entered
-	}
-	if !began.IsZero() && v.over(v.step.Limit, began) {
-		return v.settle(Cannot, []string{fmt.Sprintf("the limit of %s at this step ran out", v.step.Limit)}, nil)
-	}
 	if it.Task != "" {
 		return v.wait("carried by %s", it.Task)
 	}
-	if q := it.Queued; q != nil && q.Revision.ID == it.Revision.ID {
-		return v.settle(q.Verdict, []string{q.Reason}, nil)
+	began := it.Began
+	if began.IsZero() && !v.step.works() && len(v.step.Gates) == 0 {
+		began = it.Entered
+	}
+	if v.step.Queue == "" && !began.IsZero() && v.over(v.step.Limit, began) {
+		return v.ranOut()
+	}
+	returned := it.Queued != nil && it.Queued.Revision.ID == it.Revision.ID
+	if returned && it.Queued.Verdict != Passed {
+		return v.settle(it.Queued.Verdict, []string{it.Queued.Reason}, nil)
 	}
 	if open, ok := it.Open[""]; ok {
 		return v.wait("the step's work is under way, attempt %d", open.Attempt)
 	}
-	if it.Work == nil {
-		needs := [][]string{}
-		for _, g := range v.step.Needs {
-			needs = append(needs, []string{g})
-		}
-		if verdict, reasons, due := v.judge(needs, it.EnteredBy, false); verdict != Passed {
-			return v.settle(verdict, reasons, due)
-		}
-		if v.step.works() {
-			return []Action{v.do()}
-		}
-	} else if it.Work.Verdict != Passed {
+	if it.Work != nil && it.Work.Verdict != Passed {
 		return v.settle(it.Work.Verdict, []string{it.Work.Reason}, nil)
 	}
-	verdict, reasons, due := v.judge(v.step.Gates, it.EnteredBy, false)
-	if verdict == Passed && v.step.Queue != "" {
-		due = v.wait("waits in queue %s", v.step.Queue)
-		due[0].Queue = v.step.Queue
-		return due
+	needs := [][]string{}
+	for _, g := range v.step.Needs {
+		needs = append(needs, []string{g})
 	}
-	return v.settle(verdict, reasons, due)
+	if verdict, reasons, due := v.judge(needs, it.EnteredBy, false); verdict != Passed {
+		return v.settle(verdict, reasons, due)
+	}
+	if v.step.works() && it.Work == nil {
+		return []Action{v.do()}
+	}
+	verdict, reasons, due := v.judge(v.step.Gates, it.EnteredBy, false)
+	switch {
+	case verdict != Passed || v.step.Queue == "":
+		return v.settle(verdict, reasons, due)
+	case returned:
+		return v.settle(Passed, []string{it.Queued.Reason}, nil)
+	case v.over(v.step.Limit, it.Since):
+		return v.ranOut()
+	}
+	due = v.wait("waits in queue %s", v.step.Queue)
+	due[0].Queue = v.step.Queue
+	return due
+}
+
+func (v view) ranOut() []Action {
+	return v.settle(Cannot, []string{fmt.Sprintf("the limit of %s at this step ran out", v.step.Limit)}, nil)
 }
 
 func (v view) unmet(w When) string { return w.unmet(v.it.Category, v.it.Tags, v.it.Revision.Paths) }
@@ -209,7 +214,10 @@ func (v view) settle(verdict Verdict, reasons []string, due []Action) []Action {
 	case Cannot:
 		to, cause = cmp.Or(v.step.Stuck, v.flow.Stuck), CauseStuck
 	case Failed:
-		n := v.it.Failures[v.it.Step] + 1
+		n := v.it.Failures[v.it.Step]
+		if !v.it.Counted {
+			n++
+		}
 		if h := v.step.Hold; h != nil && n >= h.Rounds {
 			to, cause, reason = h.To, CauseHold, fmt.Sprintf("failure %d of the %d that hold allows: %s", n, h.Rounds, reason)
 		}
@@ -426,11 +434,13 @@ func (v view) depends() string {
 	return ""
 }
 
-func (d decider) queues() (due []Action) {
+func (d decider) due() (items, queues []Action) {
 	waiting := map[string][]*Item{}
 	for _, id := range d.state.Order {
 		it := d.state.Items[id]
-		if next := d.item(it); len(next) == 1 && next[0].Queue != "" {
+		next := d.item(it)
+		items = append(items, next...)
+		if len(next) == 1 && next[0].Queue != "" {
 			waiting[next[0].Queue] = append(waiting[next[0].Queue], it)
 		}
 	}
@@ -440,9 +450,9 @@ func (d decider) queues() (due []Action) {
 		if _, ok := d.applied.set(version).Queues[name]; !ok {
 			version = waiting[name][0].Version
 		}
-		due = append(due, d.queue(name, version, waiting[name]))
+		queues = append(queues, d.queue(name, version, waiting[name]))
 	}
-	return due
+	return items, queues
 }
 
 func (d decider) queue(name, version string, waiting []*Item) Action {

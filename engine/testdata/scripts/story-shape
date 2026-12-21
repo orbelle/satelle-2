@@ -1,4 +1,4 @@
 #!/bin/sh
 set -eu
-. "$(dirname "$0")/common.sh"
+. "${0%/*}/common.sh"
 test -s story.txt || { echo "the story says nothing"; exit 1; }

@@ -29,6 +29,8 @@ type memory struct {
 	mu     sync.Mutex
 	events []ledger.Event
 	dies   int
+	races  int
+	calls  int
 }
 
 func (m *memory) Read(after uint64) ([]ledger.Event, error) {
@@ -42,6 +44,10 @@ func (m *memory) Append(events []ledger.Event) error {
 	defer m.mu.Unlock()
 	if m.dies != 0 && len(m.events) >= m.dies {
 		return errKilled
+	}
+	m.calls++
+	if m.races != 0 && m.calls%m.races == 0 {
+		m.events = ledger.Append(m.events, ledger.Event{Actor: "another", ActorKind: ledger.KindSatelle, Operation: "item.note"})
 	}
 	if events[0].Sequence != uint64(len(m.events))+1 {
 		return ErrMoved
@@ -86,8 +92,14 @@ func newWorld(t *testing.T, set *Set) *world {
 
 func (w *world) open(worker string) {
 	w.t.Helper()
-	var err error
-	if w.book, err = Open(w.store, worker, w.now); err != nil {
+	w.loop = w.another(worker)
+	w.book = w.loop.Book
+}
+
+func (w *world) another(worker string) *Loop {
+	w.t.Helper()
+	book, err := Open(w.store, worker, w.now)
+	if err != nil {
 		w.t.Fatal(err)
 	}
 	scripts, err := filepath.Abs("testdata/scripts")
@@ -95,7 +107,7 @@ func (w *world) open(worker string) {
 		w.t.Fatal(err)
 	}
 	commands := Commands{Scripts: func(string) string { return scripts }, Work: w.work, Env: []string{"WORLD=" + w.dir}}
-	w.loop = &Loop{Book: w.book, By: satelle, Worker: worker, Revisions: w, NewID: w.newID, Every: 5 * time.Millisecond,
+	return &Loop{Book: book, By: satelle, Worker: worker, Revisions: w, NewID: w.newID, Every: 5 * time.Millisecond,
 		Tell: func(s string) { w.mu.Lock(); w.told = append(w.told, s); w.mu.Unlock() },
 		Runners: map[Kind]Runner{KindCommand: commands, KindAsk: commands, KindCheck: commands,
 			KindAgent: fake(w.agent), KindCold: fake(w.cold)}}
@@ -202,12 +214,11 @@ func (w *world) write(id, name, text string) {
 
 func (w *world) exits(script string, codes ...int) {
 	w.t.Helper()
-	var b strings.Builder
-	for _, c := range codes {
-		fmt.Fprintln(&b, c)
-	}
-	if err := os.WriteFile(filepath.Join(w.dir, "exits", script), []byte(b.String()), 0o644); err != nil {
-		w.t.Fatal(err)
+	for i, code := range codes {
+		name := fmt.Sprintf("%s.%02d", script, i)
+		if err := os.WriteFile(filepath.Join(w.dir, "exits", name), fmt.Append(nil, code, "\n"), 0o644); err != nil {
+			w.t.Fatal(err)
+		}
 	}
 }
 

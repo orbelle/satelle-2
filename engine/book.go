@@ -166,9 +166,16 @@ func (b *Book) Describe(id, category string, tags []string, by Actor) error {
 }
 
 func (b *Book) Revise(id string, r Revision, by Actor) error {
+	return b.revise(id, r, by, func(*Item) bool { return true })
+}
+
+func (b *Book) revise(id string, r Revision, by Actor, unmoved func(*Item) bool) error {
 	return b.on(id, by, func(v view) (entry, error) {
 		if _, working := v.it.Open[""]; working {
 			return entry{}, refuse("%s is being worked on, so its revision is not settled", id)
+		}
+		if !unmoved(v.it) {
+			return entry{}, refuse("%s was worked on since revision %s was read", id, r.ID)
 		}
 		if v.it.Revision.equal(r) {
 			return entry{}, refuse("%s is already at revision %s", id, r.ID)
@@ -213,7 +220,7 @@ func (b *Book) start(a Action, by Actor) (entry, error) {
 	if a.Kind == KindOffer && !by.is(a.Person) && by.Kind != a.Person {
 		return entry{}, refuse("queue %s is started by %s, and %s is not one", a.Queue, a.Person, by.Name)
 	}
-	due := decider{b.f.applied, b.f.state, b.now()}.queues()
+	_, due := decider{b.f.applied, b.f.state, b.now()}.due()
 	if !slices.ContainsFunc(due, func(d Action) bool { return reflect.DeepEqual(d, a) }) {
 		return entry{}, refuse("queue %s has changed since this task was due", a.Queue)
 	}
@@ -255,6 +262,10 @@ func (b *Book) Finish(r Result, by Actor) error {
 			case g.OtherFamily && (r.Family == "" || slices.Contains(it.Families, r.Family)):
 				return entry{}, refuse("%s asks for another model family than %s", what, strings.Join(it.Families, ", "))
 			}
+		}
+		if r.Verdict != Passed && len(r.Back) != 0 {
+			r.Back = nil
+			r.Reason = strings.TrimPrefix(r.Reason+"; what it sent back is ignored, because it did not pass", "; ")
 		}
 		for _, back := range r.Back {
 			if r.Gate != "" || !slices.ContainsFunc(it.Carries, func(c Carried) bool { return c.Item == back.Item }) {
@@ -315,6 +326,17 @@ func (b *Book) Adopt(id, step, reason string, by Actor) error {
 	return b.on(id, by, func(v view) (entry, error) {
 		if v.step.Park {
 			return entry{}, refuse("%s is set aside at %s, and leaves it only by a route", id, v.it.Step)
+		}
+		if v.it.Request != nil {
+			return entry{}, refuse("a move of %s to %s is already being judged", id, v.it.Request.To)
+		}
+		if v.it.Version == v.applied.Current {
+			return entry{}, refuse("%s is already on the applied workflow", id)
+		}
+		for _, r := range v.flow.Routes {
+			if v.flow.covers(r, v.it.Step) && v.flow.Steps[r.To].Park && v.unmet(r.When) == "" {
+				return entry{}, refuse("the workflow of %s can stop it, by its route from %s to %s", id, v.it.Step, r.To)
+			}
 		}
 		to, onto, err := v.resume(v.it.Step, step)
 		if err != nil {

@@ -28,6 +28,7 @@ hold = { rounds = 3, to = "blocked" }
 gates = ["unit"]
 pass = "pr"
 fail = "code"
+hold = { rounds = 3, to = "blocked" }
 
 [steps.pr]
 command = "pr"
@@ -38,6 +39,7 @@ fail = "code"
 gates = ["review", "security", "owner"]
 pass = "approved"
 fail = "code"
+hold = { rounds = 3, to = "blocked" }
 
 [steps.approved]
 needs = ["unit", "review"]

@@ -1,4 +1,4 @@
 #!/bin/sh
 set -eu
-. "$(dirname "$0")/common.sh"
+. "${0%/*}/common.sh"
 echo "$SATELLE_REVISION" > "$WORLD/state/pr-$SATELLE_ITEM"
