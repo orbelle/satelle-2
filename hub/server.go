@@ -84,6 +84,7 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Satelle-Protocol", strconv.Itoa(proto))
 	rep := Reply{Protocol: proto, Commands: CommandSet}
 	var afterAnswer func()
+	var snapshot *factory.State
 	command, op, wrote, shed := false, "", false, false
 	respond := func(status int, message string) {
 		if command {
@@ -97,6 +98,11 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if snapshot != nil && status == 200 {
+			w.WriteHeader(status)
+			_ = writeSnapshot(w, rep, snapshot)
+			return
+		}
 		if afterAnswer == nil {
 			w.WriteHeader(status)
 			enc := json.NewEncoder(w)
@@ -197,8 +203,15 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(status, message)
 			return
 		}
-	case r.URL.Path == "/v1/snapshot" && r.Method == "GET":
-		rep.State = watch.snapshot(s, proto)
+	case r.URL.Path == SnapshotPath && r.Method == "GET":
+		release, ok := admitSnapshot()
+		if !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(int(SnapshotRetryAfter/time.Second)))
+			respond(503, ErrSnapshotsBusy.Error())
+			return
+		}
+		defer release()
+		snapshot = watch.snapshot(s, proto)
 	case strings.HasPrefix(r.URL.Path, ItemsPath) && r.Method == "GET":
 		if proto < 2 {
 			respond(400, fmt.Sprintf("GET %s needs protocol 2; this client speaks protocol %d", ItemsPath, proto))
