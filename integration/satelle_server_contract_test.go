@@ -76,7 +76,9 @@ func TestSatelleServerImageContract(t *testing.T) {
 		"\nUSER 10001:10001\n",
 		"\nEXPOSE 8080\n",
 		"\nENTRYPOINT [\"/satelle-server\", \"serve\"]\n",
-		`CMD ["--behind-proxy", "--addr", "private:8080", "--data", "/data"]`,
+		`CMD ["--behind-proxy", "--addr", "private:8080"]`,
+		"RUN mkdir -p /rootfs && mkdir -m 1777 /rootfs/tmp\n",
+		"COPY --from=build /rootfs/ /\n",
 		"\nARG COMMIT=\"\"\n",
 		serverBuildStep,
 	} {
@@ -87,6 +89,9 @@ func TestSatelleServerImageContract(t *testing.T) {
 	// The final stage is scratch: nothing after it is built FROM another image.
 	if i := strings.LastIndex(dockerfile, "\nFROM "); i < 0 || !strings.HasPrefix(dockerfile[i:], "\nFROM scratch\n") {
 		t.Error("AC7: the final stage of satelle-server.Dockerfile must be FROM scratch")
+	}
+	if strings.Contains(dockerfile, "--data") || strings.Contains(dockerfile, "VOLUME") {
+		t.Error("AC6: satelle-server.Dockerfile passes --data or declares a volume: satelle-server keeps no local data")
 	}
 	if strings.Contains(executableYAML(dockerfile), "satelle-hub") {
 		t.Error("AC7: satelle-server.Dockerfile must not build or stamp satelle-hub")

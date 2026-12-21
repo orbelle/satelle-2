@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -39,13 +41,21 @@ func readLedger(dir string) (*factory.State, string, error) {
 // applied policy's kinds/ declaration, or the minimal story file before any
 // policy declares one.
 func storyTemplate(args []string, g globals) error {
-	const use = "usage: satelle story template [KIND] (default kind story)"
-	if len(args) > 1 || len(args) == 1 && strings.HasPrefix(args[0], "-") {
-		return errors.New(use)
-	}
-	kind := factory.StoryKind
-	if len(args) == 1 {
-		kind = args[0]
+	const use = "usage: satelle story template [KIND] [--member M] (default kind story, member self)"
+	kind, member := factory.StoryKind, ""
+	kindGiven := false
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--member" && i+1 < len(args) && member == "":
+			member = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--member=") && member == "":
+			member = strings.TrimPrefix(a, "--member=")
+		case strings.HasPrefix(a, "-") || kindGiven:
+			return errors.New(use)
+		default:
+			kind, kindGiven = a, true
+		}
 	}
 	s, _, err := readLedger(g.dir)
 	if err != nil {
@@ -55,7 +65,12 @@ func storyTemplate(args []string, g globals) error {
 	if shape == nil && kind != factory.StoryKind {
 		return refused(fmt.Errorf("no applied policy declares kind %q in .satelle/kinds/ (declared: %s)", kind, strings.Join(s.Policy.ShapeKinds(), ", ")))
 	}
-	_, err = os.Stdout.Write(factory.StoryTemplate(kind, shape, policy))
+	if member != "" && s.Policy != nil {
+		if _, ok := s.Policy.Members[member]; !ok {
+			return refused(fmt.Errorf("member %q is not declared in the applied policy (members: %s)", member, strings.Join(slices.Sorted(maps.Keys(s.Policy.Members)), ", ")))
+		}
+	}
+	_, err = os.Stdout.Write(factory.MemberStoryTemplate(kind, shape, policy, cmp.Or(member, "self"), s.Policy.MemberServices(cmp.Or(member, "self"))))
 	return err
 }
 

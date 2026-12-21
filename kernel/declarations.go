@@ -108,6 +108,7 @@ func (p Process) declarations() Diagnostics {
 		out = append(out, diagnoseMemberNeeds(name, m)...)
 		out = append(out, diagnoseMemberOwns(name, m)...)
 		out = append(out, diagnoseMemberEnv(name, m)...)
+		out = append(out, diagnoseMemberServices(name, m)...)
 		if m.DefaultWorkflow == "" {
 			continue
 		}
