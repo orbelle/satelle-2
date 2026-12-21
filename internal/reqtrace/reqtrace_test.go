@@ -7,6 +7,13 @@ import (
 )
 
 func TestStepsAttributeToTheirRequestAC1(t *testing.T) {
+	work := make(chan struct{})
+	var other sync.WaitGroup
+	other.Go(func() {
+		<-work
+		Add(Commit, time.Hour)
+		Add(Postgres, time.Hour)
+	})
 	trace, end := Begin()
 	stop := Time(Load)
 	inner := Time(Load)
@@ -15,11 +22,7 @@ func TestStepsAttributeToTheirRequestAC1(t *testing.T) {
 	inner()
 	loaded := stop()
 	Add(Postgres, 5*time.Millisecond)
-	var other sync.WaitGroup
-	other.Go(func() {
-		Add(Commit, time.Hour)
-		Add(Postgres, time.Hour)
-	})
+	close(work)
 	other.Wait()
 	end()
 	Add(Postgres, time.Hour)
@@ -35,6 +38,36 @@ func TestStepsAttributeToTheirRequestAC1(t *testing.T) {
 	}
 	if got := trace.Spent(Commit); got != 0 {
 		t.Errorf("AC1: another goroutine's commit counted: %s", got)
+	}
+}
+
+func TestADetachedGoroutineARequestStartsCountsNothingToIt(t *testing.T) {
+	trace, end := Begin()
+	defer end()
+	var watcher sync.WaitGroup
+	watcher.Go(func() {
+		Detach()
+		Add(Postgres, time.Hour)
+		Time(Load)()
+	})
+	watcher.Wait()
+	if got := trace.Spent(Postgres) + trace.Spent(Load); got != 0 {
+		t.Errorf("a detached goroutine counted %s to the request that started it", got)
+	}
+}
+
+func TestTracesEndWithTheirRequestAndLeaveTheGoroutineUnlabelled(t *testing.T) {
+	first, end := Begin()
+	end()
+	second, end := Begin()
+	Add(Postgres, time.Millisecond)
+	end()
+	Add(Postgres, time.Hour)
+	if first.Spent(Postgres) != 0 || second.Spent(Postgres) != time.Millisecond {
+		t.Errorf("postgres %s then %s, want 0 then 1ms", first.Spent(Postgres), second.Spent(Postgres))
+	}
+	if profLabel() != nil {
+		t.Error("the goroutine keeps its request's label after the request ends")
 	}
 }
 

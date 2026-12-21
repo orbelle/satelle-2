@@ -61,7 +61,11 @@ func EncodeRows(expected Head, events []Event, state *State) (*Rows, error) {
 	if len(state.Manifest) != len(state.Items) {
 		return nil, fail(errors.New("the manifest does not list exactly the state's items"))
 	}
-	if state.Integrity != state.vouch.integrity || !bytes.Equal(headerJSON(state), state.vouch.header) {
+	header, sealed, err := headerRowAndSealed(state)
+	if err != nil {
+		return nil, err
+	}
+	if state.Integrity != state.vouch.integrity || !bytes.Equal(sealed, state.vouch.header) {
 		return nil, fail(errors.New("the header or manifest does not match the seal"))
 	}
 	rows := make([]ItemRow, 0, len(state.vouch.touched))
@@ -79,10 +83,6 @@ func EncodeRows(expected Head, events []Event, state *State) (*Rows, error) {
 			return nil, err
 		}
 		rows = append(rows, row)
-	}
-	header, err := headerRow(state)
-	if err != nil {
-		return nil, err
 	}
 	return &Rows{Header: header, Items: rows}, nil
 }
@@ -211,6 +211,20 @@ func headerRow(s *State) ([]byte, error) {
 		c.Items = map[string]*Item{}
 	}
 	return json.Marshal(&c)
+}
+
+func headerRowAndSealed(s *State) (row, sealed []byte, err error) {
+	if row, err = headerRow(s); err != nil {
+		return nil, nil, err
+	}
+	if len(s.unknown) > 0 {
+		return row, headerJSON(s), nil
+	}
+	ms, err := objectMembers(row)
+	if err != nil {
+		return nil, nil, err
+	}
+	return row, encodeObject(slices.DeleteFunc(ms, func(m member) bool { return slices.Contains(unsealedMembers, m.name) })), nil
 }
 
 // DecodeRows assembles a stored state from its header and every item row:

@@ -161,6 +161,7 @@ type State struct {
 	history     *headHistory
 	supersedes  supersessionScan
 	vouch       *vouch
+	sums        *headerSums
 	manifestIDs []string
 	marked      []string
 

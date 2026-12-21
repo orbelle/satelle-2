@@ -119,19 +119,19 @@ func (m Manifest) CheckStub(st Stub) error {
 
 var unsealedMembers = []string{"Items", "Events", "Integrity", "Manifest"}
 
+var coreUnheld = []string{"DriverLease", "Drivers"}
+
 func headerAt(s *State, seq uint64) []byte {
 	c := *s
 	c.Sequence = seq
 	return headerJSON(&c)
 }
 
-func coreHeader(s *State) []byte {
-	c := *s
-	c.Sequence, c.DriverLease, c.Drivers = 0, nil, nil
-	return headerJSON(&c)
+func headerJSON(s *State) []byte {
+	return encodeObject(headerMembers(s))
 }
 
-func headerJSON(s *State) []byte {
+func headerMembers(s *State) []member {
 	c := *s
 	c.Items, c.Events, c.Manifest, c.Integrity = nil, nil, nil, ""
 	b, err := json.Marshal(c)
@@ -142,7 +142,36 @@ func headerJSON(s *State) []byte {
 	if err != nil {
 		panic(err)
 	}
-	return encodeObject(slices.DeleteFunc(ms, func(m member) bool { return slices.Contains(unsealedMembers, m.name) }))
+	return slices.DeleteFunc(ms, func(m member) bool { return slices.Contains(unsealedMembers, m.name) })
+}
+
+func zeroAndCore(s *State, ms []member) (atZero, core []byte) {
+	zero := slices.Clone(ms)
+	for i := range zero {
+		if zero[i].name == "Sequence" {
+			zero[i].value = json.RawMessage("0")
+		}
+	}
+	return encodeObject(zero), coreOf(s, ms)
+}
+
+func coreOf(s *State, ms []member) []byte {
+	if len(s.unknown) > 0 {
+		c := *s
+		c.Sequence, c.DriverLease, c.Drivers = 0, nil, nil
+		return headerJSON(&c)
+	}
+	core := make([]member, 0, len(ms))
+	for _, m := range ms {
+		if slices.Contains(coreUnheld, m.name) {
+			continue
+		}
+		if m.name == "Sequence" {
+			m.value = json.RawMessage("0")
+		}
+		core = append(core, m)
+	}
+	return encodeObject(core)
 }
 
 // seal2 is "sha256:" + hex(sha256("seal 2\n" || head || "\n" || header ||
@@ -194,6 +223,7 @@ type vouch struct {
 	touched   []string
 	integrity string
 	header    []byte // the header the seal was computed over
+	sums      map[string]string
 }
 
 func checkVouched(s *State) error {
@@ -234,7 +264,8 @@ func (s *State) unchangedSince(head Head, before, core []byte) bool {
 			return false
 		}
 	}
-	return bytes.Equal(coreHeader(s), core) && bytes.Equal(headerAt(s, 0), before)
+	atZero, nowCore := zeroAndCore(s, headerMembers(s))
+	return bytes.Equal(nowCore, core) && bytes.Equal(atZero, before)
 }
 
 func (s *State) retouch(events []Event) (map[string]*Item, []string, bool) {
@@ -390,26 +421,12 @@ func encodeChecked(s *State, head string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	ids := slices.Sorted(maps.Keys(s.Items))
 	var items bytes.Buffer
 	items.WriteByte('{')
-	for i, id := range ids {
-		it := s.Items[id]
-		if it == nil || it.ID != id {
-			return nil, fmt.Errorf("item %s is not stored under its ID", id)
-		}
-		raw, err := it.storedJSON()
-		if err != nil {
-			return nil, err
-		}
-		sum := sha256.Sum256(raw)
-		e, listed := s.Manifest[id]
-		if !listed || e.Item != "sha256:"+hex.EncodeToString(sum[:]) || e.Stub != StubOf(it).Digest() {
-			return nil, &ItemMismatch{Item: id}
-		}
+	err = checkedItems(s, head, func(i int, id string, raw []byte) error {
 		key, err := json.Marshal(id)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if i > 0 {
 			items.WriteByte(',')
@@ -417,14 +434,12 @@ func encodeChecked(s *State, head string) ([]byte, error) {
 		items.Write(key)
 		items.WriteByte(':')
 		items.Write(raw)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	items.WriteByte('}')
-	if len(s.Manifest) != len(s.Items) {
-		return nil, errors.New("the manifest names items the state does not hold")
-	}
-	if s.Integrity != seal2(head, headerJSON(s), s.Manifest) {
-		return nil, errors.New("the header or manifest does not match the seal")
-	}
 	for i := range ms {
 		if ms[i].name == "Items" {
 			ms[i].value = items.Bytes()
@@ -432,4 +447,49 @@ func encodeChecked(s *State, head string) ([]byte, error) {
 		}
 	}
 	return nil, errors.New("the state has no items member")
+}
+
+func checkedItems(s *State, head string, each func(i int, id string, raw []byte) error) error {
+	ids := slices.Sorted(maps.Keys(s.Items))
+	for i, id := range ids {
+		it := s.Items[id]
+		if it == nil || it.ID != id {
+			return fmt.Errorf("item %s is not stored under its ID", id)
+		}
+		raw, err := it.storedJSON()
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(raw)
+		e, listed := s.Manifest[id]
+		if !listed || e.Item != "sha256:"+hex.EncodeToString(sum[:]) || e.Stub != StubOf(it).Digest() {
+			return &ItemMismatch{Item: id}
+		}
+		if each != nil {
+			if err := each(i, id, raw); err != nil {
+				return err
+			}
+		}
+	}
+	if len(s.Manifest) != len(s.Items) {
+		return errors.New("the manifest names items the state does not hold")
+	}
+	if s.Integrity != seal2(head, headerJSON(s), s.Manifest) {
+		return errors.New("the header or manifest does not match the seal")
+	}
+	return nil
+}
+
+func AuditCommit(expected Head, events []Event, state *State) error {
+	if state == nil || state.Seal != SealVersion || state.Integrity == "" {
+		return CheckCommit(expected, events, state)
+	}
+	head, err := checkChain(expected, events, state, state.vouch == nil)
+	if err != nil {
+		return err
+	}
+	if err := checkedItems(state, head.Hash, nil); err != nil {
+		return fmt.Errorf("commit: the state is not sealed to head %d: %w", head.Seq, err)
+	}
+	return nil
 }

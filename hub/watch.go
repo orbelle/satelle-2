@@ -75,15 +75,15 @@ const headMarks = 64
 
 func markOf(s *factory.State, keep map[string]bool, pinned []uint64) *headMark {
 	ids := slices.Sorted(maps.Keys(keep))
-	a, p := sha256.New(), sha256.New()
+	var active, pins []byte
 	for _, id := range ids {
-		a.Write([]byte(id + "\n"))
+		active = append(append(active, id...), '\n')
 	}
 	for _, seq := range pinned {
-		p.Write(strconv.AppendUint(nil, seq, 10))
-		p.Write([]byte("\n"))
+		pins = append(strconv.AppendUint(pins, seq, 10), '\n')
 	}
-	return &headMark{header: factory.HeaderDigests(s), active: hex.EncodeToString(a.Sum(nil)), pinned: hex.EncodeToString(p.Sum(nil))}
+	a, p := sha256.Sum256(active), sha256.Sum256(pins)
+	return &headMark{header: factory.HeaderDigests(s), active: hex.EncodeToString(a[:]), pinned: hex.EncodeToString(p[:])}
 }
 
 func (w *headWatch) mark(s *factory.State, d *derived) *headMark {
@@ -408,6 +408,7 @@ func (w *headWatch) Running() bool {
 }
 
 func (w *headWatch) run() {
+	reqtrace.Detach()
 	for {
 		w.mu.Lock()
 		changes, probe := w.changes, w.probe

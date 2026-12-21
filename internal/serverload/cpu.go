@@ -29,6 +29,8 @@ type CPUResult struct {
 	Run      time.Duration `json:"run_ns"`
 	Steady   time.Duration `json:"steady_cpu_ns"`
 	Share    float64       `json:"steady_share"`
+	Commands int           `json:"steady_commands"`
+	Took     time.Duration `json:"steady_command_mean_ns"`
 	Refused  int           `json:"refused"`
 	Burst    time.Duration `json:"burst_cpu_ns"`
 	Profiled bool          `json:"profiled"`
@@ -180,20 +182,43 @@ func MeasureCPU(ctx context.Context, dir, rev string, l Limits) (*CPUResult, str
 		return nil, s.Logs(), err
 	}
 	r := &CPUResult{Commit: cmp.Or(rev, "worktree")}
-	before, err := s.CPU(ctx)
+	var mu sync.Mutex
+	var start time.Time
+	var before, from time.Duration
+	var steadyErr error
+	samples, err := DriveSteady(ctx, s.URL, s.Tokens, lg.Stories, l, func(at time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		before, steadyErr = s.CPU(ctx)
+		start, from = time.Now(), at
+	})
 	if err != nil {
 		return nil, s.Logs(), err
 	}
-	start := time.Now()
-	if _, err := Drive(ctx, s.URL, s.Tokens, lg.Stories, l); err != nil {
-		return nil, s.Logs(), err
-	}
+	mu.Lock()
 	r.Run = time.Since(start)
 	after, err := s.CPU(ctx)
+	switch {
+	case steadyErr != nil:
+		err = steadyErr
+	case start.IsZero():
+		err = fmt.Errorf("the followers did not catch up within the %s run", l.Run)
+	}
+	mu.Unlock()
 	if err != nil {
 		return nil, s.Logs(), err
 	}
 	r.Steady, r.Share = after-before, float64(after-before)/float64(r.Run)
+	var took time.Duration
+	for _, x := range samples {
+		if x.Kind == KindCommand && x.Err == "" && x.At >= from {
+			r.Commands++
+			took += x.Took
+		}
+	}
+	if r.Commands > 0 {
+		r.Took = took / time.Duration(r.Commands)
+	}
 	if l.Refused == 0 {
 		return r, s.Logs(), nil
 	}

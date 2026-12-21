@@ -22,7 +22,7 @@ func TestAC2ARequestInFlightWhenTheRunEndsIsRecordedWithItsWholeTime(t *testing.
 			case <-time.After(stall):
 			}
 			return hub.Reply{}, fail
-		})
+		}, func() {})
 		cancel()
 		if len(rec.out) != 1 {
 			t.Fatalf("AC2 %s: %d samples, want the one in flight: %+v", name, len(rec.out), rec.out)

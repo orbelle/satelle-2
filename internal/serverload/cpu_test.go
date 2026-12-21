@@ -2,6 +2,7 @@ package serverload
 
 import (
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,7 +16,7 @@ func sixteenth() Limits {
 	l.CPUs = 1.0 / 16
 	l.Events, l.Stories, l.StateBytes, l.SeedBytes = 51_600, 854, 3<<20, 8<<20
 	l.Accepted, l.Pins = 200, 7_000
-	l.Run = 2 * time.Minute
+	l.Run = 3 * time.Minute
 	l.Refused = 200
 	return l
 }
@@ -23,18 +24,24 @@ func sixteenth() Limits {
 func TestAC4SteadyCPUUnderASixteenthIsAtMostHalfOfTheBaselinesAndARefusedBurstAddsNoSealTime(t *testing.T) {
 	was := sixteenth()
 	was.Fold, was.Refused = hub.FoldChanges, 0
-	old, logs, err := MeasureCPU(t.Context(), t.TempDir(), baseline, was)
-	if err != nil {
-		t.Fatalf("AC4: %s: %v\n%s", baseline, err, logs)
-	}
 	now := sixteenth()
 	now.Profile = true
-	head, logs, err := MeasureCPU(t.Context(), t.TempDir(), "", now)
-	if err != nil {
-		t.Fatalf("AC4: HEAD: %v\n%s", err, logs)
+	var old, head *CPUResult
+	var oldLogs, headLogs string
+	var oldErr, headErr error
+	var both sync.WaitGroup
+	both.Go(func() { old, oldLogs, oldErr = MeasureCPU(t.Context(), t.TempDir(), baseline, was) })
+	both.Go(func() { head, headLogs, headErr = MeasureCPU(t.Context(), t.TempDir(), "", now) })
+	both.Wait()
+	if oldErr != nil {
+		t.Fatalf("AC4: %s: %v\n%s", baseline, oldErr, oldLogs)
 	}
-	t.Logf("AC4: steady CPU under 1/16: %s %.4f of a CPU (%s over %s), HEAD %.4f (%s over %s); %d refused commands took %s",
-		baseline, old.Share, old.Steady, old.Run.Round(time.Second), head.Share, head.Steady, head.Run.Round(time.Second), head.Refused, head.Burst)
+	if headErr != nil {
+		t.Fatalf("AC4: HEAD: %v\n%s", headErr, headLogs)
+	}
+	t.Logf("AC4: steady CPU under 1/16: %s %.4f of a CPU (%s over %s, %d commands of mean %s), HEAD %.4f (%s over %s, %d commands of mean %s); %d refused commands took %s",
+		baseline, old.Share, old.Steady, old.Run.Round(time.Second), old.Commands, old.Took.Round(time.Millisecond),
+		head.Share, head.Steady, head.Run.Round(time.Second), head.Commands, head.Took.Round(time.Millisecond), head.Refused, head.Burst)
 	switch {
 	case old.Share <= 0 || head.Share <= 0:
 		t.Fatalf("AC4: the steady CPU read %v and %v", old.Share, head.Share)

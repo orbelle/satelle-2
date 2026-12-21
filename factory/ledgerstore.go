@@ -391,7 +391,7 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	var before []byte
 	var whole, core []byte
 	if incremental {
-		before, core = headerAt(s, 0), coreHeader(s)
+		before, core = zeroAndCore(s, headerMembers(s))
 		if auditTouched {
 			whole = sealedBytes(s)
 		}
@@ -507,10 +507,11 @@ func sealedWhole(s *State, events []Event, before []byte) (*State, error) {
 }
 
 func sealedChange(s *State, events []Event, before, core []byte) (*State, error) {
-	if !bytes.Equal(coreHeader(s), core) {
+	ms := headerMembers(s)
+	header, nowCore := encodeObject(ms), coreOf(s, ms)
+	if !bytes.Equal(nowCore, core) {
 		return sealedWhole(s, events, nil)
 	}
-	header := headerJSON(s)
 	items, touched, differ := s.retouch(events)
 	if len(s.Manifest) != len(s.Items) {
 		return sealedWhole(s, events, nil)
@@ -525,7 +526,7 @@ func sealedChange(s *State, events []Event, before, core []byte) (*State, error)
 	next.Events = nil
 	next.Integrity, s.manifestIDs = sealSorted(HeadOf(s.Events).Hash, header, s.Manifest, s.manifestIDs)
 	next.manifestIDs = s.manifestIDs
-	next.vouch = &vouch{touched: touched, integrity: next.Integrity, header: header}
+	next.vouch = &vouch{touched: touched, integrity: next.Integrity, header: header, sums: memberSums(ms)}
 	return &next, nil
 }
 

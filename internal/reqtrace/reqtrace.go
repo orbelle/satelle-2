@@ -1,12 +1,13 @@
 package reqtrace
 
 import (
-	"runtime"
+	"context"
+	"runtime/pprof"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 )
 
 type Step string
@@ -41,17 +42,27 @@ type Trace struct {
 var (
 	active sync.Map
 	count  atomic.Int64
+	begun  atomic.Uint64
 )
+
+//go:linkname profLabel runtime/pprof.runtime_getProfLabel
+func profLabel() unsafe.Pointer
 
 func Begin() (*Trace, func()) {
 	t := &Trace{steps: map[Step]time.Duration{}, open: map[Step]int{}}
-	id := goroutine()
-	active.Store(id, t)
+	pprof.SetGoroutineLabels(pprof.WithLabels(context.Background(), pprof.Labels("request", strconv.FormatUint(begun.Add(1), 10))))
+	key := profLabel()
+	active.Store(key, t)
 	count.Add(1)
 	return t, func() {
-		active.Delete(id)
+		active.Delete(key)
 		count.Add(-1)
+		pprof.SetGoroutineLabels(context.Background())
 	}
+}
+
+func Detach() {
+	pprof.SetGoroutineLabels(context.Background())
 }
 
 func Open() int64 {
@@ -62,7 +73,11 @@ func current() *Trace {
 	if count.Load() == 0 {
 		return nil
 	}
-	t, ok := active.Load(goroutine())
+	key := profLabel()
+	if key == nil {
+		return nil
+	}
+	t, ok := active.Load(key)
 	if !ok {
 		return nil
 	}
@@ -116,14 +131,6 @@ func (t *Trace) PostgresOutside() time.Duration {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.outside
-}
-
-func goroutine() uint64 {
-	var buf [40]byte
-	n := runtime.Stack(buf[:], false)
-	field, _, _ := strings.Cut(strings.TrimPrefix(string(buf[:n]), "goroutine "), " ")
-	id, _ := strconv.ParseUint(field, 10, 64)
-	return id
 }
 
 func Name(name string) {

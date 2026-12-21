@@ -11,11 +11,19 @@ import (
 
 var sentHeaderMembers = []string{"Schema", "HubID", "Sequence", "Seal"}
 
+type headerSums struct {
+	integrity string
+	of        map[string]string
+}
+
 func HeaderDigests(s *State) map[string]string {
-	ms, err := objectMembers(headerJSON(s))
-	if err != nil {
-		panic(err)
+	if s.sums != nil && s.Integrity != "" && s.sums.integrity == s.Integrity {
+		return s.sums.of
 	}
+	return memberSums(headerMembers(s))
+}
+
+func memberSums(ms []member) map[string]string {
 	out := make(map[string]string, len(ms))
 	for _, m := range ms {
 		sum := sha256.Sum256(m.value)

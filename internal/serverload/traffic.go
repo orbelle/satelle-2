@@ -65,6 +65,10 @@ func (r *recorder) time(who, kind string, allowance time.Duration, call func() e
 }
 
 func Drive(ctx context.Context, url string, tokens Tokens, stories []string, l Limits) ([]Sample, error) {
+	return DriveSteady(ctx, url, tokens, stories, l, nil)
+}
+
+func DriveSteady(ctx context.Context, url string, tokens Tokens, stories []string, l Limits, steady func(at time.Duration)) ([]Sample, error) {
 	if len(stories) == 0 {
 		return nil, errors.New("the driver needs a story to command")
 	}
@@ -83,7 +87,7 @@ func Drive(ctx context.Context, url string, tokens Tokens, stories []string, l L
 	run, cancel := context.WithTimeout(ctx, l.Run)
 	defer cancel()
 	rec := &recorder{start: time.Now()}
-	var wg sync.WaitGroup
+	var wg, synced sync.WaitGroup
 	follow := func(who string, c *hub.Client, from uint64, pull bool, integrity string) {
 		defer wg.Done()
 		events := keptFold(c, integrity)
@@ -92,8 +96,9 @@ func Drive(ctx context.Context, url string, tokens Tokens, stories []string, l L
 				return c.EventsFold(ctx, head, wait, l.Fold)
 			}
 		}
-		follower(ctx, run, rec, who, from, pull, l.Wait, events)
+		follower(ctx, run, rec, who, from, pull, l.Wait, events, synced.Done)
 	}
+	synced.Add(1)
 	wg.Add(1)
 	go follow("driver", driver, claim.Position.Head.Seq, false, claim.Integrity)
 	for i := range l.TUIs {
@@ -103,8 +108,17 @@ func Drive(ctx context.Context, url string, tokens Tokens, stories []string, l L
 			wg.Wait()
 			return nil, err
 		}
+		synced.Add(1)
 		wg.Add(1)
 		go follow(fmt.Sprintf("tui%d", i+1), tui, 0, true, "")
+	}
+	if steady != nil {
+		go func() {
+			synced.Wait()
+			if run.Err() == nil {
+				steady(time.Since(rec.start))
+			}
+		}()
 	}
 	renew := time.NewTicker(l.Renew)
 	defer renew.Stop()
@@ -160,9 +174,14 @@ func keptFold(c *hub.Client, integrity string) fold {
 	}
 }
 
-func follower(ctx, run context.Context, rec *recorder, who string, head uint64, pull bool, wait time.Duration, events fold) {
+func follower(ctx, run context.Context, rec *recorder, who string, head uint64, pull bool, wait time.Duration, events fold, synced func()) {
 	seconds := int(wait / time.Second)
+	var once sync.Once
+	defer once.Do(synced)
 	for run.Err() == nil {
+		if !pull {
+			once.Do(synced)
+		}
 		kind, allowance, w := KindPoll, wait, seconds
 		if pull {
 			kind, allowance, w = KindPage, 0, 0

@@ -148,7 +148,7 @@ func TestAMissedTouchIsRefusedLoggedAndReloadedWithoutStoringAStaleManifest(t *t
 // so the next command runs on one reload, commits, and the swap never
 // reaches the store (before, the swap was held and the next commit was
 // refused as a manifest mismatch).
-func TestARefusedCommandThatSwappedUnmarkedItemsLeavesNoHeldStateAndTheNextCommitReloads(t *testing.T) {
+func TestAC2ARefusedCommandThatSwappedUnmarkedItemsIsCaughtByTheCommitAuditAndNeverStored(t *testing.T) {
 	db, _ := newDB(t)
 	store, f := initFactory(t, db)
 	counted := &countingStore{Store: store}
@@ -162,16 +162,23 @@ func TestARefusedCommandThatSwappedUnmarkedItemsLeavesNoHeldStateAndTheNextCommi
 		s.Items["sto_inserted"] = &factory.Item{ID: "sto_inserted", Kind: "story", Fields: map[string]string{"title": "inserted"}}
 		return nil
 	}
+	loads := counted.loads
 	if _, err := hosted.Renew("bob", gone.ID, 1); err == nil {
 		t.Fatal("a renewal of a story no one leases was not refused")
 	}
 	hosted.Guard = nil
-	loads := counted.loads
-	if _, err := hosted.NewStory("bob", factory.StoryFile{Title: "two"}); err != nil {
-		t.Fatalf("the command after a refused command that deleted one unmarked item and inserted another did not run on a reloaded state: %v", err)
+	if counted.loads != loads {
+		t.Errorf("AC2: the refusal reloaded the state %d times", counted.loads-loads)
+	}
+	if _, err := hosted.NewStory("bob", factory.StoryFile{Title: "two"}); err == nil || !strings.Contains(err.Error(), "whole-state audit") {
+		t.Fatalf("AC2: the commit after a refusal that swapped unmarked items was not refused by the commit audit: %v", err)
+	}
+	loads = counted.loads
+	if _, err := hosted.NewStory("bob", factory.StoryFile{Title: "three"}); err != nil {
+		t.Fatalf("the command after the audit's refusal did not run on a reloaded state: %v", err)
 	}
 	if counted.loads != loads+1 {
-		t.Errorf("the refusal was followed by %d loads, not one reload", counted.loads-loads)
+		t.Errorf("the audit's refusal was followed by %d loads, not one reload", counted.loads-loads)
 	}
 	s, err := factory.Load(db.Store(store.ID()))
 	if err != nil {

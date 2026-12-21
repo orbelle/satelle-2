@@ -672,7 +672,7 @@ func (s *Store) Commit(expected factory.Head, events []factory.Event, state *fac
 func (s *Store) commitThen(expected factory.Head, events []factory.Event, state *factory.State, then func(context.Context, pgx.Tx, string) error) error {
 	rows, err := factory.EncodeRows(expected, events, state)
 	if err == nil && !rows.All && s.audited() {
-		if _, err = factory.EncodeCommit(expected, events, state); err != nil {
+		if err = factory.AuditCommit(expected, events, state); err != nil {
 			s.mismatches.Add(1)
 			err = fmt.Errorf("the whole-state audit: %w", err)
 		}

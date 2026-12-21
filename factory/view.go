@@ -360,6 +360,9 @@ func wrote(key any, expected Head, events []Event, sealed *State, info os.FileIn
 	}
 	v.own.Add(1)
 	if sealed.vouch != nil {
+		if sealed.vouch.sums != nil {
+			s.sums = &headerSums{integrity: sealed.Integrity, of: sealed.vouch.sums}
+		}
 		v.installTouched(&s, head, stamp{info: info}, sealed.vouch.touched, true)
 		return
 	}
@@ -396,15 +399,13 @@ func heldWrote(key any, expected Head, events []Event, sealed *State) {
 }
 
 func (v *LedgerView) successor(sealed *State) (*State, error) {
-	header := *sealed
-	header.Items, header.Events, header.Manifest = nil, nil, nil
-	b, err := json.Marshal(&header)
-	if err != nil {
+	var s State
+	if err := s.decode(sealed.vouch.header); err != nil {
 		return nil, err
 	}
-	var s State
-	if err := json.Unmarshal(b, &s); err != nil {
-		return nil, err
+	s.Integrity = sealed.Integrity
+	if sealed.vouch.sums != nil {
+		s.sums = &headerSums{integrity: sealed.Integrity, of: sealed.vouch.sums}
 	}
 	s.Items, s.Manifest, s.scanned = maps.Clone(v.state.Items), maps.Clone(sealed.Manifest), v.state.scanned
 	if s.Items == nil {
