@@ -1,11 +1,9 @@
 package policy
 
 import (
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/kernel"
@@ -32,36 +30,6 @@ func previousReleases(t *testing.T) []string {
 		t.Fatal("no fixtures of a previous release")
 	}
 	return out
-}
-
-func TestAC2ReferencePacksReportNoErrorThePreviousReleaseDidNot(t *testing.T) {
-	for _, release := range previousReleases(t) {
-		data, err := os.ReadFile(filepath.Join(compatFixtures, release, "packs.txt"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		known := map[string]bool{}
-		for line := range strings.Lines(string(data)) {
-			if line = strings.TrimSpace(line); line != "" {
-				known[line] = true
-			}
-		}
-		packs, err := fs.ReadDir(Packs, "packs")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, e := range packs {
-			p, err := LoadPacks(e.Name())
-			if err != nil {
-				t.Fatalf("pack %s no longer loads: %v", e.Name(), err)
-			}
-			for _, d := range p.Diagnose(nil).Errors() {
-				if !known[e.Name()+" "+d.Key()] {
-					t.Errorf("pack %s: an error release %s did not report: %v", e.Name(), release, d)
-				}
-			}
-		}
-	}
 }
 
 func TestAC2PolicyFixturesOfThePreviousReleaseStillValidate(t *testing.T) {

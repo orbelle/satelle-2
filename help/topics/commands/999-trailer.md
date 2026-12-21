@@ -1,5 +1,5 @@
 
-Later stages: install for grok, pi and cursor, pack, work, escape,
+Later stages: install for grok, pi and cursor, work, escape,
 and the agent commands run and attach.
 
 v2.1 commands, kept for existing v2 ledgers (-dir) and removed as the stages replace them: commission, diagnose,

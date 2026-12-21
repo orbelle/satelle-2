@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -191,6 +192,7 @@ func (j runnerJudge) Judge(ctx context.Context, id string) (factory.Verdict, err
 func TestRebaseBindsTheDownstreamReviewToTheMergedRevision(t *testing.T) {
 	t.Parallel()
 	x := rebaseRepoWith(t, rebaseReviewWorkflow, map[string]string{
+		".satelle/skills/approval.md": read(t, filepath.Join("testdata", "approval.md")),
 		".satelle/agents.toml": `[agents]
 author = { harness = "test", family = "A", launch = ["author", "{prompt}"] }
 independent = { harness = "test", family = "C", launch = ["independent", "{prompt}"] }

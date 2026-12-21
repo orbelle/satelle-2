@@ -1,0 +1,29 @@
+name = "example"
+mode = "observe"
+[members.self]
+origin = "git@github.com:me/my-repo.git"
+main = "main"
+default_workflow = "delivery"
+[members.self.commands]
+test = "go test -count=1 ./..."
+vet = "go vet ./..."
+pr = "sh {scripts}/pr.sh"
+riskelle = "sh {scripts}/riskelle-score.sh"
+[hooks.claude]
+mode = "observe"
+
+[jidoka]
+repeat = 2
+window = "14d"
+refusals = 3
+
+[flow]
+open_limit = 50
+window = "14d"
+stale_age = "14d"
+
+[kaizen]
+skill = "kaizen-review"
+roster = "kaizen"
+repeat = 2
+workflow = "delivery"

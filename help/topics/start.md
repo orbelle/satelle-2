@@ -247,7 +247,7 @@ checkout still carrying 1.x hooks gets stubs that allow every action and print s
 factory doctor reports it as awaiting migration (check v1).
 
 The process is ported by an agent, not converted by a command: it reviews the 1.x .satelle (workflows, queues,
-skills, principles, scripts) against the Satelle 2 substrate (satelle help packs), writes the factory's own Satelle 2
+skills, principles, scripts) against the Satelle 2 substrate (satelle help workflows), writes the factory's own Satelle 2
 process, removes the 1.x files and hooks, and the owner lands and applies it (satelle init --first-ledger, the grants,
 satelle policy apply). satelle migrate repo is input tooling only: it reads the factory's 1.x ledger, from
 ~/.satelle or the archive migrate host recorded, and raises each open 1.x story into the inbox unconfirmed, carrying
@@ -268,6 +268,15 @@ While satelle on PATH is still 1.x, satelle factory doctor's binary check warns 
 harness hooks without a pin, check gates whose member command runs satelle) and what pins them: satelle install
 --harness claude --binary PATH, and Satelle 2 named by absolute path in those commands or first on satelle serve's PATH.
 
+WHERE MEMBER COMMANDS GO
+
+In one repository the member commands (test, vet, pr, ...) go under members.self. In a factory, stories sit on a
+member of their own: declare the commands under that member, the one with default_workflow. satelle install
+--harness claude derives permissions from the commands of every member a workflow places stories on, and satelle
+validate reports a station command none of them declares. A member command reaches the applied policy's scripts as
+{scripts} (shell-quoted) or SATELLE_SCRIPTS: a private copy of .satelle/scripts at the applied revision, so it works
+from a member checkout without .satelle/ and on any joined machine.
+
 STATUS IN THIS BUILD
 
 Built: init (and init --first-ledger), validate, policy apply, story (template, new, list, done), principal add, advisory accept, version,
@@ -278,7 +287,7 @@ judge and via satelle serve), ask/answer (unscreened), fault (repeat-fault corre
 workflows) and the release train it drives (stations with action = "select", "merge", "isolate" or "land";
 satelle help release), and service install/restart/status/uninstall (a systemd user unit per factory that keeps
 its serve running; Linux only so far).
-Not yet built: word gates, satelle pack (list/show/add), launched Andon screener, grok/pi/cursor harness hooks,
+Not yet built: word gates, launched Andon screener, grok/pi/cursor harness hooks,
 satelle work (kernel loop), resume, cancel, escape, and the agent command run.
 An agent station with worktree = false (e.g. plan with outputs = ["plan"]) is built: its session reads a detached
 checkout of the member's main at a recorded revision, writes nothing there (rule read-only-checkout), attaches its

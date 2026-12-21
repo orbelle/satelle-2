@@ -117,24 +117,15 @@ func TestAC2AnApprovalGateWithTheCodeReviewSkillHoldsItAndNoApproverFraming(t *t
 	}
 }
 
-func TestAC3AnApprovalGateWithNoSkillHoldsTheDefaultApprovalSkillWithTodaysWording(t *testing.T) {
-	skill, err := policy.DefaultApprovalSkill()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(skill, todaysApproverWording) || !strings.Contains(skill, todaysWeakeningWording) {
-		t.Fatalf("AC3: the default approval skill is not today's wording:\n%s", skill)
-	}
-	x, rev := approvalSuite(t, nil)
-	r, input := x.approvalPrompt(t, rev, kernel.Gate{Kind: "approval", Role: "reviewer", Roster: "code-review"})
-	if r.def.Skill != "" {
-		t.Fatalf("AC3: a role-only approval became a reviewing one (skill %q)", r.def.Skill)
-	}
-	if !strings.Contains(input, "Review skill "+policy.DefaultApprovalSkillName+":\n"+skill) {
-		t.Fatalf("AC3: the prompt does not hold the default approval skill:\n%s", input)
-	}
-	if strings.Count(input, todaysApproverWording) != 1 {
-		t.Fatalf("AC3: today's wording appears %d times, want once:\n%s", strings.Count(input, todaysApproverWording), input)
+func TestAnApprovalGateWithNoSkillIsRefusedWhenThePolicyHasNoApprovalSkill(t *testing.T) {
+	g := kernel.Gate{Kind: "approval", Role: "reviewer", Roster: "code-review"}
+	x, _ := approvalSuite(t, nil)
+	for _, rev := range []string{x.p.Revision, ""} {
+		x.p.Revision = rev
+		_, err := x.prepare("approve", g, kernel.Flow{}, kernel.Station{Gates: []string{"approve"}}, map[string]bool{"A": true})
+		if err == nil || !strings.Contains(err.Error(), ".satelle/skills/approval.md") {
+			t.Fatalf("revision %q: an approval with no skill was prepared: %v", rev, err)
+		}
 	}
 }
 

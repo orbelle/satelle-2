@@ -346,7 +346,7 @@ conclusion (run.concluded) and its run id, URL and conclusion as the station's g
 and step as evidence, and no later station runs. A station with action = "update" waits for every joined worker:
 each worker behind the item's commit updates and reloads at its next pause between sweeps ([driver] update =
 "release"), and reports its version and commit; the item moves on once every live worker reports the item's
-commit (fleet.updated). The publish pack (satelle help packs) ships the publish workflow: regression (the
+commit (fleet.updated). A publish workflow names these stations: regression (the
 Regression run), publish (the Release run, which publishes the release and its images and deploys nothing; the
 infrastructure deploys them), verify (every server machine's /healthz names the commit and command set, in the
 Satelle-Commit and Satelle-Commands headers) and update. When a workflow declares such stations, an agent session's gh workflow run of those
@@ -495,7 +495,7 @@ satelle help sync) cannot move the story that would fix it. A recovery workflow 
 the owner approves runs on this host without the hub, is reviewed by the factory's own gates, lands by a pull
 request the owner merges, and is recorded once the hub answers. A workflow declares itself one with
 recovery = true; a factory declares at most one, and no story is ever placed on it (it is never a default, a
-route or a named workflow of story new). The recovery pack (policy/packs/recovery) is the reference:
+route or a named workflow of story new). For example:
 
     name = "recovery"
     kind = "story"

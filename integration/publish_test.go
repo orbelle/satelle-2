@@ -25,10 +25,7 @@ esac
 
 func publishRepo(t *testing.T, watchStatus int) (*trainFixture, string) {
 	t.Helper()
-	pack, err := fs.Sub(policy.Packs, "packs/release-train")
-	if err != nil {
-		t.Fatal(err)
-	}
+	pack := policyFixture("release-train")
 	release, _ := fs.ReadFile(pack, "workflows/release.toml")
 	p, err := policy.LoadFS(pack)
 	if err != nil {
@@ -111,10 +108,7 @@ func TestAC2ThePublishWorkflowTagsTheDispatchedCommit(t *testing.T) {
 	build := mustRead(t, filepath.Join(repoRoot(t), "scripts", "release", "build.sh"))
 	tag := mustRead(t, filepath.Join(repoRoot(t), "scripts", "release", "tag.sh"))
 	cli := mustRead(t, filepath.Join(repoRoot(t), ".github", "workflows", "cli-release.yml"))
-	pack, err := fs.Sub(policy.Packs, "packs/release-train")
-	if err != nil {
-		t.Fatal(err)
-	}
+	pack := policyFixture("release-train")
 	script, _ := fs.ReadFile(pack, "scripts/publish.sh")
 	if !strings.Contains(build, `go run ./cmd/dist -version -main "$MAIN"`) || !strings.Contains(build, `git -C "$ROOT" worktree add --quiet --detach "$SRC" "$COMMIT"`) {
 		t.Error("AC2: scripts/release/build.sh does not build the given commit")

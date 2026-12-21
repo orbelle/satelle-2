@@ -157,6 +157,8 @@ approve = { kind = "approval", role = "reviewer" }
 ~~~
 
 Approval requires a separate verdict from an agent holding the role at the hub, never a person.
+An approval gate that names no skill, at a station that names none, uses .satelle/skills/approval.md; the binary holds
+no approval skill, so without that file the review is refused naming it.
 Specify roster and skill or inherit the companion judge's. Without a companion, a role-named roster
 or, failing that, the declared agents in name order are filtered by family and role.
 

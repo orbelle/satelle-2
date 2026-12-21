@@ -44,15 +44,10 @@ func TestValidatePolicyAtRevision(t *testing.T) {
 		return string(out)
 	}
 	project := filepath.Join(repo, ".satelle")
-	files, err := policy.PackFiles("jidoka-delivery")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, data := range files {
-		writeFile(t, filepath.Join(project, name), string(data))
-	}
+	copyPolicy(t, "delivery", project)
+	copyPolicy(t, "process", project)
 	if shipped := validate(0); strings.Contains(shipped, "error:") {
-		t.Fatalf("shipped jidoka-delivery does not validate clean:\n%s", shipped)
+		t.Fatalf("the delivery and process policy does not validate clean:\n%s", shipped)
 	}
 	if err := writeLocked(filepath.Join(project, "workflows", "delivery.toml"), []byte(runnableDeliveryTOML), 0600); err != nil {
 		t.Fatal(err)
@@ -149,7 +144,7 @@ func TestValidateCatchesBuildGapsHarnessRulesPlaceholdersAndApproval(t *testing.
 	git(t, repo, "init", "-q", "-b", "main")
 	c.expect(0, repo, "init")
 	project := filepath.Join(repo, ".satelle")
-	copyPack(t, "jidoka-delivery", project)
+	copyPolicy(t, "delivery", project)
 	writeFile(t, filepath.Join(project, "workflows", "delivery.toml"), runnableDeliveryTOML)
 	c.expect(0, repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer")
 

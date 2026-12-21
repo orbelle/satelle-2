@@ -27,7 +27,7 @@ func (f *hostFixture) substrateOnly() {
 	f.git(repo, "init", "-q", "-b", "main")
 	f.git(repo, "remote", "add", "origin", control)
 	project := filepath.Join(repo, ".satelle")
-	copyPack(f.t, "jidoka-delivery", project)
+	copyPolicy(f.t, "delivery", project)
 	writeFile(f.t, filepath.Join(project, "workflows", "delivery.toml"), runnableDeliveryTOML)
 	overlayKaikaku(f.t, project)
 	writeFile(f.t, filepath.Join(project, "satelle.toml"), f.settings())

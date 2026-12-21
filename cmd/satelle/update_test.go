@@ -9,7 +9,7 @@ import (
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
-func TestAC4SelfTestChecksTheEmbeddedHelpAndPacks(t *testing.T) {
+func TestAC4SelfTestChecksTheEmbeddedHelp(t *testing.T) {
 	var out bytes.Buffer
 	if err := runSelfTest(&out); err != nil || !strings.HasPrefix(out.String(), "self-test: passed (") {
 		t.Fatalf("AC4: %q %v", out.String(), err)

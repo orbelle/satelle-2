@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
-	"github.com/orbelle/satelle/v2/policy"
 	"github.com/orbelle/satelle/v2/tui"
 )
 
@@ -28,33 +26,15 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func packControl(t *testing.T, pack string) (string, string) {
+func policyControl(t *testing.T, name string) (string, string) {
 	t.Helper()
 	control := t.TempDir()
 	gitIn(t, control, "init", "-q", "-b", "main")
-	src, err := fs.Sub(policy.Packs, "packs/"+pack)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = fs.WalkDir(src, ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data, err := fs.ReadFile(src, path)
-		if err != nil {
-			return err
-		}
-		dst := filepath.Join(control, ".satelle", filepath.FromSlash(path))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(dst, data, 0o644)
-	})
-	if err != nil {
+	if err := os.CopyFS(filepath.Join(control, ".satelle"), os.DirFS(filepath.Join("testdata", "policies", name))); err != nil {
 		t.Fatal(err)
 	}
 	gitIn(t, control, "add", ".")
-	gitIn(t, control, "commit", "-q", "-m", pack)
+	gitIn(t, control, "commit", "-q", "-m", name)
 	return control, gitIn(t, control, "rev-parse", "HEAD")
 }
 
@@ -89,7 +69,7 @@ next = "unit"
 
 func invalidControl(t *testing.T) (string, string) {
 	t.Helper()
-	control, _ := packControl(t, "jidoka-delivery")
+	control, _ := policyControl(t, "delivery")
 	if err := os.WriteFile(filepath.Join(control, ".satelle", "workflows", "delivery.toml"), []byte(unbuiltDelivery), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +124,7 @@ func mergedMember(t *testing.T, story string) (string, string) {
 }
 
 func TestAC1ACandidateReportingAnErrorThisBuildDoesNotFailsNamingTheDiagnosticAndTheStory(t *testing.T) {
-	control, rev := packControl(t, "release-train")
+	control, rev := policyControl(t, "release-train")
 	_, current, err := validationChecks(control, rev, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +161,7 @@ func TestAC1ACandidateReportingAnErrorThisBuildDoesNotFailsNamingTheDiagnosticAn
 }
 
 func TestAC1ACandidateWithoutJSONIsJudgedByItsExitStatus(t *testing.T) {
-	control, rev := packControl(t, "release-train")
+	control, rev := policyControl(t, "release-train")
 	rejecting := fakeCandidate(t, `case "$*" in *--json*) echo "flag provided but not defined: -json" >&2; exit 2;; esac; echo "error: .satelle/x.toml:y: refused" >&2; exit 2`+"\n")
 	res, err := checkCandidate(t.Context(), control, rev, rejecting)
 	if err != nil || len(res.Fresh) != 1 || !strings.Contains(res.Fresh[0].String(), "refused") {
@@ -194,7 +174,7 @@ func TestAC1ACandidateWithoutJSONIsJudgedByItsExitStatus(t *testing.T) {
 }
 
 func TestAC3TheServeAdmissionRefusesABuildThatRejectsTheAppliedPolicy(t *testing.T) {
-	control, rev := packControl(t, "release-train")
+	control, rev := policyControl(t, "release-train")
 	_, current, err := validationChecks(control, rev, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -234,7 +214,7 @@ func TestAC4StatusSaysTheAppliedPolicyIsInvalidOnItsFirstLines(t *testing.T) {
 			t.Fatalf("line wider than the status: %q", l)
 		}
 	}
-	valid, vrev := packControl(t, "release-train")
+	valid, vrev := policyControl(t, "release-train")
 	ok := &factory.State{Items: map[string]*factory.Item{}, Policy: &factory.AppliedPolicy{Revision: vrev, Branch: "main"}}
 	if fr, err := monitorFrame(ok, filepath.Join(valid, ".satelle"), ""); err != nil || fr.Invalid != nil {
 		t.Fatalf("a valid applied policy reported invalid: %+v %v", fr.Invalid, err)

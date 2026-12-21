@@ -51,7 +51,7 @@ Replacing a story: nothing in create_story links a new story to one it replaces.
 - create_workspace, rename_workspace, archive_workspace, list_workspaces, list_projects: there are no workspaces or projects; a factory and its members take their place.
 - create_agent, list_agents, revoke_agent, trust_agent, list_agent_trusts, revoke_agent_trust: principals are added with satelle principal add and hub invite, machines by device grants.
 - list_documents, get_document, get_setup_document, publish_setup_document: documents live in the repositories.
-- marketplace_list, marketplace_get: process packs ship in the satelle binary.
+- marketplace_list, marketplace_get: a factory's process is its own substrate; satelle carries none.
 - create_item: create_story raises a story; other kinds (goals, requests) are not raised here.
 
 Call get_guide with a factory to see the principal and roles you act as there.`

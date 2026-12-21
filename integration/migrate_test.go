@@ -139,7 +139,7 @@ func (h *v1Host) portByHand() {
 	h.t.Helper()
 	h.git(h.control, "rm", "-r", "-q", "-f", ".satelle", ".claude/settings.json", ".cursor/hooks.json")
 	project := filepath.Join(h.control, ".satelle")
-	copyPack(h.t, "jidoka-delivery", project)
+	copyPolicy(h.t, "delivery", project)
 	writeFile(h.t, filepath.Join(project, "workflows", "delivery.toml"), runnableDeliveryTOML)
 	overlayKaikaku(h.t, project)
 	writeFile(h.t, filepath.Join(project, ".gitignore"), "/runtime/\n*.local.toml\n")

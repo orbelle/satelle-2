@@ -134,7 +134,7 @@ func recoveryWorkflow(p *policy.Policy) (string, kernel.Flow, error) {
 	slices.Sort(names)
 	switch len(names) {
 	case 0:
-		return "", kernel.Flow{}, fmt.Errorf("the applied policy %s declares no recovery workflow (recovery = true); satelle help workflows shows the recovery pack", short(p.Revision))
+		return "", kernel.Flow{}, fmt.Errorf("the applied policy %s declares no recovery workflow (recovery = true); satelle help workflows shows one", short(p.Revision))
 	case 1:
 		return names[0], p.Workflows[names[0]], nil
 	}

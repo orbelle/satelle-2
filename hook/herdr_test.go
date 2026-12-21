@@ -3,6 +3,7 @@ package hook
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -83,8 +84,14 @@ func newHerdrFactory(t *testing.T) *herdrFactory {
 
 func (x *herdrFactory) commitPolicy(change func(files map[string][]byte)) {
 	x.t.Helper()
-	files, err := policy.PackFiles("release-train")
-	if err != nil {
+	files := map[string][]byte{}
+	fixture := os.DirFS(filepath.Join("testdata", "policy"))
+	if err := fs.WalkDir(fixture, ".", func(name string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			files[name], err = fs.ReadFile(fixture, name)
+		}
+		return err
+	}); err != nil {
 		x.t.Fatal(err)
 	}
 	if change != nil {

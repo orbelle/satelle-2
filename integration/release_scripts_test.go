@@ -758,7 +758,7 @@ func scannedForFly(rel string) bool {
 	switch {
 	case strings.HasSuffix(rel, "_test.go"), strings.HasSuffix(rel, ".md"):
 		return false
-	case strings.HasPrefix(rel, "policy/packs/"), strings.HasPrefix(rel, "integration/testdata/satelle-2-infra/"):
+	case strings.HasPrefix(rel, "integration/testdata/satelle-2-infra/"):
 		return false
 	}
 	return true

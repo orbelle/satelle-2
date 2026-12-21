@@ -31,7 +31,7 @@ func TestAC5ValidateRefusesADependencyCycleInTheLedger(t *testing.T) {
 }
 
 func TestAC5ValidateJSONReportsADependencyCycleAsAnError(t *testing.T) {
-	control, _ := packControl(t, "release-train")
+	control, _ := policyControl(t, "release-train")
 	story := func(id, source, depends string) *factory.Item {
 		return &factory.Item{ID: id, Kind: factory.StoryKind, Source: source, Fields: map[string]string{"title": id, factory.DependsOnField: depends}}
 	}
@@ -60,7 +60,7 @@ func TestAC5ValidateJSONReportsADependencyCycleAsAnError(t *testing.T) {
 }
 
 func TestAC5ALedgerCycleIsNoFreshIncompatibilityOfACandidate(t *testing.T) {
-	control, rev := packControl(t, "release-train")
+	control, rev := policyControl(t, "release-train")
 	story := func(id, source, depends string) *factory.Item {
 		return &factory.Item{ID: id, Kind: factory.StoryKind, Source: source, Fields: map[string]string{"title": id, factory.DependsOnField: depends}}
 	}

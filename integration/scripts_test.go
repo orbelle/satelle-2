@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/internal/testutil"
-	"github.com/orbelle/satelle/v2/policy"
 )
 
 // factoryTrainRepo is a factory layout: the control repository control
@@ -31,10 +30,7 @@ func factoryTrainRepo(t *testing.T) *trainFixture {
 	git(t, seed, "add", ".")
 	git(t, seed, "commit", "-q", "-m", "app")
 	git(t, seed, "push", "-q", "origin", "HEAD:refs/heads/main")
-	pack, err := fs.Sub(policy.Packs, "packs/release-train")
-	if err != nil {
-		t.Fatal(err)
-	}
+	pack := policyFixture("release-train")
 	script, _ := fs.ReadFile(pack, "scripts/land.sh")
 	release, _ := fs.ReadFile(pack, "workflows/release.toml")
 	x.repo = filepath.Join(x.root, "control")

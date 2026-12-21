@@ -1,5 +1,0 @@
-name = "recovery"
-version = "1.0.0"
-description = "A blocker-breaker for a stopped factory: one story the owner approves runs on one host without the hub (code, verify, review by another family, present), lands by a pull request the owner merges, and is recorded done at the merge once the hub answers."
-requires = ["jidoka-delivery"]
-files = ["workflows/recovery.toml", "gates.toml"]

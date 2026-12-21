@@ -35,7 +35,7 @@ func Doctor(w io.Writer, o InstallOptions, probes []string) error {
 	visible, _ := json.Marshal(perms)
 	fmt.Fprintf(w, "claude installed=%t; outside Satelle: repository permissions sha256:%x; autoMode not visible\n", m != nil, sha256.Sum256(visible))
 	if o.Policy == nil {
-		fmt.Fprintln(w, "No applied policy. No generated rules; see satelle help packs.")
+		fmt.Fprintln(w, "No applied policy. No generated rules; see satelle help workflows.")
 		if m != nil && m.Policy != "" {
 			fmt.Fprintln(w, "stale manifest: no policy applied")
 		}

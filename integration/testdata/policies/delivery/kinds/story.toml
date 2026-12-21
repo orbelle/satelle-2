@@ -1,0 +1,25 @@
+description = "One behaviour: who wants what and why, proven by numbered Given/When/Then scenarios."
+
+criteria = "Acceptance criteria"
+criterion = '(?is)^given\b.+\bwhen\b.+\bthen\b\s*\S'
+
+categories = ["feature", "fix", "chore", "docs", "process"]
+require_category = true
+tags = []
+
+[[sections]]
+heading = "Description"
+required = true
+matches = '(?is)\bas an? .+\bI want\b.+\bso that\b\s*\S'
+template = "As a <role>, I want <one capability>, so that <the outcome it serves>."
+
+[[sections]]
+heading = "Acceptance criteria"
+required = true
+template = """
+1. Given <a context>, when <an action>, then <an observable outcome>.
+2. Given <a context>, when <an action>, then <an observable outcome>."""
+
+[[sections]]
+heading = "Out of scope"
+template = "<What this story deliberately leaves out, or delete this section.>"

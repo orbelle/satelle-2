@@ -105,7 +105,7 @@ func TestAC5ValidateJSONChecksPromotionWithTheHubsEvidenceAndSaysWhenItIsUnavail
 	if err != nil {
 		t.Fatal(err)
 	}
-	control, _ := packControl(t, "release-train")
+	control, _ := policyControl(t, "release-train")
 	toml := filepath.Join(control, ".satelle", "satelle.toml")
 	b, err := os.ReadFile(toml)
 	if err != nil {

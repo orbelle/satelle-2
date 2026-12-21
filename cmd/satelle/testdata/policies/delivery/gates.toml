@@ -1,0 +1,9 @@
+[gates]
+story-shape = { kind = "check", builtin = "fields", shape = true }
+scope = { kind = "check", builtin = "scope" }
+unit = { kind = "check", command = "test", timeout = "15m" }
+vet = { kind = "check", command = "vet" }
+risk = { kind = "assess", skill = "riskelle", roster = "risk", panel = 1, mode = "enforce" }
+riskelle = { kind = "check", command = "riskelle", mode = "enforce", report = "whole" }
+cold-review = { kind = "judge", skill = "code-review", roster = "code-review", panel = 1, combine = "all" }
+approve = { kind = "approval", role = "reviewer", skill = "approve" }

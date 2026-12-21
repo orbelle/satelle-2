@@ -92,10 +92,7 @@ func trainRepoWithMember(t *testing.T, min int, land, member, commands string, e
 	x.repo = filepath.Join(x.root, "app")
 	git(t, x.root, "clone", "-q", x.origin, x.repo)
 	x.wt = filepath.Join(x.root, "app-wt")
-	pack, err := fs.Sub(policy.Packs, "packs/release-train")
-	if err != nil {
-		t.Fatal(err)
-	}
+	pack := policyFixture("release-train")
 	script, _ := fs.ReadFile(pack, "scripts/land.sh")
 	publish, _ := fs.ReadFile(pack, "scripts/publish.sh")
 	release, _ := fs.ReadFile(pack, "workflows/release.toml")

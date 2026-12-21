@@ -439,6 +439,7 @@ next = "unit"
 	writeFile(t, filepath.Join(x.project, "principles", "small-steps.md"), "PRINCIPLE-TEXT: one behaviour per commit.\n")
 	writeFile(t, filepath.Join(x.project, "skills", "coder.md"), "+++\nprinciples = [\"small-steps\"]\n+++\nSKILL-TEXT: write the test first.\n")
 	writeFile(t, filepath.Join(x.project, "skills", "code-review.md"), "+++\nrubric = [\"acceptance-unmet\"]\n+++\nReview.\n")
+	writeFile(t, filepath.Join(x.project, "skills", "approval.md"), read(t, filepath.Join("testdata", "approval.md")))
 	c.expect(0, x.repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer,intake,operator")
 	c.expect(0, x.repo, "principal", "add", "grok", "--kind", "agent", "--roles", "reviewer")
 	if tune != nil {

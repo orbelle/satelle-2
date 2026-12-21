@@ -1,0 +1,11 @@
+[policies]
+paid-service = { mode = "decision", role = "operator", version = 1 }
+rotate-credential = { mode = "person", role = "operator", version = 1 }
+scope-extension = { mode = "delegated", role = "reviewer", version = 1 }
+risk-approval = { mode = "approval", role = "operator", version = 1 }
+
+[screening]
+roster = "screener"
+forward = ["price", "authority", "person"]
+open_cap = 3
+rounds = 2

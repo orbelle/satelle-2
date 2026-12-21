@@ -2,9 +2,7 @@ package integration
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -56,16 +54,14 @@ echo "RISKELLE-WHOLE-END"
 func riskellePackRepo(t *testing.T, riskelle bool) *driverFixture {
 	t.Helper()
 	x := driverRepo(t, false)
-	files, err := policy.PackFiles("jidoka-delivery")
-	if err != nil {
+	settingsPath, agentsPath := filepath.Join(x.project, "satelle.toml"), filepath.Join(x.project, "agents.toml")
+	settings, agents := read(t, settingsPath), read(t, agentsPath)
+	copyPolicy(t, "delivery", x.project)
+	copyPolicy(t, "process", x.project)
+	writeFile(t, settingsPath, settings)
+	writeFile(t, agentsPath, agents)
+	if err := os.Remove(filepath.Join(x.project, "constitution.md")); err != nil {
 		t.Fatal(err)
-	}
-	for name, data := range files {
-		switch name {
-		case "satelle.toml", "agents.toml", "constitution.md":
-			continue
-		}
-		writeFile(t, filepath.Join(x.project, name), string(data))
 	}
 	assessor := filepath.Join(x.agentDir, "pack-assessor.sh")
 	writeFile(t, assessor, fmt.Sprintf(packAssessor, x.agentDir))
@@ -78,8 +74,6 @@ func riskellePackRepo(t *testing.T, riskelle bool) *driverFixture {
 			t.Fatal(err)
 		}
 	}
-	agentsPath := filepath.Join(x.project, "agents.toml")
-	agents := read(t, agentsPath)
 	agents = strings.Replace(agents, "[rosters]\n", fmt.Sprintf(`[agents.gem]
 harness = "fake"
 family = "google"
@@ -98,7 +92,7 @@ kaizen = ["grok"]
 		commands += fmt.Sprintf("riskelle = %q\n", "sh "+report)
 	} else {
 		var gates map[string]map[string]any
-		if err := toml.Unmarshal(files["gates.toml"], &gates); err != nil {
+		if err := toml.Unmarshal([]byte(read(t, filepath.Join(x.project, "gates.toml"))), &gates); err != nil {
 			t.Fatal(err)
 		}
 		delete(gates["gates"], "riskelle")
@@ -113,9 +107,8 @@ kaizen = ["grok"]
 		substrate := filepath.Join(x.project, "workflows", "substrate.toml")
 		writeFile(t, substrate, strings.Replace(read(t, substrate), `"weakening", "riskelle"]`, `"weakening"]`, 1))
 	}
-	conf := filepath.Join(x.project, "satelle.toml")
-	settings := strings.Replace(read(t, conf), "[members.self.commands]\n", commands, 1)
-	writeFile(t, conf, strings.Replace(settings, "[members.self]\n", "[members.self]\ndefault_workflow = \"delivery\"\n", 1))
+	settings = strings.Replace(settings, "[members.self.commands]\n", commands, 1)
+	writeFile(t, settingsPath, strings.Replace(settings, "[members.self]\n", "[members.self]\ndefault_workflow = \"delivery\"\n", 1))
 	if out := x.c.expect(0, x.repo, "validate"); strings.Contains(out, "error:") {
 		t.Fatalf("the pack as added does not validate:\n%s", out)
 	}
@@ -231,7 +224,10 @@ As an operator, I want %s, so that I can see it.
 
 func riskellePrProcess(t *testing.T, version int, prReturn string, prGates []string) kernel.Process {
 	t.Helper()
-	pack, err := policy.LoadPacks("jidoka-delivery")
+	dir := testutil.TempDir(t)
+	copyPolicy(t, "delivery", dir)
+	copyPolicy(t, "process", dir)
+	pack, err := policy.LoadFS(os.DirFS(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,66 +297,4 @@ func TestRiskellePackAC9AFailedRiskelleReportIsAProcessFailure(t *testing.T) {
 	if req := s.Items[s.Items[id].CheckWait.Cause]; req.Andon.Policy != "risk-approval" {
 		t.Fatalf("the Andon request is not under risk-approval: %+v", req.Andon)
 	}
-}
-
-func TestRiskellePackAC6TheScoreScriptRunsRiskelleOnThePresentedRevision(t *testing.T) {
-	t.Parallel()
-	script, err := fs.ReadFile(policy.Packs, "packs/kaikaku/scripts/riskelle-score.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := testutil.TempDir(t)
-	repo := emptyRepo(t, root, "member")
-	writeFile(t, filepath.Join(repo, "a.txt"), "a\n")
-	git(t, repo, "add", ".")
-	git(t, repo, "commit", "-q", "-m", "base")
-	base := strings.TrimSpace(git(t, repo, "rev-parse", "HEAD"))
-	writeFile(t, filepath.Join(repo, "b.txt"), "b\n")
-	git(t, repo, "add", ".")
-	git(t, repo, "commit", "-q", "-m", "presented")
-	head := strings.TrimSpace(git(t, repo, "rev-parse", "HEAD"))
-	path := filepath.Join(root, "riskelle-score.sh")
-	writeFile(t, path, string(script))
-	bin := filepath.Join(root, "bin")
-	writeFile(t, filepath.Join(bin, "riskelle"), "#!/bin/sh\necho \"riskelle $*\"\necho '### Triggers'\n")
-	if err := os.Chmod(filepath.Join(bin, "riskelle"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	run := func(path string) (string, int) {
-		cmd := exec.Command("sh", filepath.Join(root, "riskelle-score.sh"))
-		cmd.Dir = repo
-		cmd.Env = commandEnv(t, "PATH="+path, "SATELLE_BASE="+base)
-		out, err := cmd.CombinedOutput()
-		code := 0
-		if exit, ok := err.(*exec.ExitError); ok {
-			code = exit.ExitCode()
-		} else if err != nil {
-			t.Fatal(err)
-		}
-		return string(out), code
-	}
-	gitDir := filepath.Join(root, "git-only")
-	if err := os.MkdirAll(gitDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(mustLookPath(t, "git"), filepath.Join(gitDir, "git")); err != nil {
-		t.Fatal(err)
-	}
-	out, code := run(gitDir + ":" + bin)
-	if code != 0 || !strings.Contains(out, "riskelle score --format markdown --base "+base+" --head "+head) || !strings.Contains(out, "### Triggers") {
-		t.Fatalf("riskelle-score.sh: exit %d\n%s", code, out)
-	}
-	out, code = run(gitDir)
-	if code != 127 || !strings.Contains(out, "riskelle (orbelle) is not on PATH") {
-		t.Fatalf("riskelle-score.sh without riskelle: exit %d\n%s", code, out)
-	}
-}
-
-func mustLookPath(t *testing.T, name string) string {
-	t.Helper()
-	p, err := exec.LookPath(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return p
 }

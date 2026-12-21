@@ -69,7 +69,7 @@ station or a branch; any workflow may compose the same actions. satelle serve dr
 Every step is a fenced ledger record under the candidate's lease, so a driver killed anywhere resumes from the ledger:
 mid-merge or mid-test the work is redone; between push and record the next driver sees origin main already holding the
 candidate revision and records the landing as repaired, without pushing again. No pull request is required, no GitHub
-check is waited for and Satelle merges nothing through the forge; a pull request a pack opens is a record only, but the
+check is waited for and Satelle merges nothing through the forge; a pull request a command opens is a record only, but the
 forge may still mark it merged when the land push reaches its head (see DRIVER IDENTITY AND THE FORGE).
 
 DRIVER IDENTITY AND THE FORGE
@@ -90,7 +90,7 @@ the member's land command (for example a credential helper or GH_TOKEN set in th
 provisions no such credential. Pull requests the driver opens for a story should take the story title (satelle show
 ITEM), not the last commit subject (what gh pr create --fill takes), which after rework is often a fix-up.
 
-FORMAT (the release-train pack's workflow; the items it selects come from a workflow with a wait station)
+FORMAT (a release train's workflow; the items it selects come from a workflow with a wait station)
 
     # .satelle/workflows/delivery.toml (excerpt): stories wait here for a candidate
     approved = { wait = "candidate", next = "done" }
@@ -162,7 +162,7 @@ the build serve runs and whether the member's main is ahead of it.
 
 PUBLISH
 
-The pack's publish station is a post-land run station: each landed candidate publishes its landed commit as a
+The publish station above is a post-land run station: each landed candidate publishes its landed commit as a
 release. Its command, sh {scripts}/publish.sh {sha} {main} [WORKFLOW], dispatches the forge's release workflow
 (default release.yml) with gh for {sha} on {main} (gh workflow run WORKFLOW --ref MAIN -f commit=SHA), finds the run
 the dispatch started (titled "Release SHA") and waits for it (gh run watch --exit-status). The workflow builds that
@@ -331,8 +331,7 @@ member's remote; a single-repository setup is the case where control and member 
 
 EXAMPLE
 
-    # satelle pack is not built in this build: write the workflow, gates and scripts/land.sh above into
-    # .satelle/ by hand (the release-train pack in this repository is the reference), commit, then
+    # write the workflow, gates and scripts/land.sh above into .satelle/ by hand, commit, then
     satelle validate --plan                 # stations, gates and the item migrations policy apply would make
     satelle policy apply main               # apply the committed policy
     satelle serve                           # drives the agent stations and the train

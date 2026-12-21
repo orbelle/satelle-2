@@ -180,3 +180,22 @@ func TestAssessAC4SkillFrontMatterDeclaresLevelsFactorsAndPaths(t *testing.T) {
 		t.Fatal("a level declared twice parsed")
 	}
 }
+
+func TestRiskelleAC7ReportWholeIsOnlyForACommandCheck(t *testing.T) {
+	if errs := assessPolicy(t, func(f map[string]string) {
+		f["gates.toml"] = strings.Replace(f["gates.toml"], `unit = { kind = "check", command = "test" }`, `unit = { kind = "check", command = "test", report = "whole" }`, 1)
+	}).Errors(); len(errs) != 0 {
+		t.Fatalf("report = whole on a command check: %v", errs)
+	}
+	for _, edit := range []string{
+		`unit = { kind = "check", command = "test", report = "tail" }`,
+		`unit = { kind = "check", command = "test" }` + "\nreported = { kind = \"check\", builtin = \"scope\", report = \"whole\" }",
+	} {
+		errs := assessPolicy(t, func(f map[string]string) {
+			f["gates.toml"] = strings.Replace(f["gates.toml"], `unit = { kind = "check", command = "test" }`, edit, 1)
+		}).Errors()
+		if len(errs) != 1 || !strings.Contains(errs.Error(), ".report") {
+			t.Fatalf("%s: %v", edit, errs)
+		}
+	}
+}

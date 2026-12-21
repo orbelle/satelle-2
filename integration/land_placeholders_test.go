@@ -25,7 +25,7 @@ func TestAC2SatelleLandFastForwardsTheRemoteMainThroughLandSh(t *testing.T) {
 			t.Fatalf("the fixture's land command changed: %s", text)
 		}
 		writeFile(t, settings, strings.Replace(text, fixtureLand, `land = "sh {scripts}/land.sh {sha} {main} {remote}"`, 1))
-		copyPackFile(t, "release-train", "scripts/land.sh", filepath.Join(project, "scripts", "land.sh"))
+		copyPolicyFile(t, "release-train", "scripts/land.sh", filepath.Join(project, "scripts", "land.sh"))
 	})
 	f, err := factory.Open(filepath.Join(project, "runtime"))
 	if err != nil {

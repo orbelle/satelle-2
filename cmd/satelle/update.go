@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,7 +16,6 @@ import (
 	"github.com/orbelle/satelle/v2/help"
 	"github.com/orbelle/satelle/v2/internal/release"
 	"github.com/orbelle/satelle/v2/kernel"
-	"github.com/orbelle/satelle/v2/policy"
 )
 
 const updateUsage = "usage: satelle update [--check | --to VERSION | --rollback]"
@@ -32,22 +30,6 @@ func runSelfTest(w io.Writer) error {
 			return fmt.Errorf("self-test: help topic %s is empty", t.Name)
 		}
 	}
-	packs, err := fs.ReadDir(policy.Packs, "packs")
-	if err != nil || len(packs) == 0 {
-		return fmt.Errorf("self-test: no policy packs are embedded (%v)", err)
-	}
-	for _, p := range packs {
-		dir, err := fs.Sub(policy.Packs, "packs/"+p.Name())
-		if err != nil {
-			return fmt.Errorf("self-test: pack %s: %w", p.Name(), err)
-		}
-		if _, err := fs.Stat(dir, "satelle.toml"); err != nil {
-			continue
-		}
-		if _, err := policy.LoadFS(dir); err != nil {
-			return fmt.Errorf("self-test: pack %s does not load: %w", p.Name(), err)
-		}
-	}
 	bin, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("self-test: %w", err)
@@ -55,7 +37,7 @@ func runSelfTest(w io.Writer) error {
 	if _, err := os.Stat(bin); err != nil {
 		return fmt.Errorf("self-test: %w", err)
 	}
-	_, err = fmt.Fprintf(w, "self-test: passed (%d help topics, %d packs, %s/%s)\n", len(topics), len(packs), runtime.GOOS, runtime.GOARCH)
+	_, err = fmt.Fprintf(w, "self-test: passed (%d help topics, %s/%s)\n", len(topics), runtime.GOOS, runtime.GOARCH)
 	return err
 }
 

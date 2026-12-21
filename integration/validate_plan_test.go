@@ -26,7 +26,7 @@ func TestValidatePlanPreviewsItemMigrations(t *testing.T) {
 	git(t, repo, "init", "-q", "-b", "main")
 	c.expect(0, repo, "init")
 	project := filepath.Join(repo, ".satelle")
-	copyPack(t, "jidoka-delivery", project)
+	copyPolicy(t, "delivery", project)
 	flow := filepath.Join(project, "workflows", "delivery.toml")
 	writeFile(t, flow, runnableDeliveryTOML)
 	c.expect(0, repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer,planner")

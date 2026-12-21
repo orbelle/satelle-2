@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/internal/testutil"
-	"github.com/orbelle/satelle/v2/kernel"
 )
 
 func TestAC3ValidateReportsKernelPrincipleKeptAndFactoryFileAddedAfterIt(t *testing.T) {
@@ -23,19 +22,4 @@ func TestAC3ValidateReportsKernelPrincipleKeptAndFactoryFileAddedAfterIt(t *test
 		}
 	}
 	t.Fatalf("validate did not report the kernel principle kept: %v", ds)
-}
-
-func TestAC3NoPackShipsAFactoryFileNamedForAKernelPrinciple(t *testing.T) {
-	entries, err := Packs.ReadDir("packs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, pack := range entries {
-		for _, name := range kernel.KernelPrincipleNames {
-			file := "packs/" + pack.Name() + "/principles/" + name + ".md"
-			if _, err := Packs.Open(file); err == nil {
-				t.Errorf("pack %s ships %s, which validate reports as a kernel principle kept", pack.Name(), file)
-			}
-		}
-	}
 }

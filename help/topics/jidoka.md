@@ -13,10 +13,10 @@ MECHANISM
 - Stop at source: put the cheapest deterministic check (scope, tests) right after the writing station, before any
   judge or approval, so failures are found where they are made.
 
-RISK BY DEFAULT (the jidoka-delivery and kaikaku packs)
+RISK BY DEFAULT (an arrangement a factory may declare)
 
-The packs lean towards Jidoka: a story that cannot complete as one small, revertible story is redone or split, and
-a person is asked only when the workflow was not followed. They ship, on by default:
+This arrangement leans towards Jidoka: a story that cannot complete as one small, revertible story is redone or split, and
+a person is asked only when the workflow was not followed. It declares:
 
 - The raise assessment: the start station (backlog in delivery, intake in substrate) holds gate risk (kind assess,
   skill riskelle, roster risk, mode enforce). A cold judge of another family rates the story normal or high. A
@@ -30,7 +30,7 @@ a person is asked only when the workflow was not followed. They ship, on by defa
   followed and whose testing is proportionate to riskelle's triggers is RISK normal and advances on the agent's
   approval; untested triggers are changes requested (untested-path, rework). RISK high names a process failure
   (missing, stale or failed gate results, the riskelle check's included; a skipped station; a garbled rating; an
-  untraceable change), and its level opens an Andon request under risk-approval (the andon pack).
+  untraceable change), and its level opens an Andon request under risk-approval (satelle help andon).
 - Two levels only: [risk.levels.normal] at_raise = "proceed", at_approval = "proceed"; [risk.levels.high]
   at_raise = "return", at_approval = "andon", request = "risk-approval".
 

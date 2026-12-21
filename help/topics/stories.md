@@ -51,7 +51,7 @@ A kind's shape (kinds/<kind>.toml) says which sections are required and what the
 holds the acceptance criteria and what each must match, and the allowed tags and categories. A story-shape gate
 (builtin fields, shape = true) on the workflow's start station checks every submission before the story is
 placed (INBOX below): in enforce a failing story is returned to the inbox, in observe it records a would_refuse
-and the story is placed. The jidoka-delivery pack ships a BDD story: a Description (As a / I want / so
+and the story is placed. The example below is a BDD story: a Description (As a / I want / so
 that), numbered Given/When/Then acceptance criteria, an optional Out of scope, a required category and free tags.
 
 With an applied policy a confirmed story whose revision passes its start gates, and that nobody parked, is
@@ -304,7 +304,7 @@ by the story.import event (history, attachments), shown read-only on the item pa
 item (id, title, 1.x status, the state it would be recorded in) and records nothing. A second run finds every
 item by its v1-id, records nothing and says so.
 
-EXAMPLE: the kind the jidoka-delivery pack ships, and the gate that checks it.
+EXAMPLE: a story kind, and the gate that checks it.
 
 ~~~toml
 # .satelle/kinds/story.toml

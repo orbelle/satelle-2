@@ -123,7 +123,7 @@ changes nothing live: hooks and gates read the applied revision with git show.
   new workflow version that maps intake = "propose": an intake left with no gates is never run and strands every
   process story there. Both are process items.
 
-FORMAT: a substrate workflow (from the kaikaku pack)
+FORMAT: a substrate workflow
 
 ~~~toml
 # .satelle/satelle.toml
@@ -244,7 +244,7 @@ A kernel release must not stop a factory's process route. A new validation rule 
 previous release accepted is a tightening: it is reported as an advisory naming the release in which it becomes an
 error ("ambiguous-selection: ...; an error from release 2.4.0"), so validate, the validate gate and policy apply
 still pass and the owner migrates the policy through a process story in time. The kernel's tests hold every
-tightening to a later release than the current one, and validate the reference packs and the policy fixtures of
+tightening to a later release than the current one, and validate the policy fixtures of
 the previous release (policy/testdata/compat/RELEASE) with no error that release did not report. Two checks guard
 the factory as well: a kernel candidate's integration gate runs satelle validate --candidate on the applied policy
 (satelle help release, A KERNEL CANDIDATE), and satelle serve does not reload onto a build that rejects it (satelle

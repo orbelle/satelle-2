@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -23,23 +22,6 @@ import (
 )
 
 // S22 rework round 1: the review's must-fix items on real Git.
-
-// Must-fix 1: the release-train pack's integration gate is enforced, so a
-// repository in observe still extracts a failing story and never lands it.
-func TestReleaseTrainPackEnforcesIntegration(t *testing.T) {
-	t.Parallel()
-	dir, err := fs.Sub(policy.Packs, "packs/release-train")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := policy.LoadFS(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if g := p.Gates["integration"]; g.Kind != "check" || g.Mode != kernel.Enforce {
-		t.Fatalf("the pack's integration gate: %+v", g)
-	}
-}
 
 // Must-fix 1: a policy applied after the candidate passed voids the pass.
 // The driver reloads the applied policy, rebuilds, retests under it and

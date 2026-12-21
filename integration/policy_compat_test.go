@@ -21,7 +21,7 @@ func TestAC1ValidateCandidateChecksTheAppliedPolicyWithTheCandidateBinary(t *tes
 	git(t, repo, "init", "-q", "-b", "main")
 	c.expect(0, repo, "init")
 	project := filepath.Join(repo, ".satelle")
-	copyPack(t, "jidoka-delivery", project)
+	copyPolicy(t, "delivery", project)
 	writeFile(t, filepath.Join(project, "workflows", "delivery.toml"), runnableDeliveryTOML)
 	c.expect(0, repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer,planner")
 	c.expect(0, repo, "principal", "add", "grok", "--kind", "agent", "--roles", "reviewer")

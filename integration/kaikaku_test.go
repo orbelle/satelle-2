@@ -15,7 +15,6 @@ import (
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/internal/testutil"
-	"github.com/orbelle/satelle/v2/policy"
 	"golang.org/x/sys/unix"
 )
 
@@ -34,7 +33,7 @@ func TestKaikakuAndonThroughTheCLI(t *testing.T) {
 	git(t, repo, "init", "-q", "-b", "main")
 	c.expect(0, repo, "init")
 	project := filepath.Join(repo, ".satelle")
-	copyPack(t, "jidoka-delivery", project)
+	copyPolicy(t, "delivery", project)
 	writeFile(t, filepath.Join(project, "workflows", "delivery.toml"), runnableDeliveryTOML)
 	c.expect(0, repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer,planner")
 	c.expect(0, repo, "principal", "add", "grok", "--kind", "agent", "--roles", "reviewer")
@@ -187,12 +186,13 @@ consequence = "Acceptance 2 stays unmet."
 	}
 }
 
-func copyPack(t *testing.T, name, dest string) {
+func policyFixture(name string) fs.FS {
+	return os.DirFS(filepath.Join("testdata", "policies", name))
+}
+
+func copyPolicy(t *testing.T, name, dest string) {
 	t.Helper()
-	sub, err := fs.Sub(policy.Packs, "packs/"+name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sub := policyFixture(name)
 	if err := fs.WalkDir(sub, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -211,9 +211,9 @@ func copyPack(t *testing.T, name, dest string) {
 	}
 }
 
-func copyPackFile(t *testing.T, pack, name, dest string) {
+func copyPolicyFile(t *testing.T, fixture, name, dest string) {
 	t.Helper()
-	data, err := fs.ReadFile(policy.Packs, "packs/"+pack+"/"+name)
+	data, err := fs.ReadFile(policyFixture(fixture), name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func copyPackFile(t *testing.T, pack, name, dest string) {
 
 func substrateWithoutRisk(t *testing.T) string {
 	t.Helper()
-	data, err := fs.ReadFile(policy.Packs, "packs/kaikaku/workflows/substrate.toml")
+	data, err := fs.ReadFile(policyFixture("process"), "workflows/substrate.toml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,13 +245,13 @@ func substrateWithoutRisk(t *testing.T) string {
 	return text[:levels] + text[migrate:]
 }
 
-var packPRCommand = regexp.MustCompile(`(?m)^pr = .*\n`)
+var prCommand = regexp.MustCompile(`(?m)^pr = .*\n`)
 
 func overlayKaikaku(t *testing.T, project string) {
 	t.Helper()
 	writeFile(t, filepath.Join(project, "workflows", "substrate.toml"), substrateWithoutRisk(t))
-	copyPackFile(t, "andon", "requests.toml", filepath.Join(project, "requests.toml"))
-	copyPackFile(t, "kaikaku", "constitution.md", filepath.Join(project, "constitution.md"))
+	copyPolicyFile(t, "process", "requests.toml", filepath.Join(project, "requests.toml"))
+	copyPolicyFile(t, "process", "constitution.md", filepath.Join(project, "constitution.md"))
 	gates := read(t, filepath.Join(project, "gates.toml"))
 	if !strings.Contains(gates, "process-approve") {
 		writeFile(t, filepath.Join(project, "gates.toml"), gates+`
@@ -267,7 +267,7 @@ process-approve = { kind = "approval", role = "reviewer" }
 	}
 	settings := read(t, filepath.Join(project, "satelle.toml"))
 	settings = strings.Replace(settings, "refusals = 3\n", "refusals = 3\ncorrection = \"substrate\"\n", 1)
-	settings = packPRCommand.ReplaceAllString(settings, "${0}validate = \"satelle validate --rev\"\nland = \"sh .satelle/scripts/land.sh\"\n")
+	settings = prCommand.ReplaceAllString(settings, "${0}validate = \"satelle validate --rev\"\nland = \"sh .satelle/scripts/land.sh\"\n")
 	writeFile(t, filepath.Join(project, "satelle.toml"), settings)
 }
 
@@ -476,7 +476,8 @@ func substrateRepoWith(t *testing.T, c *cli, reviewers map[string]string, edit f
 	}
 	repo, project, root, _ = worktreeRepoWith(t, c, func(project string) {
 		writeFile(t, filepath.Join(project, "workflows", "substrate.toml"), substrateWithoutRisk(t))
-		copyPackFile(t, "kaikaku", "skills/constitution-review.md", filepath.Join(project, "skills", "constitution-review.md"))
+		copyPolicyFile(t, "process", "skills/constitution-review.md", filepath.Join(project, "skills", "constitution-review.md"))
+		writeFile(t, filepath.Join(project, "skills", "approval.md"), read(t, filepath.Join("testdata", "approval.md")))
 		writeFile(t, filepath.Join(project, "gates.toml"), read(t, filepath.Join(project, "gates.toml"))+kaikakuGates)
 		settings := read(t, filepath.Join(project, "satelle.toml"))
 		settings = strings.Replace(settings, "[members.self]\n", "[members.self]\ndefault_workflow = \"delivery\"\n", 1)

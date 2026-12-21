@@ -2,7 +2,6 @@ package integration
 
 import (
 	"encoding/json"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,7 +11,6 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/internal/testutil"
-	"github.com/orbelle/satelle/v2/policy"
 )
 
 // packRepo is an initialised repository on main whose .satelle/ holds the
@@ -26,22 +24,7 @@ func packRepo(t *testing.T, c *cli) (repo, project string) {
 	git(t, repo, "init", "-q", "-b", "main")
 	c.expect(0, repo, "init")
 	project = filepath.Join(repo, ".satelle")
-	pack, err := fs.Sub(policy.Packs, "packs/jidoka-delivery")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fs.WalkDir(pack, ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || name == "pack.toml" {
-			return err
-		}
-		data, err := fs.ReadFile(pack, name)
-		if err == nil {
-			writeFile(t, filepath.Join(project, name), string(data))
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	copyPolicy(t, "delivery", project)
 	writeFile(t, filepath.Join(project, "workflows", "delivery.toml"), runnableDeliveryTOML)
 	c.expect(0, repo, "principal", "add", "claude", "--kind", "agent", "--roles", "planner,developer,intake")
 	c.expect(0, repo, "principal", "add", "grok", "--kind", "agent", "--roles", "reviewer")

@@ -1,7 +1,6 @@
 package help
 
 import (
-	"errors"
 	"io/fs"
 	"maps"
 	"os"
@@ -28,7 +27,7 @@ func TestEveryTopicIsShippedAndListed(t *testing.T) {
 		t.Fatalf("shipped %v, listed %v", shipped, Order)
 	}
 	// SPEC 4.2 names these topics; each must exist.
-	for _, name := range []string{"start", "workflows", "gates", "judges", "packs", "jidoka", "kaikaku", "andon", "hooks", "sync", "commands"} {
+	for _, name := range []string{"start", "workflows", "gates", "judges", "jidoka", "kaikaku", "andon", "hooks", "sync", "commands"} {
 		if _, ok := Lookup(name); !ok {
 			t.Errorf("missing topic %s", name)
 		}
@@ -115,7 +114,7 @@ func TestTopicExamplesValidate(t *testing.T) {
 	}
 }
 
-// D13: help start, help packs, help workflows, help jidoka and help commands
+// D13: help start, help workflows, help jidoka and help commands
 // match the binary and list each unbuilt station type.
 func TestHelpTopicsMatchBinary(t *testing.T) {
 	must := func(name string) string {
@@ -133,15 +132,6 @@ func TestHelpTopicsMatchBinary(t *testing.T) {
 	for _, want := range []string{"check/judge/approval gates", "satelle attach", `action = "rebase"`, `action = "select"`, `wait = "..."`, "status (human frame"} {
 		if !strings.Contains(start, want) {
 			t.Errorf("help start missing %q", want)
-		}
-	}
-	packs := must("packs")
-	if strings.Contains(packs, "Packs: reference processes shipped in the binary as files you copy and own.") {
-		t.Fatal("help packs still presents pack add as available")
-	}
-	for _, want := range []string{"not built yet", "jidoka-delivery", "release-train", "plan is not built yet", "Planned (not embedded in this build): starter"} {
-		if !strings.Contains(packs, want) {
-			t.Errorf("help packs missing %q", want)
 		}
 	}
 	workflows := must("workflows")
@@ -311,9 +301,6 @@ func TestHelpReleaseMatchesBinary(t *testing.T) {
 			t.Errorf("help release EXAMPLE runs an unbuilt command: %q", line)
 		}
 	}
-	if !strings.Contains(example, "satelle pack is not built in this build") {
-		t.Error("help release EXAMPLE does not say satelle pack is not built")
-	}
 	// C3: the check checkout and the land command's environment.
 	for _, want := range []string{"$TMPDIR/satelle-check-*/tree", "inherits satelle serve's own environment",
 		"SSH agent", "credential helpers", "SATELLE_BRANCH"} {
@@ -331,56 +318,6 @@ func TestHelpReleaseMatchesBinary(t *testing.T) {
 		"Factory layout (control != member)", "[members.NAME.commands] land", "satelle member add NAME"} {
 		if !strings.Contains(contract, want) {
 			t.Errorf("land contract missing %q", want)
-		}
-	}
-}
-
-// AC5 (x02 C4): help packs and every pack's example files separate the
-// example files (satelle.toml, agents.toml) from the installation targets
-// pack.toml lists.
-func TestPacksSeparateExamplesFromInstallationTargets(t *testing.T) {
-	topic, ok := Lookup("packs")
-	if !ok {
-		t.Fatal("no topic packs")
-	}
-	for _, want := range []string{"Installation targets and example files", "EXAMPLE FILES", "satelle.toml and agents.toml", "gemini and grok"} {
-		if !strings.Contains(topic.Body, want) {
-			t.Errorf("help packs missing %q", want)
-		}
-	}
-	packs, err := fs.ReadDir(policy.Packs, "packs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	files := regexp.MustCompile(`(?s)\nfiles = \[(.*?)\]`)
-	for _, pack := range packs {
-		dir := "packs/" + pack.Name()
-		manifest, err := fs.ReadFile(policy.Packs, dir+"/pack.toml")
-		if err != nil {
-			t.Fatal(err)
-		}
-		m := files.FindSubmatch(manifest)
-		if m == nil {
-			t.Fatalf("%s: pack.toml lists no files", pack.Name())
-		}
-		for _, example := range []string{"satelle.toml", "agents.toml"} {
-			if strings.Contains(string(m[1]), `"`+example+`"`) {
-				t.Errorf("%s: pack.toml installs the example %s", pack.Name(), example)
-			}
-			data, err := fs.ReadFile(policy.Packs, dir+"/"+example)
-			if errors.Is(err, fs.ErrNotExist) && example == "agents.toml" {
-				continue
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !strings.HasPrefix(string(data), "# EXAMPLE FILE, not an installation target") && regexp.MustCompile(`(?m)^[ \t]*#`).Match(data) {
-				t.Errorf("%s/%s carries comments without the example header", pack.Name(), example)
-			}
-			// D13: no example promises an unbuilt doctor --live.
-			if strings.Contains(string(data), "doctor --live") {
-				t.Errorf("%s/%s cites the unbuilt doctor --live", pack.Name(), example)
-			}
 		}
 	}
 }
@@ -692,7 +629,7 @@ func TestAC5HooksDefineContainmentAsTheFactoryBoundaryWithNoOSSandbox(t *testing
 func TestRiskelleAC12HelpStatesTheRiskDefaultAndHowToRemoveIt(t *testing.T) {
 	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	topics := map[string][]string{
-		"jidoka": {"RISK BY DEFAULT", "on by default", "A high story waits in the inbox returned", "no person is asked",
+		"jidoka": {"RISK BY DEFAULT", "A high story waits in the inbox returned", "no person is asked",
 			"riskelle's Low and High are its own words", "To drop the riskelle check", "remove the pr station, set update's next = \"approval\"", "remove the intake station, set start = \"propose\"",
 			"The kernel requires none of them"},
 		"kaikaku": {"Risk by default", "intake -> propose", "To remove the check, drop riskelle from validate's gates",

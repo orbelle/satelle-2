@@ -335,7 +335,7 @@ func verifiedPublish(t *testing.T) (*factory.Factory, *Driver, actionsGH, string
 	t.Helper()
 	control := testutil.TempDir(t)
 	healthy := filepath.Join(testutil.TempDir(t), "healthy")
-	pack := filepath.Join("..", "policy", "packs", "publish")
+	pack := filepath.Join("testdata", "publish")
 	files := map[string]string{
 		"satelle.toml": "name = \"demo\"\nmode = \"observe\"\n[members.self]\norigin = \"git@github.com:me/app.git\"\nmain = \"main\"\n" +
 			"[members.self.commands]\nverify = \"sh {scripts}/healthy.sh " + healthy + "\"\n" +

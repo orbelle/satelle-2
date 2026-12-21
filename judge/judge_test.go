@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,6 +54,32 @@ func TestVerdictFormatAndRoundScope(t *testing.T) {
 	}
 }
 
+func approvalSkillRepo(t *testing.T) (string, string) {
+	t.Helper()
+	skill, err := os.ReadFile(filepath.Join("testdata", "approval.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".satelle", "skills"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".satelle", "skills", "approval.md"), skill, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rev := ""
+	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"commit", "-qm", "policy"}, {"rev-parse", "HEAD"}} {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=Test", "-c", "user.email=test@example.org"}, args...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatal(err, string(out))
+		}
+		rev = strings.TrimSpace(string(out))
+	}
+	return dir, rev
+}
+
 func TestReviewerMustBeIndependentAndApproverMustHaveRole(t *testing.T) {
 	p := &policy.Policy{}
 	p.Agents = map[string]kernel.Agent{"writer": {Family: "A"}, "clone": {Family: "A"}, "other": {Family: "B"}, "third": {Family: "C"}}
@@ -65,6 +90,7 @@ func TestReviewerMustBeIndependentAndApproverMustHaveRole(t *testing.T) {
 	x := suite{p: p, item: &factory.Item{ID: "story"}, state: &factory.State{Authority: auth, Events: []factory.Event{
 		{Operation: factory.OpClaim, Subject: "story", Station: "code", Actor: "agent:other", ActorKind: ledger.KindAgent},
 	}}}
+	x.control, p.Revision = approvalSkillRepo(t)
 	families, err := x.performers(flow)
 	if err != nil || !families["A"] || !families["B"] {
 		t.Fatal(families, err)
@@ -278,12 +304,12 @@ func TestApprovalInputCarriesTheCheckEvidence(t *testing.T) {
 	}
 }
 
-// Story sto_74c26ae0 AC3: the kaikaku pack's constitution-review skill
+// Story sto_74c26ae0 AC3: a constitution-review skill
 // keeps contradicts-constitution in its rubric, and the judge's prompt
 // holds the constitution in force (the applied policy's), never the one the
 // diff proposes.
 func TestConstitutionReviewJudgesByTheAppliedConstitution(t *testing.T) {
-	skill, err := fs.ReadFile(policy.Packs, "packs/kaikaku/skills/constitution-review.md")
+	skill, err := os.ReadFile(filepath.Join("testdata", "constitution-review.md"))
 	if err != nil {
 		t.Fatal(err)
 	}

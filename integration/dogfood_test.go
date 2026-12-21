@@ -275,8 +275,8 @@ func TestHelpTeachesPrincipalAndCommands(t *testing.T) {
 			t.Errorf("help start lacks %q", want)
 		}
 	}
-	if !strings.Contains(c.expect(0, repo, "help", "hooks"), "--binary") || !strings.Contains(c.expect(0, repo, "help", "packs"), "WHERE MEMBER COMMANDS GO") {
-		t.Error("help hooks or packs lacks the new guidance")
+	if !strings.Contains(c.expect(0, repo, "help", "hooks"), "--binary") || !strings.Contains(c.expect(0, repo, "help", "start"), "WHERE MEMBER COMMANDS GO") {
+		t.Error("help hooks or start lacks the new guidance")
 	}
 	if v := c.expect(0, repo, "version"); !strings.HasPrefix(v, "satelle 2.") {
 		t.Errorf("version %q", v)
@@ -491,10 +491,7 @@ func TestRefusedInstallKeepsThePin(t *testing.T) {
 // no forge, no pull request) and fails clearly with no arguments.
 func TestLandCommandAndScriptAgree(t *testing.T) {
 	t.Parallel()
-	dir, err := fs.Sub(policy.Packs, "packs/release-train")
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := policyFixture("release-train")
 	p, err := policy.LoadFS(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -561,17 +558,16 @@ func TestLandCommandAndScriptAgree(t *testing.T) {
 // main's commit; it leaves no ref behind.
 func TestLandScriptJudgesMainNotFetchHead(t *testing.T) {
 	t.Parallel()
-	pack, err := fs.Sub(policy.Packs, "packs/release-train")
-	if err != nil {
-		t.Fatal(err)
-	}
 	// The fixture identity is the process's (TestMain).
 	root := testutil.TempDir(t)
 	origin := filepath.Join(root, "origin.git")
 	git(t, root, "init", "-q", "--bare", "-b", "main", origin)
 	work := filepath.Join(root, "work")
 	git(t, root, "clone", "-q", origin, work)
-	body, _ := fs.ReadFile(pack, "scripts/land.sh")
+	body, err := fs.ReadFile(policyFixture("release-train"), "scripts/land.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
 	writeFile(t, filepath.Join(work, ".satelle", "scripts", "land.sh"), string(body))
 	git(t, work, "add", ".")
 	git(t, work, "commit", "-q", "-m", "base")

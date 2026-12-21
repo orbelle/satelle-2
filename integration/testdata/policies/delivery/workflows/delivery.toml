@@ -1,0 +1,43 @@
+name = "delivery"
+kind = "story"
+prefix = "sto"
+version = 3
+start = "backlog"
+
+[stations]
+backlog = { gates = ["story-shape", "risk"], return = "backlog", rounds = 2, next = "code", category = "backlog" }
+unit = { gates = ["unit", "vet"], return = "code", rounds = 3, next = "update", category = "test" }
+update = { action = "rebase", gates = ["unit", "vet"], return = "code", rounds = 2, next = "pr", category = "test" }
+pr = { gates = ["riskelle"], return = "code", rounds = 2, next = "approval", category = "test" }
+approval = { gates = ["cold-review", "approve"], return = "code", rounds = 3, next = "approved", category = "test" }
+approved = { wait = "candidate", next = "done", category = "approved" }
+done = { terminal = true, category = "release" }
+
+[stations.code]
+category = "code"
+role = "developer"
+agent = "claude"
+skill = "coder"
+worktree = true
+scope.write = ["**"]
+scope.deny = [".satelle/**", ".claude/**", ".grok/**", ".pi/**", ".cursor/**"]
+commands = ["test", "vet"]
+gates = ["scope"]
+return = "code"
+rounds = 3
+next = "unit"
+
+[risk.levels.normal]
+at_raise = "proceed"
+at_approval = "proceed"
+
+[risk.levels.high]
+at_raise = "return"
+at_approval = "andon"
+request = "risk-approval"
+
+[migrate.from.1]
+stations = { plan = "backlog", pr = "update" }
+
+[migrate.from.2]
+stations = { backlog = "backlog", code = "code", unit = "unit", update = "update", approval = "approval", approved = "approved" }
