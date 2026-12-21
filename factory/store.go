@@ -81,11 +81,8 @@ func (s *State) recordEpoch(actor, op, subject, station string, epoch uint64, ev
 // event attributes an event to actor and to this transaction's origin; it
 // names the epoch of the subject's live lease, if any.
 func (s *State) event(actor, kind, op, subject, station, evidence string) Event {
-	e := Event{Actor: actor, ActorKind: kind, Session: s.origin.Session, Host: s.origin.Host,
+	e := Event{Actor: actor, ActorKind: kind, Session: s.origin.Session, Host: s.origin.host(),
 		At: s.wallNow().UTC().Format(time.RFC3339Nano), Operation: op, Subject: subject, Station: station, Evidence: evidence}
-	if e.Host == "" {
-		e.Host = hostname()
-	}
 	if it := s.Items[subject]; it != nil && it.Lease != nil {
 		e.Epoch = it.Lease.Epoch
 	}

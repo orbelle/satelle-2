@@ -505,6 +505,59 @@ func TestManyFactoriesExistingTokensAdoptedByDefault(t *testing.T) {
 	}
 }
 
+// The records written before factories were named stay the factory that was
+// default when they were adopted: pinned in the database, they do not follow
+// a later change of the default, and a record an older server writes naming
+// no factory after the adoption is the pinned factory's too.
+func TestManyFactoriesLegacyRecordsPinned(t *testing.T) {
+	m := newManyFactories(t)
+	conn, err := pgx.Connect(context.Background(), m.u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	legacy := func() {
+		t.Helper()
+		for _, table := range []string{"auth_grants", "auth_signin_grants", "auth_bindings"} {
+			if _, err := conn.Exec(t.Context(), "UPDATE "+table+" SET factory = '' WHERE factory = $1", m.press); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	legacy()
+	m.e.restart(withDatabase(m.u, namedPress))
+	var pinned string
+	query(t, m.u, "SELECT factory FROM auth_legacy_factory", &pinned)
+	if pinned != m.press {
+		t.Fatalf("pinned %q, want the default press %s", pinned, m.press)
+	}
+	// An older server writes press's records naming no factory again, and
+	// the default moves to mill.
+	legacy()
+	m.e.restart(withDatabase(m.u, func(c *server.Config) { c.DefaultFactory = m.mill }))
+	if query(t, m.u, "SELECT factory FROM auth_legacy_factory", &pinned); pinned != m.press {
+		t.Fatalf("the pin moved to %q with the default", pinned)
+	}
+	if status := m.send("GET", "/v1/whoami", m.tokens[m.press], ""); status != http.StatusUnauthorized {
+		t.Fatalf("press's legacy token on the new default, mill: %d, want 401", status)
+	}
+	if who, err := m.client(m.press, m.tokens[m.press]).Whoami(t.Context()); err != nil || who.Principal != "bob" {
+		t.Fatalf("press's legacy token on press: %+v %v", who, err)
+	}
+	if who, err := m.client("", m.tokens[m.mill]).Whoami(t.Context()); err != nil || who.Principal != "bob" {
+		t.Fatalf("mill's token on mill, now the default: %+v %v", who, err)
+	}
+	// Written naming no factory while this server runs, read as the pinned
+	// factory's, not the default's.
+	legacy()
+	if status := m.send("GET", "/v1/whoami", m.tokens[m.press], ""); status != http.StatusUnauthorized {
+		t.Fatalf("a record naming no factory, on the default mill: %d, want 401", status)
+	}
+	if who, err := m.client(m.press, m.tokens[m.press]).Whoami(t.Context()); err != nil || who.Principal != "bob" {
+		t.Fatalf("a record naming no factory, on the pinned press: %+v %v", who, err)
+	}
+}
+
 // The pages and the sign-in serve every factory: /f lists each factory the
 // account is a member of, /f/<slug> serves its pages, and the CLI signs in
 // to <base>/f/<slug> as its own resource.

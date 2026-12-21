@@ -202,7 +202,7 @@ func (w *countingBackend) unbind(keys []string, principal string) (Binding, bool
 	return w.b.unbind(keys, principal)
 }
 
-func (w *countingBackend) adopt(id string) error {
+func (w *countingBackend) adopt(id string) (string, error) {
 	w.n.Add(1)
 	return w.b.adopt(id)
 }
@@ -427,13 +427,13 @@ func TestSignedTokensAC2NoLookup(t *testing.T) {
 			t.Errorf("AC2: %s: AuthenticateGrant: %v", tc.name, err)
 		}
 		if tc.kind != hubtoken.KindTokenFile {
-			if _, err := view.AuthenticateHost(tc.token); err != nil {
-				t.Errorf("AC2: %s: AuthenticateHost: %v", tc.name, err)
+			if _, _, _, o, err := view.AuthenticateOrigin(tc.token); err != nil || !o.Known {
+				t.Errorf("AC2: %s: AuthenticateOrigin: %+v %v", tc.name, o, err)
 			}
 		}
 	}
-	if host, err := view.AuthenticateHost(device); err != nil || host != "nuc" {
-		t.Errorf("AC2: the device token's host is %q (%v), want nuc", host, err)
+	if _, _, _, o, err := view.AuthenticateOrigin(device); err != nil || o.Host != "nuc" || !o.Known {
+		t.Errorf("AC2: the device token's origin is %+v (%v), want host nuc", o, err)
 	}
 	if g, err := view.AuthenticateGrant(device); err != nil || g.Approver != "bob" || g.Host != "nuc" {
 		t.Errorf("AC2: the device token's grant %+v (%v)", g, err)
@@ -468,8 +468,8 @@ func TestSignedTokensAC3RefusedBeforeLookup(t *testing.T) {
 		if _, err := view.AuthenticateGrant(token); !errors.Is(err, hub.ErrUnauthenticated) {
 			t.Errorf("AC3: %s: AuthenticateGrant: %v", name, err)
 		}
-		if _, err := view.AuthenticateHost(token); !errors.Is(err, hub.ErrUnauthenticated) {
-			t.Errorf("AC3: %s: AuthenticateHost: %v", name, err)
+		if _, _, _, _, err := view.AuthenticateOrigin(token); !errors.Is(err, hub.ErrUnauthenticated) {
+			t.Errorf("AC3: %s: AuthenticateOrigin: %v", name, err)
 		}
 		if n := calls.Load(); n != 0 {
 			t.Errorf("AC3: %s: %d backend calls before refusing, want 0", name, n)
@@ -766,8 +766,8 @@ func TestSignedTokensAC10TokenFileExchange(t *testing.T) {
 	if p, kind, _, err := view.AuthenticateKind(token); err != nil || p != "bob" || kind != hubtoken.KindTokenFile {
 		t.Errorf("AC10: %q %q %v", p, kind, err)
 	}
-	if _, err := view.AuthenticateHost(token); !errors.Is(err, hub.ErrHostUnknown) {
-		t.Errorf("AC10: host of a token-file token: %v, want ErrHostUnknown", err)
+	if p, _, _, o, err := view.AuthenticateOrigin(token); err != nil || p != "bob" || o.Known {
+		t.Errorf("AC10: origin of a token-file token: %+v %v, want none known", o, err)
 	}
 	if n := calls.Load(); n != 0 {
 		t.Errorf("AC10: %d backend calls", n)

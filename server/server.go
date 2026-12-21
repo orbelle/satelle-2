@@ -73,7 +73,13 @@ type Config struct {
 	// factory the bare /v1/ serves when the database holds several; ""
 	// for the oldest.
 	DefaultFactory string
-	MCPOrigins     []string // SATELLE_SERVER_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
+	// EnforceOrigin (SATELLE_SERVER_ENFORCE_ORIGIN=1) refuses a command
+	// naming a host or session other than its token's; unset, such a
+	// command is recorded as sent, counted and logged (one release, to see
+	// who would be refused).
+	EnforceOrigin bool
+
+	MCPOrigins []string // SATELLE_SERVER_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
 	// TokenPublicKeys (SATELLE_SERVER_TOKEN_PUBLIC_KEYS) lists the Ed25519
 	// public keys signed hub tokens are verified with, "kid:key,...";
 	// TokenSigningKey (SATELLE_SERVER_TOKEN_SIGNING_KEY, a secret, "kid:seed")
@@ -138,6 +144,7 @@ func FromEnv(getenv func(string) string) Config {
 		BlobEndpoint:      strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_ENDPOINT")),
 		LogLevel:          strings.TrimSpace(getenv(LogLevelSetting)),
 		Machine:           strings.TrimSpace(getenv(MachineSetting)),
+		EnforceOrigin:     strings.TrimSpace(getenv(EnforceOriginSetting)) == "1",
 	}
 }
 
@@ -620,6 +627,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 		Features:   []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
 		Storage:    hub.Storage{Ledger: hub.StoreVolume, Blobs: hub.StoreVolume},
 		Logf:       logger.Printf,
+		Origin:     originPolicy(cfg.EnforceOrigin, measured, logger, func() string { return store.Factory() }),
 	}
 	boundOwner := func() (string, error) {
 		b, ok, err := store.Owner()

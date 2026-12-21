@@ -55,11 +55,12 @@ func (s *Store) signs() (bool, error) {
 	return true, nil
 }
 
-// factoryID is the hub ID of the factory a record names ("" the default's).
+// factoryID is the hub ID of the factory a record names ("" the legacy
+// factory's, pinned at adoption; "" still while none is).
 // A store whose default factory was unnamed at start signs its tokens for
 // the unnamed default, which its default factory accepts whatever init or
 // a replace-blank seed names it since.
-func (s *Store) factoryID(f string) string { return cmp.Or(f, s.def) }
+func (s *Store) factoryID(f string) string { return s.legacyOr(f) }
 
 // signGrant mints a signed access token of grant g: its principal, factory,
 // kind, grant id and host, and for a device grant its approver. It lives
@@ -106,13 +107,14 @@ func (s *Store) verify(bearer string) (hubtoken.Claims, error) {
 		factory = s.defaultID() // named by init since this process started
 	}
 	c, err := s.tokens.Verifier.VerifyAt(bearer, hubtoken.Audience(factory), s.now())
-	if errors.Is(err, hubtoken.ErrAudience) && !s.other && factory != "" {
-		// Issued by this deployment before its default factory was named
-		// (a volume moved into the database): the default's, as Adopt
-		// gives the records of that time to it, and to no other factory.
+	// A token naming no factory was issued before any was named: it is the
+	// legacy factory's (pinned at adoption), as the records of that time
+	// are, and no other factory's.
+	unnamed := s.owns("")
+	if errors.Is(err, hubtoken.ErrAudience) && factory != "" && unnamed {
 		c, err = s.tokens.Verifier.VerifyAt(bearer, hubtoken.Audience(""), s.now())
 	}
-	if err == nil && c.Factory != factory && (c.Factory != "" || s.other) {
+	if err == nil && c.Factory != factory && !(c.Factory == "" && unnamed) {
 		err = hubtoken.ErrAudience
 	}
 	if err != nil {

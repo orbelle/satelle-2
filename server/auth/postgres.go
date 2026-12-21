@@ -203,7 +203,8 @@ var migrations = []string{
 	// 8: every binding, token, grant, device request and invitation is one
 	// factory's (the owner's ruling of 2026-12-20: the token is the
 	// authentication, nothing crosses factories by name). A row naming no
-	// factory ('') is the default factory's until the server adopts it.
+	// factory ('') is the factory pinned in auth_legacy_factory: the default
+	// when the server first adopted them.
 	`ALTER TABLE auth_bindings ADD COLUMN factory text NOT NULL DEFAULT '';
 	ALTER TABLE auth_bindings DROP CONSTRAINT auth_bindings_pkey;
 	ALTER TABLE auth_bindings DROP CONSTRAINT auth_bindings_principal_key;
@@ -216,13 +217,21 @@ var migrations = []string{
 	ALTER TABLE auth_signin_grants ADD COLUMN factory text NOT NULL DEFAULT '';
 	ALTER TABLE auth_device_requests ADD COLUMN factory text NOT NULL DEFAULT '';
 	ALTER TABLE auth_invitations ADD COLUMN factory text NOT NULL DEFAULT '';`,
+	// 9: the factory whose rows name none ('') is pinned: the default when
+	// the server first adopted them, so a later change of the default does
+	// not move them. IF NOT EXISTS: a database that ran schema 7 as commit
+	// 6cbf14f8 had it, created there, and one that ran it before has not.
+	`CREATE TABLE IF NOT EXISTS auth_legacy_factory (
+		single  boolean PRIMARY KEY DEFAULT true CHECK (single),
+		factory text NOT NULL
+	);`,
 	// sto_3491dfaf: the grants revoked recently, which every app keeps
 	// in its in-memory deny list until their signed tokens have expired.
-	`CREATE TABLE auth_denied_grants (
+	`CREATE TABLE IF NOT EXISTS auth_denied_grants (
 		grant_id text PRIMARY KEY,
 		revoked  timestamptz NOT NULL
 	);
-	CREATE INDEX auth_denied_grants_revoked ON auth_denied_grants (revoked);`,
+	CREATE INDEX IF NOT EXISTS auth_denied_grants_revoked ON auth_denied_grants (revoked);`,
 }
 
 // SchemaVersion is the schema version this build migrates the database to.
@@ -881,19 +890,27 @@ func (p *pg) unbind(keys []string, principal string) (Binding, bool, error) {
 	return b, err == nil, err
 }
 
-// adopt gives the rows written before factories were named to factory id,
-// under the migration lock, so machines starting together adopt them once.
-// A binding is adopted unless id already binds its account or principal.
-func (p *pg) adopt(id string) error {
+// adopt pins the factory whose rows name none to id, unless one is pinned
+// already, and gives the rows written before factories were named to the
+// pinned factory, under the migration lock, so machines starting together
+// adopt them once. A binding is adopted unless that factory already binds
+// its account or principal. It returns the pinned factory.
+func (p *pg) adopt(id string) (string, error) {
 	ctx, cancel := p.ctx()
 	defer cancel()
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer tx.Rollback(ctx)
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, lockMigrate); err != nil {
-		return err
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO auth_legacy_factory (factory) VALUES ($1) ON CONFLICT DO NOTHING`, id); err != nil {
+		return "", err
+	}
+	if err := tx.QueryRow(ctx, `SELECT factory FROM auth_legacy_factory`).Scan(&id); err != nil {
+		return "", err
 	}
 	for _, q := range []string{
 		`UPDATE auth_bindings b SET factory = $1 WHERE factory = '' AND NOT EXISTS (SELECT 1 FROM auth_bindings o
@@ -904,10 +921,10 @@ func (p *pg) adopt(id string) error {
 		`UPDATE auth_invitations SET factory = $1 WHERE factory = ''`,
 	} {
 		if _, err := tx.Exec(ctx, q, id); err != nil {
-			return err
+			return "", err
 		}
 	}
-	return tx.Commit(ctx)
+	return id, tx.Commit(ctx)
 }
 
 func (p *pg) registerClient(c MCPClient, max int, idle time.Time) (bool, error) {

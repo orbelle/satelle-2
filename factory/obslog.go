@@ -485,10 +485,7 @@ func (f *Factory) obsLine(actor, id, op, subject string, epoch uint64, evidence 
 	if f.EventClock != nil {
 		now = f.EventClock()
 	}
-	host := f.Origin.Host
-	if host == "" {
-		host = hostname()
-	}
+	host := f.Origin.host()
 	if id == "" {
 		id = f.observationID()
 	}

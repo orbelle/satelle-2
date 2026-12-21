@@ -156,12 +156,18 @@ type Store struct {
 	tokens *Tokens
 	// defID names the default factory once init has (NameDefault).
 	defID func() string
+	// legacy is the factory whose records name none (""): the default
+	// factory when the records were adopted, pinned in the database so a
+	// later change of the default does not move them.
+	legacy string
 }
 
 // SetDefault names the deployment's default factory: the store serves it,
 // and records written before factories were named are its. Call it before
 // For.
-func (s *Store) SetDefault(id string) { s.def, s.factory, s.other = id, id, false }
+func (s *Store) SetDefault(id string) {
+	s.def, s.factory, s.other, s.legacy = id, id, false, id
+}
 
 // NameDefault gives a store whose default factory is not named yet the
 // means to learn its name once init gives it one (the database's ledger,
@@ -193,44 +199,55 @@ func (s *Store) Factory() string { return s.factory }
 // whose default factory is not named yet (a file store, or a database
 // awaiting its first factory) serves one factory, whose every record is.
 func (s *Store) owns(f string) bool {
-	return f == s.factory || !s.other && (f == "" || s.factory == "")
+	return f == s.factory || f == "" && s.factory == s.legacy || !s.other && s.factory == ""
 }
 
 // keys are the factory values of this view's records; nil for every value
 // (the unnamed default's).
 func (s *Store) keys() []string {
 	switch {
-	case s.other:
-		return []string{s.factory}
-	case s.factory == "":
+	case !s.other && s.factory == "":
 		return nil
+	case s.factory == s.legacy:
+		return []string{s.factory, ""}
 	}
-	return []string{s.factory, ""}
+	return []string{s.factory}
 }
 
-// at is the view of the factory a record names ("" the default's).
+// at is the view of the factory a record names ("" the legacy factory's).
 func (s *Store) at(f string) *Store {
-	if f == "" {
-		return s.For(s.def)
-	}
-	return s.For(f)
+	return s.For(cmp.Or(f, s.legacy))
 }
+
+// legacyOr is the factory a record naming f is: f, or the legacy factory.
+func (s *Store) legacyOr(f string) string { return cmp.Or(f, s.legacy) }
 
 // Same reports whether two records' factories are one factory.
 func (s *Store) Same(a, b string) bool {
-	return s.def == "" || cmp.Or(a, s.def) == cmp.Or(b, s.def)
+	return s.def == "" || s.legacyOr(a) == s.legacyOr(b)
 }
 
 // Adopt gives the records written before factories were named to the
 // default factory id, so that they are its and no other's (existing tokens
-// bind to the default factory on migration). Browser sessions name no
-// factory and stay so.
+// bind to the default factory on migration). The first adoption pins that
+// factory in the database: a record naming no factory stays the pinned
+// factory's when the default later changes, including one an older server
+// writes during a rolling deploy. Browser sessions name no factory and stay
+// so. Call it after SetDefault and before For.
 func (s *Store) Adopt(id string) error {
 	if id == "" {
 		return nil
 	}
-	return s.b.adopt(id)
+	pinned, err := s.b.adopt(id)
+	if err != nil {
+		return err
+	}
+	s.legacy = pinned
+	return nil
 }
+
+// Legacy is the factory whose records name none (see Adopt).
+func (s *Store) Legacy() string { return s.legacy }
 
 // backend keeps the records of a Store. Grants live in one of two buckets,
 // tokens (access tokens) and sessions (browser sessions), named by the
@@ -295,7 +312,7 @@ type backend interface {
 	unbind(keys []string, principal string) (Binding, bool, error)
 	// adopt gives every record naming no factory, but browser sessions, to
 	// factory id.
-	adopt(id string) error
+	adopt(id string) (pinned string, err error)
 	putNote(kind, key string, body []byte, expires, now time.Time) error
 	note(kind, key string, now time.Time, take bool) ([]byte, bool, error)
 	attempt(kind, source string, now time.Time, window time.Duration, max int) (bool, error)
@@ -368,7 +385,7 @@ func (s *Store) BindingsOf(account string) ([]Binding, error) {
 	}
 	all, err := s.b.bindingsOf(account)
 	for i := range all {
-		all[i].Factory = cmp.Or(all[i].Factory, s.def)
+		all[i].Factory = s.legacyOr(all[i].Factory)
 	}
 	return all, err
 }
@@ -542,29 +559,40 @@ func (s *Store) AccessGrant(bearer string) (Grant, error) {
 	return g, err
 }
 
-// AuthenticateHost is the host label the grant behind bearer was issued to
-// ("" when it names none): a device grant's, its lease credentials', or a
-// sign-in's host label. The hub records it on every entry the bearer
-// writes, never a host the request names.
-func (s *Store) AuthenticateHost(bearer string) (string, error) {
+// AuthenticateOrigin is AuthenticateKind that also reports, from the same
+// verification, the host label its grant was issued to ("" when it names
+// none): a device grant's, its lease credentials', or a sign-in's host
+// label. The hub records it on every entry the bearer writes, never a host
+// the request names. A signed token answers from its claims alone; one
+// exchanged for a hub token file vouches for no host (Known false).
+func (s *Store) AuthenticateOrigin(bearer string) (string, string, *hub.Scope, hub.TokenOrigin, error) {
 	if hubtoken.Looks(bearer) {
 		c, err := s.verify(bearer)
 		if err != nil {
-			return "", err
+			return "", "", nil, hub.TokenOrigin{}, err
 		}
-		if c.Kind == hubtoken.KindTokenFile {
-			return "", hub.ErrHostUnknown // as the token file it was exchanged for
+		principal, kind, scope, err := fromClaims(c)
+		if err != nil || c.Kind == hubtoken.KindTokenFile {
+			return principal, kind, scope, hub.TokenOrigin{}, err
 		}
-		return HostLabel(c.Host), nil
+		o := hub.TokenOrigin{Host: HostLabel(c.Host), Known: true, Grant: c.Grant}
+		if scope != nil {
+			o.Grant = fmt.Sprintf("lease credential of %s at epoch %d", c.Item, c.Epoch)
+		}
+		return principal, kind, scope, o, nil
 	}
-	if _, _, _, err := s.AuthenticateKind(bearer); err != nil {
-		return "", err
+	if err := s.opaque(); err != nil {
+		return "", "", nil, hub.TokenOrigin{}, err
 	}
-	g, err := s.AccessGrant(bearer)
+	g, principal, kind, scope, err := s.authenticateKind(bearer)
 	if err != nil {
-		return "", err
+		return "", "", nil, hub.TokenOrigin{}, err
 	}
-	return HostLabel(g.Host), nil
+	o := hub.TokenOrigin{Host: HostLabel(g.Host), Known: true, Grant: g.GrantID}
+	if scope != nil {
+		o.Grant = fmt.Sprintf("lease credential of %s at epoch %d", g.Item, g.Epoch)
+	}
+	return principal, kind, scope, o, nil
 }
 
 func (s *Store) issue(bucket, prefix string, g Grant, ttl time.Duration) (string, error) {

@@ -153,7 +153,7 @@ func (f *files) allBindings() ([]Binding, error) {
 
 // adopt is nothing to do in a file store: it serves one factory, whose
 // records name none.
-func (f *files) adopt(string) error { return nil }
+func (f *files) adopt(id string) (string, error) { return id, nil }
 
 func (f *files) bindOwner(b Binding) (bool, error) {
 	f.mu.Lock()

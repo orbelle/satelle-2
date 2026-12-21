@@ -278,6 +278,7 @@ func (s *factorySet) load(sv *served) error {
 		CheckBlobs: f.Blobs != nil,
 		Intake:     runIntake,
 		Logf:       factoryLogf(s.logger.Printf, sv.slug),
+		Origin:     originPolicy(s.cfg.EnforceOrigin, s.metrics, s.logger, func() string { return sv.id }),
 		Features:   []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
 		Storage:    hub.Storage{Ledger: hub.StorePostgres, Blobs: hub.StoreVolume},
 		Changes:    func() <-chan struct{} { return s.listener.Changed(sv.id) },
