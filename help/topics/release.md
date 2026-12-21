@@ -173,17 +173,12 @@ candidate at publish; the landing stands and its stories stay done. satelle unpa
 candidate stays the member's unfinished candidate while the run is watched, so the next candidate opens after it.
 Publishing is substrate: a factory that does not publish drops the station and points land's next at done.
 
-No test run uses the race detector. The full suite runs once a day in the nightly regression (the satelle
-repository's regression.yml, on its daily schedule or when dispatched): go vet and go test -count=1 ./..., the
-integration package included, in jobs that run at once: one runs every package but the integration package and
-three each run a third of the integration package's tests, so every test runs once. In the satelle repository every
-pull request to main runs release-checks.yml, every job of a release but publishing it: it refuses the release before
-building while the latest completed nightly regression run on main failed, naming that run, runs the same go vet and go test and the server load
-test, then builds the server and site images at the pull request's head commit and pushes them as pr-HEAD. Its
-release.yml runs no test and builds no image: it finds the pull request that merged the commit, refuses when that pull
-request's release checks did not pass on the commit's tree, naming the pull request, retags its images to the version
-and the commit, and publishes the release, which names the latest nightly run's id, commit and result in its notes, or says
-none has run.
+No test run uses the race detector. The satelle repository's GitHub runs no tests: tests run in the factory's
+stations, and its release train's integration-tests station runs the integration gate before a candidate lands. A
+push to main runs the satelle repository's release.yml, which builds the server and site images once at the commit,
+pushes them to Fly's registry, swaps each in with flyctl deploy --image by digest and no --config, the server first,
+and publishes the release only once each app's /healthz names the commit. satelle-2-infra owns fly.toml, secrets and
+the first deploy.
 
 A PUBLISHED RELEASE AND THE DRIVER
 
