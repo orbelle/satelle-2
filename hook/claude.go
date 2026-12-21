@@ -133,6 +133,7 @@ type Env struct {
 	Binary       string
 	Version      string
 	Harness      string
+	SignedIn     func(*replica.Store) (string, error)
 }
 
 type OrchestratorSession struct {
@@ -669,6 +670,9 @@ func (h *handler) context(full bool) string {
 		if bnd, err := h.boundary(); err == nil {
 			line("%s Host setup and work across factories belong to a session started outside every factory.", bnd.Containment().Line())
 		}
+		if stale := h.staleBinLine(); stale != "" {
+			line("%s", stale)
+		}
 	}
 	branch, head := h.git("rev-parse", "--abbrev-ref", "HEAD"), h.git("rev-parse", "--short", "HEAD")
 	changed := 0
@@ -777,6 +781,13 @@ func readsCheckout(p *policy.Policy, it *factory.Item) bool {
 }
 
 func (h *handler) principalLine(state *factory.State) string {
+	held := h.holdsPrincipal(state, h.Principal)
+	if z := h.herdrSession; z.Principal != "" && z.Principal == h.Principal {
+		held = z.Authoriser == ""
+	}
+	if person := h.authoriser(state, h.Principal, held); person != "" {
+		return AuthorisedOrchestratorLine(person)
+	}
 	p, declared := state.Authority[h.Principal]
 	switch {
 	case h.Principal == "":

@@ -110,6 +110,7 @@ func hookCommand(args []string) (err error) {
 		Binary:       hookExecutable(),
 		Version:      Version,
 		Harness:      args[0],
+		SignedIn:     signedInPerson,
 	}, event, stdin)
 	if herr != nil {
 		hook.AppendGap(runtime, event, herr)

@@ -27,6 +27,7 @@ type Herdr struct {
 	Role                          string
 	Joined                        bool
 	TokenFile, TokenMissing       string
+	Authoriser                    string
 	Allow, Person, Hosts          []string
 	Guards                        []kernel.Guard
 }
@@ -170,7 +171,11 @@ func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''
 
 func (z Herdr) Brief(envFile bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "This session is the factory's orchestrator, started in herdr terminal %s in the control checkout with no satelle orchestrate: it acts as agent principal %s with the allow list of applied revision %s, and every herdr sub-agent it starts in this checkout starts the same way.\n", z.Terminal, z.Principal, short(z.Revision))
+	acts := "agent principal " + z.Principal
+	if z.Authoriser != "" {
+		acts = "an orchestrator authorised by " + z.Authoriser
+	}
+	fmt.Fprintf(&b, "This session is the factory's orchestrator, started in herdr terminal %s in the control checkout with no satelle orchestrate: it acts as %s with the allow list of applied revision %s, and every herdr sub-agent it starts in this checkout starts the same way.\n", z.Terminal, acts, short(z.Revision))
 	if z.Role != "" {
 		fmt.Fprintf(&b, "%s\n", strings.TrimSpace(z.Role))
 	}
@@ -179,6 +184,8 @@ func (z Herdr) Brief(envFile bool) string {
 		b.WriteString("This factory's ledger is local to this host, so its commands need no hub token.\n")
 	case z.TokenFile != "":
 		fmt.Fprintf(&b, "Its commands reach the hub with principal %s's token file %s (%s).\n", z.Principal, z.TokenFile, TokenFileEnv)
+	case z.Authoriser != "":
+		fmt.Fprintf(&b, "No token of principal %s is on this host, and none is needed: %s is signed in on this machine, so this session is an orchestrator authorised by %s, and its commands reach the hub through the orchestrator session the hub issues on %s's sign-in.\n", z.Principal, z.Authoriser, z.Authoriser, z.Authoriser)
 	case z.TokenMissing != "":
 		fmt.Fprintf(&b, "No token of principal %s is on this host, so the hub refuses its commands as another principal's: name for the owner to run satelle hub token add %s and save the bearer it prints to %s (mode 0600).\n", z.Principal, z.Principal, z.TokenMissing)
 	default:
@@ -224,6 +231,8 @@ func (h *handler) herdr(pol applied, state *factory.State) (Herdr, bool) {
 		path := OrchestratorTokenPath(h.runtime(), principal)
 		if _, err := os.Stat(path); err == nil {
 			z.TokenFile = path
+		} else if person := h.authoriser(state, principal, false); person != "" {
+			z.Authoriser = person
 		} else {
 			z.TokenMissing = path
 		}

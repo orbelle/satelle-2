@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -64,17 +65,42 @@ func guardedLedger(dir, actor string) (*replica.Store, string, error) {
 		}
 		return g, self, actingAs(actor, self)
 	}
-	self, err := sessionPrincipal(s, marker, os.Getenv("SATELLE_ITEM"), os.Getenv("SATELLE_EPOCH"), os.Getenv(principalEnv), time.Now().UnixMilli())
+	declared := os.Getenv(principalEnv)
+	self, err := sessionPrincipal(s, marker, os.Getenv("SATELLE_ITEM"), os.Getenv("SATELLE_EPOCH"), declared, time.Now().UnixMilli())
+	if err == nil && f.Local == nil && f.Principal != self {
+		err = fmt.Errorf("this checkout's hub token is %s's, not %s's, this agent session's principal; %s", f.Principal, self, principalRepair)
+	}
+	if err != nil && declaredOrchestratorSession(s, declared) {
+		g, orchestrator, oerr := interactiveOrchestrator(f, s, dir, marker, time.Now())
+		if oerr != nil {
+			return nil, "", refused(fmt.Errorf("%w; %w", oerr, err))
+		}
+		return g, orchestrator, actingAs(actor, orchestrator)
+	}
 	if err != nil {
 		return nil, "", refused(err)
 	}
-	if actor != "" && actor != self {
-		return nil, "", refused(fmt.Errorf("-actor %s is not %s, this agent session's principal; an agent session acts only as itself", actor, self))
+	return f, self, actingAs(actor, self)
+}
+
+func noStationLease() bool {
+	for _, k := range stationEnvs {
+		if k != principalEnv && os.Getenv(k) != "" {
+			return false
+		}
 	}
-	if f.Local == nil && f.Principal != self {
-		return nil, "", refused(fmt.Errorf("this checkout's hub token is %s's, not %s's, this agent session's principal; %s", f.Principal, self, principalRepair))
+	return true
+}
+
+func declaredOrchestratorSession(s *factory.State, declared string) bool {
+	if declared == "" || !noStationLease() {
+		return false
 	}
-	return f, self, nil
+	if declared == factory.OrchestratorRole {
+		return true
+	}
+	p, ok := s.Authority[declared]
+	return ok && !p.Person && slices.Contains(p.Roles, factory.OrchestratorRole)
 }
 
 func actingAs(actor, self string) error {

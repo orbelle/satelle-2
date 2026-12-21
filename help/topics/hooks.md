@@ -172,6 +172,12 @@ from its last renewal and its commands renew it; the hub refuses a lapsed sessio
 on one or more machines are orchestrators at once, and satelle status (orchestrators) and the factory page at
 /f/FACTORY list each with its host and authorising person. A headless session a workflow station launched under an
 item lease is never one: it acts as its lease's agent, so an orchestrator command is refused there.
+A session outside every item lease whose SATELLE_PRINCIPAL is orchestrator, or names an agent with role orchestrator,
+and that holds no credential of that principal (a joined checkout whose hub credential is another's, or a local
+ledger that declares no such agent) is an orchestrator session the same way, and its SessionStart names it an
+orchestrator authorised by the signed-in person and asks for no orchestrator token. With no such person signed in and
+no orchestrator token, its orchestrator commands are refused. At every SessionStart, a SATELLE_BIN older than the
+satelle the hooks run is named with both versions and the repair: SATELLE_BIN set to the hooks' satelle, or unset.
 
 WORKER ALLOCATION. While no person-signed-in orchestrator session is live, the primary satelle serve's sweep asks the
 hub (orchestrator.sweep) to allocate the orchestrator role to one registered worker, a joined host whose report is

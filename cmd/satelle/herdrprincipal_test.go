@@ -1,11 +1,9 @@
 package main
 
 import (
-	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -51,8 +49,9 @@ func TestAC1AHerdrOrchestratorOnAJoinedCheckoutActsAsTheOrchestratorThroughItsTo
 	t.Setenv(principalEnv, "orchestrator")
 	t.Setenv(hook.RoleEnv, "")
 	t.Setenv(hook.TokenFileEnv, "")
-	if _, _, err := guardedLedger(dir, ""); !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "hub token is bob's") {
-		t.Fatalf("AC1: without the orchestrator's exports the session was not refused as the checkout's person: %v", err)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "herdr-1")
+	if _, actor, err := guardedLedger(dir, ""); err != nil || actor != factory.OrchestratorPrincipal("bob", orchestratorHost(), "herdr-1") {
+		t.Fatalf("AC1: without the orchestrator's exports the session acts as %q (%v), not as an orchestrator session bob authorised", actor, err)
 	}
 
 	t.Setenv(hook.RoleEnv, hook.OrchestratorRole)

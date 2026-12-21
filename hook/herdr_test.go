@@ -243,8 +243,8 @@ func TestAC1AnOrchestratorLaunchedInHerdrStartsWithTheOrchestratorPrincipalAndTo
 		t.Fatal(err)
 	}
 	missing := x.start(x.env("t1vp", nil), "orch-no-token")
-	if !strings.Contains(missing, "satelle hub token add orchestrator") || !strings.Contains(missing, x.tokenPath) {
-		t.Fatalf("AC1: with no token on the host the brief does not name the owner's act:\n%s", missing)
+	if !strings.Contains(missing, "orchestrator authorised by bob") || strings.Contains(missing, "satelle hub token add") {
+		t.Fatalf("AC1: with no token on the host and bob signed in the brief does not name the session an orchestrator authorised by bob, or asks for a token:\n%s", missing)
 	}
 	if _, ok := x.exports("t1vp")[TokenFileEnv]; ok {
 		t.Fatal("AC1: a missing token file was exported")
