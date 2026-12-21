@@ -17,8 +17,6 @@ import (
 	"github.com/orbelle/satelle/v2/policy"
 )
 
-// Doctor compares the applied policy's generated rules with the repository
-// installation. It never installs, calls a model or executes a sample argv.
 func Doctor(w io.Writer, o InstallOptions, probes []string) error {
 	if err := checkRoot(o); err != nil {
 		return err

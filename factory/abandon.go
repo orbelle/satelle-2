@@ -18,7 +18,7 @@ func (f *Factory) AbandonTrain(actor, id, why string) (*Item, error) {
 	var out *Item
 	err := f.update(func(s *State) error {
 		out = nil
-		if !s.Blank || s.Policy == nil {
+		if s.Policy == nil {
 			return errors.New("abandoning a release candidate needs a ledger created by satelle init with an applied policy")
 		}
 		if err := s.orchestrates(actor, "abandoning a release candidate", id, false); err != nil {

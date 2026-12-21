@@ -771,7 +771,7 @@ func (s *Store) commit(c context.Context, id string, genesis bool, expected fact
 	}
 	if genesis {
 		tag, err := tx.Exec(c, `INSERT INTO hub_factories (factory, name, schema) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-			id, nameOf(state, events), state.Schema)
+			id, nameOf(events), state.Schema)
 		if err != nil {
 			return err
 		}
@@ -791,8 +791,6 @@ func (s *Store) commit(c context.Context, id string, genesis bool, expected fact
 		if head != expected {
 			return factory.ErrStaleHead
 		}
-		// A head an earlier layout wrote whole moves into rows first, so
-		// that the items this commit changed land beside the others.
 		if whole && !rows.All {
 			if _, err := splitHead(c, tx, id); err != nil {
 				return err
@@ -851,12 +849,7 @@ func (s *Store) commit(c context.Context, id string, genesis bool, expected fact
 	return tx.Commit(c)
 }
 
-// nameOf is a factory's name: its configured name, else the subject of its
-// init event.
-func nameOf(s *factory.State, events []factory.Event) string {
-	if s.Config.Name != "" {
-		return s.Config.Name
-	}
+func nameOf(events []factory.Event) string {
 	for _, e := range events {
 		if e.Operation == "init" {
 			return e.Subject

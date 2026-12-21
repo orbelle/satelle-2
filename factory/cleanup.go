@@ -33,7 +33,7 @@ func (f *Factory) CloseCandidate(actor, id, why string) (*Item, error) {
 	var out *Item
 	err := f.update(func(s *State) error {
 		out = nil
-		if !s.Blank || s.Policy == nil {
+		if s.Policy == nil {
 			return errors.New("closing a release candidate needs a ledger created by satelle init with an applied policy")
 		}
 		if err := s.cleansUp(actor, "closing a landed release candidate", id); err != nil {
@@ -85,9 +85,6 @@ func (s *State) closeRequest(actor string, it *Item, why string) {
 func (f *Factory) CloseRequest(actor, id, why string) error {
 	why = strings.TrimSpace(why)
 	return f.update(func(s *State) error {
-		if !s.Blank {
-			return errors.New("this ledger runs the v2 compiled substrate; closing a request needs a ledger created by satelle init")
-		}
 		if err := s.cleansUp(actor, "closing a request satelle raised", ""); err != nil {
 			return err
 		}

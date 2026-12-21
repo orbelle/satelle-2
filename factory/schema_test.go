@@ -61,38 +61,18 @@ func TestInitRecordsOwnerAndHubOnly(t *testing.T) {
 	}
 }
 
-func TestCommissionKeepsInitPrincipals(t *testing.T) {
-	f := ownedLedger(t)
-	if err := f.Commission(DefaultConfig("press", testutil.TempDir(t)), DefaultAuthority()); err != nil {
-		t.Fatal(err)
-	}
-	s, err := f.Snapshot()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := s.Authority["bob"]; !ok || s.Authority["worker"].Roles[0] != "worker" {
-		t.Fatalf("authority after commission: %+v", s.Authority)
-	}
-	if e := s.Events[len(s.Events)-1]; e.Actor != "bootstrap" || e.ActorKind != ledger.KindSatelle {
-		t.Fatalf("commission event: %+v", e)
-	}
-}
-
 func TestEventsCarryKindAndEpoch(t *testing.T) {
-	f := testLedger(t)
-	if _, err := f.Do("worker", Command{Op: "submit", ID: "item", Fields: map[string]string{"intent": "add"}}); err != nil {
-		t.Fatal(err)
-	}
-	r, err := f.Do("worker", Command{Op: "claim"})
+	x := newLeaseFixture(t)
+	it, err := x.f.Claim("claude", Claim{Item: x.ids[0]})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := f.Snapshot()
+	s, err := x.f.Snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
 	claim := s.Events[len(s.Events)-1]
-	if claim.Operation != "claim" || claim.ActorKind != ledger.KindAgent || claim.Epoch != r.Item.Lease.Epoch || claim.Host == "" {
+	if claim.Operation != OpClaim || claim.ActorKind != ledger.KindAgent || claim.Epoch != it.Lease.Epoch || claim.Host == "" {
 		t.Fatalf("claim event: %+v", claim)
 	}
 }
@@ -141,8 +121,9 @@ func writeLegacy(t *testing.T, dir string) []byte {
 }
 
 func TestSchema2RemainsReadableAndUpgradesOnWrite(t *testing.T) {
-	f := testLedger(t)
-	if _, err := f.Do("worker", Command{Op: "submit", ID: "legacy", Fields: map[string]string{"intent": "add"}}); err != nil {
+	f := ownedLedger(t)
+	first, err := f.NewStory("bob", StoryFile{Title: "legacy"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	legacy := writeLegacy(t, f.Dir)
@@ -151,10 +132,10 @@ func TestSchema2RemainsReadableAndUpgradesOnWrite(t *testing.T) {
 		t.Fatalf("schema 2 unreadable: %v", err)
 	}
 	s, err := opened.Snapshot()
-	if err != nil || s.Schema != Schema || s.Items["legacy"] == nil || len(s.Events) != 3 {
+	if err != nil || s.Schema != Schema || s.Items[first.ID] == nil || len(s.Events) != 3 {
 		t.Fatalf("legacy snapshot: %+v %v", s, err)
 	}
-	if s.Events[0].ActorKind != ledger.KindSatelle || s.Events[1].ActorKind != ledger.KindAgent || s.Events[1].Host != "" {
+	if s.Events[0].ActorKind != ledger.KindPerson || s.Events[2].ActorKind != ledger.KindPerson || s.Events[2].Host != "" {
 		t.Fatalf("legacy attribution: %+v", s.Events)
 	}
 	if raw, err := ReadSnapshot(f.Dir); err != nil || raw.Schema != LegacySchema {
@@ -163,7 +144,7 @@ func TestSchema2RemainsReadableAndUpgradesOnWrite(t *testing.T) {
 	if now, _ := os.ReadFile(filepath.Join(f.Dir, "state.json")); !bytes.Equal(now, legacy) {
 		t.Fatal("a read rewrote the schema 2 ledger")
 	}
-	if _, err := opened.Do("worker", Command{Op: "submit", ID: "new", Fields: map[string]string{"intent": "more"}}); err != nil {
+	if _, err := opened.NewStory("bob", StoryFile{Title: "new"}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := ReadSnapshot(f.Dir)
@@ -177,7 +158,7 @@ func TestSchema2RemainsReadableAndUpgradesOnWrite(t *testing.T) {
 	for _, e := range after.Events {
 		ops = append(ops, e.Operation)
 	}
-	if strings.Join(ops, ",") != "create,submit,advance,ledger.upgrade,store.seal,submit,advance" {
+	if strings.Join(ops, ",") != "init,principal.add,story.new,ledger.upgrade,store.seal,story.new" {
 		t.Fatalf("history after upgrade: %v", ops)
 	}
 	old := filepath.Join(testutil.TempDir(t), "old")

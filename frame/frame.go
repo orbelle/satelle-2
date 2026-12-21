@@ -585,16 +585,11 @@ type Settings struct {
 	Phases bool
 }
 
-// Build folds one frame from a snapshot. Kernel stories come first in the
-// order raised; items of the v2 compiled substrate follow, by ID.
 func Build(s *factory.State, set Settings) Frame {
-	if set.Factory == "" {
-		set.Factory = s.Config.Name
-	}
 	if set.Mode == "" {
 		set.Mode = "observe"
 	}
-	if s.Policy != nil { // the applied revision's name and mode, never the working tree's
+	if s.Policy != nil {
 		set.Policy = s.Policy.Revision
 		if s.Policy.Name != "" {
 			set.Factory = s.Policy.Name
@@ -615,7 +610,7 @@ func Build(s *factory.State, set Settings) Frame {
 		Hub: Hub{OK: true}, At: set.Now.UTC().Format(time.RFC3339), View: "all",
 		Ledger:  Ledger{Schema: s.Schema, HubID: s.HubID, Seq: seq, Head: head},
 		Stories: []Story{}, Candidates: []Candidate{}, Approvals: []Approval{},
-		NoWorkflows: s.Blank && (s.Policy == nil || len(s.Policy.Workflows) == 0),
+		NoWorkflows: s.Policy == nil || len(s.Policy.Workflows) == 0,
 		Pending:     PendingOf(s, set.Now),
 		Primary:     PrimaryOf(s, set.Now),
 		Hosts:       s.Hosts(set.Now.UnixMilli()),
@@ -688,16 +683,6 @@ func Build(s *factory.State, set Settings) Frame {
 			row.Risk = factory.AssessmentLines(s.Assessments(it.ID))
 		}
 		f.Stories = append(f.Stories, row)
-	}
-	var legacy []string
-	for id, it := range s.Items {
-		if it.Kind == "" {
-			legacy = append(legacy, id)
-		}
-	}
-	sort.Strings(legacy)
-	for _, id := range legacy {
-		f.Stories = append(f.Stories, story(s, s.Items[id], claims[id], set.Now))
 	}
 	f.Agents = agents(s, set, f.Backups)
 	f.Flow = FlowOf(s, set.Now)
@@ -1034,18 +1019,16 @@ func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Tim
 	for _, n := range it.Rejections {
 		st.Rejections += n
 	}
-	if it.Kind != "" { // kernel item: unplaced, placed on an applied workflow, or done
-		switch flow, ok := s.Policy.Workflow(it.Workflow); {
-		case it.Done: // its route as it finished, never a later version's
-			st.Progress = 1
-			if it.Route != nil {
-				st.Route = it.Route
-			}
-			st.Station = it.Stub().Station
-		case ok && it.Station != "":
-			st.Route, st.Progress = route(flow, it.Station)
-			st.RouteCategories, st.FlowCategory = categories(flow, st.Route), flow.Category(it.Station)
+	switch flow, ok := s.Policy.Workflow(it.Workflow); {
+	case it.Done:
+		st.Progress = 1
+		if it.Route != nil {
+			st.Route = it.Route
 		}
+		st.Station = it.Stub().Station
+	case ok && it.Station != "":
+		st.Route, st.Progress = route(flow, it.Station)
+		st.RouteCategories, st.FlowCategory = categories(flow, st.Route), flow.Category(it.Station)
 	}
 	if it.InInbox() {
 		st.Inbox, st.Revision = it.InboxState(), it.InboxRevision()
@@ -1057,18 +1040,6 @@ func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Tim
 	st.FollowUpOf = ParentOf(s, it, now)
 	if it.Returned != nil && !it.Done && !it.Cancelled {
 		st.Findings = factory.InboxFindingLines(it.Returned)
-	}
-	if it.Kind == "" { // v2 compiled substrate
-		st.Member = it.Repo
-		if st.Title == "" {
-			st.Title = it.Fields["intent"]
-		}
-		flow := substrateFlow(s, it)
-		st.Route, st.Progress = route(flow, it.Station)
-		st.RouteCategories, st.FlowCategory = categories(flow, st.Route), flow.Category(it.Station)
-		if st.State == Done {
-			st.Progress = 1
-		}
 	}
 	switch st.State {
 	case Cancelled:
@@ -1091,7 +1062,7 @@ func story(s *factory.State, it *factory.Item, claim factory.Event, now time.Tim
 		} else {
 			st.Who.Agent = it.Lease.Owner
 		}
-		if it.Lease.Session != "" { // the harness session bound to the lease (SPEC 8.2)
+		if it.Lease.Session != "" {
 			st.Who.Session = it.Lease.Session
 		}
 	}

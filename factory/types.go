@@ -1,9 +1,10 @@
-// Package factory hosts explicitly commissioned substrates over the kernel.
+// Package factory keeps the ledger and runs the applied policy over the kernel.
 // All writers, including the local CLI, use the same transactional commands.
 package factory
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"time"
 
@@ -13,31 +14,15 @@ import (
 )
 
 type Config struct {
-	Name      string
-	Substrate string                 `json:",omitempty"`
-	Workflows map[string]kernel.Flow `json:",omitempty"`
-	// The remaining workflow and forge settings belong to the delivery pack.
-	Flow kernel.Flow
-	// Repositories maps logical names to local disposable forge directories.
+	Name         string
+	Substrate    string                 `json:",omitempty"`
+	Workflows    map[string]kernel.Flow `json:",omitempty"`
+	Flow         kernel.Flow
 	Repositories map[string]string
 	Own          string
-	// Named authority policies are independent evidence scopes.
-	Policies     map[string]Policy
-	Delivery     map[string]Gate
+	Policies     map[string]json.RawMessage
+	Delivery     map[string]json.RawMessage
 	LeaseSeconds int
-}
-
-// Gate narrows the underlying capability and opts a station into unattended
-// dispatch. Absence permits only an explicit, authorised command.
-type Gate struct {
-	Role      string
-	Automatic bool
-}
-
-type Policy struct {
-	Mode, PerformerRole, ReviewerRole, Version string
-	// Optional reversible correction: supply this missing intake field.
-	Field, Value string
 }
 
 // AppliedPolicy is what the ledger keeps of the applied policy revision: the
@@ -108,8 +93,7 @@ type AppliedPolicy struct {
 
 type State struct {
 	Schema int
-	// Blank marks a kernel ledger (made by init): it runs no v2 compiled
-	// substrate. It may hold an applied policy and the items placed on it.
+	// Blank marks a ledger made by init. One without it is refused.
 	Blank bool `json:",omitempty"`
 	// HubID is minted at init; a replica of another hub is a divergence.
 	HubID      string `json:",omitempty"`
@@ -117,9 +101,9 @@ type State struct {
 	Config     Config
 	Authority  kernel.Authority
 	Items      map[string]*Item
-	Requests   map[string]*Request
-	Candidates map[string]*Candidate
-	Goals      map[string]*Goal
+	Requests   map[string]json.RawMessage
+	Candidates map[string]json.RawMessage
+	Goals      map[string]json.RawMessage
 	Events     []Event
 	// Policy is the applied policy revision of a kernel ledger (SPEC 13); nil
 	// until the first satelle policy apply.
@@ -180,7 +164,7 @@ type Origin struct{ Host, Session string }
 type Item struct {
 	ID string
 	// Kind is set for schema 3 kernel items (e.g. story), whose ID carries the
-	// kind's prefix. Items of the v2 compiled substrate leave it empty.
+	// kind's prefix.
 	Kind     string `json:",omitempty"`
 	Member   string `json:",omitempty"`
 	Workflow string `json:",omitempty"`
@@ -315,29 +299,15 @@ type Hold struct {
 // Event is the schema 3 ledger event (ledger.Event).
 type Event = ledger.Event
 
-// Command is the common local/remote protocol. Identity is always supplied
-// separately by the transport, never by a command body.
-type Command struct {
-	Op, ID, Repo, Station                       string
-	Epoch                                       uint64
-	Fields, Files                               map[string]string
-	Evidence, Revision, Policy, Answer, Receipt string
-	Items, Options                              []string
-}
-
 type Result struct {
 	ID, Message  string
-	LeaseSeconds int64      `json:",omitempty"`
-	Item         *Item      `json:",omitempty"`
-	Request      *Request   `json:",omitempty"`
-	Candidate    *Candidate `json:",omitempty"`
-	Goal         *Goal      `json:",omitempty"`
+	LeaseSeconds int64 `json:",omitempty"`
+	Item         *Item `json:",omitempty"`
 }
 
 // Factory is a handle, not an in-memory cache of the ledger.
 type Factory struct {
 	Dir    string
-	Runner Runner
 	Origin Origin
 	// Clock is the hub's clock for kernel leases; nil means time.Now.
 	Clock func() time.Time

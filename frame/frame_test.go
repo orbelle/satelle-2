@@ -208,37 +208,6 @@ func TestFrameShowsTagsCategoryAndCriteria(t *testing.T) {
 	}
 }
 
-func TestV2ItemsAppearWithTheirRoute(t *testing.T) {
-	f, err := factory.Create(testutil.TempDir(t), factory.DefaultConfig("press", testutil.TempDir(t)), factory.DefaultAuthority())
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.Origin = factory.Origin{Host: "nuc", Session: "7f3a"}
-	for _, id := range []string{"b", "a"} {
-		if _, err := f.Do("worker", factory.Command{Op: "submit", ID: id, Fields: map[string]string{"intent": "add " + id}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := f.Do("worker", factory.Command{Op: "claim", ID: "a"}); err != nil {
-		t.Fatal(err)
-	}
-	s, err := f.Snapshot()
-	if err != nil {
-		t.Fatal(err)
-	}
-	fr := Build(s, Settings{})
-	if fr.Factory != "press" || len(fr.Stories) != 2 || fr.Stories[0].ID != "a" {
-		t.Fatalf("frame: %+v", fr)
-	}
-	a, b := fr.Stories[0], fr.Stories[1]
-	if a.State != "running" || a.Who == nil || a.Who.Agent != "worker" || a.Who.Host != "nuc" || a.Who.Session != "7f3a" {
-		t.Fatalf("claimed item: %+v %+v", a, a.Who)
-	}
-	if b.State != "queued" || b.Station != "plan" || b.Title != "add b" || len(b.Route) == 0 || b.Route[0] != "intake" || b.Progress <= 0 {
-		t.Fatalf("queued item: %+v", b)
-	}
-}
-
 // Stage 4: a leased story is running with its holder and bound session; a
 // presented one waits for its gates.
 func TestFrameShowsLeaseHolderAndPresentation(t *testing.T) {

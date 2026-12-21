@@ -348,8 +348,6 @@ func (f *Factory) transact(store LedgerStore, fn func(*State) error) error {
 	return fmt.Errorf("the factory kept moving: the command was refused as stale %d times; run it again", commitAttempts)
 }
 
-// attempt returns the command's own result (nil or a refusal that still
-// commits) and an error when nothing was committed.
 func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, error) {
 	s, head, done, err := transactionState(store)
 	if err != nil {
@@ -424,8 +422,7 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	result := fn(s)
 	restore()
 	s.expiries, s.renewing = nil, nil
-	var stop refusal
-	if result != nil && !errors.As(result, &stop) {
+	if result != nil {
 		keep = incremental && s.unchangedSince(head, before, core)
 		if keep && whole != nil && (!bytes.Equal(sealedBytes(s), whole) || ledger.Verify(s.Events) != nil) {
 			keep = false
@@ -434,13 +431,6 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 			}
 			return nil, fmt.Errorf("audit: the command was refused (%w) after changing the state or its chain without naming or marking what it changed", result)
 		}
-		// A refused command may have changed an item it never named or
-		// marked before it refused: the held state is kept only while every
-		// held item still matches its manifest entry. Otherwise it is
-		// restored as after a dropped transaction (every held item digested
-		// again) or loaded whole, so no refused command's change survives.
-		// A no-op (errUnchanged) is checked on the store's audit sample
-		// only; a mismatch there refuses it and the next command reloads.
 		switch {
 		case !keep:
 		case errors.Is(result, errUnchanged):
@@ -474,8 +464,6 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 			return nil, err
 		}
 	}
-	// The client that sent the command went away while it ran: nothing is
-	// committed for it, and its retry runs it again under the same key.
 	if err := f.gone(); err != nil {
 		return nil, err
 	}
@@ -486,13 +474,10 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 			}
 		}
 		keep = true
-		return result, nil
+		return nil, nil
 	}
 	if r := f.Request; r != nil && r.Key != "" {
 		done := CommandRequest{Hub: s.HubID, Actor: r.Actor, Key: r.Key, Committed: HeadOf(events), At: time.Now()}
-		if result != nil {
-			done.Refusal = result.Error()
-		}
 		if err := f.commitCommand(store, s.HubID, done, r.Committed == (Head{}), head, events, next); err != nil {
 			return nil, err
 		}
@@ -511,7 +496,7 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 			return nil, err
 		}
 	}
-	return result, nil
+	return nil, nil
 }
 
 func sealedWhole(s *State, events []Event, before []byte) (*State, error) {

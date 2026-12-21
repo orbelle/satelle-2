@@ -214,9 +214,6 @@ func unpackSeed(tmp, sum string, body io.Reader, rules seedRules) (*factory.Stat
 	if err := factory.VerifyReplica(state); err != nil {
 		return nil, err
 	}
-	if !state.Blank {
-		return nil, errors.New("not a kernel ledger")
-	}
 	if parts.format == SeedFormat {
 		if _, err := state.VerifyObservations(); err != nil {
 			return nil, fmt.Errorf("%s: %w", seedObservations, err)

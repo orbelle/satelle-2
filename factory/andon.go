@@ -49,19 +49,10 @@ func ParseAsk(data []byte) (AskFile, error) {
 	return ask, nil
 }
 
-// Ask raises a request against the applied policy. Decision, approval and
-// person requests are forwarded unscreened: this stage declares the screener
-// and does not launch it, and the cord is never cut (SPEC 15.2). A delegated
-// policy is settled without the operator. An exact duplicate (same item,
-// policy and question) while one is open is refused, as is a request past
-// the open cap (default 3).
 func (f *Factory) Ask(actor string, ask AskFile) (Result, error) {
 	var r Result
 	err := f.update(func(s *State) error {
-		r = Result{} // a stale-head retry starts over (transact)
-		if !s.Blank {
-			return errors.New("this ledger runs the v2 compiled substrate; ask needs a ledger created by satelle init")
-		}
+		r = Result{}
 		if s.Policy == nil {
 			return errors.New("no policy is applied; requests.toml is not in force")
 		}

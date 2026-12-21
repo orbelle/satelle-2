@@ -62,9 +62,6 @@ func (f *Factory) ReviseStory(actor string, st StoryFile, why string) (Result, e
 	var r Result
 	err := f.update(func(s *State) error {
 		r = Result{}
-		if !s.Blank {
-			return errors.New("this ledger runs the v2 compiled substrate; story revise needs a ledger created by satelle init")
-		}
 		if err := requireReviser(s.Authority, actor); err != nil {
 			return err
 		}

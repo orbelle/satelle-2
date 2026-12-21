@@ -22,8 +22,6 @@ func (f *Factory) RetiredTo() (string, error) {
 	return string(b), nil
 }
 
-// Retire prepares a consistent seed before disabling writes, under the same
-// lock as every ledger and credential change. Retry only to the pinned URL.
 func (f *Factory) Retire(actor, url string, prepare func(*State) error) error {
 	return f.locked(false, func() error {
 		if _, err := os.Lstat(filepath.Join(f.Dir, "replica")); !errors.Is(err, os.ErrNotExist) {
@@ -43,7 +41,7 @@ func (f *Factory) Retire(actor, url string, prepare func(*State) error) error {
 		if err != nil {
 			return err
 		}
-		if !s.Blank || url == "" || target != "" && url != target {
+		if url == "" || target != "" && url != target {
 			return errors.New("seed requires an owned kernel ledger and a single destination")
 		}
 		if err := prepare(s); err != nil {

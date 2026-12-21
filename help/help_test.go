@@ -26,7 +26,6 @@ func TestEveryTopicIsShippedAndListed(t *testing.T) {
 	if !slices.Equal(slices.Sorted(slices.Values(shipped)), slices.Sorted(slices.Values(Order))) {
 		t.Fatalf("shipped %v, listed %v", shipped, Order)
 	}
-	// SPEC 4.2 names these topics; each must exist.
 	for _, name := range []string{"start", "workflows", "gates", "judges", "jidoka", "kaikaku", "andon", "hooks", "sync", "commands"} {
 		if _, ok := Lookup(name); !ok {
 			t.Errorf("missing topic %s", name)
@@ -114,8 +113,6 @@ func TestTopicExamplesValidate(t *testing.T) {
 	}
 }
 
-// D13: help start, help workflows, help jidoka and help commands
-// match the binary and list each unbuilt station type.
 func TestHelpTopicsMatchBinary(t *testing.T) {
 	must := func(name string) string {
 		t.Helper()
@@ -140,7 +137,6 @@ func TestHelpTopicsMatchBinary(t *testing.T) {
 			t.Errorf("help workflows missing unbuilt station type %q", want)
 		}
 	}
-	// AC7: action = "rebase" is documented as built, with its merge of main.
 	for _, want := range []string{`Built: action = "rebase"`, "merges it into story/<id>", "--force-with-lease", "git merge --abort", "driver.wait"} {
 		if !strings.Contains(workflows, want) {
 			t.Errorf("help workflows does not document the built rebase action: missing %q", want)
@@ -284,31 +280,24 @@ func TestHelpDocumentsSlots(t *testing.T) {
 	}
 }
 
-// AC5 (x02 C1, C3, C5): help release presents no unbuilt pack command as
-// runnable, documents the detached check checkout under the driver's temp
-// directory and the land command's inherited environment and credentials,
-// and gives the land contract its own section covering control != member.
 func TestHelpReleaseMatchesBinary(t *testing.T) {
 	topic, ok := Lookup("release")
 	if !ok {
 		t.Fatal("no topic release")
 	}
 	body := topic.Body
-	// C1: no line of the EXAMPLE runs satelle pack add.
 	example := body[strings.Index(body, "\nEXAMPLE\n"):strings.Index(body, "\nDIAGNOSTICS\n")]
 	for line := range strings.SplitSeq(example, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "satelle pack") {
 			t.Errorf("help release EXAMPLE runs an unbuilt command: %q", line)
 		}
 	}
-	// C3: the check checkout and the land command's environment.
 	for _, want := range []string{"$TMPDIR/satelle-check-*/tree", "inherits satelle serve's own environment",
 		"SSH agent", "credential helpers", "SATELLE_BRANCH"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("help release missing %q", want)
 		}
 	}
-	// C5: the land contract is its own section and covers control != member.
 	contract, ok := strings.CutPrefix(body[strings.Index(body, "\nLAND CONTRACT\n"):], "\nLAND CONTRACT\n")
 	if !ok {
 		t.Fatal("help release has no LAND CONTRACT section")

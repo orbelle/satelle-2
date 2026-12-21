@@ -105,9 +105,6 @@ func (f *Factory) RunTask(actor string, d TaskDue) (*Item, error) {
 		if err := s.MayHoldDriverLease(actor); err != nil {
 			return fmt.Errorf("a task run is created by the driver: %w", err)
 		}
-		if !s.Blank {
-			return errors.New("a task run needs a ledger created by satelle init")
-		}
 		sch, flow, member, err := s.taskSchedule(d.Task)
 		if err != nil {
 			return err

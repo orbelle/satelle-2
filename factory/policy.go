@@ -225,11 +225,6 @@ func (it *Item) HasCriterion(id string) bool {
 	return slices.ContainsFunc(it.Criteria, func(c Criterion) bool { return c.ID == id })
 }
 
-// declaredKinds returns the effective ID prefix of every kind (the policy's
-// declarations plus the kernel's intake kinds, kernel.Process.Kinds) and
-// checks them against the items the ledger holds: an item keeps the prefix
-// its ID has, so a kind cannot change prefix under its items, and no other
-// kind may take a prefix items already carry. Both are migrations (SPEC 13).
 func declaredKinds(proc kernel.Process, items map[string]*Item) (map[string]string, error) {
 	kinds, ds := proc.Kinds()
 	if ds.HasErrors() {
@@ -242,9 +237,6 @@ func declaredKinds(proc kernel.Process, items map[string]*Item) (map[string]stri
 	for _, id := range slices.Sorted(maps.Keys(items)) {
 		it := items[id]
 		prefix, _ := ledger.ParseID(id)
-		if it.Kind == "" {
-			continue
-		}
 		if want, ok := kinds[it.Kind]; ok && want != prefix {
 			return nil, fmt.Errorf("item %s: kind %s would take prefix %s_; changing the prefix of a kind with items needs a migration", id, it.Kind, want)
 		}
@@ -366,9 +358,6 @@ func (f *Factory) RecordLanding(actor, id string, epoch uint64, rev string) erro
 		return fmt.Errorf("a landing records a commit ID, got %q", rev)
 	}
 	return f.update(func(s *State) error {
-		if !s.Blank {
-			return errors.New("this ledger runs the v2 compiled substrate; landing needs a ledger created by satelle init")
-		}
 		var it *Item
 		if s.ownerPerson(actor) || epoch == 0 && s.flowRole(actor) {
 			if err := s.orchestrates(actor, "landing", id, false); err != nil {
@@ -413,9 +402,6 @@ func (f *Factory) applyPolicy(actor string, req ApplyRequest, load PolicySource,
 	waits := false
 	apply := func(s *State) error {
 		rep = ApplyReport{}
-		if !s.Blank {
-			return errors.New("this ledger runs the v2 compiled substrate; policy apply needs a ledger created by satelle init")
-		}
 		via, epoch, branch, tree := req.Via, req.Epoch, req.Branch, req.Tree
 		pending := s.Pending
 		if fromPending {
@@ -726,10 +712,6 @@ func landedRevision(s *State, id string) string {
 
 var principalShape = regexp.MustCompile(`^(agent:)?[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// AddPrincipal grants a principal its kind and roles at the hub, replacing
-// an earlier grant of the same name (SPEC 3.2: trust, set by a person); a
-// person re-granted without an OS user keeps the one it had. Only
-// a person with role owner may, and the last owner cannot drop the role.
 func (f *Factory) AddPrincipal(actor, name string, p kernel.Principal) error {
 	if !principalShape.MatchString(name) || slices.Contains(ReservedActors, strings.TrimPrefix(name, "agent:")) {
 		return fmt.Errorf("principal name %q must be a plain name and not one of %s", name, strings.Join(ReservedActors, ", "))
@@ -747,10 +729,7 @@ func (f *Factory) AddPrincipal(actor, name string, p kernel.Principal) error {
 	}
 	asked := p
 	return f.update(func(s *State) error {
-		p := asked // a stale-head retry starts from the grant asked (transact)
-		if !s.Blank {
-			return errors.New("this ledger runs the v2 compiled substrate; its authority is set at commission")
-		}
+		p := asked
 		if err := requirePerson(s.Authority, actor, "owner", "principal add"); err != nil {
 			return err
 		}
@@ -779,9 +758,9 @@ func (f *Factory) AddPrincipal(actor, name string, p kernel.Principal) error {
 			}
 		}
 		if p.Person && p.OSUser == "" && prior.Person && prior.OSUser != "" {
-			p.OSUser = prior.OSUser // a re-grant that names no OS user keeps the mapping
+			p.OSUser = prior.OSUser
 		}
-		acting := s.actorKind(actor) // before the grant can change the actor's own kind
+		acting := s.actorKind(actor)
 		if s.Authority == nil {
 			s.Authority = kernel.Authority{}
 		}

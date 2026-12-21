@@ -115,7 +115,7 @@ func (s *State) scannedTraceableMains(member string) []string {
 				continue
 			}
 			var ev struct{ Answer string }
-			if json.Unmarshal([]byte(e.Evidence), &ev) == nil && approvedAnswer(ev.Answer) {
+			if json.Unmarshal([]byte(e.Evidence), &ev) == nil && ev.Answer == "approved" {
 				landings = withLanding(landings, req.Andon.Revision)
 			}
 		}

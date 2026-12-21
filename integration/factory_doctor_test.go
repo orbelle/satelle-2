@@ -172,10 +172,6 @@ func (f *hostFixture) bare(name string) string {
 	return bare
 }
 
-// hubHost is the host that created the factory: satelle init, the policy
-// committed and pushed to the control remote, an agent principal and the
-// first apply. Its ledger is local (this host is the hub). It returns the
-// control checkout.
 func (f *hostFixture) hubHost() string {
 	f.t.Helper()
 	f.bare("app")

@@ -573,14 +573,6 @@ func requirePerson(auth kernel.Authority, actor, role, act string) error {
 	return nil
 }
 
-// NewStory raises a story: it mints sto_<8 hex> (or the prefix the applied
-// policy declares for kind story) and records story.new with the raiser's
-// actor kind, session and host and the story file's source and digest. A
-// file already raised (same ID, path or content) is refused. With no applied
-// policy, or none with a workflow for stories, the story waits unplaced;
-// otherwise it is placed at its workflow's start station. A bootstrap story
-// with state = "done" is recorded as landed by the owner and never placed.
-// Acceptance is frozen from here (SPEC 11).
 func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 	if st.Member == "" {
 		st.Member = "self"
@@ -593,9 +585,6 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 	asked := st.FollowUpOf
 	err := f.update(func(s *State) error {
 		r, st.overLimit, st.FollowUpOf = Result{}, "", asked
-		if !s.Blank {
-			return errors.New("this ledger runs the v2 compiled substrate; story new needs a ledger created by satelle init")
-		}
 		if err := requireIntake(s.Authority, actor); err != nil {
 			return err
 		}
@@ -608,10 +597,6 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 			}
 		}
 		if st.ID != "" {
-			// Only the ledger mints IDs: a file's id names a story already
-			// raised (a duplicate) or nothing the ledger may accept.
-			// Another kind's item (a request, a candidate) is no story the
-			// file could name, and a foreign prefix is not a story id.
 			if ledger.CheckPrefix(StoryKind, s.Prefix(StoryKind), st.ID) != nil {
 				return idNotMinted(st.ID)
 			}
@@ -622,9 +607,6 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 			}
 			return idNotMinted(st.ID)
 		}
-		// The first item by ID that names the file or its content: the
-		// story's digests are computed once, not once per item, and the
-		// items are not sorted (story sto_01d454b7).
 		digest := st.Digest()
 		legacy, hasLegacy := st.legacyDigest()
 		bySource := st.Source != "" && st.Source != "-"

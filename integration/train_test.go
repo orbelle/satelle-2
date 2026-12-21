@@ -83,8 +83,6 @@ func trainRepoWith(t *testing.T, min int, land, commands string, edit func(strin
 
 func trainRepoWithMember(t *testing.T, min int, land, member, commands string, edit func(string) string, extra map[string]string) *trainFixture {
 	t.Helper()
-	// The fixture identity is the process's (TestMain); the train runs in
-	// process under the test's own gate slots, so the test may run in parallel.
 	x := &trainFixture{t: t, root: testutil.TempDir(t), log: &strings.Builder{}, slots: t.TempDir()}
 	x.now.Store(time.Now().UnixMilli())
 	x.origin = filepath.Join(x.root, "origin.git")
@@ -122,7 +120,6 @@ func trainRepoWithMember(t *testing.T, min int, land, member, commands string, e
 	git(t, x.repo, "push", "-q", "origin", "HEAD:refs/heads/main")
 	x.rev = strings.TrimSpace(git(t, x.repo, "rev-parse", "HEAD"))
 	writeFile(t, filepath.Join(x.repo, ".satelle", "members.local.toml"), fmt.Sprintf("[members.self]\ncheckout = %q\nworktrees = %q\n", x.repo, x.wt))
-	// The developer's machine: a clone whose story worktrees push to origin.
 	x.dev = filepath.Join(x.root, "dev")
 	git(t, x.root, "clone", "-q", x.origin, x.dev)
 	x.f = x.ledger(filepath.Join(x.repo, ".satelle", "runtime"))

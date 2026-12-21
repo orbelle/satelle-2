@@ -133,7 +133,6 @@ next = "unit"
 category = "code"
 `
 
-// D2, D5, D11, D12 through the satelle validate CLI.
 func TestValidateCatchesBuildGapsHarnessRulesPlaceholdersAndApproval(t *testing.T) {
 	t.Parallel()
 	c := newCLI(t)
@@ -148,8 +147,6 @@ func TestValidateCatchesBuildGapsHarnessRulesPlaceholdersAndApproval(t *testing.
 	writeFile(t, filepath.Join(project, "workflows", "delivery.toml"), runnableDeliveryTOML)
 	c.expect(0, repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer")
 
-	// D12: owner (a person) holds reviewer, no independent reviewer agent does ->
-	// "the approval cannot run" is an ERROR, not an acceptable advisory.
 	c.expect(0, repo, "principal", "add", "person-rev", "--kind", "person", "--roles", "reviewer")
 	out := c.expect(2, repo, "validate")
 	if !strings.Contains(out, "error:") || !strings.Contains(out, "the approval cannot run") {
@@ -164,11 +161,9 @@ func TestValidateCatchesBuildGapsHarnessRulesPlaceholdersAndApproval(t *testing.
 		t.Fatalf("D12 error was accepted away:\n%s", out)
 	}
 
-	// Grant reviewer to grok (independent family) -> clean.
 	c.expect(0, repo, "principal", "add", "grok", "--kind", "agent", "--roles", "reviewer")
 	c.expect(0, repo, "validate")
 
-	// D5: compound/substituted station command fails validate before apply.
 	satPath := filepath.Join(project, "satelle.toml")
 	origSat := read(t, satPath)
 	writeFile(t, satPath, strings.Replace(origSat, `test = "go test -count=1 ./..."`, `test = "XDG_CACHE_HOME=$(mktemp -d) go test -count=1 ./..."`, 1))
@@ -178,7 +173,6 @@ func TestValidateCatchesBuildGapsHarnessRulesPlaceholdersAndApproval(t *testing.
 	}
 	writeFile(t, satPath, origSat)
 
-	// D11: {model} in reviewer launch fails validate.
 	agPath := filepath.Join(project, "agents.toml")
 	origAg := read(t, agPath)
 	writeFile(t, agPath, strings.Replace(origAg, `launch = ["agy", "-p", "{prompt}"]`, `launch = ["agy", "--model", "{model}", "-p", "{prompt}"]`, 1))

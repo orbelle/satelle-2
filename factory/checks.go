@@ -142,7 +142,7 @@ func (f *Factory) AdvanceUngated(before *State, id string) error {
 func (f *Factory) AdvanceUngatedAt(pre Precondition, id string) error {
 	return f.update(func(s *State) error {
 		it := s.Items[id]
-		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank || s.Policy == nil {
+		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || s.Policy == nil {
 			return errChanged
 		}
 		if err := pre.Check(s, id); err != nil {
@@ -182,7 +182,7 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 	err := f.update(func(s *State) error {
 		results = slices.Clone(given)
 		it := s.Items[id]
-		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || !s.Blank || s.Policy == nil {
+		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || s.Policy == nil {
 			return errChanged
 		}
 		if s.Policy.carries(pre.Policy, it.Workflow, it.Station) {
@@ -201,13 +201,11 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 			return errChanged
 		}
 		if st.Worktree || st.PresentsRecords() {
-			// The suite must be of the presentation satelle done recorded.
 			p, ok := s.PresentedRevision(id)
 			if !ok || first.Revision != p.Revision || first.Base != p.Base || first.Policy != p.Policy {
 				return errChanged
 			}
 		} else if it.Git != nil && it.Git.Pushed != "" && (first.Revision != it.Git.Pushed || first.Base != it.Git.Base) {
-			// Downstream of the tree, the suite must be of the recorded tip.
 			return errChanged
 		}
 		if len(st.Outputs) > 0 && !st.PresentsRecords() {
@@ -246,20 +244,11 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 				return errors.New("unknown check result")
 			}
 		}
-		// A suite rejects once, even when several obligations fail. An outstanding
-		// infrastructure wait gets retried as a suite and cannot spend a round.
 		expired := wait != nil && !wait.Since.IsZero() && f.now().Sub(wait.Since) >= WaitBound
 		pending := wait != nil && !expired
-		// The same infrastructure wait again (a busy gate slot, an
-		// unavailable judge) with no new verdict is a retry of the wait
-		// already recorded: it is recorded once, not on every sweep, and its
-		// bound runs from the first. A wait past its bound is recorded below.
 		if pending && sameWait(it.CheckWait, wait) && !freshVerdict(results) {
 			return errUnchanged
 		}
-		// An enforced obligation whose wait outlived its bound holds the item
-		// (SPEC 12.2) before any rejection returns it: a return would spend a
-		// round on what the infrastructure, not the work, failed.
 		exhausted := false
 		for _, r := range results {
 			if expired && r.Result == "wait" && r.Mode == kernel.Enforce {
@@ -273,14 +262,10 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 			}
 			it.Rejections[it.Station] = round
 		}
-		// Every failed obligation whose mode is enforce, check or review, in
-		// station order: the station settles once, with all their findings.
 		var enforced []map[string]any
 		resultEvents := make([]uint64, len(results))
 		for i := range results {
 			r := &results[i]
-			// The event that carries this obligation's verdict: recorded
-			// now, or, for a reused review verdict, on the earlier run.
 			resultEvent := uint64(0)
 			if reviews && r.Kind != "check" {
 				var err error
@@ -298,7 +283,6 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 			}
 			resultEvents[i] = resultEvent
 			if pending {
-				// Use the first wait event's clock so a replica can fold the same bound.
 				if r.Result == "wait" && wait.Since.IsZero() {
 					at, err := time.Parse(time.RFC3339Nano, s.Events[len(s.Events)-1].At)
 					if err != nil {
@@ -331,7 +315,6 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 				delete(observation, "round")
 			}
 			if r.Mode == kernel.Enforce {
-				// Enforce: the driver returns or holds the item for real below.
 				observation["findings"], observation["applied_mode"] = r.Findings, kernel.Enforce
 				enforced = append(enforced, observation)
 				continue
@@ -347,7 +330,6 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 		}
 		it.CheckWait = nil
 		if it.Git != nil {
-			// The station's gates took the presentation; a later visit presents anew.
 			it.Git.Presented = nil
 		}
 		action := ""
@@ -385,11 +367,6 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 		if action == ActionAndon && approver != "" {
 			return s.openRiskAndon(it, flow, first.Revision, first.Policy, approver, rec)
 		}
-		// A check station downstream of the tree checked the recorded tip
-		// under the applied policy. When the last presentation was made
-		// under an earlier one (a post-apply route-back to this station),
-		// the tip is re-presented under the applied policy, so the judge
-		// station ahead reviews it (ReviewPresentation) instead of waiting.
 		if !st.Worktree && it.Train == nil && it.Git != nil && it.Git.Pushed == first.Revision && it.Git.Base == first.Base {
 			if stale, ok := s.StalePresentation(id); ok {
 				s.represent(it, stale)
@@ -399,7 +376,6 @@ func (f *Factory) recordGates(pre Precondition, id string, given []CheckResult, 
 			s.record("satelle", OpReviewDeferred, id, it.Station, mustJSON(map[string]any{
 				"presented": reviewed, "revision": first.Revision, "follow_ups": deferredFollowUps(results)}))
 		}
-		// Observe takes the normal edge, never the hypothetical rejection edge.
 		return s.advance(it, flow, first.Revision, first.Policy)
 	})
 	if errors.Is(err, errUnchanged) {

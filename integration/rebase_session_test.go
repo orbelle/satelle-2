@@ -183,12 +183,6 @@ func (j runnerJudge) Judge(ctx context.Context, id string) (factory.Verdict, err
 	return factory.Verdict{}, err
 }
 
-// AC5: after action = "rebase" merged the new main into the story branch,
-// judge.Runner.Run at the downstream review station reviews that merged
-// revision: every reviewer is given the diff from the new main to it and
-// its checkout, the station's check and every verdict are bound to it and
-// the new base, and the approval records it as the story's approved
-// revision for the release train.
 func TestRebaseBindsTheDownstreamReviewToTheMergedRevision(t *testing.T) {
 	t.Parallel()
 	x := rebaseRepoWith(t, rebaseReviewWorkflow, map[string]string{
@@ -213,7 +207,7 @@ approve = { kind = "approval", role = "reviewer", mode = "enforce" }
 	x.d.Judge = runnerJudge{f: x.f, control: x.repo, runner: judge.Runner{Launcher: launcher}}
 	id, from := x.codedWith("Add a reviewed feature", map[string]string{"feature.txt": "feature\n"}, "author", false, nil)
 	main := x.advanceMain("NEWS.md", "news\n")
-	x.sweep() // update: merge main, present the merged revision, move to review
+	x.sweep()
 	it := x.state().Items[id]
 	merged := it.Git.Pushed
 	if it.Station != "review" || merged == from || it.Git.Base != main {
@@ -222,7 +216,7 @@ approve = { kind = "approval", role = "reviewer", mode = "enforce" }
 	if len(launcher.calls) != 0 {
 		t.Fatal("a reviewer was launched before the story reached its review station")
 	}
-	x.sweep() // review: judge.Runner.Run
+	x.sweep()
 	s := x.state()
 	it = s.Items[id]
 	if it.Station != "approved" || it.Hold != nil || it.Revision != merged || it.ApprovedBy != "approver" {

@@ -128,9 +128,6 @@ func (ask AskFile) acts() error {
 }
 
 func (s *State) openForAnswer(actor, id, answer, verb string) (*Item, error) {
-	if !s.Blank {
-		return nil, fmt.Errorf("this ledger runs the v2 compiled substrate; %s needs a ledger created by satelle init", verb)
-	}
 	it := s.Items[id]
 	if it == nil || it.Kind != RequestKind || it.Andon == nil {
 		return nil, fmt.Errorf("no request %s", id)
@@ -231,7 +228,7 @@ func (f *Factory) RecordAct(actor, id string, out ActOutcome) ([]ActEvent, error
 func (s *State) releaseAnswered(actor string, it *Item, answer string) error {
 	a := it.Andon
 	linked := s.Items[a.Item]
-	if linked != nil && a.Cause == FailureUntraceable && approvedAnswer(answer) {
+	if linked != nil && a.Cause == FailureUntraceable && answer == "approved" {
 		s.recordLanding(linked.Member, a.Revision, false)
 	}
 	if linked == nil || linked.CheckWait == nil || linked.CheckWait.Gate != "andon" || linked.CheckWait.Cause != it.ID {

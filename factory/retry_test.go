@@ -231,27 +231,3 @@ func TestStaleRetryRevokesTokenOnce(t *testing.T) {
 		t.Fatalf("tokens left %v: %v", left, err)
 	}
 }
-
-// AC3: an integration result committed after two stale refusals points at
-// its own integrate event: each retry shifts the result by the head's
-// movement once, from the result as run.
-func TestStaleRetryIntegrationSequenceShiftsOnce(t *testing.T) {
-	f, _ := deliveryTestFactory(t)
-	deliveryTestApproved(t, f, "story", "input.txt", "original bytes")
-	deliveryTestGoal(t, f)
-	candidate := deliveryTestDo(t, f, "scheduler", Command{Op: "build", ID: "candidate", Items: []string{"story"}}).Candidate
-	// Commit 1 revokes the previous verdict; commits 2 and 3 of the result
-	// are refused as stale, commit 4 lands.
-	g, race := racing(f, onCommits(unrelated, 2, 3))
-	if _, err := g.Do("tester", Command{Op: "integrate", ID: candidate.ID}); err != nil || race.commits != 4 {
-		t.Fatalf("integrate (%d commits): %v", race.commits, err)
-	}
-	s := mustState(t, f)
-	in := s.Candidates[candidate.ID].Integration
-	if in == nil || in.Sequence == 0 || in.Sequence > s.Sequence {
-		t.Fatalf("integration: %+v at head %d", in, s.Sequence)
-	}
-	if e := s.Events[in.Sequence-1]; e.Operation != "integrate" || e.Subject != candidate.ID {
-		t.Fatalf("integration points at event %d %s %s", in.Sequence, e.Operation, e.Subject)
-	}
-}

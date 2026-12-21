@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
@@ -66,48 +67,6 @@ func TestTrialVolumeSeal(t *testing.T) {
 	}
 }
 
-func testLedger(t *testing.T) *Factory {
-	t.Helper()
-	f, err := Create(testutil.TempDir(t), DefaultConfig("test", testutil.TempDir(t)), DefaultAuthority())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return f
-}
-
-func TestTransactionalRefusal(t *testing.T) {
-	f := testLedger(t)
-	before, err := f.Snapshot()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Create(f.Dir, before.Config, before.Authority); err == nil {
-		t.Fatal("recreated existing factory")
-	}
-	if err := f.update(func(s *State) error {
-		s.Config.Name = "partial"
-		return errors.New("failure")
-	}); err == nil {
-		t.Fatal("lost refusal")
-	}
-	if err := f.update(func(s *State) error {
-		s.record("worker", "hold", "a", "intake", "missing field")
-		return blocked(errors.New("stopped"))
-	}); err == nil {
-		t.Fatal("lost stop")
-	}
-	after, err := f.Snapshot()
-	if err != nil || after.Config.Name != before.Config.Name || after.Sequence != before.Sequence+1 {
-		t.Fatalf("state after rejection: %+v; %v", after, err)
-	}
-	if err := os.WriteFile(filepath.Join(f.Dir, "state.json"), []byte(`{"Schema":2,"unknown":true}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Open(f.Dir); err == nil {
-		t.Fatal("accepted unknown or corrupt state")
-	}
-}
-
 func TestConcurrentPublication(t *testing.T) {
 	path := filepath.Join(testutil.TempDir(t), "out", "one")
 	var wg sync.WaitGroup
@@ -128,31 +87,84 @@ func TestConcurrentPublication(t *testing.T) {
 	}
 }
 
+func TestTransactionalRefusal(t *testing.T) {
+	f := ownedLedger(t)
+	before, err := f.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InitOwned(f.Dir, "again", Owner{Name: "bob", OSUser: "bob"}); err == nil {
+		t.Fatal("recreated existing factory")
+	}
+	if err := f.update(func(s *State) error {
+		s.Config.Name = "partial"
+		return errors.New("failure")
+	}); err == nil {
+		t.Fatal("lost refusal")
+	}
+	after, err := f.Snapshot()
+	if err != nil || after.Config.Name != before.Config.Name || after.Sequence != before.Sequence {
+		t.Fatalf("state after rejection: %+v; %v", after, err)
+	}
+	if err := os.WriteFile(filepath.Join(f.Dir, "state.json"), []byte(`{"Schema":2,"unknown":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(f.Dir); err == nil {
+		t.Fatal("accepted unknown or corrupt state")
+	}
+}
+
 func TestLeaseFencingUsesAuthorityClock(t *testing.T) {
-	f := testLedger(t)
-	if _, err := f.Do("worker", Command{Op: "submit", ID: "item", Fields: map[string]string{"intent": "add"}}); err != nil {
-		t.Fatal(err)
-	}
-	s, err := f.Snapshot()
+	x := newLeaseFixture(t)
+	a, err := x.f.Claim("claude", Claim{Item: x.ids[0]})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := lease(s, "worker", Command{Op: "claim"}, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	first := *a.Item.Lease
-	if err := fence(a.Item, first.Owner, first.Epoch, first.Until); err == nil {
+	first := *a.Lease
+	if err := fence(a, first.Owner, first.Epoch, first.Until); err == nil {
 		t.Fatal("accepted expired lease")
 	}
-	if _, err := lease(s, "worker2", Command{Op: "claim"}, first.Until-1); !errors.Is(err, ErrIdle) {
+	x.clock = time.UnixMilli(first.Until - 1)
+	if _, err := x.f.Claim("claude", Claim{Item: x.ids[0]}); !errors.Is(err, ErrLeased) {
 		t.Fatalf("double assignment: %v", err)
 	}
-	b, err := lease(s, "worker", Command{Op: "claim"}, first.Until)
-	if err != nil || b.Item.Lease.Epoch == first.Epoch {
+	x.clock = time.UnixMilli(first.Until)
+	b, err := x.f.Claim("claude", Claim{Item: x.ids[0]})
+	if err != nil || b.Lease.Epoch == first.Epoch {
 		t.Fatalf("not reclaimed: %+v %v", b, err)
 	}
-	if err := fence(b.Item, first.Owner, first.Epoch, first.Until); err == nil {
+	if err := fence(b, first.Owner, first.Epoch, first.Until); err == nil {
 		t.Fatal("accepted previous worker generation")
+	}
+}
+
+func TestAFirstEngineLedgerIsRefusedWithTheReason(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "first-engine", "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string][]byte{
+		"schema 3": data,
+		"schema 2": []byte(`{"Schema":2,"Sequence":0,"Config":{"Name":"press","Substrate":"delivery"},"Items":{},"Requests":{},"Candidates":{},"Goals":{}}`),
+		"schema 1": []byte(`{"Schema":1}`),
+	} {
+		dir := testutil.TempDir(t)
+		path := filepath.Join(dir, "state.json")
+		if err := os.WriteFile(path, text, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "lock"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(dir); !errors.Is(err, errFirstEngine) {
+			t.Errorf("%s: %v", name, err)
+		}
+		f := &Factory{Dir: dir}
+		if _, err := f.NewStory("operator", StoryFile{Title: "x"}); !errors.Is(err, errFirstEngine) {
+			t.Errorf("%s: a write answered %v", name, err)
+		}
+		if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, text) {
+			t.Errorf("%s: the refused ledger changed: %v", name, err)
+		}
 	}
 }

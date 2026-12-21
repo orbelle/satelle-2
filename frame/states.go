@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
-	"github.com/orbelle/satelle/v2/kernel"
 )
 
 const (
@@ -39,8 +38,6 @@ func StateOf(s *factory.State, it *factory.Item, now time.Time) string {
 		return Cancelled
 	case it.Done:
 		return Done
-	case it.Kind == "" && terminal(substrateFlow(s, it), it.Station):
-		return Done
 	case it.AwaitsConfirmation():
 		return Unconfirmed
 	case it.Hold != nil && it.Hold.Obligation == factory.Parked:
@@ -53,7 +50,7 @@ func StateOf(s *factory.State, it *factory.Item, now time.Time) string {
 		return Running
 	case s.DependencyWait(it) != nil:
 		return Waiting
-	case it.Kind != "" && it.Station == "":
+	case it.Station == "":
 		return Unplaced
 	case presented:
 		return Gates
@@ -63,18 +60,6 @@ func StateOf(s *factory.State, it *factory.Item, now time.Time) string {
 
 func live(it *factory.Item, now time.Time) bool {
 	return it.Lease != nil && it.Lease.Until > now.UnixMilli()
-}
-
-func substrateFlow(s *factory.State, it *factory.Item) kernel.Flow {
-	if s.Config.Substrate == factory.Workflows {
-		return s.Config.Workflows[it.Repo]
-	}
-	return s.Config.Flow
-}
-
-func terminal(flow kernel.Flow, station string) bool {
-	st, declared := flow.Stations[station]
-	return declared && st.Next == ""
 }
 
 type Parent struct {

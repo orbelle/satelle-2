@@ -142,10 +142,6 @@ func (j *joinedReader) observe(f *frame.Frame) {
 	f.Stopped = j.stopped(f.Stopped, f.Primary)
 }
 
-func (j *joinedReader) Do(string, factory.Command) (factory.Result, error) {
-	return factory.Result{}, errors.New("read-only view")
-}
-
 // Explicit --hub reads have no durable replica. Check the snapshot before
 // rendering it; --actor can constrain a token, never choose its identity.
 type directReader struct {
@@ -231,9 +227,6 @@ func (d *directReader) follow(ctx context.Context, changed func()) {
 			changed()
 		}
 	}
-}
-func (d *directReader) Do(string, factory.Command) (factory.Result, error) {
-	return factory.Result{}, errors.New("join a replica for writes")
 }
 
 const hubUsage = "usage: satelle hub serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) | hub token add PRINCIPAL|rm ID|ls [--data DIR] | hub seed URL [--check] [--replace-blank | --replace-unseeded] [--token-file FILE] [--ca FILE] | hub unseed --restore | hub init URL [--ca FILE] | hub join URL --token-file FILE [--ca FILE] | hub grants ls | hub grants rm ID | hub invite PRINCIPAL --person --roles R,... | hub members ls | hub members rm PRINCIPAL | sync | pull [--reset]"
@@ -676,7 +669,7 @@ func hubFactory(dir string) (*factory.Factory, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if !s.Blank || len(s.Authority) == 0 {
+	if len(s.Authority) == 0 {
 		return nil, "", errors.New("hub needs a schema 3 ledger with an owner")
 	}
 	return f, project, nil

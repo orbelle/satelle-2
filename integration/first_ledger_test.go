@@ -11,9 +11,6 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 )
 
-// substrateOnly commits and pushes a factory's Satelle 2 substrate to the
-// control remote with no ledger anywhere: as a factory moved from 1.x, or
-// authored on a branch and merged, before its first host.
 func (f *hostFixture) substrateOnly() {
 	f.t.Helper()
 	f.bare("app")

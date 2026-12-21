@@ -411,12 +411,12 @@ func (s *State) answerRiskAndon(actor string, req *Item, answer string) error {
 	a := req.Andon
 	it := s.Items[a.Item]
 	if a.Cause == FailureUntraceable {
-		if it != nil && approvedAnswer(answer) {
+		if it != nil && answer == "approved" {
 			s.recordEpoch(actor, OpTrainStep, it.ID, it.Station, it.Epoch, mustJSON(map[string]any{
 				"step": StepUntraceable, "main": a.Revision, "accepted": true, "request": req.ID, "answer": answer}))
 			return nil
 		}
-		if it == nil || !active(it) || it.Hold != nil || approvedAnswer(answer) {
+		if it == nil || !active(it) || it.Hold != nil || answer == "approved" {
 			return nil
 		}
 		return s.trainHold(it, ResumeProcess, TrainStep{Why: fmt.Sprintf("%s answered %s: %s", actor, req.ID, answer)})
@@ -425,7 +425,7 @@ func (s *State) answerRiskAndon(actor string, req *Item, answer string) error {
 		return nil
 	}
 	flow := s.Policy.Workflows[it.Workflow]
-	if approvedAnswer(answer) {
+	if answer == "approved" {
 		return s.advance(it, flow, a.Revision, s.Policy.Revision)
 	}
 	st := flow.Stations[it.Station]

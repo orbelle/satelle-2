@@ -12,14 +12,8 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-// factoryTrainRepo is a factory layout: the control repository control
-// holds .satelle/ (and the pack's scripts) and is not a member; stories sit
-// on member app, whose origin and checkout have no .satelle/ at all. The
-// member's commands reach the scripts only through {scripts}.
 func factoryTrainRepo(t *testing.T) *trainFixture {
 	t.Helper()
-	// The fixture identity is the process's (TestMain); the train runs in
-	// process under the suite's own gate slot, so the test may run in parallel.
 	x := &trainFixture{t: t, root: testutil.TempDir(t), log: &strings.Builder{}, member: "app"}
 	x.now.Store(time.Now().UnixMilli())
 	x.origin = filepath.Join(x.root, "app.git")

@@ -19,7 +19,7 @@ const orchestratorName = "orchestrator"
 const agentCannotGrant = "an agent session cannot run it: granting a principal is a person's act"
 
 func orchestratorGrant(s *factory.State) (kernel.Principal, bool) {
-	if s == nil || !s.Blank {
+	if s == nil {
 		return kernel.Principal{}, false
 	}
 	for _, p := range s.Authority {

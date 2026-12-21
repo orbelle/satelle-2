@@ -97,7 +97,7 @@ func (f *Factory) RecordTipApplyTree(items []string, tree string, load PolicySou
 	var rep ApplyReport
 	err := f.update(func(s *State) error {
 		rep = ApplyReport{}
-		if !s.Blank || s.Policy == nil {
+		if s.Policy == nil {
 			return errors.New("the apply of main's tip needs an applied policy in a ledger created by satelle init")
 		}
 		if len(items) == 0 {

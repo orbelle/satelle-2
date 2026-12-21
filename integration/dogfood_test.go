@@ -485,10 +485,6 @@ func TestRefusedInstallKeepsThePin(t *testing.T) {
 	}
 }
 
-// The release-train land command and script agree (S22): the declared
-// command passes the tested sha, the member main and its remote; the script
-// pushes exactly that revision to main only as a fast-forward (never forced,
-// no forge, no pull request) and fails clearly with no arguments.
 func TestLandCommandAndScriptAgree(t *testing.T) {
 	t.Parallel()
 	dir := policyFixture("release-train")
@@ -501,7 +497,6 @@ func TestLandCommandAndScriptAgree(t *testing.T) {
 	if err != nil || pattern != "sh */land.sh * * *" || !strings.HasPrefix(command, "sh {scripts}/land.sh ") {
 		t.Fatalf("declared command %q gives %q, %v", command, pattern, err)
 	}
-	// The fixture identity is the process's (TestMain).
 	root := testutil.TempDir(t)
 	origin := filepath.Join(root, "origin.git")
 	git(t, root, "init", "-q", "--bare", "-b", "main", origin)
@@ -551,14 +546,8 @@ func TestLandCommandAndScriptAgree(t *testing.T) {
 	}
 }
 
-// S22 rework, must-fix 3: land.sh reads main from a ref of its own, never
-// the shared FETCH_HEAD. While other fetches in the same repository write
-// FETCH_HEAD with a branch the candidate descends from, the script still
-// judges against the real main and refuses with its own message, naming
-// main's commit; it leaves no ref behind.
 func TestLandScriptJudgesMainNotFetchHead(t *testing.T) {
 	t.Parallel()
-	// The fixture identity is the process's (TestMain).
 	root := testutil.TempDir(t)
 	origin := filepath.Join(root, "origin.git")
 	git(t, root, "init", "-q", "--bare", "-b", "main", origin)

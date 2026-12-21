@@ -14,8 +14,6 @@ import (
 	"time"
 )
 
-// sealFixture is a small state with an active, a done and a cancelled
-// item, at a fixed head.
 func sealFixture() (*State, string) {
 	s := &State{Schema: Schema, Blank: true, HubID: "hub_fixture", Sequence: 7, Seal: SealVersion,
 		Items: map[string]*Item{
@@ -24,7 +22,7 @@ func sealFixture() (*State, string) {
 				Fields: map[string]string{"title": "Shipped"}},
 			"sto_c": {ID: "sto_c", Kind: "story", Station: "code", Cancelled: true, Fields: map[string]string{"title": "Dropped"}},
 		},
-		Requests: map[string]*Request{}, Candidates: map[string]*Candidate{}, Goals: map[string]*Goal{}}
+		Requests: map[string]json.RawMessage{}, Candidates: map[string]json.RawMessage{}, Goals: map[string]json.RawMessage{}}
 	return s, "sha256:" + strings.Repeat("ab", 32)
 }
 

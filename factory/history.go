@@ -362,22 +362,6 @@ func ActiveSet(s *State) map[string]bool {
 			name(it.Andon.Item)
 		}
 	}
-	for _, c := range s.Candidates {
-		for _, id := range c.Items {
-			name(id)
-		}
-	}
-	for _, g := range s.Goals {
-		for _, id := range g.Items {
-			name(id)
-		}
-		for id := range g.Coverage {
-			name(id)
-		}
-	}
-	for _, r := range s.Requests {
-		name(r.Subject)
-	}
 	return set
 }
 

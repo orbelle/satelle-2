@@ -341,7 +341,7 @@ func (f *Factory) RecordReconcile(before *State, r Reconcile) error {
 func (f *Factory) RecordReconcileAt(pre Precondition, given Reconcile) error {
 	return f.update(func(s *State) error {
 		it := s.Items[given.Item]
-		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || it.Station != given.Station || !s.Blank ||
+		if it == nil || !active(it) || it.Hold != nil || it.Lease != nil || it.Station != given.Station ||
 			s.Policy == nil || s.Policy.Revision != given.Policy {
 			return errChanged
 		}

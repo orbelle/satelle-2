@@ -23,14 +23,6 @@ type FaultReport struct {
 
 const FaultHold = "fault"
 
-// RecordFault records a fault on an in-flight item. Classified finding ids
-// (not blank, not "unclassified") form the signature sha256(workflow,
-// station, gate, sorted ids). When that signature has occurred jidoka.repeat
-// times inside jidoka.window, one correction story opens on the
-// jidoka.correction workflow, citing every counted fault. A signature that
-// already has an open correction does not open another. With no repeat, no
-// window or no correction workflow, the fault is recorded and nothing opens.
-// The returned id is the correction story, or "" when none opened.
 func (f *Factory) RecordFault(actor, id string, in FaultReport) (string, error) {
 	in.Gate = strings.TrimSpace(in.Gate)
 	if in.Gate == "" {
@@ -41,10 +33,7 @@ func (f *Factory) RecordFault(actor, id string, in FaultReport) (string, error) 
 	}
 	var opened string
 	err := f.update(func(s *State) error {
-		opened = "" // a stale-head retry starts over (transact)
-		if !s.Blank {
-			return errors.New("this ledger runs the v2 compiled substrate; fault needs a ledger created by satelle init")
-		}
+		opened = ""
 		if _, ok := s.Authority[actor]; !ok && !slices.Contains(ReservedActors, actor) {
 			return fmt.Errorf("principal %q is not declared", actor)
 		}

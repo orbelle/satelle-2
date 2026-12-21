@@ -34,15 +34,8 @@ type Stub struct {
 	Finished string `json:"finished"`
 }
 
-// StubOf is it's stub. A done item's station is its route's final station
-// (empty without a route), as the frame shows it; any other item's is the
-// one it holds. Finished is "cancelled", "done" or empty, cancelled first
-// as the frame reads it.
 func StubOf(it *Item) Stub {
 	st := Stub{ID: it.ID, Kind: it.Kind, Station: it.Station, Title: it.Fields["title"]}
-	if st.Title == "" && it.Kind == "" { // a v2 compiled item names its intent
-		st.Title = it.Fields["intent"]
-	}
 	if it.Done {
 		st.Station = ""
 		if n := len(it.Route); n > 0 {
@@ -361,6 +354,9 @@ func (s *State) retouch(events []Event) (map[string]*Item, []string, bool) {
 }
 
 func checkManifestSeal(s *State, head string, full bool) error {
+	if !s.Blank {
+		return errFirstEngine
+	}
 	ids := make([]string, 0, len(s.Items))
 	for id := range s.Items {
 		ids = append(ids, id)

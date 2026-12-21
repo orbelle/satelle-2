@@ -126,14 +126,11 @@ func (s *State) stationOf(it *Item) (kernel.Station, bool) {
 	return st, ok
 }
 
-// claimable explains why actor cannot take a lease on it now ("" when it can).
 func (s *State) claimable(actor string, it *Item, interactive bool, now int64) string {
 	host := s.origin.Host
 	switch {
 	case it == nil:
 		return "no such item"
-	case it.Kind == "":
-		return fmt.Sprintf("%s is not a kernel item", it.ID)
 	case it.Cancelled:
 		return fmt.Sprintf("%s is cancelled", it.ID)
 	case it.Done:
@@ -150,15 +147,11 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 		return fmt.Sprintf("%s is leased by %s (epoch %d) until %s", it.ID, it.Lease.Owner, it.Lease.Epoch,
 			time.UnixMilli(it.Lease.Until).UTC().Format(time.RFC3339))
 	case it.Run.Unresolved() && !it.Run.supersedable(host):
-		// A launched session is confirmed stopped before anyone reuses its
-		// tree, an operator's open as much as the driver's claim.
 		return fmt.Sprintf("%s's session %s (epoch %d) is %s; its tree is reused once it is confirmed stopped", it.ID, it.Run.Session, it.Run.Epoch, it.Run.State)
 	case it.supersededOn(host) != nil:
 		r := it.supersededOn(host)
 		return fmt.Sprintf("%s's session %s (epoch %d) on host %s was superseded by another host's claim and is %s; this host claims %s again once it confirms that session stopped", it.ID, r.Session, r.Epoch, r.Host(), r.State, it.ID)
 	case it.Lease != nil && it.Lease.Dispatched:
-		// A dispatched epoch is settled with exactly one lapse (Lapse) before
-		// anything replaces it: its session may still run in the tree.
 		return fmt.Sprintf("%s's dispatched lease (epoch %d) expired unsettled; the driver records its lapse before the item is claimed again", it.ID, it.Lease.Epoch)
 	}
 	if _, ok := s.PresentedRevision(it.ID); ok {
@@ -182,8 +175,6 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 	case st.Terminal || st.Next == "":
 		return fmt.Sprintf("%s is at terminal station %s", it.ID, it.Station)
 	case !st.Performed():
-		// A station with no agent is the driver's (a role alone names who may
-		// approve or answer there, not who works it).
 		return fmt.Sprintf("station %s has no agent: the driver performs it", it.Station)
 	}
 	p, ok := s.Authority[actor]
@@ -202,15 +193,12 @@ func (s *State) claimable(actor string, it *Item, interactive bool, now int64) s
 	return ""
 }
 
-// Claim takes a lease: under the store's exclusive lock it picks the item,
-// increments its epoch and records the lease, so two claimants never hold
-// the same item; the second sees it leased (SPEC 7).
 func (f *Factory) Claim(actor string, c Claim) (*Item, error) {
 	var out *Item
 	err := f.update(func(s *State) error {
-		out = nil                  // a stale-head retry starts over (transact)
-		now := f.now().UnixMilli() // the hub clock, read under the lock (SPEC 7)
-		if !s.Blank || s.Policy == nil {
+		out = nil
+		now := f.now().UnixMilli()
+		if s.Policy == nil {
 			return errors.New("claims need a ledger created by satelle init with an applied policy")
 		}
 		owner, dispatcher := actor, ""
@@ -670,4 +658,23 @@ func (f *Factory) Present(actor, id string, epoch uint64, revision string) (Pres
 		return nil
 	})
 	return p, err
+}
+
+var (
+	ErrIdle    = errors.New("no eligible work")
+	errChanged = errors.New("check inputs changed; retry against current candidate")
+)
+
+func fence(it *Item, actor string, epoch uint64, now int64) error {
+	if it == nil {
+		return errors.New("no such item")
+	}
+	l := it.Lease
+	if l == nil && epoch == 0 {
+		return nil
+	}
+	if l == nil || l.Owner != actor || epoch != l.Epoch || now >= l.Until {
+		return errors.New("missing, expired or stale lease; claim current work")
+	}
+	return nil
 }

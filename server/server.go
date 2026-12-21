@@ -218,8 +218,6 @@ func holdsLedger(data string) (bool, error) {
 	return false, nil
 }
 
-// OpenFactory opens the ledger on a hub volume: data/authority when it is
-// mounted there (a seeded volume), else data itself.
 func OpenFactory(data string) (*factory.Factory, error) {
 	dir := data
 	mounted := filepath.Join(data, "authority")
@@ -239,7 +237,7 @@ func OpenFactory(data string) (*factory.Factory, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hub needs an existing satelle init runtime: %w", err)
 	}
-	if !s.Blank || len(s.Authority) == 0 {
+	if len(s.Authority) == 0 {
 		return nil, errors.New("hub needs a schema 3 ledger with an owner")
 	}
 	if target, err := f.RetiredTo(); err != nil {
@@ -695,10 +693,6 @@ func openLedger(cfg Config, logger *log.Logger) (*ledgerpg.DB, []ledgerpg.Factor
 	return db, factories, nil
 }
 
-// checkHosted loads the factory whose ledger is in Postgres, verifying it
-// (SPEC 22.4 decision 4). A ledger that fails verification does not stop
-// the server: the factory refuses every read and write, saying to run
-// satelle doctor --fix, so the sign-in pages still serve.
 func checkHosted(f *factory.Factory, id string, logger *log.Logger) error {
 	s, err := f.Snapshot()
 	switch {
@@ -707,7 +701,7 @@ func checkHosted(f *factory.Factory, id string, logger *log.Logger) error {
 		return nil
 	case err != nil:
 		return fmt.Errorf("factory %s: %w", id, err)
-	case !s.Blank || len(s.Authority) == 0:
+	case len(s.Authority) == 0:
 		return errors.New("hub needs a schema 3 ledger with an owner")
 	}
 	logger.Printf("ledger in Postgres: factory %s at sequence %d, verified on load", id, s.Sequence)

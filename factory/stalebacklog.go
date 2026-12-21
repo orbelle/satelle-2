@@ -211,9 +211,6 @@ func (f *Factory) SettleStale(actor string, in StaleSettle) (StaleSettled, error
 	in.Why = strings.TrimSpace(in.Why)
 	err := f.update(func(s *State) error {
 		out = StaleSettled{Settled: []string{}}
-		if !s.Blank {
-			return errors.New("this ledger runs the v2 compiled substrate; story stale needs a ledger created by satelle init")
-		}
 		if err := requirePerson(s.Authority, actor, OwnerRole, "keeping or archiving a stale story"); err != nil {
 			return err
 		}

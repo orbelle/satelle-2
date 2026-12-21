@@ -72,9 +72,6 @@ func (s *State) ImportedAs(v1id string) string {
 }
 
 func (s *State) CheckImport(actor, member string) error {
-	if !s.Blank {
-		return errors.New("this ledger runs the v2 compiled substrate; story import needs a ledger created by satelle init")
-	}
 	if err := requirePerson(s.Authority, actor, OwnerRole, "importing 1.x stories"); err != nil {
 		return err
 	}

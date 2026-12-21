@@ -312,8 +312,6 @@ func driverRepo(t *testing.T, manager bool) *driverFixture {
 
 func driverRepoTuned(t *testing.T, manager bool, tune func(project string)) *driverFixture {
 	t.Helper()
-	// The fixture identity is the process's (TestMain); the cache travels in
-	// the command environment so the test may run in parallel.
 	c := newCLI(t)
 	c.env = append(c.env, "XDG_CACHE_HOME="+t.TempDir())
 	x := &driverFixture{c: c, repo: filepath.Join(testutil.TempDir(t), "app"), agentDir: testutil.TempDir(t)}

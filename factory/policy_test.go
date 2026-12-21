@@ -354,36 +354,6 @@ func TestPlacementNeedsTheMembersCommands(t *testing.T) {
 	}
 }
 
-func TestCommissionRefusedAfterApply(t *testing.T) {
-	f := ownedLedger(t)
-	if _, err := f.ApplyPolicy("bob", "", source(process(), revA, nil)); err != nil {
-		t.Fatal(err)
-	}
-	before := ledgerBytes(t, f)
-	if err := f.Commission(DefaultConfig("late", testutil.TempDir(t)), DefaultAuthority()); err == nil || !strings.Contains(err.Error(), "is applied") {
-		t.Fatalf("commissioned an applied kernel ledger: %v", err)
-	}
-	if ledgerBytes(t, f) != before {
-		t.Fatal("a refused commission changed the ledger")
-	}
-	// A valid commissioned v2 snapshot becomes invalid only by holding a policy.
-	v2, err := Create(testutil.TempDir(t), DefaultConfig("v2", testutil.TempDir(t)), DefaultAuthority())
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := v2.Snapshot()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := validateState(s); err != nil {
-		t.Fatalf("commissioned snapshot: %v", err)
-	}
-	s.Policy = &AppliedPolicy{Revision: revA}
-	if err := validateState(s); err == nil || !strings.Contains(err.Error(), "cannot hold an applied policy") {
-		t.Fatalf("mixed snapshot: %v", err)
-	}
-}
-
 func TestApplyRefusedOnceASubstrateWorkflowApplies(t *testing.T) {
 	f := ownedLedger(t)
 	kaikaku := kernel.Flow{Name: "substrate", Kind: "process", Prefix: "prc", Version: 1, Start: "change",
@@ -538,17 +508,6 @@ func TestNewStoryChecksLikeAFile(t *testing.T) {
 	}
 	if _, err := ParseStory([]byte("+++\nid = \"\"\ntitle = \"x\"\n+++\n")); err == nil || !errors.Is(err, ErrIDNotMinted) {
 		t.Fatalf("empty id: %v", err)
-	}
-}
-
-func TestCreateMintsHubID(t *testing.T) {
-	f, err := Create(testutil.TempDir(t), DefaultConfig("press", testutil.TempDir(t)), DefaultAuthority())
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := f.Snapshot()
-	if err != nil || !strings.HasPrefix(s.HubID, "hub_") {
-		t.Fatalf("hub ID %q %v", s.HubID, err)
 	}
 }
 

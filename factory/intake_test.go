@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -74,7 +73,7 @@ func TestStoryNewMintsPrefixedAttributedItems(t *testing.T) {
 	var ids []string
 	for i := range 3 {
 		st := st
-		st.Title = fmt.Sprintf("%s %d", st.Title, i) // the same story is raised once
+		st.Title = fmt.Sprintf("%s %d", st.Title, i)
 		r, err := f.NewStory("bob", st)
 		if err != nil {
 			t.Fatal(err)
@@ -119,16 +118,6 @@ func TestStoryNewMintsPrefixedAttributedItems(t *testing.T) {
 	}
 	if _, err := f.NewStory("bob", StoryFile{}); err == nil {
 		t.Fatal("raised an untitled story")
-	}
-	if err := f.Commission(DefaultConfig("late", testutil.TempDir(t)), DefaultAuthority()); err == nil {
-		t.Fatal("v2 commission adopted kernel stories")
-	}
-}
-
-func TestStoryNewRefusedOnV2Substrate(t *testing.T) {
-	f := testLedger(t)
-	if _, err := f.NewStory("operator", StoryFile{Title: "x"}); err == nil {
-		t.Fatal("raised a kernel story in a v2 compiled factory")
 	}
 }
 

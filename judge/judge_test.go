@@ -304,10 +304,6 @@ func TestApprovalInputCarriesTheCheckEvidence(t *testing.T) {
 	}
 }
 
-// Story sto_74c26ae0 AC3: a constitution-review skill
-// keeps contradicts-constitution in its rubric, and the judge's prompt
-// holds the constitution in force (the applied policy's), never the one the
-// diff proposes.
 func TestConstitutionReviewJudgesByTheAppliedConstitution(t *testing.T) {
 	skill, err := os.ReadFile(filepath.Join("testdata", "constitution-review.md"))
 	if err != nil {
@@ -365,7 +361,6 @@ func TestConstitutionReviewJudgesByTheAppliedConstitution(t *testing.T) {
 			t.Fatalf("%s input's constitution in force:\n%s", kind, input)
 		}
 	}
-	// No constitution in the applied policy: no section.
 	x.p = &policy.Policy{Revision: base}
 	r := review{def: kernel.Gate{Kind: "judge"}, result: factory.CheckResult{Gate: "judge", Kind: "judge", Round: 1, Base: base, Revision: rev}}
 	if input, err := x.inputs(t.Context(), dir, &r, factory.CheckResult{}, nil); err != nil || strings.Contains(input, "Constitution in force") {

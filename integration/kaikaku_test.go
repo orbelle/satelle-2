@@ -18,11 +18,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The kaikaku and andon packs, applied with jidoka-delivery, are a clean
-// policy. A station rename needs a migration map. After the substrate
-// workflow is applied a person cannot apply, and a bare SATELLE_ITEM cannot
-// either: the item is not at the apply station yet. Requests show in the frame and the TUI, and a repeated fault opens
-// one correction story on substrate.
 func TestKaikakuAndonThroughTheCLI(t *testing.T) {
 	t.Parallel()
 	c := newCLI(t)
@@ -139,8 +134,6 @@ consequence = "Acceptance 2 stays unmet."
 	if code != 2 {
 		t.Fatalf("answered under an item: %d %s %s", code, out, errOut)
 	}
-	// The answered request is closed, so the same question can be asked again.
-	// A second copy while that one is open is refused.
 	dup := firstLine(c.expect(0, repo, "ask", "--file", ask, "--item", first))
 	if out := c.expect(2, repo, "ask", "--file", ask, "--item", first); !strings.Contains(out, dup) {
 		t.Fatal(out)
@@ -465,8 +458,6 @@ func substrateRepo(t *testing.T, c *cli, reviewers map[string]string) (repo, pro
 	return substrateRepoWith(t, c, reviewers, nil)
 }
 
-// substrateRepoWith is substrateRepo with edit also run on the policy
-// directory before it is applied.
 func substrateRepoWith(t *testing.T, c *cli, reviewers map[string]string, edit func(project string)) (repo, project, root string) {
 	t.Helper()
 	families := map[string]string{"grok": "xai", "gemini": "google"}

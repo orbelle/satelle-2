@@ -13,8 +13,6 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-// packRepo is an initialised repository on main whose .satelle/ holds the
-// jidoka-delivery pack as shipped, committed and applied.
 func packRepo(t *testing.T, c *cli) (repo, project string) {
 	t.Helper()
 	repo = filepath.Join(testutil.TempDir(t), "app")

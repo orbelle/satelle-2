@@ -10,12 +10,6 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-// AC2, AC3: satelle validate --plan (on the working tree and with --rev)
-// previews what policy apply would do to the items in flight: every
-// migration a [migrate.from.N] map makes (item, workflow, old and new
-// station), or the error that would refuse the apply (a removed station
-// without a map, a changed workflow without a higher version), and it
-// writes nothing.
 func TestValidatePlanPreviewsItemMigrations(t *testing.T) {
 	t.Parallel()
 	c := newCLI(t)
@@ -38,8 +32,6 @@ func TestValidatePlanPreviewsItemMigrations(t *testing.T) {
 	if st := station(t, c, repo, first); st != "code" {
 		t.Fatalf("intake left %s at %s, not code", first, st)
 	}
-	// AC2: one item is active, the other parked by a person; the preview
-	// covers both.
 	c.expect(0, repo, "park", second, "--why", "hold it while the policy changes")
 	if h := snapshotOf(t, project).Items[second].Hold; h == nil || h.Obligation != factory.Parked {
 		t.Fatalf("%s is not parked: %+v", second, h)
@@ -49,8 +41,6 @@ func TestValidatePlanPreviewsItemMigrations(t *testing.T) {
 		t.Fatalf("unchanged policy:\n%s", out)
 	}
 
-	// AC3: a changed workflow without a version bump is refused by apply,
-	// so validate --plan reports it.
 	original := read(t, flow)
 	writeFile(t, flow, strings.Replace(original, "rounds = 2, next", "rounds = 4, next", 1))
 	if out := c.expect(2, repo, "validate", "--plan"); !strings.Contains(out, "policy apply would be refused") ||
@@ -58,7 +48,6 @@ func TestValidatePlanPreviewsItemMigrations(t *testing.T) {
 		t.Fatalf("changed workflow without a version bump:\n%s", out)
 	}
 
-	// AC3: a removed station under an active item, with no migration map.
 	renamed := strings.Replace(original, "version = 1", "version = 2", 1)
 	renamed = strings.ReplaceAll(renamed, `"code"`, `"implement"`)
 	renamed = strings.Replace(renamed, `category = "implement"`, `category = "code"`, 1)
@@ -79,7 +68,6 @@ func TestValidatePlanPreviewsItemMigrations(t *testing.T) {
 		t.Fatal("plain validate (no --plan) changed")
 	}
 
-	// AC2: with the map, every move is previewed and nothing is written.
 	writeFile(t, flow, renamed+"\n[migrate.from.1]\nstations = { code = \"implement\" }\n")
 	for _, args := range [][]string{{"validate", "--plan"}, nil} {
 		if args == nil {

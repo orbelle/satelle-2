@@ -351,16 +351,11 @@ func (s *State) trainOf(it *Item) (kernel.Flow, kernel.Station, error) {
 	return flow, st, nil
 }
 
-// OpenTrain opens the train of member on workflow under the hub's
-// lock: refused (ErrTrainLocked) while an unfinished, unheld candidate of
-// that workflow exists for the member, so one candidate exists per member
-// main and one machine opens it. The opener holds its lease (epoch 1). A
-// select step, when given, is applied in the same transaction.
 func (f *Factory) OpenTrain(actor, workflow, member string, sel TrainStep) (*Item, error) {
 	var out *Item
 	err := f.update(func(s *State) error {
-		out = nil // a stale-head retry starts over (transact)
-		if !s.Blank || s.Policy == nil {
+		out = nil
+		if s.Policy == nil {
 			return errors.New("a train needs a ledger created by satelle init with an applied policy")
 		}
 		if err := s.trainDriver(actor); err != nil {

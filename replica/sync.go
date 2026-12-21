@@ -116,8 +116,6 @@ func JoinLogin(ctx context.Context, dir, url, principal, ca string) error {
 	return joinHub(ctx, dir, hub.HubURL(url), principal, ca, true)
 }
 
-// joinHub joins dir to url with token, or with login the sign-in
-// credential of the principal token names.
 func joinHub(ctx context.Context, dir, url, token, ca string, login bool) error {
 	if ca != "" {
 		abs, err := filepath.Abs(ca)
@@ -168,7 +166,7 @@ func joinHub(ctx context.Context, dir, url, token, ca string, login bool) error 
 				}
 				pos := hub.At(s)
 				retired = &pos
-			} else if !s.Blank || s.Sequence > 3 || len(s.Items) != 0 || s.Policy != nil {
+			} else if s.Sequence > 3 || len(s.Items) != 0 || s.Policy != nil {
 				return errors.New("cannot join over an active local ledger; use a fresh checkout")
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {

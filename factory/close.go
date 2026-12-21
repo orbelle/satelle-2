@@ -117,9 +117,6 @@ func (s *State) cancelSuperseded(actor, id, by string) {
 }
 
 func (s *State) closable(authorise func() error, id, why, act string, now int64) (*Item, error) {
-	if !s.Blank {
-		return nil, errors.New("this ledger runs the v2 compiled substrate; " + act + " needs a ledger created by satelle init")
-	}
 	if err := authorise(); err != nil {
 		return nil, err
 	}
