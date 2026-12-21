@@ -2,12 +2,14 @@ package replica
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -54,7 +56,39 @@ func (s *Store) Observe(op, item string, evidence any, once bool) (bool, error) 
 		_, err := s.run(r.acting, hub.Command{Op: "observe", Observation: &o})
 		return err == nil, err
 	}
-	err = lock(r.path("outbox.lock"), func() error {
+	err = r.enqueue(hub.Command{Op: "observe", Observation: &o, Expected: s.Principal, Origin: s.Origin})
+	return err == nil, err
+}
+
+const BatchEvery = 30 * time.Second
+
+func (s *Store) SetBatchEvery(d time.Duration) {
+	if s.remote != nil {
+		s.remote.every.Store(int64(max(d, time.Nanosecond)))
+	}
+}
+
+func (r *remote) batchEvery() time.Duration {
+	if d := r.every.Load(); d > 0 {
+		return time.Duration(d)
+	}
+	return BatchEvery
+}
+
+func (r *remote) flushDue() bool {
+	if !r.hasOutbox() {
+		return false
+	}
+	info, err := os.Stat(r.path("outbox.flushed"))
+	return err != nil || time.Since(info.ModTime()) >= r.batchEvery()
+}
+
+func (r *remote) flushed() error {
+	return os.WriteFile(r.path("outbox.flushed"), nil, 0600)
+}
+
+func (r *remote) enqueue(cmd hub.Command) error {
+	return lock(r.path("outbox.lock"), func() error {
 		if r.quarantined() {
 			return ErrQuarantined
 		}
@@ -62,10 +96,44 @@ func (s *Store) Observe(op, item string, evidence any, once bool) (bool, error) 
 		if err != nil {
 			return err
 		}
-		err = json.NewEncoder(f).Encode(hub.Command{Op: "observe", Observation: &o, Expected: s.Principal, Origin: s.Origin})
+		err = json.NewEncoder(f).Encode(cmd)
 		return errors.Join(err, hostfs.Sync(f), f.Close())
 	})
-	return err == nil, err
+}
+
+type reportedClaim struct {
+	claim factory.DriverClaim
+	at    time.Time
+	seq   int64
+}
+
+func (s *Store) bufferReport(c factory.DriverClaim) error {
+	if err := c.ReportError(); err != nil {
+		return err
+	}
+	r := s.remote
+	b, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	var sent factory.DriverClaim
+	if err := json.Unmarshal(b, &sent); err != nil {
+		return err
+	}
+	now := time.Now()
+	r.reported.Lock()
+	defer r.reported.Unlock()
+	if c.SameReport(r.report.claim) && now.Sub(r.report.at) < factory.HostReportEvery {
+		return nil
+	}
+	c.Seq = max(now.UnixNano(), r.report.seq+1)
+	origin := s.Origin
+	origin.Host = cmp.Or(origin.Host, hostname())
+	if err := r.enqueue(hub.Command{Op: factory.OpDriverReport, Driver: &c, Expected: s.Principal, Origin: origin}); err != nil {
+		return err
+	}
+	r.report = reportedClaim{claim: sent, at: now, seq: c.Seq}
+	return nil
 }
 
 // A hook may append while a flush is in flight. Remove only the acknowledged
@@ -83,10 +151,7 @@ func (r *remote) flush(ctx context.Context, c *hub.Client, v *view) error {
 		if err := json.Unmarshal(line, &cmd); err != nil {
 			return err
 		}
-		if cmd.Op != "observe" || cmd.Expected != v.Principal || cmd.Observation == nil {
-			return fmt.Errorf("invalid outbox entry for %q", v.Principal)
-		}
-		if err := cmd.Observation.Validate(); err != nil {
+		if err := outboxEntry(cmd, v.Principal); err != nil {
 			return err
 		}
 		cmds, sizes = append(cmds, cmd), append(sizes, len(line))
@@ -96,6 +161,9 @@ func (r *remote) flush(ctx context.Context, c *hub.Client, v *view) error {
 		return err
 	}
 	if err := r.pull(ctx, c, v, &head); err != nil {
+		return err
+	}
+	if err := r.flushed(); err != nil {
 		return err
 	}
 	return lock(r.path("outbox.lock"), func() error {
@@ -120,16 +188,15 @@ func (r *remote) sendOutbox(ctx context.Context, c *hub.Client, v *view, cmds []
 			size += sizes[n]
 			n++
 		}
-		batch := hub.Command{Op: hub.OpObserveBatch}
-		for _, cmd := range cmds[:n] {
-			batch.Observations = append(batch.Observations, factory.LateObservation{Origin: cmd.Origin, Observation: *cmd.Observation})
-		}
-		rep, err := r.send(ctx, c, *v, batch)
+		rep, err := r.send(ctx, c, *v, batchOf(cmds[:n]))
 		if errors.Is(err, hub.ErrHubUpgrade) {
 			return r.sendEach(ctx, c, v, cmds)
 		}
 		if err != nil {
 			return head, err
+		}
+		if rep.Result != nil && rep.Result.Warning != "" {
+			fmt.Fprintln(os.Stderr, "hub batch:", rep.Result.Warning)
 		}
 		head, cmds, sizes = rep.Position, cmds[n:], sizes[n:]
 	}
@@ -146,4 +213,33 @@ func (r *remote) sendEach(ctx context.Context, c *hub.Client, v *view, cmds []hu
 		head = rep.Position
 	}
 	return head, nil
+}
+
+func outboxEntry(cmd hub.Command, principal string) error {
+	if cmd.Expected != principal {
+		return fmt.Errorf("invalid outbox entry for %q", principal)
+	}
+	switch {
+	case cmd.Op == "observe" && cmd.Observation != nil:
+		return cmd.Observation.Validate()
+	case cmd.Op == factory.OpDriverReport && cmd.Driver != nil:
+		return cmd.Driver.ReportError()
+	}
+	return fmt.Errorf("invalid outbox entry for %q", principal)
+}
+
+func batchOf(cmds []hub.Command) hub.Command {
+	reports := slices.ContainsFunc(cmds, func(c hub.Command) bool { return c.Driver != nil })
+	if !reports {
+		batch := hub.Command{Op: hub.OpObserveBatch}
+		for _, cmd := range cmds {
+			batch.Observations = append(batch.Observations, factory.LateObservation{Origin: cmd.Origin, Observation: *cmd.Observation})
+		}
+		return batch
+	}
+	batch := hub.Command{Op: hub.OpHostBatch}
+	for _, cmd := range cmds {
+		batch.Batch = append(batch.Batch, hub.BatchEntry{Origin: cmd.Origin, Observation: cmd.Observation, Report: cmd.Driver})
+	}
+	return batch
 }
