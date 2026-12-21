@@ -725,19 +725,8 @@ var principalShape = regexp.MustCompile(`^(agent:)?[A-Za-z0-9][A-Za-z0-9._-]*$`)
 const adminEvidence = "super_admin"
 
 // superAdmin reports whether the server's super-admin settings registered
-// name on this ledger.
-func (s *State) superAdmin(name string) bool {
-	for _, e := range s.Events {
-		if e.Operation != "principal.add" || e.Subject != name || e.Actor != "satelle" {
-			continue
-		}
-		var ev map[string]any
-		if json.Unmarshal([]byte(e.Evidence), &ev) == nil && ev[adminEvidence] == true {
-			return true
-		}
-	}
-	return false
-}
+// name on this ledger: kept in the principal record, so no event is read.
+func (s *State) superAdmin(name string) bool { return s.Authority[name].SuperAdmin }
 
 // SuperAdmin reports whether the server's super-admin settings registered
 // name on this factory's ledger (EnsureOwner): the factory lists it, and
@@ -792,7 +781,7 @@ func (f *Factory) EnsureOwner(name string, claimed bool) (bool, error) {
 		if s.Authority == nil {
 			s.Authority = kernel.Authority{}
 		}
-		s.Authority[name] = kernel.Principal{Person: true, Roles: roles, OSUser: prior.OSUser}
+		s.Authority[name] = kernel.Principal{Person: true, Roles: roles, OSUser: prior.OSUser, SuperAdmin: true}
 		s.recordAs("satelle", ledger.KindSatelle, "principal.add", name, "", mustJSON(map[string]any{
 			"kind": ledger.KindPerson, "roles": roles, "replaced": replaced, adminEvidence: true}))
 		added = true
@@ -855,6 +844,9 @@ func (f *Factory) AddPrincipal(actor, name string, p kernel.Principal) error {
 		}
 		if p.Person && p.OSUser == "" && prior.Person && prior.OSUser != "" {
 			p.OSUser = prior.OSUser // a re-grant that names no OS user keeps the mapping
+		}
+		if p.Person && prior.Person {
+			p.SuperAdmin = prior.SuperAdmin // a re-grant keeps the server's registration
 		}
 		acting := s.actorKind(actor) // before the grant can change the actor's own kind
 		if s.Authority == nil {

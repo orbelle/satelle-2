@@ -35,6 +35,8 @@ func (b *bearerHub) seen() []string {
 
 func newBearerHub(t *testing.T) (*bearerHub, *httptest.Server) {
 	t.Helper()
+	// A failed refresh is recorded beside hubs.toml (N3): never the real one.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	h := &bearerHub{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()

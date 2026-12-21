@@ -400,3 +400,32 @@ func TestPostgresLegacyFactoryCreatedIfMissing(t *testing.T) {
 	}
 	again.Close()
 }
+
+// Fable's re-review N2: a database that ran the signed-token branch before
+// routing's migration 9 was merged recorded 9 as the denied-grants table
+// and never created auth_legacy_factory; it migrates and adopts at start.
+func TestPostgresAtSchema9OfTheSignedTokenBranchAdopts(t *testing.T) {
+	u := pgtest.Schema(t)
+	s, err := OpenPostgres(context.Background(), u, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	conn, err := pgx.Connect(context.Background(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	if _, err := conn.Exec(t.Context(), `DROP TABLE auth_legacy_factory; DELETE FROM auth_migrations WHERE version > 9`); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenPostgres(context.Background(), u, nil)
+	if err != nil {
+		t.Fatalf("N2: a database at the signed-token branch's schema 9: %v", err)
+	}
+	defer s.Close()
+	s.SetDefault("press")
+	if err := s.Adopt("press"); err != nil || s.Legacy() != "press" {
+		t.Fatalf("N2: adopt: %v, legacy %q", err, s.Legacy())
+	}
+}

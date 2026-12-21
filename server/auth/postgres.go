@@ -232,6 +232,13 @@ var migrations = []string{
 		revoked  timestamptz NOT NULL
 	);
 	CREATE INDEX IF NOT EXISTS auth_denied_grants_revoked ON auth_denied_grants (revoked);`,
+	// 11: auth_legacy_factory again, idempotent: a database that ran the
+	// signed-token branch before routing's migration 9 was merged recorded
+	// 9 as the denied-grants table and never created it; Adopt needs it.
+	`CREATE TABLE IF NOT EXISTS auth_legacy_factory (
+		single  boolean PRIMARY KEY DEFAULT true CHECK (single),
+		factory text NOT NULL
+	);`,
 }
 
 // SchemaVersion is the schema version this build migrates the database to.
