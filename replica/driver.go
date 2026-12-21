@@ -42,13 +42,44 @@ func (s *Store) Blob(sum string) ([]byte, error) {
 	return c.Blob(ctx, sum)
 }
 
+// itemEpoch is the epoch a driver act on id names. A finished story is held
+// as its stub, which carries no epoch, so its epoch is read from the hub's
+// copy of the item; never 0 for a story that had a session.
 func (s *Store) itemEpoch(id string) uint64 {
-	if st, err := s.Snapshot(); err == nil {
-		if it := st.Items[id]; it != nil {
-			return it.Epoch
-		}
+	st, err := s.Snapshot()
+	if err != nil {
+		return 0
+	}
+	it := st.Items[id]
+	if it == nil {
+		return 0
+	}
+	if !it.Stubbed() || s.remote == nil {
+		return it.Epoch
+	}
+	if n, err := s.hubEpoch(id, st.Sequence); err == nil {
+		return n
 	}
 	return 0
+}
+
+// hubEpoch is the epoch of id as the hub holds it. It is only the fence the
+// act names: the hub checks it again.
+func (s *Store) hubEpoch(id string, at uint64) (uint64, error) {
+	c, err := s.remote.client()
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(s.Timeout, time.Minute))
+	defer cancel()
+	rep, err := c.Item(ctx, id, at)
+	if err != nil {
+		return 0, err
+	}
+	if rep.Item == nil || rep.Item.ID != id {
+		return 0, fmt.Errorf("the hub served no item %s", id)
+	}
+	return rep.Item.Epoch, nil
 }
 
 func (s *Store) drive(op, id string, epoch uint64, a hub.Act) (hub.Result, error) {

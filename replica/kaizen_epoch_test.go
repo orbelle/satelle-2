@@ -56,6 +56,21 @@ func sessionDoneLedger(t *testing.T) (*factory.Factory, string) {
 	return f, r.ID
 }
 
+// K4: an item-fenced driver act on a finished story (its session log) names
+// the hub's epoch, so the hub takes it.
+func TestJoinedDriverActOnAStoryDoneAtEpochNNamesItsEpoch(t *testing.T) {
+	f, id := sessionDoneLedger(t)
+	x := &drivenLedger{f: f}
+	joined := join(t, f, x.serve(t), "driver")
+	check(t, joined.Sync(t.Context(), false))
+	lease, err := joined.ClaimDriver("", factory.DriverClaim{Host: "machine-a"})
+	check(t, err)
+	d := joined.AtDriverEpoch(lease.Epoch)
+	if err := d.RecordStoryFileRemoved(id, ".satelle/stories/gone.md"); err != nil && strings.Contains(err.Error(), "is at epoch") {
+		t.Fatalf("an item act on a story done at epoch 1 named another epoch: %v", err)
+	}
+}
+
 // A joined replica holds a done story as its stub, which carries no epoch, so
 // it names epoch 0; the hub must still take the story's improvement record
 // (a hotfix: every review of a story that had a session was refused with
@@ -65,12 +80,19 @@ func TestJoinedDriverRecordsTheImprovementOfAStoryDoneAtEpochN(t *testing.T) {
 		t.Run(op, func(t *testing.T) {
 			f, id := sessionDoneLedger(t)
 			x := &drivenLedger{f: f}
-			d := join(t, f, x.serve(t), "driver")
-			check(t, d.Sync(t.Context(), false))
+			joined := join(t, f, x.serve(t), "driver")
+			check(t, joined.Sync(t.Context(), false))
+			lease, err := joined.ClaimDriver("", factory.DriverClaim{Host: "machine-a"})
+			check(t, err)
+			d := joined.AtDriverEpoch(lease.Epoch)
 			rs, err := d.Snapshot()
 			check(t, err)
 			if it := rs.Items[id]; it == nil || !it.Done || !it.Stubbed() {
 				t.Fatalf("the replica holds the done story as %+v, not its stub", it)
+			}
+			// K4: a driver act on the finished story names the hub's epoch, not 0.
+			if n := d.itemEpoch(id); n != 1 {
+				t.Fatalf("the replica names epoch %d for a story done at epoch 1", n)
 			}
 			after := head(t, f)
 			wrote, err := d.RecordImprovementWait(id, "timeout", "gemini: slow")

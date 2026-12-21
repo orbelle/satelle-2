@@ -169,6 +169,23 @@ func (s *State) ImprovementsDue() []string {
 	return out
 }
 
+// ImprovementWaitsSince counts id's improvement.wait events at or after
+// since: each is a review of the story that could not start or did not
+// finish. It reads the index only, so a replica holding the story as its
+// stub counts them too.
+func (s *State) ImprovementWaitsSince(id string, since time.Time) int {
+	n := 0
+	for _, r := range s.IndexByOperation(OpImprovementWait) {
+		if r.Item != id {
+			continue
+		}
+		if at, err := time.Parse(time.RFC3339Nano, r.At); err == nil && !at.Before(since) {
+			n++
+		}
+	}
+	return n
+}
+
 func (s *State) improvementDue(id string) bool {
 	return slices.Contains(s.ImprovementsDue(), id)
 }

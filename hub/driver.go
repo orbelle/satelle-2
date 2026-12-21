@@ -403,11 +403,11 @@ func (c Command) driverFence(s *factory.State, actor string, now time.Time) erro
 		}
 	case OpImprovementFinding, OpImprovementWait, OpImprovementFailed:
 		// An improvement review reads a finished story: it holds no lease
-		// and starts no session, so it is not fenced on the item's epoch.
-		// A replica holds a finished story as its stub, which carries no
-		// epoch, so it could not name the epoch anyway (it sent 0 and was
-		// refused for every story that ever had a session). The factory
-		// admits the record only while the story's review is due.
+		// and starts no session, so it is not fenced on the item's epoch
+		// (a replica held a finished story as a stub without one and sent
+		// 0, refused for every story that ever had a session). It names the
+		// driver epoch instead (unfencedDriverAct), and the factory admits
+		// the record only while the story's review is due.
 		if it != nil {
 			return nil
 		}

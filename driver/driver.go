@@ -147,10 +147,14 @@ type Driver struct {
 	improveTried  map[string]time.Time
 	// improveRecords holds finished reviews whose record waits to be retried.
 	improveRecords map[string]*improvementRecord
-	token          string
-	checkRuns      checkWatch
-	actions        actionsWatch
-	wg             sync.WaitGroup
+	// improveRuns are this host's improvement review launches per story in
+	// the last day, and improveCapped the stories at the daily cap.
+	improveRuns   map[string][]time.Time
+	improveCapped map[string]bool
+	token         string
+	checkRuns     checkWatch
+	actions       actionsWatch
+	wg            sync.WaitGroup
 	// draining is set by Drain: no new work is started, and Serve returns
 	// once what runs has finished; wake ends Serve's wait between sweeps.
 	draining bool

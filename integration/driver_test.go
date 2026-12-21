@@ -235,6 +235,7 @@ case "$SATELLE_SESSION" in
 		while [ ! -e "$dir/release-kaizen-$item" ] && [ $n -lt 1200 ]; do n=$((n+1)); sleep 0.05; done
 		echo '{"change": false}' ;;
 	garbage) echo 'APPROVED' ;;
+	quota) echo 'You have hit your usage limit'; exit 75 ;;
 	esac
 	exit 0 ;;
 esac
