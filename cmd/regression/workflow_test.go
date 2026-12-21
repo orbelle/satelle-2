@@ -64,6 +64,31 @@ var (
 	releaseStep  = regexp.MustCompile(`\bdocker\s+(build|buildx|push|login|image\s+push)\b|\bpodman\s+(build|push)\b|\bbuildah\b|\bcrane\s+(push|copy|append)\b|\bskopeo\s+copy\b|\b(flyctl|fly)\s[^|;&]*\b(deploy|auth\s+docker|machine\s+(run|update)|image\s+update)\b|\bgh\s+release\s+(create|upload|edit)\b|\bgo\s+(build|run\s+\./cmd/dist)\b|\bscripts/release/|\bgoreleaser\b|\bcontents:\s*write\b|\bpackages:\s*write\b|docker/(build-push|login|setup-buildx)-action|superfly/flyctl-actions|softprops/action-gh-release|ncipollo/release-action|actions/(create-release|upload-release-asset)`)
 )
 
+const cliRelease = "cli-release.yml"
+
+var cliStep = regexp.MustCompile(`\bdocker\s+(build|buildx|push|login|image\s+push|save)\b|\bpodman\s+(build|push)\b|\bbuildah\b|\bcrane\s+(push|copy|append)\b|\bskopeo\s+copy\b|\b(flyctl|fly)\s|\bFLY_API_TOKEN\b|\bkubectl\b|\bssh\s|\bscp\s|\brsync\s|\bscripts/release/|\bpackages:\s*write\b|ghcr\.io|registry\.fly\.io|docker/(build-push|login|setup-buildx)-action|superfly/|satelle-(server|site)\.Dockerfile|\bgo\s+(test|vet)\b|\bmake\b`)
+
+func cliBreaches(name, wf string) []string {
+	var breaches []string
+	for i, line := range joinContinued(wf) {
+		at := name + ":" + strconv.Itoa(i+1) + ": "
+		if m := testStep.FindString(line); m != "" {
+			breaches = append(breaches, at+"runs a test: "+m)
+		}
+		if m := cliStep.FindString(line); m != "" {
+			breaches = append(breaches, at+"builds an image, pushes to a registry or deploys: "+m)
+		}
+	}
+	return breaches
+}
+
+func workflowBreaches(name, wf string) []string {
+	if name == cliRelease {
+		return cliBreaches(name, wf)
+	}
+	return releaseBreaches(name, wf)
+}
+
 func releaseBreaches(name, wf string) []string {
 	var breaches []string
 	for i, line := range joinContinued(wf) {
@@ -201,10 +226,10 @@ func TestAC4TheReleaseContractFindsEachBreach(t *testing.T) {
 func TestAC4NoWorkflowBuildsPushesDeploysOrPublishes(t *testing.T) {
 	var breaches []string
 	for name, wf := range workflows(t) {
-		breaches = append(breaches, releaseBreaches(name, wf)...)
+		breaches = append(breaches, workflowBreaches(name, wf)...)
 	}
 	if len(breaches) > 0 {
-		t.Errorf("AC4: a GitHub workflow builds, pushes, deploys or publishes; the release is scripts/release/, run by the release train:\n%s", strings.Join(breaches, "\n"))
+		t.Errorf("AC4: a GitHub workflow tests, builds an image, pushes, deploys or publishes other than cli-release.yml's CLI release; the services are released by scripts/release/, run by the release train:\n%s", strings.Join(breaches, "\n"))
 	}
 	if _, err := os.Stat(filepath.Join("..", "..", ".github", "workflows", "release.yml")); !os.IsNotExist(err) {
 		t.Errorf("AC4: .github/workflows/release.yml remains (%v)", err)
@@ -289,15 +314,15 @@ func TestAC5ReadmeAndTheReleaseDocsStateTheSplit(t *testing.T) {
 	}
 	requireAll(t, "AC5", "docs/RUN.md", flat(repoFile(t, "docs", "RUN.md")),
 		"The release train runs `scripts/release/` on a factory host for the landed commit",
-		"GitHub Actions builds, pushes, deploys and publishes nothing",
+		"GitHub builds the CLI and publishes its release, and runs no test, builds no image, pushes to no registry and deploys nothing",
 		"satelle-2 runs no `fly` or `flyctl` command",
 		"GitHub runs no tests",
 	)
 	requireAll(t, "AC5", "docs/HOSTING.md", flat(repoFile(t, "docs", "HOSTING.md")),
-		"`registry.fly.io/satelle-2-server:<commit>`",
-		"`registry.fly.io/satelle-2-site:<commit>`",
+		"`$RELEASE_REGISTRY/satelle-2-server:<commit>`",
+		"`$RELEASE_REGISTRY/satelle-2-site:<commit>`",
 		"never reads `FLY_API_TOKEN`",
-		"No GitHub workflow builds, pushes, deploys or publishes",
+		"No GitHub workflow builds an image, pushes to a registry or deploys",
 	)
 }
 
@@ -343,6 +368,82 @@ func TestAC4RunDocSaysWhereTheFullSuiteRunsAndThatStoryGatesDoNot(t *testing.T) 
 	for _, gone := range []string{"regression.yml", "platforms.yml", "Regression: the full suite fails on main"} {
 		if strings.Contains(flat(text), gone) {
 			t.Errorf("AC1: docs/RUN.md still says the suite runs in %q", gone)
+		}
+	}
+}
+
+func TestSto_6eb5ac00AC2CliReleaseBuildsTheCLIOnATagAndPublishesItsRelease(t *testing.T) {
+	wf := workflow(t, cliRelease)
+	requireAll(t, "AC2", cliRelease, wf,
+		"on:\n  push:\n    tags:\n      - \"v*\"\n",
+		"permissions:\n  contents: write\n",
+		"fetch-depth: 0",
+		"go run ./cmd/dist -release -main refs/remotes/origin/main -out dist-release",
+		`[ "$built" = "$GITHUB_REF_NAME" ]`,
+		"sha256sum -c SHA256SUMS",
+		`gh release create "$GITHUB_REF_NAME" --verify-tag`,
+		"dist-release/*",
+	)
+	for _, trigger := range []string{"branches:", "pull_request", "workflow_dispatch", "schedule:"} {
+		if strings.Contains(wf, trigger) {
+			t.Errorf("AC2: %s runs on %q; only a pushed tag starts it", cliRelease, trigger)
+		}
+	}
+	if got := cliBreaches(cliRelease, wf); len(got) > 0 {
+		t.Errorf("AC2: %s tests, builds an image, pushes to a registry or deploys:\n%s", cliRelease, strings.Join(got, "\n"))
+	}
+	for name, other := range workflows(t) {
+		if name == cliRelease {
+			continue
+		}
+		if got := releaseBreaches(name, other); len(got) > 0 {
+			t.Errorf("AC2: %s builds, pushes, deploys or publishes; only %s builds and publishes, and only the CLI:\n%s", name, cliRelease, strings.Join(got, "\n"))
+		}
+	}
+}
+
+func TestSto_6eb5ac00AC2TheRegressionTestFailsOnAWorkflowThatTestsBuildsAnImagePushesOrDeploys(t *testing.T) {
+	for _, line := range []string{
+		"run: go test -count=1 ./...",
+		"run: go vet ./...",
+		"make test",
+		"go test -tags serverload ./integration",
+		"docker build -f satelle-server.Dockerfile -t x .",
+		"docker buildx build --push .",
+		`docker push "$IMAGE"`,
+		"docker login ghcr.io",
+		"podman push x",
+		"- uses: docker/build-push-action@v6",
+		"crane push image.tar x",
+		"skopeo copy oci-archive:x docker://y",
+		"flyctl deploy --app satelle-2-server --image x",
+		"fly deploy --image x",
+		"FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}",
+		"- uses: superfly/flyctl-actions/setup-flyctl@v1",
+		"kubectl apply -f deploy.yaml",
+		"ssh host systemctl restart satelle",
+		`sh scripts/release/build.sh "$COMMIT"`,
+		"      packages: write",
+	} {
+		if len(cliBreaches(cliRelease, line)) == 0 {
+			t.Errorf("AC2: the regression test passes %q in %s", line, cliRelease)
+		}
+	}
+	for _, line := range []string{
+		"go run ./cmd/dist -release -main refs/remotes/origin/main -out dist-release",
+		`gh release create "$GITHUB_REF_NAME" --verify-tag --title x dist-release/*`,
+		"      contents: write",
+	} {
+		if got := cliBreaches(cliRelease, line); len(got) > 0 {
+			t.Errorf("AC2: the regression test fails %s's CLI release line %q: %q", cliRelease, line, got)
+		}
+		if len(workflowBreaches("other.yml", line)) == 0 {
+			t.Errorf("AC2: the regression test lets a workflow other than %s build or publish: %q", cliRelease, line)
+		}
+	}
+	for _, line := range []string{"- uses: actions/setup-go@v5", "(cd dist-release && sha256sum -c SHA256SUMS)"} {
+		if got := cliBreaches(cliRelease, line); len(got) > 0 {
+			t.Errorf("AC2: the regression test fails %s's CLI release line %q: %q", cliRelease, line, got)
 		}
 	}
 }

@@ -74,3 +74,23 @@ func TestAC1EachPlatformHasAGuardAsset(t *testing.T) {
 		}
 	}
 }
+
+func TestSto_6eb5ac00AC3AssetsNameEveryCLIBinaryAndSHA256SUMS(t *testing.T) {
+	got := Assets()
+	want := map[string]bool{Sums: true, Installer: true}
+	for _, p := range Platforms {
+		want[Asset(p)] = true
+		want[GuardAsset(p)] = true
+	}
+	if len(got) != len(want) {
+		t.Fatalf("AC3: Assets() is %q", got)
+	}
+	for _, name := range got {
+		if !want[name] {
+			t.Errorf("AC3: Assets() names %q", name)
+		}
+	}
+	if got[len(got)-1] != Sums {
+		t.Errorf("AC3: Assets() ends with %q, not %s", got[len(got)-1], Sums)
+	}
+}
