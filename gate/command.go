@@ -39,7 +39,7 @@ func Command(ctx context.Context, dir, bin string, args ...string) *exec.Cmd {
 
 // Start starts a gate process (one Command prepared, or another started
 // in a process group of its own) and lowers it and its children below
-// satelle serve: nice GateNice and the idle IO class on Linux, unchanged
+// satelle serve: nice GateNice and the lowest best-effort IO level on Linux, unchanged
 // elsewhere. Serve's own priority is untouched.
 func Start(cmd *exec.Cmd) error {
 	if err := cmd.Start(); err != nil {
@@ -275,6 +275,13 @@ func (c check) runCommand(parent context.Context, dir, scratch string, scripts *
 	case parent.Err() != nil:
 		r.Result, r.Cause, r.Exit = "wait", "launch", -1
 	case ctx.Err() != nil:
+		// A gate runs below serve's priority: on a host over its pressure
+		// limit a timeout says the host was busy, not that the tree is slow.
+		if why := pressured(parent); why != "" {
+			r.Result, r.Cause, r.Exit = "wait", CausePressure, -1
+			fmt.Fprintf(&output, "\nsatelle: check exceeded %s while %s; it runs again\n", c.timeout, why)
+			break
+		}
 		reject(r, -1, "timeout", "check exceeded "+c.timeout.String())
 		r.Cause = "timeout"
 	case err == nil || errors.Is(err, exec.ErrWaitDelay):

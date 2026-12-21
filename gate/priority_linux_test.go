@@ -28,7 +28,7 @@ func niceOf(t *testing.T, stat string) int {
 	return n
 }
 
-func TestAC1AGateCommandAndItsChildrenRunAtNiceTenAndIdleIOWhileServeKeepsItsOwn(t *testing.T) {
+func TestAC1AGateCommandAndItsChildrenRunAtNiceTenWhileServeKeepsItsOwnPriority(t *testing.T) {
 	ownNice, err := unix.Getpriority(unix.PRIO_PROCESS, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestAC1AGateCommandAndItsChildrenRunAtNiceTenAndIdleIOWhileServeKeepsItsOwn
 	}
 }
 
-func TestAC1AStartedGateGroupIsInTheIdleIOClass(t *testing.T) {
+func TestAC1AStartedGateGroupIsAtTheLowestBestEffortIOLevel(t *testing.T) {
 	own, err := unix.Getpriority(unix.PRIO_PROCESS, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -80,8 +80,8 @@ func TestAC1AStartedGateGroupIsInTheIdleIOClass(t *testing.T) {
 	if errno != 0 {
 		t.Fatal(errno)
 	}
-	if class := prio >> ioprioClassShift; class != ioprioClassIdle {
-		t.Fatalf("AC1: the gate process is in IO class %d, want idle (%d)", class, ioprioClassIdle)
+	if class, level := prio>>ioprioClassShift, prio&(1<<ioprioClassShift-1); class != ioprioClassBestEffort || level != ioprioBestEffortLowest {
+		t.Fatalf("AC1: the gate process is at IO class %d level %d, want best-effort (%d) level %d", class, level, ioprioClassBestEffort, ioprioBestEffortLowest)
 	}
 	nice, err := syscall.Getpriority(syscall.PRIO_PROCESS, pid)
 	if err != nil {

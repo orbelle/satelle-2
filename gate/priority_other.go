@@ -6,4 +6,4 @@ package gate
 // driver leaves a gate's priority as it is.
 const GateNice = 10
 
-func lower(pid int) {}
+func lower(int) {}

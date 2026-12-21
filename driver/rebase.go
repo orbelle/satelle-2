@@ -141,7 +141,7 @@ func (d *Driver) rebasedGates(ctx context.Context, pol *policy.Policy, cur *fact
 		return
 	}
 	if run, fallback := d.gateRoute(pol, s, now, st, d.Factory.Now()); run {
-		d.checks(ctx, s, now, st, d.primaryLedger(), fallback)
+		d.checks(ctx, pol, s, now, st, d.primaryLedger(), fallback)
 	}
 }
 

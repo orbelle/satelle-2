@@ -65,6 +65,28 @@ func PriorityOf(ctx context.Context) Priority {
 	return p
 }
 
+type pressureKey struct{}
+
+// CausePressure is the cause of a check's wait when it exceeded its timeout
+// while its host was over its pressure limit: the host, not the tree, was
+// slow, so the check runs again instead of rejecting the work.
+const CausePressure = "pressure"
+
+// WithPressure returns ctx carrying over, which names the host's pressure
+// above its limit ("" while it is under). A check run under it that exceeds
+// its timeout while over names one waits (CausePressure) and runs again.
+func WithPressure(ctx context.Context, over func() string) context.Context {
+	return context.WithValue(ctx, pressureKey{}, over)
+}
+
+// pressured is what ctx's WithPressure names now ("" for none).
+func pressured(ctx context.Context) string {
+	if over, _ := ctx.Value(pressureKey{}).(func() string); over != nil {
+		return over()
+	}
+	return ""
+}
+
 type queuedKey struct{}
 
 func WithQueued(ctx context.Context, queued func()) context.Context {

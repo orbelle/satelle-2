@@ -955,7 +955,14 @@ func (x *step) gates(base, revision string) ([]factory.CheckResult, error) {
 			return nil, fmt.Errorf("gate %s is a %s; a train station runs check gates only in this build", g, k)
 		}
 	}
-	return gate.Evaluate(gate.WithQuarantine(gate.WithPriority(x.ctx, gate.PriorityTrain), gate.QuarantineFor(x.s, x.it), false), x.t.ledger(), x.t.Control, x.it, x.pol, x.st.Gates, base, revision, false)
+	// A train gate that times out while its host is over its pressure
+	// limit waits and runs again, as a story's check does.
+	host, _ := os.Hostname()
+	ctx := pressureContext(x.ctx, cmp.Or(host, "this host"), func() []string {
+		local, _ := policy.LoadHostSettings(x.t.Control)
+		return overLimits(x.pol, local.Driver)
+	})
+	return gate.Evaluate(gate.WithQuarantine(gate.WithPriority(ctx, gate.PriorityTrain), gate.QuarantineFor(x.s, x.it), false), x.t.ledger(), x.t.Control, x.it, x.pol, x.st.Gates, base, revision, false)
 }
 
 // gatesKeyed is gates queued under key: a probe keeps one place by it

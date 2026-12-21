@@ -15,33 +15,68 @@ import (
 	"github.com/orbelle/satelle/v2/policy"
 )
 
-// gateRunner is the gate host that runs a station's gates: the first named
-// host that is live and not over its reported pressure limit, else the
-// first live one. Every host decides from the same reports, so they agree.
-func gateRunner(hosts []string, live []factory.HostLoad, self string) string {
-	first := ""
+// gateRunner is the gate host that runs an item's gates at a station: a
+// named live host already running them keeps them (running), so the
+// pressure a run raises never starts it again on a second host; else the
+// first named live host not over its pressure limit; else the first live
+// one. Hosts read each other's pressure from their reports, and their own
+// from their own report too, so they agree; only a host absent from the
+// live list (not yet reported) goes by its own reading, selfOver.
+func gateRunner(hosts []string, live []factory.HostLoad, self string, selfOver bool, running func(host string) bool) string {
+	var named []string
+	var over []bool
 	for _, h := range hosts {
 		i := slices.IndexFunc(live, func(l factory.HostLoad) bool { return l.Host == h })
 		if h != self && i < 0 {
 			continue
 		}
-		if first == "" {
-			first = h
+		if running != nil && running(h) {
+			return h
 		}
+		o := h == self && i < 0 && selfOver
 		if i >= 0 {
-			if _, over := live[i].OverLimit(); over {
-				continue
-			}
+			_, o = live[i].OverLimit()
 		}
-		return h
+		named, over = append(named, h), append(over, o)
 	}
-	return first
+	for i, h := range named {
+		if !over[i] {
+			return h
+		}
+	}
+	if len(named) > 0 {
+		return named[0]
+	}
+	return ""
+}
+
+// runnerFor is gateRunner for the item: this host keeps a run it has in
+// progress, another host one its report shows it checking.
+func (d *Driver) runnerFor(pol *policy.Policy, s *factory.State, it *factory.Item, hosts []string, now time.Time) string {
+	host := d.host()
+	running := func(h string) bool {
+		if h == host {
+			return d.checkingNow(it.ID)
+		}
+		r := s.Drivers[h]
+		return r != nil && slices.Contains(r.Checking, it.ID)
+	}
+	return gateRunner(hosts, s.Hosts(now.UnixMilli()), host, len(d.overLimits(pol)) > 0, running)
 }
 
 // GatePressureWait bounds how long a new gate run waits for its host to
 // come under its pressure limit when no other host can run it; past it the
 // run starts anyway, at the gate's lowered priority.
 const GatePressureWait = 10 * time.Minute
+
+// pressureHeldGap is how long a pressure hold lasts unasked: a hold the
+// sweep has not renewed for longer (the item left the station, or the
+// driver stopped) starts its bound afresh when the run is held again.
+const pressureHeldGap = 5 * time.Minute
+
+// pressureHold is a gate run's wait for its host's pressure: since it
+// first waited, and when a sweep last held it.
+type pressureHold struct{ since, seen time.Time }
 
 // MaxGatesWaitCause is the wait of a gate run held by [driver] max_gates.
 func MaxGatesWaitCause(host string, limit int) string {
@@ -59,7 +94,11 @@ func PressureWaitCause(host string, over []string) string {
 // policy's [driver] pressure, as host.local.toml overrides it) with that
 // limit, such as "cpu 20". A resource that cannot be read is not over.
 func (d *Driver) overLimits(pol *policy.Policy) []string {
-	local := d.hostDriver()
+	return overLimits(pol, d.hostDriver())
+}
+
+// overLimits is Driver.overLimits for the host settings local.
+func overLimits(pol *policy.Policy, local policy.HostDriver) []string {
 	limits := merged(pol.Driver.Pressure, local.Pressure)
 	dir := cmp.Or(local.PressureDir, DefaultPressureDir)
 	var over []string
@@ -95,15 +134,16 @@ func (d *Driver) gateAdmit(pol *policy.Policy, it *factory.Item, now time.Time) 
 		delete(d.pressureHeld, key)
 		return true, ""
 	}
-	since, ok := d.pressureHeld[key]
-	if !ok {
+	h := d.pressureHeld[key]
+	if h == nil || now.Sub(h.seen) > pressureHeldGap {
 		if d.pressureHeld == nil {
-			d.pressureHeld = map[string]time.Time{}
+			d.pressureHeld = map[string]*pressureHold{}
 		}
-		since = now
-		d.pressureHeld[key] = since
+		h = &pressureHold{since: now}
+		d.pressureHeld[key] = h
 	}
-	if now.Sub(since) >= GatePressureWait {
+	h.seen = now
+	if now.Sub(h.since) >= GatePressureWait {
 		delete(d.pressureHeld, key)
 		return true, ""
 	}
@@ -114,16 +154,46 @@ func (d *Driver) gateAdmit(pol *policy.Policy, it *factory.Item, now time.Time) 
 // item, where satelle status shows it) and logging the first hold.
 func (d *Driver) admitGate(pol *policy.Policy, it *factory.Item, now time.Time) bool {
 	ok, cause := d.gateAdmit(pol, it, now)
+	key := it.ID + "@" + it.Station
+	d.mu.Lock()
+	logged := d.gateLogged[key]
+	switch {
+	case ok:
+		delete(d.gateLogged, key)
+	case d.gateLogged == nil:
+		d.gateLogged = map[string]string{key: cause}
+	default:
+		d.gateLogged[key] = cause
+	}
+	d.mu.Unlock()
 	if ok {
 		return true
 	}
-	if it.CheckWait == nil || it.CheckWait.Gate != "" || it.CheckWait.Cause != cause {
-		if !d.Primary() {
+	switch {
+	case !d.Primary():
+		// The item's wait is the primary's to record: log a hold here once.
+		if logged != cause {
 			d.logf("%s: gates at %s wait: %s", it.ID, it.Station, cause)
 		}
+	case it.CheckWait == nil || it.CheckWait.Gate != "" || it.CheckWait.Cause != cause:
 		d.wait(it, cause)
 	}
 	return false
+}
+
+// pressureContext is ctx naming, while its host is over its pressure
+// limit, the pressure for a check's timeout (gate.WithPressure).
+func (d *Driver) pressureContext(ctx context.Context, pol *policy.Policy) context.Context {
+	return pressureContext(ctx, d.host(), func() []string { return d.overLimits(pol) })
+}
+
+func pressureContext(ctx context.Context, host string, overLimits func() []string) context.Context {
+	return gate.WithPressure(ctx, func() string {
+		if over := overLimits(); len(over) > 0 {
+			return fmt.Sprintf("host %s was over its pressure limit (%s)", host, strings.Join(over, ", "))
+		}
+		return ""
+	})
 }
 
 func lastLive(s *factory.State, hosts []string) time.Time {
@@ -161,7 +231,7 @@ func (d *Driver) gateRoute(pol *policy.Policy, s *factory.State, it *factory.Ite
 		return d.admitGate(pol, it, now), ""
 	}
 	host := d.host()
-	switch runner := gateRunner(hosts, s.Hosts(now.UnixMilli()), host); {
+	switch runner := d.runnerFor(pol, s, it, hosts, now); {
 	case runner == host:
 		d.fallingBack(it, false)
 		return d.admitGate(pol, it, now), ""
@@ -211,9 +281,9 @@ func (d *Driver) fellBackAt(it *factory.Item) bool {
 	return ok && station == it.Station
 }
 
-func (d *Driver) runsGatesHere(pol *policy.Policy, s *factory.State, st kernel.Station, now time.Time) bool {
+func (d *Driver) runsGatesHere(pol *policy.Policy, s *factory.State, it *factory.Item, st kernel.Station, now time.Time) bool {
 	hosts, named := pol.Process.StationGateHosts(st)
-	return named && gateRunner(hosts, s.Hosts(now.UnixMilli()), d.host()) == d.host()
+	return named && d.runnerFor(pol, s, it, hosts, now) == d.host()
 }
 
 func (d *Driver) gateHostChecks(ctx context.Context, pol *policy.Policy, s *factory.State, it *factory.Item, st kernel.Station) {
@@ -226,5 +296,5 @@ func (d *Driver) gateHostChecks(ctx context.Context, pol *policy.Policy, s *fact
 	if !d.checkingNow(it.ID) && !d.admitGate(pol, it, d.Factory.Now()) {
 		return
 	}
-	d.checks(ctx, s, it, st, d.Factory, "")
+	d.checks(ctx, pol, s, it, st, d.Factory, "")
 }
