@@ -1907,6 +1907,7 @@ package	name	class	reference
 ./internal/serverload	TestAC2NoDriverRequestInTheLastMinuteIsADriftBreach	unclassified	
 ./internal/serverload	TestAC2TrafficWithinItsLimitsBreaksNone	unclassified	
 ./internal/serverload	TestAC4RecordCarriesP50P95MaxAndMemoryPeak	unclassified	
+./internal/serverload/s3bucket	TestBucketServesSatelleServersBlobStore	unclassified	
 ./internal/testutil	TestAC1AStubOfAPassingTestIsKilledByItsCleanup	unclassified	
 ./internal/testutil	TestAC1AStubOfATimedOutTestIsKilledWhenTheBinaryEnds	unclassified	
 ./internal/testutil	TestAC1ReapStopsOnlyWhatNamesTheDirectory	unclassified	
