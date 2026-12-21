@@ -630,6 +630,11 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	if err != nil {
 		return nil, fmt.Errorf("SATELLE_SERVER_ADMIN_EMAILS, SATELLE_SERVER_ADMIN_SUBJECTS: %w", err)
 	}
+	if len(admins) > 0 {
+		// The registration is kept in the sealed state's principal record,
+		// which a binary of an earlier release refuses to decode.
+		logger.Printf("warning: super admins are set (SATELLE_SERVER_ADMIN_EMAILS, SATELLE_SERVER_ADMIN_SUBJECTS): their registration is kept in the sealed state, which hosts of an earlier release, and the previous image on rollback, cannot decode; set them only once every host runs %s or later", cmp.Or(cfg.Version, "this release"))
+	}
 	awaiting := f == nil || (pgStore != nil && pgStore.ID() == "")
 	if f == nil {
 		f = &factory.Factory{Dir: filepath.Join(cfg.Data, "authority")}
