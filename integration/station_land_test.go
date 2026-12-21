@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -307,6 +309,7 @@ func TestAC1AJoinedPrimaryLandsThroughTheHubWhichRefusesAnUnrecordedOutputAndThe
 
 const blockingLandScript = `#!/bin/sh
 dir=%s
+echo $$ > "$dir.pid"
 touch "$dir.started"
 while [ ! -e "$dir.release" ]; do sleep 0.05; done
 echo "$SATELLE_ITEM" >> "$dir"
@@ -354,8 +357,20 @@ func TestAC1APrimaryFencedWhileTheLandCommandRunsStopsItAndRecordsNothing(t *tes
 		t.Fatalf("AC1: the fenced primary's land command was not stopped\n%s", primary.log.String())
 	}
 	primary.d.Wait()
+	pid, err := os.ReadFile(log + ".pid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := strconv.Atoi(strings.TrimSpace(string(pid)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); syscall.Kill(-group, 0) == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("AC1: the land command's process group %d outlived the fenced lease", group)
+		}
+	}
 	writeFile(t, log+".release", "")
-	time.Sleep(300 * time.Millisecond)
 	if got, err := os.ReadFile(log); err == nil {
 		t.Fatalf("AC1: the land command outlived the fenced lease and ran to %q", got)
 	}
