@@ -506,7 +506,8 @@ func StoppedNoticeOf(sp *factory.StoppedSpell, now time.Time) *StoppedNotice {
 		line += ", " + strings.Join(why, ", ")
 	}
 	n := &StoppedNotice{Line: line, Since: sp.Since, Detail: []Field{
-		{Label: "failing since", Value: sp.Since},
+		{Label: "stopped since", Value: sp.Since},
+		{Label: "failing since", Value: sp.FailingSince()},
 		{Label: "reason", Value: cmp.Or(sp.Reason, "-")},
 	}}
 	if sp.Evidence.LastHubOK != "" {

@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -38,6 +39,7 @@ type StoppedWork struct {
 
 type StoppedEvidence struct {
 	LastHubOK       string   `json:"last_hub_ok,omitempty"`
+	HubFailingSince string   `json:"hub_failing_since,omitempty"`
 	HubMedianMS     int64    `json:"hub_median_ms"`
 	HubSamples      int      `json:"hub_samples"`
 	LeaseReclaims   int      `json:"lease_reclaims"`
@@ -65,6 +67,8 @@ func (sp StoppedSpell) Line() string {
 }
 
 func (sp StoppedSpell) HubSilent() bool { return slices.Contains(sp.Causes, StoppedHubSilent) }
+
+func (sp StoppedSpell) FailingSince() string { return cmp.Or(sp.Evidence.HubFailingSince, sp.Since) }
 
 func plural(n int, noun string) string {
 	if n == 1 {

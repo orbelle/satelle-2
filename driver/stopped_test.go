@@ -135,6 +135,11 @@ func TestAC5AC1AC2AC4ADriverAgainstATimingOutHubShowsTheBannerRaisesOneRequestAn
 	if sp == nil || len(sp.Causes) != 1 || sp.Causes[0] != factory.StoppedHubSilent {
 		t.Fatalf("AC1: after the hub was silent for %s the spell is %+v", StoppedHubSilence, sp)
 	}
+	failing, err := time.Parse(time.RFC3339, sp.Evidence.HubFailingSince)
+	stopped, _ := time.Parse(time.RFC3339, sp.Since)
+	if err != nil || stopped.Sub(failing) < StoppedHubSilence || !strings.Contains(sp.Reason, "failing since "+sp.Evidence.HubFailingSince) {
+		t.Fatalf("AC2/AC3: the spell does not carry when the hub began failing apart from when the factory stopped: %+v", sp)
+	}
 	out := statusLines(t, f, d)
 	for _, want := range []string{"FACTORY STOPPED since " + sp.Since, "no hub command has succeeded", "stopped: 0 sessions, 0 reviews, 0 trains"} {
 		if !strings.Contains(out, want) {

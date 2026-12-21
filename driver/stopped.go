@@ -245,8 +245,10 @@ func (d *Driver) watchStopped() {
 	latency := HubLatency{MedianMS: median(a.latencies).Milliseconds(), Samples: len(a.latencies), At: rfc3339(now)}
 	var causes, reasons []string
 	var held time.Time
+	var failing string
 	if silent := a.silentSince(); !silent.IsZero() && now.Sub(silent) >= StoppedHubSilence {
 		held = now
+		failing = rfc3339(silent)
 		causes = append(causes, factory.StoppedHubSilent)
 		reasons = append(reasons, fmt.Sprintf("no hub command has succeeded for %s (failing since %s)", now.Sub(silent).Round(time.Second), rfc3339(silent)))
 	}
@@ -269,7 +271,7 @@ func (d *Driver) watchStopped() {
 		reasons = append(reasons, "session(s) stopped at their cached lease expiry: "+strings.Join(expired, ", "))
 	}
 	evidence := factory.StoppedEvidence{HubMedianMS: latency.MedianMS, HubSamples: latency.Samples,
-		LeaseReclaims: len(a.reclaims), StoppedSessions: expired}
+		LeaseReclaims: len(a.reclaims), StoppedSessions: expired, HubFailingSince: failing}
 	if !a.hubOK.IsZero() {
 		evidence.LastHubOK = rfc3339(a.hubOK)
 	}

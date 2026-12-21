@@ -20,10 +20,10 @@ func stoppedPage(t *testing.T, spell *factory.StoppedSpell) string {
 }
 
 func hubSilentSpell() *factory.StoppedSpell {
-	return &factory.StoppedSpell{Since: "2026-12-18T09:02:00Z", Reason: "no hub command has succeeded for 2m0s",
+	return &factory.StoppedSpell{Since: "2026-12-18T09:02:00Z", Reason: "no hub command has succeeded for 2m0s (failing since 2026-12-18T09:00:00Z)",
 		Causes:   []string{factory.StoppedHubSilent},
 		Stopped:  factory.StoppedWork{Sessions: 2, Reviews: 1, Trains: 3},
-		Evidence: factory.StoppedEvidence{LastHubOK: "2026-12-18T09:00:00Z", StoppedSessions: []string{"sto_aaaa1111", "sto_bbbb2222"}}}
+		Evidence: factory.StoppedEvidence{LastHubOK: "2026-12-18T09:00:00Z", HubFailingSince: "2026-12-18T09:00:00Z", StoppedSessions: []string{"sto_aaaa1111", "sto_bbbb2222"}}}
 }
 
 func notice(t *testing.T, body string) string {
@@ -55,8 +55,9 @@ func TestAC1AStoppedFactoryShowsOneQuietLineNamingTheStateAndSince(t *testing.T)
 func TestAC2OpeningTheNoticeShowsTheFullDetailTheDriverReported(t *testing.T) {
 	n := notice(t, stoppedPage(t, hubSilentSpell()))
 	for _, want := range []string{
-		"<dt>failing since</dt><dd>2026-12-18T09:02:00Z</dd>",
-		"<dt>reason</dt><dd>no hub command has succeeded for 2m0s</dd>",
+		"<dt>stopped since</dt><dd>2026-12-18T09:02:00Z</dd>",
+		"<dt>failing since</dt><dd>2026-12-18T09:00:00Z</dd>",
+		"<dt>reason</dt><dd>no hub command has succeeded for 2m0s (failing since 2026-12-18T09:00:00Z)</dd>",
 		"<dt>stopped at lease expiry</dt><dd>sto_aaaa1111, sto_bbbb2222</dd>",
 		"<dt>sessions stopped</dt><dd>2</dd>",
 		"<dt>reviews stopped</dt><dd>1</dd>",
@@ -73,7 +74,7 @@ func TestAC3TheHubRowReadsNotAnsweringWhileTheFactoryIsStoppedForASilentHub(t *t
 	body := stoppedPage(t, hubSilentSpell())
 	header := body[strings.Index(body, `<dl class="fields" id="header">`):]
 	header = header[:strings.Index(header, "</dl>")]
-	if !strings.Contains(header, "<dt>hub</dt><dd>not answering since 2026-12-18T09:02:00Z</dd>") {
+	if !strings.Contains(header, "<dt>hub</dt><dd>not answering since 2026-12-18T09:00:00Z</dd>") {
 		t.Fatalf("AC3: the hub row does not read not answering:\n%s", header)
 	}
 	if strings.Contains(header, "<dt>hub</dt><dd>ok</dd>") {

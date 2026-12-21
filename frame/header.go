@@ -48,7 +48,7 @@ func PolicyValue(revision, mode string) string {
 
 func (f Frame) HubValue() string {
 	if f.Stopped != nil && f.Stopped.HubSilent() && f.Hub.UnreachableSince == "" {
-		return "not answering since " + f.Stopped.Since
+		return "not answering since " + f.Stopped.FailingSince()
 	}
 	return f.Hub.Value()
 }

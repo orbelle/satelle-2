@@ -214,6 +214,14 @@ func TestAC1AC5TheStoppedNoticeIsQuietAndMeetsWCAGAAInBothThemes(t *testing.T) {
 	tokens := css(t, "css/tokens.css")
 	light := palette(block(t, tokens, ":root"))
 	dark := palette(block(t, tokens, ":root"), block(t, tokens, `[data-theme="dark"]`))
+	for theme, rule := range map[string]string{"light": block(t, tokens, ":root"), "dark": block(t, tokens, `[data-theme="dark"]`)} {
+		if strings.Contains(rule, "--warn:") && !strings.Contains(rule, "--warn: var(--state-waiting);") {
+			t.Errorf("AC5: %s theme sets --warn apart from --state-waiting, so the dot's contrast is not the one checked: %s", theme, rule)
+		}
+	}
+	if !strings.Contains(block(t, tokens, ":root"), "--warn: var(--state-waiting);") {
+		t.Error("AC5: --warn is not --state-waiting, so the dot's contrast is not the one checked")
+	}
 	for theme, p := range map[string]map[string]string{"light": light, "dark": dark} {
 		for _, fg := range []string{"--ink", "--muted"} {
 			for _, bg := range []string{"--bg", "--panel"} {
