@@ -34,11 +34,36 @@ type ActiveFold struct {
 	State  *factory.State `json:"state"`
 	Stubs  []factory.Stub `json:"stubs"`
 	Pinned []uint64       `json:"pinned"`
+
+	encoded []byte
+}
+
+type plainFold ActiveFold
+
+// MarshalJSON is the fold's encoding, made once per head when the hub
+// serves it (encode), however many replicas read it.
+func (f *ActiveFold) MarshalJSON() ([]byte, error) {
+	if f.encoded != nil {
+		return f.encoded, nil
+	}
+	return json.Marshal((*plainFold)(f))
+}
+
+func (f *ActiveFold) encode() error {
+	b, err := json.Marshal((*plainFold)(f))
+	if err != nil {
+		return err
+	}
+	f.encoded = b
+	return nil
 }
 
 func activeFoldOf(s *factory.State) *ActiveFold {
+	return activeFoldWith(s, factory.ActiveSet(s), factory.Pinned(s))
+}
+
+func activeFoldWith(s *factory.State, keep map[string]bool, pinned []uint64) *ActiveFold {
 	sealed := factory.Resealed(s, factory.SealVersion)
-	keep := factory.ActiveSet(s)
 	held := *sealed
 	held.Events = nil
 	held.Items = make(map[string]*factory.Item, len(keep))
@@ -51,7 +76,10 @@ func activeFoldOf(s *factory.State) *ActiveFold {
 		}
 	}
 	slices.SortFunc(stubs, func(a, b factory.Stub) int { return strings.Compare(a.ID, b.ID) })
-	return &ActiveFold{State: &held, Stubs: stubs, Pinned: factory.Pinned(s)}
+	if pinned == nil {
+		pinned = []uint64{}
+	}
+	return &ActiveFold{State: &held, Stubs: stubs, Pinned: pinned}
 }
 
 func (f *ActiveFold) Verify(p Position) error {

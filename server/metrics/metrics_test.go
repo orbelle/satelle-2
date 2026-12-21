@@ -200,3 +200,23 @@ func TestPanickingRequestEndsItsTraceAC1(t *testing.T) {
 		t.Errorf("AC1: %d traces open after a panicking request, want %d", open, before)
 	}
 }
+
+func TestAuditMismatchesAreACounterByFactory(t *testing.T) {
+	m := New(log.New(io.Discard, "", 0), false, 0, 0)
+	m.AddAuditMismatches("hub_a", 1)
+	m.AddAuditMismatches("hub_b", 2)
+	m.AddAuditMismatches("hub_a", 1)
+	m.AddAuditMismatches("hub_b", 0)
+	var b bytes.Buffer
+	m.Write(&b)
+	out := b.String()
+	for _, want := range []string{
+		"# TYPE satelle_ledger_audit_mismatches_total counter",
+		`satelle_ledger_audit_mismatches_total{factory="hub_a"} 2`,
+		`satelle_ledger_audit_mismatches_total{factory="hub_b"} 2`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("the metrics lack %q:\n%s", want, out)
+		}
+	}
+}

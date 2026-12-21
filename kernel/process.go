@@ -309,6 +309,7 @@ type Member struct {
 	Commands  map[string]string
 	Checks    []string          `toml:"checks" json:",omitempty"`
 	Needs     []string          `toml:"needs" json:",omitempty"`
+	Owns      []Owned           `toml:"owns" json:",omitempty"`
 	Env       map[string]string `toml:"env" json:",omitempty"`
 }
 

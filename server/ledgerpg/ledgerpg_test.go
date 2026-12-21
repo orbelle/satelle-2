@@ -30,6 +30,7 @@ func openDB(t *testing.T, u string) *DB {
 	if err != nil {
 		t.Fatal(err)
 	}
+	db.SetAudit(1) // tests audit every commit
 	t.Cleanup(db.Close)
 	return db
 }
@@ -95,18 +96,17 @@ func tamperEvent(t *testing.T, u, id string, seq uint64) {
 		WHERE factory = $1 AND seq = %d`, seq))
 }
 
-// tamperState grants mallory bob's roles in the head row's state.
+// tamperState grants mallory bob's roles in the head row's header.
 func tamperState(t *testing.T, u, id string) {
 	t.Helper()
-	tamper(t, u, id, `UPDATE hub_heads SET state = convert_to(jsonb_set(convert_from(state, 'UTF8')::jsonb, '{Authority,mallory}',
-		convert_from(state, 'UTF8')::jsonb->'Authority'->'bob')::text, 'UTF8') WHERE factory = $1`)
+	tamper(t, u, id, `UPDATE hub_heads SET header = convert_to(jsonb_set(convert_from(header, 'UTF8')::jsonb, '{Authority,mallory}',
+		convert_from(header, 'UTF8')::jsonb->'Authority'->'bob')::text, 'UTF8') WHERE factory = $1`)
 }
 
-// tamperManifest changes item's digest in the head row's manifest.
+// tamperManifest changes item's digest, its manifest entry, in its row.
 func tamperManifest(t *testing.T, u, id, item string) {
 	t.Helper()
-	tamper(t, u, id, fmt.Sprintf(`UPDATE hub_heads SET state = convert_to(jsonb_set(convert_from(state, 'UTF8')::jsonb, '{Manifest,%s,Item}',
-		to_jsonb('%s'::text))::text, 'UTF8') WHERE factory = $1`, item, storetest.OtherDigest))
+	tamper(t, u, id, fmt.Sprintf(`UPDATE hub_items SET digest = '%s' WHERE factory = $1 AND item = '%s'`, storetest.OtherDigest, item))
 }
 
 // headBack moves the head row back one event, keeping its state.
@@ -161,7 +161,8 @@ func TestMigrationsCreateTheLedgerTables(t *testing.T) {
 	c := context.Background()
 	columns := map[string][]string{
 		"hub_factories": {"factory", "name", "schema", "created", "archived", "verified_seq", "verified_hash"},
-		"hub_heads":     {"factory", "seq", "hash", "state"},
+		"hub_heads":     {"factory", "seq", "hash", "state", "header"},
+		"hub_items":     {"factory", "item", "body", "digest", "stub"},
 		"hub_events":    {"factory", "seq", "hash", "prev_hash", "at", "actor", "actor_kind", "session", "host", "operation", "item", "event"},
 		"hub_blobs":     {"factory", "sha256", "size", "stored"},
 	}
@@ -391,22 +392,48 @@ func TestErrorsCarryNoPassword(t *testing.T) {
 	}
 }
 
-// The state in the head row is the sealed state without events, as
-// state.json holds it beside them.
+// The head row holds the sealed state's header, without events, items or
+// manifest, and hub_items each item with its manifest entry: together the
+// sealed state state.json holds beside the events.
 func TestHeadRowHoldsTheSealedState(t *testing.T) {
 	db, _ := newDB(t)
 	store, f := initFactory(t, db)
 	grant(t, f, "ada")
-	var raw []byte
-	if err := db.pool.QueryRow(context.Background(), `SELECT state FROM hub_heads WHERE factory = $1`, store.ID()).Scan(&raw); err != nil {
+	if _, err := f.NewStory("bob", factory.StoryFile{Title: "one"}); err != nil {
+		t.Fatal(err)
+	}
+	var whole, raw []byte
+	if err := db.pool.QueryRow(context.Background(), `SELECT state, header FROM hub_heads WHERE factory = $1`, store.ID()).Scan(&whole, &raw); err != nil {
 		t.Fatal(err)
 	}
 	var s map[string]any
 	if err := json.Unmarshal(raw, &s); err != nil {
 		t.Fatal(err)
 	}
-	if s["Events"] != nil || s["Integrity"] == "" {
-		t.Fatalf("head row state: events %v, integrity %v", s["Events"], s["Integrity"])
+	if len(whole) != 0 || s["Events"] != nil || s["Integrity"] == "" || s["Manifest"] != nil || len(s["Items"].(map[string]any)) != 0 {
+		t.Fatalf("head row: whole state %d bytes, events %v, integrity %v, manifest %v, items %v", len(whole), s["Events"], s["Integrity"], s["Manifest"], s["Items"])
+	}
+	sealed, err := factory.Load(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.pool.Query(context.Background(), `SELECT item, digest, stub FROM hub_items WHERE factory = $1`, store.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for rows.Next() {
+		var id, digest, stub string
+		if err := rows.Scan(&id, &digest, &stub); err != nil {
+			t.Fatal(err)
+		}
+		if e := sealed.Manifest[id]; e.Item != digest || e.Stub != stub {
+			t.Errorf("item %s's row carries %s %s, its manifest entry %+v", id, digest, stub, e)
+		}
+		n++
+	}
+	if n != len(sealed.Items) || n == 0 {
+		t.Fatalf("hub_items holds %d rows for %d items", n, len(sealed.Items))
 	}
 }
 
@@ -416,15 +443,18 @@ func TestHeadRowHoldsTheSealedState(t *testing.T) {
 // as verified.
 func TestFirstLoadRefusesAChangedManifest(t *testing.T) {
 	for name, sql := range map[string]string{
-		"manifest entry added": `UPDATE hub_heads SET state = convert_to(jsonb_set(convert_from(state, 'UTF8')::jsonb, '{Manifest}',
-			'{"sto_zzz":{"Item":"x","Stub":"y"}}'::jsonb)::text, 'UTF8') WHERE factory = $1`,
-		"unknown seal": `UPDATE hub_heads SET state = convert_to(jsonb_set(convert_from(state, 'UTF8')::jsonb, '{Seal}',
+		"manifest entry added":   `INSERT INTO hub_items (factory, item, body, digest, stub) VALUES ($1, 'sto_zzz', '{"ID":"sto_zzz"}', 'x', 'y')`,
+		"manifest entry dropped": `DELETE FROM hub_items WHERE factory = $1 AND item = (SELECT min(item) FROM hub_items WHERE factory = $1)`,
+		"unknown seal": `UPDATE hub_heads SET header = convert_to(jsonb_set(convert_from(header, 'UTF8')::jsonb, '{Seal}',
 			'7'::jsonb)::text, 'UTF8') WHERE factory = $1`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			db, u := newDB(t)
 			store, f := initFactory(t, db)
 			grant(t, f, "ada")
+			if _, err := f.NewStory("bob", factory.StoryFile{Title: "one"}); err != nil {
+				t.Fatal(err)
+			}
 			id := store.ID()
 			var verified uint64
 			if err := db.pool.QueryRow(context.Background(), `SELECT verified_seq FROM hub_factories WHERE factory = $1`, id).Scan(&verified); err != nil {

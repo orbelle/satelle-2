@@ -137,6 +137,15 @@ jobs:
             echo "::error title=Require FLY_API_TOKEN::the repository secret FLY_API_TOKEN is not set, so registry.fly.io/satelle-2-server:$COMMIT is not deployed and nothing is published"
             exit 1
           fi
+      - name: Require FLY_SITE_API_TOKEN
+        env:
+          FLY_SITE_API_TOKEN: ${{ secrets.FLY_SITE_API_TOKEN }}
+        run: |
+          set -eu
+          if [ -z "$FLY_SITE_API_TOKEN" ]; then
+            echo "::error title=Require FLY_SITE_API_TOKEN::the repository secret FLY_SITE_API_TOKEN is not set, so registry.fly.io/satelle-2-site:$COMMIT is not deployed and nothing is published"
+            exit 1
+          fi
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -145,6 +154,15 @@ jobs:
         run: |
           set -eu
           echo "want=$(go run ./cmd/dist -commands)" >> "$GITHUB_OUTPUT"
+      - name: Check the site's links and pages
+        run: |
+          set -eu -o pipefail
+          go test -count=1 -run '^(TestLinkCheck|TestPageRenderCheck)$' -v ./site | tee "$RUNNER_TEMP/site-check.log" ||
+            { echo "::error title=Check the site's links and pages::the site's link check or page render check failed at $COMMIT, so nothing is published"; exit 1; }
+          for check in TestLinkCheck TestPageRenderCheck; do
+            grep -q -- "--- PASS: $check " "$RUNNER_TEMP/site-check.log" ||
+              { echo "::error title=Check the site's links and pages::$check did not run at $COMMIT, so nothing is published"; exit 1; }
+          done
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
       - name: Record each machine's size, env and mounts before the deploy
         env:
@@ -158,6 +176,11 @@ jobs:
           set -eu
           docker build -f satelle-server.Dockerfile --build-arg COMMIT="$COMMIT" -t "registry.fly.io/satelle-2-server:$COMMIT" . ||
             { echo "::error title=Build the server image::satelle-server.Dockerfile did not build at $COMMIT, so nothing is published"; exit 1; }
+      - name: Build the site image
+        run: |
+          set -eu
+          docker build -f satelle-site.Dockerfile --build-arg COMMIT="$COMMIT" -t "registry.fly.io/satelle-2-site:$COMMIT" . ||
+            { echo "::error title=Build the site image::satelle-site.Dockerfile did not build at $COMMIT, so nothing is published"; exit 1; }
       - name: Push the server image
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
@@ -209,6 +232,48 @@ jobs:
           fi
           go run ./cmd/validate-release -url https://v2.satelle.dev -commit "$COMMIT" -machines "$machines" -timeout 5m ||
             { echo "::error title=Require every machine's /healthz to answer 200 naming the commit::a satelle-2-server machine's /healthz did not answer 200 naming $COMMIT: the machine and its failing dependency are named above, so nothing is published"; exit 1; }
+      - name: Record each site machine's size, env and mounts before the deploy
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_SITE_API_TOKEN }}
+        run: |
+          set -eu -o pipefail
+          flyctl machines list -a satelle-2-site --json | jq -S "$MACHINES" > "$RUNNER_TEMP/site-machines-before.json"
+          jq -r '.[] | "\(.id): \(.size | tojson), \(.env | length) env names, \(.mounts | length) mounts"' "$RUNNER_TEMP/site-machines-before.json"
+      - name: Push the site image
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_SITE_API_TOKEN }}
+        run: |
+          set -eu
+          { flyctl auth docker && docker push "registry.fly.io/satelle-2-site:$COMMIT"; } ||
+            { echo "::error title=Push the site image::registry.fly.io/satelle-2-site:$COMMIT was not pushed, so nothing is published"; exit 1; }
+      - name: Deploy the site image
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_SITE_API_TOKEN }}
+        run: |
+          set -eu
+          flyctl deploy --image "registry.fly.io/satelle-2-site:$COMMIT" -a satelle-2-site ||
+            { echo "::error title=Deploy the site image::registry.fly.io/satelle-2-site:$COMMIT was not deployed to satelle-2-site, so nothing is published"; exit 1; }
+      - name: Require each site machine's size, env and mounts as before the deploy
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_SITE_API_TOKEN }}
+        run: |
+          set -eu -o pipefail
+          flyctl machines list -a satelle-2-site --json | jq -S "$MACHINES" > "$RUNNER_TEMP/site-machines-after.json"
+          if ! cmp -s "$RUNNER_TEMP/site-machines-before.json" "$RUNNER_TEMP/site-machines-after.json"; then
+            jq -rn --slurpfile before "$RUNNER_TEMP/site-machines-before.json" --slurpfile after "$RUNNER_TEMP/site-machines-after.json" "$CHANGED"
+            echo "::error title=Require each site machine's size, env and mounts as before the deploy::the deploy of $COMMIT changed a satelle-2-site machine's size, env or mounts, so nothing is published"
+            exit 1
+          fi
+      - name: Require every site machine's /healthz to answer 200 naming the commit
+        run: |
+          set -eu -o pipefail
+          machines=$(jq -r '[.[].id] | join(",")' "$RUNNER_TEMP/site-machines-after.json")
+          if [ -z "$machines" ]; then
+            echo "::error title=Require every site machine's /healthz to answer 200 naming the commit::satelle-2-site lists no machine after the deploy of $COMMIT, so nothing is published"
+            exit 1
+          fi
+          go run ./cmd/validate-release -url https://satelle-2-site.fly.dev -commit "$COMMIT" -machines "$machines" -timeout 5m ||
+            { echo "::error title=Require every site machine's /healthz to answer 200 naming the commit::a satelle-2-site machine's /healthz did not answer 200 naming $COMMIT: each pending machine is named above, so nothing is published"; exit 1; }
 
   release:
     needs: [nightly, test, load, deploy]
