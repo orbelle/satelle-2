@@ -109,7 +109,7 @@ func FromEnv(getenv func(string) string) Config {
 		MCPOrigins:     strings.FieldsFunc(getenv(MCPOriginsSetting), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
 		DatabaseURL:    strings.TrimSpace(getenv(DatabaseURLSetting)),
 		LedgerAudit:    strings.TrimSpace(getenv(LedgerAuditSetting)),
-		BlobBucket:     strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_BUCKET")),
+		BlobBucket:     strings.TrimSpace(getenv(BlobBucketSetting)),
 		BlobEndpoint:   strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_ENDPOINT")),
 		LogLevel:       strings.TrimSpace(getenv(LogLevelSetting)),
 		Machine:        strings.TrimSpace(getenv(MachineSetting)),
@@ -348,6 +348,8 @@ func New(cfg Config) (_ *Server, err error) {
 		logger.Printf("pending owner bound: principal %q; the volume awaits its seed or init", owner.Principal)
 	} else if bound {
 		logger.Printf("owner bound: principal %q; the owner settings are not read", owner.Principal)
+	} else if claim != nil && a.stateless {
+		logger.Printf("empty database awaiting its owner: the first verified sign-in with the owner email binds principal %q", cfg.OwnerPrincipal)
 	} else if claim != nil {
 		logger.Printf("empty volume awaiting its owner: the first verified sign-in with the owner email binds principal %q", cfg.OwnerPrincipal)
 	} else if a, err := ledger(); err != nil {
@@ -402,6 +404,8 @@ type assembly struct {
 	ledger  *ledgerpg.DB
 	bucket  blobstore.Store
 	authn   hub.Chain
+
+	stateless bool
 }
 
 func (a *assembly) health(name string, build web.Build, cfg Config, logger *log.Logger) *health {
@@ -412,9 +416,34 @@ func (a *assembly) health(name string, build web.Build, cfg Config, logger *log.
 		head: func() (factory.Head, error) { return srv.Factory.Head() }}
 }
 
+func Stateless(cfg Config) error {
+	for _, s := range []struct{ name, value string }{
+		{DatabaseURLSetting, cfg.DatabaseURL},
+		{BlobBucketSetting, cfg.BlobBucket},
+	} {
+		if s.value == "" {
+			return fmt.Errorf("%s is not set: satelle-server keeps no local data, so its ledger, sign-ins and sessions are in Postgres and its blobs in the bucket", s.name)
+		}
+	}
+	if cfg.TokenFiles {
+		return errors.New("token files are retired: satelle-server keeps no local data")
+	}
+	if cfg.ImportAuthFiles {
+		return errors.New("auth file imports are retired: satelle-server keeps no local data")
+	}
+	return nil
+}
+
+const BlobBucketSetting = "SATELLE_SERVER_BLOB_BUCKET"
+
+const ScratchPrefix = "satelle-server-"
+
 func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *assembly, err error) {
-	if cfg.Data == "" {
-		return nil, errors.New("no data directory")
+	stateless := cfg.Data == ""
+	if stateless {
+		if err := Stateless(cfg); err != nil {
+			return nil, err
+		}
 	}
 	var debug bool
 	switch strings.ToLower(cfg.LogLevel) {
@@ -428,16 +457,24 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	if cfg.BlobBucket != "" && cfg.DatabaseURL == "" {
 		return nil, errors.New("SATELLE_SERVER_BLOB_BUCKET needs SATELLE_SERVER_DATABASE_URL: blobs in the bucket are indexed per factory in hub_blobs")
 	}
-	held, err := holdsLedger(cfg.Data)
-	if err != nil {
-		return nil, err
-	}
 	srv := &Server{Metrics: measured}
 	defer func() {
 		if err != nil {
 			srv.Close()
 		}
 	}()
+	if stateless {
+		scratch, err := os.MkdirTemp("", ScratchPrefix)
+		if err != nil {
+			return nil, fmt.Errorf("a stateless server needs a writable temporary directory: %w", err)
+		}
+		srv.closers = append(srv.closers, func() { os.RemoveAll(scratch) })
+		cfg.Data = scratch
+	}
+	held, err := holdsLedger(cfg.Data)
+	if err != nil {
+		return nil, err
+	}
 	var ledgerDB *ledgerpg.DB
 	var factories []ledgerpg.Factory
 	if cfg.DatabaseURL != "" {
@@ -481,6 +518,8 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 			}
 		} else if err := hub.Empty(cfg.Data); err != nil {
 			return nil, fmt.Errorf("%s holds no ledger and is not an empty volume: %w", cfg.Data, err)
+		} else if needOwner && (cfg.OwnerEmail == "" || cfg.OwnerPrincipal == "") && stateless {
+			return nil, errors.New("an empty database awaits its owner: set SATELLE_SERVER_OWNER_EMAIL and SATELLE_SERVER_OWNER_PRINCIPAL")
 		} else if needOwner && (cfg.OwnerEmail == "" || cfg.OwnerPrincipal == "") {
 			return nil, errors.New("an empty database and volume await their owner: set SATELLE_SERVER_OWNER_EMAIL and SATELLE_SERVER_OWNER_PRINCIPAL")
 		}
@@ -614,7 +653,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	pages.cmd, pages.hub, pages.claim = h, hub.Server{Factory: f, Changes: h.Changes, Probe: h.Probe}, claim
 	pages.cmd.Factory = f
 	srv.Factory, srv.Claim, srv.Ledger = f, claim, pgStore
-	return &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn}, nil
+	return &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn, stateless: stateless}, nil
 }
 
 const DefaultBlobEndpoint = "https://fly.storage.tigris.dev"

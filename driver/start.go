@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -94,7 +95,8 @@ func (d *Driver) fit(pol *policy.Policy, set kernel.LauncherSet, it *factory.Ite
 		v.Settings = filepath.Join(d.runtime(), "harness", pol.Revision, "claude-settings.json")
 	}
 	launcher, _, _ := Choose(set, agent, d.installed)
-	f := FitLaunch(launcher, agent, v, sp.prompt, contextPath, d.sessionEnv(it.ID, epoch, v.Session, v.Settings), os.Environ())
+	env := append(d.sessionEnv(it.ID, epoch, v.Session, v.Settings), withheldEnv(pol.Withheld(cmp.Or(it.Member, "self")), filepath.Dir(contextPath))...)
+	f := FitLaunch(launcher, agent, v, sp.prompt, contextPath, env, os.Environ())
 	sp.fits[name] = f
 	return f
 }
