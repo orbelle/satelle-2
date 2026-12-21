@@ -30,21 +30,40 @@ const (
 )
 
 type Action struct {
-	Kind                                       Kind       `json:",omitempty"`
-	Item                                       string     `json:"-"`
-	Workflow, Version, Source, Step            string     `json:",omitempty"`
-	Visit                                      int        `json:",omitempty"`
-	Revision                                   Revision   `json:",omitzero"`
-	Reason, Gate                               string     `json:",omitempty"`
-	Part, Attempt                              int        `json:",omitempty"`
-	Command, Agent, Skill, Person, Worker      string     `json:",omitempty"`
-	Writes, Commands                           []string   `json:",omitempty"`
-	OtherFamily                                bool       `json:",omitempty"`
-	Sessions, Families, Evidence               []string   `json:",omitempty"`
-	Carries                                    []Carried  `json:",omitempty"`
-	To, Onto, At, Cause, Rule, Queue, By, Role string     `json:",omitempty"`
-	Gates                                      [][]string `json:",omitempty"`
-	seq                                        uint64
+	Kind        Kind       `json:",omitempty"`
+	Item        string     `json:"-"`
+	Workflow    string     `json:",omitempty"`
+	Version     string     `json:",omitempty"`
+	Source      string     `json:",omitempty"`
+	Step        string     `json:",omitempty"`
+	Visit       int        `json:",omitempty"`
+	Revision    Revision   `json:",omitzero"`
+	Reason      string     `json:",omitempty"`
+	Gate        string     `json:",omitempty"`
+	Part        int        `json:",omitempty"`
+	Attempt     int        `json:",omitempty"`
+	Command     string     `json:",omitempty"`
+	Agent       string     `json:",omitempty"`
+	Skill       string     `json:",omitempty"`
+	Person      string     `json:",omitempty"`
+	Worker      string     `json:",omitempty"`
+	Writes      []string   `json:",omitempty"`
+	Commands    []string   `json:",omitempty"`
+	OtherFamily bool       `json:",omitempty"`
+	Sessions    []string   `json:",omitempty"`
+	Families    []string   `json:",omitempty"`
+	Evidence    []string   `json:",omitempty"`
+	Carries     []Carried  `json:",omitempty"`
+	To          string     `json:",omitempty"`
+	Onto        string     `json:",omitempty"`
+	At          string     `json:",omitempty"`
+	Cause       string     `json:",omitempty"`
+	Rule        string     `json:",omitempty"`
+	Queue       string     `json:",omitempty"`
+	By          string     `json:",omitempty"`
+	Role        string     `json:",omitempty"`
+	Gates       [][]string `json:",omitempty"`
+	seq         uint64
 }
 
 func (a Action) begins() bool {
@@ -96,7 +115,7 @@ func (d decider) item(it *Item) []Action {
 		return v.wait("%s", reason)
 	}
 	if rule := v.unmet(v.step.When); rule != "" && it.Began.IsZero() && it.Task == "" {
-		return v.move(v.step.Pass, "skip", "the step is skipped, "+rule, rule, nil)
+		return v.move(v.step.Pass, CauseSkip, "the step is skipped, "+rule, rule, nil)
 	}
 	began := it.Began
 	if began.IsZero() && !v.step.works() && (v.step.Queue != "" || len(v.step.Gates) == 0) {
@@ -154,7 +173,11 @@ func (v view) wait(format string, args ...any) []Action {
 
 func (v view) move(to, cause, reason, rule string, evidence []string) []Action {
 	a := v.base(KindMove, reason)
-	a.To, a.Onto, a.Cause, a.Rule, a.Evidence = to, v.it.Version, cause, rule, evidence
+	a.To = to
+	a.Onto = v.it.Version
+	a.Cause = cause
+	a.Rule = rule
+	a.Evidence = evidence
 	return []Action{a}
 }
 
@@ -164,13 +187,17 @@ func (v view) do() Action {
 	if s.Agent != "" {
 		a.Kind = KindAgent
 	}
-	a.Reason, a.Agent, a.Skill, a.Writes, a.Commands = "the step names it", s.Agent, s.Skill, s.Writes, s.Commands
+	a.Reason = "the step names it"
+	a.Agent = s.Agent
+	a.Skill = s.Skill
+	a.Writes = s.Writes
+	a.Commands = s.Commands
 	return a
 }
 
 func (v view) settle(verdict Verdict, reasons []string, due []Action) []Action {
 	reason := strings.Join(reasons, "; ")
-	to, cause := v.step.Fail, "fail"
+	to, cause := v.step.Fail, CauseFail
 	switch verdict {
 	case "":
 		return due
@@ -178,20 +205,21 @@ func (v view) settle(verdict Verdict, reasons []string, due []Action) []Action {
 		if v.step.Pass == "" {
 			return v.wait("the step passed and names no pass")
 		}
-		return v.move(v.step.Pass, "pass", cmp.Or(reason, "the step passed"), "", nil)
+		return v.move(v.step.Pass, CausePass, cmp.Or(reason, "the step passed"), "", nil)
 	case Cannot:
-		to, cause = cmp.Or(v.step.Stuck, v.flow.Stuck), "stuck"
+		to, cause = cmp.Or(v.step.Stuck, v.flow.Stuck), CauseStuck
 	case Failed:
 		n := v.it.Failures[v.it.Step] + 1
 		if h := v.step.Hold; h != nil && n >= h.Rounds {
-			to, cause, reason = h.To, "hold", fmt.Sprintf("failure %d of the %d that hold allows: %s", n, h.Rounds, reason)
+			to, cause, reason = h.To, CauseHold, fmt.Sprintf("failure %d of the %d that hold allows: %s", n, h.Rounds, reason)
 		}
 	}
-	due = v.move(to, cause, reason, "", reasons)
 	if to == "" {
-		due[0].Kind = KindStay
+		a := v.base(KindStay, reason)
+		a.Cause = cause
+		return []Action{a}
 	}
-	return due
+	return v.move(to, cause, reason, "", reasons)
 }
 
 func (v view) judge(groups [][]string, since uint64, fresh bool) (Verdict, []string, []Action) {
@@ -252,14 +280,21 @@ func (v view) gate(name string, since uint64, fresh bool) (Verdict, string, []Ac
 			due = append(due, v.ask(name, part, g))
 			continue
 		}
-		if count[r.Verdict]++; r.Verdict != Passed {
+		count[r.Verdict]++
+		if r.Verdict != Passed {
 			reasons = append(reasons, r.Reason)
 		}
 	}
 	if len(due) != 0 {
 		return "", "", due
 	}
-	need := cmp.Or(map[string]int{"any": 1, "majority": parts/2 + 1}[g.Combine], parts)
+	need := parts
+	switch g.Combine {
+	case "any":
+		need = 1
+	case "majority":
+		need = parts/2 + 1
+	}
 	switch reason := strings.Join(reasons, "; "); {
 	case count[Passed] >= need:
 		return Passed, "", nil
@@ -288,8 +323,12 @@ func (v view) ask(name string, part int, g Gate) Action {
 	a.Gate, a.Part = name, part
 	switch {
 	case g.Review != "":
-		a.Kind, a.Agent, a.Skill, a.OtherFamily = KindCold, g.Agents[part], g.Review, g.OtherFamily
-		a.Sessions, a.Families = v.it.Sessions, v.it.Families
+		a.Kind = KindCold
+		a.Agent = g.Agents[part]
+		a.Skill = g.Review
+		a.OtherFamily = g.OtherFamily
+		a.Sessions = v.it.Sessions
+		a.Families = v.it.Families
 	case g.Person != "":
 		a.Kind, a.Person = KindPerson, g.Person
 	case g.Ask != "":
@@ -324,15 +363,17 @@ func (v view) request() []Action {
 	if verdict == Passed {
 		to, onto, err := v.target(r.To, r.At)
 		if err == nil {
-			due = v.move(to, "request", r.Reason, "", reasons)
-			due[0].Onto, due[0].By, due[0].Role = onto, r.By, r.Role
+			due = v.move(to, CauseRequest, r.Reason, "", reasons)
+			due[0].Onto = onto
+			due[0].By = r.By
+			due[0].Role = r.Role
 			return due
 		}
 		why = err.Error()
 	}
-	due = v.move(r.To, "", why, "", nil)
-	due[0].Kind = KindDecline
-	return due
+	a := v.base(KindDecline, why)
+	a.To = r.To
+	return []Action{a}
 }
 
 func (v view) target(to, step string) (string, string, error) {
@@ -421,11 +462,14 @@ func (d decider) queue(name, version string, waiting []*Item) Action {
 	case len(waiting) < q.Min:
 		a.Reason = holds + fmt.Sprintf("starts with %d", q.Min)
 	case q.Start != "auto":
-		a.Kind, a.Person, a.Reason = KindOffer, q.Start, holds+"waits to be started by "+q.Start
+		a.Kind = KindOffer
+		a.Person = q.Start
+		a.Reason = holds + "waits to be started by " + q.Start
 	case !full && !d.over(q.Wait, waiting[0].Since) && q.Wait != 0:
 		a.Reason = holds + fmt.Sprintf("waits up to %s for more", q.Wait)
 	default:
-		a.Kind, a.Reason = KindTask, holds+"is ready"
+		a.Kind = KindTask
+		a.Reason = holds + "is ready"
 	}
 	if full {
 		waiting = waiting[:q.Max]

@@ -39,6 +39,15 @@ const (
 	Skipped Verdict = "skipped"
 )
 
+const (
+	CausePass    = "pass"
+	CauseFail    = "fail"
+	CauseHold    = "hold"
+	CauseStuck   = "stuck"
+	CauseSkip    = "skip"
+	CauseRequest = "request"
+)
+
 type Actor struct {
 	Name  string
 	Kind  string
@@ -72,26 +81,37 @@ type State struct {
 }
 
 type Item struct {
-	ID, Workflow, Version, Category string
-	Tags                            []string
-	Revision                        Revision
+	ID       string
+	Workflow string
+	Version  string
+	Category string
+	Tags     []string
+	Revision Revision
 
-	Step, Prior           string
-	Visit                 int
-	EnteredBy             uint64
-	Entered, Began, Since time.Time
-	Last                  Action
+	Step      string
+	Prior     string
+	Visit     int
+	EnteredBy uint64
+	Entered   time.Time
+	Began     time.Time
+	Since     time.Time
+	Last      Action
 
-	Tries, Failures    map[string]int
-	Open               map[string]Attempt
-	Results            map[string]Outcome
-	Work, Queued       *Outcome
-	Request            *Action
-	Sessions, Families []string
+	Tries    map[string]int
+	Failures map[string]int
+	Open     map[string]Attempt
+	Results  map[string]Outcome
+	Work     *Outcome
+	Queued   *Outcome
+	Request  *Action
+	Sessions []string
+	Families []string
 
-	Stay, Queue, Task string
-	Ended             bool
-	Carries           []Carried
+	Stay    string
+	Queue   string
+	Task    string
+	Ended   bool
+	Carries []Carried
 }
 
 type Attempt struct {
@@ -101,10 +121,12 @@ type Attempt struct {
 }
 
 type Outcome struct {
-	Verdict               Verdict
-	Reason, Rule, Version string
-	Revision              Revision
-	Seq                   uint64
+	Verdict  Verdict
+	Reason   string
+	Rule     string
+	Version  string
+	Revision Revision
+	Seq      uint64
 }
 
 type Carried struct {
@@ -112,7 +134,10 @@ type Carried struct {
 	Revision Revision
 }
 
-type Back struct{ Item, Reason string }
+type Back struct {
+	Item   string
+	Reason string
+}
 
 type appliedEvent struct {
 	Version string
@@ -120,25 +145,32 @@ type appliedEvent struct {
 }
 
 type Created struct {
-	Workflow, Version, Queue, Category, Reason string    `json:",omitempty"`
-	Tags                                       []string  `json:",omitempty"`
-	Revision                                   Revision  `json:",omitzero"`
-	Carries                                    []Carried `json:",omitempty"`
+	Workflow string    `json:",omitempty"`
+	Version  string    `json:",omitempty"`
+	Queue    string    `json:",omitempty"`
+	Category string    `json:",omitempty"`
+	Reason   string    `json:",omitempty"`
+	Tags     []string  `json:",omitempty"`
+	Revision Revision  `json:",omitzero"`
+	Carries  []Carried `json:",omitempty"`
 }
 
 type Report struct {
-	Verdict                 Verdict
-	Reason, Session, Family string `json:",omitempty"`
-	Back                    []Back `json:",omitempty"`
+	Verdict Verdict
+	Reason  string `json:",omitempty"`
+	Session string `json:",omitempty"`
+	Family  string `json:",omitempty"`
+	Back    []Back `json:",omitempty"`
 }
 
 type Result struct {
-	Item           string `json:"-"`
-	Gate           string `json:",omitempty"`
-	Part           int    `json:",omitempty"`
-	Visit, Attempt int
-	Revision       string
-	After          *Revision `json:",omitempty"`
+	Item     string `json:"-"`
+	Gate     string `json:",omitempty"`
+	Part     int    `json:",omitempty"`
+	Visit    int
+	Attempt  int
+	Revision string
+	After    *Revision `json:",omitempty"`
 	Report
 }
 
@@ -252,7 +284,7 @@ func (f *folder) fold(e ledger.Event) error {
 			f.moved(it, at, v)
 		case OpStayed:
 			it.Stay = v.Reason
-			if v.Cause == "fail" {
+			if v.Cause == CauseFail {
 				it.Failures[it.Step]++
 			}
 		case OpAdopted:
@@ -278,10 +310,16 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 }
 
 func (it *Item) enter(step string, seq uint64, at time.Time) {
-	it.Step, it.EnteredBy, it.Entered, it.Began = step, seq, at, time.Time{}
+	it.Step = step
 	it.Visit++
+	it.EnteredBy = seq
+	it.Entered = at
+	it.Began = time.Time{}
 	it.Open = map[string]Attempt{}
-	it.Work, it.Queued, it.Request, it.Stay = nil, nil, nil, ""
+	it.Work = nil
+	it.Queued = nil
+	it.Request = nil
+	it.Stay = ""
 }
 
 func (it *Item) held(worker string) bool {
@@ -289,21 +327,24 @@ func (it *Item) held(worker string) bool {
 }
 
 func (it *Item) changed(at time.Time) {
+	if it.Stay == "" {
+		return
+	}
 	work := it.Work
-	if it.Stay != "" {
-		it.enter(it.Step, it.EnteredBy, at)
-		if work != nil && work.Verdict == Passed {
-			it.Work = work
-		}
+	it.enter(it.Step, it.EnteredBy, at)
+	if work != nil && work.Verdict == Passed {
+		it.Work = work
 	}
 }
 
 func (it *Item) revise(r Revision, at time.Time) {
-	old := it.Revision
-	if it.Revision = r; r.ID != old.ID {
-		maps.DeleteFunc(it.Open, func(k string, _ Attempt) bool { return k != "" })
-		it.changed(at)
+	same := r.ID == it.Revision.ID
+	it.Revision = r
+	if same {
+		return
 	}
+	maps.DeleteFunc(it.Open, func(k string, _ Attempt) bool { return k != "" })
+	it.changed(at)
 }
 
 func (f *folder) finished(it *Item, at time.Time, v Result) {
@@ -360,7 +401,7 @@ func (f *folder) step(it *Item) Step {
 func (f *folder) moved(it *Item, at time.Time, v Action) {
 	f.leave(it)
 	was := f.step(it)
-	if v.Cause == "fail" || v.Cause == "hold" {
+	if v.Cause == CauseFail || v.Cause == CauseHold {
 		it.Failures[v.Step]++
 	}
 	if was.Park && len(v.Evidence) == 0 {
@@ -375,7 +416,8 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 	if was.Park && !now.Park {
 		it.Prior, it.Failures = "", map[string]int{}
 	}
-	if it.Ended = now.End; !now.End {
+	it.Ended = now.End
+	if !it.Ended {
 		return
 	}
 	verdict := map[string]Verdict{"pass": Passed, "fail": Failed}[now.Carried]

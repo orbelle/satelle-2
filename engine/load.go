@@ -12,8 +12,10 @@ import (
 )
 
 type file struct {
-	Name, Start, Stuck string
-	Steps              map[string]struct {
+	Name  string
+	Start string
+	Stuck string
+	Steps map[string]struct {
 		Step
 		Gates []any
 	}

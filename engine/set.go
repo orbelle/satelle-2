@@ -24,21 +24,32 @@ type Set struct {
 }
 
 type Workflow struct {
-	Name, Start, Stuck string
-	Steps              map[string]Step
-	Routes             []Route
+	Name   string
+	Start  string
+	Stuck  string
+	Steps  map[string]Step
+	Routes []Route
 }
 
 type Step struct {
-	Agent, Skill, Command, Person string
-	Writes, Commands, Needs       []string
-	Gates                         [][]string
-	Queue, Pass, Fail, Stuck      string
-	Hold                          *Hold
-	Limit                         Duration
-	When                          When
-	End, Park                     bool
-	Carried                       string
+	Agent    string
+	Skill    string
+	Command  string
+	Person   string
+	Writes   []string
+	Commands []string
+	Needs    []string
+	Gates    [][]string
+	Queue    string
+	Pass     string
+	Fail     string
+	Stuck    string
+	Hold     *Hold
+	Limit    Duration
+	When     When
+	End      bool
+	Park     bool
+	Carried  string
 }
 
 type Hold struct {
@@ -47,27 +58,34 @@ type Hold struct {
 }
 
 type Route struct {
-	From, By []string
-	To       string
-	Gates    [][]string
-	When     When
+	From  []string
+	By    []string
+	To    string
+	Gates [][]string
+	When  When
 }
 
 type Gate struct {
-	Command, Review, Person, Ask, Answer string
-	Agents                               []string
-	Combine                              string
-	OtherFamily                          bool `toml:"other_family"`
-	Carry                                bool
-	Limit                                Duration
-	When                                 When
+	Command     string
+	Review      string
+	Person      string
+	Ask         string
+	Answer      string
+	Agents      []string
+	Combine     string
+	OtherFamily bool `toml:"other_family"`
+	Carry       bool
+	Limit       Duration
+	When        When
 }
 
 type Queue struct {
-	Workflow, Start string
-	Min, Max        int
-	AtOnce          int `toml:"at_once"`
-	Wait            Duration
+	Workflow string
+	Start    string
+	Min      int
+	Max      int
+	AtOnce   int `toml:"at_once"`
+	Wait     Duration
 }
 
 type Rules struct {
@@ -75,7 +93,11 @@ type Rules struct {
 	Rule    []Rule
 }
 
-type Rule struct{ Category, Tag, Workflow string }
+type Rule struct {
+	Category string
+	Tag      string
+	Workflow string
+}
 
 type Depends struct {
 	Tag   string
@@ -83,14 +105,16 @@ type Depends struct {
 }
 
 type Group struct {
-	Name       string
-	Steps      []string
-	Busy, Over int
+	Name  string
+	Steps []string
+	Busy  int
+	Over  int
 }
 
 type When struct {
-	Category, Tag string
-	Paths         []string
+	Category string
+	Tag      string
+	Paths    []string
 }
 
 const (

@@ -115,6 +115,15 @@ func TestTheRoundsLimitLeadsToBlockedAndTheItemResumesWhereItWas(t *testing.T) {
 	w.must(w.book.Move("sto_1", Prior, "", "the check is mended", bystander))
 	w.until("sto_1", "done")
 	w.went("sto_1", "backlog pass plan pass code fail code fail code hold blocked request "+straight[strings.Index(straight, "code"):])
+	var last Action
+	for _, a := range w.seen {
+		if a.Skill == "coder" {
+			last = a
+		}
+	}
+	if len(last.Evidence) == 0 || !strings.Contains(last.Evidence[0], "vet was told to exit 1") {
+		t.Fatalf("the resumed agent is not told why it failed: %v", last.Evidence)
+	}
 }
 
 func TestWhatCouldNotBeDoneIsNoRoundAndGoesToStuck(t *testing.T) {

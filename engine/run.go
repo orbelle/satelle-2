@@ -60,8 +60,13 @@ func (c Commands) Run(ctx context.Context, a Action) Report {
 	}
 	output, _ := os.ReadFile(out.Name())
 	lines := strings.Split(strings.TrimSpace(strings.ToValidUTF8(string(output), "?")), "\n")
-	verdict := cmp.Or(map[int]Verdict{0: Passed, cannotExit: Cannot}[cmd.ProcessState.ExitCode()], Failed)
-	r := Report{Verdict: verdict, Reason: strings.TrimSpace(lines[len(lines)-1])}
+	r := Report{Verdict: Failed, Reason: strings.TrimSpace(lines[len(lines)-1])}
+	switch cmd.ProcessState.ExitCode() {
+	case 0:
+		r.Verdict = Passed
+	case cannotExit:
+		r.Verdict = Cannot
+	}
 	if err != nil {
 		r.Reason = cmp.Or(r.Reason, a.Command+": "+err.Error())
 	}
@@ -236,10 +241,13 @@ func (s *session) round(ctx context.Context) (bool, error) {
 			}
 		}
 		if err := s.Book.Do(a, s.By, s.Worker); err != nil {
-			if err = s.told(err); err != nil {
+			if err := s.told(err); err != nil {
 				return changed, err
 			}
-		} else if changed = true; a.begins() && a.Kind != KindPerson {
+			continue
+		}
+		changed = true
+		if a.begins() && a.Kind != KindPerson {
 			s.start(ctx, a)
 		}
 	}

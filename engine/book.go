@@ -196,7 +196,8 @@ func (b *Book) Do(a Action, by Actor, worker string) error {
 		case a.Kind == KindExpire:
 			return entry{OpFinished, a.Item, a.Step, a.Answer(Cannot, a.Reason)}, nil
 		case a.begins():
-			if op = OpStarted; a.Kind != KindPerson {
+			op = OpStarted
+			if a.Kind != KindPerson {
 				n.Worker = worker
 			}
 		case op == "":
@@ -293,9 +294,15 @@ func (b *Book) Move(id, to, step, reason string, by Actor) error {
 				return entry{}, err
 			}
 			a := v.base("", reason)
-			a.To, a.Onto, a.Cause, a.By, a.Role = to, onto, "request", by.Name, role
+			a.To = to
+			a.Onto = onto
+			a.Cause = CauseRequest
+			a.By = by.Name
+			a.Role = role
 			if len(r.Gates) != 0 {
-				a.To, a.At, a.Gates = r.To, step, r.Gates
+				a.To = r.To
+				a.At = step
+				a.Gates = r.Gates
 				return entry{OpRequested, id, it.Step, a}, nil
 			}
 			return entry{OpMoved, id, it.Step, a}, nil
@@ -309,10 +316,14 @@ func (b *Book) Adopt(id, step, reason string, by Actor) error {
 		if v.step.Park {
 			return entry{}, refuse("%s is set aside at %s, and leaves it only by a route", id, v.it.Step)
 		}
+		to, onto, err := v.resume(v.it.Step, step)
+		if err != nil {
+			return entry{}, err
+		}
 		a := v.base("", reason)
-		var err error
-		a.To, a.Onto, err = v.resume(v.it.Step, step)
-		return entry{OpAdopted, id, v.it.Step, a}, err
+		a.To = to
+		a.Onto = onto
+		return entry{OpAdopted, id, v.it.Step, a}, nil
 	})
 }
 
