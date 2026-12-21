@@ -124,21 +124,10 @@ deploy, a machine's size, env or mounts differ after the deploy, or
 deploys through satelle-2-infra's `scripts/build-image.sh` pin and
 `scripts/deploy.sh` are retired.
 
-**Site deploy** (December 2026, story sto_55910e27): the same `deploy` job
-releases the public site from the same commit. Before any deploy it requires
-the repository secret `FLY_SITE_API_TOKEN` (an app deploy token for
-`satelle-2-site` the owner sets), runs the site's link check and page render
-check (`TestLinkCheck` and `TestPageRenderCheck` in `site/`) at the commit and
-builds `satelle-site.Dockerfile` once. After `satelle-2-server` is deployed and
-validated, it pushes `registry.fly.io/satelle-2-site:<commit>`, deploys it with
-`flyctl deploy --image registry.fly.io/satelle-2-site:<commit> -a
-satelle-2-site`, requires each site machine's size, env and mounts as before
-the deploy, and runs `cmd/validate-release` against
-`https://satelle-2-site.fly.dev` until every site machine's `/healthz` answers
-`200` naming the commit, or fails naming each pending machine. Any failure
-fails the run naming the step, and nothing is published. The site takes the
-release version and needs no tag of its own; retiring satelle-2-infra's site
-image pin is svc-07.
+**Site deploy**: the `Release` workflow does not build, push or deploy the
+public site. Infrastructure configuration and deploys belong to
+satelle-2-infra, which deploys `satelle-2-site` (owner ruling, December 2026,
+reversing story sto_55910e27's site deploy job).
 
 History note (retired, story sto_b1a7c305): `.github/workflows/image.yml` is
 removed. Its `deploy` job swapped the token-file hub image
@@ -328,10 +317,9 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
 - **Site image (public pages, SPEC 17.4.2):** `satelle-site`, built from
   `satelle-site.Dockerfile` (`scratch`, no CA roots: it makes no outbound
   call) by `scripts/build-satelle-site.sh`, stamped with the release version
-  `MAJOR.MINOR.N` and the commit like the server, by the `Release` workflow at
-  each release commit, pushed to `registry.fly.io/satelle-2-site:<commit>` and
-  deployed to `satelle-2-site` after `satelle-2-server`, before the release is
-  published. It has no tag of its own. It runs as `10001:10001`
+  `MAJOR.MINOR.N` and the commit like the server. It has no tag of its own.
+  This repository does not deploy it: satelle-2-infra builds and deploys it to
+  `satelle-2-site`. It runs as `10001:10001`
   with `ENTRYPOINT ["/satelle-site", "serve"]` and
   `CMD ["--addr", "0.0.0.0:8080"]`, answers `GET /healthz` with `200` and a
   JSON body naming its name, version, commit and machine (`FLY_MACHINE_ID`),
