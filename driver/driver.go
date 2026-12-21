@@ -281,7 +281,10 @@ func (d *Driver) Begin(ctx context.Context) *Sweeps {
 	return s
 }
 
-func (s *Sweeps) Sweep() error { return s.d.Sweep(s.run) }
+func (s *Sweeps) Sweep() error {
+	s.d.sweepBegan()
+	return s.d.Sweep(s.run)
+}
 
 func (s *Sweeps) End() { s.end() }
 
