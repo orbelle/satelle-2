@@ -904,6 +904,9 @@ var shellTools = map[string]bool{"Bash": true, "REPL": true}
 var fileWriteTools = map[string]bool{"Write": true, "Edit": true, "MultiEdit": true, "NotebookEdit": true}
 
 func (h *handler) preToolUse() ([]byte, error) {
+	if out, handled, err := h.failClosed(); handled || err != nil {
+		return out, err
+	}
 	if shellTools[h.in.ToolName] {
 		if out, refused := h.guardPublish(); refused {
 			return out, nil
@@ -977,6 +980,9 @@ func (h *handler) preToolUse() ([]byte, error) {
 		evidence["epoch"] = h.b.Item.Lease.Epoch
 	}
 	op := factory.OpWouldRefuse
+	if mode == kernel.Enforce && h.underBreakGlass(evidence) {
+		mode = kernel.Observe
+	}
 	if mode == kernel.Enforce {
 		op = factory.OpRefused
 	}

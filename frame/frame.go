@@ -68,6 +68,7 @@ type Frame struct {
 	Warnings      []Warning             `json:"warnings,omitempty"`
 	Checks        []factory.CheckRun    `json:"checks,omitempty"`
 	Stopped       *factory.StoppedSpell `json:"stopped,omitempty"`
+	BreakGlass    *factory.BreakGlass   `json:"breakglass,omitempty"`
 	Queues        []factory.Queue       `json:"queues,omitempty"`
 	Constraint    *factory.Constraint   `json:"constraint,omitempty"`
 	Sections      map[string]any        `json:"-"`
@@ -622,6 +623,7 @@ func Build(s *factory.State, set Settings) Frame {
 		Workers:     s.WorkerAgents(set.Now.UnixMilli()),
 		Connections: WorkersOf(s, set.Now),
 		Stopped:     StoppedOf(s, set.Now),
+		BreakGlass:  s.BreakGlassAt(set.Now),
 		Queues:      s.Queues(set.Now),
 	}
 	f.Orchestrators, f.Allocation = OrchestratorsOf(s, set.Now)

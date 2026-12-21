@@ -304,6 +304,12 @@ func serveJoined(ctx context.Context, dir, control string, settings policy.HubSe
 	if store.Local != nil {
 		return errors.New("hub.local.toml names a hub but this runtime is not a joined replica; run satelle join")
 	}
+	if err := store.Sync(ctx, false); err != nil && ctx.Err() == nil {
+		fmt.Fprintf(os.Stdout, "satelle serve: %v\n", err)
+	}
+	if err := remoteRefusedNow(store, control); err != nil {
+		return err
+	}
 	minter, err := leaseMinter(settings, store.Principal)
 	if err != nil {
 		return err
@@ -451,6 +457,9 @@ func followHub(ctx context.Context, store *replica.Store, t sweeper, control str
 		age, _ := store.Age()
 		fmt.Fprintf(log, "satelle serve: %s\n", unreachable(age, err))
 	}
+	if err := remoteRefusedNow(store, control); err != nil {
+		return err
+	}
 	if once {
 		return t.Sweep(ctx)
 	}
@@ -485,6 +494,9 @@ func followHub(ctx context.Context, store *replica.Store, t sweeper, control str
 		woken = dr.Woken()
 	}
 	for {
+		if err := remoteRefusedNow(store, control); err != nil {
+			return err
+		}
 		err := t.Sweep(ctx)
 		if errors.Is(err, driver.ErrRevoked) {
 			return err

@@ -61,6 +61,9 @@ func (h *handler) guardOwned() ([]byte, bool, error) {
 		evidence["epoch"] = h.b.Item.Lease.Epoch
 	}
 	op := factory.OpWouldRefuse
+	if mode == kernel.Enforce && h.underBreakGlass(evidence) {
+		mode = kernel.Observe
+	}
 	if mode == kernel.Enforce {
 		op = factory.OpRefused
 	}

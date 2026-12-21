@@ -42,6 +42,18 @@ type Repository struct {
 	Stories    *StorySettings               `json:",omitempty"`
 	Principals map[string]DeclaredPrincipal `json:",omitempty"`
 	Schedules  map[string]Schedule          `toml:"schedules" json:",omitempty"`
+	BreakGlass *BreakGlassSettings          `toml:"breakglass" json:",omitempty"`
+}
+
+type BreakGlassSettings struct {
+	MaxDuration string `toml:"max_duration" json:",omitempty"`
+}
+
+func (r Repository) BreakGlassMax() string {
+	if r.BreakGlass == nil {
+		return ""
+	}
+	return r.BreakGlass.MaxDuration
 }
 
 type KaizenSettings struct {

@@ -70,6 +70,12 @@ func (p Process) declarations() Diagnostics {
 				"the hook cannot tell whether the constitution fits its session-start context", "set a positive byte count measured for the harness, or leave it unset for no limit"))
 		}
 	}
+	if m := p.BreakGlassMax(); m != "" {
+		if d, err := time.ParseDuration(m); err != nil || d <= 0 {
+			out = append(out, diagnostic(repoFile, "breakglass.max_duration", fmt.Sprintf("breakglass.max_duration must be a positive Go duration, not %q", m),
+				"the longest break-glass a person may open is ambiguous", "set max_duration to a positive Go duration, or remove the key for no maximum"))
+		}
+	}
 	if p.Jidoka.Repeat < 0 || p.Jidoka.Refusals < 0 {
 		out = append(out, diagnostic(repoFile, "jidoka", "jidoka limits must not be negative", "repeat faults cannot be counted", "set repeat and refusals to zero or a positive count"))
 	}

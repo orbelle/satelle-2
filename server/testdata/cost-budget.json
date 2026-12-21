@@ -670,6 +670,16 @@
       "status": 200,
       "statements": 3,
       "written": 0
+    },
+    "POST /v1/command breakglass.close": {
+      "status": 200,
+      "statements": 16,
+      "written": 11950
+    },
+    "POST /v1/command breakglass.open": {
+      "status": 200,
+      "statements": 16,
+      "written": 11912
     }
   }
 }

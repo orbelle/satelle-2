@@ -257,6 +257,11 @@ func pinnedScan(s *State) []uint64 {
 				pin[e.Sequence] = true
 			}
 			continue
+		case OpBreakGlassOpen, OpBreakGlassClose:
+			if until, ok := breakGlassUntil(e); ok && until.After(at) {
+				pin[e.Sequence] = true
+			}
+			continue
 		case OpSelected:
 			var ev struct{ Chosen string }
 			if json.Unmarshal([]byte(e.Evidence), &ev) == nil && ev.Chosen != "" {
