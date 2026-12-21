@@ -145,10 +145,12 @@ type Driver struct {
 	fellBack      map[string]string
 	improving     map[string]bool
 	improveTried  map[string]time.Time
-	token         string
-	checkRuns     checkWatch
-	actions       actionsWatch
-	wg            sync.WaitGroup
+	// improveRecords holds finished reviews whose record waits to be retried.
+	improveRecords map[string]*improvementRecord
+	token          string
+	checkRuns      checkWatch
+	actions        actionsWatch
+	wg             sync.WaitGroup
 	// draining is set by Drain: no new work is started, and Serve returns
 	// once what runs has finished; wake ends Serve's wait between sweeps.
 	draining bool
