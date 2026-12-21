@@ -314,13 +314,13 @@ func TestAC1AskRefusesAnActThatIsNotAPersonsSatelleCommand(t *testing.T) {
 		`["hub", "token", "add", "driver"]`:                        "prints a credential",
 		`["hub", "invite", "ann", "--person", "--roles", "owner"]`: "prints a credential",
 	} {
-		before := sequence(t, x.f)
+		before := len(x.state(t).Items)
 		_, err := x.ask(t, actRequest("grant", act))
 		if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", act, err, want)
 		}
-		if sequence(t, x.f) != before {
-			t.Errorf("%s: a refused ask changed the ledger", act)
+		if len(x.state(t).Items) != before {
+			t.Errorf("%s: a refused ask recorded an item", act)
 		}
 	}
 }

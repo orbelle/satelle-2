@@ -13,6 +13,7 @@ type Harness struct {
 	Install       string
 	SignIn        string
 	Hooks         bool
+	Settings      []string
 	Orchestrator  OrchestratorMechanism
 	Headless      HeadlessMechanism
 }
@@ -46,7 +47,7 @@ const (
 var Harnesses = []Harness{
 	{Name: "claude", Program: "claude", IdentityFlag: "--version", Identity: regexp.MustCompile(`\(Claude Code\)`),
 		Install: "curl -fsSL https://claude.ai/install.sh | bash (https://docs.anthropic.com/en/docs/claude-code/setup)",
-		SignIn:  "claude auth login", Hooks: true,
+		SignIn:  "claude auth login", Hooks: true, Settings: []string{".claude/settings.json", ".claude/settings.local.json"},
 		Orchestrator: OrchestratorMechanism{File: ClaudeOrchestratorFile, Syntax: ClaudeSyntax, Args: []string{"--settings", "{settings}", "--permission-mode", "auto"}},
 		Headless: HeadlessMechanism{Flags: []string{"-p", "--print"}, PermissionFlag: "--permission-mode", DefaultMode: "default", RunMode: "auto",
 			CommandModes: []string{"auto", "bypassPermissions"}, BypassFlags: []string{"--dangerously-skip-permissions"},

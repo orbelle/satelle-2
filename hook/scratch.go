@@ -54,20 +54,14 @@ func ScratchEnded(runtimeDir, name string, now time.Time) bool {
 }
 
 func (h *handler) orchestrating() bool {
-	if h.Launch.Item != "" || h.Item != "" || h.Member != "" {
-		return false
-	}
-	if h.Orchestrator.Active() {
-		return true
-	}
-	if h.Getenv == nil || h.Getenv(HerdrTerminalEnv) == "" {
+	if h.f == nil || h.leased() {
 		return false
 	}
 	state, err := h.f.Snapshot()
 	if err != nil {
 		return false
 	}
-	_, ok := h.herdr(h.policy(), state)
+	_, ok := h.orchestrator(h.policy(), state)
 	return ok
 }
 

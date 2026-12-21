@@ -26,15 +26,13 @@ type herdrFactory struct {
 	project    string
 	rev        string
 	now        time.Time
-	orchToken  string
-	tokenPath  string
 	envFiles   map[string]string
 	extraFiles map[string]string
 }
 
 func newHerdrFactory(t *testing.T) *herdrFactory {
 	t.Helper()
-	t.Setenv(TokenFileEnv, "")
+	t.Setenv("SATELLE_TOKEN_FILE", "")
 	r := newRepo(t)
 	f, err := factory.Open(filepath.Join(r.project, "runtime"))
 	if err != nil {
@@ -58,24 +56,13 @@ func newHerdrFactory(t *testing.T) *herdrFactory {
 	if err != nil {
 		t.Fatal(err)
 	}
-	orchToken, err := hub.AddToken(f, "bob", "orchestrator")
-	if err != nil {
-		t.Fatal(err)
-	}
 	root := testutil.TempDir(t)
 	gitRun(t, root, "init", "-q", "-b", "main")
 	write(t, filepath.Join(root, ".gitignore"), ".satelle/runtime/\n.satelle/hub.local.toml\n")
-	x := &herdrFactory{t: t, hub: f, root: root, project: filepath.Join(root, ".satelle"), now: r.now, orchToken: orchToken, envFiles: map[string]string{}}
+	x := &herdrFactory{t: t, hub: f, root: root, project: filepath.Join(root, ".satelle"), now: r.now, envFiles: map[string]string{}}
 	x.commitPolicy(nil)
 	runtime := filepath.Join(x.project, "runtime")
 	if err := replica.Join(t.Context(), runtime, srv.URL, bobToken); err != nil {
-		t.Fatal(err)
-	}
-	x.tokenPath = OrchestratorTokenPath(runtime, "orchestrator")
-	if err := os.MkdirAll(filepath.Dir(x.tokenPath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(x.tokenPath, []byte(orchToken+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return x
@@ -110,7 +97,7 @@ func (x *herdrFactory) env(terminal string, inherited map[string]string) Env {
 	}
 	return Env{Root: x.root, Project: x.project, Control: x.root, Host: "omarchy-home",
 		Applied: func() (string, error) { return x.rev, nil }, Now: func() time.Time { return x.now },
-		Principal: vars[PrincipalEnv], Getenv: func(k string) string { return vars[k] }}
+		Getenv: func(k string) string { return vars[k] }}
 }
 
 func (x *herdrFactory) handle(env Env, event, session string, extra map[string]any) []byte {
@@ -132,21 +119,10 @@ func (x *herdrFactory) start(env Env, session string) string {
 	return context(x.t, x.handle(env, "SessionStart", session, map[string]any{"source": "startup"}), "SessionStart")
 }
 
-func (x *herdrFactory) exports(terminal string) map[string]string {
+func (x *herdrFactory) wroteEnvFile(terminal string) bool {
 	x.t.Helper()
-	b, err := os.ReadFile(x.envFiles[terminal])
-	if err != nil {
-		x.t.Fatalf("terminal %s: no exports: %v", terminal, err)
-	}
-	out := map[string]string{}
-	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		k, v, ok := strings.Cut(strings.TrimPrefix(l, "export "), "=")
-		if !ok {
-			x.t.Fatalf("not an export: %q", l)
-		}
-		out[k] = strings.Trim(v, "'")
-	}
-	return out
+	_, err := os.Stat(x.envFiles[terminal])
+	return err == nil
 }
 
 func (x *herdrFactory) decision(env Env, session, command string) string {
@@ -183,71 +159,65 @@ func allowedLine(t *testing.T, ctx string) []string {
 	return nil
 }
 
-func TestAC1AnOrchestratorLaunchedInHerdrStartsWithTheOrchestratorPrincipalAndToken(t *testing.T) {
+var declaredRole = map[string]string{"SATELLE_PRINCIPAL": "orchestrator", "SATELLE_ROLE": "orchestrator", "SATELLE_ORCHESTRATOR_REVISION": "0123abc"}
+
+func TestAC1AC3ASessionStartWritesNoShellScriptAndNamesTheOrchestratorTheSignedInPersonAuthorised(t *testing.T) {
 	x := newHerdrFactory(t)
-	ctx := x.start(x.env("t1vm", nil), "orch-1")
-	for _, want := range []string{"started in herdr terminal t1vm", "no satelle orchestrate", "agent principal orchestrator", x.tokenPath,
-		"Outside a lease this session acts as agent principal orchestrator"} {
-		if !strings.Contains(ctx, want) {
-			t.Fatalf("AC1: the brief lacks %q:\n%s", want, ctx)
+	for _, c := range []struct {
+		terminal string
+		inherit  map[string]string
+		herdr    bool
+	}{{"t1vm", nil, true}, {"t1vn", declaredRole, true}} {
+		env := x.env(c.terminal, c.inherit)
+		session := "orch-" + c.terminal
+		ctx := x.start(env, session)
+		if x.wroteEnvFile(c.terminal) {
+			b, _ := os.ReadFile(x.envFiles[c.terminal])
+			t.Fatalf("AC1: SessionStart in herdr terminal %s wrote a shell script to %s:\n%s", c.terminal, ClaudeEnvFileEnv, b)
+		}
+		principal := factory.OrchestratorPrincipal("bob", "omarchy-home", session)
+		for _, want := range []string{"This session is an orchestrator of the factory, authorised by bob", "orchestrator session " + principal, "it needs no orchestrator token",
+			"herdr terminal " + c.terminal, "Outside a lease this session acts as orchestrator session " + principal + ", authorised by bob"} {
+			if !strings.Contains(ctx, want) {
+				t.Fatalf("AC3: terminal %s: the brief lacks %q:\n%s", c.terminal, want, ctx)
+			}
+		}
+		for _, unwanted := range []string{"hub token add", "token file", "SATELLE_ROLE", "SATELLE_PRINCIPAL", "SATELLE_ORCHESTRATOR_REVISION", "prefix each satelle command"} {
+			if strings.Contains(ctx, unwanted) {
+				t.Fatalf("AC3: terminal %s: the brief names %q:\n%s", c.terminal, unwanted, ctx)
+			}
+		}
+		if d := x.decision(env, session, "satelle land cnd_1"); d != "allow" {
+			t.Fatalf("AC3: terminal %s: satelle land decided %q, not allow", c.terminal, d)
+		}
+		if d := x.decision(env, session, "SATELLE_ROLE=orchestrator SATELLE_PRINCIPAL=orchestrator satelle land cnd_1"); d != "" {
+			t.Fatalf("AC1: terminal %s: a role prefix decided %q", c.terminal, d)
 		}
 	}
-	got := x.exports("t1vm")
-	want := map[string]string{RoleEnv: OrchestratorRole, PrincipalEnv: "orchestrator", OrchestratorRevisionEnv: x.rev, TokenFileEnv: x.tokenPath}
-	for k, v := range want {
-		if got[k] != v {
-			t.Fatalf("AC1: export %s = %q, want %q (%v)", k, got[k], v, got)
-		}
-	}
-	t.Setenv(TokenFileEnv, got[TokenFileEnv])
-	store, err := replica.Open(filepath.Join(x.project, "runtime"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	store.ActAs(got[PrincipalEnv])
-	if err := store.Sync(t.Context(), false); err != nil {
-		t.Fatalf("AC1: the exported token is not the orchestrator principal's at the hub: %v", err)
-	}
-	t.Setenv(TokenFileEnv, "")
 
-	plain := x.env("t1vn", nil)
-	plain.Getenv = func(k string) string {
-		if k == ClaudeEnvFileEnv {
-			return x.envFiles["t1vn"]
-		}
-		return ""
+	plain := x.env("plain", declaredRole)
+	vars := map[string]string{ClaudeEnvFileEnv: x.envFiles["plain"]}
+	for k, v := range declaredRole {
+		vars[k] = v
 	}
-	if ctx := x.start(plain, "outside-herdr"); strings.Contains(ctx, "herdr terminal") {
-		t.Fatalf("AC1: a session outside herdr was made an orchestrator:\n%s", ctx)
+	plain.Getenv = func(k string) string { return vars[k] }
+	ctx := x.start(plain, "outside-herdr")
+	if x.wroteEnvFile("plain") {
+		t.Fatal("AC1: a session outside herdr was given a shell script")
 	}
-	if _, err := os.Stat(x.envFiles["t1vn"]); err == nil {
-		t.Fatal("AC1: a session outside herdr was given the orchestrator's exports")
+	if !strings.Contains(ctx, "authorised by bob") || strings.Contains(ctx, "herdr terminal") || strings.Contains(ctx, "hub token add") {
+		t.Fatalf("AC3: a session outside herdr is not named the orchestrator bob authorised, or is told of herdr or a token:\n%s", ctx)
+	}
+	if d := x.decision(plain, "outside-herdr", "satelle land cnd_1"); d != "" {
+		t.Fatalf("AC3: outside herdr the allow list decided %q", d)
 	}
 
-	bare := x.env("t1vq", nil)
-	bareVars := map[string]string{HerdrTerminalEnv: "t1vq"}
-	bare.Getenv = func(k string) string { return bareVars[k] }
-	bareCtx := x.start(bare, "orch-no-env-file")
-	prefix := "SATELLE_ROLE='orchestrator' SATELLE_PRINCIPAL='orchestrator' SATELLE_ORCHESTRATOR_REVISION='" + x.rev + "' SATELLE_TOKEN_FILE='" + x.tokenPath + "'"
-	if !strings.Contains(bareCtx, "prefix each satelle command with "+prefix+",") {
-		t.Fatalf("AC1: with no %s the brief does not name the whole orchestrator prefix %s:\n%s", ClaudeEnvFileEnv, prefix, bareCtx)
+	leased := x.env("t1vr", map[string]string{"SATELLE_ITEM": "sto_1", "SATELLE_EPOCH": "1"})
+	if ctx := x.start(leased, "leased"); strings.Contains(ctx, "authorised by bob") {
+		t.Fatalf("AC3: a session under a station's launch was named an orchestrator:\n%s", ctx)
 	}
-	if d := x.decision(bare, "orch-no-env-file", prefix+" satelle land cnd_1"); d != "allow" {
-		t.Fatalf("AC1: the prefixed land decided %q, not allow", d)
-	}
-	if d := x.decision(bare, "orch-no-env-file", "SATELLE_ROLE=orchestrator SATELLE_PRINCIPAL=bob satelle land cnd_1"); d != "" {
-		t.Fatalf("AC1: a prefix other than the session's decided %q", d)
-	}
-
-	if err := os.Remove(x.tokenPath); err != nil {
-		t.Fatal(err)
-	}
-	missing := x.start(x.env("t1vp", nil), "orch-no-token")
-	if !strings.Contains(missing, "satelle hub token add orchestrator") || !strings.Contains(missing, x.tokenPath) {
-		t.Fatalf("AC1: with no token on the host the brief does not name the owner's act:\n%s", missing)
-	}
-	if _, ok := x.exports("t1vp")[TokenFileEnv]; ok {
-		t.Fatal("AC1: a missing token file was exported")
+	if x.wroteEnvFile("t1vr") {
+		t.Fatal("AC1: a launched session was given a shell script")
 	}
 }
 
@@ -255,21 +225,17 @@ func TestAC2AHerdrSubAgentHasTheSamePrincipalAndAllowList(t *testing.T) {
 	x := newHerdrFactory(t)
 	orch := x.env("t1vm", nil)
 	parent := x.start(orch, "orch-1")
-	inherited := x.exports("t1vm")
 	for _, sub := range []struct {
 		terminal string
 		env      map[string]string
-	}{{"t1w2", nil}, {"t1w3", inherited}} {
+	}{{"t1w2", nil}, {"t1w3", declaredRole}} {
 		env := x.env(sub.terminal, sub.env)
 		child := x.start(env, "sub-"+sub.terminal)
 		if !slices.Equal(allowedLine(t, child), allowedLine(t, parent)) {
 			t.Fatalf("AC2: sub-agent %s's allow list differs:\n%v\n%v", sub.terminal, allowedLine(t, child), allowedLine(t, parent))
 		}
-		got := x.exports(sub.terminal)
-		for _, k := range []string{RoleEnv, PrincipalEnv, OrchestratorRevisionEnv, TokenFileEnv} {
-			if got[k] != inherited[k] {
-				t.Fatalf("AC2: sub-agent %s exports %s = %q, the orchestrator %q", sub.terminal, k, got[k], inherited[k])
-			}
+		if !strings.Contains(child, "authorised by bob") || x.wroteEnvFile(sub.terminal) {
+			t.Fatalf("AC2: sub-agent %s is not the orchestrator bob authorised, or was given a shell script:\n%s", sub.terminal, child)
 		}
 		for _, cmd := range []string{"satelle land cnd_1", "satelle story confirm sto_1", "hc exec --on omarchy-agents satelle status"} {
 			if d := x.decision(env, "sub-"+sub.terminal, cmd); d != "allow" {
@@ -396,8 +362,8 @@ func TestAC4APolicyApplyChangesTheNextOrchestratorSessionsAllowList(t *testing.T
 	if !strings.Contains(ctx, "satelle story confirm") {
 		t.Fatalf("AC4: the brief does not name story confirm for the owner once its least role is owner:\n%s", ctx)
 	}
-	if got := x.exports("t1w9")[OrchestratorRevisionEnv]; got != x.rev {
-		t.Fatalf("AC4: the next session names revision %s, not the applied %s", got, x.rev)
+	if !strings.Contains(ctx, "allow list of applied revision "+x.rev[:12]) {
+		t.Fatalf("AC4: the next session does not name the applied revision %s:\n%s", x.rev, ctx)
 	}
 }
 
@@ -465,17 +431,14 @@ func TestAC1TheHerdrPrincipalAndRoleComeFromThePolicyNotTheKernel(t *testing.T) 
 		"zed":          {Roles: []string{factory.OrchestratorRole}},
 		"bob":          {Person: true, Roles: []string{factory.OrchestratorRole}},
 	}}
-	if got := OrchestratorPrincipal(s, "", ""); got != "aaa" {
+	if got := PeerTerminal(s, ""); got != "aaa" {
 		t.Fatalf("AC1: with no policy principal the kernel chose %q, not the first orchestrator agent", got)
 	}
-	if got := OrchestratorPrincipal(s, "", "zed"); got != "zed" {
+	if got := PeerTerminal(s, "zed"); got != "zed" {
 		t.Fatalf("AC1: [orchestrator] principal zed gave %q", got)
 	}
-	if got := OrchestratorPrincipal(s, "orchestrator", "zed"); got != "orchestrator" {
-		t.Fatalf("AC1: %s gave %q over the policy", PrincipalEnv, got)
-	}
-	if got := OrchestratorPrincipal(s, "bob", "nobody"); got != "aaa" {
-		t.Fatalf("AC1: a person or undeclared principal was chosen: %q", got)
+	if got := PeerTerminal(s, "nobody"); got != "aaa" {
+		t.Fatalf("AC1: an undeclared principal was chosen: %q", got)
 	}
 
 	x := newHerdrFactory(t)
@@ -486,7 +449,7 @@ func TestAC1TheHerdrPrincipalAndRoleComeFromThePolicyNotTheKernel(t *testing.T) 
 		files["satelle.toml"] = append(files["satelle.toml"], []byte("\n[orchestrator]\nprincipal = \"orchestrator\"\nrole = \"It routes this factory's work.\"\n")...)
 	})
 	ctx := x.start(x.env("t1vn", nil), "orch-2")
-	if !strings.Contains(ctx, "\nIt routes this factory's work.\n") || !strings.Contains(ctx, "agent principal orchestrator") {
+	if !strings.Contains(ctx, "\nIt routes this factory's work.\n") || !strings.Contains(ctx, "herdr terminal named orchestrator") {
 		t.Fatalf("AC1: [orchestrator] role and principal are not in the brief:\n%s", ctx)
 	}
 }

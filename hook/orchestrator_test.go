@@ -80,17 +80,16 @@ func readSettingsFile(t *testing.T, path string) settingsFile {
 func TestAC10OrchestratorSessionStartContextNamesTheRoleHarnessAndRevision(t *testing.T) {
 	r := newRepo(t)
 	r.apply()
-	r.env.Orchestrator = OrchestratorSession{Harness: "claude", Revision: r.rev}
+	r.signIn("bob")
 	text := context(t, r.run("SessionStart", "orch", map[string]any{"source": "startup"}), "SessionStart")
-	for _, want := range []string{"This session is the factory's orchestrator", "harness claude", "applied revision " + r.rev[:12],
-		"never performs a station's work itself"} {
+	for _, want := range []string{"This session is an orchestrator of the factory, authorised by bob", "on harness claude", "applied revision " + r.rev[:12]} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("SessionStart context lacks %q:\n%s", want, text)
 		}
 	}
-	r.env.Orchestrator = OrchestratorSession{}
-	if text := context(t, r.run("SessionStart", "worker", map[string]any{"source": "startup"}), "SessionStart"); strings.Contains(text, "orchestrator") {
-		t.Fatalf("a session not started as the orchestrator is told it is:\n%s", text)
+	r.signIn("")
+	if text := context(t, r.run("SessionStart", "worker", map[string]any{"source": "startup"}), "SessionStart"); strings.Contains(text, "is an orchestrator") || strings.Contains(text, "authorised by") {
+		t.Fatalf("with no person signed in a session is told it is an orchestrator:\n%s", text)
 	}
 }
 

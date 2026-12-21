@@ -57,9 +57,6 @@ func guardedLedger(dir, actor string) (*replica.Store, string, error) {
 	if interactiveSession() {
 		g, self, err := interactiveOrchestrator(f, s, dir, marker, time.Now())
 		if err != nil {
-			if _, declared := sessionPrincipal(s, marker, "", "", "", time.Now().UnixMilli()); declared != nil {
-				err = fmt.Errorf("%w; %w", err, declared)
-			}
 			return nil, "", refused(err)
 		}
 		return g, self, actingAs(actor, self)

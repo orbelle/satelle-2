@@ -2,9 +2,9 @@ package hook
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,28 +18,24 @@ import (
 const (
 	HerdrTerminalEnv = "HC_TERMINAL_ID"
 	ClaudeEnvFileEnv = "CLAUDE_ENV_FILE"
-	PrincipalEnv     = "SATELLE_PRINCIPAL"
-	TokenFileEnv     = "SATELLE_TOKEN_FILE"
 )
 
-type Herdr struct {
-	Terminal, Principal, Revision string
-	Role                          string
-	Joined                        bool
-	TokenFile, TokenMissing       string
-	Allow, Person, Hosts          []string
-	Guards                        []kernel.Guard
+var HeadlessEnvs = []string{"SATELLE_ITEM", "SATELLE_EPOCH", "SATELLE_AGENT", "SATELLE_RECOVERY", "SATELLE_ORCHESTRATOR"}
+
+type SignedInOrchestrator struct {
+	Person, Principal, Terminal, Peer, Revision string
+	Role                                        string
+	Allow, PersonCommands, Hosts                []string
+	Guards                                      []kernel.Guard
 }
 
-func OrchestratorPrincipal(s *factory.State, declared, policy string) string {
+func PeerTerminal(s *factory.State, policy string) string {
 	holds := func(name string) bool {
 		p, ok := s.Authority[name]
 		return ok && !p.Person && slices.Contains(p.Roles, factory.OrchestratorRole)
 	}
-	for _, name := range []string{declared, policy} {
-		if name != "" && holds(name) {
-			return name
-		}
+	if policy != "" && holds(policy) {
+		return policy
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Authority)) {
 		if holds(name) {
@@ -47,10 +43,6 @@ func OrchestratorPrincipal(s *factory.State, declared, policy string) string {
 		}
 	}
 	return ""
-}
-
-func OrchestratorTokenPath(runtime, principal string) string {
-	return filepath.Join(runtime, "credentials", "principal-"+principal)
 }
 
 func OrchestratorAllowList(p *policy.Policy, hosts []string, self, principal string) []string {
@@ -69,55 +61,18 @@ func OrchestratorAllowList(p *policy.Policy, hosts []string, self, principal str
 	return out
 }
 
-func (z Herdr) exports() [][2]string {
-	vars := [][2]string{{RoleEnv, OrchestratorRole}, {PrincipalEnv, z.Principal}, {OrchestratorRevisionEnv, z.Revision}}
-	if z.TokenFile != "" {
-		vars = append(vars, [2]string{TokenFileEnv, z.TokenFile})
-	}
-	return vars
-}
-
-func (z Herdr) Exports() string {
-	var b strings.Builder
-	for _, v := range z.exports() {
-		fmt.Fprintf(&b, "export %s=%s\n", v[0], shellQuote(v[1]))
-	}
-	return b.String()
-}
-
-func (z Herdr) Prefix() string {
-	var words []string
-	for _, v := range z.exports() {
-		words = append(words, v[0]+"="+shellQuote(v[1]))
-	}
-	return strings.Join(words, " ")
-}
-
-func (z Herdr) withoutPrefix(words []string) []string {
-	vars := z.exports()
-	if len(words) < len(vars) {
-		return words
-	}
-	for i, v := range vars {
-		if words[i] != v[0]+"="+v[1] {
-			return words
-		}
-	}
-	return words[len(vars):]
-}
-
-func (z Herdr) conditionEnv(name, value string) bool {
+func (z SignedInOrchestrator) conditionEnv(name, value string) bool {
 	if value == "" || strings.Trim(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.") != "" {
 		return false
 	}
 	return slices.ContainsFunc(z.Guards, func(g kernel.Guard) bool { return slices.Contains(g.With, name+"=") })
 }
 
-func (z Herdr) Allows(command string) bool {
+func (z SignedInOrchestrator) Allows(command string) bool {
 	return z.allows(command, true)
 }
 
-func (z Herdr) allows(command string, outer bool) bool {
+func (z SignedInOrchestrator) allows(command string, outer bool) bool {
 	if !kernel.SimpleCommand(command) || kernel.NeverDenies(strings.Join(strings.Fields(command), " ")) != "" {
 		return false
 	}
@@ -125,7 +80,7 @@ func (z Herdr) allows(command string, outer bool) bool {
 	if !ok {
 		return false
 	}
-	inv := kernel.ParseInvocation(z.withoutPrefix(words))
+	inv := kernel.ParseInvocation(words)
 	if len(inv.Argv) == 0 {
 		return false
 	}
@@ -168,85 +123,92 @@ func envWords(env map[string]string) []string {
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-func (z Herdr) Brief(envFile bool) string {
+func (z SignedInOrchestrator) Brief() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "This session is the factory's orchestrator, started in herdr terminal %s in the control checkout with no satelle orchestrate: it acts as agent principal %s with the allow list of applied revision %s, and every herdr sub-agent it starts in this checkout starts the same way.\n", z.Terminal, z.Principal, short(z.Revision))
+	fmt.Fprintf(&b, "This session is an orchestrator of the factory, authorised by %s, who is signed in on this machine with role %s: it is an interactive session outside every item lease, and no environment variable, launcher or settings file makes it one. ", z.Person, strings.Join(factory.OrchestratorSignInRoles, " or "))
+	fmt.Fprintf(&b, "At its first guarded command the hub opens its orchestrator session %s on %s's sign-in and issues it its own session credential, which every later command carries; it needs no orchestrator token, and it never acts as %s.\n", z.Principal, z.Person, z.Person)
+	if z.Terminal == "" {
+		return b.String()
+	}
+	fmt.Fprintf(&b, "It runs in herdr terminal %s in the control checkout with the allow list of applied revision %s, and every herdr sub-agent it starts in this checkout is an orchestrator the same way.\n", z.Terminal, short(z.Revision))
 	if z.Role != "" {
 		fmt.Fprintf(&b, "%s\n", strings.TrimSpace(z.Role))
 	}
-	switch {
-	case !z.Joined:
-		b.WriteString("This factory's ledger is local to this host, so its commands need no hub token.\n")
-	case z.TokenFile != "":
-		fmt.Fprintf(&b, "Its commands reach the hub with principal %s's token file %s (%s).\n", z.Principal, z.TokenFile, TokenFileEnv)
-	case z.TokenMissing != "":
-		fmt.Fprintf(&b, "No token of principal %s is on this host, so the hub refuses its commands as another principal's: name for the owner to run satelle hub token add %s and save the bearer it prints to %s (mode 0600).\n", z.Principal, z.Principal, z.TokenMissing)
-	default:
-		fmt.Fprintf(&b, "This checkout's own hub credential is principal %s's.\n", z.Principal)
-	}
-	if !envFile {
-		fmt.Fprintf(&b, "Claude Code gave this session no %s, so its shell does not carry the orchestrator's environment: prefix each satelle command with %s, exactly, and the allow list below holds the command with that prefix too.\n", ClaudeEnvFileEnv, z.Prefix())
-	}
-	if len(z.Hosts) > 0 {
-		fmt.Fprintf(&b, "On the joined hosts (%s), hc send reaches only the herdr terminal named %s, that host's orchestrator (started there with hc run --name %s), and hc exec --on HOST runs only a command this allow list holds itself, never a person's command or another hc.\n", strings.Join(z.Hosts, ", "), z.Principal, z.Principal)
+	if len(z.Hosts) > 0 && z.Peer != "" {
+		fmt.Fprintf(&b, "On the joined hosts (%s), hc send reaches only the herdr terminal named %s, that host's orchestrator (started there with hc run --name %s), and hc exec --on HOST runs only a command this allow list holds itself, never a person's command or another hc.\n", strings.Join(z.Hosts, ", "), z.Peer, z.Peer)
+	} else if len(z.Hosts) > 0 {
+		fmt.Fprintf(&b, "On the joined hosts (%s), hc exec --on HOST runs only a command this allow list holds itself, never a person's command or another hc.\n", strings.Join(z.Hosts, ", "))
 	}
 	fmt.Fprintf(&b, "Allowed without asking: %s.\n", strings.Join(z.Allow, ", "))
-	fmt.Fprintf(&b, "Commands whose least role is a person, which this session never runs and names for the owner to run with their arguments: %s.\n", strings.Join(z.Person, ", "))
+	fmt.Fprintf(&b, "Commands whose least role is a person, which this session never runs and names for the owner to run with their arguments: %s.\n", strings.Join(z.PersonCommands, ", "))
 	return b.String()
 }
 
-func (h *handler) herdr(pol applied, state *factory.State) (Herdr, bool) {
-	if h.herdrDone {
-		return h.herdrSession, h.herdrSession.Principal != ""
+func (h *handler) leased() bool {
+	if h.Item != "" || h.Member != "" || h.Launch.Item != "" {
+		return true
 	}
-	h.herdrDone = true
-	if h.Getenv == nil || pol.p == nil || state == nil {
-		return Herdr{}, false
+	if h.Getenv == nil {
+		return false
 	}
-	term := h.Getenv(HerdrTerminalEnv)
-	if term == "" || h.Item != "" || h.Member != "" || h.Launch.Item != "" || h.Getenv("SATELLE_ITEM") != "" {
-		return Herdr{}, false
-	}
-	if filepath.Clean(h.Root) != filepath.Clean(h.control()) {
-		return Herdr{}, false
-	}
-	if _, _, ok := worktree.ReadPointer(h.Root); ok {
-		return Herdr{}, false
-	}
-	principal := OrchestratorPrincipal(state, h.Getenv(PrincipalEnv), pol.p.Orchestrator.Principal)
-	if principal == "" {
-		return Herdr{}, false
-	}
-	hosts := slices.Collect(maps.Keys(state.Drivers))
-	z := Herdr{Terminal: term, Principal: principal, Revision: pol.rev, Role: pol.p.Orchestrator.Role, Joined: h.f.Local == nil,
-		Person: pol.p.PersonCommands(), Guards: pol.p.Guards(), Hosts: kernel.JoinedHosts(hosts, h.Host)}
-	if z.Joined && h.f.Principal != principal {
-		path := OrchestratorTokenPath(h.runtime(), principal)
-		if _, err := os.Stat(path); err == nil {
-			z.TokenFile = path
-		} else {
-			z.TokenMissing = path
-		}
-	}
-	z.Allow = OrchestratorAllowList(pol.p, hosts, h.Host, principal)
-	h.herdrSession = z
-	return z, true
+	return slices.ContainsFunc(HeadlessEnvs, func(k string) bool { return h.Getenv(k) != "" })
 }
 
-func (h *handler) exportHerdr(z Herdr) error {
-	path := h.Getenv(ClaudeEnvFileEnv)
-	if path == "" {
-		return nil
+func (h *handler) signedIn() (string, error) {
+	if h.f.Local == nil {
+		return h.f.Principal, nil
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
+	if h.SignedIn == nil {
+		return "", errors.New("no person is mapped to this machine's user")
 	}
-	_, err = f.WriteString(z.Exports())
-	if cerr := f.Close(); err == nil {
-		err = cerr
+	return h.SignedIn(h.f)
+}
+
+func (h *handler) orchestrator(pol applied, state *factory.State) (SignedInOrchestrator, bool) {
+	if h.orchestratorDone {
+		return h.orchestratorSession, h.orchestratorSession.Person != ""
 	}
-	return err
+	h.orchestratorDone = true
+	if h.leased() {
+		return SignedInOrchestrator{}, false
+	}
+	if state == nil {
+		h.orchestratorSkipped = "the factory state could not be read, so no sign-in was checked"
+		return SignedInOrchestrator{}, false
+	}
+	if filepath.Clean(h.Root) != filepath.Clean(h.control()) {
+		h.orchestratorSkipped = "this checkout is not the control checkout " + h.control() + ", where an orchestrator session starts"
+		return SignedInOrchestrator{}, false
+	}
+	if _, _, ok := worktree.ReadPointer(h.Root); ok {
+		h.orchestratorSkipped = "this checkout is a story worktree, and an orchestrator session starts in the control checkout"
+		return SignedInOrchestrator{}, false
+	}
+	person, err := h.signedIn()
+	switch {
+	case err != nil:
+		h.signInMissing = err.Error()
+	case person == "":
+		h.signInMissing = "no person is signed in"
+	case !state.PersonSignIn(person):
+		h.signInMissing = person + " is signed in with neither role"
+	}
+	if h.signInMissing != "" {
+		return SignedInOrchestrator{}, false
+	}
+	z := SignedInOrchestrator{Person: person, Principal: factory.OrchestratorPrincipal(person, h.Host, h.in.SessionID), Revision: pol.rev}
+	if h.Getenv != nil {
+		z.Terminal = h.Getenv(HerdrTerminalEnv)
+	}
+	if z.Terminal != "" && pol.p != nil {
+		hosts := slices.Collect(maps.Keys(state.Drivers))
+		z.Role, z.PersonCommands, z.Guards = pol.p.Orchestrator.Role, pol.p.PersonCommands(), pol.p.Guards()
+		z.Hosts = kernel.JoinedHosts(hosts, h.Host)
+		z.Peer = PeerTerminal(state, pol.p.Orchestrator.Principal)
+		z.Allow = OrchestratorAllowList(pol.p, hosts, h.Host, z.Peer)
+	}
+	h.orchestratorSession = z
+	return z, true
 }
 
 func (h *handler) herdrAllow() ([]byte, error) {
@@ -262,11 +224,11 @@ func (h *handler) herdrAllow() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	z, ok := h.herdr(pol, state)
-	if !ok || !z.Allows(ti.Command) {
+	z, ok := h.orchestrator(pol, state)
+	if !ok || z.Terminal == "" || !z.Allows(ti.Command) {
 		return nil, nil
 	}
-	return Allow(fmt.Sprintf("Satelle: on the orchestrator allow list of applied revision %s for principal %s", short(z.Revision), z.Principal)), nil
+	return Allow(fmt.Sprintf("Satelle: on the orchestrator allow list of applied revision %s for the orchestrator authorised by %s", short(z.Revision), z.Person)), nil
 }
 
 func Allow(reason string) []byte {

@@ -100,16 +100,15 @@ func hookCommand(args []string) (err error) {
 		Applied: func() (string, error) { return appliedRevision(control) },
 		// The mode is the applied policy's [hooks.claude] mode (SPEC 10.1),
 		// read by the handler; nothing here can turn a failure into a refusal.
-		Launch:       launchIdentity(),
-		Probe:        os.Getenv(agentcheck.ProbeEnv),
-		Principal:    os.Getenv(principalEnv),
-		Member:       member,
-		Item:         item,
-		Orchestrator: orchestratorSession(),
-		Getenv:       os.Getenv,
-		Binary:       hookExecutable(),
-		Version:      Version,
-		Harness:      args[0],
+		Launch:   launchIdentity(),
+		Probe:    os.Getenv(agentcheck.ProbeEnv),
+		Member:   member,
+		Item:     item,
+		SignedIn: signedInPerson,
+		Getenv:   os.Getenv,
+		Binary:   hookExecutable(),
+		Version:  Version,
+		Harness:  args[0],
 	}, event, stdin)
 	if herr != nil {
 		hook.AppendGap(runtime, event, herr)
@@ -534,13 +533,6 @@ func regenerateHarness(root string, w io.Writer) {
 	}
 	fmt.Fprintf(w, "regenerated the claude harness rules from %s\n", rev)
 	reportDirty(w, root, before)
-}
-
-func orchestratorSession() hook.OrchestratorSession {
-	if os.Getenv(hook.RoleEnv) != hook.OrchestratorRole {
-		return hook.OrchestratorSession{}
-	}
-	return hook.OrchestratorSession{Harness: "claude", Revision: os.Getenv(hook.OrchestratorRevisionEnv)}
 }
 
 // launchIdentity is the item and epoch satelle open launched this process

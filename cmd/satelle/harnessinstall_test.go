@@ -59,7 +59,6 @@ func newOrchFactory(t *testing.T, agents string) *orchFactory {
 	}
 	t.Setenv("PATH", f.bin)
 	t.Setenv("FAKE_OUT", filepath.Join(testutil.TempDir(t), "claude.out"))
-	t.Setenv(hook.RoleEnv, "")
 	t.Chdir(repo)
 	return f
 }

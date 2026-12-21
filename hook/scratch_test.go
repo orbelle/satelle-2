@@ -10,12 +10,13 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 func (r *repo) orchestrator() string {
 	r.t.Helper()
 	r.apply()
-	r.env.Orchestrator = OrchestratorSession{Harness: "claude", Revision: r.rev}
+	r.signIn("bob")
 	return ScratchDir(filepath.Join(r.project, "runtime"), "orc1")
 }
 
@@ -41,7 +42,11 @@ func TestScratchAC1AnOrchestratorSessionStartMakesItsScratchDirectoryNamesItInTh
 	if !strings.Contains(text, "scratch directory is "+scratch) {
 		t.Fatalf("AC1: the context does not name the scratch path %s:\n%s", scratch, text)
 	}
-	h := &handler{Env: r.env, in: Input{SessionID: "orc1"}}
+	store, err := replica.Open(filepath.Join(r.project, "runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &handler{Env: r.env, in: Input{SessionID: "orc1"}, f: store}
 	b, err := h.boundary()
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +55,7 @@ func TestScratchAC1AnOrchestratorSessionStartMakesItsScratchDirectoryNamesItInTh
 		t.Fatalf("AC1: the boundary's scratch is %q, want %q", b.Scratch, scratch)
 	}
 
-	r.env.Orchestrator = OrchestratorSession{}
+	r.signIn("")
 	text = context(t, r.run("SessionStart", "worker", map[string]any{"source": "startup"}), "SessionStart")
 	if _, err := os.Stat(ScratchDir(filepath.Join(r.project, "runtime"), "worker")); !os.IsNotExist(err) {
 		t.Fatalf("AC1: a session that is not the orchestrator got a scratch directory: %v", err)

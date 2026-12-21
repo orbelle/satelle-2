@@ -16,9 +16,11 @@ import (
 
 const orchestratorEnv = "SATELLE_ORCHESTRATOR"
 
+const signInRepair = "repair: such a person signs in on this machine (satelle login HUB on a joined checkout; on a local ledger, the OS user mapped to them)"
+
 var harnessSessionEnvs = []string{"CLAUDE_CODE_SESSION_ID", "GEMINI_SESSION_ID", "GROK_SESSION_ID", "SATELLE_SESSION"}
 
-var stationEnvs = []string{"SATELLE_ITEM", "SATELLE_EPOCH", "SATELLE_AGENT", "SATELLE_RECOVERY", principalEnv}
+var stationEnvs = []string{"SATELLE_ITEM", "SATELLE_EPOCH", "SATELLE_AGENT", "SATELLE_RECOVERY"}
 
 func interactiveSession() bool {
 	for _, k := range stationEnvs {
@@ -72,10 +74,10 @@ func allocatedOrchestrator(f *replica.Store, s *factory.State, now int64) (strin
 func interactiveOrchestrator(f *replica.Store, s *factory.State, dir, marker string, now time.Time) (*replica.Store, string, error) {
 	person, err := signedInPerson(f)
 	if err != nil {
-		return nil, "", fmt.Errorf("this interactive agent session (%s is set) runs as an orchestrator only where a person is signed in: %w", marker, err)
+		return nil, "", fmt.Errorf("this interactive agent session (%s is set) runs as an orchestrator only where a person with role %s is signed in, and none is (%w); it never acts as the host's person: %s", marker, strings.Join(factory.OrchestratorSignInRoles, " or "), err, signInRepair)
 	}
 	if !s.PersonSignIn(person) {
-		return nil, "", fmt.Errorf("this interactive agent session (%s is set) runs as an orchestrator only where a person with role %s is signed in, and %q is not one; it never acts as the person: sign in as such a person (satelle login), or run a station's command under its lease", marker, strings.Join(factory.OrchestratorSignInRoles, " or "), person)
+		return nil, "", fmt.Errorf("this interactive agent session (%s is set) runs as an orchestrator only where a person with role %s is signed in, and %q is not one; it never acts as the person: %s, or run a station's command under its lease", marker, strings.Join(factory.OrchestratorSignInRoles, " or "), person, signInRepair)
 	}
 	host, session := orchestratorHost(), harnessSession(marker)
 	principal := factory.OrchestratorPrincipal(person, host, session)

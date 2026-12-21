@@ -61,6 +61,7 @@ func doctorCommand(args []string, g globals) error {
 		return err
 	}
 	doctorHookBinary(os.Stdout, repo)
+	doctorSatelleBin(os.Stdout, repo)
 	opts := installOptions(repo)
 	s, err := replica.Snapshot(dir)
 	if err != nil {

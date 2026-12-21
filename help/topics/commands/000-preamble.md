@@ -10,9 +10,10 @@ Every command, grouped; global flags go before the command.
     satelle login URL saved (-actor picks one of several). An agent session (SATELLE_PRINCIPAL,
     SATELLE_AGENT, CLAUDECODE, GEMINI_CLI, GROK_SESSION_ID or AI_AGENT set) runs a guarded command, ask, fault, classify or
     open as its own agent principal, never as the OS user's person: the holder of the live lease that
-    SATELLE_ITEM and SATELLE_EPOCH name, else SATELLE_PRINCIPAL. A stale or absent lease, no principal, a
-    person, or -actor naming anyone else is refused with the repair (the owner adds the agent, role
-    orchestrator). SATELLE_ITEM without SATELLE_EPOCH names an item, not a lease. answer, hub seed,
+    SATELLE_ITEM and SATELLE_EPOCH name (under a launch with no epoch, SATELLE_PRINCIPAL). Outside every item lease it is an orchestrator session the hub
+    issues on the sign-in of a person with role operator or owner, whatever SATELLE_PRINCIPAL or
+    SATELLE_ROLE says; with no such person signed in it is refused, naming satelle login. A stale lease,
+    a person, or -actor naming anyone else is refused with the repair. SATELLE_ITEM without SATELLE_EPOCH names an item, not a lease. answer, hub seed,
     hub init, hub grants, hub invite, hub members and pull --reset are a person's acts, refused in an agent session.
     satelle --hub URL [--token-file PATH] status   satelle status [--json|--raw] --hub URL [--token-file PATH]
     satelle --hub URL [--token-file PATH] tui      satelle tui [--once] [--json] --hub URL [--token-file PATH]
