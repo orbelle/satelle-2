@@ -131,14 +131,18 @@ func (l *syncedLog) String() string {
 type countedSweeps struct {
 	sweeps chan time.Time
 	next   atomic.Int64
+	count  atomic.Int64
+	asked  atomic.Int64
 }
 
 func (c *countedSweeps) Sweep(context.Context) error {
+	c.count.Add(1)
 	c.sweeps <- time.Now()
 	return nil
 }
 
 func (c *countedSweeps) Next() time.Time {
+	defer c.asked.Add(1)
 	if n := c.next.Swap(0); n != 0 {
 		return time.UnixMilli(n)
 	}
@@ -153,6 +157,16 @@ func (c *countedSweeps) swept(t *testing.T, why string) time.Time {
 	case <-time.After(followCeiling):
 		t.Fatalf("AC1: no sweep %s", why)
 		return time.Time{}
+	}
+}
+
+func (c *countedSweeps) settled(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(followCeiling); c.asked.Load() < c.count.Load(); {
+		if time.Now().After(deadline) {
+			t.Fatalf("AC1: serve did not ask for its next deadline after sweep %d", c.count.Load())
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -184,6 +198,7 @@ func TestAC1JoinedServeSweepsOnHeadMovesAndDeadlinesNeverOnATimer(t *testing.T) 
 		t.Fatal(err)
 	}
 	sw.swept(t, "after the head moved")
+	sw.settled(t)
 	x.awaitPolls(t, 1)
 	due := time.Now().Add(1500 * time.Millisecond)
 	sw.next.Store(due.UnixMilli())

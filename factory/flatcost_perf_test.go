@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -66,14 +68,6 @@ func sealInputs(t *testing.T, f *Factory) (Manifest, []byte) {
 	return s.Manifest, headerJSON(s)
 }
 
-func sealHashedBytes(m Manifest, header []byte) int {
-	n := len("seal 2\nsha256:head\n") + len(header) + 1
-	for id, e := range m {
-		n += len(id) + len(e.Item) + len(e.Stub) + 3
-	}
-	return n
-}
-
 func bestOf(rounds, n int, fn func()) time.Duration {
 	best := time.Duration(math.MaxInt64)
 	for range rounds {
@@ -83,18 +77,19 @@ func bestOf(rounds, n int, fn func()) time.Duration {
 }
 
 func sealHashCost(m Manifest, header []byte, n int) time.Duration {
-	_, ids := sealSorted("sha256:head", header, m, nil)
-	return bestOf(3, n, func() { sealSorted("sha256:head", header, m, ids) })
+	tree := newSealTree(m)
+	id := slices.Sorted(maps.Keys(m))[len(m)/2]
+	return bestOf(3, n, func() {
+		tree.update(m, []string{id})
+		tree.seal("sha256:head", header)
+	})
 }
 
-func TestSealManifestHashCostsAboutHashingItsBytesAndGrowsLinearly(t *testing.T) {
+func TestSealOfOneChangedItemCostsTheSameAt1000And10000Items(t *testing.T) {
 	f, _ := flatLedger(t, 1_000)
 	_, header := sealInputs(t, f)
 	small, large := syntheticManifest(1_000), syntheticManifest(10_000)
-	buf := make([]byte, sealHashedBytes(large, header))
-	bare := bestOf(3, 10, func() { sha256.Sum256(buf) })
-	smallCost, largeCost := sealHashCost(small, header, 100), sealHashCost(large, header, 10)
-	t.Logf("sha256 over the %d bytes seal 2 hashes at 10,000 items: %v", len(buf), bare)
-	perf.ReportDuration(t, "seal-manifest-hash-at-1000-items", smallCost, 2.5, 100*time.Microsecond)
-	perf.ReportDuration(t, "seal-manifest-hash-at-10000-items", largeCost, 2.5, time.Millisecond)
+	smallCost, largeCost := sealHashCost(small, header, 1000), sealHashCost(large, header, 1000)
+	perf.ReportDuration(t, "seal-one-item-at-1000-items", smallCost, 2.5, 20*time.Microsecond)
+	perf.ReportDuration(t, "seal-one-item-at-10000-items", largeCost, 2.5, 20*time.Microsecond)
 }

@@ -314,7 +314,8 @@ func driverUpdate(ctx context.Context, bin string) (string, string, error) {
 	defer cancel()
 	var log strings.Builder
 	if err := installRelease(fetch, src, target, latest, &log); err != nil {
-		return Version, "", fmt.Errorf("updating to %s: %w", latest, err)
+		fmt.Print(log.String())
+		return Version, latest, fmt.Errorf("updating to %s: %w", latest, err)
 	}
 	fmt.Print(log.String())
 	return Version, latest, nil
