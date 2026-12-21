@@ -47,8 +47,12 @@ func TestAC4WithNoPersonSessionTheHubAllocatesTheOrchestratorRoleToAWorkerUntilA
 		t.Fatal(err)
 	}
 	joined.Timeout = time.Minute
+	joined.SetBatchEvery(time.Nanosecond)
 	limit := 2
 	if err := joined.ReportDriver("worker-a", factory.DriverClaim{Host: "host-a", Version: "v2.0.0", MaxParallel: &limit}); err != nil {
+		t.Fatal(err)
+	}
+	if err := joined.Sync(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	control := testutil.TempDir(t)

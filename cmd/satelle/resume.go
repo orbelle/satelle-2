@@ -16,7 +16,7 @@ import (
 func resumeCommand(args []string, g globals) error {
 	const use = "usage: satelle resume ITEM --why REASON [--return]"
 	if os.Getenv("SATELLE_ITEM") != "" {
-		return refused(errors.New("resume runs outside a lease (role orchestrator, or a person with role owner); SATELLE_ITEM is set, so this session works an item"))
+		return refused(errors.New("resume runs outside a lease (role orchestrator, or a person with role operator or owner); SATELLE_ITEM is set, so this session works an item"))
 	}
 	var item, why string
 	rework := false

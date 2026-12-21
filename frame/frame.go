@@ -495,6 +495,7 @@ type Candidate struct {
 	Obligation string `json:"obligation,omitempty"`
 	Reason     string `json:"reason,omitempty"`
 	HeldSince  string `json:"held_since,omitempty"`
+	Landed     string `json:"landed,omitempty"`
 }
 
 // Event is a recent story event, newest first. Include references, not the
@@ -883,7 +884,7 @@ func candidates(s *factory.State, now time.Time) []Candidate {
 	out := make([]Candidate, 0, len(items))
 	for _, it := range items {
 		c := Candidate{ID: it.ID, Member: it.Member, Workflow: it.Workflow, Station: it.Station, State: "queued",
-			Stories: append([]string{}, it.Train.Stories...), Base: it.Train.Base, Revision: it.Train.Revision}
+			Stories: append([]string{}, it.Train.Stories...), Base: it.Train.Base, Revision: it.Train.Revision, Landed: it.Train.Landed}
 		if flow, ok := s.Policy.Workflow(it.Workflow); ok {
 			c.Route = factory.Route(flow)
 			c.RouteCategories, c.FlowCategory = categories(flow, c.Route), flow.Category(it.Station)

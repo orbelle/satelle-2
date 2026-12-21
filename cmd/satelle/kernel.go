@@ -49,6 +49,7 @@ func kernelCommand(ctx context.Context, op string, args []string, g globals) (bo
 		"unpark":    func(args []string, g globals) error { return parkCommand("unpark", args, g) },
 		"return":    returnCommand,
 		"candidate": trainCandidateCommand,
+		"request":   requestCommand,
 		"resume":    resumeCommand,
 		"land":      func(args []string, g globals) error { return landCommand(ctx, args, g) },
 		"show":      showCommand, "constitution": constitutionCommand, "context": contextCommand, "lease": leaseCommand,
