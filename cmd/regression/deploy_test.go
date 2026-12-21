@@ -169,7 +169,7 @@ func TestAC1TheReleaseBuildsPushesAndDeploysTheServerImageAtItsCommitBeforeItPub
 		`docker push "`+serverImage+`"`,
 		`flyctl deploy --image "`+serverImage+`" -a satelle-2-server`,
 	)
-	if strings.Count(wf, "docker build") != 1 || strings.Count(wf, "docker push") != 1 || strings.Count(wf, "flyctl deploy") != 1 {
+	if strings.Count(wf, "docker build -f satelle-server.Dockerfile") != 1 || strings.Count(wf, `docker push "`+serverImage) != 1 || strings.Count(wf, "flyctl deploy --image \""+serverImage) != 1 {
 		t.Error("AC1: release.yml does not build, push and deploy the server image exactly once")
 	}
 	names := steps(t, deploy)

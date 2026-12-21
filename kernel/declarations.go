@@ -97,6 +97,7 @@ func (p Process) declarations() Diagnostics {
 	}
 	out = append(out, p.diagnoseFlow()...)
 	out = append(out, p.diagnoseKaizen()...)
+	out = append(out, p.diagnoseOwnedTwice()...)
 	if _, err := ParseWindow(p.Jidoka.Window); err != nil {
 		out = append(out, diagnostic(repoFile, "jidoka.window", err.Error(), "repeat faults have no window", "use a positive duration such as 14d"))
 	}
@@ -105,6 +106,7 @@ func (p Process) declarations() Diagnostics {
 		m := p.Members[name]
 		out = append(out, diagnoseMemberChecks(name, m)...)
 		out = append(out, diagnoseMemberNeeds(name, m)...)
+		out = append(out, diagnoseMemberOwns(name, m)...)
 		out = append(out, diagnoseMemberEnv(name, m)...)
 		if m.DefaultWorkflow == "" {
 			continue
