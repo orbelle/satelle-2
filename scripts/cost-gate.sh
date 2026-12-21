@@ -31,7 +31,7 @@ cd "$COST_ROOT/server"
 "$COST_BIN/server.test" -test.count=1 -test.timeout=20m -test.v -test.run "^(TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget|TestAC4TheBudgetFailsWithTwoPointTwoPointOneNinetyFoursPerRequestExpiryRead)\$" || failed="$failed server"
 cd "$COST_ROOT/server/ledgerpg"
 "$COST_BIN/ledgerpg.test" -test.count=1 -test.timeout=20m -test.v -test.run "^(TestAC2TheSameCommandsWriteTheSameBytesAt500And20000Items|TestAC4UnderOverloadNoCommandCommitsForAGoneClientAndTheHubRecovers)\$" || failed="$failed server/ledgerpg"
-"$COST_BIN/ledgerpg-perf.test" -test.count=1 -test.timeout=20m -test.v -test.run "^(TestAC2TheSameCommandsCostTheSameCPUAt500And20000Items|TestAC2TheSameCommandsWriteTheSameWALAt500And20000Items)\$" || failed="$failed server/ledgerpg(perf)"
+"$COST_BIN/ledgerpg-perf.test" -test.count=1 -test.timeout=20m -test.v -test.run "^(TestAC2TheSameCommandsCostTheSameCPUAt500And20000Items|TestAC2TheSameCommandsWriteTheSameWALAt500And20000Items|TestAC4ACommitOnTheFactoryProfileLedgerCostsAtMostFiveMillisecondsOfCPU)\$" || failed="$failed server/ledgerpg(perf)"
 cd "$COST_ROOT/factory"
 "$COST_BIN/factory-perf.test" -test.count=1 -test.timeout=20m -test.v -test.run "^(TestAC1TheSealOfAOneItemCommitCostsTheSameCPUAt800And20000Items)\$" || failed="$failed factory(perf)"
 if [ -n "$failed" ]; then

@@ -69,6 +69,7 @@ func TestAC3TheReleaseRunsTheCostTestsUnderACgroupOfSixPointTwoFivePercentOfOneC
 		"TestAC2TheSameCommandsWriteTheSameWALAt500And20000Items",
 		"TestAC4UnderOverloadNoCommandCommitsForAGoneClientAndTheHubRecovers",
 		"TestAC1TheSealOfAOneItemCommitCostsTheSameCPUAt800And20000Items",
+		"TestAC4ACommitOnTheFactoryProfileLedgerCostsAtMostFiveMillisecondsOfCPU",
 	} {
 		found := false
 		for _, n := range names {
