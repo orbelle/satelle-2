@@ -276,3 +276,16 @@ func TestServeOpensMetricsOnlyOnAPrivateAddressAC2(t *testing.T) {
 		t.Errorf("AC2: a wildcard metrics address: %v\n%s", err, out)
 	}
 }
+
+// ledger-rejoin takes its database from SATELLE_SERVER_DATABASE_URL and
+// refuses without it; its work is tested in server/ledgerpg.
+func TestLedgerRejoinNeedsTheDatabaseURL(t *testing.T) {
+	var out bytes.Buffer
+	err := run(context.Background(), []string{"ledger-rejoin"}, nil, func(string) string { return "" }, &out, &out)
+	if err == nil || !strings.Contains(err.Error(), "SATELLE_SERVER_DATABASE_URL") {
+		t.Fatalf("ledger-rejoin without a database URL: %v", err)
+	}
+	if err := run(context.Background(), []string{"ledger-rejoin", "extra"}, nil, func(string) string { return "" }, &out, &out); err == nil || !strings.HasPrefix(err.Error(), "usage:") {
+		t.Fatalf("ledger-rejoin with an argument: %v", err)
+	}
+}

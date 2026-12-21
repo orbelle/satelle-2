@@ -26,6 +26,7 @@ func TestMain(m *testing.M) {
 func withDatabase(u string, more ...func(*server.Config)) func(*server.Config) {
 	return func(c *server.Config) {
 		c.DatabaseURL = u
+		c.LedgerAudit = "1" // tests audit every commit
 		for _, f := range more {
 			f(c)
 		}

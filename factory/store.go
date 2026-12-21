@@ -496,6 +496,21 @@ func (f *Factory) Snapshot() (*State, error) {
 	return f.attach(s), err
 }
 
+// Viewed is the verified State at the head as this process's LedgerView
+// holds it, with the lease expiries overlaid: shared and read-only, it
+// costs a head probe while the head has not moved and, after it moved,
+// only what moved (a commit this process made is installed in the view
+// as it commits). For a reader that needs a few items and the header, not
+// a State of its own to change: Snapshot loads and verifies the whole
+// state.
+func (f *Factory) Viewed() (*State, error) {
+	s, err := View(f).Current()
+	if err != nil {
+		return nil, err
+	}
+	return withExpiries(f.ledger(), s)
+}
+
 func validateState(s *State) error {
 	if err := validateFold(s, s.Items); err != nil {
 		return err

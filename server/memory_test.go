@@ -58,6 +58,13 @@ var keptInMemory = map[string]string{
 	"mcp.Tool.InputSchema":          "a tool's declared schema, a constant",
 	"mcp.createArgs.Sections":       "one request's arguments, gone when it returns",
 	"mcp.createArgs.given":          "one request's arguments, gone when it returns",
+	"ledgerpg.Store.lastWrite":      "the bytes of state this process's last commit wrote, read by the cost gate's test and never read to decide",
+	"ledgerpg.Store.commits":        "this process's count of commits toward its next sampled whole-state audit; a new process starts the count again",
+	"ledgerpg.Store.mismatches":     "this process's count of commits its whole-state audit refused, reported as a metric and never read to decide",
+	"server.timedLedger.counted":    "the store's audit mismatches already added to the metric's counter, so each is counted once; never read to decide",
+	"metrics.Metrics.mismatches":    "this process's own count of commits the ledger's audit refused, reported by its metrics endpoint and never read to decide",
+	"ledgerpg.stateSizes.mu":        "the sizes of the header and item rows this process last loaded or wrote, for the state-bytes metric, replaced on the next load",
+	"ledgerpg.stateSizes.items":     "the sizes of the item rows this process last loaded or wrote, for the state-bytes metric, replaced on the next load",
 }
 
 func memoryKind(expr ast.Expr) bool {
