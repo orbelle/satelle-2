@@ -143,6 +143,16 @@ func TestAC1OrchestratorRunsTheFlowCommandsThroughTheCLI(t *testing.T) {
 			}
 			return resumeCommand([]string{ids[0], "--why", "the harness is fixed"}, g)
 		}},
+		{"retry", factory.OpRetry, func() error {
+			it, err := f.Claim("dev", factory.Claim{Item: ids[0]})
+			if err != nil {
+				return err
+			}
+			if _, err := f.Cannot("dev", ids[0], it.Lease.Epoch, "no Fly token"); err != nil {
+				return err
+			}
+			return retryCommand([]string{ids[0], "--why", "the Fly token is in the environment"}, g)
+		}},
 		{"story cancel", factory.OpStoryCancel, func() error {
 			return storyCancel([]string{ids[0], "--why", "superseded", "--superseded-by", ids[1]}, g)
 		}},
@@ -156,6 +166,12 @@ func TestAC1OrchestratorRunsTheFlowCommandsThroughTheCLI(t *testing.T) {
 	}
 	if err := resumeCommand([]string{ids[1]}, g); err == nil || !strings.Contains(err.Error(), "--why") {
 		t.Fatalf("resume without why: %v", err)
+	}
+	if err := retryCommand([]string{ids[1]}, g); err == nil || !strings.Contains(err.Error(), "--why") {
+		t.Fatalf("retry without why: %v", err)
+	}
+	if err := retryCommand([]string{ids[1], "--why", "the token is set"}, g); !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "no host returned "+ids[1]) {
+		t.Fatalf("retry of a story no host returned: %v", err)
 	}
 	if err := storyCancel([]string{ids[1], "--why", "not wanted"}, g); err != nil {
 		t.Fatalf("cancel without a successor: %v", err)

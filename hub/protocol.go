@@ -458,7 +458,7 @@ func (c Command) Apply(f factory.Factory, actor string) (r Result, err error) {
 
 var ErrMalformed = errors.New("malformed command")
 
-var settledByKernel = []string{"request.ask", "fault.record", factory.OpPresent, factory.OpReturn, factory.OpResume}
+var settledByKernel = []string{"request.ask", "fault.record", factory.OpPresent, factory.OpReturn, factory.OpResume, factory.OpRetry}
 
 func (c Command) namedTarget() string {
 	if !slices.Contains(settledByKernel, c.Op) {

@@ -11,6 +11,12 @@ const OpCannot = "lease.cannot"
 
 const MaxCannotReason = 2048
 
+const CannotWaitMarker = "returned it with satelle done --cannot"
+
+func (w *CheckWait) IsCannot() bool {
+	return w != nil && w.Gate == "" && len(w.WaitsFor) == 0 && strings.Contains(w.Cause, CannotWaitMarker)
+}
+
 type Cannot struct {
 	Station string `json:"station"`
 	Host    string `json:"host"`
