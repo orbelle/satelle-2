@@ -37,7 +37,7 @@ func (f *Factory) tokens() ([]Token, error) {
 }
 
 func (f *Factory) ListTokens(actor string) (tokens []Token, err error) {
-	err = f.locked(false, func() error {
+	list := func() error {
 		s, err := f.Snapshot()
 		if err != nil {
 			return err
@@ -52,8 +52,11 @@ func (f *Factory) ListTokens(actor string) (tokens []Token, err error) {
 		}
 		tokens, err = f.tokens()
 		return err
-	})
-	return
+	}
+	if f.Store != nil {
+		return tokens, list()
+	}
+	return tokens, f.locked(false, list)
 }
 
 func (f *Factory) ChangeToken(actor string, token Token, revoke bool) error {

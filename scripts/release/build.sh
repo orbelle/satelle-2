@@ -7,6 +7,7 @@ need_tool go "checking the tools" "$BOTH"
 need_tool docker "checking the tools" "$BOTH"
 need_tool sha256sum "checking the tools" "$BOTH"
 need_tool tar "checking the tools" "$BOTH"
+need_tool systemd-run "checking the tools" "$BOTH"
 git -C "$ROOT" cat-file -e "$COMMIT^{commit}" 2>/dev/null || refuse "checking the commit" "$BOTH" "$COMMIT is not a commit of $ROOT"
 git -C "$ROOT" rev-parse -q --verify "$MAIN^{commit}" >/dev/null || refuse "checking the commit" "$BOTH" "$MAIN is not a ref of $ROOT"
 git -C "$ROOT" merge-base --is-ancestor "$COMMIT" "$MAIN" || refuse "checking the commit" "$BOTH" "$COMMIT is not a commit of $MAIN"
@@ -21,6 +22,10 @@ SRC=$SCRATCH/src
 git -C "$ROOT" worktree add --quiet --detach "$SRC" "$COMMIT" >"$SCRATCH/log" 2>&1 ||
 	fail "checking out $COMMIT" "$BOTH" "$(last_line "$SCRATCH/log")"
 trap 'git -C "$ROOT" worktree remove --force "$SRC" >/dev/null 2>&1 || true; cleanup' EXIT
+
+say "running the cost gate at $COMMIT under 6.25% of one core"
+sh "$SRC/scripts/cost-gate.sh" >"$DIR/cost-gate.log" 2>&1 ||
+	fail "running the cost gate" "$SERVER_APP" "$(last_line "$DIR/cost-gate.log")"
 
 say "building the binaries and SHA256SUMS at $COMMIT"
 (cd "$SRC" && go run ./cmd/dist -release -main "$MAIN" -out "$DIR/assets") >"$DIR/tag" 2>"$DIR/dist.log" ||
