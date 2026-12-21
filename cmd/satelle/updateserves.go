@@ -30,6 +30,24 @@ func resolvedPath(p string) string {
 }
 
 func liveServes(here string) []liveServe {
+	controls, units := hostControlUnits(here)
+	var out []liveServe
+	for _, c := range controls {
+		r, err := driver.ReadRuntime(c)
+		if err != nil || !r.Alive() {
+			continue
+		}
+		out = append(out, liveServe{control: c, runtime: r, unit: units[c]})
+	}
+	return out
+}
+
+func hostControls(here string) []string {
+	controls, _ := hostControlUnits(here)
+	return controls
+}
+
+func hostControlUnits(here string) ([]string, map[string]*installedUnit) {
 	units := map[string]*installedUnit{}
 	var controls []string
 	add := func(c string) {
@@ -51,15 +69,7 @@ func liveServes(here string) []liveServe {
 		add(c)
 	}
 	slices.Sort(controls)
-	var out []liveServe
-	for _, c := range controls {
-		r, err := driver.ReadRuntime(c)
-		if err != nil || !r.Alive() {
-			continue
-		}
-		out = append(out, liveServe{control: c, runtime: r, unit: units[c]})
-	}
-	return out
+	return controls, units
 }
 
 func serveDirsRunning() []string {

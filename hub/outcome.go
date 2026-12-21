@@ -44,24 +44,10 @@ func refusalReason(status int, op, message string) string {
 	return op + " " + strconv.Itoa(status) + cause
 }
 
-func commandOutcome(status int, wrote, shed bool) string {
-	switch {
-	case shed:
-		return reqtrace.Shed
-	case status >= 500:
-		return reqtrace.Unavailable
-	case status >= 400:
-		return reqtrace.Refused
-	case wrote:
-		return reqtrace.Committed
-	}
-	return reqtrace.Noop
-}
-
 func recordOutcome(status int, op, message string, wrote, shed bool) {
-	outcome := commandOutcome(status, wrote, shed)
-	reqtrace.Outcome(outcome)
-	if outcome == reqtrace.Refused {
+	got := outcome(status, wrote, shed)
+	reqtrace.Outcome(got)
+	if got == reqtrace.Refused {
 		reqtrace.Refusal(refusalReason(status, op, message))
 	}
 }

@@ -43,7 +43,7 @@ func TestAC1StoryWaitsAtStartForOpenDependency(t *testing.T) {
 	main := raise(t, f, "bob", flowStory(t, "docs/stories/main.md", "main", "## Depends on\ndep.md"))
 	it := item(t, f, main)
 	s, _ := f.Snapshot()
-	if !s.AtDependencyStart(it) || it.Station != "backlog" {
+	if !s.DependencyGated(it) || it.Station != "backlog" {
 		t.Fatalf("main is not at its start station: %q", it.Station)
 	}
 	b := record(t, f, main)

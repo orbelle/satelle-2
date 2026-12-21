@@ -665,6 +665,20 @@ const (
 	ReadsHostRows   = "host-rows"
 )
 
+func outcome(status int, wrote, shed bool) string {
+	switch {
+	case shed:
+		return reqtrace.Shed
+	case status >= 500:
+		return reqtrace.Unavailable
+	case status >= 400:
+		return reqtrace.Refused
+	case wrote:
+		return reqtrace.Committed
+	}
+	return reqtrace.Noop
+}
+
 // shedFor is the Retry-After of a command the hub refused without running
 // it: shed from a line longer than its deadline, or dropped because its
 // request ended before it took the factory's lock.

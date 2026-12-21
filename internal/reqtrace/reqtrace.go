@@ -33,6 +33,7 @@ type Trace struct {
 	steps   map[Step]time.Duration
 	open    map[Step]int
 	outside time.Duration
+	name    string
 	outcome string
 	refusal string
 }
@@ -125,6 +126,14 @@ func goroutine() uint64 {
 	return id
 }
 
+func Name(name string) {
+	if t := current(); t != nil {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.name = name
+	}
+}
+
 func Outcome(outcome string) {
 	if t := current(); t != nil {
 		t.mu.Lock()
@@ -139,6 +148,12 @@ func Refusal(reason string) {
 		defer t.mu.Unlock()
 		t.refusal = reason
 	}
+}
+
+func (t *Trace) Named() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.name
 }
 
 func (t *Trace) Outcome() string {

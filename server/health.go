@@ -80,6 +80,9 @@ type Diagnostics struct {
 	Postgres PostgresDiagnostics              `json:"postgres"`
 	Blobs    Check                            `json:"blobs"`
 	Requests map[string][]metrics.RouteWindow `json:"requests"`
+	Usage    map[string]metrics.Usage         `json:"usage"`
+	Process  metrics.ProcessCPU               `json:"process"`
+	Heap     metrics.Heap                     `json:"heap"`
 	Summary  map[string]metrics.Summary       `json:"summary"`
 	Ledger   LedgerHead                       `json:"ledger"`
 }
@@ -197,7 +200,8 @@ func (h *health) Diagnostics(ctx context.Context) Diagnostics {
 		Uptime:   Uptime{MachineSeconds: machineUptime(), ProcessSeconds: time.Since(h.started).Seconds()},
 		Postgres: PostgresDiagnostics{Check: postgres.check}, Blobs: blobs.check,
 		Requests: map[string][]metrics.RouteWindow{"last_5m": h.metrics.Recent(5 * time.Minute), "last_60m": h.metrics.Recent(time.Hour)},
-		Summary:  h.summary()}
+		Usage:    map[string]metrics.Usage{"last_5m": h.metrics.Usage(5 * time.Minute), "last_60m": h.metrics.Usage(time.Hour)},
+		Process:  metrics.Process(), Heap: metrics.ReadHeap(), Summary: h.summary()}
 	if h.ledger != nil {
 		use := h.ledger.PoolUse()
 		out.Postgres.Pool = &use
@@ -261,7 +265,7 @@ func (h *health) serveDiagnostics(w http.ResponseWriter, r *http.Request) {
 
 func (h *health) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+HealthzPath, h.serveHealthz)
-	mux.Handle("GET "+DiagnosticsPath, h.metrics.Requests(http.HandlerFunc(h.serveDiagnostics)))
+	mux.HandleFunc("GET "+DiagnosticsPath, h.serveDiagnostics)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

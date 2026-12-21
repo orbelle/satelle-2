@@ -758,7 +758,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		if factory.TrainStation(flow, st) {
 			continue // the train's (train.go)
 		}
-		if s.AtDependencyStart(it) {
+		if s.DependencyGated(it) {
 			blocked := s.DependencyBlockOf(it.ID).Blocked()
 			if primary && (blocked || it.WaitsForDependencies()) {
 				d.dependencies(it)

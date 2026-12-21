@@ -222,6 +222,7 @@ func SessionContext(w io.Writer, p *policy.Policy) {
 		} else {
 			fmt.Fprintf(w, "  %s: Satelle's lines then the constitution, at session start and after compaction; no context limit declared ([hooks.%s] context_limit_bytes), and none is assumed\n", h, h)
 		}
+		fmt.Fprintf(w, "    orchestrator: its brief (role, scratch rule, allow, soft_deny, never-list) from the applied policy and the stories held or waiting from the ledger, after Satelle's lines, at session start and after compaction; above the limit the story list is cut first\n")
 		for _, m := range audiences {
 			who := "factory"
 			if m != "" {

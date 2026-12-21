@@ -21,7 +21,7 @@ func TestCommandOutcomeAC1(t *testing.T) {
 		{503, false, true, reqtrace.Shed},
 		{503, false, false, reqtrace.Unavailable},
 	} {
-		if got := commandOutcome(c.status, c.wrote, c.shed); got != c.want {
+		if got := outcome(c.status, c.wrote, c.shed); got != c.want {
 			t.Errorf("AC1: %d wrote=%v shed=%v is %s, want %s", c.status, c.wrote, c.shed, got, c.want)
 		}
 	}

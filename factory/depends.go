@@ -166,12 +166,38 @@ func (it *Item) WaitsForDependencies() bool {
 	return it != nil && it.CheckWait != nil && len(it.CheckWait.WaitsFor) > 0
 }
 
-func (s *State) AtDependencyStart(it *Item) bool {
-	if it == nil || it.Kind != StoryKind || it.Station == "" || it.Git != nil || it.Finished() != "" || s.Policy == nil {
+func (s *State) DependencyWait(it *Item) *CheckWait {
+	if it == nil {
+		return nil
+	}
+	recorded := it.CheckWait
+	if recorded != nil && len(recorded.WaitsFor) == 0 {
+		return recorded
+	}
+	if it.Hold != nil || !s.DependencyGated(it) {
+		return nil
+	}
+	b := s.DependencyBlockOf(it.ID)
+	if b.Cancelled != "" || len(b.WaitsFor) == 0 {
+		return nil
+	}
+	w := &CheckWait{Cause: DependencyWaitCause(b.WaitsFor), WaitsFor: slices.Clone(b.WaitsFor)}
+	if recorded != nil {
+		w.Since = recorded.Since
+	}
+	return w
+}
+
+func (s *State) DependencyGated(it *Item) bool {
+	if it == nil || it.Kind != StoryKind || it.Station == "" || it.Finished() != "" || s.Policy == nil {
 		return false
 	}
 	flow, ok := s.Policy.Workflow(it.Workflow)
-	return ok && flow.Start == it.Station
+	if !ok {
+		return false
+	}
+	st, declared := flow.Stations[it.Station]
+	return declared && !st.Terminal && !TrainStation(flow, st)
 }
 
 func (f *Factory) RecordDependencies(id string) (DependencyBlock, error) {
@@ -179,7 +205,7 @@ func (f *Factory) RecordDependencies(id string) (DependencyBlock, error) {
 	err := f.update(func(s *State) error {
 		out = DependencyBlock{}
 		it := s.Items[id]
-		if it == nil || !active(it) || it.Hold != nil || !s.AtDependencyStart(it) {
+		if it == nil || !active(it) || it.Hold != nil || !s.DependencyGated(it) {
 			return errUnchanged
 		}
 		out = s.DependencyBlockOf(id)

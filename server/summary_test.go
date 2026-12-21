@@ -72,8 +72,8 @@ func checkSummary(t *testing.T, where string, raw json.RawMessage, committed, re
 		if s.Commands[reqtrace.Committed] != committed || s.Commands[reqtrace.Refused] != refused || s.Refusals["unknown-op 409"] != refused || len(s.Refusals) != 1 {
 			t.Errorf("AC3: %s %s: commands %v, refusals %v", where, span, s.Commands, s.Refusals)
 		}
-		if m := summaryRoute(t, s, "POST /mcp"); m.Statuses["200"] != mcpCalls || m.Requests != mcpCalls {
-			t.Errorf("AC3: %s %s: POST /mcp %+v, want %d calls", where, span, m, mcpCalls)
+		if m := summaryRoute(t, s, "POST /mcp list_factories"); m.Statuses["200"] != mcpCalls || m.Requests != mcpCalls {
+			t.Errorf("AC3: %s %s: POST /mcp list_factories %+v, want %d calls", where, span, m, mcpCalls)
 		}
 		var cpu float64
 		for _, r := range s.Routes {

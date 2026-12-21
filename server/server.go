@@ -369,7 +369,7 @@ func New(cfg Config) (_ *Server, err error) {
 	mux := http.NewServeMux()
 	health := a.health(web.ServerName, build, cfg, logger)
 	health.routes(mux)
-	mux.Handle("GET "+InfoPath, srv.Metrics.Requests(serveInfo(web.ServerName, build)))
+	mux.Handle("GET "+InfoPath, serveInfo(web.ServerName, build))
 	mux.HandleFunc("/{$}", signIn.Home)
 	mux.HandleFunc(auth.SignInPath, signIn.SignInPage)
 	mux.HandleFunc(auth.SignOutPath, signIn.SignOut)
@@ -391,10 +391,10 @@ func New(cfg Config) (_ *Server, err error) {
 	mux.HandleFunc(auth.DevicePath, signIn.Device)
 	mux.HandleFunc(auth.InvitePath, signIn.Invite)
 	mux.HandleFunc(auth.InviteRedeemPath, signIn.RedeemInvitation)
-	mux.Handle(auth.MCPResourcePath, srv.Metrics.Requests(&mcp.Handler{Base: base, Origins: mcpOrigins, Version: build.Version,
-		Store: store, Reach: pages.reach, Tools: append(mcp.Tools(), mcp.Diagnostics(func(ctx context.Context) any { return health.Diagnostics(ctx) })), Log: logger}))
+	mux.Handle(auth.MCPResourcePath, &mcp.Handler{Base: base, Origins: mcpOrigins, Version: build.Version,
+		Store: store, Reach: pages.reach, Tools: append(mcp.Tools(), mcp.Diagnostics(func(ctx context.Context) any { return health.Diagnostics(ctx) })), Log: logger})
 	mux.Handle("/v1/", a.v1)
-	srv.Handler, srv.SignIn = web.WithBuild(mux, build), signIn
+	srv.Handler, srv.SignIn = srv.Metrics.Requests(web.WithBuild(mux, build)), signIn
 	return srv, nil
 }
 
@@ -641,7 +641,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	if err := grantSuperAdmins(f, claim == nil, admins, logger); err != nil {
 		return nil, err
 	}
-	return &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn, admins: admins, stateless: stateless}, nil
+	return &assembly{srv: srv, v1: v1, factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn, admins: admins, stateless: stateless}, nil
 }
 
 const DefaultBlobEndpoint = "https://fly.storage.tigris.dev"
