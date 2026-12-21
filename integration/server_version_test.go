@@ -141,3 +141,17 @@ func TestAC3ServerBuiltWithoutReleaseInformationReportsADevVersionNamingTheCommi
 		t.Errorf("AC3: a build with no history and no commit reports %q, want %s", got, dev)
 	}
 }
+
+func TestAC1ReleaseBuildStampsThePassedVersionWhenTheBuildContextHasNoReadableHistory(t *testing.T) {
+	t.Parallel()
+	src := serverFixture(t)
+	commit := strings.TrimSpace(git(t, src, "rev-parse", "HEAD"))
+	if err := os.RemoveAll(filepath.Join(src, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(src, ".git"), "gitdir: "+filepath.Join(t.TempDir(), "gone", ".git", "worktrees", "src")+"\n")
+	got := buildServerAsTheDockerfileDoes(t, src, "VERSION=9.8.7", "COMMIT="+commit)
+	if want := "satelle-server version 9.8.7 commit " + commit; got != want {
+		t.Errorf("AC1: satelle-server built from a release worktree's context reports %q, want %q", got, want)
+	}
+}

@@ -1,64 +1,99 @@
 #!/bin/sh
-set -eu
+. "$(dirname -- "$0")/lib.sh"
+start deploy "$@"
 
-if [ $# -lt 2 ]; then
-  echo "usage: COMMIT=SHA deploy.sh RECORD APP..." >&2
-  exit 2
-fi
-if [ -z "${COMMIT:-}" ]; then
-  echo "deploy: COMMIT is not set, so nothing is pushed or swapped" >&2
-  exit 2
-fi
-record=$1
-shift
-registry=${FLY_REGISTRY:-registry.fly.io}
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-: > "$work/record"
-
-for app in "$@"; do
-  if flyctl machines list --app "$app" --json > "$work/machines" 2> "$work/err"; then
-    machines=$(jq 'length' < "$work/machines") || {
-      echo "deploy: find $app in Fly: flyctl machines list did not answer a JSON list, so nothing is pushed or swapped" >&2
-      exit 1
-    }
-    if [ "$machines" -gt 0 ]; then
-      echo "deploy $app" >> "$work/record"
-      continue
-    fi
-    why="the app has no machines"
-  elif grep -qiE 'app not found|could not find app' "$work/err"; then
-    why="no app named $app exists"
-  else
-    echo "deploy: find $app in Fly: $(head -n 1 "$work/err"), so nothing is pushed or swapped" >&2
-    exit 1
-  fi
-  echo "skipped $app" >> "$work/record"
-  echo "deploy: skipped $app: not provisioned in Fly ($why); nothing pushed or swapped for it, and it waits for satelle-2-infra's first deploy of $app"
+need_tool docker "checking the tools" "$BOTH"
+need_tool jq "checking the tools" "$BOTH"
+FLYCTL=$(command -v flyctl || command -v fly || true)
+[ -n "$FLYCTL" ] || refuse "checking the tools" "$BOTH" "flyctl is not installed"
+require_built
+for kind in server site; do
+	ref=$(built_value "${kind}_image")
+	want=$(built_value "${kind}_id")
+	app=$SERVER_APP
+	[ "$kind" = server ] || app=$SITE_APP
+	[ "$ref" = "$(image "$app")" ] || refuse "reading the build" "$app" "$DIR/built names $ref, not $(image "$app")"
+	got=$(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null || true)
+	[ -n "$got" ] && [ "$got" = "$want" ] || refuse "reading the build" "$app" "$ref is not the image build.sh built ($want): it is built once and never rebuilt"
 done
 
-grep '^deploy ' "$work/record" | while read -r _ app; do
-  image=$registry/$app:$COMMIT
-  docker push "$image" >&2 || {
-    echo "deploy: push $app: $image was not pushed, so nothing is swapped" >&2
-    exit 1
-  }
-  ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$image") || {
-    echo "deploy: push $app: $image has no digest, so nothing is swapped" >&2
-    exit 1
-  }
-  echo "$app $ref" >> "$work/refs"
-  echo "deploy: pushed $ref"
+scratch
+if [ -z "${FLY_API_TOKEN:-}" ]; then
+	command -v infisical >/dev/null 2>&1 ||
+		refuse "reading FLY_API_TOKEN" "$BOTH" "FLY_API_TOKEN is not set and infisical is not installed: install it and run infisical login, or export FLY_API_TOKEN"
+	FLY_API_TOKEN=$(infisical secrets-manager secrets get FLY_API_TOKEN --projectId "$INFISICAL_PROJECT_ID" --env "$INFISICAL_ENV" --domain "$INFISICAL_DOMAIN" --plain --silent --expand=false 2>/dev/null) ||
+		refuse "reading FLY_API_TOKEN" "$BOTH" "could not read FLY_API_TOKEN from Infisical project $INFISICAL_PROJECT_ID ($INFISICAL_ENV): run infisical login, or export INFISICAL_TOKEN for a machine identity"
+	case $FLY_API_TOKEN in
+	'' | *'not found'*) refuse "reading FLY_API_TOKEN" "$BOTH" "FLY_API_TOKEN is absent or empty in Infisical project $INFISICAL_PROJECT_ID ($INFISICAL_ENV): run infisical login as an identity that can read it" ;;
+	esac
+fi
+case $FLY_API_TOKEN in
+'FlyV1 '?*) ;;
+*) refuse "reading FLY_API_TOKEN" "$BOTH" "FLY_API_TOKEN is not a Fly macaroon token (FlyV1 ...): a personal token or login session is never used" ;;
+esac
+unset FLY_ACCESS_TOKEN || true
+export FLY_API_TOKEN
+mkdir -p "$SCRATCH/docker" "$SCRATCH/home" "$SCRATCH/run"
+
+PROVISIONED=
+DEPLOYING=
+SKIPPED=
+for pair in "server $SERVER_APP" "site $SITE_APP"; do
+	kind=${pair% *}
+	app=${pair#* }
+	if (cd "$SCRATCH/run" && HOME="$SCRATCH/home" FLY_NO_UPDATE_CHECK=1 "$FLYCTL" machines list --app "$app" --json) >"$SCRATCH/$kind-machines.json" 2>"$SCRATCH/$kind-machines.log"; then
+		machines=$(jq 'length' <"$SCRATCH/$kind-machines.json" 2>/dev/null) ||
+			fail "finding $app in Fly" "$app" "flyctl machines list did not answer a JSON list"
+		if [ "$machines" -gt 0 ]; then
+			PROVISIONED="$PROVISIONED $kind"
+			DEPLOYING="${DEPLOYING:+$DEPLOYING and }$app"
+			continue
+		fi
+		why="the app has no machines"
+	elif grep -qiE 'app not found|could not find app' "$SCRATCH/$kind-machines.json" "$SCRATCH/$kind-machines.log"; then
+		why="no app named $app exists"
+	else
+		fail "finding $app in Fly" "$app" "$(last_line "$SCRATCH/$kind-machines.log")"
+	fi
+	SKIPPED="$SKIPPED $app"
+	say "skipped $app: not provisioned in Fly ($why); nothing pushed or swapped for it, and it waits for satelle-2-infra's first deploy of $app"
 done
 
-: > "$record"
-grep '^skipped ' "$work/record" >> "$record" || true
-[ -f "$work/refs" ] || exit 0
-while read -r app ref; do
-  flyctl deploy --app "$app" --image "$ref" || {
-    echo "deploy: swap $app: $ref was not deployed to $app, so no later app is swapped" >&2
-    exit 1
-  }
-  echo "deployed $app $ref" >> "$record"
-  echo "deploy: swapped $ref into $app"
-done < "$work/refs"
+record_skipped() {
+	rm -f "$DIR/deployed"
+	for app in $SKIPPED; do
+		printf 'skipped=%s\n' "$app" >>"$DIR/deployed"
+	done
+}
+
+if [ -z "$PROVISIONED" ]; then
+	record_skipped
+	say "deployed $COMMIT to no app, as neither $BOTH is provisioned in Fly"
+	exit 0
+fi
+
+printf '%s' "$FLY_API_TOKEN" | DOCKER_CONFIG="$SCRATCH/docker" docker login "$REGISTRY" --username x --password-stdin >"$SCRATCH/login.log" 2>&1 ||
+	fail "signing in to $REGISTRY" "$BOTH" "$(last_line "$SCRATCH/login.log")"
+
+for kind in $PROVISIONED; do
+	app=$SERVER_APP
+	[ "$kind" = server ] || app=$SITE_APP
+	say "pushing $(image "$app")"
+	DOCKER_CONFIG="$SCRATCH/docker" docker push "$(image "$app")" >"$SCRATCH/$kind-push.log" 2>&1 ||
+		fail "pushing the $kind image" "$app" "$(last_line "$SCRATCH/$kind-push.log")"
+	digest=$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' "$SCRATCH/$kind-push.log" | tail -n 1)
+	[ -n "$digest" ] || fail "pushing the $kind image" "$app" "docker push reported no digest"
+	eval "${kind}_ref=\$REGISTRY/\$app@\$digest"
+done
+
+record_skipped
+for kind in $PROVISIONED; do
+	app=$SERVER_APP
+	[ "$kind" = server ] || app=$SITE_APP
+	eval "ref=\$${kind}_ref"
+	say "swapping $app to $ref"
+	(cd "$SCRATCH/run" && HOME="$SCRATCH/home" FLY_NO_UPDATE_CHECK=1 "$FLYCTL" deploy --app "$app" --image "$ref") >"$SCRATCH/$kind-deploy.log" 2>&1 ||
+		fail "swapping in the $kind image" "$app" "$(last_line "$SCRATCH/$kind-deploy.log")"
+	printf '%s_ref=%s\n' "$kind" "$ref" >>"$DIR/deployed"
+done
+say "deployed $COMMIT to $DEPLOYING"
