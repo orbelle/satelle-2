@@ -30,8 +30,8 @@ func itemNames(it *Item) []string {
 	return storyNames(StoryFile{ID: it.ID, Source: it.Source})
 }
 
-func (s *State) dependsOn(selfID string, fields map[string]string) []string {
-	text := dependencyText(fields)
+func (s *State) dependsOn(selfID string, fields map[string]string, tags []string) []string {
+	text := dependencyText(fields, tags)
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
@@ -56,7 +56,7 @@ func (s *State) Dependencies(id string) []string {
 	if it == nil {
 		return nil
 	}
-	return s.dependsOn(id, it.Fields)
+	return s.dependsOn(id, it.Fields, it.Tags)
 }
 
 type supersessionScan struct {
@@ -200,6 +200,10 @@ func (s *State) DependencyGated(it *Item) bool {
 	return declared && !st.Terminal && !TrainStation(flow, st)
 }
 
+func (s *State) DependencyBlocked(it *Item) bool {
+	return s.DependencyGated(it) && s.DependencyBlockOf(it.ID).Blocked()
+}
+
 func (f *Factory) RecordDependencies(id string) (DependencyBlock, error) {
 	var out DependencyBlock
 	err := f.update(func(s *State) error {
@@ -243,9 +247,9 @@ func (f *Factory) RecordDependencies(id string) (DependencyBlock, error) {
 	return out, err
 }
 
-func (s *State) openDependencies(selfID string, fields map[string]string) []string {
+func (s *State) openDependencies(selfID string, fields map[string]string, tags []string) []string {
 	var out []string
-	for _, dep := range s.dependsOn(selfID, fields) {
+	for _, dep := range s.dependsOn(selfID, fields, tags) {
 		dep = s.successor(dep)
 		if it := s.Items[dep]; it.Finished() == "" && !slices.Contains(out, dep) {
 			out = append(out, dep)
@@ -254,8 +258,8 @@ func (s *State) openDependencies(selfID string, fields map[string]string) []stri
 	return out
 }
 
-func (s *State) dependencyCycle(selfID string, names []string, fields map[string]string) []string {
-	start := s.openDependencies(selfID, fields)
+func (s *State) dependencyCycle(selfID string, names []string, fields map[string]string, tags []string) []string {
+	start := s.openDependencies(selfID, fields, tags)
 	path := []string{}
 	seen := map[string]bool{}
 	var walk func(id string) bool
@@ -266,13 +270,13 @@ func (s *State) dependencyCycle(selfID string, names []string, fields map[string
 		seen[id] = true
 		path = append(path, id)
 		it := s.Items[id]
-		deps := dependencyText(it.Fields)
+		deps := dependencyText(it.Fields, it.Tags)
 		for _, name := range names {
 			if mentions(deps, name) {
 				return true
 			}
 		}
-		for _, next := range s.openDependencies(id, it.Fields) {
+		for _, next := range s.openDependencies(id, it.Fields, it.Tags) {
 			if selfID != "" && next == selfID || slices.Contains(names, next) || walk(next) {
 				return true
 			}
@@ -305,7 +309,7 @@ func (s *State) DependencyCycles() [][]string {
 		if it.Kind != StoryKind || it.Finished() != "" || seen[id] {
 			continue
 		}
-		if cycle := s.dependencyCycle(id, itemNames(it), it.Fields); cycle != nil {
+		if cycle := s.dependencyCycle(id, itemNames(it), it.Fields, it.Tags); cycle != nil {
 			full := append([]string{id}, cycle...)
 			for _, c := range full {
 				seen[c] = true
