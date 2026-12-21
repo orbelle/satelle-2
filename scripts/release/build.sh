@@ -38,7 +38,7 @@ for pair in "server $SERVER_APP" "site $SITE_APP"; do
 	kind=${pair% *}
 	app=${pair#* }
 	say "building $(image "$app")"
-	docker build -f "$SRC/satelle-$kind.Dockerfile" --build-arg COMMIT="$COMMIT" -t "$(image "$app")" "$SRC" >"$DIR/$kind-build.log" 2>&1 ||
+	docker build -f "$SRC/satelle-$kind.Dockerfile" --build-arg COMMIT="$COMMIT" --build-arg VERSION="${TAG#v}" -t "$(image "$app")" "$SRC" >"$DIR/$kind-build.log" 2>&1 ||
 		fail "building the $kind image" "$app" "$(last_line "$DIR/$kind-build.log")"
 	id=$(docker image inspect --format '{{.Id}}' "$(image "$app")" 2>"$DIR/$kind-inspect.log") ||
 		fail "building the $kind image" "$app" "$(last_line "$DIR/$kind-inspect.log")"

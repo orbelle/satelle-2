@@ -33,5 +33,6 @@ if [ -n "$WANT_COMMANDS" ]; then
 	[ "$commands" = "$WANT_COMMANDS" ] ||
 		fail "checking the hub command set" "$SERVER_APP" "$SERVER_URL/v1/hub reports command set $commands, but the build at $COMMIT has $WANT_COMMANDS"
 fi
-printf 'commit=%s\n' "$COMMIT" >"$DIR/verified"
+(mkdir -p "$DIR" && printf 'commit=%s\n' "$COMMIT" >"$DIR/verified.tmp" && mv "$DIR/verified.tmp" "$DIR/verified") 2>/dev/null ||
+	fail "recording the verification" "$BOTH" "cannot write $DIR/verified"
 say "verified $COMMIT on $BOTH"

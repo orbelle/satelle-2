@@ -255,8 +255,8 @@ func newReleaseHost(t *testing.T) *releaseHost {
 	}
 	writeFile(t, filepath.Join(x.repo, "go.mod"), "module fixture\n\ngo 1.22\n")
 	writeFile(t, filepath.Join(x.repo, "cmd", "dist", "main.go"), fakeDist)
-	writeFile(t, filepath.Join(x.repo, "satelle-server.Dockerfile"), "FROM scratch\nARG COMMIT\nLABEL commit=$COMMIT\nCOPY server.txt /server.txt\n")
-	writeFile(t, filepath.Join(x.repo, "satelle-site.Dockerfile"), "FROM scratch\nARG COMMIT\nLABEL commit=$COMMIT\nCOPY site.txt /site.txt\n")
+	writeFile(t, filepath.Join(x.repo, "satelle-server.Dockerfile"), "FROM scratch\nARG COMMIT\nARG VERSION\nLABEL commit=$COMMIT version=$VERSION\nCOPY server.txt /server.txt\n")
+	writeFile(t, filepath.Join(x.repo, "satelle-site.Dockerfile"), "FROM scratch\nARG COMMIT\nARG VERSION\nLABEL commit=$COMMIT version=$VERSION\nCOPY site.txt /site.txt\n")
 	nonce := make([]byte, 8)
 	_, _ = rand.Read(nonce)
 	writeFile(t, filepath.Join(x.repo, "server.txt"), "server "+hex.EncodeToString(nonce)+"\n")
@@ -418,7 +418,7 @@ func TestAC1ReleaseScriptsHaveBuildPublishDeployAndVerify(t *testing.T) {
 		"build.sh": {
 			`go run ./cmd/dist -release -main "$MAIN" -out "$DIR/assets"`,
 			"sha256sum -c SHA256SUMS",
-			`docker build -f "$SRC/satelle-$kind.Dockerfile" --build-arg COMMIT="$COMMIT" -t "$(image "$app")" "$SRC"`,
+			`docker build -f "$SRC/satelle-$kind.Dockerfile" --build-arg COMMIT="$COMMIT" --build-arg VERSION="${TAG#v}" -t "$(image "$app")" "$SRC"`,
 			`git -C "$ROOT" worktree add --quiet --detach "$SRC" "$COMMIT"`,
 			"is built once",
 		},
@@ -468,6 +468,15 @@ func TestAC2AC3AC5TheFourReleaseCommandsRunInOrderAgainstALocalRegistry(t *testi
 	for _, want := range []string{"assets/SHA256SUMS", "assets/satelle-linux-amd64", "built"} {
 		if _, err := os.Stat(filepath.Join(x.dir, want)); err != nil {
 			t.Errorf("AC5: the build lacks %s: %v", want, err)
+		}
+	}
+	for _, app := range []string{"satelle-2-server", "satelle-2-site"} {
+		out, err := exec.Command("docker", "image", "inspect", "--format", "{{index .Config.Labels \"version\"}} {{index .Config.Labels \"commit\"}}", x.host+"/"+app+":"+x.commit).Output()
+		if err != nil {
+			t.Fatalf("AC1: docker image inspect %s: %v", app, err)
+		}
+		if got, want := strings.TrimSpace(string(out)), "2.2.7 "+x.commit; got != want {
+			t.Errorf("AC1: the %s image was built with version and commit %q, want %q", app, got, want)
 		}
 	}
 	r = x.run("build")
@@ -548,4 +557,22 @@ func TestAC2AC3AC5TheFourReleaseCommandsRunInOrderAgainstALocalRegistry(t *testi
 	if r := x.run("verify"); r.code != 0 || !strings.Contains(r.stdout, "satelle-2-site") {
 		t.Fatalf("AC5: verify failed: %s %s", r.stdout, r.stderr)
 	}
+}
+
+func TestAC3VerifyWithoutABuildRecordsTheVerification(t *testing.T) {
+	x := newReleaseHost(t)
+	x.setHealth("satelle-2-server", x.commit)
+	x.setHealth("satelle-2-site", x.commit)
+	r := x.run("verify")
+	if r.code != 0 || r.stderr != "" {
+		t.Fatalf("AC3: verify with no build directory exited %d: %s %s", r.code, r.stdout, r.stderr)
+	}
+	if got := string(readBytes(t, filepath.Join(x.dir, "verified"))); got != "commit="+x.commit+"\n" {
+		t.Errorf("AC3: verify recorded %q", got)
+	}
+
+	blocked := filepath.Join(t.TempDir(), "file")
+	writeFile(t, blocked, "")
+	r = x.run("verify", "RELEASE_DIR="+filepath.Join(blocked, "build"))
+	requireOneLineFailure(t, "AC3 the verification cannot be recorded", r, "release verify", "recording the verification", "satelle-2-server and satelle-2-site", "cannot write")
 }
