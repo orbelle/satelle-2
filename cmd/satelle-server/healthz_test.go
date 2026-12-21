@@ -20,13 +20,13 @@ func TestAC1AC2HealthzBehindTheProxyIsTheServersOwnCheck(t *testing.T) {
 	}
 	addr := ln.Addr().String()
 	ln.Close()
-	settings := serverSettings()
+	settings := statelessSettings(t)
 	settings[server.MachineSetting] = "e784079b449483"
 	getenv := func(k string) string { return settings[k] }
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, []string{"serve", "--addr", addr, "--behind-proxy", "--data", t.TempDir()}, environOf(settings), getenv, io.Discard, io.Discard)
+		done <- run(ctx, []string{"serve", "--addr", addr, "--behind-proxy"}, environOf(settings), getenv, io.Discard, io.Discard)
 	}()
 	defer func() {
 		cancel()
