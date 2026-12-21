@@ -27,6 +27,7 @@ This document is the only statement of how Satelle behaves. Where the code, help
 
 - Satelle works with any agent program. Claude, Grok and Agy are each supported in every role: orchestrator, worker and reviewer.
 - The factory chooses which agent takes which role. Changing the agent changes configuration, not code.
+- An agent is what agents.toml defines: a name, a program, a model and its limits. Each one is checked on each machine that would run it, by running it as defined. It is shown as working, failing with the reason, or not checked lately. An old answer is never shown as available.
 - What differs between agent programs is held in one adapter for each. Nothing else in the kernel names one.
 - An agent working in a child repository is controlled by hooks. The factory defines them once, and each adapter fits them to its agent program.
 - Hooks control what an agent may do as it works. Gates decide whether its work moves on. Both read the same substrate.
@@ -42,6 +43,7 @@ This document is the only statement of how Satelle behaves. Where the code, help
 - A new sign-in replaces the last one. Every command on the host uses it.
 - One service serves every factory the host has joined, each from one checkout.
 - A host is set up by install, login and join. Nothing after that needs a person at the host.
+- satelle doctor checks the whole install: binary, service, sign-in, hub, ledger, substrate, hooks, repositories, and each agent the factory names. It changes nothing, and gives the command that fixes each fault.
 - An update keeps the host's sign-in, factories and roles, and does not need the hub to answer.
 
 ## One machine
@@ -68,7 +70,7 @@ These apply once a factory has a hub.
 The factory page shows one factory's operations across all its machines.
 
 - Needs You comes first: each decision only a person can make, with what is asked, why, and the choices. When there is none, it says so.
-- Then the factory at a glance: running or stopped and why, the work in each workflow step, and the machines and agents doing it.
+- Then the factory at a glance: running or stopped and why; the load in each group of steps, as a bar; each release queue and what it carries; and each machine with its load, its running stories and its agents.
 - Everything opens to its detail: factory, then workflow step, story or machine, then the single event. Detail is not shown until it is opened.
 - Steps and names come from the factory's own workflows.
 
@@ -100,9 +102,9 @@ A workflow is substrate. The kernel holds no workflow, step or gate name, and wo
 A workflow is built from these and nothing else:
 
 - A step, done by an agent, a command or a person.
-- A gate on a step: a command that checks, an agent that judges, or a person who decides.
-- A route: where the work goes when a step passes, and where it goes when it fails.
-- A task that takes several stories together, and can send any one of them back.
+- A route between steps: where the work goes when it passes, and where it goes when it fails.
+- Gates on a route. Any route can have several, run together or in order, and all must pass. A gate is a script, a cold review by an agent that took no part in the work, a person's decision, or the answer of an outside process such as a pull request approval.
+- A queue: it collects the stories that reach a step, and starts a task that takes them on together. The task can send any one of them back. The factory chooses whether it starts by itself or when the orchestrator says so.
 
 Merging, landing, releasing, deploying and risk rules are commands and gates the factory writes. The kernel has no word for them.
 
@@ -120,6 +122,13 @@ The two workflows below are the ones this factory runs. They are an example, not
 - PR is a Satelle step: the story's branch, its evidence and its review, held in the ledger.
 - When the cause of an integration failure is not proven, no story is blamed and nothing is released.
 
+## Stories
+
+- A story has one category, such as feature, bug or substrate. The factory lists the categories, and the category decides which workflows the story may follow.
+- A story has tags. The factory's rules can use a tag to choose the workflow, or to add or skip a step or gate, such as a visual check for type:ui. A gate that is skipped is recorded with the rule that skipped it.
+- Tags also group stories, such as epic:NAME, and order them. A story tagged as depending on another waits until that one is done.
+- The factory gives each step a display group and the load it treats as normal, busy or over. The factory page shows its flow from these.
+
 ## Tests
 
 - An integration test follows a path a user takes, from the first command to the result they see, through the installed program.
@@ -131,6 +140,7 @@ The two workflows below are the ones this factory runs. They are an example, not
 
 - One worker holds a story or task at a time, by a lease.
 - A worker runs the story it holds at its own speed. Where there is a hub, what it records reaches the hub when the hub answers.
+- Each machine decides how many stories it runs from its own load, up to its limit. It takes no more while it is under pressure and takes more when that passes.
 - When a worker stops, another continues from the record. Finished steps are not repeated.
 - What the ledger records is not changed or lost.
 - A secret never enters the ledger, a log or a prompt.
@@ -145,7 +155,7 @@ The two workflows below are the ones this factory runs. They are an example, not
 - The report covers the service (requests, time and CPU for each route and background task, errors, database and storage), and its host (CPU, throttling, memory, disk, restarts, recent logs). It names what is using the most.
 - The public health address says only whether the service is up and its version. The full report needs a sign-in, reads only, and holds no secret.
 - Tests, builds, releases and deploys are Satelle workflows and tasks, run on the factory's own machines.
-- A Git host stores code and release files. No step, check or approval runs there or waits on it.
+- A Git host stores code and release files. Satelle needs nothing else from it. A factory may choose an outside approval as a gate; this factory does not.
 
 ## Keeping it simple
 
