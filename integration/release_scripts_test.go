@@ -392,7 +392,7 @@ func (x *trainHost) resetCalls() {
 }
 
 func (x *trainHost) remoteTag(tag string) string {
-	out, err := exec.Command("git", "-C", x.remote, "rev-parse", "-q", "--verify", "refs/tags/"+tag+"^{commit}").Output()
+	out, err := fixtureCommand(x.t, "git", "-C", x.remote, "rev-parse", "-q", "--verify", "refs/tags/"+tag+"^{commit}").Output()
 	if err != nil {
 		return ""
 	}
