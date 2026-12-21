@@ -229,6 +229,146 @@ func TestDivergedPushIsRecordedAndKept(t *testing.T) {
 	}
 }
 
+// A push the hub recorded that never reached origin (recorded during a hub
+// outage) leaves origin behind the recorded tip: its tip is an ancestor of
+// the recorded tip, or the branch is missing. satelle push fast-forwards
+// origin to the recorded tip, then pushes the new HEAD; no fault, no orphan.
+func TestPushFastForwardsAnOriginBehindTheRecordedTip(t *testing.T) {
+	t.Parallel()
+	c := newCLI(t)
+	repo, project, root, ids := worktreeRepo(t, c)
+	id := ids[0]
+	c.expect(0, repo, "open", id, "--no-launch")
+	wt := filepath.Join(root, id)
+	ref := "refs/heads/story/" + id
+	commitIn := func(name string) string {
+		t.Helper()
+		writeFile(t, filepath.Join(wt, name), name)
+		git(t, wt, "add", name)
+		c.expect(0, wt, "commit", "-m", name)
+		return strings.TrimSpace(git(t, wt, "rev-parse", "HEAD"))
+	}
+	originAt := func() string {
+		t.Helper()
+		sha, _, _ := strings.Cut(strings.TrimSpace(git(t, repo, "ls-remote", "origin", ref)), "\t")
+		return sha
+	}
+	a := commitIn("a.txt")
+	c.expect(0, wt, "push")
+	b := commitIn("b.txt")
+	c.expect(0, wt, "push")
+	// Origin falls back to a, an ancestor of the recorded b.
+	git(t, repo, "push", "-q", "--force", "origin", a+":"+ref)
+	out := c.expect(0, wt, "push")
+	if !strings.Contains(out, "behind the recorded tip") || originAt() != b {
+		t.Fatalf("a no-op push over an origin behind the recorded tip: origin %s, want %s: %s", originAt(), b, out)
+	}
+	// Behind again, with a new commit: fast-forward to b, then push c.
+	git(t, repo, "push", "-q", "--force", "origin", a+":"+ref)
+	cc := commitIn("c.txt")
+	if out := c.expect(0, wt, "push"); !strings.Contains(out, "fast-forwarded") || originAt() != cc {
+		t.Fatalf("push over an origin behind the recorded tip: origin %s, want %s: %s", originAt(), cc, out)
+	}
+	// The branch is gone from origin: it holds nothing the recorded tip lacks.
+	git(t, repo, "push", "-q", "origin", "--delete", ref)
+	if out := c.expect(0, wt, "push"); !strings.Contains(out, "was missing") || !strings.Contains(out, "recreated it at the recorded tip") || originAt() != cc {
+		t.Fatalf("push over a missing origin branch: origin %s, want %s: %s", originAt(), cc, out)
+	}
+	s := snapshotOf(t, project)
+	if faults := eventsOf(s, factory.OpFault, id); len(faults) != 0 {
+		t.Fatalf("an origin behind the recorded tip recorded faults: %v", faults)
+	}
+	if it := s.Items[id]; it.Git.Pushed != cc {
+		t.Fatalf("recorded tip %s, want %s", it.Git.Pushed, cc)
+	}
+	if out := git(t, wt, "branch", "--list", "orphan/*"); strings.TrimSpace(out) != "" {
+		t.Fatalf("orphan branches kept: %s", out)
+	}
+}
+
+// Review of 09e93c0f, P1: with origin behind the recorded tip, a HEAD that
+// does not descend from the recorded tip (cut from origin's older tip) is
+// refused before anything is pushed, naming the repair: the catch-up never
+// lets the push replace the recorded tip with other history.
+func TestPushRefusesAHeadOffTheRecordedHistoryWhenOriginIsBehind(t *testing.T) {
+	t.Parallel()
+	c := newCLI(t)
+	repo, project, root, ids := worktreeRepo(t, c)
+	id := ids[0]
+	c.expect(0, repo, "open", id, "--no-launch")
+	wt := filepath.Join(root, id)
+	ref := "refs/heads/story/" + id
+	commitIn := func(name string) string {
+		t.Helper()
+		writeFile(t, filepath.Join(wt, name), name)
+		git(t, wt, "add", name)
+		c.expect(0, wt, "commit", "-m", name)
+		return strings.TrimSpace(git(t, wt, "rev-parse", "HEAD"))
+	}
+	a := commitIn("a.txt")
+	c.expect(0, wt, "push")
+	m := commitIn("m.txt")
+	c.expect(0, wt, "push")
+	// Origin falls back to a; HEAD is cut from a, beside the recorded m.
+	git(t, repo, "push", "-q", "--force", "origin", a+":"+ref)
+	git(t, wt, "reset", "-q", "--hard", a)
+	off := commitIn("off.txt")
+	out := c.expect(2, wt, "push")
+	if !strings.Contains(out, "does not descend from the recorded tip") || !strings.Contains(out, "rebase") || !strings.Contains(out, "nothing was pushed") {
+		t.Fatalf("push of a HEAD off the recorded history: %s", out)
+	}
+	if got, _, _ := strings.Cut(strings.TrimSpace(git(t, repo, "ls-remote", "origin", ref)), "\t"); got != a {
+		t.Fatalf("origin moved to %s, want it left at %s (HEAD %s, recorded %s)", got, a, off, m)
+	}
+	s := snapshotOf(t, project)
+	if it := s.Items[id]; it.Git.Pushed != m {
+		t.Fatalf("recorded tip %s, want %s kept", it.Git.Pushed, m)
+	}
+	if faults := eventsOf(s, factory.OpFault, id); len(faults) != 0 {
+		t.Fatalf("faults: %v", faults)
+	}
+	// The repair: rebase onto the recorded tip, then push.
+	git(t, wt, "rebase", "-q", m)
+	head := strings.TrimSpace(git(t, wt, "rev-parse", "HEAD"))
+	if out := c.expect(0, wt, "push"); !strings.Contains(out, "fast-forwarded") {
+		t.Fatalf("push after the rebase: %s", out)
+	}
+	if got, _, _ := strings.Cut(strings.TrimSpace(git(t, repo, "ls-remote", "origin", ref)), "\t"); got != head {
+		t.Fatalf("origin at %s, want the rebased HEAD %s", got, head)
+	}
+}
+
+// Origin ahead of the recorded tip (it holds a commit the recorded tip does
+// not contain, even one built on it) stays diverged.
+func TestPushOverAnOriginAheadOfTheRecordedTipIsDiverged(t *testing.T) {
+	t.Parallel()
+	c := newCLI(t)
+	repo, project, root, ids := worktreeRepo(t, c)
+	id := ids[0]
+	c.expect(0, repo, "open", id, "--no-launch")
+	wt := filepath.Join(root, id)
+	writeFile(t, filepath.Join(wt, "a.txt"), "a")
+	git(t, wt, "add", "a.txt")
+	c.expect(0, wt, "commit", "-m", "a")
+	c.expect(0, wt, "push")
+	a := strings.TrimSpace(git(t, wt, "rev-parse", "HEAD"))
+	git(t, repo, "switch", "-q", "-c", "ahead", a)
+	writeFile(t, filepath.Join(repo, "foreign.txt"), "x")
+	foreign := commit(t, repo, "foreign on top of the recorded tip")
+	git(t, repo, "push", "-q", "origin", "ahead:refs/heads/story/"+id)
+	git(t, repo, "switch", "-q", "main")
+	if out := c.expect(2, wt, "push"); !strings.Contains(out, "diverged") {
+		t.Fatalf("push over an origin ahead of the recorded tip: %s", out)
+	}
+	faults := eventsOf(snapshotOf(t, project), factory.OpFault, id)
+	if len(faults) != 1 || !strings.Contains(faults[0], `"cause":"diverged"`) || !strings.Contains(faults[0], foreign) {
+		t.Fatalf("faults: %v", faults)
+	}
+	if got := strings.TrimSpace(git(t, wt, "rev-parse", "orphan/"+id+"-1")); got != foreign {
+		t.Fatalf("orphan branch at %s, want %s", got, foreign)
+	}
+}
+
 // The first hook event from a leased worktree binds its session to the
 // lease; another session in the same worktree is unbound-session; writes
 // outside the station scope are outside-scope. All observe.

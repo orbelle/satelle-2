@@ -42,13 +42,13 @@ func TestAC1AStationsNamedResourcesChooseItsGateHosts(t *testing.T) {
 
 func TestAC1TheFirstLiveNamedHostRunsTheGate(t *testing.T) {
 	live := []factory.HostLoad{{Host: "home", Primary: true}, {Host: "spare"}}
-	if got := gateRunner([]string{"agents", "spare"}, live, "home"); got != "spare" {
+	if got := gateRunner([]string{"agents", "spare"}, live, "home", false, nil); got != "spare" {
 		t.Fatalf("AC1: runner %q, want spare, the first named host that is live", got)
 	}
-	if got := gateRunner([]string{"agents", "spare"}, live, "agents"); got != "agents" {
+	if got := gateRunner([]string{"agents", "spare"}, live, "agents", false, nil); got != "agents" {
 		t.Fatalf("AC1: runner %q on agents itself, want agents", got)
 	}
-	if got := gateRunner([]string{"agents"}, live, "home"); got != "" {
+	if got := gateRunner([]string{"agents"}, live, "home", false, nil); got != "" {
 		t.Fatalf("AC1: runner %q, want none while agents is not live", got)
 	}
 }
@@ -83,7 +83,7 @@ func TestAC3WithoutGateHostsThePrimaryRunsEveryGateAsToday(t *testing.T) {
 	if !run || fallback != "" {
 		t.Fatalf("AC3: the primary runs %v with fallback %q, want it to run with none", run, fallback)
 	}
-	if d.runsGatesHere(p, &factory.State{}, st, time.Now()) {
+	if d.runsGatesHere(p, &factory.State{}, it, st, time.Now()) {
 		t.Fatal("AC3: a host that is not the primary runs gates with no gate_hosts")
 	}
 	p.Driver.GateHosts = map[string][]string{"perf": {"agents"}}

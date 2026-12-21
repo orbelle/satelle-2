@@ -265,7 +265,7 @@ func (c check) runAlone(parent context.Context, dir, scratch string, scripts *po
 	}
 	cmd.Env = append(cmd.Env, "SATELLE_TEST="+t.Name, "SATELLE_TEST_PACKAGE="+t.Package, "SATELLE_TEST_RUN="+RunPattern(t.Name))
 	cmd.Stdout, cmd.Stderr = output, output
-	err := cmd.Run()
+	err := RunLowered(cmd)
 	Finish(cmd)
 	switch {
 	case ctx.Err() != nil:

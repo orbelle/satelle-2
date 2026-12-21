@@ -157,6 +157,10 @@ type Driver struct {
 	// running at once on this host (0: 1). Reviewer sessions do not count
 	// against it: they have their own limit, MaxReviewers.
 	MaxParallel int `toml:"max_parallel"`
+	// MaxGates is how many gate runs (a station's check suite) the driver
+	// runs at once on each host; a further run waits, its item naming the
+	// limit (0: unlimited).
+	MaxGates int `toml:"max_gates" json:",omitempty"`
 	// MaxReviewers is how many judge or approval runs hold a review slot at
 	// once on this host, and how many cold reviewer sessions (judge and
 	// approval gates) run at once across every review the driver runs and

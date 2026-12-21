@@ -125,7 +125,9 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       sessions at once across every review and a station's gates, which run concurrently; default 2; validate
       errors on a negative value at driver.max_reviewers; each reviewer agent's max_parallel bounds its own
       reviewer sessions too; a review run never takes the host check slot (gate.lock), so command checks keep
-      running while long reviews are under way: satelle help gates, SLOTS), redispatch = 1 (lapses before a hold),
+      running while long reviews are under way: satelle help gates, SLOTS), max_gates = 2 (gate runs, a station's
+      check suite, at once on each host; a further run waits and satelle status names the limit; unset or 0: no
+      limit; validate errors on a negative value), redispatch = 1 (lapses before a hold),
       git_name = "Satelle", git_email = "satelle@example.com" (the author and committer of the driver's own
       commits, a candidate's merge commits; both or neither, validate errors on one alone or a malformed value;
       default Satelle <satelle@localhost>, never the host's git config user.name and user.email),
