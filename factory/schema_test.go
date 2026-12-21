@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -118,6 +119,23 @@ func writeLegacy(t *testing.T, dir string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func TestAnUpgradedLedgerNamesTheKindOfEachActor(t *testing.T) {
+	s := blankState()
+	s.Authority = kernel.Authority{"bob": {Person: true}, "claude": {Roles: []string{"worker"}}}
+	for _, actor := range []string{"satelle", "bob", "claude"} {
+		s.Events = append(s.Events, Event{Sequence: uint64(len(s.Events) + 1), Actor: actor, Operation: "note"})
+	}
+	upgradeLegacy(s)
+	for i, want := range []string{ledger.KindSatelle, ledger.KindPerson, ledger.KindAgent} {
+		if got := s.Events[i].ActorKind; got != want {
+			t.Errorf("%s was upgraded as %q, want %q", s.Events[i].Actor, got, want)
+		}
+	}
+	if err := ledger.Verify(s.Events); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestSchema2RemainsReadableAndUpgradesOnWrite(t *testing.T) {

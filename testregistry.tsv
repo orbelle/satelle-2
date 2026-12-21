@@ -744,6 +744,7 @@ package	name	class	reference
 ./factory	TestAnUnavailableLapseCountsNoAbandonment	unclassified	
 ./factory	TestAnUnresolvedSessionFencesEveryClaim	unclassified	
 ./factory	TestAnUpgradeAwaitedPastTheBoundHoldsAsInfrastructure_AC4	unclassified	
+./factory	TestAnUpgradedLedgerNamesTheKindOfEachActor	unclassified	
 ./factory	TestApplyChecksKindsAndPerson	unclassified	
 ./factory	TestApplyFromStationIsTheProcessWriter	unclassified	
 ./factory	TestApplyPlacesUnplacedStories	unclassified	
