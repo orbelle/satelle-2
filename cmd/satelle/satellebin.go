@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/orbelle/satelle/v2/hook"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 const satelleBinEnv = "SATELLE_BIN"
@@ -16,9 +17,19 @@ const satelleBinEnv = "SATELLE_BIN"
 type satelleBinSource struct{ Where, Path string }
 
 func satelleBinSettings(control string) []string {
-	files := []string{filepath.Join(control, ".claude", "settings.json"), filepath.Join(control, ".claude", "settings.local.json")}
+	h, ok := kernel.LookupHarness(hook.InstalledHarness(control))
+	if !ok {
+		return nil
+	}
+	roots := []string{control}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		files = append(files, filepath.Join(home, ".claude", "settings.json"), filepath.Join(home, ".claude", "settings.local.json"))
+		roots = append(roots, home)
+	}
+	var files []string
+	for _, root := range roots {
+		for _, rel := range h.Settings {
+			files = append(files, filepath.Join(root, filepath.FromSlash(rel)))
+		}
 	}
 	return files
 }

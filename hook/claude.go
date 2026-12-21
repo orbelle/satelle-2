@@ -644,7 +644,7 @@ func (h *handler) context(full bool) string {
 			if z.Terminal != "" {
 				line("%s", ScratchAuthority)
 			} else {
-				b.WriteString(OrchestratorBrief(pol.p, h.control(), firstNonEmpty(h.Harness, "claude")))
+				b.WriteString(OrchestratorBrief(pol.p, h.control(), firstNonEmpty(h.Harness, pol.p.Orchestrator.Harness)))
 			}
 		}
 		if dir := h.scratch(); dir != "" {

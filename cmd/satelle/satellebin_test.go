@@ -13,11 +13,15 @@ import (
 func TestAC5DoctorNamesASatelleBinOlderThanTheHooksBinaryInTheEnvironmentOrASettingsFile(t *testing.T) {
 	t.Setenv("HOME", testutil.TempDir(t))
 	control := testutil.TempDir(t)
+	if files := satelleBinSettings(control); len(files) != 0 {
+		t.Fatalf("AC5: with no harness installed doctor reads settings files %v", files)
+	}
 	bins := testutil.TempDir(t)
 	stale := versionedSatelle(t, bins, "satelle-dev", "2.2.79")
 	same := versionedSatelle(t, bins, "satelle-same", "2.2.237")
 	current := versionedSatelle(t, bins, "satelle", "2.2.237")
 	pinHooks(t, control, current)
+	installedHarness(t, control, "claude")
 	hooks := hook.ResolveBinary(control)
 	if hooks.Path != current || hooks.Source != "pinned" {
 		t.Fatalf("the hooks resolve %+v, not the pinned %s", hooks, current)

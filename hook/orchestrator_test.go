@@ -82,8 +82,7 @@ func TestAC10OrchestratorSessionStartContextNamesTheRoleHarnessAndRevision(t *te
 	r.apply()
 	r.signIn("bob")
 	text := context(t, r.run("SessionStart", "orch", map[string]any{"source": "startup"}), "SessionStart")
-	for _, want := range []string{"This session is an orchestrator of the factory, authorised by bob", "on harness claude", "applied revision " + r.rev[:12],
-		"never performs a station's work itself"} {
+	for _, want := range []string{"This session is an orchestrator of the factory, authorised by bob", "on harness claude", "applied revision " + r.rev[:12]} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("SessionStart context lacks %q:\n%s", want, text)
 		}

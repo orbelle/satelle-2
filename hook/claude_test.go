@@ -56,7 +56,7 @@ func newRepo(t *testing.T) *repo {
 	gitRun(t, root, "add", ".")
 	gitRun(t, root, "commit", "-q", "-m", "init")
 	r := &repo{t: t, root: root, project: project, now: time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)}
-	r.env = Env{Root: root, Project: project, Host: "testhost",
+	r.env = Env{Root: root, Project: project, Host: "testhost", Harness: "claude",
 		Applied: func() (string, error) { return r.rev, nil }, Now: func() time.Time { return r.now }}
 	return r
 }
