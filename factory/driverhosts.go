@@ -31,6 +31,7 @@ type DriverReport struct {
 	Pressure     *Pressure       `json:",omitempty"`
 	Agents       []ReportedAgent `json:",omitempty"`
 	Programs     map[string]bool `json:",omitempty"`
+	Seq          int64           `json:",omitempty"`
 	At           int64
 }
 
@@ -160,6 +161,15 @@ func (r *DriverReport) sameAs(c DriverClaim) bool {
 		r.Pending == c.Pending && slices.Equal(r.Checking, c.Checking) && r.Version == c.Version && r.Commit == c.Commit && r.Hooks == c.Hooks && SameAgents(r.Agents, c.HostAgents) && maps.Equal(r.Programs, c.Programs)
 }
 
+func (c DriverClaim) SameReport(prev DriverClaim) bool {
+	if c.Host != prev.Host || c.Epoch != prev.Epoch || prev.MaxParallel == nil {
+		return false
+	}
+	r := &DriverReport{MaxParallel: *prev.MaxParallel, MaxReviewers: prev.MaxReviewers, Ready: prev.Ready, Admission: prev.Admission, Pending: prev.Pending,
+		Checking: prev.Checking, Version: prev.Version, Commit: prev.Commit, Hooks: prev.Hooks, Agents: prev.HostAgents, Programs: prev.Programs}
+	return r.sameAs(c)
+}
+
 func SameAgents(a, b []ReportedAgent) bool {
 	return slices.EqualFunc(a, b, func(x, y ReportedAgent) bool {
 		return x.Agent == y.Agent && x.Availability == y.Availability && x.Until == y.Until && x.Cause == y.Cause &&
@@ -241,72 +251,81 @@ func (s *State) WorkerAgents(now int64) []HostAgents {
 	return out
 }
 
+func (c DriverClaim) ReportError() error {
+	switch {
+	case c.Host == "":
+		return errors.New("driver.report names no host")
+	case c.MaxParallel == nil:
+		return fmt.Errorf("driver.report of host %s names no max_parallel", c.Host)
+	case *c.MaxParallel < 0:
+		return fmt.Errorf("driver.report of host %s names max_parallel %d, not zero or more", c.Host, *c.MaxParallel)
+	case c.MaxReviewers < 0:
+		return fmt.Errorf("driver.report of host %s names max_reviewers %d, not zero or more", c.Host, c.MaxReviewers)
+	}
+	return nil
+}
+
 func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
-	return f.update(func(s *State) error {
-		if err := s.MayHoldDriverLease(actor); err != nil {
-			return err
-		}
-		if c.Host == "" {
-			return errors.New("driver.report names no host")
-		}
-		if c.MaxParallel == nil {
-			return fmt.Errorf("driver.report of host %s names no max_parallel", c.Host)
-		}
-		limit := *c.MaxParallel
-		if limit < 0 {
-			return fmt.Errorf("driver.report of host %s names max_parallel %d, not zero or more", c.Host, limit)
-		}
-		if c.MaxReviewers < 0 {
-			return fmt.Errorf("driver.report of host %s names max_reviewers %d, not zero or more", c.Host, c.MaxReviewers)
-		}
-		var admission *HostAdmission
-		if c.Admission.Set() {
-			admission = c.Admission
-		}
-		r := &DriverReport{Host: c.Host, Holder: actor, Version: c.Version, Commit: c.Commit, Hooks: c.Hooks, MaxParallel: limit, MaxReviewers: c.MaxReviewers, Ready: c.Ready, Admission: admission,
-			Pending: c.Pending, Checking: slices.Clone(c.Checking), Pressure: c.Pressure, Agents: slices.Clone(c.HostAgents), Programs: maps.Clone(c.Programs), At: f.now().UnixMilli()}
-		// A report that changes nothing but its time is a heartbeat: from a
-		// client that reads the hub's rows, and where the store keeps rows in
-		// place, it updates the host's row and appends no event. A changed
-		// report, or one from an older client, is appended: hosts that read
-		// state.Drivers from the chain alone keep seeing it, and the ledger
-		// shows when a host's version or capacity changed.
-		if c.ReadsRows && s.Drivers[c.Host].sameAs(c) &&
-			s.renewInPlace(Expiry{Subject: HostReportSubject + c.Host, Until: r.At, Renewed: r.At, Host: r}) {
-			return nil
-		}
-		if s.Drivers == nil {
-			s.Drivers = map[string]*DriverReport{}
-		}
-		s.Drivers[c.Host] = r
-		evidence := map[string]any{"host": c.Host, "max_parallel": limit, "ready": c.Ready, "pending": c.Pending, "checking": c.Checking}
-		if c.Version != "" || c.Commit != "" {
-			evidence["version"], evidence["commit"] = c.Version, c.Commit
-		}
-		if admission != nil {
-			evidence["admission"] = admission
-		}
-		if c.Pressure != nil {
-			evidence["pressure"] = c.Pressure
-		}
-		if len(c.Programs) > 0 {
-			evidence["programs"] = c.Programs
-		}
-		if c.MaxReviewers > 0 {
-			evidence["max_reviewers"] = c.MaxReviewers
-		}
-		if c.Version != "" {
-			evidence["version"] = c.Version
-		}
-		if c.Hooks != "" {
-			evidence["hooks"] = c.Hooks
-		}
-		if len(c.HostAgents) > 0 {
-			evidence["agents"] = c.HostAgents
-		}
-		s.record(actor, OpDriverReport, DriverLeaseSubject, "", mustJSON(evidence))
+	return f.update(func(s *State) error { return f.reportIn(s, actor, c) })
+}
+
+func (f *Factory) reportIn(s *State, actor string, c DriverClaim) error {
+	if err := s.MayHoldDriverLease(actor); err != nil {
+		return err
+	}
+	if err := c.ReportError(); err != nil {
+		return err
+	}
+	limit := *c.MaxParallel
+	prev := s.reportOf(c.Host)
+	if c.Seq != 0 && prev != nil && c.Seq <= prev.Seq {
 		return nil
-	})
+	}
+	var admission *HostAdmission
+	if c.Admission.Set() {
+		admission = c.Admission
+	}
+	r := &DriverReport{Host: c.Host, Holder: actor, Version: c.Version, Commit: c.Commit, Hooks: c.Hooks, MaxParallel: limit, MaxReviewers: c.MaxReviewers, Ready: c.Ready, Admission: admission,
+		Pending: c.Pending, Checking: slices.Clone(c.Checking), Pressure: c.Pressure, Agents: slices.Clone(c.HostAgents), Programs: maps.Clone(c.Programs), Seq: c.Seq, At: f.now().UnixMilli()}
+	row := Expiry{Subject: HostReportSubject + c.Host, Until: r.At, Renewed: r.At, Host: r}
+	if c.ReadsRows && prev.sameAs(c) && s.renewInPlace(row) {
+		return nil
+	}
+	s.dropRenewal(row.Subject)
+	if _, held := s.expiries[row.Subject]; held {
+		s.renewInPlace(row)
+	}
+	if s.Drivers == nil {
+		s.Drivers = map[string]*DriverReport{}
+	}
+	s.Drivers[c.Host] = r
+	evidence := map[string]any{"host": c.Host, "max_parallel": limit, "ready": c.Ready, "pending": c.Pending, "checking": c.Checking}
+	if c.Version != "" || c.Commit != "" {
+		evidence["version"], evidence["commit"] = c.Version, c.Commit
+	}
+	if admission != nil {
+		evidence["admission"] = admission
+	}
+	if c.Pressure != nil {
+		evidence["pressure"] = c.Pressure
+	}
+	if len(c.Programs) > 0 {
+		evidence["programs"] = c.Programs
+	}
+	if c.MaxReviewers > 0 {
+		evidence["max_reviewers"] = c.MaxReviewers
+	}
+	if c.Version != "" {
+		evidence["version"] = c.Version
+	}
+	if c.Hooks != "" {
+		evidence["hooks"] = c.Hooks
+	}
+	if len(c.HostAgents) > 0 {
+		evidence["agents"] = c.HostAgents
+	}
+	s.record(actor, OpDriverReport, DriverLeaseSubject, "", mustJSON(evidence))
+	return nil
 }
 
 func Capable(hosts []HostLoad, needs []string) []HostLoad {

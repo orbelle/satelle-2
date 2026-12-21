@@ -1,0 +1,660 @@
+{
+  "about": "The Postgres statements and the argument bytes of the INSERT, UPDATE, DELETE, MERGE and COPY statements of one request on each hub route and command op, from TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget on a hub whose ledger is in Postgres; status is the answer the scenario gets. written carries 64 bytes over the recorded run, for timestamps whose trailing zeros are trimmed. Record it again with -record-cost-budget only when a story accepts a higher cost.",
+  "routes": {
+    "DELETE /v1/grants/{id}": {
+      "status": 200,
+      "statements": 17,
+      "written": 148
+    },
+    "DELETE /v1/members/{principal}": {
+      "status": 200,
+      "statements": 13,
+      "written": 127
+    },
+    "GET /v1/blobs/{digest}": {
+      "status": 200,
+      "statements": 3,
+      "written": 0
+    },
+    "GET /v1/events": {
+      "status": 200,
+      "statements": 3,
+      "written": 0
+    },
+    "GET /v1/events?wait": {
+      "status": 200,
+      "statements": 3,
+      "written": 0
+    },
+    "GET /v1/grants": {
+      "status": 200,
+      "statements": 11,
+      "written": 88
+    },
+    "GET /v1/hub": {
+      "status": 200,
+      "statements": 0,
+      "written": 0
+    },
+    "GET /v1/hub (signed in)": {
+      "status": 200,
+      "statements": 10,
+      "written": 0
+    },
+    "GET /v1/info": {
+      "status": 200,
+      "statements": 0,
+      "written": 0
+    },
+    "GET /v1/items/{id}": {
+      "status": 200,
+      "statements": 3,
+      "written": 0
+    },
+    "GET /v1/items/{id} (lease credential)": {
+      "status": 200,
+      "statements": 2,
+      "written": 0
+    },
+    "GET /v1/members": {
+      "status": 200,
+      "statements": 4,
+      "written": 0
+    },
+    "GET /v1/observations": {
+      "status": 200,
+      "statements": 4,
+      "written": 0
+    },
+    "GET /v1/snapshot": {
+      "status": 200,
+      "statements": 3,
+      "written": 0
+    },
+    "GET /v1/snapshot (lease credential)": {
+      "status": 200,
+      "statements": 2,
+      "written": 0
+    },
+    "GET /v1/whoami": {
+      "status": 200,
+      "statements": 3,
+      "written": 0
+    },
+    "POST /v1/command advisory.accept": {
+      "status": 200,
+      "statements": 25,
+      "written": 47077
+    },
+    "POST /v1/command agent.recovered": {
+      "status": 200,
+      "statements": 16,
+      "written": 8327
+    },
+    "POST /v1/command agent.unavailable": {
+      "status": 200,
+      "statements": 16,
+      "written": 8365
+    },
+    "POST /v1/command andon.factory-stopped": {
+      "status": 200,
+      "statements": 17,
+      "written": 10229
+    },
+    "POST /v1/command andon.factory_stopped": {
+      "status": 200,
+      "statements": 15,
+      "written": 7660
+    },
+    "POST /v1/command check.run": {
+      "status": 200,
+      "statements": 15,
+      "written": 7500
+    },
+    "POST /v1/command checkout": {
+      "status": 200,
+      "statements": 16,
+      "written": 7726
+    },
+    "POST /v1/command claim": {
+      "status": 200,
+      "statements": 16,
+      "written": 7686
+    },
+    "POST /v1/command classify": {
+      "status": 200,
+      "statements": 17,
+      "written": 12549
+    },
+    "POST /v1/command containment.hold": {
+      "status": 200,
+      "statements": 17,
+      "written": 8823
+    },
+    "POST /v1/command driver.claim": {
+      "status": 200,
+      "statements": 15,
+      "written": 6755
+    },
+    "POST /v1/command driver.dependencies": {
+      "status": 200,
+      "statements": 16,
+      "written": 8374
+    },
+    "POST /v1/command driver.hold": {
+      "status": 200,
+      "statements": 16,
+      "written": 8294
+    },
+    "POST /v1/command driver.hold-infrastructure": {
+      "status": 200,
+      "statements": 16,
+      "written": 8447
+    },
+    "POST /v1/command driver.rebase": {
+      "status": 200,
+      "statements": 19,
+      "written": 10999
+    },
+    "POST /v1/command driver.rebase-conflict": {
+      "status": 200,
+      "statements": 16,
+      "written": 9296
+    },
+    "POST /v1/command driver.release": {
+      "status": 200,
+      "statements": 15,
+      "written": 11828
+    },
+    "POST /v1/command driver.renew": {
+      "status": 200,
+      "statements": 12,
+      "written": 199
+    },
+    "POST /v1/command driver.report": {
+      "status": 200,
+      "statements": 15,
+      "written": 6899
+    },
+    "POST /v1/command driver.rolled-back": {
+      "status": 200,
+      "statements": 18,
+      "written": 14777
+    },
+    "POST /v1/command driver.update-failed": {
+      "status": 200,
+      "statements": 15,
+      "written": 7447
+    },
+    "POST /v1/command driver.updated": {
+      "status": 200,
+      "statements": 15,
+      "written": 7382
+    },
+    "POST /v1/command driver.upgraded": {
+      "status": 200,
+      "statements": 17,
+      "written": 12976
+    },
+    "POST /v1/command driver.wait": {
+      "status": 200,
+      "statements": 16,
+      "written": 8149
+    },
+    "POST /v1/command driver.wait-quota": {
+      "status": 200,
+      "statements": 16,
+      "written": 8242
+    },
+    "POST /v1/command fault.record": {
+      "status": 200,
+      "statements": 18,
+      "written": 13651
+    },
+    "POST /v1/command fleet.updated": {
+      "status": 200,
+      "statements": 18,
+      "written": 14528
+    },
+    "POST /v1/command flow.limit": {
+      "status": 200,
+      "statements": 16,
+      "written": 8233
+    },
+    "POST /v1/command flow.stale-backlog": {
+      "status": 200,
+      "statements": 17,
+      "written": 16258
+    },
+    "POST /v1/command gate.advance": {
+      "status": 200,
+      "statements": 16,
+      "written": 8304
+    },
+    "POST /v1/command gate.results": {
+      "status": 200,
+      "statements": 17,
+      "written": 8950
+    },
+    "POST /v1/command gate.reviews": {
+      "status": 200,
+      "statements": 20,
+      "written": 12309
+    },
+    "POST /v1/command hook.repinned": {
+      "status": 200,
+      "statements": 15,
+      "written": 7462
+    },
+    "POST /v1/command host.batch": {
+      "status": 200,
+      "statements": 22,
+      "written": 12323
+    },
+    "POST /v1/command hub.retire": {
+      "status": 200,
+      "statements": 15,
+      "written": 11948
+    },
+    "POST /v1/command improvement.failed": {
+      "status": 200,
+      "statements": 16,
+      "written": 8307
+    },
+    "POST /v1/command improvement.finding": {
+      "status": 200,
+      "statements": 16,
+      "written": 8250
+    },
+    "POST /v1/command improvement.wait": {
+      "status": 200,
+      "statements": 16,
+      "written": 8161
+    },
+    "POST /v1/command item.land": {
+      "status": 200,
+      "statements": 18,
+      "written": 13104
+    },
+    "POST /v1/command item.reconcile": {
+      "status": 200,
+      "statements": 16,
+      "written": 8558
+    },
+    "POST /v1/command item.resume": {
+      "status": 200,
+      "statements": 17,
+      "written": 12750
+    },
+    "POST /v1/command item.return": {
+      "status": 200,
+      "statements": 17,
+      "written": 12555
+    },
+    "POST /v1/command judge.verdict": {
+      "status": 200,
+      "statements": 16,
+      "written": 8452
+    },
+    "POST /v1/command launch.hold": {
+      "status": 200,
+      "statements": 16,
+      "written": 8665
+    },
+    "POST /v1/command launch.release": {
+      "status": 200,
+      "statements": 16,
+      "written": 8072
+    },
+    "POST /v1/command lease.bind": {
+      "status": 200,
+      "statements": 16,
+      "written": 7939
+    },
+    "POST /v1/command lease.cannot": {
+      "status": 200,
+      "statements": 16,
+      "written": 7890
+    },
+    "POST /v1/command lease.check": {
+      "status": 200,
+      "statements": 7,
+      "written": 0
+    },
+    "POST /v1/command lease.lapse": {
+      "status": 200,
+      "statements": 18,
+      "written": 9944
+    },
+    "POST /v1/command lease.lapse-unavailable": {
+      "status": 200,
+      "statements": 17,
+      "written": 9194
+    },
+    "POST /v1/command lease.orphan": {
+      "status": 200,
+      "statements": 16,
+      "written": 7840
+    },
+    "POST /v1/command observe": {
+      "status": 200,
+      "statements": 10,
+      "written": 388
+    },
+    "POST /v1/command observe.batch": {
+      "status": 200,
+      "statements": 10,
+      "written": 459
+    },
+    "POST /v1/command orchestrator.close": {
+      "status": 200,
+      "statements": 22,
+      "written": 53876
+    },
+    "POST /v1/command orchestrator.open": {
+      "status": 200,
+      "statements": 26,
+      "written": 54849
+    },
+    "POST /v1/command orchestrator.renew": {
+      "status": 200,
+      "statements": 13,
+      "written": 12335
+    },
+    "POST /v1/command orchestrator.sweep": {
+      "status": 200,
+      "statements": 26,
+      "written": 54629
+    },
+    "POST /v1/command park": {
+      "status": 200,
+      "statements": 17,
+      "written": 7563
+    },
+    "POST /v1/command policy.apply": {
+      "status": 200,
+      "statements": 25,
+      "written": 32251
+    },
+    "POST /v1/command policy.apply-drop": {
+      "status": 200,
+      "statements": 24,
+      "written": 39836
+    },
+    "POST /v1/command policy.apply-overdue": {
+      "status": 200,
+      "statements": 24,
+      "written": 42343
+    },
+    "POST /v1/command policy.apply-pending": {
+      "status": 200,
+      "statements": 26,
+      "written": 44514
+    },
+    "POST /v1/command policy.apply-stalled": {
+      "status": 200,
+      "statements": 17,
+      "written": 13907
+    },
+    "POST /v1/command policy.apply-tip": {
+      "status": 200,
+      "statements": 24,
+      "written": 40665
+    },
+    "POST /v1/command policy.pending.cancel": {
+      "status": 200,
+      "statements": 25,
+      "written": 39828
+    },
+    "POST /v1/command pr.recorded": {
+      "status": 200,
+      "statements": 16,
+      "written": 8442
+    },
+    "POST /v1/command present": {
+      "status": 200,
+      "statements": 16,
+      "written": 8254
+    },
+    "POST /v1/command principal.add": {
+      "status": 200,
+      "statements": 25,
+      "written": 42458
+    },
+    "POST /v1/command priority.clear": {
+      "status": 200,
+      "statements": 25,
+      "written": 8943
+    },
+    "POST /v1/command priority.set": {
+      "status": 200,
+      "statements": 25,
+      "written": 9026
+    },
+    "POST /v1/command push": {
+      "status": 200,
+      "statements": 16,
+      "written": 8009
+    },
+    "POST /v1/command push.confirm": {
+      "status": 200,
+      "statements": 16,
+      "written": 8011
+    },
+    "POST /v1/command push.diverged": {
+      "status": 200,
+      "statements": 16,
+      "written": 7914
+    },
+    "POST /v1/command record.attach": {
+      "status": 200,
+      "statements": 16,
+      "written": 12787
+    },
+    "POST /v1/command release": {
+      "status": 200,
+      "statements": 16,
+      "written": 12476
+    },
+    "POST /v1/command renew": {
+      "status": 200,
+      "statements": 12,
+      "written": 194
+    },
+    "POST /v1/command renew.bound": {
+      "status": 200,
+      "statements": 13,
+      "written": 194
+    },
+    "POST /v1/command replica.diverged": {
+      "status": 200,
+      "statements": 16,
+      "written": 7016
+    },
+    "POST /v1/command request.act": {
+      "status": 200,
+      "statements": 17,
+      "written": 12880
+    },
+    "POST /v1/command request.acted": {
+      "status": 200,
+      "statements": 17,
+      "written": 13038
+    },
+    "POST /v1/command request.answer": {
+      "status": 200,
+      "statements": 17,
+      "written": 12778
+    },
+    "POST /v1/command request.ask": {
+      "status": 200,
+      "statements": 18,
+      "written": 13584
+    },
+    "POST /v1/command run.concluded": {
+      "status": 200,
+      "statements": 18,
+      "written": 9993
+    },
+    "POST /v1/command run.dispatched": {
+      "status": 200,
+      "statements": 16,
+      "written": 8224
+    },
+    "POST /v1/command session.adopt": {
+      "status": 200,
+      "statements": 16,
+      "written": 8473
+    },
+    "POST /v1/command session.launch": {
+      "status": 200,
+      "statements": 16,
+      "written": 7877
+    },
+    "POST /v1/command session.log.stored": {
+      "status": 200,
+      "statements": 16,
+      "written": 8639
+    },
+    "POST /v1/command session.state": {
+      "status": 200,
+      "statements": 16,
+      "written": 7906
+    },
+    "POST /v1/command story.cancel": {
+      "status": 200,
+      "statements": 17,
+      "written": 12535
+    },
+    "POST /v1/command story.close": {
+      "status": 200,
+      "statements": 17,
+      "written": 12518
+    },
+    "POST /v1/command story.confirm": {
+      "status": 200,
+      "statements": 19,
+      "written": 13106
+    },
+    "POST /v1/command story.done": {
+      "status": 200,
+      "statements": 25,
+      "written": 44077
+    },
+    "POST /v1/command story.file.removed": {
+      "status": 200,
+      "statements": 16,
+      "written": 8372
+    },
+    "POST /v1/command story.import": {
+      "status": 200,
+      "statements": 17,
+      "written": 12534
+    },
+    "POST /v1/command story.new": {
+      "status": 200,
+      "statements": 19,
+      "written": 8554
+    },
+    "POST /v1/command story.recovered": {
+      "status": 200,
+      "statements": 26,
+      "written": 47692
+    },
+    "POST /v1/command story.revise": {
+      "status": 200,
+      "statements": 17,
+      "written": 12740
+    },
+    "POST /v1/command story.stale": {
+      "status": 200,
+      "statements": 17,
+      "written": 12398
+    },
+    "POST /v1/command story.tag": {
+      "status": 200,
+      "statements": 17,
+      "written": 7457
+    },
+    "POST /v1/command task.due": {
+      "status": 200,
+      "statements": 17,
+      "written": 13239
+    },
+    "POST /v1/command token.add": {
+      "status": 200,
+      "statements": 16,
+      "written": 11621
+    },
+    "POST /v1/command token.ls": {
+      "status": 200,
+      "statements": 8,
+      "written": 0
+    },
+    "POST /v1/command token.rm": {
+      "status": 200,
+      "statements": 16,
+      "written": 11619
+    },
+    "POST /v1/command train.abandon": {
+      "status": 200,
+      "statements": 17,
+      "written": 11637
+    },
+    "POST /v1/command train.claim": {
+      "status": 200,
+      "statements": 16,
+      "written": 11597
+    },
+    "POST /v1/command train.cleaned": {
+      "status": 200,
+      "statements": 16,
+      "written": 12021
+    },
+    "POST /v1/command train.open": {
+      "status": 200,
+      "statements": 18,
+      "written": 13092
+    },
+    "POST /v1/command train.step": {
+      "status": 200,
+      "statements": 17,
+      "written": 12795
+    },
+    "POST /v1/command train.upgrade-overdue": {
+      "status": 200,
+      "statements": 16,
+      "written": 13791
+    },
+    "POST /v1/command unpark": {
+      "status": 200,
+      "statements": 17,
+      "written": 7435
+    },
+    "POST /v1/command worktree": {
+      "status": 200,
+      "statements": 16,
+      "written": 7629
+    },
+    "POST /v1/invitations": {
+      "status": 200,
+      "statements": 32,
+      "written": 7892
+    },
+    "POST /v1/seed/replace-blank": {
+      "status": 200,
+      "statements": 32,
+      "written": 4180
+    },
+    "POST /v1/seed/replace-unseeded": {
+      "status": 200,
+      "statements": 32,
+      "written": 4220
+    },
+    "PUT /v1/blobs/{digest}": {
+      "status": 200,
+      "statements": 3,
+      "written": 0
+    }
+  }
+}

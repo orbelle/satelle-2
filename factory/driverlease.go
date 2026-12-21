@@ -49,6 +49,7 @@ type DriverClaim struct {
 	Pressure     *Pressure       `json:"pressure,omitempty"`
 	HostAgents   []ReportedAgent `json:"host_agents,omitempty"`
 	Programs     map[string]bool `json:"programs,omitempty"`
+	Seq          int64           `json:"seq,omitempty"`
 
 	// ReadsRows is set by the hub, never sent: the reporting client reads
 	// host reports from the hub's expiry rows (it sent ReadsRowsHeader).

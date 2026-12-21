@@ -29,13 +29,15 @@ const (
 var Outcomes = []string{Committed, Refused, Shed, Noop, Unavailable}
 
 type Trace struct {
-	mu      sync.Mutex
-	steps   map[Step]time.Duration
-	open    map[Step]int
-	outside time.Duration
-	name    string
-	outcome string
-	refusal string
+	mu         sync.Mutex
+	steps      map[Step]time.Duration
+	open       map[Step]int
+	outside    time.Duration
+	name       string
+	outcome    string
+	refusal    string
+	statements int
+	written    int64
 }
 
 var (
@@ -97,6 +99,27 @@ func Add(step Step, d time.Duration) {
 		defer t.mu.Unlock()
 		t.add(step, d)
 	}
+}
+
+func Statement(written int64) {
+	if t := current(); t != nil {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.statements++
+		t.written += written
+	}
+}
+
+func (t *Trace) Statements() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.statements
+}
+
+func (t *Trace) Written() int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.written
 }
 
 func (t *Trace) add(step Step, d time.Duration) {

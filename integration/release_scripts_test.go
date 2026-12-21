@@ -59,6 +59,18 @@ func main() {
 }
 `
 
+const costGatePasses = `#!/bin/sh
+printf 'cost-gate %s\n' "$(cd "$(dirname "$0")/.." && pwd)" >>"$RELEASE_TEST_LOG"
+echo "cost-gate: the cost tests passed under cpu.max 6250 100000 (6.25% of one core)"
+`
+
+const costGateFails = `#!/bin/sh
+printf 'cost-gate %s\n' "$(cd "$(dirname "$0")/.." && pwd)" >>"$RELEASE_TEST_LOG"
+echo "--- FAIL: TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget"
+echo "cost-gate: the cost tests failed under cpu.max 6250 100000 (6.25% of one core) in: server"
+exit 1
+`
+
 const stubTool = `#!/bin/sh
 printf '%s %s\n' "$(basename "$0")" "$*" >>"$RELEASE_TEST_LOG"
 case $(basename "$0") in
@@ -106,6 +118,7 @@ func newReleaseHost(t *testing.T) *releaseHost {
 		}
 	}
 	writeFile(t, filepath.Join(x.repo, "go.mod"), "module fixture\n\ngo 1.22\n")
+	writeFile(t, filepath.Join(x.repo, "scripts", "cost-gate.sh"), costGatePasses)
 	writeFile(t, filepath.Join(x.repo, "cmd", "dist", "main.go"), fakeDist)
 	writeFile(t, filepath.Join(x.repo, "satelle-server.Dockerfile"), "FROM scratch\nARG COMMIT\nARG VERSION\nLABEL commit=$COMMIT version=$VERSION\nCOPY server.txt /server.txt\n")
 	writeFile(t, filepath.Join(x.repo, "satelle-site.Dockerfile"), "FROM scratch\nARG COMMIT\nARG VERSION\nLABEL commit=$COMMIT version=$VERSION\nCOPY site.txt /site.txt\n")
@@ -192,6 +205,24 @@ func (x *releaseHost) calls() []string {
 	return lines
 }
 
+func (x *releaseHost) costGates() []string {
+	x.t.Helper()
+	raw, err := os.ReadFile(x.log)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	var dirs []string
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if dir, ok := strings.CutPrefix(line, "cost-gate "); ok {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
 func (x *releaseHost) resetCalls() {
 	_ = os.Remove(x.log)
 }
@@ -226,8 +257,8 @@ func requireOneLineFailure(t *testing.T, ac string, r releaseRun, wants ...strin
 type releaseRecord struct {
 	Commit  string `json:"commit"`
 	Version string `json:"version"`
-	Tag     string `json:"tag"`
 	Images  []struct {
+		Kind    string `json:"kind"`
 		App     string `json:"app"`
 		Image   string `json:"image"`
 		Archive string `json:"archive"`
@@ -297,7 +328,7 @@ func TestSto_e93d01dbAC1ReleaseScriptsHaveBuildAndPublishOnly(t *testing.T) {
 			"is built once",
 		},
 		"publish.sh": {`gh release create "$TAG" --target "$COMMIT" "$mark"`, `"$DIR"/assets/* "$@" "$DIR/images/$RECORD"`},
-		"lib.sh":     {"SERVER_APP=${RELEASE_SERVER_APP:-satelle-2-server}", "SITE_APP=${RELEASE_SITE_APP:-satelle-2-site}", "RECORD=satelle-2-release.json"},
+		"lib.sh":     {"SERVER_APP=${RELEASE_SERVER_APP:-satelle-2-server}", "SITE_APP=${RELEASE_SITE_APP:-satelle-2-site}", "RECORD=release.json"},
 	} {
 		body := read(name)
 		for _, want := range wants {
@@ -325,7 +356,7 @@ func TestSto_e93d01dbAC1AC4BuildAndPublishTheReleaseAtACommit(t *testing.T) {
 	if r := x.run("build"); r.code != 0 {
 		t.Fatalf("AC1: build failed: %s %s", r.stdout, r.stderr)
 	}
-	for _, want := range []string{"assets/SHA256SUMS", "assets/satelle-linux-amd64", "built", "images/satelle-2-release.json"} {
+	for _, want := range []string{"assets/SHA256SUMS", "assets/satelle-linux-amd64", "built", "images/release.json"} {
 		if _, err := os.Stat(filepath.Join(x.dir, want)); err != nil {
 			t.Errorf("AC1: the build lacks %s: %v", want, err)
 		}
@@ -340,16 +371,16 @@ func TestSto_e93d01dbAC1AC4BuildAndPublishTheReleaseAtACommit(t *testing.T) {
 		}
 	}
 	var record releaseRecord
-	if err := json.Unmarshal(readBytes(t, filepath.Join(x.dir, "images", "satelle-2-release.json")), &record); err != nil {
+	if err := json.Unmarshal(readBytes(t, filepath.Join(x.dir, "images", "release.json")), &record); err != nil {
 		t.Fatalf("AC1: the release record is not JSON: %v", err)
 	}
-	if record.Commit != x.commit || record.Version != "2.2.7" || record.Tag != "v2.2.7" || len(record.Images) != 2 {
-		t.Fatalf("AC1: the release record names commit %q, version %q, tag %q and %d images", record.Commit, record.Version, record.Tag, len(record.Images))
+	if record.Commit != x.commit || record.Version != "v2.2.7" || len(record.Images) != 2 {
+		t.Fatalf("AC1: the release record names commit %q, version %q and %d images", record.Commit, record.Version, len(record.Images))
 	}
 	for i, app := range []string{"satelle-2-server", "satelle-2-site"} {
 		img := record.Images[i]
 		archive := filepath.Join(x.dir, "images", img.Archive)
-		if img.App != app || img.Image != app+":"+x.commit || img.Archive != app+"-"+x.commit+".oci.tar" || !strings.HasPrefix(img.ID, "sha256:") {
+		if img.Kind != []string{"server", "site"}[i] || img.App != app || img.Image != app+":"+x.commit || img.Archive != app+"-"+x.commit+".oci.tar" || !strings.HasPrefix(img.ID, "sha256:") {
 			t.Errorf("AC1: the record's %s entry is %+v", app, img)
 		}
 		if got := fileSHA256(t, archive); got != img.SHA256 {
@@ -398,7 +429,7 @@ func TestSto_e93d01dbAC1AC4BuildAndPublishTheReleaseAtACommit(t *testing.T) {
 		filepath.Join(x.dir, "assets", "satelle-linux-amd64"),
 		filepath.Join(x.dir, "images", record.Images[0].Archive),
 		filepath.Join(x.dir, "images", record.Images[1].Archive),
-		filepath.Join(x.dir, "images", "satelle-2-release.json"),
+		filepath.Join(x.dir, "images", "release.json"),
 	} {
 		if !strings.Contains(got[0], want) {
 			t.Errorf("AC1: the release does not attach %s: %s", want, got[0])
@@ -426,6 +457,44 @@ func TestSto_e93d01dbAC4AFailedImageBuildNamesTheStepAndSavesNothing(t *testing.
 	}
 }
 
+func TestSto_300b8267AC3AFailedCostGateStopsTheBuildAndNothingIsPublished(t *testing.T) {
+	x := newReleaseHost(t)
+	if r := x.run("build"); r.code != 0 {
+		t.Fatalf("AC3: build failed: %s %s", r.stdout, r.stderr)
+	}
+	if gates := x.costGates(); len(gates) != 1 || gates[0] == x.repo || strings.HasPrefix(gates[0], x.repo+string(os.PathSeparator)) {
+		t.Errorf("AC3: the build ran the cost gate in %q, want once in the commit's scratch worktree", gates)
+	}
+	if !strings.Contains(string(readBytes(t, filepath.Join(x.dir, "cost-gate.log"))), "cost-gate: the cost tests passed") {
+		t.Error("AC3: the build keeps no record of the cost gate")
+	}
+
+	x.resetCalls()
+	x.dir = filepath.Join(x.root, "failed")
+	writeFile(t, filepath.Join(x.repo, "scripts", "cost-gate.sh"), costGateFails)
+	over := x.commitAll("a commit over its cost budget")
+	r := x.runCommit("build", over)
+	requireOneLineFailure(t, "AC3 the cost gate fails", r, "release build", "running the cost gate", "satelle-2-server", "the cost tests failed under cpu.max 6250 100000 (6.25% of one core) in: server")
+	for _, never := range []string{"built", "assets", "images", "tag"} {
+		if _, err := os.Stat(filepath.Join(x.dir, never)); !os.IsNotExist(err) {
+			t.Errorf("AC3: a failed cost gate left %s (%v)", never, err)
+		}
+	}
+	for _, ref := range []string{"satelle-2-server:" + over, "satelle-2-site:" + over} {
+		if dockerCommand("image", "inspect", ref).Run() == nil {
+			t.Errorf("AC3: a failed cost gate built %s", ref)
+		}
+	}
+	if gates := x.costGates(); len(gates) != 1 {
+		t.Errorf("AC3: the failed build ran the cost gate in %q, want once", gates)
+	}
+	r = x.runCommit("publish", over)
+	requireOneLineFailure(t, "AC3 publish after a failed cost gate", r, "release publish", "reading the build")
+	if calls := x.calls(); len(calls) != 0 {
+		t.Errorf("AC3: after a failed cost gate the release ran %q", calls)
+	}
+}
+
 var (
 	runsFly       = regexp.MustCompile(`(^|[\s;&|({"'` + "`" + `])(flyctl|fly)\s+[a-z-]+|exec\.Command(Context)?\([^)]*"(flyctl|fly)"|\$\{?FLYCTL\b|command -v (flyctl|fly)\b|superfly/`)
 	pushesFly     = regexp.MustCompile(`registry\.fly\.io`)
@@ -448,7 +517,7 @@ func scannedForFly(rel string) bool {
 	switch {
 	case strings.HasSuffix(rel, "_test.go"), strings.HasSuffix(rel, ".md"):
 		return false
-	case strings.HasPrefix(rel, "policy/packs/"):
+	case strings.HasPrefix(rel, "policy/packs/"), strings.HasPrefix(rel, "integration/testdata/satelle-2-infra/"):
 		return false
 	}
 	return true

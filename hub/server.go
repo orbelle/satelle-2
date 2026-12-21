@@ -434,8 +434,14 @@ func (h Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(403, "hub retire is a person's act: it needs the owner's own sign-in")
 			return
 		}
+		readsRows := r.Header.Get(ReadsRowsHeader) == ReadsHostRows
 		if c.Driver != nil {
-			c.Driver.ReadsRows = r.Header.Get(ReadsRowsHeader) == ReadsHostRows
+			c.Driver.ReadsRows = readsRows
+		}
+		for _, e := range c.Batch {
+			if e.Report != nil {
+				e.Report.ReadsRows = readsRows
+			}
 		}
 		f := *h.Factory
 		f.DriverEpoch = c.DriverEpoch
