@@ -108,7 +108,15 @@ The two workflows below are the ones this factory runs. They are an example, not
       a failed story is extracted and returns to Code; the rest is rebuilt and tested again
 
 - Approval is given by an agent of another model family, on the exact revision to be merged. A person approves only where the factory's risk rule says so.
+- PR is a Satelle step: the story's branch, its evidence and its review, held in the ledger.
 - When the cause of an integration failure is not proven, no story is blamed and nothing is released.
+
+## Tests
+
+- An integration test follows a path a user takes, from the first command to the result they see, through the installed program.
+- Each path is written down first, as the behaviour agreed. A new integration test names its path.
+- Anything smaller is a unit test, beside the code.
+- A test that costs more machine time than the faults it finds are worth is removed.
 
 ## Work and records
 
@@ -124,7 +132,8 @@ The two workflows below are the ones this factory runs. They are an example, not
 - Three services, each one binary and one app: web (public pages), server (sign-in, MCP and factory pages) and hub (the workers' protocol).
 - No service keeps data on its machine.
 - Each deploys alone. Workers keep working while web or server deploys.
-- Tests, builds, releases and deploys run on the factory's own machines.
+- Tests, builds, releases and deploys are Satelle workflows and tasks, run on the factory's own machines.
+- A Git host stores code and release files. No step, check or approval runs there or waits on it.
 
 ## Keeping it simple
 
