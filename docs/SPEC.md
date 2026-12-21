@@ -31,6 +31,8 @@ This document is the only statement of how Satelle behaves. Where the code, help
 - What differs between agent programs is held in one adapter for each. Nothing else in the kernel names one.
 - An agent working in a child repository is controlled by hooks. The factory defines them once, and each adapter fits them to its agent program.
 - Hooks control what an agent may do as it works. Gates decide whether its work moves on. Both read the same substrate.
+- The workflow is the authority. An agent does what its step names without asking a person, and the gates judge the result. A person is asked only for a decision the workflow gives to a person, and it goes to Needs You.
+- Installing Satelle for an agent program sets that program's own permissions from the applied workflows, so it does not stop to ask about a step they name. This holds for every session in the factory's repositories, whoever starts it, and changes when the applied workflows change. What the factory denies stays denied.
 
 ## Host
 
