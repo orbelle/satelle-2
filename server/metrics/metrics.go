@@ -37,6 +37,7 @@ type Metrics struct {
 
 	started    time.Time
 	recent     window
+	rolling    rolling
 	mu         sync.Mutex
 	routes     map[string]*histogram
 	load       *histogram
