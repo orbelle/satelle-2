@@ -53,14 +53,6 @@ func TestBinaryImportBoundary(t *testing.T) {
 	}
 }
 
-// TestSatelleServerImageContract is AC7, and AC3 and AC4 of the rename to
-// satelle-server: satelle-server.Dockerfile builds
-// the server as a scratch image with the builder's CA
-// roots, running as 10001:10001 with ENTRYPOINT ["/satelle-server", "serve"],
-// stamped by scripts/build-satelle-server.sh with the release version of its
-// commit. The deploy job of release.yml builds the hosted image from it at
-// each release commit (TestNoImageWorkflow). The root Dockerfile is pinned by
-// TestNoFlyConfigInRepo.
 func TestSatelleServerImageContract(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
