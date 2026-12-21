@@ -130,6 +130,8 @@ type Env struct {
 	Budget       time.Duration
 	Orchestrator OrchestratorSession
 	Getenv       func(string) string
+	Binary       string
+	Version      string
 }
 
 type OrchestratorSession struct {
@@ -570,6 +572,9 @@ func (h *handler) policy() applied {
 		return applied{err: err}
 	}
 	p, err := policy.Load(h.control(), rev)
+	if err != nil {
+		err = &PolicyUnreadable{Revision: rev, Err: err}
+	}
 	return applied{rev: rev, p: p, err: err}
 }
 
@@ -580,7 +585,9 @@ func (h *handler) sessionStart() ([]byte, error) {
 	}
 	h.sweep()
 	text := h.context(true)
-	if err := h.exportWithheld(h.policy()); err != nil {
+	pol := h.policy()
+	h.policyFault(pol)
+	if err := h.exportWithheld(pol); err != nil {
 		h.gap("the withheld credentials were not exported: " + oneLine(err))
 	}
 	if h.herdrSession.Principal != "" {

@@ -92,7 +92,7 @@ func startupLines(checks []startupCheck) []string {
 }
 
 func printHostChecks(w io.Writer, control, runtime string) error {
-	for _, l := range startupLines(startupChecks(control, runtime)) {
+	for _, l := range append(startupLines(startupChecks(control, runtime)), hookFaultLines(control, runtime)...) {
 		if _, err := fmt.Fprintln(w, l); err != nil {
 			return err
 		}

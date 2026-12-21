@@ -60,6 +60,7 @@ func doctorCommand(args []string, g globals) error {
 	if err := printHostChecks(os.Stdout, repo, dir); err != nil {
 		return err
 	}
+	doctorHookBinary(os.Stdout, repo)
 	opts := installOptions(repo)
 	s, err := replica.Snapshot(dir)
 	if err != nil {
