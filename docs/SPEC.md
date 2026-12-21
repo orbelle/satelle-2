@@ -6,6 +6,8 @@ Satelle runs factories. A factory is one repository that owns the substrate, and
 
 Satelle is the kernel. The ledger is the record. Satelle runs the workflows, tasks, gates and steps it is given; it contains none of its own.
 
+The workflow is all substrate. The kernel never decides what should happen to a story: it reads the workflow, does what it says and records it. If a factory must wait for a new binary to change how it works, the binary is wrong.
+
 A new install is a blank factory: it has no workflow, and the binary carries none, not even as an example. Every workflow, gate, skill, agent and rule is substrate: configuration the factory owns, which Satelle reads and enforces.
 
 This document is the only statement of how Satelle behaves. Where the code, help, a principle or a story disagrees with it, the work stops at one request to the owner.
@@ -33,7 +35,7 @@ This document is the only statement of how Satelle behaves. Where the code, help
 - Hooks control what an agent may do as it works. Gates decide whether its work moves on. Both read the same substrate.
 - The workflow is the authority. An agent does what its step names without asking a person, and the gates judge the result. A person is asked only for a decision the workflow gives to a person, and it goes to Needs You.
 - Installing Satelle for an agent program sets that program's own permissions from the applied workflows, so it does not stop to ask about a step they name. This holds for every session in the factory's repositories, whoever starts it, and changes when the applied workflows change. What the factory denies stays denied.
-- Work never waits at an agent program's own prompt. Satelle itself runs a step's commands and starts its agents and remotes; an agent is not asked to. If an agent program still refuses something the step needs, the session ends, the refusal is recorded with its reason, and the item is held and shown in Needs You. Other work carries on.
+- Work never waits at an agent program's own prompt. Satelle itself runs a step's commands and starts its agents and remotes; an agent is not asked to. If an agent program still refuses something the step needs, the session ends and the refusal is recorded with its reason. The item goes where its workflow sends it; if the workflow does not say, it stays at its step, stopped, and is shown in Needs You. Other work carries on.
 
 ## Host
 
@@ -72,7 +74,7 @@ These apply once a factory has a hub.
 
 The web is where a person sees and runs a factory, across all its machines. It needs no program on the person's own machine. It has six places: Overview, Needs You, Stories, Releases, Machines and Factory.
 
-- Most acts are done there: raise, hold, return or cancel a story; answer a decision; start or pause a release; stop a machine taking work; invite a person; propose a change to the substrate. Setting up a machine is done at that machine.
+- Most acts are done there: raise a story; move it by any route its workflow gives a person, such as stop, resume or cancel; answer a decision; start or pause a release; stop a machine taking work; invite a person; propose a change to the substrate. Setting up a machine is done at that machine.
 - Each act is a record in the ledger, made as the person signed in. A machine then carries it out. The web never runs work itself.
 - Needs You is a place of its own, with its count shown everywhere: each decision only a person can make, with what is asked, why, and the choices. When there is none, it says so.
 - Overview is the factory at a glance: running or stopped and why; the load in each group of steps, as a bar; each release queue and what it carries; and each machine with its load, its running stories and its agents.
@@ -115,6 +117,10 @@ A workflow is built from these and nothing else:
 - A queue: it collects the stories that reach a step, and starts a task that takes them on together. The task can send any one of them back. The factory chooses whether it starts by itself or when the orchestrator says so.
 
 Merging, landing, releasing, deploying and risk rules are commands and gates the factory writes. The kernel has no word for them.
+
+Stopping, resuming and cancelling a story are routes like any other. Whether a workflow has them, who may take them, which gates they pass and how many failures lead to one is the operator's design. The kernel has no such step, gate or number of its own.
+
+A workflow can change while stories run. When a story cannot finish because the process is at fault, the story is stopped, the workflow is fixed by a substrate story and applied, and the story is resumed under it. A story that was not stopped finishes under the workflow it is on.
 
 The two workflows below are the ones this factory runs. They are an example, not part of the kernel.
 
