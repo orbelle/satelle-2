@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/orbelle/satelle/v2/blobstore"
 	"github.com/orbelle/satelle/v2/factory"
@@ -48,7 +49,12 @@ func (d *Driver) sweepSessions(_ context.Context, step sweepStep) {
 	if err != nil {
 		return
 	}
+	now := time.Now()
 	for _, e := range entries {
+		if _, ok := hook.ParseScratchName(e.Name()); ok && e.IsDir() {
+			d.retireScratch(filepath.Join(root, e.Name()), now)
+			continue
+		}
 		id, epoch, ok := hook.ParseSessionName(e.Name())
 		if !ok || !e.IsDir() {
 			continue
