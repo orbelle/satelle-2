@@ -26,3 +26,5 @@ func NewHistoryScan() *HistoryScan      { return newHistoryScan() }
 func (sc *historyScan) Attach(s *State) { s.history = sc.historyOf(s) }
 func (sc *historyScan) Scanned() uint64 { sc.mu.Lock(); defer sc.mu.Unlock(); return sc.fold.scanned }
 func HasHistory(s *State) bool          { return s.historySummary() != nil }
+
+var HeldLandedCandidate = heldLandedCandidate

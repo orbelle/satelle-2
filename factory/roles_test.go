@@ -271,9 +271,8 @@ func TestAC2OrchestratorIsRefusedTheOwnersActs(t *testing.T) {
 			_, err := x.f.ApplyFromStation(a, story, 0, "", source(x.candidate, revC, nil))
 			return err
 		},
-		"story cancel without a successor": func(a string) error { return x.f.CancelStory(a, story, "not wanted", "") },
-		"advisory accept":                  func(a string) error { return x.f.AcceptAdvisory(a, "W001@x.toml:1", "fine") },
-		"story close":                      func(a string) error { return x.f.CloseStory(a, story, landedSHA, "landed") },
+		"advisory accept": func(a string) error { return x.f.AcceptAdvisory(a, "W001@x.toml:1", "fine") },
+		"story close":     func(a string) error { return x.f.CloseStory(a, story, landedSHA, "landed") },
 		"remote policy apply without an item": func(a string) error {
 			return x.state().MayApply(a, "")
 		},

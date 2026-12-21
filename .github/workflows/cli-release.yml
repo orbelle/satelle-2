@@ -1,0 +1,44 @@
+name: cli-release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  cli:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build the CLI binaries and SHA256SUMS at the tag
+        run: |
+          set -eu
+          git fetch --quiet origin +refs/heads/main:refs/remotes/origin/main
+          go run ./cmd/dist -release -main refs/remotes/origin/main -out dist-release >tag.txt
+          built=$(tail -n 1 tag.txt)
+          [ "$built" = "$GITHUB_REF_NAME" ] || { echo "the commit builds as $built, not $GITHUB_REF_NAME" >&2; exit 1; }
+          (cd dist-release && sha256sum -c SHA256SUMS)
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          version=${GITHUB_REF_NAME#v}
+          notes="Satelle 2 $version, commit $GITHUB_SHA.
+
+          Install (Linux or macOS; verifies the download against SHA256SUMS; a Satelle 1.x \`satelle\` on PATH is left alone and this installs as \`satelle-2\` beside it):
+
+          \`\`\`
+          curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh | sh
+          \`\`\`
+
+          Update an installed release: \`satelle update\`. Pin this release: \`satelle update --to $version\`."
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Satelle $GITHUB_REF_NAME" --notes "$notes" dist-release/*

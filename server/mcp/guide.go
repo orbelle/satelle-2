@@ -7,7 +7,7 @@ import (
 
 const Guide = `Satelle runs coding agents in Git repositories under two rules: every move of a story is gated, and every act is an event in one hash-chained ledger per factory.
 
-A factory is the online connection to one or more repositories (its members); its control repository holds the process (workflows, gates, skills). A story is one behaviour with frozen acceptance criteria; the kernel places it on a workflow and only recorded gate results move it between stations. Neither you nor any tool moves, advances or closes a story.
+A factory is the online connection to one or more repositories (its members); its control repository holds the process (workflows, gates, skills). A story is one behaviour with frozen acceptance criteria; the kernel places it on a workflow and only recorded gate results move it between stations. Neither you nor any tool moves or advances a story; cancel_story ends one as satelle story cancel does.
 
 This connection reaches the factories you ticked when you consented, with the scope you granted: satelle.read reads, satelle.write also allows the tools that write. Every tool names a factory and acts as the principal your account is bound to there, with that principal's roles. A refusal by role is a tool result with isError; a tool needing more scope is refused with HTTP 403 so your client can ask you to consent again.
 
@@ -29,6 +29,10 @@ Tools, every one naming a factory except list_factories, get_guide and get_diagn
 - tag_story(factory, id, add, remove): a tool that writes. Needs scope satelle.write and role orchestrator or operator. Adds and removes a story's tags in one story.tag event, as satelle story tag ID --add TAG --rm TAG records it; a finished story's tags no longer change, and the answer names the tags it carries after.
 - park_story(factory, id, why): a tool that writes. Needs scope satelle.write and role orchestrator or operator. Parks a story as satelle park ID --why REASON does: it waits in the inbox or held at its station, and the driver leaves it alone. A story under a live lease is refused as the command line refuses it.
 - unpark_story(factory, id, why): a tool that writes. Needs scope satelle.write and role orchestrator or operator. Releases a parked story as satelle unpark ID --why REASON does: from the inbox it goes to its start gates, from a station it is queued there again.
+- cancel_story(factory, id, why, superseded_by): a tool that writes. Needs scope satelle.write and role orchestrator or operator. Cancels an unconfirmed, parked, waiting or held story under no live lease as satelle story cancel ID --why REASON [--superseded-by OTHER] does; the story.cancel event names who cancelled it and why.
+- resume_story(factory, id, why, return): a tool that writes. Needs scope satelle.write and role orchestrator or operator. Resumes a held item as satelle resume ID --why REASON [--return] does; a rebase hold is resumed from the control checkout.
+- close_candidate(factory, id, why): a tool that writes. Needs scope satelle.write and role orchestrator or operator. Closes a landed release candidate held at a post-land station as satelle candidate close CANDIDATE --why REASON does: the hold ends with the reason, the post-land command does not run again, and the landing and its stories stand.
+- close_request(factory, id, why): a tool that writes. Needs scope satelle.write and role orchestrator or operator. Closes an open request satelle raised as satelle request close REQ --why REASON does. The primary driver closes a request satelle raised by itself once its condition no longer holds, naming why.
 
 Scheduling: tags are how stories are grouped: epic:NAME, sprint:NAME and priority:urgent, priority:high or priority:low are tags like any other. tag_story changes the tags of one story, set_priority sets the priority of every story carrying a tag, and list_items with tag returns exactly the stories carrying every tag given, the rows satelle story list --tag prints. park_story holds a story back and unpark_story releases it.
 
@@ -36,11 +40,11 @@ The inbox: a raised story enters the factory's inbox. Raising never queues a sto
 
 The freeze: acceptance is frozen once a story is placed. No tool edits a placed story.
 
-Replacing a story: nothing in create_story links a new story to one it replaces. Raise the new story, then the owner cancels the old one with satelle story cancel OLD --superseded-by NEW, which records the link.
+Replacing a story: nothing in create_story links a new story to one it replaces. Raise the new story, then the orchestrator or an operator cancels the old one with cancel_story and superseded_by, or with satelle story cancel OLD --superseded-by NEW, which records the link.
 
 1.x tools not offered, and why:
 - answer_request: a request's answer is a person's word; answer it in the web UI, the tui or the CLI.
-- update_item: revise_story revises a story in the inbox; once a story is placed its acceptance is frozen, and a change is a new story raised with create_story, linked by the owner's satelle story cancel OLD --superseded-by NEW.
+- update_item: revise_story revises a story in the inbox; once a story is placed its acceptance is frozen, and a change is a new story raised with create_story, linked by cancel_story or satelle story cancel OLD --superseded-by NEW.
 - attach: no command lets a person attach a note to an item yet.
 - migrate_items: items never move between factory ledgers; each factory is one chain.
 - bind_repository, unbind_repository, move_project, delete_project, archive_project, set_intake_project: members change only by a process item in the control repository.
@@ -53,7 +57,7 @@ Replacing a story: nothing in create_story links a new story to one it replaces.
 Call get_guide with a factory to see the principal and roles you act as there.`
 
 func Tools() []Tool {
-	return []Tool{GetGuide(), ListFactories(), ListMembers(), ListItems(), GetItem(), GetAttachment(), GetLedger(), Status(), ListRequests(), StoryTemplate(), CreateStory(), ReviseStory(), ConfirmStory(), SetPriority(), TagStory(), ParkStory(), UnparkStory()}
+	return []Tool{GetGuide(), ListFactories(), ListMembers(), ListItems(), GetItem(), GetAttachment(), GetLedger(), Status(), ListRequests(), StoryTemplate(), CreateStory(), ReviseStory(), ConfirmStory(), SetPriority(), TagStory(), ParkStory(), UnparkStory(), CancelStory(), ResumeStory(), CloseCandidate(), CloseRequest()}
 }
 
 func GetGuide() Tool {

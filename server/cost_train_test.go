@@ -7,6 +7,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -278,4 +279,25 @@ func (r *costRun) trainOps() {
 	r.command(r.driver, hub.Command{Op: hub.OpUpgradeOverdue, Item: cc})
 	r.command(r.driver, hub.Command{Op: hub.OpApplyOverdue, Act: &hub.Act{Seq: r.trainPending().Seq, Limit: time.Hour}})
 	r.command(r.driver, hub.Command{Op: hub.OpApplyPending, Revision: trainRevision(4), Branch: factory.DefaultBranch, Tree: tree, Act: &hub.Act{}})
+	r.command(r.person, hub.Command{Op: factory.OpCandidateClose, Item: cc, Evidence: "the cost scenario closes this landed candidate"})
+	r.command(r.person, hub.Command{Op: factory.OpRequestClose, Item: r.raisedRequest(), Evidence: "the cost scenario closes this request"})
+	if _, rep := r.command(r.driver, hub.Command{Op: hub.OpRequestMoot, DriverEpoch: r.driverEpoch, Act: &hub.Act{}}); rep.Result == nil || len(rep.Result.Closed) == 0 {
+		r.t.Errorf("AC1: request.moot closed no request: %s", rep.Error)
+	}
+}
+
+func (r *costRun) raisedRequest() string {
+	r.t.Helper()
+	s, err := r.srv.Factory.Snapshot()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
+		it := s.Items[id]
+		if it.Kind == factory.RequestKind && it.Andon != nil && it.Andon.Asker == "satelle" && it.Andon.Status == "forwarded" && !it.Done && !it.Cancelled && !strings.HasPrefix(it.Andon.Cause, factory.FactoryStoppedCause+":") {
+			return id
+		}
+	}
+	r.t.Fatal("no open request raised by satelle other than a factory stop")
+	return ""
 }
