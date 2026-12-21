@@ -656,6 +656,9 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 					st.Member, short(p.Revision), strings.Join(slices.Sorted(maps.Keys(p.Members)), ", "))
 			}
 		}
+		if err := kernel.CheckServiceTags(st.Member, s.Policy.MemberServices(st.Member), st.Tags); err != nil {
+			return err
+		}
 		workflow := ""
 		if st.State != StateDone {
 			var err error

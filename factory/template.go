@@ -21,6 +21,13 @@ func (p *AppliedPolicy) Shape(kind string) (*kernel.Shape, string) {
 	return nil, p.Revision
 }
 
+func (p *AppliedPolicy) MemberServices(member string) []string {
+	if p == nil {
+		return nil
+	}
+	return p.Services[member]
+}
+
 // ShapeKinds lists the kinds the applied policy declares a shape for.
 func (p *AppliedPolicy) ShapeKinds() []string {
 	if p == nil {
@@ -35,7 +42,12 @@ func (p *AppliedPolicy) ShapeKinds() []string {
 // applied revision the shape came from. A nil shape gives the minimal story
 // file the kernel reads with no shape declared.
 func StoryTemplate(kind string, shape *kernel.Shape, policy string) []byte {
+	return MemberStoryTemplate(kind, shape, policy, "self", nil)
+}
+
+func MemberStoryTemplate(kind string, shape *kernel.Shape, policy, member string, services []string) []byte {
 	var b strings.Builder
+	front := fmt.Sprintf("title = \"\"\nmember = %q\n", member)
 	b.WriteString("+++\n")
 	if shape == nil {
 		// No substrate says what a story holds: only the generic front
@@ -43,7 +55,11 @@ func StoryTemplate(kind string, shape *kernel.Shape, policy string) []byte {
 		fmt.Fprintf(&b, "# A %s file. No applied policy declares a shape for kind %s (.satelle/kinds/%s.toml),\n", kind, kind, kind)
 		b.WriteString("# so no sections are prescribed. Write the body in Markdown after the closing +++;\n")
 		b.WriteString("# each ## heading you write becomes a field named after it. Then: satelle story new FILE\n")
-		b.WriteString("title = \"\"\nmember = \"self\"\n+++\n")
+		b.WriteString(front)
+		if len(services) != 0 {
+			fmt.Fprintf(&b, "tags = []        # %s\n", serviceTagNote(services))
+		}
+		b.WriteString("+++\n")
 		return []byte(b.String())
 	}
 	fmt.Fprintf(&b, "# A %s as the applied policy %s declares it (.satelle/kinds/%s.toml).\n", kind, short(policy), kind)
@@ -74,7 +90,7 @@ func StoryTemplate(kind string, shape *kernel.Shape, policy string) []byte {
 		}
 		fmt.Fprintf(&b, "#   %s: %s\n", s.Heading, strings.Join(notes, "; "))
 	}
-	b.WriteString("title = \"\"\nmember = \"self\"\n")
+	b.WriteString(front)
 	category := "any plain name"
 	if len(shape.Categories) > 0 {
 		category = "one of: " + strings.Join(shape.Categories, ", ")
@@ -86,6 +102,9 @@ func StoryTemplate(kind string, shape *kernel.Shape, policy string) []byte {
 	tags := "plain names, such as surface:cli"
 	if len(shape.Tags) > 0 {
 		tags = "any of: " + strings.Join(shape.Tags, ", ")
+	}
+	if len(services) != 0 {
+		tags = serviceTagNote(services) + "; and " + tags
 	}
 	fmt.Fprintf(&b, "tags = []        # %s\n", tags)
 	b.WriteString("+++\n")
@@ -99,4 +118,8 @@ func StoryTemplate(kind string, shape *kernel.Shape, policy string) []byte {
 		}
 	}
 	return []byte(b.String())
+}
+
+func serviceTagNote(services []string) string {
+	return "service:<one of " + strings.Join(services, ", ") + ">, exactly one"
 }

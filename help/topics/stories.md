@@ -2,9 +2,10 @@ Raise work as story files; the ledger mints the ID, numbers the acceptance crite
 
 MECHANISM
 
-satelle story template [KIND] prints a fill-in story file from the applied policy: the sections, criteria, tags and
+satelle story template [KIND] [--member M] prints a fill-in story file from the applied policy: the sections, criteria, tags and
 categories its .satelle/kinds/<kind>.toml declares (before any policy declares one, only the front matter: no
-section is prescribed). Fill
+section is prescribed), and for a member M that declares services the tags line shows service:<one of M's
+services>. Fill
 it in, then satelle story new FILE (or - for stdin) records it: it checks that the raiser holds role intake and
 that the member is declared, mints <prefix>_<8 hex> (sto_ unless the applied policy declares another prefix for
 kind story), records the file's repository path and a digest of its content, and writes the ID back into the
@@ -170,7 +171,8 @@ are set at raise and change after it, outside a lease, by role orchestrator or o
 
 The ledger records one story.tag event naming the tags added and removed, the resulting set and who ran it; the
 title, description and acceptance criteria do not change. A tag that is not a plain name, or that the kind's
-shape does not list, is refused and nothing is recorded; so is a story that is done or cancelled, a change that
+shape does not list, is refused and nothing is recorded; so is a change that leaves a story of a member declaring
+services without exactly one service:<name> of them, or gives one to a member declaring none; so is a story that is done or cancelled, a change that
 changes nothing, and any run inside an agent session's lease (SATELLE_ITEM set, a lease credential, or an agent
 principal holding a live lease): a session does not reorder the queue. satelle serve claims queued stories by
 priority, then age: priority:urgent, priority:high, no priority tag, priority:low, and the oldest raised first

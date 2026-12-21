@@ -10,6 +10,7 @@ package site
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -24,6 +25,18 @@ import (
 
 // ServerSetting names the server's origin in satelle-site's environment.
 const ServerSetting = "SATELLE_SITE_SERVER_URL"
+
+const MachineSetting = "FLY_MACHINE_ID"
+
+const HealthzPath = "/healthz"
+
+type Healthz struct {
+	Status  string `json:"status"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Commit  string `json:"commit,omitempty"`
+	Machine string `json:"machine,omitempty"`
+}
 
 // InstallCommand installs the satelle CLI (the module's tags, Appendix J).
 const InstallCommand = "go install github.com/orbelle/satelle/v2/cmd/satelle@latest"
@@ -70,6 +83,8 @@ func ServerURL(raw string) (string, error) {
 type Config struct {
 	Server  string // SATELLE_SITE_SERVER_URL, checked by ServerURL
 	Version string // the footer's version stamp
+	Commit  string
+	Machine string
 }
 
 // Topics returns the help topics as satelle help lists them, read from the
@@ -132,10 +147,15 @@ func New(cfg Config) (http.Handler, error) {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	health, err := json.Marshal(Healthz{Status: "ok", Name: "satelle-site", Version: cfg.Version, Commit: cfg.Commit, Machine: strings.TrimSpace(cfg.Machine)})
+	if err != nil {
+		return nil, err
+	}
+	health = append(health, '\n')
+	mux.HandleFunc("GET "+HealthzPath, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write([]byte("ok\n"))
+		_, _ = w.Write(health)
 	})
 	mux.Handle("GET "+assets.Prefix, assets.Handler())
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

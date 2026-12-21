@@ -18,7 +18,9 @@ The first line is exactly APPROVED (alone) or CHANGES_REQUESTED followed by one 
 
 Each line is ID FILE:LINE CRITERIA SCOPE TEXT. Use rubric IDs (others are unclassified), repository-relative
 paths without whitespace, positive line numbers and comma-separated acceptance IDs. Scope is earlier,
-introduced or unchanged. The prompt includes the story sections, labels and numbered criteria. When
+introduced or unchanged. The prompt includes the story sections, labels and numbered criteria, then every
+answer recorded on the story (each satelle resume ITEM --why ANSWER, newest last, with who gave it, when and the
+hold it answered), so a question a judge held the story on is settled on the story without revising it. When
 the ledger has numbered the story's criteria, citing an unknown ID makes the verdict malformed.
 
 An approval gate's reviewer approves with APPROVED followed by one line per frozen criterion, in order:
