@@ -149,12 +149,20 @@ func updateCredentials(edit func([]Credential) ([]Credential, error)) error {
 }
 
 func SaveCredential(c Credential) error {
+	_, err := ReplaceCredential(c)
+	return err
+}
+
+func ReplaceCredential(c Credential) ([]Credential, error) {
 	if c.Resource == "" || c.Principal == "" || c.AccessToken == "" {
-		return errors.New("a credential needs a resource, a principal and a token")
+		return nil, errors.New("a credential needs a resource, a principal and a token")
 	}
-	return updateCredentials(func(all []Credential) ([]Credential, error) {
+	var replaced []Credential
+	err := updateCredentials(func(all []Credential) ([]Credential, error) {
+		replaced = forResource(all, c.Resource)
 		return append(withoutResource(all, c.Resource), c), nil
 	})
+	return replaced, err
 }
 
 func RemoveCredential(resource string) ([]Credential, error) {

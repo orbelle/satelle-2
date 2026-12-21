@@ -150,15 +150,12 @@ func loginCommand(ctx context.Context, op string, args []string, g globals) erro
 }
 
 func replaceSignIn(ctx context.Context, cred hub.Credential, url, ca string) error {
-	held, err := hub.LoadCredentials()
+	replaced, err := hub.ReplaceCredential(cred)
 	if err != nil {
 		return err
 	}
-	if err := hub.SaveCredential(cred); err != nil {
-		return err
-	}
-	for _, c := range held {
-		if c.Resource != cred.Resource || c.AccessToken == cred.AccessToken {
+	for _, c := range replaced {
+		if c.AccessToken == cred.AccessToken {
 			continue
 		}
 		fmt.Printf("Replaced this host's sign-in as %s (%s)\n", c.Principal, c.Kind)
@@ -171,7 +168,7 @@ func revokeGrant(ctx context.Context, c hub.Credential, url, ca string) bool {
 	err := hub.RevokeCredential(ctx, c, url, ca)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "satelle: server-side revocation was not confirmed: %v\n"+
-			"satelle: the hubs.toml entry is deleted; revoke the grant from another sign-in with satelle hub grants rm\n", err)
+			"satelle: this host no longer holds that sign-in; revoke its grant from another sign-in with satelle hub grants rm\n", err)
 	}
 	return err == nil
 }
