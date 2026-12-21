@@ -318,3 +318,19 @@ func TestAC1AHubWithoutHostBatchIsSentEachEntryInOrder(t *testing.T) {
 		t.Fatalf("AC1: an older hub applied reports %v and observations %q", r, refusals(t, x))
 	}
 }
+
+func TestAC1AnUnchangedReportIsBufferedAgainOnceTheStoreClockPassesTheReportInterval(t *testing.T) {
+	_, _, d, _ := batchedDriver(t)
+	d.SetBatchEvery(time.Hour)
+	now := time.Now()
+	d.Clock = func() time.Time { return now }
+	check(t, d.ReportDriver("", hostReport(1)))
+	check(t, d.ReportDriver("", hostReport(1)))
+	now = now.Add(factory.HostReportEvery)
+	check(t, d.ReportDriver("", hostReport(1)))
+	b, err := d.remote.outbox()
+	check(t, err)
+	if n := bytes.Count(b, []byte("\n")); n != 2 {
+		t.Fatalf("AC1: an unchanged report sent again a report interval later by the store's clock holds %d outbox entries, want 2", n)
+	}
+}

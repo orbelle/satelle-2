@@ -120,13 +120,13 @@ func (s *Store) bufferReport(c factory.DriverClaim) error {
 	if err := json.Unmarshal(b, &sent); err != nil {
 		return err
 	}
-	now := time.Now()
+	now := s.Now()
 	r.reported.Lock()
 	defer r.reported.Unlock()
 	if c.SameReport(r.report.claim) && now.Sub(r.report.at) < factory.HostReportEvery {
 		return nil
 	}
-	c.Seq = max(now.UnixNano(), r.report.seq+1)
+	c.Seq = max(time.Now().UnixNano(), r.report.seq+1)
 	origin := s.Origin
 	origin.Host = cmp.Or(origin.Host, hostname())
 	if err := r.enqueue(hub.Command{Op: factory.OpDriverReport, Driver: &c, Expected: s.Principal, Origin: origin}); err != nil {
