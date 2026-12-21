@@ -70,7 +70,7 @@ func TestAC1LoadDrivesHostsAndSessionsThatClaimRenewPresentRecordGatesSyncAndLon
 			t.Errorf("AC1: the measured routes include the setup's %s:\n%s", setup, out.String())
 		}
 	}
-	if got := res.Ended.Sub(res.Began); got < quickLoad(h).Duration || got > quickLoad(h).Duration+2*time.Second {
+	if got := res.Ended.Sub(res.Began); got < quickLoad(h).Duration || got > quickLoad(h).Duration+10*time.Second {
 		t.Errorf("AC1: the measured window lasted %s for a %s run", got, quickLoad(h).Duration)
 	}
 	if res.Presented == 0 || res.Events == 0 || res.PerHour <= 0 {

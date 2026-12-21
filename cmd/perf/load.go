@@ -314,7 +314,9 @@ type session struct {
 
 func (s *session) cmd(ctx context.Context, c hub.Command) (hub.Reply, error) {
 	c.Origin = s.origin
-	return s.l.client.command(ctx, c)
+	whole, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	return s.l.client.command(whole, c)
 }
 
 func (s *session) run(ctx context.Context) {
