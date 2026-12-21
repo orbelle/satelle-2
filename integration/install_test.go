@@ -668,51 +668,35 @@ func claudeShim(t *testing.T, repo, event string) string {
 }
 
 func TestReleaseWorkflow(t *testing.T) {
-	raw := string(readBytes(t, filepath.Join(repoRoot(t), ".github", "workflows", "release.yml")))
-	wf := executableYAML(raw)
-	var triggers []string
-	inOn := false
-	for _, line := range strings.Split(wf, "\n") {
-		switch {
-		case line == "on:":
-			inOn = true
-		case inOn && strings.HasPrefix(line, "  ") && strings.TrimSpace(line) != "":
-			if !strings.HasPrefix(line, "    ") {
-				triggers = append(triggers, strings.TrimSpace(line))
-			}
-		case inOn && strings.TrimSpace(line) != "":
-			inOn = false
-		}
-	}
-	if strings.Join(triggers, " ") != "push: workflow_dispatch:" {
-		t.Fatalf("AC2 (sto_87f192c7): the workflow triggers on %v, want a push to main and workflow_dispatch", triggers)
-	}
-	for _, banned := range []string{"-race", "make test", "make check", "check-goals", "go test", "go vet", "pull_request", "schedule:"} {
-		if strings.Contains(wf, banned) {
-			t.Errorf("AC1: the workflow contains %q", banned)
+	root := repoRoot(t)
+	build := string(readBytes(t, filepath.Join(root, "scripts", "release", "build.sh")))
+	publish := string(readBytes(t, filepath.Join(root, "scripts", "release", "publish.sh")))
+	for _, want := range []string{
+		`git -C "$ROOT" merge-base --is-ancestor "$COMMIT" "$MAIN"`,
+		`go run ./cmd/dist -release -main "$MAIN" -out "$DIR/assets"`,
+		"sha256sum -c SHA256SUMS",
+	} {
+		if !strings.Contains(build, want) {
+			t.Errorf("AC1 (sto_0eb1b1ae): scripts/release/build.sh lacks %q", want)
 		}
 	}
 	for _, want := range []string{
-		`git merge-base --is-ancestor "$COMMIT" origin/main`,
-		"go run ./cmd/dist -release -main refs/remotes/origin/main -out dist-release",
-		"sha256sum -c SHA256SUMS",
 		`gh release create "$TAG" --target "$COMMIT" "$mark"`,
 		"mark=--latest=false",
-		"dist-release/*",
-		"contents: write",
+		`"$DIR"/assets/*`,
 		"releases/latest/download/install.sh | sh",
 	} {
-		if !strings.Contains(wf, want) {
-			t.Errorf("AC1: the workflow lacks %q", want)
+		if !strings.Contains(publish, want) {
+			t.Errorf("AC1 (sto_0eb1b1ae): scripts/release/publish.sh lacks %q", want)
 		}
 	}
-	entries, err := os.ReadDir(filepath.Join(repoRoot(t), ".github", "workflows"))
-	if err != nil {
+	entries, err := os.ReadDir(filepath.Join(root, ".github", "workflows"))
+	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if other := string(readBytes(t, filepath.Join(repoRoot(t), ".github", "workflows", e.Name()))); e.Name() != "release.yml" && (strings.Contains(other, "gh release") || strings.Contains(other, "contents: write")) {
-			t.Errorf("AC3 (sto_87f192c7): %s publishes; only release.yml does", e.Name())
+		if other := string(readBytes(t, filepath.Join(root, ".github", "workflows", e.Name()))); strings.Contains(other, "gh release") || strings.Contains(other, "contents: write") {
+			t.Errorf("AC4 (sto_0eb1b1ae): .github/workflows/%s publishes; scripts/release/publish.sh does", e.Name())
 		}
 	}
 }
