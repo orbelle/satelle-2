@@ -34,7 +34,7 @@ func TestAC5HelpReleaseSaysAPublishedReleaseReachesADriverThroughSatelleUpdate(t
 	}
 }
 
-func TestAC5HelpReleaseSaysNoTestRunUsesTheRaceDetectorAndTheNightlyRegressionRunsTheSuiteOnceADay(t *testing.T) {
+func TestAC5HelpReleaseSaysGitHubRunsNoTestsAndAPushToMainSwapsTheImagesInBeforePublishing(t *testing.T) {
 	topic, ok := Lookup("release")
 	if !ok {
 		t.Fatal("no topic release")
@@ -42,13 +42,17 @@ func TestAC5HelpReleaseSaysNoTestRunUsesTheRaceDetectorAndTheNightlyRegressionRu
 	body := strings.Join(strings.Fields(topic.Body), " ")
 	for _, want := range []string{
 		"No test run uses the race detector",
-		"The full suite runs once a day in the nightly regression",
-		"go test -count=1 ./..., the integration package included",
-		"refuses the release before building while the latest completed nightly regression run on main failed, naming that run",
-		"names the latest nightly run's id, commit and result in its notes, or says none has run",
+		"GitHub runs no tests: tests run in the factory's stations",
+		"A push to main runs the satelle repository's release.yml",
+		"swaps each in with flyctl deploy --image by digest and no --config, the server first",
+		"publishes the release only once each app's /healthz names the commit",
+		"satelle-2-infra owns fly.toml, secrets and the first deploy",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("AC5: help release lacks %q", want)
 		}
+	}
+	if strings.Contains(body, "nightly regression") {
+		t.Error("AC1: help release still says a nightly regression runs the suite on GitHub")
 	}
 }
