@@ -59,6 +59,9 @@ func (d *Driver) orchestrating() bool {
 }
 
 func (d *Driver) sweepOrchestrators(step sweepStep) {
+	if !d.AllocateOrchestrator {
+		return
+	}
 	l, ok := d.primaryLedger().(OrchestratorLedger)
 	if !ok || step.State == nil {
 		return

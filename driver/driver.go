@@ -127,8 +127,9 @@ type Driver struct {
 	HostDriver     policy.HostDriver
 	Actor          string
 
-	LaunchOrchestrator OrchestratorLauncher
-	orch               *orchestratorRun
+	LaunchOrchestrator   OrchestratorLauncher
+	AllocateOrchestrator bool
+	orch                 *orchestratorRun
 
 	mu            sync.Mutex
 	probes        map[string]*probeRun // agent -> its probe for its latest cooling period

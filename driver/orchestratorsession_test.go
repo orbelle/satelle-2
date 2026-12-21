@@ -54,7 +54,7 @@ func TestAC4WithNoPersonSessionTheHubAllocatesTheOrchestratorRoleToAWorkerUntilA
 	control := testutil.TempDir(t)
 	envOut := filepath.Join(testutil.TempDir(t), "env")
 	var log strings.Builder
-	d := &Driver{Factory: joined, Actor: "worker-a", Host: "host-a", Control: control, Log: &log,
+	d := &Driver{Factory: joined, Actor: "worker-a", Host: "host-a", Control: control, Log: &log, AllocateOrchestrator: true,
 		LaunchOrchestrator: func(dir string, env []string, _ *policy.Policy) (*exec.Cmd, error) {
 			return exec.Command("sh", "-c", "env > "+envOut+"; exec sleep 600"), nil
 		}}
