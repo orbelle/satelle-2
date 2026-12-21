@@ -9,10 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/gitx"
+	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
 )
@@ -79,8 +81,15 @@ func (d *Driver) landStation(ctx context.Context, pol *policy.Policy, it *factor
 		return
 	}
 	vars := LandVarsOf(d.Control, cur.ID, reviewed.Revision, cmp.Or(pol.Members[member].Main, "main"))
-	out, runErr := RunLand(ctx, d.Control, pol.Revision, command, vars)
+	landCtx, stop := d.leadWhile(ctx)
+	out, runErr := RunLand(landCtx, d.Control, pol.Revision, command, vars)
+	lost := stop()
 	if ctx.Err() != nil {
+		return
+	}
+	if lost != nil {
+		d.logf("%s: land at %s stopped and not recorded: the primary lease was not renewed while the land command ran: %v; the primary that holds it records the landing or runs the command again", cur.ID, cur.Station, lost)
+		d.fencedOut(lost)
 		return
 	}
 	if err := FetchControl(d.Control, control); err != nil {
@@ -120,6 +129,49 @@ func (d *Driver) recordStationLand(before *factory.State, cur *factory.Item, l f
 }
 
 var errNotLeading = errors.New("this serve does not hold the primary lease")
+
+func (d *Driver) leadWhile(ctx context.Context) (context.Context, func() error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	if d.AtEpoch == nil {
+		return ctx, func() error { cancel(nil); return nil }
+	}
+	every := min(d.tick(), factory.LeaseSeconds*time.Second/3)
+	done, finished := make(chan struct{}), make(chan struct{})
+	var lost error
+	go func() {
+		defer close(finished)
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		renewed := time.Now()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			err := d.renewLead()
+			switch {
+			case err == nil:
+				renewed = time.Now()
+				continue
+			case errors.Is(err, errNotLeading), factory.DriverFenced(err), hub.Revoked(err):
+			case time.Since(renewed) < factory.LeaseSeconds*time.Second-every:
+				continue
+			}
+			lost = err
+			cancel(err)
+			return
+		}
+	}()
+	return ctx, func() error {
+		close(done)
+		<-finished
+		cancel(nil)
+		return lost
+	}
+}
 
 func (d *Driver) renewLead() error {
 	if d.AtEpoch == nil {
@@ -204,6 +256,9 @@ func RunLand(ctx context.Context, repo, revision, command string, vars policy.La
 	}
 	cmd := exec.CommandContext(ctx, "sh", "-c", vars.Expand(command), "satelle-land", vars.Item)
 	cmd.Dir = repo
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
 	cmd.Env = append(landEnv(), vars.Env()...)
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output

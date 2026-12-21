@@ -1,17 +1,25 @@
 package integration
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/orbelle/satelle/v2/driver"
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/policy"
+	"github.com/orbelle/satelle/v2/replica"
 )
 
 const stationLandWorkflow = `name = "delivery"
@@ -201,5 +209,162 @@ func TestAC2AStoryWhoseBaseIsBehindAProcessChangeOnTheControlBranchIsRefusedWith
 	}
 	if err := exec.Command("git", "-C", x.origin, "merge-base", "--is-ancestor", secondRev, "refs/heads/main").Run(); err == nil {
 		t.Fatalf("AC2: the refused story's revision %s reached main", secondRev)
+	}
+}
+
+type joinedLander struct {
+	store *replica.Store
+	d     *driver.Driver
+	log   *syncBuffer
+}
+
+func (x *rebaseFixture) joinLander(t *testing.T, url, principal string) *joinedLander {
+	t.Helper()
+	if err := x.f.AddPrincipal("bob", principal, kernel.Principal{Roles: []string{factory.DriverRole}}); err != nil {
+		t.Fatal(err)
+	}
+	token, err := hub.AddToken(x.f, "bob", principal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := filepath.Join(t.TempDir(), "runtime")
+	if err := replica.Join(t.Context(), runtime, url, token); err != nil {
+		t.Fatal(err)
+	}
+	store, err := replica.Open(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Origin = factory.Origin{Host: principal}
+	l := &joinedLander{store: store, log: &syncBuffer{}}
+	l.d = &driver.Driver{Factory: store, Control: x.repo, Log: l.log, Host: principal, Tick: 50 * time.Millisecond,
+		Installed: func([]string) bool { return false }, SlotDir: x.slots,
+		AtEpoch: func(n uint64) driver.Ledger { return store.AtDriverEpoch(n) },
+		Pull:    func(ctx context.Context) error { return store.Sync(ctx, false) }}
+	t.Cleanup(func() { l.d.Stop(time.Minute) })
+	return l
+}
+
+func (l *joinedLander) sweep(t *testing.T) {
+	t.Helper()
+	if err := l.store.Sync(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.d.Sweep(t.Context()); err != nil {
+		t.Fatalf("sweep: %v\n%s", err, l.log.String())
+	}
+	l.d.Wait()
+}
+
+func TestAC1AJoinedPrimaryLandsThroughTheHubWhichRefusesAnUnrecordedOutputAndTheStandbyLandsNothing(t *testing.T) {
+	t.Parallel()
+	x, log := stationLandRepo(t, landingScript, "")
+	srv := httptest.NewServer(hub.NewHandler(x.f))
+	t.Cleanup(srv.Close)
+	primary, standby := x.joinLander(t, srv.URL, "lander-a"), x.joinLander(t, srv.URL, "lander-b")
+	primary.sweep(t)
+	if !primary.d.Primary() {
+		t.Fatalf("AC1: lander-a did not take the primary lease\n%s", primary.log.String())
+	}
+	id, rev := x.coded("a process change", map[string]string{"change.txt": "x\n"})
+
+	standby.sweep(t)
+	if standby.d.Primary() || landEvent(t, x.state(), id) != nil {
+		t.Fatalf("AC1: the standby landed %s\n%s", id, standby.log.String())
+	}
+	if _, err := os.Stat(log); err == nil {
+		t.Fatal("AC1: the standby ran the land command")
+	}
+
+	if err := primary.store.Sync(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	before, err := primary.store.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged := factory.StationLand{Station: "update", Reviewed: rev, Landed: rev, Output: factory.BlobDigest([]byte("never uploaded"))}
+	err = primary.store.AtDriverEpoch(before.DriverLease.Epoch).RecordStationLand(before, id, forged)
+	if err == nil || !strings.Contains(err.Error(), "does not hold") {
+		t.Fatalf("AC1: the hub accepted a landing naming an output it does not hold: %v", err)
+	}
+
+	primary.sweep(t)
+	s := x.state()
+	tip := strings.TrimSpace(git(t, x.origin, "rev-parse", "refs/heads/main"))
+	ev := landEvent(t, s, id)
+	if ev == nil || ev["revision"] != tip || ev["reviewed"] != rev || ev["output"] == "" {
+		t.Fatalf("AC1: item.land %v through the hub, want the landed tip %s and the reviewed %s\n%s", ev, tip, rev, primary.log.String())
+	}
+	for _, e := range s.ItemEvents(id) {
+		if e.Operation == "item.land" && e.Host != "lander-a" {
+			t.Fatalf("AC1: the landing was recorded from %q, not the primary lander-a", e.Host)
+		}
+	}
+	if out, err := x.f.Blob(ev["output"]); err != nil || !strings.Contains(string(out), "landed "+id) {
+		t.Fatalf("AC1: the hub holds output %q: %v", out, err)
+	}
+}
+
+const blockingLandScript = `#!/bin/sh
+dir=%s
+touch "$dir.started"
+while [ ! -e "$dir.release" ]; do sleep 0.05; done
+echo "$SATELLE_ITEM" >> "$dir"
+`
+
+func TestAC1APrimaryFencedWhileTheLandCommandRunsStopsItAndRecordsNothing(t *testing.T) {
+	t.Parallel()
+	x, log := stationLandRepo(t, blockingLandScript, `return = "code", rounds = 2,`)
+	var skew atomic.Int64
+	x.f.Clock = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
+	srv := httptest.NewServer(hub.NewHandler(x.f))
+	t.Cleanup(srv.Close)
+	primary := x.joinLander(t, srv.URL, "lander-a")
+	primary.sweep(t)
+	if !primary.d.Primary() {
+		t.Fatalf("AC1: lander-a did not take the primary lease\n%s", primary.log.String())
+	}
+	id, _ := x.coded("a process change", map[string]string{"change.txt": "x\n"})
+	if err := x.f.AddPrincipal("bob", "lander-b", kernel.Principal{Roles: []string{factory.DriverRole}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := primary.store.Sync(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	swept := make(chan error, 1)
+	go func() { swept <- primary.d.Sweep(t.Context()) }()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(log + ".started"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("AC1: the land command did not start\n%s", primary.log.String())
+		}
+	}
+	skew.Store(int64(factory.LeaseSeconds*time.Second + 2*time.Second))
+	if _, err := x.f.ClaimDriver("lander-b", factory.DriverClaim{Host: "lander-b"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-swept:
+		if err != nil {
+			t.Fatalf("sweep: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatalf("AC1: the fenced primary's land command was not stopped\n%s", primary.log.String())
+	}
+	primary.d.Wait()
+	writeFile(t, log+".release", "")
+	time.Sleep(300 * time.Millisecond)
+	if got, err := os.ReadFile(log); err == nil {
+		t.Fatalf("AC1: the land command outlived the fenced lease and ran to %q", got)
+	}
+	s := x.state()
+	if it := s.Items[id]; it.Station != "update" || it.Hold != nil || landEvent(t, s, id) != nil {
+		t.Fatalf("AC1: %s at %s held %+v after the fenced land, want it untouched at update\n%s", id, it.Station, it.Hold, primary.log.String())
+	}
+	if primary.d.Primary() || !strings.Contains(primary.log.String(), "not renewed while the land command ran") {
+		t.Fatalf("AC1: the fenced primary did not stop as primary:\n%s", primary.log.String())
 	}
 }

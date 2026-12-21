@@ -455,6 +455,9 @@ func (c Command) actBlobs() []string {
 	if a.Conflict != nil {
 		add(a.Conflict.Output)
 	}
+	if a.Land != nil {
+		add(a.Land.Output)
+	}
 	if a.Improvement != nil {
 		add(a.Improvement.Output)
 	}
