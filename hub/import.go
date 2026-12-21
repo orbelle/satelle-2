@@ -171,7 +171,7 @@ func unpackSeed(tmp, sum string, body io.Reader, rules seedRules) (*factory.Stat
 			return nil, errors.New("invalid seed entry")
 		}
 		if rules.signIn() && !rules.TokenFiles && strings.HasPrefix(h.Name, "tokens/") {
-			return nil, errors.New("the seed carries token files (tokens/); seed with the sign-in credential, or start satelle-server with --token-files to import them")
+			return nil, errors.New("the seed carries token files (tokens/); seed with the sign-in credential, or start satelle-hub with --token-files to import them")
 		}
 		if parts.format == SeedFormat && (h.Name == seedState || h.Name == seedEvents) {
 			if err := parts.read(h.Name, tr); err != nil {
