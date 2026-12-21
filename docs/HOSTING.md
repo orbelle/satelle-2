@@ -23,8 +23,8 @@ hub protocol). The server's binary (`cmd/satelle-server`), its
 name; they were renamed from `satelle-dev`, which is retired.
 Hosted names that would collide with 1.x, which still owns `satelle-server`
 (its Fly app, repository and image), use an interim name with a 2: the
-server's Fly app and its image are `satelle-2-server`
-(`registry.fly.io/satelle-2-server`), and no GHCR image is pushed for it.
+server's app and its image are `satelle-2-server`
+(`ghcr.io/orbelle/satelle-2-server`).
 
 **Two binaries from one repository** (the owner's ruling, 2026-12-20): the
 hub and the server are built and deployed apart, so a web change never
@@ -106,39 +106,31 @@ the session's CSRF token and `Origin`, after a confirmation page, and applies
 `story.revise` through the same in-process hub entry as the person, host
 `web`. A placed story's page has no control that edits it.
 
-**Image build and deploy** (December 2026, story sto_c1497fc7): every release
-deploys its own server image before the release is published, so the hub
-always speaks the command set of the workers it releases. The `deploy` job of
-the `Release` workflow (`.github/workflows/release.yml`) builds
-`satelle-server.Dockerfile` once at the release commit, pushes
-`registry.fly.io/satelle-2-server:<commit>` and swaps that image into the
-`satelle-2-server` Fly app by image alone, with the repository secret
-`FLY_API_TOKEN` (an app deploy token the owner sets). It passes no config and
-no env and sets no secrets, and this repository holds no `fly.toml`
-(`cmd/regression/deploy_test.go`): satelle-2-infra owns only the app's
-`fly.toml` and secrets. The job fails, naming the step, and nothing is
-published when the token is missing, the image does not build, push or
-deploy, a machine's size, env or mounts differ after the deploy, or
-`https://v2.satelle.dev/v1/hub` does not report the command set of the build
-(`go run ./cmd/dist -commands`) within five minutes, naming both. The hand
-deploys through satelle-2-infra's `scripts/build-image.sh` pin and
-`scripts/deploy.sh` are retired.
-
-**Site deploy** (December 2026, story sto_55910e27): the same `deploy` job
-releases the public site from the same commit. Before any deploy it requires
-the repository secret `FLY_SITE_API_TOKEN` (an app deploy token for
-`satelle-2-site` the owner sets), runs the site's link check and page render
-check (`TestLinkCheck` and `TestPageRenderCheck` in `site/`) at the commit and
-builds `satelle-site.Dockerfile` once. After `satelle-2-server` is deployed and
-validated, it pushes `registry.fly.io/satelle-2-site:<commit>`, deploys it with
-`flyctl deploy --image registry.fly.io/satelle-2-site:<commit> -a
-satelle-2-site`, requires each site machine's size, env and mounts as before
-the deploy, and runs `cmd/validate-release` against
-`https://satelle-2-site.fly.dev` until every site machine's `/healthz` answers
-`200` naming the commit, or fails naming each pending machine. Any failure
-fails the run naming the step, and nothing is published. The site takes the
-release version and needs no tag of its own; retiring satelle-2-infra's site
-image pin is svc-07.
+**Image build, no deploy** (owner ruling 2026-12-21, story sto_e5050ad1,
+superseding the deploy jobs of stories sto_c1497fc7 and sto_55910e27):
+satelle-2 ships product and deploys nothing; satelle-2-infra deploys every
+app and holds every deploy credential. The `images` job of the `Release`
+workflow (`.github/workflows/release.yml`) runs the site's link check and page
+render check (`TestLinkCheck` and `TestPageRenderCheck` in `site/`) at the
+release commit, builds `satelle-server.Dockerfile` and `satelle-site.Dockerfile`
+once there and pushes `ghcr.io/orbelle/satelle-2-server:<commit>` and
+`ghcr.io/orbelle/satelle-2-site:<commit>`, signed in with the run's own
+`GITHUB_TOKEN` (`packages: write`), so a product change never needs a deploy
+secret. Each package grants orbelle/satelle-2 the Write role (a one-time
+package setting an owner of the organisation makes). The release job then
+publishes the release with `images.json` (the tag, the commit and each image
+by digest), not marked latest: that publication is the hand-off to
+satelle-2-infra, which pulls the images, deploys them and validates them. Once
+the server at the commit is deployed and validated, satelle-2-infra reports it
+by dispatching the `Latest` workflow (`.github/workflows/latest.yml`) with the
+commit; it requires a release tag on that commit of main, requires
+`https://v2.satelle.dev/healthz` to name the commit and
+`https://v2.satelle.dev/v1/hub` to report the command set of the build
+(`go run ./cmd/dist -commands`), and only then marks the release latest,
+unless a later version already is. Until then hosts do not update to it. The
+workflows name no deploy token, deploy tool or app and check no machine
+(`cmd/regression/release_images_test.go`), and this repository holds no
+`fly.toml`.
 
 History note (retired, story sto_b1a7c305): `.github/workflows/image.yml` is
 removed. Its `deploy` job swapped the token-file hub image
@@ -322,16 +314,14 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   (also `scratch`, plus the builder's CA roots at
   `/etc/ssl/certs/ca-certificates.crt`, because satelle-server makes outbound
   HTTPS calls to the OpenID Connect provider: discovery, keys, code exchange)
-  by the `Release` workflow at each release commit, pushed to
-  `registry.fly.io/satelle-2-server:<commit>` and deployed to
-  `satelle-2-server` before the release is published.
+  by the `Release` workflow at each release commit and pushed to
+  `ghcr.io/orbelle/satelle-2-server:<commit>`; satelle-2-infra deploys it.
 - **Site image (public pages, SPEC 17.4.2):** `satelle-site`, built from
   `satelle-site.Dockerfile` (`scratch`, no CA roots: it makes no outbound
   call) by `scripts/build-satelle-site.sh`, stamped with the release version
   `MAJOR.MINOR.N` and the commit like the server, by the `Release` workflow at
-  each release commit, pushed to `registry.fly.io/satelle-2-site:<commit>` and
-  deployed to `satelle-2-site` after `satelle-2-server`, before the release is
-  published. It has no tag of its own. It runs as `10001:10001`
+  each release commit and pushed to `ghcr.io/orbelle/satelle-2-site:<commit>`;
+  satelle-2-infra deploys it. It has no tag of its own. It runs as `10001:10001`
   with `ENTRYPOINT ["/satelle-site", "serve"]` and
   `CMD ["--addr", "0.0.0.0:8080"]`, answers `GET /healthz` with `200` and a
   JSON body naming its name, version, commit and machine (`FLY_MACHINE_ID`),
@@ -434,10 +424,11 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   period `10s`. A machine whose Postgres or bucket stops answering fails its
   check. Verify ledger continuity with an authenticated `satelle sync` and
   `satelle status --json`.
-- **Release validation:** after a release deploys commit `C`, the Release
-  workflow's deploy job validates it with `go run ./cmd/validate-release
-  -url https://v2.satelle.dev -commit C -machines <id>,<id>`, naming every
-  machine it listed after the deploy, before anything is published. It asks each machine's `/healthz` through the proxy
+- **Release validation:** after satelle-2-infra deploys commit `C`, it can
+  validate it with `go run ./cmd/validate-release -url
+  https://v2.satelle.dev -commit C -machines <id>,<id>`, naming every machine
+  it listed after the deploy, before it reports the server deployed and
+  validated (the `Latest` workflow). It asks each machine's `/healthz` through the proxy
   (`Fly-Force-Instance-Id`, so it needs no Fly CLI or token) until every one
   answers `200` naming commit `C` from that machine, and otherwise fails the
   run after `-timeout` (default `5m`) naming each machine still short of it
@@ -594,13 +585,13 @@ one and the `SATELLE_SERVER_*` setting that replaces it.
 | `SATELLE_SERVER_OIDC_CLIENT_SECRET` | **Secret** | That client's secret |
 | `SATELLE_SERVER_OIDC_NAMESPACE` | Setting | Name of the provider instance accounts are keyed under (`clerk` for the hosted deployment); never change it on a volume, since accounts and bindings are keyed under it |
 | `SATELLE_SERVER_OWNER_EMAIL`, `SATELLE_SERVER_OWNER_PRINCIPAL` | Setting | The first sign-in with this verified email binds to this principal (owner claim; on an empty volume, the pending owner who seeds or inits it). Required on an empty volume and while no owner is bound; never read for binding once an owner is bound |
+| `SATELLE_SERVER_SUPER_ADMINS` | Setting | Optional: the server's super admins, comma-separated, each `EMAIL` or `PRINCIPAL=EMAIL` (a bare email is the owner principal when it is the owner email, else the email's local part). At start each listed principal is made a person with role owner on the default factory, and on each other factory served when it is first loaded, recorded once per factory however many machines serve it (`principal.add` by `satelle` with `super_admin`, the one marker; nothing is added to the sealed principal record). On a factory other than the default, a principal of that name already there is raised only when this setting granted it before or it is bound there to the account the default factory binds to it; any other is another's, left as it is and logged. A verified sign-in with a listed email binds to its principal on the default and on each factory that records its grant; `satelle hub members` lists them where granted. Set from the secret store, never written into code or stories |
 | `SATELLE_SERVER_DEFAULT_FACTORY` | Setting (optional) | The hub ID of the factory the bare `/v1/` serves when the database holds several factory ledgers; unset, the oldest. A hub ID that is no factory of the database stops satelle-server, naming the setting. Every factory is served at `/f/<factory>/v1/` whatever it is |
 | `SATELLE_SERVER_FACTORY` | Setting (optional; set it on a hosted deployment) | The factory's slug, which names it in `/f/<slug>`: 1 to 63 lower-case letters, digits and hyphens; any other value stops satelle-server, naming the setting. Unset, the slug is the applied policy's name (lower-cased, every other character replaced by `-`, at most 63), so renaming the policy moves every link; a hosted deployment therefore sets it, and the slug never moves when a policy is renamed |
 | `SATELLE_SERVER_MCP_ORIGINS` | Setting (optional) | Origins besides `<base>` whose browser pages may call `/mcp`, separated by commas or spaces; each is checked like `SATELLE_SERVER_BASE_URL` and a malformed one stops satelle-server. Unset, only `<base>` and requests without an `Origin` (non-browser clients) are allowed |
 | `SATELLE_SERVER_TOKEN_PUBLIC_KEYS` | Setting (optional) | The Ed25519 public keys every app verifies signed hub tokens with, `kid:key` (base64url) separated by commas; two during a key rotation. Web also publishes them at `/.well-known/jwks.json`. With neither this nor a signing key set, the server issues and accepts opaque tokens exactly as the release before signed tokens did, token files staying retired (logged at start as signed tokens off), so a deploy before the keys are set changes nothing (sto_3491dfaf). |
 | `SATELLE_SERVER_TOKEN_SIGNING_KEY` | Secret (web only, optional) | The key web signs hub tokens with, `kid:seed` (the 32-byte Ed25519 seed, base64url); it must match a public key listed under the same id. An app with public keys and no signing key verifies tokens and issues none. Rotation: add the new public key to every app, switch web's signing key, remove the old public key ten minutes later. A token lives ten minutes; a host refreshes it at half life, with its own short deadline. |
 | `SATELLE_SERVER_OPAQUE_TOKENS_UNTIL` | Setting (optional) | A date (`2006-01-02`, to its end, UTC) or RFC 3339 time after which an opaque access token is refused on `/v1` with a message naming `satelle update`. Unset, opaque tokens are accepted with no cut-off; either way each is counted in `satelle_opaque_tokens_total`, and the setting or its absence is logged at start. While opaque tokens are accepted, a host of the previous release keeps working: its device login gets the 30-day credential as before, and its driver's lease exchange gets the seven-day opaque lease credential, which it never re-mints. Set the date past the last host's update, and before a second factory is onboarded. |
-| `SATELLE_SERVER_ADMIN_EMAILS`, `SATELLE_SERVER_ADMIN_SUBJECTS` | Setting (optional) | Super admins, comma-separated, each an identity (a verified email, or a subject at the server's provider) or `principal=identity` (a bare email's principal is its local part). At start each is recorded once with role owner on every factory served where the principal is the admin's: new to that ledger, registered so before, or bound there to the admin's own account. A principal of that name that is another's is left as it is and logged: trust never passes by name. The admin's account is bound at sign-in only on factories whose ledger lists it, and `satelle hub members` shows it as admin there (sto_59ef3821). **Leave both unset until every host, and the image a rollback would return to, runs this release:** the registration is kept in the principal record of the sealed state (`SuperAdmin`), which an older binary refuses to decode; the server logs a warning at start whenever they are set. |
 | `SATELLE_SERVER_DATABASE_URL` | **Secret** (required by satelle-server; optional for satelle-hub) | A Postgres connection URL (`postgres://USER:PASSWORD@HOST:PORT/DB`). When set, the sign-in records live in that database instead of `/data/auth/`, and the factory's ledger too (see "The ledger in Postgres"). Unset, satelle-server does not start and names the setting; satelle-hub uses `/data/auth/` and the volume's ledger. Its password never appears in a log line or error |
 | `SATELLE_SERVER_LOG_LEVEL` | Setting (optional) | `info` (the default) or `debug`; any other value stops satelle-server. At `debug` every `/v1` request is logged (see "Request timing and metrics") |
 | `SATELLE_SERVER_BLOB_BUCKET` | Setting (required by satelle-server; optional for satelle-hub) | An S3-compatible bucket (Tigris) for blob bodies (see "Blobs in a bucket"). Needs `SATELLE_SERVER_DATABASE_URL`, where blobs are indexed; set without it, satelle-server does not start. Unset, satelle-server does not start and names the setting; satelle-hub keeps blobs on its volume |
@@ -730,10 +721,11 @@ volume for the record of the factory:
   `SATELLE_SERVER_DEFAULT_FACTORY` names another default. The owner settings
   bind the default factory's owner only; another factory's first owner is
   bound by the operator, after which its owner invites its members. The
-  super admins (`SATELLE_SERVER_ADMIN_EMAILS`, `SATELLE_SERVER_ADMIN_SUBJECTS`)
-  hold role owner from the server's start on every factory where their
-  principal is theirs (new to its ledger, or bound to their account), so
-  they are a new factory's first owner with no operator step.
+  super admins (`SATELLE_SERVER_SUPER_ADMINS`) hold role owner on the default
+  factory from the server's start and on every other factory, from its
+  first load, where their principal is theirs (new to its ledger, granted
+  by the setting before, or bound there to their account), so they are a
+  new factory's first owner with no operator step.
   With several factories, `/f`, the sign-in's list of a person's
   factories and device approval read each factory's principals from its
   head row (Postgres extracts the authority from the sealed state, read
@@ -923,6 +915,62 @@ rotating and placing them is a person's act (SPEC 21, What needs a person).
   so CLI reads (2s refresh budget) and `satelle tui` long-polls (up to 30s) do
   not stall on cold starts.
 
+### Load requirement and the load test
+
+The hub carries the factory's declared hosts times their `max_parallel`
+sessions within its machine's CPU baseline (SPEC, Hosting). A shared-cpu-1x
+machine's baseline is 1/16 of its CPU; above it the machine spends its quota
+balance and is then throttled.
+
+`go run ./cmd/perf load` drives a hub at that load: each synthetic host
+long-polls `GET /v1/events` (fold `changes`, the replica's 25 s wait) and runs
+a sync pass (`wait=0`, fold `changes`) every 15 s, the first holds the driver
+lease, and each session claims a story, records its worktree, renews its lease
+every 100 s, sends a batch of 8 hook observations every 30 s, pushes 4 times
+over 4 minutes, presents, reads the item and records the gate result through
+the driver lease, then takes the next story. At 2 hosts with 3 sessions each
+this mix writes about 1,330 ledger events per hour, the 1,240 to 1,380 events
+per hour recorded in production on 2026-12-20. The stories are raised and
+confirmed before the measured run: neither its routes nor the window of Fly's
+metrics include them. It reports the ledger events per hour, p50 and p95 per
+route and the errors, and exits 1 naming each failure:
+
+- `cpu:` the app's mean CPU utilisation over the run exceeded `-baseline`;
+- `5xx:` a route answered with a server error;
+- `failed requests:` any other request failed;
+- `p95:` a command's p95 exceeded `-command-p95` (2 s).
+
+```sh
+go run ./cmd/perf load -hub https://HUB -token-file TOKEN \
+  -hosts 2 -sessions 3 -duration 10m \
+  -member MEMBER -workflow WORKFLOW \
+  -fly-app APP -fly-org ORG -fly-token-file FLY_READ_TOKEN
+go run ./cmd/perf load -scratch -hosts 2 -sessions 3 -duration 10m
+```
+
+Run it against a scratch hub, never the factory's: it takes the driver lease
+and raises stories. The token's principal needs roles `driver`, `intake`,
+`orchestrator` and the start station's role, and the workflow's start station
+needs a worktree. With `-fly-app` it reads `fly_instance_cpu` (utilisation and
+steal, divided by the vCPUs it counts by `cpu_id`) and
+`fly_instance_cpu_balance` from Fly's Prometheus API for the measured run,
+after `-fly-settle` (30 s). `-scratch` serves a hub in the same process from
+the code it was built from, which measures latency and events per hour but no
+machine's CPU.
+
+#### Baseline
+
+The baseline at main `be2c923a` (2026-12-21): `perf load -scratch -hosts 2
+-sessions 3 -duration 10m` at the production mix, on the hub in process on a
+Linux workstation, passed with 207 ledger events in 10 minutes (1,242 events
+per hour, the first 4 minutes holding no presentation), 12 of 18 stories
+presented, no errors and no 5xx. Command p95: claim 125 ms, worktree 115 ms,
+push 200 ms, push.confirm 215 ms, present 97 ms, gate.results 107 ms,
+observe.batch 84 ms, renew 18 ms, release 114 ms, driver.renew 37 ms. A
+scratch hub measures no machine's CPU, so this baseline holds no Fly CPU,
+steal or quota balance; a run against a scratch hub on Fly with `-fly-app`
+adds them.
+
 ### Single-machine, single-writer rule
 
 - Run **exactly one machine and one volume per factory** (no high availability,
@@ -939,7 +987,7 @@ rotating and placing them is a person's act (SPEC 21, What needs a person).
 ### Upgrade and rollback by image tag
 
 - **Upgrade:** replace the single machine in place with the target immutable
-  image (for the hosted server, the `registry.fly.io/<app>@sha256:<digest>`
+  image (for the hosted server, the image by digest that
   satelle-2-infra pins; for a self-built hub, your own `:<sha>` tag)
   using an immediate replace strategy. Confirm `GET /healthz` returns `200`,
   then verify continuity from a joined checkout with `satelle sync` and

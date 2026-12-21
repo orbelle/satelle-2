@@ -100,22 +100,22 @@ func membersCommand(ctx context.Context, args []string, g globals) error {
 
 func printMembers(w io.Writer, members []hub.Member) {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "PRINCIPAL\tBINDING\tSINCE")
+	fmt.Fprintln(tw, "PRINCIPAL\tBINDING\tSUPER ADMIN\tSINCE")
 	for _, m := range members {
-		binding := "member"
-		if m.Owner {
+		binding, admin, since := "member", "-", "-"
+		switch {
+		case m.Owner:
 			binding = "owner"
+		case m.Since.IsZero():
+			binding = "unbound"
 		}
-		since := m.Since.UTC().Format(time.RFC3339)
-		if m.Admin {
-			// A super admin of the server's settings: role owner on every
-			// factory it serves, bound at its first sign-in.
-			binding += ",admin"
-			if m.Since.IsZero() {
-				binding, since = "admin", "-"
-			}
+		if m.SuperAdmin {
+			admin = "yes"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", m.Principal, binding, since)
+		if !m.Since.IsZero() {
+			since = m.Since.UTC().Format(time.RFC3339)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", m.Principal, binding, admin, since)
 	}
 	tw.Flush()
 }

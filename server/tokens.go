@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -88,49 +89,50 @@ func parseUntil(s string) (time.Time, error) {
 	return time.Time{}, errors.New("want a date (2006-01-02) or an RFC 3339 time")
 }
 
-// registerAdmins records each super admin's principal as a person with
-// role owner on factory f's ledger, once (sto_59ef3821 AC3), where the
-// principal is the admin's: new to the ledger, registered so before, or
-// bound in view (the factory's sign-in records) to the admin's own
-// account. A principal of that name that is another's is left as it is,
-// and logged: trust never passes by name. A failure is logged and the
-// server serves on.
-func registerAdmins(f *factory.Factory, view *auth.Store, slug, namespace string, admins []auth.Admin, logger *log.Logger) {
+// grantSuperAdminsOn grants the server's super admins role owner on a
+// factory other than the default as it loads (sto_59ef3821 on the setting
+// of sto_4226358e), with the one marker GrantSuperAdmins records. A
+// principal of an admin's name already on that ledger is raised only when
+// the setting granted it before, or when it is bound there to the account
+// the default factory binds to that principal (the admin's own, bound at
+// its verified sign-in); any other is another's, left as it is and logged:
+// trust never passes by name. A failure is logged and the factory is served.
+func grantSuperAdminsOn(f *factory.Factory, view, def *auth.Store, slug string, admins []auth.SuperAdmin, logger *log.Logger) {
 	if len(admins) == 0 {
 		return
 	}
 	name := cmp.Or(slug, "default")
-	bindings, err := view.Bindings()
-	if err != nil {
-		logger.Printf("super admins not registered on factory %s: read bindings: %v", name, err)
-		return
-	}
-	for _, p := range auth.AdminPrincipals(admins) {
-		claimed := false
-		for _, b := range bindings {
-			if b.Principal == p {
-				claimed = auth.AdminAccount(admins, p, namespace, b.Account)
+	bound := func(s *auth.Store) map[string]string {
+		out := map[string]string{}
+		if bindings, err := s.Bindings(); err == nil {
+			for _, b := range bindings {
+				out[b.Principal] = b.Account
 			}
 		}
-		added, err := f.EnsureOwner(p, claimed)
-		switch {
-		case errors.Is(err, factory.ErrAnotherPrincipal):
-			logger.Printf("super admin %q not registered on factory %s: a principal of that name exists there and is not known to be the admin's (name the admin as principal=identity, or by subject)", p, name)
-		case err != nil:
-			logger.Printf("super admin %q not registered on factory %s: %v", p, name, err)
-		case added:
-			logger.Printf("super admin %q registered with role owner on factory %s", p, name)
-		}
+		return out
+	}
+	here, home := bound(view), bound(def)
+	theirs := func(p string) bool { return here[p] != "" && here[p] == home[p] }
+	granted, refused, err := f.GrantSuperAdminsWhere(auth.SuperAdminPrincipals(admins), theirs)
+	if err != nil {
+		logger.Printf("super admins not granted on factory %s: %v", name, err)
+		return
+	}
+	for _, p := range refused {
+		logger.Printf("super admin %q not granted on factory %s: a principal of that name exists there and is not the admin's", p, name)
+	}
+	if len(granted) > 0 {
+		logger.Printf("super admins granted role owner on factory %s: %s", name, strings.Join(granted, ", "))
 	}
 }
 
-// adminsOn lists the super admins factory f's ledger records (registered
-// by registerAdmins), for satelle hub members.
-func adminsOn(f *factory.Factory, admins []auth.Admin) func() []string {
+// superAdminsOn lists the super admins factory f's ledger records the
+// setting's grant for, for satelle hub members.
+func superAdminsOn(f *factory.Factory, admins []auth.SuperAdmin) func() []string {
 	return func() []string {
 		var out []string
-		for _, p := range auth.AdminPrincipals(admins) {
-			if ok, _ := f.SuperAdmin(p); ok {
+		for _, p := range auth.SuperAdminPrincipals(admins) {
+			if ok, _ := f.SuperAdminGranted(p); ok {
 				out = append(out, p)
 			}
 		}

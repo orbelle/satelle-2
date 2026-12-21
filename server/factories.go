@@ -261,7 +261,7 @@ func (s *factorySet) load(sv *served) error {
 	}
 	// The server's super admins hold role owner here too: its first owner,
 	// for a factory that has none bound (sto_59ef3821 AC3).
-	registerAdmins(f, s.store.For(sv.id), sv.slug, s.cfg.Namespace, s.admins(), s.logger)
+	grantSuperAdminsOn(f, s.store.For(sv.id), s.store, sv.slug, s.admins(), s.logger)
 	// The factory's own view of the sign-in records: its bindings, grants
 	// and tokens only, so a token issued for another factory never
 	// authenticates here, whatever its principal's name.
@@ -279,7 +279,7 @@ func (s *factorySet) load(sv *served) error {
 		Probe:      s.cfg.HeadProbe,
 		Auth:       authn,
 		Grants:     auth.FactoryGrants{Store: view, Factory: pages.factory},
-		Members:    auth.Members{Store: view, Page: s.base + auth.InvitePath, Admins: adminsOn(f, s.admins())},
+		Members:    auth.Members{Store: view, Page: s.base + auth.InvitePath, SuperAdmins: superAdminsOn(f, s.admins())},
 		CheckBlobs: f.Blobs != nil,
 		Intake:     runIntake,
 		Logf:       factoryLogf(s.logger.Printf, sv.slug),
@@ -746,8 +746,8 @@ func runIntake(ctx context.Context, f *factory.Factory, id string) error {
 }
 
 // admins are the super admins of the server's settings (checked at start).
-func (s *factorySet) admins() []auth.Admin {
-	a, _ := auth.ParseAdmins(s.cfg.AdminEmails, s.cfg.AdminSubjects)
+func (s *factorySet) admins() []auth.SuperAdmin {
+	a, _ := auth.ParseSuperAdmins(s.cfg.SuperAdmins, s.cfg.OwnerEmail, s.cfg.OwnerPrincipal)
 	return a
 }
 

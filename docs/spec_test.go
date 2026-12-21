@@ -322,3 +322,18 @@ func TestAC3TheV1ParityListNamesTheLocalFirstTransportAndItsSyncPassAsKept(t *te
 		}
 	}
 }
+
+const hubLoadStatement = "Given a factory's declared hosts, each running its max_parallel sessions, then the hub carries that load within its machine's CPU baseline, answers every command within its bound and fails no request."
+
+func TestAC3SPECHostingStatesTheHubLoadRequirementThatPerfLoadEnforces(t *testing.T) {
+	sections := readSpecSections(t)
+	if !holds(sections["Hosting"], hubLoadStatement) {
+		t.Fatalf("AC3: the Hosting section of SPEC.md does not state the hub's load requirement %q", hubLoadStatement)
+	}
+	for _, r := range readSpecTestRows(t) {
+		if r.section == "Hosting" && r.statement == hubLoadStatement && strings.HasPrefix(r.shownBy, "test cmd/perf.") {
+			return
+		}
+	}
+	t.Fatal("AC3: SPEC-tests.md names no cmd/perf load test as what shows the hub's load requirement")
+}

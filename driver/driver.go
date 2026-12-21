@@ -145,10 +145,12 @@ type Driver struct {
 	fellBack      map[string]string
 	improving     map[string]bool
 	improveTried  map[string]time.Time
-	token         string
-	checkRuns     checkWatch
-	actions       actionsWatch
-	wg            sync.WaitGroup
+	// improveRecords holds finished reviews whose record waits to be retried.
+	improveRecords map[string]*improvementRecord
+	token          string
+	checkRuns      checkWatch
+	actions        actionsWatch
+	wg             sync.WaitGroup
 	// draining is set by Drain: no new work is started, and Serve returns
 	// once what runs has finished; wake ends Serve's wait between sweeps.
 	draining bool
@@ -177,6 +179,8 @@ type Driver struct {
 	deferredLast  map[string]string
 	programs      map[string]bool
 	pressured     string
+	pressureHeld  map[string]*pressureHold // item@station: its gate run's wait for the host's pressure
+	gateLogged    map[string]string        // item@station: the gate wait last logged on a host that is not the primary
 	hostRefused   string
 	reportRefused string
 	limitRefused  string
@@ -776,7 +780,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 		unattachable := len(st.Outputs) > 0 && !st.PresentsRecords()
 		checked := presented || !st.Performed() && len(st.Gates) > 0 && st.Action == "" && st.Wait == "" && st.Command == ""
 		if !primary && !judged && checked && len(st.Outputs) == 0 && d.runsHostChecks(pol, s, d.Factory.Blob, it, st, f.Now()) {
-			d.gateHostChecks(ctx, s, it, st)
+			d.gateHostChecks(ctx, pol, s, it, st)
 		}
 		if !primary && (presented || !st.Performed() || unattachable) {
 			continue
@@ -819,7 +823,7 @@ func (d *Driver) sweep(ctx context.Context) error {
 			if !run {
 				continue
 			}
-			d.checks(ctx, s, it, st, d.primaryLedger(), fallback)
+			d.checks(ctx, pol, s, it, st, d.primaryLedger(), fallback)
 		case st.Command != "" && !st.Performed() && d.reconcilePolicy(s, it):
 			continue
 		case st.Performed():
@@ -1063,7 +1067,7 @@ func (d *Driver) wait(it *factory.Item, cause string) {
 
 const admitWait = 5 * time.Second
 
-func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item, st kernel.Station, ledger Ledger, fallback string) {
+func (d *Driver) checks(ctx context.Context, pol *policy.Policy, s *factory.State, it *factory.Item, st kernel.Station, ledger Ledger, fallback string) {
 	if w := it.CheckWait; w != nil && w.Gate != "" {
 		d.mu.Lock()
 		last := d.tried[it.ID]
@@ -1088,7 +1092,7 @@ func (d *Driver) checks(ctx context.Context, s *factory.State, it *factory.Item,
 	expect := gate.ExpectOf(s, it.ID)
 	queued, finished := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	run := gate.WithQueued(ctx, func() { once.Do(func() { close(queued) }) })
+	run := gate.WithQueued(d.pressureContext(ctx, pol), func() { once.Do(func() { close(queued) }) })
 	if fallback != "" {
 		run = gate.WithFallback(run, fallback)
 		d.logf("%s: %s", it.ID, fallback)

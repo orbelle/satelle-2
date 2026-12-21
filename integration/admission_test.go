@@ -27,7 +27,10 @@ func gateResultsAfter(s *factory.State, from int, id, station string) int {
 	return n
 }
 
-func TestAC1AC2AHostAboveItsPressureLimitStartsNoNewSessionWhileItsGatesStillRun(t *testing.T) {
+// sto_69e4c958 AC3: above its pressure limit a host also holds new gate
+// runs (no other host can run them here), naming the wait on the item for
+// satelle status; under it again the gates run and new sessions start.
+func TestAC1AC2AHostAboveItsPressureLimitStartsNoNewSessionAndHoldsNewGateRuns(t *testing.T) {
 	t.Parallel()
 	x := driverRepo(t, false)
 	a := x.story(t, "first", "")
@@ -41,11 +44,15 @@ func TestAC1AC2AHostAboveItsPressureLimitStartsNoNewSessionWhileItsGatesStillRun
 	from := len(s.Events)
 	b := x.story(t, "second", "")
 
-	s, log := x.until(t, 6, atJudge(a))
+	const held = "is over its pressure limit (cpu 30): new gate runs wait until it is under it"
+	s, log := x.until(t, 6, func(s *factory.State) bool {
+		w := s.Items[a].CheckWait
+		return w != nil && strings.Contains(w.Reason(), held)
+	})
 	log += x.serve(t)
 	s = snapshotOf(t, x.project)
-	if n := gateResultsAfter(s, from, a, "unit"); n == 0 {
-		t.Fatalf("AC2: no unit gate ran for %s while the host was above its pressure limit\n%s", a, log)
+	if n := gateResultsAfter(s, from, a, "unit"); n != 0 {
+		t.Fatalf("AC3: %d unit gate result(s) for %s while the host was above its pressure limit\n%s", n, a, log)
 	}
 	if n := claimsOf(s, b); n != 0 {
 		t.Fatalf("AC1: %s was claimed %d time(s) while the host was above its pressure limit\n%s", b, n, log)
@@ -55,6 +62,7 @@ func TestAC1AC2AHostAboveItsPressureLimitStartsNoNewSessionWhileItsGatesStillRun
 	}
 
 	x.pressure(t, dir, "5.00")
+	x.until(t, 6, atJudge(a))
 	x.until(t, 4, func(s *factory.State) bool { return claimsOf(s, b) > 0 })
 }
 

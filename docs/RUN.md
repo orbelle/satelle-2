@@ -109,24 +109,23 @@ refused while the latest nightly run on main failed.
    commit and `release` stamped, adds `scripts/upgrade-guard.sh` as
    `satelle-upgrade-guard-<os>-<arch>` for each of those platforms, adds
    `install.sh` and writes `SHA256SUMS` over every asset.
-3. Beside the assets, after the tests and the load test pass, it deploys the
-   server: it builds `satelle-server.Dockerfile` once at the commit, pushes
-   `registry.fly.io/satelle-2-server:<commit>`, deploys that image to the
-   `satelle-2-server` Fly app with the repository secret `FLY_API_TOKEN`,
-   checks each machine keeps its size, env and mounts, and waits for
-   `https://v2.satelle.dev/v1/hub` to report the command set of the build
-   (see [Hosting](HOSTING.md)). Then it deploys the public site from the
-   same commit: with the repository secret `FLY_SITE_API_TOKEN` it pushes
-   `registry.fly.io/satelle-2-site:<commit>`, built once from
-   `satelle-site.Dockerfile` after the site's link check and page render
-   check pass, deploys it to the `satelle-2-site` Fly app, checks each site
-   machine keeps its size, env and mounts and waits for every site machine's
-   `/healthz` to answer `200` naming the commit. A failure of any of these
-   fails the run naming the step, and nothing is published.
+3. Beside the assets, after the tests and the load test pass, it builds the
+   images and deploys nothing (see [Hosting](HOSTING.md)): after the site's
+   link check and page render check pass, it builds
+   `satelle-server.Dockerfile` and `satelle-site.Dockerfile` once at the
+   commit and pushes `ghcr.io/orbelle/satelle-2-server:<commit>` and
+   `ghcr.io/orbelle/satelle-2-site:<commit>`, signed in with the run's own
+   `GITHUB_TOKEN`. A failure of any of these fails the run naming the step,
+   and nothing is published.
 4. It tags the commit `vMAJOR.MINOR.N` and publishes the release with those
-   assets and the load test's record, `server-load.json`, marked latest
-   unless a later version is already published. The notes carry the load
-   test's numbers.
+   assets, the load test's record, `server-load.json`, and `images.json`
+   (the tag, the commit and each image by digest), not marked latest. The
+   notes carry the load test's numbers and the images. satelle-2-infra
+   deploys the images; once it has the server at the commit deployed and
+   validated, it reports so by dispatching the `Latest` workflow
+   (`.github/workflows/latest.yml`) with the commit, which marks the release
+   latest unless a later version already is. Until then `satelle update` and
+   the install script keep to the previous release.
 5. A failed dispatch or run fails the `publish` station: the failure and its
    output are recorded on the candidate, retried on a later sweep and, past
    its rounds, the candidate holds at `publish`. The landing stands: its
@@ -617,20 +616,32 @@ policy, changed like any other policy (above):
 # .satelle/satelle.toml
 [flow]
 open_limit = 50   # a positive integer; no [flow] table (or no key) is no limit
+open_days = 3     # optional: the limit follows 3 days of the factory's throughput
+over_limit_roles = ["owner", "operator"]   # the default
 ```
+
+The limit in force is the larger of `open_limit` and `open_days` times the
+stories done per day over the last 7 days (stories done, never cancelled,
+counted by their last advance, story done or story close in the window, and
+rounded up). Without `open_days` it is `open_limit`.
 
 The limit bounds the unstarted backlog: the stories not yet started, those in
 the inbox (unconfirmed included) and those queued at their workflow's start
 station. A story at a later station (running, approved, waiting for the
-train) is not counted. The limit applies to agent principals only: at or
-above it, an agent's `satelle story new FILE` raises the story unconfirmed
-into the inbox with the reason (`over_limit` on `story.new`), and only a
-person confirms it (`satelle story confirm ID`); below it, the story is
+train) is not counted, nor is a cancelled story, such as one raised to
+record work done outside the factory and cancelled with `--landed-at`. The
+limit applies to agent principals only: at or above it, an agent's `satelle
+story new FILE` raises the story unconfirmed into the inbox with the reason
+(`over_limit` on `story.new`), and only a principal holding a role
+`over_limit_roles` names confirms it (`satelle story confirm ID`), a person
+or an agent alike; a principal without one is refused with the role it lacks
+and the command a holder runs. Below it, the story is
 raised as with no limit. A person's story new, `satelle story new FILE
 --superseding ID` (ID an open story it replaces) and a story an open story
 names in its dependencies are raised as with no limit. `satelle status` (and
 `status --json`, under `flow`) shows the unstarted count against the limit
-and the stories waiting for a person (`awaiting_person`), oldest first. Story
+in force, how it was computed (`limit_in_force`) and the stories waiting for
+a role to confirm them (`awaiting_person`), oldest first. Story
 new no longer defers: `flow.deferred` files an earlier limit deferred are
 still listed while waiting. `satelle validate` refuses zero, a negative or a
 non-integer value at `flow.open_limit`. The kernel holds no default limit.

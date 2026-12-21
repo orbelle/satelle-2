@@ -52,12 +52,12 @@ const usage = "usage: satelle-server serve [--addr HOST:PORT] (--tls-cert FILE -
 	"configuration: SATELLE_SERVER_BASE_URL, SATELLE_SERVER_OIDC_ISSUER, SATELLE_SERVER_OIDC_CLIENT_ID, SATELLE_SERVER_OIDC_CLIENT_SECRET,\n" +
 	"SATELLE_SERVER_OIDC_NAMESPACE, SATELLE_SERVER_OWNER_EMAIL, SATELLE_SERVER_OWNER_PRINCIPAL, SATELLE_SERVER_DATABASE_URL (the ledger, sign-ins and sessions in Postgres),\n" +
 	"SATELLE_SERVER_BLOB_BUCKET (the blobs), SATELLE_SERVER_BLOB_ENDPOINT (optional: the bucket's endpoint),\n" +
+	"SATELLE_SERVER_SUPER_ADMINS (optional: EMAIL or PRINCIPAL=EMAIL, comma-separated; each holds role owner on every factory served where the principal is theirs, granted once per factory),\n" +
 	"SATELLE_SERVER_SITE_URL (optional: the public site the signed-out page links), SATELLE_SERVER_FACTORY (optional: the factory's slug in /f/<slug>),\n" +
 	"SATELLE_SERVER_MCP_ORIGINS (optional: origins besides the base allowed to call /mcp), SATELLE_SERVER_LOG_LEVEL (optional: info or debug),\n" +
 	"SATELLE_SERVER_LEDGER_AUDIT_EVERY (optional: one commit in N also checks the whole state; default 20, 0 never),\n" +
 	"SATELLE_SERVER_TOKEN_PUBLIC_KEYS (optional: kid:key,... the Ed25519 keys hub tokens are verified with), SATELLE_SERVER_TOKEN_SIGNING_KEY (optional: kid:seed, a secret: the key web signs them with; neither set: opaque tokens as before),\n" +
 	"SATELLE_SERVER_OPAQUE_TOKENS_UNTIL (optional: a date after which opaque tokens are refused on /v1; unset: no cut-off),\n" +
-	"SATELLE_SERVER_ADMIN_EMAILS, SATELLE_SERVER_ADMIN_SUBJECTS (optional: super admins, identity or principal=identity, role owner on every factory served)\n" +
 	"satelle-server keeps no local data: it writes only to a temporary directory, so it runs on a read-only root file system.\n" +
 	"Stories are raised from the terminal (satelle story new, over /v1) or through MCP (create_story); no web page creates a story."
 

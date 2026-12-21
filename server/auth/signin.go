@@ -134,14 +134,8 @@ type SignIn struct {
 	// TokenFiles resolves the default factory's hub token files for the
 	// token endpoint's exchange; nil has none (Served.TokenFiles).
 	TokenFiles hub.Authenticator
-	// Admins are the super admins of the server's environment, each bound
-	// at sign-in to its principal in the factories that list it.
-	Admins []Admin
-	// AdminFactories are the factories served whose ledgers list a super
-	// admin's principal (registered from the settings at start).
-	AdminFactories func(principal string) []string
-	Log            *log.Logger
-	Now            func() time.Time
+	Log        *log.Logger
+	Now        func() time.Time
 	// DeviceInterval is the polling interval device requests return;
 	// DefaultDeviceInterval when zero.
 	DeviceInterval time.Duration
@@ -152,6 +146,14 @@ type SignIn struct {
 	// sign-in, device and lease requests are accepted and checked against
 	// that factory's ledger. nil serves Resource() only.
 	Resources func(resource string) (Served, bool)
+	// SuperAdmins are the super admins of the server's settings
+	// (SATELLE_SERVER_SUPER_ADMINS), each bound at its verified sign-in to
+	// its principal on the default factory and on each factory
+	// SuperAdminFactories names.
+	SuperAdmins []SuperAdmin
+	// SuperAdminFactories lists the other factories whose ledgers record
+	// the super admin principal's grant; nil serves the default only.
+	SuperAdminFactories func(principal string) []string
 }
 
 type flow struct {
@@ -439,11 +441,13 @@ func (s *SignIn) Callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "sign-in failed", http.StatusInternalServerError)
 		return
 	}
-	if err := s.bindAdmin(acct); err != nil {
-		s.logf("super admin binding failed: %v", err)
-	}
 	if err := s.bindOwner(acct); err != nil {
 		s.logf("sign-in failed: owner binding: %v", err)
+		http.Error(w, "sign-in failed", http.StatusInternalServerError)
+		return
+	}
+	if err := s.bindSuperAdmin(acct); err != nil {
+		s.logf("sign-in failed: super admin binding: %v", err)
 		http.Error(w, "sign-in failed", http.StatusInternalServerError)
 		return
 	}

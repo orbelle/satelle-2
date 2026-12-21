@@ -250,19 +250,15 @@ func measureCommands(t *testing.T, n int, cpu func(func()) time.Duration) comman
 // write the same bytes per command, within 1.5 times: a commit writes the
 // items it changed, not the state. Its CPU is gated in the perf build
 // (items_perf_test.go).
+// The row bytes a command writes are its own tables' bytes, so the ratio
+// holds on a Postgres other tests share. The WAL bytes are Postgres-wide, so
+// other packages' tests inflate them: that ratio is a measurement, under the
+// perf build (TestTheSameCommandsWriteTheSameWALAt500And20000Items).
 func TestTheSameCommandsWriteTheSameBytesAt500And20000Items(t *testing.T) {
 	small := measureCommands(t, 500, nil)
 	large := measureCommands(t, 20000, nil)
-	for _, m := range []struct {
-		what         string
-		small, large float64
-	}{
-		{"WAL bytes", small.wal, large.wal},
-		{"row bytes written", small.stored, large.stored},
-	} {
-		if m.large > 1.5*m.small {
-			t.Errorf("AC1, AC3: %s per command is %.0f at %d items, %.2f times the %.0f at %d items (at most 1.5)", m.what, m.large, large.items, m.large/m.small, m.small, small.items)
-		}
+	if large.stored > 1.5*small.stored {
+		t.Errorf("AC1, AC3: row bytes written per command is %.0f at %d items, %.2f times the %.0f at %d items (at most 1.5)", large.stored, large.items, large.stored/small.stored, small.stored, small.items)
 	}
 }
 

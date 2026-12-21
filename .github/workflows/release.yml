@@ -104,16 +104,21 @@ jobs:
           fi
           exit "$status"
 
-  deploy:
+  images:
     needs: [nightly, test, load]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
+      packages: write
     env:
       COMMIT: ${{ inputs.commit || github.sha }}
-      MACHINES: '[.[] | {id, size: .config.guest, env: (.config.env // {}), mounts: [(.config.mounts // [])[] | {volume, path}]}] | sort_by(.id)'
-      CHANGED: '($before[0] | INDEX(.id)) as $b | ($after[0] | INDEX(.id)) as $a | ([$b, $a] | map(keys) | add | unique)[] as $id | ("size", "env", "mounts") as $f | select($b[$id][$f] != $a[$id][$f]) | "machine \($id) changed its \($f)"'
+      SERVER_IMAGE: ghcr.io/orbelle/satelle-2-server
+      SITE_IMAGE: ghcr.io/orbelle/satelle-2-site
+      SOURCE: https://github.com/${{ github.repository }}
+    outputs:
+      server: ${{ steps.server.outputs.ref }}
+      site: ${{ steps.site.outputs.ref }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -128,32 +133,9 @@ jobs:
             echo "::error::$COMMIT is not a commit of main: dispatch the release for a landed commit of main"
             exit 1
           fi
-      - name: Require FLY_API_TOKEN
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-        run: |
-          set -eu
-          if [ -z "$FLY_API_TOKEN" ]; then
-            echo "::error title=Require FLY_API_TOKEN::the repository secret FLY_API_TOKEN is not set, so registry.fly.io/satelle-2-server:$COMMIT is not deployed and nothing is published"
-            exit 1
-          fi
-      - name: Require FLY_SITE_API_TOKEN
-        env:
-          FLY_SITE_API_TOKEN: ${{ secrets.FLY_SITE_API_TOKEN }}
-        run: |
-          set -eu
-          if [ -z "$FLY_SITE_API_TOKEN" ]; then
-            echo "::error title=Require FLY_SITE_API_TOKEN::the repository secret FLY_SITE_API_TOKEN is not set, so registry.fly.io/satelle-2-site:$COMMIT is not deployed and nothing is published"
-            exit 1
-          fi
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - name: Read the command set of the build
-        id: commands
-        run: |
-          set -eu
-          echo "want=$(go run ./cmd/dist -commands)" >> "$GITHUB_OUTPUT"
       - name: Check the site's links and pages
         run: |
           set -eu -o pipefail
@@ -163,120 +145,40 @@ jobs:
             grep -q -- "--- PASS: $check " "$RUNNER_TEMP/site-check.log" ||
               { echo "::error title=Check the site's links and pages::$check did not run at $COMMIT, so nothing is published"; exit 1; }
           done
-      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
-      - name: Record each machine's size, env and mounts before the deploy
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-        run: |
-          set -eu -o pipefail
-          flyctl machines list -a satelle-2-server --json | jq -S "$MACHINES" > "$RUNNER_TEMP/machines-before.json"
-          jq -r '.[] | "\(.id): \(.size | tojson), \(.env | length) env names, \(.mounts | length) mounts"' "$RUNNER_TEMP/machines-before.json"
       - name: Build the server image
         run: |
           set -eu
-          docker build -f satelle-server.Dockerfile --build-arg COMMIT="$COMMIT" -t "registry.fly.io/satelle-2-server:$COMMIT" . ||
+          docker build -f satelle-server.Dockerfile --build-arg COMMIT="$COMMIT" --label "org.opencontainers.image.source=$SOURCE" --label "org.opencontainers.image.revision=$COMMIT" -t "$SERVER_IMAGE:$COMMIT" . ||
             { echo "::error title=Build the server image::satelle-server.Dockerfile did not build at $COMMIT, so nothing is published"; exit 1; }
       - name: Build the site image
         run: |
           set -eu
-          docker build -f satelle-site.Dockerfile --build-arg COMMIT="$COMMIT" -t "registry.fly.io/satelle-2-site:$COMMIT" . ||
+          docker build -f satelle-site.Dockerfile --build-arg COMMIT="$COMMIT" --label "org.opencontainers.image.source=$SOURCE" --label "org.opencontainers.image.revision=$COMMIT" -t "$SITE_IMAGE:$COMMIT" . ||
             { echo "::error title=Build the site image::satelle-site.Dockerfile did not build at $COMMIT, so nothing is published"; exit 1; }
+      - name: Sign in to the image registry with the run's own token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin ||
+            { echo "::error title=Sign in to the image registry with the run's own token::ghcr.io refused the run's GITHUB_TOKEN, so nothing is published"; exit 1; }
       - name: Push the server image
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        id: server
         run: |
           set -eu
-          { flyctl auth docker && docker push "registry.fly.io/satelle-2-server:$COMMIT"; } ||
-            { echo "::error title=Push the server image::registry.fly.io/satelle-2-server:$COMMIT was not pushed, so nothing is published"; exit 1; }
-      - name: Deploy the server image
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-        run: |
-          set -eu
-          flyctl deploy --image "registry.fly.io/satelle-2-server:$COMMIT" -a satelle-2-server ||
-            { echo "::error title=Deploy the server image::registry.fly.io/satelle-2-server:$COMMIT was not deployed to satelle-2-server, so nothing is published"; exit 1; }
-      - name: Require each machine's size, env and mounts as before the deploy
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-        run: |
-          set -eu -o pipefail
-          flyctl machines list -a satelle-2-server --json | jq -S "$MACHINES" > "$RUNNER_TEMP/machines-after.json"
-          if ! cmp -s "$RUNNER_TEMP/machines-before.json" "$RUNNER_TEMP/machines-after.json"; then
-            jq -rn --slurpfile before "$RUNNER_TEMP/machines-before.json" --slurpfile after "$RUNNER_TEMP/machines-after.json" "$CHANGED"
-            echo "::error title=Require each machine's size, env and mounts as before the deploy::the deploy of $COMMIT changed a satelle-2-server machine's size, env or mounts, so nothing is published"
-            exit 1
-          fi
-      - name: Require the hub to report the command set of the build
-        env:
-          WANT: ${{ steps.commands.outputs.want }}
-        run: |
-          set -eu -o pipefail
-          got=none
-          for attempt in $(seq 1 30); do
-            got=$(curl -fsS --max-time 10 https://v2.satelle.dev/v1/hub | jq -r '.commands // 0') || got=unreachable
-            if [ "$got" = "$WANT" ]; then
-              echo "https://v2.satelle.dev/v1/hub reports command set $got, the build at $COMMIT"
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "::error title=Require the hub to report the command set of the build::https://v2.satelle.dev/v1/hub reports command set $got, but the build at $COMMIT has command set $WANT, so nothing is published"
-          exit 1
-      - name: Require every machine's /healthz to answer 200 naming the commit
-        run: |
-          set -eu -o pipefail
-          machines=$(jq -r '[.[].id] | join(",")' "$RUNNER_TEMP/machines-after.json")
-          if [ -z "$machines" ]; then
-            echo "::error title=Require every machine's /healthz to answer 200 naming the commit::satelle-2-server lists no machine after the deploy of $COMMIT, so nothing is published"
-            exit 1
-          fi
-          go run ./cmd/validate-release -url https://v2.satelle.dev -commit "$COMMIT" -machines "$machines" -timeout 5m ||
-            { echo "::error title=Require every machine's /healthz to answer 200 naming the commit::a satelle-2-server machine's /healthz did not answer 200 naming $COMMIT: the machine and its failing dependency are named above, so nothing is published"; exit 1; }
-      - name: Record each site machine's size, env and mounts before the deploy
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_SITE_API_TOKEN }}
-        run: |
-          set -eu -o pipefail
-          flyctl machines list -a satelle-2-site --json | jq -S "$MACHINES" > "$RUNNER_TEMP/site-machines-before.json"
-          jq -r '.[] | "\(.id): \(.size | tojson), \(.env | length) env names, \(.mounts | length) mounts"' "$RUNNER_TEMP/site-machines-before.json"
+          docker push "$SERVER_IMAGE:$COMMIT" ||
+            { echo "::error title=Push the server image::$SERVER_IMAGE:$COMMIT was not pushed (the package must grant orbelle/satelle-2 the Write role), so nothing is published"; exit 1; }
+          echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SERVER_IMAGE:$COMMIT")" >> "$GITHUB_OUTPUT"
       - name: Push the site image
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_SITE_API_TOKEN }}
+        id: site
         run: |
           set -eu
-          { flyctl auth docker && docker push "registry.fly.io/satelle-2-site:$COMMIT"; } ||
-            { echo "::error title=Push the site image::registry.fly.io/satelle-2-site:$COMMIT was not pushed, so nothing is published"; exit 1; }
-      - name: Deploy the site image
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_SITE_API_TOKEN }}
-        run: |
-          set -eu
-          flyctl deploy --image "registry.fly.io/satelle-2-site:$COMMIT" -a satelle-2-site ||
-            { echo "::error title=Deploy the site image::registry.fly.io/satelle-2-site:$COMMIT was not deployed to satelle-2-site, so nothing is published"; exit 1; }
-      - name: Require each site machine's size, env and mounts as before the deploy
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_SITE_API_TOKEN }}
-        run: |
-          set -eu -o pipefail
-          flyctl machines list -a satelle-2-site --json | jq -S "$MACHINES" > "$RUNNER_TEMP/site-machines-after.json"
-          if ! cmp -s "$RUNNER_TEMP/site-machines-before.json" "$RUNNER_TEMP/site-machines-after.json"; then
-            jq -rn --slurpfile before "$RUNNER_TEMP/site-machines-before.json" --slurpfile after "$RUNNER_TEMP/site-machines-after.json" "$CHANGED"
-            echo "::error title=Require each site machine's size, env and mounts as before the deploy::the deploy of $COMMIT changed a satelle-2-site machine's size, env or mounts, so nothing is published"
-            exit 1
-          fi
-      - name: Require every site machine's /healthz to answer 200 naming the commit
-        run: |
-          set -eu -o pipefail
-          machines=$(jq -r '[.[].id] | join(",")' "$RUNNER_TEMP/site-machines-after.json")
-          if [ -z "$machines" ]; then
-            echo "::error title=Require every site machine's /healthz to answer 200 naming the commit::satelle-2-site lists no machine after the deploy of $COMMIT, so nothing is published"
-            exit 1
-          fi
-          go run ./cmd/validate-release -url https://satelle-2-site.fly.dev -commit "$COMMIT" -machines "$machines" -timeout 5m ||
-            { echo "::error title=Require every site machine's /healthz to answer 200 naming the commit::a satelle-2-site machine's /healthz did not answer 200 naming $COMMIT: each pending machine is named above, so nothing is published"; exit 1; }
+          docker push "$SITE_IMAGE:$COMMIT" ||
+            { echo "::error title=Push the site image::$SITE_IMAGE:$COMMIT was not pushed (the package must grant orbelle/satelle-2 the Write role), so nothing is published"; exit 1; }
+          echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SITE_IMAGE:$COMMIT")" >> "$GITHUB_OUTPUT"
 
   release:
-    needs: [nightly, test, load, deploy]
+    needs: [nightly, test, load, images]
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -308,23 +210,23 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           (cd dist-release && sha256sum -c SHA256SUMS)
           ls -l dist-release
-      - name: Tag and publish
+      - name: Tag and publish, not latest, and hand the deploy to satelle-2-infra
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.build.outputs.tag }}
           NIGHTLY: ${{ needs.nightly.outputs.notes }}
           LOAD: ${{ needs.load.outputs.record }}
+          SERVER: ${{ needs.images.outputs.server }}
+          SITE: ${{ needs.images.outputs.site }}
         run: |
           set -eu
           printf '%s\n' "$LOAD" | jq . > server-load.json
           LOAD_NOTES=$(jq -r .notes server-load.json)
-          latest=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
-          mark=--latest
-          if [ -n "$latest" ] && [ "$(printf '%s\n%s\n' "$latest" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; then
-            mark=--latest=false
-          fi
-          gh release create "$TAG" --target "$COMMIT" "$mark" --title "Satelle $TAG" --notes "Satelle 2 ${TAG#v}, commit $COMMIT.
+          jq -n --arg tag "$TAG" --arg commit "$COMMIT" --arg server "$SERVER" --arg site "$SITE" '{tag: $tag, commit: $commit, server: $server, site: $site}' > images.json
+          gh release create "$TAG" --target "$COMMIT" --latest=false --title "Satelle $TAG" --notes "Satelle 2 ${TAG#v}, commit $COMMIT.
+
+          Images, built from $COMMIT (images.json): server \`$SERVER\`, site \`$SITE\`. satelle-2-infra deploys them; this release becomes latest, and hosts update to it, only once satelle-2-infra reports the server at $COMMIT deployed and validated (the Latest workflow, latest.yml).
 
           Install (Linux or macOS; verifies the download against SHA256SUMS; a Satelle 1.x \`satelle\` on PATH is left alone and this installs as \`satelle-2\` beside it):
 
@@ -337,4 +239,4 @@ jobs:
           $LOAD_NOTES The full record is server-load.json.
 
           $NIGHTLY" \
-            dist-release/* server-load.json
+            dist-release/* server-load.json images.json

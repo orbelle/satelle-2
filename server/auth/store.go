@@ -415,6 +415,16 @@ func (s *Store) BindOwner(account, principal string) (bool, error) {
 	return s.b.bindOwner(Binding{Factory: s.factory, Account: account, Principal: principal, Owner: true, Created: s.now().UTC()})
 }
 
+// BindSuperAdmin binds account to principal in this view's factory unless
+// the account or the principal is already bound there; it reports whether
+// it bound (sto_4226358e, per factory as sto_59ef3821).
+func (s *Store) BindSuperAdmin(account, principal string) (bool, error) {
+	if !validKey(account) || principal == "" {
+		return false, errors.New("binding needs an account and a principal")
+	}
+	return s.b.bindAdmin(Binding{Factory: s.factory, Account: account, Principal: principal, Created: s.now().UTC()})
+}
+
 // IssueToken starts a grant of kind for an account with one opaque access
 // token (ttl) and no refresh token, stored only as its SHA-256. The CLI's
 // token endpoint issues through IssueGrant, which adds a refresh token.

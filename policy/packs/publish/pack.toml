@@ -1,5 +1,5 @@
 name = "publish"
 version = "1.0.0"
-description = "Publish main as a workflow: a scheduled publish item for main's tip passes regression (the Regression run), publish (the Release run, which deploys the server image before it publishes), verify (every server machine's /healthz names the commit and command set) and update (each joined worker updates to the published version and reports it), in that order."
+description = "Publish main as a workflow: a scheduled publish item for main's tip passes regression (the Regression run), publish (the Release run, which publishes the release and its images and deploys nothing; the infrastructure deploys them), verify (every server machine's /healthz names the commit and command set) and update (each joined worker updates to the published version and reports it), in that order."
 requires = ["jidoka-delivery"]
 files = ["workflows/publish.toml", "gates.toml", "scripts/verify.sh"]

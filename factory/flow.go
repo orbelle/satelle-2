@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 // OpFlowDeferred records a story new by an agent that an earlier limit on
@@ -33,25 +35,76 @@ func (s *State) UnstartedStories() int {
 	return n
 }
 
-// OpenLimit is the applied policy's limit on open work, 0 for none.
+const ThroughputWindow = 7 * 24 * time.Hour
+
+type OpenLimitInForce struct {
+	Limit  int `json:"limit,omitempty"`
+	Floor  int `json:"open_limit,omitempty"`
+	Days   int `json:"open_days,omitempty"`
+	Done   int `json:"done_last_7_days"`
+	Scaled int `json:"scaled,omitempty"`
+}
+
 func (s *State) OpenLimit() int {
-	if s.Policy == nil {
-		return 0
+	return s.OpenLimitAt(s.wallNow()).Limit
+}
+
+func (s *State) OpenLimitAt(now time.Time) OpenLimitInForce {
+	if s.Policy == nil || s.Policy.OpenLimit <= 0 {
+		return OpenLimitInForce{}
 	}
-	return s.Policy.OpenLimit
+	l := OpenLimitInForce{Limit: s.Policy.OpenLimit, Floor: s.Policy.OpenLimit, Days: s.Policy.OpenDays}
+	if l.Days <= 0 {
+		return l
+	}
+	l.Done = s.StoriesDoneSince(now.Add(-ThroughputWindow))
+	l.Scaled = (l.Days*l.Done + 6) / 7
+	l.Limit = max(l.Floor, l.Scaled)
+	return l
 }
 
-func overLimitReason(unstarted, limit int) string {
-	return fmt.Sprintf("the factory's unstarted backlog is at its limit: %d stories not started, limit %d ([flow] open_limit in satelle.toml); raised by an agent, it waits unconfirmed in the inbox until a person confirms it (satelle story confirm ID)", unstarted, limit)
+func (l OpenLimitInForce) Computed() string {
+	switch {
+	case l.Limit <= 0:
+		return "no limit"
+	case l.Days <= 0:
+		return fmt.Sprintf("[flow] open_limit %d", l.Floor)
+	}
+	return fmt.Sprintf("the larger of [flow] open_limit %d and open_days %d times %d stories done in the last 7 days / 7 (%d)", l.Floor, l.Days, l.Done, l.Scaled)
 }
 
-// checkOpenLimit decides story new against the applied limit on open work.
-// An agent principal raising a story with the unstarted count at or above
-// the limit has the story marked over the limit: it is raised unconfirmed
-// into the inbox, and only a person confirms it. A person, a story
-// superseding an open one (--superseding), a story an open story names in
-// its dependencies and a bootstrap story recorded as done are raised as with
-// no limit. A --superseding naming no open story is an error.
+func (s *State) StoriesDoneSince(since time.Time) int {
+	last := map[string]time.Time{}
+	for _, r := range s.IndexByOperation(OpAdvance, OpStoryDone, OpStoryClose) {
+		it := s.Items[r.Item]
+		if it == nil || it.Kind != StoryKind || !it.Done || it.Cancelled {
+			continue
+		}
+		if at, ok := eventTime(r.At); ok && at.After(last[r.Item]) {
+			last[r.Item] = at
+		}
+	}
+	n := 0
+	for _, at := range last {
+		if at.After(since) {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *State) OverLimitRoles() []string {
+	if s.Policy == nil || len(s.Policy.OverLimitRoles) == 0 {
+		return slices.Clone(kernel.DefaultOverLimitRoles)
+	}
+	return slices.Clone(s.Policy.OverLimitRoles)
+}
+
+func (s *State) overLimitReason(unstarted int, limit OpenLimitInForce) string {
+	return fmt.Sprintf("the factory's unstarted backlog is at its limit: %d stories not started, limit %d (%s, [flow] in satelle.toml); raised by an agent, it waits unconfirmed in the inbox until a principal with role %s confirms it (satelle story confirm ID)",
+		unstarted, limit.Limit, limit.Computed(), strings.Join(s.OverLimitRoles(), " or "))
+}
+
 func (s *State) checkOpenLimit(actor string, st *StoryFile) error {
 	if st.Superseding != "" {
 		switch other := s.Items[st.Superseding]; {
@@ -61,17 +114,17 @@ func (s *State) checkOpenLimit(actor string, st *StoryFile) error {
 			return fmt.Errorf("--superseding %s: %s is already %s; only an open story is superseded", st.Superseding, st.Superseding, other.Finished())
 		}
 	}
-	limit := s.OpenLimit()
 	p, ok := s.Authority[actor]
 	switch {
-	case limit <= 0, !ok, p.Person, st.State == StateDone, st.Superseding != "":
+	case s.Policy == nil || s.Policy.OpenLimit <= 0, !ok, p.Person, st.State == StateDone, st.Superseding != "":
 		return nil
 	}
+	limit := s.OpenLimitAt(s.wallNow())
 	unstarted := s.UnstartedStories()
-	if unstarted < limit || s.namedAsDependency(*st) != "" {
+	if unstarted < limit.Limit || s.namedAsDependency(*st) != "" {
 		return nil
 	}
-	st.overLimit = overLimitReason(unstarted, limit)
+	st.overLimit = s.overLimitReason(unstarted, limit)
 	return nil
 }
 
@@ -253,8 +306,6 @@ func waitingOf(s *State, byKey map[string]*deferral) []deferral {
 	return waiting
 }
 
-// AwaitingPerson is a story an agent raised over the limit on unstarted
-// work that still waits unconfirmed for a person.
 type AwaitingPerson struct {
 	ID       string `json:"id"`
 	Title    string `json:"title,omitempty"`
@@ -263,13 +314,11 @@ type AwaitingPerson struct {
 	Reason   string `json:"reason"`
 }
 
-// AwaitingPersonStories lists the stories raised over the limit still
-// waiting for a person to confirm them, oldest first.
 func (s *State) AwaitingPersonStories() []AwaitingPerson {
 	var out []AwaitingPerson
 	for _, id := range slices.Sorted(maps.Keys(s.Items)) {
 		it := s.Items[id]
-		if !it.AwaitsConfirmation() || !it.Unconfirmed.PersonOnly() {
+		if !it.AwaitsConfirmation() || !it.Unconfirmed.RaisedOverLimit() {
 			continue
 		}
 		out = append(out, AwaitingPerson{ID: id, Title: it.Fields["title"], RaisedBy: it.Unconfirmed.RaisedBy, At: it.Unconfirmed.At, Reason: it.Unconfirmed.OverLimit})

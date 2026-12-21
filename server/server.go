@@ -74,7 +74,12 @@ type Config struct {
 	Namespace      string // SATELLE_SERVER_OIDC_NAMESPACE
 	OwnerEmail     string // SATELLE_SERVER_OWNER_EMAIL
 	OwnerPrincipal string // SATELLE_SERVER_OWNER_PRINCIPAL
-	Factory        string
+	// SuperAdmins (SATELLE_SERVER_SUPER_ADMINS) lists the super admins,
+	// EMAIL or PRINCIPAL=EMAIL: role owner on the default factory, as
+	// before, and on every other factory served where the principal is
+	// theirs (sto_4226358e, sto_59ef3821).
+	SuperAdmins string
+	Factory     string
 	// DefaultFactory (SATELLE_SERVER_DEFAULT_FACTORY) is the hub ID of the
 	// factory the bare /v1/ serves when the database holds several; ""
 	// for the oldest.
@@ -100,18 +105,12 @@ type Config struct {
 	OpaqueTokensUntil string
 	// AuthPool, when set, configures the sign-in records' Postgres pool
 	// too (a test counts its statements with a tracer).
-	AuthPool func(*pgxpool.Config)
-	// AdminEmails (SATELLE_SERVER_ADMIN_EMAILS) and AdminSubjects
-	// (SATELLE_SERVER_ADMIN_SUBJECTS) list the super admins, each an
-	// identity or principal=identity: registered at start with role owner
-	// on every factory served (sto_59ef3821 AC3).
-	AdminEmails   string
-	AdminSubjects string
-	Version       string
-	Commit        string
-	LongPoll      time.Duration
-	HeadProbe     time.Duration
-	Clients       *auth.ClientFetcher
+	AuthPool  func(*pgxpool.Config)
+	Version   string
+	Commit    string
+	LongPoll  time.Duration
+	HeadProbe time.Duration
+	Clients   *auth.ClientFetcher
 
 	HTTP *http.Client // to the provider; nil for a default
 	Log  *log.Logger  // never given a bearer, code or secret
@@ -137,14 +136,13 @@ func FromEnv(getenv func(string) string) Config {
 		Namespace:         strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_NAMESPACE")),
 		OwnerEmail:        strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_EMAIL")),
 		OwnerPrincipal:    strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_PRINCIPAL")),
+		SuperAdmins:       getenv(auth.SuperAdminsSetting),
 		Factory:           strings.TrimSpace(getenv(FactorySetting)),
 		DefaultFactory:    strings.TrimSpace(getenv(DefaultFactorySetting)),
 		MCPOrigins:        strings.FieldsFunc(getenv(MCPOriginsSetting), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
 		TokenPublicKeys:   strings.TrimSpace(getenv(TokenPublicKeysSetting)),
 		TokenSigningKey:   strings.TrimSpace(getenv(TokenSigningKeySetting)),
 		OpaqueTokensUntil: strings.TrimSpace(getenv(OpaqueTokensUntilSetting)),
-		AdminEmails:       strings.TrimSpace(getenv("SATELLE_SERVER_ADMIN_EMAILS")),
-		AdminSubjects:     strings.TrimSpace(getenv("SATELLE_SERVER_ADMIN_SUBJECTS")),
 		DatabaseURL:       strings.TrimSpace(getenv(DatabaseURLSetting)),
 		BlobBucket:        strings.TrimSpace(getenv(BlobBucketSetting)),
 		BlobEndpoint:      strings.TrimSpace(getenv("SATELLE_SERVER_BLOB_ENDPOINT")),
@@ -375,27 +373,24 @@ func New(cfg Config) (_ *Server, err error) {
 		Lease:          lease,
 		Log:            logger,
 		Clients:        cfg.Clients,
+		SuperAdmins:    a.admins,
 	}
 	if cfg.TokenFiles {
 		signIn.TokenFiles = hub.TokenFiles{Dir: f.Dir}
 	}
-	signIn.Admins = a.admins
-	signIn.AdminFactories = func(principal string) []string {
-		// The factories whose ledgers list the admin's principal: only
-		// there is its account bound to it.
-		var ids []string
-		if ok, _ := a.factory.SuperAdmin(principal); ok {
-			ids = append(ids, store.Factory())
-		}
+	signIn.SuperAdminFactories = func(principal string) []string {
+		// The other factories whose ledgers record the admin's grant:
+		// only there is its account bound to it.
 		if a.set == nil {
-			return ids
+			return nil
 		}
+		var ids []string
 		for _, id := range a.set.ids() {
 			if id == store.Factory() {
 				continue
 			}
 			if sv, err := a.set.lookup(id); err == nil && sv.f != nil {
-				if ok, _ := sv.f.SuperAdmin(principal); ok {
+				if ok, _ := sv.f.SuperAdminGranted(principal); ok {
 					ids = append(ids, id)
 				}
 			}
@@ -496,8 +491,8 @@ type assembly struct {
 	// volume); heap is what loading the default factory's chain took.
 	set  *factorySet
 	heap int64
-	// admins are the super admins of the settings (sto_59ef3821 AC3).
-	admins []auth.Admin
+	// admins are the super admins of the settings (sto_4226358e).
+	admins []auth.SuperAdmin
 }
 
 func (a *assembly) health(name string, build web.Build, cfg Config, logger *log.Logger) *health {
@@ -536,6 +531,10 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 		if err := Stateless(cfg); err != nil {
 			return nil, err
 		}
+	}
+	admins, err := auth.ParseSuperAdmins(cfg.SuperAdmins, cfg.OwnerEmail, cfg.OwnerPrincipal)
+	if err != nil {
+		return nil, err
 	}
 	var debug bool
 	switch strings.ToLower(cfg.LogLevel) {
@@ -667,15 +666,6 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	}
 	store.UseTokens(tokens)
 	srv.watchRevocations(logger)
-	admins, err := auth.ParseAdmins(cfg.AdminEmails, cfg.AdminSubjects)
-	if err != nil {
-		return nil, fmt.Errorf("SATELLE_SERVER_ADMIN_EMAILS, SATELLE_SERVER_ADMIN_SUBJECTS: %w", err)
-	}
-	if len(admins) > 0 {
-		// The registration is kept in the sealed state's principal record,
-		// which a binary of an earlier release refuses to decode.
-		logger.Printf("warning: super admins are set (SATELLE_SERVER_ADMIN_EMAILS, SATELLE_SERVER_ADMIN_SUBJECTS): their registration is kept in the sealed state, which hosts of an earlier release, and the previous image on rollback, cannot decode; set them only once every host runs %s or later", cmp.Or(cfg.Version, "this release"))
-	}
 	awaiting := f == nil || (pgStore != nil && pgStore.ID() == "")
 	if f == nil {
 		f = &factory.Factory{Dir: filepath.Join(cfg.Data, "authority")}
@@ -700,7 +690,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 		Probe:      cfg.HeadProbe,
 		Auth:       authn,
 		Grants:     auth.FactoryGrants{Store: store, Factory: func() (string, error) { return pages.factory() }},
-		Members:    auth.Members{Store: store, Page: base + auth.InvitePath, Admins: adminsOn(f, admins)},
+		Members:    auth.Members{Store: store, Page: base + auth.InvitePath, SuperAdmins: func() []string { return auth.SuperAdminPrincipals(admins) }},
 		CheckBlobs: f.Blobs != nil,
 		Intake:     runIntake,
 		Features:   []string{hub.FeatureDeviceLogin, hub.FeatureLeaseCredentials},
@@ -781,10 +771,10 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	pages.cmd, pages.hub, pages.claim = h, hub.Server{Factory: f, Changes: h.Changes, Probe: h.Probe}, claim
 	pages.cmd.Factory = f
 	srv.Factory, srv.Claim, srv.Ledger = f, claim, pgStore
-	a := &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn, heap: defaultHeap, admins: admins, stateless: stateless}
-	if !awaiting {
-		registerAdmins(f, store, "", cfg.Namespace, admins, logger)
+	if err := grantSuperAdmins(f, claim == nil, admins, logger); err != nil {
+		return nil, err
 	}
+	a := &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn, heap: defaultHeap, admins: admins, stateless: stateless}
 	if pgStore != nil {
 		a.set = &factorySet{db: ledgerDB, listener: listener, metrics: measured, logger: logger, cfg: cfg, base: base, store: store,
 			bucket: bucket, several: several, defStore: pgStore, rows: factories, listed: time.Now(), built: map[string]*served{},
@@ -1028,5 +1018,25 @@ func eachSeeded(seeded, sub string, fn func(name string, data []byte) error) err
 			return err
 		}
 	}
+	return nil
+}
+
+func grantSuperAdmins(f *factory.Factory, ready bool, admins []auth.SuperAdmin, logger *log.Logger) error {
+	if len(admins) == 0 {
+		return nil
+	}
+	names := auth.SuperAdminPrincipals(admins)
+	if !ready {
+		logger.Printf("super admins %s are granted role owner once the factory's ledger is seeded or initialised and the server restarts", strings.Join(names, ", "))
+		return nil
+	}
+	granted, err := f.GrantSuperAdmins(names)
+	if err != nil {
+		return fmt.Errorf("%s: %w", auth.SuperAdminsSetting, err)
+	}
+	if len(granted) > 0 {
+		logger.Printf("super admins granted role owner on the ledger: %s", strings.Join(granted, ", "))
+	}
+	logger.Printf("super admins: %s", strings.Join(names, ", "))
 	return nil
 }

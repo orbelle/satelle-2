@@ -167,9 +167,9 @@ func (s *Store) revokeMember(b Binding) error {
 type Members struct {
 	Store *Store
 	Page  string
-	// Admins are the principals of the server's super admins this
-	// factory's ledger lists, shown whether bound or not.
-	Admins func() []string
+	// SuperAdmins are the principals of the server's super admins this
+	// factory lists, shown whether bound or not.
+	SuperAdmins func() []string
 }
 
 func (m Members) Invite(principal, invitedBy string) (hub.Invitation, error) {
@@ -185,17 +185,17 @@ func (m Members) ListMembers() ([]hub.Member, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]hub.Member, 0, len(all))
 	var admins []string
-	if m.Admins != nil {
-		admins = m.Admins()
+	if m.SuperAdmins != nil {
+		admins = m.SuperAdmins()
 	}
+	out := make([]hub.Member, 0, len(all)+len(admins))
 	for _, b := range all {
-		out = append(out, hub.Member{Principal: b.Principal, Owner: b.Owner, Admin: slices.Contains(admins, b.Principal), Since: b.Created})
+		out = append(out, hub.Member{Principal: b.Principal, Owner: b.Owner, SuperAdmin: slices.Contains(admins, b.Principal), Since: b.Created})
 	}
 	for _, p := range admins {
-		if !slices.ContainsFunc(out, func(x hub.Member) bool { return x.Principal == p }) {
-			out = append(out, hub.Member{Principal: p, Admin: true})
+		if !slices.ContainsFunc(out, func(o hub.Member) bool { return o.Principal == p }) {
+			out = append(out, hub.Member{Principal: p, SuperAdmin: true})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Principal < out[j].Principal })

@@ -154,9 +154,12 @@ func (p *factoryPages) inbox(slug string, s *factory.State, id, principal string
 	}
 	if u := it.Unconfirmed; u != nil {
 		v.RaisedBy, v.RaisedAt = u.RaisedBy, u.At
-		if pr, ok := s.Authority[principal]; ok && pr.Person && factory.Confirms(pr) {
+		switch pr, ok := s.Authority[principal]; {
+		case ok && pr.Person && s.CanConfirm(principal, it):
 			v.Confirm = &web.ConfirmForm{Action: web.ConfirmPath(slug, id), CSRF: b.CSRF}
-		} else {
+		case u.RaisedOverLimit():
+			v.ConfirmNote = "Raising never queues a story; confirm does. This story was raised over the open limit: confirming it needs role " + strings.Join(s.OverLimitRoles(), " or ") + "."
+		default:
 			v.ConfirmNote = "Raising never queues a story; confirm does. Confirming this story needs a person with role orchestrator, operator or owner."
 		}
 	}

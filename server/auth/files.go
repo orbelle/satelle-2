@@ -163,7 +163,7 @@ func (f *files) bindOwner(b Binding) (bool, error) {
 		return false, err
 	}
 	for _, o := range all {
-		if o.Owner || o.Account == b.Account || o.Principal == b.Principal {
+		if o.Owner && b.Owner || o.Account == b.Account || o.Principal == b.Principal {
 			return false, nil
 		}
 	}

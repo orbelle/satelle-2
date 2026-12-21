@@ -122,10 +122,6 @@ func TestVersionFileContract(t *testing.T) {
 	}
 }
 
-// TestNoImageWorkflow is AC1 (sto_b1a7c305): .github/workflows/image.yml is
-// deleted, and no workflow names the retired HUB_FLY_APP swap, the retired
-// satelle-dev name or a GHCR image. Only the deploy job of release.yml
-// (sto_c1497fc7) pushes an image to registry.fly.io and deploys it.
 func TestNoImageWorkflow(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
@@ -144,23 +140,23 @@ func TestNoImageWorkflow(t *testing.T) {
 		}
 		wf := string(raw)
 		for _, banned := range []string{
-			"HUB_FLY_APP", "hub-production", "satelle-dev", "ghcr.io",
-			"docker/login-action", "packages: write", "environment:",
+			"HUB_FLY_APP", "hub-production", "satelle-dev", "ghcr.io/orbelle/satelle-hub",
+			"docker/login-action", "environment:", "registry.fly.io", "flyctl", "FLY_API_TOKEN",
 		} {
 			if strings.Contains(wf, banned) {
 				t.Errorf("AC1/AC4: .github/workflows/%s contains %q", e.Name(), banned)
 			}
 		}
 		if e.Name() == "release.yml" {
-			start, end := strings.Index(wf, "\n  deploy:\n"), strings.Index(wf, "\n  release:\n")
+			start, end := strings.Index(wf, "\n  images:\n"), strings.Index(wf, "\n  release:\n")
 			if start < 0 || end < start {
-				t.Fatal("release.yml has no deploy job before its release job")
+				t.Fatal("release.yml has no images job before its release job")
 			}
 			wf = wf[:start] + wf[end:]
 		}
-		for _, banned := range []string{"registry.fly.io", "flyctl", "FLY_API_TOKEN", "docker push"} {
+		for _, banned := range []string{"ghcr.io", "packages: write", "docker push"} {
 			if strings.Contains(wf, banned) {
-				t.Errorf("AC1/AC4: .github/workflows/%s contains %q outside release.yml's deploy job", e.Name(), banned)
+				t.Errorf("AC2 (sto_e5050ad1): .github/workflows/%s contains %q outside release.yml's images job", e.Name(), banned)
 			}
 		}
 	}
@@ -249,14 +245,6 @@ func TestPlatformChecksWorkflowContract(t *testing.T) {
 
 var ghcrImageRef = regexp.MustCompile(`ghcr\.io/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+`)
 
-// TestHostingContractHasNoFlyCLI ensures docs/HOSTING.md stays an image
-// contract + operator runbook without Fly provisioning commands. AC2: the
-// automated image swap and the GHCR sign-in mode image are gone; the doc says
-// the Release workflow builds the server image at each release commit and
-// deploys it before it publishes, and that satelle-2-infra owns only the
-// app's fly.toml and secrets (sto_c1497fc7). GHCR images
-// appear only in the history note that says they are retired, and README.md
-// names none.
 func TestHostingContractHasNoFlyCLI(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
@@ -282,10 +270,13 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"`registry.fly.io/satelle-2-server:<commit>`",
-		"`FLY_API_TOKEN`",
-		"satelle-2-infra owns only the app's `fly.toml` and secrets",
-		"before the release is published",
+		"`ghcr.io/orbelle/satelle-2-server:<commit>`",
+		"`ghcr.io/orbelle/satelle-2-site:<commit>`",
+		"deploys nothing",
+		"satelle-2-infra deploys every app",
+		"`images.json`",
+		"not marked latest",
+		"`Latest` workflow (`.github/workflows/latest.yml`)",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("AC2: docs/HOSTING.md missing %q", want)
@@ -296,18 +287,18 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 			t.Errorf("AC2: docs/HOSTING.md still has the %q passage", gone)
 		}
 	}
-	for _, ref := range ghcrImageRef.FindAllString(doc, -1) {
-		retiredOnly(t, "AC2: docs/HOSTING.md", doc, ref)
-	}
+	retiredOnly(t, "AC2: docs/HOSTING.md", doc, "ghcr.io/orbelle/satelle-hub")
 	for _, ref := range ghcrImageRef.FindAllString(doc, -1) {
 		switch ref {
-		case "ghcr.io/orbelle/satelle-hub", "ghcr.io/orbelle/satelle-2-server":
+		case "ghcr.io/orbelle/satelle-hub", "ghcr.io/orbelle/satelle-2-server", "ghcr.io/orbelle/satelle-2-site":
 		default:
-			t.Errorf("AC4: docs/HOSTING.md names %s; only ghcr.io/orbelle/satelle-hub and ghcr.io/orbelle/satelle-2-server may appear, and satelle-dev is retired", ref)
+			t.Errorf("AC4: docs/HOSTING.md names %s; only ghcr.io/orbelle/satelle-hub, ghcr.io/orbelle/satelle-2-server and ghcr.io/orbelle/satelle-2-site may appear, and satelle-dev is retired", ref)
 		}
 	}
-	if !strings.Contains(flat, "no GHCR image is pushed for it") {
-		t.Error("AC4: docs/HOSTING.md does not say that no GHCR image is pushed for the server")
+	for _, gone := range []string{"registry.fly.io", "FLY_API_TOKEN", "FLY_SITE_API_TOKEN", "flyctl"} {
+		if strings.Contains(doc, gone) {
+			t.Errorf("AC1 (sto_e5050ad1): docs/HOSTING.md still names %q; satelle-2 deploys nothing", gone)
+		}
 	}
 
 	for _, banned := range []string{
