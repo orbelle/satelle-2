@@ -83,6 +83,9 @@ func waitsAtCode(t *testing.T, f *Factory, id string, deps ...string) {
 	if _, err := f.Claim("dev", Claim{Item: id}); err == nil || !strings.Contains(err.Error(), DependencyWaitCause(deps)) {
 		t.Fatalf("%s was claimable past its start with dependencies %v open: %v", id, deps, err)
 	}
+	if w := placedSnapshot(t, f).DependencyWait(placedSnapshot(t, f).Items[id]); w == nil || !slices.Equal(w.WaitsFor, deps) || w.Reason() != DependencyWaitCause(deps) {
+		t.Fatalf("%s does not show its wait before any sweep: %+v", id, w)
+	}
 	if _, err := f.RecordDependencies(id); err != nil {
 		t.Fatal(err)
 	}
@@ -115,16 +118,20 @@ func TestAC1AStartedStoryResumedWithAnOpenDependencyWaits(t *testing.T) {
 	f := placedLedger(t)
 	main := placedRaise(t, f, "main.md", "dep.md", "")
 	passStart(t, f, main)
-	it, err := f.Claim("dev", Claim{Item: main})
-	if err != nil {
-		t.Fatalf("a story with no open dependency was not claimable: %v", err)
-	}
-	if err := f.Release("dev", main, it.Lease.Epoch); err != nil {
+	dep := placedRaise(t, f, "dep.md", "", "")
+	if err := f.update(func(s *State) error {
+		s.touch(main)
+		it := s.Items[main]
+		it.Hold = &Hold{Station: it.Station, Obligation: ResumeAbandoned, Evidence: "two sessions ended without presenting"}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	dep := placedRaise(t, f, "dep.md", "", "")
-	if placedSnapshot(t, f).Items[main].Git == nil {
-		t.Fatal("main has not started")
+	if err := f.Resume("bob", main, Resume{Why: "the harness crash is fixed"}); err != nil {
+		t.Fatal(err)
+	}
+	if it := placedSnapshot(t, f).Items[main]; it.Station != "code" || it.Hold != nil {
+		t.Fatalf("AC1: after resume at %q hold %+v", it.Station, it.Hold)
 	}
 	waitsAtCode(t, f, main, dep)
 }

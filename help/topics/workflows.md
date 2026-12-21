@@ -178,10 +178,10 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
     Dependencies: a confirmed story whose ## Depends on section (or "Depends on:" line) names a story by id, path or
       file name waits at whatever station it is queued at (its start, or a later one it was confirmed, resumed or
       unparked at; any but a terminal or train station) while that story is not done: no claim takes it, the
-      driver records a wait naming it, satelle status and satelle show show the story waiting and the stories it
-      waits for by id (--json: waits_for), and the next sweep after they are done works it as any other. A named
-      story superseded (story cancel
-      --superseded-by, or story new --superseding) is replaced by its superseding story; one cancelled without a
+      driver records a wait naming it, and from the moment it is queued, before any sweep, satelle status and
+      satelle show show the story waiting and the stories it waits for by id (satelle status --json: waits_for;
+      satelle show --json: waits[].waits_for). The next sweep after they are done works it as any other. A named
+      story superseded (story cancel --superseded-by, or story new --superseding) is replaced by its superseding story; one cancelled without a
       superseding story holds the waiting story (obligation dependency-cancelled, the cancelled story as
       evidence). story new and story revise refuse a story whose dependencies name it back, and satelle validate
       errors on such a cycle among the ledger's open stories, naming it.
