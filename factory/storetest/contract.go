@@ -310,7 +310,7 @@ func Contract(t *testing.T, h Harness) {
 			"manifest": func(c *staged) {
 				c.state.Manifest = factory.Manifest{"sto_zzz": {Item: "sha256:x", Stub: "sha256:y"}}
 			},
-			"seal version": func(c *staged) { c.state.Seal = 3 },
+			"seal version": func(c *staged) { c.state.Seal = 2 },
 			"seal 1 with a manifest": func(c *staged) {
 				c.state.Seal, c.state.Manifest = 0, factory.Manifest{}
 			},

@@ -1,17 +1,13 @@
 package replica
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"maps"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -58,57 +54,10 @@ func reseal(s *factory.State) {
 		s.Integrity = "sha256:" + hex.EncodeToString(h.Sum(nil))
 		return
 	}
-	s.Manifest = factory.ManifestOf(s.Items)
-	header := sealedHeader(s)
-	h := sha256.New()
-	h.Write([]byte("seal 2\n" + head + "\n"))
-	h.Write(header)
-	h.Write([]byte("\n"))
-	ids := slices.Sorted(maps.Keys(s.Manifest))
-	for _, id := range ids {
-		fmt.Fprintf(h, "%s %s %s\n", id, s.Manifest[id].Item, s.Manifest[id].Stub)
-	}
-	s.Integrity = "sha256:" + hex.EncodeToString(h.Sum(nil))
-}
-
-func sealedHeader(s *factory.State) []byte {
 	c := *s
-	c.Items, c.Events, c.Manifest, c.Integrity = nil, nil, nil, ""
-	b, err := json.Marshal(c)
-	if err != nil {
-		panic(err)
-	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	if _, err := dec.Token(); err != nil {
-		panic(err)
-	}
-	var out bytes.Buffer
-	out.WriteByte('{')
-	for dec.More() {
-		key, err := dec.Token()
-		if err != nil {
-			panic(err)
-		}
-		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil {
-			panic(err)
-		}
-		if slices.Contains([]string{"Items", "Events", "Integrity", "Manifest"}, key.(string)) {
-			continue
-		}
-		if out.Len() > 1 {
-			out.WriteByte(',')
-		}
-		name, err := json.Marshal(key)
-		if err != nil {
-			panic(err)
-		}
-		out.Write(name)
-		out.WriteByte(':')
-		out.Write(value)
-	}
-	out.WriteByte('}')
-	return out.Bytes()
+	c.Seal = 0
+	r := factory.Resealed(&c, factory.SealVersion)
+	s.Manifest, s.Integrity, s.Seal = r.Manifest, r.Integrity, r.Seal
 }
 
 func forgeApproval(t *testing.T, f *factory.Factory, r *remote, id string, appendEvent bool) {

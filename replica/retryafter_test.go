@@ -42,7 +42,7 @@ func (s *shedding) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", cmp.Or(s.retryAfter, "2"))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`{"protocol":2,"error":"the hub is busy"}`))
+		_, _ = w.Write([]byte(`{"protocol":3,"error":"the hub is busy"}`))
 		return
 	}
 	s.next.ServeHTTP(w, r)

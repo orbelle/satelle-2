@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -237,7 +238,7 @@ func TestAC3AHubRestartedOnItsLocalLedgerStillAnswersACommandSentAgainWithItsOne
 		send := func(h http.Handler) (int, Reply) {
 			req := httptest.NewRequest("POST", "/v1/command", strings.NewReader(`{"op":"principal.add","item":"restarted","grant":{"Roles":["worker"]}}`))
 			req.Header.Set("Authorization", "Bearer "+token)
-			req.Header.Set("Satelle-Protocol", "2")
+			req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set(IdempotencyKey, "across-a-restart")
 			w := httptest.NewRecorder()
@@ -460,7 +461,7 @@ func sendKeyedAs(t *testing.T, x *driverHub, bearer, key string, c Command) (int
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
-	req.Header.Set("Satelle-Protocol", "2")
+	req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(IdempotencyKey, key)
 	resp, err := http.DefaultClient.Do(req)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -306,7 +307,7 @@ func TestACachedHeadThatLagsAnotherProcessesCommitDoesNotAnswerDiverged(t *testi
 		t.Helper()
 		req, _ := http.NewRequest("GET", srv.URL+path, nil)
 		req.Header.Set("Authorization", "Bearer b")
-		req.Header.Set("Satelle-Protocol", "2")
+		req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)

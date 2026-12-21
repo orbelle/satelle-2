@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -349,7 +350,7 @@ func TestAC3TheSameKeyAgainCommitsNothingAndNamesTheFirstCommit(t *testing.T) {
 	send := func(key string, cmd string) (int, Reply) {
 		req, _ := http.NewRequest("POST", "/v1/command", strings.NewReader(cmd))
 		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Satelle-Protocol", "2")
+		req.Header.Set("Satelle-Protocol", strconv.Itoa(Protocol))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set(IdempotencyKey, key)
 		w := httptest.NewRecorder()

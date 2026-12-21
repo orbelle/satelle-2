@@ -181,8 +181,8 @@ func checkCommitSeal(state *State, head string) error {
 	switch {
 	case state.Integrity == "":
 		return errors.New("no integrity digest")
-	case state.Seal == SealVersion:
-		return checkSeal2(state, head, true)
+	case SealHasManifest(state.Seal):
+		return checkManifestSeal(state, head, true)
 	case state.Seal != 0:
 		return fmt.Errorf("unknown seal %d", state.Seal)
 	case state.Manifest != nil:
@@ -301,10 +301,16 @@ func sealedState(s *State) *State {
 // sealInPlace sets s's manifest (seal 2; none under seal 1) and integrity
 // digest at head.
 func sealInPlace(s *State, head string) {
-	s.Manifest, s.Integrity = nil, ""
-	if s.Seal == SealVersion {
+	s.Manifest, s.Integrity, s.tree = nil, "", nil
+	switch {
+	case s.Seal == SealVersion:
 		s.Manifest = ManifestOf(s.Items)
-		s.Integrity = seal2(head, headerJSON(s), s.Manifest)
+		s.tree = newSealTree(s.Manifest)
+		s.Integrity = s.tree.seal(head, headerJSON(s))
+		return
+	case SealHasManifest(s.Seal):
+		s.Manifest = ManifestOf(s.Items)
+		s.Integrity = sealOf(s.Seal, head, headerJSON(s), s.Manifest)
 		return
 	}
 	s.Integrity = integrityAt(s, head)
@@ -439,13 +445,13 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 		case !keep:
 		case errors.Is(result, errUnchanged):
 			if auditsNoop(store) {
-				if err := checkSeal2(s, head.Hash, true); err != nil {
+				if err := checkManifestSeal(s, head.Hash, true); err != nil {
 					keep = false
 					noopMismatch(store)
 					return nil, fmt.Errorf("audit: a command that changed nothing (%v) left the state changed without naming or marking it: %w", result.Error(), err)
 				}
 			}
-		case checkSeal2(s, head.Hash, true) != nil:
+		case checkManifestSeal(s, head.Hash, true) != nil:
 			keep = false
 		}
 		return nil, result
@@ -494,7 +500,7 @@ func (f *Factory) attempt(store LedgerStore, fn func(*State) error) (error, erro
 	} else if err := store.Commit(head, events, next); err != nil {
 		return nil, err
 	}
-	s.Manifest, s.Integrity, s.Seal, s.upgraded, s.marked = next.Manifest, next.Integrity, next.Seal, false, nil
+	s.Manifest, s.Integrity, s.Seal, s.tree, s.upgraded, s.marked = next.Manifest, next.Integrity, next.Seal, next.tree, false, nil
 	keep = true
 	notifyCommit(store)
 	if f.OnCommit != nil {
@@ -534,10 +540,14 @@ func sealedChange(s *State, events []Event, before, core []byte) (*State, error)
 	if len(events) == 0 && !differ && bytes.Equal(headerAt(s, 0), before) {
 		return nil, nil
 	}
+	if s.tree == nil {
+		s.tree = newSealTree(s.Manifest)
+	} else {
+		s.tree.update(s.Manifest, touched)
+	}
 	next := *s
 	next.Events = nil
-	next.Integrity, s.manifestIDs = sealSorted(HeadOf(s.Events).Hash, header, s.Manifest, s.manifestIDs)
-	next.manifestIDs = s.manifestIDs
+	next.Integrity = s.tree.seal(HeadOf(s.Events).Hash, header)
 	next.vouch = &vouch{touched: touched, integrity: next.Integrity, header: header}
 	return &next, nil
 }
@@ -557,7 +567,7 @@ func auditChange(s, next *State, before []byte) error {
 			return fmt.Errorf("audit: item %s changed but no event of the transaction names it", id)
 		}
 	}
-	if len(full) != len(next.Manifest) || next.Integrity != seal2(HeadOf(s.Events).Hash, headerJSON(s), full) {
+	if len(full) != len(next.Manifest) || next.Integrity != sealOf(next.Seal, HeadOf(s.Events).Hash, headerJSON(s), full) {
 		return errors.New("audit: the incremental seal differs from the whole one")
 	}
 	return nil

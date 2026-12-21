@@ -76,7 +76,7 @@ func sealFromBytes(t *testing.T, top []member) (string, Manifest) {
 	header := encodeObject(slices.DeleteFunc(slices.Clone(top), func(m member) bool {
 		return slices.Contains([]string{"Items", "Events", "Integrity", "Manifest"}, m.name)
 	}))
-	return seal2(HeadOf(events).Hash, header, manifest), manifest
+	return sealOf(SealVersion, HeadOf(events).Hash, header, manifest), manifest
 }
 
 func writeAsNewerBuild(t *testing.T, dir, id string) {
@@ -111,7 +111,7 @@ func assertKeptForTheNewerBuild(t *testing.T, f *Factory, id string) {
 	t.Helper()
 	b := []byte(ledgerBytes(t, f))
 	top := membersOf(t, b)
-	if !strings.Contains(string(b), `"Seal":2,`+newerTop+`,"Manifest":`) {
+	if !strings.Contains(string(b), `"Seal":`+strconv.Itoa(SealVersion)+`,`+newerTop+`,"Manifest":`) {
 		t.Fatalf("the newer top-level field is not kept in place:\n%.600s", b)
 	}
 	item := valueOf(t, membersOf(t, valueOf(t, top, "Items")), id)
