@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/internal/reqtrace"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/server"
@@ -50,7 +52,7 @@ func (m mixed) requests() map[string]func() *http.Request {
 			r.Header.Set("Accept", "application/json, text/event-stream")
 			return r
 		},
-		"GET " + m.page: func() *http.Request {
+		"GET /f/{factory} home": func() *http.Request {
 			r, _ := http.NewRequest("GET", url+m.page, nil)
 			r.AddCookie(m.session)
 			return r
@@ -177,25 +179,88 @@ func TestDiagnosticsReportCPUByRouteWithinTheProcessCPUAC3AC4(t *testing.T) {
 	}
 }
 
+func TestProbedPathsLeaveEveryRealRouteNamedAC3(t *testing.T) {
+	m := newMixed(t)
+	for i := range 300 {
+		for _, path := range []string{"/f/probe%d", "/f/probe%d/ledger", "/static/probe%d.js", "/v1/probe%d", "/oauth/probe%d", "/probe%d"} {
+			r, _ := http.NewRequest("GET", m.e.ts.URL+fmt.Sprintf(path, i), nil)
+			if _, err := send(r); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for route, request := range m.requests() {
+		if status, err := send(request()); err != nil || status >= 400 {
+			t.Fatalf("AC3: %s: %d %v", route, status, err)
+		}
+	}
+	_, d, body := m.e.diagnostics(m.bearer)
+	named := map[string]bool{}
+	for _, r := range d.Requests["last_5m"] {
+		named[r.Route] = true
+	}
+	for route := range m.requests() {
+		if !named[route] {
+			t.Errorf("AC3: after 1800 probes, %s is not reported:\n%s", route, body)
+		}
+	}
+	if named["other"] || len(named) > 16 {
+		t.Errorf("AC3: probes made %d routes: %v", len(named), named)
+	}
+}
+
 func TestCommandsAreCountedByOutcomeAC3(t *testing.T) {
-	e := newEnv(t, emptyVolume(t), nil)
+	u := pgtest.Schema(t)
+	e := newEnv(t, emptyVolume(t), withDatabase(u))
+	t.Cleanup(func() { e.srv.Close() })
 	token, _ := e.accessToken(bob)
 	client := e.client(token)
 	if _, err := client.Init(t.Context(), "press"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.Command(t.Context(), hub.Command{Op: "principal.add", Item: "worker", Grant: &kernel.Principal{Roles: []string{"worker"}}}); err != nil {
+	add := hub.Command{Op: "principal.add", Item: "worker", Key: "add-worker", Grant: &kernel.Principal{Roles: []string{"worker"}}}
+	if _, err := client.Command(t.Context(), add); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := client.Command(t.Context(), add); err != nil {
+		t.Fatalf("AC3: the same command again: %v", err)
 	}
 	if _, err := client.Command(t.Context(), hub.Command{Op: "no.such.op"}); err == nil {
 		t.Fatal("an unknown command was run")
 	}
-	_, d, body := e.diagnostics(token)
-	u := d.Usage["last_5m"]
-	if u.Commands[reqtrace.Committed] != 1 || u.Commands[reqtrace.Refused] != 1 || u.Commands[reqtrace.Shed] != 0 {
-		t.Errorf("AC3: commands by outcome %v\n%s", u.Commands, body)
+	held, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- e.srv.Ledger.SerializeContext(context.Background(), func() error {
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	body, _ := json.Marshal(hub.Command{Op: "principal.add", Item: "late", Grant: &kernel.Principal{Roles: []string{"worker"}}})
+	r, _ := http.NewRequest("POST", e.ts.URL+"/v1/command", bytes.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set(hub.TimeoutHeader, "1000")
+	status, err := send(r)
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
-	if lineWith(e.logs.String(), `route="POST /v1/command" status=200`, "outcome=committed") == "" {
-		t.Errorf("AC2, AC3: a committed command's log line names no outcome:\n%s", e.logs.String())
+	if err != nil || status != http.StatusServiceUnavailable {
+		t.Fatalf("AC3: a command behind a held lock was answered %d %v, want 503", status, err)
+	}
+	_, d, report := e.diagnostics(token)
+	u5 := d.Usage["last_5m"]
+	want := map[string]uint64{reqtrace.Committed: 1, reqtrace.Noop: 1, reqtrace.Refused: 1, reqtrace.Shed: 1}
+	for outcome, n := range want {
+		if u5.Commands[outcome] != n {
+			t.Errorf("AC3: %d %s commands, want %d: %v\n%s", u5.Commands[outcome], outcome, n, u5.Commands, report)
+		}
+	}
+	for _, outcome := range []string{"committed", "no-op", "refused", "shed"} {
+		if lineWith(e.logs.String(), `route="POST /v1/command"`, "outcome="+outcome) == "" {
+			t.Errorf("AC2, AC3: no log line names a %s command:\n%s", outcome, e.logs.String())
+		}
 	}
 }

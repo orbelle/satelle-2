@@ -2,11 +2,14 @@ package metrics
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,14 +63,17 @@ func TestEveryRouteLogsOneLineWithItsCPUAC2(t *testing.T) {
 	mux.Handle("/f/", work(""))
 	mux.Handle("GET /healthz", work(""))
 	mux.Handle("/oauth/token", work(""))
+	mux.Handle("GET /static/", work(""))
 	h := m.Requests(mux)
 	for _, c := range []struct{ method, path, route string }{
 		{"GET", "/v1/snapshot", "GET /v1/snapshot"},
 		{"POST", "/mcp", "POST /mcp get_item"},
-		{"GET", "/f/home/stories", "GET /f/home"},
+		{"GET", "/f/home/stories", "GET /f/{factory}"},
+		{"GET", "/static/app.0123abcd.css", "GET /static/"},
 		{"POST", "/oauth/token", "POST /oauth/token"},
 		{"GET", "/healthz", "GET /healthz"},
 		{"GET", "/wp-admin/setup.php", UnmatchedRoute},
+		{"GET", "/v1/wp-admin", UnmatchedRoute},
 	} {
 		logs.Reset()
 		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(c.method, c.path, nil))
@@ -193,5 +199,26 @@ func TestUsageOverFiveAndSixtyMinutesAC3(t *testing.T) {
 	}
 	if h := ReadHeap(); h.InUseBytes == 0 || h.InUseBytes < h.ObjectsBytes {
 		t.Errorf("AC3: heap %+v", h)
+	}
+}
+
+func TestProbedPathsAddNoRoutesAC3(t *testing.T) {
+	m := New(nil, false, 0, 0)
+	mux := http.NewServeMux()
+	ok := func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusFound) }
+	mux.HandleFunc("/v1/", ok)
+	mux.HandleFunc("/f/", ok)
+	mux.HandleFunc("GET /static/", ok)
+	mux.HandleFunc("/oauth/token", ok)
+	h := m.Requests(mux)
+	for i := range 2 * maxRoutes {
+		for _, path := range []string{"/f/probe%d/x", "/static/probe%d.js", "/v1/probe%d", "/probe%d"} {
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", fmt.Sprintf(path, i), nil))
+		}
+	}
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/v1/snapshot", nil))
+	want := []string{"GET /f/{factory}", "GET /static/", "GET /v1/snapshot", UnmatchedRoute}
+	if got := slices.Sorted(maps.Keys(m.routes)); !slices.Equal(got, want) {
+		t.Errorf("AC3: probed paths made the routes %q, want %q", got, want)
 	}
 }

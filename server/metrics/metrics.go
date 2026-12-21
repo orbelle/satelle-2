@@ -22,7 +22,7 @@ import (
 const (
 	DefaultSlow = time.Second
 	DefaultWarn = 5 * time.Second
-	maxRoutes   = 64
+	maxRoutes   = 1024
 	otherRoute  = "other"
 )
 

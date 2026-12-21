@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,39 @@ func longPoll(r *http.Request) bool {
 }
 
 const UnmatchedRoute = "unmatched"
+
+var v1Roots = []string{"blobs", "command", "diagnostics", "events", "grants", "hub", "info", "init", "invitations",
+	"items", "members", "observations", "seed", "snapshot", "whoami"}
+
+func prefixed(pattern string) string {
+	if pattern == "/f/" {
+		return "/f/{factory}"
+	}
+	return pattern
+}
+
+func served(r *http.Request, route, name string) string {
+	pattern := r.Pattern
+	if _, path, ok := strings.Cut(pattern, " "); ok {
+		pattern = path
+	}
+	switch {
+	case pattern == "":
+		return UnmatchedRoute
+	case pattern == "/v1/":
+		root, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/"), "/")
+		if !slices.Contains(v1Roots, root) {
+			return UnmatchedRoute
+		}
+	case strings.HasSuffix(pattern, "/"):
+		route, _, _ = strings.Cut(route, " ")
+		route += " " + prefixed(pattern)
+	}
+	if name != "" {
+		route += " " + name
+	}
+	return route
+}
 
 type Steps struct {
 	Total, Load, Commit, Postgres, Held time.Duration
@@ -77,12 +111,7 @@ func (m *Metrics) Requests(next http.Handler) http.Handler {
 		}()
 		total := time.Since(start)
 		status := rec.code()
-		switch name := trace.Named(); {
-		case status == http.StatusNotFound && r.Pattern == "" && !strings.HasPrefix(r.URL.Path, "/v1/"):
-			route = UnmatchedRoute
-		case name != "":
-			route += " " + name
-		}
+		route = served(r, route, trace.Named())
 		m.finish(route, status, Steps{Total: total, Load: trace.Spent(reqtrace.Load), Commit: trace.Spent(reqtrace.Commit),
 			Postgres: trace.Spent(reqtrace.Postgres), Held: trace.Spent(reqtrace.Held), CPU: cpu, GC: gc, Outcome: trace.Outcome(),
 			outside: trace.PostgresOutside()})
