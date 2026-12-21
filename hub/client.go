@@ -70,6 +70,7 @@ type Client struct {
 	refresh func(ctx context.Context, failed string) (string, error)
 	skew    func(time.Duration)
 	Retry   time.Duration
+	after   func(time.Duration) <-chan time.Time
 }
 
 const DefaultRetry = 5 * time.Second

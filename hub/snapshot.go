@@ -67,22 +67,30 @@ func writeSnapshot(w io.Writer, rep Reply, s *factory.State) error {
 
 func (c *Client) Snapshot(ctx context.Context) (Reply, error) {
 	end := time.Now().Add(SnapshotRetryBudget)
-	var pause time.Duration
+	after := c.after
+	if after == nil {
+		after = time.After
+	}
+	var pause, waited time.Duration
 	for {
 		rep, err := c.call(ctx, "GET", SnapshotPath, nil, nil)
-		after, shed := RetryAfter(err)
+		asked, shed := RetryAfter(err)
 		if !shed || !Busy(err) {
 			return rep, err
 		}
-		pause = min(max(2*pause, after, SnapshotRetryAfter), snapshotLastPause)
-		wait := pause + rand.N(pause/2+1)
-		if deadline, ok := ctx.Deadline(); ok && time.Now().Add(wait).After(deadline) || time.Now().Add(wait).After(end) {
+		pause = min(max(2*pause, SnapshotRetryAfter), snapshotLastPause)
+		wait := max(pause+rand.N(pause/2+1), asked)
+		if waited+wait > SnapshotRetryBudget || time.Now().Add(wait).After(end) {
+			return rep, err
+		}
+		if deadline, ok := ctx.Deadline(); ok && time.Now().Add(wait).After(deadline) {
 			return rep, err
 		}
 		select {
 		case <-ctx.Done():
 			return rep, err
-		case <-time.After(wait):
+		case <-after(wait):
 		}
+		waited += wait
 	}
 }
