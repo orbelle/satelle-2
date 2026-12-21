@@ -175,7 +175,7 @@ func TestAC1AC2AC3OrchestratorCancelsADuplicateLandedOnMain(t *testing.T) {
 	plain := x.story(t, "still wanted", "")
 	c.expect(0, x.repo, "park", duplicate, "--why", "moved to the second host")
 	c.expect(0, x.repo, "principal", "add", "orc", "--kind", "agent", "--roles", "orchestrator")
-	orc := []string{"SATELLE_PRINCIPAL=orc", "CLAUDECODE=1"}
+	orc := []string{"SATELLE_PRINCIPAL=orc", "SATELLE_ROLE=orchestrator", "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=close-orc"}
 
 	writeFile(t, filepath.Join(x.repo, "landed.txt"), "landed\n")
 	onMain := commit(t, x.repo, "landed elsewhere")
@@ -201,10 +201,25 @@ func TestAC1AC2AC3OrchestratorCancelsADuplicateLandedOnMain(t *testing.T) {
 		}
 	}
 
-	unchanged("AC2", func() {
-		if out := run(2, "story", "cancel", duplicate, "--why", "landed", "--landed-at", stray); !strings.Contains(out, "has not reached") {
-			t.Fatalf("AC2 refusal: %s", out)
+	opened := snapshotOf(t, x.project).Sequence
+	if out := run(2, "story", "cancel", duplicate, "--why", "landed", "--landed-at", stray); !strings.Contains(out, "has not reached") {
+		t.Fatalf("AC2 refusal: %s", out)
+	}
+	var session string
+	for _, e := range snapshotOf(t, x.project).Events {
+		if e.Sequence <= opened {
+			continue
 		}
+		if e.Operation != factory.OpOrchestratorOpen || !factory.IsOrchestratorSession(e.Subject) || e.Session != "close-orc" {
+			t.Fatalf("AC2 refused cancel recorded %s %s in session %s", e.Operation, e.Subject, e.Session)
+		}
+		session = e.Subject
+	}
+	if session == "" {
+		t.Fatal("the orchestrator command opened no hub-issued orchestrator session")
+	}
+	unchanged("AC2", func() {
+		run(2, "story", "cancel", duplicate, "--why", "landed", "--landed-at", stray)
 		run(2, "story", "cancel", duplicate, "--why", "landed", "--landed-at", "no-such-ref")
 		run(2, "story", "cancel", duplicate, "--why", "landed", "--landed-at", onMain, "--superseded-by", plain)
 	})
@@ -229,7 +244,7 @@ func TestAC1AC2AC3OrchestratorCancelsADuplicateLandedOnMain(t *testing.T) {
 	}
 	for i := len(s.Events) - 1; i >= 0; i-- {
 		if e := s.Events[i]; e.Operation == factory.OpStoryCancel {
-			if e.Actor != "orc" || e.ActorKind != "agent" {
+			if e.Actor != session {
 				t.Fatalf("AC1 story.cancel recorded by %s (%s)", e.Actor, e.ActorKind)
 			}
 			break
