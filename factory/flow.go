@@ -22,6 +22,8 @@ const OpFlowDeferred = "flow.deferred"
 // DependsOnField is the field of a "## Depends on" section.
 const DependsOnField = "depends-on"
 
+const DependsOnTagPrefix = DependsOnField + ":"
+
 // UnstartedStories counts the stories the factory has not started: those
 // waiting in the inbox, unconfirmed included, and those queued at their
 // workflow's start station. A story at a later station is not counted.
@@ -142,7 +144,7 @@ func (s *State) namedAsDependency(st StoryFile) string {
 		if it.Kind != StoryKind || it.Finished() != "" {
 			continue
 		}
-		deps := dependencyText(it.Fields)
+		deps := dependencyText(it.Fields, it.Tags)
 		for _, name := range names {
 			if mentions(deps, name) {
 				return id
@@ -172,9 +174,15 @@ func storyNames(st StoryFile) []string {
 }
 
 // dependencyText gathers what a story names as its dependencies.
-func dependencyText(fields map[string]string) string {
+func dependencyText(fields map[string]string, tags []string) string {
 	var b strings.Builder
 	b.WriteString(fields[DependsOnField])
+	for _, tag := range tags {
+		if dep, ok := strings.CutPrefix(tag, DependsOnTagPrefix); ok {
+			b.WriteString("\n")
+			b.WriteString(dep)
+		}
+	}
 	for _, k := range slices.Sorted(maps.Keys(fields)) {
 		for line := range strings.SplitSeq(fields[k], "\n") {
 			line = strings.TrimLeft(line, " \t>*-")
