@@ -50,6 +50,7 @@ func commit() string {
 const usage = "usage: satelle-server serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) [--drain DURATION] [--token-files] [--import-auth-files] [--metrics-addr HOST:PORT] | satelle-server version | satelle-server ledger-rejoin\n" +
 	"configuration: SATELLE_SERVER_BASE_URL, SATELLE_SERVER_OIDC_ISSUER, SATELLE_SERVER_OIDC_CLIENT_ID, SATELLE_SERVER_OIDC_CLIENT_SECRET,\n" +
 	"SATELLE_SERVER_OIDC_NAMESPACE, SATELLE_SERVER_OWNER_EMAIL, SATELLE_SERVER_OWNER_PRINCIPAL, SATELLE_SERVER_DATABASE_URL (optional: sign-in records in Postgres),\n" +
+	"SATELLE_SERVER_SUPER_ADMINS (optional: EMAIL or PRINCIPAL=EMAIL, comma-separated; each holds role owner on the factory, granted once at start),\n" +
 	"SATELLE_SERVER_SITE_URL (optional: the public site the signed-out page links), SATELLE_SERVER_FACTORY (optional: the factory's slug in /f/<slug>),\n" +
 	"SATELLE_SERVER_MCP_ORIGINS (optional: origins besides the base allowed to call /mcp), SATELLE_SERVER_LOG_LEVEL (optional: info or debug),\n" +
 	"SATELLE_SERVER_LEDGER_AUDIT_EVERY (optional: one commit in N also checks the whole state; default 200, 0 never)\n" +

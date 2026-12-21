@@ -73,6 +73,7 @@ type Config struct {
 	Namespace      string // SATELLE_SERVER_OIDC_NAMESPACE
 	OwnerEmail     string // SATELLE_SERVER_OWNER_EMAIL
 	OwnerPrincipal string // SATELLE_SERVER_OWNER_PRINCIPAL
+	SuperAdmins    string
 	Factory        string
 	MCPOrigins     []string // SATELLE_SERVER_MCP_ORIGINS, origins besides BaseURL allowed at /mcp
 	Version        string
@@ -105,6 +106,7 @@ func FromEnv(getenv func(string) string) Config {
 		Namespace:      strings.TrimSpace(getenv("SATELLE_SERVER_OIDC_NAMESPACE")),
 		OwnerEmail:     strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_EMAIL")),
 		OwnerPrincipal: strings.TrimSpace(getenv("SATELLE_SERVER_OWNER_PRINCIPAL")),
+		SuperAdmins:    getenv(auth.SuperAdminsSetting),
 		Factory:        strings.TrimSpace(getenv(FactorySetting)),
 		MCPOrigins:     strings.FieldsFunc(getenv(MCPOriginsSetting), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }),
 		DatabaseURL:    strings.TrimSpace(getenv(DatabaseURLSetting)),
@@ -335,6 +337,7 @@ func New(cfg Config) (_ *Server, err error) {
 		Lease:          lease,
 		Log:            logger,
 		Clients:        cfg.Clients,
+		SuperAdmins:    a.admins,
 	}
 	if claim != nil {
 		signIn.AwaitingOwner = func() bool { return !claim.Ready() }
@@ -402,6 +405,7 @@ type assembly struct {
 	ledger  *ledgerpg.DB
 	bucket  blobstore.Store
 	authn   hub.Chain
+	admins  []auth.SuperAdmin
 }
 
 func (a *assembly) health(name string, build web.Build, cfg Config, logger *log.Logger) *health {
@@ -415,6 +419,10 @@ func (a *assembly) health(name string, build web.Build, cfg Config, logger *log.
 func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *assembly, err error) {
 	if cfg.Data == "" {
 		return nil, errors.New("no data directory")
+	}
+	admins, err := auth.ParseSuperAdmins(cfg.SuperAdmins, cfg.OwnerEmail, cfg.OwnerPrincipal)
+	if err != nil {
+		return nil, err
 	}
 	var debug bool
 	switch strings.ToLower(cfg.LogLevel) {
@@ -526,7 +534,7 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 		Probe:      cfg.HeadProbe,
 		Auth:       authn,
 		Grants:     auth.FactoryGrants{Store: store, Factory: func() (string, error) { return pages.factory() }},
-		Members:    auth.Members{Store: store, Page: base + auth.InvitePath},
+		Members:    auth.Members{Store: store, Page: base + auth.InvitePath, SuperAdmins: admins},
 		CheckBlobs: f.Blobs != nil,
 		Intake: func(ctx context.Context, f *factory.Factory, id string) error {
 			return intake.Run(ctx, f, id)
@@ -591,7 +599,10 @@ func assemble(cfg Config, logger *log.Logger, base string, needOwner bool) (_ *a
 	pages.cmd, pages.hub, pages.claim = h, hub.Server{Factory: f, Changes: h.Changes, Probe: h.Probe}, claim
 	pages.cmd.Factory = f
 	srv.Factory, srv.Claim, srv.Ledger = f, claim, pgStore
-	return &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn}, nil
+	if err := grantSuperAdmins(f, claim == nil, admins, logger); err != nil {
+		return nil, err
+	}
+	return &assembly{srv: srv, v1: measured.Requests(v1), factory: f, claim: claim, pages: pages, ledger: ledgerDB, bucket: bucket, authn: authn, admins: admins}, nil
 }
 
 const DefaultBlobEndpoint = "https://fly.storage.tigris.dev"
@@ -799,4 +810,24 @@ func writeNew(path string, data []byte) error {
 		return nil
 	}
 	return os.WriteFile(path, data, 0o600)
+}
+
+func grantSuperAdmins(f *factory.Factory, ready bool, admins []auth.SuperAdmin, logger *log.Logger) error {
+	if len(admins) == 0 {
+		return nil
+	}
+	names := auth.SuperAdminPrincipals(admins)
+	if !ready {
+		logger.Printf("super admins %s are granted role owner once the factory's ledger is seeded or initialised and the server restarts", strings.Join(names, ", "))
+		return nil
+	}
+	granted, err := f.GrantSuperAdmins(names)
+	if err != nil {
+		return fmt.Errorf("%s: %w", auth.SuperAdminsSetting, err)
+	}
+	if len(granted) > 0 {
+		logger.Printf("super admins granted role owner on the ledger: %s", strings.Join(granted, ", "))
+	}
+	logger.Printf("super admins: %s", strings.Join(names, ", "))
+	return nil
 }

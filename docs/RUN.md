@@ -611,20 +611,32 @@ policy, changed like any other policy (above):
 # .satelle/satelle.toml
 [flow]
 open_limit = 50   # a positive integer; no [flow] table (or no key) is no limit
+open_days = 3     # optional: the limit follows 3 days of the factory's throughput
+over_limit_roles = ["owner", "operator"]   # the default
 ```
+
+The limit in force is the larger of `open_limit` and `open_days` times the
+stories done per day over the last 7 days (stories done, never cancelled,
+counted by their last advance, story done or story close in the window, and
+rounded up). Without `open_days` it is `open_limit`.
 
 The limit bounds the unstarted backlog: the stories not yet started, those in
 the inbox (unconfirmed included) and those queued at their workflow's start
 station. A story at a later station (running, approved, waiting for the
-train) is not counted. The limit applies to agent principals only: at or
-above it, an agent's `satelle story new FILE` raises the story unconfirmed
-into the inbox with the reason (`over_limit` on `story.new`), and only a
-person confirms it (`satelle story confirm ID`); below it, the story is
+train) is not counted, nor is a cancelled story, such as one raised to
+record work done outside the factory and cancelled with `--landed-at`. The
+limit applies to agent principals only: at or above it, an agent's `satelle
+story new FILE` raises the story unconfirmed into the inbox with the reason
+(`over_limit` on `story.new`), and only a principal holding a role
+`over_limit_roles` names confirms it (`satelle story confirm ID`), a person
+or an agent alike; a principal without one is refused with the role it lacks
+and the command a holder runs. Below it, the story is
 raised as with no limit. A person's story new, `satelle story new FILE
 --superseding ID` (ID an open story it replaces) and a story an open story
 names in its dependencies are raised as with no limit. `satelle status` (and
 `status --json`, under `flow`) shows the unstarted count against the limit
-and the stories waiting for a person (`awaiting_person`), oldest first. Story
+in force, how it was computed (`limit_in_force`) and the stories waiting for
+a role to confirm them (`awaiting_person`), oldest first. Story
 new no longer defers: `flow.deferred` files an earlier limit deferred are
 still listed while waiting. `satelle validate` refuses zero, a negative or a
 non-integer value at `flow.open_limit`. The kernel holds no default limit.

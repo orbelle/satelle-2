@@ -265,12 +265,14 @@ func (p Pending) pausedLine() string {
 // stories an agent raised over the limit that wait for a person, and the
 // story files an earlier limit deferred that are still waiting, oldest first.
 type Flow struct {
-	Open           int                      `json:"open"`
-	Limit          int                      `json:"limit,omitempty"`
-	AwaitingPerson []factory.AwaitingPerson `json:"awaiting_person"`
-	Deferred       []factory.DeferredStory  `json:"deferred"`
-	Window         string                   `json:"flake_window,omitempty"`
-	Flakes         []factory.FlakeCount     `json:"flakes,omitempty"`
+	Open           int                       `json:"open"`
+	Limit          int                       `json:"limit,omitempty"`
+	InForce        *factory.OpenLimitInForce `json:"limit_in_force,omitempty"`
+	OverLimitRoles []string                  `json:"over_limit_roles,omitempty"`
+	AwaitingPerson []factory.AwaitingPerson  `json:"awaiting_person"`
+	Deferred       []factory.DeferredStory   `json:"deferred"`
+	Window         string                    `json:"flake_window,omitempty"`
+	Flakes         []factory.FlakeCount      `json:"flakes,omitempty"`
 	factory.OpenWork
 	VelocityWindow string              `json:"window,omitempty"`
 	Velocity       *factory.Period     `json:"velocity,omitempty"`
@@ -288,11 +290,15 @@ func FlowOf(s *factory.State, now time.Time) *Flow {
 	velocity, velocityText := s.FlowWindow()
 	stale, staleText := s.StaleAgeLimit()
 	after, afterText := s.StaleAfterLimit()
-	limit, deferred, awaiting := s.OpenLimit(), s.DeferredStories(), s.AwaitingPersonStories()
+	inForce, deferred, awaiting := s.OpenLimitAt(now), s.DeferredStories(), s.AwaitingPersonStories()
+	limit := inForce.Limit
 	if limit <= 0 && len(deferred) == 0 && len(awaiting) == 0 && len(flakes) == 0 && velocity <= 0 && stale <= 0 && after <= 0 {
 		return nil
 	}
 	fl := &Flow{Open: s.UnstartedStories(), Limit: limit, AwaitingPerson: awaiting, Deferred: deferred, OpenWork: s.OpenWork(now)}
+	if limit > 0 {
+		fl.InForce, fl.OverLimitRoles = &inForce, s.OverLimitRoles()
+	}
 	if fl.Deferred == nil {
 		fl.Deferred = []factory.DeferredStory{}
 	}

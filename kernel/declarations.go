@@ -77,6 +77,24 @@ func (p Process) declarations() Diagnostics {
 		out = append(out, diagnostic(repoFile, "flow.open_limit", fmt.Sprintf("flow.open_limit must be a positive integer, not %d", *p.Flow.OpenLimit),
 			"the limit on open work is ambiguous", "set open_limit to a positive count of open stories, or remove the key for no limit"))
 	}
+	if p.Flow != nil && p.Flow.OpenDays != nil {
+		switch {
+		case *p.Flow.OpenDays <= 0:
+			out = append(out, diagnostic(repoFile, "flow.open_days", fmt.Sprintf("flow.open_days must be a positive integer, not %d", *p.Flow.OpenDays),
+				"the limit on open work cannot follow the factory's throughput", "set open_days to a positive count of days of throughput, or remove the key"))
+		case p.Flow.OpenLimit == nil:
+			out = append(out, diagnostic(repoFile, "flow.open_days", "flow.open_days needs flow.open_limit, the limit in force when the factory has finished nothing",
+				"with nothing done in the last 7 days the limit would be zero", "set open_limit to a positive count of open stories, or remove open_days"))
+		}
+	}
+	if p.Flow != nil {
+		for _, role := range p.Flow.OverLimitRoles {
+			if strings.TrimSpace(role) == "" {
+				out = append(out, diagnostic(repoFile, "flow.over_limit_roles", "flow.over_limit_roles names an empty role",
+					"nobody could be named to confirm a story raised over the open limit", "name roles such as owner and operator, or remove the key for those two"))
+			}
+		}
+	}
 	out = append(out, p.diagnoseFlow()...)
 	out = append(out, p.diagnoseKaizen()...)
 	if _, err := ParseWindow(p.Jidoka.Window); err != nil {

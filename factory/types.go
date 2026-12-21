@@ -81,6 +81,8 @@ type AppliedPolicy struct {
 	// open before story new by an agent is deferred. Zero (no key) is no
 	// limit; there is no default.
 	OpenLimit      int                    `json:",omitempty"`
+	OpenDays       int                    `json:",omitempty"`
+	OverLimitRoles []string               `json:",omitempty"`
 	FlowWindow     string                 `json:",omitempty"`
 	StaleAge       string                 `json:",omitempty"`
 	StaleAfter     string                 `json:",omitempty"`

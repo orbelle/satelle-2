@@ -138,14 +138,21 @@ The agent pool and launchers (agents.toml) and the driver (satelle.toml):
       flow.open_limit on zero, a negative or a non-integer value; no [flow] table or no key: no limit, there is no
       default). It bounds the unstarted backlog: the stories not yet started, those in the inbox (unconfirmed
       included) and those queued at their workflow's start station; a story at a later station (running, approved,
-      waiting for the train) is not counted. It applies to agent principals only: an agent's satelle story new at
-      or above the limit raises the story unconfirmed into the inbox with the reason (over_limit on story.new), and
-      only a person confirms it (satelle story confirm ID); below the limit it is raised as with no limit. A
-      person, story new --superseding ID (an open story it replaces) and a story an open story names in its
-      dependencies (## Depends on, or a "Depends on:" line, by path or file name) are raised as with no limit.
-      satelle status (and --json, flow) shows the unstarted count against the limit and the stories waiting for a
-      person (awaiting_person), oldest first. Story new no longer defers; flow.deferred files an earlier limit
-      deferred are still listed while waiting.
+      waiting for the train) is not counted, nor is a cancelled story (one raised to record work done outside the
+      factory and cancelled with --landed-at included). It applies to agent principals only: an agent's satelle
+      story new at or above the limit raises the story unconfirmed into the inbox with the reason (over_limit on
+      story.new), and only a principal holding a role over_limit_roles names confirms it (satelle story confirm
+      ID), a person or an agent alike; below the limit it is raised as with no limit. A person, story new
+      --superseding ID (an open story it replaces) and a story an open story names in its dependencies (## Depends
+      on, or a "Depends on:" line, by path or file name) are raised as with no limit. satelle status (and --json,
+      flow) shows the unstarted count against the limit in force, how it was computed (limit_in_force) and the
+      stories waiting for a role to confirm them (awaiting_person), oldest first. Story new no longer defers;
+      flow.deferred files an earlier limit deferred are still listed while waiting.
+    [flow] open_days = 3 (optional, a positive integer; needs open_limit): the limit in force is the larger of
+      open_limit and open_days times the stories done per day over the last 7 days (stories done, never
+      cancelled, counted by their last advance, story done or story close in the window; rounded up).
+    [flow] over_limit_roles = ["owner", "operator"] (the default): the roles whose holders confirm a story raised
+      over the limit.
     Dependencies: a confirmed story whose ## Depends on section (or "Depends on:" line) names a story by id, path or
       file name stays at its workflow's start station while that story is not done: the driver records a wait
       naming it, satelle status shows the story waiting and the stories it waits for (--json: waits_for), and the

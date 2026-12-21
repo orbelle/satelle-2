@@ -141,10 +141,7 @@ type backend interface {
 	saveAccount(a Account) (Account, error)
 	binding(account string) (Binding, bool, error)
 	bindings() ([]Binding, error)
-	// bindOwner adds b unless an owner is bound, b's account is bound or
-	// b's principal is bound to another account; atomically, so concurrent
-	// attempts bind at most one.
-	bindOwner(b Binding) (bool, error)
+	bind(b Binding) (bool, error)
 	putGrant(bucket, id string, g Grant) error
 	grant(bucket, id string) (Grant, bool, error)
 	grants(bucket string) ([]TokenRecord, error)
@@ -267,7 +264,14 @@ func (s *Store) BindOwner(account, principal string) (bool, error) {
 	if !validKey(account) || principal == "" {
 		return false, errors.New("binding needs an account and a principal")
 	}
-	return s.b.bindOwner(Binding{Account: account, Principal: principal, Owner: true, Created: s.now().UTC()})
+	return s.b.bind(Binding{Account: account, Principal: principal, Owner: true, Created: s.now().UTC()})
+}
+
+func (s *Store) BindSuperAdmin(account, principal string) (bool, error) {
+	if !validKey(account) || principal == "" {
+		return false, errors.New("binding needs an account and a principal")
+	}
+	return s.b.bind(Binding{Account: account, Principal: principal, Created: s.now().UTC()})
 }
 
 // IssueToken starts a grant of kind for an account with one opaque access
