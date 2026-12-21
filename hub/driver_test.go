@@ -140,7 +140,7 @@ func TestAC6DriverCommandsNeedRoleDriverTheCurrentEpochAndNoLeaseCredential(t *t
 	x := newDriverHub(t)
 	for _, c := range driverCommands() {
 		c.Item, c.Act = x.id, &Act{Station: "code", Cause: "x"}
-		if improvementOp(c.Op) {
+		if ImprovementOp(c.Op) {
 			c.DriverEpoch = 1 // it names one, or it is refused before its role is read
 		}
 		if code, _, err := x.send("a", c); code != 403 || !strings.Contains(err.Error(), "driver") {
@@ -150,7 +150,7 @@ func TestAC6DriverCommandsNeedRoleDriverTheCurrentEpochAndNoLeaseCredential(t *t
 			continue
 		}
 		c.Epoch = 7
-		if improvementOp(c.Op) {
+		if ImprovementOp(c.Op) {
 			// K2: not fenced on the item's epoch, so it names the driver's.
 			c.DriverEpoch = 0
 			if code, _, err := x.send("d", c); code != 409 || !strings.Contains(err.Error(), "names no driver epoch") {

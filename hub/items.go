@@ -121,7 +121,25 @@ func (c *Client) Item(ctx context.Context, id string, at uint64) (Reply, error) 
 	return c.call(ctx, "GET", ItemsPath+url.PathEscape(id)+"?at="+strconv.FormatUint(at, 10), nil, nil)
 }
 
-func (h Server) serveItem(ctx context.Context, s *factory.State, path, at string, rep *Reply) (int, string) {
+// OnlyEpoch asks GET /v1/items/ID for the item's ID and epoch alone: no
+// fields, events or blobs. A hub that predates it serves the whole item, which
+// carries the epoch too.
+const OnlyEpoch = "epoch"
+
+// ItemEpoch is id's epoch as the hub holds it, the fence a driver act on a
+// finished story names (a replica holds that story as a stub, without one).
+func (c *Client) ItemEpoch(ctx context.Context, id string, at uint64) (uint64, error) {
+	rep, err := c.call(ctx, "GET", ItemsPath+url.PathEscape(id)+"?at="+strconv.FormatUint(at, 10)+"&only="+OnlyEpoch, nil, nil)
+	if err != nil {
+		return 0, err
+	}
+	if rep.Item == nil || rep.Item.ID != id {
+		return 0, fmt.Errorf("the hub served no item %s", id)
+	}
+	return rep.Item.Epoch, nil
+}
+
+func (h Server) serveItem(ctx context.Context, s *factory.State, path, at, only string, rep *Reply) (int, string) {
 	id := strings.TrimPrefix(path, ItemsPath)
 	n, err := strconv.ParseUint(at, 10, 64)
 	if err != nil {
@@ -133,6 +151,10 @@ func (h Server) serveItem(ctx context.Context, s *factory.State, path, at string
 	it := s.Items[id]
 	if it == nil {
 		return 404, fmt.Sprintf("unknown item %q", id)
+	}
+	if only == OnlyEpoch {
+		rep.Item = &factory.Item{ID: it.ID, Kind: it.Kind, Epoch: it.Epoch}
+		return 200, ""
 	}
 	events := s.ItemEvents(id)
 	blobs, err := citedBlobs(ctx, h.Factory.BlobStore(), it, events)

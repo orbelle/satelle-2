@@ -50,7 +50,7 @@ func (d *Driver) improve(ctx context.Context, s *factory.State, pol *policy.Poli
 		busy := d.improving[id] || len(d.reviewing)+len(d.improving) >= limit || wait
 		capped, note := false, ""
 		if !busy && pending == nil {
-			capped, note = d.improveCappedLocked(s, id)
+			capped, note = d.improveCappedLocked(id)
 		}
 		if !busy && !capped {
 			d.improving[id] = true
@@ -99,29 +99,65 @@ type improvementWait struct{ cause, reason string }
 // maxImprovementBackoff caps the wait between two attempts at one record.
 const maxImprovementBackoff = 30 * time.Minute
 
-// improvementsPerDay caps the reviews of one story in 24 hours, counted from
-// the ledger's improvement waits and this host's own launches.
+// improvementsPerDay caps the review launches of one story in 24 hours on
+// this host. The launch times are kept in the driver's runtime directory
+// (kaizenLaunchesFile), so the cap holds across a restart.
 const improvementsPerDay = 3
+
+// kaizenLaunchesFile keeps this host's improvement review launch times per
+// story for the last day. driver.json is rewritten whole at each start, so
+// they are kept beside it.
+func (d *Driver) kaizenLaunchesFile() string {
+	return filepath.Join(d.runtime(), "kaizen-launches.json")
+}
+
+// improveRunsLocked loads the launch times once and drops those older than a
+// day; d.mu is held.
+func (d *Driver) improveRunsLocked(now time.Time) {
+	if d.improveRuns == nil {
+		d.improveRuns = map[string][]time.Time{}
+		var saved map[string][]time.Time
+		if data, err := os.ReadFile(d.kaizenLaunchesFile()); err == nil && json.Unmarshal(data, &saved) == nil {
+			d.improveRuns = saved
+		}
+	}
+	for id, runs := range d.improveRuns {
+		runs = slices.DeleteFunc(runs, func(at time.Time) bool { return now.Sub(at) >= 24*time.Hour })
+		if len(runs) == 0 {
+			delete(d.improveRuns, id)
+		} else {
+			d.improveRuns[id] = runs
+		}
+	}
+}
+
+// launchImprovement records a review launch of id and keeps it on disk.
+func (d *Driver) launchImprovement(id string) {
+	now := time.Now()
+	d.mu.Lock()
+	d.improveRunsLocked(now)
+	d.improveRuns[id] = append(d.improveRuns[id], now)
+	err := writeJSON(d.kaizenLaunchesFile(), d.improveRuns)
+	d.mu.Unlock()
+	if err != nil {
+		d.logf("%s: improvement review launch not kept: %v", id, err)
+	}
+}
 
 func (d *Driver) improveRetry() time.Duration { return cmp.Or(d.RetryWait, time.Minute) }
 
-// improveCappedLocked is whether id has had its reviews for the day, and a
-// line to log when it first is; d.mu is held.
-func (d *Driver) improveCappedLocked(s *factory.State, id string) (bool, string) {
-	now := time.Now()
-	runs := slices.DeleteFunc(d.improveRuns[id], func(at time.Time) bool { return now.Sub(at) >= 24*time.Hour })
-	if d.improveRuns == nil {
-		d.improveRuns = map[string][]time.Time{}
-	}
-	d.improveRuns[id] = runs
-	n := max(len(runs), s.ImprovementWaitsSince(id, d.Factory.Now().Add(-24*time.Hour)))
+// improveCappedLocked is whether id has had its review launches for the
+// day, and a line to log when it first is; d.mu is held.
+func (d *Driver) improveCappedLocked(id string) (bool, string) {
+	d.improveRunsLocked(time.Now())
+	n := len(d.improveRuns[id])
 	capped := n >= improvementsPerDay
 	if d.improveCapped == nil {
 		d.improveCapped = map[string]bool{}
 	}
 	note := ""
 	if capped && !d.improveCapped[id] {
-		note = fmt.Sprintf("%s: improvement review waits a day: %d reviews in 24 hours (at most %d)", id, n, improvementsPerDay)
+		note = fmt.Sprintf("%s: improvement review waits a day: %d review launches in 24 hours (at most %d)", id, n, improvementsPerDay)
 	}
 	d.improveCapped[id] = capped
 	return capped, note
@@ -197,8 +233,14 @@ func (d *Driver) tryImprovementRecord(id string, rec *improvementRecord) error {
 
 // refusedForGood is a refusal that retrying the same record will not change:
 // a fenced lease or a request the authority rejects (4xx other than a
-// timeout or a rate limit). A transport error or a busy hub is retried.
+// timeout or a rate limit). A transport error, a busy hub or a fenced driver
+// epoch is retried.
 func refusedForGood(err error) bool {
+	if factory.DriverFenced(err) {
+		// The driver lease changed mid-review: the next lease holder's
+		// record may be taken, so it is retried, not settled as a failure.
+		return false
+	}
 	if errors.Is(err, factory.ErrFenced) {
 		return true
 	}
@@ -264,12 +306,7 @@ func (d *Driver) improveOne(ctx context.Context, s *factory.State, pol *policy.P
 		d.improveWait(id, "runtime", err.Error())
 		return
 	}
-	d.mu.Lock()
-	if d.improveRuns == nil {
-		d.improveRuns = map[string][]time.Time{}
-	}
-	d.improveRuns[id] = append(d.improveRuns[id], time.Now())
-	d.mu.Unlock()
+	d.launchImprovement(id)
 	d.logf("%s: improvement review by %s", id, agent)
 	run := judge.Improvement{Policy: pol, Launcher: reviewLauncher{d: d, pol: pol}, Agent: agent, Story: id,
 		Skill: skill, Record: data, Dir: dir, Timeout: factory.DefaultGateTimeout}.Run(ctx)

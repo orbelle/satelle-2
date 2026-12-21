@@ -148,7 +148,8 @@ type Driver struct {
 	// improveRecords holds finished reviews whose record waits to be retried.
 	improveRecords map[string]*improvementRecord
 	// improveRuns are this host's improvement review launches per story in
-	// the last day, and improveCapped the stories at the daily cap.
+	// the last day (kept in kaizenLaunchesFile), and improveCapped the
+	// stories at the daily cap.
 	improveRuns   map[string][]time.Time
 	improveCapped map[string]bool
 	token         string

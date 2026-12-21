@@ -79,7 +79,8 @@ func TestARefusedImprovementRecordNeverRunsTheReviewAgain(t *testing.T) {
 	b := x.story(t, "record refused for good", "")
 	c := x.story(t, "unparsed reply, failure refused", "")
 	w := x.story(t, "quota wait refused for good", "")
-	for _, id := range []string{a, b, c, w} {
+	e := x.story(t, "driver lease changed mid-review", "")
+	for _, id := range []string{a, b, c, w, e} {
 		writeFile(t, filepath.Join(x.agentDir, "review-"+id), "approve")
 	}
 	writeFile(t, filepath.Join(x.agentDir, "kaizen-"+c), "garbage")
@@ -91,7 +92,9 @@ func TestARefusedImprovementRecordNeverRunsTheReviewAgain(t *testing.T) {
 	stale := func(id string) error {
 		return pool.RemoteError{StatusCode: 409, Message: "missing, expired or stale lease: " + id + " is at epoch 1, not 0"}
 	}
-	refusals := &refusingLedger{Ledger: p.d.Factory, findings: map[string][]error{a: {busy, busy}},
+	// F3: the driver lease changed mid-review; the next record is taken.
+	moved := pool.RemoteError{StatusCode: 409, Message: "missing, expired or stale lease (driver epoch fenced): the driver lease is at epoch 3, held by driver on host b, not at epoch 2"}
+	refusals := &refusingLedger{Ledger: p.d.Factory, findings: map[string][]error{a: {busy, busy}, e: {moved, moved}},
 		failures: map[string][]error{b: {stale(b)}, c: {stale(c), busy}}, waits: map[string][]error{}}
 	for range 50 {
 		refusals.findings[b] = append(refusals.findings[b], stale(b))
@@ -102,6 +105,7 @@ func TestARefusedImprovementRecordNeverRunsTheReviewAgain(t *testing.T) {
 	defer func() { cancel(); p.d.Wait() }()
 	settled := func(s *factory.State) bool {
 		return strings.Join(improvementEvents(s, a), " ") == "improvement.due improvement.finding" &&
+			strings.Join(improvementEvents(s, e), " ") == "improvement.due improvement.finding" &&
 			strings.Join(improvementEvents(s, b), " ") == "improvement.due improvement.failed" &&
 			strings.Join(improvementEvents(s, c), " ") == "improvement.due improvement.failed" &&
 			strings.Join(improvementEvents(s, w), " ") == "improvement.due improvement.failed"
@@ -113,7 +117,7 @@ func TestARefusedImprovementRecordNeverRunsTheReviewAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, id := range []string{a, b, c, w} {
+	for _, id := range []string{a, b, c, w, e} {
 		if n := kaizenRuns(t, x, id); n != 1 {
 			t.Fatalf("%s: the review ran %d times, not once\n%s", id, n, p.log.String())
 		}
@@ -142,8 +146,10 @@ func TestARefusedImprovementRecordNeverRunsTheReviewAgain(t *testing.T) {
 	}
 }
 
-// K5: a review that keeps waiting (the agent's quota) runs at most three
-// times a day, counted from the ledger's waits and the host's own launches.
+// K5, F2: a review that keeps waiting (the agent's quota) is launched at
+// most three times a day. The launches are counted, not the ledger's waits
+// (the same quota wait is written once), and kept on disk, so a restarted
+// driver does not launch it again.
 func TestAStoryIsReviewedAtMostThreeTimesADay(t *testing.T) {
 	t.Parallel()
 	x := driverRepo(t, false)
@@ -177,5 +183,24 @@ func TestAStoryIsReviewedAtMostThreeTimesADay(t *testing.T) {
 	}
 	if strings.Count(p.log.String(), q+": improvement review waits a day") != 1 {
 		t.Fatalf("the cap is logged more than once:\n%s", p.log.String())
+	}
+	if got := improvementEvents(s, q); strings.Count(strings.Join(got, " "), "improvement.wait") != 1 {
+		t.Fatalf("the quota wait is not written once: %v", got)
+	}
+	restarted := x.inProcess(t, nil)
+	restarted.d.Judge = nil
+	restarted.d.RetryWait = 50 * time.Millisecond
+	defer restarted.d.Wait()
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if err := restarted.d.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restarted.d.Wait()
+	if n := kaizenRuns(t, x, q); n != 3 {
+		t.Fatalf("a restarted driver launched the capped review again: %d launches\n%s", n, restarted.log.String())
+	}
+	if !strings.Contains(restarted.log.String(), q+": improvement review waits a day") {
+		t.Fatalf("the restarted driver does not hold the cap:\n%s", restarted.log.String())
 	}
 }
