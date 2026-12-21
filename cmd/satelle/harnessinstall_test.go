@@ -118,8 +118,6 @@ func (f *orchFactory) exists(rel string) bool {
 	return err == nil
 }
 
-func (f *orchFactory) orchestratorFile() string { return hook.OrchestratorPath(f.repo, f.rev) }
-
 func TestAC2InstallConfiguresOnlyTheRequiredHarnessesAndListsThoseNotBuiltYet(t *testing.T) {
 	f := newOrchFactory(t, claudeAgent+agyAgent+grokAgent+rosters)
 	f.cli("claude", fakeClaude)
@@ -129,8 +127,7 @@ func TestAC2InstallConfiguresOnlyTheRequiredHarnessesAndListsThoseNotBuiltYet(t 
 	if err != nil {
 		t.Fatalf("install: %v\n%s", err, out)
 	}
-	for _, want := range []string{"Registered claude hooks", "Orchestrator rules for agy: " + hook.OrchestratorPathFor(f.repo, f.rev, "agy"),
-		"Orchestrator rules for grok: " + hook.OrchestratorPathFor(f.repo, f.rev, "grok")} {
+	for _, want := range []string{"Registered claude hooks", "harness agy: Satelle writes no settings for it", "harness grok: Satelle writes no settings for it"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("install output lacks %q:\n%s", want, out)
 		}
@@ -220,7 +217,7 @@ func TestAC3InstallAndApplyRemoveByManifestWhatAHarnessNoLongerRequiredWasGiven(
 				if strings.Contains(out, "are stale") || strings.Contains(out, "install --harness claude") {
 					t.Fatalf("AC3: the apply reports an unrequired claude harness stale:\n%s", out)
 				}
-				if _, err := os.Stat(filepath.Join(hook.RuntimeHarnessDir(f.repo, f.rev), "claude-settings.json")); err == nil {
+				if _, err := os.Stat(filepath.Join(f.repo, ".satelle", "runtime", "harness", f.rev, "claude-settings.json")); err == nil {
 					t.Fatal("AC3: the apply wrote launch settings for an unrequired claude")
 				}
 			default:
@@ -255,30 +252,6 @@ func strsOf(v any) []string {
 	return out
 }
 
-func TestAC4InstallWritesTheOrchestratorFileAndPrintsTheCommandThatStartsIt(t *testing.T) {
-	f := newOrchFactory(t, claudeAgent)
-	f.cli("claude", fakeClaude)
-	out, err := f.install()
-	if err != nil {
-		t.Fatalf("install: %v\n%s", err, out)
-	}
-	if !f.exists(strings.TrimPrefix(f.orchestratorFile(), f.repo+"/")) {
-		t.Fatalf("no %s", f.orchestratorFile())
-	}
-	if !strings.Contains(out, "satelle orchestrate") || !strings.Contains(out, "claude --settings "+f.orchestratorFile()+" --permission-mode auto") {
-		t.Fatalf("install does not print the command that starts the orchestrator:\n%s", out)
-	}
-	f.reapply(claudeAgent, "[orchestrator]\nallow = ['Run `make report`.']\n")
-	var w bytes.Buffer
-	regenerateHarness(f.repo, &w)
-	if !strings.Contains(w.String(), "wrote the orchestrator settings "+f.orchestratorFile()) {
-		t.Fatalf("policy apply does not regenerate the orchestrator settings:\n%s", w.String())
-	}
-	if state, _ := hook.OrchestratorState(f.repo, f.policy()); state != hook.SettingsCurrent {
-		t.Fatalf("after apply the orchestrator file is %s", state)
-	}
-}
-
 func (f *orchFactory) policy() *policy.Policy {
 	f.t.Helper()
 	p, err := policy.Load(f.repo, f.rev)
@@ -302,112 +275,12 @@ func TestAC7InstallReportsAMissingOrWrongCLIWithItsInstallRouteAndStillWritesThe
 			t.Fatalf("install output lacks %q:\n%s", want, out)
 		}
 	}
-	if !f.exists(".claude/settings.json") || !f.exists(hook.ManifestFile) || !f.exists(strings.TrimPrefix(f.orchestratorFile(), f.repo+"/")) {
+	if !f.exists(".claude/settings.json") || !f.exists(hook.ManifestFile) {
 		t.Fatalf("install did not write the repository files:\n%s", out)
 	}
 	entries, _ := os.ReadDir(f.bin)
 	if len(entries) != 2 {
 		t.Fatalf("install changed the CLIs on PATH: %v", entries)
-	}
-}
-
-func TestAC8OrchestrateRunsClaudeWithTheOrchestratorSettingsInTheControlCheckout(t *testing.T) {
-	f := newOrchFactory(t, claudeAgent)
-	f.cli("claude", fakeClaude)
-	if out, err := f.install(); err != nil {
-		t.Fatalf("install: %v\n%s", err, out)
-	}
-	t.Setenv("SATELLE_ITEM", "sto_00000001")
-	cmd, err := orchestrator(f.repo, []string{"--", "--resume", "abc"}, io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("orchestrator: %v %s", err, out)
-	}
-	b, err := os.ReadFile(os.Getenv("FAKE_OUT"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := strings.Join([]string{"ARG --settings", "ARG " + f.orchestratorFile(), "ARG --permission-mode", "ARG auto", "ARG --resume", "ARG abc",
-		"ROLE=orchestrator", "REV=" + f.rev, "ITEM=", "PWD=" + f.repo, "SETTINGS=" + f.orchestratorFile()}, "\n") + "\n"
-	if string(b) != want {
-		t.Fatalf("claude saw:\n%s\nwant:\n%s", b, want)
-	}
-	for _, args := range [][]string{{"--harness", "claude"}, nil} {
-		if _, err := orchestrator(filepath.Join(f.repo, ".satelle"), args, io.Discard); err != nil {
-			t.Fatalf("orchestrator %v: %v", args, err)
-		}
-	}
-}
-
-func TestAC8OrchestrateRefusesWithoutAHarnessWhenClaudeIsNotRequired(t *testing.T) {
-	f := newOrchFactory(t, agyAgent+grokAgent+rosters)
-	if _, err := orchestrator(f.repo, nil, io.Discard); err == nil || !strings.Contains(err.Error(), "claude is not required") || !strings.Contains(err.Error(), "(agy, grok)") {
-		t.Fatalf("orchestrate with claude not required: %v", err)
-	}
-	f.reapply(agyAgent+grokAgent+rosters, "[orchestrator]\nharness = 'grok'\n")
-	if _, err := orchestrator(f.repo, nil, io.Discard); err == nil || !strings.Contains(err.Error(), "cli grok: grok not found on PATH") {
-		t.Fatalf("orchestrate defaults to [orchestrator] harness: %v", err)
-	}
-}
-
-func TestAC9OrchestrateRefusesBeforeLaunchingAnything(t *testing.T) {
-	f := newOrchFactory(t, claudeAgent+agyAgent)
-	f.cli("claude", fakeClaude)
-	f.cli("agy", fakeAgy)
-	refused := func(args []string, want ...string) {
-		t.Helper()
-		cmd, err := orchestrator(f.repo, args, io.Discard)
-		if err == nil || cmd != nil {
-			t.Fatalf("orchestrate %v was not refused", args)
-		}
-		for _, w := range want {
-			if !strings.Contains(err.Error(), w) {
-				t.Fatalf("orchestrate %v: %v; want %q", args, err, w)
-			}
-		}
-		if _, statErr := os.Stat(os.Getenv("FAKE_OUT")); statErr == nil {
-			t.Fatalf("orchestrate %v launched claude", args)
-		}
-	}
-	refused(nil, "orchestrator settings", "missing", "run satelle install")
-	if out, err := f.install(); err != nil {
-		t.Fatalf("install: %v\n%s", err, out)
-	}
-	refused([]string{"--harness", "pi"}, "harness pi is not required", "(required: agy, claude)")
-	if err := os.WriteFile(f.orchestratorFile(), []byte("{}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	refused(nil, "stale", "run satelle install")
-	if out, err := f.install(); err != nil {
-		t.Fatalf("install: %v\n%s", err, out)
-	}
-	if err := os.Remove(filepath.Join(f.bin, "claude")); err != nil {
-		t.Fatal(err)
-	}
-	claude, _ := kernel.LookupHarness("claude")
-	refused(nil, "claude not found on PATH", claude.Install)
-	f.cli("claude", "#!/bin/sh\necho 'grok 2.0.21'\n")
-	refused(nil, "which is not claude", claude.Install)
-	blank := testutil.TempDir(t)
-	if err := os.MkdirAll(filepath.Join(blank, ".satelle"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := orchestrator(blank, nil, io.Discard); err == nil || !strings.Contains(err.Error(), "no policy is applied") || !strings.Contains(err.Error(), "run satelle install") {
-		t.Fatalf("orchestrate without an applied policy: %v", err)
-	}
-}
-
-func TestAC10OrchestrateMarksTheSessionForTheHook(t *testing.T) {
-	t.Setenv(hook.RoleEnv, "")
-	if orchestratorSession().Active() {
-		t.Fatal("a session without SATELLE_ROLE is the orchestrator")
-	}
-	t.Setenv(hook.RoleEnv, hook.OrchestratorRole)
-	t.Setenv(hook.OrchestratorRevisionEnv, "abc123")
-	if s := orchestratorSession(); s.Harness != "claude" || s.Revision != "abc123" {
-		t.Fatalf("orchestrator session: %+v", s)
 	}
 }
 
@@ -438,8 +311,7 @@ func TestAC12DoctorReportsEachRequiredHarnessAndLeftoverConfiguration(t *testing
 		return out
 	}
 	out := doctor()
-	for _, want := range []string{"harnesses required: agy, claude, grok", "harness claude: configuration: orchestrator settings missing", "run satelle install",
-		"harness agy: configuration: orchestrator settings missing for " + short(f.rev), "harness claude: cli claude: claude at " + filepath.Join(f.bin, "claude") + " (2.1.348 (Claude Code))",
+	for _, want := range []string{"harnesses required: agy, claude, grok", "harness claude: cli claude: claude at " + filepath.Join(f.bin, "claude") + " (2.1.348 (Claude Code))",
 		"harness agy: cli agy: agy at", "harness grok: cli grok: grok not found on PATH; install grok:"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("doctor lacks %q:\n%s", want, out)
@@ -458,8 +330,8 @@ func TestAC12DoctorReportsEachRequiredHarnessAndLeftoverConfiguration(t *testing
 	if o, err := f.install(); err != nil {
 		t.Fatalf("install: %v\n%s", err, o)
 	}
-	if out := doctor(); !strings.Contains(out, "harness claude: configuration: orchestrator settings current for "+short(f.rev)) {
-		t.Fatalf("doctor after install:\n%s", out)
+	if out := doctor(); strings.Contains(out, "orchestrator settings") {
+		t.Fatalf("doctor after install reports orchestrator settings:\n%s", out)
 	}
 	f.reapply(agyAgent+grokAgent+rosters, "")
 	out = doctor()
@@ -468,37 +340,5 @@ func TestAC12DoctorReportsEachRequiredHarnessAndLeftoverConfiguration(t *testing
 	}
 	if strings.Count(out, "harness claude") != 1 || strings.Contains(out, "  claude:") || strings.Contains(out, "claude installed=") {
 		t.Fatalf("doctor says more than the leftover about a harness outside the set:\n%s", out)
-	}
-}
-
-const fakeClaudeCredentials = `#!/bin/sh
-case "$1" in --version) echo "2.1.348 (Claude Code)"; exit 0;; esac
-{ echo "TOKEN=${FLY_API_TOKEN-unset}"; echo "CONFIG=$FLY_CONFIG_DIR"; [ -d "$FLY_CONFIG_DIR" ] && echo DIR; for e in "$FLY_CONFIG_DIR"/* "$FLY_CONFIG_DIR"/.[!.]*; do [ -e "$e" ] && echo "ENTRY=$e"; done; } > "$FAKE_OUT"
-exit 0
-`
-
-func TestAC5OrchestrateStartsTheOrchestratorWithoutTheDeclaredCredentialsAndAnEmptyConfigDirectory(t *testing.T) {
-	f := newOrchFactory(t, claudeAgent)
-	f.reapply(claudeAgent, "[[members.engine.owns]]\nprogram = 'flyctl'\nenv = ['FLY_API_TOKEN']\nconfig = ['FLY_CONFIG_DIR']\n")
-	f.cli("claude", fakeClaudeCredentials)
-	if out, err := f.install(); err != nil {
-		t.Fatalf("install: %v\n%s", err, out)
-	}
-	t.Setenv("FLY_API_TOKEN", "secret")
-	t.Setenv("FLY_CONFIG_DIR", filepath.Join(testutil.TempDir(t), "fly"))
-	cmd, err := orchestrator(f.repo, nil, io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("orchestrator: %v %s", err, out)
-	}
-	b, err := os.ReadFile(os.Getenv("FAKE_OUT"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Fields(string(b))
-	if len(lines) != 3 || lines[0] != "TOKEN=unset" || !strings.HasPrefix(lines[1], "CONFIG="+filepath.Join(f.runtime, "orchestrator")+"/") || lines[2] != "DIR" {
-		t.Fatalf("AC5: the orchestrator saw:\n%s", b)
 	}
 }

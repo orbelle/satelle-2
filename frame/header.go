@@ -35,6 +35,9 @@ func (f Frame) Header() []Field {
 	if len(f.Hosts) > 0 {
 		out = append(out, Field{FieldHosts, strings.TrimPrefix(HostsLine(f.Hosts), "hosts: ")})
 	}
+	if len(f.Orchestrators) > 0 || f.Allocation != nil {
+		out = append(out, Field{FieldOrchestrators, OrchestratorsValue(f.Orchestrators, f.Allocation)})
+	}
 	if f.Flow != nil {
 		out = append(out, Field{FieldOpenWork, f.Flow.OpenValue()})
 	}

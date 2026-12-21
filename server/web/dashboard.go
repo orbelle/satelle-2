@@ -262,6 +262,21 @@ func workersOf(agent string, workers []factory.HostAgents) ([]WorkerAvailability
 	return out, Rollup{RollupYellow, ToneWaiting, fmt.Sprintf("yellow: available on %d of %d reporting workers; unavailable on %s", up, len(out), strings.Join(down, "; "))}
 }
 
+type OrchestratorRow struct {
+	Session, Host, AuthorisedBy, Until string
+}
+
+func OrchestratorsOf(os []frame.Orchestrator, a *frame.Allocation) []OrchestratorRow {
+	var rows []OrchestratorRow
+	for _, o := range os {
+		rows = append(rows, OrchestratorRow{Session: o.Principal, Host: o.Host, AuthorisedBy: o.AuthorisedBy(), Until: o.Until})
+	}
+	if a != nil && !slices.ContainsFunc(os, func(o frame.Orchestrator) bool { return o.Worker == a.Worker && o.Host == a.Host }) {
+		rows = append(rows, OrchestratorRow{Session: "allocated, not yet started", Host: a.Host, AuthorisedBy: "worker " + a.Worker + ", allocated by the hub", Until: "-"})
+	}
+	return rows
+}
+
 type WorkerRow struct {
 	Host, Version, Reported, Age, Sessions, Lease, Status, Why, Tone string
 }
@@ -458,6 +473,7 @@ type FactoryView struct {
 	AgentWorkers     bool
 	AgentSource      string
 	Workers          []WorkerRow
+	Orchestrators    []OrchestratorRow
 	Flow             []CategoryRow
 	Activity         Activity
 	Candidates       []CandidateRow
@@ -474,6 +490,7 @@ func FactoryOf(slug string, f frame.Frame, now time.Time) FactoryView {
 		Members: home + "/members", Stories: StoriesPath(slug), Built: f.At}
 	v.Agents, v.AgentSource = AgentsOf(f, now)
 	v.AgentWorkers = len(f.Workers) > 0
+	v.Orchestrators = OrchestratorsOf(f.Orchestrators, f.Allocation)
 	if f.Stopped != nil {
 		v.Stopped = f.Stopped.Line()
 	}
@@ -505,6 +522,15 @@ var factoryHome = page("factory", `<div class="dash">
 {{end}}</tbody>
 </table></div>
 {{else}}<p class="empty">No host has joined this hub and reported.</p>
+{{end}}</section>
+<section class="panel span-all" id="orchestrators"><h2>Orchestrators <span class="count">{{len .Orchestrators}}</span></h2>
+{{if .Orchestrators}}<div class="table-scroll"><table class="grid-table">
+<thead><tr><th>Session</th><th>Host</th><th>Authorised by</th><th class="num">Until</th></tr></thead>
+<tbody>
+{{range .Orchestrators}}<tr><td class="name">{{.Session}}</td><td class="name">{{.Host}}</td><td class="wrap">{{.AuthorisedBy}}</td><td class="name num">{{template "value" .Until}}</td></tr>
+{{end}}</tbody>
+</table></div>
+{{else}}<p class="empty">No orchestrator session is live and no worker holds the orchestrator role.</p>
 {{end}}</section>
 <section class="panel" id="agents"><h2>Agents <span class="count">{{len .Agents}}</span></h2>
 {{if .Agents}}<p class="meta">{{.AgentSource}}</p>

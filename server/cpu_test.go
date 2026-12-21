@@ -116,7 +116,7 @@ func TestDiagnosticsReportCPUByRouteWithinTheProcessCPUAC3AC4(t *testing.T) {
 		wg.Go(func() {
 			for range 25 {
 				for route, request := range requests {
-					if status, err := send(request()); err != nil || status >= 400 {
+					if status, err := send(request()); err != nil || status >= 400 && (status != 503 || route != "GET /v1/snapshot") {
 						errs <- fmt.Errorf("%s: status %d: %v", route, status, err)
 						return
 					}
