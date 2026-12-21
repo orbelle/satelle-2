@@ -156,16 +156,16 @@ type State struct {
 	upgraded bool
 	// clock and entropy are the factory's EventClock and Entropy for this
 	// transaction. Never stored.
-	clock       func() time.Time
-	entropy     io.Reader
-	obs         ObservationLog
-	reduced     *reduction
-	scanned     eventScan
-	history     *headHistory
-	supersedes  supersessionScan
-	vouch       *vouch
-	manifestIDs []string
-	marked      []string
+	clock      func() time.Time
+	entropy    io.Reader
+	obs        ObservationLog
+	reduced    *reduction
+	scanned    eventScan
+	history    *headHistory
+	supersedes supersessionScan
+	vouch      *vouch
+	tree       *sealTree
+	marked     []string
 
 	unknown unknownMembers
 

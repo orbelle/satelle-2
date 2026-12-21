@@ -143,7 +143,7 @@ func TestAC6DriverCommandsNeedRoleDriverTheCurrentEpochAndNoLeaseCredential(t *t
 		if code, _, err := x.send("a", c); code != 403 || !strings.Contains(err.Error(), "driver") {
 			t.Fatalf("%s by an agent without role driver: %d %v", c.Op, code, err)
 		}
-		if c.Op == OpApplyOverdue || c.Op == OpApplyDrop || c.Op == OpApplyPending || c.Op == OpApplyStalled || c.Op == OpApplyTip || c.Op == OpDriverUpdated || c.Op == OpCheckRun || c.Op == OpFactoryStopped || c.Op == OpFactorySpell || c.Op == OpRequestMoot {
+		if c.Op == OpApplyOverdue || c.Op == OpApplyDrop || c.Op == OpApplyPending || c.Op == OpApplyStalled || c.Op == OpApplyTip || c.Op == OpDriverUpdated || c.Op == OpDriverUpdateFailed || c.Op == OpHooksRepinned || c.Op == OpCheckRun || c.Op == OpFactoryStopped || c.Op == OpFactorySpell || c.Op == OpRequestMoot {
 			continue
 		}
 		c.Epoch = 7

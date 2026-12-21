@@ -4,9 +4,10 @@ One hosted writer serves many replicas. This repository (`orbelle/satelle-2`)
 defines the container images (the root `Dockerfile`, `satelle-hub.Dockerfile`
 and `satelle-server.Dockerfile`). satelle-2 builds and publishes the images:
 the release train runs its `scripts/release/` commands, which build the
-hosted server and site images, push each to `$RELEASE_REGISTRY` and record
-its digest. satelle-2-infra owns every change to Fly, deploying each
-image by digest, `fly.toml`, secrets and the first deploy, and
+hosted server and site images, save each as an OCI archive and record its
+sha256; satelle-2 pushes no image to any registry. satelle-2-infra owns every
+change to Fly: satelle-2-infra pushes each image to registry.fly.io and
+deploys it by digest, and owns `fly.toml`, secrets and the first deploy, and
 infrastructure (`satelle-2-infra` for the hosted apps, or your own host)
 owns runtime configuration, volumes, public addresses, TLS termination,
 backups and teardown. Tests run in the factory's stations, never on GitHub.
@@ -117,18 +118,20 @@ image. Tests run in the factory's stations, and GitHub runs no tests. The
 release-services train runs `scripts/release/` on a factory host for the
 landed commit (docs/RUN.md, Publish a release): `build.sh` builds
 `satelle-server.Dockerfile` and `satelle-site.Dockerfile` once each at the
-commit and pushes them as `$RELEASE_REGISTRY/satelle-2-server:<commit>` and
-`$RELEASE_REGISTRY/satelle-2-site:<commit>`, saves each as an OCI image
-layout archive and writes the release record `release.json`, which names the
-commit, the version `vX.Y.Z` and, per image, its kind (`server` or `site`),
-service URL, digest, archive and sha256: the record satelle-2-infra's
+commit as the local images `satelle-2-server:<commit>` and
+`satelle-2-site:<commit>`, pushes neither to any registry, saves each as an
+OCI image layout archive and writes the release record `release.json`, which
+names the commit, the version `vX.Y.Z` and, per image, its kind (`server` or
+`site`), app, service URL, archive and sha256, and no registry or registry
+digest: the record satelle-2-infra's
 `scripts/release-deploy.sh` reads, which
 `integration/release_record_contract_test.go` proves against a pinned copy;
 `tag.sh` pushes the tag `vVERSION`;
 and `verify.sh` checks each service's `/healthz` names the commit and the
 GitHub release carries every CLI asset. satelle-2 runs no `fly` or `flyctl`
 command, pushes nothing to `registry.fly.io` and never reads `FLY_API_TOKEN`:
-satelle-2-infra deploys each image by the digest the record names.
+satelle-2-infra pushes each image to registry.fly.io from its archive and
+deploys it by the digest that push reports.
 `integration/release_scripts_test.go` fails if a file of this repository
 runs fly or reads the Fly token. No GitHub workflow builds an image, pushes
 to a registry or deploys: `.github/workflows/cli-release.yml` builds only the
@@ -138,11 +141,12 @@ repository holds no `fly.toml` at its root.
 
 History note (retired, story sto_b1a7c305): `.github/workflows/image.yml` is
 removed. Its `deploy` job swapped the token-file hub image
-`ghcr.io/orbelle/satelle-hub` into the app named by the repository variable
+from GitHub's container registry into the app named by the repository variable
 `HUB_FLY_APP` in the `hub-production` GitHub environment, the retired
 satelle-hub trial; its `image` and `image-dev` jobs pushed
-`ghcr.io/orbelle/satelle-hub` and a GHCR image of the server under its retired
-name, which nothing consumed. Tags already pushed there stay but are no longer updated. Deleting
+the hub image and an image of the server under its retired name to GitHub's
+container registry, which nothing consumed. Tags already pushed there stay but
+are no longer updated; no satelle-2 image is published there. Deleting
 the `hub-production` environment and the `HUB_FLY_APP` variable is the
 owner's act.
 
@@ -318,16 +322,18 @@ volume satelle-server refuses to start unless both `SATELLE_SERVER_OWNER_EMAIL` 
   (also `scratch`, plus the builder's CA roots at
   `/etc/ssl/certs/ca-certificates.crt`, because satelle-server makes outbound
   HTTPS calls to the OpenID Connect provider: discovery, keys, code exchange)
-  by `scripts/release/build.sh` at each landed commit of main and pushed to
-  `$RELEASE_REGISTRY/satelle-2-server:<commit>`; satelle-2-infra deploys it
-  to `satelle-2-server` by the digest the release record names.
+  by `scripts/release/build.sh` at each landed commit of main as
+  `satelle-2-server:<commit>` and saved as the archive the release record
+  names; satelle-2-infra pushes each image to registry.fly.io and deploys it
+  to `satelle-2-server` by digest.
 - **Site image (public pages, SPEC 17.4.2):** `satelle-site`, built from
   `satelle-site.Dockerfile` (`scratch`, no CA roots: it makes no outbound
   call) by `scripts/build-satelle-site.sh`, stamped with the release version
   `MAJOR.MINOR.N` and the commit like the server, by
-  `scripts/release/build.sh` at each landed commit of main and pushed to
-  `$RELEASE_REGISTRY/satelle-2-site:<commit>`; satelle-2-infra deploys it to
-  `satelle-2-site` by the digest the release record names. It has no tag of its own. It runs as `10001:10001`
+  `scripts/release/build.sh` at each landed commit of main as
+  `satelle-2-site:<commit>` and saved as the archive the release record
+  names; satelle-2-infra pushes it to `registry.fly.io/satelle-2-site` and
+  deploys it to `satelle-2-site` by digest. It has no tag of its own. It runs as `10001:10001`
   with `ENTRYPOINT ["/satelle-site", "serve"]` and
   `CMD ["--addr", "0.0.0.0:8080"]`, answers `GET /healthz` with `200` and a
   JSON body naming its name, version, commit and machine (`FLY_MACHINE_ID`),

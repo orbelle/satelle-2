@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -43,9 +44,9 @@ func TestAC5GetObservationsReturnsTheReportTheHubHostComputes(t *testing.T) {
 	if code, rep := get("1"); code != 400 || rep.Observations != nil {
 		t.Fatalf("protocol 1: %d %+v", code, rep.Observations)
 	}
-	code, rep := get("2")
+	code, rep := get(strconv.Itoa(Protocol))
 	if code != 200 || rep.Observations == nil {
-		t.Fatalf("protocol 2: %d %s", code, rep.Error)
+		t.Fatalf("protocol %d: %d %s", Protocol, code, rep.Error)
 	}
 	s, err := f.Snapshot()
 	if err != nil {
