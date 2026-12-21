@@ -1,10 +1,12 @@
 name: Release
 run-name: Release ${{ inputs.commit || github.sha }}
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       commit:
-        description: "Commit of main to publish (default: the head of the dispatched ref)"
+        description: "Commit of main to deploy and publish (default: the head of the dispatched ref)"
         required: false
         default: ""
 
@@ -16,20 +18,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    permissions:
-      contents: write
-      packages: write
-      actions: read
-      pull-requests: read
+  deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    permissions:
+      contents: read
     env:
       COMMIT: ${{ inputs.commit || github.sha }}
-      SERVER_IMAGE: ghcr.io/orbelle/satelle-2-server
-      SITE_IMAGE: ghcr.io/orbelle/satelle-2-site
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
+      SERVER_APP: satelle-2-server
+      SITE_APP: satelle-2-site
+      SERVER_IMAGE: registry.fly.io/satelle-2-server
+      SITE_IMAGE: registry.fly.io/satelle-2-site
+      SERVER_URL: https://v2.satelle.dev
+      SITE_URL: https://satelle-2-site.fly.dev
     steps:
       - uses: actions/checkout@v6
         with:
@@ -37,55 +38,120 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Require a commit of main
-        id: main
+        run: |
+          set -eu
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$COMMIT" origin/main; then
+            echo "::error title=Require a commit of main::$COMMIT is not a commit of main, so nothing is deployed or published"
+            exit 1
+          fi
+      - name: Require FLY_API_TOKEN
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          set -eu
+          if [ -z "$FLY_API_TOKEN" ]; then
+            echo "::error title=Require FLY_API_TOKEN::the repository secret FLY_API_TOKEN is not set, so nothing is built, deployed or published"
+            exit 1
+          fi
+      - name: Build the server image
+        run: |
+          set -eu
+          docker build -f satelle-server.Dockerfile --build-arg COMMIT="$COMMIT" -t "$SERVER_IMAGE:$COMMIT" . ||
+            { echo "::error title=Build the server image::satelle-server.Dockerfile did not build at $COMMIT, so nothing is deployed or published"; exit 1; }
+      - name: Build the site image
+        run: |
+          set -eu
+          docker build -f satelle-site.Dockerfile --build-arg COMMIT="$COMMIT" -t "$SITE_IMAGE:$COMMIT" . ||
+            { echo "::error title=Build the site image::satelle-site.Dockerfile did not build at $COMMIT, so nothing is deployed or published"; exit 1; }
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
+      - name: Sign in to the Fly registry
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          set -eu
+          flyctl auth docker ||
+            { echo "::error title=Sign in to the Fly registry::registry.fly.io refused FLY_API_TOKEN, so nothing is deployed or published"; exit 1; }
+      - name: Push the server image
+        id: server
+        run: |
+          set -eu
+          docker push "$SERVER_IMAGE:$COMMIT" ||
+            { echo "::error title=Push the server image::$SERVER_IMAGE:$COMMIT was not pushed, so nothing is deployed or published"; exit 1; }
+          echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SERVER_IMAGE:$COMMIT")" >> "$GITHUB_OUTPUT"
+      - name: Push the site image
+        id: site
+        run: |
+          set -eu
+          docker push "$SITE_IMAGE:$COMMIT" ||
+            { echo "::error title=Push the site image::$SITE_IMAGE:$COMMIT was not pushed, so nothing is deployed or published"; exit 1; }
+          echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SITE_IMAGE:$COMMIT")" >> "$GITHUB_OUTPUT"
+      - name: Swap in the server image
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          REF: ${{ steps.server.outputs.ref }}
+        run: |
+          set -eu
+          flyctl deploy --app "$SERVER_APP" --image "$REF" ||
+            { echo "::error title=Swap in the server image::$REF was not deployed to $SERVER_APP, so the site is not deployed and nothing is published"; exit 1; }
+      - name: Swap in the site image
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          REF: ${{ steps.site.outputs.ref }}
+        run: |
+          set -eu
+          flyctl deploy --app "$SITE_APP" --image "$REF" ||
+            { echo "::error title=Swap in the site image::$REF was not deployed to $SITE_APP, so nothing is published"; exit 1; }
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Require each app's /healthz to name the commit
+        run: |
+          set -eu -o pipefail
+          want=$(go run ./cmd/dist -commands)
+          for app in "$SERVER_APP $SERVER_URL" "$SITE_APP $SITE_URL"; do
+            name=${app% *}
+            url=${app#* }
+            commit=none
+            for attempt in $(seq 1 30); do
+              commit=$(curl -fsS --max-time 10 "$url/healthz" | jq -r '.commit // "none"') || commit=unreachable
+              [ "$commit" = "$COMMIT" ] && break
+              sleep 10
+            done
+            if [ "$commit" != "$COMMIT" ]; then
+              echo "::error title=Require each app's /healthz to name the commit::$name ($url/healthz) names commit $commit, not $COMMIT, so nothing is published"
+              exit 1
+            fi
+            echo "$name ($url/healthz) names commit $COMMIT"
+          done
+          commands=$(curl -fsS --max-time 10 "$SERVER_URL/v1/hub" | jq -r '.commands // 0') || commands=unreachable
+          if [ "$commands" != "$want" ]; then
+            echo "::error title=Require each app's /healthz to name the commit::$SERVER_APP ($SERVER_URL/v1/hub) reports command set $commands, but the build at $COMMIT has command set $want, so nothing is published"
+            exit 1
+          fi
+
+  release:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      COMMIT: ${{ inputs.commit || github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a commit of main
         run: |
           set -eu
           git fetch --quiet --tags origin main
           if ! git merge-base --is-ancestor "$COMMIT" origin/main; then
-            echo "::error::$COMMIT is not a commit of main: dispatch the release for a landed commit of main"
+            echo "::error title=Require a commit of main::$COMMIT is not a commit of main, so nothing is published"
             exit 1
           fi
-          echo "commit=$(git rev-parse --verify "$COMMIT^{commit}")" >> "$GITHUB_OUTPUT"
-      - name: Find the pull request that merged the commit
-        id: pr
-        env:
-          FULL: ${{ steps.main.outputs.commit }}
-        run: |
-          set -eu -o pipefail
-          found=$(gh api "repos/$GH_REPO/commits/$FULL/pulls" --jq '[.[] | select(.merged_at != null and .base.ref == "main")] | first | select(.) | "\(.number) \(.head.sha)"')
-          if [ -z "$found" ]; then
-            echo "::error title=Find the pull request that merged the commit::no pull request to main merged $FULL, so no Release checks ran on it and nothing is published"
-            exit 1
-          fi
-          echo "number=${found%% *}" >> "$GITHUB_OUTPUT"
-          echo "head=${found##* }" >> "$GITHUB_OUTPUT"
-      - name: Require the pull request's checks to have run on the commit's tree
-        env:
-          FULL: ${{ steps.main.outputs.commit }}
-          PR: ${{ steps.pr.outputs.number }}
-          HEAD: ${{ steps.pr.outputs.head }}
-        run: |
-          set -eu
-          git fetch --quiet origin "refs/pull/$PR/head"
-          if ! git diff --quiet "$HEAD" "$FULL"; then
-            echo "::error title=Require the pull request's checks to have run on the commit's tree::pull request $PR's checks ran on $HEAD, whose tree is not $FULL's, so its images are not the commit's and nothing is published; bring the pull request up to date with main before it lands"
-            exit 1
-          fi
-      - name: Fetch the record of the pull request's passing Release checks
-        env:
-          PR: ${{ steps.pr.outputs.number }}
-          HEAD: ${{ steps.pr.outputs.head }}
-        run: |
-          set -eu -o pipefail
-          run=$(gh run list --workflow release-checks.yml --commit "$HEAD" --event pull_request --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          if [ -z "$run" ]; then
-            echo "::error title=Fetch the record of the pull request's passing Release checks::pull request $PR's Release checks did not run to success at $HEAD, so it pushed no images to promote and nothing is published"
-            exit 1
-          fi
-          gh run download "$run" -n release-record -D release-record ||
-            { echo "::error title=Fetch the record of the pull request's passing Release checks::run $run of pull request $PR's Release checks kept no release-record, so nothing is published"; exit 1; }
-          jq -e --arg head "$HEAD" '.built == $head' release-record/images.json > /dev/null ||
-            { echo "::error title=Fetch the record of the pull request's passing Release checks::run $run of pull request $PR's Release checks recorded images not built at $HEAD, so nothing is published"; exit 1; }
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -97,50 +163,19 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           (cd dist-release && sha256sum -c SHA256SUMS)
           ls -l dist-release
-      - name: Sign in to the image registry with the run's own token
-        run: |
-          set -eu
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin ||
-            { echo "::error title=Sign in to the image registry with the run's own token::ghcr.io refused the run's GITHUB_TOKEN, so nothing is published"; exit 1; }
-      - name: Promote the pull request's images to the version and the commit
-        id: images
-        env:
-          FULL: ${{ steps.main.outputs.commit }}
-          PR: ${{ steps.pr.outputs.number }}
-          HEAD: ${{ steps.pr.outputs.head }}
-          TAG: ${{ steps.build.outputs.tag }}
-        run: |
-          set -eu -o pipefail
-          for image in server site; do
-            case $image in server) repo=$SERVER_IMAGE ;; site) repo=$SITE_IMAGE ;; esac
-            built=$(jq -r --arg image "$image" '.[$image]' release-record/images.json)
-            docker buildx imagetools create -t "$repo:$TAG" -t "$repo:$FULL" "$repo:pr-$HEAD" ||
-              { echo "::error title=Promote the pull request's images to the version and the commit::$repo:pr-$HEAD, which pull request $PR's Release checks pushed, is missing or was not retagged, so nothing is published"; exit 1; }
-            digest=$(docker buildx imagetools inspect "$repo:$FULL" --format '{{json .Manifest}}' | jq -r .digest)
-            if [ "$repo@$digest" != "$built" ]; then
-              echo "::error title=Promote the pull request's images to the version and the commit::$repo:$FULL is $digest, not the $built pull request $PR's Release checks pushed, so nothing is published"
-              exit 1
-            fi
-            echo "$image=$built" >> "$GITHUB_OUTPUT"
-          done
-      - name: Tag and publish, not latest, and hand the deploy to satelle-2-infra
+      - name: Tag and publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.build.outputs.tag }}
-          SERVER: ${{ steps.images.outputs.server }}
-          SITE: ${{ steps.images.outputs.site }}
-          PR: ${{ steps.pr.outputs.number }}
-          HEAD: ${{ steps.pr.outputs.head }}
         run: |
           set -eu
-          cp release-record/server-load.json server-load.json
-          LOAD_NOTES=$(jq -r .notes server-load.json)
-          NIGHTLY=$(cat release-record/nightly.txt)
-          jq -n --arg tag "$TAG" --arg commit "$COMMIT" --arg server "$SERVER" --arg site "$SITE" --arg pr "$PR" --arg built "$HEAD" '{tag: $tag, commit: $commit, server: $server, site: $site, pull_request: $pr, built: $built}' > images.json
-          gh release create "$TAG" --target "$COMMIT" --latest=false --title "Satelle $TAG" --notes "Satelle 2 ${TAG#v}, commit $COMMIT.
-
-          Images, built and tested by pull request $PR's Release checks at $HEAD, the tree of $COMMIT, and promoted to $TAG and $COMMIT without a rebuild (images.json): server \`$SERVER\`, site \`$SITE\`. satelle-2-infra deploys them; this release becomes latest, and hosts update to it, only once satelle-2-infra reports the server at $COMMIT deployed and validated (the Latest workflow, latest.yml).
+          latest=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          mark=--latest
+          if [ -n "$latest" ] && [ "$(printf '%s\n%s\n' "$latest" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; then
+            mark=--latest=false
+          fi
+          gh release create "$TAG" --target "$COMMIT" "$mark" --title "Satelle $TAG" --notes "Satelle 2 ${TAG#v}, commit $COMMIT, deployed to satelle-2-server and satelle-2-site before this release was published.
 
           Install (Linux or macOS; verifies the download against SHA256SUMS; a Satelle 1.x \`satelle\` on PATH is left alone and this installs as \`satelle-2\` beside it):
 
@@ -148,9 +183,5 @@ jobs:
           curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/install.sh | sh
           \`\`\`
 
-          Update an installed release: \`satelle update\`. Pin this release: \`satelle update --to ${TAG#v}\` or \`curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/install.sh | SATELLE_VERSION=${TAG#v} sh\`
-
-          $LOAD_NOTES The full record is server-load.json.
-
-          $NIGHTLY" \
-            dist-release/* server-load.json images.json
+          Update an installed release: \`satelle update\`. Pin this release: \`satelle update --to ${TAG#v}\` or \`curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/install.sh | SATELLE_VERSION=${TAG#v} sh\`" \
+            dist-release/*
