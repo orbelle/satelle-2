@@ -114,22 +114,26 @@ and its rollout; satelle-2-infra owns `fly.toml`, secrets and the first
 deploy; Tests run in the factory's stations, and GitHub runs no tests. A
 push to main runs the `Release` workflow (`.github/workflows/release.yml`).
 Its `deploy` job builds `satelle-server.Dockerfile` and
-`satelle-site.Dockerfile` once each at the commit, pushes
-`registry.fly.io/satelle-2-server:<commit>` and
-`registry.fly.io/satelle-2-site:<commit>` with the repository secret
-`FLY_API_TOKEN`, and only once both pushes succeed swaps each in with
-`flyctl deploy --image` by digest, the server first. A swap passes no
-`--config` and no `--env`, the workflow runs no `flyctl secrets` command
-and this repository holds no `fly.toml`, so a swap keeps the config
-satelle-2-infra last applied; a swap needs the app's machines, which
-satelle-2-infra's first deploy makes. The job then waits for
-`https://v2.satelle.dev/healthz` and `https://satelle-2-site.fly.dev/healthz`
+`satelle-site.Dockerfile` once each at the commit and runs
+`scripts/release/deploy.sh` with the repository secret `FLY_API_TOKEN`.
+An app that does not exist in Fly or has no machines is skipped, as
+satelle-server v1's workflow skips one: nothing is pushed or swapped for
+it, and one line names it and satelle-2-infra's first deploy it waits for.
+For every other app it pushes `registry.fly.io/satelle-2-server:<commit>`
+and `registry.fly.io/satelle-2-site:<commit>`, and only once the pushes
+succeed swaps each in with `flyctl deploy --image` by digest, the server
+first. A swap passes no `--config` and no `--env`, the release runs no
+`flyctl secrets` command and this repository holds no `fly.toml`, so a
+swap keeps the config satelle-2-infra last applied; a swap needs the app's
+machines, which satelle-2-infra's first deploy makes. The job then runs
+`scripts/release/verify.sh`, which waits for each deployed app's `/healthz`
+(`https://v2.satelle.dev/healthz`, `https://satelle-2-site.fly.dev/healthz`)
 to name the commit and for `https://v2.satelle.dev/v1/hub` to report the
-command set of the build (`go run ./cmd/dist -commands`); a failed check
-names the app and publishes nothing. Only then does the `release` job
+command set of the build (`go run ./cmd/dist -commands`), and reports each
+skipped app; a failed check names the app and publishes nothing. Only then does the `release` job
 publish the release at the commit with the next version, marked latest
 unless a later version already is, so hosts update to a release only once
-its server and site serve it. `cmd/regression/workflow_test.go` holds the
+each deployed app serves it. `cmd/regression/workflow_test.go` holds the
 workflows to this: no test step, no `ghcr.io` name or `packages`
 permission, no `--config` or `--env` on flyctl, no `flyctl secrets` command
 and no `fly.toml` at the repository root.

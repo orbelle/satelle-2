@@ -72,63 +72,22 @@ jobs:
           set -eu
           flyctl auth docker ||
             { echo "::error title=Sign in to the Fly registry::registry.fly.io refused FLY_API_TOKEN, so nothing is deployed or published"; exit 1; }
-      - name: Push the server image
-        id: server
-        run: |
-          set -eu
-          docker push "$SERVER_IMAGE:$COMMIT" ||
-            { echo "::error title=Push the server image::$SERVER_IMAGE:$COMMIT was not pushed, so nothing is deployed or published"; exit 1; }
-          echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SERVER_IMAGE:$COMMIT")" >> "$GITHUB_OUTPUT"
-      - name: Push the site image
-        id: site
-        run: |
-          set -eu
-          docker push "$SITE_IMAGE:$COMMIT" ||
-            { echo "::error title=Push the site image::$SITE_IMAGE:$COMMIT was not pushed, so nothing is deployed or published"; exit 1; }
-          echo "ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$SITE_IMAGE:$COMMIT")" >> "$GITHUB_OUTPUT"
-      - name: Swap in the server image
+      - name: Push and swap in each provisioned app
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-          REF: ${{ steps.server.outputs.ref }}
         run: |
           set -eu
-          flyctl deploy --app "$SERVER_APP" --image "$REF" ||
-            { echo "::error title=Swap in the server image::$REF was not deployed to $SERVER_APP, so the site is not deployed and nothing is published"; exit 1; }
-      - name: Swap in the site image
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-          REF: ${{ steps.site.outputs.ref }}
-        run: |
-          set -eu
-          flyctl deploy --app "$SITE_APP" --image "$REF" ||
-            { echo "::error title=Swap in the site image::$REF was not deployed to $SITE_APP, so nothing is published"; exit 1; }
+          sh scripts/release/deploy.sh "$RUNNER_TEMP/deploy-record" "$SERVER_APP" "$SITE_APP" ||
+            { echo "::error title=Push and swap in each provisioned app::scripts/release/deploy.sh failed at $COMMIT, so nothing is published"; exit 1; }
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - name: Require each app's /healthz to name the commit
+      - name: Require each deployed app's /healthz to name the commit
         run: |
-          set -eu -o pipefail
+          set -eu
           want=$(go run ./cmd/dist -commands)
-          for app in "$SERVER_APP $SERVER_URL" "$SITE_APP $SITE_URL"; do
-            name=${app% *}
-            url=${app#* }
-            commit=none
-            for attempt in $(seq 1 30); do
-              commit=$(curl -fsS --max-time 10 "$url/healthz" | jq -r '.commit // "none"') || commit=unreachable
-              [ "$commit" = "$COMMIT" ] && break
-              sleep 10
-            done
-            if [ "$commit" != "$COMMIT" ]; then
-              echo "::error title=Require each app's /healthz to name the commit::$name ($url/healthz) names commit $commit, not $COMMIT, so nothing is published"
-              exit 1
-            fi
-            echo "$name ($url/healthz) names commit $COMMIT"
-          done
-          commands=$(curl -fsS --max-time 10 "$SERVER_URL/v1/hub" | jq -r '.commands // 0') || commands=unreachable
-          if [ "$commands" != "$want" ]; then
-            echo "::error title=Require each app's /healthz to name the commit::$SERVER_APP ($SERVER_URL/v1/hub) reports command set $commands, but the build at $COMMIT has command set $want, so nothing is published"
-            exit 1
-          fi
+          HUB_APP="$SERVER_APP" WANT_COMMANDS="$want" sh scripts/release/verify.sh "$RUNNER_TEMP/deploy-record" "$SERVER_APP=$SERVER_URL" "$SITE_APP=$SITE_URL" ||
+            { echo "::error title=Require each deployed app's /healthz to name the commit::scripts/release/verify.sh failed at $COMMIT, so nothing is published"; exit 1; }
 
   release:
     needs: deploy
@@ -175,7 +134,7 @@ jobs:
           if [ -n "$latest" ] && [ "$(printf '%s\n%s\n' "$latest" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; then
             mark=--latest=false
           fi
-          gh release create "$TAG" --target "$COMMIT" "$mark" --title "Satelle $TAG" --notes "Satelle 2 ${TAG#v}, commit $COMMIT, deployed to satelle-2-server and satelle-2-site before this release was published.
+          gh release create "$TAG" --target "$COMMIT" "$mark" --title "Satelle $TAG" --notes "Satelle 2 ${TAG#v}, commit $COMMIT, deployed to each provisioned app (satelle-2-server, satelle-2-site) before this release was published.
 
           Install (Linux or macOS; verifies the download against SHA256SUMS; a Satelle 1.x \`satelle\` on PATH is left alone and this installs as \`satelle-2\` beside it):
 

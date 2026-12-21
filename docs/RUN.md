@@ -93,19 +93,27 @@ for the run before it.
    of main and refuses to start without the repository secret
    `FLY_API_TOKEN`. It builds `satelle-server.Dockerfile` and
    `satelle-site.Dockerfile` once each at the commit, signs in to Fly's
-   registry (`flyctl auth docker`) and pushes
-   `registry.fly.io/satelle-2-server:<commit>` and
-   `registry.fly.io/satelle-2-site:<commit>`. A failed build or push fails
-   the run naming the step, and nothing is deployed or published.
-2. Only then it swaps each image in with `flyctl deploy --image` by digest
-   with no `--config`, the server (`satelle-2-server`) first and then the
-   site (`satelle-2-site`). With no `--config`, no `--env`, no `flyctl
-   secrets` and no `fly.toml` in this repository, a swap keeps each app's
-   config as satelle-2-infra last applied it.
-3. It waits for each app's `/healthz` (`https://v2.satelle.dev/healthz`,
-   then `https://satelle-2-site.fly.dev/healthz`) to name the commit and for
-   the server's `/v1/hub` to report the build's command set. A failed check
-   fails the run naming the app, and nothing is published.
+   registry (`flyctl auth docker`) and runs `scripts/release/deploy.sh`
+   over `satelle-2-server` then `satelle-2-site`. A failed build fails the
+   run naming the step, and nothing is deployed or published.
+2. `scripts/release/deploy.sh` first asks Fly for each app's machines
+   (`flyctl machines list`). An app that does not exist in Fly or has no
+   machines is skipped: nothing is pushed or swapped for it, and one line
+   names it and satelle-2-infra's first deploy it waits for, so an app
+   satelle-2-infra has not yet provisioned never blocks the others. Any
+   other answer from Fly fails the run before anything is pushed. It then
+   pushes `registry.fly.io/<app>:<commit>` for each provisioned app and
+   only then swaps each in with `flyctl deploy --image` by digest with no
+   `--config`, the server first. With no `--config`, no `--env`, no
+   `flyctl secrets` and no `fly.toml` in this repository, a swap keeps each
+   app's config as satelle-2-infra last applied it. It records each app as
+   deployed or skipped.
+3. `scripts/release/verify.sh` waits for each deployed app's `/healthz`
+   (`https://v2.satelle.dev/healthz`, then
+   `https://satelle-2-site.fly.dev/healthz`) to name the commit and for the
+   server's `/v1/hub` to report the build's command set, and reports each
+   skipped app without checking it. A failed check fails the run naming the
+   app, and nothing is published.
 4. The `release` job then runs `go run ./cmd/dist -release`, which computes
    the commit's version, the next `vMAJOR.MINOR.N` (see Version numbering),
    refuses a commit that is not on main's first-parent history and a tag of
