@@ -87,7 +87,7 @@ func (f *Factory) ReviseStory(actor string, st StoryFile, why string) (Result, e
 		if err := checkRevisedFollowUp(it, st.Tags); err != nil {
 			return err
 		}
-		if cycle := s.dependencyCycle(it.ID, itemNames(it), st.Fields()); cycle != nil {
+		if cycle := s.dependencyCycle(it.ID, itemNames(it), st.Fields(), st.Tags); cycle != nil {
 			return cycleError(it.ID, cycle)
 		}
 		for _, id := range slices.Sorted(maps.Keys(s.Items)) {

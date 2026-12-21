@@ -670,7 +670,7 @@ func (f *Factory) NewStory(actor string, st StoryFile) (Result, error) {
 		if it := s.Items[st.Superseding]; it != nil {
 			names = append(names, itemNames(it)...)
 		}
-		if cycle := s.dependencyCycle("", names, st.Fields()); cycle != nil {
+		if cycle := s.dependencyCycle("", names, st.Fields(), st.Tags); cycle != nil {
 			return cycleError(st.Source, cycle)
 		}
 		if err := s.checkOpenLimit(actor, &st); err != nil {
