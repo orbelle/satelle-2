@@ -54,6 +54,12 @@ func Generate(dir string, l Limits) (*Ledger, error) {
 		}
 		out.Stories = append(out.Stories, r.ID)
 	}
+	for k := range l.Pins {
+		key := fmt.Sprintf("load-%04d@stories/load.md:%d", k%max(1, l.Accepted), k%max(1, l.Accepted)+1)
+		if err := f.AcceptAdvisory(Owner, key, "accepted while the factory carries the load harness's advisories"); err != nil {
+			return nil, fmt.Errorf("pin %d: %w", k+1, err)
+		}
+	}
 	head, err := f.Head()
 	if err != nil {
 		return nil, err

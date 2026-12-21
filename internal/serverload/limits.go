@@ -7,6 +7,8 @@ type Limits struct {
 	Stories    int
 	StateBytes int
 	SeedBytes  int64
+	Accepted   int
+	Pins       int
 
 	CPUs   float64
 	Memory int64

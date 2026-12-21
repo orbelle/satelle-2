@@ -13,7 +13,8 @@ const baseline = "v2.2.220"
 func sixteenth() Limits {
 	l := Production
 	l.CPUs = 1.0 / 16
-	l.Events, l.Stories, l.StateBytes, l.SeedBytes = 6000, 200, 600<<10, 8<<20
+	l.Events, l.Stories, l.StateBytes, l.SeedBytes = 51_600, 854, 3<<20, 8<<20
+	l.Accepted, l.Pins = 200, 7_000
 	l.Run = 2 * time.Minute
 	l.Refused = 200
 	return l
@@ -21,7 +22,7 @@ func sixteenth() Limits {
 
 func TestAC4SteadyCPUUnderASixteenthIsAtMostHalfOfTheBaselinesAndARefusedBurstAddsNoSealTime(t *testing.T) {
 	was := sixteenth()
-	was.Fold, was.Refused = hub.FoldActive, 0
+	was.Fold, was.Refused = hub.FoldChanges, 0
 	old, logs, err := MeasureCPU(t.Context(), t.TempDir(), baseline, was)
 	if err != nil {
 		t.Fatalf("AC4: %s: %v\n%s", baseline, err, logs)
