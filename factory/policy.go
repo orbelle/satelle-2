@@ -844,3 +844,14 @@ func agentFamilies(proc kernel.Process) map[string]string {
 	}
 	return out
 }
+
+func (s *State) AwaitsApply(it *Item) (string, bool) {
+	if it == nil || !active(it) || it.Hold != nil || s.Policy == nil {
+		return "", false
+	}
+	flow, ok := s.Policy.Workflow(it.Workflow)
+	if !ok || flow.Stations[it.Station].Action != "apply" {
+		return "", false
+	}
+	return landedRevision(s, it.ID), true
+}

@@ -311,6 +311,7 @@ func TestAC6AC8DoctorListsEachHarnessLimitSizeAndHeadroom(t *testing.T) {
 	factorySize, memberSize := len(p.ConstitutionPrompt("")), len(p.ConstitutionPrompt("satelle-2"))
 	for _, want := range []string{
 		"claude: Satelle's lines then the constitution, at session start and after compaction; context limit 4000 bytes",
+		"orchestrator: its brief (role, scratch rule, allow, soft_deny, never-list) from the applied policy and the stories held or waiting from the ledger, after Satelle's lines, at session start and after compaction; above the limit the story list is cut first",
 		fmt.Sprintf("factory: composed constitution %d bytes, headroom %d bytes", factorySize, 4000-factorySize),
 		fmt.Sprintf("member satelle-2: composed constitution %d bytes, headroom %d bytes", memberSize, 4000-memberSize),
 		"member satelle-2-infra: composed constitution",

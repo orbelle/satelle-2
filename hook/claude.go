@@ -646,8 +646,9 @@ func (h *handler) context(full bool) string {
 		}
 		if z, ok := h.herdr(pol, state); ok {
 			b.WriteString(z.Brief(h.Getenv(ClaudeEnvFileEnv) != ""))
+			line("%s", ScratchAuthority)
 		} else if h.Orchestrator.Active() {
-			line("%s", h.Orchestrator.Context())
+			b.WriteString(h.orchestratorBrief(pol))
 		}
 		if bnd, err := h.boundary(); err == nil {
 			line("%s Host setup and work across factories belong to a session started outside every factory.", bnd.Containment().Line())
@@ -702,10 +703,57 @@ func (h *handler) context(full bool) string {
 		if pol.p != nil {
 			principles = kernel.KernelPrinciplesPrompt()
 		}
+		if h.orchestrating() {
+			b.WriteString(h.waiting(pol, state, b.Len()+len(principles)))
+		}
 		b.WriteString(h.constitution(pol, state, b.Len()+len(principles)))
 		b.WriteString(principles)
 	}
 	return b.String()
+}
+
+func (h *handler) orchestrating() bool {
+	return h.herdrSession.Principal != "" || h.Orchestrator.Active()
+}
+
+func (h *handler) orchestratorBrief(pol applied) string {
+	if pol.p == nil {
+		return h.Orchestrator.Context() + "\n"
+	}
+	text := OrchestratorBrief(pol.p, h.control(), h.Orchestrator.Harness)
+	if from := h.Orchestrator.Revision; from != "" && !sameRevision(from, pol.rev) {
+		text += fmt.Sprintf("\nThis session was started with the orchestrator settings of revision %s; the policy has since been applied at revision %s, whose role and rules are the ones above. The harness's own permission rules stay those of revision %s until the orchestrator is started again with satelle orchestrate.\n", short(from), short(pol.rev), short(from))
+	}
+	return text
+}
+
+func sameRevision(a, b string) bool {
+	return a != "" && b != "" && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a))
+}
+
+func (h *handler) waiting(pol applied, state *factory.State, used int) string {
+	if state == nil {
+		return ""
+	}
+	stories := WaitingStories(state)
+	limit, budget := 0, -1
+	if pol.p != nil {
+		limit = pol.p.Hooks["claude"].ContextLimitBytes
+	}
+	if limit > 0 {
+		budget = limit - used
+		if pol.err == nil && pol.p != nil {
+			if text := pol.p.ConstitutionPrompt(h.member(state)); text != "" {
+				budget -= 1 + len(text)
+			}
+		}
+	}
+	seq, _ := state.Head()
+	text, cut := WaitingSection(stories, fmt.Sprintf("event %d, %s", seq, h.stamp()), budget)
+	if cut > 0 {
+		h.gap(fmt.Sprintf("orchestrator story list cut: %d of %d stories not listed, above the claude context limit of %d bytes", cut, len(stories), limit))
+	}
+	return text
 }
 
 func readsCheckout(p *policy.Policy, it *factory.Item) bool {
