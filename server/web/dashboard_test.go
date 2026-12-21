@@ -310,19 +310,18 @@ func TestAC2TheDriverPanelWarnsWhenNoDriverReportsForFiveMinutes(t *testing.T) {
 	}
 }
 
-func TestAC3TheHeadAndReloadSitInASmallFooter(t *testing.T) {
+func TestAC4TheFooterStatesTheLedgerSequenceAndTimeItShows(t *testing.T) {
 	x := dashLedger(t)
-	v := FactoryOf("home", frame.Build(x.state, frame.Settings{Now: x.now}), x.now)
+	f := frame.Build(x.state, frame.Settings{Now: x.now})
+	v := FactoryOf("home", f, x.now)
 	body := renderFactory(t, v)
-	foot := regexp.MustCompile(`<p class="live-foot">Built at ledger sequence (\d+), head <code>([^<]+)</code>\. <a href="/f/home">Reload</a></p>\s*</div>\s*</main>`)
-	if m := foot.FindStringSubmatch(body); m == nil || m[1] != fmt.Sprint(v.Seq) || m[2] != v.Head {
-		t.Errorf("AC3: the head line and reload are not the page's footer:\n%s", body)
+	at := x.now.UTC().Format(time.RFC3339)
+	foot := regexp.MustCompile(`<p class="built-foot">Built at ledger sequence (\d+), head <code>([^<]+)</code>, at <time datetime="([^"]+)">([^<]+)</time>\. Reload the page to see later changes\.</p>\s*</div>\s*</main>`)
+	if m := foot.FindStringSubmatch(body); m == nil || m[1] != fmt.Sprint(f.Ledger.Seq) || m[2] != f.Ledger.Head || m[3] != at || m[4] != at {
+		t.Errorf("AC4: the footer does not state the sequence %d and time %s the page shows:\n%s", f.Ledger.Seq, at, body)
 	}
-	if strings.Count(body, "Reload") != 1 || strings.Count(body, v.Head) != 1 {
-		t.Errorf("AC3: the reload link or head shows outside the footer")
-	}
-	if !strings.Contains(body, `<main class="page" data-live="/f/home/head" data-seq="`+fmt.Sprint(v.Seq)+`">`) {
-		t.Errorf("AC3: the page does not carry its head poll")
+	if strings.Count(body, v.Head) != 1 {
+		t.Errorf("AC4: the head shows outside the footer")
 	}
 }
 
