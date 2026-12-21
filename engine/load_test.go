@@ -84,7 +84,7 @@ func TestLoadRefusesWhatItDoesNotKnow(t *testing.T) {
 	for _, c := range []struct{ file, old, new, want string }{
 		{"delivery.toml", "[steps.code]\n", "[steps.code]\ncolour = 1\n", "steps.code.colour"},
 		{"factory.toml", "at_once = 1", "at_least = 1", "queues.release.at_least"},
-		{"delivery.toml", "rounds = 3, to", "rounds = 3, sound = 1, to", "sound on line 14"},
+		{"delivery.toml", "rounds = 3, to", "rounds = 3, sound = 1, to", "sound on line 15"},
 		{"delivery.toml", `by = ["owner"`, `per = ["owner"`, "route.per"},
 		{"delivery.toml", `name = "delivery"`, "", "gives it no name"},
 		{"article.toml", `name = "article"`, `name = "delivery"`, "workflow delivery is already written in article.toml"},
