@@ -196,6 +196,20 @@ func TestAC1AnUnchangedReportWithinTheReportIntervalIsNotBufferedTwice(t *testin
 	if n := bytes.Count(b, []byte("\n")); n != 1 {
 		t.Fatalf("AC1: an unchanged report sent 5 times holds %d outbox entries, want 1", n)
 	}
+	pressed := func(avg, limit float64) factory.DriverClaim {
+		c := hostReport(1)
+		c.Admission = &factory.HostAdmission{Pressure: []factory.HostPressure{{Resource: "cpu", Avg60: avg, Limit: limit}}}
+		return c
+	}
+	for _, avg := range []float64{10, 20, 30, 40} {
+		check(t, d.ReportDriver("", pressed(avg, 80)))
+	}
+	check(t, d.ReportDriver("", pressed(50, 90)))
+	b, err = d.remote.outbox()
+	check(t, err)
+	if n := bytes.Count(b, []byte("\n")); n != 3 {
+		t.Fatalf("AC1: reports differing only in their pressure averages, then one changing a pressure limit, hold %d outbox entries, want 3", n)
+	}
 	if err := d.ReportDriver("", factory.DriverClaim{Host: "machine-a"}); err == nil {
 		t.Fatal("AC1: a report naming no max_parallel was buffered")
 	}

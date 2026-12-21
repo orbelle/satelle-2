@@ -160,6 +160,15 @@ func (r *DriverReport) sameAs(c DriverClaim) bool {
 		r.Pending == c.Pending && slices.Equal(r.Checking, c.Checking) && r.Version == c.Version && r.Commit == c.Commit && SameAgents(r.Agents, c.HostAgents) && maps.Equal(r.Programs, c.Programs)
 }
 
+func (c DriverClaim) SameReport(prev DriverClaim) bool {
+	if c.Host != prev.Host || c.Epoch != prev.Epoch || prev.MaxParallel == nil {
+		return false
+	}
+	r := &DriverReport{MaxParallel: *prev.MaxParallel, MaxReviewers: prev.MaxReviewers, Ready: prev.Ready, Admission: prev.Admission, Pending: prev.Pending,
+		Checking: prev.Checking, Version: prev.Version, Commit: prev.Commit, Agents: prev.HostAgents, Programs: prev.Programs}
+	return r.sameAs(c)
+}
+
 func SameAgents(a, b []ReportedAgent) bool {
 	return slices.EqualFunc(a, b, func(x, y ReportedAgent) bool {
 		return x.Agent == y.Agent && x.Availability == y.Availability && x.Until == y.Until && x.Cause == y.Cause &&
@@ -267,7 +276,8 @@ func (f *Factory) reportIn(s *State, actor string, c DriverClaim) error {
 		return err
 	}
 	limit := *c.MaxParallel
-	if prev := s.Drivers[c.Host]; c.Seq != 0 && prev != nil && c.Seq <= prev.Seq {
+	prev := s.reportOf(c.Host)
+	if c.Seq != 0 && prev != nil && c.Seq <= prev.Seq {
 		return nil
 	}
 	var admission *HostAdmission
@@ -276,9 +286,13 @@ func (f *Factory) reportIn(s *State, actor string, c DriverClaim) error {
 	}
 	r := &DriverReport{Host: c.Host, Holder: actor, Version: c.Version, Commit: c.Commit, MaxParallel: limit, MaxReviewers: c.MaxReviewers, Ready: c.Ready, Admission: admission,
 		Pending: c.Pending, Checking: slices.Clone(c.Checking), Pressure: c.Pressure, Agents: slices.Clone(c.HostAgents), Programs: maps.Clone(c.Programs), Seq: c.Seq, At: f.now().UnixMilli()}
-	if c.ReadsRows && s.Drivers[c.Host].sameAs(c) &&
-		s.renewInPlace(Expiry{Subject: HostReportSubject + c.Host, Until: r.At, Renewed: r.At, Host: r}) {
+	row := Expiry{Subject: HostReportSubject + c.Host, Until: r.At, Renewed: r.At, Host: r}
+	if c.ReadsRows && prev.sameAs(c) && s.renewInPlace(row) {
 		return nil
+	}
+	s.dropRenewal(row.Subject)
+	if _, held := s.expiries[row.Subject]; held {
+		s.renewInPlace(row)
 	}
 	if s.Drivers == nil {
 		s.Drivers = map[string]*DriverReport{}

@@ -124,3 +124,51 @@ func TestAC1AHostBatchKeepsItsObservationsWhenAReportIsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestAC1AC2AnUnchangedReportBeforeAChangedOneInTheSameMillisecondLeavesTheChangedOneAndASecondSendAppendsNothing(t *testing.T) {
+	f := batchFactory(t)
+	now := time.Now()
+	f.Clock = func() time.Time { return now }
+	reads := func(limit int, seq int64) BatchEntry {
+		r := batchReport(limit, seq)
+		r.ReadsRows = true
+		return BatchEntry{Report: r}
+	}
+	held := func(limit int, seq int64) {
+		t.Helper()
+		s, err := f.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := s.Drivers["machine-a"]; d == nil || d.MaxParallel != limit || d.Seq != seq {
+			t.Fatalf("AC1: the host's report reads %+v, want max_parallel %d and seq %d", d, limit, seq)
+		}
+	}
+	apply := func(entries ...BatchEntry) {
+		t.Helper()
+		if r, err := (Command{Op: OpHostBatch, Batch: entries}).Apply(*f, "driver"); err != nil || r.Warning != "" {
+			t.Fatalf("AC1: host.batch: %v %q", err, r.Warning)
+		}
+	}
+	apply(reads(1, 10))
+	want := []string{"report 1"}
+	batch := []BatchEntry{reads(1, 11), reads(2, 12)}
+	for range 2 {
+		apply(batch...)
+		want := append(want, "report 2")
+		if got := batchOps(t, f); !slices.Equal(got, want) {
+			t.Fatalf("AC1, AC2: the batch applied %q, want %q", got, want)
+		}
+		held(2, 12)
+	}
+	want = append(want, "report 2")
+	apply(reads(2, 13))
+	held(2, 13)
+	for range 2 {
+		apply(reads(3, 14))
+		if got, want := batchOps(t, f), append(want, "report 3"); !slices.Equal(got, want) {
+			t.Fatalf("AC1, AC2: the batch applied %q, want %q", got, want)
+		}
+		held(3, 14)
+	}
+}

@@ -102,7 +102,7 @@ func (r *remote) enqueue(cmd hub.Command) error {
 }
 
 type reportedClaim struct {
-	shape string
+	claim factory.DriverClaim
 	at    time.Time
 	seq   int64
 }
@@ -112,16 +112,18 @@ func (s *Store) bufferReport(c factory.DriverClaim) error {
 		return err
 	}
 	r := s.remote
-	shape := c
-	shape.Pressure, shape.Seq = nil, 0
-	b, err := json.Marshal(shape)
+	b, err := json.Marshal(c)
 	if err != nil {
+		return err
+	}
+	var sent factory.DriverClaim
+	if err := json.Unmarshal(b, &sent); err != nil {
 		return err
 	}
 	now := time.Now()
 	r.reported.Lock()
 	defer r.reported.Unlock()
-	if r.report.shape == string(b) && now.Sub(r.report.at) < factory.HostReportEvery {
+	if c.SameReport(r.report.claim) && now.Sub(r.report.at) < factory.HostReportEvery {
 		return nil
 	}
 	c.Seq = max(now.UnixNano(), r.report.seq+1)
@@ -130,7 +132,7 @@ func (s *Store) bufferReport(c factory.DriverClaim) error {
 	if err := r.enqueue(hub.Command{Op: factory.OpDriverReport, Driver: &c, Expected: s.Principal, Origin: origin}); err != nil {
 		return err
 	}
-	r.report = reportedClaim{shape: string(b), at: now, seq: c.Seq}
+	r.report = reportedClaim{claim: sent, at: now, seq: c.Seq}
 	return nil
 }
 
