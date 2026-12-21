@@ -33,6 +33,7 @@ This document is the only statement of how Satelle behaves. Where the code, help
 - Hooks control what an agent may do as it works. Gates decide whether its work moves on. Both read the same substrate.
 - The workflow is the authority. An agent does what its step names without asking a person, and the gates judge the result. A person is asked only for a decision the workflow gives to a person, and it goes to Needs You.
 - Installing Satelle for an agent program sets that program's own permissions from the applied workflows, so it does not stop to ask about a step they name. This holds for every session in the factory's repositories, whoever starts it, and changes when the applied workflows change. What the factory denies stays denied.
+- Work never waits at an agent program's own prompt. Satelle itself runs a step's commands and starts its agents and remotes; an agent is not asked to. If an agent program still refuses something the step needs, the session ends, the refusal is recorded with its reason, and the item is held and shown in Needs You. Other work carries on.
 
 ## Host
 
