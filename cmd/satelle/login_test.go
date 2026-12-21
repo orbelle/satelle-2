@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -368,5 +369,44 @@ func TestANewSignInReplacesTheHostsSignInAndRevokesItsGrant(t *testing.T) {
 	}
 	if !strings.Contains(out, "Replaced this host's sign-in as bob (person)") {
 		t.Errorf("output:\n%s", out)
+	}
+}
+
+func TestSignInsAtOnceLeaveOneGrant(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	srv, revoked := signInHub(t)
+	saveEntry(t, srv.URL)
+	const logins = 16
+	grants := []string{"refresh-1"}
+	errs := make(chan error, logins)
+	if _, err := stdout(t, func() error {
+		var wg sync.WaitGroup
+		for i := range logins {
+			id := strconv.Itoa(i)
+			grants = append(grants, "refresh-at-once-"+id)
+			c := hub.Credential{Resource: srv.URL + "/v1", Principal: "bob", Kind: hub.KindPerson, AccessToken: "access-at-once-" + id, RefreshToken: "refresh-at-once-" + id}
+			wg.Go(func() { errs <- replaceSignIn(t.Context(), c, srv.URL, "") })
+		}
+		wg.Wait()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := hub.LoadCredentials()
+	if err != nil || len(all) != 1 {
+		t.Fatalf("hubs.toml holds %+v %v, want one sign-in", all, err)
+	}
+	want := slices.DeleteFunc(grants, func(g string) bool { return g == all[0].RefreshToken })
+	got := revoked()
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("revoked %v, want every grant but the one held: %v", got, want)
 	}
 }

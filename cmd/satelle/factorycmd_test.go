@@ -213,6 +213,9 @@ func TestHubChecks(t *testing.T) {
 	if c := byStatus(joined.hubChecks(ctx))["device grant m1"]; c.Status != statusPass {
 		t.Fatalf("device grant held: %+v", c)
 	}
+	if c := byStatus(joined.hubChecks(ctx))["sign-in"]; c.Status != statusPass || !strings.Contains(c.Detail, "as m1") {
+		t.Fatalf("the host's one sign-in is not the principal that joined: %+v", c)
+	}
 	// A hub that does not answer fails, naming the URL and the error.
 	srv.Close()
 	if c := byStatus(joined.hubChecks(ctx))[srv.URL]; c.Status != statusFail || !strings.Contains(c.Detail, srv.URL) || !strings.Contains(c.Detail, "within 10s") {

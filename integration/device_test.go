@@ -150,6 +150,7 @@ func TestDeviceLoginCLIFromASignedOutBrowserAC2(t *testing.T) {
 		t.Fatalf("login as bob: %d %s%s", code, out, errOut)
 	}
 	bobB := d.deviceBrowser(signInBob)
+	replaced := credentials(t, config)
 
 	// AC1, AC3: --device --as worker in a control checkout; bob (owner)
 	// approves at <base>/device; the CLI prints the host label, the page
@@ -208,6 +209,13 @@ func TestDeviceLoginCLIFromASignedOutBrowserAC2(t *testing.T) {
 	}
 	if g, ok := entry(creds, "grok"); !ok || g.Kind != "device" || g.AccessToken == worker.AccessToken {
 		t.Errorf("AC3: grok's entry %+v", g)
+	}
+	for _, old := range append(replaced, worker) {
+		if hc, err := hub.NewClientCA(base, old.AccessToken, d.ca); err != nil {
+			t.Fatal(err)
+		} else if _, err := hc.Snapshot(t.Context()); err == nil || !strings.Contains(err.Error(), "401") {
+			t.Errorf("the replaced sign-in as %s still answers: %v", old.Principal, err)
+		}
 	}
 
 	// AC5: a denial ends the CLI with access_denied and stores nothing.

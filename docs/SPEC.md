@@ -6,6 +6,8 @@ Satelle runs factories. A factory is one repository that owns the substrate, and
 
 Satelle is the kernel. The ledger is the record. Satelle runs the workflows, tasks, gates and steps it is given; it contains none of its own.
 
+The workflow is all substrate. The kernel never decides what should happen to a story: it reads the workflow, does what it says and records it. If a factory must wait for a new binary to change how it works, the binary is wrong.
+
 A new install is a blank factory: it has no workflow, and the binary carries none, not even as an example. Every workflow, gate, skill, agent and rule is substrate: configuration the factory owns, which Satelle reads and enforces.
 
 This document is the only statement of how Satelle behaves. Where the code, help, a principle or a story disagrees with it, the work stops at one request to the owner.
@@ -33,7 +35,7 @@ This document is the only statement of how Satelle behaves. Where the code, help
 - Hooks control what an agent may do as it works. Gates decide whether its work moves on. Both read the same substrate.
 - The workflow is the authority. An agent does what its step names without asking a person, and the gates judge the result. A person is asked only for a decision the workflow gives to a person, and it goes to Needs You.
 - Installing Satelle for an agent program sets that program's own permissions from the applied workflows, so it does not stop to ask about a step they name. This holds for every session in the factory's repositories, whoever starts it, and changes when the applied workflows change. What the factory denies stays denied.
-- Work never waits at an agent program's own prompt. Satelle itself runs a step's commands and starts its agents and remotes; an agent is not asked to. If an agent program still refuses something the step needs, the session ends, the refusal is recorded with its reason, and the item is held and shown in Needs You. Other work carries on.
+- Work never waits at an agent program's own prompt. Satelle itself runs a step's commands and starts its agents and remotes; an agent is not asked to. If an agent program still refuses something the step needs, the session ends and the refusal is recorded with its reason. The item goes where its workflow sends it; if the workflow does not say, it stays at its step and is shown in Needs You with the reason. Other work carries on.
 
 ## Host
 
@@ -72,7 +74,7 @@ These apply once a factory has a hub.
 
 The web is where a person sees and runs a factory, across all its machines. It needs no program on the person's own machine. It has six places: Overview, Needs You, Stories, Releases, Machines and Factory.
 
-- Most acts are done there: raise, hold, return or cancel a story; answer a decision; start or pause a release; stop a machine taking work; invite a person; propose a change to the substrate. Setting up a machine is done at that machine.
+- Most acts are done there: raise a story; move it by any route its workflow gives a person, such as stop, resume or cancel; answer a decision; start or pause a release; stop a machine taking work; invite a person; propose a change to the substrate. Setting up a machine is done at that machine.
 - Each act is a record in the ledger, made as the person signed in. A machine then carries it out. The web never runs work itself.
 - Needs You is a place of its own, with its count shown everywhere: each decision only a person can make, with what is asked, why, and the choices. When there is none, it says so.
 - Overview is the factory at a glance: running or stopped and why; the load in each group of steps, as a bar; each release queue and what it carries; and each machine with its load, its running stories and its agents.
@@ -88,7 +90,7 @@ The terminal dashboard shows this machine only: its connections, its factories, 
 
 ## Culture
 
-Satelle is a production system for software. The quality is built in at each step, not inspected in at the end. This holds in every factory, whatever its workflows.
+Satelle is a production system for software. The quality is built in at each step, not inspected in at the end. A factory's workflows carry this culture; the kernel gives them the means and has no code for the rules.
 
 - Jidoka: the factory stops itself. When an agent's work goes wrong, only that story stops. The evidence is kept, and the gate or workflow that let it through is fixed. Other stories keep running.
 - Andon: a stop is visible at once, with its cause. A person is asked once, and only when needed.
@@ -103,18 +105,22 @@ Satelle is a production system for software. The quality is built in at each ste
 
 A workflow is substrate. The kernel holds no workflow, step or gate name, and works unchanged when they are replaced. What the kernel enforces for any workflow:
 
-- Only Satelle moves a story, and only when the step's gates have passed.
-- A story that fails a step goes back to the step the workflow names, with the evidence.
-- What is released is exactly what was tested and approved.
+- Only Satelle moves a story, only along a route the workflow has, and only when that route's gates have passed.
+- A story that fails a step goes to the step the workflow names, with the evidence.
+- A result counts only for the exact revision it judged, so a workflow can require that what it releases is exactly what was tested and approved.
 
 A workflow is built from these and nothing else:
 
 - A step, done by an agent, a command or a person.
 - A route between steps: where the work goes when it passes, and where it goes when it fails.
 - Gates on a route. Any route can have several, run together or in order, and all must pass. A gate is a script, a cold review by an agent that took no part in the work, a person's decision, or the answer of an outside process such as a pull request approval.
-- A queue: it collects the stories that reach a step, and starts a task that takes them on together. The task can send any one of them back. The factory chooses whether it starts by itself or when the orchestrator says so.
+- A queue: it collects the stories that reach a step, and starts a task that takes them on together. The task can send any one of them back. The factory chooses whether it starts by itself, or when the orchestrator or a person says so, and what becomes of its stories when it ends.
 
 Merging, landing, releasing, deploying and risk rules are commands and gates the factory writes. The kernel has no word for them.
+
+Stopping, resuming and cancelling a story are routes like any other. Whether a workflow has them, who may take them, which gates they pass and how many failures lead to one is the operator's design. The kernel has no such step, gate or number of its own.
+
+A workflow can change while stories run. When a story cannot finish because the process is at fault, the story is stopped, the workflow is fixed by a story of its own and applied, and the story is resumed under it. A story that was not stopped finishes under the workflow it is on.
 
 The two workflows below are the ones this factory runs. They are an example, not part of the kernel.
 
@@ -132,9 +138,9 @@ The two workflows below are the ones this factory runs. They are an example, not
 
 ## Stories
 
-- A story has one category, such as feature, bug or substrate. The factory lists the categories, and the category decides which workflows the story may follow.
+- A story has one category, such as feature, bug or substrate. The factory lists the categories, and its rules use the category to choose the workflow.
 - A story has tags. The factory's rules can use a tag to choose the workflow, or to add or skip a step or gate, such as a visual check for type:ui. A gate that is skipped is recorded with the rule that skipped it.
-- Tags also group stories, such as epic:NAME, and order them. A story tagged as depending on another waits until that one is done.
+- Tags also group stories, such as epic:NAME, and order them. The factory names the tag that makes one story wait for another, and the steps that end the wait.
 - The factory gives each step a display group and the load it treats as normal, busy or over. The factory page shows its flow from these.
 
 ## Tests

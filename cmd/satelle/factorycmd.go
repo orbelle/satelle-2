@@ -879,7 +879,7 @@ func (h *factoryHost) hubChecks(ctx context.Context) []hostCheck {
 	}
 	resource := hub.ResourceOf(url)
 	now := time.Now()
-	if cred, err := hub.SelectCredential(all, resource, h.principal); err != nil {
+	if cred, err := hub.SelectCredential(all, resource, ""); err != nil {
 		out = append(out, fail(c, "sign-in", err.Error(), "satelle login "+url))
 	} else if !cred.Expires.IsZero() && !now.Before(cred.Expires) {
 		out = append(out, fail(c, "sign-in", fmt.Sprintf("the sign-in to %s as %s expired", url, cred.Principal), "satelle login "+url))
