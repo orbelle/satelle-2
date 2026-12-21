@@ -57,8 +57,7 @@ type Station struct {
 	Category string  `json:",omitempty"`
 	Checks   []Check `toml:"-"`
 	// Tools is the v2.1 per-station tool grant, retired with its hook
-	// operation (appendix I: exact tool names per station are dropped). It is
-	// still decoded so a v2.1 ledger stays readable; nothing reads it.
+	// operation; nothing reads it.
 	Tools []string `json:",omitempty" toml:"-"`
 }
 

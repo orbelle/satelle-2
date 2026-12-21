@@ -449,19 +449,15 @@ func TestStartExampleSessionRuns(t *testing.T) {
 	}
 }
 
-// satelle and satelle help lead with the schema 3 commands and the topics.
 func TestHelpIsWrittenForAgents(t *testing.T) {
 	t.Parallel()
 	c := newCLI(t)
 	dir := testutil.TempDir(t)
 	out := c.expect(0, dir)
-	for _, want := range []string{"global flags go before the command", "satelle story new", "satelle policy apply REV", "v2.1 commands", "kaikaku"} {
+	for _, want := range []string{"global flags go before the command", "satelle story new", "satelle policy apply REV", "kaikaku"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("overview lacks %q: %s", want, out)
 		}
-	}
-	if strings.Index(out, "satelle init") > strings.Index(out, "v2.1 commands, kept") {
-		t.Fatal("v2.1 commands come first")
 	}
 	if regexp.MustCompile(`(?m)^\s+satelle status`).FindAllStringIndex(out, -1) == nil {
 		t.Fatal("status not listed")

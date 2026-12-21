@@ -150,7 +150,7 @@ func Verify(events []Event) error {
 }
 
 // Prefixes maps item kinds to ID prefixes. request is the kernel's own kind;
-// story, goal and candidate are the kinds the reference packs declare, known
+// story, goal and candidate are the kinds the first example workflows declared, known
 // here so that intake works before any policy is applied (SPEC 3.3).
 var Prefixes = map[string]string{"request": "req", "story": "sto", "goal": "gol", "candidate": "cnd"}
 

@@ -28,7 +28,7 @@ var (
 	shellAssign    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	ghValueFlags   = map[string]bool{"-R": true, "--repo": true, "-r": true, "--ref": true, "-f": true, "--raw-field": true, "-F": true, "--field": true}
 	cliValueFlags  = map[string]bool{"-dir": true, "--dir": true, "-root": true, "--root": true, "-actor": true, "--actor": true,
-		"-server": true, "--server": true, "-hub": true, "--hub": true, "-token-file": true, "--token-file": true}
+		"-hub": true, "--hub": true, "-token-file": true, "--token-file": true}
 )
 
 func workflowKey(name string) string {

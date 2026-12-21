@@ -331,10 +331,6 @@ read_only = true
 	}
 }
 
-// reconcileRepoJudged is reconcileRepo with the driver's built-in judge
-// runner (d.Judge nil): judge.Runner.Run reviews at approval through a
-// fake reviewer agent (approver, of another family than the performer
-// dev) that approves.
 func reconcileRepoJudged(t *testing.T) *rebaseFixture {
 	t.Helper()
 	reviewers := t.TempDir()
@@ -356,7 +352,8 @@ family = "xai"
 read_only = true
 launch = [%q, "{prompt}"]
 `, reviewer, reviewer)
-	x := rebaseRepoWith(t, reconcileWorkflowV1, map[string]string{".satelle/gates.toml": reconcileGates, ".satelle/agents.toml": agents},
+	x := rebaseRepoWith(t, reconcileWorkflowV1, map[string]string{".satelle/gates.toml": reconcileGates, ".satelle/agents.toml": agents,
+		".satelle/skills/approval.md": read(t, filepath.Join("testdata", "approval.md"))},
 		map[string]kernel.Principal{"approver": {Roles: []string{"reviewer"}}})
 	if x.d.Judge != nil {
 		t.Fatal("the fixture replaced the judge runner")

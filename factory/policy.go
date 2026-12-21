@@ -83,8 +83,8 @@ func (s *State) Prefix(kind string) string {
 	return ledger.Prefixes[kind]
 }
 
-// SubstrateWorkflow names a workflow with an apply station (the kaikaku
-// pack's), or "" for none. Once the applied policy has one, it is the only
+// SubstrateWorkflow names a workflow with an apply station (a kaikaku
+// workflow's), or "" for none. Once the applied policy has one, it is the only
 // writer of process changes.
 func SubstrateWorkflow(flows map[string]kernel.Flow) string {
 	for _, name := range slices.Sorted(maps.Keys(flows)) {

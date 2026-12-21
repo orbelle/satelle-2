@@ -87,7 +87,7 @@ func (p Process) diagnoseKaizen() Diagnostics {
 		bad("roster", fmt.Sprintf("undeclared roster %q", k.Roster), "the review has no agent to run it", "declare the roster in agents.toml or name a declared one")
 	}
 	if k.Repeat == nil {
-		bad("repeat", "kaizen.skill needs repeat", "a proposal can never pass the filter", "set repeat to how many done stories must show a signature (the pack ships 2)")
+		bad("repeat", "kaizen.skill needs repeat", "a proposal can never pass the filter", "set repeat to how many done stories must show a signature")
 	}
 	switch flow, ok := p.Workflows[k.Workflow]; {
 	case k.Workflow == "":

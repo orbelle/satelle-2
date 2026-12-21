@@ -7,7 +7,6 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -94,7 +93,7 @@ func TestProcessTextInAStringIsFound(t *testing.T) {
 
 func binaryFiles(t *testing.T, field string) []string {
 	t.Helper()
-	list := exec.Command("go", "list", "-deps", "-f", `{{$d := .Dir}}{{if .Module}}{{if .Module.Main}}{{range .`+field+`}}{{$d}}/{{.}}{{"\n"}}{{end}}{{end}}{{end}}`, "./cmd/...")
+	list := toolchainCommand("go", "list", "-deps", "-f", `{{$d := .Dir}}{{if .Module}}{{if .Module.Main}}{{range .`+field+`}}{{$d}}/{{.}}{{"\n"}}{{end}}{{end}}{{end}}`, "./cmd/...")
 	list.Dir = repoRoot(t)
 	out, err := list.Output()
 	if err != nil {

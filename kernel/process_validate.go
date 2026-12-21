@@ -479,7 +479,7 @@ func actionBuilder(string) string {
 }
 
 // Selection and extraction refer to the selected kind, not to the candidate
-// graph. A standalone pack may not include the supplying workflow yet: with
+// graph. A partial policy may not include the supplying workflow yet: with
 // no workflow of the selected kind declared, nothing is checked. Otherwise
 // select.workflow names the supplying workflow, which must be of the kind
 // and declare both the select station and the extract stations; left
@@ -653,7 +653,7 @@ func (p Process) processRoute(f Flow) bool {
 
 // policyValidate is the check that reads a candidate revision: the
 // policy-validate builtin, or a named command that runs satelle validate
-// (the kaikaku pack's "satelle validate --rev"). Advisories from that
+// (a substrate workflow's "satelle validate --rev"). Advisories from that
 // command are listed; errors fail it.
 func (p Process) policyValidate(g Gate) bool {
 	if g.Kind != "check" {
