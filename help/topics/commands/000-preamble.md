@@ -2,7 +2,7 @@ Every command, grouped; global flags go before the command.
 
     satelle [global flags] COMMAND [command flags]
     global flags: -dir PATH (explicit ledger directory), -root DIR (find the factory from DIR instead of the
-    working directory), -actor NAME (principal; default: the one mapped to your OS user), -server URL for v2.1.
+    working directory), -actor NAME (principal; default: the one mapped to your OS user).
     A command finds its factory from the control checkout, a story worktree, or a member checkout (or any
     directory under one) that a control checkout on this host lists in members.local.toml; status and tui
     then name the member after the factory. A checkout two control checkouts list is refused: name one with -root. --hub URL [--token-file PATH] reads a hub directly, for status

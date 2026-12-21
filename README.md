@@ -26,21 +26,16 @@ satelle status --json
 `init` creates `.satelle/satelle.toml` (name, mode observe, member self with
 the origin remote), `.satelle/.gitignore` and a schema 3 ledger under
 `.satelle/runtime/` that records a hub ID and you, the person running it, as
-principal owner (roles owner and operator). Track the ignore rules,
-`satelle.toml` and your `.satelle/factory.json` in Git. No workflow is
-generated. `story new` raises a story from a file with TOML front matter
+principal owner (roles owner and operator). Track the ignore rules and
+`satelle.toml` in Git. No workflow is generated: a factory writes its own
+under `.satelle/` and applies it (`satelle help start`). `story new` raises a story from a file with TOML front matter
 (SPEC appendix A.2) and prints its `sto_` ID; `status --json` prints the
 monitor frame. Every ledger event records actor, actor kind, session
 (`SATELLE_SESSION`) and host, and is hash-chained. A schema 2 ledger is still
-read and is upgraded to schema 3 at its first write. See [commissioning](docs/COMMISSION.md)
-for the configuration format and clone behaviour. Subdirectories use the same
-project up to the Git checkout boundary. For pooled work, point the CLI at
-the shared authority with `-server`; never sync ledgers.
-
-For a local agent project, `agent-hooks` prints opt-in Grok or Claude
-registrations. `check-agent` verifies the files and `bind-agent` ties a
-native session to a live lease. [Verify actual client interception](docs/COMMISSION.md#project-hooks-for-individual-file-tools)
-before dispatch. A blank installation alone controls no client.
+read and is upgraded to schema 3 at its first write. A ledger that `satelle
+init` did not make is refused. Subdirectories use the same project up to the
+Git checkout boundary. For pooled work, join a hub (`satelle help hub`);
+never sync ledgers.
 
 ## Start here
 
@@ -58,8 +53,8 @@ it as `satelle-2`), see [Install a release](docs/RUN.md#install-a-release):
 curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install.sh | sh
 ```
 
-`make build` and `make dist` produce only the CLI. The [self-hosted
-server](docs/SERVER.md) has independent build and packaging targets, and
+`make build` and `make dist` produce only the CLI. The server
+has independent build and packaging targets, and
 `make build-site` builds `satelle-site`, the public site (landing, product and
 docs pages; set `SATELLE_SITE_SERVER_URL` to the server's origin and run
 `satelle-site serve`).
@@ -87,50 +82,11 @@ bin/satelle -dir "$root/state" init
 bin/satelle -dir "$root/state" report
 ```
 
-Expect `{"Blank":true,"Sequence":0}`. No workflow, agent identity, role,
+Expect `{"Blank":true,"Sequence":1}`. No workflow, agent identity, role,
 repository or tool permission is installed. With `-dir`, `init` creates only Satelle's
 state and lock in the directory you chose. It does not touch agent settings,
-instruction files or Git hooks. See [commissioning and optional agent
-constraints](docs/COMMISSION.md) to supply your own workflows.
-
-## Optional delivery example
-
-To try the **disposable** [delivery pack](substrate/delivery/workflow.json)
-instead, continue from the blank state above. This explicit example command
-opts into sample principals, stories, proposals and shared delivery:
-
-```sh
-go build -o bin/labels ./examples/labels
-mkdir "$root/forge"
-bin/satelle -dir "$root/state" -forge "$root/forge" commission-example
-bin/satelle -dir "$root/state" -actor worker do <<'JSON'
-{"Op":"submit","ID":"en","Fields":{"intent":"English greeting","label":"Hello"}}
-JSON
-bin/satelle -dir "$root/state" -actor worker -adapter "$PWD/bin/labels" work
-bin/satelle -dir "$root/state" report
-```
-
-The story should now be at `code`. See [running a factory](docs/RUN.md)
-for the complete two-story example, pooled work and trusted adapter boundary.
-`integration/cli_test.go` exercises the complete path in fresh processes.
-
-## One authority, two workflows in the delivery example
-
-* The [kernel](kernel/) checks declared routes, obligations and underlying
-  authority. The [factory](factory/) provides configurable standard work.
-  A factory owns its declarations, not new grants.
-* Stories run in parallel. A proposal is the local forge's
-  PR equivalent. An independent, authorised reviewer approves evidence that
-  the workflow ran on that exact revision. This is not a code review or a release.
-* Shared delivery builds a distinct candidate, runs
-  integration and independently evaluates the original objective. A failed
-  candidate is contained. Proven causes return to coding; an interaction or
-  infrastructure problem is not assigned to an arbitrary story.
-* Operator requests distinguish a decision, an approval
-  and an action.
-* [The optional service](docs/SERVER.md) hosts the same authority for multiple
-  machines. Stories, goals, claims, evidence, approvals and reports are not
-  asynchronously replicated. A disconnected worker cannot commit progress.
+instruction files or Git hooks. `satelle help workflows` says how to write
+your own workflows.
 
 ## Local checks
 
@@ -195,8 +151,10 @@ an environment built from nothing, with `HOME`, the XDG directories, `TMPDIR` an
 `GOTMPDIR` under the test's root, plus the variables the test names. The host's
 environment never reaches it, and a test fails any use of `os.Environ` there;
 Go toolchain commands take `toolchainEnv`, the host's Go variables only.
-Each [original release outcome](docs/GOALS.md) has a top-level test in
-`acceptance/`. Use real product interfaces with local fixtures
+Each [original release outcome](docs/GOALS.md) needs a top-level test in
+`acceptance/`. Only G02 has one: the others ran on the first workflow engine,
+which is gone, and `check-goals` reports them missing until the current
+engine has its own. Use real product interfaces with local fixtures
 at external boundaries. No manual pass file, skipped scenarios or stubs.
 
 The release check runs fresh Go tests and checks the results against the

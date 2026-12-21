@@ -30,9 +30,8 @@ or a user tools directory on Windows. From a trusted source checkout,
 directory. Do not overwrite an existing 1.x installation during evaluation.
 
 Run `satelle init` at a new repository or factory root. Commit the generated
-`.satelle/.gitignore` and your own `.satelle/factory.json`, not the local
-`.satelle/runtime/` ledger or executable. See `docs/COMMISSION.md` in the
-source for commissioning and using a shared authority from a clone.
+`.satelle/.gitignore` and `.satelle/satelle.toml`, not the local
+`.satelle/runtime/` ledger or executable.
 
 ## Try a blank installation
 
@@ -57,32 +56,21 @@ $state = Join-Path $root 'state'
 .\satelle.exe -dir $state report
 ```
 
-Expect `{"Blank":true,"Sequence":0}`. Only if a host requires it, `install-hook`
-creates a native copy named `pre-action` (`pre-action.exe` on Windows) inside
-the state directory. It never registers itself. The trusted host sets
-`SATELLE_ACTOR` and supplies a single JSON event on stdin. No Bash or
-PowerShell runtime is needed for the hook. When updating, retire the old
-hook copy while workers are stopped and install the matching new one.
-See `docs/COMMISSION.md` in the source for workflow and authority examples.
+Expect `{"Blank":true,"Sequence":1}`.
 
 ## Storage and interoperability
 
-Keep the authority and forge on a single local filesystem supporting hard
+Keep the authority on a single local filesystem supporting hard
 links, locking and same-directory replacement, such as ext4, APFS or NTFS.
 Use private host directories and user-only ACLs on Windows. Do not share
 the ledger over a network drive or synchronise live copies. Other machines
-use the server API over HTTPS, regardless of OS. Only the authority host
-needs to understand its absolute forge and test-runner paths.
+use the server API over HTTPS, regardless of OS.
 
 Unix writers use `flock` and directory sync. Windows writers use `LockFileEx`,
 flushed temporary files and same-directory replacement (write-through where
 available). Windows has no equivalent directory sync for link or removal
-metadata. Keep matched offline backups. Forge paths must be real absolute
-directories, not symlink aliases. Use canonical paths on macOS. In JSON use
-escaped backslashes for native Windows paths, e.g. `C:\\Factory\\forge`.
-Revision and archive paths use `/` on all platforms. Avoid case-only aliases
-and platform-reserved names. Specify native executable paths, including
-`.exe`, for station adapters and test runners.
+metadata. Keep offline backups. Revision paths use `/` on all platforms.
+Avoid case-only aliases and platform-reserved names.
 
 ## Checking agents: `satelle doctor --agents [--live]`
 
@@ -123,7 +111,7 @@ go run ./cmd/dist
 
 The last command (`make dist`) cross-builds all six CLI ZIPs in `dist/`,
 verifies the command, OS, architecture and disabled cgo in each binary's Go
-metadata, and writes `dist/SHA256SUMS`. For self-hosting, see `docs/SERVER.md`
+metadata, and writes `dist/SHA256SUMS`. For self-hosting, see `docs/HOSTING.md`
 in the source. Neither build uploads or publishes anything. The platform
 workflow runs tests on Linux only until the Linux version is settled; macOS and Windows return in a later platform story. The test account
 must be able to create disposable symlinks; these checks are not skipped.
