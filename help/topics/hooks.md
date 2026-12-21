@@ -96,6 +96,18 @@ the record names why it was withheld and the blob is empty. A log over the blob 
 the record names the bytes dropped from its head. The next session of the story reads the last one only through the
 log tail the kernel puts in its context.
 
+ORCHESTRATOR SCRATCH. An orchestrator session (satelle orchestrate, or a herdr orchestrator) gets its own scratch
+directory at SessionStart, .satelle/runtime/sessions/orchestrator-SESSION/, keyed by the harness session id; the
+boundary names it as its scratch and the session's context names its path. A compacted or resumed session keeps the
+same directory and its files. It is the only place under .satelle/runtime the session writes: a file-tool write
+anywhere else under the runtime is refused in every mode, observe included (rule outside-scratch), naming the scratch
+path. A read under another session's directory in .satelle/runtime/sessions is checked with rule outside-session as
+for a story session. After each shell call the tripwire compares the entries under .satelle/runtime, the kernel's
+stores and session directories aside, and records a new entry outside the scratch against the session (rule
+outside-scratch); it holds nothing. Once the session's SessionEnd has run, or its record has been silent for six
+hours, the driver's sweep ends every process started from a script in the directory (named by path, or run from it
+as the working directory, with their children) and removes it.
+
 A later story that configures an OS sandbox must first show, under the real sandbox and with no stub, that a session
 can still finish its story: satelle push reaches the factory's own remotes (network and Git key), the placeholder
 entries the sandbox puts in the tree (.bashrc, .gitconfig, .mcp.json and others) do not make satelle done refuse it,

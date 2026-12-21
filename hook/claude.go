@@ -259,6 +259,8 @@ type handler struct {
 	b            Bound
 	herdrDone    bool
 	herdrSession Herdr
+	scratchDone  bool
+	scratchDir   string
 }
 
 func output(event, context string) ([]byte, error) {
@@ -579,6 +581,9 @@ func (h *handler) sessionStart() ([]byte, error) {
 		return nil, err
 	}
 	h.sweep()
+	if _, err := h.makeScratch(); err != nil {
+		h.gap("the orchestrator scratch directory was not made: " + oneLine(err))
+	}
 	text := h.context(true)
 	if err := h.exportWithheld(h.policy()); err != nil {
 		h.gap("the withheld credentials were not exported: " + oneLine(err))
@@ -650,6 +655,9 @@ func (h *handler) context(full bool) string {
 		} else if h.Orchestrator.Active() {
 			b.WriteString(h.orchestratorBrief(pol))
 		}
+		if dir := h.scratch(); dir != "" {
+			line("%s", ScratchLine(dir))
+		}
 		if bnd, err := h.boundary(); err == nil {
 			line("%s Host setup and work across factories belong to a session started outside every factory.", bnd.Containment().Line())
 		}
@@ -710,10 +718,6 @@ func (h *handler) context(full bool) string {
 		b.WriteString(principles)
 	}
 	return b.String()
-}
-
-func (h *handler) orchestrating() bool {
-	return h.herdrSession.Principal != "" || h.Orchestrator.Active()
 }
 
 func (h *handler) orchestratorBrief(pol applied) string {
@@ -902,9 +906,15 @@ func (h *handler) preToolUse() ([]byte, error) {
 		if err := h.recordListing(); err != nil {
 			return nil, err
 		}
+		if err := h.recordRuntimeListing(); err != nil {
+			return nil, err
+		}
 		return h.herdrAllow()
 	}
 	if readTools[h.in.ToolName] {
+		if out, handled, err := h.readOtherSession(); handled || err != nil {
+			return out, err
+		}
 		return h.readOutsideSession()
 	}
 	if !fileWriteTools[h.in.ToolName] {
@@ -915,6 +925,9 @@ func (h *handler) preToolUse() ([]byte, error) {
 		return nil, err
 	}
 	if out, refused, err := h.outsideBoundary(firstNonEmpty(ti.FilePath, ti.NotebookPath)); refused || err != nil {
+		return out, err
+	}
+	if out, handled, err := h.outsideScratch(firstNonEmpty(ti.FilePath, ti.NotebookPath)); handled || err != nil {
 		return out, err
 	}
 	if h.Member != "" {
