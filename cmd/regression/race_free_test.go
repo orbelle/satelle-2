@@ -181,8 +181,8 @@ func TestAC2TheNightlyRunsVetAndTheWholeSuiteWithTheIntegrationPackageOnceWithou
 }
 
 func TestAC3TheReleaseGoesOnAfterAPassingNightlyAndIsRefusedAfterAFailedOne(t *testing.T) {
-	wf := workflow(t, "release.yml")
-	requireAll(t, "AC3", "release.yml", wf, `go run ./cmd/regression nightly | tee -a "$GITHUB_OUTPUT"`, "needs: nightly", "needs: [nightly, test, load]")
+	wf := workflow(t, "release-checks.yml")
+	requireAll(t, "AC3", "release-checks.yml", wf, `go run ./cmd/regression nightly | tee -a "$GITHUB_OUTPUT"`, "needs: nightly", "needs: [nightly, test, load]")
 	newGH(t, `[]`, `{"workflow_runs":[{"id":11,"head_sha":"good","display_title":"Regression on good","conclusion":"success","html_url":"https://example.com/run/11"}]}`)
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"nightly"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "result=success\n") {

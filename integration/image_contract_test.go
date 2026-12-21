@@ -147,16 +147,22 @@ func TestNoImageWorkflow(t *testing.T) {
 				t.Errorf("AC1/AC4: .github/workflows/%s contains %q", e.Name(), banned)
 			}
 		}
-		if e.Name() == "release.yml" {
-			start, end := strings.Index(wf, "\n  images:\n"), strings.Index(wf, "\n  release:\n")
-			if start < 0 || end < start {
-				t.Fatal("release.yml has no images job before its release job")
+		switch e.Name() {
+		case "release-checks.yml":
+			start := strings.Index(wf, "\n  images:\n")
+			if start < 0 {
+				t.Fatal("release-checks.yml has no images job")
 			}
-			wf = wf[:start] + wf[end:]
+			wf = wf[:start]
+		case "release.yml":
+			if strings.Contains(wf, "docker push") || strings.Contains(wf, "docker build ") {
+				t.Error("AC2 (sto_9779f742): release.yml builds or pushes an image instead of promoting the pull request's")
+			}
+			continue
 		}
 		for _, banned := range []string{"ghcr.io", "packages: write", "docker push"} {
 			if strings.Contains(wf, banned) {
-				t.Errorf("AC2 (sto_e5050ad1): .github/workflows/%s contains %q outside release.yml's images job", e.Name(), banned)
+				t.Errorf("AC2 (sto_e5050ad1, sto_9779f742): .github/workflows/%s contains %q outside release-checks.yml's images job and release.yml", e.Name(), banned)
 			}
 		}
 	}
