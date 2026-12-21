@@ -402,10 +402,7 @@ func (p *pg) bindings() ([]Binding, error) {
 	return out, rows.Err()
 }
 
-// bindOwner relies on the table's constraints: one row per account, per
-// principal, and at most one owner. ON CONFLICT DO NOTHING turns any of
-// them into "not bound", atomically across machines.
-func (p *pg) bindOwner(b Binding) (bool, error) {
+func (p *pg) bind(b Binding) (bool, error) {
 	ctx, cancel := p.ctx()
 	defer cancel()
 	tag, err := p.pool.Exec(ctx, `INSERT INTO auth_bindings (account, principal, owner, created) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,

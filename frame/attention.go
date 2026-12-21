@@ -110,8 +110,8 @@ func AttentionOf(f Frame, now time.Time) []Attention {
 			continue
 		}
 		cause := "raised by " + st.Unconfirmed.RaisedBy + ", waits unconfirmed in the inbox"
-		if st.Unconfirmed.PersonOnly() {
-			cause += " for a person: " + st.Unconfirmed.OverLimit
+		if st.Unconfirmed.RaisedOverLimit() {
+			cause += " for a role that confirms over the open limit: " + st.Unconfirmed.OverLimit
 		}
 		add(Attention{ID: st.ID, Kind: AttentionUnconfirmed, Since: st.Unconfirmed.At,
 			Cause:   cause,

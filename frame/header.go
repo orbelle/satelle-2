@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 type Field struct {
@@ -68,9 +70,12 @@ func (fl Flow) OpenValue() string {
 	}
 	state := "below the limit"
 	if fl.Open >= fl.Limit {
-		state = fmt.Sprintf("at the limit: an agent's story new waits unconfirmed for a person (%d waiting)", len(fl.AwaitingPerson))
+		state = fmt.Sprintf("at the limit: an agent's story new waits unconfirmed for role %s (%d waiting)", strings.Join(fl.ConfirmRoles(), " or "), len(fl.AwaitingPerson))
 	}
-	return fmt.Sprintf("%d of %d not started ([flow] open_limit), %s", fl.Open, fl.Limit, state)
+	if fl.InForce == nil || fl.InForce.Days <= 0 {
+		return fmt.Sprintf("%d of %d not started ([flow] open_limit), %s", fl.Open, fl.Limit, state)
+	}
+	return fmt.Sprintf("%d of %d not started (limit in force: %s), %s", fl.Open, fl.Limit, fl.InForce.Computed(), state)
 }
 
 const (
@@ -124,4 +129,11 @@ func Warnings(f Frame, h HostFacts) []Warning {
 			"repair the policy or install a build that accepts it"})
 	}
 	return out
+}
+
+func (fl Flow) ConfirmRoles() []string {
+	if len(fl.OverLimitRoles) == 0 {
+		return kernel.DefaultOverLimitRoles
+	}
+	return fl.OverLimitRoles
 }

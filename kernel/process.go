@@ -101,11 +101,29 @@ type FlowSettings struct {
 	// cancelled, parked stories included) before story new by an agent
 	// principal is deferred (SPEC 5). Nil is no limit; validate refuses
 	// zero and negative values, so a declared limit is always positive.
-	OpenLimit  *int        `toml:"open_limit" json:",omitempty"`
-	Window     string      `toml:"window" json:",omitempty"`
-	StaleAge   string      `toml:"stale_age" json:",omitempty"`
-	StaleAfter string      `toml:"stale_after" json:",omitempty"`
-	Limits     *FlowLimits `toml:"limits" json:",omitempty"`
+	OpenLimit      *int        `toml:"open_limit" json:",omitempty"`
+	OpenDays       *int        `toml:"open_days" json:",omitempty"`
+	OverLimitRoles []string    `toml:"over_limit_roles" json:",omitempty"`
+	Window         string      `toml:"window" json:",omitempty"`
+	StaleAge       string      `toml:"stale_age" json:",omitempty"`
+	StaleAfter     string      `toml:"stale_after" json:",omitempty"`
+	Limits         *FlowLimits `toml:"limits" json:",omitempty"`
+}
+
+var DefaultOverLimitRoles = []string{RoleOwner, "operator"}
+
+func (r Repository) OpenDays() int {
+	if r.Flow == nil || r.Flow.OpenDays == nil {
+		return 0
+	}
+	return *r.Flow.OpenDays
+}
+
+func (r Repository) OverLimitRoles() []string {
+	if r.Flow == nil {
+		return nil
+	}
+	return slices.Clone(r.Flow.OverLimitRoles)
 }
 
 type FlowLimits struct {

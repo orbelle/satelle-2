@@ -585,7 +585,7 @@ func TestOpenLimitIsDocumented(t *testing.T) {
 		"help workflows": topic.Body,
 	} {
 		body = flat(body)
-		for _, want := range []string{"[flow]", "open_limit", "unstarted backlog", "start station", "agent principals", "only a person confirms it", "awaiting_person", "no default"} {
+		for _, want := range []string{"[flow]", "open_limit", "unstarted backlog", "start station", "agent principals", "only a principal holding a role", "open_days", "limit_in_force", "awaiting_person", "no default"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s lacks %q", where, want)
 			}

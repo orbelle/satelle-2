@@ -36,10 +36,12 @@ and run satelle story new again to raise it under a minted ID.
 LIMIT ON OPEN WORK: when the applied satelle.toml sets [flow] open_limit = N and N or more stories are not yet
 started (in the inbox, unconfirmed included, or queued at their workflow's start station; a story at a later
 station is not counted), story new by an agent principal raises the story unconfirmed into the inbox with the
-reason, and only a person confirms it (satelle story confirm ID). Below the limit an agent's story is raised as
+reason, and only a principal holding a role [flow] over_limit_roles names (owner or operator by default), a
+person or an agent, confirms it (satelle story confirm ID). With [flow] open_days = D the limit in force is the
+larger of open_limit and D times the stories done per day over the last 7 days. Below the limit an agent's story is raised as
 with no limit. A person, story new FILE --superseding ID (ID an open story this one replaces) and a story an open
 story names in its dependencies are raised as with no limit. satelle status shows the unstarted count, the limit
-and the stories waiting for a person, oldest first (satelle help workflows). An agent's story with origin =
+in force and how it was computed, and the stories waiting for a role to confirm them, oldest first (satelle help workflows). An agent's story with origin =
 "improvement" is held the same way, unconfirmed and unparked. The raised and done rates satelle
 status shows never refuse anything.
 

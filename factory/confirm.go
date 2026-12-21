@@ -3,6 +3,7 @@ package factory
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/kernel"
@@ -22,7 +23,7 @@ type Unconfirmed struct {
 	OverLimit string `json:"over_limit,omitempty"`
 }
 
-func (u *Unconfirmed) PersonOnly() bool { return u != nil && u.OverLimit != "" }
+func (u *Unconfirmed) RaisedOverLimit() bool { return u != nil && u.OverLimit != "" }
 
 func (it *Item) AwaitsConfirmation() bool {
 	return it.InInbox() && it.Unconfirmed != nil
@@ -53,10 +54,28 @@ func (s *State) requireConfirmer(actor string, now int64) error {
 		return fmt.Errorf("principal %q is not declared; story confirm needs role %s or %s", actor, OperatorRole, OrchestratorRole)
 	case !p.Person && s.leaseHolder(actor, now) != "":
 		return fmt.Errorf("principal %q holds the lease of %s: a session bound to a story does not schedule work; story confirm is an operator's or the orchestrator's act", actor, s.leaseHolder(actor, now))
-	case !Confirms(p):
-		return fmt.Errorf("principal %q lacks role %s or %s, which story confirm needs; raising a story (role intake) is not confirming it", actor, OperatorRole, OrchestratorRole)
 	}
 	return nil
+}
+
+func (s *State) CanConfirm(actor string, it *Item) bool {
+	p, ok := s.Authority[actor]
+	if !ok {
+		return false
+	}
+	if it != nil && it.Unconfirmed.RaisedOverLimit() {
+		return slices.ContainsFunc(s.OverLimitRoles(), func(r string) bool { return slices.Contains(p.Roles, r) })
+	}
+	return Confirms(p)
+}
+
+func (s *State) confirmRefusal(actor, id string, it *Item) error {
+	if it.Unconfirmed.RaisedOverLimit() {
+		roles := strings.Join(s.OverLimitRoles(), " or ")
+		return fmt.Errorf("principal %q lacks role %s, which confirming story %s needs: it was raised over the factory's limit on unstarted work (%s); a principal with role %s runs satelle story confirm %s",
+			actor, roles, id, it.Unconfirmed.OverLimit, roles, id)
+	}
+	return fmt.Errorf("principal %q lacks role %s or %s, which story confirm needs; raising a story (role intake) is not confirming it; a principal with one of them runs satelle story confirm %s", actor, OperatorRole, OrchestratorRole, id)
 }
 
 func (f *Factory) ConfirmStory(actor, id string) (Result, error) {
@@ -75,8 +94,8 @@ func (f *Factory) ConfirmStory(actor, id string) (Result, error) {
 			return fmt.Errorf("story %s is %s: there is nothing to confirm", id, it.Finished())
 		case it.Unconfirmed == nil:
 			return fmt.Errorf("story %s is already confirmed", id)
-		case it.Unconfirmed.PersonOnly() && !s.Authority[actor].Person:
-			return fmt.Errorf("story %s was raised by an agent over the factory's limit on unstarted work and only a person confirms it; principal %q is not a person (%s)", id, actor, it.Unconfirmed.OverLimit)
+		case !s.CanConfirm(actor, it):
+			return s.confirmRefusal(actor, id, it)
 		}
 		raised := *it.Unconfirmed
 		it.Unconfirmed = nil
