@@ -60,3 +60,18 @@ func TestTheSameCommandsCostTheSameCPUAt500And20000Items(t *testing.T) {
 	perf.ReportDuration(t, "cpu-per-command-at-20000-items", large.cpu, 2, 500*time.Microsecond)
 	perf.ReportDuration(t, "cpu-per-command-at-500-items", small.cpu, 2, 250*time.Microsecond)
 }
+
+// The WAL a command writes (AC1, AC3) is read Postgres-wide, so it is
+// measured under the perf build, on a Postgres no other test writes to: the
+// same commands write the same WAL per command at 500 and at 20,000 items
+// within 1.5 times.
+func TestTheSameCommandsWriteTheSameWALAt500And20000Items(t *testing.T) {
+	small := measureCommands(t, 500, nil)
+	large := measureCommands(t, 20000, nil)
+	t.Logf("WAL bytes per command: %.0f at %d items, %.0f at %d (%.2f times)", small.wal, small.items, large.wal, large.items, large.wal/small.wal)
+	if large.wal > 1.5*small.wal {
+		t.Errorf("AC1, AC3: WAL bytes per command is %.0f at %d items, %.2f times the %.0f at %d items (at most 1.5)", large.wal, large.items, large.wal/small.wal, small.wal, small.items)
+	}
+	perf.ReportBytes(t, "wal-per-command-at-20000-items", uint64(large.wal), 1.5, 4096)
+	perf.ReportBytes(t, "wal-per-command-at-500-items", uint64(small.wal), 1.5, 4096)
+}

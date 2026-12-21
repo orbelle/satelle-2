@@ -355,12 +355,16 @@ func openProposal(s *State, sig string) *Item {
 	return nil
 }
 
+// ErrNoImprovementDue refuses an improvement record on a story whose review
+// is not due: never asked for, or already settled by a finding or a failure.
+var ErrNoImprovementDue = errors.New("no improvement review due")
+
 func (f *Factory) RecordImprovement(id string, rep ImprovementReport) (ImprovementOutcome, error) {
 	var out ImprovementOutcome
 	err := f.update(func(s *State) error {
 		out = ImprovementOutcome{}
 		if !s.improvementDue(id) {
-			return fmt.Errorf("%s has no improvement review due", id)
+			return fmt.Errorf("%s: %w", id, ErrNoImprovementDue)
 		}
 		it := s.Items[id]
 		base := map[string]any{"agent": rep.Agent, "family": rep.Family, "output": rep.Output}
@@ -523,7 +527,7 @@ func tomlString(v string) string {
 func (f *Factory) RecordImprovementFailure(id string, in ImprovementFailure) error {
 	return f.update(func(s *State) error {
 		if !s.improvementDue(id) {
-			return fmt.Errorf("%s has no improvement review due", id)
+			return fmt.Errorf("%s: %w", id, ErrNoImprovementDue)
 		}
 		it := s.Items[id]
 		s.record("satelle", OpImprovementFailed, id, it.Station, mustJSON(map[string]string{
@@ -537,7 +541,7 @@ func (f *Factory) RecordImprovementWait(id, cause, reason string) (bool, error) 
 	err := f.update(func(s *State) error {
 		wrote = false
 		if !s.improvementDue(id) {
-			return fmt.Errorf("%s has no improvement review due", id)
+			return fmt.Errorf("%s: %w", id, ErrNoImprovementDue)
 		}
 		events := s.ItemEvents(id)
 		for i := len(events) - 1; i >= 0; i-- {
