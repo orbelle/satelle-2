@@ -33,16 +33,18 @@ type Mix struct {
 	Observe     time.Duration
 	Batch       int
 	Wait        int
+	Sync        time.Duration
 	DriverRenew time.Duration
 }
 
 var ProductionMix = Mix{
-	Work:        6 * time.Minute,
+	Work:        4 * time.Minute,
 	Renew:       factory.LeaseSeconds * time.Second / 3,
-	Pushes:      3,
+	Pushes:      4,
 	Observe:     30 * time.Second,
 	Batch:       8,
 	Wait:        int(replica.PollWait / time.Second),
+	Sync:        15 * time.Second,
 	DriverRenew: factory.LeaseSeconds * time.Second / 3,
 }
 
@@ -130,6 +132,8 @@ func (r *Recorder) Routes() []RouteReport {
 
 type LoadResult struct {
 	Config    LoadConfig
+	Began     time.Time
+	Ended     time.Time
 	Elapsed   time.Duration
 	Events    uint64
 	PerHour   float64
@@ -259,6 +263,15 @@ func (l *loadRun) longPoll(ctx context.Context, host string, after uint64) {
 		if len(rep.Events) > 0 {
 			after = rep.Events[len(rep.Events)-1].Seq
 		} else if rep.Head.Seq > after {
+			after = rep.Head.Seq
+		}
+	}
+}
+
+func (l *loadRun) syncPass(ctx context.Context, after uint64) {
+	for sleep(ctx, l.cfg.Mix.Sync) {
+		rep, err := l.client.do(ctx, "GET /v1/events sync", "GET", fmt.Sprintf("/v1/events?after=%d&wait=0&fold=%s", after, hub.FoldChanges), nil, "")
+		if err == nil && rep.Head.Seq > after {
 			after = rep.Head.Seq
 		}
 	}
@@ -472,7 +485,7 @@ func (l *loadRun) raise(ctx context.Context, n int) error {
 func RunLoad(ctx context.Context, cfg LoadConfig, out io.Writer) (LoadResult, error) {
 	res := LoadResult{Config: cfg}
 	rec := newRecorder()
-	client := &hubClient{base: strings.TrimRight(cfg.Hub, "/"), token: cfg.Token, rec: rec,
+	client := &hubClient{base: strings.TrimRight(cfg.Hub, "/"), token: cfg.Token, rec: newRecorder(),
 		http: &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 4 * cfg.Hosts * (cfg.Sessions + 2)}}}
 	l := &loadRun{cfg: cfg, client: client}
 	who, err := client.do(ctx, "GET /v1/whoami", "GET", "/v1/whoami", nil, "")
@@ -505,13 +518,17 @@ func RunLoad(ctx context.Context, cfg LoadConfig, out io.Writer) (LoadResult, er
 	}
 	from := setup.Head.Seq
 	fmt.Fprintf(out, "load: %d host(s) x %d session(s) for %s against %s as %s, from event %d\n", cfg.Hosts, cfg.Sessions, cfg.Duration, cfg.Hub, l.principal, from)
+	client.rec = rec
 	runCtx, cancel := context.WithTimeout(ctx, cfg.Duration)
 	defer cancel()
-	began := time.Now()
+	res.Began = time.Now()
 	var wg sync.WaitGroup
 	for h := range cfg.Hosts {
 		host := fmt.Sprintf("load-host-%d", h+1)
 		wg.Go(func() { l.longPoll(runCtx, host, from) })
+		if cfg.Mix.Sync > 0 {
+			wg.Go(func() { l.syncPass(runCtx, from) })
+		}
 		if h == 0 {
 			wg.Go(func() { l.holdDriver(runCtx, host) })
 		}
@@ -521,7 +538,9 @@ func RunLoad(ctx context.Context, cfg LoadConfig, out io.Writer) (LoadResult, er
 		}
 	}
 	wg.Wait()
-	res.Elapsed = time.Since(began)
+	res.Ended = time.Now()
+	res.Elapsed = res.Ended.Sub(res.Began)
+	client.rec = newRecorder()
 	last, err := client.do(ctx, "GET /v1/events", "GET", fmt.Sprintf("/v1/events?after=%d&wait=0&fold=%s", from, hub.FoldChanges), nil, "")
 	if err != nil {
 		return res, err
@@ -587,6 +606,7 @@ func LoadMain(ctx context.Context, args []string, out io.Writer) int {
 	fl.DurationVar(&cfg.Mix.Observe, "observe", cfg.Mix.Observe, "how often a session sends a batch of hook observations")
 	fl.IntVar(&cfg.Mix.Batch, "batch", cfg.Mix.Batch, "hook observations per batch")
 	fl.IntVar(&cfg.Mix.Wait, "wait", cfg.Mix.Wait, "the long poll's wait in seconds")
+	fl.DurationVar(&cfg.Mix.Sync, "sync", cfg.Mix.Sync, "how often each host runs a sync pass (no wait)")
 	fl.DurationVar(&cfg.Mix.DriverRenew, "driver-renew", cfg.Mix.DriverRenew, "how often the first host renews its driver lease")
 	fly := FlyConfig{}
 	flyTokenFile := fl.String("fly-token-file", "", "a file holding a Fly token that reads the app's metrics")
@@ -643,17 +663,15 @@ func LoadMain(ctx context.Context, args []string, out io.Writer) int {
 }
 
 func LoadAndJudge(ctx context.Context, cfg LoadConfig, out io.Writer) (LoadResult, error) {
-	began := time.Now()
 	res, err := RunLoad(ctx, cfg, out)
 	if err != nil {
 		return res, err
 	}
 	if cfg.Fly != nil {
-		ended := time.Now()
 		if !sleep(ctx, cfg.Fly.Settle) {
 			return res, ctx.Err()
 		}
-		cpu, err := cfg.Fly.Read(ctx, began, ended)
+		cpu, err := cfg.Fly.Read(ctx, res.Began, res.Ended)
 		if err != nil {
 			return res, fmt.Errorf("reading %s's CPU from Fly's metrics: %w", cfg.Fly.App, err)
 		}

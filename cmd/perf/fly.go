@@ -47,7 +47,7 @@ func (c FlyCPU) BalanceText() string {
 func (f FlyConfig) queries(window time.Duration) (utilisation, steal, balance string) {
 	app := strconv.Quote(f.App)
 	r := fmt.Sprintf("%ds", max(int(math.Round(window.Seconds())), 60))
-	cpus := fmt.Sprintf(`count(count by (instance, cpu) (fly_instance_cpu{app=%s}))`, app)
+	cpus := fmt.Sprintf(`count(count by (instance, cpu_id) (fly_instance_cpu{app=%s}))`, app)
 	utilisation = fmt.Sprintf(`sum(rate(fly_instance_cpu{app=%s,mode!~"idle|steal"}[%s])) / %d / %s`, app, r, flyCPUUnit, cpus)
 	steal = fmt.Sprintf(`sum(rate(fly_instance_cpu{app=%s,mode="steal"}[%s])) / %d / %s`, app, r, flyCPUUnit, cpus)
 	balance = fmt.Sprintf(`min(min_over_time(fly_instance_cpu_balance{app=%s}[%s]))`, app, r)

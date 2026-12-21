@@ -829,13 +829,17 @@ machine's baseline is 1/16 of its CPU; above it the machine spends its quota
 balance and is then throttled.
 
 `go run ./cmd/perf load` drives a hub at that load: each synthetic host
-long-polls `GET /v1/events` (fold `changes`, the replica's 25 s wait), the
-first holds the driver lease, and each session claims a story, records its
-worktree, renews its lease every 100 s, sends hook observation batches,
-pushes, presents, reads the item and records the gate result through the
-driver lease, then takes the next story. The stories are raised and confirmed
-before the measured run. It reports the ledger events per hour, p50 and p95
-per route and the errors, and exits 1 naming each failure:
+long-polls `GET /v1/events` (fold `changes`, the replica's 25 s wait) and runs
+a sync pass (`wait=0`, fold `changes`) every 15 s, the first holds the driver
+lease, and each session claims a story, records its worktree, renews its lease
+every 100 s, sends a batch of 8 hook observations every 30 s, pushes 4 times
+over 4 minutes, presents, reads the item and records the gate result through
+the driver lease, then takes the next story. At 2 hosts with 3 sessions each
+this mix writes about 1,330 ledger events per hour, the 1,240 to 1,380 events
+per hour recorded in production on 2026-12-20. The stories are raised and
+confirmed before the measured run: neither its routes nor the window of Fly's
+metrics include them. It reports the ledger events per hour, p50 and p95 per
+route and the errors, and exits 1 naming each failure:
 
 - `cpu:` the app's mean CPU utilisation over the run exceeded `-baseline`;
 - `5xx:` a route answered with a server error;
@@ -854,10 +858,24 @@ Run it against a scratch hub, never the factory's: it takes the driver lease
 and raises stories. The token's principal needs roles `driver`, `intake`,
 `orchestrator` and the start station's role, and the workflow's start station
 needs a worktree. With `-fly-app` it reads `fly_instance_cpu` (utilisation and
-steal) and `fly_instance_cpu_balance` from Fly's Prometheus API for the run,
+steal, divided by the vCPUs it counts by `cpu_id`) and
+`fly_instance_cpu_balance` from Fly's Prometheus API for the measured run,
 after `-fly-settle` (30 s). `-scratch` serves a hub in the same process from
 the code it was built from, which measures latency and events per hour but no
 machine's CPU.
+
+#### Baseline
+
+The baseline at main `be2c923a` (2026-12-21): `perf load -scratch -hosts 2
+-sessions 3 -duration 10m` at the production mix, on the hub in process on a
+Linux workstation, passed with 207 ledger events in 10 minutes (1,242 events
+per hour, the first 4 minutes holding no presentation), 12 of 18 stories
+presented, no errors and no 5xx. Command p95: claim 125 ms, worktree 115 ms,
+push 200 ms, push.confirm 215 ms, present 97 ms, gate.results 107 ms,
+observe.batch 84 ms, renew 18 ms, release 114 ms, driver.renew 37 ms. A
+scratch hub measures no machine's CPU, so this baseline holds no Fly CPU,
+steal or quota balance; a run against a scratch hub on Fly with `-fly-app`
+adds them.
 
 ### Single-machine, single-writer rule
 

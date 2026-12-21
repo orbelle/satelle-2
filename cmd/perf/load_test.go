@@ -11,13 +11,14 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-var quickMix = Mix{Work: 900 * time.Millisecond, Renew: 300 * time.Millisecond, Pushes: 2, Observe: 400 * time.Millisecond, Batch: 3, Wait: 1, DriverRenew: time.Second}
+var quickMix = Mix{Work: 900 * time.Millisecond, Renew: 300 * time.Millisecond, Pushes: 2, Observe: 400 * time.Millisecond, Batch: 3, Wait: 1, Sync: 300 * time.Millisecond, DriverRenew: time.Second}
 
 func scratch(t *testing.T) *scratchHub {
 	t.Helper()
@@ -53,7 +54,7 @@ func TestAC1LoadDrivesHostsAndSessionsThatClaimRenewPresentRecordGatesSyncAndLon
 	for _, name := range []string{
 		"POST /v1/command claim", "POST /v1/command renew", "POST /v1/command worktree", "POST /v1/command push",
 		"POST /v1/command push.confirm", "POST /v1/command present", "POST /v1/command gate.results",
-		"POST /v1/command observe.batch", "POST /v1/command driver.claim", "GET /v1/items", "GET /v1/events wait", "PUT /v1/blobs",
+		"POST /v1/command observe.batch", "POST /v1/command driver.claim", "GET /v1/items", "GET /v1/events wait", "GET /v1/events sync", "PUT /v1/blobs",
 	} {
 		r, ok := route(res, name)
 		if !ok || r.Count == 0 {
@@ -63,6 +64,14 @@ func TestAC1LoadDrivesHostsAndSessionsThatClaimRenewPresentRecordGatesSyncAndLon
 		if r.P50 <= 0 || r.P95 < r.P50 {
 			t.Errorf("AC1: %s reports p50 %s and p95 %s", name, r.P50, r.P95)
 		}
+	}
+	for _, setup := range []string{"GET /v1/whoami", "GET /v1/snapshot", "POST /v1/command story.new", "POST /v1/command story.confirm", "GET /v1/events"} {
+		if _, ok := route(res, setup); ok {
+			t.Errorf("AC1: the measured routes include the setup's %s:\n%s", setup, out.String())
+		}
+	}
+	if got := res.Ended.Sub(res.Began); got < quickLoad(h).Duration || got > quickLoad(h).Duration+2*time.Second {
+		t.Errorf("AC1: the measured window lasted %s for a %s run", got, quickLoad(h).Duration)
 	}
 	if res.Presented == 0 || res.Events == 0 || res.PerHour <= 0 {
 		t.Errorf("AC1: %d presented, %d events, %.0f events/h:\n%s", res.Presented, res.Events, res.PerHour, out.String())
@@ -102,6 +111,7 @@ func TestAC1PerfLoadTakesTheHubAddressTokenHostsSessionsAndDuration(t *testing.T
 type fakeFly struct {
 	srv     *httptest.Server
 	queries []string
+	times   []string
 	auth    atomic.Value
 }
 
@@ -116,6 +126,7 @@ func newFakeFly(t *testing.T, utilisation, steal, balance string) *fakeFly {
 		}
 		q := r.URL.Query().Get("query")
 		f.queries = append(f.queries, q)
+		f.times = append(f.times, r.URL.Query().Get("time"))
 		value := utilisation
 		switch {
 		case strings.Contains(q, `mode="steal"`):
@@ -153,6 +164,12 @@ func TestAC2LoadReadsTheAppsCPUStealAndQuotaBalanceFromFlysMetrics(t *testing.T)
 		if !strings.Contains(q, `app="satelle-hub"`) || !strings.Contains(q, "[600s]") {
 			t.Errorf("AC2: the query %q does not read the app over the run", q)
 		}
+		if strings.Contains(q, "count by") && !strings.Contains(q, "count by (instance, cpu_id) (fly_instance_cpu{") {
+			t.Errorf("AC2: the query %q does not count the vCPUs by Fly's cpu_id label", q)
+		}
+	}
+	if !strings.Contains(fly.queries[0], "count by (instance, cpu_id)") {
+		t.Errorf("AC2: the utilisation query %q is not divided by the app's vCPUs", fly.queries[0])
 	}
 	empty := newFakeFly(t, "", "", "")
 	if _, err := empty.config().Read(t.Context(), time.Now().Add(-time.Minute), time.Now()); err == nil {
@@ -226,13 +243,19 @@ func TestAC2LoadFailsWhenMeanCPUExceedsTheBaselineAnyRequestFailsOrACommandP95Ex
 	})
 	t.Run("within the baseline", func(t *testing.T) {
 		cfg := quickLoad(h)
-		cfg.Fly = newFakeFly(t, "0.05", "0", "").config()
+		fly := newFakeFly(t, "0.05", "0", "")
+		cfg.Fly = fly.config()
 		res, err := LoadAndJudge(t.Context(), cfg, &bytes.Buffer{})
 		if err != nil {
 			t.Fatalf("AC2: %v", err)
 		}
 		if len(res.Failures) != 0 {
 			t.Errorf("AC2: a run within the baseline failed: %v", res.Failures)
+		}
+		for _, at := range fly.times {
+			if at != strconv.FormatInt(res.Ended.Unix(), 10) {
+				t.Errorf("AC2: Fly was read at %s, not at the measured window's end %d", at, res.Ended.Unix())
+			}
 		}
 	})
 	t.Run("5xx", func(t *testing.T) {
@@ -284,5 +307,26 @@ func TestAC2PerfLoadExitsOneNamingTheFailure(t *testing.T) {
 	}
 	if got := fly.auth.Load(); got != "Bearer fm2_test" {
 		t.Errorf("AC2: Fly was sent authorization %q", got)
+	}
+}
+
+func TestAC4TheBaselineAtTwoHostsOfThreeSessionsIsRecordedAndPassed(t *testing.T) {
+	run, err := os.ReadFile("testdata/baseline-2x3.txt")
+	if err != nil {
+		t.Fatalf("AC4: %v", err)
+	}
+	hosting, err := os.ReadFile("../../docs/HOSTING.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"2 host(s) x 3 session(s) for 10m0s", "207 event(s) in 10m0s: 1242 events/h", "load: pass"} {
+		if !strings.Contains(string(run), want) {
+			t.Errorf("AC4: the recorded baseline does not show %q:\n%s", want, run)
+		}
+	}
+	for _, want := range []string{"#### Baseline", "-hosts 2\n-sessions 3 -duration 10m", "1,242 events\nper hour"} {
+		if !strings.Contains(string(hosting), want) {
+			t.Errorf("AC4: HOSTING's baseline does not state %q", want)
+		}
 	}
 }
