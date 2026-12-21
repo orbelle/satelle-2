@@ -65,6 +65,13 @@ func principalOfEmail(local string) string {
 	return strings.TrimLeft(b.String(), "._-")
 }
 
+// SuperAdminAccount reports whether acct is admin's: its email is
+// verified and is the admin's. The sign-in binds only such an account, and
+// a factory binds an admin as it loads only to such an account.
+func SuperAdminAccount(admin SuperAdmin, acct Account) bool {
+	return acct.EmailVerified && strings.EqualFold(strings.TrimSpace(acct.Email), admin.Email)
+}
+
 func SuperAdminPrincipals(admins []SuperAdmin) []string {
 	out := make([]string, len(admins))
 	for i, a := range admins {
@@ -82,7 +89,7 @@ func (s *SignIn) bindSuperAdmin(acct Account) error {
 	if !acct.EmailVerified {
 		return nil
 	}
-	i := slices.IndexFunc(s.SuperAdmins, func(a SuperAdmin) bool { return strings.EqualFold(strings.TrimSpace(acct.Email), a.Email) })
+	i := slices.IndexFunc(s.SuperAdmins, func(a SuperAdmin) bool { return SuperAdminAccount(a, acct) })
 	if i < 0 {
 		return nil
 	}

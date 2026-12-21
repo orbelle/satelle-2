@@ -256,6 +256,8 @@ type backend interface {
 	// saveAccount stores a, keeping the Created of a stored account, and
 	// returns what it stored.
 	saveAccount(a Account) (Account, error)
+	// account is the account stored under key, if any.
+	account(key string) (Account, bool, error)
 	// binding is account's binding in a factory of keys.
 	binding(keys []string, account string) (Binding, bool, error)
 	bindings(keys []string) ([]Binding, error)
@@ -364,6 +366,14 @@ func (s *Store) SaveAccount(a Account) (Account, error) {
 	now := s.now().UTC()
 	a.Created, a.LastSignIn = now, now
 	return s.b.saveAccount(a)
+}
+
+// Account returns the account stored under key, if any.
+func (s *Store) Account(key string) (Account, bool, error) {
+	if !validKey(key) {
+		return Account{}, false, nil
+	}
+	return s.b.account(key)
 }
 
 // Binding returns the binding of an account key, if any.

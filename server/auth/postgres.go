@@ -403,6 +403,19 @@ func (p *pg) saveAccount(a Account) (Account, error) {
 	return a, err
 }
 
+func (p *pg) account(key string) (Account, bool, error) {
+	ctx, cancel := p.ctx()
+	defer cancel()
+	var a Account
+	err := p.pool.QueryRow(ctx, `SELECT namespace, subject, email, email_verified, created, last_sign_in FROM auth_accounts WHERE key = $1`, key).
+		Scan(&a.Namespace, &a.Subject, &a.Email, &a.EmailVerified, &a.Created, &a.LastSignIn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Account{}, false, nil
+	}
+	a.Created, a.LastSignIn = a.Created.UTC(), a.LastSignIn.UTC()
+	return a, err == nil, err
+}
+
 const bindingColumns = `factory, account, principal, owner, created`
 
 func scanBinding(row pgx.Row) (Binding, error) {

@@ -184,3 +184,43 @@ func TestSuperAdminSignInLoadsNoFactory(t *testing.T) {
 		t.Error("loading mill loaded another factory")
 	}
 }
+
+// Fable B3-1 follow-up: a factory binds a super admin as it loads only to
+// an account with the admin's verified email. An account bound to the
+// admin's principal on the default without it is not bound there, and so
+// gets no owner role on the loading factory; the admin's next verified
+// sign-in binds the admin's own account.
+func TestALoadingFactoryBindsOnlyTheAdminsVerifiedAccount(t *testing.T) {
+	m := newManyFactories(t)
+	m.e.restart(withDatabase(m.u, namedPress, func(c *server.Config) { c.SuperAdmins = "dana=dana@example.com" }))
+	// Another account holds principal dana on the default, its email not
+	// verified as dana's.
+	other := oidctest.Identity{Subject: "sub-not-dana", Email: "dana@example.com", EmailVerified: false}
+	if r := m.e.signIn(other); r.StatusCode >= 400 {
+		t.Fatalf("sign-in: %s", r.Status)
+	}
+	otherKey := auth.AccountKey(namespace, other.Subject)
+	if ok, err := m.e.srv.Store.BindSuperAdmin(otherKey, "dana"); err != nil || !ok {
+		t.Fatalf("bind the other account to dana on the default: %v %v", ok, err)
+	}
+	if _, err := m.client("mill", m.tokens[m.mill]).Snapshot(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if b, ok, err := m.e.srv.Store.For(m.mill).Binding(otherKey); err != nil || ok {
+		t.Fatalf("mill bound an account without the admin's verified email to dana as it loaded: %+v %v", b, err)
+	}
+	members, err := m.client("mill", m.tokens[m.mill]).ListMembers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := memberNamed(members, "dana"); ok && !d.Since.IsZero() {
+		t.Errorf("mill lists dana as bound: %+v", d)
+	}
+	// dana's own verified sign-in binds her there.
+	if r := m.e.signIn(oidctest.Identity{Subject: "sub-dana", Email: "dana@example.com", EmailVerified: true}); r.StatusCode >= 400 {
+		t.Fatalf("dana's sign-in: %s", r.Status)
+	}
+	if b, ok, err := m.e.srv.Store.For(m.mill).Binding(auth.AccountKey(namespace, "sub-dana")); err != nil || !ok || b.Principal != "dana" {
+		t.Errorf("dana's verified sign-in did not bind her on mill: %+v %v %v", b, ok, err)
+	}
+}

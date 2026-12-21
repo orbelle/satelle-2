@@ -42,6 +42,11 @@ func (w *countingBackend) saveAccount(a Account) (Account, error) {
 	return w.b.saveAccount(a)
 }
 
+func (w *countingBackend) account(key string) (Account, bool, error) {
+	w.n.Add(1)
+	return w.b.account(key)
+}
+
 func (w *countingBackend) binding(keys []string, account string) (Binding, bool, error) {
 	w.n.Add(1)
 	return w.b.binding(keys, account)

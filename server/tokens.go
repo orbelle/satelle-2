@@ -129,10 +129,11 @@ func grantSuperAdminsOn(f *factory.Factory, view, def *auth.Store, slug string, 
 
 // bindSuperAdminsOn binds, as a factory loads, each super admin whose
 // grant its ledger records to the account the default factory binds that
-// principal to (the admin's own, bound at its verified sign-in), unless
-// the account or the principal is already bound there: an admin who signed
-// in before the factory was loaded is bound without the sign-in loading it
-// (Fable B3-1).
+// principal to, only when that account carries the admin's verified email
+// (the check the sign-in makes), and unless the account or the principal
+// is already bound there: an admin who signed in before the factory was
+// loaded is bound without the sign-in loading it (Fable B3-1). Any other
+// account is left for the admin's next verified sign-in.
 func bindSuperAdminsOn(f *factory.Factory, view, def *auth.Store, slug string, admins []auth.SuperAdmin, logger *log.Logger) {
 	if len(admins) == 0 {
 		return
@@ -142,13 +143,22 @@ func bindSuperAdminsOn(f *factory.Factory, view, def *auth.Store, slug string, a
 		logger.Printf("super admins not bound on factory %s: read the default's bindings: %v", cmp.Or(slug, "default"), err)
 		return
 	}
-	for _, p := range auth.SuperAdminPrincipals(admins) {
+	for _, admin := range admins {
+		p := admin.Principal
 		i := slices.IndexFunc(bindings, func(b auth.Binding) bool { return b.Principal == p })
 		if i < 0 {
 			continue
 		}
 		if ok, _ := f.SuperAdminGranted(p); !ok {
 			continue
+		}
+		acct, found, err := def.Account(bindings[i].Account)
+		if err != nil {
+			logger.Printf("super admin %q not bound on factory %s: read its account: %v", p, cmp.Or(slug, "default"), err)
+			continue
+		}
+		if !found || !auth.SuperAdminAccount(admin, acct) {
+			continue // not known to be the admin's: its next verified sign-in binds it
 		}
 		bound, err := view.BindSuperAdmin(bindings[i].Account, p)
 		switch {

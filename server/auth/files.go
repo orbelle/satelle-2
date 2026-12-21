@@ -97,6 +97,17 @@ func readAll[T any](dir, sub string) (names []string, records []T, err error) {
 	return names, records, nil
 }
 
+func (f *files) account(key string) (Account, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var a Account
+	err := read(filepath.Join(f.dir, "accounts", key+".json"), &a)
+	if errors.Is(err, os.ErrNotExist) {
+		return Account{}, false, nil
+	}
+	return a, err == nil, err
+}
+
 func (f *files) saveAccount(a Account) (Account, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
