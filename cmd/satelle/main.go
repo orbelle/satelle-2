@@ -412,6 +412,9 @@ func run(ctx context.Context) error {
 				return err
 			}
 		}
+		if err = printHostsBehind(os.Stdout, s); err != nil {
+			return err
+		}
 		if project != "" {
 			err = printHostChecks(os.Stdout, filepath.Dir(project), *dir)
 		}

@@ -80,6 +80,7 @@ type Driver struct {
 	// when the applied [driver] reload asks (reload.go).
 	Reload     *Reloader
 	SelfUpdate *SelfUpdate
+	Hooks      *HookPins
 	// Build is the build this process runs, recorded for satelle status.
 	Build Build
 	// Hub reports whether the hub can be reached (default: the local
@@ -282,6 +283,7 @@ func (d *Driver) Begin(ctx context.Context) *Sweeps {
 	}
 	d.recordRuntime(adopted)
 	d.settleAttempt()
+	d.repinHooks("")
 	if d.window() != nil {
 		d.wg.Add(1)
 		go func() { defer d.wg.Done(); d.guardHealth(s.base) }()

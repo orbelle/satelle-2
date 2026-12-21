@@ -257,6 +257,16 @@ func (s *Store) RecordDriverUpdated(u factory.DriverUpdated) error {
 	return err
 }
 
+func (s *Store) RecordDriverUpdateFailed(u factory.DriverUpdateFailed) error {
+	_, err := s.drive(hub.OpDriverUpdateFailed, "", 0, hub.Act{UpdateFailed: &u})
+	return err
+}
+
+func (s *Store) RecordHooksRepinned(r factory.HooksRepinned) error {
+	_, err := s.drive(hub.OpHooksRepinned, "", 0, hub.Act{Repinned: &r})
+	return err
+}
+
 func (s *Store) RecordCheckRun(r factory.CheckRun) (bool, error) {
 	res, err := s.drive(hub.OpCheckRun, "", 0, hub.Act{CheckRun: &r})
 	return res.Wrote, err

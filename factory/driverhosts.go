@@ -21,6 +21,7 @@ type DriverReport struct {
 	Holder       string
 	Version      string `json:",omitempty"`
 	Commit       string `json:",omitempty"`
+	Hooks        string `json:",omitempty"`
 	MaxParallel  int
 	MaxReviewers int             `json:",omitempty"`
 	Ready        bool            `json:",omitempty"`
@@ -156,7 +157,7 @@ func (s *State) ReportDue(host string, c DriverClaim, now int64) bool {
 // pressure, a sample that moves with every report).
 func (r *DriverReport) sameAs(c DriverClaim) bool {
 	return r != nil && c.MaxParallel != nil && r.MaxParallel == *c.MaxParallel && r.MaxReviewers == c.MaxReviewers && r.Ready == c.Ready && r.Admission.shape() == c.Admission.shape() &&
-		r.Pending == c.Pending && slices.Equal(r.Checking, c.Checking) && r.Version == c.Version && r.Commit == c.Commit && SameAgents(r.Agents, c.HostAgents) && maps.Equal(r.Programs, c.Programs)
+		r.Pending == c.Pending && slices.Equal(r.Checking, c.Checking) && r.Version == c.Version && r.Commit == c.Commit && r.Hooks == c.Hooks && SameAgents(r.Agents, c.HostAgents) && maps.Equal(r.Programs, c.Programs)
 }
 
 func SameAgents(a, b []ReportedAgent) bool {
@@ -262,7 +263,7 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		if c.Admission.Set() {
 			admission = c.Admission
 		}
-		r := &DriverReport{Host: c.Host, Holder: actor, Version: c.Version, Commit: c.Commit, MaxParallel: limit, MaxReviewers: c.MaxReviewers, Ready: c.Ready, Admission: admission,
+		r := &DriverReport{Host: c.Host, Holder: actor, Version: c.Version, Commit: c.Commit, Hooks: c.Hooks, MaxParallel: limit, MaxReviewers: c.MaxReviewers, Ready: c.Ready, Admission: admission,
 			Pending: c.Pending, Checking: slices.Clone(c.Checking), Pressure: c.Pressure, Agents: slices.Clone(c.HostAgents), Programs: maps.Clone(c.Programs), At: f.now().UnixMilli()}
 		// A report that changes nothing but its time is a heartbeat: from a
 		// client that reads the hub's rows, and where the store keeps rows in
@@ -296,6 +297,9 @@ func (f *Factory) ReportDriver(actor string, c DriverClaim) error {
 		}
 		if c.Version != "" {
 			evidence["version"] = c.Version
+		}
+		if c.Hooks != "" {
+			evidence["hooks"] = c.Hooks
 		}
 		if len(c.HostAgents) > 0 {
 			evidence["agents"] = c.HostAgents
@@ -331,4 +335,20 @@ func NoHostHasProgramsCause(member string, needs []string, joined []HostLoad) st
 	}
 	return fmt.Sprintf("no joined host has every program member %s needs (%s): %s; a host claims the story once the program is on its satelle serve's PATH",
 		member, strings.Join(needs, ", "), strings.Join(lacking, "; "))
+}
+
+type HostBuild struct {
+	Host    string `json:"host"`
+	Version string `json:"version,omitempty"`
+	Hooks   string `json:"hooks,omitempty"`
+}
+
+func (s *State) HostBuilds(now int64) []HostBuild {
+	var out []HostBuild
+	for _, host := range slices.Sorted(maps.Keys(s.Drivers)) {
+		if r := s.Drivers[host]; r.live(now) {
+			out = append(out, HostBuild{Host: host, Version: r.Version, Hooks: r.Hooks})
+		}
+	}
+	return out
 }

@@ -40,6 +40,8 @@ const (
 	OpStoryFileRemoved   = factory.OpStoryFileRemoved
 	OpSessionLogStored   = factory.OpSessionLogStored
 	OpDriverUpdated      = factory.OpDriverUpdated
+	OpDriverUpdateFailed = factory.OpDriverUpdateFailed
+	OpHooksRepinned      = factory.OpHooksRepinned
 	OpImprovementFinding = factory.OpImprovementFinding
 	OpImprovementWait    = factory.OpImprovementWait
 	OpImprovementFailed  = factory.OpImprovementFailed
@@ -56,7 +58,7 @@ const (
 var DriverOps = []string{OpDriverHold, OpInfrastructureHold, OpDriverWait, OpDriverWaitQuota, OpLapse, OpLapseUnavailable,
 	OpProbeUnavailable, OpRecovered, OpLaunchHold, OpLaunchRelease, OpVerdict, OpGateResults, OpGateAdvance, OpGateReviews,
 	OpRebase, OpRebaseConflict, OpAdopt, OpReconcile, OpApplyOverdue, OpApplyDrop, OpApplyPending, OpApplyStalled, OpApplyTip, OpStoryFileRemoved, OpSessionLogStored,
-	OpDriverUpdated, OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest, OpFlowLimit, OpCheckRun,
+	OpDriverUpdated, OpDriverUpdateFailed, OpHooksRepinned, OpImprovementFinding, OpImprovementWait, OpImprovementFailed, OpPullRequest, OpFlowLimit, OpCheckRun,
 	OpFactoryStopped, OpFactorySpell, OpDependencies}
 
 type Act struct {
@@ -85,6 +87,8 @@ type Act struct {
 	Path         string                           `json:"path,omitempty"`
 	Declarations map[string]kernel.Unavailability `json:"declarations,omitempty"`
 	Updated      *factory.DriverUpdated           `json:"updated,omitempty"`
+	UpdateFailed *factory.DriverUpdateFailed      `json:"update_failed,omitempty"`
+	Repinned     *factory.HooksRepinned           `json:"repinned,omitempty"`
 	Reason       string                           `json:"reason,omitempty"`
 	Improvement  *factory.ImprovementReport       `json:"improvement,omitempty"`
 	Failure      *factory.ImprovementFailure      `json:"failure,omitempty"`
@@ -341,6 +345,16 @@ func (c Command) applyDriver(f factory.Factory) (r Result, err error) {
 			return r, fmt.Errorf("%s: missing update", c.Op)
 		}
 		err = f.RecordDriverUpdated(*a.Updated)
+	case OpDriverUpdateFailed:
+		if a.UpdateFailed == nil {
+			return r, fmt.Errorf("%s: missing update failure", c.Op)
+		}
+		err = f.RecordDriverUpdateFailed(*a.UpdateFailed)
+	case OpHooksRepinned:
+		if a.Repinned == nil {
+			return r, fmt.Errorf("%s: missing re-pin", c.Op)
+		}
+		err = f.RecordHooksRepinned(*a.Repinned)
 	case OpImprovementFinding:
 		if a.Improvement == nil {
 			return r, fmt.Errorf("%s: missing improvement report", c.Op)
@@ -395,7 +409,7 @@ func (c Command) driverFence(s *factory.State, actor string, now time.Time) erro
 	}
 	it := s.Items[c.Item]
 	switch c.Op {
-	case OpApplyOverdue, OpApplyDrop, OpApplyPending, OpApplyStalled, OpApplyTip, OpDriverUpdated, OpCheckRun, OpFactoryStopped, OpFactorySpell:
+	case OpApplyOverdue, OpApplyDrop, OpApplyPending, OpApplyStalled, OpApplyTip, OpDriverUpdated, OpDriverUpdateFailed, OpHooksRepinned, OpCheckRun, OpFactoryStopped, OpFactorySpell:
 		return nil
 	case OpRecovered, OpProbeUnavailable:
 		if it == nil {

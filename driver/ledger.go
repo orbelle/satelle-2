@@ -47,6 +47,8 @@ type Ledger interface {
 	RecordFlowLimits(id string) ([]factory.FlowBreach, error)
 	RecordDependencies(id string) (factory.DependencyBlock, error)
 	RecordDriverUpdated(u factory.DriverUpdated) error
+	RecordDriverUpdateFailed(u factory.DriverUpdateFailed) error
+	RecordHooksRepinned(r factory.HooksRepinned) error
 	RecordCheckRun(r factory.CheckRun) (bool, error)
 	RecordImprovement(id string, rep factory.ImprovementReport) (factory.ImprovementOutcome, error)
 	RecordImprovementWait(id, cause, reason string) (bool, error)
