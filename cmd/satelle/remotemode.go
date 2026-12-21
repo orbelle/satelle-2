@@ -2,6 +2,9 @@ package main
 
 import (
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
@@ -9,23 +12,44 @@ import (
 	"github.com/orbelle/satelle/v2/policy"
 )
 
+func appliedHookModes(p *factory.AppliedPolicy, control string) map[string]kernel.Mode {
+	out := map[string]kernel.Mode{}
+	for h, hook := range p.Hooks {
+		out[h] = kernel.EffectiveMode(kernel.Mode(p.Mode), hook.Mode)
+	}
+	if p.Revision == "" {
+		return out
+	}
+	if proc, err := policy.Load(control, p.Revision); err == nil {
+		for h := range proc.Hooks {
+			out[h] = factory.HookMode(proc.Process, h)
+		}
+	}
+	return out
+}
+
 func remoteModeRefused(s *factory.State, control, host string, now time.Time) error {
 	l := s.DriverLease
 	if s.Policy == nil || !l.Live(now.UnixMilli()) || l.Host == host {
 		return nil
 	}
-	mode := kernel.EffectiveMode(kernel.Mode(s.Policy.Mode))
-	if mode == kernel.Enforce && s.Policy.Revision != "" {
-		if p, err := policy.Load(control, s.Policy.Revision); err == nil {
-			mode = kernel.EffectiveMode(p.Mode, p.Hooks["claude"].Mode)
+	top := kernel.EffectiveMode(kernel.Mode(s.Policy.Mode))
+	var lax []string
+	if top != kernel.Enforce {
+		lax = append(lax, fmt.Sprintf("mode %s", top))
+	}
+	modes := appliedHookModes(s.Policy, control)
+	for _, h := range slices.Sorted(maps.Keys(modes)) {
+		if modes[h] != kernel.Enforce {
+			lax = append(lax, fmt.Sprintf("[hooks.%s] %s mode", h, modes[h]))
 		}
 	}
-	if mode == kernel.Enforce {
+	if len(lax) == 0 {
 		return nil
 	}
 	name := s.Policy.Name
 	if name == "" {
 		name = s.Config.Name
 	}
-	return refused(fmt.Errorf("satelle serve refuses to drive on %s: it is a remote joined to factory %s, whose primary is %s, and the applied policy %.12s runs its hooks in %s mode, so they would refuse nothing an agent session does here; repair: run the factory in enforce mode (mode = \"enforce\" in .satelle/satelle.toml, with no [hooks.claude] mode below it, through a process story, applied), then start satelle serve here", host, name, l.Host, s.Policy.Revision, mode))
+	return refused(fmt.Errorf("satelle serve refuses to drive on %s: it is a remote joined to factory %s, whose primary is %s, and the applied policy %.12s runs hooks in observe mode (%s), so they would refuse nothing an agent session does here; repair: run the factory in enforce mode (mode = \"enforce\" in .satelle/satelle.toml, with every [hooks.<harness>] mode it declares enforce or unset, through a process story, applied), then start satelle serve here", host, name, l.Host, s.Policy.Revision, strings.Join(lax, ", ")))
 }

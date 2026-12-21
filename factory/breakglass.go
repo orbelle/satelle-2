@@ -11,7 +11,6 @@ import (
 const (
 	OpBreakGlassOpen  = "breakglass.open"
 	OpBreakGlassClose = "breakglass.close"
-	BreakGlassMax     = 24 * time.Hour
 )
 
 type BreakGlass struct {
@@ -75,8 +74,14 @@ func (f *Factory) OpenBreakGlass(actor, why string, d time.Duration) (BreakGlass
 		if why == "" {
 			return errors.New("a break-glass needs --why REASON")
 		}
-		if d <= 0 || d > BreakGlassMax {
-			return fmt.Errorf("a break-glass lasts more than 0 and at most %s, not %s", BreakGlassMax, d)
+		if d <= 0 {
+			return fmt.Errorf("a break-glass lasts more than 0, not %s", d)
+		}
+		if s.Policy != nil && s.Policy.BreakGlassMax != "" {
+			limit, err := time.ParseDuration(s.Policy.BreakGlassMax)
+			if err != nil || d > limit {
+				return fmt.Errorf("a break-glass lasts at most %s, the applied policy's [breakglass] max_duration, not %s", s.Policy.BreakGlassMax, d)
+			}
 		}
 		if live := s.BreakGlassAt(now); live != nil {
 			return fmt.Errorf("break-glass %s is already open until %s; satelle breakglass close first", live.ID, live.Until)

@@ -140,8 +140,9 @@ ESCAPE. A person's escape recorded in the ledger (scope all, or the item) makes 
 window ends; the would_refuse it records says escaped. An escape recorded by anyone not a person is ignored.
 
 BREAK-GLASS. A sev-1 is a person's recorded, time-limited act, never an agent's: satelle breakglass open --why REASON
---for DURATION, run by a person with role owner outside any agent session, records breakglass.open on the hub (at most
-24h, one at a time) until it expires or satelle breakglass close ends it. While it is open, satelle status and the
+--for DURATION, run by a person with role owner outside any agent session, records breakglass.open on the hub (one at a
+time, at most the applied policy's [breakglass] max_duration when it declares one) until it expires or satelle
+breakglass close ends it. While it is open, satelle status and the
 factory page show it, and the hooks allow what enforce refuses (a refused file-tool write, an owned program, a publish
 workflow dispatch or satelle update, a call refused because the policy cannot be loaded), recording each as would_refuse
 with mode breakglass, the break-glass ID and its person. Once it ends, the same act is refused again. What a session is

@@ -90,6 +90,7 @@ type AppliedPolicy struct {
 	FlowLimits     *kernel.FlowLimits     `json:",omitempty"`
 	Kaizen         *kernel.KaizenSettings `json:",omitempty"`
 	DropStoryFiles bool                   `json:",omitempty"`
+	BreakGlassMax  string                 `json:",omitempty"`
 	// Requests are the applied Andon policies. Empty means agents cannot ask.
 	Requests kernel.RequestDeclarations `json:",omitempty"`
 	// Hooks are the effective hook modes per harness at apply ([hooks.<h>]

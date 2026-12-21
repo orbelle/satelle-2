@@ -18,6 +18,13 @@ func TestAC3OnlyAnOwnerPersonOpensABreakGlassWithAReasonAndALimitedDuration(t *t
 	if err := f.AddPrincipal("bob", "alice", kernel.Principal{Person: true, Roles: []string{OrchestratorRole}}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.ApplyPolicy("bob", "", func(kernel.Authority, string) (kernel.Process, string, error) {
+		var p kernel.Process
+		p.BreakGlass = &kernel.BreakGlassSettings{MaxDuration: "3h"}
+		return p, strings.Repeat("b3", 20), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		actor, why string
 		d          time.Duration
@@ -26,8 +33,8 @@ func TestAC3OnlyAnOwnerPersonOpensABreakGlassWithAReasonAndALimitedDuration(t *t
 		{"claude", "sev-1", time.Hour, "is an agent"},
 		{"alice", "sev-1", time.Hour, "lacks role owner"},
 		{"bob", " ", time.Hour, "--why"},
-		{"bob", "sev-1", 0, "at most"},
-		{"bob", "sev-1", BreakGlassMax + time.Minute, "at most"},
+		{"bob", "sev-1", 0, "more than 0"},
+		{"bob", "sev-1", 3*time.Hour + time.Minute, "at most 3h"},
 	} {
 		if _, err := f.OpenBreakGlass(c.actor, c.why, c.d); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("AC3: %s opening %q for %s: %v, want %q", c.actor, c.why, c.d, err, c.want)
@@ -82,5 +89,17 @@ func TestAC4ABreakGlassEndsWhenItExpiresOrItsPersonClosesIt(t *testing.T) {
 	again, err := f.OpenBreakGlass("bob", "sev-1 again", time.Hour)
 	if err != nil || again.ID == b.ID {
 		t.Fatalf("AC4: a new break-glass after close: %+v %v", again, err)
+	}
+}
+
+func TestAC3WithoutAPolicyMaximumABreakGlassLastsAsLongAsItsPersonSays(t *testing.T) {
+	f := ownedLedger(t)
+	f.Clock = func() time.Time { return time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC) }
+	b, err := f.OpenBreakGlass("bob", "sev-1", 72*time.Hour)
+	if err != nil {
+		t.Fatalf("AC3: no [breakglass] max_duration is no maximum: %v", err)
+	}
+	if b.Until != "2026-12-24T09:00:00Z" {
+		t.Fatalf("AC3: %+v", b)
 	}
 }

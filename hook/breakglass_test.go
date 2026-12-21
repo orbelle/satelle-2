@@ -41,6 +41,27 @@ func TestAC2InEnforceModeAHookThatCannotLoadTheAppliedPolicyRefusesToolCallsNami
 	}
 }
 
+func TestAC2TheHarnessHooksModeDecidesWhetherAnUnloadablePolicyFailsClosed(t *testing.T) {
+	r := newRepo(t)
+	r.apply()
+	write(r.t, filepath.Join(r.root, ".satelle", "satelle.toml"), "name = \"demo\"\nmode = \"observe\"\nfield_this_build_does_not_know = true\n[hooks.grok]\nmode = \"enforce\"\n[members.self]\norigin = \"\"\n[members.self.commands]\ntest = \"go test ./...\"\n")
+	gitRun(r.t, r.root, "add", "-f", ".satelle/satelle.toml")
+	gitRun(r.t, r.root, "commit", "-q", "-m", "grok hooks enforce a policy this build cannot load")
+	r.rev = gitRun(r.t, r.root, "rev-parse", "HEAD")
+	r.env.Harness = "pi"
+	if out := r.run("PreToolUse", "orchestrator", bash("git push origin HEAD")); len(out) != 0 {
+		t.Fatalf("AC2: pi hooks, observe by the top-level mode, refuse: %s", out)
+	}
+	r.env.Harness = "grok"
+	if reason := deny(t, r.run("PreToolUse", "orchestrator", bash("git push origin HEAD"))); !strings.Contains(reason, "rule "+RulePolicyUnreadable) {
+		t.Fatalf("AC2: grok hooks in enforce mode: %s", reason)
+	}
+	ev := r.events(factory.OpRefused)
+	if len(ev) != 1 || evidenceOf(t, ev[0])["harness"] != "grok" {
+		t.Fatalf("AC2: the refused events %+v", ev)
+	}
+}
+
 func TestAC2InObserveModeAHookThatCannotLoadTheAppliedPolicyStillAllows(t *testing.T) {
 	r := newRepo(t)
 	r.apply()

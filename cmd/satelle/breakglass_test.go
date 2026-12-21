@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/kernel"
 )
 
 func TestAC3SatelleBreakglassOpenIsRefusedInAnAgentSession(t *testing.T) {
@@ -59,5 +60,19 @@ func TestAC1ANonPrimaryRemoteRefusesToDriveInObserveModeNamingEnforceAsTheRepair
 	}
 	if err := remoteModeRefused(remoteState("observe", "nuc", now.Add(-2*time.Minute)), t.TempDir(), "remote-1", now); err != nil {
 		t.Fatalf("AC1: a remote with no live primary, which becomes the primary, is refused: %v", err)
+	}
+}
+
+func TestAC1ANonPrimaryRemoteRefusesWhileAnyDeclaredHarnessHookRunsInObserveMode(t *testing.T) {
+	now := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	s := remoteState("enforce", "nuc", now)
+	s.Policy.Hooks = map[string]kernel.Hook{"pi": {Mode: kernel.Enforce}, "grok": {Mode: kernel.Observe}}
+	err := remoteModeRefused(s, t.TempDir(), "remote-1", now)
+	if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "[hooks.grok] observe mode") || strings.Contains(err.Error(), "[hooks.pi]") || !strings.Contains(err.Error(), "repair: run the factory in enforce mode") {
+		t.Fatalf("AC1: a remote whose grok hooks observe: %v", err)
+	}
+	s.Policy.Hooks["grok"] = kernel.Hook{}
+	if err := remoteModeRefused(s, t.TempDir(), "remote-1", now); err != nil {
+		t.Fatalf("AC1: every declared harness enforces: %v", err)
 	}
 }

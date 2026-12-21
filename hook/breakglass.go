@@ -40,7 +40,7 @@ func (h *handler) underBreakGlass(evidence map[string]any) bool {
 	return true
 }
 
-func declaredMode(control, rev string) kernel.Mode {
+func declaredMode(control, rev, harness string) kernel.Mode {
 	b, err := policy.Show(control, rev, "satelle.toml")
 	if err != nil {
 		return ""
@@ -54,11 +54,11 @@ func declaredMode(control, rev string) kernel.Mode {
 	if toml.Unmarshal(b, &cfg) != nil {
 		return ""
 	}
-	return kernel.EffectiveMode(kernel.Mode(cfg.Mode), kernel.Mode(cfg.Hooks["claude"].Mode))
+	return kernel.EffectiveMode(kernel.Mode(cfg.Mode), kernel.Mode(cfg.Hooks[harness].Mode))
 }
 
 func (h *handler) enforcedAt(rev string) bool {
-	if declaredMode(h.control(), rev) == kernel.Enforce {
+	if declaredMode(h.control(), rev, h.Harness) == kernel.Enforce {
 		return true
 	}
 	state, err := h.f.Snapshot()
@@ -79,7 +79,7 @@ func (h *handler) failClosed() ([]byte, bool, error) {
 		return nil, false, nil
 	}
 	evidence := map[string]any{
-		"checks": []string{RulePolicyUnreadable}, "harness": "claude", "tool": h.in.ToolName, "rule": RulePolicyUnreadable,
+		"checks": []string{RulePolicyUnreadable}, "harness": h.Harness, "tool": h.in.ToolName, "rule": RulePolicyUnreadable,
 		"reason": "the hook cannot load the applied policy: " + oneLine(unreadable.Err), "policy": unreadable.Revision, "mode": string(kernel.Enforce)}
 	if h.b.Item != nil {
 		evidence["epoch"] = h.b.Item.Lease.Epoch
