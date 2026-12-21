@@ -35,6 +35,7 @@ type Ledger interface {
 	RecordVerdict(id, station string, v factory.Verdict) (bool, error)
 	RecordRebase(before *factory.State, id string, r factory.Rebase) error
 	RecordRebaseConflict(before *factory.State, id string, c factory.RebaseConflict) error
+	RecordStationLand(before *factory.State, id string, l factory.StationLand) error
 	RecordReconcile(before *factory.State, r factory.Reconcile) error
 	Upgraded(actor string, u factory.Upgrade) error
 	RolledBack(actor string, u factory.Upgrade) error
