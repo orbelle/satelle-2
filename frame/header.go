@@ -70,7 +70,7 @@ func (fl Flow) OpenValue() string {
 	}
 	state := "below the limit"
 	if fl.Open >= fl.Limit {
-		state = fmt.Sprintf("at the limit: an agent's story new waits unconfirmed for role %s (%d waiting)", strings.Join(fl.confirmRoles(), " or "), len(fl.AwaitingPerson))
+		state = fmt.Sprintf("at the limit: an agent's story new waits unconfirmed for role %s (%d waiting)", strings.Join(fl.ConfirmRoles(), " or "), len(fl.AwaitingPerson))
 	}
 	if fl.InForce == nil || fl.InForce.Days <= 0 {
 		return fmt.Sprintf("%d of %d not started ([flow] open_limit), %s", fl.Open, fl.Limit, state)
@@ -127,7 +127,7 @@ func Warnings(f Frame, h HostFacts) []Warning {
 	return out
 }
 
-func (fl Flow) confirmRoles() []string {
+func (fl Flow) ConfirmRoles() []string {
 	if len(fl.OverLimitRoles) == 0 {
 		return kernel.DefaultOverLimitRoles
 	}

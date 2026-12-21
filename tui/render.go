@@ -487,16 +487,17 @@ func releaseStanding(d frame.Driver) string {
 // with the item it serves, the agent it stands in for and, when its use is
 // paid, that it is.
 // flowLines are the unstarted work against the factory's limit, the stories
-// raised over it that wait for a person, and the deferred story files still
-// waiting, oldest first.
+// raised over it that wait for a principal with an over-limit role, and the
+// deferred story files still waiting, oldest first.
 func flowLines(fl frame.Flow) []string {
 	out := []string{frame.FieldOpenWork + ": " + fl.OpenValue()}
+	roles := strings.Join(fl.ConfirmRoles(), " or ")
 	for _, a := range fl.AwaitingPerson {
 		what := a.ID
 		if a.Title != "" {
 			what += " \"" + a.Title + "\""
 		}
-		out = append(out, fmt.Sprintf("  waiting for a person %s raised by %s at %s; satelle story confirm %s (a person)", what, a.RaisedBy, a.At, a.ID))
+		out = append(out, fmt.Sprintf("  waiting for role %s: %s raised by %s at %s; satelle story confirm %s (role %s)", roles, what, a.RaisedBy, a.At, a.ID, roles))
 	}
 	for _, d := range fl.Deferred {
 		what := cmp.Or(d.Source, "-")

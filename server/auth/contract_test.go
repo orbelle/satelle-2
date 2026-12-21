@@ -55,6 +55,7 @@ func TestStoreContract(t *testing.T) {
 	}{
 		{"accounts", contractAccounts},
 		{"bindings", contractBindings},
+		{"super admin bindings", contractSuperAdminBindingsAC5},
 		{"owner claim concurrent", contractOwnerConcurrent},
 		{"tokens", contractTokens},
 		{"revoke", contractRevoke},
@@ -139,6 +140,43 @@ func contractBindings(t *testing.T, s *Store, _ *clock) {
 	}
 	if all, err := s.Bindings(); err != nil || len(all) != 1 {
 		t.Fatal(all, err)
+	}
+}
+
+// AC5: a super admin binds without becoming the owner, once per account and
+// principal, and leaves the owner claim open.
+func contractSuperAdminBindingsAC5(t *testing.T, s *Store, _ *clock) {
+	a, b, c := AccountKey("n", "a"), AccountKey("n", "b"), AccountKey("n", "c")
+	if _, err := s.BindSuperAdmin("short", "alice"); err == nil {
+		t.Error("AC5: bad account key accepted")
+	}
+	if _, err := s.BindSuperAdmin(a, ""); err == nil {
+		t.Error("AC5: empty principal accepted")
+	}
+	for name, try := range map[string][2]string{"first": {a, "alice"}, "second": {b, "carol"}} {
+		if ok, err := s.BindSuperAdmin(try[0], try[1]); !ok || err != nil {
+			t.Fatalf("AC5: %s super admin refused: bound=%v err=%v", name, ok, err)
+		}
+	}
+	for name, try := range map[string][2]string{"same account": {a, "dave"}, "same principal": {c, "alice"}} {
+		if ok, err := s.BindSuperAdmin(try[0], try[1]); ok || err != nil {
+			t.Errorf("AC5: %s: bound=%v err=%v", name, ok, err)
+		}
+	}
+	if _, ok, err := s.Owner(); ok || err != nil {
+		t.Fatal("AC5: a super admin was bound as the owner", ok, err)
+	}
+	if got, ok, err := s.Binding(a); !ok || err != nil || got.Principal != "alice" || got.Owner {
+		t.Fatalf("AC5: super admin binding %+v %v %v", got, ok, err)
+	}
+	if ok, err := s.BindOwner(c, "bob"); !ok || err != nil {
+		t.Fatal("AC5: the owner claim was taken by super admins", ok, err)
+	}
+	if owner, ok, err := s.Owner(); !ok || err != nil || owner.Principal != "bob" {
+		t.Fatalf("AC5: owner %+v %v %v", owner, ok, err)
+	}
+	if all, err := s.Bindings(); err != nil || len(all) != 3 {
+		t.Fatal("AC5:", all, err)
 	}
 }
 
