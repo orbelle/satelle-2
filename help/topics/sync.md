@@ -157,9 +157,18 @@ A join streams the hub's events from 0 in pages of 1,000 (GET /v1/events), verif
 takes the fold on the last page; GET /v1/snapshot serves only reads with --hub and story list --all. The hub writes
 a snapshot from the state it holds as it sends it, and sends at most two at once: a third is answered 503 with
 Retry-After, and satelle sends it again after that wait, doubling it up to 8s, for up to a minute. A story list on a
-replica checked within its 2s read budget reads the replica and sends the hub nothing. This build speaks /v1 protocol 2. A
-protocol 2 hub still serves a protocol 1 satelle for one release, with the full fold sealed for it; the release after
-refuses it and names the upgrade (satelle update).
+replica checked within its 2s read budget reads the replica and sends the hub nothing. This build speaks /v1 protocol 3. A
+protocol 3 hub still serves a protocol 1 satelle, with the full fold sealed for it with seal 1, and refuses a protocol 2
+satelle, which reads seal 2 only, naming the release that reads seal 3 and the upgrade (satelle update).
+
+The seal binds the state beside the events to the chain head. Seal 3, which this build writes, keeps each item's
+manifest entry (its item and stub digests) in one of 4,096 leaves chosen by the FNV-1a hash of its ID, digests each
+leaf (its entries' lines in ID order), each group of 64 leaves and then the head hash, the header and the 64 group
+digests. A commit re-digests only the leaves of the items it changed and their groups, so sealing a commit costs the
+same at 800 items and at 20,000. The seal is a function of the head and the state, as seal 2 was, so a replica, a
+hosted store and satelle doctor verify it from the state at a checkpoint or by folding from genesis. A ledger sealed
+with seal 2 is read and verified under seal 2 until a seal 3 build first commits to it: that commit records store.seal
+{"seal":3} as its first event and seals its state with seal 3.
 
 A replica is runtime/replica/replica.db, a SQLite database holding the active set in full (every item not done or
 cancelled, the last landed candidates and the items they name, with their events), a stub of every other item (ID,

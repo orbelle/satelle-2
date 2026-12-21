@@ -131,12 +131,12 @@ func (l *syncedLog) String() string {
 type countedSweeps struct {
 	sweeps chan time.Time
 	next   atomic.Int64
-	sweptN atomic.Int64
+	count  atomic.Int64
 	asked  atomic.Int64
 }
 
 func (c *countedSweeps) Sweep(context.Context) error {
-	c.sweptN.Add(1)
+	c.count.Add(1)
 	c.sweeps <- time.Now()
 	return nil
 }
@@ -162,9 +162,9 @@ func (c *countedSweeps) swept(t *testing.T, why string) time.Time {
 
 func (c *countedSweeps) settled(t *testing.T) {
 	t.Helper()
-	for deadline := time.Now().Add(followCeiling); c.asked.Load() < c.sweptN.Load(); {
+	for deadline := time.Now().Add(followCeiling); c.asked.Load() < c.count.Load(); {
 		if time.Now().After(deadline) {
-			t.Fatalf("AC1: serve did not ask for its next deadline after %d sweeps", c.sweptN.Load())
+			t.Fatalf("AC1: serve did not ask for its next deadline after sweep %d", c.count.Load())
 		}
 		time.Sleep(time.Millisecond)
 	}
@@ -198,8 +198,8 @@ func TestAC1JoinedServeSweepsOnHeadMovesAndDeadlinesNeverOnATimer(t *testing.T) 
 		t.Fatal(err)
 	}
 	sw.swept(t, "after the head moved")
-	x.awaitPolls(t, 1)
 	sw.settled(t)
+	x.awaitPolls(t, 1)
 	due := time.Now().Add(1500 * time.Millisecond)
 	sw.next.Store(due.UnixMilli())
 	if _, err := x.f.NewStory("bob", factory.StoryFile{Title: "moves it again"}); err != nil {

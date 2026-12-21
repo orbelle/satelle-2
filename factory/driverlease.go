@@ -36,6 +36,7 @@ type DriverClaim struct {
 	Host    string        `json:"host"`
 	Version string        `json:"version,omitempty"`
 	Commit  string        `json:"commit,omitempty"`
+	Hooks   string        `json:"hooks,omitempty"`
 	Epoch   uint64        `json:"epoch,omitempty"`
 	Report  *DriverStatus `json:"report,omitempty"`
 

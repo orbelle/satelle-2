@@ -165,6 +165,7 @@ func serveCommand(ctx context.Context, args []string, g globals) error {
 }
 
 func selfReload(ctx context.Context, d *driver.Driver, control, exe string, host policy.HostSettings, claim *driver.ServeClaim) {
+	d.Hooks = &driver.HookPins{Checkouts: hostCheckouts([]string{control}), Binary: resolvedPath(d.Bin), Version: Version}
 	var err error
 	if d.Reload, err = driver.NewReloader(exe, os.Args, os.Environ()); err != nil {
 		fmt.Printf("satelle serve: self-reload is unavailable: %v\n", err)
