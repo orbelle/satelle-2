@@ -78,9 +78,10 @@ commit of main is one landing of the release train).
 ## Publish a release
 
 satelle-2 builds and publishes its release; satelle-2-infra deploys it.
-satelle-2 runs no `fly` or `flyctl` command, pushes nothing to Fly's
+satelle-2 runs no `fly` or `flyctl` command, pushes no image to any
 registry and never reads a Fly token; satelle-2-infra owns every change to
-Fly, deploying each released image by digest. Tests run in the factory's
+Fly: satelle-2-infra pushes each image to registry.fly.io from the archive
+the release carries and deploys it by the digest that push reports. Tests run in the factory's
 stations, so GitHub runs no tests (see
 [Where the full suite runs](#where-the-full-suite-runs)).
 
@@ -97,9 +98,9 @@ takes the full 40-hex commit, keeps its state in `$RELEASE_DIR` (default
 non-zero with one line naming the step, the service or asset and the cause,
 and changes nothing after that step. The release-services train runs them in
 this order, and `integration/release_scripts_test.go` runs the same order
-against a local registry and stub git, gh and services.
+against stub git, gh and services.
 
-1. `scripts/release/build.sh COMMIT` refuses an unset `$RELEASE_REGISTRY`, a
+1. `scripts/release/build.sh COMMIT` refuses a
    commit that is not on main (`$RELEASE_MAIN`, default
    `refs/remotes/origin/main`) and a commit already built, checks the commit
    out into a scratch worktree and runs the cost gate there under 6.25% of
@@ -110,17 +111,17 @@ against a local registry and stub git, gh and services.
    ./cmd/dist -version` (see Version numbering), refusing a `-dev` version.
    It builds
    `satelle-server.Dockerfile` and `satelle-site.Dockerfile` once each at
-   the commit, with `VERSION` and `COMMIT` stamped, as
-   `$RELEASE_REGISTRY/satelle-2-server:<commit>` and
-   `$RELEASE_REGISTRY/satelle-2-site:<commit>`, pushes each, saves each with
-   `docker save` as an OCI image layout archive,
+   the commit, with `VERSION` and `COMMIT` stamped, as the local images
+   `satelle-2-server:<commit>` and `satelle-2-site:<commit>`, pushes neither
+   to any registry, saves each with `docker save` as an OCI image layout
+   archive,
    `satelle-2-server-<commit>.oci.tar` and `satelle-2-site-<commit>.oci.tar`,
    and writes the release record `release.json` beside them: the record
    satelle-2-infra's `scripts/release-deploy.sh` reads. It names the commit
    (40 hex), the version `vX.Y.Z`, the CLI assets the release must carry
    (`go run ./cmd/dist -assets`) and, for each image, its kind (`server` or
-   `site`), app, service URL, image, pushed digest, archive and the
-   archive's sha256. `integration/release_record_contract_test.go` runs a
+   `site`), app, service URL, archive and the archive's sha256, and names
+   no registry and no registry digest. `integration/release_record_contract_test.go` runs a
    pinned copy of `release-deploy.sh --dry-run` against a record `build.sh`
    wrote. It builds no CLI binary.
 2. `scripts/release/tag.sh COMMIT` reads the release record, refuses a

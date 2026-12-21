@@ -176,16 +176,17 @@ Publishing is substrate: a factory that does not publish drops the station and p
 No test run uses the race detector. The satelle repository's GitHub runs no tests: tests run in the factory's
 stations, and its release train's integration-tests station runs the integration gate before a candidate lands. The
 satelle repository's release train runs its scripts/release/ commands on a factory host for the landed commit, in this
-order: build.sh builds the server and site images once at the commit with VERSION and COMMIT stamped, pushes them to
-RELEASE_REGISTRY, saves each as an OCI archive and writes a release record (release.json) naming the commit, the
-version vX.Y.Z and each image's kind (server or site), digest, archive and sha256, the record satelle-2-infra reads to
-deploy the release, and builds no CLI binary; tag.sh pushes the tag vVERSION at the commit; verify.sh checks that each service the
+order: build.sh builds the server and site images once at the commit with VERSION and COMMIT stamped, pushes neither to any
+registry, saves each as an OCI archive and writes a release record (release.json) naming the commit, the version
+vX.Y.Z and each image's kind (server or site), app, service URL, archive and sha256, and no registry or registry
+digest, the record satelle-2-infra reads to deploy the release, and builds no CLI binary; tag.sh pushes the tag vVERSION at the commit; verify.sh checks that each service the
 record names answers /healthz 200 naming the commit, and that the GitHub release vVERSION carries every CLI binary and
 SHA256SUMS. The tag starts the repository's one GitHub workflow, cli-release.yml, which builds the CLI binaries with
 SHA256SUMS and publishes the GitHub release; it runs no test, builds no image, pushes to no registry and deploys
 nothing. Each command exits non-zero with one line naming the step and the cause, and changes nothing after the failed
 step. The satelle repository runs no fly or flyctl command: satelle-2-infra owns
-every change to Fly, and deploys each released image by digest.
+every change to Fly: satelle-2-infra pushes each image to registry.fly.io from the archive the release carries, and
+deploys it by digest.
 
 A PUBLISHED RELEASE AND THE DRIVER
 

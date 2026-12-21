@@ -5,7 +5,6 @@ SERVER_APP=${RELEASE_SERVER_APP:-satelle-2-server}
 SITE_APP=${RELEASE_SITE_APP:-satelle-2-site}
 SERVER_URL=${RELEASE_SERVER_URL:-https://v2.satelle.dev}
 SITE_URL=${RELEASE_SITE_URL:-https://satelle-2-site.fly.dev}
-REGISTRY=${RELEASE_REGISTRY:-}
 REMOTE=${RELEASE_REMOTE:-origin}
 BOTH="$SERVER_APP and $SITE_APP"
 MAIN=${RELEASE_MAIN:-refs/remotes/origin/main}

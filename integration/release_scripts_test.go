@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -332,7 +333,7 @@ func (x *trainHost) commitAll(message string) string {
 	git(x.t, x.repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m", message)
 	commit := strings.TrimSpace(git(x.t, x.repo, "rev-parse", "HEAD"))
 	for _, app := range []string{"satelle-2-server", "satelle-2-site"} {
-		x.images = append(x.images, x.regAddr+"/"+app+":"+commit)
+		x.images = append(x.images, app+":"+commit)
 	}
 	return commit
 }
@@ -355,7 +356,6 @@ func (x *trainHost) runCommit(command, commit string, env ...string) releaseRun 
 		"PATH="+x.stubs+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"RELEASE_DIR="+x.dir,
 		"RELEASE_MAIN=refs/heads/main",
-		"RELEASE_REGISTRY="+x.regAddr,
 		"RELEASE_SERVER_URL="+x.urls["satelle-2-server"],
 		"RELEASE_SITE_URL="+x.urls["satelle-2-site"],
 		"RELEASE_VERIFY_ATTEMPTS=1",
@@ -454,8 +454,6 @@ type releaseRecord struct {
 		Kind    string `json:"kind"`
 		App     string `json:"app"`
 		URL     string `json:"url"`
-		Image   string `json:"image"`
-		Digest  string `json:"digest"`
 		Archive string `json:"archive"`
 		SHA256  string `json:"sha256"`
 	} `json:"images"`
@@ -488,8 +486,8 @@ func TestSto_6eb5ac00AC1BuildBuildsTheServiceImagesOnceAndRecordsEachDigestAndNo
 	if r := x.run("build"); r.code != 0 {
 		t.Fatalf("AC1: build failed: %s %s", r.stdout, r.stderr)
 	}
-	if got := strings.Join(x.calls(), "\n"); got != "dist -version\ndist -assets\ndocker build\ndocker push\ndocker build\ndocker push" {
-		t.Errorf("AC1: build ran\n%s\nwant the version, the asset names, then each image built and pushed once", got)
+	if got := strings.Join(x.calls(), "\n"); got != "dist -version\ndist -assets\ndocker build\ndocker build" {
+		t.Errorf("AC1: build ran\n%s\nwant the version, the asset names, then each image built once and pushed nowhere (sto_fbeba1e1 AC1)", got)
 	}
 	rec := x.record()
 	if rec.Commit != x.commit || rec.Version != "v2.2.7" {
@@ -504,15 +502,14 @@ func TestSto_6eb5ac00AC1BuildBuildsTheServiceImagesOnceAndRecordsEachDigestAndNo
 	written := map[string]bool{"release.json": true, "cost-gate.log": true}
 	for i, app := range []string{"satelle-2-server", "satelle-2-site"} {
 		svc := rec.Images[i]
-		pushed := x.registry.tag(app, x.commit)
-		if svc.Kind != []string{"server", "site"}[i] || svc.App != app || svc.URL != x.urls[app] || svc.Image != x.regAddr+"/"+app || pushed == "" || svc.Digest != pushed {
-			t.Errorf("AC1: the record's %s entry is %+v; the registry holds %s:%s at %q", app, svc, app, x.commit, pushed)
+		if svc.Kind != []string{"server", "site"}[i] || svc.App != app || svc.URL != x.urls[app] {
+			t.Errorf("AC1: the record's %s entry is %+v", app, svc)
 		}
 		if svc.Archive != app+"-"+x.commit+".oci.tar" || fileSHA256(t, filepath.Join(x.dir, svc.Archive)) != svc.SHA256 {
 			t.Errorf("AC1: the record names the %s archive %q with sha256 %q", app, svc.Archive, svc.SHA256)
 		}
 		written[svc.Archive] = true
-		out, err := dockerCommand("image", "inspect", "--format", "{{index .Config.Labels \"version\"}} {{index .Config.Labels \"commit\"}}", x.regAddr+"/"+app+":"+x.commit).Output()
+		out, err := dockerCommand("image", "inspect", "--format", "{{index .Config.Labels \"version\"}} {{index .Config.Labels \"commit\"}}", app+":"+x.commit).Output()
 		if err != nil {
 			t.Fatalf("AC1: docker image inspect %s: %v", app, err)
 		}
@@ -617,9 +614,7 @@ func TestSto_6eb5ac00AC5TheTrainOrderBuildTagVerifyAndEveryRefusal(t *testing.T)
 	x := newTrainHost(t)
 	all := "STUB_GH_ASSETS=satelle-linux-amd64 satelle-darwin-arm64 install.sh SHA256SUMS"
 
-	r := x.run("build", "RELEASE_REGISTRY=")
-	requireOneLineFailure(t, "AC5 build without a registry", r, "release build", "checking the registry", "RELEASE_REGISTRY is not set")
-	r = x.runCommit("build", strings.Repeat("ab", 20))
+	r := x.runCommit("build", strings.Repeat("ab", 20))
 	requireOneLineFailure(t, "AC5 build of an unknown commit", r, "release build", "checking the commit", "is not a commit of")
 	r = x.runCommit("build", "abc")
 	requireOneLineFailure(t, "AC5 build of a short commit", r, "release build", "reading the commit", "is not a full 40-hex commit")
@@ -655,7 +650,7 @@ func TestSto_6eb5ac00AC5TheTrainOrderBuildTagVerifyAndEveryRefusal(t *testing.T)
 
 	git(t, x.repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "revert", "--no-edit", "HEAD")
 	x.commit = strings.TrimSpace(git(t, x.repo, "rev-parse", "HEAD"))
-	x.images = append(x.images, x.regAddr+"/satelle-2-server:"+x.commit, x.regAddr+"/satelle-2-site:"+x.commit)
+	x.images = append(x.images, "satelle-2-server:"+x.commit, "satelle-2-site:"+x.commit)
 	git(t, x.repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "tag", "v2.2.7", side)
 	git(t, x.repo, "push", "-q", "origin", "refs/tags/v2.2.7")
 	if r := x.run("build"); r.code != 0 {
@@ -677,12 +672,12 @@ func TestSto_6eb5ac00AC5TheTrainOrderBuildTagVerifyAndEveryRefusal(t *testing.T)
 			t.Fatalf("AC5: %s failed in train order: %s %s", step, r.stdout, r.stderr)
 		}
 	}
-	want := []string{"dist -version", "dist -assets", "docker build", "docker push", "docker build", "docker push", "git push", "healthz satelle-2-server", "healthz satelle-2-site", "gh release"}
+	want := []string{"dist -version", "dist -assets", "docker build", "docker build", "git push", "healthz satelle-2-server", "healthz satelle-2-site", "gh release"}
 	if got := x.calls(); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("AC5: the train ran\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	rec := x.record()
-	if rec.Commit != x.commit || rec.Version != "v2.2.7" || len(rec.Images) != 2 || rec.Images[0].Digest != x.registry.tag("satelle-2-server", x.commit) || rec.Images[1].Digest != x.registry.tag("satelle-2-site", x.commit) {
+	if rec.Commit != x.commit || rec.Version != "v2.2.7" || len(rec.Images) != 2 || rec.Images[0].SHA256 == "" || rec.Images[1].SHA256 == "" {
 		t.Errorf("AC5: the release record is %+v", rec)
 	}
 	if got := x.remoteTag("v2.2.7"); got != x.commit {
@@ -727,7 +722,7 @@ func TestSto_300b8267AC3AFailedCostGateStopsTheBuildAndNothingIsPublished(t *tes
 		if pushed := x.registry.tag(app, over); pushed != "" {
 			t.Errorf("AC3: a failed cost gate pushed %s:%s", app, over)
 		}
-		if dockerCommand("image", "inspect", x.regAddr+"/"+app+":"+over).Run() == nil {
+		if dockerCommand("image", "inspect", app+":"+over).Run() == nil {
 			t.Errorf("AC3: a failed cost gate built %s", app)
 		}
 	}
@@ -858,4 +853,124 @@ func dockerCommand(args ...string) *exec.Cmd {
 	cmd := exec.Command("docker", args...)
 	cmd.Env = toolchainEnv(dockerNamed()...)
 	return cmd
+}
+
+var dockerPushes = regexp.MustCompile(`^docker (push|image push|tag|image tag|login)\b`)
+
+func (x *trainHost) dockerPushes() []string {
+	x.t.Helper()
+	raw, err := os.ReadFile(x.log)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	var lines []string
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if dockerPushes.MatchString(line) {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+func (x *trainHost) requireUnpushedRecord(ac string) {
+	x.t.Helper()
+	if got := strings.Join(x.calls(), "\n"); got != "dist -version\ndist -assets\ndocker build\ndocker build" {
+		x.t.Errorf("%s: build ran\n%s\nwant the version, the asset names and each image built once", ac, got)
+	}
+	if pushes := x.dockerPushes(); len(pushes) > 0 {
+		x.t.Errorf("%s: build pushed: %q", ac, pushes)
+	}
+	if len(x.registry.tags) != 0 {
+		x.t.Errorf("%s: the registry holds %v", ac, x.registry.tags)
+	}
+	var raw struct {
+		Images []map[string]any `json:"images"`
+	}
+	if err := json.Unmarshal(readBytes(x.t, filepath.Join(x.dir, "release.json")), &raw); err != nil {
+		x.t.Fatalf("%s: release.json is not JSON: %v", ac, err)
+	}
+	if len(raw.Images) != 2 {
+		x.t.Fatalf("%s: release.json names %d images, want 2", ac, len(raw.Images))
+	}
+	for i, app := range []string{"satelle-2-server", "satelle-2-site"} {
+		img := raw.Images[i]
+		var keys []string
+		for k := range img {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		if got := strings.Join(keys, " "); got != "app archive kind sha256 url" {
+			x.t.Errorf("%s: the %s entry names %q, want app archive kind sha256 url and no registry or digest", ac, app, got)
+		}
+		archive := app + "-" + x.commit + ".oci.tar"
+		if img["kind"] != []string{"server", "site"}[i] || img["app"] != app || img["url"] != x.urls[app] || img["archive"] != archive {
+			x.t.Errorf("%s: the %s entry is %v", ac, app, img)
+			continue
+		}
+		if got := fileSHA256(x.t, filepath.Join(x.dir, archive)); img["sha256"] != got {
+			x.t.Errorf("%s: the %s entry gives sha256 %v, the archive has %s", ac, app, img["sha256"], got)
+		}
+		if err := dockerCommand("image", "inspect", app+":"+x.commit).Run(); err != nil {
+			x.t.Errorf("%s: build tagged no image %s:%s: %v", ac, app, x.commit, err)
+		}
+	}
+}
+
+func TestSto_fbeba1e1AC1AC5BuildWithNoRegistryPushesNothingAndRecordsEachArchive(t *testing.T) {
+	x := newTrainHost(t)
+	r := x.run("build")
+	if r.code != 0 {
+		t.Fatalf("AC1: build with no RELEASE_REGISTRY failed: %s %s", r.stdout, r.stderr)
+	}
+	x.requireUnpushedRecord("AC1")
+	if strings.Contains(r.stdout+r.stderr, "push") {
+		t.Errorf("AC5: build says it pushes: %s%s", r.stdout, r.stderr)
+	}
+}
+
+func TestSto_fbeba1e1AC3ASetRegistryIsIgnoredAndNothingIsPushed(t *testing.T) {
+	x := newTrainHost(t)
+	r := x.run("build", "RELEASE_REGISTRY="+x.regAddr)
+	if r.code != 0 {
+		t.Fatalf("AC3: build with RELEASE_REGISTRY set failed: %s %s", r.stdout, r.stderr)
+	}
+	x.requireUnpushedRecord("AC3")
+	if strings.Contains(r.stdout+r.stderr, x.regAddr) || strings.Contains(string(readBytes(t, filepath.Join(x.dir, "release.json"))), x.regAddr) {
+		t.Errorf("AC3: build used RELEASE_REGISTRY %s: %s%s", x.regAddr, r.stdout, r.stderr)
+	}
+	for _, app := range []string{"satelle-2-server", "satelle-2-site"} {
+		if dockerCommand("image", "inspect", x.regAddr+"/"+app+":"+x.commit).Run() == nil {
+			t.Errorf("AC3: build tagged %s/%s:%s", x.regAddr, app, x.commit)
+		}
+	}
+}
+
+func TestSto_fbeba1e1AC5TheReleaseScriptsRunNoDockerPush(t *testing.T) {
+	for _, name := range []string{"build.sh", "lib.sh", "tag.sh", "verify.sh"} {
+		text := readRepo(t, repoRoot(t), "scripts", "release", name)
+		for _, banned := range []string{"docker push", "docker image push", "docker login", "RELEASE_REGISTRY"} {
+			if strings.Contains(text, banned) {
+				t.Errorf("AC5: scripts/release/%s names %q", name, banned)
+			}
+		}
+	}
+}
+
+func TestSto_fbeba1e1AC4TheReleaseDocsNameNoRegistryAndSayInfraPushesToFly(t *testing.T) {
+	root := repoRoot(t)
+	for _, doc := range [][]string{{"docs", "RUN.md"}, {"docs", "HOSTING.md"}, {"help", "topics", "release.md"}} {
+		name := filepath.ToSlash(filepath.Join(doc...))
+		text := strings.Join(strings.Fields(strings.ReplaceAll(readRepo(t, root, doc...), "`", "")), " ")
+		for _, banned := range []string{"RELEASE_REGISTRY", "ghcr.io"} {
+			if strings.Contains(text, banned) {
+				t.Errorf("AC4: %s names %s", name, banned)
+			}
+		}
+		if !strings.Contains(text, "satelle-2-infra pushes each image to registry.fly.io") {
+			t.Errorf("AC4: %s does not say satelle-2-infra pushes each image to registry.fly.io", name)
+		}
+	}
 }
