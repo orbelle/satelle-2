@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -65,6 +66,10 @@ type remote struct {
 	confirmed atomic.Int64
 	written   atomic.Int64
 	halt      func(step string) error
+
+	every    atomic.Int64
+	reported sync.Mutex
+	report   reportedClaim
 }
 
 func (r *remote) remember(v view) known {
