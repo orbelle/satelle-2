@@ -2,9 +2,39 @@ package host
 
 import (
 	"cmp"
+	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
+
+var (
+	claudeLimit  = regexp.MustCompile(`(?i)^you['’]ve hit your .*\blimit\b`)
+	claudeResets = regexp.MustCompile(`\bresets (\d{1,2}(?::\d{2})?[ap]m) \(([^)]+)\)`)
+)
+
+func claudeUntil(said string, now time.Time) time.Time {
+	m := claudeResets.FindStringSubmatch(said)
+	if m == nil {
+		return time.Time{}
+	}
+	layout := "3pm"
+	if strings.Contains(m[1], ":") {
+		layout = "3:04pm"
+	}
+	clock, err := time.Parse(layout, m[1])
+	zone, unknown := time.LoadLocation(m[2])
+	if err != nil || unknown != nil {
+		return time.Time{}
+	}
+	day := now.In(zone)
+	until := time.Date(day.Year(), day.Month(), day.Day(), clock.Hour(), clock.Minute(), 0, 0, zone)
+	if !until.After(now) {
+		until = until.AddDate(0, 0, 1)
+	}
+	return until
+}
 
 var claude = adapter{
 	stdin:   func(s session) string { return s.prompt },
@@ -35,5 +65,17 @@ var claude = adapter{
 		if m.Type == "system" && m.Subtype == "permission_denied" {
 			a.refuse(cmp.Or(a.calls[m.ToolUseID], m.ToolName))
 		}
+		var event struct {
+			Info struct {
+				Status   string
+				ResetsAt int64
+			} `json:"rate_limit_info"`
+		}
+		if m.Type == "rate_limit_event" && json.Unmarshal(line, &event) == nil && event.Info.Status == "rejected" && event.Info.ResetsAt != 0 {
+			a.until = time.Unix(event.Info.ResetsAt, 0)
+		}
+	},
+	limit: func(said string, now time.Time) (time.Time, bool) {
+		return claudeUntil(said, now), claudeLimit.MatchString(said)
 	},
 }

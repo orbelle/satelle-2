@@ -13,14 +13,14 @@ func TestWhoeverWorkedWhenTheRevisionChangedIsItsAuthorWhateverBecameOfTheAttemp
 	w.create("sto_1", Created{})
 	w.settleTo("sto_1", KindAgent)
 	planner := w.due(KindAgent, "sto_1")[0]
-	w.must(w.book.begin(planner, satelle, "host-2", Author{"s-1", "third"}))
+	w.must(w.book.begin(planner, satelle, "host-2", Author{Session: "s-1", Family: "third"}))
 	same := w.item("sto_1").Revision
 	done := planner.Answer(Passed, "")
 	done.After = &same
 	w.must(w.book.Finish(done, satelle))
 	w.settleTo("sto_1", KindAgent)
 	coder := w.due(KindAgent, "sto_1")[0]
-	w.must(w.book.begin(coder, satelle, "host-2", Author{"s-2", "second"}))
+	w.must(w.book.begin(coder, satelle, "host-2", Author{Session: "s-2", Family: "second"}))
 	if it := w.item("sto_1"); len(it.Families) != 0 || len(it.Authors) != 1 {
 		t.Fatalf("before anything changed the authors are %v, and %v may be", it.Families, it.Authors)
 	}
@@ -36,7 +36,7 @@ func TestTheLoopRecordsTheAuthorWhenTheWorkStarts(t *testing.T) {
 	w := newWorld(t, loaded(t, factoryDir))
 	w.create("sto_1", Created{})
 	w.loop.Author = func(a Action) (Author, error) {
-		return Author{"session of " + a.Agent, "family of " + a.Agent}, nil
+		return Author{Session: "session of " + a.Agent, Family: "family of " + a.Agent}, nil
 	}
 	w.until("sto_1", "done")
 	told := 0
@@ -69,7 +69,7 @@ func TestNoWorkIsStartedWhileItsAuthorCannotBeRead(t *testing.T) {
 		if broken {
 			return Author{Session: "s-1"}, errors.New("the agents are broken")
 		}
-		return Author{"s-2", "family of " + a.Agent}, nil
+		return Author{Session: "s-2", Family: "family of " + a.Agent}, nil
 	}
 	started := func() (families []string) {
 		events, _ := w.store.Read(0)
