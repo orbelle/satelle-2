@@ -115,6 +115,48 @@ satelle worker nuc --trust    # also lets an agent program there trust the folde
 - The service ends with the ssh session until an administrator lets it linger.
   The command is printed: `sudo loginctl enable-linger NAME`.
 
+## Connect an AI client
+
+An AI client such as Claude reads the factories of a server over MCP. It needs
+only this address, where SERVER is the address of your server, such as
+`https://v2.satelle.dev`:
+
+```
+SERVER/mcp
+```
+
+- **Claude on the web:** add a custom connector in the settings, under
+  Connectors, and give it the address. Leave the OAuth fields empty.
+- **Claude on a phone:** a connector that was added on the web is there too.
+- **Claude Code in a terminal:** run the command, then type `/mcp` in Claude Code
+  and sign in.
+
+  ```sh
+  claude mcp add --transport http satelle SERVER/mcp
+  ```
+
+The browser opens the sign-in of the server. Then a page says which client asks,
+where its access goes and what it may do. Choose Allow only if you started this
+yourself. The client reads every factory that you may see and changes nothing. A
+token of a machine and a key are not taken.
+
+To end the access of a client, open **Clients** on a page of the server and choose
+End. It ends at once. A client that has not asked for 30 days signs in again.
+
+| Tool | What it reads |
+|---|---|
+| `factories` | the factories that you may see |
+| `overview` | what runs, waits and needs a person in one factory |
+| `stories` | its stories, by the filters of the page Stories |
+| `story` | one story with its text, gates, reasons and ledger |
+| `releases` | its queues, what they carry, and the tasks that took it |
+| `machines` | its machines and agents |
+| `text` | the rest of a text that another answer cut |
+
+Lists come in pages, and each answer names the page of the server that shows the
+same. A client may ask 60 times at once and then once a second. When it asks more
+often it is told how long to wait.
+
 ## Install a release
 
 A host joins a factory without a source checkout or a Go toolchain. On Linux
