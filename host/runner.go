@@ -99,8 +99,17 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 	for _, c := range a.Carries {
 		carried = append(carried, c.Revision.ID)
 	}
-	s.env = []string{"GIT_CEILING_DIRECTORIES=" + s.ceiling, "SATELLE=" + program, "SATELLE_FACTORY=" + f.Root, "SATELLE_ITEM=" + a.Item, "SATELLE_TITLE=" + s.item.Title, "SATELLE_STORY=" + story,
-		"SATELLE_CATEGORY=" + s.item.Category, "SATELLE_TAGS=" + strings.Join(s.item.Tags, " "), "SATELLE_CARRIED_REVISIONS=" + strings.Join(carried, " ")}
+	s.env = []string{
+		"GIT_CEILING_DIRECTORIES=" + s.ceiling,
+		"SATELLE=" + program,
+		"SATELLE_FACTORY=" + f.Root,
+		"SATELLE_ITEM=" + a.Item,
+		"SATELLE_TITLE=" + s.item.Title,
+		"SATELLE_STORY=" + story,
+		"SATELLE_CATEGORY=" + s.item.Category,
+		"SATELLE_TAGS=" + strings.Join(s.item.Tags, " "),
+		"SATELLE_CARRIED_REVISIONS=" + strings.Join(carried, " "),
+	}
 	if s.hasCommits() {
 		s.env = append(s.env, "SATELLE_REPOSITORY="+s.repository.Path, "SATELLE_BASE="+s.repository.Branch, "SATELLE_BRANCH="+s.branch())
 	}

@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,7 +72,9 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 			if c.how != "hang" {
 				limit = time.Minute
 			}
-			r := w.ask(t.Context(), Agent{Program: c.program, Family: "f", Limit: engine.Duration(limit)}, s, nil)
+			ctx, stop := context.WithTimeout(t.Context(), 20*time.Second)
+			defer stop()
+			r := w.ask(ctx, Agent{Program: c.program, Family: "f", Limit: engine.Duration(limit)}, s, nil)
 			if c.want == "" {
 				if r.Verdict != engine.Passed || r.Reason != "s is done" || r.Family != "f" || r.Session == "" {
 					t.Fatalf("%+v", r)

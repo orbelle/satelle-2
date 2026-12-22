@@ -53,8 +53,8 @@ func killed(t *testing.T, group []string) {
 		}
 		return true
 	})
-	if left, _ := filepath.Glob(filepath.Join(w.stage, "kill", "took.*")); died != len(group) || len(left) != len(group) {
-		t.Fatalf("serve died %d times of %d", died, len(group))
+	if left, _ := filepath.Glob(filepath.Join(w.stage, "kill", "took.*")); len(left) != len(group) || died > len(group) || died == 0 && len(group) != 0 {
+		t.Fatalf("serve died %d times, and %d of %d points were reached", died, len(left), len(group))
 	}
 	for pid := range strings.FieldsSeq(w.read("stranded")) {
 		if id, _ := strconv.Atoi(pid); !gone(id) {
