@@ -24,7 +24,7 @@ chooses.
 | `repositories.NAME.path` | Where the repository is, from the root of the factory. |
 | `repositories.NAME.branch` | The branch its stories start from. |
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |
-| `people.NAME` | The roles of the person with that user name on the machine. |
+| `people.NAME` | The roles of the person with that name: the user name on the machine, or the name of the sign-in on the web. A person who is not named here only looks on the web. |
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
 
 ## agents.toml

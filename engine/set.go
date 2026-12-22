@@ -21,8 +21,9 @@ type Set struct {
 	Rules     Rules
 	Depends   Depends
 	Groups    []Group
-	Waiting   *Waiting          `json:",omitempty"`
-	From      map[string]string `json:"-"`
+	Waiting   *Waiting            `json:",omitempty"`
+	People    map[string][]string `json:",omitempty"`
+	From      map[string]string   `json:"-"`
 }
 
 type Workflow struct {

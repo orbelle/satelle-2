@@ -65,16 +65,19 @@ func (f *Factory) Answer(id, gate string, yes bool, reason string, by engine.Act
 	if err != nil {
 		return err
 	}
-	verdict := engine.Failed
-	if yes {
-		verdict = engine.Passed
-	}
 	for _, open := range it.Open {
 		if open.Gate == gate || open.Gate == "" && it.Step == gate {
-			return f.Book.Finish(open.Answer(verdict, veil(reason)), by)
+			return f.Book.Finish(open.Answer(verdict(yes), veil(reason)), by)
 		}
 	}
 	return fmt.Errorf("%s asks nobody about %s now", id, gate)
+}
+
+func verdict(yes bool) engine.Verdict {
+	if yes {
+		return engine.Passed
+	}
+	return engine.Failed
 }
 
 func (f *Factory) Move(id, to, at, reason string, by engine.Actor) error {
@@ -99,7 +102,7 @@ func (f *Factory) Start(queue string, by engine.Actor) (string, error) {
 		}
 		return a.Item, f.Book.Start(a, by)
 	}
-	return "", fmt.Errorf("queue %s holds nothing that waits", queue)
+	return "", engine.Refusal(fmt.Sprintf("queue %s holds nothing that waits", queue))
 }
 
 func Init(ctx context.Context, root string) ([]string, error) {

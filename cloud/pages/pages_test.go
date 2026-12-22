@@ -1,6 +1,7 @@
 package pages_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -38,6 +39,7 @@ type source struct {
 	read      int
 	after     uint64
 	stopAt    int
+	acts      []cloud.Act
 	stop      func()
 }
 
@@ -74,6 +76,34 @@ func (s *source) Events(ctx context.Context, factory string, after uint64, each 
 
 func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) { return s.hosts, nil }
 
+func (s *source) Acts(_ context.Context, _ string, about ...string) (found []cloud.Act, _ error) {
+	newest := map[string]string{}
+	for _, a := range s.acts {
+		newest[a.About] = a.ID
+	}
+	for _, a := range s.acts {
+		if slices.Contains(about, a.ID) || slices.Contains(about, a.About) && (a.Event == 0 || newest[a.About] == a.ID) {
+			found = append(found, a)
+		}
+	}
+	return found, nil
+}
+
+func (s *source) Send(_ context.Context, _ string, a cloud.Act) error {
+	if !slices.ContainsFunc(s.acts, func(o cloud.Act) bool { return o.ID == a.ID }) {
+		a.By, a.Made = "ann", time.Now()
+		s.acts = append(s.acts, a)
+	}
+	return nil
+}
+
+func (s *source) TakeBack(_ context.Context, _, act string) error {
+	for i := range s.acts {
+		s.acts[i].Back = s.acts[i].Back || s.acts[i].ID == act
+	}
+	return nil
+}
+
 type store struct {
 	source  *source
 	factory string
@@ -98,11 +128,16 @@ type world struct {
 }
 
 var site = pages.Site{
-	Layout: func(*http.Request) assets.Layout {
-		return assets.Layout{Home: "/", Styles: []string{"css/pages.css"}}
+	Layout: func(r *http.Request) assets.Layout {
+		who := cmp.Or(r.Header.Get("Person"), "ann")
+		return assets.Layout{Home: "/", Styles: []string{"css/pages.css"}, Account: &assets.Account{Name: who, SignOut: "/auth/logout", Form: "token"}}
 	},
 	Fault: func(w http.ResponseWriter, _ *http.Request, err error) {
 		status := http.StatusInternalServerError
+		var refused cloud.Fault
+		if errors.As(err, &refused) {
+			status = refused.Status
+		}
 		if errors.Is(err, pages.ErrNotFound) {
 			status = http.StatusNotFound
 		}
@@ -121,6 +156,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
+	set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
 	w := &world{t, s, book, pages.New(s, site, pages.Kept)}
 	_, err = book.Apply(set, patron)
 	w.must(err)
@@ -263,9 +299,9 @@ func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 		"Ballad sto_4 shelf waits in queue monday",
 		"What needs a person: 3")
 	w.shows("/f/fac_1/needs",
-		"Ode to rain inking gate patron asks patron", "satelle answer sto_1 patron yes REASON", "satelle answer sto_1 patron no REASON by patron",
-		"Lost limerick limbo set aside from inking: the ink ran dry", "satelle move sto_3 inking REASON", "satelle move sto_3 binned REASON by patron",
-		"monday queue monday holds 1", "satelle start monday by person")
+		"Ode to rain inking gate patron asks patron", "Reason Yes No",
+		"Lost limerick limbo set aside from inking: the ink ran dry", "Reason Move to inking", "Reason Move to binned",
+		"monday queue monday holds 1", "Start monday")
 	w.shows("/f/", "Scriptorium needs you: 3")
 
 	w.must(w.book.Do(w.offer(), patron, ""))
@@ -339,7 +375,7 @@ func TestAStoryShowsItsGatesAndItsLedgerAC3(t *testing.T) {
 	w.shows("/f/fac_1/stories/sto_4",
 		"Ballad", "critic grumbler (bards) passed", "patron ann passed I like it", "worthy weigh (bards) passed",
 		"moved to shelf")
-	w.shows("/f/fac_1/stories/sto_1", "patron patron under way", "Needs a person", "satelle answer sto_1 patron yes REASON")
+	w.shows("/f/fac_1/stories/sto_1", "patron patron under way", "Needs a person", "Reason Yes No", "Move to binned")
 	w.shows("/f/fac_1/stories/sto_3", "the ink ran dry", "limbo")
 	body := w.page("/f/fac_1/stories/sto_4")
 	if !strings.Contains(body, `<li>idea</li><li>inking</li><li aria-current="step">shelf</li><li>printed</li>`) {
@@ -554,7 +590,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "story.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "story.go", "acts.go", "../web/factory.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)

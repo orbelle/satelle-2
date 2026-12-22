@@ -263,7 +263,7 @@ func (i *installed) readPages(issuer *oidctest.Issuer, server string, sent func(
 		i.t.Fatalf("AC14 of the pages: the person came to %s with %d:\n%s", overview.URL, overview.Status, overview.Body)
 	}
 	needs := b.Click(overview, "What needs a person: 1")
-	if !strings.Contains(needs.Body, "gate liked asks reader") || !strings.Contains(needs.Body, "satelle answer "+id+" liked yes REASON") {
+	if !strings.Contains(needs.Body, "gate liked asks reader") || strings.Contains(needs.Body, "satelle answer") || strings.Contains(needs.Body, "/acts/") {
 		i.t.Errorf("AC14 of the pages: what needs a person:\n%s", needs.Body)
 	}
 	story := b.Click(needs, "A letter")

@@ -161,7 +161,7 @@ func (s *shift) take(ctx context.Context) error {
 	if s.done == nil {
 		lacks = f.reach(ctx)
 	}
-	b := cloud.Beat{Leaves: lacks != nil, Offer: f.offer()}
+	b := cloud.Beat{Leaves: lacks != nil, Offer: f.offer(), Acts: true}
 	if s.done != nil {
 		if b.Term, _ = f.role.may(); b.Term != 0 {
 			if err := f.endLeases(); err != nil {
@@ -232,7 +232,7 @@ func (s *shift) take(ctx context.Context) error {
 		s.tell(fmt.Sprintf("this host is prime under number %d", n.Term))
 		s.begin(ctx)
 		f.take(s.ctx, n.Leases)
-		return f.record(n.Hosts)
+		return errors.Join(f.obey(n.Acts), f.record(n.Hosts))
 	}
 	s.halt()
 	who := "no host is prime now"
@@ -445,7 +445,7 @@ func (f *Factory) record(hosts []cloud.Host) error {
 				continue
 			}
 			why := fmt.Sprintf("%d events of %s never reached the hub before another host was prime, and they are kept there in %s", a.Events, h.Name(), a.File)
-			if err := f.Book.Note(OpAside, setAside{h.Name(), a.File, a.Events, why}, satelle); err != nil {
+			if err := f.Book.Note(OpAside, "", setAside{h.Name(), a.File, a.Events, why}, satelle); err != nil {
 				return err
 			}
 		}

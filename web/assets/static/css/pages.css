@@ -30,6 +30,7 @@ pre.text { margin: var(--space-3) 0 0; font-size: var(--text-meta); }
 .filters input, .filters select { margin: 0; max-width: 100%; box-sizing: border-box; }
 .filters select { font: inherit; height: var(--control-height); min-width: 9rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); }
 .filters input[type="checkbox"] { height: auto; }
+.filters .why { flex: 1 1 16rem; }
 
 @media (max-width: 640px) {
   .stack, .stack tbody, .stack tr, .stack td { display: block; }

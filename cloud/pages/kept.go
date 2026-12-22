@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +27,7 @@ type kept struct {
 	state   engine.State
 	log     map[string][]ledger.Event
 	judges  map[string]map[string]judge
+	acts    map[string]ledger.Event
 	status  status
 	idle    *time.Timer
 	used    uint64
@@ -48,7 +48,7 @@ type said struct {
 }
 
 func newKept(id string) *kept {
-	k := &kept{id: id, log: map[string][]ledger.Event{}, judges: map[string]map[string]judge{}}
+	k := &kept{id: id, log: map[string][]ledger.Event{}, judges: map[string]map[string]judge{}, acts: map[string]ledger.Event{}}
 	k.book, _ = engine.Open(k, "", time.Now)
 	return k
 }
@@ -103,6 +103,9 @@ func (k *kept) follow(grow func(int64)) error {
 	for _, e := range k.fresh {
 		k.head = e.Sequence
 		size += weight(e)
+		if e.Session != "" {
+			k.acts[e.Session] = e
+		}
 		if k.state.Items[e.Subject] != nil {
 			k.log[e.Subject] = append(k.log[e.Subject], e)
 			k.judged(e)
@@ -164,6 +167,7 @@ type status struct {
 	Waits   []line
 	Person  []line
 	Queues  []line
+	Early   []line
 	Load    []load
 	Intake  *engine.Intake
 }
@@ -178,13 +182,9 @@ type line struct {
 	Since   time.Time
 	Worker  string
 	Carries []engine.Carried
-	Do      []choice
-}
-
-type choice struct {
-	Command string
-	By      string
-	When    string
+	Ask     uint64
+	Aside   bool
+	due     engine.Action
 }
 
 type load struct {
@@ -206,21 +206,22 @@ func (k *kept) summary(due []engine.Action) status {
 	}
 	for _, a := range due {
 		if a.Item == "" {
-			l := line{Queue: a.Queue, What: a.Reason, Carries: a.Carries}
+			l := line{Queue: a.Queue, What: a.Reason, Carries: a.Carries, due: a}
 			s.Queues = append(s.Queues, l)
-			if a.Kind == engine.KindOffer {
-				l.Do = []choice{{Command: "satelle start " + a.Queue, By: a.Person}}
+			switch a.Kind {
+			case engine.KindOffer:
 				s.Person = append(s.Person, l)
+			case engine.KindEarly:
+				s.Early = append(s.Early, l)
 			}
 			continue
 		}
 		it := k.state.Items[a.Item]
 		l := line{Item: a.Item, Title: it.Title, Step: a.Step, What: a.Reason}
-		flow := k.workflow(it)
 		switch {
 		case a.Kind == engine.KindCheck:
-		case a.Kind == engine.KindWait && (flow.Steps[it.Step].Park || it.Stay != ""):
-			l.Do = moves(flow, it)
+		case a.Kind == engine.KindWait && (k.workflow(it).Steps[it.Step].Park || it.Stay != ""):
+			l.Aside = true
 			s.Person = append(s.Person, l)
 			shown[a.Item] = true
 		case a.Kind != engine.KindWait || a.Attempt == 0 && !shown[a.Item]:
@@ -248,9 +249,7 @@ func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
 		if r := it.Request; r != nil {
 			l.Why = fmt.Sprintf("%s asks for the move to %s: %s", r.By, r.To, r.Reason)
 		}
-		for _, word := range []string{"yes", "no"} {
-			l.Do = append(l.Do, choice{Command: fmt.Sprintf("satelle answer %s %s %s REASON", it.ID, cmp.Or(open.Gate, it.Step), word), By: open.Person})
-		}
+		l.Ask = open.Event()
 		s.Person = append(s.Person, l)
 	case open.Worker == "":
 		l.What += " waits for an answer from outside"
@@ -260,36 +259,6 @@ func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
 		s.Runs = append(s.Runs, l)
 	}
 	return true
-}
-
-func moves(flow engine.Workflow, it *engine.Item) []choice {
-	var out []choice
-	for _, r := range flow.Routes {
-		if !slices.Contains(r.From, it.Step) && (flow.Steps[it.Step].Park || !slices.Contains(r.From, engine.Any)) {
-			continue
-		}
-		to := r.To
-		if to == engine.Prior {
-			to = it.Prior
-		}
-		var when []string
-		if r.When.Category != "" {
-			when = append(when, "category = "+r.When.Category)
-		}
-		if r.When.Tag != "" {
-			when = append(when, "tag = "+r.When.Tag)
-		}
-		if r.When.Repository != "" {
-			when = append(when, "repository = "+r.When.Repository)
-		}
-		if len(r.When.Paths) != 0 {
-			when = append(when, "paths = "+strings.Join(r.When.Paths, ", "))
-		}
-		if to != "" {
-			out = append(out, choice{fmt.Sprintf("satelle move %s %s REASON", it.ID, to), strings.Join(r.By, " or "), strings.Join(when, " and ")})
-		}
-	}
-	return out
 }
 
 func (k *kept) load(g engine.Group) load {

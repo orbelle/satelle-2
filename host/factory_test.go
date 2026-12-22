@@ -32,6 +32,31 @@ func TestApplyReadsOnlyWhatIsCommitted(t *testing.T) {
 	}
 }
 
+func TestAC3ApplyRecordsThePeopleAlsoForTheSameCommit(t *testing.T) {
+	t.Parallel()
+	w := newTrial(t)
+	w.edit("satelle.toml", "items = 2", "items = 2\n[people]\nann = [\"owner\"]\nbo = []")
+	git(t, w.Root, "commit", "--quiet", "-am", "Name the people")
+	set, _, err := w.load(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
+	must(t, err)
+	set.People = nil
+	_, err = w.Book.Apply(set, ann)
+	must(t, err)
+	for _, already := range []bool{false, true} {
+		a, err := w.Apply(t.Context(), ann)
+		if err != nil || a.Already != already {
+			t.Errorf("AC3: %+v %v", a, err)
+		}
+		w.Book.View(func(applied engine.Applied, _ engine.State) {
+			by, named := applied.Person("ann")
+			_, other := applied.Person("bo")
+			if _, eve := applied.Person("eve"); !named || !other || eve || !slices.Contains(by.Roles, "owner") {
+				t.Errorf("AC3: the ledger names %+v", applied.Sets[applied.Current].People)
+			}
+		})
+	}
+}
+
 func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 	for want, change := range map[string][3]string{
 		"satelle.toml: unknown key machine.colour":                                 {"satelle.toml", "items = 2", "items = 2\ncolour = 1"},

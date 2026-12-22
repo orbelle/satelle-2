@@ -31,6 +31,9 @@ type Source interface {
 	Factories(ctx context.Context) ([]Factory, error)
 	Events(ctx context.Context, factory string, after uint64, each func(ledger.Event) error) error
 	Hosts(ctx context.Context, factory string) ([]cloud.Host, error)
+	Acts(ctx context.Context, factory string, about ...string) ([]cloud.Act, error)
+	Send(ctx context.Context, factory string, a cloud.Act) error
+	TakeBack(ctx context.Context, factory, act string) error
 }
 
 type Site struct {
@@ -72,7 +75,12 @@ type page struct {
 	Status  status
 	Hosts   []cloud.Host
 	Content any
+	applied engine.Applied
 	state   engine.State
+	settled map[string]ledger.Event
+	acts    []cloud.Act
+	who     engine.Actor
+	named   bool
 }
 
 type work struct {
@@ -116,6 +124,9 @@ func New(source Source, site Site, most int64) http.Handler {
 	mux.HandleFunc("GET "+Root+"{factory}/needs", h.page("needs", needs))
 	mux.HandleFunc("GET "+Root+"{factory}/stories", h.page("stories", stories))
 	mux.HandleFunc("GET "+Root+"{factory}/stories/{item}", h.page("story", story))
+	mux.HandleFunc("GET "+Root+"{factory}/acts/{act}", h.page("act", act))
+	mux.HandleFunc("POST "+Root+"{factory}/acts/{act}", h.change(h.send))
+	mux.HandleFunc("POST "+Root+"{factory}/acts/{act}/back", h.change(h.takeBack))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", assets.CSP+"; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -218,44 +229,71 @@ func (h *handler) listed(r *http.Request, f Factory) listed {
 	return listed{f, Address(f.ID), len(k.status.Person), err != nil}
 }
 
+func (h *handler) find(r *http.Request) (Factory, error) {
+	list, err := h.source.Factories(r.Context())
+	if err != nil {
+		return Factory{}, err
+	}
+	i := slices.IndexFunc(list, func(f Factory) bool { return f.ID == r.PathValue("factory") })
+	if i < 0 {
+		return Factory{}, ErrNotFound
+	}
+	return list[i], nil
+}
+
 func (h *handler) page(template string, build build) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		list, err := h.source.Factories(r.Context())
+		f, err := h.find(r)
 		if err != nil {
 			h.site.Fault(w, r, err)
 			return
 		}
-		i := slices.IndexFunc(list, func(f Factory) bool { return f.ID == r.PathValue("factory") })
-		if i < 0 {
-			h.site.Fault(w, r, ErrNotFound)
+		k := h.keep(f)
+		defer h.release(k)
+		body, waits, err := k.page(h, f, template, build, r)
+		if err != nil {
+			h.site.Fault(w, r, err)
 			return
 		}
-		k := h.keep(list[i])
-		defer h.release(k)
-		body, found, err := k.page(h, list[i], template, build, r)
-		switch {
-		case err != nil:
-			h.site.Fault(w, r, err)
-		case !found:
-			h.site.Fault(w, r, ErrNotFound)
-		default:
-			answer(w, r, body)
+		if template == "act" && waits {
+			w.Header().Set("Refresh", again)
 		}
+		answer(w, r, body)
 	}
 }
 
-func (k *kept) page(h *handler, f Factory, template string, build build, r *http.Request) (body []byte, found bool, err error) {
+func (k *kept) page(h *handler, f Factory, template string, build build, r *http.Request) (body []byte, waits bool, err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
-		return nil, false, err
+	var p page
+	var acts []cloud.Act
+	for looked := false; ; looked = true {
+		if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
+			return nil, false, err
+		}
+		title, content, found := build(k, r)
+		if !found {
+			return nil, false, ErrNotFound
+		}
+		p = page{Layout: h.layout(r, title+" · "+f.Name), Name: f.Name, Base: Address(f.ID), Status: k.status, Content: content}
+		if on, ok := content.(interface{ about() []string }); ok && !looked {
+			if acts, err = h.source.Acts(r.Context(), f.ID, on.about()...); err != nil {
+				return nil, false, err
+			}
+		}
+		if looked || !later(acts, k.head) {
+			break
+		}
 	}
-	title, content, found := build(k, r)
-	if !found {
-		return nil, false, nil
+	p.applied, p.state, p.settled, p.acts = k.applied, k.state, k.acts, acts
+	if template == "act" && len(acts) == 0 {
+		return nil, false, ErrNotFound
 	}
-	p := page{Layout: h.layout(r, title+" · "+f.Name), Name: f.Name, Base: Address(f.ID), Status: k.status, Content: content, state: k.state}
-	if template == "overview" {
+	if p.Account != nil {
+		p.who, p.named = p.applied.Person(p.Account.Name)
+	}
+	waits = p.waits()
+	if template == "overview" || waits {
 		if p.Hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
 			return nil, false, err
 		}
@@ -269,10 +307,8 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 		{Href: p.Base + "needs", Label: "Needs You: " + count, Active: template == "needs"},
 		{Href: p.Base + "stories", Label: "Stories", Active: template == "stories"},
 	}, p.Nav...)
-	if body, err = render(template, p); err != nil {
-		return nil, false, err
-	}
-	return body, true, nil
+	body, err = render(template, p)
+	return body, waits, err
 }
 
 func Address(factory string) string { return cloud.PageOf(factory) }

@@ -44,6 +44,18 @@ const (
 	ByDevice = "device"
 )
 
+const (
+	Web         = "web"
+	OpRefused   = "web.refused"
+	OpTakenBack = "web.taken-back"
+
+	ActMove   = "move"
+	ActAnswer = "answer"
+	ActStart  = "start"
+	Yes       = "yes"
+	No        = "no"
+)
+
 var ErrNotFound = errors.New("not found")
 
 type Factory struct {
@@ -86,6 +98,23 @@ type Lease struct {
 	Result       string `json:"result,omitempty"`
 }
 
+type Act struct {
+	ID     string `json:"id"`
+	By     string `json:"by"`
+	What   string `json:"what"`
+	About  string `json:"about"`
+	To     string `json:"to,omitempty"`
+	At     string `json:"at,omitempty"`
+	For    uint64 `json:"for,omitempty"`
+	Answer string `json:"answer,omitempty"`
+	Reason string `json:"reason,omitempty"`
+
+	Made   time.Time `json:"made,omitzero"`
+	Handed bool      `json:"handed,omitempty"`
+	Back   bool      `json:"back,omitempty"`
+	Event  uint64    `json:"event,omitempty"`
+}
+
 type Beat struct {
 	Leaves bool    `json:"leaves"`
 	Aside  []Aside `json:"aside"`
@@ -95,6 +124,7 @@ type Beat struct {
 	Term  uint64          `json:"term,omitempty"`
 	Gives []Lease         `json:"gives,omitempty"`
 	Ends  []int64         `json:"ends,omitempty"`
+	Acts  bool            `json:"acts,omitempty"`
 }
 
 type Naming struct {
@@ -106,6 +136,7 @@ type Naming struct {
 	Hosts        []Host `json:"hosts"`
 
 	Leases []Lease `json:"leases,omitempty"`
+	Acts   []Act   `json:"acts,omitempty"`
 }
 
 type Reader interface {
@@ -113,6 +144,7 @@ type Reader interface {
 	Events(ctx context.Context, account int64, factory string, after uint64) ([]ledger.Event, error)
 	Follow(ctx context.Context, account int64, factory string, after uint64, each func(ledger.Event) error) error
 	Hosts(ctx context.Context, account int64, factory string) ([]Host, error)
+	Acts(ctx context.Context, account int64, factory string, about ...string) ([]Act, error)
 }
 
 type Health struct {
