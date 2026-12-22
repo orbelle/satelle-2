@@ -13,26 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  hub:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    environment: satelle-2-hub
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
-        with:
-          version: 0.5.39
-      - name: Swap the image of satelle-2-hub
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: sh scripts/release/deploy.sh "$GITHUB_SHA" "$GITHUB_REF_NAME" hub
-
   server:
-    needs: hub
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: satelle-2-server
@@ -50,8 +31,27 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: sh scripts/release/deploy.sh "$GITHUB_SHA" "$GITHUB_REF_NAME" server
 
-  site:
+  hub:
     needs: server
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: satelle-2-hub
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
+        with:
+          version: 0.5.39
+      - name: Swap the image of satelle-2-hub
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: sh scripts/release/deploy.sh "$GITHUB_SHA" "$GITHUB_REF_NAME" hub
+
+  site:
+    needs: hub
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: satelle-2-site

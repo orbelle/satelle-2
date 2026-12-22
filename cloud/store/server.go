@@ -7,10 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -24,7 +24,6 @@ const (
 )
 
 var (
-	ErrTaken   = errors.New("the principal belongs to another account")
 	ErrWaiting = errors.New("nobody has confirmed the code yet")
 	ErrRefused = errors.New("the sign-in was refused")
 	ErrGone    = errors.New("the code is no longer good")
@@ -41,30 +40,32 @@ func hash(secret string) []byte {
 	return sum[:]
 }
 
-type Server struct{ pool *pgxpool.Pool }
+type Server struct {
+	pool  *pgxpool.Pool
+	owner Owner
+}
 
 var _ cloud.Reader = (*Server)(nil)
 
-func OpenServer(ctx context.Context, address string, tracer pgx.QueryTracer) (*Server, error) {
-	pool, err := open(ctx, address, tracer)
-	return &Server{pool}, err
+func OpenServer(ctx context.Context, s Setup, tracer pgx.QueryTracer, log *log.Logger) (*Server, error) {
+	pool, err := Schema.SetUp(ctx, s, tracer, log)
+	if err != nil {
+		return nil, err
+	}
+	return &Server{pool, s.Owner}, nil
 }
 
 func (s *Server) Close() { s.pool.Close() }
 
 func (s *Server) Known(ctx context.Context) (int, error) { return known(ctx, s.pool) }
 
-func (s *Server) SignIn(ctx context.Context, namespace, subject, email, principal string) (string, error) {
+func (s *Server) SignIn(ctx context.Context, subject string) (string, error) {
 	session := Secret()
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var account int64
-		err := tx.QueryRow(ctx, `INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ($1, $2, $3, $4)
-			ON CONFLICT (namespace, subject) DO UPDATE SET email = excluded.email, principal = excluded.principal RETURNING id`,
-			namespace, subject, email, principal).Scan(&account)
-		var refused *pgconn.PgError
-		if errors.As(err, &refused) && refused.Code == "23505" {
-			return ErrTaken
+		if err := lock(ctx, tx, claiming); err != nil {
+			return err
 		}
+		account, err := s.owner.account(ctx, tx, subject)
 		if err != nil {
 			return err
 		}
@@ -85,7 +86,7 @@ type Account struct {
 func (s *Server) Session(ctx context.Context, session string) (Account, error) {
 	var a Account
 	err := s.pool.QueryRow(ctx, `SELECT a.id, a.principal FROM cloud.sessions s JOIN cloud.accounts a ON a.id = s.account
-		WHERE s.hash = $1 AND s.expires > now()`, hash(session)).Scan(&a.ID, &a.Principal)
+		WHERE s.hash = $1 AND s.expires > now() AND lower(btrim(a.email)) = lower(btrim($2))`, hash(session), s.owner.Email).Scan(&a.ID, &a.Principal)
 	return a, missing(err)
 }
 
@@ -197,10 +198,6 @@ func (s *Server) Events(ctx context.Context, account int64, factory string, afte
 		}
 		return e, err
 	})
-}
-
-type querier interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
 func factoryID(ctx context.Context, q querier, account int64, name string) (id int64, err error) {

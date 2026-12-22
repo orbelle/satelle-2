@@ -35,9 +35,6 @@ for kind in $KINDS; do
 	jq -n --arg kind "$kind" --arg archive "$archive" --arg sha256 "${sum%% *}" '{kind: $kind, archive: $archive, sha256: $sha256}' >>"$SCRATCH/images"
 done
 
-schema=$(docker run --rm --platform linux/amd64 --entrypoint /satelle-hub "satelle-2-hub:$COMMIT" schema 2>"$SCRATCH/log") || fail "reading the schema that the images need" "$(reason "$SCRATCH/log")"
-printf '%s\n' "$schema" | grep -Eqx '[1-9][0-9]*' || fail "reading the schema that the images need" "satelle-hub says '$schema'"
-
-jq -s --argjson schema "$schema" --arg commit "$COMMIT" --arg version "$TAG" '{commit: $commit, version: $version, schema: $schema, images: .}' "$SCRATCH/images" >"$PART/$RECORD"
+jq -s --arg commit "$COMMIT" --arg version "$TAG" '{commit: $commit, version: $version, images: .}' "$SCRATCH/images" >"$PART/$RECORD"
 mv "$PART" "$DIR"
 say "built $TAG at $COMMIT: $DIR"

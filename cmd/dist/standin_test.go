@@ -29,9 +29,6 @@ type standInApp struct {
 	BuildArg string
 	Drifts   string
 	Stuck    bool
-	Schema   int
-	Silent   bool
-	Unrouted bool
 }
 
 type standInRun struct{ Status, Conclusion, Workflow, Commit string }
@@ -185,8 +182,8 @@ func (w *world) gh(dir string, args []string) error {
 			return map[string]string{"name": name, "conclusion": conclusion}
 		}
 		return answer(map[string]any{"jobs": []any{
-			map[string]any{"name": "hub", "conclusion": "success", "steps": []any{step("Swap the image of satelle-2-hub", "success")}},
-			map[string]any{"name": "server", "conclusion": "failure", "steps": []any{step("Set up job", "success"), step("Swap the image of satelle-2-server", "failure")}},
+			map[string]any{"name": "server", "conclusion": "success", "steps": []any{step("Swap the image of satelle-2-server", "success")}},
+			map[string]any{"name": "hub", "conclusion": "failure", "steps": []any{step("Set up job", "success"), step("Swap the image of satelle-2-hub", "failure")}},
 			map[string]any{"name": "site", "conclusion": "skipped", "steps": []any{}},
 		}}, jq)
 	}
@@ -239,16 +236,6 @@ func (w *world) flyctl(_ string, args []string) error {
 			}
 		}
 		return nil
-	case "machine exec":
-		if want := "/" + strings.Replace(after(args, "--app"), "-2-", "-", 1) + " serve --addr 127.0.0.1:0"; args[3] != want || app.Machines[0].ID != args[2] {
-			return fmt.Errorf("the stand-in for flyctl ran %q, not %q", args, want)
-		}
-		if app.Schema == 0 {
-			fmt.Fprintln(os.Stderr, "failed to connect: connection refused")
-			return nil
-		}
-		fmt.Fprintf(os.Stderr, "the schema cloud is at version %d, and this program needs 1: run satelle-hub migrate\n", app.Schema)
-		return nil
 	case "config show":
 		return answer(map[string]any{"env": map[string]string{"SETTING": app.Settings}, "build": map[string]any{"image": app.Machines[0].Image, "args": map[string]string{"ARG": app.BuildArg}}}, "")
 	case "deploy --app":
@@ -279,21 +266,12 @@ func (w *world) curl(_ string, args []string) error {
 		if app == nil {
 			return fmt.Errorf("curl: (6) Could not resolve host: %s.fly.dev", name)
 		}
-		if app.Unrouted && after(args, "-H") == "" {
-			fmt.Println("no machine is healthy")
-			return nil
-		}
 		for _, m := range app.Machines {
 			if h := after(args, "-H"); h == "" || h == "Fly-Force-Instance-Id: "+m.ID {
 				if m.State != "started" {
 					return fmt.Errorf("curl: (22) The requested URL returned error: 503")
 				}
-				health := map[string]any{"name": name, "version": "2.3.4", "commit": m.Commit, "machine": m.ID, "schema": app.Schema}
-				if app.Silent {
-					delete(health, "schema")
-					health["database"] = app.Schema == 1
-				}
-				return answer(health, "")
+				return answer(map[string]string{"name": name, "version": "2.3.4", "commit": m.Commit, "machine": m.ID}, "")
 			}
 		}
 	}
@@ -332,16 +310,16 @@ func newStage(t *testing.T) *stage {
 	}
 	s.write("SHA256SUMS", sums)
 	var images []map[string]string
-	for _, kind := range []string{"hub", "server", "site"} {
+	for _, kind := range []string{"server", "hub", "site"} {
 		archive := "satelle-2-" + kind + "-" + s.world.Commit + ".oci.tar"
 		s.write(archive, "the image "+kind)
 		images = append(images, map[string]string{"kind": kind, "archive": archive, "sha256": strings.TrimPrefix(digest([]byte("the image "+kind)), "sha256:")})
-		s.world.Apps["satelle-2-"+kind] = &standInApp{Settings: kind, Schema: 1, Silent: kind == "site", Machines: []*standInMachine{
+		s.world.Apps["satelle-2-"+kind] = &standInApp{Settings: kind, Machines: []*standInMachine{
 			{ID: "m1" + kind, State: "started", Image: "registry.fly.io/satelle-2-" + kind + "@sha256:old", Commit: "old"},
 			{ID: "m2" + kind, State: "stopped", Image: "registry.fly.io/satelle-2-" + kind + "@sha256:old", Commit: "old"},
 		}}
 	}
-	record, err := json.Marshal(map[string]any{"commit": s.world.Commit, "version": s.tag, "schema": 1, "images": images})
+	record, err := json.Marshal(map[string]any{"commit": s.world.Commit, "version": s.tag, "images": images})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,15 +332,6 @@ func (s *stage) write(name, content string) {
 	if err := os.WriteFile(filepath.Join(s.build, name), []byte(content), 0o600); err != nil {
 		s.t.Fatal(err)
 	}
-}
-
-func (s *stage) record() string {
-	s.t.Helper()
-	raw, err := os.ReadFile(filepath.Join(s.build, "release.json"))
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	return string(raw)
 }
 
 func (s *stage) run(script string, args ...string) (string, error) {

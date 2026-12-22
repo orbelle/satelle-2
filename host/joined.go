@@ -250,7 +250,7 @@ func (d *doctor) service(ctx context.Context, name, address, login string) bool 
 	err := client.Answers(ctx, name, address)
 	fix := "on its machine, " + name + " serve; and if its address has changed, " + login
 	if errors.Is(err, client.ErrDatabase) {
-		fix = "on its machine, start its database; and if the schema is not known, satelle-hub migrate"
+		fix = "on its machine, start its database; and if that runs, satelle-server serve, which sets it up"
 	}
 	if err != nil {
 		err = fmt.Errorf("%s: %w", address, err)
