@@ -33,6 +33,7 @@ const (
 	HostsPath     = "/v1/hosts"
 	PrimePath     = "/v1/prime"
 	HandBackPath  = "/v1/hand-back"
+	PagesPath     = "/f/"
 
 	signedFor = "satelle login --key\n"
 )
@@ -66,6 +67,8 @@ type Host struct {
 	HandedBack bool      `json:"handed_back"`
 	Aside      []Aside   `json:"aside,omitempty"`
 }
+
+func PageOf(factory string) string { return PagesPath + url.PathEscape(factory) + "/" }
 
 func (h Host) Name() string { return fmt.Sprintf("%s (host %d)", h.Machine, h.ID) }
 

@@ -30,7 +30,8 @@ satelle status --json
 workflow: a factory writes its own under `.satelle/`, commits it and applies
 it. `story new` raises a story from a TOML file and `serve` does the work.
 The ledger is in `.satelle/runtime/`, which Git ignores. `satelle help`
-lists every command.
+lists every command. `satelle` without a command, in a terminal, shows the
+factory on one screen until `q` ends it, and changes nothing.
 
 A factory needs no server. To see it from anywhere, sign the machine in to one
 with `satelle login URL` and run `satelle join` in the factory: from then on

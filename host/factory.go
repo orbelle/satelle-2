@@ -67,6 +67,7 @@ type Agent struct {
 type Factory struct {
 	Root    string
 	scratch string
+	exports string
 	Book    *engine.Book
 	store   *Store
 	making  sync.Mutex
@@ -113,15 +114,33 @@ func mainCheckout(root string) string {
 	return main
 }
 
+func Look(root, exports string) (*Factory, error) {
+	f := &Factory{Root: root, exports: exports, live: map[string]int{}, checks: map[string]int{}}
+	path := f.runtime("ledger.db")
+	if !exists(path) {
+		return nil, errNothingApplied
+	}
+	store, err := openStore(path, "ro")
+	if err != nil {
+		return nil, err
+	}
+	return f.opened(store)
+}
+
 func Open(root string) (*Factory, error) {
 	f := &Factory{Root: root, live: map[string]int{}, checks: map[string]int{}}
 	if err := errors.Join(os.MkdirAll(f.runtime(), 0o700), os.Chmod(f.runtime(), 0o700)); err != nil {
 		return nil, err
 	}
-	var err error
-	if f.store, err = OpenStore(f.runtime("ledger.db")); err != nil {
+	store, err := OpenStore(f.runtime("ledger.db"))
+	if err != nil {
 		return nil, err
 	}
+	return f.opened(store)
+}
+
+func (f *Factory) opened(store *Store) (_ *Factory, err error) {
+	f.store = store
 	host, _ := os.Hostname()
 	if f.Book, err = engine.Open(f.store, host, time.Now); err != nil {
 		f.store.Close()
@@ -155,6 +174,9 @@ func (f *Factory) substrate(ctx context.Context, commit string) (string, error) 
 	to := f.runtime("commits", commit)
 	f.making.Lock()
 	defer f.making.Unlock()
+	if f.exports != "" && !exists(to) {
+		to = filepath.Join(f.exports, commit)
+	}
 	if exists(to) {
 		return to, nil
 	}

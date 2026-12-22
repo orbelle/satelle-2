@@ -16,7 +16,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
-	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/web/assets"
@@ -71,7 +70,7 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) ht
 	page("POST "+devicePath, w.signedIn(w.decide))
 	page("GET "+keysPath, w.signedIn(w.keys))
 	page("POST "+keysPath, w.signedIn(w.revokeKey))
-	page("GET "+pages.Root, w.signedIn(w.factory()))
+	page("GET "+cloud.PagesPath, w.signedIn(w.factory()))
 	page("GET "+eventsPath, w.signedIn(w.events))
 	mux.Handle("GET "+assets.Prefix, assets.Handler())
 	mux.Handle("POST "+cloud.DevicePath, w.Machine(w.ask))
@@ -262,7 +261,7 @@ func (w *web) start(out http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if len(factories) == 1 {
-		http.Redirect(out, r, pages.Address(factories[0].Name), http.StatusSeeOther)
+		http.Redirect(out, r, cloud.PageOf(factories[0].Name), http.StatusSeeOther)
 		return nil
 	}
 	return w.show(out, http.StatusOK, view{Page: "factories", Session: &s, Factories: factories})

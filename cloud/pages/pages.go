@@ -46,7 +46,6 @@ var text string
 var templates = assets.Page("pages", text)
 
 const (
-	Root = "/f/"
 	rows = 100
 	life = 30 * time.Minute
 )
@@ -90,12 +89,12 @@ type build func(k *kept, r *http.Request) (title string, content any, found bool
 func New(source Source, site Site) http.Handler {
 	h := &handler{source: source, site: site, kept: map[Factory]*kept{}}
 	mux := http.NewServeMux()
-	mux.HandleFunc(Root, func(w http.ResponseWriter, r *http.Request) { site.Fault(w, r, ErrNotFound) })
-	mux.HandleFunc("GET "+Root+"{$}", h.factories)
-	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.page("overview", overview))
-	mux.HandleFunc("GET "+Root+"{factory}/needs", h.page("needs", needs))
-	mux.HandleFunc("GET "+Root+"{factory}/stories", h.page("stories", stories))
-	mux.HandleFunc("GET "+Root+"{factory}/stories/{item}", h.page("story", story))
+	mux.HandleFunc(cloud.PagesPath, func(w http.ResponseWriter, r *http.Request) { site.Fault(w, r, ErrNotFound) })
+	mux.HandleFunc("GET "+cloud.PagesPath+"{$}", h.factories)
+	mux.HandleFunc("GET "+cloud.PagesPath+"{factory}/{$}", h.page("overview", overview))
+	mux.HandleFunc("GET "+cloud.PagesPath+"{factory}/needs", h.page("needs", needs))
+	mux.HandleFunc("GET "+cloud.PagesPath+"{factory}/stories", h.page("stories", stories))
+	mux.HandleFunc("GET "+cloud.PagesPath+"{factory}/stories/{item}", h.page("story", story))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", assets.CSP+"; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -144,7 +143,7 @@ func (h *handler) factories(w http.ResponseWriter, r *http.Request) {
 		k := h.keep(f)
 		k.mu.Lock()
 		err := k.refresh(r.Context(), h.source)
-		content = append(content, listed{f, Address(f.ID), len(k.status.Person), err != nil})
+		content = append(content, listed{f, cloud.PageOf(f.ID), len(k.status.Person), err != nil})
 		k.mu.Unlock()
 	}
 	body, err := render("factories", page{Layout: h.layout(r, "Factories"), Content: content})
@@ -189,7 +188,7 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 	if !found {
 		return nil, false, nil
 	}
-	p := page{Layout: h.layout(r, title+" · "+f.Name), Name: f.Name, Base: Address(f.ID), Status: k.status, Content: content, state: k.state}
+	p := page{Layout: h.layout(r, title+" · "+f.Name), Name: f.Name, Base: cloud.PageOf(f.ID), Status: k.status, Content: content, state: k.state}
 	if template == "overview" {
 		if p.Hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
 			return nil, false, err
@@ -209,8 +208,6 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 	}
 	return body, true, nil
 }
-
-func Address(factory string) string { return Root + url.PathEscape(factory) + "/" }
 
 func (h *handler) layout(r *http.Request, title string) assets.Layout {
 	l := h.site.Layout(r)

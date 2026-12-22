@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
 
@@ -35,7 +34,7 @@ func (view) Device() string { return devicePath }
 
 func (view) KeysPage() string { return keysPath }
 
-func (view) Address(factory string) string { return pages.Address(factory) }
+func (view) Address(factory string) string { return cloud.PageOf(factory) }
 
 func (view) Events(factory string) string {
 	return eventsPath + "?" + url.Values{"factory": {factory}}.Encode()
