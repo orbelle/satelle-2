@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -83,10 +84,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				continue
 			}
 		}
-		room, full := "", false
-		if a.Works() {
-			room, full = f.room(ctx, a)
-		}
+		room, full := f.waits(ctx, a)
 		if full {
 			s.place(Line{Item: a.Item, Step: a.Step, What: room})
 			continue
@@ -94,6 +92,21 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.due(a, parked[a.Item], stays[a.Item], room)
 	}
 	return s, nil
+}
+
+func (f *Factory) waits(ctx context.Context, a engine.Action) (why string, full bool) {
+	if !a.Works() {
+		return "", false
+	}
+	if a.Kind == engine.KindAgent || a.Kind == engine.KindCold {
+		who, err := f.author(ctx, a)
+		var waits engine.Waits
+		if errors.As(err, &waits) {
+			return waits.Error(), false
+		}
+		a.Agent = who.Agent
+	}
+	return f.room(ctx, a)
 }
 
 func (s *Status) open(it *engine.Item, open engine.Attempt) {

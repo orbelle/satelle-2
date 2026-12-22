@@ -5,9 +5,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
-var grokRefusal = regexp.MustCompile(`(?i)denied by permission policy|so it was not run|permission (prompt )?was (denied|dismissed)|user rejected`)
+var (
+	grokRefusal = regexp.MustCompile(`(?i)denied by permission policy|so it was not run|permission (prompt )?was (denied|dismissed)|user rejected`)
+	grokLimit   = regexp.MustCompile(`(?i)\byou(['’]ve)? (hit|reached) your [^.]*\b(limit|cap)\b|\b(hit|reached) the (rate|credit) limit for your\b|\brun out of credits\b|\bfree-usage-exhausted\b`)
+)
 
 var grok = adapter{
 	inWords: true,
@@ -52,4 +56,5 @@ var grok = adapter{
 			a.judgedInWords(m.Result)
 		}
 	},
+	limit: func(said string, _ time.Time) (time.Time, bool) { return time.Time{}, grokLimit.MatchString(said) },
 }

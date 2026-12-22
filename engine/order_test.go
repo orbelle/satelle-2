@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -236,6 +238,35 @@ func TestAC2AnItemThatHoldsItsPlaceGoesOnWhileAnotherWaitsForOne(t *testing.T) {
 	w.settle()
 	if it := w.item("new_1"); it.Step != "build" {
 		t.Fatalf("it holds a place and does not go on\n%s", w.history("new_1"))
+	}
+}
+
+func TestAC2AnItemAtTheLimitOfItsAgentHoldsNothingUpAndGoesOnWaiting(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, loaded(t, factoryDir))
+	w.loop.Author = limits(w, "")
+	w.create("sto_1", Created{})
+	w.settleTo("sto_1", KindAgent)
+	w.create("sto_2", Created{})
+	w.reports["plan-review"] = []Report{atLimit(w, 5*time.Hour)}
+	w.loop.Take = func(a Action) (bool, bool) { return a.Item != "sto_1", false }
+	w.settle()
+	waits := func(when string) {
+		t.Helper()
+		if it := w.item("sto_2"); len(it.Waiting) != 1 || slices.ContainsFunc(w.store.events, func(e ledger.Event) bool { return e.Operation == OpResumed }) {
+			t.Fatalf("%s it does not go on waiting for its agent\n%s", when, w.history("sto_2"))
+		}
+	}
+	waits("at the limit")
+	w.loop.Take = func(a Action) (bool, bool) { return a.Item != "sto_1", a.Item == "sto_1" }
+	w.settle()
+	waits("behind an item that waits for a place")
+	w.loop.Take = func(a Action) (bool, bool) { return a.Item == "sto_3", a.Item == "sto_2" }
+	w.create("sto_3", Created{})
+	w.settle()
+	waits("while another moves")
+	if it := w.item("sto_3"); it.Step != "plan" {
+		t.Fatalf("the new item is held up at %s\n%s", it.Step, w.history("sto_3"))
 	}
 }
 
