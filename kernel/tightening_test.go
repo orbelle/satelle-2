@@ -18,7 +18,7 @@ func currentRelease(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return line.Tag()
+	return line.String() + ".0"
 }
 
 func TestAC2EveryTighteningIsAnAdvisoryBeforeTheReleaseItBecomesAnError(t *testing.T) {

@@ -14,11 +14,11 @@ func TestAC8StartAndReleaseStateNumberingPublishingAndUpdates(t *testing.T) {
 		}
 		docs["help "+name] = topic.Body
 	}
-	numbering := []string{"MAJOR.MINOR", "first-parent commits on main since", "vMAJOR.MINOR.0", "-dev"}
+	numbering := []string{"MAJOR.MINOR", "commits along the branch's first parents since", "-dev"}
 	published := []string{"publish", "landed", "release.yml"}
 	commands := []string{"satelle update --check", "satelle update --to", "satelle update --rollback", `update = "release"`}
 	want := map[string][]string{
-		"help start":   append(append(append([]string{}, numbering...), "release workflow for the landed commit"), commands...),
+		"help start":   append(append([]string{}, numbering...), commands...),
 		"help release": append(append([]string{}, published...), "vMAJOR.MINOR.N", "satelle unpark CANDIDATE publishes again", "satelle help start"),
 	}
 	for name, phrases := range want {

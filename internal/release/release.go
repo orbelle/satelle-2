@@ -32,14 +32,6 @@ const Sums = "SHA256SUMS"
 // Installer is the install script asset (scripts/install.sh in the repository).
 const Installer = "install.sh"
 
-func Assets() []string {
-	var names []string
-	for _, p := range Platforms {
-		names = append(names, Asset(p))
-	}
-	return append(names, Installer, Sums)
-}
-
 // BuildRelease is what a release binary's "satelle version" prints last; any
 // other build (make build, go build) prints "dev".
 const BuildRelease = "release"
