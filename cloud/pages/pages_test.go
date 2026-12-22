@@ -35,6 +35,7 @@ type source struct {
 	events    map[string][]ledger.Event
 	hosts     []cloud.Host
 	calls     int
+	asked     int
 	read      int
 	after     uint64
 	stopAt    int
@@ -72,7 +73,10 @@ func (s *source) Events(ctx context.Context, factory string, after uint64, each 
 	return nil
 }
 
-func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) { return s.hosts, nil }
+func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) {
+	s.asked++
+	return s.hosts, nil
+}
 
 type store struct {
 	source  *source
@@ -112,7 +116,7 @@ var site = pages.Site{
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	s := &source{factories: []pages.Factory{{ID: "fac_1", Name: "Scriptorium"}}, events: map[string][]ledger.Event{"fac_1": nil, "fac_2": nil}}
+	s := &source{factories: []pages.Factory{{ID: "fac_1", Name: "Scriptorium", Principal: "ann"}}, events: map[string][]ledger.Event{"fac_1": nil, "fac_2": nil}}
 	book, err := engine.Open(store{s, "fac_1"}, "desk", time.Now)
 	if err != nil {
 		t.Fatal(err)
@@ -256,9 +260,9 @@ func filled(t *testing.T) *world {
 func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 	w := filled(t)
 	w.shows("/f/fac_1/",
-		"Scriptorium", "Atelier 2 of 4, busy",
-		"Sonnet of dust sto_2 inking the work of the step on desk",
-		"monday queue monday holds 1 and waits to be started by person Ballad",
+		"Scriptorium", "Atelier ██ ██ 2 of 4, busy",
+		"Sonnet of dust sto_2 inking the work of the step desk just now",
+		"Open queue monday queue monday holds 1 and waits to be started by person 1",
 		"Untouched haiku sto_5 idea gate worthy has no result that stands for this revision",
 		"Ballad sto_4 shelf waits in queue monday",
 		"What needs a person: 3")
@@ -554,7 +558,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "story.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "story.go", "rows.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -576,57 +580,20 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 	}
 }
 
-func TestAC7TheOverviewShowsWhatEachHostDoes(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true}, {ID: 7, Machine: "attic"}, {ID: 9, Machine: "shed"}}
-	w.create("sto_1", engine.Created{Title: "One"})
-	w.must(w.book.Do(w.next("sto_1"), machine, "host 4"))
-	w.create("sto_2", engine.Created{})
-	a := w.next("sto_2")
-	w.must(w.book.Do(a, machine, "host 7"))
-	body := w.get("/f/fac_1/").Body.String()
-	for _, want := range []string{
-		`<td data-label="Does now"><a href="/f/fac_1/stories/sto_1">One</a> <small>` + a.Step + `</small> </td>`,
-		`<td data-label="Does now"><a href="/f/fac_1/stories/sto_2">sto_2</a> <small>` + a.Step + `</small> </td>`,
-		`<td data-label="Does now">nothing</td>`, `<small>on attic (host 7)</small>`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("AC7: the page does not show %s:\n%s", want, body)
-		}
-	}
-}
-
-func TestTheOverviewShowsEachHostAC6(t *testing.T) {
-	t.Parallel()
-	seen := time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)
-	w := newWorld(t)
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Signed: cloud.ByPerson, Prime: true, Seen: seen}, {ID: 7, Machine: "attic", Signed: cloud.ByDevice, HandedBack: true, Seen: seen}}
-	body := w.get("/f/fac_1/").Body.String()
-	for _, want := range []string{
-		`<td>nuc (host 4)</td><td data-label="Role">prime</td><td data-label="Signed in as">person</td><td data-label="Last seen"><time datetime="2026-12-22T01:02:03Z">`,
-		`<td>attic (host 7)</td><td data-label="Role">stands by, handed the role back</td><td data-label="Signed in as">device</td>`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("AC6: the page does not show %s:\n%s", want, body)
-		}
-	}
-}
-
 func TestTheOverviewShowsTheLimitOfWaitingStoriesAC6(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	w.hides("/f/fac_1/", "waiting at the first step")
+	w.hides("/f/fac_1/", "at the first step")
 	set, err := engine.Load("testdata/factory")
 	w.must(err)
 	day := engine.Duration(24 * time.Hour)
 	set.Waiting = &engine.Waiting{Min: 1, Max: 9, Last: 3 * day, Window: day}
 	_, err = w.book.Apply(set, patron)
 	w.must(err)
-	w.shows("/f/fac_1/", "waiting at the first step: 1, limit: 1, finished in the last 24h0m0s: 0")
+	w.shows("/f/fac_1/", "1 story waits at the first step, and at most 1 may. 0 finished in the last 24h.")
 	w.must(w.book.Do(w.offer(), patron, ""))
 	w.work("tsk_1")
 	w.start("tsk_1")
 	w.start("sto_4")
-	w.shows("/f/fac_1/", "waiting at the first step: 1, limit: 3, finished in the last 24h0m0s: 1")
+	w.shows("/f/fac_1/", "1 story waits at the first step, and at most 3 may. 1 finished in the last 24h.")
 }

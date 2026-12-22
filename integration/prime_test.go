@@ -84,7 +84,9 @@ func TestAPersonsHostIsPrimeWithoutBeingAskedAC8(t *testing.T) {
 		t.Fatalf("status does not name the role of this machine and the page of the factory:\n%s", out)
 	}
 	i.until("the page shows it", func() bool {
-		return strings.Contains(b.Open(page[1]).Body, `<td data-label="Role">prime</td><td data-label="Signed in as">person</td>`)
+		h, _ := i.prime()
+		body := b.Open(fmt.Sprintf("%s?open=machine-%d", page[1], h.ID)).Body
+		return strings.Contains(body, `<span class="badge tone-running">prime</span>`) && strings.Contains(body, `<dt>Signed in by</dt><dd>`+cloudtest.Ann.Principal) && strings.Contains(body, `<dt>Signed in as</dt><dd>person</dd>`)
 	})
 }
 

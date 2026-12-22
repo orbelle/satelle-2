@@ -51,6 +51,7 @@ func (s *site) fleet(n int, config string, flows map[string]string, scripts map[
 			git(s.t, of.child, "remote", "set-url", "origin", fl.bare)
 		}
 		m := s.member(of, false)
+		m.Version, m.Commit = "2.3.32", "0123abcd"
 		_, err := m.Join(s.t.Context(), m.server)
 		must(s.t, err)
 		fl.hosts = append(fl.hosts, m)
@@ -71,7 +72,7 @@ func (fl *fleet) ready() {
 	fl.hosts[0].until("every host says what it can do", func() bool {
 		known := fl.hosts[0].role.known()
 		return len(known) == len(fl.hosts) && !slices.ContainsFunc(known, func(h cloud.Host) bool {
-			o, ok := offered(h)
+			o, ok := h.Offered()
 			return !ok || !h.Serves || o.Lacks[repositoryOf("child")] != "" || !slices.Contains(o.Has, repositoryOf("child"))
 		})
 	})
@@ -147,9 +148,9 @@ func TestAC1AC2AC5AStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitCome
 	fl.ready()
 	a.raise("sto_1")
 	must(t, a.Book.Create("sto_2", engine.Created{Title: "two", Repository: "moon"}, ann))
-	a.waits("sto_1", "(host 1): it has not got secret ONE: ", "(host 2): it has not got secret ONE")
-	b.waits("sto_1", "(host 1): it has not got secret ONE: ")
-	a.waits("sto_2", "(host 2): it has not got ")
+	a.waits("sto_1", "(machine 1): it has not got secret ONE: ", "(machine 2): it has not got secret ONE")
+	b.waits("sto_1", "(machine 1): it has not got secret ONE: ")
+	a.waits("sto_2", "(machine 2): it has not got ")
 	if len(a.did("sto_1", engine.OpStarted))+len(a.did("sto_2", engine.OpStarted)) != 0 {
 		t.Error("AC5: a step was given to a host that cannot do it")
 	}
@@ -219,7 +220,7 @@ func TestAC3AStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testi
 		t.Errorf("AC7: %+v %v", now.Runs, err)
 	}
 	a.raise("sto_3")
-	a.waits("sto_3", "(host 1): this machine works on 1 of 1 items", "(host 2): it works on 1 of 1 items")
+	a.waits("sto_3", "(machine 1): this machine works on 1 of 1 items", "(machine 2): it works on 1 of 1 items")
 
 	b.cut.Store(true)
 	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
@@ -407,7 +408,7 @@ func TestAC5ThePrimeGivesItselfNoStepBeforeItKnowsThatItHasWhatTheStepNeeds(t *t
 	a, b := fl.hosts[0], fl.hosts[1]
 	fl.ready()
 	a.raise("sto_1")
-	a.waits("sto_1", "(host 1): it has not said that it has secret ONE", "(host 2): it has not said that it has secret ONE")
+	a.waits("sto_1", "(machine 1): it has not said that it has secret ONE", "(machine 2): it has not said that it has secret ONE")
 	write(t, filepath.Join(filepath.Dir(b.Root), "open"), "")
 	a.until("the first step is given out", func() bool { return len(a.did("sto_1", engine.OpStarted)) != 0 })
 	if first := a.did("sto_1", engine.OpStarted)[0]; first.Worker != "host 2" {
@@ -457,4 +458,102 @@ func TestAC3AC6AnAnswerThatNobodyWaitsForIsDroppedWhileItsGateIsOpen(t *testing.
 	}
 	write(t, filepath.Join(fl.stage, "answer"), "")
 	a.until("the story ends", func() bool { return a.ended("sto_1") })
+}
+
+func TestTheOfferTellsVersionLoadAndAgentsAC2AC4(t *testing.T) {
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "claude"), `#!/bin/sh
+cat > /dev/null
+case "$* " in
+*"--model good "*)
+	echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"ok"}}'
+	exit ;;
+*"--model full "*) echo '{"type":"result","is_error":true,"result":"You'"'"'ve hit your 5-hour limit"}' ;;
+*) echo '{"type":"result","is_error":true,"result":"nobody is signed in"}' ;;
+esac
+exit 1
+`)
+	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	agents := ""
+	for name, more := range map[string]string{"good": "fallback = \"full\"\n", "full": "", "bad": ""} {
+		agents += fmt.Sprintf("[agents.%s]\nprogram = \"claude\"\nmodel = \"%s\"\nfamily = \"%s\"\nlimit = \"1m\"\n%s", name, name, name, more)
+	}
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(1, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen, "../agents.toml": agents}, map[string]string{"hold": hold, "look": "true\n"})
+	var o cloud.Offer
+	fl.hosts[0].until("the only machine tells what it found of each agent", func() bool {
+		o, _ = fl.hosts[0].role.known()[0].Offered()
+		return len(o.Agents) == 3 && o.Agents["good"].State != "" && o.Agents["full"].State != "" && o.Agents["bad"].State != ""
+	})
+	if o.Items != 1 || o.Version != "2.3.32" || o.Commit != "0123abcd" {
+		t.Errorf("AC2: %+v", o)
+	}
+	if _, err := os.Stat(pressureDir); err == nil && (len(o.Measured) != 3 || o.Measured[0].Name != "cpu") {
+		t.Errorf("AC2: the load is told as %+v", o.Measured)
+	}
+	good, full, bad := o.Agents["good"], o.Agents["full"], o.Agents["bad"]
+	if good.State != cloud.Works || good.Program != "claude" || good.Model != "good" || good.Fallback != "full" || time.Since(good.Checked) > time.Hour || !good.Until.After(good.Checked) {
+		t.Errorf("AC4: %+v", good)
+	}
+	if full.State != cloud.Limited || !strings.Contains(full.Reason, "5-hour limit") || bad.State != cloud.Fails || !strings.Contains(bad.Reason, "nobody is signed in") {
+		t.Errorf("AC4: %+v %+v", full, bad)
+	}
+}
+
+func TestAnAgentAtItsLimitIsToldAsSuchAC4(t *testing.T) {
+	a := able{found: map[string]finding{}, items: 1, agents: map[string]Agent{"one": {Program: "p", Model: "m"}}}
+	if got := a.offer().Agents["one"]; got != (cloud.Agent{Program: "p", Model: "m"}) {
+		t.Errorf("AC4: an agent that was not checked is told as %+v", got)
+	}
+	a.learn(agentOf("one"), time.Hour, time.Minute, func() error { return limited("until noon") })
+	o := a.offer()
+	got := o.Agents["one"]
+	if got.State != cloud.Limited || got.Reason != "until noon" || got.Until.Sub(got.Checked) != time.Minute {
+		t.Errorf("AC4: %+v", got)
+	}
+	if !slices.Equal(o.Has, []string{agentOf("one")}) || len(o.Lacks) != 0 {
+		t.Errorf("the prime does not choose as before: %+v", o)
+	}
+	a.forget(agentOf("one"))
+	if got := a.offer().Agents["one"].State; got != "" {
+		t.Errorf("AC4: a forgotten finding is told as %q", got)
+	}
+}
+
+func TestTheReasonsInTheLedgerSayMachineAC5(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	a.raise("sto_1")
+	a.until("the prime works on the first", a.started("sto_1"))
+	a.raise("sto_2")
+	a.until("the other works on the second", func() bool { return a.runs("sto_2") == "host 2" })
+	name := a.role.known()[0].Machine
+	a.raise("sto_3")
+	a.waits("sto_3", name+" (machine 1): ", name+" (machine 2): ")
+	b.cut.Store(true)
+	time.Sleep(brisk)
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.leases SET until = clock_timestamp()", "UPDATE cloud.hosts SET serves = clock_timestamp() WHERE host = 2")
+	a.until("the lease has ended", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
+	if got, want := a.did("sto_2", engine.OpLapsed)[0].Reason, "the lease of "+name+" (machine 2) ended without a result"; got != want {
+		t.Errorf("AC5: the ledger says %q, and not %q", got, want)
+	}
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		write(t, filepath.Join(fl.stage, "open-"+id), "")
+	}
+
+	gone := cloud.Lease{Event: 7, Host: 9}
+	e := &errand{gone, make(chan parcel, 1)}
+	waiting := share{errands: []*errand{e}}
+	waiting.told(cloud.Beat{Gives: []cloud.Lease{gone}}, nil, func(id int64) string { return cloud.NameOf(nil, id) })
+	if got := (<-e.answer).Lost; got != "machine 9 is no longer a machine of this factory" {
+		t.Errorf("AC5: %q", got)
+	}
+	must(t, os.MkdirAll(b.sessionDir("ses_1"), 0o755))
+	if got := b.carryOut(t.Context(), engine.Action{Kind: engine.KindAgent, Session: "ses_1"}).Lost; !strings.HasSuffix(got, "with the serve of its machine") {
+		t.Errorf("AC5: %q", got)
+	}
 }

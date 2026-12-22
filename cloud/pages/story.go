@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"maps"
-	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -24,6 +23,10 @@ type part struct {
 
 func (p part) To(page int) string {
 	q := maps.Clone(p.query)
+	if p.name != "carried" {
+		q.Del("open")
+		q.Del("carried")
+	}
 	q.Set(p.name, strconv.Itoa(page))
 	return "?" + q.Encode() + p.at
 }
@@ -69,17 +72,15 @@ func carried(lines []line, query url.Values) ([]line, part) {
 }
 
 type glance struct {
-	Runs    listing
-	Waits   listing
-	Queues  []line
-	Carried part
+	Runs     table
+	Queues   table
+	Waits    table
+	Machines table
+	Agents   table
 }
 
-func overview(k *kept, r *http.Request) (string, any, bool) {
-	q := r.URL.Query()
-	g := glance{Runs: portion(k.status.Runs, q, "runs"), Waits: portion(k.status.Waits, q, "waits")}
-	g.Queues, g.Carried = carried(k.status.Queues, q)
-	return "Overview", g, true
+func overview(v *view) (string, any, bool) {
+	return "Overview", glance{v.work("run", "Nothing runs.", v.status.Runs), v.queues(), v.work("wait", "Nothing waits.", v.status.Waits), v.machines(), v.agents()}, true
 }
 
 type asks struct {
@@ -87,10 +88,9 @@ type asks struct {
 	Carried part
 }
 
-func needs(k *kept, r *http.Request) (string, any, bool) {
-	q := r.URL.Query()
-	a := asks{listing: portion(k.status.Person, q, "page")}
-	a.Lines, a.Carried = carried(a.Lines, q)
+func needs(v *view) (string, any, bool) {
+	a := asks{listing: portion(v.status.Person, v.query, "page")}
+	a.Lines, a.Carried = carried(a.Lines, v.query)
 	return "Needs You", a, true
 }
 
@@ -105,8 +105,7 @@ type list struct {
 	Words   string
 	Ended   bool
 	Filters []selected
-	Items   []*engine.Item
-	part
+	Table   table
 }
 
 func options(used map[string]int, value string) []string {
@@ -121,8 +120,8 @@ func options(used map[string]int, value string) []string {
 	return names
 }
 
-func stories(k *kept, r *http.Request) (string, any, bool) {
-	q := r.URL.Query()
+func stories(v *view) (string, any, bool) {
+	k, q := v.kept, v.query
 	l := list{Words: q.Get("q"), Ended: q.Get("ended") != ""}
 	filters := []struct {
 		label string
@@ -148,8 +147,8 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 		value := q.Get(name)
 		used := map[string]int{}
 		for _, it := range pool {
-			for _, v := range f.of(it) {
-				used[v]++
+			for _, name := range f.of(it) {
+				used[name]++
 			}
 		}
 		l.Filters = append(l.Filters, selected{f.label, name, value, options(used, value)})
@@ -157,7 +156,9 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 			found = slices.DeleteFunc(found, func(it *engine.Item) bool { return !slices.Contains(f.of(it), value) })
 		}
 	}
-	l.Items, l.part = cut(found, rows, q, "page")
+	shown, p := cut(found, rows, q, "page")
+	l.Table = v.stories(shown)
+	l.Table.part = p
 	return "Stories", l, true
 }
 
@@ -190,8 +191,9 @@ type entry struct {
 	Detail string
 }
 
-func story(k *kept, r *http.Request) (string, any, bool) {
-	it := k.state.Items[r.PathValue("item")]
+func story(v *view) (string, any, bool) {
+	k, q := v.kept, v.query
+	it := k.state.Items[v.item]
 	if it == nil {
 		return "", nil, false
 	}
@@ -199,6 +201,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	mine := func(l line) bool { return l.Item == it.ID }
 	for _, l := range slices.Concat(k.status.Runs, k.status.Waits) {
 		if mine(l) {
+			l.Worker = v.on(l.Worker)
 			t.Now = append(t.Now, l)
 		}
 	}
@@ -225,7 +228,6 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	}
 	events := slices.Clone(k.log[it.ID])
 	slices.Reverse(events)
-	q := r.URL.Query()
 	t.Carries, t.Carried = cut(it.Carries, some, q, "carried")
 	open, _ := strconv.ParseUint(q.Get("event"), 10, 64)
 	q.Del("event")
@@ -270,8 +272,8 @@ func entryOf(e ledger.Event, open bool) entry {
 			b.WriteString(e.Evidence)
 		}
 		out.Detail = b.String()
-	} else if short := []rune(s.Reason); len(short) > brief {
-		out.Reason = string(short[:brief]) + "…"
+	} else {
+		out.Reason = clip(s.Reason, brief)
 	}
 	return out
 }

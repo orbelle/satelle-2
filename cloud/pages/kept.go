@@ -165,7 +165,7 @@ type status struct {
 	Person  []line
 	Queues  []line
 	Load    []load
-	Intake  *engine.Intake
+	Intake  string
 }
 
 type line struct {
@@ -173,6 +173,8 @@ type line struct {
 	Title   string
 	Queue   string
 	Step    string
+	Gate    string
+	Part    int
 	What    string
 	Why     string
 	Since   time.Time
@@ -190,13 +192,18 @@ type choice struct {
 type load struct {
 	Group string
 	Items int
+	Busy  int
+	Over  int
 	Full  int
 	State string
 	Tone  string
 }
 
 func (k *kept) summary(due []engine.Action) status {
-	s := status{Intake: k.applied.Intake(k.state, time.Now())}
+	s := status{}
+	if i := k.applied.Intake(k.state, time.Now()); i != nil {
+		s.Intake = sentence(*i)
+	}
 	shown := map[string]bool{}
 	for _, id := range k.state.Order {
 		it := k.state.Items[id]
@@ -215,7 +222,7 @@ func (k *kept) summary(due []engine.Action) status {
 			continue
 		}
 		it := k.state.Items[a.Item]
-		l := line{Item: a.Item, Title: it.Title, Step: a.Step, What: a.Reason}
+		l := line{Item: a.Item, Title: it.Title, Step: a.Step, Gate: a.Gate, Part: a.Part, What: a.Reason}
 		flow := k.workflow(it)
 		switch {
 		case a.Kind == engine.KindCheck:
@@ -237,7 +244,7 @@ func (k *kept) summary(due []engine.Action) status {
 }
 
 func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
-	l := line{Item: it.ID, Title: it.Title, Step: it.Step, What: "the work of the step", Since: open.Started, Worker: open.Worker}
+	l := line{Item: it.ID, Title: it.Title, Step: it.Step, Gate: open.Gate, Part: open.Part, What: "the work of the step", Since: open.Started, Worker: open.Worker}
 	if open.Gate != "" {
 		l.What = "gate " + open.Gate
 	}
@@ -293,18 +300,13 @@ func moves(flow engine.Workflow, it *engine.Item) []choice {
 }
 
 func (k *kept) load(g engine.Group) load {
-	l := load{Group: g.Name, State: "normal", Tone: "running"}
+	l := load{Group: g.Name, Busy: g.Busy, Over: g.Over, Full: cmp.Or(g.Over, g.Busy)}
 	for _, it := range k.state.Items {
 		if !it.Ended && slices.Contains(g.Steps, it.Step) {
 			l.Items++
 		}
 	}
-	if g.Busy != 0 && l.Items >= g.Busy {
-		l.State, l.Tone = "busy", "waiting"
-	}
-	if g.Over != 0 && l.Items >= g.Over {
-		l.State, l.Tone = "over", "held"
-	}
-	l.Full = cmp.Or(g.Over, g.Busy)
+	l.State = l.level(l.Items)
+	l.Tone = map[string]string{"normal": "running", "busy": "waiting", "over": "held"}[l.State]
 	return l
 }

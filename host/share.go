@@ -108,7 +108,7 @@ func (s *share) told(b cloud.Beat, leases []cloud.Lease, who func(int64) string)
 		i := slices.IndexFunc(leases, func(l cloud.Lease) bool { return same(l, e.lease) })
 		if i < 0 {
 			if slices.ContainsFunc(b.Gives, func(l cloud.Lease) bool { return same(l, e.lease) }) {
-				e.answer <- lost("%s is no longer a host of this factory", who(e.lease.Host))
+				e.answer <- lost("%s is no longer a machine of this factory", who(e.lease.Host))
 				return true
 			}
 			return false
@@ -237,7 +237,7 @@ func (f *Factory) take(ctx context.Context, leases []cloud.Lease) {
 
 func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	if a.Kind == engine.KindAgent && exists(f.sessionDir(a.Session)) {
-		return lost("the session of this attempt was stopped with the serve of its host")
+		return lost("the session of this attempt was stopped with the serve of its machine")
 	}
 	if a.Kind == engine.KindCold && exists(f.sessionDir(a.Session)) {
 		a.Session = ""
@@ -373,24 +373,12 @@ func (f *Factory) held() map[string]map[string][]engine.Action {
 	return held
 }
 
-type offer struct {
-	Items int               `json:"items"`
-	Full  string            `json:"full,omitempty"`
-	Has   []string          `json:"has,omitempty"`
-	Lacks map[string]string `json:"lacks,omitempty"`
-	Waits map[string]string `json:"waits,omitempty"`
-}
-
-func offered(h cloud.Host) (o offer, ok bool) {
-	return o, json.Unmarshal(h.Offer, &o) == nil && o.Items != 0
-}
-
 func waits(hosts []cloud.Host) (found map[string]string, prime bool) {
 	i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.Prime })
 	if i < 0 {
 		return nil, false
 	}
-	o, _ := offered(hosts[i])
+	o, _ := hosts[i].Offered()
 	return o.Waits, true
 }
 
@@ -411,10 +399,11 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string)
 	}
 	var whys []string
 	most, held := 0, f.held()
-	for _, h := range f.role.known() {
+	hosts := f.role.known()
+	for _, h := range hosts {
 		why := f.unfit(ctx, h, a, target, held[h.Worker()])
 		if why != "" {
-			whys = append(whys, h.Name()+": "+why)
+			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
 			continue
 		}
 		rank := 1 - 2*len(held[h.Worker()])
@@ -438,7 +427,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	o, ok := f.able.offer(), true
 	var needs []string
 	if !h.This {
-		if o, ok = offered(h); !h.Serves {
+		if o, ok = h.Offered(); !h.Serves {
 			return cmp.Or(o.Full, "its serve does not run")
 		}
 		if !ok {

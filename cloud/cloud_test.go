@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/cloud"
 )
 
 const module = "github.com/orbelle/satelle/v2/"
@@ -115,5 +117,15 @@ func TestAC9TheHubHoldsNoNameOfAStepGateWorkflowOrQueue(t *testing.T) {
 	}
 	if read < 5 {
 		t.Fatalf("only %d files were read", read)
+	}
+}
+
+func TestAMachineIsNumberedOnlyWhenItsNameIsSharedAC5(t *testing.T) {
+	t.Parallel()
+	hosts := []cloud.Host{{ID: 4, Machine: "nuc"}, {ID: 7, Machine: "attic"}, {ID: 9, Machine: "nuc"}}
+	for id, want := range map[int64]string{4: "nuc (machine 4)", 7: "attic", 9: "nuc (machine 9)", 11: "machine 11"} {
+		if got := cloud.NameOf(hosts, id); got != want {
+			t.Errorf("AC5: machine %d is called %q, and not %q", id, got, want)
+		}
 	}
 }

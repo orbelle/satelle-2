@@ -368,10 +368,10 @@ func TestWorkWhoseCommitsAreOnAnotherHostWaitsUntilTheyAreFetched(t *testing.T) 
 	must(t, c.store.Append(events))
 	must(t, c.Book.Follow())
 	_, err = c.Revision(t.Context(), "sto_1")
-	holds(t, err, "which this host does not hold")
+	holds(t, err, "which this machine does not hold")
 	due, err := c.Book.Due()
 	must(t, err)
-	if why := c.room(t.Context(), due[0]); !strings.Contains(why, "fetch it from the host") {
+	if why := c.room(t.Context(), due[0]); !strings.Contains(why, "fetch it from the machine") {
 		t.Errorf("the work starts without its commits: %q", why)
 	}
 	git(t, c.child, "fetch", "--quiet", w.child, "satelle/sto_1")

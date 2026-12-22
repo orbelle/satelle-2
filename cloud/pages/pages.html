@@ -8,11 +8,14 @@
 {{end}}</ul>{{else}}<p>There is no factory that you may see.</p>{{end}}
 {{template "bottom" .}}{{end}}
 
-{{define "work"}}{{$page := .Page}}{{if .Lines}}<table class="grid-table stack">
-<thead><tr><th scope="col">Item</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Since</th></tr></thead>
-<tbody>
-{{range .Lines}}<tr><td><a href="{{$page.Story .Item}}">{{or .Title .Item}}</a>{{if .Title}} <small>{{.Item}}</small>{{end}}</td><td data-label="Step">{{.Step}}</td><td>{{.What}}{{with .Worker}} <small>on {{$page.On .}}</small>{{end}}</td><td data-label="Since">{{template "time" .Since}}</td></tr>
-{{end}}</tbody></table>{{template "cut" .}}{{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
+{{define "value"}}{{if .Badge}}<span class="badge{{with .Tone}} tone-{{.}}{{end}}">{{.Badge}}</span>{{else if .Text}}{{if .Tone}}<span class="tone-{{.Tone}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{range .Chips}}<span class="term">{{.}}</span> {{end}}{{if not .At.IsZero}} {{if .Age}}<time datetime="{{.At.UTC.Format "2006-01-02T15:04:05Z"}}">{{.Age}}</time>{{else}}{{template "time" .At}}{{end}}{{end}}{{if .List}}<ul class="plain">{{range .List}}<li>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Note}} <small>{{.}}</small>{{end}}</li>{{end}}</ul>{{template "cut" .}}{{end}}{{end}}
+
+{{define "rows"}}{{if .Rows}}<table class="grid-table rows stack" role="table">
+<thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">{{.First}}</th>{{range (index .Rows 0).Cells}}<th scope="col" role="columnheader">{{.Label}}</th>{{end}}</tr></thead>
+<tbody role="rowgroup">
+{{range .Rows}}<tr id="{{.Key}}" role="row"><td role="cell"><a class="opens" href="{{.To}}" aria-expanded="{{.Open}}"><span class="unseen">{{if .Open}}Close{{else}}Open{{end}} {{.Kind}} {{if .Link}}{{.Name}}{{end}}</span>{{if not .Link}}{{.Name}}{{end}}</a>{{if .Link}}<a href="{{.Link}}">{{.Name}}</a>{{end}}{{with .Note}} <small>{{.}}</small>{{end}}</td>{{range .Cells}}<td role="cell" data-label="{{.Label}}">{{template "value" .}}</td>{{end}}</tr>
+{{if .Open}}<tr class="detail" role="row"><td role="cell"><dl class="fields">{{range .Detail}}<dt>{{.Label}}</dt><dd>{{template "value" .}}</dd>{{end}}</dl></td></tr>
+{{end}}{{end}}</tbody></table>{{template "cut" .}}{{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
 
 {{define "overview"}}{{template "top" .}}
 <h1>{{.Name}}</h1>
@@ -20,22 +23,18 @@
 {{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}</p>{{end}}
 <section class="panel"><h2>Load</h2>
 {{with .Status.Intake}}<p class="meta">{{.}}</p>{{end}}
-{{range .Status.Load}}<div class="load"><span>{{.Group}}</span>{{if .Full}}<progress class="tone-{{.Tone}}" value="{{.Items}}" max="{{.Full}}" aria-label="{{.Group}}"></progress>{{end}}<span class="tone-{{.Tone}}">{{.Items}}{{if .Full}} of {{.Full}}{{end}}, {{.State}}</span></div>
+{{range .Status.Load}}<div class="load"><span>{{.Group}}</span>{{with .Meter}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span>{{end}}<small class="tone-{{.Tone}}">{{.Items}}{{if .Full}} of {{.Full}}{{end}}, {{.State}}</small></div>
 {{else}}<p class="empty">The workflows name no groups.</p>{{end}}</section>
 <section class="panel"><h2>Runs <span class="count">{{.Content.Runs.Count}}</span></h2>
-{{template "work" .Work .Content.Runs "Nothing runs."}}</section>
+{{template "rows" .Content.Runs}}</section>
 <section class="panel"><h2>Queues</h2>
-{{$page := .}}{{range .Content.Queues}}<div class="queue"><h3>{{.Queue}}</h3><p>{{.What}}</p>
-<ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul></div>
-{{else}}<p class="empty">No queue holds anything.</p>{{end}}{{template "cut" .Content.Carried}}</section>
+{{template "rows" .Content.Queues}}</section>
 <section class="panel"><h2>Waits <span class="count">{{.Content.Waits.Count}}</span></h2>
-{{template "work" .Work .Content.Waits "Nothing waits."}}</section>
-<section class="panel"><h2>Hosts</h2>
-{{if .Hosts}}<table class="grid-table stack">
-<thead><tr><th scope="col">Host</th><th scope="col">Role</th><th scope="col">Signed in as</th><th scope="col">Last seen</th><th scope="col">Does now</th></tr></thead>
-<tbody>
-{{range .Hosts}}<tr><td>{{.Name}}</td><td data-label="Role">{{if .Prime}}prime{{else}}stands by{{end}}{{if .HandedBack}}, handed the role back{{end}}</td><td data-label="Signed in as">{{.Signed}}</td><td data-label="Last seen">{{template "time" .Seen}}</td><td data-label="Does now">{{range $page.Does .}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a> <small>{{.Step}}</small> {{else}}nothing{{end}}</td></tr>
-{{end}}</tbody></table>{{else}}<p class="empty">No host has been seen yet.</p>{{end}}</section>
+{{template "rows" .Content.Waits}}</section>
+<section class="panel"><h2>Machines</h2>
+{{template "rows" .Content.Machines}}</section>
+<section class="panel"><h2>Agents</h2>
+{{template "rows" .Content.Agents}}</section>
 {{template "bottom" .}}{{end}}
 
 {{define "ask"}}<p>{{with .Step}}<span class="term">{{.}}</span> {{end}}{{.What}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</p>
@@ -62,14 +61,8 @@
 {{end}}<label class="check"><input type="checkbox" name="ended" value="1"{{if .Ended}} checked{{end}}> Show ended</label>
 <button type="submit">Filter</button> <a href="{{$page.Base}}stories">Clear</a>
 </form>
-<p class="meta">found: {{.Count}}</p>
-{{if .Items}}<table class="grid-table stack">
-<thead><tr><th scope="col">Story</th><th scope="col">Workflow</th><th scope="col">Step</th><th scope="col">Category</th><th scope="col">Tags</th><th scope="col">Repository</th></tr></thead>
-<tbody>
-{{range .Items}}<tr><td><a href="{{$page.Story .ID}}">{{or .Title .ID}}</a> {{if .Title}}<small>{{.ID}}</small>{{end}}{{range $i, $c := .Carries}}{{if lt $i 10}} <a href="{{$page.Story .Item}}"><small>{{.Item}}</small></a>{{end}}{{end}}{{if gt (len .Carries) 10}} <small>and more</small>{{end}}</td><td data-label="Workflow">{{.Workflow}}</td><td data-label="Step">{{.Step}}</td><td data-label="Category">{{.Category}}</td><td data-label="Tags">{{range .Tags}}<span class="term">{{.}}</span> {{end}}</td><td data-label="Repository">{{.Repository}}</td></tr>
-{{end}}</tbody></table>
-{{else}}<p>No story fits.</p>{{end}}
-{{template "cut" .}}{{end}}
+<p class="meta">found: {{.Table.Count}}</p>
+{{template "rows" .Table}}{{end}}
 {{template "bottom" .}}{{end}}
 
 {{define "story"}}{{template "top" .}}
@@ -102,7 +95,7 @@
 <thead><tr><th scope="col">Event</th><th scope="col">When</th><th scope="col">By</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Reason</th></tr></thead>
 <tbody>
 {{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="?page={{$content.Number}}#e{{.Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="?event={{.Sequence}}#e{{.Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{.Station}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}</td></tr>
-{{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Host</dt><dd>{{.}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
+{{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Machine</dt><dd>{{.}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
 {{end}}{{end}}</tbody></table>
 {{template "cut" .}}</section>{{end}}
 {{template "bottom" .}}{{end}}

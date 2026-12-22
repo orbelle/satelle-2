@@ -22,11 +22,11 @@ func sessionOf(ctx context.Context) *session {
 type source struct{ reader cloud.Reader }
 
 func (o source) Factories(ctx context.Context) ([]pages.Factory, error) {
-	account := sessionOf(ctx).ID
-	held, err := o.reader.Factories(ctx, account)
+	s := sessionOf(ctx)
+	held, err := o.reader.Factories(ctx, s.ID)
 	var list []pages.Factory
 	for _, f := range held {
-		list = append(list, pages.Factory{ID: f.Name, Name: f.Name, Owner: strconv.FormatInt(account, 10)})
+		list = append(list, pages.Factory{ID: f.Name, Name: f.Name, Owner: strconv.FormatInt(s.ID, 10), Principal: s.Principal})
 	}
 	return list, err
 }

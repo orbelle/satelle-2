@@ -124,7 +124,7 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 	}
 	often(tidied, func() { f.tidy(tidying, tell) })
 	often(looking, func() {
-		if f.role.many() {
+		if f.role.this() != 0 {
 			if err := f.learn(tidying); err != nil && tidying.Err() == nil {
 				tell("what this host can do is not known: " + err.Error())
 			}

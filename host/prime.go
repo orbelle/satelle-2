@@ -186,7 +186,7 @@ func (s *shift) take(ctx context.Context) error {
 		s.next = asked.Add(brisk)
 	}
 	if n.Prime && !n.Yield && b.Term == n.Term {
-		f.share.told(b, n.Leases, f.role.name)
+		f.share.told(b, n.Leases, func(id int64) string { return cloud.NameOf(n.Hosts, id) })
 	}
 	until := asked.Add(left)
 	others := len(n.Hosts) > 1

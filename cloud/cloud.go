@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,6 +73,56 @@ type Host struct {
 }
 
 func (h Host) Worker() string { return fmt.Sprintf("host %d", h.ID) }
+
+func NameOf(hosts []Host, id int64) string {
+	i := slices.IndexFunc(hosts, func(h Host) bool { return h.ID == id })
+	if i < 0 {
+		return fmt.Sprintf("machine %d", id)
+	}
+	name := hosts[i].Machine
+	if slices.ContainsFunc(hosts, func(h Host) bool { return h.ID != id && h.Machine == name }) {
+		return fmt.Sprintf("%s (machine %d)", name, id)
+	}
+	return name
+}
+
+const (
+	Works   = "works"
+	Fails   = "fails"
+	Limited = "limit"
+)
+
+type Agent struct {
+	Program  string    `json:"program"`
+	Model    string    `json:"model"`
+	Fallback string    `json:"fallback,omitempty"`
+	State    string    `json:"state,omitempty"`
+	Reason   string    `json:"reason,omitempty"`
+	Checked  time.Time `json:"checked,omitzero"`
+	Until    time.Time `json:"until,omitzero"`
+}
+
+type Measure struct {
+	Name  string  `json:"name"`
+	Now   float64 `json:"now"`
+	Limit float64 `json:"limit,omitempty"`
+}
+
+type Offer struct {
+	Items    int               `json:"items"`
+	Full     string            `json:"full,omitempty"`
+	Has      []string          `json:"has,omitempty"`
+	Lacks    map[string]string `json:"lacks,omitempty"`
+	Waits    map[string]string `json:"waits,omitempty"`
+	Version  string            `json:"version,omitempty"`
+	Commit   string            `json:"commit,omitempty"`
+	Measured []Measure         `json:"measured,omitempty"`
+	Agents   map[string]Agent  `json:"agents,omitempty"`
+}
+
+func (h Host) Offered() (o Offer, ok bool) {
+	return o, json.Unmarshal(h.Offer, &o) == nil && o.Items != 0
+}
 
 func PageOf(factory string) string { return "/f/" + url.PathEscape(factory) + "/" }
 
