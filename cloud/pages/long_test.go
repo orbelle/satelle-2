@@ -83,9 +83,8 @@ func TestEveryLongListOfStoriesIsCutAndLinksToTheRestAC4(t *testing.T) {
 			t.Errorf("AC4: %s and the pages after it lead to %d stories, and not %d", path, len(seen), want)
 		}
 	}
-	body := w.page("/f/fac_1/stories?tag=like:sto_129")
-	if n := strings.Count(body, `<option value="like:`); n != 101 || !strings.Contains(body, `<option value="like:sto_129" selected>`) {
-		t.Errorf("AC4: the filter offers %d tags", n)
+	if ids := linked(w.page("/f/fac_1/stories?tag=like:sto_000")); !slices.Equal(ids, []string{"sto_000"}) {
+		t.Errorf("AC4: the filter of one tag finds %v", ids)
 	}
 }
 
