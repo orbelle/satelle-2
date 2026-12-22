@@ -148,8 +148,8 @@ func TestDoctorFindsFaults(t *testing.T) {
 	w.git(w.factory, "-c", "user.name=x", "-c", "user.email=x@example.com", "commit", "--quiet", "-am", "Mend one")
 	w.ok("apply")
 	out, _ = w.run("doctor")
-	for _, text := range []string{"fault  agent coder in child: cannot: claude ended with exit status 1: please sign in\n       fix: claude auth login",
-		"fault  agent reviewer in child: grok is not on PATH\n       fix: curl -fsSL https://x.ai/cli/install.sh | bash"} {
+	for _, text := range []string{"fault  agent coder in child: failing: cannot: claude ended with exit status 1: please sign in\n       fix: claude auth login",
+		"fault  agent reviewer in child: failing: grok is not on PATH\n       fix: curl -fsSL https://x.ai/cli/install.sh | bash"} {
 		if !strings.Contains(out, text) {
 			t.Errorf("doctor does not say %q:\n%s", text, out)
 		}

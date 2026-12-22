@@ -21,7 +21,7 @@ func TestAC1ASessionThatDidRealWorkCountsAsACheck(t *testing.T) {
 		t.Helper()
 		kept, err := w.checked()
 		must(t, err)
-		if n := w.agentNow("coder", coder, kept["coder"]); w.due("coder", coder, kept["coder"], began) != want || n.State != state || n.Checked.Before(began) != want {
+		if n := w.agentNow("coder", coder, kept["coder"], time.Now()); w.due("coder", coder, kept["coder"], began, time.Now()) != want || n.State != state || n.Checked.Before(began) != want {
 			t.Errorf("that the agent is due is not %t: %+v", want, n)
 		}
 	}
@@ -109,7 +109,7 @@ func TestAC1WhatAHostLearnsOfAnAgentIsACheckAndNoneIsMadeAtItsLimit(t *testing.T
 		must(t, w.learn(t.Context()))
 		kept, err := w.checked()
 		must(t, err)
-		if n := w.agentNow("coder", coder, kept["coder"]); n.State != state || !slices.Contains(w.able.offer(nil).Has, agentOf("coder")) {
+		if n := w.agentNow("coder", coder, kept["coder"], time.Now()); n.State != state || !slices.Contains(w.able.offer(nil).Has, agentOf("coder")) {
 			t.Errorf("the agent is not %s, or the host does not offer it: %+v %+v", state, n, w.able.offer(nil))
 		}
 		return kept["coder"].Checked
@@ -122,5 +122,90 @@ func TestAC1WhatAHostLearnsOfAnAgentIsACheckAndNoneIsMadeAtItsLimit(t *testing.T
 	must(t, err)
 	if !is(cloud.AtLimit).Equal(before["coder"].Checked) {
 		t.Error("the agent was asked at its limit")
+	}
+}
+
+func TestAC1AnAgentThatNoStepUsesIsAskedBeforeItsResultIsOld(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	coder, err := w.agent(t.Context(), "coder")
+	must(t, err)
+	if coder.Check != 0 {
+		t.Fatal("the agent has an interval of its own")
+	}
+	began := time.Now()
+	passed := engine.Report{Verdict: engine.Passed}
+	kept := resultOf("coder", coder, passed, began)
+	var asked []time.Duration
+	for at := time.Duration(0); at <= 24*time.Hour; at += time.Minute {
+		now := began.Add(at)
+		if n := w.agentNow("coder", coder, kept, now); n.State != cloud.Working {
+			t.Fatalf("after %s the agent is shown as %+v", at, n)
+		}
+		if w.due("coder", coder, kept, began, now) {
+			asked = append(asked, at)
+			kept = resultOf("coder", coder, passed, now)
+		}
+	}
+	if want := []time.Duration{6 * time.Hour, 12 * time.Hour, 18 * time.Hour, 24 * time.Hour}; !slices.Equal(asked, want) {
+		t.Errorf("the agent was asked after %v and not after %v", asked, want)
+	}
+	first := func(a Agent, r engine.Report, want time.Duration) {
+		t.Helper()
+		kept := resultOf("coder", a, r, began)
+		if w.due("coder", a, kept, began, began.Add(want-time.Minute)) || !w.due("coder", a, kept, began, began.Add(want)) {
+			t.Errorf("after %+v the agent is not due at %s", r, want)
+		}
+	}
+	failed := engine.Report{Verdict: engine.Cannot, Reason: "no sign-in"}
+	first(coder, failed, 15*time.Minute)
+	coder.Check = engine.Duration(time.Hour)
+	first(coder, passed, time.Hour)
+	first(coder, failed, time.Hour)
+}
+
+func TestAC4TheLaterOfTwoLimitsStands(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	a := Agent{Program: "claude", Model: "m", Limit: engine.Duration(30 * time.Minute)}
+	soon, late := now.Add(time.Hour), now.Add(2*time.Hour)
+	for _, c := range []struct {
+		kept, ledger time.Time
+		reason       string
+	}{{late, soon, "kept"}, {soon, late, "ledger"}} {
+		kept := resultOf("coder", a, engine.Report{Verdict: engine.Cannot, Reason: "kept", Limit: &engine.Limit{Until: c.kept}}, now)
+		if n := stateOf("coder", a, kept, engine.Limit{Until: c.ledger, Reason: "ledger"}, now); n.State != cloud.AtLimit || !n.Until.Equal(late) || n.Reason != c.reason {
+			t.Errorf("of %v and %v this stands: %+v", c.kept, c.ledger, n)
+		}
+	}
+}
+
+func TestAC5TheFourStatesByAClock(t *testing.T) {
+	start := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	a := Agent{Program: "claude", Model: "m", Limit: engine.Duration(30 * time.Minute)}
+	passed := resultOf("coder", a, engine.Report{Verdict: engine.Passed, Reason: "ok"}, start)
+	failed := resultOf("coder", a, engine.Report{Verdict: engine.Cannot, Reason: "no sign-in"}, start)
+	limited := resultOf("coder", a, engine.Report{Verdict: engine.Cannot, Reason: "enough", Limit: &engine.Limit{Until: start.Add(time.Hour)}}, start)
+	const good, bad = 12*time.Hour + 30*time.Minute, time.Hour
+	for _, c := range []struct {
+		name    string
+		kept    cloud.Agent
+		after   time.Duration
+		state   string
+		reason  string
+		checked time.Time
+	}{
+		{"works", passed, time.Minute, cloud.Working, "", start},
+		{"works, at the last moment", passed, good - 1, cloud.Working, "", start},
+		{"an old result", passed, good, cloud.Unchecked, "", start},
+		{"failed", failed, time.Minute, cloud.Failing, "no sign-in", start},
+		{"failed, at the last moment", failed, bad - 1, cloud.Failing, "no sign-in", start},
+		{"an old failure", failed, bad, cloud.Unchecked, "", start},
+		{"not checked yet", cloud.Agent{}, time.Minute, cloud.Unchecked, "", time.Time{}},
+		{"a limit that has ended", limited, time.Hour, cloud.Unchecked, "", start},
+	} {
+		n := stateOf("coder", a, c.kept, engine.Limit{}, start.Add(c.after))
+		if n.State != c.state || n.Reason != c.reason || !n.Checked.Equal(c.checked) || !n.Until.IsZero() {
+			t.Errorf("%s: %+v", c.name, n)
+		}
 	}
 }

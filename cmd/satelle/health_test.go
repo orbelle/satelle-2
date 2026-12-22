@@ -210,3 +210,81 @@ func TestAC5StatusShowsAnAgentThatIsNotWorkingAndDoctorChecksAll(t *testing.T) {
 	}
 	w.stop()
 }
+
+func (w *world) doctor() (found map[string]host.Finding, text string) {
+	w.t.Helper()
+	out, _ := w.command("doctor", "--json").Output()
+	var all []host.Finding
+	w.must(json.Unmarshal(out, &all))
+	found = map[string]host.Finding{}
+	for _, n := range all {
+		found[n.What] = n
+	}
+	text, _ = w.run("doctor")
+	return found, text
+}
+
+func TestAC3DoctorAndStatusUseTheSameWords(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.breaks("planner-model", "nobody is signed in")
+	until := time.Now().Add(time.Hour).Truncate(time.Second)
+	w.limit("coder-model", fmt.Sprint(until.Unix()))
+	w.serve()
+	w.until("every agent is checked", func() bool {
+		return !slices.ContainsFunc(w.status().Agents, func(a cloud.Agent) bool { return a.State == cloud.Unchecked })
+	})
+	w.stop()
+	found, text := w.doctor()
+	status := w.ok("status")
+	words := map[string]string{"planner": cloud.Failing, "coder": cloud.AtLimit + " until " + clock(until), "writer": cloud.Working, "reviewer": cloud.Working}
+	for _, a := range w.status().Agents {
+		n := found["agent "+a.Name+" in child"]
+		if n.State != a.State || !n.Until.Equal(a.Until) || n.Works != (a.State == cloud.Working) {
+			t.Errorf("status says %+v, and doctor %+v", a, n)
+		}
+		if want := "agent " + a.Name + " in child: " + words[a.Name]; !strings.Contains(text, want) {
+			t.Errorf("doctor does not say %q:\n%s", want, text)
+		}
+		if a.State != cloud.Working && !strings.Contains(status, words[a.Name]) {
+			t.Errorf("status does not say %q:\n%s", words[a.Name], status)
+		}
+	}
+}
+
+func TestAC4DoctorDoesNotAskAnAgentAtItsLimit(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	until := time.Now().Add(time.Hour).Truncate(time.Second)
+	w.limit("coder-model", fmt.Sprint(until.Unix()))
+	is := func(when string, asked int) {
+		t.Helper()
+		before := w.checks("coder-model")
+		out, err := w.run("doctor")
+		if n := w.checks("coder-model") - before; err == nil || n != asked {
+			t.Errorf("%s doctor asked the agent %d times and not %d: %v", when, n, asked, err)
+		}
+		for _, where := range []string{"child", "factory"} {
+			want := "fault  agent coder in " + where + ": at its limit until " + clock(until) + ": claude: You've hit your 5-hour limit"
+			_, after, ok := strings.Cut(out, want)
+			_, fix, _ := strings.Cut(after, "\n")
+			if !ok || !strings.HasPrefix(fix, "       fix: satelle doctor, once that time has passed") {
+				t.Errorf("%s doctor does not say %q with its repair:\n%s", when, want, out)
+			}
+		}
+	}
+	is("before serve", 1)
+	w.story("Part one", part("one", "2", "2"))
+	w.serve()
+	w.until("the limit is in the ledger", func() bool { return len(w.entries("", "limited")) == 1 })
+	w.until("the check is kept", func() bool { return w.checks("coder-model") == 2 && strings.Contains(w.kept(), "coder-model") })
+	w.stop()
+	is("after serve", 0)
+	w.must(os.Remove(w.path("runtime/agents.json")))
+	is("by the ledger alone", 0)
+}
+
+func (w *world) kept() string {
+	data, _ := os.ReadFile(w.path("runtime/agents.json"))
+	return string(data)
+}

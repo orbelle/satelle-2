@@ -153,9 +153,8 @@ func (r Repository) there(ctx context.Context) error {
 	return nil
 }
 
-func (f *Factory) tries(ctx context.Context, a Agent, dir string, c Config) error {
-	report := f.ask(ctx, a, session{id: newUUID(), dir: dir, config: c, prompt: question}, nil)
-	return fault(report)
+func (f *Factory) tries(ctx context.Context, a Agent, dir string, c Config) engine.Report {
+	return f.ask(ctx, a, session{id: newUUID(), dir: dir, config: c, prompt: question}, nil)
 }
 
 func fault(report engine.Report) error {
