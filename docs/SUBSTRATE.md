@@ -227,7 +227,7 @@ secrets = ["GH_TOKEN"]
 when = { repository = "site" }
 ```
 
-`scripts/pr-ask` pushes the branch and opens the pull request, or leaves the one that is open:
+`.satelle/scripts/pr-ask` pushes the branch and opens the pull request, or leaves the one that is open:
 
 ```sh
 #!/bin/sh
@@ -237,7 +237,7 @@ open=$(gh pr list --head "$SATELLE_BRANCH" --state open --json number --jq '.[].
 [ -n "$open" ] || gh pr create --base "$SATELLE_BASE" --head "$SATELLE_BRANCH" --title "$SATELLE_TITLE" --body-file "$SATELLE_STORY" || exit 75
 ```
 
-`scripts/pr-answer` reads the last review of that commit. GitHub not answering is no answer yet, and not a no:
+`.satelle/scripts/pr-answer` reads the last review of that commit. GitHub not answering is no answer yet, and not a no:
 
 ```sh
 #!/bin/sh
