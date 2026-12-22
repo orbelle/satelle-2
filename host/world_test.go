@@ -1,0 +1,134 @@
+package host
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+var ann = engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{"owner"}}
+
+const stage = "../cmd/satelle-next/testdata"
+
+func TestMain(m *testing.M) {
+	for name := range adapters {
+		for _, marker := range adapters[name].markers {
+			os.Unsetenv(marker)
+		}
+	}
+	home, err := os.MkdirTemp("", "satelle-host-")
+	if err != nil {
+		panic(err)
+	}
+	bin, err := filepath.Abs(stage + "/bin")
+	if err != nil {
+		panic(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, "sessions"), 0o755); err != nil {
+		panic(err)
+	}
+	config := filepath.Join(home, "gitconfig")
+	os.WriteFile(config, []byte("[user]\n\tname = Tester\n\temail = tester@example.com\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n"), 0o644)
+	os.Setenv("GIT_CONFIG_GLOBAL", config)
+	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	os.Setenv("STAGE", home)
+	os.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	code := m.Run()
+	os.RemoveAll(home)
+	os.Exit(code)
+}
+
+type trial struct {
+	*Factory
+	t     *testing.T
+	child string
+}
+
+func newTrial(t *testing.T) *trial {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	root := filepath.Join(dir, "factory")
+	w := &trial{t: t, child: filepath.Join(dir, "child")}
+	must(t, os.CopyFS(w.child, os.DirFS(stage+"/child")))
+	must(t, os.CopyFS(filepath.Join(root, folder), os.DirFS(stage+"/factory")))
+	must(t, os.CopyFS(filepath.Join(root, folder, "workflows"), os.DirFS("../engine/testdata/factory")))
+	write(t, filepath.Join(root, folder, configFile), "name = \"trial\"\n[machine]\nitems = 2\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\n"+
+		"[repositories.factory]\npath = \".\"\nbranch = \"main\"\n")
+	write(t, filepath.Join(root, folder, ".gitignore"), "/runtime/\n")
+	for _, at := range []string{w.child, root} {
+		git(t, at, "init", "--quiet")
+		git(t, at, "add", "--all")
+		git(t, at, "commit", "--quiet", "-m", "Start")
+	}
+	w.Factory, err = Open(root)
+	must(t, err)
+	t.Cleanup(func() { w.Close() })
+	return w
+}
+
+func (w *trial) apply() {
+	w.t.Helper()
+	_, err := w.Apply(w.t.Context(), ann)
+	must(w.t, err)
+}
+
+func (w *trial) story(id, repository string) place {
+	w.t.Helper()
+	must(w.t, w.Book.Create(id, engine.Created{Title: "a story", Text: "a text", Repository: repository}, ann))
+	p, err := w.made(w.t.Context(), id)
+	must(w.t, err)
+	return p
+}
+
+func (w *trial) revision(id string) engine.Revision {
+	w.t.Helper()
+	r, err := w.Revision(w.t.Context(), id)
+	must(w.t, err)
+	return r
+}
+
+func (w *trial) edit(name, from, to string) {
+	w.t.Helper()
+	path := filepath.Join(w.Root, folder, name)
+	data, err := os.ReadFile(path)
+	must(w.t, err)
+	if !strings.Contains(string(data), from) {
+		w.t.Fatalf("%s does not hold %q", name, from)
+	}
+	write(w.t, path, strings.Replace(string(data), from, to, 1))
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func write(t *testing.T, path, text string) {
+	t.Helper()
+	must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	must(t, os.WriteFile(path, []byte(text), 0o644))
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func holds(t *testing.T, err error, want string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("%v does not hold %q", err, want)
+	}
+}

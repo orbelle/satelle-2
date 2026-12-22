@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+. "${0%/*}/common.sh"
+cp attachments/article.txt "$STAGE/published.txt"
+note "published $SATELLE_ITEM"

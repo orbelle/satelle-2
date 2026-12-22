@@ -113,7 +113,7 @@ func (d *doctor) applied(ctx context.Context, source, head string) {
 func (d *doctor) substrate(ctx context.Context, commit string) {
 	scratch, err := os.MkdirTemp("", "satelle-")
 	if err != nil {
-		d.found("substrate", err, "make room in "+os.TempDir())
+		d.found(folder, err, "make room in "+os.TempDir())
 		return
 	}
 	defer os.RemoveAll(scratch)

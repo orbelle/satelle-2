@@ -1,0 +1,23 @@
+#!/bin/sh
+program=grok
+arguments=$(printf '%s\n' "$@")
+while test $# != 0; do
+	case $1 in
+	--session-id) id=$2 ;;
+	--prompt-file) prompt=$(cat "$2") ;;
+	esac
+	shift
+done
+say() {
+	printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","structured_output":{"verdict":"%s","reason":"%s"}}\n' "$id" "$1" "$2"
+	exit 0
+}
+refuse() {
+	printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"run_terminal_cmd","input":{"command":"curl example.com"}}]}}\n'
+	printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"denied by permission policy"}]}}\n'
+}
+silent() {
+	printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","result":"all good, I think"}\n' "$id"
+	exit 0
+}
+. "${0%/*}/agent.sh"

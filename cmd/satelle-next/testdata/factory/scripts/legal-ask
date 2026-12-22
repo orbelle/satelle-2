@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+. "${0%/*}/common.sh"
+echo "$SATELLE_REVISION" > "$STAGE/legal-asked"

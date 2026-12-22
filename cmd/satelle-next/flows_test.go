@@ -1,0 +1,101 @@
+package main
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/host"
+)
+
+func TestAStoryGoesFromStoryNewToACommitOnMain(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("Add the part one", part("one", "9", "2"))
+	w.serve()
+	w.at("done", id)
+	want := []string{"plan", "code", "unit-tests", "code", "unit-tests", "pr", "approval", "approved", "done"}
+	if got := w.moves(id); !slices.Equal(got, want) {
+		t.Fatalf("the story went %v", got)
+	}
+	if got := w.onMain("parts/one"); got != "2" {
+		t.Fatalf("main holds %s", got)
+	}
+	if log := w.git(w.child, "log", "--format=%s by %an", "main"); !strings.Contains(log, "Merge "+id) || strings.Count(log, "by Satelle") != 2 {
+		t.Fatalf("main holds these commits:\n%s", log)
+	}
+	if n := strings.Count(w.read("notes"), "published "); n != 1 {
+		t.Fatalf("published %d times", n)
+	}
+	shown := w.ok("story", "show", id)
+	for _, text := range []string{"Add the part one", "The child needs the part one.", "unit", "review finds nothing wrong"} {
+		if !strings.Contains(shown, text) {
+			t.Errorf("story show does not hold %q:\n%s", text, shown)
+		}
+	}
+	w.until("the worktrees are removed", func() bool {
+		return w.git(w.child, "worktree", "list") == w.child+"  "+w.git(w.child, "rev-parse", "--short", "main")+" [main]"
+	})
+	w.stop()
+}
+
+func TestAReleaseOfThreeSendsOneBackAndLandsTheOtherTwo(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "workflows/factory.toml", `start = "auto"`, `start = "person"`)
+	one := w.story("Part one", part("one", "2", "2"))
+	two := w.story("Part two", part("two", "3", "3"))
+	big := w.story("Part big", strings.ReplaceAll(part("big", "50", "4"), "grep -qx 4 parts/big", "test -s parts/big"))
+	w.serve()
+	w.at("approved", one, two, big)
+	w.until("the queue is offered", func() bool {
+		return slices.ContainsFunc(w.status().Person, func(l host.Line) bool { return l.Do == "start release" })
+	})
+	task := w.ok("start", "release")
+	if got := w.items()[task].Carries; len(got) != 3 {
+		t.Fatalf("the release carries %v", got)
+	}
+	w.at("done", one, two, task)
+	if one, two, big := w.onMain("parts/one"), w.onMain("parts/two"), w.onMain("parts/big"); one != "2" || two != "3" || big != "missing" {
+		t.Fatalf("main holds %s, %s and %s", one, two, big)
+	}
+	w.at("approved", big)
+	if got := w.moves(big); !slices.Equal(got[len(got)-5:], []string{"code", "unit-tests", "pr", "approval", "approved"}) {
+		t.Fatalf("the story at fault went %v", got)
+	}
+	if out := w.ok("log", big); !strings.Contains(out, "the parts add up to 51, and only 10 fit") {
+		t.Fatalf("the story does not say why it came back:\n%s", out)
+	}
+	w.until("the queue is offered again", func() bool {
+		return slices.ContainsFunc(w.status().Person, func(l host.Line) bool { return l.Do == "start release" })
+	})
+	again := w.ok("start", "release")
+	w.at("done", big, again)
+	if got := w.onMain("parts/big"); got != "4" {
+		t.Fatalf("main holds %s", got)
+	}
+	w.stop()
+}
+
+func TestAnArticleHasNoRepositoryAndIsSignedOffByAPersonAndFromOutside(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("On ledgers", "Say what a ledger is.\nmake attachments/article.txt A ledger only grows. | A ledger only grows, still.", `category = "article"`)
+	w.serve()
+	w.until("the editor is asked", func() bool { return len(w.status().Person) == 1 })
+	asked := w.status().Person[0]
+	if asked.Item != id || asked.Do != "answer "+id+" editor yes|no REASON" {
+		t.Fatalf("%+v", asked)
+	}
+	w.refused("asks nobody about legal", "answer", id, "legal", "yes", "fine")
+	w.ok("answer", id, "editor", "yes", "it", "reads", "well")
+	w.until("the lawyer is asked", func() bool { return w.read("legal-asked") != "" })
+	w.write(w.stage+"/legal-answer", "yes\n")
+	w.at("done", id)
+	if got := w.read("published.txt"); got != "A ledger only grows.\n" {
+		t.Fatalf("published %q", got)
+	}
+	if got := w.read("legal-asked"); !strings.Contains(w.ok("story", "show", id), strings.TrimSpace(got)) {
+		t.Fatalf("the hash of the files is not the revision: %s", got)
+	}
+	w.stop()
+}

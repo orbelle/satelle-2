@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+. "${0%/*}/common.sh"
+git archive "$SATELLE_BASE" | cmp -s - "$STAGE/deployed" || { echo "what runs is not what landed"; exit 1; }

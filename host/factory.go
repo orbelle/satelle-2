@@ -141,7 +141,7 @@ func (f *Factory) source() (string, error) {
 }
 
 func (f *Factory) substrate(ctx context.Context, commit string) (string, error) {
-	to := f.runtime("substrate", commit)
+	to := f.runtime("commits", commit)
 	f.making.Lock()
 	defer f.making.Unlock()
 	if exists(to) {

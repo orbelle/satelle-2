@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+. "${0%/*}/common.sh"
+for file in *.sh tests/*.sh; do sh -n "$file" || { echo "$file does not parse"; exit 1; }; done

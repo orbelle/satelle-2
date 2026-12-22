@@ -1,0 +1,21 @@
+[agents.planner]
+program = "agy"
+model = "planner-model"
+family = "gemini"
+
+[agents.coder]
+program = "claude"
+model = "coder-model"
+family = "claude"
+limit = "60s"
+
+[agents.writer]
+program = "claude"
+model = "writer-model"
+family = "claude"
+
+[agents.reviewer]
+program = "grok"
+model = "reviewer-model"
+family = "grok"
+at_once = 2

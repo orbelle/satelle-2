@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+. "${0%/*}/common.sh"
+found=
+here=$(git rev-parse HEAD)
+set -- $SATELLE_CARRIED_REVISIONS
+for item in $SATELLE_CARRIES; do
+	git reset --quiet --hard "$SATELLE_BASE"
+	if git merge --quiet --no-ff -m "Try $item" "$1" && ! why=$(INTEGRATION=yes sh check.sh); then
+		echo "$item $why" >> "$SATELLE_SEND_BACK"
+		found=yes
+	fi
+	point find-cause
+	shift
+done
+git reset --quiet --hard "$here"
+test -n "$found" || { echo "no story is proved at fault"; exit 1; }

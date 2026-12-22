@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+. "${0%/*}/common.sh"
+tag="published-$SATELLE_REVISION"
+point publish-before
+if ! git rev-parse --verify --quiet "refs/tags/$tag" > /dev/null; then
+	git tag "$tag" "$SATELLE_REVISION"
+	note "published $SATELLE_REVISION"
+fi
+point publish-after

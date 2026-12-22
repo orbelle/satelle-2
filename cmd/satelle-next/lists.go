@@ -134,7 +134,7 @@ func (c call) status(f *host.Factory) error {
 			if l.Since != nil {
 				since = "for " + time.Since(*l.Since).Round(time.Second).String()
 			}
-			rows = append(rows, []string{l.Item + l.Queue, l.Step, l.What, since + l.Do})
+			rows = append(rows, []string{l.Item + l.Queue, l.Step, l.What, since, l.Do})
 		}
 		c.table(rows)
 	}

@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+. "${0%/*}/common.sh"
+point land-before
+git -C "$SATELLE_REPOSITORY" merge --quiet --ff-only "$SATELLE_REVISION"
+point land-after

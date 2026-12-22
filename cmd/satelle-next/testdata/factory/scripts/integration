@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+. "${0%/*}/common.sh"
+point integration
+INTEGRATION=yes sh check.sh

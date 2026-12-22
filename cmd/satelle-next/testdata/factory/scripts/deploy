@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+. "${0%/*}/common.sh"
+point deploy
+git archive "$SATELLE_REVISION" > "$STAGE/deployed.part"
+mv "$STAGE/deployed.part" "$STAGE/deployed"

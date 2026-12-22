@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+. "${0%/*}/common.sh"
+test -s .satelle/satelle.toml || { echo "satelle.toml is gone"; exit 1; }
+for file in .satelle/scripts/*; do sh -n "$file" || { echo "$file does not parse"; exit 1; }; done

@@ -1,0 +1,87 @@
+package main
+
+import (
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestTheWorkflowChangesWhileOneStoryIsStoppedAndAnotherRuns(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	running := w.story("Part running", part("running", "2", "2"), `repository = "child"`, `tags = ["risk:high"]`)
+	stopped := w.story("Part stopped", part("stopped", "2", "2"), `repository = "child"`, `tags = ["risk:high"]`)
+	w.serve()
+	w.until("the owner is asked about both", func() bool { return len(w.status().Person) == 2 })
+	w.ok("move", stopped, "blocked", "the", "process", "is", "at", "fault")
+
+	flow, err := os.ReadFile(w.path("workflows/delivery.toml"))
+	w.must(err)
+	text := strings.Replace(string(flow), "[steps.approval]\ngates = [\"review\",", "[steps.approval]\ngates = [\"lint\", \"review\",", 1)
+	w.write(w.stage+"/delivery.toml", text)
+	gates, err := os.ReadFile(w.path("workflows/factory.toml"))
+	w.must(err)
+	w.write(w.stage+"/factory.toml", "[gates.lint]\ncommand = \"lint\"\n\n"+string(gates))
+	w.write(w.stage+"/lint", "#!/bin/sh\necho linted by the new script\n")
+	w.must(os.Chmod(w.stage+"/lint", 0o755))
+	w.write(w.stage+"/pr", "#!/bin/sh\necho the new pr script; exit 1\n")
+	fix := w.story("Lint before approval", "copy .satelle/workflows/delivery.toml delivery.toml\ncopy .satelle/workflows/factory.toml factory.toml\n"+
+		"copy .satelle/scripts/lint lint\ncopy .satelle/scripts/pr pr", `repository = "factory"`, `category = "substrate"`)
+	w.at("done", fix)
+	if n := len(w.entries("", "applied")); n != 2 {
+		t.Fatalf("applied %d times", n)
+	}
+
+	w.ok("move", stopped, "@prior", "the process is mended")
+	w.until("the owner is asked about both again", func() bool { return len(w.status().Person) == 2 })
+	if out := w.ok("log", stopped); !strings.Contains(out, "linted by the new script") {
+		t.Fatalf("the resumed story is not on the new workflow:\n%s", out)
+	}
+	w.ok("answer", running, "owner", "no", "once more, please")
+	w.until("the running story comes back", func() bool {
+		return len(w.status().Person) == 2 && slices.Equal(tail(w.moves(running), 4), []string{"code", "unit-tests", "pr", "approval"})
+	})
+	if out := w.ok("log", running); strings.Contains(out, "lint") || strings.Contains(out, "the new pr script") {
+		t.Fatalf("the running story left its own version:\n%s", out)
+	}
+	w.ok("answer", running, "owner", "yes", "fine")
+	w.ok("answer", stopped, "owner", "yes", "fine")
+	w.at("done", running, stopped)
+	w.stop()
+}
+
+func tail(list []string, n int) []string { return list[max(0, len(list)-n):] }
+
+func TestResumingAtAStepThatIsGoneNeedsTheStepToUse(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("Part one", part("one", "2", "2"))
+	w.ok("move", id, "blocked", "wait")
+	w.edit("workflows/delivery.toml", `start = "backlog"`, `start = "intake"`)
+	w.edit("workflows/delivery.toml", "[steps.backlog]", "[steps.intake]")
+	w.commit(w.factory, "Rename the first step")
+	w.ok("apply")
+	w.refused("backlog", "move", id, "@prior")
+	w.ok("move", id, "@prior", "--at", "intake", "it has a new name")
+	if got := w.items()[id].Step; got != "intake" {
+		t.Fatalf("the story is at %s", got)
+	}
+}
+
+func TestAStoryWhoseWorkflowHasNoStopIsMovedToTheAppliedWorkflow(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("On ledgers", "Say what a ledger is.", `category = "article"`)
+	w.refused("already on the applied workflow", "move", id, "draft", "--adopt")
+	w.edit("workflows/article.toml", `start = "draft"`, `start = "sketch"`)
+	w.edit("workflows/article.toml", "[steps.draft]", "[steps.sketch]")
+	w.edit("workflows/article.toml", "fail = \"draft\"\n\n[steps.sign-off]", "fail = \"sketch\"\n\n[steps.sign-off]")
+	w.edit("workflows/article.toml", `fail = "draft"`, `fail = "sketch"`)
+	w.commit(w.factory, "Rename the first step")
+	w.ok("apply")
+	w.ok("move", id, "sketch", "--adopt", "the first step has a new name")
+	if got := w.items()[id].Step; got != "sketch" {
+		t.Fatalf("the story is at %s", got)
+	}
+}

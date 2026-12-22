@@ -1,0 +1,208 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/host"
+)
+
+func TestInitWritesTwoFilesAndLeavesNoWorkflow(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	dir := filepath.Join(w.stage, "fresh")
+	w.must(os.Mkdir(dir, 0o755))
+	w.factory = dir
+	w.refused("run git init first", "init")
+	w.git(dir, "init", "--quiet")
+	w.ok("init")
+	if got := w.git(dir, "status", "--porcelain", "--untracked-files=all"); got != "?? .satelle/.gitignore\n?? .satelle/satelle.toml" {
+		t.Fatalf("init wrote:\n%s", got)
+	}
+	w.refused("is already here", "init")
+	w.refused("no commit to apply", "apply")
+	w.commit(dir, "Start")
+	w.refused("workflow", "apply")
+	w.write(filepath.Join(w.stage, "s.toml"), "title = \"a story\"\ntext = \"some text\"\n")
+	w.refused("nothing is applied yet", "story", "new", filepath.Join(w.stage, "s.toml"))
+	w.refused("nothing is applied yet", "status")
+	if got := w.ok("story", "ls"); got != "" {
+		t.Fatalf("there are stories: %s", got)
+	}
+}
+
+func TestTheProgramCarriesNoWorkflowSkillOrExample(t *testing.T) {
+	t.Parallel()
+	binary, err := os.ReadFile(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"release", "delivery", "article", "substrate"} {
+		data, err := os.ReadFile("../../engine/testdata/factory/" + name + ".toml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(binary, data[:60]) {
+			t.Errorf("the program holds the workflow %s", name)
+		}
+	}
+	for _, shape := range []string{`\[steps\.[a-z]`, `\[gates\.[a-z]`, `\[queues\.[a-z]`, `\[\[route\]\]`, `\[\[workflows\.rule\]\]`, `\[agents\.[a-z]`} {
+		if found := regexp.MustCompile(shape).Find(binary); found != nil {
+			t.Errorf("the program holds %q, which is part of a workflow", found)
+		}
+	}
+	out, err := exec.Command("go", "list", "-deps", "-f", `{{if .Module}}{{if eq .Module.Path "github.com/orbelle/satelle/v2"}}{{.ImportPath}} {{.EmbedFiles}}{{end}}{{end}}`, ".").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const root = "github.com/orbelle/satelle/v2/"
+	want := []string{root + "cmd/satelle-next []", root + "engine []", root + "host []", root + "ledger []"}
+	got := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if slices.Sort(got); !slices.Equal(got, want) {
+		t.Errorf("the program is built from %v, and what it embeds is in the brackets", got)
+	}
+}
+
+func TestDoctorNamesEachFaultWithItsRepairAndChangesNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	before := w.snapshot()
+	var found []host.Finding
+	w.json(&found, "doctor")
+	for _, name := range []string{"git", "ledger", "applied", "satelle.toml", "agents.toml", "workflows", "repository child", "repository factory",
+		"agent coder in child", "agent planner in factory", "agent reviewer in child", "agent writer in factory"} {
+		if !slices.ContainsFunc(found, func(f host.Finding) bool { return f.What == name && f.Works }) {
+			t.Errorf("doctor does not say that %s works: %+v", name, found)
+		}
+	}
+	if after := w.snapshot(); after != before {
+		t.Errorf("doctor changed the factory from\n%s\nto\n%s", before, after)
+	}
+
+}
+
+func (w *world) snapshot() string {
+	w.t.Helper()
+	files := w.git(w.stage, "hash-object", w.path("runtime/ledger.db"))
+	out, err := exec.Command("sh", "-c", `cd "$1" && find factory child -type f ! -name 'ledger.db-*' -exec cksum {} + | sort -k3`, "sh", filepath.Dir(w.stage)).Output()
+	w.must(err)
+	return files + string(out)
+}
+
+func TestDoctorFindsFaults(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.edit("satelle.toml", `path = "../child"`, `path = "../nowhere"`)
+	w.edit("satelle.toml", "path = \".\"\nbranch = \"main\"", "path = \".\"\nbranch = \"trunk\"")
+	w.commit(w.factory, "Break it")
+	out, err := w.run("doctor")
+	if err == nil || !strings.Contains(out, "fault  applied: the committed .satelle differs from what is applied") || !strings.Contains(out, "fix: satelle-next apply") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	w.ok("apply")
+	w.write(filepath.Join(w.stage, "bin/claude"), "#!/bin/sh\necho 'please sign in' >&2\nexit 1\n")
+	w.must(os.Chmod(filepath.Join(w.stage, "bin/claude"), 0o755))
+	w.env = append(w.env, "PATH="+filepath.Join(w.stage, "bin")+":/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null")
+	w.git(w.child, "branch", "other")
+	out, _ = w.run("doctor")
+	for _, text := range []string{"fault  repository child: ", "fix: git clone URL ", "fault  repository factory: it has no branch trunk", " branch trunk",
+		"fault  git user.name: ", "git config --global user.name VALUE"} {
+		if !strings.Contains(out, text) {
+			t.Errorf("doctor does not say %q:\n%s", text, out)
+		}
+	}
+	w.edit("satelle.toml", `path = "../nowhere"`, `path = "../child"`)
+	w.git(w.factory, "-c", "user.name=x", "-c", "user.email=x@example.com", "commit", "--quiet", "-am", "Mend one")
+	w.ok("apply")
+	out, _ = w.run("doctor")
+	for _, text := range []string{"fault  agent coder in child: cannot: claude ended with exit status 1: please sign in\n       fix: claude auth login",
+		"fault  agent reviewer in child: grok is not on PATH\n       fix: curl -fsSL https://x.ai/cli/install.sh | bash"} {
+		if !strings.Contains(out, text) {
+			t.Errorf("doctor does not say %q:\n%s", text, out)
+		}
+	}
+	w.must(os.WriteFile(w.path("runtime/ledger.db"), []byte("this is no ledger, and it is long enough to look at"), 0o644))
+	os.Remove(w.path("runtime/ledger.db-wal"))
+	if out, _ = w.run("doctor"); !strings.Contains(out, "fault  ledger: ") {
+		t.Errorf("doctor does not see a broken ledger:\n%s", out)
+	}
+}
+
+func TestEveryListIsAlsoJSONAndUnknownCommandsAreRefused(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("Part one", part("one", "2", "2"))
+	for _, args := range [][]string{{"story", "ls"}, {"story", "show", id}, {"status"}, {"log"}, {"log", id}, {"doctor"}} {
+		cmd := w.command(append(args, "--json")...)
+		out, err := cmd.Output()
+		if err != nil || !json.Valid(out) {
+			t.Errorf("%v: %v\n%s", args, err, out)
+		}
+	}
+	for _, args := range [][]string{nil, {"story"}, {"story", "rm", id}, {"run"}, {"apply", "now"}, {"answer", id, "owner", "maybe", "so"}, {"answer", id, "owner", "yes"}, {"move", id}} {
+		out, err := w.run(args...)
+		if err == nil || !strings.Contains(out, "satelle-next COMMAND") {
+			t.Errorf("%v was not refused: %s", args, out)
+		}
+	}
+	if out := w.ok("status"); !strings.Contains(out, "serve is not running") || !strings.Contains(out, id) {
+		t.Errorf("status does not say that nothing works:\n%s", out)
+	}
+	w.refused("no route", "move", id, "nowhere")
+	file := filepath.Join(w.stage, "s.toml")
+	w.write(file, "title = \"x\"\ncolour = \"red\"\n")
+	w.refused("s.toml: unknown key colour", "story", "new", file)
+	w.write(file, "title = \"x\"\nrepository = \"moon\"\n")
+	w.refused(`repository "moon" is not in satelle.toml`, "story", "new", file)
+	w.write(file, "text = \"x\"\n")
+	w.refused("title is missing", "story", "new", file)
+}
+
+func TestOnlyOneServeRunsAndItStopsCleanlyInTheMiddleOfWork(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("Part slow", part("slow", "2", "2")+"\npause 2")
+	w.serve()
+	w.until("an agent works", func() bool { return len(w.status().Runs) != 0 && w.status().Serving })
+	w.refused("serve already runs", "serve")
+	w.stop()
+	if s := w.status(); len(s.Runs) != 0 || s.Serving {
+		t.Fatalf("something still runs: %+v", s.Runs)
+	}
+	if n := len(w.entries(id, "lapsed")); n != 1 {
+		t.Fatalf("%d attempts were given back", n)
+	}
+	if left, _ := filepath.Glob(w.path("runtime/running/*")); len(left) != 0 {
+		t.Fatalf("these still run: %v", left)
+	}
+	w.serve()
+	w.at("done", id)
+	w.stop()
+}
+
+func TestTwoProcessesWriteAtOnceAndNoStoryIsLost(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	file := filepath.Join(w.stage, "s.toml")
+	w.write(file, "title = \"a story\"\ntext = \"a text\"\n")
+	var all sync.WaitGroup
+	for range 12 {
+		all.Go(func() {
+			if out, err := w.run("story", "new", file); err != nil {
+				t.Errorf("%v: %s", err, out)
+			}
+		})
+	}
+	all.Wait()
+	if n := len(w.items()); n != 12 {
+		t.Fatalf("there are %d stories of 12", n)
+	}
+}

@@ -1,0 +1,20 @@
+#!/bin/sh
+program=agy
+id=agy-$$-$(date +%s)
+arguments=$(printf '%s\n' "$@")
+while test $# != 0; do
+	if test "$1" = --print; then prompt=$2; fi
+	shift
+done
+say() {
+	printf '{"conversation_id":"%s","status":"SUCCESS",\n"structured_output":{"verdict":"%s","reason":"%s"}}\n' "$id" "$1" "$2"
+	exit 0
+}
+refuse() {
+	echo "tool command(curl example.com) was denied: no one can be asked" >&2
+}
+silent() {
+	printf '{"conversation_id":"%s","status":"SUCCESS","response":"all good, I think"}\n' "$id"
+	exit 0
+}
+. "${0%/*}/agent.sh"

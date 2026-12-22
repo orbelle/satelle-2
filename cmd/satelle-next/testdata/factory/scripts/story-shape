@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+. "${0%/*}/common.sh"
+test -n "$SATELLE_TITLE" || { echo "the story has no title"; exit 1; }
+test -s "$SATELLE_STORY" || { echo "the story says nothing"; exit 1; }

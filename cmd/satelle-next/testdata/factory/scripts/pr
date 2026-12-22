@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+. "${0%/*}/common.sh"
+point pr-before
+git update-ref "refs/pulls/$SATELLE_ITEM" "$SATELLE_REVISION"
+point pr-after

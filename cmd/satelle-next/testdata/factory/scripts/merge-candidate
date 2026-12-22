@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+. "${0%/*}/common.sh"
+git reset --quiet --hard "$SATELLE_BASE"
+set -- $SATELLE_CARRIED_REVISIONS
+for item in $SATELLE_CARRIES; do
+	if ! git merge --quiet --no-ff -m "Merge $item" "$1"; then
+		git merge --abort
+		echo "$item it does not merge with the others" >> "$SATELLE_SEND_BACK"
+	fi
+	point merge-between
+	shift
+done

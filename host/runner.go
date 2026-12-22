@@ -36,7 +36,14 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		turn.(*sync.RWMutex).RLock()
 		defer turn.(*sync.RWMutex).RUnlock()
 	}
-	r, err := c.do(ctx, a)
+	var err error
+	if a.Revision.ID == "" {
+		a.Revision, err = c.f.Revision(ctx, a.Item)
+	}
+	var r engine.Report
+	if err == nil {
+		r, err = c.do(ctx, a)
+	}
 	if err != nil {
 		return engine.Report{Verdict: engine.Cannot, Reason: err.Error()}
 	}
@@ -193,7 +200,7 @@ func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *s
 	if err != nil {
 		return nil, err
 	}
-	made.facts = filepath.Join(f.sessionDir(made.id), "facts")
+	made.facts = filepath.Join(f.sessionDir(made.id), "change")
 	if err := os.MkdirAll(made.facts, 0o755); err != nil {
 		return nil, err
 	}

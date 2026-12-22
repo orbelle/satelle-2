@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+. "${0%/*}/common.sh"
+git -C "$SATELLE_REPOSITORY" merge --quiet --no-edit "$SATELLE_REVISION"
+cd "$SATELLE_REPOSITORY"
+"$SATELLE" apply

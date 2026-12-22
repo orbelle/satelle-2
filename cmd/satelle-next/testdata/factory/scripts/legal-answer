@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+. "${0%/*}/common.sh"
+test -e "$STAGE/legal-answer" || { echo "no answer yet"; exit 75; }
+grep -q yes "$STAGE/legal-answer" || { echo "the lawyer said no"; exit 1; }
