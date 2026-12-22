@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -141,28 +140,16 @@ func (w *world) reads(path string) int {
 	return w.source.read
 }
 
-func heap() int64 {
-	var m runtime.MemStats
-	runtime.GC()
-	runtime.GC()
-	runtime.ReadMemStats(&m)
-	return int64(m.HeapAlloc)
-}
-
 func TestWhatIsKeptHasALimitAndTheOneUsedLongestAgoGoesFirstAC6(t *testing.T) {
 	const all, most = 4000, 32 << 20
 	w := newWorld(t)
 	w.long(all)
 	paths := w.factories(10)
 	w.handler = pages.New(w.source, site, most)
-	before := heap()
 	for _, path := range paths {
 		if n := w.reads(path); n != all {
 			t.Fatalf("AC6: the first page of %s read %d events", path, n)
 		}
-	}
-	if held := heap() - before; held > most || held < most/3 {
-		t.Errorf("AC6: with a limit of %d bytes, %d are held", most, held)
 	}
 	for _, c := range []struct{ factory, read int }{{8, 0}, {0, all}, {8, 0}, {1, all}, {8, 0}, {9, all}} {
 		if n := w.reads(paths[c.factory]); n != c.read {

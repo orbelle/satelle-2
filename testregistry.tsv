@@ -36,6 +36,7 @@ package	name	class	reference
 ./cloud/pages	TestEveryPageShowsHowManyThingsNeedAPersonAC4	unclassified	
 ./cloud/pages	TestOnlyNewEventsAreReadAC5	unclassified	
 ./cloud/pages	TestStoriesAreFilteredByTheAddressAC2	unclassified	
+./cloud/pages	TestTheMemoryOfWhatIsKeptStaysUnderItsLimitAC6	unclassified	
 ./cloud/pages	TestTheOverviewShowsEachHostAC6	unclassified	
 ./cloud/pages	TestTheOverviewShowsWhatStatusPrintsAC1	unclassified	
 ./cloud/pages	TestThePackageHoldsNoNameOfAWorkflowAC8	unclassified	
@@ -90,6 +91,7 @@ package	name	class	reference
 ./cloud/web	TestEveryCopyAnswersWithWhatTheLedgerHoldsNowAC13	unclassified	
 ./cloud/web	TestThePagesLookLikeOneSiteAC12	unclassified	
 ./cloud/web	TestThePagesOfALargeFactory	unclassified	
+./cloud/web	TestThePagesOfALargeFactoryAnswerInTimeAC1	unclassified	
 ./cloud/web	TestTheServerKeepsNoMoreThanItsSettingAC6	unclassified	
 ./cloud/web	TestTheStartPageLinksEachFactoryAC10	unclassified	
 ./cmd/check-goals	TestAC1GreenRunWithPackagesWithoutTestFilesPasses	unclassified	
