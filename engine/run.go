@@ -349,6 +349,9 @@ func (s *session) finish(ctx context.Context, d job) error {
 	}
 	unmoved := s.mark(a.Item)
 	now, err := s.Revisions.Revision(ctx, a.Item)
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil {
 		d.report.Verdict = Cannot
 		d.report.Reason = "the revision cannot be read: " + err.Error()
