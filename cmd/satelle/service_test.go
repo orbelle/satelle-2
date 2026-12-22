@@ -638,3 +638,141 @@ func TestAC8TheTestsReachNoRealServiceManager(t *testing.T) {
 		t.Errorf("these are left: %v, and process %d", left, b.cmd.Process.Pid)
 	}
 }
+
+func (w *world) serviceOfAnother() (theirs string) {
+	w.t.Helper()
+	built, err := stamped()
+	w.must(err)
+	theirs = filepath.Join(filepath.Dir(w.stage), "their tools", "satelle")
+	w.must(os.Mkdir(filepath.Dir(theirs), 0o755))
+	w.must(os.Link(built[older], theirs))
+	own := w.program
+	w.program = theirs
+	w.install()
+	w.program = own
+	return theirs
+}
+
+func (w *world) replaceProgram(path, text string) {
+	w.t.Helper()
+	w.script(path+".next", text)
+	w.must(os.Rename(path+".next", path))
+}
+
+func TestAC5AServiceOfAnotherCopyIsNoFault(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	theirs := w.serviceOfAnother()
+	w.wants("another copy runs", map[string]string{})
+	want := "it runs " + theirs + ", " + line(older)
+	out, _ := w.run("doctor")
+	if status := w.ok("status"); !strings.Contains(status, want) || !strings.Contains(out, "ok     service: "+want) ||
+		!strings.Contains(status, "the service runs, starts at boot, and works for this factory") {
+		t.Errorf("status and doctor do not say %q:\n%s\n%s", want, status, out)
+	}
+	w.without("active")
+	w.wants("stopped", map[string]string{runs: "'" + theirs + "' service install"})
+	w.setting("active")
+	w.write(w.unit()+".pending", "")
+	w.wants("not started since it was written", map[string]string{there: "'" + theirs + "' service install"})
+}
+
+func TestAC5AnotherCopyThatCannotWorkIsAFault(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	theirs := w.serviceOfAnother()
+	built, err := stamped()
+	w.must(err)
+	const anew = "satelle service install --replace"
+	for _, act := range []string{"story", "check"} {
+		w.replaceProgram(theirs, "if test \"$1\" = "+act+"; then echo first >&2; echo \"it knows no "+act+" of this kind\" >&2; exit 1; fi\nexec "+built[older]+" \"$@\"")
+		w.wants("it refuses "+act, map[string]string{there: "'" + theirs + "' update, or " + anew})
+		if said := w.finding(there).Fault; said != "it runs "+theirs+", "+line(older)+", which cannot work for this factory: it knows no "+act+" of this kind" {
+			t.Errorf("doctor says %s", said)
+		}
+	}
+	w.must(os.Remove(theirs))
+	w.wants("it is gone", map[string]string{there: anew})
+	if said := w.finding(there).Fault; !strings.Contains(said, theirs) {
+		t.Errorf("doctor does not name %s: %s", theirs, said)
+	}
+	w.without("active")
+	w.wants("it is gone and stopped", map[string]string{there: anew, runs: anew})
+}
+
+func TestAC5DoctorAsksAnotherCopyOnlyAboutACopyOfTheLedger(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	theirs := w.serviceOfAnother()
+	built, err := stamped()
+	w.must(err)
+	w.story("A story", "a text", "")
+	w.replaceProgram(theirs, "echo \"$PWD|${SATELLE_FACTORY:-}|$*\" >> \"$STAGE/asked\"\nexec "+built[older]+" \"$@\"")
+	w.env = append(w.env, "SATELLE_FACTORY="+w.factory)
+	ledger := w.path("runtime/ledger.db")
+	w.must(os.Chmod(ledger, 0o644))
+	before := w.snapshot()
+	if said := w.finding(there); !said.Works {
+		t.Errorf("doctor says %+v", said)
+	}
+	info, err := os.Stat(ledger)
+	w.must(err)
+	if w.snapshot() != before || info.Mode().Perm() != 0o644 {
+		t.Errorf("doctor changed the factory, or the mode of its ledger, which is %v", info.Mode())
+	}
+	acts := map[string]bool{}
+	for asked := range strings.Lines(w.read("asked")) {
+		part := strings.SplitN(strings.TrimSpace(asked), "|", 3)
+		if part[2] == "version" {
+			continue
+		}
+		act, _, _ := strings.Cut(part[2], " ")
+		acts[act] = true
+		if part[0] != part[1] || strings.HasPrefix(part[0], w.factory) {
+			t.Errorf("another copy was run on %s", asked)
+		}
+		if _, err := os.Stat(part[0]); err == nil {
+			t.Errorf("%s is left", part[0])
+		}
+	}
+	if !acts["story"] || !acts["check"] || len(acts) != 2 {
+		t.Errorf("another copy was asked:\n%s", w.read("asked"))
+	}
+}
+
+func TestAC5DoctorNeverPointsTheServiceAtItsOwnCopy(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	theirs := w.serviceOfAnother()
+	w.boot()
+	w.logged(w.factory + ": the service works for this factory")
+	path := w.path("runtime/serve.json")
+	data, err := os.ReadFile(path)
+	w.must(err)
+	w.write(path, strings.Replace(string(data), older, "2.9.0", 1))
+	if said := w.finding("serve"); said.Works || said.Fix != "'"+theirs+"' service remove && '"+theirs+"' service install" {
+		t.Errorf("doctor says %+v", said)
+	}
+}
+
+func TestAC6InstallByAnotherCopyChangesNothingUnlessToldTo(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	theirs := w.serviceOfAnother()
+	other := w.small("other", oneCommand)
+	unit, err := os.ReadFile(w.unit())
+	w.must(err)
+	calls, list := w.changing(), w.read(".config/satelle/factories/list.json")
+	other.refused("the service runs "+theirs+", and this is "+w.program+": nothing is changed", "service", "install")
+	other.refused("satelle COMMAND", "service", "install", "--other")
+	if now, err := os.ReadFile(w.unit()); err != nil || string(now) != string(unit) || !slices.Equal(w.changing(), calls) || w.read(".config/satelle/factories/list.json") != list {
+		t.Errorf("a refused install changed something: %v\n%s", w.changing(), now)
+	}
+	other.ok("service", "install", "--replace")
+	now, err := os.ReadFile(w.unit())
+	w.must(err)
+	if after := w.changing(); !strings.Contains(string(now), "ExecStart=\""+w.program+"\" service run") || after[len(after)-1] != "systemctl --user restart satelle.service" {
+		t.Errorf("--replace called %v and wrote\n%s", after, now)
+	}
+	w.wants("replaced", map[string]string{})
+}

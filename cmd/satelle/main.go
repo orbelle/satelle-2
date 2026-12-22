@@ -52,12 +52,14 @@ const usage = `satelle COMMAND
   worker --start                    start as a worker of a factory with nobody present: bring the factory, its
                                     repositories and its tools, join, and serve; the image runs this, and
                                     RUN.md names the variables that it reads
-  join [URL]                        register this factory at the server, which then keeps its ledger
+  join [URL] [--no-service]         register this factory at the server, which then keeps its ledger, and set up the
+                                    service that works for it; --no-service only registers it
   hand-back                         be prime only when no other host can be, until join is run again
   serve                             do the work, until it is stopped; of the hosts of one factory
                                     the prime hands the work out, and every host does some
-  service install                   make satelle a service of your user, which works for every factory given to it,
-                                    also when the machine has started again; run again, it mends what is not right
+  service install [--replace]       make satelle a service of your user, which works for every factory given to it,
+                                    also when the machine has started again; run again, it mends what is not right;
+                                    --replace makes a service that runs another copy of satelle run this one
   service remove                    take the service away, and leave the factories as they are
   service add [DIR]                 give the service the factory of DIR; join does that too
   service drop [DIR]                take that factory from the service
@@ -225,7 +227,7 @@ var commands = map[string]command{
 	"move":         {2, -1, call.move},
 	"answer":       {4, -1, call.answer},
 	"start":        {1, 1, call.start},
-	"join":         {0, 1, call.join},
+	"join":         {0, 2, call.join},
 	"hand-back":    {0, 0, call.handBack},
 	"serve":        {0, 0, call.serve},
 	"status":       {0, 0, call.status},

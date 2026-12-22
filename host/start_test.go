@@ -118,7 +118,7 @@ func TestAC4NothingIsTakenBeforeTheFirstChecksHaveEnded(t *testing.T) {
 	m.raise("sto_1")
 	m.waits("sto_1", "its first checks have not ended")
 	var o offer
-	must(t, json.Unmarshal(m.offer(), &o))
+	must(t, json.Unmarshal(m.offer(t.Context()), &o))
 	if o.Items != 0 || len(m.did("sto_1", engine.OpStarted)) != 0 {
 		t.Errorf("AC4: before its checks have ended it offers %d places, or has started work", o.Items)
 	}
@@ -278,7 +278,7 @@ func TestAC4WhatAMachineLacksIsNeverWrittenOverByAnOlderAnswer(t *testing.T) {
 			})
 		}
 		both.Wait()
-		if got := w.lacks(); len(got) != 2 {
+		if got := w.lacking(); len(got) != 2 {
 			t.Fatalf("AC4: after round %d the file names only %+v", round, got)
 		}
 	}

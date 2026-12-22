@@ -281,7 +281,11 @@ func (c call) join(f *host.Factory) error {
 	if _, err := c.who(f, "join"); err != nil {
 		return err
 	}
-	j, err := f.Join(c.ctx, strings.Join(c.args, ""))
+	args := slices.DeleteFunc(slices.Clone(c.args), func(a string) bool { return a == "--no-service" })
+	if len(args) > 1 {
+		return errUsage
+	}
+	j, err := f.Join(c.ctx, strings.Join(args, ""))
 	if err != nil {
 		return err
 	}
@@ -289,8 +293,33 @@ func (c call) join(f *host.Factory) error {
 	if len(j.Hosts) > 1 {
 		c.say("the factory has %d hosts: the prime hands the work out, and serve does some of it on each", len(j.Hosts))
 	}
-	c.give(f.Root)
+	if len(args) != len(c.args) {
+		c.say("no service was set up: satelle service install, run in this factory, does it later")
+		return nil
+	}
+	c.joinService(f.Root)
 	return nil
+}
+
+func (c call) joinService(root string) {
+	did, err := host.Install(c.ctx, false)
+	for _, what := range did {
+		c.say("%s", what)
+	}
+	if err != nil && !errors.As(err, new(host.Another)) {
+		c.say("no service works for this factory: %s\n       satelle serve does the work while it runs", host.Veiled(err))
+		return
+	}
+	if !c.give(root) {
+		return
+	}
+	service := host.LookAtService(c.ctx, root)
+	for _, line := range ofService(service) {
+		c.say("%s", line)
+	}
+	if slices.ContainsFunc(service.Parts, func(p host.Finding) bool { return p.What == "service runs" && !p.Works }) {
+		c.say("satelle serve does the work until the service runs")
+	}
 }
 
 func (c call) handBack(f *host.Factory) error {

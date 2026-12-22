@@ -149,7 +149,11 @@ func (s Start) join(ctx context.Context) error {
 	if err := f.HandBack(ctx); err != nil {
 		return err
 	}
-	if err := f.reach(ctx); err != nil {
+	source, err := f.source()
+	if err != nil {
+		return err
+	}
+	if err := f.hold(ctx, source); err != nil {
 		return err
 	}
 	_, err = f.Config(ctx)
