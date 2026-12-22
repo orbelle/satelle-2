@@ -1,10 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -274,4 +277,43 @@ echo "pushed with $IMAGES"`)
 		}
 		return err
 	}))
+}
+
+func TestAC4WhatServeInheritedReachesNoneOfItsChildren(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	f := w.small("small", oneCommand)
+	const tells = `ls -l "/proc/$$/fd" | sed "s/^/NAME /" >> "$STAGE/files"` + "\n"
+	f.script(f.path("scripts/small"), strings.ReplaceAll(tells, "NAME", "script"))
+	f.commit(f.factory, "Name the files")
+	f.ok("apply")
+	id := f.story("One", "a text", "")
+	f.wrapGit(strings.ReplaceAll(tells, "NAME", "git") + "exec \"$real\" \"$@\"\n")
+	ps, err := exec.LookPath("ps")
+	f.must(err)
+	f.script(filepath.Join(f.stage, "bin", "ps"), strings.ReplaceAll(tells, "NAME", "ps")+"exec "+ps+" \"$@\"\n")
+	f.write(f.path("runtime/handed.json"), `{"Form":1,"Serve":1}`)
+	out, in, err := os.Pipe()
+	f.must(err)
+	defer in.Close()
+	defer out.Close()
+	pipe, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", out.Fd()))
+	f.must(err)
+	serve := f.command("serve")
+	serve.ExtraFiles = []*os.File{out}
+	f.must(serve.Start())
+	defer func() {
+		serve.Process.Signal(syscall.SIGTERM)
+		serve.Wait()
+	}()
+	f.end(id)
+	files := f.read("files")
+	for _, name := range []string{"git ", "ps ", "script "} {
+		if !strings.Contains(files, name) {
+			t.Errorf("%swas not started", name)
+		}
+	}
+	if strings.Contains(files, pipe) {
+		t.Errorf("a child holds %s:\n%s", pipe, files)
+	}
 }

@@ -257,7 +257,6 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 	s.all.Go(func() {
 		defer cancel()
 		h := f.enter(a, l)
-		defer f.letGo(h)
 		p := f.carryOut(context.WithValue(ctx, inHand{}, h), a)
 		text, err := json.Marshal(p)
 		if err != nil {
@@ -265,6 +264,7 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		s.letGo(h)
 		if ctx.Err() != nil || s.handed {
 			return
 		}

@@ -21,6 +21,7 @@ type service struct {
 	said    map[string]string
 	works   map[string]*work
 	handed  map[string]*Factory
+	gone    bool
 	later   map[string]time.Time
 	path    programs
 	watch   *programWatch
@@ -29,12 +30,13 @@ type service struct {
 }
 
 type work struct {
-	id    string
-	ready atomic.Bool
-	stop  context.CancelFunc
-	done  chan struct{}
-	left  *Factory
-	err   error
+	id     string
+	ready  atomic.Bool
+	stop   context.CancelFunc
+	done   chan struct{}
+	before *Factory
+	left   *Factory
+	err    error
 }
 
 func (w *work) over() bool {
@@ -68,7 +70,6 @@ func newService(number, version string, tell func(string)) (*service, error) {
 }
 
 func Work(ctx context.Context, number, version string, tell func(string)) (handed []*Factory, err error) {
-	keepFromChildren()
 	s, err := newService(number, version, tell)
 	if err != nil {
 		return nil, err
@@ -104,10 +105,18 @@ func (s *service) abandon(but []string) {
 			continue
 		}
 		delete(s.handed, root)
-		if err := errors.Join(f.GiveUp(), f.Close()); err != nil {
-			s.say(root, fmt.Sprintf("%s: %v", root, err))
-		}
+		s.giveUp(root, f)
 	}
+}
+
+func (s *service) giveUp(root string, f *Factory) {
+	if err := errors.Join(f.GiveUp(), f.Close()); err != nil {
+		s.say(root, fmt.Sprintf("%s: %v", root, err))
+	}
+}
+
+func (s *service) mayGo(ctx context.Context) bool {
+	return len(s.works) == 0 && (len(s.handed) == 0 || takesOver(ctx, s.watch.program))
 }
 
 func (s *service) round(ctx context.Context) (over bool) {
@@ -116,13 +125,15 @@ func (s *service) round(ctx context.Context) (over bool) {
 	switch {
 	case next != "":
 		s.say("the program", "the service goes on as "+next+" when every factory is ready")
-		if len(s.works) != 0 {
+		if s.mayGo(ctx) {
+			if roots, err := Factories(); err == nil {
+				s.abandon(roots)
+			}
+			return true
+		}
+		if len(s.works) != 0 && (!s.gone || s.ready()) {
 			return false
 		}
-		if roots, err := Factories(); err == nil {
-			s.abandon(roots)
-		}
-		return true
 	case fault != nil:
 		s.say("the program", "the service stays as it is: "+fault.Error())
 	default:
@@ -152,6 +163,7 @@ func (s *service) round(ctx context.Context) (over bool) {
 		what = "no factory is given to this service yet: satelle service add DIR"
 	}
 	s.say("list", what)
+	s.gone = false
 	s.serve(ctx, roots)
 	s.abandon(nil)
 	return false
@@ -165,8 +177,14 @@ func (s *service) collect() {
 		s.mu.Lock()
 		delete(s.works, root)
 		s.mu.Unlock()
+		replaced := errors.As(w.err, new(Replaced))
+		if w.left != nil && !replaced {
+			s.tell(root + ": what it handed over is not taken over, and is ended: " + veil(w.err.Error()))
+			s.giveUp(root, w.left)
+		}
 		switch {
-		case errors.As(w.err, new(Replaced)):
+		case replaced:
+			s.gone = true
 			if w.left != nil {
 				s.handed[root] = w.left
 			}
@@ -242,12 +260,9 @@ func (s *service) worksFor(id string) string {
 }
 
 func (s *service) begin(ctx context.Context, root, id string) {
-	if f := s.handed[root]; f != nil {
-		f.Close()
-		delete(s.handed, root)
-	}
 	ctx, stop := context.WithCancel(ctx)
-	w := &work{id: id, stop: stop, done: make(chan struct{})}
+	w := &work{id: id, stop: stop, done: make(chan struct{}), before: s.handed[root]}
+	delete(s.handed, root)
 	s.mu.Lock()
 	s.works[root] = w
 	s.mu.Unlock()
@@ -261,10 +276,17 @@ func (s *service) begin(ctx context.Context, root, id string) {
 func (s *service) carry(ctx context.Context, root string, w *work) error {
 	f, err := Open(root)
 	if err != nil {
+		w.left = w.before
 		return err
 	}
 	defer func() {
-		if w.left == nil {
+		if w.left = w.before; w.before != nil && f.took {
+			w.before.Close()
+			w.left = nil
+		}
+		if f.share.over() {
+			w.left = f
+		} else {
 			f.Close()
 		}
 	}()
@@ -275,11 +297,7 @@ func (s *service) carry(ctx context.Context, root string, w *work) error {
 	beside.Go(func() { s.judge(looking, f) })
 	defer beside.Wait()
 	defer done()
-	err = f.serveAs(ctx, s.watch.program, s.version, func(what string) { s.tell(root + ": " + what) })
-	if f.share.over() {
-		w.left = f
-	}
-	return err
+	return f.serveAs(ctx, s.watch.program, s.version, func(what string) { s.tell(root + ": " + what) })
 }
 
 func (s *service) lend(w *work) *lent {

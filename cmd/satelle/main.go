@@ -132,6 +132,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		args = slices.DeleteFunc(args, func(a string) bool { return a == "--json" })
 	}
 	c.args = args
+	if name == "serve" || name == "service run" {
+		host.KeepFromChildren()
+	}
 	here, err := os.Getwd()
 	if err != nil {
 		return err

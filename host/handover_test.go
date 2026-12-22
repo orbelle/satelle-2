@@ -508,3 +508,34 @@ func TestAC2ANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 		}
 	}
 }
+
+func TestAC1AResultIsNeverHandedOverTogetherWithItsWork(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.apply()
+	s := &w.share
+	const tasks = 300
+	s.mu.Lock()
+	for id := range int64(tasks) {
+		w.Factory.carry(t.Context(), cloud.Lease{ID: id + 1, Event: uint64(id) + 1}, engine.Action{Item: "sto_none", Visit: 1, Attempt: int(id) + 1, Kind: engine.KindCommand})
+	}
+	s.mu.Unlock()
+	for done, end := 0, time.Now().Add(patience); done != tasks; {
+		s.mu.Lock()
+		done = 0
+		for id, one := range s.tasks {
+			if one.result == "" {
+				continue
+			}
+			done++
+			if slices.ContainsFunc(s.hands, func(h *hand) bool { return h.lease.ID == id }) {
+				s.mu.Unlock()
+				t.Fatalf("task %d has its result, and its work can still be handed over", id)
+			}
+		}
+		s.mu.Unlock()
+		if time.Now().After(end) {
+			t.Fatalf("%d of %d tasks have a result", done, tasks)
+		}
+	}
+}

@@ -173,6 +173,9 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			if _, may := f.role.may(); cut && !may {
 				f.leave(tell)
 			}
+			if !f.share.over() {
+				err = errors.Join(err, f.giveUp())
+			}
 			return err
 		}
 		err = nil

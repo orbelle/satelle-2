@@ -111,16 +111,22 @@ func (c *child) until(at time.Time) {
 	c.reads.Wait()
 }
 
+func (c *child) reap() {
+	pid, err := syscall.Wait4(c.pid, &c.status, syscall.WNOHANG, nil)
+	for errors.Is(err, syscall.EINTR) {
+		pid, err = syscall.Wait4(c.pid, &c.status, syscall.WNOHANG, nil)
+	}
+	c.exited, c.lost = err != nil || pid == c.pid, err != nil
+}
+
 func (c *child) look() (goesOn bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.left || c.exited {
 		return false
 	}
-	switch pid, err := syscall.Wait4(c.pid, &c.status, syscall.WNOHANG, nil); {
-	case errors.Is(err, syscall.EINTR):
-	case err != nil || pid == c.pid:
-		c.exited, c.lost = true, err != nil
+	switch c.reap(); {
+	case c.exited:
 		return false
 	case !c.deadline.IsZero() && !c.killed && !time.Now().Before(c.deadline):
 		c.late = true

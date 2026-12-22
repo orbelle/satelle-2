@@ -145,26 +145,32 @@ func (w *programWatch) same() bool {
 	return err == nil && unchanged(now, w.good)
 }
 
-func (c *change) replaced(ctx context.Context) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.look(ctx)
+func (s *shift) replaced(ctx context.Context) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.look(ctx)
 }
 
-func (c *change) look(ctx context.Context) bool {
-	said, bad, fault := c.watch.next(ctx)
-	if c.bad, c.fault = bad, fault; said == "" {
+func (s *shift) look(ctx context.Context) bool {
+	said, bad, fault := s.watch.next(ctx)
+	if s.bad, s.fault = bad, fault; said == "" {
 		return false
 	}
-	forms, _ := replies(ctx, c.Program, "version", Takes)
+	takes := takesOver(ctx, s.Program)
 	if ctx.Err() != nil {
 		return false
 	}
-	c.said, c.takes = said, !c.lacks && slices.Contains(strings.Fields(forms), strconv.Itoa(Form))
-	if c.Change != nil {
-		c.Change.Takes = c.takes
+	s.said, s.takes = said, !s.lacks && takes
+	if s.Change != nil && (s.Next != said || s.Takes != s.takes) {
+		s.Next, s.Takes = said, s.takes
+		s.note()
 	}
 	return true
+}
+
+func takesOver(ctx context.Context, program string) bool {
+	forms, _ := replies(ctx, program, "version", Takes)
+	return slices.Contains(strings.Fields(forms), strconv.Itoa(Form))
 }
 
 func replies(ctx context.Context, program string, args ...string) (string, error) {
@@ -225,7 +231,7 @@ func (s *shift) step(ctx context.Context) error {
 		}
 		return nil
 	}
-	if ended := s.done == nil && !s.f.share.holds(); !s.f.lent.together(ended || s.late(ctx)) {
+	if ended := s.done == nil && !s.f.share.holds() && !s.f.share.atWork(); !s.f.lent.together(ended || s.late(ctx)) {
 		return nil
 	}
 	if !s.replaced(ctx) {

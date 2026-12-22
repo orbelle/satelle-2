@@ -127,9 +127,12 @@ func (f *Factory) enter(a engine.Action, l cloud.Lease) *hand {
 }
 
 func (f *Factory) letGo(h *hand) {
-	s := &f.share
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	f.share.mu.Lock()
+	defer f.share.mu.Unlock()
+	f.share.letGo(h)
+}
+
+func (s *share) letGo(h *hand) {
 	if s.handed {
 		return
 	}
@@ -150,6 +153,12 @@ func (s *share) inHand(a engine.Action, taken bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.ContainsFunc(s.hands, func(h *hand) bool { return sameWork(h.action, a) && (!taken || h.taken && h.lease.ID == 0) })
+}
+
+func (s *share) atWork() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.hands, func(h *hand) bool { return h.lease.ID == 0 && h.action.Kind != engine.KindCheck })
 }
 
 func (s *share) expects(a engine.Action) (host int64, ok bool) {
@@ -261,7 +270,7 @@ func inherited(fd int) *os.File {
 	return os.NewFile(uintptr(fd), "handed over")
 }
 
-func keepFromChildren() {
+func KeepFromChildren() {
 	files, _ := os.ReadDir("/dev/fd")
 	for _, file := range files {
 		if fd, err := strconv.Atoi(file.Name()); err == nil && fd > 2 {
@@ -552,6 +561,7 @@ func (f *Factory) handedOver() (r *handover, mine bool, err error) {
 }
 
 func (f *Factory) takeOver(ctx context.Context, r *handover, mine bool, unread error, tell func(string)) {
+	f.took = true
 	if unread != nil {
 		tell("what the program before this one handed over cannot be read, and its sessions are not taken over: " + unread.Error())
 	}
@@ -611,12 +621,8 @@ func (f *Factory) takeWork(e entry, open []engine.Action, mine bool) (why string
 		}
 		c := h.child
 		if !c.exited {
-			switch pid, err := syscall.Wait4(c.pid, &c.status, syscall.WNOHANG, nil); {
-			case err != nil:
-				c.exited, c.lost = true, true
+			if c.reap(); c.lost {
 				why = "its process is gone"
-			case pid == c.pid:
-				c.exited = true
 			}
 		}
 		c.goOn()

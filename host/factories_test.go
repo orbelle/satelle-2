@@ -177,6 +177,7 @@ func TestAC6WhileTheProgramChangesNoFactoryIsStarted(t *testing.T) {
 	close(ended.done)
 	busy := &work{done: make(chan struct{})}
 	busy.stop = sync.OnceFunc(func() { close(busy.done) })
+	busy.ready.Store(true)
 	s.works = map[string]*work{a.Root: ended, "another": busy}
 	for range 2 {
 		if s.round(t.Context()) {
@@ -277,6 +278,36 @@ func TestAC5WhatAFactoryOfTheServiceHandedOverIsNeverLeftAlone(t *testing.T) {
 			}
 		}, 1},
 		"a signal": {func(s *service, _ string) { s.end() }, 1},
+		"another factory has more to do": {func(s *service, _ string) {
+			another := s.works["another"]
+			another.ready.Store(false)
+			stop := another.stop
+			another.stop = func() {}
+			if s.round(t.Context()) {
+				t.Error("the service does not wait for the other factory")
+			}
+			another.stop = stop
+		}, 0},
+		"the program takes nothing over": {func(s *service, program string) {
+			write(t, program, "#!/bin/sh\ntest \"$*\" = version && echo satelle 2.9.2\n")
+			s.works["another"].stop()
+			if s.round(t.Context()) {
+				t.Error("the service hands its work to a program that does not take it")
+			}
+		}, 0},
+		"it cannot be begun again": {func(s *service, program string) {
+			roots, err := Factories()
+			must(t, err)
+			left := s.handed[roots[0]]
+			must(t, os.Mkdir(left.runtime("serve.json.part"), 0o755))
+			write(t, program, "#!/bin/sh\nexit 1\n")
+			s.round(t.Context())
+			<-s.works[roots[0]].done
+			s.round(t.Context())
+			if len(s.handed) != 0 || len(left.share.lent) != 0 {
+				t.Errorf("%d pipes are left", len(left.share.lent))
+			}
+		}, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			stage := t.TempDir()

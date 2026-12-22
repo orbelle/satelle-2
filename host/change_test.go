@@ -125,6 +125,26 @@ func TestAC2AProgramThatBreaksDuringTheWaitLapsesNothing(t *testing.T) {
 	}
 }
 
+func TestAC5StatusFollowsAProgramThatIsReplacedDuringTheWait(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.apply()
+	r := w.replaceable(9)
+	w.share.tasks[1] = &task{cancel: func() {}}
+	for _, c := range []struct {
+		program, next string
+		takes         bool
+	}{{takes, "satelle 2.9.2", true}, {"#!/bin/sh\ntest \"$*\" = version && echo satelle 2.9.3\n", "satelle 2.9.3", false}, {takes, "satelle 2.9.2", true}} {
+		write(t, r.next, c.program)
+		must(t, os.Chmod(r.next, 0o755))
+		r.replace()
+		must(t, r.step(r.ctx))
+		if now, err := w.served(); err != nil || now.Change == nil || now.Next != c.next || now.Takes != c.takes {
+			t.Errorf("serve.json says %+v, %v, and the program is %s", now.Change, err, c.next)
+		}
+	}
+}
+
 func TestAC2ALoopThatEndedForAProgramThatThenBreaksIsBegunAgain(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
