@@ -48,6 +48,8 @@ const usage = `satelle COMMAND
   status                            what runs, what waits, what needs a person
   log [ID]                          the ledger
   doctor                            check everything, and change nothing
+  update                            put the newest release in the place of this program, and keep the one before
+                                    beside it; a serve that runs goes on as the new one and loses no work
   version                           the version and the commit of this program
 
 story ls, story show, status, log and doctor take --json.
@@ -58,6 +60,8 @@ var (
 	Commit  = ""
 	Build   = "dev"
 )
+
+const released = "release"
 
 var errUsage = errors.New("usage")
 
@@ -70,12 +74,22 @@ type call struct {
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	environment := os.Environ()
+	ends := []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
+	ctx, stop := signal.NotifyContext(context.Background(), ends...)
 	defer stop()
 	err := run(ctx, os.Args[1:], os.Stdout)
 	if errors.Is(err, errUsage) {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
+	}
+	var next host.Replaced
+	if errors.As(err, &next) {
+		signal.Reset(ends...)
+		if ctx.Err() != nil {
+			return
+		}
+		err = fmt.Errorf("%s cannot be started: %w", next.Program, syscall.Exec(next.Program, os.Args, environment))
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "satelle:", host.Veiled(err))
@@ -124,6 +138,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return c.login(here)
 	case "logout":
 		return c.logout(here)
+	case "update":
+		return c.update(here)
 	case "key new":
 		return c.keyNew(here)
 	case "key ls":

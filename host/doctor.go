@@ -17,6 +17,7 @@ type Finding struct {
 	What  string
 	Works bool
 	Fault string `json:",omitempty"`
+	Note  string `json:",omitempty"`
 	Fix   string `json:",omitempty"`
 }
 
@@ -35,8 +36,12 @@ func (d *doctor) found(what string, err error, fix string) bool {
 	return err == nil
 }
 
-func Doctor(ctx context.Context, root string) []Finding {
+func Doctor(ctx context.Context, root, version string, released bool) []Finding {
 	d := &doctor{f: &Factory{Root: root, live: map[string]int{}}}
+	if released {
+		d.release(ctx, version)
+	}
+	d.serve(ctx)
 	if !d.git(ctx) {
 		return d.findings
 	}
@@ -55,6 +60,43 @@ func Doctor(ctx context.Context, root string) []Finding {
 	}
 	d.substrate(ctx, source)
 	return d.findings
+}
+
+func (d *doctor) release(ctx context.Context, version string) {
+	newest, err := Newest(ctx)
+	if err != nil {
+		d.findings = append(d.findings, Finding{What: "release", Works: true, Note: veil("whether a newer one is there is not known: " + err.Error())})
+		return
+	}
+	if newerThan(newest, version) {
+		err = fmt.Errorf("release %s is there, and this is %s", newest, version)
+	}
+	d.found("release", err, "satelle update")
+}
+
+func (d *doctor) serve(ctx context.Context) {
+	if !d.f.Serving() {
+		return
+	}
+	again := "stop serve, and run satelle serve"
+	now, err := d.f.served()
+	if err != nil {
+		d.found("serve", fmt.Errorf("which program it runs is not known: %w", err), again)
+		return
+	}
+	said, err := versionOf(ctx, now.Program)
+	if err != nil {
+		d.found("serve", fmt.Errorf("it runs %s, and the program on the disk cannot take its place: %w", now.Version, err),
+			fmt.Sprintf("mv %s.prev %s", now.Program, now.Program))
+		return
+	}
+	if said != now.Version {
+		err = fmt.Errorf("it runs %s, and %s is %s", now.Version, now.Program, said)
+	}
+	if now.Change != nil {
+		again = "satelle status"
+	}
+	d.found("serve", err, again)
 }
 
 func (d *doctor) git(ctx context.Context) bool {

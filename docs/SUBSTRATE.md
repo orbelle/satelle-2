@@ -21,6 +21,7 @@ chooses.
 | `machine.pressure.cpu` | No new item is taken while the CPU pressure of the machine, `avg10` in percent, is above this. |
 | `machine.pressure.memory` | The same for memory. |
 | `machine.pressure.io` | The same for input and output. |
+| `machine.change_wait` | How long `satelle serve` waits for what runs to end before it goes on as a new program. What still runs then is stopped, and the new program starts it again. Without it, or with `0s`, it waits until all has ended. |
 | `repositories.NAME.path` | Where the repository is, from the root of the factory. |
 | `repositories.NAME.branch` | The branch its stories start from. |
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |

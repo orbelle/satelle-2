@@ -52,7 +52,7 @@ func TestNoNameOfAFactoryAndNoCommentIsInTheCode(t *testing.T) {
 		names[name] = true
 		names[a.Family] = true
 	}
-	for _, own := range []string{"", "apply", "claude", "grok"} {
+	for _, own := range []string{"", "apply", "claude", "grok", "release"} {
 		delete(names, own)
 	}
 	word := regexp.MustCompile(`[A-Za-z0-9_:-]+`)
