@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/internal/testutil"
@@ -20,5 +23,32 @@ func TestAC7ThePageNamesEveryKeyOfAWorkflowFile(t *testing.T) {
 	}
 	if got := testutil.Undocumented(page, []string{"gates.NAME.colour"}); len(got) != 1 {
 		t.Error("a key that the page does not name is not reported")
+	}
+}
+
+func TestAC6TheInboxOfThePageCanBeApplied(t *testing.T) {
+	t.Parallel()
+	_, section, _ := strings.Cut(testutil.SubstratePage(t), "\n### An inbox before the backlog\n")
+	_, example, _ := strings.Cut(section, "```toml\n")
+	example, _, _ = strings.Cut(example, "```")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "delivery.toml"), []byte(example), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set := loaded(t, dir)
+	if notes, err := Check(set); err != nil || len(notes) != 0 {
+		t.Fatalf("%v %v", notes, err)
+	}
+	w := newWorld(t, set)
+	w.create("sto_1", Created{})
+	w.settle()
+	w.at("sto_1", "inbox")
+	w.refused(w.book.Move("sto_1", "backlog", "", "", bystander), "is for owner")
+	w.must(w.book.Move("sto_1", "returned", "", "say more", owner))
+	w.must(w.book.Move("sto_1", "inbox", "", "said", bystander))
+	w.approve("sto_1")
+	w.settle()
+	if got := w.path("sto_1"); !strings.HasPrefix(got, "inbox request returned request inbox request backlog") {
+		t.Fatal(got)
 	}
 }

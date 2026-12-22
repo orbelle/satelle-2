@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -100,6 +101,10 @@ func (p page) form(a cloud.Act, ways ...string) form {
 }
 
 func (p page) Known(id string) bool { return p.state.Items[id] != nil }
+
+func (p page) Awaits(id string) string { return engine.Awaits(p.applied, p.state, time.Now(), id) }
+
+func (page) Means(r engine.Raised) string { return cloud.Means(r.Kind, r.Host) }
 
 func (p page) address(act string) string { return p.Base + "acts/" + url.PathEscape(act) }
 

@@ -32,6 +32,7 @@ type Workflow struct {
 	Name   string
 	Start  string
 	Stuck  string
+	Waits  string `json:",omitempty"`
 	Steps  map[string]Step
 	Routes []Route
 }
@@ -215,6 +216,40 @@ func (w Workflow) covers(r Route, step string) bool {
 	}
 	s := w.Steps[step]
 	return slices.Contains(r.From, Any) && !s.End && !s.Park
+}
+
+func (w Workflow) Place() string { return cmp.Or(w.Waits, w.Start) }
+
+func (w Workflow) Before(step string) bool {
+	s, ok := w.Steps[step]
+	return ok && w.Place() != w.Start && step != w.Place() && !s.End && !s.Park && w.reach(w.Start, w.Place())[step]
+}
+
+func (w Workflow) reach(from, but string) map[string]bool {
+	seen := map[string]bool{}
+	var reach func(string)
+	reach = func(name string) {
+		if name == "" || name == Prior || name == but || seen[name] {
+			return
+		}
+		seen[name] = true
+		s := w.Steps[name]
+		reach(s.Pass)
+		reach(s.Fail)
+		if s.Hold != nil {
+			reach(s.Hold.To)
+		}
+		if !s.End && !s.Park {
+			reach(cmp.Or(s.Stuck, w.Stuck))
+		}
+		for _, r := range w.Routes {
+			if w.covers(r, name) {
+				reach(r.To)
+			}
+		}
+	}
+	reach(from)
+	return seen
 }
 
 func (s Step) works() bool { return s.Agent != "" || s.Command != "" || s.Person != "" }

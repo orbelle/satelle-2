@@ -350,7 +350,7 @@ func TestAC3AStoryIsChangedFromTheWebWhenReviseAllowsIt(t *testing.T) {
 	d.refused("act_late", "sto_1 was changed since this was asked")
 	now, _ := d.a.item("sto_1")
 	d.send("ann", cloud.Act{ID: "act_house", What: cloud.ActChange, About: "sto_1", For: now.Worded, Story: &cloud.Story{Title: "Another", Repository: "factory"}})
-	d.refused("act_house", "only a story still at its first step is given another")
+	d.refused("act_house", "only a story that has not left step draft is given another")
 }
 
 func TestAC3AStoryAtItsFirstStepIsGivenAnotherRepository(t *testing.T) {
