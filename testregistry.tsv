@@ -525,6 +525,7 @@ package	name	class	reference
 ./driver	TestWantedAgents	unclassified	
 ./engine	TestACommandIsStartedThroughWhatTheHostPutsInFrontOfIt	unclassified	
 ./engine	TestACommandReportsPassedFailedAndCannot	unclassified	
+./engine	TestACommandThatDoesNotPassSaysTheLastLinesItPrinted	unclassified	
 ./engine	TestAFailureOfAnotherRevisionIsAnotherFailure	unclassified	
 ./engine	TestAGateOfAnotherFamilyIsNotPassedByTheFamilyThatDidTheWork	unclassified	
 ./engine	TestAPassCarriesOverARebaseOnlyWhenTheChangeIsTheSame	unclassified	
@@ -1342,6 +1343,7 @@ package	name	class	reference
 ./host	TestAConfigurationThatCannotBeReadIsNoMissingRole	unclassified	
 ./host	TestAPromptHoldsNoSecret	unclassified	
 ./host	TestAScriptIsReadFromTheCommitOfTheStory	unclassified	
+./host	TestASecretIsHiddenBeforeTheOutputOfACommandIsCut	unclassified	
 ./host	TestAStoryHasABranchAndAWorktreeOfItsOwn	unclassified	
 ./host	TestATaskOverTwoRepositoriesCouldNotBeDone	unclassified	
 ./host	TestAWorktreeThatStaysIsToldOnce	unclassified	

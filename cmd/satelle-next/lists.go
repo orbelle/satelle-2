@@ -22,8 +22,13 @@ func (c call) encode(v any) error {
 
 func (c call) table(rows [][]string) {
 	w := tabwriter.NewWriter(c.out, 0, 0, 2, ' ', 0)
+	flat := strings.NewReplacer("\n", " ", "\t", " ")
 	for _, row := range rows {
-		fmt.Fprintln(w, "  "+strings.TrimRight(strings.Join(row, "\t"), "\t"))
+		var cells []string
+		for _, cell := range row {
+			cells = append(cells, flat.Replace(cell))
+		}
+		fmt.Fprintln(w, "  "+strings.TrimRight(strings.Join(cells, "\t"), "\t"))
 	}
 	w.Flush()
 }
@@ -203,8 +208,7 @@ func (c call) entries(list []entry) {
 		if e.Did == "applied" {
 			item = ""
 		}
-		reason := strings.ReplaceAll(said.Reason, "\n", " ")
-		rows = append(rows, []string{fmt.Sprint(e.Sequence), at.Local().Format("2006-01-02 15:04:05"), e.Actor, item, e.Step, strings.Join(what, " "), reason})
+		rows = append(rows, []string{fmt.Sprint(e.Sequence), at.Local().Format("2006-01-02 15:04:05"), e.Actor, item, e.Step, strings.Join(what, " "), said.Reason})
 	}
 	c.table(rows)
 }

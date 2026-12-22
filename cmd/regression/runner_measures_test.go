@@ -185,9 +185,9 @@ func TestAC3TheRunnerMeasureCheckFollowsHelpersAndSparesThePerfBuild(t *testing.
 	files := map[string]string{
 		"wal_test.go": "package x\n\nfunc measure(db *DB) float64 { return db.q(`SELECT pg_wal_" + "lsn_diff(1)`) }\n\n" +
 			"func cost(db *DB) float64 { return measure(db) }\n\nfunc TestWALRatio(t *testing.T) { _ = cost(nil) }\n\nfunc TestRowBytes(t *testing.T) { _ = rows(nil) }\n\nfunc rows(db *DB) int { return 1 }\n",
-		"meter_test.go": "package x\n\nfunc TestMeter(t *testing.T) { run(t, walMeter) }\n\nfunc run(t *testing.T, m func()) {}\n",
+		"meter_test.go":      "package x\n\nfunc TestMeter(t *testing.T) { run(t, walMeter) }\n\nfunc run(t *testing.T, m func()) {}\n",
 		"meter_perf_test.go": "//go:build perf\n\npackage x\n\nfunc walMeter() { _ = `SELECT pg_current_" + "wal_insert_lsn()` }\n\nfunc TestMemory(t *testing.T) { runtime.ReadMem" + "Stats(nil) }\n",
-		"clock_test.go": "package x\n\nfunc TestClock(t *testing.T) { start := time.Now(); _ = time." + "Since(start) }\n",
+		"clock_test.go":      "package x\n\nfunc TestClock(t *testing.T) { start := time.Now(); _ = time." + "Since(start) }\n",
 	}
 	var names []string
 	for name, src := range files {
