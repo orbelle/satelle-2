@@ -1,0 +1,37 @@
+name = "essay"
+start = "idea"
+
+[steps.idea]
+gates = ["worthy"]
+pass = "inking"
+fail = "idea"
+
+[steps.inking]
+agent = "scribe"
+skill = "ink"
+gates = ["critic", "patron"]
+pass = "shelf"
+fail = "limbo"
+
+[steps.shelf]
+queue = "monday"
+pass = "printed"
+fail = "inking"
+
+[steps.printed]
+end = true
+
+[steps.limbo]
+park = true
+
+[steps.binned]
+end = true
+
+[[route]]
+from = ["limbo"]
+to = "@prior"
+
+[[route]]
+from = ["*", "limbo"]
+to = "binned"
+by = ["patron"]

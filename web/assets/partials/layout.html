@@ -24,8 +24,21 @@
 <nav>
 {{range .Nav}}<a href="{{.Href}}"{{if .Active}} class="active" aria-current="page"{{end}}>{{.Label}}</a>
 {{end}}<button class="theme-toggle" type="button" data-theme-toggle aria-label="Toggle colour theme" title="Toggle theme" hidden><span class="theme-icon-moon">&#9790;</span><span class="theme-icon-sun">&#9728;</span></button>
-</nav>
+</nav>{{with .Account}}
+<form class="account" method="post" action="{{.SignOut}}"><input type="hidden" name="form" value="{{.Form}}"><span>Signed in as {{.Name}}</span> <button type="submit">Sign out</button></form>{{end}}
 </div></header>{{end}}
+
+{{define "top"}}{{template "head" .Layout}}
+<body>
+<a class="skip" href="#main">Skip to content</a>
+{{template "header" .Layout}}
+<main id="main" class="dash" tabindex="-1">{{end}}
+
+{{define "bottom"}}</main>
+{{template "footer" .Layout}}
+</body>
+</html>
+{{end}}
 
 {{define "footer"}}<footer class="site-footer">
 <a href="{{repository}}">source</a>

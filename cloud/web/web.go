@@ -16,6 +16,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
+	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/web/assets"
@@ -44,6 +45,8 @@ type Config struct {
 	Version   string
 }
 
+var errNoPage = cloud.Refuse(http.StatusNotFound, "There is no such page.")
+
 type web struct {
 	Config
 	*service.Service
@@ -57,7 +60,7 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) ht
 	mux := http.NewServeMux()
 	page := func(pattern string, do service.Do) { mux.Handle(pattern, w.Handle(do, w.fault)) }
 	page("/", func(http.ResponseWriter, *http.Request) error {
-		return cloud.Refuse(http.StatusNotFound, "There is no such page.")
+		return errNoPage
 	})
 	page("GET /{$}", w.start)
 	page("GET "+signInPath, w.signIn)
@@ -65,6 +68,7 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) ht
 	page("POST "+signOutPath, w.signedIn(w.signOut))
 	page("GET "+devicePath, w.signedIn(w.device))
 	page("POST "+devicePath, w.signedIn(w.decide))
+	page("GET "+pages.Root, w.signedIn(w.factory()))
 	page("GET "+eventsPath, w.signedIn(w.events))
 	mux.Handle("GET "+assets.Prefix, assets.Handler())
 	mux.Handle("POST "+cloud.DevicePath, w.Machine(w.ask))
@@ -250,6 +254,10 @@ func (w *web) start(out http.ResponseWriter, r *http.Request) error {
 	factories, err := w.reader.Factories(r.Context(), s.ID)
 	if err != nil {
 		return err
+	}
+	if len(factories) == 1 {
+		http.Redirect(out, r, pages.Address(factories[0].Name), http.StatusSeeOther)
+		return nil
 	}
 	return w.show(out, http.StatusOK, view{Page: "factories", Session: &s, Factories: factories})
 }

@@ -1,6 +1,7 @@
 package assets
 
 import (
+	"maps"
 	"math"
 	"regexp"
 	"strconv"
@@ -191,5 +192,18 @@ func TestAC7NothingLoadsFromAnotherOrigin(t *testing.T) {
 	}
 	if !strings.Contains(CSP, "script-src 'self'") || !strings.Contains(CSP, "font-src 'self'") || !strings.Contains(CSP, "style-src 'self'") {
 		t.Errorf("AC7: CSP %q", CSP)
+	}
+}
+
+func TestTheDarkThemeNeedsNoScriptAC6(t *testing.T) {
+	tokens := css(t, "css/tokens.css")
+	_, preferred, ok := strings.Cut(tokens, "@media (prefers-color-scheme: dark) {")
+	if !ok {
+		t.Fatal("AC6: no palette follows the preference of the reader")
+	}
+	chosen := palette(block(t, tokens, `[data-theme="dark"]`))
+	followed := palette(block(t, preferred, ":root:not([data-theme])"))
+	if len(chosen) == 0 || !maps.Equal(chosen, followed) {
+		t.Errorf("AC6: the dark palette without script is %v, and with it %v", followed, chosen)
 	}
 }

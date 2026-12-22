@@ -62,10 +62,10 @@ func TestAC10CloudHoldsNoNameOfAStepGateWorkflowOrQueue(t *testing.T) {
 	}
 }
 
-func TestTheServicesUseNothingOfTheOldServerNorTheEngine(t *testing.T) {
+func TestTheServicesUseNothingOfTheOldServerNorTheHost(t *testing.T) {
 	t.Parallel()
 	for program, never := range map[string][]string{
-		"satelle-server": {"cloud/machine"}, "satelle-hub": {"cloud/web", "cloud/oidc"}, "satelle": {"cloud/store", "cloud/web", "cloud/machine", "cloud/service"},
+		"satelle-server": {"cloud/machine"}, "satelle-hub": {"cloud/web", "cloud/oidc", "cloud/pages", "engine"}, "satelle": {"cloud/store", "cloud/web", "cloud/machine", "cloud/service"},
 	} {
 		out, err := exec.Command("go", "list", "-deps", module+"cmd/"+program).Output()
 		if err != nil {
@@ -73,7 +73,7 @@ func TestTheServicesUseNothingOfTheOldServerNorTheEngine(t *testing.T) {
 		}
 		never = append(never, "server", "hub", "factory", "kernel", "frame", "policy", "pool", "intake", "observe")
 		if program != "satelle" {
-			never = append(never, "engine", "host")
+			never = append(never, "host")
 		}
 		for line := range strings.Lines(string(out)) {
 			path := strings.TrimPrefix(strings.TrimSpace(line), module)

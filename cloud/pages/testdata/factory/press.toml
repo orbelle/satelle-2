@@ -1,0 +1,11 @@
+name = "press"
+start = "rolling"
+
+[steps.rolling]
+command = "roll"
+pass = "pressed"
+fail = "pressed"
+
+[steps.pressed]
+end = true
+carried = "pass"

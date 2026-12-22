@@ -25,10 +25,13 @@ do not apply to these two.
 
 - `satelle-server` is for people: sign-in through the OpenID Connect provider
   (its redirect address is `SATELLE_SERVER_BASE_URL` + `/auth/callback`), the
-  start page, and the sign-in of machines. `satelle-hub` is for machines: it
-  takes the ledgers of the factories that have joined.
+  start page, the pages of each factory under `/f/`, and the sign-in of
+  machines. `satelle-hub` is for machines: it takes the ledgers of the factories
+  that have joined.
 - Each keeps no data on its machine, can run as several copies, and deploys
-  alone. Both take `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`.
+  alone. A copy of `satelle-server` holds in memory what it folded of a factory,
+  reads only what is new for each page, and forgets a factory that nobody has
+  read for 30 minutes. Both take `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`.
   Each program run with no arguments lists its settings.
 - `GET /healthz` of each says its name, version, commit, machine and whether
   its database answers; it answers `503` when the database does not.

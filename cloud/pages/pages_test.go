@@ -1,0 +1,557 @@
+package pages_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/web/assets"
+)
+
+var (
+	machine = engine.Actor{Name: "satelle", Kind: ledger.KindSatelle}
+	patron  = engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{"patron"}}
+)
+
+type source struct {
+	mu        sync.Mutex
+	factories []pages.Factory
+	events    map[string][]ledger.Event
+	calls     int
+	read      int
+	after     uint64
+}
+
+func (s *source) Factories(context.Context) ([]pages.Factory, error) {
+	return s.factories, nil
+}
+
+func (s *source) Events(_ context.Context, factory string, after uint64) ([]ledger.Event, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	events, ok := s.events[factory]
+	if !ok {
+		return nil, errors.New("there is no such ledger")
+	}
+	s.calls++
+	s.after = after
+	s.read += len(events) - int(after)
+	return slices.Clone(events[after:]), nil
+}
+
+type store struct {
+	source  *source
+	factory string
+}
+
+func (s store) Read(after uint64) ([]ledger.Event, error) {
+	return s.source.events[s.factory][after:], nil
+}
+
+func (s store) Append(events []ledger.Event) error {
+	s.source.mu.Lock()
+	defer s.source.mu.Unlock()
+	s.source.events[s.factory] = append(s.source.events[s.factory], events...)
+	return nil
+}
+
+type world struct {
+	t       *testing.T
+	source  *source
+	book    *engine.Book
+	handler http.Handler
+}
+
+var site = pages.Site{
+	Layout: func(*http.Request) assets.Layout {
+		return assets.Layout{Home: "/", Styles: []string{"css/pages.css"}}
+	},
+	Fault: func(w http.ResponseWriter, _ *http.Request, err error) {
+		status := http.StatusInternalServerError
+		if errors.Is(err, pages.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		http.Error(w, err.Error(), status)
+	},
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	s := &source{factories: []pages.Factory{{ID: "fac_1", Name: "Scriptorium"}}, events: map[string][]ledger.Event{"fac_1": nil, "fac_2": nil}}
+	book, err := engine.Open(store{s, "fac_1"}, "desk", time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := engine.Load("testdata/factory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &world{t, s, book, pages.New(s, site)}
+	_, err = book.Apply(set, patron)
+	w.must(err)
+	return w
+}
+
+func (w *world) must(err error) {
+	w.t.Helper()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func (w *world) create(id string, c engine.Created) {
+	w.t.Helper()
+	c.Revision = engine.Revision{ID: "rev-" + id}
+	w.must(w.book.Create(id, c, patron))
+}
+
+func (w *world) next(id string) engine.Action {
+	w.t.Helper()
+	due, err := w.book.Due()
+	w.must(err)
+	i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == id && a.Kind != engine.KindWait })
+	if i < 0 {
+		w.t.Fatalf("nothing is due for %s: %+v", id, due)
+	}
+	return due[i]
+}
+
+func (w *world) start(id string) engine.Action {
+	w.t.Helper()
+	a := w.next(id)
+	w.must(w.book.Do(a, machine, "desk"))
+	return a
+}
+
+func (w *world) finish(a engine.Action, v engine.Verdict, reason string, by engine.Actor) {
+	w.t.Helper()
+	r := a.Answer(v, reason)
+	r.Session, r.Family = "ses-"+a.Gate, "bards"
+	if by.Kind == ledger.KindPerson {
+		r.Session, r.Family = "", ""
+	}
+	w.must(w.book.Finish(r, by))
+}
+
+func (w *world) work(id string) {
+	w.t.Helper()
+	w.finish(w.start(id), engine.Passed, "", machine)
+}
+
+func (w *world) toInking(id string) {
+	w.t.Helper()
+	w.work(id)
+	w.start(id)
+}
+
+func (w *world) toPatron(id string) engine.Action {
+	w.t.Helper()
+	w.toInking(id)
+	w.work(id)
+	critic := w.start(id)
+	w.finish(critic, engine.Passed, "it scans well", machine)
+	return w.start(id)
+}
+
+func (w *world) get(path string, header ...string) *httptest.ResponseRecorder {
+	w.t.Helper()
+	r := httptest.NewRequest("GET", path, nil)
+	for i := 0; i < len(header); i += 2 {
+		r.Header.Set(header[i], header[i+1])
+	}
+	rec := httptest.NewRecorder()
+	w.handler.ServeHTTP(rec, r)
+	return rec
+}
+
+var markup = regexp.MustCompile(`(?s)<[^>]*>`)
+
+func words(body string) string {
+	return strings.Join(strings.Fields(html.UnescapeString(markup.ReplaceAllString(body, " "))), " ")
+}
+
+func (w *world) page(path string) string {
+	w.t.Helper()
+	rec := w.get(path)
+	if rec.Code != http.StatusOK {
+		w.t.Fatalf("%s answered %d: %s", path, rec.Code, rec.Body)
+	}
+	return rec.Body.String()
+}
+
+func (w *world) shows(path string, want ...string) {
+	w.t.Helper()
+	text := words(w.page(path))
+	for _, s := range want {
+		if !strings.Contains(text, s) {
+			w.t.Errorf("%s does not show %q:\n%s", path, s, text)
+		}
+	}
+}
+
+func (w *world) hides(path string, unwanted ...string) {
+	w.t.Helper()
+	text := words(w.page(path))
+	for _, s := range unwanted {
+		if strings.Contains(text, s) {
+			w.t.Errorf("%s shows %q:\n%s", path, s, text)
+		}
+	}
+}
+
+func filled(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode to rain", Text: "It *pours*.\n<script>alert(1)</script><img src=\"http://elsewhere.example/x\">", Category: "verse", Tags: []string{"mood:wet", "long"}})
+	w.create("sto_2", engine.Created{Title: "Sonnet of dust", Text: "Dry.", Category: "prose", Tags: []string{"mood:dry"}})
+	w.create("sto_3", engine.Created{Title: "Lost limerick", Category: "verse"})
+	w.create("sto_4", engine.Created{Title: "Ballad", Category: "verse"})
+	w.create("sto_5", engine.Created{Title: "Untouched haiku"})
+	w.toPatron("sto_1")
+	w.toInking("sto_2")
+	w.start("sto_2")
+	w.toInking("sto_3")
+	w.finish(w.start("sto_3"), engine.Failed, "the ink ran dry", machine)
+	w.start("sto_3")
+	w.finish(w.toPatron("sto_4"), engine.Passed, "I like it", patron)
+	w.start("sto_4")
+	return w
+}
+
+func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
+	w := filled(t)
+	w.shows("/f/fac_1/",
+		"Scriptorium", "Atelier 2 of 4, busy",
+		"Sonnet of dust sto_2 inking the work of the step on desk",
+		"monday queue monday holds 1 and waits to be started by person Ballad",
+		"Untouched haiku sto_5 idea gate worthy has no result that stands for this revision",
+		"Ballad sto_4 shelf waits in queue monday",
+		"What needs a person: 3")
+	w.shows("/f/fac_1/needs",
+		"Ode to rain inking gate patron asks patron", "satelle answer sto_1 patron yes REASON", "satelle answer sto_1 patron no REASON by patron",
+		"Lost limerick limbo set aside from inking: the ink ran dry", "satelle move sto_3 inking REASON", "satelle move sto_3 binned REASON by patron",
+		"monday queue monday holds 1", "satelle start monday by person")
+	w.shows("/f/", "Scriptorium needs you: 3")
+
+	w.must(w.book.Do(w.offer(), patron, ""))
+	w.shows("/f/fac_1/stories", "tsk_1", "rolling")
+	w.shows("/f/fac_1/stories/tsk_1", "Workflow press", "Carries Ballad")
+	w.shows("/f/fac_1/stories/sto_4", "Carried by tsk_1")
+}
+
+func (w *world) offer() engine.Action {
+	w.t.Helper()
+	due, err := w.book.Due()
+	w.must(err)
+	i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Kind == engine.KindOffer })
+	if i < 0 {
+		w.t.Fatal("no queue is offered")
+	}
+	a := due[i]
+	a.Item = "tsk_1"
+	return a
+}
+
+func TestStoriesAreFilteredByTheAddressAC2(t *testing.T) {
+	w := filled(t)
+	w.must(w.book.Move("sto_5", "binned", "", "no", patron))
+	titles := map[string]string{"sto_1": "Ode to rain", "sto_2": "Sonnet of dust", "sto_3": "Lost limerick", "sto_4": "Ballad", "sto_5": "Untouched haiku"}
+	for query, want := range map[string][]string{
+		"":                         {"sto_1", "sto_2", "sto_3", "sto_4"},
+		"?ended=1":                 {"sto_1", "sto_2", "sto_3", "sto_4", "sto_5"},
+		"?q=POURS+rain":            {"sto_1"},
+		"?q=rain+dust":             {},
+		"?workflow=essay&q=sonnet": {"sto_2"},
+		"?workflow=press":          {},
+		"?step=limbo":              {"sto_3"},
+		"?step=binned&ended=1":     {"sto_5"},
+		"?category=verse":          {"sto_1", "sto_3", "sto_4"},
+		"?tag=mood%3Adry":          {"sto_2"},
+		"?category=verse&tag=long": {"sto_1"},
+	} {
+		body := w.page("/f/fac_1/stories" + query)
+		for id, title := range titles {
+			if got := strings.Contains(body, ">"+title+"</a>"); got != slices.Contains(want, id) {
+				t.Errorf("AC2: %q shows %s: %t", query, id, got)
+			}
+		}
+	}
+	body := w.page("/f/fac_1/stories?q=x+y&tag=mood%3Adry&step=limbo&ended=1")
+	for _, want := range []string{`name="q" value="x y"`, `<option value="mood:dry" selected>`, `<option value="limbo" selected>`, `value="1" checked`, `method="get"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("AC2: the form does not hold %s", want)
+		}
+	}
+}
+
+func TestALongListIsCutAndKeepsItsFilterAC2(t *testing.T) {
+	w := newWorld(t)
+	for i := range 101 {
+		w.create(fmt.Sprintf("sto_%03d", i), engine.Created{Category: "verse"})
+	}
+	b, page := w.browse("/f/fac_1/stories?category=verse")
+	if strings.Contains(page.Body, "sto_000") || !strings.Contains(page.Body, "sto_100") {
+		t.Error("AC2: the first page does not hold the newest stories only")
+	}
+	older := b.Click(page, "Older")
+	if !strings.Contains(older.Body, "sto_000") || strings.Contains(older.Body, "sto_100") || !strings.Contains(older.Body, `<option value="verse" selected>`) {
+		t.Errorf("AC2: the older page is wrong: %s", older.URL)
+	}
+}
+
+func TestAStoryShowsItsGatesAndItsLedgerAC3(t *testing.T) {
+	w := filled(t)
+	w.shows("/f/fac_1/stories/sto_4",
+		"Ballad", "critic grumbler (bards) passed", "patron ann passed I like it", "worthy weigh (bards) passed",
+		"moved to shelf")
+	w.shows("/f/fac_1/stories/sto_1", "patron patron under way", "Needs a person", "satelle answer sto_1 patron yes REASON")
+	w.shows("/f/fac_1/stories/sto_3", "the ink ran dry", "limbo")
+	body := w.page("/f/fac_1/stories/sto_4")
+	if !strings.Contains(body, `<li>idea</li><li>inking</li><li aria-current="step">shelf</li><li>printed</li>`) {
+		t.Errorf("AC3: the story does not show its step in its workflow:\n%s", body)
+	}
+
+	body = w.page("/f/fac_1/stories/sto_1")
+	if strings.Contains(body, "<script>alert") || strings.Contains(body, "<img") || !strings.Contains(body, "It *pours*.\n&lt;script&gt;alert(1)&lt;/script&gt;") {
+		t.Errorf("AC3: the text is not shown as text:\n%s", body)
+	}
+	if strings.Contains(body, "&#34;Workflow&#34;") {
+		t.Error("AC3: an event shows its detail before it is asked for")
+	}
+	b, page := w.browse("/f/fac_1/stories/sto_1")
+	opened := b.Click(page, "2")
+	if !strings.Contains(opened.Body, "&#34;Workflow&#34;: &#34;essay&#34;") || strings.Contains(opened.Body, "<script>alert") {
+		t.Errorf("AC3: the opened event does not show its detail:\n%s", opened.Body)
+	}
+	if closed := b.Click(opened, "2"); strings.Contains(closed.Body, "&#34;Workflow&#34;") {
+		t.Error("AC3: the event is not closed again")
+	}
+	if w.get("/f/fac_1/stories/sto_9").Code != http.StatusNotFound {
+		t.Error("AC3: a story that does not exist is found")
+	}
+}
+
+func TestEveryPageShowsHowManyThingsNeedAPersonAC4(t *testing.T) {
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	all := []string{"/f/fac_1/", "/f/fac_1/needs", "/f/fac_1/stories", "/f/fac_1/stories/sto_1"}
+	for _, path := range all {
+		w.shows(path, "Needs You: none")
+	}
+	w.shows("/f/fac_1/", "Nothing needs a person.")
+	w.shows("/f/fac_1/needs", "Nothing needs a person.")
+	w.toPatron("sto_1")
+	for _, path := range all {
+		w.shows(path, "Needs You: 1")
+		w.hides(path, "Needs You: none", "Nothing needs a person.")
+	}
+}
+
+func TestOnlyNewEventsAreReadAC5(t *testing.T) {
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	for i := len(w.source.events["fac_1"]); i < 50_000; i++ {
+		w.must(w.book.Describe("sto_1", "verse", []string{fmt.Sprint(i)}, patron))
+	}
+	w.page("/f/fac_1/")
+	if w.source.read != 50_000 {
+		t.Fatalf("AC5: the first page read %d events", w.source.read)
+	}
+	w.source.read, w.source.calls = 0, 0
+	first := w.get("/f/fac_1/stories/sto_1")
+	if w.source.read != 0 || w.source.calls != 1 || w.source.after != 50_000 {
+		t.Errorf("AC5: the second page read %d events in %d calls, after %d", w.source.read, w.source.calls, w.source.after)
+	}
+	if n := strings.Count(first.Body.String(), `<tr id="e`); n != 100 {
+		t.Errorf("AC5: the page of a story with a long ledger shows %d events at once", n)
+	}
+	tag := first.Header().Get("ETag")
+	if again := w.get("/f/fac_1/stories/sto_1", "If-None-Match", tag); tag == "" || again.Code != http.StatusNotModified || again.Body.Len() != 0 {
+		t.Errorf("AC5: a page that has not changed answered %d with %d bytes", again.Code, again.Body.Len())
+	}
+	w.must(w.book.Describe("sto_1", "prose", nil, patron))
+	changed := w.get("/f/fac_1/stories/sto_1", "If-None-Match", tag)
+	if w.source.read != 1 || changed.Code != http.StatusOK || !strings.Contains(words(changed.Body.String()), "Category prose") {
+		t.Errorf("AC5: after one event %d were read and the page answered %d", w.source.read, changed.Code)
+	}
+}
+
+func TestAPageIsUnchangedByAnEventItDoesNotShowAC5(t *testing.T) {
+	w := filled(t)
+	tag := w.get("/f/fac_1/stories/sto_2").Header().Get("ETag")
+	w.must(w.book.Describe("sto_5", "verse", nil, patron))
+	if code := w.get("/f/fac_1/stories/sto_2", "If-None-Match", tag).Code; code != http.StatusNotModified {
+		t.Errorf("AC5: the page of another story answered %d", code)
+	}
+}
+
+func TestAFactoryIsForgottenWhenNobodyReadsItAC13(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := filled(t)
+		all := len(w.source.events["fac_1"])
+		for _, step := range []struct {
+			wait time.Duration
+			read int
+		}{{0, all}, {20 * time.Minute, 0}, {20 * time.Minute, 0}, {31 * time.Minute, all}} {
+			time.Sleep(step.wait)
+			synctest.Wait()
+			w.source.read = 0
+			w.shows("/f/fac_1/", "What needs a person: 3")
+			if w.source.read != step.read {
+				t.Errorf("AC13: a page that is read %s after the last one read %d events, and not %d", step.wait, w.source.read, step.read)
+			}
+		}
+		time.Sleep(time.Hour)
+	})
+}
+
+func (w *world) browse(path string) (*browsertest.Browser, *browsertest.Page) {
+	w.t.Helper()
+	mux := http.NewServeMux()
+	mux.Handle("/f/", w.handler)
+	mux.Handle(assets.Prefix, assets.Handler())
+	ts := httptest.NewServer(mux)
+	w.t.Cleanup(ts.Close)
+	b := browsertest.New(w.t, nil)
+	return b, b.Open(ts.URL + path)
+}
+
+func TestThePagesWorkInABrowserWithoutScriptAC6(t *testing.T) {
+	w := filled(t)
+	b, page := w.browse("/f/")
+	loads := regexp.MustCompile(`<(?:link|script|img|iframe)\b[^>]*(?:href|src)="([^"]*)"`)
+	sheets := map[string]bool{}
+	visit := func(page *browsertest.Page) *browsertest.Page {
+		if page.Status != http.StatusOK {
+			t.Fatalf("AC6: %s answered %d", page.URL, page.Status)
+		}
+		for _, want := range []string{`name="viewport" content="width=device-width, initial-scale=1"`, `<a class="skip" href="#main">`, `<main id="main"`} {
+			if !strings.Contains(page.Body, want) {
+				t.Errorf("AC6: %s lacks %s", page.URL, want)
+			}
+		}
+		if regexp.MustCompile(`\son[a-z]+="|style="|<script>`).MatchString(page.Body) {
+			t.Errorf("AC6: %s holds script or style of its own", page.URL)
+		}
+		if policy := page.Header.Get("Content-Security-Policy"); !strings.Contains(policy, "default-src 'none'") || strings.Contains(policy, "http") {
+			t.Errorf("AC6: %s may load from elsewhere: %q", page.URL, policy)
+		}
+		for _, m := range loads.FindAllStringSubmatch(page.Body, -1) {
+			if !strings.HasPrefix(m[1], assets.Prefix) {
+				t.Errorf("AC6: %s loads %s", page.URL, m[1])
+				continue
+			}
+			got := b.Open(page.URL.Scheme + "://" + page.URL.Host + m[1])
+			if got.Status != http.StatusOK {
+				t.Errorf("AC6: %s answered %d", m[1], got.Status)
+			}
+			if strings.HasSuffix(m[1], ".css") {
+				sheets[got.Body] = true
+			}
+		}
+		return page
+	}
+	visit(page)
+	home := visit(b.Click(page, "Scriptorium"))
+	visit(b.Click(home, "What needs a person: 3"))
+	visit(b.Click(home, "Sonnet of dust"))
+	visit(b.Open(home.URL.String() + "stories?q=ode"))
+	var css strings.Builder
+	for sheet := range sheets {
+		css.WriteString(sheet)
+	}
+	for _, want := range []string{"@media (max-width: 640px) {\n  .stack, ", ":focus-visible", "@media (prefers-color-scheme: dark) {\n  :root:not([data-theme]) {"} {
+		if !strings.Contains(css.String(), want) {
+			t.Errorf("AC6: the styles lack %q", want)
+		}
+	}
+}
+
+func TestAHiddenFactoryAnswersAsOneThatDoesNotExistAC7(t *testing.T) {
+	w := filled(t)
+	for _, path := range []string{"", "/", "/needs", "/stories", "/stories/sto_1"} {
+		hidden, missing := w.get("/f/fac_2"+path), w.get("/f/fac_9"+path)
+		if path == "" {
+			if hidden.Code != missing.Code || strings.ReplaceAll(hidden.Body.String(), "fac_2", "fac_9") != missing.Body.String() {
+				t.Errorf("AC7: without a slash the hidden factory answers %d and a missing one %d", hidden.Code, missing.Code)
+			}
+			continue
+		}
+		if hidden.Code != http.StatusNotFound || hidden.Body.String() != missing.Body.String() || fmt.Sprint(hidden.Header()) != fmt.Sprint(missing.Header()) {
+			t.Errorf("AC7: %s of a hidden factory answers %d %v, and of a missing one %d %v", path, hidden.Code, hidden.Header(), missing.Code, missing.Header())
+		}
+	}
+	if w.source.calls != 0 {
+		t.Error("AC7: the ledger of a hidden factory was read")
+	}
+	w.hides("/f/", "fac_2")
+	tag := w.get("/f/fac_1/").Header().Get("ETag")
+	w.source.factories = nil
+	if code := w.get("/f/fac_1/", "If-None-Match", tag).Code; code != http.StatusNotFound {
+		t.Errorf("AC7: a factory that is no longer seen answers %d", code)
+	}
+}
+
+func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
+	w := filled(t)
+	for path, want := range map[string][]string{
+		"/f/fac_1/":              {"Atelier", "inking", "monday"},
+		"/f/fac_1/stories":       {"essay", "inking", "limbo", "shelf", "idea"},
+		"/f/fac_1/stories/sto_4": {"essay", "critic", "worthy", "patron", "printed"},
+	} {
+		w.shows(path, want...)
+	}
+	ours, err := engine.Load("../../engine/testdata/factory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for name, flow := range ours.Workflows {
+		names[name] = true
+		for step := range flow.Steps {
+			names[step] = true
+		}
+	}
+	for name := range ours.Gates {
+		names[name] = true
+	}
+	for name := range ours.Queues {
+		names[name] = true
+	}
+	var held strings.Builder
+	for _, file := range []string{"pages.go", "kept.go", "story.go", "pages.html"} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasSuffix(file, ".html") {
+			held.WriteString(words(string(data)) + "\n")
+			continue
+		}
+		for _, m := range regexp.MustCompile("\"([^\"\n]*)\"").FindAllStringSubmatch(string(data), -1) {
+			if !strings.Contains(m[1], "/") {
+				held.WriteString(m[1] + "\n")
+			}
+		}
+	}
+	for name := range names {
+		if regexp.MustCompile(`(?i)(^|[^\w-])` + regexp.QuoteMeta(name) + `([^\w-]|$)`).MatchString(held.String()) {
+			t.Errorf("AC8: the package holds %q, a name of this factory's workflows", name)
+		}
+	}
+}
