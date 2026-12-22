@@ -310,10 +310,13 @@ func newStage(t *testing.T) *stage {
 	}
 	s.write("SHA256SUMS", sums)
 	var images []map[string]string
-	for _, kind := range []string{"server", "hub", "site"} {
+	for _, kind := range []string{"server", "hub", "site", "worker"} {
 		archive := "satelle-2-" + kind + "-" + s.world.Commit + ".oci.tar"
 		s.write(archive, "the image "+kind)
 		images = append(images, map[string]string{"kind": kind, "archive": archive, "sha256": strings.TrimPrefix(digest([]byte("the image "+kind)), "sha256:")})
+		if kind == "worker" {
+			continue
+		}
 		s.world.Apps["satelle-2-"+kind] = &standInApp{Settings: kind, Machines: []*standInMachine{
 			{ID: "m1" + kind, State: "started", Image: "registry.fly.io/satelle-2-" + kind + "@sha256:old", Commit: "old"},
 			{ID: "m2" + kind, State: "stopped", Image: "registry.fly.io/satelle-2-" + kind + "@sha256:old", Commit: "old"},

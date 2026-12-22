@@ -1,0 +1,430 @@
+package pages_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+const largestAnswer = 32 << 10
+
+func (w *world) answers() *pages.Pages { return w.handler.(*pages.Pages) }
+
+func told[T any](w *world) func(a pages.Answer, err error) (T, string) {
+	return func(a pages.Answer, err error) (T, string) {
+		w.t.Helper()
+		w.must(err)
+		w.sized(a)
+		return a.Data.(T), a.Page
+	}
+}
+
+func (w *world) sized(a pages.Answer) []byte {
+	w.t.Helper()
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	w.must(e.Encode(a))
+	if b.Len() > largestAnswer-512 {
+		w.t.Errorf("AC5: the answer for %s holds %d bytes", a.Page, b.Len())
+	}
+	return b.Bytes()
+}
+
+func keys[T any](l pages.List[T], key func(T) string) (all []string) {
+	for _, one := range l.Items {
+		all = append(all, key(one))
+	}
+	return all
+}
+
+func storyOf(r pages.RowAnswer) string { return r.Story }
+
+func lineOf(l pages.LineAnswer) string { return l.Story + l.Queue + " " + l.Step + ": " + l.What }
+
+func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
+	w := filled(t)
+	w.source.factories = append(w.source.factories, pages.Factory{ID: "fac_3", Name: "Broken"})
+	w.source.hosts = []cloud.Host{
+		{ID: 4, Machine: "nuc", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Version: "v2.4.0", Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Fallback: "clerk", State: cloud.Working, Checked: beaten}}},
+		{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Principal: "ann", Seen: beaten, Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "no ink", Checked: beaten}}}}
+	w.must(w.book.Create("sto_6", engine.Created{Title: "Run here", Revision: engine.Revision{ID: "rev"}}, patron))
+	w.must(w.book.Do(w.next("sto_6"), machine, "host 7"))
+	p, ctx := w.answers(), t.Context()
+	same := func(what string, got []string, want ...string) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Errorf("AC4: %s: %q, and not %q", what, got, want)
+		}
+	}
+
+	all, page := told[pages.List[pages.FactoryAnswer]](w)(p.Factories(ctx, 1))
+	same("the factories", keys(all, func(f pages.FactoryAnswer) string {
+		return fmt.Sprintf("%s %d %t %s", f.Factory, f.Needs, f.Fault != "", f.Page)
+	}), "fac_1 3 false /f/fac_1/", "fac_3 0 true /f/fac_3/")
+	w.shows(page, "Scriptorium needs you: 3", "Broken its ledger cannot be read now")
+
+	o, page := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1))
+	for _, l := range append(slices.Clone(o.Runs.Items), o.Waits.Items...) {
+		w.shows(page, strings.TrimSpace(l.Title+" "+l.Story+" "+l.Step+" "+strings.TrimPrefix(l.What, "waits for a machine: ")))
+	}
+	same("what runs", keys(o.Runs, lineOf), "sto_2 inking: the work of the step", "sto_6 "+o.Runs.Items[1].Step+": "+o.Runs.Items[1].What)
+	same("what waits", keys(o.Waits, func(l pages.LineAnswer) string { return l.Story }), "sto_4", "sto_5")
+	same("what needs a person", keys(o.Person, lineOf), "sto_1 inking: gate patron asks patron", "sto_3 limbo: set aside from inking: the ink ran dry", "monday : "+o.Queues.Items[0].What)
+	w.shows(o.Person.Page, "Ode to rain inking gate patron asks patron", "set aside from inking: the ink ran dry")
+	same("the queues", keys(o.Queues, func(q pages.QueueAnswer) string { return fmt.Sprint(q.Queue, " ", q.Carries) }), "monday 1")
+	same("the groups", keys(o.Groups, func(g pages.GroupAnswer) string {
+		return fmt.Sprintf("%s %d of %d, %s", g.Group, g.Items, g.Full, g.State)
+	}), "Atelier 2 of 4, busy")
+
+	w.must(w.book.Move("sto_5", "binned", "", "no", patron))
+	for _, c := range []struct {
+		by   pages.Filter
+		want []string
+	}{
+		{pages.Filter{}, []string{"sto_6", "sto_4", "sto_3", "sto_2", "sto_1"}},
+		{pages.Filter{Ended: true}, []string{"sto_6", "sto_4", "sto_3", "sto_2", "sto_1", "sto_5"}},
+		{pages.Filter{Words: "POURS rain"}, []string{"sto_1"}},
+		{pages.Filter{Words: "sonnet", Workflow: "essay"}, []string{"sto_2"}},
+		{pages.Filter{Workflow: "press"}, nil},
+		{pages.Filter{Step: "limbo"}, []string{"sto_3"}},
+		{pages.Filter{Category: "verse"}, []string{"sto_4", "sto_3", "sto_1"}},
+		{pages.Filter{Repository: "none"}, nil},
+		{pages.Filter{Assignee: "patron"}, []string{"sto_1"}},
+		{pages.Filter{Category: "verse", Tags: []string{"mood:wet", "long"}}, []string{"sto_1"}},
+	} {
+		got, page := told[pages.StoriesAnswer](w)(p.Stories(ctx, "fac_1", c.by, 1))
+		same(fmt.Sprintf("the filter %+v", c.by), keys(got.List, storyOf), c.want...)
+		if shown := linked(w.page(page)); len(shown) != len(c.want) || got.Total != len(c.want) {
+			t.Errorf("AC4: %s shows %v and the answer counts %d of %v", page, shown, got.Total, c.want)
+		}
+	}
+	for _, by := range []pages.Filter{{Step: strings.Repeat("x", 201)}, {Words: strings.Repeat("x", 201)}, {Tags: strings.Split("abcdefghijk", "")}} {
+		if _, err := p.Stories(ctx, "fac_1", by, 1); err == nil {
+			t.Errorf("AC4: a filter that the page leaves out is not refused: %+v", by)
+		}
+	}
+
+	s, page := told[pages.StoryAnswer](w)(p.Story(ctx, "fac_1", "sto_4", 1, 1, 1))
+	for _, g := range s.Gates.Items {
+		w.shows(page, strings.TrimSpace(g.Gate+" "+g.Who+" "+g.Verdict+" "+g.Reason))
+	}
+	same("the gates", keys(s.Gates, func(g pages.GateAnswer) string { return g.Gate + " " + g.Who + " " + g.Verdict + " " + g.Reason }),
+		"critic grumbler (bards) passed it scans well", "patron ann passed I like it", "worthy weigh (bards) passed ")
+	for _, e := range s.Ledger.Items {
+		w.shows(page, fmt.Sprint(e.Event), e.Did, e.Reason)
+	}
+	if s.Step != "shelf" || s.Title != "Ballad" || s.Category != "verse" || s.Workflow != "essay" || s.Ledger.Total < 5 {
+		t.Errorf("AC4: the story %+v", s)
+	}
+	if one, _ := told[pages.StoryAnswer](w)(p.Story(ctx, "fac_1", "sto_1", 1, 1, 1)); !strings.Contains(one.Text, "It *pours*.\n<script>") || !slices.Equal(one.Tags, []string{"mood:wet", "long"}) || !strings.HasPrefix(one.Now, "gate patron asks patron: ") {
+		t.Errorf("AC4: the story %+v", one)
+	}
+	if three, _ := told[pages.StoryAnswer](w)(p.Story(ctx, "fac_1", "sto_3", 1, 1, 1)); !strings.Contains(three.Last, "the ink ran dry") {
+		t.Errorf("AC4: the story does not say why it was moved: %+v", three)
+	}
+	if _, err := p.Story(ctx, "fac_1", "sto_9", 1, 1, 1); err == nil || !strings.Contains(err.Error(), "no such story") {
+		t.Errorf("AC4: a story that is not there: %v", err)
+	}
+
+	r, page := told[pages.ReleasesAnswer](w)(p.Releases(ctx, "fac_1", 1, 1, 1))
+	same("the queues with what they carry", keys(r.Carried, func(c pages.CarriedAnswer) string { return c.Queue + " " + c.Story + " " + c.Title }), "monday sto_4 Ballad")
+	w.shows(page, r.Queues.Items[0].Queue+" "+r.Queues.Items[0].What+" Ballad")
+	w.must(w.book.Do(w.offer(), patron, ""))
+	r, page = told[pages.ReleasesAnswer](w)(p.Releases(ctx, "fac_1", 1, 1, 1))
+	same("the tasks", keys(r.Tasks, func(r pages.RowAnswer) string { return fmt.Sprint(r.Story, " ", r.Step, " ", r.Carries) }), "tsk_1 rolling 1")
+	same("a queue that was taken", keys(r.Queues, func(q pages.QueueAnswer) string { return q.What }), "queue monday holds nothing")
+	w.shows(page, "queue monday holds nothing")
+	w.shows(r.Tasks.Page, "tsk_1", "rolling")
+	task, _ := told[pages.StoryAnswer](w)(p.Story(ctx, "fac_1", "tsk_1", 1, 1, 1))
+	same("what the task carries", keys(task.Carried, func(c pages.CarriedAnswer) string { return c.Story + " " + c.Title }), "sto_4 Ballad")
+
+	m, page := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", 1, 1))
+	same("the machines", keys(m.Machines, func(m pages.MachineAnswer) string {
+		return fmt.Sprintf("%s (host %d) %s %s %s %v", m.Machine, m.ID, m.Role, m.SignedIn, m.Program, m.Works)
+	}), "nuc (host 4) orchestrates and works ann (person) satelle v2.4.0 []", "attic (host 7) stands by ann (device) does not say which satelle it runs [sto_6]")
+	same("the agents", keys(m.Agents, func(a pages.AgentAnswer) string {
+		return fmt.Sprint(a.Agent, " ", a.Machine, " ", a.State, " ", a.Reason)
+	}), "scribe 4 working ", "scribe 7 failing no ink")
+	w.shows(page, "nuc (host 4) orchestrates and works ann (person) satelle v2.4.0", "attic (host 7): failing", "no ink")
+}
+
+func nasty(n int) string { return strings.Repeat("é\"<b>\\\n\x01日", n) }
+
+func crowded(t *testing.T) *world {
+	w := newWorld(t)
+	set, err := engine.Load("testdata/factory")
+	w.must(err)
+	monday := set.Queues["monday"]
+	monday.Max = 0
+	set.Queues["monday"] = monday
+	_, err = w.book.Apply(set, patron)
+	w.must(err)
+	for i := range 130 {
+		id := fmt.Sprintf("sto_%08d", i)
+		c := engine.Created{Title: nasty(60), Category: nasty(9), Repository: nasty(9), Text: "short"}
+		for n := range 9 {
+			c.Tags = append(c.Tags, fmt.Sprint(n)+nasty(9))
+		}
+		if i == 0 {
+			c.Text = nasty(4000)
+		}
+		w.create(id, c)
+		switch {
+		case i < 32:
+			w.finish(w.toPatron(id), engine.Passed, nasty(90), patron)
+			w.start(id)
+		case i < 64:
+			w.toPatron(id)
+		case i < 96:
+			w.toInking(id)
+			w.start(id)
+		}
+	}
+	for i := range 120 {
+		w.must(w.book.Describe("sto_00000000", nasty(9), []string{fmt.Sprint(i) + nasty(9)}, engine.Actor{Name: nasty(9), Kind: patron.Kind}))
+	}
+	var agents []cloud.Agent
+	for i := range 3 {
+		agents = append(agents, cloud.Agent{Name: fmt.Sprint("the scribe ", i, " ", strings.Repeat("x", 80)), Program: nasty(9), Model: nasty(9), State: cloud.Failing, Reason: nasty(90), Checked: beaten})
+	}
+	for i := range 7 {
+		w.source.hosts = append(w.source.hosts, cloud.Host{ID: int64(i + 1), Machine: nasty(9), Principal: nasty(9), Prime: i == 0, Serves: true, Seen: beaten, Agents: agents,
+			Offer: json.RawMessage(fmt.Sprintf(`{"cannot":%q,"runs":{"version":%q,"stays":%q},"load":{"why":%q,"most":1}}`, strings.Repeat("why ", 90), strings.Repeat("9", 90), strings.Repeat("stays ", 90), strings.Repeat("busy ", 90)))})
+	}
+	for i := range 11 {
+		id := fmt.Sprintf("fac_%02d", i+10)
+		w.source.factories = append(w.source.factories, pages.Factory{ID: id, Name: id})
+		w.source.events[id] = nil
+	}
+	return w
+}
+
+func walk[T any](w *world, what string, key, shown func(T) string, ask func(page int) (pages.List[T], string)) {
+	w.t.Helper()
+	seen := map[string]bool{}
+	total, asked := 0, 0
+	for page := 1; page != 0 && asked < 50; asked++ {
+		l, address := ask(page)
+		if l.Page != "" {
+			address = l.Page
+		}
+		if l.Number != page {
+			w.t.Errorf("AC5: page %d of %s calls itself %d", page, what, l.Number)
+		}
+		address, _, _ = strings.Cut(address, "#")
+		body := w.page(address)
+		for _, one := range l.Items {
+			if seen[key(one)] {
+				w.t.Errorf("AC5: %s holds %s twice", what, key(one))
+			}
+			seen[key(one)] = true
+			if !strings.Contains(body, shown(one)) {
+				w.t.Errorf("AC5: %s does not show %s of %s", address, shown(one), what)
+			}
+		}
+		total, page = l.Total, l.Next
+	}
+	if len(seen) != total || asked < 2 {
+		w.t.Errorf("AC5: %d pages of %s hold %d of %d", asked, what, len(seen), total)
+	}
+	if l, _ := ask(1 << 40); l.Next != 0 || len(l.Items) == 0 {
+		w.t.Errorf("AC5: far past the end %s is %+v", what, l)
+	}
+	if l, _ := ask(-1); l.Number != 1 {
+		w.t.Errorf("AC5: before the start %s is page %d", what, l.Number)
+	}
+}
+
+func (w *world) whole(story, of string) string {
+	w.t.Helper()
+	text := ""
+	for asked := 0; asked < 100; asked++ {
+		part, page := told[pages.TextAnswer](w)(w.answers().Text(w.t.Context(), "fac_1", story, of, len(text)))
+		if part.From != len(text) || part.Bytes < len(text)+len(part.Text) {
+			w.t.Fatalf("AC5: %s of %s goes on with %+v", of, story, part)
+		}
+		if asked == 0 {
+			address, _, _ := strings.Cut(page, "#")
+			w.page(address)
+		}
+		text += part.Text
+		if part.Next == 0 {
+			if part.Bytes != len(text) {
+				w.t.Errorf("AC5: %s of %s ends after %d of %d bytes", of, story, len(text), part.Bytes)
+			}
+			return text
+		}
+	}
+	w.t.Fatalf("AC5: %s of %s does not end", of, story)
+	return ""
+}
+
+func (w *world) rests(a pages.Answer, known map[string]string) {
+	w.t.Helper()
+	var data any
+	w.must(json.Unmarshal(w.sized(a), &data))
+	var visit func(v any, story string)
+	visit = func(v any, story string) {
+		switch v := v.(type) {
+		case []any:
+			for _, one := range v {
+				visit(one, story)
+			}
+		case map[string]any:
+			if id, ok := v["story"].(string); ok {
+				story = id
+			}
+			more, _ := v["more"].([]any)
+			for _, one := range more {
+				rest := one.(map[string]any)
+				of, from := rest["of"].(string), int(rest["from"].(float64))
+				text, ok := known[story+" "+of]
+				if !ok {
+					text = w.whole(story, of)
+					known[story+" "+of] = text
+				}
+				begins := false
+				for _, value := range v {
+					said, ok := value.(string)
+					begins = begins || ok && said == text[:from]
+				}
+				if text == "" || from != 0 && !begins {
+					w.t.Errorf("AC5: byte %d of %s of %s does not go on where the answer stopped", from, of, story)
+				}
+			}
+			for _, one := range v {
+				visit(one, story)
+			}
+		}
+	}
+	visit(data, "")
+}
+
+func TestAC5AnswersAreShortAndTheRestCanBeAsked(t *testing.T) {
+	w := crowded(t)
+	p, ctx := w.answers(), t.Context()
+	overview := func(at [4]int) (pages.OverviewAnswer, string) {
+		return told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", at[0], at[1], at[2], 1, at[3], 1))
+	}
+	id := func(l pages.LineAnswer) string { return l.Story + l.Queue }
+	link := func(l pages.LineAnswer) string {
+		if l.Story == "" {
+			return "<h2>" + l.Queue + "</h2>"
+		}
+		return "stories/" + l.Story + `"`
+	}
+	row := func(r pages.RowAnswer) string { return ">" + r.Story + "<" }
+
+	walk(w, "the factories", func(f pages.FactoryAnswer) string { return f.Factory }, func(f pages.FactoryAnswer) string { return f.Page }, func(page int) (pages.List[pages.FactoryAnswer], string) {
+		return told[pages.List[pages.FactoryAnswer]](w)(p.Factories(ctx, page))
+	})
+	walk(w, "what runs", id, link, func(page int) (pages.List[pages.LineAnswer], string) {
+		o, at := overview([4]int{page, 1, 1, 1})
+		return o.Runs, at
+	})
+	walk(w, "what waits", id, link, func(page int) (pages.List[pages.LineAnswer], string) {
+		o, at := overview([4]int{1, page, 1, 1})
+		return o.Waits, at
+	})
+	walk(w, "what needs a person", id, link, func(page int) (pages.List[pages.LineAnswer], string) {
+		o, at := overview([4]int{1, 1, page, 1})
+		return o.Person, at
+	})
+	walk(w, "the stories", storyOf, row, func(page int) (pages.List[pages.RowAnswer], string) {
+		s, at := told[pages.StoriesAnswer](w)(p.Stories(ctx, "fac_1", pages.Filter{Words: "short sto"}, page))
+		return s.List, at
+	})
+	walk(w, "the ledger", func(e pages.EventAnswer) string { return fmt.Sprint(e.Event) }, func(e pages.EventAnswer) string { return fmt.Sprintf(`<tr id="e%d"`, e.Event) }, func(page int) (pages.List[pages.EventAnswer], string) {
+		s, at := told[pages.StoryAnswer](w)(p.Story(ctx, "fac_1", "sto_00000000", 1, page, 1))
+		return s.Ledger, at
+	})
+	carried := func(c pages.CarriedAnswer) string { return c.Story }
+	walk(w, "what the queues carry", carried, func(c pages.CarriedAnswer) string { return "stories/" + c.Story + `"` }, func(page int) (pages.List[pages.CarriedAnswer], string) {
+		r, at := told[pages.ReleasesAnswer](w)(p.Releases(ctx, "fac_1", 1, page, 1))
+		return r.Carried, at
+	})
+	walk(w, "the machines", func(m pages.MachineAnswer) string { return fmt.Sprint(m.ID) }, func(m pages.MachineAnswer) string { return fmt.Sprintf("(host %d)", m.ID) }, func(page int) (pages.List[pages.MachineAnswer], string) {
+		m, at := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", page, 1))
+		return m.Machines, at
+	})
+	walk(w, "the agents", func(a pages.AgentAnswer) string { return a.Agent + fmt.Sprint(a.Machine) }, func(a pages.AgentAnswer) string { return a.Agent }, func(page int) (pages.List[pages.AgentAnswer], string) {
+		m, at := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", 1, page))
+		return m.Agents, at
+	})
+
+	known := map[string]string{}
+	for _, ask := range []func() (pages.Answer, error){
+		func() (pages.Answer, error) { return p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1) },
+		func() (pages.Answer, error) { return p.Stories(ctx, "fac_1", pages.Filter{}, 7) },
+		func() (pages.Answer, error) { return p.Story(ctx, "fac_1", "sto_00000000", 1, 1, 1) },
+		func() (pages.Answer, error) { return p.Story(ctx, "fac_1", "sto_00000000", 1, 13, 1) },
+		func() (pages.Answer, error) { return p.Releases(ctx, "fac_1", 1, 1, 1) },
+		func() (pages.Answer, error) { return p.Machines(ctx, "fac_1", 1, 1) },
+	} {
+		a, err := ask()
+		w.must(err)
+		w.rests(a, known)
+	}
+	for of, want := range map[string]string{"text": nasty(4000), "title": nasty(60), "category": nasty(9), "repository": nasty(9), "gate patron": nasty(90) + "\njudged by ann (bards)"} {
+		if got := known["sto_00000000 "+of]; got != want && got != strings.TrimSuffix(want, " (bards)") {
+			t.Errorf("AC5: %s has %d bytes, and not %d", of, len(got), len(want))
+		}
+	}
+	if len(known) < 30 {
+		t.Errorf("AC5: only %d texts were cut", len(known))
+	}
+	for _, c := range []struct {
+		of   string
+		from int
+	}{{"text", 1}, {"text", -1}, {"text", 1 << 40}, {"nothing", 0}, {"gate nothing", 0}, {"event 1", 0}, {"queue nothing", 0}, {"machine 99", 0}, {"agent x 1", 0}, {"", 0}} {
+		if _, err := p.Text(ctx, "fac_1", "sto_00000000", c.of, c.from); err == nil {
+			t.Errorf("AC5: %q from %d is answered", c.of, c.from)
+		}
+	}
+}
+
+func TestAC5TheTasksOfALongListAreAllThere(t *testing.T) {
+	w := newWorld(t)
+	for i := range 12 {
+		id := fmt.Sprintf("sto_%02d", i)
+		w.create(id, engine.Created{})
+		w.finish(w.toPatron(id), engine.Passed, "", patron)
+		w.start(id)
+		a := w.offer()
+		a.Item = fmt.Sprintf("tsk_%02d", i)
+		w.must(w.book.Do(a, patron, ""))
+		w.work(a.Item)
+		w.start(a.Item)
+		w.start(id)
+	}
+	walk(w, "the tasks", storyOf, func(r pages.RowAnswer) string { return ">" + r.Story + "<" }, func(page int) (pages.List[pages.RowAnswer], string) {
+		r, at := told[pages.ReleasesAnswer](w)(w.answers().Releases(t.Context(), "fac_1", 1, 1, page))
+		return r.Tasks, at
+	})
+}
+
+func TestAC7AnAnswerReadsNoMoreThanWhatIsNew(t *testing.T) {
+	w := filled(t)
+	w.page("/f/fac_1/")
+	w.source.read = 0
+	a, err := w.answers().Overview(t.Context(), "fac_1", 1, 1, 1, 1, 1, 1)
+	w.must(err)
+	if u, err := url.Parse(a.Page); err != nil || u.Path != "/f/fac_1/" || w.source.read != 0 {
+		t.Errorf("AC7: after its page the answer for %s read %d events", a.Page, w.source.read)
+	}
+	w.must(w.book.Describe("sto_1", "prose", nil, patron))
+	s, _ := told[pages.StoryAnswer](w)(w.answers().Story(t.Context(), "fac_1", "sto_1", 1, 1, 1))
+	if w.source.read != 1 || s.Category != "prose" || s.Moved.After(time.Now()) {
+		t.Errorf("AC7: after one event the answer read %d", w.source.read)
+	}
+}

@@ -1,11 +1,13 @@
 package pages_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -60,6 +62,34 @@ func TestAC4NeedsYouListsTheHeldStoriesWithTheirMoves(t *testing.T) {
 	}
 	w.must(w.book.Note(cloud.OpRefused, "sto_2", map[string]string{"Reason": err.Error()}, engine.Actor{Name: "ann", Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID}))
 	w.shows(needs, "ann asked: move to idea was refused : no place at idea: waiting to start: 1, limit: 1", "Elegy")
+}
+
+func TestAC4AnAIClientReadsTheHeldStories(t *testing.T) {
+	t.Parallel()
+	w := inboxed(t)
+	p, ctx := w.answers(), t.Context()
+	for i := range 32 {
+		w.create(fmt.Sprintf("sto_%d", i), engine.Created{Title: nasty(60)})
+	}
+	w.finish(w.start("sto_0"), engine.Failed, nasty(90), machine)
+	w.must(w.book.Do(w.next("sto_0"), machine, ""))
+	o, _ := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1))
+	h := o.Held.Items[0]
+	if h.Story != "sto_0" || h.Step != "tray" || h.By != "ann" || h.Through != "the terminal" || h.At.IsZero() || h.Awaits != "waits for a change" || !strings.HasPrefix(h.Said, "worthy failed: ") {
+		t.Errorf("AC4: %+v", h)
+	}
+	if o.Waits.Total != 31 || o.Person.Total != 0 {
+		t.Errorf("AC4: a held story is told twice: %+v", o)
+	}
+	walk(w, "the held stories", func(h pages.HeldAnswer) string { return h.Story }, func(h pages.HeldAnswer) string { return "stories/" + h.Story + `"` }, func(page int) (pages.List[pages.HeldAnswer], string) {
+		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, page, 1, 1))
+		return o.Held, at
+	})
+	known := map[string]string{}
+	w.rests(pages.Answer{Data: o}, known)
+	if !strings.Contains(known["sto_0 held"], "worthy failed: "+nasty(90)) {
+		t.Errorf("AC4: the rest of the validation: %q", known["sto_0 held"])
+	}
 }
 
 func TestAC5TheActSaysWhereTheNewStoryIs(t *testing.T) {

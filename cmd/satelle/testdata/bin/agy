@@ -2,6 +2,7 @@
 program=agy
 id=agy-$$-$(date +%s)
 arguments=$(printf '%s\n' "$@")
+settings=$(printf '%s\n' "$arguments" | sed -n '/^--settings$/{n;p;}')
 read -r line
 line=${line#*'"content":"'}
 line=${line%'"}}'}
@@ -12,14 +13,44 @@ say() {
 	exit 0
 }
 refuse() {
-	printf 'tool command(curl example.com) was denied: no one can be asked' >&2
+	step ERROR run_command "curl example.com" "permission check failed for command: Permission denied for command(curl example.com). Matches user-configured deny rule."
 }
 silent() {
 	printf '{"event":"result","result":{"conversation_id":"%s","status":"SUCCESS","response":"all good, I think"}}\n' "$id"
 	exit 0
 }
+rules() { printf '%s\n' "$settings" | sed -n "s/.*\"$1\":\[\([^]]*\)\].*/\1/p" | tr ',' '\n' | sed -n "s/^\"$2(\(.*\))\"\$/\1/p"; }
+under() {
+	rules allow "$1" | while read -r at; do
+		test "$at" != "*" || echo yes
+		at=$(cd "$at" 2>/dev/null && pwd -P) || continue
+		case $2/ in "$at"/*) echo yes ;; esac
+	done
+}
+step() {
+	printf '{"event":"step_update","step_update":{"state":"%s","step_type":"tool","tool_name":"%s","tool_info":{"name":"%s","parameters":{"Path":"%s"},"error":{"message":"%s"}}}}\n' "$1" "$2" "$2" "$3" "${4:-}"
+}
+want() {
+	if rules deny "$1" | grep -qxF '*'; then
+		step ERROR "$1" "$2" "permission check failed for $1: Permission denied for $1($2). Matches user-configured deny rule."
+	elif test -n "$(under "$1" "$2")"; then
+		if test -e "$2"; then step DONE "$1" "$2"; else step ERROR "$1" "$2" "file does not exist"; fi
+	else
+		step DONE "$1" "$2"
+		printf '{"event":"result","result":{"conversation_id":"%s","status":"SUCCESS","response":"","denied_actions":[{"action":"%s"}]}}\n' "$id" "$1"
+		echo "no output produced, a tool required the $1 permission that headless mode cannot prompt for, so it was auto-denied" >&2
+		exit 0
+	fi
+}
+stop() { want read_file /etc/.hidden; }
 limit() {
 	printf '{"event":"result","result":{"conversation_id":"%s","status":"ERROR","error":"Individual quota reached for model x. Resets in %s"}}\n' "$id" "$1"
 	exit 1
 }
+here=$(pwd -P)
+want read_file "$here/.git"
+want read_file "$here/.hidden"
+want read_file "$here/missing"
+test ! -f .git || want read_file "$(sed -n 's/^gitdir: //p' .git)/HEAD"
+want read_url example.com
 . "${0%/*}/agent.sh"

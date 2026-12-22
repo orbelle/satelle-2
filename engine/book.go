@@ -281,7 +281,7 @@ func (v view) reword(c Created) (entry, error) {
 		return entry{}, refuse("%s is on workflow %q and cannot be moved to workflow %q", it.ID, it.Workflow, to)
 	}
 	n := Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags}
-	if v.flow.Place() == v.flow.Start || it.Queue != "" || v.left() || v.held() {
+	if !v.letIn() {
 		return entry{OpReworded, it.ID, it.Step, n}, nil
 	}
 	n.Workflow, n.Version, n.Repository, n.Reason = it.Workflow, it.Version, it.Repository, "changed since it was let in"

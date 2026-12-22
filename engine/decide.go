@@ -118,6 +118,10 @@ func (v view) held() bool {
 	return v.it.Queue == "" && (v.flow.Before(v.it.Step) || v.step.Park && v.flow.Before(v.it.Prior))
 }
 
+func (v view) letIn() bool {
+	return v.flow.Place() != v.flow.Start && v.it.Queue == "" && !v.left() && !v.held()
+}
+
 func (v view) rank() int {
 	switch {
 	case len(v.it.Carries) != 0:
