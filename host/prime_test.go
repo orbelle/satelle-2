@@ -84,7 +84,7 @@ func (m *member) serve() {
 	ctx, cancel := context.WithCancel(context.Background())
 	var all sync.WaitGroup
 	all.Go(func() {
-		if err := m.Serve(ctx, func(s string) { m.said.Write([]byte(s + "\n")) }); err != nil {
+		if err := m.Serve(ctx, "satelle test", func(s string) { m.said.Write([]byte(s + "\n")) }); err != nil {
 			m.t.Errorf("serve: %v", err)
 		}
 	})

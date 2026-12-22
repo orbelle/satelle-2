@@ -147,6 +147,7 @@ type Loop struct {
 	NewID     func() (string, error)
 	Every     time.Duration
 	May       func() bool
+	Ends      func() bool
 	Take      func(Action) (worker string, full []string)
 	Goes      func(Action) bool
 	Tell      func(string)
@@ -171,6 +172,9 @@ func (l *Loop) Run(ctx context.Context) error {
 	for {
 		if err := l.Settle(ctx); err != nil {
 			return err
+		}
+		if l.ends() {
+			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -263,6 +267,8 @@ func (l *Loop) live(want func(*Item) bool) (ids []string) {
 
 func (l *Loop) may() bool { return l.May == nil || l.May() }
 
+func (l *Loop) ends() bool { return l.Ends != nil && l.Ends() }
+
 func (s *session) observe(ctx context.Context) error {
 	if !s.may() {
 		return nil
@@ -305,6 +311,7 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	changed := false
+	ends := s.ends()
 	var works []Action
 	for _, a := range due {
 		switch {
@@ -314,6 +321,8 @@ func (s *session) round(ctx context.Context) (bool, error) {
 			works = append(works, a)
 			continue
 		case !s.may():
+			continue
+		case ends && (a.begins() || a.Kind == KindTask || a.Kind == KindCheck):
 			continue
 		case a.Kind == KindCheck:
 			if _, busy := s.running[a.id()]; !busy && !s.checked[a.id()] && !s.early(a) {
@@ -332,7 +341,7 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		}
 		changed = changed || began
 	}
-	if !changed {
+	if !changed && !ends {
 		if changed, err = s.places(ctx, works); err != nil {
 			return changed, err
 		}

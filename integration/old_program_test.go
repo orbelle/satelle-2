@@ -108,7 +108,7 @@ func TestAC3EveryModuleThatGoModRequiresIsUsed(t *testing.T) {
 var (
 	repoPath = regexp.MustCompile(`(?:^|[^\w./<-])(?:\./)?((?:cmd|scripts|integration|internal|site|web|docs|cloud|engine|host|ledger|` +
 		`acceptance|blobstore|factory|frame|help|hub|intake|kernel|observe|policy|pool|server|driver|gate|judge|hook|tui|migrate|agentcheck|replica|worktree|gitx)/[\w./-]*\w)`)
-	oldCommand = regexp.MustCompile(`\bsatelle(?:-2)? (?:-dir|abandon|attach|candidate|commit|factory|hub|install --harness|member|migrate|migrate-1x|open|park|policy|principal|pull|resume|service|sync|tui|unpark|update|validate|whoami)\b`)
+	oldCommand = regexp.MustCompile(`\bsatelle(?:-2)? (?:-dir|abandon|attach|candidate|commit|factory|hub|install --harness|member|migrate|migrate-1x|open|park|policy|principal|pull|resume|service|sync|tui|unpark|validate|whoami)\b`)
 )
 
 func namesWhatIsGone(root, text string) []string {
