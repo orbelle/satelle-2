@@ -21,6 +21,7 @@ type Set struct {
 	Rules     Rules
 	Depends   Depends
 	Groups    []Group
+	Waiting   *Waiting          `json:",omitempty"`
 	From      map[string]string `json:"-"`
 }
 
@@ -115,6 +116,15 @@ type Group struct {
 	Steps []string
 	Busy  int
 	Over  int
+}
+
+type Waiting struct {
+	Min        int
+	Max        int
+	Last       Duration
+	Window     Duration
+	Categories []string `json:",omitempty"`
+	Tags       []string `json:",omitempty"`
 }
 
 type When struct {

@@ -166,6 +166,13 @@ func (b *Book) Create(id string, c Created, by Actor) error {
 		if !ok {
 			return entry{}, refuse("%s has no workflow: %q is not an applied one", id, n.Workflow)
 		}
+		if i := b.f.applied.Intake(b.f.state, b.now()); i != nil && i.Waiting >= i.Limit {
+			rule := set.Waiting.letsIn(c.Category, c.Tags)
+			if rule == "" {
+				return entry{}, refuse("no new story is taken: %s; %s", i, i.again())
+			}
+			n.Reason = strings.TrimPrefix(fmt.Sprintf("%s; let in above the limit, %s; %s", c.Reason, rule, i), "; ")
+		}
 		return b.create(id, flow.Start, n)
 	})
 }

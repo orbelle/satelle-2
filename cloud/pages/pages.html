@@ -19,6 +19,7 @@
 <p>{{if .Status.Person}}<a href="{{.Base}}needs">What needs a person: {{len .Status.Person}}</a>{{else}}Nothing needs a person.{{end}}</p>
 {{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}</p>{{end}}
 <section class="panel"><h2>Load</h2>
+{{with .Status.Intake}}<p class="meta">{{.}}</p>{{end}}
 {{range .Status.Load}}<div class="load"><span>{{.Group}}</span>{{if .Full}}<progress class="tone-{{.Tone}}" value="{{.Items}}" max="{{.Full}}" aria-label="{{.Group}}"></progress>{{end}}<span class="tone-{{.Tone}}">{{.Items}}{{if .Full}} of {{.Full}}{{end}}, {{.State}}</span></div>
 {{else}}<p class="empty">The workflows name no groups.</p>{{end}}</section>
 <section class="panel"><h2>Runs <span class="count">{{.Content.Runs.Count}}</span></h2>

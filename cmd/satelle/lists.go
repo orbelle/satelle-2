@@ -161,6 +161,9 @@ func head(s host.Status) []string {
 		newer = fmt.Sprintf("a newer commit %.12s waits: satelle apply", s.Newer)
 	}
 	lines := []string{fmt.Sprintf("%s: %s, at most %d items at once, applied %.12s", s.Name, serve, s.Items, s.Applied), s.Version, newer}
+	if s.Intake != nil {
+		lines = append(lines, s.Intake.String())
+	}
 	j := s.Joined
 	if j == nil {
 		return append(lines, "no server: this machine works alone")

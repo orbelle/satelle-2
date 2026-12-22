@@ -192,6 +192,9 @@ func (c *checker) rules() {
 	if (s.Depends.Tag == "") != (len(s.Depends.MetBy) == 0) {
 		c.faults.add("depends: tag and met_by go together")
 	}
+	if w := s.Waiting; w != nil && (w.Min < 1 || w.Max < w.Min || w.Last <= 0 || w.Window <= 0) {
+		c.faults.add("waiting: it needs a min of at least 1, a max that is not below it, and a last and a window above 0")
+	}
 	for _, g := range s.Groups {
 		for _, name := range g.Steps {
 			if !steps[name] {

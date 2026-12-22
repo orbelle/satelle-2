@@ -25,6 +25,7 @@ package	name	class	reference
 ./cloud/pages	TestStoriesAreFilteredByTheAddressAC2	unclassified	
 ./cloud/pages	TestTheMemoryOfWhatIsKeptStaysUnderItsLimitAC6	unclassified	
 ./cloud/pages	TestTheOverviewShowsEachHostAC6	unclassified	
+./cloud/pages	TestTheOverviewShowsTheLimitOfWaitingStoriesAC6	unclassified	
 ./cloud/pages	TestTheOverviewShowsWhatStatusPrintsAC1	unclassified	
 ./cloud/pages	TestThePackageHoldsNoNameOfAWorkflowAC8	unclassified	
 ./cloud/pages	TestThePagesWorkInABrowserWithoutScriptAC6	unclassified	
@@ -150,6 +151,9 @@ package	name	class	reference
 ./cmd/satelle	TestTheWorkflowChangesWhileOneStoryIsStoppedAndAnotherRuns	unclassified	
 ./cmd/satelle	TestTwoProcessesWriteAtOnceAndNoStoryIsLost	unclassified	
 ./cmd/satelle	TestTwoStoriesAtOnceOnAMachineOfTwoAndNeverThree	unclassified	
+./cmd/satelle	TestWaitingLimitIsShownByStatusAC6	unclassified	
+./cmd/satelle	TestWaitingStoryAboveTheLimitIsRefusedAndNotRecordedAC3	unclassified	
+./cmd/satelle	TestWaitingStoryLetInAboveTheLimitIsInTheLogAC4	unclassified	
 ./cmd/satelle-hub	TestAC1AC3TheHubTakesTwoSettingsAndStartsBeforeItsDatabaseIsReady	unclassified	
 ./cmd/satelle-server	TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing	unclassified	
 ./cmd/satelle-site	TestReleaseAC2AC5ServeHealthzNamesTheStampedVersionCommitAndMachine	unclassified	
@@ -272,6 +276,14 @@ package	name	class	reference
 ./engine	TestTheSecretsOfAStepOrGateGoWithEachOfItsCommands	unclassified	
 ./engine	TestTheTitleTextAndRepositoryOfAStoryAreRecordedAndFolded	unclassified	
 ./engine	TestTwoLoopsOnOneLedgerDoAllTheWorkOnce	unclassified	
+./engine	TestWaitingLastPlaceIsNotTakenByTwoHostsAC3	unclassified	
+./engine	TestWaitingLimitIsSetByTheFactoryAC1	unclassified	
+./engine	TestWaitingLimitIsTheRateTimesTheLengthOfTimeAC2	unclassified	
+./engine	TestWaitingLimitLetsANamedCategoryOrTagInAndTheLedgerSaysSoAC4	unclassified	
+./engine	TestWaitingLimitNeverRefusesAStoryThatIsThereAC5	unclassified	
+./engine	TestWaitingLimitThatCannotWorkIsRefusedAC1	unclassified	
+./engine	TestWaitingRateIsWhatCameToAPassingEndInTheWindowAC2	unclassified	
+./engine	TestWaitingRefusalSaysWhenToTryAgainAC3	unclassified	
 ./engine	TestWhatAGateJudgedOnTheEarlierWordingIsJudgedAgain	unclassified	
 ./engine	TestWhatCouldNotBeDoneIsNoRoundAndGoesToStuck	unclassified	
 ./engine	TestWhoeverWorkedWhenTheRevisionChangedIsItsAuthorWhateverBecameOfTheAttempt	unclassified	
