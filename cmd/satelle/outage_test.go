@@ -25,7 +25,7 @@ func TestAC4StoryNewAndReviseSayThatTheyWaitForTheServer(t *testing.T) {
 	w := newWorld(t)
 	w.joined(time.Now().Add(time.Hour))
 	w.serve()
-	w.until("serve knows that the server is away", func() bool { return w.status().Joined.Away != nil })
+	w.until("serve knows that the server is away", func() bool { s := w.status(); return s.Serving && s.Joined.Away != nil })
 	file := filepath.Join(w.stage, "story.toml")
 	w.write(file, "title = \"kept\"\n")
 	words := regexp.MustCompile(`^(sto_[0-9a-f]+) waits for the server, which has not answered since \d{4}-\d\d-\d\d \d\d:\d\d:\d\d; it is carried out when this machine is prime again$`)

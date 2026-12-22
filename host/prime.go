@@ -294,10 +294,11 @@ func (s *shift) take(ctx context.Context) error {
 			_, _, left := f.beat(ctx, j, f.leaving())
 			return errors.Join(err, left)
 		}
+		noted := errors.Join(f.record(n.Hosts), f.settleAsides())
 		f.role.set(false, others, n.Term, until)
 		s.tell(fmt.Sprintf("this host is prime under number %d", n.Term))
 		s.begin(ctx)
-		return errors.Join(f.take(s.ctx, n.Leases), f.obey(ctx, n.Acts), f.record(n.Hosts), f.settleAsides(), f.carryOutKept(), f.noteAgents(ctx, n.Hosts, true))
+		return errors.Join(noted, f.take(s.ctx, n.Leases), f.obey(ctx, n.Acts), f.carryOutKept(), f.noteAgents(ctx, n.Hosts, true))
 	}
 	who := "no host is prime now"
 	if named {

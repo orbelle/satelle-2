@@ -314,7 +314,10 @@ func (s *session) observe(ctx context.Context) error {
 		if err != nil {
 			err = refuse("the revision of %s cannot be read: %v", id, err)
 		} else if len(s.live(func(it *Item) bool { return it.ID == id && it.Revision.equal(r) })) == 0 {
-			err = s.Book.revise(id, r, s.By, unmoved)
+			var comes bool
+			if comes, err = s.comes(id); err == nil && !comes {
+				err = s.Book.revise(id, r, s.By, unmoved)
+			}
 		}
 		if err := s.told(err); err != nil {
 			return err
@@ -395,6 +398,20 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		}
 	}
 	return changed, nil
+}
+
+func (s *session) comes(id string) (bool, error) {
+	if s.Had == nil {
+		return false, nil
+	}
+	due, err := s.Book.Due()
+	return slices.ContainsFunc(due, func(a Action) bool {
+		if a.Item != id || a.Revision.ID == "" || !a.Works() {
+			return false
+		}
+		r, _, waits := s.Had(a)
+		return r != nil || waits
+	}), err
 }
 
 func (s *session) had(ctx context.Context, a Action) (took, waits bool, err error) {

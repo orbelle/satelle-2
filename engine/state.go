@@ -234,9 +234,16 @@ func key(gate string, part int) string {
 }
 
 func Fold(events []ledger.Event) (Applied, State, error) {
+	return Replay(events, func(ledger.Event, State) error { return nil })
+}
+
+func Replay(events []ledger.Event, each func(ledger.Event, State) error) (Applied, State, error) {
 	f := newFolder()
 	for _, e := range events {
 		if err := f.follow(e); err != nil {
+			return Applied{}, State{}, err
+		}
+		if err := each(e, f.state); err != nil {
 			return Applied{}, State{}, err
 		}
 	}

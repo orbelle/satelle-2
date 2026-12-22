@@ -94,6 +94,37 @@ func TestAC3AResultThatIsThereIsTakenBeforeAnAuthorOrAPlaceIsAsked(t *testing.T)
 	}
 }
 
+func TestAC3ANewRevisionIsNotRecordedWhileTheResultThatMadeItIsExpected(t *testing.T) {
+	t.Parallel()
+	w := timed(t)
+	w.create("sto_1", Created{})
+	was := "r1"
+	w.must(w.book.Revise("sto_1", Revision{ID: was}, satelle))
+	now := Revision{ID: "made there"}
+	w.loop.Revisions = fixed{&now}
+	w.loop.Runners[KindAgent] = fake(func(context.Context, Action) Report { t.Error("AC3: it is done again"); return Report{Verdict: Cannot} })
+	there, taken := false, false
+	w.loop.Had = func(a Action) (*Report, Action, bool) {
+		if a.Revision.ID != was {
+			return nil, Action{}, a.Revision.ID == now.ID && taken
+		}
+		if !there {
+			return nil, Action{}, true
+		}
+		taken = true
+		return &Report{Verdict: Passed, Now: &now, From: "one"}, Action{Worker: "host 7"}, false
+	}
+	w.settle()
+	if it := w.item("sto_1"); it.Revision.ID != was {
+		t.Fatalf("AC3: while its result is brought here it is at %q and not at %q", it.Revision.ID, was)
+	}
+	there = true
+	w.settle()
+	if said := w.history("sto_1"); w.item("sto_1").Revision.ID != now.ID || strings.Count(said, OpRevised) != 1 || strings.Count(said, OpFinished) != 1 {
+		t.Errorf("AC3: the result is not taken:\n%s", said)
+	}
+}
+
 type fixed struct{ at *Revision }
 
 func (f fixed) Revision(context.Context, string) (Revision, error) { return *f.at, nil }

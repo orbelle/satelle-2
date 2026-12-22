@@ -252,13 +252,173 @@ func TestAC3AResultThatIsTooLongOrCannotBeWrittenIsSentByNameOnly(t *testing.T) 
 		must(t, err)
 		i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == id })
 		must(t, w.Book.Do(due[i], satelle, worker))
-		must(t, w.Book.Finish(due[i].Answer(engine.Passed, reason), satelle))
+		result := due[i].Answer(engine.Passed, reason)
+		result.After = &engine.Revision{ID: "r2"}
+		must(t, w.Book.Finish(result, satelle))
 	}
 	lost, err := w.store.Read(uint64(len(common)))
 	must(t, err)
-	found, _, err := outcomes(common, lost, "host 1")
+	found, unsent, err := outcomes(common, lost, "host 1")
 	must(t, err)
+	if len(unsent) != 1 || unsent[0].Item != "sto_1" {
+		t.Errorf("AC3: a file waits for the commits %+v, and only that of sto_1 is offered", unsent)
+	}
 	if len(found) != 3 || found[0].Result == nil || found[0].Start.Worker != "host 1" || found[1].Result != nil || found[2].Result != nil || found[2].Why == "" {
 		t.Errorf("AC3: the results are offered as %+v", found)
+	}
+}
+
+func (fl *fleet) endsAside(keeps bool) (a, b *member) {
+	fl.t.Helper()
+	a, b = fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	fl.works(a, "sto_1")
+	fl.works(b, "sto_2")
+	a.sentAll()
+	a.cutOff()
+	if keeps {
+		git(fl.t, a.child, "remote", "set-url", "origin", fl.bare+".gone")
+	}
+	a.opens("sto_1")
+	a.until("the prime of before ends it", func() bool { return a.ended("sto_1") })
+	fl.namesAnother(b)
+	b.cut.Store(true)
+	a.cut.Store(false)
+	a.until("its events are set aside", func() bool { return a.asideCount() == 1 })
+	return a, b
+}
+
+func TestAC3AResultThatIsNamedTogetherWithThePrimeIsTakenBeforeAPlaceIsGiven(t *testing.T) {
+	t.Parallel()
+	for name, keeps := range map[string]bool{"it is offered already": false, "its commit is still on its way": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			fl := outageOf(s, "")
+			a, _ := fl.endsAside(keeps)
+			cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+			a.until("it is prime again", func() bool { _, may := a.role.may(); return may })
+			if keeps {
+				time.Sleep(again + 4*every)
+				fl.begins("sto_1", 1)
+				git(t, a.child, "remote", "set-url", "origin", fl.bare)
+			}
+			a.until("the result is taken", func() bool { return a.ended("sto_1") })
+			fl.begins("sto_1", 1)
+			if got := a.finished("sto_1", "first"); len(got) != 1 || got[0].From == "" {
+				t.Errorf("AC3: the result is recorded as %+v", got)
+			}
+		})
+	}
+}
+
+func (w *trial) lostAfter(common int) []outcome {
+	w.t.Helper()
+	all, err := w.store.Read(0)
+	must(w.t, err)
+	found, _, err := outcomes(all[:common], all[common:], "host 1")
+	must(w.t, err)
+	return found
+}
+
+func (w *trial) newest() int {
+	w.t.Helper()
+	last, err := w.store.last()
+	must(w.t, err)
+	return int(last)
+}
+
+func TestAC3AResultIsFoundInTheLedgerAsSoonAsItIsRecorded(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "sto_1", Repository: "child"}, ann))
+	must(t, w.Book.Revise("sto_1", engine.Revision{ID: "r1"}, satelle))
+	next := w.clone()
+	common, err := w.store.Read(0)
+	must(t, err)
+	must(t, next.store.Append(common))
+	must(t, next.Book.Follow())
+	due, err := next.Book.Due()
+	must(t, err)
+	if r, _, waits := next.had(t.Context(), due[0]); r != nil || waits {
+		t.Fatalf("AC3: a result is there before one was recorded: %+v", r)
+	}
+	w.finish("sto_1", engine.KindCommand, "")
+	must(t, next.Book.Note(OpAside, "", setAside{Host: "nuc", File: "one", Events: 2, Results: w.lostAfter(len(common))}, satelle))
+	if r, _, _ := next.had(t.Context(), due[0]); r == nil || r.From == "" {
+		t.Errorf("AC3: the ledger holds the result and it is not taken: %+v", r)
+	}
+}
+
+func newRouted(t *testing.T) *trial {
+	t.Helper()
+	w := newSmall(t)
+	write(t, w.Root+"/"+folder+"/workflows/small.toml", "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n[[route]]\nfrom = [\"first\"]\nto = \"last\"\ngates = [\"seen\", \"owner\"]\n")
+	write(t, w.Root+"/"+folder+"/workflows/rules.toml", "[gates.seen]\ncommand = \"small\"\n[gates.owner]\nperson = \"owner\"\n[[workflows.rule]]\nworkflow = \"small\"\n")
+	git(t, w.Root, "add", "--all")
+	git(t, w.Root, "commit", "--quiet", "-m", "Routed")
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "sto_1", Repository: "child"}, ann))
+	must(t, w.Book.Revise("sto_1", engine.Revision{ID: "r1"}, satelle))
+	return w
+}
+
+func (w *trial) request() uint64 {
+	w.t.Helper()
+	must(w.t, w.Book.Move("sto_1", "last", "", "it is done", ann))
+	it, err := w.item("sto_1")
+	must(w.t, err)
+	return it.Request.Event()
+}
+
+func TestAC3AResultForAMoveThatIsNotAskedAnyMoreIsNamed(t *testing.T) {
+	t.Parallel()
+	for name, asked := range map[string]bool{"declined": false, "asked again": true} {
+		w := newRouted(t)
+		w.request()
+		common, err := w.store.Read(0)
+		must(t, err)
+		next := w.clone()
+		must(t, next.store.Append(common))
+		must(t, next.Book.Follow())
+		w.finish("sto_1", engine.KindCommand, "")
+		must(t, next.Book.Note(OpAside, "", setAside{Host: "nuc", File: "one", Events: 2, Results: w.lostAfter(len(common))}, satelle))
+		must(t, next.settleAsides())
+		if list, err := next.missed(); err != nil || len(list) != 0 {
+			t.Fatalf("AC3: %s: while the move is asked it is not taken: %+v %v", name, list, err)
+		}
+		must(t, next.Book.Note(engine.OpDeclined, "sto_1", engine.Action{}, satelle))
+		if asked {
+			next.request()
+		}
+		must(t, next.settleAsides())
+		list, err := next.missed()
+		must(t, err)
+		if len(list) != 1 || !strings.Contains(list[0].Reason, "is not asked any more") {
+			t.Errorf("AC3: %s: it is named as %+v", name, list)
+		}
+	}
+}
+
+func TestAC3AResultKnowsTheMoveThatWasAskedWhenItWasJudged(t *testing.T) {
+	t.Parallel()
+	w := newRouted(t)
+	turn := w.request()
+	must(t, w.Book.Note(engine.OpReworded, "sto_1", engine.Created{Title: "other words"}, satelle))
+	common := w.newest()
+	w.finish("sto_1", engine.KindCommand, "")
+	if found := w.lostAfter(common); len(found) != 1 || found[0].For != turn {
+		t.Errorf("AC3: after new words the move at %d is still asked, and the result is for %+v", turn, found)
+	}
+
+	w = newRouted(t)
+	must(t, w.Book.Note(engine.OpStayed, "sto_1", engine.Action{Reason: "it waits"}, satelle))
+	w.request()
+	must(t, w.Book.Revise("sto_1", engine.Revision{ID: "r2"}, satelle))
+	common = w.newest()
+	w.finish("sto_1", engine.KindCommand, "")
+	if found := w.lostAfter(common); len(found) != 1 || found[0].For != 0 {
+		t.Errorf("AC3: a new revision ended the move, and the result is for %+v", found)
 	}
 }

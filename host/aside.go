@@ -230,12 +230,11 @@ type under struct {
 
 func outcomes(common, lost []ledger.Event, me string) (found []outcome, unsent []engine.Carried, err error) {
 	open := map[string]*under{}
-	turns := map[string]uint64{}
 	size := 0
-	for _, e := range slices.Concat(common, lost) {
+	_, _, err = engine.Replay(slices.Concat(common, lost), func(e ledger.Event, state engine.State) error {
 		op, ours := strings.CutPrefix(e.Operation, "engine.")
 		if !ours || e.Operation == engine.OpApplied && e.Sequence < lost[0].Sequence {
-			continue
+			return nil
 		}
 		aside := e.Sequence >= lost[0].Sequence
 		o := outcome{Item: e.Subject, Step: e.Station, Event: e.Hash, Act: fmt.Sprintf("what %s did (%s)", e.Actor, op)}
@@ -246,23 +245,23 @@ func outcomes(common, lost []ledger.Event, me string) (found []outcome, unsent [
 		case engine.OpCreated:
 			var c engine.Created
 			if err := json.Unmarshal([]byte(e.Evidence), &c); err != nil {
-				return nil, nil, err
+				return err
 			}
 			acts = acts || c.Queue == ""
-		case engine.OpRequested:
-			turns[e.Subject] = e.Sequence
-		case engine.OpDeclined, engine.OpMoved, engine.OpAdopted, engine.OpReworded:
-			delete(turns, e.Subject)
 		case engine.OpStarted:
 			var a engine.Action
 			if err := json.Unmarshal([]byte(e.Evidence), &a); err != nil {
-				return nil, nil, err
+				return err
 			}
-			open[placeOf(e.Subject, a.Gate, a.Part)] = &under{a, a.Kind == engine.KindAsk, turns[e.Subject]}
+			turn := uint64(0)
+			if r := state.Items[e.Subject].Request; r != nil {
+				turn = r.Event()
+			}
+			open[placeOf(e.Subject, a.Gate, a.Part)] = &under{a, a.Kind == engine.KindAsk, turn}
 		case engine.OpFinished:
 			var r engine.Result
 			if err := json.Unmarshal([]byte(e.Evidence), &r); err != nil {
-				return nil, nil, err
+				return err
 			}
 			o.Gate = r.Gate
 			of := open[placeOf(e.Subject, r.Gate, r.Part)]
@@ -285,25 +284,26 @@ func outcomes(common, lost []ledger.Event, me string) (found []outcome, unsent [
 					start.Worker = me
 				}
 				o.Start, o.Result, o.For = &start, &r, of.turn
-				if r.After != nil && r.After.ID != start.Revision.ID {
-					unsent = append(unsent, engine.Carried{Item: e.Subject, Revision: *r.After})
-				}
 			}
 			text, err := json.Marshal(o)
 			if err != nil {
-				return nil, nil, err
+				return err
 			}
 			if size += len(text); size > offerSize || bytes.Contains(text, []byte(`\u0000`)) {
 				o.Start, o.Result, o.Why = nil, nil, "it is too long to be sent, or holds what cannot be"
 			}
+			if o.Result != nil && r.After != nil && r.After.ID != o.Start.Revision.ID {
+				unsent = append(unsent, engine.Carried{Item: e.Subject, Revision: *r.After})
+			}
 			found = append(found, o)
-			continue
+			return nil
 		}
 		if aside && acts && e.Host != cloud.Web {
 			found = append(found, o)
 		}
-	}
-	return found, unsent, nil
+		return nil
+	})
+	return found, unsent, err
 }
 
 func placeOf(item, gate string, part int) string { return fmt.Sprintf("%s %s %d", item, gate, part) }
@@ -447,11 +447,8 @@ func (p *pended) fits(a engine.Action) bool {
 }
 
 func (f *Factory) had(ctx context.Context, a engine.Action) (*engine.Report, engine.Action, bool) {
-	f.pending.mu.Lock()
-	none := len(f.pending.list) == 0
-	f.pending.mu.Unlock()
-	if none {
-		return nil, engine.Action{}, false
+	if f.keepsFor(a) {
+		return nil, engine.Action{}, true
 	}
 	list, err := f.pended()
 	if err != nil {
@@ -480,6 +477,21 @@ func (f *Factory) had(ctx context.Context, a engine.Action) (*engine.Report, eng
 		return &r, *p.Start, false
 	}
 	return nil, engine.Action{}, false
+}
+
+func (f *Factory) keepsFor(a engine.Action) bool {
+	files, err := f.asideFiles()
+	for _, file := range files {
+		kept, unread := f.asides.get(file, f.readAside)
+		if unread != nil || !slices.ContainsFunc(kept.results, func(o outcome) bool { return (&pended{outcome: o}).fits(a) }) {
+			continue
+		}
+		if known, unread := f.recorded(file); unread != nil || !known {
+			f.waits.Store(a.Item, obstacle{why: "the result that was set aside here is not in the ledger yet"})
+			return true
+		}
+	}
+	return err != nil
 }
 
 func (f *Factory) brought(ctx context.Context, p *pended, commit string) (got, waits bool) {
@@ -538,6 +550,8 @@ func (p *pended) left(it *engine.Item, fault string, earlier bool) (why string) 
 		return fault
 	case it.Visit > p.Start.Visit || it.Visit == p.Start.Visit && it.Step != p.Start.Step:
 		return p.Item + " has moved on to " + it.Step
+	case p.For != 0 && (it.Request == nil || it.Request.Event() != p.For):
+		return "the move that it was judged for is not asked any more"
 	case it.Visit < p.Start.Visit || earlier || it.Revision.ID == "":
 		return ""
 	case it.Has(*p.Start, p.For, p.Asks):
