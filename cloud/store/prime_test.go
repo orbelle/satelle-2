@@ -292,3 +292,18 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 		t.Errorf("AC7: %d hosts were seen just now", n)
 	}
 }
+
+func TestTheHostsOfAFactoryWithoutOneAndOfNoFactory(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	cloudtest.Exec(t, s.Server, fmt.Sprintf("INSERT INTO cloud.factories (account, name) VALUES (%d, 'empty')", account))
+	if hosts, err := s.server.Hosts(t.Context(), account, "empty"); err != nil || hosts == nil || len(hosts) != 0 {
+		t.Errorf("AC4: a factory without a machine has %+v %v", hosts, err)
+	}
+	for name, asked := range map[string]int64{"absent": account, "empty": account + 1} {
+		if hosts, err := s.server.Hosts(t.Context(), asked, name); !errors.Is(err, cloud.ErrNotFound) {
+			t.Errorf("AC4: %s of the account %d has %+v %v", name, asked, hosts, err)
+		}
+	}
+}

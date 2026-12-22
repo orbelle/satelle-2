@@ -345,7 +345,7 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 	}
 	l := h.layout(r, "")
 	var hosts []cloud.Host
-	if template == "overview" || template == "stories" || template == "story" {
+	if template == "overview" || template == "stories" {
 		if hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
 			return nil, "", false, err
 		}
@@ -390,7 +390,7 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 	if p.Account != nil {
 		p.who, p.named = p.applied.Person(p.Account.Name)
 	}
-	if waits = p.waits(); waits {
+	if waits = p.waits(); waits || template == "story" {
 		if hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
 			return nil, "", false, err
 		}

@@ -150,7 +150,7 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 		f.id, f.who.Host, f.now, serves, string(aside), offer, b.Version, string(agents)); err != nil {
 		return n, err
 	}
-	all, err := list(ctx, f.tx, f.id, f.who.Host, untold)
+	all, err := list(ctx, f.tx, f.who.Host, untold, "f.id = $2", f.id)
 	if err != nil {
 		return n, err
 	}
@@ -214,28 +214,35 @@ func (h *Hub) Hosts(ctx context.Context, who Machine, name string) ([]cloud.Host
 }
 
 func hosts(ctx context.Context, q querier, account int64, name string, this int64, principal string) ([]cloud.Host, error) {
-	id, err := factoryID(ctx, q, account, name)
+	all, err := list(ctx, q, this, principal, "f.account = $2 AND f.name = $3", account, name)
 	if err != nil {
 		return nil, err
 	}
-	all, err := list(ctx, q, id, this, principal)
 	found := []cloud.Host{}
 	for _, s := range all {
 		found = append(found, s.Host)
 	}
-	return found, err
+	return found, nil
 }
 
-func list(ctx context.Context, q querier, id, this int64, principal string) ([]serving, error) {
+func list(ctx context.Context, q querier, this int64, principal, which string, of ...any) ([]serving, error) {
 	rows, err := q.Query(ctx, `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.aside, h.offer, h.serves > clock_timestamp(), coalesce(p.host = h.host AND p.until > clock_timestamp(), false),
-		h.version, h.agents, h.seen < clock_timestamp() - $2::interval, `+principal+`
-		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory WHERE h.factory = $1 ORDER BY h.host`, id, Lease)
+		h.version, h.agents, h.seen < clock_timestamp() - $1::interval, `+principal+`
+		FROM cloud.factories f LEFT JOIN (cloud.hosts h JOIN cloud.credentials c ON c.id = h.host) ON h.factory = f.id LEFT JOIN cloud.primes p ON p.factory = f.id
+		WHERE `+which+` ORDER BY 1`, slices.Concat([]any{Lease}, of)...)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (s serving, err error) {
+	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (s serving, err error) {
+		if row.RawValues()[0] == nil {
+			return s, nil
+		}
 		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Offer, &s.Serves, &s.Prime, &s.Version, &s.Agents, &s.Gone, &s.Principal)
 		s.This = s.ID == this
 		return s, err
 	})
+	if err == nil && len(all) == 0 {
+		return nil, cloud.ErrNotFound
+	}
+	return slices.DeleteFunc(all, func(s serving) bool { return s.ID == 0 }), err
 }
