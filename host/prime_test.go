@@ -376,12 +376,19 @@ func TestWorkWhoseCommitsAreOnAnotherHostWaitsUntilTheyAreFetched(t *testing.T) 
 	holds(t, err, "which this host does not hold")
 	due, err := c.Book.Due()
 	must(t, err)
-	if why := c.room(t.Context(), due[0]); !strings.Contains(why, "fetch it from the host") {
-		t.Errorf("the work starts without its commits: %q", why)
+	for _, others := range []int{0, 1} {
+		c.count("sto_2", others)
+		c.count("sto_3", others)
+		if why, full := c.room(t.Context(), due[0]); full || !strings.Contains(why, "fetch it from the host") {
+			t.Errorf("the work does not wait for its commits: %q, %t", why, full)
+		}
+		c.count("sto_2", -others)
+		c.count("sto_3", -others)
 	}
 	git(t, c.child, "fetch", "--quiet", w.child, "satelle/sto_1")
-	if r, err := c.Revision(t.Context(), "sto_1"); err != nil || r.ID != w.revision("sto_1").ID || c.room(t.Context(), due[0]) != "" {
-		t.Errorf("the work does not go on from its commits: %+v %v", r, err)
+	why, _ := c.room(t.Context(), due[0])
+	if r, err := c.Revision(t.Context(), "sto_1"); err != nil || r.ID != w.revision("sto_1").ID || why != "" {
+		t.Errorf("the work does not go on from its commits: %+v %v %q", r, err, why)
 	}
 }
 

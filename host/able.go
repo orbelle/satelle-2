@@ -34,16 +34,17 @@ type finding struct {
 }
 
 type able struct {
-	mu    sync.Mutex
-	found map[string]finding
-	items int
-	full  string
+	mu     sync.Mutex
+	found  map[string]finding
+	items  int
+	full   string
+	behind bool
 }
 
 func (a *able) offer() offer {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	o := offer{Items: a.items, Full: a.full, Lacks: map[string]string{}}
+	o := offer{Items: a.items, Full: a.full, Behind: a.behind, Lacks: map[string]string{}}
 	for _, need := range slices.Sorted(maps.Keys(a.found)) {
 		if fault := a.found[need].fault; fault != "" {
 			o.Lacks[need] = fault
@@ -90,7 +91,8 @@ func (f *Factory) learn(ctx context.Context) error {
 		return err
 	}
 	full := c.Machine.Pressure.over()
-	if f.tree().commit(ctx, source) == "" {
+	behind := f.tree().commit(ctx, source) == ""
+	if behind {
 		full = fmt.Sprintf("the applied commit %.12s is not on this machine", source)
 	}
 	known := map[string]bool{}
@@ -101,7 +103,7 @@ func (f *Factory) learn(ctx context.Context) error {
 		}
 	}
 	f.able.mu.Lock()
-	f.able.items, f.able.full = c.Machine.Items, full
+	f.able.items, f.able.full, f.able.behind = c.Machine.Items, full, behind
 	f.able.mu.Unlock()
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r := c.Repositories[name]
@@ -168,7 +170,10 @@ func (f *Factory) offer() json.RawMessage {
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {
 			if it := state.Items[id.(string)]; it != nil && !it.Ended {
-				o.Waits[it.ID] = veil(why.(string))
+				o.Waits[it.ID] = veil(why.(obstacle).why)
+				if why.(obstacle).full {
+					o.Places = append(o.Places, it.ID)
+				}
 			}
 			return true
 		})
