@@ -570,6 +570,7 @@ package	name	class	reference
 ./engine	TestLoadRefusesWhatItDoesNotKnow	unclassified	
 ./engine	TestNeedsHoldForTheRevisionTheStepsOwnWorkLeaves	unclassified	
 ./engine	TestNoNameOfAWorkflowIsInTheCode	unclassified	
+./engine	TestNoWorkIsStartedWhileItsAuthorCannotBeRead	unclassified	
 ./engine	TestOneFailureIsCountedOnceWhateverIsDescribedLater	unclassified	
 ./engine	TestOnlySatelleCarriesOutWhatIsDue	unclassified	
 ./engine	TestOnlySatelleReportsTheResultOfWhatSatelleRuns	unclassified	
@@ -1351,6 +1352,8 @@ package	name	class	reference
 ./host	TestAnAgentFindsTheWorkThatAKilledAttemptLeft	unclassified	
 ./host	TestAnAgentIsNotToldThatItRunsInsideAnother	unclassified	
 ./host	TestAnAgentNamesItsModelItsFamilyAndItsLimit	unclassified	
+./host	TestAnAgentWhoseFamilyChangedSinceTheAttemptStartedIsNotStarted	unclassified	
+./host	TestAnAuthorWhoseFamilyCannotBeReadIsAnError	unclassified	
 ./host	TestAnItemWithNoRepositoryHasFilesAndTheirHash	unclassified	
 ./host	TestAnItemWithNoRevisionYetIsGivenTheOneItIsAt	unclassified	
 ./host	TestApplyReadsOnlyWhatIsCommitted	unclassified	

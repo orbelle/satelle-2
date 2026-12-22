@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -33,7 +35,9 @@ func TestTheLoopRecordsTheAuthorWhenTheWorkStarts(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, loaded(t, factoryDir))
 	w.create("sto_1", Created{})
-	w.loop.Author = func(a Action) Author { return Author{"session of " + a.Agent, "family of " + a.Agent} }
+	w.loop.Author = func(a Action) (Author, error) {
+		return Author{"session of " + a.Agent, "family of " + a.Agent}, nil
+	}
 	w.until("sto_1", "done")
 	told := 0
 	for _, a := range w.seen {
@@ -53,5 +57,45 @@ func TestTheLoopRecordsTheAuthorWhenTheWorkStarts(t *testing.T) {
 	}
 	if it := w.item("sto_1"); told != 0 || !slices.Contains(it.Families, "family of coder") || slices.Contains(it.Families, "family of planner") {
 		t.Fatalf("%d, and the authors are %v", told, it.Families)
+	}
+}
+
+func TestNoWorkIsStartedWhileItsAuthorCannotBeRead(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, loaded(t, factoryDir))
+	w.create("sto_1", Created{})
+	broken := true
+	w.loop.Author = func(a Action) (Author, error) {
+		if broken {
+			return Author{Session: "s-1"}, errors.New("the agents are broken")
+		}
+		return Author{"s-2", "family of " + a.Agent}, nil
+	}
+	started := func() (families []string) {
+		events, _ := w.store.Read(0)
+		for _, e := range events {
+			if e.Operation == OpStarted {
+				w.must(with(e, func(a Action) {
+					if a.Kind == KindAgent {
+						families = append(families, a.Family)
+					}
+				}))
+			}
+		}
+		return families
+	}
+	w.must(w.loop.Settle(t.Context()))
+	if got := started(); len(got) != 0 {
+		t.Fatalf("work was started by the families %q", got)
+	}
+	if !slices.ContainsFunc(w.told, func(s string) bool {
+		return strings.Contains(s, "sto_1") && strings.Contains(s, "the agents are broken")
+	}) {
+		t.Fatalf("the reason is not shown: %q", w.told)
+	}
+	broken = false
+	w.until("sto_1", "done")
+	if got := started(); len(got) == 0 || slices.Contains(got, "") {
+		t.Fatalf("work was started by the families %q", got)
 	}
 }

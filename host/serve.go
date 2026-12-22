@@ -83,7 +83,7 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 		NewID:  func() (string, error) { return f.NewID("tsk") },
 		Take:   func(a engine.Action) bool { return f.room(ctx, a) == "" },
 		Tell:   tell,
-		Author: func(a engine.Action) engine.Author { return f.author(ctx, a) },
+		Author: func(a engine.Action) (engine.Author, error) { return f.author(ctx, a) },
 		Runners: map[engine.Kind]engine.Runner{engine.KindCommand: commands, engine.KindAsk: commands, engine.KindCheck: commands,
 			engine.KindAgent: f.runner(f.perform), engine.KindCold: f.runner(f.cold)}}
 	tidying, done := context.WithCancel(ctx)
