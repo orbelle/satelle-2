@@ -60,6 +60,26 @@ func (f *factory) acts(ctx context.Context) ([]cloud.Act, error) {
 	return collectActs(f.tx.Query(ctx, "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND "+actOpen+" RETURNING "+actColumns, f.id))
 }
 
+func (f *factory) sentByPeople(ctx context.Context, fresh []ledger.Event) error {
+	if !f.who.Works {
+		return nil
+	}
+	var ids, names []string
+	for _, e := range fresh {
+		if e.ActorKind == ledger.KindPerson {
+			ids = append(ids, e.Session)
+			names = append(names, e.Actor)
+		}
+	}
+	var sent int
+	err := f.tx.QueryRow(ctx, `SELECT count(*) FROM cloud.acts WHERE factory = $1 AND handed AND event IS NULL
+		AND (id, principal) IN (SELECT * FROM unnest($2::text[], $3::text[]))`, f.id, ids, names).Scan(&sent)
+	if err == nil && sent != len(ids) {
+		err = ErrPerson
+	}
+	return err
+}
+
 func (f *factory) settle(ctx context.Context, fresh []ledger.Event) error {
 	var ids []string
 	var sequences []int64

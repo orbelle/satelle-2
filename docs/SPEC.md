@@ -70,7 +70,7 @@ These apply once a factory has a hub.
 - When every host is a worker, the hub names one of them prime, and that one orchestrates. It yields when a person's host joins.
 - An orchestrator that is alone starts a worker on its own host, so that work is done.
 - When the prime leaves or stops, the hub names another within one lease period. There are never two.
-- A remote is a worker started on demand. It signs in as a device, joins, works and leaves like any other.
+- A remote is a worker started on demand. It signs in as a device, by a code that a person confirms or by a key for work only, joins, works and leaves like any other.
 - An agent session on an orchestrator's host acts in that role, and has its own credential for it. It never acts as the person or as the host.
 - An act only a person may take is confirmed by that person in the browser.
 - Each of these is proven by a test that needs nobody. A made-up person signs in through a stand-in for the sign-in service, by the same path as a real one. The program has no way in that is only for tests.

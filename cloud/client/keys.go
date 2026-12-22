@@ -66,7 +66,7 @@ func (s SignIn) RevokeKey(ctx context.Context, name string) error {
 	return s.server(ctx, http.MethodPost, cloud.KeyRevokePath, cloud.RevokeKey{Key: name}, nil)
 }
 
-func (s SignIn) NewKey(ctx context.Context, name, factory string, say func(format string, args ...any), give func(private string) error) (made cloud.Key, err error) {
+func (s SignIn) NewKey(ctx context.Context, name, factory string, work bool, say func(format string, args ...any), give func(private string) error) (made cloud.Key, err error) {
 	machine, err := os.Hostname()
 	if err != nil {
 		return made, err
@@ -76,7 +76,7 @@ func (s SignIn) NewKey(ctx context.Context, name, factory string, say func(forma
 		return made, err
 	}
 	var device cloud.Device
-	if err := s.server(ctx, http.MethodPost, cloud.KeysPath, cloud.NewKey{Name: name, Public: public, Factory: factory, Machine: machine}, &device); err != nil {
+	if err := s.server(ctx, http.MethodPost, cloud.KeysPath, cloud.NewKey{Name: name, Public: public, Factory: factory, Machine: machine, Work: work}, &device); err != nil {
 		return made, err
 	}
 	mark := fingerprint(key)
@@ -101,6 +101,9 @@ func (s SignIn) NewKey(ctx context.Context, name, factory string, say func(forma
 		if err != nil && Status(err) != http.StatusTooEarly {
 			return made, err
 		}
+	}
+	if made.Work != work {
+		return made, errors.New("this server does not make a key for work only, so the key is not used: it needs a newer satelle-server")
 	}
 	return made, give(base64.StdEncoding.EncodeToString(key.Seed()))
 }

@@ -39,9 +39,10 @@ const usage = `satelle COMMAND
                                     sign this machine in with a key and nobody present; the private half is in
                                     SATELLE_AGENT_SIGNIN_KEY, or is what COMMAND prints
   logout [URL]                      revoke that sign-in
-  key new NAME --to COMMAND [--factory FACTORY] [URL]
+  key new NAME --to COMMAND [[--work] --factory FACTORY] [URL]
                                     make a key that signs machines in as you; you confirm it in a browser, and
-                                    COMMAND takes the private half on its standard input
+                                    COMMAND takes the private half on its standard input;
+                                    with --work it signs machines in only to work for FACTORY
   key ls [URL]                      list your keys
   key revoke NAME [URL]             revoke a key, and end the sign-ins that were made with it
   join [URL]                        register this factory at the server, which then keeps its ledger
