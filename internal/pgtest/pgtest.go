@@ -148,7 +148,7 @@ func Start(ctx context.Context) (string, func(), error) {
 		if err == nil {
 			break
 		}
-		if attempt >= 8 || !portCollision(err.Error()) || ctx.Err() != nil {
+		if attempt >= 8 || !PortCollision(err.Error()) || ctx.Err() != nil {
 			return "", nil, err
 		}
 		time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
@@ -248,9 +248,7 @@ func dockerContext() string {
 	return fmt.Sprintf("%q", name)
 }
 
-// portCollision reports whether docker run's error is a host port that
-// was already taken.
-func portCollision(msg string) bool {
+func PortCollision(msg string) bool {
 	return strings.Contains(msg, "address already in use") || strings.Contains(msg, "port is already allocated")
 }
 

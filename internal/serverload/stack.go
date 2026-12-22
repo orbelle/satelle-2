@@ -420,11 +420,17 @@ func (s *Stack) Logs() string {
 }
 
 func (s *Stack) run(ctx context.Context, name string, args ...string) (string, error) {
-	id, remove, err := pgtest.Run(ctx, name, args...)
-	if err == nil {
-		s.remove = append(s.remove, remove)
+	for attempt := 1; ; attempt++ {
+		id, remove, err := pgtest.Run(ctx, name, args...)
+		if err == nil {
+			s.remove = append(s.remove, remove)
+			return id, nil
+		}
+		if attempt >= 8 || !pgtest.PortCollision(err.Error()) || ctx.Err() != nil {
+			return "", err
+		}
+		time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
 	}
-	return id, err
 }
 
 func (s *Stack) Close() {
