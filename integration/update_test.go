@@ -297,7 +297,7 @@ func TestAC7BothKindsOfHostChangeTheirProgramWhileAStandInAgentWorks(t *testing.
 		t.Helper()
 		file := filepath.Join(prime.home, "story.toml")
 		writeFile(t, file, "title = \"a story\"\ntext = \""+text+"\"\nrepository = \"trial\"\ncategory = \""+category+"\"\n")
-		id := prime.ok("story", "new", file)
+		id := prime.raise(file)
 		prime.until(id+" is begun", func() bool { return len(ran(t, stage, id)) != 0 })
 		for _, l := range prime.status().Runs {
 			workers[l.Item] = l.Worker

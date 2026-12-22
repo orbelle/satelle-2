@@ -113,7 +113,7 @@ func (f *Factory) paced(c Config, a engine.Action) (why string) {
 		}
 		waiting := applied.Flow(state, time.Now()).Waiting
 		if fewer := max(1, most-max(0, waiting-c.Parallel.Waiting)); len(working) >= fewer {
-			why = fmt.Sprintf("the factory works on %d items, and starts a new one below %d while %d wait past their first step", len(working), fewer, waiting)
+			why = fmt.Sprintf("the factory works on %d items, and starts a new one below %d while %d begun ones wait", len(working), fewer, waiting)
 		}
 	})
 	return why

@@ -215,3 +215,32 @@ func TestAC4AnItemKeepsItsPlaceThroughItsStep(t *testing.T) {
 	w.must(w.book.await(w.due(KindCommand, "sto_2")[0], "its agent is at its limit", satelle))
 	place("sto_2", "", "while an agent is at its limit")
 }
+
+func TestAC4AHeldStoryIsNewUntilItLeavesTheStepWhereStoriesWait(t *testing.T) {
+	t.Parallel()
+	flow := Workflow{Name: "small", Start: "inbox", Waits: "backlog", Steps: map[string]Step{
+		"inbox": {}, "backlog": {Command: "it", Pass: "plan"}, "plan": {Command: "it", Pass: "last"}, "last": {End: true}},
+		Routes: []Route{{From: []string{"inbox"}, To: "backlog"}}}
+	w := newWorld(t, &Set{Workflows: map[string]Workflow{"small": flow}, Rules: Rules{Default: "small"}})
+	counts := func(isNew bool, want Flow, when string) {
+		t.Helper()
+		applied, state := w.fold()
+		if got := applied.New(state.Items["sto_1"]); got != isNew {
+			t.Errorf("AC4: %s it is new: %v", when, got)
+		}
+		if got := applied.Flow(state, w.now()); got != want {
+			t.Errorf("AC4: %s the flow is %+v and not %+v", when, got, want)
+		}
+	}
+	w.create("sto_1", Created{Revision: Revision{ID: "one"}})
+	counts(true, Flow{}, "in the inbox")
+	w.approve("sto_1")
+	w.at("sto_1", "backlog")
+	counts(true, Flow{}, "in the backlog")
+	work := w.due(KindCommand, "sto_1")[0]
+	w.must(w.book.Do(work, satelle, "host 1"))
+	w.must(w.book.Finish(work.Answer(Passed, ""), satelle))
+	w.must(w.book.Do(w.due(KindMove, "sto_1")[0], satelle, ""))
+	w.at("sto_1", "plan")
+	counts(false, Flow{Parked: 1, Waiting: 1}, "past the backlog")
+}

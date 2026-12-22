@@ -210,7 +210,7 @@ func (a Applied) Flow(state State, now time.Time) (f Flow) {
 	return f
 }
 
-func (f *folder) passes(at time.Time) {
+func (f *folder) elapses(at time.Time) {
 	if past := at.Sub(f.at); !f.at.IsZero() && past > 0 {
 		for _, it := range f.placed {
 			it.worked += past
@@ -225,7 +225,7 @@ func (f *folder) left(e ledger.Event) error {
 	if err != nil {
 		return err
 	}
-	f.passes(at)
+	f.elapses(at)
 	if it := f.state.Items[e.Subject]; it != nil {
 		f.places(it, e.Operation)
 	}

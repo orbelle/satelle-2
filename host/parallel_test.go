@@ -286,7 +286,7 @@ func TestAC4FewerNewStoriesStartWhileManyWait(t *testing.T) {
 		t.Errorf("AC4: nothing runs, and a new one is refused: %s", why)
 	}
 	w.begin("sto_7", worker)
-	if why := refused("sto_8"); why != "the factory works on 1 items, and starts a new one below 1 while 3 wait past their first step" {
+	if why := refused("sto_8"); why != "the factory works on 1 items, and starts a new one below 1 while 3 begun ones wait" {
 		t.Errorf("AC4: three wait, and of a new one it says %q", why)
 	}
 	it, err := w.item("sto_1")

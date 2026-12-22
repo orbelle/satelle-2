@@ -18,11 +18,13 @@ import (
 type Status struct {
 	Name     string
 	Version  string
+	Serves   string `json:",omitempty"`
 	Applied  string
 	Newer    string `json:",omitempty"`
 	Serving  bool
 	Change   *Change `json:",omitempty"`
 	Items    int
+	Held     []engine.Held `json:",omitempty"`
 	Runs     []Line
 	Places   []Line
 	Waits    []Line
@@ -32,11 +34,11 @@ type Status struct {
 	Agents   []cloud.Agent
 	Machine  *cloud.Load    `json:",omitempty"`
 	Intake   *engine.Intake `json:",omitempty"`
-	Parallel *Parallel      `json:",omitempty"`
 	Joined   *Joined        `json:",omitempty"`
 	Service  *Service       `json:",omitempty"`
 	Unread   string         `json:",omitempty"`
 	Lacks    []cloud.Lack   `json:",omitempty"`
+	Parallel *Parallel      `json:",omitempty"`
 }
 
 type Parallel struct {
@@ -68,6 +70,14 @@ type Load struct {
 	Group string
 	Items int
 	State string
+}
+
+func Serves(root string) string {
+	f := &Factory{Root: root}
+	if now, err := f.served(); err == nil && f.Serving() {
+		return now.Version
+	}
+	return ""
 }
 
 func (f *Factory) Status(ctx context.Context) (Status, error) {
@@ -140,7 +150,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
 		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: load, Joined: joined, Unread: unread}
 	if now, err := f.served(); serving && err == nil {
-		s.Change = now.Change
+		s.Change, s.Serves = now.Change, now.Version
 	}
 	if serving {
 		s.Lacks = f.lacking()
@@ -159,6 +169,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			}
 		}
 		s.Intake = applied.Intake(state, time.Now())
+		s.Held = engine.Holding(applied, state, time.Now())
 		if c.Parallel != nil {
 			now, flow := c.Parallel.Now(state.Pace), applied.Flow(state, time.Now())
 			s.Parallel = &Parallel{flow.Runs, flow.Parked, now.Number, now.Limit, now.By, now.Reason}
@@ -275,6 +286,7 @@ func (s *Status) due(a engine.Action, parked, stays bool, room string) {
 		switch {
 		case a.Item == "":
 			s.Queues = append(s.Queues, Line{Queue: a.Queue, What: a.Reason})
+		case slices.ContainsFunc(s.Held, func(h engine.Held) bool { return h.ID == a.Item }):
 		case parked || stays:
 			line.Do = "move " + a.Item + " STEP"
 			s.Person = append(s.Person, line)
@@ -329,6 +341,13 @@ func (f *Factory) newer(ctx context.Context, applied string) string {
 		return ""
 	}
 	return head
+}
+
+func (f *Factory) Awaits(id string) (awaits string) {
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		awaits = engine.Awaits(applied, state, time.Now(), id)
+	})
+	return awaits
 }
 
 func (f *Factory) Items() []engine.Item {
