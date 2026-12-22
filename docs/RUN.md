@@ -198,7 +198,8 @@ lowest value of each metric over several rounds.
 - Postgres for the Postgres tests: `SATELLE_TEST_POSTGRES_URL` set to a
   server whose user may create schemas, or Docker, which `cmd/with-postgres`
   (and a plain `go test`, once per package) uses to start a throwaway
-  `postgres:17-alpine` container.
+  `postgres:17-alpine` container. The container keeps its data in memory, on
+  a tmpfs of at most 1 GB.
   A guard process in a session of its own removes the container when the run
   ends, also when the run is killed with SIGKILL.
 - Rootless Docker is supported, as is rootful Docker. `with-postgres` needs
