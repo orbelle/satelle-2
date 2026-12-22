@@ -187,17 +187,23 @@ func (i *installed) story(title string) {
 	i.until(title+" ends", func() bool { return regexp.MustCompile(id + `\s+small\s+last`).MatchString(i.ok("story", "ls")) })
 }
 
-func (i *installed) login(server string, b *browsertest.Browser) {
+func (i *installed) confirmed(server string, b *browsertest.Browser, cmd *exec.Cmd) (*program, *browsertest.Page) {
 	i.t.Helper()
-	cmd := i.command("satelle")("login", server)
 	p := i.start(cmd)
 	var word string
-	i.until("login shows a code", func() bool {
+	i.until("satelle shows a code", func() bool {
 		word = regexp.MustCompile(`\b[A-Z]{4}-[A-Z]{4}\b`).FindString(p.log.String())
 		return word != ""
 	})
-	machine, _ := os.Hostname()
 	asked, _ := cloudtest.Confirm(b, server, word, "approve")
+	return p, asked
+}
+
+func (i *installed) login(server string, b *browsertest.Browser) {
+	i.t.Helper()
+	cmd := i.command("satelle")("login", server)
+	p, asked := i.confirmed(server, b, cmd)
+	machine, _ := os.Hostname()
 	if !strings.Contains(asked.Body, machine) {
 		i.t.Errorf("AC4: the page does not name %s:\n%s", machine, asked.Body)
 	}
@@ -328,17 +334,23 @@ func (i *installed) finding(what string) host.Finding {
 	return found[at]
 }
 
-func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) {
-	if os.Getenv(pgtest.Env) == "" {
-		address, stop, err := pgtest.Start(t.Context())
+func database(t *testing.T) cloudtest.Database {
+	t.Helper()
+	address := os.Getenv(pgtest.Env)
+	if address == "" {
+		started, stop, err := pgtest.Start(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(stop)
-		t.Setenv(pgtest.Env, address)
+		address = started
 	}
+	return cloudtest.EmptyAt(t, address)
+}
+
+func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) {
 	i := install(t)
-	i.db = cloudtest.Empty(t)
+	i.db = database(t)
 	issuer := oidctest.New(t, "satelle", "provider-secret-1")
 	serverAddr, hubAddr, serverMetrics, hubMetrics := freeAddress(t), freeAddress(t), freeAddress(t), freeAddress(t)
 	server, hub := "http://"+serverAddr, "http://"+hubAddr

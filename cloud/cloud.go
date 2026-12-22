@@ -2,6 +2,8 @@ package cloud
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -20,9 +22,16 @@ const (
 	DevicePath    = "/v1/device"
 	TokenPath     = "/v1/token"
 	RevokePath    = "/v1/revoke"
+	KeysPath      = "/v1/keys"
+	KeyPath       = "/v1/key"
+	KeyRevokePath = "/v1/keys/revoke"
+	ChallengePath = "/v1/challenge"
+	KeyTokenPath  = "/v1/keys/token"
 	FactoriesPath = "/v1/factories"
 	HeadPath      = "/v1/head"
 	EventsPath    = "/v1/events"
+
+	signedFor = "satelle login --key\n"
 )
 
 var ErrNotFound = errors.New("not found")
@@ -78,6 +87,51 @@ type Credential struct {
 	Token     string `json:"token"`
 	Principal string `json:"principal"`
 	Hub       string `json:"hub"`
+	Key       string `json:"key,omitempty"`
+}
+
+type NewKey struct {
+	Name    string `json:"name"`
+	Public  []byte `json:"public"`
+	Factory string `json:"factory"`
+	Machine string `json:"machine"`
+}
+
+type Key struct {
+	Name        string    `json:"name"`
+	Fingerprint string    `json:"fingerprint"`
+	Factory     string    `json:"factory"`
+	Made        time.Time `json:"made"`
+	Used        time.Time `json:"used"`
+}
+
+type RevokeKey struct {
+	Key string `json:"key"`
+}
+
+type Challenge struct {
+	Value string `json:"value"`
+}
+
+type Statement struct {
+	Server string    `json:"server"`
+	Key    string    `json:"key"`
+	Host   string    `json:"host"`
+	At     time.Time `json:"at"`
+	Value  string    `json:"value"`
+}
+
+type Signed struct {
+	Statement string `json:"statement"`
+	Signature []byte `json:"signature"`
+	Replaces  string `json:"replaces"`
+}
+
+func (s Signed) Message() []byte { return []byte(signedFor + s.Statement) }
+
+func Fingerprint(public []byte) string {
+	sum := sha256.Sum256(public)
+	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
 }
 
 type Join struct {

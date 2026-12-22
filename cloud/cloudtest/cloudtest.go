@@ -56,7 +56,11 @@ func Exec(t testing.TB, address string, statements ...string) {
 
 func Empty(t testing.TB) Database {
 	t.Helper()
-	admin := pgtest.URL(t)
+	return EmptyAt(t, pgtest.URL(t))
+}
+
+func EmptyAt(t testing.TB, admin string) Database {
+	t.Helper()
 	name := "cloud_" + strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(store.Secret()[:12]))
 	d := Database{ServerRole: name + "_server", HubRole: name + "_hub"}
 	at := func(role string) string {

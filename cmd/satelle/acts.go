@@ -91,16 +91,25 @@ func (c call) storyRevise(f *host.Factory) error {
 	return f.ReviseStory(c.ctx, c.args[0], c.args[1], by.Actor)
 }
 
+func option(args []string, name string) (value string, rest []string, err error) {
+	rest = slices.Clone(args)
+	i := slices.Index(rest, name)
+	if i < 0 {
+		return "", rest, nil
+	}
+	if i+1 == len(rest) || rest[i+1] == "" {
+		return "", nil, errUsage
+	}
+	value = rest[i+1]
+	return value, slices.Delete(rest, i, i+2), nil
+}
+
 func (c call) move(f *host.Factory) error {
 	id, to := c.args[0], c.args[1]
-	rest := slices.Clone(c.args[2:])
-	at := ""
-	if i := slices.Index(rest, "--at"); i >= 0 {
-		if i+1 == len(rest) {
-			return errUsage
-		}
-		at = rest[i+1]
-		rest = slices.Delete(rest, i, i+2)
+	rest := c.args[2:]
+	at, rest, err := option(rest, "--at")
+	if err != nil {
+		return err
 	}
 	adopt := slices.Index(rest, "--adopt")
 	if adopt >= 0 {
@@ -161,17 +170,28 @@ func (c call) start(f *host.Factory) error {
 }
 
 func (c call) login(here string) error {
-	if len(c.args) != 1 {
+	from, args, err := option(c.args, "--key-from")
+	if err != nil {
+		return err
+	}
+	withKey := from != "" || slices.Contains(args, "--key")
+	args = slices.DeleteFunc(args, func(a string) bool { return a == "--key" })
+	if len(args) != 1 {
 		return errUsage
 	}
 	if err := ofMachine(here, "login"); err != nil {
 		return err
 	}
-	s, err := client.Login(c.ctx, c.args[0], c.say)
+	var s client.SignIn
+	if withKey {
+		s, err = c.loginWithKey(args[0], from)
+	} else {
+		s, err = client.Login(c.ctx, args[0], c.say)
+	}
 	if err != nil {
 		return err
 	}
-	c.say("signed in to %s as %s", s.Server, s.Principal)
+	c.say("signed in to %s as %s%s", s.Server, s.Principal, with(s.Key))
 	return nil
 }
 

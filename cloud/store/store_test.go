@@ -119,7 +119,7 @@ func TestAC2TheDatabaseRefusesEachServiceWhatIsNotIts(t *testing.T) {
 			t.Errorf("AC2: as the %s, %s: %v", c.role, c.statement, err)
 		}
 	}
-	if got, err := s.hub.Account(t.Context(), token); err != nil || got != account {
+	if got, only, err := s.hub.Account(t.Context(), token); err != nil || got != account || only != "" {
 		t.Errorf("AC2: the hub cannot check a credential: %d %v", got, err)
 	}
 	if got, err := s.server.Events(t.Context(), account, "trial", 0); err != nil || !slices.Equal(got, events[:1]) {
@@ -409,14 +409,14 @@ func TestAC4ANewSignInRevokesTheOneItReplaces(t *testing.T) {
 	account, _ := s.person(t, "ann")
 	first := s.token(t, account, "")
 	second := s.token(t, account, first)
-	if _, err := s.hub.Account(t.Context(), first); !errors.Is(err, cloud.ErrNotFound) {
+	if _, _, err := s.hub.Account(t.Context(), first); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("AC4: the replaced sign-in is still good: %v", err)
 	}
-	if _, err := s.hub.Account(t.Context(), second); err != nil {
+	if _, _, err := s.hub.Account(t.Context(), second); err != nil {
 		t.Errorf("AC4: the new sign-in: %v", err)
 	}
 	must(t, s.server.Revoke(t.Context(), second))
-	if _, err := s.hub.Account(t.Context(), second); !errors.Is(err, cloud.ErrNotFound) {
+	if _, _, err := s.hub.Account(t.Context(), second); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("AC4: a revoked sign-in is still good: %v", err)
 	}
 }

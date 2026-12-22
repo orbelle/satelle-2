@@ -63,16 +63,40 @@ func ask(ctx context.Context, name, method, address, token string, body, into an
 	return nil
 }
 
-func Login(ctx context.Context, address string, say func(format string, args ...any)) (SignIn, error) {
-	var none SignIn
-	server, err := cloud.Origin(address)
-	if err != nil {
-		return none, fmt.Errorf("%s: %w", address, err)
+func start(address string) (server, machine string, err error) {
+	if server, err = cloud.Origin(address); err != nil {
+		return "", "", fmt.Errorf("%s: %w", address, err)
 	}
 	if _, err := kept(server); err != nil {
-		return none, err
+		return "", "", err
 	}
-	machine, err := os.Hostname()
+	machine, err = os.Hostname()
+	return server, machine, err
+}
+
+func take(server string, redeem func(replaces string) (cloud.Credential, error)) (got SignIn, err error) {
+	err = hold(server, func(path string) error {
+		last, err := kept(server)
+		if err != nil {
+			return err
+		}
+		c, err := redeem(last.Token)
+		if err != nil {
+			return err
+		}
+		hub, err := cloud.Origin(c.Hub)
+		if err != nil {
+			return fmt.Errorf("the address of the hub, %q: %w", c.Hub, err)
+		}
+		got = SignIn{Server: server, Hub: hub, Principal: c.Principal, Token: c.Token, Key: c.Key}
+		return got.keep(path)
+	})
+	return got, err
+}
+
+func Login(ctx context.Context, address string, say func(format string, args ...any)) (SignIn, error) {
+	var none SignIn
+	server, machine, err := start(address)
 	if err != nil {
 		return none, err
 	}
@@ -88,21 +112,9 @@ func Login(ctx context.Context, address string, say func(format string, args ...
 			return none, errors.New("the sign-in was stopped before it was confirmed")
 		case <-time.After(time.Duration(max(device.Every, 1)) * time.Second):
 		}
-		err := hold(server, func(path string) error {
-			last, err := kept(server)
-			if err != nil {
-				return err
-			}
-			var c cloud.Credential
-			if err := ask(ctx, cloud.ServerName, http.MethodPost, server+cloud.TokenPath, "", cloud.Redeem{Code: device.Code, Replaces: last.Token}, &c); err != nil {
-				return err
-			}
-			hub, err := cloud.Origin(c.Hub)
-			if err != nil {
-				return fmt.Errorf("the address of the hub, %q: %w", c.Hub, err)
-			}
-			got = SignIn{Server: server, Hub: hub, Principal: c.Principal, Token: c.Token}
-			return got.keep(path)
+		got, err = take(server, func(replaces string) (c cloud.Credential, err error) {
+			err = ask(ctx, cloud.ServerName, http.MethodPost, server+cloud.TokenPath, "", cloud.Redeem{Code: device.Code, Replaces: replaces}, &c)
+			return c, err
 		})
 		if err != nil && Status(err) != http.StatusTooEarly {
 			return none, err
@@ -128,11 +140,16 @@ func Logout(ctx context.Context, server string) (SignIn, error) {
 	})
 }
 
-func (s SignIn) hub(ctx context.Context, method, path string, body any) (head cloud.Head, err error) {
-	err = ask(ctx, cloud.HubName, method, s.Hub+path, s.Token, body, &head)
+func (s SignIn) ask(ctx context.Context, name, method, address string, body, into any) error {
+	err := ask(ctx, name, method, address, s.Token, body, into)
 	if Status(err) == http.StatusUnauthorized {
 		err = cloud.Fault{Status: http.StatusUnauthorized, Text: fmt.Sprintf("the sign-in to %s is no longer good: run satelle login %s", s.Server, s.Server)}
 	}
+	return err
+}
+
+func (s SignIn) hub(ctx context.Context, method, path string, body any) (head cloud.Head, err error) {
+	err = s.ask(ctx, cloud.HubName, method, s.Hub+path, body, &head)
 	return head, err
 }
 

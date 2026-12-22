@@ -38,6 +38,13 @@ func conceal(value string) {
 	}
 }
 
+func Withhold(name string) string {
+	value := strings.TrimSpace(os.Getenv(name))
+	conceal(value)
+	os.Unsetenv(name)
+	return value
+}
+
 func (c Config) environ(keep ...string) []string {
 	return slices.DeleteFunc(os.Environ(), func(e string) bool {
 		name, _, _ := strings.Cut(e, "=")
