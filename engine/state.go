@@ -62,12 +62,13 @@ func (a Actor) is(name string) bool { return a.Name == name || slices.Contains(a
 
 type Revision struct {
 	ID     string
+	Base   string   `json:",omitempty"`
 	Change string   `json:",omitempty"`
 	Paths  []string `json:",omitempty"`
 }
 
 func (r Revision) equal(o Revision) bool {
-	return r.ID == o.ID && r.Change == o.Change && slices.Equal(r.Paths, o.Paths)
+	return r.ID == o.ID && r.Base == o.Base && r.Change == o.Change && slices.Equal(r.Paths, o.Paths)
 }
 
 type Applied struct {
@@ -204,6 +205,9 @@ type Report struct {
 	Back    []Back `json:",omitempty"`
 	Limit   *Limit `json:",omitempty"`
 	Barred  bool   `json:"-"`
+
+	Now  *Revision `json:"-"`
+	Lost string    `json:"-"`
 }
 
 type Result struct {
@@ -343,7 +347,7 @@ func (f *folder) fold(e ledger.Event) error {
 				it.Began = at
 			}
 		case OpLapsed:
-			maps.DeleteFunc(it.Open, func(_ string, a Attempt) bool { return a.Worker == v.Worker })
+			maps.DeleteFunc(it.Open, func(of string, a Attempt) bool { return a.Worker == v.Worker && (v.Attempt == 0 || of == k) })
 		case OpSkipped:
 			it.judged(at)
 			it.Results[k] = Outcome{Verdict: Skipped, Rule: v.Rule, Revision: it.Revision, Version: it.Version, Seq: v.seq}

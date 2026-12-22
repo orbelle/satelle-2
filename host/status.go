@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,7 +26,8 @@ type Status struct {
 	Person  []Line
 	Queues  []Line
 	Load    []Load
-	Joined  *Joined `json:",omitempty"`
+	Intake  *engine.Intake `json:",omitempty"`
+	Joined  *Joined        `json:",omitempty"`
 }
 
 type Line struct {
@@ -37,6 +39,7 @@ type Line struct {
 	Do     string     `json:",omitempty"`
 	Since  *time.Time `json:",omitempty"`
 	Worker string     `json:",omitempty"`
+	Host   string     `json:",omitempty"`
 }
 
 type Load struct {
@@ -65,6 +68,14 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	source, _ := f.source()
+	var said offer
+	prime := true
+	if joined != nil {
+		f.role.know(joined.Hosts)
+		if f.role.many() {
+			said, prime = waits(joined.Hosts)
+		}
+	}
 	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
 		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Joined: joined}
 	titles := map[string]string{}
@@ -80,6 +91,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				s.open(it, it.Open[k])
 			}
 		}
+		s.Intake = applied.Intake(state, time.Now())
 		s.loads(applied.Sets[applied.Current].Groups, state)
 	})
 	for _, a := range due {
@@ -89,12 +101,38 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				continue
 			}
 		}
-		room, full := f.waits(ctx, a)
+		var room string
+		var full bool
+		switch {
+		case !prime:
+			room = "is due, and no host is prime now"
+		case f.role.many():
+			room = cmp.Or(said.Waits[a.Item], a.Reason)
+			full = a.Works() && slices.Contains(said.Places, a.Item)
+		default:
+			room, full = f.obstacle(ctx, a)
+		}
 		if full {
 			s.place(Line{Item: a.Item, Step: a.Step, What: room})
 			continue
 		}
 		s.due(a, parked[a.Item], stays[a.Item], room)
+	}
+	for _, lines := range [][]Line{s.Runs, s.Waits} {
+		for i, l := range lines {
+			id, away := f.away(l.Worker)
+			if !away {
+				id = f.role.this()
+			}
+			if id != 0 && l.Worker != "" {
+				lines[i].Host = f.role.name(id)
+			}
+		}
+	}
+	for i, l := range s.Waits {
+		if l.Since != nil && said.Waits[l.Item] != "" {
+			s.Waits[i].What += ", and nobody looks for it: " + said.Waits[l.Item]
+		}
 	}
 	for _, lines := range [][]Line{s.Runs, s.Places, s.Waits, s.Person, s.Queues} {
 		for i := range lines {
@@ -104,7 +142,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	return s, nil
 }
 
-func (f *Factory) waits(ctx context.Context, a engine.Action) (why string, full bool) {
+func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, full bool) {
 	if !a.Works() {
 		return "", false
 	}
@@ -148,6 +186,8 @@ func (s *Status) due(a engine.Action, parked, stays bool, room string) {
 	switch a.Kind {
 	case engine.KindOffer:
 		s.Person = append(s.Person, Line{Queue: a.Queue, What: a.Reason, Do: "start " + a.Queue})
+	case engine.KindEarly:
+		s.Queues = append(s.Queues, Line{Queue: a.Queue, What: a.Reason, Do: "start " + a.Queue})
 	case engine.KindTask:
 		s.Queues = append(s.Queues, Line{Queue: a.Queue, What: a.Reason})
 	case engine.KindCheck:
@@ -162,7 +202,7 @@ func (s *Status) due(a engine.Action, parked, stays bool, room string) {
 			s.Waits = append(s.Waits, line)
 		}
 	default:
-		if room != "" {
+		if room != "" && a.Kind != engine.KindPerson {
 			line.What = room
 		} else if !s.Serving {
 			line.What = "is due, and serve is not running"

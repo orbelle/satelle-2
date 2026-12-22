@@ -136,6 +136,21 @@ BEGIN
 	RETURN NEW;
 END $$;
 CREATE TRIGGER only_prime BEFORE INSERT ON cloud.events FOR EACH ROW EXECUTE FUNCTION cloud.only_prime();
+`}, {Lowest: 2, Rights: append([]string{"credentials.factory SELECT", "credentials.id SELECT", "credentials.machine SELECT", "credentials.signed SELECT",
+	"hosts INSERT", "hosts SELECT", "hosts UPDATE", "leases DELETE", "leases INSERT", "leases SELECT", "leases UPDATE",
+	"primes INSERT", "primes SELECT", "primes UPDATE"}, firstRights...), Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN offer jsonb NOT NULL DEFAULT 'null';
+CREATE TABLE cloud.leases (
+	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	event bigint NOT NULL,
+	turn integer NOT NULL,
+	host bigint NOT NULL REFERENCES cloud.credentials (id) ON DELETE CASCADE,
+	until timestamptz NOT NULL,
+	result text NOT NULL DEFAULT '',
+	UNIQUE (factory, event, turn)
+);
+CREATE INDEX ON cloud.leases (host);
 `}}
 
 type plain string

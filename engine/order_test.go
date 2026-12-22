@@ -101,16 +101,29 @@ func newOrder(t *testing.T, changes ...string) *world {
 	return w
 }
 
+func (w *world) takes(rule func(Action) (takes, full bool)) func(Action) (string, []string) {
+	return func(a Action) (worker string, behind []string) {
+		takes, full := rule(a)
+		if takes {
+			worker = w.loop.Worker
+		}
+		if full {
+			behind = []string{w.loop.Worker}
+		}
+		return worker, behind
+	}
+}
+
 func (w *world) bring(id string, places int) {
 	w.t.Helper()
 	w.create(id, Created{})
-	w.loop.Take = func(a Action) (bool, bool) {
+	w.loop.Take = w.takes(func(a Action) (bool, bool) {
 		if a.Item != id || places == 0 {
 			return false, false
 		}
 		places--
 		return true, false
-	}
+	})
 	w.settle()
 }
 
@@ -143,14 +156,14 @@ func (w *world) sixWait() {
 	for _, id := range []string{"new_1", "begun_1", "tsk_00000001"} {
 		w.write(id, "more.txt", "more\n")
 	}
-	w.loop.Take = func(Action) (bool, bool) { return false, false }
+	w.loop.Take = w.takes(func(Action) (bool, bool) { return false, false })
 	w.settle()
 }
 
 func (w *world) oneByOne() []string {
 	w.t.Helper()
 	before := len(w.starts())
-	w.loop.Take = w.onePlace
+	w.loop.Take = w.takes(w.onePlace)
 	w.settle()
 	return w.starts()[before:]
 }
@@ -195,11 +208,13 @@ func TestAC2ANewItemWaitsOnlyBehindWhatWaitsForAPlace(t *testing.T) {
 		full   bool
 		refuse bool
 		starts bool
+		on     string
 	}{
-		{"a place", command, 1, true, true, false},
-		{"something else", command, 1, false, true, true},
-		{"a person", `person = "owner"`, 1, false, false, true},
-		{"an answer from outside", `gates = ["outside"]`, 2, false, false, true},
+		{"a place", command, 1, true, true, false, ""},
+		{"a place, and the new one goes to another machine", command, 1, true, true, true, "host 2"},
+		{"something else", command, 1, false, true, true, ""},
+		{"a person", `person = "owner"`, 1, false, false, true, ""},
+		{"an answer from outside", `gates = ["outside"]`, 2, false, false, true, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -209,9 +224,18 @@ func TestAC2ANewItemWaitsOnlyBehindWhatWaitsForAPlace(t *testing.T) {
 			if it := w.item("begun_1"); it.Step != "build" {
 				t.Fatalf("it has not begun: %s", w.history("begun_1"))
 			}
-			w.loop.Take = w.onePlace
+			w.loop.Take = w.takes(w.onePlace)
 			if c.refuse {
-				w.loop.Take = func(a Action) (bool, bool) { return a.Item == "new_1", a.Item == "begun_1" && c.full }
+				w.loop.Take = w.takes(func(a Action) (bool, bool) { return a.Item == "new_1", a.Item == "begun_1" && c.full })
+			}
+			if take := w.loop.Take; c.on != "" {
+				w.loop.Take = func(a Action) (string, []string) {
+					worker, full := take(a)
+					if worker != "" {
+						worker = c.on
+					}
+					return worker, full
+				}
 			}
 			w.settle()
 			if got := slices.Contains(w.starts(), "new_1"); got != c.starts {
@@ -227,14 +251,14 @@ func TestAC2AnItemThatHoldsItsPlaceGoesOnWhileAnotherWaitsForOne(t *testing.T) {
 	w.bring("begun_1", 1)
 	w.create("new_1", Created{Tags: []string{"sized"}})
 	asked := map[string]int{}
-	w.loop.Take = func(a Action) (bool, bool) {
+	w.loop.Take = w.takes(func(a Action) (bool, bool) {
 		k := a.Item + a.Gate
 		asked[k]++
 		if a.Item == "begun_1" {
 			return false, asked[k] > 1
 		}
 		return a.Gate == "shape" || asked[k] > 1, false
-	}
+	})
 	w.settle()
 	if it := w.item("new_1"); it.Step != "build" {
 		t.Fatalf("it holds a place and does not go on\n%s", w.history("new_1"))
@@ -249,7 +273,7 @@ func TestAC2AnItemAtTheLimitOfItsAgentHoldsNothingUpAndGoesOnWaiting(t *testing.
 	w.settleTo("sto_1", KindAgent)
 	w.create("sto_2", Created{})
 	w.reports["plan-review"] = []Report{atLimit(w, 5*time.Hour)}
-	w.loop.Take = func(a Action) (bool, bool) { return a.Item != "sto_1", false }
+	w.loop.Take = w.takes(func(a Action) (bool, bool) { return a.Item != "sto_1", false })
 	w.settle()
 	waits := func(when string) {
 		t.Helper()
@@ -258,10 +282,10 @@ func TestAC2AnItemAtTheLimitOfItsAgentHoldsNothingUpAndGoesOnWaiting(t *testing.
 		}
 	}
 	waits("at the limit")
-	w.loop.Take = func(a Action) (bool, bool) { return a.Item != "sto_1", a.Item == "sto_1" }
+	w.loop.Take = w.takes(func(a Action) (bool, bool) { return a.Item != "sto_1", a.Item == "sto_1" })
 	w.settle()
 	waits("behind an item that waits for a place")
-	w.loop.Take = func(a Action) (bool, bool) { return a.Item == "sto_3", a.Item == "sto_2" }
+	w.loop.Take = w.takes(func(a Action) (bool, bool) { return a.Item == "sto_3", a.Item == "sto_2" })
 	w.create("sto_3", Created{})
 	w.settle()
 	waits("while another moves")
