@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -27,16 +28,43 @@ type Change struct {
 type served struct {
 	Program string
 	Version string
+	Service bool `json:",omitempty"`
 	*Change `json:",omitempty"`
 }
 
 type change struct {
 	served
+	watch *programWatch
 	file  string
-	start os.FileInfo
 	bad   os.FileInfo
 	fault error
 	said  string
+}
+
+type programWatch struct {
+	program string
+	start   os.FileInfo
+	mu      sync.Mutex
+	good    os.FileInfo
+	bad     os.FileInfo
+	fault   error
+}
+
+type lent struct {
+	watch *programWatch
+	ready func(bool) bool
+}
+
+func (l *lent) together(ready bool) bool {
+	if l == nil {
+		return ready
+	}
+	return l.ready(ready)
+}
+
+func watching(program string) (*programWatch, error) {
+	start, err := os.Stat(program)
+	return &programWatch{program: program, start: start}, err
 }
 
 type Replaced struct{ Program string }
@@ -44,11 +72,15 @@ type Replaced struct{ Program string }
 func (r Replaced) Error() string { return "serve goes on as the program that is now at " + r.Program }
 
 func (f *Factory) watched(program, version string) (*change, error) {
-	start, err := os.Stat(program)
-	if err != nil {
+	c := &change{served: served{Program: program, Version: version, Service: f.lent != nil}, file: f.runtime("serve.json")}
+	if f.lent != nil {
+		c.watch = f.lent.watch
+		return c, c.write()
+	}
+	var err error
+	if c.watch, err = watching(program); err != nil {
 		return nil, err
 	}
-	c := &change{served: served{Program: program, Version: version}, file: f.runtime("serve.json"), start: start}
 	return c, c.write()
 }
 
@@ -76,20 +108,40 @@ func unchanged(a, b os.FileInfo) bool {
 	return b != nil && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
-func (c *change) replaced(ctx context.Context) bool {
-	now, err := os.Stat(c.Program)
-	if err != nil || unchanged(now, c.start) || unchanged(now, c.bad) {
-		return false
+func (w *programWatch) next(ctx context.Context) (said string, bad os.FileInfo, fault error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	now, err := os.Stat(w.program)
+	if err != nil || unchanged(now, w.start) {
+		return "", nil, nil
 	}
-	said, err := versionOf(ctx, c.Program)
+	if unchanged(now, w.bad) {
+		return "", w.bad, w.fault
+	}
+	said, err = versionOf(ctx, w.program)
 	if ctx.Err() != nil {
-		return false
+		return "", nil, nil
 	}
-	c.said, c.fault = said, err
+	w.good = now
 	if err != nil {
-		c.bad = now
+		w.good, w.bad, w.fault = nil, now, err
 	}
-	return err == nil
+	return said, w.bad, err
+}
+
+func (w *programWatch) same() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	now, err := os.Stat(w.program)
+	return err == nil && unchanged(now, w.good)
+}
+
+func (c *change) replaced(ctx context.Context) bool {
+	said, bad, fault := c.watch.next(ctx)
+	if c.bad, c.fault = bad, fault; said != "" {
+		c.said = said
+	}
+	return said != ""
 }
 
 func versionOf(ctx context.Context, program string) (string, error) {
@@ -133,8 +185,13 @@ func (s *shift) step(ctx context.Context) error {
 		s.Change = &Change{Next: s.said, Since: time.Now()}
 		s.tell(fmt.Sprintf("%s is now %s: nothing new is started, and serve goes on as that program when what runs has ended", s.Program, s.Next))
 		s.note()
+	} else if !s.watch.same() && !s.replaced(ctx) {
+		if ctx.Err() == nil {
+			s.takeBack()
+		}
+		return nil
 	}
-	if (s.done != nil || s.f.share.holds()) && !s.late(ctx) {
+	if ended := s.done == nil && !s.f.share.holds(); !s.f.lent.together(ended || s.late(ctx)) {
 		return nil
 	}
 	if !s.replaced(ctx) {
@@ -183,6 +240,7 @@ func (s *shift) takeBack() {
 	s.unfit()
 	s.tell("serve does not go on as " + s.Next + ", and stays " + s.Version)
 	s.Change = nil
+	s.f.lent.together(false)
 	s.f.setEnds(false)
 	s.note()
 }

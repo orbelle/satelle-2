@@ -278,6 +278,7 @@ func (c call) join(f *host.Factory) error {
 	if len(j.Hosts) > 1 {
 		c.say("the factory has %d hosts: the prime hands the work out, and serve does some of it on each", len(j.Hosts))
 	}
+	c.give(f.Root)
 	return nil
 }
 
@@ -297,10 +298,10 @@ func (c call) serve(f *host.Factory) error {
 		return err
 	}
 	f.Version = Version
-	return f.Serve(c.ctx, version(), func(s string) {
-		fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), s)
-	})
+	return f.Serve(c.ctx, version(), logged)
 }
+
+func logged(s string) { fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), s) }
 
 func (c call) doctor(root string) error {
 	findings := host.Doctor(c.ctx, root, Version, Build == released)

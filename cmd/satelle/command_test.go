@@ -93,11 +93,12 @@ func TestTheProgramCarriesNoWorkflowSkillOrExample(t *testing.T) {
 func TestDoctorNamesEachFaultWithItsRepairAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	w.install()
 	before := w.snapshot()
 	var found []host.Finding
 	w.json(&found, "doctor")
 	for _, name := range []string{"git", "ledger", "applied", "satelle.toml", "agents.toml", "workflows", "repository child", "repository factory",
-		"agent coder in child", "agent planner in factory", "agent reviewer in child", "agent writer in factory"} {
+		"service", "agent coder in child", "agent planner in factory", "agent reviewer in child", "agent writer in factory"} {
 		if !slices.ContainsFunc(found, func(f host.Finding) bool { return f.What == name && f.Works }) {
 			t.Errorf("doctor does not say that %s works: %+v", name, found)
 		}
@@ -129,6 +130,11 @@ func TestDoctorFindsFaults(t *testing.T) {
 	w.ok("apply")
 	w.write(filepath.Join(w.stage, "bin/claude"), "#!/bin/sh\necho 'please sign in' >&2\nexit 1\n")
 	w.must(os.Chmod(filepath.Join(w.stage, "bin/claude"), 0o755))
+	for _, name := range []string{"systemctl", "loginctl", "launchctl", "defaults"} {
+		real, err := filepath.Abs("testdata/bin/" + name)
+		w.must(err)
+		w.must(os.Symlink(real, filepath.Join(w.stage, "bin", name)))
+	}
 	w.env = append(w.env, "PATH="+filepath.Join(w.stage, "bin")+":/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null")
 	w.git(w.child, "branch", "other")
 	out, _ = w.run("doctor")
@@ -158,6 +164,7 @@ func TestDoctorFindsFaults(t *testing.T) {
 func TestEveryListIsAlsoJSONAndUnknownCommandsAreRefused(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	w.install()
 	id := w.story("Part one", part("one", "2", "2"))
 	for _, args := range [][]string{{"story", "ls"}, {"story", "show", id}, {"status"}, {"log"}, {"log", id}, {"doctor"}} {
 		cmd := w.command(append(args, "--json")...)

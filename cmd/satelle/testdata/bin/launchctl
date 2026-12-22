@@ -1,0 +1,24 @@
+#!/bin/sh
+at=${STAGE:-$HOME}/system
+mkdir -p "$at"
+echo "launchctl $*" >> "$at/calls"
+domain=gui/$(id -u)
+case "$1 $2" in
+"print $domain/dev.satelle")
+	test -e "$at/loaded" || { echo "Could not find service" >&2; exit 113; }
+	printf '%s = {\n\tstate = running\n}\n' "$2"
+	test ! -e "$at/leaving" || rm "$at/leaving" "$at/loaded" ;;
+"print-disabled $domain")
+	printf 'disabled services = {\n\t"dev.other" => disabled\n'
+	test ! -e "$at/disabled" || printf '\t"dev.satelle" => disabled\n'
+	echo '}' ;;
+"enable $domain/dev.satelle") rm -f "$at/disabled" ;;
+"bootstrap $domain")
+	test ! -e "$at/loaded" || { echo "Bootstrap failed: 37: Operation already in progress" >&2; exit 37; }
+	test -e "$3" || { echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; }
+	touch "$at/loaded" ;;
+"bootout $domain/dev.satelle")
+	touch "$at/leaving"
+	exit 36 ;;
+*) echo "Unrecognized subcommand: $*" >&2; exit 64 ;;
+esac

@@ -115,6 +115,10 @@ func (s *shift) run(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+			if s.Change != nil && !s.f.lent.together(true) {
+				wait(ctx, every)
+				continue
+			}
 			if s.Change != nil && s.replaced(ctx) {
 				return s.goesOn()
 			}

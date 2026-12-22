@@ -48,6 +48,12 @@ const usage = `satelle COMMAND
   hand-back                         be prime only when no other host can be, until join is run again
   serve                             do the work, until it is stopped; of the hosts of one factory
                                     the prime hands the work out, and every host does some
+  service install                   make satelle a service of your user, which works for every factory given to it,
+                                    also when the machine has started again; run again, it mends what is not right
+  service remove                    take the service away, and leave the factories as they are
+  service add [DIR]                 give the service the factory of DIR; join does that too
+  service drop [DIR]                take that factory from the service
+  service run                       be the service; systemd or launchd runs this
   status                            what runs, what waits, what needs a person
   log [ID]                          the ledger
   doctor                            check everything, and change nothing
@@ -111,7 +117,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	name := args[0]
 	args = args[1:]
-	if (name == "story" || name == "key") && len(args) != 0 {
+	if (name == "story" || name == "key" || name == "service") && len(args) != 0 {
 		name += " " + args[0]
 		args = args[1:]
 	}
@@ -149,6 +155,16 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return c.keyList(here)
 	case "key revoke":
 		return c.keyRevoke(here)
+	case "service install":
+		return c.serviceInstall(here)
+	case "service remove":
+		return c.serviceRemove(here)
+	case "service add":
+		return c.serviceAdd(here)
+	case "service drop":
+		return c.serviceDrop(here)
+	case "service run":
+		return c.serviceRun(here)
 	}
 	do, ok := commands[name]
 	if !ok || len(args) < do.least || do.most >= 0 && len(args) > do.most {
