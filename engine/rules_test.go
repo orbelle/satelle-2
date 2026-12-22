@@ -271,7 +271,7 @@ func TestOnlySatelleCarriesOutWhatIsDue(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, loaded(t, factoryDir))
 	seen := map[Kind]bool{}
-	w.loop.Take = func(Action) string { return "" }
+	w.loop.Take = w.takes(func(Action) (bool, bool) { return false, false })
 	w.create("sto_1", Created{})
 	w.settle()
 	for range 40 {
@@ -426,7 +426,7 @@ func TestTwoLoopsOnOneLedgerDoAllTheWorkOnce(t *testing.T) {
 	w.store.races = 7
 	loops := []*Loop{w.loop, w.another("host-2")}
 	for _, l := range loops {
-		l.Take = func(Action) string {
+		l.Take = func(Action) (string, []string) {
 			busy := 0
 			_, state := w.fold()
 			for _, it := range state.Items {
@@ -435,9 +435,9 @@ func TestTwoLoopsOnOneLedgerDoAllTheWorkOnce(t *testing.T) {
 				}
 			}
 			if busy < 2 {
-				return l.Worker
+				return l.Worker, nil
 			}
-			return ""
+			return "", []string{l.Worker}
 		}
 	}
 

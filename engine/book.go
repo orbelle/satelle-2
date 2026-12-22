@@ -256,7 +256,7 @@ func (b *Book) Reword(id string, c Created, by Actor) error {
 
 func (v view) rehome(c Created) (entry, error) {
 	it := v.it
-	if c.Repository == "" || it.Queue != "" || it.Step != v.flow.Start || it.Last.Step != "" {
+	if c.Repository == "" || it.Queue != "" || v.left() {
 		return entry{}, refuse("%s is for repository %q and cannot be moved to repository %q: only a story still at its first step is given another", it.ID, it.Repository, c.Repository)
 	}
 	set := v.applied.set(v.applied.Current)
