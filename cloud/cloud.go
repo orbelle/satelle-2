@@ -73,6 +73,44 @@ type Host struct {
 
 func (h Host) Worker() string { return fmt.Sprintf("host %d", h.ID) }
 
+type Load struct {
+	At       time.Time `json:"at"`
+	Measures []Measure `json:"measures"`
+	Number   int       `json:"number"`
+	Most     int       `json:"most"`
+	Why      string    `json:"why"`
+}
+
+type Measure struct {
+	Name  string  `json:"name"`
+	Value float64 `json:"value"`
+	Fault string  `json:"fault,omitempty"`
+}
+
+func (h Host) Load() *Load {
+	var offer struct{ Load *Load }
+	if !h.Serves || json.Unmarshal(h.Offer, &offer) != nil {
+		return nil
+	}
+	return offer.Load
+}
+
+func (l Load) Takes() string {
+	return fmt.Sprintf("takes %d of %d items at once: %s", l.Number, l.Most, l.Why)
+}
+
+func (l Load) Measured() string {
+	var said []string
+	for _, m := range l.Measures {
+		if m.Fault != "" {
+			said = append(said, m.Name+" cannot be read")
+		} else {
+			said = append(said, fmt.Sprintf("%s %v%%", m.Name, m.Value))
+		}
+	}
+	return strings.Join(said, ", ")
+}
+
 func PageOf(factory string) string { return "/f/" + url.PathEscape(factory) + "/" }
 
 func (h Host) Name() string { return fmt.Sprintf("%s (host %d)", h.Machine, h.ID) }

@@ -2,6 +2,7 @@ package pages_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -610,6 +611,20 @@ func TestTheOverviewShowsEachHostAC6(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("AC6: the page does not show %s:\n%s", want, body)
 		}
+	}
+}
+
+func TestTheOverviewShowsTheLoadOfEachHostAndWhy(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	offer := json.RawMessage(`{"items":3,"load":{"measures":[{"name":"cpu use","value":93.5},{"name":"io pressure","fault":"no such file"}],"number":3,"most":4,"why":"cpu use is 93.5% and the most is 80%"}}`)
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Serves: true, Offer: offer}, {ID: 7, Machine: "attic", Serves: true, Offer: json.RawMessage(`{"items":3}`)}, {ID: 9, Machine: "shed", Offer: offer}}
+	body := w.get("/f/fac_1/").Body.String()
+	if want := `<td data-label="Load">takes 3 of 4 items at once: cpu use is 93.5% and the most is 80% <small>cpu use 93.5%, io pressure cannot be read</small></td>`; strings.Count(body, want) != 1 {
+		t.Errorf("the page does not show %s once:\n%s", want, body)
+	}
+	if n := strings.Count(body, `<td data-label="Load">not reported</td>`); n != 2 {
+		t.Errorf("%d hosts have not reported, and not 2:\n%s", n, body)
 	}
 }
 

@@ -71,6 +71,7 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 		return err
 	}
 	defer held.Close()
+	os.Remove(f.runtime(loadFile))
 	for _, file := range f.runningFiles() {
 		if g := end(file); g != 0 {
 			tell(fmt.Sprintf("process group %d may be left from an earlier serve, and it was not ended: when it began is not known", g))
@@ -123,6 +124,11 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 		})
 	}
 	often(tidied, func() { f.tidy(tidying, tell) })
+	often(looking, func() {
+		if err := f.measure(tidying, time.Now()); err != nil && tidying.Err() == nil {
+			tell("the load of this machine is not known: " + err.Error())
+		}
+	})
 	often(looking, func() {
 		if f.role.many() {
 			if err := f.learn(tidying); err != nil && tidying.Err() == nil {
@@ -178,7 +184,7 @@ func (f *Factory) room(ctx context.Context, a engine.Action) string {
 	if err != nil {
 		return err.Error()
 	}
-	if why := f.crowded(ctx, a, busy, "this machine", c.Machine.Items); why != "" {
+	if why := f.crowded(ctx, a, busy, "this machine", f.number(c)); why != "" {
 		return why
 	}
 	if _, ok := busy[a.Item]; ok {
@@ -193,6 +199,9 @@ func (f *Factory) room(ctx context.Context, a engine.Action) string {
 }
 
 func (f *Factory) crowded(ctx context.Context, a engine.Action, busy map[string][]engine.Action, who string, items int) string {
+	if why := f.filled(a, busy, who); why != "" {
+		return why
+	}
 	if a.Agent != "" {
 		source, _ := f.source()
 		agents, err := f.agentsAt(ctx, source)
@@ -215,4 +224,25 @@ func (f *Factory) crowded(ctx context.Context, a engine.Action, busy map[string]
 		return fmt.Sprintf("%s works on %d of %d items", who, len(busy), items)
 	}
 	return ""
+}
+
+func (f *Factory) filled(a engine.Action, busy map[string][]engine.Action, who string) (why string) {
+	f.Book.View(func(applied engine.Applied, _ engine.State) {
+		for _, g := range applied.Sets[applied.Current].Groups {
+			if g.AtOnce == 0 || !slices.Contains(g.Steps, a.Step) {
+				continue
+			}
+			others := 0
+			for id, open := range busy {
+				if id != a.Item && slices.ContainsFunc(open, func(o engine.Action) bool { return slices.Contains(g.Steps, o.Step) }) {
+					others++
+				}
+			}
+			if others >= g.AtOnce {
+				why = fmt.Sprintf("group %s has %d of %d items on %s", g.Name, others, g.AtOnce, who)
+				return
+			}
+		}
+	})
+	return why
 }

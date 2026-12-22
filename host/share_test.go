@@ -458,3 +458,43 @@ func TestAC3AC6AnAnswerThatNobodyWaitsForIsDroppedWhileItsGateIsOpen(t *testing.
 	write(t, filepath.Join(fl.stage, "answer"), "")
 	a.until("the story ends", func() bool { return a.ended("sto_1") })
 }
+
+func TestThePrimeGivesAnItemToTheMachineWithTheMostRoom(t *testing.T) {
+	w := newSmall(t)
+	w.edit("satelle.toml", "items = 2", "items = 3")
+	git(t, w.Root, "commit", "--quiet", "-am", "Three items")
+	w.apply()
+	has := []string{repositoryOf("child"), remoteOf("child")}
+	w.able.items = 3
+	for _, need := range has {
+		w.able.found[need] = finding{}
+	}
+	numbers := func(two, three int) {
+		hosts := []cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}}
+		for i, n := range []int{two, three} {
+			text, err := json.Marshal(offer{Items: n, Has: has})
+			must(t, err)
+			hosts = append(hosts, cloud.Host{ID: int64(i + 2), Machine: "attic", Serves: true, Offer: text})
+		}
+		w.role.know(hosts)
+	}
+	goes := func(id, want string) {
+		t.Helper()
+		if who, why := w.assign(t.Context(), engine.Action{Item: id, Step: "first"}); who != want {
+			t.Errorf("%s goes to %q and not to %s: %s", id, who, want, why)
+		}
+	}
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+	}
+	numbers(4, 5)
+	goes("sto_1", "host 3")
+	w.begin("sto_1", "host 3")
+	w.begin("sto_2", "host 3")
+	goes("sto_3", "host 2")
+	numbers(3, 5)
+	goes("sto_3", "host 1")
+	numbers(9, 5)
+	goes("sto_3", "host 2")
+	goes("sto_1", "host 3")
+}

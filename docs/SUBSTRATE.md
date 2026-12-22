@@ -21,11 +21,41 @@ chooses.
 | `machine.pressure.cpu` | No new item is taken while the CPU pressure of the machine, `avg10` in percent, is above this. |
 | `machine.pressure.memory` | The same for memory. |
 | `machine.pressure.io` | The same for input and output. |
+| `machine.load.cpu` | The most CPU use of the machine, in percent. See "How many items a machine takes". |
+| `machine.load.memory` | The least free memory, in percent. |
+| `machine.load.pressure.cpu` | The most CPU pressure, `avg10` in percent. |
+| `machine.load.pressure.memory` | The same for memory. |
+| `machine.load.pressure.io` | The same for input and output. |
+| `machine.load.down` | How long a measure stays past its limit before the machine takes one item less. |
+| `machine.load.up` | How long all stay within their limits before it takes one item more. |
 | `repositories.NAME.path` | Where the repository is, from the root of the factory. |
 | `repositories.NAME.branch` | The branch its stories start from. |
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |
 | `people.NAME` | The roles of the person with that user name on the machine. |
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
+
+### How many items a machine takes
+
+Without the table `machine.load` a machine takes `machine.items`. With it, the number moves by one at a time between
+1 and `machine.items`, where it starts. The table needs `down`, `up` and at least one limit, from 0 to 100; a limit
+that is 0 or left out does not count. It does not go together with `machine.pressure`, which can refuse even the first item.
+
+`serve` measures every 15 seconds, and the number changes only then. A measure that has a limit and cannot be read
+counts as past it. When the number falls soon after it rose, the wait for the next rise is doubled, up to 8 times `up`; a rise that
+holds for its whole wait sets it back to `up`. Work that runs is not stopped when the number falls, and one item can
+always run. `satelle status` and the page of the factory show the measures, the number and why.
+
+```toml
+[machine]
+items = 4
+
+[machine.load]
+cpu = 85
+memory = 10
+pressure = { cpu = 40, io = 20 }
+down = "1m"
+up = "3m"
+```
 
 ## agents.toml
 
@@ -144,6 +174,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `groups.steps` | Its steps. |
 | `groups.busy` | The number of items from which it is shown as busy. |
 | `groups.over` | The number of items from which it is shown as over. |
+| `groups.at_once` | How many items one machine works on at these steps at once. Without it there is no limit but the machine's. |
 
 ### How many stories may wait
 

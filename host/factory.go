@@ -35,6 +35,15 @@ type Config struct {
 type Machine struct {
 	Items    int
 	Pressure Pressure
+	Load     *Limits
+}
+
+type Limits struct {
+	CPU      float64
+	Memory   float64
+	Pressure Pressure
+	Down     engine.Duration
+	Up       engine.Duration
 }
 
 type Pressure struct {
@@ -85,6 +94,7 @@ type Factory struct {
 
 	share    share
 	able     able
+	gauge    gauge
 	runners  map[engine.Kind]engine.Runner
 	waits    sync.Map
 	gaveBack sync.Map
@@ -249,6 +259,14 @@ func configIn(dir string) (Config, error) {
 		return c, fmt.Errorf("%s: name is missing", configFile)
 	case c.Machine.Items < 1:
 		return c, fmt.Errorf("%s: machine.items is missing: how many items this machine works on at once", configFile)
+	}
+	if l := c.Machine.Load; l != nil {
+		if c.Machine.Pressure != (Pressure{}) {
+			return c, fmt.Errorf("%s: machine.load and machine.pressure do not go together: write the limits as machine.load.pressure", configFile)
+		}
+		if fault := l.fault(); fault != "" {
+			return c, fmt.Errorf("%s: machine.load: %s", configFile, fault)
+		}
 	}
 	for name, r := range c.Repositories {
 		if r.Path == "" || r.Branch == "" {

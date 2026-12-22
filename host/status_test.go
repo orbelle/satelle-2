@@ -3,6 +3,7 @@ package host
 import (
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestOnlyACommitThatChangesTheSubstrateAndIsAheadIsNewerAC1(t *testing.T) {
@@ -34,4 +35,32 @@ func TestOnlyACommitThatChangesTheSubstrateAndIsAheadIsNewerAC1(t *testing.T) {
 	newer("applied again", "")
 	git(t, w.Root, "checkout", "--quiet", "HEAD~1")
 	newer("a checkout that is behind", "")
+}
+
+func TestStatusReadsTheLoadThatServeLeft(t *testing.T) {
+	w := newTrial(t)
+	proc(t)
+	w.apply()
+	held, err := w.lock()
+	must(t, err)
+	for i := range 2 {
+		stat(t, 40*i, 60*i)
+		must(t, w.measure(t.Context(), time.Now().Add(time.Duration(i)*measuring)))
+	}
+	look := func() Status {
+		t.Helper()
+		f, err := Look(w.Root, t.TempDir())
+		must(t, err)
+		defer f.Close()
+		s, err := f.Status(t.Context())
+		must(t, err)
+		return s
+	}
+	if m := look().Machine; m == nil || m.Number != 2 || m.Most != 2 || m.Measures[0].Value != 40 {
+		t.Errorf("another process reads %+v", m)
+	}
+	must(t, held.Close())
+	if m := look().Machine; m != nil {
+		t.Errorf("serve is stopped, and status shows %+v", m)
+	}
 }

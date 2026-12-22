@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -379,10 +380,18 @@ type offer struct {
 	Has   []string          `json:"has,omitempty"`
 	Lacks map[string]string `json:"lacks,omitempty"`
 	Waits map[string]string `json:"waits,omitempty"`
+	Load  *cloud.Load       `json:"load,omitempty"`
 }
 
 func offered(h cloud.Host) (o offer, ok bool) {
 	return o, json.Unmarshal(h.Offer, &o) == nil && o.Items != 0
+}
+
+func (f *Factory) offerOf(h cloud.Host) (offer, bool) {
+	if h.This {
+		return f.able.offer(), true
+	}
+	return offered(h)
 }
 
 func waits(hosts []cloud.Host) (found map[string]string, prime bool) {
@@ -417,12 +426,13 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string)
 			whys = append(whys, h.Name()+": "+why)
 			continue
 		}
-		rank := 1 - 2*len(held[h.Worker()])
+		o, _ := f.offerOf(h)
+		rank := 2 * (o.Items - len(held[h.Worker()]))
 		if h.This {
 			rank++
 		}
 		if len(held[h.Worker()][a.Item]) != 0 || check && h.This {
-			rank = 3
+			rank = math.MaxInt
 		}
 		if who == "" || rank > most {
 			who, most = h.Worker(), rank
@@ -435,10 +445,10 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string)
 }
 
 func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) string {
-	o, ok := f.able.offer(), true
+	o, ok := f.offerOf(h)
 	var needs []string
 	if !h.This {
-		if o, ok = offered(h); !h.Serves {
+		if !h.Serves {
 			return cmp.Or(o.Full, "its serve does not run")
 		}
 		if !ok {

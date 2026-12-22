@@ -100,8 +100,9 @@ func (f *Factory) learn(ctx context.Context) error {
 			f.able.learn(need, good, bad, do)
 		}
 	}
+	number := f.number(c)
 	f.able.mu.Lock()
-	f.able.items, f.able.full = c.Machine.Items, full
+	f.able.items, f.able.full = number, full
 	f.able.mu.Unlock()
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r := c.Repositories[name]
@@ -161,7 +162,7 @@ func (f *Factory) tries(ctx context.Context, a Agent, dir string, c Config) erro
 
 func (f *Factory) offer() json.RawMessage {
 	o := f.able.offer()
-	if o.Items == 0 {
+	if o.Load = f.loaded(); o.Items == 0 && o.Load == nil {
 		return nil
 	}
 	o.Waits = map[string]string{}
