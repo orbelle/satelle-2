@@ -161,7 +161,7 @@ func newYard(t *testing.T, grokSum string) (y *yard) {
 		t.Fatal(err)
 	}
 	backend := &cgi.Handler{Path: filepath.Join(strings.TrimSpace(string(at)), "git-http-backend"), Env: []string{"GIT_PROJECT_ROOT=" + repositories, "GIT_HTTP_EXPORT_ALL=1"}}
-	gits := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	gits := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, word, _ := r.BasicAuth(); word != gitToken {
 			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
 			w.WriteHeader(http.StatusUnauthorized)
@@ -281,7 +281,7 @@ func (y *yard) connect(addresses ...string) {
 func (y *yard) begin(named ...string) *container {
 	t := y.t
 	t.Helper()
-	run := dockerCommand("run", "--detach", "--network", "container:"+y.relay, "--volume", y.ca+":/ca.pem:ro", "--env", "SSL_CERT_FILE=/ca.pem",
+	run := dockerCommand("run", "--detach", "--network", "container:"+y.relay, "--volume", y.ca+":/ca.pem:ro", "--env", "SSL_CERT_FILE=/ca.pem", "--env", "GIT_SSL_CAINFO=/ca.pem",
 		"--env", "SATELLE_SERVER", "--env", "SATELLE_FACTORY_URL", "--env", "SATELLE_AGENT_SIGNIN_KEY", "--env", "SATELLE_GIT_TOKEN", "--env", "CODER_KEY", "--env", "READER_KEY", y.image)
 	run.Env = append(append(run.Env, "SATELLE_SERVER="+y.server, "SATELLE_FACTORY_URL="+y.from, "SATELLE_AGENT_SIGNIN_KEY="+y.key, "SATELLE_GIT_TOKEN="+gitToken,
 		"CODER_KEY="+coderKey, "READER_KEY="+readerKey), named...)
@@ -591,6 +591,45 @@ func TestAC6AC7TheWorkOfAKilledContainerEndsOnTheOther(t *testing.T) {
 	for _, id := range ids {
 		if !strings.Contains(git(t, y.bare, "log", "--all", "--name-only", "--format="), "made-"+id) {
 			t.Errorf("AC6: the work of %s is not at the remote", id)
+		}
+	}
+}
+
+func TestAC5TheGitTokenGoesOnlyToTheHostOfTheFactoryOverHttps(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "satelle-worker.Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := regexp.MustCompile(`git config --system (credential\.helper '.*')`).FindStringSubmatch(string(raw))
+	if set == nil {
+		t.Fatal("AC5: the image sets no credential helper")
+	}
+	config := filepath.Join(t.TempDir(), "gitconfig")
+	if out, err := fixtureCommand(t, "sh", "-c", `git config --file "$0" `+set[1], config).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, c := range []struct {
+		factory, protocol, host string
+		given                   bool
+	}{
+		{"https://git.example.com/team/factory.git", "https", "git.example.com", true},
+		{"https://git.example.com:8443/factory.git", "https", "git.example.com:8443", true},
+		{"https://git.example.com/team/factory.git", "http", "git.example.com", false},
+		{"https://git.example.com/team/factory.git", "https", "git.example.com:8443", false},
+		{"https://git.example.com/team/factory.git", "https", "git.example", false},
+		{"https://git.example.com/team/factory.git", "https", "other.example.com", false},
+		{"https://git.example.com/team/factory.git", "https", "*", false},
+		{"http://git.example.com/team/factory.git", "http", "git.example.com", false},
+	} {
+		ask := fixtureCommand(t, "git", "credential", "fill")
+		ask.Dir = t.TempDir()
+		ask.Env = append(ask.Env, "GIT_CONFIG_GLOBAL="+config, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
+			"SATELLE_FACTORY_URL="+c.factory, "SATELLE_GIT_TOKEN=the-token")
+		ask.Stdin = strings.NewReader("protocol=" + c.protocol + "\nhost=" + c.host + "\n\n")
+		out, err := ask.CombinedOutput()
+		if given := strings.Contains(string(out), "password=the-token\n"); given != c.given || given != (err == nil) {
+			t.Errorf("AC5: for the factory %s, %s://%s is given the token: %t (%v)\n%s", c.factory, c.protocol, c.host, given, err, out)
 		}
 	}
 }

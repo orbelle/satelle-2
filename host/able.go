@@ -52,6 +52,7 @@ type able struct {
 	unread string
 	whole  bool
 	hub    string
+	noting sync.Mutex
 	kept   string
 }
 
@@ -88,11 +89,14 @@ func (f *Factory) unchecked() bool {
 }
 
 func (f *Factory) noteLacks() error {
+	f.able.noting.Lock()
+	defer f.able.noting.Unlock()
 	lacks := f.able.offer(nil).Lacks
 	f.able.mu.Lock()
-	defer f.able.mu.Unlock()
-	if f.able.hub != "" {
-		lacks[theHub] = f.able.hub
+	hub := f.able.hub
+	f.able.mu.Unlock()
+	if hub != "" {
+		lacks[theHub] = hub
 	}
 	text, err := json.Marshal(lacks)
 	if err != nil || string(text) == f.able.kept {

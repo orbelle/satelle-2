@@ -414,11 +414,14 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 
 func (f *Factory) safe(ctx context.Context, a engine.Action, r engine.Report, began time.Time) engine.Report {
 	p, err := f.place(ctx, a.Item)
-	if err != nil || !p.hasCommits() {
+	if err == nil && !p.hasCommits() {
 		return r
 	}
-	made := parcel{}
-	now, err := f.Revision(ctx, a.Item)
+	var now engine.Revision
+	if err == nil {
+		now, err = f.Revision(ctx, a.Item)
+	}
+	var made parcel
 	if err != nil {
 		made = stays(err)
 	} else {
@@ -438,7 +441,7 @@ func (f *Factory) safe(ctx context.Context, a engine.Action, r engine.Report, be
 		f.able.forget(remoteOf(name))
 	}
 	f.gaveBack.Store(refusal{a.Item, a.Step, a.Worker}, back{time.Now().Add(unwelcome), made.Lost})
-	if a.Revision.ID != "" {
+	if a.Revision.ID != "" && p.hasCommits() {
 		if err := f.returns(ctx, p, a.Revision.ID); err != nil {
 			f.tell(fmt.Sprintf("the worktree of %s is not reset to %s: %v", a.Item, a.Revision.ID, err))
 		}

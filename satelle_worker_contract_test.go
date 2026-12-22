@@ -36,7 +36,7 @@ func TestAC1TheWorkerImageHoldsOnlyTheReleaseGitAndWhatTheStartNeeds(t *testing.
 	if want := []string{"ca-certificates", "git", "procps", "tini", "xz-utils"}; !slices.Equal(packages, want) {
 		t.Errorf("AC1: the image installs %v and not %v", packages, want)
 	}
-	for word, most := range map[string]int{"FROM ": 1, "COPY ": 1, "RUN ": 1, "ADD ": 0, "VOLUME": 0, "curl": 0, "wget": 0, "http": 0} {
+	for word, most := range map[string]int{"FROM ": 1, "COPY ": 1, "RUN ": 1, "ADD ": 0, "VOLUME": 0, "curl": 0, "wget": 0, "http://": 0, "https://": 1} {
 		if n := strings.Count(file, word); n != most {
 			t.Errorf("AC1: the image has %q %d times and not %d", word, n, most)
 		}

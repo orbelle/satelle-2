@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -237,14 +238,15 @@ func TestAC4TheFolderOfEachSessionIsTrustedBeforeItStarts(t *testing.T) {
 	bin, seen := t.TempDir(), filepath.Join(t.TempDir(), "seen")
 	real, err := filepath.Abs(stage + "/bin")
 	must(t, err)
-	for program, file := range map[string]string{"claude": ".claude.json", "grok": ".grok/trusted_folders.toml"} {
+	for program, file := range map[string]string{"claude": ".claude.json", "grok": ".grok/trusted_folders.toml", "agy": agy.trust.file} {
 		write(t, filepath.Join(bin, program), fmt.Sprintf("#!/bin/sh\nsaid=untrusted\ngrep -qF -e \"\\\"$PWD\\\"\" -e \"'$PWD'\" \"$HOME/%s\" && said=trusted\necho \"%s $said $PWD\" >> %s\nexec %s/%s \"$@\"\n", file, program, seen, real, program))
 		must(t, os.Chmod(filepath.Join(bin, program), 0o755))
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	reader := strings.NewReplacer("coder", "reader", "claude", "grok", "one", "two").Replace(coder)
-	m := s.lone(agentWork("workflows/small.toml", strings.Replace(works, "pass = \"last\"", "gates = [\"seen\"]\npass = \"last\"", 1),
-		"workflows/rules.toml", "[gates.seen]\nreview = \"do\"\nagents = [\"reader\"]\n[[workflows.rule]]\nworkflow = \"small\"\n", agentsFile, coder+reader), begun{})
+	judge := strings.NewReplacer("coder", "judge", "claude", "agy", "one", "three").Replace(coder)
+	m := s.lone(agentWork("workflows/small.toml", strings.Replace(works, "pass = \"last\"", "gates = [\"seen\", \"judged\"]\npass = \"last\"", 1),
+		"workflows/rules.toml", "[gates.seen]\nreview = \"do\"\nagents = [\"reader\"]\n[gates.judged]\nreview = \"do\"\nagents = [\"judge\"]\n[[workflows.rule]]\nworkflow = \"small\"\n", agentsFile, coder+reader+judge), begun{})
 	m.remote("")
 	m.serve()
 	m.raise("sto_1")
@@ -253,9 +255,31 @@ func TestAC4TheFolderOfEachSessionIsTrustedBeforeItStarts(t *testing.T) {
 	if strings.Contains(said, "untrusted") {
 		t.Errorf("AC4: a session started in a folder that is not trusted:\n%s", said)
 	}
-	for _, program := range []string{"claude", "grok"} {
+	for _, program := range []string{"claude", "grok", "agy"} {
 		if !strings.Contains(said, program+" trusted "+m.Root+"\n") || strings.Count(said, program+" trusted ") < 2 {
 			t.Errorf("AC4: %s was not seen in the factory and in the folder of the story:\n%s", program, said)
+		}
+	}
+}
+
+func TestAC4WhatAMachineLacksIsNeverWrittenOverByAnOlderAnswer(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.able.found = map[string]finding{}
+	for round := range 3000 {
+		clear(w.able.found)
+		var both sync.WaitGroup
+		for _, side := range []string{"one", "two"} {
+			both.Go(func() {
+				w.able.learn(fmt.Sprintf("%s %d", side, round), 0, 0, func() error { return errors.New("gone") })
+				if err := w.noteLacks(); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		both.Wait()
+		if got := w.lacks(); len(got) != 2 {
+			t.Fatalf("AC4: after round %d the file names only %+v", round, got)
 		}
 	}
 }
@@ -390,5 +414,21 @@ func TestAC6AResultWhoseCommitCannotBePushedDoesNotCount(t *testing.T) {
 	git(t, p.dir, "reset", "--quiet", "--hard", made)
 	if r = w.safe(t.Context(), a, done, time.Now()); r.Verdict != engine.Passed || r.Now == nil || r.Now.ID != made || !strings.Contains(git(t, bare, "show-ref"), made) {
 		t.Errorf("AC6: %+v", r)
+	}
+}
+
+func TestAC6AResultWhoseRepositoryIsNotKnownDoesNotCount(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.apply()
+	w.starts(begun{})
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "away", Workflow: "small"}, ann))
+	a := engine.Action{Item: "sto_1", Step: "first", Worker: "host 1", Revision: engine.Revision{ID: "abc"}}
+	r := w.safe(t.Context(), a, engine.Report{Verdict: engine.Passed}, time.Now())
+	if r.Verdict != engine.Cannot || !strings.Contains(r.Lost, "targets repository away") || r.Now != nil {
+		t.Errorf("AC6: a result that nobody could push counts: %+v", r)
+	}
+	if _, kept := w.gaveBack.Load(refusal{"sto_1", "first", "host 1"}); !kept {
+		t.Error("AC6: the step is given to the same machine at once")
 	}
 }

@@ -5,7 +5,7 @@ RUN apt-get update \
 	&& useradd --uid 10001 --user-group --create-home --shell /bin/bash satelle \
 	&& git config --system user.name Satelle \
 	&& git config --system user.email satelle@localhost \
-	&& git config --system credential.helper '!f() { test "$1" = get && test -n "$SATELLE_GIT_TOKEN" && printf "username=x-access-token\npassword=%s\n" "$SATELLE_GIT_TOKEN"; }; f'
+	&& git config --system credential.helper '!f() { test "$1" = get && test -n "$SATELLE_GIT_TOKEN" || return 0; protocol= host=; while IFS== read -r name value; do case "$name" in protocol) protocol=$value;; host) host=$value;; esac; done; case "$protocol $SATELLE_FACTORY_URL" in "https https://$host/"*) printf "username=x-access-token\npassword=%s\n" "$SATELLE_GIT_TOKEN";; esac; }; f'
 ARG COMMIT=""
 ARG VERSION=""
 LABEL org.opencontainers.image.revision="$COMMIT" org.opencontainers.image.version="$VERSION"

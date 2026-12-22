@@ -94,7 +94,7 @@ docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.examp
 | `SATELLE_SERVER` | The address of the server. |
 | `SATELLE_FACTORY_URL` | The git address of the factory. It holds no sign-in. |
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. |
-| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. When it ends, start the container again with a new one. |
+| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. Git gives it only to the host of `SATELLE_FACTORY_URL`, and never over plain http. When it ends, start the container again with a new one. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. |
 
 - It signs in, clones the factory, joins and hands the role of prime back. Until
