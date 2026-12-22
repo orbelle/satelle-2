@@ -103,6 +103,7 @@ type Factory struct {
 	ends     atomic.Bool
 	share    share
 	able     able
+	supplied supplied
 	program  program
 	gauge    gauge
 	runners  map[engine.Kind]engine.Runner

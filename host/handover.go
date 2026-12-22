@@ -411,7 +411,6 @@ type handover struct {
 	Items     int                    `json:",omitempty"`
 	Full      string                 `json:",omitempty"`
 	Unread    string                 `json:",omitempty"`
-	Behind    bool                   `json:",omitempty"`
 	Found     map[string]keptFinding `json:",omitempty"`
 	Concealed []int                  `json:",omitempty"`
 }
@@ -451,7 +450,7 @@ func (f *Factory) fill(r *handover, l *loans) error {
 		}
 	}
 	f.able.mu.Lock()
-	r.Items, r.Full, r.Unread, r.Behind, r.Found = f.able.items, f.able.full, f.able.unread, f.able.behind, map[string]keptFinding{}
+	r.Items, r.Full, r.Unread, r.Found = f.able.items, f.able.full, f.able.unread, map[string]keptFinding{}
 	for need, found := range f.able.found {
 		r.Found[need] = keptFinding{found.until, found.fault}
 	}
@@ -597,7 +596,7 @@ func (f *Factory) takeKnown(r *handover, tell func(string)) {
 	}
 	f.able.mu.Lock()
 	defer f.able.mu.Unlock()
-	f.able.items, f.able.full, f.able.unread, f.able.behind = r.Items, r.Full, r.Unread, r.Behind
+	f.able.items, f.able.full, f.able.unread = r.Items, r.Full, r.Unread
 	for need, found := range r.Found {
 		f.able.found[need] = finding{found.Until, found.Fault}
 	}

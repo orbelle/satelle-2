@@ -610,11 +610,11 @@ func TestAC6TheOfferStillReadsAsTheReleaseBeforeReadsIt(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	w.program.starts(shelf.older)
-	if err := json.Unmarshal(w.offer(), &before); err != nil || before.Items != 0 {
+	if err := json.Unmarshal(w.offer(t.Context()), &before); err != nil || before.Items != 0 {
 		t.Errorf("a host that knows only its program is read as %+v %v", before, err)
 	}
 	w.able.items, w.able.full, w.able.found["one"], w.able.found["two"] = 3, "pressed", finding{}, finding{fault: "no"}
-	text := w.offer()
+	text := w.offer(t.Context())
 	if err := json.Unmarshal(text, &before); err != nil || before.Items != 3 || before.Full != "pressed" || !slices.Equal(before.Has, []string{"one"}) || before.Lacks["two"] != "no" {
 		t.Errorf("%s is read as %+v %v", text, before, err)
 	}
@@ -653,7 +653,7 @@ func TestAC6APrimeThatTellsOnlyItsVersionIsComparedByItAndNotFollowed(t *testing
 		if want == "" && why != "" || !strings.Contains(why, want) {
 			t.Errorf("beside %s it says %q", prime.Version, why)
 		}
-		this := cloud.Host{ID: 2, Offer: w.offer()}
+		this := cloud.Host{ID: 2, Offer: w.offer(t.Context())}
 		if at := this.Compared([]cloud.Host{prime, this}); at.Differs != (want != "") {
 			t.Errorf("beside %s it is shown as %+v", prime.Version, at)
 		}

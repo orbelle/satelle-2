@@ -621,7 +621,11 @@ func (w *newWorker) join(ctx context.Context) error {
 			return w.stops(what, err, w.again())
 		}
 	}
-	if err := w.f.reach(ctx); err != nil {
+	source, err := w.f.source()
+	if err == nil {
+		err = w.f.hold(ctx, source)
+	}
+	if err != nil {
 		return w.stops(what, err, w.Push)
 	}
 	said := "joined to " + w.Server + " as " + w.Name
