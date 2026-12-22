@@ -113,6 +113,7 @@ type Item struct {
 	Text       string
 	Repository string
 	Worded     uint64
+	Raised     Raised
 
 	Step      string
 	Prior     string
@@ -123,6 +124,8 @@ type Item struct {
 	Since     time.Time
 	Requested time.Time
 	Last      Action
+	Past      bool
+	Declined  string
 
 	Tries    map[string]int
 	Failures map[string]int
@@ -144,6 +147,13 @@ type Item struct {
 	Task    string
 	Ended   bool
 	Carries []Carried
+}
+
+type Raised struct {
+	By   string
+	Kind string
+	Host string
+	At   time.Time
 }
 
 type Author struct {
@@ -306,18 +316,21 @@ func (f *folder) fold(e ledger.Event) error {
 	case OpDescribed:
 		return with(e, func(v Created) {
 			it.Category, it.Tags, it.Worded = v.Category, v.Tags, e.Sequence
-			it.Stay = ""
+			it.Stay, it.Declined = "", ""
 		})
 	case OpReworded:
 		return with(e, func(v Created) {
 			it.Title, it.Text, it.Category, it.Tags = v.Title, v.Text, v.Category, v.Tags
-			it.Results, it.Worded = map[string]Outcome{}, e.Sequence
+			it.Results, it.Worded, it.Declined = map[string]Outcome{}, e.Sequence, ""
 			if v.Workflow == "" {
 				it.changed(e.Sequence, at)
 				return
 			}
+			if v.Repository != it.Repository {
+				it.Revision = Revision{}
+			}
 			it.Workflow, it.Version, it.Repository = v.Workflow, v.Version, v.Repository
-			it.Revision, it.Failures = Revision{}, map[string]int{}
+			it.Prior, it.Last, it.Past, it.Failures = "", Action{}, false, map[string]int{}
 			it.enter(e.Station, e.Sequence, at)
 		})
 	case OpRevised:
@@ -360,9 +373,9 @@ func (f *folder) fold(e ledger.Event) error {
 			it.judged(at)
 			it.Results[k] = Outcome{Verdict: Skipped, Rule: v.Rule, Revision: it.Revision, Version: it.Version, Seq: v.seq}
 		case OpRequested:
-			it.Request, it.Requested = &v, at
+			it.Request, it.Requested, it.Declined = &v, at, ""
 		case OpDeclined:
-			it.Request = nil
+			it.Request, it.Declined = nil, v.Reason
 		case OpMoved:
 			f.moved(it, at, v)
 		case OpStayed:
@@ -377,6 +390,7 @@ func (f *folder) fold(e ledger.Event) error {
 			delete(it.Failures, v.Step)
 			delete(it.Failures, v.To)
 			it.enter(v.To, v.seq, at)
+			f.passes(it)
 		}
 	})
 }
@@ -384,7 +398,8 @@ func (f *folder) fold(e ledger.Event) error {
 func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it := &Item{ID: e.Subject, Workflow: v.Workflow, Version: v.Version, Category: v.Category, Tags: v.Tags,
 		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries, Title: v.Title, Text: v.Text, Repository: v.Repository, Worded: e.Sequence,
-		Tries: map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}}
+		Raised: Raised{By: e.Actor, Kind: e.ActorKind, Host: e.Host, At: at},
+		Tries:  map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}}
 	it.enter(e.Station, e.Sequence, at)
 	f.state.Items[it.ID] = it
 	f.state.Order = append(f.state.Order, it.ID)
@@ -414,6 +429,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Work = nil
 	it.Queued = nil
 	it.Request = nil
+	it.Declined = ""
 	it.Stay = ""
 	it.Stayed = false
 	it.Counted = false
@@ -557,6 +573,13 @@ func (f *folder) step(it *Item) Step {
 	return f.applied.set(it.Version).Workflows[it.Workflow].Steps[it.Step]
 }
 
+func (f *folder) passes(it *Item) {
+	flow := f.applied.set(it.Version).Workflows[it.Workflow]
+	if s := flow.Steps[it.Step]; !s.End && !s.Park && it.Step != flow.Place() {
+		it.Past = !flow.Before(it.Step)
+	}
+}
+
 func (f *folder) moved(it *Item, at time.Time, v Action) {
 	f.leave(it, at)
 	was := f.step(it)
@@ -571,6 +594,7 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 	}
 	it.Version, it.Last = v.Onto, v
 	it.enter(v.To, v.seq, at)
+	f.passes(it)
 	now := f.step(it)
 	if now.Park && !was.Park {
 		it.Prior = v.Step
