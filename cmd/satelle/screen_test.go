@@ -181,3 +181,21 @@ func TestStatusAndTheScreenShowTheLoadAndWhy(t *testing.T) {
 	s.Machine = &cloud.Load{Number: 3, Most: 4, Why: "cpu use is 93% and the most is 80%", Measures: []cloud.Measure{{Name: "cpu use", Value: 93}, {Name: "io pressure", Fault: "gone"}}}
 	said("measured", "load: takes 3 of 4 items at once: cpu use is 93% and the most is 80%", "cpu use 93%, io pressure cannot be read")
 }
+
+func TestAC4AHostThatStandsByWaitsOnlyForItsOwnWorkToChangeItsProgram(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Change = &host.Change{Next: "satelle 2.9.2", Since: time.Now()}
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nuc", Prime: true}, {ID: 2, Machine: "mac", This: true}}
+	s.Runs = []host.Line{
+		{Item: "sto_a", Step: "code", What: "work", Host: "nuc (host 1)"},
+		{Item: "sto_b", Step: "code", What: "work", Host: "mac (host 2)"},
+	}
+	if said := changes(s); strings.Contains(said, "sto_a") || !strings.Contains(said, "sto_b at code") {
+		t.Errorf("a host that stands by waits for %q", said)
+	}
+	s.Joined.Hosts[0].Prime, s.Joined.Hosts[1].Prime = false, true
+	if said := changes(s); !strings.Contains(said, "sto_a") || !strings.Contains(said, "sto_b") {
+		t.Errorf("the prime waits for %q", said)
+	}
+}

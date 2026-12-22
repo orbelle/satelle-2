@@ -167,6 +167,9 @@ func head(s host.Status) []string {
 	case s.Serving:
 		lines = append(lines, "load: not measured yet")
 	}
+	if s.Change != nil {
+		lines = append(lines, changes(s))
+	}
 	if s.Intake != nil {
 		lines = append(lines, s.Intake.String())
 	}
@@ -184,6 +187,27 @@ func head(s host.Status) []string {
 	}
 	return append(lines, fmt.Sprintf("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent),
 		"this machine: "+role, "page "+j.Page)
+}
+
+func changes(s host.Status) string {
+	line := fmt.Sprintf("serve starts nothing new since %s, and goes on as %s", s.Change.Since.Local().Format(time.TimeOnly), s.Change.Next)
+	if s.Change.Until != nil {
+		line += fmt.Sprintf(" at %s, or before that", s.Change.Until.Local().Format(time.TimeOnly))
+	}
+	of := s.Runs
+	if j := s.Joined; j != nil {
+		if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.This && !h.Prime }); i >= 0 {
+			of = slices.DeleteFunc(slices.Clone(of), func(l host.Line) bool { return l.Host != j.Hosts[i].Name() })
+		}
+	}
+	var runs []string
+	for _, l := range stories(of) {
+		runs = append(runs, fmt.Sprintf("%s at %s, %s", l.Item, l.Step, l.What))
+	}
+	if len(runs) == 0 {
+		runs = []string{"what it started"}
+	}
+	return line + " when this has ended: " + strings.Join(runs, "; ")
 }
 
 func roleOf(h cloud.Host) string {

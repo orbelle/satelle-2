@@ -28,6 +28,7 @@ chooses.
 | `machine.load.pressure.io` | The same for input and output. |
 | `machine.load.down` | How long a measure stays past its limit before the machine takes one item less. |
 | `machine.load.up` | How long all stay within their limits before it takes one item more. |
+| `machine.change_wait` | How long `satelle serve` waits for what runs to end before it goes on as a new program. What still runs then is stopped, and the new program starts it again. Without it, or with `0s`, it waits until all has ended. |
 | `repositories.NAME.path` | Where the repository is, from the root of the factory. |
 | `repositories.NAME.branch` | The branch its stories start from. |
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |

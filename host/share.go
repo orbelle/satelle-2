@@ -50,6 +50,7 @@ type task struct {
 	lease  cloud.Lease
 	cancel context.CancelFunc
 	result string
+	kept   bool
 }
 
 type share struct {
@@ -72,6 +73,17 @@ func (s *share) busy() bool {
 		s.lively = time.Now()
 	}
 	return time.Since(s.lively) < lively
+}
+
+func (s *share) holds() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.tasks {
+		if !t.kept {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *share) carries(event uint64) bool {
@@ -205,6 +217,9 @@ func (f *Factory) take(ctx context.Context, leases []cloud.Lease) {
 		}
 	}
 	for _, l := range leases {
+		if t := s.tasks[l.ID]; t != nil {
+			t.kept = l.Result != ""
+		}
 		if l.Host != host || l.Result != "" || s.tasks[l.ID] != nil {
 			continue
 		}
@@ -377,6 +392,7 @@ func (f *Factory) held() map[string]map[string][]engine.Action {
 type offer struct {
 	Items int               `json:"items"`
 	Full  string            `json:"full,omitempty"`
+	Ends  bool              `json:"ends,omitempty"`
 	Has   []string          `json:"has,omitempty"`
 	Lacks map[string]string `json:"lacks,omitempty"`
 	Waits map[string]string `json:"waits,omitempty"`
@@ -453,6 +469,9 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		}
 		if !ok {
 			return "it does not say what it can do"
+		}
+		if o.Ends {
+			return "it starts nothing new until it has changed its program"
 		}
 		if target == "" {
 			return "the files of an item with no repository stay on the prime"

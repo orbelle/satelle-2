@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -33,9 +34,10 @@ type Config struct {
 }
 
 type Machine struct {
-	Items    int
-	Pressure Pressure
-	Load     *Limits
+	Items      int
+	Pressure   Pressure
+	Load       *Limits
+	ChangeWait engine.Duration `toml:"change_wait"`
 }
 
 type Limits struct {
@@ -92,6 +94,7 @@ type Factory struct {
 	noted   sync.Map
 	checks  map[string]int
 
+	ends     atomic.Bool
 	share    share
 	able     able
 	gauge    gauge
