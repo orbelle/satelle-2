@@ -300,3 +300,15 @@ func TestAC3WhatAHostThatStandsByCutsOffLapsesAndIsStartedAgain(t *testing.T) {
 		}
 	}
 }
+
+func TestAC4AProgramThatIsStillHeldOpenIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	path := installed(t, "satelle 2.9.2")
+	open, err := os.OpenFile(path, os.O_WRONLY, 0)
+	must(t, err)
+	defer open.Close()
+	time.AfterFunc(5*between, func() { open.Close() })
+	if said, err := versionOf(t.Context(), path); said != "satelle 2.9.2" || err != nil {
+		t.Errorf("it says %q, %v", said, err)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/host"
 )
 
@@ -177,11 +178,7 @@ func here() (string, error) {
 }
 
 func version() string {
-	line := "satelle " + Version
-	if Commit != "" {
-		line += " commit " + Commit
-	}
-	return line + " " + Build
+	return cloud.Program{Version: Version, Commit: Commit, Build: Build}.String()
 }
 
 type command struct {

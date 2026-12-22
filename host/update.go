@@ -16,9 +16,15 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
-const releases = "https://github.com/orbelle/satelle-2/releases"
+const (
+	releases = "https://github.com/orbelle/satelle-2/releases"
+	kept     = ".prev"
+)
+
+var errChanging = errors.New("another satelle is changing this program now, and nothing is changed")
 
 var (
 	numbered = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)(-dev)?$`)
@@ -82,10 +88,17 @@ func Newest(ctx context.Context) (string, error) {
 	return version, nil
 }
 
-func Update(ctx context.Context, version string, say func(string, ...any)) error {
+func hasRelease() error {
 	platform := runtime.GOOS + "/" + runtime.GOARCH
 	if !slices.Contains(shipped, platform) {
 		return fmt.Errorf("there is no release for %s, and nothing is changed", platform)
+	}
+	return nil
+}
+
+func Update(ctx context.Context, version string, say func(string, ...any)) error {
+	if err := hasRelease(); err != nil {
+		return err
 	}
 	newest, err := Newest(ctx)
 	if err != nil {
@@ -102,29 +115,56 @@ func Update(ctx context.Context, version string, say func(string, ...any)) error
 	if err != nil {
 		return err
 	}
-	fresh, err := fetchProgram(ctx, newest, filepath.Dir(program))
+	letGo, err := holdProgram(program)
 	if err != nil {
-		return fmt.Errorf("satelle %s is not taken, and nothing is changed: %w", newest, err)
-	}
-	defer os.Remove(fresh)
-	before := program + ".prev"
-	part := fresh + ".prev"
-	defer os.Remove(part)
-	if err := os.Link(program, part); err != nil {
-		return fmt.Errorf("%s cannot be kept, and nothing is changed: %w", program, err)
-	}
-	if err := os.Rename(part, before); err != nil {
-		return fmt.Errorf("%s cannot be kept, and nothing is changed: %w", program, err)
-	}
-	if err := os.Rename(fresh, program); err != nil {
 		return err
 	}
-	say("%s is now satelle %s, and the one before, %s, is kept as %s", program, newest, version, before)
+	defer letGo()
+	if err := put(ctx, program, newest, "", os.Rename); err != nil {
+		return err
+	}
+	say("%s is now satelle %s, and the one before, %s, is kept as %s", program, newest, version, program+kept)
 	say("a serve that runs goes on as the new program when what it does has ended: satelle status")
 	return nil
 }
 
-func fetchProgram(ctx context.Context, version, dir string) (_ string, err error) {
+func holdProgram(program string) (letGo func(), err error) {
+	dir, err := os.Open(filepath.Dir(program))
+	if err != nil {
+		return nil, err
+	}
+	err = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if err == nil {
+		return func() {
+			syscall.Flock(int(dir.Fd()), syscall.LOCK_UN)
+			dir.Close()
+		}, nil
+	}
+	dir.Close()
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		err = errChanging
+	}
+	return nil, fmt.Errorf("%s: %w", program, err)
+}
+
+func put(ctx context.Context, program, version, line string, place func(fresh, program string) error) error {
+	fresh, err := fetchProgram(ctx, version, line, filepath.Dir(program))
+	if err != nil {
+		return fmt.Errorf("satelle %s is not taken, and nothing is changed: %w", version, err)
+	}
+	defer os.Remove(fresh)
+	part := fresh + kept
+	defer os.Remove(part)
+	if err := os.Link(program, part); err != nil {
+		return fmt.Errorf("%s cannot be kept, and nothing is changed: %w", program, err)
+	}
+	if err := os.Rename(part, program+kept); err != nil {
+		return fmt.Errorf("%s cannot be kept, and nothing is changed: %w", program, err)
+	}
+	return place(fresh, program)
+}
+
+func fetchProgram(ctx context.Context, version, line, dir string) (_ string, err error) {
 	from := releaseBase() + "/download/v" + version + "/"
 	asset := "satelle-" + runtime.GOOS + "-" + runtime.GOARCH
 	var sums strings.Builder
@@ -167,6 +207,9 @@ func fetchProgram(ctx context.Context, version, dir string) (_ string, err error
 	}
 	if !strings.HasPrefix(said+" ", programName+version+" ") {
 		return "", fmt.Errorf("the program of release %s says that it is %s", version, said)
+	}
+	if line != "" && said != line {
+		return "", fmt.Errorf("the program of release %s says that it is %s, and the prime runs %s", version, said, line)
 	}
 	return file.Name(), nil
 }

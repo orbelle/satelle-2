@@ -100,6 +100,16 @@ satelle update
 - With several machines, each changes its program by itself. One that stands by
   is given nothing new meanwhile, and the prime hands nothing out until what it
   handed out has ended.
+- With `machine.follow_prime = true` in `satelle.toml`, only the prime needs the
+  command. Each other machine installs exactly the release that the prime runs,
+  with the same checks, and goes on as it in the same way. It never goes to an
+  older one, nor to a build that is no release.
+- Set that key only when every machine runs a release that knows it. A program
+  from before cannot read the applied commit then, and gets no work.
+- `satelle status` and the factory's page show what each machine runs, mark the
+  one that differs from the prime, and say why it does not follow. Each release
+  of the prime is tried once: `satelle update` on the machine, a new start of
+  its `serve`, or the next release of the prime goes on from there.
 - A new program that does not run is not taken: `serve` says so and stays as it
   is. To go back, move `<name>.prev` over the program.
 - A `serve` of a release from before this command does not see the change: stop
