@@ -56,7 +56,12 @@ satelle-hub migrate --server-role ROLE --hub-role ROLE
 1. Publish the release. `release.json` names the version of the schema that its
    images need (`satelle-hub schema` prints it).
 2. The deploy job compares it with the version in `/healthz` of the running app.
-   When the database is behind, it swaps nothing and fails, naming both.
+   When the database is behind, it swaps nothing and fails, naming both. A
+   program that names no version counts as version 1. After the migration such a
+   program no longer works with its database, so the job starts it a second time
+   on its machine with `flyctl machine exec` and reads the version from its
+   refusal. Such a program must be of a release before v2.3.5: v2.3.5 itself
+   needs version 2 and does not name it, so it is not to be deployed.
 3. satelle-2-infra runs `Apply: --release vX.Y.Z APP`, which migrates.
 4. Run the failed jobs of the same tag again. An app that already runs the image
    is not swapped.

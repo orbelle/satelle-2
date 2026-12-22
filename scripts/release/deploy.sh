@@ -42,16 +42,20 @@ named() {
 }
 
 schema() {
-	curl -q -sS --max-time 10 "https://$APP.fly.dev/healthz" >healthz || return 1
-	jq -e 'select(has("commit")) | (if has("schema") then .schema else 1 end) | select(. > 0)' healthz 2>/dev/null || {
-		echo "/healthz names no database that answers" >&2
-		return 1
-	}
+	curl -q -sS --max-time 10 "https://$APP.fly.dev/healthz" >healthz 2>unread || : >healthz
+	jq -e 'select(has("commit")) | if has("schema") then .schema elif .database == false then 0 else 1 end | select(. > 0)' healthz 2>/dev/null && return
+	id=$(jq -r 'map(select(.state == "started"))[0].id // empty' before)
+	[ -z "$id" ] || flyctl machine exec "$id" "/satelle-$KIND serve --addr 127.0.0.1:0" --app "$APP" --timeout 20 >asked 2>&1 || :
+	sed -n 's/.*the schema cloud is at version \([1-9][0-9]*\),.*/\1/p' asked | grep . && return
+	cat asked unread >&2
+	[ -s unread ] || echo "/healthz names no database that answers" >&2
+	return 1
 }
 
 try "listing the machines of $APP" machines
 [ "$(cat out)" != absent ] || skip "Fly holds no such app"
 cp out before
+: >asked
 [ "$(jq length before)" -gt 0 ] || skip "it has no machine yet"
 
 try "downloading $RECORD of $TAG" gh release download "$TAG" --pattern "$RECORD" --clobber

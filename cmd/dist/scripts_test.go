@@ -212,22 +212,25 @@ func TestAC5AC6AC7DeploySwapsOnlyWhenTheDatabaseIsAtTheSchemaOfTheRelease(t *tes
 		kind      string
 		at, needs int
 		silent    bool
+		unrouted  bool
 		behind    string
 	}{
-		"behind":                               {"server", 2, 3, false, "2"},
-		"level":                                {"server", 3, 3, false, ""},
-		"ahead":                                {"hub", 4, 3, false, ""},
-		"no version, and the release needs 2":  {"hub", 0, 2, true, "1"},
-		"no version, and the release needs 1":  {"hub", 0, 1, true, ""},
-		"more than one digit":                  {"hub", 9, 10, false, "9"},
-		"the site has no database to be asked": {"site", 0, 3, true, ""},
+		"behind":                               {"server", 2, 3, false, false, "2"},
+		"level":                                {"server", 3, 3, false, false, ""},
+		"ahead":                                {"hub", 4, 3, false, false, ""},
+		"no version, and the release needs 2":  {"hub", 1, 2, true, false, "1"},
+		"no version, and the release needs 1":  {"hub", 1, 1, true, false, ""},
+		"no version, and migrated too little":  {"server", 2, 10, true, false, "2"},
+		"no version, and Fly routes to none":   {"server", 2, 2, true, true, ""},
+		"more than one digit":                  {"hub", 9, 10, false, false, "9"},
+		"the site has no database to be asked": {"site", 0, 3, true, false, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newStage(t)
 			s.write("release.json", strings.Replace(s.record(), `"schema":1`, fmt.Sprintf(`"schema":%d`, c.needs), 1))
 			s.published()
 			app := s.world.Apps["satelle-2-"+c.kind]
-			app.Schema, app.Silent = c.at, c.silent
+			app.Schema, app.Silent, app.Unrouted = c.at, c.silent, c.unrouted
 			out, err := s.run("deploy", s.tag, c.kind)
 			if c.behind != "" {
 				mustFail(t, "AC5", out, err, "at version "+c.behind+" of the schema", fmt.Sprintf("v2.3.4 needs version %d", c.needs), `satelle-2-infra runs "Apply: --release v2.3.4 satelle-2-`+c.kind+`"`, "this job is run again")
@@ -235,7 +238,7 @@ func TestAC5AC6AC7DeploySwapsOnlyWhenTheDatabaseIsAtTheSchemaOfTheRelease(t *tes
 					t.Errorf("AC5: on a database that is behind it ran %q", done)
 				}
 				app = s.world.Apps["satelle-2-"+c.kind]
-				app.Schema, app.Silent = c.needs, false
+				app.Schema = c.needs
 				out, err = s.run("deploy", s.tag, c.kind)
 			}
 			must(t, "AC5", out, err, "runs v2.3.4 at "+s.world.Commit)
@@ -254,22 +257,32 @@ func TestAC5AC6AC7DeploySwapsOnlyWhenTheDatabaseIsAtTheSchemaOfTheRelease(t *tes
 }
 
 func TestAC5DeploySwapsNothingWhenTheVersionOfTheSchemaCannotBeRead(t *testing.T) {
-	for want, change := range map[string]func(*stage){
-		"names no database that answers": func(s *stage) { s.world.Apps["satelle-2-hub"].Schema = 0 },
-		"the network failed":             func(s *stage) { s.world.Fail["curl"] = 3 },
-		"names no version of the schema": func(s *stage) {
+	for name, c := range map[string]struct {
+		want   string
+		change func(*stage)
+	}{
+		"a database that does not answer": {"names no database that answers", func(s *stage) { s.world.Apps["satelle-2-hub"].Schema = 0 }},
+		"a database that does not answer a program that names no version": {"names no database that answers", func(s *stage) {
+			app := s.world.Apps["satelle-2-hub"]
+			app.Schema, app.Silent = 0, true
+		}},
+		"no network": {"the network failed", func(s *stage) {
+			s.world.Fail["curl"] = 3
+			s.world.Apps["satelle-2-hub"].Schema = 0
+		}},
+		"a record with no version": {"names no version of the schema", func(s *stage) {
 			if err := os.WriteFile(filepath.Join(s.dir, "files", "release.json"), []byte(strings.Replace(s.record(), `"schema":1`, `"schema":null`, 1)), 0o600); err != nil {
 				s.t.Fatal(err)
 			}
-		},
+		}},
 	} {
 		s := newStage(t)
 		s.published()
-		change(s)
+		c.change(s)
 		out, err := s.run("deploy", s.tag, "hub")
-		mustFail(t, "AC5", out, err, want)
+		mustFail(t, "AC5: "+name, out, err, c.want)
 		if done := s.calls("flyctl deploy", "machine start"); len(done) != 0 {
-			t.Errorf("AC5: %s: it ran %q", want, done)
+			t.Errorf("AC5: %s: it ran %q", name, done)
 		}
 	}
 }
