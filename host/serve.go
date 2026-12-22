@@ -101,9 +101,16 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 			f.waits.Store(a.Item, why)
 			return who
 		},
-		Goes:   f.goes,
-		Tell:   tell,
-		Author: func(a engine.Action) (engine.Author, error) { return f.author(ctx, a) }, Runners: spreads}
+		Goes: f.goes,
+		Tell: tell,
+		Author: func(a engine.Action) (engine.Author, error) {
+			who, err := f.author(ctx, a)
+			var waits engine.Waits
+			if errors.As(err, &waits) {
+				f.waits.Store(a.Item, waits.Error())
+			}
+			return who, err
+		}, Runners: spreads}
 	tidying, done := context.WithCancel(ctx)
 	var beside sync.WaitGroup
 	beside.Go(func() { f.deliver(tidying, tell) })

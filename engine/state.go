@@ -29,6 +29,9 @@ const (
 	OpMoved     = "engine.moved"
 	OpStayed    = "engine.stayed"
 	OpAdopted   = "engine.adopted"
+	OpLimited   = "engine.limited"
+	OpWaited    = "engine.waited"
+	OpResumed   = "engine.resumed"
 )
 
 type Verdict string
@@ -78,8 +81,22 @@ func (a Applied) set(version string) *Set {
 }
 
 type State struct {
-	Items map[string]*Item
-	Order []string
+	Items  map[string]*Item
+	Order  []string
+	Limits map[Account]Limit
+}
+
+type Account struct {
+	Agent   string
+	Program string
+	Model   string
+}
+
+type Limit struct {
+	Account
+	Until  time.Time
+	Named  bool   `json:",omitempty"`
+	Reason string `json:",omitempty"`
 }
 
 type Item struct {
@@ -113,6 +130,8 @@ type Item struct {
 	Sessions []string
 	Families []string
 	Authors  []Author
+	Waiting  map[string]bool
+	Waited   time.Time
 
 	Stayed  bool
 	Counted bool
@@ -126,6 +145,10 @@ type Item struct {
 type Author struct {
 	Session string
 	Family  string
+	Agent   string
+	Model   string
+	For     string
+	Reason  string
 }
 
 type Attempt struct {
@@ -177,7 +200,9 @@ type Report struct {
 	Reason  string `json:",omitempty"`
 	Session string `json:",omitempty"`
 	Family  string `json:",omitempty"`
+	Model   string `json:",omitempty"`
 	Back    []Back `json:",omitempty"`
+	Limit   *Limit `json:",omitempty"`
 	Barred  bool   `json:"-"`
 
 	Now  *Revision `json:"-"`
@@ -219,7 +244,7 @@ type folder struct {
 }
 
 func newFolder() *folder {
-	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}}}
+	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}}}
 }
 
 func (f *folder) follow(e ledger.Event) error {
@@ -290,19 +315,32 @@ func (f *folder) fold(e ledger.Event) error {
 		return with(e, func(v Revision) { it.revise(v, e.Sequence, at) })
 	case OpFinished:
 		return with(e, func(v Result) { f.finished(it, e.Sequence, at, v) })
+	case OpLimited:
+		return with(e, func(v Result) { f.limited(it, e.Sequence, at, v) })
 	}
-	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted}, e.Operation) {
+	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted, OpWaited, OpResumed}, e.Operation) {
 		return errors.New("this version does not know the operation")
 	}
 	return with(e, func(v Action) {
 		v.seq, v.Item = e.Sequence, e.Subject
 		k := key(v.Gate, v.Part)
 		switch e.Operation {
+		case OpWaited:
+			if len(it.Waiting) == 0 {
+				it.Waiting, it.Waited = map[string]bool{}, at
+			}
+			it.Waiting[k] = true
+		case OpResumed:
+			it.resume(at)
 		case OpStarted:
+			if it.Waiting[k] && len(it.Waiting) == 1 {
+				it.resume(at)
+			}
+			delete(it.Waiting, k)
 			it.Tries[k] = v.Attempt
 			it.Open[k] = Attempt{Action: v, Started: at}
 			if v.Gate == "" && v.Kind == KindAgent {
-				it.Authors = append(it.Authors, Author{v.Session, v.Family})
+				it.Authors = append(it.Authors, Author{Session: v.Session, Family: v.Family})
 			}
 			if it.Began.IsZero() && it.Request == nil {
 				it.Began = at
@@ -363,6 +401,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Since = at
 	it.Began = time.Time{}
 	it.Open = map[string]Attempt{}
+	it.Waiting = nil
 	it.Work = nil
 	it.Queued = nil
 	it.Request = nil
@@ -375,6 +414,17 @@ func (it *Item) judged(at time.Time) {
 	if it.Request == nil {
 		it.Since = at
 	}
+}
+
+func (it *Item) resume(at time.Time) {
+	if len(it.Waiting) != 0 && !it.Began.IsZero() {
+		from := it.Waited
+		if it.Began.After(from) {
+			from = it.Began
+		}
+		it.Began = it.Began.Add(at.Sub(from))
+	}
+	it.Waiting = nil
 }
 
 func (it *Item) held(worker string) bool {
@@ -442,6 +492,29 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 	it.Work = &Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq}
 	for _, b := range v.Back {
 		f.release(it, b.Item, Failed, b.Reason, at)
+	}
+}
+
+func (f *folder) limited(it *Item, seq uint64, at time.Time, v Result) {
+	limit := *v.Limit
+	limit.Reason = v.Reason
+	old := f.state.Limits[limit.Account]
+	if !old.Named || !at.Before(old.Until) || limit.Named && limit.Until.After(old.Until) {
+		f.state.Limits[limit.Account] = limit
+	}
+	k := key(v.Gate, v.Part)
+	open, ok := it.Open[k]
+	if !ok || v.Visit != it.Visit || v.Attempt != open.Attempt {
+		return
+	}
+	delete(it.Open, k)
+	switch {
+	case v.After == nil:
+	case v.After.ID == it.Revision.ID:
+		it.Authors = slices.DeleteFunc(it.Authors, func(a Author) bool { return a.Session == open.Session })
+	default:
+		it.Sessions = include(it.Sessions, v.Session)
+		it.revise(*v.After, seq, at)
 	}
 }
 

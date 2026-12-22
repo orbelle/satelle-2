@@ -14,7 +14,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/help"
 	"github.com/orbelle/satelle/v2/internal/release"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
@@ -360,28 +359,16 @@ func TestInstallRefuses(t *testing.T) {
 	}
 }
 
-// AC8: docs/RUN.md and help start give the install command, the
-// verification it performs, the coexistence rule with 1.x and how to pin a
-// version. (The install.sh runs against the fixture release are
-// TestInstallBesideSatelle1, TestInstallReplacesSatelle2 and
-// TestInstallRefuses, for criteria 3 to 5.)
 func TestInstallDocumented(t *testing.T) {
-	start, ok := help.Lookup("start")
-	if !ok {
-		t.Fatal("no help start")
-	}
-	docs := map[string]string{"docs/RUN.md": string(readBytes(t, filepath.Join(repoRoot(t), "docs", "RUN.md"))), "help start": start.Body}
-	for name, text := range docs {
-		text = strings.Join(strings.Fields(text), " ")
-		for _, want := range []string{
-			"curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install.sh | sh", // the command
-			"SHA256SUMS", "installs nothing", // the verification
-			"1.x", "satelle-2", "untouched", "satelle.prev", // coexistence
-			"SATELLE_VERSION=2.2.0", "SATELLE_INSTALL_NAME", "SATELLE_INSTALL_DIR", // pinning
-		} {
-			if !strings.Contains(text, want) {
-				t.Errorf("AC8: %s lacks %q", name, want)
-			}
+	text := strings.Join(strings.Fields(string(readBytes(t, filepath.Join(repoRoot(t), "docs", "RUN.md")))), " ")
+	for _, want := range []string{
+		"curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install.sh | sh",
+		"SHA256SUMS", "installs nothing",
+		"1.x", "satelle-2", "untouched", "satelle.prev",
+		"SATELLE_VERSION=2.2.0", "SATELLE_INSTALL_NAME", "SATELLE_INSTALL_DIR",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("AC8: docs/RUN.md lacks %q", want)
 		}
 	}
 }

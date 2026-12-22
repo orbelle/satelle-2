@@ -234,6 +234,9 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	if a.Kind == engine.KindAgent && exists(f.sessionDir(a.Session)) {
 		return lost("the session of this attempt was stopped with the serve of its host")
 	}
+	if a.Kind == engine.KindCold && exists(f.sessionDir(a.Session)) {
+		a.Session = ""
+	}
 	p, err := f.place(ctx, a.Item)
 	if err == nil && !p.hasCommits() {
 		err = errors.New("the files of an item with no repository stay on the prime")

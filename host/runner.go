@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -221,7 +222,37 @@ func (f *Factory) agent(ctx context.Context, name string) (Agent, error) {
 
 func (f *Factory) author(ctx context.Context, a engine.Action) (engine.Author, error) {
 	agent, err := f.agent(ctx, a.Agent)
-	return engine.Author{Session: newUUID(), Family: agent.Family}, err
+	who := engine.Author{Session: newUUID(), Family: agent.Family, Agent: a.Agent, Model: agent.Model}
+	if err != nil {
+		return who, err
+	}
+	limit, reached := f.limit(a.Agent, agent)
+	if !reached {
+		return who, nil
+	}
+	why := fmt.Sprintf("agent %s is at its limit until %s", a.Agent, limit.Until.Local().Format(time.RFC3339))
+	if agent.Fallback == "" {
+		return who, engine.Waits(why)
+	}
+	other, err := f.agent(ctx, agent.Fallback)
+	if err != nil {
+		return who, err
+	}
+	if a.OtherFamily && slices.Contains(a.Families, other.Family) {
+		return who, engine.Waits(fmt.Sprintf("%s, and its fallback %s is of the family %s, which did the work", why, agent.Fallback, other.Family))
+	}
+	if also, reached := f.limit(agent.Fallback, other); reached {
+		return who, engine.Waits(fmt.Sprintf("%s, and its fallback %s until %s", why, agent.Fallback, also.Until.Local().Format(time.RFC3339)))
+	}
+	who.Agent, who.Model, who.Family = agent.Fallback, other.Model, other.Family
+	who.For, who.Reason = a.Agent, why+": "+limit.Reason
+	return who, nil
+}
+
+func (f *Factory) limit(name string, agent Agent) (limit engine.Limit, reached bool) {
+	account := engine.Account{Agent: name, Program: agent.Program, Model: agent.Model}
+	f.Book.View(func(_ engine.Applied, state engine.State) { limit = state.Limits[account] })
+	return limit, time.Now().Before(limit.Until)
 }
 
 func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent, session, error) {

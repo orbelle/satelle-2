@@ -123,7 +123,12 @@ func (f *Factory) learn(ctx context.Context) error {
 		look(agentOf(name), agentGood, agentBad, func() error {
 			ctx, cancel := context.WithTimeout(ctx, trying)
 			defer cancel()
-			return f.tries(ctx, agents[name], f.Root, c)
+			err := f.tries(ctx, agents[name], f.Root, c)
+			var limited engine.Waits
+			if errors.As(err, &limited) {
+				return nil
+			}
+			return err
 		})
 	}
 	f.able.mu.Lock()
@@ -144,8 +149,12 @@ func (r Repository) there(ctx context.Context) error {
 
 func (f *Factory) tries(ctx context.Context, a Agent, dir string, c Config) error {
 	report := f.ask(ctx, a, session{id: newUUID(), dir: dir, config: c, prompt: "The verdict is passed. The reason is ok."}, nil)
-	if report.Verdict != engine.Passed {
-		return errors.New(strings.TrimSpace(string(report.Verdict) + ": " + report.Reason))
+	why := strings.TrimSpace(string(report.Verdict) + ": " + report.Reason)
+	switch {
+	case report.Limit != nil:
+		return engine.Waits(why)
+	case report.Verdict != engine.Passed:
+		return errors.New(why)
 	}
 	return nil
 }

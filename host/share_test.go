@@ -348,3 +348,52 @@ func TestAC5WhatAHostHasIsLookedAtAgainWhenItWasFoundWantingAndForgottenWhenItFa
 		t.Errorf("an old answer is given: %+v", o)
 	}
 }
+
+func TestAC1AC7AnAgentAtItsLimitHandsOverToItsFallbackOnAnotherHostAndEachHostSaysWhatWaits(t *testing.T) {
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "claude"), `#!/bin/sh
+prompt=$(cat)
+case "$* " in
+*"--model spare "*)
+	echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"ok"}}'
+	exit ;;
+esac
+case $prompt in *sto_2*) echo half > half ;; esac
+echo '{"type":"result","is_error":true,"result":"You'"'"'ve hit your 5-hour limit"}'
+exit 1
+`)
+	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	s := newSite(t, cloudtest.Migrated(t))
+	agent := func(name, family, more string) string {
+		return fmt.Sprintf("[agents.%s]\nprogram = \"claude\"\nmodel = \"%s\"\nfamily = \"%s\"\nlimit = \"1m\"\nagain = \"1h\"\n%s", name, name, family, more)
+	}
+	flow := func(name, does string) string {
+		return fmt.Sprintf("name = %q\nstart = \"first\"\n[steps.first]\n%s\npass = \"last\"\n[steps.last]\nend = true\n", name, does)
+	}
+	fl := s.fleet(2, "", map[string]string{
+		"small.toml": flow("small", "command = \"hold\""), "rules.toml": "[[workflows.rule]]\nworkflow = \"small\"\n",
+		"spared.toml": flow("spared", "agent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]"), "alone.toml": flow("alone", "agent = \"alone\"\nskill = \"do\""),
+		"../skills/do.md": "Do it.\n", "../agents.toml": agent("coder", "one", "fallback = \"spare\"\n") + agent("spare", "two", "") + agent("alone", "one", ""),
+	}, map[string]string{"hold": hold})
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	a.raise("sto_1")
+	a.until("the prime works on the first", a.started("sto_1"))
+	must(t, a.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child", Workflow: "spared"}, ann))
+	a.until("the second ends", func() bool { return a.ended("sto_2") })
+	starts := a.did("sto_2", engine.OpStarted)
+	if len(starts) != 2 || starts[0].Agent != "coder" || starts[1].Agent != "spare" || starts[0].Worker != "host 2" || starts[1].Worker != "host 2" {
+		t.Errorf("AC1: %+v", starts)
+	}
+	it, err := a.item("sto_2")
+	must(t, err)
+	if got := git(t, a.child, "show", it.Revision.ID+":half"); got != "half" || !slices.Contains(it.Families, "one") {
+		t.Errorf("AC2: what was done before the limit is %q, by %v", got, it.Families)
+	}
+	must(t, a.Book.Create("sto_3", engine.Created{Title: "three", Repository: "child", Workflow: "alone"}, ann))
+	a.waits("sto_3", "agent alone is at its limit until ")
+	b.waits("sto_3", "agent alone is at its limit until ")
+	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+	a.until("the first ends", func() bool { return a.ended("sto_1") })
+}

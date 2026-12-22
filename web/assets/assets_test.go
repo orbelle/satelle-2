@@ -15,7 +15,7 @@ import (
 // immutable cache lifetime and nosniff; the unhashed name is not served.
 func TestHashedNamesAndCache(t *testing.T) {
 	h := Handler()
-	for _, name := range []string{"css/tokens.css", "css/page.css", "css/header.css", "css/footer.css", "css/server.css", "js/site.js", "favicon.svg", "fonts/space-grotesk-latin.woff2"} {
+	for _, name := range []string{"css/tokens.css", "css/page.css", "css/header.css", "css/footer.css", "css/pages.css", "js/site.js", "favicon.svg", "fonts/space-grotesk-latin.woff2"} {
 		p := Path(name)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
@@ -77,7 +77,7 @@ func TestPartials(t *testing.T) {
 	p := Page("t", `{{template "head" .Layout}}<body>{{template "header" .Layout}}<main>x</main>{{template "footer" .Layout}}</body></html>`)
 	var b bytes.Buffer
 	err := p.Execute(&b, map[string]any{"Layout": Layout{
-		Title: "T <1>", Home: "/", Version: "1.2.3", Styles: []string{"css/server.css"},
+		Title: "T <1>", Home: "/", Version: "1.2.3", Styles: []string{"css/pages.css"},
 		Nav: []Link{{Href: "/a", Label: "A", Active: true}, {Href: "/b", Label: "B"}},
 	}})
 	if err != nil {
@@ -88,7 +88,7 @@ func TestPartials(t *testing.T) {
 		"<title>T &lt;1&gt;</title>",
 		`href="` + Path("css/tokens.css") + `"`, `href="` + Path("css/page.css") + `"`,
 		`href="` + Path("css/header.css") + `"`, `href="` + Path("css/footer.css") + `"`,
-		`<link rel="stylesheet" href="` + Path("css/server.css") + `">`,
+		`<link rel="stylesheet" href="` + Path("css/pages.css") + `">`,
 		`<script src="` + Path("js/site.js") + `"></script>`,
 		`<header class="site-header">`, `<a class="brand" href="/">`,
 		`<a href="/a" class="active" aria-current="page">A</a>`, `<a href="/b">B</a>`,

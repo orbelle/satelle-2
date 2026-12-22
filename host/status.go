@@ -3,6 +3,7 @@ package host
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -99,7 +100,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		case f.role.many():
 			room = cmp.Or(why[a.Item], a.Reason)
 		default:
-			room = f.room(ctx, a)
+			room = f.obstacle(ctx, a)
 		}
 		s.due(a, parked[a.Item], stays[a.Item], room)
 	}
@@ -119,6 +120,18 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	return s, nil
+}
+
+func (f *Factory) obstacle(ctx context.Context, a engine.Action) string {
+	if a.Kind == engine.KindAgent || a.Kind == engine.KindCold {
+		who, err := f.author(ctx, a)
+		var waits engine.Waits
+		if errors.As(err, &waits) {
+			return waits.Error()
+		}
+		a.Agent = who.Agent
+	}
+	return f.room(ctx, a)
 }
 
 func (s *Status) open(it *engine.Item, open engine.Attempt) {
