@@ -32,7 +32,20 @@ const (
 	viewQueues  = "queues"
 )
 
-var names = []string{"step", "category", "workflow", "repository", "assignee", "tag"}
+type facet struct {
+	label string
+	of    func(*engine.Item) []string
+	dress func(*chip)
+}
+
+var facets = []facet{
+	{"Step", func(it *engine.Item) []string { return []string{it.Step} }, func(c *chip) { c.Key = "status" }},
+	{"Category", func(it *engine.Item) []string { return []string{it.Category} }, func(c *chip) { c.Class = "kv-category" }},
+	{"Workflow", func(it *engine.Item) []string { return []string{it.Workflow} }, hue},
+	{"Assignee", assignees, func(c *chip) { c.Class = "kv-assignee" }},
+	{"Repository", func(it *engine.Item) []string { return []string{it.Repository} }, func(*chip) {}},
+	{"Tag", func(it *engine.Item) []string { return it.Tags }, split},
+}
 
 type chip struct {
 	Name  string
@@ -42,22 +55,32 @@ type chip struct {
 	Class string
 }
 
-func chipOf(name, value string) chip {
-	c := chip{Name: name, Value: value, Key: name, Text: value}
-	switch name {
-	case "step":
-		c.Key = "status"
-	case "category", "assignee":
-		c.Class = "kv-" + name
-	case "workflow":
-		h := fnv.New32a()
-		h.Write([]byte(value))
-		c.Class = fmt.Sprintf("hue-%d", firstHue+hueStep*(h.Sum32()%hues))
-	case "tag":
-		if key, rest, ok := strings.Cut(value, ":"); ok && key != "" {
-			c.Key, c.Text = key, rest
-		}
+func hue(c *chip) {
+	h := fnv.New32a()
+	h.Write([]byte(c.Value))
+	c.Class = fmt.Sprintf("hue-%d", firstHue+hueStep*(h.Sum32()%hues))
+}
+
+func split(c *chip) {
+	if key, rest, ok := strings.Cut(c.Value, ":"); ok && key != "" {
+		c.Key, c.Text = key, rest
 	}
+}
+
+func assignees(it *engine.Item) []string {
+	var who []string
+	for _, a := range it.Open {
+		who = append(who, cmp.Or(a.Agent, a.Person))
+	}
+	slices.Sort(who)
+	return slices.Compact(who)
+}
+
+func (f facet) name() string { return strings.ToLower(f.label) }
+
+func (f facet) chip(value string) chip {
+	c := chip{Name: f.name(), Value: value, Key: f.name(), Text: value}
+	f.dress(&c)
 	if len(value) > longest {
 		c.Name = ""
 	}
@@ -65,20 +88,15 @@ func chipOf(name, value string) chip {
 }
 
 func chips(it *engine.Item) []chip {
-	out := []chip{chipOf("step", it.Step), chipOf("category", it.Category), chipOf("workflow", it.Workflow)}
-	var who []string
-	for _, a := range it.Open {
-		who = append(who, cmp.Or(a.Agent, a.Person))
+	var out []chip
+	for _, f := range facets {
+		for _, value := range f.of(it) {
+			if value != "" {
+				out = append(out, f.chip(value))
+			}
+		}
 	}
-	slices.Sort(who)
-	for _, name := range slices.Compact(who) {
-		out = append(out, chipOf("assignee", name))
-	}
-	out = append(out, chipOf("repository", it.Repository))
-	for _, tag := range it.Tags {
-		out = append(out, chipOf("tag", tag))
-	}
-	return slices.DeleteFunc(out, func(c chip) bool { return c.Value == "" })
+	return out
 }
 
 type sign struct {
@@ -177,13 +195,14 @@ func (l *list) read(q url.Values) {
 	if l.Ended = q.Get("ended") != ""; l.Ended {
 		l.query.Set("ended", "1")
 	}
-	for _, name := range names {
+	for _, f := range facets {
+		name := f.name()
 		for _, value := range q[name] {
 			if value == "" || len(value) > longest || len(l.Picked) == most || slices.Contains(l.query[name], value) {
 				continue
 			}
 			l.query.Add(name, value)
-			l.Picked = append(l.Picked, picked{chip: chipOf(name, value)})
+			l.Picked = append(l.Picked, picked{chip: f.chip(value)})
 		}
 	}
 	for i, p := range l.Picked {
