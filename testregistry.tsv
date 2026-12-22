@@ -123,6 +123,14 @@ package	name	class	reference
 ./cmd/satelle	TestOnlyOneServeRunsAndItStopsCleanlyInTheMiddleOfWork	unclassified	
 ./cmd/satelle	TestOnlyTheCommandOfAStepMayApplyOrRaiseAStory	unclassified	
 ./cmd/satelle	TestResumingAtAStepThatIsGoneNeedsTheStepToUse	unclassified	
+./cmd/satelle	TestScreenEndsOnlyOnQAndCtrlCAC3	unclassified	
+./cmd/satelle	TestScreenFits80By24AndCountsWhatDoesNotFitAC3	unclassified	
+./cmd/satelle	TestScreenHasOneLineForEachActiveStoryThenWhatWaitsTheQueuesAndThePersonAC2	unclassified	
+./cmd/satelle	TestScreenIsNotShownWithoutATerminalOrOutsideAFactoryAC5	unclassified	
+./cmd/satelle	TestScreenNamesTheServerTheRoleAndThePageAC1	unclassified	
+./cmd/satelle	TestScreenOnlyReadsAndDoesNotStartServeAC4	unclassified	
+./cmd/satelle	TestScreenSaysWhatStatusSaysAC6	unclassified	
+./cmd/satelle	TestScreenShowsTheFactoryAndKeepsItselfUpToDateAC1	unclassified	
 ./cmd/satelle	TestServeKilledAnywhereComesToTheSameEndAndDoesNothingTwice	unclassified	
 ./cmd/satelle	TestServeStoppedWhileGitReadsWhatTheWorkLeftFailsNoWork	unclassified	
 ./cmd/satelle	TestTheAgentIsToldTheSkillTheStoryTheEvidenceAndTheFacts	unclassified	
@@ -297,6 +305,7 @@ package	name	class	reference
 ./host	TestNoNameOfAFactoryAndNoCommentIsInTheCode	unclassified	
 ./host	TestNoSecretReachesAStoryADiffOrTheDoctor	unclassified	
 ./host	TestNothingRunsBeforeItIsRegisteredAsAWhole	unclassified	
+./host	TestOnlyACommitThatChangesTheSubstrateAndIsAheadIsNewerAC1	unclassified	
 ./host	TestOnlyAFactoryThatNamesSecretsTakesThemOutOfTheEnvironment	unclassified	
 ./host	TestOnlyAGroupThatSatelleStartedIsEnded	unclassified	
 ./host	TestOnlyTheAdaptersNameAnAgentProgram	unclassified	

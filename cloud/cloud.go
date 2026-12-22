@@ -67,6 +67,8 @@ type Host struct {
 	Aside      []Aside   `json:"aside,omitempty"`
 }
 
+func PageOf(factory string) string { return "/f/" + url.PathEscape(factory) + "/" }
+
 func (h Host) Name() string { return fmt.Sprintf("%s (host %d)", h.Machine, h.ID) }
 
 type Beat struct {

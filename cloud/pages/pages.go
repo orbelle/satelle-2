@@ -210,7 +210,7 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 	return body, true, nil
 }
 
-func Address(factory string) string { return Root + url.PathEscape(factory) + "/" }
+func Address(factory string) string { return cloud.PageOf(factory) }
 
 func (h *handler) layout(r *http.Request, title string) assets.Layout {
 	l := h.site.Layout(r)
