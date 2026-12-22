@@ -1,17 +1,12 @@
 package help
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
 
-func TestAC8RunStartAndReleaseStateNumberingPublishingAndUpdates(t *testing.T) {
-	run, err := os.ReadFile("../docs/RUN.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	docs := map[string]string{"docs/RUN.md": string(run)}
+func TestAC8StartAndReleaseStateNumberingPublishingAndUpdates(t *testing.T) {
+	docs := map[string]string{}
 	for _, name := range []string{"start", "release"} {
 		topic, ok := Lookup(name)
 		if !ok {
@@ -23,7 +18,6 @@ func TestAC8RunStartAndReleaseStateNumberingPublishingAndUpdates(t *testing.T) {
 	published := []string{"publish", "landed", "release.yml"}
 	commands := []string{"satelle update --check", "satelle update --to", "satelle update --rollback", `update = "release"`}
 	want := map[string][]string{
-		"docs/RUN.md":  append(append(append([]string{}, numbering...), published...), commands...),
 		"help start":   append(append(append([]string{}, numbering...), "release workflow for the landed commit"), commands...),
 		"help release": append(append([]string{}, published...), "vMAJOR.MINOR.N", "satelle unpark CANDIDATE publishes again", "satelle help start"),
 	}

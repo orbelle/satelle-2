@@ -1,4 +1,0 @@
-[gates]
-integration = { kind = "check", command = "integration", timeout = "30m", mode = "enforce" }
-coverage = { kind = "check", builtin = "coverage" }
-objective = { kind = "judge", skill = "objective-review", roster = "objective-review", panel = 1, combine = "all" }

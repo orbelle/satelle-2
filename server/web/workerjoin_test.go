@@ -2,7 +2,6 @@ package web
 
 import (
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +11,6 @@ import (
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
-	"github.com/orbelle/satelle/v2/replica"
 )
 
 func TestAC3AWorkerSignedInWithItsTokenIsRegisteredOnTheFactoryPageAndClaimsStories(t *testing.T) {
@@ -48,24 +46,24 @@ func TestAC3AWorkerSignedInWithItsTokenIsRegisteredOnTheFactoryPageAndClaimsStor
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(testutil.TempDir(t), "runtime")
-	if err := replica.Join(t.Context(), dir, srv.URL, token); err != nil {
-		t.Fatal(err)
-	}
-	worker, err := replica.Open(dir)
+	worker, err := hub.NewClient(srv.URL, token)
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker.Timeout = time.Minute
-	worker.Origin = factory.Origin{Host: "host-a"}
+	origin := factory.Origin{Host: "host-a"}
 	capacity := 3
-	if err := worker.ReportDriver("worker-a", factory.DriverClaim{Host: "host-a", Version: "v2.4.0", Commit: strings.Repeat("ab", 20), MaxParallel: &capacity}); err != nil {
+	report := factory.DriverClaim{Host: "host-a", Version: "v2.4.0", Commit: strings.Repeat("ab", 20), MaxParallel: &capacity}
+	if _, err := worker.Command(t.Context(), hub.Command{Op: factory.OpDriverReport, Origin: origin, Driver: &report}); err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := worker.Claim("worker-a", factory.Claim{Item: story.ID, For: "claude", Selection: `{"chosen":"claude"}`})
+	reply, err := worker.Command(t.Context(), hub.Command{Op: factory.OpClaim, Origin: origin, Item: story.ID, For: "claude", Selection: `{"chosen":"claude"}`})
 	if err != nil {
 		t.Fatalf("AC3: the worker cannot claim the story: %v", err)
 	}
+	if reply.Result == nil || reply.Result.Item == nil {
+		t.Fatalf("AC3: the claim answered %+v", reply)
+	}
+	claimed := reply.Result.Item
 	if claimed.Lease == nil || claimed.Lease.Owner != "claude" || claimed.Lease.Dispatcher != "worker-a" || claimed.Lease.Host != "host-a" {
 		t.Fatalf("AC3: the claim leased %+v", claimed.Lease)
 	}

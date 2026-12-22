@@ -9,7 +9,6 @@ import (
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/kernel"
-	"github.com/orbelle/satelle/v2/tui"
 )
 
 func TestAC6StatusShowsAWaitingStoryAndTheStoriesItWaitsFor(t *testing.T) {
@@ -60,9 +59,5 @@ func TestAC6StatusShowsAWaitingStoryAndTheStoriesItWaitsFor(t *testing.T) {
 	got := fr.Stories[i]
 	if got.State != "waiting" || got.Waiting == nil || !strings.Contains(*got.Waiting, dep) || !slices.Equal(got.WaitsFor, []string{dep}) {
 		t.Fatalf("AC6: %+v", got)
-	}
-	text := strings.Join(tui.Status(fr, 400), "\n")
-	if !strings.Contains(text, main) || !strings.Contains(text, "waits for the stories it depends on to be done: "+dep) {
-		t.Fatalf("AC6: status text does not show the wait:\n%s", text)
 	}
 }

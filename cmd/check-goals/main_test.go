@@ -126,10 +126,10 @@ func TestReportsEveryProblem(t *testing.T) {
 		{
 			// AC1, AC4 multi-skip: three skipped packages and one failed test, all listed.
 			name:  "multi-skip",
-			input: all + skip("intake") + fail("kernel", "TestRule") + skip("cmd/satelle") + skip("forge"),
+			input: all + skip("intake") + fail("kernel", "TestRule") + skip("cmd/satelle-hub") + skip("forge"),
 			wantErr: []string{
 				"4 skipped or failed:",
-				"skip: github.com/orbelle/satelle/v2/cmd/satelle",
+				"skip: github.com/orbelle/satelle/v2/cmd/satelle-hub",
 				"skip: github.com/orbelle/satelle/v2/forge",
 				"skip: github.com/orbelle/satelle/v2/intake",
 				"fail: github.com/orbelle/satelle/v2/kernel TestRule",
@@ -217,7 +217,7 @@ func noTestFilesPackage(pkg string) string {
 }
 
 func TestAC1GreenRunWithPackagesWithoutTestFilesPasses(t *testing.T) {
-	input := greenStream + noTestFilesPackage("internal/flowfixture") + noTestFilesPackage("replica/replicadb") + noTestFilesPackage("server/intake")
+	input := greenStream + noTestFilesPackage("internal/flowfixture") + noTestFilesPackage("server/ledgerpg") + noTestFilesPackage("server/intake")
 	var report bytes.Buffer
 	if err := check([]string{"G01"}, strings.NewReader(input), &report); err != nil {
 		t.Fatalf("a green run blocked: %v\n%s", err, report.String())

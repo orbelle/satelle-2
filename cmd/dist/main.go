@@ -19,12 +19,12 @@ import (
 
 func main() {
 	server := flag.Bool("server", false, "include the hub hosting guide")
-	rel := flag.Bool("release", false, "build the release assets (raw binaries, the upgrade guard per platform, install.sh, SHA256SUMS) into -out, after checking .version and its tag")
+	rel := flag.Bool("release", false, "build the release assets (raw binaries, install.sh, SHA256SUMS) into -out, after checking .version and its tag")
 	out := flag.String("out", "dist-release", "output directory of -release")
 	only := flag.String("only", "", "with -release, build only this GOOS/GOARCH (a local check; the workflow builds every platform)")
 	ver := flag.Bool("version", false, "print the version this checkout builds as: MAJOR.MINOR.N on main, MAJOR.MINOR.N-dev off it")
 	commands := flag.Bool("commands", false, "print the hub command set this checkout builds, which the release checks the deployed server reports")
-	assets := flag.Bool("assets", false, "print the name of each CLI release asset, one per line: the binary and upgrade guard per platform, install.sh and SHA256SUMS")
+	assets := flag.Bool("assets", false, "print the name of each CLI release asset, one per line: the binary per platform, install.sh and SHA256SUMS")
 	mainRef := flag.String("main", "", "the ref of main the version counts on (default refs/remotes/origin/main, else refs/heads/main)")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -59,15 +59,17 @@ func main() {
 	}
 }
 
+const program = "satelle-next"
+
 type product struct {
 	binary, output, guide string
 }
 
 func target(server bool) product {
 	if server {
-		return product{"satelle", "dist-server", "docs/HOSTING.md"}
+		return product{"satelle-hub", "dist-server", "docs/HOSTING.md"}
 	}
-	return product{"satelle", "dist", "docs/PLATFORMS.md"}
+	return product{program, "dist", "docs/PLATFORMS.md"}
 }
 
 func run(server bool) error {
@@ -82,32 +84,30 @@ func run(server bool) error {
 	defer os.RemoveAll(dir)
 	var sums strings.Builder
 	var names []string
-	for _, platform := range []string{"linux", "darwin", "windows"} {
-		for _, arch := range []string{"amd64", "arm64"} {
-			name := p.binary + "-" + platform + "-" + arch + ".zip"
-			fmt.Println("Building", name)
-			cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-o", dir, "./cmd/"+p.binary)
-			cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+platform, "GOARCH="+arch)
-			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-			if err := cmd.Run(); err != nil {
-				return err
-			}
-			paths := p.files(dir, platform)
-			if err := verify(paths[0], p.binary, platform, arch); err != nil {
-				return err
-			}
-			file, err := os.Create(filepath.Join(dir, name))
-			if err != nil {
-				return err
-			}
-			hash := sha256.New()
-			err = pack(io.MultiWriter(file, hash), paths)
-			if err := errors.Join(err, file.Close()); err != nil {
-				return err
-			}
-			fmt.Fprintf(&sums, "%x  %s\n", hash.Sum(nil), name)
-			names = append(names, name)
+	for _, platform := range release.Platforms {
+		name := p.binary + "-" + platform.OS + "-" + platform.Arch + ".zip"
+		fmt.Println("Building", name)
+		cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-o", dir, "./cmd/"+p.binary)
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+platform.OS, "GOARCH="+platform.Arch)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			return err
 		}
+		paths := p.files(dir)
+		if err := verify(paths[0], p.binary, platform.OS, platform.Arch); err != nil {
+			return err
+		}
+		file, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			return err
+		}
+		hash := sha256.New()
+		err = pack(io.MultiWriter(file, hash), paths)
+		if err := errors.Join(err, file.Close()); err != nil {
+			return err
+		}
+		fmt.Fprintf(&sums, "%x  %s\n", hash.Sum(nil), name)
+		names = append(names, name)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(sums.String()), 0644); err != nil {
 		return err
@@ -120,12 +120,8 @@ func run(server bool) error {
 	return nil
 }
 
-func (p product) files(dir, platform string) []string {
-	bin := p.binary
-	if platform == "windows" {
-		bin += ".exe"
-	}
-	return []string{filepath.Join(dir, bin), "LICENSE", "THIRD_PARTY_NOTICES", p.guide}
+func (p product) files(dir string) []string {
+	return []string{filepath.Join(dir, p.binary), "LICENSE", "THIRD_PARTY_NOTICES", p.guide}
 }
 
 func verify(path, binary, platform, arch string) error {

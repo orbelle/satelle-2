@@ -59,28 +59,11 @@ func TestAC1CheckTagRefusesATagOnAnotherCommit(t *testing.T) {
 	}
 }
 
-func TestAC1EachPlatformHasAGuardAsset(t *testing.T) {
-	var got []string
-	for _, p := range Platforms {
-		got = append(got, GuardAsset(p))
-	}
-	want := []string{"satelle-upgrade-guard-linux-amd64", "satelle-upgrade-guard-linux-arm64", "satelle-upgrade-guard-darwin-amd64", "satelle-upgrade-guard-darwin-arm64"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("AC1: guard assets %v, want %v", got, want)
-	}
-	for _, p := range Platforms {
-		if GuardAsset(p) == Asset(p) {
-			t.Fatalf("AC1: the guard asset of %s is the satelle asset", p)
-		}
-	}
-}
-
 func TestSto_6eb5ac00AC3AssetsNameEveryCLIBinaryAndSHA256SUMS(t *testing.T) {
 	got := Assets()
 	want := map[string]bool{Sums: true, Installer: true}
 	for _, p := range Platforms {
 		want[Asset(p)] = true
-		want[GuardAsset(p)] = true
 	}
 	if len(got) != len(want) {
 		t.Fatalf("AC3: Assets() is %q", got)
