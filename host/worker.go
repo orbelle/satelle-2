@@ -665,18 +665,26 @@ func (w *newWorker) trusts(ctx context.Context) error {
 	return nil
 }
 
-func (w *newWorker) trusted(program string, t *trust) {
-	what := "trust of " + program
-	is, err := t.holds(w.home, w.root)
+func (w *newWorker) trusting(program string, t *trust) (is bool, fix string, err error) {
+	is, err = t.holds(w.home, w.root)
 	switch {
 	case err != nil:
-		w.fault(what, err, w.over(true, "cd "+word(w.root)+" && "+program))
+		return false, w.over(true, "cd "+word(w.root)+" && "+program), err
+	case !is && within(w.root, w.home):
+		return false, "move the factory to a folder of its own", fmt.Errorf("the factory is the home folder %s, and no program is told to trust that", w.root)
+	}
+	return is, w.again() + " --trust", nil
+}
+
+func (w *newWorker) trusted(program string, t *trust) {
+	what := "trust of " + program
+	is, fix, err := w.trusting(program, t)
+	switch {
+	case err != nil:
+		w.fault(what, err, fix)
 		return
 	case is:
 		w.ok(what, program+" trusts "+w.root)
-		return
-	case within(w.root, w.home):
-		w.fault(what, fmt.Errorf("the factory is the home folder %s, and no program is told to trust that", w.root), "move the factory to a folder of its own")
 		return
 	}
 	if !w.Trust {
@@ -779,19 +787,23 @@ func (w *newWorker) judge(name string, a Agent, kept cloud.Agent, now bool) {
 	if !now {
 		then = ", when it was last asked at " + kept.Checked.Local().Format(time.DateTime)
 	}
-	trusts := true
+	trusts, fix, untold := true, "", error(nil)
 	if use.trust != nil {
-		trusts, _ = use.trust.holds(w.home, w.root)
+		trusts, fix, untold = w.trusting(a.Program, use.trust)
 	}
 	switch {
 	case kept.State == cloud.AtLimit && kept.Until.After(time.Now()):
 		w.ok(what, "works, and is at its limit until "+kept.Until.Local().Format(time.DateTime))
+	case kept.State == cloud.AtLimit:
+		w.fault(what, fmt.Errorf("it is not checked yet: it was at its limit until %s, and has not worked since", kept.Until.Local().Format(time.DateTime)), w.again())
 	case kept.State != cloud.Failing:
 		w.ok(what, "works"+then)
 	case signedOut.MatchString(kept.Reason):
 		w.fault(what, fmt.Errorf("%s is not signed in%s: %s", a.Program, then, kept.Reason), w.over(true, systemOf(runtime.GOOS).within(use.signIn)))
+	case untold != nil:
+		w.fault(what, fmt.Errorf("%s does not work%s: %s; %w", a.Program, then, kept.Reason, untold), fix)
 	case !trusts:
-		w.fault(what, fmt.Errorf("%s does not trust the folder %s%s: %s", a.Program, w.root, then, kept.Reason), w.again()+" --trust")
+		w.fault(what, fmt.Errorf("%s does not trust the folder %s%s: %s", a.Program, w.root, then, kept.Reason), fix)
 	default:
 		w.fault(what, fmt.Errorf("%s does not work%s: %s", a.Program, then, kept.Reason), w.over(true, "cd "+word(w.root)+" && "+word(w.program)+" doctor"))
 	}
