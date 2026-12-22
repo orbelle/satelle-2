@@ -104,6 +104,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	if !mine {
 		os.Remove(f.runtime(loadFile))
 	}
+	os.Remove(f.runtime(lacksFile))
 	f.program.starts(version)
 	s, err := f.shift(ctx, program, version, tell)
 	if err != nil {

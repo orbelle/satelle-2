@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,13 +26,14 @@ const (
 )
 
 type role struct {
-	mu     sync.Mutex
-	stands bool
-	others bool
-	term   uint64
-	until  time.Time
-	hosts  []cloud.Host
-	drains bool
+	mu      sync.Mutex
+	started bool
+	stands  bool
+	others  bool
+	term    uint64
+	until   time.Time
+	hosts   []cloud.Host
+	drains  bool
 }
 
 func (r *role) know(hosts []cloud.Host) {
@@ -46,7 +48,7 @@ func (r *role) known() []cloud.Host {
 	return r.hosts
 }
 
-func (r *role) many() bool { return len(r.known()) > 1 }
+func (r *role) many() bool { return r.started || len(r.known()) > 1 }
 
 func (r *role) this() int64 {
 	for _, h := range r.known() {
@@ -69,7 +71,7 @@ func (r *role) name(id int64) string {
 func (r *role) set(stands, others bool, term uint64, until time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.stands, r.others, r.term, r.until, r.drains = stands, others, term, until, false
+	r.stands, r.others, r.term, r.until, r.drains = stands, others || r.started, term, until, false
 }
 
 func (r *role) drain(term uint64) {
@@ -191,6 +193,9 @@ func (s *shift) turn(ctx context.Context) {
 func (s *shift) take(ctx context.Context) error {
 	f := s.f
 	j, err := f.joined()
+	if j == nil && f.role.started {
+		return cmp.Or(err, errors.New("this machine has not joined its factory"))
+	}
 	if j == nil {
 		s.begin(ctx)
 		if err != nil {
@@ -213,6 +218,12 @@ func (s *shift) take(ctx context.Context) error {
 	}
 	f.share.beat(&b)
 	at, n, err := f.beat(ctx, j, b)
+	if ctx.Err() == nil {
+		f.able.heard(err)
+		if fault := f.noteLacks(); fault != nil {
+			s.tell("what this host lacks cannot be written: " + fault.Error())
+		}
+	}
 	if err != nil && at.Work && client.Status(err) == http.StatusUnauthorized {
 		term, _ := f.role.may()
 		f.role.set(true, true, term, time.Time{})
@@ -220,7 +231,7 @@ func (s *shift) take(ctx context.Context) error {
 		return errors.Join(err, f.take(s.ctx, nil), f.amend(j, func(now *joined) { now.Until = time.Time{} }))
 	}
 	if err != nil {
-		if !j.others() {
+		if f.alone(j) {
 			term, _ := f.role.may()
 			f.role.set(false, false, term, time.Time{})
 			if lacks == nil {
@@ -372,7 +383,7 @@ func (f *Factory) heardOf(j *joined, asked time.Time, err error) error {
 	}
 	j.Away = asked
 	return f.amend(j, func(now *joined) {
-		if now.Away = asked; !asked.IsZero() && now.Unled.IsZero() && now.others() {
+		if now.Away = asked; !asked.IsZero() && now.Unled.IsZero() && !f.alone(now) {
 			now.Unled = asked
 		}
 	})
@@ -540,7 +551,7 @@ func (f *Factory) MayChange(ctx context.Context, act string) error {
 	if j == nil || err != nil {
 		return err
 	}
-	keeps := (act == "story new" || act == "story revise") && j.others() && j.led()
+	keeps := (act == "story new" || act == "story revise") && !f.alone(j) && j.led()
 	if keeps && !j.Away.IsZero() && f.Serving() {
 		return Away{j.Away}
 	}
@@ -551,13 +562,13 @@ func (f *Factory) MayChange(ctx context.Context, act string) error {
 	hosts, err := f.askHosts(ctx, j.Server, j.Name)
 	prime := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.Prime })
 	switch {
-	case err != nil && !j.others():
-		return nil
 	case keeps && unanswered(err):
 		if !j.Away.IsZero() {
 			asked = j.Away
 		}
 		return Away{asked}
+	case err != nil && !j.others():
+		return nil
 	case err != nil:
 		who := "no host was"
 		if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.Prime }); i >= 0 {

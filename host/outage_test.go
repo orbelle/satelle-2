@@ -2,6 +2,7 @@ package host
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -251,6 +252,32 @@ func TestAC1OnlyTheTimeWithoutAPrimeIsTakenFromALimit(t *testing.T) {
 	if _, err := b.item("sto_2"); err != nil || !b.at().Unled.IsZero() {
 		t.Errorf("AC1: the time was counted before the ledger was followed: %v", err)
 	}
+}
+
+func TestAC1AStartedMachineThatIsAloneWaitsForTheServerToo(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	m := s.lone(nil, begun{})
+	m.remote("")
+	m.serve()
+	m.says("this host is prime under number")
+	m.cutOff()
+	if m.at().Unled.IsZero() {
+		t.Error("AC1: the time in which it may start nothing counts against the limits")
+	}
+	var away Away
+	if err := m.MayChange(t.Context(), "story new"); !errors.As(err, &away) {
+		t.Errorf("AC4: a story is not kept: %v", err)
+	}
+	s.passes(time.Hour, m)
+	if err := m.MayChange(t.Context(), "story new"); !errors.As(err, &away) {
+		t.Errorf("AC4: a story is not kept after its time: %v", err)
+	}
+	if now, err := m.Status(t.Context()); err != nil || !now.Joined.Started {
+		t.Errorf("AC5: status does not know that it was started: %+v %v", now.Joined, err)
+	}
+	m.cut.Store(false)
+	m.until("the time is taken from the limits", func() bool { return m.at().Unled.IsZero() })
 }
 
 func TestAC2TheEventsOfAnOutageAreSentAndNotSetAside(t *testing.T) {

@@ -35,6 +35,7 @@ type Joined struct {
 	Hosts    []cloud.Host `json:",omitempty"`
 	Away     *time.Time   `json:",omitempty"`
 	Until    *time.Time   `json:",omitempty"`
+	Started  bool         `json:",omitempty"`
 }
 
 type joined struct {
@@ -50,6 +51,8 @@ type joined struct {
 func (j *joined) others() bool {
 	return slices.ContainsFunc(j.Hosts, func(h cloud.Host) bool { return !h.This })
 }
+
+func (f *Factory) alone(j *joined) bool { return !j.others() && !f.role.started }
 
 func (j *joined) led() bool {
 	return slices.ContainsFunc(j.Hosts, func(h cloud.Host) bool { return h.This && h.Prime })
@@ -240,7 +243,7 @@ func (f *Factory) Joined() (*Joined, error) {
 	if err != nil {
 		return nil, err
 	}
-	j := &Joined{Server: at.Server, Name: at.Name, Page: at.Server + cloud.PageOf(at.Name), Unsent: last - min(at.Sent, last), Hosts: at.Hosts}
+	j := &Joined{Server: at.Server, Name: at.Name, Page: at.Server + cloud.PageOf(at.Name), Unsent: last - min(at.Sent, last), Hosts: at.Hosts, Started: f.role.started}
 	if !at.Away.IsZero() {
 		j.Away = &at.Away
 	}

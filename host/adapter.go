@@ -1,11 +1,16 @@
 package host
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
@@ -21,6 +26,7 @@ type adapter struct {
 	install string
 	signIn  string
 	trust   *trust
+	records func(dir string) error
 }
 
 type session struct {
@@ -34,6 +40,7 @@ type session struct {
 	writes   []string
 	commands []string
 	config   Config
+	trusted  []string
 }
 
 type answer struct {
@@ -122,6 +129,44 @@ func (s session) rules(edits []string, before, command string) (rules []string) 
 		rules = append(rules, command+"("+c+")", command+"("+c+" *)")
 	}
 	return rules
+}
+
+var recording sync.Mutex
+
+func inHome(path string, change func(data []byte) ([]byte, error)) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	path = filepath.Join(home, path)
+	recording.Lock()
+	defer recording.Unlock()
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	made, err := change(data)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if bytes.Equal(made, data) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return writeSynced(path, made)
+}
+
+func table(in map[string]any, name string) (map[string]any, error) {
+	if in[name] == nil {
+		in[name] = map[string]any{}
+	}
+	of, ok := in[name].(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%s is no table", name)
+	}
+	return of, nil
 }
 
 func agentAround() string {

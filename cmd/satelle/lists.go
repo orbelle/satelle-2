@@ -232,7 +232,7 @@ func outage(s host.Status) []string {
 		starts = "nothing new starts, because serve is not running"
 	case cannot != "":
 		starts = "nothing new starts, because this machine cannot work: " + cannot
-	case len(j.Hosts) < 2:
+	case len(j.Hosts) < 2 && !j.Started:
 		starts = "work goes on, because no other machine can be prime"
 	case prime.This && j.Until != nil && time.Now().Before(*j.Until):
 		starts = fmt.Sprintf("new work starts until %s, when its time as prime ends", j.Until.Local().Format(time.TimeOnly))
@@ -318,12 +318,31 @@ func sections(s host.Status) (parts []section) {
 			ill.does = append(ill.does, "satelle doctor")
 		}
 	}
-	for _, part := range []section{ill, old} {
+	for _, part := range []section{ill, old, lacking(s)} {
 		if len(part.rows) != 0 {
 			parts = append(parts, part)
 		}
 	}
 	return parts
+}
+
+func lacking(s host.Status) section {
+	part := section{title: "machines lack"}
+	add := func(name string, lacks []cloud.Lack) {
+		for _, l := range lacks {
+			part.rows = append(part.rows, []string{name, "", l.What, l.Why})
+			part.does = append(part.does, "")
+		}
+	}
+	add("this machine", s.Lacks)
+	if s.Joined != nil {
+		for _, h := range s.Joined.Hosts {
+			if !h.This {
+				add(h.Name(), h.Lacks())
+			}
+		}
+	}
+	return part
 }
 
 func stateText(state string, until time.Time) string {
