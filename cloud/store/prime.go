@@ -16,6 +16,11 @@ import (
 
 const Lease = 20 * time.Second
 
+const (
+	untold     = "''"
+	signedInBy = "(SELECT a.principal FROM cloud.factories f JOIN cloud.accounts a ON a.id = f.account WHERE f.id = h.factory)"
+)
+
 var ErrNotPrime = errors.New("this host is not prime under that number")
 
 func fenced(err error) error {
@@ -135,12 +140,17 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	if err != nil {
 		return n, err
 	}
-	offer := cmp.Or(string(b.Offer), "null")
-	if _, err := f.tx.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, aside, offer) VALUES ($1, $2, $3, $4, $5, $6)
-		ON CONFLICT (factory, host) DO UPDATE SET seen = $3, serves = $4, aside = $5, offer = $6`, f.id, f.who.Host, f.now, serves, string(aside), offer); err != nil {
+	agents, err := json.Marshal(b.Agents)
+	if err != nil {
 		return n, err
 	}
-	all, err := list(ctx, f.tx, f.id, f.who.Host)
+	offer := cmp.Or(string(b.Offer), "null")
+	if _, err := f.tx.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, aside, offer, version, agents) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		ON CONFLICT (factory, host) DO UPDATE SET seen = $3, serves = $4, aside = $5, offer = $6, version = $7, agents = $8`,
+		f.id, f.who.Host, f.now, serves, string(aside), offer, b.Version, string(agents)); err != nil {
+		return n, err
+	}
+	all, err := list(ctx, f.tx, f.id, f.who.Host, untold)
 	if err != nil {
 		return n, err
 	}
@@ -200,15 +210,15 @@ func (h *Hub) HandBack(ctx context.Context, who Machine, name string) ([]cloud.H
 }
 
 func (h *Hub) Hosts(ctx context.Context, who Machine, name string) ([]cloud.Host, error) {
-	return hosts(ctx, h.pool, who.Account, name, who.Host)
+	return hosts(ctx, h.pool, who.Account, name, who.Host, untold)
 }
 
-func hosts(ctx context.Context, q querier, account int64, name string, this int64) ([]cloud.Host, error) {
+func hosts(ctx context.Context, q querier, account int64, name string, this int64, principal string) ([]cloud.Host, error) {
 	id, err := factoryID(ctx, q, account, name)
 	if err != nil {
 		return nil, err
 	}
-	all, err := list(ctx, q, id, this)
+	all, err := list(ctx, q, id, this, principal)
 	found := []cloud.Host{}
 	for _, s := range all {
 		found = append(found, s.Host)
@@ -216,14 +226,15 @@ func hosts(ctx context.Context, q querier, account int64, name string, this int6
 	return found, err
 }
 
-func list(ctx context.Context, q querier, id, this int64) ([]serving, error) {
-	rows, err := q.Query(ctx, `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.aside, h.offer, h.serves > clock_timestamp(), coalesce(p.host = h.host AND p.until > clock_timestamp(), false)
-		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory WHERE h.factory = $1 ORDER BY h.host`, id)
+func list(ctx context.Context, q querier, id, this int64, principal string) ([]serving, error) {
+	rows, err := q.Query(ctx, `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.aside, h.offer, h.serves > clock_timestamp(), coalesce(p.host = h.host AND p.until > clock_timestamp(), false),
+		h.version, h.agents, h.seen < clock_timestamp() - $2::interval, `+principal+`
+		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory WHERE h.factory = $1 ORDER BY h.host`, id, Lease)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (s serving, err error) {
-		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Offer, &s.Serves, &s.Prime)
+		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Offer, &s.Serves, &s.Prime, &s.Version, &s.Agents, &s.Gone, &s.Principal)
 		s.This = s.ID == this
 		return s, err
 	})

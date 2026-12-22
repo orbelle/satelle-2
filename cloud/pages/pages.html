@@ -22,6 +22,18 @@
 <h1>{{.Name}}</h1>{{$page := .}}
 <p>{{if .Status.Person}}<a href="{{.Base}}needs">What needs a person: {{len .Status.Person}}</a>{{else}}Nothing needs a person.{{end}}</p>
 {{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}</p>{{end}}
+<section class="panel"><h2>Machines</h2>
+{{if .Hosts}}<table class="grid-table stack">
+<thead><tr><th scope="col">Machine</th><th scope="col">Role</th><th scope="col">Signed in by</th><th scope="col">Version</th><th scope="col">Last seen</th><th scope="col">Load</th><th scope="col">Works on</th></tr></thead>
+<tbody>
+{{range .Hosts}}<tr><td>{{.Name}}</td><td data-label="Role">{{.Role}}{{if .HandedBack}}, handed the role back{{end}}</td><td data-label="Signed in by">{{with .Principal}}{{.}} {{end}}({{.Signed}})</td><td data-label="Version">{{or .Version "not known"}}</td><td data-label="Last seen">{{template "time" .Seen}}</td><td data-label="Load">{{with .Load}}{{.Takes}} <small>{{.Measured}}</small>{{else}}not reported{{end}}</td><td data-label="Works on">{{range $i, $run := .Runs}}{{if $i}}, {{end}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a> <small>{{.Step}}</small>{{else}}nothing{{end}}</td></tr>
+{{end}}</tbody></table>{{else}}<p class="empty">No machine has been seen yet.</p>{{end}}</section>
+<section class="panel"><h2>Agents</h2>
+{{if .Agents}}<table class="grid-table stack">
+<thead><tr><th scope="col">Agent</th><th scope="col">Program and model</th><th scope="col">Stands in</th><th scope="col">State on each machine</th></tr></thead>
+<tbody>
+{{range .Agents}}<tr><td>{{.Name}}</td><td data-label="Program and model">{{.Program}}, {{.Model}}</td><td data-label="Stands in">{{or .Fallback "nothing"}}</td><td data-label="State on each machine"><ul class="plain">{{range .On}}<li>{{.Machine}}: {{.State}}{{if not .Until.IsZero}} until {{template "time" .Until}}{{end}}{{if .Checked.IsZero}}, never checked{{else}}, checked {{template "time" .Checked}}{{end}}{{with .Reason}}<br><small>{{.}}</small>{{end}}</li>{{end}}</ul></td></tr>
+{{end}}</tbody></table>{{else}}<p class="empty">No agent is known yet.</p>{{end}}</section>
 <section class="panel"><h2>Load</h2>
 {{with .Status.Intake}}<p class="meta">{{.}}</p>{{end}}
 {{range .Status.Load}}<div class="load"><span>{{.Group}}</span>{{if .Full}}<progress class="tone-{{.Tone}}" value="{{.Items}}" max="{{.Full}}" aria-label="{{.Group}}"></progress>{{end}}<span class="tone-{{.Tone}}">{{.Items}}{{if .Full}} of {{.Full}}{{end}}, {{.State}}</span></div>
@@ -32,12 +44,6 @@
 {{template "queues" .}}</section>
 <section class="panel"><h2>Waits <span class="count">{{.Content.Waits.Count}}</span></h2>
 {{template "work" .Work .Content.Waits "Nothing waits."}}</section>
-<section class="panel"><h2>Hosts</h2>
-{{if .Hosts}}<table class="grid-table stack">
-<thead><tr><th scope="col">Host</th><th scope="col">Role</th><th scope="col">Signed in as</th><th scope="col">Last seen</th><th scope="col">Load</th><th scope="col">Does now</th></tr></thead>
-<tbody>
-{{range .Hosts}}<tr><td>{{.Name}}</td><td data-label="Role">{{if .Prime}}prime{{else}}stands by{{end}}{{if .HandedBack}}, handed the role back{{end}}</td><td data-label="Signed in as">{{.Signed}}</td><td data-label="Last seen">{{template "time" .Seen}}</td><td data-label="Load">{{with .Load}}{{.Takes}} <small>{{.Measured}}</small>{{else}}not reported{{end}}</td><td data-label="Does now">{{range $page.Does .}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a> <small>{{.Step}}</small> {{else}}nothing{{end}}</td></tr>
-{{end}}</tbody></table>{{else}}<p class="empty">No host has been seen yet.</p>{{end}}</section>
 {{template "bottom" .}}{{end}}
 
 {{define "ask"}}<p>{{with .Step}}<span class="term">{{.}}</span> {{end}}{{.What}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</p>
