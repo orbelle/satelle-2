@@ -43,11 +43,12 @@ func TestAC5HelpReleaseSaysGitHubRunsNoTestsAndAPushToMainSwapsTheImagesInBefore
 	for _, want := range []string{
 		"No test run uses the race detector",
 		"GitHub runs no tests: tests run in the factory's stations",
-		"The satelle repository's release train runs its scripts/release/ commands on a factory host for the landed commit, in this order",
-		"writes a release record (release.json) naming the commit, the version vX.Y.Z and each image's kind (server or site), app, service URL, archive and sha256, and no registry or registry digest, the record satelle-2-infra reads to deploy the release, and builds no CLI binary",
-		"tag.sh pushes the tag vVERSION at the commit",
-		"the GitHub release vVERSION carries every CLI binary and SHA256SUMS",
-		"The satelle repository runs no fly or flyctl command: satelle-2-infra owns every change to Fly",
+		"The satelle repository builds and publishes its release on the factory's machine with its scripts/release/ commands, in this order",
+		"build.sh builds the program for Linux and macOS, an image archive for each of satelle-hub, satelle-server and satelle-site, and release.json",
+		"publish.sh makes the GitHub release vVERSION at the commit, which is seen, with its tag, only when every file is there",
+		"live.sh waits for the rollout and prints the version each service answers with",
+		"deploy.yml, which builds nothing: it swaps each app's image by digest and changes no setting",
+		"satelle-2-infra owns apps, settings, secrets and tokens",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("AC5: help release lacks %q", want)
@@ -56,9 +57,9 @@ func TestAC5HelpReleaseSaysGitHubRunsNoTestsAndAPushToMainSwapsTheImagesInBefore
 	if strings.Contains(body, "nightly regression") {
 		t.Error("AC1: help release still says a nightly regression runs the suite on GitHub")
 	}
-	for _, gone := range []string{"deploy.sh", "publish.sh publishes", "flyctl deploy", "FLY_API_TOKEN"} {
+	for _, gone := range []string{"tag.sh", "verify.sh", "cli-release.yml"} {
 		if strings.Contains(body, gone) {
-			t.Errorf("AC2 (sto_e93d01db): help release still names %q", gone)
+			t.Errorf("AC8: help release still names %q", gone)
 		}
 	}
 }

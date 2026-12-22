@@ -36,11 +36,10 @@ and SATELLE_INSTALL_DIR. For example:
 
 VERSIONS AND UPDATES
 
-Every landing of main is a version: .version holds MAJOR.MINOR (2.1) and the patch is the number of first-parent
-commits on main since tag vMAJOR.MINOR.0, computed when the binary is built, so no commit ever changes a version. A
-build of a commit that is not on main reports MAJOR.MINOR.N-dev. A person raises the major or minor by editing .version
-and tagging the line's first commit. A release is published for every landed train: the release train's publish
-station dispatches the release workflow for the landed commit, tagged with its version (satelle help release).
+Every landing on the released branch is a version: .version holds MAJOR.MINOR (2.3) and the patch is the number of
+commits along the branch's first parents since the one that began the line, computed when the binary is built, so no
+commit ever changes a version. A build of any other commit reports MAJOR.MINOR.N-dev. A person raises the major or
+minor by editing .version. How a release is built and published: satelle help release.
 
 An installed release build updates itself; a build from source never does:
 

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestAC1ReleaseRefusesWhatIsNotANewLandingOfMain(t *testing.T) {
+func TestAC1ReleaseRefusesWhatIsNotANewCommitOfTheReleasedBranch(t *testing.T) {
 	dir := t.TempDir()
 	git := func(args ...string) {
 		t.Helper()
@@ -24,13 +24,12 @@ func TestAC1ReleaseRefusesWhatIsNotANewLandingOfMain(t *testing.T) {
 	}
 	git("add", ".version")
 	git("commit", "-q", "-m", "version")
-	git("tag", "v2.1.0")
 	git("commit", "-q", "--allow-empty", "-m", "landing 1")
-	git("tag", "v2.1.1", "v2.1.0")
+	git("tag", "v2.1.1", "HEAD^")
 	out := filepath.Join(dir, "dist-release")
 	refused := func(want string) {
 		t.Helper()
-		_, err := buildRelease(releaseOptions{Root: dir, Out: out})
+		_, err := buildRelease(releaseOptions{Root: dir, Out: out, Branch: "main"})
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("AC1: want %q, got %v", want, err)
 		}
@@ -39,14 +38,17 @@ func TestAC1ReleaseRefusesWhatIsNotANewLandingOfMain(t *testing.T) {
 		}
 	}
 	refused("tag v2.1.1 already exists on")
-	if got := buildVersion(dir, ""); got != "2.1.1" {
+	if got := buildVersion(dir, "main"); got != "2.1.1" {
 		t.Fatalf("AC1: -version on main printed %q", got)
 	}
 	git("checkout", "-q", "-b", "story/x")
 	git("commit", "-q", "--allow-empty", "-m", "unlanded")
-	refused("is not a landing of main")
-	if got := buildVersion(dir, ""); got != "2.1.1-dev" {
+	refused("is not among the first parents of main")
+	if got := buildVersion(dir, "main"); got != "2.1.1-dev" {
 		t.Fatalf("AC1: -version off main printed %q", got)
+	}
+	if got := buildVersion(dir, "story/x"); got != "2.1.2" {
+		t.Fatalf("AC1: -version on the branch that is given printed %q", got)
 	}
 	if err := os.WriteFile(filepath.Join(dir, ".version"), []byte("satelle-hub.version: 2.2.0\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -55,7 +57,7 @@ func TestAC1ReleaseRefusesWhatIsNotANewLandingOfMain(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".version"), []byte("satelle-hub.version: 2.2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := buildVersion(dir, ""); got != "2.2.0-dev" {
-		t.Fatalf("AC1: -version with no tag for the line printed %q", got)
+	if got := buildVersion(dir, "main"); got != "2.2.0-dev" {
+		t.Fatalf("AC1: -version of a line no branch has begun printed %q", got)
 	}
 }

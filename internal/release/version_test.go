@@ -3,6 +3,7 @@ package release
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -34,65 +35,100 @@ func (r *repo) commit(msg string) string {
 	return r.git("rev-parse", "HEAD")
 }
 
-func (r *repo) describe(main string) Stamp {
+func (r *repo) line(line string) string {
 	r.t.Helper()
-	s, err := Describe(r.dir, Line{2, 1}, main)
+	if err := os.WriteFile(filepath.Join(r.dir, ".version"), []byte("satelle-hub.version: "+line+"\n"), 0o644); err != nil {
+		r.t.Fatal(err)
+	}
+	r.git("add", ".version")
+	return r.commit("the line " + line)
+}
+
+func (r *repo) describe(branch string) Stamp {
+	r.t.Helper()
+	s, err := Describe(r.dir, Line{2, 1}, branch)
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	return s
 }
 
-func TestAC1VersionCountsFirstParentLandingsOfMainSinceTheTag(t *testing.T) {
+func TestAC1VersionCountsTheFirstParentsOfTheReleasedBranchSinceItsLineBegan(t *testing.T) {
 	r := newRepo(t)
+	r.line("2.0")
 	r.commit("before")
-	tagged := r.commit("2.1 begins")
-	r.git("tag", "v2.1.0")
-	if s := r.describe(""); s.Version != "2.1.0" || !s.OnMain || s.Commit != tagged {
-		t.Fatalf("AC1: the tagged commit: %+v", s)
+	r.git("checkout", "-q", "-b", "story/line")
+	r.line("2.1")
+	r.commit("more of the story that begins the line")
+	r.git("checkout", "-q", "main")
+	r.git("merge", "-q", "--no-ff", "-m", "2.1 begins", "story/line")
+	start := r.git("rev-parse", "HEAD")
+	if s := r.describe("main"); s != (Stamp{"2.1.0", start, true}) {
+		t.Fatalf("AC1: the commit that began the line: %+v", s)
 	}
 	r.commit("landing 1")
 	r.git("checkout", "-q", "-b", "story/x")
-	story1 := r.commit("story work 1")
-	story2 := r.commit("story work 2")
+	r.commit("story work 1")
+	story := r.commit("story work 2")
 	r.git("checkout", "-q", "main")
 	r.git("merge", "-q", "--no-ff", "-m", "landing 2", "story/x")
 	landed := r.git("rev-parse", "HEAD")
-	s := r.describe("")
-	if s.Version != "2.1.2" || !s.OnMain || s.Commit != landed || s.Main != "refs/heads/main" {
-		t.Fatalf("AC1: two landings, one of them a merge of two story commits: %+v", s)
+	if s := r.describe("main"); s != (Stamp{"2.1.2", landed, true}) {
+		t.Fatalf("AC1: two landings, one of them a merge of two commits: %+v", s)
 	}
-	r.git("checkout", "-q", story2)
-	if s := r.describe(""); s.Version != "2.1.1-dev" || s.OnMain || s.Commit != story2 {
-		t.Fatalf("AC1: a story commit merged into main is not a landing: %+v", s)
+	r.git("checkout", "-q", story)
+	if s := r.describe("main"); s != (Stamp{"2.1.1-dev", story, false}) {
+		t.Fatalf("AC1: a story commit that was merged is not a landing: %+v", s)
 	}
-	r.git("checkout", "-q", story1)
-	if s := r.describe("refs/heads/main"); s.Version != "2.1.1-dev" || s.OnMain {
-		t.Fatalf("AC1: %+v", s)
+	r.git("checkout", "-q", "main")
+	if err := os.WriteFile(filepath.Join(r.dir, ".version"), []byte("# a note\nsatelle-hub.version: 2.1\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	r.git("checkout", "-q", "-b", "story/y", landed)
-	r.commit("unlanded work")
-	if s := r.describe(""); s.Version != "2.1.2-dev" || s.OnMain {
-		t.Fatalf("AC1: a commit off main reports the version it builds on, with -dev: %+v", s)
+	r.git("add", ".version")
+	noted := r.commit("a note in .version does not begin a line")
+	if s := r.describe("main"); s != (Stamp{"2.1.3", noted, true}) {
+		t.Fatalf("AC1: an edit of .version that keeps the line: %+v", s)
 	}
-	if status := r.git("status", "--porcelain"); status != "" {
-		t.Fatalf("AC1: describing changed the repository: %s", status)
+	r.line("2.2")
+	r.git("checkout", "-q", landed)
+	if s := r.describe("main"); s != (Stamp{"2.1.2", landed, true}) {
+		t.Fatalf("AC1: an earlier commit once the next line has begun: %+v", s)
 	}
-	r.git("tag", "-d", "v2.1.0")
-	if _, err := Describe(r.dir, Line{2, 1}, ""); err == nil || !strings.Contains(err.Error(), "tag v2.1.0") {
-		t.Fatalf("AC1: no tag: %v", err)
+	if tags := r.git("tag"); tags != "" {
+		t.Fatalf("AC1: the count made or needed a tag: %s", tags)
 	}
 }
 
-func TestAC1VersionPrefersTheRemoteMain(t *testing.T) {
+func TestAC1VersionCountsOnTheBranchThatIsGiven(t *testing.T) {
 	r := newRepo(t)
-	r.commit("2.1 begins")
-	r.git("tag", "v2.1.0")
-	first := r.commit("landing 1")
-	r.commit("local only")
-	r.git("update-ref", "refs/remotes/origin/main", first)
-	if s := r.describe(""); s.Main != "refs/remotes/origin/main" || s.OnMain || s.Version != "2.1.1-dev" {
-		t.Fatalf("AC1: %+v", s)
+	r.line("2.0")
+	r.git("checkout", "-q", "-b", "other")
+	r.line("2.1")
+	landed := r.commit("landing 1")
+	if s := r.describe("other"); s != (Stamp{"2.1.1", landed, true}) {
+		t.Fatalf("AC1: on the branch other: %+v", s)
+	}
+	if s := r.describe("main"); s != (Stamp{"2.1.0-dev", landed, false}) {
+		t.Fatalf("AC1: main has not begun the line: %+v", s)
+	}
+	if _, err := Describe(r.dir, Line{2, 1}, "gone"); err == nil || !strings.Contains(err.Error(), "branch gone") {
+		t.Fatalf("AC1: a branch that is not there: %v", err)
+	}
+	r.git("update-ref", "refs/remotes/origin/other", landed)
+	r.commit("not pushed")
+	if s := r.describe("other"); s.OnBranch || s.Version != "2.1.1-dev" {
+		t.Fatalf("AC1: a commit that origin does not hold: %+v", s)
+	}
+}
+
+func TestAC1AShallowCloneIsNotCounted(t *testing.T) {
+	r := newRepo(t)
+	r.line("2.1")
+	r.commit("landing 1")
+	shallow := filepath.Join(t.TempDir(), "shallow")
+	r.git("clone", "-q", "--depth", "1", "file://"+r.dir, shallow)
+	if s, err := Describe(shallow, Line{2, 1}, "main"); err == nil || !strings.Contains(err.Error(), "--unshallow") {
+		t.Fatalf("AC1: a shallow clone counts as %+v (%v)", s, err)
 	}
 }
 

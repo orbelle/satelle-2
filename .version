@@ -1,12 +1,6 @@
-# Canonical version line for the satelle binary, the satelle-hub container
-# image, and the satelle-server and satelle-site images and binaries.
-# satelle-hub.version is the release line MAJOR.MINOR: satelle,
-# satelle-server and satelle-site are stamped MAJOR.MINOR.N, N counted from
-# the landings of main since tag vMAJOR.MINOR.0 (go run ./cmd/dist -version),
-# by the Makefile, the release workflow, scripts/build-satelle-server.sh, which
-# satelle-server.Dockerfile runs, and scripts/build-satelle-site.sh, which
-# satelle-site.Dockerfile runs.
-# .version is a build-time source file and is not copied into the final
-# scratch images.
+# The release line MAJOR.MINOR of the satelle binary and of the images
+# satelle-server, satelle-hub and satelle-site. A commit is MAJOR.MINOR.N, N
+# counted along the first parents of the released branch since the commit that
+# began the line (go run ./cmd/dist -version -branch BRANCH).
 
-satelle-hub.version: 2.2
+satelle-hub.version: 2.3
