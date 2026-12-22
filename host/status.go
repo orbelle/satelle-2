@@ -32,6 +32,7 @@ type Status struct {
 	Machine *cloud.Load    `json:",omitempty"`
 	Intake  *engine.Intake `json:",omitempty"`
 	Joined  *Joined        `json:",omitempty"`
+	Service *Service       `json:",omitempty"`
 	Unread  string         `json:",omitempty"`
 }
 

@@ -273,6 +273,7 @@ func TestAC6DoctorNamesANewerReleaseAndAServeOfAnotherVersion(t *testing.T) {
 func TestAC6DoctorFindsNoFaultWhenTheReleasesDoNotAnswer(t *testing.T) {
 	t.Parallel()
 	w := newOlderWorld(t)
+	w.install()
 	w.env = append(w.env, "SATELLE_RELEASE_BASE="+nowhere)
 	if out := w.ok("doctor"); !strings.Contains(out, "ok     release: whether a newer one is there is not known") {
 		t.Errorf("doctor says\n%s", out)

@@ -229,16 +229,16 @@ func TestAC4TheNextPrimeDoesWhatTheLastOneDidNotSendAndOnlyOnce(t *testing.T) {
 	it, _ := d.a.item("sto_1")
 	act := cloud.Act{ID: "act_stop", By: "ann", What: cloud.ActMove, About: "sto_1", To: "aside", For: it.EnteredBy}
 	d.send("ann", act)
-	must(t, d.a.obey([]cloud.Act{act}))
+	must(t, d.a.obey(t.Context(), []cloud.Act{act}))
 	if now, _ := d.a.item("sto_1"); now.Step != "aside" {
 		t.Fatalf("the first prime did not do it: %s", now.Step)
 	}
 	d.b.serve()
 	d.settled("act_stop")
 	n := len(d.b.events0())
-	must(t, d.b.obey([]cloud.Act{act, act}))
+	must(t, d.b.obey(t.Context(), []cloud.Act{act, act}))
 	act.Back = true
-	must(t, d.b.obey([]cloud.Act{act}))
+	must(t, d.b.obey(t.Context(), []cloud.Act{act}))
 	if now := len(d.b.events0()); now != n {
 		t.Errorf("AC4: an act that is in the ledger made %d more events", now-n)
 	}
@@ -255,7 +255,7 @@ func TestAC5WhatWasTakenBackIsNotDoneAndTheLedgerSaysSo(t *testing.T) {
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
 	it, err := w.item("sto_1")
 	must(t, err)
-	must(t, w.obey([]cloud.Act{{ID: "act_stop", By: "ann", What: cloud.ActMove, About: "sto_1", To: "aside", For: it.EnteredBy, Back: true}}))
+	must(t, w.obey(t.Context(), []cloud.Act{{ID: "act_stop", By: "ann", What: cloud.ActMove, About: "sto_1", To: "aside", For: it.EnteredBy, Back: true}}))
 	events, err := w.store.Read(0)
 	must(t, err)
 	if e := events[len(events)-1]; e.Operation != cloud.OpTakenBack || e.Session != "act_stop" || e.Subject != "sto_1" || e.Host != cloud.Web || e.Actor != "ann" {
@@ -263,5 +263,104 @@ func TestAC5WhatWasTakenBackIsNotDoneAndTheLedgerSaysSo(t *testing.T) {
 	}
 	if now, _ := w.item("sto_1"); now.Step != "draft" {
 		t.Errorf("AC5: it was done all the same: %s", now.Step)
+	}
+}
+
+func created(events []ledger.Event) (n int) {
+	for _, e := range events {
+		if e.Operation == engine.OpCreated {
+			n++
+		}
+	}
+	return n
+}
+
+func TestAC2AStoryFromTheWebIsJudgedAsStoryNewDoes(t *testing.T) {
+	t.Parallel()
+	conceal("the-word-of-the-door")
+	d := newDesk(t)
+	d.a.serve()
+	d.send("ann", cloud.Act{ID: "act_new", What: cloud.ActNew, Story: &cloud.Story{Title: "Dear the-word-of-the-door", Text: "It is the-word-of-the-door.", Category: "letter",
+		Tags: []string{"for:the-word-of-the-door", "short"}, Repository: "child"}})
+	e := d.settled("act_new")
+	if e.Operation != engine.OpCreated || e.Actor != "ann" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || !strings.HasPrefix(e.Subject, "sto_") {
+		t.Fatalf("AC2: the event is %+v", e)
+	}
+	it, err := d.a.item(e.Subject)
+	must(t, err)
+	if strings.Contains(e.Evidence, "the-word-of-the-door") || !strings.HasPrefix(it.Title, "Dear ") || it.Category != "letter" || it.Repository != "child" || len(it.Tags) != 2 || it.Tags[1] != "short" {
+		t.Errorf("AC2: the story is %+v", it)
+	}
+	d.send("ann", cloud.Act{ID: "act_bare", What: cloud.ActNew, Story: &cloud.Story{Text: "no title"}})
+	d.refused("act_bare", "title is missing")
+	d.send("ann", cloud.Act{ID: "act_moon", What: cloud.ActNew, Story: &cloud.Story{Title: "Far", Repository: "moon"}})
+	if e := d.refused("act_moon", `repository "moon" is not in satelle.toml`); !strings.Contains(e.Evidence, `"Title":"Far"`) {
+		t.Errorf("AC2: the ledger does not say which story was refused: %s", e.Evidence)
+	}
+	d.send("ann", cloud.Act{ID: "act_empty", What: cloud.ActNew})
+	d.refused("act_empty", "this act holds no story")
+	d.send("eve", cloud.Act{ID: "act_eve", What: cloud.ActNew, Story: &cloud.Story{Title: "Mine"}})
+	d.refused("act_eve", "eve is not one of the people of this factory")
+	d.send("ann", cloud.Act{ID: "act_next", What: cloud.ActNew, Story: &cloud.Story{Title: "Next"}})
+	if e := d.settled("act_next"); e.Operation != engine.OpCreated {
+		t.Errorf("AC2: after the refusals the next act is %+v", e)
+	}
+	if n := created(d.a.events0()); n != 2 {
+		t.Errorf("AC2: %d stories were made", n)
+	}
+}
+
+func TestAC2AStoryAboveTheLimitOfTheBacklogIsRefusedWithTheReason(t *testing.T) {
+	t.Parallel()
+	w := newLetters(t)
+	w.edit("workflows/rules.toml", "[workflows]", "[waiting]\nmin = 1\nmax = 1\nlast = \"2d\"\nwindow = \"1d\"\n[workflows]")
+	git(t, w.Root, "commit", "--quiet", "-am", "Limit the backlog")
+	w.apply()
+	one := cloud.Act{ID: "act_one", By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "one"}}
+	two := cloud.Act{ID: "act_two", By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "two"}}
+	must(t, w.obey(t.Context(), []cloud.Act{one, one, two, two}))
+	events, err := w.store.Read(0)
+	must(t, err)
+	last := events[len(events)-1]
+	if created(events) != 1 || last.Session != "act_two" || last.Operation != cloud.OpRefused || last.Subject != "" || !strings.Contains(last.Evidence, "no new story is taken: ") {
+		t.Errorf("AC2: %d stories were made, and the ledger ends with %+v", created(events), last)
+	}
+}
+
+func TestAC3AStoryIsChangedFromTheWebWhenReviseAllowsIt(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.a.serve()
+	d.a.raise("sto_1")
+	it, _ := d.a.asks("sto_1")
+	wording := &cloud.Story{Title: "Another", Text: "again", Category: "note", Tags: []string{"new"}, Repository: "child"}
+	d.send("ann", cloud.Act{ID: "act_early", What: cloud.ActChange, About: "sto_1", For: it.Worded, Story: wording})
+	if e := d.refused("act_early", "sto_1 cannot be revised while gate liked is under way"); e.Subject != "sto_1" {
+		t.Errorf("AC3: the refusal is about %q", e.Subject)
+	}
+	must(t, d.a.Book.Move("sto_1", "aside", "", "stop", ann))
+	d.send("ann", cloud.Act{ID: "act_change", What: cloud.ActChange, About: "sto_1", For: it.Worded, Story: wording})
+	if e := d.settled("act_change"); e.Operation != engine.OpReworded || e.Actor != "ann" || e.Host != cloud.Web {
+		t.Errorf("AC3: the event is %+v", e)
+	}
+	if now, _ := d.a.item("sto_1"); now.Title != "Another" || now.Text != "again" || now.Category != "note" || !slices.Equal(now.Tags, []string{"new"}) {
+		t.Errorf("AC3: the story is %+v", now)
+	}
+	d.send("ann", cloud.Act{ID: "act_late", What: cloud.ActChange, About: "sto_1", For: it.Worded, Story: wording})
+	d.refused("act_late", "sto_1 was changed since this was asked")
+	now, _ := d.a.item("sto_1")
+	d.send("ann", cloud.Act{ID: "act_house", What: cloud.ActChange, About: "sto_1", For: now.Worded, Story: &cloud.Story{Title: "Another", Repository: "factory"}})
+	d.refused("act_house", "only a story still at its first step is given another")
+}
+
+func TestAC3AStoryAtItsFirstStepIsGivenAnotherRepository(t *testing.T) {
+	t.Parallel()
+	w := newLetters(t)
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	it, err := w.item("sto_1")
+	must(t, err)
+	must(t, w.obey(t.Context(), []cloud.Act{{ID: "act_house", By: "ann", What: cloud.ActChange, About: "sto_1", For: it.Worded, Story: &cloud.Story{Title: "one", Repository: "factory"}}}))
+	if now, _ := w.item("sto_1"); now.Repository != "factory" {
+		t.Errorf("AC3: the story is for %q", now.Repository)
 	}
 }

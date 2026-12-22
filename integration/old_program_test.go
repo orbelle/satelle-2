@@ -108,7 +108,7 @@ func TestAC3EveryModuleThatGoModRequiresIsUsed(t *testing.T) {
 var (
 	repoPath = regexp.MustCompile(`(?:^|[^\w./<-])(?:\./)?((?:cmd|scripts|integration|internal|site|web|docs|cloud|engine|host|ledger|` +
 		`acceptance|blobstore|factory|frame|help|hub|intake|kernel|observe|policy|pool|server|driver|gate|judge|hook|tui|migrate|agentcheck|replica|worktree|gitx)/[\w./-]*\w)`)
-	oldCommand = regexp.MustCompile(`\bsatelle(?:-2)? (?:-dir|abandon|attach|candidate|commit|factory|hub|install --harness|member|migrate|migrate-1x|open|park|policy|principal|pull|resume|service|sync|tui|unpark|validate|whoami)\b`)
+	oldCommand = regexp.MustCompile(`\bsatelle(?:-2)? (?:-dir|abandon|attach|candidate|commit|factory|hub|install --harness|member|migrate|migrate-1x|open|park|policy|principal|pull|resume|sync|tui|unpark|validate|whoami)\b`)
 )
 
 func namesWhatIsGone(root, text string) []string {
@@ -157,7 +157,7 @@ func TestAC4TheCheckFindsWhatIsGoneAndSparesWhatIsThere(t *testing.T) {
 			t.Errorf("AC4: the check passes %q", text)
 		}
 	}
-	for _, text := range []string{"go build ./cmd/satelle\n", "go build ./cmd/satelle-hub", "satelle-hub serve", "`host/serve.go`", "satelle init", "run `satelle serve`"} {
+	for _, text := range []string{"go build ./cmd/satelle\n", "go build ./cmd/satelle-hub", "satelle-hub serve", "`host/serve.go`", "satelle init", "run `satelle serve`", "run `satelle service install`"} {
 		if found := namesWhatIsGone(root, text); len(found) != 0 {
 			t.Errorf("AC4: the check finds %q in %q", found, text)
 		}

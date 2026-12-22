@@ -38,6 +38,7 @@ func (d *doctor) found(what string, err error, fix string) bool {
 
 func Doctor(ctx context.Context, root, version string, released bool) []Finding {
 	d := &doctor{f: &Factory{Root: root, live: map[string]int{}}}
+	d.findings = LookAtService(ctx, root).Parts
 	if released {
 		d.release(ctx, version)
 	}
@@ -80,6 +81,9 @@ func (d *doctor) serve(ctx context.Context) {
 	}
 	again := "stop serve, and run satelle serve"
 	now, err := d.f.served()
+	if now.Service {
+		again = "satelle service remove && satelle service install"
+	}
 	if err != nil {
 		d.found("serve", fmt.Errorf("which program it runs is not known: %w", err), again)
 		return

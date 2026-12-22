@@ -14,6 +14,16 @@ import (
 
 func TestAC3AC7AHostThatFollowsComesToTheReleaseOfThePrime(t *testing.T) {
 	t.Parallel()
+	followsThePrime(t, (*installed).serve)
+}
+
+func TestAC6TheServiceOfAHostThatFollowsComesToTheReleaseOfThePrime(t *testing.T) {
+	t.Parallel()
+	followsThePrime(t, (*installed).service)
+}
+
+func followsThePrime(t *testing.T, works func(*installed) *program) {
+	t.Helper()
 	assets := fixtureRelease(t)
 	shelf := serveRelease(t, assets)
 	from := "SATELLE_RELEASE_BASE=" + shelf.URL + "/releases"
@@ -45,7 +55,7 @@ func TestAC3AC7AHostThatFollowsComesToTheReleaseOfThePrime(t *testing.T) {
 	other.bin = filepath.Dir(old)
 	other.login(server, b)
 	other.ok("join")
-	serving := other.serve()
+	serving := works(other)
 	runs := func(i *installed) (lines []string) {
 		hosts := i.status().Joined.Hosts
 		for _, h := range hosts {

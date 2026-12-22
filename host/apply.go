@@ -139,6 +139,7 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 		return nil, nil, errors.New(strings.ReplaceAll(err.Error(), dir, folder))
 	}
 	set.People = c.People
+	set.Repositories = slices.Sorted(maps.Keys(c.Repositories))
 	notes, err := engine.Check(set)
 	if err != nil {
 		return nil, notes, err

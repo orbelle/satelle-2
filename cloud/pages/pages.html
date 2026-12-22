@@ -55,6 +55,23 @@
 {{end}}{{if .To}}<button type="submit">Move to {{.To}}</button>{{else if .For}}<button type="submit" name="answer" value="yes">Yes</button> <button type="submit" name="answer" value="no">No</button>{{else}}<button type="submit">Start {{.About}}</button>{{end}}</form>
 {{end}}{{end}}
 
+{{define "write"}}<form class="write" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="seed" value="{{.Seed}}">{{if .For}}<input type="hidden" name="for" value="{{.For}}">{{end}}
+<label>Title <input name="title" value="{{.Title}}" autocomplete="off" required></label>
+<label>Category <input name="category" value="{{.Category}}" list="categories" autocomplete="off"></label>
+<label>Repository <select name="repository"><option value="">none</option>{{$at := .Repository}}{{range .Offers.Repositories}}<option value="{{.}}"{{if eq . $at}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+<fieldset><legend>Tags</legend>{{range .Tags}}<input name="tag" value="{{.}}" list="tags" aria-label="Tag" autocomplete="off">{{end}}{{range .Spare}}<input name="tag" list="tags" aria-label="Another tag" autocomplete="off">{{end}}</fieldset>
+<label>Text, in Markdown <textarea name="text" rows="14" maxlength="100000">
+{{.Text}}</textarea></label>
+<datalist id="categories">{{range .Offers.Categories}}<option value="{{.}}"></option>{{end}}</datalist><datalist id="tags">{{range .Offers.Tags}}<option value="{{.}}"></option>{{end}}</datalist>
+<p><button type="submit" formnovalidate formaction="{{.Action}}#preview">Preview</button> <button type="submit" name="do" value="send">Send</button></p>
+{{if .Posted}}<section id="preview" aria-label="Preview"><h3>{{or .Title "A story with no title"}}</h3><div class="md">{{.Shown}}</div></section>
+{{end}}</form>{{end}}
+
+{{define "new"}}{{template "top" .}}
+<h1>New story</h1>
+<section class="panel">{{with .New .Content}}{{template "write" .}}{{else}}<p>Only a person whom this factory names may raise a story.</p>{{end}}</section>
+{{template "bottom" .}}{{end}}
+
 {{define "state"}}{{if eq .State "waits"}}<span class="tone-waiting">{{if .Back}}is being taken back{{else}}waits{{end}}</span>, since {{template "time" .Made}}{{if .Beyond}}. No machine of the factory answers now{{end}}{{else if eq .State "refused"}}<span class="tone-held">was refused</span>: {{.Why}}{{else if eq .State "back"}}was taken back{{else}}was carried out{{end}}{{end}}
 
 {{define "sent"}}{{range .}}<p class="meta">{{.By}} asked: <a href="{{.Href}}">{{.Says}}</a> {{template "state" .}}</p>
@@ -66,7 +83,8 @@
 {{with .Reason}}<p>Reason: {{.}}</p>{{end}}
 {{if .Item}}<p><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></p>{{else if $page.Known .About}}<p><a href="{{$page.Story .About}}">{{$page.Title .About}}</a></p>{{end}}
 {{if and (eq .State "waits") (not .Back) $page.Account}}<form method="post" action="{{.Href}}/back"><input type="hidden" name="form" value="{{$page.Account.Form}}"><button type="submit">Take it back</button></form>{{end}}</section>
-{{end}}{{template "bottom" .}}{{end}}
+{{with $page.Again .}}<section class="panel"><h2>What was asked</h2>{{template "write" .}}</section>
+{{end}}{{end}}{{template "bottom" .}}{{end}}
 
 {{define "needs"}}{{template "top" .}}
 <h1>Needs You</h1>
@@ -91,14 +109,15 @@
 {{define "detail"}}{{$page := .Page}}{{with .Row.Open}}<p><a href="{{$page.Story $.Row.ID}}">The page of {{$.Row.ID}}</a></p>
 {{range .Now}}<p>{{.What}}{{with .Worker}} <small>on {{$page.On .}}</small>{{end}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}{{with .Why}}: {{.}}{{end}}</p>
 {{end}}<p class="chips">{{range .Chips}}{{template "chip" .}} {{end}}</p>
-{{with .Text}}<div class="text">{{.}}</div>
+{{with .Text}}<div class="md">{{$page.Markdown .}}</div>
 {{end}}{{if .Cut}}<p class="quiet">The rest is on the page of {{$.Row.ID}}.</p>
 {{end}}{{if .Carries}}<h3>Carries</h3><ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul>{{if .More}}<p class="quiet">and {{.More}} more</p>{{end}}
 {{end}}{{end}}{{end}}
 
 {{define "stories"}}{{template "top" .}}
 <h1>Stories</h1>
-{{$page := .}}{{with .Content}}<nav class="tabs" aria-label="What is listed">{{range .Tabs}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}} <span class="count">{{.Count}}</span></a>{{end}}</nav>
+{{if .Named}}<p><a href="{{.Base}}new">New story</a></p>
+{{end}}{{$page := .}}{{with .Content}}<nav class="tabs" aria-label="What is listed">{{range .Tabs}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}} <span class="count">{{.Count}}</span></a>{{end}}</nav>
 {{if eq .Show "queues"}}<section class="panel">{{template "queues" $page}}</section>
 {{else}}<form class="list" method="get" action="{{$page.Base}}stories">
 <button class="skip">Filter</button>
@@ -145,7 +164,8 @@
 {{end}}{{with .Item.Task}}<dt>Carried by</dt><dd><a href="{{$page.Story .}}">{{.}}</a></dd>
 {{end}}{{if .Carries}}<dt>Carries</dt><dd>{{range .Carries}}<a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a><br>{{end}}{{template "cut" .Carried}}</dd>
 {{end}}</dl></section>
-{{with .Item.Text}}<section class="panel"><h2>Text</h2><div class="text">{{.}}</div></section>
+{{with .Item.Text}}<section class="panel"><h2>Text</h2><div class="md">{{$page.Markdown .}}</div></section>
+{{end}}{{with $page.Change .}}<section class="panel">{{if .Why}}<p class="quiet">{{.Why}}</p>{{else}}<details{{if .Posted}} open{{end}}><summary>Change it</summary>{{template "write" .}}</details>{{end}}</section>
 {{end}}<section class="panel"><h2>Gates</h2>
 {{if .Gates}}<table class="grid-table stack">
 <thead><tr><th scope="col">Gate</th><th scope="col">Judged by</th><th scope="col">Verdict</th><th scope="col">Reason</th><th scope="col">When</th></tr></thead>

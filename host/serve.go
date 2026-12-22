@@ -24,6 +24,13 @@ const (
 	between = 10 * time.Millisecond
 )
 
+const (
+	byService = "service"
+	ByHand    = "hand"
+)
+
+var errServing = errors.New("serve already runs for this factory")
+
 func (f *Factory) lock() (*os.File, error) {
 	file, err := os.OpenFile(f.runtime("serve.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -32,10 +39,20 @@ func (f *Factory) lock() (*os.File, error) {
 	for end := time.Now().Add(unheld); syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil; time.Sleep(between) {
 		if time.Now().After(end) {
 			file.Close()
-			return nil, errors.New("serve already runs for this factory")
+			return nil, errServing
 		}
 	}
 	return file, nil
+}
+
+func (f *Factory) holder() string {
+	if !f.Serving() {
+		return ""
+	}
+	if now, err := f.served(); err == nil && now.Service {
+		return byService
+	}
+	return ByHand
 }
 
 func (f *Factory) Serving() bool {

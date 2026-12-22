@@ -178,6 +178,7 @@ func TestAC2NoSecretIsInTheResultOfACheck(t *testing.T) {
 func TestAC5StatusShowsAnAgentThatIsNotWorkingAndDoctorChecksAll(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	w.install()
 	w.breaks("coder-model", "nobody is signed in")
 	w.serve()
 	w.until("every agent is checked", func() bool {
