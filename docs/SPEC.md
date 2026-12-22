@@ -131,6 +131,8 @@ Stopping, resuming and cancelling a story are routes like any other. Whether a w
 
 A workflow can change while stories run. When a story cannot finish because the process is at fault, the story is stopped, the workflow is fixed by a story of its own and applied, and the story is resumed under it. A story that was not stopped finishes under the workflow it is on.
 
+The orchestrator or a person can start one story on a commit that is not applied. It is a trial: it stays on that commit, ends where the applied factory says, uses only the secrets that allows, enters no queue, and changes nothing for other stories.
+
 The two workflows below are the ones this factory runs. They are an example, not part of the kernel.
 
     Delivery, parallel per story

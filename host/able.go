@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -135,6 +136,7 @@ func (f *Factory) learn(ctx context.Context) error {
 			return f.answers(ctx, name, agents[name], c)
 		})
 	}
+	f.learnTrials(ctx, c, look)
 	f.able.mu.Lock()
 	defer f.able.mu.Unlock()
 	maps.DeleteFunc(f.able.found, func(need string, _ finding) bool { return !known[need] })
@@ -152,7 +154,9 @@ func (r Repository) there(ctx context.Context) error {
 }
 
 func (f *Factory) tries(ctx context.Context, a Agent, dir string, c Config) engine.Report {
-	return f.ask(ctx, a, session{id: newUUID(), dir: dir, config: c, prompt: question}, nil)
+	s := session{id: newUUID(), dir: dir, config: c, prompt: question}
+	defer os.RemoveAll(f.sessionDir(s.id))
+	return f.ask(ctx, a, s, nil)
 }
 
 func fault(report engine.Report) error {
@@ -169,14 +173,15 @@ func fault(report engine.Report) error {
 func (f *Factory) offer(ctx context.Context) json.RawMessage {
 	o := f.able.offer(f.loaded())
 	o.Runs = f.running()
+	refused := f.refusals()
 	if err := f.lacks(ctx); err != nil {
 		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
 			o.Runs.Unread = ""
 		}
-	} else if o.Items == 0 && o.Load == nil && o.Runs == nil {
+	} else if o.Items == 0 && o.Load == nil && o.Runs == nil && len(refused) == 0 {
 		return nil
 	}
-	o.Ends = f.ends.Load()
+	o.Ends, o.Refused = f.ends.Load(), refused
 	o.Waits = map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {

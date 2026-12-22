@@ -167,6 +167,8 @@ func MayAct(c Caller, act string) error {
 		return fmt.Errorf("%s is refused: this is an agent's session, which reports only through its own verdict", act)
 	case c.Inside == ofGate:
 		return fmt.Errorf("%s is refused: this is the script of a gate, which only judges", act)
+	case c.OfTrial && act == "apply":
+		return fmt.Errorf("%s is refused: this is a script of a trial, and a trial puts nothing in force", act)
 	case c.Inside == ofScript && act != "apply" && act != "story new" && act != "story revise":
 		return fmt.Errorf("%s is refused: this is a script that Satelle runs, and only a person does it", act)
 	case c.Kind == ledger.KindAgent && act == "answer":

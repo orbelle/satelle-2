@@ -17,6 +17,8 @@ import (
 const (
 	OpApplied   = "engine.applied"
 	OpCreated   = "engine.created"
+	OpTried     = "engine.tried"
+	OpEnded     = "engine.ended"
 	OpDescribed = "engine.described"
 	OpReworded  = "engine.reworded"
 	OpRevised   = "engine.revised"
@@ -82,6 +84,13 @@ func (a Applied) set(version string) *Set {
 	return cmp.Or(a.Sets[version], &Set{})
 }
 
+func (a Applied) add(version string, set *Set, head Commit) {
+	if set != nil {
+		set.Commit = head
+	}
+	a.Sets[version] = set
+}
+
 type State struct {
 	Items  map[string]*Item
 	Order  []string
@@ -144,6 +153,7 @@ type Item struct {
 	Task    string
 	Ended   bool
 	Carries []Carried
+	Trial   *Trial
 }
 
 type Author struct {
@@ -183,6 +193,7 @@ type Back struct {
 type appliedEvent struct {
 	Version string
 	Set     *Set
+	Head    Commit `json:",omitzero"`
 }
 
 type Created struct {
@@ -292,10 +303,16 @@ func (f *folder) fold(e ledger.Event) error {
 	case OpApplied:
 		return with(e, func(v appliedEvent) {
 			f.applied.Current = v.Version
-			f.applied.Sets[v.Version] = v.Set
+			f.applied.add(v.Version, v.Set, v.Head)
 		})
 	case OpCreated:
 		return with(e, func(v Created) { f.created(e, at, v) })
+	case OpTried:
+		return with(e, func(v triedEvent) {
+			f.applied.add(v.Version, v.Set, v.Head)
+			f.created(e, at, v.Created)
+			f.state.Items[e.Subject].Trial = &Trial{Commit: f.applied.set(v.Version).Source, By: e.Actor, Ends: v.Ends, Secrets: v.Secrets}
+		})
 	}
 	it := f.state.Items[e.Subject]
 	if it == nil {
@@ -326,7 +343,7 @@ func (f *folder) fold(e ledger.Event) error {
 	case OpLimited:
 		return with(e, func(v Result) { f.limited(it, e.Sequence, at, v) })
 	}
-	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted, OpWaited, OpResumed}, e.Operation) {
+	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted, OpWaited, OpResumed, OpEnded}, e.Operation) {
 		return errors.New("this version does not know the operation")
 	}
 	return with(e, func(v Action) {
@@ -370,6 +387,12 @@ func (f *folder) fold(e ledger.Event) error {
 				it.Failures[it.Step]++
 				it.Counted = true
 			}
+		case OpEnded:
+			if it.Trial == nil {
+				return
+			}
+			it.Ended, it.Entered = true, at
+			it.ends(Passed, v.Reason)
 		case OpAdopted:
 			f.leave(it, at)
 			it.Version = v.Onto
@@ -582,6 +605,13 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 	it.Ended = now.End
 	if !it.Ended {
 		return
+	}
+	if it.Trial != nil {
+		result := Cannot
+		if v.Cause == CauseFail || v.Cause == CauseHold {
+			result = Failed
+		}
+		it.ends(result, v.Reason)
 	}
 	verdict := map[string]Verdict{"pass": Passed, "fail": Failed}[now.Carried]
 	for _, c := range slices.Clone(it.Carries) {

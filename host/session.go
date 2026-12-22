@@ -117,7 +117,7 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	if err := errors.Join(os.MkdirAll(dir, 0o700), writeFile(s.file, s.prompt)); err != nil {
 		return nil, err
 	}
-	file, through, err := f.registered(ofAgent)
+	file, through, err := f.registered(ofAgent, s.item)
 	if err != nil {
 		return nil, err
 	}

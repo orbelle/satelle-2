@@ -178,10 +178,11 @@ func (c *checker) rules() {
 			c.faults.add("workflows: rule %d names workflow %q, which does not exist", i+1, r.Workflow)
 		}
 	}
-	steps, ends := map[string]bool{}, map[string]bool{}
+	steps, ends, idle := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, w := range s.Workflows {
 		for name, step := range w.Steps {
 			steps[name], ends[name] = true, ends[name] || step.End
+			idle[name] = idle[name] || step.End || step.Park
 		}
 	}
 	for _, name := range s.Depends.MetBy {
@@ -194,6 +195,16 @@ func (c *checker) rules() {
 	}
 	if w := s.Waiting; w != nil && (w.Min < 1 || w.Max < w.Min || w.Last <= 0 || w.Window <= 0) {
 		c.faults.add("waiting: it needs a min of at least 1, a max that is not below it, and a last and a window above 0")
+	}
+	if s.Trial != nil {
+		if len(s.Trial.Ends) == 0 {
+			c.faults.add("trial: ends names no step")
+		}
+		for _, name := range s.Trial.Ends {
+			if !steps[name] || idle[name] {
+				c.faults.add("trial: ends names %q, which is not a step to work at in any workflow", name)
+			}
+		}
 	}
 	for _, g := range s.Groups {
 		if g.AtOnce < 0 {

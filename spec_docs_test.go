@@ -109,3 +109,22 @@ func TestAC8TheRunDocumentNamesTheWorkerCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestAC10TheDocumentsDescribeTheSettingAndTheCommand(t *testing.T) {
+	t.Parallel()
+	for name, wants := range map[string][]string{
+		"SPEC.md":      {"\nThe orchestrator or a person can start one story on a commit that is not applied. It is a trial:"},
+		"SUBSTRATE.md": {"\n### A trial of a commit\n", "\n[trial]\nends = ", "| `trial.ends` |", "| `trial.secrets` |", "by the rules of the version it is on"},
+		"RUN.md":       {"\n## Try a commit before it is applied\n", "\nsatelle story new story.toml --commit COMMIT ", "\nsatelle story ls --commit COMMIT --json "},
+	} {
+		raw, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(raw), want) {
+				t.Errorf("AC10: docs/%s does not say %q", name, want)
+			}
+		}
+	}
+}

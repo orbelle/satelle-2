@@ -31,6 +31,7 @@ type Config struct {
 	Repositories map[string]Repository
 	People       map[string][]string
 	Secrets      map[string]Secret
+	Trial        *engine.Trials
 }
 
 type Machine struct {
@@ -348,7 +349,7 @@ func decode(path string, into any) error {
 	err = toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(into)
 	var strict *toml.StrictMissingError
 	if errors.As(err, &strict) {
-		return fmt.Errorf("%s: unknown key %s", name, strings.Join(strict.Errors[0].Key(), "."))
+		return engine.UnknownKey(fmt.Sprintf("%s: unknown key %s", name, strings.Join(strict.Errors[0].Key(), ".")))
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)

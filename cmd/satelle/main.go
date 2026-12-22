@@ -24,9 +24,11 @@ const usage = `satelle COMMAND
                                     .satelle folder of another one, a folder or a git address
   check [DIR]                       check the .satelle folder of DIR, and change nothing
   apply                             apply the committed .satelle folder
-  story new FILE                    raise a story from a TOML file
+  story new FILE [--commit COMMIT]  raise a story from a TOML file; --commit makes it a trial of that commit of the
+                                    factory, which need not be applied, and changes nothing for other stories
   story revise ID FILE              replace what a story says with a TOML file
-  story ls                          list the stories and tasks
+  story ls [--commit COMMIT]        list the stories and tasks; --commit lists the trials of that commit and
+                                    their results
   story show ID                     show one of them
   move ID STEP [--at STEP] [--adopt] [REASON]
                                     take a route; --at names the step to go on at,
@@ -214,9 +216,9 @@ type command struct {
 
 var commands = map[string]command{
 	"apply":        {0, 0, call.apply},
-	"story new":    {1, 1, call.storyNew},
+	"story new":    {1, 3, call.storyNew},
 	"story revise": {2, 2, call.storyRevise},
-	"story ls":     {0, 0, call.storyList},
+	"story ls":     {0, 2, call.storyList},
 	"story show":   {1, 1, call.storyShow},
 	"move":         {2, -1, call.move},
 	"answer":       {4, -1, call.answer},

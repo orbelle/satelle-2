@@ -295,7 +295,7 @@ func (f *Factory) crowded(ctx context.Context, a engine.Action, busy map[string]
 		return why, false
 	}
 	if a.Agent != "" {
-		source, _ := f.source()
+		source, _ := f.sourceOf(a.Item)
 		agents, err := f.agentsAt(ctx, source)
 		if err != nil {
 			return err.Error(), false

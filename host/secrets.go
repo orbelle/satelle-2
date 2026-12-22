@@ -67,7 +67,7 @@ func (f *Factory) mayUse(c Config, a engine.Action) error {
 }
 
 func (f *Factory) read(ctx context.Context, name string, s Secret) (string, error) {
-	file, through, err := f.registered(ofScript)
+	file, through, err := f.registered(ofScript, "")
 	if err != nil {
 		return "", err
 	}

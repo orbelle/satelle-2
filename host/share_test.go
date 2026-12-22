@@ -938,3 +938,151 @@ func TestAC5TheLeaseOfACheckIsKeptUntilTheNewLoopAsksForIt(t *testing.T) {
 		t.Errorf("a closed attempt leaves %v, and ends %v", a.share.expected, a.share.ends)
 	}
 }
+
+const guest = "name = \"small\"\nstart = \"first\"\n[steps.first]\nagent = \"guest\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"second\"\n[steps.second]\ncommand = \"small\"\ngates = [\"seen\"]\npass = \"last\"\n[steps.last]\nend = true\n"
+
+func (s *site) trials(n int) *fleet {
+	s.t.Helper()
+	return s.fleet(n, "[trial]\nends = [\"second\"]\n", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
+}
+
+func (fl *fleet) remote() string {
+	fl.t.Helper()
+	bare := filepath.Join(fl.t.TempDir(), "factory.git")
+	git(fl.t, fl.hosts[0].Root, "clone", "--quiet", "--bare", "--single-branch", "--branch", "main", fl.hosts[0].Root, bare)
+	for i, m := range fl.hosts {
+		git(fl.t, m.Root, "remote", []string{"add", "set-url"}[min(i, 1)], "origin", bare)
+	}
+	return bare
+}
+
+func (m *member) guest() (id, commit string) {
+	m.t.Helper()
+	at := filepath.Join(m.Root, folder)
+	commit = m.beside(func() {
+		write(m.t, filepath.Join(at, "workflows", "small.toml"), guest)
+		write(m.t, filepath.Join(at, "skills", "do.md"), "Do it.\n")
+		write(m.t, filepath.Join(at, agentsFile), "[agents.guest]\nprogram = \"claude\"\nmodel = \"guest\"\nfamily = \"one\"\nlimit = \"1m\"\n")
+	})
+	return m.tried(commit), commit
+}
+
+func verdicts(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > /dev/null\necho '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
+	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+}
+
+func (m *member) passed(id string) {
+	m.t.Helper()
+	m.until("the trial ends", func() bool { return m.ended(id) })
+	it, err := m.item(id)
+	must(m.t, err)
+	if it.Step != "second" || it.Trial.Result != engine.Passed {
+		m.t.Errorf("the trial ended at %s: %+v", it.Step, it.Trial)
+	}
+}
+
+func TestAC8AnotherHostFetchesTheCommitOfATrialFromNoMergedBranch(t *testing.T) {
+	verdicts(t)
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.trials(2)
+	bare := fl.remote()
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	a.raise("sto_1")
+	a.until("the prime works on the first", a.started("sto_1"))
+	id, commit := a.guest()
+	a.passed(id)
+	for _, step := range a.did(id, engine.OpStarted) {
+		if step.Gate == "" && step.Worker != "host 2" {
+			t.Errorf("%s was done by %s", step.Step, step.Worker)
+		}
+	}
+	if b.tree().ref(t.Context(), "refs/satelle/applied/"+commit) != commit || git(t, bare, "for-each-ref", "--contains", commit, "refs/heads/main") != "" {
+		t.Error("the other host did not keep the commit, or it is merged")
+	}
+	must(t, a.sweepTrials(t.Context()))
+	if left := git(t, bare, "for-each-ref", "refs/heads/satelle/"); left != "" {
+		t.Errorf("after the end the git remote still has %s", left)
+	}
+	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+	a.until("the first ends", func() bool { return a.ended("sto_1") })
+}
+
+func TestAC8ANewPrimeFetchesTheCommitOfATrial(t *testing.T) {
+	verdicts(t)
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.trials(2)
+	fl.remote()
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	b.stop()
+	a.raise("sto_1")
+	a.until("the prime works on the first", a.started("sto_1"))
+	id, commit := a.guest()
+	a.until("the commit is shared and all is sent", func() bool {
+		j, err := a.Joined()
+		return a.unshared(id) == "" && err == nil && j.Unsent == 0
+	})
+	if b.tree().commit(t.Context(), commit) != "" {
+		t.Fatal("the other host has the commit before it is prime")
+	}
+	a.stop()
+	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+	b.serve()
+	b.passed(id)
+	b.until("the first ends", func() bool { return b.ended("sto_1") })
+}
+
+func TestAC8ATrialRaisedBeforeTheRemoteOrTheHostWasThereIsShared(t *testing.T) {
+	verdicts(t)
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.trials(2)
+	a := fl.hosts[0]
+	git(t, fl.hosts[1].Root, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "away"))
+	fl.ready()
+	a.raise("sto_1")
+	a.until("the prime works on the first", a.started("sto_1"))
+	id, commit := a.guest()
+	a.lists(id, func(s Status) []Line { return s.Places }, fmt.Sprintf("(host 2): it has not got commit %.12s of the factory", commit))
+	a.says("is not shared with the git remote")
+	fl.remote()
+	a.Factory.paused.Clear()
+	a.passed(id)
+	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+	a.until("the first ends", func() bool { return a.ended("sto_1") })
+}
+
+func TestAC3ARefusalOnAnotherHostReachesTheLedgerOnce(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.trials(2)
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	a.raise("sto_1")
+	b.until("it has the story", func() bool { _, err := b.item("sto_1"); return err == nil })
+	by := Caller{Actor: satelle, Inside: ofScript, Item: "sto_1"}
+	holds(t, b.May(t.Context(), by, "trial"), "trial is refused")
+	files := func() int { found, _ := filepath.Glob(b.runtime("refused", "*")); return len(found) }
+	if files() != 1 {
+		t.Fatalf("%d refusals are kept", files())
+	}
+	noted := func() (n int) {
+		for _, e := range a.events0() {
+			if e.Operation == OpRefused && e.Subject == "sto_1" && strings.HasSuffix(e.Host, "(host 2)") && strings.Contains(e.Evidence, "trial is refused") {
+				n++
+			}
+		}
+		return n
+	}
+	b.until("the ledger holds it, and the file is gone", func() bool { return noted() == 1 && files() == 0 })
+	time.Sleep(brisk)
+	if noted() != 1 {
+		t.Errorf("it is noted %d times", noted())
+	}
+	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+	a.until("the first ends", func() bool { return a.ended("sto_1") })
+}

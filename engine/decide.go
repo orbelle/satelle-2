@@ -28,6 +28,7 @@ const (
 	KindExpire  Kind = "expire"
 	KindDecline Kind = "decline"
 	KindWait    Kind = "wait"
+	KindEnd     Kind = "end"
 )
 
 type Action struct {
@@ -36,6 +37,7 @@ type Action struct {
 	Workflow    string     `json:",omitempty"`
 	Version     string     `json:",omitempty"`
 	Source      string     `json:",omitempty"`
+	Commit      string     `json:",omitempty"`
 	Step        string     `json:",omitempty"`
 	Visit       int        `json:",omitempty"`
 	Revision    Revision   `json:",omitzero"`
@@ -122,7 +124,7 @@ func (v view) rank() int {
 func (d decider) item(it *Item) []Action {
 	v := d.view(it)
 	switch {
-	case v.step.End:
+	case v.step.End || it.Ended:
 		return nil
 	case it.Request != nil:
 		return v.request()
@@ -135,7 +137,11 @@ func (d decider) item(it *Item) []Action {
 		return v.wait("%s", reason)
 	}
 	if rule := v.unmet(v.step.When); rule != "" && it.Began.IsZero() && it.Task == "" {
-		return v.move(v.step.Pass, CauseSkip, "the step is skipped, "+rule, rule, nil)
+		why := "the step is skipped, " + rule
+		if v.last() {
+			return []Action{v.base(KindEnd, why)}
+		}
+		return v.move(v.step.Pass, CauseSkip, why, rule, nil)
 	}
 	if it.Task != "" {
 		return v.wait("carried by %s", it.Task)
@@ -169,7 +175,7 @@ func (d decider) item(it *Item) []Action {
 	}
 	verdict, reasons, due := v.judge(v.step.Gates, it.EnteredBy, false)
 	switch {
-	case verdict != Passed || v.step.Queue == "":
+	case verdict != Passed || v.step.Queue == "" || v.last():
 		return v.settle(verdict, reasons, due)
 	case returned:
 		return v.settle(Passed, []string{it.Queued.Reason}, nil)
@@ -233,6 +239,9 @@ func (v view) settle(verdict Verdict, reasons []string, due []Action) []Action {
 	case "":
 		return due
 	case Passed:
+		if v.last() {
+			return []Action{v.base(KindEnd, cmp.Or(reason, "the step passed"))}
+		}
 		if v.step.Pass == "" {
 			return v.wait("the step passed and names no pass")
 		}
@@ -416,7 +425,7 @@ func (v view) request() []Action {
 		to, onto, err := v.target(r.To, r.At)
 		if err == nil {
 			due = v.move(to, CauseRequest, r.Reason, "", reasons)
-			due[0].Onto = onto
+			v.changes(&due[0], onto)
 			due[0].By = r.By
 			due[0].Role = r.Role
 			return due
@@ -438,7 +447,7 @@ func (v view) target(to, step string) (string, string, error) {
 }
 
 func (v view) resume(to, step string) (string, string, error) {
-	flow, ok := v.applied.set(v.applied.Current).Workflows[v.it.Workflow]
+	flow, ok := v.applied.set(v.onto()).Workflows[v.it.Workflow]
 	if !ok {
 		return "", "", refuse("the applied workflows no longer hold %s", v.it.Workflow)
 	}
@@ -454,7 +463,7 @@ func (v view) resume(to, step string) (string, string, error) {
 	case !has(to) && !has(step):
 		return "", "", refuse("the applied workflow has no step %s to work at", step)
 	}
-	return cmp.Or(step, to), v.applied.Current, nil
+	return cmp.Or(step, to), v.onto(), nil
 }
 
 func (v view) depends() string {

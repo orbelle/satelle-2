@@ -19,6 +19,7 @@ type Status struct {
 	Name    string
 	Version string
 	Applied string
+	Commit  engine.Commit
 	Newer   string `json:",omitempty"`
 	Serving bool
 	Change  *Change `json:",omitempty"`
@@ -35,6 +36,7 @@ type Status struct {
 	Joined  *Joined        `json:",omitempty"`
 	Service *Service       `json:",omitempty"`
 	Unread  string         `json:",omitempty"`
+	Others  []Line         `json:",omitempty"`
 }
 
 type Line struct {
@@ -47,6 +49,8 @@ type Line struct {
 	Since  *time.Time `json:",omitempty"`
 	Worker string     `json:",omitempty"`
 	Host   string     `json:",omitempty"`
+	Commit string     `json:",omitempty"`
+	Trial  bool       `json:",omitempty"`
 }
 
 type Load struct {
@@ -134,15 +138,22 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		for _, id := range state.Order {
 			it := state.Items[id]
 			titles[id] = it.Title
+			if commit := applied.Sets[it.Version].Source; !it.Ended && commit != source {
+				s.Others = append(s.Others, Line{Item: id, Step: it.Step, What: on(commit, it.Trial), Commit: commit, Trial: it.Trial != nil})
+			}
 			parked[id] = applied.Sets[it.Version].Workflows[it.Workflow].Steps[it.Step].Park
 			stays[id] = it.Stay != ""
 			for _, k := range slices.Sorted(maps.Keys(it.Open)) {
 				s.open(it, it.Open[k])
 			}
 		}
+		s.Commit = applied.Sets[applied.Current].Commit
 		s.Intake = applied.Intake(state, time.Now())
 		s.loads(applied.Sets[applied.Current].Groups, state)
 	})
+	if s.Commit.Title == "" && s.Commit.Date.IsZero() {
+		s.Commit = f.about(ctx, source)
+	}
 	for _, a := range due {
 		if a.Item != "" && lacks == nil {
 			if _, err := f.place(ctx, a.Item); err != nil {
@@ -185,12 +196,19 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			s.Waits[i].What += ", and nobody looks for it: " + said.Waits[l.Item]
 		}
 	}
-	for _, lines := range [][]Line{s.Runs, s.Places, s.Waits, s.Person, s.Queues} {
+	for _, lines := range [][]Line{s.Runs, s.Places, s.Waits, s.Person, s.Queues, s.Others} {
 		for i := range lines {
 			lines[i].Title = titles[lines[i].Item]
 		}
 	}
 	return s, nil
+}
+
+func on(commit string, trial *engine.Trial) string {
+	if trial != nil {
+		return fmt.Sprintf("trial of commit %.12s", commit)
+	}
+	return fmt.Sprintf("on commit %.12s", commit)
 }
 
 func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, full bool) {
@@ -300,6 +318,11 @@ func (f *Factory) newer(ctx context.Context, applied string) string {
 		return ""
 	}
 	return head
+}
+
+func (f *Factory) CommitOf(it engine.Item) (commit string) {
+	f.Book.View(func(applied engine.Applied, _ engine.State) { commit = applied.Sets[it.Version].Source })
+	return commit
 }
 
 func (f *Factory) Items() []engine.Item {

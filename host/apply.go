@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -37,7 +38,7 @@ func (f *Factory) Apply(ctx context.Context, by engine.Actor) (Applying, error) 
 	if err := f.stranded(ctx, commit); err != nil {
 		return a, err
 	}
-	if _, err := f.tree().git(ctx, "update-ref", "refs/satelle/applied/"+commit, commit); err != nil {
+	if err := f.keep(ctx, commit); err != nil {
 		return a, err
 	}
 	_, err = f.Book.Apply(set, by)
@@ -61,7 +62,9 @@ func (f *Factory) stranded(ctx context.Context, commit string) error {
 			if it.Ended || set.Workflows[it.Workflow].Steps[it.Step].Park {
 				continue
 			}
-			uses[id] = agentsOf(set, it.Workflow, map[string]bool{})
+			if uses[id] = nil; it.Trial == nil {
+				uses[id] = agentsOf(set, it.Workflow, map[string]bool{})
+			}
 		}
 	})
 	var faults []string
@@ -116,8 +119,17 @@ func (f *Factory) load(ctx context.Context, commit string) (*engine.Set, []strin
 	set, notes, err := loadIn(dir)
 	if set != nil {
 		set.Source = commit
+		set.Commit = f.about(ctx, commit)
 	}
 	return set, notes, err
+}
+
+func (f *Factory) about(ctx context.Context, commit string) (c engine.Commit) {
+	said, _ := f.tree().line(ctx, "show", "--no-patch", "--no-show-signature", "--format=%cI%n%s", commit)
+	date, title, _ := strings.Cut(said, "\n")
+	c.Title = short(title)
+	c.Date, _ = time.Parse(time.RFC3339, date)
+	return c
 }
 
 func Check(root string) ([]string, error) {
@@ -135,10 +147,14 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 		return nil, nil, err
 	}
 	set, err := engine.Load(filepath.Join(dir, "workflows"))
+	if errors.As(err, new(engine.UnknownKey)) {
+		return nil, nil, err
+	}
 	if err != nil {
 		return nil, nil, errors.New(strings.ReplaceAll(err.Error(), dir, folder))
 	}
 	set.People = c.People
+	set.Trial = c.Trial
 	set.Repositories = slices.Sorted(maps.Keys(c.Repositories))
 	notes, err := engine.Check(set)
 	if err != nil {
@@ -236,6 +252,9 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 		if _, ok := c.Repositories[name]; name != "" && !ok {
 			faults = append(faults, fmt.Sprintf("%s names repository %q, and %s does not hold it", at, name, configFile))
 		}
+	}
+	if c.Trial != nil {
+		secret(configFile+": trial", c.Trial.Secrets...)
 	}
 	for i, r := range set.Rules.Rule {
 		repository(fmt.Sprintf("%s: workflows, rule %d", set.From["table workflows"], i+1), r.Repository)

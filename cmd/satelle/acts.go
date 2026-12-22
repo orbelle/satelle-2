@@ -19,7 +19,7 @@ func (c call) who(f *host.Factory, act string) (host.Caller, error) {
 	if err != nil {
 		return by, err
 	}
-	return by, host.MayAct(by, act)
+	return by, f.May(c.ctx, by, act)
 }
 
 func (c call) change(f *host.Factory, act string) (host.Caller, error) {
@@ -104,7 +104,7 @@ func (c call) apply(f *host.Factory) error {
 	}
 	switch {
 	case err != nil:
-		return err
+		return f.UnknownKey(c.ctx, by, "apply", err)
 	case a.Already:
 		c.say("%s is already applied", a.Commit)
 	default:
@@ -114,13 +114,33 @@ func (c call) apply(f *host.Factory) error {
 }
 
 func (c call) storyNew(f *host.Factory) error {
-	by, err := c.change(f, "story new")
+	commit, args, err := option(c.args, "--commit")
 	if err != nil {
 		return err
 	}
-	id, err := f.NewStory(c.ctx, c.args[0], by.Actor)
+	if len(args) != 1 {
+		return errUsage
+	}
+	act := "story new"
+	if commit != "" {
+		act = "trial"
+	}
+	by, err := c.change(f, act)
 	if err != nil {
 		return err
+	}
+	var id string
+	if commit != "" {
+		var notes []string
+		id, notes, err = f.NewTrial(c.ctx, args[0], commit, by.Actor)
+		for _, note := range notes {
+			fmt.Fprintln(os.Stderr, "note: "+note)
+		}
+	} else {
+		id, err = f.NewStory(c.ctx, args[0], by.Actor)
+	}
+	if err != nil {
+		return f.UnknownKey(c.ctx, by, act, err)
 	}
 	c.say("%s", id)
 	return nil
@@ -131,7 +151,7 @@ func (c call) storyRevise(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
-	return f.ReviseStory(c.ctx, c.args[0], c.args[1], by.Actor)
+	return f.UnknownKey(c.ctx, by, "story revise", f.ReviseStory(c.ctx, c.args[0], c.args[1], by.Actor))
 }
 
 func option(args []string, name string) (value string, rest []string, err error) {

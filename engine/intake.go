@@ -21,7 +21,7 @@ func (a Applied) Intake(state State, now time.Time) *Intake {
 	i := Intake{Window: w.Window}
 	for _, it := range state.Items {
 		switch {
-		case it.Queue != "":
+		case it.Queue != "" || it.Trial != nil:
 		case !it.Ended:
 			if it.Step == a.set(it.Version).Workflows[it.Workflow].Start {
 				i.Waiting++
