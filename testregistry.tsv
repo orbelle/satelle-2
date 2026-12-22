@@ -21,7 +21,10 @@ package	name	class	reference
 ./cmd/check-goals	TestEvidence	unclassified	
 ./cmd/check-goals	TestReportsEveryProblem	unclassified	
 ./cmd/check-goals	TestRunFromFile	unclassified	
+./cmd/dist	TestAC1LiveFailsWhenAServiceWasSkippedForWantOfAToken	unclassified	
+./cmd/dist	TestAC1LiveNamesEveryServiceThatRunsAnotherCommitOrDoesNotAnswer	unclassified	
 ./cmd/dist	TestAC1ReleaseRefusesWhatIsNotANewCommitOfTheReleasedBranch	unclassified	
+./cmd/dist	TestAC2LiveReportsAServiceGivenByNameAsNotDeployedYet	unclassified	
 ./cmd/dist	TestAC3PublishRefusesAnotherCommitAndAFileThatDoesNotMatch	unclassified	
 ./cmd/dist	TestAC3PublishShowsTheReleaseAndItsTagOnlyWithEveryFile	unclassified	
 ./cmd/dist	TestAC4AnUploadIsTriedAgainAndPublishingAloneCanBeRunAgain	unclassified	

@@ -221,14 +221,92 @@ func TestAC6ASwapThatChangesASettingFailsTheRun(t *testing.T) {
 	}
 }
 
+func (s *stage) rolledOut() {
+	s.world.Runs = []standInRun{{"completed", "success", "deploy", s.world.Commit}}
+	for _, app := range s.world.Apps {
+		for _, m := range app.Machines {
+			m.Commit = s.world.Commit
+		}
+	}
+}
+
 func TestAC7LiveWaitsForTheRunAndPrintsEachVersion(t *testing.T) {
 	s := newStage(t)
+	s.rolledOut()
 	s.world.Runs = []standInRun{{"in_progress", "success", "deploy", s.world.Commit}, {"completed", "failure", "other", s.world.Commit}}
-	delete(s.world.Apps, "satelle-2-hub")
 	out, err := s.run("live")
-	must(t, "AC7", out, err, "satelle-2-hub does not answer", "satelle-2-server answers with version 2.3.4", "satelle-2-site answers with version 2.3.4", "https://github.example/runs/1")
+	must(t, "AC7", out, err, "satelle-2-hub answers with version 2.3.4", "satelle-2-server answers with version 2.3.4", "satelle-2-site answers with version 2.3.4",
+		s.world.Commit+" is live: https://github.example/runs/1")
 	if used := s.calls("flyctl", "docker"); len(used) != 0 || len(s.calls("run list")) != 2 {
 		t.Errorf("AC7: live.sh ran %q and read the run %d times", used, len(s.calls("run list")))
+	}
+}
+
+func TestAC1LiveFailsWhenAServiceWasSkippedForWantOfAToken(t *testing.T) {
+	s := newStage(t)
+	s.published()
+	for _, c := range [][2]string{{"deploy", "hub"}, {"deploy", "server"}, {"deploy-without-token", "site"}} {
+		out, err := s.run(c[0], s.tag, c[1])
+		must(t, "AC1 "+c[1], out, err)
+	}
+	s.world.Runs = []standInRun{{"completed", "success", "deploy", s.world.Commit}}
+	out, err := s.run("live")
+	mustFail(t, "AC1", out, err, "satelle-2-site runs old", "https://github.example/runs/1")
+	if strings.Contains(out, "is live") || strings.Contains(out, "satelle-2-server runs") {
+		t.Errorf("AC1: a release that left a service behind is called live, or names one that was not:\n%s", out)
+	}
+
+	out, err = s.run("deploy", s.tag, "site")
+	must(t, "AC1 site", out, err)
+	out, err = s.run("live")
+	must(t, "AC1 all three", out, err, s.world.Commit+" is live: https://github.example/runs/1")
+}
+
+func TestAC1LiveNamesEveryServiceThatRunsAnotherCommitOrDoesNotAnswer(t *testing.T) {
+	other := strings.Repeat("0", 40)
+	for name, c := range map[string]struct {
+		change func(*stage)
+		wants  []string
+	}{
+		"another commit":   {func(s *stage) { s.world.Apps["satelle-2-hub"].Machines[0].Commit = other }, []string{"satelle-2-hub runs " + other}},
+		"no commit":        {func(s *stage) { s.world.Apps["satelle-2-hub"].Machines[0].Commit = "" }, []string{"satelle-2-hub runs an unnamed commit"}},
+		"no such app":      {func(s *stage) { delete(s.world.Apps, "satelle-2-server") }, []string{"satelle-2-server does not answer", "Could not resolve host"}},
+		"a machine is ill": {func(s *stage) { s.world.Apps["satelle-2-site"].Machines[0].State = "stopped" }, []string{"satelle-2-site does not answer", "503"}},
+		"two of them": {func(s *stage) {
+			s.world.Apps["satelle-2-hub"].Machines[0].Commit = other
+			delete(s.world.Apps, "satelle-2-site")
+		}, []string{"satelle-2-hub runs " + other, "satelle-2-site does not answer"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStage(t)
+			s.rolledOut()
+			c.change(s)
+			out, err := s.run("live")
+			mustFail(t, "AC1", out, err, append(c.wants, s.world.Commit, "https://github.example/runs/1")...)
+			if strings.Contains(out, "is live") {
+				t.Errorf("AC1: the commit is called live:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestAC2LiveReportsAServiceGivenByNameAsNotDeployedYet(t *testing.T) {
+	s := newStage(t)
+	s.rolledOut()
+	delete(s.world.Apps, "satelle-2-site")
+	out, err := s.run("live", "satelle-2-site")
+	must(t, "AC2", out, err, "satelle-2-site is not deployed yet", "https://github.example/runs/1")
+	if strings.Contains(out, "is live") {
+		t.Errorf("AC2: the commit is called live without the site:\n%s", out)
+	}
+	out, err = s.run("live", "satelle-2-hub")
+	mustFail(t, "AC2 another is named", out, err, "satelle-2-site does not answer")
+	s.world.Apps["satelle-2-hub"].Machines[0].Commit = "old"
+	out, err = s.run("live", "satelle-2-hub", "satelle-2-site")
+	mustFail(t, "AC2 the named one exists", out, err, "satelle-2-hub runs old")
+	for _, name := range []string{"site", "satelle-2-sites", ""} {
+		out, err = s.run("live", name)
+		mustFail(t, "AC2 no service", out, err, "refused", "'"+name+"' is not a service")
 	}
 }
 
