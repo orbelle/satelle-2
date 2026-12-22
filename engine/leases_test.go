@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestAC3AC6AnAttemptGoesOnElsewhereAndOnlyTheOneThatIsLostIsGivenOutAgain(t *testing.T) {
+func TestAnAttemptGoesOnElsewhereAndOnlyTheOneThatIsLostIsGivenOutAgainAC3AC6(t *testing.T) {
 	flow := Workflow{Name: "small", Start: "first", Steps: map[string]Step{"first": {Command: "it", Gates: [][]string{{"left", "right"}}, Pass: "last"}, "last": {End: true}}}
 	w := newWorld(t, &Set{Workflows: map[string]Workflow{"small": flow}, Gates: map[string]Gate{"left": {Command: "it"}, "right": {Command: "it"}}})
 	w.create("sto_1", Created{Workflow: "small"})

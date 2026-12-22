@@ -184,7 +184,6 @@ package	name	class	reference
 ./engine	TestAC2AStepARouteAndAGateGoByTheRepository	unclassified	
 ./engine	TestAC2ATaskIsForTheRepositoryOfWhatItCarries	unclassified	
 ./engine	TestAC2AnAttemptThatEndsAtALimitIsNoRoundAndIsGivenToTheFallbackAtOnce	unclassified	
-./engine	TestAC3AC6AnAttemptGoesOnElsewhereAndOnlyTheOneThatIsLostIsGivenOutAgain	unclassified	
 ./engine	TestAC3ALimitWithATimeOfItsProgramIsNotReplacedByOneWithout	unclassified	
 ./engine	TestAC4EveryIsOnlyForAGateThatAsks	unclassified	
 ./engine	TestAC4TheAnswerIsNotLookedForAgainBeforeItsTime	unclassified	
@@ -232,6 +231,7 @@ package	name	class	reference
 ./engine	TestAWorkerThatStopsLosesOnlyWhatItHeld	unclassified	
 ./engine	TestAdoptIsOnlyForAnItemItsWorkflowCannotStop	unclassified	
 ./engine	TestAdoptIsRefusedWhileAMoveIsBeingJudged	unclassified	
+./engine	TestAnAttemptGoesOnElsewhereAndOnlyTheOneThatIsLostIsGivenOutAgainAC3AC6	unclassified	
 ./engine	TestAnItemIsMovedToTheAppliedWorkflowWhereItsOwnHasNoStop	unclassified	
 ./engine	TestAnOutsideCheckSlowerThanTheLoopIsAskedOnceEachTimeItLooks	unclassified	
 ./engine	TestAnOutsideGateWhoseLimitRunsOutCouldNotBeDone	unclassified	

@@ -576,22 +576,6 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 	}
 }
 
-func TestTheOverviewShowsEachHostAC6(t *testing.T) {
-	t.Parallel()
-	seen := time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)
-	w := newWorld(t)
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Signed: cloud.ByPerson, Prime: true, Seen: seen}, {ID: 7, Machine: "attic", Signed: cloud.ByDevice, HandedBack: true, Seen: seen}}
-	body := w.get("/f/fac_1/").Body.String()
-	for _, want := range []string{
-		`<td>nuc (host 4)</td><td data-label="Role">prime</td><td data-label="Signed in as">person</td><td data-label="Last seen"><time datetime="2026-12-22T01:02:03Z">`,
-		`<td>attic (host 7)</td><td data-label="Role">stands by, handed the role back</td><td data-label="Signed in as">device</td>`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("AC6: the page does not show %s:\n%s", want, body)
-		}
-	}
-}
-
 func TestAC7TheOverviewShowsWhatEachHostDoes(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -609,6 +593,22 @@ func TestAC7TheOverviewShowsWhatEachHostDoes(t *testing.T) {
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("AC7: the page does not show %s:\n%s", want, body)
+		}
+	}
+}
+
+func TestTheOverviewShowsEachHostAC6(t *testing.T) {
+	t.Parallel()
+	seen := time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)
+	w := newWorld(t)
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Signed: cloud.ByPerson, Prime: true, Seen: seen}, {ID: 7, Machine: "attic", Signed: cloud.ByDevice, HandedBack: true, Seen: seen}}
+	body := w.get("/f/fac_1/").Body.String()
+	for _, want := range []string{
+		`<td>nuc (host 4)</td><td data-label="Role">prime</td><td data-label="Signed in as">person</td><td data-label="Last seen"><time datetime="2026-12-22T01:02:03Z">`,
+		`<td>attic (host 7)</td><td data-label="Role">stands by, handed the role back</td><td data-label="Signed in as">device</td>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("AC6: the page does not show %s:\n%s", want, body)
 		}
 	}
 }
