@@ -1,0 +1,127 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"slices"
+	"strings"
+	"syscall"
+
+	"github.com/orbelle/satelle/v2/host"
+)
+
+const usage = `satelle-next COMMAND
+
+  init                              make this git repository a factory
+  apply                             apply the committed .satelle folder
+  story new FILE                    raise a story from a TOML file
+  story ls                          list the stories and tasks
+  story show ID                     show one of them
+  move ID STEP [--at STEP] [--adopt] [REASON]
+                                    take a route; --at names the step to go on at,
+                                    --adopt goes on at STEP under the applied workflow
+  answer ID GATE yes|no REASON      answer what a person is asked
+  start QUEUE                       start a queue that waits for you
+  serve                             do the work, until it is stopped
+  status                            what runs, what waits, what needs a person
+  log [ID]                          the ledger
+  doctor                            check everything, and change nothing
+
+story ls, story show, status, log and doctor take --json.
+`
+
+var errUsage = errors.New("usage")
+
+type call struct {
+	ctx  context.Context
+	out  io.Writer
+	args []string
+	json bool
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	err := run(ctx, os.Args[1:], os.Stdout)
+	if errors.Is(err, errUsage) {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "satelle-next:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, out io.Writer) error {
+	c := call{ctx: ctx, out: out}
+	if len(args) == 0 {
+		return errUsage
+	}
+	name := args[0]
+	args = args[1:]
+	if name == "story" && len(args) != 0 {
+		name += " " + args[0]
+		args = args[1:]
+	}
+	if slices.Contains([]string{"help", "-h", "--help"}, name) {
+		_, err := fmt.Fprint(out, usage)
+		return err
+	}
+	if slices.Contains([]string{"story ls", "story show", "status", "log", "doctor"}, name) {
+		c.json = slices.Contains(args, "--json")
+		args = slices.DeleteFunc(args, func(a string) bool { return a == "--json" })
+	}
+	c.args = args
+	here, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	if name == "init" {
+		return c.init(here)
+	}
+	do, ok := commands[name]
+	if !ok || len(args) < do.least || do.most >= 0 && len(args) > do.most {
+		return errUsage
+	}
+	root, err := host.Find(here)
+	if err != nil {
+		return err
+	}
+	if name == "doctor" {
+		return c.doctor(root)
+	}
+	f, err := host.Open(root)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return do.run(c, f)
+}
+
+type command struct {
+	least, most int
+	run         func(call, *host.Factory) error
+}
+
+var commands = map[string]command{
+	"apply":      {0, 0, call.apply},
+	"story new":  {1, 1, call.storyNew},
+	"story ls":   {0, 0, call.storyList},
+	"story show": {1, 1, call.storyShow},
+	"move":       {2, -1, call.move},
+	"answer":     {4, -1, call.answer},
+	"start":      {1, 1, call.start},
+	"serve":      {0, 0, call.serve},
+	"status":     {0, 0, call.status},
+	"log":        {0, 1, call.log},
+	"doctor":     {0, 0, nil},
+}
+
+func (c call) say(format string, args ...any) {
+	fmt.Fprintf(c.out, strings.TrimRight(format, "\n")+"\n", args...)
+}

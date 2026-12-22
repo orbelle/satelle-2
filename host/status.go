@@ -1,0 +1,169 @@
+package host
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+type Status struct {
+	Name    string
+	Applied string
+	Serving bool
+	Items   int
+	Runs    []Line
+	Waits   []Line
+	Person  []Line
+	Queues  []Line
+	Load    []Load
+}
+
+type Line struct {
+	Item   string `json:",omitempty"`
+	Queue  string `json:",omitempty"`
+	Step   string `json:",omitempty"`
+	What   string
+	Do     string     `json:",omitempty"`
+	Since  *time.Time `json:",omitempty"`
+	Worker string     `json:",omitempty"`
+}
+
+type Load struct {
+	Group string
+	Items int
+	State string
+}
+
+func (f *Factory) Status(ctx context.Context) (Status, error) {
+	c, err := f.Config(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	due, err := f.Book.Due()
+	if err != nil {
+		return Status{}, err
+	}
+	source, _ := f.source()
+	s := Status{Name: c.Name, Applied: source, Serving: f.Serving(), Items: c.Machine.Items,
+		Runs: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}}
+	parked := map[string]bool{}
+	stays := map[string]bool{}
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		for _, id := range state.Order {
+			it := state.Items[id]
+			parked[id] = applied.Sets[it.Version].Workflows[it.Workflow].Steps[it.Step].Park
+			stays[id] = it.Stay != ""
+			for _, k := range slices.Sorted(maps.Keys(it.Open)) {
+				s.open(it, it.Open[k])
+			}
+		}
+		s.loads(applied.Sets[applied.Current].Groups, state)
+	})
+	for _, a := range due {
+		if a.Item != "" {
+			if _, err := f.place(ctx, a.Item); err != nil {
+				s.Person = append(s.Person, Line{Item: a.Item, Step: a.Step, What: err.Error()})
+				continue
+			}
+		}
+		s.due(a, parked[a.Item], stays[a.Item], f.room(ctx, a))
+	}
+	return s, nil
+}
+
+func (s *Status) open(it *engine.Item, open engine.Attempt) {
+	what := "the work of the step"
+	if open.Gate != "" {
+		what = "gate " + open.Gate
+	}
+	line := Line{Item: it.ID, Step: it.Step, What: what, Since: &open.Started, Worker: open.Worker}
+	if open.Kind == engine.KindPerson {
+		line.What += " asks " + open.Person
+		answer := open.Gate
+		if answer == "" {
+			answer = it.Step
+		}
+		line.Do = fmt.Sprintf("answer %s %s yes|no REASON", it.ID, answer)
+		s.Person = append(s.Person, line)
+		return
+	}
+	if open.Worker == "" {
+		line.What += " waits for an answer from outside"
+		s.Waits = append(s.Waits, line)
+		return
+	}
+	s.Runs = append(s.Runs, line)
+}
+
+func (s *Status) due(a engine.Action, parked, stays bool, room string) {
+	line := Line{Item: a.Item, Step: a.Step, What: a.Reason}
+	switch a.Kind {
+	case engine.KindOffer:
+		s.Person = append(s.Person, Line{Queue: a.Queue, What: a.Reason, Do: "start " + a.Queue})
+	case engine.KindTask:
+		s.Queues = append(s.Queues, Line{Queue: a.Queue, What: a.Reason})
+	case engine.KindCheck:
+	case engine.KindWait:
+		switch {
+		case a.Item == "":
+			s.Queues = append(s.Queues, Line{Queue: a.Queue, What: a.Reason})
+		case parked || stays:
+			line.Do = "move " + a.Item + " STEP"
+			s.Person = append(s.Person, line)
+		case a.Attempt == 0 && !s.shown(a.Item):
+			s.Waits = append(s.Waits, line)
+		}
+	default:
+		if room != "" && a.Kind != engine.KindPerson {
+			line.What = room
+		} else if !s.Serving {
+			line.What = "is due, and serve is not running"
+		}
+		s.Waits = append(s.Waits, line)
+	}
+}
+
+func (s *Status) shown(id string) bool {
+	return slices.ContainsFunc(slices.Concat(s.Runs, s.Person), func(l Line) bool { return l.Item == id })
+}
+
+func (s *Status) loads(groups []engine.Group, state engine.State) {
+	for _, g := range groups {
+		l := Load{Group: g.Name, State: "normal"}
+		for _, it := range state.Items {
+			if !it.Ended && slices.Contains(g.Steps, it.Step) {
+				l.Items++
+			}
+		}
+		if g.Busy != 0 && l.Items >= g.Busy {
+			l.State = "busy"
+		}
+		if g.Over != 0 && l.Items >= g.Over {
+			l.State = "over"
+		}
+		s.Load = append(s.Load, l)
+	}
+}
+
+func (f *Factory) Items() []engine.Item {
+	items := []engine.Item{}
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		for _, id := range state.Order {
+			items = append(items, *state.Items[id])
+		}
+	})
+	return items
+}
+
+func (f *Factory) Log(id string) ([]ledger.Event, error) {
+	events, err := f.store.Read(0)
+	if id == "" || err != nil {
+		return events, err
+	}
+	return slices.DeleteFunc(events, func(e ledger.Event) bool { return e.Subject != id }), nil
+}

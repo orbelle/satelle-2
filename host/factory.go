@@ -1,0 +1,265 @@
+package host
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/user"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+const (
+	folder     = ".satelle"
+	configFile = "satelle.toml"
+	agentsFile = "agents.toml"
+)
+
+type Config struct {
+	Name         string
+	Machine      Machine
+	Repositories map[string]Repository
+	People       map[string][]string
+}
+
+type Machine struct {
+	Items    int
+	Pressure Pressure
+}
+
+type Pressure struct {
+	CPU    float64
+	Memory float64
+	IO     float64
+}
+
+type Repository struct {
+	Path   string
+	Branch string
+}
+
+func (r Repository) tree() tree { return tree{dir: r.Path, ceiling: filepath.Dir(r.Path)} }
+
+type Agent struct {
+	Program string
+	Model   string
+	Family  string
+	Limit   engine.Duration
+	AtOnce  int `toml:"at_once"`
+}
+
+type Factory struct {
+	Root    string
+	scratch string
+	Book    *engine.Book
+	store   *Store
+	making  sync.Mutex
+	seen    sync.Map
+	targets sync.Map
+	turns   sync.Map
+	mu      sync.Mutex
+	live    map[string]int
+}
+
+var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")
+
+func Find(dir string) (string, error) {
+	if root := os.Getenv("SATELLE_FACTORY"); root != "" {
+		return filepath.EvalSymlinks(root)
+	}
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	for at := dir; ; at = filepath.Dir(at) {
+		if exists(filepath.Join(at, folder, configFile)) {
+			return mainCheckout(at), nil
+		}
+		if at == filepath.Dir(at) {
+			return "", fmt.Errorf("%s is not in a factory: no folder above it holds %s", dir, filepath.Join(folder, configFile))
+		}
+	}
+}
+
+func mainCheckout(root string) string {
+	common, err := tree{dir: root}.line(context.Background(), "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return root
+	}
+	main, err := filepath.EvalSymlinks(filepath.Dir(common))
+	if err != nil || !exists(filepath.Join(main, folder, configFile)) {
+		return root
+	}
+	return main
+}
+
+func Open(root string) (*Factory, error) {
+	f := &Factory{Root: root, live: map[string]int{}}
+	if err := os.MkdirAll(f.runtime(), 0o755); err != nil {
+		return nil, err
+	}
+	var err error
+	if f.store, err = OpenStore(f.runtime("ledger.db")); err != nil {
+		return nil, err
+	}
+	host, _ := os.Hostname()
+	if f.Book, err = engine.Open(f.store, host, time.Now); err != nil {
+		f.store.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func (f *Factory) Close() error { return f.store.Close() }
+
+func (f *Factory) runtime(parts ...string) string {
+	return filepath.Join(append([]string{cmp.Or(f.scratch, filepath.Join(f.Root, folder, "runtime"))}, parts...)...)
+}
+
+func (f *Factory) tree() tree { return tree{dir: f.Root} }
+
+func (f *Factory) source() (string, error) {
+	var source string
+	f.Book.View(func(applied engine.Applied, _ engine.State) {
+		if set := applied.Sets[applied.Current]; set != nil {
+			source = set.Source
+		}
+	})
+	if source == "" {
+		return "", errNothingApplied
+	}
+	return source, nil
+}
+
+func (f *Factory) substrate(ctx context.Context, commit string) (string, error) {
+	to := f.runtime("substrate", commit)
+	f.making.Lock()
+	defer f.making.Unlock()
+	if exists(to) {
+		return to, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		return "", err
+	}
+	part, err := os.MkdirTemp(filepath.Dir(to), "part-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(part)
+	whole := filepath.Join(part, "whole")
+	if err := f.tree().export(ctx, commit+":"+folder, whole); err != nil {
+		return "", err
+	}
+	if err := os.Rename(whole, to); err != nil && !exists(to) {
+		return "", err
+	}
+	return to, nil
+}
+
+func (f *Factory) Config(ctx context.Context) (Config, error) {
+	source, err := f.source()
+	if err != nil {
+		return Config{}, err
+	}
+	return f.configAt(ctx, source)
+}
+
+func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
+	dir, err := f.substrate(ctx, commit)
+	if err != nil {
+		return Config{}, err
+	}
+	var c Config
+	if err := decode(filepath.Join(dir, configFile), &c); err != nil {
+		return c, err
+	}
+	switch {
+	case c.Name == "":
+		return c, fmt.Errorf("%s: name is missing", configFile)
+	case c.Machine.Items < 1:
+		return c, fmt.Errorf("%s: machine.items is missing: how many items this machine works on at once", configFile)
+	}
+	for name, r := range c.Repositories {
+		if r.Path == "" || r.Branch == "" {
+			return c, fmt.Errorf("%s: repositories.%s needs both path and branch", configFile, name)
+		}
+		if !filepath.IsAbs(r.Path) {
+			r.Path = filepath.Join(f.Root, r.Path)
+		}
+		c.Repositories[name] = r
+	}
+	return c, nil
+}
+
+func (f *Factory) agentsAt(ctx context.Context, commit string) (map[string]Agent, error) {
+	dir, err := f.substrate(ctx, commit)
+	if err != nil {
+		return nil, err
+	}
+	var file struct{ Agents map[string]Agent }
+	path := filepath.Join(dir, agentsFile)
+	if !exists(path) {
+		return nil, nil
+	}
+	if err := decode(path, &file); err != nil {
+		return nil, err
+	}
+	for name, a := range file.Agents {
+		if adapters[a.Program].args == nil {
+			return nil, fmt.Errorf("%s: agents.%s.program is %q, which Satelle has no adapter for", agentsFile, name, a.Program)
+		}
+	}
+	return file.Agents, nil
+}
+
+func decode(path string, into any) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	name := filepath.Base(path)
+	err = toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(into)
+	var strict *toml.StrictMissingError
+	if errors.As(err, &strict) {
+		return fmt.Errorf("%s: unknown key %s", name, strings.Join(strict.Errors[0].Key(), "."))
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return nil
+}
+
+func Username() (string, error) {
+	u, err := user.Current()
+	if err != nil {
+		return "", err
+	}
+	return cmp.Or(u.Username, u.Uid), nil
+}
+
+func (f *Factory) item(id string) (engine.Item, error) {
+	var it engine.Item
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		if found := state.Items[id]; found != nil {
+			it = *found
+		}
+	})
+	if it.ID == "" {
+		return it, fmt.Errorf("there is no item %s", id)
+	}
+	return it, nil
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}

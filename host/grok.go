@@ -1,0 +1,48 @@
+package host
+
+import (
+	"cmp"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+var grokRefusal = regexp.MustCompile(`(?i)denied by permission policy|so it was not run|permission (prompt )?was (denied|dismissed)|user rejected`)
+
+var grok = adapter{
+	markers: []string{"GROK_SESSION_ID"},
+	install: "curl -fsSL https://x.ai/cli/install.sh | bash",
+	signIn:  "grok login",
+	args: func(s session) []string {
+		tools := []string{"read_file", "grep", "list_dir"}
+		if len(s.writes) != 0 {
+			tools = append(tools, "search_replace", "write")
+		}
+		if len(s.commands) != 0 {
+			tools = append(tools, "run_terminal_cmd")
+		}
+		args := slices.Concat([]string{"--cwd", s.dir, "--session-id", s.id}, s.option("--model", s.model), []string{
+			"--output-format", "streaming-messages-json", "--permission-mode", "dontAsk",
+			"--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
+			"--json-schema", verdictSchema, "--tools", strings.Join(tools, ","),
+		})
+		for _, rule := range s.rules([]string{"Edit", "Write"}, "./", "Bash") {
+			args = append(args, "--allow", rule)
+		}
+		if s.facts != "" {
+			args = append(args, "--allow", "Read("+s.facts+"/**)")
+		}
+		return append(args, "--prompt-file", s.file)
+	},
+	out: func(line []byte, a *answer) {
+		m, blocks := readMessages(line, a)
+		for _, b := range blocks {
+			if b.Type == "tool_result" && b.IsError && grokRefusal.Match(b.Content) {
+				a.refuse(cmp.Or(a.calls[b.ToolUseID], string(b.Content)))
+			}
+		}
+		if m.Type == "result" && m.IsError && grokRefusal.MatchString(a.fault) {
+			a.refuse(a.fault)
+		}
+	},
+}

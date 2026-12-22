@@ -1,0 +1,82 @@
+package host
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+)
+
+type tree struct {
+	dir     string
+	gitDir  string
+	ceiling string
+	index   string
+}
+
+func (t tree) git(ctx context.Context, args ...string) (string, error) {
+	return t.feed(ctx, "", args...)
+}
+
+func (t tree) feed(ctx context.Context, stdin string, args ...string) (string, error) {
+	full := []string{"-C", t.dir, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "core.fsmonitor=false"}
+	if t.gitDir != "" {
+		full = append(full, "--git-dir="+t.gitDir, "--work-tree="+t.dir)
+	}
+	cmd := exec.CommandContext(ctx, "git", append(full, args...)...)
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(e string) bool {
+		return strings.HasPrefix(e, "GIT_DIR=") || strings.HasPrefix(e, "GIT_WORK_TREE=") || strings.HasPrefix(e, "GIT_INDEX_FILE=")
+	})
+	cmd.Env = append(cmd.Env, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GIT_CEILING_DIRECTORIES="+t.ceiling)
+	if t.index != "" {
+		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+t.index)
+	}
+	cmd.Stdin = strings.NewReader(stdin)
+	var out, fault bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &fault
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git %s in %s: %s", args[0], t.dir, cmp.Or(strings.TrimSpace(fault.String()), err.Error()))
+	}
+	return out.String(), nil
+}
+
+func (t tree) line(ctx context.Context, args ...string) (string, error) {
+	out, err := t.git(ctx, args...)
+	return strings.TrimSpace(out), err
+}
+
+func (t tree) commit(ctx context.Context, name string) string {
+	id, _ := t.line(ctx, "rev-parse", "--verify", "--quiet", name+"^{commit}")
+	return id
+}
+
+func (t tree) ref(ctx context.Context, name string) string {
+	id, _ := t.line(ctx, "rev-parse", "--verify", "--quiet", name)
+	return id
+}
+
+func (t tree) export(ctx context.Context, what, to string) error {
+	if err := os.MkdirAll(to, 0o755); err != nil {
+		return err
+	}
+	gitDir, err := t.line(ctx, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return err
+	}
+	out := tree{dir: to, gitDir: gitDir, index: to + ".index"}
+	defer os.Remove(out.index)
+	if _, err := out.git(ctx, "read-tree", what); err != nil {
+		return err
+	}
+	_, err = out.git(ctx, "checkout-index", "--all", "--force")
+	return err
+}
+
+func names(list string) []string {
+	return slices.DeleteFunc(strings.Split(list, "\x00"), func(n string) bool { return n == "" })
+}

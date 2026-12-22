@@ -1,0 +1,169 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/host"
+)
+
+func (c call) who(f *host.Factory, act string) (host.Caller, error) {
+	config, _ := f.Config(c.ctx)
+	by, err := f.Caller(config.People)
+	if err != nil {
+		return by, err
+	}
+	return by, host.MayAct(by, act)
+}
+
+func (c call) init(here string) error {
+	if len(c.args) != 0 {
+		return errUsage
+	}
+	wrote, err := host.Init(c.ctx, here)
+	for _, name := range wrote {
+		c.say("wrote %s", name)
+	}
+	return err
+}
+
+func (c call) apply(f *host.Factory) error {
+	by, err := c.who(f, "apply")
+	if err != nil {
+		return err
+	}
+	a, err := f.Apply(c.ctx, by.Actor)
+	for _, note := range a.Notes {
+		c.say("note: %s", note)
+	}
+	switch {
+	case err != nil:
+		return err
+	case a.Already:
+		c.say("%s is already applied", a.Commit)
+	default:
+		c.say("applied %s", a.Commit)
+	}
+	return nil
+}
+
+func (c call) storyNew(f *host.Factory) error {
+	by, err := c.who(f, "story new")
+	if err != nil {
+		return err
+	}
+	id, err := f.NewStory(c.ctx, c.args[0], by.Actor)
+	if err != nil {
+		return err
+	}
+	c.say("%s", id)
+	return nil
+}
+
+func (c call) move(f *host.Factory) error {
+	id, to := c.args[0], c.args[1]
+	rest := slices.Clone(c.args[2:])
+	at := ""
+	if i := slices.Index(rest, "--at"); i >= 0 {
+		if i+1 == len(rest) {
+			return errUsage
+		}
+		at = rest[i+1]
+		rest = slices.Delete(rest, i, i+2)
+	}
+	adopt := slices.Index(rest, "--adopt")
+	if adopt >= 0 {
+		rest = slices.Delete(rest, adopt, adopt+1)
+	}
+	reason := strings.Join(rest, " ")
+	act := "move"
+	if adopt >= 0 {
+		act = "adopt"
+	}
+	by, err := c.who(f, act)
+	if err != nil {
+		return err
+	}
+	if adopt >= 0 {
+		err = f.Book.Adopt(id, to, reason, by.Actor)
+	} else {
+		err = f.Book.Move(id, to, at, reason, by.Actor)
+	}
+	if err != nil {
+		return err
+	}
+	for _, it := range f.Items() {
+		if it.ID != id {
+			continue
+		}
+		if it.Request != nil {
+			c.say("%s asks to go to %s, and the gates of that route are judged first", id, it.Request.To)
+		} else {
+			c.say("%s is at %s", id, it.Step)
+		}
+	}
+	return nil
+}
+
+func (c call) answer(f *host.Factory) error {
+	if c.args[2] != "yes" && c.args[2] != "no" {
+		return errUsage
+	}
+	by, err := c.who(f, "answer")
+	if err != nil {
+		return err
+	}
+	return f.Answer(c.args[0], c.args[1], c.args[2] == "yes", strings.Join(c.args[3:], " "), by.Actor)
+}
+
+func (c call) start(f *host.Factory) error {
+	by, err := c.who(f, "start")
+	if err != nil {
+		return err
+	}
+	id, err := f.Start(c.args[0], by.Actor)
+	if err != nil {
+		return err
+	}
+	c.say("%s", id)
+	return nil
+}
+
+func (c call) serve(f *host.Factory) error {
+	if _, err := c.who(f, "serve"); err != nil {
+		return err
+	}
+	return f.Serve(c.ctx, func(s string) {
+		fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), s)
+	})
+}
+
+func (c call) doctor(root string) error {
+	findings := host.Doctor(c.ctx, root)
+	if c.json {
+		if err := c.encode(findings); err != nil {
+			return err
+		}
+	}
+	faults := 0
+	for _, n := range findings {
+		if !n.Works {
+			faults++
+		}
+		switch {
+		case c.json:
+		case n.Works:
+			c.say("ok     %s", n.What)
+		default:
+			c.say("fault  %s: %s\n       fix: %s", n.What, n.Fault, n.Fix)
+		}
+	}
+	if faults != 0 {
+		return errors.New("doctor found faults")
+	}
+	return nil
+}

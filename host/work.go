@@ -1,0 +1,292 @@
+package host
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+type place struct {
+	tree
+	id         string
+	repository Repository
+}
+
+func (p place) branch() string { return "satelle/" + p.id }
+
+func (p place) base() string { return "refs/satelle/base/" + p.id }
+
+func (p place) start(visit int) string { return fmt.Sprintf("refs/satelle/start/%s/%d", p.id, visit) }
+
+func (p place) hasCommits() bool { return p.repository.Path != "" }
+
+func (f *Factory) target(id string) (string, error) {
+	it, err := f.item(id)
+	if err != nil || it.Repository != "" || it.Queue == "" {
+		return it.Repository, err
+	}
+	if name, ok := f.targets.Load(id); ok {
+		return name.(string), nil
+	}
+	events, err := f.store.Read(0)
+	if err != nil {
+		return "", err
+	}
+	var targets []string
+	for _, e := range events {
+		if e.Subject != id || e.Operation != engine.OpCreated {
+			continue
+		}
+		var c engine.Created
+		if err := json.Unmarshal([]byte(e.Evidence), &c); err != nil {
+			return "", err
+		}
+		for _, carried := range c.Carries {
+			name, err := f.target(carried.Item)
+			if err != nil {
+				return "", err
+			}
+			if !slices.Contains(targets, name) {
+				targets = append(targets, name)
+			}
+		}
+	}
+	if len(targets) != 1 {
+		return "", fmt.Errorf("%s carries items of more than one repository (%s), and it works in one", id, strings.Join(targets, ", "))
+	}
+	f.targets.Store(id, targets[0])
+	return targets[0], nil
+}
+
+func (f *Factory) place(ctx context.Context, id string) (place, error) {
+	name, err := f.target(id)
+	if err != nil {
+		return place{}, err
+	}
+	p := place{id: id, tree: tree{dir: f.workDir(id), ceiling: f.runtime("work")}}
+	if name == "" {
+		p.gitDir = f.runtime("files", id+".git")
+		return p, nil
+	}
+	c, err := f.Config(ctx)
+	if err != nil {
+		return p, err
+	}
+	var ok bool
+	if p.repository, ok = c.Repositories[name]; !ok {
+		return p, fmt.Errorf("%s targets repository %s, and %s does not hold it", id, name, configFile)
+	}
+	return p, nil
+}
+
+func (f *Factory) workDir(id string) string { return f.runtime("work", id) }
+
+func (f *Factory) made(ctx context.Context, id string) (place, error) {
+	p, err := f.place(ctx, id)
+	if err != nil {
+		return p, err
+	}
+	f.making.Lock()
+	defer f.making.Unlock()
+	ready := p.dir + ".ready"
+	if exists(ready) && exists(p.dir) {
+		return p, nil
+	}
+	if !p.hasCommits() {
+		if err := errors.Join(os.MkdirAll(p.dir, 0o755), os.MkdirAll(p.gitDir, 0o755)); err != nil {
+			return p, err
+		}
+		if _, err := p.git(ctx, "init", "--quiet"); err != nil {
+			return p, err
+		}
+		return p, os.WriteFile(ready, nil, 0o644)
+	}
+	if err := os.RemoveAll(p.dir); err != nil {
+		return p, err
+	}
+	if err := os.MkdirAll(filepath.Dir(p.dir), 0o755); err != nil {
+		return p, err
+	}
+	child := p.repository.tree()
+	tip := child.commit(ctx, "refs/heads/"+p.repository.Branch)
+	if tip == "" {
+		return p, fmt.Errorf("%s has no branch %s to start from", p.repository.Path, p.repository.Branch)
+	}
+	if child.ref(ctx, p.base()) == "" {
+		if _, err := child.git(ctx, "update-ref", p.base(), tip); err != nil {
+			return p, err
+		}
+	}
+	if child.ref(ctx, "refs/heads/"+p.branch()) == "" {
+		if _, err := child.git(ctx, "branch", "--no-track", p.branch(), p.base()); err != nil {
+			return p, err
+		}
+	}
+	if _, err := child.git(ctx, "worktree", "add", "--quiet", "--force", "--force", p.dir, p.branch()); err != nil {
+		return p, err
+	}
+	return p, os.WriteFile(ready, nil, 0o644)
+}
+
+type look struct {
+	head, tip string
+	revision  engine.Revision
+}
+
+func (f *Factory) Revision(ctx context.Context, id string) (engine.Revision, error) {
+	p, err := f.made(ctx, id)
+	if err != nil {
+		return engine.Revision{}, err
+	}
+	if !p.hasCommits() {
+		files, err := p.files(ctx)
+		if err != nil {
+			return engine.Revision{}, err
+		}
+		list, err := p.git(ctx, "ls-tree", "-r", "-z", "--name-only", files)
+		return engine.Revision{ID: files, Paths: names(list)}, err
+	}
+	out, err := p.git(ctx, "rev-parse", "HEAD", "refs/heads/"+p.repository.Branch, p.base())
+	if err != nil {
+		return engine.Revision{}, err
+	}
+	ids := strings.Fields(out)
+	head, tip, base := ids[0], ids[1], ids[2]
+	if last, ok := f.seen.Load(id); ok && last.(look).head == head && last.(look).tip == tip {
+		return last.(look).revision, nil
+	}
+	shared, err := p.line(ctx, "merge-base", head, tip)
+	if err == nil && shared != head && shared != base {
+		if _, err := p.git(ctx, "update-ref", p.base(), shared); err != nil {
+			return engine.Revision{}, err
+		}
+		base = shared
+	}
+	r := engine.Revision{ID: head}
+	if r.Change, err = p.change(ctx, base, head); err != nil {
+		return r, err
+	}
+	list, err := p.git(ctx, "diff-tree", "-r", "-z", "--name-only", "--no-renames", base, head)
+	if err != nil {
+		return r, err
+	}
+	r.Paths = names(list)
+	f.seen.Store(id, look{head, tip, r})
+	return r, nil
+}
+
+func (p place) files(ctx context.Context) (string, error) {
+	if _, err := p.git(ctx, "add", "--all", "--force", "."); err != nil {
+		return "", err
+	}
+	return p.line(ctx, "write-tree")
+}
+
+func (p place) diff(ctx context.Context, base, head string) (string, error) {
+	return p.git(ctx, "diff-tree", "-r", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", base, head)
+}
+
+var movesWithTheBase = regexp.MustCompile(`(?m)^(index [0-9a-f]+\.\.[0-9a-f]+|@@ -[0-9,]+ \+[0-9,]+ @@.*)`)
+
+func (p place) change(ctx context.Context, base, head string) (string, error) {
+	diff, err := p.diff(ctx, base, head)
+	if err != nil || diff == "" {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(movesWithTheBase.ReplaceAllString(diff, "")))
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func (p place) begin(ctx context.Context, start, revision string) error {
+	if p.ref(ctx, start) != "" {
+		return nil
+	}
+	_, err := p.git(ctx, "update-ref", start, revision)
+	return err
+}
+
+func (p place) keep(ctx context.Context, start string, writes []string, message string) (outside []string, err error) {
+	if p.hasCommits() {
+		if _, err := p.git(ctx, "symbolic-ref", "HEAD", "refs/heads/"+p.branch()); err != nil {
+			return nil, err
+		}
+		if _, err := p.git(ctx, "add", "--all", "."); err != nil {
+			return nil, err
+		}
+	} else if _, err := p.files(ctx); err != nil {
+		return nil, err
+	}
+	list, err := p.git(ctx, "diff-index", "--cached", "-r", "-z", "--name-only", "--no-renames", start)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names(list) {
+		if !within(writes, name) {
+			outside = append(outside, name)
+		}
+	}
+	if len(outside) != 0 {
+		if _, err := p.feed(ctx, strings.Join(outside, "\x00"), "--literal-pathspecs", "restore", "--source="+start, "--staged", "--worktree",
+			"--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+			return outside, err
+		}
+	}
+	if p.hasCommits() {
+		changed, err := p.git(ctx, "diff-index", "--cached", "--name-only", "HEAD")
+		if err != nil {
+			return outside, err
+		}
+		if changed != "" {
+			if _, err := p.feed(ctx, message, "-c", "user.name=Satelle", "-c", "user.email=satelle@localhost",
+				"commit", "--quiet", "--no-verify", "--cleanup=verbatim", "--file=-"); err != nil {
+				return outside, err
+			}
+		}
+	}
+	_, err = p.git(ctx, "update-ref", "-d", start)
+	return outside, err
+}
+
+var globs = strings.NewReplacer(`\*\*/`, `(.*/)?`, `\*\*`, `.*`, `\*`, `[^/]*`, `\?`, `[^/]`)
+
+func within(patterns []string, path string) bool {
+	return slices.ContainsFunc(patterns, func(pattern string) bool {
+		glob := globs.Replace(regexp.QuoteMeta(pattern))
+		return regexp.MustCompile("^" + glob + "(/.*)?$").MatchString(path)
+	})
+}
+
+func (f *Factory) tidy(ctx context.Context) {
+	var ended []string
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		for _, id := range state.Order {
+			if state.Items[id].Ended {
+				ended = append(ended, id)
+			}
+		}
+	})
+	for _, id := range ended {
+		if !exists(f.workDir(id)) || f.working(id) {
+			continue
+		}
+		p, err := f.place(ctx, id)
+		if err != nil || !p.hasCommits() {
+			continue
+		}
+		f.making.Lock()
+		if _, err := p.repository.tree().git(ctx, "worktree", "remove", p.dir); err == nil {
+			os.Remove(p.dir + ".ready")
+		}
+		f.making.Unlock()
+	}
+}

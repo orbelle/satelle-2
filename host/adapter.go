@@ -1,0 +1,105 @@
+package host
+
+import (
+	"encoding/json"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+type adapter struct {
+	args    func(session) []string
+	stdin   bool
+	whole   bool
+	out     func([]byte, *answer)
+	err     func(string, *answer)
+	markers []string
+	install string
+	signIn  string
+}
+
+type session struct {
+	id       string
+	model    string
+	dir      string
+	facts    string
+	prompt   string
+	file     string
+	writes   []string
+	commands []string
+}
+
+type answer struct {
+	verdict engine.Verdict
+	reason  string
+	session string
+	refused string
+	fault   string
+	calls   map[string]string
+}
+
+var adapters = map[string]adapter{"claude": claude, "grok": grok, "agy": agy}
+
+const verdictSchema = `{"type":"object","properties":{"verdict":{"type":"string","enum":["passed","failed","cannot"]},"reason":{"type":"string"}},"required":["verdict","reason"],"additionalProperties":false}`
+
+func (a *answer) judged(raw json.RawMessage) {
+	var v struct {
+		Verdict engine.Verdict
+		Reason  string
+	}
+	if json.Unmarshal(raw, &v) == nil && slices.Contains([]engine.Verdict{engine.Passed, engine.Failed, engine.Cannot}, v.Verdict) {
+		a.verdict = v.Verdict
+		a.reason = v.Reason
+	}
+}
+
+func (a *answer) refuse(what string) {
+	if a.refused == "" {
+		a.refused = what
+	}
+}
+
+func (s session) option(flag, value string) []string {
+	if value == "" {
+		return nil
+	}
+	return []string{flag, value}
+}
+
+func (s session) rules(edits []string, before, command string) (rules []string) {
+	for _, pattern := range s.writes {
+		for _, edit := range edits {
+			rules = append(rules, edit+"("+before+pattern+")")
+			if !strings.ContainsAny(pattern, "*?") {
+				rules = append(rules, edit+"("+before+pattern+"/**)")
+			}
+		}
+	}
+	for _, c := range s.commands {
+		rules = append(rules, command+"("+c+")", command+"("+c+" *)")
+	}
+	return rules
+}
+
+func agentAround() string {
+	for name, a := range adapters {
+		if slices.ContainsFunc(a.markers, func(m string) bool { return os.Getenv(m) != "" }) {
+			return name
+		}
+	}
+	return ""
+}
+
+func withoutMarkers(env []string) []string {
+	return slices.DeleteFunc(env, func(e string) bool {
+		name, _, _ := strings.Cut(e, "=")
+		for _, a := range adapters {
+			if slices.Contains(a.markers, name) {
+				return true
+			}
+		}
+		return false
+	})
+}
