@@ -14,6 +14,10 @@ satelle serve         # does the work, until it is stopped
 satelle status
 ```
 
+In a factory, or in the worktree of one of its stories, `satelle check` also
+names each open item that would lose an agent or a repository it still needs,
+and fails.
+
 `satelle help` lists every command, and [The files of a factory](SUBSTRATE.md)
 names every key those files can hold. No hub, sign-in or network is needed.
 
