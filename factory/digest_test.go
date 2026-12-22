@@ -24,8 +24,6 @@ func setSourceDigest(t *testing.T, f *Factory, id, sum string) {
 	}
 }
 
-// legacyStory is integration/testdata/pre-s09/legacy.md: raised by the
-// pre-S09 binary (be7e329), whose ledger recorded the format 1 digest below.
 const legacyStory = "+++\ntitle = \"Legacy story raised before S09\"\norigin = \"bootstrap\"\n+++\n## Intent\nOperators can see which agent holds each story.\n\n## Acceptance\n- Given a leased story, when I run satelle status, then holder, station and epoch are shown.\n\n## Notes\nKept in the body; not a field before S09.\n"
 
 const (

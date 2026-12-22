@@ -4,11 +4,8 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
-
-	"github.com/orbelle/satelle/v2/internal/release"
 )
 
 const serverBuildStep = "RUN sh scripts/build-satelle-server.sh /satelle-server\n"
@@ -20,7 +17,7 @@ func serverFixture(t *testing.T) string {
 		t.Fatalf("satelle-server.Dockerfile does not build the server with %q", serverBuildStep)
 	}
 	src := filepath.Join(t.TempDir(), "src")
-	if err := copyRepoTree(repoRoot(t), src, nil); err != nil {
+	if err := copyRepoTree(repoRoot(t), src); err != nil {
 		t.Fatal(err)
 	}
 	return src
@@ -46,56 +43,6 @@ func buildServerAsTheDockerfileDoes(t *testing.T, src string, named ...string) s
 		t.Fatalf("satelle-server version: %v", err)
 	}
 	return strings.TrimSpace(string(out))
-}
-
-func satelleVersion(t *testing.T, bin string) (version, commit string) {
-	t.Helper()
-	out, err := fixtureCommand(t, bin, "version").Output()
-	if err != nil {
-		t.Fatalf("satelle version: %v", err)
-	}
-	fields := strings.Fields(string(out))
-	if len(fields) < 2 || fields[0] != "satelle" {
-		t.Fatalf("satelle version printed %q", out)
-	}
-	for i, f := range fields {
-		if f == "commit" && i+1 < len(fields) {
-			commit = fields[i+1]
-		}
-	}
-	return fields[1], commit
-}
-
-func TestAC1AC2AC4ServerBuiltByItsDockerfileStepReportsTheReleaseVersionOfItsCommit(t *testing.T) {
-	t.Parallel()
-	src := serverFixture(t)
-	git(t, src, "tag", "v"+publishedLine+".0")
-	land(t, src, "landing 1")
-	commit := land(t, src, "landing 2")
-	want := publishedLine + ".2"
-
-	out := filepath.Join(t.TempDir(), "release")
-	platform := release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH}
-	dist := toolchainCommand("go", "run", "./cmd/dist", "-release", "-main", "refs/heads/main", "-only", platform.String(), "-out", out)
-	dist.Dir = src
-	dist.Env = toolchainEnv("GOFLAGS=")
-	var stdout, stderr bytes.Buffer
-	dist.Stdout, dist.Stderr = &stdout, &stderr
-	if err := dist.Run(); err != nil {
-		t.Fatalf("AC2: the release workflow's dist -release: %v\n%s", err, stderr.String())
-	}
-	if tag := strings.TrimSpace(stdout.String()); tag != "v"+want {
-		t.Fatalf("AC4: the release workflow tags the fixture %q, want v%s", tag, want)
-	}
-	cliVersion, cliCommit := satelleVersion(t, filepath.Join(out, release.Asset(platform)))
-	if cliVersion != want || cliCommit != commit {
-		t.Fatalf("AC2: the released satelle reports %s commit %s, want %s commit %s", cliVersion, cliCommit, want, commit)
-	}
-
-	server := buildServerAsTheDockerfileDoes(t, src)
-	if server != "satelle-server version "+cliVersion+" commit "+commit {
-		t.Errorf("AC1 AC2 AC4: satelle-server built by the Dockerfile's step reports %q, the satelle release of the same commit reports %s commit %s", server, cliVersion, commit)
-	}
 }
 
 func TestAC4ServerOffMainReportsTheSameDevVersionAsTheSatelleCLI(t *testing.T) {

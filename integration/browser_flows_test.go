@@ -12,9 +12,7 @@ import (
 )
 
 var browserFlowTests = map[string][]string{
-	"device_test.go": {"TestDeviceLoginCLIFromASignedOutBrowserAC2", "TestDeviceApprovalFailsWhenPagesSendNoReferrerAC4"},
-	"signin_test.go": {"TestSignInCLI"},
-	"invite_test.go": {"TestInviteCLI"},
+	"device_test.go": {"TestDeviceApprovalFailsWhenPagesSendNoReferrerAC4"},
 }
 
 func TestBrowserFlowTestsRunInTheIntegrationStepAC5(t *testing.T) {

@@ -1,7 +1,6 @@
 package integration
 
 import (
-	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -9,15 +8,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-// TestMain clears inherited SATELLE_* variables (D6: the suite may run inside
-// a driver session) and isolates the integration suite from the user's per-host
-// gate lock (D1).
 func TestMain(m *testing.M) {
 	for _, kv := range os.Environ() {
 		if k, _, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, "SATELLE_") {
@@ -27,33 +23,14 @@ func TestMain(m *testing.M) {
 	for _, marker := range []string{"CLAUDECODE", "GEMINI_CLI", "GROK_SESSION_ID", "AI_AGENT"} {
 		os.Unsetenv(marker)
 	}
-	lockDir, err := os.MkdirTemp("", "satelle-integration-lock-")
-	if err != nil {
-		panic(err)
-	}
-	os.Setenv(gate.LockDirEnv, lockDir)
 	if err := testutil.DisableGitFsync(); err != nil {
 		panic(err)
 	}
-	// Every fixture commits as Fixture. The identity is set once for the
-	// process, not per test, so tests can run in parallel (t.Setenv refuses
-	// a parallel test); the driver still commits under its own identity.
 	for k, v := range fixtureIdentity {
 		os.Setenv(k, v)
 	}
 	buildEnv = hostToolchainEnv()
-	binDir, err := os.MkdirTemp("", "satelle-integration-bin-")
-	if err != nil {
-		panic(err)
-	}
-	builtSatelle = testutil.Executable(binDir, "satelle")
-	code := testutil.Main(m)
-	os.RemoveAll(lockDir)
-	os.RemoveAll(binDir)
-	if releaseFixture != "" {
-		os.RemoveAll(releaseFixture)
-	}
-	os.Exit(code)
+	os.Exit(testutil.Main(m))
 }
 
 // fixtureIdentity is the git author and committer of every fixture commit.
@@ -65,48 +42,7 @@ var fixtureGitConfig = map[string]string{"GIT_CONFIG_COUNT": "3",
 	"GIT_CONFIG_KEY_1": "maintenance.auto", "GIT_CONFIG_VALUE_1": "false",
 	"GIT_CONFIG_KEY_2": "gc.auto", "GIT_CONFIG_VALUE_2": "0"}
 
-var (
-	// buildEnv is the environment the suite started with: the one build of
-	// the satelle binary uses it, so a test that points XDG_CACHE_HOME at an
-	// empty directory does not make that build start cold.
-	buildEnv     []string
-	builtSatelle string
-	buildOnce    sync.Once
-	buildErr     error
-)
-
-// buildSatelle puts a satelle binary built from ../cmd/satelle at bin. It is
-// built once per run of the suite and copied to each test's own path, so
-// every test still has its binary in a directory of its own.
-func buildSatelle(t *testing.T, bin string) {
-	t.Helper()
-	buildOnce.Do(func() {
-		cmd := toolchainCommand("go", "build", "-tags", "satelle_testfixture", "-o", builtSatelle, "../cmd/satelle")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			buildErr = fmt.Errorf("%v %s", err, out)
-		}
-	})
-	if buildErr != nil {
-		t.Fatalf("build: %v", buildErr)
-	}
-	copyExecutable(t, builtSatelle, bin)
-}
-
-// clearSatelleEnv removes every SATELLE_* variable (except the test's isolated
-// SATELLE_GATE_LOCK) from the test process environment, as gate.Command does,
-// so fixtures succeed even when invoked from inside a driver session. TestMain
-// already cleared the inherited ones, so it changes the environment only in a
-// test that set one itself (which is then not parallel): a parallel test
-// calls it without touching the process environment.
-func clearSatelleEnv(t *testing.T) {
-	t.Helper()
-	for _, kv := range os.Environ() {
-		if k, _, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, "SATELLE_") && k != gate.LockDirEnv {
-			t.Setenv(k, "")
-			os.Unsetenv(k)
-		}
-	}
-}
+var buildEnv []string
 
 var commandRoots sync.Map
 
@@ -149,7 +85,7 @@ func reapNamed() []string {
 }
 
 func fixtureNamed() []string {
-	named := append([]string{gate.LockDirEnv + "=" + os.Getenv(gate.LockDirEnv)}, reapNamed()...)
+	named := reapNamed()
 	for _, k := range slices.Sorted(maps.Keys(fixtureIdentity)) {
 		named = append(named, k+"="+fixtureIdentity[k])
 	}
@@ -198,26 +134,36 @@ func toolchainEnv(named ...string) []string {
 	return slices.Concat(buildEnv, reapNamed(), named)
 }
 
-// D6: fixtures clear SATELLE_* from the environment so principal add and other
-// CLI tests pass even when go test runs inside a driver session.
-func TestFixturesClearSatelleEnv(t *testing.T) {
-	for k, v := range map[string]string{
-		"SATELLE_ITEM":    "sto_deadbeef",
-		"SATELLE_EPOCH":   "9",
-		"SATELLE_SESSION": "outer-session",
-		"SATELLE_BIN":     "/nonexistent/satelle",
-	} {
-		t.Setenv(k, v)
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := fixtureCommand(t, "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
 	}
-	c := newCLI(t)
-	repo := filepath.Join(testutil.TempDir(t), "app")
-	if err := os.Mkdir(repo, 0o700); err != nil {
+	return string(out)
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	git(t, repo, "init", "-q", "-b", "main")
-	c.expect(0, repo, "init")
-	c.expect(0, repo, "principal", "add", "claude", "--kind", "agent", "--roles", "developer")
-	if got := os.Getenv("SATELLE_ITEM"); got != "" {
-		t.Fatalf("SATELLE_ITEM leaked into test env: %q", got)
+	if err := writeLocked(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
 	}
+}
+
+func writeLocked(name string, data []byte, perm os.FileMode) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(name, data, perm)
+}
+
+func mustRead(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

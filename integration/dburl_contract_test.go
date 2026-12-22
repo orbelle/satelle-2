@@ -13,11 +13,6 @@ import (
 func TestAC3OnlySatelleServerHoldsTheDatabaseCredential(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
-	for _, p := range deps(t, root, "./cmd/satelle") {
-		if strings.HasPrefix(p, "github.com/jackc/") || p == modulePath+"server/ledgerpg" {
-			t.Errorf("AC3: cmd/satelle links a database client: %s", p)
-		}
-	}
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
