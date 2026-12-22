@@ -78,9 +78,13 @@ func TestAPersonsHostIsPrimeWithoutBeingAskedAC8(t *testing.T) {
 	if out := i.ok("status"); !regexp.MustCompile(`\(host \d+\)\s+prime\s+signed in as a person\s+seen .*this host`).MatchString(out) || strings.Contains(out, "stand by") {
 		t.Errorf("AC6: status says\n%s", out)
 	}
+	out := i.ok("status")
+	page := regexp.MustCompile(`(?m)^this machine: prime\npage (\S+)$`).FindStringSubmatch(out)
+	if page == nil {
+		t.Fatalf("status does not name the role of this machine and the page of the factory:\n%s", out)
+	}
 	i.until("the page shows it", func() bool {
-		page := b.Open(server + "/f/trial/").Body
-		return strings.Contains(page, `<td data-label="Role">prime</td><td data-label="Signed in as">person</td>`)
+		return strings.Contains(b.Open(page[1]).Body, `<td data-label="Role">prime</td><td data-label="Signed in as">person</td>`)
 	})
 }
 

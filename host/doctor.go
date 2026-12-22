@@ -102,8 +102,8 @@ func (d *doctor) applied(ctx context.Context, source, head string) {
 		d.found("applied", fmt.Errorf("commit %s is no longer in the factory repository", source), "git fetch REMOTE "+source)
 		return
 	}
-	changed, err := d.f.tree().git(ctx, "diff", "--name-only", source, head, "--", folder)
-	if err == nil && changed != "" {
+	changed, err := d.f.tree().differs(ctx, source, head)
+	if err == nil && changed {
 		err = errors.New("the committed " + folder + " differs from what is applied")
 	}
 	d.found("applied", err, "satelle apply")

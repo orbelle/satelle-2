@@ -15,7 +15,9 @@ import (
 
 type Status struct {
 	Name    string
+	Version string
 	Applied string
+	Newer   string `json:",omitempty"`
 	Serving bool
 	Items   int
 	Runs    []Line
@@ -28,6 +30,7 @@ type Status struct {
 
 type Line struct {
 	Item   string `json:",omitempty"`
+	Title  string `json:",omitempty"`
 	Queue  string `json:",omitempty"`
 	Step   string `json:",omitempty"`
 	What   string
@@ -71,13 +74,15 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			why, prime = waits(joined.Hosts)
 		}
 	}
-	s := Status{Name: c.Name, Applied: source, Serving: serving, Items: c.Machine.Items,
+	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
 		Runs: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Joined: joined}
+	titles := map[string]string{}
 	parked := map[string]bool{}
 	stays := map[string]bool{}
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		for _, id := range state.Order {
 			it := state.Items[id]
+			titles[id] = it.Title
 			parked[id] = applied.Sets[it.Version].Workflows[it.Workflow].Steps[it.Step].Park
 			stays[id] = it.Stay != ""
 			for _, k := range slices.Sorted(maps.Keys(it.Open)) {
@@ -117,6 +122,11 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	for i, l := range s.Waits {
 		if l.Since != nil && why[l.Item] != "" {
 			s.Waits[i].What += ", and nobody looks for it: " + why[l.Item]
+		}
+	}
+	for _, lines := range [][]Line{s.Runs, s.Waits, s.Person, s.Queues} {
+		for i := range lines {
+			lines[i].Title = titles[lines[i].Item]
 		}
 	}
 	return s, nil
@@ -206,6 +216,18 @@ func (s *Status) loads(groups []engine.Group, state engine.State) {
 		}
 		s.Load = append(s.Load, l)
 	}
+}
+
+func (f *Factory) newer(ctx context.Context, applied string) string {
+	t := f.tree()
+	head := t.commit(ctx, "HEAD")
+	if changed, err := t.differs(ctx, applied, head); err != nil || !changed {
+		return ""
+	}
+	if ahead, err := t.line(ctx, "rev-list", "-1", applied+".."+head, "--", folder); err != nil || ahead == "" {
+		return ""
+	}
+	return head
 }
 
 func (f *Factory) Items() []engine.Item {

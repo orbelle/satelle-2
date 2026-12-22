@@ -58,6 +58,11 @@ func (t tree) commit(ctx context.Context, name string) string {
 	return id
 }
 
+func (t tree) differs(ctx context.Context, from, to string) (bool, error) {
+	changed, err := t.git(ctx, "diff", "--name-only", from, to, "--", folder)
+	return changed != "", err
+}
+
 func (t tree) ref(ctx context.Context, name string) string {
 	id, _ := t.line(ctx, "rev-parse", "--verify", "--quiet", name)
 	return id

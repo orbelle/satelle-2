@@ -37,23 +37,39 @@ type source struct {
 	calls     int
 	read      int
 	after     uint64
+	stopAt    int
+	stop      func()
 }
 
 func (s *source) Factories(context.Context) ([]pages.Factory, error) {
 	return s.factories, nil
 }
 
-func (s *source) Events(_ context.Context, factory string, after uint64) ([]ledger.Event, error) {
+func (s *source) Events(ctx context.Context, factory string, after uint64, each func(ledger.Event) error) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	events, ok := s.events[factory]
-	if !ok {
-		return nil, errors.New("there is no such ledger")
-	}
 	s.calls++
 	s.after = after
-	s.read += len(events) - int(after)
-	return slices.Clone(events[after:]), nil
+	s.mu.Unlock()
+	if !ok {
+		return errors.New("there is no such ledger")
+	}
+	for _, e := range events[after:] {
+		s.mu.Lock()
+		s.read++
+		if s.read == s.stopAt {
+			s.stop()
+		}
+		s.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		e.Evidence = strings.Clone(e.Evidence)
+		if err := each(e); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) { return s.hosts, nil }
@@ -105,7 +121,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t, s, book, pages.New(s, site)}
+	w := &world{t, s, book, pages.New(s, site, pages.Kept)}
 	_, err = book.Apply(set, patron)
 	w.must(err)
 	return w

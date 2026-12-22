@@ -16,6 +16,8 @@ import (
 
 const usage = `satelle COMMAND
 
+  satelle without a command shows this factory on one screen, in a terminal; q ends it
+
   init                              make this git repository a factory
   check [DIR]                       check the .satelle folder of DIR, and change nothing
   apply                             apply the committed .satelle folder
@@ -84,7 +86,11 @@ func main() {
 func run(ctx context.Context, args []string, out io.Writer) error {
 	c := call{ctx: ctx, out: out, key: host.Withhold(signInKey)}
 	if len(args) == 0 {
-		return errUsage
+		root, err := here()
+		if err != nil || !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
+			return errUsage
+		}
+		return c.screen(root)
 	}
 	name := args[0]
 	args = args[1:]
@@ -97,11 +103,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if name == "version" && len(args) == 0 {
-		line := "satelle " + Version
-		if Commit != "" {
-			line += " commit " + Commit
-		}
-		_, err := fmt.Fprintln(out, line, Build)
+		_, err := fmt.Fprintln(out, version())
 		return err
 	}
 	if slices.Contains([]string{"story ls", "story show", "status", "log", "doctor"}, name) {
@@ -146,6 +148,22 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	defer f.Close()
 	return do.run(c, f)
+}
+
+func here() (string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return host.Find(dir)
+}
+
+func version() string {
+	line := "satelle " + Version
+	if Commit != "" {
+		line += " commit " + Commit
+	}
+	return line + " " + Build
 }
 
 type command struct {

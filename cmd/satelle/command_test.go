@@ -190,7 +190,10 @@ func TestOnlyOneServeRunsAndItStopsCleanlyInTheMiddleOfWork(t *testing.T) {
 	w := newWorld(t)
 	id := w.story("Part slow", part("slow", "2", "2")+"\npause 2")
 	w.serve()
-	w.until("an agent works", func() bool { return len(w.status().Runs) != 0 && w.status().Serving })
+	w.until("an agent works", func() bool {
+		s := w.status()
+		return s.Serving && len(s.Runs) == 1 && s.Runs[0].What == "the work of the step"
+	})
 	w.refused("serve already runs", "serve")
 	w.stop()
 	if s := w.status(); len(s.Runs) != 0 || s.Serving {
