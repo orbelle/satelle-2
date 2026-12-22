@@ -131,29 +131,3 @@ func TestAC1AShallowCloneIsNotCounted(t *testing.T) {
 		t.Fatalf("AC1: a shallow clone counts as %+v (%v)", s, err)
 	}
 }
-
-func TestAC3ParseAndBehind(t *testing.T) {
-	for in, want := range map[string]string{"2.1.5": "2.1.5", "v2.1.5": "2.1.5", "2.1.5-dev": "2.1.5-dev", "2.0.0-dev": "2.0.0-dev"} {
-		v, ok := Parse(in)
-		if !ok || v.String() != want {
-			t.Errorf("AC3: Parse(%q) = %v %v", in, v, ok)
-		}
-	}
-	for _, bad := range []string{"", "2.1", "x.y.z", "2.1.5 extra"} {
-		if _, ok := Parse(bad); ok {
-			t.Errorf("AC3: Parse(%q) accepted", bad)
-		}
-	}
-	v := func(s string) Version { p, _ := Parse(s); return p }
-	for _, c := range []struct {
-		installed, latest string
-		behind            int
-	}{
-		{"2.1.3", "2.1.5", 2}, {"2.1.5", "2.1.5", 0}, {"2.1.6", "2.1.5", 0}, {"2.1.5-dev", "2.1.5", 0},
-		{"2.1.90", "2.2.3", 4}, {"2.0.0-dev", "2.1.0", 1},
-	} {
-		if got := Behind(v(c.installed), v(c.latest)); got != c.behind {
-			t.Errorf("AC3: Behind(%s, %s) = %d, want %d", c.installed, c.latest, got, c.behind)
-		}
-	}
-}

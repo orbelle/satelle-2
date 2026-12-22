@@ -1,9 +1,3 @@
-// Package pgtest gives tests a real Postgres server: the one
-// SATELLE_TEST_POSTGRES_URL names, or else a throwaway postgres:17-alpine
-// container started with docker on a free port and removed afterwards.
-// Each test gets its own schema, dropped when it ends. With neither docker
-// nor the variable a test fails, saying how to provide Postgres: the tests
-// never skip.
 package pgtest
 
 import (
@@ -14,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/url"
 	"os"
 	"os/exec"
 	"strconv"
@@ -83,46 +76,6 @@ func URL(t testing.TB) string {
 		t.Fatal(openErr)
 	}
 	return shared
-}
-
-// Schema creates a fresh schema for t, drops it when t ends, and returns
-// the server's URL with that schema as its search_path. Close every
-// connection to it before t ends (register the close after Schema).
-func Schema(t testing.TB) string {
-	t.Helper()
-	server := URL(t)
-	u, err := url.Parse(server)
-	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
-		t.Fatalf("%s must be a postgres:// URL", Env)
-	}
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		t.Fatal(err)
-	}
-	schema := "t_" + hex.EncodeToString(b[:])
-	run := func(sql string) error {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		conn, err := connect(ctx, server)
-		if err != nil {
-			return err
-		}
-		defer conn.Close(ctx)
-		_, err = conn.Exec(ctx, sql)
-		return err
-	}
-	if err := run(`CREATE SCHEMA ` + schema); err != nil {
-		t.Fatalf("create test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := run(`DROP SCHEMA ` + schema + ` CASCADE`); err != nil {
-			t.Errorf("drop test schema %s: %v", schema, err)
-		}
-	})
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-	return u.String()
 }
 
 func CheckDataInMemory(t testing.TB, container string) {
@@ -276,24 +229,3 @@ func dockerContext() string {
 func PortCollision(msg string) bool {
 	return strings.Contains(msg, "address already in use") || strings.Contains(msg, "port is already allocated")
 }
-
-func connect(ctx context.Context, server string) (*pgx.Conn, error) {
-	var err error
-	for attempt := 1; attempt <= connectAttempts; attempt++ {
-		var conn *pgx.Conn
-		if conn, err = pgx.Connect(ctx, server); err == nil {
-			return conn, nil
-		}
-		if attempt == connectAttempts {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return nil, err
-		case <-time.After(time.Duration(attempt) * 200 * time.Millisecond):
-		}
-	}
-	return nil, err
-}
-
-const connectAttempts = 5
