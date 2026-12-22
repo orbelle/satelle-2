@@ -80,9 +80,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				s.open(it, it.Open[k])
 			}
 		}
-		if s.Intake = applied.Intake(state, time.Now()); s.Intake != nil {
-			s.Waits = append(s.Waits, Line{What: s.Intake.String()})
-		}
+		s.Intake = applied.Intake(state, time.Now())
 		s.loads(applied.Sets[applied.Current].Groups, state)
 	})
 	for _, a := range due {
