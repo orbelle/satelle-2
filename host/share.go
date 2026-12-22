@@ -381,6 +381,7 @@ type offer struct {
 	Waits map[string]string `json:"waits,omitempty"`
 
 	Places []string `json:"places,omitempty"`
+	Behind bool     `json:"behind,omitempty"`
 }
 
 type obstacle struct {
@@ -495,10 +496,11 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	if h.This {
 		return f.room(ctx, a)
 	}
-	if o.Full != "" && len(held[a.Item]) == 0 {
-		return o.Full, true
+	why, full = f.crowded(ctx, a, held, "it", o.Items)
+	if o.Full != "" && len(held[a.Item]) == 0 && (why == "" || full) {
+		return o.Full, !o.Behind
 	}
-	return f.crowded(ctx, a, held, "it", o.Items)
+	return why, full
 }
 
 func (f *Factory) unsent(a engine.Action, target string) string {
