@@ -149,7 +149,7 @@ func (h *handler) factories(w http.ResponseWriter, r *http.Request) {
 		h.site.Fault(w, r, err)
 		return
 	}
-	answer(w, r, tagOf(body), body)
+	answer(w, r, body)
 }
 
 func (h *handler) page(template string, build build) http.HandlerFunc {
@@ -164,31 +164,27 @@ func (h *handler) page(template string, build build) http.HandlerFunc {
 			h.site.Fault(w, r, ErrNotFound)
 			return
 		}
-		tag, body, found, err := h.keep(list[i]).page(h, list[i], template, build, r)
+		body, found, err := h.keep(list[i]).page(h, list[i], template, build, r)
 		switch {
 		case err != nil:
 			h.site.Fault(w, r, err)
 		case !found:
 			h.site.Fault(w, r, ErrNotFound)
 		default:
-			answer(w, r, tag, body)
+			answer(w, r, body)
 		}
 	}
 }
 
-func (k *kept) page(h *handler, f Factory, template string, build build, r *http.Request) (tag string, body []byte, found bool, err error) {
+func (k *kept) page(h *handler, f Factory, template string, build build, r *http.Request) (body []byte, found bool, err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if err := k.refresh(r.Context(), h.source); err != nil {
-		return "", nil, false, err
-	}
-	address := r.URL.RequestURI()
-	if tag := k.tags[address]; tag != "" && matches(r, tag) {
-		return tag, nil, true, nil
+		return nil, false, err
 	}
 	title, content, found := build(k, r)
 	if !found {
-		return "", nil, false, nil
+		return nil, false, nil
 	}
 	p := page{Layout: h.layout(r, title+" · "+f.Name), Name: f.Name, Base: Address(f.ID), Status: k.status, Content: content, state: k.state}
 	count := "none"
@@ -201,14 +197,9 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 		{Href: p.Base + "stories", Label: "Stories", Active: template == "stories"},
 	}, p.Nav...)
 	if body, err = render(template, p); err != nil {
-		return "", nil, false, err
+		return nil, false, err
 	}
-	tag = tagOf(body)
-	if len(k.tags) >= rows {
-		clear(k.tags)
-	}
-	k.tags[address] = tag
-	return tag, body, true, nil
+	return body, true, nil
 }
 
 func Address(factory string) string { return Root + url.PathEscape(factory) + "/" }
@@ -225,18 +216,11 @@ func render(template string, p page) ([]byte, error) {
 	return b.Bytes(), err
 }
 
-func tagOf(body []byte) string {
+func answer(w http.ResponseWriter, r *http.Request, body []byte) {
 	sum := sha256.Sum256(body)
-	return `"` + hex.EncodeToString(sum[:16]) + `"`
-}
-
-func matches(r *http.Request, tag string) bool {
-	return strings.Contains(r.Header.Get("If-None-Match"), tag)
-}
-
-func answer(w http.ResponseWriter, r *http.Request, tag string, body []byte) {
+	tag := `"` + hex.EncodeToString(sum[:16]) + `"`
 	w.Header().Set("ETag", tag)
-	if matches(r, tag) {
+	if strings.Contains(r.Header.Get("If-None-Match"), tag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}

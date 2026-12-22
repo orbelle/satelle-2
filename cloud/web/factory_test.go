@@ -100,6 +100,46 @@ func TestAPersonWhoIsNotSignedInComesBackToThePageTheyAskedForAC9(t *testing.T) 
 	}
 }
 
+func TestAPageKeptFromAnEarlierSessionIsNotCurrentAC9(t *testing.T) {
+	t.Parallel()
+	s := cloudtest.New(t)
+	hub := s.StartHub().URL
+	server := s.StartServer(cloudtest.Ann, hub).URL
+	b := s.SignIn(server, cloudtest.Ann)
+	f := joined(t, signedIn(t, server, hub, b), "north")
+	f.story("sto_1", "Ode to rain")
+	f.send()
+	for _, path := range []string{"/f/", "/f/north/", "/f/north/needs", "/f/north/stories", "/f/north/stories/sto_1"} {
+		page := b.Open(server + path)
+		tag := page.Header.Get("ETag")
+		again := func() int {
+			t.Helper()
+			r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server+path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.AddCookie(b.Cookie(server, "satelle-session"))
+			r.Header.Set("If-None-Match", tag)
+			answer, err := http.DefaultTransport.RoundTrip(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer.Body.Close()
+			return answer.StatusCode
+		}
+		if code := again(); tag == "" || code != http.StatusNotModified {
+			t.Errorf("AC5: %s has not changed in its session and answers %d", path, code)
+		}
+		if out := b.Submit(page, "/auth/logout", nil); out.Status != http.StatusSeeOther {
+			t.Fatalf("AC9: the sign-out from %s answers %d", path, out.Status)
+		}
+		b = s.SignIn(server, cloudtest.Ann)
+		if code := again(); code != http.StatusOK {
+			t.Errorf("AC9: %s with the sign-out form of an ended session is still current: %d", path, code)
+		}
+	}
+}
+
 func TestTheStartPageLinksEachFactoryAC10(t *testing.T) {
 	t.Parallel()
 	s := cloudtest.New(t)

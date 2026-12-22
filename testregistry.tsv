@@ -55,6 +55,7 @@ package	name	class	reference
 ./cloud/web	TestAC5TheHubAsksForACredentialAndSaysWhatItRefuses	unclassified	
 ./cloud/web	TestAC7TheStartPageListsTheFactoriesOfItsAccountAndACopyServesTheSame	unclassified	
 ./cloud/web	TestAFactoryOfAnotherAccountIsNotThereAC11	unclassified	
+./cloud/web	TestAPageKeptFromAnEarlierSessionIsNotCurrentAC9	unclassified	
 ./cloud/web	TestAPersonWhoIsNotSignedInComesBackToThePageTheyAskedForAC9	unclassified	
 ./cloud/web	TestEveryCopyAnswersWithWhatTheLedgerHoldsNowAC13	unclassified	
 ./cloud/web	TestThePagesLookLikeOneSiteAC12	unclassified	

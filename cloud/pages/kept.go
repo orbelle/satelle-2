@@ -28,7 +28,6 @@ type kept struct {
 	log     map[string][]ledger.Event
 	judges  map[string]map[string]judge
 	status  status
-	tags    map[string]string
 	idle    *time.Timer
 }
 
@@ -93,7 +92,7 @@ func (k *kept) refresh(ctx context.Context, source Source) error {
 			k.judged(e)
 		}
 	}
-	k.at, k.tags = at, map[string]string{}
+	k.at = at
 	k.status = k.summary(due)
 	return nil
 }
