@@ -16,7 +16,7 @@ func TestAC7ThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 	page := testutil.SubstratePage(t)
 	var agents struct{ Agents map[string]Agent }
 	names := append(testutil.Keys(Config{}), testutil.Keys(agents)...)
-	for _, known := range []string{"machine.pressure.io", "people.NAME", "secrets.NAME.command", "agents.NAME.sign_in"} {
+	for _, known := range []string{"machine.pressure.io", "machine.load.pressure.io", "people.NAME", "secrets.NAME.command", "agents.NAME.sign_in"} {
 		if !slices.Contains(names, known) {
 			t.Errorf("%s is not among the keys that were found: %v", known, names)
 		}

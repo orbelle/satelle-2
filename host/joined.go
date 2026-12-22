@@ -301,6 +301,17 @@ func MachineMayAct(root, act string) error {
 	return MayAct(Caller{engine.Actor{}, inside}, act)
 }
 
+func (f *Factory) PersonMayAct(act string) error {
+	j, err := f.joined()
+	if j == nil || err != nil {
+		return err
+	}
+	if s, err := client.SignedIn(j.Server); err == nil && s.Work {
+		return fmt.Errorf("%s is refused here: this machine is signed in for work only, so do it in the browser at %s, or on a machine that a person is signed in on", act, j.Server+cloud.PageOf(j.Name))
+	}
+	return nil
+}
+
 func (d *doctor) joined(ctx context.Context) {
 	j, err := d.f.joined()
 	if err != nil {

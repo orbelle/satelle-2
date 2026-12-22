@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/host"
 )
 
@@ -18,7 +19,9 @@ const usage = `satelle COMMAND
 
   satelle without a command shows this factory on one screen, in a terminal; q ends it
 
-  init                              make this git repository a factory
+  init [--from SOURCE [--revision REVISION]]
+                                    make this git repository a factory; --from starts it with the committed
+                                    .satelle folder of another one, a folder or a git address
   check [DIR]                       check the .satelle folder of DIR, and change nothing
   apply                             apply the committed .satelle folder
   story new FILE                    raise a story from a TOML file
@@ -36,19 +39,33 @@ const usage = `satelle COMMAND
                                     sign this machine in with a key and nobody present; the private half is in
                                     SATELLE_AGENT_SIGNIN_KEY, or is what COMMAND prints
   logout [URL]                      revoke that sign-in
-  key new NAME --to COMMAND [--factory FACTORY] [URL]
+  key new NAME --to COMMAND [[--work] --factory FACTORY] [URL]
                                     make a key that signs machines in as you; you confirm it in a browser, and
-                                    COMMAND takes the private half on its standard input
+                                    COMMAND takes the private half on its standard input;
+                                    with --work it signs machines in only to work for FACTORY
   key ls [URL]                      list your keys
   key revoke NAME [URL]             revoke a key, and end the sign-ins that were made with it
+  worker MACHINE [--trust]          make the machine with that ssh name a worker of this factory, or mend one: the
+                                    program, factory, repositories, sign-in, join and service, and a check of each
+                                    agent; --trust lets an agent program there trust the folder of the factory
+  worker --here                     the half of it on that machine, which satelle worker MACHINE runs over ssh
   join [URL]                        register this factory at the server, which then keeps its ledger
   hand-back                         be prime only when no other host can be, until join is run again
   serve                             do the work, until it is stopped; of the hosts of one factory
                                     the prime hands the work out, and every host does some
+  service install                   make satelle a service of your user, which works for every factory given to it,
+                                    also when the machine has started again; run again, it mends what is not right
+  service remove                    take the service away, and leave the factories as they are
+  service add [DIR]                 give the service the factory of DIR; join does that too
+  service drop [DIR]                take that factory from the service
+  service run                       be the service; systemd or launchd runs this
   status                            what runs, what waits, what needs a person
   log [ID]                          the ledger
   doctor                            check everything, and change nothing
-  version                           the version and the commit of this program
+  update                            put the newest release in the place of this program, and keep the one before
+                                    beside it; a serve that runs goes on as the new one, and so does what it runs
+  version [--takes]                 the version and the commit of this program; --takes says which work of a
+                                    running serve it can take over
 
 story ls, story show, status, log and doctor take --json.
 `
@@ -59,18 +76,23 @@ var (
 	Build   = "dev"
 )
 
+const released = "release"
+
 var errUsage = errors.New("usage")
 
+var ends = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
+
 type call struct {
-	ctx  context.Context
-	out  io.Writer
-	args []string
-	json bool
-	key  string
+	ctx         context.Context
+	out         io.Writer
+	args        []string
+	json        bool
+	key         string
+	environment []string
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, stop := signal.NotifyContext(context.Background(), ends...)
 	defer stop()
 	err := run(ctx, os.Args[1:], os.Stdout)
 	if errors.Is(err, errUsage) {
@@ -84,7 +106,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
-	c := call{ctx: ctx, out: out, key: host.Withhold(signInKey)}
+	c := call{ctx: ctx, out: out, environment: os.Environ(), key: host.Withhold(signInKey)}
 	if len(args) == 0 {
 		root, err := here()
 		if err != nil || !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
@@ -94,7 +116,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	name := args[0]
 	args = args[1:]
-	if (name == "story" || name == "key") && len(args) != 0 {
+	if (name == "story" || name == "key" || name == "service") && len(args) != 0 {
 		name += " " + args[0]
 		args = args[1:]
 	}
@@ -106,11 +128,18 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		_, err := fmt.Fprintln(out, version())
 		return err
 	}
+	if name == "version" && slices.Equal(args, []string{host.Takes}) {
+		_, err := fmt.Fprintln(out, host.Form)
+		return err
+	}
 	if slices.Contains([]string{"story ls", "story show", "status", "log", "doctor"}, name) {
 		c.json = slices.Contains(args, "--json")
 		args = slices.DeleteFunc(args, func(a string) bool { return a == "--json" })
 	}
 	c.args = args
+	if name == "serve" || name == "service run" {
+		host.KeepFromChildren()
+	}
 	here, err := os.Getwd()
 	if err != nil {
 		return err
@@ -124,12 +153,26 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return c.login(here)
 	case "logout":
 		return c.logout(here)
+	case "update":
+		return c.update(here)
 	case "key new":
 		return c.keyNew(here)
 	case "key ls":
 		return c.keyList(here)
 	case "key revoke":
 		return c.keyRevoke(here)
+	case "worker":
+		return c.worker(here)
+	case "service install":
+		return c.serviceInstall(here)
+	case "service remove":
+		return c.serviceRemove(here)
+	case "service add":
+		return c.serviceAdd(here)
+	case "service drop":
+		return c.serviceDrop(here)
+	case "service run":
+		return c.serviceRun(here)
 	}
 	do, ok := commands[name]
 	if !ok || len(args) < do.least || do.most >= 0 && len(args) > do.most {
@@ -159,11 +202,7 @@ func here() (string, error) {
 }
 
 func version() string {
-	line := "satelle " + Version
-	if Commit != "" {
-		line += " commit " + Commit
-	}
-	return line + " " + Build
+	return cloud.Program{Version: Version, Commit: Commit, Build: Build}.String()
 }
 
 type command struct {

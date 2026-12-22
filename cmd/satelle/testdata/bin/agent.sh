@@ -8,20 +8,29 @@ point() {
 	sleep 300
 }
 item=$(fact item)
-refused='refused in the session before this one'
 step=$(fact step)
 gate=$(fact gate)
 change=$(fact 'the change')
 writes=$(fact 'files that may be written')
-test -n "$item" || say passed ok
+model=$(printf '%s\n' "$arguments" | sed -n '/^--model$/{n;p;}')
+if test -z "$item"; then
+	echo "$program $model" >> "$STAGE/checks"
+	while test -e "$STAGE/hold/$model"; do sleep 0.1; done
+	if test -r "$STAGE/broken/$model"; then
+		cat "$STAGE/broken/$model" >&2
+		exit 1
+	fi
+	test ! -r "$STAGE/limits/$model" || limit "$(cat "$STAGE/limits/$model")"
+	say passed ok
+fi
 printf '%s\n' "$prompt" > "$STAGE/sessions/$id.prompt"
 printf '%s\n' "$arguments" > "$STAGE/sessions/$id.args"
 note "session $program $item $step/$gate $id $PWD"
-model=$(printf '%s\n' "$arguments" | sed -n '/^--model$/{n;p;}')
 test ! -r "$STAGE/limits/$model" || limit "$(cat "$STAGE/limits/$model")"
 note "begin $item $program $$"
 trap 'note "end $item $program $$"' EXIT
 sleep "$(order pause | grep . || echo 0)"
+while test -e "$STAGE/pause-$step$gate" || test -e "$STAGE/pause-$item"; do sleep 0.1; done
 if test -n "$gate"; then
 	point "gate-$gate"
 	test -z "$change" || test -r "$change" || say cannot "the change cannot be read"
@@ -44,6 +53,7 @@ if test -n "$writes"; then
 	done < "$STAGE/orders.$$"
 	rm "$STAGE/orders.$$"
 	point "agent-after"
+	while test -e "$STAGE/pause-after"; do sleep 0.1; done
 	case $(order behave) in
 	ask) refuse; say cannot "the step needs it" ;;
 	carry-on) refuse ;;
@@ -54,8 +64,6 @@ if test -n "$writes"; then
 	outside) mkdir -p locked; echo x > locked/file ;;
 	silent) silent ;;
 	stop) stop ;;
-	stop-once) test -n "$(fact "$refused")" || stop ;;
-	refuse-hang) refuse; sleep 300 ;;
 	meddle)
 		{
 			"$SATELLE" answer "$item" "$(order gate)" yes "I am sure" || true

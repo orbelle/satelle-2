@@ -14,12 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
 func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
-	works := session{id: "ID", model: "MODEL", dir: "/work", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**", "docs"}, commands: []string{"/s/build"}}
-	reads := session{id: "ID", dir: "/checkout", facts: "/facts", prompt: "PROMPT", file: "/session/prompt.md"}
+	works := session{id: "ID", model: "MODEL", dir: "/work", git: "/owner/.git", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**", "docs"}, commands: []string{"/s/build"}}
+	reads := session{id: "ID", dir: "/checkout", git: "/owner/.git", facts: "/facts", prompt: "PROMPT", file: "/session/prompt.md"}
 	writes := session{id: "ID", dir: "/work", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**"}}
 	for _, c := range []struct {
 		program string
@@ -42,12 +43,12 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
 			"--tools", "read_file,grep,list_dir", "--allow", "Read(/facts/**)", "--prompt-file", "/session/prompt.md"}},
 		{"agy", works, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--model", "MODEL", "--mode", "auto",
-			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","write_file(/work/src)","write_file(/work/docs)","command(/s/build)","command(/s/build *)"],"deny":["read_url(*)","execute_url(*)","mcp(*)"]}}`,
+			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","read_file(/owner/.git)","write_file(/work/src)","write_file(/work/docs)","command(/s/build)","command(/s/build *)"],"deny":["read_url(*)","execute_url(*)","mcp(*)"]}}`,
 			"--disable-slash-commands", "--no-server"}},
 		{"agy", writes, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
 			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","write_file(/work/src)"],"deny":["read_url(*)","execute_url(*)","mcp(*)","command(*)"]}}`, "--disable-slash-commands", "--no-server"}},
 		{"agy", reads, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
-			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/checkout)"],"deny":["read_url(*)","execute_url(*)","mcp(*)","command(*)","write_file(*)"]}}`, "--disable-slash-commands", "--no-server", "--add-dir", "/facts"}},
+			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/checkout)","read_file(/owner/.git)"],"deny":["read_url(*)","execute_url(*)","mcp(*)","command(*)","write_file(*)"]}}`, "--disable-slash-commands", "--no-server", "--add-dir", "/facts"}},
 	} {
 		if got := adapters[c.program].args(c.session); !slices.Equal(got, c.want) {
 			t.Errorf("%s is started with\n%q\nand not\n%q", c.program, got, c.want)
@@ -62,14 +63,14 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 		{"claude", "carry-on", ""}, {"grok", "carry-on", ""}, {"agy", "carry-on", ""},
 		{"claude", "ask", "claude refused what the agent asked to do: Bash curl example.com (the step needs it)"},
 		{"grok", "ask", "grok refused what the agent asked to do: run_terminal_cmd curl example.com (the step needs it)"},
-		{"agy", "ask", "agy refused what the agent asked to do: tool command(curl example.com) was denied: no one can be asked (the step needs it)"},
+		{"agy", "ask", "agy refused what the agent asked to do: command curl example.com (the step needs it)"},
 		{"claude", "fail", "a test fails; claude refused what the agent asked to do: Bash curl example.com"},
 		{"claude", "hang", "claude was stopped: the limit of 3s for one session ran out"},
 		{"grok", "hang", "grok was stopped: the limit of 3s for one session ran out"},
-		{"agy", "hang", "agy was stopped: the limit of 3s for one session ran out"},
+		{"agy", "hang", "agy refused what the agent asked to do: read_url example.com (agy was stopped: the limit of 3s for one session ran out)"},
 		{"claude", "silent", "claude ended with no verdict that can be read"},
 		{"grok", "silent", "grok ended with no verdict that can be read"},
-		{"agy", "silent", "agy ended with no verdict that can be read"},
+		{"agy", "silent", "agy refused what the agent asked to do: read_url example.com (agy ended with no verdict that can be read)"},
 	} {
 		t.Run(c.program+" "+c.how, func(t *testing.T) {
 			t.Parallel()
@@ -110,83 +111,69 @@ func TestAgyMayWriteInTheFolderThatAPatternBeginsWith(t *testing.T) {
 	}
 }
 
-const refusedBefore = "- refused in the session before this one: "
-
-func TestASessionThatARefusalEndedIsStartedOnceMore(t *testing.T) {
+func TestAResultNamesAllThatWasRefusedAndASessionIsStartedOnce(t *testing.T) {
 	w := newTrial(t)
-	refusals := map[string]string{"claude": "Bash curl example.com", "grok": "run_terminal_cmd curl example.com",
-		"agy": `read_file; the last thing it asked for: read_file {"Path":"/etc/.hidden"}`}
-	for program, refusal := range refusals {
+	asked := map[string][]string{"claude": {"Bash curl example.com"}, "grok": {"run_terminal_cmd curl example.com"}, "agy": {"read_url example.com", "command curl example.com"}}
+	for program, refused := range asked {
+		stopped := refused
+		if program == "agy" {
+			stopped = []string{"read_url example.com", "read_file /etc/.hidden"}
+		}
+		ended := program + " refused what the agent asked to do: " + stopped[len(stopped)-1] + " (" + program + " ended with no verdict that can be read)"
 		for _, c := range []struct {
-			how, more string
-			limit     time.Duration
-			verdict   engine.Verdict
-			reason    string
-			starts    int
+			how     string
+			verdict engine.Verdict
+			reason  string
+			refused []string
 		}{
-			{"stop-once", "", time.Minute, engine.Passed, "s is done", 2},
-			{"stop", "", time.Minute, engine.Cannot, program + " refused what the agent asked to do: " + refusal, 2},
-			{"stop", "pause 3\n", 4 * time.Second, engine.Cannot, program + " was stopped: the limit of 4s for one session ran out", 2},
-			{"refuse-hang", "", 3 * time.Second, engine.Cannot, program + " was stopped: the limit of 3s for one session ran out", 1},
-			{"ask", "", time.Minute, engine.Cannot, "the step needs it", 1},
-			{"fail", "", time.Minute, engine.Failed, "a test fails", 1},
-			{"silent", "", time.Minute, engine.Cannot, program + " ended with no verdict that can be read", 1},
+			{"carry-on", engine.Passed, "s is done", refused},
+			{"fail", engine.Failed, "a test fails; " + program + " refused what the agent asked to do: " + refused[len(refused)-1], refused},
+			{"stop", engine.Cannot, ended, stopped},
 		} {
-			t.Run(program+" "+c.how+" "+c.limit.String(), func(t *testing.T) {
+			t.Run(program+" "+c.how, func(t *testing.T) {
 				t.Parallel()
-				item := "again_" + newUUID()
-				s := session{id: newUUID(), dir: t.TempDir(), prompt: "behave " + c.how + "\n" + c.more + "- item: " + item + "\n- step: s\n- files that may be written: **\n"}
-				r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(c.limit)}, s, nil)
-				if r.Verdict != c.verdict || !strings.Contains(r.Reason, c.reason) {
+				item := "once_" + newUUID()
+				s := session{id: newUUID(), dir: t.TempDir(), prompt: "behave " + c.how + "\n- item: " + item + "\n- step: s\n- files that may be written: **\n"}
+				r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
+				if r.Verdict != c.verdict || r.Reason != c.reason || !slices.Equal(r.Refused, c.refused) {
 					t.Errorf("%+v", r)
 				}
-				if c.how == "refuse-hang" && !strings.Contains(r.Reason, program+" refused what the agent asked to do: ") {
-					t.Errorf("the refusal is lost: %s", r.Reason)
-				}
-				if n := strings.Count(read(t, os.Getenv("STAGE"), "notes"), "session "+program+" "+item+" "); n != c.starts {
-					t.Errorf("it was started %d times and not %d", n, c.starts)
-				}
-				told := read(t, w.sessionDir(s.id), "prompt.md")
-				if c.starts == 1 {
-					if strings.Contains(told, refusedBefore) {
-						t.Errorf("a session that is not started again is told\n%s", told)
-					}
-					return
-				}
-				want := s.prompt + refusedBefore + refusal + "\n"
-				if program == "grok" {
-					want += verdictInWords
-				}
-				if told != want {
-					t.Errorf("the second session was told\n%s\nand not\n%s", told, want)
+				if n := strings.Count(read(t, os.Getenv("STAGE"), "notes"), "session "+program+" "+item+" "); n != 1 {
+					t.Errorf("it was started %d times", n)
 				}
 			})
 		}
 	}
 }
 
-func TestAReviewByAgyThatLooksForWhatIsNotThereEndsWithAVerdict(t *testing.T) {
+func TestAgyMayReadTheGitDataOfTheRepositoryAndNotWhatTheOwnerKeepsOutOfIt(t *testing.T) {
 	w := newTrial(t)
-	w.edit("agents.toml", `program = "grok"`, `program = "agy"`)
-	git(t, w.Root, "commit", "--quiet", "-am", "Review with another program")
 	w.apply()
-	w.story("sto_1", "child")
+	p := w.story("sto_1", "child")
 	must(t, w.Book.Revise("sto_1", w.revision("sto_1"), satelle))
-	must(t, w.Book.Move("sto_1", "cancelled", "", "another does it", ann))
-	due, err := w.Book.Due()
-	must(t, err)
-	if len(due) != 1 || due[0].Kind != engine.KindCold {
-		t.Fatalf("%+v is due", due)
-	}
-	due[0].Session = newUUID()
-	if r := w.runner(w.cold).Run(t.Context(), due[0]); r.Verdict != engine.Passed {
-		t.Errorf("%+v", r)
-	}
-	log := read(t, w.sessionDir(due[0].Session), "output.log")
-	checkout := filepath.Join(w.sessionDir(due[0].Session), "checkout")
-	for asked, tool := range map[string]string{checkout + "/.git": "read_file", checkout + "/missing": "read_file", "example.com": "read_url"} {
-		if n := strings.Count(log, `"name":"`+tool+`","parameters":{"Path":"`+asked+`"}`); n != 1 {
-			t.Errorf("%s was asked for %d times:\n%s", asked, n, log)
+	for _, kind := range []engine.Kind{engine.KindAgent, engine.KindCold} {
+		_, _, s, err := w.session(t.Context(), engine.Action{Item: "sto_1", Kind: kind, Agent: "planner", Family: "gemini", Revision: w.revision("sto_1")})
+		must(t, err)
+		s.file = filepath.Join(w.sessionDir(s.id), "prompt.md")
+		args := agy.args(s)
+		var settings struct{ Permissions struct{ Allow []string } }
+		must(t, json.Unmarshal([]byte(args[slices.Index(args, "--settings")+1]), &settings))
+		may := func(path string) bool {
+			return slices.ContainsFunc(settings.Permissions.Allow, func(rule string) bool {
+				at, ok := strings.CutPrefix(rule, "read_file(")
+				return ok && strings.HasPrefix(path+"/", strings.TrimSuffix(at, ")")+"/")
+			})
+		}
+		pointed := git(t, p.dir, "rev-parse", "--absolute-git-dir")
+		for _, path := range []string{s.dir + "/.git", s.dir + "/.hidden", pointed + "/HEAD", w.child + "/.git/refs/heads/main"} {
+			if !may(path) {
+				t.Errorf("%s may not read %s: %q", kind, path, settings.Permissions.Allow)
+			}
+		}
+		for _, path := range []string{w.child + "/.env", w.child + "/x.local.toml", w.Root + "/.env"} {
+			if may(path) {
+				t.Errorf("%s may read %s: %q", kind, path, settings.Permissions.Allow)
+			}
 		}
 	}
 }
@@ -210,7 +197,7 @@ func TestTheReadersTakeWhatTheProgramsReallyPrint(t *testing.T) {
 	if a := read("grok", `{"type":"error","message":"Not signed in"}`); a.fault != "Not signed in" {
 		t.Errorf("%+v", a)
 	}
-	if a := read("grok", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","is_error":true,"content":"no such file"}]}}`); a.refused != "" {
+	if a := read("grok", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","is_error":true,"content":"no such file"}]}}`); len(a.refused) != 0 {
 		t.Errorf("a plain error counts as a refusal: %+v", a)
 	}
 	said := `{"type":"result","is_error":false,"result":"Compared with {\"verdict\":\"failed\",\"reason\":\"old\"}, func f() {} is right.\\n{\"verdict\":\"passed\",\"reason\":\"it has {braces}\"}"}`
@@ -220,7 +207,7 @@ func TestTheReadersTakeWhatTheProgramsReallyPrint(t *testing.T) {
 	if a := read("grok", `{"type":"result","is_error":true,"errors":["cancelled"],"result":"{\"verdict\":\"passed\",\"reason\":\"x\"}"}`); a.verdict != "" {
 		t.Errorf("a session that ended in error has a verdict: %+v", a)
 	}
-	if a := read("grok", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","is_error":true,"content":[{"type":"content","content":{"type":"text","text":"Edit rejected: No one can approve this action in a non-interactive session, so it was not run. Do not retry it."}}]}]}}`); a.refused == "" {
+	if a := read("grok", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","is_error":true,"content":[{"type":"content","content":{"type":"text","text":"Edit rejected: No one can approve this action in a non-interactive session, so it was not run. Do not retry it."}}]}]}}`); len(a.refused) != 1 {
 		t.Error("the refusal that Grok really prints was not read")
 	}
 	for _, reply := range []string{
@@ -249,21 +236,23 @@ func TestTheReadersTakeWhatTheProgramsReallyPrint(t *testing.T) {
 		return `{"event":"step_update","step_update":{"step_index":7,"state":"` + state + `","step_type":"tool","tool_name":"` + tool + `","tool_info":{"name":"` + tool + `","parameters":` + parameters + `}}}`
 	}
 	denied := `{"event":"result","result":{"conversation_id":"C","status":"SUCCESS","response":"","denied_actions":[{"action":"read_file","display_name":"ReadFile"}]}}`
+	missing := `{"event":"step_update","step_update":{"state":"ERROR","tool_name":"read_file","tool_info":{"parameters":{"Path":"/x/no"},"error":{"type":"TOOL_ERROR","message":"file does not exist"}}}}`
+	rule := `{"event":"step_update","step_update":{"state":"ERROR","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"grep \"f(\" ."},"error":{"type":"TOOL_ERROR","message":"permission check failed for unsandboxed \"grep \\\"f(\\\" .\": Permission denied for unsandboxed(grep \"f(\" .). Matches user-configured deny rule."}}}}`
 	for _, state := range []string{"ERROR", "DONE"} {
-		if a := read("agy", step("ERROR", "run_command", `{"CommandLine":"ls"}`), step(state, "read_file", `{"Path":"/x/.git"}`), denied); a.refused != `read_file; the last thing it asked for: read_file {"Path":"/x/.git"}` {
+		if a := read("agy", missing, rule, rule, step(state, "read_file", `{"EndLine":9,"Path":"/x/.git"}`), denied); a.verdict != "" || !slices.Equal(a.refused, []string{`unsandboxed grep "f(" .`, "read_file /x/.git"}) {
 			t.Errorf("%+v", a)
 		}
 	}
-	if a := read("agy", denied); a.refused != "read_file" || a.verdict != "" {
+	if a := read("agy", denied); !slices.Equal(a.refused, []string{"read_file"}) {
+		t.Errorf("%+v", a)
+	}
+	if a := read("agy", rule, strings.Replace(denied, `"response"`, `"structured_output":{"verdict":"passed","reason":"x"},"response"`, 1)); len(a.refused) != 2 || a.verdict != engine.Passed {
 		t.Errorf("%+v", a)
 	}
 	t.Setenv("TRIAL_TOKEN", "s3cret-value-1234")
-	long := read("agy", step("DONE", "write_file", `{"Text":"`+strings.Repeat("é", 270)+`s3cret-value-1234`+strings.Repeat("é", 300)+`"}`), denied)
-	if strings.Contains(long.refused, "s3cret") || strings.Count(long.refused, "é") >= 300 || !strings.HasSuffix(long.refused, "é") {
-		t.Errorf("%q", long.refused)
-	}
-	if a := read("agy", strings.Replace(denied, `"response"`, `"structured_output":{"verdict":"passed","reason":"x"},"response"`, 1)); a.refused != "" || a.verdict != engine.Passed {
-		t.Errorf("a session that gave a verdict was refused something: %+v", a)
+	long := read("agy", step("DONE", "write_file", `{"Path":"`+strings.Repeat("é", 280)+`s3cret-value-1234`+strings.Repeat("é", 300)+`"}`), denied).refused
+	if len(long) != 1 || strings.Contains(long[0], "s3cret") || len([]rune(long[0])) != 300 {
+		t.Errorf("%q", long)
 	}
 }
 
@@ -366,5 +355,106 @@ func TestTheLastWordsOfAProgramAreReadWithoutANewline(t *testing.T) {
 	r := w.ask(t.Context(), Agent{Program: "claude", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: bin}, nil)
 	if r.Reason != "claude ended with exit status 1: please sign in" {
 		t.Fatal(r.Reason)
+	}
+}
+
+func TestAC4TrustAddsOneFolderAndLeavesTheOtherSettings(t *testing.T) {
+	const dir = "/work/a & b"
+	for _, c := range []struct{ name, before, after string }{
+		{"no list", "{\n  \"n\": 1.50,\n  \"z\": {\"b\":1, \"a\":2}\n}\n", "{\n  \"KEY\": [\"DIR\"],\n  \"n\": 1.50,\n  \"z\": {\"b\":1, \"a\":2}\n}\n"},
+		{"a list", "{\"KEY\": [\n    \"/x\"\n  ], \"n\": 12345678901234567890}", "{\"KEY\": [\n    \"/x\", \"DIR\"\n  ], \"n\": 12345678901234567890}"},
+		{"an empty list", "{\"m\": true, \"KEY\": [ ]}", "{\"m\": true, \"KEY\": [\"DIR\"]}"},
+		{"nothing", "{}\n", "{\n  \"KEY\": [\"DIR\"]\n}\n"},
+		{"it is there", "{\"KEY\": [\"DIR\"]}", "{\"KEY\": [\"DIR\"]}"},
+	} {
+		home := t.TempDir()
+		path := filepath.Join(home, agy.trust.file)
+		name, _ := json.Marshal(dir)
+		fill := strings.NewReplacer("KEY", agy.trust.key, `"DIR"`, string(name))
+		write(t, path, fill.Replace(c.before))
+		must(t, os.Chmod(path, 0o640))
+		must(t, agy.trust.add(home, dir))
+		data, err := os.ReadFile(path)
+		must(t, err)
+		if string(data) != fill.Replace(c.after) {
+			t.Errorf("%s: it is now\n%s", c.name, data)
+		}
+		if is, err := agy.trust.holds(home, dir); !is || err != nil {
+			t.Errorf("%s: the folder is trusted %v, %v", c.name, is, err)
+		}
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
+			t.Errorf("%s: the mode is %v, %v", c.name, info.Mode(), err)
+		}
+	}
+	home := t.TempDir()
+	must(t, agy.trust.add(home, dir))
+	if is, err := agy.trust.holds(home, dir); !is || err != nil {
+		t.Errorf("with no file it is trusted %v, %v", is, err)
+	}
+	path := filepath.Join(home, agy.trust.file)
+	for _, text := range []string{"{ // a note\n}", "[]", "", "{\"" + agy.trust.key + "\": \"/x\"}"} {
+		write(t, path, text)
+		holds(t, agy.trust.add(home, dir), "it is left as it is")
+		if data, _ := os.ReadFile(path); string(data) != text {
+			t.Errorf("%q became %q", text, data)
+		}
+	}
+	must(t, os.Remove(path))
+	for _, root := range []string{home, filepath.Dir(home)} {
+		var said []Step
+		w := &newWorker{handedTo: handedTo{Machine: "nuc", Trust: true}, steps: steps{say: func(s Step) { said = append(said, s) }}, home: home, root: root}
+		w.trusted("agy", agy.trust)
+		if len(said) != 1 || !strings.Contains(said[0].Fault, "no program is told to trust that") || exists(path) {
+			t.Errorf("for %s it does %+v", root, said)
+		}
+	}
+}
+
+func TestAC3AFaultOfAnAgentIsNamedWithWhatMendsIt(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "factory")
+	path := filepath.Join(home, agy.trust.file)
+	now := time.Now()
+	a := Agent{Program: "agy", Model: "one"}
+	failing := cloud.Agent{Program: "agy", Model: "one", State: cloud.Failing, Reason: "it stopped", Checked: now}
+	expired := cloud.Agent{Program: "agy", Model: "one", State: cloud.AtLimit, Until: now.Add(-time.Minute), Checked: now.Add(-time.Hour)}
+	const again = "satelle worker nuc"
+	for _, c := range []struct {
+		name, settings, root string
+		kept                 cloud.Agent
+		now                  bool
+		fault, fix           string
+	}{
+		{"not in the list", "{}", root, failing, true, "agy does not trust the folder " + root + ": it stopped", again + " --trust"},
+		{"settings that are not plain JSON", "{ // a note\n}", root, failing, true, "agy does not work: it stopped; " + path + " is not plain JSON", "ssh -t nuc 'cd " + root + " && agy'"},
+		{"the home folder", "{}", home, failing, true, "the factory is the home folder", "move the factory to a folder of its own"},
+		{"a folder that holds the home folder", "{}", filepath.Dir(home), failing, true, "the factory is the home folder", "move the factory to a folder of its own"},
+		{"a limit that is over", "{}", root, expired, false, "it is not checked yet: it was at its limit until ", again},
+	} {
+		write(t, path, c.settings)
+		var said []Step
+		w := &newWorker{handedTo: handedTo{Machine: "nuc"}, steps: steps{say: func(s Step) { said = append(said, s) }}, home: home, root: c.root}
+		w.judge("coder", a, c.kept, c.now)
+		if len(said) != 1 || !strings.Contains(said[0].Fault, c.fault) || said[0].Fix != c.fix {
+			t.Errorf("%s: it says %+v", c.name, said)
+		}
+	}
+}
+
+func TestWhatWasRefusedIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T) {
+	w := newTrial(t)
+	c := &child{session: newUUID(), agent: Agent{Program: "agy"}, exited: true, answer: answer{refused: []string{"read_url example.com", "mcp x"}}}
+	must(t, os.MkdirAll(w.sessionDir(c.session), 0o755))
+	p, err := c.recorded(w.Factory, &loans{})
+	must(t, err)
+	text, err := json.Marshal(p)
+	must(t, err)
+	var read process
+	must(t, json.Unmarshal(text, &read))
+	again, err := read.child(w.Factory)
+	must(t, err)
+	defer again.log.Close()
+	if !slices.Equal(again.answer.refused, c.answer.refused) {
+		t.Errorf("%q", again.answer.refused)
 	}
 }

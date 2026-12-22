@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -32,13 +33,21 @@ var (
 	reached  = check{"the database can be reached", "give it the address, login and password of a database that answers this machine"}
 	writable = check{"the login may write in the schema cloud", "give it the login that owns the schema cloud, or on a new database one with the right CREATE on the database, and a database that takes writes"}
 	familiar = check{"the schema cloud is one that this program knows", "deploy a satelle-server that knows it, or give it the database that belongs to this one"}
+	unlocked = check{"the schema cloud can be changed while the services work", "end what holds it and start this server again; the release before goes on serving"}
 )
+
+var mentioned = regexp.MustCompile(`cloud\.(\w+)`)
 
 const (
 	settingUp   = 7305805931
 	claiming    = settingUp + 1
 	denied      = "42501"
 	badPassword = "28P01"
+	inUse       = "55P03"
+
+	limit  = 10 * time.Second
+	bite   = 1500 * time.Millisecond
+	breath = 500 * time.Millisecond
 )
 
 func (v Versions) SetUp(ctx context.Context, s Setup, tracer pgx.QueryTracer, log *log.Logger) (*pgxpool.Pool, error) {
@@ -48,33 +57,29 @@ func (v Versions) SetUp(ctx context.Context, s Setup, tracer pgx.QueryTracer, lo
 	if err == nil {
 		err = pool.Ping(ctx)
 	}
+	until := time.Now().Add(limit)
 	if err == nil {
 		err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {
-			if err := lock(ctx, tx, settingUp); err != nil {
+			if err := turn(ctx, tx, settingUp, until); err != nil {
 				return err
 			}
 			at = writable
-			if err := own(ctx, tx); err != nil {
+			if err := own(ctx, tx, until); err != nil {
 				return err
 			}
 			at = familiar
-			if before, after, err = v.migrate(ctx, tx); err != nil {
+			if before, after, err = v.migrate(ctx, tx, until); err != nil || before > len(v) {
 				return err
-			}
-			if err := lock(ctx, tx, claiming); err != nil {
-				return err
-			}
-			if err := s.Owner.endOthers(ctx, tx, 0); err != nil {
-				return err
-			}
-			if _, err := s.Owner.account(ctx, tx, ""); err != nil {
-				return err
-			}
-			if before > len(v) {
-				return nil
 			}
 			return s.hub(ctx, tx, v[after-1].Rights, log)
 		})
+	}
+	if err == nil {
+		err = s.Owner.claim(ctx, pool, until)
+	}
+	var held waited
+	if errors.As(err, &held) {
+		at, err = unlocked, held.by(ctx, pool)
 	}
 	if err != nil {
 		if pool != nil {
@@ -91,7 +96,101 @@ func lock(ctx context.Context, tx pgx.Tx, which int64) error {
 	return err
 }
 
-func own(ctx context.Context, tx pgx.Tx) error {
+func within(ctx context.Context, tx pgx.Tx, wait time.Duration, do func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL lock_timeout = %d", max(1, wait.Milliseconds()))); err != nil {
+			return err
+		}
+		if err := do(tx); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "SET LOCAL lock_timeout TO DEFAULT")
+		return err
+	})
+}
+
+func busy(err error) bool {
+	var refused *pgconn.PgError
+	return errors.As(err, &refused) && refused.Code == inUse
+}
+
+func turn(ctx context.Context, tx pgx.Tx, which int64, until time.Time) error {
+	err := within(ctx, tx, time.Until(until), func(tx pgx.Tx) error { return lock(ctx, tx, which) })
+	if busy(err) {
+		return waited{number: which}
+	}
+	return err
+}
+
+func free(ctx context.Context, tx pgx.Tx, tables []string, until time.Time) error {
+	for len(tables) != 0 {
+		at := 0
+		err := within(ctx, tx, min(bite, time.Until(until)), func(tx pgx.Tx) error {
+			how := ""
+			for i, table := range tables {
+				at = i
+				if _, err := tx.Exec(ctx, "LOCK TABLE "+pgx.Identifier{"cloud", table}.Sanitize()+" IN ACCESS EXCLUSIVE MODE"+how); err != nil {
+					return err
+				}
+				how = " NOWAIT"
+			}
+			return nil
+		})
+		if !busy(err) {
+			return err
+		}
+		if time.Until(until) <= 0 {
+			return waited{table: tables[at]}
+		}
+		if at != 0 {
+			tables[0], tables[at] = tables[at], tables[0]
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(min(breath, time.Until(until))):
+		}
+	}
+	return nil
+}
+
+type waited struct {
+	table  string
+	number int64
+}
+
+func (w waited) Error() string {
+	if w.table != "" {
+		return fmt.Sprintf("it waited %s for cloud.%s", limit, w.table)
+	}
+	return fmt.Sprintf("it waited %s for the advisory lock %d", limit, w.number)
+}
+
+func (w waited) by(ctx context.Context, pool *pgxpool.Pool) error {
+	var holders string
+	err := pool.QueryRow(ctx, `SELECT coalesce(string_agg(DISTINCT coalesce('the login ' || usename, backend_type, 'another program') || ' holds in process ' || pid, ' and '), '')
+		FROM pg_locks l JOIN pg_stat_activity USING (pid) WHERE granted AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+		AND CASE locktype WHEN 'relation' THEN relation = to_regclass('cloud.' || quote_ident($1))
+			WHEN 'advisory' THEN $1 = '' AND objsubid = 1 AND classid::bigint << 32 | objid::bigint = $2 END`, w.table, w.number).Scan(&holders)
+	switch {
+	case err != nil:
+		return plain(w.Error() + ", and the database did not say what holds it")
+	case holders == "":
+		return plain(w.Error() + ", which nothing holds any more")
+	}
+	return plain(w.Error() + ", which " + holders)
+}
+
+func tables(ctx context.Context, tx pgx.Tx) ([]string, error) {
+	rows, err := tx.Query(ctx, "SELECT relname::text FROM pg_class WHERE relnamespace = 'cloud'::regnamespace AND relkind IN ('r', 'p') ORDER BY relname")
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+func own(ctx context.Context, tx pgx.Tx, until time.Time) error {
 	var there bool
 	if err := tx.QueryRow(ctx, "SELECT to_regnamespace('cloud') IS NOT NULL").Scan(&there); err != nil {
 		return err
@@ -111,6 +210,15 @@ func own(ctx context.Context, tx pgx.Tx) error {
 	if err != nil {
 		return err
 	}
+	if slices.ContainsFunc(others, func(other string) bool { return strings.HasPrefix(other, "TABLE ") }) {
+		all, err := tables(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := free(ctx, tx, all, until); err != nil {
+			return err
+		}
+	}
 	for _, other := range others {
 		if _, err := tx.Exec(ctx, "ALTER "+other+" OWNER TO CURRENT_USER"); err != nil {
 			return err
@@ -126,21 +234,17 @@ func own(ctx context.Context, tx pgx.Tx) error {
 	return trial.Rollback(ctx)
 }
 
-func (v Versions) migrate(ctx context.Context, tx pgx.Tx) (before, after int, err error) {
+func (v Versions) migrate(ctx context.Context, tx pgx.Tx, until time.Time) (before, after int, err error) {
 	var there, bounded bool
 	if err := tx.QueryRow(ctx, `SELECT to_regclass('cloud.version') IS NOT NULL,
 		EXISTS (SELECT FROM pg_attribute WHERE attrelid = to_regclass('cloud.version') AND attname = 'lowest')`).Scan(&there, &bounded); err != nil {
 		return 0, 0, err
 	}
 	if !there {
-		if _, err := tx.Exec(ctx, "CREATE TABLE cloud.version (version integer NOT NULL)"); err != nil {
+		if _, err := tx.Exec(ctx, "CREATE TABLE cloud.version (version integer NOT NULL, lowest integer)"); err != nil {
 			return 0, 0, err
 		}
-	}
-	if !bounded {
-		if _, err := tx.Exec(ctx, "ALTER TABLE cloud.version ADD COLUMN lowest integer"); err != nil {
-			return 0, 0, err
-		}
+		bounded = true
 	}
 	before, lowest, err := versionOf(ctx, tx)
 	if err != nil {
@@ -148,6 +252,24 @@ func (v Versions) migrate(ctx context.Context, tx pgx.Tx) (before, after int, er
 	}
 	if before > len(v) || before == len(v) && bounded {
 		return before, before, v.fits(before, lowest)
+	}
+	touched := map[string]bool{"version": !bounded}
+	for _, next := range v[before:] {
+		for _, name := range mentioned.FindAllStringSubmatch(next.Tables, -1) {
+			touched[name[1]] = true
+		}
+	}
+	all, err := tables(ctx, tx)
+	if err != nil {
+		return before, before, err
+	}
+	if err := free(ctx, tx, slices.DeleteFunc(all, func(table string) bool { return !touched[table] }), until); err != nil {
+		return before, before, err
+	}
+	if !bounded {
+		if _, err := tx.Exec(ctx, "ALTER TABLE cloud.version ADD COLUMN lowest integer"); err != nil {
+			return before, before, err
+		}
 	}
 	for _, next := range v[before:] {
 		if _, err := tx.Exec(ctx, next.Tables); err != nil {

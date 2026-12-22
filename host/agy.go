@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	agyRefusal = regexp.MustCompile(`(?i)\bdenied\b`)
+	agyRefusal = regexp.MustCompile(`(?s)\bPermission denied for (\w+)\((.*)\)`)
 	agyLimit   = regexp.MustCompile(`(?i)\bquota (reached|exhausted)\b`)
 	agyResets  = regexp.MustCompile(`(?i)\bresets in ((?:\d+[dhms] ?)+)`)
 )
@@ -22,6 +22,7 @@ var agy = adapter{
 	markers: []string{"GEMINI_CLI", "GEMINI_SESSION_ID"},
 	install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
 	signIn:  "agy login",
+	trust:   &trust{file: ".gemini/antigravity-cli/settings.json", key: "trustedWorkspaces"},
 	stdin: func(s session) string {
 		var line bytes.Buffer
 		write := json.NewEncoder(&line)
@@ -31,6 +32,9 @@ var agy = adapter{
 	},
 	args: func(s session) []string {
 		allow := []string{"read_file(" + filepath.Dir(s.file) + ")", "read_file(" + s.dir + ")"}
+		if s.git != "" {
+			allow = append(allow, "read_file("+s.git+")")
+		}
 		for _, pattern := range s.writes {
 			if at := strings.IndexAny(pattern, "*?"); at >= 0 {
 				pattern = pattern[:strings.LastIndex(pattern[:at], "/")+1]
@@ -55,8 +59,11 @@ var agy = adapter{
 		var m struct {
 			Event string
 			Step  struct {
-				Tool string                               `json:"tool_name"`
-				Info struct{ Parameters json.RawMessage } `json:"tool_info"`
+				Tool string `json:"tool_name"`
+				Info struct {
+					Parameters map[string]any
+					Error      struct{ Message string }
+				} `json:"tool_info"`
 			} `json:"step_update"`
 			Result struct {
 				ConversationID string `json:"conversation_id"`
@@ -69,33 +76,26 @@ var agy = adapter{
 			return
 		}
 		if m.Step.Tool != "" {
-			a.calls[""] = m.Step.Tool + " " + string(m.Step.Info.Parameters)
+			a.calls[""] = target(m.Step.Info.Parameters)
+		}
+		if denied := agyRefusal.FindStringSubmatch(m.Step.Info.Error.Message); denied != nil {
+			a.refuse(denied[1] + " " + denied[2])
 		}
 		if m.Event != "result" {
 			return
 		}
 		a.session = m.Result.ConversationID
+		for i, d := range m.Result.Denied {
+			if i == len(m.Result.Denied)-1 {
+				d.Action += " " + a.calls[""]
+			}
+			a.refuse(d.Action)
+		}
 		if fault := strings.Trim(string(m.Result.Error), `"`); fault != "" && fault != "null" {
 			a.fault = fault
 			return
 		}
 		a.judged(m.Result.Output)
-		if len(m.Result.Denied) == 0 || a.verdict != "" {
-			return
-		}
-		var kinds []string
-		for _, d := range m.Result.Denied {
-			kinds = append(kinds, d.Action)
-		}
-		a.refused = strings.Join(kinds, ", ")
-		if last := []rune(veil(a.calls[""])); len(last) != 0 {
-			a.refused += "; the last thing it asked for: " + string(last[:min(len(last), 300)])
-		}
-	},
-	err: func(line string, a *answer) {
-		if agyRefusal.MatchString(line) {
-			a.refuse(strings.TrimSpace(line))
-		}
 	},
 	limit: func(said string, now time.Time) (until time.Time, reached bool) {
 		var wait engine.Duration

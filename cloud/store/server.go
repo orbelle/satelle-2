@@ -218,7 +218,7 @@ func (s *Server) Follow(ctx context.Context, account int64, factory string, afte
 }
 
 func (s *Server) Hosts(ctx context.Context, account int64, factory string) ([]cloud.Host, error) {
-	return hosts(ctx, s.pool, account, factory, 0)
+	return hosts(ctx, s.pool, account, factory, 0, signedInBy)
 }
 
 func events(ctx context.Context, q querier, account int64, factory string, after uint64) ([]ledger.Event, error) {

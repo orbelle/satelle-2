@@ -3,8 +3,10 @@ package web_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/web/assets"
 )
 
 func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
@@ -153,6 +156,16 @@ func TestAC4TheBrowserShowsTheMachineAndTheAnswerDecides(t *testing.T) {
 	b := browsertest.New(t, nil)
 	if page := cloudtest.SignIn(b, s.Issuer, server, cloudtest.Ann, "/device"); page.URL.Path != "/device" || page.Status != http.StatusOK {
 		t.Fatalf("AC4: the sign-in came back at %s with %d", page.URL, page.Status)
+	} else if form := regexp.MustCompile(`<form class="([a-z]+)" method="post" action="/device">`).FindStringSubmatch(page.Body); form == nil {
+		t.Errorf("AC4: the page has no form for the code:\n%s", page.Body)
+	} else {
+		sheet := httptest.NewRecorder()
+		assets.Handler().ServeHTTP(sheet, httptest.NewRequest(http.MethodGet, assets.Path("css/pages.css"), nil))
+		for _, rule := range []string{" {", " label {", " input {"} {
+			if !strings.Contains(sheet.Body.String(), "\n."+form[1]+rule) {
+				t.Errorf("AC4: the form for the code has no rule .%s%s", form[1], rule)
+			}
+		}
 	}
 	for decision, want := range map[string]int{"approve": http.StatusOK, "deny": http.StatusForbidden} {
 		var asked cloud.Device

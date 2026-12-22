@@ -34,6 +34,7 @@ const (
 	every    = 1
 	letters  = "BCDFGHJKLMNPQRSTVWXZ"
 	small    = 16 << 10
+	written  = 1 << 20
 )
 
 type Config struct {
@@ -72,7 +73,9 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) ht
 	page("POST "+devicePath, w.signedIn(w.decide))
 	page("GET "+keysPath, w.signedIn(w.keys))
 	page("POST "+keysPath, w.signedIn(w.revokeKey))
-	page("GET "+pages.Root, w.signedIn(w.factory()))
+	factory := w.signedIn(w.factory())
+	page("GET "+pages.Root, factory)
+	page("POST "+pages.Root, factory)
 	page("GET "+eventsPath, w.signedIn(w.events))
 	mux.Handle("GET "+assets.Prefix, assets.Handler())
 	mux.Handle("POST "+cloud.DevicePath, w.Machine(w.ask))
@@ -158,7 +161,15 @@ func (w *web) signedIn(do func(http.ResponseWriter, *http.Request, session) erro
 			return err
 		}
 		if r.Method == http.MethodPost {
-			r.Body = http.MaxBytesReader(out, r.Body, small)
+			most := int64(small)
+			if strings.HasPrefix(r.URL.Path, pages.Root) {
+				most = written
+			}
+			r.Body = http.MaxBytesReader(out, r.Body, most)
+			var large *http.MaxBytesError
+			if errors.As(r.ParseForm(), &large) {
+				return cloud.Refuse(http.StatusRequestEntityTooLarge, "What was typed is larger than %d KiB, and more is not taken. Go back, and make it shorter.", most>>10)
+			}
 			if !same(r.PostFormValue("form"), s.form()) {
 				return cloud.Refuse(http.StatusForbidden, "This form did not come from a page of this server. Open the page again.")
 			}

@@ -3,6 +3,7 @@ package host
 import (
 	"encoding/json"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -15,11 +16,11 @@ type adapter struct {
 	stdin   func(session) string
 	inWords bool
 	out     func([]byte, *answer)
-	err     func(string, *answer)
 	limit   func(said string, now time.Time) (until time.Time, reached bool)
 	markers []string
 	install string
 	signIn  string
+	trust   *trust
 }
 
 type session struct {
@@ -27,6 +28,7 @@ type session struct {
 	model    string
 	dir      string
 	facts    string
+	git      string
 	prompt   string
 	file     string
 	writes   []string
@@ -38,12 +40,14 @@ type answer struct {
 	verdict engine.Verdict
 	reason  string
 	session string
-	refused string
+	refused []string
 	fault   string
 	calls   map[string]string
 	limited bool
 	until   time.Time
 }
+
+var signedOut = regexp.MustCompile(`(?i)\b(not|please|must)( be)? (signed|logged|sign|log)[ -]?in\b|/login\b|\bauthenticat|\bunauthori[sz]ed\b|\boauth\b|\binvalid api key\b|\bkeyring\b`)
 
 var adapters = map[string]adapter{"claude": claude, "grok": grok, "agy": agy}
 
@@ -81,8 +85,10 @@ func (a *answer) judgedInWords(text string) {
 }
 
 func (a *answer) refuse(what string) {
-	if a.refused == "" {
-		a.refused = what
+	said := []rune(veil(strings.TrimSpace(what)))
+	what = string(said[:min(len(said), 300)])
+	if !slices.Contains(a.refused, what) {
+		a.refused = append(a.refused, what)
 	}
 }
 

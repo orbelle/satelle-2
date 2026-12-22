@@ -13,7 +13,7 @@ say() {
 	exit 0
 }
 refuse() {
-	printf 'tool command(curl example.com) was denied: no one can be asked' >&2
+	step ERROR run_command "curl example.com" "permission check failed for command: Permission denied for command(curl example.com). Matches user-configured deny rule."
 }
 silent() {
 	printf '{"event":"result","result":{"conversation_id":"%s","status":"SUCCESS","response":"all good, I think"}}\n' "$id"
@@ -28,13 +28,13 @@ under() {
 	done
 }
 step() {
-	printf '{"event":"step_update","step_update":{"state":"%s","step_type":"tool","tool_name":"%s","tool_info":{"name":"%s","parameters":{"Path":"%s"}}}}\n' "$1" "$2" "$2" "$3"
+	printf '{"event":"step_update","step_update":{"state":"%s","step_type":"tool","tool_name":"%s","tool_info":{"name":"%s","parameters":{"Path":"%s"},"error":{"message":"%s"}}}}\n' "$1" "$2" "$2" "$3" "${4:-}"
 }
 want() {
 	if rules deny "$1" | grep -qxF '*'; then
-		step ERROR "$1" "$2"
+		step ERROR "$1" "$2" "permission check failed for $1: Permission denied for $1($2). Matches user-configured deny rule."
 	elif test -n "$(under "$1" "$2")"; then
-		if test -e "$2"; then step DONE "$1" "$2"; else step ERROR "$1" "$2"; fi
+		if test -e "$2"; then step DONE "$1" "$2"; else step ERROR "$1" "$2" "file does not exist"; fi
 	else
 		step DONE "$1" "$2"
 		printf '{"event":"result","result":{"conversation_id":"%s","status":"SUCCESS","response":"","denied_actions":[{"action":"%s"}]}}\n' "$id" "$1"
@@ -49,6 +49,8 @@ limit() {
 }
 here=$(pwd -P)
 want read_file "$here/.git"
+want read_file "$here/.hidden"
 want read_file "$here/missing"
+test ! -f .git || want read_file "$(sed -n 's/^gitdir: //p' .git)/HEAD"
 want read_url example.com
 . "${0%/*}/agent.sh"

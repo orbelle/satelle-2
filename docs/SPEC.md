@@ -35,7 +35,7 @@ This document is the only statement of how Satelle behaves. Where the code, help
 - Hooks control what an agent may do as it works. Gates decide whether its work moves on. Both read the same substrate.
 - The workflow is the authority. An agent does what its step names without asking a person, and the gates judge the result. A person is asked only for a decision the workflow gives to a person, and it goes to Needs You.
 - Installing Satelle for an agent program sets that program's own permissions from the applied workflows, so it does not stop to ask about a step they name. This holds for every session in the factory's repositories, whoever starts it, and changes when the applied workflows change. What the factory denies stays denied.
-- Work never waits at an agent program's own prompt. Satelle itself runs a step's commands and starts its agents and remotes; an agent is not asked to. If a session of an agent program ends without a verdict because something was refused, it is started again once, within the same limit of time, and is told what was refused. If that one ends so too, the result is that it could not be done, and the refusal is recorded with its reason. A session that gave a verdict is not started again. The item goes where its workflow sends it; if the workflow does not say, it stays at its step and is shown in Needs You with the reason. Other work carries on.
+- Work never waits at an agent program's own prompt. Satelle itself runs a step's commands and starts its agents and remotes; an agent is not asked to. If an agent program still refuses something the step needs, the session ends and the refusal is recorded with its reason. The item goes where its workflow sends it; if the workflow does not say, it stays at its step and is shown in Needs You with the reason. Other work carries on.
 
 ## Host
 
@@ -44,12 +44,14 @@ This document is the only statement of how Satelle behaves. Where the code, help
     satelle login --device   the host signs in as a device
     satelle login --key      an agent signs the host in for a person, with a key pair and nobody there
     satelle join FACTORY     the hub records the host in the factory
+    satelle worker MACHINE   all of this is done on another machine, over ssh, and from then on it works
 
 - A host has one binary, one service and one sign-in for each hub.
 - A new sign-in replaces the last one. Every command on the host uses it.
 - One service serves every factory the host has joined, each from one checkout.
 - A host is set up by install, login and join. Nothing after that needs a person at the host.
 - satelle doctor checks the whole install: binary, service, sign-in, hub, ledger, substrate, hooks, repositories, and each agent the factory names. It changes nothing, and gives the command that fixes each fault.
+- A factory may have its hosts follow the prime: each then installs the release that the prime runs by itself, and never an older one.
 - An update keeps the host's sign-in, factories and roles, and does not need the hub to answer.
 
 ## One machine
@@ -69,7 +71,7 @@ These apply once a factory has a hub.
 - When every host is a worker, the hub names one of them prime, and that one orchestrates. It yields when a person's host joins.
 - An orchestrator that is alone starts a worker on its own host, so that work is done.
 - When the prime leaves or stops, the hub names another within one lease period. There are never two.
-- A remote is a worker started on demand. It signs in as a device, joins, works and leaves like any other.
+- A remote is a worker started on demand. It signs in as a device, by a code that a person confirms or by a key for work only, joins, works and leaves like any other.
 - An agent session on an orchestrator's host acts in that role, and has its own credential for it. It never acts as the person or as the host.
 - An act only a person may take is confirmed by that person in the browser.
 - Each of these is proven by a test that needs nobody. A made-up person signs in through a stand-in for the sign-in service, by the same path as a real one. The program has no way in that is only for tests.
@@ -78,7 +80,7 @@ These apply once a factory has a hub.
 
 The web is where a person sees and runs a factory, across all its machines. It needs no program on the person's own machine. It has six places: Overview, Needs You, Stories, Releases, Machines and Factory.
 
-- Most acts are done there: raise a story; move it by any route its workflow gives a person, such as stop, resume or cancel; answer a decision; start or pause a release; stop a machine taking work; invite a person; propose a change to the substrate. Setting up a machine is done at that machine.
+- Most acts are done there: raise a story; move it by any route its workflow gives a person, such as stop, resume or cancel; answer a decision; start or pause a release; stop a machine taking work; invite a person; propose a change to the substrate. Setting up a machine is not done there: it is done at that machine, or from another one with satelle worker.
 - Each act is a record in the ledger, made as the person signed in. A machine then carries it out. The web never runs work itself.
 - Needs You is a place of its own, with its count shown everywhere: each decision only a person can make, with what is asked, why, and the choices. When there is none, it says so.
 - Overview is the factory at a glance: running or stopped and why; the load in each group of steps, as a bar; each release queue and what it carries; and each machine with its load, its running stories and its agents.

@@ -56,6 +56,8 @@ type Actor struct {
 	Name  string
 	Kind  string
 	Roles []string `json:",omitempty"`
+	Place string   `json:"-"`
+	Act   string   `json:"-"`
 }
 
 func (a Actor) is(name string) bool { return a.Name == name || slices.Contains(a.Roles, name) }
@@ -110,6 +112,7 @@ type Item struct {
 	Title      string
 	Text       string
 	Repository string
+	Worded     uint64
 
 	Step      string
 	Prior     string
@@ -118,6 +121,7 @@ type Item struct {
 	Entered   time.Time
 	Began     time.Time
 	Since     time.Time
+	Requested time.Time
 	Last      Action
 
 	Tries    map[string]int
@@ -197,13 +201,14 @@ type Created struct {
 
 type Report struct {
 	Verdict Verdict
-	Reason  string `json:",omitempty"`
-	Session string `json:",omitempty"`
-	Family  string `json:",omitempty"`
-	Model   string `json:",omitempty"`
-	Back    []Back `json:",omitempty"`
-	Limit   *Limit `json:",omitempty"`
-	Barred  bool   `json:"-"`
+	Reason  string   `json:",omitempty"`
+	Session string   `json:",omitempty"`
+	Family  string   `json:",omitempty"`
+	Model   string   `json:",omitempty"`
+	Back    []Back   `json:",omitempty"`
+	Limit   *Limit   `json:",omitempty"`
+	Refused []string `json:",omitempty"`
+	Barred  bool     `json:"-"`
 
 	Now  *Revision `json:"-"`
 	Lost string    `json:"-"`
@@ -241,10 +246,11 @@ type folder struct {
 	applied Applied
 	state   State
 	head    ledger.Event
+	acts    map[string]bool
 }
 
 func newFolder() *folder {
-	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}}}
+	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}}, acts: map[string]bool{}}
 }
 
 func (f *folder) follow(e ledger.Event) error {
@@ -261,6 +267,9 @@ func (f *folder) follow(e ledger.Event) error {
 		if err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
+	}
+	if e.Session != "" {
+		f.acts[e.Session] = true
 	}
 	f.head = e
 	return nil
@@ -296,13 +305,13 @@ func (f *folder) fold(e ledger.Event) error {
 	switch e.Operation {
 	case OpDescribed:
 		return with(e, func(v Created) {
-			it.Category, it.Tags = v.Category, v.Tags
+			it.Category, it.Tags, it.Worded = v.Category, v.Tags, e.Sequence
 			it.Stay = ""
 		})
 	case OpReworded:
 		return with(e, func(v Created) {
 			it.Title, it.Text, it.Category, it.Tags = v.Title, v.Text, v.Category, v.Tags
-			it.Results = map[string]Outcome{}
+			it.Results, it.Worded = map[string]Outcome{}, e.Sequence
 			if v.Workflow == "" {
 				it.changed(e.Sequence, at)
 				return
@@ -351,7 +360,7 @@ func (f *folder) fold(e ledger.Event) error {
 			it.judged(at)
 			it.Results[k] = Outcome{Verdict: Skipped, Rule: v.Rule, Revision: it.Revision, Version: it.Version, Seq: v.seq}
 		case OpRequested:
-			it.Request = &v
+			it.Request, it.Requested = &v, at
 		case OpDeclined:
 			it.Request = nil
 		case OpMoved:
@@ -374,7 +383,7 @@ func (f *folder) fold(e ledger.Event) error {
 
 func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it := &Item{ID: e.Subject, Workflow: v.Workflow, Version: v.Version, Category: v.Category, Tags: v.Tags,
-		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries, Title: v.Title, Text: v.Text, Repository: v.Repository,
+		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries, Title: v.Title, Text: v.Text, Repository: v.Repository, Worded: e.Sequence,
 		Tries: map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}}
 	it.enter(e.Station, e.Sequence, at)
 	f.state.Items[it.ID] = it
@@ -414,6 +423,13 @@ func (it *Item) judged(at time.Time) {
 	if it.Request == nil {
 		it.Since = at
 	}
+}
+
+func (it *Item) waited() time.Time {
+	if it.Request != nil {
+		return it.Requested
+	}
+	return it.Since
 }
 
 func (it *Item) resume(at time.Time) {
