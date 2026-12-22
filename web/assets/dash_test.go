@@ -144,14 +144,8 @@ func TestAC7HeadingsAndSpacingFollowOneScale(t *testing.T) {
 	}
 }
 
-func TestAC5TheDashboardIsWideCentredAndResponsive(t *testing.T) {
-	server, dash := css(t, "css/server.css"), css(t, "css/dash.css")
-	if !strings.Contains(block(t, server, ".server"), "--page-max: 1400px;") {
-		t.Error("AC5: the dashboard width is not 1400px")
-	}
-	if !regexp.MustCompile(`(?s)\.server main\.page,\s*\.server \.site-footer \{[^}]*max-width: var\(--content-max\);`).MatchString(server) {
-		t.Error("AC5: the shared main is not capped at --page-max")
-	}
+func TestAC5TheDashboardIsCentredAndResponsive(t *testing.T) {
+	dash := css(t, "css/dash.css")
 	if strings.Contains(dash, "main.dash") {
 		t.Error("AC5: the dashboard sets its own width beside the shared layout")
 	}

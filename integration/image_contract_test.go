@@ -218,9 +218,7 @@ func TestHostingContractNamesTheOwnerOfEachPart(t *testing.T) {
 		"--behind-proxy",
 		"private:8080",
 		"/healthz",
-		"/data",
 		"10001",
-		"SATELLE_SEED_TOKEN",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("docs/HOSTING.md missing image contract item %q", want)

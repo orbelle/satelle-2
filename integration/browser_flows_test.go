@@ -12,7 +12,7 @@ import (
 )
 
 var browserFlowTests = map[string][]string{
-	"device_test.go": {"TestDeviceApprovalFailsWhenPagesSendNoReferrerAC4"},
+	"cloud_test.go": {"TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger"},
 }
 
 func TestBrowserFlowTestsRunInTheIntegrationStepAC5(t *testing.T) {

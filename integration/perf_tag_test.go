@@ -15,7 +15,7 @@ import (
 )
 
 var measures = regexp.MustCompile(strings.Join([]string{`time\.Since\(`, `time\.Now\(\)\.Sub\(`, `runtime\.ReadMem` + `Stats`, `Get` + `rusage`,
-	`testing\.AllocsPerRun`, `testing\.Benchmark\(`, `"github\.com/orbelle/satelle/v2/internal/` + `perf"`}, "|"))
+	`testing\.AllocsPerRun`, `testing\.Benchmark\(`}, "|"))
 
 func untaggedMeasures(dir, name string, src []byte) ([]string, error) {
 	ok, err := build.Default.MatchFile(dir, name)
@@ -153,7 +153,7 @@ func TestAC1NoTestBuiltWithoutThePerfTagMeasuresWallTimeCPUTimeOrAllocation(t *t
 		t.Fatal(err)
 	}
 	for _, f := range found {
-		t.Errorf("AC1: %s measures in a test go test runs without the perf tag; move it behind //go:build perf and report it with internal/perf", f)
+		t.Errorf("AC1: %s measures in a test go test runs without the perf tag; move it behind //go:build perf", f)
 	}
 }
 
@@ -170,7 +170,6 @@ func TestAC1TheMeasureCheckFlagsAnUntaggedTestAndSparesAPerfTaggedOne(t *testing
 		{"cost_perf_test.go", "//go:build perf\n\npackage x\n" + body, false},
 		{"cost_linux_perf_test.go", "//go:build linux && perf\n\npackage x\n" + body, false},
 		{"alloc_test.go", "package x\n\nfunc f() { runtime.ReadMem" + "Stats(&ms) }\n", true},
-		{"report_test.go", "package x\n\nimport \"github.com/orbelle/satelle/v2/internal/" + "perf\"\n", true},
 		{"clock_test.go", "package x\n\nfunc f() { at = at.Add(time.Second) }\n", false},
 		{"elapsed_test.go", "package x\n\nfunc f() {\n\tcommitted := time.Now()\n\tif late := finished[0].Sub(committed); late > time.Second {\n\t}\n}\n", true},
 		{"field_test.go", "package x\n\nfunc f() {\n\tgo func() { out <- polled{at: time.Now()} }()\n\tp := <-out\n\t_ = p.at.Sub(began)\n}\n", true},

@@ -1,4 +1,0 @@
-[gates]
-scope = { kind = "check", builtin = "scope" }
-unit = { kind = "check", command = "test", mode = "enforce" }
-integration = { kind = "check", command = "integration", timeout = "30m", mode = "enforce" }
