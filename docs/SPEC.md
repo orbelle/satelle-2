@@ -42,6 +42,7 @@ This document is the only statement of how Satelle behaves. Where the code, help
     satelle (one binary) -- satelle update --> latest release
     satelle login            a person signs the host in
     satelle login --device   the host signs in as a device
+    satelle login --key      an agent signs the host in for a person, with a key pair and nobody there
     satelle join FACTORY     the hub records the host in the factory
 
 - A host has one binary, one service and one sign-in for each hub.
