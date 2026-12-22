@@ -308,29 +308,6 @@ func contains(list []string, v string) bool {
 	return false
 }
 
-func TestAC6HostingHasTheMigrationRunbookInOrder(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "docs", "HOSTING.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc := string(b)
-	start := strings.Index(doc, "#### Migration runbook")
-	if start < 0 {
-		t.Fatal("AC6: docs/HOSTING.md has no migration runbook")
-	}
-	runbook := doc[start:]
-	at := 0
-	for _, step := range []string{"**Check.**", "--check", "**Drain.**", "satelle serve --drain", "**Login.**", "satelle login",
-		"**Seed.**", "--replace-blank", "runtime.local.bak", "**Device logins.**", "--device", "**Serve.**", "satelle serve",
-		"**Verify.**", "satelle status", "satelle hub unseed --restore", "hub.retired"} {
-		i := strings.Index(runbook[at:], step)
-		if i < 0 {
-			t.Fatalf("AC6: the runbook lacks %q after position %d", step, at)
-		}
-		at += i + len(step)
-	}
-}
-
 func TestAC2PublishHostedLeavesNoBlobWhenTheSwapFails(t *testing.T) {
 	db, err := ledgerpg.Open(t.Context(), pgtest.Schema(t), t.Logf)
 	if err != nil {

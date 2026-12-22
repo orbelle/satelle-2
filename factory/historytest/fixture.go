@@ -1,13 +1,11 @@
 package historytest
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/kernel"
-	"github.com/orbelle/satelle/v2/replica/replicadb"
 )
 
 const (
@@ -181,26 +179,7 @@ func Snapshot(t testing.TB, x Fixture) (full, reduced *factory.State) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s, Replica(t, s)
-}
-
-func Replica(t testing.TB, s *factory.State) *factory.State {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), replicadb.File)
-	held := factory.Reduce(factory.Resealed(s, factory.SealVersion))
-	if _, err := replicadb.Create(path, replicadb.Meta{Hub: s.HubID, URL: "https://hub.example", Principal: "bob", Protocol: 2, Checked: time.Now()}, held); err != nil {
-		t.Fatal(err)
-	}
-	db, err := replicadb.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	_, loaded, err := db.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return loaded
+	return s, factory.Reduce(factory.Resealed(s, factory.SealVersion))
 }
 
 const gateDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"

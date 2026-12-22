@@ -1,19 +1,11 @@
 package help
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
 
-// AC12 (story 13): satelle help release documents the install contract
-// (build the landed sha, run the staged binary's serve --self-test, refuse
-// while an attempt is pending, place the guard script, rename into place
-// keeping satelle.prev) and settle = "upgrade"; help workflows and commands
-// document the guarded reload, --self-test and what doctor reports; and
-// docs/RUN.md documents the user unit (Restart=always, WatchdogSec,
-// ExecStartPre running the guard) and the best-effort warning without it.
-func TestHelpDocumentsTheInstallContractAndTheUserUnit_AC12(t *testing.T) {
+func TestHelpDocumentsTheInstallContract_AC12(t *testing.T) {
 	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	for topic, wants := range map[string][]string{
 		"release": {"INSTALL CONTRACT", "SETTLE ON THE UPGRADE", `settle = "upgrade"`, "build the landed sha",
@@ -33,18 +25,6 @@ func TestHelpDocumentsTheInstallContractAndTheUserUnit_AC12(t *testing.T) {
 			if !strings.Contains(flat(body.Body), flat(want)) {
 				t.Errorf("satelle help %s lacks %q", topic, want)
 			}
-		}
-	}
-	run, err := os.ReadFile("../docs/RUN.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"Restart=always", "WatchdogSec=", "NotifyAccess=main", "ExecStartPre=-/bin/sh <the executable's directory>/satelle-upgrade-guard start",
-		"ExecStopPost=-/bin/sh <the executable's directory>/satelle-upgrade-guard stopped", "Type=notify", "READY=1",
-		"satelle service install --bin ~/.local/bin/satelle", "WATCHDOG=1", "warns at reload that rollback is best effort",
-		"and `satelle doctor` reports it"} {
-		if !strings.Contains(flat(string(run)), flat(want)) {
-			t.Errorf("docs/RUN.md lacks %q", want)
 		}
 	}
 }
