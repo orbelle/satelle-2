@@ -84,6 +84,7 @@ type page struct {
 	state   engine.State
 	settled map[string]ledger.Event
 	acts    []cloud.Act
+	hosts   []cloud.Host
 	who     engine.Actor
 	named   bool
 	offers  offers
@@ -173,12 +174,7 @@ func (p page) Title(id string) string {
 }
 
 func (p page) On(worker string) string {
-	for _, h := range p.Hosts {
-		if h.Worker() == worker {
-			return h.Called
-		}
-	}
-	return cloud.Called(worker, nil)
+	return cloud.Called(worker, p.hosts)
 }
 
 func (page) Markdown(text string) template.HTML { return markdown(text) }
@@ -395,7 +391,7 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 			return nil, "", false, err
 		}
 	}
-	p.Hosts, p.Agents = machines(hosts, k.status.Runs), agents(hosts, time.Now())
+	p.hosts, p.Hosts, p.Agents = hosts, machines(hosts, k.status.Runs), agents(hosts, time.Now())
 	count := "none"
 	if n := len(k.status.Person); n != 0 {
 		count = strconv.Itoa(n)

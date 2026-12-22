@@ -683,18 +683,21 @@ func TestAC3TheHomePageListsTheMachines(t *testing.T) {
 func TestAC1TheStoryPageNamesTheMachine(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.source.hosts = []cloud.Host{{ID: 7, Machine: "attic"}}
-	w.create("sto_1", engine.Created{Title: "One"})
-	w.must(w.book.Do(w.next("sto_1"), machine, "host 7"))
-	events := w.source.events["fac_1"]
-	page := fmt.Sprintf("/f/fac_1/stories/sto_1?event=%d", events[len(events)-1].Sequence)
-	if body := w.page(page); !strings.Contains(body, "<small>on attic</small>") || !strings.Contains(body, "<dt>Machine</dt>") || strings.Contains(body, "<dt>Host</dt>") {
-		t.Errorf("AC1: the page of the story says\n%s", body)
+	alone, both := []cloud.Host{{ID: 7, Machine: "attic"}}, []cloud.Host{{ID: 7, Machine: "attic"}, {ID: 9, Machine: "attic"}}
+	for id, c := range map[string]struct{ place, gone string }{"sto_1": {"host 7", "machine 7"}, "sto_2": {"attic (host 7)", "attic"}} {
+		w.source.hosts = alone
+		w.create(id, engine.Created{Title: "One"})
+		w.must(w.book.Do(w.next(id), engine.Actor{Name: "satelle", Kind: ledger.KindSatelle, Place: c.place}, "host 7"))
+		events := w.source.events["fac_1"]
+		page := fmt.Sprintf("/f/fac_1/stories/%s?event=%d", id, events[len(events)-1].Sequence)
+		if body := w.page(page); !strings.Contains(body, "<small>on attic</small>") || !strings.Contains(body, "<dt>Machine</dt><dd>attic</dd>") || strings.Contains(body, "<dt>Host</dt>") {
+			t.Errorf("AC1: the page of %s says\n%s", id, body)
+		}
+		w.source.hosts = both
+		w.shows(page, "on attic (machine 7)", "Machine attic (machine 7) Hash")
+		w.source.hosts = nil
+		w.shows(page, "on machine 7", "Machine "+c.gone+" Hash")
 	}
-	w.source.hosts = append(w.source.hosts, cloud.Host{ID: 9, Machine: "attic"})
-	w.shows(page, "on attic (machine 7)")
-	w.source.hosts = nil
-	w.shows(page, "on machine 7")
 }
 
 func TestAC4TheHomePageListsTheAgentsWithTheirStateOnEachMachine(t *testing.T) {
