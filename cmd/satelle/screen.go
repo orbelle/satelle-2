@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -28,23 +29,16 @@ type seen struct {
 	err    error
 }
 
+type found struct {
+	version string
+	fault   error
+}
+
 func (c call) screen(root string) error {
-	exports, err := os.MkdirTemp("", "satelle-")
+	own, err := host.OwnProgram()
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(exports)
-	ctx, stop := context.WithCancel(c.ctx)
-	news := make(chan seen)
-	read := make(chan struct{})
-	go func() {
-		defer close(read)
-		watch(ctx, root, exports, news)
-	}()
-	defer func() {
-		stop()
-		<-read
-	}()
 	restore, err := raw(os.Stdin)
 	if err != nil {
 		return err
@@ -65,33 +59,89 @@ func (c call) screen(root string) error {
 			}
 		}
 	}()
-	now := seen{unread(root), errors.New("the factory is being read")}
 	for {
-		width, height := size(os.Stdout)
-		rows := frame(now.status, now.err, width, height)
-		if _, err := fmt.Fprint(c.out, "\x1b[H\x1b[2K"+strings.Join(rows, "\r\n\x1b[2K")); err != nil {
+		goes, err := c.show(root, own, ended)
+		if err != nil || !goes {
 			return err
 		}
 		select {
-		case now = <-news:
 		case <-ended:
 			return nil
-		case <-ctx.Done():
+		case <-c.ctx.Done():
 			return nil
+		default:
+		}
+		if _, err := fmt.Fprint(c.out, leave); err != nil {
+			return err
+		}
+		restore()
+		own.GoOn(os.Args, c.environment)
+		if _, err := raw(os.Stdin); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprint(c.out, enter); err != nil {
+			return err
+		}
+	}
+}
+
+func (c call) show(root string, own *host.Own, ended <-chan struct{}) (goes bool, err error) {
+	exports, err := os.MkdirTemp("", "satelle-")
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(exports)
+	ctx, stop := context.WithCancel(c.ctx)
+	var readers sync.WaitGroup
+	defer readers.Wait()
+	defer stop()
+	news := make(chan seen)
+	readers.Go(func() {
+		watch(ctx, news, func() (now seen) {
+			now.status, now.err = look(ctx, root, exports)
+			return now
+		})
+	})
+	programs := make(chan found)
+	readers.Go(func() {
+		watch(ctx, programs, func() (next found) {
+			next.version, next.fault = own.Next(ctx)
+			return next
+		})
+	})
+	now := seen{unread(root), errors.New("the factory is being read")}
+	var next found
+	for {
+		width, height := size(os.Stdout)
+		rows := frame(now.status, now.err, width, height)
+		if next.fault != nil {
+			rows[len(rows)-1] = cut("a newer version is installed: q, then satelle, goes on with it: "+host.Veiled(next.fault).Error(), width)
+		}
+		if _, err := fmt.Fprint(c.out, "\x1b[H\x1b[2K"+strings.Join(rows, "\r\n\x1b[2K")); err != nil {
+			return false, err
+		}
+		select {
+		case now = <-news:
+		case next = <-programs:
+			if next.version != "" {
+				return true, nil
+			}
+		case <-ended:
+			return false, nil
+		case <-ctx.Done():
+			return false, nil
 		}
 	}
 }
 
 func unread(root string) host.Status {
-	return host.Status{Name: filepath.Base(root), Version: version()}
+	return host.Status{Name: filepath.Base(root), Version: version(), Serves: host.Serves(root)}
 }
 
-func watch(ctx context.Context, root, exports string, news chan<- seen) {
+func watch[T any](ctx context.Context, news chan<- T, read func() T) {
 	for {
-		var now seen
-		now.status, now.err = look(ctx, root, exports)
 		select {
-		case news <- now:
+		case news <- read():
 		case <-ctx.Done():
 			return
 		}
@@ -118,7 +168,7 @@ func look(ctx context.Context, root, exports string) (host.Status, error) {
 }
 
 func frame(s host.Status, err error, width, height int) []string {
-	top := []string{s.Name, s.Version}
+	top := append([]string{s.Name}, versions(s)...)
 	var parts []section
 	if err != nil {
 		top = append(top, host.Veiled(err).Error())
