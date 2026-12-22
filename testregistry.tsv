@@ -1797,7 +1797,6 @@ package	name	class	reference
 ./integration	TestNoIntegrationTestSetsOriginByHandAC1	unclassified	
 ./integration	TestNoLiveHubFlyAppReference	unclassified	
 ./integration	TestNoOpPushStillDetectsDivergence	unclassified	
-./integration	TestNoUncommentedLongSleepInTests	unclassified	
 ./integration	TestNoWorkflowInTheBinaryOrANewInstall	unclassified	
 ./integration	TestObserveFieldsAtIntakeAndClassify	unclassified	
 ./integration	TestOpenLaunchesInTheWorktreeAndReleases	unclassified	

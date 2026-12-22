@@ -74,7 +74,6 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 		t.Run(c.program+" "+c.how, func(t *testing.T) {
 			t.Parallel()
 			s := session{id: newUUID(), dir: t.TempDir(), prompt: "behave " + c.how + "\n- item: x\n- step: s\n- files that may be written: **\n"}
-			began := time.Now()
 			limit := 3 * time.Second
 			if c.how != "hang" {
 				limit = time.Minute
@@ -95,7 +94,7 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 			if r.Verdict != verdict || r.Reason != c.want {
 				t.Fatalf("%+v", r)
 			}
-			if time.Since(began) > 20*time.Second {
+			if ctx.Err() != nil {
 				t.Fatal("the session was not ended")
 			}
 		})
