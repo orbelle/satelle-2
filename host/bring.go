@@ -82,7 +82,7 @@ func (f *Factory) bring(ctx context.Context, p place, a engine.Action) error {
 	if err != nil {
 		return err
 	}
-	return f.align(ctx, p, a.Revision, &a)
+	return f.align(ctx, p, a.Revision, true, false)
 }
 
 func (p place) at() string { return "refs/satelle/at/" + p.id }
@@ -109,6 +109,12 @@ func (f *Factory) newest(ctx context.Context, a engine.Action) (engine.Action, e
 	}
 	if err != nil {
 		return a, p.drop(ctx, p.tip())
+	}
+	if err := p.repository.fetch(ctx, p.id, a.Revision.ID); err != nil {
+		return a, fmt.Errorf("the work of %s goes on from %s, which this host does not hold: %w", p.id, a.Revision.ID, err)
+	}
+	if err := f.align(ctx, p, a.Revision, false, true); err != nil {
+		return a, err
 	}
 	fresh := "refs/satelle/new/" + p.id
 	if err := p.repository.latest(ctx, remote, fresh); err != nil {
@@ -246,7 +252,7 @@ func (f *Factory) settled(id string) (n int) {
 	return n
 }
 
-func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given *engine.Action) error {
+func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given, held bool) error {
 	if !p.hasCommits() || to.ID == "" {
 		return nil
 	}
@@ -262,30 +268,32 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given 
 	head := p.commit(ctx, "HEAD")
 	if head == to.ID {
 		if at != now {
-			free := t.work.TryLock()
-			if free {
+			free := held || t.work.TryLock()
+			if free && !held {
 				defer t.work.Unlock()
 			}
 			if err := f.mark(ctx, p, at, now, free); err != nil {
 				return err
 			}
 		}
-		if given == nil && at.revision == to.ID {
+		if !given && at.revision == to.ID {
 			return nil
 		}
 		return p.rebase(ctx, to.Base)
 	}
-	if p.within(ctx, to.ID, head) || given == nil && (at.revision == to.ID || at.revision == "" && !f.role.many()) {
+	if p.within(ctx, to.ID, head) || !given && (at.revision == to.ID || at.revision == "" && !f.role.many()) {
 		if elsewhere, err := f.elsewhere(p, at.revision); err != nil || !elsewhere {
 			return err
 		}
 	}
-	if given != nil {
+	if given {
 		t.work.Lock()
-	} else if !t.work.TryLock() {
+	} else if !held && !t.work.TryLock() {
 		return fmt.Errorf("%s is at %s, and work on another revision is still being stopped here", p.id, to.ID)
 	}
-	defer t.work.Unlock()
+	if !held {
+		defer t.work.Unlock()
+	}
 	f.seen.Delete(p.id)
 	if err := p.unlock(ctx); err != nil {
 		return err

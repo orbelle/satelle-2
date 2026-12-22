@@ -218,7 +218,7 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 	if err := p.holds(ctx, it.Revision.ID); err != nil && p.hasCommits() {
 		return engine.Revision{}, err
 	}
-	if err := f.align(ctx, p, it.Revision, nil); err != nil {
+	if err := f.align(ctx, p, it.Revision, false, false); err != nil {
 		return engine.Revision{}, err
 	}
 	if !p.hasCommits() {

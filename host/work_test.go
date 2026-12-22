@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -541,6 +542,55 @@ func TestAC1AStoryGoesToTheNewestCommitUntilWorkRestsOnIt(t *testing.T) {
 	})
 }
 
+func TestAC1ThePrimeGoesOnFromWhatAnotherHostDidAndItsWorkIsKept(t *testing.T) {
+	t.Parallel()
+	for _, own := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the other host made a commit %v", own), func(t *testing.T) {
+			t.Parallel()
+			w := newStepped(t, manySteps)
+			bare := w.remote("origin", "main")
+			w.role.know([]cloud.Host{{ID: 1, This: true}, {ID: 2}})
+			p := w.story("sto_1", "child")
+			w.recorded("sto_1")
+			w.recorded("sto_1")
+			base := lands(t, bare, "main", "landed")
+			done := engine.Revision{ID: base, Base: base}
+			if own {
+				git(t, bare, "branch", "made", "main")
+				done = engine.Revision{ID: lands(t, bare, "made", "made"), Base: base, Paths: []string{"made"}, Change: "made"}
+			}
+			git(t, bare, "update-ref", shared("sto_1", done.ID), done.ID)
+			first := w.begin("sto_1", "host 2").Answer(engine.Passed, "")
+			first.After = &done
+			must(t, w.Book.Finish(first, satelle))
+			if _, err := w.Revision(t.Context(), "sto_1"); err == nil {
+				t.Fatal("the prime holds the commit of the other host")
+			}
+			want := done.ID
+			if tip := lands(t, bare, "main", "later"); !own {
+				want = tip
+			}
+
+			a, last := w.begin("sto_1", "host 1"), ""
+			r := w.runner(func(_ context.Context, given engine.Action) (engine.Report, error) {
+				if head := git(t, p.dir, "rev-parse", "HEAD"); given.Revision.ID != want || head != want {
+					t.Errorf("it works from %s at %s, and not from %s", given.Revision.ID, head, want)
+				}
+				last = w.commit(p, "last")
+				return engine.Report{Verdict: engine.Passed}, nil
+			}).Run(t.Context(), a)
+			if r.Verdict != engine.Passed {
+				t.Fatalf("%+v", r)
+			}
+			if got := w.revision("sto_1"); got.ID != last || git(t, p.dir, "rev-parse", "HEAD~1") != want {
+				t.Errorf("the revision is %+v, and the work is %s on %s", got, last, want)
+			}
+			if left := git(t, w.child, "for-each-ref", "refs/satelle/left/"); left != "" {
+				t.Errorf("work was left: %s", left)
+			}
+		})
+	}
+}
 func TestAC1OnlyAnAcceptedPassHoldsAStory(t *testing.T) {
 	t.Parallel()
 	passed, failed := verdictOf(engine.Passed), verdictOf(engine.Failed)
