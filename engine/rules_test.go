@@ -278,7 +278,7 @@ func TestOnlySatelleCarriesOutWhatIsDue(t *testing.T) {
 		all, err := w.book.Due()
 		w.must(err)
 		for _, a := range all {
-			if a.Kind == KindWait || a.Kind == KindOffer || a.Kind == KindCheck {
+			if a.Kind == KindWait || a.Kind == KindOffer || a.Kind == KindEarly || a.Kind == KindCheck {
 				continue
 			}
 			seen[a.Kind] = true

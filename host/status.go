@@ -139,6 +139,8 @@ func (s *Status) due(a engine.Action, parked, stays bool, room string) {
 	switch a.Kind {
 	case engine.KindOffer:
 		s.Person = append(s.Person, Line{Queue: a.Queue, What: a.Reason, Do: "start " + a.Queue})
+	case engine.KindEarly:
+		s.Queues = append(s.Queues, Line{Queue: a.Queue, What: a.Reason, Do: "start " + a.Queue})
 	case engine.KindTask:
 		s.Queues = append(s.Queues, Line{Queue: a.Queue, What: a.Reason})
 	case engine.KindCheck:

@@ -29,7 +29,7 @@ const usage = `satelle COMMAND
                                     take a route; --at names the step to go on at,
                                     --adopt goes on at STEP under the applied workflow
   answer ID GATE yes|no REASON      answer what a person is asked
-  start QUEUE                       start a queue that waits for you
+  start QUEUE                       start a queue that waits for you, or for more items
   login [--device] URL              sign this machine in to a server; you confirm it in a browser;
                                     --device signs it in only for work
   login URL --key [--key-from COMMAND]

@@ -86,6 +86,7 @@ type Gate struct {
 type Queue struct {
 	Workflow string
 	Start    string
+	By       []string `json:",omitempty"`
 	Min      int
 	Max      int
 	AtOnce   int `toml:"at_once"`

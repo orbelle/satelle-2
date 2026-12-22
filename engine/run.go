@@ -293,7 +293,7 @@ func (s *session) round(ctx context.Context) (bool, error) {
 	blocked := map[string]bool{}
 	for _, a := range due {
 		switch {
-		case a.Kind == KindWait || a.Kind == KindOffer:
+		case a.Kind == KindWait || a.Kind == KindOffer || a.Kind == KindEarly:
 			continue
 		case !s.may():
 			continue

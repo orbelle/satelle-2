@@ -247,13 +247,17 @@ func (b *Book) Do(a Action, by Actor, worker string) error {
 	return b.begin(a, by, worker, Author{})
 }
 
+func (b *Book) Start(a Action, by Actor) error {
+	return b.record(by, func() (entry, error) { return b.start(a, by, a.Kind != KindOffer) })
+}
+
 func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 	return b.record(by, func() (entry, error) {
 		if a.Kind != KindOffer && by.Kind != ledger.KindSatelle {
 			return entry{}, refuse("only Satelle carries out what is due, and %s is not Satelle", by.Name)
 		}
 		if a.Kind == KindTask || a.Kind == KindOffer {
-			return b.start(a, by)
+			return b.start(a, by, false)
 		}
 		v, err := b.view(a.Item)
 		if err != nil {
@@ -286,7 +290,7 @@ func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 	})
 }
 
-func (b *Book) start(a Action, by Actor) (entry, error) {
+func (b *Book) start(a Action, by Actor, demand bool) (entry, error) {
 	id := a.Item
 	a.Item = ""
 	allowed := by.is(a.Person)
@@ -296,9 +300,19 @@ func (b *Book) start(a Action, by Actor) (entry, error) {
 	if a.Kind == KindOffer && !allowed {
 		return entry{}, refuse("queue %s is started by %s, and %s is not one", a.Queue, a.Person, by.Name)
 	}
+	may := b.f.applied.set(a.Version).Queues[a.Queue].By
+	if demand && len(may) != 0 && !slices.ContainsFunc(may, by.is) {
+		return entry{}, refuse("queue %s is started on demand by %s, and %s is not one", a.Queue, strings.Join(may, " or "), by.Name)
+	}
+	if a.Kind == KindWait {
+		return entry{}, refuse("queue %s cannot be started now: %s", a.Queue, a.Reason)
+	}
 	_, due := decider{b.f.applied, b.f.state, b.now()}.due()
 	if !slices.ContainsFunc(due, func(d Action) bool { return reflect.DeepEqual(d, a) }) {
 		return entry{}, refuse("queue %s has changed since this task was due", a.Queue)
+	}
+	if demand {
+		a.Reason += fmt.Sprintf(", and %s started it on demand", by.Name)
 	}
 	return b.create(id, a.Step, Created{Workflow: a.Workflow, Version: a.Version, Queue: a.Queue, Carries: a.Carries, Reason: a.Reason})
 }
