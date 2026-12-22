@@ -152,9 +152,9 @@ satelle worker nuc --trust    # also lets an agent program there trust the folde
 
 ## Connect an AI client
 
-An AI client such as Claude reads the factories of a server over MCP. It needs
-only this address, where SERVER is the address of your server, such as
-`https://v2.satelle.dev`:
+An AI client such as Claude reads the factories of a server over MCP, and
+changes those that you let it change. It needs only this address, where SERVER is
+the address of your server, such as `https://v2.satelle.dev`:
 
 ```
 SERVER/mcp
@@ -172,8 +172,18 @@ SERVER/mcp
 
 The browser opens the sign-in of the server. Then a page says which client asks,
 where its access goes and what it may do. Choose Allow only if you started this
-yourself. The client reads every factory that you may see and changes nothing. A
-token of a machine and a key are not taken.
+yourself. The client then reads every factory that you may see, and changes none.
+A token of a machine and a key are not taken.
+
+To let a client change a factory, open **Clients** on a page of the server and
+choose the factory beside the client, then Allow. A client that asks for a change
+without that access is told the address of the same page, and can give it to you.
+The access is for one factory. End beside its name takes it away at once.
+
+What the client does is recorded as made by the client for you, such as
+`Claude for ann`. An answer or a move that the workflow leaves to a person alone
+is not done by the client. It gets the address of a page where you find what it
+proposed, and there you change it, confirm it or decline it.
 
 To end the access of a client, open **Clients** on a page of the server and choose
 End. It ends at once. A client that has not asked for 30 days signs in again.
@@ -187,6 +197,17 @@ End. It ends at once. A client that has not asked for 30 days signs in again.
 | `releases` | its queues, what they carry, and the tasks that took it |
 | `machines` | its machines and agents |
 | `text` | the rest of a text that another answer cut |
+| `form` | what a story of a factory takes, with one that passed its first gates |
+| `act` | what became of an act: it waits, was carried out, or was refused and why |
+
+| Tool | What it changes |
+|---|---|
+| `raise` | raises a story |
+| `change` | replaces what a story says |
+| `move` | moves a story by a route of its workflow, such as to stop or resume it |
+| `answer` | proposes the answer to what a person is asked, which you confirm |
+| `start` | starts a queue |
+| `take_back` | takes back an act of the client that is not carried out yet |
 
 Lists come in pages, and each answer names the page of the server that shows the
 same. A client may ask 60 times at once and then once a second. When it asks more

@@ -46,9 +46,9 @@ type judge struct {
 }
 
 type said struct {
-	Kind                                                                             engine.Kind
-	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Cause, Workflow string
-	Part                                                                             int
+	Kind                                                                                      engine.Kind
+	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Cause, Workflow, Version string
+	Part                                                                                      int
 }
 
 type box struct {

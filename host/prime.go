@@ -191,7 +191,7 @@ func (s *shift) take(ctx context.Context) error {
 	asked := time.Now()
 	s.next = asked.Add(again)
 	lacks := f.lacks(ctx)
-	b := cloud.Beat{Leaves: lacks != nil && s.done == nil, Offer: f.offer(ctx), Acts: true}
+	b := cloud.Beat{Leaves: lacks != nil && s.done == nil, Offer: f.offer(ctx), Acts: true, Clients: true}
 	if s.done != nil {
 		if b.Term, _ = f.role.may(); b.Term != 0 {
 			if err := f.endLeases(); err != nil {

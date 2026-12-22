@@ -185,6 +185,16 @@ var callsOf = map[string]map[string]any{
 	"releases":  {"factory": "north"},
 	"machines":  {"factory": "north"},
 	"text":      {"factory": "north", "story": "sto_1", "of": "title"},
+	"form":      {"factory": "north"},
+}
+
+var changesOf = map[string]map[string]any{
+	"raise":     {"title": "Ode"},
+	"change":    {"story": "sto_1", "for": 3, "title": "Ode", "text": "", "category": "", "tags": []string{}, "repository": ""},
+	"move":      {"story": "sto_1", "for": 3, "to": "binned"},
+	"answer":    {"story": "sto_1", "for": 3, "answer": "yes"},
+	"start":     {"queue": "monday"},
+	"take_back": {"act": "act_" + strings.Repeat("0", 32)},
 }
 
 func TestAC9AMadeUpClientSignsInAndCallsEveryTool(t *testing.T) {
@@ -195,10 +205,19 @@ func TestAC9AMadeUpClientSignsInAndCallsEveryTool(t *testing.T) {
 	s.Issuer.SignIn(annIdentity)
 	session := connected(t, s, server, browsertest.New(t, nil))
 	tools, err := session.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != len(callsOf) {
+	if err != nil || len(tools.Tools) != len(callsOf)+len(changesOf)+1 {
 		t.Fatalf("AC9: the tools: %v %+v", err, tools)
 	}
 	for _, tool := range tools.Tools {
+		if changesOf[tool.Name] != nil {
+			if tool.Annotations == nil || tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint || tool.Description == "" {
+				t.Errorf("AC1: the tool %s does not say that it changes a factory: %+v", tool.Name, tool.Annotations)
+			}
+			continue
+		}
+		if tool.Name == "act" && tool.Annotations != nil && tool.Annotations.ReadOnlyHint {
+			continue
+		}
 		args, known := callsOf[tool.Name]
 		if !known || tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || tool.Description == "" {
 			t.Errorf("AC9: the tool %s is not called here, or does not say that it only reads: %+v", tool.Name, tool.Annotations)
@@ -274,7 +293,7 @@ func TestAC1AClientConnectsWithTheAddressAlone(t *testing.T) {
 			t.Errorf("AC1: %s: %d", name, status)
 		}
 	}
-	if status, _, _ := rpc(t, server, token, "tools/list", `{"x":"`+strings.Repeat("x", 64<<10)+`"}`); status != http.StatusRequestEntityTooLarge {
+	if status, _, _ := rpc(t, server, token, "tools/list", `{"x":"`+strings.Repeat("x", 1<<20)+`"}`); status != http.StatusRequestEntityTooLarge {
 		t.Errorf("AC1: a request that is too large: %d", status)
 	}
 }
@@ -334,7 +353,7 @@ func TestAC2ThePersonSeesWhoAsksAllowsItAndEndsIt(t *testing.T) {
 	b := browsertest.New(t, nil)
 	s.Issuer.SignIn(annIdentity)
 	page := b.Follow(b.Open(asks(server, id, nil)))
-	for _, want := range []string{"<strong>Trial &lt;b&gt;</strong>", "<strong>client.example</strong>", "It may read every factory of ann", "It changes nothing", `href="/clients"`} {
+	for _, want := range []string{"<strong>Trial &lt;b&gt;</strong>", "<strong>client.example</strong>", "It may read every factory of ann", "This gives it no access to change anything", `href="/clients"`} {
 		if !strings.Contains(page.Body, want) {
 			t.Errorf("AC2: the page does not say %s:\n%s", want, page.Body)
 		}
@@ -576,6 +595,7 @@ var pagesOf = map[string][]string{
 	"releases":  {"/f/north/stories"},
 	"machines":  {"/f/north/"},
 	"text":      {"/f/north/stories/sto_00000000"},
+	"form":      {"/f/north/new"},
 }
 
 func largeCall(tool string) string {

@@ -192,6 +192,29 @@ CREATE TABLE cloud.clients (
 	made timestamptz NOT NULL DEFAULT now(),
 	renewed timestamptz NOT NULL DEFAULT now()
 );
+`}, {Lowest: 2, Rights: actRights, Tables: `
+ALTER TABLE cloud.acts ADD COLUMN client bigint, ADD COLUMN person text NOT NULL DEFAULT '', ADD COLUMN back_by text NOT NULL DEFAULT '';
+CREATE TABLE cloud.proposals (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	id text NOT NULL,
+	account bigint NOT NULL REFERENCES cloud.accounts,
+	client bigint NOT NULL,
+	principal text NOT NULL,
+	person text NOT NULL,
+	subject text NOT NULL,
+	act jsonb NOT NULL,
+	made timestamptz NOT NULL DEFAULT clock_timestamp(),
+	back timestamptz,
+	back_by text NOT NULL DEFAULT '',
+	PRIMARY KEY (factory, id)
+);
+CREATE INDEX ON cloud.proposals (factory, subject);
+CREATE TABLE cloud.client_factories (
+	client bigint NOT NULL REFERENCES cloud.clients ON DELETE CASCADE,
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	made timestamptz NOT NULL DEFAULT now(),
+	PRIMARY KEY (client, factory)
+);
 `}}
 
 type plain string

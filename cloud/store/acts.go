@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -13,67 +15,173 @@ import (
 )
 
 const (
-	actColumns = "a.act, a.id, a.principal, a.subject, a.made, a.handed, a.back IS NOT NULL, coalesce(a.event, 0)"
+	actColumns = "a.act, a.id, a.principal, a.subject, a.made, a.handed, a.back IS NOT NULL, coalesce(a.event, 0), a.person, a.back_by"
 	actOpen    = "a.event IS NULL AND (a.handed OR a.back IS NULL)"
+	notTaken   = "NOT EXISTS (SELECT FROM cloud.acts t WHERE t.factory = p.factory AND t.id = p.id)"
 )
 
-func collectActs(rows pgx.Rows, err error) ([]cloud.Act, error) {
+var (
+	ErrNoChange  = errors.New("this client may not change this factory")
+	ErrReused    = cloud.Refuse(http.StatusConflict, "This key was used for another act. Send this one with a new key.")
+	ErrTakenBack = cloud.Refuse(http.StatusConflict, "This was taken back, and nobody asks for it any more.")
+	ErrNotSent   = cloud.Refuse(http.StatusNotFound, "This client sent no such act in this factory.")
+)
+
+func collectActs(rows pgx.Rows, err error, more ...func(*cloud.Act) any) ([]cloud.Act, error) {
 	if err != nil {
 		return nil, err
 	}
 	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (a cloud.Act, err error) {
-		err = row.Scan(&a, &a.ID, &a.By, &a.About, &a.Made, &a.Handed, &a.Back, &a.Event)
+		into := []any{&a, &a.ID, &a.By, &a.About, &a.Made, &a.Handed, &a.Back, &a.Event, &a.Person, &a.BackBy}
+		for _, one := range more {
+			into = append(into, one(&a))
+		}
+		err = row.Scan(into...)
 		return a, err
 	})
 	slices.SortFunc(found, func(a, b cloud.Act) int { return cmp.Or(a.Made.Compare(b.Made), cmp.Compare(a.ID, b.ID)) })
 	return found, err
 }
 
-func (s *Server) Send(ctx context.Context, account Account, factory string, a cloud.Act) error {
-	id, err := factoryID(ctx, s.pool, account.ID, factory)
-	if err != nil {
-		return err
+func (s *Server) onAct(ctx context.Context, account Account, factory, act string, do func(tx pgx.Tx, factory int64) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		id, err := factoryID(ctx, tx, account.ID, factory)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))", act, id); err != nil {
+			return err
+		}
+		return do(tx, id)
+	})
+}
+
+func mayChange(ctx context.Context, tx pgx.Tx, client, factory int64) error {
+	err := tx.QueryRow(ctx, "SELECT client FROM cloud.client_factories WHERE client = $1 AND factory = $2 FOR SHARE", client, factory).Scan(&client)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNoChange
 	}
+	return err
+}
+
+func (s *Server) Send(ctx context.Context, account Account, factory string, a cloud.Act) error {
 	text, err := json.Marshal(a)
 	if err != nil {
 		return err
 	}
-	_, err = s.pool.Exec(ctx, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
-		id, a.ID, account.ID, account.Principal, a.About, string(text))
-	return err
+	return s.onAct(ctx, account, factory, a.ID, func(tx pgx.Tx, id int64) error {
+		var back bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM cloud.proposals WHERE factory = $1 AND id = $2 AND back IS NOT NULL)", id, a.ID).Scan(&back); err != nil {
+			return err
+		}
+		if back {
+			return ErrTakenBack
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+			id, a.ID, account.ID, account.Principal, a.About, string(text))
+		return err
+	})
+}
+
+func (s *Server) SendFor(ctx context.Context, client int64, account Account, maker, factory string, a cloud.Act, proposed bool) error {
+	text, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	into := "cloud.acts"
+	if proposed {
+		into = "cloud.proposals"
+	}
+	return s.onAct(ctx, account, factory, a.ID, func(tx pgx.Tx, id int64) error {
+		var same bool
+		err := tx.QueryRow(ctx, `SELECT client IS NOT DISTINCT FROM $3 AND act = $4::jsonb FROM (
+			SELECT 1 AS place, client, act FROM cloud.proposals WHERE factory = $1 AND id = $2
+			UNION ALL SELECT 2, client, act FROM cloud.acts WHERE factory = $1 AND id = $2) held ORDER BY place LIMIT 1`, id, a.ID, client, string(text)).Scan(&same)
+		switch {
+		case err == nil && same:
+			return nil
+		case err == nil:
+			return ErrReused
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
+		}
+		if err := mayChange(ctx, tx, client, id); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "INSERT INTO "+into+" (factory, id, account, client, principal, person, subject, act) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+			id, a.ID, account.ID, client, maker, account.Principal, a.About, string(text))
+		return err
+	})
 }
 
 func (s *Server) Acts(ctx context.Context, account int64, factory string, about ...string) ([]cloud.Act, error) {
-	return collectActs(s.pool.Query(ctx, `WITH f AS (SELECT id FROM cloud.factories WHERE account = $1 AND name = $2),
-		newest AS (SELECT n.id FROM f, unnest($3::text[]) s, LATERAL (SELECT id FROM cloud.acts WHERE factory = f.id AND subject = s ORDER BY made DESC, id DESC LIMIT 1) n)
-		SELECT `+actColumns+` FROM cloud.acts a JOIN f ON a.factory = f.id
-		WHERE a.id = ANY($3) OR a.id IN (SELECT id FROM newest) OR a.subject = ANY($3) AND `+actOpen, account, factory, about))
+	rows, err := s.pool.Query(ctx, `WITH f AS (SELECT id FROM cloud.factories WHERE account = $1 AND name = $2),
+		newest AS (SELECT n.id FROM f, unnest($3::text[]) s, LATERAL (SELECT id FROM (
+			(SELECT id, made FROM cloud.acts WHERE factory = f.id AND subject = s ORDER BY made DESC, id DESC LIMIT 1)
+			UNION ALL (SELECT id, made FROM cloud.proposals p WHERE factory = f.id AND subject = s AND `+notTaken+` ORDER BY made DESC, id DESC LIMIT 1)) both_of
+			ORDER BY made DESC, id DESC LIMIT 1) n)
+		SELECT `+actColumns+`, coalesce(p.principal, '') FROM cloud.acts a JOIN f ON a.factory = f.id LEFT JOIN cloud.proposals p ON p.factory = a.factory AND p.id = a.id
+		WHERE a.id = ANY($3) OR a.id IN (SELECT id FROM newest) OR a.subject = ANY($3) AND `+actOpen+`
+		UNION ALL SELECT p.act, p.id, p.principal, p.subject, p.made, false, p.back IS NOT NULL, 0, p.person, p.back_by, p.principal FROM cloud.proposals p JOIN f ON p.factory = f.id
+		WHERE (p.id = ANY($3) OR p.id IN (SELECT id FROM newest) OR p.subject = ANY($3) AND p.back IS NULL) AND `+notTaken, account, factory, about)
+	return collectActs(rows, err, func(a *cloud.Act) any { return &a.Proposed })
 }
 
-func (s *Server) TakeBack(ctx context.Context, account int64, factory, act string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE cloud.acts a SET back = clock_timestamp() FROM cloud.factories f
-		WHERE f.account = $1 AND f.name = $2 AND a.factory = f.id AND a.id = $3 AND a.back IS NULL AND a.event IS NULL`, account, factory, act)
+func takeBack(ctx context.Context, tx pgx.Tx, factory int64, act, by string) error {
+	if _, err := tx.Exec(ctx, "UPDATE cloud.acts SET back = clock_timestamp(), back_by = $3 WHERE factory = $1 AND id = $2 AND back IS NULL AND event IS NULL", factory, act, by); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, "UPDATE cloud.proposals p SET back = clock_timestamp(), back_by = $3 WHERE factory = $1 AND id = $2 AND back IS NULL AND "+notTaken, factory, act, by)
 	return err
 }
 
-func (f *factory) acts(ctx context.Context) ([]cloud.Act, error) {
-	return collectActs(f.tx.Query(ctx, "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND "+actOpen+" RETURNING "+actColumns, f.id))
+func (s *Server) TakeBack(ctx context.Context, account Account, factory, act string) error {
+	return s.onAct(ctx, account, factory, act, func(tx pgx.Tx, id int64) error { return takeBack(ctx, tx, id, act, account.Principal) })
 }
 
-func (f *factory) sentByPeople(ctx context.Context, fresh []ledger.Event) error {
+func (s *Server) TakeBackFor(ctx context.Context, client int64, account Account, maker, factory, act string) error {
+	return s.onAct(ctx, account, factory, act, func(tx pgx.Tx, id int64) error {
+		if err := mayChange(ctx, tx, client, id); err != nil {
+			return err
+		}
+		var sent, confirmed bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM cloud.acts WHERE factory = $1 AND id = $2 AND client = $3)
+			OR EXISTS (SELECT FROM cloud.proposals WHERE factory = $1 AND id = $2 AND client = $3),
+			EXISTS (SELECT FROM cloud.acts WHERE factory = $1 AND id = $2 AND client IS NULL)`, id, act, client).Scan(&sent, &confirmed); err != nil {
+			return err
+		}
+		if !sent {
+			return ErrNotSent
+		}
+		if confirmed {
+			return nil
+		}
+		return takeBack(ctx, tx, id, act, maker)
+	})
+}
+
+func (f *factory) acts(ctx context.Context, clients bool) ([]cloud.Act, error) {
+	rows, err := f.tx.Query(ctx, "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND (a.person = '' OR $2) AND "+actOpen+" RETURNING "+actColumns, f.id, clients)
+	return collectActs(rows, err)
+}
+
+func (f *factory) sent(ctx context.Context, fresh []ledger.Event) error {
 	if !f.who.Works {
 		return nil
 	}
 	var ids, names []string
+	var clients []bool
 	for _, e := range fresh {
-		if e.ActorKind == ledger.KindPerson {
+		client := e.ActorKind == ledger.KindAgent && (e.Session != "" || e.Host == cloud.Web)
+		if client || e.ActorKind == ledger.KindPerson {
 			ids = append(ids, e.Session)
 			names = append(names, e.Actor)
+			clients = append(clients, client)
 		}
 	}
 	var sent int
 	err := f.tx.QueryRow(ctx, `SELECT count(*) FROM cloud.acts WHERE factory = $1 AND handed AND event IS NULL
-		AND (id, principal) IN (SELECT * FROM unnest($2::text[], $3::text[]))`, f.id, ids, names).Scan(&sent)
+		AND (id, principal, person <> '') IN (SELECT * FROM unnest($2::text[], $3::text[], $4::boolean[]))`, f.id, ids, names, clients).Scan(&sent)
 	if err == nil && sent != len(ids) {
 		err = ErrPerson
 	}

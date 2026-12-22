@@ -21,6 +21,10 @@ func (a Applied) Person(name string) (Actor, bool) {
 	return Actor{Name: name, Kind: ledger.KindPerson, Roles: append(slices.Clone(roles), Orchestrator)}, named
 }
 
+func Client(name string) Actor {
+	return Actor{Name: name, Kind: ledger.KindAgent, Roles: []string{Orchestrator}}
+}
+
 func Routes(applied Applied, state State, id string, by Actor) (ways []Way) {
 	it := state.Items[id]
 	if it == nil || it.Ended {

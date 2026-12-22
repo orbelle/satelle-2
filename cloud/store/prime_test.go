@@ -265,7 +265,7 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	cloudtest.Hold(t, d.Owner, 1, events[:2])
 	server := d.Open(t, cloudtest.Ann, silent)
 	t.Cleanup(server.Close)
-	if at, err := server.Known(t.Context()); err != nil || at != 8 {
+	if at, err := server.Known(t.Context()); err != nil || at != 9 {
 		t.Fatalf("AC7: %d %v", at, err)
 	}
 	cloudtest.Hold(t, d.Hub, 1, events[2:3])
@@ -352,5 +352,51 @@ func TestAC2AHostWithAKeyForWorkRecordsNoActOfAPersonButOneSentInTheBrowser(t *t
 	refused("an act that is used", person("ann", "act_a"))
 	if d.act("act_a").Event != 3 || d.act("act_b").Event != 5 || d.act("act_c").Event != 0 {
 		t.Errorf("AC2: the acts are %+v %+v %+v", d.act("act_a"), d.act("act_b"), d.act("act_c"))
+	}
+}
+
+func TestAC3AHostForWorkRecordsNoActOfAClientThatNobodySent(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	who, err := d.hub.Who(t.Context(), d.withKey(t, d.keyOf(t, d.ann.ID, "remotes", "trial", true), ""))
+	must(t, err)
+	_, err = d.hub.Join(t.Context(), who, "trial", d.events[0])
+	must(t, err)
+	d.beat(t, d.prime, true)
+	term := d.beat(t, who, false).Term
+	client := d.letIn()
+	d.send("act_ann")
+	must(t, d.sendFor(client, cloud.Act{ID: "act_claude", What: cloud.ActMove, About: "sto_1", To: "there", For: 7}, false))
+	must(t, d.sendFor(client, cloud.Act{ID: "act_only", What: cloud.ActAnswer, About: "sto_1", For: 7, Answer: cloud.Yes}, true))
+	add := func(kind, actor, act string) error {
+		all := ledger.Append(slices.Clone(d.events), ledger.Event{At: "2026-12-22T01:02:03.5Z", Actor: actor, ActorKind: kind, Session: act, Host: cloud.Web, Operation: "noted", Evidence: "{}"})
+		_, err := d.hub.Add(t.Context(), who, "trial", term, all[len(d.events):])
+		if err == nil {
+			d.events = all
+		}
+		return err
+	}
+	refused := func(name, kind, actor, act string) {
+		t.Helper()
+		if err := add(kind, actor, act); !errors.Is(err, store.ErrPerson) {
+			t.Errorf("AC3: %s: %v", name, err)
+		}
+	}
+	refused("an act that was not handed out", ledger.KindAgent, "Trial for ann", "act_claude")
+	if given := d.with(t, who, cloud.Beat{Term: term, Acts: true, Clients: true}).Acts; len(given) != 2 {
+		t.Fatalf("AC3: it is given %+v", given)
+	}
+	refused("an act that nobody sent", ledger.KindAgent, "Trial for ann", "act_x")
+	refused("an act on the web with no number", ledger.KindAgent, "Trial for ann", "")
+	refused("what waits for the person", ledger.KindAgent, "Trial for ann", "act_only")
+	refused("another client", ledger.KindAgent, "Other for ann", "act_claude")
+	refused("the act of a client as the person's", ledger.KindPerson, "ann", "act_claude")
+	refused("the act of a client as a person's of its name", ledger.KindPerson, "Trial for ann", "act_claude")
+	refused("the act of the person as a client's", ledger.KindAgent, "ann", "act_ann")
+	must(t, add(ledger.KindAgent, "Trial for ann", "act_claude"))
+	must(t, add(ledger.KindPerson, "ann", "act_ann"))
+	refused("an act that is used", ledger.KindAgent, "Trial for ann", "act_claude")
+	if d.act("act_claude").Event == 0 {
+		t.Error("AC5: the act of a client is not settled by its event")
 	}
 }
