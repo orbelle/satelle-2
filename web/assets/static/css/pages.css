@@ -7,6 +7,8 @@ main:focus { outline: none; }
 .dash h1 { margin-bottom: var(--space-3); }
 .dash h3 { margin: 0; }
 .site-header-inner, .site-footer { box-sizing: border-box; }
+.account { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--muted); }
+form.account button[type="submit"] { height: auto; padding: var(--space-1) var(--space-3); border-color: var(--line); background: none; color: var(--ink); }
 .quiet { color: var(--muted); }
 .plain { list-style: none; margin: 0; padding: 0; }
 .plain li { padding: var(--space-1) 0; }

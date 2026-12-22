@@ -20,6 +20,8 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
 
+var annIdentity = oidctest.Identity{Subject: "sub-ann", Email: "ann@example.com", EmailVerified: true}
+
 func post(t *testing.T, address string, body, into any) int {
 	t.Helper()
 	data, err := json.Marshal(body)
@@ -205,15 +207,17 @@ func TestAC7TheStartPageListsTheFactoriesOfItsAccountAndACopyServesTheSame(t *te
 	b := s.SignIn(server, cloudtest.Ann)
 	events := cloudtest.Ledger(3, "{}")
 	machine := signedIn(t, server, hub, b)
-	if _, err := machine.Join(t.Context(), "a & b", events[0]); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"a & b", "other"} {
+		if _, err := machine.Join(t.Context(), name, events[0]); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if head, err := machine.Send(t.Context(), "a & b", events[1:]); err != nil || head.Sequence != 3 {
 		t.Fatalf("%+v %v", head, err)
 	}
 	page := b.Open(server + "/")
 	link, ok := page.Link("3")
-	if !ok || !strings.Contains(page.Body, "<td>a &amp; b</td><td>2026-12-22 01:02:03 UTC</td>") {
+	if !ok || !strings.Contains(page.Body, `<a href="/f/a%20&amp;%20b/">a &amp; b</a></td><td data-label="Last event">2026-12-22 01:02:03 UTC</td>`) {
 		t.Fatalf("AC7: the start page:\n%s", page.Body)
 	}
 	b.SetCookie(copied, b.Cookie(server, "satelle-session"))

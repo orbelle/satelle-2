@@ -12,7 +12,18 @@ package	name	class	reference
 ./blobstore/s3store/s3fake	TestFakeAnswersAsABucketDoes_AC9	unclassified	
 ./blobstore/storetest	TestIndexedStoreContract_AC1_AC3	unclassified	
 ./blobstore/storetest	TestIndexedStoreWithoutAFactoryWritesNothing_AC2	unclassified	
-<<<<<<< HEAD
+./cloud	TestAC10CloudHoldsNoNameOfAStepGateWorkflowOrQueue	unclassified	
+./cloud	TestTheServicesUseNothingOfTheOldServerNorTheHost	unclassified	
+./cloud/client	TestAC4ASignInIsFoundByEveryAddressThatLoginTakes	unclassified	
+./cloud/client	TestAC4LoginKeepsOneCredentialForAServerInAPrivateFile	unclassified	
+./cloud/client	TestAC4LoginTakesOnlyHTTPSOrLoopbackAndNeverAFactoryToKeepItIn	unclassified	
+./cloud/oidctest	TestAuthorizeRefusesBadRequests	unclassified	
+./cloud/oidctest	TestClerkMode	unclassified	
+./cloud/oidctest	TestDiscoveryAndKeys	unclassified	
+./cloud/oidctest	TestEditDiscoveryAndTamperKid	unclassified	
+./cloud/oidctest	TestTamperChangesAlgorithmAndClaims	unclassified	
+./cloud/oidctest	TestTokenExchange	unclassified	
+./cloud/pages	TestAFactoryIsForgottenWhenNobodyReadsItAC13	unclassified	
 ./cloud/pages	TestAHiddenFactoryAnswersAsOneThatDoesNotExistAC7	unclassified	
 ./cloud/pages	TestALongListIsCutAndKeepsItsFilterAC2	unclassified	
 ./cloud/pages	TestAPageIsUnchangedByAnEventItDoesNotShowAC5	unclassified	
@@ -23,18 +34,6 @@ package	name	class	reference
 ./cloud/pages	TestTheOverviewShowsWhatStatusPrintsAC1	unclassified	
 ./cloud/pages	TestThePackageHoldsNoNameOfAWorkflowAC8	unclassified	
 ./cloud/pages	TestThePagesWorkInABrowserWithoutScriptAC6	unclassified	
-=======
-./cloud	TestAC10CloudHoldsNoNameOfAStepGateWorkflowOrQueue	unclassified	
-./cloud	TestTheServicesUseNothingOfTheOldServerNorTheEngine	unclassified	
-./cloud/client	TestAC4ASignInIsFoundByEveryAddressThatLoginTakes	unclassified	
-./cloud/client	TestAC4LoginKeepsOneCredentialForAServerInAPrivateFile	unclassified	
-./cloud/client	TestAC4LoginTakesOnlyHTTPSOrLoopbackAndNeverAFactoryToKeepItIn	unclassified	
-./cloud/oidctest	TestAuthorizeRefusesBadRequests	unclassified	
-./cloud/oidctest	TestClerkMode	unclassified	
-./cloud/oidctest	TestDiscoveryAndKeys	unclassified	
-./cloud/oidctest	TestEditDiscoveryAndTamperKid	unclassified	
-./cloud/oidctest	TestTamperChangesAlgorithmAndClaims	unclassified	
-./cloud/oidctest	TestTokenExchange	unclassified	
 ./cloud/service	TestAC1AStoppingServiceFinishesTheRequestsInFlight	unclassified	
 ./cloud/service	TestAC1BehindAProxyOnlyWhatCameOverTLSIsServed	unclassified	
 ./cloud/service	TestAC1ServeListensOnlyWhereItMay	unclassified	
@@ -55,7 +54,11 @@ package	name	class	reference
 ./cloud/web	TestAC4TheBrowserShowsTheMachineAndTheAnswerDecides	unclassified	
 ./cloud/web	TestAC5TheHubAsksForACredentialAndSaysWhatItRefuses	unclassified	
 ./cloud/web	TestAC7TheStartPageListsTheFactoriesOfItsAccountAndACopyServesTheSame	unclassified	
->>>>>>> stepout-one-machine
+./cloud/web	TestAFactoryOfAnotherAccountIsNotThereAC11	unclassified	
+./cloud/web	TestAPersonWhoIsNotSignedInComesBackToThePageTheyAskedForAC9	unclassified	
+./cloud/web	TestEveryCopyAnswersWithWhatTheLedgerHoldsNowAC13	unclassified	
+./cloud/web	TestThePagesLookLikeOneSiteAC12	unclassified	
+./cloud/web	TestTheStartPageLinksEachFactoryAC10	unclassified	
 ./cmd/check-goals	TestAC1GreenRunWithPackagesWithoutTestFilesPasses	unclassified	
 ./cmd/check-goals	TestAC1HelpersPassWithoutTheirParentEnvironment	unclassified	
 ./cmd/check-goals	TestAC2PackageSkipWithoutNoTestFilesStillBlocks	unclassified	

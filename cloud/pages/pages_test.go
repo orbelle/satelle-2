@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/pages"
@@ -76,6 +77,19 @@ type world struct {
 	handler http.Handler
 }
 
+var site = pages.Site{
+	Layout: func(*http.Request) assets.Layout {
+		return assets.Layout{Home: "/", Styles: []string{"css/pages.css"}}
+	},
+	Fault: func(w http.ResponseWriter, _ *http.Request, err error) {
+		status := http.StatusInternalServerError
+		if errors.Is(err, pages.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		http.Error(w, err.Error(), status)
+	},
+}
+
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	s := &source{factories: []pages.Factory{{ID: "fac_1", Name: "Scriptorium"}}, events: map[string][]ledger.Event{"fac_1": nil, "fac_2": nil}}
@@ -87,7 +101,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t, s, book, pages.New(s)}
+	w := &world{t, s, book, pages.New(s, site)}
 	_, err = book.Apply(set, patron)
 	w.must(err)
 	return w
@@ -384,6 +398,26 @@ func TestAPageIsUnchangedByAnEventItDoesNotShowAC5(t *testing.T) {
 	if code := w.get("/f/fac_1/stories/sto_2", "If-None-Match", tag).Code; code != http.StatusNotModified {
 		t.Errorf("AC5: the page of another story answered %d", code)
 	}
+}
+
+func TestAFactoryIsForgottenWhenNobodyReadsItAC13(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := filled(t)
+		all := len(w.source.events["fac_1"])
+		for _, step := range []struct {
+			wait time.Duration
+			read int
+		}{{0, all}, {20 * time.Minute, 0}, {20 * time.Minute, 0}, {31 * time.Minute, all}} {
+			time.Sleep(step.wait)
+			synctest.Wait()
+			w.source.read = 0
+			w.shows("/f/fac_1/", "What needs a person: 3")
+			if w.source.read != step.read {
+				t.Errorf("AC13: a page that is read %s after the last one read %d events, and not %d", step.wait, w.source.read, step.read)
+			}
+		}
+		time.Sleep(time.Hour)
+	})
 }
 
 func (w *world) browse(path string) (*browsertest.Browser, *browsertest.Page) {

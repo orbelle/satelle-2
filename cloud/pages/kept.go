@@ -29,6 +29,7 @@ type kept struct {
 	judges  map[string]map[string]judge
 	status  status
 	tags    map[string]string
+	idle    *time.Timer
 }
 
 type judge struct {
@@ -62,9 +63,17 @@ func (k *kept) Append([]ledger.Event) error {
 }
 
 func (k *kept) refresh(ctx context.Context, source Source) error {
-	events, err := source.Events(ctx, k.id, k.head)
-	if err != nil {
-		return err
+	var events []ledger.Event
+	for head := k.head; ; {
+		more, err := source.Events(ctx, k.id, head)
+		if err != nil {
+			return err
+		}
+		if len(more) == 0 {
+			break
+		}
+		events = append(events, more...)
+		head = more[len(more)-1].Sequence
 	}
 	at := time.Now().Truncate(time.Minute)
 	if len(events) == 0 && at.Equal(k.at) {
@@ -76,12 +85,14 @@ func (k *kept) refresh(ctx context.Context, source Source) error {
 	if err != nil {
 		return err
 	}
-	for _, e := range events {
-		k.log[e.Subject] = append(k.log[e.Subject], e)
-		k.judged(e)
-		k.head = e.Sequence
-	}
 	k.book.View(func(applied engine.Applied, state engine.State) { k.applied, k.state = applied, state })
+	for _, e := range events {
+		k.head = e.Sequence
+		if k.state.Items[e.Subject] != nil {
+			k.log[e.Subject] = append(k.log[e.Subject], e)
+			k.judged(e)
+		}
+	}
 	k.at, k.tags = at, map[string]string{}
 	k.status = k.summary(due)
 	return nil

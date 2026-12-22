@@ -168,6 +168,12 @@ type Link struct {
 	Active      bool
 }
 
+type Account struct {
+	Name    string
+	SignOut string
+	Form    string
+}
+
 // Layout is what the partials read: {{template "head" .Layout}},
 // {{template "header" .Layout}} and {{template "footer" .Layout}}.
 type Layout struct {
@@ -177,6 +183,7 @@ type Layout struct {
 	Version string // the footer's version stamp; "" shows none
 	Build   string // the footer's build stamp, shown in place of Version when set
 	Styles  []string
+	Account *Account
 }
 
 // Page parses text as a page template that may use the partials and the

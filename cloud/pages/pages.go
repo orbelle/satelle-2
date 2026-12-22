@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -19,8 +21,9 @@ import (
 )
 
 type Factory struct {
-	ID   string
-	Name string
+	ID    string
+	Name  string
+	Owner string
 }
 
 type Source interface {
@@ -28,20 +31,29 @@ type Source interface {
 	Events(ctx context.Context, factory string, after uint64) ([]ledger.Event, error)
 }
 
+type Site struct {
+	Layout func(r *http.Request) assets.Layout
+	Fault  func(w http.ResponseWriter, r *http.Request, err error)
+}
+
+var ErrNotFound = errors.New("there is no such page")
+
 //go:embed pages.html
 var text string
 
 var templates = assets.Page("pages", text)
 
 const (
-	root = "/f/"
+	Root = "/f/"
 	rows = 100
+	life = 30 * time.Minute
 )
 
 type handler struct {
 	source Source
+	site   Site
 	mu     sync.Mutex
-	kept   map[string]*kept
+	kept   map[Factory]*kept
 }
 
 type page struct {
@@ -72,14 +84,15 @@ func (p page) Story(id string) string { return p.Base + "stories/" + url.PathEsc
 
 type build func(k *kept, r *http.Request) (title string, content any, found bool)
 
-func New(source Source) http.Handler {
-	h := &handler{source: source, kept: map[string]*kept{}}
+func New(source Source, site Site) http.Handler {
+	h := &handler{source: source, site: site, kept: map[Factory]*kept{}}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+root+"{$}", h.factories)
-	mux.HandleFunc("GET "+root+"{factory}/{$}", h.page("overview", overview))
-	mux.HandleFunc("GET "+root+"{factory}/needs", h.page("needs", needs))
-	mux.HandleFunc("GET "+root+"{factory}/stories", h.page("stories", stories))
-	mux.HandleFunc("GET "+root+"{factory}/stories/{item}", h.page("story", story))
+	mux.HandleFunc(Root, func(w http.ResponseWriter, r *http.Request) { site.Fault(w, r, ErrNotFound) })
+	mux.HandleFunc("GET "+Root+"{$}", h.factories)
+	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.page("overview", overview))
+	mux.HandleFunc("GET "+Root+"{factory}/needs", h.page("needs", needs))
+	mux.HandleFunc("GET "+Root+"{factory}/stories", h.page("stories", stories))
+	mux.HandleFunc("GET "+Root+"{factory}/stories/{item}", h.page("story", story))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", assets.CSP+"; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -89,13 +102,25 @@ func New(source Source) http.Handler {
 	})
 }
 
-func (h *handler) keep(id string) *kept {
+func (h *handler) keep(f Factory) *kept {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.kept[id] == nil {
-		h.kept[id] = newKept(id)
+	k := h.kept[f]
+	if k == nil {
+		k = newKept(f.ID)
+		k.idle = time.AfterFunc(life, func() { h.drop(f, k) })
+		h.kept[f] = k
 	}
-	return h.kept[id]
+	k.idle.Reset(life)
+	return k
+}
+
+func (h *handler) drop(f Factory, k *kept) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.kept[f] == k {
+		delete(h.kept, f)
+	}
 }
 
 type listed struct {
@@ -108,20 +133,20 @@ type listed struct {
 func (h *handler) factories(w http.ResponseWriter, r *http.Request) {
 	list, err := h.source.Factories(r.Context())
 	if err != nil {
-		unreadable(w)
+		h.site.Fault(w, r, err)
 		return
 	}
 	var content []listed
 	for _, f := range list {
-		k := h.keep(f.ID)
+		k := h.keep(f)
 		k.mu.Lock()
 		err := k.refresh(r.Context(), h.source)
-		content = append(content, listed{f, base(f.ID), len(k.status.Person), err != nil})
+		content = append(content, listed{f, Address(f.ID), len(k.status.Person), err != nil})
 		k.mu.Unlock()
 	}
-	body, err := render("factories", page{Layout: layout("Factories"), Content: content})
+	body, err := render("factories", page{Layout: h.layout(r, "Factories"), Content: content})
 	if err != nil {
-		unreadable(w)
+		h.site.Fault(w, r, err)
 		return
 	}
 	answer(w, r, tagOf(body), body)
@@ -131,33 +156,33 @@ func (h *handler) page(template string, build build) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		list, err := h.source.Factories(r.Context())
 		if err != nil {
-			unreadable(w)
+			h.site.Fault(w, r, err)
 			return
 		}
 		i := slices.IndexFunc(list, func(f Factory) bool { return f.ID == r.PathValue("factory") })
 		if i < 0 {
-			http.NotFound(w, r)
+			h.site.Fault(w, r, ErrNotFound)
 			return
 		}
-		tag, body, found, err := h.keep(list[i].ID).page(h.source, list[i], template, build, r)
+		tag, body, found, err := h.keep(list[i]).page(h, list[i], template, build, r)
 		switch {
 		case err != nil:
-			unreadable(w)
+			h.site.Fault(w, r, err)
 		case !found:
-			http.NotFound(w, r)
+			h.site.Fault(w, r, ErrNotFound)
 		default:
 			answer(w, r, tag, body)
 		}
 	}
 }
 
-func (k *kept) page(source Source, f Factory, template string, build build, r *http.Request) (tag string, body []byte, found bool, err error) {
+func (k *kept) page(h *handler, f Factory, template string, build build, r *http.Request) (tag string, body []byte, found bool, err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if err := k.refresh(r.Context(), source); err != nil {
+	if err := k.refresh(r.Context(), h.source); err != nil {
 		return "", nil, false, err
 	}
-	address := f.Name + " " + r.URL.RequestURI()
+	address := r.URL.RequestURI()
 	if tag := k.tags[address]; tag != "" && matches(r, tag) {
 		return tag, nil, true, nil
 	}
@@ -165,28 +190,33 @@ func (k *kept) page(source Source, f Factory, template string, build build, r *h
 	if !found {
 		return "", nil, false, nil
 	}
-	p := page{Layout: layout(title + " · " + f.Name), Name: f.Name, Base: base(f.ID), Status: k.status, Content: content, state: k.state}
+	p := page{Layout: h.layout(r, title+" · "+f.Name), Name: f.Name, Base: Address(f.ID), Status: k.status, Content: content, state: k.state}
 	count := "none"
 	if n := len(k.status.Person); n != 0 {
 		count = strconv.Itoa(n)
 	}
-	p.Nav = []assets.Link{
+	p.Nav = append([]assets.Link{
 		{Href: p.Base, Label: "Overview", Active: template == "overview"},
 		{Href: p.Base + "needs", Label: "Needs You: " + count, Active: template == "needs"},
 		{Href: p.Base + "stories", Label: "Stories", Active: template == "stories"},
-	}
+	}, p.Nav...)
 	if body, err = render(template, p); err != nil {
 		return "", nil, false, err
 	}
 	tag = tagOf(body)
+	if len(k.tags) >= rows {
+		clear(k.tags)
+	}
 	k.tags[address] = tag
 	return tag, body, true, nil
 }
 
-func base(factory string) string { return root + url.PathEscape(factory) + "/" }
+func Address(factory string) string { return Root + url.PathEscape(factory) + "/" }
 
-func layout(title string) assets.Layout {
-	return assets.Layout{Title: title, Home: root, Styles: []string{"css/pages.css"}}
+func (h *handler) layout(r *http.Request, title string) assets.Layout {
+	l := h.site.Layout(r)
+	l.Title = title
+	return l
 }
 
 func render(template string, p page) ([]byte, error) {
@@ -212,8 +242,4 @@ func answer(w http.ResponseWriter, r *http.Request, tag string, body []byte) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write(body)
-}
-
-func unreadable(w http.ResponseWriter) {
-	http.Error(w, "the ledger cannot be read now", http.StatusInternalServerError)
 }

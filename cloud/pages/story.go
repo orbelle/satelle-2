@@ -58,13 +58,13 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 	q := r.URL.Query()
 	l := list{Words: q.Get("q"), Ended: q.Get("ended") != "", query: q}
 	filters := []struct {
-		label, name string
-		of          func(*engine.Item) []string
+		label string
+		of    func(*engine.Item) []string
 	}{
-		{"Workflow", "workflow", func(it *engine.Item) []string { return []string{it.Workflow} }},
-		{"Step", "step", func(it *engine.Item) []string { return []string{it.Step} }},
-		{"Category", "category", func(it *engine.Item) []string { return []string{it.Category} }},
-		{"Tag", "tag", func(it *engine.Item) []string { return it.Tags }},
+		{"Workflow", func(it *engine.Item) []string { return []string{it.Workflow} }},
+		{"Step", func(it *engine.Item) []string { return []string{it.Step} }},
+		{"Category", func(it *engine.Item) []string { return []string{it.Category} }},
+		{"Tag", func(it *engine.Item) []string { return it.Tags }},
 	}
 	var pool []*engine.Item
 	for _, id := range slices.Backward(k.state.Order) {
@@ -77,7 +77,8 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 		return slices.ContainsFunc(strings.Fields(strings.ToLower(l.Words)), func(word string) bool { return !strings.Contains(text, word) })
 	})
 	for _, f := range filters {
-		value := q.Get(f.name)
+		name := strings.ToLower(f.label)
+		value := q.Get(name)
 		options := map[string]bool{value: true}
 		for _, it := range pool {
 			for _, v := range f.of(it) {
@@ -85,7 +86,7 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 			}
 		}
 		delete(options, "")
-		l.Filters = append(l.Filters, selected{f.label, f.name, value, slices.Sorted(maps.Keys(options))})
+		l.Filters = append(l.Filters, selected{f.label, name, value, slices.Sorted(maps.Keys(options))})
 		if value != "" {
 			found = slices.DeleteFunc(found, func(it *engine.Item) bool { return !slices.Contains(f.of(it), value) })
 		}

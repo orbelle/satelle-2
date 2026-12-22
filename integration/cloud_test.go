@@ -163,7 +163,8 @@ func (i *installed) makeFactory() {
 		"satelle.toml":         "name = \"trial\"\n[machine]\nitems = 1\n[repositories.trial]\npath = \".\"\nbranch = \"main\"\n",
 		".gitignore":           "/runtime/\n",
 		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"work\"\npass = \"last\"\n[steps.last]\nend = true\n",
-		"workflows/rules.toml": "[[workflows.rule]]\nworkflow = \"small\"\n",
+		"workflows/asked.toml": "name = \"asked\"\nstart = \"draft\"\n[steps.draft]\ncommand = \"work\"\ngates = [\"neat\", \"liked\"]\npass = \"sent\"\n[steps.sent]\nend = true\n",
+		"workflows/rules.toml": "[gates.neat]\ncommand = \"work\"\n[gates.liked]\nperson = \"reader\"\n[[workflows.rule]]\nworkflow = \"asked\"\ncategory = \"letter\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
 	} {
 		writeFile(i.t, filepath.Join(i.factory, ".satelle", name), text)
 	}
@@ -220,6 +221,30 @@ func (i *installed) readBack(b *browsertest.Browser, server string) []ledger.Eve
 			return all
 		}
 		all = append(all, events...)
+	}
+}
+
+func (i *installed) readPages(issuer *oidctest.Issuer, server string, sent func() bool) {
+	i.t.Helper()
+	file := filepath.Join(i.home, "letter.toml")
+	writeFile(i.t, file, "title = \"A letter\"\ntext = \"Dear reader\"\ncategory = \"letter\"\n")
+	id := i.ok("story", "new", file)
+	i.until("the letter waits for a person", func() bool { return strings.Contains(i.ok("status"), "answer "+id+" liked") })
+	i.until("the letter is sent", sent)
+	b := browsertest.New(i.t, nil)
+	overview := cloudtest.SignIn(b, issuer, server, cloudtest.Ann, "/")
+	if overview.URL.Path != "/f/trial/" || !strings.Contains(overview.Body, "What needs a person: 1") {
+		i.t.Fatalf("AC14 of the pages: the person came to %s with %d:\n%s", overview.URL, overview.Status, overview.Body)
+	}
+	needs := b.Click(overview, "What needs a person: 1")
+	if !strings.Contains(needs.Body, "gate liked asks reader") || !strings.Contains(needs.Body, "satelle answer "+id+" liked yes REASON") {
+		i.t.Errorf("AC14 of the pages: what needs a person:\n%s", needs.Body)
+	}
+	story := b.Click(needs, "A letter")
+	for _, want := range []string{"<h1>A letter</h1>", "Dear reader", `<li aria-current="step">draft</li>`, `<td>neat</td><td data-label="Judged by">work</td><td data-label="Verdict">passed</td>`, `<td>liked</td><td data-label="Judged by">reader</td><td data-label="Verdict">under way</td>`} {
+		if !strings.Contains(story.Body, want) {
+			i.t.Errorf("AC14 of the pages: the story does not show %s:\n%s", want, story.Body)
+		}
 	}
 }
 
@@ -329,7 +354,7 @@ func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) 
 	i.story("two")
 	i.until("events wait", func() bool { return i.status().Joined.Unsent > 0 })
 	other := browsertest.New(t, nil)
-	if page := cloudtest.SignIn(other, issuer, server, cloudtest.Ann, "/"); page.Status != http.StatusOK || !strings.Contains(page.Body, "<td>trial</td>") {
+	if page := cloudtest.SignIn(other, issuer, server, cloudtest.Ann, "/"); page.Status != http.StatusOK || !strings.Contains(page.Body, "<h1>trial</h1>") {
 		t.Errorf("AC9: with the hub stopped, the server answers %d\n%s", page.Status, page.Body)
 	}
 	if f := i.finding("satelle-hub"); f.Works || !strings.Contains(f.Fix, "satelle-hub serve") {
@@ -354,6 +379,8 @@ func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) 
 		t.Errorf("AC4: logout with the server stopped: %v\n%s", err, out)
 	}
 	runningServer = startServer()
+
+	i.readPages(issuer, server, sent)
 
 	i.stop(work)
 	work = i.start(func() *exec.Cmd { c := i.command("satelle")("serve"); c.Dir = i.factory; return c }())
