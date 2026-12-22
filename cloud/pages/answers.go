@@ -63,6 +63,7 @@ type OverviewAnswer struct {
 	Runs    List[LineAnswer]  `json:"runs"`
 	Waits   List[LineAnswer]  `json:"waits"`
 	Person  List[LineAnswer]  `json:"needs_a_person"`
+	Held    List[HeldAnswer]  `json:"held"`
 	Queues  List[QueueAnswer] `json:"queues"`
 	Groups  List[GroupAnswer] `json:"groups"`
 }
@@ -77,6 +78,19 @@ type LineAnswer struct {
 	Since  time.Time `json:"since,omitzero"`
 	Worker string    `json:"worker,omitempty"`
 	More   more      `json:"more,omitempty"`
+}
+
+type HeldAnswer struct {
+	Story    string    `json:"story"`
+	Title    string    `json:"title,omitempty"`
+	Step     string    `json:"step"`
+	By       string    `json:"raised_by"`
+	Through  string    `json:"raised_through"`
+	At       time.Time `json:"raised,omitzero"`
+	Said     string    `json:"validation,omitempty"`
+	Awaits   string    `json:"now"`
+	Declined string    `json:"declined,omitempty"`
+	More     more      `json:"more,omitempty"`
 }
 
 type QueueAnswer struct {
@@ -336,6 +350,17 @@ func (k *kept) lineOf(l line) LineAnswer {
 	return a
 }
 
+func heldOf(h engine.Held) HeldAnswer {
+	a := HeldAnswer{Story: h.ID, Through: cloud.Means(h.Raised.Kind, h.Raised.Host), At: h.Raised.At.UTC()}
+	a.Title = a.More.cut(h.Title, sizeTitle, "title")
+	a.Step = a.More.cut(h.Step, sizeName, facets[0].name())
+	a.By = a.More.part(h.Raised.By, sizeName, "held")
+	a.Said = a.More.part(h.Said, sizeBrief, "held")
+	a.Awaits = a.More.part(h.Awaits, sizeBrief, "held")
+	a.Declined = a.More.part(h.Declined, sizeBrief, "held")
+	return a
+}
+
 func queueOf(l line) QueueAnswer {
 	a := QueueAnswer{Carries: len(l.Carries)}
 	of := "queue " + l.Queue
@@ -344,7 +369,7 @@ func queueOf(l line) QueueAnswer {
 	return a
 }
 
-func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, person, queues, groups int) (Answer, error) {
+func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, person, held, queues, groups int) (Answer, error) {
 	return h.read(ctx, factory, func(f Factory, k *kept) (Answer, error) {
 		o := OverviewAnswer{
 			Applied: k.status.Applied,
@@ -352,12 +377,14 @@ func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, perso
 			Runs:    pick(k.status.Runs, perList, runs, k.lineOf),
 			Waits:   pick(k.status.Waits, perList, waits, k.lineOf),
 			Person:  pick(k.status.Person, perList, person, k.lineOf),
+			Held:    pick(k.status.Held, perList, held, heldOf),
 			Queues:  pick(k.status.Queues, perList, queues, queueOf),
 			Groups: pick(k.status.Load, perList, groups, func(l load) GroupAnswer {
 				return GroupAnswer{l.Group, l.Items, l.Full, l.State}
 			}),
 		}
 		o.Person.Page = h.site.Base + Address(f.ID) + "needs?page=" + outer(o.Person.Number, perList, some)
+		o.Held.Page = h.site.Base + Address(f.ID) + "needs?held=" + outer(o.Held.Number, perList, some)
 		q := url.Values{"runs": {outer(o.Runs.Number, perList, some)}, "waits": {outer(o.Waits.Number, perList, some)}}
 		return Answer{"?" + q.Encode(), o}, nil
 	})
@@ -669,6 +696,12 @@ func (h *Pages) whole(ctx context.Context, f Factory, k *kept, id, of string) (p
 		return page, t.Last, nil
 	case "now":
 		return page, k.nowOf(id), nil
+	case "held":
+		for _, h := range k.status.Held {
+			if h.ID == id {
+				return page, lines("raised by "+h.Raised.By, h.Said, h.Awaits, h.Declined), nil
+			}
+		}
 	}
 	for _, f := range facets {
 		if of == f.name() {

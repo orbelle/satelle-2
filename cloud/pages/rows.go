@@ -404,7 +404,7 @@ func sentence(i engine.Intake) string {
 	if i.Waiting == 1 {
 		stories, wait = "story", "waits"
 	}
-	return fmt.Sprintf("%d %s %s at the first step, and at most %d may. %d finished in the last %s.", i.Waiting, stories, wait, i.Limit, i.Finished, hours(i.Window))
+	return fmt.Sprintf("%d %s %s to start, and at most %d may. %d finished in the last %s.", i.Waiting, stories, wait, i.Limit, i.Finished, hours(i.Window))
 }
 
 type lit struct {

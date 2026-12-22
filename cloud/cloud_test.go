@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const module = "github.com/orbelle/satelle/v2/"
@@ -126,6 +127,19 @@ func TestAMachineIsNumberedOnlyWhenItsNameIsSharedAC5(t *testing.T) {
 	for id, want := range map[int64]string{4: "nuc (machine 4)", 7: "attic", 9: "nuc (machine 9)", 11: "machine 11"} {
 		if got := cloud.NameOf(hosts, id); got != want {
 			t.Errorf("AC5: machine %d is called %q, and not %q", id, got, want)
+		}
+	}
+}
+
+func TestAC4TheMeansAreThePageAnAIClientOrTheTerminal(t *testing.T) {
+	for _, c := range []struct{ kind, host, want string }{
+		{ledger.KindPerson, cloud.Web, "the page"},
+		{ledger.KindPerson, "nuc", "the terminal"},
+		{ledger.KindAgent, "nuc", "an AI client"},
+		{ledger.KindSatelle, "nuc", "a script"},
+	} {
+		if got := cloud.Means(c.kind, c.host); got != c.want {
+			t.Errorf("%+v gives %q", c, got)
 		}
 	}
 }

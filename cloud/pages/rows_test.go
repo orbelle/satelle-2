@@ -386,8 +386,8 @@ func TestTheWaitingWorkIsASentenceAC7(t *testing.T) {
 	for _, c := range []struct {
 		window time.Duration
 		says   string
-	}{{12 * time.Hour, "1 story waits at the first step, and at most 12 may. 0 finished in the last 12h."}, {90 * time.Minute, "2 stories wait at the first step, and at most 12 may. 0 finished in the last 1h30m."},
-		{90 * time.Second, "3 stories wait at the first step, and at most 12 may. 0 finished in the last 1m30s."}, {10 * time.Minute, "4 stories wait at the first step, and at most 12 may. 0 finished in the last 10m."}} {
+	}{{12 * time.Hour, "1 story waits to start, and at most 12 may. 0 finished in the last 12h."}, {90 * time.Minute, "2 stories wait to start, and at most 12 may. 0 finished in the last 1h30m."},
+		{90 * time.Second, "3 stories wait to start, and at most 12 may. 0 finished in the last 1m30s."}, {10 * time.Minute, "4 stories wait to start, and at most 12 may. 0 finished in the last 10m."}} {
 		w.create(fmt.Sprintf("sto_%s", c.window), engine.Created{})
 		set.Waiting = &engine.Waiting{Min: 12, Max: 12, Last: engine.Duration(c.window), Window: engine.Duration(c.window)}
 		_, err = w.book.Apply(set, patron)
