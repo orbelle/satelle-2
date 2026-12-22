@@ -23,6 +23,7 @@ const (
 	question   = "The verdict is passed. The reason is ok."
 	brief      = 300
 	checksFile = "agents.json"
+	askedFile  = "agents.asked"
 )
 
 func short(text string) string {
@@ -43,6 +44,17 @@ func (f *Factory) checked() (map[string]cloud.Agent, error) {
 		kept = map[string]cloud.Agent{}
 	}
 	return kept, err
+}
+
+func (f *Factory) asked() time.Time {
+	text, _ := os.ReadFile(f.runtime(askedFile))
+	at, _ := time.Parse(time.RFC3339Nano, string(text))
+	return at
+}
+
+func (f *Factory) wanted(name string, a Agent, kept cloud.Agent, now time.Time) bool {
+	n := stateOf(name, a, kept, engine.Limit{}, now)
+	return n.State != cloud.AtLimit && n.Checked.Before(f.asked())
 }
 
 func resultOf(name string, a Agent, r engine.Report, now time.Time) cloud.Agent {
@@ -146,7 +158,7 @@ func (f *Factory) watch(ctx context.Context, tell func(string)) {
 	w := &watch{f: f, began: time.Now(), tell: tell, asking: map[string]bool{}}
 	defer w.all.Wait()
 	for {
-		if err := w.look(ctx); err != nil && ctx.Err() == nil {
+		if err := w.look(ctx); err != nil && ctx.Err() == nil && f.lacks(ctx) == nil {
 			tell("the agents cannot be checked: " + err.Error())
 		}
 		select {
@@ -187,7 +199,8 @@ func (w *watch) look(ctx context.Context) error {
 		return err
 	}
 	for name, a := range agents {
-		if w.asking[name] || a.AtOnce != 0 && sessions(held, name) >= a.AtOnce || !w.f.due(name, a, kept[name], w.began, time.Now()) {
+		if w.asking[name] || a.AtOnce != 0 && sessions(held, name) >= a.AtOnce ||
+			!w.f.due(name, a, kept[name], w.began, time.Now()) && !w.f.wanted(name, a, kept[name], time.Now()) {
 			continue
 		}
 		w.asking[name] = true
@@ -207,8 +220,9 @@ func (w *watch) look(ctx context.Context) error {
 func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) (engine.Report, error) {
 	s := session{id: newUUID(), dir: f.Root, config: c, prompt: question}
 	defer os.RemoveAll(f.sessionDir(s.id))
+	began := time.Now()
 	r := f.ask(ctx, a, s, nil)
-	if errors.Is(ctx.Err(), context.Canceled) {
+	if errors.Is(ctx.Err(), context.Canceled) || f.asked().After(began) {
 		return r, nil
 	}
 	return r, f.heard(name, a, r)

@@ -47,18 +47,32 @@ without one it is what the source has checked out.
 `satelle serve` works for one factory while its terminal is open. The service
 works for every factory given to it, and goes on after a restart of the
 machine. It is a service of your user: systemd on Linux, launchd on macOS.
+`satelle join` sets up the service: it installs it, starts it and gives it the
+factory.
 
 ```sh
-satelle service install     # makes and starts it, and gives it the factory you are in
-satelle service add DIR     # gives it one more factory
-satelle service drop DIR    # takes a factory from it
-satelle service remove      # takes the service away, and leaves the factories
+satelle join                        # joins, and sets up the service
+satelle join --no-service           # only joins
+satelle service install             # makes and starts it, and gives it the factory you are in
+satelle service install --replace   # also when it runs another copy of satelle: from then on it runs this one
+satelle service add DIR             # gives it one more factory
+satelle service drop DIR            # takes a factory from it
+satelle service remove              # takes the service away, and leaves the factories
 ```
 
 - Run `install` again at any time. It mends what is not right and changes
   nothing else.
-- `satelle join` gives the factory to the service. A factory that joined with
-  an earlier release is given once, with `satelle service add`.
+- `satelle join` leaves a service that is there and sound as it is, and gives
+  it the factory. A factory that joined with an earlier release, or with
+  `--no-service`, is given once: with `satelle service install` where there is
+  no service yet, else with `satelle service add`.
+- Where no service can be installed, as in a container without systemd, the
+  join succeeds and says why. `satelle serve` does the work there.
+- The service may run another copy of satelle than the one you run. That is no
+  fault while that copy can work for the factory: `satelle status` and
+  `satelle doctor` name its program and version. `install` then changes
+  nothing. `--replace` makes the service run your copy, and starts it again for
+  every factory.
 - The service works for a factory in one checkout. A second one is refused,
   and the first is named.
 - To start at boot, systemd must let your services linger, and a Mac must sign
@@ -77,6 +91,29 @@ satelle service remove      # takes the service away, and leaves the factories
 - `satelle status` and `satelle doctor` name what is wrong with the service,
   and the command that mends it. Its log is in `journalctl --user -u satelle`,
   or in `~/Library/Logs/satelle.log`.
+
+## Make another machine a worker
+
+In the factory, on a machine that has joined, is signed in and serves it:
+
+```sh
+satelle worker nuc            # nuc is the name that ssh knows the other machine by
+satelle worker nuc --trust    # also lets an agent program there trust the folder of the factory
+```
+
+- It puts this release, the factory and its repositories on that machine, signs
+  it in as a device, joins it, starts the service there and checks each agent as
+  the service runs it. Each step is shown, and a fault with what mends it.
+- It needs ssh without a password to that machine, a git remote for the factory
+  and each repository, and access to those remotes from there.
+- The sign-in is confirmed in a browser on any machine. No key, token or
+  password goes over ssh.
+- An agent program that must trust a folder is told so after a `yes`, or with
+  `--trust`, for the folder of the factory alone.
+- Run it again at any time: it mends what is not right. Files that are not
+  committed there, and a factory of another name, are left as they are.
+- The service ends with the ssh session until an administrator lets it linger.
+  The command is printed: `sudo loginctl enable-linger NAME`.
 
 ## Install a release
 

@@ -34,8 +34,10 @@ lists every command. `satelle` without a command, in a terminal, shows the
 factory on one screen until `q` ends it, and changes nothing.
 
 A factory needs no server. To see it from anywhere, sign the machine in to one
-with `satelle login URL` and run `satelle join` in the factory: from then on
-`serve` sends each event of the ledger there.
+with `satelle login URL` and run `satelle join` in the factory: it also sets up
+the service of the machine, which from then on does the work and sends each
+event of the ledger there. `satelle join --no-service` only joins, and `serve`
+does the same while it runs.
 
 A second machine joins the same factory from its own checkout, with
 `satelle login URL` and `satelle join`. The hub names one machine prime. It
@@ -55,7 +57,10 @@ To set up a machine with nobody there, make a key once on a machine that is
 signed in: `satelle key new NAME --to COMMAND`. You confirm it in the browser,
 and COMMAND, such as the program of a store of secrets, takes the private half
 on its standard input. `satelle login URL --key` then signs any machine in with
-it, from `SATELLE_AGENT_SIGNIN_KEY` or from what `--key-from COMMAND` prints.
+it, from `SATELLE_AGENT_SIGNIN_KEY` or from what `--key-from COMMAND` prints. Set
+that variable for `login` alone, and not for `serve`. A key made with `--work
+--factory FACTORY` signs machines in as devices that can only work for that
+factory; several may use it at once, and revoking it stops them.
 
 ## Start here
 

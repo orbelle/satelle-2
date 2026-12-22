@@ -39,17 +39,24 @@ const usage = `satelle COMMAND
                                     sign this machine in with a key and nobody present; the private half is in
                                     SATELLE_AGENT_SIGNIN_KEY, or is what COMMAND prints
   logout [URL]                      revoke that sign-in
-  key new NAME --to COMMAND [--factory FACTORY] [URL]
+  key new NAME --to COMMAND [[--work] --factory FACTORY] [URL]
                                     make a key that signs machines in as you; you confirm it in a browser, and
-                                    COMMAND takes the private half on its standard input
+                                    COMMAND takes the private half on its standard input;
+                                    with --work it signs machines in only to work for FACTORY
   key ls [URL]                      list your keys
   key revoke NAME [URL]             revoke a key, and end the sign-ins that were made with it
-  join [URL]                        register this factory at the server, which then keeps its ledger
+  worker MACHINE [--trust]          make the machine with that ssh name a worker of this factory, or mend one: the
+                                    program, factory, repositories, sign-in, join and service, and a check of each
+                                    agent; --trust lets an agent program there trust the folder of the factory
+  worker --here                     the half of it on that machine, which satelle worker MACHINE runs over ssh
+  join [URL] [--no-service]         register this factory at the server, which then keeps its ledger, and set up the
+                                    service that works for it; --no-service only registers it
   hand-back                         be prime only when no other machine can be, until join is run again
   serve                             do the work, until it is stopped; of the machines of one factory
                                     the prime hands the work out, and every machine does some
-  service install                   make satelle a service of your user, which works for every factory given to it,
-                                    also when the machine has started again; run again, it mends what is not right
+  service install [--replace]       make satelle a service of your user, which works for every factory given to it,
+                                    also when the machine has started again; run again, it mends what is not right;
+                                    --replace makes a service that runs another copy of satelle run this one
   service remove                    take the service away, and leave the factories as they are
   service add [DIR]                 give the service the factory of DIR; join does that too
   service drop [DIR]                take that factory from the service
@@ -156,6 +163,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return c.keyList(here)
 	case "key revoke":
 		return c.keyRevoke(here)
+	case "worker":
+		return c.worker(here)
 	case "service install":
 		return c.serviceInstall(here)
 	case "service remove":
@@ -212,7 +221,7 @@ var commands = map[string]command{
 	"move":         {2, -1, call.move},
 	"answer":       {4, -1, call.answer},
 	"start":        {1, 1, call.start},
-	"join":         {0, 1, call.join},
+	"join":         {0, 2, call.join},
 	"hand-back":    {0, 0, call.handBack},
 	"serve":        {0, 0, call.serve},
 	"status":       {0, 0, call.status},

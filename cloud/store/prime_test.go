@@ -13,6 +13,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func (s stage) joined(t *testing.T, account int64, as string) store.Machine {
@@ -264,7 +265,7 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	cloudtest.Hold(t, d.Owner, 1, events[:2])
 	server := d.Open(t, cloudtest.Ann, silent)
 	t.Cleanup(server.Close)
-	if at, err := server.Known(t.Context()); err != nil || at != 6 {
+	if at, err := server.Known(t.Context()); err != nil || at != 7 {
 		t.Fatalf("AC7: %d %v", at, err)
 	}
 	cloudtest.Hold(t, d.Hub, 1, events[2:3])
@@ -305,5 +306,66 @@ func TestTheHostsOfAFactoryWithoutOneAndOfNoFactory(t *testing.T) {
 		if hosts, err := s.server.Hosts(t.Context(), asked, name); !errors.Is(err, cloud.ErrNotFound) {
 			t.Errorf("AC4: %s of the account %d has %+v %v", name, asked, hosts, err)
 		}
+	}
+}
+
+func TestAC2AHostWithAKeyForWorkRecordsNoActOfAPersonButOneSentInTheBrowser(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	who, err := d.hub.Who(t.Context(), d.withKey(t, d.keyOf(t, d.ann.ID, "remotes", "trial", true), ""))
+	must(t, err)
+	_, err = d.hub.Join(t.Context(), who, "trial", d.events[0])
+	must(t, err)
+	event := func(kind, actor, act string) ledger.Event {
+		return ledger.Event{At: "2026-12-22T01:02:03.5Z", Actor: actor, ActorKind: kind, Session: act, Operation: "noted", Evidence: "{}"}
+	}
+	add := func(term uint64, more ...ledger.Event) error {
+		all := slices.Clone(d.events)
+		for _, e := range more {
+			all = ledger.Append(all, e)
+		}
+		_, err := d.hub.Add(t.Context(), who, "trial", term, all[len(d.events):])
+		if err == nil {
+			d.events = all
+		}
+		return err
+	}
+	own := event(ledger.KindSatelle, "satelle", "")
+	if n := d.beat(t, who, false); n.Prime {
+		t.Fatalf("AC2: it is prime beside a host of a person: %+v", n)
+	}
+	if err := add(d.term, own); !errors.Is(err, store.ErrNotPrime) {
+		t.Errorf("AC2: it records while another is prime: %v", err)
+	}
+	d.beat(t, d.prime, true)
+	term := d.beat(t, who, false).Term
+	if n := d.beat(t, d.prime, false); n.Prime {
+		t.Fatalf("AC2: two are prime: %+v", n)
+	}
+	if !d.beat(t, who, false).Yield {
+		t.Error("AC2: it does not yield to a host of a person")
+	}
+	d.beat(t, d.prime, true)
+	must(t, add(term, own))
+	d.send("act_a", "act_b", "act_c")
+	person := func(actor, act string) ledger.Event { return event(ledger.KindPerson, actor, act) }
+	refused := func(name string, more ...ledger.Event) {
+		t.Helper()
+		if err := add(term, more...); !errors.Is(err, store.ErrPerson) {
+			t.Errorf("AC2: %s: %v", name, err)
+		}
+	}
+	refused("an act that was not handed out", person("ann", "act_a"))
+	if given := d.with(t, who, cloud.Beat{Term: term, Acts: true}).Acts; len(given) != 3 {
+		t.Fatalf("AC2: it is given %+v", given)
+	}
+	refused("an event of a person with no act", own, person("ann", ""))
+	refused("an act that nobody sent", person("ann", "act_x"))
+	refused("an act of another person", person("eve", "act_a"))
+	refused("one act used twice at once", person("ann", "act_a"), person("ann", "act_a"))
+	must(t, add(term, person("ann", "act_a"), own, person("ann", "act_b")))
+	refused("an act that is used", person("ann", "act_a"))
+	if d.act("act_a").Event != 3 || d.act("act_b").Event != 5 || d.act("act_c").Event != 0 {
+		t.Errorf("AC2: the acts are %+v %+v %+v", d.act("act_a"), d.act("act_b"), d.act("act_c"))
 	}
 }

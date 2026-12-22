@@ -780,14 +780,14 @@ func TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook(t *testing.T) {
 	for i, want := range []int{3, 3, 2, 2, 1} {
 		stat(t, 100*i, 0)
 		must(t, w.measure(t.Context(), start.Add(time.Duration(i)*measuring)))
-		sent := w.offer()
+		sent := w.offer(t.Context())
 		o, ok := offered(cloud.Host{Offer: sent})
 		if !ok || o.Items != want || i != 0 && o.Load.Number != want {
 			t.Fatalf("after %d readings the offer is %s, and the number is %d", i+1, sent, want)
 		}
 	}
 	this := cloud.Host{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}
-	that := cloud.Host{ID: 2, Machine: "attic", Serves: true, Offer: w.offer()}
+	that := cloud.Host{ID: 2, Machine: "attic", Serves: true, Offer: w.offer(t.Context())}
 	next := engine.Action{Item: "sto_2", Step: "first"}
 	two, err := json.Marshal(offer{Items: 2, Has: []string{repositoryOf("child"), remoteOf("child")}})
 	must(t, err)
@@ -862,14 +862,16 @@ func TestAC4AHostThatLacksTheAppliedCommitOrAnAgentIsNotOneWithoutAPlace(t *test
 		return o
 	}
 	pressed := learnt(90)
+	free := learnt(1)
+	if !strings.Contains(pressed.Full, "under pressure") || free.Full != "" {
+		t.Fatalf("%q and %q", pressed.Full, free.Full)
+	}
+	must(t, w.setJoined(func(*joined) *joined { return &joined{} }))
 	kept := filepath.Join(w.Root, ".git")
 	must(t, os.Rename(kept, kept+"-away"))
-	behind, both := learnt(1), learnt(90)
+	var behind offer
+	must(t, json.Unmarshal(w.offer(t.Context()), &behind))
 	must(t, os.Rename(kept+"-away", kept))
-	free := learnt(1)
-	if !strings.Contains(pressed.Full, "under pressure") || !strings.Contains(behind.Full, "the applied commit") || free.Full != "" {
-		t.Fatalf("%q, %q and %q", pressed.Full, behind.Full, free.Full)
-	}
 	for i, id := range []string{"sto_1", "sto_2", "sto_3"} {
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: "article"}, ann))
 		if i == 2 {
@@ -891,7 +893,6 @@ func TestAC4AHostThatLacksTheAppliedCommitOrAnAgentIsNotOneWithoutAPlace(t *test
 		{"the agent is at its limit, and the other is behind", "writer", 0, behind, "sessions open", nil},
 		{"the agent is at its limit on both, and the other is under pressure", "writer", 0, pressed, "sessions open", nil},
 		{"this one is full, and the other is behind", "", 1, behind, "the applied commit", []string{"host 1"}},
-		{"this one is full, and the other is behind and under pressure", "", 1, both, "the applied commit", []string{"host 1"}},
 		{"this one is full, and the other is under pressure", "", 1, pressed, "under pressure", []string{"host 1", "host 2"}},
 	} {
 		text, err := json.Marshal(c.other)

@@ -116,7 +116,7 @@ func machines(hosts []cloud.Host, runs []line) (all []machine) {
 			m.Role = "gone"
 		case h.Prime:
 			m.Role = "orchestrates and works"
-		case h.Serves:
+		case h.Serves && h.Cannot() == "":
 			m.Role = "works"
 		}
 		for _, run := range runs {

@@ -354,9 +354,15 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 				does = append(does, l.Item+" "+l.Step)
 			}
 		}
-		work := "does nothing now"
+		var work []string
+		if why := h.Cannot(); why != "" {
+			work = append(work, "cannot work: "+why)
+		}
 		if len(does) != 0 {
-			work = "does " + strings.Join(does, ", ")
+			work = append(work, "does "+strings.Join(does, ", "))
+		}
+		if len(work) == 0 {
+			work = append(work, "does nothing now")
 		}
 		load := ""
 		if l := h.Load(); l != nil && !h.This {
@@ -367,13 +373,28 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 		if at.Differs {
 			differs = "differs from the prime"
 		}
-		rows = append(rows, []string{h.Called(hosts), role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), work, this, load,
-			at.Program, differs, at.Unread, at.Stays})
+		agents := ""
+		if !h.This && !h.Gone {
+			agents = agentsOf(h)
+		}
+		rows = append(rows, []string{h.Called(hosts), role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), this, load,
+			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {
 		c.say("the prime hands the work out, and every machine that serves does some of it")
 	}
+}
+
+func agentsOf(h cloud.Host) string {
+	var said []string
+	for _, a := range h.Agents {
+		said = append(said, a.Name+" "+stateText(a.State, a.Until))
+	}
+	if len(said) == 0 {
+		return ""
+	}
+	return "its agents: " + strings.Join(said, ", ")
 }
 
 type entry struct {

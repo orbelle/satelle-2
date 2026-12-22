@@ -88,3 +88,10 @@ func TestAC1KeyNewRefusesWithoutACommandForThePrivateHalf(t *testing.T) {
 	w.refused("satelle COMMAND", "key", "nothing")
 	w.refused("run satelle login URL", "key", "new", "ci", "--to", "cat")
 }
+
+func TestAC1AKeyForWorkNamesItsFactory(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.refused("name with --factory the factory that a key for work only is for", "key", "new", "ci", "--to", "cat", "--work")
+	w.refused("run satelle login URL", "key", "new", "ci", "--to", "cat", "--work", "--factory", "trial")
+}

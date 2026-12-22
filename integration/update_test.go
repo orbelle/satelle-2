@@ -277,7 +277,7 @@ func TestAC7BothKindsOfHostChangeTheirProgramWhileAStandInAgentWorks(t *testing.
 	serving := map[string]*program{}
 	for _, name := range []string{"prime", "other"} {
 		h := hosts[name]
-		h.env = append(h.env, "PATH="+agents+":"+os.Getenv("PATH"))
+		h.env = append(h.env, "PATH="+agents+":"+filepath.Join(repoRoot(t), "cmd", "satelle", "testdata", "bin")+":"+os.Getenv("PATH"))
 		h.login(server, b)
 		h.ok("join")
 		serving[name] = h.serve()

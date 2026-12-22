@@ -112,6 +112,12 @@ type Host struct {
 
 func (h Host) Worker() string { return fmt.Sprintf("host %d", h.ID) }
 
+func (h Host) Cannot() string {
+	var said struct{ Cannot string }
+	json.Unmarshal(h.Offer, &said)
+	return said.Cannot
+}
+
 type Load struct {
 	At       time.Time `json:"at"`
 	Measures []Measure `json:"measures"`
@@ -380,6 +386,7 @@ type Credential struct {
 	Principal string `json:"principal"`
 	Hub       string `json:"hub"`
 	Key       string `json:"key,omitempty"`
+	Work      bool   `json:"work,omitempty"`
 }
 
 type NewKey struct {
@@ -387,6 +394,7 @@ type NewKey struct {
 	Public  []byte `json:"public"`
 	Factory string `json:"factory"`
 	Machine string `json:"machine"`
+	Work    bool   `json:"work,omitempty"`
 }
 
 type Key struct {
@@ -395,6 +403,7 @@ type Key struct {
 	Factory     string    `json:"factory"`
 	Made        time.Time `json:"made"`
 	Used        time.Time `json:"used"`
+	Work        bool      `json:"work,omitempty"`
 }
 
 type RevokeKey struct {
