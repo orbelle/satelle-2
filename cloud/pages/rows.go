@@ -272,7 +272,7 @@ func (p page) Agents() table {
 		found, serving := map[string]int{}, 0
 		for _, h := range p.Hosts {
 			on := state(h, a, p.now)
-			if h.Serves && !h.Gone {
+			if h.Serves && !h.Gone && h.Cannot() == "" {
 				serving++
 				found[on.State]++
 			}

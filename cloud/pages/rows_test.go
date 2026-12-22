@@ -260,6 +260,21 @@ func TestAnAgentHasOneStateOverAllMachinesAC4(t *testing.T) {
 			t.Errorf("AC4: %+v is told as %q, and not %s", c.agents, got, c.want)
 		}
 	}
+	for _, c := range []struct {
+		able, unable cloud.Agent
+		want, open   string
+	}{
+		{works, fails, "works", "m1 works, checked 2h 0m ago"},
+		{fails, works, "fails", "m1 fails: nobody is <signed> in, checked 2h 0m ago"},
+		{never, full, "not checked yet", "m1 not checked yet"},
+	} {
+		set(true, c.able, c.unable)
+		w.source.hosts[1].Offer = json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)
+		if got := w.closed("agent-scribe"); got != "scribe quill goose spare "+c.want {
+			t.Errorf("AC4: beside a serving machine that cannot work, %+v is told as %q, and not %s", c.able, got, c.want)
+		}
+		w.has("AC4: the open row", w.opened("agent-scribe"), c.open, "m2 the machine cannot work, checked 2h 0m ago")
+	}
 	set(true, works, fails, full, never, late, past)
 	w.source.hosts = append(w.source.hosts, cloud.Host{ID: 7, Machine: "m7", Agents: []cloud.Agent{fails}}, cloud.Host{ID: 8, Machine: "m8", Gone: true, Agents: []cloud.Agent{fails}})
 	open := w.opened("agent-scribe")
