@@ -248,7 +248,7 @@ func (c call) join(f *host.Factory) error {
 	}
 	c.say("joined to %s as %s: serve sends %d events, and each new one", j.Server, j.Name, j.Unsent)
 	if len(j.Hosts) > 1 {
-		c.say("the factory has %d hosts: serve runs it on the prime, and stands by on the others", len(j.Hosts))
+		c.say("the factory has %d hosts: the prime hands the work out, and serve does some of it on each", len(j.Hosts))
 	}
 	return nil
 }

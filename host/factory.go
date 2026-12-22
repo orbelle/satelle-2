@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -83,6 +84,18 @@ type Factory struct {
 	role    role
 	noted   sync.Map
 	checks  map[string]int
+
+	ends     atomic.Bool
+	share    share
+	able     able
+	runners  map[engine.Kind]engine.Runner
+	waits    sync.Map
+	gaveBack sync.Map
+	at       sync.Map
+	pushed   sync.Map
+	got      sync.Map
+	paused   sync.Map
+	swept    time.Time
 }
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")
@@ -131,7 +144,7 @@ func Look(root, exports string) (*Factory, error) {
 }
 
 func Open(root string) (*Factory, error) {
-	f := &Factory{Root: root, live: map[string]int{}, checks: map[string]int{}}
+	f := &Factory{Root: root, live: map[string]int{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, able: able{found: map[string]finding{}}}
 	if err := errors.Join(os.MkdirAll(f.runtime(), 0o700), os.Chmod(f.runtime(), 0o700)); err != nil {
 		return nil, err
 	}

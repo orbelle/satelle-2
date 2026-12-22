@@ -28,6 +28,7 @@ type file struct {
 	Workflows *Rules
 	Depends   *Depends
 	Groups    []Group
+	Waiting   *Waiting
 }
 
 func Load(dir string) (*Set, error) {
@@ -88,6 +89,10 @@ func (s *Set) add(name string) error {
 	if f.Depends != nil {
 		once("table depends")
 		s.Depends = *f.Depends
+	}
+	if f.Waiting != nil {
+		once("table waiting")
+		s.Waiting = f.Waiting
 	}
 	s.Groups = append(s.Groups, f.Groups...)
 	return twice

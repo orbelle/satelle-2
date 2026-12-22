@@ -149,7 +149,7 @@ func TestAC7TheWaitForAPlaceAfterTheLimitIsOfTheStep(t *testing.T) {
 	w.reports["plan-review"] = []Report{atLimit(w, 5*time.Hour)}
 	w.settle()
 	began := w.item("sto_1").Began
-	w.loop.Take = func(Action) bool { return false }
+	w.loop.Take = func(Action) string { return "" }
 	w.pass(5 * time.Hour)
 	w.settle()
 	it := w.item("sto_1")

@@ -111,6 +111,13 @@ func (c Commands) Run(ctx context.Context, a Action) Report {
 	return r
 }
 
+func (l *Loop) now(ctx context.Context, item string, r Report) (Revision, error) {
+	if r.Now != nil {
+		return *r.Now, nil
+	}
+	return l.Revisions.Revision(ctx, item)
+}
+
 func tail(lines []string) string {
 	text := strings.Join(lines[max(0, len(lines)-reasonLines):], "\n")
 	for len(text) > reasonBytes {
@@ -141,7 +148,8 @@ type Loop struct {
 	Every     time.Duration
 	May       func() bool
 	Ends      func() bool
-	Take      func(Action) bool
+	Take      func(Action) string
+	Goes      func(Action) bool
 	Tell      func(string)
 	Author    func(Action) (Author, error)
 	looked    map[string]time.Time
@@ -184,7 +192,7 @@ func (l *Loop) Settle(ctx context.Context) error {
 		if !l.may() {
 			return ctx.Err()
 		}
-		if err := l.told(l.Book.Lapse(id, l.Worker, "the worker stopped before it was finished", l.By)); err != nil {
+		if err := l.told(l.Book.LapseBut(id, l.Worker, "the worker stopped before it was finished", l.By, l.Goes)); err != nil {
 			return err
 		}
 	}
@@ -199,6 +207,13 @@ func (l *Loop) Settle(ctx context.Context) error {
 			<-s.done
 		}
 	}()
+	if l.Goes != nil {
+		for _, a := range l.Book.Begun(l.Goes) {
+			if a.Worker != "" {
+				s.start(ctx, a)
+			}
+		}
+	}
 	again := time.NewTicker(l.Every)
 	defer again.Stop()
 	for {
@@ -300,7 +315,7 @@ func (s *session) round(ctx context.Context) (bool, error) {
 	blocked := map[string]bool{}
 	for _, a := range due {
 		switch {
-		case a.Kind == KindWait || a.Kind == KindOffer:
+		case a.Kind == KindWait || a.Kind == KindOffer || a.Kind == KindEarly:
 			continue
 		case !s.may():
 			continue
@@ -342,10 +357,13 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		}
 		taken := a
 		taken.Agent = cmp.Or(author.Agent, a.Agent)
-		if a.begins() && a.Kind != KindPerson && s.Take != nil && !s.Take(taken) {
-			continue
+		worker := s.Worker
+		if a.begins() && a.Kind != KindPerson && s.Take != nil {
+			if worker = s.Take(taken); worker == "" {
+				continue
+			}
 		}
-		if err := s.Book.begin(a, s.By, s.Worker, author); err != nil {
+		if err := s.Book.begin(a, s.By, worker, author); err != nil {
 			if err := s.told(err); err != nil {
 				return changed, err
 			}
@@ -356,6 +374,10 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		a.Family = author.Family
 		a.Agent = taken.Agent
 		if a.begins() && a.Kind != KindPerson {
+			a.Worker = worker
+			for _, begun := range s.Book.Begun(func(b Action) bool { return b.id() == a.id() }) {
+				a.seq = begun.seq
+			}
 			s.start(ctx, a)
 		}
 	}
@@ -412,7 +434,7 @@ func (s *session) finish(ctx context.Context, d job) error {
 	a := d.action
 	d.cancel()
 	delete(s.running, a.id())
-	if a.Kind == KindCheck && a.Every != 0 {
+	if a.Kind == KindCheck && a.Every != 0 && d.report.Lost == "" {
 		s.looked[a.id()] = s.Book.now()
 	}
 	if err := ctx.Err(); err != nil {
@@ -427,8 +449,11 @@ func (s *session) finish(ctx context.Context, d job) error {
 	if a.Kind == KindCheck && d.report.Verdict == Cannot && !d.report.Barred {
 		return nil
 	}
+	if d.report.Lost != "" {
+		return s.told(s.Book.lose(a, d.report.Lost, s.By))
+	}
 	unmoved := s.mark(a.Item)
-	now, err := s.Revisions.Revision(ctx, a.Item)
+	now, err := s.now(ctx, a.Item, d.report)
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -456,7 +481,7 @@ func (s *session) limited(ctx context.Context, a Action, report Report) error {
 	report.Limit.Agent = a.Agent
 	r := a.result(report)
 	if a.Gate == "" && s.current(a) {
-		now, err := s.Revisions.Revision(ctx, a.Item)
+		now, err := s.now(ctx, a.Item, report)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

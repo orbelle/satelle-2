@@ -133,3 +133,44 @@ func TestScreenSaysWhatStatusSaysAC6(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusAndTheScreenSayWhichHostDoesWhatAC7(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac"}, cloud.Host{ID: 3, Machine: "pi"})
+	s.Runs = []host.Line{
+		{Item: "sto_a", Step: "validate", What: "gate tests", Since: ago(time.Minute), Host: "nuc (host 1)"},
+		{Item: "sto_a", Step: "validate", What: "gate review", Since: ago(time.Minute), Host: "mac (host 2)"},
+	}
+	var out bytes.Buffer
+	call{out: &out}.print(s)
+	said := out.String()
+	for name, text := range map[string]string{"status": said, "the screen": strings.Join(frame(s, nil, 200, 24), "\n")} {
+		if want := "gate tests on nuc (host 1), gate review on mac (host 2)"; !strings.Contains(text, want) {
+			t.Errorf("%s does not say %q:\n%s", name, want, text)
+		}
+	}
+	for _, want := range []string{`nuc \(host 1\) .*does sto_a validate`, `mac \(host 2\) .*does sto_a validate`, `pi \(host 3\) .*does nothing now`} {
+		if !regexp.MustCompile(want).MatchString(said) {
+			t.Errorf("status does not say %q:\n%s", want, said)
+		}
+	}
+}
+
+func TestAC4AHostThatStandsByWaitsOnlyForItsOwnWorkToChangeItsProgram(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Change = &host.Change{Next: "satelle 2.9.2", Since: time.Now()}
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nuc", Prime: true}, {ID: 2, Machine: "mac", This: true}}
+	s.Runs = []host.Line{
+		{Item: "sto_a", Step: "code", What: "work", Host: "nuc (host 1)"},
+		{Item: "sto_b", Step: "code", What: "work", Host: "mac (host 2)"},
+	}
+	if said := changes(s); strings.Contains(said, "sto_a") || !strings.Contains(said, "sto_b at code") {
+		t.Errorf("a host that stands by waits for %q", said)
+	}
+	s.Joined.Hosts[0].Prime, s.Joined.Hosts[1].Prime = false, true
+	if said := changes(s); !strings.Contains(said, "sto_a") || !strings.Contains(said, "sto_b") {
+		t.Errorf("the prime waits for %q", said)
+	}
+}

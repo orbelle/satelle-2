@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"slices"
-	"strings"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -187,14 +186,11 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 
 func (d *doctor) repository(ctx context.Context, name string, r Repository) bool {
 	what := "repository " + name
-	t := r.tree()
-	if _, err := t.line(ctx, "rev-parse", "--git-dir"); err != nil {
-		return d.found(what, err, "git clone URL "+r.Path)
+	fix := "git clone URL " + r.Path
+	if _, err := r.tree().line(ctx, "rev-parse", "--git-dir"); err == nil {
+		fix = "git -C " + r.Path + " branch " + r.Branch
 	}
-	if t.commit(ctx, "refs/heads/"+r.Branch) == "" {
-		return d.found(what, fmt.Errorf("it has no branch %s", r.Branch), "git -C "+r.Path+" branch "+r.Branch)
-	}
-	return d.found(what, nil, "")
+	return d.found(what, r.there(ctx), fix)
 }
 
 func (d *doctor) agent(ctx context.Context, f *Factory, name string, a Agent, where string, c Config) {
@@ -204,11 +200,5 @@ func (d *doctor) agent(ctx context.Context, f *Factory, name string, a Agent, wh
 		d.found(what, fmt.Errorf("%s is not on PATH", a.Program), use.install)
 		return
 	}
-	s := session{id: newUUID(), dir: c.Repositories[where].Path, config: c, prompt: "The verdict is passed. The reason is ok."}
-	report := f.ask(ctx, a, s, nil)
-	var err error
-	if report.Verdict != engine.Passed {
-		err = errors.New(strings.TrimSpace(string(report.Verdict) + ": " + report.Reason))
-	}
-	d.found(what, err, use.signIn)
+	d.found(what, f.tries(ctx, a, c.Repositories[where].Path, c), use.signIn)
 }

@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
@@ -37,7 +36,6 @@ type change struct {
 	bad   os.FileInfo
 	fault error
 	said  string
-	ends  atomic.Bool
 }
 
 type Replaced struct{ Program string }
@@ -73,13 +71,13 @@ func (f *Factory) served() (served, error) {
 	return s, err
 }
 
-func same(a, b os.FileInfo) bool {
+func unchanged(a, b os.FileInfo) bool {
 	return b != nil && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
 func (c *change) replaced(ctx context.Context) bool {
 	now, err := os.Stat(c.Program)
-	if err != nil || same(now, c.start) || same(now, c.bad) {
+	if err != nil || unchanged(now, c.start) || unchanged(now, c.bad) {
 		return false
 	}
 	said, err := versionOf(ctx, c.Program)
@@ -109,6 +107,11 @@ func versionOf(ctx context.Context, program string) (string, error) {
 	return line, nil
 }
 
+func (f *Factory) setEnds(ends bool) {
+	f.ends.Store(ends)
+	f.share.hurry.Store(true)
+}
+
 func (s *shift) step(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return nil
@@ -118,12 +121,12 @@ func (s *shift) step(ctx context.Context) error {
 			s.unfit()
 			return nil
 		}
-		s.ends.Store(true)
+		s.f.setEnds(true)
 		s.Change = &Change{Next: s.said, Since: time.Now()}
 		s.tell(fmt.Sprintf("%s is now %s: nothing new is started, and serve goes on as that program when what runs has ended", s.Program, s.Next))
 		s.note()
 	}
-	if s.done != nil && !s.late(ctx) {
+	if (s.done != nil || s.f.share.holds()) && !s.late(ctx) {
 		return nil
 	}
 	if !s.replaced(ctx) {
@@ -172,7 +175,7 @@ func (s *shift) takeBack() {
 	s.unfit()
 	s.tell("serve does not go on as " + s.Next + ", and stays " + s.Version)
 	s.Change = nil
-	s.ends.Store(false)
+	s.f.setEnds(false)
 	s.note()
 }
 

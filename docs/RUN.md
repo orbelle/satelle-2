@@ -72,6 +72,9 @@ satelle update
   on as the new program in the same process, terminal and environment.
   `satelle status` says that it waits, and for what. `machine.change_wait` in
   `satelle.toml` limits that wait.
+- With several machines, each changes its program by itself. One that stands by
+  is given nothing new meanwhile, and the prime hands nothing out until what it
+  handed out has ended.
 - A new program that does not run is not taken: `serve` says so and stays as it
   is. To go back, move `<name>.prev` over the program.
 - A `serve` of a release from before this command does not see the change: stop

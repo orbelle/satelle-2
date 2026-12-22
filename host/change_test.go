@@ -94,7 +94,7 @@ func TestAC2AProgramThatBreaksDuringTheWaitLapsesNothing(t *testing.T) {
 	loop := r.done
 	r.replace()
 	must(t, r.step(r.ctx))
-	if !r.ends.Load() || r.Change == nil || r.Next != "satelle 2.9.2" || r.Until == nil {
+	if !r.f.ends.Load() || r.Change == nil || r.Next != "satelle 2.9.2" || r.Until == nil {
 		t.Fatalf("serve does not wait to change its program: %+v", r.Change)
 	}
 	raise("sto_2")
@@ -102,7 +102,7 @@ func TestAC2AProgramThatBreaksDuringTheWaitLapsesNothing(t *testing.T) {
 		must(t, r.step(r.ctx))
 		return r.Change == nil
 	})
-	if r.ends.Load() || r.done != loop || w.counts("sto_1")[engine.OpLapsed] != 0 || len(w.held()) == 0 {
+	if r.f.ends.Load() || r.done != loop || w.counts("sto_1")[engine.OpLapsed] != 0 || len(w.held()[worker])+len(w.held()[w.me()]) == 0 {
 		t.Fatalf("the wait was not taken back whole: %v\n%s", w.counts("sto_1"), r.said.String())
 	}
 	if said := r.said.String(); !strings.Contains(said, "does not run") || !strings.Contains(said, "stays satelle 2.9.1") {
@@ -156,7 +156,7 @@ func TestAC5AHostThatStandsByBeginsNothingWhenTheChangeIsTakenBack(t *testing.T)
 	stands()
 	r.replace()
 	must(t, r.step(r.ctx))
-	if r.Change != nil || r.ends.Load() || !strings.Contains(r.said.String(), "stays satelle 2.9.1") {
+	if r.Change != nil || r.f.ends.Load() || !strings.Contains(r.said.String(), "stays satelle 2.9.1") {
 		t.Errorf("the change is not taken back: %+v\n%s", r.Change, r.said.String())
 	}
 	stands()
@@ -177,5 +177,126 @@ func TestAC5AHostThatStandsByBeginsNothingWhenTheChangeIsTakenBack(t *testing.T)
 	must(t, json.Unmarshal([]byte(read(t, left.f.runtime(), "serve.json")), &kept))
 	if kept.Change == nil || kept.Next != "satelle 2.9.2" {
 		t.Errorf("what serve waits for is written as %+v", kept)
+	}
+}
+
+func (m *member) serveReplaceable() (replace func(), over chan error) {
+	m.t.Helper()
+	m.stop()
+	must(m.t, m.Close())
+	var err error
+	m.Factory, err = Open(m.Root)
+	must(m.t, err)
+	program := filepath.Join(m.t.TempDir(), "satelle")
+	write(m.t, program, "the program that runs")
+	write(m.t, program+".next", "#!/bin/sh\necho satelle 2.9.2\n")
+	must(m.t, os.Chmod(program+".next", 0o755))
+	ctx, cancel := context.WithCancel(context.Background())
+	over = make(chan error, 1)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		over <- m.serveAs(ctx, program, "satelle 2.9.1", func(s string) { m.said.Write([]byte(s + "\n")) })
+	}()
+	m.stop = func() { cancel(); <-ended }
+	m.t.Cleanup(m.stop)
+	return func() { must(m.t, os.Rename(program+".next", program)) }, over
+}
+
+func (m *member) goesOn(over chan error) {
+	m.t.Helper()
+	var err error
+	m.until("serve goes on as the new program", func() bool {
+		select {
+		case err = <-over:
+			return true
+		default:
+			return false
+		}
+	})
+	if !errors.As(err, new(Replaced)) {
+		m.t.Fatalf("serve ended with %v\n%s", err, m.said.String())
+	}
+	m.stop()
+	must(m.t, m.Close())
+	m.Factory, err = Open(m.Root)
+	must(m.t, err)
+	m.serve()
+}
+
+func (fl *fleet) shares() (a, b *member, replace func(), over chan error) {
+	fl.t.Helper()
+	a, b = fl.hosts[0], fl.hosts[1]
+	replace, over = b.serveReplaceable()
+	fl.ready()
+	a.raise("sto_1")
+	a.until("the prime works on the first", a.started("sto_1"))
+	a.raise("sto_2")
+	a.until("the other host works on the second", func() bool { return exists(filepath.Join(fl.stage, "sto_2")) })
+	if who := []string{a.runs("sto_1"), a.runs("sto_2")}; !slices.Equal(who, []string{"host 1", "host 2"}) {
+		fl.t.Fatalf("the work is with %v", who)
+	}
+	b.until("the other host knows of its work", b.started("sto_2"))
+	return a, b, replace, over
+}
+
+func (m *member) starts(id, step string) (n int) {
+	m.t.Helper()
+	for _, a := range m.did(id, engine.OpStarted) {
+		if a.Step == step && a.Gate == "" {
+			n++
+		}
+	}
+	return n
+}
+
+func TestAC2AHostThatStandsByEndsTheWorkItWasGivenBeforeItChangesItsProgram(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+	a, b, replace, over := fl.shares()
+	replace()
+	b.until("serve waits", func() bool { now, err := b.Status(t.Context()); return err == nil && now.Change != nil })
+	a.raise("sto_3")
+	a.waits("sto_3", "(host 2): it starts nothing new until it has changed its program")
+	select {
+	case err := <-over:
+		t.Fatalf("serve did not wait for the work it was given: %v\n%s", err, b.said.String())
+	default:
+	}
+	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
+	b.goesOn(over)
+	a.until("the new program is given the third", func() bool { return a.runs("sto_3") == "host 2" })
+	for _, id := range []string{"sto_1", "sto_3"} {
+		write(t, filepath.Join(fl.stage, "open-"+id), "")
+	}
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		a.until(id+" ends", func() bool { return a.ended(id) })
+		if n := a.starts(id, "first"); n != 1 || len(a.did(id, engine.OpLapsed)) != 0 {
+			t.Errorf("the first step of %s was started %d times, and lapsed as %+v", id, n, a.did(id, engine.OpLapsed))
+		}
+	}
+}
+
+func TestAC3WhatAHostThatStandsByCutsOffLapsesAndIsStartedAgain(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+	a := fl.hosts[0]
+	a.edit(configFile, "items = 1", "items = 1\nchange_wait = \"1s\"")
+	git(t, a.Root, "commit", "--quiet", "--all", "-m", "Wait")
+	a.apply()
+	a, b, replace, over := fl.shares()
+	replace()
+	b.goesOn(over)
+	a.until("what was cut off has lapsed", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
+	for _, id := range []string{"sto_1", "sto_2"} {
+		write(t, filepath.Join(fl.stage, "open-"+id), "")
+	}
+	for i, id := range []string{"sto_1", "sto_2"} {
+		a.until(id+" ends", func() bool { return a.ended(id) })
+		if n := a.starts(id, "first"); n != i+1 || len(a.did(id, engine.OpLapsed)) != i {
+			t.Errorf("the first step of %s was started %d times, and lapsed as %+v", id, n, a.did(id, engine.OpLapsed))
+		}
 	}
 }

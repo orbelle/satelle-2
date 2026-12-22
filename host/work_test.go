@@ -287,11 +287,11 @@ func TestWritesCoverWhatTheyName(t *testing.T) {
 		{"src/*", "src/a\nb", true},
 		{".satelle/**", "satelle/x", false},
 	} {
-		if got := within([]string{c.pattern}, c.path); got != c.want {
+		if got := covers([]string{c.pattern}, c.path); got != c.want {
 			t.Errorf("%s over %s: %v", c.pattern, c.path, got)
 		}
 	}
-	if within(nil, "a") {
+	if covers(nil, "a") {
 		t.Error("no writes let a write through")
 	}
 }

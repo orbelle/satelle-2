@@ -139,7 +139,7 @@ func (c call) print(s host.Status) {
 		c.table(rows)
 	}
 	if s.Joined != nil {
-		c.hosts(s.Joined.Hosts)
+		c.hosts(s.Joined.Hosts, s.Runs)
 	}
 	if len(s.Load) != 0 {
 		c.say("\nload")
@@ -164,6 +164,9 @@ func head(s host.Status) []string {
 	if s.Change != nil {
 		lines = append(lines, changes(s))
 	}
+	if s.Intake != nil {
+		lines = append(lines, s.Intake.String())
+	}
 	j := s.Joined
 	if j == nil {
 		return append(lines, "no server: this machine works alone")
@@ -185,8 +188,14 @@ func changes(s host.Status) string {
 	if s.Change.Until != nil {
 		line += fmt.Sprintf(" at %s, or before that", s.Change.Until.Local().Format(time.TimeOnly))
 	}
+	of := s.Runs
+	if j := s.Joined; j != nil {
+		if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.This && !h.Prime }); i >= 0 {
+			of = slices.DeleteFunc(slices.Clone(of), func(l host.Line) bool { return l.Host != j.Hosts[i].Name() })
+		}
+	}
 	var runs []string
-	for _, l := range stories(s.Runs) {
+	for _, l := range stories(of) {
 		runs = append(runs, fmt.Sprintf("%s at %s, %s", l.Item, l.Step, l.What))
 	}
 	if len(runs) == 0 {
@@ -236,6 +245,9 @@ func sections(s host.Status) (parts []section) {
 
 func stories(runs []host.Line) (rows []host.Line) {
 	for _, l := range runs {
+		if l.Host != "" {
+			l.What += " on " + l.Host
+		}
 		i := slices.IndexFunc(rows, func(r host.Line) bool { return r.Item == l.Item })
 		if i < 0 {
 			rows = append(rows, l)
@@ -249,7 +261,7 @@ func stories(runs []host.Line) (rows []host.Line) {
 	return rows
 }
 
-func (c call) hosts(hosts []cloud.Host) {
+func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 	if len(hosts) == 0 {
 		return
 	}
@@ -260,11 +272,21 @@ func (c call) hosts(hosts []cloud.Host) {
 		if h.This {
 			this = "this host"
 		}
-		rows = append(rows, []string{h.Name(), roleOf(h), "signed in as a " + h.Signed, "seen " + h.Seen.Local().Format("2006-01-02 15:04:05"), this})
+		does := []string{}
+		for _, l := range runs {
+			if l.Host == h.Name() {
+				does = append(does, l.Item+" "+l.Step)
+			}
+		}
+		work := "does nothing now"
+		if len(does) != 0 {
+			work = "does " + strings.Join(does, ", ")
+		}
+		rows = append(rows, []string{h.Name(), roleOf(h), "signed in as a " + h.Signed, "seen " + h.Seen.Local().Format("2006-01-02 15:04:05"), work, this})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {
-		c.say("only the prime works: a second machine can only stand by, and take over when the prime stops")
+		c.say("the prime hands the work out, and every host that serves does some of it")
 	}
 }
 
