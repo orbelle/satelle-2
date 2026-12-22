@@ -12,8 +12,6 @@ import (
 )
 
 var keptInMemory = map[string]string{
-	"auth.RP.mu":                     "the provider's discovery document and signing keys, fetched from the provider again on a miss",
-	"auth.RP.keys":                   "the provider's signing keys, fetched from the provider again on a miss",
 	"auth.files.mu":                  "the file store of a hub with no database, which runs on one machine",
 	"auth.files.devMu":               "the file store of a hub with no database, which runs on one machine",
 	"auth.memDevices.reqs":           "the file store's device requests; with a database they are in auth_device_requests",

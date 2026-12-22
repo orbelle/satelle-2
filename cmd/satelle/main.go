@@ -28,6 +28,9 @@ const usage = `satelle COMMAND
                                     --adopt goes on at STEP under the applied workflow
   answer ID GATE yes|no REASON      answer what a person is asked
   start QUEUE                       start a queue that waits for you
+  login URL                         sign this machine in to a server; you confirm it in a browser
+  logout [URL]                      revoke that sign-in
+  join [URL]                        register this factory at the server, which then keeps its ledger
   serve                             do the work, until it is stopped
   status                            what runs, what waits, what needs a person
   log [ID]                          the ledger
@@ -103,6 +106,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return c.init(here)
 	case "check":
 		return c.check(here)
+	case "login":
+		return c.login(here)
+	case "logout":
+		return c.logout(here)
 	}
 	do, ok := commands[name]
 	if !ok || len(args) < do.least || do.most >= 0 && len(args) > do.most {
@@ -137,6 +144,7 @@ var commands = map[string]command{
 	"move":         {2, -1, call.move},
 	"answer":       {4, -1, call.answer},
 	"start":        {1, 1, call.start},
+	"join":         {0, 1, call.join},
 	"serve":        {0, 0, call.serve},
 	"status":       {0, 0, call.status},
 	"log":          {0, 1, call.log},

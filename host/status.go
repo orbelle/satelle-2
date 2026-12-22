@@ -21,6 +21,7 @@ type Status struct {
 	Person  []Line
 	Queues  []Line
 	Load    []Load
+	Joined  *Joined `json:",omitempty"`
 }
 
 type Line struct {
@@ -48,9 +49,13 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
+	joined, err := f.Joined()
+	if err != nil {
+		return Status{}, err
+	}
 	source, _ := f.source()
 	s := Status{Name: c.Name, Applied: source, Serving: f.Serving(), Items: c.Machine.Items,
-		Runs: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}}
+		Runs: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Joined: joined}
 	parked := map[string]bool{}
 	stays := map[string]bool{}
 	f.Book.View(func(applied engine.Applied, state engine.State) {

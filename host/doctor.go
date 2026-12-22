@@ -42,6 +42,7 @@ func Doctor(ctx context.Context, root string) []Finding {
 		return d.findings
 	}
 	source := d.ledger()
+	d.joined(ctx)
 	head := d.f.tree().commit(ctx, "HEAD")
 	if head == "" {
 		d.found("factory", errors.New("the factory repository has no commit"), "git add "+folder+" && git commit")

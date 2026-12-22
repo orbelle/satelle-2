@@ -87,9 +87,9 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 		Runners: map[engine.Kind]engine.Runner{engine.KindCommand: commands, engine.KindAsk: commands, engine.KindCheck: commands,
 			engine.KindAgent: f.runner(f.perform), engine.KindCold: f.runner(f.cold)}}
 	tidying, done := context.WithCancel(ctx)
-	ended := make(chan struct{})
-	go func() {
-		defer close(ended)
+	var beside sync.WaitGroup
+	beside.Go(func() { f.deliver(tidying, tell) })
+	beside.Go(func() {
 		for {
 			f.tidy(tidying, tell)
 			select {
@@ -98,10 +98,10 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 			case <-time.After(tidied):
 			}
 		}
-	}()
+	})
 	err = loop.Run(ctx)
 	done()
-	<-ended
+	beside.Wait()
 	if ctx.Err() == nil {
 		return err
 	}

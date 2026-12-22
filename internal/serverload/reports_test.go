@@ -39,7 +39,7 @@ func TestAC4BatchedStateReportsCostTheHubAFifthOfThoseSentOneByOne(t *testing.T)
 	if r.CPUs != 1.0/16 {
 		t.Errorf("AC4: satelle-server ran with %v CPUs, want a 1/16 quota", r.CPUs)
 	}
-	if want := ProductionMix.Hosts * ProductionMix.Intervals; r.BatchedCommands != want || r.OneByOneCommands != want*ProductionMix.Entries() {
+	if want := ProductionMix.Hosts * ProductionMix.Intervals * ProductionMix.Turns; r.BatchedCommands != want || r.OneByOneCommands != want*ProductionMix.Entries() {
 		t.Errorf("AC4: %d batched and %d single commands, want %d and %d", r.BatchedCommands, r.OneByOneCommands, want, want*ProductionMix.Entries())
 	}
 	if r.OneByOne <= 0 {
