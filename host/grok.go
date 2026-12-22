@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 var (
@@ -13,11 +15,31 @@ var (
 	grokLimit   = regexp.MustCompile(`(?i)\byou(['’]ve)? (hit|reached) your [^.]*\b(limit|cap)\b|\b(hit|reached) the (rate|credit) limit for your\b|\brun out of credits\b|\bfree-usage-exhausted\b`)
 )
 
+func grokTrusts(dir string) error {
+	return inHome(".grok/trusted_folders.toml", func(data []byte) ([]byte, error) {
+		kept := map[string]any{}
+		if err := toml.Unmarshal(data, &kept); err != nil {
+			return nil, err
+		}
+		folders, err := table(kept, "folders")
+		if err != nil {
+			return nil, err
+		}
+		known, err := table(folders, dir)
+		if err != nil || known["trusted"] == true {
+			return data, err
+		}
+		known["trusted"], known["decided_at"] = true, time.Now().Unix()
+		return toml.Marshal(kept)
+	})
+}
+
 var grok = adapter{
 	inWords: true,
 	markers: []string{"GROK_SESSION_ID"},
 	install: "curl -fsSL https://x.ai/cli/install.sh | bash",
 	signIn:  "grok login",
+	records: grokTrusts,
 	args: func(s session) []string {
 		tools := []string{"read_file", "grep", "list_dir"}
 		if len(s.writes) != 0 {
