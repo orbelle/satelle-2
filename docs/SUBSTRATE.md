@@ -30,6 +30,7 @@ chooses.
 | `machine.load.up` | How long all stay within their limits before it takes one item more. |
 | `machine.change_wait` | How long `satelle serve` waits for what runs to end before it goes on as a new program that cannot take it over. What still runs then is stopped, and the new program starts it again. Without it, or with `0s`, it waits until all has ended. It does not count for a program that takes over what runs. |
 | `machine.follow_prime` | With `true`, a machine that is not prime installs the release that the prime runs, when that one is newer, and goes on as it. Without it nothing is installed by itself. A program from before this key cannot read it: see "Take a new release" in RUN.md. |
+| `machine.prime_grace` | How long the machine that was prime is waited for after an outage of the server, from the moment the server answers again. Without it that is 1 minute; with `0s` the first machine to ask is prime. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `repositories.NAME.path` | Where the repository is, from the root of the factory. |
 | `repositories.NAME.branch` | The branch its stories start from. |
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |

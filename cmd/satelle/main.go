@@ -32,6 +32,7 @@ const usage = `satelle COMMAND
                                     take a route; --at names the step to go on at,
                                     --adopt goes on at STEP under the applied workflow
   answer ID GATE yes|no REASON      answer what a person is asked
+  seen N                            say that you saw what status names with this number
   start QUEUE                       start a queue that waits for you, or for more items
   login [--device] URL              sign this machine in to a server; you confirm it in a browser;
                                     --device signs it in only for work
@@ -218,6 +219,7 @@ var commands = map[string]command{
 	"story show":   {1, 1, call.storyShow},
 	"move":         {2, -1, call.move},
 	"answer":       {4, -1, call.answer},
+	"seen":         {1, 1, call.seen},
 	"start":        {1, 1, call.start},
 	"join":         {0, 1, call.join},
 	"hand-back":    {0, 0, call.handBack},

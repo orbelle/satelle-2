@@ -90,8 +90,15 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	serving := f.Serving()
 	if joined != nil && !serving {
-		if hosts, err := f.askHosts(ctx, joined.Server, joined.Name); err == nil {
+		asked := time.Now()
+		hosts, err := f.askHosts(ctx, joined.Server, joined.Name)
+		if err == nil {
 			joined.Hosts = hosts
+		}
+		if !unanswered(err) {
+			joined.Away = nil
+		} else if joined.Away == nil {
+			joined.Away = &asked
 		}
 	}
 	var said offer
@@ -147,6 +154,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 		s.due(a, parked[a.Item], stays[a.Item], room)
 	}
+	if err := f.ofOutage(&s, titles); err != nil {
+		return Status{}, err
+	}
 	for _, lines := range [][]Line{s.Runs, s.Waits} {
 		for i, l := range lines {
 			id, away := f.away(l.Worker)
@@ -169,6 +179,37 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	return s, nil
+}
+
+func (f *Factory) ofOutage(s *Status, titles map[string]string) error {
+	if s.Joined == nil {
+		return nil
+	}
+	kept, err := f.keptStories()
+	if err != nil {
+		return err
+	}
+	for _, k := range kept {
+		if k.Act == cloud.ActNew {
+			titles[k.ID] = k.Story.Title
+		}
+		s.Waits = append(s.Waits, Line{Item: k.ID, What: k.what() + " waits for the server, and is carried out when this machine is prime again", Since: &k.At})
+	}
+	missed, err := f.missed()
+	if err != nil {
+		return err
+	}
+	for _, m := range missed {
+		s.Person = append(s.Person, Line{Item: m.Item, Step: m.Step, What: m.Reason, Do: fmt.Sprintf("seen %d", m.at)})
+	}
+	waits, err := f.pended()
+	if err != nil {
+		return err
+	}
+	for _, p := range waits {
+		s.Waits = append(s.Waits, Line{Item: p.Item, Step: p.Step, What: fmt.Sprintf("%s was set aside on %s, and waits to be taken", p.what(), p.host)})
+	}
+	return nil
 }
 
 func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, full bool) {

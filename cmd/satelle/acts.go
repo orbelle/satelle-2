@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -115,6 +116,11 @@ func (c call) apply(f *host.Factory) error {
 
 func (c call) storyNew(f *host.Factory) error {
 	by, err := c.change(f, "story new")
+	var away host.Away
+	if errors.As(err, &away) {
+		id, err := f.KeepStory(c.ctx, c.args[0], by.Actor)
+		return c.keeps(id, away, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -128,10 +134,33 @@ func (c call) storyNew(f *host.Factory) error {
 
 func (c call) storyRevise(f *host.Factory) error {
 	by, err := c.change(f, "story revise")
+	var away host.Away
+	if errors.As(err, &away) {
+		return c.keeps(c.args[0], away, f.KeepWords(c.ctx, c.args[0], c.args[1], by.Actor))
+	}
 	if err != nil {
 		return err
 	}
 	return f.ReviseStory(c.ctx, c.args[0], c.args[1], by.Actor)
+}
+
+func (c call) keeps(id string, away host.Away, err error) error {
+	if err == nil {
+		c.say("%s waits for the server, which has not answered since %s; it is carried out when this machine is prime again", id, clock(away.Since))
+	}
+	return err
+}
+
+func (c call) seen(f *host.Factory) error {
+	event, err := strconv.ParseUint(c.args[0], 10, 64)
+	if err != nil {
+		return errUsage
+	}
+	by, err := c.change(f, "seen")
+	if err != nil {
+		return err
+	}
+	return f.Saw(event, by.Actor)
 }
 
 func option(args []string, name string) (value string, rest []string, err error) {

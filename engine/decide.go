@@ -69,6 +69,7 @@ type Action struct {
 	By          string     `json:",omitempty"`
 	Role        string     `json:",omitempty"`
 	Gates       [][]string `json:",omitempty"`
+	From        *time.Time `json:",omitempty"`
 	Request     *Action    `json:"-"`
 	Every       Duration   `json:"-"`
 	seq         uint64
@@ -179,6 +180,14 @@ func (d decider) item(it *Item) []Action {
 	due = v.wait("waits in queue %s", v.step.Queue)
 	due[0].Queue = v.step.Queue
 	return due
+}
+
+func (v view) timed() bool {
+	timed := v.step.Limit != 0 || v.step.Queue != ""
+	for _, open := range v.it.Open {
+		timed = timed || v.set.Gates[open.Gate].Limit != 0
+	}
+	return timed && !v.it.Ended
 }
 
 func (v view) ranOut() []Action {

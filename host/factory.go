@@ -23,6 +23,7 @@ const (
 	folder     = ".satelle"
 	configFile = "satelle.toml"
 	agentsFile = "agents.toml"
+	graced     = time.Minute
 )
 
 type Config struct {
@@ -40,6 +41,15 @@ type Machine struct {
 	ChangeWait engine.Duration `toml:"change_wait"`
 
 	FollowPrime bool `toml:"follow_prime"`
+
+	PrimeGrace *engine.Duration `toml:"prime_grace"`
+}
+
+func (m Machine) grace() time.Duration {
+	if m.PrimeGrace == nil {
+		return graced
+	}
+	return time.Duration(*m.PrimeGrace)
 }
 
 type Limits struct {
@@ -99,6 +109,8 @@ type Factory struct {
 	checks  map[string]int
 	kept    sync.Mutex
 	told    told
+	asides  asides
+	pending pendings
 
 	ends     atomic.Bool
 	share    share

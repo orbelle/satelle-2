@@ -74,7 +74,7 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 			return err
 		}
 		if len(fresh) != 0 {
-			term, err := f.name(ctx)
+			term, err := f.name(ctx, false)
 			if err != nil {
 				return err
 			}

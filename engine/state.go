@@ -136,6 +136,7 @@ type Item struct {
 	Authors  []Author
 	Waiting  map[string]bool
 	Waited   time.Time
+	Away     time.Time
 
 	Stayed  bool
 	Counted bool
@@ -211,6 +212,7 @@ type Report struct {
 
 	Now  *Revision `json:"-"`
 	Lost string    `json:"-"`
+	From string    `json:",omitempty"`
 }
 
 type Result struct {
@@ -339,7 +341,11 @@ func (f *folder) fold(e ledger.Event) error {
 			}
 			it.Waiting[k] = true
 		case OpResumed:
-			it.resume(at)
+			if v.From != nil {
+				it.away(*v.From, at)
+			} else {
+				it.resume(at)
+			}
 		case OpStarted:
 			if it.Waiting[k] && len(it.Waiting) == 1 {
 				it.resume(at)
@@ -440,6 +446,43 @@ func (it *Item) resume(at time.Time) {
 		it.Began = it.Began.Add(at.Sub(from))
 	}
 	it.Waiting = nil
+}
+
+func (it *Item) away(from, at time.Time) {
+	if it.Away.After(from) {
+		from = it.Away
+	}
+	moved := func(t time.Time) time.Time {
+		since := from
+		if t.After(since) {
+			since = t
+		}
+		if t.IsZero() || !at.After(since) {
+			return t
+		}
+		return t.Add(at.Sub(since))
+	}
+	it.Entered, it.Since = moved(it.Entered), moved(it.Since)
+	if len(it.Waiting) == 0 {
+		it.Began = moved(it.Began)
+	}
+	for k, open := range it.Open {
+		open.Started = moved(open.Started)
+		it.Open[k] = open
+	}
+	it.Away = at
+}
+
+func (it *Item) Has(a Action, since uint64, asks bool) bool {
+	k := key(a.Gate, a.Part)
+	if asks && it.Open[k].Asked {
+		return true
+	}
+	if a.Gate == "" {
+		return it.Work != nil
+	}
+	r, ok := it.Results[k]
+	return ok && r.Seq > max(since, it.EnteredBy) && r.Revision.ID == a.Revision.ID
 }
 
 func (it *Item) held(worker string) bool {

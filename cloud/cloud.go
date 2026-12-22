@@ -282,6 +282,7 @@ type Beat struct {
 	Gives []Lease         `json:"gives,omitempty"`
 	Ends  []int64         `json:"ends,omitempty"`
 	Acts  bool            `json:"acts,omitempty"`
+	Grace *int64          `json:"grace,omitempty"`
 }
 
 type Naming struct {

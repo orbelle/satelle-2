@@ -388,3 +388,20 @@ func TestAC1ApplyRecordsTheNamesOfTheRepositories(t *testing.T) {
 		}
 	})
 }
+
+func TestAC2TheGraceIsASettingOfTheFactory(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]time.Duration{"": time.Minute, "prime_grace = \"5m\"\n": 5 * time.Minute, "prime_grace = \"0s\"\n": 0} {
+		w := newTrial(t)
+		w.edit(configFile, "[machine]\n", "[machine]\n"+text)
+		git(t, w.Root, "commit", "--quiet", "--all", "--allow-empty", "-m", "Grace")
+		w.apply()
+		if c, err := w.Config(t.Context()); err != nil || c.Machine.grace() != want {
+			t.Errorf("AC2: with %q the grace is %s: %v", text, c.Machine.grace(), err)
+		}
+	}
+	w := newTrial(t)
+	w.edit(configFile, "[machine]\n", "[machine]\nprime_grace = \"-1m\"\n")
+	_, err := configIn(filepath.Join(w.Root, folder))
+	holds(t, err, "is not a length of time")
+}

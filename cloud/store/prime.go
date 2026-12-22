@@ -40,6 +40,7 @@ type factory struct {
 	term  uint64
 	prime int64
 	until time.Time
+	grace time.Time
 }
 
 func held(ctx context.Context, tx pgx.Tx, who Machine, name string) (*factory, error) {
@@ -66,7 +67,25 @@ func held(ctx context.Context, tx pgx.Tx, who Machine, name string) (*factory, e
 
 func (f *factory) valid() bool { return f.prime != 0 && f.until.After(f.now) }
 
-func (f *factory) name(ctx context.Context) (uint64, error) {
+func (f *factory) spare(ctx context.Context, grace *int64) error {
+	if f.prime == 0 || f.valid() && grace == nil {
+		return nil
+	}
+	var seen time.Time
+	err := f.tx.QueryRow(ctx, "SELECT coalesce(max(seen), 'epoch'), coalesce(max(grace) FILTER (WHERE host = $2), 'epoch') FROM cloud.hosts WHERE factory = $1",
+		f.id, f.prime).Scan(&seen, &f.grace)
+	if err != nil || grace == nil || *grace <= 0 || f.prime == f.who.Host ||
+		f.now.Sub(seen) <= Lease/3 || !seen.Before(f.until) && !seen.Before(f.grace) {
+		return err
+	}
+	f.grace = f.now.Add(time.Duration(*grace) * time.Millisecond)
+	_, err = f.tx.Exec(ctx, "UPDATE cloud.hosts SET grace = $3 WHERE factory = $1 AND host = $2", f.id, f.prime, f.grace)
+	return err
+}
+
+func (f *factory) spared() bool { return f.prime != 0 && !f.valid() && f.grace.After(f.now) }
+
+func (f *factory) name(ctx context.Context, back bool) (uint64, error) {
 	rise := 1
 	if f.valid() && f.prime == f.who.Host {
 		rise = 0
@@ -74,8 +93,9 @@ func (f *factory) name(ctx context.Context) (uint64, error) {
 	f.prime, f.until = f.who.Host, f.now.Add(Lease)
 	err := f.tx.QueryRow(ctx, `INSERT INTO cloud.primes AS p (factory, term, host, until) VALUES ($1, 1, $2, $3) ON CONFLICT (factory) DO UPDATE
 		SET term = p.term + $4, host = $2, until = $3 RETURNING term`, f.id, f.prime, f.until, rise).Scan(&f.term)
-	if err == nil && rise == 1 {
-		_, err = f.tx.Exec(ctx, "UPDATE cloud.leases SET until = greatest(until, $2) WHERE factory = $1", f.id, f.until)
+	if err == nil && (rise == 1 || back) {
+		_, err = f.tx.Exec(ctx, `WITH kept AS (UPDATE cloud.leases SET until = greatest(until, $2) WHERE factory = $1)
+			UPDATE cloud.hosts SET grace = NULL WHERE factory = $1 AND grace IS NOT NULL`, f.id, f.until)
 	}
 	return f.term, fenced(err)
 }
@@ -144,6 +164,9 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	if err != nil {
 		return n, err
 	}
+	if err := f.spare(ctx, b.Grace); err != nil {
+		return n, err
+	}
 	offer := cmp.Or(string(b.Offer), "null")
 	if _, err := f.tx.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, aside, offer, version, agents) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (factory, host) DO UPDATE SET seen = $3, serves = $4, aside = $5, offer = $6, version = $7, agents = $8`,
@@ -162,10 +185,14 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 		if f.prime == f.who.Host {
 			err = f.release(ctx)
 		}
+	case f.spared():
+		if f.prime == f.who.Host {
+			_, err = f.name(ctx, b.Grace != nil)
+		}
 	case better:
 		n.Yield = mine
 	case mine || !f.valid():
-		_, err = f.name(ctx)
+		_, err = f.name(ctx, b.Grace != nil)
 	}
 	if err != nil {
 		return n, err

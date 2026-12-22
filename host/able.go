@@ -168,9 +168,12 @@ func fault(report engine.Report) error {
 	return nil
 }
 
-func (f *Factory) offer() json.RawMessage {
+func (f *Factory) offer() json.RawMessage { return f.offerWith(nil) }
+
+func (f *Factory) offerWith(aside *ofAside) json.RawMessage {
 	o := f.able.offer(f.loaded())
-	if o.Runs = f.running(); o.Items == 0 && o.Load == nil && o.Runs == nil {
+	o.Aside = aside
+	if o.Runs = f.running(); o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil {
 		return nil
 	}
 	o.Ends = f.ends.Load()

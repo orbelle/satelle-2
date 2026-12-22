@@ -169,6 +169,7 @@ type Loop struct {
 	Leave     func([]Action) bool
 	Tell      func(string)
 	Author    func(Action) (Author, error)
+	Had       func(Action) (r *Report, start Action, waits bool)
 	looked    map[string]time.Time
 }
 
@@ -345,6 +346,12 @@ func (s *session) round(ctx context.Context) (bool, error) {
 	ends := s.ends()
 	var works []Action
 	for _, a := range due {
+		if took, waits, err := s.had(ctx, a); err != nil {
+			return changed, err
+		} else if took || waits {
+			changed = changed || took
+			continue
+		}
 		switch {
 		case a.Kind == KindWait || a.Kind == KindOffer || a.Kind == KindEarly:
 			continue
@@ -378,11 +385,44 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		}
 	}
 	for _, r := range s.running {
+		if there, err := s.supersede(r.action); err != nil {
+			return changed, err
+		} else if there {
+			changed = true
+		}
 		if !s.current(r.action) {
 			r.cancel()
 		}
 	}
 	return changed, nil
+}
+
+func (s *session) had(ctx context.Context, a Action) (took, waits bool, err error) {
+	if s.Had == nil || !a.Works() && a.Kind != KindCheck || !s.may() {
+		return false, false, nil
+	}
+	r, start, waits := s.Had(a)
+	if r == nil {
+		return false, waits, nil
+	}
+	if a.Works() {
+		author := Author{Session: start.Session, Family: start.Family, Agent: start.Agent, Model: start.Model, For: start.For, Reason: start.Reason}
+		if err := s.Book.begin(a, s.By, start.Worker, author); err != nil {
+			return false, true, s.told(err)
+		}
+	}
+	return true, false, s.count(ctx, a, *r)
+}
+
+func (s *session) supersede(a Action) (bool, error) {
+	if s.Had == nil || !a.Works() || !s.may() || !s.current(a) {
+		return false, nil
+	}
+	r, start, _ := s.Had(a)
+	if r == nil {
+		return false, nil
+	}
+	return true, s.told(s.Book.lose(a, "the result of "+start.Worker+" for it is there", s.By))
 }
 
 func (s *session) places(ctx context.Context, works []Action) (changed bool, err error) {
@@ -519,16 +559,20 @@ func (s *session) finish(ctx context.Context, d job) error {
 	if d.report.Lost != "" {
 		return s.told(s.Book.lose(a, d.report.Lost, s.By))
 	}
+	return s.count(ctx, a, d.report)
+}
+
+func (s *session) count(ctx context.Context, a Action, report Report) error {
 	unmoved := s.mark(a.Item)
-	now, err := s.now(ctx, a.Item, d.report)
+	now, err := s.now(ctx, a.Item, report)
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if err != nil {
-		d.report.Verdict = Cannot
-		d.report.Reason = "the revision cannot be read: " + err.Error()
+		report.Verdict = Cannot
+		report.Reason = "the revision cannot be read: " + err.Error()
 	}
-	r := a.result(d.report)
+	r := a.result(report)
 	if err == nil && a.Gate == "" {
 		r.After = &now
 	}
@@ -557,4 +601,9 @@ func (s *session) limited(ctx context.Context, a Action, report Report) error {
 		}
 	}
 	return s.told(s.Book.limited(r, s.By))
+}
+
+func (a Action) Brief() Action {
+	return Action{Kind: a.Kind, Workflow: a.Workflow, Version: a.Version, Step: a.Step, Visit: a.Visit, Revision: a.Revision, Reason: a.Reason, Gate: a.Gate, Part: a.Part,
+		Attempt: a.Attempt, Agent: a.Agent, Model: a.Model, For: a.For, Worker: a.Worker, Session: a.Session, Family: a.Family, Carries: a.Carries}
 }
