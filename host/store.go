@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -20,14 +22,18 @@ CREATE TRIGGER IF NOT EXISTS events_kept BEFORE DELETE ON events BEGIN SELECT RA
 CREATE TRIGGER IF NOT EXISTS events_fixed BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'the ledger is append only'); END;
 `
 
+const patience = 30 * time.Second
+
 type Store struct {
 	db *sql.DB
 }
 
 func OpenStore(path string) (*Store, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err == nil {
-		err = errors.Join(file.Chmod(0o600), file.Close())
+		err = file.Close()
+	} else if errors.Is(err, os.ErrExist) {
+		err = os.Chmod(path, 0o600)
 	}
 	if err != nil {
 		return nil, err
@@ -36,16 +42,22 @@ func OpenStore(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.db.Exec(schema); err != nil {
-		s.Close()
-		return nil, fmt.Errorf("%s: %w", path, err)
+	for began := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+		_, err := s.db.Exec(schema)
+		if err == nil {
+			return s, nil
+		}
+		var busy *sqlite.Error
+		if !errors.As(err, &busy) || busy.Code() != sqlite3.SQLITE_BUSY || time.Since(began) > patience {
+			s.Close()
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
 	}
-	return s, nil
 }
 
 func openStore(path, mode string) (*Store, error) {
 	q := url.Values{"mode": {mode}, "_txlock": {"immediate"}}
-	q.Add("_pragma", "busy_timeout(30000)")
+	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", patience.Milliseconds()))
 	if mode != "ro" {
 		q.Add("_pragma", "journal_mode(WAL)")
 		q.Add("_pragma", "synchronous(FULL)")
