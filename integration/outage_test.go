@@ -97,7 +97,7 @@ func TestTwoMachinesComeThroughAnOutageOfTheServerAC6(t *testing.T) {
 				t.Fatal("AC6: two machines say that new work starts on them")
 			}
 			if time.Now().After(end) {
-				t.Fatalf("it never came to this: %s", what)
+				t.Fatalf("it never came to this: %s\n%s\n%s", what, first.ok("status"), second.ok("status"))
 			}
 		}
 	}
@@ -105,8 +105,7 @@ func TestTwoMachinesComeThroughAnOutageOfTheServerAC6(t *testing.T) {
 	raise := func(title string) string {
 		t.Helper()
 		writeFile(t, file, fmt.Sprintf("title = %q\ntext = \"a text\"\nrepository = \"trial\"\n", title))
-		id, _, _ := strings.Cut(first.ok("story", "new", file), " ")
-		return id
+		return strings.Fields(first.ok("story", "new", file))[0]
 	}
 	var ids []string
 	for _, c := range []struct{ opens, back time.Duration }{{4 * time.Second, 8 * time.Second}, {store.Lease + 3*time.Second, store.Lease + 8*time.Second}} {
