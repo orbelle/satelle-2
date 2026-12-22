@@ -45,6 +45,8 @@ type Action struct {
 	Attempt     int        `json:",omitempty"`
 	Command     string     `json:",omitempty"`
 	Agent       string     `json:",omitempty"`
+	Model       string     `json:",omitempty"`
+	For         string     `json:",omitempty"`
 	Skill       string     `json:",omitempty"`
 	Person      string     `json:",omitempty"`
 	Worker      string     `json:",omitempty"`
@@ -126,7 +128,7 @@ func (d decider) item(it *Item) []Action {
 	if began.IsZero() && !v.step.works() && len(v.step.Gates) == 0 {
 		began = it.Entered
 	}
-	if v.step.Queue == "" && !began.IsZero() && v.over(v.step.Limit, began) {
+	if v.step.Queue == "" && !began.IsZero() && len(it.Waiting) == 0 && v.over(v.step.Limit, began) {
 		return v.ranOut()
 	}
 	returned := it.Queued != nil && it.Queued.Revision.ID == it.Revision.ID
