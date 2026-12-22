@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -68,6 +69,9 @@ func (f *factory) name(ctx context.Context) (uint64, error) {
 	f.prime, f.until = f.who.Host, f.now.Add(Lease)
 	err := f.tx.QueryRow(ctx, `INSERT INTO cloud.primes AS p (factory, term, host, until) VALUES ($1, 1, $2, $3) ON CONFLICT (factory) DO UPDATE
 		SET term = p.term + $4, host = $2, until = $3 RETURNING term`, f.id, f.prime, f.until, rise).Scan(&f.term)
+	if err == nil && rise == 1 {
+		_, err = f.tx.Exec(ctx, "UPDATE cloud.leases SET until = greatest(until, $2) WHERE factory = $1", f.id, f.until)
+	}
 	return f.term, fenced(err)
 }
 
@@ -75,6 +79,39 @@ func (f *factory) release(ctx context.Context) error {
 	f.prime = 0
 	_, err := f.tx.Exec(ctx, "UPDATE cloud.primes SET host = NULL, until = $2 WHERE factory = $1", f.id, f.now)
 	return err
+}
+
+func (f *factory) lease(ctx context.Context, b cloud.Beat, leads bool) (leases []cloud.Lease, err error) {
+	batch := &pgx.Batch{}
+	kept := []int64{}
+	for _, l := range b.Holds {
+		kept = append(kept, l.ID)
+		batch.Queue("UPDATE cloud.leases SET until = $1, result = CASE WHEN result = '' THEN $2 ELSE result END WHERE factory = $3 AND id = $4 AND host = $5",
+			f.now.Add(Lease), l.Result, f.id, l.ID, f.who.Host)
+	}
+	if b.Leaves {
+		batch.Queue("UPDATE cloud.leases SET until = $1 WHERE factory = $2 AND host = $3 AND NOT id = ANY($4)", f.now, f.id, f.who.Host, kept)
+	}
+	if leads {
+		batch.Queue("DELETE FROM cloud.leases WHERE factory = $1 AND id = ANY($2)", f.id, slices.Concat([]int64{}, b.Ends))
+		for _, l := range b.Gives {
+			batch.Queue(`INSERT INTO cloud.leases (factory, event, turn, host, until) SELECT factory, $2, $3, host, CASE WHEN serves > $5 THEN $6 ELSE $5 END
+				FROM cloud.hosts WHERE factory = $1 AND host = $4 ON CONFLICT DO NOTHING`, f.id, int64(l.Event), l.Turn, l.Host, f.now, f.now.Add(Lease))
+		}
+	}
+	if err := f.tx.SendBatch(ctx, batch).Close(); err != nil {
+		return nil, err
+	}
+	rows, err := f.tx.Query(ctx, "SELECT id, event, turn, host, until, result FROM cloud.leases WHERE factory = $1 AND (host = $2 OR $3) ORDER BY id", f.id, f.who.Host, leads)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (l cloud.Lease, err error) {
+		var until time.Time
+		err = row.Scan(&l.ID, &l.Event, &l.Turn, &l.Host, &until, &l.Result)
+		l.Milliseconds = until.Sub(f.now).Milliseconds()
+		return l, err
+	})
 }
 
 type serving struct {
@@ -98,8 +135,9 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	if err != nil {
 		return n, err
 	}
-	if _, err := f.tx.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, aside) VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (factory, host) DO UPDATE SET seen = $3, serves = $4, aside = $5`, f.id, f.who.Host, f.now, serves, string(aside)); err != nil {
+	offer := cmp.Or(string(b.Offer), "null")
+	if _, err := f.tx.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, aside, offer) VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (factory, host) DO UPDATE SET seen = $3, serves = $4, aside = $5, offer = $6`, f.id, f.who.Host, f.now, serves, string(aside), offer); err != nil {
 		return n, err
 	}
 	all, err := list(ctx, f.tx, f.id, f.who.Host)
@@ -119,6 +157,9 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	case mine || !f.valid():
 		_, err = f.name(ctx)
 	}
+	if err != nil {
+		return n, err
+	}
 	n.Term, n.Head = f.term, f.head
 	n.Milliseconds = Lease.Milliseconds()
 	if n.Prime = f.valid() && f.prime == f.who.Host; n.Prime {
@@ -128,6 +169,7 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 		s.Prime = f.valid() && s.ID == f.prime
 		n.Hosts = append(n.Hosts, s.Host)
 	}
+	n.Leases, err = f.lease(ctx, b, n.Prime && !n.Yield && b.Term == f.term)
 	return n, err
 }
 
@@ -172,13 +214,13 @@ func hosts(ctx context.Context, q querier, account int64, name string, this int6
 }
 
 func list(ctx context.Context, q querier, id, this int64) ([]serving, error) {
-	rows, err := q.Query(ctx, `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.aside, coalesce(p.host = h.host AND p.until > clock_timestamp(), false)
+	rows, err := q.Query(ctx, `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.aside, h.offer, h.serves > clock_timestamp(), coalesce(p.host = h.host AND p.until > clock_timestamp(), false)
 		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory WHERE h.factory = $1 ORDER BY h.host`, id)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (s serving, err error) {
-		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Prime)
+		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Offer, &s.Serves, &s.Prime)
 		s.This = s.ID == this
 		return s, err
 	})

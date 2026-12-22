@@ -44,7 +44,7 @@ const usage = `satelle COMMAND
   join [URL]                        register this factory at the server, which then keeps its ledger
   hand-back                         be prime only when no other host can be, until join is run again
   serve                             do the work, until it is stopped; of the hosts of one factory
-                                    the prime works, and the others stand by
+                                    the prime hands the work out, and every host does some
   status                            what runs, what waits, what needs a person
   log [ID]                          the ledger
   doctor                            check everything, and change nothing

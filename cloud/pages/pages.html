@@ -11,7 +11,7 @@
 {{define "work"}}{{$page := .Page}}{{if .Lines}}<table class="grid-table stack">
 <thead><tr><th scope="col">Item</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Since</th></tr></thead>
 <tbody>
-{{range .Lines}}<tr><td><a href="{{$page.Story .Item}}">{{or .Title .Item}}</a>{{if .Title}} <small>{{.Item}}</small>{{end}}</td><td data-label="Step">{{.Step}}</td><td>{{.What}}{{with .Worker}} <small>on {{.}}</small>{{end}}</td><td data-label="Since">{{template "time" .Since}}</td></tr>
+{{range .Lines}}<tr><td><a href="{{$page.Story .Item}}">{{or .Title .Item}}</a>{{if .Title}} <small>{{.Item}}</small>{{end}}</td><td data-label="Step">{{.Step}}</td><td>{{.What}}{{with .Worker}} <small>on {{$page.On .}}</small>{{end}}</td><td data-label="Since">{{template "time" .Since}}</td></tr>
 {{end}}</tbody></table>{{template "cut" .}}{{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
 
 {{define "overview"}}{{template "top" .}}
@@ -32,9 +32,9 @@
 {{template "work" .Work .Content.Waits "Nothing waits."}}</section>
 <section class="panel"><h2>Hosts</h2>
 {{if .Hosts}}<table class="grid-table stack">
-<thead><tr><th scope="col">Host</th><th scope="col">Role</th><th scope="col">Signed in as</th><th scope="col">Last seen</th></tr></thead>
+<thead><tr><th scope="col">Host</th><th scope="col">Role</th><th scope="col">Signed in as</th><th scope="col">Last seen</th><th scope="col">Does now</th></tr></thead>
 <tbody>
-{{range .Hosts}}<tr><td>{{.Name}}</td><td data-label="Role">{{if .Prime}}prime{{else}}stands by{{end}}{{if .HandedBack}}, handed the role back{{end}}</td><td data-label="Signed in as">{{.Signed}}</td><td data-label="Last seen">{{template "time" .Seen}}</td></tr>
+{{range .Hosts}}<tr><td>{{.Name}}</td><td data-label="Role">{{if .Prime}}prime{{else}}stands by{{end}}{{if .HandedBack}}, handed the role back{{end}}</td><td data-label="Signed in as">{{.Signed}}</td><td data-label="Last seen">{{template "time" .Seen}}</td><td data-label="Does now">{{range $page.Does .}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a> <small>{{.Step}}</small> {{else}}nothing{{end}}</td></tr>
 {{end}}</tbody></table>{{else}}<p class="empty">No host has been seen yet.</p>{{end}}</section>
 {{template "bottom" .}}{{end}}
 

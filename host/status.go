@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -37,6 +38,7 @@ type Line struct {
 	Do     string     `json:",omitempty"`
 	Since  *time.Time `json:",omitempty"`
 	Worker string     `json:",omitempty"`
+	Host   string     `json:",omitempty"`
 }
 
 type Load struct {
@@ -65,6 +67,14 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	source, _ := f.source()
+	var why map[string]string
+	prime := true
+	if joined != nil {
+		f.role.know(joined.Hosts)
+		if f.role.many() {
+			why, prime = waits(joined.Hosts)
+		}
+	}
 	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
 		Runs: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Joined: joined}
 	titles := map[string]string{}
@@ -90,7 +100,32 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				continue
 			}
 		}
-		s.due(a, parked[a.Item], stays[a.Item], f.waits(ctx, a))
+		var room string
+		switch {
+		case !prime:
+			room = "is due, and no host is prime now"
+		case f.role.many():
+			room = cmp.Or(why[a.Item], a.Reason)
+		default:
+			room = f.obstacle(ctx, a)
+		}
+		s.due(a, parked[a.Item], stays[a.Item], room)
+	}
+	for _, lines := range [][]Line{s.Runs, s.Waits} {
+		for i, l := range lines {
+			id, away := f.away(l.Worker)
+			if !away {
+				id = f.role.this()
+			}
+			if id != 0 && l.Worker != "" {
+				lines[i].Host = f.role.name(id)
+			}
+		}
+	}
+	for i, l := range s.Waits {
+		if l.Since != nil && why[l.Item] != "" {
+			s.Waits[i].What += ", and nobody looks for it: " + why[l.Item]
+		}
 	}
 	for _, lines := range [][]Line{s.Runs, s.Waits, s.Person, s.Queues} {
 		for i := range lines {
@@ -100,7 +135,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	return s, nil
 }
 
-func (f *Factory) waits(ctx context.Context, a engine.Action) string {
+func (f *Factory) obstacle(ctx context.Context, a engine.Action) string {
 	if a.Kind == engine.KindAgent || a.Kind == engine.KindCold {
 		who, err := f.author(ctx, a)
 		var waits engine.Waits

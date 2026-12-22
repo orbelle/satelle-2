@@ -576,6 +576,27 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 	}
 }
 
+func TestAC7TheOverviewShowsWhatEachHostDoes(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true}, {ID: 7, Machine: "attic"}, {ID: 9, Machine: "shed"}}
+	w.create("sto_1", engine.Created{Title: "One"})
+	w.must(w.book.Do(w.next("sto_1"), machine, "host 4"))
+	w.create("sto_2", engine.Created{})
+	a := w.next("sto_2")
+	w.must(w.book.Do(a, machine, "host 7"))
+	body := w.get("/f/fac_1/").Body.String()
+	for _, want := range []string{
+		`<td data-label="Does now"><a href="/f/fac_1/stories/sto_1">One</a> <small>` + a.Step + `</small> </td>`,
+		`<td data-label="Does now"><a href="/f/fac_1/stories/sto_2">sto_2</a> <small>` + a.Step + `</small> </td>`,
+		`<td data-label="Does now">nothing</td>`, `<small>on attic (host 7)</small>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("AC7: the page does not show %s:\n%s", want, body)
+		}
+	}
+}
+
 func TestTheOverviewShowsEachHostAC6(t *testing.T) {
 	t.Parallel()
 	seen := time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -81,29 +83,60 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 	if j, _ := f.joined(); j != nil {
 		f.role.set(true, j.others(), 0, time.Time{})
 	}
+	if j, _ := f.joined(); j != nil {
+		f.role.know(j.Hosts)
+	}
 	commands := f.runner(f.command)
+	f.runners = map[engine.Kind]engine.Runner{engine.KindCommand: commands, engine.KindAsk: commands, engine.KindCheck: commands,
+		engine.KindAgent: f.runner(f.perform), engine.KindCold: f.runner(f.cold)}
+	spreads := map[engine.Kind]engine.Runner{}
+	for kind, local := range f.runners {
+		spreads[kind] = spread{f, local}
+	}
 	loop := engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
-		NewID:  func() (string, error) { return f.NewID("tsk") },
-		May:    func() bool { _, may := f.role.may(); return may },
-		Take:   func(a engine.Action) bool { return f.room(ctx, a) == "" },
-		Tell:   tell,
-		Author: func(a engine.Action) (engine.Author, error) { return f.author(ctx, a) },
-		Runners: map[engine.Kind]engine.Runner{engine.KindCommand: commands, engine.KindAsk: commands, engine.KindCheck: commands,
-			engine.KindAgent: f.runner(f.perform), engine.KindCold: f.runner(f.cold)}}
+		NewID: func() (string, error) { return f.NewID("tsk") },
+		May:   func() bool { _, may := f.role.may(); return may },
+		Take: func(a engine.Action) string {
+			who, why := f.assign(ctx, a)
+			f.waits.Store(a.Item, why)
+			return who
+		},
+		Goes: f.goes,
+		Tell: tell,
+		Author: func(a engine.Action) (engine.Author, error) {
+			who, err := f.author(ctx, a)
+			var waits engine.Waits
+			if errors.As(err, &waits) {
+				f.waits.Store(a.Item, waits.Error())
+			}
+			return who, err
+		}, Runners: spreads}
 	tidying, done := context.WithCancel(ctx)
 	var beside sync.WaitGroup
 	beside.Go(func() { f.deliver(tidying, tell) })
-	beside.Go(func() {
-		for {
-			f.tidy(tidying, tell)
-			select {
-			case <-tidying.Done():
-				return
-			case <-time.After(tidied):
+	often := func(every time.Duration, do func()) {
+		beside.Go(func() {
+			for tidying.Err() == nil {
+				do()
+				wait(tidying, every)
+			}
+		})
+	}
+	often(tidied, func() { f.tidy(tidying, tell) })
+	often(looking, func() {
+		if f.role.many() {
+			if err := f.learn(tidying); err != nil && tidying.Err() == nil {
+				tell("what this host can do is not known: " + err.Error())
 			}
 		}
 	})
+	often(every, func() {
+		if _, may := f.role.may(); may && f.role.many() {
+			f.exchange(tidying, tell)
+		}
+	})
 	err = (&shift{f: f, loop: loop, tell: tell}).run(ctx)
+	f.share.stop()
 	done()
 	beside.Wait()
 	f.leave(tell)
@@ -111,35 +144,55 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 }
 
 func (f *Factory) lapse() error {
-	for id := range f.held() {
-		var refused engine.Refusal
-		if err := f.Book.Lapse(id, worker, "serve was stopped before it was finished", satelle); err != nil && !errors.As(err, &refused) {
-			return err
+	for _, who := range []string{worker, f.me()} {
+		var held []string
+		f.Book.View(func(_ engine.Applied, state engine.State) {
+			for _, id := range state.Order {
+				for _, open := range state.Items[id].Open {
+					if open.Worker == who && !slices.Contains(held, id) {
+						held = append(held, id)
+					}
+				}
+			}
+		})
+		for _, id := range held {
+			var refused engine.Refusal
+			if err := f.Book.LapseBut(id, who, "serve was stopped before it was finished", satelle, f.goes); err != nil && !errors.As(err, &refused) {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-func (f *Factory) held() map[string][]engine.Attempt {
-	held := map[string][]engine.Attempt{}
-	f.Book.View(func(_ engine.Applied, state engine.State) {
-		for id, it := range state.Items {
-			for _, open := range it.Open {
-				if open.Worker == worker {
-					held[id] = append(held[id], open)
-				}
-			}
-		}
-	})
-	return held
-}
-
 func (f *Factory) room(ctx context.Context, a engine.Action) string {
+	held := f.held()[f.me()]
+	busy := map[string][]engine.Action{}
+	maps.Copy(busy, held)
+	f.mu.Lock()
+	for id := range f.live {
+		busy[id] = held[id]
+	}
+	f.mu.Unlock()
 	c, err := f.Config(ctx)
 	if err != nil {
 		return err.Error()
 	}
-	held := f.held()
+	if why := f.crowded(ctx, a, busy, "this machine", c.Machine.Items); why != "" {
+		return why
+	}
+	if _, ok := busy[a.Item]; ok {
+		return ""
+	}
+	if p, err := f.place(ctx, a.Item); err == nil {
+		if err := p.holds(ctx, a.Revision.ID); err != nil {
+			return err.Error()
+		}
+	}
+	return c.Machine.Pressure.over()
+}
+
+func (f *Factory) crowded(ctx context.Context, a engine.Action, busy map[string][]engine.Action, who string, items int) string {
 	if a.Agent != "" {
 		source, _ := f.source()
 		agents, err := f.agentsAt(ctx, source)
@@ -147,7 +200,7 @@ func (f *Factory) room(ctx context.Context, a engine.Action) string {
 			return err.Error()
 		}
 		sessions := 0
-		for _, open := range held {
+		for _, open := range busy {
 			for _, o := range open {
 				if o.Agent == a.Agent {
 					sessions++
@@ -158,25 +211,8 @@ func (f *Factory) room(ctx context.Context, a engine.Action) string {
 			return fmt.Sprintf("agent %s has %d of %d sessions open", a.Agent, sessions, most)
 		}
 	}
-	busy := map[string]bool{}
-	for id := range held {
-		busy[id] = true
+	if _, ok := busy[a.Item]; !ok && len(busy) >= items {
+		return fmt.Sprintf("%s works on %d of %d items", who, len(busy), items)
 	}
-	f.mu.Lock()
-	for id := range f.live {
-		busy[id] = true
-	}
-	f.mu.Unlock()
-	if busy[a.Item] {
-		return ""
-	}
-	if len(busy) >= c.Machine.Items {
-		return fmt.Sprintf("this machine works on %d of %d items", len(busy), c.Machine.Items)
-	}
-	if p, err := f.place(ctx, a.Item); err == nil {
-		if err := p.holds(ctx, a.Revision.ID); err != nil {
-			return err.Error()
-		}
-	}
-	return c.Machine.Pressure.over()
+	return ""
 }
