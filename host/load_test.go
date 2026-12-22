@@ -188,7 +188,7 @@ func TestTheLoadIsRenewedAtMostEvery15Seconds(t *testing.T) {
 	start := time.Now()
 	reported := func() *cloud.Load {
 		var o offer
-		if text := w.offer(); text != nil {
+		if text := w.offer(t.Context()); text != nil {
 			must(t, json.Unmarshal(text, &o))
 		}
 		return o.Load

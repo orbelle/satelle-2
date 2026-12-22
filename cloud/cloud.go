@@ -110,6 +110,12 @@ type Host struct {
 
 func (h Host) Worker() string { return fmt.Sprintf("host %d", h.ID) }
 
+func (h Host) Cannot() string {
+	var said struct{ Cannot string }
+	json.Unmarshal(h.Offer, &said)
+	return said.Cannot
+}
+
 type Load struct {
 	At       time.Time `json:"at"`
 	Measures []Measure `json:"measures"`
