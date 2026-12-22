@@ -11,15 +11,15 @@ import (
 )
 
 func TestWhoMayDoWhatFromTheCommandLine(t *testing.T) {
-	acts := []string{"apply", "story new", "move", "adopt", "answer", "start", "serve"}
+	acts := []string{"apply", "story new", "story revise", "move", "adopt", "answer", "start", "serve"}
 	for _, c := range []struct {
 		who  string
 		call Caller
 		may  []string
 	}{
 		{"a person", Caller{engine.Actor{Name: "ann", Kind: ledger.KindPerson}, ""}, acts},
-		{"an orchestrator's agent", Caller{engine.Actor{Name: "claude", Kind: ledger.KindAgent}, ""}, []string{"apply", "story new", "move", "adopt", "start", "serve"}},
-		{"a script of a step", Caller{satelle, ofScript}, []string{"apply", "story new"}},
+		{"an orchestrator's agent", Caller{engine.Actor{Name: "claude", Kind: ledger.KindAgent}, ""}, []string{"apply", "story new", "story revise", "move", "adopt", "start", "serve"}},
+		{"a script of a step", Caller{satelle, ofScript}, []string{"apply", "story new", "story revise"}},
 		{"a script of a gate", Caller{satelle, ofGate}, nil},
 		{"an agent of a step", Caller{engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, ofAgent}, nil},
 	} {

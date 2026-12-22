@@ -18,6 +18,7 @@ const (
 	OpApplied   = "engine.applied"
 	OpCreated   = "engine.created"
 	OpDescribed = "engine.described"
+	OpReworded  = "engine.reworded"
 	OpRevised   = "engine.revised"
 	OpStarted   = "engine.started"
 	OpFinished  = "engine.finished"
@@ -267,6 +268,12 @@ func (f *folder) fold(e ledger.Event) error {
 		return with(e, func(v Created) {
 			it.Category, it.Tags = v.Category, v.Tags
 			it.Stay = ""
+		})
+	case OpReworded:
+		return with(e, func(v Created) {
+			it.Title, it.Text, it.Category, it.Tags = v.Title, v.Text, v.Category, v.Tags
+			it.Results = map[string]Outcome{}
+			it.changed(e.Sequence, at)
 		})
 	case OpRevised:
 		return with(e, func(v Revision) { it.revise(v, e.Sequence, at) })
