@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const module = "github.com/orbelle/satelle/v2/"
@@ -173,6 +174,19 @@ func TestAC4TheProtocolKeepsItsWords(t *testing.T) {
 		slices.Sort(c.keys)
 		if got := slices.Sorted(maps.Keys(said)); !slices.Equal(got, c.keys) {
 			t.Errorf("%T has the keys %q and not %q", c.value, got, c.keys)
+		}
+	}
+}
+
+func TestAC4TheMeansAreThePageAnAIClientOrTheTerminal(t *testing.T) {
+	for _, c := range []struct{ kind, host, want string }{
+		{ledger.KindPerson, cloud.Web, "the page"},
+		{ledger.KindPerson, "nuc", "the terminal"},
+		{ledger.KindAgent, "nuc", "an AI client"},
+		{ledger.KindSatelle, "nuc", "a script"},
+	} {
+		if got := cloud.Means(c.kind, c.host); got != c.want {
+			t.Errorf("%+v gives %q", c, got)
 		}
 	}
 }

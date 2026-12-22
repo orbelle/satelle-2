@@ -20,6 +20,7 @@ const (
 	ctrlC    = 3
 	narrow   = 8
 	headRows = 2
+	below    = 76
 	enter    = "\x1b[?1049h\x1b[?25l\x1b[?7l"
 	leave    = "\x1b[?7h\x1b[?25h\x1b[?1049l"
 )
@@ -184,9 +185,9 @@ func frame(s host.Status, err error, width, height int) []string {
 	for given := true; given; {
 		given = false
 		for i, part := range parts {
-			if left > 0 && fit[i] < len(part.rows) {
+			if fit[i] < len(part.rows) && left > len(part.below(fit[i])) {
+				left -= 1 + len(part.below(fit[i]))
 				fit[i]++
-				left--
 				given = true
 			}
 		}
@@ -200,7 +201,12 @@ func frame(s host.Status, err error, width, height int) []string {
 			title += fmt.Sprintf(", %d shown", fit[i])
 		}
 		rows = append(rows, cut(title, width))
-		rows = append(rows, columns(part.rows[:fit[i]], width)...)
+		for at, line := range columns(part.rows[:fit[i]], width) {
+			rows = append(rows, line)
+			for _, under := range part.below(at) {
+				rows = append(rows, cut("    "+under, width))
+			}
+		}
 	}
 	for len(rows) < height-1 {
 		rows = append(rows, "")

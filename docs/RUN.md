@@ -181,7 +181,7 @@ End. It ends at once. A client that has not asked for 30 days signs in again.
 | Tool | What it reads |
 |---|---|
 | `factories` | the factories that you may see |
-| `overview` | what runs, waits and needs a person in one factory |
+| `overview` | what runs, waits, needs a person and is held in one factory |
 | `stories` | its stories, by the filters of the page Stories |
 | `story` | one story with its text, gates, reasons and ledger |
 | `releases` | its queues, what they carry, and the tasks that took it |

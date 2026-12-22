@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -139,6 +140,15 @@ func (c call) print(s host.Status) {
 	}
 	for _, part := range sections(s) {
 		c.say("\n%s", part.title)
+		if part.under != nil {
+			for i, line := range columns(part.rows, math.MaxInt) {
+				c.say("%s", line)
+				for _, under := range part.under[i] {
+					c.say("    %s", plain(under))
+				}
+			}
+			continue
+		}
 		var rows [][]string
 		for i, cells := range part.rows {
 			rows = append(rows, append(cells, part.does[i]))
@@ -260,9 +270,57 @@ type section struct {
 	title string
 	rows  [][]string
 	does  []string
+	under [][]string
+}
+
+func (s section) below(i int) []string {
+	if i < len(s.under) {
+		return s.under[i]
+	}
+	return nil
+}
+
+func holds(held []engine.Held) section {
+	s := section{title: "held"}
+	for _, h := range held {
+		s.rows = append(s.rows, []string{h.ID, h.Title, h.Step, "", time.Since(h.Raised.At).Round(time.Second).String() + " ago"})
+		s.does = append(s.does, "")
+		under := []string{fmt.Sprintf("raised by %s through %s; %s", h.Raised.By, cloud.Means(h.Raised.Kind, h.Raised.Host), h.Awaits)}
+		if h.Said != "" {
+			under = append(under, h.Said)
+		}
+		if h.Declined != "" {
+			under = append(under, "its last move was declined: "+h.Declined)
+		}
+		s.under = append(s.under, append(under, moves(h)...))
+	}
+	return s
+}
+
+func moves(h engine.Held) (lines []string) {
+	var steps string
+	line := func(steps string) string { return "move " + h.ID + " " + steps + " REASON" }
+	for _, to := range h.To {
+		switch more := steps + "|" + to; {
+		case steps == "":
+			steps = to
+		case cells(line(more)) > below:
+			lines = append(lines, line(steps))
+			steps = to
+		default:
+			steps = more
+		}
+	}
+	if steps != "" {
+		lines = append(lines, line(steps))
+	}
+	return lines
 }
 
 func sections(s host.Status) (parts []section) {
+	if len(s.Held) != 0 {
+		parts = append(parts, holds(s.Held))
+	}
 	for _, part := range []struct {
 		title string
 		lines []host.Line

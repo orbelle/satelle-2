@@ -64,7 +64,7 @@ func TestThreeHostsShareSixStoriesAndOneIsKilledInTheMiddleOfAStepAC8(t *testing
 	for n := range 6 {
 		file := filepath.Join(first.home, "story.toml")
 		writeFile(t, file, fmt.Sprintf("title = \"story %d\"\ntext = \"a text\"\nrepository = \"trial\"\n", n))
-		ids = append(ids, first.ok("story", "new", file))
+		ids = append(ids, first.raise(file))
 	}
 	var runs []host.Line
 	first.until("each host is in the middle of a step", func() bool {
