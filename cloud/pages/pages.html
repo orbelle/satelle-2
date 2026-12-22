@@ -168,7 +168,7 @@
 <thead><tr><th scope="col">Event</th><th scope="col">When</th><th scope="col">By</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Reason</th></tr></thead>
 <tbody>
 {{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="?page={{$content.Number}}#e{{.Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="?event={{.Sequence}}#e{{.Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{.Station}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}</td></tr>
-{{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Host</dt><dd>{{.}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
+{{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Machine</dt><dd>{{.}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
 {{end}}{{end}}</tbody></table>
 {{template "cut" .}}</section>{{end}}
 {{template "bottom" .}}{{end}}

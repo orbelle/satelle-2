@@ -18,6 +18,8 @@ const home = "/f/fac_1/"
 
 var aRow = regexp.MustCompile(`(?s)<tr class="row" id="([^"]+)">.*?</tr>(?:\s*<tr class="detail">.*?</tr>)?`)
 
+var record = regexp.MustCompile(`(?s)<pre class="text">.*?</pre>`)
+
 func rowsOf(body string) map[string]string {
 	rows := map[string]string{}
 	for _, m := range aRow.FindAllStringSubmatch(body, -1) {
@@ -265,8 +267,20 @@ func TestThePageSaysMachineAndFallbackAC5(t *testing.T) {
 	for key := range rowsOf(w.page(home)) {
 		paths = append(paths, home+"?open="+key)
 	}
+	opened := 0
+	for _, e := range w.source.events["fac_1"] {
+		if e.Subject == "sto_6" {
+			opened++
+			path := fmt.Sprintf("%s/sto_6?event=%d", listed, e.Sequence)
+			paths = append(paths, path)
+			w.shows(path, "Machine desk Hash")
+		}
+	}
+	if opened < 2 {
+		t.Errorf("AC5: sto_6 has %d events to open", opened)
+	}
 	for _, path := range paths {
-		text := words(w.page(path))
+		text := words(record.ReplaceAllString(w.page(path), ""))
 		if m := regexp.MustCompile(`(?i)\bhosts?\b|stands? (in|by)\b`).FindString(text); m != "" {
 			t.Errorf("AC5: %s says %q: %s", path, m, text)
 		}
