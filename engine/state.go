@@ -56,6 +56,8 @@ type Actor struct {
 	Name  string
 	Kind  string
 	Roles []string `json:",omitempty"`
+	Place string   `json:"-"`
+	Act   string   `json:"-"`
 }
 
 func (a Actor) is(name string) bool { return a.Name == name || slices.Contains(a.Roles, name) }
@@ -118,6 +120,7 @@ type Item struct {
 	Entered   time.Time
 	Began     time.Time
 	Since     time.Time
+	Requested time.Time
 	Last      Action
 
 	Tries    map[string]int
@@ -241,10 +244,11 @@ type folder struct {
 	applied Applied
 	state   State
 	head    ledger.Event
+	acts    map[string]bool
 }
 
 func newFolder() *folder {
-	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}}}
+	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}}, acts: map[string]bool{}}
 }
 
 func (f *folder) follow(e ledger.Event) error {
@@ -261,6 +265,9 @@ func (f *folder) follow(e ledger.Event) error {
 		if err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
+	}
+	if e.Session != "" {
+		f.acts[e.Session] = true
 	}
 	f.head = e
 	return nil
@@ -351,7 +358,7 @@ func (f *folder) fold(e ledger.Event) error {
 			it.judged(at)
 			it.Results[k] = Outcome{Verdict: Skipped, Rule: v.Rule, Revision: it.Revision, Version: it.Version, Seq: v.seq}
 		case OpRequested:
-			it.Request = &v
+			it.Request, it.Requested = &v, at
 		case OpDeclined:
 			it.Request = nil
 		case OpMoved:
@@ -414,6 +421,13 @@ func (it *Item) judged(at time.Time) {
 	if it.Request == nil {
 		it.Since = at
 	}
+}
+
+func (it *Item) waited() time.Time {
+	if it.Request != nil {
+		return it.Requested
+	}
+	return it.Since
 }
 
 func (it *Item) resume(at time.Time) {

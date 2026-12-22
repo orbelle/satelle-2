@@ -161,6 +161,15 @@ func head(s host.Status) []string {
 		newer = fmt.Sprintf("a newer commit %.12s waits: satelle apply", s.Newer)
 	}
 	lines := []string{fmt.Sprintf("%s: %s, at most %d items at once, applied %.12s", s.Name, serve, s.Items, s.Applied), s.Version, newer}
+	switch {
+	case s.Machine != nil:
+		lines = append(lines, "load: "+s.Machine.Takes(), s.Machine.Measured())
+	case s.Serving:
+		lines = append(lines, "load: not measured yet")
+	}
+	if s.Change != nil {
+		lines = append(lines, changes(s))
+	}
 	if s.Intake != nil {
 		lines = append(lines, s.Intake.String())
 	}
@@ -178,6 +187,27 @@ func head(s host.Status) []string {
 	}
 	return append(lines, fmt.Sprintf("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent),
 		"this machine: "+role, "page "+j.Page)
+}
+
+func changes(s host.Status) string {
+	line := fmt.Sprintf("serve starts nothing new since %s, and goes on as %s", s.Change.Since.Local().Format(time.TimeOnly), s.Change.Next)
+	if s.Change.Until != nil {
+		line += fmt.Sprintf(" at %s, or before that", s.Change.Until.Local().Format(time.TimeOnly))
+	}
+	of := s.Runs
+	if j := s.Joined; j != nil {
+		if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.This && !h.Prime }); i >= 0 {
+			of = slices.DeleteFunc(slices.Clone(of), func(l host.Line) bool { return l.Host != j.Hosts[i].Name() })
+		}
+	}
+	var runs []string
+	for _, l := range stories(of) {
+		runs = append(runs, fmt.Sprintf("%s at %s, %s", l.Item, l.Step, l.What))
+	}
+	if len(runs) == 0 {
+		runs = []string{"what it started"}
+	}
+	return line + " when this has ended: " + strings.Join(runs, "; ")
 }
 
 func roleOf(h cloud.Host) string {
@@ -201,7 +231,7 @@ func sections(s host.Status) (parts []section) {
 	for _, part := range []struct {
 		title string
 		lines []host.Line
-	}{{"runs", stories(s.Runs)}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person}} {
+	}{{"runs", stories(s.Runs)}, {"waits for a place", s.Places}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person}} {
 		if len(part.lines) == 0 {
 			continue
 		}
@@ -258,7 +288,11 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 		if len(does) != 0 {
 			work = "does " + strings.Join(does, ", ")
 		}
-		rows = append(rows, []string{h.Name(), roleOf(h), "signed in as a " + h.Signed, "seen " + h.Seen.Local().Format("2006-01-02 15:04:05"), work, this})
+		load := ""
+		if l := h.Load(); l != nil && !h.This {
+			load = l.Takes()
+		}
+		rows = append(rows, []string{h.Name(), roleOf(h), "signed in as a " + h.Signed, "seen " + h.Seen.Local().Format("2006-01-02 15:04:05"), work, this, load})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {

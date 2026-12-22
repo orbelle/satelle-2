@@ -24,7 +24,7 @@ func TestAC1TheOldProgramAndItsPackagesAreGone(t *testing.T) {
 
 var (
 	programs = []string{"cmd/satelle", "cmd/satelle-server", "cmd/satelle-hub", "cmd/satelle-site"}
-	tools    = []string{"cmd/dist", "cmd/testregistry", "cmd/validate-release", "cmd/with-postgres"}
+	tools    = []string{"cmd/dist", "cmd/validate-release", "cmd/with-postgres"}
 )
 
 func unneeded(listed string) (found []string) {
@@ -108,7 +108,7 @@ func TestAC3EveryModuleThatGoModRequiresIsUsed(t *testing.T) {
 var (
 	repoPath = regexp.MustCompile(`(?:^|[^\w./<-])(?:\./)?((?:cmd|scripts|integration|internal|site|web|docs|cloud|engine|host|ledger|` +
 		`acceptance|blobstore|factory|frame|help|hub|intake|kernel|observe|policy|pool|server|driver|gate|judge|hook|tui|migrate|agentcheck|replica|worktree|gitx)/[\w./-]*\w)`)
-	oldCommand = regexp.MustCompile(`\bsatelle(?:-2)? (?:-dir|abandon|attach|candidate|commit|factory|hub|install --harness|member|migrate|migrate-1x|open|park|policy|principal|pull|resume|service|sync|tui|unpark|update|validate|whoami)\b`)
+	oldCommand = regexp.MustCompile(`\bsatelle(?:-2)? (?:-dir|abandon|attach|candidate|commit|factory|hub|install --harness|member|migrate|migrate-1x|open|park|policy|principal|pull|resume|service|sync|tui|unpark|validate|whoami)\b`)
 )
 
 func namesWhatIsGone(root, text string) []string {
@@ -164,10 +164,10 @@ func TestAC4TheCheckFindsWhatIsGoneAndSparesWhatIsThere(t *testing.T) {
 	}
 }
 
-func TestAC3NoFileNamesTheProgramByItsFormerName(t *testing.T) {
+func TestNoFileCarriesANameThatIsGone(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
-	former := "satelle-" + "next"
+	gone := []string{"satelle-" + "next", "test" + "registry"}
 	files, err := toolchainCommand("git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
 	if err != nil {
 		t.Fatal(err)
@@ -180,25 +180,10 @@ func TestAC3NoFileNamesTheProgramByItsFormerName(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(name, former) || strings.Contains(string(data), former) {
-			t.Errorf("AC3: %s names %s", name, former)
+		for _, former := range gone {
+			if strings.Contains(name, former) || strings.Contains(string(data), former) {
+				t.Errorf("%s names %s, which is gone", name, former)
+			}
 		}
-	}
-}
-
-func TestAC4TheRegistryListsExactlyTheTestsThereAre(t *testing.T) {
-	t.Parallel()
-	root := repoRoot(t)
-	src := filepath.Join(t.TempDir(), "src")
-	if err := copyRepoTree(root, src); err != nil {
-		t.Fatal(err)
-	}
-	generate := toolchainCommand("go", "run", "./cmd/testregistry", "-root", src)
-	generate.Dir = root
-	if out, err := generate.CombinedOutput(); err != nil {
-		t.Fatalf("AC4: testregistry: %v\n%s", err, out)
-	}
-	if mustRead(t, filepath.Join(src, "testregistry.tsv")) != mustRead(t, filepath.Join(root, "testregistry.tsv")) {
-		t.Error("AC4: testregistry.tsv does not list exactly the tests there are: run go run ./cmd/testregistry")
 	}
 }

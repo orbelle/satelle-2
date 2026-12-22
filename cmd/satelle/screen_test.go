@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -68,9 +69,10 @@ func TestScreenHasOneLineForEachActiveStoryThenWhatWaitsTheQueuesAndThePersonAC2
 		{Item: "sto_a", Title: "Part one", Step: "validate", What: "gate review", Since: ago(time.Hour)},
 		{Item: "sto_b", Title: "Part two", Step: "code", What: "the work of the step", Since: ago(time.Minute)},
 	}
+	s.Places = []host.Line{{Item: "sto_c", Title: "Part three", Step: "code", What: "all places are taken"}}
 	got := strings.Join(frame(s, nil, 80, 24), "\n")
 	want := `(?s)runs 2\n +sto_a +Part one +validate +gate tests, gate review +for 1h0m\d+s\n +sto_b +Part two +code +the work of the step +for 1m\d+s\n` +
-		`.*waits 1\n +sto_00000000 +wait +code +this machine .*queues 1\n +queue0 +waits for more\n.*needs a person 1\n +sto_00000000 +ask +agree +gate owner asks owner +for 1m`
+		`.*waits for a place 1\n +sto_c +Part three +code +all places are taken\n.*waits 1\n +sto_00000000 +wait +code +this machine .*queues 1\n +queue0 +waits for more\n.*needs a person 1\n +sto_00000000 +ask +agree +gate owner asks owner +for 1m`
 	if !regexp.MustCompile(want).MatchString(got) {
 		t.Errorf("the screen is\n%s", got)
 	}
@@ -103,7 +105,7 @@ func TestScreenFits80By24AndCountsWhatDoesNotFitAC3(t *testing.T) {
 				t.Errorf("%s: %d rows of %d stand under %q", name, n, len(part.rows), at[0])
 			}
 		}
-		if name == "many" && (shown != 12 || !regexp.MustCompile(`(?m)^  sto_00000000  run .*…  validate  .*  for 100h0m\d+s$`).MatchString(text)) {
+		if name == "many" && (shown != 11 || !regexp.MustCompile(`(?m)^  sto_00000000  run .*…  validate  .*  for 100h0m\d+s$`).MatchString(text)) {
 			t.Errorf("%d rows are shown, or a cell that must stay whole is cut:\n%s", shown, text)
 		}
 	}
@@ -154,5 +156,47 @@ func TestStatusAndTheScreenSayWhichHostDoesWhatAC7(t *testing.T) {
 		if !regexp.MustCompile(want).MatchString(said) {
 			t.Errorf("status does not say %q:\n%s", want, said)
 		}
+	}
+}
+
+func TestStatusAndTheScreenShowTheLoadAndWhy(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Serves: true, Offer: json.RawMessage(`{"load":{"number":1,"most":4,"why":"free memory is 5%"}}`)})
+	said := func(name string, want ...string) {
+		t.Helper()
+		var out bytes.Buffer
+		call{out: &out}.print(s)
+		for where, text := range map[string]string{"status": out.String(), "the screen": strings.Join(frame(s, nil, 200, 24), "\n")} {
+			for _, w := range want {
+				if !strings.Contains(text, w) {
+					t.Errorf("%s: %s does not say %q:\n%s", name, where, w, text)
+				}
+			}
+		}
+		if want := "takes 1 of 4 items at once: free memory is 5%"; !strings.Contains(out.String(), want) {
+			t.Errorf("status does not say %q of the other host:\n%s", want, out.String())
+		}
+	}
+	said("before the first measurement", "load: not measured yet")
+	s.Machine = &cloud.Load{Number: 3, Most: 4, Why: "cpu use is 93% and the most is 80%", Measures: []cloud.Measure{{Name: "cpu use", Value: 93}, {Name: "io pressure", Fault: "gone"}}}
+	said("measured", "load: takes 3 of 4 items at once: cpu use is 93% and the most is 80%", "cpu use 93%, io pressure cannot be read")
+}
+
+func TestAC4AHostThatStandsByWaitsOnlyForItsOwnWorkToChangeItsProgram(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Change = &host.Change{Next: "satelle 2.9.2", Since: time.Now()}
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nuc", Prime: true}, {ID: 2, Machine: "mac", This: true}}
+	s.Runs = []host.Line{
+		{Item: "sto_a", Step: "code", What: "work", Host: "nuc (host 1)"},
+		{Item: "sto_b", Step: "code", What: "work", Host: "mac (host 2)"},
+	}
+	if said := changes(s); strings.Contains(said, "sto_a") || !strings.Contains(said, "sto_b at code") {
+		t.Errorf("a host that stands by waits for %q", said)
+	}
+	s.Joined.Hosts[0].Prime, s.Joined.Hosts[1].Prime = false, true
+	if said := changes(s); !strings.Contains(said, "sto_a") || !strings.Contains(said, "sto_b") {
+		t.Errorf("the prime waits for %q", said)
 	}
 }

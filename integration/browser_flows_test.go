@@ -12,6 +12,7 @@ import (
 )
 
 var browserFlowTests = map[string][]string{
+	"acts_test.go":  {"TestAPersonRunsAStoryAndAReleaseFromThePagesAC8"},
 	"cloud_test.go": {"TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger"},
 }
 

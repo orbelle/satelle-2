@@ -147,7 +147,8 @@ type Loop struct {
 	NewID     func() (string, error)
 	Every     time.Duration
 	May       func() bool
-	Take      func(Action) string
+	Ends      func() bool
+	Take      func(Action) (worker string, full []string)
 	Goes      func(Action) bool
 	Tell      func(string)
 	Author    func(Action) (Author, error)
@@ -171,6 +172,9 @@ func (l *Loop) Run(ctx context.Context) error {
 	for {
 		if err := l.Settle(ctx); err != nil {
 			return err
+		}
+		if l.ends() {
+			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -263,6 +267,8 @@ func (l *Loop) live(want func(*Item) bool) (ids []string) {
 
 func (l *Loop) may() bool { return l.May == nil || l.May() }
 
+func (l *Loop) ends() bool { return l.Ends != nil && l.Ends() }
+
 func (s *session) observe(ctx context.Context) error {
 	if !s.may() {
 		return nil
@@ -305,12 +311,18 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	changed := false
-	blocked := map[string]bool{}
+	ends := s.ends()
+	var works []Action
 	for _, a := range due {
 		switch {
 		case a.Kind == KindWait || a.Kind == KindOffer || a.Kind == KindEarly:
 			continue
+		case a.Works():
+			works = append(works, a)
+			continue
 		case !s.may():
+			continue
+		case ends && (a.begins() || a.Kind == KindTask || a.Kind == KindCheck):
 			continue
 		case a.Kind == KindCheck:
 			if _, busy := s.running[a.id()]; !busy && !s.checked[a.id()] && !s.early(a) {
@@ -322,6 +334,32 @@ func (s *session) round(ctx context.Context) (bool, error) {
 			if a.Item, err = s.NewID(); err != nil {
 				return changed, err
 			}
+		}
+		began, err := s.begin(ctx, a, s.Worker, Author{Agent: a.Agent})
+		if err != nil {
+			return changed, err
+		}
+		changed = changed || began
+	}
+	if !changed && !ends {
+		if changed, err = s.places(ctx, works); err != nil {
+			return changed, err
+		}
+	}
+	for _, r := range s.running {
+		if !s.current(r.action) {
+			r.cancel()
+		}
+	}
+	return changed, nil
+}
+
+func (s *session) places(ctx context.Context, works []Action) (changed bool, err error) {
+	blocked := map[string]bool{}
+	var behind []string
+	for _, a := range works {
+		if !s.may() {
+			continue
 		}
 		author := Author{Agent: a.Agent}
 		if (a.Kind == KindAgent || a.Kind == KindCold) && s.Author != nil {
@@ -346,31 +384,22 @@ func (s *session) round(ctx context.Context) (bool, error) {
 				continue
 			}
 		}
-		taken := a
-		taken.Agent = cmp.Or(author.Agent, a.Agent)
 		worker := s.Worker
-		if a.begins() && a.Kind != KindPerson && s.Take != nil {
-			if worker = s.Take(taken); worker == "" {
+		if s.Take != nil {
+			taken := a
+			taken.Agent = cmp.Or(author.Agent, a.Agent)
+			who, full := s.Take(taken)
+			behind = append(behind, full...)
+			if who == "" || slices.Contains(behind, who) && !s.holds(a.Item, who) {
 				continue
 			}
+			worker = who
 		}
-		if err := s.Book.begin(a, s.By, worker, author); err != nil {
-			if err := s.told(err); err != nil {
-				return changed, err
-			}
-			continue
+		began, err := s.begin(ctx, a, worker, author)
+		if err != nil {
+			return changed, err
 		}
-		changed = true
-		a.Session = author.Session
-		a.Family = author.Family
-		a.Agent = taken.Agent
-		if a.begins() && a.Kind != KindPerson {
-			a.Worker = worker
-			for _, begun := range s.Book.Begun(func(b Action) bool { return b.id() == a.id() }) {
-				a.seq = begun.seq
-			}
-			s.start(ctx, a)
-		}
+		changed = changed || began
 	}
 	for _, id := range s.live(func(it *Item) bool { return len(it.Waiting) != 0 && !blocked[it.ID] }) {
 		if !s.may() {
@@ -381,12 +410,28 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		}
 		changed = true
 	}
-	for _, r := range s.running {
-		if !s.current(r.action) {
-			r.cancel()
-		}
-	}
 	return changed, nil
+}
+
+func (s *session) holds(id, worker string) bool {
+	return len(s.live(func(it *Item) bool { return it.ID == id && it.held(worker) })) != 0
+}
+
+func (s *session) begin(ctx context.Context, a Action, worker string, author Author) (bool, error) {
+	if err := s.Book.begin(a, s.By, worker, author); err != nil {
+		return false, s.told(err)
+	}
+	a.Session = author.Session
+	a.Family = author.Family
+	a.Agent = cmp.Or(author.Agent, a.Agent)
+	if a.Works() {
+		a.Worker = worker
+		for _, begun := range s.Book.Begun(func(b Action) bool { return b.id() == a.id() }) {
+			a.seq = begun.seq
+		}
+		s.start(ctx, a)
+	}
+	return true, nil
 }
 
 func (s *session) early(a Action) bool {

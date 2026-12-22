@@ -84,7 +84,7 @@ func (m *member) serve() {
 	ctx, cancel := context.WithCancel(context.Background())
 	var all sync.WaitGroup
 	all.Go(func() {
-		if err := m.Serve(ctx, func(s string) { m.said.Write([]byte(s + "\n")) }); err != nil {
+		if err := m.Serve(ctx, "satelle test", func(s string) { m.said.Write([]byte(s + "\n")) }); err != nil {
 			m.t.Errorf("serve: %v", err)
 		}
 	})
@@ -371,12 +371,19 @@ func TestWorkWhoseCommitsAreOnAnotherHostWaitsUntilTheyAreFetched(t *testing.T) 
 	holds(t, err, "which this host does not hold")
 	due, err := c.Book.Due()
 	must(t, err)
-	if why := c.room(t.Context(), due[0]); !strings.Contains(why, "fetch it from the host") {
-		t.Errorf("the work starts without its commits: %q", why)
+	for _, others := range []int{0, 1} {
+		c.count("sto_2", others)
+		c.count("sto_3", others)
+		if why, full := c.room(t.Context(), due[0]); full || !strings.Contains(why, "fetch it from the host") {
+			t.Errorf("the work does not wait for its commits: %q, %t", why, full)
+		}
+		c.count("sto_2", -others)
+		c.count("sto_3", -others)
 	}
 	git(t, c.child, "fetch", "--quiet", w.child, "satelle/sto_1")
-	if r, err := c.Revision(t.Context(), "sto_1"); err != nil || r.ID != w.revision("sto_1").ID || c.room(t.Context(), due[0]) != "" {
-		t.Errorf("the work does not go on from its commits: %+v %v", r, err)
+	why, _ := c.room(t.Context(), due[0])
+	if r, err := c.Revision(t.Context(), "sto_1"); err != nil || r.ID != w.revision("sto_1").ID || why != "" {
+		t.Errorf("the work does not go on from its commits: %+v %v %q", r, err, why)
 	}
 }
 
@@ -485,5 +492,27 @@ func TestAC1WhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime(t *testing.
 	must(t, late.follow(t.Context(), at, j, cloud.Head{Sequence: last.Sequence, Hash: last.Hash}, true, func() bool { return false }))
 	if _, err := late.item("sto_2"); err != nil {
 		t.Errorf("the book does not follow the ledger that is there: %v", err)
+	}
+}
+
+func TestTheLoadReachesTheHubOutsideTheLedger(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	w.apply()
+	m := s.member(w, false)
+	_, err := m.Join(t.Context(), m.server)
+	must(t, err)
+	m.serve()
+	m.until("the hub has the load", func() bool {
+		hosts, err := m.askHosts(t.Context(), m.server, "trial")
+		must(t, err)
+		l := hosts[0].Load()
+		return l != nil && l.Number == 2 && l.Most == 2 && l.Why == "machine.load is not set" && len(l.Measures) == 5 && l.Measures[0].Name == cpuUse
+	})
+	for _, e := range m.events0() {
+		if strings.Contains(e.Evidence, cpuUse) || strings.Contains(e.Evidence, "machine.load") {
+			t.Errorf("the ledger holds the load: %+v", e)
+		}
 	}
 }

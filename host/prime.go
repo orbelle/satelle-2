@@ -90,11 +90,14 @@ type shift struct {
 	next time.Time
 	stop context.CancelFunc
 	done chan error
+	*change
 }
 
 func (s *shift) run(ctx context.Context) error {
-	s.ctx = ctx
 	for {
+		if err := s.step(ctx); err != nil {
+			return err
+		}
 		if s.f.share.hurry.Swap(false) || !time.Now().Before(s.next) {
 			s.turn(ctx)
 		}
@@ -106,10 +109,19 @@ func (s *shift) run(ctx context.Context) error {
 			return nil
 		case err := <-s.done:
 			s.done = nil
-			if ctx.Err() == nil {
+			if ctx.Err() != nil {
+				return s.f.lapse()
+			}
+			if err != nil {
 				return err
 			}
-			return s.f.lapse()
+			if s.Change != nil && s.replaced(ctx) {
+				return s.goesOn()
+			}
+			if ctx.Err() == nil {
+				s.takeBack()
+				s.begin(ctx)
+			}
 		case <-time.After(every):
 		}
 	}
@@ -161,7 +173,7 @@ func (s *shift) take(ctx context.Context) error {
 	if s.done == nil {
 		lacks = f.reach(ctx)
 	}
-	b := cloud.Beat{Leaves: lacks != nil, Offer: f.offer()}
+	b := cloud.Beat{Leaves: lacks != nil, Offer: f.offer(), Acts: true}
 	if s.done != nil {
 		if b.Term, _ = f.role.may(); b.Term != 0 {
 			if err := f.endLeases(); err != nil {
@@ -232,7 +244,7 @@ func (s *shift) take(ctx context.Context) error {
 		s.tell(fmt.Sprintf("this host is prime under number %d", n.Term))
 		s.begin(ctx)
 		f.take(s.ctx, n.Leases)
-		return f.record(n.Hosts)
+		return errors.Join(f.obey(n.Acts), f.record(n.Hosts))
 	}
 	s.halt()
 	who := "no host is prime now"
@@ -445,7 +457,7 @@ func (f *Factory) record(hosts []cloud.Host) error {
 				continue
 			}
 			why := fmt.Sprintf("%d events of %s never reached the hub before another host was prime, and they are kept there in %s", a.Events, h.Name(), a.File)
-			if err := f.Book.Note(OpAside, setAside{h.Name(), a.File, a.Events, why}, satelle); err != nil {
+			if err := f.Book.Note(OpAside, "", setAside{h.Name(), a.File, a.Events, why}, satelle); err != nil {
 				return err
 			}
 		}
