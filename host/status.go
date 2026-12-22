@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -27,6 +28,7 @@ type Status struct {
 	Person  []Line
 	Queues  []Line
 	Load    []Load
+	Machine *cloud.Load    `json:",omitempty"`
 	Intake  *engine.Intake `json:",omitempty"`
 	Joined  *Joined        `json:",omitempty"`
 	Service *Service       `json:",omitempty"`
@@ -79,7 +81,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
-		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Joined: joined}
+		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Machine: f.loaded(), Joined: joined}
 	if now, err := f.served(); serving && err == nil {
 		s.Change = now.Change
 	}

@@ -27,6 +27,8 @@ pre.text { margin: var(--space-3) 0 0; font-size: var(--text-meta); }
 .filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); margin: 0 0 var(--space-3); }
 .filters label { display: flex; flex-direction: column; min-width: 0; color: var(--muted); }
 .filters input { margin: 0; max-width: 100%; box-sizing: border-box; }
+.filters select { margin: 0; max-width: 100%; box-sizing: border-box; font: inherit; height: var(--control-height); min-width: 9rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); }
+.filters .why { flex: 1 1 16rem; }
 
 .tabs { display: flex; flex-wrap: wrap; gap: var(--space-4); margin: 0 0 var(--space-3); }
 .tabs a { padding: var(--space-1) 0; border-bottom: 2px solid transparent; color: var(--muted); }

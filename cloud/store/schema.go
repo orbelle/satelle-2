@@ -151,6 +151,25 @@ CREATE TABLE cloud.leases (
 	UNIQUE (factory, event, turn)
 );
 CREATE INDEX ON cloud.leases (host);
+`}, {Lowest: 2, Rights: append([]string{"acts SELECT", "acts.event UPDATE", "acts.handed UPDATE",
+	"credentials.factory SELECT", "credentials.id SELECT", "credentials.machine SELECT", "credentials.signed SELECT",
+	"hosts INSERT", "hosts SELECT", "hosts UPDATE", "leases DELETE", "leases INSERT", "leases SELECT", "leases UPDATE",
+	"primes INSERT", "primes SELECT", "primes UPDATE"}, firstRights...), Tables: `
+CREATE TABLE cloud.acts (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	id text NOT NULL,
+	account bigint NOT NULL REFERENCES cloud.accounts,
+	principal text NOT NULL,
+	subject text NOT NULL,
+	made timestamptz NOT NULL DEFAULT clock_timestamp(),
+	act jsonb NOT NULL,
+	handed boolean NOT NULL DEFAULT false,
+	back timestamptz,
+	event bigint,
+	PRIMARY KEY (factory, id)
+);
+CREATE INDEX ON cloud.acts (factory) WHERE event IS NULL;
+CREATE INDEX ON cloud.acts (factory, subject, made);
 `}}
 
 type plain string

@@ -85,14 +85,26 @@ func overview(k *kept, r *http.Request) (string, any, bool) {
 type asks struct {
 	listing
 	Carried part
+	names   []string
 }
 
 func needs(k *kept, r *http.Request) (string, any, bool) {
 	q := r.URL.Query()
 	a := asks{listing: portion(k.status.Person, q, "page")}
 	a.Lines, a.Carried = carried(a.Lines, q)
-	return "Needs You", a, true
+	return "Needs You", a.on(k.status.Early), true
 }
+
+func (a asks) on(early []line) asks {
+	for _, l := range slices.Concat(a.Lines, early) {
+		a.names = append(a.names, cmp.Or(l.Item, l.Queue))
+	}
+	return a
+}
+
+func (a asks) about() []string { return a.names }
+
+func (t told) about() []string { return []string{t.Item.ID} }
 
 type told struct {
 	Item   *engine.Item

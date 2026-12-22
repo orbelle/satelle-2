@@ -30,8 +30,8 @@ func (f *Factory) Apply(ctx context.Context, by engine.Actor) (Applying, error) 
 	if err != nil {
 		return a, err
 	}
-	if source, _ := f.source(); source == commit {
-		a.Already = true
+	f.Book.View(func(applied engine.Applied, _ engine.State) { a.Already = applied.Current == set.Version() })
+	if a.Already {
 		return a, nil
 	}
 	if err := f.stranded(ctx, commit); err != nil {
@@ -138,6 +138,7 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	if err != nil {
 		return nil, nil, errors.New(strings.ReplaceAll(err.Error(), dir, folder))
 	}
+	set.People = c.People
 	notes, err := engine.Check(set)
 	if err != nil {
 		return nil, notes, err
