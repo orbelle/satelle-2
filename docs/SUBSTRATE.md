@@ -33,7 +33,7 @@ chooses.
 | `machine.follow_prime` | With `true`, a machine that is not prime installs the release that the prime runs, when that one is newer, and goes on as it. Without it nothing is installed by itself. A program from before this key cannot read it: see "Take a new release" in RUN.md. |
 | `repositories.NAME.path` | Where the repository is, from the root of the factory. |
 | `repositories.NAME.branch` | The branch its stories start from. |
-| `repositories.NAME.url` | The git address that a machine started with `satelle worker` clones it from when `path` is not there. It holds no sign-in. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `repositories.NAME.url` | The git address that a machine started with `satelle worker --start` clones it from when `path` is not there. It holds no sign-in. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |
 | `people.NAME` | The roles of the person with that name: the user name on the machine, or the name of the sign-in on the web. A person who is not named here only looks on the web. |
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
@@ -73,11 +73,11 @@ up = "3m"
 | `agents.NAME.again` | How long after a limit for which the program names no time the agent is asked again. Without it, as long as `limit`. |
 | `agents.NAME.check` | How long after its last check `serve` asks the agent a short question again. A session that did its work counts as a check. Without it the agent is asked again 6 hours after a result, and 15 minutes after a failure. Each agent is also asked when `serve` starts. An agent at its limit is not asked before the limit ends. A result counts as current for twice the time to the next question and one `limit`; after that the agent is shown as not checked lately. |
 | `agents.NAME.at_once` | How many of its sessions run at once. Without it there is no limit but the machine's. |
-| `agents.NAME.sign_in` | The variables the program signs in with, which are kept in its environment. On a machine started with `satelle worker` the program gets no other variable that looks like a secret, and none that only another agent names. |
+| `agents.NAME.sign_in` | The variables the program signs in with, which are kept in its environment. On a machine started with `satelle worker --start` the program gets no other variable that looks like a secret, and none that only another agent names. |
 
 ## tools.toml
 
-A machine started with `satelle worker` installs these programs, the agent programs among them, before it takes work,
+A machine started with `satelle worker --start` installs these programs, the agent programs among them, before it takes work,
 and finds them first on its PATH. On other machines the owner installs them. A list that is applied later comes with the next start.
 A script, or an agent that may run scripts, is not given to a machine that could not install one of them. For a tool with the name of an
 agent program that `agents.toml` uses, only the work of those agents is kept away.

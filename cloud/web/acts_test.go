@@ -109,7 +109,7 @@ func TestAC6AnActNeedsThePagesFormAndThePersonsSignIn(t *testing.T) {
 	form, _ := page.Form(action)
 	other := c.SignIn(c.server, cloudtest.Ann)
 	stolen := other.Open(c.server + "/f/north/").Field("form")
-	m := maker{t, c.server, c.browser, c.factory.at}
+	m := maker{t: t, server: c.server, browser: c.browser, at: c.factory.at}
 	private, _ := m.key("ci", "north")
 	keyed := m.signIn(private).Token
 	refused := func(path string, held int) {

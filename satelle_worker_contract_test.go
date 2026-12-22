@@ -22,7 +22,7 @@ func TestAC1TheWorkerImageHoldsOnlyTheReleaseGitAndWhatTheStartNeeds(t *testing.
 		"\nCOPY --chown=10001:10001 --chmod=0755 satelle-linux-amd64 /home/satelle/.local/bin/satelle\n",
 		"\nUSER 10001:10001\n",
 		" SATELLE_FACTORY=/home/satelle/work/factory\n",
-		"\nENTRYPOINT [\"/usr/bin/tini\", \"--\", \"/home/satelle/.local/bin/satelle\", \"worker\"]\n",
+		"\nENTRYPOINT [\"/usr/bin/tini\", \"--\", \"/home/satelle/.local/bin/satelle\", \"worker\", \"--start\"]\n",
 	} {
 		if !strings.Contains(file, want) {
 			t.Errorf("AC1: the image misses %q", want)

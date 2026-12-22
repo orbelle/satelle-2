@@ -78,3 +78,16 @@ func stripCodeBlocks(text string) string {
 	}
 	return b.String()
 }
+
+func TestAC8TheRunDocumentNamesTheWorkerCommand(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "RUN.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"\n## Make another machine a worker\n", "\nsatelle worker nuc ", "--trust", "loginctl enable-linger"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("AC8: docs/RUN.md does not say %q", want)
+		}
+	}
+}

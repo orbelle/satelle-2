@@ -39,11 +39,19 @@ const usage = `satelle COMMAND
                                     sign this machine in with a key and nobody present; the private half is in
                                     SATELLE_AGENT_SIGNIN_KEY, or is what COMMAND prints
   logout [URL]                      revoke that sign-in
-  key new NAME --to COMMAND [--factory FACTORY] [URL]
+  key new NAME --to COMMAND [[--work] --factory FACTORY] [URL]
                                     make a key that signs machines in as you; you confirm it in a browser, and
-                                    COMMAND takes the private half on its standard input
+                                    COMMAND takes the private half on its standard input;
+                                    with --work it signs machines in only to work for FACTORY
   key ls [URL]                      list your keys
   key revoke NAME [URL]             revoke a key, and end the sign-ins that were made with it
+  worker MACHINE [--trust]          make the machine with that ssh name a worker of this factory, or mend one: the
+                                    program, factory, repositories, sign-in, join and service, and a check of each
+                                    agent; --trust lets an agent program there trust the folder of the factory
+  worker --here                     the half of it on that machine, which satelle worker MACHINE runs over ssh
+  worker --start                    start as a worker of a factory with nobody present: bring the factory, its
+                                    repositories and its tools, join, and serve; the image runs this, and
+                                    RUN.md names the variables that it reads
   join [URL]                        register this factory at the server, which then keeps its ledger
   hand-back                         be prime only when no other host can be, until join is run again
   serve                             do the work, until it is stopped; of the hosts of one factory
@@ -54,9 +62,6 @@ const usage = `satelle COMMAND
   service add [DIR]                 give the service the factory of DIR; join does that too
   service drop [DIR]                take that factory from the service
   service run                       be the service; systemd or launchd runs this
-  worker                            start as a worker of a factory with nobody present: bring the factory, its
-                                    repositories and its tools, join, and serve; the image runs this, and
-                                    RUN.md names the variables that it reads
   status                            what runs, what waits, what needs a person
   log [ID]                          the ledger
   doctor                            check everything, and change nothing
@@ -159,6 +164,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return c.keyList(here)
 	case "key revoke":
 		return c.keyRevoke(here)
+	case "worker":
+		return c.worker(here)
 	case "service install":
 		return c.serviceInstall(here)
 	case "service remove":
@@ -169,8 +176,6 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return c.serviceDrop(here)
 	case "service run":
 		return c.serviceRun(here)
-	case "worker":
-		return c.worker()
 	}
 	do, ok := commands[name]
 	if !ok || len(args) < do.least || do.most >= 0 && len(args) > do.most {

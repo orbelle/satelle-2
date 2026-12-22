@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -256,5 +257,88 @@ func TestTheLastWordsOfAProgramAreReadWithoutANewline(t *testing.T) {
 	r := w.ask(t.Context(), Agent{Program: "claude", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: bin}, nil)
 	if r.Reason != "claude ended with exit status 1: please sign in" {
 		t.Fatal(r.Reason)
+	}
+}
+
+func TestAC4TrustAddsOneFolderAndLeavesTheOtherSettings(t *testing.T) {
+	const dir = "/work/a & b"
+	for _, c := range []struct{ name, before, after string }{
+		{"no list", "{\n  \"n\": 1.50,\n  \"z\": {\"b\":1, \"a\":2}\n}\n", "{\n  \"KEY\": [\"DIR\"],\n  \"n\": 1.50,\n  \"z\": {\"b\":1, \"a\":2}\n}\n"},
+		{"a list", "{\"KEY\": [\n    \"/x\"\n  ], \"n\": 12345678901234567890}", "{\"KEY\": [\n    \"/x\", \"DIR\"\n  ], \"n\": 12345678901234567890}"},
+		{"an empty list", "{\"m\": true, \"KEY\": [ ]}", "{\"m\": true, \"KEY\": [\"DIR\"]}"},
+		{"nothing", "{}\n", "{\n  \"KEY\": [\"DIR\"]\n}\n"},
+		{"it is there", "{\"KEY\": [\"DIR\"]}", "{\"KEY\": [\"DIR\"]}"},
+	} {
+		home := t.TempDir()
+		path := filepath.Join(home, agy.trust.file)
+		name, _ := json.Marshal(dir)
+		fill := strings.NewReplacer("KEY", agy.trust.key, `"DIR"`, string(name))
+		write(t, path, fill.Replace(c.before))
+		must(t, os.Chmod(path, 0o640))
+		must(t, agy.trust.add(home, dir))
+		data, err := os.ReadFile(path)
+		must(t, err)
+		if string(data) != fill.Replace(c.after) {
+			t.Errorf("%s: it is now\n%s", c.name, data)
+		}
+		if is, err := agy.trust.holds(home, dir); !is || err != nil {
+			t.Errorf("%s: the folder is trusted %v, %v", c.name, is, err)
+		}
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
+			t.Errorf("%s: the mode is %v, %v", c.name, info.Mode(), err)
+		}
+	}
+	home := t.TempDir()
+	must(t, agy.trust.add(home, dir))
+	if is, err := agy.trust.holds(home, dir); !is || err != nil {
+		t.Errorf("with no file it is trusted %v, %v", is, err)
+	}
+	path := filepath.Join(home, agy.trust.file)
+	for _, text := range []string{"{ // a note\n}", "[]", "", "{\"" + agy.trust.key + "\": \"/x\"}"} {
+		write(t, path, text)
+		holds(t, agy.trust.add(home, dir), "it is left as it is")
+		if data, _ := os.ReadFile(path); string(data) != text {
+			t.Errorf("%q became %q", text, data)
+		}
+	}
+	must(t, os.Remove(path))
+	for _, root := range []string{home, filepath.Dir(home)} {
+		var said []Step
+		w := &newWorker{handedTo: handedTo{Machine: "nuc", Trust: true}, steps: steps{say: func(s Step) { said = append(said, s) }}, home: home, root: root}
+		w.trusted("agy", agy.trust)
+		if len(said) != 1 || !strings.Contains(said[0].Fault, "no program is told to trust that") || exists(path) {
+			t.Errorf("for %s it does %+v", root, said)
+		}
+	}
+}
+
+func TestAC3AFaultOfAnAgentIsNamedWithWhatMendsIt(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "factory")
+	path := filepath.Join(home, agy.trust.file)
+	now := time.Now()
+	a := Agent{Program: "agy", Model: "one"}
+	failing := cloud.Agent{Program: "agy", Model: "one", State: cloud.Failing, Reason: "it stopped", Checked: now}
+	expired := cloud.Agent{Program: "agy", Model: "one", State: cloud.AtLimit, Until: now.Add(-time.Minute), Checked: now.Add(-time.Hour)}
+	const again = "satelle worker nuc"
+	for _, c := range []struct {
+		name, settings, root string
+		kept                 cloud.Agent
+		now                  bool
+		fault, fix           string
+	}{
+		{"not in the list", "{}", root, failing, true, "agy does not trust the folder " + root + ": it stopped", again + " --trust"},
+		{"settings that are not plain JSON", "{ // a note\n}", root, failing, true, "agy does not work: it stopped; " + path + " is not plain JSON", "ssh -t nuc 'cd " + root + " && agy'"},
+		{"the home folder", "{}", home, failing, true, "the factory is the home folder", "move the factory to a folder of its own"},
+		{"a folder that holds the home folder", "{}", filepath.Dir(home), failing, true, "the factory is the home folder", "move the factory to a folder of its own"},
+		{"a limit that is over", "{}", root, expired, false, "it is not checked yet: it was at its limit until ", again},
+	} {
+		write(t, path, c.settings)
+		var said []Step
+		w := &newWorker{handedTo: handedTo{Machine: "nuc"}, steps: steps{say: func(s Step) { said = append(said, s) }}, home: home, root: c.root}
+		w.judge("coder", a, c.kept, c.now)
+		if len(said) != 1 || !strings.Contains(said[0].Fault, c.fault) || said[0].Fix != c.fix {
+			t.Errorf("%s: it says %+v", c.name, said)
+		}
 	}
 }

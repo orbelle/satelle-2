@@ -55,7 +55,10 @@ To set up a machine with nobody there, make a key once on a machine that is
 signed in: `satelle key new NAME --to COMMAND`. You confirm it in the browser,
 and COMMAND, such as the program of a store of secrets, takes the private half
 on its standard input. `satelle login URL --key` then signs any machine in with
-it, from `SATELLE_AGENT_SIGNIN_KEY` or from what `--key-from COMMAND` prints.
+it, from `SATELLE_AGENT_SIGNIN_KEY` or from what `--key-from COMMAND` prints. Set
+that variable for `login` alone, and not for `serve`. A key made with `--work
+--factory FACTORY` signs machines in as devices that can only work for that
+factory; several may use it at once, and revoking it stops them.
 
 ## Start here
 

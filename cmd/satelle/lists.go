@@ -377,13 +377,28 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 		if at.Differs {
 			differs = "differs from the prime"
 		}
+		agents := ""
+		if !h.This && !h.Gone {
+			agents = agentsOf(h)
+		}
 		rows = append(rows, []string{h.Name(), role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), work, this, load,
-			at.Program, differs, at.Unread, at.Stays})
+			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {
 		c.say("the prime hands the work out, and every host that serves does some of it")
 	}
+}
+
+func agentsOf(h cloud.Host) string {
+	var said []string
+	for _, a := range h.Agents {
+		said = append(said, a.Name+" "+stateText(a.State, a.Until))
+	}
+	if len(said) == 0 {
+		return ""
+	}
+	return "its agents: " + strings.Join(said, ", ")
 }
 
 type entry struct {

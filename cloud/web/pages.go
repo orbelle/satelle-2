@@ -66,8 +66,9 @@ var templates = assets.Page("page", `{{template "top" .}}
 <label>The code that the machine shows <input name="user_code" autocomplete="off" autofocus required></label>
 <button type="submit">Go on</button></form>
 {{else if eq .Page "confirm"}}{{with .Key}}<h1>Make the key {{.Name}}?</h1>
-<p>The machine <strong>{{$.Machine}}</strong> asks for a key that signs machines in as {{$.Session.Principal}}, with nobody present. Approve it only if you started this yourself, and the machine shows the same fingerprint.</p>
-<dl class="fields"><dt>Name</dt><dd>{{.Name}}</dd><dt>Fingerprint</dt><dd><code>{{.Fingerprint}}</code></dd><dt>Machine</dt><dd>{{$.Machine}}</dd><dt>Good for</dt><dd>{{with .Factory}}the factory {{.}} only{{else}}every factory of {{$.Session.Principal}}{{end}}</dd></dl>
+<p>The machine <strong>{{$.Machine}}</strong> asks for a key that signs machines in {{if .Work}}for {{$.Session.Principal}} as devices that are only there to work{{else}}as {{$.Session.Principal}}{{end}}, with nobody present. Approve it only if you started this yourself, and the machine shows the same fingerprint.</p>
+{{if .Work}}<p>Several machines may use it at once. They may join the factory {{.Factory}}, take its work, record what they did and leave. The key reaches no other factory, does no act of a person, and makes or lists no key.</p>
+{{end}}<dl class="fields"><dt>Name</dt><dd>{{.Name}}</dd><dt>Fingerprint</dt><dd><code>{{.Fingerprint}}</code></dd><dt>Machine</dt><dd>{{$.Machine}}</dd><dt>Good for</dt><dd>{{with .Factory}}the factory {{.}} only{{else}}every factory of {{$.Session.Principal}}{{end}}{{if .Work}}, for work only{{end}}</dd></dl>
 {{else}}<h1>Sign {{.Machine}} in?</h1>
 <p>The machine <strong>{{.Machine}}</strong> asks to act for {{.Session.Principal}}{{if .AsDevice}}, as a device that is only there to work{{end}}. Approve it only if you started this yourself.</p>
 {{end}}<form method="post" action="{{.Device}}"><input type="hidden" name="form" value="{{.Form}}"><input type="hidden" name="user_code" value="{{.Word}}">
@@ -77,7 +78,7 @@ var templates = assets.Page("page", `{{template "top" .}}
 {{if .Keys}}<p>A key signs machines in as {{.Session.Principal}}, with nobody present. Revoking it ends the sign-ins that were made with it.</p>
 <section class="panel"><table class="grid-table stack">
 <thead><tr><th scope="col">Key</th><th scope="col">Fingerprint</th><th scope="col">Good for</th><th scope="col">Made</th><th scope="col">Last used</th><th scope="col">Revoke</th></tr></thead>
-<tbody>{{range .Keys}}<tr><td>{{.Name}}</td><td data-label="Fingerprint"><code>{{.Fingerprint}}</code></td><td data-label="Good for">{{or .Factory "every factory"}}</td><td data-label="Made">{{$.Time .Made}}</td><td data-label="Last used">{{if .Used.IsZero}}never{{else}}{{$.Time .Used}}{{end}}</td><td><form method="post" action="{{$.KeysPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="key" value="{{.Fingerprint}}" aria-label="Revoke {{.Name}}">Revoke</button></form></td></tr>
+<tbody>{{range .Keys}}<tr><td>{{.Name}}</td><td data-label="Fingerprint"><code>{{.Fingerprint}}</code></td><td data-label="Good for">{{or .Factory "every factory"}}{{if .Work}}, for work only{{end}}</td><td data-label="Made">{{$.Time .Made}}</td><td data-label="Last used">{{if .Used.IsZero}}never{{else}}{{$.Time .Used}}{{end}}</td><td><form method="post" action="{{$.KeysPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="key" value="{{.Fingerprint}}" aria-label="Revoke {{.Name}}">Revoke</button></form></td></tr>
 {{end}}</tbody></table></section>
 {{else}}<p>You have no key. On a machine that is signed in, run <code>satelle key new NAME --to COMMAND</code>.</p>
 {{end}}{{else if eq .Page "decided"}}<h1>{{with .Key}}The key {{.Name}} {{if $.Approved}}is made{{else}}was refused{{end}}{{else}}{{if .Approved}}{{.Machine}} is signed in{{else}}{{.Machine}} was refused{{end}}{{end}}</h1>

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -25,7 +26,8 @@ type adapter struct {
 	markers []string
 	install string
 	signIn  string
-	trust   func(dir string) error
+	trust   *trust
+	records func(dir string) error
 }
 
 type session struct {
@@ -51,6 +53,8 @@ type answer struct {
 	limited bool
 	until   time.Time
 }
+
+var signedOut = regexp.MustCompile(`(?i)\b(not|please|must)( be)? (signed|logged|sign|log)[ -]?in\b|/login\b|\bauthenticat|\bunauthori[sz]ed\b|\boauth\b|\binvalid api key\b|\bkeyring\b`)
 
 var adapters = map[string]adapter{"claude": claude, "grok": grok, "agy": agy}
 

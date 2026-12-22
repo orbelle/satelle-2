@@ -13,4 +13,4 @@ USER 10001:10001
 COPY --chown=10001:10001 --chmod=0755 satelle-linux-amd64 /home/satelle/.local/bin/satelle
 ENV HOME=/home/satelle PATH=/home/satelle/.local/bin:/usr/local/bin:/usr/bin:/bin SATELLE_FACTORY=/home/satelle/work/factory
 WORKDIR /home/satelle
-ENTRYPOINT ["/usr/bin/tini", "--", "/home/satelle/.local/bin/satelle", "worker"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/home/satelle/.local/bin/satelle", "worker", "--start"]

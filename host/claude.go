@@ -65,7 +65,7 @@ var claude = adapter{
 	markers: []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"},
 	install: "curl -fsSL https://claude.ai/install.sh | bash",
 	signIn:  "claude auth login",
-	trust:   claudeTrusts,
+	records: claudeTrusts,
 	args: func(s session) []string {
 		tools := []string{"Read", "Glob", "Grep"}
 		if len(s.writes) != 0 {

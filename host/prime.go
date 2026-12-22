@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -208,6 +209,13 @@ func (s *shift) take(ctx context.Context) error {
 		if fault := f.noteLacks(); fault != nil {
 			s.tell("what this host lacks cannot be written: " + fault.Error())
 		}
+	}
+	if err != nil && at.Work && client.Status(err) == http.StatusUnauthorized {
+		term, _ := f.role.may()
+		f.role.set(true, true, term, time.Time{})
+		s.halt()
+		f.take(s.ctx, nil)
+		return errors.Join(err, f.amend(j, func(now *joined) { now.Until = time.Time{} }))
 	}
 	if err != nil {
 		if !j.others() && !f.role.started {

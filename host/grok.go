@@ -39,7 +39,7 @@ var grok = adapter{
 	markers: []string{"GROK_SESSION_ID"},
 	install: "curl -fsSL https://x.ai/cli/install.sh | bash",
 	signIn:  "grok login",
-	trust:   grokTrusts,
+	records: grokTrusts,
 	args: func(s session) []string {
 		tools := []string{"read_file", "grep", "list_dir"}
 		if len(s.writes) != 0 {

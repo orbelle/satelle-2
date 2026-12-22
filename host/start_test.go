@@ -264,9 +264,10 @@ func TestTrustIsAddedToWhatAPersonHas(t *testing.T) {
 	home := atHome(t)
 	write(t, filepath.Join(home, ".claude.json"), `{"count":12345678901234567890,"projects":{"/b":{"seen":1}}}`)
 	write(t, filepath.Join(home, ".grok", "trusted_folders.toml"), "[folders.\"/b\"]\ntrusted = true\ndecided_at = 7\n")
-	for _, program := range []string{"claude", "grok"} {
+	write(t, filepath.Join(home, agy.trust.file), `{"theme":"dark","trustedWorkspaces":["/b"]}`)
+	for _, program := range []string{"claude", "grok", "agy"} {
 		for range 2 {
-			must(t, adapters[program].trust("/a"))
+			must(t, adapters[program].records("/a"))
 		}
 	}
 	if said := read(t, home, ".claude.json"); !strings.Contains(said, "12345678901234567890") || !strings.Contains(said, `"seen": 1`) || strings.Count(said, `"hasTrustDialogAccepted": true`) != 1 {
@@ -275,8 +276,11 @@ func TestTrustIsAddedToWhatAPersonHas(t *testing.T) {
 	if said := read(t, home, ".grok/trusted_folders.toml"); !strings.Contains(said, "decided_at = 7") || strings.Count(said, "trusted = true") != 2 {
 		t.Errorf("AC4: %s", said)
 	}
+	if said := read(t, home, agy.trust.file); said != `{"theme":"dark","trustedWorkspaces":["/b", "/a"]}` {
+		t.Errorf("AC4: %s", said)
+	}
 	write(t, filepath.Join(home, ".claude.json"), "{half")
-	if err := adapters["claude"].trust("/a"); err == nil || read(t, home, ".claude.json") != "{half" {
+	if err := adapters["claude"].records("/a"); err == nil || read(t, home, ".claude.json") != "{half" {
 		t.Errorf("AC4: a file that cannot be read is written over: %v", err)
 	}
 }
@@ -290,11 +294,11 @@ func TestAC4AWorktreeThatCannotBeTrustedIsShownAtItsAgent(t *testing.T) {
 	full.Store(true)
 	use := before
 	m := s.lone(agentWork(), begun{})
-	use.trust = func(dir string) error {
+	use.records = func(dir string) error {
 		if full.Load() && dir != m.Root && dir != m.child {
 			return errors.New("the disk is full")
 		}
-		return before.trust(dir)
+		return before.records(dir)
 	}
 	adapters["claude"] = use
 	m.remote("")

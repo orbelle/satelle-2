@@ -90,20 +90,20 @@ func located(root, from string) (string, error) {
 	return from, plain("the source", from)
 }
 
-func plain(what, address string) error {
+func plain(of, address string) error {
 	if !strings.Contains(address, "://") {
 		return nil
 	}
 	u, err := url.Parse(address)
 	if err != nil || u.Opaque != "" {
-		return fmt.Errorf("the address of %s cannot be read", what)
+		return errors.New("the address of " + of + " cannot be read")
 	}
 	_, password := u.User.Password()
 	if password || u.User != nil && (u.Scheme == "http" || u.Scheme == "https") {
-		return fmt.Errorf("the address of %s holds a sign-in, and it would be written down: leave it out, and git asks its credential helper", what)
+		return errors.New("the address of " + of + " holds a sign-in, and it would be written down: leave it out, and git asks its credential helper")
 	}
 	if strings.ContainsAny(address, "?#") {
-		return fmt.Errorf("the address of %s holds a query or a fragment, which can hide a sign-in, and it would be written down: leave it out", what)
+		return errors.New("the address of " + of + " holds a query or a fragment, which can hide a sign-in, and it would be written down: leave it out")
 	}
 	return nil
 }

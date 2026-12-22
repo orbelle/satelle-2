@@ -184,8 +184,8 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 }
 
 func (f *Factory) trusts(program string, dirs ...string) error {
-	trust := adapters[program].trust
-	if !f.role.started || trust == nil {
+	record := adapters[program].records
+	if !f.role.started || record == nil {
 		return nil
 	}
 	f.trusting.Lock()
@@ -194,7 +194,7 @@ func (f *Factory) trusts(program string, dirs ...string) error {
 		dirs = append([]string{kept}, dirs...)
 	}
 	for _, dir := range dirs {
-		if err := trust(dir); err != nil {
+		if err := record(dir); err != nil {
 			if f.untrusted == nil {
 				f.untrusted = map[string]string{}
 			}

@@ -89,7 +89,7 @@ func take(server string, redeem func(replaces string) (cloud.Credential, error))
 		if err != nil {
 			return fmt.Errorf("the address of the hub, %q: %w", c.Hub, err)
 		}
-		got = SignIn{Server: server, Hub: hub, Principal: c.Principal, Token: c.Token, Key: c.Key}
+		got = SignIn{Server: server, Hub: hub, Principal: c.Principal, Token: c.Token, Key: c.Key, Work: c.Work}
 		return got.keep(path)
 	})
 	return got, err

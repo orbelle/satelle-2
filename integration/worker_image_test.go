@@ -216,7 +216,7 @@ func newYard(t *testing.T, grokSum string) (y *yard) {
 	y.ok("join")
 
 	given := filepath.Join(t.TempDir(), "key")
-	cmd := y.command("satelle", "VAULT="+given)("key", "new", "worker", "--factory", "trial", "--to", `umask 077; cat > "$VAULT"`)
+	cmd := y.command("satelle", "VAULT="+given)("key", "new", "worker", "--work", "--factory", "trial", "--to", `umask 077; cat > "$VAULT"`)
 	p, _ := y.confirmed(y.server, y.browser, cmd)
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("%v\n%s", err, p.log.String())
