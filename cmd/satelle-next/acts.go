@@ -12,8 +12,7 @@ import (
 )
 
 func (c call) who(f *host.Factory, act string) (host.Caller, error) {
-	config, _ := f.Config(c.ctx)
-	by, err := f.Caller(config.People)
+	by, err := f.Caller(c.ctx, act)
 	if err != nil {
 		return by, err
 	}
@@ -89,9 +88,9 @@ func (c call) move(f *host.Factory) error {
 		return err
 	}
 	if adopt >= 0 {
-		err = f.Book.Adopt(id, to, reason, by.Actor)
+		err = f.Adopt(id, to, reason, by.Actor)
 	} else {
-		err = f.Book.Move(id, to, at, reason, by.Actor)
+		err = f.Move(id, to, at, reason, by.Actor)
 	}
 	if err != nil {
 		return err

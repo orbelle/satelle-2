@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -164,44 +165,71 @@ func TestAnAgentIsNotToldThatItRunsInsideAnother(t *testing.T) {
 	}
 }
 
-func TestOnlyAGroupThatSatelleStartedIsEnded(t *testing.T) {
-	dir := t.TempDir()
-	start := func(began func(string) string) (alive bool) {
-		file := filepath.Join(dir, "script-"+newUUID())
-		cmd := exec.Command("/bin/sh", "-c", register, file, "sleep", "60")
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		must(t, cmd.Start())
-		defer syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		var g group
-		for range 200 {
-			if g = groupIn(file); g.began != "" {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		if g.id != cmd.Process.Pid {
-			t.Fatalf("group %d is registered and not %d", g.id, cmd.Process.Pid)
-		}
-		must(t, os.WriteFile(file, []byte(strconv.Itoa(g.id)+"\n"+began(g.began)+"\n"), 0o644))
-		ended := make(chan struct{})
-		go func() { cmd.Wait(); close(ended) }()
-		end(file)
-		if exists(file) {
-			t.Error("the group is still registered")
-		}
-		select {
-		case <-ended:
-			return false
-		case <-time.After(300 * time.Millisecond):
-			return true
-		}
+type started struct {
+	*exec.Cmd
+	file string
+	done chan struct{}
+}
+
+func (s started) lives() bool {
+	select {
+	case <-s.done:
+		return false
+	case <-time.After(300 * time.Millisecond):
+		return true
 	}
-	if start(func(s string) string { return s }) {
+}
+
+func startGroup(t *testing.T) started {
+	t.Helper()
+	s := started{file: filepath.Join(t.TempDir(), "script-"+newUUID()), done: make(chan struct{})}
+	s.Cmd = exec.Command("/bin/sh", "-c", register, s.file, "sleep", "60")
+	s.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	must(t, s.Start())
+	t.Cleanup(func() { syscall.Kill(-s.Process.Pid, syscall.SIGKILL) })
+	for range 500 {
+		if exists(s.file) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if g := groupIn(s.file); g.id != s.Process.Pid || g.began == "" {
+		t.Fatalf("%+v is registered and not %d", g, s.Process.Pid)
+	}
+	go func() { s.Wait(); close(s.done) }()
+	return s
+}
+
+func TestOnlyAGroupThatSatelleStartedIsEnded(t *testing.T) {
+	own := startGroup(t)
+	if left := end(own.file); left != 0 || own.lives() || exists(own.file) {
 		t.Error("a group of Satelle's own is still alive")
 	}
-	if !start(func(s string) string { return strings.Replace(s, s[len(s)-4:], "2001", 1) }) {
-		t.Error("a stranger with the same number was killed")
+	for began, want := range map[string]bool{"Mon Jan  1 00:00:00 2001": false, "": true} {
+		stranger := startGroup(t)
+		must(t, writeFile(stranger.file, strconv.Itoa(stranger.Process.Pid)+"\n"+began+"\n"))
+		if left := end(stranger.file); !stranger.lives() || (left != 0) != want {
+			t.Errorf("a group that began at %q: %d is told to be left", began, left)
+		}
 	}
+}
+
+func TestNothingRunsBeforeItIsRegisteredAsAWhole(t *testing.T) {
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "ps"), "#!/bin/sh\nexit 1\n")
+	must(t, os.Chmod(filepath.Join(bin, "ps"), 0o755))
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	file := filepath.Join(bin, "script-x")
+	err := exec.Command("/bin/sh", "-c", register, file, "touch", filepath.Join(bin, "ran")).Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 75 || exists(filepath.Join(bin, "ran")) || exists(file) {
+		t.Errorf("%v, and it ran or is half registered", err)
+	}
+	_, err = (&Factory{Root: bin}).Caller(t.Context(), "answer")
+	holds(t, err, "who asks for this cannot be told")
+	write(t, filepath.Join(bin, "ps"), "#!/bin/sh\necho '1 0 1'\n")
+	_, err = (&Factory{Root: bin}).Caller(t.Context(), "answer")
+	holds(t, err, "ps does not list this process")
 }
 
 func TestAgyIsGivenItsPromptOnOneLineOfItsInput(t *testing.T) {

@@ -1,6 +1,8 @@
 package host
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -18,6 +20,7 @@ func TestWhoMayDoWhatFromTheCommandLine(t *testing.T) {
 		{"a person", Caller{engine.Actor{Name: "ann", Kind: ledger.KindPerson}, ""}, acts},
 		{"an agent that a person runs", Caller{engine.Actor{Name: "claude", Kind: ledger.KindAgent}, ""}, []string{"story new", "move", "start"}},
 		{"a script of a step", Caller{satelle, ofScript}, []string{"apply", "story new"}},
+		{"a script of a gate", Caller{satelle, ofGate}, nil},
 		{"an agent of a step", Caller{engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, ofAgent}, nil},
 	} {
 		for _, act := range acts {
@@ -28,12 +31,29 @@ func TestWhoMayDoWhatFromTheCommandLine(t *testing.T) {
 	}
 }
 
+func TestAConfigurationThatCannotBeReadIsNoMissingRole(t *testing.T) {
+	w := newTrial(t)
+	_, err := w.Caller(t.Context(), "answer")
+	holds(t, err, "nothing is applied yet")
+	w.apply()
+	source, _ := w.source()
+	must(t, os.Remove(filepath.Join(w.runtime("commits", source), configFile)))
+	_, err = w.Caller(t.Context(), "answer")
+	holds(t, err, configFile)
+	if by, err := w.Caller(t.Context(), "apply"); err != nil || by.Kind != ledger.KindPerson {
+		t.Errorf("a person cannot apply the repair: %v", err)
+	}
+}
+
 func TestACallerIsKnownByItsMarkEvenOutsideTheProcessTree(t *testing.T) {
 	f := &Factory{Root: t.TempDir()}
-	for _, c := range []struct{ item, session, want string }{{"", "", ""}, {"sto_1", "", ofScript}, {"sto_1", "s", ofAgent}, {"", "s", ofAgent}} {
+	for _, c := range []struct{ item, gate, session, want string }{
+		{"", "", "", ""}, {"sto_1", "", "", ofScript}, {"sto_1", "g", "", ofGate}, {"sto_1", "g", "s", ofAgent}, {"", "", "s", ofAgent},
+	} {
 		t.Setenv("SATELLE_ITEM", c.item)
+		t.Setenv("SATELLE_GATE", c.gate)
 		t.Setenv("SATELLE_SESSION", c.session)
-		if got := f.inside(); got != c.want {
+		if got, err := f.inside(); err != nil || got != c.want {
 			t.Errorf("item %q and session %q are inside %q, and not %q", c.item, c.session, got, c.want)
 		}
 	}

@@ -17,21 +17,35 @@ func TestNoNameOfAFactoryAndNoCommentIsInTheCode(t *testing.T) {
 	set, err := engine.Load("../engine/testdata/factory")
 	must(t, err)
 	names := map[string]bool{}
+	when := func(w engine.When) {
+		names[w.Category] = true
+		names[w.Tag] = true
+	}
 	for flow, f := range set.Workflows {
 		names[flow] = true
+		for _, r := range f.Routes {
+			when(r.When)
+		}
 		for step, s := range f.Steps {
 			names[step] = true
+			when(s.When)
 			for _, name := range append([]string{s.Skill, s.Agent}, s.Commands...) {
 				names[name] = true
 			}
 		}
 	}
-	for name := range set.Gates {
+	for name, g := range set.Gates {
 		names[name] = true
+		when(g.When)
 	}
 	for name := range set.Queues {
 		names[name] = true
 	}
+	for _, r := range set.Rules.Rule {
+		names[r.Category] = true
+		names[r.Tag] = true
+	}
+	names[set.Depends.Tag] = true
 	var agents struct{ Agents map[string]Agent }
 	must(t, decode(stage+"/factory/agents.toml", &agents))
 	for name, a := range agents.Agents {

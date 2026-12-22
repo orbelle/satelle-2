@@ -104,7 +104,7 @@ func mainCheckout(root string) string {
 
 func Open(root string) (*Factory, error) {
 	f := &Factory{Root: root, live: map[string]int{}}
-	if err := os.MkdirAll(f.runtime(), 0o755); err != nil {
+	if err := errors.Join(os.MkdirAll(f.runtime(), 0o700), os.Chmod(f.runtime(), 0o700)); err != nil {
 		return nil, err
 	}
 	var err error
@@ -261,6 +261,8 @@ func (f *Factory) item(id string) (engine.Item, error) {
 	}
 	return it, nil
 }
+
+func writeFile(path, text string) error { return os.WriteFile(path, []byte(text), 0o600) }
 
 func exists(path string) bool {
 	_, err := os.Stat(path)

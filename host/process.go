@@ -1,6 +1,9 @@
 package host
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,13 +19,14 @@ import (
 
 const (
 	ofScript = "script"
+	ofGate   = "gate"
 	ofAgent  = "agent"
 )
 
-const register = `{ echo $$; LC_ALL=C ps -o lstart= -p $$; } > "$0" && exec "$@"`
+const register = `(umask 077; exec > "$0.part"; echo $$; LC_ALL=C ps -o lstart= -p $$) && mv "$0.part" "$0" || exit 75; exec "$@"`
 
 func (f *Factory) registered(kind string) (file string, through []string, err error) {
-	if err := os.MkdirAll(f.runtime("running"), 0o755); err != nil {
+	if err := os.MkdirAll(f.runtime("running"), 0o700); err != nil {
 		return "", nil, err
 	}
 	file = f.runtime("running", kind+"-"+newUUID())
@@ -41,30 +45,50 @@ func groupIn(file string) group {
 	return group{n, strings.TrimSpace(began)}
 }
 
-func (g group) ours() bool {
+func (g group) ours() (same, known bool) {
 	cmd := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(g.id))
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, _ := cmd.Output()
-	now := strings.TrimSpace(string(out))
-	if now == "" || g.began == "" {
-		return true
-	}
-	a, first := time.Parse("Mon Jan _2 15:04:05 2006", now)
-	b, second := time.Parse("Mon Jan _2 15:04:05 2006", g.began)
-	return first == nil && second == nil && a.Sub(b).Abs() <= 2*time.Second
+	now, first := time.Parse("Mon Jan _2 15:04:05 2006", strings.TrimSpace(string(out)))
+	began, second := time.Parse("Mon Jan _2 15:04:05 2006", g.began)
+	known = first == nil && second == nil
+	return known && now.Sub(began).Abs() <= 2*time.Second, known
 }
 
-func end(file string) {
-	if g := groupIn(file); g.id > 1 && syscall.Kill(-g.id, 0) == nil && g.ours() {
-		syscall.Kill(-g.id, syscall.SIGKILL)
-		for range 100 {
-			if syscall.Kill(-g.id, 0) != nil {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+func (g group) alive() bool { return g.id > 1 && syscall.Kill(-g.id, 0) == nil }
+
+func (g group) kill() {
+	syscall.Kill(-g.id, syscall.SIGKILL)
+	for i := 0; i < 100 && g.alive(); i++ {
+		time.Sleep(10 * time.Millisecond)
 	}
-	os.Remove(file)
+}
+
+func end(file string) (left int) {
+	defer os.Remove(file)
+	g := groupIn(file)
+	if !g.alive() {
+		return 0
+	}
+	same, known := g.ours()
+	if same {
+		g.kill()
+	} else if !known {
+		return g.id
+	}
+	return 0
+}
+
+func ended(file string) {
+	defer os.Remove(file)
+	defer os.Remove(file + ".part")
+	g := groupIn(file)
+	if !g.alive() {
+		return
+	}
+	if same, known := g.ours(); same || !known {
+		g.kill()
+	}
 }
 
 func (f *Factory) runningFiles() []string {
@@ -77,10 +101,12 @@ type Caller struct {
 	Inside string
 }
 
-func (f *Factory) Caller(roles map[string][]string) (Caller, error) {
-	inside := f.inside()
+func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {
+	inside, err := f.inside()
 	switch {
-	case inside == ofScript:
+	case err != nil:
+		return Caller{}, fmt.Errorf("who asks for this cannot be told: %w", err)
+	case inside == ofScript || inside == ofGate:
 		return Caller{satelle, inside}, nil
 	case inside != "":
 		return Caller{engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, inside}, nil
@@ -89,30 +115,52 @@ func (f *Factory) Caller(roles map[string][]string) (Caller, error) {
 		return Caller{engine.Actor{Name: program, Kind: ledger.KindAgent}, ""}, nil
 	}
 	name, err := Username()
-	return Caller{engine.Actor{Name: name, Kind: ledger.KindPerson, Roles: roles[name]}, ""}, err
+	if err != nil {
+		return Caller{}, err
+	}
+	by := engine.Actor{Name: name, Kind: ledger.KindPerson}
+	if act == "apply" {
+		return Caller{by, ""}, nil
+	}
+	c, err := f.Config(ctx)
+	by.Roles = c.People[name]
+	return Caller{by, ""}, err
 }
 
-func (f *Factory) inside() string {
-	kind := ""
+func (f *Factory) inside() (string, error) {
+	rank := []string{"", ofScript, ofGate, ofAgent}
+	kind := 0
 	if os.Getenv("SATELLE_ITEM") != "" {
-		kind = ofScript
+		kind = 1
 	}
-	above := ancestors()
+	if os.Getenv("SATELLE_GATE") != "" {
+		kind = 2
+	}
+	if os.Getenv("SATELLE_SESSION") != "" {
+		return ofAgent, nil
+	}
+	above, err := ancestors()
+	if err != nil {
+		return "", err
+	}
 	for _, file := range f.runningFiles() {
 		of, _, _ := strings.Cut(filepath.Base(file), "-")
 		g := groupIn(file)
-		if slices.Contains(above, g.id) && g.ours() && (of == ofAgent || kind == "") {
-			kind = of
+		if !slices.Contains(above, g.id) {
+			continue
+		}
+		if same, known := g.ours(); same || !known {
+			kind = max(kind, slices.Index(rank, of))
 		}
 	}
-	if os.Getenv("SATELLE_SESSION") != "" {
-		kind = ofAgent
-	}
-	return kind
+	return rank[kind], nil
 }
 
-func ancestors() []int {
-	out, _ := exec.Command("ps", "-A", "-o", "pid=,ppid=,pgid=").Output()
+func ancestors() ([]int, error) {
+	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,pgid=").Output()
+	if err != nil {
+		return nil, fmt.Errorf("the processes of this machine cannot be read: %w", err)
+	}
 	type entry struct{ parent, group int }
 	table := map[int]entry{}
 	for line := range strings.Lines(string(out)) {
@@ -123,9 +171,12 @@ func ancestors() []int {
 			table[pid] = entry{parent, group}
 		}
 	}
+	if _, ok := table[os.Getpid()]; !ok {
+		return nil, errors.New("ps does not list this process")
+	}
 	ids := []int{syscall.Getpgrp()}
 	for at := os.Getpid(); at > 1 && len(ids) < 1000; at = table[at].parent {
 		ids = append(ids, at, table[at].group)
 	}
-	return ids
+	return ids, nil
 }

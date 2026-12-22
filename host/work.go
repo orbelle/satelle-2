@@ -109,7 +109,7 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 		if _, err := p.git(ctx, "init", "--quiet"); err != nil {
 			return p, err
 		}
-		return p, os.WriteFile(ready, nil, 0o644)
+		return p, os.WriteFile(ready, nil, 0o600)
 	}
 	if err := os.RemoveAll(p.dir); err != nil {
 		return p, err
@@ -135,7 +135,7 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 	if _, err := child.git(ctx, "worktree", "add", "--quiet", "--force", "--force", p.dir, p.branch()); err != nil {
 		return p, err
 	}
-	return p, os.WriteFile(ready, nil, 0o644)
+	return p, os.WriteFile(ready, nil, 0o600)
 }
 
 type look struct {
@@ -144,6 +144,11 @@ type look struct {
 }
 
 func (f *Factory) Revision(ctx context.Context, id string) (engine.Revision, error) {
+	r, err := f.look(ctx, id)
+	return r, veiled(err)
+}
+
+func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) {
 	p, err := f.made(ctx, id)
 	if err != nil {
 		return engine.Revision{}, err
@@ -207,6 +212,28 @@ func (p place) change(ctx context.Context, base, head string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+func (p place) restore(ctx context.Context) error {
+	if !p.hasCommits() {
+		return nil
+	}
+	if err := p.unlock(ctx); err != nil {
+		return err
+	}
+	if _, err := p.git(ctx, "reset", "--quiet", "--hard"); err != nil {
+		return err
+	}
+	_, err := p.git(ctx, "clean", "--quiet", "-d", "--force", "--force")
+	return err
+}
+
+func (p place) unlock(ctx context.Context) error {
+	lock, err := p.line(ctx, "rev-parse", "--path-format=absolute", "--git-path", "index.lock")
+	if err == nil {
+		err = os.RemoveAll(lock)
+	}
+	return err
+}
+
 func (p place) begin(ctx context.Context, start, revision string) error {
 	if p.ref(ctx, start) != "" {
 		return nil
@@ -262,11 +289,11 @@ var globs = strings.NewReplacer(`\*\*/`, `(.*/)?`, `\*\*`, `.*`, `\*`, `[^/]*`, 
 func within(patterns []string, path string) bool {
 	return slices.ContainsFunc(patterns, func(pattern string) bool {
 		glob := globs.Replace(regexp.QuoteMeta(pattern))
-		return regexp.MustCompile("^" + glob + "(/.*)?$").MatchString(path)
+		return regexp.MustCompile("(?s)^" + glob + "(/.*)?$").MatchString(path)
 	})
 }
 
-func (f *Factory) tidy(ctx context.Context) {
+func (f *Factory) tidy(ctx context.Context, tell func(string)) {
 	var ended []string
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		for _, id := range state.Order {
@@ -280,11 +307,17 @@ func (f *Factory) tidy(ctx context.Context) {
 			continue
 		}
 		p, err := f.place(ctx, id)
-		if err != nil || !p.hasCommits() {
+		if err != nil {
+			tell(fmt.Sprintf("the worktree of %s stays: %v", id, err))
+			continue
+		}
+		if !p.hasCommits() {
 			continue
 		}
 		f.making.Lock()
-		if _, err := p.repository.tree().git(ctx, "worktree", "remove", p.dir); err == nil {
+		if _, err := p.repository.tree().git(ctx, "worktree", "remove", p.dir); err != nil {
+			tell(fmt.Sprintf("the worktree of %s stays: %v", id, err))
+		} else {
 			os.Remove(p.dir + ".ready")
 		}
 		f.making.Unlock()

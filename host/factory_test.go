@@ -3,8 +3,10 @@ package host
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -65,6 +67,80 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 	holds(t, err, `script "pr", which is not executable`)
 }
 
+func TestApplyRefusesToTakeAwayWhatAnItemUnderWayStillUses(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
+	must(t, w.Book.Create("sto_2", engine.Created{Title: "a story", Repository: "factory"}, ann))
+	must(t, w.Book.Move("sto_2", "blocked", "", "stop", ann))
+	w.edit("workflows/delivery.toml", `agent = "coder"`, `agent = "writer"`)
+	w.edit("workflows/substrate.toml", `agent = "coder"`, `agent = "writer"`)
+	w.edit("agents.toml", "[agents.coder]", "[agents.builder]")
+	w.edit("satelle.toml", "[repositories.child]", "[repositories.kid]")
+	w.edit("satelle.toml", "[repositories.factory]", "[repositories.works]")
+	git(t, w.Root, "commit", "--quiet", "-am", "Rename them")
+	_, err := w.Apply(t.Context(), ann)
+	holds(t, err, "sto_1 has not ended and still uses agent coder, which agents.toml no longer holds")
+	holds(t, err, "sto_1 has not ended and still uses repository child, which satelle.toml no longer holds")
+	if strings.Contains(err.Error(), "sto_2") {
+		t.Fatalf("a story that is stopped holds the change up: %v", err)
+	}
+	must(t, w.Book.Move("sto_1", "blocked", "", "stop", ann))
+	w.apply()
+}
+
+func TestTheAgentsOfAnItemAreThoseOfItsStepsGatesRoutesAndQueue(t *testing.T) {
+	set := &engine.Set{
+		Workflows: map[string]engine.Workflow{
+			"one": {Steps: map[string]engine.Step{"a": {Agent: "step", Gates: [][]string{{"g"}}, Queue: "q"}}, Routes: []engine.Route{{Gates: [][]string{{"r"}}}}},
+			"two": {Steps: map[string]engine.Step{"b": {Agent: "queue", Queue: "q"}}},
+			"far": {Steps: map[string]engine.Step{"c": {Agent: "far"}}},
+		},
+		Gates:  map[string]engine.Gate{"g": {Agents: []string{"gate", "step"}}, "r": {Agents: []string{"route"}}},
+		Queues: map[string]engine.Queue{"q": {Workflow: "two"}},
+	}
+	if got := agentsOf(set, "one", map[string]bool{}); !slices.Equal(got, []string{"gate", "queue", "route", "step"}) {
+		t.Fatal(got)
+	}
+}
+
+func TestWhatRunsIsForItsOwnerAlone(t *testing.T) {
+	w := newTrial(t)
+	must(t, os.Chmod(w.runtime(), 0o755))
+	must(t, os.Chmod(w.runtime("ledger.db"), 0o644))
+	must(t, w.Close())
+	f, err := Open(w.Root)
+	must(t, err)
+	w.Factory = f
+	w.apply()
+	w.story("sto_1", "child")
+	w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Command: "vet", Source: git(t, w.Root, "rev-parse", "HEAD")})
+	w.ask(t.Context(), Agent{Program: "claude", Limit: engine.Duration(time.Minute)}, session{id: "s", dir: w.child, prompt: "a prompt"}, nil)
+	held, err := w.lock()
+	must(t, err)
+	defer held.Close()
+	if info, _ := os.Stat(w.runtime()); info.Mode().Perm() != 0o700 {
+		t.Errorf("the folder is %o", info.Mode().Perm())
+	}
+	read := 0
+	must(t, filepath.WalkDir(w.runtime(), func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			if d.Name() == "commits" || filepath.Dir(path) == w.runtime("work") {
+				return filepath.SkipDir
+			}
+			return err
+		}
+		read++
+		if info, _ := d.Info(); info.Mode().Perm() != 0o600 {
+			t.Errorf("%s is %o", path, info.Mode().Perm())
+		}
+		return nil
+	}))
+	if read < 7 {
+		t.Fatalf("only %d files were looked at", read)
+	}
+}
+
 func TestAScriptIsReadFromTheCommitOfTheStory(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
@@ -112,7 +188,9 @@ func TestTheMachineTakesNoMoreThanItsLimitsAllow(t *testing.T) {
 			t.Errorf("%s: %q and not %q", id, got, want)
 		}
 	}
-	room("sto_1", "", "")
+	if got := w.room(t.Context(), engine.Action{Item: "sto_1"}); !strings.Contains(got, "the pressure of this machine cannot be read, and cpu has a limit: ") {
+		t.Errorf("a limit that cannot be kept is passed over: %q", got)
+	}
 	write(t, filepath.Join(pressureDir, "cpu"), "some avg10=41.50 avg60=1.00 avg300=0.00 total=1\n")
 	room("sto_1", "", "this machine is under pressure: cpu is at 42 of the 30 allowed")
 	write(t, filepath.Join(pressureDir, "cpu"), "some avg10=4.50 avg60=99.00 avg300=0.00 total=1\n")

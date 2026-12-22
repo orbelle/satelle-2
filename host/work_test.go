@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -119,6 +120,81 @@ func TestWhatAnAgentWroteOutsideIsUndoneAndTheRestIsCommitted(t *testing.T) {
 	}
 }
 
+func TestACommandStartsFromWhatIsCommitted(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	p := w.story("sto_1", "child")
+	write(t, filepath.Join(p.dir, ".gitignore"), "cache\n")
+	git(t, p.dir, "add", "--all")
+	git(t, p.dir, "commit", "--quiet", "-m", "Ignore the cache")
+	source := git(t, w.Root, "rev-parse", "HEAD")
+	started := make(chan struct{}, 2)
+	run := func(command string) engine.Report {
+		return w.runner(func(ctx context.Context, a engine.Action) (engine.Report, error) {
+			started <- struct{}{}
+			return w.command(ctx, a)
+		}).Run(t.Context(), engine.Action{Item: "sto_1", Command: command, Source: source})
+	}
+	dirty := func() {
+		write(t, filepath.Join(p.dir, "check.sh"), "exit 0\n")
+		write(t, filepath.Join(p.dir, "new/one"), "x\n")
+		write(t, filepath.Join(p.dir, "cache/one"), "x\n")
+		write(t, git(t, p.dir, "rev-parse", "--path-format=absolute", "--git-path", "index.lock"), "")
+	}
+	dirty()
+	must(t, os.Remove(git(t, p.dir, "rev-parse", "--path-format=absolute", "--git-path", "index.lock")))
+	must(t, p.unlock(t.Context()))
+	dirty()
+	if r := run("vet"); r.Verdict != engine.Passed {
+		t.Fatalf("%+v", r)
+	}
+	if exists(filepath.Join(p.dir, "new")) || read(t, p.dir, "check.sh") != read(t, w.child, "check.sh") {
+		t.Error("the command judged what is not committed")
+	}
+	if !exists(filepath.Join(p.dir, "cache/one")) {
+		t.Error("the build cache is gone")
+	}
+	turns := &turn{}
+	first, second := 0, 0
+	one, err := turns.command(func() error { first++; return nil })
+	must(t, err)
+	two, err := turns.command(func() error { second++; return nil })
+	must(t, err)
+	one()
+	two()
+	three, err := turns.command(func() error { first++; return nil })
+	must(t, err)
+	three()
+	if first != 2 || second != 0 {
+		t.Errorf("the worktree was put back %d times for a first command and %d for a second beside it", first, second)
+	}
+}
+
+func TestAWorktreeThatStaysIsToldOnce(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	p := w.story("sto_1", "child")
+	must(t, w.Book.Move("sto_1", "blocked", "", "stop", ann))
+	w.edit("workflows/delivery.toml", "gates = [\"cancel-review\"]", "")
+	git(t, w.Root, "commit", "--quiet", "-am", "Cancel without a review")
+	w.apply()
+	must(t, w.Book.Move("sto_1", engine.Prior, "", "again", ann))
+	must(t, w.Book.Move("sto_1", "cancelled", "", "drop it", ann))
+	write(t, filepath.Join(p.dir, "left"), "x\n")
+	var said []string
+	tell := once(func(s string) { said = append(said, s) })
+	w.tidy(t.Context(), tell)
+	w.tidy(t.Context(), tell)
+	if len(said) != 1 || !strings.HasPrefix(said[0], "the worktree of sto_1 stays: ") {
+		t.Fatalf("%q", said)
+	}
+	must(t, os.Remove(filepath.Join(p.dir, "left")))
+	w.tidy(t.Context(), tell)
+	if exists(p.dir) || len(said) != 1 {
+		t.Fatalf("%q", said)
+	}
+}
+
 func TestAnItemWithNoRepositoryHasFilesAndTheirHash(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
@@ -160,6 +236,9 @@ func TestWritesCoverWhatTheyName(t *testing.T) {
 		{"**/x.go", "a/b/x.go", true},
 		{"a.go", "abgo", false},
 		{"a?.go", "ab.go", true},
+		{"**", "a\nb", true},
+		{"src", "src/a\nb", true},
+		{"src/*", "src/a\nb", true},
 		{".satelle/**", "satelle/x", false},
 	} {
 		if got := within([]string{c.pattern}, c.path); got != c.want {

@@ -37,7 +37,11 @@ func (p Pressure) over() string {
 		if r.limit == 0 {
 			continue
 		}
-		if now, err := pressed(r.name); err == nil && now > r.limit {
+		now, err := pressed(r.name)
+		if err != nil {
+			return fmt.Sprintf("the pressure of this machine cannot be read, and %s has a limit: %v", r.name, err)
+		}
+		if now > r.limit {
 			return fmt.Sprintf("this machine is under pressure: %s is at %.0f of the %.0f allowed", r.name, now, r.limit)
 		}
 	}

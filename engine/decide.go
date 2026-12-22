@@ -47,6 +47,8 @@ type Action struct {
 	Skill       string     `json:",omitempty"`
 	Person      string     `json:",omitempty"`
 	Worker      string     `json:",omitempty"`
+	Session     string     `json:",omitempty"`
+	Family      string     `json:",omitempty"`
 	Writes      []string   `json:",omitempty"`
 	Commands    []string   `json:",omitempty"`
 	OtherFamily bool       `json:",omitempty"`

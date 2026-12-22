@@ -110,6 +110,7 @@ type Item struct {
 	Request  *Action
 	Sessions []string
 	Families []string
+	Authors  []Author
 
 	Stayed  bool
 	Counted bool
@@ -118,6 +119,11 @@ type Item struct {
 	Task    string
 	Ended   bool
 	Carries []Carried
+}
+
+type Author struct {
+	Session string
+	Family  string
 }
 
 type Attempt struct {
@@ -277,6 +283,9 @@ func (f *folder) fold(e ledger.Event) error {
 		case OpStarted:
 			it.Tries[k] = v.Attempt
 			it.Open[k] = Attempt{Action: v, Started: at}
+			if v.Gate == "" && v.Kind == KindAgent {
+				it.Authors = append(it.Authors, Author{v.Session, v.Family})
+			}
 			if it.Began.IsZero() && it.Request == nil {
 				it.Began = at
 			}
@@ -364,16 +373,28 @@ func (it *Item) revise(r Revision, seq uint64, at time.Time) {
 	if same {
 		return
 	}
+	for _, a := range it.Authors {
+		it.Sessions = include(it.Sessions, a.Session)
+		it.Families = include(it.Families, a.Family)
+	}
+	it.Authors = nil
 	maps.DeleteFunc(it.Open, func(k string, _ Attempt) bool { return k != "" })
 	it.Since = at
 	it.changed(seq, at)
 }
 
+func include(list []string, name string) []string {
+	if name == "" || slices.Contains(list, name) {
+		return list
+	}
+	return append(list, name)
+}
+
 func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 	k := key(v.Gate, v.Part)
 	open := it.Open[k]
-	if v.Session != "" && v.Gate == "" && !slices.Contains(it.Sessions, v.Session) {
-		it.Sessions = append(it.Sessions, v.Session)
+	if v.Gate == "" {
+		it.Sessions = include(it.Sessions, v.Session)
 	}
 	if open.Kind == KindAsk && v.Verdict == Passed && !open.Asked {
 		open.Asked, open.Worker = true, ""
@@ -387,10 +408,11 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 		return
 	}
 	if v.After != nil {
-		if v.After.ID != it.Revision.ID && v.Family != "" && !slices.Contains(it.Families, v.Family) {
-			it.Families = append(it.Families, v.Family)
+		if v.After.ID != it.Revision.ID {
+			it.Families = include(it.Families, v.Family)
 		}
 		it.revise(*v.After, seq, at)
+		it.Authors = nil
 	}
 	it.Work = &Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq}
 	for _, b := range v.Back {

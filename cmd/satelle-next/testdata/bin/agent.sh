@@ -46,6 +46,7 @@ if test -n "$writes"; then
 	carry-on) refuse ;;
 	hang) sleep 300 ;;
 	fail) refuse; say failed "a test fails" ;;
+	leak) echo "$TRIAL_TOKEN" >&2; say passed "the token is $TRIAL_TOKEN" ;;
 	outside-ask) mkdir -p locked; echo x > locked/file; refuse; say cannot "the step needs it" ;;
 	outside) mkdir -p locked; echo x > locked/file ;;
 	silent) silent ;;

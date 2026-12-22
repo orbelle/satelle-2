@@ -55,7 +55,7 @@ func (a *answer) judged(raw json.RawMessage) {
 	}
 }
 
-const verdictInWords = "- how to answer: end with one JSON object and nothing after it: {\"verdict\": \"passed\", \"failed\" or \"cannot\", \"reason\": \"why\"}\n"
+const verdictInWords = "- how to answer: end the reply with one JSON object and nothing more: {\"verdict\": \"passed\", \"failed\" or \"cannot\", \"reason\": \"why\"}\n"
 
 func (a *answer) judgedInWords(text string) {
 	for at := range text {

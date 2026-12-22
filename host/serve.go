@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -20,7 +21,7 @@ const (
 )
 
 func (f *Factory) lock() (*os.File, error) {
-	file, err := os.OpenFile(f.runtime("serve.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	file, err := os.OpenFile(f.runtime("serve.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -47,30 +48,42 @@ func (f *Factory) NewID(prefix string) (string, error) {
 	})
 }
 
+func once(tell func(string)) func(string) {
+	var mu sync.Mutex
+	said := map[string]bool{}
+	return func(s string) {
+		mu.Lock()
+		defer mu.Unlock()
+		s = veil(s)
+		if !said[s] {
+			said[s] = true
+			tell(s)
+		}
+	}
+}
+
 func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
+	tell = once(tell)
 	held, err := f.lock()
 	if err != nil {
 		return err
 	}
 	defer held.Close()
 	for _, file := range f.runningFiles() {
-		end(file)
+		if g := end(file); g != 0 {
+			tell(fmt.Sprintf("process group %d may be left from an earlier serve, and it was not ended: when it began is not known", g))
+		}
 	}
 	checkouts, _ := filepath.Glob(f.runtime("sessions", "*", "checkout"))
 	for _, dir := range checkouts {
 		os.RemoveAll(dir)
 	}
-	last := map[string]bool{}
 	commands := f.runner(f.command)
 	loop := engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
-		NewID: func() (string, error) { return f.NewID("tsk") },
-		Take:  func(a engine.Action) bool { return f.room(ctx, a) == "" },
-		Tell: func(s string) {
-			if !last[s] {
-				last[s] = true
-				tell(s)
-			}
-		},
+		NewID:  func() (string, error) { return f.NewID("tsk") },
+		Take:   func(a engine.Action) bool { return f.room(ctx, a) == "" },
+		Tell:   tell,
+		Author: func(a engine.Action) engine.Author { return f.author(ctx, a) },
 		Runners: map[engine.Kind]engine.Runner{engine.KindCommand: commands, engine.KindAsk: commands, engine.KindCheck: commands,
 			engine.KindAgent: f.runner(f.perform), engine.KindCold: f.runner(f.cold)}}
 	tidying, done := context.WithCancel(ctx)
@@ -78,7 +91,7 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 	go func() {
 		defer close(ended)
 		for {
-			f.tidy(tidying)
+			f.tidy(tidying, tell)
 			select {
 			case <-tidying.Done():
 				return

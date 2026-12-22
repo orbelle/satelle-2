@@ -34,11 +34,78 @@ func (f *Factory) Apply(ctx context.Context, by engine.Actor) (Applying, error) 
 		a.Already = true
 		return a, nil
 	}
+	if err := f.stranded(ctx, commit); err != nil {
+		return a, err
+	}
 	if _, err := f.tree().git(ctx, "update-ref", "refs/satelle/applied/"+commit, commit); err != nil {
 		return a, err
 	}
 	_, err = f.Book.Apply(set, by)
 	return a, err
+}
+
+func (f *Factory) stranded(ctx context.Context, commit string) error {
+	c, err := f.configAt(ctx, commit)
+	if err != nil {
+		return err
+	}
+	agents, err := f.agentsAt(ctx, commit)
+	if err != nil {
+		return err
+	}
+	uses := map[string][]string{}
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		for _, id := range state.Order {
+			it := state.Items[id]
+			set := applied.Sets[it.Version]
+			if it.Ended || set.Workflows[it.Workflow].Steps[it.Step].Park {
+				continue
+			}
+			uses[id] = agentsOf(set, it.Workflow, map[string]bool{})
+		}
+	})
+	var faults []string
+	for _, id := range slices.Sorted(maps.Keys(uses)) {
+		for _, name := range uses[id] {
+			if _, ok := agents[name]; !ok {
+				faults = append(faults, fmt.Sprintf("%s has not ended and still uses agent %s, which %s no longer holds", id, name, agentsFile))
+			}
+		}
+		name, err := f.target(id)
+		if _, ok := c.Repositories[name]; err == nil && name != "" && !ok {
+			faults = append(faults, fmt.Sprintf("%s has not ended and still uses repository %s, which %s no longer holds", id, name, configFile))
+		}
+	}
+	if len(faults) != 0 {
+		return errors.New(strings.Join(faults, "\n"))
+	}
+	return nil
+}
+
+func agentsOf(set *engine.Set, workflow string, seen map[string]bool) []string {
+	if seen[workflow] {
+		return nil
+	}
+	seen[workflow] = true
+	flow := set.Workflows[workflow]
+	var names []string
+	judged := func(gates [][]string) {
+		for _, gate := range slices.Concat(gates...) {
+			names = append(names, set.Gates[gate].Agents...)
+		}
+	}
+	for _, s := range flow.Steps {
+		names = append(names, s.Agent)
+		judged(s.Gates)
+		if s.Queue != "" {
+			names = append(names, agentsOf(set, set.Queues[s.Queue].Workflow, seen)...)
+		}
+	}
+	for _, r := range flow.Routes {
+		judged(r.Gates)
+	}
+	slices.Sort(names)
+	return slices.DeleteFunc(slices.Compact(names), func(name string) bool { return name == "" })
 }
 
 func (f *Factory) load(ctx context.Context, commit string) (*engine.Set, []string, error) {

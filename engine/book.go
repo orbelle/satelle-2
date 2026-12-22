@@ -186,6 +186,10 @@ func (b *Book) revise(id string, r Revision, by Actor, unmoved func(*Item) bool)
 }
 
 func (b *Book) Do(a Action, by Actor, worker string) error {
+	return b.begin(a, by, worker, Author{})
+}
+
+func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 	return b.record(by, func() (entry, error) {
 		if a.Kind != KindOffer && by.Kind != ledger.KindSatelle {
 			return entry{}, refuse("only Satelle carries out what is due, and %s is not Satelle", by.Name)
@@ -208,6 +212,8 @@ func (b *Book) Do(a Action, by Actor, worker string) error {
 			return entry{OpFinished, a.Item, a.Step, a.Answer(Cannot, a.Reason)}, nil
 		case a.begins():
 			op = OpStarted
+			n.Session = author.Session
+			n.Family = author.Family
 			if a.Kind != KindPerson {
 				n.Worker = worker
 			}

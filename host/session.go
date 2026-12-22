@@ -37,24 +37,28 @@ type lines struct {
 func (l *lines) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.keep.Write(p)
 	l.rest = append(l.rest, p...)
 	for {
 		line, rest, ok := bytes.Cut(l.rest, []byte("\n"))
 		if !ok {
 			break
 		}
-		l.each(line)
+		l.line(line, "\n")
 		l.rest = bytes.Clone(rest)
 	}
 	return len(p), nil
+}
+
+func (l *lines) line(text []byte, end string) {
+	io.WriteString(l.keep, veil(string(text))+end)
+	l.each(text)
 }
 
 func (l *lines) end() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.rest) != 0 {
-		l.each(l.rest)
+		l.line(l.rest, "")
 		l.rest = nil
 	}
 }
@@ -98,8 +102,9 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 	if use.inWords {
 		s.prompt += verdictInWords
 	}
+	s.prompt = veil(s.prompt)
 	s.file = filepath.Join(dir, "prompt.md")
-	if err := errors.Join(os.MkdirAll(dir, 0o755), os.WriteFile(s.file, []byte(s.prompt), 0o600)); err != nil {
+	if err := errors.Join(os.MkdirAll(dir, 0o700), writeFile(s.file, s.prompt)); err != nil {
 		return a, err
 	}
 	log, err := os.OpenFile(filepath.Join(dir, "output.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
@@ -111,7 +116,7 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 	if err != nil {
 		return a, err
 	}
-	defer end(file)
+	defer ended(file)
 	limited := ctx
 	if agent.Limit != 0 {
 		var cancel context.CancelFunc

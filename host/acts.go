@@ -38,7 +38,7 @@ func (f *Factory) NewStory(ctx context.Context, file string, by engine.Actor) (s
 	if err != nil {
 		return "", err
 	}
-	return id, f.Book.Create(id, engine.Created{Title: s.Title, Text: s.Text, Category: s.Category, Tags: s.Tags, Repository: s.Repository}, by)
+	return id, f.Book.Create(id, engine.Created{Title: veil(s.Title), Text: veil(s.Text), Category: s.Category, Tags: s.Tags, Repository: s.Repository}, by)
 }
 
 func (f *Factory) Answer(id, gate string, yes bool, reason string, by engine.Actor) error {
@@ -52,10 +52,18 @@ func (f *Factory) Answer(id, gate string, yes bool, reason string, by engine.Act
 	}
 	for _, open := range it.Open {
 		if open.Gate == gate || open.Gate == "" && it.Step == gate {
-			return f.Book.Finish(open.Answer(verdict, reason), by)
+			return f.Book.Finish(open.Answer(verdict, veil(reason)), by)
 		}
 	}
 	return fmt.Errorf("%s asks nobody about %s now", id, gate)
+}
+
+func (f *Factory) Move(id, to, at, reason string, by engine.Actor) error {
+	return f.Book.Move(id, to, at, veil(reason), by)
+}
+
+func (f *Factory) Adopt(id, step, reason string, by engine.Actor) error {
+	return f.Book.Adopt(id, step, veil(reason), by)
 }
 
 func (f *Factory) Start(queue string, by engine.Actor) (string, error) {
@@ -119,6 +127,8 @@ func MayAct(c Caller, act string) error {
 	switch {
 	case c.Inside == ofAgent:
 		return fmt.Errorf("%s is refused: this is an agent's session, which reports only through its own verdict", act)
+	case c.Inside == ofGate:
+		return fmt.Errorf("%s is refused: this is the script of a gate, which only judges", act)
 	case c.Inside == ofScript && act != "apply" && act != "story new":
 		return fmt.Errorf("%s is refused: this is a script that Satelle runs, and only a person does it", act)
 	case c.Kind == ledger.KindAgent && (act == "apply" || act == "answer" || act == "adopt" || act == "serve"):

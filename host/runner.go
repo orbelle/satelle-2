@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -28,13 +29,14 @@ type counted struct {
 func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	c.f.count(a.Item, 1)
 	defer c.f.count(a.Item, -1)
-	turn, _ := c.f.turns.LoadOrStore(a.Item, &sync.RWMutex{})
+	found, _ := c.f.turns.LoadOrStore(a.Item, &turn{})
+	t := found.(*turn)
 	if a.Kind == engine.KindAgent {
-		turn.(*sync.RWMutex).Lock()
-		defer turn.(*sync.RWMutex).Unlock()
+		t.work.Lock()
+		defer t.work.Unlock()
 	} else {
-		turn.(*sync.RWMutex).RLock()
-		defer turn.(*sync.RWMutex).RUnlock()
+		t.work.RLock()
+		defer t.work.RUnlock()
 	}
 	var err error
 	if a.Revision.ID == "" {
@@ -45,7 +47,11 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		r, err = c.do(ctx, a)
 	}
 	if err != nil {
-		return engine.Report{Verdict: engine.Cannot, Reason: err.Error()}
+		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error()}
+	}
+	r.Reason = veil(r.Reason)
+	for i := range r.Back {
+		r.Back[i].Reason = veil(r.Back[i].Reason)
 	}
 	return r
 }
@@ -63,6 +69,28 @@ func (f *Factory) working(id string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.live[id] != 0
+}
+
+type turn struct {
+	work     sync.RWMutex
+	mu       sync.Mutex
+	commands int
+}
+
+func (t *turn) command(first func() error) (done func(), err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.commands == 0 {
+		if err := first(); err != nil {
+			return nil, err
+		}
+	}
+	t.commands++
+	return func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.commands--
+	}, nil
 }
 
 type setting struct {
@@ -85,10 +113,10 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 		return s, err
 	}
 	story := f.runtime("stories", a.Item+".txt")
-	if err := os.MkdirAll(filepath.Dir(story), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(story), 0o700); err != nil {
 		return s, err
 	}
-	if err := os.WriteFile(story, []byte(s.item.Text), 0o644); err != nil {
+	if err := writeFile(story, s.item.Text); err != nil {
 		return s, err
 	}
 	program, err := os.Executable()
@@ -124,19 +152,38 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	if _, err := os.Stat(scriptIn(s.substrate, a.Command)); err != nil {
 		return engine.Report{}, err
 	}
-	file, through, err := f.registered(ofScript)
+	found, _ := f.turns.LoadOrStore(a.Item, &turn{})
+	done, err := found.(*turn).command(func() error { return s.restore(ctx) })
 	if err != nil {
 		return engine.Report{}, err
 	}
-	defer end(file)
+	defer done()
+	kind := ofScript
+	if a.Gate != "" {
+		kind = ofGate
+	}
+	file, through, err := f.registered(kind)
+	if err != nil {
+		return engine.Report{}, err
+	}
+	defer ended(file)
 	c := engine.Commands{Env: s.env, Through: through, Work: f.workDir,
 		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}
 	a.Command = filepath.Base(a.Command)
 	return c.Run(ctx, a), nil
 }
 
+func (f *Factory) author(ctx context.Context, a engine.Action) engine.Author {
+	who := engine.Author{Session: newUUID()}
+	if source, err := f.source(); err == nil {
+		agents, _ := f.agentsAt(ctx, source)
+		who.Family = agents[a.Agent].Family
+	}
+	return who
+}
+
 func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent, session, error) {
-	made := session{id: newUUID()}
+	made := session{id: cmp.Or(a.Session, newUUID())}
 	s, err := f.setting(ctx, a)
 	if err != nil {
 		return s, Agent{}, made, err
@@ -210,11 +257,11 @@ func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *s
 		return nil, err
 	}
 	made.facts = filepath.Join(f.sessionDir(made.id), "change")
-	if err := os.MkdirAll(made.facts, 0o755); err != nil {
+	if err := os.MkdirAll(made.facts, 0o700); err != nil {
 		return nil, err
 	}
 	file := filepath.Join(made.facts, "change.diff")
-	return append(facts, fact{"the change", file}), os.WriteFile(file, []byte(diff), 0o644)
+	return append(facts, fact{"the change", file}), writeFile(file, diff)
 }
 
 func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, error) {
@@ -229,6 +276,9 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, error) {
 	s, agent, made, err := f.session(ctx, a)
 	if err != nil {
+		return engine.Report{}, err
+	}
+	if err := s.unlock(ctx); err != nil {
 		return engine.Report{}, err
 	}
 	start := s.start(a.Visit)

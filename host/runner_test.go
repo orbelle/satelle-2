@@ -2,6 +2,8 @@ package host
 
 import (
 	"context"
+	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -51,5 +53,22 @@ func TestAnItemWithNoRevisionYetIsGivenTheOneItIsAt(t *testing.T) {
 	run.Run(t.Context(), engine.Action{Item: "sto_1", Kind: engine.KindAgent})
 	if want := w.revision("sto_1").ID; got != want {
 		t.Fatalf("it is told revision %q and not %q", got, want)
+	}
+}
+
+func TestAnAgentFindsTheWorkThatAKilledAttemptLeft(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	p := w.story("sto_1", "child")
+	at := w.revision("sto_1")
+	must(t, p.begin(t.Context(), p.start(1), at.ID))
+	write(t, filepath.Join(p.dir, "parts/left"), "3\n")
+	r := w.runner(w.perform).Run(t.Context(), engine.Action{Item: "sto_1", Kind: engine.KindAgent, Agent: "coder", Skill: "coder", Step: "code", Visit: 1,
+		Attempt: 2, Revision: at, Writes: []string{"parts"}, Source: git(t, w.Root, "rev-parse", "HEAD")})
+	if r.Verdict != engine.Passed {
+		t.Fatalf("%+v", r)
+	}
+	if got := w.revision("sto_1").Paths; !slices.Equal(got, []string{"parts/left"}) {
+		t.Fatalf("the work that was left is gone: %v", got)
 	}
 }

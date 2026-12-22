@@ -3,8 +3,10 @@ package host
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
+	"os"
 
 	_ "modernc.org/sqlite"
 
@@ -23,6 +25,13 @@ type Store struct {
 }
 
 func OpenStore(path string) (*Store, error) {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err == nil {
+		err = errors.Join(file.Chmod(0o600), file.Close())
+	}
+	if err != nil {
+		return nil, err
+	}
 	s, err := openStore(path, "rwc")
 	if err != nil {
 		return nil, err

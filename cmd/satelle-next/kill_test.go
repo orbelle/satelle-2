@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -11,7 +13,7 @@ import (
 )
 
 var points = []string{"agent-before", "agent-after", "gate-review", "test-unit-tests", "pr-before", "pr-after", "merge-between", "integration",
-	"find-cause", "land-before", "land-after", "publish-before", "publish-after", "deploy"}
+	"find-cause", "land-before", "land-after", "publish-before", "publish-after", "deploy", "kept"}
 
 func TestServeKilledAnywhereComesToTheSameEndAndDoesNothingTwice(t *testing.T) {
 	for _, group := range [][]string{points[:5], points[5:10], points[10:], points, nil} {
@@ -22,8 +24,63 @@ func TestServeKilledAnywhereComesToTheSameEndAndDoesNothingTwice(t *testing.T) {
 	}
 }
 
+func (w *world) watchGit() {
+	w.t.Helper()
+	real, err := exec.LookPath("git")
+	w.must(err)
+	bin := filepath.Join(w.stage, "bin")
+	w.write(filepath.Join(bin, "git"), fmt.Sprintf(`#!/bin/sh
+%s "$@"
+code=$?
+case "$*" in
+*"update-ref -d refs/satelle/start/"*)
+	mv "$STAGE/kill/kept" "$STAGE/kill/took.$$" 2>/dev/null && kill -9 "$(cat "$STAGE/serve.pid")" ;;
+esac
+exit $code
+`, real))
+	w.must(os.Chmod(filepath.Join(bin, "git"), 0o755))
+	i := slices.IndexFunc(w.env, func(e string) bool { return strings.HasPrefix(e, "PATH=") })
+	w.env = slices.Clone(w.env)
+	w.env[i] = "PATH=" + bin + ":" + strings.TrimPrefix(w.env[i], "PATH=")
+}
+
+func (w *world) dead() bool {
+	if !gone(w.serving.Process.Pid) {
+		return false
+	}
+	w.serving.Wait()
+	w.log.Close()
+	return true
+}
+
+func TestTheAuthorIsKnownWhenServeIsKilledBetweenTheCommitAndItsRecord(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "agents.toml", `family = "grok"`, `family = "claude"`)
+	w.watchGit()
+	w.write(filepath.Join(w.stage, "kill", "kept"), "")
+	w.edit("workflows/delivery.toml", "start = \"backlog\"", "start = \"code\"")
+	w.commit(w.factory, "Start with the code")
+	w.ok("apply")
+	id := w.story("Part one", part("one", "2", "2"))
+	w.serve()
+	w.until("serve is killed", w.dead)
+	if n := len(w.entries(id, "finished")); n != 0 {
+		t.Fatalf("%d results were recorded before the kill", n)
+	}
+	if got := w.git(w.child, "show", "satelle/"+id+":parts/one"); got != "2" {
+		t.Fatalf("the work was not committed before the kill: %s", got)
+	}
+	w.serve()
+	w.at("blocked", id)
+	if why := w.status().Person[0].What; !strings.Contains(why, "asks for another model family than claude") {
+		t.Fatal(why)
+	}
+	w.stop()
+}
+
 func killed(t *testing.T, group []string) {
 	w := newWorld(t, "workflows/factory.toml", "min = 1", "min = 2")
+	w.watchGit()
 	for _, point := range group {
 		w.write(filepath.Join(w.stage, "kill", point), "")
 	}
@@ -33,9 +90,7 @@ func killed(t *testing.T, group []string) {
 	died := 0
 	w.serve()
 	w.until("both stories are done", func() bool {
-		if w.serving.Process.Signal(syscall.Signal(0)) != nil || gone(w.serving.Process.Pid) {
-			w.serving.Wait()
-			w.log.Close()
+		if w.dead() {
 			died++
 			w.serve()
 		}

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -143,6 +145,65 @@ func TestTwoStoriesAtOnceOnAMachineOfTwoAndNeverThree(t *testing.T) {
 	}
 	if most != 2 {
 		t.Fatalf("%d items were worked on at once", most)
+	}
+	w.stop()
+}
+
+func TestASecretIsInNothingThatIsWritten(t *testing.T) {
+	t.Parallel()
+	const secret = "s3cret-value-1234"
+	w := newWorld(t, "scripts/scope", "changed=", "echo \"$TRIAL_TOKEN\"\nexit 0\nchanged=")
+	w.env = append(w.env, "TRIAL_TOKEN="+secret)
+	id := w.story("Part one", part("one", "2", "2")+"\nbehave leak\nthe token is "+secret)
+	w.serve()
+	w.at("done", id)
+	stopped := w.story("Part two", part("two", "2", "2"))
+	w.stop()
+	w.run("move", stopped, "blocked", "it holds", secret)
+	hidden := w.ok("log", id)
+	if !strings.Contains(hidden, "the token is [hidden]") || !strings.Contains(hidden, "finished scope passed") {
+		t.Fatalf("the test leaked nothing:\n%s", hidden)
+	}
+	read := 0
+	for _, dir := range []string{w.path("runtime"), filepath.Join(w.stage, "sessions"), filepath.Join(w.stage, "serve.log")} {
+		w.must(filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() {
+				return err
+			}
+			read++
+			data, err := os.ReadFile(path)
+			if bytes.Contains(data, []byte(secret)) {
+				t.Errorf("%s holds the secret", path)
+			}
+			return err
+		}))
+	}
+	logs, _ := filepath.Glob(w.path("runtime/sessions/*/output.log"))
+	found := slices.ContainsFunc(logs, func(path string) bool {
+		data, _ := os.ReadFile(path)
+		return bytes.Contains(data, []byte("[hidden]\n"))
+	})
+	if read < 20 || !found {
+		t.Fatalf("%d files were read, and a log holds the hidden line: %v", read, found)
+	}
+}
+
+func TestOnlyTheCommandOfAStepMayApplyOrRaiseAStory(t *testing.T) {
+	t.Parallel()
+	try := `"$SATELLE" story new "$STAGE/raise.toml" >> "$STAGE/$name" 2>&1 || true
+"$SATELLE" apply >> "$STAGE/$name" 2>&1 || true
+env -u SATELLE_ITEM -u SATELLE_GATE "$SATELLE" apply >> "$STAGE/$name" 2>&1 || true
+`
+	w := newWorld(t, "scripts/vet", "for file", try+"for file", "scripts/pr", "point pr-before", try)
+	w.write(filepath.Join(w.stage, "raise.toml"), "title = \"another\"\ntext = \"a text\"\n")
+	id := w.story("Part one", part("one", "2", "2"))
+	w.serve()
+	w.at("done", id)
+	if said := w.read("vet"); said == "" || strings.Count(said, "is refused: this is the script of a gate, which only judges") != strings.Count(said, "\n") {
+		t.Errorf("a gate did more than judge:\n%s", said)
+	}
+	if said := w.read("pr"); strings.Contains(said, "refused") || strings.Count(said, "is already applied") != 2 || !strings.Contains(said, "sto_") {
+		t.Errorf("the command of a step was refused:\n%s", said)
 	}
 	w.stop()
 }
