@@ -289,11 +289,11 @@ package	name	class	reference
 ./factory	TestAC1ResumeReleasesARoundsHoldAtItsStation	unclassified	
 ./factory	TestAC1ResumeReleasesAnAbandonedHold	unclassified	
 ./factory	TestAC1SQLiteKeepsTheLogInAnAppendOnlyObservationsTable	unclassified	
-./factory	TestAC1SatelleHubBuildsWithoutCgo	unclassified	
 ./factory	TestAC1StoryTagRecordsOneEventAndChangesOnlyTheTags	unclassified	
 ./factory	TestAC1StoryWaitsAtStartForOpenDependency	unclassified	
 ./factory	TestAC1TheLimitCountsOnlyStoriesNotYetStarted	unclassified	
 ./factory	TestAC1TheLimitInForceIsTheLargerOfOpenLimitAndOpenDaysTimesTheStoriesDonePerDay	unclassified	
+./factory	TestAC1TheSQLiteStoreBuildsWithoutCgo	unclassified	
 ./factory	TestAC1TheSealOfAOneItemCommitCostsTheSameCPUAt800And20000Items	unclassified	
 ./factory	TestAC1UnknownFieldsAreReadAndKeptByteForByteOnWrite	unclassified	
 ./factory	TestAC1UnknownMembersAreSplicedBackWhereTheyWere	unclassified	
