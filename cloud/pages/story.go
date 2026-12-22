@@ -117,6 +117,7 @@ type told struct {
 	part
 	Carries []engine.Carried
 	Carried part
+	typed   *draft
 }
 
 type gate struct {
@@ -140,7 +141,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	if it == nil {
 		return "", nil, false
 	}
-	t := told{Item: it, Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason}
+	t := told{Item: it, Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason, typed: typed(r)}
 	mine := func(l line) bool { return l.Item == it.ID }
 	for _, l := range slices.Concat(k.status.Runs, k.status.Waits) {
 		if mine(l) {

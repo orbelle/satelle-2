@@ -24,6 +24,10 @@ func (w *world) agrees(what string) (moves, answers, starts int) {
 	for _, by := range []Actor{owner, bystander, orchestrator} {
 		for _, id := range state.Order {
 			it := state.Items[id]
+			same := Created{Title: it.Title, Text: it.Text, Category: it.Category, Tags: it.Tags, Repository: it.Repository}
+			if may, err := Rewordable(applied, state, id), w.copied().Reword(id, same, by); fmt.Sprint(may) != fmt.Sprint(err) {
+				w.t.Errorf("AC3: %s: %s is offered to be changed with %v, and changing it says %v", what, id, may, err)
+			}
 			ways := Routes(applied, state, id, by)
 			for to := range applied.Sets[it.Version].Workflows[it.Workflow].Steps {
 				i := slices.IndexFunc(ways, func(way Way) bool { return way.To == to })
@@ -159,4 +163,23 @@ func TestAC4AnActIsRecordedOnceAndNotAfterItsStep(t *testing.T) {
 		t.Errorf("AC4: a refusal is recorded twice: %v", err)
 	}
 	w.must(w.book.Move("sto_1", "backlog", "", "go on", owner))
+}
+
+func TestAC3AWordingThatWasChangedSinceIsNotOverwritten(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, loaded(t, edited(t)))
+	w.create("sto_1", Created{Title: "one"})
+	first := w.item("sto_1").Worded
+	w.must(w.book.RewordSince("sto_1", first, Created{Title: "two"}, owner))
+	w.refused(w.book.RewordSince("sto_1", first, Created{Title: "three"}, owner), "sto_1 was changed since this was asked")
+	second := w.item("sto_1").Worded
+	w.must(w.book.Describe("sto_1", "", []string{"seen"}, owner))
+	w.refused(w.book.RewordSince("sto_1", second, Created{Title: "three"}, owner), "sto_1 was changed since this was asked")
+	w.must(w.book.RewordSince("sto_1", w.item("sto_1").Worded, Created{Title: "three"}, owner))
+	if now := w.item("sto_1"); now.Title != "three" || first == 0 {
+		t.Errorf("AC3: the story is %+v", now)
+	}
+	if applied, state := w.fold(); Rewordable(applied, state, "sto_9") == nil {
+		t.Error("AC3: a story that does not exist can be changed")
+	}
 }

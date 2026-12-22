@@ -112,6 +112,7 @@ type Item struct {
 	Title      string
 	Text       string
 	Repository string
+	Worded     uint64
 
 	Step      string
 	Prior     string
@@ -303,13 +304,13 @@ func (f *folder) fold(e ledger.Event) error {
 	switch e.Operation {
 	case OpDescribed:
 		return with(e, func(v Created) {
-			it.Category, it.Tags = v.Category, v.Tags
+			it.Category, it.Tags, it.Worded = v.Category, v.Tags, e.Sequence
 			it.Stay = ""
 		})
 	case OpReworded:
 		return with(e, func(v Created) {
 			it.Title, it.Text, it.Category, it.Tags = v.Title, v.Text, v.Category, v.Tags
-			it.Results = map[string]Outcome{}
+			it.Results, it.Worded = map[string]Outcome{}, e.Sequence
 			if v.Workflow == "" {
 				it.changed(e.Sequence, at)
 				return
@@ -381,7 +382,7 @@ func (f *folder) fold(e ledger.Event) error {
 
 func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it := &Item{ID: e.Subject, Workflow: v.Workflow, Version: v.Version, Category: v.Category, Tags: v.Tags,
-		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries, Title: v.Title, Text: v.Text, Repository: v.Repository,
+		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries, Title: v.Title, Text: v.Text, Repository: v.Repository, Worded: e.Sequence,
 		Tries: map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}}
 	it.enter(e.Station, e.Sequence, at)
 	f.state.Items[it.ID] = it

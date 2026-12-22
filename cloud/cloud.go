@@ -52,6 +52,8 @@ const (
 	ActMove   = "move"
 	ActAnswer = "answer"
 	ActStart  = "start"
+	ActNew    = "new"
+	ActChange = "change"
 	Yes       = "yes"
 	No        = "no"
 )
@@ -146,11 +148,20 @@ type Act struct {
 	For    uint64 `json:"for,omitempty"`
 	Answer string `json:"answer,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	Story  *Story `json:"story,omitempty"`
 
 	Made   time.Time `json:"made,omitzero"`
 	Handed bool      `json:"handed,omitempty"`
 	Back   bool      `json:"back,omitempty"`
 	Event  uint64    `json:"event,omitempty"`
+}
+
+type Story struct {
+	Title      string   `json:"title"`
+	Text       string   `json:"text,omitempty"`
+	Category   string   `json:"category,omitempty"`
+	Tags       []string `json:"tags,omitempty"`
+	Repository string   `json:"repository,omitempty"`
 }
 
 type Beat struct {

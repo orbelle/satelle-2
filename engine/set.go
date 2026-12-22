@@ -14,16 +14,17 @@ import (
 )
 
 type Set struct {
-	Source    string
-	Workflows map[string]Workflow
-	Gates     map[string]Gate
-	Queues    map[string]Queue
-	Rules     Rules
-	Depends   Depends
-	Groups    []Group
-	Waiting   *Waiting            `json:",omitempty"`
-	People    map[string][]string `json:",omitempty"`
-	From      map[string]string   `json:"-"`
+	Source       string
+	Workflows    map[string]Workflow
+	Gates        map[string]Gate
+	Queues       map[string]Queue
+	Rules        Rules
+	Depends      Depends
+	Groups       []Group
+	Waiting      *Waiting            `json:",omitempty"`
+	People       map[string][]string `json:",omitempty"`
+	Repositories []string            `json:",omitempty"`
+	From         map[string]string   `json:"-"`
 }
 
 type Workflow struct {

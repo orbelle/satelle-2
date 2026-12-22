@@ -176,11 +176,15 @@ func (b *Book) Standing(id string) []Standing {
 }
 
 func (b *Book) view(id string) (view, error) {
-	it := b.f.state.Items[id]
+	return decider{b.f.applied, b.f.state, b.now()}.open(id)
+}
+
+func (d decider) open(id string) (view, error) {
+	it := d.state.Items[id]
 	if it == nil {
 		return view{}, refuse("there is no item %s", id)
 	}
-	v := decider{b.f.applied, b.f.state, b.now()}.view(it)
+	v := d.view(it)
 	if it.Ended {
 		return v, refuse("%s ended at %s", id, it.Step)
 	}
@@ -234,30 +238,49 @@ func (b *Book) Describe(id, category string, tags []string, by Actor) error {
 	})
 }
 
+func (v view) rewordable() error {
+	it, id := v.it, v.it.ID
+	for _, open := range it.Open {
+		what := "the work of step " + it.Step
+		if open.Gate != "" {
+			what = "gate " + open.Gate
+		}
+		return refuse("%s cannot be revised while %s is under way", id, what)
+	}
+	if it.Request != nil {
+		return refuse("%s cannot be revised while its move to %s is being judged", id, it.Request.To)
+	}
+	if it.Task != "" {
+		return refuse("%s cannot be revised while %s carries it", id, it.Task)
+	}
+	return nil
+}
+
 func (b *Book) Reword(id string, c Created, by Actor) error {
+	return b.on(id, by, func(v view) (entry, error) { return v.reword(c) })
+}
+
+func (b *Book) RewordSince(id string, worded uint64, c Created, by Actor) error {
 	return b.on(id, by, func(v view) (entry, error) {
-		it := v.it
-		for _, open := range it.Open {
-			what := "the work of step " + it.Step
-			if open.Gate != "" {
-				what = "gate " + open.Gate
-			}
-			return entry{}, refuse("%s cannot be revised while %s is under way", id, what)
+		if v.it.Worded != worded {
+			return entry{}, refuse("%s was changed since this was asked", id)
 		}
-		if it.Request != nil {
-			return entry{}, refuse("%s cannot be revised while its move to %s is being judged", id, it.Request.To)
-		}
-		if it.Task != "" {
-			return entry{}, refuse("%s cannot be revised while %s carries it", id, it.Task)
-		}
-		if c.Repository != it.Repository && (it.Queue == "" || c.Repository != "") {
-			return v.rehome(c)
-		}
-		if to := v.set.Choose(c.Category, c.Tags, it.Repository); to != it.Workflow && to != v.set.Choose(it.Category, it.Tags, it.Repository) {
-			return entry{}, refuse("%s is on workflow %q and cannot be moved to workflow %q", id, it.Workflow, to)
-		}
-		return entry{OpReworded, id, it.Step, Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags}}, nil
+		return v.reword(c)
 	})
+}
+
+func (v view) reword(c Created) (entry, error) {
+	it := v.it
+	if err := v.rewordable(); err != nil {
+		return entry{}, err
+	}
+	if c.Repository != it.Repository && (it.Queue == "" || c.Repository != "") {
+		return v.rehome(c)
+	}
+	if to := v.set.Choose(c.Category, c.Tags, it.Repository); to != it.Workflow && to != v.set.Choose(it.Category, it.Tags, it.Repository) {
+		return entry{}, refuse("%s is on workflow %q and cannot be moved to workflow %q", it.ID, it.Workflow, to)
+	}
+	return entry{OpReworded, it.ID, it.Step, Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags}}, nil
 }
 
 func (v view) rehome(c Created) (entry, error) {
