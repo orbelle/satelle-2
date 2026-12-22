@@ -143,7 +143,8 @@ func (b *Book) Create(id string, c Created, by Actor) error {
 	return b.record(by, func() (entry, error) {
 		set := b.f.applied.set(b.f.applied.Current)
 		n := Created{Workflow: cmp.Or(c.Workflow, set.Choose(c.Category, c.Tags)), Version: b.f.applied.Current,
-			Category: c.Category, Tags: c.Tags, Revision: c.Revision, Reason: c.Reason}
+			Category: c.Category, Tags: c.Tags, Revision: c.Revision, Reason: c.Reason,
+			Title: c.Title, Text: c.Text, Repository: c.Repository}
 		flow, ok := set.Workflows[n.Workflow]
 		if !ok {
 			return entry{}, refuse("%s has no workflow: %q is not an applied one", id, n.Workflow)

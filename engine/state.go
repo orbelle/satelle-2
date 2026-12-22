@@ -88,6 +88,10 @@ type Item struct {
 	Tags     []string
 	Revision Revision
 
+	Title      string
+	Text       string
+	Repository string
+
 	Step      string
 	Prior     string
 	Visit     int
@@ -147,14 +151,17 @@ type appliedEvent struct {
 }
 
 type Created struct {
-	Workflow string    `json:",omitempty"`
-	Version  string    `json:",omitempty"`
-	Queue    string    `json:",omitempty"`
-	Category string    `json:",omitempty"`
-	Reason   string    `json:",omitempty"`
-	Tags     []string  `json:",omitempty"`
-	Revision Revision  `json:",omitzero"`
-	Carries  []Carried `json:",omitempty"`
+	Workflow   string    `json:",omitempty"`
+	Version    string    `json:",omitempty"`
+	Queue      string    `json:",omitempty"`
+	Category   string    `json:",omitempty"`
+	Reason     string    `json:",omitempty"`
+	Tags       []string  `json:",omitempty"`
+	Revision   Revision  `json:",omitzero"`
+	Carries    []Carried `json:",omitempty"`
+	Title      string    `json:",omitempty"`
+	Text       string    `json:",omitempty"`
+	Repository string    `json:",omitempty"`
 }
 
 type Report struct {
@@ -302,7 +309,7 @@ func (f *folder) fold(e ledger.Event) error {
 
 func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it := &Item{ID: e.Subject, Workflow: v.Workflow, Version: v.Version, Category: v.Category, Tags: v.Tags,
-		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries,
+		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries, Title: v.Title, Text: v.Text, Repository: v.Repository,
 		Tries: map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}}
 	it.enter(e.Station, e.Sequence, at)
 	f.state.Items[it.ID] = it

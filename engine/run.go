@@ -28,6 +28,7 @@ type Commands struct {
 	Scripts func(source string) string
 	Work    func(item string) string
 	Env     []string
+	Through []string
 }
 
 func (c Commands) Run(ctx context.Context, a Action) Report {
@@ -46,7 +47,8 @@ func (c Commands) Run(ctx context.Context, a Action) Report {
 	for _, item := range a.Carries {
 		carries = append(carries, item.Item)
 	}
-	cmd := exec.CommandContext(ctx, filepath.Join(c.Scripts(a.Source), a.Command))
+	argv := append(slices.Clone(c.Through), filepath.Join(c.Scripts(a.Source), a.Command))
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = c.Work(a.Item)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
