@@ -47,7 +47,7 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		r, err = c.do(ctx, a)
 	}
 	if err != nil {
-		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error()}
+		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Barred: r.Barred}
 	}
 	r.Reason = veil(r.Reason)
 	for i := range r.Back {
@@ -98,6 +98,7 @@ type setting struct {
 	item      engine.Item
 	substrate string
 	env       []string
+	config    Config
 }
 
 func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error) {
@@ -110,6 +111,9 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 		return s, err
 	}
 	if s.substrate, err = f.substrate(ctx, a.Source); err != nil {
+		return s, err
+	}
+	if s.config, err = f.Config(ctx); err != nil {
 		return s, err
 	}
 	story := f.runtime("stories", a.Item+".txt")
@@ -152,6 +156,9 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	if _, err := os.Stat(scriptIn(s.substrate, a.Command)); err != nil {
 		return engine.Report{}, err
 	}
+	if err := f.mayUse(s.config, a); err != nil {
+		return engine.Report{Barred: true}, err
+	}
 	found, _ := f.turns.LoadOrStore(a.Item, &turn{})
 	done, err := found.(*turn).command(func() error {
 		if s.hasCommits() && s.ref(ctx, s.start(s.item.Visit)) != "" {
@@ -163,6 +170,13 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 		return engine.Report{}, err
 	}
 	defer done()
+	for _, name := range a.Secrets {
+		value, err := f.read(ctx, name, s.config.Secrets[name])
+		if err != nil {
+			return engine.Report{Barred: true}, err
+		}
+		s.env = append(s.env, name+"="+value)
+	}
 	kind := ofScript
 	if a.Gate != "" {
 		kind = ofGate
@@ -172,7 +186,7 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 		return engine.Report{}, err
 	}
 	defer ended(file)
-	c := engine.Commands{Env: s.env, Through: through, Work: f.workDir, Hide: veil,
+	c := engine.Commands{Base: s.config.environ(), Env: s.env, Through: through, Work: f.workDir, Hide: veil,
 		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}
 	a.Command = filepath.Base(a.Command)
 	return c.Run(ctx, a), nil
@@ -225,6 +239,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 		return s, agent, made, err
 	}
 	made.dir = s.dir
+	made.config = s.config
 	made.writes = a.Writes
 	for _, name := range a.Commands {
 		made.commands = append(made.commands, scriptIn(s.substrate, name))

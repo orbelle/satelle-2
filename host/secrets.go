@@ -1,12 +1,21 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 const (
@@ -15,6 +24,65 @@ const (
 )
 
 var secretName = regexp.MustCompile(`(?i)token|secret|key|passw|credential`)
+
+var concealed struct {
+	sync.Mutex
+	values []string
+}
+
+func conceal(value string) {
+	concealed.Lock()
+	defer concealed.Unlock()
+	if value != "" && !slices.Contains(concealed.values, value) {
+		concealed.values = append(concealed.values, value)
+	}
+}
+
+func (c Config) environ(keep ...string) []string {
+	return slices.DeleteFunc(os.Environ(), func(e string) bool {
+		name, _, _ := strings.Cut(e, "=")
+		_, named := c.Secrets[name]
+		return len(c.Secrets) != 0 && !slices.Contains(keep, name) && (named || secretName.MatchString(name))
+	})
+}
+
+func (f *Factory) mayUse(c Config, a engine.Action) error {
+	where, err := f.target(a.Item)
+	if err != nil {
+		return err
+	}
+	for _, name := range a.Secrets {
+		if _, ok := c.Secrets[name]; !ok || !slices.Contains(c.Repositories[where].Secrets, name) {
+			return fmt.Errorf("the work of repository %q may not use secret %s", where, name)
+		}
+	}
+	return nil
+}
+
+func (f *Factory) read(ctx context.Context, name string, s Secret) (string, error) {
+	file, through, err := f.registered(ofScript)
+	if err != nil {
+		return "", err
+	}
+	defer ended(file)
+	argv := append(through, s.Command)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir = f.Root
+	cmd.Env = append(os.Environ(), "SATELLE_SECRET="+name)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.Output()
+	value := strings.TrimRight(string(out), "\r\n")
+	if err != nil {
+		return "", fmt.Errorf("secret %s cannot be read: %s ended with %w", name, filepath.Base(s.Command), err)
+	}
+	if value == "" {
+		return "", fmt.Errorf("secret %s cannot be read: %s printed nothing", name, filepath.Base(s.Command))
+	}
+	conceal(value)
+	return value, nil
+}
 
 func veil(text string) string {
 	for _, s := range secrets() {
@@ -36,16 +104,23 @@ func Veiled(err error) error {
 }
 
 func secrets() (all []string) {
-	for _, e := range os.Environ() {
-		name, value, _ := strings.Cut(e, "=")
-		if len(value) < secretLength || !secretName.MatchString(name) {
-			continue
-		}
+	add := func(value string) {
 		all = append(all, value, quoted(value))
 		for line := range strings.Lines(value) {
 			if line = strings.TrimSpace(line); len(line) >= secretLength {
 				all = append(all, line, quoted(line))
 			}
+		}
+	}
+	concealed.Lock()
+	for _, value := range concealed.values {
+		add(value)
+	}
+	concealed.Unlock()
+	for _, e := range os.Environ() {
+		name, value, _ := strings.Cut(e, "=")
+		if len(value) >= secretLength && secretName.MatchString(name) {
+			add(value)
 		}
 	}
 	slices.SortFunc(all, func(a, b string) int { return len(b) - len(a) })

@@ -29,6 +29,7 @@ type session struct {
 	file     string
 	writes   []string
 	commands []string
+	config   Config
 }
 
 type answer struct {

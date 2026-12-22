@@ -32,6 +32,7 @@ const (
 type Commands struct {
 	Scripts func(source string) string
 	Work    func(item string) string
+	Base    []string
 	Env     []string
 	Through []string
 	Hide    func(string) string
@@ -63,7 +64,11 @@ func (c Commands) Run(ctx context.Context, a Action) Report {
 	if hide == nil {
 		hide = func(text string) string { return text }
 	}
-	inherited := slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, moveEnv) })
+	base := c.Base
+	if base == nil {
+		base = os.Environ()
+	}
+	inherited := slices.DeleteFunc(slices.Clone(base), func(e string) bool { return strings.HasPrefix(e, moveEnv) })
 	cmd.Env = append(append(inherited, c.Env...), "SATELLE_ITEM="+a.Item, "SATELLE_WORKFLOW="+a.Workflow, "SATELLE_VERSION="+a.Version,
 		"SATELLE_STEP="+a.Step, "SATELLE_GATE="+a.Gate, fmt.Sprintf("SATELLE_ATTEMPT=%d", a.Attempt), "SATELLE_REVISION="+a.Revision.ID,
 		"SATELLE_CARRIES="+strings.Join(carries, " "), "SATELLE_SEND_BACK="+back)
@@ -93,7 +98,7 @@ func (c Commands) Run(ctx context.Context, a Action) Report {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return Report{Verdict: Cannot, Reason: err.Error()}
 	}
-	for text := range strings.Lines(string(data)) {
+	for text := range strings.Lines(hide(string(data))) {
 		item, reason, _ := strings.Cut(strings.TrimSpace(text), " ")
 		if item != "" {
 			r.Back = append(r.Back, Back{item, cmp.Or(reason, last)})
@@ -344,7 +349,7 @@ func (s *session) finish(ctx context.Context, d job) error {
 	if !s.current(a) {
 		return s.told(refuse("the result of attempt %d for %s came too late to count", a.Attempt, a.Item))
 	}
-	if a.Kind == KindCheck && d.report.Verdict == Cannot {
+	if a.Kind == KindCheck && d.report.Verdict == Cannot && !d.report.Barred {
 		return nil
 	}
 	unmoved := s.mark(a.Item)

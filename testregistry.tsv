@@ -92,6 +92,7 @@ package	name	class	reference
 ./cmd/satelle	TestAReleaseSaysItsVersionCommitAndKindAnywhere	unclassified	
 ./cmd/satelle	TestARevisionIsReadAsANewStoryIsAndMovesItNowhere	unclassified	
 ./cmd/satelle	TestASecretIsInNothingThatIsWritten	unclassified	
+./cmd/satelle	TestASecretLostBetweenAskAndAnswerEndsTheGate	unclassified	
 ./cmd/satelle	TestAStoryGoesFromStoryNewToACommitOnMain	unclassified	
 ./cmd/satelle	TestAStoryThatAGateSentBackIsRevisedAndGoesOn	unclassified	
 ./cmd/satelle	TestAStoryWhoseWorkflowHasNoStopIsMovedToTheAppliedWorkflow	unclassified	
@@ -102,6 +103,7 @@ package	name	class	reference
 ./cmd/satelle	TestCheckJudgesTheFolderAsItIsAndChangesNothing	unclassified	
 ./cmd/satelle	TestDoctorFindsFaults	unclassified	
 ./cmd/satelle	TestDoctorNamesEachFaultWithItsRepairAndChangesNothing	unclassified	
+./cmd/satelle	TestEachRepositoryGetsItsOwnSecretAndNoOther	unclassified	
 ./cmd/satelle	TestEveryListIsAlsoJSONAndUnknownCommandsAreRefused	unclassified	
 ./cmd/satelle	TestInitWritesTwoFilesAndLeavesNoWorkflow	unclassified	
 ./cmd/satelle	TestOnlyOneServeRunsAndItStopsCleanlyInTheMiddleOfWork	unclassified	
@@ -159,6 +161,7 @@ package	name	class	reference
 ./engine	TestARouteIsOnlyForThoseItNames	unclassified	
 ./engine	TestARouteWithWhenIsOnlyForTheItemsItMatches	unclassified	
 ./engine	TestASendBackCountsOnlyWhenTheCommandPassed	unclassified	
+./engine	TestASetWithNoSecretsIsWrittenAsBefore	unclassified	
 ./engine	TestASkippedGateIsRecordedWithTheRuleThatSkippedIt	unclassified	
 ./engine	TestAStaleResultIsRefused	unclassified	
 ./engine	TestAStepLimitCountsForAnItemThatOnlyWaitsInAQueue	unclassified	
@@ -207,6 +210,7 @@ package	name	class	reference
 ./engine	TestTheLoopReachesTheSameEndWhereverItIsKilled	unclassified	
 ./engine	TestTheLoopRecordsTheAuthorWhenTheWorkStarts	unclassified	
 ./engine	TestTheRoundsLimitLeadsToBlockedAndTheItemResumesWhereItWas	unclassified	
+./engine	TestTheSecretsOfAStepOrGateGoWithEachOfItsCommands	unclassified	
 ./engine	TestTheTitleTextAndRepositoryOfAStoryAreRecordedAndFolded	unclassified	
 ./engine	TestTwoLoopsOnOneLedgerDoAllTheWorkOnce	unclassified	
 ./engine	TestWhatAGateJudgedOnTheEarlierWordingIsJudgedAgain	unclassified	
@@ -918,6 +922,8 @@ package	name	class	reference
 ./host	TestAReviewAndAScriptAreToldWhyAMoveIsAskedForAndHoldNoSecret	unclassified	
 ./host	TestAScriptIsReadFromTheCommitOfTheStory	unclassified	
 ./host	TestASecretIsHiddenBeforeTheOutputOfACommandIsCut	unclassified	
+./host	TestASecretIsReadWhenTheCommandRunsAndHiddenFromThenOn	unclassified	
+./host	TestASecretThatCannotBeReadStopsTheCommandAndSaysNothingItPrinted	unclassified	
 ./host	TestAStoppedGitCallEndsWithWhatItStarted	unclassified	
 ./host	TestAStoryHasABranchAndAWorktreeOfItsOwn	unclassified	
 ./host	TestATaskOverTwoRepositoriesCouldNotBeDone	unclassified	
@@ -933,12 +939,14 @@ package	name	class	reference
 ./host	TestApplyReadsOnlyWhatIsCommitted	unclassified	
 ./host	TestApplyRefusesToTakeAwayWhatAnItemUnderWayStillUses	unclassified	
 ./host	TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow	unclassified	
+./host	TestCheckRefusesASecretThatIsNotNamedOrCannotBeUsed	unclassified	
 ./host	TestEachProgramIsStartedWithThesePermissions	unclassified	
 ./host	TestEveryFormOfASecretIsHidden	unclassified	
 ./host	TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt	unclassified	
 ./host	TestNoNameOfAFactoryAndNoCommentIsInTheCode	unclassified	
 ./host	TestNoSecretReachesAStoryADiffOrTheDoctor	unclassified	
 ./host	TestNothingRunsBeforeItIsRegisteredAsAWhole	unclassified	
+./host	TestOnlyAFactoryThatNamesSecretsTakesThemOutOfTheEnvironment	unclassified	
 ./host	TestOnlyAGroupThatSatelleStartedIsEnded	unclassified	
 ./host	TestOnlyTheAdaptersNameAnAgentProgram	unclassified	
 ./host	TestTheAgentsOfAnItemAreThoseOfItsStepsGatesRoutesAndQueue	unclassified	

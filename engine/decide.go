@@ -51,6 +51,7 @@ type Action struct {
 	Family      string     `json:",omitempty"`
 	Writes      []string   `json:",omitempty"`
 	Commands    []string   `json:",omitempty"`
+	Secrets     []string   `json:",omitempty"`
 	OtherFamily bool       `json:",omitempty"`
 	Sessions    []string   `json:",omitempty"`
 	Families    []string   `json:",omitempty"`
@@ -191,7 +192,7 @@ func (v view) move(to, cause, reason, rule string, evidence []string) []Action {
 
 func (v view) do() Action {
 	s := v.step
-	a := v.ask("", 0, Gate{Command: s.Command, Person: s.Person})
+	a := v.ask("", 0, Gate{Command: s.Command, Person: s.Person, Secrets: s.Secrets})
 	if s.Agent != "" {
 		a.Kind = KindAgent
 	}
@@ -331,7 +332,7 @@ func (v view) stands(name string, g Gate, r Outcome, since uint64, fresh bool) b
 
 func (v view) ask(name string, part int, g Gate) Action {
 	a := v.base(KindCommand, "gate "+name+" has no result that stands for this revision")
-	a.Gate, a.Part = name, part
+	a.Gate, a.Part, a.Secrets = name, part, g.Secrets
 	switch {
 	case g.Review != "":
 		a.Kind = KindCold
@@ -360,6 +361,7 @@ func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 	} else if open.Asked {
 		a = v.base(KindCheck, "gate "+name+" has been asked and not answered")
 		a.Command = g.Answer
+		a.Secrets = g.Secrets
 		if r := v.it.Request; r != nil && open.seq > r.seq {
 			a.Request = v.requested()
 		}

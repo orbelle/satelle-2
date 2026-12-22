@@ -1,0 +1,236 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const (
+	builderValue  = "value-of-the-builder"
+	operatorValue = "value-of-the-operator"
+	ambientValue  = "value-serve-was-started-with"
+	signInValue   = "value-the-agent-signs-in-with"
+)
+
+func flow(name, script, secret string) string {
+	return `name = "` + name + `"
+start = "make"
+
+[steps.make]
+agent = "coder"
+skill = "coder"
+writes = ["**"]
+gates = ["plan-review"]
+pass = "run"
+
+[steps.run]
+command = "` + script + `"
+secrets = ["` + secret + `"]
+gates = ["` + script + `-gate"]
+pass = "done"
+
+[steps.done]
+end = true
+
+[gates.` + script + `-gate]
+command = "` + script + `-gate"
+secrets = ["` + secret + `"]
+`
+}
+
+func (w *world) script(path, text string) {
+	w.t.Helper()
+	w.write(path, "#!/bin/sh\nset -eu\n"+text+"\n")
+	w.must(os.Chmod(path, 0o755))
+}
+
+func TestEachRepositoryGetsItsOwnSecretAndNoOther(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	for _, name := range []string{"builder", "operator"} {
+		dir := filepath.Join(filepath.Dir(w.factory), name)
+		w.must(os.CopyFS(dir, os.DirFS("testdata/child")))
+		w.commit(dir, "The "+name)
+	}
+	w.edit("satelle.toml", "[people]", `[secrets.IMAGES]
+command = "vault"
+
+[secrets.PRODUCTION]
+command = "vault"
+
+[repositories.builder]
+path = "../builder"
+branch = "main"
+secrets = ["IMAGES"]
+
+[repositories.operator]
+path = "../operator"
+branch = "main"
+secrets = ["PRODUCTION"]
+
+[people]`)
+	w.edit("agents.toml", "[agents.coder]", "[agents.coder]\nsign_in = [\"TRIAL_SIGN_IN_KEY\"]")
+	w.edit("workflows/factory.toml", "[depends]", `[[workflows.rule]]
+category = "image"
+workflow = "image"
+
+[[workflows.rule]]
+category = "deploy"
+workflow = "deploying"
+
+[depends]`)
+	w.write(w.path("workflows/image.toml"), flow("image", "image", "IMAGES"))
+	w.write(w.path("workflows/deploying.toml"), flow("deploying", "roll-out", "PRODUCTION"))
+	w.script(w.path("scripts/vault"), `echo "$SATELLE_SECRET" >> "$STAGE/reads"
+tee /dev/stderr < "$STAGE/vault/$SATELLE_SECRET"`)
+	w.script(w.path("scripts/image"), `env > "$STAGE/image.env"
+printf 'title = "Roll out"\ntext = "built with %s"\ncategory = "deploy"\nrepository = "operator"\n' "$IMAGES" > "$STAGE/raise.toml"
+"$SATELLE" story new "$STAGE/raise.toml" > "$STAGE/raised"
+echo "pushed with $IMAGES"`)
+	w.script(w.path("scripts/roll-out"), `env > "$STAGE/roll-out.env"
+echo "rolled out with $PRODUCTION"`)
+	for _, name := range []string{"image", "roll-out"} {
+		w.script(w.path("scripts/"+name+"-gate"), `env > "$STAGE/`+name+`-gate.env"`)
+	}
+	w.commit(w.factory, "Name the secrets")
+	w.ok("apply")
+	w.write(filepath.Join(w.stage, "vault/IMAGES"), builderValue+"\n")
+	w.write(filepath.Join(w.stage, "vault/PRODUCTION"), operatorValue+"\n")
+	stand, err := filepath.Abs("testdata/bin")
+	w.must(err)
+	bin := filepath.Join(w.stage, "bin")
+	for _, name := range []string{"claude", "grok"} {
+		w.script(filepath.Join(bin, name), `env > "$STAGE/`+name+`.$$.env"
+exec "`+stand+"/"+name+`" "$@"`)
+	}
+	w.env = append(w.env, "PATH="+bin+":"+stand+":"+os.Getenv("PATH"), "TRIAL_AMBIENT_TOKEN="+ambientValue, "TRIAL_SIGN_IN_KEY="+signInValue)
+
+	over := w.story("Overreach", "make parts/x 1 | 1", `category = "deploy"`, `repository = "builder"`)
+	w.serve()
+	w.until("the builder is refused the secret of the operator", func() bool {
+		return strings.Contains(w.ok("log", over), `the work of repository "builder" may not use secret PRODUCTION`)
+	})
+	if got := w.read("reads") + w.read("roll-out.env"); got != "" {
+		t.Fatalf("before any story that may use one, this was read or run:\n%s", got)
+	}
+	if e := w.entries(over, "finished"); !strings.Contains(string(e[len(e)-1].Evidence), `"cannot"`) {
+		t.Errorf("the refusal is %s", e[len(e)-1].Evidence)
+	}
+
+	built := w.story("Build the image", "make parts/x 1 | 1", `category = "image"`, `repository = "builder"`)
+	w.at("done", built)
+	raised := strings.TrimSpace(w.read("raised"))
+	w.at("done", raised)
+	w.stop()
+
+	if got := w.read("reads"); got != "IMAGES\nIMAGES\nPRODUCTION\nPRODUCTION\n" {
+		t.Errorf("these were read: %q", got)
+	}
+	holds := func(name string, want ...string) {
+		t.Helper()
+		env := w.read(name)
+		if !strings.Contains(env, "STAGE=") {
+			t.Errorf("%s holds no environment", name)
+		}
+		for _, value := range []string{builderValue, operatorValue, ambientValue, signInValue} {
+			if strings.Contains(env, value) != slices.Contains(want, value) {
+				t.Errorf("%s: that it holds %s is %v", name, value, strings.Contains(env, value))
+			}
+		}
+	}
+	holds("image.env", builderValue)
+	holds("image-gate.env", builderValue)
+	holds("roll-out.env", operatorValue)
+	holds("roll-out-gate.env", operatorValue)
+	for name, want := range map[string][]string{"claude": {signInValue}, "grok": nil} {
+		files, _ := filepath.Glob(filepath.Join(w.stage, name+".*.env"))
+		if len(files) != 3 {
+			t.Errorf("%s ran %d times, and not for each of the three stories", name, len(files))
+		}
+		for _, file := range files {
+			holds(filepath.Base(file), want...)
+		}
+	}
+	if said := w.ok("log"); !strings.Contains(said, "pushed with [hidden]") || !strings.Contains(said, "rolled out with [hidden]") ||
+		!strings.Contains(w.ok("story", "show", raised), "built with [hidden]") {
+		t.Errorf("nothing was printed that had to be hidden:\n%s", said)
+	}
+	for _, at := range []string{w.path("runtime"), filepath.Join(w.stage, "serve.log")} {
+		w.must(filepath.WalkDir(at, func(path string, d os.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			for _, value := range []string{builderValue, operatorValue, ambientValue, signInValue} {
+				if strings.Contains(string(data), value) {
+					t.Errorf("%s holds %s", path, value)
+				}
+			}
+			return err
+		}))
+	}
+}
+
+func TestASecretLostBetweenAskAndAnswerEndsTheGate(t *testing.T) {
+	t.Parallel()
+	for name, x := range map[string]struct {
+		lose func(*world)
+		want string
+	}{
+		"no longer allowed": {func(w *world) {
+			w.edit("satelle.toml", "secrets = [\"IMAGES\"]\n", "")
+			w.commit(w.factory, "Take the secret away")
+			w.ok("apply")
+		}, `the work of repository "child" may not use secret IMAGES`},
+		"no longer readable": {func(w *world) {
+			w.must(os.Remove(filepath.Join(w.stage, "vault/IMAGES")))
+		}, "secret IMAGES cannot be read: vault ended with exit status"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.edit("satelle.toml", "[repositories.child]", "[secrets.IMAGES]\ncommand = \"vault\"\n\n[repositories.child]\nsecrets = [\"IMAGES\"]")
+			w.edit("workflows/factory.toml", "[depends]", "[[workflows.rule]]\ncategory = \"image\"\nworkflow = \"image\"\n\n[depends]")
+			w.write(w.path("workflows/image.toml"), `name = "image"
+start = "wait"
+
+[steps.wait]
+gates = ["outside"]
+pass = "done"
+
+[steps.done]
+end = true
+
+[gates.outside]
+ask = "outside-ask"
+answer = "outside-answer"
+secrets = ["IMAGES"]
+`)
+			w.script(w.path("scripts/vault"), `cat "$STAGE/vault/$SATELLE_SECRET"`)
+			w.script(w.path("scripts/outside-ask"), `test -n "$IMAGES"`)
+			w.script(w.path("scripts/outside-answer"), `echo "$IMAGES" >> "$STAGE/looked"
+exit 75`)
+			w.commit(w.factory, "Ask outside")
+			w.ok("apply")
+			w.write(filepath.Join(w.stage, "vault/IMAGES"), builderValue+"\n")
+			id := w.story("Wait", "a text", `category = "image"`, `repository = "child"`)
+			w.serve()
+			w.until("the gate looks for its answer more than once", func() bool {
+				return strings.Count(w.read("looked"), builderValue) > 1
+			})
+			if e := w.entries(id, "finished"); len(e) != 1 {
+				t.Fatalf("the gate was asked, and then ended with %s", e[1].Evidence)
+			}
+			x.lose(w)
+			w.until("the gate ends", func() bool { return len(w.entries(id, "finished")) > 1 })
+			w.stop()
+			said := string(w.entries(id, "finished")[1].Evidence)
+			if !strings.Contains(said, `"cannot"`) || !strings.Contains(strings.ReplaceAll(said, `\"`, `"`), x.want) {
+				t.Errorf("the gate ended with %s", said)
+			}
+		})
+	}
+}

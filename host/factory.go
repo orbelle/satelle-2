@@ -29,6 +29,7 @@ type Config struct {
 	Machine      Machine
 	Repositories map[string]Repository
 	People       map[string][]string
+	Secrets      map[string]Secret
 }
 
 type Machine struct {
@@ -43,8 +44,13 @@ type Pressure struct {
 }
 
 type Repository struct {
-	Path   string
-	Branch string
+	Path    string
+	Branch  string
+	Secrets []string
+}
+
+type Secret struct {
+	Command string
 }
 
 func (r Repository) tree() tree { return tree{dir: r.Path, ceiling: filepath.Dir(r.Path)} }
@@ -54,7 +60,8 @@ type Agent struct {
 	Model   string
 	Family  string
 	Limit   engine.Duration
-	AtOnce  int `toml:"at_once"`
+	AtOnce  int      `toml:"at_once"`
+	SignIn  []string `toml:"sign_in"`
 }
 
 type Factory struct {
@@ -184,6 +191,11 @@ func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
 			r.Path = filepath.Join(f.Root, r.Path)
 		}
 		c.Repositories[name] = r
+	}
+	for name, s := range c.Secrets {
+		s.Command = scriptIn(dir, s.Command)
+		c.Secrets[name] = s
+		conceal(os.Getenv(name))
 	}
 	return c, err
 }

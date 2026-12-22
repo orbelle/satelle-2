@@ -177,6 +177,7 @@ type Report struct {
 	Session string `json:",omitempty"`
 	Family  string `json:",omitempty"`
 	Back    []Back `json:",omitempty"`
+	Barred  bool   `json:"-"`
 }
 
 type Result struct {

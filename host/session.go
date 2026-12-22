@@ -126,7 +126,7 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 	argv := append(append(through, program), use.args(s)...)
 	cmd := exec.CommandContext(limited, argv[0], argv[1:]...)
 	cmd.Dir = s.dir
-	cmd.Env = append(withoutMarkers(append(os.Environ(), env...)), "SATELLE_SESSION="+s.id)
+	cmd.Env = append(withoutMarkers(append(s.config.environ(agent.SignIn...), env...)), "SATELLE_SESSION="+s.id)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second
