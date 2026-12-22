@@ -2,6 +2,7 @@ package integration
 
 import (
 	"bytes"
+	"debug/buildinfo"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -35,7 +36,11 @@ func fixturePlatform(t *testing.T) release.Platform {
 
 func fixtureRelease(t *testing.T) builtRelease {
 	t.Helper()
-	p := fixturePlatform(t)
+	return buildFixture(t, "-only", fixturePlatform(t).String())
+}
+
+func buildFixture(t *testing.T, args ...string) builtRelease {
+	t.Helper()
 	src := filepath.Join(t.TempDir(), "src")
 	if err := copyRepoTree(repoRoot(t), src); err != nil {
 		t.Fatal(err)
@@ -53,12 +58,35 @@ func fixtureRelease(t *testing.T) builtRelease {
 	}
 	built := builtRelease{dir: filepath.Join(t.TempDir(), "assets"), version: strings.TrimPrefix(line.Tag(), "v")}
 	built.line = "satelle " + built.version + " commit " + strings.TrimSpace(string(commit)) + " release"
-	dist := toolchainCommand("go", "run", "./cmd/dist", "-release", "-only", p.String(), "-out", built.dir)
+	dist := toolchainCommand("go", append([]string{"run", "./cmd/dist", "-release", "-out", built.dir}, args...)...)
 	dist.Dir = src
 	if out, err := dist.CombinedOutput(); err != nil {
 		t.Fatalf("cmd/dist -release: %v\n%s", err, out)
 	}
 	return built
+}
+
+func TestAC2TheReleaseIsSatelleForLinuxAndMacOS(t *testing.T) {
+	built := buildFixture(t)
+	for _, name := range []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"} {
+		path := filepath.Join(built.dir, "satelle-"+name)
+		info, err := buildinfo.ReadFile(path)
+		if err != nil {
+			t.Errorf("AC2: %v", err)
+			continue
+		}
+		settings := map[string]string{}
+		for _, s := range info.Settings {
+			settings[s.Key] = s.Value
+		}
+		if info.Path != "github.com/orbelle/satelle/v2/cmd/satelle" || settings["GOOS"]+"-"+settings["GOARCH"] != name {
+			t.Errorf("AC2: satelle-%s is %s for %s-%s", name, info.Path, settings["GOOS"], settings["GOARCH"])
+		}
+	}
+	p := fixturePlatform(t)
+	if got, err := fixtureCommand(t, filepath.Join(built.dir, release.Asset(p)), "version").Output(); err != nil || strings.TrimSpace(string(got)) != built.line {
+		t.Errorf("AC2: satelle version says %q, %v, not %q", got, err, built.line)
+	}
 }
 
 func copyRepoTree(root, dst string) error {

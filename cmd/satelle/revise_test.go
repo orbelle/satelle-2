@@ -67,7 +67,7 @@ func TestARevisionIsReadAsANewStoryIsAndMovesItNowhere(t *testing.T) {
 	}
 	file := w.correction("title = \"x\"\nrepository = \"child\"\n")
 	w.refused("there is no item sto_none", "story", "revise", "sto_none", file)
-	w.refused("satelle-next COMMAND", "story", "revise", id)
+	w.refused("satelle COMMAND", "story", "revise", id)
 	if after := w.ok("log"); after != before {
 		t.Fatalf("a refused revision changed the ledger from\n%s\nto\n%s", before, after)
 	}

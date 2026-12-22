@@ -2,19 +2,19 @@
 
 ## One machine
 
-`make build` builds the program, `bin/satelle-next`. In the root of a Git
+`make build` builds the program, `bin/satelle`. In the root of a Git
 repository that is to be the factory:
 
 ```sh
-satelle-next init          # writes .satelle/satelle.toml and .satelle/.gitignore, and no workflow
-satelle-next check         # checks the workflows written under .satelle, and changes nothing
-satelle-next apply         # applies the committed .satelle folder
-satelle-next story new story.toml
-satelle-next serve         # does the work, until it is stopped
-satelle-next status
+satelle init          # writes .satelle/satelle.toml and .satelle/.gitignore, and no workflow
+satelle check         # checks the workflows written under .satelle, and changes nothing
+satelle apply         # applies the committed .satelle folder
+satelle story new story.toml
+satelle serve         # does the work, until it is stopped
+satelle status
 ```
 
-`satelle-next help` lists every command. No hub, sign-in or network is needed.
+`satelle help` lists every command. No hub, sign-in or network is needed.
 
 ## Install a release
 
@@ -303,6 +303,8 @@ one that stops a release.
   (and a plain `go test`, once per package) uses to start a throwaway
   `postgres:17-alpine` container. The container keeps its data in memory, on
   a tmpfs of at most 1 GB.
+  A guard process in a session of its own removes the container when the run
+  ends, also when the run is killed with SIGKILL.
 - Rootless Docker is supported, as is rootful Docker. `with-postgres` needs
   three things from it: the `docker` CLI on PATH talking to a running daemon
   (the current Docker context, or `DOCKER_HOST`); the `postgres:17-alpine`

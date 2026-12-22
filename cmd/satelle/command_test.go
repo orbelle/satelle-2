@@ -52,7 +52,7 @@ func TestCheckJudgesTheFolderAsItIsAndChangesNothing(t *testing.T) {
 	w.refused(`step pr names script "gone"`, "check")
 	w.refused(`step pr names script "gone"`, "check", w.factory)
 	w.refused("satelle.toml", "check", w.stage)
-	w.refused("satelle-next COMMAND", "check", w.stage, w.stage)
+	w.refused("satelle COMMAND", "check", w.stage, w.stage)
 	if after := w.ok("log"); after != before {
 		t.Errorf("check changed the ledger from\n%s\nto\n%s", before, after)
 	}
@@ -83,7 +83,7 @@ func TestTheProgramCarriesNoWorkflowSkillOrExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	const root = "github.com/orbelle/satelle/v2/"
-	want := []string{root + "cmd/satelle-next []", root + "engine []", root + "host []", root + "ledger []"}
+	want := []string{root + "cmd/satelle []", root + "engine []", root + "host []", root + "ledger []"}
 	got := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if slices.Sort(got); !slices.Equal(got, want) {
 		t.Errorf("the program is built from %v, and what it embeds is in the brackets", got)
@@ -123,7 +123,7 @@ func TestDoctorFindsFaults(t *testing.T) {
 	w.edit("satelle.toml", "path = \".\"\nbranch = \"main\"", "path = \".\"\nbranch = \"trunk\"")
 	w.commit(w.factory, "Break it")
 	out, err := w.run("doctor")
-	if err == nil || !strings.Contains(out, "fault  applied: the committed .satelle differs from what is applied") || !strings.Contains(out, "fix: satelle-next apply") {
+	if err == nil || !strings.Contains(out, "fault  applied: the committed .satelle differs from what is applied") || !strings.Contains(out, "fix: satelle apply") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	w.ok("apply")
@@ -168,7 +168,7 @@ func TestEveryListIsAlsoJSONAndUnknownCommandsAreRefused(t *testing.T) {
 	}
 	for _, args := range [][]string{nil, {"story"}, {"story", "rm", id}, {"run"}, {"apply", "now"}, {"answer", id, "owner", "maybe", "so"}, {"answer", id, "owner", "yes"}, {"move", id}} {
 		out, err := w.run(args...)
-		if err == nil || !strings.Contains(out, "satelle-next COMMAND") {
+		if err == nil || !strings.Contains(out, "satelle COMMAND") {
 			t.Errorf("%v was not refused: %s", args, out)
 		}
 	}

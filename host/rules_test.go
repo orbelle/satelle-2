@@ -57,7 +57,7 @@ func TestNoNameOfAFactoryAndNoCommentIsInTheCode(t *testing.T) {
 	}
 	word := regexp.MustCompile(`[A-Za-z0-9_:-]+`)
 	read := 0
-	for _, dir := range []string{".", "../cmd/satelle-next"} {
+	for _, dir := range []string{".", "../cmd/satelle"} {
 		files, err := filepath.Glob(dir + "/*.go")
 		must(t, err)
 		for _, file := range files {
@@ -93,7 +93,7 @@ func TestNoNameOfAFactoryAndNoCommentIsInTheCode(t *testing.T) {
 
 func TestOnlyTheAdaptersNameAnAgentProgram(t *testing.T) {
 	word := regexp.MustCompile(`(?i)claude|grok|\bagy\b|gemini`)
-	for _, dir := range []string{".", "../cmd/satelle-next", "../engine"} {
+	for _, dir := range []string{".", "../cmd/satelle", "../engine"} {
 		files, err := filepath.Glob(dir + "/*.go")
 		must(t, err)
 		for _, file := range files {
