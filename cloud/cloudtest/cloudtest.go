@@ -2,6 +2,7 @@ package cloudtest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/machine"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
+	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/cloud/web"
@@ -94,12 +96,12 @@ func Hold(t testing.TB, address string, factory int64, events []ledger.Event) {
 	conn, err := pgx.Connect(context.Background(), address)
 	must(t, err)
 	defer conn.Close(context.Background())
-	for _, e := range events {
-		text, err := json.Marshal(e)
-		must(t, err)
-		_, err = conn.Exec(context.Background(), "INSERT INTO cloud.events (factory, sequence, hash, event) VALUES ($1, $2, $3, $4)", factory, int64(e.Sequence), e.Hash, string(text))
-		must(t, err)
-	}
+	_, err = conn.CopyFrom(context.Background(), pgx.Identifier{"cloud", "events"}, []string{"factory", "sequence", "hash", "event"},
+		pgx.CopyFromSlice(len(events), func(i int) ([]any, error) {
+			text, err := json.Marshal(events[i])
+			return []any{factory, int64(events[i].Sequence), events[i].Hash, string(text)}, err
+		}))
+	must(t, err)
 }
 
 func Migrated(t testing.TB) Database {
@@ -145,6 +147,8 @@ var Ann = Person{"sub-ann", "ann@example.com", "ann"}
 type Stage struct {
 	Database
 	Log    Log
+	Report *service.Report
+	Kept   int64
 	Issuer *oidctest.Issuer
 	t      testing.TB
 }
@@ -177,10 +181,13 @@ func (s *Stage) StartHub() *httptest.Server {
 
 func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	s.t.Helper()
-	held := s.Open(s.t, owner, log.New(io.Discard, "", 0))
+	at := s.service(cloud.ServerName)
+	s.Report = at.Report
+	held, err := store.OpenServer(s.t.Context(), s.Setup(owner), at.Report, log.New(io.Discard, "", 0))
+	must(s.t, err)
 	server := httptest.NewUnstartedServer(nil)
-	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Site: "https://satelle.example", Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal}
-	server.Config.Handler = web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, s.service(cloud.ServerName), held)
+	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Site: "https://satelle.example", Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal, Kept: cmp.Or(s.Kept, pages.Kept)}
+	server.Config.Handler = at.Report.Watch(web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, at, held))
 	server.Start()
 	s.t.Cleanup(func() {
 		server.Close()

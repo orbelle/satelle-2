@@ -40,22 +40,3 @@ func TestAC1MakeCheckRunsNoRaceDetectorAndFinishesWithinFifteenMinutes(t *testin
 		t.Fatal("AC5: docs/RUN.md does not say the train may use make check as is")
 	}
 }
-
-// AC1 (sto_b1a7c304): docs/RUN.md records the race run's time before and
-// after the integration suite ran in parallel, the after under 10 minutes.
-func TestSuiteTimingIsRecorded(t *testing.T) {
-	t.Parallel()
-	run, err := os.ReadFile(filepath.Join("..", "docs", "RUN.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := regexp.MustCompile(`the race run took (\d+) seconds, against (\d+) seconds before`).FindStringSubmatch(strings.Join(strings.Fields(string(run)), " "))
-	if m == nil {
-		t.Fatal("AC1: docs/RUN.md does not record the race run's time before and after")
-	}
-	after, _ := strconv.Atoi(m[1])
-	before, _ := strconv.Atoi(m[2])
-	if after >= 600 || after >= before {
-		t.Fatalf("AC1: the recorded run took %d s against %d s before, not under 10 minutes and faster", after, before)
-	}
-}

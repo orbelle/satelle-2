@@ -20,7 +20,7 @@ func TestAC3OnlyTheServicesHoldADatabaseCredential(t *testing.T) {
 		}
 		rel, _ := filepath.Rel(root, path)
 		if d.IsDir() {
-			if rel == "server" || rel == filepath.Join("cmd", "satelle-server") || rel == filepath.Join("cmd", "satelle-hub") || rel == filepath.Join("internal", "serverload", "oldserver") || strings.HasPrefix(d.Name(), ".") && rel != "." || d.Name() == "testdata" {
+			if rel == filepath.Join("cmd", "satelle-server") || rel == filepath.Join("cmd", "satelle-hub") || strings.HasPrefix(d.Name(), ".") && rel != "." || d.Name() == "testdata" {
 				return filepath.SkipDir
 			}
 			return nil

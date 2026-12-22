@@ -1,9 +1,0 @@
-name = "driven"
-kind = "story"
-prefix = "sto"
-version = 1
-start = "code"
-[stations]
-code = { agent = "claude", role = "developer", worktree = true, scope = { write = ["**"] }, commands = ["test"], gates = ["scope", "unit"], return = "code", rounds = 3, next = "approved" }
-approved = { wait = "candidate", next = "done" }
-done = { terminal = true }

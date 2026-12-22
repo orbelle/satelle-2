@@ -92,22 +92,6 @@ pre code { background: none; padding: 0; }
 .button.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); }
 .button:hover { border-color: var(--accent); }
 
-/* Help topics: the text satelle help prints, kept as it is. */
-.help {
-  white-space: pre-wrap;
-  font-size: 0.85rem;
-  line-height: 1.5;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 1rem 1.25rem;
-  max-width: 120ch;
-  overflow-x: auto;
-}
-.topics { list-style: none; padding: 0; max-width: 90ch; }
-.topics li { padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
-.topics .name { font-family: var(--mono); display: inline-block; min-width: 9ch; }
-
 /* Forms (the server's /device page). */
 input, button { font: inherit; font-size: 1rem; }
 input {

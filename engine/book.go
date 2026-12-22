@@ -272,6 +272,10 @@ func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 			op = OpStarted
 			n.Session = author.Session
 			n.Family = author.Family
+			n.Agent = cmp.Or(author.Agent, a.Agent)
+			n.Model = author.Model
+			n.For = author.For
+			n.Reason = cmp.Or(author.Reason, a.Reason)
 			if a.Kind != KindPerson {
 				n.Worker = worker
 			}
@@ -345,6 +349,34 @@ func (b *Book) Finish(r Result, by Actor) error {
 			}
 		}
 		return entry{OpFinished, it.ID, it.Step, r}, nil
+	})
+}
+
+func (b *Book) limited(r Result, by Actor) error {
+	return b.record(by, func() (entry, error) {
+		it := b.f.state.Items[r.Item]
+		if it == nil {
+			return entry{}, refuse("there is no item %s", r.Item)
+		}
+		return entry{OpLimited, it.ID, it.Step, r}, nil
+	})
+}
+
+func (b *Book) await(a Action, reason string, by Actor) error {
+	return b.on(a.Item, by, func(v view) (entry, error) {
+		if !slices.ContainsFunc(v.item(v.it), func(due Action) bool { return reflect.DeepEqual(due, a) }) {
+			return entry{}, refuse("%s for %s is no longer due: it has moved on since", a.Kind, a.Item)
+		}
+		return entry{OpWaited, a.Item, a.Step, Action{Kind: a.Kind, Gate: a.Gate, Part: a.Part, Agent: a.Agent, Reason: reason}}, nil
+	})
+}
+
+func (b *Book) resume(id string, by Actor) error {
+	return b.on(id, by, func(v view) (entry, error) {
+		if len(v.it.Waiting) == 0 {
+			return entry{}, refuse("%s waits for no agent", id)
+		}
+		return entry{OpResumed, id, v.it.Step, Action{Reason: "no agent that it needs is at its limit"}}, nil
 	})
 }
 

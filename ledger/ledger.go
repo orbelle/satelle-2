@@ -1,5 +1,3 @@
-// Package ledger defines the schema 3 event, its hash chain and the prefixed
-// IDs of ledger items. It performs no file I/O; the store lives in factory.
 package ledger
 
 import (
@@ -12,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"regexp"
-	"sync/atomic"
 )
 
 // Schema is the ledger schema this binary writes.
@@ -89,16 +86,11 @@ func (e Event) Canonical() []byte {
 
 // HashOf is sha256(prev || canonical JSON of the event without its hash).
 func HashOf(e Event) string {
-	hashed.Add(1)
 	h := sha256.New()
 	h.Write([]byte(e.Prev))
 	h.Write(e.Canonical())
 	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
-
-var hashed atomic.Uint64
-
-func Hashed() uint64 { return hashed.Load() }
 
 // Head returns the sequence and hash of the last event ("" for none).
 func Head(events []Event) (uint64, string) {
@@ -115,17 +107,6 @@ func Append(events []Event, e Event) []Event {
 	e.Sequence, e.Prev = seq+1, prev
 	e.Hash = HashOf(e)
 	return append(events, e)
-}
-
-// Seal recomputes sequence links and hashes in place. It is used once, when
-// an unchained (schema 1 or 2) history is carried into schema 3.
-func Seal(events []Event) {
-	prev := ""
-	for i := range events {
-		events[i].Prev = prev
-		events[i].Hash = HashOf(events[i])
-		prev = events[i].Hash
-	}
 }
 
 // Verify checks numbering, actor kinds and the hash chain.
@@ -146,47 +127,6 @@ func Continue(last uint64, prev string, events []Event) error {
 			return fmt.Errorf("event %d: hash does not match its content", e.Sequence)
 		}
 		prev = e.Hash
-	}
-	return nil
-}
-
-// Prefixes maps item kinds to ID prefixes. request is the kernel's own kind;
-// story, goal and candidate are the kinds the first example workflows declared, known
-// here so that intake works before any policy is applied (SPEC 3.3).
-var Prefixes = map[string]string{"request": "req", "story": "sto", "goal": "gol", "candidate": "cnd"}
-
-// IntakeKinds are the kinds the kernel mints without a policy declaring
-// them: requests (the Andon cord) and stories (satelle story new). Their
-// built-in prefixes stay taken unless a policy redeclares the kind.
-var IntakeKinds = []string{"request", "story"}
-
-var idPattern = regexp.MustCompile(`^([a-z]{3})_[0-9a-f]{8}$`)
-
-// ParseID returns the prefix of a well-formed item ID such as sto_1a2b3c4d.
-func ParseID(id string) (string, bool) {
-	m := idPattern.FindStringSubmatch(id)
-	if m == nil {
-		return "", false
-	}
-	return m[1], true
-}
-
-// CheckID verifies that id is well formed and carries kind's prefix from the
-// built-in map (Prefixes). A ledger with an applied policy uses CheckPrefix
-// with the prefix the policy declares for the kind.
-func CheckID(kind, id string) error {
-	return CheckPrefix(kind, Prefixes[kind], id)
-}
-
-// CheckPrefix verifies that id is well formed and, when want is not empty,
-// carries the prefix want declared for kind.
-func CheckPrefix(kind, want, id string) error {
-	prefix, ok := ParseID(id)
-	if !ok {
-		return fmt.Errorf("item ID %q is not <prefix>_<8 hex>", id)
-	}
-	if want != "" && prefix != want {
-		return fmt.Errorf("item %s: kind %s takes prefix %s_", id, kind, want)
 	}
 	return nil
 }
@@ -220,35 +160,4 @@ func NewIDFrom(r io.Reader, prefix string, taken func(string) bool) (string, err
 		}
 	}
 	return "", errors.New("could not mint a free item ID")
-}
-
-// NewHubID mints the hub identity recorded at init (SPEC 7).
-func NewHubID() (string, error) {
-	b := make([]byte, 8)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return "hub_" + hex.EncodeToString(b), nil
-}
-
-func Mismatch(events []Event) (uint64, string) {
-	prev := ""
-	for i, e := range events {
-		seq := uint64(i + 1)
-		switch {
-		case e.Sequence != seq:
-			return seq, "out of sequence"
-		case e.Prev != prev:
-			return seq, "previous hash does not link"
-		case e.Hash != HashOf(e):
-			return seq, "hash does not match its content"
-		}
-		prev = e.Hash
-	}
-	return 0, ""
-}
-
-func (e Event) EvidenceDigest() string {
-	sum := sha256.Sum256([]byte(e.Evidence))
-	return "sha256:" + hex.EncodeToString(sum[:])
 }

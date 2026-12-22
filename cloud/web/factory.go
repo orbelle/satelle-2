@@ -31,8 +31,8 @@ func (o source) Factories(ctx context.Context) ([]pages.Factory, error) {
 	return list, err
 }
 
-func (o source) Events(ctx context.Context, factory string, after uint64) ([]ledger.Event, error) {
-	return o.reader.Events(ctx, sessionOf(ctx).ID, factory, after)
+func (o source) Events(ctx context.Context, factory string, after uint64, each func(ledger.Event) error) error {
+	return o.reader.Follow(ctx, sessionOf(ctx).ID, factory, after, each)
 }
 
 func (o source) Hosts(ctx context.Context, factory string) ([]cloud.Host, error) {
@@ -50,10 +50,12 @@ func (w *web) factory() func(http.ResponseWriter, *http.Request, session) error 
 				return err
 			}, w.fault).ServeHTTP(out, r)
 		},
-	})
+	}, w.Kept)
 	return func(out http.ResponseWriter, r *http.Request, s session) error {
 		w.strict(out)
-		show.ServeHTTP(out, r.WithContext(context.WithValue(r.Context(), sessionKey{}, &s)))
+		asked := r.WithContext(context.WithValue(r.Context(), sessionKey{}, &s))
+		show.ServeHTTP(out, asked)
+		r.Pattern = asked.Pattern
 		return nil
 	}
 }
