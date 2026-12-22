@@ -67,7 +67,7 @@ type Stack struct {
 
 func Build(ctx context.Context, out, commit string) error {
 	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-buildvcs=false",
-		"-ldflags", "-X main.Commit="+commit, "-o", out, "github.com/orbelle/satelle/v2/cmd/satelle-server")
+		"-ldflags", "-X main.Commit="+commit, "-o", out, "github.com/orbelle/satelle/v2/internal/serverload/oldserver")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if b, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("build satelle-server: %v\n%s", err, b)
