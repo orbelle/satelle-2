@@ -147,6 +147,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 	if err != nil {
 		return nil, err
 	}
+	f.tell = tell
 	commands := f.runner(f.command)
 	f.runners = map[engine.Kind]engine.Runner{engine.KindCommand: commands, engine.KindAsk: commands, engine.KindCheck: commands,
 		engine.KindAgent: f.runner(f.perform), engine.KindCold: f.runner(f.cold)}

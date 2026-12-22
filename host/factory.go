@@ -96,6 +96,7 @@ type Factory struct {
 	got      sync.Map
 	paused   sync.Map
 	swept    time.Time
+	tell     func(string)
 }
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")
@@ -157,6 +158,7 @@ func Open(root string) (*Factory, error) {
 
 func (f *Factory) opened(store *Store) (_ *Factory, err error) {
 	f.store = store
+	f.tell = func(string) {}
 	host, _ := os.Hostname()
 	if f.Book, err = engine.Open(f.store, host, time.Now); err != nil {
 		f.store.Close()

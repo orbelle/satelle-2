@@ -68,6 +68,15 @@ func (t tree) ref(ctx context.Context, name string) string {
 	return id
 }
 
+func (t tree) drop(ctx context.Context, under string) error {
+	gone, err := t.git(ctx, "for-each-ref", "--format=delete %(refname)", under)
+	if err != nil {
+		return err
+	}
+	_, err = t.feed(ctx, gone, "update-ref", "--stdin")
+	return err
+}
+
 func (t tree) shared(ctx context.Context) (string, error) {
 	return t.line(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
 }
