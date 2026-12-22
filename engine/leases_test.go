@@ -19,11 +19,11 @@ func TestAnAttemptGoesOnElsewhereAndOnlyTheOneThatIsLostIsGivenOutAgainAC3AC6(t 
 		}
 		return found
 	}
-	w.loop.Take = func(a Action) string {
+	w.loop.Take = func(a Action) (string, []string) {
 		if a.Gate != "" {
-			return "host 2"
+			return "host 2", nil
 		}
-		return w.loop.Worker
+		return w.loop.Worker, nil
 	}
 	stop, cancel := context.WithCancel(t.Context())
 	w.loop.Goes = func(a Action) bool { return a.Worker == "host 2" }

@@ -175,10 +175,10 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		NewID: func() (string, error) { return f.NewID("tsk") },
 		May:   func() bool { _, may := f.role.may(); return may },
 		Ends:  f.ends.Load,
-		Take: func(a engine.Action) string {
-			who, why := f.assign(ctx, a)
-			f.waits.Store(a.Item, why)
-			return who
+		Take: func(a engine.Action) (string, []string) {
+			who, why, full := f.assign(ctx, a)
+			f.waits.Store(a.Item, obstacle{why, len(full) != 0})
+			return who, full
 		},
 		Goes: f.goes,
 		Tell: tell,
@@ -186,7 +186,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			who, err := f.author(ctx, a)
 			var waits engine.Waits
 			if errors.As(err, &waits) {
-				f.waits.Store(a.Item, waits.Error())
+				f.waits.Store(a.Item, obstacle{why: waits.Error()})
 			}
 			return who, err
 		}, Runners: spreads}}, nil
@@ -214,7 +214,7 @@ func (f *Factory) lapse() error {
 	return nil
 }
 
-func (f *Factory) room(ctx context.Context, a engine.Action) string {
+func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full bool) {
 	held := f.held()[f.me()]
 	busy := map[string][]engine.Action{}
 	maps.Copy(busy, held)
@@ -225,28 +225,29 @@ func (f *Factory) room(ctx context.Context, a engine.Action) string {
 	f.mu.Unlock()
 	c, err := f.Config(ctx)
 	if err != nil {
-		return err.Error()
+		return err.Error(), false
 	}
-	if why := f.crowded(ctx, a, busy, "this machine", c.Machine.Items); why != "" {
-		return why
-	}
-	if _, ok := busy[a.Item]; ok {
-		return ""
+	why, full = f.crowded(ctx, a, busy, "this machine", c.Machine.Items)
+	if _, ok := busy[a.Item]; ok || why != "" && !full {
+		return why, false
 	}
 	if p, err := f.place(ctx, a.Item); err == nil {
 		if err := p.holds(ctx, a.Revision.ID); err != nil {
-			return err.Error()
+			return err.Error(), false
 		}
 	}
-	return c.Machine.Pressure.over()
+	if !full {
+		why = c.Machine.Pressure.over()
+	}
+	return why, why != ""
 }
 
-func (f *Factory) crowded(ctx context.Context, a engine.Action, busy map[string][]engine.Action, who string, items int) string {
+func (f *Factory) crowded(ctx context.Context, a engine.Action, busy map[string][]engine.Action, who string, items int) (why string, full bool) {
 	if a.Agent != "" {
 		source, _ := f.source()
 		agents, err := f.agentsAt(ctx, source)
 		if err != nil {
-			return err.Error()
+			return err.Error(), false
 		}
 		sessions := 0
 		for _, open := range busy {
@@ -257,11 +258,11 @@ func (f *Factory) crowded(ctx context.Context, a engine.Action, busy map[string]
 			}
 		}
 		if most := agents[a.Agent].AtOnce; most != 0 && sessions >= most {
-			return fmt.Sprintf("agent %s has %d of %d sessions open", a.Agent, sessions, most)
+			return fmt.Sprintf("agent %s has %d of %d sessions open", a.Agent, sessions, most), false
 		}
 	}
 	if _, ok := busy[a.Item]; !ok && len(busy) >= items {
-		return fmt.Sprintf("%s works on %d of %d items", who, len(busy), items)
+		return fmt.Sprintf("%s works on %d of %d items", who, len(busy), items), true
 	}
-	return ""
+	return "", false
 }
