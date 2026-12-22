@@ -43,7 +43,8 @@ func (w *world) watchGit() {
 code=$?
 case "$*" in
 *"update-ref -d refs/satelle/start/"*)
-	mv "$STAGE/kill/kept" "$STAGE/kill/took.$$" 2>/dev/null && kill -9 "$(cat "$STAGE/serve.pid")" ;;
+	"$real" -C "$2" cat-file -e HEAD:parts/big 2>/dev/null ||
+		{ mv "$STAGE/kill/kept" "$STAGE/kill/took.$$" 2>/dev/null && kill -9 "$(cat "$STAGE/serve.pid")"; } ;;
 esac
 exit $code
 `)

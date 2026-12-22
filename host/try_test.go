@@ -172,11 +172,10 @@ func TestAC4ApplyIsNotHeldUpByTheAgentsOfATrial(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
 	w.allows("approval", "")
-	w.tried(w.beside(func() {
-		w.edit("agents.toml", "[agents.planner]", "[agents.guest]")
-		w.edit("workflows/delivery.toml", `agent = "planner"`, `agent = "guest"`)
-	}))
-	git(t, w.Root, "commit", "--quiet", "--allow-empty", "-m", "Next")
+	w.tried(w.beside(func() { w.edit("agents.toml", "coder-model", "another-model") }))
+	w.edit("agents.toml", "[agents.planner]", "[agents.guest]")
+	w.edit("workflows/delivery.toml", `agent = "planner"`, `agent = "guest"`)
+	git(t, w.Root, "commit", "--quiet", "--all", "-m", "Next")
 	w.apply()
 }
 
