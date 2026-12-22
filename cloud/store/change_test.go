@@ -320,10 +320,12 @@ func TestAC4AChangeThatCannotGetItsLockGivesUpAndSaysWhatHeldIt(t *testing.T) {
 			look := func() []string {
 				return slices.Sorted(slices.Values(slices.Concat(column(t, watcher, shape), column(t, watcher, written), column(t, watcher, rights, s.HubRole))))
 			}
-			before, began := look(), time.Now()
-			err := <-begun(t.Context(), c.schema, s.Setup(cloudtest.Ann))
-			if took := time.Since(began); took > 15*time.Second {
-				t.Errorf("AC4: the change gave up after %s", took)
+			before := look()
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			err := <-begun(ctx, c.schema, s.Setup(cloudtest.Ann))
+			if ctx.Err() != nil {
+				t.Error("AC4: the change did not give up by itself within 15s")
 			}
 			if err == nil {
 				t.Fatal("AC4: the change did not need the lock")
@@ -368,11 +370,9 @@ func TestAC5TheServicesAndChangesOfTheSchemaRunAgainstEachOther(t *testing.T) {
 			text += fmt.Sprintf("ALTER TABLE cloud.%s ADD COLUMN later%d text;", table, i)
 		}
 		changes = append(changes, text)
-		began := time.Now()
 		if err := <-begun(t.Context(), later(changes...), s.Setup(cloudtest.Ann)); err != nil {
 			t.Fatalf("AC5: change %d: %v", i+1, err)
 		}
-		t.Logf("change %d took %s", i+1, time.Since(began).Round(time.Millisecond))
 	}
 	worked := stop()
 	t.Logf("the services worked %v", worked)
