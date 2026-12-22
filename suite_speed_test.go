@@ -1,4 +1,4 @@
-package integration
+package satelle
 
 import (
 	"os"
@@ -11,7 +11,7 @@ import (
 
 func TestAC1MakeCheckRunsNoRaceDetectorAndFinishesWithinFifteenMinutes(t *testing.T) {
 	t.Parallel()
-	b, err := os.ReadFile(filepath.Join("..", "Makefile"))
+	b, err := os.ReadFile("Makefile")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestAC1MakeCheckRunsNoRaceDetectorAndFinishesWithinFifteenMinutes(t *testin
 	if n, _ := strconv.Atoi(m[1]); n > 15 {
 		t.Fatalf("AC5: make check's timeout is %dm, over 15m", n)
 	}
-	doc, err := os.ReadFile(filepath.Join("..", "docs", "RUN.md"))
+	doc, err := os.ReadFile(filepath.Join("docs", "RUN.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
