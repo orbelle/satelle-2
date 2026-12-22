@@ -136,6 +136,19 @@ func TestScreenSaysWhatStatusSaysAC6(t *testing.T) {
 	}
 }
 
+func TestAC5ScreenShowsAnAgentThatIsNotWorking(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Agents = []cloud.Agent{{Name: "coder", State: cloud.Working, Checked: *ago(time.Minute)}, {Name: "planner", State: cloud.Failing, Reason: "no sign-in", Checked: *ago(time.Minute)},
+		{Name: "writer", State: cloud.AtLimit, Until: *ago(-time.Hour), Checked: *ago(time.Minute)}, {Name: "reviewer", State: cloud.Unchecked}}
+	got := strings.Join(frame(s, nil, 120, 24), "\n")
+	const at = `\d{4}-\d\d-\d\d \d\d:\d\d:\d\d`
+	if !regexp.MustCompile(`agents not working 3\n +planner +failing +no sign-in +checked `+at+`\n +writer +at its limit until `+at+` +checked `+at+`\n +reviewer +not checked lately +never checked`).MatchString(got) ||
+		strings.Contains(got, "coder") {
+		t.Errorf("the screen is\n%s", got)
+	}
+}
+
 func TestStatusAndTheScreenSayWhichHostDoesWhatAC7(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
