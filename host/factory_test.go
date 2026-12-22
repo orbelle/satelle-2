@@ -48,13 +48,19 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		`gate vet names script "gone"`:           {"workflows/factory.toml", `command = "vet"`, `command = "gone"`},
 		`gate vet names script "../agents.toml"`: {"workflows/factory.toml", `command = "vet"`, `command = "../agents.toml"`},
 		`gate legal names script "gone"`:         {"workflows/factory.toml", `answer = "legal-answer"`, `answer = "gone"`},
-		`gate facts names skill "gone"`:          {"workflows/factory.toml", `review = "fact-check"`, `review = "gone"`},
-		`gate facts names agent "gone"`:          {"workflows/factory.toml", "review = \"fact-check\"\nagents = [\"reviewer\"]", "review = \"fact-check\"\nagents = [\"gone\"]"},
+		`factory.toml: workflows, rule 1 names repository "moon", and satelle.toml does not hold it`: {"workflows/factory.toml", `category = "substrate"`, `repository = "moon"`},
+		`delivery.toml: workflow delivery, step pr, when names repository "moon", and satelle.toml`:  {"workflows/delivery.toml", `command = "pr"`, "command = \"pr\"\nwhen = { repository = \"moon\" }"},
+		`delivery.toml: workflow delivery, route 1, when names repository "moon", and satelle.toml`:  {"workflows/delivery.toml", "to = \"blocked\"\n\n", "to = \"blocked\"\nwhen = { repository = \"moon\" }\n\n"},
+		`factory.toml: gate vet, when names repository "moon", and satelle.toml`:                     {"workflows/factory.toml", `command = "vet"`, "command = \"vet\"\nwhen = { repository = \"moon\" }"},
+		`gate facts names skill "gone"`: {"workflows/factory.toml", `review = "fact-check"`, `review = "gone"`},
+		`gate facts names agent "gone"`: {"workflows/factory.toml", "review = \"fact-check\"\nagents = [\"reviewer\"]", "review = \"fact-check\"\nagents = [\"gone\"]"},
 	} {
 		w := newTrial(t)
 		w.edit(change[0], change[1], change[2])
+		_, err := Check(w.Root)
+		holds(t, err, want)
 		git(t, w.Root, "commit", "--quiet", "-am", "Break it")
-		_, err := w.Apply(t.Context(), ann)
+		_, err = w.Apply(t.Context(), ann)
 		holds(t, err, want)
 		if _, err := w.source(); err == nil {
 			t.Fatalf("%s: it was applied all the same", want)

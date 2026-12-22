@@ -262,6 +262,9 @@ func moves(flow engine.Workflow, it *engine.Item) []choice {
 		if r.When.Tag != "" {
 			when = append(when, "tag = "+r.When.Tag)
 		}
+		if r.When.Repository != "" {
+			when = append(when, "repository = "+r.When.Repository)
+		}
 		if len(r.When.Paths) != 0 {
 			when = append(when, "paths = "+strings.Join(r.When.Paths, ", "))
 		}

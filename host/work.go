@@ -19,6 +19,7 @@ import (
 type place struct {
 	tree
 	id         string
+	name       string
 	repository Repository
 }
 
@@ -73,7 +74,7 @@ func (f *Factory) place(ctx context.Context, id string) (place, error) {
 	if err != nil {
 		return place{}, err
 	}
-	p := place{id: id, tree: tree{dir: f.workDir(id), ceiling: f.runtime("work")}}
+	p := place{id: id, name: name, tree: tree{dir: f.workDir(id), ceiling: f.runtime("work")}}
 	if name == "" {
 		p.gitDir = f.runtime("files", id+".git")
 		return p, nil
@@ -99,8 +100,20 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 	f.making.Lock()
 	defer f.making.Unlock()
 	ready := p.dir + ".ready"
-	if exists(ready) && exists(p.dir) {
-		return p, nil
+	if was, err := os.ReadFile(ready); err == nil && exists(p.dir) {
+		if string(was) == p.name+"\n" {
+			return p, nil
+		}
+		if len(was) == 0 {
+			if right, err := p.settled(ctx); err != nil {
+				return p, err
+			} else if right {
+				return p, writeFile(ready, p.name+"\n")
+			}
+		}
+		if err := f.unmake(ctx, p); err != nil {
+			return p, err
+		}
 	}
 	if !p.hasCommits() {
 		if err := errors.Join(os.MkdirAll(p.dir, 0o755), os.MkdirAll(p.gitDir, 0o755)); err != nil {
@@ -109,7 +122,7 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 		if _, err := p.git(ctx, "init", "--quiet"); err != nil {
 			return p, err
 		}
-		return p, os.WriteFile(ready, nil, 0o600)
+		return p, writeFile(ready, p.name+"\n")
 	}
 	if err := os.RemoveAll(p.dir); err != nil {
 		return p, err
@@ -135,7 +148,29 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 	if _, err := child.git(ctx, "worktree", "add", "--quiet", "--force", "--force", p.dir, p.branch()); err != nil {
 		return p, err
 	}
-	return p, os.WriteFile(ready, nil, 0o600)
+	return p, writeFile(ready, p.name+"\n")
+}
+
+func (p place) settled(ctx context.Context) (bool, error) {
+	if !p.hasCommits() {
+		return true, nil
+	}
+	want, err := p.repository.tree().shared(ctx)
+	if err != nil {
+		return false, err
+	}
+	is, _ := p.shared(ctx)
+	return is == want, ctx.Err()
+}
+
+func (f *Factory) unmake(ctx context.Context, p place) error {
+	f.seen.Delete(p.id)
+	if old, err := p.shared(ctx); err == nil {
+		if _, err := (tree{dir: old}).git(ctx, "worktree", "remove", "--force", p.dir); err == nil {
+			return nil
+		}
+	}
+	return os.RemoveAll(p.dir)
 }
 
 type look struct {

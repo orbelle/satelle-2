@@ -274,7 +274,13 @@ func (f *folder) fold(e ledger.Event) error {
 		return with(e, func(v Created) {
 			it.Title, it.Text, it.Category, it.Tags = v.Title, v.Text, v.Category, v.Tags
 			it.Results = map[string]Outcome{}
-			it.changed(e.Sequence, at)
+			if v.Workflow == "" {
+				it.changed(e.Sequence, at)
+				return
+			}
+			it.Workflow, it.Version, it.Repository = v.Workflow, v.Version, v.Repository
+			it.Revision, it.Failures = Revision{}, map[string]int{}
+			it.enter(e.Station, e.Sequence, at)
 		})
 	case OpRevised:
 		return with(e, func(v Revision) { it.revise(v, e.Sequence, at) })
@@ -331,10 +337,17 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it.enter(e.Station, e.Sequence, at)
 	f.state.Items[it.ID] = it
 	f.state.Order = append(f.state.Order, it.ID)
+	var homes []string
+	homeless := false
 	for _, c := range v.Carries {
 		if story := f.state.Items[c.Item]; story != nil {
 			story.Task, story.Queued = it.ID, nil
+			homes = include(homes, story.Repository)
+			homeless = homeless || story.Repository == ""
 		}
+	}
+	if len(homes) == 1 && !homeless {
+		it.Repository = homes[0]
 	}
 }
 

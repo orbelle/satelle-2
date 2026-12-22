@@ -117,7 +117,7 @@ A workflow is built from these and nothing else:
 
 - A step, done by an agent, a command or a person.
 - A route between steps: where the work goes when it passes, and where it goes when it fails.
-- Gates on a route. Any route can have several, run together or in order, and all must pass. A gate is a script, a cold review by an agent that took no part in the work, a person's decision, or the answer of an outside process such as a pull request approval.
+- Gates on a route. Any route can have several, run together or in order, and all must pass. A gate is a script, a cold review by an agent that took no part in the work, a person's decision, or the answer of an outside process such as a pull request approval. A gate that asks outside says how often it looks for the answer. While it waits, the item takes no place on the machine and no agent session.
 - A queue: it collects the stories that reach a step, and starts a task that takes them on together. The task can send any one of them back. The factory chooses whether it starts by itself, or when the orchestrator or a person says so, and what becomes of its stories when it ends.
 
 Merging, landing, releasing, deploying and risk rules are commands and gates the factory writes. The kernel has no word for them.
@@ -144,6 +144,7 @@ The two workflows below are the ones this factory runs. They are an example, not
 
 - A story has one category, such as feature, bug or substrate. The factory lists the categories, and its rules use the category to choose the workflow.
 - A story has tags. The factory's rules can use a tag to choose the workflow, or to add or skip a step or gate, such as a visual check for type:ui. A gate that is skipped is recorded with the rule that skipped it.
+- A rule, and the condition on a step, a route or a gate, can also name the repository of the story, so each child repository can have its own workflow. A story can be given another repository until it leaves its first step, and then takes the workflow that fits.
 - Tags also group stories, such as epic:NAME, and order them. The factory names the tag that makes one story wait for another, and the steps that end the wait.
 - The factory gives each step a display group and the load it treats as normal, busy or over. The factory page shows its flow from these.
 
@@ -183,5 +184,5 @@ The two workflows below are the ones this factory runs. They are an example, not
 - A rule, gate, command or document is added only when it names the statement here that it serves, and what it replaces.
 - One that no story used in the review period is reported for removal.
 - The code is the documentation. It carries no comments. Names and tests carry the meaning.
-- A repository holds no Markdown but this document and a short README. Other documents go stale and mislead the next agent.
+- A repository holds no Markdown but this document, a short README and, here, docs/SUBSTRATE.md, which names every key of the substrate; a test holds it to the code. Other documents go stale and mislead the next agent.
 - Text given to an agent is substrate. It states facts the agent could not otherwise know, and nothing the code already shows.

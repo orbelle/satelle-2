@@ -27,8 +27,12 @@ type counted struct {
 }
 
 func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
-	c.f.count(a.Item, 1)
-	defer c.f.count(a.Item, -1)
+	count := c.f.count
+	if a.Kind == engine.KindCheck {
+		count = c.f.check
+	}
+	count(a.Item, 1)
+	defer count(a.Item, -1)
 	found, _ := c.f.turns.LoadOrStore(a.Item, &turn{})
 	t := found.(*turn)
 	if a.Kind == engine.KindAgent {
@@ -56,19 +60,23 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	return r
 }
 
-func (f *Factory) count(id string, by int) {
+func (f *Factory) count(id string, by int) { f.tally(f.live, id, by) }
+
+func (f *Factory) check(id string, by int) { f.tally(f.checks, id, by) }
+
+func (f *Factory) tally(of map[string]int, id string, by int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.live[id] += by
-	if f.live[id] == 0 {
-		delete(f.live, id)
+	of[id] += by
+	if of[id] == 0 {
+		delete(of, id)
 	}
 }
 
 func (f *Factory) working(id string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.live[id] != 0
+	return f.live[id]+f.checks[id] != 0
 }
 
 type turn struct {
