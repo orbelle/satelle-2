@@ -53,6 +53,31 @@ func (c Config) environ(keep ...string) []string {
 	})
 }
 
+func (f *Factory) around(ctx context.Context, c Config, agent Agent) ([]string, error) {
+	env := c.environ(agent.SignIn...)
+	if !f.role.started {
+		return env, nil
+	}
+	source, err := f.source()
+	if err != nil {
+		return nil, err
+	}
+	agents, err := f.agentsAt(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	named := map[string]bool{}
+	for _, a := range agents {
+		for _, name := range a.SignIn {
+			named[name] = true
+		}
+	}
+	return slices.DeleteFunc(env, func(e string) bool {
+		name, _, _ := strings.Cut(e, "=")
+		return !slices.Contains(agent.SignIn, name) && (named[name] || secretName.MatchString(name))
+	}), nil
+}
+
 func (f *Factory) mayUse(c Config, a engine.Action) error {
 	where, err := f.target(a.Item)
 	if err != nil {

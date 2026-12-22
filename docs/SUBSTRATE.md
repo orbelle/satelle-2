@@ -4,6 +4,7 @@ A factory's substrate is the `.satelle` folder of its repository:
 
     .satelle/satelle.toml      the machine, the repositories, the people and the secrets
     .satelle/agents.toml       the agents
+    .satelle/tools.toml        the tools that a started machine installs
     .satelle/workflows/*.toml  the workflows, gates, queues and rules, in as many files as wanted
     .satelle/scripts/          the scripts that those files name, each executable
     .satelle/skills/NAME.md    the text given to an agent, or to a cold reader
@@ -18,7 +19,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | Key | What it says |
 |---|---|
 | `name` | The name of the factory. |
-| `machine.items` | How many items this machine works on at once, at least 1. An item that only waits for a person or for an answer from outside takes no place. A free place goes first to a task that carries items, then to an item that has left its first step, then to a new one, and within each to the one that has waited longest. |
+| `machine.items` | How many items this machine works on at once, at least 1. An item that only waits for a person or for an answer from outside takes no place. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that has waited longest. |
 | `machine.pressure.cpu` | No new item is taken while the CPU pressure of the machine, `avg10` in percent, is above this. |
 | `machine.pressure.memory` | The same for memory. |
 | `machine.pressure.io` | The same for input and output. |
@@ -33,6 +34,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `machine.follow_prime` | With `true`, a machine that is not prime installs the release that the prime runs, when that one is newer, and goes on as it. Without it nothing is installed by itself. A program from before this key cannot read it: see "Take a new release" in RUN.md. |
 | `repositories.NAME.path` | Where the repository is, from the root of the factory. |
 | `repositories.NAME.branch` | The branch its stories start from. |
+| `repositories.NAME.url` | The git address that a machine started with `satelle worker --start` clones it from when `path` is not there. It holds no sign-in. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |
 | `people.NAME` | The roles of the person with that name: the user name on the machine, or the name of the sign-in on the web. A person who is not named here only looks on the web. |
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
@@ -97,7 +99,30 @@ signs in with. `ends` and `secrets` are fixed when the trial is raised: a later 
 | `agents.NAME.again` | How long after a limit for which the program names no time the agent is asked again. Without it, as long as `limit`. |
 | `agents.NAME.check` | How long after its last check `serve` asks the agent a short question again. A session that did its work counts as a check. Without it the agent is asked again 6 hours after a result, and 15 minutes after a failure. Each agent is also asked when `serve` starts. An agent at its limit is not asked before the limit ends. A result counts as current for twice the time to the next question and one `limit`; after that the agent is shown as not checked lately. |
 | `agents.NAME.at_once` | How many of its sessions run at once. Without it there is no limit but the machine's. |
-| `agents.NAME.sign_in` | The variables the program signs in with, which are kept in its environment. |
+| `agents.NAME.sign_in` | The variables the program signs in with, which are kept in its environment. On a machine started with `satelle worker --start` the program gets no other variable that looks like a secret, and none that only another agent names. |
+
+## tools.toml
+
+A machine started with `satelle worker --start` installs these programs, the agent programs among them, before it takes work,
+and finds them first on its PATH. On other machines the owner installs them. A list that is applied later comes with the next start.
+A script, or an agent that may run scripts, is not given to a machine that could not install one of them. For a tool with the name of an
+agent program that `agents.toml` uses, only the work of those agents is kept away.
+
+| Key | What it says |
+|---|---|
+| `tools.NAME.version` | The version, which the check must print. |
+| `tools.NAME.url` | The https address of the file. It holds no sign-in and no query. |
+| `tools.NAME.sha256` | The sha256 of that file, 64 hex digits in small letters. A file with another sum is deleted and never unpacked or run. |
+| `tools.NAME.bin` | The paths of its programs, when the file is a tar archive. The check runs the first. Without it the file itself is the program NAME. |
+| `tools.NAME.check` | The arguments of the check. Without it, `--version`. |
+
+```toml
+[tools.gh]
+version = "2.83.1"
+url = "https://github.com/cli/cli/releases/download/v2.83.1/gh_2.83.1_linux_amd64.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+bin = ["gh_2.83.1_linux_amd64/bin/gh"]
+```
 
 ## The workflow files
 
@@ -108,6 +133,7 @@ and `waiting` are each written once.
 |---|---|
 | `name` | The name of the workflow. |
 | `start` | Its first step. |
+| `waits` | The step at which its stories wait for a place and for the stories they depend on. Without it that is `start`. See "An inbox before the backlog". |
 | `stuck` | Where an item goes when a step could not be done, unless the step says otherwise. |
 
 ### Steps
@@ -197,7 +223,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `workflows.rule.tag` | The tag. |
 | `workflows.rule.repository` | The repository. |
 | `workflows.rule.workflow` | The workflow of the stories it fits. |
-| `depends.tag` | With `after`, a story tagged `after:ID` waits at its first step for that story. |
+| `depends.tag` | With `after`, a story tagged `after:ID` waits for that story at the first step of its workflow, or at the one that `waits` names. |
 | `depends.met_by` | The ends that end the wait. |
 | `groups.name` | The name of a group of steps that is shown as one. |
 | `groups.steps` | Its steps. |
@@ -207,7 +233,8 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 
 ### How many stories may wait
 
-The table `waiting` limits the stories at the first step of their workflows. Without it there is no limit.
+The table `waiting` limits the stories at the step where they wait: the one that `waits` of their workflow names, or
+else its first. Without it there is no limit.
 
 | Key | What it says |
 |---|---|
@@ -218,17 +245,88 @@ The table `waiting` limits the stories at the first step of their workflows. Wit
 | `waiting.categories` | Stories of these categories are let in above the limit, on the record. |
 | `waiting.tags` | The same for stories with one of these tags. |
 
-A story waits while it is at the first step of its workflow. It has finished when the `pass` of a step brought it to an
+A story waits while it is at that step. It has finished when the `pass` of a step brought it to an
 end; one that a route or a failure brought there does not count. Tasks count as neither. The limit is the number that
 finished in `window`, times `last` divided by `window`, rounded down and held between `min` and `max`. When that many
-wait, `satelle story new` is refused and says when to try again. Nothing else is refused by the limit: a story that is
-there can be stopped, resumed, revised and sent back.
+wait, no story comes in: `satelle story new` is refused and says when to try again, or, with `waits`, the story stays
+at the step before with that reason. Nothing else is refused by the limit: a story that is there can be stopped,
+resumed, revised and sent back.
 
 ### Another repository for a story
 
-`satelle story revise` can give a story another repository while the story is still at its first step. The story then
-starts afresh there, in the workflow that fits by the rules of the version it is on. Its branch in the earlier
-repository is kept.
+`satelle story revise` can give a story another repository while the story is still at its first step, or, with
+`waits`, until it leaves the step named there. The story then starts afresh there, in the workflow that fits
+by the rules of the version it is on. Its branch in the earlier repository is kept. A held story that would come
+straight to the step where stories wait needs a place there.
+
+### An inbox before the backlog
+
+A workflow with `waits` holds its stories at the steps before that one. A held story takes no place, is not counted by
+`waiting`, and raising one is never refused for the number there. The limit is applied when it moves to the step that
+`waits` names: a move that is asked for is refused, and one by `pass` is made as soon as there is room.
+
+In this example anyone raises a story into `inbox`. The script `story-shape` judges it there, and the owner lets it
+into `backlog` or sends it back:
+
+```toml
+name = "delivery"
+start = "inbox"
+waits = "backlog"
+
+[steps.inbox]
+gates = ["story-shape"]
+
+[steps.returned]
+park = true
+
+[steps.backlog]
+pass = "build"
+
+[steps.build]
+command = "build"
+pass = "done"
+
+[steps.done]
+end = true
+
+[[route]]
+from = ["inbox"]
+to = "backlog"
+by = ["owner"]
+gates = ["story-shape"]
+
+[[route]]
+from = ["inbox"]
+to = "returned"
+by = ["owner"]
+
+[[route]]
+from = ["returned"]
+to = "inbox"
+
+[gates.story-shape]
+command = "story-shape"
+
+[workflows]
+default = "delivery"
+
+[waiting]
+min = 3
+max = 20
+last = "14d"
+window = "7d"
+```
+
+The step `inbox` has no `pass`, so only the route leads on. The gate on the route is judged when the move is asked for,
+so a story that is not sound cannot be let in. `satelle status` and Needs You list the held stories: who raised each,
+by what, how long ago, what its gates said, and what it waits for.
+
+Until a story leaves `backlog` it can be revised. One that is revised after it was let in goes back to `start`, to be
+judged and let in again. A story that later work sent back to `backlog` has left it, and stays there when it is revised.
+
+`satelle check` refuses a workflow in which a step can be reached both around the step that `waits` names and from it.
+So held stories need a parked step of their own when another one has a route straight into later work, and with several
+steps before the backlog a story is sent back from there to the first of them.
 
 ## What a script is given
 

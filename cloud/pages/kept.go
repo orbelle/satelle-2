@@ -102,7 +102,7 @@ func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) err
 	k.status = k.summary(due)
 	k.known = k.offers()
 	k.now = map[string][]line{}
-	for _, l := range slices.Concat(k.status.Runs, k.status.Person, k.status.Waits) {
+	for _, l := range slices.Concat(k.status.Runs, k.status.Person, k.status.Waits, k.status.waiting()) {
 		if l.Item != "" {
 			k.now[l.Item] = append(k.now[l.Item], l)
 		}
@@ -252,6 +252,7 @@ func (k *kept) mark(it *engine.Item) string {
 type status struct {
 	Applied string
 	Commit  engine.Commit
+	Held    []engine.Held
 	Runs    []line
 	Waits   []line
 	Person  []line
@@ -259,6 +260,23 @@ type status struct {
 	Early   []line
 	Load    []load
 	Intake  *engine.Intake
+}
+
+func (s status) Needs() int {
+	n := len(s.Person)
+	for _, h := range s.Held {
+		if h.Asks {
+			n++
+		}
+	}
+	return n
+}
+
+func (s status) waiting() (lines []line) {
+	for _, h := range s.Held {
+		lines = append(lines, line{Item: h.ID, Title: h.Title, Step: h.Step, What: h.Awaits})
+	}
+	return lines
 }
 
 type line struct {
@@ -293,8 +311,11 @@ type load struct {
 }
 
 func (k *kept) summary(due []engine.Action) status {
-	s := status{Intake: k.applied.Intake(k.state, time.Now())}
-	shown := map[string]bool{}
+	s := status{Intake: k.applied.Intake(k.state, time.Now()), Held: engine.Holding(k.applied, k.state, time.Now())}
+	shown, held := map[string]bool{}, map[string]bool{}
+	for _, h := range s.Held {
+		held[h.ID] = true
+	}
 	for _, id := range k.state.Order {
 		it := k.state.Items[id]
 		for _, key := range slices.Sorted(maps.Keys(it.Open)) {
@@ -316,7 +337,7 @@ func (k *kept) summary(due []engine.Action) status {
 		it := k.state.Items[a.Item]
 		l := line{Item: a.Item, Title: it.Title, Step: a.Step, What: a.Reason, Due: a.Kind != engine.KindWait}
 		switch {
-		case a.Kind == engine.KindCheck:
+		case a.Kind == engine.KindCheck, a.Kind == engine.KindWait && held[a.Item]:
 		case a.Kind == engine.KindWait && (k.workflow(it).Steps[it.Step].Park || it.Stay != ""):
 			l.Aside = true
 			s.Person = append(s.Person, l)

@@ -217,7 +217,19 @@ func (w *world) story(title, text string, more ...string) string {
 		keys = strings.Join(more, "\n") + "\n"
 	}
 	w.write(file, fmt.Sprintf("title = %q\ntext = '''\n%s\n'''\n%s", title, text, keys))
-	return w.ok("story", "new", file)
+	return w.raise(file)
+}
+
+func (w *world) raise(args ...string) string {
+	w.t.Helper()
+	cmd := w.command(append([]string{"story", "new"}, args...)...)
+	var fault bytes.Buffer
+	cmd.Stderr = &fault
+	out, err := cmd.Output()
+	if err != nil {
+		w.t.Fatalf("story new: %v\n%s", err, fault.String())
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func (w *world) serve() {

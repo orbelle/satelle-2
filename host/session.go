@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -102,7 +103,18 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	use := adapters[agent.Program]
 	program, err := exec.LookPath(agent.Program)
 	if err != nil {
-		return nil, fmt.Errorf("%s is not installed on this machine", agent.Program)
+		fault := fmt.Errorf("%s is not installed on this machine", agent.Program)
+		if why := f.begun.Tools[agent.Program]; why != "" {
+			fault = fmt.Errorf("%w: %s", fault, why)
+		}
+		return nil, fault
+	}
+	if err := f.trusts(agent.Program, append(slices.Clone(s.trusted), s.dir)...); err != nil {
+		return nil, err
+	}
+	around, err := f.around(ctx, s.config, agent)
+	if err != nil {
+		return nil, err
 	}
 	h := handOf(ctx)
 	if !h.goes(beingStarted) {
@@ -125,7 +137,7 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	argv := append(append(through, program), use.args(s)...)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = s.dir
-	cmd.Env = append(withoutMarkers(append(s.config.environ(agent.SignIn...), env...)), "SATELLE_SESSION="+s.id)
+	cmd.Env = append(withoutMarkers(append(around, env...)), "SATELLE_SESSION="+s.id)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if use.stdin != nil {
 		given := filepath.Join(dir, "stdin")
@@ -170,6 +182,35 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	}
 	h.works(c)
 	return c, nil
+}
+
+func (f *Factory) trusts(program string, dirs ...string) error {
+	record := adapters[program].records
+	if !f.role.started || record == nil {
+		return nil
+	}
+	f.trusting.Lock()
+	defer f.trusting.Unlock()
+	if kept := f.untrusted[program]; kept != "" {
+		dirs = append([]string{kept}, dirs...)
+	}
+	for _, dir := range dirs {
+		if err := record(dir); err != nil {
+			if f.untrusted == nil {
+				f.untrusted = map[string]string{}
+			}
+			f.untrusted[program] = dir
+			return fmt.Errorf("the folder %s cannot be recorded as trusted: %w", dir, err)
+		}
+	}
+	delete(f.untrusted, program)
+	return nil
+}
+
+func (f *Factory) distrusted(program string) bool {
+	f.trusting.Lock()
+	defer f.trusting.Unlock()
+	return f.untrusted[program] != ""
 }
 
 func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string) (answer, error) {

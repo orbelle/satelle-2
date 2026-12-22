@@ -150,6 +150,7 @@ func (c call) storyNew(f *host.Factory) error {
 		return f.UnknownKey(c.ctx, by, act, err)
 	}
 	c.say("%s", id)
+	fmt.Fprintln(os.Stderr, f.Awaits(id))
 	return nil
 }
 

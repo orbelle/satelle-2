@@ -44,7 +44,11 @@ func (r reach) walk(it *Item, brings bool) {
 		}
 	}
 	seen := map[string]bool{}
-	for next := []string{it.Step}; len(next) != 0; {
+	next := []string{it.Step}
+	if !brings && v.letIn() {
+		next = append(next, v.flow.Start)
+	}
+	for len(next) != 0 {
 		name := next[0]
 		next = next[1:]
 		s, ok := v.flow.Steps[name]

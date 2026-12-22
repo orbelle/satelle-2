@@ -34,7 +34,7 @@ func TestAC10ATrialRunsBesideAnOrdinaryStoryEachOnItsOwnCommit(t *testing.T) {
 
 	file := filepath.Join(i.home, "story.toml")
 	writeFile(t, file, "title = \"A story\"\nrepository = \"trial\"\n")
-	ordinary, trial := i.ok("story", "new", file), i.ok("story", "new", file, "--commit", tried)
+	ordinary, trial := i.raise(file), i.raise(file, "--commit", tried)
 	i.serve()
 	said := func(id string) string {
 		text, _ := os.ReadFile(filepath.Join(stage, id))

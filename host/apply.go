@@ -199,6 +199,9 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if _, err := toolsIn(dir); err != nil {
+		return nil, nil, err
+	}
 	set, err := engine.Load(filepath.Join(dir, "workflows"))
 	if errors.As(err, new(engine.UnknownKey)) {
 		return nil, nil, err

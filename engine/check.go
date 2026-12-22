@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -49,8 +48,30 @@ func (c *checker) workflow(name string, w Workflow) {
 	for i, r := range w.Routes {
 		c.route(fmt.Sprintf("%s, route %d", at, i+1), w, r)
 	}
+	if s, ok := w.Steps[w.Waits]; w.Waits != "" && (!ok || s.End || s.Park) {
+		c.faults.add("%s: waits names %q, which is not a step to work at", at, w.Waits)
+	}
+	if len(c.faults) == 0 {
+		c.place(at, w)
+	}
 	if len(c.faults) == 0 {
 		c.judge(at, w)
+	}
+}
+
+func (c *checker) place(at string, w Workflow) {
+	place := w.Place()
+	if place == w.Start {
+		return
+	}
+	if !w.reach(w.Start, "")[place] {
+		c.faults.add("%s: its stories wait at %s, and nothing leads there from %s", at, place, w.Start)
+	}
+	after := w.reach(place, w.Start)
+	for _, step := range slices.Sorted(maps.Keys(w.Steps)) {
+		if w.Before(step) && after[step] {
+			c.faults.add("%s: step %s can be reached from %s without going through %s, where its stories wait, and from %s too", at, step, w.Start, place, place)
+		}
 	}
 }
 
@@ -219,29 +240,7 @@ func (c *checker) rules() {
 }
 
 func (c *checker) judge(at string, w Workflow) {
-	seen := map[string]bool{}
-	var reach func(string)
-	reach = func(name string) {
-		if name == "" || name == Prior || seen[name] {
-			return
-		}
-		seen[name] = true
-		s := w.Steps[name]
-		reach(s.Pass)
-		reach(s.Fail)
-		if s.Hold != nil {
-			reach(s.Hold.To)
-		}
-		if !s.End && !s.Park {
-			reach(cmp.Or(s.Stuck, w.Stuck))
-		}
-		for _, r := range w.Routes {
-			if w.covers(r, name) {
-				reach(r.To)
-			}
-		}
-	}
-	reach(w.Start)
+	seen := w.reach(w.Start, "")
 	for _, name := range slices.Sorted(maps.Keys(w.Steps)) {
 		if !seen[name] {
 			c.notes.add("%s: nothing reaches step %s", at, name)

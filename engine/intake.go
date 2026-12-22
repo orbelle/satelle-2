@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -23,7 +24,7 @@ func (a Applied) Intake(state State, now time.Time) *Intake {
 		switch {
 		case it.Queue != "" || it.Trial != nil:
 		case !it.Ended:
-			if it.Step == a.set(it.Version).Workflows[it.Workflow].Start {
+			if it.Step == a.set(it.Version).Workflows[it.Workflow].Place() {
 				i.Waiting++
 			}
 		case (it.Last.Cause == CausePass || it.Last.Cause == CauseSkip) && now.Sub(it.Entered) < time.Duration(w.Window):
@@ -51,8 +52,34 @@ func (w Waiting) letsIn(category string, tags []string) string {
 	return ""
 }
 
+func (d decider) room(refusal, category string, tags []string) (note string, err error) {
+	i := d.applied.Intake(d.state, d.now)
+	if i == nil || i.Waiting < i.Limit {
+		return "", nil
+	}
+	rule := d.applied.set(d.applied.Current).Waiting.letsIn(category, tags)
+	if rule == "" {
+		return "", refuse("%s: %s; %s", refusal, i, i.again())
+	}
+	return fmt.Sprintf("let in above the limit, %s; %s", rule, i), nil
+}
+
+func (v view) joins(flow Workflow, to, category string, tags []string) (note string, err error) {
+	if s := flow.Steps[to]; !v.held() || v.it.Trial != nil || s.End || s.Park || flow.Before(to) {
+		return "", nil
+	}
+	return v.room("no place at "+to, category, tags)
+}
+
+func noted(reason, note string) string {
+	if note == "" {
+		return reason
+	}
+	return strings.TrimPrefix(reason+"; "+note, "; ")
+}
+
 func (i Intake) String() string {
-	return fmt.Sprintf("waiting at the first step: %d, limit: %d, finished in the last %s: %d", i.Waiting, i.Limit, i.Window, i.Finished)
+	return fmt.Sprintf("waiting to start: %d, limit: %d, finished in the last %s: %d", i.Waiting, i.Limit, i.Window, i.Finished)
 }
 
 func (i Intake) again() string {

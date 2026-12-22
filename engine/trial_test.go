@@ -199,3 +199,49 @@ func TestAC7TheLedgerHoldsCommitWhoAndResult(t *testing.T) {
 		t.Error("the ledger does not hold the title, or the trial changed what is applied")
 	}
 }
+
+func TestAC7ATrialIsLetInWhereStoriesWaitAlsoAboveTheLimit(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, allows(holding(t, "factory.toml", "[depends]", tight), "aaa", "approval"))
+	tried := holding(t)
+	tried.Source = "bbb"
+	w.create("sto_1", Created{})
+	w.create("sto_2", Created{})
+	w.try("sto_3", tried, Created{})
+	w.approve("sto_1")
+	w.refused(w.book.Move("sto_2", "backlog", "", "", owner), "no place at backlog")
+	if got := w.held("sto_3").Awaits; got != "waits for gate story-shape, then for a move to backlog by owner" {
+		t.Errorf("the trial %s", got)
+	}
+	w.approve("sto_3")
+	w.at("sto_3", "backlog")
+	if i := w.intake(); i.Waiting != 1 {
+		t.Errorf("%+v", i)
+	}
+}
+
+func TestAC6ATrialThatEndedBeforeStoriesWaitIsNotHeld(t *testing.T) {
+	t.Parallel()
+	passes := func() *Set {
+		return holding(t, "delivery.toml", "[steps.inbox]", "[steps.inbox]\npass = \"backlog\"",
+			"delivery.toml", "[[route]]\nfrom = [\"inbox\"]\nto = \"backlog\"\nby = [\"owner\"]\n\n", "")
+	}
+	w := newWorld(t, allows(passes(), "aaa", "inbox"))
+	tried := passes()
+	tried.Source = "bbb"
+	w.try("sto_1", tried, Created{})
+	if got := w.held("sto_1").Awaits; got != "waits for gate story-shape, then for the end of its trial" {
+		t.Errorf("the trial %s", got)
+	}
+	w.settle()
+	applied, state := w.fold()
+	if it := w.item("sto_1"); !it.Ended || it.Step != "inbox" || it.Trial.Result != Passed {
+		t.Fatalf("%+v", it)
+	}
+	if held := Holding(applied, state, w.now()); len(held) != 0 {
+		t.Errorf("%+v", held)
+	}
+	if got := Awaits(applied, state, w.now(), "sto_1"); got != "sto_1 is at inbox" {
+		t.Error(got)
+	}
+}

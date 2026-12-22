@@ -32,7 +32,7 @@ func (w *world) try(commit string) string {
 	w.t.Helper()
 	file := filepath.Join(w.stage, "trial.toml")
 	w.write(file, "title = \"Try it\"\ntext = \"a text\"\nrepository = \"child\"\n")
-	return w.ok("story", "new", file, "--commit", commit)
+	return w.raise(file, "--commit", commit)
 }
 
 func (w *world) refusals() (acts []string) {

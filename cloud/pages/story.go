@@ -85,6 +85,8 @@ func overview(k *kept, r *http.Request) (string, any, bool) {
 type asks struct {
 	listing
 	Carried part
+	Held    []engine.Held
+	Holds   part
 	names   []string
 }
 
@@ -92,6 +94,10 @@ func needs(k *kept, r *http.Request) (string, any, bool) {
 	q := r.URL.Query()
 	a := asks{listing: portion(k.status.Person, q, "page")}
 	a.Lines, a.Carried = carried(a.Lines, q)
+	a.Held, a.Holds = cut(k.status.Held, some, q, "held")
+	for _, h := range a.Held {
+		a.names = append(a.names, h.ID)
+	}
 	return "Needs You", a.on(k.status.Early), true
 }
 
@@ -144,7 +150,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	}
 	t := told{Item: it, Mark: k.mark(it), Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason, typed: typed(r)}
 	mine := func(l line) bool { return l.Item == it.ID }
-	for _, l := range slices.Concat(k.status.Runs, k.status.Waits) {
+	for _, l := range slices.Concat(k.status.Runs, k.status.Waits, k.status.waiting()) {
 		if mine(l) {
 			t.Now = append(t.Now, l)
 		}
@@ -189,8 +195,13 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 
 func steps(flow engine.Workflow, at string) []string {
 	var out []string
-	for step := flow.Start; step != "" && !slices.Contains(out, step); step = flow.Steps[step].Pass {
+	for step := flow.Start; step != "" && !slices.Contains(out, step); {
 		out = append(out, step)
+		next := flow.Steps[step].Pass
+		if next == "" && flow.Before(step) {
+			next = flow.Place()
+		}
+		step = next
 	}
 	if !slices.Contains(out, at) {
 		out = append(out, at)
