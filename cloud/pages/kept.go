@@ -28,7 +28,10 @@ type kept struct {
 	state   engine.State
 	log     map[string][]ledger.Event
 	judges  map[string]map[string]judge
+	trails  map[string][]*box
 	status  status
+	now     map[string][]line
+	sent    map[[32]byte]string
 	idle    *time.Timer
 	used    uint64
 	users   int
@@ -42,13 +45,21 @@ type judge struct {
 }
 
 type said struct {
-	Kind                                                            engine.Kind
-	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker string
-	Part                                                            int
+	Kind                                                                             engine.Kind
+	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Cause, Workflow string
+	Part                                                                             int
+}
+
+type box struct {
+	Step    string
+	Back    int
+	Aside   int
+	Skipped bool
+	gates   []engine.Standing
 }
 
 func newKept(id string) *kept {
-	k := &kept{id: id, log: map[string][]ledger.Event{}, judges: map[string]map[string]judge{}}
+	k := &kept{id: id, log: map[string][]ledger.Event{}, judges: map[string]map[string]judge{}, trails: map[string][]*box{}}
 	k.book, _ = engine.Open(k, "", time.Now)
 	return k
 }
@@ -88,19 +99,29 @@ func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) err
 	}
 	k.at, k.told = at, k.head
 	k.status = k.summary(due)
+	k.now = map[string][]line{}
+	for _, l := range slices.Concat(k.status.Runs, k.status.Person, k.status.Waits) {
+		if l.Item != "" {
+			k.now[l.Item] = append(k.now[l.Item], l)
+		}
+	}
+	k.sent = map[[32]byte]string{}
 	return nil
 }
 
 func (k *kept) follow(grow func(int64)) error {
-	if len(k.fresh) == 0 {
-		return nil
-	}
-	if err := k.book.Follow(); err != nil {
-		return err
-	}
-	k.book.View(func(applied engine.Applied, state engine.State) { k.applied, k.state = applied, state })
+	batch := k.fresh
 	size := int64(0)
-	for _, e := range k.fresh {
+	defer func() {
+		if k.fresh = nil; size != 0 {
+			grow(size)
+		}
+	}()
+	for i, e := range batch {
+		k.fresh = batch[i : i+1]
+		if err := k.take(e); err != nil {
+			return err
+		}
 		k.head = e.Sequence
 		size += weight(e)
 		if k.state.Items[e.Subject] != nil {
@@ -108,9 +129,63 @@ func (k *kept) follow(grow func(int64)) error {
 			k.judged(e)
 		}
 	}
-	k.fresh = nil
-	grow(size)
 	return nil
+}
+
+func (k *kept) take(e ledger.Event) error {
+	var was engine.Item
+	if it := k.state.Items[e.Subject]; it != nil {
+		was = *it
+		if e.Operation == engine.OpMoved || e.Operation == engine.OpAdopted {
+			k.box(it.ID, it.Step).gates = k.book.Standing(it.ID)
+		}
+	}
+	if err := k.book.Follow(); err != nil {
+		return err
+	}
+	k.book.View(func(applied engine.Applied, state engine.State) { k.applied, k.state = applied, state })
+	if it := k.state.Items[e.Subject]; it != nil {
+		k.trace(e, was, it)
+	}
+	return nil
+}
+
+func (k *kept) box(id, step string) *box {
+	i := slices.IndexFunc(k.trails[id], func(b *box) bool { return b.Step == step })
+	if i < 0 {
+		i = len(k.trails[id])
+		k.trails[id] = append(k.trails[id], &box{Step: step})
+	}
+	return k.trails[id][i]
+}
+
+func (k *kept) trace(e ledger.Event, was engine.Item, it *engine.Item) {
+	switch e.Operation {
+	case engine.OpCreated:
+	case engine.OpReworded:
+		if read(e).Workflow == "" {
+			return
+		}
+		delete(k.trails, it.ID)
+	case engine.OpStayed:
+		if read(e).Cause == engine.CauseFail && !was.Counted {
+			k.box(it.ID, it.Step).Back++
+		}
+		return
+	case engine.OpMoved:
+		left, cause := k.box(it.ID, was.Step), read(e).Cause
+		if cause == engine.CauseFail || cause == engine.CauseHold {
+			left.Back++
+		}
+		left.Skipped = cause == engine.CauseSkip
+		if k.workflow(it).Steps[it.Step].Park && !k.workflow(&was).Steps[was.Step].Park {
+			left.Aside++
+		}
+	case engine.OpAdopted:
+	default:
+		return
+	}
+	k.box(it.ID, it.Step).gates = nil
 }
 
 func read(e ledger.Event) said {
@@ -177,6 +252,7 @@ type line struct {
 	Why     string
 	Since   time.Time
 	Worker  string
+	Due     bool
 	Carries []engine.Carried
 	Do      []choice
 }
@@ -215,7 +291,7 @@ func (k *kept) summary(due []engine.Action) status {
 			continue
 		}
 		it := k.state.Items[a.Item]
-		l := line{Item: a.Item, Title: it.Title, Step: a.Step, What: a.Reason}
+		l := line{Item: a.Item, Title: it.Title, Step: a.Step, What: a.Reason, Due: a.Kind != engine.KindWait}
 		flow := k.workflow(it)
 		switch {
 		case a.Kind == engine.KindCheck:

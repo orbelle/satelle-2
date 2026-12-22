@@ -128,8 +128,8 @@ func (c call) serviceRun(here string) error {
 	if err := c.serviceMay(here, "run", 0); err != nil {
 		return err
 	}
-	stamped(version())
-	return host.Work(c.ctx, stamped)
+	logged(version())
+	return host.Work(c.ctx, version(), logged)
 }
 
 func ofService(s host.Service) (lines []string) {
@@ -143,9 +143,6 @@ func ofService(s host.Service) (lines []string) {
 	}
 	if s.Serves == host.ByHand {
 		lines = append(lines, byHand)
-	}
-	if s.Drains != "" {
-		lines = append(lines, s.Drains)
 	}
 	return lines
 }

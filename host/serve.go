@@ -1,7 +1,6 @@
 package host
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -19,15 +17,16 @@ import (
 )
 
 const (
-	worker = "serve"
-	every  = 500 * time.Millisecond
-	tidied = 10 * time.Second
+	worker  = "serve"
+	every   = 500 * time.Millisecond
+	tidied  = 10 * time.Second
+	unheld  = 500 * time.Millisecond
+	between = 10 * time.Millisecond
 )
 
 const (
 	byService = "service"
 	ByHand    = "hand"
-	draining  = "the program has changed, and no new work is taken until the service has started again"
 )
 
 var errServing = errors.New("serve already runs for this factory")
@@ -37,53 +36,23 @@ func (f *Factory) lock() (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		file.Close()
-		return nil, errServing
-	}
-	who := ByHand
-	if f.lent {
-		who = byService
-	}
-	if err := errors.Join(file.Truncate(0), f.holds(who)); err != nil {
-		file.Close()
-		return nil, err
+	for end := time.Now().Add(unheld); syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil; time.Sleep(between) {
+		if time.Now().After(end) {
+			file.Close()
+			return nil, errServing
+		}
 	}
 	return file, nil
 }
 
-func (f *Factory) holds(who string) error {
-	file, err := os.OpenFile(f.runtime("serve.lock"), os.O_WRONLY|os.O_APPEND, 0)
-	if err != nil {
-		return err
-	}
-	_, err = file.WriteString(who + "\n")
-	return errors.Join(err, file.Close())
-}
-
-func (f *Factory) holder() (who, drains string) {
+func (f *Factory) holder() string {
 	if !f.Serving() {
-		return "", ""
+		return ""
 	}
-	data, _ := os.ReadFile(f.runtime("serve.lock"))
-	who, drains, _ = strings.Cut(strings.TrimSpace(string(data)), "\n")
-	return cmp.Or(who, ByHand), drains
-}
-
-func (f *Factory) Drain() {
-	if !f.drains.Swap(true) {
-		f.share.hurry.Store(true)
+	if now, err := f.served(); err == nil && now.Service {
+		return byService
 	}
-}
-
-func (f *Factory) Idle() bool {
-	f.mu.Lock()
-	busy := len(f.live) + len(f.checks)
-	f.mu.Unlock()
-	f.share.mu.Lock()
-	busy += len(f.share.tasks)
-	f.share.mu.Unlock()
-	return busy == 0 && len(f.held()[f.me()]) == 0
+	return ByHand
 }
 
 func (f *Factory) Serving() bool {
@@ -116,13 +85,25 @@ func once(tell func(string)) func(string) {
 	}
 }
 
-func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
+func (f *Factory) Serve(ctx context.Context, version string, tell func(string)) error {
+	program, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return f.serveAs(ctx, program, version, tell)
+}
+
+func (f *Factory) serveAs(ctx context.Context, program, version string, tell func(string)) error {
 	tell = once(tell)
 	held, err := f.lock()
 	if err != nil {
 		return err
 	}
 	defer held.Close()
+	s, err := f.shift(ctx, program, version, tell)
+	if err != nil {
+		return err
+	}
 	for _, file := range f.runningFiles() {
 		if g := end(file); g != 0 {
 			tell(fmt.Sprintf("process group %d may be left from an earlier serve, and it was not ended: when it began is not known", g))
@@ -134,35 +115,8 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 	}
 	if j, _ := f.joined(); j != nil {
 		f.role.set(true, j.others(), 0, time.Time{})
-	}
-	if j, _ := f.joined(); j != nil {
 		f.role.know(j.Hosts)
 	}
-	commands := f.runner(f.command)
-	f.runners = map[engine.Kind]engine.Runner{engine.KindCommand: commands, engine.KindAsk: commands, engine.KindCheck: commands,
-		engine.KindAgent: f.runner(f.perform), engine.KindCold: f.runner(f.cold)}
-	spreads := map[engine.Kind]engine.Runner{}
-	for kind, local := range f.runners {
-		spreads[kind] = spread{f, local}
-	}
-	loop := engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
-		NewID: func() (string, error) { return f.NewID("tsk") },
-		May:   func() bool { _, may := f.role.may(); return may },
-		Take: func(a engine.Action) string {
-			who, why := f.assign(ctx, a)
-			f.waits.Store(a.Item, why)
-			return who
-		},
-		Goes: f.goes,
-		Tell: tell,
-		Author: func(a engine.Action) (engine.Author, error) {
-			who, err := f.author(ctx, a)
-			var waits engine.Waits
-			if errors.As(err, &waits) {
-				f.waits.Store(a.Item, waits.Error())
-			}
-			return who, err
-		}, Runners: spreads}
 	tidying, done := context.WithCancel(ctx)
 	var beside sync.WaitGroup
 	beside.Go(func() { f.deliver(tidying, tell) })
@@ -187,21 +141,55 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 			f.exchange(tidying, tell)
 		}
 	})
-	noted := false
-	often(every, func() {
-		if f.drains.Load() && !noted {
-			noted = true
-			if err := f.holds(draining); err != nil {
-				tell("status cannot say that no new work is taken: " + err.Error())
-			}
-		}
-	})
-	err = (&shift{f: f, loop: loop, tell: tell}).run(ctx)
+	err = s.run(ctx)
+	cut := f.share.holds()
 	f.share.stop()
 	done()
 	beside.Wait()
+	if errors.As(err, new(Replaced)) {
+		if ctx.Err() == nil {
+			if _, may := f.role.may(); cut && !may {
+				f.leave(tell)
+			}
+			return err
+		}
+		err = nil
+	}
 	f.leave(tell)
 	return err
+}
+
+func (f *Factory) shift(ctx context.Context, program, version string, tell func(string)) (*shift, error) {
+	c, err := f.watched(program, version)
+	if err != nil {
+		return nil, err
+	}
+	commands := f.runner(f.command)
+	f.runners = map[engine.Kind]engine.Runner{engine.KindCommand: commands, engine.KindAsk: commands, engine.KindCheck: commands,
+		engine.KindAgent: f.runner(f.perform), engine.KindCold: f.runner(f.cold)}
+	spreads := map[engine.Kind]engine.Runner{}
+	for kind, local := range f.runners {
+		spreads[kind] = spread{f, local}
+	}
+	return &shift{f: f, ctx: ctx, tell: tell, change: c, loop: engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
+		NewID: func() (string, error) { return f.NewID("tsk") },
+		May:   func() bool { _, may := f.role.may(); return may },
+		Ends:  f.ends.Load,
+		Take: func(a engine.Action) string {
+			who, why := f.assign(ctx, a)
+			f.waits.Store(a.Item, why)
+			return who
+		},
+		Goes: f.goes,
+		Tell: tell,
+		Author: func(a engine.Action) (engine.Author, error) {
+			who, err := f.author(ctx, a)
+			var waits engine.Waits
+			if errors.As(err, &waits) {
+				f.waits.Store(a.Item, waits.Error())
+			}
+			return who, err
+		}, Runners: spreads}}, nil
 }
 
 func (f *Factory) lapse() error {

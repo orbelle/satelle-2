@@ -5,38 +5,30 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
 
-const (
-	refusedFor = time.Minute
-	quietLooks = 2
-	quietFleet = 4
-)
+const refusedFor = time.Minute
 
 type service struct {
-	tell     func(string)
-	mu       sync.Mutex
-	said     map[string]string
-	works    map[string]*work
-	later    map[string]time.Time
-	path     programs
-	program  string
-	was      os.FileInfo
-	draining bool
+	tell    func(string)
+	mu      sync.Mutex
+	said    map[string]string
+	works   map[string]*work
+	later   map[string]time.Time
+	path    programs
+	watch   *watch
+	version string
 }
 
 type work struct {
-	factory atomic.Pointer[Factory]
-	stop    context.CancelFunc
-	done    chan struct{}
-	err     error
-	quiet   int
+	ready atomic.Bool
+	stop  context.CancelFunc
+	done  chan struct{}
+	err   error
 }
 
 func (w *work) over() bool {
@@ -59,19 +51,26 @@ func (s *service) say(about, what string) {
 	}
 }
 
-func Work(ctx context.Context, tell func(string)) error {
+func newService(version string, tell func(string)) (*service, error) {
 	program, err := os.Executable()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	was, err := os.Stat(program)
+	w, err := watching(program)
+	return &service{tell: tell, said: map[string]string{}, works: map[string]*work{}, later: map[string]time.Time{},
+		path: programs{first: os.Getenv("PATH")}, watch: w, version: version}, err
+}
+
+func Work(ctx context.Context, version string, tell func(string)) error {
+	s, err := newService(version, tell)
 	if err != nil {
 		return err
 	}
-	s := &service{tell: tell, said: map[string]string{}, works: map[string]*work{}, later: map[string]time.Time{},
-		path: programs{first: os.Getenv("PATH")}, program: program, was: was}
 	defer s.end()
-	for ctx.Err() == nil && !s.round(ctx) {
+	for ctx.Err() == nil {
+		if s.round(ctx) {
+			return Replaced{s.watch.program}
+		}
 		wait(ctx, again)
 	}
 	return nil
@@ -88,10 +87,15 @@ func (s *service) end() {
 
 func (s *service) round(ctx context.Context) (over bool) {
 	s.collect()
-	if s.draining || s.replaced(ctx) {
-		s.draining = true
-		s.say("the program", draining)
-		return s.drained()
+	next, fault := s.watch.next(ctx)
+	switch {
+	case next != "":
+		s.say("the program", "the service goes on as "+next+" when what runs has ended in every factory")
+		return len(s.works) == 0
+	case fault != nil:
+		s.say("the program", "the service stays as it is: "+fault.Error())
+	default:
+		s.say("the program", "")
 	}
 	if s.path.stale() {
 		if err := s.path.learn(ctx); err != nil && ctx.Err() == nil {
@@ -126,8 +130,11 @@ func (s *service) collect() {
 		if !w.over() {
 			continue
 		}
+		s.mu.Lock()
 		delete(s.works, root)
+		s.mu.Unlock()
 		switch {
+		case errors.As(w.err, new(Replaced)):
 		case errors.Is(w.err, errServing):
 			s.say(root, waitsForHand(root))
 		case w.err != nil:
@@ -138,8 +145,7 @@ func (s *service) collect() {
 }
 
 func ServedByHand(root string) bool {
-	who, _ := (&Factory{Root: root}).holder()
-	return who == ByHand
+	return (&Factory{Root: root}).holder() == ByHand
 }
 
 func waitsForHand(root string) string {
@@ -190,7 +196,9 @@ func (s *service) serve(ctx context.Context, roots []string) {
 func (s *service) begin(ctx context.Context, root string) {
 	ctx, stop := context.WithCancel(ctx)
 	w := &work{stop: stop, done: make(chan struct{})}
+	s.mu.Lock()
 	s.works[root] = w
+	s.mu.Unlock()
 	go func() {
 		defer close(w.done)
 		defer stop()
@@ -204,15 +212,28 @@ func (s *service) carry(ctx context.Context, root string, w *work) error {
 		return err
 	}
 	defer f.Close()
-	f.lent = true
-	w.factory.Store(f)
+	f.lent = &lent{s.watch, func(ready bool) bool {
+		w.ready.Store(ready)
+		return ready && s.ready()
+	}}
 	s.say(root, root+": the service works for this factory")
 	looking, done := context.WithCancel(ctx)
 	var beside sync.WaitGroup
 	beside.Go(func() { s.judge(looking, f) })
 	defer beside.Wait()
 	defer done()
-	return f.Serve(ctx, func(what string) { s.tell(root + ": " + what) })
+	return f.serveAs(ctx, s.watch.program, s.version, func(what string) { s.tell(root + ": " + what) })
+}
+
+func (s *service) ready() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, w := range s.works {
+		if !w.ready.Load() && !w.over() {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *service) judge(ctx context.Context, f *Factory) {
@@ -237,47 +258,4 @@ func (s *service) judge(ctx context.Context, f *Factory) {
 		good = source
 		s.say(about, "")
 	}
-}
-
-func (s *service) replaced(ctx context.Context) bool {
-	now, err := os.Stat(s.program)
-	if err != nil || os.SameFile(now, s.was) && now.Size() == s.was.Size() && now.ModTime().Equal(s.was.ModTime()) {
-		return false
-	}
-	limited, cancel := context.WithTimeout(ctx, answering)
-	defer cancel()
-	cmd := exec.CommandContext(limited, s.program, "version")
-	cmd.WaitDelay = time.Second
-	out, err := cmd.Output()
-	if err == nil && !strings.HasPrefix(string(out), "satelle ") {
-		err = errors.New("it does not say its version")
-	}
-	if err != nil {
-		if ctx.Err() == nil {
-			s.say("the program", fmt.Sprintf("%s has changed and does not run, so this one goes on: %v", s.program, err))
-		}
-		return false
-	}
-	return true
-}
-
-func (s *service) drained() bool {
-	all := true
-	for _, w := range s.works {
-		f := w.factory.Load()
-		if f == nil {
-			all = false
-			continue
-		}
-		f.Drain()
-		if w.quiet++; !f.Idle() {
-			w.quiet = 0
-		}
-		looks := quietLooks
-		if f.role.many() {
-			looks = quietFleet
-		}
-		all = all && w.quiet >= looks
-	}
-	return all
 }

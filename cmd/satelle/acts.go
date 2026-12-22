@@ -228,6 +228,16 @@ func ofMachine(here, act string) error {
 	return host.MachineMayAct(root, act)
 }
 
+func (c call) update(here string) error {
+	if len(c.args) != 0 {
+		return errUsage
+	}
+	if err := ofMachine(here, "update"); err != nil {
+		return err
+	}
+	return host.Update(c.ctx, Version, c.say)
+}
+
 func (c call) join(f *host.Factory) error {
 	if _, err := c.who(f, "join"); err != nil {
 		return err
@@ -259,13 +269,13 @@ func (c call) serve(f *host.Factory) error {
 	if _, err := c.who(f, "serve"); err != nil {
 		return err
 	}
-	return f.Serve(c.ctx, stamped)
+	return f.Serve(c.ctx, version(), logged)
 }
 
-func stamped(s string) { fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), s) }
+func logged(s string) { fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), s) }
 
 func (c call) doctor(root string) error {
-	findings := host.Doctor(c.ctx, root)
+	findings := host.Doctor(c.ctx, root, Version, Build == released)
 	if c.json {
 		if err := c.encode(findings); err != nil {
 			return err
@@ -278,6 +288,8 @@ func (c call) doctor(root string) error {
 		}
 		switch {
 		case c.json:
+		case n.Note != "":
+			c.say("ok     %s: %s", n.What, n.Note)
 		case n.Works:
 			c.say("ok     %s", n.What)
 		default:

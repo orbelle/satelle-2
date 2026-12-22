@@ -40,6 +40,7 @@ func TestMain(m *testing.M) {
 
 type world struct {
 	t       *testing.T
+	program string
 	stage   string
 	factory string
 	child   string
@@ -54,7 +55,7 @@ func newWorld(t *testing.T, changes ...string) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t: t, stage: filepath.Join(dir, "stage"), factory: filepath.Join(dir, "factory"), child: filepath.Join(dir, "child")}
+	w := &world{t: t, program: program, stage: filepath.Join(dir, "stage"), factory: filepath.Join(dir, "factory"), child: filepath.Join(dir, "child")}
 	bin, err := filepath.Abs("testdata/bin")
 	w.must(err)
 	for _, name := range []string{w.stage, filepath.Join(w.stage, "kill"), filepath.Join(w.stage, "sessions"), w.factory} {
@@ -168,7 +169,7 @@ func (w *world) commit(dir, message string) {
 }
 
 func (w *world) command(args ...string) *exec.Cmd {
-	cmd := exec.Command(program, args...)
+	cmd := exec.Command(w.program, args...)
 	cmd.Dir = w.factory
 	cmd.Env = w.env
 	return cmd

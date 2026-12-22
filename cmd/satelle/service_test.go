@@ -13,9 +13,9 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/host"
-	"github.com/orbelle/satelle/v2/internal/release"
 )
 
 const (
@@ -120,12 +120,7 @@ func (w *world) boot() *booted {
 		if b.over {
 			return false
 		}
-		if b.starts++; b.starts > 1 {
-			if order, err := os.OpenFile(filepath.Join(w.stage, "order"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
-				order.WriteString("restart\n")
-				order.Close()
-			}
-		}
+		b.starts++
 		b.cmd = exec.Command(plain.Replace(exe[1]), "service", "run")
 		b.cmd.Dir, b.cmd.Env, b.cmd.Stderr = w.stage, env, log
 		if err := b.cmd.Start(); err != nil {
@@ -146,7 +141,7 @@ func (w *world) boot() *booted {
 	w.t.Cleanup(func() {
 		b.end()
 		if w.t.Failed() {
-			w.t.Logf("the service said:\n%s", w.read(serviceLog))
+			w.t.Logf("the service said:\n%s\nand the work:\n%s", w.read(serviceLog), w.read("order"))
 		}
 	})
 	return b
@@ -360,84 +355,89 @@ func TestAC5TheServiceWaitsForAServeByHandAndSaysSo(t *testing.T) {
 	f.refused("serve already runs for this factory", "serve")
 }
 
-func (w *world) own() (path string) {
-	w.t.Helper()
-	path = filepath.Join(w.stage, "own", "satelle")
-	w.must(os.MkdirAll(filepath.Dir(path), 0o755))
-	w.copied(program, path)
-	cmd := w.command("service", "install")
-	cmd.Path = path
-	if out, err := cmd.CombinedOutput(); err != nil {
-		w.t.Fatalf("%v\n%s", err, out)
-	}
-	return path
-}
-
-func (w *world) copied(from, to string) {
-	w.t.Helper()
-	if out, err := exec.Command("sh", "-c", `cp "$0" "$1.new" && mv "$1.new" "$1"`, from, to).CombinedOutput(); err != nil {
-		w.t.Fatalf("%v\n%s", err, out)
-	}
-}
-
-func TestAC6AReplacedProgramIsTakenWhenTheWorkUnderWayHasEnded(t *testing.T) {
+func TestAC6AReplacedProgramIsTakenWhenTheWorkUnderWayHasEndedInEveryFactory(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t)
-	next := filepath.Join(w.stage, "next")
-	if out, err := exec.Command("go", "build", "-ldflags", release.LDFlags("2.9.2", "0123abcd"), "-o", next, ".").CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
+	w := newOlderWorld(t)
+	const as = `$(grep -o '"Version":"satelle [0-9.]*' "$SATELLE_FACTORY/.satelle/runtime/serve.json") >> "$STAGE/order"` + "\n"
 	f := w.small("small", oneAgent, "workflows/asked.toml", "name = \"asked\"\nstart = \"first\"\n[steps.first]\ngates = [\"asked\"]\npass = \"last\"\n[steps.last]\nend = true\n",
 		"workflows/rules.toml", "[gates.asked]\nask = \"send\"\nanswer = \"reply\"\nlimit = \"1h\"\n[[workflows.rule]]\nworkflow = \"asked\"\ncategory = \"letter\"\n[[workflows.rule]]\nworkflow = \"small\"\n")
-	f.ok("apply")
+	f.script(f.path("scripts/reply"), "echo reply "+as+"test -e \"$STAGE/answer\" || exit 75\n")
+	f.commit(f.factory, "Say who looks")
+	hasty := w.small("hasty", oneCommand, "satelle.toml", "name = \"hasty\"\n[machine]\nitems = 1\nchange_wait = \"1s\"\n")
+	hasty.script(hasty.path("scripts/small"), "echo hasty "+as+"while test ! -e \"$STAGE/open\"; do sleep 0.1; done\n")
+	hasty.commit(hasty.factory, "Work long")
 	bin := filepath.Join(w.stage, "bin")
 	f.script(filepath.Join(bin, "claude"), "cat > /dev/null\necho begin >> \"$STAGE/order\"\nwhile test ! -e \"$STAGE/open\"; do sleep 0.1; done\n"+passes)
 	f.shell(bin + ":/usr/bin:/bin")
-	path := f.own()
+	f.ok("apply")
+	f.ok("service", "install")
+	hasty.ok("apply")
+	hasty.ok("service", "add")
 	b := f.boot()
+	pid := b.cmd.Process.Pid
 	asked := f.story("Asked", "a text", `category = "letter"`)
 	f.until("the gate is looked at", func() bool { return strings.Contains(w.read("order"), "reply") })
-	one := f.story("One", "a text", "")
-	f.until("the agent works", func() bool { return strings.Contains(w.read("order"), "begin") })
+	one, late := f.story("One", "a text", ""), hasty.story("Late", "a text", "")
+	f.until("both factories work", func() bool {
+		return strings.Contains(w.read("order"), "begin") && strings.Contains(w.read("order"), "hasty")
+	})
 	two := f.story("Two", "a text", "")
-	f.copied(next, path)
-	f.until("status says that no new work is taken", func() bool { return strings.Contains(f.status().Service.Drains, "no new work is taken") })
-	order, err := os.OpenFile(filepath.Join(w.stage, "order"), os.O_WRONLY|os.O_APPEND, 0)
-	w.must(err)
-	order.WriteString("drained\n")
-	order.Close()
-	w.write(filepath.Join(w.stage, "open"), "")
-	f.until("the service has started again", func() bool { return b.count() == 2 })
-	if out := w.read("order"); !strings.Contains(out, "drained\nrestart\n") {
-		t.Errorf("something was begun or looked for before the restart:\n%s", out)
+	f.ok("update")
+	for _, one := range []*world{f, hasty} {
+		one.until("serve waits", func() bool { return one.status().Change != nil })
 	}
+	hasty.until("the time of one factory is over", func() bool {
+		c := hasty.status().Change
+		return c == nil || c.Until != nil && time.Now().After(c.Until.Add(time.Second))
+	})
+	if s := hasty.status(); !s.Serving || len(s.Runs) != 1 || len(hasty.entries("", "lapsed")) != 0 {
+		t.Errorf("work was cut off while the service waits for another factory: %+v", s)
+	}
+	before := w.read("order")
+	w.write(filepath.Join(w.stage, "open"), "")
+	f.logged("satelle 2.9.2 commit 0123abcd release\n")
 	f.end(two)
 	w.write(filepath.Join(w.stage, "answer"), "")
 	f.end(asked)
-	if !f.items()[one].Ended || len(f.entries("", "lapsed")) != 0 || strings.Count(w.read("order"), "begin") != 2 {
-		t.Errorf("work was lost or done twice:\n%s", f.ok("log"))
+	hasty.end(late)
+	for line := range strings.Lines(strings.TrimPrefix(w.read("order"), before)) {
+		if strings.HasPrefix(line, "reply") && !strings.Contains(line, "satelle 2.9.2") {
+			t.Errorf("an answer was looked for before the change: %s", line)
+		}
 	}
-	if said := w.read(serviceLog); b.count() != 2 || strings.Count(said, "satelle 2.9.2 commit 0123abcd") != 1 {
-		t.Errorf("after %d starts the service said:\n%s", b.count(), said)
+	if !f.items()[one].Ended || len(f.entries("", "lapsed"))+len(hasty.entries("", "lapsed")) != 0 || strings.Count(w.read("order"), "begin") != 2 || strings.Count(w.read("order"), "hasty") != 1 {
+		t.Errorf("work was lost or done twice:\n%s\n%s", f.ok("log"), hasty.ok("log"))
+	}
+	if b.count() != 1 || b.cmd.Process.Pid != pid || f.status().Service.Serves != "service" {
+		t.Errorf("the service was started %d times", b.count())
 	}
 }
 
-func TestAC6AProgramThatDoesNotRunIsNotTaken(t *testing.T) {
+func TestAC6TheServiceDoesNotTakeAProgramThatDoesNotRun(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t)
+	w := newOlderWorld(t)
 	f := w.small("small", oneCommand)
 	f.ok("apply")
-	f.shell(w.shellPath())
-	path := f.own()
+	f.install()
 	b := f.boot()
 	f.end(f.story("One", "a text", ""))
-	bad := filepath.Join(w.stage, "bad")
-	f.script(bad, "echo it is broken >&2\nexit 1\n")
-	f.copied(bad, path)
-	f.logged(path + " has changed and does not run, so this one goes on")
+	kept := w.program + ".kept"
+	w.must(os.Rename(w.program, kept))
+	f.script(w.program+".broken", "echo it is broken >&2\nexit 1\n")
+	w.must(os.Rename(w.program+".broken", w.program))
+	f.program = kept
+	f.logged("the service stays as it is: " + w.program + " does not run")
 	f.end(f.story("Two", "a text", ""))
-	if b.count() != 1 || f.status().Service.Drains != "" {
-		t.Errorf("the service was started %d times, and %q", b.count(), f.status().Service.Drains)
+	if b.count() != 1 || f.status().Change != nil {
+		t.Errorf("the service was started %d times, and %+v", b.count(), f.status().Change)
+	}
+	data, err := os.ReadFile(f.path("runtime/serve.json"))
+	w.must(err)
+	w.must(os.Rename(kept, w.program))
+	f.program = w.program
+	f.write(f.path("runtime/serve.json"), strings.Replace(string(data), older, "2.9.0", 1))
+	if said := f.finding("serve"); said.Works || said.Fix != "satelle service remove && satelle service install" {
+		t.Errorf("doctor says of a service of another version %+v", said)
 	}
 }
 

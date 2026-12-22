@@ -329,7 +329,6 @@ func remove(ctx context.Context, s system) (did []string, err error) {
 
 type Service struct {
 	Serves string `json:",omitempty"`
-	Drains string `json:",omitempty"`
 	Parts  []Finding
 }
 
@@ -339,7 +338,7 @@ func LookAtService(ctx context.Context, root string) Service {
 
 func lookAtService(ctx context.Context, s system, root string) (seen Service) {
 	const mend = "satelle service install"
-	seen.Serves, seen.Drains = (&Factory{Root: root}).holder()
+	seen.Serves = (&Factory{Root: root}).holder()
 	part := func(what string, err error, fix string) {
 		n := Finding{What: what, Works: err == nil}
 		if err != nil {

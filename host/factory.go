@@ -34,8 +34,9 @@ type Config struct {
 }
 
 type Machine struct {
-	Items    int
-	Pressure Pressure
+	Items      int
+	Pressure   Pressure
+	ChangeWait engine.Duration `toml:"change_wait"`
 }
 
 type Pressure struct {
@@ -84,6 +85,7 @@ type Factory struct {
 	noted   sync.Map
 	checks  map[string]int
 
+	ends     atomic.Bool
 	share    share
 	able     able
 	runners  map[engine.Kind]engine.Runner
@@ -94,8 +96,7 @@ type Factory struct {
 	got      sync.Map
 	paused   sync.Map
 	swept    time.Time
-	drains   atomic.Bool
-	lent     bool
+	lent     *lent
 }
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")

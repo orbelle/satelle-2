@@ -90,11 +90,14 @@ type shift struct {
 	next time.Time
 	stop context.CancelFunc
 	done chan error
+	*change
 }
 
 func (s *shift) run(ctx context.Context) error {
-	s.ctx = ctx
 	for {
+		if err := s.step(ctx); err != nil {
+			return err
+		}
 		if s.f.share.hurry.Swap(false) || !time.Now().Before(s.next) {
 			s.turn(ctx)
 		}
@@ -106,10 +109,23 @@ func (s *shift) run(ctx context.Context) error {
 			return nil
 		case err := <-s.done:
 			s.done = nil
-			if ctx.Err() == nil {
+			if ctx.Err() != nil {
+				return s.f.lapse()
+			}
+			if err != nil {
 				return err
 			}
-			return s.f.lapse()
+			if s.Change != nil && !s.f.lent.together(true) {
+				wait(ctx, every)
+				continue
+			}
+			if s.Change != nil && s.replaced(ctx) {
+				return s.goesOn()
+			}
+			if ctx.Err() == nil {
+				s.takeBack()
+				s.begin(ctx)
+			}
 		case <-time.After(every):
 		}
 	}
