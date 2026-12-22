@@ -67,7 +67,19 @@ func (f *Factory) sessionDir(id string) string { return f.runtime("sessions", id
 
 func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string) engine.Report {
 	r := engine.Report{Verdict: engine.Cannot, Session: s.id, Family: agent.Family, Model: agent.Model}
-	a, err := f.run(ctx, agent, s, env)
+	limited := ctx
+	if agent.Limit != 0 {
+		var cancel context.CancelFunc
+		limited, cancel = context.WithTimeout(ctx, time.Duration(agent.Limit))
+		defer cancel()
+	}
+	s.file = filepath.Join(f.sessionDir(s.id), "prompt.md")
+	a, err := f.run(limited, agent, s, env)
+	if a.verdict == "" && a.refused != "" && !a.limited && limited.Err() == nil {
+		s.id = newUUID()
+		s.prompt = strings.TrimRight(s.prompt, "\n") + "\n- refused in the session before this one: " + indented(a.refused) + "\n"
+		a, err = f.run(limited, agent, s, env)
+	}
 	r.Session = cmp.Or(a.session, s.id)
 	switch {
 	case err != nil:
@@ -105,13 +117,12 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 	if err != nil {
 		return a, fmt.Errorf("%s is not installed on this machine", agent.Program)
 	}
-	dir := f.sessionDir(s.id)
+	dir := filepath.Dir(s.file)
 	s.model = agent.Model
 	if use.inWords {
 		s.prompt += verdictInWords
 	}
 	s.prompt = veil(s.prompt)
-	s.file = filepath.Join(dir, "prompt.md")
 	if err := errors.Join(os.MkdirAll(dir, 0o700), writeFile(s.file, s.prompt)); err != nil {
 		return a, err
 	}
@@ -125,14 +136,8 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 		return a, err
 	}
 	defer ended(file)
-	limited := ctx
-	if agent.Limit != 0 {
-		var cancel context.CancelFunc
-		limited, cancel = context.WithTimeout(ctx, time.Duration(agent.Limit))
-		defer cancel()
-	}
 	argv := append(append(through, program), use.args(s)...)
-	cmd := exec.CommandContext(limited, argv[0], argv[1:]...)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = s.dir
 	cmd.Env = append(withoutMarkers(append(s.config.environ(agent.SignIn...), env...)), "SATELLE_SESSION="+s.id)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -165,7 +170,7 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 		}
 	}
 	switch {
-	case errors.Is(limited.Err(), context.DeadlineExceeded):
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return a, fmt.Errorf("%s was stopped: the limit of %s for one session ran out", agent.Program, agent.Limit)
 	case a.fault != "":
 		reach(a.fault)
