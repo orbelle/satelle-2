@@ -96,7 +96,7 @@ func agentsOf(set *engine.Set, workflow string, seen map[string]bool) []string {
 	}
 	for _, s := range flow.Steps {
 		names = append(names, s.Agent)
-		judged(s.Gates)
+		judged(append(slices.Clone(s.Gates), s.Needs))
 		if s.Queue != "" {
 			names = append(names, agentsOf(set, set.Queues[s.Queue].Workflow, seen)...)
 		}

@@ -92,14 +92,14 @@ func TestApplyRefusesToTakeAwayWhatAnItemUnderWayStillUses(t *testing.T) {
 func TestTheAgentsOfAnItemAreThoseOfItsStepsGatesRoutesAndQueue(t *testing.T) {
 	set := &engine.Set{
 		Workflows: map[string]engine.Workflow{
-			"one": {Steps: map[string]engine.Step{"a": {Agent: "step", Gates: [][]string{{"g"}}, Queue: "q"}}, Routes: []engine.Route{{Gates: [][]string{{"r"}}}}},
+			"one": {Steps: map[string]engine.Step{"a": {Agent: "step", Gates: [][]string{{"g"}}, Needs: []string{"n"}, Queue: "q"}}, Routes: []engine.Route{{Gates: [][]string{{"r"}}}}},
 			"two": {Steps: map[string]engine.Step{"b": {Agent: "queue", Queue: "q"}}},
 			"far": {Steps: map[string]engine.Step{"c": {Agent: "far"}}},
 		},
-		Gates:  map[string]engine.Gate{"g": {Agents: []string{"gate", "step"}}, "r": {Agents: []string{"route"}}},
+		Gates:  map[string]engine.Gate{"g": {Agents: []string{"gate", "step"}}, "r": {Agents: []string{"route"}}, "n": {Agents: []string{"needed"}}},
 		Queues: map[string]engine.Queue{"q": {Workflow: "two"}},
 	}
-	if got := agentsOf(set, "one", map[string]bool{}); !slices.Equal(got, []string{"gate", "queue", "route", "step"}) {
+	if got := agentsOf(set, "one", map[string]bool{}); !slices.Equal(got, []string{"gate", "needed", "queue", "route", "step"}) {
 		t.Fatal(got)
 	}
 }

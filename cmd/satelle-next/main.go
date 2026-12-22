@@ -52,7 +52,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "satelle-next:", err)
+		fmt.Fprintln(os.Stderr, "satelle-next:", host.Veiled(err))
 		os.Exit(1)
 	}
 }

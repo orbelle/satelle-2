@@ -116,7 +116,7 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 	if err := os.MkdirAll(filepath.Dir(story), 0o700); err != nil {
 		return s, err
 	}
-	if err := writeFile(story, s.item.Text); err != nil {
+	if err := writeFile(story, veil(s.item.Text)); err != nil {
 		return s, err
 	}
 	program, err := os.Executable()
@@ -153,7 +153,12 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 		return engine.Report{}, err
 	}
 	found, _ := f.turns.LoadOrStore(a.Item, &turn{})
-	done, err := found.(*turn).command(func() error { return s.restore(ctx) })
+	done, err := found.(*turn).command(func() error {
+		if s.hasCommits() && s.ref(ctx, s.start(s.item.Visit)) != "" {
+			return nil
+		}
+		return s.restore(ctx)
+	})
 	if err != nil {
 		return engine.Report{}, err
 	}
@@ -261,7 +266,7 @@ func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *s
 		return nil, err
 	}
 	file := filepath.Join(made.facts, "change.diff")
-	return append(facts, fact{"the change", file}), writeFile(file, diff)
+	return append(facts, fact{"the change", file}), writeFile(file, veil(diff))
 }
 
 func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, error) {

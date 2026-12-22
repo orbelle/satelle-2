@@ -48,7 +48,7 @@ func OpenStore(path string) (*Store, error) {
 			return s, nil
 		}
 		var busy *sqlite.Error
-		if !errors.As(err, &busy) || busy.Code() != sqlite3.SQLITE_BUSY || time.Since(began) > patience {
+		if !errors.As(err, &busy) || busy.Code()&0xff != sqlite3.SQLITE_BUSY || time.Since(began) > patience {
 			s.Close()
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}

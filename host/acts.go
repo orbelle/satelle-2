@@ -38,6 +38,9 @@ func (f *Factory) NewStory(ctx context.Context, file string, by engine.Actor) (s
 	if err != nil {
 		return "", err
 	}
+	for i, tag := range s.Tags {
+		s.Tags[i] = veil(tag)
+	}
 	return id, f.Book.Create(id, engine.Created{Title: veil(s.Title), Text: veil(s.Text), Category: s.Category, Tags: s.Tags, Repository: s.Repository}, by)
 }
 

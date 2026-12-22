@@ -63,6 +63,7 @@ func TestAnAgentFindsTheWorkThatAKilledAttemptLeft(t *testing.T) {
 	at := w.revision("sto_1")
 	must(t, p.begin(t.Context(), p.start(1), at.ID))
 	write(t, filepath.Join(p.dir, "parts/left"), "3\n")
+	w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Command: "vet", Visit: 1, Source: git(t, w.Root, "rev-parse", "HEAD")})
 	r := w.runner(w.perform).Run(t.Context(), engine.Action{Item: "sto_1", Kind: engine.KindAgent, Agent: "coder", Skill: "coder", Step: "code", Visit: 1,
 		Attempt: 2, Revision: at, Writes: []string{"parts"}, Source: git(t, w.Root, "rev-parse", "HEAD")})
 	if r.Verdict != engine.Passed {

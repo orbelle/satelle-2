@@ -1356,6 +1356,7 @@ package	name	class	reference
 ./host	TestEveryFormOfASecretIsHidden	unclassified	
 ./host	TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt	unclassified	
 ./host	TestNoNameOfAFactoryAndNoCommentIsInTheCode	unclassified	
+./host	TestNoSecretReachesAStoryADiffOrTheDoctor	unclassified	
 ./host	TestNothingRunsBeforeItIsRegisteredAsAWhole	unclassified	
 ./host	TestOnlyAGroupThatSatelleStartedIsEnded	unclassified	
 ./host	TestOnlyTheAdaptersNameAnAgentProgram	unclassified	

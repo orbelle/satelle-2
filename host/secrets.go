@@ -23,7 +23,12 @@ func veil(text string) string {
 	return text
 }
 
-func veiled(err error) error {
+func quoted(text string) string {
+	data, _ := json.Marshal(text)
+	return string(data[1 : len(data)-1])
+}
+
+func Veiled(err error) error {
 	if err == nil || veil(err.Error()) == err.Error() {
 		return err
 	}
@@ -36,11 +41,10 @@ func secrets() (all []string) {
 		if len(value) < secretLength || !secretName.MatchString(name) {
 			continue
 		}
-		quoted, _ := json.Marshal(value)
-		all = append(all, value, string(quoted[1:len(quoted)-1]))
+		all = append(all, value, quoted(value))
 		for line := range strings.Lines(value) {
 			if line = strings.TrimSpace(line); len(line) >= secretLength {
-				all = append(all, line)
+				all = append(all, line, quoted(line))
 			}
 		}
 	}

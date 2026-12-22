@@ -29,7 +29,7 @@ type doctor struct {
 func (d *doctor) found(what string, err error, fix string) bool {
 	n := Finding{What: what, Works: err == nil}
 	if err != nil {
-		n.Fault = err.Error()
+		n.Fault = veil(err.Error())
 		n.Fix = fix
 	}
 	d.findings = append(d.findings, n)

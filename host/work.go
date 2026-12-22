@@ -145,7 +145,7 @@ type look struct {
 
 func (f *Factory) Revision(ctx context.Context, id string) (engine.Revision, error) {
 	r, err := f.look(ctx, id)
-	return r, veiled(err)
+	return r, Veiled(err)
 }
 
 func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) {
