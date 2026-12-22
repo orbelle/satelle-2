@@ -131,7 +131,10 @@ func (s *shift) take(ctx context.Context) error {
 	left := time.Duration(n.Milliseconds) * time.Millisecond
 	s.next = asked.Add(min(left/4, again))
 	until := asked.Add(left)
-	f.role.set(!n.Prime, len(n.Hosts) > 1, n.Term, until)
+	others := len(n.Hosts) > 1
+	term, _ := f.role.may()
+	leads := n.Yield || n.Prime && s.done != nil && term == n.Term
+	f.role.set(!leads, others, n.Term, until)
 	if err := f.amend(j, func(now *joined) {
 		if now.Hosts = n.Hosts; !n.Prime || n.Yield {
 			now.Until = time.Time{}
@@ -154,17 +157,20 @@ func (s *shift) take(ctx context.Context) error {
 		_, _, err := f.beat(ctx, j, true)
 		return err
 	case n.Prime:
-		if err := f.follow(ctx, at, j, n.Head, true, s.halt); err != nil {
-			return err
+		err := f.follow(ctx, at, j, n.Head, true, s.halt)
+		if err == nil && s.done == nil {
+			err = f.reach(ctx)
 		}
-		if s.done == nil {
-			if err := f.reach(ctx); err != nil {
-				return err
-			}
+		if err == nil {
+			err = f.amend(j, func(now *joined) { now.Until = until })
 		}
-		if err := f.amend(j, func(now *joined) { now.Until = until }); err != nil {
-			return err
+		if err != nil {
+			s.halt()
+			f.role.set(true, others, n.Term, time.Time{})
+			_, _, left := f.beat(ctx, j, true)
+			return errors.Join(err, left)
 		}
+		f.role.set(false, others, n.Term, until)
 		s.tell(fmt.Sprintf("this host is prime under number %d", n.Term))
 		s.begin(ctx)
 		return f.record(n.Hosts)
@@ -220,7 +226,10 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 	}
 	if last >= head.Sequence && (prime || last == head.Sequence) {
 		if _, err := f.store.after(head); err == nil {
-			return nil
+			if err := f.Book.Follow(); err != nil || j.Sent >= head.Sequence {
+				return err
+			}
+			return f.sent(j, head.Sequence)
 		}
 	}
 	halt()

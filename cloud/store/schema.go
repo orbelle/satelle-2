@@ -115,8 +115,9 @@ CREATE TABLE cloud.primes (
 CREATE INDEX ON cloud.primes (host);
 CREATE FUNCTION cloud.one_prime() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-	IF NEW.term < OLD.term OR NEW.host IS DISTINCT FROM OLD.host AND NEW.host IS NOT NULL
-		AND (NEW.term = OLD.term OR OLD.host IS NOT NULL AND OLD.until > clock_timestamp()) THEN
+	IF NEW.term < OLD.term
+		OR NEW.host IS NOT NULL AND NEW.term = OLD.term AND (NEW.host IS DISTINCT FROM OLD.host OR OLD.until <= clock_timestamp())
+		OR NEW.host IS DISTINCT FROM OLD.host AND NEW.host IS NOT NULL AND OLD.host IS NOT NULL AND OLD.until > clock_timestamp() THEN
 		RAISE EXCEPTION 'another host is prime, or the number does not rise' USING ERRCODE = 'SP001';
 	END IF;
 	RETURN NEW;

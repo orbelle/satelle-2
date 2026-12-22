@@ -61,9 +61,13 @@ func held(ctx context.Context, tx pgx.Tx, who Machine, name string) (*factory, e
 func (f *factory) valid() bool { return f.prime != 0 && f.until.After(f.now) }
 
 func (f *factory) name(ctx context.Context) (uint64, error) {
+	rise := 1
+	if f.valid() && f.prime == f.who.Host {
+		rise = 0
+	}
 	f.prime, f.until = f.who.Host, f.now.Add(Lease)
 	err := f.tx.QueryRow(ctx, `INSERT INTO cloud.primes AS p (factory, term, host, until) VALUES ($1, 1, $2, $3) ON CONFLICT (factory) DO UPDATE
-		SET term = p.term + CASE WHEN p.host = $2 THEN 0 ELSE 1 END, host = $2, until = $3 RETURNING term`, f.id, f.prime, f.until).Scan(&f.term)
+		SET term = p.term + $4, host = $2, until = $3 RETURNING term`, f.id, f.prime, f.until, rise).Scan(&f.term)
 	return f.term, fenced(err)
 }
 

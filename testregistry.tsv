@@ -188,6 +188,7 @@ package	name	class	reference
 ./cmd/with-postgres	TestAC2TwoRunsAtOnceEachGetTheirOwnPort	unclassified	
 ./cmd/with-postgres	TestAC3UnreachablePublishedPortStopsWithTheReason	unclassified	
 ./cmd/with-postgres	TestWithPostgres	unclassified	
+./engine	TestAC5AWorkerRecordsNoLapseWhileItMayNotWork	unclassified	
 ./engine	TestACommandIsStartedThroughWhatTheHostPutsInFrontOfIt	unclassified	
 ./engine	TestACommandReportsPassedFailedAndCannot	unclassified	
 ./engine	TestACommandThatDoesNotPassSaysTheLastLinesItPrinted	unclassified	
@@ -961,6 +962,8 @@ package	name	class	reference
 ./help	TestUnbuiltStationDiagnosticAgreesWithHelp	unclassified	
 ./host	TestABatchIsBoundedInNumberAndSizeAndNeverEmpty	unclassified	
 ./host	TestAC1ASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched	unclassified	
+./host	TestAC1WhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime	unclassified	
+./host	TestAC2AHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleBack	unclassified	
 ./host	TestAC4AHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt	unclassified	
 ./host	TestAC4TheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves	unclassified	
 ./host	TestAC5AC7AHostThatJoinedUnderTheReleaseBeforeAndIsTheOnlyOneGoesOnWithAndWithoutTheHub	unclassified	

@@ -236,6 +236,25 @@ func TestAWorkerThatStopsLosesOnlyWhatItHeld(t *testing.T) {
 	w.refused(w.book.Finish(again.Answer(Passed, ""), satelle), "is not under way")
 }
 
+func TestAC5AWorkerRecordsNoLapseWhileItMayNotWork(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, loaded(t, factoryDir))
+	w.create("sto_1", Created{})
+	w.settleTo("sto_1", KindAgent)
+	w.must(w.book.Do(w.due(KindAgent, "sto_1")[0], satelle, w.loop.Worker))
+	before := len(w.store.events)
+	w.loop.May = func() bool { return false }
+	w.settle()
+	if len(w.store.events) != before {
+		t.Fatalf("AC5: it wrote while it may not: %s", w.history("sto_1"))
+	}
+	w.loop.May = nil
+	w.settle()
+	if w.store.events[before].Operation != OpLapsed {
+		t.Fatalf("AC4: what was under way does not lapse once it may: %s", w.history("sto_1"))
+	}
+}
+
 func (w *world) settleTo(id string, kind Kind) {
 	w.t.Helper()
 	w.loop.Take = func(a Action) bool { return a.Kind != kind }

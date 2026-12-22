@@ -113,7 +113,7 @@ func TestAC2TwoCopiesOfTheHubNeverNameTwo(t *testing.T) {
 			})
 		}
 		all.Wait()
-		if len(terms) != 1 || terms[0] < last {
+		if len(terms) != 1 || terms[0] <= last {
 			t.Fatalf("AC2: the primes named at once have the numbers %v, after %d", terms, last)
 		}
 		last = terms[0]
@@ -141,6 +141,22 @@ func TestAC3TheDatabaseTakesEventsOnlyFromThePrimeUnderItsNumber(t *testing.T) {
 	s.lapse(t)
 	if err := add(one, first, 2, 3); !errors.Is(err, store.ErrNotPrime) {
 		t.Errorf("AC3: after its time: %v", err)
+	}
+	again := s.beat(t, one, false)
+	if !again.Prime || again.Term <= first {
+		t.Fatalf("AC3: a host that is named again after its time has number %d after %d", again.Term, first)
+	}
+	if err := add(one, first, 2, 3); !errors.Is(err, store.ErrNotPrime) {
+		t.Errorf("AC3: the number of the naming before, from the same host: %v", err)
+	}
+	if renewed := s.beat(t, one, false); renewed.Term != again.Term {
+		t.Errorf("AC2: a renewal within the time changes the number from %d to %d", again.Term, renewed.Term)
+	}
+	s.lapse(t)
+	_, err := connect(t, s.Hub).Exec(t.Context(), "UPDATE cloud.primes SET until = clock_timestamp() + interval '1 minute'")
+	var late *pgconn.PgError
+	if !errors.As(err, &late) || late.Code != "SP001" {
+		t.Errorf("AC3: the database takes a renewal after the time without a new number: %v", err)
 	}
 	second := s.beat(t, two, false).Term
 	if second <= first {

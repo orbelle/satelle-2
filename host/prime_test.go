@@ -30,6 +30,7 @@ type member struct {
 	*trial
 	server string
 	cut    atomic.Bool
+	asked  atomic.Pointer[func(*http.Request)]
 	said   cloudtest.Log
 	stop   func()
 }
@@ -56,6 +57,9 @@ func (s *site) member(w *trial, asDevice bool) *member {
 		if m.cut.Load() {
 			w.WriteHeader(http.StatusBadGateway)
 			return
+		}
+		if asked := m.asked.Load(); asked != nil {
+			(*asked)(r)
 		}
 		forward.ServeHTTP(w, r)
 	}))
@@ -405,4 +409,81 @@ func TestAC4AHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt(t *testing.T) {
 
 	must(t, b.setJoined(func(j *joined) *joined { j.Until = time.Time{}; return j }))
 	holds(t, b.MayChange(t.Context(), "story new"), "has not taken the factory over yet")
+}
+
+func TestAC2AHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleBack(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.pair()
+	a.serve()
+	a.says("this host is prime under number")
+	git(t, b.Root, "remote", "remove", "origin")
+	write(t, filepath.Join(a.Root, folder, "scripts", "small"), "#!/bin/sh\necho it is still so\n")
+	git(t, a.Root, "commit", "--quiet", "--all", "-m", "Again")
+	a.apply()
+	a.stop()
+	var fetches, early atomic.Int32
+	asked := func(r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == cloud.EventsPath {
+			fetches.Add(1)
+			if _, may := b.role.may(); may {
+				early.Add(1)
+			}
+		}
+	}
+	b.asked.Store(&asked)
+	b.serve()
+	b.says("this host cannot work until it is")
+	hosts, err := a.askHosts(t.Context(), a.server, "trial")
+	must(t, err)
+	if slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Prime }) {
+		t.Errorf("AC2: a host that cannot work keeps the role: %+v", hosts)
+	}
+	if _, may := b.role.may(); may || fetches.Load() == 0 || early.Load() != 0 {
+		t.Errorf("AC2: it may act: %t, and it might %d times of %d before it had the ledger", may, early.Load(), fetches.Load())
+	}
+}
+
+func TestAC1WhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.pair()
+	a.serve()
+	a.says("this host is prime under number")
+	a.raise("sto_1")
+	a.until("it is done and sent", func() bool { j, err := a.Joined(); return err == nil && a.ended("sto_1") && j.Unsent == 0 })
+	a.stop()
+	at, err := client.SignedIn(b.server)
+	must(t, err)
+	head, err := at.Head(t.Context(), "trial")
+	must(t, err)
+	follow := func() error {
+		j, err := b.joined()
+		must(t, err)
+		return b.follow(t.Context(), at, j, head, false, func() bool { return false })
+	}
+	part := b.runtime("joined.part")
+	must(t, os.MkdirAll(part, 0o700))
+	if err := follow(); err == nil {
+		t.Fatal("what was fetched is noted though it cannot be written")
+	}
+	must(t, os.Remove(part))
+	must(t, follow())
+	if j, err := b.joined(); err != nil || j.Sent != head.Sequence {
+		t.Errorf("the host does not note what the hub holds: %+v %v", j, err)
+	}
+
+	late := s.member(a.clone(), false)
+	_, err = late.Join(t.Context(), late.server)
+	must(t, err)
+	a.raise("sto_2")
+	must(t, late.store.Append(a.events0()[len(late.events0()):]))
+	events := late.events0()
+	last := events[len(events)-1]
+	j, err := late.joined()
+	must(t, err)
+	must(t, late.follow(t.Context(), at, j, cloud.Head{Sequence: last.Sequence, Hash: last.Hash}, true, func() bool { return false }))
+	if _, err := late.item("sto_2"); err != nil {
+		t.Errorf("the book does not follow the ledger that is there: %v", err)
+	}
 }

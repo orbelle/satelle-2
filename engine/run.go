@@ -172,6 +172,9 @@ func (l *Loop) Settle(ctx context.Context) error {
 		return errors.New("the loop is not told how often to look again")
 	}
 	for _, id := range l.live(func(it *Item) bool { return it.held(l.Worker) }) {
+		if !l.may() {
+			return ctx.Err()
+		}
 		if err := l.told(l.Book.Lapse(id, l.Worker, "the worker stopped before it was finished", l.By)); err != nil {
 			return err
 		}
