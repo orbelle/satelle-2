@@ -56,7 +56,7 @@ var (
 func namesWhatIsGone(root, text string) []string {
 	found := oldCommand.FindAllString(text, -1)
 	for _, m := range repoPath.FindAllStringSubmatch(text, -1) {
-		if strings.Contains(m[1], "/NNN-") || m[1] == "scripts/release-deploy.sh" {
+		if strings.Contains(m[1], "/NNN-") {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(m[1]))); err != nil {

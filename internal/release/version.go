@@ -14,8 +14,6 @@ type Line struct{ Major, Minor int }
 
 func (l Line) String() string { return fmt.Sprintf("%d.%d", l.Major, l.Minor) }
 
-func (l Line) Tag() string { return fmt.Sprintf("v%d.%d.0", l.Major, l.Minor) }
-
 var lineValue = regexp.MustCompile(`^([0-9]+)\.([0-9]+)$`)
 
 func ReadLine(dotVersion []byte) (Line, error) {
@@ -26,7 +24,7 @@ func ReadLine(dotVersion []byte) (Line, error) {
 	v := string(m[0][1])
 	parts := lineValue.FindStringSubmatch(v)
 	if parts == nil {
-		return Line{}, fmt.Errorf("satelle-hub.version %q in .version is not MAJOR.MINOR (for example 2.1): the patch number is counted at build time from the landings of main since tag vMAJOR.MINOR.0", v)
+		return Line{}, fmt.Errorf("satelle-hub.version %q in .version is not MAJOR.MINOR (for example 2.1): the patch number is counted at build time on the released branch, from the commit that began the line", v)
 	}
 	major, _ := strconv.Atoi(parts[1])
 	minor, _ := strconv.Atoi(parts[2])
@@ -34,48 +32,37 @@ func ReadLine(dotVersion []byte) (Line, error) {
 }
 
 type Stamp struct {
-	Version string
-	Commit  string
-	OnMain  bool
-	Main    string
+	Version  string
+	Commit   string
+	OnBranch bool
 }
 
-var mainRefs = []string{"refs/remotes/origin/main", "refs/heads/main"}
+const DefaultBranch = "main"
 
-func Describe(dir string, line Line, main string) (Stamp, error) {
+func Describe(dir string, line Line, branch string) (Stamp, error) {
 	commit, err := gitOut(dir, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return Stamp{}, fmt.Errorf("reading the commit: %w", err)
 	}
-	tag := line.Tag()
-	tagged, err := gitOut(dir, "rev-parse", "--verify", "--quiet", "refs/tags/"+tag+"^{commit}")
-	if err != nil || tagged == "" {
-		return Stamp{}, fmt.Errorf("tag %s is not in %s: the numbering of %s counts from it (git fetch --tags, or tag the first commit of %s on main)", tag, dir, line, line)
+	if shallow, err := gitOut(dir, "rev-parse", "--is-shallow-repository"); err != nil || shallow != "false" {
+		return Stamp{}, fmt.Errorf("%s does not hold the whole history, so the commits of %s cannot be counted (git fetch --unshallow)", dir, line)
 	}
-	if _, err := gitOut(dir, "merge-base", "--is-ancestor", tagged, commit); err != nil {
-		return Stamp{}, fmt.Errorf("tag %s is not an ancestor of %.12s: raise .version or build a commit of %s", tag, commit, line)
+	ref, err := branchRef(dir, branch)
+	if err != nil {
+		return Stamp{}, err
 	}
-	if main == "" {
-		for _, ref := range mainRefs {
-			if _, err := gitOut(dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil {
-				main = ref
-				break
-			}
-		}
+	s := Stamp{Commit: commit}
+	start, err := began(dir, line, ref)
+	if err != nil {
+		return Stamp{}, err
 	}
-	s := Stamp{Commit: commit, Main: main}
 	n := 0
-	if main == "" {
-		count, err := gitOut(dir, "rev-list", "--first-parent", "--count", tagged+".."+commit)
-		if n, err = strconv.Atoi(count); err != nil {
-			return Stamp{}, fmt.Errorf("counting the commits since %s: %q", tag, count)
-		}
-	} else {
-		chain, err := gitOut(dir, "rev-list", "--first-parent", tagged+".."+main)
+	if start != "" {
+		chain, err := gitOut(dir, "rev-list", "--first-parent", start+".."+ref)
 		if err != nil {
-			return Stamp{}, fmt.Errorf("reading the first-parent history of %s: %w", main, err)
+			return Stamp{}, fmt.Errorf("reading the first parents of %s: %w", ref, err)
 		}
-		ancestors, err := gitOut(dir, "rev-list", tagged+".."+commit)
+		ancestors, err := gitOut(dir, "rev-list", start+".."+commit)
 		if err != nil {
 			return Stamp{}, fmt.Errorf("reading the history of %.12s: %w", commit, err)
 		}
@@ -83,19 +70,50 @@ func Describe(dir string, line Line, main string) (Stamp, error) {
 		for _, c := range strings.Fields(ancestors) {
 			built[c] = true
 		}
+		s.OnBranch = commit == start
 		for _, c := range strings.Fields(chain) {
 			if built[c] {
 				n++
 			}
-			s.OnMain = s.OnMain || c == commit
+			s.OnBranch = s.OnBranch || c == commit
 		}
-		s.OnMain = s.OnMain || commit == tagged
 	}
 	s.Version = fmt.Sprintf("%d.%d.%d", line.Major, line.Minor, n)
-	if !s.OnMain {
+	if !s.OnBranch {
 		s.Version += "-dev"
 	}
 	return s, nil
+}
+
+func branchRef(dir, branch string) (string, error) {
+	for _, ref := range []string{"refs/remotes/origin/" + branch, "refs/heads/" + branch} {
+		if _, err := gitOut(dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil {
+			return ref, nil
+		}
+	}
+	return "", fmt.Errorf("branch %s is neither on origin nor local in %s", branch, dir)
+}
+
+func began(dir string, line Line, ref string) (string, error) {
+	changes, err := gitOut(dir, "log", "--first-parent", "--format=%H", ref, "--", ".version")
+	if err != nil {
+		return "", fmt.Errorf("reading the changes of .version on %s: %w", ref, err)
+	}
+	start := ""
+	for _, c := range strings.Fields(changes) {
+		held, err := gitOut(dir, "show", c+":.version")
+		if err == nil {
+			var at Line
+			if at, err = ReadLine([]byte(held)); err == nil && at == line {
+				start = c
+				continue
+			}
+		}
+		if start != "" {
+			break
+		}
+	}
+	return start, nil
 }
 
 func gitOut(dir string, args ...string) (string, error) {

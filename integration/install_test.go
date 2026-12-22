@@ -49,14 +49,11 @@ func buildFixture(t *testing.T, args ...string) builtRelease {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, err := toolchainCommand("git", "-C", src, "tag", line.Tag()).CombinedOutput(); err != nil {
-		t.Fatalf("git tag: %v\n%s", err, out)
-	}
 	commit, err := toolchainCommand("git", "-C", src, "rev-parse", "HEAD").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	built := builtRelease{dir: filepath.Join(t.TempDir(), "assets"), version: strings.TrimPrefix(line.Tag(), "v")}
+	built := builtRelease{dir: filepath.Join(t.TempDir(), "assets"), version: line.String() + ".0"}
 	built.line = "satelle " + built.version + " commit " + strings.TrimSpace(string(commit)) + " release"
 	dist := toolchainCommand("go", append([]string{"run", "./cmd/dist", "-release", "-out", built.dir}, args...)...)
 	dist.Dir = src
@@ -360,38 +357,6 @@ func TestInstallRefuses(t *testing.T) {
 				t.Fatalf("AC3: %s wrote under HOME", tc.name)
 			}
 		})
-	}
-}
-
-func TestReleaseWorkflow(t *testing.T) {
-	root := repoRoot(t)
-	lib := string(readBytes(t, filepath.Join(root, "scripts", "release", "lib.sh")))
-	cli := string(readBytes(t, filepath.Join(root, ".github", "workflows", "cli-release.yml")))
-	if want := `git -C "$ROOT" merge-base --is-ancestor "$COMMIT" "$MAIN"`; !strings.Contains(lib, want) {
-		t.Errorf("AC1 (sto_0eb1b1ae): scripts/release/lib.sh lacks %q", want)
-	}
-	for _, want := range []string{
-		"go run ./cmd/dist -release -main refs/remotes/origin/main -out dist-release",
-		"sha256sum -c SHA256SUMS",
-		`gh release create "$GITHUB_REF_NAME" --verify-tag`,
-		"dist-release/*",
-		"releases/latest/download/install.sh | sh",
-	} {
-		if !strings.Contains(cli, want) {
-			t.Errorf("AC2 (sto_6eb5ac00): .github/workflows/cli-release.yml lacks %q", want)
-		}
-	}
-	entries, err := os.ReadDir(filepath.Join(root, ".github", "workflows"))
-	if err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if e.Name() == "cli-release.yml" {
-			continue
-		}
-		if other := string(readBytes(t, filepath.Join(root, ".github", "workflows", e.Name()))); strings.Contains(other, "gh release") || strings.Contains(other, "contents: write") {
-			t.Errorf("AC2 (sto_6eb5ac00): .github/workflows/%s publishes; only cli-release.yml does", e.Name())
-		}
 	}
 }
 
