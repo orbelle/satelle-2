@@ -32,7 +32,7 @@ func busy(n int) host.Status {
 	return s
 }
 
-func TestAC1TheHeadNamesTheServerTheRoleAndThePage(t *testing.T) {
+func TestScreenNamesTheServerTheRoleAndThePageAC1(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		change func(*host.Status)
@@ -60,7 +60,7 @@ func TestAC1TheHeadNamesTheServerTheRoleAndThePage(t *testing.T) {
 	}
 }
 
-func TestAC2OneLineForEachActiveStoryThenWhatWaitsTheQueuesAndThePerson(t *testing.T) {
+func TestScreenHasOneLineForEachActiveStoryThenWhatWaitsTheQueuesAndThePersonAC2(t *testing.T) {
 	t.Parallel()
 	s := busy(1)
 	s.Runs = []host.Line{
@@ -76,7 +76,7 @@ func TestAC2OneLineForEachActiveStoryThenWhatWaitsTheQueuesAndThePerson(t *testi
 	}
 }
 
-func TestAC3ItFits80By24AndCountsWhatDoesNotFit(t *testing.T) {
+func TestScreenFits80By24AndCountsWhatDoesNotFitAC3(t *testing.T) {
 	t.Parallel()
 	long := busy(40)
 	long.Joined.SignedIn = strings.Repeat("a long name ", 30)
@@ -117,7 +117,7 @@ func TestAC3ItFits80By24AndCountsWhatDoesNotFit(t *testing.T) {
 	}
 }
 
-func TestAC6TheScreenSaysWhatStatusSays(t *testing.T) {
+func TestScreenSaysWhatStatusSaysAC6(t *testing.T) {
 	t.Parallel()
 	s := busy(1)
 	s.Runs[0].Title = "Part one"

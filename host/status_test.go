@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestAC1OnlyACommitThatChangesTheSubstrateAndIsAheadIsNewer(t *testing.T) {
+func TestOnlyACommitThatChangesTheSubstrateAndIsAheadIsNewerAC1(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
 	w.apply()

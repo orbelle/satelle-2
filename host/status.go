@@ -97,18 +97,6 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	return s, nil
 }
 
-func (f *Factory) newer(ctx context.Context, applied string) string {
-	t := f.tree()
-	head := t.commit(ctx, "HEAD")
-	if changed, err := t.differs(ctx, applied, head); err != nil || !changed {
-		return ""
-	}
-	if ahead, err := t.line(ctx, "rev-list", "-1", applied+".."+head, "--", folder); err != nil || ahead == "" {
-		return ""
-	}
-	return head
-}
-
 func (s *Status) open(it *engine.Item, open engine.Attempt) {
 	what := "the work of the step"
 	if open.Gate != "" {
@@ -181,6 +169,18 @@ func (s *Status) loads(groups []engine.Group, state engine.State) {
 		}
 		s.Load = append(s.Load, l)
 	}
+}
+
+func (f *Factory) newer(ctx context.Context, applied string) string {
+	t := f.tree()
+	head := t.commit(ctx, "HEAD")
+	if changed, err := t.differs(ctx, applied, head); err != nil || !changed {
+		return ""
+	}
+	if ahead, err := t.line(ctx, "rev-list", "-1", applied+".."+head, "--", folder); err != nil || ahead == "" {
+		return ""
+	}
+	return head
 }
 
 func (f *Factory) Items() []engine.Item {

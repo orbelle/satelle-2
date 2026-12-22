@@ -164,7 +164,7 @@ func (s *terminal) ends() {
 	}
 }
 
-func TestAC1TheScreenShowsTheFactoryAndKeepsItselfUpToDate(t *testing.T) {
+func TestScreenShowsTheFactoryAndKeepsItselfUpToDateAC1(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	id := w.story("Part one", part("one", "2", "2"))
@@ -185,7 +185,7 @@ func TestAC1TheScreenShowsTheFactoryAndKeepsItselfUpToDate(t *testing.T) {
 	s.ends()
 }
 
-func TestAC3OnlyQAndCtrlCEndTheScreen(t *testing.T) {
+func TestScreenEndsOnlyOnQAndCtrlCAC3(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	for _, key := range []string{"q", "\x03"} {
@@ -209,7 +209,7 @@ func TestAC3OnlyQAndCtrlCEndTheScreen(t *testing.T) {
 	}
 }
 
-func TestAC4TheScreenOnlyReadsAndDoesNotStartServe(t *testing.T) {
+func TestScreenOnlyReadsAndDoesNotStartServeAC4(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.story("Part one", part("one", "2", "2"))
@@ -239,7 +239,7 @@ func TestAC4TheScreenOnlyReadsAndDoesNotStartServe(t *testing.T) {
 	}
 }
 
-func TestAC5WithoutATerminalOrOutsideAFactoryItPrintsItsHelp(t *testing.T) {
+func TestScreenIsNotShownWithoutATerminalOrOutsideAFactoryAC5(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	pts := w.terminal().pts
