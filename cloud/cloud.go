@@ -61,6 +61,18 @@ const (
 	No        = "no"
 )
 
+func Means(kind, host string) string {
+	switch {
+	case host == Web:
+		return "the page"
+	case kind == ledger.KindAgent:
+		return "an AI client"
+	case kind == ledger.KindSatelle:
+		return "a script"
+	}
+	return "the terminal"
+}
+
 var ErrNotFound = errors.New("not found")
 
 type Factory struct {

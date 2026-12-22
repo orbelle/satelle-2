@@ -140,6 +140,7 @@ func (c call) storyNew(f *host.Factory) error {
 		return err
 	}
 	c.say("%s", id)
+	fmt.Fprintln(os.Stderr, f.Awaits(id))
 	return nil
 }
 

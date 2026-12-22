@@ -231,12 +231,13 @@ func (t *toolbox) fill() {
 		Runs   int `json:"runs_page,omitempty"`
 		Waits  int `json:"waits_page,omitempty"`
 		Person int `json:"needs_a_person_page,omitempty"`
+		Held   int `json:"held_page,omitempty"`
 		Queues int `json:"queues_page,omitempty"`
 		Groups int `json:"groups_page,omitempty"`
 	}
-	add(t, "overview", "Overview of a factory", "Shows what runs, what waits and what needs a person in a factory now, with its queues and its load.",
+	add(t, "overview", "Overview of a factory", "Shows what runs, what waits, what needs a person and which stories are held in a factory now, with its queues and its load.",
 		func(ctx context.Context, in overview) (pages.Answer, error) {
-			return t.pages.Overview(ctx, in.Factory, in.Runs, in.Waits, in.Person, in.Queues, in.Groups)
+			return t.pages.Overview(ctx, in.Factory, in.Runs, in.Waits, in.Person, in.Held, in.Queues, in.Groups)
 		})
 
 	type stories struct {
