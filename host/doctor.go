@@ -8,7 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -16,13 +18,18 @@ import (
 type Finding struct {
 	What  string
 	Works bool
-	Fault string `json:",omitempty"`
-	Fix   string `json:",omitempty"`
+	State string    `json:",omitempty"`
+	Until time.Time `json:",omitzero"`
+	Fault string    `json:",omitempty"`
+	Note  string    `json:",omitempty"`
+	Fix   string    `json:",omitempty"`
 }
 
 type doctor struct {
 	f        *Factory
 	findings []Finding
+	limits   map[engine.Account]engine.Limit
+	kept     map[string]cloud.Agent
 }
 
 func (d *doctor) found(what string, err error, fix string) bool {
@@ -35,8 +42,13 @@ func (d *doctor) found(what string, err error, fix string) bool {
 	return err == nil
 }
 
-func Doctor(ctx context.Context, root string) []Finding {
+func Doctor(ctx context.Context, root, version string, released bool) []Finding {
 	d := &doctor{f: &Factory{Root: root, live: map[string]int{}}}
+	d.findings = LookAtService(ctx, root).Parts
+	if released {
+		d.release(ctx, version)
+	}
+	d.serve(ctx)
 	if !d.git(ctx) {
 		return d.findings
 	}
@@ -55,6 +67,46 @@ func Doctor(ctx context.Context, root string) []Finding {
 	}
 	d.substrate(ctx, source)
 	return d.findings
+}
+
+func (d *doctor) release(ctx context.Context, version string) {
+	newest, err := Newest(ctx)
+	if err != nil {
+		d.findings = append(d.findings, Finding{What: "release", Works: true, Note: veil("whether a newer one is there is not known: " + err.Error())})
+		return
+	}
+	if newerThan(newest, version) {
+		err = fmt.Errorf("release %s is there, and this is %s", newest, version)
+	}
+	d.found("release", err, "satelle update")
+}
+
+func (d *doctor) serve(ctx context.Context) {
+	if !d.f.Serving() {
+		return
+	}
+	again := "stop serve, and run satelle serve"
+	now, err := d.f.served()
+	if now.Service {
+		again = "satelle service remove && satelle service install"
+	}
+	if err != nil {
+		d.found("serve", fmt.Errorf("which program it runs is not known: %w", err), again)
+		return
+	}
+	said, err := versionOf(ctx, now.Program)
+	if err != nil {
+		d.found("serve", fmt.Errorf("it runs %s, and the program on the disk cannot take its place: %w", now.Version, err),
+			fmt.Sprintf("mv %s.prev %s", now.Program, now.Program))
+		return
+	}
+	if said != now.Version {
+		err = fmt.Errorf("it runs %s, and %s is %s", now.Version, now.Program, said)
+	}
+	if now.Change != nil {
+		again = "satelle status"
+	}
+	d.found("serve", err, again)
 }
 
 func (d *doctor) git(ctx context.Context) bool {
@@ -88,12 +140,14 @@ func (d *doctor) ledger() string {
 		err = ledger.Verify(events)
 	}
 	var applied engine.Applied
+	var state engine.State
 	if err == nil {
-		applied, _, err = engine.Fold(events)
+		applied, state, err = engine.Fold(events)
 	}
 	if !d.found("ledger", err, fix) || applied.Current == "" {
 		return ""
 	}
+	d.limits = state.Limits
 	return applied.Sets[applied.Current].Source
 }
 
@@ -126,6 +180,10 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 	d.found(agentsFile, err, edit)
 	_, _, err = f.load(ctx, commit)
 	d.found("workflows", err, edit)
+	if d.kept, err = d.f.checked(); err != nil {
+		path := d.f.runtime(checksFile)
+		d.found("results of the agents", err, "mv "+path+" "+path+".old")
+	}
 	for _, r := range c.Machine.Pressure.limits() {
 		if r.limit != 0 {
 			_, err := pressed(r.name)
@@ -155,8 +213,23 @@ func (d *doctor) agent(ctx context.Context, f *Factory, name string, a Agent, wh
 	use := adapters[a.Program]
 	what := fmt.Sprintf("agent %s in %s", name, where)
 	if _, err := exec.LookPath(a.Program); err != nil {
-		d.found(what, fmt.Errorf("%s is not on PATH", a.Program), use.install)
+		d.state(what, cloud.Agent{State: cloud.Failing}, fmt.Errorf("%s is not on PATH", a.Program), use.install)
 		return
 	}
-	d.found(what, f.tries(ctx, a, c.Repositories[where].Path, c), use.signIn)
+	n := stateOf(name, a, d.kept[name], d.limits[engine.Account{Agent: name, Program: a.Program, Model: a.Model}], time.Now())
+	if n.State != cloud.AtLimit {
+		r := f.tries(ctx, a, c.Repositories[where].Path, c)
+		if n = resultOf(name, a, r, time.Now()); n.State != cloud.AtLimit {
+			d.state(what, n, fault(r), use.signIn)
+			return
+		}
+		d.kept[name] = n
+	}
+	d.state(what, n, errors.New(n.Reason), "satelle doctor, once that time has passed")
+}
+
+func (d *doctor) state(what string, n cloud.Agent, err error, fix string) {
+	d.found(what, err, fix)
+	last := &d.findings[len(d.findings)-1]
+	last.State, last.Until = n.State, n.Until
 }

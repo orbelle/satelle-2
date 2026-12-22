@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -98,12 +97,15 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 	return r
 }
 
-func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string) (answer, error) {
-	a := answer{calls: map[string]string{}}
+func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []string) (*child, error) {
 	use := adapters[agent.Program]
 	program, err := exec.LookPath(agent.Program)
 	if err != nil {
-		return a, fmt.Errorf("%s is not installed on this machine", agent.Program)
+		return nil, fmt.Errorf("%s is not installed on this machine", agent.Program)
+	}
+	h := handOf(ctx)
+	if !h.goes(beingStarted) {
+		return nil, errHanded
 	}
 	dir := f.sessionDir(s.id)
 	s.model = agent.Model
@@ -113,66 +115,91 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 	s.prompt = veil(s.prompt)
 	s.file = filepath.Join(dir, "prompt.md")
 	if err := errors.Join(os.MkdirAll(dir, 0o700), writeFile(s.file, s.prompt)); err != nil {
-		return a, err
+		return nil, err
 	}
-	log, err := os.OpenFile(filepath.Join(dir, "output.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return a, err
-	}
-	defer log.Close()
 	file, through, err := f.registered(ofAgent)
 	if err != nil {
-		return a, err
-	}
-	defer ended(file)
-	limited := ctx
-	if agent.Limit != 0 {
-		var cancel context.CancelFunc
-		limited, cancel = context.WithTimeout(ctx, time.Duration(agent.Limit))
-		defer cancel()
+		return nil, err
 	}
 	argv := append(append(through, program), use.args(s)...)
-	cmd := exec.CommandContext(limited, argv[0], argv[1:]...)
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = s.dir
 	cmd.Env = append(withoutMarkers(append(s.config.environ(agent.SignIn...), env...)), "SATELLE_SESSION="+s.id)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 2 * time.Second
 	if use.stdin != nil {
-		cmd.Stdin = strings.NewReader(use.stdin(s))
-	}
-	var mu sync.Mutex
-	last := ""
-	out := &lines{mu: &mu, keep: log, each: func(line []byte) { use.out(line, &a) }}
-	faults := &lines{mu: &mu, keep: log, each: func(line []byte) {
-		last = cmp.Or(strings.TrimSpace(string(line)), last)
-		if use.err != nil {
-			use.err(string(line), &a)
+		given := filepath.Join(dir, "stdin")
+		if err := writeFile(given, veil(use.stdin(s))); err != nil {
+			return nil, err
 		}
-	}}
-	cmd.Stdout = out
-	cmd.Stderr = faults
-	err = cmd.Run()
-	out.end()
-	faults.end()
-	mu.Lock()
-	defer mu.Unlock()
+		in, err := os.Open(given)
+		if err != nil {
+			return nil, err
+		}
+		defer in.Close()
+		cmd.Stdin = in
+	}
+	out, stdout, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer stdout.Close()
+	faults, stderr, err := os.Pipe()
+	if err != nil {
+		out.Close()
+		return nil, err
+	}
+	defer stderr.Close()
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	c := &child{file: file, agent: agent, session: s.id, answer: answer{calls: map[string]string{}}}
+	if err = c.hears(f, out, faults); err == nil {
+		err = ctx.Err()
+	}
+	if agent.Limit != 0 {
+		c.deadline = time.Now().Add(time.Duration(agent.Limit))
+	}
+	if err == nil {
+		err = c.start(cmd)
+	}
+	if err != nil {
+		out.Close()
+		faults.Close()
+		c.log.Close()
+		ended(file)
+		return nil, fmt.Errorf("%s ended with %w", agent.Program, err)
+	}
+	h.works(c)
+	return c, nil
+}
+
+func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string) (answer, error) {
+	c := handOf(ctx).at()
+	if c == nil {
+		var err error
+		if c, err = f.begin(ctx, agent, s, env); err != nil {
+			return answer{}, err
+		}
+	}
+	if err := c.wait(ctx); err != nil {
+		return answer{}, err
+	}
+	_, err := c.outcome()
+	a := c.answer
 	reach := func(said string) {
-		until, reached := use.limit(said, time.Now())
+		until, reached := adapters[agent.Program].limit(said, time.Now())
 		a.limited = reached
 		if a.until.IsZero() {
 			a.until = until
 		}
 	}
 	switch {
-	case errors.Is(limited.Err(), context.DeadlineExceeded):
+	case c.late || errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return a, fmt.Errorf("%s was stopped: the limit of %s for one session ran out", agent.Program, agent.Limit)
 	case a.fault != "":
 		reach(a.fault)
 		return a, fmt.Errorf("%s: %s", agent.Program, a.fault)
-	case err != nil && !errors.Is(err, exec.ErrWaitDelay):
-		reach(last)
-		return a, fmt.Errorf("%s ended with %v: %s", agent.Program, err, last)
+	case err != nil:
+		reach(c.last)
+		return a, fmt.Errorf("%s ended with %v: %s", agent.Program, err, c.last)
 	}
 	return a, nil
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,12 +74,17 @@ func (c call) keyNew(here string) error {
 	if to == "" {
 		return errors.New("name with --to the command that takes the private half on its standard input: it is shown and written nowhere else")
 	}
+	work := slices.Contains(args, "--work")
+	args = slices.DeleteFunc(args, func(a string) bool { return a == "--work" })
+	if work && factory == "" {
+		return errors.New("name with --factory the factory that a key for work only is for")
+	}
 	c.args = args
 	s, err := c.keysOf(here, "key new", 1)
 	if err != nil {
 		return err
 	}
-	k, err := s.NewKey(c.ctx, args[0], factory, c.say, func(private string) error {
+	k, err := s.NewKey(c.ctx, args[0], factory, work, c.say, func(private string) error {
 		_, err := through(c.ctx, "--to", to, private+"\n")
 		return err
 	})
@@ -103,6 +109,9 @@ func (c call) keyList(here string) error {
 		reach, used := "every factory", "never used"
 		if k.Factory != "" {
 			reach = "factory " + k.Factory
+		}
+		if k.Work {
+			reach += ", for work only"
 		}
 		if !k.Used.IsZero() {
 			used = "last used " + k.Used.UTC().Format(time.RFC3339)

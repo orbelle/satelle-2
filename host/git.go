@@ -36,7 +36,7 @@ func (t tree) feed(ctx context.Context, stdin string, args ...string) (string, e
 	if t.index != "" {
 		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+t.index)
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.Stdin = strings.NewReader(stdin)
 	var out, fault bytes.Buffer
@@ -66,6 +66,15 @@ func (t tree) differs(ctx context.Context, from, to string) (bool, error) {
 func (t tree) ref(ctx context.Context, name string) string {
 	id, _ := t.line(ctx, "rev-parse", "--verify", "--quiet", name)
 	return id
+}
+
+func (t tree) drop(ctx context.Context, under string) error {
+	gone, err := t.git(ctx, "for-each-ref", "--format=delete %(refname)", under)
+	if err != nil {
+		return err
+	}
+	_, err = t.feed(ctx, gone, "update-ref", "--stdin")
+	return err
 }
 
 func (t tree) shared(ctx context.Context) (string, error) {

@@ -186,6 +186,7 @@ func (p place) settled(ctx context.Context) (bool, error) {
 }
 
 func (f *Factory) unmake(ctx context.Context, p place) error {
+	f.at.Delete(p.id)
 	f.seen.Delete(p.id)
 	if old, err := p.shared(ctx); err == nil {
 		if _, err := (tree{dir: old}).git(ctx, "worktree", "remove", "--force", p.dir); err == nil {
@@ -392,10 +393,15 @@ func (f *Factory) tidy(ctx context.Context, tell func(string)) {
 			continue
 		}
 		f.making.Lock()
-		if _, err := p.repository.tree().git(ctx, "worktree", "remove", p.dir); err != nil {
+		err = p.repository.tree().drop(ctx, p.left(""))
+		if err == nil {
+			_, err = p.repository.tree().git(ctx, "worktree", "remove", p.dir)
+		}
+		if err != nil {
 			tell(fmt.Sprintf("the worktree of %s stays: %v", id, err))
 		} else {
 			os.Remove(p.dir + ".ready")
+			os.Remove(p.known())
 		}
 		f.making.Unlock()
 	}

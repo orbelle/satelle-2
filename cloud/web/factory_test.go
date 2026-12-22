@@ -89,7 +89,7 @@ func TestAPersonWhoIsNotSignedInComesBackToThePageTheyAskedForAC9(t *testing.T) 
 	}
 	s.Issuer.SignIn(annIdentity)
 	page := b.Follow(b.Open(server + asked))
-	if page.URL.RequestURI() != asked || page.Status != http.StatusOK || !strings.Contains(page.Body, ">Ode to rain</a>") {
+	if page.URL.RequestURI() != asked || page.Status != http.StatusOK || !strings.Contains(page.Body, ">Ode to rain</button>") {
 		t.Errorf("AC9: the sign-in came back at %s with %d:\n%s", page.URL, page.Status, page.Body)
 	}
 	if page := b.Follow(b.Open(server + "/")); page.URL.EscapedPath() != "/f/a%20&%20b%2Fc/" || !strings.Contains(page.Body, "<h1>a &amp; b/c</h1>") {
@@ -185,7 +185,7 @@ func TestAFactoryOfAnotherAccountIsNotThereAC11(t *testing.T) {
 		}
 	}
 	for who, page := range map[string]*browsertest.Page{"ann": ann.Open(server + "/f/same/stories"), "bob": other.Open(bobs + "/f/same/stories")} {
-		if !strings.Contains(page.Body, ">of "+who+"</a>") || strings.Count(page.Body, ">of ") != 1 {
+		if !strings.Contains(page.Body, ">of "+who+"</button>") || strings.Count(page.Body, ">of ") != 1 {
 			t.Errorf("AC11: %s reads of two factories with one name:\n%s", who, page.Body)
 		}
 	}
@@ -246,7 +246,7 @@ func TestEveryCopyAnswersWithWhatTheLedgerHoldsNowAC13(t *testing.T) {
 		f.story(fmt.Sprintf("sto_%d", i), "")
 	}
 	f.send()
-	for round, want := range []string{"found: 1200", "found: 1201", "found: 1202"} {
+	for round, want := range []string{"1200 / 1200", "1201 / 1201", "1202 / 1202"} {
 		if round > 0 {
 			f.story(fmt.Sprintf("sto_new_%d", round), "")
 			f.send()

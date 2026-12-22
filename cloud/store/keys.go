@@ -49,36 +49,36 @@ func (s *Server) AskKey(ctx context.Context, account int64, k cloud.NewKey, word
 	if held {
 		return ErrName
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO cloud.keys (account, name, fingerprint, public, factory, machine, word, expires)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8::interval)`,
-		account, k.Name, cloud.Fingerprint(k.Public), k.Public, k.Factory, k.Machine, hash(word), DeviceLife)
+	_, err := s.pool.Exec(ctx, `INSERT INTO cloud.keys (account, name, fingerprint, public, factory, machine, word, expires, work)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8::interval, $9)`,
+		account, k.Name, cloud.Fingerprint(k.Public), k.Public, k.Factory, k.Machine, hash(word), DeviceLife, k.Work)
 	return err
 }
 
 const undecidedKey = "word = $1 AND account = $2 AND made IS NULL AND NOT refused AND revoked IS NULL AND expires > now()"
 
 func (s *Server) AskingKey(ctx context.Context, word string, account int64) (*cloud.Key, string, error) {
-	return askedKey(s.pool.QueryRow(ctx, "SELECT name, fingerprint, factory, machine FROM cloud.keys WHERE "+undecidedKey, hash(word), account))
+	return askedKey(s.pool.QueryRow(ctx, "SELECT name, fingerprint, factory, work, machine FROM cloud.keys WHERE "+undecidedKey, hash(word), account))
 }
 
 func (s *Server) DecideKey(ctx context.Context, word string, account int64, yes bool) (*cloud.Key, string, error) {
 	return askedKey(s.pool.QueryRow(ctx, "UPDATE cloud.keys SET refused = NOT $3, made = CASE WHEN $3 THEN now() END, word = NULL WHERE "+undecidedKey+
-		" RETURNING name, fingerprint, factory, machine", hash(word), account, yes))
+		" RETURNING name, fingerprint, factory, work, machine", hash(word), account, yes))
 }
 
 func askedKey(row pgx.Row) (*cloud.Key, string, error) {
 	var k cloud.Key
 	var machine string
-	err := row.Scan(&k.Name, &k.Fingerprint, &k.Factory, &machine)
+	err := row.Scan(&k.Name, &k.Fingerprint, &k.Factory, &k.Work, &machine)
 	return &k, machine, named(missing(err))
 }
 
 func (s *Server) KeyMade(ctx context.Context, account int64, fingerprint string) (k cloud.Key, err error) {
 	var refused bool
 	var made *time.Time
-	err = s.pool.QueryRow(ctx, `SELECT name, fingerprint, factory, refused, made FROM cloud.keys
+	err = s.pool.QueryRow(ctx, `SELECT name, fingerprint, factory, work, refused, made FROM cloud.keys
 		WHERE account = $1 AND fingerprint = $2 AND revoked IS NULL AND (made IS NOT NULL OR expires > now())`,
-		account, fingerprint).Scan(&k.Name, &k.Fingerprint, &k.Factory, &refused, &made)
+		account, fingerprint).Scan(&k.Name, &k.Fingerprint, &k.Factory, &k.Work, &refused, &made)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return k, ErrGone
@@ -94,14 +94,14 @@ func (s *Server) KeyMade(ctx context.Context, account int64, fingerprint string)
 }
 
 func (s *Server) Keys(ctx context.Context, account int64) ([]cloud.Key, error) {
-	rows, err := s.pool.Query(ctx, `SELECT name, fingerprint, factory, made, (SELECT max(at) FROM cloud.key_sign_ins WHERE key = k.id)
+	rows, err := s.pool.Query(ctx, `SELECT name, fingerprint, factory, work, made, (SELECT max(at) FROM cloud.key_sign_ins WHERE key = k.id)
 		FROM cloud.keys k WHERE account = $1 AND made IS NOT NULL AND revoked IS NULL ORDER BY name`, account)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (k cloud.Key, err error) {
 		var used *time.Time
-		if err = row.Scan(&k.Name, &k.Fingerprint, &k.Factory, &k.Made, &used); err == nil && used != nil {
+		if err = row.Scan(&k.Name, &k.Fingerprint, &k.Factory, &k.Work, &k.Made, &used); err == nil && used != nil {
 			k.Used = *used
 		}
 		return k, err
@@ -149,8 +149,8 @@ func (s *Server) SignInWithKey(ctx context.Context, said cloud.Statement, replac
 		var key, account int64
 		var factory string
 		var public []byte
-		err := tx.QueryRow(ctx, `SELECT k.id, k.account, k.name, k.factory, k.public, a.principal FROM cloud.keys k JOIN cloud.accounts a ON a.id = k.account
-			WHERE k.fingerprint = $1 AND k.made IS NOT NULL AND k.revoked IS NULL FOR SHARE OF k`, said.Key).Scan(&key, &account, &c.Key, &factory, &public, &c.Principal)
+		err := tx.QueryRow(ctx, `SELECT k.id, k.account, k.name, k.factory, k.work, k.public, a.principal FROM cloud.keys k JOIN cloud.accounts a ON a.id = k.account
+			WHERE k.fingerprint = $1 AND k.made IS NOT NULL AND k.revoked IS NULL FOR SHARE OF k`, said.Key).Scan(&key, &account, &c.Key, &factory, &c.Work, &public, &c.Principal)
 		found := !errors.Is(err, pgx.ErrNoRows)
 		if err != nil && found {
 			return err
@@ -161,7 +161,11 @@ func (s *Server) SignInWithKey(ctx context.Context, said cloud.Statement, replac
 		if good := signed(public); !good || !found {
 			return ErrKey
 		}
-		if err := credit(ctx, tx, c.Token, replaces, account, said.Host, cloud.ByKey, &key, factory); err != nil {
+		as := cloud.ByKey
+		if c.Work {
+			as = cloud.ByDevice
+		}
+		if err := credit(ctx, tx, c.Token, replaces, account, said.Host, as, &key, factory); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, "INSERT INTO cloud.key_sign_ins (key, account, machine) VALUES ($1, $2, $3)", key, account, said.Host)

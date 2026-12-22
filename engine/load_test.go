@@ -124,6 +124,7 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 		{"factory.toml", `met_by = ["done"]`, `met_by = ["code"]`, "not an end of any workflow"},
 		{"factory.toml", `default = "delivery"`, `default = "none"`, `names workflow "none"`},
 		{"factory.toml", `steps = ["code"`, `steps = ["cod"`, `names step "cod"`},
+		{"factory.toml", `steps = ["code"`, "at_once = -1\nsteps = [\"code\"", "at_once is -1, which is below 0"},
 		{"factory.toml", "start = \"auto\"\n", "", `start is "", not auto, orchestrator or person`},
 		{"factory.toml", `start = "auto"`, `start = "orchestrater"`, `start is "orchestrater", not auto, orchestrator or person`},
 		{"factory.toml", `start = "auto"`, "start = \"person\"\nby = [\"owner\"]", "only a queue with start = auto is started on demand"},

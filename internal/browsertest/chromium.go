@@ -1,0 +1,246 @@
+package browsertest
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"testing"
+	"time"
+)
+
+const patience = 30 * time.Second
+
+type Chromium struct {
+	t       testing.TB
+	out     *os.File
+	answers chan answer
+	last    int
+	session string
+}
+
+type answer struct {
+	ID     int
+	Result json.RawMessage
+	Error  *struct{ Message string }
+}
+
+func program() (string, error) {
+	if named := os.Getenv("SATELLE_TEST_BROWSER"); named != "" {
+		return exec.LookPath(named)
+	}
+	for _, name := range []string{"chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "chrome"} {
+		if path, err := exec.LookPath(name); err == nil {
+			return path, nil
+		}
+	}
+	return "", errors.New("no Chromium is on PATH")
+}
+
+func NewChromium(t testing.TB) *Chromium {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("this test needs a Chromium: %v. Install one, or set SATELLE_TEST_BROWSER to its program", err)
+		}
+	}
+	path, err := program()
+	must(err)
+	home, err := os.MkdirTemp("", "chromium")
+	must(err)
+	t.Cleanup(func() { os.RemoveAll(home) })
+	theirIn, out, err := os.Pipe()
+	must(err)
+	in, theirOut, err := os.Pipe()
+	must(err)
+	cmd := exec.Command(path, "--headless=new", "--remote-debugging-pipe", "--user-data-dir="+home, "--no-sandbox", "--no-first-run",
+		"--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--disable-extensions", "--disable-gpu",
+		"--disable-dev-shm-usage", "--hide-scrollbars", "about:blank")
+	cmd.ExtraFiles = []*os.File{theirIn, theirOut}
+	must(cmd.Start())
+	theirIn.Close()
+	theirOut.Close()
+	c := &Chromium{t: t, out: out, answers: make(chan answer, 1)}
+	go c.listen(in)
+	t.Cleanup(func() {
+		out.Write([]byte(`{"id":-1,"method":"Browser.close"}` + "\x00"))
+		stop := time.AfterFunc(5*time.Second, func() { cmd.Process.Kill() })
+		cmd.Wait()
+		stop.Stop()
+		out.Close()
+	})
+	var made struct{ TargetID, SessionID string }
+	c.call("Target.createTarget", map[string]any{"url": "about:blank"}, &made)
+	c.call("Target.attachToTarget", map[string]any{"targetId": made.TargetID, "flatten": true}, &made)
+	c.session = made.SessionID
+	return c
+}
+
+func (c *Chromium) listen(in *os.File) {
+	defer in.Close()
+	defer close(c.answers)
+	for r := bufio.NewReader(in); ; {
+		text, err := r.ReadBytes(0)
+		if err != nil {
+			return
+		}
+		var a answer
+		if json.Unmarshal(bytes.TrimSuffix(text, []byte{0}), &a) == nil && a.ID > 0 {
+			c.answers <- a
+		}
+	}
+}
+
+func (c *Chromium) try(method string, params, result any) error {
+	c.last++
+	message := map[string]any{"id": c.last, "method": method, "params": params}
+	if c.session != "" {
+		message["sessionId"] = c.session
+	}
+	data, err := json.Marshal(message)
+	if err != nil {
+		return err
+	}
+	if _, err := c.out.Write(append(data, 0)); err != nil {
+		return err
+	}
+	select {
+	case a, ok := <-c.answers:
+		switch {
+		case !ok:
+			return errors.New("the browser ended")
+		case a.ID != c.last:
+			return fmt.Errorf("the browser answered %d and not %d", a.ID, c.last)
+		case a.Error != nil:
+			return errors.New(a.Error.Message)
+		case result == nil:
+			return nil
+		}
+		return json.Unmarshal(a.Result, result)
+	case <-time.After(patience):
+		return errors.New("the browser does not answer")
+	}
+}
+
+func (c *Chromium) call(method string, params, result any) {
+	c.t.Helper()
+	if err := c.try(method, params, result); err != nil {
+		c.t.Fatalf("chromium: %s: %v", method, err)
+	}
+}
+
+func (c *Chromium) evaluate(script string, out any) error {
+	var said struct {
+		Result           struct{ Value json.RawMessage }
+		ExceptionDetails *struct {
+			Text      string
+			Exception struct{ Description string }
+		}
+	}
+	if err := c.try("Runtime.evaluate", map[string]any{"expression": script, "returnByValue": true, "awaitPromise": true}, &said); err != nil {
+		return err
+	}
+	if e := said.ExceptionDetails; e != nil {
+		return errors.New(cmp.Or(e.Exception.Description, e.Text))
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(said.Result.Value, out)
+}
+
+func (c *Chromium) Run(script string, out any) {
+	c.t.Helper()
+	if err := c.evaluate(script, out); err != nil {
+		c.t.Fatalf("chromium: %s: %v", script, err)
+	}
+}
+
+func (c *Chromium) Wait(script string) {
+	c.t.Helper()
+	for end := time.Now().Add(patience); ; time.Sleep(20 * time.Millisecond) {
+		ready := false
+		err := c.evaluate("document.readyState === 'complete' && Boolean("+script+")", &ready)
+		if ready {
+			return
+		}
+		if time.Now().After(end) {
+			at := ""
+			c.evaluate("document.URL", &at)
+			c.t.Fatalf("chromium: at %s it is never so that %s: %v", at, script, err)
+		}
+	}
+}
+
+func (c *Chromium) Open(url string) {
+	c.t.Helper()
+	var opened struct{ ErrorText string }
+	c.call("Page.navigate", map[string]any{"url": url}, &opened)
+	if opened.ErrorText != "" {
+		c.t.Fatalf("chromium: %s: %s", url, opened.ErrorText)
+	}
+	c.Wait("document.URL !== 'about:blank'")
+}
+
+func (c *Chromium) Look(width, height int, scheme, motion string) {
+	c.t.Helper()
+	c.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": height, "deviceScaleFactor": 1, "mobile": false}, nil)
+	c.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{
+		{"name": "prefers-color-scheme", "value": scheme}, {"name": "prefers-reduced-motion", "value": motion}}}, nil)
+}
+
+func (c *Chromium) middle(selector string) (at struct{ X, Y float64 }) {
+	c.t.Helper()
+	name, err := json.Marshal(selector)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	c.Run(fmt.Sprintf(`(() => { const e = document.querySelector(%s); e.scrollIntoView({block: 'center', behavior: 'instant'});
+		const r = e.getClientRects()[0]; return {X: r.x + r.width / 2, Y: r.y + r.height / 2}; })()`, name), &at)
+	return at
+}
+
+func (c *Chromium) Click(selector string) {
+	c.t.Helper()
+	at := c.middle(selector)
+	for _, kind := range []string{"mousePressed", "mouseReleased"} {
+		c.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": at.X, "y": at.Y, "button": "left", "clickCount": 1}, nil)
+	}
+}
+
+func (c *Chromium) Hover(selector string) {
+	c.t.Helper()
+	at := c.middle(selector)
+	c.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": at.X, "y": at.Y}, nil)
+}
+
+func (c *Chromium) Press(key string) {
+	c.t.Helper()
+	press := map[string]any{"type": "keyDown", "key": key, "code": key}
+	switch key {
+	case "Enter":
+		press["windowsVirtualKeyCode"], press["text"] = 13, "\r"
+	case "Tab":
+		press["windowsVirtualKeyCode"] = 9
+	default:
+		c.t.Fatalf("chromium: this browser does not press %q", key)
+	}
+	c.call("Input.dispatchKeyEvent", press, nil)
+	delete(press, "text")
+	press["type"] = "keyUp"
+	c.call("Input.dispatchKeyEvent", press, nil)
+}
+
+func (c *Chromium) Shoot(path string) {
+	c.t.Helper()
+	var shot struct{ Data []byte }
+	c.call("Page.captureScreenshot", map[string]any{"format": "png"}, &shot)
+	if err := os.WriteFile(path, shot.Data, 0o644); err != nil {
+		c.t.Fatal(err)
+	}
+}

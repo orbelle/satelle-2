@@ -20,6 +20,13 @@ type Versions []Version
 
 var firstRights = []string{"credentials.account SELECT", "credentials.hash SELECT", "events INSERT", "events SELECT", "factories INSERT", "factories SELECT", "version SELECT"}
 
+var primeRights = append([]string{"credentials.factory SELECT", "credentials.id SELECT", "credentials.machine SELECT", "credentials.signed SELECT",
+	"hosts INSERT", "hosts SELECT", "hosts UPDATE", "primes INSERT", "primes SELECT", "primes UPDATE"}, firstRights...)
+
+var leaseRights = append([]string{"leases DELETE", "leases INSERT", "leases SELECT", "leases UPDATE"}, primeRights...)
+
+var actRights = append([]string{"acts SELECT", "acts.event UPDATE", "acts.handed UPDATE"}, leaseRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -89,8 +96,7 @@ CREATE TABLE cloud.challenges (
 	expires timestamptz NOT NULL
 );
 ALTER TABLE cloud.credentials ADD COLUMN key bigint REFERENCES cloud.keys, ADD COLUMN factory text NOT NULL DEFAULT '';
-`}, {Lowest: 2, Rights: append([]string{"credentials.factory SELECT", "credentials.id SELECT", "credentials.machine SELECT", "credentials.signed SELECT",
-	"hosts INSERT", "hosts SELECT", "hosts UPDATE", "primes INSERT", "primes SELECT", "primes UPDATE"}, firstRights...), Tables: `
+`}, {Lowest: 2, Rights: primeRights, Tables: `
 ALTER TABLE cloud.devices ADD COLUMN signed text NOT NULL DEFAULT 'person';
 ALTER TABLE cloud.credentials
 	ADD COLUMN id bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
@@ -136,9 +142,7 @@ BEGIN
 	RETURN NEW;
 END $$;
 CREATE TRIGGER only_prime BEFORE INSERT ON cloud.events FOR EACH ROW EXECUTE FUNCTION cloud.only_prime();
-`}, {Lowest: 2, Rights: append([]string{"credentials.factory SELECT", "credentials.id SELECT", "credentials.machine SELECT", "credentials.signed SELECT",
-	"hosts INSERT", "hosts SELECT", "hosts UPDATE", "leases DELETE", "leases INSERT", "leases SELECT", "leases UPDATE",
-	"primes INSERT", "primes SELECT", "primes UPDATE"}, firstRights...), Tables: `
+`}, {Lowest: 2, Rights: leaseRights, Tables: `
 ALTER TABLE cloud.hosts ADD COLUMN offer jsonb NOT NULL DEFAULT 'null';
 CREATE TABLE cloud.leases (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -151,6 +155,26 @@ CREATE TABLE cloud.leases (
 	UNIQUE (factory, event, turn)
 );
 CREATE INDEX ON cloud.leases (host);
+`}, {Lowest: 2, Rights: actRights, Tables: `
+CREATE TABLE cloud.acts (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	id text NOT NULL,
+	account bigint NOT NULL REFERENCES cloud.accounts,
+	principal text NOT NULL,
+	subject text NOT NULL,
+	made timestamptz NOT NULL DEFAULT clock_timestamp(),
+	act jsonb NOT NULL,
+	handed boolean NOT NULL DEFAULT false,
+	back timestamptz,
+	event bigint,
+	PRIMARY KEY (factory, id)
+);
+CREATE INDEX ON cloud.acts (factory) WHERE event IS NULL;
+CREATE INDEX ON cloud.acts (factory, subject, made);
+`}, {Lowest: 2, Rights: actRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN version text NOT NULL DEFAULT '', ADD COLUMN agents jsonb NOT NULL DEFAULT 'null';
+`}, {Lowest: 2, Rights: actRights, Tables: `
+ALTER TABLE cloud.keys ADD COLUMN work boolean NOT NULL DEFAULT false;
 `}}
 
 type plain string

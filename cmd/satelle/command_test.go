@@ -93,11 +93,12 @@ func TestTheProgramCarriesNoWorkflowSkillOrExample(t *testing.T) {
 func TestDoctorNamesEachFaultWithItsRepairAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	w.install()
 	before := w.snapshot()
 	var found []host.Finding
 	w.json(&found, "doctor")
 	for _, name := range []string{"git", "ledger", "applied", "satelle.toml", "agents.toml", "workflows", "repository child", "repository factory",
-		"agent coder in child", "agent planner in factory", "agent reviewer in child", "agent writer in factory"} {
+		"service", "agent coder in child", "agent planner in factory", "agent reviewer in child", "agent writer in factory"} {
 		if !slices.ContainsFunc(found, func(f host.Finding) bool { return f.What == name && f.Works }) {
 			t.Errorf("doctor does not say that %s works: %+v", name, found)
 		}
@@ -129,6 +130,11 @@ func TestDoctorFindsFaults(t *testing.T) {
 	w.ok("apply")
 	w.write(filepath.Join(w.stage, "bin/claude"), "#!/bin/sh\necho 'please sign in' >&2\nexit 1\n")
 	w.must(os.Chmod(filepath.Join(w.stage, "bin/claude"), 0o755))
+	for _, name := range []string{"systemctl", "loginctl", "launchctl", "defaults"} {
+		real, err := filepath.Abs("testdata/bin/" + name)
+		w.must(err)
+		w.must(os.Symlink(real, filepath.Join(w.stage, "bin", name)))
+	}
 	w.env = append(w.env, "PATH="+filepath.Join(w.stage, "bin")+":/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null")
 	w.git(w.child, "branch", "other")
 	out, _ = w.run("doctor")
@@ -142,8 +148,8 @@ func TestDoctorFindsFaults(t *testing.T) {
 	w.git(w.factory, "-c", "user.name=x", "-c", "user.email=x@example.com", "commit", "--quiet", "-am", "Mend one")
 	w.ok("apply")
 	out, _ = w.run("doctor")
-	for _, text := range []string{"fault  agent coder in child: cannot: claude ended with exit status 1: please sign in\n       fix: claude auth login",
-		"fault  agent reviewer in child: grok is not on PATH\n       fix: curl -fsSL https://x.ai/cli/install.sh | bash"} {
+	for _, text := range []string{"fault  agent coder in child: failing: cannot: claude ended with exit status 1: please sign in\n       fix: claude auth login",
+		"fault  agent reviewer in child: failing: grok is not on PATH\n       fix: curl -fsSL https://x.ai/cli/install.sh | bash"} {
 		if !strings.Contains(out, text) {
 			t.Errorf("doctor does not say %q:\n%s", text, out)
 		}
@@ -158,6 +164,7 @@ func TestDoctorFindsFaults(t *testing.T) {
 func TestEveryListIsAlsoJSONAndUnknownCommandsAreRefused(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	w.install()
 	id := w.story("Part one", part("one", "2", "2"))
 	for _, args := range [][]string{{"story", "ls"}, {"story", "show", id}, {"status"}, {"log"}, {"log", id}, {"doctor"}} {
 		cmd := w.command(append(args, "--json")...)
@@ -257,5 +264,15 @@ func TestAC4AnAgentThatDoesAStepNeitherSignsTheMachineInNorOut(t *testing.T) {
 	w.env = append(w.env, "SATELLE_ITEM=sto_1", "SATELLE_SESSION=s")
 	for _, args := range [][]string{{"login", "https://server.example"}, {"logout"}, {"join"}} {
 		w.refused(args[0]+" is refused: this is an agent's session", args...)
+	}
+}
+
+func TestAC5TheProgramSaysWhichHandoversItTakes(t *testing.T) {
+	t.Parallel()
+	for args, want := range map[string]string{"version --takes": "1\n", "version": "satelle dev dev\n"} {
+		out, err := exec.Command(program, strings.Fields(args)...).Output()
+		if err != nil || string(out) != want {
+			t.Errorf("%s says %q, %v", args, out, err)
+		}
 	}
 }
