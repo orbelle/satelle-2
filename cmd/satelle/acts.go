@@ -11,6 +11,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func (c call) who(f *host.Factory, act string) (host.Caller, error) {
@@ -25,6 +26,11 @@ func (c call) change(f *host.Factory, act string) (host.Caller, error) {
 	by, err := c.who(f, act)
 	if err != nil {
 		return by, err
+	}
+	if by.Kind == ledger.KindPerson {
+		if err := f.PersonMayAct(act); err != nil {
+			return by, err
+		}
 	}
 	return by, f.MayChange(c.ctx, act)
 }
@@ -230,7 +236,11 @@ func (c call) login(here string) error {
 	if err != nil {
 		return err
 	}
-	c.say("signed in to %s as %s%s", s.Server, s.Principal, with(s.Key))
+	only := ""
+	if s.Work {
+		only = ", for work only"
+	}
+	c.say("signed in to %s as %s%s%s", s.Server, s.Principal, with(s.Key), only)
 	return nil
 }
 

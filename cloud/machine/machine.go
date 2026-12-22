@@ -46,6 +46,8 @@ func New(s *service.Service, held *store.Hub) http.Handler {
 				return cloud.Refuse(http.StatusConflict, "%s", other)
 			case errors.Is(err, store.ErrNotPrime):
 				return cloud.Refuse(http.StatusPreconditionFailed, "%v", err)
+			case errors.Is(err, store.ErrPerson):
+				return cloud.Refuse(http.StatusForbidden, "%v", err)
 			case err != nil:
 				return err
 			}

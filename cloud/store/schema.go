@@ -173,6 +173,8 @@ CREATE INDEX ON cloud.acts (factory) WHERE event IS NULL;
 CREATE INDEX ON cloud.acts (factory, subject, made);
 `}, {Lowest: 2, Rights: actRights, Tables: `
 ALTER TABLE cloud.hosts ADD COLUMN version text NOT NULL DEFAULT '', ADD COLUMN agents jsonb NOT NULL DEFAULT 'null';
+`}, {Lowest: 2, Rights: actRights, Tables: `
+ALTER TABLE cloud.keys ADD COLUMN work boolean NOT NULL DEFAULT false;
 `}}
 
 type plain string
