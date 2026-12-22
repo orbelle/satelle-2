@@ -156,3 +156,26 @@ func TestStatusReadsTheLoadThatServeLeft(t *testing.T) {
 		t.Errorf("serve is stopped, and status shows %+v", m)
 	}
 }
+
+func TestAC4StatusDropsTheReasonOfAnEarlierStep(t *testing.T) {
+	t.Parallel()
+	w := newStepped(t, manySteps)
+	w.story("sto_1", "child")
+	w.recorded("sto_1")
+	held, err := w.lock()
+	must(t, err)
+	defer held.Close()
+	says := func(want string) {
+		t.Helper()
+		s, err := w.Status(t.Context())
+		must(t, err)
+		if len(s.Waits) != 1 || s.Waits[0].What != want {
+			t.Errorf("status says %+v and not %q", s.Waits, want)
+		}
+	}
+	w.begin("sto_1", worker)
+	must(t, w.Book.Lapse("sto_1", worker, "the remote does not answer", satelle))
+	says("the remote does not answer")
+	must(t, w.Book.Move("sto_1", "plan", "", "go on", ann))
+	says("the step names it")
+}

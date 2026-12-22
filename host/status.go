@@ -3,6 +3,7 @@ package host
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -162,6 +163,11 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			full = a.Works() && slices.Contains(said.Places, a.Item)
 		default:
 			room, full = f.obstacle(ctx, a)
+			if room == "" && serving && a.Works() && a.Gate == "" {
+				if room, err = f.lapsed(a.Item); err != nil {
+					return Status{}, err
+				}
+			}
 		}
 		if full {
 			s.place(Line{Item: a.Item, Step: a.Step, What: room})
@@ -206,6 +212,25 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 		a.Agent = who.Agent
 	}
 	return f.room(ctx, a)
+}
+
+func (f *Factory) lapsed(id string) (why string, err error) {
+	events, err := f.Log(id)
+	for _, e := range events {
+		switch e.Operation {
+		case engine.OpStarted, engine.OpFinished, engine.OpMoved, engine.OpAdopted, engine.OpReworded:
+			why = ""
+		case engine.OpLapsed:
+			var a engine.Action
+			if err := json.Unmarshal([]byte(e.Evidence), &a); err != nil {
+				return "", err
+			}
+			if a.Gate == "" {
+				why = a.Reason
+			}
+		}
+	}
+	return why, err
 }
 
 func (s *Status) open(it *engine.Item, open engine.Attempt) {

@@ -66,12 +66,24 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	if a.Revision.ID == "" && h.at() == nil {
 		a.Revision, err = c.f.Revision(ctx, a.Item)
 	}
+	if err == nil && a.Gate == "" && h.at() == nil {
+		if a, err = c.f.newest(ctx, a); err != nil {
+			why := veil(err.Error())
+			if !h.goes(after) {
+				why = errHanded.Error()
+			}
+			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
+		}
+	}
 	var r engine.Report
 	if err == nil {
 		r, err = c.do(ctx, a)
 	}
 	if !h.goes(after) {
 		return engine.Report{Verdict: engine.Cannot, Reason: errHanded.Error()}
+	}
+	if err == nil && a.Gate == "" {
+		err = c.f.caughtUp(ctx, a)
 	}
 	if err != nil {
 		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Barred: r.Barred}
@@ -177,7 +189,12 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 		"SATELLE_CARRIED_REVISIONS=" + strings.Join(carried, " "),
 	}
 	if s.hasCommits() {
-		s.env = append(s.env, "SATELLE_REPOSITORY="+s.repository.Path, "SATELLE_BASE="+s.repository.Branch, "SATELLE_BRANCH="+s.branch())
+		base := s.base()
+		if a.Gate == "" {
+			base = s.onto(ctx)
+		}
+		s.env = append(s.env, "SATELLE_REPOSITORY="+s.repository.Path, "SATELLE_BASE="+s.repository.Branch,
+			"SATELLE_BASE_COMMIT="+s.commit(ctx, base), "SATELLE_BRANCH="+s.branch())
 	}
 	return s, nil
 }

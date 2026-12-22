@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -389,5 +390,315 @@ func TestAC3CommitsThatAResetLeavesAreKeptUntilTheItemEnds(t *testing.T) {
 	w.tidy(t.Context(), func(s string) { t.Error(s) })
 	if got := git(t, w.child, "for-each-ref", "refs/satelle/left/"); got != "" || exists(p.dir) || exists(p.known()) {
 		t.Errorf("this stays of an item that ended: %q", got)
+	}
+}
+
+const manySteps = `name = "small"
+start = "first"
+[steps.first]
+command = "small"
+pass = "plan"
+[steps.plan]
+command = "small"
+gates = ["review"]
+pass = "code"
+fail = "triage"
+[steps.triage]
+gates = ["review"]
+pass = "code"
+[steps.code]
+command = "small"
+pass = "last"
+fail = "plan"
+[steps.last]
+end = true
+[[route]]
+from = ["*"]
+to = "first"
+[[route]]
+from = ["*"]
+to = "plan"
+[[route]]
+from = ["*"]
+to = "triage"
+`
+
+const stoppable = "[steps.blocked]\npark = true\n[[route]]\nfrom = [\"*\"]\nto = \"blocked\"\n[[route]]\nfrom = [\"blocked\"]\nto = \"@prior\"\n"
+
+func newStepped(t *testing.T, flow string, more ...string) *trial {
+	t.Helper()
+	w := newSmall(t)
+	files := map[string]string{"workflows/small.toml": flow, "workflows/rules.toml": strings.Replace(seen, "gates.seen]\ncommand = \"look\"", "gates.review]\ncommand = \"small\"", 1)}
+	for i := 0; i < len(more); i += 2 {
+		files[more[i]] = more[i+1]
+	}
+	w.put(files)
+	return w
+}
+
+func (w *trial) startsAt(what, id, commit string, given engine.Action) {
+	w.t.Helper()
+	r := w.revision(id)
+	if given.Revision.ID != commit || r.ID != commit || r.Base != commit || len(r.Paths) != 0 {
+		w.t.Errorf("%s: %s works from %s, and is at %s with base %s, and not at %s", what, given.Step, given.Revision.ID, r.ID, r.Base, commit)
+	}
+}
+
+func TestAC1AStoryLeavesItsFirstStepFromTheNewestCommitAtTheRemote(t *testing.T) {
+	t.Parallel()
+	for what, first := range map[string]string{
+		"a gate":    "gates = [\"review\"]",
+		"a command": "command = \"small\"",
+		"a person":  "person = \"owner\"",
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			w := newStepped(t, strings.Replace(manySteps, "command = \"small\"", first, 1))
+			bare := w.remote("origin", "main")
+			w.story("sto_1", "child")
+			if given := w.does("sto_1", verdictOf(engine.Passed)); given.Step != "first" {
+				t.Fatalf("%+v", given)
+			}
+			tip := lands(t, bare, "main", "landed")
+			given := w.does("sto_1", verdictOf(engine.Passed))
+			if given.Step != "plan" {
+				t.Fatalf("%+v", given)
+			}
+			w.startsAt(what, "sto_1", tip, given)
+		})
+	}
+	t.Run("a checkout with a commit of its own", func(t *testing.T) {
+		t.Parallel()
+		w := newStepped(t, manySteps)
+		w.remote("origin", "main")
+		tip := git(t, w.child, "rev-parse", "HEAD")
+		git(t, w.child, "commit", "--quiet", "--allow-empty", "-m", "Not pushed")
+		w.role.know([]cloud.Host{{ID: 1, This: true}, {ID: 2}})
+		w.story("sto_1", "child")
+		if r := w.recorded("sto_1"); r.ID == tip {
+			t.Fatal("the checkout has no commit of its own")
+		}
+		w.startsAt("another commit in the checkout", "sto_1", tip, w.does("sto_1", verdictOf(engine.Passed)))
+	})
+}
+
+func TestAC1AStoryGoesToTheNewestCommitUntilWorkRestsOnIt(t *testing.T) {
+	t.Parallel()
+	passed, failed := verdictOf(engine.Passed), verdictOf(engine.Failed)
+	move := func(w *trial, to string) {
+		t.Helper()
+		must(t, w.Book.Move("sto_1", to, "", "it is asked for", ann))
+	}
+	planned := func(w *trial) { w.does("sto_1", passed); w.does("sto_1", passed); w.does("sto_1", passed) }
+	for what, c := range map[string]struct {
+		do    func(w *trial)
+		step  string
+		moves bool
+	}{
+		"a plan that failed":               {func(w *trial) { w.does("sto_1", passed); w.does("sto_1", failed); w.does("sto_1", passed) }, "code", true},
+		"a story that code sent to plan":   {func(w *trial) { planned(w); w.does("sto_1", failed) }, "plan", true},
+		"a story sent to its first step":   {func(w *trial) { planned(w); w.recorded("sto_1"); w.begin("sto_1", worker); move(w, "first") }, "first", true},
+		"a plan that was accepted":         {planned, "code", false},
+		"a story that was stopped at code": {func(w *trial) { planned(w); w.begin("sto_1", worker); move(w, "blocked"); move(w, engine.Prior) }, "code", false},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			w := newStepped(t, manySteps+stoppable)
+			bare := w.remote("origin", "main")
+			w.story("sto_1", "child")
+			c.do(w)
+			old, tip := git(t, w.child, "rev-parse", "HEAD"), lands(t, bare, "main", "landed")
+			given := w.does("sto_1", passed)
+			if given.Step != c.step {
+				t.Fatalf("it is at %s", given.Step)
+			}
+			if !c.moves {
+				tip = old
+			}
+			w.startsAt(what, "sto_1", tip, given)
+		})
+	}
+	t.Run("a task that was tested", func(t *testing.T) {
+		t.Parallel()
+		w := newStepped(t, placesFlow, "workflows/rules.toml", "", "workflows/train.toml", "name = \"train\"\nstart = \"merge\"\n[steps.merge]\ncommand = \"small\"\npass = \"publish\"\n"+
+			"[steps.publish]\ncommand = \"small\"\npass = \"out\"\nfail = \"publish\"\n[steps.out]\nend = true\ncarried = \"pass\"\n")
+		bare := w.remote("origin", "main")
+		w.story("sto_1", "child")
+		w.does("sto_1", passed)
+		w.does("sto_1", passed)
+		w.carry("sto_1", engine.KindMove)
+		w.carry("tsk_1", engine.KindTask)
+		tested := lands(t, bare, "main", "one")
+		w.startsAt("the first step of a task", "tsk_1", tested, w.does("tsk_1", passed))
+		lands(t, bare, "main", "two")
+		for range 2 {
+			given := w.does("tsk_1", failed)
+			if given.Step != "publish" {
+				t.Fatalf("%+v", given)
+			}
+			w.startsAt("a task that was tested", "tsk_1", tested, given)
+		}
+	})
+}
+
+func TestAC1OnlyAnAcceptedPassHoldsAStory(t *testing.T) {
+	t.Parallel()
+	passed, failed := verdictOf(engine.Passed), verdictOf(engine.Failed)
+	for what, leave := range map[string]func(w *trial){
+		"the gate of the plan failed": func(w *trial) { w.does("sto_1", failed) },
+		"a person moved it":           func(w *trial) { must(t, w.Book.Move("sto_1", "triage", "", "look", ann)) },
+		"it was adopted": func(w *trial) {
+			w.put(map[string]string{"workflows/small.toml": strings.NewReplacer("steps.plan]", "steps.design]", "\"plan\"", "\"design\"").Replace(manySteps)})
+			must(t, w.Book.Adopt("sto_1", "triage", "the step is gone", ann))
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			w := newStepped(t, manySteps)
+			bare := w.remote("origin", "main")
+			w.story("sto_1", "child")
+			w.does("sto_1", passed)
+			if given := w.does("sto_1", passed); given.Step != "plan" {
+				t.Fatalf("%+v", given)
+			}
+			leave(w)
+			if given := w.does("sto_1", passed); given.Step != "triage" || given.Gate == "" {
+				t.Fatalf("%+v", given)
+			}
+			tip := lands(t, bare, "main", "landed")
+			given := w.does("sto_1", passed)
+			if given.Step != "code" {
+				t.Fatalf("%+v", given)
+			}
+			w.startsAt(what, "sto_1", tip, given)
+		})
+	}
+}
+
+func TestAC1AStepThatTakesTheBranchInGetsTheNewestCommit(t *testing.T) {
+	t.Parallel()
+	for _, how := range []string{"merge", "reset"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			w := newStepped(t, manySteps)
+			bare := w.remote("origin", "main")
+			p := w.story("sto_1", "child")
+			w.does("sto_1", func(context.Context, engine.Action) (engine.Report, error) {
+				w.commit(p, "own")
+				return engine.Report{Verdict: engine.Passed}, nil
+			})
+			tip := lands(t, bare, "main", "landed")
+			w.does("sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
+				newest := w.env(ctx, a, "SATELLE_BASE_COMMIT")
+				if how == "merge" {
+					git(t, p.dir, "merge", "--quiet", "--no-edit", newest)
+				} else {
+					git(t, p.dir, "reset", "--quiet", "--hard", newest)
+				}
+				return engine.Report{Verdict: engine.Passed}, nil
+			})
+			it, err := w.item("sto_1")
+			must(t, err)
+			want := map[string][]string{"merge": {"own"}, "reset": nil}[how]
+			if r := it.Revision; r.Base != tip || !slices.Equal(r.Paths, want) || how == "reset" && r.ID != tip {
+				t.Fatalf("after a %s to %s it is %+v", how, tip, r)
+			}
+		})
+	}
+}
+
+func TestAC2TheBranchIsTheOneThatTheFactoryNames(t *testing.T) {
+	t.Parallel()
+	w := newStepped(t, manySteps)
+	w.edit(configFile, "branch = \"main\"", "branch = \"trunk\"")
+	git(t, w.child, "branch", "trunk")
+	w.put(nil)
+	bare := w.remote("upstream", "trunk")
+	lands(t, bare, "main", "another")
+	tip := lands(t, bare, "trunk", "landed")
+	w.story("sto_1", "child")
+	w.startsAt("trunk", "sto_1", tip, w.does("sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
+		if name, commit := w.env(ctx, a, "SATELLE_BASE"), w.env(ctx, a, "SATELLE_BASE_COMMIT"); name != "trunk" || commit != tip {
+			t.Errorf("a script is given %s at %s", name, commit)
+		}
+		return engine.Report{Verdict: engine.Passed}, nil
+	}))
+}
+
+func TestAC3TheCheckoutOfTheOwnerStaysAsItIs(t *testing.T) {
+	t.Parallel()
+	w := newStepped(t, manySteps)
+	bare := w.remote("origin", "main")
+	git(t, w.child, "fetch", "--quiet", "origin")
+	git(t, w.child, "branch", "mine")
+	write(t, filepath.Join(w.child, "check.sh"), "changed\n")
+	write(t, filepath.Join(w.child, "untracked"), "x\n")
+	look := func() string {
+		refs := git(t, w.child, "for-each-ref", "--exclude=refs/satelle", "--exclude=refs/heads/satelle")
+		return strings.Join([]string{git(t, w.child, "symbolic-ref", "HEAD"), git(t, w.child, "rev-parse", "HEAD"), refs, git(t, w.child, "status", "--porcelain"),
+			read(t, w.child, "check.sh"), read(t, w.child, "untracked"), read(t, w.child, ".git/FETCH_HEAD")}, "\n")
+	}
+	before := look()
+	tip := lands(t, bare, "main", "landed")
+	w.story("sto_1", "child")
+	w.startsAt("a checkout that is behind", "sto_1", tip, w.does("sto_1", verdictOf(engine.Passed)))
+	if after := look(); after != before || !strings.Contains(before, "refs/remotes/origin/main") {
+		t.Errorf("the checkout was\n%s\nand is\n%s", before, after)
+	}
+}
+
+func TestAC4ARepositoryWithoutARemoteUsesItsOwnBranch(t *testing.T) {
+	t.Parallel()
+	w := newStepped(t, manySteps)
+	w.story("sto_1", "child")
+	w.startsAt("no remote", "sto_1", git(t, w.child, "rev-parse", "main"), w.does("sto_1", verdictOf(engine.Passed)))
+}
+
+func TestAC6AScriptThatResetsToTheOldBranchHasNoChange(t *testing.T) {
+	t.Parallel()
+	for what, hosts := range map[string][]cloud.Host{"one machine": nil, "two machines": {{ID: 1, This: true}, {ID: 2}}} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			w := newStepped(t, manySteps)
+			bare := w.remote("origin", "main")
+			w.role.know(hosts)
+			p := w.story("sto_1", "child")
+			tip, old := lands(t, bare, "main", "landed"), git(t, w.child, "rev-parse", "main")
+			w.startsAt(what, "sto_1", tip, w.does("sto_1", verdictOf(engine.Passed)))
+			w.does("sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
+				git(t, p.dir, "reset", "--quiet", "--hard", w.env(ctx, a, "SATELLE_BASE"))
+				return engine.Report{Verdict: engine.Passed}, nil
+			})
+			it, err := w.item("sto_1")
+			must(t, err)
+			if r := it.Revision; r.ID != old || r.Base != old || len(r.Paths) != 0 {
+				t.Fatalf("after a reset to %s it is %+v", old, r)
+			}
+		})
+	}
+}
+
+func TestTheMoveLeavesWorkThatWasStarted(t *testing.T) {
+	t.Parallel()
+	for what, start := range map[string]func(w *trial, p place) string{
+		"a commit of its own": func(w *trial, p place) string { return w.commit(p, "own") },
+		"a session that was stopped": func(w *trial, p place) string {
+			head := w.revision("sto_1").ID
+			must(t, p.begin(t.Context(), p.start(1), head))
+			write(t, filepath.Join(p.dir, "half"), "x\n")
+			return head
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			w := newStepped(t, manySteps)
+			bare := w.remote("origin", "main")
+			p := w.story("sto_1", "child")
+			want := start(w, p)
+			lands(t, bare, "main", "landed")
+			if given := w.does("sto_1", verdictOf(engine.Passed)); given.Revision.ID != want || git(t, p.dir, "rev-parse", "HEAD") != want || !exists(filepath.Join(p.dir, "half")) && what != "a commit of its own" {
+				t.Fatalf("it goes on from %s and not from %s", given.Revision.ID, want)
+			}
+		})
 	}
 }

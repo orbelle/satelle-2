@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -122,4 +123,39 @@ func TestAnAuthorWhoseFamilyCannotBeReadIsAnError(t *testing.T) {
 	write(t, w.runtime("commits", git(t, w.Root, "rev-parse", "HEAD"), agentsFile), "broken")
 	_, err = w.author(t.Context(), a)
 	holds(t, err, agentsFile)
+}
+
+func TestAC5EveryScriptAndAgentGetsTheNameAndTheCommit(t *testing.T) {
+	t.Parallel()
+	out := t.TempDir()
+	w := newStepped(t, strings.Replace(manySteps, "command = \"small\"", "command = \"tell\"\ngates = [\"review\"]", 1),
+		"scripts/tell", "#!/bin/sh\necho $SATELLE_BASE $SATELLE_BASE_COMMIT > "+out+"/step\necho x > own\ngit add own\ngit commit --quiet -m own\n",
+		"scripts/small", "#!/bin/sh\n{ echo $SATELLE_BASE $SATELLE_BASE_COMMIT; git diff --name-only $SATELLE_BASE_COMMIT...HEAD; } > "+out+"/gate\n")
+	given := func(when, file, want string) {
+		t.Helper()
+		if got := read(t, out, file); got != want {
+			t.Errorf("%s: %q is given and not %q", when, got, want)
+		}
+	}
+	local := git(t, w.child, "rev-parse", "main")
+	w.story("sto_1", "child")
+	w.does("sto_1", w.command)
+	given("a step without a remote", "step", "main "+local+"\n")
+	w.does("sto_1", w.command)
+	given("a gate without a remote", "gate", "main "+local+"\nown\n")
+
+	bare := w.remote("origin", "main")
+	one := lands(t, bare, "main", "one")
+	w.story("sto_2", "child")
+	w.does("sto_2", w.command)
+	given("a step", "step", "main "+one+"\n")
+	two := lands(t, bare, "main", "two")
+	w.does("sto_2", w.command)
+	given("a gate", "gate", "main "+one+"\nown\n")
+	w.runner(func(ctx context.Context, a engine.Action) (engine.Report, error) {
+		if name, commit := w.env(ctx, a, "SATELLE_BASE"), w.env(ctx, a, "SATELLE_BASE_COMMIT"); name != "main" || commit != two {
+			t.Errorf("an agent is given %s at %s and not %s", name, commit, two)
+		}
+		return engine.Report{Verdict: engine.Passed}, nil
+	}).Run(t.Context(), engine.Action{Item: "sto_2", Kind: engine.KindAgent, Visit: 2, Source: git(t, w.Root, "rev-parse", "HEAD")})
 }

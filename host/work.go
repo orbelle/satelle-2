@@ -234,7 +234,7 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 		list, err := p.git(ctx, "ls-tree", "-r", "-z", "--name-only", files)
 		return engine.Revision{ID: files, Paths: names(list)}, err
 	}
-	out, err := p.git(ctx, "rev-parse", "HEAD", "refs/heads/"+p.repository.Branch, p.base())
+	out, err := p.git(ctx, "rev-parse", "HEAD", p.onto(ctx), p.base())
 	if err != nil {
 		return engine.Revision{}, err
 	}
@@ -244,11 +244,15 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 		return last.(look).revision, nil
 	}
 	shared, err := p.line(ctx, "merge-base", head, tip)
-	if err == nil && shared != head && shared != base && !(f.role.many() && p.within(ctx, shared, base)) {
-		if _, err := p.git(ctx, "update-ref", p.base(), shared); err != nil {
-			return engine.Revision{}, err
+	if err == nil && shared != base {
+		astray := !p.within(ctx, base, head)
+		ahead := shared != head && !(f.role.many() && p.within(ctx, shared, base))
+		if astray || ahead {
+			if _, err := p.git(ctx, "update-ref", p.base(), shared); err != nil {
+				return engine.Revision{}, err
+			}
+			base = shared
 		}
-		base = shared
 	}
 	r := engine.Revision{ID: head, Base: base}
 	if r.Change, err = p.change(ctx, base, head); err != nil {

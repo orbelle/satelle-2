@@ -315,6 +315,9 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	} else {
 		r = f.runners[a.Kind].Run(ctx, a)
 	}
+	if r.Lost != "" {
+		return parcel{Lost: r.Lost, Unfit: true}
+	}
 	now, err := f.Revision(ctx, a.Item)
 	if err != nil {
 		return stays(err)
@@ -383,6 +386,12 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 	host, away := f.away(who)
 	if !away && !f.share.carries(a.Event()) {
 		r := s.local.Run(ctx, a)
+		if r.Lost != "" {
+			if ctx.Err() == nil {
+				f.gaveBack.Store(refusal{a.Item, a.Step, who}, back{time.Now().Add(unwelcome), r.Lost})
+			}
+			return r
+		}
 		if f.role.many() && ctx.Err() == nil {
 			f.publishUnlessItEnds(ctx, a.Item)
 		}
@@ -515,6 +524,9 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 	check := a.Kind == engine.KindCheck
 	if !f.role.many() {
 		if !check {
+			if why := f.passedOver(a, f.me()); why != "" {
+				return "", why, nil
+			}
 			why, crowded := f.room(ctx, a)
 			if crowded {
 				full = []string{f.me()}
@@ -603,10 +615,8 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 			return "it has not said that it has " + need, false
 		}
 	}
-	for _, of := range []refusal{{a.Item, a.Step, h.Worker()}, {worker: h.Worker()}} {
-		if b, ok := f.gaveBack.Load(of); ok && time.Now().Before(b.(back).until) {
-			return "it is passed over for now: " + b.(back).why, false
-		}
+	if why := f.passedOver(a, h.Worker()); why != "" {
+		return "it is passed over for now: " + why, false
 	}
 	if !h.This {
 		if why := f.unsent(a, target); why != "" {
@@ -624,6 +634,15 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		return o.Full, true
 	}
 	return why, full
+}
+
+func (f *Factory) passedOver(a engine.Action, who string) string {
+	for _, of := range []refusal{{a.Item, a.Step, who}, {worker: who}} {
+		if b, ok := f.gaveBack.Load(of); ok && time.Now().Before(b.(back).until) {
+			return b.(back).why
+		}
+	}
+	return ""
 }
 
 func (f *Factory) unsent(a engine.Action, target string) string {

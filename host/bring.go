@@ -89,6 +89,144 @@ func (p place) at() string { return "refs/satelle/at/" + p.id }
 
 func (p place) left(commit string) string { return "refs/satelle/left/" + p.id + "/" + commit }
 
+func (p place) tip() string { return "refs/satelle/tip/" + p.id }
+
+func (p place) onto(ctx context.Context) string {
+	if p.ref(ctx, p.tip()) != "" {
+		return p.tip()
+	}
+	return "refs/heads/" + p.repository.Branch
+}
+
+func (f *Factory) newest(ctx context.Context, a engine.Action) (engine.Action, error) {
+	p, err := f.made(ctx, a.Item)
+	if err != nil || !p.hasCommits() {
+		return a, ctx.Err()
+	}
+	remote, err := p.repository.remote(ctx)
+	if ctx.Err() != nil {
+		return a, ctx.Err()
+	}
+	if err != nil {
+		return a, p.drop(ctx, p.tip())
+	}
+	fresh := "refs/satelle/new/" + p.id
+	if err := p.repository.latest(ctx, remote, fresh); err != nil {
+		return a, fmt.Errorf("the newest commit of branch %s of repository %s is not known, and its remote %s is asked again: %w", p.repository.Branch, p.name, remote, err)
+	}
+	tip := p.commit(ctx, fresh)
+	if tip == "" {
+		return a, cmp.Or(ctx.Err(), fmt.Errorf("branch %s of remote %s of repository %s is at no commit", p.repository.Branch, remote, p.name))
+	}
+	set := fmt.Sprintf("update %s %s\ndelete %s\n", p.tip(), tip, fresh)
+	moves := p.commit(ctx, "HEAD") == p.ref(ctx, p.base()) && p.ref(ctx, p.start(a.Visit)) == ""
+	if moves {
+		fixed, err := f.fixed(p.id)
+		if err != nil {
+			return a, err
+		}
+		moves = !fixed
+	}
+	if err := ctx.Err(); err != nil {
+		return a, err
+	}
+	if !moves {
+		_, err := p.feed(ctx, set, "update-ref", "--stdin")
+		return a, err
+	}
+	if _, err := p.git(ctx, "symbolic-ref", "HEAD", "refs/heads/"+p.branch()); err != nil {
+		return a, err
+	}
+	set += fmt.Sprintf("update %s %s\nupdate refs/heads/%s %s\nupdate %s %s\n", p.base(), tip, p.branch(), tip, p.at(), a.Revision.ID)
+	if _, err := p.feed(ctx, set, "update-ref", "--stdin"); err != nil {
+		return a, err
+	}
+	f.at.Delete(p.id)
+	f.seen.Delete(p.id)
+	a.Revision = engine.Revision{ID: tip, Base: tip}
+	return a, p.restore(ctx)
+}
+
+func (r Repository) latest(ctx context.Context, remote, to string) error {
+	asked, cancel := context.WithTimeout(ctx, trying)
+	defer cancel()
+	_, err := r.tree().git(asked, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", remote,
+		"+refs/heads/"+r.Branch+":"+to)
+	if err != nil && ctx.Err() == nil && asked.Err() != nil {
+		return fmt.Errorf("there was no answer within %s", trying)
+	}
+	return err
+}
+
+func (f *Factory) fixed(id string) (bool, error) {
+	events, err := f.Log(id)
+	if err != nil {
+		return false, err
+	}
+	var rests []string
+	var first, passed string
+	kinds := map[int]engine.Kind{}
+	for _, e := range events {
+		var said struct {
+			Kind                                   engine.Kind
+			Verdict                                engine.Verdict
+			Attempt                                int
+			Gate, Workflow, Queue, Step, To, Cause string
+		}
+		switch e.Operation {
+		case engine.OpCreated, engine.OpReworded, engine.OpStarted, engine.OpFinished, engine.OpMoved, engine.OpAdopted:
+			if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
+				return false, err
+			}
+		}
+		if said.Gate != "" {
+			continue
+		}
+		switch e.Operation {
+		case engine.OpCreated:
+			if said.Queue == "" {
+				first = e.Station
+			}
+		case engine.OpReworded:
+			if said.Workflow != "" {
+				rests, passed, first = nil, "", e.Station
+			}
+		case engine.OpStarted:
+			kinds[said.Attempt], passed = said.Kind, ""
+		case engine.OpFinished:
+			passed = ""
+			if said.Verdict == engine.Passed && kinds[said.Attempt] != engine.KindPerson && e.Station != first {
+				passed = e.Station
+			}
+		case engine.OpMoved, engine.OpAdopted:
+			if said.Cause == engine.CausePass && passed != "" && passed == said.Step {
+				rests = append(rests, passed)
+			}
+			if i := slices.Index(rests, said.To); i >= 0 {
+				rests = rests[:i]
+			}
+			if said.To == first {
+				rests = nil
+			}
+			passed = ""
+		}
+	}
+	return len(rests) != 0, nil
+}
+
+func (f *Factory) caughtUp(ctx context.Context, a engine.Action) error {
+	p, err := f.place(ctx, a.Item)
+	if err != nil || !p.hasCommits() {
+		return err
+	}
+	head := p.commit(ctx, "HEAD")
+	if head == "" || head == a.Revision.ID || head != p.ref(ctx, p.tip()) {
+		return nil
+	}
+	defer f.seen.Delete(p.id)
+	return p.rebase(ctx, head)
+}
+
 func (p place) known() string { return p.dir + ".known" }
 
 type aligned struct {

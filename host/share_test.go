@@ -938,3 +938,138 @@ func TestAC5TheLeaseOfACheckIsKeptUntilTheNewLoopAsksForIt(t *testing.T) {
 		t.Errorf("a closed attempt leaves %v, and ends %v", a.share.expected, a.share.ends)
 	}
 }
+
+func TestAC4AStepWaitsWhileTheRemoteDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	ran := filepath.Join(t.TempDir(), "ran")
+	m := alone(t, map[string]string{"scripts/small": "#!/bin/sh\necho $SATELLE_REVISION $SATELLE_BASE_COMMIT >> " + ran + "\n"})
+	bare := m.remote("origin", "main")
+	tip := lands(t, bare, "main", "landed")
+	must(t, os.Rename(bare, bare+".away"))
+	m.serve()
+	m.raise("sto_1")
+	m.until("the attempt lapses", func() bool { return len(m.did("sto_1", engine.OpLapsed)) == 1 })
+	other, err := Look(m.Root, t.TempDir())
+	must(t, err)
+	defer other.Close()
+	s, err := other.Status(t.Context())
+	must(t, err)
+	if len(s.Waits) != 1 || !strings.Contains(s.Waits[0].What, "the newest commit of branch main of repository child is not known") || !strings.Contains(s.Waits[0].What, bare) {
+		t.Errorf("status says %+v", s.Waits)
+	}
+	time.Sleep(3 * every)
+	it, err := m.item("sto_1")
+	must(t, err)
+	if exists(ran) || len(it.Failures) != 0 || it.Step != "first" || len(m.did("sto_1", engine.OpStarted)) != 1 {
+		t.Errorf("it did not wait: %+v", it)
+	}
+	must(t, os.Rename(bare+".away", bare))
+	m.gaveBack.Clear()
+	m.until("the story ends", func() bool { return m.ended("sto_1") })
+	if got := read(t, filepath.Dir(ran), "ran"); got != tip+" "+tip+"\n" {
+		t.Errorf("it worked from %q and not from %s", got, tip)
+	}
+}
+
+func TestAC4AHostWhoseRemoteDoesNotAnswerGivesTheStepBack(t *testing.T) {
+	t.Parallel()
+	h := newAhead(t)
+	git(t, h.child, "remote", "add", "origin", filepath.Join(t.TempDir(), "gone.git"))
+	ran := 0
+	h.runners = map[engine.Kind]engine.Runner{engine.KindCommand: h.runner(func(context.Context, engine.Action) (engine.Report, error) {
+		ran++
+		return engine.Report{Verdict: engine.Passed}, nil
+	})}
+	p := h.carryOut(t.Context(), h.begin("host 1"))
+	if ran != 0 || !p.Unfit || !strings.Contains(p.Lost, "the newest commit of branch main of repository child is not known") {
+		t.Fatalf("the step ran %d times, and %+v came back", ran, p)
+	}
+}
+
+type loses string
+
+func (l loses) Run(context.Context, engine.Action) engine.Report {
+	return engine.Report{Verdict: engine.Cannot, Lost: string(l)}
+}
+
+func TestAC4ThePrimePublishesNothingForWorkThatWasNotDone(t *testing.T) {
+	t.Parallel()
+	h := newAhead(t)
+	bare := h.remote("origin", "main")
+	h.able.items = 1
+	for _, need := range []string{repositoryOf("child"), remoteOf("child")} {
+		h.able.found[need] = finding{}
+	}
+	a := h.begin("host 1")
+	a.Worker = "host 1"
+	if r := (spread{h.Factory, loses("no answer")}).Run(t.Context(), a); r.Lost != "no answer" {
+		t.Fatalf("%+v", r)
+	}
+	if got := git(t, bare, "for-each-ref", "refs/heads/satelle/*.*"); got != "" {
+		t.Errorf("work that was not done is published: %s", got)
+	}
+	must(t, h.Book.Lapse("sto_1", "host 1", "no answer", satelle))
+	if who, why, _ := h.assign(t.Context(), a); who != "" || !strings.Contains(why, "it is passed over for now: no answer") {
+		t.Errorf("the step goes to %q: %s", who, why)
+	}
+}
+
+func TestAC6ScriptsThatKnowOnlyTheNameOfTheBranchPassAndLand(t *testing.T) {
+	t.Parallel()
+	m := alone(t, map[string]string{
+		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"make\"\ngates = [\"seen\"]\npass = \"land\"\n[steps.land]\ncommand = \"land\"\npass = \"last\"\n[steps.last]\nend = true\n",
+		"workflows/rules.toml": seen,
+		"scripts/make":         "#!/bin/sh\nset -e\necho x > own\ngit add own\ngit commit --quiet -m own\n",
+		"scripts/look":         "#!/bin/sh\nset -e\ngit diff --name-only \"$SATELLE_BASE...HEAD\" | grep -qx own\ngit diff --name-only \"refs/heads/$SATELLE_BASE...HEAD\" | grep -qx own\n",
+		"scripts/land":         "#!/bin/sh\nset -e\ngit push --quiet origin \"HEAD:refs/heads/$SATELLE_BASE\"\ngit -C \"$SATELLE_REPOSITORY\" merge --quiet --ff-only \"$SATELLE_REVISION\"\n",
+	})
+	bare := m.remote("origin", "main")
+	tip := lands(t, bare, "main", "landed")
+	m.serve()
+	m.raise("sto_1")
+	m.until("the story lands", func() bool { return m.ended("sto_1") })
+	it, err := m.item("sto_1")
+	must(t, err)
+	if got := git(t, bare, "rev-parse", "main", "main~1"); got != it.Revision.ID+"\n"+tip || git(t, m.child, "rev-parse", "main") != it.Revision.ID {
+		t.Errorf("the remote holds %s, and not %s on %s", got, it.Revision.ID, tip)
+	}
+	if !slices.Equal(it.Revision.Paths, []string{"own"}) {
+		t.Errorf("%+v", it.Revision)
+	}
+}
+
+func TestAC7AStoryStartsFromWhatAnotherMachineLanded(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen},
+		map[string]string{"hold": "echo $SATELLE_BASE_COMMIT > $stage/base\necho x > own\ngit add own\ngit commit --quiet -m own\n", "look": "test -e own\n"})
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	old := git(t, a.child, "rev-parse", "main")
+	write(t, filepath.Join(b.child, "landed"), "x\n")
+	git(t, b.child, "add", "--all")
+	git(t, b.child, "commit", "--quiet", "-m", "Landed")
+	git(t, b.child, "push", "--quiet", "origin", "main")
+	landed := git(t, b.child, "rev-parse", "HEAD")
+	a.raise("sto_1")
+	a.until("the story ends", func() bool { return a.ended("sto_1") })
+	if who := a.did("sto_1", engine.OpStarted)[0].Worker; who != "host 1" {
+		t.Fatalf("%s did the first step", who)
+	}
+	if got := strings.TrimSpace(read(t, fl.stage, "base")); got != landed {
+		t.Errorf("the script was given %s and not %s", got, landed)
+	}
+	for _, e := range a.events0() {
+		if e.Subject != "sto_1" || e.Operation != engine.OpFinished || e.Station != "first" {
+			continue
+		}
+		var r engine.Result
+		must(t, json.Unmarshal([]byte(e.Evidence), &r))
+		if r.After.Base != landed || !slices.Equal(r.After.Paths, []string{"own"}) {
+			t.Errorf("the ledger says %+v, and %s was landed", r.After, landed)
+		}
+	}
+	if head, main := git(t, a.child, "rev-parse", "HEAD"), git(t, a.child, "rev-parse", "main"); head != old || main != old {
+		t.Errorf("the checkout moved from %s to %s and %s", old, head, main)
+	}
+}
