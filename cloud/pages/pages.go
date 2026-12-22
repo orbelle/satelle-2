@@ -285,25 +285,31 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 	if tag := k.sent[asked]; tag != "" && template == "stories" && holds(r, tag) {
 		return nil, tag, false, nil
 	}
-	title, content, found := build(k, r)
-	if !found {
-		return nil, "", false, ErrNotFound
-	}
+	var title string
+	var content any
 	var acts []cloud.Act
-	if on, ok := content.(interface{ about() []string }); ok {
-		if acts, err = h.source.Acts(r.Context(), f.ID, on.about()...); err != nil {
-			return nil, "", false, err
-		}
-		if template == "act" && len(acts) == 0 {
+	for {
+		var found bool
+		if title, content, found = build(k, r); !found {
 			return nil, "", false, ErrNotFound
 		}
-	}
-	if later(acts, k.head) {
+		if on, ok := content.(interface{ about() []string }); ok {
+			if acts, err = h.source.Acts(r.Context(), f.ID, on.about()...); err != nil {
+				return nil, "", false, err
+			}
+			if template == "act" && len(acts) == 0 {
+				return nil, "", false, ErrNotFound
+			}
+		}
+		head := k.head
+		if !later(acts, head) {
+			break
+		}
 		if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
 			return nil, "", false, err
 		}
-		if title, content, found = build(k, r); !found {
-			return nil, "", false, ErrNotFound
+		if k.head == head {
+			break
 		}
 	}
 	l.Title = title + " · " + f.Name

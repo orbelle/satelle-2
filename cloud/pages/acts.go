@@ -155,7 +155,10 @@ func act(_ *kept, r *http.Request) (string, any, bool) {
 }
 
 func posted(r *http.Request) (cloud.Act, error) {
-	entered, _ := strconv.ParseUint(r.PostFormValue("for"), 10, 63)
+	entered, err := strconv.ParseUint(r.PostFormValue("for"), 10, 63)
+	if err != nil {
+		entered = 0
+	}
 	a := cloud.Act{ID: r.PathValue("act"), What: r.PostFormValue("what"), About: r.PostFormValue("about"), To: r.PostFormValue("to"),
 		At: r.PostFormValue("at"), For: entered, Answer: r.PostFormValue("answer"), Reason: strings.TrimSpace(r.PostFormValue("reason"))}
 	whole := actID.MatchString(a.ID) && a.About != ""

@@ -145,6 +145,38 @@ func TestAC2ThePageShowsTheResultOrTheReasonOfTheRefusal(t *testing.T) {
 	}
 }
 
+func TestAC4APageReadTwiceKnowsTheActsOfWhatCameInBetween(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	const needs = "/f/fac_1/needs"
+	w.post(w.form("/f/fac_1/stories/sto_2", "Move to binned"))
+	w.post(w.form("/f/fac_1/stories/sto_3", "Move to binned"))
+	old, settled := w.source.acts[0], w.source.acts[1]
+	by := engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: patron.Roles, Place: cloud.Web}
+	by.Act = old.ID
+	w.must(w.book.Note(cloud.OpRefused, "sto_2", map[string]string{"Reason": "not yet"}, by))
+	w.source.acts[0].Event = uint64(len(w.source.events["fac_1"]))
+	w.hides(needs, "Sonnet of dust", "not yet")
+
+	w.source.settles = func() {
+		by.Act = settled.ID
+		w.must(w.book.MoveSince("sto_3", settled.For, settled.To, "", "", by))
+		w.source.acts[1].Event = uint64(len(w.source.events["fac_1"]))
+		w.finish(w.book.Begun(func(a engine.Action) bool { return a.Item == "sto_2" })[0], engine.Passed, "", machine)
+		w.finish(w.start("sto_2"), engine.Passed, "", machine)
+		w.start("sto_2")
+	}
+	raced := w.page(needs)
+	for _, want := range []string{"Sonnet of dust", "ann asked: move to binned was refused : not yet"} {
+		if !strings.Contains(words(raced), want) {
+			t.Errorf("AC4: the page that was read twice does not show %q:\n%s", want, words(raced))
+		}
+	}
+	if got, want := fmt.Sprint(forms(raced)), fmt.Sprint(forms(w.page(needs))); got != want {
+		t.Errorf("AC4: the page that was read twice asks for %s, and the next one for %s", got, want)
+	}
+}
+
 func TestAC3OnlyAPersonTheFactoryNamesSeesTheActsTheyMayDo(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
@@ -163,7 +195,7 @@ func TestAC4AnActThatDoesNotSayWhatItWasMadeForIsNotStored(t *testing.T) {
 	w := filled(t)
 	const story = "/f/fac_1/stories/sto_1"
 	for _, text := range []string{"Move to binned", "Yes No"} {
-		for _, wrong := range []string{"", "0", "-1", "soon"} {
+		for _, wrong := range []string{"", "0", "-1", "soon", "9223372036854775808", "99999999999999999999"} {
 			if got := w.post(w.form(story, text), "for", wrong, "answer", "yes"); got.Code != http.StatusBadRequest {
 				t.Errorf("AC4: %s, made for %q, answers %d", text, wrong, got.Code)
 			}

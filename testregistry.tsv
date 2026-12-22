@@ -14,6 +14,7 @@ package	name	class	reference
 ./cloud/pages	TestAC1AStoryOffersItsRoutesAndNeedsYouItsAnswersAndQueues	unclassified	
 ./cloud/pages	TestAC2ThePageShowsTheResultOrTheReasonOfTheRefusal	unclassified	
 ./cloud/pages	TestAC3OnlyAPersonTheFactoryNamesSeesTheActsTheyMayDo	unclassified	
+./cloud/pages	TestAC4APageReadTwiceKnowsTheActsOfWhatCameInBetween	unclassified	
 ./cloud/pages	TestAC4AnActThatDoesNotSayWhatItWasMadeForIsNotStored	unclassified	
 ./cloud/pages	TestAC7TheOverviewShowsWhatEachHostDoes	unclassified	
 ./cloud/pages	TestAFactoryIsForgottenWhenNobodyReadsItAC13	unclassified	
