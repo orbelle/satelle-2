@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -257,4 +259,21 @@ func TestConnectGivesUpAfterItsAttemptsOnARefusedServer(t *testing.T) {
 	if n := attempts.Load(); n != connectAttempts {
 		t.Fatalf("connect gave up after %d attempts, want %d", n, connectAttempts)
 	}
+}
+
+func TestAC3TheDataFolderOfARunningContainerIsATmpfs(t *testing.T) {
+	server, stop, err := Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	u, err := url.Parse(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("docker", "ps", "-q", "--filter", "publish="+u.Port()).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	CheckDataInMemory(t, strings.TrimSpace(string(out)))
 }

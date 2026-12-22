@@ -1186,6 +1186,7 @@ package	name	class	reference
 ./internal/pgtest	TestAC1EphemeralStartIsReadFromTheHost	unclassified	
 ./internal/pgtest	TestAC1FreePortIsBelowTheEphemeralRangeAndFree	unclassified	
 ./internal/pgtest	TestAC3ServerReadyIsTheFinalServer	unclassified	
+./internal/pgtest	TestAC3TheDataFolderOfARunningContainerIsATmpfs	unclassified	
 ./internal/pgtest	TestConnectGivesUpAfterItsAttemptsOnARefusedServer	unclassified	
 ./internal/pgtest	TestPortCollisionIsRetried	unclassified	
 ./internal/pgtest	TestResolveUsesTheVariable	unclassified	
