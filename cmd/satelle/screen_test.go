@@ -136,6 +136,21 @@ func TestScreenSaysWhatStatusSaysAC6(t *testing.T) {
 	}
 }
 
+func TestStatusSaysWhichHostCannotWorkAndWhyAC4(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Offer: json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)},
+		cloud.Host{ID: 3, Machine: "pi", Offer: json.RawMessage(`{"items":0,"cannot":"the commit is lost"}`)})
+	s.Runs = []host.Line{{Item: "sto_a", Step: "validate", What: "gate tests", Since: ago(time.Minute), Host: "mac (host 2)"}}
+	var out bytes.Buffer
+	call{out: &out}.print(s)
+	for _, want := range []string{`mac \(host 2\) .*cannot work: the commit is away, does sto_a validate`, `pi \(host 3\) .*cannot work: the commit is lost  +does not say`} {
+		if !regexp.MustCompile(want).MatchString(out.String()) {
+			t.Errorf("AC4: status does not say %q:\n%s", want, out.String())
+		}
+	}
+}
+
 func TestAC2OnlyAFailedAgentIsListedAsNotWorking(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
@@ -291,6 +306,9 @@ func TestAC5StatusAndTheScreenSayWhyNothingNewStarts(t *testing.T) {
 		"a worker": {func(j *host.Joined) { j.Hosts = []cloud.Host{{ID: 1, This: true}, {ID: 2, Prime: true}} },
 			"nothing new starts, because the prime gives work through the server; what runs goes on"},
 		"a machine that is alone": {func(*host.Joined) {}, "work goes on, because no other machine can be prime"},
+		"a machine that cannot work": {func(j *host.Joined) {
+			j.Hosts = []cloud.Host{{ID: 1, This: true, Prime: true, Offer: json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)}}
+		}, "nothing new starts, because this machine cannot work: the commit is away"},
 	} {
 		s := busy(9)
 		s.Joined.Unsent = 7

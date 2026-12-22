@@ -205,3 +205,62 @@ func TestAnotherDeviceEndsTheStoryOfAPrimeThatIsKilledAC8(t *testing.T) {
 		t.Errorf("AC6: the hosts are %+v", shown)
 	}
 }
+
+func TestAMachineThatWasAwayBringsItsFactoryUpToDateAndDoesAStoryAC5(t *testing.T) {
+	t.Parallel()
+	first := install(t)
+	server, b := first.signInService()
+	first.makeFactory()
+	bare := filepath.Join(t.TempDir(), "remote.git")
+	git(t, first.home, "clone", "-q", "--bare", first.factory, bare)
+	git(t, first.factory, "remote", "add", "origin", bare)
+	first.login(server, b)
+	first.ok("join")
+	at := first.serve()
+	first.until("the first is prime", func() bool { return strings.Contains(at.log.String(), "this host is prime") })
+	second := first.another()
+	git(t, second.factory, "remote", "set-url", "origin", bare)
+	git(t, second.factory, "remote", "set-branches", "origin", "main")
+	second.login(server, b, "--device")
+	second.ok("join")
+	away := second.serve()
+	second.until("the second stands by", func() bool { return strings.Contains(away.log.String(), "this host stands by") })
+	second.stop(away)
+
+	stage := t.TempDir()
+	git(t, first.factory, "checkout", "-q", "-b", "next")
+	writeFile(t, filepath.Join(first.factory, ".satelle", "scripts", "work"),
+		"#!/bin/sh\necho \"changed $HOME\" >> "+stage+"/$SATELLE_ITEM\nwhile [ ! -e "+stage+"/open ]; do sleep 0.1; done\n")
+	git(t, first.factory, "commit", "-q", "--all", "-m", "Change")
+	first.ok("apply")
+	git(t, first.factory, "commit", "-q", "--allow-empty", "-m", "Later")
+	git(t, first.factory, "push", "-q", "origin", "next")
+	first.until("the hub knows of it", func() bool { return first.status().Joined.Unsent == 0 })
+
+	back := second.serve()
+	var ids []string
+	for n := range 2 {
+		file := filepath.Join(first.home, "story.toml")
+		writeFile(t, file, fmt.Sprintf("title = \"story %d\"\ntext = \"a text\"\nrepository = \"trial\"\n", n))
+		ids = append(ids, first.ok("story", "new", file))
+	}
+	first.until("each machine does one", func() bool {
+		var by []string
+		for _, id := range ids {
+			said, _ := os.ReadFile(filepath.Join(stage, id))
+			by = append(by, string(said))
+		}
+		slices.Sort(by)
+		want := []string{"changed " + first.home + "\n", "changed " + second.home + "\n"}
+		slices.Sort(want)
+		return slices.Equal(by, want)
+	})
+	writeFile(t, filepath.Join(stage, "open"), "")
+	first.until("both end", func() bool {
+		ended := first.ok("story", "ls")
+		return !slices.ContainsFunc(ids, func(id string) bool { return !regexp.MustCompile(id + `\s+small\s+last`).MatchString(ended) })
+	})
+	if said := back.log.String(); strings.Contains(said, "Not a valid object name") {
+		t.Errorf("AC1: the second used the commit before it had it:\n%s", said)
+	}
+}

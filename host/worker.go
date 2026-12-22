@@ -621,7 +621,11 @@ func (w *newWorker) join(ctx context.Context) error {
 			return w.stops(what, err, w.again())
 		}
 	}
-	if err := w.f.reach(ctx); err != nil {
+	source, err := w.f.source()
+	if err == nil {
+		err = w.f.hold(ctx, source)
+	}
+	if err != nil {
 		return w.stops(what, err, w.Push)
 	}
 	said := "joined to " + w.Server + " as " + w.Name
@@ -704,7 +708,15 @@ func (w *newWorker) trusted(program string, t *trust) {
 
 func (w *newWorker) service(ctx context.Context) error {
 	const what = "service"
-	did, err := Install(ctx)
+	did, err := Install(ctx, false)
+	if errors.As(err, new(Another)) {
+		for _, part := range LookAtService(ctx, w.root).Parts[:2] {
+			if !part.Works {
+				return w.stops(what, errors.New(part.What+": "+part.Fault+": "+part.Fix), w.over(false, "cd "+word(w.root)+" && "+word(w.program)+" status"))
+			}
+		}
+		err = nil
+	}
 	if err != nil {
 		return w.stops(what, err, w.over(false, word(w.program)+" service install"))
 	}

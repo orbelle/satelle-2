@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -64,14 +65,20 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	unread := ""
+	var lacks, unknown error
+	var c Config
 	if joined != nil {
-		unread = f.unreadable(ctx, source)
-	}
-	c, unknown := f.configAt(ctx, source)
-	if unknown != nil {
-		if unread == "" {
-			return Status{}, unknown
+		if lacks = f.lacks(ctx); lacks == nil {
+			unread = f.unreadable(ctx, source)
 		}
+	}
+	if lacks == nil {
+		c, unknown = f.configAt(ctx, source)
+	}
+	if unknown != nil && unread == "" {
+		return Status{}, unknown
+	}
+	if lacks != nil || unknown != nil {
 		c = Config{Name: joined.Name}
 	}
 	due, err := f.Book.Due()
@@ -83,10 +90,14 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	agents, err := f.agentsNow(ctx)
 	if err != nil {
-		if unread == "" {
+		if unread == "" && lacks == nil {
 			return Status{}, err
 		}
 		agents = []cloud.Agent{}
+	}
+	load := f.loaded()
+	if lacks != nil {
+		load = nil
 	}
 	serving := f.Serving()
 	if joined != nil && !serving {
@@ -104,13 +115,22 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	var said offer
 	prime := true
 	if joined != nil {
+		for i, h := range joined.Hosts {
+			switch {
+			case !h.This:
+			case lacks == nil && h.Cannot() != "":
+				joined.Hosts[i].Offer = nil
+			case lacks != nil && !strings.Contains(h.Cannot(), source):
+				joined.Hosts[i].Offer = f.offer(ctx)
+			}
+		}
 		f.role.know(joined.Hosts)
 		if f.role.many() {
 			said, prime = waits(joined.Hosts)
 		}
 	}
 	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
-		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: f.loaded(), Joined: joined, Unread: unread}
+		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: load, Joined: joined, Unread: unread}
 	if now, err := f.served(); serving && err == nil {
 		s.Change = now.Change
 	}
@@ -131,7 +151,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.loads(applied.Sets[applied.Current].Groups, state)
 	})
 	for _, a := range due {
-		if a.Item != "" {
+		if a.Item != "" && lacks == nil {
 			if _, err := f.place(ctx, a.Item); err != nil {
 				s.Person = append(s.Person, Line{Item: a.Item, Step: a.Step, What: err.Error()})
 				continue
@@ -140,6 +160,8 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		var room string
 		var full bool
 		switch {
+		case lacks != nil && !f.role.many():
+			room = lacks.Error()
 		case !prime:
 			room = "is due, and no host is prime now"
 		case f.role.many():

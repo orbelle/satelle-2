@@ -105,7 +105,7 @@ func (a *asides) ready(file string) (aside, bool) {
 
 func (f *Factory) asideFiles() ([]string, error) { return filepath.Glob(f.runtime(asideFile + "*")) }
 
-func (f *Factory) offering() (named []cloud.Aside, offer json.RawMessage, err error) {
+func (f *Factory) offering(ctx context.Context) (named []cloud.Aside, offer json.RawMessage, err error) {
 	files, err := f.asideFiles()
 	if err != nil {
 		return nil, nil, err
@@ -123,10 +123,10 @@ func (f *Factory) offering() (named []cloud.Aside, offer json.RawMessage, err er
 			continue
 		}
 		if _, err := f.store.after(a.last); err != nil {
-			return []cloud.Aside{{File: file, Events: a.events}}, f.offerWith(&ofAside{file, a.results}), nil
+			return []cloud.Aside{{File: file, Events: a.events}}, f.offerWith(ctx, &ofAside{file, a.results}), nil
 		}
 	}
-	return nil, f.offer(), nil
+	return nil, f.offer(ctx), nil
 }
 
 func (f *Factory) unrecorded() (list []*aside, err error) {

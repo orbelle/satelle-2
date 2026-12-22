@@ -39,14 +39,13 @@ type able struct {
 	found  map[string]finding
 	items  int
 	full   string
-	behind bool
 	unread string
 }
 
 func (a *able) offer(load *cloud.Load) offer {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	o := offer{Items: a.items, Full: a.full, Behind: a.behind, Lacks: map[string]string{}, Load: load}
+	o := offer{Items: a.items, Full: a.full, Lacks: map[string]string{}, Load: load}
 	if load != nil {
 		o.Items = min(a.items, load.Number)
 	}
@@ -83,6 +82,9 @@ func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 }
 
 func (f *Factory) learn(ctx context.Context) error {
+	if f.lacks(ctx) != nil {
+		return nil
+	}
 	source, err := f.source()
 	if err != nil {
 		return err
@@ -100,10 +102,6 @@ func (f *Factory) learn(ctx context.Context) error {
 		return err
 	}
 	full := c.Machine.Pressure.over()
-	behind := f.tree().commit(ctx, source) == ""
-	if behind {
-		full = fmt.Sprintf("the applied commit %.12s is not on this machine", source)
-	}
 	known := map[string]bool{}
 	look := func(need string, good, bad time.Duration, do func() error) {
 		known[need] = true
@@ -112,7 +110,7 @@ func (f *Factory) learn(ctx context.Context) error {
 		}
 	}
 	f.able.mu.Lock()
-	f.able.items, f.able.full, f.able.behind = c.Machine.Items, full, behind
+	f.able.items, f.able.full = c.Machine.Items, full
 	f.able.mu.Unlock()
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r := c.Repositories[name]
@@ -168,15 +166,19 @@ func fault(report engine.Report) error {
 	return nil
 }
 
-func (f *Factory) offer() json.RawMessage { return f.offerWith(nil) }
+func (f *Factory) offer(ctx context.Context) json.RawMessage { return f.offerWith(ctx, nil) }
 
-func (f *Factory) offerWith(aside *ofAside) json.RawMessage {
+func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage {
 	o := f.able.offer(f.loaded())
-	o.Aside = aside
-	if o.Runs = f.running(); o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil {
+	o.Runs = f.running()
+	if err := f.lacks(ctx); err != nil {
+		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
+			o.Runs.Unread = ""
+		}
+	} else if o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil {
 		return nil
 	}
-	o.Ends = f.ends.Load()
+	o.Aside, o.Ends = aside, f.ends.Load()
 	o.Waits = map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {

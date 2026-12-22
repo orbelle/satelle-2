@@ -201,12 +201,9 @@ func (s *shift) take(ctx context.Context) error {
 	}
 	asked := time.Now()
 	s.next = asked.Add(again)
-	var lacks error
-	if s.done == nil {
-		lacks = f.reach(ctx)
-	}
+	lacks := f.lacks(ctx)
 	drains := s.done != nil && f.role.draining()
-	b := cloud.Beat{Leaves: lacks != nil || drains, Acts: true}
+	b := cloud.Beat{Leaves: lacks != nil && s.done == nil || drains, Acts: true}
 	if s.done != nil && !drains {
 		if b.Term, _ = f.role.may(); b.Term != 0 {
 			if err := f.endLeases(); err != nil {
@@ -226,8 +223,10 @@ func (s *shift) take(ctx context.Context) error {
 		if !j.others() {
 			term, _ := f.role.may()
 			f.role.set(false, false, term, time.Time{})
-			s.begin(ctx)
-			err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false))
+			if lacks == nil {
+				s.begin(ctx)
+				err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false))
+			}
 		}
 		return fmt.Errorf("the hub does not say which host is prime: %w", err)
 	}
@@ -279,16 +278,14 @@ func (s *shift) take(ctx context.Context) error {
 		return err
 	case n.Prime:
 		err := f.follow(ctx, at, j, n.Head, true, s.halt)
-		if err == nil && s.done == nil {
-			err = f.reach(ctx)
-		}
-		if err == nil {
+		behind := err == nil && s.done == nil && f.lacks(ctx) != nil
+		if err == nil && !behind {
 			err = f.amend(j, func(now *joined) { now.Until = until })
 		}
-		if err == nil {
+		if err == nil && !behind {
 			err = f.leadsAgain(j)
 		}
-		if err != nil {
+		if err != nil || behind {
 			s.halt()
 			f.role.set(true, others, n.Term, time.Time{})
 			if f.share.over() {
@@ -313,7 +310,12 @@ func (s *shift) take(ctx context.Context) error {
 	s.halt()
 	s.tell(who + ", and this host stands by for work")
 	err = f.follow(ctx, at, j, n.Head, false, s.halt)
-	return errors.Join(lacks, err, f.take(s.ctx, n.Leases))
+	err = errors.Join(err, f.take(s.ctx, n.Leases))
+	if lacks == nil && !f.share.over() && f.lacks(ctx) != nil {
+		_, _, left := f.beat(ctx, j, f.leaving())
+		return errors.Join(err, left)
+	}
+	return err
 }
 
 func (f *Factory) leaving() cloud.Beat {
@@ -342,7 +344,7 @@ func (f *Factory) beat(whole context.Context, j *joined, b cloud.Beat) (client.S
 	if err != nil {
 		return s, cloud.Naming{}, err
 	}
-	if b.Aside, b.Offer, err = f.offering(); err != nil {
+	if b.Aside, b.Offer, err = f.offering(ctx); err != nil {
 		return s, cloud.Naming{}, err
 	}
 	if !j.Away.IsZero() {
@@ -451,20 +453,6 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 		common, _ = ledger.Head(theirs)
 	}
 	return f.sent(j, common)
-}
-
-func (f *Factory) reach(ctx context.Context) error {
-	source, err := f.source()
-	if err != nil || f.tree().commit(ctx, source) != "" {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, answering)
-	defer cancel()
-	_, err = f.tree().git(ctx, "fetch", "--quiet", "--all")
-	if f.tree().commit(ctx, source) != "" {
-		return nil
-	}
-	return errors.Join(fmt.Errorf("the applied commit %s is not in %s, and this host cannot work until it is: git fetch REMOTE %s", source, f.Root, source), err)
 }
 
 func (f *Factory) setAside(events []ledger.Event) error {

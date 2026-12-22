@@ -493,7 +493,7 @@ func TestAC2ANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 				_, err = f.shift(ctx, strings.TrimSuffix(m.next, ".next"), "satelle 2.9.2", func(string) {})
 				must(t, err)
 				f.takeOver(ctx, r, mine, nil, func(string) {})
-				o, ok := offered(cloud.Host{Offer: f.offer()})
+				o, ok := offered(cloud.Host{Offer: f.offer(t.Context())})
 				if !ok || o.Items != before.Items || o.Load == nil || o.Load.Why != "it is so" || !slices.Equal(o.Has, before.Has) || !maps.Equal(o.Lacks, before.Lacks) ||
 					!slices.Contains(o.Has, agentOf("coder")) || !slices.Contains(o.Has, secretOf("ONE")) {
 					t.Errorf("the host offers %+v and not %+v", o, before)

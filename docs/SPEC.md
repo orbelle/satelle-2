@@ -43,13 +43,16 @@ This document is the only statement of how Satelle behaves. Where the code, help
     satelle login            a person signs the host in
     satelle login --device   the host signs in as a device
     satelle login --key      an agent signs the host in for a person, with a key pair and nobody there
-    satelle join FACTORY     the hub records the host in the factory
+    satelle join FACTORY     the hub records the host in the factory, and the host's service is installed, started and works for it
     satelle worker MACHINE   all of this is done on another machine, over ssh, and from then on it works
 
 - A host has one binary, one service and one sign-in for each hub.
 - A new sign-in replaces the last one. Every command on the host uses it.
 - One service serves every factory the host has joined, each from one checkout.
 - A host is set up by install, login and join. Nothing after that needs a person at the host.
+- Join sets up the service. One that is there and sound is left as it is, and is given the factory. With --no-service, join only joins.
+- Where no service can be installed, as in a container without systemd, the join succeeds and says why, and satelle serve does the work.
+- A service that runs another copy of satelle is no fault while that copy can work for the factory. Only satelle service install --replace makes it run this one.
 - satelle doctor checks the whole install: binary, service, sign-in, hub, ledger, substrate, hooks, repositories, and each agent the factory names. It changes nothing, and gives the command that fixes each fault.
 - A factory may have its hosts follow the prime: each then installs the release that the prime runs by itself, and never an older one.
 - An update keeps the host's sign-in, factories and roles, and does not need the hub to answer.
