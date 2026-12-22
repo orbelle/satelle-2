@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -41,10 +42,13 @@ type able struct {
 	behind bool
 }
 
-func (a *able) offer() offer {
+func (a *able) offer(load *cloud.Load) offer {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	o := offer{Items: a.items, Full: a.full, Behind: a.behind, Lacks: map[string]string{}}
+	o := offer{Items: a.items, Full: a.full, Behind: a.behind, Lacks: map[string]string{}, Load: load}
+	if load != nil {
+		o.Items = min(a.items, load.Number)
+	}
 	for _, need := range slices.Sorted(maps.Keys(a.found)) {
 		if fault := a.found[need].fault; fault != "" {
 			o.Lacks[need] = fault
@@ -162,8 +166,8 @@ func (f *Factory) tries(ctx context.Context, a Agent, dir string, c Config) erro
 }
 
 func (f *Factory) offer() json.RawMessage {
-	o := f.able.offer()
-	if o.Items == 0 {
+	o := f.able.offer(f.loaded())
+	if o.Items == 0 && o.Load == nil {
 		return nil
 	}
 	o.Ends = f.ends.Load()

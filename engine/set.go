@@ -113,10 +113,11 @@ type Depends struct {
 }
 
 type Group struct {
-	Name  string
-	Steps []string
-	Busy  int
-	Over  int
+	Name   string
+	Steps  []string
+	Busy   int
+	Over   int
+	AtOnce int `toml:"at_once" json:",omitempty"`
 }
 
 type Waiting struct {

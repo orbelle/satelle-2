@@ -210,9 +210,7 @@ func TestTheMachineTakesNoMoreThanItsLimitsAllow(t *testing.T) {
 	w.edit("satelle.toml", "items = 2", "items = 2\n[machine.pressure]\ncpu = 30")
 	git(t, w.Root, "commit", "--quiet", "-am", "Set limits")
 	w.apply()
-	old := pressureDir
-	pressureDir = t.TempDir()
-	defer func() { pressureDir = old }()
+	proc(t)
 	room := func(id, agent, want string, wantFull bool) {
 		t.Helper()
 		if got, full := w.room(t.Context(), engine.Action{Item: id, Agent: agent}); got != want || full != wantFull {
@@ -222,9 +220,9 @@ func TestTheMachineTakesNoMoreThanItsLimitsAllow(t *testing.T) {
 	if got, full := w.room(t.Context(), engine.Action{Item: "sto_1"}); !full || !strings.Contains(got, "the pressure of this machine cannot be read, and cpu has a limit: ") {
 		t.Errorf("a limit that cannot be kept is passed over: %q", got)
 	}
-	write(t, filepath.Join(pressureDir, "cpu"), "some avg10=41.50 avg60=1.00 avg300=0.00 total=1\n")
+	write(t, filepath.Join(procDir, "pressure", "cpu"), "some avg10=41.50 avg60=1.00 avg300=0.00 total=1\n")
 	room("sto_1", "", "this machine is under pressure: cpu is at 42 of the 30 allowed", true)
-	write(t, filepath.Join(pressureDir, "cpu"), "some avg10=4.50 avg60=99.00 avg300=0.00 total=1\n")
+	write(t, filepath.Join(procDir, "pressure", "cpu"), "some avg10=4.50 avg60=99.00 avg300=0.00 total=1\n")
 	room("sto_1", "", "", false)
 	w.count("sto_1", 1)
 	w.count("sto_2", 1)
@@ -241,4 +239,110 @@ func TestTheMachineTakesNoMoreThanItsLimitsAllow(t *testing.T) {
 	w.apply()
 	room("sto_3", "writer", "agent writer has 1 of 1 sessions open", false)
 	room("sto_3", "reviewer", "", false)
+}
+
+func TestTheKeysOfTheLoadAreChecked(t *testing.T) {
+	read := func(machine string) (Config, error) {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, configFile), "name = \"trial\"\n[machine]\nitems = 2\n"+machine)
+		return configIn(dir)
+	}
+	const waits = "down = \"1m\"\nup = \"2m\"\n"
+	for machine, want := range map[string]string{
+		"[machine.pressure]\ncpu = 30\n[machine.load]\ncpu = 80\n" + waits: "machine.load and machine.pressure do not go together",
+		"[machine.load]\n" + waits:                               "machine.load: it needs a limit",
+		"[machine.load]\ncpu = 101\n" + waits:                    "machine.load: the limit of cpu use is 101",
+		"[machine.load]\nmemory = -1\n" + waits:                  "machine.load: the limit of free memory is -1",
+		"[machine.load]\npressure = { io = 200 }\n" + waits:      "machine.load: the limit of io pressure is 200",
+		"[machine.load]\ncpu = 80\nup = \"2m\"\n":                "machine.load: it needs down and up",
+		"[machine.load]\ncpu = 80\ndown = \"1m\"\nup = \"0s\"\n": "machine.load: it needs down and up",
+		"[machine.load]\ncpu = 80\ncolour = 1\n":                 "unknown key machine.load.colour",
+	} {
+		_, err := read(machine)
+		holds(t, err, want)
+	}
+	c, err := read("[machine.load]\ncpu = 80\nmemory = 10\npressure = { cpu = 1, memory = 2, io = 3 }\n" + waits)
+	want := Limits{CPU: 80, Memory: 10, Pressure: Pressure{1, 2, 3}, Down: engine.Duration(time.Minute), Up: engine.Duration(2 * time.Minute)}
+	if err != nil || *c.Machine.Load != want {
+		t.Errorf("%+v %v", c.Machine.Load, err)
+	}
+}
+
+func (w *trial) begin(id, worker string) engine.Action {
+	w.t.Helper()
+	due, err := w.Book.Due()
+	must(w.t, err)
+	i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == id })
+	if i < 0 {
+		w.t.Fatalf("nothing of %s is due: %+v", id, due)
+	}
+	must(w.t, w.Book.Do(due[i], satelle, worker))
+	return due[i]
+}
+
+func TestWorkGoesOnWhenTheNumberFallsAndOneItemCanAlwaysRun(t *testing.T) {
+	w := newSmall(t)
+	proc(t)
+	w.edit("satelle.toml", "items = 2", "items = 2\n[machine.load]\ncpu = 80\ndown = \"15s\"\nup = \"1m\"")
+	git(t, w.Root, "commit", "--quiet", "-am", "Set limits")
+	w.apply()
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+	}
+	w.begin("sto_1", worker)
+	w.begin("sto_2", worker)
+	start := time.Now()
+	for i := range 3 {
+		stat(t, 100*i, 0)
+		must(t, w.measure(t.Context(), start.Add(time.Duration(i)*measuring)))
+	}
+	room := func(id string) string {
+		why, _ := w.room(t.Context(), engine.Action{Item: id, Step: "first"})
+		return why
+	}
+	if got := room("sto_3"); got != "this machine works on 2 of 1 items" {
+		t.Errorf("a third item: %q", got)
+	}
+	if one, two := room("sto_1"), room("sto_2"); one != "" || two != "" {
+		t.Errorf("work that runs is held up: %q, %q", one, two)
+	}
+	if held := w.held()[worker]; len(held) != 2 {
+		t.Errorf("work was stopped: %+v", held)
+	}
+	for _, id := range []string{"sto_1", "sto_2"} {
+		must(t, w.Book.Lapse(id, worker, "it is over", satelle))
+	}
+	if got := room("sto_3"); got != "" {
+		t.Errorf("with nothing running and under full load: %q", got)
+	}
+}
+
+func TestASecondItemWaitsForAFullGroup(t *testing.T) {
+	w := newSmall(t)
+	path := filepath.Join(w.Root, folder, "workflows", "rules.toml")
+	write(t, path, "[[groups]]\nname = \"heavy\"\nsteps = [\"first\"]\nat_once = 1\n[[workflows.rule]]\nworkflow = \"small\"\n")
+	git(t, w.Root, "commit", "--quiet", "-am", "Limit a group")
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	must(t, w.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child"}, ann))
+	a := w.begin("sto_1", worker)
+	const full = "group heavy has 1 of 1 items on this machine"
+	room := func(id, step, want string) {
+		t.Helper()
+		if got, full := w.room(t.Context(), engine.Action{Item: id, Step: step}); got != want || full {
+			t.Errorf("%s at %s: %q, %t and not %q", id, step, got, full, want)
+		}
+	}
+	room("sto_2", "first", full)
+	room("sto_2", "last", "")
+	room("sto_1", "first", "")
+	w.count("sto_2", 1)
+	room("sto_2", "first", full)
+	other := engine.Action{Item: "sto_2", Step: "first"}
+	if got, _ := w.crowded(t.Context(), other, w.held()["host 2"], "it", 2); got != "" {
+		t.Errorf("another host is held to the count of this one: %q", got)
+	}
+	if got, _ := w.crowded(t.Context(), other, map[string][]engine.Action{"sto_1": {a}}, "it", 2); got != "group heavy has 1 of 1 items on it" {
+		t.Errorf("another host that is full: %q", got)
+	}
 }
