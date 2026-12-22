@@ -78,3 +78,45 @@ func stripCodeBlocks(text string) string {
 	}
 	return b.String()
 }
+
+func TestAC7TheDocumentsSayThatJoinSetsUpTheService(t *testing.T) {
+	t.Parallel()
+	for name, wants := range map[string][]string{
+		"SPEC.md": {"\n- Join sets up the service.", "--no-service", "service install --replace"},
+		"RUN.md":  {"\n`satelle join` sets up the service", "\nsatelle join --no-service ", "\nsatelle service install --replace ", "without systemd"},
+	} {
+		raw, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(raw), want) {
+				t.Errorf("AC7: docs/%s does not say %q", name, want)
+			}
+		}
+	}
+}
+
+func TestAC8TheRunDocumentNamesTheWorkerCommand(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "RUN.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"\n## Make another machine a worker\n", "\nsatelle worker nuc ", "--trust", "loginctl enable-linger"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("AC8: docs/RUN.md does not say %q", want)
+		}
+	}
+}
+
+func TestAC9TheRunDocumentSaysHowToConnect(t *testing.T) {
+	t.Parallel()
+	_, section, found := strings.Cut(mustRead(t, filepath.Join(repoRoot(t), "docs", "RUN.md")), "\n## Connect an AI client\n")
+	section, _, _ = strings.Cut(section, "\n## ")
+	for _, want := range []string{"SERVER/mcp", "claude mcp add --transport http satelle SERVER/mcp", "on the web", "on a phone", "**Clients**"} {
+		if !found || !strings.Contains(section, want) {
+			t.Errorf("AC9: docs/RUN.md does not say %q in its section on AI clients", want)
+		}
+	}
+}

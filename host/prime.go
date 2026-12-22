@@ -2,10 +2,12 @@ package host
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,12 +27,13 @@ const (
 )
 
 type role struct {
-	mu     sync.Mutex
-	stands bool
-	others bool
-	term   uint64
-	until  time.Time
-	hosts  []cloud.Host
+	mu      sync.Mutex
+	started bool
+	stands  bool
+	others  bool
+	term    uint64
+	until   time.Time
+	hosts   []cloud.Host
 }
 
 func (r *role) know(hosts []cloud.Host) {
@@ -45,7 +48,7 @@ func (r *role) known() []cloud.Host {
 	return r.hosts
 }
 
-func (r *role) many() bool { return len(r.known()) > 1 }
+func (r *role) many() bool { return r.started || len(r.known()) > 1 }
 
 func (r *role) this() int64 {
 	for _, h := range r.known() {
@@ -68,7 +71,7 @@ func (r *role) name(id int64) string {
 func (r *role) set(stands, others bool, term uint64, until time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.stands, r.others, r.term, r.until = stands, others, term, until
+	r.stands, r.others, r.term, r.until = stands, others || r.started, term, until
 }
 
 func (r *role) may() (term uint64, may bool) {
@@ -174,6 +177,9 @@ func (s *shift) turn(ctx context.Context) {
 func (s *shift) take(ctx context.Context) error {
 	f := s.f
 	j, err := f.joined()
+	if j == nil && f.role.started {
+		return cmp.Or(err, errors.New("this machine has not joined its factory"))
+	}
 	if j == nil {
 		s.begin(ctx)
 		if err != nil {
@@ -184,11 +190,8 @@ func (s *shift) take(ctx context.Context) error {
 	}
 	asked := time.Now()
 	s.next = asked.Add(again)
-	var lacks error
-	if s.done == nil {
-		lacks = f.reach(ctx)
-	}
-	b := cloud.Beat{Leaves: lacks != nil, Offer: f.offer(), Acts: true}
+	lacks := f.lacks(ctx)
+	b := cloud.Beat{Leaves: lacks != nil && s.done == nil, Offer: f.offer(ctx), Acts: true}
 	if s.done != nil {
 		if b.Term, _ = f.role.may(); b.Term != 0 {
 			if err := f.endLeases(); err != nil {
@@ -198,12 +201,27 @@ func (s *shift) take(ctx context.Context) error {
 	}
 	f.share.beat(&b)
 	at, n, err := f.beat(ctx, j, b)
+	if ctx.Err() == nil {
+		f.able.heard(err)
+		if fault := f.noteLacks(); fault != nil {
+			s.tell("what this host lacks cannot be written: " + fault.Error())
+		}
+	}
+	if err != nil && at.Work && client.Status(err) == http.StatusUnauthorized {
+		term, _ := f.role.may()
+		f.role.set(true, true, term, time.Time{})
+		s.halt()
+		f.take(s.ctx, nil)
+		return errors.Join(err, f.amend(j, func(now *joined) { now.Until = time.Time{} }))
+	}
 	if err != nil {
-		if !j.others() {
+		if !j.others() && !f.role.started {
 			term, _ := f.role.may()
 			f.role.set(false, false, term, time.Time{})
-			s.begin(ctx)
-			err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false))
+			if lacks == nil {
+				s.begin(ctx)
+				err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false))
+			}
 		}
 		return fmt.Errorf("the hub does not say which host is prime: %w", err)
 	}
@@ -243,23 +261,21 @@ func (s *shift) take(ctx context.Context) error {
 		if f.share.over() {
 			return nil
 		}
-		_, _, err := f.beat(ctx, j, f.leaving())
+		_, _, err := f.beat(ctx, j, f.leaving(ctx))
 		return err
 	case n.Prime:
 		err := f.follow(ctx, at, j, n.Head, true, s.halt)
-		if err == nil && s.done == nil {
-			err = f.reach(ctx)
-		}
-		if err == nil {
+		behind := err == nil && s.done == nil && f.lacks(ctx) != nil
+		if err == nil && !behind {
 			err = f.amend(j, func(now *joined) { now.Until = until })
 		}
-		if err != nil {
+		if err != nil || behind {
 			s.halt()
 			f.role.set(true, others, n.Term, time.Time{})
 			if f.share.over() {
 				return err
 			}
-			_, _, left := f.beat(ctx, j, f.leaving())
+			_, _, left := f.beat(ctx, j, f.leaving(ctx))
 			return errors.Join(err, left)
 		}
 		f.role.set(false, others, n.Term, until)
@@ -276,11 +292,15 @@ func (s *shift) take(ctx context.Context) error {
 	s.tell(who + ", and this host stands by for work")
 	err = f.follow(ctx, at, j, n.Head, false, s.halt)
 	f.take(s.ctx, n.Leases)
-	return errors.Join(lacks, err)
+	if lacks == nil && !f.share.over() && f.lacks(ctx) != nil {
+		_, _, left := f.beat(ctx, j, f.leaving(ctx))
+		return errors.Join(err, left)
+	}
+	return err
 }
 
-func (f *Factory) leaving() cloud.Beat {
-	b := cloud.Beat{Leaves: true, Offer: f.offer()}
+func (f *Factory) leaving(ctx context.Context) cloud.Beat {
+	b := cloud.Beat{Leaves: true, Offer: f.offer(ctx)}
 	f.share.beat(&b)
 	return b
 }
@@ -312,7 +332,7 @@ func (f *Factory) leave(tell func(string)) {
 		err = f.send(ctx)
 	}
 	if err == nil {
-		_, _, err = f.beat(ctx, j, f.leaving())
+		_, _, err = f.beat(ctx, j, f.leaving(ctx))
 	}
 	if err != nil {
 		tell("the hub is not told that this host leaves: " + err.Error())
@@ -375,20 +395,6 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 		common, _ = ledger.Head(theirs)
 	}
 	return f.sent(j, common)
-}
-
-func (f *Factory) reach(ctx context.Context) error {
-	source, err := f.source()
-	if err != nil || f.tree().commit(ctx, source) != "" {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, answering)
-	defer cancel()
-	_, err = f.tree().git(ctx, "fetch", "--quiet", "--all")
-	if f.tree().commit(ctx, source) != "" {
-		return nil
-	}
-	return errors.Join(fmt.Errorf("the applied commit %s is not in %s, and this host cannot work until it is: git fetch REMOTE %s", source, f.Root, source), err)
 }
 
 func (f *Factory) setAside(events []ledger.Event) error {

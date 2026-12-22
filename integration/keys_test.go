@@ -2,6 +2,8 @@ package integration
 
 import (
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -12,8 +14,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
 
@@ -131,5 +135,161 @@ func TestAC7AnAgentSetsUpAHostWithAKeyAndNobodyPresent(t *testing.T) {
 	}
 	if !strings.Contains(said, fmt.Sprintf("requests listening on %s", serverAddr)) {
 		t.Error("the test kept nothing of what the programs said")
+	}
+}
+
+func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
+	t.Parallel()
+	first := install(t)
+	server, b := first.signInService()
+	first.makeFactory()
+	stage := t.TempDir()
+	at := filepath.Join(first.factory, ".satelle")
+	for name, text := range map[string]string{
+		"scripts/hold":         "#!/bin/sh\nenv > " + stage + "/step.$SATELLE_ITEM\nwhile [ ! -e " + stage + "/open ]; do sleep 0.1; done\n",
+		"scripts/look":         "#!/bin/sh\nenv > " + stage + "/gate.$SATELLE_ITEM\n",
+		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"hold\"\ngates = [\"neat\"]\npass = \"last\"\n[steps.last]\nend = true\n",
+		"workflows/rules.toml": "[gates.neat]\ncommand = \"look\"\n[gates.liked]\nperson = \"reader\"\n[[workflows.rule]]\nworkflow = \"asked\"\ncategory = \"letter\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
+	} {
+		writeFile(t, filepath.Join(at, name), text)
+		if strings.HasPrefix(name, "scripts/") {
+			if err := os.Chmod(filepath.Join(at, name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	git(t, first.factory, "add", "--all")
+	git(t, first.factory, "commit", "-q", "-m", "Hold")
+	bare := filepath.Join(t.TempDir(), "remote.git")
+	git(t, first.home, "clone", "-q", "--bare", first.factory, bare)
+	git(t, first.factory, "remote", "add", "origin", bare)
+	first.ok("apply")
+	first.login(server, b)
+	first.ok("join")
+	first.serve()
+	first.until("the owner's host is prime", func() bool { h, found := first.prime(); return found && h.This })
+
+	vault := filepath.Join(t.TempDir(), "remotes")
+	cmd := first.command("satelle")("key", "new", "remotes", "--to", "umask 077; cat > "+vault, "--work", "--factory", "trial")
+	p, asked := first.confirmed(server, b, cmd)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("AC1: key new: %v\n%s", err, p.log.String())
+	}
+	if !strings.Contains(asked.Body, "They may join the factory trial, take its work, record what they did and leave.") {
+		t.Errorf("AC1: the page does not say what the key can do:\n%s", asked.Body)
+	}
+	private := strings.TrimSpace(mustRead(t, vault))
+	if seed, err := base64.StdEncoding.DecodeString(private); err != nil || len(seed) != 32 {
+		t.Fatalf("AC1: the store of secrets was given %d bytes, %v", len(seed), err)
+	}
+	row := func(used string) {
+		t.Helper()
+		if out := first.ok("key", "ls"); !regexp.MustCompile(`(?m)^\s*remotes\s+SHA256:\S+\s+factory trial, for work only\s+made 20\S+\s+` + used).MatchString(out) {
+			t.Errorf("AC4: key ls says\n%s", out)
+		}
+	}
+	row("never used$")
+
+	remotes := []*installed{first.another(), first.another()}
+	var logs []*program
+	for _, r := range remotes {
+		git(t, r.factory, "remote", "set-url", "origin", bare)
+		r.env = append(r.env, "SATELLE_AGENT_SIGNIN_KEY="+private)
+		if out := r.ok("login", server, "--key"); out != "signed in to "+server+" as ann with the key remotes, for work only" {
+			t.Errorf("AC2: login says %s", out)
+		}
+		r.ok("join")
+		log := r.serve()
+		logs = append(logs, log)
+		r.until("the remote stands by", func() bool { return strings.Contains(log.log.String(), "and this host stands by for work") })
+	}
+	row("last used 20")
+
+	file := filepath.Join(first.home, "story.toml")
+	raise := func(title string) string {
+		t.Helper()
+		writeFile(t, file, fmt.Sprintf("title = %q\ntext = \"a text\"\nrepository = \"trial\"\n", title))
+		return first.ok("story", "new", file)
+	}
+	ended := func(ids []string) func() bool {
+		return func() bool {
+			out := first.ok("story", "ls")
+			return !slices.ContainsFunc(ids, func(id string) bool { return !strings.Contains(out, id+"  small  last") })
+		}
+	}
+	if out, err := remotes[0].satelle("story", "new", file); err == nil || !strings.Contains(out, "this machine is signed in for work only") {
+		t.Errorf("AC2: a person acts at a remote: %v\n%s", err, out)
+	}
+	if out, err := remotes[0].satelle("key", "ls"); err == nil || !strings.Contains(out, "does not reach the keys") {
+		t.Errorf("AC2: a remote lists the keys: %v\n%s", err, out)
+	}
+	before := []string{raise("one"), raise("two"), raise("three")}
+	first.until("each host does a step", func() bool {
+		begun, _ := filepath.Glob(filepath.Join(stage, "step.*"))
+		return len(begun) == 3 && len(first.status().Runs) == 3
+	})
+	hosts := first.status().Joined.Hosts
+	page := b.Open(server + "/f/trial/").Body
+	if len(hosts) != 3 {
+		t.Fatalf("AC3: the hosts are %+v", hosts)
+	}
+	for _, h := range hosts[1:] {
+		if !strings.Contains(page, h.Name()) || h.Signed != cloud.ByDevice {
+			t.Errorf("AC3: the page does not name %s, which signed in as a %s", h.Name(), h.Signed)
+		}
+	}
+	if n := strings.Count(page, "ann (device)"); n != 2 {
+		t.Errorf("AC3: the page shows %d devices:\n%s", n, page)
+	}
+	writeFile(t, filepath.Join(stage, "open"), "")
+	first.until("the stories end", ended(before))
+
+	first.ok("key", "revoke", "remotes")
+	for n, r := range remotes {
+		r.until("the remote stops", func() bool { return strings.Contains(logs[n].log.String(), "is no longer good") })
+	}
+	after := []string{raise("four"), raise("five"), raise("six")}
+	first.until("the prime does the rest", ended(after))
+	did := map[string]int{}
+	for _, e := range first.kept() {
+		var said struct{ Worker string }
+		if e.Operation != engine.OpStarted {
+			continue
+		}
+		if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(before, e.Subject) {
+			did["before "+said.Worker]++
+		} else {
+			did["after "+said.Worker]++
+		}
+	}
+	for _, h := range hosts {
+		if did["before "+h.Worker()] == 0 || !h.This && did["after "+h.Worker()] != 0 {
+			t.Errorf("AC4: %s did %v", h.Name(), did)
+		}
+	}
+	if out, err := remotes[0].satelle("login", server, "--key"); err == nil || !strings.Contains(out, "the sign-in was refused") {
+		t.Errorf("AC4: a revoked key signs in: %v\n%s", err, out)
+	}
+
+	said := first.said.String()
+	for _, r := range remotes {
+		said += r.said.String()
+	}
+	if strings.Contains(said, private) || !strings.Contains(said, "for work only") {
+		t.Error("AC6: the private half was printed or logged, or nothing was kept of what the programs said")
+	}
+	for _, kind := range []string{"step", "gate"} {
+		if seen, _ := filepath.Glob(filepath.Join(stage, kind+".*")); len(seen) != 6 {
+			t.Errorf("AC6: %d scripts of a %s wrote their environment", len(seen), kind)
+		}
+	}
+	for _, at := range []string{stage, first.factory, first.home, remotes[0].home, remotes[1].home} {
+		out, err := fixtureCommand(t, "grep", "-rlF", "--", private, at).CombinedOutput()
+		if exit := new(exec.ExitError); !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			t.Errorf("AC6: the private half is under %s, or it cannot be looked for: %v\n%s", at, err, out)
+		}
 	}
 }

@@ -59,6 +59,7 @@ type Pressure struct {
 type Repository struct {
 	Path    string
 	Branch  string
+	URL     string
 	Secrets []string
 }
 
@@ -103,6 +104,7 @@ type Factory struct {
 	ends     atomic.Bool
 	share    share
 	able     able
+	supplied supplied
 	program  program
 	gauge    gauge
 	runners  map[engine.Kind]engine.Runner
@@ -116,6 +118,10 @@ type Factory struct {
 	lent     *lent
 	took     bool
 	tell     func(string)
+
+	begun     begun
+	trusting  sync.Mutex
+	untrusted map[string]string
 }
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")
@@ -180,6 +186,10 @@ func (f *Factory) opened(store *Store) (_ *Factory, err error) {
 	f.tell = func(string) {}
 	host, _ := os.Hostname()
 	if f.Book, err = engine.Open(f.store, host, time.Now); err != nil {
+		f.store.Close()
+		return nil, err
+	}
+	if f.begun, f.role.started, err = f.started(); err != nil {
 		f.store.Close()
 		return nil, err
 	}
@@ -285,6 +295,9 @@ func configIn(dir string) (Config, error) {
 	for name, r := range c.Repositories {
 		if r.Path == "" || r.Branch == "" {
 			return c, fmt.Errorf("%s: repositories.%s needs both path and branch", configFile, name)
+		}
+		if err := plain("the repository", r.URL); err != nil {
+			return c, fmt.Errorf("%s: repositories.%s.url: %w", configFile, name, err)
 		}
 	}
 	return c, nil

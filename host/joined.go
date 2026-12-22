@@ -153,7 +153,8 @@ func (f *Factory) Join(ctx context.Context, server string) (*Joined, error) {
 	}); err != nil {
 		return nil, err
 	}
-	f.reach(ctx)
+	source, _ := f.source()
+	f.hold(ctx, source)
 	return f.Joined()
 }
 
@@ -164,7 +165,11 @@ func (f *Factory) name(ctx context.Context) (string, error) {
 			return "", err
 		}
 	}
+	lacks := f.hold(ctx, source)
 	c, err := f.configAt(ctx, source)
+	if err != nil && lacks != nil {
+		return "", lacks
+	}
 	return c.Name, err
 }
 
@@ -299,6 +304,17 @@ func MachineMayAct(root, act string) error {
 		return err
 	}
 	return MayAct(Caller{engine.Actor{}, inside}, act)
+}
+
+func (f *Factory) PersonMayAct(act string) error {
+	j, err := f.joined()
+	if j == nil || err != nil {
+		return err
+	}
+	if s, err := client.SignedIn(j.Server); err == nil && s.Work {
+		return fmt.Errorf("%s is refused here: this machine is signed in for work only, so do it in the browser at %s, or on a machine that a person is signed in on", act, j.Server+cloud.PageOf(j.Name))
+	}
+	return nil
 }
 
 func (d *doctor) joined(ctx context.Context) {

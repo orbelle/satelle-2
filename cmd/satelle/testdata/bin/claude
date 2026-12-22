@@ -18,6 +18,10 @@ silent() {
 	printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","result":"all good, I think"}\n' "$id"
 	exit 0
 }
+stop() {
+	refuse
+	silent
+}
 limit() {
 	printf '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":%s,"rateLimitType":"five_hour","overageStatus":"rejected","isUsingOverage":false},"session_id":"%s"}\n' "$1" "$id"
 	printf '{"type":"result","subtype":"success","is_error":true,"session_id":"%s","result":"You'"'"'ve hit your 5-hour limit · resets 7:30pm (Australia/Sydney)"}\n' "$id"

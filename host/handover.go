@@ -290,15 +290,15 @@ func poured(fds []int) (text []byte, err error) {
 }
 
 type spoken struct {
-	Verdict engine.Verdict    `json:",omitempty"`
-	Reason  string            `json:",omitempty"`
-	Session string            `json:",omitempty"`
-	Refused string            `json:",omitempty"`
-	Fault   string            `json:",omitempty"`
-	Calls   map[string]string `json:",omitempty"`
-	Limited bool              `json:",omitempty"`
-	Until   time.Time         `json:",omitzero"`
-	Last    string            `json:",omitempty"`
+	Verdict  engine.Verdict    `json:",omitempty"`
+	Reason   string            `json:",omitempty"`
+	Session  string            `json:",omitempty"`
+	Refusals []string          `json:",omitempty"`
+	Fault    string            `json:",omitempty"`
+	Calls    map[string]string `json:",omitempty"`
+	Limited  bool              `json:",omitempty"`
+	Until    time.Time         `json:",omitzero"`
+	Last     string            `json:",omitempty"`
 }
 
 type process struct {
@@ -330,7 +330,7 @@ func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
 		calls[id] = veil(call)
 	}
 	p.Agent, p.Output = &c.agent, filepath.Join(f.sessionDir(c.session), "output.log")
-	p.Said = &spoken{a.verdict, veil(a.reason), a.session, veil(a.refused), veil(a.fault), calls, a.limited, a.until, veil(c.last)}
+	p.Said = &spoken{a.verdict, veil(a.reason), a.session, a.refused, veil(a.fault), calls, a.limited, a.until, veil(c.last)}
 	for _, o := range c.outs {
 		fd := -1
 		if !o.over && !c.exited {
@@ -357,7 +357,7 @@ func (p *process) child(f *Factory) (*child, error) {
 	if p.Said != nil {
 		a := p.Said
 		c.last = a.Last
-		c.answer = answer{a.Verdict, a.Reason, a.Session, a.Refused, a.Fault, a.Calls, a.Limited, a.Until}
+		c.answer = answer{a.Verdict, a.Reason, a.Session, a.Refusals, a.Fault, a.Calls, a.Limited, a.Until}
 	}
 	if c.answer.calls == nil {
 		c.answer.calls = map[string]string{}
@@ -411,7 +411,6 @@ type handover struct {
 	Items     int                    `json:",omitempty"`
 	Full      string                 `json:",omitempty"`
 	Unread    string                 `json:",omitempty"`
-	Behind    bool                   `json:",omitempty"`
 	Found     map[string]keptFinding `json:",omitempty"`
 	Concealed []int                  `json:",omitempty"`
 }
@@ -451,7 +450,7 @@ func (f *Factory) fill(r *handover, l *loans) error {
 		}
 	}
 	f.able.mu.Lock()
-	r.Items, r.Full, r.Unread, r.Behind, r.Found = f.able.items, f.able.full, f.able.unread, f.able.behind, map[string]keptFinding{}
+	r.Items, r.Full, r.Unread, r.Found = f.able.items, f.able.full, f.able.unread, map[string]keptFinding{}
 	for need, found := range f.able.found {
 		r.Found[need] = keptFinding{found.until, found.fault}
 	}
@@ -597,7 +596,7 @@ func (f *Factory) takeKnown(r *handover, tell func(string)) {
 	}
 	f.able.mu.Lock()
 	defer f.able.mu.Unlock()
-	f.able.items, f.able.full, f.able.unread, f.able.behind = r.Items, r.Full, r.Unread, r.Behind
+	f.able.items, f.able.full, f.able.unread = r.Items, r.Full, r.Unread
 	for need, found := range r.Found {
 		f.able.found[need] = finding{found.Until, found.Fault}
 	}

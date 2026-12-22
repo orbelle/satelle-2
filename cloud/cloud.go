@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"slices"
@@ -110,6 +111,12 @@ type Host struct {
 
 func (h Host) Worker() string { return fmt.Sprintf("host %d", h.ID) }
 
+func (h Host) Cannot() string {
+	var said struct{ Cannot string }
+	json.Unmarshal(h.Offer, &said)
+	return said.Cannot
+}
+
 type Load struct {
 	At       time.Time `json:"at"`
 	Measures []Measure `json:"measures"`
@@ -122,6 +129,30 @@ type Measure struct {
 	Name  string  `json:"name"`
 	Value float64 `json:"value"`
 	Fault string  `json:"fault,omitempty"`
+}
+
+const OfAgent = "agent "
+
+type Lack struct {
+	What string
+	Why  string
+}
+
+func Lacking(lacks map[string]string) (all []Lack) {
+	for _, what := range slices.Sorted(maps.Keys(lacks)) {
+		if !strings.HasPrefix(what, OfAgent) {
+			all = append(all, Lack{what, lacks[what]})
+		}
+	}
+	return all
+}
+
+func (h Host) Lacks() []Lack {
+	var offer struct{ Lacks map[string]string }
+	if h.Gone || json.Unmarshal(h.Offer, &offer) != nil {
+		return nil
+	}
+	return Lacking(offer.Lacks)
 }
 
 func (h Host) Load() *Load {
@@ -346,6 +377,7 @@ type Credential struct {
 	Principal string `json:"principal"`
 	Hub       string `json:"hub"`
 	Key       string `json:"key,omitempty"`
+	Work      bool   `json:"work,omitempty"`
 }
 
 type NewKey struct {
@@ -353,6 +385,7 @@ type NewKey struct {
 	Public  []byte `json:"public"`
 	Factory string `json:"factory"`
 	Machine string `json:"machine"`
+	Work    bool   `json:"work,omitempty"`
 }
 
 type Key struct {
@@ -361,6 +394,7 @@ type Key struct {
 	Factory     string    `json:"factory"`
 	Made        time.Time `json:"made"`
 	Used        time.Time `json:"used"`
+	Work        bool      `json:"work,omitempty"`
 }
 
 type RevokeKey struct {

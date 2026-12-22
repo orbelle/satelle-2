@@ -173,6 +173,25 @@ CREATE INDEX ON cloud.acts (factory) WHERE event IS NULL;
 CREATE INDEX ON cloud.acts (factory, subject, made);
 `}, {Lowest: 2, Rights: actRights, Tables: `
 ALTER TABLE cloud.hosts ADD COLUMN version text NOT NULL DEFAULT '', ADD COLUMN agents jsonb NOT NULL DEFAULT 'null';
+`}, {Lowest: 2, Rights: actRights, Tables: `
+ALTER TABLE cloud.keys ADD COLUMN work boolean NOT NULL DEFAULT false;
+`}, {Lowest: 2, Rights: actRights, Tables: `
+CREATE TABLE cloud.clients (
+	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	account bigint NOT NULL REFERENCES cloud.accounts,
+	name text NOT NULL,
+	client text NOT NULL,
+	redirect text NOT NULL,
+	challenge text NOT NULL,
+	code bytea UNIQUE,
+	token bytea UNIQUE,
+	refresh bytea UNIQUE,
+	spent bytea,
+	expires timestamptz NOT NULL,
+	until timestamptz NOT NULL,
+	made timestamptz NOT NULL DEFAULT now(),
+	renewed timestamptz NOT NULL DEFAULT now()
+);
 `}}
 
 type plain string

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -275,7 +276,14 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 
 func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	h := handOf(ctx)
-	p, err := f.place(ctx, a.Item)
+	source, err := f.source()
+	if err == nil {
+		err = f.hold(ctx, source)
+	}
+	var p place
+	if err == nil {
+		p, err = f.place(ctx, a.Item)
+	}
 	if h != nil && h.parcel != nil && err == nil {
 		return f.bringBack(ctx, p, a, h.parcel.report(), *h.parcel.Now, h.since)
 	}
@@ -376,9 +384,14 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 	host, away := f.away(who)
 	if !away && !f.share.carries(a.Event()) {
 		r := s.local.Run(ctx, a)
-		if f.role.many() && ctx.Err() == nil {
-			f.publishUnlessItEnds(ctx, a.Item)
+		if ctx.Err() != nil || !f.role.many() {
+			return r
 		}
+		if f.role.started {
+			a.Worker = who
+			return f.safe(ctx, a, r, time.Now())
+		}
+		f.publishUnlessItEnds(ctx, a.Item)
 		return r
 	}
 	if !away {
@@ -404,6 +417,43 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 		}
 	}
 	return r
+}
+
+func (f *Factory) safe(ctx context.Context, a engine.Action, r engine.Report, began time.Time) engine.Report {
+	p, err := f.place(ctx, a.Item)
+	if err == nil && !p.hasCommits() {
+		return r
+	}
+	var now engine.Revision
+	if err == nil {
+		now, err = f.Revision(ctx, a.Item)
+	}
+	var made parcel
+	if err != nil {
+		made = stays(err)
+	} else {
+		made = f.bringBack(ctx, p, a, r, now, began)
+	}
+	if ctx.Err() != nil {
+		return r
+	}
+	if made.Lost == "" {
+		if now.ID != a.Revision.ID {
+			f.pushed.Store(a.Item, now.ID)
+		}
+		r.Now = &now
+		return r
+	}
+	if name, err := f.target(a.Item); err == nil {
+		f.able.forget(remoteOf(name))
+	}
+	f.gaveBack.Store(refusal{a.Item, a.Step, a.Worker}, back{time.Now().Add(unwelcome), made.Lost})
+	if a.Revision.ID != "" && p.hasCommits() {
+		if err := f.returns(ctx, p, a.Revision.ID); err != nil {
+			f.tell(fmt.Sprintf("the worktree of %s is not reset to %s: %v", a.Item, a.Revision.ID, err))
+		}
+	}
+	return engine.Report{Verdict: engine.Cannot, Reason: made.Lost, Lost: made.Lost}
 }
 
 func (f *Factory) publishUnlessItEnds(ctx context.Context, id string) {
@@ -461,16 +511,16 @@ func (f *Factory) held() map[string]map[string][]engine.Action {
 }
 
 type offer struct {
-	Items int               `json:"items"`
-	Full  string            `json:"full,omitempty"`
-	Ends  bool              `json:"ends,omitempty"`
-	Has   []string          `json:"has,omitempty"`
-	Lacks map[string]string `json:"lacks,omitempty"`
-	Waits map[string]string `json:"waits,omitempty"`
-	Load  *cloud.Load       `json:"load,omitempty"`
+	Items  int               `json:"items"`
+	Cannot string            `json:"cannot,omitempty"`
+	Full   string            `json:"full,omitempty"`
+	Ends   bool              `json:"ends,omitempty"`
+	Has    []string          `json:"has,omitempty"`
+	Lacks  map[string]string `json:"lacks,omitempty"`
+	Waits  map[string]string `json:"waits,omitempty"`
+	Load   *cloud.Load       `json:"load,omitempty"`
 
 	Places []string `json:"places,omitempty"`
-	Behind bool     `json:"behind,omitempty"`
 
 	Runs *cloud.Program `json:"runs,omitempty"`
 }
@@ -481,7 +531,8 @@ type obstacle struct {
 }
 
 func offered(h cloud.Host) (o offer, ok bool) {
-	return o, json.Unmarshal(h.Offer, &o) == nil && o.Items != 0
+	err := json.Unmarshal(h.Offer, &o)
+	return o, err == nil && o.Items != 0
 }
 
 func (f *Factory) offerOf(h cloud.Host) (offer, bool) {
@@ -501,6 +552,9 @@ func waits(hosts []cloud.Host) (o offer, prime bool) {
 }
 
 func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string, full []string) {
+	if err := f.lacks(ctx); err != nil {
+		return "", err.Error(), nil
+	}
 	check := a.Kind == engine.KindCheck
 	if !f.role.many() {
 		if !check {
@@ -550,6 +604,9 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) (why string, full bool) {
 	o, ok := f.offerOf(h)
 	var needs []string
+	if why := h.Cannot(); !h.This && why != "" {
+		return why, false
+	}
 	if !h.This && !h.Serves {
 		return cmp.Or(o.Full, "its serve does not run"), false
 	}
@@ -570,7 +627,23 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		if target == "" {
 			return "the files of an item with no repository stay on the prime", false
 		}
+	} else if f.role.started {
+		if f.unchecked() {
+			return "its first checks have not ended", false
+		}
+		if target == "" {
+			return "the files of an item with no repository would be lost with this machine", false
+		}
+	}
+	if !h.This || f.role.started {
 		needs = append(needs, remoteOf(target))
+	}
+	if a.Agent == "" || len(a.Commands) != 0 {
+		for _, need := range slices.Sorted(maps.Keys(o.Lacks)) {
+			if strings.HasPrefix(need, ofTool) {
+				needs = append(needs, need)
+			}
+		}
 	}
 	if target != "" {
 		needs = append(needs, repositoryOf(target))
@@ -607,7 +680,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	}
 	why, full = f.crowded(ctx, a, held, "it", o.Items)
 	if o.Full != "" && len(held[a.Item]) == 0 && (why == "" || full) {
-		return o.Full, !o.Behind
+		return o.Full, true
 	}
 	return why, full
 }

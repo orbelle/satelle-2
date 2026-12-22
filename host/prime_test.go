@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -422,6 +424,7 @@ func TestAC4AHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt(t *testing.T) {
 	}
 	holds(t, b.MayChange(t.Context(), "story new"), "no host is prime now")
 	git(t, b.Root, "remote", "add", "origin", url)
+	b.hasten()
 	b.says("this host is prime under number")
 	b.raise("sto_1")
 	b.until("it works once it has the commit", func() bool { return b.ended("sto_1") })
@@ -453,11 +456,11 @@ func TestAC2AHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleB
 	b.asked.Store(&asked)
 	b.serve()
 	b.says("this host cannot work until it is")
-	hosts, err := a.askHosts(t.Context(), a.server, "trial")
-	must(t, err)
-	if slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Prime }) {
-		t.Errorf("AC2: a host that cannot work keeps the role: %+v", hosts)
-	}
+	b.until("a host that cannot work gives the role back", func() bool {
+		hosts, err := a.askHosts(t.Context(), a.server, "trial")
+		must(t, err)
+		return !slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Prime })
+	})
 	if _, may := b.role.may(); may || fetches.Load() == 0 || early.Load() != 0 {
 		t.Errorf("AC2: it may act: %t, and it might %d times of %d before it had the ledger", may, early.Load(), fetches.Load())
 	}
@@ -629,4 +632,79 @@ func TestTheLoadReachesTheHubOutsideTheLedger(t *testing.T) {
 			t.Errorf("the ledger holds the load: %+v", e)
 		}
 	}
+}
+
+func (s *site) forWork(w *trial) (m *member, b *browsertest.Browser) {
+	s.t.Helper()
+	m = s.member(w, false)
+	b = s.SignIn(m.server, cloudtest.Ann)
+	at, err := client.SignedIn(m.server)
+	must(s.t, err)
+	var private string
+	_, err = at.NewKey(s.t.Context(), "remotes", "trial", true, func(_ string, args ...any) {
+		cloudtest.Confirm(b, m.server, args[2].(string), "approve")
+	}, func(text string) error { private = text; return nil })
+	must(s.t, err)
+	_, err = client.LoginWithKey(s.t.Context(), m.server, private)
+	must(s.t, err)
+	return m, b
+}
+
+func TestAC2APersonActsInTheBrowserAndNotAtAMachineForWork(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	w.apply()
+	person, device := s.member(w, false), s.member(w.clone(), true)
+	work, _ := s.forWork(w.clone())
+	must(t, work.PersonMayAct("story new"))
+	for _, m := range []*member{person, device, work} {
+		_, err := m.Join(t.Context(), m.server)
+		must(t, err)
+	}
+	must(t, person.PersonMayAct("story new"))
+	must(t, device.PersonMayAct("story new"))
+	holds(t, work.PersonMayAct("story new"), "story new is refused here: this machine is signed in for work only, so do it in the browser at "+work.server+"/f/trial/")
+}
+
+func TestAC4AMachineForWorkStopsWhenItsKeyIsRevokedAlsoWhenItIsAlone(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	w.apply()
+	person := s.member(w, false)
+	_, err := person.Join(t.Context(), person.server)
+	must(t, err)
+	m, b := s.forWork(w.clone())
+	_, err = m.Join(t.Context(), m.server)
+	must(t, err)
+	_, err = client.Logout(t.Context(), person.server)
+	must(t, err)
+	m.serve()
+	m.says("this host is prime under number")
+	m.raise("sto_1")
+	m.until("it works alone", func() bool { return m.ended("sto_1") })
+
+	page := b.Open(m.server + "/keys")
+	mark := regexp.MustCompile(`name="key" value="([^"]+)"`).FindStringSubmatch(page.Body)
+	if mark == nil {
+		t.Fatalf("the page shows no key:\n%s", page.Body)
+	}
+	b.Submit(page, "/keys", url.Values{"key": {html.UnescapeString(mark[1])}})
+	m.says("is no longer good")
+	m.until("it may not act", func() bool { _, may := m.role.may(); return !may })
+	m.raise("sto_2")
+	idle := func(when string) {
+		t.Helper()
+		time.Sleep(again + 4*every)
+		if did := operations(m.events0(), "sto_2"); slices.Contains(did, engine.OpStarted) {
+			t.Errorf("AC4: %s it takes work: %v", when, did)
+		}
+	}
+	idle("after its key was revoked")
+	m.stop()
+	said := len(m.said.String())
+	m.serve()
+	m.until("the next serve says so", func() bool { return strings.Contains(m.said.String()[said:], "is no longer good") })
+	idle("started again")
 }

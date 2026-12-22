@@ -136,6 +136,21 @@ func TestScreenSaysWhatStatusSaysAC6(t *testing.T) {
 	}
 }
 
+func TestStatusSaysWhichHostCannotWorkAndWhyAC4(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Offer: json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)},
+		cloud.Host{ID: 3, Machine: "pi", Offer: json.RawMessage(`{"items":0,"cannot":"the commit is lost"}`)})
+	s.Runs = []host.Line{{Item: "sto_a", Step: "validate", What: "gate tests", Since: ago(time.Minute), Host: "mac (host 2)"}}
+	var out bytes.Buffer
+	call{out: &out}.print(s)
+	for _, want := range []string{`mac \(host 2\) .*cannot work: the commit is away, does sto_a validate`, `pi \(host 3\) .*cannot work: the commit is lost  +does not say`} {
+		if !regexp.MustCompile(want).MatchString(out.String()) {
+			t.Errorf("AC4: status does not say %q:\n%s", want, out.String())
+		}
+	}
+}
+
 func TestAC2OnlyAFailedAgentIsListedAsNotWorking(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
@@ -153,6 +168,21 @@ func TestAC2OnlyAFailedAgentIsListedAsNotWorking(t *testing.T) {
 			`\n+agents not checked lately` + c.two + `\n +reviewer +never checked\n +spare +checked ` + regexp.QuoteMeta(clock(s.Agents[4].Checked)) + `\n`
 		if !regexp.MustCompile(want).MatchString(c.text) || strings.Contains(c.text, "coder") {
 			t.Errorf("%s is\n%s", name, c.text)
+		}
+	}
+}
+
+func TestAC4StatusNamesWhatAMachineLacksAndWhy(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	offer := json.RawMessage(`{"lacks":{"tool pen":"the sum is another","agent scribe":"shown elsewhere"}}`)
+	s.Lacks = []cloud.Lack{{What: "the hub", Why: "it does not answer"}}
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Offer: offer}, cloud.Host{ID: 3, Machine: "pi", Offer: offer, Gone: true}, cloud.Host{ID: 4, Machine: "own", This: true, Offer: offer})
+	var out bytes.Buffer
+	call{out: &out}.print(s)
+	for name, text := range map[string]string{"status": out.String(), "the screen": strings.Join(frame(s, nil, 120, 40), "\n")} {
+		if !regexp.MustCompile(`machines lack.*\n +this machine +the hub +it does not answer *\n +mac \(host 2\) +tool pen +the sum is another *\n`).MatchString(text) || strings.Contains(text, "scribe") || strings.Count(text, "tool pen") != 1 {
+			t.Errorf("AC4: %s is\n%s", name, text)
 		}
 	}
 }

@@ -14,6 +14,10 @@ satelle serve         # does the work, until it is stopped
 satelle status
 ```
 
+In a factory, or in the worktree of one of its stories, `satelle check` also
+names each open item that would lose an agent or a repository it still needs,
+and fails.
+
 `satelle help` lists every command, and [The files of a factory](SUBSTRATE.md)
 names every key those files can hold. No hub, sign-in or network is needed.
 
@@ -47,18 +51,32 @@ without one it is what the source has checked out.
 `satelle serve` works for one factory while its terminal is open. The service
 works for every factory given to it, and goes on after a restart of the
 machine. It is a service of your user: systemd on Linux, launchd on macOS.
+`satelle join` sets up the service: it installs it, starts it and gives it the
+factory.
 
 ```sh
-satelle service install     # makes and starts it, and gives it the factory you are in
-satelle service add DIR     # gives it one more factory
-satelle service drop DIR    # takes a factory from it
-satelle service remove      # takes the service away, and leaves the factories
+satelle join                        # joins, and sets up the service
+satelle join --no-service           # only joins
+satelle service install             # makes and starts it, and gives it the factory you are in
+satelle service install --replace   # also when it runs another copy of satelle: from then on it runs this one
+satelle service add DIR             # gives it one more factory
+satelle service drop DIR            # takes a factory from it
+satelle service remove              # takes the service away, and leaves the factories
 ```
 
 - Run `install` again at any time. It mends what is not right and changes
   nothing else.
-- `satelle join` gives the factory to the service. A factory that joined with
-  an earlier release is given once, with `satelle service add`.
+- `satelle join` leaves a service that is there and sound as it is, and gives
+  it the factory. A factory that joined with an earlier release, or with
+  `--no-service`, is given once: with `satelle service install` where there is
+  no service yet, else with `satelle service add`.
+- Where no service can be installed, as in a container without systemd, the
+  join succeeds and says why. `satelle serve` does the work there.
+- The service may run another copy of satelle than the one you run. That is no
+  fault while that copy can work for the factory: `satelle status` and
+  `satelle doctor` name its program and version. `install` then changes
+  nothing. `--replace` makes the service run your copy, and starts it again for
+  every factory.
 - The service works for a factory in one checkout. A second one is refused,
   and the first is named.
 - To start at boot, systemd must let your services linger, and a Mac must sign
@@ -77,6 +95,102 @@ satelle service remove      # takes the service away, and leaves the factories
 - `satelle status` and `satelle doctor` name what is wrong with the service,
   and the command that mends it. Its log is in `journalctl --user -u satelle`,
   or in `~/Library/Logs/satelle.log`.
+
+## A worker in a container
+
+The image `satelle-worker.Dockerfile` starts as a worker of a factory with
+nobody present, and needs no volume:
+
+```sh
+docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.example \
+  --env SATELLE_FACTORY_URL=https://git.example.com/team/factory.git \
+  --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN satelle-2-worker:COMMIT
+```
+
+| Variable | What it is |
+|---|---|
+| `SATELLE_SERVER` | The address of the server. |
+| `SATELLE_FACTORY_URL` | The git address of the factory. It holds no sign-in. |
+| `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. |
+| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. Git gives it only to the host of `SATELLE_FACTORY_URL`, and never over plain http. When it ends, start the container again with a new one. |
+| those of `agents.NAME.sign_in` | What each agent program signs in with. |
+
+- It signs in, clones the factory, joins and hands the role of prime back. Until
+  that works it tries again every 30 seconds.
+- Then it clones each repository that has `repositories.NAME.url`, installs the
+  [tools](SUBSTRATE.md#toolstoml) and runs `satelle serve`. It takes work once it
+  has checked its agents, tools, repositories and the hub, and only the work
+  that they allow.
+- `docker logs` and `docker exec CONTAINER satelle status` name what failed and
+  why. The page of the factory does too, as long as the hub can be reached.
+- `docker stop` hands back what runs and leaves the factory. What a killed
+  container did goes on elsewhere from the record. An item with no repository
+  is not worked on here, because its files would be lost.
+
+## Make another machine a worker
+
+In the factory, on a machine that has joined, is signed in and serves it:
+
+```sh
+satelle worker nuc            # nuc is the name that ssh knows the other machine by
+satelle worker nuc --trust    # also lets an agent program there trust the folder of the factory
+```
+
+- It puts this release, the factory and its repositories on that machine, signs
+  it in as a device, joins it, starts the service there and checks each agent as
+  the service runs it. Each step is shown, and a fault with what mends it.
+- It needs ssh without a password to that machine, a git remote for the factory
+  and each repository, and access to those remotes from there.
+- The sign-in is confirmed in a browser on any machine. No key, token or
+  password goes over ssh.
+- An agent program that must trust a folder is told so after a `yes`, or with
+  `--trust`, for the folder of the factory alone.
+- Run it again at any time: it mends what is not right. Files that are not
+  committed there, and a factory of another name, are left as they are.
+- The service ends with the ssh session until an administrator lets it linger.
+  The command is printed: `sudo loginctl enable-linger NAME`.
+
+## Connect an AI client
+
+An AI client such as Claude reads the factories of a server over MCP. It needs
+only this address, where SERVER is the address of your server, such as
+`https://v2.satelle.dev`:
+
+```
+SERVER/mcp
+```
+
+- **Claude on the web:** add a custom connector in the settings, under
+  Connectors, and give it the address. Leave the OAuth fields empty.
+- **Claude on a phone:** a connector that was added on the web is there too.
+- **Claude Code in a terminal:** run the command, then type `/mcp` in Claude Code
+  and sign in.
+
+  ```sh
+  claude mcp add --transport http satelle SERVER/mcp
+  ```
+
+The browser opens the sign-in of the server. Then a page says which client asks,
+where its access goes and what it may do. Choose Allow only if you started this
+yourself. The client reads every factory that you may see and changes nothing. A
+token of a machine and a key are not taken.
+
+To end the access of a client, open **Clients** on a page of the server and choose
+End. It ends at once. A client that has not asked for 30 days signs in again.
+
+| Tool | What it reads |
+|---|---|
+| `factories` | the factories that you may see |
+| `overview` | what runs, waits and needs a person in one factory |
+| `stories` | its stories, by the filters of the page Stories |
+| `story` | one story with its text, gates, reasons and ledger |
+| `releases` | its queues, what they carry, and the tasks that took it |
+| `machines` | its machines and agents |
+| `text` | the rest of a text that another answer cut |
+
+Lists come in pages, and each answer names the page of the server that shows the
+same. A client may ask 60 times at once and then once a second. When it asks more
+often it is told how long to wait.
 
 ## Install a release
 
@@ -191,7 +305,7 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
 
 1. `scripts/release/build.sh COMMIT` builds the program for Linux and macOS
    with `install.sh` and `SHA256SUMS`, an image archive for each of
-   satelle-server, satelle-hub and satelle-site, and `release.json`: the
+   satelle-server, satelle-hub, satelle-site and the worker, and `release.json`: the
    commit, the version and each image's kind, archive and sha256. It needs go,
    docker, git and jq.
 2. `scripts/release/publish.sh COMMIT` makes the GitHub release `vX.Y.Z` at the

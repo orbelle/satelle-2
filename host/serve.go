@@ -104,6 +104,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	if !mine {
 		os.Remove(f.runtime(loadFile))
 	}
+	os.Remove(f.runtime(lacksFile))
 	f.program.starts(version)
 	s, err := f.shift(ctx, program, version, tell)
 	if err != nil {
@@ -143,10 +144,13 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	}
 	often(tidied, func() {
 		f.dropClosed()
-		f.tidy(tidying, tell)
+		if f.lacks(tidying) == nil {
+			f.tidy(tidying, tell)
+		}
 	})
+	often(looking, func() { f.supply(tidying, tell) })
 	often(looking, func() {
-		if err := f.measure(tidying, time.Now()); err != nil && tidying.Err() == nil {
+		if err := f.measure(tidying, time.Now()); err != nil && tidying.Err() == nil && f.lacks(tidying) == nil {
 			tell("the load of this machine is not known: " + err.Error())
 		}
 	})
@@ -162,7 +166,11 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			f.exchange(tidying, tell)
 		}
 	})
-	often(again, func() { f.followPrime(tidying, program, tell) })
+	often(again, func() {
+		if f.lacks(tidying) == nil {
+			f.followPrime(tidying, program, tell)
+		}
+	})
 	err = s.run(ctx)
 	cut := !f.share.over() && f.share.holds()
 	f.share.stop()

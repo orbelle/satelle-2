@@ -1,6 +1,7 @@
 package host
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"regexp"
@@ -36,11 +37,35 @@ func claudeUntil(said string, now time.Time) time.Time {
 	return until
 }
 
+func claudeTrusts(dir string) error {
+	return inHome(".claude.json", func(data []byte) ([]byte, error) {
+		kept := map[string]any{}
+		if len(data) != 0 {
+			read := json.NewDecoder(bytes.NewReader(data))
+			read.UseNumber()
+			if err := read.Decode(&kept); err != nil {
+				return nil, err
+			}
+		}
+		projects, err := table(kept, "projects")
+		if err != nil {
+			return nil, err
+		}
+		project, err := table(projects, dir)
+		if err != nil || project["hasTrustDialogAccepted"] == true {
+			return data, err
+		}
+		project["hasTrustDialogAccepted"] = true
+		return json.MarshalIndent(kept, "", "  ")
+	})
+}
+
 var claude = adapter{
 	stdin:   func(s session) string { return s.prompt },
 	markers: []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"},
 	install: "curl -fsSL https://claude.ai/install.sh | bash",
 	signIn:  "claude auth login",
+	records: claudeTrusts,
 	args: func(s session) []string {
 		tools := []string{"Read", "Glob", "Grep"}
 		if len(s.writes) != 0 {

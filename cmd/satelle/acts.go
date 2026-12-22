@@ -11,6 +11,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func (c call) who(f *host.Factory, act string) (host.Caller, error) {
@@ -25,6 +26,11 @@ func (c call) change(f *host.Factory, act string) (host.Caller, error) {
 	by, err := c.who(f, act)
 	if err != nil {
 		return by, err
+	}
+	if by.Kind == ledger.KindPerson {
+		if err := f.PersonMayAct(act); err != nil {
+			return by, err
+		}
 	}
 	return by, f.MayChange(c.ctx, act)
 }
@@ -77,6 +83,13 @@ func (c call) check(dir string) error {
 		return errUsage
 	}
 	notes, err := host.Check(dir)
+	for _, note := range notes {
+		c.say("note: %s", note)
+	}
+	if err != nil {
+		return err
+	}
+	notes, err = host.Strands(c.ctx, dir)
 	for _, note := range notes {
 		c.say("note: %s", note)
 	}
@@ -230,7 +243,11 @@ func (c call) login(here string) error {
 	if err != nil {
 		return err
 	}
-	c.say("signed in to %s as %s%s", s.Server, s.Principal, with(s.Key))
+	only := ""
+	if s.Work {
+		only = ", for work only"
+	}
+	c.say("signed in to %s as %s%s%s", s.Server, s.Principal, with(s.Key), only)
 	return nil
 }
 
@@ -271,7 +288,11 @@ func (c call) join(f *host.Factory) error {
 	if _, err := c.who(f, "join"); err != nil {
 		return err
 	}
-	j, err := f.Join(c.ctx, strings.Join(c.args, ""))
+	args := slices.DeleteFunc(slices.Clone(c.args), func(a string) bool { return a == "--no-service" })
+	if len(args) > 1 {
+		return errUsage
+	}
+	j, err := f.Join(c.ctx, strings.Join(args, ""))
 	if err != nil {
 		return err
 	}
@@ -279,8 +300,33 @@ func (c call) join(f *host.Factory) error {
 	if len(j.Hosts) > 1 {
 		c.say("the factory has %d hosts: the prime hands the work out, and serve does some of it on each", len(j.Hosts))
 	}
-	c.give(f.Root)
+	if len(args) != len(c.args) {
+		c.say("no service was set up: satelle service install, run in this factory, does it later")
+		return nil
+	}
+	c.joinService(f.Root)
 	return nil
+}
+
+func (c call) joinService(root string) {
+	did, err := host.Install(c.ctx, false)
+	for _, what := range did {
+		c.say("%s", what)
+	}
+	if err != nil && !errors.As(err, new(host.Another)) {
+		c.say("no service works for this factory: %s\n       satelle serve does the work while it runs", host.Veiled(err))
+		return
+	}
+	if !c.give(root) {
+		return
+	}
+	service := host.LookAtService(c.ctx, root)
+	for _, line := range ofService(service) {
+		c.say("%s", line)
+	}
+	if slices.ContainsFunc(service.Parts, func(p host.Finding) bool { return p.What == "service runs" && !p.Works }) {
+		c.say("satelle serve does the work until the service runs")
+	}
 }
 
 func (c call) handBack(f *host.Factory) error {

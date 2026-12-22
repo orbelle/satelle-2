@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -78,7 +79,7 @@ func TestNoNameOfAFactoryAndNoCommentIsInTheCode(t *testing.T) {
 				text, err := strconv.Unquote(lit.Value)
 				must(t, err)
 				for _, w := range word.FindAllString(text, -1) {
-					if names[w] && (file != "agy.go" || w != "plan") {
+					if names[w] && (file != "agy.go" || !slices.Contains([]string{"plan", "gemini"}, w)) {
 						t.Errorf("%s holds %q, a name of the factory's, in %q", file, w, text)
 					}
 				}
