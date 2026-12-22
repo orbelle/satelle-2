@@ -58,7 +58,9 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 		{ID: 4, Machine: "nuc", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Version: "v2.4.0", Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Fallback: "clerk", State: cloud.Working, Checked: beaten}}},
 		{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Principal: "ann", Seen: beaten, Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "no ink", Checked: beaten}}}}
 	w.must(w.book.Create("sto_6", engine.Created{Title: "Run here", Revision: engine.Revision{ID: "rev"}}, patron))
-	w.must(w.book.Do(w.next("sto_6"), machine, "host 7"))
+	attic := machine
+	attic.Place = "attic (host 7)"
+	w.must(w.book.Do(w.next("sto_6"), attic, "host 7"))
 	p, ctx := w.answers(), t.Context()
 	same := func(what string, got []string, want ...string) {
 		t.Helper()
@@ -150,12 +152,22 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 
 	m, page := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", 1, 1))
 	same("the machines", keys(m.Machines, func(m pages.MachineAnswer) string {
-		return fmt.Sprintf("%s (host %d) %s %s %s %v", m.Machine, m.ID, m.Role, m.SignedIn, m.Program, m.Works)
-	}), "nuc (host 4) orchestrates and works ann (person) satelle v2.4.0 []", "attic (host 7) stands by ann (device) does not say which satelle it runs [sto_6]")
+		return fmt.Sprintf("%s (machine %d) %s %s %s %v", m.Machine, m.ID, m.Role, m.SignedIn, m.Program, m.Works)
+	}), "nuc (machine 4) orchestrates and works ann (person) satelle v2.4.0 []", "attic (machine 7) stands by ann (device) does not say which satelle it runs [sto_6]")
 	same("the agents", keys(m.Agents, func(a pages.AgentAnswer) string {
 		return fmt.Sprint(a.Agent, " ", a.Machine, " ", a.State, " ", a.Reason)
 	}), "scribe 4 working ", "scribe 7 failing no ink")
-	w.shows(page, "nuc (host 4) orchestrates and works ann (person) satelle v2.4.0", "attic (host 7): failing", "no ink")
+	w.shows(page, "nuc orchestrates and works ann (person) satelle v2.4.0", "attic: failing", "no ink")
+	six, _ := told[pages.StoryAnswer](w)(p.Story(ctx, "fac_1", "sto_6", 1, 1, 1))
+	same("where the story is worked on", []string{six.Now}, "gate worthy (on attic)")
+	event, _ := told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "sto_6", fmt.Sprintf("event %d", six.Ledger.Items[0].Event), 0))
+	if first, _, _ := strings.Cut(event.Text, "\n"); !strings.HasSuffix(first, " on attic") {
+		t.Errorf("AC1: the text of an event: %q", first)
+	}
+	whole, _ := told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "", "machine 7", 0))
+	if !strings.HasPrefix(whole.Text, "attic\nstands by\n") {
+		t.Errorf("AC1: the text of a machine: %q", whole.Text)
+	}
 }
 
 func nasty(n int) string { return strings.Repeat("é\"<b>\\\n\x01日", n) }
@@ -353,7 +365,7 @@ func TestAC5AnswersAreShortAndTheRestCanBeAsked(t *testing.T) {
 		r, at := told[pages.ReleasesAnswer](w)(p.Releases(ctx, "fac_1", 1, page, 1))
 		return r.Carried, at
 	})
-	walk(w, "the machines", func(m pages.MachineAnswer) string { return fmt.Sprint(m.ID) }, func(m pages.MachineAnswer) string { return fmt.Sprintf("(host %d)", m.ID) }, func(page int) (pages.List[pages.MachineAnswer], string) {
+	walk(w, "the machines", func(m pages.MachineAnswer) string { return fmt.Sprint(m.ID) }, func(m pages.MachineAnswer) string { return fmt.Sprintf("(machine %d)", m.ID) }, func(page int) (pages.List[pages.MachineAnswer], string) {
 		m, at := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", page, 1))
 		return m.Machines, at
 	})

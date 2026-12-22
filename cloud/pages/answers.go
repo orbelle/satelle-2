@@ -299,6 +299,15 @@ func (h *Pages) read(ctx context.Context, factory string, do func(f Factory, k *
 	return a, err
 }
 
+func (h *Pages) named(ctx context.Context, factory string, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
+	return h.read(ctx, factory, func(f Factory, k *kept) (a Answer, err error) {
+		if k.hosts, err = h.source.Hosts(ctx, f.ID); err != nil {
+			return Answer{}, err
+		}
+		return do(f, k)
+	})
+}
+
 func asking(ctx context.Context, item string, q url.Values) *http.Request {
 	r, _ := http.NewRequestWithContext(ctx, http.MethodGet, "?"+q.Encode(), nil)
 	r.SetPathValue("item", item)
@@ -370,7 +379,7 @@ func (k *kept) nowOf(id string) string {
 	for _, l := range k.now[id] {
 		text := strings.TrimSuffix(l.Says()+": "+l.Why, ": ")
 		if l.Worker != "" {
-			text += " (on " + l.Worker + ")"
+			text += " (on " + cloud.Called(l.Worker, k.hosts) + ")"
 		}
 		said = append(said, text)
 	}
@@ -427,7 +436,7 @@ func (k *kept) listed(ctx context.Context, q url.Values, size, asked int) (*list
 }
 
 func (h *Pages) Stories(ctx context.Context, factory string, by Filter, page int) (Answer, error) {
-	return h.read(ctx, factory, func(_ Factory, k *kept) (Answer, error) {
+	return h.named(ctx, factory, func(_ Factory, k *kept) (Answer, error) {
 		q, err := by.query()
 		if err != nil {
 			return Answer{}, err
@@ -451,7 +460,7 @@ func (k *kept) carriedOf(queue, id string) CarriedAnswer {
 }
 
 func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, carries int) (Answer, error) {
-	return h.read(ctx, factory, func(_ Factory, k *kept) (Answer, error) {
+	return h.named(ctx, factory, func(_ Factory, k *kept) (Answer, error) {
 		q := url.Values{"page": {outer(events, perDetail, rows)}, "carried": {outer(carries, perList, some)}}
 		t, err := k.tell(ctx, id, q)
 		if err != nil {
@@ -490,7 +499,7 @@ func (k *kept) tell(ctx context.Context, id string, q url.Values) (told, error) 
 }
 
 func (h *Pages) Releases(ctx context.Context, factory string, queues, carries, tasks int) (Answer, error) {
-	return h.read(ctx, factory, func(f Factory, k *kept) (Answer, error) {
+	return h.named(ctx, factory, func(f Factory, k *kept) (Answer, error) {
 		_, content, _ := stories(k, asking(ctx, "", url.Values{"show": {viewQueues}, "carried": {outer(carries, perList, some)}}))
 		l := content.(*list)
 		var a ReleasesAnswer
@@ -531,7 +540,7 @@ func (m machine) load() string {
 }
 
 func (m machine) whole() string {
-	said := []string{m.Name(), m.Role, m.signedInAs(), m.Program.Program, m.fault(), m.load()}
+	said := []string{m.Called, m.Role, m.signedInAs(), m.Program.Program, m.fault(), m.load()}
 	for _, run := range m.Runs {
 		said = append(said, "works on "+run.Item)
 	}
@@ -556,13 +565,9 @@ func statesOf(hosts []cloud.Host, now time.Time) (all []stateOn) {
 func (s stateOn) of() string { return fmt.Sprintf("agent %s %d", s.Name, s.host) }
 
 func (h *Pages) Machines(ctx context.Context, factory string, page, agents int) (Answer, error) {
-	return h.read(ctx, factory, func(f Factory, k *kept) (Answer, error) {
-		hosts, err := h.source.Hosts(ctx, f.ID)
-		if err != nil {
-			return Answer{}, err
-		}
+	return h.named(ctx, factory, func(f Factory, k *kept) (Answer, error) {
 		return Answer{"", MachinesAnswer{
-			Machines: pick(machines(hosts, k.status.Runs), perList, page, func(m machine) MachineAnswer {
+			Machines: pick(machines(k.hosts, k.status.Runs), perList, page, func(m machine) MachineAnswer {
 				of := fmt.Sprintf("machine %d", m.ID)
 				a := MachineAnswer{ID: m.ID, Role: m.Role, Differs: m.Program.Differs, Seen: m.Seen.UTC(), Works: []string{}, WorksTotal: len(m.Runs)}
 				a.Machine = a.More.part(m.Machine, sizeName, of)
@@ -578,7 +583,7 @@ func (h *Pages) Machines(ctx context.Context, factory string, page, agents int) 
 				}
 				return a
 			}),
-			Agents: pick(statesOf(hosts, time.Now()), perList, agents, func(s stateOn) AgentAnswer {
+			Agents: pick(statesOf(k.hosts, time.Now()), perList, agents, func(s stateOn) AgentAnswer {
 				a := AgentAnswer{Machine: s.host, State: s.on.State, Until: s.on.Until.UTC(), Checked: s.on.Checked.UTC()}
 				a.Agent = a.More.part(s.Name, sizeName, s.of())
 				a.Program = a.More.part(s.Program, sizeName, s.of())
@@ -592,8 +597,8 @@ func (h *Pages) Machines(ctx context.Context, factory string, page, agents int) 
 }
 
 func (h *Pages) Text(ctx context.Context, factory, id, of string, from int) (Answer, error) {
-	return h.read(ctx, factory, func(f Factory, k *kept) (Answer, error) {
-		page, whole, err := h.whole(ctx, f, k, id, of)
+	return h.named(ctx, factory, func(f Factory, k *kept) (Answer, error) {
+		page, whole, err := k.whole(ctx, id, of)
 		if err != nil {
 			return Answer{}, err
 		}
@@ -608,7 +613,7 @@ func (h *Pages) Text(ctx context.Context, factory, id, of string, from int) (Ans
 	})
 }
 
-func (h *Pages) whole(ctx context.Context, f Factory, k *kept, id, of string) (page, text string, err error) {
+func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err error) {
 	missing := refuse("There is no such text. Ask for one that an answer names under more.")
 	kind, name, _ := strings.Cut(of, " ")
 	switch kind + " " {
@@ -618,16 +623,12 @@ func (h *Pages) whole(ctx context.Context, f Factory, k *kept, id, of string) (p
 		}
 		return "", "", missing
 	case "machine ", "agent ":
-		hosts, err := h.source.Hosts(ctx, f.ID)
-		if err != nil {
-			return "", "", err
-		}
-		for _, m := range machines(hosts, k.status.Runs) {
+		for _, m := range machines(k.hosts, k.status.Runs) {
 			if of == fmt.Sprintf("machine %d", m.ID) {
 				return "", m.whole(), nil
 			}
 		}
-		for _, s := range statesOf(hosts, time.Now()) {
+		for _, s := range statesOf(k.hosts, time.Now()) {
 			if of == s.of() {
 				return "", lines(s.Name, s.Program, s.Model, s.Fallback, s.on.State, s.on.Reason), nil
 			}
@@ -673,13 +674,13 @@ func (h *Pages) whole(ctx context.Context, f Factory, k *kept, id, of string) (p
 	case "event ":
 		for _, e := range k.log[id] {
 			if name == strconv.FormatUint(e.Sequence, 10) {
-				return page + "?event=" + name + "#ledger", eventText(e), nil
+				return page + "?event=" + name + "#ledger", eventText(e, k.hosts), nil
 			}
 		}
 	}
 	return "", "", missing
 }
 
-func eventText(e ledger.Event) string {
-	return fmt.Sprintf("%s by %s on %s\n%s", e.Operation, e.Actor, e.Host, e.Evidence)
+func eventText(e ledger.Event, hosts []cloud.Host) string {
+	return fmt.Sprintf("%s by %s on %s\n%s", e.Operation, e.Actor, cloud.Called(e.Host, hosts), e.Evidence)
 }
