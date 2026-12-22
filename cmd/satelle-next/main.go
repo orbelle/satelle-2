@@ -17,6 +17,7 @@ import (
 const usage = `satelle-next COMMAND
 
   init                              make this git repository a factory
+  check [DIR]                       check the .satelle folder of DIR, and change nothing
   apply                             apply the committed .satelle folder
   story new FILE                    raise a story from a TOML file
   story ls                          list the stories and tasks
@@ -81,8 +82,11 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if name == "init" {
+	switch name {
+	case "init":
 		return c.init(here)
+	case "check":
+		return c.check(here)
 	}
 	do, ok := commands[name]
 	if !ok || len(args) < do.least || do.most >= 0 && len(args) > do.most {

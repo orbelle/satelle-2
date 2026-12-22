@@ -178,6 +178,17 @@ func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	c, err := configIn(dir)
+	for name, r := range c.Repositories {
+		if !filepath.IsAbs(r.Path) {
+			r.Path = filepath.Join(f.Root, r.Path)
+		}
+		c.Repositories[name] = r
+	}
+	return c, err
+}
+
+func configIn(dir string) (Config, error) {
 	var c Config
 	if err := decode(filepath.Join(dir, configFile), &c); err != nil {
 		return c, err
@@ -192,10 +203,6 @@ func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
 		if r.Path == "" || r.Branch == "" {
 			return c, fmt.Errorf("%s: repositories.%s needs both path and branch", configFile, name)
 		}
-		if !filepath.IsAbs(r.Path) {
-			r.Path = filepath.Join(f.Root, r.Path)
-		}
-		c.Repositories[name] = r
 	}
 	return c, nil
 }
@@ -205,6 +212,10 @@ func (f *Factory) agentsAt(ctx context.Context, commit string) (map[string]Agent
 	if err != nil {
 		return nil, err
 	}
+	return agentsIn(dir)
+}
+
+func agentsIn(dir string) (map[string]Agent, error) {
 	var file struct{ Agents map[string]Agent }
 	path := filepath.Join(dir, agentsFile)
 	if !exists(path) {

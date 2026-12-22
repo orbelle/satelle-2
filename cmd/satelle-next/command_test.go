@@ -39,6 +39,24 @@ func TestInitWritesTwoFilesAndLeavesNoWorkflow(t *testing.T) {
 	}
 }
 
+func TestCheckJudgesTheFolderAsItIsAndChangesNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	before := w.ok("log")
+	w.env = append(w.env, "CLAUDECODE=1", "SATELLE_ITEM=sto_1", "SATELLE_GATE=validate", "SATELLE_SESSION=s")
+	if got := w.ok("check"); !strings.HasSuffix(got, w.factory+" can be applied") {
+		t.Errorf("check says %q", got)
+	}
+	w.edit("workflows/delivery.toml", `command = "pr"`, `command = "gone"`)
+	w.refused(`step pr names script "gone"`, "check")
+	w.refused(`step pr names script "gone"`, "check", w.factory)
+	w.refused("satelle.toml", "check", w.stage)
+	w.refused("satelle-next COMMAND", "check", w.stage, w.stage)
+	if after := w.ok("log"); after != before {
+		t.Errorf("check changed the ledger from\n%s\nto\n%s", before, after)
+	}
+}
+
 func TestTheProgramCarriesNoWorkflowSkillOrExample(t *testing.T) {
 	t.Parallel()
 	binary, err := os.ReadFile(program)

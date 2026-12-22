@@ -113,10 +113,23 @@ func (f *Factory) load(ctx context.Context, commit string) (*engine.Set, []strin
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := f.configAt(ctx, commit); err != nil {
+	set, notes, err := loadIn(dir)
+	if set != nil {
+		set.Source = commit
+	}
+	return set, notes, err
+}
+
+func Check(root string) ([]string, error) {
+	_, notes, err := loadIn(filepath.Join(root, folder))
+	return notes, err
+}
+
+func loadIn(dir string) (*engine.Set, []string, error) {
+	if _, err := configIn(dir); err != nil {
 		return nil, nil, err
 	}
-	agents, err := f.agentsAt(ctx, commit)
+	agents, err := agentsIn(dir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -124,7 +137,6 @@ func (f *Factory) load(ctx context.Context, commit string) (*engine.Set, []strin
 	if err != nil {
 		return nil, nil, errors.New(strings.ReplaceAll(err.Error(), dir, folder))
 	}
-	set.Source = commit
 	notes, err := engine.Check(set)
 	if err != nil {
 		return nil, notes, err

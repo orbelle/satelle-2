@@ -30,6 +30,25 @@ func (c call) init(here string) error {
 	return err
 }
 
+func (c call) check(dir string) error {
+	switch len(c.args) {
+	case 0:
+	case 1:
+		dir = c.args[0]
+	default:
+		return errUsage
+	}
+	notes, err := host.Check(dir)
+	for _, note := range notes {
+		c.say("note: %s", note)
+	}
+	if err != nil {
+		return err
+	}
+	c.say("%s can be applied", dir)
+	return nil
+}
+
 func (c call) apply(f *host.Factory) error {
 	by, err := c.who(f, "apply")
 	if err != nil {

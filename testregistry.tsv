@@ -318,6 +318,7 @@ package	name	class	reference
 ./cmd/satelle-next	TestAnAgentCannotAnswerForAPersonOrReportThroughTheCommandLine	unclassified	
 ./cmd/satelle-next	TestAnAgentThatMisbehavesEndsWhereTheWorkflowSaysWhileAnotherStoryFinishes	unclassified	
 ./cmd/satelle-next	TestAnArticleHasNoRepositoryAndIsSignedOffByAPersonAndFromOutside	unclassified	
+./cmd/satelle-next	TestCheckJudgesTheFolderAsItIsAndChangesNothing	unclassified	
 ./cmd/satelle-next	TestDoctorFindsFaults	unclassified	
 ./cmd/satelle-next	TestDoctorNamesEachFaultWithItsRepairAndChangesNothing	unclassified	
 ./cmd/satelle-next	TestEveryListIsAlsoJSONAndUnknownCommandsAreRefused	unclassified	
