@@ -2,7 +2,6 @@ package integration
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -17,7 +16,6 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
-	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
 
@@ -146,8 +144,8 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 	stage := t.TempDir()
 	at := filepath.Join(first.factory, ".satelle")
 	for name, text := range map[string]string{
-		"scripts/hold":         "#!/bin/sh\nenv > " + stage + "/step.$SATELLE_ITEM\nwhile [ ! -e " + stage + "/open ]; do sleep 0.1; done\n",
-		"scripts/look":         "#!/bin/sh\nenv > " + stage + "/gate.$SATELLE_ITEM\n",
+		"scripts/hold":         "#!/bin/sh\nenv >> " + stage + "/step.$SATELLE_ITEM\nwhile [ ! -e " + stage + "/open ]; do sleep 0.1; done\n",
+		"scripts/look":         "#!/bin/sh\nenv >> " + stage + "/gate.$SATELLE_ITEM\n",
 		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"hold\"\ngates = [\"neat\"]\npass = \"last\"\n[steps.last]\nend = true\n",
 		"workflows/rules.toml": "[gates.neat]\ncommand = \"look\"\n[gates.liked]\nperson = \"reader\"\n[[workflows.rule]]\nworkflow = \"asked\"\ncategory = \"letter\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
 	} {
@@ -224,9 +222,19 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 		t.Errorf("AC2: a remote lists the keys: %v\n%s", err, out)
 	}
 	before := []string{raise("one"), raise("two"), raise("three")}
+	ran := func(home string, ids []string, kinds ...string) bool {
+		for _, id := range ids {
+			for _, kind := range kinds {
+				env, _ := os.ReadFile(filepath.Join(stage, kind+"."+id))
+				if slices.Contains(strings.Split(string(env), "\n"), "HOME="+home) {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	first.until("each host does a step", func() bool {
-		begun, _ := filepath.Glob(filepath.Join(stage, "step.*"))
-		return len(begun) == 3 && len(first.status().Runs) == 3
+		return ran(first.home, before, "step") && ran(remotes[0].home, before, "step") && ran(remotes[1].home, before, "step") && len(first.status().Runs) == 3
 	})
 	hosts := first.status().Joined.Hosts
 	page := b.Open(server + "/f/trial/").Body
@@ -250,24 +258,14 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 	}
 	after := []string{raise("four"), raise("five"), raise("six")}
 	first.until("the prime does the rest", ended(after))
-	did := map[string]int{}
-	for _, e := range first.kept() {
-		var said struct{ Worker string }
-		if e.Operation != engine.OpStarted {
-			continue
-		}
-		if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
-			t.Fatal(err)
-		}
-		if slices.Contains(before, e.Subject) {
-			did["before "+said.Worker]++
-		} else {
-			did["after "+said.Worker]++
+	for _, r := range remotes {
+		if ran(r.home, after, "step", "gate") {
+			t.Errorf("AC4: the remote at %s did work after its key was revoked", r.home)
 		}
 	}
-	for _, h := range hosts {
-		if did["before "+h.Worker()] == 0 || !h.This && did["after "+h.Worker()] != 0 {
-			t.Errorf("AC4: %s did %v", h.Name(), did)
+	for _, id := range after {
+		if !ran(first.home, []string{id}, "step") || !ran(first.home, []string{id}, "gate") {
+			t.Errorf("AC4: the prime did not do both the step and the gate of %s", id)
 		}
 	}
 	if out, err := remotes[0].satelle("login", server, "--key"); err == nil || !strings.Contains(out, "the sign-in was refused") {
