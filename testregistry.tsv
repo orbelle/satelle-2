@@ -58,6 +58,7 @@ package	name	class	reference
 ./cmd/satelle-hub	TestAC1VersionAndUsageNameSatelleHub	unclassified	
 ./cmd/satelle-hub	TestAC3VersionLineNamesTheCommit	unclassified	
 ./cmd/satelle-next	TestAReleaseOfThreeSendsOneBackAndLandsTheOtherTwo	unclassified	
+./cmd/satelle-next	TestAReleaseSaysItsVersionCommitAndKindAnywhere	unclassified	
 ./cmd/satelle-next	TestARevisionIsReadAsANewStoryIsAndMovesItNowhere	unclassified	
 ./cmd/satelle-next	TestASecretIsInNothingThatIsWritten	unclassified	
 ./cmd/satelle-next	TestAStoryGoesFromStoryNewToACommitOnMain	unclassified	
