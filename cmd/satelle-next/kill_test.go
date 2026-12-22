@@ -24,24 +24,28 @@ func TestServeKilledAnywhereComesToTheSameEndAndDoesNothingTwice(t *testing.T) {
 	}
 }
 
-func (w *world) watchGit() {
+func (w *world) wrapGit(script string) {
 	w.t.Helper()
 	real, err := exec.LookPath("git")
 	w.must(err)
 	bin := filepath.Join(w.stage, "bin")
-	w.write(filepath.Join(bin, "git"), fmt.Sprintf(`#!/bin/sh
-%s "$@"
+	w.write(filepath.Join(bin, "git"), "#!/bin/sh\nreal="+real+"\n"+script)
+	w.must(os.Chmod(filepath.Join(bin, "git"), 0o755))
+	i := slices.IndexFunc(w.env, func(e string) bool { return strings.HasPrefix(e, "PATH=") })
+	w.env = slices.Clone(w.env)
+	w.env[i] = "PATH=" + bin + ":" + strings.TrimPrefix(w.env[i], "PATH=")
+}
+
+func (w *world) watchGit() {
+	w.t.Helper()
+	w.wrapGit(`"$real" "$@"
 code=$?
 case "$*" in
 *"update-ref -d refs/satelle/start/"*)
 	mv "$STAGE/kill/kept" "$STAGE/kill/took.$$" 2>/dev/null && kill -9 "$(cat "$STAGE/serve.pid")" ;;
 esac
 exit $code
-`, real))
-	w.must(os.Chmod(filepath.Join(bin, "git"), 0o755))
-	i := slices.IndexFunc(w.env, func(e string) bool { return strings.HasPrefix(e, "PATH=") })
-	w.env = slices.Clone(w.env)
-	w.env[i] = "PATH=" + bin + ":" + strings.TrimPrefix(w.env[i], "PATH=")
+`)
 }
 
 func (w *world) dead() bool {

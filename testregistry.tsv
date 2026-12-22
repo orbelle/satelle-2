@@ -77,6 +77,7 @@ package	name	class	reference
 ./cmd/satelle-next	TestOnlyTheCommandOfAStepMayApplyOrRaiseAStory	unclassified	
 ./cmd/satelle-next	TestResumingAtAStepThatIsGoneNeedsTheStepToUse	unclassified	
 ./cmd/satelle-next	TestServeKilledAnywhereComesToTheSameEndAndDoesNothingTwice	unclassified	
+./cmd/satelle-next	TestServeStoppedWhileGitReadsWhatTheWorkLeftFailsNoWork	unclassified	
 ./cmd/satelle-next	TestTheAgentIsToldTheSkillTheStoryTheEvidenceAndTheFacts	unclassified	
 ./cmd/satelle-next	TestTheAuthorIsKnownWhenServeIsKilledBetweenTheCommitAndItsRecord	unclassified	
 ./cmd/satelle-next	TestTheProgramCarriesNoWorkflowSkillOrExample	unclassified	
@@ -894,6 +895,7 @@ package	name	class	reference
 ./host	TestAReviewAndAScriptAreToldWhyAMoveIsAskedForAndHoldNoSecret	unclassified	
 ./host	TestAScriptIsReadFromTheCommitOfTheStory	unclassified	
 ./host	TestASecretIsHiddenBeforeTheOutputOfACommandIsCut	unclassified	
+./host	TestAStoppedGitCallEndsWithWhatItStarted	unclassified	
 ./host	TestAStoryHasABranchAndAWorktreeOfItsOwn	unclassified	
 ./host	TestATaskOverTwoRepositoriesCouldNotBeDone	unclassified	
 ./host	TestAWorktreeThatStaysIsToldOnce	unclassified	
@@ -920,6 +922,7 @@ package	name	class	reference
 ./host	TestTheAgentsWorkOfAnItemRunsAloneAndItsGatesTogether	unclassified	
 ./host	TestTheChangeIsTheSameAfterARebaseAndAnotherAfterAnyEdit	unclassified	
 ./host	TestTheFactoryIsFoundFromAnyFolderAndWorktreeOfIt	unclassified	
+./host	TestTheKeyThatStopsServeDoesNotReachItsGitCalls	unclassified	
 ./host	TestTheLastWordsOfAProgramAreReadWithoutANewline	unclassified	
 ./host	TestTheLedgerIsOnlyAddedToAndHoldsNothingButEvents	unclassified	
 ./host	TestTheLoserOfTwoWritersIsToldThatTheLedgerMoved	unclassified	
