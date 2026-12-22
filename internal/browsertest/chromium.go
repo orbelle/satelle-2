@@ -194,18 +194,29 @@ func (c *Chromium) Look(width, height int, scheme, motion string) {
 		{"name": "prefers-color-scheme", "value": scheme}, {"name": "prefers-reduced-motion", "value": motion}}}, nil)
 }
 
-func (c *Chromium) Click(selector string) {
+func (c *Chromium) middle(selector string) (at struct{ X, Y float64 }) {
 	c.t.Helper()
 	name, err := json.Marshal(selector)
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	var at struct{ X, Y float64 }
 	c.Run(fmt.Sprintf(`(() => { const e = document.querySelector(%s); e.scrollIntoView({block: 'center', behavior: 'instant'});
 		const r = e.getClientRects()[0]; return {X: r.x + r.width / 2, Y: r.y + r.height / 2}; })()`, name), &at)
+	return at
+}
+
+func (c *Chromium) Click(selector string) {
+	c.t.Helper()
+	at := c.middle(selector)
 	for _, kind := range []string{"mousePressed", "mouseReleased"} {
 		c.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": at.X, "y": at.Y, "button": "left", "clickCount": 1}, nil)
 	}
+}
+
+func (c *Chromium) Hover(selector string) {
+	c.t.Helper()
+	at := c.middle(selector)
+	c.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": at.X, "y": at.Y}, nil)
 }
 
 func (c *Chromium) Press(key string) {
