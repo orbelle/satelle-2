@@ -389,7 +389,7 @@ func offered(h cloud.Host) (o offer, ok bool) {
 
 func (f *Factory) offerOf(h cloud.Host) (offer, bool) {
 	if h.This {
-		return f.able.offer(), true
+		return f.able.offer(f.loaded()), true
 	}
 	return offered(h)
 }
@@ -499,7 +499,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 }
 
 func (f *Factory) unsent(a engine.Action, target string) string {
-	if f.able.offer().Lacks[repositoryOf(target)] != "" {
+	if f.able.offer(nil).Lacks[repositoryOf(target)] != "" {
 		return ""
 	}
 	for _, c := range append([]engine.Carried{{Item: a.Item, Revision: a.Revision}}, a.Carries...) {

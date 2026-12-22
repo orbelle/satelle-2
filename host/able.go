@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -40,10 +41,13 @@ type able struct {
 	full  string
 }
 
-func (a *able) offer() offer {
+func (a *able) offer(load *cloud.Load) offer {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	o := offer{Items: a.items, Full: a.full, Lacks: map[string]string{}}
+	o := offer{Items: a.items, Full: a.full, Lacks: map[string]string{}, Load: load}
+	if load != nil {
+		o.Items = min(a.items, load.Number)
+	}
 	for _, need := range slices.Sorted(maps.Keys(a.found)) {
 		if fault := a.found[need].fault; fault != "" {
 			o.Lacks[need] = fault
@@ -100,9 +104,8 @@ func (f *Factory) learn(ctx context.Context) error {
 			f.able.learn(need, good, bad, do)
 		}
 	}
-	number := f.number(c)
 	f.able.mu.Lock()
-	f.able.items, f.able.full = number, full
+	f.able.items, f.able.full = c.Machine.Items, full
 	f.able.mu.Unlock()
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r := c.Repositories[name]
@@ -161,8 +164,8 @@ func (f *Factory) tries(ctx context.Context, a Agent, dir string, c Config) erro
 }
 
 func (f *Factory) offer() json.RawMessage {
-	o := f.able.offer()
-	if o.Load = f.loaded(); o.Items == 0 && o.Load == nil {
+	o := f.able.offer(f.loaded())
+	if o.Items == 0 && o.Load == nil {
 		return nil
 	}
 	o.Waits = map[string]string{}

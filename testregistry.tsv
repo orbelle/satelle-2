@@ -371,6 +371,7 @@ package	name	class	reference
 ./host	TestTheMeasuresOfAMachineAreRead	unclassified	
 ./host	TestTheNumberFollowsTheLoadAndDoesNotSwing	unclassified	
 ./host	TestTheNumberMovesByOneBetweenOneAndItems	unclassified	
+./host	TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook	unclassified	
 ./host	TestThePrimeGivesAnItemToTheMachineWithTheMostRoom	unclassified	
 ./host	TestTheReadersTakeWhatTheProgramsReallyPrint	unclassified	
 ./host	TestTheReasonOfAMoveReachesAScriptWithItsSecretHidden	unclassified	
