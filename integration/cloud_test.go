@@ -2,6 +2,7 @@ package integration
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +20,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
@@ -288,12 +291,19 @@ func (i *installed) migrateWhileTheyWork(b *browsertest.Browser, server, hub str
 	schema(known)
 	last := store.Schema[known-1]
 	later := append(slices.Clone(store.Schema), store.Version{Lowest: last.Lowest, Rights: append([]string{"later SELECT", "later INSERT"}, last.Rights...), Tables: `
-SELECT pg_sleep(2);
 CREATE TABLE cloud.later (account bigint NOT NULL REFERENCES cloud.accounts, key text NOT NULL);
 ALTER TABLE cloud.accounts ADD COLUMN later text;
 ALTER TABLE cloud.credentials ADD COLUMN later text NOT NULL DEFAULT '';
 ALTER TABLE cloud.events ADD COLUMN later text;
 `})
+	holder, err := pgx.Connect(i.t.Context(), i.db.Owner)
+	if err != nil {
+		i.t.Fatal(err)
+	}
+	defer holder.Close(context.Background())
+	if _, err := holder.Exec(i.t.Context(), "BEGIN; LOCK TABLE cloud.events IN ACCESS SHARE MODE"); err != nil {
+		i.t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() {
 		pool, err := later.SetUp(i.t.Context(), i.db.Setup(cloudtest.Ann), nil, log.New(io.Discard, "", 0))
@@ -303,6 +313,11 @@ ALTER TABLE cloud.events ADD COLUMN later text;
 		done <- err
 	}()
 	for asked, running := 0, true; running; asked++ {
+		if asked == 2 {
+			if _, err := holder.Exec(i.t.Context(), "COMMIT"); err != nil {
+				i.t.Fatal(err)
+			}
+		}
 		select {
 		case err := <-done:
 			if err != nil || asked < 2 {
