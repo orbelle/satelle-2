@@ -565,6 +565,7 @@ package	name	class	reference
 ./engine	TestDeliveryAsksAPersonOnlyWhereTheTagSaysSo	unclassified	
 ./engine	TestDeliveryGoesWhereEachFailRouteSays	unclassified	
 ./engine	TestDeliveryRunsWithEveryStepGateAndQueueRenamed	unclassified	
+./engine	TestEveryScriptOfARoutesGateIsToldOfTheMoveAndNoneOfAStepsGate	unclassified	
 ./engine	TestFailuresAtAStepAreInARowWhateverPassesBetweenThem	unclassified	
 ./engine	TestLoadReadsEveryPartOfTheFourWorkflows	unclassified	
 ./engine	TestLoadRefusesWhatItDoesNotKnow	unclassified	
@@ -580,6 +581,7 @@ package	name	class	reference
 ./engine	TestResumingAtAStepThatIsGoneIsRefusedUntilOneIsNamed	unclassified	
 ./engine	TestSeveralReviewersCombineAsTheGateSays	unclassified	
 ./engine	TestSubstrateRunsFromStartToEndChosenByItsCategory	unclassified	
+./engine	TestTheCheckOfAGateThatAStepAskedIsNotToldOfALaterMove	unclassified	
 ./engine	TestTheFoldRefusesABrokenChainAndAnOperationItDoesNotKnow	unclassified	
 ./engine	TestTheLoopReachesTheSameEndWhereverItIsKilled	unclassified	
 ./engine	TestTheLoopRecordsTheAuthorWhenTheWorkStarts	unclassified	
@@ -1343,6 +1345,7 @@ package	name	class	reference
 ./host	TestACommandStartsFromWhatIsCommitted	unclassified	
 ./host	TestAConfigurationThatCannotBeReadIsNoMissingRole	unclassified	
 ./host	TestAPromptHoldsNoSecret	unclassified	
+./host	TestAReviewAndAScriptAreToldWhyAMoveIsAskedForAndHoldNoSecret	unclassified	
 ./host	TestAScriptIsReadFromTheCommitOfTheStory	unclassified	
 ./host	TestASecretIsHiddenBeforeTheOutputOfACommandIsCut	unclassified	
 ./host	TestAStoryHasABranchAndAWorktreeOfItsOwn	unclassified	
@@ -1376,6 +1379,7 @@ package	name	class	reference
 ./host	TestTheLoserOfTwoWritersIsToldThatTheLedgerMoved	unclassified	
 ./host	TestTheMachineTakesNoMoreThanItsLimitsAllow	unclassified	
 ./host	TestTheReadersTakeWhatTheProgramsReallyPrint	unclassified	
+./host	TestTheReasonOfAMoveReachesAScriptWithItsSecretHidden	unclassified	
 ./host	TestWhatAnAgentWroteOutsideIsUndoneAndTheRestIsCommitted	unclassified	
 ./host	TestWhatRunsIsForItsOwnerAlone	unclassified	
 ./host	TestWhoMayDoWhatFromTheCommandLine	unclassified	
