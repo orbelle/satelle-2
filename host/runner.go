@@ -294,7 +294,7 @@ func (f *Factory) agent(ctx context.Context, name string) (Agent, error) {
 
 func (f *Factory) author(ctx context.Context, a engine.Action) (engine.Author, error) {
 	agent, err := f.agent(ctx, a.Agent)
-	who := engine.Author{Session: newUUID(), Family: agent.Family, Agent: a.Agent, Model: agent.Model}
+	who := engine.Author{Session: newUUID(), Family: agent.Family, Agent: a.Agent, Model: agent.Model, Effort: agent.Effort}
 	if err != nil {
 		return who, err
 	}
@@ -316,7 +316,7 @@ func (f *Factory) author(ctx context.Context, a engine.Action) (engine.Author, e
 	if also, reached := f.limit(agent.Fallback, other); reached {
 		return who, engine.Waits(fmt.Sprintf("%s, and its fallback %s until %s", why, agent.Fallback, also.Until.Local().Format(time.RFC3339)))
 	}
-	who.Agent, who.Model, who.Family = agent.Fallback, other.Model, other.Family
+	who.Agent, who.Model, who.Effort, who.Family = agent.Fallback, other.Model, other.Effort, other.Family
 	who.For, who.Reason = a.Agent, why+": "+limit.Reason
 	return who, nil
 }

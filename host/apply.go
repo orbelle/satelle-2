@@ -42,6 +42,9 @@ func (f *Factory) Apply(ctx context.Context, by engine.Actor) (Applying, error) 
 	if err != nil {
 		return a, err
 	}
+	if err := levels(agents); err != nil {
+		return a, err
+	}
 	if others, own := f.stranded(ctx, set, c, agents, os.Getenv("SATELLE_ITEM")); len(others)+len(own) != 0 {
 		return a, errors.New(strings.Join(append(others, own...), "\n"))
 	}
@@ -174,8 +177,16 @@ func (f *Factory) load(ctx context.Context, commit string) (*engine.Set, []strin
 }
 
 func Check(root string) ([]string, error) {
-	_, notes, err := loadIn(filepath.Join(root, folder))
-	return notes, err
+	dir := filepath.Join(root, folder)
+	_, notes, err := loadIn(dir)
+	if err != nil {
+		return notes, err
+	}
+	agents, err := agentsIn(dir)
+	if err != nil {
+		return notes, err
+	}
+	return notes, levels(agents)
 }
 
 func loadIn(dir string) (*engine.Set, []string, error) {

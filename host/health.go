@@ -58,7 +58,7 @@ func (f *Factory) wanted(name string, a Agent, kept cloud.Agent, now time.Time) 
 }
 
 func resultOf(name string, a Agent, r engine.Report, now time.Time) cloud.Agent {
-	n := cloud.Agent{Name: name, Program: a.Program, Model: a.Model, State: cloud.Failing, Reason: short(r.Reason), Checked: now}
+	n := cloud.Agent{Name: name, Program: a.Program, Model: a.Model, Effort: a.Effort, State: cloud.Failing, Reason: short(r.Reason), Checked: now}
 	switch {
 	case r.Limit != nil:
 		n.State, n.Until = cloud.AtLimit, r.Limit.Until
@@ -108,9 +108,13 @@ func (a Agent) interval(state string) time.Duration {
 	return agentGood
 }
 
+func (a Agent) counts(kept cloud.Agent) bool {
+	return kept.Program == a.Program && kept.Model == a.Model && (kept.Effort == a.Effort || kept.State == cloud.AtLimit)
+}
+
 func stateOf(name string, a Agent, kept cloud.Agent, limit engine.Limit, now time.Time) cloud.Agent {
-	n := cloud.Agent{Name: name, Program: a.Program, Model: a.Model, Fallback: a.Fallback, State: cloud.Unchecked}
-	if kept.Program == a.Program && kept.Model == a.Model {
+	n := cloud.Agent{Name: name, Program: a.Program, Model: a.Model, Effort: a.Effort, Change: a.instead(), Fallback: a.Fallback, State: cloud.Unchecked}
+	if a.counts(kept) {
 		n.Checked = kept.Checked
 		fresh := kept.Until
 		if kept.State != cloud.AtLimit {

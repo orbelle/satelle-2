@@ -198,6 +198,11 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 			d.found("pressure of "+r.name, err, edit)
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(agents)) {
+		if change := agents[name].instead(); change != "" {
+			d.findings = append(d.findings, Finding{What: "level of agent " + name, Works: true, Note: "in " + agentsFile + " write " + change})
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r := c.Repositories[name]
 		if d.repository(ctx, name, r) {

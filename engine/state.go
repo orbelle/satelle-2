@@ -151,6 +151,7 @@ type Author struct {
 	Family  string
 	Agent   string
 	Model   string
+	Effort  string
 	For     string
 	Reason  string
 }
@@ -205,6 +206,8 @@ type Report struct {
 	Session string   `json:",omitempty"`
 	Family  string   `json:",omitempty"`
 	Model   string   `json:",omitempty"`
+	Effort  string   `json:",omitempty"`
+	Ran     string   `json:",omitempty"`
 	Back    []Back   `json:",omitempty"`
 	Limit   *Limit   `json:",omitempty"`
 	Refused []string `json:",omitempty"`

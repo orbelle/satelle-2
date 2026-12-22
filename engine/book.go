@@ -352,6 +352,7 @@ func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 			n.Family = author.Family
 			n.Agent = cmp.Or(author.Agent, a.Agent)
 			n.Model = author.Model
+			n.Effort = author.Effort
 			n.For = author.For
 			n.Reason = cmp.Or(author.Reason, a.Reason)
 			if a.Kind != KindPerson {

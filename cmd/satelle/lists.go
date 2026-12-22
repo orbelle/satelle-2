@@ -281,8 +281,15 @@ func sections(s host.Status) (parts []section) {
 		}
 		parts = append(parts, shown)
 	}
+	all, change := section{title: "agents"}, section{title: "agents to change"}
 	ill, old := section{title: "agents not working"}, section{title: "agents not checked lately"}
 	for _, a := range s.Agents {
+		all.rows = append(all.rows, []string{a.Name, a.Program, a.Model, "effort " + a.Effort})
+		all.does = append(all.does, "")
+		if a.Change != "" {
+			change.rows = append(change.rows, []string{a.Name, "in agents.toml write " + a.Change})
+			change.does = append(change.does, "")
+		}
 		checked := "never checked"
 		if !a.Checked.IsZero() {
 			checked = "checked " + clock(a.Checked)
@@ -297,7 +304,7 @@ func sections(s host.Status) (parts []section) {
 			ill.does = append(ill.does, "satelle doctor")
 		}
 	}
-	for _, part := range []section{ill, old, lacking(s)} {
+	for _, part := range []section{all, change, ill, old, lacking(s)} {
 		if len(part.rows) != 0 {
 			parts = append(parts, part)
 		}

@@ -46,6 +46,7 @@ type Action struct {
 	Command     string     `json:",omitempty"`
 	Agent       string     `json:",omitempty"`
 	Model       string     `json:",omitempty"`
+	Effort      string     `json:",omitempty"`
 	For         string     `json:",omitempty"`
 	Skill       string     `json:",omitempty"`
 	Person      string     `json:",omitempty"`

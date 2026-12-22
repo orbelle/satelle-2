@@ -722,6 +722,22 @@ func TestAC4TheHomePageListsTheAgentsWithTheirStateOnEachMachine(t *testing.T) {
 	w.says("Agents", "No agent is known yet.")
 }
 
+func TestAC6ThePageShowsTheLevelBesideTheModel(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	at := func(level, state string) []cloud.Agent {
+		return []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Effort: level, State: state, Until: time.Now().Add(time.Hour), Checked: beaten}}
+	}
+	w.source.hosts = []cloud.Host{
+		{ID: 4, Machine: "nuc", Prime: true, Seen: beaten, Agents: at("high", cloud.Working)},
+		{ID: 5, Machine: "attic", Seen: beaten, Agents: at("", cloud.Working)},
+		{ID: 6, Machine: "shed", Seen: beaten, Agents: at("low", cloud.Working)},
+		{ID: 7, Machine: "barn", Seen: beaten, Agents: at("low", cloud.AtLimit)}}
+	w.says("Agents", "scribe quill, goose, effort high nothing", "nuc (host 4): working", "attic (host 5): working", "shed (host 6): not checked lately", "barn (host 7): at its limit")
+	w.source.hosts[0].Agents = at("", cloud.Working)
+	w.says("Agents", "scribe quill, goose nothing", "shed (host 6): working")
+}
+
 func TestAC6AMachineThatIsGoneShowsNoCurrentResult(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

@@ -165,12 +165,49 @@ func TestAC2OnlyAFailedAgentIsListedAsNotWorking(t *testing.T) {
 	const at = `\d{4}-\d\d-\d\d \d\d:\d\d:\d\d`
 	for name, c := range map[string]struct{ text, two, does string }{
 		"status":     {out.String(), "", " +satelle doctor"},
-		"the screen": {strings.Join(frame(s, nil, 120, 24), "\n"), " 2", ""},
+		"the screen": {strings.Join(frame(s, nil, 120, 40), "\n"), " 2", ""},
 	} {
+		c.text = c.text[max(0, strings.Index(c.text, "agents not working")):]
 		want := `agents not working` + c.two + `\n +planner +failing +no sign-in +checked ` + at + c.does + `\n +writer +at its limit until ` + at + ` +checked ` + at + c.does +
 			`\n+agents not checked lately` + c.two + `\n +reviewer +never checked\n +spare +checked ` + regexp.QuoteMeta(clock(s.Agents[4].Checked)) + `\n`
 		if !regexp.MustCompile(want).MatchString(c.text) || strings.Contains(c.text, "coder") {
 			t.Errorf("%s is\n%s", name, c.text)
+		}
+	}
+}
+
+func TestAC6StatusAndTheScreenShowTheLevelBesideTheModel(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Agents = []cloud.Agent{{Name: "coder", Program: "claude", Model: "opus", Effort: "xhigh", State: cloud.Working}, {Name: "planner", Program: "agy", Model: "gemini-helium", Effort: "medium", State: cloud.Failing}}
+	var out bytes.Buffer
+	call{out: &out}.print(s)
+	for name, text := range map[string]string{"status": out.String(), "the screen": strings.Join(frame(s, nil, 80, 24), "\n")} {
+		if !regexp.MustCompile(`agents.*\n +coder +claude +opus +effort xhigh *\n +planner +agy +gemini-helium +effort medium *\n`).MatchString(text) {
+			t.Errorf("%s is\n%s", name, text)
+		}
+	}
+}
+
+func TestAC2StatusAndTheScreenNameAnAgentToChange(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Agents = []cloud.Agent{{Name: "coder", Program: "claude", Model: "opus", Effort: "medium", State: cloud.Working},
+		{Name: "planner", Program: "agy", Model: "gemini-helium-high", Effort: "high", Change: `model = "gemini-helium" with effort = "high"`, State: cloud.Working}}
+	texts := func() map[string]string {
+		var out bytes.Buffer
+		call{out: &out}.print(s)
+		return map[string]string{"status": out.String(), "the screen": strings.Join(frame(s, nil, 100, 24), "\n")}
+	}
+	for name, text := range texts() {
+		if !regexp.MustCompile(`agents to change.*\n +planner +in agents.toml write model = "gemini-helium" with effort = "high" *\n`).MatchString(text) {
+			t.Errorf("%s is\n%s", name, text)
+		}
+	}
+	s.Agents[1].Change = ""
+	for name, text := range texts() {
+		if strings.Contains(text, "agents to change") {
+			t.Errorf("%s still is\n%s", name, text)
 		}
 	}
 }

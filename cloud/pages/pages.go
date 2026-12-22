@@ -152,7 +152,8 @@ func state(h cloud.Host, a cloud.Agent, now time.Time) cloud.Agent {
 		return cloud.Agent{State: cloud.Unchecked}
 	}
 	n := h.Agents[i]
-	if h.Gone || n.Program != a.Program || n.Model != a.Model || n.State == cloud.AtLimit && !n.Until.After(now) {
+	if h.Gone || n.Program != a.Program || n.Model != a.Model || n.State == cloud.AtLimit && !n.Until.After(now) ||
+		n.State != cloud.AtLimit && n.Effort != "" && a.Effort != "" && n.Effort != a.Effort {
 		return cloud.Agent{State: cloud.Unchecked, Checked: n.Checked}
 	}
 	return n

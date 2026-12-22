@@ -72,6 +72,7 @@ func (r Repository) tree() tree { return tree{dir: r.Path, ceiling: filepath.Dir
 type Agent struct {
 	Program  string
 	Model    string
+	Effort   string
 	Family   string
 	Fallback string
 	Limit    engine.Duration
@@ -335,6 +336,9 @@ func agentsIn(dir string) (map[string]Agent, error) {
 		if a.Model == "" || a.Family == "" || a.Limit == 0 {
 			return nil, fmt.Errorf("%s: agents.%s needs a model, the family of that model, and the limit of one session", agentsFile, name)
 		}
+		_, level := a.named()
+		a.Effort = cmp.Or(level, a.Effort, usual)
+		file.Agents[name] = a
 		if a.Fallback == "" {
 			continue
 		}

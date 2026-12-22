@@ -99,3 +99,42 @@ func TestNoWorkIsStartedWhileItsAuthorCannotBeRead(t *testing.T) {
 		t.Fatalf("work was started by the families %q", got)
 	}
 }
+
+func TestAC5TheLedgerRecordsTheLevelAndTheModelThatRan(t *testing.T) {
+	t.Parallel()
+	step := ""
+	for _, c := range []struct{ level, ran string }{{"high", "claude-opus-5-6"}, {"", ""}} {
+		w := newWorld(t, loaded(t, factoryDir))
+		w.create("sto_1", Created{})
+		w.settleTo("sto_1", KindAgent)
+		work := w.due(KindAgent, "sto_1")[0]
+		w.must(w.book.begin(work, satelle, "host-1", Author{Session: "s-1", Model: "opus", Effort: c.level}))
+		same := w.item("sto_1").Revision
+		done := work.Answer(Passed, "")
+		done.After, done.Model, done.Effort, done.Ran = &same, "opus", c.level, c.ran
+		w.must(w.book.Finish(done, satelle))
+		events, err := w.store.Read(0)
+		w.must(err)
+		started, finished := false, false
+		for _, e := range events {
+			switch e.Operation {
+			case OpStarted:
+				w.must(with(e, func(a Action) { started = started || a.Model == "opus" && a.Effort == c.level }))
+			case OpFinished:
+				w.must(with(e, func(r Result) { finished = finished || r.Model == "opus" && r.Effort == c.level && r.Ran == c.ran }))
+			}
+			if c.level == "" && (strings.Contains(e.Evidence, `"Effort"`) || strings.Contains(e.Evidence, `"Ran"`)) {
+				t.Errorf("a record without a level holds one: %s", e.Evidence)
+			}
+		}
+		if !started || !finished {
+			t.Errorf("%+v: the start is recorded %t, and the end %t", c, started, finished)
+		}
+		_, state, err := Fold(events)
+		w.must(err)
+		w.settle()
+		if step += " " + state.Items["sto_1"].Step + " " + w.item("sto_1").Step; c.level == "" && step[:len(step)/2] != step[len(step)/2:] {
+			t.Errorf("records without a level are read otherwise: %s", step)
+		}
+	}
+}
