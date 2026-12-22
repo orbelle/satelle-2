@@ -204,15 +204,18 @@ func (s Setup) differs(ctx context.Context, as *pgx.ConnConfig) bool {
 }
 
 func (s Setup) login(ctx context.Context, tx pgx.Tx, there bool) error {
-	var maker string
-	err := tx.QueryRow(ctx, `SELECT rolname FROM pg_roles WHERE (rolcreaterole OR rolsuper)
+	rows, err := tx.Query(ctx, `SELECT rolname FROM pg_roles WHERE (rolcreaterole OR rolsuper)
 		AND pg_has_role(current_user, oid, CASE WHEN current_setting('server_version_num')::integer >= 160000 THEN 'SET' ELSE 'MEMBER' END)
-		ORDER BY rolname = current_user DESC, rolsuper, rolname LIMIT 1`).Scan(&maker)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return plain("neither the login of the server nor a role that it may switch to has the right CREATEROLE")
-	}
+		ORDER BY rolname = current_user DESC, rolsuper, rolname`)
 	if err != nil {
 		return err
+	}
+	makers, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	if len(makers) == 0 {
+		return plain("neither the login of the server nor a role that it may switch to has the right CREATEROLE")
 	}
 	verifier, err := scram(s.HubPassword)
 	if err != nil {
@@ -222,21 +225,23 @@ func (s Setup) login(ctx context.Context, tx pgx.Tx, there bool) error {
 	if there {
 		act, right = "ALTER", "ADMIN on the login of the hub"
 	}
-	err = pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{maker}.Sanitize()); err != nil {
+	for _, maker := range makers {
+		err := pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{maker}.Sanitize()); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, act+" ROLE "+pgx.Identifier{s.HubLogin}.Sanitize()+" LOGIN PASSWORD '"+verifier+"'"); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, "RESET ROLE")
+			return err
+		})
+		var refused *pgconn.PgError
+		if !errors.As(err, &refused) || refused.Code != denied {
 			return err
 		}
-		if _, err := tx.Exec(ctx, act+" ROLE "+pgx.Identifier{s.HubLogin}.Sanitize()+" LOGIN PASSWORD '"+verifier+"'"); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, "RESET ROLE")
-		return err
-	})
-	var refused *pgconn.PgError
-	if errors.As(err, &refused) && refused.Code == denied {
-		return plain("the login of the server lacks the right " + right)
 	}
-	return err
+	return plain("neither the login of the server nor a role that it may switch to has the right " + right)
 }
 
 func scram(password string) (string, error) {

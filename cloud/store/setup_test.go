@@ -202,6 +202,18 @@ func TestAC2TheServerMakesTheLoginOfTheHubWhenItMay(t *testing.T) {
 	}
 	u.User = url.UserPassword(other, s.HubPassword)
 	must(t, ready(t, u.String()))
+
+	able, _ := role(t, d, "able", "NOLOGIN CREATEROLE")
+	cloudtest.Exec(t, d.Owner, "GRANT "+able+" TO "+switcher+" WITH INHERIT FALSE")
+	for _, with := range []string{"NOCREATEROLE", "CREATEROLE"} {
+		cloudtest.Exec(t, d.Owner, "ALTER ROLE "+switcher+" "+with)
+		s.HubPassword = "another-password of " + with
+		if said, err := started(t, s); err != nil || strings.Contains(said, "right") {
+			t.Errorf("AC2: a %s login that may switch to two that make logins, of which the second made that of the hub: %v %s", with, err, said)
+		}
+		u.User = url.UserPassword(other, s.HubPassword)
+		must(t, ready(t, u.String()))
+	}
 }
 
 func TestAC2TheServerStartsAndNamesTheRightThatIsMissing(t *testing.T) {
@@ -221,7 +233,7 @@ func TestAC2TheServerStartsAndNamesTheRightThatIsMissing(t *testing.T) {
 	must(t, ready(t, d.Hub))
 	cloudtest.Exec(t, d.Owner, "ALTER ROLE "+d.ServerRole+" CREATEROLE")
 	s.HubPassword = "another-password"
-	if said, err := started(t, s); err != nil || !strings.Contains(said, "lacks the right ADMIN on the login of the hub") {
+	if said, err := started(t, s); err != nil || !strings.Contains(said, "has the right ADMIN on the login of the hub") {
 		t.Errorf("AC2: the login of another: %v\n%s", err, said)
 	}
 	s.HubLogin = d.ServerRole
