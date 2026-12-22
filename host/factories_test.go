@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -120,6 +121,9 @@ func TestAC2OfTwoCheckoutsThatBecomeOneFactoryOnlyTheFirstIsWorkedFor(t *testing
 		}
 	}
 	s.serve(t.Context(), []string{a.Root, b.Root})
+	if s.works[a.Root] != nil {
+		t.Error("it works in the first checkout before its work in the second has ended")
+	}
 	<-second.done
 	s.collect()
 	s.serve(t.Context(), []string{a.Root, b.Root})
@@ -133,5 +137,54 @@ func TestAC2OfTwoCheckoutsThatBecomeOneFactoryOnlyTheFirstIsWorkedFor(t *testing
 	holds(t, lacks, a.Root)
 	if fix != "satelle service drop "+a.Root {
 		t.Errorf("the fix is %s", fix)
+	}
+	first := s.works[a.Root]
+	s.serve(t.Context(), []string{b.Root})
+	if s.works[b.Root] != nil {
+		t.Error("it works in the second checkout before its work in the dropped first has ended")
+	}
+	<-first.done
+	s.collect()
+	s.serve(t.Context(), []string{b.Root})
+	if s.works[b.Root] == nil || len(s.works) != 1 {
+		t.Errorf("after the first was dropped it works for %v", s.works)
+	}
+}
+
+func TestAC6WhileTheProgramChangesNoFactoryIsStarted(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("SHELL", "/bin/sh")
+	a, b := newSmall(t), newSmall(t)
+	for _, w := range []*trial{a, b} {
+		w.apply()
+		_, err := Give(w.Root)
+		must(t, err)
+	}
+	s, err := newService("satelle 2.9.1", func(string) {})
+	must(t, err)
+	t.Cleanup(s.end)
+	must(t, s.path.learn(t.Context()))
+	program := filepath.Join(t.TempDir(), "satelle")
+	write(t, program, "#!/bin/sh\necho satelle 2.9.1\n")
+	must(t, os.Chmod(program, 0o755))
+	s.watch, err = watching(program)
+	must(t, err)
+	write(t, program, "#!/bin/sh\necho satelle 2.9.2 is here\n")
+	ended := &work{stop: func() {}, done: make(chan struct{}), err: Replaced{program}}
+	close(ended.done)
+	busy := &work{done: make(chan struct{})}
+	busy.stop = sync.OnceFunc(func() { close(busy.done) })
+	s.works = map[string]*work{a.Root: ended, "another": busy}
+	for range 2 {
+		if s.round(t.Context()) {
+			t.Fatal("the service goes on as the new program while a factory works")
+		}
+		if len(s.works) != 1 || s.works["another"] != busy {
+			t.Fatalf("a factory was started while the program changes: %v", s.works)
+		}
+	}
+	busy.stop()
+	if !s.round(t.Context()) || len(s.works) != 0 {
+		t.Errorf("the service does not go on as the new program when all have ended: %v", s.works)
 	}
 }

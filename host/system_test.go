@@ -3,6 +3,7 @@ package host
 import (
 	"encoding/xml"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -58,6 +59,33 @@ func TestAC1TheUnitAndThePlistHoldAPathWithSpacesAndPercent(t *testing.T) {
 	}
 	if strings.Contains(text, "<key>PATH") {
 		t.Error("the plist holds a PATH")
+	}
+}
+
+func TestAC1SystemdFindsTheProgramOfTheUnitAtAPathWithADollar(t *testing.T) {
+	const analyze = "/usr/bin/systemd-analyze"
+	if !exists(analyze) {
+		t.Skip("there is no systemd-analyze here")
+	}
+	dir := home(t)
+	program := filepath.Join(dir, "my 100% $tools ${HOME}", "satelle")
+	write(t, program, "#!/bin/sh\n")
+	must(t, os.Chmod(program, 0o755))
+	_, text, err := systemd{}.define(program)
+	must(t, err)
+	verify := func(text string) (string, error) {
+		file := filepath.Join(dir, "satelle.service")
+		write(t, file, text)
+		cmd := exec.Command(analyze, "--user", "--man=no", "verify", file)
+		cmd.Env = append(os.Environ(), "XDG_RUNTIME_DIR="+t.TempDir())
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := verify(text); err != nil {
+		t.Errorf("systemd refuses the unit: %v\n%s", err, out)
+	}
+	if out, err := verify(strings.ReplaceAll(text, "$", "$$")); err == nil || !strings.Contains(out, "is not executable") {
+		t.Errorf("systemd takes $$ in the path of a program for one $: %v\n%s", err, out)
 	}
 }
 

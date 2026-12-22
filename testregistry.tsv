@@ -339,6 +339,7 @@ package	name	class	reference
 ./host	TestAC1AStoryGivenAnotherRepositoryIsWorkedOnThere	unclassified	
 ./host	TestAC1CheckRefusesAFallbackThatCannotStandIn	unclassified	
 ./host	TestAC1LaunchdIsInstalledStartedAndRemoved	unclassified	
+./host	TestAC1SystemdFindsTheProgramOfTheUnitAtAPathWithADollar	unclassified	
 ./host	TestAC1TheUnitAndThePlistHoldAPathWithSpacesAndPercent	unclassified	
 ./host	TestAC1WhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime	unclassified	
 ./host	TestAC2AFactoryWithNoEventIsListedByItsPath	unclassified	
@@ -366,6 +367,7 @@ package	name	class	reference
 ./host	TestAC5ThePrimeGivesItselfNoStepBeforeItKnowsThatItHasWhatTheStepNeeds	unclassified	
 ./host	TestAC5WhatAHostHasIsLookedAtAgainWhenItWasFoundWantingAndForgottenWhenItFails	unclassified	
 ./host	TestAC6AC7TheOnlyHostThatJoinedIsNamedByWhatItDoes	unclassified	
+./host	TestAC6WhileTheProgramChangesNoFactoryIsStarted	unclassified	
 ./host	TestAC7TheExampleOfAnApprovalWorksAsThePageSays	unclassified	
 ./host	TestAC7ThePageNamesEveryKeyAndEveryVariable	unclassified	
 ./host	TestACallerIsKnownByItsMarkEvenOutsideTheProcessTree	unclassified	

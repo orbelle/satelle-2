@@ -25,6 +25,7 @@ type service struct {
 }
 
 type work struct {
+	id    string
 	ready atomic.Bool
 	stop  context.CancelFunc
 	done  chan struct{}
@@ -158,13 +159,15 @@ func (s *service) serve(ctx context.Context, roots []string) {
 		listed[root] = true
 		w := s.works[root]
 		id, err := identity(root)
+		if err != nil && w != nil {
+			id, err = w.id, nil
+		}
 		var why string
 		switch {
 		case !exists(filepath.Join(root, folder, configFile)):
 			why = "there is no factory here now, and the service looks again"
-		case err != nil && w == nil:
-			why = err.Error()
 		case err != nil:
+			why = err.Error()
 		case id == "":
 			why = "nothing is applied yet, and the service works for it when something is"
 		case first[id] != "":
@@ -181,8 +184,10 @@ func (s *service) serve(ctx context.Context, roots []string) {
 		case w != nil || time.Now().Before(s.later[root]):
 		case (&Factory{Root: root}).Serving():
 			s.say(root, waitsForHand(root))
+		case s.worksFor(id) != "":
+			s.say(root, root+": the service still ends its work for this factory in "+s.worksFor(id)+", and works here when that has ended")
 		default:
-			s.begin(ctx, root)
+			s.begin(ctx, root, id)
 		}
 	}
 	for root, w := range s.works {
@@ -193,9 +198,18 @@ func (s *service) serve(ctx context.Context, roots []string) {
 	}
 }
 
-func (s *service) begin(ctx context.Context, root string) {
+func (s *service) worksFor(id string) string {
+	for root, w := range s.works {
+		if w.id == id {
+			return root
+		}
+	}
+	return ""
+}
+
+func (s *service) begin(ctx context.Context, root, id string) {
 	ctx, stop := context.WithCancel(ctx)
-	w := &work{stop: stop, done: make(chan struct{})}
+	w := &work{id: id, stop: stop, done: make(chan struct{})}
 	s.mu.Lock()
 	s.works[root] = w
 	s.mu.Unlock()
