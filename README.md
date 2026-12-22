@@ -34,8 +34,10 @@ lists every command. `satelle` without a command, in a terminal, shows the
 factory on one screen until `q` ends it, and changes nothing.
 
 A factory needs no server. To see it from anywhere, sign the machine in to one
-with `satelle login URL` and run `satelle join` in the factory: from then on
-`serve` sends each event of the ledger there.
+with `satelle login URL` and run `satelle join` in the factory: it also sets up
+the service of the machine, which from then on does the work and sends each
+event of the ledger there. `satelle join --no-service` only joins, and `serve`
+does the same while it runs.
 
 A second machine joins the same factory from its own checkout, with
 `satelle login URL` and `satelle join`. The hub names one machine prime. It
