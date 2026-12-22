@@ -107,63 +107,14 @@ token or a machine is skipped, and `live.sh` then fails. A run that failed can b
 `make dist-release` builds the program's files locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform).
 
-## Server load test
-
-A load test of satelle-server at production scale,
-`TestAC1AC2AC4ServerLoadAtProductionScale` in
-`integration/server_load_test.go`, measures a commit on a host. It is built
-only with the `serverload` tag, so no story gate and no `go test ./...` runs
-it, and GitHub does not run it: run it by hand on the commit to measure:
-
-```
-go test -tags serverload -count=1 -timeout 45m -run '^TestAC1AC2AC4ServerLoadAtProductionScale$' ./integration
-```
-
-It needs docker and Go, nothing else, and runs the same way on a host
-(about 15 minutes). `internal/serverload` holds the harness and
-`serverload.Production` its numbers:
-
-- It generates a ledger of 30,000 events (500 stories, then tag changes)
-  whose folded state is at least 3 MiB, with blobs that make its seed
-  archive at least 500 MiB.
-- It builds satelle-server, starts Postgres (`postgres:17-alpine`) and
-  satelle-server each in a container on one docker network, satelle-server
-  limited to one CPU (`GOMAXPROCS=1`) at a 25% quota (`--cpus 0.25`) and
-  1 GiB of memory without swap, behind a local proxy that forwards as Fly's
-  does (`--behind-proxy`). The owner's sign-in and the driver's device grant
-  are minted in the database, so no OIDC provider is needed.
-- It inits a blank ledger and seeds the generated one over it
-  (`POST /v1/seed/replace-blank/sha256:<digest>`). The seed must succeed with
-  satelle-server's anonymous memory (its cgroup's `anon`, read every second)
-  under its limit and no out-of-memory kill. A phase in which no reading was
-  taken, or a reading failed, breaks the memory limit, since its peak is
-  then unknown.
-- For 10 minutes a simulated driver keeps one long poll, renews the driver
-  lease every 30 s and sends a command every 2 s, while two simulated readers
-  pull the whole ledger and then long-poll. The 95th percentile of commands
-  must be under 1 s, no request may take more than 5 s (a long poll beyond
-  its 25 s wait), no request may fail, and the median of the driver's
-  requests in the last minute may be no more than 50% over the first
-  minute's; a minute in which the driver completed no request breaks that
-  limit too. When the 10 minutes end no new request starts, and the requests
-  still in flight run to their answer or failure and are judged with the
-  rest.
-
-A broken limit fails the test with a line naming the limit. Every run
-writes its record to the file `SERVER_LOAD_RECORD` names (for example
-`server-load.json`): the commit, the ledger's size, the seed's time, the
-commands' p50, p95 and slowest request, the minute medians and
-satelle-server's memory peak with the number of readings it was taken
-from, so two commits' records can be compared.
-
 ## Where the full suite runs
 
 GitHub runs no tests. Tests run in the factory's stations, on its hosts:
 story stations run the fast checks of the changed packages, and the release
 train's `integration-tests` station runs the integration gate on the merged
 candidate before it lands. `make check` runs the full suite (`go vet ./...`
-and `go test -count=1 ./...` with Postgres, the internal, integration and
-acceptance tests included) on a host, once and without the race detector.
+and `go test -count=1 ./...` with Postgres) on a host, once and without the
+race detector.
 No test run uses the race detector.
 
 ## Cost and timing tests
@@ -175,25 +126,14 @@ cannot fail a story on a millisecond.
 `TestAC1NoTestBuiltWithoutThePerfTagMeasuresWallTimeCPUTimeOrAllocation`
 (`integration/perf_tag_test.go`) fails on any test built without the tag
 that measures (`time.Since`, `runtime.ReadMemStats`, `Getrusage`,
-`testing.AllocsPerRun`, `testing.Benchmark` or `internal/perf`), and on
-any `Sub` of a time read from `time.Now()` in the same function: a
-variable, slice slot or struct field set from it. A test of how a wait is
-woken proves the cause instead of timing it: it makes every other cause
-wait longer than the test, as `hub.Server.Probe` (`HeadProbe` in
-`server.Config`) does for the head watcher's probe.
-
-A perf test measures and reports; it asserts no bound of its own. It calls
-`perf.ReportDuration`, `perf.ReportBytes` or `perf.Report`
-(`internal/perf`) with a metric name, the value, a ratio and an absolute
-floor; lower is better. `perf.Measure` and `perf.Span` take the CPU time,
-wall time and bytes allocated of a piece of work.
+`testing.AllocsPerRun` or `testing.Benchmark`), and on any `Sub` of a time
+read from `time.Now()` in the same function: a variable, slice slot or struct
+field set from it. A test of how a wait is woken proves the cause instead of
+timing it: it makes every other cause wait longer than the test.
 
 ```sh
-go test -tags perf -count=1 -v ./server/ledgerpg    # the measured values of one package
+go test -tags perf -count=1 -v ./engine
 ```
-
-To compare two commits, run it at each on the same host and compare the
-lowest value of each metric over several rounds.
 
 ## Checking a revision with make check
 
@@ -223,16 +163,13 @@ lowest value of each metric over several rounds.
   context and "published port not reachable from the host": the host's
   port forwarding is the thing to fix.
 
-`make check` runs gofmt, `go vet`, the whole test suite with Postgres
-(`go run ./cmd/with-postgres go test -count=1 -timeout 15m -json ./...`)
-and `check-goals` on that run. The train may use `make check` as is.
+`make check` runs gofmt, `go vet` and the whole test suite with Postgres
+(`go run ./cmd/with-postgres go test -count=1 -timeout 15m ./...`).
+The train may use `make check` as is.
 
-On a 16-thread host the race run took 96 seconds, against 291 seconds before
-the integration suite ran its tests in parallel, both measured back to back
-while other factory work kept the load average between 10 and 16. After
-merging main at 3e47889, with about 270 more tests and Postgres, the run `make check` makes took 217 s. The 15 minute
-timeout leaves room for a host that is busier still. The integration package is the longest: its tests run in
-parallel (`t.Parallel()`), each with temporary directories and ports
+On a 16-thread host the suite takes 65 seconds. The 15 minute timeout
+leaves room for a busy host. The integration package is the longest: its tests
+run in parallel (`t.Parallel()`), each with temporary directories and ports
 of its own. A test that must change the process environment
 (`t.Setenv`) or that measures a wall-clock budget runs before them, on its
 own. A new integration test should be parallel unless it needs
