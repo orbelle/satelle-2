@@ -1716,6 +1716,7 @@ package	name	class	reference
 ./host	TestAReviewAndAScriptAreToldWhyAMoveIsAskedForAndHoldNoSecret	unclassified	
 ./host	TestAScriptIsReadFromTheCommitOfTheStory	unclassified	
 ./host	TestASecretIsHiddenBeforeTheOutputOfACommandIsCut	unclassified	
+./host	TestAStoppedGitCallEndsWithWhatItStarted	unclassified	
 ./host	TestAStoryHasABranchAndAWorktreeOfItsOwn	unclassified	
 ./host	TestATaskOverTwoRepositoriesCouldNotBeDone	unclassified	
 ./host	TestAWorktreeThatStaysIsToldOnce	unclassified	

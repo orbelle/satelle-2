@@ -37,6 +37,7 @@ func (t tree) feed(ctx context.Context, stdin string, args ...string) (string, e
 		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+t.index)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.Stdin = strings.NewReader(stdin)
 	var out, fault bytes.Buffer
 	cmd.Stdout = &out
