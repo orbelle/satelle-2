@@ -158,6 +158,13 @@ func (c call) print(s host.Status) {
 	}
 }
 
+func versions(s host.Status) []string {
+	if s.Serves == "" || s.Serves == s.Version {
+		return []string{s.Version}
+	}
+	return []string{"serve runs " + s.Serves, "this program is " + s.Version}
+}
+
 func head(s host.Status) []string {
 	serve := "serve runs"
 	if !s.Serving {
@@ -171,7 +178,8 @@ func head(s host.Status) []string {
 	if s.Items == 0 {
 		most = ""
 	}
-	lines := []string{fmt.Sprintf("%s: %s, %sapplied %.12s", s.Name, serve, most, s.Applied), s.Version, newer}
+	lines := []string{fmt.Sprintf("%s: %s, %sapplied %.12s", s.Name, serve, most, s.Applied)}
+	lines = append(append(lines, versions(s)...), newer)
 	switch {
 	case s.Machine != nil:
 		lines = append(lines, "load: "+s.Machine.Takes(), s.Machine.Measured())

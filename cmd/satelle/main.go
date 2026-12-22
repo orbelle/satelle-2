@@ -65,7 +65,8 @@ const usage = `satelle COMMAND
   log [ID]                          the ledger
   doctor                            check everything, and change nothing
   update                            put the newest release in the place of this program, and keep the one before
-                                    beside it; a serve that runs goes on as the new one, and so does what it runs
+                                    beside it; a serve that runs goes on as the new one, and so does what it runs;
+                                    an open screen goes on as the new one too
   version [--takes]                 the version and the commit of this program; --takes says which work of a
                                     running serve it can take over
 

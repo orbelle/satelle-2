@@ -169,6 +169,12 @@ satelle update
   command or any other way. Within seconds it goes on as the new program in the
   same process, terminal and environment. The agents, scripts and gates that run
   go on, their results count, and free places are filled again.
+- A terminal screen that is open goes on as the new program within seconds, in
+  the same terminal. When it cannot, it keeps working, and its last line says
+  that a newer version is installed and how to go on with it. When `serve` on
+  this machine runs another version, the screen and `satelle status` name both.
+  A screen of a release from before this one does not follow: end it with `q`
+  and open it again once.
 - Before the change `serve` writes what the new program must know to
   `.satelle/runtime/handed.json`. The new program ends a session that it cannot
   take over, says why in its log, and starts the work again. When `serve` is
