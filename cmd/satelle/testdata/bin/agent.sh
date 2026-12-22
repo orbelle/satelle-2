@@ -63,6 +63,7 @@ if test -n "$writes"; then
 	outside-ask) mkdir -p locked; echo x > locked/file; refuse; say cannot "the step needs it" ;;
 	outside) mkdir -p locked; echo x > locked/file ;;
 	silent) silent ;;
+	stop) stop ;;
 	meddle)
 		{
 			"$SATELLE" answer "$item" "$(order gate)" yes "I am sure" || true

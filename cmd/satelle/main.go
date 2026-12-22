@@ -22,7 +22,9 @@ const usage = `satelle COMMAND
   init [--from SOURCE [--revision REVISION]]
                                     make this git repository a factory; --from starts it with the committed
                                     .satelle folder of another one, a folder or a git address
-  check [DIR]                       check the .satelle folder of DIR, and change nothing
+  check [DIR]                       check the .satelle folder of DIR, and change nothing;
+                                    in a factory or the worktree of a story it also names each open item that would
+                                    lose an agent or repository it still needs
   apply                             apply the committed .satelle folder
   story new FILE                    raise a story from a TOML file
   story revise ID FILE              replace what a story says with a TOML file

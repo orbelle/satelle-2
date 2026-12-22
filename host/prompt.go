@@ -1,14 +1,18 @@
 package host
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
+
+var words = regexp.MustCompile(`\w+`)
 
 type fact struct{ name, value string }
 
@@ -34,6 +38,42 @@ func prompt(skill string, it engine.Item, evidence []string, facts []fact) strin
 		}
 	}
 	return b.String()
+}
+
+func indented(text string) string {
+	return strings.ReplaceAll(strings.TrimSpace(veil(text)), "\n", "\n  ")
+}
+
+func named(reason string, state engine.State, events []ledger.Event) ([]fact, error) {
+	tasks := map[string]string{}
+	for _, e := range events {
+		if e.Operation != engine.OpCreated {
+			continue
+		}
+		var c engine.Created
+		if err := json.Unmarshal([]byte(e.Evidence), &c); err != nil {
+			return nil, err
+		}
+		for _, carried := range c.Carries {
+			tasks[carried.Item] = e.Subject
+		}
+	}
+	var facts []fact
+	seen := map[string]bool{}
+	for _, id := range words.FindAllString(reason, -1) {
+		it := state.Items[id]
+		if it == nil || seen[id] {
+			continue
+		}
+		seen[id] = true
+		last := "not moved yet"
+		if it.Last.To != "" {
+			last = fmt.Sprintf("last moved from %s to %s: %s", it.Last.Step, it.Last.To, it.Last.Reason)
+		}
+		facts = append(facts, fact{"named in the reason", indented(fmt.Sprintf("%s, %s; at step %s; carried by %s; %s",
+			id, it.Title, it.Step, cmp.Or(tasks[id], "no task"), last))})
+	}
+	return facts, nil
 }
 
 func skillText(dir, name string) (string, error) {

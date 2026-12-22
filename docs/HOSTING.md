@@ -29,6 +29,10 @@ on GitHub.
   `satelle_database_rows_total` of the metrics give the time and the rows of
   each page, by its route. Both take `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`.
   Each program run with no arguments lists its settings.
+- `satelle-server` also answers AI clients at `/mcp` and signs them in under
+  `/oauth/` and `/.well-known/oauth-*`, so a proxy must pass these on. It needs no
+  setting. `satelle_mcp_call_seconds` of the metrics gives the calls by tool, outcome
+  and time.
 - `GET /healthz` of each says its name, version, commit, machine, whether its
   database answers, and the version of the schema of that database (0 when it
   cannot be read); it answers `503` when the database does not.
@@ -51,8 +55,8 @@ on GitHub.
   the login that holds it. A change of the schema that could not get its tables
   has then changed nothing, and the release before goes on serving.
 - The account of `SATELLE_SERVER_OWNER_EMAIL` is super admin after every start.
-  When the setting names another address, the sessions, machine sign-ins and keys
-  of the earlier one end.
+  When the setting names another address, the sessions, machine sign-ins, keys
+  and AI clients of the earlier one end.
 
 ## The site
 
