@@ -45,21 +45,25 @@ func (f *Factory) checked() (map[string]cloud.Agent, error) {
 	return kept, err
 }
 
-func (f *Factory) heard(name string, a Agent, r engine.Report) error {
-	n := cloud.Agent{Name: name, Program: a.Program, Model: a.Model, State: cloud.Failing, Reason: short(r.Reason), Checked: time.Now()}
+func resultOf(name string, a Agent, r engine.Report, now time.Time) cloud.Agent {
+	n := cloud.Agent{Name: name, Program: a.Program, Model: a.Model, State: cloud.Failing, Reason: short(r.Reason), Checked: now}
 	switch {
 	case r.Limit != nil:
 		n.State, n.Until = cloud.AtLimit, r.Limit.Until
 	case r.Verdict == engine.Passed:
 		n.State, n.Reason = cloud.Working, ""
 	}
+	return n
+}
+
+func (f *Factory) heard(name string, a Agent, r engine.Report) error {
 	f.kept.Lock()
 	defer f.kept.Unlock()
 	kept, err := f.checked()
 	if err != nil {
 		return err
 	}
-	kept[name] = n
+	kept[name] = resultOf(name, a, r, time.Now())
 	data, err := json.Marshal(kept)
 	if err != nil {
 		return err
@@ -79,22 +83,37 @@ func (f *Factory) worked(name string, a Agent, r engine.Report) {
 	f.heard(name, a, r)
 }
 
-func (f *Factory) agentNow(name string, a Agent, kept cloud.Agent) cloud.Agent {
+func (a Agent) interval(state string) time.Duration {
+	switch {
+	case a.Check != 0:
+		return time.Duration(a.Check)
+	case state == cloud.Failing:
+		return agentBad
+	}
+	return agentGood
+}
+
+func stateOf(name string, a Agent, kept cloud.Agent, limit engine.Limit, now time.Time) cloud.Agent {
 	n := cloud.Agent{Name: name, Program: a.Program, Model: a.Model, Fallback: a.Fallback, State: cloud.Unchecked}
 	if kept.Program == a.Program && kept.Model == a.Model {
 		n.Checked = kept.Checked
 		fresh := kept.Until
 		if kept.State != cloud.AtLimit {
-			fresh = kept.Checked.Add(2*time.Duration(a.Check) + time.Duration(a.Limit))
+			fresh = kept.Checked.Add(2*a.interval(kept.State) + time.Duration(a.Limit))
 		}
-		if time.Now().Before(fresh) {
+		if now.Before(fresh) {
 			n.State, n.Reason, n.Until = kept.State, kept.Reason, kept.Until
 		}
 	}
-	if limit, reached := f.limit(name, a); reached && limit.Until.After(n.Until) {
+	if limit.Until.After(now) && limit.Until.After(n.Until) {
 		n.State, n.Reason, n.Until = cloud.AtLimit, short(limit.Reason), limit.Until
 	}
 	return n
+}
+
+func (f *Factory) agentNow(name string, a Agent, kept cloud.Agent, now time.Time) cloud.Agent {
+	limit, _ := f.limit(name, a)
+	return stateOf(name, a, kept, limit, now)
 }
 
 func (f *Factory) agentsNow(ctx context.Context) ([]cloud.Agent, error) {
@@ -112,15 +131,15 @@ func (f *Factory) agentsNow(ctx context.Context) ([]cloud.Agent, error) {
 	}
 	found := []cloud.Agent{}
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
-		found = append(found, f.agentNow(name, agents[name], kept[name]))
+		found = append(found, f.agentNow(name, agents[name], kept[name], time.Now()))
 	}
 	return found, nil
 }
 
-func (f *Factory) due(name string, a Agent, kept cloud.Agent, began time.Time) bool {
-	n := f.agentNow(name, a, kept)
+func (f *Factory) due(name string, a Agent, kept cloud.Agent, began, now time.Time) bool {
+	n := f.agentNow(name, a, kept, now)
 	return n.State != cloud.AtLimit &&
-		(n.Checked.Before(began) || kept.State == cloud.AtLimit || a.Check != 0 && time.Since(n.Checked) >= time.Duration(a.Check))
+		(n.Checked.Before(began) || kept.State == cloud.AtLimit || now.Sub(n.Checked) >= a.interval(kept.State))
 }
 
 func (f *Factory) watch(ctx context.Context, tell func(string)) {
@@ -168,7 +187,7 @@ func (w *watch) look(ctx context.Context) error {
 		return err
 	}
 	for name, a := range agents {
-		if w.asking[name] || a.AtOnce != 0 && sessions(held, name) >= a.AtOnce || !w.f.due(name, a, kept[name], w.began) {
+		if w.asking[name] || a.AtOnce != 0 && sessions(held, name) >= a.AtOnce || !w.f.due(name, a, kept[name], w.began, time.Now()) {
 			continue
 		}
 		w.asking[name] = true
@@ -200,7 +219,7 @@ func (f *Factory) answers(ctx context.Context, name string, a Agent, c Config) e
 	if err != nil {
 		return err
 	}
-	if f.agentNow(name, a, kept[name]).State == cloud.AtLimit {
+	if f.agentNow(name, a, kept[name], time.Now()).State == cloud.AtLimit {
 		return nil
 	}
 	r, err := f.question(ctx, name, a, c)

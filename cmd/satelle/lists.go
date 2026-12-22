@@ -273,25 +273,35 @@ func sections(s host.Status) (parts []section) {
 		}
 		parts = append(parts, shown)
 	}
-	ill := section{title: "agents not working"}
+	ill, old := section{title: "agents not working"}, section{title: "agents not checked lately"}
 	for _, a := range s.Agents {
-		if a.State == cloud.Working {
-			continue
-		}
-		state, checked := a.State, "never checked"
-		if !a.Until.IsZero() {
-			state += " until " + clock(a.Until)
-		}
+		checked := "never checked"
 		if !a.Checked.IsZero() {
 			checked = "checked " + clock(a.Checked)
 		}
-		ill.rows = append(ill.rows, []string{a.Name, "", state, a.Reason, checked})
-		ill.does = append(ill.does, "satelle doctor")
+		switch a.State {
+		case cloud.Working:
+		case cloud.Unchecked:
+			old.rows = append(old.rows, []string{a.Name, checked})
+			old.does = append(old.does, "")
+		default:
+			ill.rows = append(ill.rows, []string{a.Name, "", stateText(a.State, a.Until), a.Reason, checked})
+			ill.does = append(ill.does, "satelle doctor")
+		}
 	}
-	if len(ill.rows) != 0 {
-		parts = append(parts, ill)
+	for _, part := range []section{ill, old} {
+		if len(part.rows) != 0 {
+			parts = append(parts, part)
+		}
 	}
 	return parts
+}
+
+func stateText(state string, until time.Time) string {
+	if until.IsZero() {
+		return state
+	}
+	return state + " until " + clock(until)
 }
 
 func clock(at time.Time) string { return at.Local().Format("2006-01-02 15:04:05") }

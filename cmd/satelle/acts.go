@@ -328,14 +328,18 @@ func (c call) doctor(root string) error {
 		if !n.Works {
 			faults++
 		}
+		what := n.What
+		if n.State != "" {
+			what += ": " + stateText(n.State, n.Until)
+		}
 		switch {
 		case c.json:
 		case n.Note != "":
-			c.say("ok     %s: %s", n.What, n.Note)
+			c.say("ok     %s: %s", what, n.Note)
 		case n.Works:
-			c.say("ok     %s", n.What)
+			c.say("ok     %s", what)
 		default:
-			c.say("fault  %s: %s\n       fix: %s", n.What, n.Fault, n.Fix)
+			c.say("fault  %s: %s\n       fix: %s", what, n.Fault, n.Fix)
 		}
 	}
 	if faults != 0 {

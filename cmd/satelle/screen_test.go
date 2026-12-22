@@ -136,16 +136,24 @@ func TestScreenSaysWhatStatusSaysAC6(t *testing.T) {
 	}
 }
 
-func TestAC5ScreenShowsAnAgentThatIsNotWorking(t *testing.T) {
+func TestAC2OnlyAFailedAgentIsListedAsNotWorking(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
 	s.Agents = []cloud.Agent{{Name: "coder", State: cloud.Working, Checked: *ago(time.Minute)}, {Name: "planner", State: cloud.Failing, Reason: "no sign-in", Checked: *ago(time.Minute)},
-		{Name: "writer", State: cloud.AtLimit, Until: *ago(-time.Hour), Checked: *ago(time.Minute)}, {Name: "reviewer", State: cloud.Unchecked}}
-	got := strings.Join(frame(s, nil, 120, 24), "\n")
+		{Name: "writer", State: cloud.AtLimit, Until: *ago(-time.Hour), Checked: *ago(time.Minute)}, {Name: "reviewer", State: cloud.Unchecked},
+		{Name: "spare", State: cloud.Unchecked, Checked: *ago(24 * time.Hour)}}
+	var out bytes.Buffer
+	call{out: &out}.print(s)
 	const at = `\d{4}-\d\d-\d\d \d\d:\d\d:\d\d`
-	if !regexp.MustCompile(`agents not working 3\n +planner +failing +no sign-in +checked `+at+`\n +writer +at its limit until `+at+` +checked `+at+`\n +reviewer +not checked lately +never checked`).MatchString(got) ||
-		strings.Contains(got, "coder") {
-		t.Errorf("the screen is\n%s", got)
+	for name, c := range map[string]struct{ text, two, does string }{
+		"status":     {out.String(), "", " +satelle doctor"},
+		"the screen": {strings.Join(frame(s, nil, 120, 24), "\n"), " 2", ""},
+	} {
+		want := `agents not working` + c.two + `\n +planner +failing +no sign-in +checked ` + at + c.does + `\n +writer +at its limit until ` + at + ` +checked ` + at + c.does +
+			`\n+agents not checked lately` + c.two + `\n +reviewer +never checked\n +spare +checked ` + regexp.QuoteMeta(clock(s.Agents[4].Checked)) + `\n`
+		if !regexp.MustCompile(want).MatchString(c.text) || strings.Contains(c.text, "coder") {
+			t.Errorf("%s is\n%s", name, c.text)
+		}
 	}
 }
 
