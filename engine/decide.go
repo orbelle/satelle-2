@@ -75,6 +75,8 @@ func (a Action) begins() bool {
 	return slices.Contains([]Kind{KindCommand, KindAgent, KindCold, KindPerson, KindAsk}, a.Kind)
 }
 
+func (a Action) Works() bool { return a.begins() && a.Kind != KindPerson }
+
 func Decide(applied Applied, state State, now time.Time) []Action {
 	items, queues := decider{applied, state, now}.due()
 	return append(items, queues...)
@@ -98,6 +100,18 @@ func (d decider) view(it *Item) view {
 	set := d.applied.set(it.Version)
 	flow := set.Workflows[it.Workflow]
 	return view{d, it, set, flow, flow.Steps[it.Step]}
+}
+
+func (v view) left() bool { return v.it.Step != v.flow.Start || v.it.Last.Step != "" }
+
+func (v view) rank() int {
+	switch {
+	case len(v.it.Carries) != 0:
+		return 0
+	case v.left():
+		return 1
+	}
+	return 2
 }
 
 func (d decider) item(it *Item) []Action {
@@ -459,14 +473,29 @@ func (v view) depends() string {
 }
 
 func (d decider) due() (items, queues []Action) {
+	type row struct {
+		rank   int
+		waited time.Time
+		next   []Action
+	}
+	var rows []row
 	waiting := map[string][]*Item{}
 	for _, id := range d.state.Order {
 		it := d.state.Items[id]
 		next := d.item(it)
-		items = append(items, next...)
+		if len(next) == 0 {
+			continue
+		}
+		rows = append(rows, row{d.view(it).rank(), it.waited(), next})
 		if len(next) == 1 && next[0].Queue != "" {
 			waiting[next[0].Queue] = append(waiting[next[0].Queue], it)
 		}
+	}
+	slices.SortStableFunc(rows, func(a, b row) int {
+		return cmp.Or(cmp.Compare(a.rank, b.rank), a.waited.Compare(b.waited))
+	})
+	for _, r := range rows {
+		items = append(items, r.next...)
 	}
 	for _, name := range slices.Sorted(maps.Keys(waiting)) {
 		slices.SortStableFunc(waiting[name], func(a, b *Item) int { return a.Since.Compare(b.Since) })

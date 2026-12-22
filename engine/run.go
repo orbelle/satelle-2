@@ -136,7 +136,7 @@ type Loop struct {
 	NewID     func() (string, error)
 	Every     time.Duration
 	May       func() bool
-	Take      func(Action) bool
+	Take      func(Action) (takes, full bool)
 	Tell      func(string)
 	Author    func(Action) (Author, error)
 	looked    map[string]time.Time
@@ -286,9 +286,13 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	changed := false
+	var works []Action
 	for _, a := range due {
 		switch {
 		case a.Kind == KindWait || a.Kind == KindOffer:
+			continue
+		case a.Works():
+			works = append(works, a)
 			continue
 		case !s.may():
 			continue
@@ -298,34 +302,37 @@ func (s *session) round(ctx context.Context) (bool, error) {
 				s.start(ctx, a)
 			}
 			continue
-		case a.begins() && a.Kind != KindPerson && s.Take != nil && !s.Take(a):
-			continue
 		case a.Kind == KindTask:
 			if a.Item, err = s.NewID(); err != nil {
 				return changed, err
 			}
 		}
-		var author Author
-		if a.Kind == KindAgent && s.Author != nil {
-			if author, err = s.Author(a); err != nil {
-				if err := s.told(refuse("the work of %s at %s is not started: %v", a.Item, a.Step, err)); err != nil {
-					return changed, err
-				}
+		began, err := s.begin(ctx, a)
+		if err != nil {
+			return changed, err
+		}
+		changed = changed || began
+	}
+	if changed {
+		works = nil
+	}
+	waits := false
+	for _, a := range works {
+		if !s.may() || waits && !s.holds(a.Item) {
+			continue
+		}
+		if s.Take != nil {
+			takes, full := s.Take(a)
+			waits = waits || full
+			if !takes {
 				continue
 			}
 		}
-		if err := s.Book.begin(a, s.By, s.Worker, author); err != nil {
-			if err := s.told(err); err != nil {
-				return changed, err
-			}
-			continue
+		began, err := s.begin(ctx, a)
+		if err != nil {
+			return changed, err
 		}
-		changed = true
-		a.Session = author.Session
-		a.Family = author.Family
-		if a.begins() && a.Kind != KindPerson {
-			s.start(ctx, a)
-		}
+		changed = changed || began
 	}
 	for _, r := range s.running {
 		if !s.current(r.action) {
@@ -333,6 +340,29 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		}
 	}
 	return changed, nil
+}
+
+func (s *session) holds(id string) bool {
+	return len(s.live(func(it *Item) bool { return it.ID == id && it.held(s.Worker) })) != 0
+}
+
+func (s *session) begin(ctx context.Context, a Action) (bool, error) {
+	var author Author
+	if a.Kind == KindAgent && s.Author != nil {
+		var err error
+		if author, err = s.Author(a); err != nil {
+			return false, s.told(refuse("the work of %s at %s is not started: %v", a.Item, a.Step, err))
+		}
+	}
+	if err := s.Book.begin(a, s.By, s.Worker, author); err != nil {
+		return false, s.told(err)
+	}
+	a.Session = author.Session
+	a.Family = author.Family
+	if a.Works() {
+		s.start(ctx, a)
+	}
+	return true, nil
 }
 
 func (s *session) early(a Action) bool {

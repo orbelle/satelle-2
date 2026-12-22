@@ -85,7 +85,7 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 	loop := engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
 		NewID:  func() (string, error) { return f.NewID("tsk") },
 		May:    func() bool { _, may := f.role.may(); return may },
-		Take:   func(a engine.Action) bool { return f.room(ctx, a) == "" },
+		Take:   func(a engine.Action) (bool, bool) { why, full := f.room(ctx, a); return why == "", full },
 		Tell:   tell,
 		Author: func(a engine.Action) (engine.Author, error) { return f.author(ctx, a) },
 		Runners: map[engine.Kind]engine.Runner{engine.KindCommand: commands, engine.KindAsk: commands, engine.KindCheck: commands,
@@ -134,17 +134,17 @@ func (f *Factory) held() map[string][]engine.Attempt {
 	return held
 }
 
-func (f *Factory) room(ctx context.Context, a engine.Action) string {
+func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full bool) {
 	c, err := f.Config(ctx)
 	if err != nil {
-		return err.Error()
+		return err.Error(), false
 	}
 	held := f.held()
 	if a.Agent != "" {
 		source, _ := f.source()
 		agents, err := f.agentsAt(ctx, source)
 		if err != nil {
-			return err.Error()
+			return err.Error(), false
 		}
 		sessions := 0
 		for _, open := range held {
@@ -155,7 +155,7 @@ func (f *Factory) room(ctx context.Context, a engine.Action) string {
 			}
 		}
 		if most := agents[a.Agent].AtOnce; most != 0 && sessions >= most {
-			return fmt.Sprintf("agent %s has %d of %d sessions open", a.Agent, sessions, most)
+			return fmt.Sprintf("agent %s has %d of %d sessions open", a.Agent, sessions, most), false
 		}
 	}
 	busy := map[string]bool{}
@@ -168,15 +168,16 @@ func (f *Factory) room(ctx context.Context, a engine.Action) string {
 	}
 	f.mu.Unlock()
 	if busy[a.Item] {
-		return ""
-	}
-	if len(busy) >= c.Machine.Items {
-		return fmt.Sprintf("this machine works on %d of %d items", len(busy), c.Machine.Items)
+		return "", false
 	}
 	if p, err := f.place(ctx, a.Item); err == nil {
 		if err := p.holds(ctx, a.Revision.ID); err != nil {
-			return err.Error()
+			return err.Error(), false
 		}
 	}
-	return c.Machine.Pressure.over()
+	if len(busy) >= c.Machine.Items {
+		return fmt.Sprintf("this machine works on %d of %d items", len(busy), c.Machine.Items), true
+	}
+	why = c.Machine.Pressure.over()
+	return why, why != ""
 }

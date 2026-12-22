@@ -100,6 +100,7 @@ type Item struct {
 	Entered   time.Time
 	Began     time.Time
 	Since     time.Time
+	Requested time.Time
 	Last      Action
 
 	Tries    map[string]int
@@ -309,7 +310,7 @@ func (f *folder) fold(e ledger.Event) error {
 			it.judged(at)
 			it.Results[k] = Outcome{Verdict: Skipped, Rule: v.Rule, Revision: it.Revision, Version: it.Version, Seq: v.seq}
 		case OpRequested:
-			it.Request = &v
+			it.Request, it.Requested = &v, at
 		case OpDeclined:
 			it.Request = nil
 		case OpMoved:
@@ -371,6 +372,13 @@ func (it *Item) judged(at time.Time) {
 	if it.Request == nil {
 		it.Since = at
 	}
+}
+
+func (it *Item) waited() time.Time {
+	if it.Request != nil {
+		return it.Requested
+	}
+	return it.Since
 }
 
 func (it *Item) held(worker string) bool {

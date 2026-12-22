@@ -137,7 +137,7 @@ func (c call) status(f *host.Factory) error {
 	for _, part := range []struct {
 		title string
 		lines []host.Line
-	}{{"needs a person", s.Person}, {"runs", s.Runs}, {"waits", s.Waits}, {"queues", s.Queues}} {
+	}{{"needs a person", s.Person}, {"runs", s.Runs}, {"waits for a place", s.Places}, {"waits", s.Waits}, {"queues", s.Queues}} {
 		if len(part.lines) == 0 {
 			continue
 		}

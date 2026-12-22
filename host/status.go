@@ -17,6 +17,7 @@ type Status struct {
 	Serving bool
 	Items   int
 	Runs    []Line
+	Places  []Line
 	Waits   []Line
 	Person  []Line
 	Queues  []Line
@@ -61,7 +62,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	source, _ := f.source()
 	s := Status{Name: c.Name, Applied: source, Serving: serving, Items: c.Machine.Items,
-		Runs: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Joined: joined}
+		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Joined: joined}
 	parked := map[string]bool{}
 	stays := map[string]bool{}
 	f.Book.View(func(applied engine.Applied, state engine.State) {
@@ -82,7 +83,15 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				continue
 			}
 		}
-		s.due(a, parked[a.Item], stays[a.Item], f.room(ctx, a))
+		room, full := "", false
+		if a.Works() {
+			room, full = f.room(ctx, a)
+		}
+		if full {
+			s.place(Line{Item: a.Item, Step: a.Step, What: room})
+			continue
+		}
+		s.due(a, parked[a.Item], stays[a.Item], room)
 	}
 	return s, nil
 }
@@ -130,12 +139,18 @@ func (s *Status) due(a engine.Action, parked, stays bool, room string) {
 			s.Waits = append(s.Waits, line)
 		}
 	default:
-		if room != "" && a.Kind != engine.KindPerson {
+		if room != "" {
 			line.What = room
 		} else if !s.Serving {
 			line.What = "is due, and serve is not running"
 		}
 		s.Waits = append(s.Waits, line)
+	}
+}
+
+func (s *Status) place(line Line) {
+	if !slices.ContainsFunc(s.Places, func(l Line) bool { return l.Item == line.Item }) {
+		s.Places = append(s.Places, line)
 	}
 }
 
