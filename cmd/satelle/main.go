@@ -18,7 +18,9 @@ const usage = `satelle COMMAND
 
   satelle without a command shows this factory on one screen, in a terminal; q ends it
 
-  init                              make this git repository a factory
+  init [--from SOURCE [--revision REVISION]]
+                                    make this git repository a factory; --from starts it with the committed
+                                    .satelle folder of another one, a folder or a git address
   check [DIR]                       check the .satelle folder of DIR, and change nothing
   apply                             apply the committed .satelle folder
   story new FILE                    raise a story from a TOML file
