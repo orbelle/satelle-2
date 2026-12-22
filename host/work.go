@@ -18,8 +18,10 @@ import (
 
 type place struct {
 	tree
-	id         string
-	repository Repository
+	id           string
+	name         string
+	repository   Repository
+	repositories map[string]Repository
 }
 
 func (p place) branch() string { return "satelle/" + p.id }
@@ -73,7 +75,7 @@ func (f *Factory) place(ctx context.Context, id string) (place, error) {
 	if err != nil {
 		return place{}, err
 	}
-	p := place{id: id, tree: tree{dir: f.workDir(id), ceiling: f.runtime("work")}}
+	p := place{id: id, name: name, tree: tree{dir: f.workDir(id), ceiling: f.runtime("work")}}
 	if name == "" {
 		p.gitDir = f.runtime("files", id+".git")
 		return p, nil
@@ -82,6 +84,7 @@ func (f *Factory) place(ctx context.Context, id string) (place, error) {
 	if err != nil {
 		return p, err
 	}
+	p.repositories = c.Repositories
 	var ok bool
 	if p.repository, ok = c.Repositories[name]; !ok {
 		return p, fmt.Errorf("%s targets repository %s, and %s does not hold it", id, name, configFile)
@@ -99,8 +102,16 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 	f.making.Lock()
 	defer f.making.Unlock()
 	ready := p.dir + ".ready"
-	if exists(ready) && exists(p.dir) {
-		return p, nil
+	if was, err := os.ReadFile(ready); err == nil && exists(p.dir) {
+		switch string(was) {
+		case p.name + "\n":
+			return p, nil
+		case "":
+			return p, writeFile(ready, p.name+"\n")
+		}
+		if err := f.unmake(ctx, p, strings.TrimSpace(string(was))); err != nil {
+			return p, err
+		}
 	}
 	if !p.hasCommits() {
 		if err := errors.Join(os.MkdirAll(p.dir, 0o755), os.MkdirAll(p.gitDir, 0o755)); err != nil {
@@ -109,7 +120,7 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 		if _, err := p.git(ctx, "init", "--quiet"); err != nil {
 			return p, err
 		}
-		return p, os.WriteFile(ready, nil, 0o600)
+		return p, writeFile(ready, p.name+"\n")
 	}
 	if err := os.RemoveAll(p.dir); err != nil {
 		return p, err
@@ -135,7 +146,17 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 	if _, err := child.git(ctx, "worktree", "add", "--quiet", "--force", "--force", p.dir, p.branch()); err != nil {
 		return p, err
 	}
-	return p, os.WriteFile(ready, nil, 0o600)
+	return p, writeFile(ready, p.name+"\n")
+}
+
+func (f *Factory) unmake(ctx context.Context, p place, from string) error {
+	f.seen.Delete(p.id)
+	if old, ok := p.repositories[from]; ok {
+		if _, err := old.tree().git(ctx, "worktree", "remove", "--force", p.dir); err == nil {
+			return nil
+		}
+	}
+	return os.RemoveAll(p.dir)
 }
 
 type look struct {

@@ -180,6 +180,14 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 			}
 		}
 	}
+	repository := func(at, name string) {
+		if _, ok := c.Repositories[name]; name != "" && !ok {
+			faults = append(faults, fmt.Sprintf("%s names repository %q, and %s does not hold it", at, name, configFile))
+		}
+	}
+	for i, r := range set.Rules.Rule {
+		repository(fmt.Sprintf("%s: workflows, rule %d", set.From["table workflows"], i+1), r.Repository)
+	}
 	for _, name := range slices.Sorted(maps.Keys(c.Secrets)) {
 		at := fmt.Sprintf("%s: secrets.%s", configFile, name)
 		if c.Secrets[name].Command == "" {
@@ -198,12 +206,16 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 		}
 	}
 	for _, flow := range slices.Sorted(maps.Keys(set.Workflows)) {
+		for i, r := range set.Workflows[flow].Routes {
+			repository(fmt.Sprintf("%s: workflow %s, route %d, when", set.From["workflow "+flow], flow, i+1), r.When.Repository)
+		}
 		steps := set.Workflows[flow].Steps
 		for _, name := range slices.Sorted(maps.Keys(steps)) {
 			s := steps[name]
 			at := fmt.Sprintf("workflow %s, step %s", flow, name)
 			scripts(at, append(slices.Clone(s.Commands), s.Command)...)
 			secret(set.From["workflow "+flow]+": "+at, s.Secrets...)
+			repository(set.From["workflow "+flow]+": "+at+", when", s.When.Repository)
 			skill(at, s.Skill)
 			agent(at, s.Agent)
 		}
@@ -213,6 +225,7 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 		at := "gate " + name
 		scripts(at, g.Command, g.Ask, g.Answer)
 		secret(set.From[at]+": "+at, g.Secrets...)
+		repository(set.From[at]+": "+at+", when", g.When.Repository)
 		skill(at, g.Review)
 		agent(at, g.Agents...)
 	}

@@ -59,7 +59,6 @@ func TestARevisionIsReadAsANewStoryIsAndMovesItNowhere(t *testing.T) {
 		"unknown key colour":                    "title = \"x\"\ncolour = \"red\"\n",
 		"title is missing":                      "text = \"x\"\n",
 		`repository "moon" is not in`:           "title = \"x\"\nrepository = \"moon\"\n",
-		`cannot be moved to repository "facto`:  "title = \"x\"\nrepository = \"factory\"\n",
 		`cannot be moved to repository ""`:      "title = \"x\"\n",
 		`cannot be moved to workflow "article"`: "title = \"x\"\nrepository = \"child\"\ncategory = \"article\"\n",
 	} {
@@ -71,4 +70,53 @@ func TestARevisionIsReadAsANewStoryIsAndMovesItNowhere(t *testing.T) {
 	if after := w.ok("log"); after != before {
 		t.Fatalf("a refused revision changed the ledger from\n%s\nto\n%s", before, after)
 	}
+}
+
+func TestAC1AStoryRevisedToAnotherRepositoryIsDoneThere(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "scripts/story-shape", `test -s "$SATELLE_STORY"`, `grep -q make "$SATELLE_STORY"`,
+		"workflows/factory.toml", "[[workflows.rule]]", "[[workflows.rule]]\nrepository = \"factory\"\nworkflow = \"substrate\"\n\n[[workflows.rule]]",
+		"scripts/validate", `test -s .satelle/satelle.toml`, "echo \"$SATELLE_REPOSITORY\" > \"$STAGE/validated\"\ntest -s .satelle/satelle.toml")
+	id := w.story("Part one", "a text", `repository = "child"`)
+	stopped := w.story("Part two", "a text", `repository = "child"`)
+	w.ok("move", stopped, "blocked", "stop")
+	w.refused(`cannot be moved to repository "factory"`, "story", "revise", stopped, w.correction("title = \"x\"\nrepository = \"factory\"\n"))
+	w.serve()
+	w.until("the story waits until it changes", func() bool { return len(w.status().Person) == 2 })
+	if got := w.items()[id]; got.Workflow != "delivery" || got.Repository != "child" {
+		t.Fatalf("%+v", got)
+	}
+	w.ok("story", "revise", id, w.correction("title = \"Part one\"\nrepository = \"factory\"\ntext = \"make .satelle/note one | one\"\n"))
+	w.at("done", id)
+	if got := w.items()[id]; got.Workflow != "substrate" || got.Repository != "factory" || strings.TrimSpace(w.read("validated")) != w.factory {
+		t.Fatalf("%+v, judged in %s", got, w.read("validated"))
+	}
+	if got := w.git(w.factory, "show", "HEAD:.satelle/note"); got != "one" {
+		t.Fatalf("the factory holds %q", got)
+	}
+	w.stop()
+}
+
+func TestAC5AnItemThatWaitsForAnAnswerTakesNoPlaceAndNoSession(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "satelle.toml", "items = 4", "items = 1", "agents.toml", "[agents.writer]", "[agents.writer]\nat_once = 1",
+		"workflows/factory.toml", `limit = "5d"`, "limit = \"5d\"\nevery = \"1s\"",
+		"scripts/legal-answer", `test -e "$STAGE/legal-answer"`, "while [ ! -e \"$STAGE/legal-answer\" ]; do echo > \"$STAGE/looking\"; sleep 0.1; done\ntest -e \"$STAGE/legal-answer\"")
+	article := func(name string) string {
+		return w.story(name, "Say it.\nmake attachments/article.txt "+name+" | "+name, `category = "article"`)
+	}
+	first := article("one")
+	w.serve()
+	w.at("sign-off", first)
+	w.until("the editor is asked", func() bool { return len(w.status().Person) == 1 })
+	w.ok("answer", first, "editor", "yes", "good")
+	w.until("the answer is looked for", func() bool { return w.read("looking") != "" })
+	second := article("two")
+	w.at("sign-off", second)
+	if got := w.items()[first].Step; got != "sign-off" {
+		t.Fatalf("the first is at %s", got)
+	}
+	w.write(w.stage+"/legal-answer", "yes\n")
+	w.at("done", first)
+	w.stop()
 }

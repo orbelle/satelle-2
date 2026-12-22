@@ -67,6 +67,7 @@ type Action struct {
 	Role        string     `json:",omitempty"`
 	Gates       [][]string `json:",omitempty"`
 	Request     *Action    `json:"-"`
+	Every       Duration   `json:"-"`
 	seq         uint64
 }
 
@@ -165,7 +166,9 @@ func (v view) ranOut() []Action {
 	return v.settle(Cannot, []string{fmt.Sprintf("the limit of %s at this step ran out", v.step.Limit)}, nil)
 }
 
-func (v view) unmet(w When) string { return w.unmet(v.it.Category, v.it.Tags, v.it.Revision.Paths) }
+func (v view) unmet(w When) string {
+	return w.unmet(v.it.Category, v.it.Tags, v.it.Repository, v.it.Revision.Paths)
+}
 
 func (d decider) over(limit Duration, since time.Time) bool {
 	return limit != 0 && !d.now.Before(since.Add(time.Duration(limit)))
@@ -361,6 +364,7 @@ func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 	} else if open.Asked {
 		a = v.base(KindCheck, "gate "+name+" has been asked and not answered")
 		a.Command = g.Answer
+		a.Every = g.Every
 		a.Secrets = g.Secrets
 		if r := v.it.Request; r != nil && open.seq > r.seq {
 			a.Request = v.requested()

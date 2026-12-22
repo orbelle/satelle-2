@@ -75,6 +75,7 @@ type Factory struct {
 	turns   sync.Map
 	mu      sync.Mutex
 	live    map[string]int
+	checks  map[string]int
 }
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")
@@ -110,7 +111,7 @@ func mainCheckout(root string) string {
 }
 
 func Open(root string) (*Factory, error) {
-	f := &Factory{Root: root, live: map[string]int{}}
+	f := &Factory{Root: root, live: map[string]int{}, checks: map[string]int{}}
 	if err := errors.Join(os.MkdirAll(f.runtime(), 0o700), os.Chmod(f.runtime(), 0o700)); err != nil {
 		return nil, err
 	}

@@ -137,6 +137,9 @@ func (c *checker) gate(name string, g Gate) {
 	if g.Command == "" && g.Ask == "" && len(g.Secrets) != 0 {
 		c.faults.add("%s: it lists secrets, and only a command gets them", at)
 	}
+	if g.Ask == "" && g.Every != 0 {
+		c.faults.add("%s: it has every, and only a gate with an ask and its answer looks again", at)
+	}
 	if !slices.Contains([]string{"all", "any", "majority"}, g.Combine) && (g.Combine != "" || len(g.Agents) > 1) {
 		c.faults.add("%s: it does not say how its agents combine: all, any or majority", at)
 	}

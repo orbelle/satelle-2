@@ -14,7 +14,8 @@ satelle serve         # does the work, until it is stopped
 satelle status
 ```
 
-`satelle help` lists every command. No hub, sign-in or network is needed.
+`satelle help` lists every command, and [The files of a factory](SUBSTRATE.md)
+names every key those files can hold. No hub, sign-in or network is needed.
 
 ## Install a release
 

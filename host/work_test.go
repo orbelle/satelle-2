@@ -36,6 +36,27 @@ func TestAStoryHasABranchAndAWorktreeOfItsOwn(t *testing.T) {
 	holds(t, err, "targets repository moon, and satelle.toml does not hold it")
 }
 
+func TestAC1AStoryGivenAnotherRepositoryIsWorkedOnThere(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	p := w.story("sto_1", "child")
+	write(t, p.dir+".ready", "")
+	w.revision("sto_1")
+	must(t, w.Book.Reword("sto_1", engine.Created{Title: "a story", Repository: "factory"}, ann))
+	r := w.revision("sto_1")
+	if !exists(filepath.Join(p.dir, folder, configFile)) || exists(filepath.Join(p.dir, "check.sh")) || r.ID != git(t, w.Root, "rev-parse", "HEAD") {
+		t.Fatalf("it is still worked on in the repository it had: %+v", r)
+	}
+	if got := git(t, w.child, "worktree", "list"); strings.Contains(got, "sto_1") {
+		t.Fatalf("the repository it had still holds its worktree: %s", got)
+	}
+	write(t, filepath.Join(p.dir, "kept"), "x\n")
+	w.revision("sto_1")
+	if !exists(filepath.Join(p.dir, "kept")) {
+		t.Fatal("a worktree that is right was made again")
+	}
+}
+
 func TestTheChangeIsTheSameAfterARebaseAndAnotherAfterAnyEdit(t *testing.T) {
 	w := newTrial(t)
 	w.apply()

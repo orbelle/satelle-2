@@ -72,7 +72,7 @@ func TestLoadReadsEveryPartOfTheFourWorkflows(t *testing.T) {
 	if q := set.Queues["release"]; q.AtOnce != 1 || q.Max != 5 || q.Wait.String() != "15m0s" {
 		t.Fatalf("queue: %+v", q)
 	}
-	if set.Choose("bug", nil) != "delivery" || set.Choose("substrate", nil) != "substrate" {
+	if set.Choose("bug", nil, "") != "delivery" || set.Choose("substrate", nil, "") != "substrate" {
 		t.Fatal("the rules do not choose the workflow")
 	}
 	if set.Depends.Tag != "after" || !reflect.DeepEqual(set.Depends.MetBy, []string{"done"}) {

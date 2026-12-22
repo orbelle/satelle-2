@@ -1,0 +1,258 @@
+# The files of a factory
+
+A factory's substrate is the `.satelle` folder of its repository:
+
+    .satelle/satelle.toml      the machine, the repositories, the people and the secrets
+    .satelle/agents.toml       the agents
+    .satelle/workflows/*.toml  the workflows, gates, queues and rules, in as many files as wanted
+    .satelle/scripts/          the scripts that those files name, each executable
+    .satelle/skills/NAME.md    the text given to an agent, or to a cold reader
+
+`satelle check` judges the folder as it is. `satelle apply` puts the committed folder in force. Both refuse a key
+that is not on this page. A length of time is written `90s`, `15m`, `2h` or `5d`. NAME stands for a name the factory
+chooses.
+
+## satelle.toml
+
+| Key | What it says |
+|---|---|
+| `name` | The name of the factory. |
+| `machine.items` | How many items this machine works on at once, at least 1. An item that only waits for a person or for an answer from outside takes no place. |
+| `machine.pressure.cpu` | No new item is taken while the CPU pressure of the machine, `avg10` in percent, is above this. |
+| `machine.pressure.memory` | The same for memory. |
+| `machine.pressure.io` | The same for input and output. |
+| `repositories.NAME.path` | Where the repository is, from the root of the factory. |
+| `repositories.NAME.branch` | The branch its stories start from. |
+| `repositories.NAME.secrets` | The secrets that the work of this repository may use. |
+| `people.NAME` | The roles of the person with that user name on the machine. |
+| `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
+
+## agents.toml
+
+| Key | What it says |
+|---|---|
+| `agents.NAME.program` | The agent program: `claude`, `grok` or `agy`. |
+| `agents.NAME.model` | The model it is started with. |
+| `agents.NAME.family` | The family of that model, which `other_family` compares. |
+| `agents.NAME.limit` | How long one session may take. |
+| `agents.NAME.at_once` | How many of its sessions run at once. Without it there is no limit but the machine's. |
+| `agents.NAME.sign_in` | The variables the program signs in with, which are kept in its environment. |
+
+## The workflow files
+
+A file with `name` describes one workflow. Gates, queues and groups can be in any file; `workflows` and `depends` are
+each written once.
+
+| Key | What it says |
+|---|---|
+| `name` | The name of the workflow. |
+| `start` | Its first step. |
+| `stuck` | Where an item goes when a step could not be done, unless the step says otherwise. |
+
+### Steps
+
+| Key | What it says |
+|---|---|
+| `steps.NAME.agent` | The agent that does the step. A step has at most one of agent, command and person. |
+| `steps.NAME.skill` | The skill the agent is given. |
+| `steps.NAME.command` | The script that does the step. |
+| `steps.NAME.person` | The person or role that does the step. |
+| `steps.NAME.writes` | The files the agent may write, as patterns. |
+| `steps.NAME.commands` | The scripts the agent may run. |
+| `steps.NAME.secrets` | The secrets the command is given. |
+| `steps.NAME.needs` | Gates that must have passed before the work starts. |
+| `steps.NAME.gates` | Gates on the work, in order. Those in an inner list run together. |
+| `steps.NAME.queue` | The queue the item then waits in. |
+| `steps.NAME.pass` | The step that follows. |
+| `steps.NAME.fail` | The step to go to when the work or a gate fails. Without it the item stays until it changes. |
+| `steps.NAME.stuck` | The step to go to when the work or a gate could not be done. |
+| `steps.NAME.hold.rounds` | The failure at which the item goes to `hold.to` and not to `fail`. |
+| `steps.NAME.hold.to` | That step. |
+| `steps.NAME.limit` | How long the step may take, or how long the item may wait in the queue. |
+| `steps.NAME.when.category` | The step is skipped unless the item has this category. All that `when` names must fit. |
+| `steps.NAME.when.tag` | The same for a tag. |
+| `steps.NAME.when.repository` | The same for the repository of the item. A task has the repository of what it carries. |
+| `steps.NAME.when.paths` | The same for the changed files: one of them fits one of these patterns. |
+| `steps.NAME.end` | An item that comes here has ended. |
+| `steps.NAME.park` | An item that comes here is set aside, until it is moved. |
+| `steps.NAME.carried` | At the end of a task: `pass` or `fail` for the items it carries, or `queue` to put them back. |
+
+### Routes
+
+A `[[route]]` is a move that is asked for with `satelle move`.
+
+| Key | What it says |
+|---|---|
+| `route.from` | The steps it leaves. `*` is every step that is neither an end nor parked. |
+| `route.to` | The step it goes to. `@prior` is the step that a parked item came from. |
+| `route.by` | The people and roles that may take it. Without it anybody may. |
+| `route.gates` | Gates on the move, as for a step. |
+| `route.when.category` | The route is there only for this category. |
+| `route.when.tag` | The same for a tag. |
+| `route.when.repository` | The same for the repository of the item. |
+| `route.when.paths` | The same for the changed files. |
+
+### Gates
+
+A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `answer`.
+
+| Key | What it says |
+|---|---|
+| `gates.NAME.command` | The script that judges. |
+| `gates.NAME.review` | The skill of a cold reader. |
+| `gates.NAME.agents` | The agents that read. |
+| `gates.NAME.combine` | With more than one agent, how many must pass: `all`, `any` or `majority`. |
+| `gates.NAME.other_family` | The reader's model must be of another family than those that did the work. |
+| `gates.NAME.person` | The person or role that answers. |
+| `gates.NAME.ask` | The script that puts the question outside. It runs once for each revision. |
+| `gates.NAME.answer` | The script that looks for the answer. |
+| `gates.NAME.every` | How long after `answer` ended it is started again, for a gate with `ask`. Without it `answer` is run at each look of `serve`, twice a second. A new question, and a restart of `serve`, look at once. |
+| `gates.NAME.limit` | How long the gate may take, counted from when it was asked. After that it could not be done. |
+| `gates.NAME.secrets` | The secrets its scripts are given. |
+| `gates.NAME.carry` | A pass stands for a later revision that makes the same change. |
+| `gates.NAME.when.category` | The gate is skipped, on the record, unless the item has this category. |
+| `gates.NAME.when.tag` | The same for a tag. |
+| `gates.NAME.when.repository` | The same for the repository of the item. |
+| `gates.NAME.when.paths` | The same for the changed files. |
+
+### Queues
+
+| Key | What it says |
+|---|---|
+| `queues.NAME.workflow` | The workflow of the task that takes the waiting items on together. |
+| `queues.NAME.start` | Who starts it: `auto`, `orchestrator` or `person`. |
+| `queues.NAME.min` | How many items must wait. |
+| `queues.NAME.max` | The most that one task carries. |
+| `queues.NAME.at_once` | How many of its tasks may be open. |
+| `queues.NAME.wait` | How long to wait for more items. |
+
+### Which workflow, which order, which load
+
+| Key | What it says |
+|---|---|
+| `workflows.default` | The workflow of a story that no rule fits. |
+| `workflows.rule.category` | A `[[workflows.rule]]` fits a story that has all it names. The first that fits is taken. This is the category. |
+| `workflows.rule.tag` | The tag. |
+| `workflows.rule.repository` | The repository. |
+| `workflows.rule.workflow` | The workflow of the stories it fits. |
+| `depends.tag` | With `after`, a story tagged `after:ID` waits at its first step for that story. |
+| `depends.met_by` | The ends that end the wait. |
+| `groups.name` | The name of a group of steps that is shown as one. |
+| `groups.steps` | Its steps. |
+| `groups.busy` | The number of items from which it is shown as busy. |
+| `groups.over` | The number of items from which it is shown as over. |
+
+`satelle story revise` can give a story another repository while the story is still at its first step. The story then
+starts afresh there, in the workflow that fits by the applied rules. Its branch in the earlier repository is kept.
+
+## What a script is given
+
+A script runs in the worktree of the item, at the revision it is for. An item with no repository has a folder of
+files. These variables are set, and those that do not apply are empty or missing:
+
+| Variable | What it holds |
+|---|---|
+| `SATELLE` | The program itself. |
+| `SATELLE_FACTORY` | The root of the factory. |
+| `SATELLE_ITEM` | The ID of the story or task. |
+| `SATELLE_TITLE` | Its title. |
+| `SATELLE_STORY` | A file with its text. |
+| `SATELLE_CATEGORY` | Its category. |
+| `SATELLE_TAGS` | Its tags, with a space between them. |
+| `SATELLE_WORKFLOW` | Its workflow. |
+| `SATELLE_VERSION` | The version of the applied workflows it is on. |
+| `SATELLE_STEP` | The step it is at. |
+| `SATELLE_GATE` | The gate, when the script is one of a gate. |
+| `SATELLE_ATTEMPT` | The number of the attempt. |
+| `SATELLE_REVISION` | The revision that is judged or worked on: a commit, or the hash of the files. |
+| `SATELLE_REPOSITORY` | The path of the repository, not its name. |
+| `SATELLE_BASE` | The branch of the repository that the story started from. |
+| `SATELLE_BRANCH` | The branch of the story. |
+| `SATELLE_CARRIES` | The items that a task carries, with a space between them. |
+| `SATELLE_CARRIED_REVISIONS` | Their revisions, in the same order. |
+| `SATELLE_SEND_BACK` | A file for a task's step: each line, `ID REASON`, sends that item back as failed. It counts only when the script passes. |
+| `SATELLE_MOVE_BY` | For a gate on a route: who asked for the move. |
+| `SATELLE_MOVE_TO` | The step the move goes to. |
+| `SATELLE_MOVE_REASON` | The reason given for it. |
+
+Each secret that the step or gate lists is a variable of its own name. When the factory names any secret, a variable
+whose name looks like one (token, secret, key, password, credential) is taken out of the environment.
+
+The script of a secret runs in the root of the factory with `SATELLE_SECRET`, the name of the secret, and prints the
+value. The commands an agent runs also find `SATELLE_SESSION`, the session they are in.
+
+## What an exit code means
+
+| Exit code | A step's command, or a gate's `command` | `ask` | `answer` |
+|---|---|---|---|
+| 0 | It passed. | The question is asked. | The answer is yes. |
+| 75 | It could not be done: `stuck` | It could not be asked: `stuck` | There is no answer yet. It looks again. |
+| any other | It failed: `fail` | It failed: `fail` | The answer is no: `fail` |
+
+What the script prints is the reason: the last line when it passed, and the last 40 lines otherwise. A script of a
+secret that ends with anything but 0, or prints nothing, could not read it.
+
+## An approval on a GitHub pull request
+
+The step below is passed when somebody of the repository has approved the pull request of the story, at the very
+commit that goes on. It uses `gh`, which signs in with the secret `GH_TOKEN`; `git push` uses the sign-in of the
+machine.
+
+In `satelle.toml`, with a script `gh-token` that prints the token:
+
+```toml
+[secrets.GH_TOKEN]
+command = "gh-token"
+
+[repositories.site]
+path = "../site"
+branch = "main"
+secrets = ["GH_TOKEN"]
+```
+
+In the workflow, and the gate beside it:
+
+```toml
+[steps.approval]
+gates = ["pull-request"]
+pass = "done"
+fail = "code"
+
+[gates.pull-request]
+ask = "pr-ask"
+answer = "pr-answer"
+every = "1m"
+limit = "5d"
+secrets = ["GH_TOKEN"]
+when = { repository = "site" }
+```
+
+`scripts/pr-ask` pushes the branch and opens the pull request, or leaves the one that is open:
+
+```sh
+#!/bin/sh
+set -eu
+git push --quiet --force origin "$SATELLE_REVISION:refs/heads/$SATELLE_BRANCH" || exit 75
+open=$(gh pr list --head "$SATELLE_BRANCH" --state open --json number --jq '.[].number') || exit 75
+[ -n "$open" ] || gh pr create --base "$SATELLE_BASE" --head "$SATELLE_BRANCH" --title "$SATELLE_TITLE" --body-file "$SATELLE_STORY" || exit 75
+```
+
+`scripts/pr-answer` reads the last review of that commit. GitHub not answering is no answer yet, and not a no:
+
+```sh
+#!/bin/sh
+set -eu
+number=$(gh pr list --head "$SATELLE_BRANCH" --state open --json number --jq '.[0].number // empty') || exit 75
+[ -n "$number" ] || { echo "the pull request is not open"; exit 1; }
+state=$(gh api --paginate "repos/{owner}/{repo}/pulls/$number/reviews" --jq '.[]
+	| select(.commit_id == env.SATELLE_REVISION)
+	| select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
+	| select(.state == "APPROVED" or .state == "CHANGES_REQUESTED") | .state') || exit 75
+case $(printf '%s\n' "$state" | tail -n 1) in
+APPROVED) echo "pull request $number is approved" ;;
+CHANGES_REQUESTED) echo "changes are requested on pull request $number"; exit 1 ;;
+*) echo "nobody has reviewed pull request $number yet"; exit 75 ;;
+esac
+```
+
+A new commit ends the question. The branch is pushed again, and the new commit needs an approval of its own.
