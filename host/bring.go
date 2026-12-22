@@ -65,19 +65,6 @@ func (f *Factory) publish(ctx context.Context, id string) {
 	}
 }
 
-func (f *Factory) hold(ctx context.Context, source string) error {
-	if source == "" || f.tree().commit(ctx, source) != "" {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, bringing)
-	defer cancel()
-	_, err := f.tree().git(ctx, "fetch", "--quiet", "--all")
-	if f.tree().commit(ctx, source) != "" {
-		return nil
-	}
-	return errors.Join(fmt.Errorf("commit %s of the factory is not in %s", source, f.Root), err)
-}
-
 func (f *Factory) bring(ctx context.Context, p place, a engine.Action) error {
 	if err := p.repository.fetch(ctx, a.Item, a.Revision.ID); err != nil {
 		return err

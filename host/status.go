@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
@@ -48,15 +49,22 @@ type Load struct {
 }
 
 func (f *Factory) Status(ctx context.Context) (Status, error) {
-	c, err := f.Config(ctx)
+	joined, err := f.Joined()
 	if err != nil {
 		return Status{}, err
+	}
+	var lacks error
+	var c Config
+	if joined != nil {
+		c.Name = joined.Name
+		lacks = f.lacks(ctx)
+	}
+	if lacks == nil {
+		if c, err = f.Config(ctx); err != nil {
+			return Status{}, err
+		}
 	}
 	due, err := f.Book.Due()
-	if err != nil {
-		return Status{}, err
-	}
-	joined, err := f.Joined()
 	if err != nil {
 		return Status{}, err
 	}
@@ -70,6 +78,15 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	var why map[string]string
 	prime := true
 	if joined != nil {
+		for i, h := range joined.Hosts {
+			switch {
+			case !h.This:
+			case lacks == nil && h.Cannot() != "":
+				joined.Hosts[i].Offer = nil
+			case lacks != nil && !strings.Contains(h.Cannot(), source):
+				joined.Hosts[i].Offer = f.offer(ctx)
+			}
+		}
 		f.role.know(joined.Hosts)
 		if f.role.many() {
 			why, prime = waits(joined.Hosts)
@@ -94,7 +111,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.loads(applied.Sets[applied.Current].Groups, state)
 	})
 	for _, a := range due {
-		if a.Item != "" {
+		if a.Item != "" && lacks == nil {
 			if _, err := f.place(ctx, a.Item); err != nil {
 				s.Person = append(s.Person, Line{Item: a.Item, Step: a.Step, What: err.Error()})
 				continue
@@ -102,6 +119,8 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 		var room string
 		switch {
+		case lacks != nil && !f.role.many():
+			room = lacks.Error()
 		case !prime:
 			room = "is due, and no host is prime now"
 		case f.role.many():

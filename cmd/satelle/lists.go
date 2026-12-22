@@ -254,11 +254,17 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 				does = append(does, l.Item+" "+l.Step)
 			}
 		}
-		work := "does nothing now"
-		if len(does) != 0 {
-			work = "does " + strings.Join(does, ", ")
+		var work []string
+		if why := h.Cannot(); why != "" {
+			work = append(work, "cannot work: "+why)
 		}
-		rows = append(rows, []string{h.Name(), roleOf(h), "signed in as a " + h.Signed, "seen " + h.Seen.Local().Format("2006-01-02 15:04:05"), work, this})
+		if len(does) != 0 {
+			work = append(work, "does "+strings.Join(does, ", "))
+		}
+		if len(work) == 0 {
+			work = append(work, "does nothing now")
+		}
+		rows = append(rows, []string{h.Name(), roleOf(h), "signed in as a " + h.Signed, "seen " + h.Seen.Local().Format("2006-01-02 15:04:05"), strings.Join(work, ", "), this})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {

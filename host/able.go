@@ -77,6 +77,9 @@ func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 }
 
 func (f *Factory) learn(ctx context.Context) error {
+	if f.lacks(ctx) != nil {
+		return nil
+	}
 	source, err := f.source()
 	if err != nil {
 		return err
@@ -90,9 +93,6 @@ func (f *Factory) learn(ctx context.Context) error {
 		return err
 	}
 	full := c.Machine.Pressure.over()
-	if f.tree().commit(ctx, source) == "" {
-		full = fmt.Sprintf("the applied commit %.12s is not on this machine", source)
-	}
 	known := map[string]bool{}
 	look := func(need string, good, bad time.Duration, do func() error) {
 		known[need] = true
@@ -159,9 +159,11 @@ func (f *Factory) tries(ctx context.Context, a Agent, dir string, c Config) erro
 	return nil
 }
 
-func (f *Factory) offer() json.RawMessage {
+func (f *Factory) offer(ctx context.Context) json.RawMessage {
 	o := f.able.offer()
-	if o.Items == 0 {
+	if err := f.lacks(ctx); err != nil {
+		o = offer{Cannot: err.Error()}
+	} else if o.Items == 0 {
 		return nil
 	}
 	o.Waits = map[string]string{}

@@ -242,12 +242,19 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	if a.Kind == engine.KindCold && exists(f.sessionDir(a.Session)) {
 		a.Session = ""
 	}
-	p, err := f.place(ctx, a.Item)
-	if err == nil && !p.hasCommits() {
-		err = errors.New("the files of an item with no repository stay on the prime")
+	source, err := f.source()
+	if err == nil {
+		err = f.hold(ctx, source)
 	}
 	if err == nil {
 		err = f.hold(ctx, a.Source)
+	}
+	var p place
+	if err == nil {
+		p, err = f.place(ctx, a.Item)
+	}
+	if err == nil && !p.hasCommits() {
+		err = errors.New("the files of an item with no repository stay on the prime")
 	}
 	if err == nil {
 		err = f.bring(ctx, p, a)
@@ -374,15 +381,17 @@ func (f *Factory) held() map[string]map[string][]engine.Action {
 }
 
 type offer struct {
-	Items int               `json:"items"`
-	Full  string            `json:"full,omitempty"`
-	Has   []string          `json:"has,omitempty"`
-	Lacks map[string]string `json:"lacks,omitempty"`
-	Waits map[string]string `json:"waits,omitempty"`
+	Items  int               `json:"items"`
+	Cannot string            `json:"cannot,omitempty"`
+	Full   string            `json:"full,omitempty"`
+	Has    []string          `json:"has,omitempty"`
+	Lacks  map[string]string `json:"lacks,omitempty"`
+	Waits  map[string]string `json:"waits,omitempty"`
 }
 
 func offered(h cloud.Host) (o offer, ok bool) {
-	return o, json.Unmarshal(h.Offer, &o) == nil && o.Items != 0
+	err := json.Unmarshal(h.Offer, &o)
+	return o, err == nil && o.Items != 0
 }
 
 func waits(hosts []cloud.Host) (found map[string]string, prime bool) {
@@ -395,6 +404,9 @@ func waits(hosts []cloud.Host) (found map[string]string, prime bool) {
 }
 
 func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string) {
+	if err := f.lacks(ctx); err != nil {
+		return "", err.Error()
+	}
 	check := a.Kind == engine.KindCheck
 	if !f.role.many() {
 		if !check {
@@ -438,6 +450,9 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	o, ok := f.able.offer(), true
 	var needs []string
 	if !h.This {
+		if why := h.Cannot(); why != "" {
+			return why
+		}
 		if o, ok = offered(h); !h.Serves {
 			return cmp.Or(o.Full, "its serve does not run")
 		}

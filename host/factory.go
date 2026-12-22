@@ -85,6 +85,7 @@ type Factory struct {
 
 	share    share
 	able     able
+	supplied supplied
 	runners  map[engine.Kind]engine.Runner
 	waits    sync.Map
 	gaveBack sync.Map

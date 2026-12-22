@@ -99,7 +99,7 @@ func (d *doctor) ledger() string {
 
 func (d *doctor) applied(ctx context.Context, source, head string) {
 	if d.f.tree().commit(ctx, source) == "" {
-		d.found("applied", fmt.Errorf("commit %s is no longer in the factory repository", source), "git fetch REMOTE "+source)
+		d.found("applied", fmt.Errorf("commit %s is no longer in the factory repository", source), d.f.mends(ctx))
 		return
 	}
 	changed, err := d.f.tree().differs(ctx, source, head)

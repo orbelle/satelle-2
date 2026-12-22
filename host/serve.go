@@ -122,7 +122,12 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 			}
 		})
 	}
-	often(tidied, func() { f.tidy(tidying, tell) })
+	often(tidied, func() {
+		if f.lacks(tidying) == nil {
+			f.tidy(tidying, tell)
+		}
+	})
+	often(looking, func() { f.supply(tidying, tell) })
 	often(looking, func() {
 		if f.role.many() {
 			if err := f.learn(tidying); err != nil && tidying.Err() == nil {

@@ -1,0 +1,221 @@
+package host
+
+import (
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+func (m *member) hasten() {
+	m.supplied.mu.Lock()
+	defer m.supplied.mu.Unlock()
+	m.supplied.next = m.supplied.next.Add(-longest)
+}
+
+func (w *trial) again() string {
+	w.t.Helper()
+	write(w.t, filepath.Join(w.Root, folder, "scripts", "small"), "#!/bin/sh\necho it is still so\n")
+	git(w.t, w.Root, "commit", "--quiet", "--all", "-m", "Again")
+	w.apply()
+	return git(w.t, w.Root, "rev-parse", "HEAD")
+}
+
+func (fl *fleet) frozen(m *member) (bare string) {
+	fl.t.Helper()
+	bare = filepath.Join(fl.t.TempDir(), "factory.git")
+	git(fl.t, m.Root, "clone", "--quiet", "--bare", fl.hosts[0].Root, bare)
+	git(fl.t, m.Root, "remote", "set-url", "origin", bare)
+	return bare
+}
+
+func (fl *fleet) knows(reason string) {
+	fl.t.Helper()
+	a := fl.hosts[0]
+	a.until("the prime knows that the other host cannot work", func() bool {
+		return slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool {
+			_, room := offered(h)
+			return !h.This && !room && strings.Contains(h.Cannot(), reason)
+		})
+	})
+}
+
+func this(t *testing.T, hosts []cloud.Host) cloud.Host {
+	t.Helper()
+	i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.This })
+	if i < 0 {
+		t.Fatalf("this host is not among %+v", hosts)
+	}
+	return hosts[i]
+}
+
+func TestAC1AnAppliedCommitIsFetchedAtAStartAfterASignInAndWhileItRuns(t *testing.T) {
+	t.Parallel()
+	for name, tells := range map[string]func(b *member, apply func()){
+		"at a start": func(b *member, apply func()) {
+			apply()
+			b.serve()
+		},
+		"after a sign-in": func(b *member, apply func()) {
+			file := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "satelle", "sign-ins", url.PathEscape(b.server)+".json")
+			must(b.t, os.Rename(file, file+".away"))
+			b.serve()
+			b.says("the hub does not say which host is prime")
+			apply()
+			must(b.t, os.Rename(file+".away", file))
+		},
+		"while it runs": func(b *member, apply func()) {
+			b.serve()
+			b.says("and this host stands by")
+			apply()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			a, b := s.pair()
+			git(t, b.Root, "remote", "set-branches", "origin", "main")
+			a.serve()
+			a.says("this host is prime under number")
+			var commit string
+			tells(b, func() {
+				git(t, a.Root, "checkout", "--quiet", "-b", "side")
+				commit = a.again()
+				git(t, a.Root, "commit", "--quiet", "--allow-empty", "-m", "Later")
+				a.until("it is sent", func() bool { j, err := a.Joined(); return err == nil && j.Unsent == 0 })
+			})
+			b.until("the commit is there", func() bool { return b.tree().commit(t.Context(), commit) != "" })
+			b.until("and it takes work", func() bool {
+				i := slices.IndexFunc(a.role.known(), func(h cloud.Host) bool { return !h.This })
+				if i < 0 {
+					return false
+				}
+				_, ok := offered(a.role.known()[i])
+				source, _ := b.source()
+				return ok && source == commit && a.role.known()[i].Serves
+			})
+			if said := b.said.String(); strings.Contains(said, "Not a valid object name") {
+				t.Errorf("AC1: it used the commit before it had it:\n%s", said)
+			}
+		})
+	}
+}
+
+func TestAC2FetchingTheAppliedCommitChangesNothingInTheCheckout(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	git(t, w.Root, "branch", "old")
+	c := w.clone()
+	git(t, c.Root, "config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*")
+	git(t, c.Root, "branch", "old", "origin/old")
+	git(t, c.Root, "worktree", "add", "--quiet", "-b", "beside", filepath.Join(filepath.Dir(c.Root), "beside"))
+	changed, left := filepath.Join(c.Root, folder, "scripts", "small"), filepath.Join(c.Root, "left")
+	write(t, changed, "changed here\n")
+	write(t, left, "left here\n")
+	git(t, w.Root, "checkout", "--quiet", "old")
+	git(t, w.Root, "commit", "--quiet", "--allow-empty", "-m", "Ahead")
+	git(t, w.Root, "tag", "new")
+	commit := git(t, w.Root, "rev-parse", "HEAD")
+	looks := func() string {
+		refs := slices.DeleteFunc(strings.Split(git(t, c.Root, "for-each-ref"), "\n"), func(l string) bool { return strings.Contains(l, "\trefs/satelle/") })
+		return strings.Join(append(refs, git(t, c.Root, "symbolic-ref", "HEAD"), git(t, c.Root, "rev-parse", "HEAD"), git(t, c.Root, "status", "--porcelain"), git(t, c.Root, "worktree", "list"),
+			read(t, filepath.Dir(changed), "small"), read(t, c.Root, "left"), fmt.Sprint(exists(filepath.Join(c.Root, ".git", "FETCH_HEAD")))), "\n")
+	}
+	before := looks()
+	must(t, c.hold(t.Context(), commit))
+	if c.tree().commit(t.Context(), commit) == "" || c.tree().ref(t.Context(), "refs/satelle/applied/"+commit) != commit {
+		t.Error("AC2: the commit is not there, or nothing keeps it")
+	}
+	if after := looks(); after != before {
+		t.Errorf("AC2: before\n%s\nafter\n%s", before, after)
+	}
+}
+
+func TestAC3ACommitThatCannotBeHadIsTriedWithGrowingPausesAndSaidOnce(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	bare := fl.frozen(b)
+	tries, pack := filepath.Join(fl.stage, "tries"), filepath.Join(fl.stage, "pack")
+	write(t, pack, "#!/bin/sh\ndate +%s >> "+tries+"\nexec git upload-pack \"$@\"\n")
+	must(t, os.Chmod(pack, 0o755))
+	git(t, b.Root, "config", "remote.origin.uploadpack", pack)
+	commit := a.again()
+	b.says("the applied commit " + commit)
+	fl.knows("the applied commit " + commit)
+	a.raise("sto_1")
+	a.until("the prime works on the first", a.started("sto_1"))
+	a.raise("sto_2")
+	a.waits("sto_2", "(host 2): the applied commit "+commit+" is not in "+b.Root)
+	var at []int
+	b.until("it tried three times", func() bool {
+		at = nil
+		data, _ := os.ReadFile(tries)
+		for _, one := range strings.Fields(string(data)) {
+			n, err := strconv.Atoi(one)
+			must(t, err)
+			at = append(at, n)
+		}
+		return len(at) == 3
+	})
+	if at[2]-at[1] <= at[1]-at[0] {
+		t.Errorf("AC3: the pauses do not grow: %v", at)
+	}
+	lines := slices.DeleteFunc(strings.Split(b.said.String(), "\n"), func(l string) bool { return !strings.Contains(l, commit) })
+	if len(lines) != 1 || !strings.HasSuffix(lines[0], "this mends it: git -C "+b.Root+" fetch --no-tags --refmap= origin '+refs/heads/*:refs/satelle/remote/*'") {
+		t.Errorf("AC3: it says %d lines:\n%s", len(lines), strings.Join(lines, "\n"))
+	}
+	if strings.Contains(b.said.String(), "Not a valid object name") {
+		t.Errorf("AC3: it used a commit that it has not got:\n%s", b.said.String())
+	}
+	if did := append(a.did("sto_1", engine.OpStarted), a.did("sto_2", engine.OpStarted)...); len(did) != 1 || did[0].Worker != "host 1" {
+		t.Errorf("AC3: work was given out as %+v", did)
+	}
+	git(t, a.Root, "push", "--quiet", bare, "main")
+	b.hasten()
+	a.until("the other host takes the second", func() bool { return a.runs("sto_2") == "host 2" })
+	for _, id := range []string{"sto_1", "sto_2"} {
+		write(t, filepath.Join(fl.stage, "open-"+id), "")
+		a.until(id+" ends", func() bool { return a.ended(id) })
+	}
+}
+
+func TestAC4AHostWithoutTheAppliedCommitOffersNoRoomAndSaysWhy(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	fl.frozen(b)
+	commit := a.again()
+	reason := "the applied commit " + commit + " is not in " + b.Root + ", and this host cannot work until it is"
+	fl.knows(reason)
+	a.raise("sto_1")
+	a.raise("sto_2")
+	b.until("it has the ledger", func() bool { _, err := b.item("sto_2"); return err == nil })
+	shows := func() {
+		t.Helper()
+		now, err := b.Status(t.Context())
+		must(t, err)
+		me := this(t, now.Joined.Hosts)
+		if _, room := offered(me); room || !strings.Contains(me.Cannot(), reason) || now.Items != 0 || now.Name != "trial" || len(now.Person) != 0 {
+			t.Errorf("AC4: status shows %d items, %+v for a person, and of this host %s", now.Items, now.Person, me.Offer)
+		}
+	}
+	shows()
+	b.stop()
+	cloudtest.Exec(t, s.Owner, `UPDATE cloud.hosts SET offer = '{"items":1}' WHERE host = 2`)
+	shows()
+	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
+}

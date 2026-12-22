@@ -73,6 +73,12 @@ type Host struct {
 
 func (h Host) Worker() string { return fmt.Sprintf("host %d", h.ID) }
 
+func (h Host) Cannot() string {
+	var said struct{ Cannot string }
+	json.Unmarshal(h.Offer, &said)
+	return said.Cannot
+}
+
 func PageOf(factory string) string { return "/f/" + url.PathEscape(factory) + "/" }
 
 func (h Host) Name() string { return fmt.Sprintf("%s (host %d)", h.Machine, h.ID) }

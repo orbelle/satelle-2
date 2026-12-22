@@ -1,0 +1,123 @@
+package host
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	longest  = 5 * time.Minute
+	branches = "+refs/heads/*:refs/satelle/remote/*"
+)
+
+type supplied struct {
+	mu     sync.Mutex
+	commit string
+	err    error
+	next   time.Time
+	pause  time.Duration
+}
+
+func (f *Factory) remote(ctx context.Context) (string, error) {
+	branch, _ := f.tree().line(ctx, "symbolic-ref", "--short", "HEAD")
+	name, err := Repository{Path: f.Root, Branch: branch}.remote(ctx)
+	if err != nil {
+		if origin, none := (Repository{Path: f.Root}).remote(ctx); none == nil {
+			return origin, nil
+		}
+	}
+	return name, err
+}
+
+func (f *Factory) mends(ctx context.Context) string {
+	remote, err := f.remote(ctx)
+	if err != nil {
+		return "git -C " + f.Root + " remote add origin URL"
+	}
+	return "git -C " + f.Root + " fetch --no-tags --refmap= " + remote + " '" + branches + "'"
+}
+
+func (f *Factory) missing(ctx context.Context, commit string, cause error) error {
+	why := ""
+	if cause != nil {
+		why = ": " + cause.Error()
+	}
+	text := fmt.Sprintf("the applied commit %s is not in %s, and this host cannot work until it is%s; this mends it: %s", commit, f.Root, why, f.mends(ctx))
+	return fmt.Errorf("%s", veil(strings.Join(strings.Fields(text), " ")))
+}
+
+func (f *Factory) hold(ctx context.Context, commit string) error {
+	if commit == "" || f.tree().commit(ctx, commit) != "" {
+		return nil
+	}
+	remote, err := f.remote(ctx)
+	if err == nil {
+		fetching, cancel := context.WithTimeout(ctx, bringing)
+		defer cancel()
+		_, err = f.tree().git(fetching, "fetch", "--quiet", "--prune", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-gc", "--refmap=", remote, branches)
+		if f.tree().commit(ctx, commit) != "" {
+			f.tree().git(ctx, "update-ref", "refs/satelle/applied/"+commit, commit)
+			return nil
+		}
+		if err == nil {
+			err = fmt.Errorf("no branch of %s holds it, so push it from the host that applied it", remote)
+		}
+	}
+	return f.missing(ctx, commit, err)
+}
+
+func (f *Factory) lacks(ctx context.Context) error {
+	if j, err := f.joined(); j == nil || err != nil {
+		return nil
+	}
+	source, err := f.source()
+	if err != nil || f.tree().commit(ctx, source) != "" || ctx.Err() != nil {
+		return nil
+	}
+	s := &f.supplied
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.commit == source && s.err != nil {
+		return s.err
+	}
+	return f.missing(ctx, source, nil)
+}
+
+func (f *Factory) supply(ctx context.Context, tell func(string)) {
+	if f.lacks(ctx) == nil {
+		return
+	}
+	source, err := f.source()
+	if err != nil {
+		return
+	}
+	s := &f.supplied
+	s.mu.Lock()
+	if s.commit != source {
+		s.commit, s.err, s.next, s.pause = source, nil, time.Time{}, 0
+	}
+	early := time.Now().Before(s.next)
+	s.mu.Unlock()
+	if early {
+		return
+	}
+	err = f.hold(ctx, source)
+	if ctx.Err() != nil {
+		return
+	}
+	s.mu.Lock()
+	if s.err = err; err == nil {
+		s.next, s.pause = time.Time{}, 0
+	} else {
+		s.pause = min(max(2*s.pause, again), longest)
+		s.next = time.Now().Add(s.pause)
+	}
+	s.mu.Unlock()
+	if err != nil {
+		tell(err.Error())
+	}
+	f.share.hurry.Store(true)
+}

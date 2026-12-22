@@ -2,6 +2,7 @@ package pages_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -593,6 +594,18 @@ func TestAC7TheOverviewShowsWhatEachHostDoes(t *testing.T) {
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("AC7: the page does not show %s:\n%s", want, body)
+		}
+	}
+}
+
+func TestTheOverviewSaysWhichHostCannotWorkAndWhyAC4(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true}, {ID: 7, Machine: "attic", Offer: json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)}}
+	body := w.get("/f/fac_1/").Body.String()
+	for _, want := range []string{`<td data-label="Does now"><span class="tone-held">cannot work: the commit is away</span> </td>`, `<td data-label="Does now">nothing</td>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("AC4: the page does not show %s:\n%s", want, body)
 		}
 	}
 }

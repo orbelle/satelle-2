@@ -34,7 +34,7 @@
 {{if .Hosts}}<table class="grid-table stack">
 <thead><tr><th scope="col">Host</th><th scope="col">Role</th><th scope="col">Signed in as</th><th scope="col">Last seen</th><th scope="col">Does now</th></tr></thead>
 <tbody>
-{{range .Hosts}}<tr><td>{{.Name}}</td><td data-label="Role">{{if .Prime}}prime{{else}}stands by{{end}}{{if .HandedBack}}, handed the role back{{end}}</td><td data-label="Signed in as">{{.Signed}}</td><td data-label="Last seen">{{template "time" .Seen}}</td><td data-label="Does now">{{range $page.Does .}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a> <small>{{.Step}}</small> {{else}}nothing{{end}}</td></tr>
+{{range .Hosts}}<tr><td>{{.Name}}</td><td data-label="Role">{{if .Prime}}prime{{else}}stands by{{end}}{{if .HandedBack}}, handed the role back{{end}}</td><td data-label="Signed in as">{{.Signed}}</td><td data-label="Last seen">{{template "time" .Seen}}</td><td data-label="Does now">{{with .Cannot}}<span class="tone-held">cannot work: {{.}}</span> {{end}}{{range $page.Does .}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a> <small>{{.Step}}</small> {{else}}{{if not .Cannot}}nothing{{end}}{{end}}</td></tr>
 {{end}}</tbody></table>{{else}}<p class="empty">No host has been seen yet.</p>{{end}}</section>
 {{template "bottom" .}}{{end}}
 

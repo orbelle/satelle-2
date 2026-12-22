@@ -25,6 +25,7 @@ package	name	class	reference
 ./cloud/pages	TestOnlyNewEventsAreReadAC5	unclassified	
 ./cloud/pages	TestStoriesAreFilteredByTheAddressAC2	unclassified	
 ./cloud/pages	TestTheMemoryOfWhatIsKeptStaysUnderItsLimitAC6	unclassified	
+./cloud/pages	TestTheOverviewSaysWhichHostCannotWorkAndWhyAC4	unclassified	
 ./cloud/pages	TestTheOverviewShowsEachHostAC6	unclassified	
 ./cloud/pages	TestTheOverviewShowsTheLimitOfWaitingStoriesAC6	unclassified	
 ./cloud/pages	TestTheOverviewShowsWhatStatusPrintsAC1	unclassified	
@@ -149,6 +150,7 @@ package	name	class	reference
 ./cmd/satelle	TestServeKilledAnywhereComesToTheSameEndAndDoesNothingTwice	unclassified	
 ./cmd/satelle	TestServeStoppedWhileGitReadsWhatTheWorkLeftFailsNoWork	unclassified	
 ./cmd/satelle	TestStatusAndTheScreenSayWhichHostDoesWhatAC7	unclassified	
+./cmd/satelle	TestStatusSaysWhichHostCannotWorkAndWhyAC4	unclassified	
 ./cmd/satelle	TestTheAgentIsToldTheSkillTheStoryTheEvidenceAndTheFacts	unclassified	
 ./cmd/satelle	TestTheAuthorIsKnownWhenServeIsKilledBetweenTheCommitAndItsRecord	unclassified	
 ./cmd/satelle	TestTheProgramCarriesNoWorkflowSkillOrExample	unclassified	
@@ -297,14 +299,18 @@ package	name	class	reference
 ./host	TestAC1AC7AnAgentAtItsLimitHandsOverToItsFallbackOnAnotherHostAndEachHostSaysWhatWaits	unclassified	
 ./host	TestAC1ASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched	unclassified	
 ./host	TestAC1AStoryGivenAnotherRepositoryIsWorkedOnThere	unclassified	
+./host	TestAC1AnAppliedCommitIsFetchedAtAStartAfterASignInAndWhileItRuns	unclassified	
 ./host	TestAC1CheckRefusesAFallbackThatCannotStandIn	unclassified	
 ./host	TestAC1WhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime	unclassified	
 ./host	TestAC2AHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleBack	unclassified	
+./host	TestAC2FetchingTheAppliedCommitChangesNothingInTheCheckout	unclassified	
 ./host	TestAC3AC6AnAnswerThatNobodyWaitsForIsDroppedWhileItsGateIsOpen	unclassified	
+./host	TestAC3ACommitThatCannotBeHadIsTriedWithGrowingPausesAndSaidOnce	unclassified	
 ./host	TestAC3AStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused	unclassified	
 ./host	TestAC3And4OnlyASessionThatEndedAtALimitReportsOne	unclassified	
 ./host	TestAC4AC6TheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOthers	unclassified	
 ./host	TestAC4AHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt	unclassified	
+./host	TestAC4AHostWithoutTheAppliedCommitOffersNoRoomAndSaysWhy	unclassified	
 ./host	TestAC4AWorktreeThatIsBehindFollowsTheLedgerAndWorkDoneHereCounts	unclassified	
 ./host	TestAC4TheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves	unclassified	
 ./host	TestAC5AC7AHostThatJoinedUnderTheReleaseBeforeAndIsTheOnlyOneGoesOnWithAndWithoutTheHub	unclassified	
@@ -401,6 +407,7 @@ package	name	class	reference
 ./integration	TestAC5DocsNameSatelleServer	unclassified	
 ./integration	TestAC7AnAgentSetsUpAHostWithAKeyAndNobodyPresent	unclassified	
 ./integration	TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger	unclassified	
+./integration	TestAMachineThatWasAwayBringsItsFactoryUpToDateAndDoesAStoryAC5	unclassified	
 ./integration	TestAPersonsHostIsPrimeWithoutBeingAskedAC8	unclassified	
 ./integration	TestAnotherDeviceEndsTheStoryOfAPrimeThatIsKilledAC8	unclassified	
 ./integration	TestBrowserFlowTestsRunInTheIntegrationStepAC5	unclassified	

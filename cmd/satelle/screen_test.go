@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -130,6 +131,21 @@ func TestScreenSaysWhatStatusSaysAC6(t *testing.T) {
 			if cell = regexp.MustCompile(` 1$`).ReplaceAllString(cell, ""); cell != "q ends" && !strings.Contains(said, cell) {
 				t.Errorf("the screen says %q, and status does not:\n%s", cell, said)
 			}
+		}
+	}
+}
+
+func TestStatusSaysWhichHostCannotWorkAndWhyAC4(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Offer: json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)},
+		cloud.Host{ID: 3, Machine: "pi", Offer: json.RawMessage(`{"items":0,"cannot":"the commit is lost"}`)})
+	s.Runs = []host.Line{{Item: "sto_a", Step: "validate", What: "gate tests", Since: ago(time.Minute), Host: "mac (host 2)"}}
+	var out bytes.Buffer
+	call{out: &out}.print(s)
+	for _, want := range []string{`mac \(host 2\) .*cannot work: the commit is away, does sto_a validate`, `(?m)pi \(host 3\) .*cannot work: the commit is lost$`} {
+		if !regexp.MustCompile(want).MatchString(out.String()) {
+			t.Errorf("AC4: status does not say %q:\n%s", want, out.String())
 		}
 	}
 }
