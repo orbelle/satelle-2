@@ -93,6 +93,7 @@ in the factory's stations; GitHub runs no tests.
 make test           # unit and integration tests
 make check          # gofmt, go vet and the whole suite with Postgres
 make test-postgres  # only the Postgres tests of internal/pgtest and cloud/
+make shots          # screenshots of the story list, in shots/
 go test -count=1 ./...
 ```
 
@@ -117,6 +118,11 @@ For example, against a server you already run:
 ```sh
 SATELLE_TEST_POSTGRES_URL=postgres://postgres:secret@127.0.0.1:5432/postgres?sslmode=disable make test-postgres
 ```
+
+The tests of the story list open it in a real Chromium. They take the program
+that `SATELLE_TEST_BROWSER` names, else `chromium`, `chromium-browser`,
+`google-chrome`, `google-chrome-stable` or `chrome` on PATH. With none they fail
+with a message that says so. They never skip.
 
 Run from the repository root. Use `go test -count=1 ./...` for detailed failures.
 

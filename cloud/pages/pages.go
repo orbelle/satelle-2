@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -57,6 +58,8 @@ const (
 	brief = 300
 	batch = 500
 	life  = 30 * time.Minute
+	limit = 300 << 10
+	tags  = 1000
 )
 
 type handler struct {
@@ -217,7 +220,7 @@ func (h *handler) factories(w http.ResponseWriter, r *http.Request) {
 		h.site.Fault(w, r, err)
 		return
 	}
-	answer(w, r, body)
+	answer(w, r, body, tagOf(body))
 }
 
 func (h *handler) listed(r *http.Request, f Factory) listed {
@@ -250,7 +253,7 @@ func (h *handler) page(template string, build build) http.HandlerFunc {
 		}
 		k := h.keep(f)
 		defer h.release(k)
-		body, waits, err := k.page(h, f, template, build, r)
+		body, tag, waits, err := k.page(h, f, template, build, r)
 		if err != nil {
 			h.site.Fault(w, r, err)
 			return
@@ -258,44 +261,60 @@ func (h *handler) page(template string, build build) http.HandlerFunc {
 		if template == "act" && waits {
 			w.Header().Set("Refresh", again)
 		}
-		answer(w, r, body)
+		answer(w, r, body, tag)
 	}
 }
 
-func (k *kept) page(h *handler, f Factory, template string, build build, r *http.Request) (body []byte, waits bool, err error) {
+func (k *kept) page(h *handler, f Factory, template string, build build, r *http.Request) (body []byte, tag string, waits bool, err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	var p page
+	if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
+		return nil, "", false, err
+	}
+	l := h.layout(r, "")
+	var hosts []cloud.Host
+	if template == "overview" || template == "stories" {
+		if hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
+			return nil, "", false, err
+		}
+	}
+	asked, err := keyOf(l, r, hosts)
+	if err != nil {
+		return nil, "", false, err
+	}
+	if tag := k.sent[asked]; tag != "" && template == "stories" && holds(r, tag) {
+		return nil, tag, false, nil
+	}
+	title, content, found := build(k, r)
+	if !found {
+		return nil, "", false, ErrNotFound
+	}
 	var acts []cloud.Act
-	for looked := false; ; looked = true {
+	if on, ok := content.(interface{ about() []string }); ok {
+		if acts, err = h.source.Acts(r.Context(), f.ID, on.about()...); err != nil {
+			return nil, "", false, err
+		}
+		if template == "act" && len(acts) == 0 {
+			return nil, "", false, ErrNotFound
+		}
+	}
+	if later(acts, k.head) {
 		if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
-			return nil, false, err
+			return nil, "", false, err
 		}
-		title, content, found := build(k, r)
-		if !found {
-			return nil, false, ErrNotFound
-		}
-		p = page{Layout: h.layout(r, title+" · "+f.Name), Name: f.Name, Base: Address(f.ID), Status: k.status, Content: content}
-		if on, ok := content.(interface{ about() []string }); ok && !looked {
-			if acts, err = h.source.Acts(r.Context(), f.ID, on.about()...); err != nil {
-				return nil, false, err
-			}
-		}
-		if looked || !later(acts, k.head) {
-			break
+		if title, content, found = build(k, r); !found {
+			return nil, "", false, ErrNotFound
 		}
 	}
-	p.applied, p.state, p.settled, p.acts = k.applied, k.state, k.acts, acts
-	if template == "act" && len(acts) == 0 {
-		return nil, false, ErrNotFound
-	}
+	l.Title = title + " · " + f.Name
+	p := page{Layout: l, Name: f.Name, Base: Address(f.ID), Status: k.status, Content: content, Hosts: hosts,
+		applied: k.applied, state: k.state, settled: k.acts, acts: acts}
 	if p.Account != nil {
 		p.who, p.named = p.applied.Person(p.Account.Name)
 	}
-	waits = p.waits()
-	if template == "overview" || waits {
+	if waits = p.waits(); waits {
 		if p.Hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
-			return nil, false, err
+			return nil, "", false, err
 		}
 	}
 	count := "none"
@@ -308,7 +327,30 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 		{Href: p.Base + "stories", Label: "Stories", Active: template == "stories"},
 	}, p.Nav...)
 	body, err = render(template, p)
-	return body, waits, err
+	if l, ok := content.(*list); ok && err == nil && len(body) > limit {
+		l.Short = true
+		body, err = render(template, p)
+	}
+	if err != nil {
+		return nil, "", false, err
+	}
+	tag = tagOf(body)
+	if template == "stories" {
+		if len(k.sent) >= tags {
+			clear(k.sent)
+		}
+		k.sent[asked] = tag
+	}
+	return body, tag, waits, nil
+}
+
+func keyOf(l assets.Layout, r *http.Request, hosts []cloud.Host) ([32]byte, error) {
+	names := make([]string, len(hosts))
+	for i, h := range hosts {
+		names[i] = h.Name()
+	}
+	data, err := json.Marshal([]any{l, r.URL.Path, r.URL.RawQuery, names})
+	return sha256.Sum256(data), err
 }
 
 func Address(factory string) string { return cloud.PageOf(factory) }
@@ -325,11 +367,18 @@ func render(template string, p page) ([]byte, error) {
 	return b.Bytes(), err
 }
 
-func answer(w http.ResponseWriter, r *http.Request, body []byte) {
+func tagOf(body []byte) string {
 	sum := sha256.Sum256(body)
-	tag := `"` + hex.EncodeToString(sum[:16]) + `"`
+	return `"` + hex.EncodeToString(sum[:16]) + `"`
+}
+
+func holds(r *http.Request, tag string) bool {
+	return strings.Contains(r.Header.Get("If-None-Match"), tag)
+}
+
+func answer(w http.ResponseWriter, r *http.Request, body []byte, tag string) {
 	w.Header().Set("ETag", tag)
-	if strings.Contains(r.Header.Get("If-None-Match"), tag) {
+	if holds(r, tag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}

@@ -124,8 +124,10 @@ func TestAC2ThePageShowsTheResultOrTheReasonOfTheRefusal(t *testing.T) {
 	}
 
 	by := engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: patron.Roles, Place: cloud.Web, Act: a.ID}
-	w.must(w.book.MoveSince("sto_3", a.For, a.To, "", a.Reason, by))
-	w.source.acts[0].Event = uint64(len(w.source.events["fac_1"]))
+	w.source.settles = func() {
+		w.must(w.book.MoveSince("sto_3", a.For, a.To, "", a.Reason, by))
+		w.source.acts[0].Event = uint64(len(w.source.events["fac_1"]))
+	}
 	w.shows(at, "It was carried out", "Lost limerick")
 	w.hides(at, "Take it back")
 	if w.get(at).Header().Get("Refresh") != "" {
