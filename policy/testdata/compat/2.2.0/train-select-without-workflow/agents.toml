@@ -1,4 +1,0 @@
-[agents.claude]
-harness = "claude"
-family = "anthropic"
-launch = ["claude", "-p", "{prompt}"]

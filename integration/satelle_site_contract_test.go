@@ -29,7 +29,7 @@ func TestSiteImportBoundary(t *testing.T) {
 		}
 		seen[rel] = true
 		switch {
-		case rel == "cmd/satelle-site", rel == "site", strings.HasPrefix(rel, "site/"), rel == "web/assets", strings.HasPrefix(rel, "web/assets/"), rel == "help":
+		case rel == "cmd/satelle-site", rel == "site", strings.HasPrefix(rel, "site/"), rel == "web/assets", strings.HasPrefix(rel, "web/assets/"):
 		default:
 			t.Errorf("AC1: cmd/satelle-site imports %s", path)
 		}
@@ -39,14 +39,8 @@ func TestSiteImportBoundary(t *testing.T) {
 			}
 		}
 	}
-	if !seen["site"] || !seen["web/assets"] || !seen["help"] {
-		t.Errorf("AC1: cmd/satelle-site should import site, web/assets and help: %v", seen)
-	}
-	// help is admitted only as text: it must stay a standard-library leaf.
-	for _, p := range deps(t, root, "./help") {
-		if rel, ok := strings.CutPrefix(p, modulePath); ok && rel != "help" {
-			t.Errorf("AC1: help imports %s; the site may take help only while it imports nothing but the standard library", p)
-		}
+	if !seen["site"] || !seen["web/assets"] {
+		t.Errorf("AC1: cmd/satelle-site should import site and web/assets: %v", seen)
 	}
 	sawAssets := false
 	for _, p := range deps(t, root, "./cmd/satelle-server") {
