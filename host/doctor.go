@@ -44,6 +44,7 @@ func (d *doctor) found(what string, err error, fix string) bool {
 
 func Doctor(ctx context.Context, root, version string, released bool) []Finding {
 	d := &doctor{f: &Factory{Root: root, live: map[string]int{}}}
+	d.f.begun, d.f.role.started, _ = d.f.started()
 	d.findings = LookAtService(ctx, root).Parts
 	if released {
 		d.release(ctx, version)
@@ -176,7 +177,8 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 		return
 	}
 	defer os.RemoveAll(scratch)
-	f := &Factory{Root: d.f.Root, live: map[string]int{}, scratch: scratch}
+	f := &Factory{Root: d.f.Root, live: map[string]int{}, scratch: scratch, begun: d.f.begun}
+	f.role.started = d.f.role.started
 	edit := "$EDITOR " + folder + " && git commit -a && satelle apply"
 	c, err := f.configAt(ctx, commit)
 	if !d.found(configFile, err, edit) {

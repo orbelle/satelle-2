@@ -1,0 +1,434 @@
+package host
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/cgi"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+const oneStep = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n"
+
+func (w *trial) starts(b begun) {
+	w.t.Helper()
+	data, err := json.Marshal(b)
+	must(w.t, err)
+	must(w.t, w.Close())
+	write(w.t, w.runtime(startedFile), string(data))
+	w.Factory, err = Open(w.Root)
+	must(w.t, err)
+}
+
+func (w *trial) remote(address string) string {
+	w.t.Helper()
+	bare := filepath.Join(w.t.TempDir(), "child.git")
+	git(w.t, w.child, "clone", "--quiet", "--bare", w.child, bare)
+	git(w.t, bare, "config", "http.receivepack", "true")
+	if address == "" {
+		address = bare
+	}
+	git(w.t, w.child, "remote", "add", "origin", address)
+	return bare
+}
+
+func (s *site) lone(files map[string]string, b begun) *member {
+	s.t.Helper()
+	w := newSmall(s.t)
+	w.put(files)
+	m := s.member(w, false)
+	_, err := m.Join(s.t.Context(), m.server)
+	must(s.t, err)
+	w.starts(b)
+	return m
+}
+
+func (m *member) checksEnd() {
+	m.t.Helper()
+	m.until("its first checks end", func() bool { return !m.unchecked() })
+}
+
+func (m *member) lacking(want string) {
+	m.t.Helper()
+	m.until("status names "+want, func() bool {
+		now, err := m.Status(m.t.Context())
+		must(m.t, err)
+		return slices.ContainsFunc(now.Lacks, func(l cloud.Lack) bool { return strings.Contains(l.What+": "+l.Why, want) })
+	})
+}
+
+func atHome(t *testing.T) (home string) {
+	t.Helper()
+	home = t.TempDir()
+	t.Setenv("HOME", home)
+	return home
+}
+
+func TestAC2AStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
+	s := newSite(t, cloudtest.Migrated(t))
+	t.Setenv("PATH", os.Getenv("PATH"))
+	w := newSmall(t)
+	w.remote("")
+	w.apply()
+	a, b := s.member(w, false), s.member(w.clone(), false)
+	_, err := a.Join(t.Context(), a.server)
+	must(t, err)
+	start := Start{Server: b.server, Root: b.Root}
+	must(t, start.join(t.Context()))
+	must(t, os.RemoveAll(b.child))
+	must(t, start.equip(t.Context(), func(string) {}))
+	must(t, b.Close())
+	b.Factory, err = Open(b.Root)
+	must(t, err)
+	if why := b.begun.Repositories["child"]; !b.role.started || !strings.Contains(why, "repositories.child.url") {
+		t.Errorf("AC2: a repository with no address is not named: %+v", b.begun)
+	}
+	b.serve()
+	b.says("this host is prime under number")
+	a.serve()
+	a.says("this host is prime under number")
+	a.raise("sto_1")
+	a.until("the person's machine works", func() bool { return a.ended("sto_1") })
+}
+
+func TestAC4NothingIsTakenBeforeTheFirstChecksHaveEnded(t *testing.T) {
+	s := newSite(t, cloudtest.Migrated(t))
+	atHome(t)
+	held := filepath.Join(os.Getenv("STAGE"), "hold", "slow-to-answer")
+	write(t, held, "")
+	t.Cleanup(func() { os.Remove(held) })
+	m := s.lone(map[string]string{agentsFile: strings.Replace(coder, "model = \"coder\"", "model = \"slow-to-answer\"", 1)}, begun{})
+	m.remote("")
+	m.serve()
+	m.says("this host is prime under number")
+	m.raise("sto_1")
+	m.waits("sto_1", "its first checks have not ended")
+	var o offer
+	must(t, json.Unmarshal(m.offer(t.Context()), &o))
+	if o.Items != 0 || len(m.did("sto_1", engine.OpStarted)) != 0 {
+		t.Errorf("AC4: before its checks have ended it offers %d places, or has started work", o.Items)
+	}
+	must(t, os.Remove(held))
+	m.until("it works", func() bool { return m.ended("sto_1") })
+}
+
+func TestAC4AMissingToolKeepsAwayOnlyTheWorkThatNeedsIt(t *testing.T) {
+	s := newSite(t, cloudtest.Migrated(t))
+	atHome(t)
+	m := s.lone(agentWork("workflows/scripted.toml", strings.Replace(oneStep, "\"small\"", "\"scripted\"", 1)), begun{Tools: map[string]string{"quill": "its sum is another"}})
+	m.remote("")
+	m.serve()
+	must(t, m.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child", Workflow: "scripted"}, ann))
+	m.waits("sto_1", "it has not got tool quill: its sum is another")
+	m.lacking("tool quill: its sum is another")
+	m.raise("sto_2")
+	m.until("the work of the agent ends", func() bool { return m.ended("sto_2") })
+	if len(m.did("sto_1", engine.OpStarted)) != 0 {
+		t.Error("AC4: a script ran without its tool")
+	}
+}
+
+func TestAC4AToolThatNoAgentUsesIsNamedAlsoWhenItIsAnAgentProgram(t *testing.T) {
+	s := newSite(t, cloudtest.Migrated(t))
+	atHome(t)
+	m := s.lone(agentWork(), begun{Tools: map[string]string{"claude": "its sum is another", "grok": "its address is gone"}})
+	m.remote("")
+	m.serve()
+	m.lacking("tool grok: its address is gone")
+	m.checksEnd()
+	now, err := m.Status(t.Context())
+	must(t, err)
+	if slices.ContainsFunc(now.Lacks, func(l cloud.Lack) bool { return l.What == "tool claude" }) {
+		t.Errorf("AC4: the tool of an agent is named twice: %+v", now.Lacks)
+	}
+	t.Setenv("PATH", filepath.Join(t.TempDir(), "empty"))
+	c, err := m.agent(t.Context(), "coder")
+	must(t, err)
+	if r := m.ask(t.Context(), c, session{id: newUUID(), dir: m.Root}, nil); r.Reason != "claude is not installed on this machine: its sum is another" {
+		t.Errorf("AC4: an agent whose program is missing says %q", r.Reason)
+	}
+}
+
+func gitHost(t *testing.T, dir string) (address string, refuse *atomic.Pointer[string]) {
+	t.Helper()
+	at, err := exec.Command("git", "--exec-path").Output()
+	must(t, err)
+	refuse = &atomic.Pointer[string]{}
+	serve := &cgi.Handler{Path: filepath.Join(strings.TrimSpace(string(at)), "git-http-backend"), Env: []string{"GIT_PROJECT_ROOT=" + dir, "GIT_HTTP_EXPORT_ALL=1"}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if service := refuse.Load(); service != nil && strings.Contains(r.URL.String(), *service) {
+			http.Error(w, "no", http.StatusForbidden)
+			return
+		}
+		serve.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL, refuse
+}
+
+func (s *site) refused(service, want string) {
+	t := s.t
+	m := s.lone(nil, begun{})
+	bare := m.remote("")
+	address, refuse := gitHost(t, filepath.Dir(bare))
+	git(t, m.child, "remote", "set-url", "origin", address+"/child.git")
+	refuse.Store(&service)
+	m.serve()
+	m.raise("sto_1")
+	m.waits("sto_1", "it has not got a git remote of repository child: "+want, "403")
+	m.lacking("a git remote of repository child: " + want)
+	if len(m.did("sto_1", engine.OpStarted)) != 0 {
+		t.Errorf("AC4: a machine that is alone works on what %s refuses", service)
+	}
+	refuse.Store(nil)
+	m.until("it works when the remote lets it", func() bool { return m.ended("sto_1") })
+}
+
+func TestAC4AMachineThatIsAloneTakesNoWorkOfARepositoryItCannotPushTo(t *testing.T) {
+	t.Parallel()
+	newSite(t, cloudtest.Migrated(t)).refused("git-receive-pack", "the remote origin takes no push")
+}
+
+func TestAC4ARemoteThatRefusesToBeReadIsNamed(t *testing.T) {
+	t.Parallel()
+	newSite(t, cloudtest.Migrated(t)).refused("git-upload-pack", "branch main of the remote origin cannot be read")
+}
+
+func TestAC4AMachineThatIsAloneTakesNoWorkWhileTheHubDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	m := s.lone(nil, begun{})
+	m.remote("")
+	m.cut.Store(true)
+	m.serve()
+	m.raise("sto_1")
+	m.lacking("the hub: ")
+	m.lacking("502")
+	m.checksEnd()
+	time.Sleep(3 * every)
+	if len(m.did("sto_1", engine.OpStarted)) != 0 {
+		t.Error("AC4: it works without the hub")
+	}
+	m.cut.Store(false)
+	m.until("it works when the hub answers", func() bool { return m.ended("sto_1") })
+	now, err := m.Status(t.Context())
+	must(t, err)
+	if slices.ContainsFunc(now.Lacks, func(l cloud.Lack) bool { return l.What == "the hub" }) {
+		t.Errorf("AC4: it still names %+v", now.Lacks)
+	}
+}
+
+func TestAC4TheFolderOfEachSessionIsTrustedBeforeItStarts(t *testing.T) {
+	s := newSite(t, cloudtest.Migrated(t))
+	atHome(t)
+	bin, seen := t.TempDir(), filepath.Join(t.TempDir(), "seen")
+	real, err := filepath.Abs(stage + "/bin")
+	must(t, err)
+	for program, file := range map[string]string{"claude": ".claude.json", "grok": ".grok/trusted_folders.toml", "agy": agy.trust.file} {
+		write(t, filepath.Join(bin, program), fmt.Sprintf("#!/bin/sh\nsaid=untrusted\ngrep -qF -e \"\\\"$PWD\\\"\" -e \"'$PWD'\" \"$HOME/%s\" && said=trusted\necho \"%s $said $PWD\" >> %s\nexec %s/%s \"$@\"\n", file, program, seen, real, program))
+		must(t, os.Chmod(filepath.Join(bin, program), 0o755))
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	reader := strings.NewReplacer("coder", "reader", "claude", "grok", "one", "two").Replace(coder)
+	judge := strings.NewReplacer("coder", "judge", "claude", "agy", "one", "three").Replace(coder)
+	m := s.lone(agentWork("workflows/small.toml", strings.Replace(works, "pass = \"last\"", "gates = [\"seen\", \"judged\"]\npass = \"last\"", 1),
+		"workflows/rules.toml", "[gates.seen]\nreview = \"do\"\nagents = [\"reader\"]\n[gates.judged]\nreview = \"do\"\nagents = [\"judge\"]\n[[workflows.rule]]\nworkflow = \"small\"\n", agentsFile, coder+reader+judge), begun{})
+	m.remote("")
+	m.serve()
+	m.raise("sto_1")
+	m.until("the story ends", func() bool { return m.ended("sto_1") })
+	said := read(t, filepath.Dir(seen), "seen")
+	if strings.Contains(said, "untrusted") {
+		t.Errorf("AC4: a session started in a folder that is not trusted:\n%s", said)
+	}
+	for _, program := range []string{"claude", "grok", "agy"} {
+		if !strings.Contains(said, program+" trusted "+m.Root+"\n") || strings.Count(said, program+" trusted ") < 2 {
+			t.Errorf("AC4: %s was not seen in the factory and in the folder of the story:\n%s", program, said)
+		}
+	}
+}
+
+func TestAC4WhatAMachineLacksIsNeverWrittenOverByAnOlderAnswer(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.able.found = map[string]finding{}
+	for round := range 3000 {
+		clear(w.able.found)
+		var both sync.WaitGroup
+		for _, side := range []string{"one", "two"} {
+			both.Go(func() {
+				w.able.learn(fmt.Sprintf("%s %d", side, round), 0, 0, func() error { return errors.New("gone") })
+				if err := w.noteLacks(); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		both.Wait()
+		if got := w.lacking(); len(got) != 2 {
+			t.Fatalf("AC4: after round %d the file names only %+v", round, got)
+		}
+	}
+}
+
+func TestTrustIsAddedToWhatAPersonHas(t *testing.T) {
+	home := atHome(t)
+	write(t, filepath.Join(home, ".claude.json"), `{"count":12345678901234567890,"projects":{"/b":{"seen":1}}}`)
+	write(t, filepath.Join(home, ".grok", "trusted_folders.toml"), "[folders.\"/b\"]\ntrusted = true\ndecided_at = 7\n")
+	write(t, filepath.Join(home, agy.trust.file), `{"theme":"dark","trustedWorkspaces":["/b"]}`)
+	for _, program := range []string{"claude", "grok", "agy"} {
+		for range 2 {
+			must(t, adapters[program].records("/a"))
+		}
+	}
+	if said := read(t, home, ".claude.json"); !strings.Contains(said, "12345678901234567890") || !strings.Contains(said, `"seen": 1`) || strings.Count(said, `"hasTrustDialogAccepted": true`) != 1 {
+		t.Errorf("AC4: %s", said)
+	}
+	if said := read(t, home, ".grok/trusted_folders.toml"); !strings.Contains(said, "decided_at = 7") || strings.Count(said, "trusted = true") != 2 {
+		t.Errorf("AC4: %s", said)
+	}
+	if said := read(t, home, agy.trust.file); said != `{"theme":"dark","trustedWorkspaces":["/b", "/a"]}` {
+		t.Errorf("AC4: %s", said)
+	}
+	write(t, filepath.Join(home, ".claude.json"), "{half")
+	if err := adapters["claude"].records("/a"); err == nil || read(t, home, ".claude.json") != "{half" {
+		t.Errorf("AC4: a file that cannot be read is written over: %v", err)
+	}
+}
+
+func TestAC4AWorktreeThatCannotBeTrustedIsShownAtItsAgent(t *testing.T) {
+	s := newSite(t, cloudtest.Migrated(t))
+	atHome(t)
+	before := adapters["claude"]
+	t.Cleanup(func() { adapters["claude"] = before })
+	var full atomic.Bool
+	full.Store(true)
+	use := before
+	m := s.lone(agentWork(), begun{})
+	use.records = func(dir string) error {
+		if full.Load() && dir != m.Root && dir != m.child {
+			return errors.New("the disk is full")
+		}
+		return before.records(dir)
+	}
+	adapters["claude"] = use
+	m.remote("")
+	state := func() cloud.Agent {
+		t.Helper()
+		all, err := m.checked()
+		must(t, err)
+		return all["coder"]
+	}
+	m.serve()
+	m.checksEnd()
+	if first := state(); first.State != cloud.Working {
+		t.Fatalf("AC4: the first check says %+v", first)
+	}
+	m.raise("sto_1")
+	named := func() bool {
+		now := state()
+		return now.State == cloud.Failing && strings.Contains(now.Reason, "sto_1") && strings.Contains(now.Reason, "cannot be recorded as trusted: the disk is full")
+	}
+	m.until("the agent is failing with the folder and the cause", named)
+	m.stop()
+	m.able.forget(agentOf("coder"))
+	must(t, m.learn(t.Context()))
+	if !named() {
+		t.Errorf("AC4: a new check hides the fault: %+v", state())
+	}
+	full.Store(false)
+	m.able.forget(agentOf("coder"))
+	must(t, m.learn(t.Context()))
+	if now := state(); now.State != cloud.Working {
+		t.Errorf("AC4: the fault stays: %+v", now)
+	}
+	full.Store(true)
+	coder, err := m.agent(t.Context(), "coder")
+	must(t, err)
+	fault := m.trusts("claude", "/away/sto_1")
+	holds(t, fault, "the disk is full")
+	m.worked("coder", coder, engine.Report{Verdict: engine.Cannot, Reason: fault.Error()})
+	if !named() {
+		t.Errorf("AC4: the fault is not shown at once: %+v", state())
+	}
+}
+
+func TestAC6TheWorkOfAMachineThatIsAloneIsAtTheRemoteBeforeItCounts(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	m := s.lone(map[string]string{"workflows/small.toml": strings.NewReplacer("\"hold\"", "\"make\"", "gates = [\"seen\"]\n", "").Replace(twoSteps),
+		"scripts/make":  "#!/bin/sh\nset -e\necho made > made\ngit add made\ngit commit --quiet -m made\n",
+		"scripts/small": "#!/bin/sh\nset -e\ntest -e made\ngit ls-remote origin | grep \"^$(git rev-parse HEAD)\"\n"}, begun{})
+	bare := m.remote("")
+	m.serve()
+	m.raise("sto_1")
+	m.until("the story ends", func() bool { return m.ended("sto_1") })
+	it, err := m.item("sto_1")
+	must(t, err)
+	if got := git(t, bare, "show", it.Revision.ID+":made"); got != "made" {
+		t.Errorf("AC6: the remote has %q", got)
+	}
+}
+
+func TestAC6AResultWhoseCommitCannotBePushedDoesNotCount(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.apply()
+	w.starts(begun{})
+	bare := w.remote("")
+	git(t, w.child, "remote", "set-url", "origin", bare+".away")
+	p := w.story("sto_1", "child")
+	old := w.revision("sto_1")
+	must(t, w.Book.Revise("sto_1", old, ann))
+	made := w.commit(p, "made")
+	w.able.found = map[string]finding{remoteOf("child"): {}}
+	a := engine.Action{Item: "sto_1", Step: "first", Worker: "host 1", Revision: old}
+	done := engine.Report{Verdict: engine.Passed}
+	r := w.safe(t.Context(), a, done, time.Now().Add(-stubborn))
+	if r.Verdict != engine.Cannot || !strings.Contains(r.Lost, bare+".away") || r.Now != nil {
+		t.Errorf("AC6: a commit that is only here counts: %+v", r)
+	}
+	if got := git(t, p.dir, "rev-parse", "HEAD"); got != old.ID {
+		t.Errorf("AC6: the worktree stays at %s and not at %s", got, old.ID)
+	}
+	if _, kept := w.able.found[remoteOf("child")]; kept {
+		t.Error("AC6: the remote is not looked at again")
+	}
+	if _, kept := w.gaveBack.Load(refusal{"sto_1", "first", "host 1"}); !kept {
+		t.Error("AC6: the step is given to the same machine at once")
+	}
+	git(t, w.child, "remote", "set-url", "origin", bare)
+	git(t, p.dir, "reset", "--quiet", "--hard", made)
+	if r = w.safe(t.Context(), a, done, time.Now()); r.Verdict != engine.Passed || r.Now == nil || r.Now.ID != made || !strings.Contains(git(t, bare, "show-ref"), made) {
+		t.Errorf("AC6: %+v", r)
+	}
+}
+
+func TestAC6AResultWhoseRepositoryIsNotKnownDoesNotCount(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.apply()
+	w.starts(begun{})
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "away", Workflow: "small"}, ann))
+	a := engine.Action{Item: "sto_1", Step: "first", Worker: "host 1", Revision: engine.Revision{ID: "abc"}}
+	r := w.safe(t.Context(), a, engine.Report{Verdict: engine.Passed}, time.Now())
+	if r.Verdict != engine.Cannot || !strings.Contains(r.Lost, "targets repository away") || r.Now != nil {
+		t.Errorf("AC6: a result that nobody could push counts: %+v", r)
+	}
+	if _, kept := w.gaveBack.Load(refusal{"sto_1", "first", "host 1"}); !kept {
+		t.Error("AC6: the step is given to the same machine at once")
+	}
+}
