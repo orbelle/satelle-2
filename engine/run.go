@@ -235,7 +235,12 @@ func (l *Loop) live(want func(*Item) bool) (ids []string) {
 	return ids
 }
 
+func (l *Loop) may() bool { return l.May == nil || l.May() }
+
 func (s *session) observe(ctx context.Context) error {
+	if !s.may() {
+		return nil
+	}
 	for _, id := range s.live(func(it *Item) bool {
 		_, working := it.Open[""]
 		return !working && !it.Ended
@@ -274,7 +279,7 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		switch {
 		case a.Kind == KindWait || a.Kind == KindOffer:
 			continue
-		case (a.begins() || a.Kind == KindTask || a.Kind == KindCheck) && s.May != nil && !s.May():
+		case !s.may():
 			continue
 		case a.Kind == KindCheck:
 			if _, busy := s.running[a.id()]; !busy && !s.checked[a.id()] {

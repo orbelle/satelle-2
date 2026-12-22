@@ -236,6 +236,7 @@ func TestAC4TheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves(t *testing.
 	must(t, b.HandBack(t.Context()))
 	a.serve()
 	b.says("it hands over to a host that comes first")
+	holds(t, b.MayChange(t.Context(), "story new"), "story new is refused here")
 	a.until("the other host is prime again", func() bool { return strings.Count(a.said.String(), "this host is prime under number") == 2 })
 }
 

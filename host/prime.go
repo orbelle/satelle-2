@@ -133,7 +133,7 @@ func (s *shift) take(ctx context.Context) error {
 	until := asked.Add(left)
 	f.role.set(!n.Prime, len(n.Hosts) > 1, n.Term, until)
 	if err := f.amend(j, func(now *joined) {
-		if now.Hosts = n.Hosts; !n.Prime {
+		if now.Hosts = n.Hosts; !n.Prime || n.Yield {
 			now.Until = time.Time{}
 		}
 	}); err != nil {
@@ -200,11 +200,11 @@ func (f *Factory) leave(tell func(string)) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), answering)
 	defer cancel()
-	if err = f.send(ctx); err == nil {
-		_, _, err = f.beat(ctx, j, true)
+	if err = f.amend(j, func(now *joined) { now.Until = time.Time{} }); err == nil {
+		err = f.send(ctx)
 	}
 	if err == nil {
-		err = f.amend(j, func(now *joined) { now.Until = time.Time{} })
+		_, _, err = f.beat(ctx, j, true)
 	}
 	if err != nil {
 		tell("the hub is not told that this host leaves: " + err.Error())

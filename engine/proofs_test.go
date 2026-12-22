@@ -852,3 +852,53 @@ func TestTheFoldRefusesABrokenChainAndAnOperationItDoesNotKnow(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestALoopThatMayNotWorkCarriesOutNothingThatIsDue(t *testing.T) {
+	t.Parallel()
+	for kind, begin := range map[Kind]func(*world){
+		KindMove: func(*world) {},
+		KindSkip: func(*world) {},
+		KindStay: func(w *world) { w.exits("story-shape", 1) },
+		KindExpire: func(w *world) {
+			w.settle()
+			open := w.item("sto_1").Open["editor#0"]
+			w.must(w.book.Finish(open.Answer(Passed, ""), owner))
+			w.settle()
+			w.pass(5 * 24 * time.Hour)
+		},
+		KindDecline: func(w *world) {
+			w.reports["cancel-review"] = []Report{{Verdict: Failed, Reason: "it is needed"}}
+			w.must(w.book.Move("sto_1", "cancelled", "", "not needed", owner))
+		},
+	} {
+		t.Run(string(kind), func(t *testing.T) {
+			w := newWorld(t, loaded(t, factoryDir))
+			created := Created{}
+			if kind == KindExpire {
+				created.Workflow = "article"
+			}
+			w.create("sto_1", created)
+			begin(w)
+			ended := false
+			w.loop.May = func() bool {
+				ended = ended || len(w.due(kind, "sto_1")) != 0
+				return !ended
+			}
+			w.settle()
+			if !ended {
+				t.Fatalf("no %s was ever due: %s", kind, w.history("sto_1"))
+			}
+			before := len(w.store.events)
+			w.write("sto_1", "change.txt", "changed while it may not work")
+			w.settle()
+			if len(w.due(kind, "sto_1")) == 0 || len(w.store.events) != before {
+				t.Fatalf("it went on: %s", w.history("sto_1"))
+			}
+			w.loop.May = nil
+			w.settle()
+			if len(w.store.events) == before {
+				t.Fatalf("it does not go on once it may: %s", w.history("sto_1"))
+			}
+		})
+	}
+}

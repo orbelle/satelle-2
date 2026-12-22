@@ -184,6 +184,7 @@ package	name	class	reference
 ./engine	TestACommandThatDoesNotPassSaysTheLastLinesItPrinted	unclassified	
 ./engine	TestAFailureOfAnotherRevisionIsAnotherFailure	unclassified	
 ./engine	TestAGateOfAnotherFamilyIsNotPassedByTheFamilyThatDidTheWork	unclassified	
+./engine	TestALoopThatMayNotWorkCarriesOutNothingThatIsDue	unclassified	
 ./engine	TestAPassCarriesOverARebaseOnlyWhenTheChangeIsTheSame	unclassified	
 ./engine	TestAPassClearsTheCountOfItsOwnStepOnly	unclassified	
 ./engine	TestAPassOnTheEarlierWordingDoesNotStand	unclassified	
