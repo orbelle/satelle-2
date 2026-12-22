@@ -69,7 +69,7 @@ func resolve(getenv func(string) string, lookPath func(string) (string, error)) 
 }
 
 func missing(cause error) error {
-	return fmt.Errorf("the Postgres tests need a Postgres server: set %s to a database URL whose user may create schemas, "+
+	return fmt.Errorf("the Postgres tests need a Postgres server: set %s to a database URL whose user may create schemas, databases and roles, "+
 		"or install docker so the tests start a throwaway %s container (see README, Local checks): %v", Env, Image, cause)
 }
 

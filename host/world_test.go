@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -38,7 +39,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	os.Setenv("STAGE", home)
 	os.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	code := m.Run()
+	code := pgtest.Main(m)
 	os.RemoveAll(home)
 	os.Exit(code)
 }

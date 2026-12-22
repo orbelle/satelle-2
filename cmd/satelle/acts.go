@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/host"
 )
 
@@ -156,6 +157,56 @@ func (c call) start(f *host.Factory) error {
 		return err
 	}
 	c.say("%s", id)
+	return nil
+}
+
+func (c call) login(here string) error {
+	if len(c.args) != 1 {
+		return errUsage
+	}
+	if err := ofMachine(here, "login"); err != nil {
+		return err
+	}
+	s, err := client.Login(c.ctx, c.args[0], c.say)
+	if err != nil {
+		return err
+	}
+	c.say("signed in to %s as %s", s.Server, s.Principal)
+	return nil
+}
+
+func (c call) logout(here string) error {
+	if len(c.args) > 1 {
+		return errUsage
+	}
+	if err := ofMachine(here, "logout"); err != nil {
+		return err
+	}
+	s, err := client.Logout(c.ctx, strings.Join(c.args, ""))
+	if err != nil {
+		return err
+	}
+	c.say("signed out of %s", s.Server)
+	return nil
+}
+
+func ofMachine(here, act string) error {
+	root, err := host.Find(here)
+	if err != nil {
+		root = here
+	}
+	return host.MachineMayAct(root, act)
+}
+
+func (c call) join(f *host.Factory) error {
+	if _, err := c.who(f, "join"); err != nil {
+		return err
+	}
+	j, err := f.Join(c.ctx, strings.Join(c.args, ""))
+	if err != nil {
+		return err
+	}
+	c.say("joined to %s as %s: serve sends %d events, and each new one", j.Server, j.Name, j.Unsent)
 	return nil
 }
 

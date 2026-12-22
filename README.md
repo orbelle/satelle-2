@@ -32,6 +32,10 @@ it. `story new` raises a story from a TOML file and `serve` does the work.
 The ledger is in `.satelle/runtime/`, which Git ignores. `satelle help`
 lists every command.
 
+A factory needs no server. To see it from anywhere, sign the machine in to one
+with `satelle login URL` and run `satelle join` in the factory: from then on
+`serve` sends each event of the ledger there.
+
 ## Start here
 
 The program runs on **Linux and macOS**, on amd64 and arm64. See
@@ -82,7 +86,8 @@ one contract suite against its files and against Postgres. They get one this
 way:
 
 - `SATELLE_TEST_POSTGRES_URL` set (a `postgres://` URL whose user may create
-  schemas): the tests use it, each test in its own schema, dropped afterwards.
+  schemas, databases and roles): the tests use it, each test in its own schema
+  or its own database, dropped afterwards.
 - Unset: `make check` and `make test-postgres` start a throwaway
   `postgres:17-alpine` container with docker (rootless or rootful) on a free
   loopback port below the host's ephemeral range, export

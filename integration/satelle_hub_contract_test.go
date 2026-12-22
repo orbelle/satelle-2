@@ -55,7 +55,7 @@ func TestAC3SatelleHubImageContract(t *testing.T) {
 		"\nUSER 10001:10001\n",
 		"\nEXPOSE 8080\n",
 		"\nENTRYPOINT [\"/satelle-hub\", \"serve\"]\n",
-		`CMD ["--behind-proxy", "--addr", "private:8080", "--data", "/data"]`,
+		`CMD ["--behind-proxy", "--addr", "private:8080", "--metrics-addr", "private:9091"]`,
 		"\nARG COMMIT=\"\"\n",
 		hubBuildStep,
 	} {

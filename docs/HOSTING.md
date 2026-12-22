@@ -17,6 +17,31 @@ ledger, authority grants, token lookup files, and blobs. **All principals can
 read all ledger data and blobs.** Keep owner credentials off agent accounts.
 Use a compatible `Satelle-Protocol` on all machines.
 
+## The two services
+
+`cmd/satelle-server` and `cmd/satelle-hub` are the services of the new engine.
+Everything below this section describes the server before them, whose packages
+are still here and are removed by a later story; its flags, settings and paths
+do not apply to these two.
+
+- `satelle-server` is for people: sign-in through the OpenID Connect provider
+  (its redirect address is `SATELLE_SERVER_BASE_URL` + `/auth/callback`), the
+  start page, and the sign-in of machines. `satelle-hub` is for machines: it
+  takes the ledgers of the factories that have joined.
+- Each keeps no data on its machine, can run as several copies, and deploys
+  alone. Both take `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`.
+  Each program run with no arguments lists its settings.
+- `GET /healthz` of each says its name, version, commit, machine and whether
+  its database answers; it answers `503` when the database does not.
+- Their tables are in the Postgres schema `cloud`. Make two login roles, one for
+  each service, then run this with `SATELLE_HUB_DATABASE_URL` set to the
+  database as its owner, before the first start and before each version that
+  names it:
+
+```sh
+satelle-hub migrate --server-role ROLE --hub-role ROLE
+```
+
 ## Naming and the public surface
 
 **Naming** (owner decision, December 2026): Satelle 2 has two components, the

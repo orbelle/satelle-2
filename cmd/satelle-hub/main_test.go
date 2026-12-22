@@ -2,84 +2,65 @@ package main
 
 import (
 	"bytes"
-	"context"
+	"io"
+	"log"
+	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/factory"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/service"
+	"github.com/orbelle/satelle/v2/internal/pgtest"
 )
 
-func hubSettings() map[string]string {
-	return map[string]string{"SATELLE_SERVER_BASE_URL": "https://server.example"}
-}
+func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
 
-func environOf(settings map[string]string) []string {
-	var out []string
-	for k, v := range settings {
-		out = append(out, k+"="+v)
-	}
-	return out
-}
-
-func TestAC1VersionAndUsageNameSatelleHub(t *testing.T) {
-	var out bytes.Buffer
-	if err := run(context.Background(), []string{"version"}, nil, nil, &out, &out); err != nil || !strings.HasPrefix(out.String(), "satelle-hub version ") {
-		t.Errorf("AC1: satelle-hub version: %v %q", err, out.String())
-	}
-	err := run(context.Background(), nil, nil, nil, &out, &out)
+func opened(t *testing.T) error {
+	t.Helper()
+	work, err := open(t.Context(), &service.Service{Report: service.NewReport("satelle-hub"), Log: log.New(io.Discard, "", 0)})
 	if err == nil {
-		t.Fatal("AC1: satelle-hub with no command ran")
+		work.Close()
 	}
-	for _, want := range []string{"usage: satelle-hub serve", "/v1", "/healthz", "/v1/info", "SATELLE_SERVER_BASE_URL"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("AC1: usage lacks %q:\n%s", want, err)
-		}
-	}
-	for _, sign := range []string{"OIDC", "OWNER", "--import-auth-files", "MCP", "DATABASE_URL"} {
-		if strings.Contains(err.Error(), sign) {
-			t.Errorf("AC1: satelle-hub's usage names %s, which belongs to satelle-server:\n%s", sign, err)
-		}
-	}
+	return err
 }
 
-func TestAC3VersionLineNamesTheCommit(t *testing.T) {
-	if got := versionLine("2.2.7", "abc1234"); got != "satelle-hub version 2.2.7 commit abc1234" {
-		t.Errorf("AC3: %q", got)
+func TestAC1AC2TheHubTakesTwoSettingsAndMigrateMakesWhatItNeeds(t *testing.T) {
+	d := cloudtest.Empty(t)
+	named := regexp.MustCompile(`SATELLE_\w+`).FindAllString(usage, -1)
+	if slices.Sort(named); !slices.Equal(slices.Compact(named), []string{"SATELLE_HUB_BASE_URL", "SATELLE_HUB_DATABASE_URL"}) {
+		t.Errorf("AC1: the usage names %v", named)
 	}
-	if got := versionLine("2.2.0-dev", ""); got != "satelle-hub version 2.2.0-dev" {
-		t.Errorf("AC3: %q", got)
+	t.Setenv("SATELLE_HUB_BASE_URL", "")
+	t.Setenv("SATELLE_HUB_DATABASE_URL", "")
+	if err := opened(t); err == nil || err.Error() != "SATELLE_HUB_BASE_URL is not set" {
+		t.Errorf("AC1: with nothing set: %v", err)
 	}
-}
-
-func TestAC1ServeNeedsNoSignInSettings(t *testing.T) {
-	data := t.TempDir()
-	if _, err := factory.InitOwned(data, "test", factory.Owner{Name: "bob"}); err != nil {
-		t.Fatal(err)
+	t.Setenv("SATELLE_HUB_BASE_URL", "https://hub.example")
+	if err := opened(t); err == nil || err.Error() != "SATELLE_HUB_DATABASE_URL is not set" {
+		t.Errorf("AC1: with no database: %v", err)
 	}
-	settings := hubSettings()
-	var stderr bytes.Buffer
-	args := []string{"serve", "--addr", "127.0.0.1:0", "--tls-cert", "missing-cert", "--tls-key", "missing-key", "--data", data}
-	err := run(context.Background(), args, environOf(settings), func(k string) string { return settings[k] }, &stderr, &stderr)
-	if err == nil || !strings.Contains(err.Error(), "missing-cert") {
-		t.Fatalf("AC1: satelle-hub stopped before serving with only SATELLE_SERVER_BASE_URL set: %v\n%s", err, stderr.String())
+	t.Setenv("SATELLE_HUB_DATABASE_URL", d.Hub)
+	if err := opened(t); err == nil || !strings.Contains(err.Error(), "run satelle-hub migrate") {
+		t.Errorf("AC2: on a database with no schema: %v", err)
 	}
-	err = run(context.Background(), args, environOf(settings), func(string) string { return "" }, &stderr, &stderr)
-	if err == nil || !strings.Contains(err.Error(), "SATELLE_SERVER_BASE_URL") {
-		t.Errorf("AC1: satelle-hub started without satelle-server's origin: %v", err)
+	var out bytes.Buffer
+	args := []string{"--server-role", d.ServerRole, "--hub-role", d.HubRole}
+	if err := migrate(t.Context(), args, &out); err == nil {
+		t.Error("AC2: the hub's own role made the schema")
 	}
-	retired := map[string]string{"SATELLE_DEV_BASE_URL": "https://server.example"}
-	err = run(context.Background(), args, environOf(retired), func(k string) string { return settings[k] }, &stderr, &stderr)
-	if err == nil || !strings.Contains(err.Error(), "SATELLE_DEV_BASE_URL is retired") {
-		t.Errorf("AC1: satelle-hub accepted a retired setting: %v", err)
-	}
-	for _, args := range [][]string{
-		{"serve", "--data", data},
-		{"serve", "--behind-proxy", "--tls-cert", "c", "--tls-key", "k"},
-		{"serve", "--import-auth-files", "--behind-proxy"},
-		{"serve", "extra"},
-	} {
-		if err := run(context.Background(), args, nil, func(string) string { return "" }, &stderr, &stderr); err == nil {
-			t.Errorf("accepted %q", args)
+	t.Setenv("SATELLE_HUB_DATABASE_URL", d.Owner)
+	for range 2 {
+		if err := migrate(t.Context(), args, &out); err != nil || !strings.Contains(out.String(), "the schema cloud is at version") {
+			t.Errorf("AC2: migrate: %v %s", err, out.String())
 		}
+	}
+	if err := migrate(t.Context(), nil, &out); err == nil || !strings.HasPrefix(err.Error(), "usage: ") {
+		t.Errorf("AC2: migrate with no roles: %v", err)
+	}
+	t.Setenv("SATELLE_HUB_DATABASE_URL", d.Hub)
+	if err := opened(t); err != nil {
+		t.Errorf("AC1: with both settings: %v", err)
 	}
 }

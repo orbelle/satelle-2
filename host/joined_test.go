@@ -1,0 +1,123 @@
+package host
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/store"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+func (w *trial) events(n int) {
+	w.t.Helper()
+	events, err := w.store.Read(0)
+	must(w.t, err)
+	had := len(events)
+	for range n {
+		events = ledger.Append(events, ledger.Event{At: "2026-12-22T00:00:00Z", Actor: "ann", ActorKind: ledger.KindPerson, Operation: "noted", Evidence: "{}"})
+	}
+	must(w.t, w.store.Append(events[had:]))
+}
+
+func TestAC5TheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	s := cloudtest.New(t)
+	to, err := url.Parse(s.StartHub().URL)
+	must(t, err)
+	forward := httputil.NewSingleHostReverseProxy(to)
+	batches, down := 0, false
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == cloud.EventsPath {
+			batches++
+			if down = down || batches == 2; down {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+		}
+		forward.ServeHTTP(w, r)
+	}))
+	t.Cleanup(hub.Close)
+	server := s.StartServer(cloudtest.Ann, hub.URL).URL
+	b := s.SignIn(server, cloudtest.Ann)
+	_, err = client.Login(t.Context(), server, func(_ string, args ...any) {
+		for _, a := range args {
+			if word, ok := a.(string); ok && regexp.MustCompile(`^[A-Z]{4}-[A-Z]{4}$`).MatchString(word) {
+				cloudtest.Confirm(b, server, word, "approve")
+			}
+		}
+	})
+	must(t, err)
+
+	w := newTrial(t)
+	must(t, w.send(t.Context()))
+	w.apply()
+	w.events(1200)
+	kept, err := w.store.Read(0)
+	must(t, err)
+	unsent := func(want int) {
+		t.Helper()
+		if j, err := w.Joined(); err != nil || int(j.Unsent) != want || j.Name != "trial" || j.SignedIn != "ann" {
+			t.Fatalf("AC6: %+v %v, and %d events wait", j, err, want)
+		}
+	}
+	_, err = w.Join(t.Context(), "")
+	must(t, err)
+	unsent(len(kept) - 1)
+	holds(t, w.send(t.Context()), "502")
+	unsent(len(kept) - 1 - batch)
+	batches, down = 2, false
+	must(t, w.send(t.Context()))
+	unsent(0)
+	if want := 2 + (len(kept)-1-batch+batch-1)/batch; batches != want {
+		t.Errorf("AC5: %d batches were sent, and not %d", batches, want)
+	}
+	must(t, w.setJoined(joined{server, "trial", 1}, nil))
+	must(t, w.send(t.Context()))
+	unsent(0)
+	must(t, w.sent(&joined{Server: "https://another.example", Name: "trial"}, cloud.Head{Sequence: 1}))
+	unsent(0)
+	reader, err := store.OpenServer(t.Context(), s.Server, nil)
+	must(t, err)
+	defer reader.Close()
+	var got []ledger.Event
+	for {
+		more, err := reader.Events(context.Background(), 1, "trial", uint64(len(got)))
+		must(t, err)
+		if len(more) == 0 {
+			break
+		}
+		got = append(got, more...)
+	}
+	if !slices.Equal(got, kept) {
+		t.Errorf("AC5: the server holds %d events of %d", len(got), len(kept))
+	}
+
+	other := newTrial(t)
+	other.apply()
+	_, err = other.Join(t.Context(), server)
+	holds(t, err, "another factory has joined as trial")
+	if j, err := other.Joined(); j != nil || err != nil {
+		t.Errorf("AC5: a factory that was refused is joined: %+v %v", j, err)
+	}
+	must(t, other.setJoined(joined{server, "trial", 0}, nil))
+	holds(t, other.send(t.Context()), "not the first of this ledger")
+}
+
+func TestABatchIsBoundedInNumberAndSizeAndNeverEmpty(t *testing.T) {
+	large := ledger.Event{Evidence: strings.Repeat("x", batchSize*2/3)}
+	for want, events := range map[int][]ledger.Event{batch: make([]ledger.Event, batch+1), 1: {large, large, large}, 3: make([]ledger.Event, 3), 0: nil} {
+		if got := len(next(events)); got != want {
+			t.Errorf("a batch of %d events holds %d, and not %d", len(events), got, want)
+		}
+	}
+}
