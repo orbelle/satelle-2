@@ -17,6 +17,31 @@ satelle status
 `satelle help` lists every command, and [The files of a factory](SUBSTRATE.md)
 names every key those files can hold. No hub, sign-in or network is needed.
 
+### Start from a factory that works
+
+```sh
+satelle init --from git@git.example.com:team/factory.git --revision v1
+satelle init --from ../factory
+```
+
+SOURCE is a folder or a git address. REVISION is a commit, branch or tag of it;
+without one it is what the source has checked out.
+
+- The committed `.satelle` folder is taken: workflows, agents, skills, scripts
+  and the table `machine`. What is not committed there is not taken.
+- The name, repositories, people, secrets and server of the source are not
+  taken. `init` lists what the workflows still need of them, and
+  `satelle check` lists it again until it is filled in. Further repositories
+  are added in `satelle.toml`.
+- An address that holds a password, a token, a query or a fragment is refused:
+  git asks its credential helper.
+- `init` runs nothing of the source. Its scripts run on this machine once they
+  are applied, so read `.satelle/scripts` and `.satelle/skills` before
+  `satelle apply`.
+- The first line of `satelle.toml` names the source and its commit, to compare
+  the two later.
+- A `.satelle` folder that is already there is never overwritten.
+
 ## The service
 
 `satelle serve` works for one factory while its terminal is open. The service
@@ -110,6 +135,16 @@ satelle update
 - With several machines, each changes its program by itself. One that stands by
   is given nothing new meanwhile, and the prime hands nothing out until what it
   handed out has ended.
+- With `machine.follow_prime = true` in `satelle.toml`, only the prime needs the
+  command. Each other machine installs exactly the release that the prime runs,
+  with the same checks, and goes on as it in the same way. It never goes to an
+  older one, nor to a build that is no release.
+- Set that key only when every machine runs a release that knows it. A program
+  from before cannot read the applied commit then, and gets no work.
+- `satelle status` and the factory's page show what each machine runs, mark the
+  one that differs from the prime, and say why it does not follow. Each release
+  of the prime is tried once: `satelle update` on the machine, a new start of
+  its `serve`, or the next release of the prime goes on from there.
 - A new program that does not run is not taken: `serve` says so and stays as it
   is. To go back, move `<name>.prev` over the program.
 - A `serve` of a release from before this command does not see the change: stop

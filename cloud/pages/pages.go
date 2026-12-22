@@ -89,8 +89,9 @@ type page struct {
 
 type machine struct {
 	cloud.Host
-	Role string
-	Runs []line
+	Role    string
+	Program cloud.Compared
+	Runs    []line
 }
 
 type agent struct {
@@ -105,7 +106,7 @@ type on struct {
 
 func machines(hosts []cloud.Host, runs []line) (all []machine) {
 	for _, h := range hosts {
-		m := machine{Host: h, Role: "stands by"}
+		m := machine{Host: h, Role: "stands by", Program: h.Compared(hosts)}
 		switch {
 		case h.Gone:
 			m.Role = "gone"

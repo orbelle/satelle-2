@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -143,6 +144,89 @@ func (l Load) Measured() string {
 		}
 	}
 	return strings.Join(said, ", ")
+}
+
+type Program struct {
+	Version string `json:"version"`
+	Commit  string `json:"commit"`
+	Build   string `json:"build"`
+	Unread  string `json:"unread,omitempty"`
+	Stays   string `json:"stays,omitempty"`
+}
+
+const unsaid = "does not say which satelle it runs"
+
+func (p Program) String() string {
+	line := "satelle " + p.Version
+	if p.Commit != "" {
+		line += " commit " + p.Commit
+	}
+	if p.Build != "" {
+		line += " " + p.Build
+	}
+	return line
+}
+
+func (p Program) Same(o Program) bool {
+	return p.Version == o.Version && (p.Build == "" || o.Build == "" || p.Commit == o.Commit && p.Build == o.Build)
+}
+
+func (h Host) Runs() *Program {
+	var offer struct{ Runs *Program }
+	if json.Unmarshal(h.Offer, &offer) == nil && offer.Runs != nil {
+		return offer.Runs
+	}
+	if h.Version == "" {
+		return nil
+	}
+	return &Program{Version: h.Version}
+}
+
+func PrimeOf(hosts []Host) (Host, bool) {
+	i := slices.IndexFunc(hosts, func(h Host) bool { return h.Prime })
+	if i < 0 {
+		return Host{}, false
+	}
+	return hosts[i], true
+}
+
+func PrimeRuns(hosts []Host) string {
+	prime, found := PrimeOf(hosts)
+	if !found {
+		return "no host is prime now"
+	}
+	if p := prime.Runs(); p != nil {
+		return "the prime runs " + p.String()
+	}
+	return "the prime " + unsaid
+}
+
+type Compared struct {
+	Program string
+	Differs bool
+	Unread  string
+	Stays   string
+}
+
+func (h Host) Compared(hosts []Host) Compared {
+	p := h.Runs()
+	if p == nil {
+		return Compared{Program: unsaid}
+	}
+	c := Compared{Program: p.String()}
+	if p.Unread != "" {
+		c.Unread = "it runs " + c.Program + ", which cannot read " + p.Unread + ", and " + PrimeRuns(hosts)
+	}
+	prime, found := PrimeOf(hosts)
+	if !found || h.Prime {
+		return c
+	}
+	of := prime.Runs()
+	c.Differs = of != nil && !p.Same(*of)
+	if p.Stays != "" && (of == nil || c.Differs) {
+		c.Stays = "it does not follow the prime: " + p.Stays
+	}
+	return c
 }
 
 func PageOf(factory string) string { return "/f/" + url.PathEscape(factory) + "/" }

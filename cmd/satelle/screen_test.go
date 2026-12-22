@@ -213,3 +213,56 @@ func TestAC4AHostThatStandsByWaitsOnlyForItsOwnWorkToChangeItsProgram(t *testing
 		t.Errorf("the prime waits for %q", said)
 	}
 }
+
+func TestAC1StatusMarksTheHostThatDiffersFromThePrime(t *testing.T) {
+	t.Parallel()
+	runs := func(version, commit, build, more string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"runs":{"version":%q,"commit":%q,"build":%q%s}}`, version, commit, build, more))
+	}
+	s := busy(0)
+	s.Joined.Hosts = []cloud.Host{
+		{ID: 1, Machine: "nuc", Prime: true, Offer: runs("2.9.2", "4567cdef", "release", "")},
+		{ID: 2, Machine: "same", Offer: runs("2.9.2", "4567cdef", "release", "")},
+		{ID: 3, Machine: "mac", This: true, Offer: runs("2.9.1", "0123abcd", "release", `,"stays":"the disk is full"`)},
+		{ID: 4, Machine: "commit", Offer: runs("2.9.2", "0123abcd", "release", "")},
+		{ID: 5, Machine: "build", Offer: runs("2.9.2", "4567cdef", "dev", "")},
+		{ID: 6, Machine: "before"},
+	}
+	var out bytes.Buffer
+	call{out: &out}.print(s)
+	said := out.String()
+	for _, want := range []string{
+		`nuc \(host 1\) .*satelle 2\.9\.2 commit 4567cdef release\n`,
+		`same \(host 2\) .*satelle 2\.9\.2 commit 4567cdef release\n`,
+		`mac \(host 3\) .*satelle 2\.9\.1 commit 0123abcd release +differs from the prime +it does not follow the prime: the disk is full\n`,
+		`commit \(host 4\) .*satelle 2\.9\.2 commit 0123abcd release +differs from the prime\n`,
+		`build \(host 5\) .*satelle 2\.9\.2 commit 4567cdef dev +differs from the prime\n`,
+		`before \(host 6\) .*does not say which satelle it runs\n`,
+	} {
+		if !regexp.MustCompile(want).MatchString(said) {
+			t.Errorf("status does not say %q:\n%s", want, said)
+		}
+	}
+	for name, text := range map[string]string{"status": said, "the screen": strings.Join(frame(s, nil, 200, 24), "\n")} {
+		for _, want := range []string{"serve on this machine runs satelle 2.9.1 commit 0123abcd release, and the prime runs satelle 2.9.2 commit 4567cdef release", "this machine: it does not follow the prime: the disk is full"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s does not say %q:\n%s", name, want, text)
+			}
+		}
+	}
+}
+
+func TestAC5StatusSaysThatThisProgramCannotReadTheAppliedCommit(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Unread, s.Items = "the applied commit 0123456789ab: satelle.toml: unknown key machine.new", 0
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nuc", Prime: true, Offer: json.RawMessage(`{"runs":{"version":"2.9.2","commit":"4567cdef","build":"release"}}`)}, {ID: 2, Machine: "mac", This: true}}
+	var out bytes.Buffer
+	call{out: &out}.print(s)
+	want := "this program is " + version() + ", which cannot read " + s.Unread + ", and the prime runs satelle 2.9.2 commit 4567cdef release"
+	for name, text := range map[string]string{"status": out.String(), "the screen": strings.Join(frame(s, nil, 250, 24), "\n")} {
+		if !strings.Contains(text, want) || strings.Contains(text, "at most 0") {
+			t.Errorf("%s does not say %q:\n%s", name, want, text)
+		}
+	}
+}

@@ -29,6 +29,7 @@ import (
 type member struct {
 	*trial
 	server string
+	line   string
 	cut    atomic.Bool
 	asked  atomic.Pointer[func(*http.Request)]
 	said   cloudtest.Log
@@ -37,19 +38,20 @@ type member struct {
 
 type site struct {
 	*cloudtest.Stage
-	t   *testing.T
-	hub string
+	t    *testing.T
+	hub  string
+	line string
 }
 
 func newSite(t *testing.T, d cloudtest.Database) *site {
 	t.Helper()
 	s := cloudtest.On(t, d)
-	return &site{s, t, s.StartHub().URL}
+	return &site{s, t, s.StartHub().URL, "satelle test"}
 }
 
 func (s *site) member(w *trial, asDevice bool) *member {
 	s.t.Helper()
-	m := &member{trial: w, stop: func() {}}
+	m := &member{trial: w, line: s.line, stop: func() {}}
 	to, err := url.Parse(s.hub)
 	must(s.t, err)
 	forward := httputil.NewSingleHostReverseProxy(to)
@@ -84,7 +86,7 @@ func (m *member) serve() {
 	ctx, cancel := context.WithCancel(context.Background())
 	var all sync.WaitGroup
 	all.Go(func() {
-		if err := m.Serve(ctx, "satelle test", func(s string) { m.said.Write([]byte(s + "\n")) }); err != nil {
+		if err := m.Serve(ctx, m.line, func(s string) { m.said.Write([]byte(s + "\n")) }); err != nil {
 			m.t.Errorf("serve: %v", err)
 		}
 	})

@@ -105,34 +105,46 @@ func (f *Factory) Start(queue string, by engine.Actor) (string, error) {
 	return "", engine.Refusal(fmt.Sprintf("queue %s holds nothing that waits", queue))
 }
 
-func Init(ctx context.Context, root string) ([]string, error) {
+type start struct {
+	top    string
+	branch string
+	person string
+}
+
+func starting(ctx context.Context, root string) (s start, err error) {
 	t := tree{dir: root}
-	top, err := t.line(ctx, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return nil, errors.New("init needs a git repository: run git init first")
+	if s.top, err = t.line(ctx, "rev-parse", "--show-toplevel"); err != nil {
+		return s, errors.New("init needs a git repository: run git init first")
 	}
-	branch, err := t.line(ctx, "symbolic-ref", "--short", "HEAD")
-	if err != nil {
-		return nil, errors.New("init needs a branch checked out")
+	if s.branch, err = t.line(ctx, "symbolic-ref", "--short", "HEAD"); err != nil {
+		return s, errors.New("init needs a branch checked out")
 	}
-	person, err := Username()
+	s.person, err = Username()
+	return s, err
+}
+
+func (s start) config(machine string) string {
+	name := filepath.Base(s.top)
+	return fmt.Sprintf("name = %q\n\n%s\n[repositories.%q]\npath = \".\"\nbranch = %q\n\n[people]\n%q = []\n", name, machine, name, s.branch, s.person)
+}
+
+func Init(ctx context.Context, root string) ([]string, error) {
+	s, err := starting(ctx, root)
 	if err != nil {
 		return nil, err
 	}
-	name := filepath.Base(top)
-	config := fmt.Sprintf("name = %q\n\n[machine]\nitems = 1\n\n[repositories.%q]\npath = \".\"\nbranch = %q\n\n[people]\n%q = []\n", name, name, branch, person)
-	files := []struct{ name, text string }{{configFile, config}, {".gitignore", "/runtime/\n"}}
+	files := []struct{ name, text string }{{configFile, s.config("[machine]\nitems = 1\n")}, {".gitignore", ignored + "\n"}}
 	var wrote []string
 	for _, file := range files {
-		if exists(filepath.Join(top, folder, file.name)) {
+		if exists(filepath.Join(s.top, folder, file.name)) {
 			return nil, fmt.Errorf("%s is already here", filepath.Join(folder, file.name))
 		}
 	}
-	if err := os.MkdirAll(filepath.Join(top, folder), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(s.top, folder), 0o755); err != nil {
 		return nil, err
 	}
 	for _, file := range files {
-		if err := os.WriteFile(filepath.Join(top, folder, file.name), []byte(file.text), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(s.top, folder, file.name), []byte(file.text), 0o644); err != nil {
 			return wrote, err
 		}
 		wrote = append(wrote, filepath.Join(folder, file.name))

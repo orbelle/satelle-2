@@ -6,6 +6,11 @@ import (
 	"testing"
 )
 
+func (i *installed) service() *program {
+	i.t.Helper()
+	return i.start(i.command("satelle", "SHELL=/bin/sh")("service", "run"))
+}
+
 func TestAC2JoinGivesTheFactoryToTheService(t *testing.T) {
 	t.Parallel()
 	i := install(t)
@@ -36,7 +41,7 @@ func TestAC2TheHubKnowsTheVersionOfAMachineThatTheServiceWorksOn(t *testing.T) {
 	i.makeFactory()
 	i.login(server, b)
 	i.ok("join")
-	i.start(i.command("satelle", "SHELL=/bin/sh")("service", "run"))
+	i.service()
 	i.until("the host is prime", func() bool {
 		h, found := i.prime()
 		return found && h.This

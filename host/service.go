@@ -89,7 +89,7 @@ func (s *service) end() {
 
 func (s *service) round(ctx context.Context) (over bool) {
 	s.collect()
-	next, fault := s.watch.next(ctx)
+	next, _, fault := s.watch.next(ctx)
 	switch {
 	case next != "":
 		s.say("the program", "the service goes on as "+next+" when what runs has ended in every factory")

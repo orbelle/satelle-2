@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -35,6 +36,7 @@ type change struct {
 	served
 	watch *programWatch
 	file  string
+	bad   os.FileInfo
 	fault error
 	said  string
 }
@@ -106,25 +108,25 @@ func unchanged(a, b os.FileInfo) bool {
 	return b != nil && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
-func (w *programWatch) next(ctx context.Context) (said string, fault error) {
+func (w *programWatch) next(ctx context.Context) (said string, bad os.FileInfo, fault error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	now, err := os.Stat(w.program)
 	if err != nil || unchanged(now, w.start) {
-		return "", nil
+		return "", nil, nil
 	}
 	if unchanged(now, w.bad) {
-		return "", w.fault
+		return "", w.bad, w.fault
 	}
 	said, err = versionOf(ctx, w.program)
 	if ctx.Err() != nil {
-		return "", nil
+		return "", nil, nil
 	}
 	w.good = now
 	if err != nil {
 		w.good, w.bad, w.fault = nil, now, err
 	}
-	return said, err
+	return said, w.bad, err
 }
 
 func (w *programWatch) same() bool {
@@ -135,8 +137,8 @@ func (w *programWatch) same() bool {
 }
 
 func (c *change) replaced(ctx context.Context) bool {
-	said, fault := c.watch.next(ctx)
-	if c.fault = fault; said != "" {
+	said, bad, fault := c.watch.next(ctx)
+	if c.bad, c.fault = bad, fault; said != "" {
 		c.said = said
 	}
 	return said != ""
@@ -145,9 +147,16 @@ func (c *change) replaced(ctx context.Context) bool {
 func versionOf(ctx context.Context, program string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, saysVersion)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, program, "version")
-	cmd.WaitDelay = letsGo
-	out, err := cmd.Output()
+	says := func() ([]byte, error) {
+		cmd := exec.CommandContext(ctx, program, "version")
+		cmd.WaitDelay = letsGo
+		return cmd.Output()
+	}
+	out, err := says()
+	for errors.Is(err, syscall.ETXTBSY) && ctx.Err() == nil {
+		wait(ctx, between)
+		out, err = says()
+	}
 	line, _, _ := strings.Cut(string(out), "\n")
 	if err != nil {
 		return "", fmt.Errorf("%s does not run: %w", program, errors.Join(err, ctx.Err()))
@@ -239,6 +248,7 @@ func (s *shift) takeBack() {
 func (s *shift) unfit() {
 	if s.fault != nil {
 		s.tell("serve stays as it is: " + s.fault.Error())
+		s.f.program.refuse(s.bad, s.fault)
 		s.fault = nil
 	}
 }

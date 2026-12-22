@@ -672,9 +672,9 @@ func TestAC3TheHomePageListsTheMachines(t *testing.T) {
 		{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Principal: "ann", Serves: true, Seen: beaten.Add(time.Hour), Version: "v2.3.9"},
 		{ID: 9, Machine: "shed", Signed: cloud.ByDevice, Principal: "ann", HandedBack: true, Seen: beaten}}
 	w.says("Machines",
-		"nuc (host 4) orchestrates and works ann (person) v2.4.0 2026-12-22 01:02 UTC not reported nothing",
-		"attic (host 7) works ann (device) v2.3.9 2026-12-22 02:02 UTC not reported Sonnet of dust "+run.Step,
-		"shed (host 9) stands by, handed the role back ann (device) not known 2026-12-22 01:02 UTC not reported nothing")
+		"nuc (host 4) orchestrates and works ann (person) satelle v2.4.0 2026-12-22 01:02 UTC not reported nothing",
+		"attic (host 7) works ann (device) satelle v2.3.9 differs from the prime 2026-12-22 02:02 UTC not reported Sonnet of dust "+run.Step,
+		"shed (host 9) stands by, handed the role back ann (device) does not say which satelle it runs 2026-12-22 01:02 UTC not reported nothing")
 	if part := w.part("Machines"); strings.Count(part, `<a href="/f/fac_1/stories/sto_2">Sonnet of dust</a>`) != 1 {
 		t.Errorf("AC3: the work of the machine is not linked once:\n%s", part)
 	}
@@ -717,7 +717,7 @@ func TestAC6AMachineThatIsGoneShowsNoCurrentResult(t *testing.T) {
 	w.must(w.book.Do(w.next("sto_1"), machine, "host 7"))
 	broken := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "no ink", Until: time.Now().Add(time.Hour), Checked: beaten}
 	w.source.hosts = []cloud.Host{{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Seen: beaten, Gone: true, Agents: []cloud.Agent{broken}}}
-	w.says("Machines", "attic (host 7) gone (device) not known 2026-12-22 01:02 UTC not reported nothing")
+	w.says("Machines", "attic (host 7) gone (device) does not say which satelle it runs 2026-12-22 01:02 UTC not reported nothing")
 	w.says("Agents", "attic (host 7): not checked lately, checked 2026-12-22 01:02 UTC")
 	w.hides("/f/fac_1/", "no ink", "failing", "until")
 }
@@ -733,6 +733,35 @@ func TestTheOverviewShowsTheLoadOfEachHostAndWhy(t *testing.T) {
 	}
 	if n := strings.Count(body, `<td data-label="Load">not reported</td>`); n != 2 {
 		t.Errorf("%d hosts have not reported, and not 2:\n%s", n, body)
+	}
+}
+
+func TestAC1TheOverviewMarksTheHostThatDiffersFromThePrime(t *testing.T) {
+	t.Parallel()
+	runs := func(version, commit, build, more string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"runs":{"version":%q,"commit":%q,"build":%q%s}}`, version, commit, build, more))
+	}
+	w := newWorld(t)
+	w.source.hosts = []cloud.Host{
+		{ID: 1, Machine: "nuc", Prime: true, Offer: runs("2.9.2", "4567cdef", "release", "")},
+		{ID: 2, Machine: "same", Offer: runs("2.9.2", "4567cdef", "release", "")},
+		{ID: 3, Machine: "version", Offer: runs("2.9.1", "4567cdef", "release", `,"unread":"the applied commit 0123","stays":"the disk is full"`)},
+		{ID: 4, Machine: "commit", Offer: runs("2.9.2", "0123abcd", "release", "")},
+		{ID: 5, Machine: "build", Offer: runs("2.9.2", "4567cdef", "dev", "")},
+		{ID: 6, Machine: "before"},
+	}
+	body := w.get("/f/fac_1/").Body.String()
+	mark := ` <span class="tone-held">differs from the prime</span>`
+	for want, times := range map[string]int{
+		`<td data-label="Version">satelle 2.9.2 commit 4567cdef release</td>`: 2,
+		`<td data-label="Version">satelle 2.9.1 commit 4567cdef release` + mark + ` <small>it runs satelle 2.9.1 commit 4567cdef release, which cannot read the applied commit 0123, and the prime runs satelle 2.9.2 commit 4567cdef release</small> <small>it does not follow the prime: the disk is full</small></td>`: 1,
+		`<td data-label="Version">satelle 2.9.2 commit 0123abcd release` + mark + `</td>`: 1,
+		`<td data-label="Version">satelle 2.9.2 commit 4567cdef dev` + mark + `</td>`:     1,
+		`<td data-label="Version">does not say which satelle it runs</td>`:                1,
+	} {
+		if n := strings.Count(body, want); n != times {
+			t.Errorf("the page shows %s %d times and not %d:\n%s", want, n, times, body)
+		}
 	}
 }
 
