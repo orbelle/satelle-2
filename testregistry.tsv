@@ -525,6 +525,7 @@ package	name	class	reference
 ./driver	TestWantedAgents	unclassified	
 ./engine	TestACommandIsStartedThroughWhatTheHostPutsInFrontOfIt	unclassified	
 ./engine	TestACommandReportsPassedFailedAndCannot	unclassified	
+./engine	TestACommandThatDoesNotPassSaysTheLastLinesItPrinted	unclassified	
 ./engine	TestAFailureOfAnotherRevisionIsAnotherFailure	unclassified	
 ./engine	TestAGateOfAnotherFamilyIsNotPassedByTheFamilyThatDidTheWork	unclassified	
 ./engine	TestAPassCarriesOverARebaseOnlyWhenTheChangeIsTheSame	unclassified	

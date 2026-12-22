@@ -578,12 +578,50 @@ func TestACommandReportsPassedFailedAndCannot(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, file), []byte("#!/bin/sh\necho first\necho last\n"+name+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if r := c.Run(context.Background(), Action{Command: file}); r.Verdict != want || r.Reason != "last" {
+		if r := c.Run(context.Background(), Action{Command: file}); r.Verdict != want || !strings.HasSuffix(r.Reason, "last") {
 			t.Errorf("%s: %+v, want %s", name, r, want)
 		}
 	}
 	if r := c.Run(context.Background(), Action{Command: "missing"}); r.Verdict != Cannot || r.Reason == "" {
 		t.Errorf("a missing script: %+v", r)
+	}
+}
+
+func TestACommandThatDoesNotPassSaysTheLastLinesItPrinted(t *testing.T) {
+	dir := t.TempDir()
+	c := Commands{Scripts: func(string) string { return dir }, Work: func(string) string { return dir }}
+	numbered := func(from, to int, end string) string {
+		var lines []string
+		for n := from; n <= to; n++ {
+			lines = append(lines, fmt.Sprintf("line %d%s", n, end))
+		}
+		return strings.Join(lines, "\n")
+	}
+	wide := strings.Repeat("x", 292)
+	for name, x := range map[string]struct{ print, exit, reason, back string }{
+		"few lines":        {"one\n  two\nFAIL\n", "1", "one\n  two\nFAIL", "FAIL"},
+		"could not be":     {"one\ntwo\n", "75", "one\ntwo", "two"},
+		"many lines":       {numbered(1, 100, ""), "1", numbered(61, 100, ""), "line 100"},
+		"many bytes":       {numbered(10, 40, wide), "1", numbered(28, 40, wide), "line 40" + wide},
+		"one long line":    {"start\n" + strings.Repeat("é", 3000) + "z", "1", strings.Repeat("é", 1999) + "z", strings.Repeat("é", 3000) + "z"},
+		"nothing":          {"", "1", "script: exit status 1", "script: exit status 1"},
+		"passed":           {numbered(1, 100, ""), "0", "line 100", "line 100"},
+		"passed and quiet": {"", "0", "", ""},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "printed"), []byte(x.print), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		script := "#!/bin/sh\ncat printed\nprintf 'sto_1\\nsto_2 its own reason\\n' > \"$SATELLE_SEND_BACK\"\nexit " + x.exit + "\n"
+		if err := os.WriteFile(filepath.Join(dir, "script"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		r := c.Run(context.Background(), Action{Command: "script"})
+		if r.Reason != x.reason {
+			t.Errorf("%s: the reason is %q, want %q", name, r.Reason, x.reason)
+		}
+		if want := []Back{{"sto_1", x.back}, {"sto_2", "its own reason"}}; !slices.Equal(r.Back, want) {
+			t.Errorf("%s: it sent back %q, want %q", name, r.Back, want)
+		}
 	}
 }
 

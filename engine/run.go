@@ -22,7 +22,11 @@ type Revisions interface {
 	Revision(ctx context.Context, item string) (Revision, error)
 }
 
-const cannotExit = 75
+const (
+	cannotExit  = 75
+	reasonLines = 40
+	reasonBytes = 4000
+)
 
 type Commands struct {
 	Scripts func(source string) string
@@ -62,15 +66,17 @@ func (c Commands) Run(ctx context.Context, a Action) Report {
 	}
 	output, _ := os.ReadFile(out.Name())
 	lines := strings.Split(strings.TrimSpace(strings.ToValidUTF8(string(output), "?")), "\n")
-	r := Report{Verdict: Failed, Reason: strings.TrimSpace(lines[len(lines)-1])}
+	last := strings.TrimSpace(lines[len(lines)-1])
+	r := Report{Verdict: Failed, Reason: tail(lines)}
 	switch cmd.ProcessState.ExitCode() {
 	case 0:
-		r.Verdict = Passed
+		r.Verdict, r.Reason = Passed, last
 	case cannotExit:
 		r.Verdict = Cannot
 	}
 	if err != nil {
-		r.Reason = cmp.Or(r.Reason, a.Command+": "+err.Error())
+		last = cmp.Or(last, a.Command+": "+err.Error())
+		r.Reason = cmp.Or(r.Reason, last)
 	}
 	data, err := os.ReadFile(back)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -79,10 +85,22 @@ func (c Commands) Run(ctx context.Context, a Action) Report {
 	for text := range strings.Lines(string(data)) {
 		item, reason, _ := strings.Cut(strings.TrimSpace(text), " ")
 		if item != "" {
-			r.Back = append(r.Back, Back{item, cmp.Or(reason, r.Reason)})
+			r.Back = append(r.Back, Back{item, cmp.Or(reason, last)})
 		}
 	}
 	return r
+}
+
+func tail(lines []string) string {
+	text := strings.Join(lines[max(0, len(lines)-reasonLines):], "\n")
+	for len(text) > reasonBytes {
+		_, rest, more := strings.Cut(text, "\n")
+		if !more {
+			return strings.ToValidUTF8(text[len(text)-reasonBytes:], "")
+		}
+		text = rest
+	}
+	return text
 }
 
 func (a Action) result(r Report) Result {
