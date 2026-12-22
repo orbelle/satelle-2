@@ -30,7 +30,15 @@ const usage = `satelle COMMAND
   start QUEUE                       start a queue that waits for you
   login [--device] URL              sign this machine in to a server; you confirm it in a browser;
                                     --device signs it in only for work
+  login URL --key [--key-from COMMAND]
+                                    sign this machine in with a key and nobody present; the private half is in
+                                    SATELLE_AGENT_SIGNIN_KEY, or is what COMMAND prints
   logout [URL]                      revoke that sign-in
+  key new NAME --to COMMAND [--factory FACTORY] [URL]
+                                    make a key that signs machines in as you; you confirm it in a browser, and
+                                    COMMAND takes the private half on its standard input
+  key ls [URL]                      list your keys
+  key revoke NAME [URL]             revoke a key, and end the sign-ins that were made with it
   join [URL]                        register this factory at the server, which then keeps its ledger
   hand-back                         be prime only when no other host can be, until join is run again
   serve                             do the work, until it is stopped; of the hosts of one factory
@@ -56,6 +64,7 @@ type call struct {
 	out  io.Writer
 	args []string
 	json bool
+	key  string
 }
 
 func main() {
@@ -73,13 +82,13 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
-	c := call{ctx: ctx, out: out}
+	c := call{ctx: ctx, out: out, key: host.Withhold(signInKey)}
 	if len(args) == 0 {
 		return errUsage
 	}
 	name := args[0]
 	args = args[1:]
-	if name == "story" && len(args) != 0 {
+	if (name == "story" || name == "key") && len(args) != 0 {
 		name += " " + args[0]
 		args = args[1:]
 	}
@@ -113,6 +122,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return c.login(here)
 	case "logout":
 		return c.logout(here)
+	case "key new":
+		return c.keyNew(here)
+	case "key ls":
+		return c.keyList(here)
+	case "key revoke":
+		return c.keyRevoke(here)
 	}
 	do, ok := commands[name]
 	if !ok || len(args) < do.least || do.most >= 0 && len(args) > do.most {

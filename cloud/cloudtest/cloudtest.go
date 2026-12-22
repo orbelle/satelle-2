@@ -84,7 +84,7 @@ var before string
 func Before(t testing.TB) Database {
 	t.Helper()
 	d := Empty(t)
-	Exec(t, d.Owner, before)
+	Exec(t, d.Owner, strings.NewReplacer("SERVER_ROLE", d.ServerRole, "HUB_ROLE", d.HubRole).Replace(before))
 	return d
 }
 

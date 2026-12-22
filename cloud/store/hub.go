@@ -31,10 +31,11 @@ func (h *Hub) Known(ctx context.Context) error { return known(ctx, h.pool) }
 type Machine struct {
 	Host    int64
 	Account int64
+	Only    string
 }
 
 func (h *Hub) Who(ctx context.Context, token string) (m Machine, err error) {
-	err = h.pool.QueryRow(ctx, "SELECT id, account FROM cloud.credentials WHERE hash = $1", hash(token)).Scan(&m.Host, &m.Account)
+	err = h.pool.QueryRow(ctx, "SELECT id, account, factory FROM cloud.credentials WHERE hash = $1", hash(token)).Scan(&m.Host, &m.Account, &m.Only)
 	return m, missing(err)
 }
 

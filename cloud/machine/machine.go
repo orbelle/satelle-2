@@ -19,6 +19,13 @@ const (
 	small = 1 << 20
 )
 
+func may(who store.Machine, factory string) error {
+	if who.Only != "" && factory != who.Only {
+		return cloud.Refuse(http.StatusForbidden, "this machine is signed in with a key for the factory %s only", who.Only)
+	}
+	return nil
+}
+
 func New(s *service.Service, held *store.Hub) http.Handler {
 	mux := http.NewServeMux()
 	on := func(pattern string, do func(w http.ResponseWriter, r *http.Request, who store.Machine) (any, error)) {
@@ -57,43 +64,53 @@ func New(s *service.Service, held *store.Hub) http.Handler {
 		if asked.Name == "" || len(asked.Name) > 255 || strings.ContainsFunc(asked.Name, func(r rune) bool { return !unicode.IsPrint(r) }) {
 			return nil, cloud.Refuse(http.StatusBadRequest, "the factory has no name that can be shown")
 		}
+		if err := may(who, asked.Name); err != nil {
+			return nil, err
+		}
 		return held.Join(r.Context(), who, asked.Name, asked.First)
 	})
-	on("GET "+cloud.HeadPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine) (any, error) {
-		return held.Head(r.Context(), who, r.URL.Query().Get("factory"))
+	of := func(pattern string, do func(w http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error)) {
+		on(pattern, func(w http.ResponseWriter, r *http.Request, who store.Machine) (any, error) {
+			factory := r.URL.Query().Get("factory")
+			if err := may(who, factory); err != nil {
+				return nil, err
+			}
+			return do(w, r, who, factory)
+		})
+	}
+	of("GET "+cloud.HeadPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
+		return held.Head(r.Context(), who, factory)
 	})
-	on("POST "+cloud.EventsPath, func(w http.ResponseWriter, r *http.Request, who store.Machine) (any, error) {
+	of("POST "+cloud.EventsPath, func(w http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
 		var events []ledger.Event
 		if err := service.Read(w, r, large, &events); err != nil {
 			return nil, err
 		}
-		q := r.URL.Query()
-		term, err := strconv.ParseUint(cmp.Or(q.Get("term"), "0"), 10, 63)
+		term, err := strconv.ParseUint(cmp.Or(r.URL.Query().Get("term"), "0"), 10, 63)
 		if err != nil {
 			return nil, cloud.Refuse(http.StatusBadRequest, "the number of the prime cannot be read")
 		}
-		return held.Add(r.Context(), who, q.Get("factory"), term, events)
+		return held.Add(r.Context(), who, factory, term, events)
 	})
-	on("GET "+cloud.EventsPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine) (any, error) {
-		q := r.URL.Query()
-		after, err := strconv.ParseUint(cmp.Or(q.Get("after"), "0"), 10, 63)
+	of("GET "+cloud.EventsPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
+		after, err := strconv.ParseUint(cmp.Or(r.URL.Query().Get("after"), "0"), 10, 63)
 		if err != nil {
 			return nil, cloud.Refuse(http.StatusBadRequest, "the number of the event cannot be read")
 		}
-		return held.Events(r.Context(), who, q.Get("factory"), after)
+		return held.Events(r.Context(), who, factory, after)
 	})
-	on("GET "+cloud.HostsPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine) (any, error) {
-		return held.Hosts(r.Context(), who, r.URL.Query().Get("factory"))
+	of("GET "+cloud.HostsPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
+		return held.Hosts(r.Context(), who, factory)
 	})
-	on("POST "+cloud.PrimePath, func(w http.ResponseWriter, r *http.Request, who store.Machine) (any, error) {
+	of("POST "+cloud.PrimePath, func(w http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
 		var b cloud.Beat
 		if err := service.Read(w, r, small, &b); err != nil {
 			return nil, err
 		}
-		return held.Beat(r.Context(), who, r.URL.Query().Get("factory"), b)
+		return held.Beat(r.Context(), who, factory, b)
 	})
-	on("POST "+cloud.HandBackPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine) (any, error) {
-		return held.HandBack(r.Context(), who, r.URL.Query().Get("factory"))
+	of("POST "+cloud.HandBackPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
+		return held.HandBack(r.Context(), who, factory)
 	})
 	return mux
 }

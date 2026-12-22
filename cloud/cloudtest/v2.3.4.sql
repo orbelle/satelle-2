@@ -1,6 +1,5 @@
 CREATE SCHEMA cloud;
 CREATE TABLE cloud.version (version integer NOT NULL);
-INSERT INTO cloud.version VALUES (1);
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	namespace text NOT NULL,
@@ -41,3 +40,13 @@ CREATE TABLE cloud.events (
 	event text NOT NULL,
 	PRIMARY KEY (factory, sequence)
 );
+INSERT INTO cloud.version (version) VALUES (1);
+INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-ann', 'ann@example.com', 'ann');
+INSERT INTO cloud.credentials (hash, account, machine) VALUES (sha256('the token of v2.3.4'), 1, 'nuc');
+INSERT INTO cloud.factories (account, name) VALUES (1, 'trial');
+GRANT USAGE ON SCHEMA cloud TO SERVER_ROLE, HUB_ROLE;
+GRANT SELECT ON cloud.version TO SERVER_ROLE, HUB_ROLE;
+GRANT SELECT, INSERT, UPDATE, DELETE ON cloud.accounts, cloud.sessions, cloud.devices, cloud.credentials TO SERVER_ROLE;
+GRANT SELECT ON cloud.factories, cloud.events TO SERVER_ROLE;
+GRANT SELECT (hash, account) ON cloud.credentials TO HUB_ROLE;
+GRANT SELECT, INSERT ON cloud.factories, cloud.events TO HUB_ROLE;

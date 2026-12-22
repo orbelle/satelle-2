@@ -144,22 +144,25 @@ func (s *Server) Redeem(ctx context.Context, code, replaces string) (token, prin
 		if _, err := tx.Exec(ctx, "DELETE FROM cloud.devices WHERE code = $1", hash(code)); err != nil {
 			return err
 		}
-		same, err := tx.Exec(ctx, "UPDATE cloud.credentials SET hash = $1, machine = $3, signed = $4, made = now() WHERE hash = $5 AND account = $2",
-			hash(token), *account, machine, signed, hash(replaces))
-		if err != nil {
+		if err := credit(ctx, tx, token, replaces, *account, machine, signed, nil, ""); err != nil {
 			return err
-		}
-		if same.RowsAffected() == 0 {
-			if _, err := tx.Exec(ctx, "DELETE FROM cloud.credentials WHERE hash = $1", hash(replaces)); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, "INSERT INTO cloud.credentials (hash, account, machine, signed) VALUES ($1, $2, $3, $4)", hash(token), *account, machine, signed); err != nil {
-				return err
-			}
 		}
 		return tx.QueryRow(ctx, "SELECT principal FROM cloud.accounts WHERE id = $1", *account).Scan(&principal)
 	})
 	return token, principal, err
+}
+
+func credit(ctx context.Context, tx pgx.Tx, token, replaces string, account int64, machine, signed string, key *int64, factory string) error {
+	same, err := tx.Exec(ctx, "UPDATE cloud.credentials SET hash = $1, machine = $3, signed = $4, key = $5, factory = $6, made = now() WHERE hash = $7 AND account = $2",
+		hash(token), account, machine, signed, key, factory, hash(replaces))
+	if err != nil || same.RowsAffected() != 0 {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM cloud.credentials WHERE hash = $1", hash(replaces)); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "INSERT INTO cloud.credentials (hash, account, machine, signed, key, factory) VALUES ($1, $2, $3, $4, $5, $6)", hash(token), account, machine, signed, key, factory)
+	return err
 }
 
 func (s *Server) Revoke(ctx context.Context, token string) error {

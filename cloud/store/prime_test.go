@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -18,9 +17,15 @@ import (
 
 func (s stage) joined(t *testing.T, account int64, as string) store.Machine {
 	t.Helper()
-	who := s.host(t, account)
-	cloudtest.Exec(t, s.Owner, fmt.Sprintf("UPDATE cloud.credentials SET signed = '%s' WHERE id = %d", as, who.Host))
-	_, err := s.hub.Join(t.Context(), who, "trial", cloudtest.Ledger(1, "{}")[0])
+	var token string
+	if as == cloud.ByKey {
+		token = s.withKey(t, s.key(t, account, store.Secret(), "trial"), "")
+	} else {
+		token = s.signIn(t, account, "", as)
+	}
+	who, err := s.hub.Who(t.Context(), token)
+	must(t, err)
+	_, err = s.hub.Join(t.Context(), who, "trial", cloudtest.Ledger(1, "{}")[0])
 	must(t, err)
 	return who
 }
@@ -178,6 +183,20 @@ func TestAC2ASignInThatIsReplacedStaysTheSameHostAndOneThatIsRevokedIsNoHost(t *
 	if again, err := s.hub.Who(t.Context(), token); err != nil || again != who || !s.beat(t, who, false).Prime {
 		t.Fatalf("a new sign-in is another host: %+v %v", again, err)
 	}
+	keyed := s.withKey(t, s.key(t, account, "ci", "trial"), token)
+	limited, err := s.hub.Who(t.Context(), keyed)
+	must(t, err)
+	if n := s.beat(t, limited, false); limited.Host != who.Host || limited.Only != "trial" || !n.Prime || n.Hosts[0].Signed != cloud.ByKey {
+		t.Errorf("a sign-in with a key in place of a person's is another host, or keeps how it signed in: %+v %+v", limited, n)
+	}
+	token = s.token(t, account, keyed)
+	if again, err := s.hub.Who(t.Context(), token); err != nil || again != who {
+		t.Errorf("a person's sign-in in place of one with a key: %+v %v", again, err)
+	}
+	must(t, s.server.RevokeKey(t.Context(), account, "ci"))
+	if n := s.beat(t, who, false); !n.Prime || n.Hosts[0].Signed != cloud.ByPerson {
+		t.Errorf("a person's sign-in ends with the key that it replaced: %+v", n)
+	}
 	must(t, s.server.Revoke(t.Context(), token))
 	if n := s.beat(t, other, false); !n.Prime || len(n.Hosts) != 1 {
 		t.Errorf("a host whose sign-in is revoked still counts: %+v", n)
@@ -188,16 +207,9 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	t.Parallel()
 	d := cloudtest.Before(t)
 	events := cloudtest.Ledger(3, "{}")
-	conn := connect(t, d.Owner)
-	must(t, pgx.BeginFunc(t.Context(), conn, func(tx pgx.Tx) error {
-		_, err := tx.Exec(t.Context(), `INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-ann', 'ann@example.com', 'ann');
-			INSERT INTO cloud.credentials (hash, account, machine) VALUES (sha256('token'), 1, 'nuc');
-			INSERT INTO cloud.factories (account, name) VALUES (1, 'trial')`)
-		return err
-	}))
 	cloudtest.Hold(t, d.Owner, 1, events[:2])
 	at, err := store.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole)
-	if err != nil || at != 2 {
+	if err != nil || at != 3 {
 		t.Fatalf("AC7: %d %v", at, err)
 	}
 	server, err := store.OpenServer(t.Context(), d.Server, nil)
@@ -206,7 +218,7 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	hub, err := store.OpenHub(t.Context(), d.Hub, nil)
 	must(t, err)
 	t.Cleanup(hub.Close)
-	who, err := hub.Who(t.Context(), "token")
+	who, err := hub.Who(t.Context(), "the token of v2.3.4")
 	must(t, err)
 	if head, err := hub.Add(t.Context(), who, "trial", 0, events[2:]); err != nil || head.Sequence != 3 {
 		t.Errorf("AC7: the host that joined before sends without a number: %+v %v", head, err)

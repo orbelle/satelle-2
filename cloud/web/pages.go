@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -20,6 +21,8 @@ type view struct {
 	Word      string
 	Approved  bool
 	AsDevice  bool
+	Key       *cloud.Key
+	Keys      []cloud.Key
 
 	Layout assets.Layout
 }
@@ -29,6 +32,8 @@ func (v view) Form() string { return v.Session.form() }
 func (view) SignIn() string { return signInPath }
 
 func (view) Device() string { return devicePath }
+
+func (view) KeysPage() string { return keysPath }
 
 func (view) Address(factory string) string { return pages.Address(factory) }
 
@@ -56,22 +61,33 @@ var templates = assets.Page("page", `{{template "top" .}}
 <tbody>{{range .Factories}}<tr><td><a href="{{$.Address .Name}}">{{.Name}}</a></td><td data-label="Last event">{{$.Time .Last}}</td><td data-label="Events"><a href="{{$.Events .Name}}">{{.Events}}</a></td></tr>
 {{end}}</tbody></table></section>
 {{else}}<p>No factory has joined yet. In a factory, run <code>satelle join</code>.</p>
-{{end}}{{else if eq .Page "device"}}<h1>Sign a machine in</h1>
+{{end}}{{else if eq .Page "device"}}<h1>Confirm what a machine asks</h1>
 <form class="filters" method="post" action="{{.Device}}"><input type="hidden" name="form" value="{{.Form}}">
 <label>The code that the machine shows <input name="user_code" autocomplete="off" autofocus required></label>
 <button type="submit">Go on</button></form>
-{{else if eq .Page "confirm"}}<h1>Sign {{.Machine}} in?</h1>
+{{else if eq .Page "confirm"}}{{with .Key}}<h1>Make the key {{.Name}}?</h1>
+<p>The machine <strong>{{$.Machine}}</strong> asks for a key that signs machines in as {{$.Session.Principal}}, with nobody present. Approve it only if you started this yourself, and the machine shows the same fingerprint.</p>
+<dl class="fields"><dt>Name</dt><dd>{{.Name}}</dd><dt>Fingerprint</dt><dd><code>{{.Fingerprint}}</code></dd><dt>Machine</dt><dd>{{$.Machine}}</dd><dt>Good for</dt><dd>{{with .Factory}}the factory {{.}} only{{else}}every factory of {{$.Session.Principal}}{{end}}</dd></dl>
+{{else}}<h1>Sign {{.Machine}} in?</h1>
 <p>The machine <strong>{{.Machine}}</strong> asks to act for {{.Session.Principal}}{{if .AsDevice}}, as a device that is only there to work{{end}}. Approve it only if you started this yourself.</p>
-<form method="post" action="{{.Device}}"><input type="hidden" name="form" value="{{.Form}}"><input type="hidden" name="user_code" value="{{.Word}}">
+{{end}}<form method="post" action="{{.Device}}"><input type="hidden" name="form" value="{{.Form}}"><input type="hidden" name="user_code" value="{{.Word}}">
 <button type="submit" name="decision" value="approve">Approve</button>
 <button type="submit" name="decision" value="deny">Deny</button></form>
-{{else if eq .Page "decided"}}<h1>{{if .Approved}}{{.Machine}} is signed in{{else}}{{.Machine}} was refused{{end}}</h1>
+{{else if eq .Page "keys"}}<h1>Keys</h1>
+{{if .Keys}}<p>A key signs machines in as {{.Session.Principal}}, with nobody present. Revoking it ends the sign-ins that were made with it.</p>
+<section class="panel"><table class="grid-table stack">
+<thead><tr><th scope="col">Key</th><th scope="col">Fingerprint</th><th scope="col">Good for</th><th scope="col">Made</th><th scope="col">Last used</th><th scope="col">Revoke</th></tr></thead>
+<tbody>{{range .Keys}}<tr><td>{{.Name}}</td><td data-label="Fingerprint"><code>{{.Fingerprint}}</code></td><td data-label="Good for">{{or .Factory "every factory"}}</td><td data-label="Made">{{$.Time .Made}}</td><td data-label="Last used">{{if .Used.IsZero}}never{{else}}{{$.Time .Used}}{{end}}</td><td><form method="post" action="{{$.KeysPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="key" value="{{.Fingerprint}}" aria-label="Revoke {{.Name}}">Revoke</button></form></td></tr>
+{{end}}</tbody></table></section>
+{{else}}<p>You have no key. On a machine that is signed in, run <code>satelle key new NAME --to COMMAND</code>.</p>
+{{end}}{{else if eq .Page "decided"}}<h1>{{with .Key}}The key {{.Name}} {{if $.Approved}}is made{{else}}was refused{{end}}{{else}}{{if .Approved}}{{.Machine}} is signed in{{else}}{{.Machine}} was refused{{end}}{{end}}</h1>
 <p>You can close this page.</p>
 {{end}}{{template "bottom" .}}`)
 
 func (w *web) layout(s *session) assets.Layout {
 	l := assets.Layout{Title: "Satelle", Home: "/", Nav: []assets.Link{{Href: "/", Label: "Start page"}, {Href: w.Site, Label: "About"}}, Version: w.Version, Styles: []string{"css/pages.css"}}
 	if s != nil {
+		l.Nav = slices.Insert(l.Nav, 1, assets.Link{Href: keysPath, Label: "Keys"})
 		l.Account = &assets.Account{Name: s.Principal, SignOut: signOutPath, Form: s.form()}
 	}
 	return l

@@ -73,8 +73,13 @@ func (s stage) person(t *testing.T, name string) (account int64, session string)
 
 func (s stage) token(t *testing.T, account int64, replaces string) string {
 	t.Helper()
+	return s.signIn(t, account, replaces, cloud.ByPerson)
+}
+
+func (s stage) signIn(t *testing.T, account int64, replaces, as string) string {
+	t.Helper()
 	code := store.Secret()
-	must(t, s.server.Ask(t.Context(), code, code[:8], "nuc", cloud.ByPerson))
+	must(t, s.server.Ask(t.Context(), code, code[:8], "nuc", as))
 	_, err := s.server.Decide(t.Context(), code[:8], account, true)
 	must(t, err)
 	token, _, err := s.server.Redeem(t.Context(), code, replaces)

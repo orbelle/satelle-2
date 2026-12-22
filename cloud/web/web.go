@@ -28,6 +28,7 @@ const (
 	signOutPath  = "/auth/logout"
 	devicePath   = "/device"
 	eventsPath   = "/events"
+	keysPath     = "/keys"
 
 	flowLife = 10 * time.Minute
 	every    = 1
@@ -68,12 +69,20 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) ht
 	page("POST "+signOutPath, w.signedIn(w.signOut))
 	page("GET "+devicePath, w.signedIn(w.device))
 	page("POST "+devicePath, w.signedIn(w.decide))
+	page("GET "+keysPath, w.signedIn(w.keys))
+	page("POST "+keysPath, w.signedIn(w.revokeKey))
 	page("GET "+pages.Root, w.signedIn(w.factory()))
 	page("GET "+eventsPath, w.signedIn(w.events))
 	mux.Handle("GET "+assets.Prefix, assets.Handler())
 	mux.Handle("POST "+cloud.DevicePath, w.Machine(w.ask))
 	mux.Handle("POST "+cloud.TokenPath, w.Machine(w.redeem))
 	mux.Handle("POST "+cloud.RevokePath, w.Machine(w.revoke))
+	mux.Handle("GET "+cloud.KeysPath, w.Machine(w.credential(w.listKeys)))
+	mux.Handle("POST "+cloud.KeysPath, w.Machine(w.credential(w.askKey)))
+	mux.Handle("GET "+cloud.KeyPath, w.Machine(w.credential(w.keyMade)))
+	mux.Handle("POST "+cloud.KeyRevokePath, w.Machine(w.credential(w.dropKey)))
+	mux.Handle("POST "+cloud.ChallengePath, w.Machine(w.challenge))
+	mux.Handle("POST "+cloud.KeyTokenPath, w.Machine(w.redeemKey))
 	return mux
 }
 
@@ -279,6 +288,10 @@ func (w *web) events(out http.ResponseWriter, r *http.Request, s session) error 
 	return nil
 }
 
+func shown(name string) bool {
+	return name != "" && len(name) <= 255 && !strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
 func word(raw string) string {
 	return strings.Map(func(r rune) rune {
 		if r = unicode.ToUpper(r); strings.ContainsRune(letters, r) {
@@ -310,11 +323,20 @@ func (w *web) decide(out http.ResponseWriter, r *http.Request, s session) error 
 		var signed string
 		v.Machine, signed, err = w.store.Asking(r.Context(), v.Word)
 		v.AsDevice = signed == cloud.ByDevice
+		if errors.Is(err, cloud.ErrNotFound) {
+			v.Key, v.Machine, err = w.store.AskingKey(r.Context(), v.Word, s.ID)
+		}
 	case "approve", "deny":
 		v.Page, v.Approved = "decided", decision == "approve"
 		v.Machine, err = w.store.Decide(r.Context(), v.Word, s.ID, v.Approved)
+		if errors.Is(err, cloud.ErrNotFound) {
+			v.Key, v.Machine, err = w.store.DecideKey(r.Context(), v.Word, s.ID, v.Approved)
+		}
 	default:
 		return cloud.Refuse(http.StatusBadRequest, "The answer is neither approve nor deny.")
+	}
+	if errors.Is(err, store.ErrName) {
+		return cloud.Refuse(http.StatusConflict, "You have a key with that name already.")
 	}
 	if errors.Is(err, cloud.ErrNotFound) {
 		return cloud.Refuse(http.StatusNotFound, "No machine waits with that code. Codes are good for %d minutes.", int(store.DeviceLife.Minutes()))
@@ -330,19 +352,23 @@ func (w *web) ask(out http.ResponseWriter, r *http.Request) error {
 	if err := service.Read(out, r, small, &asked); err != nil {
 		return err
 	}
-	if asked.Machine == "" || len(asked.Machine) > 255 || strings.ContainsFunc(asked.Machine, func(r rune) bool { return !unicode.IsPrint(r) }) {
+	if !shown(asked.Machine) {
 		return cloud.Refuse(http.StatusBadRequest, "the machine has no name that can be shown")
 	}
 	signed := cloud.ByPerson
 	if asked.Device {
 		signed = cloud.ByDevice
 	}
-	code, short := store.Secret(), newWord()
-	if err := w.store.Ask(r.Context(), code, short, asked.Machine, signed); err != nil {
+	code, word := store.Secret(), newWord()
+	if err := w.store.Ask(r.Context(), code, word, asked.Machine, signed); err != nil {
 		return err
 	}
-	service.Write(out, http.StatusOK, cloud.Device{Code: code, Word: short[:4] + "-" + short[4:], Address: w.Base + devicePath, Every: every})
+	service.Write(out, http.StatusOK, w.waits(code, word))
 	return nil
+}
+
+func (w *web) waits(code, word string) cloud.Device {
+	return cloud.Device{Code: code, Word: word[:4] + "-" + word[4:], Address: w.Base + devicePath, Every: every}
 }
 
 func (w *web) redeem(out http.ResponseWriter, r *http.Request) error {

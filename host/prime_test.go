@@ -319,8 +319,6 @@ func TestAC5AC7AHostThatJoinedUnderTheReleaseBeforeAndIsTheOnlyOneGoesOnWithAndW
 	w.apply()
 	first, err := w.store.Read(0)
 	must(t, err)
-	cloudtest.Exec(t, d.Owner, "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-ann', 'ann@example.com', 'ann')",
-		"INSERT INTO cloud.credentials (hash, account, machine) VALUES (sha256('token-of-before'), 1, 'nuc')", "INSERT INTO cloud.factories (account, name) VALUES (1, 'trial')")
 	cloudtest.Hold(t, d.Owner, 1, first)
 	_, err = cloudtest.Migrate(t, d)
 	must(t, err)
@@ -329,7 +327,7 @@ func TestAC5AC7AHostThatJoinedUnderTheReleaseBeforeAndIsTheOnlyOneGoesOnWithAndW
 	write(t, w.runtime("joined.json"), `{"Server":"http://127.0.0.1:1","Name":"trial","Sent":1}`)
 	file := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "satelle", "sign-ins", url.PathEscape(m.server)+".json")
 	keep := func(hub string) {
-		write(t, file, `{"server":"`+m.server+`","hub":"`+hub+`","principal":"ann","token":"token-of-before"}`)
+		write(t, file, `{"server":"`+m.server+`","hub":"`+hub+`","principal":"ann","token":"the token of v2.3.4"}`)
 	}
 	keep("http://127.0.0.1:1")
 	m.serve()

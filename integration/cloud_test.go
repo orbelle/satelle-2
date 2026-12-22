@@ -186,17 +186,23 @@ func (i *installed) story(title string) {
 	i.until(title+" ends", func() bool { return regexp.MustCompile(id + `\s+small\s+last`).MatchString(i.ok("story", "ls")) })
 }
 
-func (i *installed) login(server string, b *browsertest.Browser, how ...string) {
+func (i *installed) confirmed(server string, b *browsertest.Browser, cmd *exec.Cmd) (*program, *browsertest.Page) {
 	i.t.Helper()
-	cmd := i.command("satelle")(append(append([]string{"login"}, how...), server)...)
 	p := i.start(cmd)
 	var word string
-	i.until("login shows a code", func() bool {
+	i.until("satelle shows a code", func() bool {
 		word = regexp.MustCompile(`\b[A-Z]{4}-[A-Z]{4}\b`).FindString(p.log.String())
 		return word != ""
 	})
-	machine, _ := os.Hostname()
 	asked, _ := cloudtest.Confirm(b, server, word, "approve")
+	return p, asked
+}
+
+func (i *installed) login(server string, b *browsertest.Browser, how ...string) {
+	i.t.Helper()
+	cmd := i.command("satelle")(append(append([]string{"login"}, how...), server)...)
+	p, asked := i.confirmed(server, b, cmd)
+	machine, _ := os.Hostname()
 	if !strings.Contains(asked.Body, machine) {
 		i.t.Errorf("AC4: the page does not name %s:\n%s", machine, asked.Body)
 	}

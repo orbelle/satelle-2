@@ -46,6 +46,12 @@ hand-back` gives the role up until `satelle join` is run again. `satelle status`
 shows each machine. Commits are not sent: a story whose commits are only on the
 machine that stopped waits until they are fetched.
 
+To set up a machine with nobody there, make a key once on a machine that is
+signed in: `satelle key new NAME --to COMMAND`. You confirm it in the browser,
+and COMMAND, such as the program of a store of secrets, takes the private half
+on its standard input. `satelle login URL --key` then signs any machine in with
+it, from `SATELLE_AGENT_SIGNIN_KEY` or from what `--key-from COMMAND` prints.
+
 ## Start here
 
 The program runs on **Linux and macOS**, on amd64 and arm64. See
