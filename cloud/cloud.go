@@ -181,7 +181,7 @@ func (h Host) Lacks() []Lack {
 
 func (h Host) Load() *Load {
 	var offer struct{ Load *Load }
-	if !h.Serves || json.Unmarshal(h.Offer, &offer) != nil {
+	if h.Gone || !h.Serves || json.Unmarshal(h.Offer, &offer) != nil {
 		return nil
 	}
 	return offer.Load
@@ -200,6 +200,9 @@ func (h Host) can() (c can) {
 }
 
 func (h Host) Places() int {
+	if h.Gone || !h.Serves {
+		return 0
+	}
 	if l := h.Load(); l != nil {
 		return l.Most
 	}

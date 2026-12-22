@@ -181,6 +181,31 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 	w.has("AC2: the open row", w.opened("machine-12"), "Load not reported")
 }
 
+func TestAMachineThatDoesNotServeShowsNoPlacesOfAnOldOfferAC2(t *testing.T) {
+	t.Parallel()
+	w := busy(t)
+	throttled := offers("2.3.32", "0123abcd", 2, 6, "")
+	for _, c := range []struct {
+		serves, gone bool
+		offer        json.RawMessage
+		closed, load string
+	}{
+		{true, false, throttled, "attic worker idle 0 / 6 3h 4m", "Load cpu use 93.5%"},
+		{false, false, throttled, "attic worker idle 0 / — 3h 4m", "Load not reported"},
+		{true, true, throttled, "attic worker gone 0 / — 3h 4m", "Load not reported"},
+		{false, true, throttled, "attic worker gone 0 / — 3h 4m", "Load not reported"},
+		{false, false, json.RawMessage(`{"items":3}`), "attic worker idle 0 / — 3h 4m", "Load not reported"},
+		{true, true, json.RawMessage(`{"items":3}`), "attic worker gone 0 / — 3h 4m", "Load not reported"},
+	} {
+		h := &w.source.hosts[1]
+		h.Serves, h.Gone, h.Offer = c.serves, c.gone, c.offer
+		if got := w.closed("machine-7"); got != c.closed {
+			t.Errorf("AC2: serves %t, gone %t, offer %s: the closed row says %q, and not %q", c.serves, c.gone, c.offer, got, c.closed)
+		}
+		w.has("AC2: the open row", w.opened("machine-7"), c.load)
+	}
+}
+
 func TestAMachineThatCannotWorkSaysSoAndWhyAC2(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
