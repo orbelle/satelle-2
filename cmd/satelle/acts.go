@@ -27,12 +27,16 @@ func (c call) change(f *host.Factory, act string) (host.Caller, error) {
 	if err != nil {
 		return by, err
 	}
+	return by, c.here(f, act, by)
+}
+
+func (c call) here(f *host.Factory, act string, by host.Caller) error {
 	if by.Kind == ledger.KindPerson {
 		if err := f.PersonMayAct(act); err != nil {
-			return by, err
+			return err
 		}
 	}
-	return by, f.MayChange(c.ctx, act)
+	return f.MayChange(c.ctx, act)
 }
 
 func (c call) init(here string) error {
@@ -114,11 +118,17 @@ func (c call) apply(f *host.Factory) error {
 }
 
 func (c call) storyNew(f *host.Factory) error {
-	by, err := c.change(f, "story new")
+	const act = "story new"
+	by, err := c.who(f, act)
 	if err != nil {
 		return err
 	}
-	id, err := f.NewStory(c.ctx, c.args[0], by.Actor)
+	var id string
+	if item := scriptOf(by); item != "" {
+		id, err = f.FromScript(c.ctx, item, act, "", c.args[0])
+	} else if err = c.here(f, act, by); err == nil {
+		id, err = f.NewStory(c.ctx, c.args[0], by.Actor)
+	}
 	if err != nil {
 		return err
 	}
@@ -126,9 +136,24 @@ func (c call) storyNew(f *host.Factory) error {
 	return nil
 }
 
+func scriptOf(by host.Caller) (item string) {
+	if by.IsScript() {
+		item = os.Getenv("SATELLE_ITEM")
+	}
+	return item
+}
+
 func (c call) storyRevise(f *host.Factory) error {
-	by, err := c.change(f, "story revise")
+	const act = "story revise"
+	by, err := c.who(f, act)
 	if err != nil {
+		return err
+	}
+	if item := scriptOf(by); item != "" {
+		_, err = f.FromScript(c.ctx, item, act, c.args[0], c.args[1])
+		return err
+	}
+	if err := c.here(f, act, by); err != nil {
 		return err
 	}
 	return f.ReviseStory(c.ctx, c.args[0], c.args[1], by.Actor)

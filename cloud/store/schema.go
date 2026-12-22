@@ -27,6 +27,8 @@ var leaseRights = append([]string{"leases DELETE", "leases INSERT", "leases SELE
 
 var actRights = append([]string{"acts SELECT", "acts.event UPDATE", "acts.handed UPDATE"}, leaseRights...)
 
+var orderRights = append([]string{"orders DELETE", "orders INSERT", "orders SELECT", "orders UPDATE"}, actRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -175,6 +177,16 @@ CREATE INDEX ON cloud.acts (factory, subject, made);
 ALTER TABLE cloud.hosts ADD COLUMN version text NOT NULL DEFAULT '', ADD COLUMN agents jsonb NOT NULL DEFAULT 'null';
 `}, {Lowest: 2, Rights: actRights, Tables: `
 ALTER TABLE cloud.keys ADD COLUMN work boolean NOT NULL DEFAULT false;
+`}, {Lowest: 2, Rights: orderRights, Tables: `
+CREATE TABLE cloud.orders (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	id text NOT NULL,
+	made timestamptz NOT NULL DEFAULT clock_timestamp(),
+	until timestamptz NOT NULL,
+	asked jsonb NOT NULL,
+	answer jsonb,
+	PRIMARY KEY (factory, id)
+);
 `}}
 
 type plain string

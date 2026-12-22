@@ -239,6 +239,14 @@ whose name looks like one (token, secret, key, password, credential) is taken ou
 The script of a secret runs in the root of the factory with `SATELLE_SECRET`, the name of the secret, and prints the
 value. The commands an agent runs also find `SATELLE_SESSION`, the session they are in.
 
+The script of a step may run `"$SATELLE" story new FILE`, which prints the ID, and `"$SATELLE" story revise ID FILE`.
+Both work in the same way on every machine: the prime makes the record, and the command waits for its answer. When no
+prime answers within two minutes, or the machine cannot fetch the applied commit, the command ends with 75, and the
+script passes that on, so that the step is tried again. With `set -e`, `id=$("$SATELLE" story new FILE)` does so.
+
+Such an act is done once. When scripts of the same item ask for the very same act again, they get the first result and
+nothing is changed, also when the story was changed in between. Another text is another act.
+
 ## What an exit code means
 
 | Exit code | A step's command, or a gate's `command` | `ask` | `answer` |

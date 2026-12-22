@@ -241,15 +241,20 @@ func Fold(events []ledger.Event) (Applied, State, error) {
 	return f.applied, f.state, nil
 }
 
+type made struct {
+	subject  string
+	sequence uint64
+}
+
 type folder struct {
 	applied Applied
 	state   State
 	head    ledger.Event
-	acts    map[string]bool
+	acts    map[string]made
 }
 
 func newFolder() *folder {
-	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}}, acts: map[string]bool{}}
+	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}}, acts: map[string]made{}}
 }
 
 func (f *folder) follow(e ledger.Event) error {
@@ -268,7 +273,7 @@ func (f *folder) follow(e ledger.Event) error {
 		}
 	}
 	if e.Session != "" {
-		f.acts[e.Session] = true
+		f.acts[e.Session] = made{e.Subject, e.Sequence}
 	}
 	f.head = e
 	return nil
