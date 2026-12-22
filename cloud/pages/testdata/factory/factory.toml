@@ -1,0 +1,25 @@
+[gates.worthy]
+command = "weigh"
+
+[gates.critic]
+review = "criticism"
+agents = ["grumbler"]
+
+[gates.patron]
+person = "patron"
+
+[queues.monday]
+workflow = "press"
+start = "person"
+min = 1
+max = 5
+at_once = 1
+
+[workflows]
+default = "essay"
+
+[[groups]]
+name = "Atelier"
+steps = ["inking"]
+busy = 1
+over = 4

@@ -1,0 +1,112 @@
+{{define "top"}}{{template "head" .Layout}}
+<body>
+<a class="skip" href="#main">Skip to content</a>
+{{template "header" .Layout}}
+<main id="main" class="dash" tabindex="-1">{{end}}
+
+{{define "bottom"}}</main>
+{{template "footer" .Layout}}
+</body>
+</html>
+{{end}}
+
+{{define "time"}}{{if not .IsZero}}<time datetime="{{.UTC.Format "2006-01-02T15:04:05Z"}}">{{.UTC.Format "2006-01-02 15:04"}} UTC</time>{{end}}{{end}}
+
+{{define "factories"}}{{template "top" .}}
+<h1>Factories</h1>
+{{if .Content}}<ul class="plain">
+{{range .Content}}<li><a href="{{.Href}}">{{.Name}}</a>
+{{if .Fault}}<span class="tone-held">its ledger cannot be read now</span>{{else if .Needs}}<span class="tone-waiting">needs you: {{.Needs}}</span>{{else}}<span class="quiet">nothing needs a person</span>{{end}}</li>
+{{end}}</ul>{{else}}<p>There is no factory that you may see.</p>{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "work"}}{{$page := .Page}}{{if .Lines}}<table class="grid-table stack">
+<thead><tr><th scope="col">Item</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Since</th></tr></thead>
+<tbody>
+{{range .Lines}}<tr><td><a href="{{$page.Story .Item}}">{{or .Title .Item}}</a>{{if .Title}} <small>{{.Item}}</small>{{end}}</td><td data-label="Step">{{.Step}}</td><td>{{.What}}{{with .Worker}} <small>on {{.}}</small>{{end}}</td><td data-label="Since">{{template "time" .Since}}</td></tr>
+{{end}}</tbody></table>{{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
+
+{{define "overview"}}{{template "top" .}}
+<h1>{{.Name}}</h1>
+<p>{{if .Status.Person}}<a href="{{.Base}}needs">What needs a person: {{len .Status.Person}}</a>{{else}}Nothing needs a person.{{end}}</p>
+{{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}</p>{{end}}
+<section class="panel"><h2>Load</h2>
+{{range .Status.Load}}<div class="load"><span>{{.Group}}</span>{{if .Full}}<progress class="tone-{{.Tone}}" value="{{.Items}}" max="{{.Full}}" aria-label="{{.Group}}"></progress>{{end}}<span class="tone-{{.Tone}}">{{.Items}}{{if .Full}} of {{.Full}}{{end}}, {{.State}}</span></div>
+{{else}}<p class="empty">The workflows name no groups.</p>{{end}}</section>
+<section class="panel"><h2>Runs</h2>
+{{template "work" .Work .Status.Runs "Nothing runs."}}</section>
+<section class="panel"><h2>Queues</h2>
+{{$page := .}}{{range .Status.Queues}}<div class="queue"><h3>{{.Queue}}</h3><p>{{.What}}</p>
+<ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul></div>
+{{else}}<p class="empty">No queue holds anything.</p>{{end}}</section>
+<section class="panel"><h2>Waits</h2>
+{{template "work" .Work .Status.Waits "Nothing waits."}}</section>
+{{template "bottom" .}}{{end}}
+
+{{define "ask"}}<p>{{with .Step}}<span class="term">{{.}}</span> {{end}}{{.What}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</p>
+{{with .Why}}<p>{{.}}</p>{{end}}
+{{if .Do}}<ul class="plain">{{range .Do}}<li><code>{{.Command}}</code>{{with .By}} <span class="quiet">by {{.}}</span>{{end}}{{with .When}} <span class="quiet">when {{.}}</span>{{end}}</li>{{end}}</ul>{{end}}{{end}}
+
+{{define "needs"}}{{template "top" .}}
+<h1>Needs You</h1>
+{{$page := .}}{{range .Status.Person}}<section class="panel">
+<h2>{{if .Item}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a>{{else}}{{.Queue}}{{end}}</h2>
+{{template "ask" .}}
+{{if .Carries}}<ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul>{{end}}</section>
+{{else}}<p>Nothing needs a person.</p>{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "cut"}}{{if or .Newer .Older}}<nav class="cut" aria-label="More">{{if .Newer}}<a href="{{.Page .Newer}}">Newer</a>{{end}} {{if .Older}}<a href="{{.Page .Older}}">Older</a>{{end}}</nav>{{end}}{{end}}
+
+{{define "stories"}}{{template "top" .}}
+<h1>Stories</h1>
+{{$page := .}}{{with .Content}}<form class="filters" method="get" action="{{$page.Base}}stories">
+<label>Words <input type="search" name="q" value="{{.Words}}"></label>
+{{range .Filters}}{{$value := .Value}}<label>{{.Label}} <select name="{{.Name}}"><option value="">any</option>{{range .Options}}<option value="{{.}}"{{if eq . $value}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+{{end}}<label class="check"><input type="checkbox" name="ended" value="1"{{if .Ended}} checked{{end}}> Show ended</label>
+<button type="submit">Filter</button> <a href="{{$page.Base}}stories">Clear</a>
+</form>
+<p class="meta">found: {{.Count}}</p>
+{{if .Items}}<table class="grid-table stack">
+<thead><tr><th scope="col">Story</th><th scope="col">Workflow</th><th scope="col">Step</th><th scope="col">Category</th><th scope="col">Tags</th><th scope="col">Repository</th></tr></thead>
+<tbody>
+{{range .Items}}<tr><td><a href="{{$page.Story .ID}}">{{or .Title .ID}}</a> {{if .Title}}<small>{{.ID}}</small>{{end}}{{range .Carries}} <a href="{{$page.Story .Item}}"><small>{{.Item}}</small></a>{{end}}</td><td data-label="Workflow">{{.Workflow}}</td><td data-label="Step">{{.Step}}</td><td data-label="Category">{{.Category}}</td><td data-label="Tags">{{range .Tags}}<span class="term">{{.}}</span> {{end}}</td><td data-label="Repository">{{.Repository}}</td></tr>
+{{end}}</tbody></table>
+{{else}}<p>No story fits.</p>{{end}}
+{{template "cut" .}}{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "story"}}{{template "top" .}}
+{{$page := .}}{{$content := .Content}}{{with .Content}}<h1>{{or .Item.Title .Item.ID}}</h1>
+<ol class="steps" aria-label="{{.Item.Workflow}}">{{$at := .Item.Step}}{{range .Steps}}<li{{if eq . $at}} aria-current="step"{{end}}>{{.}}</li>{{end}}</ol>
+{{range .Person}}<section class="panel"><h2>Needs a person</h2>{{template "ask" .}}</section>
+{{end}}{{if .Now}}<section class="panel"><h2>Now</h2><ul class="plain">{{range .Now}}<li>{{.What}}{{with .Worker}} <small>on {{.}}</small>{{end}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</li>{{end}}</ul></section>
+{{end}}<section class="panel"><h2>About</h2><dl class="fields">
+<dt>ID</dt><dd>{{.Item.ID}}</dd>
+<dt>Workflow</dt><dd>{{.Item.Workflow}}</dd>
+<dt>Step</dt><dd>{{.Item.Step}}</dd>
+{{with .Last}}<dt>Last move</dt><dd>{{.}}</dd>
+{{end}}{{with .Item.Category}}<dt>Category</dt><dd>{{.}}</dd>
+{{end}}{{if .Item.Tags}}<dt>Tags</dt><dd>{{range .Item.Tags}}<a class="term" href="{{$page.Base}}stories?tag={{.}}">{{.}}</a> {{end}}</dd>
+{{end}}{{with .Item.Repository}}<dt>Repository</dt><dd>{{.}}</dd>
+{{end}}{{with .Item.Revision.ID}}<dt>Revision</dt><dd>{{.}}</dd>
+{{end}}{{with .Item.Queue}}<dt>Queue</dt><dd>{{.}}</dd>
+{{end}}{{with .Item.Task}}<dt>Carried by</dt><dd><a href="{{$page.Story .}}">{{.}}</a></dd>
+{{end}}{{if .Item.Carries}}<dt>Carries</dt><dd>{{range .Item.Carries}}<a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a><br>{{end}}</dd>
+{{end}}</dl></section>
+{{with .Item.Text}}<section class="panel"><h2>Text</h2><div class="text">{{.}}</div></section>
+{{end}}<section class="panel"><h2>Gates</h2>
+{{if .Gates}}<table class="grid-table stack">
+<thead><tr><th scope="col">Gate</th><th scope="col">Judged by</th><th scope="col">Verdict</th><th scope="col">Reason</th><th scope="col">When</th></tr></thead>
+<tbody>
+{{range .Gates}}<tr><td>{{.Name}}</td><td data-label="Judged by">{{.Who}}</td><td data-label="Verdict">{{.Verdict}}</td><td class="text" data-label="Reason">{{.Reason}}</td><td data-label="When">{{template "time" .At}}</td></tr>
+{{end}}</tbody></table>{{else}}<p class="empty">No gate has judged it.</p>{{end}}</section>
+<section class="panel" id="ledger"><h2>Ledger <span class="count">{{.Count}}</span></h2>
+<table class="grid-table stack">
+<thead><tr><th scope="col">Event</th><th scope="col">When</th><th scope="col">By</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Reason</th></tr></thead>
+<tbody>
+{{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="?page={{$content.Number}}#e{{.Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="?event={{.Sequence}}#e{{.Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{.Station}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}</td></tr>
+{{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Host</dt><dd>{{.}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
+{{end}}{{end}}</tbody></table>
+{{template "cut" .}}</section>{{end}}
+{{template "bottom" .}}{{end}}

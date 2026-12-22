@@ -12,6 +12,16 @@ package	name	class	reference
 ./blobstore/s3store/s3fake	TestFakeAnswersAsABucketDoes_AC9	unclassified	
 ./blobstore/storetest	TestIndexedStoreContract_AC1_AC3	unclassified	
 ./blobstore/storetest	TestIndexedStoreWithoutAFactoryWritesNothing_AC2	unclassified	
+./cloud/pages	TestAHiddenFactoryAnswersAsOneThatDoesNotExistAC7	unclassified	
+./cloud/pages	TestALongListIsCutAndKeepsItsFilterAC2	unclassified	
+./cloud/pages	TestAPageIsUnchangedByAnEventItDoesNotShowAC5	unclassified	
+./cloud/pages	TestAStoryShowsItsGatesAndItsLedgerAC3	unclassified	
+./cloud/pages	TestEveryPageShowsHowManyThingsNeedAPersonAC4	unclassified	
+./cloud/pages	TestOnlyNewEventsAreReadAC5	unclassified	
+./cloud/pages	TestStoriesAreFilteredByTheAddressAC2	unclassified	
+./cloud/pages	TestTheOverviewShowsWhatStatusPrintsAC1	unclassified	
+./cloud/pages	TestThePackageHoldsNoNameOfAWorkflowAC8	unclassified	
+./cloud/pages	TestThePagesWorkInABrowserWithoutScriptAC6	unclassified	
 ./cmd/check-goals	TestAC1GreenRunWithPackagesWithoutTestFilesPasses	unclassified	
 ./cmd/check-goals	TestAC1HelpersPassWithoutTheirParentEnvironment	unclassified	
 ./cmd/check-goals	TestAC2PackageSkipWithoutNoTestFilesStillBlocks	unclassified	
@@ -1904,4 +1914,5 @@ package	name	class	reference
 ./web/assets	TestAC7StateColoursMatchTheTUIAndMeetWCAGAA	unclassified	
 ./web/assets	TestHashedNamesAndCache	unclassified	
 ./web/assets	TestPartials	unclassified	
+./web/assets	TestTheDarkThemeNeedsNoScriptAC6	unclassified	
 ./web/assets	TestTokens	unclassified	

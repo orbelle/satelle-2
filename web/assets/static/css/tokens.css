@@ -105,6 +105,28 @@
   --state-done: #7fbf96;
 }
 
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --ink: #e6e8eb;
+    --muted: #9aa1ab;
+    --line: #2a2d34;
+    --bg: #0e1013;
+    --panel: #16191e;
+    --chip: #1b1e23;
+    --accent: #5fae86;
+    --row-hover: #1a1d22;
+    --expand-bg: #121418;
+    --cc-orange: #e0855f;
+    --cast-red: #e06c6c;
+    --state-running: #56d364;
+    --state-waiting: #e3b341;
+    --state-held: #f47067;
+    --state-parked: #9aa1ab;
+    --state-done: #7fbf96;
+  }
+}
+
 /* Typography tokens. One face for everything (Space Grotesk), monospace only
    on "machine" surfaces: ids, meta lines, breadcrumbs, terminal, badges,
    command blocks. */
