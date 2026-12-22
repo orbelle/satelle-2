@@ -275,7 +275,14 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 
 func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	h := handOf(ctx)
-	p, err := f.place(ctx, a.Item)
+	source, err := f.source()
+	if err == nil {
+		err = f.hold(ctx, source)
+	}
+	var p place
+	if err == nil {
+		p, err = f.place(ctx, a.Item)
+	}
 	if h != nil && h.parcel != nil && err == nil {
 		return f.bringBack(ctx, p, a, h.parcel.report(), *h.parcel.Now, h.since)
 	}
@@ -461,16 +468,16 @@ func (f *Factory) held() map[string]map[string][]engine.Action {
 }
 
 type offer struct {
-	Items int               `json:"items"`
-	Full  string            `json:"full,omitempty"`
-	Ends  bool              `json:"ends,omitempty"`
-	Has   []string          `json:"has,omitempty"`
-	Lacks map[string]string `json:"lacks,omitempty"`
-	Waits map[string]string `json:"waits,omitempty"`
-	Load  *cloud.Load       `json:"load,omitempty"`
+	Items  int               `json:"items"`
+	Cannot string            `json:"cannot,omitempty"`
+	Full   string            `json:"full,omitempty"`
+	Ends   bool              `json:"ends,omitempty"`
+	Has    []string          `json:"has,omitempty"`
+	Lacks  map[string]string `json:"lacks,omitempty"`
+	Waits  map[string]string `json:"waits,omitempty"`
+	Load   *cloud.Load       `json:"load,omitempty"`
 
 	Places []string `json:"places,omitempty"`
-	Behind bool     `json:"behind,omitempty"`
 
 	Runs *cloud.Program `json:"runs,omitempty"`
 }
@@ -481,7 +488,8 @@ type obstacle struct {
 }
 
 func offered(h cloud.Host) (o offer, ok bool) {
-	return o, json.Unmarshal(h.Offer, &o) == nil && o.Items != 0
+	err := json.Unmarshal(h.Offer, &o)
+	return o, err == nil && o.Items != 0
 }
 
 func (f *Factory) offerOf(h cloud.Host) (offer, bool) {
@@ -501,6 +509,9 @@ func waits(hosts []cloud.Host) (o offer, prime bool) {
 }
 
 func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string, full []string) {
+	if err := f.lacks(ctx); err != nil {
+		return "", err.Error(), nil
+	}
 	check := a.Kind == engine.KindCheck
 	if !f.role.many() {
 		if !check {
@@ -550,6 +561,9 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) (why string, full bool) {
 	o, ok := f.offerOf(h)
 	var needs []string
+	if why := h.Cannot(); !h.This && why != "" {
+		return why, false
+	}
 	if !h.This && !h.Serves {
 		return cmp.Or(o.Full, "its serve does not run"), false
 	}
@@ -607,7 +621,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	}
 	why, full = f.crowded(ctx, a, held, "it", o.Items)
 	if o.Full != "" && len(held[a.Item]) == 0 && (why == "" || full) {
-		return o.Full, !o.Behind
+		return o.Full, true
 	}
 	return why, full
 }

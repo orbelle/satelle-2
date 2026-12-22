@@ -424,6 +424,7 @@ func TestAC4AHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt(t *testing.T) {
 	}
 	holds(t, b.MayChange(t.Context(), "story new"), "no host is prime now")
 	git(t, b.Root, "remote", "add", "origin", url)
+	b.hasten()
 	b.says("this host is prime under number")
 	b.raise("sto_1")
 	b.until("it works once it has the commit", func() bool { return b.ended("sto_1") })
@@ -455,11 +456,11 @@ func TestAC2AHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleB
 	b.asked.Store(&asked)
 	b.serve()
 	b.says("this host cannot work until it is")
-	hosts, err := a.askHosts(t.Context(), a.server, "trial")
-	must(t, err)
-	if slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Prime }) {
-		t.Errorf("AC2: a host that cannot work keeps the role: %+v", hosts)
-	}
+	b.until("a host that cannot work gives the role back", func() bool {
+		hosts, err := a.askHosts(t.Context(), a.server, "trial")
+		must(t, err)
+		return !slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Prime })
+	})
 	if _, may := b.role.may(); may || fetches.Load() == 0 || early.Load() != 0 {
 		t.Errorf("AC2: it may act: %t, and it might %d times of %d before it had the ledger", may, early.Load(), fetches.Load())
 	}

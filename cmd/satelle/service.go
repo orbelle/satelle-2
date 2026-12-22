@@ -24,10 +24,13 @@ func (c call) folder(here string) string {
 }
 
 func (c call) serviceInstall(here string) error {
-	if err := c.serviceMay(here, "install", 0); err != nil {
+	if err := c.serviceMay(here, "install", 1); err != nil {
 		return err
 	}
-	did, err := host.Install(c.ctx)
+	if len(c.args) == 1 && c.args[0] != "--replace" {
+		return errUsage
+	}
+	did, err := host.Install(c.ctx, len(c.args) == 1)
 	for _, what := range did {
 		c.say("%s", what)
 	}
@@ -58,7 +61,7 @@ func (c call) serviceInstall(here string) error {
 	return nil
 }
 
-func (c call) give(root string) {
+func (c call) give(root string) bool {
 	said, err := host.Give(root)
 	if err != nil {
 		said = "not given to the service: " + host.Veiled(err).Error()
@@ -66,6 +69,7 @@ func (c call) give(root string) {
 	if said != "" {
 		c.say("%s", said)
 	}
+	return err == nil
 }
 
 func (c call) serviceRemove(here string) error {
@@ -134,12 +138,17 @@ func (c call) serviceRun(here string) error {
 }
 
 func ofService(s host.Service) (lines []string) {
+	sound := true
 	for _, part := range s.Parts {
-		if !part.Works {
+		switch {
+		case !part.Works:
+			sound = false
 			lines = append(lines, part.What+": "+part.Fault+": "+part.Fix)
+		case part.Note != "":
+			lines = append(lines, part.What+": "+part.Note)
 		}
 	}
-	if len(lines) == 0 {
+	if sound {
 		lines = append(lines, "the service runs, starts at boot, and works for this factory")
 	}
 	if s.Serves == host.ByHand {

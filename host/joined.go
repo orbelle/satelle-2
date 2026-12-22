@@ -153,7 +153,8 @@ func (f *Factory) Join(ctx context.Context, server string) (*Joined, error) {
 	}); err != nil {
 		return nil, err
 	}
-	f.reach(ctx)
+	source, _ := f.source()
+	f.hold(ctx, source)
 	return f.Joined()
 }
 
@@ -164,7 +165,11 @@ func (f *Factory) name(ctx context.Context) (string, error) {
 			return "", err
 		}
 	}
+	lacks := f.hold(ctx, source)
 	c, err := f.configAt(ctx, source)
+	if err != nil && lacks != nil {
+		return "", lacks
+	}
 	return c.Name, err
 }
 
