@@ -182,6 +182,9 @@ func TestASecretThatCannotBeReadStopsTheCommandAndSaysNothingItPrinted(t *testin
 		if r.Verdict != engine.Cannot || r.Reason != want || exists(ran) {
 			t.Errorf("%+v, and the command ran: %v", r, exists(ran))
 		}
+		if said := "it says unread-value-1"; veil(said) != said {
+			t.Errorf("what a script that failed printed is hidden: %q", veil(said))
+		}
 	}
 }
 

@@ -60,6 +60,7 @@ package	name	class	reference
 ./cmd/satelle	TestAReleaseSaysItsVersionCommitAndKindAnywhere	unclassified	
 ./cmd/satelle	TestARevisionIsReadAsANewStoryIsAndMovesItNowhere	unclassified	
 ./cmd/satelle	TestASecretIsInNothingThatIsWritten	unclassified	
+./cmd/satelle	TestASecretLostBetweenAskAndAnswerEndsTheGate	unclassified	
 ./cmd/satelle	TestAStoryGoesFromStoryNewToACommitOnMain	unclassified	
 ./cmd/satelle	TestAStoryThatAGateSentBackIsRevisedAndGoesOn	unclassified	
 ./cmd/satelle	TestAStoryWhoseWorkflowHasNoStopIsMovedToTheAppliedWorkflow	unclassified	

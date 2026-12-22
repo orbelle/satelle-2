@@ -47,7 +47,7 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		r, err = c.do(ctx, a)
 	}
 	if err != nil {
-		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error()}
+		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Barred: r.Barred}
 	}
 	r.Reason = veil(r.Reason)
 	for i := range r.Back {
@@ -157,7 +157,7 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 		return engine.Report{}, err
 	}
 	if err := f.mayUse(s.config, a); err != nil {
-		return engine.Report{}, err
+		return engine.Report{Barred: true}, err
 	}
 	found, _ := f.turns.LoadOrStore(a.Item, &turn{})
 	done, err := found.(*turn).command(func() error {
@@ -173,7 +173,7 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	for _, name := range a.Secrets {
 		value, err := f.read(ctx, name, s.config.Secrets[name])
 		if err != nil {
-			return engine.Report{}, err
+			return engine.Report{Barred: true}, err
 		}
 		s.env = append(s.env, name+"="+value)
 	}

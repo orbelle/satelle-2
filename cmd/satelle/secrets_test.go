@@ -173,3 +173,64 @@ exec "`+stand+"/"+name+`" "$@"`)
 		}))
 	}
 }
+
+func TestASecretLostBetweenAskAndAnswerEndsTheGate(t *testing.T) {
+	t.Parallel()
+	for name, x := range map[string]struct {
+		lose func(*world)
+		want string
+	}{
+		"no longer allowed": {func(w *world) {
+			w.edit("satelle.toml", "secrets = [\"IMAGES\"]\n", "")
+			w.commit(w.factory, "Take the secret away")
+			w.ok("apply")
+		}, `the work of repository "child" may not use secret IMAGES`},
+		"no longer readable": {func(w *world) {
+			w.must(os.Remove(filepath.Join(w.stage, "vault/IMAGES")))
+		}, "secret IMAGES cannot be read: vault ended with exit status"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.edit("satelle.toml", "[repositories.child]", "[secrets.IMAGES]\ncommand = \"vault\"\n\n[repositories.child]\nsecrets = [\"IMAGES\"]")
+			w.edit("workflows/factory.toml", "[depends]", "[[workflows.rule]]\ncategory = \"image\"\nworkflow = \"image\"\n\n[depends]")
+			w.write(w.path("workflows/image.toml"), `name = "image"
+start = "wait"
+
+[steps.wait]
+gates = ["outside"]
+pass = "done"
+
+[steps.done]
+end = true
+
+[gates.outside]
+ask = "outside-ask"
+answer = "outside-answer"
+secrets = ["IMAGES"]
+`)
+			w.script(w.path("scripts/vault"), `cat "$STAGE/vault/$SATELLE_SECRET"`)
+			w.script(w.path("scripts/outside-ask"), `test -n "$IMAGES"`)
+			w.script(w.path("scripts/outside-answer"), `echo "$IMAGES" >> "$STAGE/looked"
+exit 75`)
+			w.commit(w.factory, "Ask outside")
+			w.ok("apply")
+			w.write(filepath.Join(w.stage, "vault/IMAGES"), builderValue+"\n")
+			id := w.story("Wait", "a text", `category = "image"`, `repository = "child"`)
+			w.serve()
+			w.until("the gate looks for its answer more than once", func() bool {
+				return strings.Count(w.read("looked"), builderValue) > 1
+			})
+			if e := w.entries(id, "finished"); len(e) != 1 {
+				t.Fatalf("the gate was asked, and then ended with %s", e[1].Evidence)
+			}
+			x.lose(w)
+			w.until("the gate ends", func() bool { return len(w.entries(id, "finished")) > 1 })
+			w.stop()
+			said := string(w.entries(id, "finished")[1].Evidence)
+			if !strings.Contains(said, `"cannot"`) || !strings.Contains(strings.ReplaceAll(said, `\"`, `"`), x.want) {
+				t.Errorf("the gate ended with %s", said)
+			}
+		})
+	}
+}

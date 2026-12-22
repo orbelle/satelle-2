@@ -74,13 +74,13 @@ func (f *Factory) read(ctx context.Context, name string, s Secret) (string, erro
 	cmd.WaitDelay = 2 * time.Second
 	out, err := cmd.Output()
 	value := strings.TrimRight(string(out), "\r\n")
-	conceal(value)
 	if err != nil {
 		return "", fmt.Errorf("secret %s cannot be read: %s ended with %w", name, filepath.Base(s.Command), err)
 	}
 	if value == "" {
 		return "", fmt.Errorf("secret %s cannot be read: %s printed nothing", name, filepath.Base(s.Command))
 	}
+	conceal(value)
 	return value, nil
 }
 

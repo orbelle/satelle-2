@@ -349,7 +349,7 @@ func (s *session) finish(ctx context.Context, d job) error {
 	if !s.current(a) {
 		return s.told(refuse("the result of attempt %d for %s came too late to count", a.Attempt, a.Item))
 	}
-	if a.Kind == KindCheck && d.report.Verdict == Cannot {
+	if a.Kind == KindCheck && d.report.Verdict == Cannot && !d.report.Barred {
 		return nil
 	}
 	unmoved := s.mark(a.Item)
