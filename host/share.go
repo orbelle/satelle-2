@@ -1,0 +1,501 @@
+package host
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+const (
+	attempted = iota
+	checked
+)
+
+const (
+	brisk     = time.Second
+	lively    = 30 * time.Second
+	unwelcome = 5 * time.Minute
+	stubborn  = 2 * time.Minute
+	silence   = 20 * time.Second
+)
+
+type parcel struct {
+	Report engine.Report
+	Barred bool             `json:",omitempty"`
+	Now    *engine.Revision `json:",omitempty"`
+	Lost   string           `json:",omitempty"`
+	Unfit  bool             `json:",omitempty"`
+	ended  bool
+}
+
+func lost(format string, args ...any) parcel { return parcel{Lost: veil(fmt.Sprintf(format, args...))} }
+
+type errand struct {
+	lease  cloud.Lease
+	answer chan parcel
+}
+
+type task struct {
+	lease  cloud.Lease
+	cancel context.CancelFunc
+	result string
+}
+
+type share struct {
+	mu      sync.Mutex
+	errands []*errand
+	leases  []cloud.Lease
+	ends    []int64
+	tasks   map[int64]*task
+	all     sync.WaitGroup
+	lively  time.Time
+	hurry   atomic.Bool
+}
+
+func same(a, b cloud.Lease) bool { return a.Event == b.Event && a.Turn == b.Turn }
+
+func (s *share) busy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.errands)+len(s.tasks) != 0 {
+		s.lively = time.Now()
+	}
+	return time.Since(s.lively) < lively
+}
+
+func (s *share) carries(event uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.tasks {
+		if t.lease.Event == event && t.lease.Turn == attempted {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *share) beat(b *cloud.Beat) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, t := range s.tasks {
+		b.Holds = append(b.Holds, cloud.Lease{ID: id, Result: t.result})
+	}
+	if b.Term == 0 {
+		return
+	}
+	for _, e := range s.errands {
+		b.Gives = append(b.Gives, e.lease)
+	}
+	b.Ends = slices.Clone(s.ends)
+}
+
+func (s *share) told(b cloud.Beat, leases []cloud.Lease, who func(int64) string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.leases = leases
+	s.ends = slices.DeleteFunc(s.ends, func(id int64) bool { return slices.Contains(b.Ends, id) })
+	s.errands = slices.DeleteFunc(s.errands, func(e *errand) bool {
+		i := slices.IndexFunc(leases, func(l cloud.Lease) bool { return same(l, e.lease) })
+		if i < 0 {
+			if slices.ContainsFunc(b.Gives, func(l cloud.Lease) bool { return same(l, e.lease) }) {
+				e.answer <- lost("%s is no longer a host of this factory", who(e.lease.Host))
+				return true
+			}
+			return false
+		}
+		l := leases[i]
+		var p parcel
+		switch {
+		case l.Result != "":
+			if err := json.Unmarshal([]byte(l.Result), &p); err != nil {
+				p = lost("the result of %s cannot be read", who(l.Host))
+			}
+		case l.Milliseconds <= 0:
+			p = lost("the lease of %s ended without a result", who(l.Host))
+			p.ended = true
+		default:
+			return false
+		}
+		if l.Turn == checked {
+			s.ends = append(s.ends, l.ID)
+		}
+		e.answer <- p
+		return true
+	})
+	for _, l := range leases {
+		if l.Turn == checked && !slices.Contains(s.ends, l.ID) && !slices.ContainsFunc(s.errands, func(e *errand) bool { return same(l, e.lease) }) {
+			s.ends = append(s.ends, l.ID)
+		}
+	}
+}
+
+func (s *share) await(ctx context.Context, l cloud.Lease) parcel {
+	e := &errand{l, make(chan parcel, 1)}
+	s.mu.Lock()
+	s.errands = append(s.errands, e)
+	s.mu.Unlock()
+	s.hurry.Store(true)
+	select {
+	case p := <-e.answer:
+		return p
+	case <-ctx.Done():
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.errands = slices.DeleteFunc(s.errands, func(o *errand) bool { return o == e })
+		return lost("it is no longer waited for")
+	}
+}
+
+func (s *share) stop() {
+	s.mu.Lock()
+	for id, t := range s.tasks {
+		if t.cancel(); t.result == "" {
+			delete(s.tasks, id)
+		}
+	}
+	s.mu.Unlock()
+	s.all.Wait()
+}
+
+func (f *Factory) endLeases() error {
+	j, err := f.joined()
+	if j == nil || err != nil {
+		return err
+	}
+	last, err := f.store.last()
+	if err != nil || last != j.Sent {
+		return err
+	}
+	open := f.Book.Begun(func(a engine.Action) bool { return true })
+	f.share.mu.Lock()
+	defer f.share.mu.Unlock()
+	for _, l := range f.share.leases {
+		if l.Event <= last && !slices.Contains(f.share.ends, l.ID) && !slices.ContainsFunc(open, func(a engine.Action) bool { return carriedBy(a, l) }) {
+			f.share.ends = append(f.share.ends, l.ID)
+		}
+	}
+	return nil
+}
+
+func carriedBy(a engine.Action, l cloud.Lease) bool {
+	return a.Event() == l.Event && (a.Kind == engine.KindCheck) == (l.Turn == checked)
+}
+
+func (f *Factory) take(ctx context.Context, leases []cloud.Lease) {
+	host, me := f.role.this(), f.me()
+	begun := f.Book.Begun(func(engine.Action) bool { return true })
+	s := &f.share
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, t := range s.tasks {
+		if !slices.ContainsFunc(leases, func(l cloud.Lease) bool { return l.ID == id }) {
+			t.cancel()
+			delete(s.tasks, id)
+		}
+	}
+	for _, l := range leases {
+		if l.Host != host || l.Result != "" || s.tasks[l.ID] != nil {
+			continue
+		}
+		i := slices.IndexFunc(begun, func(a engine.Action) bool {
+			return carriedBy(a, l) && (l.Turn == checked || a.Worker == me)
+		})
+		if i < 0 {
+			s.hurry.Store(true)
+			continue
+		}
+		ctx, cancel := context.WithCancel(ctx)
+		t := &task{lease: l, cancel: cancel}
+		s.tasks[l.ID] = t
+		s.all.Go(func() {
+			defer cancel()
+			p := f.carryOut(ctx, begun[i])
+			text, err := json.Marshal(p)
+			if err != nil {
+				text = []byte(`{"Lost":"the result cannot be written"}`)
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			s.mu.Lock()
+			t.result = string(text)
+			s.mu.Unlock()
+			s.hurry.Store(true)
+		})
+	}
+}
+
+func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
+	if a.Kind == engine.KindAgent && exists(f.sessionDir(a.Session)) {
+		return lost("the session of this attempt was stopped with the serve of its host")
+	}
+	if a.Kind == engine.KindCold && exists(f.sessionDir(a.Session)) {
+		a.Session = ""
+	}
+	p, err := f.place(ctx, a.Item)
+	if err == nil && !p.hasCommits() {
+		err = errors.New("the files of an item with no repository stay on the prime")
+	}
+	if err == nil {
+		err = f.hold(ctx, a.Source)
+	}
+	if err == nil {
+		err = f.bring(ctx, p, a)
+	}
+	if err != nil {
+		p := lost("%v", err)
+		p.Unfit = true
+		return p
+	}
+	r := f.runners[a.Kind].Run(ctx, a)
+	now, err := f.Revision(ctx, a.Item)
+	for began := time.Now(); err == nil && now.ID != a.Revision.ID; {
+		if err = p.publish(ctx, now.ID); err == nil {
+			break
+		}
+		if time.Since(began) < stubborn && ctx.Err() == nil {
+			err = nil
+			wait(ctx, again)
+		}
+	}
+	if err != nil {
+		p := lost("the result cannot be brought back: %v", err)
+		p.Unfit = true
+		return p
+	}
+	return parcel{Report: r, Barred: r.Barred, Now: &now}
+}
+
+func wait(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+type spread struct {
+	f     *Factory
+	local engine.Runner
+}
+
+func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
+	f, who, turn := s.f, a.Worker, attempted
+	if a.Kind == engine.KindCheck {
+		var why string
+		turn = checked
+		who, why = f.assign(ctx, a)
+		if f.waits.Store(a.Item, why); who == "" {
+			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
+		}
+	}
+	host, away := f.away(who)
+	if !away && !f.share.carries(a.Event()) {
+		r := s.local.Run(ctx, a)
+		if f.role.many() && ctx.Err() == nil {
+			f.publish(ctx, a.Item)
+		}
+		return r
+	}
+	if !away {
+		host = f.role.this()
+	}
+	p := f.share.await(ctx, cloud.Lease{Event: a.Event(), Turn: turn, Host: host})
+	r := p.Report
+	r.Barred, r.Now, r.Lost = p.Barred, p.Now, p.Lost
+	if r.Lost != "" {
+		r.Verdict, r.Reason = engine.Cannot, r.Lost
+		if p.Unfit {
+			f.gaveBack.Store(refusal{a.Item, a.Step, who}, back{time.Now().Add(unwelcome), r.Lost})
+		}
+		if p.ended {
+			f.gaveBack.Store(refusal{worker: who}, back{time.Now().Add(silence), r.Lost})
+		}
+	} else if p.Now != nil {
+		f.pushed.Store(a.Item, p.Now.ID)
+		ctx, cancel := context.WithTimeout(ctx, answering)
+		defer cancel()
+		if at, err := f.place(ctx, a.Item); err == nil && at.hasCommits() && at.repository.there(ctx) == nil {
+			at.repository.fetch(ctx, a.Item, p.Now.ID)
+		}
+	}
+	return r
+}
+
+type refusal struct{ item, step, worker string }
+
+type back struct {
+	until time.Time
+	why   string
+}
+
+func (f *Factory) me() string {
+	if id := f.role.this(); id != 0 {
+		return cloud.Host{ID: id}.Worker()
+	}
+	return worker
+}
+
+func (f *Factory) away(who string) (id int64, away bool) {
+	if who == worker || who == f.me() {
+		return 0, false
+	}
+	_, err := fmt.Sscanf(who, "host %d", &id)
+	return id, err == nil
+}
+
+func (f *Factory) goes(a engine.Action) bool {
+	_, away := f.away(a.Worker)
+	return away || a.Worker != "" && f.share.carries(a.Event())
+}
+
+func (f *Factory) held() map[string]map[string][]engine.Action {
+	held := map[string]map[string][]engine.Action{}
+	for _, a := range f.Book.Begun(func(a engine.Action) bool { return a.Worker != "" }) {
+		who := a.Worker
+		if who == worker {
+			who = f.me()
+		}
+		if held[who] == nil {
+			held[who] = map[string][]engine.Action{}
+		}
+		held[who][a.Item] = append(held[who][a.Item], a)
+	}
+	return held
+}
+
+type offer struct {
+	Items int               `json:"items"`
+	Full  string            `json:"full,omitempty"`
+	Has   []string          `json:"has,omitempty"`
+	Lacks map[string]string `json:"lacks,omitempty"`
+	Waits map[string]string `json:"waits,omitempty"`
+}
+
+func offered(h cloud.Host) (o offer, ok bool) {
+	return o, json.Unmarshal(h.Offer, &o) == nil && o.Items != 0
+}
+
+func waits(hosts []cloud.Host) (found map[string]string, prime bool) {
+	i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.Prime })
+	if i < 0 {
+		return nil, false
+	}
+	o, _ := offered(hosts[i])
+	return o.Waits, true
+}
+
+func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string) {
+	check := a.Kind == engine.KindCheck
+	if !f.role.many() {
+		if !check {
+			why = f.room(ctx, a)
+		}
+		if why != "" {
+			return "", why
+		}
+		return f.me(), ""
+	}
+	target, err := f.target(a.Item)
+	if err != nil {
+		return "", err.Error()
+	}
+	var whys []string
+	most, held := 0, f.held()
+	for _, h := range f.role.known() {
+		why := f.unfit(ctx, h, a, target, held[h.Worker()])
+		if why != "" {
+			whys = append(whys, h.Name()+": "+why)
+			continue
+		}
+		rank := 1 - 2*len(held[h.Worker()])
+		if h.This {
+			rank++
+		}
+		if len(held[h.Worker()][a.Item]) != 0 || check && h.This {
+			rank = 3
+		}
+		if who == "" || rank > most {
+			who, most = h.Worker(), rank
+		}
+	}
+	if who == "" {
+		return "", strings.Join(whys, "; ")
+	}
+	return who, ""
+}
+
+func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) string {
+	o, ok := f.able.offer(), true
+	var needs []string
+	if !h.This {
+		if o, ok = offered(h); !h.Serves {
+			return cmp.Or(o.Full, "its serve does not run")
+		}
+		if !ok {
+			return "it does not say what it can do"
+		}
+		if target == "" {
+			return "the files of an item with no repository stay on the prime"
+		}
+		needs = append(needs, remoteOf(target))
+	}
+	if target != "" {
+		needs = append(needs, repositoryOf(target))
+	}
+	if a.Agent != "" {
+		needs = append(needs, agentOf(a.Agent))
+	}
+	for _, name := range a.Secrets {
+		needs = append(needs, secretOf(name))
+	}
+	for _, need := range needs {
+		if why := o.Lacks[need]; why != "" {
+			return fmt.Sprintf("it has not got %s: %s", need, why)
+		}
+		if !slices.Contains(o.Has, need) {
+			return "it has not said that it has " + need
+		}
+	}
+	for _, of := range []refusal{{a.Item, a.Step, h.Worker()}, {worker: h.Worker()}} {
+		if b, ok := f.gaveBack.Load(of); ok && time.Now().Before(b.(back).until) {
+			return "it is passed over for now: " + b.(back).why
+		}
+	}
+	if !h.This {
+		if why := f.unsent(a, target); why != "" {
+			return why
+		}
+	}
+	if a.Kind == engine.KindCheck {
+		return ""
+	}
+	if h.This {
+		return f.room(ctx, a)
+	}
+	if o.Full != "" && len(held[a.Item]) == 0 {
+		return o.Full
+	}
+	return f.crowded(ctx, a, held, "it", o.Items)
+}
+
+func (f *Factory) unsent(a engine.Action, target string) string {
+	if f.able.offer().Lacks[repositoryOf(target)] != "" {
+		return ""
+	}
+	for _, c := range append([]engine.Carried{{Item: a.Item, Revision: a.Revision}}, a.Carries...) {
+		if at, _ := f.pushed.Load(c.Item); c.Revision.ID != "" && at != c.Revision.ID {
+			return fmt.Sprintf("commit %.12s of %s is not at the git remote yet", c.Revision.ID, c.Item)
+		}
+	}
+	return ""
+}

@@ -143,7 +143,7 @@ func TestAnotherDeviceEndsTheStoryOfAPrimeThatIsKilledAC8(t *testing.T) {
 		for _, read := range [][]string{{"status"}, {"story", "ls"}, {"story", "show", id}, {"log"}} {
 			h.ok(read...)
 		}
-		if out := h.ok("status"); !strings.Contains(out, "signed in as a device") || !strings.Contains(out, "a second machine can only stand by") {
+		if out := h.ok("status"); !strings.Contains(out, "signed in as a device") || !strings.Contains(out, "every host that serves does some of it") {
 			t.Errorf("AC6: status says\n%s", out)
 		}
 	}

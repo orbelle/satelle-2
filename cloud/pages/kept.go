@@ -240,6 +240,7 @@ type status struct {
 	Person  []line
 	Queues  []line
 	Load    []load
+	Intake  *engine.Intake
 }
 
 type line struct {
@@ -271,7 +272,7 @@ type load struct {
 }
 
 func (k *kept) summary(due []engine.Action) status {
-	var s status
+	s := status{Intake: k.applied.Intake(k.state, time.Now())}
 	shown := map[string]bool{}
 	for _, id := range k.state.Order {
 		it := k.state.Items[id]

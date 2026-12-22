@@ -93,6 +93,19 @@ func (p page) Title(id string) string {
 	return id
 }
 
+func (p page) On(worker string) string {
+	for _, h := range p.Hosts {
+		if h.Worker() == worker {
+			return h.Name()
+		}
+	}
+	return worker
+}
+
+func (p page) Does(h cloud.Host) []line {
+	return slices.DeleteFunc(slices.Clone(p.Status.Runs), func(l line) bool { return l.Worker != h.Worker() })
+}
+
 func (p page) Story(id string) string { return p.Base + "stories/" + url.PathEscape(id) }
 
 type build func(k *kept, r *http.Request) (title string, content any, found bool)

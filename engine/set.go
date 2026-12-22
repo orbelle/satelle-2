@@ -21,6 +21,7 @@ type Set struct {
 	Rules     Rules
 	Depends   Depends
 	Groups    []Group
+	Waiting   *Waiting          `json:",omitempty"`
 	From      map[string]string `json:"-"`
 }
 
@@ -86,6 +87,7 @@ type Gate struct {
 type Queue struct {
 	Workflow string
 	Start    string
+	By       []string `json:",omitempty"`
 	Min      int
 	Max      int
 	AtOnce   int `toml:"at_once"`
@@ -114,6 +116,15 @@ type Group struct {
 	Steps []string
 	Busy  int
 	Over  int
+}
+
+type Waiting struct {
+	Min        int
+	Max        int
+	Last       Duration
+	Window     Duration
+	Categories []string `json:",omitempty"`
+	Tags       []string `json:",omitempty"`
 }
 
 type When struct {

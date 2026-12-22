@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -203,6 +204,13 @@ func (b *Book) Create(id string, c Created, by Actor) error {
 		if !ok {
 			return entry{}, refuse("%s has no workflow: %q is not an applied one", id, n.Workflow)
 		}
+		if i := b.f.applied.Intake(b.f.state, b.now()); i != nil && i.Waiting >= i.Limit {
+			rule := set.Waiting.letsIn(c.Category, c.Tags)
+			if rule == "" {
+				return entry{}, refuse("no new story is taken: %s; %s", i, i.again())
+			}
+			n.Reason = strings.TrimPrefix(fmt.Sprintf("%s; let in above the limit, %s; %s", c.Reason, rule, i), "; ")
+		}
 		return b.create(id, flow.Start, n)
 	})
 }
@@ -284,13 +292,17 @@ func (b *Book) Do(a Action, by Actor, worker string) error {
 	return b.begin(a, by, worker, Author{})
 }
 
+func (b *Book) Start(a Action, by Actor) error {
+	return b.record(by, func() (entry, error) { return b.start(a, by, a.Kind != KindOffer) })
+}
+
 func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 	return b.record(by, func() (entry, error) {
 		if a.Kind != KindOffer && by.Kind != ledger.KindSatelle {
 			return entry{}, refuse("only Satelle carries out what is due, and %s is not Satelle", by.Name)
 		}
 		if a.Kind == KindTask || a.Kind == KindOffer {
-			return b.start(a, by)
+			return b.start(a, by, false)
 		}
 		v, err := b.view(a.Item)
 		if err != nil {
@@ -323,7 +335,7 @@ func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 	})
 }
 
-func (b *Book) start(a Action, by Actor) (entry, error) {
+func (b *Book) start(a Action, by Actor, demand bool) (entry, error) {
 	id := a.Item
 	a.Item = ""
 	allowed := by.is(a.Person)
@@ -333,9 +345,19 @@ func (b *Book) start(a Action, by Actor) (entry, error) {
 	if a.Kind == KindOffer && !allowed {
 		return entry{}, refuse("queue %s is started by %s, and %s is not one", a.Queue, a.Person, by.Name)
 	}
+	may := b.f.applied.set(a.Version).Queues[a.Queue].By
+	if demand && len(may) != 0 && !slices.ContainsFunc(may, by.is) {
+		return entry{}, refuse("queue %s is started on demand by %s, and %s is not one", a.Queue, strings.Join(may, " or "), by.Name)
+	}
+	if a.Kind == KindWait {
+		return entry{}, refuse("queue %s cannot be started now: %s", a.Queue, a.Reason)
+	}
 	_, due := decider{b.f.applied, b.f.state, b.now()}.due()
 	if !slices.ContainsFunc(due, func(d Action) bool { return reflect.DeepEqual(d, a) }) {
 		return entry{}, refuse("queue %s has changed since this task was due", a.Queue)
+	}
+	if demand {
+		a.Reason += fmt.Sprintf(", and %s started it on demand", by.Name)
 	}
 	return b.create(id, a.Step, Created{Workflow: a.Workflow, Version: a.Version, Queue: a.Queue, Carries: a.Carries, Reason: a.Reason})
 }
@@ -487,6 +509,57 @@ func (b *Book) Adopt(id, step, reason string, by Actor) error {
 		a.To = to
 		a.Onto = onto
 		return entry{OpAdopted, id, v.it.Step, a}, nil
+	})
+}
+
+func (b *Book) Begun(want func(Action) bool) (found []Action) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	d := decider{b.f.applied, b.f.state, b.now()}
+	for _, id := range b.f.state.Order {
+		it := b.f.state.Items[id]
+		for _, k := range slices.Sorted(maps.Keys(it.Open)) {
+			open, v := it.Open[k], d.view(it)
+			a := open.Action
+			a.Request = v.requested()
+			if open.Asked {
+				a = v.pending(open.Gate, open.Part, v.set.Gates[open.Gate], open)
+			}
+			if a.Kind != KindPerson && a.Kind != KindExpire && want(a) {
+				found = append(found, a)
+			}
+		}
+	}
+	return found
+}
+
+func (b *Book) LapseBut(id, worker, reason string, by Actor, goes func(Action) bool) error {
+	var on, left []Action
+	for _, a := range b.Begun(func(a Action) bool { return a.Item == id && a.Worker == worker }) {
+		if goes != nil && goes(a) {
+			on = append(on, a)
+		} else {
+			left = append(left, a)
+		}
+	}
+	if len(on) == 0 {
+		return b.Lapse(id, worker, reason, by)
+	}
+	for _, a := range left {
+		if err := b.lose(a, reason, by); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (b *Book) lose(a Action, reason string, by Actor) error {
+	return b.on(a.Item, by, func(v view) (entry, error) {
+		open, ok := v.it.Open[key(a.Gate, a.Part)]
+		if !ok || v.it.Visit != a.Visit || open.Attempt != a.Attempt {
+			return entry{}, refuse("attempt %d for %s is no longer under way", a.Attempt, a.Item)
+		}
+		return entry{OpLapsed, a.Item, v.it.Step, Action{Worker: open.Worker, Gate: a.Gate, Part: a.Part, Attempt: a.Attempt, Reason: reason}}, nil
 	})
 }
 
