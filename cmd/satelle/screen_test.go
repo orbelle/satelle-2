@@ -1,0 +1,136 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/host"
+)
+
+func ago(d time.Duration) *time.Time {
+	at := time.Now().Add(-d)
+	return &at
+}
+
+func busy(n int) host.Status {
+	s := host.Status{Name: "trial", Version: version(), Applied: "0123456789abcdef", Newer: "fedcba9876543210", Serving: true, Items: 4,
+		Joined: &host.Joined{Server: "https://satelle.example", Name: "trial", Page: "https://satelle.example/f/trial/", SignedIn: "ann",
+			Hosts: []cloud.Host{{ID: 1, Machine: "nuc", Prime: true, This: true}}}}
+	for i := range n {
+		id := fmt.Sprintf("sto_%08d", i)
+		s.Runs = append(s.Runs, host.Line{Item: id, Title: "run \x1b[2J\n日本語 " + strings.Repeat("a long title ", 9), Step: "validate", What: "gate review-of-everything", Since: ago(100*time.Hour + time.Duration(i)*time.Minute)})
+		s.Waits = append(s.Waits, host.Line{Item: id, Title: "wait", Step: "code", What: strings.Repeat("this machine is full ", 9)})
+		s.Queues = append(s.Queues, host.Line{Queue: fmt.Sprintf("queue%d", i), What: "waits for more"})
+		s.Person = append(s.Person, host.Line{Item: id, Title: "ask", Step: "agree", What: "gate owner asks owner", Do: "answer " + id + " owner yes|no REASON", Since: ago(time.Minute)})
+	}
+	return s
+}
+
+func TestScreenNamesTheServerTheRoleAndThePageAC1(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		change func(*host.Status)
+		want   []string
+	}{
+		"prime":       {func(*host.Status) {}, []string{"joined to https://satelle.example as trial: signed in as ann, 0 events", "this machine: prime", "page https://satelle.example/f/trial/", "a newer commit fedcba987654 waits"}},
+		"stands by":   {func(s *host.Status) { s.Joined.Hosts[0].Prime = false }, []string{"this machine: stands by"}},
+		"handed back": {func(s *host.Status) { s.Joined.Hosts[0].HandedBack = true }, []string{"this machine: prime, handed the role back"}},
+		"not signed in": {func(s *host.Status) {
+			s.Joined.SignedIn, s.Joined.Fault, s.Joined.Hosts = "", "run satelle login", nil
+		}, []string{"as trial: run satelle login", "this machine: its role is not known yet"}},
+		"no server": {func(s *host.Status) { s.Joined, s.Newer = nil, "" }, []string{"no server: this machine works alone", "no newer commit waits"}},
+	} {
+		s := busy(0)
+		c.change(&s)
+		got := strings.Join(frame(s, nil, 80, 24), "\n")
+		for _, want := range append(c.want, "trial: serve runs", "applied 0123456789ab", version()) {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: the screen does not say %q:\n%s", name, want, got)
+			}
+		}
+		if s.Joined == nil && strings.Contains(got, "page ") {
+			t.Errorf("a factory with no server has a page:\n%s", got)
+		}
+	}
+}
+
+func TestScreenHasOneLineForEachActiveStoryThenWhatWaitsTheQueuesAndThePersonAC2(t *testing.T) {
+	t.Parallel()
+	s := busy(1)
+	s.Runs = []host.Line{
+		{Item: "sto_a", Title: "Part one", Step: "validate", What: "gate tests", Since: ago(5 * time.Minute)},
+		{Item: "sto_a", Title: "Part one", Step: "validate", What: "gate review", Since: ago(time.Hour)},
+		{Item: "sto_b", Title: "Part two", Step: "code", What: "the work of the step", Since: ago(time.Minute)},
+	}
+	s.Places = []host.Line{{Item: "sto_c", Title: "Part three", Step: "code", What: "all places are taken"}}
+	got := strings.Join(frame(s, nil, 80, 24), "\n")
+	want := `(?s)runs 2\n +sto_a +Part one +validate +gate tests, gate review +for 1h0m\d+s\n +sto_b +Part two +code +the work of the step +for 1m\d+s\n` +
+		`.*waits for a place 1\n +sto_c +Part three +code +all places are taken\n.*waits 1\n +sto_00000000 +wait +code +this machine .*queues 1\n +queue0 +waits for more\n.*needs a person 1\n +sto_00000000 +ask +agree +gate owner asks owner +for 1m`
+	if !regexp.MustCompile(want).MatchString(got) {
+		t.Errorf("the screen is\n%s", got)
+	}
+}
+
+func TestScreenFits80By24AndCountsWhatDoesNotFitAC3(t *testing.T) {
+	t.Parallel()
+	long := busy(40)
+	long.Joined.SignedIn = strings.Repeat("a long name ", 30)
+	for name, s := range map[string]host.Status{"many": busy(40), "a long head": long, "few": busy(1), "none": busy(0)} {
+		rows := frame(s, nil, 80, 24)
+		text := strings.Join(rows, "\n")
+		if len(rows) != 24 || rows[23] != "q ends" {
+			t.Errorf("%s: there are %d rows:\n%s", name, len(rows), text)
+		}
+		for _, row := range rows {
+			if cells(row) > 80 || plain(row) != row {
+				t.Errorf("%s: %q does not fit, or drives the terminal", name, row)
+			}
+		}
+		shown := 0
+		for _, part := range sections(s) {
+			at := regexp.MustCompile(`(?m)^` + part.title + ` (\d+)(?:, (\d+) shown)?\n((?:  .*\n)*)`).FindStringSubmatch(text)
+			if at == nil {
+				t.Errorf("%s: %s is not shown:\n%s", name, part.title, text)
+				continue
+			}
+			n := strings.Count(at[3], "\n")
+			if shown += n; n == 0 || at[1] != fmt.Sprint(len(part.rows)) || n < len(part.rows) && at[2] != fmt.Sprint(n) {
+				t.Errorf("%s: %d rows of %d stand under %q", name, n, len(part.rows), at[0])
+			}
+		}
+		if name == "many" && (shown != 12 || !regexp.MustCompile(`(?m)^  sto_00000000  run .*…  validate  .*  for 100h0m\d+s$`).MatchString(text)) {
+			t.Errorf("%d rows are shown, or a cell that must stay whole is cut:\n%s", shown, text)
+		}
+	}
+	for width := 1; width < 30; width++ {
+		if rows := frame(busy(9), nil, width, width); len(rows) != width {
+			t.Errorf("a terminal of %d rows gets %d", width, len(rows))
+		}
+	}
+	if rows := frame(unread("/x/factory"), errors.New("broken"), 80, 24); rows[0] != "factory" || rows[1] != version() || rows[2] != "broken" {
+		t.Errorf("a fault is shown as %q", rows)
+	}
+}
+
+func TestScreenSaysWhatStatusSaysAC6(t *testing.T) {
+	t.Parallel()
+	s := busy(1)
+	s.Runs[0].Title = "Part one"
+	s.Waits[0].What = "is due"
+	var out bytes.Buffer
+	call{out: &out}.print(s)
+	said := out.String()
+	for _, row := range frame(s, nil, 200, 60) {
+		for _, cell := range regexp.MustCompile(` {2,}`).Split(strings.TrimSpace(row), -1) {
+			if cell = regexp.MustCompile(` 1$`).ReplaceAllString(cell, ""); cell != "q ends" && !strings.Contains(said, cell) {
+				t.Errorf("the screen says %q, and status does not:\n%s", cell, said)
+			}
+		}
+	}
+}

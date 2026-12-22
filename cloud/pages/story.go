@@ -16,19 +16,82 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-func overview(*kept, *http.Request) (string, any, bool) { return "Overview", nil, true }
+type part struct {
+	Count, Number, Newer, Older int
+	name, at                    string
+	query                       url.Values
+}
 
-func needs(*kept, *http.Request) (string, any, bool) { return "Needs You", nil, true }
+func (p part) To(page int) string {
+	q := maps.Clone(p.query)
+	q.Set(p.name, strconv.Itoa(page))
+	return "?" + q.Encode() + p.at
+}
 
-type part struct{ Number, Newer, Older int }
-
-func cut[T any](list []T, page int) ([]T, part) {
-	page = min(max(page, 1), max(1, (len(list)+rows-1)/rows))
-	p := part{Number: page, Newer: page - 1}
-	if page*rows < len(list) {
+func cut[T any](list []T, size int, query url.Values, name string) ([]T, part) {
+	page, _ := strconv.Atoi(query.Get(name))
+	page = min(max(page, 1), max(1, (len(list)+size-1)/size))
+	p := part{Count: len(list), Number: page, Newer: page - 1, name: name, query: query}
+	if page*size < len(list) {
 		p.Older = page + 1
 	}
-	return list[(page-1)*rows : min(page*rows, len(list))], p
+	return list[(page-1)*size : min(page*size, len(list))], p
+}
+
+type listing struct {
+	Lines []line
+	part
+}
+
+func portion(lines []line, query url.Values, name string) (l listing) {
+	l.Lines, l.part = cut(lines, some, query, name)
+	return l
+}
+
+func carried(lines []line, query url.Values) ([]line, part) {
+	type held struct {
+		line int
+		engine.Carried
+	}
+	var all []held
+	lines = slices.Clone(lines)
+	for i := range lines {
+		for _, c := range lines[i].Carries {
+			all = append(all, held{i, c})
+		}
+		lines[i].Carries = nil
+	}
+	shown, p := cut(all, some, query, "carried")
+	for _, h := range shown {
+		lines[h.line].Carries = append(lines[h.line].Carries, h.Carried)
+	}
+	return lines, p
+}
+
+type glance struct {
+	Runs    listing
+	Waits   listing
+	Queues  []line
+	Carried part
+}
+
+func overview(k *kept, r *http.Request) (string, any, bool) {
+	q := r.URL.Query()
+	g := glance{Runs: portion(k.status.Runs, q, "runs"), Waits: portion(k.status.Waits, q, "waits")}
+	g.Queues, g.Carried = carried(k.status.Queues, q)
+	return "Overview", g, true
+}
+
+type asks struct {
+	listing
+	Carried part
+}
+
+func needs(k *kept, r *http.Request) (string, any, bool) {
+	q := r.URL.Query()
+	a := asks{listing: portion(k.status.Person, q, "page")}
+	a.Lines, a.Carried = carried(a.Lines, q)
+	return "Needs You", a, true
 }
 
 type selected struct {
@@ -42,21 +105,25 @@ type list struct {
 	Words   string
 	Ended   bool
 	Filters []selected
-	Count   int
 	Items   []*engine.Item
 	part
-	query url.Values
 }
 
-func (l list) Page(n int) string {
-	q := maps.Clone(l.query)
-	q.Set("page", strconv.Itoa(n))
-	return "?" + q.Encode()
+func options(used map[string]int, value string) []string {
+	delete(used, "")
+	delete(used, value)
+	names := slices.SortedFunc(maps.Keys(used), func(a, b string) int { return cmp.Or(used[b]-used[a], strings.Compare(a, b)) })
+	names = names[:min(rows, len(names))]
+	if value != "" {
+		names = append(names, value)
+	}
+	slices.Sort(names)
+	return names
 }
 
 func stories(k *kept, r *http.Request) (string, any, bool) {
 	q := r.URL.Query()
-	l := list{Words: q.Get("q"), Ended: q.Get("ended") != "", query: q}
+	l := list{Words: q.Get("q"), Ended: q.Get("ended") != ""}
 	filters := []struct {
 		label string
 		of    func(*engine.Item) []string
@@ -79,21 +146,18 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 	for _, f := range filters {
 		name := strings.ToLower(f.label)
 		value := q.Get(name)
-		options := map[string]bool{value: true}
+		used := map[string]int{}
 		for _, it := range pool {
 			for _, v := range f.of(it) {
-				options[v] = true
+				used[v]++
 			}
 		}
-		delete(options, "")
-		l.Filters = append(l.Filters, selected{f.label, name, value, slices.Sorted(maps.Keys(options))})
+		l.Filters = append(l.Filters, selected{f.label, name, value, options(used, value)})
 		if value != "" {
 			found = slices.DeleteFunc(found, func(it *engine.Item) bool { return !slices.Contains(f.of(it), value) })
 		}
 	}
-	page, _ := strconv.Atoi(q.Get("page"))
-	l.Count = len(found)
-	l.Items, l.part = cut(found, page)
+	l.Items, l.part = cut(found, rows, q, "page")
 	return "Stories", l, true
 }
 
@@ -105,11 +169,10 @@ type told struct {
 	Person []line
 	Gates  []gate
 	Ledger []entry
-	Count  int
 	part
+	Carries []engine.Carried
+	Carried part
 }
-
-func (told) Page(n int) string { return "?page=" + strconv.Itoa(n) + "#ledger" }
 
 type gate struct {
 	Name    string
@@ -162,13 +225,15 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	}
 	events := slices.Clone(k.log[it.ID])
 	slices.Reverse(events)
-	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-	open, _ := strconv.ParseUint(r.URL.Query().Get("event"), 10, 64)
+	q := r.URL.Query()
+	t.Carries, t.Carried = cut(it.Carries, some, q, "carried")
+	open, _ := strconv.ParseUint(q.Get("event"), 10, 64)
+	q.Del("event")
 	if i := slices.IndexFunc(events, func(e ledger.Event) bool { return e.Sequence == open }); i >= 0 {
-		page = i/rows + 1
+		q.Set("page", strconv.Itoa(i/rows+1))
 	}
-	t.Count = len(events)
-	events, t.part = cut(events, page)
+	events, t.part = cut(events, rows, q, "page")
+	t.at = "#ledger"
 	for _, e := range events {
 		t.Ledger = append(t.Ledger, entryOf(e, e.Sequence == open))
 	}
@@ -205,6 +270,8 @@ func entryOf(e ledger.Event, open bool) entry {
 			b.WriteString(e.Evidence)
 		}
 		out.Detail = b.String()
+	} else if short := []rune(s.Reason); len(short) > brief {
+		out.Reason = string(short[:brief]) + "…"
 	}
 	return out
 }
