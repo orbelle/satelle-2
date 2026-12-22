@@ -1,13 +1,16 @@
 package host
 
 import (
+	"bufio"
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -107,6 +110,62 @@ func TestAC1AnAppliedCommitIsFetchedAtAStartAfterASignInAndWhileItRuns(t *testin
 			}
 		})
 	}
+}
+
+func TestAC1AFetchThatLosesTheRefsToAnotherFetchStillBringsTheCommit(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	git(t, w.Root, "branch", "stale")
+	c := w.clone()
+	git(t, c.Root, "fetch", "--quiet", "--refmap=", "origin", branches)
+	held := git(t, c.Root, "rev-parse", "HEAD")
+	next := func() string {
+		git(t, w.Root, "commit", "--quiet", "--allow-empty", "-m", "Next")
+		return git(t, w.Root, "rev-parse", "HEAD")
+	}
+	commit := next()
+	git(t, w.Root, "branch", "-D", "stale")
+
+	other := exec.Command("git", "-C", c.Root, "update-ref", "--stdin")
+	tell, err := other.StdinPipe()
+	must(t, err)
+	heard, err := other.StdoutPipe()
+	must(t, err)
+	must(t, other.Start())
+	defer other.Wait()
+	defer tell.Close()
+	fmt.Fprintf(tell, "start\nupdate refs/satelle/remote/main %s\ndelete refs/satelle/remote/stale\nprepare\n", held)
+	for answers := bufio.NewScanner(heard); answers.Text() != "prepare: ok"; {
+		if !answers.Scan() {
+			t.Fatal("the other git does not hold the refs")
+		}
+	}
+
+	if c.tree().commit(t.Context(), commit) != "" {
+		t.Fatal("the commit is there before it is fetched")
+	}
+	must(t, c.hold(t.Context(), commit))
+	if c.tree().commit(t.Context(), commit) == "" || c.tree().ref(t.Context(), "refs/satelle/applied/"+commit) != commit {
+		t.Error("AC1: the commit is not there, or nothing keeps it")
+	}
+	for _, name := range []string{"main", "stale"} {
+		if c.tree().ref(t.Context(), "refs/satelle/remote/"+name) != held {
+			t.Errorf("the other git did not hold %s", name)
+		}
+	}
+	must(t, tell.Close())
+	must(t, other.Wait())
+
+	commit = next()
+	var all sync.WaitGroup
+	for range 8 {
+		all.Go(func() {
+			if err := c.hold(t.Context(), commit); err != nil {
+				t.Errorf("AC1: of several at once, one fails: %v", err)
+			}
+		})
+	}
+	all.Wait()
 }
 
 func TestAC2FetchingTheAppliedCommitChangesNothingInTheCheckout(t *testing.T) {
