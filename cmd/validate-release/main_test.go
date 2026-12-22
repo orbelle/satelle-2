@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orbelle/satelle/v2/server"
+	"github.com/orbelle/satelle/v2/cloud"
 )
 
 const deployed = "c0ffee1234567890c0ffee1234567890c0ffee12"
 
 type machine struct {
-	answers []func(id string) (int, server.Healthz)
+	answers []func(id string) (int, cloud.Health)
 	calls   int
 }
 
@@ -30,7 +30,7 @@ func (f *fleet) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	id := r.Header.Get(InstanceHeader)
 	m, ok := f.machines[id]
-	if !ok || r.URL.Path != server.HealthzPath {
+	if !ok || r.URL.Path != cloud.HealthPath {
 		f.mu.Unlock()
 		http.NotFound(w, r)
 		return
@@ -44,17 +44,14 @@ func (f *fleet) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(h)
 }
 
-func healthy(commit string) func(string) (int, server.Healthz) {
-	return func(id string) (int, server.Healthz) {
-		return 200, server.Healthz{Status: "ok", Commit: commit, Machine: id, Commands: 5}
+func healthy(commit string) func(string) (int, cloud.Health) {
+	return func(id string) (int, cloud.Health) {
+		return 200, cloud.Health{Commit: commit, Machine: id, Database: true}
 	}
 }
 
-func failingOn(dependency, status string) func(string) (int, server.Healthz) {
-	return func(id string) (int, server.Healthz) {
-		return 503, server.Healthz{Status: "unavailable", Commit: deployed, Machine: id, Failing: []string{dependency},
-			Checks: map[string]server.Check{dependency: {Status: status}}}
-	}
+func withoutDatabase(id string) (int, cloud.Health) {
+	return 503, cloud.Health{Commit: deployed, Machine: id}
 }
 
 func serve(t *testing.T, machines map[string]*machine) *httptest.Server {
@@ -73,8 +70,8 @@ func check(t *testing.T, url string, machines string) (int, string, string) {
 func TestAC5WaitsUntilEveryMachineNamesTheDeployedCommit(t *testing.T) {
 	old := "0123456789abcdef0123456789abcdef01234567"
 	ts := serve(t, map[string]*machine{
-		"m1": {answers: []func(string) (int, server.Healthz){healthy(old), healthy(old), failingOn(server.StorePostgres, server.CheckTimeout), healthy(deployed)}},
-		"m2": {answers: []func(string) (int, server.Healthz){healthy(deployed)}},
+		"m1": {answers: []func(string) (int, cloud.Health){healthy(old), healthy(old), withoutDatabase, healthy(deployed)}},
+		"m2": {answers: []func(string) (int, cloud.Health){healthy(deployed)}},
 	})
 	code, out, errs := check(t, ts.URL, "m1,m2")
 	if code != 0 {
@@ -82,7 +79,7 @@ func TestAC5WaitsUntilEveryMachineNamesTheDeployedCommit(t *testing.T) {
 	}
 	for _, want := range []string{
 		"machine m1: waiting: /healthz names commit \"" + old + "\", not " + deployed,
-		"machine m1: waiting: /healthz answered 503, failing postgres (timeout)",
+		"machine m1: waiting: /healthz answered 503, and its database answers: false",
 		"machine m1: /healthz 200, commit " + deployed,
 		"machine m2: /healthz 200, commit " + deployed,
 		"commit " + deployed + " is healthy on every machine (m1, m2)",
@@ -93,22 +90,22 @@ func TestAC5WaitsUntilEveryMachineNamesTheDeployedCommit(t *testing.T) {
 	}
 }
 
-func TestAC5FailsNamingTheMachineAndTheFailingDependency(t *testing.T) {
+func TestAC5FailsNamingTheMachineWhoseDatabaseDoesNotAnswer(t *testing.T) {
 	ts := serve(t, map[string]*machine{
-		"m1": {answers: []func(string) (int, server.Healthz){healthy(deployed)}},
-		"m2": {answers: []func(string) (int, server.Healthz){failingOn(server.StoreBlobs, server.CheckFailed)}},
+		"m1": {answers: []func(string) (int, cloud.Health){healthy(deployed)}},
+		"m2": {answers: []func(string) (int, cloud.Health){withoutDatabase}},
 	})
 	code, out, errs := check(t, ts.URL, "m1,m2")
-	if code != 1 || !strings.Contains(errs, "machine m2: /healthz answered 503, failing blobs (unreachable)") || strings.Contains(errs, "machine m1") {
+	if code != 1 || !strings.Contains(errs, "machine m2: /healthz answered 503, and its database answers: false") || strings.Contains(errs, "machine m1") {
 		t.Errorf("AC5: exit %d\n%s%s", code, out, errs)
 	}
 }
 
 func TestAC5FailsNamingAMachineOnAnotherCommitOrNotAnswering(t *testing.T) {
 	ts := serve(t, map[string]*machine{
-		"m1": {answers: []func(string) (int, server.Healthz){healthy("0123456789abcdef0123456789abcdef01234567")}},
-		"m2": {answers: []func(string) (int, server.Healthz){func(string) (int, server.Healthz) {
-			return 200, server.Healthz{Status: "ok", Commit: deployed, Machine: "m9"}
+		"m1": {answers: []func(string) (int, cloud.Health){healthy("0123456789abcdef0123456789abcdef01234567")}},
+		"m2": {answers: []func(string) (int, cloud.Health){func(string) (int, cloud.Health) {
+			return 200, cloud.Health{Commit: deployed, Machine: "m9", Database: true}
 		}}},
 	})
 	code, _, errs := check(t, ts.URL, "m1,m2,m3")

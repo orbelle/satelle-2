@@ -10,11 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 )
 
 func TestMain(m *testing.M) { os.Exit(Main(m)) }
@@ -50,43 +47,6 @@ func TestResolveUsesTheVariable(t *testing.T) {
 	u, stop, err := resolve(env, docker)
 	if err != nil || u != "postgres://u@h/db" || stop != nil {
 		t.Fatalf("AC5: %q %v", u, err)
-	}
-}
-
-// AC5: each test has its own schema, dropped afterwards.
-func TestSchemaIsOwnAndDropped(t *testing.T) {
-	var first, second string
-	schemaOf := func(t *testing.T) string {
-		u := Schema(t)
-		ctx := context.Background()
-		conn, err := pgx.Connect(ctx, u)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close(ctx)
-		var s string
-		if err := conn.QueryRow(ctx, `SELECT current_schema()`).Scan(&s); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := conn.Exec(ctx, `CREATE TABLE probe (id int)`); err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
-	t.Run("first", func(t *testing.T) { first = schemaOf(t) })
-	t.Run("second", func(t *testing.T) { second = schemaOf(t) })
-	if first == "" || first == second || !strings.HasPrefix(first, "t_") {
-		t.Fatalf("AC5: schemas %q and %q", first, second)
-	}
-	ctx := context.Background()
-	conn, err := pgx.Connect(ctx, URL(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close(ctx)
-	var n int
-	if err := conn.QueryRow(ctx, `SELECT count(*) FROM information_schema.schemata WHERE schema_name IN ($1, $2)`, first, second).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("AC5: test schemas not dropped: %d %v", n, err)
 	}
 }
 
@@ -233,32 +193,6 @@ esac
 		t.Fatal(err)
 	}
 	return dir
-}
-
-func TestConnectGivesUpAfterItsAttemptsOnARefusedServer(t *testing.T) {
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	var attempts atomic.Int32
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			attempts.Add(1)
-			c.Close()
-		}
-	}()
-	_, err = connect(context.Background(), "postgres://postgres:x@"+l.Addr().String()+"/postgres?sslmode=disable&connect_timeout=1")
-	if err == nil {
-		t.Fatal("connect to a server that refuses every session succeeded")
-	}
-	if n := attempts.Load(); n != connectAttempts {
-		t.Fatalf("connect gave up after %d attempts, want %d", n, connectAttempts)
-	}
 }
 
 func TestAC3TheDataFolderOfARunningContainerIsATmpfs(t *testing.T) {

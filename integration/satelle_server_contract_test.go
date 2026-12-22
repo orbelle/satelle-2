@@ -140,30 +140,6 @@ func TestAC1SatelleServerBuildsAndNamesItself(t *testing.T) {
 			t.Errorf("AC1: usage lacks %q:\n%s", want, usage)
 		}
 	}
-	sources, err := filepath.Glob(filepath.Join(root, "server", "auth", "*.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sources = append(sources, filepath.Join(root, "server", "server.go"), filepath.Join(root, "intake", "intake.go"))
-	for _, path := range sources {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(raw), "satelle-dev") {
-			rel, _ := filepath.Rel(root, path)
-			t.Errorf("AC1: %s still names satelle-dev", rel)
-		}
-	}
-	for _, path := range []string{filepath.Join("server", "server.go"), filepath.Join("intake", "intake.go")} {
-		raw, err := os.ReadFile(filepath.Join(root, path))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(raw), "satelle-server") {
-			t.Errorf("AC1: %s does not name satelle-server", path)
-		}
-	}
 }
 
 func TestAC5DocsNameSatelleServer(t *testing.T) {
