@@ -24,11 +24,11 @@ const patience = 40 * time.Second
 var program string
 
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "satelle-next-")
+	dir, err := os.MkdirTemp("", "satelle-")
 	if err != nil {
 		panic(err)
 	}
-	program = filepath.Join(dir, "satelle-next")
+	program = filepath.Join(dir, "satelle")
 	if out, err := exec.Command("go", "build", "-o", program, ".").CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "%s", out)
 		os.Exit(1)

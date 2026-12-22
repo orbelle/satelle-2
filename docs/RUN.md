@@ -2,19 +2,19 @@
 
 ## One machine
 
-`make build` builds the program, `bin/satelle-next`. In the root of a Git
+`make build` builds the program, `bin/satelle`. In the root of a Git
 repository that is to be the factory:
 
 ```sh
-satelle-next init          # writes .satelle/satelle.toml and .satelle/.gitignore, and no workflow
-satelle-next check         # checks the workflows written under .satelle, and changes nothing
-satelle-next apply         # applies the committed .satelle folder
-satelle-next story new story.toml
-satelle-next serve         # does the work, until it is stopped
-satelle-next status
+satelle init          # writes .satelle/satelle.toml and .satelle/.gitignore, and no workflow
+satelle check         # checks the workflows written under .satelle, and changes nothing
+satelle apply         # applies the committed .satelle folder
+satelle story new story.toml
+satelle serve         # does the work, until it is stopped
+satelle status
 ```
 
-`satelle-next help` lists every command. No hub, sign-in or network is needed.
+`satelle help` lists every command. No hub, sign-in or network is needed.
 
 ## Install a release
 

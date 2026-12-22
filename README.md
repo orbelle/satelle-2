@@ -14,22 +14,22 @@ is `github.com/orbelle/satelle/v2`.
 
 ## One program, configuration per project
 
-`make build` builds `bin/satelle-next`. From the root of a Git repository
+`make build` builds `bin/satelle`. From the root of a Git repository
 that is to be the factory, run:
 
 ```sh
-satelle-next init
-satelle-next check
-satelle-next apply
-satelle-next story new story.toml
-satelle-next serve
-satelle-next status --json
+satelle init
+satelle check
+satelle apply
+satelle story new story.toml
+satelle serve
+satelle status --json
 ```
 
 `init` writes `.satelle/satelle.toml` and `.satelle/.gitignore`, and no
 workflow: a factory writes its own under `.satelle/`, commits it and applies
 it. `story new` raises a story from a TOML file and `serve` does the work.
-The ledger is in `.satelle/runtime/`, which Git ignores. `satelle-next help`
+The ledger is in `.satelle/runtime/`, which Git ignores. `satelle help`
 lists every command.
 
 ## Start here

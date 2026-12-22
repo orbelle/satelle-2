@@ -48,7 +48,7 @@ func Doctor(ctx context.Context, root string) []Finding {
 		return d.findings
 	}
 	if source == "" {
-		d.found("applied", errors.New("nothing is applied"), "satelle-next apply")
+		d.found("applied", errors.New("nothing is applied"), "satelle apply")
 		source = head
 	} else {
 		d.applied(ctx, source, head)
@@ -106,7 +106,7 @@ func (d *doctor) applied(ctx context.Context, source, head string) {
 	if err == nil && changed != "" {
 		err = errors.New("the committed " + folder + " differs from what is applied")
 	}
-	d.found("applied", err, "satelle-next apply")
+	d.found("applied", err, "satelle apply")
 }
 
 func (d *doctor) substrate(ctx context.Context, commit string) {
@@ -117,7 +117,7 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 	}
 	defer os.RemoveAll(scratch)
 	f := &Factory{Root: d.f.Root, live: map[string]int{}, scratch: scratch}
-	edit := "$EDITOR " + folder + " && git commit -a && satelle-next apply"
+	edit := "$EDITOR " + folder + " && git commit -a && satelle apply"
 	c, err := f.configAt(ctx, commit)
 	if !d.found(configFile, err, edit) {
 		return
