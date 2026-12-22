@@ -231,7 +231,7 @@ func sections(s host.Status) (parts []section) {
 	for _, part := range []struct {
 		title string
 		lines []host.Line
-	}{{"runs", stories(s.Runs)}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person}} {
+	}{{"runs", stories(s.Runs)}, {"waits for a place", s.Places}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person}} {
 		if len(part.lines) == 0 {
 			continue
 		}

@@ -186,34 +186,34 @@ func TestTheMachineTakesNoMoreThanItsLimitsAllow(t *testing.T) {
 	git(t, w.Root, "commit", "--quiet", "-am", "Set limits")
 	w.apply()
 	proc(t)
-	room := func(id, agent, want string) {
+	room := func(id, agent, want string, wantFull bool) {
 		t.Helper()
-		if got := w.room(t.Context(), engine.Action{Item: id, Agent: agent}); got != want {
-			t.Errorf("%s: %q and not %q", id, got, want)
+		if got, full := w.room(t.Context(), engine.Action{Item: id, Agent: agent}); got != want || full != wantFull {
+			t.Errorf("%s: %q, %t and not %q, %t", id, got, full, want, wantFull)
 		}
 	}
-	if got := w.room(t.Context(), engine.Action{Item: "sto_1"}); !strings.Contains(got, "the pressure of this machine cannot be read, and cpu has a limit: ") {
+	if got, full := w.room(t.Context(), engine.Action{Item: "sto_1"}); !full || !strings.Contains(got, "the pressure of this machine cannot be read, and cpu has a limit: ") {
 		t.Errorf("a limit that cannot be kept is passed over: %q", got)
 	}
 	write(t, filepath.Join(procDir, "pressure", "cpu"), "some avg10=41.50 avg60=1.00 avg300=0.00 total=1\n")
-	room("sto_1", "", "this machine is under pressure: cpu is at 42 of the 30 allowed")
+	room("sto_1", "", "this machine is under pressure: cpu is at 42 of the 30 allowed", true)
 	write(t, filepath.Join(procDir, "pressure", "cpu"), "some avg10=4.50 avg60=99.00 avg300=0.00 total=1\n")
-	room("sto_1", "", "")
+	room("sto_1", "", "", false)
 	w.count("sto_1", 1)
 	w.count("sto_2", 1)
-	room("sto_3", "", "this machine works on 2 of 2 items")
-	room("sto_1", "", "")
+	room("sto_3", "", "this machine works on 2 of 2 items", true)
+	room("sto_1", "", "", false)
 	w.count("sto_2", -1)
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child", Workflow: "article"}, ann))
 	due, err := w.Book.Due()
 	must(t, err)
 	must(t, w.Book.Do(due[0], satelle, worker))
-	room("sto_1", "writer", "")
+	room("sto_1", "writer", "", false)
 	w.edit("agents.toml", "[agents.writer]", "[agents.writer]\nat_once = 1")
 	git(t, w.Root, "commit", "--quiet", "-am", "Set another limit")
 	w.apply()
-	room("sto_3", "writer", "agent writer has 1 of 1 sessions open")
-	room("sto_3", "reviewer", "")
+	room("sto_3", "writer", "agent writer has 1 of 1 sessions open", false)
+	room("sto_3", "reviewer", "", false)
 }
 
 func TestTheKeysOfTheLoadAreChecked(t *testing.T) {
@@ -271,7 +271,10 @@ func TestWorkGoesOnWhenTheNumberFallsAndOneItemCanAlwaysRun(t *testing.T) {
 		stat(t, 100*i, 0)
 		must(t, w.measure(t.Context(), start.Add(time.Duration(i)*measuring)))
 	}
-	room := func(id string) string { return w.room(t.Context(), engine.Action{Item: id, Step: "first"}) }
+	room := func(id string) string {
+		why, _ := w.room(t.Context(), engine.Action{Item: id, Step: "first"})
+		return why
+	}
 	if got := room("sto_3"); got != "this machine works on 2 of 1 items" {
 		t.Errorf("a third item: %q", got)
 	}
@@ -301,8 +304,8 @@ func TestASecondItemWaitsForAFullGroup(t *testing.T) {
 	const full = "group heavy has 1 of 1 items on this machine"
 	room := func(id, step, want string) {
 		t.Helper()
-		if got := w.room(t.Context(), engine.Action{Item: id, Step: step}); got != want {
-			t.Errorf("%s at %s: %q and not %q", id, step, got, want)
+		if got, full := w.room(t.Context(), engine.Action{Item: id, Step: step}); got != want || full {
+			t.Errorf("%s at %s: %q, %t and not %q", id, step, got, full, want)
 		}
 	}
 	room("sto_2", "first", full)
@@ -311,10 +314,10 @@ func TestASecondItemWaitsForAFullGroup(t *testing.T) {
 	w.count("sto_2", 1)
 	room("sto_2", "first", full)
 	other := engine.Action{Item: "sto_2", Step: "first"}
-	if got := w.crowded(t.Context(), other, w.held()["host 2"], "it", 2); got != "" {
+	if got, _ := w.crowded(t.Context(), other, w.held()["host 2"], "it", 2); got != "" {
 		t.Errorf("another host is held to the count of this one: %q", got)
 	}
-	if got := w.crowded(t.Context(), other, map[string][]engine.Action{"sto_1": {a}}, "it", 2); got != "group heavy has 1 of 1 items on it" {
+	if got, _ := w.crowded(t.Context(), other, map[string][]engine.Action{"sto_1": {a}}, "it", 2); got != "group heavy has 1 of 1 items on it" {
 		t.Errorf("another host that is full: %q", got)
 	}
 }

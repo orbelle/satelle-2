@@ -270,7 +270,7 @@ func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 	w.shows("/f/", "Scriptorium needs you: 3")
 
 	w.must(w.book.Do(w.offer(), patron, ""))
-	w.shows("/f/fac_1/stories", "tsk_1", "rolling")
+	w.shows("/f/fac_1/stories?show=tasks", "tsk_1", "rolling")
 	w.shows("/f/fac_1/stories/tsk_1", "Workflow press", "Carries Ballad")
 	w.shows("/f/fac_1/stories/sto_4", "Carried by tsk_1")
 }
@@ -313,7 +313,7 @@ func TestStoriesAreFilteredByTheAddressAC2(t *testing.T) {
 		}
 	}
 	body := w.page("/f/fac_1/stories?q=x+y&tag=mood%3Adry&step=limbo&ended=1")
-	for _, want := range []string{`name="q" value="x y"`, `<option value="mood:dry" selected>`, `<option value="limbo" selected>`, `value="1" checked`, `method="get"`} {
+	for _, want := range []string{`name="q" value="x y"`, `type="hidden" name="tag" value="mood:dry"`, `type="hidden" name="step" value="limbo"`, `type="hidden" name="ended" value="1"`, `method="get"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("AC2: the form does not hold %s", want)
 		}
@@ -330,7 +330,7 @@ func TestALongListIsCutAndKeepsItsFilterAC2(t *testing.T) {
 		t.Error("AC2: the first page does not hold the newest stories only")
 	}
 	older := b.Click(page, "Older")
-	if !strings.Contains(older.Body, "sto_000") || strings.Contains(older.Body, "sto_100") || !strings.Contains(older.Body, `<option value="verse" selected>`) {
+	if !strings.Contains(older.Body, "sto_000") || strings.Contains(older.Body, "sto_100") || !strings.Contains(older.Body, `type="hidden" name="category" value="verse"`) {
 		t.Errorf("AC2: the older page is wrong: %s", older.URL)
 	}
 }
@@ -555,7 +555,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "story.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "list.go", "story.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)

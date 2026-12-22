@@ -17,7 +17,7 @@ chooses.
 | Key | What it says |
 |---|---|
 | `name` | The name of the factory. |
-| `machine.items` | How many items this machine works on at once, at least 1. An item that only waits for a person or for an answer from outside takes no place. |
+| `machine.items` | How many items this machine works on at once, at least 1. An item that only waits for a person or for an answer from outside takes no place. A free place goes first to a task that carries items, then to an item that has left its first step, then to a new one, and within each to the one that has waited longest. |
 | `machine.pressure.cpu` | No new item is taken while the CPU pressure of the machine, `avg10` in percent, is above this. |
 | `machine.pressure.memory` | The same for memory. |
 | `machine.pressure.io` | The same for input and output. |

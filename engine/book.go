@@ -132,6 +132,43 @@ func (b *Book) View(see func(Applied, State)) {
 	see(b.f.applied, b.f.state)
 }
 
+type Standing struct {
+	Gate    string
+	Verdict Verdict
+	Running bool
+}
+
+func (b *Book) Standing(id string) []Standing {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	it := b.f.state.Items[id]
+	if it == nil {
+		return nil
+	}
+	v := decider{b.f.applied, b.f.state, b.now()}.view(it)
+	var out []Standing
+	add := func(groups [][]string, since uint64, fresh bool) {
+		for _, name := range slices.Concat(groups...) {
+			s := Standing{Gate: name}
+			s.Verdict, _, _ = v.gate(name, since, fresh)
+			for _, open := range it.Open {
+				s.Running = s.Running || open.Gate == name
+			}
+			if i := slices.IndexFunc(out, func(o Standing) bool { return o.Gate == name }); i >= 0 {
+				out[i] = s
+				continue
+			}
+			out = append(out, s)
+		}
+	}
+	add([][]string{v.step.Needs}, it.EnteredBy, false)
+	add(v.step.Gates, it.EnteredBy, false)
+	if r := it.Request; r != nil {
+		add(r.Gates, r.seq, true)
+	}
+	return out
+}
+
 func (b *Book) view(id string) (view, error) {
 	it := b.f.state.Items[id]
 	if it == nil {
@@ -219,7 +256,7 @@ func (b *Book) Reword(id string, c Created, by Actor) error {
 
 func (v view) rehome(c Created) (entry, error) {
 	it := v.it
-	if c.Repository == "" || it.Queue != "" || it.Step != v.flow.Start || it.Last.Step != "" {
+	if c.Repository == "" || it.Queue != "" || v.left() {
 		return entry{}, refuse("%s is for repository %q and cannot be moved to repository %q: only a story still at its first step is given another", it.ID, it.Repository, c.Repository)
 	}
 	set := v.applied.set(v.applied.Current)
