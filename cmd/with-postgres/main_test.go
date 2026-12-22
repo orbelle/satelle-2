@@ -125,7 +125,7 @@ esac
 			t.Errorf("AC3: the message must name %q: %s", want, msg)
 		}
 	}
-	if !strings.Contains(string(calls), "rm -f -v fakecontainer") {
+	if !strings.Contains(string(calls), "rm -f -v satelle-test-postgres-") {
 		t.Errorf("AC3: the container was not removed: %s", calls)
 	}
 }

@@ -128,7 +128,8 @@ func Start(ctx context.Context) (string, func(), error) {
 	}
 	password := hex.EncodeToString(b[:])
 	low := ephemeralStart(portRangeFile)
-	var out []byte
+	var id string
+	var stop func()
 	var err error
 	var port int
 	for attempt := 1; ; attempt++ {
@@ -140,21 +141,17 @@ func Start(ctx context.Context) (string, func(), error) {
 			return "", nil, err
 		}
 		name := "satelle-test-postgres-" + hex.EncodeToString(n[:])
-		out, err = exec.CommandContext(ctx, "docker", "run", "-d", "--rm", "--name", name, "--label", "satelle-test-postgres=1",
+		id, stop, err = Run(name, "--rm", "--label", "satelle-test-postgres=1",
 			"-e", "POSTGRES_PASSWORD="+password, "-p", fmt.Sprintf("127.0.0.1:%d:5432", port), Image,
-			"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off").Output()
+			"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off")
 		if err == nil {
 			break
 		}
-		_ = exec.Command("docker", "rm", "-f", "-v", name).Run()
-		msg := stderr(err)
-		if attempt >= 8 || !portCollision(msg) || ctx.Err() != nil {
-			return "", nil, fmt.Errorf("docker run %s: %v%s", Image, err, msg)
+		if attempt >= 8 || !portCollision(err.Error()) || ctx.Err() != nil {
+			return "", nil, err
 		}
 		time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
 	}
-	id := strings.TrimSpace(string(out))
-	stop := func() { _ = exec.Command("docker", "rm", "-f", "-v", id).Run() }
 	u := fmt.Sprintf("postgres://postgres:%s@127.0.0.1:%d/postgres?sslmode=disable", password, port)
 	deadline := time.Now().Add(90 * time.Second)
 	var readyAt time.Time
@@ -254,14 +251,6 @@ func dockerContext() string {
 // was already taken.
 func portCollision(msg string) bool {
 	return strings.Contains(msg, "address already in use") || strings.Contains(msg, "port is already allocated")
-}
-
-func stderr(err error) string {
-	var x *exec.ExitError
-	if errors.As(err, &x) && len(x.Stderr) != 0 {
-		return ": " + strings.TrimSpace(string(x.Stderr))
-	}
-	return ""
 }
 
 func connect(ctx context.Context, server string) (*pgx.Conn, error) {
