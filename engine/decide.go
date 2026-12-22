@@ -21,6 +21,7 @@ const (
 	KindCheck   Kind = "check"
 	KindTask    Kind = "task"
 	KindOffer   Kind = "offer"
+	KindEarly   Kind = "early"
 	KindMove    Kind = "move"
 	KindSkip    Kind = "skip"
 	KindStay    Kind = "stay"
@@ -494,12 +495,16 @@ func (d decider) queue(name, version string, waiting []*Item) Action {
 	case q.AtOnce != 0 && running >= q.AtOnce:
 		a.Reason = holds + fmt.Sprintf("has %d of %d tasks open", running, q.AtOnce)
 	case len(waiting) < q.Min:
+		if q.Start == "auto" {
+			a.Kind = KindEarly
+		}
 		a.Reason = holds + fmt.Sprintf("starts with %d", q.Min)
 	case q.Start != "auto":
 		a.Kind = KindOffer
 		a.Person = q.Start
 		a.Reason = holds + "waits to be started by " + q.Start
 	case !full && !d.over(q.Wait, waiting[0].Since) && q.Wait != 0:
+		a.Kind = KindEarly
 		a.Reason = holds + fmt.Sprintf("waits up to %s for more", q.Wait)
 	default:
 		a.Kind = KindTask

@@ -121,6 +121,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 |---|---|
 | `queues.NAME.workflow` | The workflow of the task that takes the waiting items on together. |
 | `queues.NAME.start` | Who starts it: `auto`, `orchestrator` or `person`. |
+| `queues.NAME.by` | With `start = "auto"`, the people and roles that may start it with `satelle start` before `min` or `wait` is reached. Without it anybody may. |
 | `queues.NAME.min` | How many items must wait. |
 | `queues.NAME.max` | The most that one task carries. |
 | `queues.NAME.at_once` | How many of its tasks may be open. |

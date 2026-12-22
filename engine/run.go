@@ -288,7 +288,7 @@ func (s *session) round(ctx context.Context) (bool, error) {
 	changed := false
 	for _, a := range due {
 		switch {
-		case a.Kind == KindWait || a.Kind == KindOffer:
+		case a.Kind == KindWait || a.Kind == KindOffer || a.Kind == KindEarly:
 			continue
 		case !s.may():
 			continue
