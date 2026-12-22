@@ -1338,6 +1338,7 @@ package	name	class	reference
 ./host	TestACallerIsKnownByItsMarkEvenOutsideTheProcessTree	unclassified	
 ./host	TestACommandStartsFromWhatIsCommitted	unclassified	
 ./host	TestAConfigurationThatCannotBeReadIsNoMissingRole	unclassified	
+./host	TestAPromptHoldsNoSecret	unclassified	
 ./host	TestAScriptIsReadFromTheCommitOfTheStory	unclassified	
 ./host	TestAStoryHasABranchAndAWorktreeOfItsOwn	unclassified	
 ./host	TestATaskOverTwoRepositoriesCouldNotBeDone	unclassified	
