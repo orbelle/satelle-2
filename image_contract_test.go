@@ -1,4 +1,4 @@
-package integration
+package satelle
 
 import (
 	"io/fs"
@@ -8,24 +8,6 @@ import (
 	"strings"
 	"testing"
 )
-
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return dir
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			t.Fatal("could not locate repo root (go.mod)")
-		}
-		dir = parent
-	}
-}
 
 func executableYAML(s string) string {
 	var out []string

@@ -1,4 +1,4 @@
-package integration
+package satelle
 
 import (
 	"go/ast"
@@ -20,7 +20,7 @@ func TestBrowserFlowTestsRunInTheIntegrationStepAC5(t *testing.T) {
 	t.Parallel()
 	fset := token.NewFileSet()
 	for file, tests := range browserFlowTests {
-		f, err := parser.ParseFile(fset, file, nil, parser.ParseComments)
+		f, err := parser.ParseFile(fset, filepath.Join("integration", file), nil, parser.ParseComments)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -58,7 +58,7 @@ func TestBrowserFlowTestsRunInTheIntegrationStepAC5(t *testing.T) {
 
 func TestNoIntegrationTestSetsOriginByHandAC1(t *testing.T) {
 	t.Parallel()
-	files, err := filepath.Glob("*_test.go")
+	files, err := filepath.Glob(filepath.Join("integration", "*_test.go"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("list the tests: %v", err)
 	}

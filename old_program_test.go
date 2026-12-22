@@ -1,4 +1,4 @@
-package integration
+package satelle
 
 import (
 	"os"
@@ -47,6 +47,7 @@ func unneeded(listed string) (found []string) {
 	for _, root := range slices.Concat(programs, tools, []string{"integration"}) {
 		need(modulePath + root)
 	}
+	need(strings.TrimSuffix(modulePath, "/"))
 	for path := range uses {
 		if !needed[path] {
 			found = append(found, path)
