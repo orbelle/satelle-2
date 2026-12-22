@@ -67,7 +67,7 @@ up = "3m"
 | `agents.NAME.model` | The model it is started with. |
 | `agents.NAME.family` | The family of that model, which `other_family` compares. |
 | `agents.NAME.limit` | How long one session may take. |
-| `agents.NAME.fallback` | The agent that stands in while the account of this one is at a usage or token limit. It has no fallback itself. A gate with `other_family` does not use one of a family that did the work. |
+| `agents.NAME.fallback` | The agent that takes over while the account of this one is at a usage or token limit. It has no fallback itself. A gate with `other_family` does not use one of a family that did the work. |
 | `agents.NAME.again` | How long after a limit for which the program names no time the agent is asked again. Without it, as long as `limit`. |
 | `agents.NAME.check` | How long after its last check `serve` asks the agent a short question again. A session that did its work counts as a check. Without it the agent is asked again 6 hours after a result, and 15 minutes after a failure. Each agent is also asked when `serve` starts. An agent at its limit is not asked before the limit ends. A result counts as current for twice the time to the next question and one `limit`; after that the agent is shown as not checked lately. |
 | `agents.NAME.at_once` | How many of its sessions run at once. Without it there is no limit but the machine's. |

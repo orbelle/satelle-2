@@ -26,13 +26,13 @@
 {{if .Hosts}}<table class="grid-table stack">
 <thead><tr><th scope="col">Machine</th><th scope="col">Role</th><th scope="col">Signed in by</th><th scope="col">Version</th><th scope="col">Last seen</th><th scope="col">Load</th><th scope="col">Works on</th></tr></thead>
 <tbody>
-{{range .Hosts}}<tr><td>{{.Name}}</td><td data-label="Role">{{.Role}}{{if .HandedBack}}, handed the role back{{end}}</td><td data-label="Signed in by">{{with .Principal}}{{.}} {{end}}({{.Signed}})</td><td data-label="Version">{{with .Program}}{{.Program}}{{if .Differs}} <span class="tone-held">differs from the prime</span>{{end}}{{with .Unread}} <small>{{.}}</small>{{end}}{{with .Stays}} <small>{{.}}</small>{{end}}{{end}}</td><td data-label="Last seen">{{template "time" .Seen}}</td><td data-label="Load">{{with .Load}}{{.Takes}} <small>{{.Measured}}</small>{{else}}not reported{{end}}</td><td data-label="Works on">{{range $i, $run := .Runs}}{{if $i}}, {{end}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a> <small>{{.Step}}</small>{{else}}nothing{{end}}</td></tr>
+{{range .Hosts}}<tr><td>{{.Called}}</td><td data-label="Role">{{.Role}}{{if .HandedBack}}, handed the role back{{end}}</td><td data-label="Signed in by">{{with .Principal}}{{.}} {{end}}({{.Signed}})</td><td data-label="Version">{{with .Program}}{{.Program}}{{if .Differs}} <span class="tone-held">differs from the prime</span>{{end}}{{with .Unread}} <small>{{.}}</small>{{end}}{{with .Stays}} <small>{{.}}</small>{{end}}{{end}}</td><td data-label="Last seen">{{template "time" .Seen}}</td><td data-label="Load">{{with .Load}}{{.Takes}} <small>{{.Measured}}</small>{{else}}not reported{{end}}</td><td data-label="Works on">{{range $i, $run := .Runs}}{{if $i}}, {{end}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a> <small>{{.Step}}</small>{{else}}nothing{{end}}</td></tr>
 {{end}}</tbody></table>{{else}}<p class="empty">No machine has been seen yet.</p>{{end}}</section>
 <section class="panel"><h2>Agents</h2>
 {{if .Agents}}<table class="grid-table stack">
-<thead><tr><th scope="col">Agent</th><th scope="col">Program and model</th><th scope="col">Stands in</th><th scope="col">State on each machine</th></tr></thead>
+<thead><tr><th scope="col">Agent</th><th scope="col">Program and model</th><th scope="col">Fallback</th><th scope="col">State on each machine</th></tr></thead>
 <tbody>
-{{range .Agents}}<tr><td>{{.Name}}</td><td data-label="Program and model">{{.Program}}, {{.Model}}</td><td data-label="Stands in">{{or .Fallback "nothing"}}</td><td data-label="State on each machine"><ul class="plain">{{range .On}}<li>{{.Machine}}: {{.State}}{{if not .Until.IsZero}} until {{template "time" .Until}}{{end}}{{if .Checked.IsZero}}, never checked{{else}}, checked {{template "time" .Checked}}{{end}}{{with .Reason}}<br><small>{{.}}</small>{{end}}</li>{{end}}</ul></td></tr>
+{{range .Agents}}<tr><td>{{.Name}}</td><td data-label="Program and model">{{.Program}}, {{.Model}}</td><td data-label="Fallback">{{or .Fallback "none"}}</td><td data-label="State on each machine"><ul class="plain">{{range .On}}<li>{{.Machine}}: {{.State}}{{if not .Until.IsZero}} until {{template "time" .Until}}{{end}}{{if .Checked.IsZero}}, never checked{{else}}, checked {{template "time" .Checked}}{{end}}{{with .Reason}}<br><small>{{.}}</small>{{end}}</li>{{end}}</ul></td></tr>
 {{end}}</tbody></table>{{else}}<p class="empty">No agent is known yet.</p>{{end}}</section>
 <section class="panel"><h2>Load</h2>
 {{with .Status.Intake}}<p class="meta">{{.}}</p>{{end}}
@@ -148,7 +148,7 @@
 {{$page := .}}{{$content := .Content}}{{with .Content}}<h1>{{or .Item.Title .Item.ID}}</h1>
 <ol class="steps" aria-label="{{.Item.Workflow}}">{{$at := .Item.Step}}{{range .Steps}}<li{{if eq . $at}} aria-current="step"{{end}}>{{.}}</li>{{end}}</ol>
 {{range .Person}}<section class="panel"><h2>Needs a person</h2>{{template "ask" .}}{{template "forms" ($page.Answers .)}}</section>
-{{end}}{{template "sent" ($page.Sent .Item.ID)}}{{if .Now}}<section class="panel"><h2>Now</h2><ul class="plain">{{range .Now}}<li>{{.What}}{{with .Worker}} <small>on {{.}}</small>{{end}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</li>{{end}}</ul></section>
+{{end}}{{template "sent" ($page.Sent .Item.ID)}}{{if .Now}}<section class="panel"><h2>Now</h2><ul class="plain">{{range .Now}}<li>{{.What}}{{with .Worker}} <small>on {{$page.On .}}</small>{{end}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</li>{{end}}</ul></section>
 {{end}}{{with $page.Moves .Item.ID}}<section class="panel"><h2>You may move it</h2>
 {{template "forms" .}}</section>
 {{end}}<section class="panel"><h2>About</h2><dl class="fields">
@@ -177,7 +177,7 @@
 <thead><tr><th scope="col">Event</th><th scope="col">When</th><th scope="col">By</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Reason</th></tr></thead>
 <tbody>
 {{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="?page={{$content.Number}}#e{{.Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="?event={{.Sequence}}#e{{.Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{.Station}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}</td></tr>
-{{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Host</dt><dd>{{.}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
+{{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Machine</dt><dd>{{.}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
 {{end}}{{end}}</tbody></table>
 {{template "cut" .}}</section>{{end}}
 {{template "bottom" .}}{{end}}

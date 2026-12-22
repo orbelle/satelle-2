@@ -134,7 +134,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		var full bool
 		switch {
 		case !prime:
-			room = "is due, and no host is prime now"
+			room = "is due, and no machine is prime now"
 		case f.role.many():
 			room = cmp.Or(said.Waits[a.Item], a.Reason)
 			full = a.Works() && slices.Contains(said.Places, a.Item)

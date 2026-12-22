@@ -65,6 +65,10 @@ func (r *role) name(id int64) string {
 	return cloud.Host{ID: id}.Worker()
 }
 
+func (r *role) called(id int64) string {
+	return cloud.Called(cloud.Host{ID: id}.Worker(), r.known())
+}
+
 func (r *role) set(stands, others bool, term uint64, until time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -205,7 +209,7 @@ func (s *shift) take(ctx context.Context) error {
 			s.begin(ctx)
 			err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false))
 		}
-		return fmt.Errorf("the hub does not say which host is prime: %w", err)
+		return fmt.Errorf("the hub does not say which machine is prime: %w", err)
 	}
 	left := time.Duration(n.Milliseconds) * time.Millisecond
 	s.next = asked.Add(min(left/4, again))
@@ -214,7 +218,7 @@ func (s *shift) take(ctx context.Context) error {
 		s.next = asked.Add(brisk)
 	}
 	if n.Prime && !n.Yield && b.Term == n.Term {
-		f.share.told(b, n.Leases, f.role.name)
+		f.share.told(b, n.Leases, f.role.called)
 	}
 	until := asked.Add(left)
 	others := len(n.Hosts) > 1
@@ -230,7 +234,7 @@ func (s *shift) take(ctx context.Context) error {
 	}
 	switch {
 	case n.Yield:
-		s.tell(fmt.Sprintf("this host was prime under number %d, and it hands over to a host that comes first", n.Term))
+		s.tell(fmt.Sprintf("this machine was prime under number %d, and it hands over to a machine that comes first", n.Term))
 		if s.halt() {
 			if err := f.lapse(); err != nil {
 				return err
@@ -263,17 +267,17 @@ func (s *shift) take(ctx context.Context) error {
 			return errors.Join(err, left)
 		}
 		f.role.set(false, others, n.Term, until)
-		s.tell(fmt.Sprintf("this host is prime under number %d", n.Term))
+		s.tell(fmt.Sprintf("this machine is prime under number %d", n.Term))
 		s.begin(ctx)
 		f.take(s.ctx, n.Leases)
 		return errors.Join(f.obey(ctx, n.Acts), f.record(n.Hosts), f.noteAgents(ctx, n.Hosts, true))
 	}
 	s.halt()
-	who := "no host is prime now"
+	who := "no machine is prime now"
 	if i := slices.IndexFunc(n.Hosts, func(h cloud.Host) bool { return h.Prime }); i >= 0 {
-		who = fmt.Sprintf("%s is prime under number %d", n.Hosts[i].Name(), n.Term)
+		who = fmt.Sprintf("%s is prime under number %d", n.Hosts[i].Called(n.Hosts), n.Term)
 	}
-	s.tell(who + ", and this host stands by for work")
+	s.tell(who + ", and this machine stands by for work")
 	err = f.follow(ctx, at, j, n.Head, false, s.halt)
 	f.take(s.ctx, n.Leases)
 	return errors.Join(lacks, err)
@@ -315,7 +319,7 @@ func (f *Factory) leave(tell func(string)) {
 		_, _, err = f.beat(ctx, j, f.leaving())
 	}
 	if err != nil {
-		tell("the hub is not told that this host leaves: " + err.Error())
+		tell("the hub is not told that this machine leaves: " + err.Error())
 	}
 }
 
@@ -341,7 +345,7 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 		return err
 	}
 	if len(mine) == 0 {
-		return errors.New("this host has joined and its ledger is gone")
+		return errors.New("this machine has joined and its ledger is gone")
 	}
 	theirs, err := fetched(ctx, s, j.Name, from, mine[0].Prev)
 	if err != nil {
@@ -388,7 +392,7 @@ func (f *Factory) reach(ctx context.Context) error {
 	if f.tree().commit(ctx, source) != "" {
 		return nil
 	}
-	return errors.Join(fmt.Errorf("the applied commit %s is not in %s, and this host cannot work until it is: git fetch REMOTE %s", source, f.Root, source), err)
+	return errors.Join(fmt.Errorf("the applied commit %s is not in %s, and this machine cannot work until it is: git fetch REMOTE %s", source, f.Root, source), err)
 }
 
 func (f *Factory) setAside(events []ledger.Event) error {
@@ -481,7 +485,7 @@ func (f *Factory) record(hosts []cloud.Host) error {
 			if known {
 				continue
 			}
-			why := fmt.Sprintf("%d events of %s never reached the hub before another host was prime, and they are kept there in %s", a.Events, h.Name(), a.File)
+			why := fmt.Sprintf("%d events of %s never reached the hub before another machine was prime, and they are kept there in %s", a.Events, h.Called(hosts), a.File)
 			if err := f.Book.Note(OpAside, "", setAside{h.Name(), a.File, a.Events, why}, satelle); err != nil {
 				return err
 			}
@@ -511,17 +515,17 @@ func (f *Factory) MayChange(ctx context.Context, act string) error {
 	case err != nil && !j.others():
 		return nil
 	case err != nil:
-		who := "no host was"
+		who := "no machine was"
 		if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.Prime }); i >= 0 {
-			who = j.Hosts[i].Name() + " was"
+			who = j.Hosts[i].Called(j.Hosts) + " was"
 		}
 		return fmt.Errorf("%s is refused here: only the prime changes the factory, %s prime when the hub last answered, and now: %w", act, who, err)
 	case prime >= 0 && !hosts[prime].This:
-		return fmt.Errorf("%s is refused here: %s is prime for this factory, so run it there", act, hosts[prime].Name())
+		return fmt.Errorf("%s is refused here: %s is prime for this factory, so run it there", act, hosts[prime].Called(hosts))
 	case prime >= 0 && j.others():
-		return fmt.Errorf("%s is refused here: this host is prime and its serve has not taken the factory over yet, so run it again when satelle status says that serve runs", act)
+		return fmt.Errorf("%s is refused here: this machine is prime and its serve has not taken the factory over yet, so run it again when satelle status says that serve runs", act)
 	case prime < 0 && slices.ContainsFunc(hosts, func(h cloud.Host) bool { return !h.This }):
-		return fmt.Errorf("%s is refused here: only the prime changes the factory, and no host is prime now: run satelle serve", act)
+		return fmt.Errorf("%s is refused here: only the prime changes the factory, and no machine is prime now: run satelle serve", act)
 	}
 	return nil
 }

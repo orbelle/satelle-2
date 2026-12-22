@@ -2,7 +2,9 @@
 
 Satelle is an AI software factory. Stories go in; reviewed, released changes come out.
 
-Satelle runs factories. A factory is one repository that owns the substrate, and the child repositories its agents work in. The substrate is held once, in the factory, and never copied to a child. Agents are free to think and deliver; Satelle runs the workflow around them. Work is pooled across hosts, so an orchestrator directs and any number of workers, local or remote, pull. A factory can also run whole on one machine.
+Satelle runs factories. A factory is one repository that owns the substrate, and the child repositories its agents work in. The substrate is held once, in the factory, and never copied to a child. Agents are free to think and deliver; Satelle runs the workflow around them. Work is pooled across machines, so an orchestrator directs and any number of workers, local or remote, pull. A factory can also run whole on one machine.
+
+A machine is a computer that works for a factory. A fallback is the agent that takes over from another one while that one is at its limit.
 
 Satelle is the kernel. The ledger is the record. Satelle runs the workflows, tasks, gates and steps it is given; it contains none of its own.
 
@@ -37,21 +39,21 @@ This document is the only statement of how Satelle behaves. Where the code, help
 - Installing Satelle for an agent program sets that program's own permissions from the applied workflows, so it does not stop to ask about a step they name. This holds for every session in the factory's repositories, whoever starts it, and changes when the applied workflows change. What the factory denies stays denied.
 - Work never waits at an agent program's own prompt. Satelle itself runs a step's commands and starts its agents and remotes; an agent is not asked to. If an agent program still refuses something the step needs, the session ends and the refusal is recorded with its reason. The item goes where its workflow sends it; if the workflow does not say, it stays at its step and is shown in Needs You with the reason. Other work carries on.
 
-## Host
+## Machine
 
     satelle (one binary) -- satelle update --> latest release
-    satelle login            a person signs the host in
-    satelle login --device   the host signs in as a device
-    satelle login --key      an agent signs the host in for a person, with a key pair and nobody there
-    satelle join FACTORY     the hub records the host in the factory
+    satelle login            a person signs the machine in
+    satelle login --device   the machine signs in as a device
+    satelle login --key      an agent signs the machine in for a person, with a key pair and nobody there
+    satelle join FACTORY     the hub records the machine in the factory
 
-- A host has one binary, one service and one sign-in for each hub.
-- A new sign-in replaces the last one. Every command on the host uses it.
-- One service serves every factory the host has joined, each from one checkout.
-- A host is set up by install, login and join. Nothing after that needs a person at the host.
+- A machine has one binary, one service and one sign-in for each hub.
+- A new sign-in replaces the last one. Every command on the machine uses it.
+- One service serves every factory the machine has joined, each from one checkout.
+- A machine is set up by install, login and join. Nothing after that needs a person at the machine.
 - satelle doctor checks the whole install: binary, service, sign-in, hub, ledger, substrate, hooks, repositories, and each agent the factory names. It changes nothing, and gives the command that fixes each fault.
-- A factory may have its hosts follow the prime: each then installs the release that the prime runs by itself, and never an older one.
-- An update keeps the host's sign-in, factories and roles, and does not need the hub to answer.
+- A factory may have its machines follow the prime: each then installs the release that the prime runs by itself, and never an older one.
+- An update keeps the machine's sign-in, factories and roles, and does not need the hub to answer.
 
 ## One machine
 
@@ -64,14 +66,14 @@ This document is the only statement of how Satelle behaves. Where the code, help
 
 These apply once a factory has a hub.
 
-- Every joined host is a worker.
-- A host that a person is signed in on is an orchestrator by default. Nobody has to ask for the role, and it can be handed back.
+- Every joined machine is a worker.
+- A machine that a person is signed in on is an orchestrator by default. Nobody has to ask for the role, and it can be handed back.
 - Several orchestrators may be on deck. The hub names one of them prime.
-- When every host is a worker, the hub names one of them prime, and that one orchestrates. It yields when a person's host joins.
-- An orchestrator that is alone starts a worker on its own host, so that work is done.
+- When every machine is a worker, the hub names one of them prime, and that one orchestrates. It yields when a person's machine joins.
+- An orchestrator that is alone starts a worker on its own machine, so that work is done.
 - When the prime leaves or stops, the hub names another within one lease period. There are never two.
 - A remote is a worker started on demand. It signs in as a device, joins, works and leaves like any other.
-- An agent session on an orchestrator's host acts in that role, and has its own credential for it. It never acts as the person or as the host.
+- An agent session on an orchestrator's machine acts in that role, and has its own credential for it. It never acts as the person or as the machine.
 - An act only a person may take is confirmed by that person in the browser.
 - Each of these is proven by a test that needs nobody. A made-up person signs in through a stand-in for the sign-in service, by the same path as a real one. The program has no way in that is only for tests.
 
@@ -175,7 +177,7 @@ The two workflows below are the ones this factory runs. They are an example, not
 - A release swaps the server first, then the hub, then web. When it starts, the server checks the database, brings its schema up to date and makes the hub's login, and only then listens. Nothing is done to the database by hand. A service of the release before keeps working on the newer schema.
 - The owner that the server's settings name is always super admin, whatever the database holds.
 - An agent can find the cause of a fault from what a service reports, without trial and error and without a shell on its machine. All three services report through one shared component.
-- The report covers the service (requests, time and CPU for each route and background task, errors, database and storage), and its host (CPU, throttling, memory, disk, restarts, recent logs). It names what is using the most.
+- The report covers the service (requests, time and CPU for each route and background task, errors, database and storage), and its machine (CPU, throttling, memory, disk, restarts, recent logs). It names what is using the most.
 - The public health address says only whether the service is up and its version. The full report needs a sign-in, reads only, and holds no secret.
 - Tests, builds and releases are Satelle workflows and tasks, run on the factory's own machines. satelle-2 owns its images and their rollout: a rollout swaps the image and nothing else.
 - satelle-2-infra owns the apps, their settings, secrets and tokens, and an app's first deploy.

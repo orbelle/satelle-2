@@ -80,7 +80,7 @@ satelle service remove      # takes the service away, and leaves the factories
 
 ## Install a release
 
-A host joins a factory without a source checkout or a Go toolchain. On Linux
+A machine joins a factory without a source checkout or a Go toolchain. On Linux
 or macOS (amd64 or arm64) with curl or wget:
 
 ```bash
@@ -215,11 +215,11 @@ token or a machine is skipped, and `live.sh` then fails. A run that failed can b
 
 ## Where the full suite runs
 
-GitHub runs no tests. Tests run in the factory's stations, on its hosts:
+GitHub runs no tests. Tests run in the factory's stations, on its machines:
 story stations run the fast checks of the changed packages, and the release
 train's `integration-tests` station runs the integration gate on the merged
 candidate before it lands. `make check` runs the full suite (`go vet ./...`
-and `go test -count=1 ./...` with Postgres) on a host, once and without the
+and `go test -count=1 ./...` with Postgres) on a machine, once and without the
 race detector.
 No test run uses the race detector.
 
@@ -230,7 +230,7 @@ the root of the module, which the unit gate runs for every story.
 
 A test whose pass depends on wall time, CPU time or allocation bytes
 carries the build tag `perf`, so `go test ./...` without tags (the story
-gates, `make check`) never runs it, and a busy host
+gates, `make check`) never runs it, and a busy machine
 cannot fail a story on a millisecond.
 `TestAC1NoTestBuiltWithoutThePerfTagMeasuresWallTimeCPUTimeOrAllocation`
 (`perf_tag_test.go`) fails on any test built without the tag
@@ -276,8 +276,8 @@ go test -tags perf -count=1 -v ./engine
 (`go run ./cmd/with-postgres go test -count=1 -timeout 15m ./...`).
 The train may use `make check` as is.
 
-On a 16-thread host the suite takes 65 seconds. The 15 minute timeout
-leaves room for a busy host. The integration package is the longest: its tests
+On a 16-thread machine the suite takes 65 seconds. The 15 minute timeout
+leaves room for a busy machine. The integration package is the longest: its tests
 run in parallel (`t.Parallel()`), each with temporary directories and ports
 of its own. A test that must change the process environment
 (`t.Setenv`) or that measures a wall-clock budget runs before them, on its

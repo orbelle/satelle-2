@@ -148,7 +148,7 @@ func (f *Factory) followPrime(ctx context.Context, path string, tell func(string
 		return
 	}
 	if stays != "" {
-		tell("this host does not follow the prime: " + stays)
+		tell("this machine does not follow the prime: " + stays)
 	}
 	f.program.mu.Lock()
 	defer f.program.mu.Unlock()

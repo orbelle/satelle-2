@@ -45,9 +45,9 @@ const usage = `satelle COMMAND
   key ls [URL]                      list your keys
   key revoke NAME [URL]             revoke a key, and end the sign-ins that were made with it
   join [URL]                        register this factory at the server, which then keeps its ledger
-  hand-back                         be prime only when no other host can be, until join is run again
-  serve                             do the work, until it is stopped; of the hosts of one factory
-                                    the prime hands the work out, and every host does some
+  hand-back                         be prime only when no other machine can be, until join is run again
+  serve                             do the work, until it is stopped; of the machines of one factory
+                                    the prime hands the work out, and every machine does some
   service install                   make satelle a service of your user, which works for every factory given to it,
                                     also when the machine has started again; run again, it mends what is not right
   service remove                    take the service away, and leave the factories as they are

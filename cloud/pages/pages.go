@@ -91,6 +91,7 @@ type page struct {
 
 type machine struct {
 	cloud.Host
+	Called  string
 	Role    string
 	Program cloud.Compared
 	Runs    []line
@@ -108,7 +109,7 @@ type on struct {
 
 func machines(hosts []cloud.Host, runs []line) (all []machine) {
 	for _, h := range hosts {
-		m := machine{Host: h, Role: "stands by", Program: h.Compared(hosts)}
+		m := machine{Host: h, Called: h.Called(hosts), Role: "stands by", Program: h.Compared(hosts)}
 		switch {
 		case h.Gone:
 			m.Role = "gone"
@@ -137,7 +138,7 @@ func agents(hosts []cloud.Host, now time.Time) (all []agent) {
 	for _, a := range from.Agents {
 		shown := agent{Agent: a}
 		for _, h := range hosts {
-			shown.On = append(shown.On, on{h.Name(), state(h, a, now)})
+			shown.On = append(shown.On, on{h.Called(hosts), state(h, a, now)})
 		}
 		all = append(all, shown)
 	}
@@ -174,10 +175,10 @@ func (p page) Title(id string) string {
 func (p page) On(worker string) string {
 	for _, h := range p.Hosts {
 		if h.Worker() == worker {
-			return h.Name()
+			return h.Called
 		}
 	}
-	return worker
+	return cloud.Called(worker, nil)
 }
 
 func (page) Markdown(text string) template.HTML { return markdown(text) }
@@ -344,7 +345,7 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 	}
 	l := h.layout(r, "")
 	var hosts []cloud.Host
-	if template == "overview" || template == "stories" {
+	if template == "overview" || template == "stories" || template == "story" {
 		if hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
 			return nil, "", false, err
 		}
@@ -425,7 +426,7 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 func keyOf(l assets.Layout, r *http.Request, hosts []cloud.Host) ([32]byte, error) {
 	names := make([]string, len(hosts))
 	for i, h := range hosts {
-		names[i] = h.Name()
+		names[i] = h.Called(hosts)
 	}
 	data, err := json.Marshal([]any{l, r.URL.Path, r.URL.RawQuery, names})
 	return sha256.Sum256(data), err

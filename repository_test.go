@@ -45,6 +45,9 @@ var repositoryChecks = []string{
 	"TestSatelleSiteImageContract",
 	"TestReleaseAC5TheSiteIsStampedWithTheReleaseVersionAndNeedsNoSiteTag",
 	"TestAC3NoMarkdownLinkPointsAtAMissingFile",
+	"TestAC3SpecNamesMachineAndFallbackOnce",
+	"TestAC5NoTextForPeopleUsesAnOldWord",
+	"TestAC5TheCheckFindsAnOldWordAndSparesWhatProgramsRead",
 	"TestAC1MakeCheckRunsNoRaceDetectorAndFinishesWithinFifteenMinutes",
 }
 

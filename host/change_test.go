@@ -167,7 +167,7 @@ func TestAC5AHostThatStandsByBeginsNothingWhenTheChangeIsTakenBack(t *testing.T)
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()
 	a.serve()
-	a.says("this host is prime under number")
+	a.says("this machine is prime under number")
 	r := b.replaceable(1)
 	b.role.set(true, true, 0, time.Time{})
 	stands := func() {
@@ -297,7 +297,7 @@ func TestAC2AHostThatStandsByEndsTheWorkItWasGivenBeforeItChangesItsProgram(t *t
 	replace()
 	b.until("serve waits", func() bool { now, err := b.Status(t.Context()); return err == nil && now.Change != nil })
 	a.raise("sto_3")
-	a.lists("sto_3", func(s Status) []Line { return s.Places }, "(host 1): this machine works on 1 of 1 items", "(host 2): it starts nothing new until it has changed its program")
+	a.lists("sto_3", func(s Status) []Line { return s.Places }, "(machine 1): this machine works on 1 of 1 items", "(machine 2): it starts nothing new until it has changed its program")
 	select {
 	case err := <-over:
 		t.Fatalf("serve did not wait for the work it was given: %v\n%s", err, b.said.String())
@@ -444,10 +444,10 @@ func TestAC5APrimeThatLosesItsRoleAfterTheHandOverGoesOn(t *testing.T) {
 	a.handsOver()
 	a.hears = nil
 	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
-	b.says("this host is prime under number")
+	b.says("this machine is prime under number")
 	a.cut.Store(false)
 	a.serveNext(takes)
-	a.says("(host 2) is prime under number")
+	a.says("(machine 2) is prime under number")
 	if leaves.Load() || dead(pid) {
 		t.Errorf("the hub was told that the host leaves: %v, and the agent has ended: %v", leaves.Load(), dead(pid))
 	}
@@ -503,7 +503,7 @@ func TestAC1ACheckThatRunsHereStaysHereWhenWhatIsKnownHasRunOut(t *testing.T) {
 	must(t, os.Remove(filepath.Join(filepath.Dir(a.Root), "one")))
 	gives := a.overhears(`"turn":1`)
 	a.serveNext(takes)
-	a.until("the new program is prime", func() bool { return strings.Count(a.said.String(), "this host is prime under number") == 2 })
+	a.until("the new program is prime", func() bool { return strings.Count(a.said.String(), "this machine is prime under number") == 2 })
 	a.until("it knows that the secret is gone", func() bool { return a.able.offer(nil).Lacks[secretOf("ONE")] != "" })
 	fl.checksOnce(a)
 	if gives.Load() {
@@ -526,7 +526,7 @@ func TestAC5ACheckOnAnotherHostIsAnsweredOnceWhenThePrimeChanges(t *testing.T) {
 		t.Errorf("%+v was handed over, and %+v is expected", r.Work, r.Expected)
 	}
 	a.serveNext(takes)
-	a.until("the new program is prime", func() bool { return strings.Count(a.said.String(), "this host is prime under number") == 2 })
+	a.until("the new program is prime", func() bool { return strings.Count(a.said.String(), "this machine is prime under number") == 2 })
 	a.until("it waits for the answer", func() bool { a.share.mu.Lock(); defer a.share.mu.Unlock(); return len(a.share.errands) == 1 })
 	if now := leasesOf(t, s, "turn = 1"); !slices.Equal(now, before) || len(now) != 1 {
 		t.Errorf("the lease was %v and is %v", before, now)

@@ -227,20 +227,20 @@ func TestAC4TheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves(t *testing.
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()
 	a.serve()
-	a.says("this host is prime under number")
+	a.says("this machine is prime under number")
 	b.serve()
-	b.says("(host 1) is prime under number")
+	b.says("(machine 1) is prime under number")
 	a.raise("sto_1")
 	a.until("the prime does the work", func() bool { return a.ended("sto_1") })
 	b.until("the other host has the ledger", func() bool { return b.ended("sto_1") })
-	holds(t, b.MayChange(t.Context(), "story new"), "(host 1) is prime for this factory")
+	holds(t, b.MayChange(t.Context(), "story new"), "(machine 1) is prime for this factory")
 	must(t, a.MayChange(t.Context(), "story new"))
 	now, err := b.Status(t.Context())
 	if err != nil || !slices.ContainsFunc(now.Joined.Hosts, func(h cloud.Host) bool { return h.Prime && !h.This && h.Signed == cloud.ByPerson }) || len(now.Joined.Hosts) != 2 {
 		t.Errorf("AC6: %+v %v", now.Joined, err)
 	}
 	a.stop()
-	b.says("this host is prime under number")
+	b.says("this machine is prime under number")
 	now, err = b.Status(t.Context())
 	must(t, err)
 	seen := map[bool]time.Time{}
@@ -255,12 +255,12 @@ func TestAC4TheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves(t *testing.
 	if n := strings.Count(strings.Join(operations(b.events0(), "sto_1"), " "), engine.OpStarted); n != 1 {
 		t.Errorf("AC4: a finished step was done %d times", n)
 	}
-	holds(t, a.MayChange(t.Context(), "apply"), "(host 2) is prime for this factory")
+	holds(t, a.MayChange(t.Context(), "apply"), "(machine 2) is prime for this factory")
 	must(t, b.HandBack(t.Context()))
 	a.serve()
-	b.says("it hands over to a host that comes first")
+	b.says("it hands over to a machine that comes first")
 	holds(t, b.MayChange(t.Context(), "story new"), "story new is refused here")
-	a.until("the other host is prime again", func() bool { return strings.Count(a.said.String(), "this host is prime under number") == 2 })
+	a.until("the other host is prime again", func() bool { return strings.Count(a.said.String(), "this machine is prime under number") == 2 })
 }
 
 func operations(events []ledger.Event, id string) (found []string) {
@@ -277,9 +277,9 @@ func TestAC5APrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWo
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()
 	a.serve()
-	a.says("this host is prime under number")
+	a.says("this machine is prime under number")
 	b.serve()
-	b.says("and this host stands by")
+	b.says("and this machine stands by")
 	a.until("everything is sent", func() bool { j, _ := a.Joined(); return j.Unsent == 0 })
 	a.cut.Store(true)
 	a.raise("sto_1")
@@ -292,11 +292,11 @@ func TestAC5APrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWo
 	}
 	lost := a.events0()[len(b.events0()):]
 	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
-	b.says("this host is prime under number")
+	b.says("this machine is prime under number")
 	b.raise("sto_3")
 	b.until("the next prime works", func() bool { return b.ended("sto_3") })
 	a.cut.Store(false)
-	a.says("(host 2) is prime under number")
+	a.says("(machine 2) is prime under number")
 	var said []setAside
 	b.until("the ledger names what was set aside", func() bool {
 		said = nil
@@ -354,13 +354,13 @@ func TestAC5AC7AHostThatJoinedUnderTheReleaseBeforeAndIsTheOnlyOneGoesOnWithAndW
 	}
 	keep("http://127.0.0.1:1")
 	m.serve()
-	m.says("the hub does not say which host is prime")
+	m.says("the hub does not say which machine is prime")
 	m.raise("sto_1")
 	must(t, m.MayChange(t.Context(), "story new"))
 	m.until("it works without the hub", func() bool { return m.ended("sto_1") })
 	keep(s.hub)
 	m.until("the ledger is sent", func() bool { j, err := m.Joined(); return err == nil && j.Unsent == 0 })
-	m.says("this host is prime under number")
+	m.says("this machine is prime under number")
 	m.raise("sto_2")
 	m.until("it goes on", func() bool { return m.ended("sto_2") })
 }
@@ -380,13 +380,13 @@ func TestWorkWhoseCommitsAreOnAnotherHostWaitsUntilTheyAreFetched(t *testing.T) 
 	must(t, c.store.Append(events))
 	must(t, c.Book.Follow())
 	_, err = c.Revision(t.Context(), "sto_1")
-	holds(t, err, "which this host does not hold")
+	holds(t, err, "which this machine does not hold")
 	due, err := c.Book.Due()
 	must(t, err)
 	for _, others := range []int{0, 1} {
 		c.count("sto_2", others)
 		c.count("sto_3", others)
-		if why, full := c.room(t.Context(), due[0]); full || !strings.Contains(why, "fetch it from the host") {
+		if why, full := c.room(t.Context(), due[0]); full || !strings.Contains(why, "fetch it from the machine") {
 			t.Errorf("the work does not wait for its commits: %q, %t", why, full)
 		}
 		c.count("sto_2", -others)
@@ -409,20 +409,20 @@ func TestAC4AHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt(t *testing.T) {
 	git(t, a.Root, "commit", "--quiet", "--all", "-m", "Again")
 	a.apply()
 	a.serve()
-	a.says("this host is prime under number")
+	a.says("this machine is prime under number")
 	b.serve()
-	b.says("(host 1) is prime under number")
+	b.says("(machine 1) is prime under number")
 	b.until("the other host has the ledger", func() bool { return slices.Equal(a.events0(), b.events0()) })
 	a.stop()
-	b.says("no host is prime now")
-	b.says("this host cannot work until it is")
+	b.says("no machine is prime now")
+	b.says("this machine cannot work until it is")
 	time.Sleep(2 * again)
-	if strings.Contains(b.said.String(), "this host is prime under number") {
+	if strings.Contains(b.said.String(), "this machine is prime under number") {
 		t.Fatalf("AC4: a host that cannot work is prime:\n%s", b.said.String())
 	}
-	holds(t, b.MayChange(t.Context(), "story new"), "no host is prime now")
+	holds(t, b.MayChange(t.Context(), "story new"), "no machine is prime now")
 	git(t, b.Root, "remote", "add", "origin", url)
-	b.says("this host is prime under number")
+	b.says("this machine is prime under number")
 	b.raise("sto_1")
 	b.until("it works once it has the commit", func() bool { return b.ended("sto_1") })
 
@@ -435,7 +435,7 @@ func TestAC2AHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleB
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()
 	a.serve()
-	a.says("this host is prime under number")
+	a.says("this machine is prime under number")
 	git(t, b.Root, "remote", "remove", "origin")
 	write(t, filepath.Join(a.Root, folder, "scripts", "small"), "#!/bin/sh\necho it is still so\n")
 	git(t, a.Root, "commit", "--quiet", "--all", "-m", "Again")
@@ -452,7 +452,7 @@ func TestAC2AHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleB
 	}
 	b.asked.Store(&asked)
 	b.serve()
-	b.says("this host cannot work until it is")
+	b.says("this machine cannot work until it is")
 	hosts, err := a.askHosts(t.Context(), a.server, "trial")
 	must(t, err)
 	if slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Prime }) {
@@ -468,7 +468,7 @@ func TestAC1WhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime(t *testing.
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()
 	a.serve()
-	a.says("this host is prime under number")
+	a.says("this machine is prime under number")
 	a.raise("sto_1")
 	a.until("it is done and sent", func() bool { j, err := a.Joined(); return err == nil && a.ended("sto_1") && j.Unsent == 0 })
 	a.stop()
@@ -560,12 +560,12 @@ func TestAC2AnotherPrimeRecordsAnUnchangedAgentNoSecondTime(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pairOf(withAgents(t))
 	a.serve()
-	a.says("this host is prime under number")
+	a.says("this machine is prime under number")
 	b.serve()
 	a.counts(1, 4)
 	a.counts(2, 4)
 	a.stop()
-	b.says("this host is prime under number")
+	b.says("this machine is prime under number")
 	b.raise("sto_1")
 	b.until("the next prime works", func() bool { return b.ended("sto_1") })
 	time.Sleep(2 * every)
@@ -597,7 +597,7 @@ func TestAC6ThePrimeRecordsAMachineThatIsGoneOnce(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pairOf(withAgents(t))
 	a.serve()
-	a.says("this host is prime under number")
+	a.says("this machine is prime under number")
 	b.serve()
 	a.counts(1, 4)
 	a.counts(2, 4)

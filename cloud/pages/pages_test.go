@@ -653,7 +653,7 @@ func TestAC7TheOverviewShowsWhatEachHostDoes(t *testing.T) {
 	for _, want := range []string{
 		`<td data-label="Works on"><a href="/f/fac_1/stories/sto_1">One</a> <small>` + a.Step + `</small></td>`,
 		`<td data-label="Works on"><a href="/f/fac_1/stories/sto_2">sto_2</a> <small>` + a.Step + `</small></td>`,
-		`<td data-label="Works on">nothing</td>`, `<small>on attic (host 7)</small>`,
+		`<td data-label="Works on">nothing</td>`, `<small>on attic</small>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("AC7: the page does not show %s:\n%s", want, body)
@@ -672,12 +672,29 @@ func TestAC3TheHomePageListsTheMachines(t *testing.T) {
 		{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Principal: "ann", Serves: true, Seen: beaten.Add(time.Hour), Version: "v2.3.9"},
 		{ID: 9, Machine: "shed", Signed: cloud.ByDevice, Principal: "ann", HandedBack: true, Seen: beaten}}
 	w.says("Machines",
-		"nuc (host 4) orchestrates and works ann (person) satelle v2.4.0 2026-12-22 01:02 UTC not reported nothing",
-		"attic (host 7) works ann (device) satelle v2.3.9 differs from the prime 2026-12-22 02:02 UTC not reported Sonnet of dust "+run.Step,
-		"shed (host 9) stands by, handed the role back ann (device) does not say which satelle it runs 2026-12-22 01:02 UTC not reported nothing")
+		"nuc orchestrates and works ann (person) satelle v2.4.0 2026-12-22 01:02 UTC not reported nothing",
+		"attic works ann (device) satelle v2.3.9 differs from the prime 2026-12-22 02:02 UTC not reported Sonnet of dust "+run.Step,
+		"shed stands by, handed the role back ann (device) does not say which satelle it runs 2026-12-22 01:02 UTC not reported nothing")
 	if part := w.part("Machines"); strings.Count(part, `<a href="/f/fac_1/stories/sto_2">Sonnet of dust</a>`) != 1 {
 		t.Errorf("AC3: the work of the machine is not linked once:\n%s", part)
 	}
+}
+
+func TestAC1TheStoryPageNamesTheMachine(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.source.hosts = []cloud.Host{{ID: 7, Machine: "attic"}}
+	w.create("sto_1", engine.Created{Title: "One"})
+	w.must(w.book.Do(w.next("sto_1"), machine, "host 7"))
+	events := w.source.events["fac_1"]
+	page := fmt.Sprintf("/f/fac_1/stories/sto_1?event=%d", events[len(events)-1].Sequence)
+	if body := w.page(page); !strings.Contains(body, "<small>on attic</small>") || !strings.Contains(body, "<dt>Machine</dt>") || strings.Contains(body, "<dt>Host</dt>") {
+		t.Errorf("AC1: the page of the story says\n%s", body)
+	}
+	w.source.hosts = append(w.source.hosts, cloud.Host{ID: 9, Machine: "attic"})
+	w.shows(page, "on attic (machine 7)")
+	w.source.hosts = nil
+	w.shows(page, "on machine 7")
 }
 
 func TestAC4TheHomePageListsTheAgentsWithTheirStateOnEachMachine(t *testing.T) {
@@ -695,11 +712,12 @@ func TestAC4TheHomePageListsTheAgentsWithTheirStateOnEachMachine(t *testing.T) {
 		{ID: 9, Machine: "shed", Seen: beaten, Agents: []cloud.Agent{
 			with(scribe, func(a *cloud.Agent) { a.State, a.Until, a.Reason = cloud.AtLimit, beaten, "long past" })}}}
 	w.says("Agents",
-		"scribe quill, goose clerk attic (host 7): at its limit until "+until.Format("2006-01-02 15:04")+" UTC , checked 2026-12-22 01:02 UTC enough "+
-			"nuc (host 4): working, checked 2026-12-22 01:02 UTC shed (host 9): not checked lately, checked 2026-12-22 01:02 UTC",
-		"clerk pen, steel nothing attic (host 7): not checked lately, checked 2026-12-22 01:02 UTC "+
-			"nuc (host 4): failing, checked 2026-12-22 01:02 UTC no <ink> shed (host 9): not checked lately, never checked")
+		"scribe quill, goose clerk attic: at its limit until "+until.Format("2006-01-02 15:04")+" UTC , checked 2026-12-22 01:02 UTC enough "+
+			"nuc: working, checked 2026-12-22 01:02 UTC shed: not checked lately, checked 2026-12-22 01:02 UTC",
+		"clerk pen, steel none attic: not checked lately, checked 2026-12-22 01:02 UTC "+
+			"nuc: failing, checked 2026-12-22 01:02 UTC no <ink> shed: not checked lately, never checked")
 	w.hides("/f/fac_1/", "long past", "of another model")
+	w.shows("/f/fac_1/", "Fallback")
 	body := w.page("/f/fac_1/")
 	if strings.Index(body, "<h2>Agents</h2>") < strings.Index(body, "<h2>Machines</h2>") {
 		t.Error("AC4: the agents are not below the machines")
@@ -717,8 +735,8 @@ func TestAC6AMachineThatIsGoneShowsNoCurrentResult(t *testing.T) {
 	w.must(w.book.Do(w.next("sto_1"), machine, "host 7"))
 	broken := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "no ink", Until: time.Now().Add(time.Hour), Checked: beaten}
 	w.source.hosts = []cloud.Host{{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Seen: beaten, Gone: true, Agents: []cloud.Agent{broken}}}
-	w.says("Machines", "attic (host 7) gone (device) does not say which satelle it runs 2026-12-22 01:02 UTC not reported nothing")
-	w.says("Agents", "attic (host 7): not checked lately, checked 2026-12-22 01:02 UTC")
+	w.says("Machines", "attic gone (device) does not say which satelle it runs 2026-12-22 01:02 UTC not reported nothing")
+	w.says("Agents", "attic: not checked lately, checked 2026-12-22 01:02 UTC")
 	w.hides("/f/fac_1/", "no ink", "failing", "until")
 }
 

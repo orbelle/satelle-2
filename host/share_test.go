@@ -63,9 +63,9 @@ func (s *site) fleet(n int, config string, flows map[string]string, scripts map[
 			m.serve()
 		}
 		if i == 0 {
-			m.says("this host is prime under number")
+			m.says("this machine is prime under number")
 		} else {
-			m.says("this host stands by for work")
+			m.says("this machine stands by for work")
 		}
 	}
 	return fl
@@ -157,9 +157,9 @@ func TestAC1AC2AC5AStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitCome
 	fl.ready()
 	a.raise("sto_1")
 	must(t, a.Book.Create("sto_2", engine.Created{Title: "two", Repository: "moon"}, ann))
-	a.waits("sto_1", "(host 1): it has not got secret ONE: ", "(host 2): it has not got secret ONE")
-	b.waits("sto_1", "(host 1): it has not got secret ONE: ")
-	a.waits("sto_2", "(host 2): it has not got ")
+	a.waits("sto_1", "(machine 1): it has not got secret ONE: ", "(machine 2): it has not got secret ONE")
+	b.waits("sto_1", "(machine 1): it has not got secret ONE: ")
+	a.waits("sto_2", "(machine 2): it has not got ")
 	if len(a.did("sto_1", engine.OpStarted))+len(a.did("sto_2", engine.OpStarted)) != 0 {
 		t.Error("AC5: a step was given to a host that cannot do it")
 	}
@@ -230,7 +230,7 @@ func TestAC3AStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testi
 	}
 	a.raise("sto_3")
 	for _, m := range fl.hosts {
-		m.lists("sto_3", func(s Status) []Line { return s.Places }, "(host 1): this machine works on 1 of 1 items", "(host 2): it works on 1 of 1 items")
+		m.lists("sto_3", func(s Status) []Line { return s.Places }, "(machine 1): this machine works on 1 of 1 items", "(machine 2): it works on 1 of 1 items")
 	}
 
 	b.cut.Store(true)
@@ -285,7 +285,7 @@ func TestAC4AC6TheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOther
 	var prime *member
 	b.until("another is prime", func() bool {
 		for _, m := range []*member{b, c} {
-			if strings.Contains(m.said.String(), "this host is prime under number") {
+			if strings.Contains(m.said.String(), "this machine is prime under number") {
 				prime = m
 			}
 		}
@@ -419,7 +419,7 @@ func TestAC5ThePrimeGivesItselfNoStepBeforeItKnowsThatItHasWhatTheStepNeeds(t *t
 	a, b := fl.hosts[0], fl.hosts[1]
 	fl.ready()
 	a.raise("sto_1")
-	a.waits("sto_1", "(host 1): it has not said that it has secret ONE", "(host 2): it has not said that it has secret ONE")
+	a.waits("sto_1", "(machine 1): it has not said that it has secret ONE", "(machine 2): it has not said that it has secret ONE")
 	write(t, filepath.Join(filepath.Dir(b.Root), "open"), "")
 	a.until("the first step is given out", func() bool { return len(a.did("sto_1", engine.OpStarted)) != 0 })
 	if first := a.did("sto_1", engine.OpStarted)[0]; first.Worker != "host 2" {

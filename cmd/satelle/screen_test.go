@@ -12,6 +12,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func ago(d time.Duration) *time.Time {
@@ -169,13 +170,85 @@ func TestStatusAndTheScreenSayWhichHostDoesWhatAC7(t *testing.T) {
 	call{out: &out}.print(s)
 	said := out.String()
 	for name, text := range map[string]string{"status": said, "the screen": strings.Join(frame(s, nil, 200, 24), "\n")} {
-		if want := "gate tests on nuc (host 1), gate review on mac (host 2)"; !strings.Contains(text, want) {
+		if want := "gate tests on nuc, gate review on mac"; !strings.Contains(text, want) {
 			t.Errorf("%s does not say %q:\n%s", name, want, text)
 		}
 	}
-	for _, want := range []string{`nuc \(host 1\) .*does sto_a validate`, `mac \(host 2\) .*does sto_a validate`, `pi \(host 3\) .*does nothing now`} {
+	for _, want := range []string{`\nmachines\n +nuc +prime .*does sto_a validate +this machine`, `mac .*does sto_a validate`, `pi .*does nothing now`} {
 		if !regexp.MustCompile(want).MatchString(said) {
 			t.Errorf("status does not say %q:\n%s", want, said)
+		}
+	}
+	s.Joined.Hosts[2].Machine = "nuc"
+	out.Reset()
+	call{out: &out}.print(s)
+	said = out.String()
+	for name, text := range map[string]string{"status": said, "the screen": strings.Join(frame(s, nil, 200, 24), "\n")} {
+		if want := "gate tests on nuc (machine 1), gate review on mac"; !strings.Contains(text, want) {
+			t.Errorf("AC1: %s does not say %q:\n%s", name, want, text)
+		}
+	}
+	for _, want := range []string{`nuc \(machine 1\) +prime .*does sto_a validate`, `mac +stands by .*does sto_a validate`, `nuc \(machine 3\) +stands by .*does nothing now`} {
+		if !regexp.MustCompile(want).MatchString(said) {
+			t.Errorf("AC1: status does not say %q:\n%s", want, said)
+		}
+	}
+}
+
+func TestAC1TheLogNamesMachines(t *testing.T) {
+	t.Parallel()
+	checked := func(sequence uint64, name string) ledger.Event {
+		return ledger.Event{Sequence: sequence, Operation: "host.checked", Evidence: fmt.Sprintf(`{"Host":%q,"Agent":"coder","State":"working"}`, name)}
+	}
+	said := func(known []cloud.Host, events ...ledger.Event) string {
+		var out bytes.Buffer
+		call{out: &out}.entries(entries(events), known)
+		return out.String()
+	}
+	nuc := []cloud.Host{{ID: 1, Machine: "nuc"}}
+	for name, c := range map[string]struct {
+		text string
+		want []string
+	}{
+		"one":                         {said(nuc, checked(1, "nuc (host 1)")), []string{"machine.checked coder on nuc working"}},
+		"no server":                   {said(nil, checked(1, "nuc")), []string{"machine.checked coder on nuc working"}},
+		"another of the name":         {said(append(nuc, cloud.Host{ID: 2, Machine: "nuc"}), checked(1, "nuc (host 1)")), []string{"on nuc (machine 1) working"}},
+		"another that is gone":        {said(nuc, checked(1, "nuc (host 1)"), checked(2, "nuc (host 4)")), []string{"on nuc (machine 1) working", "on nuc (machine 4) working"}},
+		"the machines cannot be read": {said(nil, checked(1, "nuc (host 1)"), checked(2, "mac (host 2)")), []string{"on nuc working", "on mac working"}},
+	} {
+		for _, want := range c.want {
+			if !strings.Contains(c.text, want) {
+				t.Errorf("%s: the log does not say %q:\n%s", name, want, c.text)
+			}
+		}
+	}
+}
+
+func TestAC4ProgramsStillReadTheNamesTheyKnow(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac"})
+	s.Runs = []host.Line{{Item: "sto_a", Step: "code", What: "work", Since: ago(time.Minute), Host: "mac (host 2)"}}
+	var people, programs bytes.Buffer
+	call{out: &people}.print(s)
+	if !strings.Contains(people.String(), "work on mac ") {
+		t.Errorf("people read\n%s", people.String())
+	}
+	if err := (call{out: &programs}).encode(s); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"Host": "mac (host 2)"`, `"Hosts": [`, `"machine": "mac"`} {
+		if !strings.Contains(programs.String(), want) {
+			t.Errorf("programs do not read %s:\n%s", want, programs.String())
+		}
+	}
+	programs.Reset()
+	if err := (call{out: &programs}).encode(entries([]ledger.Event{{Operation: "host.checked", Evidence: `{"Host":"mac (host 2)"}`}})); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"Did": "host.checked"`, `"Host": "mac (host 2)"`} {
+		if !strings.Contains(programs.String(), want) {
+			t.Errorf("programs do not read %s in the log:\n%s", want, programs.String())
 		}
 	}
 }
@@ -240,12 +313,12 @@ func TestAC1StatusMarksTheHostThatDiffersFromThePrime(t *testing.T) {
 	call{out: &out}.print(s)
 	said := out.String()
 	for _, want := range []string{
-		`nuc \(host 1\) .*satelle 2\.9\.2 commit 4567cdef release\n`,
-		`same \(host 2\) .*satelle 2\.9\.2 commit 4567cdef release\n`,
-		`mac \(host 3\) .*satelle 2\.9\.1 commit 0123abcd release +differs from the prime +it does not follow the prime: the disk is full\n`,
-		`commit \(host 4\) .*satelle 2\.9\.2 commit 0123abcd release +differs from the prime\n`,
-		`build \(host 5\) .*satelle 2\.9\.2 commit 4567cdef dev +differs from the prime\n`,
-		`before \(host 6\) .*does not say which satelle it runs\n`,
+		`nuc .*satelle 2\.9\.2 commit 4567cdef release\n`,
+		`same .*satelle 2\.9\.2 commit 4567cdef release\n`,
+		`mac .*satelle 2\.9\.1 commit 0123abcd release +differs from the prime +it does not follow the prime: the disk is full\n`,
+		`commit .*satelle 2\.9\.2 commit 0123abcd release +differs from the prime\n`,
+		`build .*satelle 2\.9\.2 commit 4567cdef dev +differs from the prime\n`,
+		`before .*does not say which satelle it runs\n`,
 	} {
 		if !regexp.MustCompile(want).MatchString(said) {
 			t.Errorf("status does not say %q:\n%s", want, said)

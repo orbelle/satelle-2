@@ -102,7 +102,7 @@ func (p place) holds(ctx context.Context, revision string) error {
 		return nil
 	}
 	if _, err := at.git(ctx, "cat-file", "-e", revision); err != nil {
-		return fmt.Errorf("the work of %s is at %s, which this host does not hold: fetch it from the host that did the work", p.id, revision)
+		return fmt.Errorf("the work of %s is at %s, which this machine does not hold: fetch it from the machine that did the work", p.id, revision)
 	}
 	return nil
 }
