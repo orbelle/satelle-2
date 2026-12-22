@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
@@ -456,7 +457,7 @@ func TestAC1AStoryLeavesItsFirstStepFromTheNewestCommitAtTheRemote(t *testing.T)
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			w := newStepped(t, strings.Replace(manySteps, "command = \"small\"", first, 1))
-			bare := w.remote("origin", "main")
+			bare := w.upstream("origin", "main")
 			w.story("sto_1", "child")
 			if given := w.does("sto_1", verdictOf(engine.Passed)); given.Step != "first" {
 				t.Fatalf("%+v", given)
@@ -469,10 +470,32 @@ func TestAC1AStoryLeavesItsFirstStepFromTheNewestCommitAtTheRemote(t *testing.T)
 			w.startsAt(what, "sto_1", tip, given)
 		})
 	}
+	t.Run("a step where stories wait after the first", func(t *testing.T) {
+		t.Parallel()
+		w := newStepped(t, "name = \"small\"\nstart = \"inbox\"\nwaits = \"first\"\n[steps.inbox]\ncommand = \"small\"\npass = \"sorted\"\n[steps.sorted]\ncommand = \"small\"\npass = \"first\"\n"+
+			"[steps.first]\ncommand = \"small\"\npass = \"plan\"\n[steps.plan]\ncommand = \"small\"\npass = \"code\"\n[steps.code]\ncommand = \"small\"\npass = \"last\"\nfail = \"first\"\n[steps.last]\nend = true\n")
+		bare := w.upstream("origin", "main")
+		w.story("sto_1", "child")
+		var tip string
+		for i, c := range []struct {
+			step    string
+			verdict engine.Verdict
+			moves   bool
+		}{{"inbox", engine.Passed, true}, {"sorted", engine.Passed, true}, {"first", engine.Passed, true}, {"plan", engine.Passed, true}, {"code", engine.Failed, false}, {"first", engine.Passed, true}, {"plan", engine.Passed, true}} {
+			if landed := lands(t, bare, "main", fmt.Sprint("landed", i)); c.moves {
+				tip = landed
+			}
+			given := w.does("sto_1", verdictOf(c.verdict))
+			if given.Step != c.step {
+				t.Fatalf("it is at %s and not at %s", given.Step, c.step)
+			}
+			w.startsAt(c.step, "sto_1", tip, given)
+		}
+	})
 	t.Run("a checkout with a commit of its own", func(t *testing.T) {
 		t.Parallel()
 		w := newStepped(t, manySteps)
-		w.remote("origin", "main")
+		w.upstream("origin", "main")
 		tip := git(t, w.child, "rev-parse", "HEAD")
 		git(t, w.child, "commit", "--quiet", "--allow-empty", "-m", "Not pushed")
 		w.role.know([]cloud.Host{{ID: 1, This: true}, {ID: 2}})
@@ -506,7 +529,7 @@ func TestAC1AStoryGoesToTheNewestCommitUntilWorkRestsOnIt(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			w := newStepped(t, manySteps+stoppable)
-			bare := w.remote("origin", "main")
+			bare := w.upstream("origin", "main")
 			w.story("sto_1", "child")
 			c.do(w)
 			old, tip := git(t, w.child, "rev-parse", "HEAD"), lands(t, bare, "main", "landed")
@@ -524,7 +547,7 @@ func TestAC1AStoryGoesToTheNewestCommitUntilWorkRestsOnIt(t *testing.T) {
 		t.Parallel()
 		w := newStepped(t, placesFlow, "workflows/rules.toml", "", "workflows/train.toml", "name = \"train\"\nstart = \"merge\"\n[steps.merge]\ncommand = \"small\"\npass = \"publish\"\n"+
 			"[steps.publish]\ncommand = \"small\"\npass = \"out\"\nfail = \"publish\"\n[steps.out]\nend = true\ncarried = \"pass\"\n")
-		bare := w.remote("origin", "main")
+		bare := w.upstream("origin", "main")
 		w.story("sto_1", "child")
 		w.does("sto_1", passed)
 		w.does("sto_1", passed)
@@ -550,7 +573,7 @@ func TestAC1ThePrimeGoesOnFromWhatAnotherHostDidAndItsWorkIsKept(t *testing.T) {
 		t.Run(fmt.Sprintf("the other host made a commit %v, the prime has no worktree %v", own, c.bare), func(t *testing.T) {
 			t.Parallel()
 			w := newStepped(t, manySteps)
-			bare := w.remote("origin", "main")
+			bare := w.upstream("origin", "main")
 			w.role.know([]cloud.Host{{ID: 1, This: true}, {ID: 2}})
 			p := w.story("sto_1", "child")
 			w.recorded("sto_1")
@@ -606,6 +629,33 @@ func TestAC1ThePrimeGoesOnFromWhatAnotherHostDidAndItsWorkIsKept(t *testing.T) {
 	}
 }
 
+func TestAC1AStoryWhoseCommitCannotBePushedTakesTheNewestAgain(t *testing.T) {
+	t.Parallel()
+	w := newStepped(t, manySteps)
+	w.starts(begun{})
+	bare := w.upstream("origin", "main")
+	w.story("sto_1", "child")
+	old := w.recorded("sto_1")
+	tip := lands(t, bare, "main", "landed")
+	git(t, w.child, "config", "remote.origin.pushurl", bare+".away")
+	a := w.begin("sto_1", "host 1")
+	work := func() (given engine.Action) {
+		w.runner(func(_ context.Context, a engine.Action) (engine.Report, error) {
+			given = a
+			return engine.Report{Verdict: engine.Passed}, nil
+		}).Run(t.Context(), a)
+		return given
+	}
+	w.startsAt("the first try", "sto_1", tip, work())
+	if r := w.safe(t.Context(), a, engine.Report{Verdict: engine.Passed}, time.Now().Add(-stubborn)); r.Lost == "" {
+		t.Fatalf("a commit that is only here counts: %+v", r)
+	}
+	if now := w.revision("sto_1"); now.ID != old.ID || now.Base != old.Base {
+		t.Errorf("it is at %+v and not at %+v", now, old)
+	}
+	w.startsAt("the next try", "sto_1", tip, work())
+}
+
 func TestAC1OnlyAnAcceptedPassHoldsAStory(t *testing.T) {
 	t.Parallel()
 	passed, failed := verdictOf(engine.Passed), verdictOf(engine.Failed)
@@ -620,7 +670,7 @@ func TestAC1OnlyAnAcceptedPassHoldsAStory(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			w := newStepped(t, manySteps)
-			bare := w.remote("origin", "main")
+			bare := w.upstream("origin", "main")
 			w.story("sto_1", "child")
 			w.does("sto_1", passed)
 			if given := w.does("sto_1", passed); given.Step != "plan" {
@@ -646,7 +696,7 @@ func TestAC1AStepThatTakesTheBranchInGetsTheNewestCommit(t *testing.T) {
 		t.Run(how, func(t *testing.T) {
 			t.Parallel()
 			w := newStepped(t, manySteps)
-			bare := w.remote("origin", "main")
+			bare := w.upstream("origin", "main")
 			p := w.story("sto_1", "child")
 			w.does("sto_1", func(context.Context, engine.Action) (engine.Report, error) {
 				w.commit(p, "own")
@@ -678,7 +728,7 @@ func TestAC2TheBranchIsTheOneThatTheFactoryNames(t *testing.T) {
 	w.edit(configFile, "branch = \"main\"", "branch = \"trunk\"")
 	git(t, w.child, "branch", "trunk")
 	w.put(nil)
-	bare := w.remote("upstream", "trunk")
+	bare := w.upstream("upstream", "trunk")
 	lands(t, bare, "main", "another")
 	tip := lands(t, bare, "trunk", "landed")
 	w.story("sto_1", "child")
@@ -693,7 +743,7 @@ func TestAC2TheBranchIsTheOneThatTheFactoryNames(t *testing.T) {
 func TestAC3TheCheckoutOfTheOwnerStaysAsItIs(t *testing.T) {
 	t.Parallel()
 	w := newStepped(t, manySteps)
-	bare := w.remote("origin", "main")
+	bare := w.upstream("origin", "main")
 	git(t, w.child, "fetch", "--quiet", "origin")
 	git(t, w.child, "branch", "mine")
 	write(t, filepath.Join(w.child, "check.sh"), "changed\n")
@@ -725,7 +775,7 @@ func TestAC6AScriptThatResetsToTheOldBranchHasNoChange(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			w := newStepped(t, manySteps)
-			bare := w.remote("origin", "main")
+			bare := w.upstream("origin", "main")
 			w.role.know(hosts)
 			p := w.story("sto_1", "child")
 			tip, old := lands(t, bare, "main", "landed"), git(t, w.child, "rev-parse", "main")
@@ -757,7 +807,7 @@ func TestTheMoveLeavesWorkThatWasStarted(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			w := newStepped(t, manySteps)
-			bare := w.remote("origin", "main")
+			bare := w.upstream("origin", "main")
 			p := w.story("sto_1", "child")
 			want := start(w, p)
 			lands(t, bare, "main", "landed")

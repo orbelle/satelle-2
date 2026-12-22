@@ -44,7 +44,7 @@ func TestAC3PublishShowsTheReleaseAndItsTagOnlyWithEveryFile(t *testing.T) {
 		t.Fatalf("AC3: the release is %+v, the tags %v", r, s.world.Tags)
 	}
 	built, err := os.ReadDir(s.build)
-	if err != nil || len(built) != 10 || len(r.Assets) != len(built) {
+	if err != nil || len(built) != 11 || len(r.Assets) != len(built) {
 		t.Fatalf("AC3: %d files were built, %d published (%v)", len(built), len(r.Assets), err)
 	}
 	for _, f := range built {
@@ -54,7 +54,7 @@ func TestAC3PublishShowsTheReleaseAndItsTagOnlyWithEveryFile(t *testing.T) {
 		}
 	}
 	done := s.calls(changes...)
-	if !strings.Contains(done[0], "--draft") || !strings.Contains(done[len(done)-1], "release edit v2.3.4 --draft=false --latest") || len(done) != 12 {
+	if !strings.Contains(done[0], "--draft") || !strings.Contains(done[len(done)-1], "release edit v2.3.4 --draft=false --latest") || len(done) != 13 {
 		t.Errorf("AC3: the release was made by\n%s", strings.Join(done, "\n"))
 	}
 
@@ -118,13 +118,13 @@ func TestAC4AnUploadIsTriedAgainAndPublishingAloneCanBeRunAgain(t *testing.T) {
 	if r := s.world.Releases[s.tag]; !r.Draft || len(s.world.Tags) != 0 {
 		t.Errorf("AC4: a release that lacks a file is seen: %+v %v", r, s.world.Tags)
 	}
-	if built, err := os.ReadDir(s.build); err != nil || len(built) != 10 {
+	if built, err := os.ReadDir(s.build); err != nil || len(built) != 11 {
 		t.Errorf("AC4: %d built files are kept (%v)", len(built), err)
 	}
 	s.forget()
 	out, err = s.run("publish")
 	must(t, "AC4 run again", out, err)
-	if done := s.calls("release upload", "release create"); len(done) != 4 || s.world.Tags[s.tag] != s.world.Commit {
+	if done := s.calls("release upload", "release create"); len(done) != 5 || s.world.Tags[s.tag] != s.world.Commit {
 		t.Errorf("AC4: the second run did %q", done)
 	}
 }

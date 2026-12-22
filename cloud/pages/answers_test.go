@@ -73,7 +73,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	}), "fac_1 3 false /f/fac_1/", "fac_3 0 true /f/fac_3/")
 	w.shows(page, "Scriptorium needs you: 3", "Broken its ledger cannot be read now")
 
-	o, page := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1))
+	o, page := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1))
 	for _, l := range append(slices.Clone(o.Runs.Items), o.Waits.Items...) {
 		w.shows(page, strings.TrimSpace(l.Title+" "+l.Story+" "+l.Step+" "+strings.TrimPrefix(l.What, "waits for a machine: ")))
 	}
@@ -314,7 +314,7 @@ func TestAC5AnswersAreShortAndTheRestCanBeAsked(t *testing.T) {
 	w := crowded(t)
 	p, ctx := w.answers(), t.Context()
 	overview := func(at [4]int) (pages.OverviewAnswer, string) {
-		return told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", at[0], at[1], at[2], at[3], 1))
+		return told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", at[0], at[1], at[2], 1, at[3], 1))
 	}
 	id := func(l pages.LineAnswer) string { return l.Story + l.Queue }
 	link := func(l pages.LineAnswer) string {
@@ -364,7 +364,7 @@ func TestAC5AnswersAreShortAndTheRestCanBeAsked(t *testing.T) {
 
 	known := map[string]string{}
 	for _, ask := range []func() (pages.Answer, error){
-		func() (pages.Answer, error) { return p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1) },
+		func() (pages.Answer, error) { return p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1) },
 		func() (pages.Answer, error) { return p.Stories(ctx, "fac_1", pages.Filter{}, 7) },
 		func() (pages.Answer, error) { return p.Story(ctx, "fac_1", "sto_00000000", 1, 1, 1) },
 		func() (pages.Answer, error) { return p.Story(ctx, "fac_1", "sto_00000000", 1, 13, 1) },
@@ -417,7 +417,7 @@ func TestAC7AnAnswerReadsNoMoreThanWhatIsNew(t *testing.T) {
 	w := filled(t)
 	w.page("/f/fac_1/")
 	w.source.read = 0
-	a, err := w.answers().Overview(t.Context(), "fac_1", 1, 1, 1, 1, 1)
+	a, err := w.answers().Overview(t.Context(), "fac_1", 1, 1, 1, 1, 1, 1)
 	w.must(err)
 	if u, err := url.Parse(a.Page); err != nil || u.Path != "/f/fac_1/" || w.source.read != 0 {
 		t.Errorf("AC7: after its page the answer for %s read %d events", a.Page, w.source.read)

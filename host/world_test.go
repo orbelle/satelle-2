@@ -147,7 +147,7 @@ func (w *trial) commit(p place, name string) string {
 	return git(w.t, p.dir, "rev-parse", "HEAD")
 }
 
-func (w *trial) remote(name, branch string) (bare string) {
+func (w *trial) upstream(name, branch string) (bare string) {
 	w.t.Helper()
 	bare = filepath.Join(w.t.TempDir(), "child.git")
 	git(w.t, w.child, "clone", "--quiet", "--bare", w.child, bare)

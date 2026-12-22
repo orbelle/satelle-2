@@ -20,13 +20,13 @@
 
 {{define "overview"}}{{template "top" .}}
 <h1>{{.Name}}</h1>{{$page := .}}
-<p>{{if .Status.Person}}<a href="{{.Base}}needs">What needs a person: {{len .Status.Person}}</a>{{else}}Nothing needs a person.{{end}}</p>
+<p>{{if .Status.Needs}}<a href="{{.Base}}needs">What needs a person: {{.Status.Needs}}</a>{{else}}Nothing needs a person.{{end}}</p>
 {{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}</p>{{end}}
 <section class="panel"><h2>Machines</h2>
 {{if .Hosts}}<table class="grid-table stack">
 <thead><tr><th scope="col">Machine</th><th scope="col">Role</th><th scope="col">Signed in by</th><th scope="col">Version</th><th scope="col">Last seen</th><th scope="col">Load</th><th scope="col">Works on</th></tr></thead>
 <tbody>
-{{range .Hosts}}<tr><td>{{.Name}}</td><td data-label="Role">{{.Role}}{{if .HandedBack}}, handed the role back{{end}}</td><td data-label="Signed in by">{{with .Principal}}{{.}} {{end}}({{.Signed}})</td><td data-label="Version">{{with .Program}}{{.Program}}{{if .Differs}} <span class="tone-held">differs from the prime</span>{{end}}{{with .Unread}} <small>{{.}}</small>{{end}}{{with .Stays}} <small>{{.}}</small>{{end}}{{end}}</td><td data-label="Last seen">{{template "time" .Seen}}</td><td data-label="Load">{{with .Load}}{{.Takes}} <small>{{.Measured}}</small>{{else}}not reported{{end}}</td><td data-label="Works on">{{with .Cannot}}<span class="tone-held">cannot work: {{.}}</span> {{end}}{{range $i, $run := .Runs}}{{if $i}}, {{end}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a> <small>{{.Step}}</small>{{else}}{{if not .Cannot}}nothing{{end}}{{end}}</td></tr>
+{{range .Hosts}}<tr><td>{{.Name}}{{with .Lacks}}<ul class="plain">{{range .}}<li><span class="tone-held">has not got {{.What}}</span><br><small>{{.Why}}</small></li>{{end}}</ul>{{end}}</td><td data-label="Role">{{.Role}}{{if .HandedBack}}, handed the role back{{end}}</td><td data-label="Signed in by">{{with .Principal}}{{.}} {{end}}({{.Signed}})</td><td data-label="Version">{{with .Program}}{{.Program}}{{if .Differs}} <span class="tone-held">differs from the prime</span>{{end}}{{with .Unread}} <small>{{.}}</small>{{end}}{{with .Stays}} <small>{{.}}</small>{{end}}{{end}}</td><td data-label="Last seen">{{template "time" .Seen}}</td><td data-label="Load">{{with .Load}}{{.Takes}} <small>{{.Measured}}</small>{{else}}not reported{{end}}</td><td data-label="Works on">{{with .Cannot}}<span class="tone-held">cannot work: {{.}}</span> {{end}}{{range $i, $run := .Runs}}{{if $i}}, {{end}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a> <small>{{.Step}}</small>{{else}}{{if not .Cannot}}nothing{{end}}{{end}}</td></tr>
 {{end}}</tbody></table>{{else}}<p class="empty">No machine has been seen yet.</p>{{end}}</section>
 <section class="panel"><h2>Agents</h2>
 {{if .Agents}}<table class="grid-table stack">
@@ -81,7 +81,8 @@
 {{$page := .}}{{with .Asked}}<h1>{{.Says}}</h1>
 <section class="panel"><p>{{.By}} asked this at {{template "time" .Made}}. It {{template "state" .}}.</p>
 {{with .Reason}}<p>Reason: {{.}}</p>{{end}}
-{{if .Item}}<p><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></p>{{else if $page.Known .About}}<p><a href="{{$page.Story .About}}">{{$page.Title .About}}</a></p>{{end}}
+{{if .Item}}<p><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></p>{{if eq .What "new"}}
+<p>{{$page.Awaits .Item}}</p>{{end}}{{else if $page.Known .About}}<p><a href="{{$page.Story .About}}">{{$page.Title .About}}</a></p>{{end}}
 {{if and (eq .State "waits") (not .Back) $page.Account}}<form method="post" action="{{.Href}}/back"><input type="hidden" name="form" value="{{$page.Account.Form}}"><button type="submit">Take it back</button></form>{{end}}</section>
 {{with $page.Again .}}<section class="panel"><h2>What was asked</h2>{{template "write" .}}</section>
 {{end}}{{end}}{{template "bottom" .}}{{end}}
@@ -93,9 +94,16 @@
 {{template "ask" .}}
 {{template "sent" ($page.Sent (or .Item .Queue))}}{{if .Item}}{{template "forms" ($page.Answers .)}}{{if .Aside}}{{template "forms" ($page.Moves .Item)}}{{end}}{{else}}{{template "forms" ($page.Starts .)}}{{end}}
 {{if .Carries}}<ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul>{{end}}</section>
-{{else}}<p>Nothing needs a person.</p>{{end}}
+{{else}}{{if not .Status.Needs}}<p>Nothing needs a person.</p>{{end}}{{end}}
 {{template "cut" .Content.Carried}}{{template "cut" .Content}}
-{{range .Status.Early}}{{$forms := $page.Starts .}}{{if $forms}}<section class="panel"><h2>{{.Queue}} may be started now</h2>
+{{if .Content.Held}}<section class="panel" id="held"><h2>Held <span class="count">{{.Content.Holds.Count}}</span></h2>
+{{range .Content.Held}}<h3><a href="{{$page.Story .ID}}">{{or .Title .ID}}</a></h3>
+<p><span class="term">{{.Step}}</span> raised by {{.Raised.By}} through {{$page.Means .Raised}}, {{template "ago" .Raised.At}}; {{.Awaits}}</p>
+{{with .Said}}<p class="text">{{.}}</p>
+{{end}}{{with .Declined}}<p class="text">Its last move was declined: {{.}}</p>
+{{end}}{{template "sent" ($page.Sent .ID)}}{{template "forms" ($page.Moves .ID)}}
+{{end}}{{template "cut" .Content.Holds}}</section>
+{{end}}{{range .Status.Early}}{{$forms := $page.Starts .}}{{if $forms}}<section class="panel"><h2>{{.Queue}} may be started now</h2>
 <p>{{.What}}</p>
 {{template "sent" ($page.Sent .Queue)}}{{template "forms" $forms}}</section>
 {{end}}{{end}}{{template "bottom" .}}{{end}}

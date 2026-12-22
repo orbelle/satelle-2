@@ -174,8 +174,17 @@ func (f *Factory) fixed(id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	var flow engine.Workflow
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		if it := state.Items[id]; it != nil && applied.Sets[it.Version] != nil {
+			flow = applied.Sets[it.Version].Workflows[it.Workflow]
+		}
+	})
 	var rests []string
 	var first, passed string
+	early := func(step string) bool {
+		return first != "" && (step == first || step == flow.Place() || flow.Before(step))
+	}
 	kinds := map[int]engine.Kind{}
 	for _, e := range events {
 		var said struct {
@@ -206,7 +215,7 @@ func (f *Factory) fixed(id string) (bool, error) {
 			kinds[said.Attempt], passed = said.Kind, ""
 		case engine.OpFinished:
 			passed = ""
-			if said.Verdict == engine.Passed && kinds[said.Attempt] != engine.KindPerson && e.Station != first {
+			if said.Verdict == engine.Passed && kinds[said.Attempt] != engine.KindPerson && !early(e.Station) {
 				passed = e.Station
 			}
 		case engine.OpMoved, engine.OpAdopted:
@@ -216,7 +225,7 @@ func (f *Factory) fixed(id string) (bool, error) {
 			if i := slices.Index(rests, said.To); i >= 0 {
 				rests = rests[:i]
 			}
-			if said.To == first {
+			if early(said.To) {
 				rests = nil
 			}
 			passed = ""
@@ -306,18 +315,34 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 	if err := p.drop(ctx, "refs/satelle/start/"+p.id+"/"); err != nil {
 		return err
 	}
-	if err := f.leaves(ctx, p, to.ID); err != nil {
+	if err := f.resets(ctx, p, to.ID); err != nil {
 		return err
-	}
-	for _, args := range [][]string{{"symbolic-ref", "HEAD", "refs/heads/" + p.branch()}, {"reset", "--quiet", "--hard", to.ID}, {"clean", "--quiet", "-d", "--force", "--force"}} {
-		if _, err := p.git(ctx, args...); err != nil {
-			return err
-		}
 	}
 	if err := f.mark(ctx, p, at, now, true); err != nil {
 		return err
 	}
 	return p.rebase(ctx, to.Base)
+}
+
+func (f *Factory) resets(ctx context.Context, p place, to string) error {
+	if err := f.leaves(ctx, p, to); err != nil {
+		return err
+	}
+	for _, args := range [][]string{{"symbolic-ref", "HEAD", "refs/heads/" + p.branch()}, {"reset", "--quiet", "--hard", to}, {"clean", "--quiet", "-d", "--force", "--force"}} {
+		if _, err := p.git(ctx, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *Factory) returns(ctx context.Context, p place, to string) error {
+	found, _ := f.turns.LoadOrStore(p.id, &turn{})
+	t := found.(*turn)
+	t.work.Lock()
+	defer t.work.Unlock()
+	f.seen.Delete(p.id)
+	return errors.Join(p.unlock(ctx), f.resets(ctx, p, to))
 }
 
 func (f *Factory) mark(ctx context.Context, p place, at, now aligned, free bool) error {

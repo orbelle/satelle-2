@@ -20,6 +20,7 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 		w.refused("is not the ssh name of a machine", "worker", name)
 	}
 	w.refused("is run over ssh by satelle worker MACHINE", "worker", "--here")
+	w.refused("a worker cannot start: set SATELLE_AGENT_SIGNIN_KEY, SATELLE_FACTORY, SATELLE_FACTORY_URL, SATELLE_SERVER", "worker", "--start")
 	out, err := w.run("worker", "nuc")
 	if err == nil {
 		t.Error("a build that is no release makes a worker")
@@ -40,6 +41,7 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	w.env = append(base, "SATELLE_ITEM=sto_1", "SATELLE_SESSION=s")
 	w.refused("worker is refused: this is an agent's session", "worker", "nuc")
 	w.refused("worker is refused: this is an agent's session", "worker", "--here")
+	w.refused("worker is refused: this is an agent's session", "worker", "--start")
 	if _, err := os.Stat(filepath.Join(w.stage, "ssh-ran")); err == nil {
 		t.Error("ssh was run before all of this was right")
 	}

@@ -144,7 +144,7 @@ func TestAC5EveryScriptAndAgentGetsTheNameAndTheCommit(t *testing.T) {
 	w.does("sto_1", w.command)
 	given("a gate without a remote", "gate", "main "+local+"\nown\n")
 
-	bare := w.remote("origin", "main")
+	bare := w.upstream("origin", "main")
 	one := lands(t, bare, "main", "one")
 	w.story("sto_2", "child")
 	w.does("sto_2", w.command)

@@ -91,6 +91,16 @@ func (t *trust) add(home, dir string) error {
 	return replaceKept(path, before+added+after)
 }
 
+func (t *trust) record(dir string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	recording.Lock()
+	defer recording.Unlock()
+	return t.add(home, dir)
+}
+
 func replaceKept(path, text string) error {
 	mode := os.FileMode(0o600)
 	if real, err := filepath.EvalSymlinks(path); err == nil {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"slices"
@@ -58,6 +59,18 @@ const (
 	Yes       = "yes"
 	No        = "no"
 )
+
+func Means(kind, host string) string {
+	switch {
+	case host == Web:
+		return "the page"
+	case kind == ledger.KindAgent:
+		return "an AI client"
+	case kind == ledger.KindSatelle:
+		return "a script"
+	}
+	return "the terminal"
+}
 
 var ErrNotFound = errors.New("not found")
 
@@ -128,6 +141,30 @@ type Measure struct {
 	Name  string  `json:"name"`
 	Value float64 `json:"value"`
 	Fault string  `json:"fault,omitempty"`
+}
+
+const OfAgent = "agent "
+
+type Lack struct {
+	What string
+	Why  string
+}
+
+func Lacking(lacks map[string]string) (all []Lack) {
+	for _, what := range slices.Sorted(maps.Keys(lacks)) {
+		if !strings.HasPrefix(what, OfAgent) {
+			all = append(all, Lack{what, lacks[what]})
+		}
+	}
+	return all
+}
+
+func (h Host) Lacks() []Lack {
+	var offer struct{ Lacks map[string]string }
+	if h.Gone || json.Unmarshal(h.Offer, &offer) != nil {
+		return nil
+	}
+	return Lacking(offer.Lacks)
 }
 
 func (h Host) Load() *Load {

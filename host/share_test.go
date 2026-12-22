@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -263,6 +265,54 @@ func TestAC3AStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testi
 	}
 	if ledger.Verify(a.events0()) != nil {
 		t.Error("AC3: the ledger does not hold together")
+	}
+}
+
+func TestWorkGivenToAHostWhoseSignInWasJustRevokedLapsesAndIsDoneElsewhere(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+	a := fl.hosts[0]
+	fl.ready()
+	a.raise("sto_1")
+	a.until("the prime works on the first", func() bool { return a.runs("sto_1") == "host 1" })
+
+	held, open := make(chan struct{}), make(chan struct{})
+	reached, release := sync.OnceFunc(func() { close(held) }), sync.OnceFunc(func() { close(open) })
+	t.Cleanup(release)
+	asked := func(r *http.Request) {
+		if r.URL.Path == cloud.PrimePath {
+			reached()
+			<-open
+		}
+	}
+	a.asked.Store(&asked)
+	a.until("a beat of the prime is held", func() bool {
+		select {
+		case <-held:
+			return true
+		default:
+			return false
+		}
+	})
+	cloudtest.Exec(t, s.Owner, "DELETE FROM cloud.credentials WHERE id = 2")
+	a.raise("sto_2")
+	a.until("the prime gives the second to the host that is gone", func() bool { return a.runs("sto_2") == "host 2" })
+	release()
+	for _, id := range []string{"sto_1", "sto_2"} {
+		write(t, filepath.Join(fl.stage, "open-"+id), "")
+	}
+	a.until("both end", func() bool { return a.ended("sto_1") && a.ended("sto_2") })
+
+	starts, lapsed := a.did("sto_2", engine.OpStarted), a.did("sto_2", engine.OpLapsed)
+	if starts[0].Worker != "host 2" || len(starts) < 2 || slices.ContainsFunc(starts[1:], func(s engine.Action) bool { return s.Worker != "host 1" }) {
+		t.Errorf("the work was given out as %+v", starts)
+	}
+	if len(lapsed) != 1 || !strings.Contains(lapsed[0].Reason, "is no longer a host of this factory") {
+		t.Errorf("what lapsed is %+v", lapsed)
+	}
+	if got := read(t, fl.stage, "sto_2"); got != "start\n" {
+		t.Errorf("the step was run as %q", got)
 	}
 }
 
@@ -943,7 +993,7 @@ func TestAC4AStepWaitsWhileTheRemoteDoesNotAnswer(t *testing.T) {
 	t.Parallel()
 	ran := filepath.Join(t.TempDir(), "ran")
 	m := alone(t, map[string]string{"scripts/small": "#!/bin/sh\necho $SATELLE_REVISION $SATELLE_BASE_COMMIT >> " + ran + "\n"})
-	bare := m.remote("origin", "main")
+	bare := m.upstream("origin", "main")
 	tip := lands(t, bare, "main", "landed")
 	must(t, os.Rename(bare, bare+".away"))
 	m.serve()
@@ -995,7 +1045,7 @@ func (l loses) Run(context.Context, engine.Action) engine.Report {
 func TestAC4ThePrimePublishesNothingForWorkThatWasNotDone(t *testing.T) {
 	t.Parallel()
 	h := newAhead(t)
-	bare := h.remote("origin", "main")
+	bare := h.upstream("origin", "main")
 	h.able.items = 1
 	for _, need := range []string{repositoryOf("child"), remoteOf("child")} {
 		h.able.found[need] = finding{}
@@ -1023,7 +1073,7 @@ func TestAC6ScriptsThatKnowOnlyTheNameOfTheBranchPassAndLand(t *testing.T) {
 		"scripts/look":         "#!/bin/sh\nset -e\ngit diff --name-only \"$SATELLE_BASE...HEAD\" | grep -qx own\ngit diff --name-only \"refs/heads/$SATELLE_BASE...HEAD\" | grep -qx own\n",
 		"scripts/land":         "#!/bin/sh\nset -e\ngit push --quiet origin \"HEAD:refs/heads/$SATELLE_BASE\"\ngit -C \"$SATELLE_REPOSITORY\" merge --quiet --ff-only \"$SATELLE_REVISION\"\n",
 	})
-	bare := m.remote("origin", "main")
+	bare := m.upstream("origin", "main")
 	tip := lands(t, bare, "main", "landed")
 	m.serve()
 	m.raise("sto_1")
