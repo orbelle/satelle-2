@@ -18,6 +18,7 @@ type SignIn struct {
 	Hub       string `json:"hub"`
 	Principal string `json:"principal"`
 	Token     string `json:"token"`
+	Key       string `json:"key,omitempty"`
 }
 
 func signInsFolder() (string, error) {

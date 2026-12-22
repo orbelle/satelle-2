@@ -28,9 +28,9 @@ func (h *Hub) Close() { h.pool.Close() }
 
 func (h *Hub) Known(ctx context.Context) error { return known(ctx, h.pool) }
 
-func (h *Hub) Account(ctx context.Context, token string) (account int64, err error) {
-	err = h.pool.QueryRow(ctx, "SELECT account FROM cloud.credentials WHERE hash = $1", hash(token)).Scan(&account)
-	return account, missing(err)
+func (h *Hub) Account(ctx context.Context, token string) (account int64, only string, err error) {
+	err = h.pool.QueryRow(ctx, "SELECT account, factory FROM cloud.credentials WHERE hash = $1", hash(token)).Scan(&account, &only)
+	return account, only, missing(err)
 }
 
 func (h *Hub) Join(ctx context.Context, account int64, name string, first ledger.Event) (head cloud.Head, err error) {

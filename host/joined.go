@@ -27,6 +27,7 @@ type Joined struct {
 	Server   string
 	Name     string
 	SignedIn string `json:",omitempty"`
+	Key      string `json:",omitempty"`
 	Unsent   uint64
 	Fault    string `json:",omitempty"`
 }
@@ -141,7 +142,7 @@ func (f *Factory) Joined() (*Joined, error) {
 	if err != nil {
 		j.Fault = err.Error()
 	}
-	j.SignedIn = s.Principal
+	j.SignedIn, j.Key = s.Principal, s.Key
 	return j, nil
 }
 
