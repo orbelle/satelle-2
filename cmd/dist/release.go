@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -15,10 +14,10 @@ import (
 
 // releaseOptions are the inputs of one release build.
 type releaseOptions struct {
-	Root string
-	Out  string // output directory; created, and must not hold an earlier build
-	Only string // GOOS/GOARCH to build alone (local checks); empty builds every platform
-	Main string
+	Root   string
+	Out    string
+	Only   string
+	Branch string
 }
 
 func buildRelease(o releaseOptions) (string, error) {
@@ -30,12 +29,12 @@ func buildRelease(o releaseOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	stamp, err := release.Describe(o.Root, line, o.Main)
+	stamp, err := release.Describe(o.Root, line, o.Branch)
 	if err != nil {
 		return "", err
 	}
-	if !stamp.OnMain {
-		return "", fmt.Errorf("commit %.12s is not a landing of main (not on the first-parent history of %s): only a commit of main is published", stamp.Commit, cmp.Or(stamp.Main, "main"))
+	if !stamp.OnBranch {
+		return "", fmt.Errorf("commit %.12s is not among the first parents of %s since %s began: only a commit of the released branch is published", stamp.Commit, o.Branch, line)
 	}
 	version := stamp.Version
 	tag := release.Tag(version)
@@ -121,7 +120,7 @@ func copyFile(from, to string, mode os.FileMode) error {
 	return os.Chmod(to, mode)
 }
 
-func buildVersion(root, main string) string {
+func buildVersion(root, branch string) string {
 	dot, err := os.ReadFile(filepath.Join(root, ".version"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "dist -version:", err)
@@ -132,7 +131,7 @@ func buildVersion(root, main string) string {
 		fmt.Fprintln(os.Stderr, "dist -version:", err)
 		return "0.0.0-dev"
 	}
-	stamp, err := release.Describe(root, line, main)
+	stamp, err := release.Describe(root, line, branch)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "dist -version: %v; building as %d.%d.0-dev\n", err, line.Major, line.Minor)
 		return fmt.Sprintf("%d.%d.0-dev", line.Major, line.Minor)

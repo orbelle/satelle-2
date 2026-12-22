@@ -57,6 +57,7 @@ func TestAC3SatelleHubImageContract(t *testing.T) {
 		"\nENTRYPOINT [\"/satelle-hub\", \"serve\"]\n",
 		`CMD ["--behind-proxy", "--addr", "private:8080", "--data", "/data"]`,
 		"\nARG COMMIT=\"\"\n",
+		"\nARG VERSION=\"\"\n",
 		hubBuildStep,
 	} {
 		if !strings.Contains(dockerfile, want) {
@@ -82,7 +83,7 @@ func TestAC3SatelleHubImageContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"go run ./cmd/dist -version", "-X main.Version=$version -X main.Commit=$commit", "./cmd/satelle-hub"} {
+	for _, want := range []string{"version=${VERSION:-$(go run ./cmd/dist -version)}", "-X main.Version=$version -X main.Commit=$commit", "./cmd/satelle-hub"} {
 		if !strings.Contains(string(script), want) {
 			t.Errorf("AC3: scripts/build-satelle-hub.sh missing %q", want)
 		}
@@ -92,7 +93,6 @@ func TestAC3SatelleHubImageContract(t *testing.T) {
 func TestAC3HubAndServerBuiltByTheirDockerfileStepsFromOneCommitReportTheSameReleaseVersionAndCommit(t *testing.T) {
 	t.Parallel()
 	src := serverFixture(t)
-	git(t, src, "tag", "v"+publishedLine+".0")
 	land(t, src, "landing 1")
 	land(t, src, "landing 2")
 	commit := land(t, src, "landing 3")

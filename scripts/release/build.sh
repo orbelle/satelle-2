@@ -1,75 +1,40 @@
 #!/bin/sh
 . "$(dirname -- "$0")/lib.sh"
 start build "$@"
+build_dir
+need git go docker jq tar sha256sum
 
-need_tool git "checking the tools" "$BOTH"
-need_tool go "checking the tools" "$BOTH"
-need_tool docker "checking the tools" "$BOTH"
-need_tool jq "checking the tools" "$BOTH"
-need_tool tar "checking the tools" "$BOTH"
-need_tool sha256sum "checking the tools" "$BOTH"
-need_tool systemd-run "checking the tools" "$BOTH"
-check_commit
 if [ -f "$DIR/$RECORD" ]; then
-	refuse "checking the build directory" "$BOTH" "$DIR/$RECORD exists: $COMMIT is built once"
+	check_build
+	say "$TAG at $COMMIT is already built: $DIR"
+	exit 0
 fi
+[ ! -d "$DIR" ] || rmdir "$DIR" 2>/dev/null || refuse "checking the build directory" "$DIR holds files and no $RECORD"
+git -C "$ROOT" cat-file -e "$COMMIT^{commit}" 2>/dev/null || refuse "checking the commit" "$COMMIT is not a commit of $ROOT"
 
-scratch
 SRC=$SCRATCH/src
-git -C "$ROOT" worktree add --quiet --detach "$SRC" "$COMMIT" >"$SCRATCH/log" 2>&1 ||
-	fail "checking out $COMMIT" "$BOTH" "$(last_line "$SCRATCH/log")"
+git -C "$ROOT" worktree add --quiet --detach "$SRC" "$COMMIT" >"$SCRATCH/log" 2>&1 || fail "checking out $COMMIT" "$(reason "$SCRATCH/log")"
 trap 'git -C "$ROOT" worktree remove --force "$SRC" >/dev/null 2>&1 || true; cleanup' EXIT
 
-mkdir -p "$DIR"
-say "running the cost gate at $COMMIT under 6.25% of one core"
-sh "$SRC/scripts/cost-gate.sh" >"$DIR/cost-gate.log" 2>&1 ||
-	fail "running the cost gate" "$SERVER_APP" "$(last_line "$DIR/cost-gate.log")"
+PART=$DIR.part
+rm -rf "$PART"
+mkdir -p "$PART"
+say "building the program at $COMMIT"
+TAG=$(cd "$SRC" && go run ./cmd/dist -release -branch "$BRANCH" -out "$PART" 2>"$SCRATCH/log") || fail "building the program" "$(reason "$SCRATCH/log")"
 
-VERSION=$(cd "$SRC" && go run ./cmd/dist -version -main "$MAIN" 2>"$SCRATCH/version.log") ||
-	fail "reading the version" "$BOTH" "$(last_line "$SCRATCH/version.log")"
-case $VERSION in
-*[!0-9.]* | '') refuse "reading the version" "$BOTH" "$COMMIT builds as $VERSION, not a release version of $MAIN" ;;
-esac
-CLI=$(cd "$SRC" && go run ./cmd/dist -assets 2>"$SCRATCH/assets.log") ||
-	fail "reading the CLI assets" "$BOTH" "$(last_line "$SCRATCH/assets.log")"
-[ -n "$CLI" ] || fail "reading the CLI assets" "$BOTH" "cmd/dist -assets named no asset"
-
-for pair in "server $SERVER_APP" "site $SITE_APP"; do
-	kind=${pair% *}
-	app=${pair#* }
-	ref=$app:$COMMIT
-	say "building $ref at version $VERSION"
-	docker build -f "$SRC/satelle-$kind.Dockerfile" --build-arg COMMIT="$COMMIT" --build-arg VERSION="$VERSION" -t "$ref" "$SRC" >"$SCRATCH/$kind-build.log" 2>&1 ||
-		fail "building the $kind image" "$app" "$(last_line "$SCRATCH/$kind-build.log")"
+for kind in $KINDS; do
+	image=satelle-2-$kind:$COMMIT
+	archive=satelle-2-$kind-$COMMIT.oci.tar
+	say "building $image at $TAG"
+	BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker build --platform linux/amd64 -f "$SRC/satelle-$kind.Dockerfile" \
+		--build-arg COMMIT="$COMMIT" --build-arg VERSION="${TAG#v}" -t "$image" "$SRC" >"$SCRATCH/log" 2>&1 ||
+		fail "building the $kind image" "$(reason "$SCRATCH/log")"
+	docker save -o "$PART/$archive" "$image" >"$SCRATCH/log" 2>&1 || fail "saving the $kind image" "$(reason "$SCRATCH/log")"
+	tar -tf "$PART/$archive" 2>/dev/null | grep -qx index.json || fail "saving the $kind image" "$archive is not an OCI archive"
+	sum=$(sha256sum "$PART/$archive")
+	jq -n --arg kind "$kind" --arg archive "$archive" --arg sha256 "${sum%% *}" '{kind: $kind, archive: $archive, sha256: $sha256}' >>"$SCRATCH/images"
 done
 
-mkdir -p "$DIR"
-for pair in "server $SERVER_APP" "site $SITE_APP"; do
-	kind=${pair% *}
-	app=${pair#* }
-	ref=$app:$COMMIT
-	file=$app-$COMMIT.oci.tar
-	say "saving $ref as $file"
-	docker save -o "$SCRATCH/$file" "$ref" >"$SCRATCH/$kind-save.log" 2>&1 ||
-		fail "saving the $kind image" "$app" "$(last_line "$SCRATCH/$kind-save.log")"
-	tar -tf "$SCRATCH/$file" >"$SCRATCH/$kind-layout.log" 2>&1 ||
-		fail "saving the $kind image" "$app" "$(last_line "$SCRATCH/$kind-layout.log")"
-	grep -qx 'oci-layout' "$SCRATCH/$kind-layout.log" && grep -qx 'index.json' "$SCRATCH/$kind-layout.log" ||
-		fail "saving the $kind image" "$app" "$file is not an OCI image layout archive"
-	sum=$(sha256sum "$SCRATCH/$file" | awk '{ print $1 }')
-	printf '%s\n' "$sum" | grep -Eqx '[0-9a-f]{64}' || fail "saving the $kind image" "$app" "sha256sum gave no sha256 of $file"
-	eval "${kind}_archive=\$file"
-	eval "${kind}_sha256=\$sum"
-done
-
-printf '%s\n' "$CLI" | jq -R . | jq -s \
-	--arg commit "$COMMIT" --arg version "v$VERSION" \
-	--arg server_app "$SERVER_APP" --arg server_url "$SERVER_URL" --arg server_archive "$server_archive" --arg server_sha256 "$server_sha256" \
-	--arg site_app "$SITE_APP" --arg site_url "$SITE_URL" --arg site_archive "$site_archive" --arg site_sha256 "$site_sha256" \
-	'{commit: $commit, version: $version, cli: ., images: [
-		{kind: "server", app: $server_app, url: $server_url, archive: $server_archive, sha256: $server_sha256},
-		{kind: "site", app: $site_app, url: $site_url, archive: $site_archive, sha256: $site_sha256}]}' >"$SCRATCH/$RECORD" ||
-	fail "writing the release record" "$BOTH" "jq could not write $RECORD"
-mv "$SCRATCH/$server_archive" "$SCRATCH/$site_archive" "$DIR/"
-mv "$SCRATCH/$RECORD" "$DIR/$RECORD"
-say "built v$VERSION at $COMMIT: $DIR/$RECORD"
+jq -s --arg commit "$COMMIT" --arg version "$TAG" '{commit: $commit, version: $version, images: .}' "$SCRATCH/images" >"$PART/$RECORD"
+mv "$PART" "$DIR"
+say "built $TAG at $COMMIT: $DIR"

@@ -123,7 +123,7 @@ func TestReleaseAC5TheSiteIsStampedWithTheReleaseVersionAndNeedsNoSiteTag(t *tes
 	if !strings.Contains(build, `-X main.Version=$(VERSION)`) || !strings.Contains(build, "./cmd/satelle-site") || strings.Contains(makefile, `satelle-site\.version`) {
 		t.Errorf("AC5: make build-site is not stamped with the release version:%s", build)
 	}
-	for _, rel := range []string{"scripts/release/build.sh", "scripts/release/tag.sh", "scripts/release/verify.sh", "scripts/release/lib.sh", "satelle-site.Dockerfile", "scripts/build-satelle-site.sh", "Makefile", "docs/HOSTING.md", "docs/RUN.md", "cmd/dist/main.go", "cmd/dist/release.go"} {
+	for _, rel := range []string{"scripts/release/build.sh", "scripts/release/publish.sh", "scripts/release/deploy.sh", "scripts/release/live.sh", "scripts/release/lib.sh", "satelle-site.Dockerfile", "scripts/build-satelle-site.sh", "Makefile", "docs/HOSTING.md", "docs/RUN.md", "cmd/dist/main.go", "cmd/dist/release.go"} {
 		if strings.Contains(readRepo(t, root, strings.Split(rel, "/")...), "satelle-site/v") {
 			t.Errorf("AC5: %s still names a satelle-site/v tag", rel)
 		}

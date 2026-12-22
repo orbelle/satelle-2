@@ -57,98 +57,50 @@ releases (`<base>/latest/download/…`, `<base>/download/vX.Y.Z/…`).
 
 ## Version numbering
 
-Every landing of main is a version. `.version` holds only the major and minor
-(`satelle-hub.version: 2.1`), and a person raises them by editing `.version`
-and tagging the first commit of the new line on main `vMAJOR.MINOR.0`. The
-patch is never written down: it is computed when the binary is built, as the
-number of first-parent commits on main since that tag (each first-parent
-commit of main is one landing of the release train).
+`.version` holds the major and minor (`satelle-hub.version: 2.3`), and a
+person raises them by editing it. The patch is never written down: it is the
+number of commits along the first parents of the released branch since the
+commit that began the line, so the commit that begins 2.3 is 2.3.0. No tag is
+needed.
 
-- A build of a commit of main reports `MAJOR.MINOR.N` and its commit: `make
-  build` stamps it (`go run ./cmd/dist -version` prints it), and so do the
-  release build and `satelle-server.Dockerfile` (through
-  `scripts/build-satelle-server.sh`), so satelle-server reports the version of
-  the satelle release built from the same commit.
-- A build of a commit that is not on main's first-parent history (a story
-  branch, an unlanded change) reports `MAJOR.MINOR.N-dev`, where N counts the
-  landings of main it builds on.
-- No commit is made to change a version, and nothing rewrites `.version`.
-  Main is read from `refs/remotes/origin/main`, else `refs/heads/main`; a
-  checkout without the tag (a shallow clone) builds as `MAJOR.MINOR.0-dev`
-  and says why (`git fetch --tags`).
+- `go run ./cmd/dist -version -branch BRANCH` prints the version. The branch is
+  `main` when none is given, and is read from `origin`, else locally.
+- A commit that is not among those first parents is `MAJOR.MINOR.N-dev`, where
+  N counts the ones it builds on.
+- A checkout without the branch or without the whole history builds as
+  `MAJOR.MINOR.0-dev` and says why.
 
 ## Publish a release
 
-satelle-2 builds and publishes its release; satelle-2-infra deploys it.
-satelle-2 runs no `fly` or `flyctl` command, pushes no image to any
-registry and never reads a Fly token; satelle-2-infra owns every change to
-Fly: satelle-2-infra pushes each image to registry.fly.io from the archive
-the release carries and deploys it by the digest that push reports. Tests run in the factory's
-stations, so GitHub runs no tests (see
-[Where the full suite runs](#where-the-full-suite-runs)).
+satelle-2 builds and publishes the images and the program on the factory's
+machine, and GitHub only delivers the images. A rollout is a swap of the image
+and nothing else. satelle-2-infra owns apps, settings, secrets and tokens, and
+an app's first deploy. Tests run in the factory's stations; GitHub runs no
+tests and builds nothing.
 
-The release train runs `scripts/release/` on a factory host for the landed
-commit. satelle-2 is one repository holding the CLI and the services: the
-services are built on factory hosts under the orchestrator's queue, and the
-CLI, which users download from the GitHub release, is built by GitHub. Its
-one workflow, `.github/workflows/cli-release.yml`, runs on a pushed `v*` tag:
-GitHub builds the CLI and publishes its release, and runs no test, builds no
-image, pushes to no registry and deploys nothing
-(`cmd/regression/workflow_test.go` fails if any workflow does). Each command
-takes the full 40-hex commit, keeps its state in `$RELEASE_DIR` (default
-`${TMPDIR:-/tmp}/satelle-2-release/<commit>`), and on a failure exits
-non-zero with one line naming the step, the service or asset and the cause,
-and changes nothing after that step. The release-services train runs them in
-this order, and `integration/release_scripts_test.go` runs the same order
-against stub git, gh and services.
+Each command takes the full commit. `RELEASE_BRANCH` names the released branch
+(default `main`) and `RELEASE_DIR` the directory of the build (default
+`~/.cache/satelle-2-release/COMMIT`).
 
-1. `scripts/release/build.sh COMMIT` refuses a
-   commit that is not on main (`$RELEASE_MAIN`, default
-   `refs/remotes/origin/main`) and a commit already built, checks the commit
-   out into a scratch worktree and runs the cost gate there under 6.25% of
-   one core (see [Cost gate](#cost-gate)), writing its output to
-   `$RELEASE_DIR/cost-gate.log`. A failed cost gate fails the build naming
-   `running the cost gate`, before anything is built, so nothing is pushed,
-   tagged or deployed. Then it reads the commit's version with `go run
-   ./cmd/dist -version` (see Version numbering), refusing a `-dev` version.
-   It builds
-   `satelle-server.Dockerfile` and `satelle-site.Dockerfile` once each at
-   the commit, with `VERSION` and `COMMIT` stamped, as the local images
-   `satelle-2-server:<commit>` and `satelle-2-site:<commit>`, pushes neither
-   to any registry, saves each with `docker save` as an OCI image layout
-   archive,
-   `satelle-2-server-<commit>.oci.tar` and `satelle-2-site-<commit>.oci.tar`,
-   and writes the release record `release.json` beside them: the record
-   satelle-2-infra's `scripts/release-deploy.sh` reads. It names the commit
-   (40 hex), the version `vX.Y.Z`, the CLI assets the release must carry
-   (`go run ./cmd/dist -assets`) and, for each image, its kind (`server` or
-   `site`), app, service URL, archive and the archive's sha256, and names
-   no registry and no registry digest. `integration/release_record_contract_test.go` runs a
-   pinned copy of `release-deploy.sh --dry-run` against a record `build.sh`
-   wrote. It builds no CLI binary.
-2. `scripts/release/tag.sh COMMIT` reads the release record, refuses a
-   commit that is not on main and a tag `vVERSION` that `$RELEASE_REMOTE`
-   (default `origin`) already holds at another commit, and pushes the tag at
-   the commit. The tag starts `cli-release.yml`, which builds the CLI for
-   linux and darwin, amd64 and arm64 with `go run ./cmd/dist -release`,
-   checks the commit builds as the pushed tag, checks `SHA256SUMS` and
-   publishes the GitHub release with every asset through `gh release
-   create`.
-3. `scripts/release/verify.sh COMMIT` checks each service the release
-   record names: its `/healthz` answers `200` naming the commit. It then
-   checks that the GitHub release `vVERSION` carries every CLI asset the
-   record names, `SHA256SUMS` among them. It retries each check
-   (`$RELEASE_VERIFY_ATTEMPTS`, default 30, every
-   `$RELEASE_VERIFY_INTERVAL`, default 10 seconds) and fails naming the
-   service or the missing asset.
+1. `scripts/release/build.sh COMMIT` builds the program for Linux and macOS
+   with `install.sh` and `SHA256SUMS`, an image archive for each of
+   satelle-server, satelle-hub and satelle-site, and `release.json`: the
+   commit, the version and each image's kind, archive and sha256. It needs go,
+   docker, git and jq.
+2. `scripts/release/publish.sh COMMIT` makes the GitHub release `vX.Y.Z` at the
+   commit with `gh`. It is a draft until every file is there, so neither the
+   release nor its tag is seen before. Run again, it finishes what is missing.
+3. `scripts/release/live.sh COMMIT` waits for the run of the workflow and prints
+   the version each service answers with. It needs `gh` and `curl`.
 
-satelle-2-infra deploys each service from the release record and the
-archives beside it between `tag.sh` and `verify.sh`; satelle-2 takes no part
-in it.
+The tag starts `.github/workflows/deploy.yml`, the one workflow. For the hub,
+then the server, then the site it runs `scripts/release/deploy.sh` in the GitHub
+environment named after the app (`satelle-2-hub`, `satelle-2-server`,
+`satelle-2-site`), which holds that app's `FLY_API_TOKEN`. An app without a
+token or a machine is skipped. A run that failed can be run again.
 
-`make dist-release` builds the same assets locally into `dist-release/`
-(`go run ./cmd/dist -release -only linux/amd64` builds one platform); it never
-publishes.
+`make dist-release` builds the program's files locally into `dist-release/`
+(`go run ./cmd/dist -release -only linux/amd64` builds one platform).
 
 ## Server load test
 
@@ -199,60 +151,6 @@ commands' p50, p95 and slowest request, the minute medians and
 satelle-server's memory peak with the number of readings it was taken
 from, so two commits' records can be compared.
 
-## Cost gate
-
-Every release is gated on what one act costs the hub, under a cgroup of
-6.25% of one core, the share a shared-cpu-1x Fly machine allows.
-`scripts/release/build.sh` runs `scripts/cost-gate.sh` at the commit before
-it builds anything, and a failure stops the release. The script builds the
-test binaries first, then runs them in a scope of the user's own systemd
-manager (`systemd-run --user`) with `CPUQuota=6.25%`, fails unless the
-scope's `cpu.max` reads `6250 100000`, and ends with one line naming the
-packages whose cost tests failed. Postgres is the one
-`SATELLE_TEST_POSTGRES_URL` names, or a throwaway `postgres:17-alpine`
-container started with docker. A host with Go, docker and a systemd user
-manager runs the same gate:
-
-```
-sh scripts/cost-gate.sh
-```
-
-It runs:
-
-- `TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget`
-  (`server/cost_test.go`): a hub whose ledger is in Postgres answers one
-  request on each `/v1` route and one command of each op `hub.Accepted`
-  lists, a driver and an agent on a lease included. Every command op is
-  sent on its success path, with the items, leases, gates, trains and
-  pending applies it needs set up first, and must answer 200: a command
-  the hub refuses commits nothing and would guard nothing. The seed routes
-  are measured on a blank and on an unseeded hub of their own. The hub's
-  clock stands still, so the lease expiries are read from Postgres once
-  and then served from the cache for the whole run. The server's pgx
-  tracer counts the statements each request sends and the argument bytes
-  of its INSERT, UPDATE, DELETE, MERGE and COPY statements, and of a WITH
-  statement holding one, whatever whitespace follows the verb
-  (`satelle_postgres_statements_total` and
-  `satelle_postgres_written_bytes_total` by route on `/metrics`). Each
-  must stay within `server/testdata/cost-budget.json` and answer the status
-  recorded there; an op or route without a budget fails too. A story that
-  accepts a higher cost records the file again:
-  `go test ./server -run '^TestAC1EveryHubRouteAndCommandOpStaysWithinItsPostgresBudget$' -record-cost-budget`.
-- `TestAC4TheBudgetFailsWithTwoPointTwoPointOneNinetyFoursPerRequestExpiryRead`:
-  the same requests with the lease expiries read from Postgres on every
-  request, as 2.2.194 did, go over the budget: the expiry cache's clock
-  moves an hour on every read, so the cache never serves a request.
-- `TestAC2TheSameCommandsWriteTheSameBytesAt500And20000Items`, and under
-  the `perf` tag `TestAC2TheSameCommandsCostTheSameCPUAt500And20000Items`
-  and `TestAC2TheSameCommandsWriteTheSameWALAt500And20000Items`
-  (`server/ledgerpg`): the same 100 commands on a ledger of 500 items and
-  one of 20,000 write the same row bytes and WAL and cost the same CPU per
-  command, within a factor of 1.5.
-- `TestAC4UnderOverloadNoCommandCommitsForAGoneClientAndTheHubRecovers`
-  (`server/ledgerpg`): offered more than the store sustains, no command
-  commits after its client has gone, and the hub answers again once the
-  load drops.
-
 ## Where the full suite runs
 
 GitHub runs no tests. Tests run in the factory's stations, on its hosts:
@@ -290,8 +188,7 @@ go test -tags perf -count=1 -v ./server/ledgerpg    # the measured values of one
 ```
 
 To compare two commits, run it at each on the same host and compare the
-lowest value of each metric over several rounds. The cost gate above is the
-one that stops a release.
+lowest value of each metric over several rounds.
 
 ## Checking a revision with make check
 

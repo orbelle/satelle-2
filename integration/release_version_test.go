@@ -7,7 +7,7 @@ import (
 	"github.com/orbelle/satelle/v2/internal/release"
 )
 
-const publishedLine = "2.2"
+const publishedLine = "2.3"
 
 func TestDotVersionHoldsTheReleaseLineAC1(t *testing.T) {
 	t.Parallel()
