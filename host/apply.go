@@ -144,7 +144,57 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	if err != nil {
 		return nil, notes, err
 	}
-	return set, notes, missing(set, dir, c, agents)
+	return set, append(notes, unfilled(set, c)...), missing(set, dir, c, agents)
+}
+
+func unfilled(set *engine.Set, c Config) []string {
+	var notes []string
+	held := map[string]bool{"": true, engine.Orchestrator: true}
+	for name, roles := range c.People {
+		held[name] = true
+		for _, role := range roles {
+			held[role] = true
+		}
+	}
+	usable := map[string]bool{}
+	for _, r := range c.Repositories {
+		for _, name := range r.Secrets {
+			usable[name] = true
+		}
+	}
+	person := func(at string, names ...string) {
+		if len(names) != 0 && !slices.ContainsFunc(names, func(name string) bool { return held[name] }) {
+			notes = append(notes, fmt.Sprintf("%s is for %s, and people in %s names nobody who is that", at, strings.Join(names, " or "), configFile))
+		}
+	}
+	secret := func(at string, list []string) {
+		for _, name := range list {
+			if !usable[name] {
+				notes = append(notes, fmt.Sprintf("%s uses secret %s, and no repository in %s may use it", at, name, configFile))
+			}
+		}
+	}
+	for _, flow := range slices.Sorted(maps.Keys(set.Workflows)) {
+		w := set.Workflows[flow]
+		in := set.From["workflow "+flow] + ": workflow " + flow
+		for _, name := range slices.Sorted(maps.Keys(w.Steps)) {
+			at := in + ", step " + name
+			person(at, w.Steps[name].Person)
+			secret(at, w.Steps[name].Secrets)
+		}
+		for i, r := range w.Routes {
+			person(fmt.Sprintf("%s, route %d", in, i+1), r.By...)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(set.Gates)) {
+		at := set.From["gate "+name] + ": gate " + name
+		person(at, set.Gates[name].Person)
+		secret(at, set.Gates[name].Secrets)
+	}
+	for _, name := range slices.Sorted(maps.Keys(set.Queues)) {
+		person(set.From["queue "+name]+": queue "+name, set.Queues[name].By...)
+	}
+	return notes
 }
 
 func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) error {
