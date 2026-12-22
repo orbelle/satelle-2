@@ -121,10 +121,15 @@ const hold = "echo start >> $stage/$SATELLE_ITEM\nwhile [ ! -e $stage/open-$SATE
 
 func (m *member) waits(id string, want ...string) {
 	m.t.Helper()
+	m.lists(id, func(s Status) []Line { return s.Waits }, want...)
+}
+
+func (m *member) lists(id string, of func(Status) []Line, want ...string) {
+	m.t.Helper()
 	m.until(fmt.Sprintf("status says of %s %q", id, want), func() bool {
 		now, err := m.Status(m.t.Context())
 		must(m.t, err)
-		return slices.ContainsFunc(now.Waits, func(l Line) bool {
+		return slices.ContainsFunc(of(now), func(l Line) bool {
 			return l.Item == id && !slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(l.What, w) })
 		})
 	})
@@ -219,7 +224,9 @@ func TestAC3AStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testi
 		t.Errorf("AC7: %+v %v", now.Runs, err)
 	}
 	a.raise("sto_3")
-	a.waits("sto_3", "(host 1): this machine works on 1 of 1 items", "(host 2): it works on 1 of 1 items")
+	for _, m := range fl.hosts {
+		m.lists("sto_3", func(s Status) []Line { return s.Places }, "(host 1): this machine works on 1 of 1 items", "(host 2): it works on 1 of 1 items")
+	}
 
 	b.cut.Store(true)
 	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
@@ -457,4 +464,110 @@ func TestAC3AC6AnAnswerThatNobodyWaitsForIsDroppedWhileItsGateIsOpen(t *testing.
 	}
 	write(t, filepath.Join(fl.stage, "answer"), "")
 	a.until("the story ends", func() bool { return a.ended("sto_1") })
+}
+
+func TestAC2AnItemWaitsForAPlaceOnlyOnTheHostsThatCouldTakeIt(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	has := []string{repositoryOf("child"), remoteOf("child")}
+	for _, need := range append(has, agentOf("writer")) {
+		w.able.found[need] = finding{}
+	}
+	for _, c := range []struct {
+		name  string
+		here  int
+		other offer
+		agent string
+		who   string
+		full  []string
+	}{
+		{"both are full", 1, offer{Items: 1, Full: "pressed", Has: has}, "", "", []string{"host 1", "host 2"}},
+		{"the other cannot do it", 1, offer{Items: 1, Full: "pressed"}, "", "", []string{"host 1"}},
+		{"the other has a place", 1, offer{Items: 1, Has: has}, "", "host 2", nil},
+		{"the other has no such agent", 1, offer{Items: 1, Has: has}, "writer", "", []string{"host 1"}},
+		{"this one has a place", 0, offer{Items: 1, Full: "pressed", Has: has}, "", "host 1", nil},
+	} {
+		text, err := json.Marshal(c.other)
+		must(t, err)
+		w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
+		w.count("sto_2", c.here)
+		w.count("sto_3", c.here)
+		who, why, full := w.assign(t.Context(), engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Agent: c.agent})
+		if who != c.who || !slices.Equal(full, c.full) {
+			t.Errorf("%s: it goes to %q, and %v are full: %s", c.name, who, full, why)
+		}
+		w.count("sto_2", -c.here)
+		w.count("sto_3", -c.here)
+	}
+}
+
+func TestAC4AHostThatLacksTheAppliedCommitOrAnAgentIsNotOneWithoutAPlace(t *testing.T) {
+	w := newTrial(t)
+	w.edit("agents.toml", "[agents.writer]", "[agents.writer]\nat_once = 1")
+	w.edit("satelle.toml", "items = 2", "items = 2\n[machine.pressure]\ncpu = 30")
+	git(t, w.Root, "commit", "--quiet", "-am", "Set limits")
+	w.apply()
+	old := pressureDir
+	pressureDir = t.TempDir()
+	defer func() { pressureDir = old }()
+	source, err := w.source()
+	must(t, err)
+	agents, err := w.agentsAt(t.Context(), source)
+	must(t, err)
+	learnt := func(cpu int) offer {
+		t.Helper()
+		write(t, filepath.Join(pressureDir, "cpu"), fmt.Sprintf("some avg10=%d.00 avg60=1.00 avg300=0.00 total=1\n", cpu))
+		for name := range agents {
+			w.able.found[agentOf(name)] = finding{until: time.Now().Add(time.Hour)}
+		}
+		must(t, w.learn(t.Context()))
+		o := w.able.offer()
+		o.Has, o.Lacks = []string{repositoryOf("child"), remoteOf("child"), agentOf("writer")}, nil
+		return o
+	}
+	pressed := learnt(90)
+	kept := filepath.Join(w.Root, ".git")
+	must(t, os.Rename(kept, kept+"-away"))
+	behind, both := learnt(1), learnt(90)
+	must(t, os.Rename(kept+"-away", kept))
+	free := learnt(1)
+	if !strings.Contains(pressed.Full, "under pressure") || !strings.Contains(behind.Full, "the applied commit") || free.Full != "" {
+		t.Fatalf("%q, %q and %q", pressed.Full, behind.Full, free.Full)
+	}
+	for i, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: "article"}, ann))
+		if i == 2 {
+			break
+		}
+		due, err := w.Book.Due()
+		must(t, err)
+		at := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == id })
+		must(t, w.Book.Do(due[at], satelle, []string{worker, "host 2"}[i]))
+	}
+	for _, c := range []struct {
+		name  string
+		agent string
+		here  int
+		other offer
+		why   string
+		full  []string
+	}{
+		{"the agent is at its limit, and the other is behind", "writer", 0, behind, "sessions open", nil},
+		{"the agent is at its limit on both, and the other is under pressure", "writer", 0, pressed, "sessions open", nil},
+		{"this one is full, and the other is behind", "", 1, behind, "the applied commit", []string{"host 1"}},
+		{"this one is full, and the other is behind and under pressure", "", 1, both, "the applied commit", []string{"host 1"}},
+		{"this one is full, and the other is under pressure", "", 1, pressed, "under pressure", []string{"host 1", "host 2"}},
+	} {
+		text, err := json.Marshal(c.other)
+		must(t, err)
+		w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
+		w.count("sto_4", c.here)
+		who, why, full := w.assign(t.Context(), engine.Action{Item: "sto_3", Step: "first", Kind: engine.KindCommand, Agent: c.agent})
+		if who != "" || !slices.Equal(full, c.full) || !strings.Contains(why, c.why) {
+			t.Errorf("%s: it goes to %q, and %v are full: %s", c.name, who, full, why)
+		}
+		w.count("sto_4", -c.here)
+	}
 }
