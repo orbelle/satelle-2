@@ -64,7 +64,7 @@ func TestAnAgentFindsTheWorkThatAKilledAttemptLeft(t *testing.T) {
 	must(t, p.begin(t.Context(), p.start(1), at.ID))
 	write(t, filepath.Join(p.dir, "parts/left"), "3\n")
 	w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Command: "vet", Visit: 1, Source: git(t, w.Root, "rev-parse", "HEAD")})
-	r := w.runner(w.perform).Run(t.Context(), engine.Action{Item: "sto_1", Kind: engine.KindAgent, Agent: "coder", Skill: "coder", Step: "code", Visit: 1,
+	r := w.runner(w.perform).Run(t.Context(), engine.Action{Item: "sto_1", Kind: engine.KindAgent, Agent: "coder", Family: "claude", Skill: "coder", Step: "code", Visit: 1,
 		Attempt: 2, Revision: at, Writes: []string{"parts"}, Source: git(t, w.Root, "rev-parse", "HEAD")})
 	if r.Verdict != engine.Passed {
 		t.Fatalf("%+v", r)
@@ -72,4 +72,54 @@ func TestAnAgentFindsTheWorkThatAKilledAttemptLeft(t *testing.T) {
 	if got := w.revision("sto_1").Paths; !slices.Equal(got, []string{"parts/left"}) {
 		t.Fatalf("the work that was left is gone: %v", got)
 	}
+}
+
+func TestAnAgentWhoseFamilyChangedSinceTheAttemptStartedIsNotStarted(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	p := w.story("sto_1", "child")
+	a := engine.Action{Item: "sto_1", Kind: engine.KindAgent, Agent: "coder", Skill: "coder", Step: "code", Visit: 1,
+		Attempt: 1, Revision: w.revision("sto_1"), Writes: []string{"parts"}, Source: git(t, w.Root, "rev-parse", "HEAD")}
+	attempt := func(from, to string) engine.Report {
+		t.Helper()
+		who, err := w.author(t.Context(), a)
+		must(t, err)
+		a.Session, a.Family = who.Session, who.Family
+		if from != to {
+			w.edit(agentsFile, from, to)
+			git(t, w.Root, "commit", "--quiet", "-am", "Another agent")
+			w.apply()
+		}
+		return w.runner(w.perform).Run(t.Context(), a)
+	}
+	if r := attempt("", ""); r.Verdict != engine.Passed || r.Family != "claude" || r.Session != a.Session {
+		t.Fatalf("with nothing changed: %+v", r)
+	}
+	if r := attempt("coder-model", "newer-model"); r.Verdict != engine.Passed || r.Family != "claude" {
+		t.Fatalf("with another model of the same family: %+v", r)
+	}
+	before := git(t, p.dir, "rev-parse", "HEAD")
+	r := attempt("model = \"newer-model\"\nfamily = \"claude\"", "model = \"newer-model\"\nfamily = \"grok\"")
+	if r.Verdict != engine.Cannot || r.Reason != "agent coder was of the model family claude when the attempt started, and is now of grok" {
+		t.Fatalf("%+v", r)
+	}
+	if exists(w.sessionDir(a.Session)) || git(t, p.dir, "rev-parse", "HEAD") != before {
+		t.Fatal("the session was started")
+	}
+	if r := attempt("", ""); r.Verdict != engine.Passed || r.Family != "grok" {
+		t.Fatalf("the next attempt: %+v", r)
+	}
+}
+
+func TestAnAuthorWhoseFamilyCannotBeReadIsAnError(t *testing.T) {
+	w := newTrial(t)
+	a := engine.Action{Item: "sto_1", Kind: engine.KindAgent, Agent: "coder"}
+	_, err := w.author(t.Context(), a)
+	holds(t, err, errNothingApplied.Error())
+	w.apply()
+	_, err = w.author(t.Context(), engine.Action{Agent: "nobody"})
+	holds(t, err, "holds no agent nobody")
+	write(t, w.runtime("commits", git(t, w.Root, "rev-parse", "HEAD"), agentsFile), "broken")
+	_, err = w.author(t.Context(), a)
+	holds(t, err, agentsFile)
 }

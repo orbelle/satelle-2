@@ -103,7 +103,7 @@ type Loop struct {
 	Every     time.Duration
 	Take      func(Action) bool
 	Tell      func(string)
-	Author    func(Action) Author
+	Author    func(Action) (Author, error)
 }
 
 type job struct {
@@ -254,7 +254,12 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		}
 		var author Author
 		if a.Kind == KindAgent && s.Author != nil {
-			author = s.Author(a)
+			if author, err = s.Author(a); err != nil {
+				if err := s.told(refuse("the work of %s at %s is not started: %v", a.Item, a.Step, err)); err != nil {
+					return changed, err
+				}
+				continue
+			}
 		}
 		if err := s.Book.begin(a, s.By, s.Worker, author); err != nil {
 			if err := s.told(err); err != nil {

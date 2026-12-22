@@ -178,13 +178,25 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	return c.Run(ctx, a), nil
 }
 
-func (f *Factory) author(ctx context.Context, a engine.Action) engine.Author {
-	who := engine.Author{Session: newUUID()}
-	if source, err := f.source(); err == nil {
-		agents, _ := f.agentsAt(ctx, source)
-		who.Family = agents[a.Agent].Family
+func (f *Factory) agent(ctx context.Context, name string) (Agent, error) {
+	source, err := f.source()
+	if err != nil {
+		return Agent{}, err
 	}
-	return who
+	agents, err := f.agentsAt(ctx, source)
+	if err != nil {
+		return Agent{}, err
+	}
+	agent, ok := agents[name]
+	if !ok {
+		return agent, fmt.Errorf("the applied %s holds no agent %s", agentsFile, name)
+	}
+	return agent, nil
+}
+
+func (f *Factory) author(ctx context.Context, a engine.Action) (engine.Author, error) {
+	agent, err := f.agent(ctx, a.Agent)
+	return engine.Author{Session: newUUID(), Family: agent.Family}, err
 }
 
 func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent, session, error) {
@@ -193,17 +205,12 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 	if err != nil {
 		return s, Agent{}, made, err
 	}
-	source, err := f.source()
+	agent, err := f.agent(ctx, a.Agent)
 	if err != nil {
-		return s, Agent{}, made, err
+		return s, agent, made, err
 	}
-	agents, err := f.agentsAt(ctx, source)
-	if err != nil {
-		return s, Agent{}, made, err
-	}
-	agent, ok := agents[a.Agent]
-	if !ok {
-		return s, agent, made, fmt.Errorf("the applied %s holds no agent %s", agentsFile, a.Agent)
+	if a.Kind == engine.KindAgent && agent.Family != a.Family {
+		return s, agent, made, fmt.Errorf("agent %s was of the model family %s when the attempt started, and is now of %s", a.Agent, a.Family, agent.Family)
 	}
 	skill, err := skillText(s.substrate, a.Skill)
 	if err != nil {
