@@ -96,11 +96,10 @@ func newMaker(t *testing.T, s *cloudtest.Stage) maker {
 func TestAC1AKeyCountsOnlyAfterItsPersonHasConfirmedWhatThePageShows(t *testing.T) {
 	t.Parallel()
 	s := cloudtest.New(t)
-	m := newMaker(t, s)
 	bob := cloudtest.Person{Subject: "sub-bob", Email: "bob@example.com", Principal: "bob"}
-	bobServer := s.StartServer(bob, m.at.Hub).URL
+	bobServer := s.StartServer(bob, "https://hub.example").URL
+	m := newMaker(t, s)
 	bobs := s.SignIn(bobServer, bob)
-	bobs.SetCookie(m.server, bobs.Cookie(bobServer, "satelle-session"))
 
 	public, private, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -134,7 +133,7 @@ func TestAC1AKeyCountsOnlyAfterItsPersonHasConfirmedWhatThePageShows(t *testing.
 	if status != http.StatusOK {
 		t.Fatalf("AC1: %d", status)
 	}
-	if page, _ := cloudtest.Confirm(bobs, m.server, device.Word, "approve"); page.Status != http.StatusNotFound {
+	if page, _ := cloudtest.Confirm(bobs, bobServer, device.Word, "approve"); page.Status != http.StatusNotFound {
 		t.Errorf("AC1: bob confirms a key of ann: %d", page.Status)
 	}
 	page := m.browser.Submit(m.browser.Open(m.server+"/device"), "/device", url.Values{"user_code": {device.Word}})
@@ -277,6 +276,8 @@ func TestAC4AKeyOfAFactoryReachesNothingElse(t *testing.T) {
 func TestAC5APersonSeesTheirKeysAndRevokesOneInTheBrowser(t *testing.T) {
 	t.Parallel()
 	s := cloudtest.New(t)
+	bob := cloudtest.Person{Subject: "sub-bob", Email: "bob@example.com", Principal: "bob"}
+	bobServer := s.StartServer(bob, "https://hub.example").URL
 	m := newMaker(t, s)
 	if page := m.browser.Open(m.server + "/keys"); !strings.Contains(page.Body, "You have no key") || !strings.Contains(page.Body, `<a href="/keys">Keys</a>`) {
 		t.Errorf("AC5: with no key:\n%s", page.Body)
@@ -295,8 +296,6 @@ func TestAC5APersonSeesTheirKeysAndRevokesOneInTheBrowser(t *testing.T) {
 	if !strings.Contains(page.Body, row(second, "trial", "never<")) || !strings.Contains(page.Body, row(first, "every factory", "20")) {
 		t.Errorf("AC5: the keys are shown as\n%s", page.Body)
 	}
-	bob := cloudtest.Person{Subject: "sub-bob", Email: "bob@example.com", Principal: "bob"}
-	bobServer := s.StartServer(bob, m.at.Hub).URL
 	bobs := s.SignIn(bobServer, bob)
 	if page := bobs.Open(bobServer + "/keys"); strings.Contains(page.Body, "old") {
 		t.Errorf("AC5: bob sees the keys of ann:\n%s", page.Body)

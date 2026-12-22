@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -71,9 +72,9 @@ func Empty(t testing.TB) Database {
 		return u.String()
 	}
 	d.Owner, d.Server, d.Hub = at(""), at(d.ServerRole), at(d.HubRole)
-	Exec(t, admin, "CREATE DATABASE "+name, "CREATE ROLE "+d.ServerRole+" LOGIN PASSWORD '"+Password+"'", "CREATE ROLE "+d.HubRole+" LOGIN PASSWORD '"+Password+"'")
+	Exec(t, admin, "CREATE DATABASE "+name, "CREATE ROLE "+d.ServerRole+" LOGIN CREATEROLE PASSWORD '"+Password+"'", "GRANT CREATE ON DATABASE "+name+" TO "+d.ServerRole)
 	t.Cleanup(func() {
-		Exec(t, admin, "DROP DATABASE "+name+" WITH (FORCE)", "DROP ROLE "+d.ServerRole, "DROP ROLE "+d.HubRole)
+		Exec(t, admin, "DROP DATABASE "+name+" WITH (FORCE)", "DROP ROLE IF EXISTS "+d.HubRole, "DROP ROLE "+d.ServerRole)
 	})
 	return d
 }
@@ -84,7 +85,7 @@ var before string
 func Before(t testing.TB) Database {
 	t.Helper()
 	d := Empty(t)
-	Exec(t, d.Owner, strings.NewReplacer("SERVER_ROLE", d.ServerRole, "HUB_ROLE", d.HubRole).Replace(before))
+	Exec(t, d.Server, "CREATE ROLE "+d.HubRole+" LOGIN PASSWORD '"+Password+"'", strings.NewReplacer("SERVER_ROLE", d.ServerRole, "HUB_ROLE", d.HubRole).Replace(before))
 	return d
 }
 
@@ -101,17 +102,23 @@ func Hold(t testing.TB, address string, factory int64, events []ledger.Event) {
 	}
 }
 
-func Migrate(t testing.TB, d Database) (int, error) {
-	t.Helper()
-	return store.Schema.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole)
-}
-
 func Migrated(t testing.TB) Database {
 	t.Helper()
 	d := Empty(t)
-	_, err := Migrate(t, d)
-	must(t, err)
+	d.Open(t, Ann, log.New(io.Discard, "", 0)).Close()
 	return d
+}
+
+func (d Database) Setup(owner Person) store.Setup {
+	return store.Setup{Address: d.Server, HubLogin: d.HubRole, HubPassword: Password,
+		Owner: store.Owner{Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal}}
+}
+
+func (d Database) Open(t testing.TB, owner Person, log *log.Logger) *store.Server {
+	t.Helper()
+	held, err := store.OpenServer(t.Context(), d.Setup(owner), nil, log)
+	must(t, err)
+	return held
 }
 
 type Log struct {
@@ -170,8 +177,7 @@ func (s *Stage) StartHub() *httptest.Server {
 
 func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	s.t.Helper()
-	held, err := store.OpenServer(s.t.Context(), s.Server, nil)
-	must(s.t, err)
+	held := s.Open(s.t, owner, log.New(io.Discard, "", 0))
 	server := httptest.NewUnstartedServer(nil)
 	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Site: "https://satelle.example", Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal}
 	server.Config.Handler = web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, s.service(cloud.ServerName), held)

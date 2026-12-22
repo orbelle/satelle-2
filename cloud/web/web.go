@@ -231,10 +231,7 @@ func (w *web) callback(out http.ResponseWriter, r *http.Request) error {
 	if !who.Verified() || !strings.EqualFold(strings.TrimSpace(who.Email), w.Email) {
 		return cloud.Refuse(http.StatusForbidden, "You are signed in as %s, and only the owner of this server may use it.", cmp.Or(who.Email, "a person without an email"))
 	}
-	secret, err := w.store.SignIn(r.Context(), w.Namespace, who.Subject, who.Email, w.Principal)
-	if errors.Is(err, store.ErrTaken) {
-		return cloud.Refuse(http.StatusForbidden, "The owner of this server has signed in with another account of the sign-in service, and only that one may use it.")
-	}
+	secret, err := w.store.SignIn(r.Context(), who.Subject)
 	if err != nil {
 		return err
 	}

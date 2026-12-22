@@ -177,8 +177,7 @@ No test run uses the race detector. The satelle repository's GitHub runs no test
 stations, and its release train's integration-tests station runs the integration gate before a candidate lands. The
 satelle repository builds and publishes its release on the factory's machine with its scripts/release/ commands, in this
 order: build.sh builds the program for Linux and macOS, an image archive for each of satelle-hub, satelle-server and
-satelle-site, and release.json, which names the commit, the version, the version of the database's schema that the
-images need and each archive's sha256; publish.sh makes the
+satelle-site, and release.json, which names the commit, the version and each archive's sha256; publish.sh makes the
 GitHub release vVERSION at the commit, which is seen, with its tag, only when every file is there; live.sh waits for the
 rollout and fails unless every service answers with the released commit, but for one given to it by name as not
 deployed yet. The tag starts the repository's one GitHub workflow, deploy.yml, which builds nothing: it swaps each

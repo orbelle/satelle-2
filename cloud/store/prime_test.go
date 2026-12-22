@@ -6,7 +6,6 @@ import (
 	"slices"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -46,7 +45,7 @@ func TestAC2AHostOfAPersonOrAKeyComesBeforeADeviceAndOneThatHandedBackComesLast(
 	t.Parallel()
 	for _, first := range []string{"person", "key"} {
 		s := open(t)
-		account, _ := s.person(t, "ann")
+		account, _ := s.ann(t)
 		device, better := s.joined(t, account, "device"), s.joined(t, account, first)
 		n := s.beat(t, device, false)
 		if !n.Prime || n.Yield || n.Milliseconds != store.Lease.Milliseconds() || len(n.Hosts) != 2 {
@@ -87,7 +86,7 @@ func TestAC2AHostOfAPersonOrAKeyComesBeforeADeviceAndOneThatHandedBackComesLast(
 func TestAC2TwoCopiesOfTheHubNeverNameTwo(t *testing.T) {
 	t.Parallel()
 	s := open(t)
-	account, _ := s.person(t, "ann")
+	account, _ := s.ann(t)
 	copied, err := store.OpenHub(t.Context(), s.Hub, nil)
 	must(t, err)
 	t.Cleanup(copied.Close)
@@ -125,7 +124,7 @@ func TestAC2TwoCopiesOfTheHubNeverNameTwo(t *testing.T) {
 func TestAC3TheDatabaseTakesEventsOnlyFromThePrimeUnderItsNumber(t *testing.T) {
 	t.Parallel()
 	s := open(t)
-	account, _ := s.person(t, "ann")
+	account, _ := s.ann(t)
 	one, two := s.joined(t, account, "person"), s.joined(t, account, "person")
 	events := cloudtest.Ledger(5, "{}")
 	add := func(who store.Machine, term uint64, from, to int) error {
@@ -171,7 +170,7 @@ func TestAC3TheDatabaseTakesEventsOnlyFromThePrimeUnderItsNumber(t *testing.T) {
 func TestAC2ASignInThatIsReplacedStaysTheSameHostAndOneThatIsRevokedIsNoHost(t *testing.T) {
 	t.Parallel()
 	s := open(t)
-	account, _ := s.person(t, "ann")
+	account, _ := s.ann(t)
 	token := s.token(t, account, "")
 	who, err := s.hub.Who(t.Context(), token)
 	must(t, err)
@@ -208,14 +207,12 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	d := cloudtest.Before(t)
 	events := cloudtest.Ledger(4, "{}")
 	cloudtest.Hold(t, d.Owner, 1, events[:2])
-	at, err := store.Schema.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole)
-	if err != nil || at != 3 {
+	server := d.Open(t, cloudtest.Ann, silent)
+	t.Cleanup(server.Close)
+	if at, err := server.Known(t.Context()); err != nil || at != 3 {
 		t.Fatalf("AC7: %d %v", at, err)
 	}
 	cloudtest.Hold(t, d.Hub, 1, events[2:3])
-	server, err := store.OpenServer(t.Context(), d.Server, nil)
-	must(t, err)
-	t.Cleanup(server.Close)
 	hub, err := store.OpenHub(t.Context(), d.Hub, nil)
 	must(t, err)
 	t.Cleanup(hub.Close)
@@ -233,7 +230,10 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 		t.Errorf("AC7: %+v %v", got, err)
 	}
 	hosts, err := server.Hosts(t.Context(), 1, "trial")
-	if err != nil || len(hosts) != 1 || hosts[0].Signed != cloud.ByPerson || hosts[0].Machine != "nuc" || !hosts[0].Prime || time.Since(hosts[0].Seen) > time.Minute {
+	if err != nil || len(hosts) != 1 || hosts[0].Signed != cloud.ByPerson || hosts[0].Machine != "nuc" || !hosts[0].Prime {
 		t.Errorf("AC7: %+v %v", hosts, err)
+	}
+	if n := count(t, connect(t, d.Owner), "SELECT count(*) FROM cloud.hosts WHERE seen > clock_timestamp() - interval '1 minute'"); n != 1 {
+		t.Errorf("AC7: %d hosts were seen just now", n)
 	}
 }

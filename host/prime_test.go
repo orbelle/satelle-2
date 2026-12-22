@@ -3,6 +3,8 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -222,10 +224,15 @@ func TestAC4TheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves(t *testing.
 		t.Errorf("AC6: %+v %v", now.Joined, err)
 	}
 	a.stop()
-	left := time.Now()
 	b.says("this host is prime under number")
-	if took := time.Since(left); took > 10*time.Second {
-		t.Errorf("AC4: a prime that left was followed after %s", took)
+	now, err = b.Status(t.Context())
+	must(t, err)
+	seen := map[bool]time.Time{}
+	for _, h := range now.Joined.Hosts {
+		seen[h.Prime && h.This] = h.Seen
+	}
+	if took := seen[true].Sub(seen[false]); len(seen) != 2 || took > 10*time.Second {
+		t.Errorf("AC4: by the clock of the hub a prime that left was followed after %s: %+v", took, now.Joined.Hosts)
 	}
 	b.raise("sto_2")
 	b.until("the next prime does the work", func() bool { return b.ended("sto_2") })
@@ -321,8 +328,7 @@ func TestAC5AC7AHostThatJoinedUnderTheReleaseBeforeAndIsTheOnlyOneGoesOnWithAndW
 	first, err := w.store.Read(0)
 	must(t, err)
 	cloudtest.Hold(t, d.Owner, 1, first)
-	_, err = cloudtest.Migrate(t, d)
-	must(t, err)
+	d.Open(t, cloudtest.Ann, log.New(io.Discard, "", 0)).Close()
 	s := newSite(t, d)
 	m := &member{trial: w, server: "http://127.0.0.1:1"}
 	write(t, w.runtime("joined.json"), `{"Server":"http://127.0.0.1:1","Name":"trial","Sent":1}`)

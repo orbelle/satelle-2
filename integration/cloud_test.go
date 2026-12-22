@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -268,7 +269,7 @@ func (i *installed) migrateWhileTheyWork(b *browsertest.Browser, server, hub str
 	}
 	schema(known)
 	last := store.Schema[known-1]
-	later := append(slices.Clone(store.Schema), store.Version{Lowest: last.Lowest, Rights: last.Rights + "GRANT SELECT, INSERT ON cloud.later TO %[1]s, %[2]s;", Tables: `
+	later := append(slices.Clone(store.Schema), store.Version{Lowest: last.Lowest, Rights: append([]string{"later SELECT", "later INSERT"}, last.Rights...), Tables: `
 SELECT pg_sleep(2);
 CREATE TABLE cloud.later (account bigint NOT NULL REFERENCES cloud.accounts, key text NOT NULL);
 ALTER TABLE cloud.accounts ADD COLUMN later text;
@@ -277,7 +278,10 @@ ALTER TABLE cloud.events ADD COLUMN later text;
 `})
 	done := make(chan error, 1)
 	go func() {
-		_, err := later.Migrate(i.t.Context(), i.db.Owner, i.db.ServerRole, i.db.HubRole)
+		pool, err := later.SetUp(i.t.Context(), i.db.Setup(cloudtest.Ann), nil, log.New(io.Discard, "", 0))
+		if err == nil {
+			pool.Close()
+		}
 		done <- err
 	}()
 	for asked, running := 0, true; running; asked++ {
@@ -338,15 +342,8 @@ func (i *installed) services(server, hub string, issuer *oidctest.Issuer) (hubPr
 	return i.command("satelle-hub", "SATELLE_HUB_BASE_URL="+hub, "SATELLE_HUB_DATABASE_URL="+i.db.Hub),
 		i.command("satelle-server", "SATELLE_SERVER_BASE_URL="+server, "SATELLE_SERVER_HUB_URL="+hub, "SATELLE_SERVER_SITE_URL=https://site.example",
 			"SATELLE_SERVER_DATABASE_URL="+i.db.Server, "SATELLE_SERVER_OIDC_ISSUER="+issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
-			"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann")
-}
-
-func (i *installed) migrate() {
-	i.t.Helper()
-	migrate := i.command("satelle-hub", "SATELLE_HUB_DATABASE_URL="+i.db.Owner)("migrate", "--server-role", i.db.ServerRole, "--hub-role", i.db.HubRole)
-	if out, err := migrate.CombinedOutput(); err != nil {
-		i.t.Fatalf("AC2: migrate: %v\n%s", err, out)
-	}
+			"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann",
+			"SATELLE_SERVER_HUB_LOGIN="+i.db.HubRole, "SATELLE_SERVER_HUB_PASSWORD="+cloudtest.Password)
 }
 
 func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) {
@@ -357,12 +354,12 @@ func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) 
 	server, hub := "http://"+serverAddr, "http://"+hubAddr
 
 	hubProgram, serverProgram := i.services(server, hub, issuer)
-	for _, refused := range []*exec.Cmd{hubProgram("serve", "--addr", hubAddr), serverProgram("serve", "--addr", serverAddr)} {
-		if out, err := refused.CombinedOutput(); err == nil || !strings.Contains(string(out), "run satelle-hub migrate") {
-			t.Fatalf("AC2: a service started with no schema: %v\n%s", err, out)
-		}
+	wrong := serverProgram("serve", "--addr", serverAddr)
+	wrong.Env = append(wrong.Env, "SATELLE_SERVER_DATABASE_URL="+strings.Replace(i.db.Server, cloudtest.Password, "a-wrong-password", 1))
+	out, err := wrong.CombinedOutput()
+	if said := string(out); err == nil || strings.Count(said, "\n") != 1 || !strings.Contains(said, "the check that the database can be reached failed") || strings.Contains(said, "a-wrong-password") {
+		t.Fatalf("AC7: the server with a wrong login: %v\n%s", err, said)
 	}
-	i.migrate()
 	startHub := func() *program {
 		p := i.start(hubProgram("serve", "--addr", hubAddr, "--metrics-addr", hubMetrics))
 		i.healthy("satelle-hub", hub)
@@ -373,7 +370,23 @@ func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) 
 		i.healthy("satelle-server", server)
 		return p
 	}
-	runningHub, runningServer := startHub(), startServer()
+	early := i.start(hubProgram("serve", "--addr", hubAddr))
+	i.until("the hub that started first says that its database is not ready", func() bool {
+		resp, err := http.Get(hub + cloud.HealthPath)
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		var h cloud.Health
+		return resp.StatusCode == http.StatusServiceUnavailable && json.NewDecoder(resp.Body).Decode(&h) == nil && h.Name == "satelle-hub" && !h.Database
+	})
+	runningServer := startServer()
+	i.healthy("satelle-hub", hub)
+	if said := runningServer.log.String(); !strings.Contains(said, "the schema cloud was at version 0 and is at version ") || strings.Index(said, "schema cloud") > strings.Index(said, "listening on") {
+		t.Errorf("AC7: the server says\n%s", said)
+	}
+	i.stop(early)
+	runningHub := startHub()
 
 	i.makeFactory()
 	if s := i.status(); s.Joined != nil || strings.Contains(i.ok("status"), "joined") || i.finding("satelle-server").What != "nothing" {

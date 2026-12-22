@@ -23,16 +23,13 @@ func TestAC7AnAgentSetsUpAHostWithAKeyAndNobodyPresent(t *testing.T) {
 	issuer := oidctest.New(t, "satelle", "provider-secret-1")
 	serverAddr, hubAddr := freeAddress(t), freeAddress(t)
 	server, hub := "http://"+serverAddr, "http://"+hubAddr
-	migrate := i.command("satelle-hub", "SATELLE_HUB_DATABASE_URL="+i.db.Owner)("migrate", "--server-role", i.db.ServerRole, "--hub-role", i.db.HubRole)
-	if out, err := migrate.CombinedOutput(); err != nil {
-		t.Fatalf("AC6: migrate: %v\n%s", err, out)
-	}
-	i.start(i.command("satelle-hub", "SATELLE_HUB_BASE_URL="+hub, "SATELLE_HUB_DATABASE_URL="+i.db.Hub)("serve", "--addr", hubAddr))
 	i.start(i.command("satelle-server", "SATELLE_SERVER_BASE_URL="+server, "SATELLE_SERVER_HUB_URL="+hub, "SATELLE_SERVER_SITE_URL=https://site.example",
 		"SATELLE_SERVER_DATABASE_URL="+i.db.Server, "SATELLE_SERVER_OIDC_ISSUER="+issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
-		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann")("serve", "--addr", serverAddr))
-	i.healthy("satelle-hub", hub)
+		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann",
+		"SATELLE_SERVER_HUB_LOGIN="+i.db.HubRole, "SATELLE_SERVER_HUB_PASSWORD="+cloudtest.Password)("serve", "--addr", serverAddr))
 	i.healthy("satelle-server", server)
+	i.start(i.command("satelle-hub", "SATELLE_HUB_BASE_URL="+hub, "SATELLE_HUB_DATABASE_URL="+i.db.Hub)("serve", "--addr", hubAddr))
+	i.healthy("satelle-hub", hub)
 
 	b := browsertest.New(t, nil)
 	cloudtest.SignIn(b, issuer, server, cloudtest.Ann, "/")

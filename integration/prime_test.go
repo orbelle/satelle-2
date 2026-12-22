@@ -25,11 +25,10 @@ func (i *installed) signInService() (server string, b *browsertest.Browser) {
 	serverAddr, hubAddr := freeAddress(i.t), freeAddress(i.t)
 	server, hub := "http://"+serverAddr, "http://"+hubAddr
 	hubProgram, serverProgram := i.services(server, hub, issuer)
-	i.migrate()
-	i.start(hubProgram("serve", "--addr", hubAddr))
 	i.start(serverProgram("serve", "--addr", serverAddr))
-	i.healthy(cloud.HubName, hub)
 	i.healthy(cloud.ServerName, server)
+	i.start(hubProgram("serve", "--addr", hubAddr))
+	i.healthy(cloud.HubName, hub)
 	b = browsertest.New(i.t, nil)
 	cloudtest.SignIn(b, issuer, server, cloudtest.Ann, "/")
 	return server, b
@@ -149,13 +148,21 @@ func TestAnotherDeviceEndsTheStoryOfAPrimeThatIsKilledAC8(t *testing.T) {
 		return len(s.Runs) == 1 && s.Joined.Unsent == 0
 	})
 
-	killed := time.Now()
+	killed, _ := prime.prime()
 	serving[prime].cmd.Process.Kill()
 	serving[prime].cmd.Wait()
 	var next *installed
 	first.until("another takes over", func() bool { next = primeOf(others); return next != nil })
-	if took := time.Since(killed); took > 2*store.Lease {
-		t.Errorf("AC4: another took over after %s", took)
+	var renewed, named time.Time
+	for _, h := range next.status().Joined.Hosts {
+		if h.This {
+			named = h.Seen
+		} else if h.ID == killed.ID {
+			renewed = h.Seen
+		}
+	}
+	if took := named.Sub(renewed); renewed.IsZero() || took > 2*store.Lease {
+		t.Errorf("AC4: by the clock of the hub another took over %s after the last renewal", took)
 	}
 	next.until("the step is taken up again", func() bool { return len(next.status().Runs) == 1 })
 	writeFile(t, open, "")

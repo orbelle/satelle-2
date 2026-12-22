@@ -10,17 +10,17 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const Command = "satelle-hub migrate --server-role ROLE --hub-role ROLE"
-
 type Version struct {
 	Tables string
-	Rights string
+	Rights []string
 	Lowest int
 }
 
 type Versions []Version
 
-var Schema = Versions{{Lowest: 1, Tables: `
+var firstRights = []string{"credentials.account SELECT", "credentials.hash SELECT", "events INSERT", "events SELECT", "factories INSERT", "factories SELECT", "version SELECT"}
+
+var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	namespace text NOT NULL,
@@ -61,12 +61,7 @@ CREATE TABLE cloud.events (
 	event text NOT NULL,
 	PRIMARY KEY (factory, sequence)
 );
-`, Rights: `
-GRANT SELECT, INSERT, UPDATE, DELETE ON cloud.accounts, cloud.sessions, cloud.devices, cloud.credentials TO %[1]s;
-GRANT SELECT ON cloud.factories, cloud.events TO %[1]s;
-GRANT SELECT (hash, account) ON cloud.credentials TO %[2]s;
-GRANT SELECT, INSERT ON cloud.factories, cloud.events TO %[2]s;
-`}, {Lowest: 1, Tables: `
+`}, {Lowest: 1, Rights: append([]string{"credentials.factory SELECT"}, firstRights...), Tables: `
 CREATE TABLE cloud.keys (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	account bigint NOT NULL REFERENCES cloud.accounts,
@@ -94,14 +89,8 @@ CREATE TABLE cloud.challenges (
 	expires timestamptz NOT NULL
 );
 ALTER TABLE cloud.credentials ADD COLUMN key bigint REFERENCES cloud.keys, ADD COLUMN factory text NOT NULL DEFAULT '';
-`, Rights: `
-GRANT SELECT, INSERT, UPDATE, DELETE ON cloud.accounts, cloud.sessions, cloud.devices, cloud.credentials, cloud.keys TO %[1]s;
-GRANT SELECT, INSERT ON cloud.key_sign_ins TO %[1]s;
-GRANT SELECT, INSERT, DELETE ON cloud.challenges TO %[1]s;
-GRANT SELECT ON cloud.factories, cloud.events TO %[1]s;
-GRANT SELECT (hash, account, factory) ON cloud.credentials TO %[2]s;
-GRANT SELECT, INSERT ON cloud.factories, cloud.events TO %[2]s;
-`}, {Lowest: 2, Tables: `
+`}, {Lowest: 2, Rights: append([]string{"credentials.factory SELECT", "credentials.id SELECT", "credentials.machine SELECT", "credentials.signed SELECT",
+	"hosts INSERT", "hosts SELECT", "hosts UPDATE", "primes INSERT", "primes SELECT", "primes UPDATE"}, firstRights...), Tables: `
 ALTER TABLE cloud.devices ADD COLUMN signed text NOT NULL DEFAULT 'person';
 ALTER TABLE cloud.credentials
 	ADD COLUMN id bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
@@ -146,102 +135,61 @@ BEGIN
 	RETURN NEW;
 END $$;
 CREATE TRIGGER only_prime BEFORE INSERT ON cloud.events FOR EACH ROW EXECUTE FUNCTION cloud.only_prime();
-`, Rights: `
-GRANT SELECT, INSERT, UPDATE, DELETE ON cloud.accounts, cloud.sessions, cloud.devices, cloud.credentials, cloud.keys TO %[1]s;
-GRANT SELECT, INSERT ON cloud.key_sign_ins TO %[1]s;
-GRANT SELECT, INSERT, DELETE ON cloud.challenges TO %[1]s;
-GRANT SELECT ON cloud.factories, cloud.events, cloud.hosts, cloud.primes TO %[1]s;
-GRANT SELECT (id, hash, account, machine, signed, factory) ON cloud.credentials TO %[2]s;
-GRANT SELECT, INSERT ON cloud.factories, cloud.events TO %[2]s;
-GRANT SELECT, INSERT, UPDATE ON cloud.hosts, cloud.primes TO %[2]s;
 `}}
 
-const common = `
-REVOKE ALL ON ALL TABLES IN SCHEMA cloud FROM %[1]s, %[2]s;
-REVOKE ALL ON SCHEMA cloud FROM %[1]s, %[2]s;
-GRANT USAGE ON SCHEMA cloud TO %[1]s, %[2]s;
-GRANT SELECT ON cloud.version TO %[1]s, %[2]s;
-`
+type plain string
 
-const migrating = 7305805931
+func (p plain) Error() string { return string(p) }
+
+func cause(err error) error {
+	var refused *pgconn.PgError
+	var said plain
+	switch {
+	case errors.As(err, &refused) && refused.Code[:2] == "28":
+		return plain("the database refuses the login (SQLSTATE " + refused.Code + ")")
+	case errors.As(err, &refused):
+		return plain(refused.Message + " (SQLSTATE " + refused.Code + ")")
+	case errors.As(err, &said):
+		return said
+	case errors.Is(err, context.DeadlineExceeded):
+		return plain("the database took too long")
+	}
+	return plain("the database does not answer")
+}
 
 func connect(ctx context.Context, address string, tracer pgx.QueryTracer) (*pgxpool.Pool, error) {
 	config, err := pgxpool.ParseConfig(address)
 	if err != nil {
-		return nil, errors.New("it is not the address of a Postgres database")
+		return nil, plain("it is not the address of a Postgres database")
 	}
 	config.ConnConfig.Tracer = tracer
 	return pgxpool.NewWithConfig(ctx, config)
 }
 
-func (s Versions) Migrate(ctx context.Context, address, serverRole, hubRole string) (int, error) {
-	pool, err := connect(ctx, address, nil)
-	if err != nil {
-		return 0, err
+func (v Versions) fits(at, lowest int) error {
+	if at < len(v) {
+		return plain(fmt.Sprintf("the schema cloud is at version %d, and this program needs %d, which satelle-server makes when it starts", at, len(v)))
 	}
-	defer pool.Close()
-	at := 0
-	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		var user string
-		if err := tx.QueryRow(ctx, "SELECT current_user FROM pg_advisory_xact_lock($1)", int64(migrating)).Scan(&user); err != nil {
-			return err
-		}
-		if serverRole == hubRole || serverRole == user || hubRole == user {
-			return fmt.Errorf("the role of the server (%s), the role of the hub (%s) and the role that migrates (%s) must be three", serverRole, hubRole, user)
-		}
-		if _, err := tx.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS cloud; CREATE TABLE IF NOT EXISTS cloud.version (version integer NOT NULL)"); err != nil {
-			return err
-		}
-		if err := tx.QueryRow(ctx, "SELECT coalesce(max(version), 0) FROM cloud.version").Scan(&at); err != nil {
-			return err
-		}
-		if at > len(s) {
-			return fmt.Errorf("the schema is at version %d, and this program knows %d: use the newer satelle-hub", at, len(s))
-		}
-		for ; at < len(s); at++ {
-			if _, err := tx.Exec(ctx, s[at].Tables); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(ctx, "ALTER TABLE cloud.version ADD COLUMN IF NOT EXISTS lowest integer; DELETE FROM cloud.version"); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "INSERT INTO cloud.version (version, lowest) VALUES ($1, $2)", at, s[at-1].Lowest); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, fmt.Sprintf(common+s[at-1].Rights, pgx.Identifier{serverRole}.Sanitize(), pgx.Identifier{hubRole}.Sanitize()))
-		return err
-	})
-	return at, err
+	if lowest > len(v) {
+		return plain(fmt.Sprintf("the schema cloud is at version %d, which needs a program of version %d or later, and this program is of version %d", at, lowest, len(v)))
+	}
+	return nil
+}
+
+type querier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+func versionOf(ctx context.Context, q querier) (at, lowest int, err error) {
+	err = q.QueryRow(ctx, "SELECT coalesce(max(version), 0), coalesce(max((to_jsonb(v)->>'lowest')::integer), max(version), 0) FROM cloud.version v").Scan(&at, &lowest)
+	return at, lowest, err
 }
 
 func known(ctx context.Context, pool *pgxpool.Pool) (int, error) {
-	var at, lowest int
-	err := pool.QueryRow(ctx, `SELECT coalesce(max(version), 0), coalesce(max((to_jsonb(v)->>'lowest')::integer), max(version), 0) FROM cloud.version v`).Scan(&at, &lowest)
-	var refused *pgconn.PgError
-	if errors.As(err, &refused) && (refused.Code == "42P01" || refused.Code == "3F000" || refused.Code == "42501") {
-		return 0, fmt.Errorf("the schema cloud is not ready for this service (%s): run %s", refused.Message, Command)
-	}
+	at, lowest, err := versionOf(ctx, pool)
 	if err != nil {
-		return 0, err
+		return 0, cause(err)
 	}
-	if at < len(Schema) {
-		return at, fmt.Errorf("the schema cloud is at version %d, and this program needs %d: run %s", at, len(Schema), Command)
-	}
-	if lowest > len(Schema) {
-		return at, fmt.Errorf("the schema cloud is at version %d, which needs a program of version %d or later, and this program is of version %d: start a newer release, which has run %s", at, lowest, len(Schema), Command)
-	}
-	return at, nil
-}
-
-func open(ctx context.Context, address string, tracer pgx.QueryTracer) (*pgxpool.Pool, error) {
-	pool, err := connect(ctx, address, tracer)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := known(ctx, pool); err != nil {
-		pool.Close()
-		return nil, err
-	}
-	return pool, nil
+	return at, Schema.fits(at, lowest)
 }

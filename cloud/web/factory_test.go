@@ -169,14 +169,13 @@ func TestAFactoryOfAnotherAccountIsNotThereAC11(t *testing.T) {
 	bob := cloudtest.Person{Subject: "sub-bob", Email: "bob@example.com", Principal: "bob"}
 	bobs := s.StartServer(bob, hub).URL
 	ann, other := s.SignIn(server, cloudtest.Ann), s.SignIn(bobs, bob)
-	other.SetCookie(server, other.Cookie(bobs, "satelle-session"))
 	atAnn, atBob := signedIn(t, server, hub, ann), signedIn(t, bobs, hub, other)
 	for _, f := range []*factory{joined(t, atAnn, "secret"), joined(t, atAnn, "same"), joined(t, atBob, "same")} {
 		f.story("sto_1", "of "+f.at.Principal)
 		f.send()
 	}
 	for _, path := range []string{"", "/", "/needs", "/stories", "/stories/sto_1", "/nothing"} {
-		hidden, missing := other.Open(server+"/f/secret"+path), other.Open(server+"/f/absent"+path)
+		hidden, missing := other.Open(bobs+"/f/secret"+path), other.Open(bobs+"/f/absent"+path)
 		hidden.Header.Del("Date")
 		missing.Header.Del("Date")
 		if path != "" && hidden.Status != http.StatusNotFound || hidden.Status != missing.Status ||
@@ -185,8 +184,7 @@ func TestAFactoryOfAnotherAccountIsNotThereAC11(t *testing.T) {
 			t.Errorf("AC11: %s of a hidden factory answers %d %v, and of a missing one %d %v", path, hidden.Status, hidden.Header, missing.Status, missing.Header)
 		}
 	}
-	for who, b := range map[string]*browsertest.Browser{"ann": ann, "bob": other} {
-		page := b.Open(server + "/f/same/stories")
+	for who, page := range map[string]*browsertest.Page{"ann": ann.Open(server + "/f/same/stories"), "bob": other.Open(bobs + "/f/same/stories")} {
 		if !strings.Contains(page.Body, ">of "+who+"</a>") || strings.Count(page.Body, ">of ") != 1 {
 			t.Errorf("AC11: %s reads of two factories with one name:\n%s", who, page.Body)
 		}

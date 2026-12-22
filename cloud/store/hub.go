@@ -20,13 +20,22 @@ func (m Mismatch) Error() string { return string(m) }
 type Hub struct{ pool *pgxpool.Pool }
 
 func OpenHub(ctx context.Context, address string, tracer pgx.QueryTracer) (*Hub, error) {
-	pool, err := open(ctx, address, tracer)
+	pool, err := connect(ctx, address, tracer)
 	return &Hub{pool}, err
 }
 
 func (h *Hub) Close() { h.pool.Close() }
 
-func (h *Hub) Known(ctx context.Context) (int, error) { return known(ctx, h.pool) }
+func (h *Hub) Known(ctx context.Context) (int, error) {
+	at, err := known(ctx, h.pool)
+	if err != nil {
+		return at, err
+	}
+	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory FROM cloud.credentials c, cloud.factories, cloud.events, cloud.hosts, cloud.primes LIMIT 0"); err != nil {
+		return at, cause(err)
+	}
+	return at, nil
+}
 
 type Machine struct {
 	Host    int64

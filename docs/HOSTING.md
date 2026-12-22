@@ -28,7 +28,7 @@ do not apply to these two.
   start page, the pages of each factory under `/f/`, and the sign-in of
   machines. `satelle-hub` is for machines: it takes the ledgers of the factories
   that have joined, and names one host of each factory prime, by the clock of
-  the database. Only the prime's events are taken. After a migration a hub of
+  the database. Only the prime's events are taken. After a schema update a hub of
   the release before goes on taking the events of a factory until its first
   prime is named.
 - Each keeps no data on its machine, can run as several copies, and deploys
@@ -39,35 +39,24 @@ do not apply to these two.
 - `GET /healthz` of each says its name, version, commit, machine, whether its
   database answers, and the version of the schema of that database (0 when it
   cannot be read); it answers `503` when the database does not.
-- Their tables are in the Postgres schema `cloud`. Make two login roles, one for
-  each service, then run this with `SATELLE_HUB_DATABASE_URL` set to the
-  database as its owner, before the first start and before each release that
-  needs a newer schema:
-
-```sh
-satelle-hub migrate --server-role ROLE --hub-role ROLE
-```
-
-- A migration adds and does not take away, so the running services go on. The
-  database keeps the lowest version whose programs still work on it: a service
-  starts when its own version lies between that one and the version of the
-  database. A migration that takes something away raises the lowest version, in
-  a release after the one that stopped using it.
-
-**A release that changes the tables** goes live in this order:
-
-1. Publish the release. `release.json` names the version of the schema that its
-   images need (`satelle-hub schema` prints it).
-2. The deploy job compares it with the version in `/healthz` of the running app.
-   When the database is behind, it swaps nothing and fails, naming both. A
-   program that names no version counts as version 1. After the migration such a
-   program no longer works with its database, so the job starts it a second time
-   on its machine with `flyctl machine exec` and reads the version from its
-   refusal. Such a program must be of a release before v2.3.5: v2.3.5 itself
-   needs version 2 and does not name it, so it is not to be deployed.
-3. satelle-2-infra runs `Apply: --release vX.Y.Z APP`, which migrates.
-4. Run the failed jobs of the same tag again. An app that already runs the image
-   is not swapped.
+- Their tables are in the Postgres schema `cloud`. Start the server first, then
+  the hub, then the site; nothing is done to the database before. Give
+  `SATELLE_SERVER_DATABASE_URL` the administrator's login of the database: at each
+  start the server checks the database, makes or updates the schema, and only
+  then listens. When a check fails it ends with one line that names the check
+  and what repairs it.
+- `SATELLE_SERVER_HUB_LOGIN` and `SATELLE_SERVER_HUB_PASSWORD` are optional: the
+  server makes that login for the hub and gives it only what the hub needs. The
+  hub can also use the login of the server. A hub that starts first says in
+  `/healthz` that its database is not ready, and works once the server is done.
+- A new version of the schema adds and does not take away, so the running services
+  go on. The database keeps the lowest version whose programs still work on it: a
+  service works when its own version lies between that one and the version of the
+  database. A version that takes something away raises the lowest one, in a
+  release after the one that stopped using it.
+- The account of `SATELLE_SERVER_OWNER_EMAIL` is super admin after every start.
+  When the setting names another address, the sessions, machine sign-ins and keys
+  of the earlier one end.
 
 ## Naming and the public surface
 
@@ -166,7 +155,7 @@ The factory's machine builds `satelle-2-server:<commit>`,
 `satelle-2-hub:<commit>` and `satelle-2-site:<commit>` and publishes them as
 archives of the GitHub release. `.github/workflows/deploy.yml` checks each
 archive's sha256, pushes it to `registry.fly.io` and swaps it in by digest,
-the hub first, then the server, then the site. It cannot change a setting: a
+the server first, then the hub, then the site. It cannot change a setting: a
 difference in the app's configuration fails the run
 (`cmd/regression/workflow_test.go`, `cmd/dist/scripts_test.go`). GitHub builds
 nothing and runs no tests. The commands are in docs/RUN.md, Publish a release.

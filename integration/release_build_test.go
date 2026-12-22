@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/internal/release"
 )
 
@@ -19,20 +18,7 @@ const dockerStandIn = `#!/bin/sh
 set -eu
 echo "$*" >>"$DOCKER_CALLS"
 case $1 in
-build)
-	case $* in
-	*satelle-hub.Dockerfile*)
-		for src; do :; done
-		cd "$src" && go build -o "$DOCKER_CALLS.hub" ./cmd/satelle-hub
-		;;
-	esac
-	;;
-run)
-	[ "$2 $3 $4 $5 $6" = "--rm --platform linux/amd64 --entrypoint /satelle-hub" ]
-	case $7 in satelle-2-hub:*) ;; *) exit 1 ;; esac
-	shift 7
-	exec "$DOCKER_CALLS.hub" "$@"
-	;;
+build) ;;
 save)
 	dir=$(mktemp -d)
 	echo "$4" >"$dir/index.json"
@@ -72,7 +58,6 @@ func TestAC2AC9AReleaseIsBuiltInOneDirectoryAndInstalledIntoANewHome(t *testing.
 	want := []string{"SHA256SUMS", "install.sh", "release.json", "satelle-darwin-amd64", "satelle-darwin-arm64", "satelle-linux-amd64", "satelle-linux-arm64"}
 	var record struct {
 		Commit, Version string
-		Schema          int
 		Images          []struct{ Kind, Archive, SHA256 string }
 	}
 	if err := json.Unmarshal(readBytes(t, filepath.Join(built.dir, "release.json")), &record); err != nil {
@@ -81,11 +66,8 @@ func TestAC2AC9AReleaseIsBuiltInOneDirectoryAndInstalledIntoANewHome(t *testing.
 	if record.Commit != commit || record.Version != "v"+version || len(record.Images) != 3 {
 		t.Fatalf("AC2: the record is %+v, not of v%s at %s", record, version, commit)
 	}
-	if record.Schema != len(store.Schema) {
-		t.Errorf("AC3 of the schema: the record names version %d, and the programs know %d", record.Schema, len(store.Schema))
-	}
 	docker := mustRead(t, calls)
-	for i, kind := range []string{"hub", "server", "site"} {
+	for i, kind := range []string{"server", "hub", "site"} {
 		image := record.Images[i]
 		sum := fmt.Sprintf("%x", sha256.Sum256(readBytes(t, filepath.Join(built.dir, image.Archive))))
 		if image.Kind != kind || image.SHA256 != sum {
