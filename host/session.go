@@ -85,10 +85,11 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 		}
 		r.Limit = &engine.Limit{Account: engine.Account{Program: agent.Program, Model: agent.Model}, Until: a.until, Named: named}
 	}
-	if a.refused == "" || r.Verdict == engine.Passed {
+	r.Refused = a.refused
+	if len(a.refused) == 0 || r.Verdict == engine.Passed {
 		return r
 	}
-	refusal := fmt.Sprintf("%s refused what the agent asked to do: %s", agent.Program, a.refused)
+	refusal := fmt.Sprintf("%s refused what the agent asked to do: %s", agent.Program, a.refused[len(a.refused)-1])
 	if r.Verdict == engine.Cannot {
 		r.Reason = fmt.Sprintf("%s (%s)", refusal, r.Reason)
 	} else {

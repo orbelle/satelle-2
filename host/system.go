@@ -527,10 +527,11 @@ func canWork(ctx context.Context, root, program string) error {
 	if err := ask("story", "ls"); err != nil || applied.Current == "" {
 		return err
 	}
-	if err := f.tree().export(ctx, applied.Sets[applied.Current].Source+":"+folder, filepath.Join(temp, folder)); err != nil {
+	at := filepath.Join(temp, "applied")
+	if err := f.tree().export(ctx, applied.Sets[applied.Current].Source+":"+folder, filepath.Join(at, folder)); err != nil {
 		return nil
 	}
-	return ask("check", temp)
+	return ask("check", at)
 }
 
 func copyLedger(events []ledger.Event, to string) error {

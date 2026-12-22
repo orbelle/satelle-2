@@ -188,7 +188,7 @@ func typed(r *http.Request) *draft {
 	return d
 }
 
-func (h *handler) write(template string, build build) http.HandlerFunc {
+func (h *Pages) write(template string, build build) http.HandlerFunc {
 	show, send := h.page(template, build), h.change(h.propose)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if _, err := written(r); err != nil {
@@ -203,7 +203,7 @@ func (h *handler) write(template string, build build) http.HandlerFunc {
 	}
 }
 
-func (h *handler) propose(ctx context.Context, factory string, r *http.Request) error {
+func (h *Pages) propose(ctx context.Context, factory string, r *http.Request) error {
 	d, err := written(r)
 	if err != nil {
 		return err
