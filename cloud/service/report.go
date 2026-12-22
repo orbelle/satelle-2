@@ -22,7 +22,10 @@ type Report struct {
 	mu       sync.Mutex
 	requests map[answered]uint64
 	routes   map[string]*route
+	calls    map[call]*route
 }
+
+type call struct{ tool, outcome string }
 
 type answered struct {
 	route  string
@@ -45,7 +48,7 @@ type use struct {
 }
 
 func NewReport(name string) *Report {
-	return &Report{name: name, requests: map[answered]uint64{}, routes: map[string]*route{}}
+	return &Report{name: name, requests: map[answered]uint64{}, routes: map[string]*route{}, calls: map[call]*route{}}
 }
 
 type request struct {
@@ -87,6 +90,14 @@ func (r *Report) add(name string, status int, seconds float64, database use) {
 	defer r.mu.Unlock()
 	r.requests[answered{name, status}]++
 	at := r.at(name)
+	at.took(seconds)
+	if status >= http.StatusInternalServerError {
+		at.errors++
+	}
+	at.database.add(database)
+}
+
+func (at *route) took(seconds float64) {
 	at.count++
 	at.seconds += seconds
 	for i, bound := range bounds {
@@ -94,10 +105,16 @@ func (r *Report) add(name string, status int, seconds float64, database use) {
 			at.within[i]++
 		}
 	}
-	if status >= http.StatusInternalServerError {
-		at.errors++
+}
+
+func (r *Report) Called(tool, outcome string, seconds float64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := call{tool, outcome}
+	if r.calls[k] == nil {
+		r.calls[k] = &route{within: make([]uint64, len(bounds))}
 	}
-	at.database.add(database)
+	r.calls[k].took(seconds)
 }
 
 func (r *Report) at(name string) *route {
@@ -148,13 +165,15 @@ func (r *Report) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	names := slices.Sorted(maps.Keys(r.routes))
 	family(w, "satelle_request_seconds", "histogram")
 	for _, name := range names {
-		at := r.routes[name]
-		for i, bound := range bounds {
-			fmt.Fprintf(w, "satelle_request_seconds_bucket{service=%q,route=%q,le=\"%g\"} %d\n", r.name, name, bound, at.within[i])
-		}
-		fmt.Fprintf(w, "satelle_request_seconds_bucket{service=%q,route=%q,le=\"+Inf\"} %d\n", r.name, name, at.count)
-		fmt.Fprintf(w, "satelle_request_seconds_sum{service=%q,route=%q} %g\n", r.name, name, at.seconds)
-		fmt.Fprintf(w, "satelle_request_seconds_count{service=%q,route=%q} %d\n", r.name, name, at.count)
+		r.routes[name].print(w, "satelle_request_seconds", fmt.Sprintf("service=%q,route=%q", r.name, name))
+	}
+	if len(r.calls) != 0 {
+		family(w, "satelle_mcp_call_seconds", "histogram")
+	}
+	for _, k := range slices.SortedFunc(maps.Keys(r.calls), func(a, b call) int {
+		return cmp.Or(strings.Compare(a.tool, b.tool), strings.Compare(a.outcome, b.outcome))
+	}) {
+		r.calls[k].print(w, "satelle_mcp_call_seconds", fmt.Sprintf("service=%q,tool=%q,outcome=%q", r.name, k.tool, k.outcome))
 	}
 	for _, f := range []struct {
 		name string
@@ -174,3 +193,12 @@ func (r *Report) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 }
 
 func family(w io.Writer, name, kind string) { fmt.Fprintf(w, "# TYPE %s %s\n", name, kind) }
+
+func (at *route) print(w io.Writer, name, labels string) {
+	for i, bound := range bounds {
+		fmt.Fprintf(w, "%s_bucket{%s,le=\"%g\"} %d\n", name, labels, bound, at.within[i])
+	}
+	fmt.Fprintf(w, "%s_bucket{%s,le=\"+Inf\"} %d\n", name, labels, at.count)
+	fmt.Fprintf(w, "%s_sum{%s} %g\n", name, labels, at.seconds)
+	fmt.Fprintf(w, "%s_count{%s} %d\n", name, labels, at.count)
+}
