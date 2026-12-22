@@ -3,6 +3,8 @@ package store_test
 import (
 	"context"
 	"errors"
+	"io"
+	"log"
 	"os"
 	"slices"
 	"strings"
@@ -22,6 +24,8 @@ import (
 )
 
 func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
+
+var silent = log.New(io.Discard, "", 0)
 
 func must(t *testing.T, err error) {
 	t.Helper()
@@ -52,9 +56,8 @@ type stage struct {
 
 func open(t *testing.T) stage {
 	t.Helper()
-	d := cloudtest.Migrated(t)
-	server, err := store.OpenServer(t.Context(), d.Server, nil)
-	must(t, err)
+	d := cloudtest.Empty(t)
+	server := d.Open(t, cloudtest.Ann, silent)
 	t.Cleanup(server.Close)
 	hub, err := store.OpenHub(t.Context(), d.Hub, nil)
 	must(t, err)
@@ -62,9 +65,9 @@ func open(t *testing.T) stage {
 	return stage{d, server, hub}
 }
 
-func (s stage) person(t *testing.T, name string) (account int64, session string) {
+func (s stage) ann(t *testing.T) (account int64, session string) {
 	t.Helper()
-	session, err := s.server.SignIn(t.Context(), "stand-in", "sub-"+name, name+"@example.com", name)
+	session, err := s.server.SignIn(t.Context(), cloudtest.Ann.Subject)
 	must(t, err)
 	who, err := s.server.Session(t.Context(), session)
 	must(t, err)
@@ -82,40 +85,34 @@ func (s stage) token(t *testing.T, account int64, replaces string) string {
 	return token
 }
 
-func TestAC2TheDatabaseRefusesEachServiceWhatIsNotIts(t *testing.T) {
+func TestAC2TheHubsLoginHasOnlyTheRightsTheHubNeeds(t *testing.T) {
 	t.Parallel()
 	s := open(t)
-	account, _ := s.person(t, "ann")
+	account, _ := s.ann(t)
 	token := s.token(t, account, "")
 	events := cloudtest.Ledger(2, "{}")
 	_, err := s.hub.Join(t.Context(), account, "trial", events[0])
 	must(t, err)
-	roles := map[string]*pgx.Conn{"server": connect(t, s.Server), "hub": connect(t, s.Hub)}
-	for _, c := range []struct{ role, statement string }{
-		{"server", "INSERT INTO cloud.events (factory, sequence, hash, event) VALUES (1, 9, '', '')"},
-		{"server", "UPDATE cloud.events SET event = ''"},
-		{"server", "DELETE FROM cloud.events"},
-		{"server", "INSERT INTO cloud.factories (account, name) VALUES (1, 'x')"},
-		{"server", "UPDATE cloud.version SET version = 9"},
-		{"server", "CREATE TABLE cloud.more (id int)"},
-		{"hub", "UPDATE cloud.events SET event = ''"},
-		{"hub", "DELETE FROM cloud.events"},
-		{"hub", "TRUNCATE cloud.events"},
-		{"hub", "UPDATE cloud.factories SET name = 'x'"},
-		{"hub", "DELETE FROM cloud.factories"},
-		{"hub", "SELECT * FROM cloud.accounts"},
-		{"hub", "SELECT * FROM cloud.sessions"},
-		{"hub", "SELECT * FROM cloud.devices"},
-		{"hub", "SELECT machine FROM cloud.credentials"},
-		{"hub", "INSERT INTO cloud.credentials (hash, account, machine) VALUES ('', 1, '')"},
-		{"hub", "DELETE FROM cloud.credentials"},
-		{"hub", "UPDATE cloud.version SET version = 9"},
-		{"hub", "CREATE TABLE cloud.more (id int)"},
+	hub := connect(t, s.Hub)
+	for _, statement := range []string{
+		"UPDATE cloud.events SET event = ''",
+		"DELETE FROM cloud.events",
+		"TRUNCATE cloud.events",
+		"UPDATE cloud.factories SET name = 'x'",
+		"DELETE FROM cloud.factories",
+		"SELECT * FROM cloud.accounts",
+		"SELECT * FROM cloud.sessions",
+		"SELECT * FROM cloud.devices",
+		"SELECT machine FROM cloud.credentials",
+		"INSERT INTO cloud.credentials (hash, account, machine) VALUES ('', 1, '')",
+		"DELETE FROM cloud.credentials",
+		"UPDATE cloud.version SET version = 9",
+		"CREATE TABLE cloud.more (id int)",
 	} {
-		_, err := roles[c.role].Exec(t.Context(), c.statement)
+		_, err := hub.Exec(t.Context(), statement)
 		var refused *pgconn.PgError
 		if !errors.As(err, &refused) || refused.Code != "42501" {
-			t.Errorf("AC2: as the %s, %s: %v", c.role, c.statement, err)
+			t.Errorf("AC2: as the hub, %s: %v", statement, err)
 		}
 	}
 	if got, only, err := s.hub.Account(t.Context(), token); err != nil || got != account || only != "" {
@@ -154,15 +151,11 @@ func TestAC2NothingOfTheOldServerIsReadOrChanged(t *testing.T) {
 		t.Fatalf("the old tables are not there, or are not counted: %d %s", before, columns)
 	}
 
-	if at, err := store.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole); err != nil || at < 1 {
-		t.Fatalf("migrate: %d %v", at, err)
-	}
-	server, err := store.OpenServer(t.Context(), d.Server, nil)
-	must(t, err)
+	server := d.Open(t, cloudtest.Ann, silent)
 	hub, err := store.OpenHub(t.Context(), d.Hub, nil)
 	must(t, err)
 	s := stage{d, server, hub}
-	account, _ := s.person(t, "ann")
+	account, _ := s.ann(t)
 	s.token(t, account, "")
 	events := cloudtest.Ledger(3, "{}")
 	_, err = hub.Join(t.Context(), account, "trial", events[0])
@@ -189,52 +182,10 @@ func TestAC2NothingOfTheOldServerIsReadOrChanged(t *testing.T) {
 	}
 }
 
-func TestAC2AServiceRefusesASchemaThatItDoesNotKnowAndNamesTheCommand(t *testing.T) {
-	t.Parallel()
-	d := cloudtest.Empty(t)
-	refused := func(when string) {
-		t.Helper()
-		for name, open := range map[string]func() error{
-			"server": func() error { _, err := store.OpenServer(t.Context(), d.Server, nil); return err },
-			"hub":    func() error { _, err := store.OpenHub(t.Context(), d.Hub, nil); return err },
-		} {
-			if err := open(); err == nil || !strings.Contains(err.Error(), "run satelle-hub migrate") {
-				t.Errorf("AC2: %s, the %s: %v", when, name, err)
-			}
-		}
-	}
-	refused("with no schema")
-	if n := count(t, connect(t, d.Owner), "SELECT count(*) FROM pg_namespace WHERE nspname = 'cloud'"); n != 0 {
-		t.Error("AC2: a service made the schema when it started")
-	}
-	var all sync.WaitGroup
-	for range 3 {
-		all.Go(func() {
-			if _, err := store.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole); err != nil {
-				t.Errorf("AC2: migrate, several times at once: %v", err)
-			}
-		})
-	}
-	all.Wait()
-	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = version + 1")
-	refused("with a newer schema")
-	if _, err := store.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole); err == nil || !strings.Contains(err.Error(), "newer satelle-hub") {
-		t.Errorf("AC2: migrate on a newer schema: %v", err)
-	}
-	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = version - 1", "REVOKE ALL ON SCHEMA cloud FROM "+d.ServerRole+", "+d.HubRole)
-	refused("with no rights")
-	if _, err := store.Migrate(t.Context(), d.Owner, d.ServerRole, d.ServerRole); err == nil {
-		t.Error("AC2: one role was given the rights of both services")
-	}
-	if _, err := store.Migrate(t.Context(), d.Owner, d.ServerRole, "nobody_at_all"); err == nil {
-		t.Error("AC2: migrate took a role that does not exist")
-	}
-}
-
 func TestAC3AC4SecretsAreStoredOnlyAsHashes(t *testing.T) {
 	t.Parallel()
 	s := open(t)
-	account, session := s.person(t, "ann")
+	account, session := s.ann(t)
 	token := s.token(t, account, "")
 	code := store.Secret()
 	must(t, s.server.Ask(t.Context(), code, "BCDFGHJK", "nuc"))
@@ -260,7 +211,7 @@ func TestAC3AC4SecretsAreStoredOnlyAsHashes(t *testing.T) {
 func TestAC4ANewSignInRevokesTheOneItReplaces(t *testing.T) {
 	t.Parallel()
 	s := open(t)
-	account, _ := s.person(t, "ann")
+	account, _ := s.ann(t)
 	first := s.token(t, account, "")
 	second := s.token(t, account, first)
 	if _, _, err := s.hub.Account(t.Context(), first); !errors.Is(err, cloud.ErrNotFound) {
@@ -278,7 +229,7 @@ func TestAC4ANewSignInRevokesTheOneItReplaces(t *testing.T) {
 func TestAC4ACodeIsGoodOnceAndOnlyForAWhile(t *testing.T) {
 	t.Parallel()
 	s := open(t)
-	account, _ := s.person(t, "ann")
+	account, _ := s.ann(t)
 	ask := func(code, word string) { must(t, s.server.Ask(t.Context(), code, word, "nuc")) }
 	redeem := func(code string) error { _, _, err := s.server.Redeem(t.Context(), code, ""); return err }
 	ask("one", "ONE")
@@ -315,7 +266,7 @@ func TestAC4ACodeIsGoodOnceAndOnlyForAWhile(t *testing.T) {
 func TestAC5TheHubTakesOnlyWhatContinuesTheLedgerItHolds(t *testing.T) {
 	t.Parallel()
 	s := open(t)
-	account, _ := s.person(t, "ann")
+	account, _ := s.ann(t)
 	events := cloudtest.Ledger(6, `{"Text":"<a> \u0000 é"}`)
 	other := cloudtest.Ledger(6, "another")
 	join := func(e ledger.Event) error {
@@ -377,8 +328,9 @@ func TestAC5TheHubTakesOnlyWhatContinuesTheLedgerItHolds(t *testing.T) {
 func TestAC7AnAccountReadsItsOwnFactoriesAndNoOthers(t *testing.T) {
 	t.Parallel()
 	s := open(t)
-	ann, _ := s.person(t, "ann")
-	bob, _ := s.person(t, "bob")
+	ann, _ := s.ann(t)
+	var bob int64
+	must(t, connect(t, s.Owner).QueryRow(t.Context(), "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-bob', 'bob@example.com', 'bob') RETURNING id").Scan(&bob))
 	var reader cloud.Reader = s.server
 	events := cloudtest.Ledger(4, "{}")
 	for _, name := range []string{"trial", "a second"} {
@@ -401,8 +353,5 @@ func TestAC7AnAccountReadsItsOwnFactoriesAndNoOthers(t *testing.T) {
 	}
 	if got, err := reader.Events(t.Context(), bob, "trial", 0); err != nil || len(got) != 1 || got[0].Evidence != "of bob" {
 		t.Errorf("AC7: bob reads %+v %v", got, err)
-	}
-	if _, err := s.server.SignIn(t.Context(), "stand-in", "sub-other", "ann@example.com", "ann"); !errors.Is(err, store.ErrTaken) {
-		t.Errorf("AC3: a second subject took the owner's account: %v", err)
 	}
 }

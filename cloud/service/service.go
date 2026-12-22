@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -26,13 +27,12 @@ const (
 )
 
 type Program struct {
-	Name     string
-	Version  string
-	Commit   string
-	Usage    string
-	Address  string
-	Commands map[string]func(ctx context.Context, args []string, out io.Writer) error
-	Open     func(ctx context.Context, s *Service) (Work, error)
+	Name    string
+	Version string
+	Commit  string
+	Usage   string
+	Address string
+	Open    func(ctx context.Context, s *Service) (Work, error)
 }
 
 type Work struct {
@@ -58,9 +58,6 @@ func (p Program) Main() {
 func (p Program) Run(ctx context.Context, args []string, out, logs io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(p.Usage)
-	}
-	if do := p.Commands[args[0]]; do != nil {
-		return do(ctx, args[1:], out)
 	}
 	switch args[0] {
 	case "serve":
@@ -117,7 +114,7 @@ func (p Program) serve(ctx context.Context, args []string, logs io.Writer) error
 	}
 	defer work.Close()
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+cloud.HealthPath, p.health(work.Known))
+	mux.HandleFunc("GET "+cloud.HealthPath, p.health(work.Known, s.Log))
 	handler := s.Report.Watch(through(mux, work.Handler, *proxy))
 	servers := []*http.Server{{Handler: handler}, {Handler: metricsOnly(s.Report)}}
 	ended := make(chan error, len(public)+len(private))
@@ -169,11 +166,22 @@ func metricsOnly(report *Report) http.Handler {
 	return mux
 }
 
-func (p Program) health(known func(context.Context) error) http.HandlerFunc {
+func (p Program) health(known func(context.Context) error, log *log.Logger) http.HandlerFunc {
+	var fault atomic.Value
+	fault.Store("")
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), patience)
 		defer cancel()
-		h := cloud.Health{Name: p.Name, Version: p.Version, Commit: p.commit(), Machine: os.Getenv(machineSetting), Database: known(ctx) == nil}
+		now := ""
+		if err := known(ctx); err != nil {
+			now = err.Error()
+		}
+		if was := fault.Swap(now); was != now && now != "" {
+			log.Printf("the database is not ready: %s", now)
+		} else if was != now {
+			log.Print("the database is ready")
+		}
+		h := cloud.Health{Name: p.Name, Version: p.Version, Commit: p.commit(), Machine: os.Getenv(machineSetting), Database: now == ""}
 		status := http.StatusOK
 		if !h.Database {
 			status = http.StatusServiceUnavailable

@@ -68,7 +68,8 @@ its release on the factory's machine with `scripts/release/`: `build.sh`,
 `publish.sh` and `live.sh`
 ([Publish a release](docs/RUN.md#publish-a-release)). The release's tag starts
 `.github/workflows/deploy.yml`, the one GitHub workflow, which only swaps the
-images in. satelle-2-infra owns apps, settings, secrets and tokens. Tests run
+images in: the server first, which sets up its database when it starts, then the
+hub, then the site. satelle-2-infra owns apps, settings, secrets and tokens. Tests run
 in the factory's stations; GitHub runs no tests.
 
 ## Local checks

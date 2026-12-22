@@ -67,7 +67,7 @@ func TestAC2AC9AReleaseIsBuiltInOneDirectoryAndInstalledIntoANewHome(t *testing.
 		t.Fatalf("AC2: the record is %+v, not of v%s at %s", record, version, commit)
 	}
 	docker := mustRead(t, calls)
-	for i, kind := range []string{"hub", "server", "site"} {
+	for i, kind := range []string{"server", "hub", "site"} {
 		image := record.Images[i]
 		sum := fmt.Sprintf("%x", sha256.Sum256(readBytes(t, filepath.Join(built.dir, image.Archive))))
 		if image.Kind != kind || image.SHA256 != sum {

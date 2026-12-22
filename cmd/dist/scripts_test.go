@@ -112,9 +112,9 @@ func TestAC4AnUploadIsTriedAgainAndPublishingAloneCanBeRunAgain(t *testing.T) {
 	must(t, "AC4 two failures", out, err, "is tried again: HTTP 502")
 
 	s = newStage(t)
-	s.world.Fail["satelle-2-server-"] = 3
+	s.world.Fail["satelle-2-hub-"] = 3
 	out, err = s.run("publish")
-	mustFail(t, "AC4 three failures", out, err, "uploading satelle-2-server-"+s.world.Commit+".oci.tar", "HTTP 502: the network failed")
+	mustFail(t, "AC4 three failures", out, err, "uploading satelle-2-hub-"+s.world.Commit+".oci.tar", "HTTP 502: the network failed")
 	if r := s.world.Releases[s.tag]; !r.Draft || len(s.world.Tags) != 0 {
 		t.Errorf("AC4: a release that lacks a file is seen: %+v %v", r, s.world.Tags)
 	}
@@ -245,7 +245,7 @@ func TestAC7LiveWaitsForTheRunAndPrintsEachVersion(t *testing.T) {
 func TestAC1LiveFailsWhenAServiceWasSkippedForWantOfAToken(t *testing.T) {
 	s := newStage(t)
 	s.published()
-	for _, c := range [][2]string{{"deploy", "hub"}, {"deploy", "server"}, {"deploy-without-token", "site"}} {
+	for _, c := range [][2]string{{"deploy", "server"}, {"deploy", "hub"}, {"deploy-without-token", "site"}} {
 		out, err := s.run(c[0], s.tag, c[1])
 		must(t, "AC1 "+c[1], out, err)
 	}
@@ -314,7 +314,7 @@ func TestAC7LiveFailsWithTheStepAndTheAddressOfTheRun(t *testing.T) {
 	s := newStage(t)
 	s.world.Runs = []standInRun{{"completed", "failure", "deploy", s.world.Commit}}
 	out, err := s.run("live")
-	mustFail(t, "AC7", out, err, "server, Swap the image of satelle-2-server failed", "https://github.example/runs/1")
+	mustFail(t, "AC7", out, err, "hub, Swap the image of satelle-2-hub failed", "https://github.example/runs/1")
 	s.world.Runs = nil
 	t.Setenv("RELEASE_LIVE_SECONDS", "0")
 	out, err = s.run("live")

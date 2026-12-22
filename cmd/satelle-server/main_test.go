@@ -33,9 +33,28 @@ func TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing(t *testing.T)
 	for name, value := range settings {
 		t.Setenv(name, value)
 	}
-	if err := opened(t); err == nil || !strings.HasPrefix(err.Error(), "SATELLE_SERVER_DATABASE_URL: ") || !strings.Contains(err.Error(), "run satelle-hub migrate") {
-		t.Errorf("AC2: the server on a database with no schema: %v", err)
+	for _, name := range []string{"SATELLE_SERVER_HUB_LOGIN", "SATELLE_SERVER_HUB_PASSWORD"} {
+		t.Setenv(name, "")
+		if !strings.Contains(usage, name+" ") {
+			t.Errorf("AC2: the usage does not name %s", name)
+		}
 	}
+	if err := opened(t); err != nil {
+		t.Errorf("AC1: the server on an empty database: %v", err)
+	}
+	os.Setenv("SATELLE_SERVER_HUB_LOGIN", d.HubRole)
+	if err := opened(t); err == nil || err.Error() != "SATELLE_SERVER_HUB_PASSWORD is not set" {
+		t.Errorf("AC2: a login with no password: %v", err)
+	}
+	os.Setenv("SATELLE_SERVER_HUB_PASSWORD", "pässword")
+	if err := opened(t); err == nil || strings.Contains(err.Error(), "pässword") || !strings.Contains(err.Error(), "printable ASCII") {
+		t.Errorf("AC2: a password that cannot be sent: %v", err)
+	}
+	os.Setenv("SATELLE_SERVER_HUB_PASSWORD", cloudtest.Password)
+	if err := opened(t); err != nil {
+		t.Errorf("AC2: with the login of the hub: %v", err)
+	}
+	cloudtest.Exec(t, d.Hub, "SELECT * FROM cloud.version")
 	for name, value := range settings {
 		os.Setenv(name, "")
 		if err := opened(t); err == nil || err.Error() != name+" is not set" {
@@ -55,7 +74,7 @@ func TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing(t *testing.T)
 	}
 	for _, address := range []string{"postgres://u:a-password-1@127.0.0.1:1/d", "postgres://u:a-password-1@127.0.0.1:port/d"} {
 		os.Setenv("SATELLE_SERVER_DATABASE_URL", address)
-		if err := opened(t); err == nil || strings.Contains(err.Error(), "a-password-1") {
+		if err := opened(t); err == nil || strings.Contains(err.Error(), "a-password-1") || !strings.HasPrefix(err.Error(), "SATELLE_SERVER_DATABASE_URL: the check that the database can be reached failed") {
 			t.Errorf("AC8: a database that is not there: %v", err)
 		}
 	}

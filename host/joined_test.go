@@ -2,6 +2,8 @@ package host
 
 import (
 	"context"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -14,7 +16,6 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
-	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -86,8 +87,7 @@ func TestAC5TheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused(t *testing.
 	unsent(0)
 	must(t, w.sent(&joined{Server: "https://another.example", Name: "trial"}, cloud.Head{Sequence: 1}))
 	unsent(0)
-	reader, err := store.OpenServer(t.Context(), s.Server, nil)
-	must(t, err)
+	reader := s.Open(t, cloudtest.Ann, log.New(io.Discard, "", 0))
 	defer reader.Close()
 	var got []ledger.Event
 	for {

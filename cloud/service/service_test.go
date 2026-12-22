@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	stdlog "log"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"sync"
@@ -103,6 +105,19 @@ func TestAC9HealthSaysItsOwnNameAndWhetherTheDatabaseAnswers(t *testing.T) {
 		if err := r.stop(); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+func TestAC3HealthLogsOnceThatTheDatabaseIsNotReadyAndOnceThatItIs(t *testing.T) {
+	t.Parallel()
+	log := &lines{}
+	known := errors.New("the reason")
+	health := Program{Name: "satelle-trial"}.health(func(context.Context) error { return known }, stdlog.New(log, "", 0))
+	for _, known = range []error{errors.New("the reason"), known, nil, nil} {
+		health(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, cloud.HealthPath, nil))
+	}
+	if got := log.text.String(); got != "the database is not ready: the reason\nthe database is ready\n" {
+		t.Errorf("AC3: the log holds\n%s", got)
 	}
 }
 

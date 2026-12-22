@@ -58,9 +58,6 @@ func TestAC3OnlyTheOwnersVerifiedEmailSignsIn(t *testing.T) {
 	}
 	s.SignIn(server, cloudtest.Person{Subject: "sub-ann", Email: "ANN@example.com", Principal: "ann"})
 	b := browsertest.New(t, nil)
-	if page := cloudtest.SignIn(b, s.Issuer, server, cloudtest.Person{Subject: "sub-eve", Email: "ann@example.com"}, "/"); page.Status != http.StatusForbidden || !strings.Contains(page.Body, "another account") {
-		t.Errorf("AC3: another account with the owner's email: %d\n%s", page.Status, page.Body)
-	}
 	for _, page := range []*browsertest.Page{b.Open(server + "/"), b.Open(server + "/nothing")} {
 		if csp := page.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self'") || page.Header.Get("Cache-Control") != "no-store" {
 			t.Errorf("AC3: a page is sent with %v", page.Header)

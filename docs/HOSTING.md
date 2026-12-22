@@ -35,14 +35,21 @@ do not apply to these two.
   Each program run with no arguments lists its settings.
 - `GET /healthz` of each says its name, version, commit, machine and whether
   its database answers; it answers `503` when the database does not.
-- Their tables are in the Postgres schema `cloud`. Make two login roles, one for
-  each service, then run this with `SATELLE_HUB_DATABASE_URL` set to the
-  database as its owner, before the first start and before each version that
-  names it:
-
-```sh
-satelle-hub migrate --server-role ROLE --hub-role ROLE
-```
+- Their tables are in the Postgres schema `cloud`. Start the server first, then
+  the hub, then the site; nothing is done to the database before. Give
+  `SATELLE_SERVER_DATABASE_URL` the administrator's login of the database: at each
+  start the server checks the database, makes or updates the schema, and only
+  then listens. When a check fails it ends with one line that names the check
+  and what repairs it.
+- `SATELLE_SERVER_HUB_LOGIN` and `SATELLE_SERVER_HUB_PASSWORD` are optional: the
+  server makes that login for the hub and gives it only what the hub needs. The
+  hub can also use the login of the server. A hub that starts first says in
+  `/healthz` that its database is not ready, and works once the server is done.
+- `cloud.version` holds the version of the schema and the lowest version that a
+  program must know to work on it, so the release before goes on working.
+- The account of `SATELLE_SERVER_OWNER_EMAIL` is super admin after every start.
+  When the setting names another address, the sessions, machine sign-ins and keys
+  of the earlier one end.
 
 ## Naming and the public surface
 
@@ -141,7 +148,7 @@ The factory's machine builds `satelle-2-server:<commit>`,
 `satelle-2-hub:<commit>` and `satelle-2-site:<commit>` and publishes them as
 archives of the GitHub release. `.github/workflows/deploy.yml` checks each
 archive's sha256, pushes it to `registry.fly.io` and swaps it in by digest,
-the hub first, then the server, then the site. It cannot change a setting: a
+the server first, then the hub, then the site. It cannot change a setting: a
 difference in the app's configuration fails the run
 (`cmd/regression/workflow_test.go`, `cmd/dist/scripts_test.go`). GitHub builds
 nothing and runs no tests. The commands are in docs/RUN.md, Publish a release.
