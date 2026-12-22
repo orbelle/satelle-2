@@ -21,7 +21,8 @@ type Status struct {
 	Person  []Line
 	Queues  []Line
 	Load    []Load
-	Joined  *Joined `json:",omitempty"`
+	Intake  *engine.Intake `json:",omitempty"`
+	Joined  *Joined        `json:",omitempty"`
 }
 
 type Line struct {
@@ -73,6 +74,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				s.open(it, it.Open[k])
 			}
 		}
+		s.Intake = applied.Intake(state, time.Now())
 		s.loads(applied.Sets[applied.Current].Groups, state)
 	})
 	for _, a := range due {

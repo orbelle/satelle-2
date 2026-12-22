@@ -146,6 +146,7 @@ The two workflows below are the ones this factory runs. They are an example, not
 - A story has tags. The factory's rules can use a tag to choose the workflow, or to add or skip a step or gate, such as a visual check for type:ui. A gate that is skipped is recorded with the rule that skipped it.
 - A rule, and the condition on a step, a route or a gate, can also name the repository of the story, so each child repository can have its own workflow. A story can be given another repository until it leaves its first step, and then takes the workflow that fits.
 - Tags also group stories, such as epic:NAME, and order them. The factory names the tag that makes one story wait for another, and the steps that end the wait.
+- The factory can limit how many stories wait at the first step, by the rate at which it finishes them. Above the limit a new story is refused, unless the factory names its category or tag. A story that is there is never refused by it.
 - The factory gives each step a display group and the load it treats as normal, busy or over. The factory page shows its flow from these.
 
 ## Tests

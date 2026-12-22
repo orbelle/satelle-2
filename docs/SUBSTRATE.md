@@ -40,8 +40,8 @@ chooses.
 
 ## The workflow files
 
-A file with `name` describes one workflow. Gates, queues and groups can be in any file; `workflows` and `depends` are
-each written once.
+A file with `name` describes one workflow. Gates, queues and groups can be in any file; `workflows`, `depends`
+and `waiting` are each written once.
 
 | Key | What it says |
 |---|---|
@@ -141,6 +141,27 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `groups.steps` | Its steps. |
 | `groups.busy` | The number of items from which it is shown as busy. |
 | `groups.over` | The number of items from which it is shown as over. |
+
+### How many stories may wait
+
+The table `waiting` limits the stories at the first step of their workflows. Without it there is no limit.
+
+| Key | What it says |
+|---|---|
+| `waiting.min` | The lowest limit, at least 1. |
+| `waiting.max` | The highest limit. |
+| `waiting.last` | How long the waiting stories may last at the present rate. |
+| `waiting.window` | The length of time, up to now, in which finished stories are counted. |
+| `waiting.categories` | Stories of these categories are let in above the limit, on the record. |
+| `waiting.tags` | The same for stories with one of these tags. |
+
+A story waits while it is at the first step of its workflow. It has finished when the `pass` of a step brought it to an
+end; one that a route or a failure brought there does not count. Tasks count as neither. The limit is the number that
+finished in `window`, times `last` divided by `window`, rounded down and held between `min` and `max`. When that many
+wait, `satelle story new` is refused and says when to try again. Nothing else is refused by the limit: a story that is
+there can be stopped, resumed, revised and sent back.
+
+### Another repository for a story
 
 `satelle story revise` can give a story another repository while the story is still at its first step. The story then
 starts afresh there, in the workflow that fits by the applied rules. Its branch in the earlier repository is kept.

@@ -126,6 +126,9 @@ func (c call) status(f *host.Factory) error {
 		serve = "serve is not running"
 	}
 	c.say("%s: %s, at most %d items at once, applied %.12s", s.Name, serve, s.Items, s.Applied)
+	if s.Intake != nil {
+		c.say("%s", s.Intake)
+	}
 	if j := s.Joined; j != nil {
 		who := "signed in as " + j.SignedIn + with(j.Key)
 		if j.SignedIn == "" {
