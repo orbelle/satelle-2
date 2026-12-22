@@ -126,7 +126,7 @@ func (c call) status(f *host.Factory) error {
 	}
 	c.say("%s: %s, at most %d items at once, applied %.12s", s.Name, serve, s.Items, s.Applied)
 	if j := s.Joined; j != nil {
-		who := "signed in as " + j.SignedIn
+		who := "signed in as " + j.SignedIn + with(j.Key)
 		if j.SignedIn == "" {
 			who = j.Fault
 		}

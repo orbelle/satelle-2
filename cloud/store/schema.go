@@ -53,6 +53,34 @@ CREATE TABLE cloud.events (
 	event text NOT NULL,
 	PRIMARY KEY (factory, sequence)
 );
+`, `
+CREATE TABLE cloud.keys (
+	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	account bigint NOT NULL REFERENCES cloud.accounts,
+	name text NOT NULL,
+	fingerprint text NOT NULL UNIQUE,
+	public bytea NOT NULL,
+	factory text NOT NULL,
+	machine text NOT NULL,
+	word bytea UNIQUE,
+	expires timestamptz NOT NULL,
+	refused boolean NOT NULL DEFAULT false,
+	made timestamptz,
+	revoked timestamptz
+);
+CREATE UNIQUE INDEX keys_in_use ON cloud.keys (account, name) WHERE made IS NOT NULL AND revoked IS NULL;
+CREATE TABLE cloud.key_sign_ins (
+	key bigint NOT NULL REFERENCES cloud.keys,
+	account bigint NOT NULL REFERENCES cloud.accounts,
+	machine text NOT NULL,
+	at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX key_sign_ins_of ON cloud.key_sign_ins (key, at);
+CREATE TABLE cloud.challenges (
+	value bytea PRIMARY KEY,
+	expires timestamptz NOT NULL
+);
+ALTER TABLE cloud.credentials ADD COLUMN key bigint REFERENCES cloud.keys, ADD COLUMN factory text NOT NULL DEFAULT '';
 `}
 
 const rights = `
@@ -60,9 +88,11 @@ REVOKE ALL ON ALL TABLES IN SCHEMA cloud FROM %[1]s, %[2]s;
 REVOKE ALL ON SCHEMA cloud FROM %[1]s, %[2]s;
 GRANT USAGE ON SCHEMA cloud TO %[1]s, %[2]s;
 GRANT SELECT ON cloud.version TO %[1]s, %[2]s;
-GRANT SELECT, INSERT, UPDATE, DELETE ON cloud.accounts, cloud.sessions, cloud.devices, cloud.credentials TO %[1]s;
+GRANT SELECT, INSERT, UPDATE, DELETE ON cloud.accounts, cloud.sessions, cloud.devices, cloud.credentials, cloud.keys TO %[1]s;
+GRANT SELECT, INSERT ON cloud.key_sign_ins TO %[1]s;
+GRANT SELECT, INSERT, DELETE ON cloud.challenges TO %[1]s;
 GRANT SELECT ON cloud.factories, cloud.events TO %[1]s;
-GRANT SELECT (hash, account) ON cloud.credentials TO %[2]s;
+GRANT SELECT (hash, account, factory) ON cloud.credentials TO %[2]s;
 GRANT SELECT, INSERT ON cloud.factories, cloud.events TO %[2]s;
 `
 
