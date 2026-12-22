@@ -56,12 +56,14 @@ type Secret struct {
 func (r Repository) tree() tree { return tree{dir: r.Path, ceiling: filepath.Dir(r.Path)} }
 
 type Agent struct {
-	Program string
-	Model   string
-	Family  string
-	Limit   engine.Duration
-	AtOnce  int      `toml:"at_once"`
-	SignIn  []string `toml:"sign_in"`
+	Program  string
+	Model    string
+	Family   string
+	Fallback string
+	Limit    engine.Duration
+	Again    engine.Duration
+	AtOnce   int      `toml:"at_once"`
+	SignIn   []string `toml:"sign_in"`
 }
 
 type Factory struct {
@@ -246,6 +248,18 @@ func agentsIn(dir string) (map[string]Agent, error) {
 		}
 		if a.Model == "" || a.Family == "" || a.Limit == 0 {
 			return nil, fmt.Errorf("%s: agents.%s needs a model, the family of that model, and the limit of one session", agentsFile, name)
+		}
+		if a.Fallback == "" {
+			continue
+		}
+		other, ok := file.Agents[a.Fallback]
+		switch {
+		case a.Fallback == name:
+			return nil, fmt.Errorf("%s: agents.%s.fallback names the agent itself", agentsFile, name)
+		case !ok:
+			return nil, fmt.Errorf("%s: agents.%s.fallback names agent %q, which is not there", agentsFile, name, a.Fallback)
+		case other.Fallback != "":
+			return nil, fmt.Errorf("%s: agents.%s.fallback names agent %s, which has a fallback itself", agentsFile, name, a.Fallback)
 		}
 	}
 	return file.Agents, nil
