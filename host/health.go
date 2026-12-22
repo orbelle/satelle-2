@@ -160,7 +160,7 @@ func (w *watch) look(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	held := w.f.held()
+	held := w.f.held()[w.f.me()]
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	kept, err := w.f.checked()
@@ -195,7 +195,7 @@ func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) 
 	return f.heard(name, a, r)
 }
 
-type checked struct {
+type health struct {
 	ID      int64
 	Host    string
 	Agent   string
@@ -213,16 +213,16 @@ type spot struct {
 
 type told struct {
 	last uint64
-	of   map[spot]checked
+	of   map[spot]health
 }
 
 func (t *told) read(events []ledger.Event) error {
 	if t.of == nil {
-		t.of = map[spot]checked{}
+		t.of = map[spot]health{}
 	}
 	for _, e := range events {
 		if e.Operation == OpChecked {
-			var said checked
+			var said health
 			if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
 				return err
 			}
@@ -263,7 +263,7 @@ func (f *Factory) noteAgents(ctx context.Context, hosts []cloud.Host, whole bool
 			}
 		}
 		for _, a := range h.Agents {
-			if err := f.noteAgent(checked{h.ID, name, a.Name, a.Program, a.Model, a.State, a.Until, a.Reason}); err != nil {
+			if err := f.noteAgent(health{h.ID, name, a.Name, a.Program, a.Model, a.State, a.Until, a.Reason}); err != nil {
 				return err
 			}
 		}
@@ -280,7 +280,7 @@ func (f *Factory) noteAgents(ctx context.Context, hosts []cloud.Host, whole bool
 	return nil
 }
 
-func (f *Factory) noteAgent(n checked) error {
+func (f *Factory) noteAgent(n health) error {
 	at := spot{n.ID, n.Agent}
 	old, known := f.told.of[at]
 	if !known && n.State == cloud.Unchecked ||

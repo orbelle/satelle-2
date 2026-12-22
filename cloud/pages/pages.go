@@ -100,10 +100,12 @@ func machines(hosts []cloud.Host, runs []line) (all []machine) {
 			m.Role = "gone"
 		case h.Prime:
 			m.Role = "orchestrates and works"
-			for _, run := range runs {
-				if !slices.ContainsFunc(m.Runs, func(l line) bool { return l.Item == run.Item }) {
-					m.Runs = append(m.Runs, run)
-				}
+		case h.Serves:
+			m.Role = "works"
+		}
+		for _, run := range runs {
+			if !h.Gone && run.Worker == h.Worker() && !slices.ContainsFunc(m.Runs, func(l line) bool { return l.Item == run.Item }) {
+				m.Runs = append(m.Runs, run)
 			}
 		}
 		all = append(all, m)
@@ -153,6 +155,15 @@ func (p page) Title(id string) string {
 		return it.Title
 	}
 	return id
+}
+
+func (p page) On(worker string) string {
+	for _, h := range p.Hosts {
+		if h.Worker() == worker {
+			return h.Name()
+		}
+	}
+	return worker
 }
 
 func (p page) Story(id string) string { return p.Base + "stories/" + url.PathEscape(id) }

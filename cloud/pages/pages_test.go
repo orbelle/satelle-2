@@ -598,15 +598,41 @@ func (w *world) says(name string, want ...string) {
 	}
 }
 
+func TestAC7TheOverviewShowsWhatEachHostDoes(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true}, {ID: 7, Machine: "attic"}, {ID: 9, Machine: "shed"}}
+	w.create("sto_1", engine.Created{Title: "One"})
+	w.must(w.book.Do(w.next("sto_1"), machine, "host 4"))
+	w.create("sto_2", engine.Created{})
+	a := w.next("sto_2")
+	w.must(w.book.Do(a, machine, "host 7"))
+	body := w.get("/f/fac_1/").Body.String()
+	for _, want := range []string{
+		`<td data-label="Works on"><a href="/f/fac_1/stories/sto_1">One</a> <small>` + a.Step + `</small></td>`,
+		`<td data-label="Works on"><a href="/f/fac_1/stories/sto_2">sto_2</a> <small>` + a.Step + `</small></td>`,
+		`<td data-label="Works on">nothing</td>`, `<small>on attic (host 7)</small>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("AC7: the page does not show %s:\n%s", want, body)
+		}
+	}
+}
+
 func TestAC3TheHomePageListsTheMachines(t *testing.T) {
 	t.Parallel()
-	w := filled(t)
+	w := newWorld(t)
+	w.create("sto_2", engine.Created{Title: "Sonnet of dust"})
+	run := w.next("sto_2")
+	w.must(w.book.Do(run, machine, "host 7"))
 	w.source.hosts = []cloud.Host{
-		{ID: 4, Machine: "nuc", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Seen: beaten, Version: "v2.4.0"},
-		{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Principal: "ann", HandedBack: true, Seen: beaten.Add(time.Hour)}}
+		{ID: 4, Machine: "nuc", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Version: "v2.4.0"},
+		{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Principal: "ann", Serves: true, Seen: beaten.Add(time.Hour), Version: "v2.3.9"},
+		{ID: 9, Machine: "shed", Signed: cloud.ByDevice, Principal: "ann", HandedBack: true, Seen: beaten}}
 	w.says("Machines",
-		"nuc (host 4) orchestrates and works ann (person) v2.4.0 2026-12-22 01:02 UTC Sonnet of dust",
-		"attic (host 7) stands by, handed the role back ann (device) not known 2026-12-22 02:02 UTC nothing")
+		"nuc (host 4) orchestrates and works ann (person) v2.4.0 2026-12-22 01:02 UTC nothing",
+		"attic (host 7) works ann (device) v2.3.9 2026-12-22 02:02 UTC Sonnet of dust "+run.Step,
+		"shed (host 9) stands by, handed the role back ann (device) not known 2026-12-22 01:02 UTC nothing")
 	if part := w.part("Machines"); strings.Count(part, `<a href="/f/fac_1/stories/sto_2">Sonnet of dust</a>`) != 1 {
 		t.Errorf("AC3: the work of the machine is not linked once:\n%s", part)
 	}
@@ -644,10 +670,30 @@ func TestAC4TheHomePageListsTheAgentsWithTheirStateOnEachMachine(t *testing.T) {
 
 func TestAC6AMachineThatIsGoneShowsNoCurrentResult(t *testing.T) {
 	t.Parallel()
-	w := filled(t)
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "One"})
+	w.must(w.book.Do(w.next("sto_1"), machine, "host 7"))
 	broken := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "no ink", Until: time.Now().Add(time.Hour), Checked: beaten}
 	w.source.hosts = []cloud.Host{{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Seen: beaten, Gone: true, Agents: []cloud.Agent{broken}}}
 	w.says("Machines", "attic (host 7) gone (device) not known 2026-12-22 01:02 UTC nothing")
 	w.says("Agents", "attic (host 7): not checked lately, checked 2026-12-22 01:02 UTC")
 	w.hides("/f/fac_1/", "no ink", "failing", "until")
+}
+
+func TestTheOverviewShowsTheLimitOfWaitingStoriesAC6(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.hides("/f/fac_1/", "waiting at the first step")
+	set, err := engine.Load("testdata/factory")
+	w.must(err)
+	day := engine.Duration(24 * time.Hour)
+	set.Waiting = &engine.Waiting{Min: 1, Max: 9, Last: 3 * day, Window: day}
+	_, err = w.book.Apply(set, patron)
+	w.must(err)
+	w.shows("/f/fac_1/", "waiting at the first step: 1, limit: 1, finished in the last 24h0m0s: 0")
+	w.must(w.book.Do(w.offer(), patron, ""))
+	w.work("tsk_1")
+	w.start("tsk_1")
+	w.start("sto_4")
+	w.shows("/f/fac_1/", "waiting at the first step: 1, limit: 3, finished in the last 24h0m0s: 1")
 }

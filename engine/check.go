@@ -150,6 +150,9 @@ func (c *checker) queue(name string, q Queue) {
 	if !slices.Contains([]string{"auto", "orchestrator", "person"}, q.Start) {
 		c.faults.add("%s: start is %q, not auto, orchestrator or person", at, q.Start)
 	}
+	if q.Start != "auto" && len(q.By) != 0 {
+		c.faults.add("%s: it has by, and only a queue with start = auto is started on demand", at)
+	}
 	if min(q.Min, q.Max, q.AtOnce) < 0 || q.Max != 0 && q.Min > q.Max {
 		c.faults.add("%s: with its min, max and at_once it would never start", at)
 	}
@@ -188,6 +191,9 @@ func (c *checker) rules() {
 	}
 	if (s.Depends.Tag == "") != (len(s.Depends.MetBy) == 0) {
 		c.faults.add("depends: tag and met_by go together")
+	}
+	if w := s.Waiting; w != nil && (w.Min < 1 || w.Max < w.Min || w.Last <= 0 || w.Window <= 0) {
+		c.faults.add("waiting: it needs a min of at least 1, a max that is not below it, and a last and a window above 0")
 	}
 	for _, g := range s.Groups {
 		for _, name := range g.Steps {

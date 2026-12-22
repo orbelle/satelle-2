@@ -50,24 +50,24 @@ func TestAC2AResultThatIsTooOldIsRecordedOnceAsNotCheckedLately(t *testing.T) {
 	w.apply()
 	coder, err := w.agent(t.Context(), "coder")
 	must(t, err)
-	var want []checked
+	var want []health
 	is := func(state, reason string, until time.Time) {
 		t.Helper()
-		want = append(want, checked{Host: "nuc", Agent: "coder", Program: "claude", Model: "coder-model", State: state, Reason: reason, Until: until})
+		want = append(want, health{Host: "nuc", Agent: "coder", Program: "claude", Model: "coder-model", State: state, Reason: reason, Until: until})
 		for range 3 {
 			must(t, w.noteAgents(t.Context(), []cloud.Host{{Machine: "nuc", This: true}}, false))
 		}
 		events, err := w.store.Read(0)
 		must(t, err)
-		var got []checked
+		var got []health
 		for _, e := range events {
 			if e.Operation == OpChecked {
-				var said checked
+				var said health
 				must(t, json.Unmarshal([]byte(e.Evidence), &said))
 				got = append(got, said)
 			}
 		}
-		if !slices.EqualFunc(got, want, func(a, b checked) bool {
+		if !slices.EqualFunc(got, want, func(a, b health) bool {
 			same := a.Until.Equal(b.Until)
 			a.Until, b.Until = time.Time{}, time.Time{}
 			return same && a == b

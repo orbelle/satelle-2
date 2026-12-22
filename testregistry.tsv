@@ -11,9 +11,13 @@ package	name	class	reference
 ./cloud/oidctest	TestEditDiscoveryAndTamperKid	unclassified	
 ./cloud/oidctest	TestTamperChangesAlgorithmAndClaims	unclassified	
 ./cloud/oidctest	TestTokenExchange	unclassified	
+<<<<<<< HEAD
 ./cloud/pages	TestAC3TheHomePageListsTheMachines	unclassified	
 ./cloud/pages	TestAC4TheHomePageListsTheAgentsWithTheirStateOnEachMachine	unclassified	
 ./cloud/pages	TestAC6AMachineThatIsGoneShowsNoCurrentResult	unclassified	
+=======
+./cloud/pages	TestAC7TheOverviewShowsWhatEachHostDoes	unclassified	
+>>>>>>> main
 ./cloud/pages	TestAFactoryIsForgottenWhenNobodyReadsItAC13	unclassified	
 ./cloud/pages	TestAFactoryLargerThanTheLimitIsShownAndNotKeptAC6	unclassified	
 ./cloud/pages	TestAHiddenFactoryAnswersAsOneThatDoesNotExistAC7	unclassified	
@@ -27,6 +31,11 @@ package	name	class	reference
 ./cloud/pages	TestOnlyNewEventsAreReadAC5	unclassified	
 ./cloud/pages	TestStoriesAreFilteredByTheAddressAC2	unclassified	
 ./cloud/pages	TestTheMemoryOfWhatIsKeptStaysUnderItsLimitAC6	unclassified	
+<<<<<<< HEAD
+=======
+./cloud/pages	TestTheOverviewShowsEachHostAC6	unclassified	
+./cloud/pages	TestTheOverviewShowsTheLimitOfWaitingStoriesAC6	unclassified	
+>>>>>>> main
 ./cloud/pages	TestTheOverviewShowsWhatStatusPrintsAC1	unclassified	
 ./cloud/pages	TestThePackageHoldsNoNameOfAWorkflowAC8	unclassified	
 ./cloud/pages	TestThePagesWorkInABrowserWithoutScriptAC6	unclassified	
@@ -37,6 +46,7 @@ package	name	class	reference
 ./cloud/service	TestAC3HealthLogsOnceThatTheDatabaseIsNotReadyAndOnceThatItIs	unclassified	
 ./cloud/service	TestAC9HealthSaysItsOwnNameAndWhetherTheDatabaseAnswers	unclassified	
 ./cloud/service	TestAC9TheReportCountsRequestsTimesErrorsAndTheDatabase	unclassified	
+./cloud/store	TestAC1AC3ALeaseIsGivenByThePrimeRenewedByItsHostAndEndsWithoutIt	unclassified	
 ./cloud/store	TestAC1AC6TheServerMakesTheSameOfAnEmptyDatabaseAndOfThoseOfV234AndV235	unclassified	
 ./cloud/store	TestAC1AKeyThatNobodyConfirmsIsGoneAfterAWhile	unclassified	
 ./cloud/store	TestAC1NoVersionOfTheSchemaTakesAwayWhatTheReleaseBeforeItUses	unclassified	
@@ -63,6 +73,7 @@ package	name	class	reference
 ./cloud/store	TestAC7AnAccountReadsItsOwnFactoriesAndNoOthers	unclassified	
 ./cloud/store	TestAC7EachCheckThatFailsIsNamedWithWhatRepairsIt	unclassified	
 ./cloud/store	TestAC7MigrateTakesADatabaseOfTheReleaseBefore	unclassified	
+./cloud/store	TestAC9TheHubNamesNothingOfAWorkflow	unclassified	
 ./cloud/web	TestAC1AKeyCountsOnlyAfterItsPersonHasConfirmedWhatThePageShows	unclassified	
 ./cloud/web	TestAC3AFormFromAnotherSiteIsRefusedAndSignOutEndsTheSession	unclassified	
 ./cloud/web	TestAC3ASignInIsBoundToTheBrowserThatStartedIt	unclassified	
@@ -105,11 +116,18 @@ package	name	class	reference
 ./cmd/dist	TestAC7LiveWaitsForTheRunAndPrintsEachVersion	unclassified	
 ./cmd/dist	TestAC8TheReleaseDoesNotMeasureTheOldServer	unclassified	
 ./cmd/dist	TestIndependentArchives	unclassified	
+<<<<<<< HEAD
 ./cmd/satelle	TestAC1ACheckTakesNoPlaceFromAStory	unclassified	
 ./cmd/satelle	TestAC1AStoryRevisedToAnotherRepositoryIsDoneThere	unclassified	
 ./cmd/satelle	TestAC1KeyNewRefusesWithoutACommandForThePrivateHalf	unclassified	
 ./cmd/satelle	TestAC1NoCheckIsMadeWhileTheAgentIsAtItsLimit	unclassified	
 ./cmd/satelle	TestAC1ServeAsksEachAgentWhenItStartsAndThenAtItsInterval	unclassified	
+=======
+./cmd/satelle	TestAC1AC4AC5AC6AnAutoQueueIsStartedOnDemandFromTheCommandLine	unclassified	
+./cmd/satelle	TestAC1AStoryRevisedToAnotherRepositoryIsDoneThere	unclassified	
+./cmd/satelle	TestAC1KeyNewRefusesWithoutACommandForThePrivateHalf	unclassified	
+./cmd/satelle	TestAC2AC3AStartOnDemandIsRefusedWithTheReason	unclassified	
+>>>>>>> main
 ./cmd/satelle	TestAC2AKeyThatIsMissingOrWrongIsRefusedAndNotRepeated	unclassified	
 ./cmd/satelle	TestAC2NoSecretIsInTheResultOfACheck	unclassified	
 ./cmd/satelle	TestAC2OnlyAChangeOfStateIsRecorded	unclassified	
@@ -153,12 +171,16 @@ package	name	class	reference
 ./cmd/satelle	TestScreenShowsTheFactoryAndKeepsItselfUpToDateAC1	unclassified	
 ./cmd/satelle	TestServeKilledAnywhereComesToTheSameEndAndDoesNothingTwice	unclassified	
 ./cmd/satelle	TestServeStoppedWhileGitReadsWhatTheWorkLeftFailsNoWork	unclassified	
+./cmd/satelle	TestStatusAndTheScreenSayWhichHostDoesWhatAC7	unclassified	
 ./cmd/satelle	TestTheAgentIsToldTheSkillTheStoryTheEvidenceAndTheFacts	unclassified	
 ./cmd/satelle	TestTheAuthorIsKnownWhenServeIsKilledBetweenTheCommitAndItsRecord	unclassified	
 ./cmd/satelle	TestTheProgramCarriesNoWorkflowSkillOrExample	unclassified	
 ./cmd/satelle	TestTheWorkflowChangesWhileOneStoryIsStoppedAndAnotherRuns	unclassified	
 ./cmd/satelle	TestTwoProcessesWriteAtOnceAndNoStoryIsLost	unclassified	
 ./cmd/satelle	TestTwoStoriesAtOnceOnAMachineOfTwoAndNeverThree	unclassified	
+./cmd/satelle	TestWaitingLimitIsShownByStatusAC6	unclassified	
+./cmd/satelle	TestWaitingStoryAboveTheLimitIsRefusedAndNotRecordedAC3	unclassified	
+./cmd/satelle	TestWaitingStoryLetInAboveTheLimitIsInTheLogAC4	unclassified	
 ./cmd/satelle-hub	TestAC1AC3TheHubTakesTwoSettingsAndStartsBeforeItsDatabaseIsReady	unclassified	
 ./cmd/satelle-server	TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing	unclassified	
 ./cmd/satelle-site	TestReleaseAC2AC5ServeHealthzNamesTheStampedVersionCommitAndMachine	unclassified	
@@ -187,18 +209,24 @@ package	name	class	reference
 ./cmd/with-postgres	TestWithPostgres	unclassified	
 ./engine	TestAC1AStoryAtItsFirstStepGetsTheWorkflowOfItsNewRepository	unclassified	
 ./engine	TestAC1AStoryThatLeftItsFirstStepKeepsItsRepository	unclassified	
+./engine	TestAC1AnAutoQueueIsStartedOnDemandWithWhatWaitsUpToMax	unclassified	
+./engine	TestAC1AnAutoQueueThatNobodyStartsStillGoesByItsOwnRule	unclassified	
 ./engine	TestAC1TheFirstRuleThatFitsTheRepositoryIsTaken	unclassified	
 ./engine	TestAC2AStepARouteAndAGateGoByTheRepository	unclassified	
 ./engine	TestAC2ATaskIsForTheRepositoryOfWhatItCarries	unclassified	
 ./engine	TestAC2AnAttemptThatEndsAtALimitIsNoRoundAndIsGivenToTheFallbackAtOnce	unclassified	
+./engine	TestAC2AtOnceHoldsForAStartOnDemand	unclassified	
 ./engine	TestAC3ALimitWithATimeOfItsProgramIsNotReplacedByOneWithout	unclassified	
+./engine	TestAC3ByNamesThePeopleAndRolesThatMayStartAQueueOnDemand	unclassified	
 ./engine	TestAC4EveryIsOnlyForAGateThatAsks	unclassified	
 ./engine	TestAC4TheAnswerIsNotLookedForAgainBeforeItsTime	unclassified	
+./engine	TestAC4TheLedgerSaysWhoStartedATaskAndThatItWasOnDemand	unclassified	
 ./engine	TestAC4WithoutEveryTheAnswerIsLookedForEachTime	unclassified	
 ./engine	TestAC5ANewRevisionEndsAQuestionThatIsNotDueToBeLookedAt	unclassified	
 ./engine	TestAC5AWorkerRecordsNoLapseWhileItMayNotWork	unclassified	
 ./engine	TestAC5TheLimitCountsFromTheAskHoweverSeldomItLooks	unclassified	
 ./engine	TestAC6ASetWithoutTheNewKeysHasTheVersionItHad	unclassified	
+./engine	TestAC6TwoStartsAtTheSameMomentMakeOneTask	unclassified	
 ./engine	TestAC6WhoeverLeftWorkWhenItsLimitCameIsAnAuthorToo	unclassified	
 ./engine	TestAC7AWaitThatBeganBeforeTheStepDidIsCountedFromTheStep	unclassified	
 ./engine	TestAC7ThePageNamesEveryKeyOfAWorkflowFile	unclassified	
@@ -238,6 +266,7 @@ package	name	class	reference
 ./engine	TestAWorkerThatStopsLosesOnlyWhatItHeld	unclassified	
 ./engine	TestAdoptIsOnlyForAnItemItsWorkflowCannotStop	unclassified	
 ./engine	TestAdoptIsRefusedWhileAMoveIsBeingJudged	unclassified	
+./engine	TestAnAttemptGoesOnElsewhereAndOnlyTheOneThatIsLostIsGivenOutAgainAC3AC6	unclassified	
 ./engine	TestAnItemIsMovedToTheAppliedWorkflowWhereItsOwnHasNoStop	unclassified	
 ./engine	TestAnOutsideCheckSlowerThanTheLoopIsAskedOnceEachTimeItLooks	unclassified	
 ./engine	TestAnOutsideGateWhoseLimitRunsOutCouldNotBeDone	unclassified	
@@ -275,10 +304,20 @@ package	name	class	reference
 ./engine	TestTheSecretsOfAStepOrGateGoWithEachOfItsCommands	unclassified	
 ./engine	TestTheTitleTextAndRepositoryOfAStoryAreRecordedAndFolded	unclassified	
 ./engine	TestTwoLoopsOnOneLedgerDoAllTheWorkOnce	unclassified	
+./engine	TestWaitingLastPlaceIsNotTakenByTwoHostsAC3	unclassified	
+./engine	TestWaitingLimitIsSetByTheFactoryAC1	unclassified	
+./engine	TestWaitingLimitIsTheRateTimesTheLengthOfTimeAC2	unclassified	
+./engine	TestWaitingLimitLetsANamedCategoryOrTagInAndTheLedgerSaysSoAC4	unclassified	
+./engine	TestWaitingLimitNeverRefusesAStoryThatIsThereAC5	unclassified	
+./engine	TestWaitingLimitThatCannotWorkIsRefusedAC1	unclassified	
+./engine	TestWaitingRateIsWhatCameToAPassingEndInTheWindowAC2	unclassified	
+./engine	TestWaitingRefusalSaysWhenToTryAgainAC3	unclassified	
 ./engine	TestWhatAGateJudgedOnTheEarlierWordingIsJudgedAgain	unclassified	
 ./engine	TestWhatCouldNotBeDoneIsNoRoundAndGoesToStuck	unclassified	
 ./engine	TestWhoeverWorkedWhenTheRevisionChangedIsItsAuthorWhateverBecameOfTheAttempt	unclassified	
 ./host	TestABatchIsBoundedInNumberAndSizeAndNeverEmpty	unclassified	
+./host	TestAC1AC2AC5AStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTheGitRemote	unclassified	
+./host	TestAC1AC7AnAgentAtItsLimitHandsOverToItsFallbackOnAnotherHostAndEachHostSaysWhatWaits	unclassified	
 ./host	TestAC1ASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched	unclassified	
 ./host	TestAC1ASessionThatDidRealWorkCountsAsACheck	unclassified	
 ./host	TestAC1AStoryGivenAnotherRepositoryIsWorkedOnThere	unclassified	
@@ -286,16 +325,29 @@ package	name	class	reference
 ./host	TestAC1WhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime	unclassified	
 ./host	TestAC2AFactoryThatJoinsEndsWhatItRecordedAlone	unclassified	
 ./host	TestAC2AHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleBack	unclassified	
+<<<<<<< HEAD
 ./host	TestAC2AResultThatIsTooOldIsRecordedOnceAsNotCheckedLately	unclassified	
 ./host	TestAC2AnotherPrimeRecordsAnUnchangedAgentNoSecondTime	unclassified	
+=======
+./host	TestAC3AC6AnAnswerThatNobodyWaitsForIsDroppedWhileItsGateIsOpen	unclassified	
+./host	TestAC3AStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused	unclassified	
+>>>>>>> main
 ./host	TestAC3And4OnlyASessionThatEndedAtALimitReportsOne	unclassified	
+./host	TestAC4AC6TheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOthers	unclassified	
 ./host	TestAC4AHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt	unclassified	
+./host	TestAC4AWorktreeThatIsBehindFollowsTheLedgerAndWorkDoneHereCounts	unclassified	
 ./host	TestAC4TheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves	unclassified	
 ./host	TestAC5AC7AHostThatJoinedUnderTheReleaseBeforeAndIsTheOnlyOneGoesOnWithAndWithoutTheHub	unclassified	
 ./host	TestAC5APrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord	unclassified	
 ./host	TestAC5EachAdapterKnowsTheLimitOfItsProgram	unclassified	
 ./host	TestAC5TheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused	unclassified	
+<<<<<<< HEAD
 ./host	TestAC6ThePrimeRecordsAMachineThatIsGoneOnce	unclassified	
+=======
+./host	TestAC5ThePrimeGivesItselfNoStepBeforeItKnowsThatItHasWhatTheStepNeeds	unclassified	
+./host	TestAC5WhatAHostHasIsLookedAtAgainWhenItWasFoundWantingAndForgottenWhenItFails	unclassified	
+./host	TestAC6AC7TheOnlyHostThatJoinedIsNamedByWhatItDoes	unclassified	
+>>>>>>> main
 ./host	TestAC7TheExampleOfAnApprovalWorksAsThePageSays	unclassified	
 ./host	TestAC7ThePageNamesEveryKeyAndEveryVariable	unclassified	
 ./host	TestACallerIsKnownByItsMarkEvenOutsideTheProcessTree	unclassified	
@@ -402,6 +454,7 @@ package	name	class	reference
 ./integration	TestSatelleServerImageContract	unclassified	
 ./integration	TestSatelleSiteImageContract	unclassified	
 ./integration	TestSiteImportBoundary	unclassified	
+./integration	TestThreeHostsShareSixStoriesAndOneIsKilledInTheMiddleOfAStepAC8	unclassified	
 ./integration	TestVersionFileContract	unclassified	
 ./internal/browsertest	TestABrowserWithoutFetchMetadataSendsOnlyOriginAC1	unclassified	
 ./internal/browsertest	TestCookieAndSetCookieAC1	unclassified	

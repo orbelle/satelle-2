@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -87,17 +88,37 @@ type Host struct {
 	Agents     []Agent   `json:"agents"`
 	Principal  string    `json:"principal,omitempty"`
 	Gone       bool      `json:"gone"`
+	Serves     bool      `json:"serves"`
+
+	Offer json.RawMessage `json:"offer,omitempty"`
 }
+
+func (h Host) Worker() string { return fmt.Sprintf("host %d", h.ID) }
 
 func PageOf(factory string) string { return "/f/" + url.PathEscape(factory) + "/" }
 
 func (h Host) Name() string { return fmt.Sprintf("%s (host %d)", h.Machine, h.ID) }
+
+type Lease struct {
+	ID           int64  `json:"id,omitempty"`
+	Event        uint64 `json:"event,omitempty"`
+	Turn         int    `json:"turn,omitempty"`
+	Host         int64  `json:"host,omitempty"`
+	Milliseconds int64  `json:"milliseconds,omitempty"`
+	Result       string `json:"result,omitempty"`
+}
 
 type Beat struct {
 	Leaves  bool    `json:"leaves"`
 	Aside   []Aside `json:"aside"`
 	Version string  `json:"version"`
 	Agents  []Agent `json:"agents"`
+
+	Offer json.RawMessage `json:"offer,omitempty"`
+	Holds []Lease         `json:"holds,omitempty"`
+	Term  uint64          `json:"term,omitempty"`
+	Gives []Lease         `json:"gives,omitempty"`
+	Ends  []int64         `json:"ends,omitempty"`
 }
 
 type Naming struct {
@@ -107,6 +128,8 @@ type Naming struct {
 	Milliseconds int64  `json:"milliseconds"`
 	Head         Head   `json:"head"`
 	Hosts        []Host `json:"hosts"`
+
+	Leases []Lease `json:"leases,omitempty"`
 }
 
 type Reader interface {

@@ -257,7 +257,12 @@ func TestAC5AWorkerRecordsNoLapseWhileItMayNotWork(t *testing.T) {
 
 func (w *world) settleTo(id string, kind Kind) {
 	w.t.Helper()
-	w.loop.Take = func(a Action) bool { return a.Kind != kind }
+	w.loop.Take = func(a Action) string {
+		if a.Kind == kind {
+			return ""
+		}
+		return w.loop.Worker
+	}
 	w.settle()
 	w.loop.Take = nil
 	if len(w.due(kind, id)) == 0 {
@@ -412,7 +417,7 @@ func TestAPassCarriesOverARebaseOnlyWhenTheChangeIsTheSame(t *testing.T) {
 				}
 				return n
 			}
-			w.loop.Take = func(a Action) bool { return true }
+			w.loop.Take = func(a Action) string { return w.loop.Worker }
 			w.settle()
 			if it := w.item("sto_1"); it.Step != "approved" || judged() != 1 {
 				t.Fatalf("at %s, judged %d times\n%s", it.Step, judged(), w.history("sto_1"))

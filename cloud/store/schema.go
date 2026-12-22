@@ -23,6 +23,8 @@ var firstRights = []string{"credentials.account SELECT", "credentials.hash SELEC
 var primeRights = append([]string{"credentials.factory SELECT", "credentials.id SELECT", "credentials.machine SELECT", "credentials.signed SELECT",
 	"hosts INSERT", "hosts SELECT", "hosts UPDATE", "primes INSERT", "primes SELECT", "primes UPDATE"}, firstRights...)
 
+var leaseRights = append([]string{"leases DELETE", "leases INSERT", "leases SELECT", "leases UPDATE"}, primeRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -138,7 +140,20 @@ BEGIN
 	RETURN NEW;
 END $$;
 CREATE TRIGGER only_prime BEFORE INSERT ON cloud.events FOR EACH ROW EXECUTE FUNCTION cloud.only_prime();
-`}, {Lowest: 2, Rights: primeRights, Tables: `
+`}, {Lowest: 2, Rights: leaseRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN offer jsonb NOT NULL DEFAULT 'null';
+CREATE TABLE cloud.leases (
+	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	event bigint NOT NULL,
+	turn integer NOT NULL,
+	host bigint NOT NULL REFERENCES cloud.credentials (id) ON DELETE CASCADE,
+	until timestamptz NOT NULL,
+	result text NOT NULL DEFAULT '',
+	UNIQUE (factory, event, turn)
+);
+CREATE INDEX ON cloud.leases (host);
+`}, {Lowest: 2, Rights: leaseRights, Tables: `
 ALTER TABLE cloud.hosts ADD COLUMN version text NOT NULL DEFAULT '', ADD COLUMN agents jsonb NOT NULL DEFAULT 'null';
 `}}
 
