@@ -22,13 +22,14 @@ const (
 )
 
 type system interface {
-	define(program string) (path, text string, err error)
+	define(ctx context.Context, program string) (path, text string, err error)
 	reload(ctx context.Context) error
 	state(ctx context.Context) (enabled, runs bool, err error)
 	enable(ctx context.Context) error
 	start(ctx context.Context, anew bool) error
 	remove(ctx context.Context) error
 	boot(ctx context.Context) (lacks error, fix string)
+	within(command string) string
 }
 
 func systemOf(goos string) system {
@@ -63,18 +64,20 @@ const unit = "satelle.service"
 
 type systemd struct{}
 
-func (systemd) define(program string) (path, text string, err error) {
+func (s systemd) define(ctx context.Context, program string) (path, text string, err error) {
 	home, err := os.UserHomeDir()
-	base := filepath.Join(home, ".config")
+	units := filepath.Join(home, ".config", "systemd", "user")
 	if set := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(set) {
-		base, err = set, nil
+		if set = filepath.Join(set, "systemd", "user"); err != nil || !s.onlyLooksIn(ctx, units, set) {
+			units, err = set, nil
+		}
 	}
 	quote := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`)
 	var env strings.Builder
 	for _, e := range environment() {
 		fmt.Fprintf(&env, "Environment=\"%s=%s\"\n", e[0], quote.Replace(e[1]))
 	}
-	return filepath.Join(base, "systemd", "user", unit), fmt.Sprintf(`[Unit]
+	return filepath.Join(units, unit), fmt.Sprintf(`[Unit]
 Description=Satelle works for the factories of this machine
 StartLimitIntervalSec=0
 
@@ -88,6 +91,16 @@ KillMode=mixed
 [Install]
 WantedBy=default.target
 `, env.String(), quote.Replace(program), int(stopping.Seconds())), err
+}
+
+func (s systemd) onlyLooksIn(ctx context.Context, units, set string) bool {
+	paths, err := s.run(ctx, "show", "--property=UnitPath", "--value")
+	looks := func(dir string) bool { return strings.Contains(" "+paths+" ", " "+dir+" ") }
+	return err == nil && looks(units) && !looks(set)
+}
+
+func (systemd) within(command string) string {
+	return "systemd-run --user --pty --quiet " + launchd{}.within(command)
 }
 
 func (systemd) run(ctx context.Context, args ...string) (string, error) {
@@ -147,11 +160,13 @@ const label = "dev.satelle"
 
 type launchd struct{}
 
+func (launchd) within(command string) string { return word(loginShell()) + " -lic " + word(command) }
+
 func (launchd) domain() string { return "gui/" + strconv.Itoa(os.Getuid()) }
 
 func (l launchd) target() string { return l.domain() + "/" + label }
 
-func (launchd) define(program string) (path, text string, err error) {
+func (launchd) define(ctx context.Context, program string) (path, text string, err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", "", err
@@ -227,7 +242,7 @@ func (l launchd) start(ctx context.Context, _ bool) error {
 	if err := l.remove(ctx); err != nil {
 		return err
 	}
-	path, _, err := l.define("")
+	path, _, err := l.define(ctx, "")
 	if err == nil {
 		_, err = ofSystem(ctx, "launchctl", "bootstrap", l.domain(), path)
 	}
@@ -268,7 +283,7 @@ func install(ctx context.Context, s system) (did []string, err error) {
 	if err != nil {
 		return nil, err
 	}
-	path, text, err := s.define(program)
+	path, text, err := s.define(ctx, program)
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +341,7 @@ func Remove(ctx context.Context) (did []string, err error) {
 }
 
 func remove(ctx context.Context, s system) (did []string, err error) {
-	path, _, err := s.define("")
+	path, _, err := s.define(ctx, "")
 	if err != nil || !exists(path) {
 		return nil, err
 	}
@@ -361,7 +376,7 @@ func lookAtService(ctx context.Context, s system, root string) (seen Service) {
 	program, err := os.Executable()
 	var path, text string
 	if err == nil {
-		path, text, err = s.define(program)
+		path, text, err = s.define(ctx, program)
 	}
 	var there, runs, enabled error
 	data, unread := os.ReadFile(path)

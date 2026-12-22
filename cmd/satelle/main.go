@@ -44,6 +44,10 @@ const usage = `satelle COMMAND
                                     COMMAND takes the private half on its standard input
   key ls [URL]                      list your keys
   key revoke NAME [URL]             revoke a key, and end the sign-ins that were made with it
+  worker MACHINE [--trust]          make the machine with that ssh name a worker of this factory, or mend one: the
+                                    program, factory, repositories, sign-in, join and service, and a check of each
+                                    agent; --trust lets an agent program there trust the folder of the factory
+  worker --here                     the half of it on that machine, which satelle worker MACHINE runs over ssh
   join [URL]                        register this factory at the server, which then keeps its ledger
   hand-back                         be prime only when no other host can be, until join is run again
   serve                             do the work, until it is stopped; of the hosts of one factory
@@ -156,6 +160,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return c.keyList(here)
 	case "key revoke":
 		return c.keyRevoke(here)
+	case "worker":
+		return c.worker(here)
 	case "service install":
 		return c.serviceInstall(here)
 	case "service remove":

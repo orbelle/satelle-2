@@ -21,6 +21,7 @@ var agy = adapter{
 	markers: []string{"GEMINI_CLI", "GEMINI_SESSION_ID"},
 	install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
 	signIn:  "agy login",
+	trust:   &trust{file: ".gemini/antigravity-cli/settings.json", key: "trustedWorkspaces"},
 	stdin: func(s session) string {
 		var line bytes.Buffer
 		write := json.NewEncoder(&line)

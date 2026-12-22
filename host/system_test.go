@@ -30,7 +30,7 @@ func TestAC1TheUnitAndThePlistHoldAPathWithSpacesAndPercent(t *testing.T) {
 	t.Setenv("SHELL", "/opt/100% \"sh\" & <co>")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
 	const program = "/opt/my 100% $tools/satelle"
-	path, text, err := systemd{}.define(program)
+	path, text, err := systemd{}.define(t.Context(), program)
 	must(t, err)
 	if path != filepath.Join(dir, "config", "systemd", "user", "satelle.service") {
 		t.Errorf("the unit is %s", path)
@@ -41,7 +41,7 @@ func TestAC1TheUnitAndThePlistHoldAPathWithSpacesAndPercent(t *testing.T) {
 			t.Errorf("the unit does not hold %q:\n%s", want, text)
 		}
 	}
-	path, text, err = launchd{}.define(program)
+	path, text, err = launchd{}.define(t.Context(), program)
 	must(t, err)
 	if path != filepath.Join(dir, "Library", "LaunchAgents", "dev.satelle.plist") {
 		t.Errorf("the plist is %s", path)
@@ -71,7 +71,7 @@ func TestAC1SystemdFindsTheProgramOfTheUnitAtAPathWithADollar(t *testing.T) {
 	program := filepath.Join(dir, "my 100% $tools ${HOME}", "satelle")
 	write(t, program, "#!/bin/sh\n")
 	must(t, os.Chmod(program, 0o755))
-	_, text, err := systemd{}.define(program)
+	_, text, err := systemd{}.define(t.Context(), program)
 	must(t, err)
 	verify := func(text string) (string, error) {
 		file := filepath.Join(dir, "satelle.service")
@@ -94,7 +94,7 @@ func TestAC1LaunchdIsInstalledStartedAndRemoved(t *testing.T) {
 	s := launchd{}
 	did, err := install(t.Context(), s)
 	must(t, err)
-	path, _, _ := s.define("")
+	path, _, _ := s.define(t.Context(), "")
 	if got := strings.Join(did, "|"); got != "wrote "+path+"|started the service" || !exists(filepath.Join(dir, "system", "loaded")) {
 		t.Errorf("install did %s", got)
 	}
@@ -145,4 +145,34 @@ func TestAC4LaunchdNamesTheAutomaticLogin(t *testing.T) {
 	if said := calls(dir); strings.Contains(said, "sysadminctl") || strings.Contains(said, "write") {
 		t.Errorf("it tried the setting:\n%s", said)
 	}
+}
+
+func TestAC1TheUnitIsWhereTheManagerLooks(t *testing.T) {
+	dir := home(t)
+	const inUnits = "systemd/user/satelle.service"
+	set := filepath.Join(dir, "settings")
+	known := filepath.Join(dir, ".config", "systemd", "user")
+	is := func(what, want string) {
+		t.Helper()
+		path, text, err := systemd{}.define(t.Context(), "/opt/satelle")
+		must(t, err)
+		if path != want {
+			t.Errorf("%s: the unit is %s and not %s", what, path, want)
+		}
+		if os.Getenv("XDG_CONFIG_HOME") != "" && !strings.Contains(text, "\nEnvironment=\"XDG_CONFIG_HOME="+set+"\"\n") {
+			t.Errorf("%s: the service is not told where the settings are:\n%s", what, text)
+		}
+	}
+	is("nothing is set", filepath.Join(dir, ".config", inUnits))
+	t.Setenv("XDG_CONFIG_HOME", set)
+	is("the manager knows the setting", filepath.Join(set, inUnits))
+	write(t, filepath.Join(dir, "system", "looks-in"), known+"\n")
+	is("only the shell knows the setting", filepath.Join(known, "satelle.service"))
+	_, err := install(t.Context(), systemd{})
+	must(t, err)
+	if on, runs, err := (systemd{}).state(t.Context()); !on || !runs || err != nil {
+		t.Errorf("the service is enabled %v, runs %v, %v", on, runs, err)
+	}
+	write(t, filepath.Join(dir, "system", "broken"), "")
+	is("the manager does not answer", filepath.Join(set, inUnits))
 }
