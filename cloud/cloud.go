@@ -70,6 +70,24 @@ type Aside struct {
 	Events int    `json:"events"`
 }
 
+const (
+	Working   = "working"
+	Failing   = "failing"
+	AtLimit   = "at its limit"
+	Unchecked = "not checked lately"
+)
+
+type Agent struct {
+	Name     string    `json:"name"`
+	Program  string    `json:"program"`
+	Model    string    `json:"model"`
+	Fallback string    `json:"fallback,omitempty"`
+	State    string    `json:"state"`
+	Reason   string    `json:"reason,omitempty"`
+	Until    time.Time `json:"until,omitzero"`
+	Checked  time.Time `json:"checked,omitzero"`
+}
+
 type Host struct {
 	ID         int64     `json:"id"`
 	Machine    string    `json:"machine"`
@@ -79,6 +97,10 @@ type Host struct {
 	This       bool      `json:"this"`
 	HandedBack bool      `json:"handed_back"`
 	Aside      []Aside   `json:"aside,omitempty"`
+	Version    string    `json:"version"`
+	Agents     []Agent   `json:"agents"`
+	Principal  string    `json:"principal,omitempty"`
+	Gone       bool      `json:"gone"`
 	Serves     bool      `json:"serves"`
 
 	Offer json.RawMessage `json:"offer,omitempty"`
@@ -146,15 +168,18 @@ func (p Program) String() string {
 }
 
 func (p Program) Same(o Program) bool {
-	return p.Version == o.Version && p.Commit == o.Commit && p.Build == o.Build
+	return p.Version == o.Version && (p.Build == "" || o.Build == "" || p.Commit == o.Commit && p.Build == o.Build)
 }
 
 func (h Host) Runs() *Program {
 	var offer struct{ Runs *Program }
-	if json.Unmarshal(h.Offer, &offer) != nil {
+	if json.Unmarshal(h.Offer, &offer) == nil && offer.Runs != nil {
+		return offer.Runs
+	}
+	if h.Version == "" {
 		return nil
 	}
-	return offer.Runs
+	return &Program{Version: h.Version}
 }
 
 func PrimeOf(hosts []Host) (Host, bool) {
@@ -235,8 +260,10 @@ type Act struct {
 }
 
 type Beat struct {
-	Leaves bool    `json:"leaves"`
-	Aside  []Aside `json:"aside"`
+	Leaves  bool    `json:"leaves"`
+	Aside   []Aside `json:"aside"`
+	Version string  `json:"version"`
+	Agents  []Agent `json:"agents"`
 
 	Offer json.RawMessage `json:"offer,omitempty"`
 	Holds []Lease         `json:"holds,omitempty"`

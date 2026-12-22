@@ -28,6 +28,7 @@ type Status struct {
 	Person  []Line
 	Queues  []Line
 	Load    []Load
+	Agents  []cloud.Agent
 	Machine *cloud.Load    `json:",omitempty"`
 	Intake  *engine.Intake `json:",omitempty"`
 	Joined  *Joined        `json:",omitempty"`
@@ -79,6 +80,13 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if unknown != nil {
 		due = nil
 	}
+	agents, err := f.agentsNow(ctx)
+	if err != nil {
+		if unread == "" {
+			return Status{}, err
+		}
+		agents = []cloud.Agent{}
+	}
 	serving := f.Serving()
 	if joined != nil && !serving {
 		if hosts, err := f.askHosts(ctx, joined.Server, joined.Name); err == nil {
@@ -94,7 +102,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
-		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Machine: f.loaded(), Joined: joined, Unread: unread}
+		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: f.loaded(), Joined: joined, Unread: unread}
 	if now, err := f.served(); serving && err == nil {
 		s.Change = now.Change
 	}

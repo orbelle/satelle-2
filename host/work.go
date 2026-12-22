@@ -186,6 +186,7 @@ func (p place) settled(ctx context.Context) (bool, error) {
 }
 
 func (f *Factory) unmake(ctx context.Context, p place) error {
+	f.at.Delete(p.id)
 	f.seen.Delete(p.id)
 	if old, err := p.shared(ctx); err == nil {
 		if _, err := (tree{dir: old}).git(ctx, "worktree", "remove", "--force", p.dir); err == nil {

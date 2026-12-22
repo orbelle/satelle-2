@@ -105,6 +105,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	tidying, done := context.WithCancel(ctx)
 	var beside sync.WaitGroup
 	beside.Go(func() { f.deliver(tidying, tell) })
+	beside.Go(func() { f.watch(tidying, tell) })
 	often := func(every time.Duration, do func()) {
 		beside.Go(func() {
 			for tidying.Err() == nil {
@@ -206,6 +207,17 @@ func (f *Factory) lapse() error {
 	return nil
 }
 
+func sessions(held map[string][]engine.Action, agent string) (n int) {
+	for _, open := range held {
+		for _, o := range open {
+			if o.Agent == agent {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full bool) {
 	held := f.held()[f.me()]
 	busy := map[string][]engine.Action{}
@@ -244,16 +256,8 @@ func (f *Factory) crowded(ctx context.Context, a engine.Action, busy map[string]
 		if err != nil {
 			return err.Error(), false
 		}
-		sessions := 0
-		for _, open := range busy {
-			for _, o := range open {
-				if o.Agent == a.Agent {
-					sessions++
-				}
-			}
-		}
-		if most := agents[a.Agent].AtOnce; most != 0 && sessions >= most {
-			return fmt.Sprintf("agent %s has %d of %d sessions open", a.Agent, sessions, most), false
+		if most, open := agents[a.Agent].AtOnce, sessions(busy, a.Agent); most != 0 && open >= most {
+			return fmt.Sprintf("agent %s has %d of %d sessions open", a.Agent, open, most), false
 		}
 	}
 	if _, ok := busy[a.Item]; !ok && len(busy) >= items {

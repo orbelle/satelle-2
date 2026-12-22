@@ -151,6 +151,9 @@ func (f *Factory) comesTo(ctx context.Context, path string, to *cloud.Program, t
 		return errors.New("the prime does not say which satelle it runs")
 	}
 	line := to.String()
+	if to.Build == "" {
+		return fmt.Errorf("the prime runs %s, and says no more than that number", line)
+	}
 	f.program.mu.Lock()
 	fault, tried := f.program.tried[line]
 	f.program.mu.Unlock()

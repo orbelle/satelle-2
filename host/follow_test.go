@@ -572,3 +572,44 @@ func TestAC6TheOfferStillReadsAsTheReleaseBeforeReadsIt(t *testing.T) {
 		t.Errorf("the offer is %s", text)
 	}
 }
+
+func TestAC5StatusStillAnswersWhenTheAgentsOfTheAppliedCommitCannotBeRead(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	_, b := s.pairOf(withAgents(t))
+	source, err := b.source()
+	must(t, err)
+	dir, err := b.substrate(t.Context(), source)
+	must(t, err)
+	write(t, filepath.Join(dir, agentsFile), "of_a_later_release = 1\n"+read(t, dir, agentsFile))
+	now, err := b.Status(t.Context())
+	must(t, err)
+	if !strings.Contains(now.Unread, "agents.toml") || now.Items == 0 || now.Agents == nil || len(now.Agents) != 0 {
+		t.Errorf("status says %q, %d items and the agents %+v", now.Unread, now.Items, now.Agents)
+	}
+}
+
+func TestAC6APrimeThatTellsOnlyItsVersionIsComparedByItAndNotFollowed(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf()
+	w := newTrial(t)
+	w.followKey()
+	path := installed(t, shelf.older)
+	w.program.starts(shelf.older)
+	for minor, want := range map[string]string{"9.1": "", "9.2": "says no more than that number"} {
+		prime := cloud.Host{ID: 1, Machine: "nuc", Prime: true, Version: fmt.Sprintf("%d.%s", shelf.major, minor)}
+		w.role.know([]cloud.Host{prime, {ID: 2, Machine: "attic", This: true}})
+		why := w.looks(path)
+		if want == "" && why != "" || !strings.Contains(why, want) {
+			t.Errorf("beside %s it says %q", prime.Version, why)
+		}
+		this := cloud.Host{ID: 2, Offer: w.offer()}
+		if at := this.Compared([]cloud.Host{prime, this}); at.Differs != (want != "") {
+			t.Errorf("beside %s it is shown as %+v", prime.Version, at)
+		}
+	}
+	if n := shelf.requests(); n != 0 {
+		t.Errorf("the releases were asked %d times", n)
+	}
+	holding(t, path, shelf.older, "")
+}
