@@ -458,3 +458,125 @@ func TestAC3AC6AnAnswerThatNobodyWaitsForIsDroppedWhileItsGateIsOpen(t *testing.
 	write(t, filepath.Join(fl.stage, "answer"), "")
 	a.until("the story ends", func() bool { return a.ended("sto_1") })
 }
+
+func TestAC6AHostThatDrainsIsUnfitForEveryKindOfWork(t *testing.T) {
+	t.Parallel()
+	w := newTrial(t)
+	w.apply()
+	w.story("sto_1", "child")
+	has := []string{agentOf("coder"), repositoryOf("child"), remoteOf("child")}
+	for _, need := range has {
+		w.able.found[need] = finding{}
+	}
+	const full = "this machine is under pressure"
+	for _, this := range []bool{true, false} {
+		for _, kind := range []engine.Kind{engine.KindCommand, engine.KindAgent, engine.KindCheck} {
+			for _, there := range []bool{true, false} {
+				a := engine.Action{Item: "sto_1", Step: "code", Kind: kind}
+				if kind == engine.KindAgent {
+					a.Agent = "coder"
+				}
+				held := map[string][]engine.Action{}
+				if there {
+					held["sto_1"] = []engine.Action{a}
+				}
+				unfit := func(o offer) string {
+					o.Items, o.Has = 2, has
+					text, err := json.Marshal(o)
+					must(t, err)
+					return w.unfit(t.Context(), cloud.Host{ID: 1, This: this, Serves: true, Offer: text}, a, "child", held)
+				}
+				at := fmt.Sprintf("this host %v, %s, held there %v", this, kind, there)
+				if why := unfit(offer{}); why != "" {
+					t.Errorf("%s: before it drains: %s", at, why)
+				}
+				if this {
+					w.Drain()
+				} else {
+					want := full
+					if there || kind == engine.KindCheck {
+						want = ""
+					}
+					if why := unfit(offer{Full: full}); why != want {
+						t.Errorf("%s: under pressure only: %q", at, why)
+					}
+				}
+				if why := unfit(offer{Full: draining, Drains: true}); why != draining {
+					t.Errorf("%s: it drains: %q", at, why)
+				}
+				if who, why := w.assign(t.Context(), a); this && (who != "" || why != draining) {
+					t.Errorf("%s: the only host gives itself work: %q %q", at, who, why)
+				}
+				w.drains.Store(false)
+			}
+		}
+	}
+}
+
+func TestAC6AHostIsNotIdleWhileACheckOrAnUnrecordedResultIsThere(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.apply()
+	idle := func(want bool, when string) {
+		t.Helper()
+		if w.Idle() != want {
+			t.Errorf("%s: idle is %v", when, !want)
+		}
+	}
+	idle(true, "nothing is there")
+	w.check("sto_1", 1)
+	idle(false, "a check is under way")
+	w.check("sto_1", -1)
+	w.count("sto_1", 1)
+	idle(false, "a step is under way")
+	w.count("sto_1", -1)
+	w.share.tasks[1] = &task{result: "{}"}
+	idle(false, "a result waits for the prime")
+	delete(w.share.tasks, 1)
+	idle(true, "all has ended")
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story"}, ann))
+	due, err := w.Book.Due()
+	must(t, err)
+	must(t, w.Book.Do(due[0], satelle, worker))
+	idle(false, "a result is not recorded")
+}
+
+func TestAC6AHostThatDrainsIsGivenNothingNewByThePrime(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{
+		"small.toml": strings.Replace(twoSteps, "[\"seen\"]", "[\"seen\", \"asked\"]", 1),
+		"rules.toml": "[gates.asked]\nask = \"send\"\nanswer = \"reply\"\n" + seen,
+	}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n", "send": "true\n", "reply": "echo $SATELLE_FACTORY >> $stage/replies\n"})
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	a.raise("sto_1")
+	a.until("the prime works on the first", a.started("sto_1"))
+	a.raise("sto_2")
+	a.until("the other host works on the second", func() bool { return exists(filepath.Join(fl.stage, "sto_2")) && a.runs("sto_2") == "host 2" })
+	b.Drain()
+	a.until("the prime knows that the other host drains", func() bool {
+		return slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool { o, _ := offered(h); return !h.This && o.Drains })
+	})
+	if b.Idle() {
+		t.Error("the other host is idle while it works")
+	}
+	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
+	a.waits("sto_2", "(host 2): "+draining)
+	b.until("the other host is idle", b.Idle)
+	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+	for _, id := range []string{"sto_1", "sto_2"} {
+		a.until(id+" ends", func() bool { return a.ended(id) })
+	}
+	for i, step := range a.did("sto_2", engine.OpStarted) {
+		if want := []string{"host 2", "host 1"}[min(i, 1)]; step.Worker != want {
+			t.Errorf("start %d of sto_2, %s/%s, is by %s", i, step.Step, step.Gate, step.Worker)
+		}
+	}
+	if n := len(a.did("sto_1", engine.OpLapsed)) + len(a.did("sto_2", engine.OpLapsed)); n != 0 {
+		t.Errorf("%d attempts were lost", n)
+	}
+	if got := read(t, fl.stage, "replies"); strings.Contains(got, b.Root) || !strings.Contains(got, a.Root) {
+		t.Errorf("the answers were looked for by\n%s", got)
+	}
+}

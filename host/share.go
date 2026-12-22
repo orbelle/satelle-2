@@ -374,11 +374,12 @@ func (f *Factory) held() map[string]map[string][]engine.Action {
 }
 
 type offer struct {
-	Items int               `json:"items"`
-	Full  string            `json:"full,omitempty"`
-	Has   []string          `json:"has,omitempty"`
-	Lacks map[string]string `json:"lacks,omitempty"`
-	Waits map[string]string `json:"waits,omitempty"`
+	Items  int               `json:"items"`
+	Full   string            `json:"full,omitempty"`
+	Has    []string          `json:"has,omitempty"`
+	Drains bool              `json:"drains,omitempty"`
+	Lacks  map[string]string `json:"lacks,omitempty"`
+	Waits  map[string]string `json:"waits,omitempty"`
 }
 
 func offered(h cloud.Host) (o offer, ok bool) {
@@ -397,6 +398,9 @@ func waits(hosts []cloud.Host) (found map[string]string, prime bool) {
 func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string) {
 	check := a.Kind == engine.KindCheck
 	if !f.role.many() {
+		if f.drains.Load() {
+			return "", draining
+		}
 		if !check {
 			why = f.room(ctx, a)
 		}
@@ -435,6 +439,9 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string)
 }
 
 func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) string {
+	if h.This && f.drains.Load() {
+		return draining
+	}
 	o, ok := f.able.offer(), true
 	var needs []string
 	if !h.This {
@@ -443,6 +450,9 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		}
 		if !ok {
 			return "it does not say what it can do"
+		}
+		if o.Drains {
+			return o.Full
 		}
 		if target == "" {
 			return "the files of an item with no repository stay on the prime"

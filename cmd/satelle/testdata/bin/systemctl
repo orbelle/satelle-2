@@ -1,0 +1,24 @@
+#!/bin/sh
+at=${STAGE:-$HOME}/system
+mkdir -p "$at"
+echo "systemctl $*" >> "$at/calls"
+unit=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/satelle.service
+test "$1" = --user || { echo "not the system of the user" >&2; exit 1; }
+test ! -e "$at/broken" || { echo "Failed to connect to bus" >&2; exit 1; }
+shift
+case $1 in
+daemon-reload) ;;
+is-enabled)
+	test ! -e "$at/enabled" || { echo enabled; exit 0; }
+	echo disabled
+	exit 1 ;;
+is-active)
+	test ! -e "$at/active" || { echo active; exit 0; }
+	echo inactive
+	exit 3 ;;
+enable | start | restart)
+	test -e "$unit" || { echo "Unit $2 not found." >&2; exit 5; }
+	case $1 in enable) touch "$at/enabled" ;; *) touch "$at/active" ;; esac ;;
+disable) rm -f "$at/enabled" "$at/active" ;;
+*) echo "Unknown command verb $1" >&2; exit 1 ;;
+esac

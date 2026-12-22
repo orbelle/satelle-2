@@ -1,0 +1,571 @@
+package main
+
+import (
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/internal/release"
+)
+
+const (
+	serviceLog = "service.log"
+	oneAgent   = "name = \"small\"\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"coder\"\npass = \"last\"\n[steps.last]\nend = true\n"
+	oneCommand = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n"
+	passes     = `echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"ok"}}'` + "\n"
+)
+
+func (w *world) unit() string { return filepath.Join(w.stage, ".config/systemd/user/satelle.service") }
+
+func (w *world) setting(name string) {
+	w.t.Helper()
+	w.write(filepath.Join(w.stage, "system", name), "")
+}
+
+func (w *world) shell(path string) {
+	w.t.Helper()
+	w.script(filepath.Join(w.stage, "shell"), `PATH=$(cat "$STAGE/path")
+export PATH
+while test "$1" != -c; do shift; done
+eval "$2"
+echo asked >> "$STAGE/shells"
+`)
+	w.write(filepath.Join(w.stage, "path"), path)
+	w.env = append(w.env, "SHELL="+filepath.Join(w.stage, "shell"))
+}
+
+func (w *world) shellPath() string {
+	i := slices.IndexFunc(w.env, func(e string) bool { return strings.HasPrefix(e, "PATH=") })
+	return strings.TrimPrefix(w.env[i], "PATH=")
+}
+
+func (w *world) install() string {
+	w.t.Helper()
+	w.setting("linger")
+	w.shell(w.shellPath())
+	return w.ok("service", "install")
+}
+
+func (w *world) small(name, flow string, more ...string) *world {
+	w.t.Helper()
+	other := *w
+	other.factory = filepath.Join(filepath.Dir(w.stage), name)
+	files := []string{"satelle.toml", "name = \"" + name + "\"\n[machine]\nitems = 1\n", ".gitignore", "/runtime/\n",
+		"workflows/small.toml", flow, "workflows/rules.toml", "[[workflows.rule]]\nworkflow = \"small\"\n", "skills/coder.md", "Do it.\n",
+		"agents.toml", "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"claude\"\nlimit = \"60s\"\n"}
+	files = append(files, more...)
+	for i := 0; i < len(files); i += 2 {
+		other.write(other.path(files[i]), files[i+1])
+	}
+	for _, script := range []string{"small", "send", "reply"} {
+		text := map[string]string{"small": "echo it is so\n", "send": "echo sent\n",
+			"reply": "echo reply >> \"$STAGE/order\"\ntest -e \"$STAGE/answer\" || exit 75\n"}[script]
+		other.script(other.path("scripts/"+script), text)
+	}
+	other.commit(other.factory, "Start")
+	return &other
+}
+
+func (w *world) end(id string) {
+	w.t.Helper()
+	w.until(id+" ends", func() bool { return w.items()[id].Ended })
+}
+
+func (w *world) logged(want ...string) {
+	w.t.Helper()
+	w.until(fmt.Sprintf("the service says %q", want), func() bool {
+		said := w.read(serviceLog)
+		return !slices.ContainsFunc(want, func(s string) bool { return !strings.Contains(said, s) })
+	})
+}
+
+type booted struct {
+	w      *world
+	mu     sync.Mutex
+	cmd    *exec.Cmd
+	over   bool
+	starts int
+	ended  chan struct{}
+}
+
+func (w *world) boot() *booted {
+	w.t.Helper()
+	unit, err := os.ReadFile(w.unit())
+	w.must(err)
+	plain := strings.NewReplacer(`%%`, `%`)
+	env := []string{"HOME=" + w.stage, "STAGE=" + w.stage, "PATH=/usr/bin:/bin"}
+	for _, e := range regexp.MustCompile(`(?m)^Environment="(.*)"$`).FindAllStringSubmatch(string(unit), -1) {
+		env = append(env, plain.Replace(e[1]))
+	}
+	exe := regexp.MustCompile(`(?m)^ExecStart="(.*)" service run$`).FindStringSubmatch(string(unit))
+	if exe == nil {
+		w.t.Fatalf("the unit starts nothing:\n%s", unit)
+	}
+	log, err := os.OpenFile(filepath.Join(w.stage, serviceLog), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	w.must(err)
+	b := &booted{w: w, ended: make(chan struct{})}
+	start := func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.over {
+			return false
+		}
+		if b.starts++; b.starts > 1 {
+			if order, err := os.OpenFile(filepath.Join(w.stage, "order"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+				order.WriteString("restart\n")
+				order.Close()
+			}
+		}
+		b.cmd = exec.Command(plain.Replace(exe[1]), "service", "run")
+		b.cmd.Dir, b.cmd.Env, b.cmd.Stderr = w.stage, env, log
+		if err := b.cmd.Start(); err != nil {
+			w.t.Errorf("the service does not start: %v", err)
+			return false
+		}
+		return true
+	}
+	running := start()
+	go func() {
+		defer close(b.ended)
+		defer log.Close()
+		for running {
+			b.cmd.Wait()
+			running = start()
+		}
+	}()
+	w.t.Cleanup(func() {
+		b.end()
+		if w.t.Failed() {
+			w.t.Logf("the service said:\n%s", w.read(serviceLog))
+		}
+	})
+	return b
+}
+
+func (b *booted) count() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.starts
+}
+
+func (b *booted) end() {
+	b.mu.Lock()
+	b.over = true
+	if b.cmd.Process != nil {
+		b.cmd.Process.Signal(syscall.SIGTERM)
+	}
+	b.mu.Unlock()
+	<-b.ended
+}
+
+func (w *world) changing() (calls []string) {
+	for call := range strings.Lines(w.read("system/calls")) {
+		if regexp.MustCompile(`daemon-reload|enable |start|disable`).MatchString(call) && !strings.Contains(call, "is-enabled") {
+			calls = append(calls, strings.TrimSpace(call))
+		}
+	}
+	return calls
+}
+
+func TestAC1InstallMakesStartsAndNamesTheServiceAndASecondTimeChangesNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	out := w.install()
+	for _, want := range []string{"wrote " + w.unit(), "enabled the service", "started the service", w.factory + " is given to the service"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("install does not say %q:\n%s", want, out)
+		}
+	}
+	want := []string{"systemctl --user daemon-reload", "systemctl --user enable satelle.service", "systemctl --user start satelle.service"}
+	if got := w.changing(); !slices.Equal(got, want) {
+		t.Fatalf("install called %v", got)
+	}
+	before, err := os.Stat(w.unit())
+	w.must(err)
+	if out := w.ok("service", "install"); out != "the service is already right" {
+		t.Errorf("the second time install says:\n%s", out)
+	}
+	after, err := os.Stat(w.unit())
+	w.must(err)
+	if !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) || len(w.changing()) != len(want) {
+		t.Errorf("the second time it changed something: %v", w.changing())
+	}
+	w.write(w.unit(), "[Service]\nExecStart=/bin/false\n")
+	if out := w.ok("service", "install"); !strings.Contains(out, "stopped the service and started it as it is defined now") {
+		t.Errorf("a wrong definition is mended with:\n%s", out)
+	}
+	if calls := w.changing(); calls[len(calls)-1] != "systemctl --user restart satelle.service" {
+		t.Errorf("a wrong definition is mended by %v", calls)
+	}
+	w.env = append(w.env, "SATELLE_ITEM=sto_1", "SATELLE_SESSION=s")
+	for _, act := range []string{"install", "remove", "add", "drop", "run"} {
+		w.refused("service "+act+" is refused: this is an agent's session", "service", act)
+	}
+}
+
+func TestAC1RemoveTakesTheServiceAwayAndLeavesTheFactories(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.install()
+	before, list := w.snapshot(), w.read(".config/satelle/factories/list.json")
+	if out := w.ok("service", "remove"); !strings.Contains(out, "stopped the service") {
+		t.Errorf("remove says %s", out)
+	}
+	if _, err := os.Stat(w.unit()); err == nil || w.read("system/active") != "" || !slices.Contains(w.changing(), "systemctl --user disable --now satelle.service") {
+		t.Errorf("the service is still there: %v", w.changing())
+	}
+	if w.snapshot() != before || w.read(".config/satelle/factories/list.json") != list || !strings.Contains(list, w.factory) {
+		t.Errorf("remove changed a factory or the list:\n%s", list)
+	}
+	if out := w.ok("service", "remove"); out != "there is no service to remove" {
+		t.Errorf("the second time remove says %s", out)
+	}
+}
+
+func TestAC2TheServiceWorksForEveryFactoryAndAGoneOrRefusedOneStopsNoOther(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	all := map[string]*world{}
+	for _, name := range []string{"gone", "unknown", "broken", "one", "two"} {
+		all[name] = w.small(name, oneCommand)
+		all[name].ok("apply")
+		all[name].ok("service", "add")
+	}
+	w.must(os.RemoveAll(all["gone"].factory))
+	unknown := all["unknown"]
+	waiting := unknown.story("A story that waits", "a text", "")
+	exported := unknown.path("runtime/commits/" + unknown.git(unknown.factory, "rev-parse", "HEAD") + "/satelle.toml")
+	text, err := os.ReadFile(exported)
+	w.must(err)
+	w.write(exported, "colour = \"red\"\n"+string(text))
+	w.must(os.WriteFile(all["broken"].path("runtime/ledger.db"), []byte("this is no ledger, and it is long enough to look at"), 0o600))
+	w.factory = w.stage
+	w.install()
+	w.boot()
+	for _, name := range []string{"one", "two"} {
+		all[name].end(all[name].story("A story", "a text", ""))
+	}
+	w.logged(all["gone"].factory+": there is no factory here now", unknown.factory+": its applied .satelle is refused, and its work waits: satelle.toml: unknown key colour",
+		all["broken"].factory+": "+all["broken"].path("runtime/ledger.db")+": ")
+	w.must(os.WriteFile(exported, text, 0o644))
+	unknown.end(waiting)
+}
+
+func TestAC2AFactoryGivenBeforeItsFirstApplyIsWorkedForAfterIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	early := w.small("early", oneCommand)
+	if out := early.ok("service", "add"); !strings.Contains(out, "nothing is applied yet") {
+		t.Errorf("add says %s", out)
+	}
+	early.install()
+	early.boot()
+	early.logged(early.factory + ": nothing is applied yet")
+	if _, err := os.Stat(early.path("runtime")); err == nil {
+		t.Error("the service made something in a factory with nothing applied")
+	}
+	early.ok("apply")
+	early.end(early.story("A story", "a text", ""))
+	early.ok("service", "drop")
+	early.logged(early.factory + ": it was taken from the service")
+	early.until("nobody serves it", func() bool { return !early.status().Serving })
+	early.refused("was not given to the service", "service", "drop", early.factory)
+}
+
+func TestAC3ProgramsAreFoundAsInALoginShellAndAfterAnUpdate(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	f := w.small("small", oneAgent)
+	f.ok("apply")
+	f.install()
+	old, updated := filepath.Join(w.stage, "agents-1"), filepath.Join(w.stage, "agents-2")
+	f.script(filepath.Join(old, "claude"), "cat > /dev/null\necho \"$0\" >> \"$STAGE/agents\"\n"+passes)
+	w.write(filepath.Join(w.stage, "path"), old+":/usr/bin:/bin")
+	f.boot()
+	f.end(f.story("One", "a text", ""))
+	w.write(filepath.Join(w.stage, "path"), updated+":/usr/bin:/bin")
+	asked := w.read("shells")
+	w.must(os.Rename(old, updated))
+	w.until("the login shell is asked again", func() bool { return w.read("shells") != asked })
+	f.end(f.story("Two", "a text", ""))
+	if got, want := w.read("agents"), old+"/claude\n"+updated+"/claude\n"; got != want {
+		t.Errorf("the agents that worked are\n%s", got)
+	}
+}
+
+func TestAC4InstallNamesTheSettingForBootAndDoesNotTryIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	out := w.ok("service", "install")
+	if !strings.Contains(out, "does not start at boot yet") || !strings.Contains(out, "sudo loginctl enable-linger ") {
+		t.Errorf("install says:\n%s", out)
+	}
+	if calls := w.read("system/calls"); strings.Contains(calls, "enable-linger") || !strings.Contains(calls, "--property=Linger") {
+		t.Errorf("install called:\n%s", calls)
+	}
+}
+
+func TestAC4AfterABootTheServiceWorksWithNobodyThere(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.install()
+	id := w.story("Part one", part("one", "2", "2"))
+	w.boot()
+	w.at("done", id)
+	if s := w.status(); s.Service == nil || s.Service.Serves != "service" {
+		t.Errorf("status says %+v", s.Service)
+	}
+}
+
+func TestAC5TheServiceWaitsForAServeByHandAndSaysSo(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	f := w.small("small", oneAgent)
+	f.ok("apply")
+	bin := filepath.Join(w.stage, "bin")
+	f.script(filepath.Join(bin, "claude"), "cat > /dev/null\necho begin >> \"$STAGE/order\"\nwhile test ! -e \"$STAGE/open\"; do sleep 0.1; done\n"+passes)
+	f.env = append(slices.Clone(f.env), "PATH="+bin+":"+f.shellPath())
+	id := f.story("One", "a text", "")
+	f.serve()
+	f.until("the agent works", func() bool { return w.read("order") != "" })
+	const waits = "a serve started by hand works for this factory, and the service waits until it ends"
+	if out := f.install(); !strings.Contains(out, f.factory+": "+waits) {
+		t.Errorf("install says:\n%s", out)
+	}
+	w.write(filepath.Join(w.stage, "path"), bin+":/usr/bin:/bin")
+	f.boot()
+	f.logged(f.factory + ": " + waits)
+	if out := f.ok("status"); !strings.Contains(out, waits) || f.status().Service.Serves != "hand" {
+		t.Errorf("status says:\n%s", out)
+	}
+	w.write(filepath.Join(w.stage, "open"), "")
+	f.end(id)
+	f.stop()
+	f.logged(f.factory + ": the service works for this factory")
+	next := f.story("Two", "a text", "")
+	f.end(next)
+	if n := len(f.entries("", "started")); n != 2 || w.read("order") != "begin\nbegin\n" {
+		t.Errorf("%d steps were started, and the agents did:\n%s", n, w.read("order"))
+	}
+	f.refused("serve already runs for this factory", "serve")
+}
+
+func (w *world) own() (path string) {
+	w.t.Helper()
+	path = filepath.Join(w.stage, "own", "satelle")
+	w.must(os.MkdirAll(filepath.Dir(path), 0o755))
+	w.copied(program, path)
+	cmd := w.command("service", "install")
+	cmd.Path = path
+	if out, err := cmd.CombinedOutput(); err != nil {
+		w.t.Fatalf("%v\n%s", err, out)
+	}
+	return path
+}
+
+func (w *world) copied(from, to string) {
+	w.t.Helper()
+	if out, err := exec.Command("sh", "-c", `cp "$0" "$1.new" && mv "$1.new" "$1"`, from, to).CombinedOutput(); err != nil {
+		w.t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestAC6AReplacedProgramIsTakenWhenTheWorkUnderWayHasEnded(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	next := filepath.Join(w.stage, "next")
+	if out, err := exec.Command("go", "build", "-ldflags", release.LDFlags("2.9.2", "0123abcd"), "-o", next, ".").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	f := w.small("small", oneAgent, "workflows/asked.toml", "name = \"asked\"\nstart = \"first\"\n[steps.first]\ngates = [\"asked\"]\npass = \"last\"\n[steps.last]\nend = true\n",
+		"workflows/rules.toml", "[gates.asked]\nask = \"send\"\nanswer = \"reply\"\nlimit = \"1h\"\n[[workflows.rule]]\nworkflow = \"asked\"\ncategory = \"letter\"\n[[workflows.rule]]\nworkflow = \"small\"\n")
+	f.ok("apply")
+	bin := filepath.Join(w.stage, "bin")
+	f.script(filepath.Join(bin, "claude"), "cat > /dev/null\necho begin >> \"$STAGE/order\"\nwhile test ! -e \"$STAGE/open\"; do sleep 0.1; done\n"+passes)
+	f.shell(bin + ":/usr/bin:/bin")
+	path := f.own()
+	b := f.boot()
+	asked := f.story("Asked", "a text", `category = "letter"`)
+	f.until("the gate is looked at", func() bool { return strings.Contains(w.read("order"), "reply") })
+	one := f.story("One", "a text", "")
+	f.until("the agent works", func() bool { return strings.Contains(w.read("order"), "begin") })
+	two := f.story("Two", "a text", "")
+	f.copied(next, path)
+	f.until("status says that no new work is taken", func() bool { return strings.Contains(f.status().Service.Drains, "no new work is taken") })
+	order, err := os.OpenFile(filepath.Join(w.stage, "order"), os.O_WRONLY|os.O_APPEND, 0)
+	w.must(err)
+	order.WriteString("drained\n")
+	order.Close()
+	w.write(filepath.Join(w.stage, "open"), "")
+	f.until("the service has started again", func() bool { return b.count() == 2 })
+	if out := w.read("order"); !strings.Contains(out, "drained\nrestart\n") {
+		t.Errorf("something was begun or looked for before the restart:\n%s", out)
+	}
+	f.end(two)
+	w.write(filepath.Join(w.stage, "answer"), "")
+	f.end(asked)
+	if !f.items()[one].Ended || len(f.entries("", "lapsed")) != 0 || strings.Count(w.read("order"), "begin") != 2 {
+		t.Errorf("work was lost or done twice:\n%s", f.ok("log"))
+	}
+	if said := w.read(serviceLog); b.count() != 2 || strings.Count(said, "satelle 2.9.2 commit 0123abcd") != 1 {
+		t.Errorf("after %d starts the service said:\n%s", b.count(), said)
+	}
+}
+
+func TestAC6AProgramThatDoesNotRunIsNotTaken(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	f := w.small("small", oneCommand)
+	f.ok("apply")
+	f.shell(w.shellPath())
+	path := f.own()
+	b := f.boot()
+	f.end(f.story("One", "a text", ""))
+	bad := filepath.Join(w.stage, "bad")
+	f.script(bad, "echo it is broken >&2\nexit 1\n")
+	f.copied(bad, path)
+	f.logged(path + " has changed and does not run, so this one goes on")
+	f.end(f.story("Two", "a text", ""))
+	if b.count() != 1 || f.status().Service.Drains != "" {
+		t.Errorf("the service was started %d times, and %q", b.count(), f.status().Service.Drains)
+	}
+}
+
+func (w *world) faults() map[string]string {
+	w.t.Helper()
+	found := map[string]string{}
+	for _, p := range w.status().Service.Parts {
+		if !p.Works {
+			found[p.What] = p.Fix
+		}
+	}
+	text, _ := w.run("doctor")
+	status := w.ok("status")
+	for what, fix := range found {
+		if !strings.Contains(text, "fault  "+what+": ") || !strings.Contains(text, "fix: "+fix) || !strings.Contains(status, ": "+fix) {
+			w.t.Errorf("%s with %q is not in doctor or status:\n%s\n%s", what, fix, text, status)
+		}
+	}
+	cmd := w.command("doctor", "--json")
+	out, _ := cmd.Output()
+	for what := range found {
+		if !strings.Contains(string(out), strconv.Quote(what)) {
+			w.t.Errorf("doctor --json does not name %s", what)
+		}
+	}
+	if n := strings.Count(text, "fault  service"); n != len(found) {
+		w.t.Errorf("doctor finds %d faults of the service, and status %v:\n%s", n, found, text)
+	}
+	return found
+}
+
+const (
+	there, runs, boots, given = "service", "service runs", "service starts at boot", "service works for this factory"
+	mend, add                 = "satelle service install", "satelle service add"
+)
+
+func (w *world) wants(when string, want map[string]string) {
+	w.t.Helper()
+	if got := w.faults(); !maps.Equal(got, want) {
+		w.t.Errorf("%s: %v, and not %v", when, got, want)
+	}
+}
+
+func linger(t *testing.T) string {
+	t.Helper()
+	name, err := host.Username()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "sudo loginctl enable-linger " + name
+}
+
+func (w *world) without(name string) {
+	w.t.Helper()
+	w.must(os.Remove(filepath.Join(w.stage, "system", name)))
+}
+
+func TestAC7StatusAndDoctorNameTheServiceAndTheCommandThatMendsIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.setting("linger")
+	w.wants("absent", map[string]string{there: mend, runs: mend, boots: mend, given: add})
+	w.install()
+	w.wants("all well", map[string]string{})
+	if out := w.ok("status"); !strings.Contains(out, "the service runs, starts at boot, and works for this factory") {
+		t.Errorf("status says:\n%s", out)
+	}
+	w.without("active")
+	w.wants("stopped", map[string]string{runs: mend})
+	w.setting("active")
+	w.without("enabled")
+	w.wants("not enabled", map[string]string{boots: mend})
+	w.ok("service", "install")
+	w.without("linger")
+	w.wants("not at boot", map[string]string{boots: linger(t)})
+	w.setting("linger")
+	w.ok("service", "drop")
+	w.wants("not listed", map[string]string{given: add})
+	w.ok("service", "add")
+	w.write(w.unit(), "[Service]\n")
+	w.wants("another definition", map[string]string{there: mend})
+	w.ok("service", "install")
+	w.wants("mended", map[string]string{})
+	w.setting("broken")
+	w.wants("no answer", map[string]string{runs: mend, boots: mend})
+	if out := w.ok("status"); !strings.Contains(out, "Failed to connect to bus") {
+		t.Errorf("status does not say what systemctl says:\n%s", out)
+	}
+	fresh := w.small("fresh", oneCommand)
+	out, err := fresh.run("status")
+	if err == nil || !strings.Contains(out, given+": ") || !strings.Contains(out, "nothing is applied yet") {
+		t.Errorf("status of a factory with nothing applied: %v\n%s", err, out)
+	}
+}
+
+func TestAC7FaultsOfTheServiceThatComeTogetherAreEachNamed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.install()
+	w.without("active")
+	w.without("linger")
+	w.ok("service", "drop")
+	w.wants("stopped, no linger and not listed", map[string]string{runs: mend, boots: linger(t), given: add})
+	w.ok("service", "remove")
+	w.wants("absent as well", map[string]string{there: mend, runs: mend, boots: mend + " && " + linger(t), given: add})
+}
+
+func TestAC8TheTestsReachNoRealServiceManager(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	stand, err := filepath.Abs("testdata/bin")
+	w.must(err)
+	for _, name := range []string{"systemctl", "loginctl", "launchctl", "defaults"} {
+		cmd := exec.Command("sh", "-c", "command -v "+name)
+		cmd.Env = w.env
+		if out, _ := cmd.Output(); strings.TrimSpace(string(out)) != filepath.Join(stand, name) {
+			t.Errorf("%s is %s", name, out)
+		}
+	}
+	if i := slices.IndexFunc(w.env, func(e string) bool { return strings.HasPrefix(e, "XDG_") }); i >= 0 {
+		t.Errorf("the tests know %s of this machine", w.env[i])
+	}
+	w.install()
+	b := w.boot()
+	w.logged(w.factory + ": the service works for this factory")
+	b.end()
+	w.ok("service", "remove")
+	if left, _ := filepath.Glob(filepath.Dir(w.unit()) + "/*"); len(left) != 0 || !gone(b.cmd.Process.Pid) {
+		t.Errorf("these are left: %v, and process %d", left, b.cmd.Process.Pid)
+	}
+}

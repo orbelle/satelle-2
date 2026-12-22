@@ -240,6 +240,7 @@ func (c call) join(f *host.Factory) error {
 	if len(j.Hosts) > 1 {
 		c.say("the factory has %d hosts: the prime hands the work out, and serve does some of it on each", len(j.Hosts))
 	}
+	c.give(f.Root)
 	return nil
 }
 
@@ -258,10 +259,10 @@ func (c call) serve(f *host.Factory) error {
 	if _, err := c.who(f, "serve"); err != nil {
 		return err
 	}
-	return f.Serve(c.ctx, func(s string) {
-		fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), s)
-	})
+	return f.Serve(c.ctx, stamped)
 }
+
+func stamped(s string) { fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), s) }
 
 func (c call) doctor(root string) error {
 	findings := host.Doctor(c.ctx, root)

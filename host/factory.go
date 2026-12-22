@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -93,6 +94,8 @@ type Factory struct {
 	got      sync.Map
 	paused   sync.Map
 	swept    time.Time
+	drains   atomic.Bool
+	lent     bool
 }
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")

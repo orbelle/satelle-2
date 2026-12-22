@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -22,6 +24,14 @@ const (
 	tidied = 10 * time.Second
 )
 
+const (
+	byService = "service"
+	ByHand    = "hand"
+	draining  = "the program has changed, and no new work is taken until the service has started again"
+)
+
+var errServing = errors.New("serve already runs for this factory")
+
 func (f *Factory) lock() (*os.File, error) {
 	file, err := os.OpenFile(f.runtime("serve.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -29,9 +39,51 @@ func (f *Factory) lock() (*os.File, error) {
 	}
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		file.Close()
-		return nil, errors.New("serve already runs for this factory")
+		return nil, errServing
+	}
+	who := ByHand
+	if f.lent {
+		who = byService
+	}
+	if err := errors.Join(file.Truncate(0), f.holds(who)); err != nil {
+		file.Close()
+		return nil, err
 	}
 	return file, nil
+}
+
+func (f *Factory) holds(who string) error {
+	file, err := os.OpenFile(f.runtime("serve.lock"), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString(who + "\n")
+	return errors.Join(err, file.Close())
+}
+
+func (f *Factory) holder() (who, drains string) {
+	if !f.Serving() {
+		return "", ""
+	}
+	data, _ := os.ReadFile(f.runtime("serve.lock"))
+	who, drains, _ = strings.Cut(strings.TrimSpace(string(data)), "\n")
+	return cmp.Or(who, ByHand), drains
+}
+
+func (f *Factory) Drain() {
+	if !f.drains.Swap(true) {
+		f.share.hurry.Store(true)
+	}
+}
+
+func (f *Factory) Idle() bool {
+	f.mu.Lock()
+	busy := len(f.live) + len(f.checks)
+	f.mu.Unlock()
+	f.share.mu.Lock()
+	busy += len(f.share.tasks)
+	f.share.mu.Unlock()
+	return busy == 0 && len(f.held()[f.me()]) == 0
 }
 
 func (f *Factory) Serving() bool {
@@ -133,6 +185,15 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 	often(every, func() {
 		if _, may := f.role.may(); may && f.role.many() {
 			f.exchange(tidying, tell)
+		}
+	})
+	noted := false
+	often(every, func() {
+		if f.drains.Load() && !noted {
+			noted = true
+			if err := f.holds(draining); err != nil {
+				tell("status cannot say that no new work is taken: " + err.Error())
+			}
 		}
 	})
 	err = (&shift{f: f, loop: loop, tell: tell}).run(ctx)

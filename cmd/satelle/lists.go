@@ -114,11 +114,18 @@ func (c call) storyShow(f *host.Factory) error {
 }
 
 func (c call) status(f *host.Factory) error {
+	service := host.LookAtService(c.ctx, f.Root)
 	s, err := f.Status(c.ctx)
 	if err != nil {
+		if !c.json {
+			for _, line := range ofService(service) {
+				c.say("%s", line)
+			}
+		}
 		return err
 	}
 	s.Version = version()
+	s.Service = &service
 	if c.json {
 		return c.encode(s)
 	}
@@ -163,6 +170,9 @@ func head(s host.Status) []string {
 	lines := []string{fmt.Sprintf("%s: %s, at most %d items at once, applied %.12s", s.Name, serve, s.Items, s.Applied), s.Version, newer}
 	if s.Intake != nil {
 		lines = append(lines, s.Intake.String())
+	}
+	if s.Service != nil {
+		lines = append(lines, ofService(*s.Service)...)
 	}
 	j := s.Joined
 	if j == nil {

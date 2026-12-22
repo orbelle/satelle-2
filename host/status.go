@@ -27,6 +27,7 @@ type Status struct {
 	Load    []Load
 	Intake  *engine.Intake `json:",omitempty"`
 	Joined  *Joined        `json:",omitempty"`
+	Service *Service       `json:",omitempty"`
 }
 
 type Line struct {

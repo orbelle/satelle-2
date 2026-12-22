@@ -61,7 +61,7 @@ func newWorld(t *testing.T, changes ...string) *world {
 		w.must(os.Mkdir(name, 0o755))
 	}
 	w.env = slices.DeleteFunc(os.Environ(), func(e string) bool {
-		return regexp.MustCompile(`^(CLAUDE|SATELLE|GROK|GEMINI|GIT_|PATH=|HOME=)`).MatchString(e)
+		return regexp.MustCompile(`^(CLAUDE|SATELLE|GROK|GEMINI|GIT_|XDG_|PATH=|HOME=)`).MatchString(e)
 	})
 	w.env = append(w.env, "PATH="+bin+":"+os.Getenv("PATH"), "HOME="+w.stage, "STAGE="+w.stage, "GIT_CONFIG_NOSYSTEM=1")
 	w.write(filepath.Join(w.stage, ".gitconfig"), "[user]\n\tname = Tester\n\temail = tester@example.com\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n")

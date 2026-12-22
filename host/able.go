@@ -164,6 +164,9 @@ func (f *Factory) offer() json.RawMessage {
 	if o.Items == 0 {
 		return nil
 	}
+	if f.drains.Load() {
+		o.Drains, o.Full = true, draining
+	}
 	o.Waits = map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {

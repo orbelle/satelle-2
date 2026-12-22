@@ -17,6 +17,38 @@ satelle status
 `satelle help` lists every command, and [The files of a factory](SUBSTRATE.md)
 names every key those files can hold. No hub, sign-in or network is needed.
 
+## The service
+
+`satelle serve` works for one factory while its terminal is open. The service
+works for every factory given to it, and goes on after a restart of the
+machine. It is a service of your user: systemd on Linux, launchd on macOS.
+
+```sh
+satelle service install     # makes and starts it, and gives it the factory you are in
+satelle service add DIR     # gives it one more factory
+satelle service drop DIR    # takes a factory from it
+satelle service remove      # takes the service away, and leaves the factories
+```
+
+- Run `install` again at any time. It mends what is not right and changes
+  nothing else.
+- `satelle join` gives the factory to the service. A factory that joined with
+  an earlier release is given once, with `satelle service add`.
+- The service works for a factory in one checkout. A second one is refused,
+  and the first is named.
+- To start at boot, systemd must let your services linger, and a Mac must sign
+  you in by itself, for which FileVault must be off. Only an administrator sets
+  that: `install` prints the command and does not run it.
+- Programs are found with the PATH of your login shell. It is read again each
+  minute, and as soon as one of its folders is gone.
+- While a `satelle serve` started by hand works for a factory, the service
+  waits until it ends.
+- When the program file is replaced, the service takes no new work, lets the
+  work under way end, and starts again with the new program.
+- `satelle status` and `satelle doctor` name what is wrong with the service,
+  and the command that mends it. Its log is in `journalctl --user -u satelle`,
+  or in `~/Library/Logs/satelle.log`.
+
 ## Install a release
 
 A host joins a factory without a source checkout or a Go toolchain. On Linux

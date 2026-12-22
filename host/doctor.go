@@ -37,6 +37,7 @@ func (d *doctor) found(what string, err error, fix string) bool {
 
 func Doctor(ctx context.Context, root string) []Finding {
 	d := &doctor{f: &Factory{Root: root, live: map[string]int{}}}
+	d.findings = LookAtService(ctx, root).Parts
 	if !d.git(ctx) {
 		return d.findings
 	}

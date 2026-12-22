@@ -1,0 +1,151 @@
+package main
+
+import (
+	"path/filepath"
+	"slices"
+
+	"github.com/orbelle/satelle/v2/host"
+)
+
+const byHand = "a serve started by hand works for this factory, and the service waits until it ends"
+
+func (c call) serviceMay(here, act string, most int) error {
+	if len(c.args) > most {
+		return errUsage
+	}
+	return ofMachine(here, "service "+act)
+}
+
+func (c call) folder(here string) string {
+	if len(c.args) != 0 {
+		return c.args[0]
+	}
+	return here
+}
+
+func (c call) serviceInstall(here string) error {
+	if err := c.serviceMay(here, "install", 0); err != nil {
+		return err
+	}
+	did, err := host.Install(c.ctx)
+	for _, what := range did {
+		c.say("%s", what)
+	}
+	if err != nil {
+		return err
+	}
+	if len(did) == 0 {
+		c.say("the service is already right")
+	}
+	if root, err := host.Find(here); err == nil {
+		c.give(root)
+	}
+	if lacks, fix := host.BootLacks(c.ctx); lacks != nil {
+		c.say("it does not start at boot yet: %s\n       an administrator sets that: %s", host.Veiled(lacks), fix)
+	}
+	roots, err := host.Factories()
+	if err != nil {
+		return err
+	}
+	if len(roots) == 0 {
+		c.say("no factory is given to it yet: satelle service add DIR")
+	}
+	for _, root := range roots {
+		if host.ServedByHand(root) {
+			c.say("%s: %s", root, byHand)
+		}
+	}
+	return nil
+}
+
+func (c call) give(root string) {
+	said, err := host.Give(root)
+	if err != nil {
+		said = "not given to the service: " + host.Veiled(err).Error()
+	}
+	if said != "" {
+		c.say("%s", said)
+	}
+}
+
+func (c call) serviceRemove(here string) error {
+	if err := c.serviceMay(here, "remove", 0); err != nil {
+		return err
+	}
+	did, err := host.Remove(c.ctx)
+	for _, what := range did {
+		c.say("%s", what)
+	}
+	if err == nil && len(did) == 0 {
+		c.say("there is no service to remove")
+	}
+	return err
+}
+
+func (c call) serviceAdd(here string) error {
+	if err := c.serviceMay(here, "add", 1); err != nil {
+		return err
+	}
+	root, err := host.Find(c.folder(here))
+	if err != nil {
+		return err
+	}
+	said, err := host.Give(root)
+	if err != nil {
+		return err
+	}
+	if said == "" {
+		said = root + " was already given to the service"
+	}
+	c.say("%s", said)
+	return nil
+}
+
+func (c call) serviceDrop(here string) error {
+	if err := c.serviceMay(here, "drop", 1); err != nil {
+		return err
+	}
+	dir := c.folder(here)
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	roots, err := host.Factories()
+	if err != nil {
+		return err
+	}
+	if found, err := host.Find(dir); err == nil && !slices.Contains(roots, root) {
+		root = found
+	}
+	if err := host.Drop(root); err != nil {
+		return err
+	}
+	c.say("%s is taken from the service", root)
+	return nil
+}
+
+func (c call) serviceRun(here string) error {
+	if err := c.serviceMay(here, "run", 0); err != nil {
+		return err
+	}
+	stamped(version())
+	return host.Work(c.ctx, stamped)
+}
+
+func ofService(s host.Service) (lines []string) {
+	for _, part := range s.Parts {
+		if !part.Works {
+			lines = append(lines, part.What+": "+part.Fault+": "+part.Fix)
+		}
+	}
+	if len(lines) == 0 {
+		lines = append(lines, "the service runs, starts at boot, and works for this factory")
+	}
+	if s.Serves == host.ByHand {
+		lines = append(lines, byHand)
+	}
+	if s.Drains != "" {
+		lines = append(lines, s.Drains)
+	}
+	return lines
+}
