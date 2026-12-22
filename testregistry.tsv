@@ -11,6 +11,9 @@ package	name	class	reference
 ./cloud/oidctest	TestEditDiscoveryAndTamperKid	unclassified	
 ./cloud/oidctest	TestTamperChangesAlgorithmAndClaims	unclassified	
 ./cloud/oidctest	TestTokenExchange	unclassified	
+./cloud/pages	TestAC3TheHomePageListsTheMachines	unclassified	
+./cloud/pages	TestAC4TheHomePageListsTheAgentsWithTheirStateOnEachMachine	unclassified	
+./cloud/pages	TestAC6AMachineThatIsGoneShowsNoCurrentResult	unclassified	
 ./cloud/pages	TestAFactoryIsForgottenWhenNobodyReadsItAC13	unclassified	
 ./cloud/pages	TestAFactoryLargerThanTheLimitIsShownAndNotKeptAC6	unclassified	
 ./cloud/pages	TestAHiddenFactoryAnswersAsOneThatDoesNotExistAC7	unclassified	
@@ -24,7 +27,6 @@ package	name	class	reference
 ./cloud/pages	TestOnlyNewEventsAreReadAC5	unclassified	
 ./cloud/pages	TestStoriesAreFilteredByTheAddressAC2	unclassified	
 ./cloud/pages	TestTheMemoryOfWhatIsKeptStaysUnderItsLimitAC6	unclassified	
-./cloud/pages	TestTheOverviewShowsEachHostAC6	unclassified	
 ./cloud/pages	TestTheOverviewShowsWhatStatusPrintsAC1	unclassified	
 ./cloud/pages	TestThePackageHoldsNoNameOfAWorkflowAC8	unclassified	
 ./cloud/pages	TestThePagesWorkInABrowserWithoutScriptAC6	unclassified	
@@ -47,6 +49,7 @@ package	name	class	reference
 ./cloud/store	TestAC2TheServerStartsAndNamesTheRightThatIsMissing	unclassified	
 ./cloud/store	TestAC2TwoCopiesOfTheHubNeverNameTwo	unclassified	
 ./cloud/store	TestAC3AC4SecretsAreStoredOnlyAsHashes	unclassified	
+./cloud/store	TestAC3AHostKeepsItsVersionItsAgentsAndWhoSignedItIn	unclassified	
 ./cloud/store	TestAC3AHubThatStartsFirstNeedsNoRestart	unclassified	
 ./cloud/store	TestAC3AValueIsGoodForOneMinuteAndForOneSignIn	unclassified	
 ./cloud/store	TestAC3TheDatabaseTakesEventsOnlyFromThePrimeUnderItsNumber	unclassified	
@@ -56,6 +59,7 @@ package	name	class	reference
 ./cloud/store	TestAC4EachSignInIsRecordedWithItsKeyAndItsPersonAndStaysOnRecord	unclassified	
 ./cloud/store	TestAC5TheHubTakesOnlyWhatContinuesTheLedgerItHolds	unclassified	
 ./cloud/store	TestAC5TheOwnerInTheSettingsIsSuperAdminWhateverTheDatabaseHolds	unclassified	
+./cloud/store	TestAC6AHostThatIsNotSeenForOneLeaseIsGone	unclassified	
 ./cloud/store	TestAC7AnAccountReadsItsOwnFactoriesAndNoOthers	unclassified	
 ./cloud/store	TestAC7EachCheckThatFailsIsNamedWithWhatRepairsIt	unclassified	
 ./cloud/store	TestAC7MigrateTakesADatabaseOfTheReleaseBefore	unclassified	
@@ -101,13 +105,20 @@ package	name	class	reference
 ./cmd/dist	TestAC7LiveWaitsForTheRunAndPrintsEachVersion	unclassified	
 ./cmd/dist	TestAC8TheReleaseDoesNotMeasureTheOldServer	unclassified	
 ./cmd/dist	TestIndependentArchives	unclassified	
+./cmd/satelle	TestAC1ACheckTakesNoPlaceFromAStory	unclassified	
 ./cmd/satelle	TestAC1AStoryRevisedToAnotherRepositoryIsDoneThere	unclassified	
 ./cmd/satelle	TestAC1KeyNewRefusesWithoutACommandForThePrivateHalf	unclassified	
+./cmd/satelle	TestAC1NoCheckIsMadeWhileTheAgentIsAtItsLimit	unclassified	
+./cmd/satelle	TestAC1ServeAsksEachAgentWhenItStartsAndThenAtItsInterval	unclassified	
 ./cmd/satelle	TestAC2AKeyThatIsMissingOrWrongIsRefusedAndNotRepeated	unclassified	
+./cmd/satelle	TestAC2NoSecretIsInTheResultOfACheck	unclassified	
+./cmd/satelle	TestAC2OnlyAChangeOfStateIsRecorded	unclassified	
 ./cmd/satelle	TestAC2TheSignInKeyIsNotHandedToAnyProgramThatSatelleStarts	unclassified	
 ./cmd/satelle	TestAC2TheWorkOfAnAgentAtItsLimitIsDoneByItsFallback	unclassified	
 ./cmd/satelle	TestAC4AnAgentThatDoesAStepNeitherSignsTheMachineInNorOut	unclassified	
 ./cmd/satelle	TestAC5AnItemThatWaitsForAnAnswerTakesNoPlaceAndNoSession	unclassified	
+./cmd/satelle	TestAC5ScreenShowsAnAgentThatIsNotWorking	unclassified	
+./cmd/satelle	TestAC5StatusShowsAnAgentThatIsNotWorkingAndDoctorChecksAll	unclassified	
 ./cmd/satelle	TestAC6AGateDoesNotUseAFallbackOfTheFamilyOfTheAuthor	unclassified	
 ./cmd/satelle	TestAC6AStandInCountsWithItsOwnFamily	unclassified	
 ./cmd/satelle	TestAC7AnItemWaitsForTheFirstLimitToEndAndTakesNoPlace	unclassified	
@@ -269,10 +280,14 @@ package	name	class	reference
 ./engine	TestWhoeverWorkedWhenTheRevisionChangedIsItsAuthorWhateverBecameOfTheAttempt	unclassified	
 ./host	TestABatchIsBoundedInNumberAndSizeAndNeverEmpty	unclassified	
 ./host	TestAC1ASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched	unclassified	
+./host	TestAC1ASessionThatDidRealWorkCountsAsACheck	unclassified	
 ./host	TestAC1AStoryGivenAnotherRepositoryIsWorkedOnThere	unclassified	
 ./host	TestAC1CheckRefusesAFallbackThatCannotStandIn	unclassified	
 ./host	TestAC1WhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime	unclassified	
+./host	TestAC2AFactoryThatJoinsEndsWhatItRecordedAlone	unclassified	
 ./host	TestAC2AHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleBack	unclassified	
+./host	TestAC2AResultThatIsTooOldIsRecordedOnceAsNotCheckedLately	unclassified	
+./host	TestAC2AnotherPrimeRecordsAnUnchangedAgentNoSecondTime	unclassified	
 ./host	TestAC3And4OnlyASessionThatEndedAtALimitReportsOne	unclassified	
 ./host	TestAC4AHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt	unclassified	
 ./host	TestAC4TheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves	unclassified	
@@ -280,6 +295,7 @@ package	name	class	reference
 ./host	TestAC5APrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord	unclassified	
 ./host	TestAC5EachAdapterKnowsTheLimitOfItsProgram	unclassified	
 ./host	TestAC5TheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused	unclassified	
+./host	TestAC6ThePrimeRecordsAMachineThatIsGoneOnce	unclassified	
 ./host	TestAC7TheExampleOfAnApprovalWorksAsThePageSays	unclassified	
 ./host	TestAC7ThePageNamesEveryKeyAndEveryVariable	unclassified	
 ./host	TestACallerIsKnownByItsMarkEvenOutsideTheProcessTree	unclassified	

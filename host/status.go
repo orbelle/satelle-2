@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -24,6 +25,7 @@ type Status struct {
 	Person  []Line
 	Queues  []Line
 	Load    []Load
+	Agents  []cloud.Agent
 	Joined  *Joined `json:",omitempty"`
 }
 
@@ -57,6 +59,10 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
+	agents, err := f.agentsNow(ctx)
+	if err != nil {
+		return Status{}, err
+	}
 	serving := f.Serving()
 	if joined != nil && !serving {
 		if hosts, err := f.askHosts(ctx, joined.Server, joined.Name); err == nil {
@@ -65,7 +71,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	source, _ := f.source()
 	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
-		Runs: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Joined: joined}
+		Runs: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Joined: joined}
 	titles := map[string]string{}
 	parked := map[string]bool{}
 	stays := map[string]bool{}

@@ -125,6 +125,7 @@ func newSmall(t *testing.T) *trial {
 	must(t, os.RemoveAll(filepath.Join(w.Root, folder, "workflows")))
 	write(t, filepath.Join(w.Root, folder, "workflows", "small.toml"), "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n")
 	write(t, filepath.Join(w.Root, folder, "workflows", "rules.toml"), "[[workflows.rule]]\nworkflow = \"small\"\n")
+	must(t, os.Remove(filepath.Join(w.Root, folder, agentsFile)))
 	write(t, filepath.Join(w.Root, folder, "scripts", "small"), "#!/bin/sh\necho it is so\n")
 	must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts", "small"), 0o755))
 	git(t, w.Root, "add", "--all")
@@ -152,7 +153,11 @@ func (m *member) raise(id string) {
 
 func (s *site) pair() (a, b *member) {
 	s.t.Helper()
-	w := newSmall(s.t)
+	return s.pairOf(newSmall(s.t))
+}
+
+func (s *site) pairOf(w *trial) (a, b *member) {
+	s.t.Helper()
 	w.apply()
 	a, b = s.member(w, false), s.member(w.clone(), false)
 	for _, m := range []*member{a, b} {
@@ -486,4 +491,106 @@ func TestAC1WhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime(t *testing.
 	if _, err := late.item("sto_2"); err != nil {
 		t.Errorf("the book does not follow the ledger that is there: %v", err)
 	}
+}
+
+func withAgents(t *testing.T) *trial {
+	t.Helper()
+	w := newSmall(t)
+	data, err := os.ReadFile(filepath.Join(stage, "factory", agentsFile))
+	must(t, err)
+	write(t, filepath.Join(w.Root, folder, agentsFile), string(data))
+	git(t, w.Root, "add", "--all")
+	git(t, w.Root, "commit", "--quiet", "-m", "Agents")
+	return w
+}
+
+func (w *trial) told(id int64) (states map[string][]string, all int) {
+	w.t.Helper()
+	events, err := w.store.Read(0)
+	must(w.t, err)
+	states = map[string][]string{}
+	for _, e := range events {
+		var said checked
+		if e.Operation != OpChecked {
+			continue
+		}
+		must(w.t, json.Unmarshal([]byte(e.Evidence), &said))
+		if said.ID == id {
+			states[said.Agent] = append(states[said.Agent], said.State)
+			all++
+		}
+	}
+	return states, all
+}
+
+func (m *member) tells(id int64, want ...string) {
+	m.t.Helper()
+	states, _ := m.told(id)
+	if len(states) != 4 {
+		m.t.Errorf("host %d has records of %d agents and not of 4", id, len(states))
+	}
+	for name, got := range states {
+		if !slices.Equal(got, want) {
+			m.t.Errorf("the records of %s on host %d are %q and not %q", name, id, got, want)
+		}
+	}
+}
+
+func (m *member) counts(id int64, n int) {
+	m.t.Helper()
+	m.until("the agents of the host are recorded", func() bool { _, all := m.told(id); return all >= n })
+}
+
+func TestAC2AnotherPrimeRecordsAnUnchangedAgentNoSecondTime(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.pairOf(withAgents(t))
+	a.serve()
+	a.says("this host is prime under number")
+	b.serve()
+	a.counts(1, 4)
+	a.counts(2, 4)
+	a.stop()
+	b.says("this host is prime under number")
+	b.raise("sto_1")
+	b.until("the next prime works", func() bool { return b.ended("sto_1") })
+	time.Sleep(2 * every)
+	b.tells(1, cloud.Working)
+	b.tells(2, cloud.Working)
+}
+
+func TestAC2AFactoryThatJoinsEndsWhatItRecordedAlone(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := withAgents(t)
+	w.apply()
+	m := s.member(w, false)
+	m.serve()
+	m.counts(0, 4)
+	m.stop()
+	_, err := m.Join(t.Context(), m.server)
+	must(t, err)
+	m.serve()
+	m.counts(0, 8)
+	m.counts(1, 4)
+	time.Sleep(again + 2*every)
+	m.tells(0, cloud.Working, cloud.Unchecked)
+	m.tells(1, cloud.Working)
+}
+
+func TestAC6ThePrimeRecordsAMachineThatIsGoneOnce(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.pairOf(withAgents(t))
+	a.serve()
+	a.says("this host is prime under number")
+	b.serve()
+	a.counts(1, 4)
+	a.counts(2, 4)
+	b.stop()
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.hosts SET seen = clock_timestamp() - interval '1 minute' WHERE host = 2")
+	a.counts(2, 8)
+	time.Sleep(again + 2*every)
+	a.tells(1, cloud.Working)
+	a.tells(2, cloud.Working, cloud.Unchecked)
 }

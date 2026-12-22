@@ -103,7 +103,7 @@ echo "rolled out with $PRODUCTION"`)
 	w.must(err)
 	bin := filepath.Join(w.stage, "bin")
 	for _, name := range []string{"claude", "grok"} {
-		w.script(filepath.Join(bin, name), `env > "$STAGE/`+name+`.$$.env"
+		w.script(filepath.Join(bin, name), `test -z "${SATELLE_ITEM:-}" || env > "$STAGE/`+name+`.$$.env"
 exec "`+stand+"/"+name+`" "$@"`)
 	}
 	w.env = append(w.env, "PATH="+bin+":"+stand+":"+os.Getenv("PATH"), "TRIAL_AMBIENT_TOKEN="+ambientValue, "TRIAL_SIGN_IN_KEY="+signInValue)

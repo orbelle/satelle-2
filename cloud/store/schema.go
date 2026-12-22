@@ -20,6 +20,9 @@ type Versions []Version
 
 var firstRights = []string{"credentials.account SELECT", "credentials.hash SELECT", "events INSERT", "events SELECT", "factories INSERT", "factories SELECT", "version SELECT"}
 
+var primeRights = append([]string{"credentials.factory SELECT", "credentials.id SELECT", "credentials.machine SELECT", "credentials.signed SELECT",
+	"hosts INSERT", "hosts SELECT", "hosts UPDATE", "primes INSERT", "primes SELECT", "primes UPDATE"}, firstRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -89,8 +92,7 @@ CREATE TABLE cloud.challenges (
 	expires timestamptz NOT NULL
 );
 ALTER TABLE cloud.credentials ADD COLUMN key bigint REFERENCES cloud.keys, ADD COLUMN factory text NOT NULL DEFAULT '';
-`}, {Lowest: 2, Rights: append([]string{"credentials.factory SELECT", "credentials.id SELECT", "credentials.machine SELECT", "credentials.signed SELECT",
-	"hosts INSERT", "hosts SELECT", "hosts UPDATE", "primes INSERT", "primes SELECT", "primes UPDATE"}, firstRights...), Tables: `
+`}, {Lowest: 2, Rights: primeRights, Tables: `
 ALTER TABLE cloud.devices ADD COLUMN signed text NOT NULL DEFAULT 'person';
 ALTER TABLE cloud.credentials
 	ADD COLUMN id bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
@@ -136,6 +138,8 @@ BEGIN
 	RETURN NEW;
 END $$;
 CREATE TRIGGER only_prime BEFORE INSERT ON cloud.events FOR EACH ROW EXECUTE FUNCTION cloud.only_prime();
+`}, {Lowest: 2, Rights: primeRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN version text NOT NULL DEFAULT '', ADD COLUMN agents jsonb NOT NULL DEFAULT 'null';
 `}}
 
 type plain string

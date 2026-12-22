@@ -56,6 +56,24 @@ type Aside struct {
 	Events int    `json:"events"`
 }
 
+const (
+	Working   = "working"
+	Failing   = "failing"
+	AtLimit   = "at its limit"
+	Unchecked = "not checked lately"
+)
+
+type Agent struct {
+	Name     string    `json:"name"`
+	Program  string    `json:"program"`
+	Model    string    `json:"model"`
+	Fallback string    `json:"fallback,omitempty"`
+	State    string    `json:"state"`
+	Reason   string    `json:"reason,omitempty"`
+	Until    time.Time `json:"until,omitzero"`
+	Checked  time.Time `json:"checked,omitzero"`
+}
+
 type Host struct {
 	ID         int64     `json:"id"`
 	Machine    string    `json:"machine"`
@@ -65,6 +83,10 @@ type Host struct {
 	This       bool      `json:"this"`
 	HandedBack bool      `json:"handed_back"`
 	Aside      []Aside   `json:"aside,omitempty"`
+	Version    string    `json:"version"`
+	Agents     []Agent   `json:"agents"`
+	Principal  string    `json:"principal,omitempty"`
+	Gone       bool      `json:"gone"`
 }
 
 func PageOf(factory string) string { return "/f/" + url.PathEscape(factory) + "/" }
@@ -72,8 +94,10 @@ func PageOf(factory string) string { return "/f/" + url.PathEscape(factory) + "/
 func (h Host) Name() string { return fmt.Sprintf("%s (host %d)", h.Machine, h.ID) }
 
 type Beat struct {
-	Leaves bool    `json:"leaves"`
-	Aside  []Aside `json:"aside"`
+	Leaves  bool    `json:"leaves"`
+	Aside   []Aside `json:"aside"`
+	Version string  `json:"version"`
+	Agents  []Agent `json:"agents"`
 }
 
 type Naming struct {

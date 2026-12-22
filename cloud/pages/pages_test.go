@@ -576,18 +576,78 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 	}
 }
 
-func TestTheOverviewShowsEachHostAC6(t *testing.T) {
-	t.Parallel()
-	seen := time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)
-	w := newWorld(t)
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Signed: cloud.ByPerson, Prime: true, Seen: seen}, {ID: 7, Machine: "attic", Signed: cloud.ByDevice, HandedBack: true, Seen: seen}}
-	body := w.get("/f/fac_1/").Body.String()
-	for _, want := range []string{
-		`<td>nuc (host 4)</td><td data-label="Role">prime</td><td data-label="Signed in as">person</td><td data-label="Last seen"><time datetime="2026-12-22T01:02:03Z">`,
-		`<td>attic (host 7)</td><td data-label="Role">stands by, handed the role back</td><td data-label="Signed in as">device</td>`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("AC6: the page does not show %s:\n%s", want, body)
+var beaten = time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)
+
+func (w *world) part(name string) string {
+	w.t.Helper()
+	body := w.page("/f/fac_1/")
+	m := regexp.MustCompile(`(?s)<h2>` + name + `</h2>(.*?)</section>`).FindStringSubmatch(body)
+	if m == nil {
+		w.t.Fatalf("the page has no part %s:\n%s", name, body)
+	}
+	return m[1]
+}
+
+func (w *world) says(name string, want ...string) {
+	w.t.Helper()
+	text := words(w.part(name))
+	for _, s := range want {
+		if !strings.Contains(text, s) {
+			w.t.Errorf("%s does not show %q:\n%s", name, s, text)
 		}
 	}
+}
+
+func TestAC3TheHomePageListsTheMachines(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.source.hosts = []cloud.Host{
+		{ID: 4, Machine: "nuc", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Seen: beaten, Version: "v2.4.0"},
+		{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Principal: "ann", HandedBack: true, Seen: beaten.Add(time.Hour)}}
+	w.says("Machines",
+		"nuc (host 4) orchestrates and works ann (person) v2.4.0 2026-12-22 01:02 UTC Sonnet of dust",
+		"attic (host 7) stands by, handed the role back ann (device) not known 2026-12-22 02:02 UTC nothing")
+	if part := w.part("Machines"); strings.Count(part, `<a href="/f/fac_1/stories/sto_2">Sonnet of dust</a>`) != 1 {
+		t.Errorf("AC3: the work of the machine is not linked once:\n%s", part)
+	}
+}
+
+func TestAC4TheHomePageListsTheAgentsWithTheirStateOnEachMachine(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	until := time.Now().Add(time.Hour).UTC()
+	scribe := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", Fallback: "clerk", State: cloud.Working, Checked: beaten}
+	clerk := cloud.Agent{Name: "clerk", Program: "pen", Model: "steel", State: cloud.Failing, Reason: "no <ink>", Checked: beaten}
+	with := func(a cloud.Agent, change func(*cloud.Agent)) cloud.Agent { change(&a); return a }
+	w.source.hosts = []cloud.Host{
+		{ID: 7, Machine: "attic", Seen: beaten.Add(time.Hour), Agents: []cloud.Agent{
+			with(scribe, func(a *cloud.Agent) { a.State, a.Until, a.Reason = cloud.AtLimit, until, "enough" }),
+			with(clerk, func(a *cloud.Agent) { a.Model, a.Reason = "brass", "of another model" })}},
+		{ID: 4, Machine: "nuc", Prime: true, Seen: beaten, Agents: []cloud.Agent{scribe, clerk}},
+		{ID: 9, Machine: "shed", Seen: beaten, Agents: []cloud.Agent{
+			with(scribe, func(a *cloud.Agent) { a.State, a.Until, a.Reason = cloud.AtLimit, beaten, "long past" })}}}
+	w.says("Agents",
+		"scribe quill, goose clerk attic (host 7): at its limit until "+until.Format("2006-01-02 15:04")+" UTC , checked 2026-12-22 01:02 UTC enough "+
+			"nuc (host 4): working, checked 2026-12-22 01:02 UTC shed (host 9): not checked lately, checked 2026-12-22 01:02 UTC",
+		"clerk pen, steel nothing attic (host 7): not checked lately, checked 2026-12-22 01:02 UTC "+
+			"nuc (host 4): failing, checked 2026-12-22 01:02 UTC no <ink> shed (host 9): not checked lately, never checked")
+	w.hides("/f/fac_1/", "long past", "of another model")
+	body := w.page("/f/fac_1/")
+	if strings.Index(body, "<h2>Agents</h2>") < strings.Index(body, "<h2>Machines</h2>") {
+		t.Error("AC4: the agents are not below the machines")
+	}
+	w.source.hosts[1].Agents = nil
+	w.says("Agents", "clerk pen, brass")
+	w.source.hosts[1].Agents = []cloud.Agent{}
+	w.says("Agents", "No agent is known yet.")
+}
+
+func TestAC6AMachineThatIsGoneShowsNoCurrentResult(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	broken := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "no ink", Until: time.Now().Add(time.Hour), Checked: beaten}
+	w.source.hosts = []cloud.Host{{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Seen: beaten, Gone: true, Agents: []cloud.Agent{broken}}}
+	w.says("Machines", "attic (host 7) gone (device) not known 2026-12-22 01:02 UTC nothing")
+	w.says("Agents", "attic (host 7): not checked lately, checked 2026-12-22 01:02 UTC")
+	w.hides("/f/fac_1/", "no ink", "failing", "until")
 }

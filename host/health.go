@@ -1,0 +1,295 @@
+package host
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+const (
+	OpChecked  = "host.checked"
+	question   = "The verdict is passed. The reason is ok."
+	brief      = 300
+	checksFile = "agents.json"
+)
+
+func short(text string) string {
+	text = strings.Join(strings.FieldsFunc(veil(text), func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }), " ")
+	if long := []rune(text); len(long) > brief {
+		return string(long[:brief])
+	}
+	return text
+}
+
+func (f *Factory) checked() (map[string]cloud.Agent, error) {
+	kept := map[string]cloud.Agent{}
+	data, err := os.ReadFile(f.runtime(checksFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return kept, nil
+	}
+	if err == nil && json.Unmarshal(data, &kept) != nil {
+		kept = map[string]cloud.Agent{}
+	}
+	return kept, err
+}
+
+func (f *Factory) heard(name string, a Agent, r engine.Report) error {
+	n := cloud.Agent{Name: name, Program: a.Program, Model: a.Model, State: cloud.Failing, Reason: short(r.Reason), Checked: time.Now()}
+	switch {
+	case r.Limit != nil:
+		n.State, n.Until = cloud.AtLimit, r.Limit.Until
+	case r.Verdict == engine.Passed:
+		n.State, n.Reason = cloud.Working, ""
+	}
+	f.kept.Lock()
+	defer f.kept.Unlock()
+	kept, err := f.checked()
+	if err != nil {
+		return err
+	}
+	kept[name] = n
+	data, err := json.Marshal(kept)
+	if err != nil {
+		return err
+	}
+	part := f.runtime("agents.part")
+	if err := writeFile(part, string(data)); err != nil {
+		return err
+	}
+	return os.Rename(part, f.runtime(checksFile))
+}
+
+func (f *Factory) worked(name string, a Agent, r engine.Report) {
+	if r.Verdict == engine.Cannot && r.Limit == nil {
+		return
+	}
+	r.Verdict = engine.Passed
+	f.heard(name, a, r)
+}
+
+func (f *Factory) agentNow(name string, a Agent, kept cloud.Agent) cloud.Agent {
+	n := cloud.Agent{Name: name, Program: a.Program, Model: a.Model, Fallback: a.Fallback, State: cloud.Unchecked}
+	if kept.Program == a.Program && kept.Model == a.Model {
+		n.Checked = kept.Checked
+		fresh := kept.Until
+		if kept.State != cloud.AtLimit {
+			fresh = kept.Checked.Add(2*time.Duration(a.Check) + time.Duration(a.Limit))
+		}
+		if time.Now().Before(fresh) {
+			n.State, n.Reason, n.Until = kept.State, kept.Reason, kept.Until
+		}
+	}
+	if limit, reached := f.limit(name, a); reached && limit.Until.After(n.Until) {
+		n.State, n.Reason, n.Until = cloud.AtLimit, short(limit.Reason), limit.Until
+	}
+	return n
+}
+
+func (f *Factory) agentsNow(ctx context.Context) ([]cloud.Agent, error) {
+	source, err := f.source()
+	if err != nil {
+		return nil, err
+	}
+	agents, err := f.agentsAt(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	kept, err := f.checked()
+	if err != nil {
+		return nil, err
+	}
+	found := []cloud.Agent{}
+	for _, name := range slices.Sorted(maps.Keys(agents)) {
+		found = append(found, f.agentNow(name, agents[name], kept[name]))
+	}
+	return found, nil
+}
+
+func (f *Factory) due(name string, a Agent, kept cloud.Agent, began time.Time) bool {
+	n := f.agentNow(name, a, kept)
+	return n.State != cloud.AtLimit &&
+		(n.Checked.Before(began) || kept.State == cloud.AtLimit || a.Check != 0 && time.Since(n.Checked) >= time.Duration(a.Check))
+}
+
+func (f *Factory) watch(ctx context.Context, tell func(string)) {
+	w := &watch{f: f, began: time.Now(), tell: tell, asking: map[string]bool{}}
+	defer w.all.Wait()
+	for {
+		if err := w.look(ctx); err != nil && ctx.Err() == nil {
+			tell("the agents cannot be checked: " + err.Error())
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+	}
+}
+
+type watch struct {
+	f      *Factory
+	began  time.Time
+	tell   func(string)
+	all    sync.WaitGroup
+	mu     sync.Mutex
+	asking map[string]bool
+}
+
+func (w *watch) look(ctx context.Context) error {
+	source, err := w.f.source()
+	if err != nil {
+		return err
+	}
+	c, err := w.f.configAt(ctx, source)
+	if err != nil {
+		return err
+	}
+	agents, err := w.f.agentsAt(ctx, source)
+	if err != nil {
+		return err
+	}
+	held := w.f.held()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	kept, err := w.f.checked()
+	if err != nil {
+		return err
+	}
+	for name, a := range agents {
+		if w.asking[name] || a.AtOnce != 0 && sessions(held, name) >= a.AtOnce || !w.f.due(name, a, kept[name], w.began) {
+			continue
+		}
+		w.asking[name] = true
+		w.all.Go(func() {
+			err := w.f.question(ctx, name, a, c)
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			delete(w.asking, name)
+			if err != nil {
+				w.tell("the check of an agent cannot be kept: " + err.Error())
+			}
+		})
+	}
+	return nil
+}
+
+func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) error {
+	s := session{id: newUUID(), dir: f.Root, config: c, prompt: question}
+	defer os.RemoveAll(f.sessionDir(s.id))
+	r := f.ask(ctx, a, s, nil)
+	if ctx.Err() != nil {
+		return nil
+	}
+	return f.heard(name, a, r)
+}
+
+type checked struct {
+	ID      int64
+	Host    string
+	Agent   string
+	Program string
+	Model   string
+	State   string
+	Until   time.Time `json:",omitzero"`
+	Reason  string    `json:",omitempty"`
+}
+
+type spot struct {
+	id    int64
+	agent string
+}
+
+type told struct {
+	last uint64
+	of   map[spot]checked
+}
+
+func (t *told) read(events []ledger.Event) error {
+	if t.of == nil {
+		t.of = map[spot]checked{}
+	}
+	for _, e := range events {
+		if e.Operation == OpChecked {
+			var said checked
+			if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
+				return err
+			}
+			t.of[spot{said.ID, said.Agent}] = said
+		}
+		t.last = e.Sequence
+	}
+	return nil
+}
+
+func (f *Factory) noteAgents(ctx context.Context, hosts []cloud.Host, whole bool) error {
+	events, err := f.store.Read(f.told.last)
+	if err != nil {
+		return err
+	}
+	if err := f.told.read(events); err != nil {
+		return err
+	}
+	gone := map[int64]string{}
+	if whole {
+		for at, said := range f.told.of {
+			gone[at.id] = said.Host
+		}
+	}
+	for _, h := range hosts {
+		delete(gone, h.ID)
+		name := h.Machine
+		if h.ID != 0 {
+			name = h.Name()
+		}
+		if h.Gone && !h.This {
+			gone[h.ID] = name
+			continue
+		}
+		if h.This {
+			if h.Agents, err = f.agentsNow(ctx); err != nil {
+				return err
+			}
+		}
+		for _, a := range h.Agents {
+			if err := f.noteAgent(checked{h.ID, name, a.Name, a.Program, a.Model, a.State, a.Until, a.Reason}); err != nil {
+				return err
+			}
+		}
+	}
+	for _, at := range slices.SortedFunc(maps.Keys(f.told.of), func(a, b spot) int { return cmp.Or(cmp.Compare(a.id, b.id), cmp.Compare(a.agent, b.agent)) }) {
+		if name, ok := gone[at.id]; ok {
+			n := f.told.of[at]
+			n.Host, n.State, n.Until, n.Reason = name, cloud.Unchecked, time.Time{}, "the machine is not seen any more"
+			if err := f.noteAgent(n); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (f *Factory) noteAgent(n checked) error {
+	at := spot{n.ID, n.Agent}
+	old, known := f.told.of[at]
+	if !known && n.State == cloud.Unchecked ||
+		known && old.Program == n.Program && old.Model == n.Model && old.State == n.State && old.Until.Equal(n.Until) {
+		return nil
+	}
+	if err := f.Book.Note(OpChecked, n, satelle); err != nil {
+		return err
+	}
+	f.told.of[at] = n
+	return nil
+}

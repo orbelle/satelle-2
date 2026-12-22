@@ -162,7 +162,7 @@ func (d *doctor) agent(ctx context.Context, f *Factory, name string, a Agent, wh
 		d.found(what, fmt.Errorf("%s is not on PATH", a.Program), use.install)
 		return
 	}
-	s := session{id: newUUID(), dir: c.Repositories[where].Path, config: c, prompt: "The verdict is passed. The reason is ok."}
+	s := session{id: newUUID(), dir: c.Repositories[where].Path, config: c, prompt: question}
 	report := f.ask(ctx, a, s, nil)
 	var err error
 	if report.Verdict != engine.Passed {
