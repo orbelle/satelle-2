@@ -33,6 +33,8 @@ const Env = "SATELLE_TEST_POSTGRES_URL"
 // Image is the container image started when Env is unset.
 const Image = "postgres:17-alpine"
 
+var Settings = []string{"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"}
+
 var (
 	once    sync.Once
 	shared  string
@@ -140,9 +142,8 @@ func Start(ctx context.Context) (string, func(), error) {
 			return "", nil, err
 		}
 		name := "satelle-test-postgres-" + hex.EncodeToString(n[:])
-		out, err = exec.CommandContext(ctx, "docker", "run", "-d", "--rm", "--name", name, "--label", "satelle-test-postgres=1",
-			"-e", "POSTGRES_PASSWORD="+password, "-p", fmt.Sprintf("127.0.0.1:%d:5432", port), Image,
-			"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off").Output()
+		out, err = exec.CommandContext(ctx, "docker", append([]string{"run", "-d", "--rm", "--name", name, "--label", "satelle-test-postgres=1",
+			"-e", "POSTGRES_PASSWORD=" + password, "-p", fmt.Sprintf("127.0.0.1:%d:5432", port), Image}, Settings...)...).Output()
 		if err == nil {
 			break
 		}

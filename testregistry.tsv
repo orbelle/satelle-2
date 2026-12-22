@@ -2027,6 +2027,7 @@ package	name	class	reference
 ./internal/serverload	TestAC2AFailedRequestBeyondTheLimitCountsTowardTheSlowest	unclassified	
 ./internal/serverload	TestAC2ARequestInFlightWhenTheRunEndsIsRecordedWithItsWholeTime	unclassified	
 ./internal/serverload	TestAC2JudgeNamesTheLimitEachBreachBroke	unclassified	
+./internal/serverload	TestAC2NeitherTestPostgresWaitsForTheDisk	unclassified	
 ./internal/serverload	TestAC2NoDriverRequestInTheLastMinuteIsADriftBreach	unclassified	
 ./internal/serverload	TestAC2TrafficWithinItsLimitsBreaksNone	unclassified	
 ./internal/serverload	TestAC3TenConcurrentSnapshotsLeaveA1GBServerRunningEachCompletedOrAnswered503	unclassified	
