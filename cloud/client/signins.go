@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -20,7 +20,7 @@ type SignIn struct {
 	Token     string `json:"token"`
 }
 
-func signInsFile() (string, error) {
+func signInsFolder() (string, error) {
 	base, err := os.UserHomeDir()
 	base = filepath.Join(base, ".config")
 	if set := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(set) {
@@ -29,44 +29,72 @@ func signInsFile() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(base, "satelle", "sign-ins.json")
-	for at := filepath.Dir(path); at != filepath.Dir(at); at = filepath.Dir(at) {
+	folder := filepath.Join(base, "satelle", "sign-ins")
+	for at := folder; at != filepath.Dir(at); at = filepath.Dir(at) {
 		if _, err := os.Stat(filepath.Join(at, ".satelle", "satelle.toml")); err == nil {
-			return "", fmt.Errorf("%s is in the factory %s, and a sign-in is never kept in one: set XDG_CONFIG_HOME to another folder", path, at)
+			return "", fmt.Errorf("%s is in the factory %s, and a sign-in is never kept in one: set XDG_CONFIG_HOME to another folder", folder, at)
 		}
 	}
-	return path, nil
+	return folder, nil
 }
 
-func SignIns() ([]SignIn, error) {
-	path, err := signInsFile()
+func signInFile(server string) (string, error) {
+	folder, err := signInsFolder()
+	return filepath.Join(folder, url.PathEscape(server)+".json"), err
+}
+
+func kept(server string) (SignIn, error) {
+	path, err := signInFile(server)
 	if err != nil {
-		return nil, err
+		return SignIn{}, err
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return SignIn{}, nil
 	}
+	if err != nil {
+		return SignIn{}, err
+	}
+	var s SignIn
+	if json.Unmarshal(data, &s) != nil || s.Server != server {
+		return SignIn{}, fmt.Errorf("%s cannot be read as the sign-in to %s: remove it, and run satelle login %s", path, server, server)
+	}
+	return s, nil
+}
+
+func SignIns() ([]SignIn, error) {
+	folder, err := signInsFolder()
 	if err != nil {
 		return nil, err
 	}
+	files, err := os.ReadDir(folder)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	var all []SignIn
-	if json.Unmarshal(data, &all) != nil {
-		return nil, fmt.Errorf("%s cannot be read as sign-ins: remove it, and run satelle login URL", path)
+	for _, f := range files {
+		name, is := strings.CutSuffix(f.Name(), ".json")
+		server, err := url.PathUnescape(name)
+		if !is || err != nil {
+			continue
+		}
+		s, err := kept(server)
+		if err != nil {
+			return nil, err
+		}
+		if s.Server != "" {
+			all = append(all, s)
+		}
 	}
 	return all, nil
 }
 
 func SignedIn(server string) (SignIn, error) {
-	all, err := SignIns()
-	if err != nil {
-		return SignIn{}, err
+	s, err := kept(server)
+	if err == nil && s.Server == "" {
+		err = fmt.Errorf("this machine is not signed in to %s: run satelle login %s", server, server)
 	}
-	i := slices.IndexFunc(all, func(s SignIn) bool { return s.Server == server })
-	if i < 0 {
-		return SignIn{}, fmt.Errorf("this machine is not signed in to %s: run satelle login %s", server, server)
-	}
-	return all[i], nil
+	return s, err
 }
 
 func Which(server string) (SignIn, error) {
@@ -93,8 +121,8 @@ func Which(server string) (SignIn, error) {
 	return all[0], nil
 }
 
-func change(do func([]SignIn) ([]SignIn, error)) error {
-	path, err := signInsFile()
+func hold(server string, do func(path string) error) error {
+	path, err := signInFile(server)
 	if err != nil {
 		return err
 	}
@@ -109,18 +137,15 @@ func change(do func([]SignIn) ([]SignIn, error)) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	all, err := SignIns()
+	return do(path)
+}
+
+func (s SignIn) keep(path string) error {
+	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
-	if all, err = do(all); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(all, "", "  ")
-	if err != nil {
-		return err
-	}
-	part, err := os.CreateTemp(filepath.Dir(path), "sign-ins-")
+	part, err := os.CreateTemp(filepath.Dir(path), "part-")
 	if err != nil {
 		return err
 	}
@@ -130,8 +155,4 @@ func change(do func([]SignIn) ([]SignIn, error)) error {
 		return err
 	}
 	return os.Rename(part.Name(), path)
-}
-
-func without(all []SignIn, server string) []SignIn {
-	return slices.DeleteFunc(all, func(s SignIn) bool { return s.Server == server })
 }

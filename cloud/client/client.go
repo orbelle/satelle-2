@@ -69,7 +69,7 @@ func Login(ctx context.Context, address string, say func(format string, args ...
 	if err != nil {
 		return none, fmt.Errorf("%s: %w", address, err)
 	}
-	if _, err := SignIns(); err != nil {
+	if _, err := kept(server); err != nil {
 		return none, err
 	}
 	machine, err := os.Hostname()
@@ -88,18 +88,21 @@ func Login(ctx context.Context, address string, say func(format string, args ...
 			return none, errors.New("the sign-in was stopped before it was confirmed")
 		case <-time.After(time.Duration(max(device.Every, 1)) * time.Second):
 		}
-		err := change(func(all []SignIn) ([]SignIn, error) {
-			last, _ := SignedIn(server)
+		err := hold(server, func(path string) error {
+			last, err := kept(server)
+			if err != nil {
+				return err
+			}
 			var c cloud.Credential
 			if err := ask(ctx, cloud.ServerName, http.MethodPost, server+cloud.TokenPath, "", cloud.Redeem{Code: device.Code, Replaces: last.Token}, &c); err != nil {
-				return nil, err
+				return err
 			}
 			hub, err := cloud.Origin(c.Hub)
 			if err != nil {
-				return nil, fmt.Errorf("the address of the hub, %q: %w", c.Hub, err)
+				return fmt.Errorf("the address of the hub, %q: %w", c.Hub, err)
 			}
 			got = SignIn{Server: server, Hub: hub, Principal: c.Principal, Token: c.Token}
-			return append(without(all, server), got), nil
+			return got.keep(path)
 		})
 		if err != nil && Status(err) != http.StatusTooEarly {
 			return none, err
@@ -113,10 +116,16 @@ func Logout(ctx context.Context, server string) (SignIn, error) {
 	if err != nil {
 		return s, err
 	}
-	if err := ask(ctx, cloud.ServerName, http.MethodPost, s.Server+cloud.RevokePath, s.Token, nil, nil); err != nil {
-		return s, fmt.Errorf("this machine stays signed in, for the sign-in could not be revoked: %w", err)
-	}
-	return s, change(func(all []SignIn) ([]SignIn, error) { return without(all, s.Server), nil })
+	return s, hold(s.Server, func(path string) error {
+		last, err := SignedIn(s.Server)
+		if err != nil {
+			return err
+		}
+		if err := ask(ctx, cloud.ServerName, http.MethodPost, last.Server+cloud.RevokePath, last.Token, nil, nil); err != nil {
+			return fmt.Errorf("this machine stays signed in, for the sign-in could not be revoked: %w", err)
+		}
+		return os.Remove(path)
+	})
 }
 
 func (s SignIn) hub(ctx context.Context, method, path string, body any) (head cloud.Head, err error) {

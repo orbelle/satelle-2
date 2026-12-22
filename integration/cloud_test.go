@@ -377,14 +377,14 @@ func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) 
 		}
 	}
 
-	config := filepath.Join(i.home, ".config", "satelle", "sign-ins.json")
+	config := filepath.Join(i.home, ".config", "satelle", "sign-ins", url.PathEscape(server)+".json")
 	secrets := []string{"provider-secret-1", cloudtest.Password}
 	token := func() string {
-		var all []struct{ Token string }
-		if err := json.Unmarshal(readBytes(t, config), &all); err != nil || len(all) != 1 {
-			t.Fatalf("AC4: %d sign-ins are kept: %v", len(all), err)
+		var kept struct{ Server, Token string }
+		if err := json.Unmarshal(readBytes(t, config), &kept); err != nil || kept.Server != server {
+			t.Fatalf("AC4: the sign-in that is kept is to %q: %v", kept.Server, err)
 		}
-		return all[0].Token
+		return kept.Token
 	}
 	secrets = append(secrets, token(), b.Cookie(server, "satelle-session").Value, other.Cookie(server, "satelle-session").Value)
 	i.login(server, b)

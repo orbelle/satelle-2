@@ -3,10 +3,12 @@ package client_test
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -65,17 +67,52 @@ func TestAC4LoginKeepsOneCredentialForAServerInAPrivateFile(t *testing.T) {
 	if all, err := client.SignIns(); err != nil || len(all) != 1 || all[0] != again {
 		t.Errorf("AC4: %d sign-ins are kept, %v", len(all), err)
 	}
-	info, err := os.Stat(filepath.Join(config, "satelle", "sign-ins.json"))
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Errorf("AC4: the file: %v %v", info, err)
+	private := func(server, token string) string {
+		t.Helper()
+		path := filepath.Join(config, "satelle", "sign-ins", url.PathEscape(server)+".json")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("AC4: %v", err)
+		}
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("AC4: the file: %v %v", info, err)
+		}
+		if !strings.Contains(string(data), token) {
+			t.Errorf("AC4: the file of %s does not hold its credential", server)
+		}
+		return string(data)
 	}
+	before := private(server, again.Token)
 
 	b = s.SignIn(second, cloudtest.Ann)
-	if _, _, err := login(t, b, second, "approve"); err != nil {
+	other, _, err := login(t, b, second, "approve")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if private(server, again.Token) != before || strings.Contains(private(second, other.Token), again.Token) {
+		t.Error("AC4: the credentials of two hosts are not in a file each")
 	}
 	if _, err := client.Which(""); err == nil || !strings.Contains(err.Error(), "say which one") {
 		t.Errorf("AC4: with two servers: %v", err)
+	}
+	broken := filepath.Join(config, "satelle", "sign-ins", url.PathEscape(second)+".json")
+	whole := private(second, other.Token)
+	if err := os.WriteFile(broken, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.SignedIn(second); err == nil || !strings.Contains(err.Error(), "satelle login "+second) {
+		t.Errorf("AC4: a file that cannot be read: %v", err)
+	}
+	lock, err := os.Open(broken + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if again, _, err = login(t, s.SignIn(server, cloudtest.Ann), server, "approve"); err != nil {
+		t.Fatalf("AC4: login beside a broken and held file of another host: %v", err)
 	}
 	if _, err := client.Logout(t.Context(), server+"/"); err != nil {
 		t.Errorf("AC4: logout: %v", err)
@@ -85,6 +122,9 @@ func TestAC4LoginKeepsOneCredentialForAServerInAPrivateFile(t *testing.T) {
 	}
 	if _, err := client.SignedIn(server); err == nil || !strings.Contains(err.Error(), "satelle login "+server) {
 		t.Errorf("AC4: after logout: %v", err)
+	}
+	if err := os.WriteFile(broken, []byte(whole), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	if left, err := client.Which(""); err != nil || left.Server != second {
 		t.Errorf("AC4: the other server's sign-in: %+v %v", left.Server, err)
@@ -119,12 +159,14 @@ func TestAC4LoginTakesOnlyHTTPSOrLoopbackAndNeverAFactoryToKeepItIn(t *testing.T
 func TestAC4ASignInIsFoundByEveryAddressThatLoginTakes(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
-	if err := os.Mkdir(filepath.Join(config, "satelle"), 0o700); err != nil {
+	folder := filepath.Join(config, "satelle", "sign-ins")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	kept := `[{"server":"https://server.example"},{"server":"https://other.example"}]`
-	if err := os.WriteFile(filepath.Join(config, "satelle", "sign-ins.json"), []byte(kept), 0o600); err != nil {
-		t.Fatal(err)
+	for _, server := range []string{"https://server.example", "https://other.example"} {
+		if err := os.WriteFile(filepath.Join(folder, url.PathEscape(server)+".json"), []byte(`{"server":"`+server+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, address := range []string{"https://server.example", "https://Server.Example", "https://Server.Example/", "HTTPS://server.example", " https://server.example "} {
 		if s, err := client.Which(address); err != nil || s.Server != "https://server.example" {
