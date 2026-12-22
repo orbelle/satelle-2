@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-var oldProgram = []string{"cmd/satelle", "cmd/perf", "driver", "gate", "judge", "hook", "tui", "migrate", "agentcheck", "replica", "worktree", "gitx"}
+var oldProgram = []string{"cmd/perf", "driver", "gate", "judge", "hook", "tui", "migrate", "agentcheck", "replica", "worktree", "gitx"}
 
 func TestAC1TheOldProgramAndItsPackagesAreGone(t *testing.T) {
 	t.Parallel()
@@ -50,7 +50,7 @@ func TestAC1EveryPackageIsNeededByAProgramOrATest(t *testing.T) {
 
 var (
 	repoPath   = regexp.MustCompile(`(?:^|[^\w./<-])(?:\./)?((?:cmd|scripts|integration|acceptance|internal|server|hub|help|site|web|docs|factory|frame|driver|gate|judge|hook|tui|migrate|agentcheck|replica|worktree|gitx)/[\w./-]*\w)`)
-	oldCommand = regexp.MustCompile(`\bsatelle(?:-2)? (?:-dir|abandon|attach|candidate|commit|doctor|factory|hub|init|install --harness|login|logout|member|migrate|migrate-1x|open|park|policy|principal|pull|resume|serve|service|status|story|sync|tui|unpark|update|validate|whoami)\b`)
+	oldCommand = regexp.MustCompile(`\bsatelle(?:-2)? (?:-dir|abandon|attach|candidate|commit|factory|hub|install --harness|login|logout|member|migrate|migrate-1x|open|park|policy|principal|pull|resume|service|sync|tui|unpark|update|validate|whoami)\b`)
 )
 
 func namesWhatIsGone(root, text string) []string {
@@ -97,14 +97,36 @@ func TestAC4NoScriptOrDocumentNamesWhatIsGone(t *testing.T) {
 func TestAC4TheCheckFindsWhatIsGoneAndSparesWhatIsThere(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
-	for _, text := range []string{"go build ./cmd/satelle\n", "go run ./cmd/perf load", "sh scripts/perf.sh BASE", "a file in `driver/driver.go`", "run `satelle serve`"} {
+	for _, text := range []string{"go run ./cmd/perf load", "sh scripts/perf.sh BASE", "a file in `driver/driver.go`", "run `satelle tui`"} {
 		if len(namesWhatIsGone(root, text)) == 0 {
 			t.Errorf("AC4: the check passes %q", text)
 		}
 	}
-	for _, text := range []string{"go build ./cmd/satelle-hub", "satelle-hub serve", "`hub/login.go`", "satelle-next init"} {
+	for _, text := range []string{"go build ./cmd/satelle\n", "go build ./cmd/satelle-hub", "satelle-hub serve", "`hub/login.go`", "satelle init", "run `satelle serve`"} {
 		if found := namesWhatIsGone(root, text); len(found) != 0 {
 			t.Errorf("AC4: the check finds %q in %q", found, text)
+		}
+	}
+}
+
+func TestAC3NoFileNamesTheProgramByItsFormerName(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	former := "satelle-" + "next"
+	files, err := toolchainCommand("git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range strings.Split(strings.TrimRight(string(files), "\x00"), "\x00") {
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(name, former) || strings.Contains(string(data), former) {
+			t.Errorf("AC3: %s names %s", name, former)
 		}
 	}
 }

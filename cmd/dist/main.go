@@ -59,7 +59,7 @@ func main() {
 	}
 }
 
-const program = "satelle-next"
+const program = "satelle"
 
 type product struct {
 	binary, output, guide string

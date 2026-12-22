@@ -15,7 +15,7 @@ func TestIndependentArchives(t *testing.T) {
 	if err := os.Mkdir("docs", 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"LICENSE", "THIRD_PARTY_NOTICES", "docs/HOSTING.md", "docs/PLATFORMS.md", "satelle-next", "satelle-hub"} {
+	for _, name := range []string{"LICENSE", "THIRD_PARTY_NOTICES", "docs/HOSTING.md", "docs/PLATFORMS.md", "satelle", "satelle-hub"} {
 		if err := os.WriteFile(name, []byte(filepath.Base(name)), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -23,7 +23,7 @@ func TestIndependentArchives(t *testing.T) {
 	if target(false).output == target(true).output {
 		t.Fatal("CLI and server would overwrite each other's checksums")
 	}
-	checkArchive(t, target(false).files("."), "satelle-next", "PLATFORMS.md")
+	checkArchive(t, target(false).files("."), "satelle", "PLATFORMS.md")
 	checkArchive(t, target(true).files("."), "satelle-hub", "HOSTING.md")
 }
 

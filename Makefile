@@ -8,7 +8,7 @@ COMMIT := $(shell git rev-parse HEAD 2>/dev/null)
 
 build:
 	@test -n "$(LINE)" || { echo "no satelle-hub.version in .version" >&2; exit 1; }
-	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-X main.Version=$(VERSION) -X main.Commit=$(COMMIT)" -o bin/ ./cmd/satelle-next
+	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-X main.Version=$(VERSION) -X main.Commit=$(COMMIT)" -o bin/ ./cmd/satelle
 
 build-server:
 	@test -n "$(LINE)" || { echo "no satelle-hub.version in .version" >&2; exit 1; }

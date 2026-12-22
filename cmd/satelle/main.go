@@ -14,7 +14,7 @@ import (
 	"github.com/orbelle/satelle/v2/host"
 )
 
-const usage = `satelle-next COMMAND
+const usage = `satelle COMMAND
 
   init                              make this git repository a factory
   check [DIR]                       check the .satelle folder of DIR, and change nothing
@@ -61,7 +61,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "satelle-next:", host.Veiled(err))
+		fmt.Fprintln(os.Stderr, "satelle:", host.Veiled(err))
 		os.Exit(1)
 	}
 }

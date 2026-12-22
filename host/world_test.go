@@ -13,7 +13,7 @@ import (
 
 var ann = engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{"owner"}}
 
-const stage = "../cmd/satelle-next/testdata"
+const stage = "../cmd/satelle/testdata"
 
 func TestMain(m *testing.M) {
 	for name := range adapters {
