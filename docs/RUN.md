@@ -17,6 +17,31 @@ satelle status
 `satelle help` lists every command, and [The files of a factory](SUBSTRATE.md)
 names every key those files can hold. No hub, sign-in or network is needed.
 
+### Start from a factory that works
+
+```sh
+satelle init --from git@git.example.com:team/factory.git --revision v1
+satelle init --from ../factory
+```
+
+SOURCE is a folder or a git address. REVISION is a commit, branch or tag of it;
+without one it is what the source has checked out.
+
+- The committed `.satelle` folder is taken: workflows, agents, skills, scripts
+  and the table `machine`. What is not committed there is not taken.
+- The name, repositories, people, secrets and server of the source are not
+  taken. `init` lists what the workflows still need of them, and
+  `satelle check` lists it again until it is filled in. Further repositories
+  are added in `satelle.toml`.
+- An address that holds a password or token is refused: git asks its credential
+  helper.
+- `init` runs nothing of the source. Its scripts run on this machine once they
+  are applied, so read `.satelle/scripts` and `.satelle/skills` before
+  `satelle apply`.
+- The first line of `satelle.toml` names the source and its commit, to compare
+  the two later.
+- A `.satelle` folder that is already there is never overwritten.
+
 ## Install a release
 
 A host joins a factory without a source checkout or a Go toolchain. On Linux
