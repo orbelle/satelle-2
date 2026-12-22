@@ -96,16 +96,16 @@ type reached struct {
 }
 
 type row struct {
-	ID     string
-	Title  string
-	Step   chip
-	Moved  time.Time
-	Worker string
-	Chips  []chip
-	More   int
-	Boxes  []reached
-	Why    []string
-	Open   *detail
+	ID      string
+	Title   string
+	Step    chip
+	Moved   time.Time
+	Workers []string
+	Chips   []chip
+	More    int
+	Boxes   []reached
+	Why     []string
+	Open    *detail
 }
 
 type detail struct {
@@ -305,7 +305,7 @@ func (k *kept) queues() []line {
 
 func (k *kept) row(it *engine.Item, open bool) row {
 	all := chips(it)
-	out := row{ID: it.ID, Title: it.Title, Step: all[0], Moved: it.Entered, Boxes: k.progress(it)}
+	out := row{ID: it.ID, Title: it.Title, Step: all[0], Moved: it.Entered, Workers: workers(it), Boxes: k.progress(it)}
 	all = all[1:]
 	size := 0
 	for i, c := range all {
@@ -315,7 +315,6 @@ func (k *kept) row(it *engine.Item, open bool) row {
 		}
 		out.Chips = append(out.Chips, c)
 	}
-	out.Worker = strings.Join(workers(it), ", ")
 	for _, l := range k.now[it.ID] {
 		if l.Worker == "" {
 			text := strings.TrimSuffix(l.What+": "+l.Why, ": ")

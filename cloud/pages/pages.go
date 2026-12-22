@@ -267,7 +267,7 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 	}
 	l.Title = title + " · " + f.Name
 	p := page{Layout: l, Name: f.Name, Base: Address(f.ID), Status: k.status, Content: content, state: k.state}
-	if template == "overview" {
+	if template == "overview" || template == "stories" {
 		if p.Hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
 			return nil, "", false, err
 		}

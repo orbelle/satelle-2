@@ -19,7 +19,7 @@
 {{else}}<p class="empty">No queue holds anything.</p>{{end}}{{template "cut" .Content.Carried}}{{end}}
 
 {{define "overview"}}{{template "top" .}}
-<h1>{{.Name}}</h1>
+<h1>{{.Name}}</h1>{{$page := .}}
 <p>{{if .Status.Person}}<a href="{{.Base}}needs">What needs a person: {{len .Status.Person}}</a>{{else}}Nothing needs a person.{{end}}</p>
 {{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}</p>{{end}}
 <section class="panel"><h2>Load</h2>
@@ -61,7 +61,7 @@
 {{define "ago"}}<time data-ago datetime="{{.UTC.Format "2006-01-02T15:04:05Z"}}">{{.UTC.Format "2006-01-02 15:04"}} UTC</time>{{end}}
 
 {{define "detail"}}{{$page := .Page}}{{with .Row.Open}}<p><a href="{{$page.Story $.Row.ID}}">The page of {{$.Row.ID}}</a></p>
-{{range .Now}}<p>{{.What}}{{with .Worker}} <small>on {{.}}</small>{{end}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}{{with .Why}}: {{.}}{{end}}</p>
+{{range .Now}}<p>{{.What}}{{with .Worker}} <small>on {{$page.On .}}</small>{{end}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}{{with .Why}}: {{.}}{{end}}</p>
 {{end}}<p class="chips">{{range .Chips}}{{template "chip" .}} {{end}}</p>
 {{with .Text}}<div class="text">{{.}}</div>
 {{end}}{{if .Cut}}<p class="quiet">The rest is on the page of {{$.Row.ID}}.</p>
@@ -86,7 +86,7 @@
 <tbody>
 {{$short := .Short}}{{range .Rows}}{{if $short}}<tr><td>{{.ID}}</td><td><a href="{{$page.Story .ID}}">{{.Brief}}</a></td><td>{{.Step.Text}}</td><td></td><td>{{template "ago" .Moved}}</td></tr>
 {{else}}<tr class="row" id="s-{{.ID}}"><td><button type="button" class="copies" id="i-{{.ID}}" data-copy="i-{{.ID}}" title="Copy">{{.ID}}</button></td>
-<td><button class="turn" name="{{if .Open}}shut{{else}}open{{end}}" value="{{.ID}}" formaction="#s-{{.ID}}" aria-expanded="{{if .Open}}true{{else}}false{{end}}" aria-label="Details of {{.ID}}">{{if .Open}}▾{{else}}▸{{end}}</button> <a href="{{$page.Story .ID}}">{{or .Title .ID}}</a>{{with .Worker}} <span class="works">●<i> worked on by</i> {{.}}</span>{{end}}
+<td><button class="turn" name="{{if .Open}}shut{{else}}open{{end}}" value="{{.ID}}" formaction="#s-{{.ID}}" aria-expanded="{{if .Open}}true{{else}}false{{end}}" aria-label="Details of {{.ID}}">{{if .Open}}▾{{else}}▸{{end}}</button> <a href="{{$page.Story .ID}}">{{or .Title .ID}}</a>{{with .Workers}} <span class="works">●<i> worked on by</i>{{range $i, $worker := .}}{{if $i}},{{end}} {{$page.On $worker}}{{end}}</span>{{end}}
 <div class="chips">{{range .Chips}}{{template "chip" .}} {{end}}{{with .More}}<span class="quiet">+{{.}}</span>{{end}}</div></td>
 <td>{{with .Step}}<button class="status" name="{{.Name}}" value="{{.Value}}">{{.Text}}</button>{{end}}</td>
 <td><ol class="boxes">{{range .Boxes}}<li class="{{.Class}}"{{if .Here}} aria-current="step"{{end}}>{{.Step}}{{range .Signs}} <b class="{{.Class}}">{{.Sign}}<i> {{.Word}} </i>{{.Text}}</b>{{end}}</li>{{end}}</ol>{{range .Why}}<p class="why">{{.}}</p>{{end}}</td>

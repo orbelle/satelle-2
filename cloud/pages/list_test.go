@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -91,8 +92,16 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 	if !strings.Contains(words(row), "worked on by desk") {
 		t.Errorf("AC1: the row does not name the machine: %s", words(row))
 	}
+	w.source.hosts = []cloud.Host{{ID: 7, Machine: "attic"}}
 	w.finish(work, engine.Passed, "", machine)
-	w.finish(w.start("sto_1"), engine.Passed, "", machine)
+	critic := w.next("sto_1")
+	w.must(w.book.Do(critic, machine, "host 7"))
+	for _, query := range []string{"", "?open=sto_1"} {
+		if body := words(w.page(listed + query)); !strings.Contains(body, "worked on by attic (host 7)") || query != "" && !strings.Contains(body, "on attic (host 7) , since") {
+			t.Errorf("AC1: %q does not show the name of the host: %s", query, body)
+		}
+	}
+	w.finish(critic, engine.Passed, "", machine)
 	w.start("sto_1")
 	if row := w.row("", "sto_1"); strings.Contains(words(row), "worked on") || !strings.Contains(words(row), "assignee :patron") {
 		t.Errorf("AC1: with a person to answer the row says %s", words(row))
