@@ -40,7 +40,7 @@ func (w *world) reason(id string) string {
 	return ""
 }
 
-func TestAC1TheFactorySetsTheLimitForItsWaitingStories(t *testing.T) {
+func TestWaitingLimitIsSetByTheFactoryAC1(t *testing.T) {
 	t.Parallel()
 	set := limited(t, "min = 2", "max = 9", `last = "14d"`, `window = "7d"`, `categories = ["bug"]`, `tags = ["urgent"]`)
 	got := set.Waiting
@@ -65,7 +65,7 @@ func TestAC1TheFactorySetsTheLimitForItsWaitingStories(t *testing.T) {
 	}
 }
 
-func TestAC1ALimitThatCannotWorkIsRefused(t *testing.T) {
+func TestWaitingLimitThatCannotWorkIsRefusedAC1(t *testing.T) {
 	for _, keys := range [][]string{
 		{"max = 9", `last = "1d"`, `window = "1d"`},
 		{"min = 3", "max = 2", `last = "1d"`, `window = "1d"`},
@@ -86,7 +86,7 @@ func TestAC1ALimitThatCannotWorkIsRefused(t *testing.T) {
 	}
 }
 
-func TestAC2TheRateIsWhatCameToAPassingEndInTheWindow(t *testing.T) {
+func TestWaitingRateIsWhatCameToAPassingEndInTheWindowAC2(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, limited(t, "min = 1", "max = 9", `last = "4d"`, `window = "2d"`))
 	w.create("sto_1", Created{})
@@ -108,7 +108,7 @@ func TestAC2TheRateIsWhatCameToAPassingEndInTheWindow(t *testing.T) {
 	}
 }
 
-func TestAC2TheLimitIsTheRateTimesTheLengthOfTime(t *testing.T) {
+func TestWaitingLimitIsTheRateTimesTheLengthOfTimeAC2(t *testing.T) {
 	day := Duration(24 * time.Hour)
 	for _, c := range []struct {
 		last           Duration
@@ -127,7 +127,7 @@ func TestAC2TheLimitIsTheRateTimesTheLengthOfTime(t *testing.T) {
 	}
 }
 
-func TestAC3TheRefusalSaysWhenToTryAgain(t *testing.T) {
+func TestWaitingRefusalSaysWhenToTryAgainAC3(t *testing.T) {
 	week := Duration(7 * 24 * time.Hour)
 	for want, i := range map[string]Intake{
 		"try again in about 112h0m0s, when 2 of them have gone on":                         {Waiting: 5, Limit: 4, Finished: 3, Window: week},
@@ -153,7 +153,7 @@ func (o *overtaken) Append(events []ledger.Event) error {
 	return o.memory.Append(events)
 }
 
-func TestAC3TwoHostsDoNotBothTakeTheLastPlace(t *testing.T) {
+func TestWaitingLastPlaceIsNotTakenByTwoHostsAC3(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, limited(t, "min = 1", "max = 1", `last = "1d"`, `window = "1d"`))
 	book, err := Open(&overtaken{w.store, func() { w.create("sto_1", Created{}) }}, "host-2", w.now)
@@ -164,7 +164,7 @@ func TestAC3TwoHostsDoNotBothTakeTheLastPlace(t *testing.T) {
 	}
 }
 
-func TestAC4ANamedCategoryOrTagIsLetInAndTheLedgerSaysSo(t *testing.T) {
+func TestWaitingLimitLetsANamedCategoryOrTagInAndTheLedgerSaysSoAC4(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, limited(t, "min = 1", "max = 1", `last = "1d"`, `window = "1d"`, `categories = ["bug"]`, `tags = ["urgent"]`))
 	w.create("sto_1", Created{Category: "bug", Tags: []string{"urgent"}})
@@ -182,7 +182,7 @@ func TestAC4ANamedCategoryOrTagIsLetInAndTheLedgerSaysSo(t *testing.T) {
 	}
 }
 
-func TestAC5TheLimitNeverRefusesAStoryThatIsThere(t *testing.T) {
+func TestWaitingLimitNeverRefusesAStoryThatIsThereAC5(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, limited(t, "min = 9", "max = 9", `last = "1d"`, `window = "1d"`))
 	w.exits("story-shape", 1, 1)
