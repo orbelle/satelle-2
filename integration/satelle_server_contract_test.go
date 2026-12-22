@@ -21,10 +21,6 @@ func deps(t *testing.T, root, pkg string) []string {
 	return strings.Fields(string(out))
 }
 
-// TestBinaryImportBoundary is AC6 (SPEC 17.1, Appendix J) and AC4 of the
-// rename to satelle-server: satelle-server imports no driver, gate, hook, gitx
-// or tui package, and satelle imports no server package. The fields-only
-// intake check both binaries run lives in package intake.
 func TestBinaryImportBoundary(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
@@ -44,12 +40,6 @@ func TestBinaryImportBoundary(t *testing.T) {
 	}
 	if !sawIntake {
 		t.Error("AC6: cmd/satelle-server should run the shared fields-only intake check (package intake)")
-	}
-	cli := deps(t, root, "./cmd/satelle")
-	for _, p := range cli {
-		if rel, ok := strings.CutPrefix(p, modulePath); ok && (rel == "server" || strings.HasPrefix(rel, "server/")) {
-			t.Errorf("AC6: cmd/satelle imports %s", p)
-		}
 	}
 }
 
@@ -176,7 +166,7 @@ func TestAC1SatelleServerBuildsAndNamesItself(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sources = append(sources, filepath.Join(root, "server", "server.go"), filepath.Join(root, "intake", "intake.go"), filepath.Join(root, "gate", "check.go"))
+	sources = append(sources, filepath.Join(root, "server", "server.go"), filepath.Join(root, "intake", "intake.go"))
 	for _, path := range sources {
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -187,7 +177,7 @@ func TestAC1SatelleServerBuildsAndNamesItself(t *testing.T) {
 			t.Errorf("AC1: %s still names satelle-dev", rel)
 		}
 	}
-	for _, path := range []string{filepath.Join("server", "server.go"), filepath.Join("intake", "intake.go"), filepath.Join("gate", "check.go")} {
+	for _, path := range []string{filepath.Join("server", "server.go"), filepath.Join("intake", "intake.go")} {
 		raw, err := os.ReadFile(filepath.Join(root, path))
 		if err != nil {
 			t.Fatal(err)

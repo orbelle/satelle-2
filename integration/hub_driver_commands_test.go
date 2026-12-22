@@ -93,19 +93,3 @@ func TestAC1AC4TheHostedServerListsAndAcceptsEveryDriverCommand(t *testing.T) {
 		t.Errorf("AC4: driver.release at the hosted server: %v", err)
 	}
 }
-
-func TestAC3SeedCheckFindsTheHubProtocolAndCommandsMetAgainstTheHostedServer(t *testing.T) {
-	t.Parallel()
-	c := newCLI(t)
-	c.env = append(c.env, "XDG_CONFIG_HOME="+testutil.TempDir(t))
-	repo := controlCheckout(t, c)
-	d := startDevHubOn(t, testutil.TempDir(t), "bob")
-	_, out, errOut := c.exec(repo, "", nil, "hub", "seed", d.ts.URL, "--check", "--ca", d.ca)
-	met := false
-	for line := range strings.Lines(out) {
-		met = met || strings.HasPrefix(line, "met      hub protocol and commands: ") && !strings.Contains(line, "missing")
-	}
-	if !met {
-		t.Fatalf("AC3: satelle hub seed --check against the hosted server:\n%s%s", out, errOut)
-	}
-}

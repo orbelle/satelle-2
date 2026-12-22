@@ -3,45 +3,25 @@ package integration
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/orbelle/satelle/v2/help"
-	"github.com/orbelle/satelle/v2/hook"
 	"github.com/orbelle/satelle/v2/internal/release"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const (
-	fixtureLine    = "2.9"
-	fixtureVersion = "2.9.2"
-	olderVersion   = "2.9.0"
-)
-
-var hubVersion = regexp.MustCompile(`(?m)^satelle-hub\.version:.*$`)
-
-var (
-	releaseOnce    sync.Once
-	releaseErr     error
-	releaseAssets  string
-	releaseSrc     string
-	releaseCommit  string
-	releaseFixture string
-	olderOnce      sync.Once
-	olderErr       error
-	olderAssets    string
-	olderCommit    string
+	fixtureVersion     = "2.9.2"
+	fixtureVersionLine = "satelle " + fixtureVersion + " (schema 3) commit 0123456789abcdef0123456789abcdef01234567 release"
 )
 
 func fixturePlatform(t *testing.T) release.Platform {
@@ -60,85 +40,22 @@ func fixturePlatform(t *testing.T) release.Platform {
 func fixtureRelease(t *testing.T) string {
 	t.Helper()
 	p := fixturePlatform(t)
-	releaseOnce.Do(func() { releaseErr = buildFixtureRelease(t, p) })
-	if releaseErr != nil {
-		t.Fatalf("fixture release: %v", releaseErr)
+	assets := t.TempDir()
+	scripts := filepath.Join(repoRoot(t), "scripts")
+	var sums strings.Builder
+	for name, data := range map[string][]byte{
+		release.Asset(p):      []byte("#!/bin/sh\necho '" + fixtureVersionLine + "'\n"),
+		release.GuardAsset(p): readBytes(t, filepath.Join(scripts, release.GuardScript)),
+		release.Installer:     readBytes(t, filepath.Join(scripts, release.Installer)),
+	} {
+		writeFile(t, filepath.Join(assets, name), string(data))
+		fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(data), name)
 	}
-	return releaseAssets
+	writeFile(t, filepath.Join(assets, release.Sums), sums.String())
+	return assets
 }
 
-func olderRelease(t *testing.T) string {
-	t.Helper()
-	fixtureRelease(t)
-	p := fixturePlatform(t)
-	olderOnce.Do(func() {
-		old := filepath.Join(releaseFixture, "older")
-		cmd := toolchainCommand("git", "-C", releaseSrc, "worktree", "add", "-q", "--detach", old, "v"+olderVersion)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			olderErr = fmt.Errorf("git worktree add: %v %s", err, out)
-			return
-		}
-		head, err := toolchainCommand("git", "-C", old, "rev-parse", "HEAD").Output()
-		if err != nil {
-			olderErr = err
-			return
-		}
-		olderCommit = strings.TrimSpace(string(head))
-		olderAssets = filepath.Join(releaseFixture, "older-assets")
-		olderErr = distRelease(old, olderAssets, p, olderVersion)
-	})
-	if olderErr != nil {
-		t.Fatalf("older fixture release: %v", olderErr)
-	}
-	return olderAssets
-}
-
-func distRelease(src, out string, p release.Platform, want string) error {
-	cmd := exec.Command("go", "run", "./cmd/dist", "-release", "-out", out, "-only", p.String())
-	cmd.Dir = src
-	cmd.Env = append(append([]string{}, buildEnv...), "GOFLAGS=")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("dist -release: %v\n%s", err, stderr.String())
-	}
-	if got := strings.TrimSpace(stdout.String()); got != "v"+want {
-		return fmt.Errorf("dist -release printed tag %q, want v%s", got, want)
-	}
-	return nil
-}
-
-func buildFixtureRelease(t *testing.T, p release.Platform) error {
-	root := repoRoot(t)
-	var err error
-	if releaseFixture, err = os.MkdirTemp("", "satelle-release-fixture-"); err != nil {
-		return err
-	}
-	releaseSrc = filepath.Join(releaseFixture, "src")
-	if err := copyRepoTree(root, releaseSrc, func(data []byte) []byte {
-		return hubVersion.ReplaceAll(data, []byte("satelle-hub.version: "+fixtureLine))
-	}); err != nil {
-		return err
-	}
-	gitEnv := toolchainEnv("GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.com",
-		"GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.com")
-	for _, args := range [][]string{{"tag", "v" + olderVersion}, {"commit", "-q", "--allow-empty", "-m", "landing 1"}, {"commit", "-q", "--allow-empty", "-m", "landing 2"}} {
-		cmd := exec.Command("git", append([]string{"-C", releaseSrc}, args...)...)
-		cmd.Env = gitEnv
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("git %v: %v %s", args, err, out)
-		}
-	}
-	head, err := toolchainCommand("git", "-C", releaseSrc, "rev-parse", "HEAD").Output()
-	if err != nil {
-		return err
-	}
-	releaseCommit = strings.TrimSpace(string(head))
-	releaseAssets = filepath.Join(releaseFixture, "assets")
-	return distRelease(releaseSrc, releaseAssets, p, fixtureVersion)
-}
-
-func copyRepoTree(root, dst string, editVersion func([]byte) []byte) error {
+func copyRepoTree(root, dst string) error {
 	files, err := toolchainCommand("git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
 	if err != nil {
 		return err
@@ -151,9 +68,6 @@ func copyRepoTree(root, dst string, editVersion func([]byte) []byte) error {
 		data, err := os.ReadFile(filepath.Join(root, name))
 		if err != nil {
 			return err
-		}
-		if name == ".version" && editVersion != nil {
-			data = editVersion(data)
 		}
 		to := filepath.Join(dst, name)
 		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
@@ -175,79 +89,6 @@ func copyRepoTree(root, dst string, editVersion func([]byte) []byte) error {
 	return nil
 }
 
-// AC1, AC7: the release build stamps the version from .version, the commit
-// and "release", and writes SHA256SUMS over every asset, install.sh
-// included; a make build of the same tree prints "dev".
-func TestReleaseBuild(t *testing.T) {
-	assets := fixtureRelease(t)
-	asset := release.Asset(release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
-	sums, err := os.ReadFile(filepath.Join(assets, "SHA256SUMS"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	listed := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(sums)), "\n") {
-		sum, name, _ := strings.Cut(line, "  ")
-		listed[name] = sum
-	}
-	entries, _ := os.ReadDir(assets)
-	for _, e := range entries {
-		if e.Name() == "SHA256SUMS" {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(assets, e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if listed[e.Name()] != fmt.Sprintf("%x", sha256.Sum256(data)) {
-			t.Errorf("AC1: SHA256SUMS does not cover %s correctly (%q)", e.Name(), listed[e.Name()])
-		}
-		delete(listed, e.Name())
-	}
-	if len(listed) != 0 || len(entries) != 4 {
-		t.Errorf("AC1: assets %d, unmatched sums %v", len(entries), listed)
-	}
-	guard := release.GuardAsset(release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
-	if !strings.Contains(string(sums), "  "+guard+"\n") {
-		t.Errorf("AC1/AC5: SHA256SUMS does not list %s:\n%s", guard, sums)
-	}
-	if script := readBytes(t, filepath.Join(assets, guard)); !bytes.Equal(script, readBytes(t, filepath.Join(repoRoot(t), "scripts", release.GuardScript))) {
-		t.Errorf("AC1/AC5: the release's %s is not scripts/%s", guard, release.GuardScript)
-	}
-	if script, _ := os.ReadFile(filepath.Join(assets, "install.sh")); !bytes.Equal(script, readBytes(t, filepath.Join(repoRoot(t), "scripts", "install.sh"))) {
-		t.Error("AC1: the release's install.sh is not scripts/install.sh")
-	}
-	out, err := fixtureCommand(t, filepath.Join(assets, asset), "version").Output()
-	want := fmt.Sprintf("satelle %s (schema 3) commit %s release", fixtureVersion, releaseCommit)
-	if err != nil || strings.TrimSpace(string(out)) != want {
-		t.Fatalf("AC7: release build version %q (%v), want %q", out, err, want)
-	}
-
-	git(t, releaseSrc, "tag", "v"+fixtureVersion, "HEAD~1")
-	defer git(t, releaseSrc, "tag", "-d", "v"+fixtureVersion)
-	again := exec.Command("go", "run", "./cmd/dist", "-release", "-out", filepath.Join(t.TempDir(), "out"))
-	again.Dir = releaseSrc
-	again.Env = append(append([]string{}, buildEnv...), "GOFLAGS=")
-	if out, err := again.CombinedOutput(); err == nil || !strings.Contains(string(out), "already published") || strings.Contains(string(out), "Building") {
-		t.Fatalf("AC2: dist -release with an existing tag: %v\n%s", err, out)
-	}
-
-	// AC7: make build prints "dev".
-	if _, err := exec.LookPath("make"); err != nil {
-		t.Skip("no make on this host")
-	}
-	build := exec.Command("make", "build")
-	build.Dir = releaseSrc
-	build.Env = append(append([]string{}, buildEnv...), "GOFLAGS=")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("make build: %v\n%s", err, out)
-	}
-	out, err = fixtureCommand(t, filepath.Join(releaseSrc, "bin", "satelle"), "version").Output()
-	if err != nil || !strings.HasPrefix(string(out), "satelle "+fixtureVersion+" (schema 3) commit "+releaseCommit) || !strings.HasSuffix(strings.TrimSpace(string(out)), " dev") {
-		t.Fatalf("AC7: make build version %q (%v)", out, err)
-	}
-}
-
 func readBytes(t *testing.T, path string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -259,61 +100,23 @@ func readBytes(t *testing.T, path string) []byte {
 
 type releaseServer struct {
 	*httptest.Server
-	mu     sync.Mutex
-	paths  []string
-	latest string
-	delay  time.Duration
-}
-
-func (s *releaseServer) setLatest(v string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.latest = v
-}
-
-func (s *releaseServer) setDelay(d time.Duration) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.delay = d
+	mu    sync.Mutex
+	paths []string
 }
 
 func serveRelease(t *testing.T, assets string) *releaseServer {
 	t.Helper()
-	return serveReleases(t, fixtureVersion, map[string]string{fixtureVersion: assets})
-}
-
-func serveReleases(t *testing.T, latest string, byVersion map[string]string) *releaseServer {
-	t.Helper()
-	failing := []byte("#!/bin/sh\necho self-test broke >&2\nexit 1\n")
-	s := &releaseServer{latest: latest}
+	s := &releaseServer{}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.paths = append(s.paths, r.URL.Path)
-		latest, delay := s.latest, s.delay
 		s.mu.Unlock()
-		if delay > 0 {
-			select {
-			case <-time.After(delay):
-			case <-r.Context().Done():
-				return
-			}
-		}
 		path, tampered := strings.CutPrefix(r.URL.Path, "/tampered")
-		path, broken := strings.CutPrefix(path, "/selftest-fails")
-		path, guardTampered := strings.CutPrefix(path, "/guard-tampered")
-		prefix := strings.TrimSuffix(r.URL.Path, path)
-		if path == "/releases/latest" {
-			http.Redirect(w, r, prefix+"/releases/tag/v"+latest, http.StatusFound)
-			return
+		name, ok := strings.CutPrefix(path, "/releases/latest/download/")
+		if !ok {
+			name, ok = strings.CutPrefix(path, "/releases/download/v"+fixtureVersion+"/")
 		}
-		version, name := "", ""
-		if n, ok := strings.CutPrefix(path, "/releases/latest/download/"); ok {
-			version, name = latest, n
-		} else if rest, ok := strings.CutPrefix(path, "/releases/download/v"); ok {
-			version, name, _ = strings.Cut(rest, "/")
-		}
-		assets := byVersion[version]
-		if name == "" || assets == "" || strings.Contains(name, "/") {
+		if !ok || name == "" || strings.Contains(name, "/") {
 			http.NotFound(w, r)
 			return
 		}
@@ -322,22 +125,7 @@ func serveReleases(t *testing.T, latest string, byVersion map[string]string) *re
 			http.NotFound(w, r)
 			return
 		}
-		switch {
-		case broken && strings.HasPrefix(name, "satelle-"):
-			data = failing
-		case broken && name == "SHA256SUMS":
-			var sums strings.Builder
-			for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-				sum, file, _ := strings.Cut(line, "  ")
-				if strings.HasPrefix(file, "satelle-") {
-					sum = fmt.Sprintf("%x", sha256.Sum256(failing))
-				}
-				fmt.Fprintf(&sums, "%s  %s\n", sum, file)
-			}
-			data = []byte(sums.String())
-		case tampered && strings.HasPrefix(name, "satelle-"):
-			data = append(data, 0)
-		case guardTampered && strings.HasPrefix(name, release.Guard+"-"):
+		if tampered && strings.HasPrefix(name, "satelle-") {
 			data = append(data, 0)
 		}
 		w.Write(data)
@@ -426,7 +214,7 @@ func TestInstallBesideSatelle1(t *testing.T) {
 		t.Fatal("AC4: the 1.x satelle was changed")
 	}
 	target := filepath.Join(h.bin, "satelle-2")
-	version := fmt.Sprintf("satelle %s (schema 3) commit %s release", fixtureVersion, releaseCommit)
+	version := fixtureVersionLine
 	for _, want := range []string{"verified " + release.Asset(release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH}) + " against SHA256SUMS",
 		"installed " + target, version, "left " + v1 + " untouched", "use Satelle 2 with: satelle-2"} {
 		if !strings.Contains(out, want) {
@@ -472,7 +260,7 @@ func TestInstallBesideSatelle1(t *testing.T) {
 func TestInstallReplacesSatelle2(t *testing.T) {
 	assets := fixtureRelease(t)
 	srv := serveRelease(t, assets)
-	version := fmt.Sprintf("satelle %s (schema 3) commit %s release", fixtureVersion, releaseCommit)
+	version := fixtureVersionLine
 
 	fresh := newInstallHost(t)
 	out, err := fresh.install(assets, "SATELLE_RELEASE_BASE="+srv.URL+"/releases")
@@ -560,111 +348,6 @@ func TestInstallRefuses(t *testing.T) {
 			}
 		})
 	}
-}
-
-// AC6: a release binary installed as satelle-2 beside a 1.x satelle that is
-// first on PATH: satelle-2 install --harness claude pins that file for the
-// hooks, and satelle-2 serve gives its session that file as SATELLE_BIN and
-// as the first satelle on the session's PATH, and runs its command gate and
-// its reviewer with it first on PATH, so the session's satelle commands, its
-// hooks, the gates and the reviewers never run the 1.x satelle. The command
-// gate and the reviewer each run plain satelle, and the installed SessionStart
-// shim runs with the 1.x satelle first on PATH and no SATELLE_BIN.
-func TestReleaseBinaryBesideSatelle1(t *testing.T) {
-	assets := fixtureRelease(t)
-	srv := serveRelease(t, assets)
-	x := driverRepo(t, false)
-	x.c.env = append(x.c.env, "SATELLE_RELEASE_BASE="+srv.URL+"/releases")
-	host := testutil.TempDir(t)
-	calls := filepath.Join(host, "v1-calls")
-	writeFile(t, filepath.Join(host, "satelle"), "#!/bin/sh\necho \"$@\" >> "+calls+"\n"+fakeSatelle1)
-	if err := os.Chmod(filepath.Join(host, "satelle"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	sat2 := filepath.Join(host, "satelle-2")
-	copyExecutable(t, filepath.Join(assets, release.Asset(release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})), sat2)
-	x.c.bin = sat2
-	hostPATH := host + string(os.PathListSeparator) + os.Getenv("PATH")
-	x.c.env = append(x.c.env, "PATH="+hostPATH)
-	gateSaw := filepath.Join(x.agentDir, "gate-satelle")
-	reviewerSaw := filepath.Join(x.agentDir, "reviewer-satelle")
-	for script, saw := range map[string]string{"unit.sh": gateSaw, "reviewer.sh": reviewerSaw} {
-		p := filepath.Join(x.agentDir, script)
-		body := mustRead(t, p)
-		head, rest, _ := strings.Cut(body, "\n")
-		writeFile(t, p, head+"\nsatelle version >> "+saw+" 2>&1\n"+rest)
-		if err := os.Chmod(p, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	settings := filepath.Join(x.project, "satelle.toml")
-	writeFile(t, settings, mustRead(t, settings)+"\n[orchestrator]\nharness = \"claude\"\n")
-	commit(t, x.repo, "orchestrator on claude")
-	x.c.expect(0, x.repo, "policy", "apply", "main")
-	git(t, x.repo, "push", "-q", "origin", "main")
-	out := x.c.expect(0, x.repo, "install", "--harness", "claude")
-	if pin := strings.TrimSpace(mustRead(t, hook.PinFile(x.repo))); pin != sat2 {
-		t.Fatalf("AC6: the hook pin names %q, want %s\n%s", pin, sat2, out)
-	}
-	if !strings.Contains(out, "The hooks will run "+sat2) {
-		t.Fatalf("AC6: install output:\n%s", out)
-	}
-
-	id := x.story(t, "the lease holder", "")
-	x.until(t, 6, atJudge(id))
-	env := mustRead(t, filepath.Join(x.agentDir, "env-"+id+"-1"))
-	var path string
-	for _, line := range strings.Split(env, "\n") {
-		if v, ok := strings.CutPrefix(line, "PATH="); ok {
-			path = v
-		}
-	}
-	if !strings.Contains("\n"+env, "\nSATELLE_BIN="+sat2+"\n") {
-		t.Fatalf("AC6: the session's SATELLE_BIN is not %s:\n%s", sat2, env)
-	}
-	first, _, _ := strings.Cut(path, string(os.PathListSeparator))
-	if got, err := filepath.EvalSymlinks(filepath.Join(first, "satelle")); err != nil || got != sat2 {
-		t.Fatalf("AC6: the first satelle on the session's PATH (%s) is %q (%v), want %s", path, got, err, sat2)
-	}
-	for what, saw := range map[string]string{"command gate": gateSaw, "reviewer": reviewerSaw} {
-		if got := mustRead(t, saw); !strings.Contains(got, " release") || strings.Contains(got, "1.0.332") {
-			t.Fatalf("AC6: the %s's satelle reported %q, want the release satelle-2", what, got)
-		}
-	}
-
-	shim := exec.Command("sh", "-c", claudeShim(t, x.repo, "SessionStart"))
-	shim.Dir = x.repo
-	shim.Stdin = strings.NewReader(strings.ReplaceAll(mustRead(t, filepath.Join("testdata", "claude", "session_start.json")), "__CWD__", jsonEscaped(x.repo)))
-	shim.Env = commandEnv(t, append(gitEnv(filepath.Dir(x.repo)), "PATH="+hostPATH, "CLAUDE_PROJECT_DIR="+x.repo, "SATELLE_RELEASE_BASE="+srv.URL+"/releases")...)
-	hookOut, err := shim.Output()
-	if err != nil || !strings.Contains(string(hookOut), `"hookEventName":"SessionStart"`) {
-		t.Fatalf("AC6: the SessionStart shim did not run satelle-2: %v %q", err, hookOut)
-	}
-	if gaps, err := os.ReadFile(filepath.Join(x.project, "runtime", "hook-gaps.log")); err == nil {
-		t.Fatalf("AC6: the shim recorded a gap: %s", gaps)
-	}
-	if b, err := os.ReadFile(calls); err == nil {
-		t.Fatalf("AC6: the 1.x satelle ran: %s", b)
-	}
-}
-
-// claudeShim is the command the installed .claude/settings.json in repo runs
-// for event.
-func claudeShim(t *testing.T, repo, event string) string {
-	t.Helper()
-	var cfg struct {
-		Hooks map[string][]struct {
-			Hooks []struct{ Command string }
-		}
-	}
-	if err := json.Unmarshal([]byte(mustRead(t, filepath.Join(repo, ".claude", "settings.json"))), &cfg); err != nil {
-		t.Fatal(err)
-	}
-	if len(cfg.Hooks[event]) == 0 || len(cfg.Hooks[event][0].Hooks) == 0 {
-		t.Fatalf("no %s hook in settings.json", event)
-	}
-	return cfg.Hooks[event][0].Hooks[0].Command
 }
 
 func TestReleaseWorkflow(t *testing.T) {

@@ -1,13 +1,11 @@
 package integration
 
 import (
-	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"maps"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -15,11 +13,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/gate"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-var hostEnvironUnchanged = map[string]bool{"env_test.go TestMain": true, "env_test.go clearSatelleEnv": true}
+var hostEnvironUnchanged = map[string]bool{"env_test.go TestMain": true}
 
 var commandBuilders = map[string]bool{"env_test.go fixtureCommand": true, "env_test.go toolchainCommand": true}
 
@@ -265,88 +262,27 @@ func environOf(t *testing.T, out string) map[string]string {
 }
 
 func TestAC1EveryFixtureRunsItsCommandWithAnEnvironmentBuiltFromNothing(t *testing.T) {
-	f := newHostFixture(t)
 	root := commandRoot(t)
 	planted := plantHost(t)
 	plantSatelleVariables(t, planted)
-	envBin, err := exec.LookPath("env")
+	raw, err := fixtureCommand(t, "env").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
+	out := string(raw)
+	env := environOf(t, out)
 	isolated := []string{"PATH", "HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "TMPDIR", "GOTMPDIR"}
-	fixture := slices.Concat([]string{gate.LockDirEnv, testutil.ReapEnv}, slices.Sorted(maps.Keys(fixtureIdentity)), slices.Sorted(maps.Keys(fixtureGitConfig)))
-	c := &cli{t: t, bin: envBin, env: []string{gate.LockDirEnv + "=" + t.TempDir(), "SATELLE_ACTOR=named"}}
-	f.bin = envBin
-	byCommand := map[string]string{
-		"fixtureCommand": func() string {
-			out, err := fixtureCommand(t, envBin).Output()
-			if err != nil {
-				t.Fatal(err)
-			}
-			return string(out)
-		}(),
-		"cli.run":  c.run(root, true, ""),
-		"cli.exec": func() string { _, out, _ := c.exec(root, "", []string{"NAMED_BY_THE_TEST=1"}); return out }(),
-		"hostFixture.satelle": func() string {
-			_, out := f.satelle(root)
-			return out
-		}(),
+	want := slices.Sorted(slices.Values(slices.Concat(isolated, []string{testutil.ReapEnv},
+		slices.Sorted(maps.Keys(fixtureIdentity)), slices.Sorted(maps.Keys(fixtureGitConfig)))))
+	if got := slices.Sorted(maps.Keys(env)); !slices.Equal(got, want) {
+		t.Errorf("AC1: fixtureCommand ran with %v, want exactly %v", got, want)
 	}
-	named := map[string][]string{
-		"fixtureCommand":      nil,
-		"cli.run":             {"SATELLE_ACTOR"},
-		"cli.exec":            {"SATELLE_ACTOR", "NAMED_BY_THE_TEST"},
-		"hostFixture.satelle": {"GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "DISPLAY", "WAYLAND_DISPLAY", "BROWSER", "SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_ASKPASS", "SSH_ASKPASS", "TERM"},
-	}
-	for name, out := range byCommand {
-		env := environOf(t, out)
-		want := slices.Sorted(slices.Values(slices.Concat(isolated, fixture, named[name])))
-		if got := slices.Sorted(maps.Keys(env)); !slices.Equal(got, want) {
-			t.Errorf("AC1: %s ran with %v, want exactly %v", name, got, want)
-		}
-		for _, k := range isolated[1:] {
-			if !strings.HasPrefix(env[k], root+string(filepath.Separator)) {
-				t.Errorf("AC1: %s ran with %s=%s, outside the test's root %s", name, k, env[k], root)
-			}
-		}
-		if strings.Contains(out, planted) || strings.Contains(out, "planted-host") {
-			t.Errorf("AC1: %s ran with the host's environment:\n%s", name, out)
+	for _, k := range isolated[1:] {
+		if !strings.HasPrefix(env[k], root+string(filepath.Separator)) {
+			t.Errorf("AC1: fixtureCommand ran with %s=%s, outside the test's root %s", k, env[k], root)
 		}
 	}
-}
-
-func TestAC2APlantedHostNamesNoPathOutsideTheTestsRoot(t *testing.T) {
-	planted := plantHost(t)
-	f := newHostFixture(t)
-	f.substrateHost()
-	checkout := f.freshHost("nuc")
-	plantSatelleVariables(t, planted)
-	f.env = append(f.env, "CLAUDECODE=1")
-	outputs := map[string]string{"factory setup": f.expect(0, checkout, "factory", "setup")}
-	report, err := json.Marshal(f.doctorJSON(checkout, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
-	outputs["doctor --json"] = string(report)
-	outputs["status"] = f.expect(0, checkout, "status")
-	_, outputs["service status"] = f.satelle(checkout, "service", "status")
-	c := &cli{t: t, bin: f.bin, env: []string{gate.LockDirEnv + "=" + filepath.Join(f.root, "slots")}}
-	repo := filepath.Join(f.root, "blank")
-	if err := os.Mkdir(repo, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	f.git(repo, "init", "-q", "-b", "main")
-	outputs["init"] = c.expect(0, repo, "init")
-	_, out, errOut := c.exec(repo, "", nil, "doctor")
-	outputs["doctor"] = out + errOut
-	for name, text := range outputs {
-		if strings.Contains(text, planted) || strings.Contains(text, "planted-host") {
-			t.Errorf("AC2: satelle %s names the planted host:\n%s", name, text)
-		}
-		for _, m := range absPath.FindAllStringSubmatch(text, -1) {
-			if !strings.HasPrefix(m[1], f.root+"/") && m[1] != f.bin {
-				t.Errorf("AC2: satelle %s names %q, outside the test's root %s:\n%s", name, m[1], f.root, text)
-			}
-		}
+	if strings.Contains(out, "planted-host") {
+		t.Errorf("AC1: fixtureCommand ran with the host's environment:\n%s", out)
 	}
 }

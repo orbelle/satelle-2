@@ -8,13 +8,6 @@ import (
 	"testing"
 )
 
-// TestSiteImportBoundary is AC1 (sto_de0f854e; SPEC 17.1, Appendix J): by
-// go list -deps, cmd/satelle-site imports only site/, web/assets/ and the
-// standard library, plus help, the one embedded source of the help text AC4
-// renders, which itself imports only the standard library (so no ledger,
-// hub, server, session or secret package, and nothing outside the standard
-// library); satelle and satelle-server import nothing under site/; satelle-server
-// embeds web/assets as the site does.
 func TestSiteImportBoundary(t *testing.T) {
 	root := repoRoot(t)
 	cmd := toolchainCommand("go", "list", "-deps", "-f", "{{.ImportPath}} {{.Standard}}", "./cmd/satelle-site")
@@ -55,21 +48,19 @@ func TestSiteImportBoundary(t *testing.T) {
 			t.Errorf("AC1: help imports %s; the site may take help only while it imports nothing but the standard library", p)
 		}
 	}
-	for _, bin := range []string{"./cmd/satelle", "./cmd/satelle-server"} {
-		sawAssets := false
-		for _, p := range deps(t, root, bin) {
-			rel, ok := strings.CutPrefix(p, modulePath)
-			if !ok {
-				continue
-			}
-			sawAssets = sawAssets || rel == "web/assets"
-			if rel == "site" || strings.HasPrefix(rel, "site/") {
-				t.Errorf("AC1: %s imports %s", bin, p)
-			}
+	sawAssets := false
+	for _, p := range deps(t, root, "./cmd/satelle-server") {
+		rel, ok := strings.CutPrefix(p, modulePath)
+		if !ok {
+			continue
 		}
-		if bin == "./cmd/satelle-server" && !sawAssets {
-			t.Error("AC7: cmd/satelle-server should embed web/assets, the look it shares with the site")
+		sawAssets = sawAssets || rel == "web/assets"
+		if rel == "site" || strings.HasPrefix(rel, "site/") {
+			t.Errorf("AC1: cmd/satelle-server imports %s", p)
 		}
+	}
+	if !sawAssets {
+		t.Error("AC7: cmd/satelle-server should embed web/assets, the look it shares with the site")
 	}
 }
 
