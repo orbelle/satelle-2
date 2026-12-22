@@ -75,3 +75,25 @@ func TestNoSecretReachesAStoryADiffOrTheDoctor(t *testing.T) {
 		}
 	}
 }
+
+func TestASecretIsHiddenBeforeTheOutputOfACommandIsCut(t *testing.T) {
+	w := newTrial(t)
+	w.edit("scripts/pr", "point pr-before", "printf '%s' \"$TRIAL_PRINTED\"; exit 1")
+	git(t, w.Root, "commit", "--quiet", "-am", "Print and fail")
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a", Repository: "child"}, ann))
+	source, err := w.source()
+	must(t, err)
+	t.Setenv("TRIAL_TOKEN", "tok_0123456789abcdef")
+	t.Setenv("TRIAL_SECRET", "aaaa\nbbbb\ncccc")
+	for name, x := range map[string]struct{ printed, want string }{
+		"in a long line":     {strings.Repeat("x", 10) + "tok_0123456789abcdef" + strings.Repeat("y", 3990), "[hidden]" + strings.Repeat("y", 3990)},
+		"over several lines": {"aaaa\nbbbb\ncccc" + strings.Repeat("\nz", 38), "[hidden]" + strings.Repeat("\nz", 38)},
+	} {
+		t.Setenv("TRIAL_PRINTED", x.printed)
+		r := w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Kind: engine.KindCommand, Command: "pr", Source: source, Revision: w.revision("sto_1")})
+		if r.Verdict != engine.Failed || !strings.HasSuffix(r.Reason, x.want) {
+			t.Errorf("%s: %s with the reason %q", name, r.Verdict, r.Reason)
+		}
+	}
+}

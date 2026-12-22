@@ -172,7 +172,7 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 		return engine.Report{}, err
 	}
 	defer ended(file)
-	c := engine.Commands{Env: s.env, Through: through, Work: f.workDir,
+	c := engine.Commands{Env: s.env, Through: through, Work: f.workDir, Hide: veil,
 		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}
 	a.Command = filepath.Base(a.Command)
 	return c.Run(ctx, a), nil

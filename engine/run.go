@@ -33,6 +33,7 @@ type Commands struct {
 	Work    func(item string) string
 	Env     []string
 	Through []string
+	Hide    func(string) string
 }
 
 func (c Commands) Run(ctx context.Context, a Action) Report {
@@ -65,7 +66,11 @@ func (c Commands) Run(ctx context.Context, a Action) Report {
 		return Report{Verdict: Cannot, Reason: err.Error()}
 	}
 	output, _ := os.ReadFile(out.Name())
-	lines := strings.Split(strings.TrimSpace(strings.ToValidUTF8(string(output), "?")), "\n")
+	text := string(output)
+	if c.Hide != nil {
+		text = c.Hide(text)
+	}
+	lines := strings.Split(strings.TrimSpace(strings.ToValidUTF8(text, "?")), "\n")
 	last := strings.TrimSpace(lines[len(lines)-1])
 	r := Report{Verdict: Failed, Reason: tail(lines)}
 	switch cmd.ProcessState.ExitCode() {
