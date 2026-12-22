@@ -71,6 +71,8 @@ type Action struct {
 	seq         uint64
 }
 
+func (a Action) Event() uint64 { return a.seq }
+
 func (a Action) begins() bool {
 	return slices.Contains([]Kind{KindCommand, KindAgent, KindCold, KindPerson, KindAsk}, a.Kind)
 }
@@ -363,6 +365,7 @@ func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 		a = v.base(KindExpire, fmt.Sprintf("the limit of %s ran out", g.Limit))
 	} else if open.Asked {
 		a = v.base(KindCheck, "gate "+name+" has been asked and not answered")
+		a.seq = open.seq
 		a.Command = g.Answer
 		a.Every = g.Every
 		a.Secrets = g.Secrets

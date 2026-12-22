@@ -37,14 +37,18 @@ with `satelle login URL` and run `satelle join` in the factory: from then on
 `serve` sends each event of the ledger there.
 
 A second machine joins the same factory from its own checkout, with
-`satelle login URL` and `satelle join`. For now it can only stand by: the hub
-names one machine prime, `serve` works there, and on the others it keeps the
-ledger up to date and takes over when the prime stops. Commands that change the
-factory work on the prime. `satelle login --device URL` signs a machine in only
+`satelle login URL` and `satelle join`. The hub names one machine prime. It
+hands the steps and gates out, and `serve` does some of them on each machine: a
+machine gets only what its agents, secrets and repositories allow. When the
+prime stops, another takes over. Commands that change the factory work on the
+prime. `satelle login --device URL` signs a machine in only
 for work: it is prime only when no machine of a person can be. `satelle
 hand-back` gives the role up until `satelle join` is run again. `satelle status`
-shows each machine. Commits are not sent: a story whose commits are only on the
-machine that stopped waits until they are fetched.
+shows what each machine does and why an item waits. Commits go from machine to
+machine through the git remote of the repository (the remote of its branch, else
+`origin`), on branches `satelle/ITEM.COMMIT` that go when the item has ended. A
+repository without a remote, and an item without a repository, are worked on by
+the prime only.
 
 To set up a machine with nobody there, make a key once on a machine that is
 signed in: `satelle key new NAME --to COMMAND`. You confirm it in the browser,

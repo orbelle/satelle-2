@@ -132,7 +132,7 @@ func (c call) status(f *host.Factory) error {
 			who = j.Fault
 		}
 		c.say("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent)
-		c.hosts(j.Hosts)
+		c.hosts(j.Hosts, s.Runs)
 	}
 	for _, part := range []struct {
 		title string
@@ -148,7 +148,11 @@ func (c call) status(f *host.Factory) error {
 			if l.Since != nil {
 				since = "for " + time.Since(*l.Since).Round(time.Second).String()
 			}
-			rows = append(rows, []string{l.Item + l.Queue, l.Step, l.What, since, l.Do})
+			on := ""
+			if l.Host != "" {
+				on = "on " + l.Host
+			}
+			rows = append(rows, []string{l.Item + l.Queue, l.Step, l.What, since, l.Do + on})
 		}
 		c.table(rows)
 	}
@@ -163,7 +167,7 @@ func (c call) status(f *host.Factory) error {
 	return nil
 }
 
-func (c call) hosts(hosts []cloud.Host) {
+func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 	if len(hosts) == 0 {
 		return
 	}
@@ -181,11 +185,21 @@ func (c call) hosts(hosts []cloud.Host) {
 		if h.This {
 			this = "this host"
 		}
-		rows = append(rows, []string{h.Name(), role, "signed in as a " + h.Signed, "seen " + h.Seen.Local().Format("2006-01-02 15:04:05"), this})
+		does := []string{}
+		for _, l := range runs {
+			if l.Host == h.Name() {
+				does = append(does, l.Item+" "+l.Step)
+			}
+		}
+		work := "does nothing now"
+		if len(does) != 0 {
+			work = "does " + strings.Join(does, ", ")
+		}
+		rows = append(rows, []string{h.Name(), role, "signed in as a " + h.Signed, "seen " + h.Seen.Local().Format("2006-01-02 15:04:05"), work, this})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {
-		c.say("only the prime works: a second machine can only stand by, and take over when the prime stops")
+		c.say("the prime hands the work out, and every host that serves does some of it")
 	}
 }
 

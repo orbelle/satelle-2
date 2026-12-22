@@ -30,6 +30,39 @@ type role struct {
 	others bool
 	term   uint64
 	until  time.Time
+	hosts  []cloud.Host
+}
+
+func (r *role) know(hosts []cloud.Host) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.hosts = hosts
+}
+
+func (r *role) known() []cloud.Host {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.hosts
+}
+
+func (r *role) many() bool { return len(r.known()) > 1 }
+
+func (r *role) this() int64 {
+	for _, h := range r.known() {
+		if h.This {
+			return h.ID
+		}
+	}
+	return 0
+}
+
+func (r *role) name(id int64) string {
+	for _, h := range r.known() {
+		if h.ID == id {
+			return h.Name()
+		}
+	}
+	return cloud.Host{ID: id}.Worker()
 }
 
 func (r *role) set(stands, others bool, term uint64, until time.Time) {
@@ -51,6 +84,7 @@ func before(until time.Time) bool {
 
 type shift struct {
 	f    *Factory
+	ctx  context.Context
 	loop engine.Loop
 	tell func(string)
 	next time.Time
@@ -59,8 +93,9 @@ type shift struct {
 }
 
 func (s *shift) run(ctx context.Context) error {
+	s.ctx = ctx
 	for {
-		if !time.Now().Before(s.next) {
+		if s.f.share.hurry.Swap(false) || !time.Now().Before(s.next) {
 			s.turn(ctx)
 		}
 		select {
@@ -83,6 +118,13 @@ func (s *shift) run(ctx context.Context) error {
 func (s *shift) begin(ctx context.Context) {
 	if s.done != nil {
 		return
+	}
+	if me := s.f.me(); s.loop.Worker != me {
+		if err := s.f.lapse(); err != nil {
+			s.tell(err.Error())
+			return
+		}
+		s.loop.Worker = me
 	}
 	ctx, s.stop = context.WithCancel(ctx)
 	done := make(chan error, 1)
@@ -119,7 +161,16 @@ func (s *shift) take(ctx context.Context) error {
 	if s.done == nil {
 		lacks = f.reach(ctx)
 	}
-	at, n, err := f.beat(ctx, j, lacks != nil)
+	b := cloud.Beat{Leaves: lacks != nil, Offer: f.offer()}
+	if s.done != nil {
+		if b.Term, _ = f.role.may(); b.Term != 0 {
+			if err := f.endLeases(); err != nil {
+				return err
+			}
+		}
+	}
+	f.share.beat(&b)
+	at, n, err := f.beat(ctx, j, b)
 	if err != nil {
 		if !j.others() {
 			term, _ := f.role.may()
@@ -130,6 +181,13 @@ func (s *shift) take(ctx context.Context) error {
 	}
 	left := time.Duration(n.Milliseconds) * time.Millisecond
 	s.next = asked.Add(min(left/4, again))
+	f.role.know(n.Hosts)
+	if f.share.busy() {
+		s.next = asked.Add(brisk)
+	}
+	if n.Prime && !n.Yield && b.Term == n.Term {
+		f.share.told(b, n.Leases, f.role.name)
+	}
 	until := asked.Add(left)
 	others := len(n.Hosts) > 1
 	term, _ := f.role.may()
@@ -154,7 +212,7 @@ func (s *shift) take(ctx context.Context) error {
 			return err
 		}
 		f.role.set(true, true, n.Term, time.Time{})
-		_, _, err := f.beat(ctx, j, true)
+		_, _, err := f.beat(ctx, j, f.leaving())
 		return err
 	case n.Prime:
 		err := f.follow(ctx, at, j, n.Head, true, s.halt)
@@ -167,12 +225,13 @@ func (s *shift) take(ctx context.Context) error {
 		if err != nil {
 			s.halt()
 			f.role.set(true, others, n.Term, time.Time{})
-			_, _, left := f.beat(ctx, j, true)
+			_, _, left := f.beat(ctx, j, f.leaving())
 			return errors.Join(err, left)
 		}
 		f.role.set(false, others, n.Term, until)
 		s.tell(fmt.Sprintf("this host is prime under number %d", n.Term))
 		s.begin(ctx)
+		f.take(s.ctx, n.Leases)
 		return f.record(n.Hosts)
 	}
 	s.halt()
@@ -180,22 +239,29 @@ func (s *shift) take(ctx context.Context) error {
 	if i := slices.IndexFunc(n.Hosts, func(h cloud.Host) bool { return h.Prime }); i >= 0 {
 		who = fmt.Sprintf("%s is prime under number %d", n.Hosts[i].Name(), n.Term)
 	}
-	s.tell(who + ", and this host stands by")
-	return errors.Join(lacks, f.follow(ctx, at, j, n.Head, false, s.halt))
+	s.tell(who + ", and this host stands by for work")
+	err = f.follow(ctx, at, j, n.Head, false, s.halt)
+	f.take(s.ctx, n.Leases)
+	return errors.Join(lacks, err)
 }
 
-func (f *Factory) beat(ctx context.Context, j *joined, leaves bool) (client.SignIn, cloud.Naming, error) {
+func (f *Factory) leaving() cloud.Beat {
+	b := cloud.Beat{Leaves: true, Offer: f.offer()}
+	f.share.beat(&b)
+	return b
+}
+
+func (f *Factory) beat(ctx context.Context, j *joined, b cloud.Beat) (client.SignIn, cloud.Naming, error) {
 	ctx, cancel := context.WithTimeout(ctx, answering)
 	defer cancel()
 	s, err := client.SignedIn(j.Server)
 	if err != nil {
 		return s, cloud.Naming{}, err
 	}
-	aside, err := f.asides()
-	if err != nil {
+	if b.Aside, err = f.asides(); err != nil {
 		return s, cloud.Naming{}, err
 	}
-	n, err := s.Beat(ctx, j.Name, cloud.Beat{Leaves: leaves, Aside: aside})
+	n, err := s.Beat(ctx, j.Name, b)
 	return s, n, err
 }
 
@@ -210,7 +276,7 @@ func (f *Factory) leave(tell func(string)) {
 		err = f.send(ctx)
 	}
 	if err == nil {
-		_, _, err = f.beat(ctx, j, true)
+		_, _, err = f.beat(ctx, j, f.leaving())
 	}
 	if err != nil {
 		tell("the hub is not told that this host leaves: " + err.Error())

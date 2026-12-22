@@ -24,6 +24,7 @@ package	name	class	reference
 ./cloud/oidctest	TestEditDiscoveryAndTamperKid	unclassified	
 ./cloud/oidctest	TestTamperChangesAlgorithmAndClaims	unclassified	
 ./cloud/oidctest	TestTokenExchange	unclassified	
+./cloud/pages	TestAC7TheOverviewShowsWhatEachHostDoes	unclassified	
 ./cloud/pages	TestAFactoryIsForgottenWhenNobodyReadsItAC13	unclassified	
 ./cloud/pages	TestAHiddenFactoryAnswersAsOneThatDoesNotExistAC7	unclassified	
 ./cloud/pages	TestALongListIsCutAndKeepsItsFilterAC2	unclassified	
@@ -42,6 +43,7 @@ package	name	class	reference
 ./cloud/service	TestAC3HealthLogsOnceThatTheDatabaseIsNotReadyAndOnceThatItIs	unclassified	
 ./cloud/service	TestAC9HealthSaysItsOwnNameAndWhetherTheDatabaseAnswers	unclassified	
 ./cloud/service	TestAC9TheReportCountsRequestsTimesErrorsAndTheDatabase	unclassified	
+./cloud/store	TestAC1AC3ALeaseIsGivenByThePrimeRenewedByItsHostAndEndsWithoutIt	unclassified	
 ./cloud/store	TestAC1AC6TheServerMakesTheSameOfAnEmptyDatabaseAndOfThoseOfV234AndV235	unclassified	
 ./cloud/store	TestAC1AKeyThatNobodyConfirmsIsGoneAfterAWhile	unclassified	
 ./cloud/store	TestAC1NoVersionOfTheSchemaTakesAwayWhatTheReleaseBeforeItUses	unclassified	
@@ -66,6 +68,7 @@ package	name	class	reference
 ./cloud/store	TestAC7AnAccountReadsItsOwnFactoriesAndNoOthers	unclassified	
 ./cloud/store	TestAC7EachCheckThatFailsIsNamedWithWhatRepairsIt	unclassified	
 ./cloud/store	TestAC7MigrateTakesADatabaseOfTheReleaseBefore	unclassified	
+./cloud/store	TestAC9TheHubNamesNothingOfAWorkflow	unclassified	
 ./cloud/web	TestAC1AKeyCountsOnlyAfterItsPersonHasConfirmedWhatThePageShows	unclassified	
 ./cloud/web	TestAC3AFormFromAnotherSiteIsRefusedAndSignOutEndsTheSession	unclassified	
 ./cloud/web	TestAC3ASignInIsBoundToTheBrowserThatStartedIt	unclassified	
@@ -195,6 +198,7 @@ package	name	class	reference
 ./engine	TestAC1TheFirstRuleThatFitsTheRepositoryIsTaken	unclassified	
 ./engine	TestAC2AStepARouteAndAGateGoByTheRepository	unclassified	
 ./engine	TestAC2ATaskIsForTheRepositoryOfWhatItCarries	unclassified	
+./engine	TestAC3AC6AnAttemptGoesOnElsewhereAndOnlyTheOneThatIsLostIsGivenOutAgain	unclassified	
 ./engine	TestAC4EveryIsOnlyForAGateThatAsks	unclassified	
 ./engine	TestAC4TheAnswerIsNotLookedForAgainBeforeItsTime	unclassified	
 ./engine	TestAC4WithoutEveryTheAnswerIsLookedForEachTime	unclassified	
@@ -975,15 +979,20 @@ package	name	class	reference
 ./help	TestTopicExamplesValidate	unclassified	
 ./help	TestUnbuiltStationDiagnosticAgreesWithHelp	unclassified	
 ./host	TestABatchIsBoundedInNumberAndSizeAndNeverEmpty	unclassified	
+./host	TestAC1AC2AC5AStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTheGitRemote	unclassified	
 ./host	TestAC1ASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched	unclassified	
 ./host	TestAC1AStoryGivenAnotherRepositoryIsWorkedOnThere	unclassified	
 ./host	TestAC1WhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime	unclassified	
 ./host	TestAC2AHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleBack	unclassified	
+./host	TestAC3AStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused	unclassified	
+./host	TestAC4AC6TheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOthers	unclassified	
 ./host	TestAC4AHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt	unclassified	
+./host	TestAC4AWorktreeThatIsBehindFollowsTheLedgerAndWorkDoneHereCounts	unclassified	
 ./host	TestAC4TheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves	unclassified	
 ./host	TestAC5AC7AHostThatJoinedUnderTheReleaseBeforeAndIsTheOnlyOneGoesOnWithAndWithoutTheHub	unclassified	
 ./host	TestAC5APrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord	unclassified	
 ./host	TestAC5TheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused	unclassified	
+./host	TestAC5WhatAHostHasIsLookedAtAgainWhenItWasFoundWantingAndForgottenWhenItFails	unclassified	
 ./host	TestAC7TheExampleOfAnApprovalWorksAsThePageSays	unclassified	
 ./host	TestAC7ThePageNamesEveryKeyAndEveryVariable	unclassified	
 ./host	TestACallerIsKnownByItsMarkEvenOutsideTheProcessTree	unclassified	
@@ -1260,6 +1269,7 @@ package	name	class	reference
 ./integration	TestSatelleSiteImageContract	unclassified	
 ./integration	TestSiteImportBoundary	unclassified	
 ./integration	TestSuiteTimingIsRecorded	unclassified	
+./integration	TestThreeHostsShareSixStoriesAndOneIsKilledInTheMiddleOfAStepAC8	unclassified	
 ./integration	TestVersionFileContract	unclassified	
 ./internal/browsertest	TestABrowserWithoutFetchMetadataSendsOnlyOriginAC1	unclassified	
 ./internal/browsertest	TestCookieAndSetCookieAC1	unclassified	

@@ -214,6 +214,12 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 	if err != nil {
 		return engine.Revision{}, err
 	}
+	if err := p.holds(ctx, it.Revision.ID); err != nil && p.hasCommits() {
+		return engine.Revision{}, err
+	}
+	if err := f.align(ctx, p, it.Revision, nil); err != nil {
+		return engine.Revision{}, err
+	}
 	if !p.hasCommits() {
 		files, err := p.files(ctx)
 		if err != nil {
@@ -233,22 +239,17 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 	}
 	ids := strings.Fields(out)
 	head, tip, base := ids[0], ids[1], ids[2]
-	if head != it.Revision.ID {
-		if err := p.holds(ctx, it.Revision.ID); err != nil {
-			return engine.Revision{}, err
-		}
-	}
 	if last, ok := f.seen.Load(id); ok && last.(look).head == head && last.(look).tip == tip {
 		return last.(look).revision, nil
 	}
 	shared, err := p.line(ctx, "merge-base", head, tip)
-	if err == nil && shared != head && shared != base {
+	if err == nil && shared != head && shared != base && !(f.role.many() && p.within(ctx, shared, base)) {
 		if _, err := p.git(ctx, "update-ref", p.base(), shared); err != nil {
 			return engine.Revision{}, err
 		}
 		base = shared
 	}
-	r := engine.Revision{ID: head}
+	r := engine.Revision{ID: head, Base: base}
 	if r.Change, err = p.change(ctx, base, head); err != nil {
 		return r, err
 	}
@@ -259,6 +260,11 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 	r.Paths = names(list)
 	f.seen.Store(id, look{head, tip, r})
 	return r, nil
+}
+
+func (p place) within(ctx context.Context, older, newer string) bool {
+	_, err := p.git(ctx, "merge-base", "--is-ancestor", older, newer)
+	return err == nil
 }
 
 func (p place) files(ctx context.Context) (string, error) {
@@ -329,7 +335,7 @@ func (p place) keep(ctx context.Context, start string, writes []string, message 
 		return nil, err
 	}
 	for _, name := range names(list) {
-		if !within(writes, name) {
+		if !covers(writes, name) {
 			outside = append(outside, name)
 		}
 	}
@@ -357,7 +363,7 @@ func (p place) keep(ctx context.Context, start string, writes []string, message 
 
 var globs = strings.NewReplacer(`\*\*/`, `(.*/)?`, `\*\*`, `.*`, `\*`, `[^/]*`, `\?`, `[^/]`)
 
-func within(patterns []string, path string) bool {
+func covers(patterns []string, path string) bool {
 	return slices.ContainsFunc(patterns, func(pattern string) bool {
 		glob := globs.Replace(regexp.QuoteMeta(pattern))
 		return regexp.MustCompile("(?s)^" + glob + "(/.*)?$").MatchString(path)

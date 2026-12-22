@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -32,6 +33,7 @@ type Line struct {
 	Do     string     `json:",omitempty"`
 	Since  *time.Time `json:",omitempty"`
 	Worker string     `json:",omitempty"`
+	Host   string     `json:",omitempty"`
 }
 
 type Load struct {
@@ -60,6 +62,14 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	source, _ := f.source()
+	var why map[string]string
+	prime := true
+	if joined != nil {
+		f.role.know(joined.Hosts)
+		if f.role.many() {
+			why, prime = waits(joined.Hosts)
+		}
+	}
 	s := Status{Name: c.Name, Applied: source, Serving: serving, Items: c.Machine.Items,
 		Runs: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Joined: joined}
 	parked := map[string]bool{}
@@ -82,7 +92,31 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				continue
 			}
 		}
-		s.due(a, parked[a.Item], stays[a.Item], f.room(ctx, a))
+		var room string
+		switch {
+		case !prime:
+			room = "is due, and no host is prime now"
+		case f.role.many():
+			room = cmp.Or(why[a.Item], a.Reason)
+		default:
+			room = f.room(ctx, a)
+		}
+		s.due(a, parked[a.Item], stays[a.Item], room)
+	}
+	for _, lines := range [][]Line{s.Runs, s.Waits} {
+		for i, l := range lines {
+			if id, away := f.away(l.Worker); f.role.many() && l.Worker != "" {
+				if !away {
+					id = f.role.this()
+				}
+				lines[i].Host = f.role.name(id)
+			}
+		}
+	}
+	for i, l := range s.Waits {
+		if l.Since != nil && why[l.Item] != "" {
+			s.Waits[i].What += ", and nobody looks for it: " + why[l.Item]
+		}
 	}
 	return s, nil
 }
