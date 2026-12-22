@@ -39,6 +39,7 @@ type route struct {
 
 type use struct {
 	statements uint64
+	rows       uint64
 	seconds    float64
 	errors     uint64
 }
@@ -108,6 +109,7 @@ func (r *Report) at(name string) *route {
 
 func (u *use) add(more use) {
 	u.statements += more.statements
+	u.rows += more.rows
 	u.seconds += more.seconds
 	u.errors += more.errors
 }
@@ -118,7 +120,7 @@ func (r *Report) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQu
 
 func (r *Report) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, end pgx.TraceQueryEndData) {
 	began, _ := ctx.Value(statementKey{}).(time.Time)
-	one := use{statements: 1, seconds: time.Since(began).Seconds()}
+	one := use{statements: 1, rows: uint64(end.CommandTag.RowsAffected()), seconds: time.Since(began).Seconds()}
 	if end.Err != nil {
 		one.errors = 1
 	}
@@ -160,6 +162,7 @@ func (r *Report) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	}{
 		{"satelle_request_errors_total", func(at *route) float64 { return float64(at.errors) }},
 		{"satelle_database_statements_total", func(at *route) float64 { return float64(at.database.statements) }},
+		{"satelle_database_rows_total", func(at *route) float64 { return float64(at.database.rows) }},
 		{"satelle_database_seconds_total", func(at *route) float64 { return at.database.seconds }},
 		{"satelle_database_errors_total", func(at *route) float64 { return float64(at.database.errors) }},
 	} {

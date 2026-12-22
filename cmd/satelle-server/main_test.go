@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 )
@@ -55,6 +57,15 @@ func TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing(t *testing.T)
 		t.Errorf("AC2: with the login of the hub: %v", err)
 	}
 	cloudtest.Exec(t, d.Hub, "SELECT * FROM cloud.version")
+	if !strings.Contains(usage, "SATELLE_SERVER_KEPT_MB ") || !strings.Contains(usage, fmt.Sprintf(" %d when it is not set", pages.Kept>>20)) {
+		t.Error("AC6: the usage does not name SATELLE_SERVER_KEPT_MB and its default")
+	}
+	for _, value := range []string{"0", "-1", "much", "64", ""} {
+		t.Setenv("SATELLE_SERVER_KEPT_MB", value)
+		if err := opened(t); (value == "64" || value == "") != (err == nil) || err != nil && !strings.HasPrefix(err.Error(), "SATELLE_SERVER_KEPT_MB is not a number of MB") {
+			t.Errorf("AC6: %q MB: %v", value, err)
+		}
+	}
 	for name, value := range settings {
 		os.Setenv(name, "")
 		if err := opened(t); err == nil || err.Error() != name+" is not set" {

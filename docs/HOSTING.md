@@ -34,7 +34,12 @@ do not apply to these two.
 - Each keeps no data on its machine, can run as several copies, and deploys
   alone. A copy of `satelle-server` holds in memory what it folded of a factory,
   reads only what is new for each page, and forgets a factory that nobody has
-  read for 30 minutes. Both take `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`.
+  read for 30 minutes. `SATELLE_SERVER_KEPT_MB` limits the memory for this: 384
+  when it is not set, which fits a machine with 1 GB. Above the limit the
+  factory used longest ago is forgotten first, and one that is larger than the
+  limit is read whole for each page. `satelle_request_seconds` and
+  `satelle_database_rows_total` of the metrics give the time and the rows of
+  each page, by its route. Both take `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`.
   Each program run with no arguments lists its settings.
 - `GET /healthz` of each says its name, version, commit, machine, whether its
   database answers, and the version of the schema of that database (0 when it
