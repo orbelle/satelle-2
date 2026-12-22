@@ -58,6 +58,32 @@ func TestCheckJudgesTheFolderAsItIsAndChangesNothing(t *testing.T) {
 	}
 }
 
+func TestAC1CheckFailsForAnOpenItemAndSaysWhenItCannotLook(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("A story", "a text")
+	for _, name := range []string{"agents.toml", "workflows/delivery.toml", "workflows/substrate.toml"} {
+		data, err := os.ReadFile(w.path(name))
+		w.must(err)
+		w.write(w.path(name), strings.NewReplacer(`agent = "coder"`, `agent = "builder"`, "[agents.coder]", "[agents.builder]").Replace(string(data)))
+	}
+	want := "satelle: " + id + " has not ended and still uses agent coder, which agents.toml no longer holds"
+	before := w.ok("log")
+	if out, err := w.run("check"); err == nil || out != want {
+		t.Errorf("AC1: check says %q, %v", out, err)
+	}
+	if after := w.ok("log"); after != before {
+		t.Errorf("AC1: check changed the ledger to\n%s", after)
+	}
+	alone := filepath.Join(w.stage, "alone")
+	w.must(os.Mkdir(alone, 0o755))
+	w.must(exec.Command("cp", "-R", w.path(""), alone).Run())
+	w.must(os.RemoveAll(filepath.Join(alone, ".satelle", "runtime")))
+	if out := w.ok("check", alone); out != "note: no ledger is here, so it was not checked whether an open item still uses what this change takes away\n"+alone+" can be applied" {
+		t.Errorf("AC1: without a ledger check says %q", out)
+	}
+}
+
 func TestTheProgramCarriesNoWorkflowSkillOrExample(t *testing.T) {
 	t.Parallel()
 	binary, err := os.ReadFile(program)

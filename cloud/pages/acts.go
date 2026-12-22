@@ -193,9 +193,9 @@ func posted(r *http.Request) (cloud.Act, error) {
 	return a, nil
 }
 
-func (h *handler) change(do func(ctx context.Context, factory string, r *http.Request) error) http.HandlerFunc {
+func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Request) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		f, err := h.find(r)
+		f, err := h.find(r.Context(), r.PathValue("factory"))
 		if err == nil {
 			err = do(r.Context(), f.ID, r)
 		}
@@ -207,7 +207,7 @@ func (h *handler) change(do func(ctx context.Context, factory string, r *http.Re
 	}
 }
 
-func (h *handler) send(ctx context.Context, factory string, r *http.Request) error {
+func (h *Pages) send(ctx context.Context, factory string, r *http.Request) error {
 	a, err := posted(r)
 	if err != nil {
 		return err
@@ -215,6 +215,6 @@ func (h *handler) send(ctx context.Context, factory string, r *http.Request) err
 	return h.source.Send(ctx, factory, a)
 }
 
-func (h *handler) takeBack(ctx context.Context, factory string, r *http.Request) error {
+func (h *Pages) takeBack(ctx context.Context, factory string, r *http.Request) error {
 	return h.source.TakeBack(ctx, factory, r.PathValue("act"))
 }

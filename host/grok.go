@@ -49,7 +49,7 @@ var grok = adapter{
 		if m.Type != "result" {
 			return
 		}
-		if m.IsError && grokRefusal.MatchString(a.fault) {
+		if m.IsError && len(a.refused) == 0 && grokRefusal.MatchString(a.fault) {
 			a.refuse(a.fault)
 		}
 		if !m.IsError {

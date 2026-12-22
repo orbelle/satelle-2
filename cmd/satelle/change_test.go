@@ -51,6 +51,47 @@ func TestTheWorkflowChangesWhileOneStoryIsStoppedAndAnotherRuns(t *testing.T) {
 	w.stop()
 }
 
+func TestAC5AnAgentIsTakenOutOnlyWhenNoOtherStoryNeedsIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "scripts/validate", "test -s", "\"$SATELLE\" check || exit 1\ntest -s")
+	other := w.story("Part one", part("one", "2", "2"), `repository = "child"`, `tags = ["risk:high"]`)
+	w.serve()
+	w.until("the owner is asked", func() bool { return len(w.status().Person) == 1 })
+	main := w.git(w.factory, "rev-parse", "main")
+
+	var orders []string
+	for _, name := range []string{"agents.toml", "workflows/article.toml", "workflows/delivery.toml", "workflows/factory.toml", "workflows/substrate.toml"} {
+		data, err := os.ReadFile(w.path(name))
+		w.must(err)
+		file := strings.ReplaceAll(name, "/", "-")
+		w.write(w.stage+"/"+file, strings.NewReplacer(`agent = "coder"`, `agent = "builder"`, `"reviewer"`, `"judge"`,
+			"[agents.coder]", "[agents.builder]", "[agents.reviewer]", "[agents.judge]").Replace(string(data)))
+		orders = append(orders, "copy .satelle/"+name+" "+file)
+	}
+	change := w.story("Take two agents out", strings.Join(orders, "\n"), `repository = "factory"`, `category = "substrate"`)
+	refusal := other + " has not ended and still uses agent coder, which agents.toml no longer holds"
+	w.until("check refuses the change", func() bool { return strings.Contains(w.ok("log", change), refusal) })
+	if now := w.git(w.factory, "rev-parse", "main"); now != main {
+		t.Errorf("AC5: the change is merged at %s", now)
+	}
+	if n := len(w.entries("", "applied")); n != 1 {
+		t.Errorf("AC5: applied %d times", n)
+	}
+	if moves := w.moves(change); slices.Contains(moves, "apply") {
+		t.Errorf("AC5: the change went on: %v", moves)
+	}
+
+	w.ok("answer", other, "owner", "yes", "fine")
+	w.at("done", other, change)
+	if n := len(w.entries("", "applied")); n != 2 {
+		t.Errorf("AC5: applied %d times", n)
+	}
+	if out := w.git(w.factory, "show", "main:.satelle/agents.toml"); strings.Contains(out, "[agents.coder]") || strings.Contains(out, "[agents.reviewer]") {
+		t.Errorf("AC5: the agents are still there:\n%s", out)
+	}
+	w.stop()
+}
+
 func tail(list []string, n int) []string { return list[max(0, len(list)-n):] }
 
 func TestResumingAtAStepThatIsGoneNeedsTheStepToUse(t *testing.T) {
