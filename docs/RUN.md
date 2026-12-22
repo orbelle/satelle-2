@@ -85,7 +85,8 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
 1. `scripts/release/build.sh COMMIT` builds the program for Linux and macOS
    with `install.sh` and `SHA256SUMS`, an image archive for each of
    satelle-server, satelle-hub and satelle-site, and `release.json`: the
-   commit, the version and each image's kind, archive and sha256. It needs go,
+   commit, the version, the version of the schema that the images need, and each
+   image's kind, archive and sha256. It needs go,
    docker, git and jq.
 2. `scripts/release/publish.sh COMMIT` makes the GitHub release `vX.Y.Z` at the
    commit with `gh`. It is a draft until every file is there, so neither the
@@ -102,6 +103,8 @@ then the server, then the site it runs `scripts/release/deploy.sh` in the GitHub
 environment named after the app (`satelle-2-hub`, `satelle-2-server`,
 `satelle-2-site`), which holds that app's `FLY_API_TOKEN`. An app without a
 token or a machine is skipped, and `live.sh` then fails. A run that failed can be run again.
+When the database is behind the schema of the release, nothing is swapped: see
+[A release that changes the tables](HOSTING.md#the-two-services).
 
 `make dist-release` builds the program's files locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform).

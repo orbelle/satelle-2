@@ -29,6 +29,8 @@ type standInApp struct {
 	BuildArg string
 	Drifts   string
 	Stuck    bool
+	Schema   int
+	Silent   bool
 }
 
 type standInRun struct{ Status, Conclusion, Workflow, Commit string }
@@ -271,7 +273,11 @@ func (w *world) curl(_ string, args []string) error {
 				if m.State != "started" {
 					return fmt.Errorf("curl: (22) The requested URL returned error: 503")
 				}
-				return answer(map[string]string{"name": name, "version": "2.3.4", "commit": m.Commit, "machine": m.ID}, "")
+				health := map[string]any{"name": name, "version": "2.3.4", "commit": m.Commit, "machine": m.ID, "schema": app.Schema}
+				if app.Silent {
+					delete(health, "schema")
+				}
+				return answer(health, "")
 			}
 		}
 	}
@@ -314,12 +320,12 @@ func newStage(t *testing.T) *stage {
 		archive := "satelle-2-" + kind + "-" + s.world.Commit + ".oci.tar"
 		s.write(archive, "the image "+kind)
 		images = append(images, map[string]string{"kind": kind, "archive": archive, "sha256": strings.TrimPrefix(digest([]byte("the image "+kind)), "sha256:")})
-		s.world.Apps["satelle-2-"+kind] = &standInApp{Settings: kind, Machines: []*standInMachine{
+		s.world.Apps["satelle-2-"+kind] = &standInApp{Settings: kind, Schema: 1, Silent: kind == "site", Machines: []*standInMachine{
 			{ID: "m1" + kind, State: "started", Image: "registry.fly.io/satelle-2-" + kind + "@sha256:old", Commit: "old"},
 			{ID: "m2" + kind, State: "stopped", Image: "registry.fly.io/satelle-2-" + kind + "@sha256:old", Commit: "old"},
 		}}
 	}
-	record, err := json.Marshal(map[string]any{"commit": s.world.Commit, "version": s.tag, "images": images})
+	record, err := json.Marshal(map[string]any{"commit": s.world.Commit, "version": s.tag, "schema": 1, "images": images})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,6 +338,15 @@ func (s *stage) write(name, content string) {
 	if err := os.WriteFile(filepath.Join(s.build, name), []byte(content), 0o600); err != nil {
 		s.t.Fatal(err)
 	}
+}
+
+func (s *stage) record() string {
+	s.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(s.build, "release.json"))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return string(raw)
 }
 
 func (s *stage) run(script string, args ...string) (string, error) {

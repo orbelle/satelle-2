@@ -26,7 +26,7 @@ func OpenHub(ctx context.Context, address string, tracer pgx.QueryTracer) (*Hub,
 
 func (h *Hub) Close() { h.pool.Close() }
 
-func (h *Hub) Known(ctx context.Context) error { return known(ctx, h.pool) }
+func (h *Hub) Known(ctx context.Context) (int, error) { return known(ctx, h.pool) }
 
 func (h *Hub) Account(ctx context.Context, token string) (account int64, err error) {
 	err = h.pool.QueryRow(ctx, "SELECT account FROM cloud.credentials WHERE hash = $1", hash(token)).Scan(&account)

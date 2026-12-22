@@ -49,14 +49,14 @@ type running struct {
 	stop             func() error
 }
 
-func start(t *testing.T, known error, work http.Handler, open *Service, args ...string) running {
+func start(t *testing.T, known func() (int, error), work http.Handler, open *Service, args ...string) running {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	log := &lines{}
 	p := Program{Name: "satelle-trial", Version: "1.2.3", Commit: "abc", Usage: "usage", Address: "127.0.0.1:0",
 		Open: func(_ context.Context, s *Service) (Work, error) {
 			*open = *s
-			return Work{Handler: work, Known: func(context.Context) error { return known }, Close: func() {}}, nil
+			return Work{Handler: work, Known: func(context.Context) (int, error) { return known() }, Close: func() {}}, nil
 		}}
 	done := make(chan error, 1)
 	go func() {
@@ -67,6 +67,8 @@ func start(t *testing.T, known error, work http.Handler, open *Service, args ...
 	r.metrics = "http://" + log.find(t, `metrics listening on (\S+)\n`)
 	return r
 }
+
+func level() (int, error) { return 1, nil }
 
 func get(t *testing.T, address string, header ...string) (int, string) {
 	t.Helper()
@@ -88,21 +90,28 @@ func get(t *testing.T, address string, header ...string) (int, string) {
 
 func TestAC9HealthSaysItsOwnNameAndWhetherTheDatabaseAnswers(t *testing.T) {
 	t.Setenv(machineSetting, "machine-7")
+	var at int
+	var refused error
+	r := start(t, func() (int, error) { return at, refused }, http.NotFoundHandler(), &Service{}, "--behind-proxy")
 	for _, c := range []struct {
-		known  error
-		status int
-		want   string
+		at      int
+		refused error
+		status  int
+		want    string
 	}{
-		{nil, http.StatusOK, `{"name":"satelle-trial","version":"1.2.3","commit":"abc","machine":"machine-7","database":true}`},
-		{errors.New("no"), http.StatusServiceUnavailable, `{"name":"satelle-trial","version":"1.2.3","commit":"abc","machine":"machine-7","database":false}`},
+		{1, nil, http.StatusOK, `"database":true,"schema":1}`},
+		{2, nil, http.StatusOK, `"database":true,"schema":2}`},
+		{3, errors.New("no"), http.StatusServiceUnavailable, `"database":false,"schema":3}`},
+		{0, errors.New("no"), http.StatusServiceUnavailable, `"database":false,"schema":0}`},
 	} {
-		r := start(t, c.known, http.NotFoundHandler(), &Service{}, "--behind-proxy")
-		if status, body := get(t, r.address+cloud.HealthPath); status != c.status || strings.TrimSpace(body) != c.want {
-			t.Errorf("AC9: %d %s", status, body)
+		at, refused = c.at, c.refused
+		want := `{"name":"satelle-trial","version":"1.2.3","commit":"abc","machine":"machine-7",` + c.want
+		if status, body := get(t, r.address+cloud.HealthPath); status != c.status || strings.TrimSpace(body) != want {
+			t.Errorf("AC9: AC4 of the schema: %d %s", status, body)
 		}
-		if err := r.stop(); err != nil {
-			t.Error(err)
-		}
+	}
+	if err := r.stop(); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -120,7 +129,7 @@ func TestAC9TheReportCountsRequestsTimesErrorsAndTheDatabase(t *testing.T) {
 	mux.HandleFunc("GET /broken", func(w http.ResponseWriter, r *http.Request) {
 		s.Machine(func(http.ResponseWriter, *http.Request) error { return errors.New("the reason") }).ServeHTTP(w, r)
 	})
-	r := start(t, nil, mux, &s)
+	r := start(t, level, mux, &s)
 	get(t, r.address+"/things/secret-1")
 	get(t, r.address+"/things/secret-2")
 	if status, body := get(t, r.address+"/broken"); status != http.StatusInternalServerError || strings.Contains(body, "the reason") {
@@ -155,7 +164,7 @@ func TestAC9TheReportCountsRequestsTimesErrorsAndTheDatabase(t *testing.T) {
 
 func TestAC1BehindAProxyOnlyWhatCameOverTLSIsServed(t *testing.T) {
 	t.Parallel()
-	r := start(t, nil, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), &Service{}, "--behind-proxy")
+	r := start(t, level, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), &Service{}, "--behind-proxy")
 	for want, header := range map[int][]string{http.StatusOK: {"X-Forwarded-Proto", "https"}, http.StatusForbidden: {"X-Forwarded-Proto", "http"}} {
 		if status, _ := get(t, r.address+"/", header...); status != want {
 			t.Errorf("AC1: %v gives %d", header, status)
@@ -172,7 +181,7 @@ func TestAC1BehindAProxyOnlyWhatCameOverTLSIsServed(t *testing.T) {
 func TestAC1AStoppingServiceFinishesTheRequestsInFlight(t *testing.T) {
 	t.Parallel()
 	entered, leave := make(chan struct{}), make(chan struct{})
-	r := start(t, nil, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	r := start(t, level, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		close(entered)
 		<-leave
 		io.WriteString(w, "finished")

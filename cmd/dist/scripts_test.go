@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -203,6 +204,73 @@ func TestAC5DeployFailsOnAWrongArchiveAWrongCommitAndANetworkThatStaysDown(t *te
 				t.Errorf("AC5: the image was swapped by %q", swaps)
 			}
 		})
+	}
+}
+
+func TestAC5AC6AC7DeploySwapsOnlyWhenTheDatabaseIsAtTheSchemaOfTheRelease(t *testing.T) {
+	for name, c := range map[string]struct {
+		kind      string
+		at, needs int
+		silent    bool
+		behind    string
+	}{
+		"behind":                               {"server", 2, 3, false, "2"},
+		"level":                                {"server", 3, 3, false, ""},
+		"ahead":                                {"hub", 4, 3, false, ""},
+		"no version, and the release needs 2":  {"hub", 0, 2, true, "1"},
+		"no version, and the release needs 1":  {"hub", 0, 1, true, ""},
+		"more than one digit":                  {"hub", 9, 10, false, "9"},
+		"the site has no database to be asked": {"site", 0, 3, true, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStage(t)
+			s.write("release.json", strings.Replace(s.record(), `"schema":1`, fmt.Sprintf(`"schema":%d`, c.needs), 1))
+			s.published()
+			app := s.world.Apps["satelle-2-"+c.kind]
+			app.Schema, app.Silent = c.at, c.silent
+			out, err := s.run("deploy", s.tag, c.kind)
+			if c.behind != "" {
+				mustFail(t, "AC5", out, err, "at version "+c.behind+" of the schema", fmt.Sprintf("v2.3.4 needs version %d", c.needs), `satelle-2-infra runs "Apply: --release v2.3.4 satelle-2-`+c.kind+`"`, "this job is run again")
+				if done := s.calls("flyctl deploy", "machine start"); len(done) != 0 {
+					t.Errorf("AC5: on a database that is behind it ran %q", done)
+				}
+				app = s.world.Apps["satelle-2-"+c.kind]
+				app.Schema, app.Silent = c.needs, false
+				out, err = s.run("deploy", s.tag, c.kind)
+			}
+			must(t, "AC5", out, err, "runs v2.3.4 at "+s.world.Commit)
+			if swaps := s.calls("flyctl deploy"); len(swaps) != 1 {
+				t.Errorf("AC5: the image was swapped by %q", swaps)
+			}
+			s.forget()
+			s.world.Apps["satelle-2-"+c.kind].Schema = 0
+			out, err = s.run("deploy", s.tag, c.kind)
+			must(t, "AC6", out, err, "already runs")
+			if done := s.calls(changes...); len(done) != 0 {
+				t.Errorf("AC6: a second run changed %q", done)
+			}
+		})
+	}
+}
+
+func TestAC5DeploySwapsNothingWhenTheVersionOfTheSchemaCannotBeRead(t *testing.T) {
+	for want, change := range map[string]func(*stage){
+		"names no database that answers": func(s *stage) { s.world.Apps["satelle-2-hub"].Schema = 0 },
+		"the network failed":             func(s *stage) { s.world.Fail["curl"] = 3 },
+		"names no version of the schema": func(s *stage) {
+			if err := os.WriteFile(filepath.Join(s.dir, "files", "release.json"), []byte(strings.Replace(s.record(), `"schema":1`, `"schema":null`, 1)), 0o600); err != nil {
+				s.t.Fatal(err)
+			}
+		},
+	} {
+		s := newStage(t)
+		s.published()
+		change(s)
+		out, err := s.run("deploy", s.tag, "hub")
+		mustFail(t, "AC5", out, err, want)
+		if done := s.calls("flyctl deploy", "machine start"); len(done) != 0 {
+			t.Errorf("AC5: %s: it ran %q", want, done)
+		}
 	}
 }
 
