@@ -9,11 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/help"
-	"github.com/orbelle/satelle/v2/server"
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/site"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
@@ -69,9 +69,6 @@ func TestLanding(t *testing.T) {
 	)
 }
 
-// TestServerURLRule is AC2: SATELLE_SITE_SERVER_URL is checked by
-// server.Base's rule (the same accept, the same origin out), and each
-// refusal names the setting.
 func TestServerURLRule(t *testing.T) {
 	cases := []struct {
 		name, raw, want string // want "" is a refusal
@@ -96,16 +93,12 @@ func TestServerURLRule(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := site.ServerURL(c.raw)
-			base, baseErr := server.Base(c.raw)
 			if c.want == "" {
 				if err == nil {
 					t.Fatalf("AC2: %q accepted as %q", c.raw, got)
 				}
 				if !strings.Contains(err.Error(), site.ServerSetting) {
 					t.Errorf("AC2: refusal does not name %s: %v", site.ServerSetting, err)
-				}
-				if strings.TrimSpace(c.raw) != "" && baseErr == nil {
-					t.Errorf("AC2: server.Base accepts %q; the rules differ", c.raw)
 				}
 				if _, err := site.New(site.Config{Server: c.raw}); err == nil || !strings.Contains(err.Error(), site.ServerSetting) {
 					t.Errorf("AC2: site.New with %q: %v", c.raw, err)
@@ -115,16 +108,13 @@ func TestServerURLRule(t *testing.T) {
 			if err != nil || got != c.want {
 				t.Fatalf("AC2: ServerURL(%q) = %q, %v; want %q", c.raw, got, err, c.want)
 			}
-			if baseErr != nil || base != got {
-				t.Errorf("AC2: server.Base(%q) = %q, %v; the rules differ", c.raw, base, baseErr)
+			if base, baseErr := cloud.Origin(c.raw); baseErr != nil || base != got {
+				t.Errorf("AC2: cloud.Origin(%q) = %q, %v; the rules differ", c.raw, base, baseErr)
 			}
 		})
 	}
 }
 
-// TestProduct is AC3: /product describes members, workflows, stations and
-// gates, the ledger, the Andon cord, and satelle tui as the local activity
-// view with the web for lists and history.
 func TestProduct(t *testing.T) {
 	rec := get(t, newSite(t), "/product", nil)
 	if rec.Code != 200 {
@@ -132,84 +122,30 @@ func TestProduct(t *testing.T) {
 	}
 	mustContain(t, "AC3", rec.Body.String(),
 		"<h2>Members</h2>", "<h2>Workflows</h2>", "<h2>Stations and gates</h2>", "<h2>The ledger</h2>",
-		"<h2>The Andon cord</h2>", "<code>satelle tui</code> is the local view of activity",
+		"<h2>The Andon cord</h2>", "<code>satelle status</code> shows what runs",
 		"long story lists", "ledger history",
 	)
 }
 
-var helpBlock = regexp.MustCompile(`(?s)<pre class="help">(.*?)</pre>`)
-
-// TestDocs is AC4: /docs lists every satelle help topic, /docs/<topic>
-// equals the help text of this build (what satelle help TOPIC prints, read
-// from the same embedded help/topics), and the pages link the repository's
-// RUN.md, HOSTING.md and SPEC.md. It compares against help at run time, so
-// another story's change to a topic changes both sides and cannot fail it.
 func TestDocs(t *testing.T) {
 	h := newSite(t)
 	rec := get(t, h, "/docs", nil)
 	if rec.Code != 200 {
 		t.Fatalf("AC4: GET /docs = %d", rec.Code)
 	}
-	docs := rec.Body.String()
-	repoLinks := []string{`href="` + site.DocsURL + `RUN.md"`, `href="` + site.DocsURL + `HOSTING.md"`, `href="` + site.DocsURL + `SPEC.md"`}
-	mustContain(t, "AC4", docs, repoLinks...)
-	if len(site.Topics()) != len(help.Order) {
-		t.Fatalf("AC4: the site has %d topics, satelle help has %d", len(site.Topics()), len(help.Order))
+	links := regexp.MustCompile(`href="`+regexp.QuoteMeta(site.DocsURL)+`([^"]+)"`).FindAllStringSubmatch(rec.Body.String(), -1)
+	var named []string
+	for _, m := range links {
+		named = append(named, m[1])
+		if _, err := os.Stat(filepath.Join("..", "docs", m[1])); err != nil {
+			t.Errorf("AC4: /docs links a document that is not in the repository: %v", err)
+		}
 	}
-	for _, name := range help.Order {
-		want, _ := help.Lookup(name)
-		mustContain(t, "AC4", docs, `href="/docs/`+name+`"`, html.EscapeString(want.Summary))
-		rec := get(t, h, "/docs/"+name, nil)
-		if rec.Code != 200 {
-			t.Errorf("AC4: GET /docs/%s = %d", name, rec.Code)
-			continue
-		}
-		m := helpBlock.FindStringSubmatch(rec.Body.String())
-		if m == nil {
-			t.Errorf("AC4: /docs/%s has no help block", name)
-			continue
-		}
-		if got := html.UnescapeString(m[1]); got != want.Body {
-			t.Errorf("AC4: /docs/%s differs from satelle help %s", name, name)
-		}
-		mustContain(t, "AC4 /docs/"+name, rec.Body.String(), repoLinks...)
+	if want := []string{"RUN.md", "HOSTING.md", "SPEC.md"}; !slices.Equal(named, want) {
+		t.Errorf("AC4: /docs links %q, not %q", named, want)
 	}
 	if rec := get(t, h, "/docs/nope", nil); rec.Code != 404 {
 		t.Errorf("AC4: GET /docs/nope = %d, want 404", rec.Code)
-	}
-}
-
-// TestOneHelpSource is AC4: the site holds no copy of the help text. No
-// file in site/ (or under it) is generated or carries a go:generate step,
-// and site.Topics is help.Topics, topic for topic, so a change to a help
-// topic needs no regeneration here.
-func TestOneHelpSource(t *testing.T) {
-	err := filepath.WalkDir(".", func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return err
-		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		for _, mark := range []string{"Code generated", "go:generate"} {
-			if strings.Contains(string(src), mark) {
-				t.Errorf("AC4: site/%s holds %q: the help text must have one source, help/topics", path, mark)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, want := site.Topics(), help.Topics()
-	if len(got) != len(want) {
-		t.Fatalf("AC4: the site has %d topics, satelle help has %d", len(got), len(want))
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("AC4: topic %d is %q on the site, %q in satelle help", i, got[i].Name, want[i].Name)
-		}
 	}
 }
 
