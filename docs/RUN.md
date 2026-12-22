@@ -78,6 +78,29 @@ satelle service remove      # takes the service away, and leaves the factories
   and the command that mends it. Its log is in `journalctl --user -u satelle`,
   or in `~/Library/Logs/satelle.log`.
 
+## Make another machine a worker
+
+In the factory, on a machine that has joined, is signed in and serves it:
+
+```sh
+satelle worker nuc            # nuc is the name that ssh knows the other machine by
+satelle worker nuc --trust    # also lets an agent program there trust the folder of the factory
+```
+
+- It puts this release, the factory and its repositories on that machine, signs
+  it in as a device, joins it, starts the service there and checks each agent as
+  the service runs it. Each step is shown, and a fault with what mends it.
+- It needs ssh without a password to that machine, a git remote for the factory
+  and each repository, and access to those remotes from there.
+- The sign-in is confirmed in a browser on any machine. No key, token or
+  password goes over ssh.
+- An agent program that must trust a folder is told so after a `yes`, or with
+  `--trust`, for the folder of the factory alone.
+- Run it again at any time: it mends what is not right. Files that are not
+  committed there, and a factory of another name, are left as they are.
+- The service ends with the ssh session until an administrator lets it linger.
+  The command is printed: `sudo loginctl enable-linger NAME`.
+
 ## Install a release
 
 A host joins a factory without a source checkout or a Go toolchain. On Linux

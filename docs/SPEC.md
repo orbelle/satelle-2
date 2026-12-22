@@ -44,6 +44,7 @@ This document is the only statement of how Satelle behaves. Where the code, help
     satelle login --device   the host signs in as a device
     satelle login --key      an agent signs the host in for a person, with a key pair and nobody there
     satelle join FACTORY     the hub records the host in the factory
+    satelle worker MACHINE   all of this is done on another machine, over ssh, and from then on it works
 
 - A host has one binary, one service and one sign-in for each hub.
 - A new sign-in replaces the last one. Every command on the host uses it.
@@ -79,7 +80,7 @@ These apply once a factory has a hub.
 
 The web is where a person sees and runs a factory, across all its machines. It needs no program on the person's own machine. It has six places: Overview, Needs You, Stories, Releases, Machines and Factory.
 
-- Most acts are done there: raise a story; move it by any route its workflow gives a person, such as stop, resume or cancel; answer a decision; start or pause a release; stop a machine taking work; invite a person; propose a change to the substrate. Setting up a machine is done at that machine.
+- Most acts are done there: raise a story; move it by any route its workflow gives a person, such as stop, resume or cancel; answer a decision; start or pause a release; stop a machine taking work; invite a person; propose a change to the substrate. Setting up a machine is not done there: it is done at that machine, or from another one with satelle worker.
 - Each act is a record in the ledger, made as the person signed in. A machine then carries it out. The web never runs work itself.
 - Needs You is a place of its own, with its count shown everywhere: each decision only a person can make, with what is asked, why, and the choices. When there is none, it says so.
 - Overview is the factory at a glance: running or stopped and why; the load in each group of steps, as a bar; each release queue and what it carries; and each machine with its load, its running stories and its agents.
