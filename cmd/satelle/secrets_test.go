@@ -234,3 +234,44 @@ exit 75`)
 		})
 	}
 }
+
+func TestAC4ASecretThatWasReadBeforeTheChangeIsHiddenAfterIt(t *testing.T) {
+	t.Parallel()
+	w := newWorldWith(t, copies)
+	w.edit("satelle.toml", "[repositories.child]", "[secrets.IMAGES]\ncommand = \"vault\"\n\n[repositories.child]\nsecrets = [\"IMAGES\"]")
+	w.edit("workflows/factory.toml", "[depends]", "[[workflows.rule]]\ncategory = \"image\"\nworkflow = \"image\"\n\n[depends]")
+	w.write(w.path("workflows/image.toml"), "name = \"image\"\nstart = \"run\"\n[steps.run]\ncommand = \"image\"\nsecrets = [\"IMAGES\"]\npass = \"done\"\n[steps.done]\nend = true\n")
+	w.script(w.path("scripts/vault"), `cat "$STAGE/vault"`)
+	w.script(w.path("scripts/image"), `echo began >> "$STAGE/began"
+while test -e "$STAGE/pause-image"; do sleep 0.1; done
+echo "pushed with $IMAGES"`)
+	w.commit(w.factory, "Name a secret")
+	w.ok("apply")
+	w.write(filepath.Join(w.stage, "vault"), builderValue+"\n")
+	goOn := w.pause("image")
+	id := w.story("Build", "a text", `category = "image"`, `repository = "child"`)
+	w.serve()
+	w.until("the script runs", func() bool { return w.read("began") != "" })
+	w.must(os.Remove(filepath.Join(w.stage, "vault")))
+	w.ok("update")
+	w.runsAs(newer)
+	goOn()
+	w.at("done", id)
+	w.stop()
+	if said := w.ok("log"); !strings.Contains(said, "pushed with [hidden]") || strings.Contains(said, builderValue) || w.read("began") != "began\n" {
+		t.Errorf("the script ran as %q, and the ledger says\n%s", w.read("began"), said)
+	}
+	if said := w.read("serve.log") + w.read("handed.json"); !strings.Contains(said, id) || strings.Contains(said, builderValue) {
+		t.Errorf("serve handed over and says\n%s", said)
+	}
+	w.must(filepath.WalkDir(w.path("runtime"), func(path string, d os.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if strings.Contains(string(data), builderValue) {
+			t.Errorf("%s holds the secret", path)
+		}
+		return err
+	}))
+}

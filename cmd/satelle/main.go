@@ -49,8 +49,9 @@ const usage = `satelle COMMAND
   log [ID]                          the ledger
   doctor                            check everything, and change nothing
   update                            put the newest release in the place of this program, and keep the one before
-                                    beside it; a serve that runs goes on as the new one and loses no work
-  version                           the version and the commit of this program
+                                    beside it; a serve that runs goes on as the new one, and so does what it runs
+  version [--takes]                 the version and the commit of this program; --takes says which work of a
+                                    running serve it can take over
 
 story ls, story show, status, log and doctor take --json.
 `
@@ -65,31 +66,24 @@ const released = "release"
 
 var errUsage = errors.New("usage")
 
+var ends = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
+
 type call struct {
-	ctx  context.Context
-	out  io.Writer
-	args []string
-	json bool
-	key  string
+	ctx         context.Context
+	out         io.Writer
+	args        []string
+	json        bool
+	key         string
+	environment []string
 }
 
 func main() {
-	environment := os.Environ()
-	ends := []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
 	ctx, stop := signal.NotifyContext(context.Background(), ends...)
 	defer stop()
 	err := run(ctx, os.Args[1:], os.Stdout)
 	if errors.Is(err, errUsage) {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
-	}
-	var next host.Replaced
-	if errors.As(err, &next) {
-		signal.Reset(ends...)
-		if ctx.Err() != nil {
-			return
-		}
-		err = fmt.Errorf("%s cannot be started: %w", next.Program, syscall.Exec(next.Program, os.Args, environment))
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "satelle:", host.Veiled(err))
@@ -98,7 +92,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
-	c := call{ctx: ctx, out: out, key: host.Withhold(signInKey)}
+	c := call{ctx: ctx, out: out, environment: os.Environ(), key: host.Withhold(signInKey)}
 	if len(args) == 0 {
 		root, err := here()
 		if err != nil || !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
@@ -118,6 +112,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if name == "version" && len(args) == 0 {
 		_, err := fmt.Fprintln(out, version())
+		return err
+	}
+	if name == "version" && slices.Equal(args, []string{host.Takes}) {
+		_, err := fmt.Fprintln(out, host.Form)
 		return err
 	}
 	if slices.Contains([]string{"story ls", "story show", "status", "log", "doctor"}, name) {

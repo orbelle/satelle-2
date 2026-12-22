@@ -38,7 +38,17 @@ var stamped = sync.OnceValues(func() (map[string]string, error) {
 
 func line(version string) string { return "satelle " + version + " commit 0123abcd release" }
 
+const (
+	unable = "#!/bin/sh\ntest \"$*\" != \"version --takes\" || exit 2\nexec NEXT \"$@\"\n"
+	copies = "#!/bin/sh\ntest \"$1\" != serve || cp \"$PWD/.satelle/runtime/handed.json\" \"$STAGE/handed.json\"\nexec NEXT \"$@\"\n"
+)
+
 func newOlderWorld(t *testing.T, changes ...string) *world {
+	t.Helper()
+	return newWorldWith(t, "", changes...)
+}
+
+func newWorldWith(t *testing.T, script string, changes ...string) *world {
 	t.Helper()
 	built, err := stamped()
 	if err != nil {
@@ -50,6 +60,9 @@ func newOlderWorld(t *testing.T, changes ...string) *world {
 	w.must(os.Link(built[older], w.program))
 	data, err := os.ReadFile(built[newer])
 	w.must(err)
+	if script != "" {
+		data = []byte(strings.ReplaceAll(script, "NEXT", built[newer]))
+	}
 	asset := release.Asset(release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
 	files := map[string]string{
 		"/latest/download/release.json":            `{"version": "v` + newer + `"}`,
@@ -80,7 +93,7 @@ func (w *world) works(id, step string) {
 	w.t.Helper()
 	w.until("an agent works on "+step, func() bool {
 		return slices.ContainsFunc(w.status().Runs, func(l host.Line) bool { return l.Item == id && l.Step == step }) &&
-			strings.Contains(w.read("notes"), "session claude "+id+" "+step+"/ ")
+			strings.Contains(w.read("notes"), " "+id+" "+step+"/ ")
 	})
 }
 
@@ -132,10 +145,12 @@ func TestAC7ServeIsUpdatedWhileAnAgentWorksAndNothingIsLostOrDoneTwice(t *testin
 	if out := w.ok("update"); !strings.Contains(out, "is now satelle "+newer) {
 		t.Fatalf("update says\n%s", out)
 	}
-	w.until("serve waits", func() bool { return w.status().Change != nil })
+	w.runsAs(newer)
+	if notes := w.read("notes"); strings.Contains(notes, "end "+id+" claude ") || strings.Count(notes, "begin "+id+" claude ") != 1 {
+		t.Errorf("the agent did not go on through the change:\n%s", notes)
+	}
 	goOn()
 	w.at("done", id)
-	w.runsAs(newer)
 	if w.serving.Process.Pid != pid || gone(pid) {
 		t.Error("serve is another process")
 	}
@@ -157,9 +172,121 @@ func TestAC7ServeIsUpdatedWhileAnAgentWorksAndNothingIsLostOrDoneTwice(t *testin
 	w.stop()
 }
 
-func TestAC3WhatOutlastsTheTimeOfTheFactoryLapsesAndIsStartedAgain(t *testing.T) {
+func TestAC2AStoryIsBegunAndDoneByTheNewProgramWhileTheOldAgentStillWorks(t *testing.T) {
+	t.Parallel()
+	w := newOlderWorld(t)
+	first := w.story("Part one", part("one", "2", "2"))
+	goOn := w.pause(first)
+	w.serve()
+	w.works(first, "plan")
+	w.ok("update")
+	w.runsAs(newer)
+	second := w.story("Part two", part("two", "2", "2"))
+	w.at("done", second)
+	if n := w.times(first, "started", "plan"); n != 1 || w.times(first, "finished", "plan") != 0 {
+		t.Errorf("the first agent was started %d times, or has ended", n)
+	}
+	goOn()
+	w.at("done", first)
+	if n := w.times(first, "started", "plan"); n != 1 || len(w.entries("", "lapsed")) != 0 {
+		t.Errorf("the first agent was started %d times", n)
+	}
+	w.stop()
+}
+
+func TestAC1AScriptAndAGateGoOnUnderTheNewProgram(t *testing.T) {
+	t.Parallel()
+	w := newOlderWorld(t)
+	for _, name := range []string{"pr", "test"} {
+		w.edit("scripts/"+name, "set -eu\n", "set -eu\necho \""+name+" $SATELLE_ITEM\" >> \"$STAGE/ran\"\nwhile test -e \"$STAGE/pause-"+name+"\"; do sleep 0.1; done\n")
+	}
+	w.commit(w.factory, "Say what runs")
+	w.ok("apply")
+	w.serve()
+	var goOn []func()
+	ids := map[string]string{}
+	for _, name := range []string{"pr", "test", "planplan-review"} {
+		goOn = append(goOn, w.pause(name))
+		ids[name] = w.story("Part "+name, part(name, "2", "2"))
+		w.until(name+" runs", func() bool {
+			if name == "planplan-review" {
+				return strings.Contains(w.read("notes"), "begin "+ids[name]+" grok ")
+			}
+			return strings.Contains(w.read("ran"), name+" "+ids[name])
+		})
+	}
+	w.ok("update")
+	w.runsAs(newer)
+	for _, let := range goOn {
+		let()
+	}
+	for name, id := range ids {
+		w.at("done", id)
+		if name != "planplan-review" && strings.Count(w.read("ran"), name+" "+id+"\n") != 1 {
+			t.Errorf("%s did not run once:\n%s", name, w.read("ran"))
+		}
+	}
+	if n := strings.Count(w.read("notes"), "begin "+ids["planplan-review"]+" grok "); n != 2 {
+		t.Errorf("the two reviews of a story were begun %d times", n)
+	}
+	if n := len(w.entries("", "lapsed")); n != 0 {
+		t.Errorf("%d attempts lapsed", n)
+	}
+	for _, e := range w.entries("", "finished") {
+		if !strings.Contains(string(e.Evidence), `"passed"`) {
+			t.Errorf("a result does not count: %s", e.Evidence)
+		}
+	}
+	w.stop()
+}
+
+func TestAC5ServeWaitsForAProgramThatCannotTakeOver(t *testing.T) {
+	t.Parallel()
+	w := newWorldWith(t, unable)
+	first := w.story("Part one", part("one", "2", "2"))
+	goOn := w.pause(first)
+	w.serve()
+	w.works(first, "plan")
+	w.ok("update")
+	w.until("serve waits", func() bool { return w.status().Change != nil })
+	if c := w.status().Change; c.Takes || !strings.Contains(w.ok("status"), "when this has ended: "+first+" at plan") {
+		t.Errorf("status says %+v", c)
+	}
+	second := w.story("Part two", part("two", "2", "2"))
+	w.until("serve has looked again", func() bool { return strings.Contains(w.read("serve.log"), "when what runs has ended") })
+	if n := len(w.entries(second, "started")); n != 0 {
+		t.Errorf("%d attempts were started while serve waits", n)
+	}
+	goOn()
+	w.runsAs(newer)
+	w.at("done", first, second)
+	if n := w.times(first, "started", "plan"); n != 1 || len(w.entries("", "lapsed")) != 0 {
+		t.Errorf("the first agent was started %d times", n)
+	}
+	w.stop()
+}
+
+func TestAC6TheTimeDoesNotStopWhatIsTakenOver(t *testing.T) {
 	t.Parallel()
 	w := newOlderWorld(t, "satelle.toml", "items = 4", "items = 4\nchange_wait = \"1s\"")
+	id := w.story("Part one", part("one", "2", "2"))
+	goOn := w.pause(id)
+	w.serve()
+	w.works(id, "plan")
+	w.ok("update")
+	w.runsAs(newer)
+	w.at("done", w.story("Part two", part("two", "2", "2")))
+	goOn()
+	w.at("done", id)
+	if n := w.times(id, "started", "plan"); n != 1 || len(w.entries("", "lapsed")) != 0 {
+		t.Errorf("the agent was started %d times", n)
+	}
+	w.stop()
+}
+
+func TestAC6WhatCannotBeTakenOverIsStoppedWhenTheTimeIsOver(t *testing.T) {
+	t.Parallel()
+	w := newWorldWith(t, unable, "satelle.toml", "items = 4", "items = 4\nchange_wait = \"1s\"")
 	goOn := w.pause("code")
 	id := w.story("Part one", part("one", "2", "2"))
 	w.serve()
@@ -180,7 +307,7 @@ func TestAC4StatusSaysWhatServeWaitsForAndTheFirstSignalEndsIt(t *testing.T) {
 	for name, sent := range map[string]os.Signal{"ctrl-c": syscall.SIGINT, "SIGTERM": syscall.SIGTERM} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			w := newOlderWorld(t, "satelle.toml", "items = 4", "items = 4\nchange_wait = \"1h\"")
+			w := newWorldWith(t, unable, "satelle.toml", "items = 4", "items = 4\nchange_wait = \"1h\"")
 			w.pause("code")
 			id := w.story("Part one", part("one", "2", "2"))
 			w.serve()
@@ -239,7 +366,7 @@ func TestAC2AProgramThatDoesNotRunIsNotTaken(t *testing.T) {
 
 func TestAC6DoctorNamesANewerReleaseAndAServeOfAnotherVersion(t *testing.T) {
 	t.Parallel()
-	w := newOlderWorld(t)
+	w := newWorldWith(t, unable)
 	if f := w.finding("release"); f.Works || f.Fault != "release "+newer+" is there, and this is "+older || f.Fix != "satelle update" {
 		t.Errorf("doctor says of the release %+v", f)
 	}

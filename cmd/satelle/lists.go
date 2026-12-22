@@ -190,6 +190,9 @@ func head(s host.Status) []string {
 }
 
 func changes(s host.Status) string {
+	if s.Change.Takes {
+		return fmt.Sprintf("serve starts nothing new since %s, until it goes on as %s in a moment: what runs goes on", s.Change.Since.Local().Format(time.TimeOnly), s.Change.Next)
+	}
 	line := fmt.Sprintf("serve starts nothing new since %s, and goes on as %s", s.Change.Since.Local().Format(time.TimeOnly), s.Change.Next)
 	if s.Change.Until != nil {
 		line += fmt.Sprintf(" at %s, or before that", s.Change.Until.Local().Format(time.TimeOnly))

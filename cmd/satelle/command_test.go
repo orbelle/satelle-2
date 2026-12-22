@@ -259,3 +259,13 @@ func TestAC4AnAgentThatDoesAStepNeitherSignsTheMachineInNorOut(t *testing.T) {
 		w.refused(args[0]+" is refused: this is an agent's session", args...)
 	}
 }
+
+func TestAC5TheProgramSaysWhichHandoversItTakes(t *testing.T) {
+	t.Parallel()
+	for args, want := range map[string]string{"version --takes": "1\n", "version": "satelle dev dev\n"} {
+		out, err := exec.Command(program, strings.Fields(args)...).Output()
+		if err != nil || string(out) != want {
+			t.Errorf("%s says %q, %v", args, out, err)
+		}
+	}
+}

@@ -1,0 +1,510 @@
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+const (
+	takes = "#!/bin/sh\ntest \"$*\" = \"version --takes\" && echo 1 || echo satelle 2.9.2\n"
+	works = "name = \"small\"\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"last\"\n[steps.last]\nend = true\n"
+	coder = "[agents.coder]\nprogram = \"claude\"\nmodel = \"coder\"\nfamily = \"one\"\nlimit = \"5m\"\n"
+)
+
+func alone(t *testing.T, files map[string]string) *member {
+	t.Helper()
+	w := newSmall(t)
+	w.put(files)
+	return &member{trial: w, stop: func() {}}
+}
+
+func (w *trial) put(files map[string]string) {
+	w.t.Helper()
+	for name, text := range files {
+		path := filepath.Join(w.Root, folder, name)
+		write(w.t, path, text)
+		if strings.HasPrefix(name, "scripts/") {
+			must(w.t, os.Chmod(path, 0o755))
+		}
+	}
+	git(w.t, w.Root, "add", "--all")
+	git(w.t, w.Root, "commit", "--quiet", "--allow-empty", "-m", "Put")
+	w.apply()
+}
+
+func agentWork(more ...string) map[string]string {
+	files := map[string]string{"workflows/small.toml": works, "skills/do.md": "Do it.\n", agentsFile: coder}
+	for i := 0; i < len(more); i += 2 {
+		files[more[i]] = more[i+1]
+	}
+	return files
+}
+
+func (w *trial) paused(id string) (goOn func()) {
+	w.t.Helper()
+	file := filepath.Join(os.Getenv("STAGE"), "pause-"+id)
+	write(w.t, file, "")
+	earlier.Store(id, len(allBegan(id)))
+	w.t.Cleanup(func() { os.Remove(file) })
+	return func() { must(w.t, os.Remove(file)) }
+}
+
+var earlier sync.Map
+
+func began(id string) []int {
+	n, _ := earlier.LoadOrStore(id, 0)
+	return allBegan(id)[n.(int):]
+}
+
+func allBegan(id string) (pids []int) {
+	data, _ := os.ReadFile(filepath.Join(os.Getenv("STAGE"), "notes"))
+	for line := range strings.Lines(string(data)) {
+		pid := 0
+		if n, _ := fmt.Sscanf(line, "begin "+id+" claude %d", &pid); n == 1 {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+func dead(pid int) bool {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	_, state, _ := strings.Cut(string(data), ") ")
+	return err != nil || strings.HasPrefix(state, "Z")
+}
+
+func (m *member) atWork(id string) (pid int) {
+	m.t.Helper()
+	n := len(began(id))
+	m.until("an agent works on "+id, func() bool { return len(began(id)) != 0 })
+	return began(id)[max(n, 1)-1]
+}
+
+func (m *member) leavesFor(what string) error {
+	m.t.Helper()
+	var err error
+	m.until(what, func() bool {
+		select {
+		case err = <-m.over:
+			return true
+		default:
+			return false
+		}
+	})
+	return err
+}
+
+func (m *member) handsOver() handover {
+	m.t.Helper()
+	m.replace()
+	if err := m.leavesFor("serve goes on as the new program"); !errors.As(err, new(Replaced)) {
+		m.t.Fatalf("serve ended with %v\n%s", err, m.said.String())
+	}
+	return m.handed()
+}
+
+func (m *member) handed() (r handover) {
+	m.t.Helper()
+	must(m.t, json.Unmarshal([]byte(read(m.t, m.runtime(), handedFile)), &r))
+	return r
+}
+
+func (m *member) rewrite(r handover) {
+	m.t.Helper()
+	data, err := json.Marshal(r)
+	must(m.t, err)
+	must(m.t, writeSynced(m.runtime(handedFile), data))
+}
+
+func (m *member) once(id string) {
+	m.t.Helper()
+	m.until(id+" ends", func() bool { return m.ended(id) })
+	if n := m.trial.counts(id); m.starts(id, "first") != 1 || n[engine.OpLapsed] != 0 {
+		m.t.Errorf("the first step of %s was started %d times, and the record is %v\n%s", id, m.starts(id, "first"), n, m.said.String())
+	}
+}
+
+func TestAC3WhatANewProgramMustKnowIsOnDiskBeforeTheChange(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	s.hands = true
+	fl := s.fleet(2, "", map[string]string{"small.toml": works, "../skills/do.md": "Do it.\n", "../agents.toml": coder}, nil)
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.able("coder")
+	goOn := []func(){a.paused("sto_disk1"), a.paused("sto_disk2")}
+	a.raise("sto_disk1")
+	a.atWork("sto_disk1")
+	a.raise("sto_disk2")
+	pid := a.atWork("sto_disk2")
+	lease := column(t, s.Owner, "SELECT id::text FROM cloud.leases WHERE host = 2")
+	r := b.handsOver()
+	if len(r.Work) != 1 || len(lease) != 1 {
+		t.Fatalf("%+v was handed over under %v", r, lease)
+	}
+	e := r.Work[0]
+	if e.Item != "sto_disk2" || e.Visit != 1 || e.Attempt != 1 || e.Step != "first" || e.Lease == nil || fmt.Sprint(e.Lease.ID) != lease[0] || e.Process == nil {
+		t.Fatalf("%+v was handed over, and the lease is %v", e, lease)
+	}
+	if e.Process.ID != pid || dead(pid) || !exists(e.Process.File) || !exists(e.Process.Output) || e.Process.Deadline.IsZero() || !strings.Contains(e.Process.Output, e.Session) {
+		t.Errorf("the process %d is handed over as %+v", pid, e.Process)
+	}
+	b.serveNext(takes)
+	for _, let := range goOn {
+		let()
+	}
+	a.once("sto_disk1")
+	a.once("sto_disk2")
+}
+
+func (fl *fleet) able(agent string) {
+	fl.t.Helper()
+	fl.ready()
+	fl.hosts[0].until("every host has agent "+agent, func() bool {
+		return !slices.ContainsFunc(fl.hosts[0].role.known(), func(h cloud.Host) bool {
+			o, ok := fl.hosts[0].offerOf(h)
+			return !ok || !slices.Contains(o.Has, agentOf(agent))
+		})
+	})
+}
+
+func TestAC3ASessionThatCannotBeTakenOverIsEndedAndTheLogSaysWhy(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		change func(m *member, id string, r handover)
+		why    string
+	}{
+		"another serve": {func(m *member, _ string, r handover) { r.Serve++; m.rewrite(r) }, "another serve started it"},
+		"no child":      {func(m *member, _ string, r handover) { r.Work[0].Process.ID = 1 << 28; m.rewrite(r) }, "its process is gone"},
+		"closed": {func(m *member, id string, _ handover) {
+			must(m.t, m.Book.Lapse(id, worker, "somebody else closed it", satelle))
+		}, "its attempt is no longer open"},
+		"unread": {func(m *member, _ string, _ handover) { write(m.t, m.runtime(handedFile), "{") }, "cannot be read"},
+		"form":   {func(m *member, _ string, r handover) { r.Form = 2; m.rewrite(r) }, "it is of form 2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			id := "sto_not" + strings.ReplaceAll(name, " ", "")
+			m := alone(t, agentWork())
+			goOn := m.paused(id)
+			m.serveNext(takes)
+			m.raise(id)
+			pid := m.atWork(id)
+			r := m.handsOver()
+			c.change(m, id, r)
+			m.serveNext(takes)
+			want := c.why
+			if name != "unread" && name != "form" {
+				want = "the session of " + id + " at first, attempt 1, is not taken over: " + want
+			}
+			m.says(want)
+			m.until("the old agent has ended", func() bool { return dead(pid) })
+			m.until("the work is started again", func() bool { return len(began(id)) == 2 })
+			goOn()
+			m.until("the story ends", func() bool { return m.ended(id) })
+			if n := m.trial.counts(id); n[engine.OpLapsed] != 1 || m.starts(id, "first") != 2 {
+				t.Errorf("the record is %v", n)
+			}
+			if exists(m.runtime(handedFile)) {
+				t.Error("the record of the change is still there")
+			}
+		})
+	}
+}
+
+func TestAC4TheLimitOfASessionIsNotBegunAgainByAChange(t *testing.T) {
+	t.Parallel()
+	m := alone(t, agentWork(agentsFile, strings.Replace(coder, "5m", "8s", 1)))
+	id := "sto_limit"
+	m.paused(id)
+	m.serveNext(takes)
+	m.raise(id)
+	pid := m.atWork(id)
+	first := m.handsOver()
+	m.serveNext(takes)
+	second := m.handsOver()
+	m.serveNext(takes)
+	if a, b := first.Work[0].Process, second.Work[0].Process; !a.Deadline.Equal(b.Deadline) || a.ID != pid || b.ID != pid {
+		t.Errorf("the limit was %v and is %v", a.Deadline, b.Deadline)
+	}
+	m.until("the session ends", func() bool { return m.trial.counts(id)[engine.OpFinished] != 0 })
+	at := map[string]time.Time{}
+	for _, e := range m.events0() {
+		if e.Subject != id || at[e.Operation] != (time.Time{}) {
+			continue
+		}
+		when, err := time.Parse(time.RFC3339Nano, e.At)
+		must(t, err)
+		at[e.Operation] = when
+		if e.Operation == engine.OpFinished && !strings.Contains(e.Evidence, "the limit of 8s for one session ran out") {
+			t.Errorf("the session ended as %s", e.Evidence)
+		}
+	}
+	if took := at[engine.OpFinished].Sub(at[engine.OpStarted]); took < 7*time.Second || took > 12*time.Second {
+		t.Errorf("the session took %s", took)
+	}
+	if !dead(pid) || (group{id: pid}).alive() {
+		t.Error("a process of the session is left")
+	}
+}
+
+func TestAC4ASecretCutByTheChangeIsHidden(t *testing.T) {
+	bin, stage := t.TempDir(), t.TempDir()
+	const half, rest = "first-half-4711", "second-half-0815"
+	write(t, filepath.Join(bin, "claude"), `#!/bin/sh
+cat > /dev/null
+test -n "${SATELLE_ITEM:-}" || { echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"ok"}}'; exit; }
+printf '{"type":"note","pad":"'
+head -c 100000 /dev/zero | tr '\0' y
+printf %s `+half+`
+touch `+stage+`/half
+while test ! -e `+stage+`/open; do sleep 0.05; done
+echo '`+rest+`"}'
+echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"it was `+half+rest+`"}}'
+`)
+	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	conceal(half + rest)
+	m := alone(t, agentWork())
+	m.serveNext(takes)
+	m.raise("sto_cut")
+	m.until("half of it is said", func() bool { return exists(filepath.Join(stage, "half")) })
+	r := m.handsOver()
+	if text := read(t, m.runtime(), handedFile); strings.Contains(text, half) || strings.Contains(text, rest) || strings.Contains(text, "yyyy") {
+		t.Error("the record holds what an agent said")
+	}
+	if n := len(r.Work[0].Process.Rests[0]); n < 2 {
+		t.Errorf("the unfinished line is in %d pipes", n)
+	}
+	concealed.Lock()
+	concealed.values = slices.DeleteFunc(concealed.values, func(v string) bool { return v == half+rest })
+	concealed.Unlock()
+	m.serveNext(takes)
+	write(t, filepath.Join(stage, "open"), "")
+	m.once("sto_cut")
+	said := read(t, m.sessionDir(r.Work[0].Session), "output.log")
+	if strings.Contains(said, half) || strings.Contains(said, rest) || !strings.Contains(said, strings.Repeat("y", 100000)+hidden+`"}`) {
+		t.Errorf("the log holds %d bytes, and hides nothing or lost something", len(said))
+	}
+	for _, e := range m.events0() {
+		if strings.Contains(e.Evidence, half) {
+			t.Errorf("the ledger holds %s", e.Evidence)
+		}
+	}
+}
+
+func (m *member) nothingIsLeft(pid int) {
+	m.t.Helper()
+	if !dead(pid) || (group{id: pid}).alive() {
+		m.t.Errorf("process %d is left\n%s", pid, m.said.String())
+	}
+	if exists(m.runtime(handedFile)) {
+		m.t.Error("the record of the change is still there")
+	}
+}
+
+func TestAC4ASignalAfterTheHandOverEndsWhatRuns(t *testing.T) {
+	t.Parallel()
+	for at, says := range map[string]string{"inside": "what runs is handed over to", "before": "serve goes on as satelle", "after": ""} {
+		cut := func(m *member) {
+			m.t.Helper()
+			m.hears = func(said string) {
+				if says != "" && strings.Contains(said, says) {
+					m.cancel()
+				}
+			}
+			m.replace()
+			err := m.leavesFor("serve ends")
+			if says == "" {
+				if !errors.As(err, new(Replaced)) {
+					m.t.Fatalf("serve ended with %v", err)
+				}
+				err = m.GiveUp()
+			}
+			if err != nil {
+				m.t.Errorf("serve ends with %v", err)
+			}
+		}
+		t.Run(at+" on the prime", func(t *testing.T) {
+			t.Parallel()
+			m := alone(t, agentWork())
+			id := "sto_signal" + at
+			m.paused(id)
+			m.serveNext(takes)
+			m.raise(id)
+			pid := m.atWork(id)
+			cut(m)
+			m.nothingIsLeft(pid)
+			if n := m.trial.counts(id); n[engine.OpLapsed] != 1 || n[engine.OpStarted] != 1 {
+				t.Errorf("the record is %v", n)
+			}
+		})
+		t.Run(at+" on a host that stands by", func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			s.hands = true
+			fl := s.fleet(2, "", map[string]string{"small.toml": works, "../skills/do.md": "Do it.\n", "../agents.toml": coder}, nil)
+			a, b := fl.hosts[0], fl.hosts[1]
+			fl.able("coder")
+			one, two := "sto_sig1"+at, "sto_sig2"+at
+			a.paused(one)
+			a.paused(two)
+			a.raise(one)
+			a.atWork(one)
+			a.raise(two)
+			pid := a.atWork(two)
+			cut(b)
+			b.nothingIsLeft(pid)
+			if says == "" {
+				cloudtest.Exec(t, s.Owner, "UPDATE cloud.leases SET until = clock_timestamp()", "UPDATE cloud.hosts SET serves = clock_timestamp() WHERE host = 2")
+			}
+			a.until("the attempt has lapsed", func() bool { return len(a.did(two, engine.OpLapsed)) != 0 })
+			if n := len(a.did(two, engine.OpLapsed)); n != 1 {
+				t.Errorf("the attempt lapsed %d times", n)
+			}
+		})
+	}
+}
+
+func TestAC4AnExecThatFailsEndsWhatRuns(t *testing.T) {
+	t.Parallel()
+	m := alone(t, agentWork())
+	m.paused("sto_exec")
+	m.serveNext(takes)
+	m.raise("sto_exec")
+	pid := m.atWork("sto_exec")
+	m.handsOver()
+	nothing := filepath.Join(t.TempDir(), "nothing")
+	write(t, nothing, "this is no program")
+	holds(t, m.GoOn(Replaced{nothing}, []string{nothing}, nil), nothing+" cannot be started")
+	m.nothingIsLeft(pid)
+	if n := m.trial.counts("sto_exec"); n[engine.OpLapsed] != 1 || n[engine.OpStarted] != 1 {
+		t.Errorf("the record is %v", n)
+	}
+}
+
+func TestAC2WhatHasNotStartedYetDoesNotHoldTheChangeUp(t *testing.T) {
+	t.Parallel()
+	stage := t.TempDir()
+	m := alone(t, map[string]string{
+		configFile:             "name = \"trial\"\n[machine]\nitems = 2\n[secrets.ONE]\ncommand = \"one\"\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nsecrets = [\"ONE\"]\n",
+		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nsecrets = [\"ONE\"]\npass = \"last\"\n[steps.last]\nend = true\n",
+		"scripts/one":          "#!/bin/sh\ntouch " + stage + "/asked\nwhile [ ! -e " + stage + "/open ]; do sleep 0.1; done\necho the-value-of-one-5512\n",
+		"scripts/small":        "#!/bin/sh\necho ran >> " + stage + "/ran\n",
+	})
+	m.serveNext(takes)
+	m.raise("sto_1")
+	m.until("the secret is asked for", func() bool { return exists(filepath.Join(stage, "asked")) })
+	if r := m.handsOver(); len(r.Work) != 1 || r.Work[0].Phase != toStart || r.Work[0].Process != nil {
+		t.Errorf("%+v was handed over", r.Work)
+	}
+	m.serveNext(takes)
+	write(t, filepath.Join(stage, "open"), "")
+	m.once("sto_1")
+	if got := read(t, stage, "ran"); got != "ran\n" {
+		t.Errorf("the step ran as %q", got)
+	}
+}
+
+func TestAC2APushThatHangsDoesNotHoldTheChangeUp(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	s.hands = true
+	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+	a := fl.hosts[0]
+	fl.ready()
+	a.raise("sto_1")
+	a.until("the step runs", func() bool { return exists(filepath.Join(fl.stage, "sto_1")) })
+	slow := filepath.Join(fl.stage, "slow")
+	write(t, slow, "#!/bin/sh\ntouch "+fl.stage+"/pushed\nwhile [ ! -e "+fl.stage+"/push ]; do sleep 0.1; done\nexec git-receive-pack \"$@\"\n")
+	must(t, os.Chmod(slow, 0o755))
+	git(t, a.child, "config", "remote.origin.receivepack", slow)
+	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+	a.until("a push hangs", func() bool { return exists(filepath.Join(fl.stage, "pushed")) })
+	a.handsOver()
+	if n := a.trial.counts("sto_1")[engine.OpFinished]; n != 1 {
+		t.Errorf("%d results are recorded", n)
+	}
+	write(t, filepath.Join(fl.stage, "push"), "")
+	a.serveNext(takes)
+	a.once("sto_1")
+}
+
+func TestAC2ANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
+	t.Parallel()
+	for _, prime := range []bool{true, false} {
+		for _, busy := range []bool{true, false} {
+			t.Run(fmt.Sprintf("prime %v, busy %v", prime, busy), func(t *testing.T) {
+				t.Parallel()
+				s := newSite(t, cloudtest.Migrated(t))
+				s.hands = true
+				fl := s.fleet(2, "secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n",
+					map[string]string{"small.toml": works, "../skills/do.md": "Do it.\n", "../agents.toml": coder},
+					map[string]string{"one": "echo asked >> $PWD/../asked\necho a-value-of-one-4712\n"})
+				fl.able("coder")
+				a, m := fl.hosts[0], fl.hosts[1]
+				if prime {
+					m = a
+				}
+				ids := []string{fmt.Sprintf("sto_know1%v", prime), fmt.Sprintf("sto_know2%v", prime)}
+				if busy {
+					for _, id := range ids {
+						a.paused(id)
+						a.raise(id)
+						a.atWork(id)
+					}
+				}
+				before := m.able.offer(nil)
+				asked := read(t, filepath.Dir(m.Root), "asked")
+				load, err := json.Marshal(cloud.Load{Number: 1, Most: 1, Why: "it is so"})
+				must(t, err)
+				if r := m.handsOver(); (len(r.Work) != 0) != busy {
+					t.Fatalf("%+v was handed over", r.Work)
+				}
+				must(t, writeFile(m.runtime(loadFile), string(load)))
+				f, err := Open(m.Root)
+				must(t, err)
+				defer f.Close()
+				held, err := f.lock()
+				must(t, err)
+				defer held.Close()
+				r, mine, err := f.handedOver()
+				if !mine || err != nil {
+					t.Fatalf("the record is another's: %v", err)
+				}
+				j, err := f.joined()
+				must(t, err)
+				f.role.set(true, true, 0, time.Time{})
+				f.role.know(j.Hosts)
+				ctx, cancel := context.WithCancel(t.Context())
+				_, err = f.shift(ctx, strings.TrimSuffix(m.next, ".next"), "satelle 2.9.2", func(string) {})
+				must(t, err)
+				f.takeOver(ctx, r, mine, nil, func(string) {})
+				o, ok := offered(cloud.Host{Offer: f.offer()})
+				if !ok || o.Items != before.Items || o.Load == nil || o.Load.Why != "it is so" || !slices.Equal(o.Has, before.Has) || !maps.Equal(o.Lacks, before.Lacks) ||
+					!slices.Contains(o.Has, agentOf("coder")) || !slices.Contains(o.Has, secretOf("ONE")) {
+					t.Errorf("the host offers %+v and not %+v", o, before)
+				}
+				if got := read(t, filepath.Dir(m.Root), "asked"); got != asked {
+					t.Error("the secret was asked for again")
+				}
+				cancel()
+				f.share.stop()
+				must(t, f.giveUp())
+			})
+		}
+	}
+}

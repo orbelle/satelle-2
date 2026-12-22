@@ -68,13 +68,23 @@ satelle update
   When nothing is newer it says so. When a check fails, nothing is changed.
 - It touches no sign-in, factory or role, and does not ask the hub.
 - A `satelle serve` that runs sees that its program was replaced, by this
-  command or any other way. It starts nothing new, lets what runs end, and goes
-  on as the new program in the same process, terminal and environment.
-  `satelle status` says that it waits, and for what. `machine.change_wait` in
-  `satelle.toml` limits that wait.
-- With several machines, each changes its program by itself. One that stands by
-  is given nothing new meanwhile, and the prime hands nothing out until what it
-  handed out has ended.
+  command or any other way. Within seconds it goes on as the new program in the
+  same process, terminal and environment. The agents, scripts and gates that run
+  go on, their results count, and free places are filled again.
+- Before the change `serve` writes what the new program must know to
+  `.satelle/runtime/handed.json`. The new program ends a session that it cannot
+  take over, says why in its log, and starts the work again. When `serve` is
+  killed during the change, the next one does the same with all of them.
+- `satelle version --takes` prints the forms of that file that a program reads:
+
+  | From | To | What happens |
+  |---|---|---|
+  | a release that has no `--takes` | any other | It starts nothing new, waits until what runs has ended, and then changes. |
+  | this release | one that names form 1 | The new program takes over what runs. |
+  | this release | one that does not | It starts nothing new and waits. `satelle status` says for what, and `machine.change_wait` in `satelle.toml` limits the wait. |
+
+- With several machines, each changes its program by itself, whether it is prime
+  or stands by, and keeps the work that it was given.
 - A new program that does not run is not taken: `serve` says so and stays as it
   is. To go back, move `<name>.prev` over the program.
 - A `serve` of a release from before this command does not see the change: stop

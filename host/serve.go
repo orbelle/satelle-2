@@ -83,23 +83,33 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		return err
 	}
 	defer held.Close()
-	os.Remove(f.runtime(loadFile))
+	before, mine, unread := f.handedOver()
+	if !mine {
+		os.Remove(f.runtime(loadFile))
+	}
 	s, err := f.shift(ctx, program, version, tell)
 	if err != nil {
 		return err
 	}
+	if j, _ := f.joined(); j != nil {
+		f.role.set(true, j.others(), 0, time.Time{})
+		f.role.know(j.Hosts)
+	}
+	f.takeOver(ctx, before, mine, unread, tell)
+	files, spared := f.taken()
 	for _, file := range f.runningFiles() {
+		if slices.Contains(files, file) {
+			continue
+		}
 		if g := end(file); g != 0 {
 			tell(fmt.Sprintf("process group %d may be left from an earlier serve, and it was not ended: when it began is not known", g))
 		}
 	}
 	checkouts, _ := filepath.Glob(f.runtime("sessions", "*", "checkout"))
 	for _, dir := range checkouts {
-		os.RemoveAll(dir)
-	}
-	if j, _ := f.joined(); j != nil {
-		f.role.set(true, j.others(), 0, time.Time{})
-		f.role.know(j.Hosts)
+		if !slices.Contains(spared, filepath.Base(filepath.Dir(dir))) {
+			os.RemoveAll(dir)
+		}
 	}
 	tidying, done := context.WithCancel(ctx)
 	var beside sync.WaitGroup
@@ -113,7 +123,10 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			}
 		})
 	}
-	often(tidied, func() { f.tidy(tidying, tell) })
+	often(tidied, func() {
+		f.dropClosed()
+		f.tidy(tidying, tell)
+	})
 	often(looking, func() {
 		if err := f.measure(tidying, time.Now()); err != nil && tidying.Err() == nil {
 			tell("the load of this machine is not known: " + err.Error())
@@ -132,7 +145,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		}
 	})
 	err = s.run(ctx)
-	cut := f.share.holds()
+	cut := !f.share.over() && f.share.holds()
 	f.share.stop()
 	done()
 	beside.Wait()
@@ -145,6 +158,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		}
 		err = nil
 	}
+	err = errors.Join(err, f.giveUp())
 	f.leave(tell)
 	return err
 }
@@ -162,7 +176,8 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 	for kind, local := range f.runners {
 		spreads[kind] = spread{f, local}
 	}
-	return &shift{f: f, ctx: ctx, tell: tell, change: c, loop: engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
+	s := &shift{f: f, ctx: ctx, tell: tell, change: c}
+	s.loop = engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
 		NewID: func() (string, error) { return f.NewID("tsk") },
 		May:   func() bool { _, may := f.role.may(); return may },
 		Ends:  f.ends.Load,
@@ -171,8 +186,9 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			f.waits.Store(a.Item, obstacle{why, len(full) != 0})
 			return who, full
 		},
-		Goes: f.goes,
-		Tell: tell,
+		Goes:  f.goes,
+		Leave: func(jobs []engine.Action) bool { return s.leave(ctx, jobs) },
+		Tell:  tell,
 		Author: func(a engine.Action) (engine.Author, error) {
 			who, err := f.author(ctx, a)
 			var waits engine.Waits
@@ -180,7 +196,8 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 				f.waits.Store(a.Item, obstacle{why: waits.Error()})
 			}
 			return who, err
-		}, Runners: spreads}}, nil
+		}, Runners: spreads}
+	return s, nil
 }
 
 func (f *Factory) lapse() error {

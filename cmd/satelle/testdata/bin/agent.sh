@@ -30,7 +30,7 @@ test ! -r "$STAGE/limits/$model" || limit "$(cat "$STAGE/limits/$model")"
 note "begin $item $program $$"
 trap 'note "end $item $program $$"' EXIT
 sleep "$(order pause | grep . || echo 0)"
-while test -e "$STAGE/pause-$step$gate"; do sleep 0.1; done
+while test -e "$STAGE/pause-$step$gate" || test -e "$STAGE/pause-$item"; do sleep 0.1; done
 if test -n "$gate"; then
 	point "gate-$gate"
 	test -z "$change" || test -r "$change" || say cannot "the change cannot be read"

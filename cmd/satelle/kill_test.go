@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -146,6 +147,57 @@ func killed(t *testing.T, group []string) {
 				t.Errorf("%s passed %s twice: %s", e.Item, e.Step, e.Evidence)
 			}
 		}
+	}
+	w.stop()
+}
+
+const dying = `#!/bin/sh
+case "$*" in
+version) echo "satelle 2.9.2 commit 0123abcd release" ;;
+"version --takes") echo 1 ;;
+serve) kill -9 $$ ;;
+esac
+`
+
+func TestAC7ServeKilledInTheMiddleOfTheChangeLosesNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorldWith(t, dying)
+	id := w.story("Part one", part("one", "2", "2"))
+	goOn := w.pause(id)
+	w.serve()
+	w.works(id, "plan")
+	before := w.program
+	w.ok("update")
+	w.until("serve is killed", w.dead)
+	data, err := os.ReadFile(w.path("runtime/handed.json"))
+	w.must(err)
+	var handed struct {
+		Work []struct {
+			Item    string
+			Process struct{ ID int }
+		}
+	}
+	w.must(json.Unmarshal(data, &handed))
+	if len(handed.Work) != 1 || handed.Work[0].Item != id || gone(handed.Work[0].Process.ID) {
+		t.Fatalf("this was handed over: %s", data)
+	}
+	built, err := stamped()
+	w.must(err)
+	w.must(os.Remove(before))
+	w.must(os.Link(built[newer], before))
+	w.serve()
+	w.until("the old agent has ended", func() bool { return gone(handed.Work[0].Process.ID) })
+	w.until("the work is started again", func() bool { return w.times(id, "started", "plan") == 2 })
+	if said := w.read("serve.log"); !strings.Contains(said, "the session of "+id+" at plan, attempt 1, is not taken over: another serve started it") {
+		t.Errorf("serve says\n%s", said)
+	}
+	goOn()
+	w.at("done", id)
+	if started, lapsed := w.times(id, "started", "plan"), len(w.entries("", "lapsed")); started != 2 || lapsed != 1 {
+		t.Errorf("the ledger holds %d starts and %d lapses", started, lapsed)
+	}
+	if _, err := os.Stat(w.path("runtime/handed.json")); err == nil {
+		t.Error("the record of the change is still there")
 	}
 	w.stop()
 }

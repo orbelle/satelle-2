@@ -7,20 +7,27 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 const (
 	saysVersion = 2 * time.Second
 	letsGo      = 100 * time.Millisecond
 	programName = "satelle "
+	Takes       = "--takes"
 )
 
 type Change struct {
 	Next  string
 	Since time.Time
 	Until *time.Time `json:",omitempty"`
+	Takes bool       `json:",omitempty"`
 }
 
 type served struct {
@@ -30,12 +37,15 @@ type served struct {
 }
 
 type change struct {
+	mu sync.Mutex
 	served
 	file  string
 	start os.FileInfo
 	bad   os.FileInfo
 	fault error
 	said  string
+	takes bool
+	lacks bool
 }
 
 type Replaced struct{ Program string }
@@ -76,30 +86,57 @@ func unchanged(a, b os.FileInfo) bool {
 }
 
 func (c *change) replaced(ctx context.Context) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.look(ctx)
+}
+
+func (c *change) back() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now, err := os.Stat(c.Program)
+	return err != nil || unchanged(now, c.start) || unchanged(now, c.bad)
+}
+
+func (c *change) look(ctx context.Context) bool {
 	now, err := os.Stat(c.Program)
 	if err != nil || unchanged(now, c.start) || unchanged(now, c.bad) {
 		return false
 	}
 	said, err := versionOf(ctx, c.Program)
+	forms, _ := says(ctx, c.Program, "version", Takes)
 	if ctx.Err() != nil {
 		return false
 	}
 	c.said, c.fault = said, err
 	if err != nil {
 		c.bad = now
+		return false
 	}
-	return err == nil
+	c.takes = !c.lacks && slices.Contains(strings.Fields(forms), strconv.Itoa(Form))
+	if c.Change != nil {
+		c.Change.Takes = c.takes
+	}
+	return true
 }
 
-func versionOf(ctx context.Context, program string) (string, error) {
+func says(ctx context.Context, program string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, saysVersion)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, program, "version")
+	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.WaitDelay = letsGo
 	out, err := cmd.Output()
 	line, _, _ := strings.Cut(string(out), "\n")
 	if err != nil {
 		return "", fmt.Errorf("%s does not run: %w", program, errors.Join(err, ctx.Err()))
+	}
+	return line, nil
+}
+
+func versionOf(ctx context.Context, program string) (string, error) {
+	line, err := says(ctx, program, "version")
+	if err != nil {
+		return "", err
 	}
 	if !strings.HasPrefix(line, programName) {
 		return "", fmt.Errorf("%s does not say which satelle it is: %q", program, line)
@@ -121,10 +158,16 @@ func (s *shift) step(ctx context.Context) error {
 			s.unfit()
 			return nil
 		}
-		s.f.setEnds(true)
-		s.Change = &Change{Next: s.said, Since: time.Now()}
-		s.tell(fmt.Sprintf("%s is now %s: nothing new is started, and serve goes on as that program when what runs has ended", s.Program, s.Next))
-		s.note()
+		s.announce()
+	}
+	if s.canTake() {
+		if s.done == nil && s.leave(ctx, nil) {
+			return s.goesOn()
+		}
+		if s.back() && ctx.Err() == nil {
+			s.takeBack()
+		}
+		return nil
 	}
 	if (s.done != nil || s.f.share.holds()) && !s.late(ctx) {
 		return nil
@@ -135,12 +178,63 @@ func (s *shift) step(ctx context.Context) error {
 		}
 		return nil
 	}
+	if s.canTake() {
+		return nil
+	}
 	if s.halt() {
 		if err := s.f.lapse(); err != nil {
 			return err
 		}
 	}
 	return s.goesOn()
+}
+
+func (s *shift) canTake() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.takes
+}
+
+func (s *shift) announce() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.f.setEnds(true)
+	s.Change = &Change{Next: s.said, Since: time.Now(), Takes: s.takes}
+	how := "serve goes on as that program when what runs has ended"
+	if s.takes {
+		how = "serve goes on as that program, which takes over what runs"
+	}
+	s.tell(fmt.Sprintf("%s is now %s: nothing new is started, and %s", s.Program, s.Next, how))
+	s.note()
+}
+
+func (s *shift) leave(ctx context.Context, jobs []engine.Action) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx.Err() != nil || s.Change == nil || !s.takes {
+		return false
+	}
+	ready, idle := s.f.share.canLeave(jobs)
+	if !ready || !s.look(ctx) || !s.takes {
+		return false
+	}
+	err := s.f.hand(jobs)
+	switch {
+	case errors.Is(err, errNotReady):
+		return false
+	case err != nil:
+		s.tell("what serve does cannot be handed over: " + err.Error())
+		if idle {
+			return true
+		}
+		s.lacks, s.takes, s.Change.Takes = true, false, false
+		s.note()
+		return false
+	}
+	if !idle {
+		s.tell("what runs is handed over to " + s.said)
+	}
+	return true
 }
 
 func (s *shift) late(ctx context.Context) bool {
@@ -151,6 +245,8 @@ func (s *shift) late(ctx context.Context) bool {
 		}
 		return false
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var until *time.Time
 	if wait := time.Duration(c.Machine.ChangeWait); wait != 0 {
 		at := s.Since.Add(wait)
@@ -169,17 +265,25 @@ func (s *shift) goesOn() error {
 }
 
 func (s *shift) takeBack() {
-	if s.Change == nil {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Change == nil || s.f.share.over() {
 		return
 	}
-	s.unfit()
+	s.failed()
 	s.tell("serve does not go on as " + s.Next + ", and stays " + s.Version)
-	s.Change = nil
+	s.Change, s.takes, s.lacks = nil, false, false
 	s.f.setEnds(false)
 	s.note()
 }
 
 func (s *shift) unfit() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failed()
+}
+
+func (s *shift) failed() {
 	if s.fault != nil {
 		s.tell("serve stays as it is: " + s.fault.Error())
 		s.fault = nil

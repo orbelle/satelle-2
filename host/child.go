@@ -1,0 +1,210 @@
+package host
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const drained = 2 * time.Second
+
+type stream struct {
+	file  *os.File
+	lines *lines
+	over  bool
+}
+
+func (o *stream) read() {
+	part := make([]byte, 1<<15)
+	for {
+		n, err := o.file.Read(part)
+		o.lines.Write(part[:n])
+		if err != nil {
+			o.over = !errors.Is(err, os.ErrDeadlineExceeded)
+			return
+		}
+	}
+}
+
+type child struct {
+	pid      int
+	file     string
+	scratch  string
+	agent    Agent
+	session  string
+	deadline time.Time
+
+	mu     sync.Mutex
+	killed bool
+	late   bool
+	left   bool
+	exited bool
+	lost   bool
+	status syscall.WaitStatus
+	over   chan struct{}
+
+	looks  sync.WaitGroup
+	reads  sync.WaitGroup
+	saying sync.Mutex
+	answer answer
+	last   string
+	log    *os.File
+	outs   []*stream
+}
+
+func (c *child) start(cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	c.pid = cmd.Process.Pid
+	cmd.Process.Release()
+	c.goOn()
+	return nil
+}
+
+func (c *child) goOn() {
+	c.over = make(chan struct{})
+	c.listen()
+	c.looks.Go(c.watch)
+}
+
+func (c *child) hears(f *Factory, outs ...*os.File) (err error) {
+	if c.log, err = os.OpenFile(filepath.Join(f.sessionDir(c.session), "output.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err != nil {
+		return err
+	}
+	use := adapters[c.agent.Program]
+	for i, each := range []func([]byte){
+		func(line []byte) { use.out(line, &c.answer) },
+		func(line []byte) {
+			c.last = cmp.Or(strings.TrimSpace(string(line)), c.last)
+			if use.err != nil {
+				use.err(string(line), &c.answer)
+			}
+		},
+	} {
+		c.outs = append(c.outs, &stream{file: outs[i], over: outs[i] == nil, lines: &lines{mu: &c.saying, keep: c.log, each: each}})
+	}
+	return nil
+}
+
+func (c *child) listen() {
+	for _, o := range c.outs {
+		if !o.over {
+			o.file.SetReadDeadline(time.Time{})
+			c.reads.Go(o.read)
+		}
+	}
+}
+
+func (c *child) until(at time.Time) {
+	for _, o := range c.outs {
+		o.file.SetReadDeadline(at)
+	}
+	c.reads.Wait()
+}
+
+func (c *child) look() (goesOn bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.left || c.exited {
+		return false
+	}
+	switch pid, err := syscall.Wait4(c.pid, &c.status, syscall.WNOHANG, nil); {
+	case errors.Is(err, syscall.EINTR):
+	case err != nil || pid == c.pid:
+		c.exited, c.lost = true, err != nil
+		return false
+	case !c.deadline.IsZero() && !c.killed && !time.Now().Before(c.deadline):
+		c.late = true
+		c.kill()
+	}
+	return true
+}
+
+func (c *child) watch() {
+	for c.look() {
+		time.Sleep(between)
+	}
+	c.mu.Lock()
+	left := c.left
+	c.mu.Unlock()
+	if left {
+		return
+	}
+	c.until(time.Now().Add(drained))
+	for _, o := range c.outs {
+		o.lines.end()
+		o.file.Close()
+	}
+	c.log.Close()
+	ended(c.file)
+	close(c.over)
+}
+
+func (c *child) kill() {
+	c.killed = true
+	syscall.Kill(-c.pid, syscall.SIGKILL)
+}
+
+func (c *child) stop() (left bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.left && !c.exited && !c.killed {
+		c.kill()
+	}
+	return c.left
+}
+
+func (c *child) end() {
+	if c.stop() {
+		c.looks.Wait()
+		c.left = false
+		c.over = make(chan struct{})
+		c.looks.Go(c.watch)
+		c.stop()
+	}
+	<-c.over
+	os.RemoveAll(c.scratch)
+}
+
+func (c *child) wait(ctx context.Context) error {
+	select {
+	case <-c.over:
+		return nil
+	case <-ctx.Done():
+	}
+	if c.stop() {
+		return errHanded
+	}
+	<-c.over
+	return nil
+}
+
+func (c *child) isOver() bool {
+	select {
+	case <-c.over:
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *child) outcome() (code int, err error) {
+	switch {
+	case c.lost:
+		return -1, errors.New("no status")
+	case !c.status.Exited():
+		return -1, fmt.Errorf("signal: %v", c.status.Signal())
+	case c.status.ExitStatus() != 0:
+		return c.status.ExitStatus(), fmt.Errorf("exit status %d", c.status.ExitStatus())
+	}
+	return 0, nil
+}
