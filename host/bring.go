@@ -99,19 +99,24 @@ func (p place) onto(ctx context.Context) string {
 }
 
 func (f *Factory) newest(ctx context.Context, a engine.Action) (engine.Action, error) {
-	p, err := f.made(ctx, a.Item)
+	p, err := f.place(ctx, a.Item)
 	if err != nil || !p.hasCommits() {
 		return a, ctx.Err()
 	}
-	remote, err := p.repository.remote(ctx)
+	remote, alone := p.repository.remote(ctx)
 	if ctx.Err() != nil {
 		return a, ctx.Err()
 	}
-	if err != nil {
-		return a, p.drop(ctx, p.tip())
+	if alone == nil {
+		if err := p.repository.fetch(ctx, p.id, a.Revision.ID); err != nil {
+			return a, fmt.Errorf("the work of %s goes on from %s, which this host does not hold: %w", p.id, a.Revision.ID, err)
+		}
 	}
-	if err := p.repository.fetch(ctx, p.id, a.Revision.ID); err != nil {
-		return a, fmt.Errorf("the work of %s goes on from %s, which this host does not hold: %w", p.id, a.Revision.ID, err)
+	if p, err = f.made(ctx, a.Item); err != nil {
+		return a, ctx.Err()
+	}
+	if alone != nil {
+		return a, p.drop(ctx, p.tip())
 	}
 	if err := f.align(ctx, p, a.Revision, false, true); err != nil {
 		return a, err

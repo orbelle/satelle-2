@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -544,8 +545,9 @@ func TestAC1AStoryGoesToTheNewestCommitUntilWorkRestsOnIt(t *testing.T) {
 
 func TestAC1ThePrimeGoesOnFromWhatAnotherHostDidAndItsWorkIsKept(t *testing.T) {
 	t.Parallel()
-	for _, own := range []bool{false, true} {
-		t.Run(fmt.Sprintf("the other host made a commit %v", own), func(t *testing.T) {
+	for _, c := range []struct{ own, bare bool }{{}, {own: true}, {bare: true}, {own: true, bare: true}} {
+		own := c.own
+		t.Run(fmt.Sprintf("the other host made a commit %v, the prime has no worktree %v", own, c.bare), func(t *testing.T) {
 			t.Parallel()
 			w := newStepped(t, manySteps)
 			bare := w.remote("origin", "main")
@@ -559,12 +561,19 @@ func TestAC1ThePrimeGoesOnFromWhatAnotherHostDidAndItsWorkIsKept(t *testing.T) {
 				git(t, bare, "branch", "made", "main")
 				done = engine.Revision{ID: lands(t, bare, "made", "made"), Base: base, Paths: []string{"made"}, Change: "made"}
 			}
-			git(t, bare, "update-ref", shared("sto_1", done.ID), done.ID)
 			first := w.begin("sto_1", "host 2").Answer(engine.Passed, "")
 			first.After = &done
 			must(t, w.Book.Finish(first, satelle))
 			if _, err := w.Revision(t.Context(), "sto_1"); err == nil {
 				t.Fatal("the prime holds the commit of the other host")
+			}
+			if c.bare {
+				must(t, w.unmake(t.Context(), p))
+				must(t, errors.Join(os.Remove(p.dir+".ready"), os.Remove(p.known())))
+				git(t, w.child, "worktree", "prune")
+				for _, ref := range []string{"refs/heads/" + p.branch(), p.base(), p.at()} {
+					git(t, w.child, "update-ref", "-d", ref)
+				}
 			}
 			want := done.ID
 			if tip := lands(t, bare, "main", "later"); !own {
@@ -572,13 +581,18 @@ func TestAC1ThePrimeGoesOnFromWhatAnotherHostDidAndItsWorkIsKept(t *testing.T) {
 			}
 
 			a, last := w.begin("sto_1", "host 1"), ""
-			r := w.runner(func(_ context.Context, given engine.Action) (engine.Report, error) {
+			run := w.runner(func(_ context.Context, given engine.Action) (engine.Report, error) {
 				if head := git(t, p.dir, "rev-parse", "HEAD"); given.Revision.ID != want || head != want {
 					t.Errorf("it works from %s at %s, and not from %s", given.Revision.ID, head, want)
 				}
 				last = w.commit(p, "last")
 				return engine.Report{Verdict: engine.Passed}, nil
-			}).Run(t.Context(), a)
+			})
+			if r := run.Run(t.Context(), a); last != "" || !strings.Contains(r.Lost, done.ID+", which this host does not hold") {
+				t.Fatalf("it does not wait for the commit of the other host: %+v", r)
+			}
+			git(t, bare, "update-ref", shared("sto_1", done.ID), done.ID)
+			r := run.Run(t.Context(), a)
 			if r.Verdict != engine.Passed {
 				t.Fatalf("%+v", r)
 			}
@@ -591,6 +605,7 @@ func TestAC1ThePrimeGoesOnFromWhatAnotherHostDidAndItsWorkIsKept(t *testing.T) {
 		})
 	}
 }
+
 func TestAC1OnlyAnAcceptedPassHoldsAStory(t *testing.T) {
 	t.Parallel()
 	passed, failed := verdictOf(engine.Passed), verdictOf(engine.Failed)
