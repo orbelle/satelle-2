@@ -1,0 +1,574 @@
+package host
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+const silent = "satelle "
+
+func says(line string) string { return "#!/bin/sh\necho " + line + "\n" }
+
+type shelf struct {
+	major int
+	older string
+	newer string
+}
+
+var shelves struct {
+	mu    sync.Mutex
+	last  int
+	files map[string]string
+	asked []string
+}
+
+func serveShelves() (stop func()) {
+	shelves.last, shelves.files = 10, map[string]string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		shelves.mu.Lock()
+		defer shelves.mu.Unlock()
+		shelves.asked = append(shelves.asked, r.URL.Path)
+		text, found := shelves.files[r.URL.Path]
+		if !found {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(text))
+	}))
+	os.Setenv("SATELLE_RELEASE_BASE", server.URL)
+	return server.Close
+}
+
+func newShelf() *shelf {
+	shelves.mu.Lock()
+	defer shelves.mu.Unlock()
+	shelves.last++
+	s := &shelf{major: shelves.last}
+	s.older, s.newer = s.line("9.1 commit 0123abcd release"), s.line("9.2 commit 4567cdef release")
+	return s
+}
+
+func (s *shelf) line(rest string) string { return fmt.Sprintf("satelle %d.%s", s.major, rest) }
+
+func (s *shelf) shipAs(rest, program, summed string) {
+	shelves.mu.Lock()
+	defer shelves.mu.Unlock()
+	asset := "satelle-" + runtime.GOOS + "-" + runtime.GOARCH
+	from := fmt.Sprintf("/download/v%d.%s/", s.major, rest)
+	shelves.files[from+asset] = program
+	shelves.files[from+"SHA256SUMS"] = fmt.Sprintf("%x  %s\n", sha256.Sum256([]byte(summed)), asset)
+}
+
+func (s *shelf) ship(rest, program string) { s.shipAs(rest, program, program) }
+
+func (s *shelf) requests() (n int) {
+	shelves.mu.Lock()
+	defer shelves.mu.Unlock()
+	for _, path := range shelves.asked {
+		if strings.HasPrefix(path, fmt.Sprintf("/download/v%d.", s.major)) || strings.Contains(path, "latest") {
+			n++
+		}
+	}
+	return n
+}
+
+func installed(t *testing.T, line string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "satelle")
+	write(t, path, says(line))
+	must(t, os.Chmod(path, 0o755))
+	return path
+}
+
+func holding(t *testing.T, path, line, before string) {
+	t.Helper()
+	want := map[string]string{"satelle": says(line)}
+	if before != "" {
+		want["satelle.prev"] = says(before)
+	}
+	files, err := os.ReadDir(filepath.Dir(path))
+	must(t, err)
+	for _, file := range files {
+		if got := read(t, filepath.Dir(path), file.Name()); got != want[file.Name()] {
+			t.Errorf("%s holds %q", file.Name(), got)
+		}
+	}
+	if len(files) != len(want) {
+		t.Errorf("there are %d files and not %d", len(files), len(want))
+	}
+}
+
+func (m *member) serveProgram(path, line string) (over chan error) {
+	m.t.Helper()
+	m.stop()
+	must(m.t, m.Close())
+	var err error
+	m.Factory, err = Open(m.Root)
+	must(m.t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	over = make(chan error, 1)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		over <- m.serveAs(ctx, path, line, func(s string) { m.said.Write([]byte(s + "\n")) })
+	}()
+	m.stop = func() { cancel(); <-ended }
+	m.t.Cleanup(m.stop)
+	return over
+}
+
+func (w *trial) followKey() {
+	w.t.Helper()
+	w.edit(configFile, "[machine]", "[machine]\nfollow_prime = true")
+	git(w.t, w.Root, "commit", "--quiet", "--all", "-m", "Follow")
+	w.apply()
+}
+
+func (w *trial) besides(prime string) {
+	w.t.Helper()
+	var offer json.RawMessage
+	if prime != silent {
+		text, err := json.Marshal(map[string]any{"items": 1, "runs": programOf(prime)})
+		must(w.t, err)
+		offer = text
+	}
+	w.role.know([]cloud.Host{{ID: 1, Machine: "nuc", Prime: true, Serves: true, Offer: offer}, {ID: 2, Machine: "attic", This: true, Serves: true}})
+}
+
+func (w *trial) looks(path string) string {
+	w.t.Helper()
+	w.followPrime(w.t.Context(), path, func(string) {})
+	return w.running().Stays
+}
+
+func (m *member) ofHost(id int64) cloud.Compared {
+	m.t.Helper()
+	now, err := m.Status(m.t.Context())
+	must(m.t, err)
+	for _, h := range now.Joined.Hosts {
+		if h.ID == id {
+			return h.Compared(now.Joined.Hosts)
+		}
+	}
+	return cloud.Compared{}
+}
+
+func (s *site) held() *fleet {
+	s.t.Helper()
+	return s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+}
+
+func (fl *fleet) open(ids ...string) {
+	fl.t.Helper()
+	for _, id := range ids {
+		write(fl.t, filepath.Join(fl.stage, "open-"+id), "")
+	}
+	for _, id := range ids {
+		fl.hosts[0].until(id+" ends", func() bool { return fl.hosts[0].ended(id) })
+	}
+}
+
+func (fl *fleet) bothWork() {
+	fl.t.Helper()
+	fl.ready()
+	a := fl.hosts[0]
+	for i, id := range []string{"sto_1", "sto_2"} {
+		a.raise(id)
+		a.until(id+" is begun", func() bool { return exists(filepath.Join(fl.stage, id)) })
+		if want := fmt.Sprintf("host %d", i+1); a.runs(id) != want {
+			fl.t.Fatalf("%s is with %s and not with %s", id, a.runs(id), want)
+		}
+	}
+}
+
+func TestAC1EachHostTellsTheHubWhichProgramItRuns(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf()
+	s := newSite(t, cloudtest.Migrated(t))
+	s.line = shelf.newer
+	a, b := s.pair()
+	a.serve()
+	a.says("this host is prime under number")
+	b.serveProgram(installed(t, shelf.older), shelf.older)
+	for _, m := range []*member{a, b} {
+		m.until("status names both programs", func() bool {
+			return m.ofHost(1) == cloud.Compared{Program: shelf.newer} && m.ofHost(2) == cloud.Compared{Program: shelf.older, Differs: true}
+		})
+	}
+	hosts, err := a.askHosts(t.Context(), a.server, "trial")
+	must(t, err)
+	if got := hosts[1].Runs(); got == nil || *got != (cloud.Program{Version: fmt.Sprintf("%d.9.1", shelf.major), Commit: "0123abcd", Build: "release"}) {
+		t.Errorf("the hub holds %+v", got)
+	}
+}
+
+func TestAC2WithoutTheKeyNothingIsFetchedOrChanged(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf()
+	shelf.ship("9.2", says(shelf.newer))
+	w := newTrial(t)
+	w.apply()
+	path := installed(t, shelf.older)
+	w.program.starts(shelf.older)
+	w.besides(shelf.newer)
+	for range 3 {
+		if why := w.looks(path); why != "" {
+			t.Errorf("it says %q", why)
+		}
+	}
+	if n := shelf.requests(); n != 0 {
+		t.Errorf("the releases were asked %d times", n)
+	}
+	holding(t, path, shelf.older, "")
+
+	w.followKey()
+	if why := w.looks(path); why != "" {
+		t.Errorf("with the key it says %q", why)
+	}
+	holding(t, path, shelf.newer, shelf.older)
+}
+
+func TestAC2TheKeyIsReadFromAFileWithAnUnknownKey(t *testing.T) {
+	t.Parallel()
+	w := newTrial(t)
+	w.followKey()
+	source, err := w.source()
+	must(t, err)
+	dir, err := w.substrate(t.Context(), source)
+	must(t, err)
+	if why := w.unreadable(t.Context(), source); why != "" {
+		t.Errorf("a file that can be read is said to be unreadable: %s", why)
+	}
+	write(t, filepath.Join(dir, configFile), "of_a_later_release = 1\n"+read(t, dir, configFile))
+	if why := w.unreadable(t.Context(), source); why != fmt.Sprintf("the applied commit %.12s: satelle.toml: unknown key of_a_later_release", source) {
+		t.Errorf("it says %q", why)
+	}
+	if follows, err := w.follows(t.Context()); !follows || err != nil {
+		t.Errorf("the key is not read: %v", err)
+	}
+	if why := w.unreadable(t.Context(), strings.Repeat("0", 40)); why != "" {
+		t.Errorf("a commit that is not here is said to be unreadable: %s", why)
+	}
+}
+
+func TestAC3WorkUnderWayEndsOnceBeforeTheHostGoesOn(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf()
+	shelf.ship("9.2", says(shelf.newer))
+	s := newSite(t, cloudtest.Migrated(t))
+	s.line = shelf.newer
+	fl := s.held()
+	a, b := fl.hosts[0], fl.hosts[1]
+	path := installed(t, shelf.older)
+	over := b.serveProgram(path, shelf.older)
+	a.until("the prime knows the older program", func() bool { return a.ofHost(2).Differs })
+	fl.bothWork()
+	a.followKey()
+	b.until("serve waits to go on", func() bool { now, err := b.Status(t.Context()); return err == nil && now.Change != nil })
+	holding(t, path, shelf.newer, shelf.older)
+	select {
+	case err := <-over:
+		t.Fatalf("serve did not wait for its work: %v", err)
+	default:
+	}
+	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
+	b.goesOn(over)
+	fl.open("sto_1", "sto_2")
+	for _, id := range []string{"sto_1", "sto_2"} {
+		if n := a.starts(id, "first"); n != 1 || len(a.did(id, engine.OpLapsed)) != 0 {
+			t.Errorf("the first step of %s was started %d times, and lapsed as %+v", id, n, a.did(id, engine.OpLapsed))
+		}
+	}
+	a.until("both run the same", func() bool { return a.ofHost(2) == cloud.Compared{Program: shelf.newer} })
+	if n := shelf.requests(); n != 2 {
+		t.Errorf("the releases were asked %d times", n)
+	}
+}
+
+func TestAC3AnOlderReleaseABuildThatIsNoneAndAnotherCommitAreNotTaken(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf()
+	w := newTrial(t)
+	w.followKey()
+	for _, c := range []struct{ name, prime, here, want string }{
+		{"older", shelf.line("9.0 commit 0123abcd release"), shelf.older, "which is not newer"},
+		{"another commit of the same number", shelf.line("9.1 commit 4567cdef release"), shelf.older, "which is not newer"},
+		{"a build of a person", shelf.line("9.2 commit 4567cdef dev"), shelf.older, "which is no release"},
+		{"no build", "satelle dev dev", shelf.older, "which is no release"},
+		{"a version of a branch", shelf.line("9.2-dev commit 4567cdef release"), shelf.older, "which is no release"},
+		{"no number here", shelf.newer, "satelle dev dev", "which has no number to compare"},
+		{"a prime of the release before", silent, shelf.older, "does not say which satelle it runs"},
+	} {
+		path := installed(t, c.here)
+		w.program.starts(c.here)
+		w.besides(c.prime)
+		if why := w.looks(path); !strings.Contains(why, c.want) {
+			t.Errorf("%s: it says %q", c.name, why)
+		}
+		holding(t, path, c.here, "")
+	}
+	if n := shelf.requests(); n != 0 {
+		t.Errorf("the releases were asked %d times", n)
+	}
+
+	shelf.ship("9.2", says(shelf.line("9.2 commit 89ab0000 release")))
+	path := installed(t, shelf.older)
+	w.program.starts(shelf.older)
+	w.besides(shelf.newer)
+	if why := w.looks(path); !strings.Contains(why, "says that it is "+shelf.line("9.2 commit 89ab0000 release")+", and the prime runs "+shelf.newer) {
+		t.Errorf("a release of another commit: it says %q", why)
+	}
+	holding(t, path, shelf.older, "")
+
+	shelf.ship("9.2", says(shelf.newer))
+	ahead := installed(t, shelf.line("9.3 commit 0123abcd release"))
+	w.program.starts(shelf.older)
+	if why := w.looks(ahead); !strings.Contains(why, "which is not newer") {
+		t.Errorf("a newer program was put here and serve does not run it yet: it says %q", why)
+	}
+	holding(t, ahead, shelf.line("9.3 commit 0123abcd release"), "")
+}
+
+func TestAC4AHostThatCannotFollowSaysWhyAndTriesOnce(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf()
+	w := newTrial(t)
+	w.followKey()
+	path := installed(t, shelf.older)
+	w.program.starts(shelf.older)
+	refused := func(prime, want string) {
+		t.Helper()
+		before := shelf.requests()
+		w.besides(prime)
+		why := w.looks(path)
+		if !strings.Contains(why, want) {
+			t.Errorf("it says %q and not %q", why, want)
+		}
+		asked := shelf.requests()
+		for range 3 {
+			if again := w.looks(path); again != why {
+				t.Errorf("then it says %q", again)
+			}
+		}
+		if asked == before || shelf.requests() != asked {
+			t.Errorf("the releases were asked %d times and then %d more", asked-before, shelf.requests()-asked)
+		}
+		holding(t, path, shelf.older, "")
+	}
+	refused(shelf.newer, "SHA256SUMS answers 404")
+	shelf.shipAs("9.3", says(shelf.line("9.3 release")), "something else")
+	refused(shelf.line("9.3 release"), "the checksum of satelle-")
+	shelf.ship("9.4", "this is no program")
+	refused(shelf.line("9.4 release"), "does not run")
+	shelf.ship("9.2", says(shelf.newer))
+	asked := shelf.requests()
+	w.besides(shelf.newer)
+	if why := w.looks(path); !strings.Contains(why, "404") || shelf.requests() != asked {
+		t.Errorf("a prime that goes back and forth is tried again: %q", why)
+	}
+
+	if os.Geteuid() != 0 {
+		shelf.ship("9.5", says(shelf.line("9.5 release")))
+		must(t, os.Chmod(filepath.Dir(path), 0o555))
+		refused(shelf.line("9.5 release"), "permission denied")
+		must(t, os.Chmod(filepath.Dir(path), 0o755))
+	}
+
+	held, err := holdProgram(path)
+	must(t, err)
+	shelf.ship("9.6", says(shelf.line("9.6 release")))
+	asked = shelf.requests()
+	w.besides(shelf.line("9.6 release"))
+	if why := w.looks(path); why != "" {
+		t.Errorf("while another serve changes the program it says %q", why)
+	}
+	holding(t, path, shelf.older, "")
+	must(t, held.Close())
+	for end := time.Now().Add(10 * time.Second); shelf.requests() == asked && time.Now().Before(end); time.Sleep(between) {
+		if why := w.looks(path); why != "" {
+			t.Fatalf("the next release is not tried: %q", why)
+		}
+	}
+	holding(t, path, shelf.line("9.6 release"), shelf.older)
+}
+
+func TestAC4AProgramThatWasPutInPlaceAndDoesNotRunIsNamedAndNotFetchedAgain(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf()
+	w := newTrial(t)
+	w.followKey()
+	r := w.replaceable(0)
+	path := installed(t, shelf.older)
+	var err error
+	r.change, err = w.watched(path, shelf.older)
+	must(t, err)
+	w.program.starts(shelf.older)
+	mark := filepath.Join(t.TempDir(), "asked")
+	shelf.ship("9.2", fmt.Sprintf("#!/bin/sh\n[ ! -e %q ] || exit 1\ntouch %q\necho %s\n", mark, mark, shelf.newer))
+	w.besides(shelf.newer)
+	if why := w.looks(path); why != "" {
+		t.Fatalf("it is not put in place: %s", why)
+	}
+	must(t, r.step(t.Context()))
+	asked := shelf.requests()
+	for range 3 {
+		if why := w.looks(path); !strings.Contains(why, "does not run") {
+			t.Errorf("it says %q", why)
+		}
+	}
+	if shelf.requests() != asked || r.Change != nil {
+		t.Error("it is fetched again, or serve goes on as it")
+	}
+}
+
+func TestAC4AHostThatCannotFollowGoesOnWithItsWork(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf()
+	s := newSite(t, cloudtest.Migrated(t))
+	s.line = shelf.newer
+	fl := s.held()
+	a, b := fl.hosts[0], fl.hosts[1]
+	a.followKey()
+	path := installed(t, shelf.older)
+	b.serveProgram(path, shelf.older)
+	for _, m := range []*member{a, b} {
+		m.until("status says why it does not follow", func() bool {
+			at := m.ofHost(2)
+			return at.Differs && strings.Contains(at.Stays, "it does not follow the prime: "+shelf.line("9.2 is not taken, and nothing is changed: ")) && strings.Contains(at.Stays, "404")
+		})
+	}
+	fl.bothWork()
+	fl.open("sto_1", "sto_2")
+	time.Sleep(again + brisk)
+	if n := shelf.requests(); n != 1 {
+		t.Errorf("the releases were asked %d times", n)
+	}
+	holding(t, path, shelf.older, "")
+}
+
+func TestAC5StatusNamesBothVersionsWhenAHostCannotReadTheAppliedCommit(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf()
+	s := newSite(t, cloudtest.Migrated(t))
+	s.line = shelf.newer
+	fl := s.held()
+	a, b := fl.hosts[0], fl.hosts[1]
+	b.serveProgram(installed(t, shelf.older), shelf.older)
+	fl.ready()
+	source, err := b.source()
+	must(t, err)
+	dir, err := b.substrate(t.Context(), source)
+	must(t, err)
+	write(t, filepath.Join(dir, configFile), "of_a_later_release = 1\n"+read(t, dir, configFile))
+	fault := fmt.Sprintf("the applied commit %.12s: satelle.toml: unknown key of_a_later_release", source)
+	want := "it runs " + shelf.older + ", which cannot read " + fault + ", and the prime runs " + shelf.newer
+	a.until("the prime knows", func() bool { return a.ofHost(2).Unread == want })
+	a.raise("sto_1")
+	a.until("the prime works", a.started("sto_1"))
+	a.raise("sto_2")
+	for _, m := range fl.hosts {
+		m.until("status says why no work goes there", func() bool {
+			now, err := m.Status(t.Context())
+			must(t, err)
+			return slices.ContainsFunc(append(now.Places, now.Waits...), func(l Line) bool { return l.Item == "sto_2" && strings.Contains(l.What, "(host 2): "+want) }) ||
+				m == b && now.Unread == fault && now.Name == "trial" && m.ofHost(2).Unread == want
+		})
+	}
+	fl.open("sto_1", "sto_2")
+	for _, step := range append(a.did("sto_1", engine.OpStarted), a.did("sto_2", engine.OpStarted)...) {
+		if step.Worker != "host 1" {
+			t.Errorf("%s was given %s", step.Worker, step.Step)
+		}
+	}
+}
+
+func TestAC5AHostThatSaysNothingIsNamedWithTheProgramOfThePrime(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf()
+	w := newTrial(t)
+	w.apply()
+	w.role.know([]cloud.Host{{ID: 1, Machine: "nuc", Prime: true, This: true, Offer: json.RawMessage(fmt.Sprintf(`{"runs":{"version":"%d.9.2","commit":"4567cdef","build":"release"}}`, shelf.major))}, {ID: 2, Machine: "attic", Serves: true}})
+	want := "it does not say what it can do, nor which satelle it runs, and the prime runs " + shelf.newer
+	if why, _ := w.unfit(t.Context(), w.role.known()[1], engine.Action{}, "child", nil); why != want {
+		t.Errorf("it says %q", why)
+	}
+}
+
+func TestAC6AHostOfTheReleaseBeforeIsGivenWorkAndIsNotFollowed(t *testing.T) {
+	t.Parallel()
+	for name, before := range map[string]int64{"as the prime": 1, "as a worker": 2} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			shelf := newShelf()
+			lines := []string{shelf.newer, shelf.older}
+			lines[before-1] = silent
+			s := newSite(t, cloudtest.Migrated(t))
+			s.line = lines[0]
+			fl := s.held()
+			a, b := fl.hosts[0], fl.hosts[1]
+			a.followKey()
+			path := installed(t, shelf.older)
+			b.serveProgram(path, lines[1])
+			fl.bothWork()
+			fl.open("sto_1", "sto_2")
+			if at := b.ofHost(before); at.Program != "does not say which satelle it runs" || at.Differs {
+				t.Errorf("status says %+v", at)
+			}
+			if before == 1 {
+				b.until("the other says why it does not follow", func() bool {
+					return b.ofHost(2).Stays == "it does not follow the prime: the prime does not say which satelle it runs"
+				})
+			}
+			holding(t, path, shelf.older, "")
+			if n := shelf.requests(); n != 0 {
+				t.Errorf("the releases were asked %d times", n)
+			}
+		})
+	}
+}
+
+func TestAC6TheOfferStillReadsAsTheReleaseBeforeReadsIt(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf()
+	var before struct {
+		Items  int               `json:"items"`
+		Full   string            `json:"full,omitempty"`
+		Ends   bool              `json:"ends,omitempty"`
+		Has    []string          `json:"has,omitempty"`
+		Lacks  map[string]string `json:"lacks,omitempty"`
+		Waits  map[string]string `json:"waits,omitempty"`
+		Load   *cloud.Load       `json:"load,omitempty"`
+		Places []string          `json:"places,omitempty"`
+		Behind bool              `json:"behind,omitempty"`
+	}
+	w := newTrial(t)
+	w.apply()
+	w.program.starts(shelf.older)
+	if err := json.Unmarshal(w.offer(), &before); err != nil || before.Items != 0 {
+		t.Errorf("a host that knows only its program is read as %+v %v", before, err)
+	}
+	w.able.items, w.able.full, w.able.found["one"], w.able.found["two"] = 3, "pressed", finding{}, finding{fault: "no"}
+	text := w.offer()
+	if err := json.Unmarshal(text, &before); err != nil || before.Items != 3 || before.Full != "pressed" || !slices.Equal(before.Has, []string{"one"}) || before.Lacks["two"] != "no" {
+		t.Errorf("%s is read as %+v %v", text, before, err)
+	}
+	if !strings.Contains(string(text), fmt.Sprintf(`"runs":{"version":"%d.9.1","commit":"0123abcd","build":"release"}`, shelf.major)) {
+		t.Errorf("the offer is %s", text)
+	}
+}

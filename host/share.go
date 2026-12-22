@@ -405,6 +405,8 @@ type offer struct {
 
 	Places []string `json:"places,omitempty"`
 	Behind bool     `json:"behind,omitempty"`
+
+	Runs *cloud.Program `json:"runs,omitempty"`
 }
 
 type obstacle struct {
@@ -482,9 +484,16 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) (why string, full bool) {
 	o, ok := f.offerOf(h)
 	var needs []string
+	if !h.This && !h.Serves {
+		return cmp.Or(o.Full, "its serve does not run"), false
+	}
+	hosts := f.role.known()
+	if why := h.Compared(hosts).Unread; why != "" {
+		return why, false
+	}
 	if !h.This {
-		if !h.Serves {
-			return cmp.Or(o.Full, "its serve does not run"), false
+		if !ok && h.Runs() == nil {
+			return "it does not say what it can do, nor which satelle it runs, and " + cloud.PrimeRuns(hosts), false
 		}
 		if !ok {
 			return "it does not say what it can do", false

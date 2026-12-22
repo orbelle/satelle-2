@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -94,9 +95,16 @@ func (c *change) replaced(ctx context.Context) bool {
 func versionOf(ctx context.Context, program string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, saysVersion)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, program, "version")
-	cmd.WaitDelay = letsGo
-	out, err := cmd.Output()
+	says := func() ([]byte, error) {
+		cmd := exec.CommandContext(ctx, program, "version")
+		cmd.WaitDelay = letsGo
+		return cmd.Output()
+	}
+	out, err := says()
+	for errors.Is(err, syscall.ETXTBSY) && ctx.Err() == nil {
+		wait(ctx, between)
+		out, err = says()
+	}
 	line, _, _ := strings.Cut(string(out), "\n")
 	if err != nil {
 		return "", fmt.Errorf("%s does not run: %w", program, errors.Join(err, ctx.Err()))
@@ -182,6 +190,7 @@ func (s *shift) takeBack() {
 func (s *shift) unfit() {
 	if s.fault != nil {
 		s.tell("serve stays as it is: " + s.fault.Error())
+		s.f.program.refuse(s.fault)
 		s.fault = nil
 	}
 }

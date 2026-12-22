@@ -84,6 +84,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	}
 	defer held.Close()
 	os.Remove(f.runtime(loadFile))
+	f.program.starts(version)
 	s, err := f.shift(ctx, program, version, tell)
 	if err != nil {
 		return err
@@ -130,6 +131,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			f.exchange(tidying, tell)
 		}
 	})
+	often(again, func() { f.followPrime(tidying, program, tell) })
 	err = s.run(ctx)
 	cut := f.share.holds()
 	f.share.stop()

@@ -160,7 +160,11 @@ func head(s host.Status) []string {
 	if s.Newer != "" {
 		newer = fmt.Sprintf("a newer commit %.12s waits: satelle apply", s.Newer)
 	}
-	lines := []string{fmt.Sprintf("%s: %s, at most %d items at once, applied %.12s", s.Name, serve, s.Items, s.Applied), s.Version, newer}
+	most := fmt.Sprintf("at most %d items at once, ", s.Items)
+	if s.Items == 0 {
+		most = ""
+	}
+	lines := []string{fmt.Sprintf("%s: %s, %sapplied %.12s", s.Name, serve, most, s.Applied), s.Version, newer}
 	switch {
 	case s.Machine != nil:
 		lines = append(lines, "load: "+s.Machine.Takes(), s.Machine.Measured())
@@ -181,9 +185,19 @@ func head(s host.Status) []string {
 	if j.SignedIn == "" {
 		who = j.Fault
 	}
+	if s.Unread != "" {
+		lines = append(lines, fmt.Sprintf("this program is %s, which cannot read %s, and %s", s.Version, s.Unread, cloud.PrimeRuns(j.Hosts)))
+	}
 	role := "its role is not known yet"
 	if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.This }); i >= 0 {
 		role = roleOf(j.Hosts[i])
+		at := j.Hosts[i].Compared(j.Hosts)
+		if at.Differs {
+			lines = append(lines, fmt.Sprintf("serve on this machine runs %s, and %s", at.Program, cloud.PrimeRuns(j.Hosts)))
+		}
+		if at.Stays != "" {
+			lines = append(lines, "this machine: "+at.Stays)
+		}
 	}
 	return append(lines, fmt.Sprintf("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent),
 		"this machine: "+role, "page "+j.Page)
@@ -292,7 +306,13 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 		if l := h.Load(); l != nil && !h.This {
 			load = l.Takes()
 		}
-		rows = append(rows, []string{h.Name(), roleOf(h), "signed in as a " + h.Signed, "seen " + h.Seen.Local().Format("2006-01-02 15:04:05"), work, this, load})
+		at := h.Compared(hosts)
+		differs := ""
+		if at.Differs {
+			differs = "differs from the prime"
+		}
+		rows = append(rows, []string{h.Name(), roleOf(h), "signed in as a " + h.Signed, "seen " + h.Seen.Local().Format("2006-01-02 15:04:05"), work, this, load,
+			at.Program, differs, at.Unread, at.Stays})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {

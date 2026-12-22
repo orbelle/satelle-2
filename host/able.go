@@ -40,6 +40,7 @@ type able struct {
 	items  int
 	full   string
 	behind bool
+	unread string
 }
 
 func (a *able) offer(load *cloud.Load) offer {
@@ -86,6 +87,10 @@ func (f *Factory) learn(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	unread := f.unreadable(ctx, source)
+	f.able.mu.Lock()
+	f.able.unread = unread
+	f.able.mu.Unlock()
 	c, err := f.configAt(ctx, source)
 	if err != nil {
 		return err
@@ -167,7 +172,7 @@ func (f *Factory) tries(ctx context.Context, a Agent, dir string, c Config) erro
 
 func (f *Factory) offer() json.RawMessage {
 	o := f.able.offer(f.loaded())
-	if o.Items == 0 && o.Load == nil {
+	if o.Runs = f.running(); o.Items == 0 && o.Load == nil && o.Runs == nil {
 		return nil
 	}
 	o.Ends = f.ends.Load()

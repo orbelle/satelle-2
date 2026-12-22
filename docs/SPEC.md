@@ -50,6 +50,7 @@ This document is the only statement of how Satelle behaves. Where the code, help
 - One service serves every factory the host has joined, each from one checkout.
 - A host is set up by install, login and join. Nothing after that needs a person at the host.
 - satelle doctor checks the whole install: binary, service, sign-in, hub, ledger, substrate, hooks, repositories, and each agent the factory names. It changes nothing, and gives the command that fixes each fault.
+- A factory may have its hosts follow the prime: each then installs the release that the prime runs by itself, and never an older one.
 - An update keeps the host's sign-in, factories and roles, and does not need the hub to answer.
 
 ## One machine

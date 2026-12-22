@@ -669,6 +669,35 @@ func TestTheOverviewShowsTheLoadOfEachHostAndWhy(t *testing.T) {
 	}
 }
 
+func TestAC1TheOverviewMarksTheHostThatDiffersFromThePrime(t *testing.T) {
+	t.Parallel()
+	runs := func(version, commit, build, more string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"runs":{"version":%q,"commit":%q,"build":%q%s}}`, version, commit, build, more))
+	}
+	w := newWorld(t)
+	w.source.hosts = []cloud.Host{
+		{ID: 1, Machine: "nuc", Prime: true, Offer: runs("2.9.2", "4567cdef", "release", "")},
+		{ID: 2, Machine: "same", Offer: runs("2.9.2", "4567cdef", "release", "")},
+		{ID: 3, Machine: "version", Offer: runs("2.9.1", "4567cdef", "release", `,"unread":"the applied commit 0123","stays":"the disk is full"`)},
+		{ID: 4, Machine: "commit", Offer: runs("2.9.2", "0123abcd", "release", "")},
+		{ID: 5, Machine: "build", Offer: runs("2.9.2", "4567cdef", "dev", "")},
+		{ID: 6, Machine: "before"},
+	}
+	body := w.get("/f/fac_1/").Body.String()
+	mark := ` <span class="tone-held">differs from the prime</span>`
+	for want, times := range map[string]int{
+		`<td data-label="Program">satelle 2.9.2 commit 4567cdef release</td>`: 2,
+		`<td data-label="Program">satelle 2.9.1 commit 4567cdef release` + mark + ` <small>it runs satelle 2.9.1 commit 4567cdef release, which cannot read the applied commit 0123, and the prime runs satelle 2.9.2 commit 4567cdef release</small> <small>it does not follow the prime: the disk is full</small></td>`: 1,
+		`<td data-label="Program">satelle 2.9.2 commit 0123abcd release` + mark + `</td>`: 1,
+		`<td data-label="Program">satelle 2.9.2 commit 4567cdef dev` + mark + `</td>`:     1,
+		`<td data-label="Program">does not say which satelle it runs</td>`:                1,
+	} {
+		if n := strings.Count(body, want); n != times {
+			t.Errorf("the page shows %s %d times and not %d:\n%s", want, n, times, body)
+		}
+	}
+}
+
 func TestTheOverviewShowsTheLimitOfWaitingStoriesAC6(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
