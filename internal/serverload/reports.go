@@ -21,9 +21,10 @@ type ReportMix struct {
 	Reports      int     `json:"reports"`
 	Observations int     `json:"observations"`
 	Intervals    int     `json:"intervals"`
+	Turns        int     `json:"turns"`
 }
 
-var ProductionMix = ReportMix{CPUs: 1.0 / 16, Hosts: 3, Reports: 3, Observations: 8, Intervals: 8}
+var ProductionMix = ReportMix{CPUs: 1.0 / 16, Hosts: 3, Reports: 3, Observations: 8, Intervals: 8, Turns: 4}
 
 func (m ReportMix) Entries() int { return m.Reports + m.Observations }
 
@@ -62,8 +63,8 @@ func (r *ReportsResult) Breach() string {
 }
 
 func (r *ReportsResult) Notes() string {
-	return fmt.Sprintf("State reports (%d hosts, %d reports and %d observations each per interval, %d intervals; 1 CPU at %.2f%%): one by one %s of hub CPU in %d commands, batched %s in %d commands, %.0f%%.",
-		r.Mix.Hosts, r.Mix.Reports, r.Mix.Observations, r.Mix.Intervals, 100*r.CPUs, r.OneByOne, r.OneByOneCommands, r.Batched, r.BatchedCommands, 100*r.Share())
+	return fmt.Sprintf("State reports (%d hosts, %d reports and %d observations each per interval, %d turns of %d intervals; 1 CPU at %.2f%%): one by one %s of hub CPU in %d commands, batched %s in %d commands, %.0f%%.",
+		r.Mix.Hosts, r.Mix.Reports, r.Mix.Observations, r.Mix.Turns, r.Mix.Intervals, 100*r.CPUs, r.OneByOne, r.OneByOneCommands, r.Batched, r.BatchedCommands, 100*r.Share())
 }
 
 func MeasureReports(ctx context.Context, dir, commit string, l Limits, m ReportMix) (*ReportsResult, string, error) {
@@ -111,7 +112,7 @@ func MeasureReports(ctx context.Context, dir, commit string, l Limits, m ReportM
 		return r, s.Logs(), err
 	}
 	r.Idle = idle.cpu
-	measure := func(batched bool) (time.Duration, int, error) {
+	measure := func(batched bool, cpu *time.Duration, commands *int) error {
 		sp, err := s.spent(ctx, func() (int, error) {
 			n := 0
 			for range m.Intervals {
@@ -123,15 +124,19 @@ func MeasureReports(ctx context.Context, dir, commit string, l Limits, m ReportM
 			}
 			return n, nil
 		})
-		cpu := sp.cpu - time.Duration(float64(idle.cpu)*float64(sp.wall)/float64(max(idle.wall, time.Millisecond)))
-		return max(cpu, 0), sp.commands, err
+		*cpu += sp.cpu - time.Duration(float64(idle.cpu)*float64(sp.wall)/float64(max(idle.wall, time.Millisecond)))
+		*commands += sp.commands
+		return err
 	}
-	if r.OneByOne, r.OneByOneCommands, err = measure(false); err != nil {
-		return r, s.Logs(), fmt.Errorf("reports one by one: %w", err)
+	for range m.Turns {
+		if err := measure(false, &r.OneByOne, &r.OneByOneCommands); err != nil {
+			return r, s.Logs(), fmt.Errorf("reports one by one: %w", err)
+		}
+		if err := measure(true, &r.Batched, &r.BatchedCommands); err != nil {
+			return r, s.Logs(), fmt.Errorf("batched reports: %w", err)
+		}
 	}
-	if r.Batched, r.BatchedCommands, err = measure(true); err != nil {
-		return r, s.Logs(), fmt.Errorf("batched reports: %w", err)
-	}
+	r.Batched = max(r.Batched, 0)
 	return r, s.Logs(), nil
 }
 
