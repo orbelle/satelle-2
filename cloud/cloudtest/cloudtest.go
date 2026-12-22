@@ -1,0 +1,179 @@
+package cloudtest
+
+import (
+	"bytes"
+	"context"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/machine"
+	"github.com/orbelle/satelle/v2/cloud/oidc"
+	"github.com/orbelle/satelle/v2/cloud/oidctest"
+	"github.com/orbelle/satelle/v2/cloud/service"
+	"github.com/orbelle/satelle/v2/cloud/store"
+	"github.com/orbelle/satelle/v2/cloud/web"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/internal/pgtest"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+const Password = "database-password-1"
+
+type Database struct {
+	Owner      string
+	Server     string
+	Hub        string
+	ServerRole string
+	HubRole    string
+}
+
+func must(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func Exec(t testing.TB, address string, statements ...string) {
+	t.Helper()
+	conn, err := pgx.Connect(context.Background(), address)
+	must(t, err)
+	defer conn.Close(context.Background())
+	for _, s := range statements {
+		if _, err := conn.Exec(context.Background(), s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+}
+
+func Empty(t testing.TB) Database {
+	t.Helper()
+	admin := pgtest.URL(t)
+	name := "cloud_" + strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(store.Secret()[:12]))
+	d := Database{ServerRole: name + "_server", HubRole: name + "_hub"}
+	at := func(role string) string {
+		u, err := url.Parse(admin)
+		must(t, err)
+		u.Path = "/" + name
+		if role != "" {
+			u.User = url.UserPassword(role, Password)
+		}
+		return u.String()
+	}
+	d.Owner, d.Server, d.Hub = at(""), at(d.ServerRole), at(d.HubRole)
+	Exec(t, admin, "CREATE DATABASE "+name, "CREATE ROLE "+d.ServerRole+" LOGIN PASSWORD '"+Password+"'", "CREATE ROLE "+d.HubRole+" LOGIN PASSWORD '"+Password+"'")
+	t.Cleanup(func() {
+		Exec(t, admin, "DROP DATABASE "+name+" WITH (FORCE)", "DROP ROLE "+d.ServerRole, "DROP ROLE "+d.HubRole)
+	})
+	return d
+}
+
+func Migrated(t testing.TB) Database {
+	t.Helper()
+	d := Empty(t)
+	_, err := store.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole)
+	must(t, err)
+	return d
+}
+
+type Log struct {
+	mu   sync.Mutex
+	text bytes.Buffer
+}
+
+func (l *Log) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(p)
+}
+
+func (l *Log) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
+}
+
+type Person struct{ Subject, Email, Principal string }
+
+var Ann = Person{"sub-ann", "ann@example.com", "ann"}
+
+type Stage struct {
+	Database
+	Log    Log
+	Issuer *oidctest.Issuer
+	t      testing.TB
+}
+
+func New(t testing.TB) *Stage {
+	t.Helper()
+	return &Stage{Database: Migrated(t), Issuer: oidctest.New(t, "satelle", "provider-secret-1"), t: t}
+}
+
+func (s *Stage) service(name string) *service.Service {
+	return &service.Service{Report: service.NewReport(name), Log: log.New(&s.Log, "", 0)}
+}
+
+func (s *Stage) StartHub() *httptest.Server {
+	s.t.Helper()
+	held, err := store.OpenHub(s.t.Context(), s.Hub, nil)
+	must(s.t, err)
+	hub := httptest.NewServer(machine.New(s.service(cloud.HubName), held))
+	s.t.Cleanup(func() {
+		hub.Close()
+		held.Close()
+	})
+	return hub
+}
+
+func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
+	s.t.Helper()
+	held, err := store.OpenServer(s.t.Context(), s.Server, nil)
+	must(s.t, err)
+	server := httptest.NewUnstartedServer(nil)
+	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Site: "https://satelle.example", Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal}
+	server.Config.Handler = web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, s.service(cloud.ServerName), held)
+	server.Start()
+	s.t.Cleanup(func() {
+		server.Close()
+		held.Close()
+	})
+	return server
+}
+
+func (s *Stage) SignIn(server string, who Person) *browsertest.Browser {
+	s.t.Helper()
+	b := browsertest.New(s.t, nil)
+	if page := SignIn(b, s.Issuer, server, who, "/"); page.Status != http.StatusOK || !strings.Contains(page.Body, "Signed in as "+who.Principal) {
+		s.t.Fatalf("the sign-in ended at %s with %d:\n%s\n%s", page.URL, page.Status, page.Body, s.Log.String())
+	}
+	return b
+}
+
+func SignIn(b *browsertest.Browser, issuer *oidctest.Issuer, server string, who Person, to string) *browsertest.Page {
+	issuer.SignIn(oidctest.Identity{Subject: who.Subject, Email: who.Email, EmailVerified: true})
+	return b.Follow(b.Open(server + "/auth/login?" + url.Values{"to": {to}}.Encode()))
+}
+
+func Confirm(b *browsertest.Browser, server, word, decision string) (asked, done *browsertest.Page) {
+	asked = b.Submit(b.Open(server+"/device"), "/device", url.Values{"user_code": {word}})
+	if asked.Status != http.StatusOK {
+		return asked, asked
+	}
+	return asked, b.Submit(asked, "/device", url.Values{"decision": {decision}})
+}
+
+func Ledger(n int, evidence string) []ledger.Event {
+	var events []ledger.Event
+	for range n {
+		events = ledger.Append(events, ledger.Event{At: "2026-12-22T01:02:03.5Z", Actor: "ann", ActorKind: ledger.KindPerson, Host: "nuc", Operation: "noted", Subject: "sto_00000001", Evidence: evidence})
+	}
+	return events
+}

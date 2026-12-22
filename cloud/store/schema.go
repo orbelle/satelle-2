@@ -1,0 +1,147 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const Command = "satelle-hub migrate --server-role ROLE --hub-role ROLE"
+
+var versions = []string{`
+CREATE TABLE cloud.accounts (
+	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	namespace text NOT NULL,
+	subject text NOT NULL,
+	email text NOT NULL,
+	principal text NOT NULL UNIQUE,
+	UNIQUE (namespace, subject)
+);
+CREATE TABLE cloud.sessions (
+	hash bytea PRIMARY KEY,
+	account bigint NOT NULL REFERENCES cloud.accounts,
+	expires timestamptz NOT NULL
+);
+CREATE TABLE cloud.devices (
+	code bytea PRIMARY KEY,
+	word bytea NOT NULL UNIQUE,
+	machine text NOT NULL,
+	account bigint REFERENCES cloud.accounts,
+	refused boolean NOT NULL DEFAULT false,
+	expires timestamptz NOT NULL
+);
+CREATE TABLE cloud.credentials (
+	hash bytea PRIMARY KEY,
+	account bigint NOT NULL REFERENCES cloud.accounts,
+	machine text NOT NULL,
+	made timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE cloud.factories (
+	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	account bigint NOT NULL REFERENCES cloud.accounts,
+	name text NOT NULL,
+	UNIQUE (account, name)
+);
+CREATE TABLE cloud.events (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	sequence bigint NOT NULL,
+	hash text NOT NULL,
+	event text NOT NULL,
+	PRIMARY KEY (factory, sequence)
+);
+`}
+
+const rights = `
+REVOKE ALL ON ALL TABLES IN SCHEMA cloud FROM %[1]s, %[2]s;
+REVOKE ALL ON SCHEMA cloud FROM %[1]s, %[2]s;
+GRANT USAGE ON SCHEMA cloud TO %[1]s, %[2]s;
+GRANT SELECT ON cloud.version TO %[1]s, %[2]s;
+GRANT SELECT, INSERT, UPDATE, DELETE ON cloud.accounts, cloud.sessions, cloud.devices, cloud.credentials TO %[1]s;
+GRANT SELECT ON cloud.factories, cloud.events TO %[1]s;
+GRANT SELECT (hash, account) ON cloud.credentials TO %[2]s;
+GRANT SELECT, INSERT ON cloud.factories, cloud.events TO %[2]s;
+`
+
+const migrating = 7305805931
+
+func connect(ctx context.Context, address string, tracer pgx.QueryTracer) (*pgxpool.Pool, error) {
+	config, err := pgxpool.ParseConfig(address)
+	if err != nil {
+		return nil, errors.New("it is not the address of a Postgres database")
+	}
+	config.ConnConfig.Tracer = tracer
+	return pgxpool.NewWithConfig(ctx, config)
+}
+
+func Migrate(ctx context.Context, address, serverRole, hubRole string) (int, error) {
+	pool, err := connect(ctx, address, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer pool.Close()
+	at := 0
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		var user string
+		if err := tx.QueryRow(ctx, "SELECT current_user FROM pg_advisory_xact_lock($1)", int64(migrating)).Scan(&user); err != nil {
+			return err
+		}
+		if serverRole == hubRole || serverRole == user || hubRole == user {
+			return fmt.Errorf("the role of the server (%s), the role of the hub (%s) and the role that migrates (%s) must be three", serverRole, hubRole, user)
+		}
+		if _, err := tx.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS cloud; CREATE TABLE IF NOT EXISTS cloud.version (version integer NOT NULL)"); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, "SELECT coalesce(max(version), 0) FROM cloud.version").Scan(&at); err != nil {
+			return err
+		}
+		if at > len(versions) {
+			return fmt.Errorf("the schema is at version %d, and this program knows %d: use the newer satelle-hub", at, len(versions))
+		}
+		for ; at < len(versions); at++ {
+			if _, err := tx.Exec(ctx, versions[at]); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM cloud.version"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO cloud.version (version) VALUES ($1)", at); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, fmt.Sprintf(rights, pgx.Identifier{serverRole}.Sanitize(), pgx.Identifier{hubRole}.Sanitize()))
+		return err
+	})
+	return at, err
+}
+
+func known(ctx context.Context, pool *pgxpool.Pool) error {
+	var at int
+	err := pool.QueryRow(ctx, "SELECT coalesce(max(version), 0) FROM cloud.version").Scan(&at)
+	var refused *pgconn.PgError
+	if errors.As(err, &refused) && (refused.Code == "42P01" || refused.Code == "3F000" || refused.Code == "42501") {
+		return fmt.Errorf("the schema cloud is not ready for this service (%s): run %s", refused.Message, Command)
+	}
+	if err != nil {
+		return err
+	}
+	if at != len(versions) {
+		return fmt.Errorf("the schema cloud is at version %d, and this program needs %d: run %s", at, len(versions), Command)
+	}
+	return nil
+}
+
+func open(ctx context.Context, address string, tracer pgx.QueryTracer) (*pgxpool.Pool, error) {
+	pool, err := connect(ctx, address, tracer)
+	if err != nil {
+		return nil, err
+	}
+	if err := known(ctx, pool); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return pool, nil
+}

@@ -83,7 +83,7 @@ func TestTheProgramCarriesNoWorkflowSkillOrExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	const root = "github.com/orbelle/satelle/v2/"
-	want := []string{root + "cmd/satelle []", root + "engine []", root + "host []", root + "ledger []"}
+	want := []string{root + "cloud []", root + "cloud/client []", root + "cmd/satelle []", root + "engine []", root + "host []", root + "ledger []"}
 	got := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if slices.Sort(got); !slices.Equal(got, want) {
 		t.Errorf("the program is built from %v, and what it embeds is in the brackets", got)
@@ -242,5 +242,17 @@ func TestAReleaseSaysItsVersionCommitAndKindAnywhere(t *testing.T) {
 	}
 	if err := exec.Command(released, "version", "more").Run(); err == nil {
 		t.Error("version takes an argument")
+	}
+}
+
+func TestAC4AnAgentThatDoesAStepNeitherSignsTheMachineInNorOut(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.refused("https", "login", "http://server.example")
+	w.refused("run satelle login URL", "logout")
+	w.refused("satelle COMMAND", "login")
+	w.env = append(w.env, "SATELLE_ITEM=sto_1", "SATELLE_SESSION=s")
+	for _, args := range [][]string{{"login", "https://server.example"}, {"logout"}, {"join"}} {
+		w.refused(args[0]+" is refused: this is an agent's session", args...)
 	}
 }

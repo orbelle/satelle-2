@@ -1,0 +1,221 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/orbelle/satelle/v2/cloud"
+)
+
+type lines struct {
+	mu   sync.Mutex
+	text bytes.Buffer
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(p)
+}
+
+func (l *lines) find(t *testing.T, pattern string) string {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		l.mu.Lock()
+		m := regexp.MustCompile(pattern).FindStringSubmatch(l.text.String())
+		l.mu.Unlock()
+		if m != nil {
+			return m[1]
+		}
+	}
+	t.Fatalf("the log never held %s:\n%s", pattern, l.text.String())
+	return ""
+}
+
+type running struct {
+	address, metrics string
+	log              *lines
+	stop             func() error
+}
+
+func start(t *testing.T, known error, work http.Handler, open *Service, args ...string) running {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	log := &lines{}
+	p := Program{Name: "satelle-trial", Version: "1.2.3", Commit: "abc", Usage: "usage", Address: "127.0.0.1:0",
+		Open: func(_ context.Context, s *Service) (Work, error) {
+			*open = *s
+			return Work{Handler: work, Known: func(context.Context) error { return known }, Close: func() {}}, nil
+		}}
+	done := make(chan error, 1)
+	go func() {
+		done <- p.Run(ctx, append([]string{"serve", "--metrics-addr", "127.0.0.1:0"}, args...), io.Discard, log)
+	}()
+	r := running{log: log, stop: func() error { cancel(); return <-done }}
+	r.address = "http://" + log.find(t, `requests listening on (\S+)\n`)
+	r.metrics = "http://" + log.find(t, `metrics listening on (\S+)\n`)
+	return r
+}
+
+func get(t *testing.T, address string, header ...string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, address, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < len(header); i += 2 {
+		req.Header.Add(header[i], header[i+1])
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
+}
+
+func TestAC9HealthSaysItsOwnNameAndWhetherTheDatabaseAnswers(t *testing.T) {
+	t.Setenv(machineSetting, "machine-7")
+	for _, c := range []struct {
+		known  error
+		status int
+		want   string
+	}{
+		{nil, http.StatusOK, `{"name":"satelle-trial","version":"1.2.3","commit":"abc","machine":"machine-7","database":true}`},
+		{errors.New("no"), http.StatusServiceUnavailable, `{"name":"satelle-trial","version":"1.2.3","commit":"abc","machine":"machine-7","database":false}`},
+	} {
+		r := start(t, c.known, http.NotFoundHandler(), &Service{}, "--behind-proxy")
+		if status, body := get(t, r.address+cloud.HealthPath); status != c.status || strings.TrimSpace(body) != c.want {
+			t.Errorf("AC9: %d %s", status, body)
+		}
+		if err := r.stop(); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func TestAC9TheReportCountsRequestsTimesErrorsAndTheDatabase(t *testing.T) {
+	t.Parallel()
+	var s Service
+	mux := http.NewServeMux()
+	statement := func(ctx context.Context, err error) {
+		s.Report.TraceQueryEnd(s.Report.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{}), nil, pgx.TraceQueryEndData{Err: err})
+	}
+	mux.HandleFunc("GET /things/{id}", func(w http.ResponseWriter, r *http.Request) {
+		statement(r.Context(), nil)
+		statement(r.Context(), errors.New("no"))
+	})
+	mux.HandleFunc("GET /broken", func(w http.ResponseWriter, r *http.Request) {
+		s.Machine(func(http.ResponseWriter, *http.Request) error { return errors.New("the reason") }).ServeHTTP(w, r)
+	})
+	r := start(t, nil, mux, &s)
+	get(t, r.address+"/things/secret-1")
+	get(t, r.address+"/things/secret-2")
+	if status, body := get(t, r.address+"/broken"); status != http.StatusInternalServerError || strings.Contains(body, "the reason") {
+		t.Errorf("AC9: a fault answers %d %s", status, body)
+	}
+	r.log.find(t, `(GET /broken failed: the reason)`)
+	_, text := get(t, r.metrics+"/metrics")
+	for _, want := range []string{
+		`satelle_requests_total{service="satelle-trial",route="GET /things/{id}",status="200"} 2`,
+		`satelle_requests_total{service="satelle-trial",route="GET /broken",status="500"} 1`,
+		`satelle_request_seconds_count{service="satelle-trial",route="GET /things/{id}"} 2`,
+		`satelle_request_seconds_bucket{service="satelle-trial",route="GET /things/{id}",le="+Inf"} 2`,
+		`satelle_request_errors_total{service="satelle-trial",route="GET /broken"} 1`,
+		`satelle_database_statements_total{service="satelle-trial",route="GET /things/{id}"} 4`,
+		`satelle_database_errors_total{service="satelle-trial",route="GET /things/{id}"} 2`,
+		`satelle_database_seconds_total{service="satelle-trial",route="GET /things/{id}"} `,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("AC9: the report does not hold %s", want)
+		}
+	}
+	if strings.Contains(text, "secret-1") {
+		t.Errorf("AC9: the report holds a path:\n%s", text)
+	}
+	if status, _ := get(t, r.address+"/metrics"); status != http.StatusNotFound {
+		t.Errorf("AC9: the report is on the public address: %d", status)
+	}
+	if err := r.stop(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAC1BehindAProxyOnlyWhatCameOverTLSIsServed(t *testing.T) {
+	t.Parallel()
+	r := start(t, nil, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), &Service{}, "--behind-proxy")
+	for want, header := range map[int][]string{http.StatusOK: {"X-Forwarded-Proto", "https"}, http.StatusForbidden: {"X-Forwarded-Proto", "http"}} {
+		if status, _ := get(t, r.address+"/", header...); status != want {
+			t.Errorf("AC1: %v gives %d", header, status)
+		}
+	}
+	if status, _ := get(t, r.address+"/"); status != http.StatusForbidden {
+		t.Errorf("AC1: with no header: %d", status)
+	}
+	if err := r.stop(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAC1AStoppingServiceFinishesTheRequestsInFlight(t *testing.T) {
+	t.Parallel()
+	entered, leave := make(chan struct{}), make(chan struct{})
+	r := start(t, nil, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(entered)
+		<-leave
+		io.WriteString(w, "finished")
+	}), &Service{}, "--drain", "20s")
+	answer := make(chan string, 1)
+	go func() {
+		_, body := get(t, r.address+"/")
+		answer <- body
+	}()
+	<-entered
+	stopped := make(chan error, 1)
+	go func() { stopped <- r.stop() }()
+	r.log.find(t, `(stopping: the requests in flight have 20s)`)
+	close(leave)
+	if body := <-answer; body != "finished" {
+		t.Errorf("AC1: the request in flight got %q", body)
+	}
+	if err := <-stopped; err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAC1ServeListensOnlyWhereItMay(t *testing.T) {
+	t.Parallel()
+	p := Program{Name: "satelle-trial", Usage: "the usage", Address: "127.0.0.1:0", Open: func(context.Context, *Service) (Work, error) {
+		return Work{}, errors.New("it was opened")
+	}}
+	for args, want := range map[string]string{
+		"serve": "it was opened", "serve --behind-proxy --addr 10.1.2.3:80 --metrics-addr 10.1.2.3:81 --drain 3s": "it was opened",
+		"serve --addr 0.0.0.0:80 --behind-proxy": "--addr", "serve --addr 8.8.8.8:80 --behind-proxy": "--addr", "serve --addr 10.1.2.3:80": "--behind-proxy",
+		"serve --metrics-addr 0.0.0.0:81": "--metrics-addr", "serve --metrics-addr 8.8.8.8:81": "--metrics-addr", "serve more": "the usage",
+		"serve --data /data": "the usage", "serve --drain 0s": "the usage", "": "the usage", "run": "the usage",
+	} {
+		if err := p.Run(t.Context(), strings.Fields(args), io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("AC1: %q: %v", args, err)
+		}
+	}
+	found, err := addresses("private:9091", func(net.IP) bool { return true })
+	if err == nil && (len(found) == 0 || !strings.HasSuffix(found[0], ":9091")) || err != nil && !strings.Contains(err.Error(), "no private address") {
+		t.Errorf("AC1: private is %v, %v", found, err)
+	}
+	var out bytes.Buffer
+	if err := (Program{Name: "satelle-trial", Version: "1.2.3", Commit: "abc"}).Run(t.Context(), []string{"version"}, &out, io.Discard); err != nil || out.String() != "satelle-trial version 1.2.3 commit abc\n" {
+		t.Errorf("AC1: version says %q %v", out.String(), err)
+	}
+}

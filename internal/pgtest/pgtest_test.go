@@ -98,8 +98,8 @@ func TestPortCollisionIsRetried(t *testing.T) {
 		": Bind for 127.0.0.1:5432 failed: port is already allocated":                                         true,
 		": Unable to find image 'postgres:17-alpine' locally":                                                 false,
 	} {
-		if got := portCollision(msg); got != want {
-			t.Errorf("AC5: portCollision(%q) = %v, want %v", msg, got, want)
+		if got := PortCollision(msg); got != want {
+			t.Errorf("AC5: PortCollision(%q) = %v, want %v", msg, got, want)
 		}
 	}
 }

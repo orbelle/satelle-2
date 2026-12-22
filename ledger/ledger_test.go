@@ -137,3 +137,13 @@ func TestMismatchNamesTheFirstSequenceThatDoesNotMatchAC7(t *testing.T) {
 		t.Fatalf("AC5: evidence digest %s", events[0].EvidenceDigest())
 	}
 }
+
+func TestAC5ContinueTakesOnlyWhatFollowsAnEvent(t *testing.T) {
+	events := chain(5)
+	if err := Continue(2, events[1].Hash, events[2:]); err != nil {
+		t.Fatal(err)
+	}
+	if Continue(2, events[0].Hash, events[2:]) == nil || Continue(1, events[1].Hash, events[2:]) == nil || Continue(0, "", events[2:]) == nil {
+		t.Fatal("AC5: took events that do not follow")
+	}
+}

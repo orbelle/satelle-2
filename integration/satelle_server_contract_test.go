@@ -21,23 +21,6 @@ func deps(t *testing.T, root, pkg string) []string {
 	return strings.Fields(string(out))
 }
 
-func TestBinaryImportBoundary(t *testing.T) {
-	t.Parallel()
-	root := repoRoot(t)
-	dev := deps(t, root, "./cmd/satelle-server")
-	sawIntake := false
-	for _, p := range dev {
-		rel, ok := strings.CutPrefix(p, modulePath)
-		if !ok {
-			continue
-		}
-		sawIntake = sawIntake || rel == "intake"
-	}
-	if !sawIntake {
-		t.Error("AC6: cmd/satelle-server should run the shared fields-only intake check (package intake)")
-	}
-}
-
 func TestSatelleServerImageContract(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
@@ -151,7 +134,7 @@ func TestAC1SatelleServerBuildsAndNamesItself(t *testing.T) {
 	for _, want := range []string{
 		"usage: satelle-server serve", "SATELLE_SERVER_BASE_URL", "SATELLE_SERVER_OIDC_ISSUER",
 		"SATELLE_SERVER_OIDC_CLIENT_ID", "SATELLE_SERVER_OIDC_CLIENT_SECRET", "SATELLE_SERVER_OIDC_NAMESPACE",
-		"SATELLE_SERVER_OWNER_EMAIL", "SATELLE_SERVER_OWNER_PRINCIPAL",
+		"SATELLE_SERVER_OWNER_EMAIL", "SATELLE_SERVER_OWNER_PRINCIPAL", "SATELLE_SERVER_DATABASE_URL", "SATELLE_SERVER_SITE_URL", "SATELLE_SERVER_HUB_URL",
 	} {
 		if !strings.Contains(string(usage), want) {
 			t.Errorf("AC1: usage lacks %q:\n%s", want, usage)

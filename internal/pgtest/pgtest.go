@@ -71,7 +71,7 @@ func resolve(getenv func(string) string, lookPath func(string) (string, error)) 
 }
 
 func missing(cause error) error {
-	return fmt.Errorf("the Postgres tests need a Postgres server: set %s to a database URL whose user may create schemas, "+
+	return fmt.Errorf("the Postgres tests need a Postgres server: set %s to a database URL whose user may create schemas, databases and roles, "+
 		"or install docker so the tests start a throwaway %s container (see README, Local checks): %v", Env, Image, cause)
 }
 
@@ -173,7 +173,7 @@ func Start(ctx context.Context) (string, func(), error) {
 		if err == nil {
 			break
 		}
-		if attempt >= 8 || !portCollision(err.Error()) || ctx.Err() != nil {
+		if attempt >= 8 || !PortCollision(err.Error()) || ctx.Err() != nil {
 			return "", nil, err
 		}
 		time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
@@ -273,9 +273,7 @@ func dockerContext() string {
 	return fmt.Sprintf("%q", name)
 }
 
-// portCollision reports whether docker run's error is a host port that
-// was already taken.
-func portCollision(msg string) bool {
+func PortCollision(msg string) bool {
 	return strings.Contains(msg, "address already in use") || strings.Contains(msg, "port is already allocated")
 }
 
