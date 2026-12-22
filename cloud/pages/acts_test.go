@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -231,4 +232,69 @@ func TestAC4AnActThatDoesNotSayWhatItWasMadeForIsNotStored(t *testing.T) {
 	if again := w.form(story, "Yes No"); again.action == yes.action {
 		t.Error("AC4: a later page asks for the same act")
 	}
+}
+
+func TestAC6ThePageListsTheRemotesAndOffersTheirActsToThoseWhoMay(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	const home = "/f/fac_1/"
+	w.hides(home, "Remotes")
+	w.apply(func(set *engine.Set) {
+		set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
+		set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1, By: []string{"patron"}}, "near": {Most: 1, Tries: 1}}
+	})
+	satelle := engine.Actor{Name: "satelle", Kind: ledger.KindSatelle}
+	for _, id := range []string{"rem_works", "rem_comes", "rem_over"} {
+		w.must(w.book.StartRemote(id, "far", "sto_1 waits <long>", satelle))
+	}
+	for id, host := range map[string]string{"rem_works": "host 7", "rem_over": "host 9"} {
+		w.must(w.book.JoinRemote(id, host, satelle))
+	}
+	w.must(w.book.EndRemote("rem_over", engine.Ending{Reason: "it did not answer", Failed: true}, satelle))
+	w.must(w.book.RemoteEnded("rem_over", satelle))
+	w.create("sto_1", engine.Created{Title: "One"})
+	run := w.next("sto_1")
+	w.must(w.book.Do(run, machine, "host 7"))
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true},
+		{ID: 7, Machine: "box", Serves: true, Offer: []byte(`{"items":1,"remote":"rem_works"}`)},
+		{ID: 9, Machine: "old", Gone: true, Offer: []byte(`{"items":1,"remote":"rem_over"}`)}}
+
+	w.says("Machines", "box (host 7) remote far rem_works has joined. Started", "by satelle, runs for less than a minute: sto_1 waits <long>", "One "+run.Step,
+		"rem_comes remote far rem_comes is coming", "it did not answer")
+	w.hides(home, "old (host 9)", "remote far rem_over", "Remotes are switched off")
+	w.same("AC6: ann, who has the role", w.offers(home, "ann"), "Stop remote rem_works", "Stop remote rem_comes", "Start remote far", "Start remote near", "Switch remotes off")
+	w.same("AC6: bo, who has no role", w.offers(home, "bo"), "Start remote near")
+	w.same("AC6: eve, whom the factory does not name", w.offers(home, "eve"))
+
+	said, _ := told[pages.MachinesAnswer](w)(w.answers().Machines(t.Context(), "fac_1", 1, 1))
+	var remotes []string
+	for _, m := range said.Machines.Items {
+		remotes = append(remotes, m.Machine+": "+m.Remote)
+	}
+	if text := strings.Join(remotes, "\n"); !strings.Contains(text, "box: remote rem_works of far has joined") || !strings.Contains(text, "rem_comes: remote rem_comes of far is coming") {
+		t.Errorf("AC6: the answer for a client holds the remotes\n%s", text)
+	}
+
+	for text, want := range map[string]cloud.Act{
+		"Stop remote rem_works": {About: "rem_works", To: cloud.RemoteStop},
+		"Start remote far":      {About: "far", To: cloud.RemoteStart},
+		"Switch remotes off":    {About: cloud.Remotes, To: cloud.RemoteOff},
+	} {
+		w.source.acts = nil
+		if sent := w.post(w.form(home, text)); sent.Code != http.StatusSeeOther || len(w.source.acts) != 1 {
+			t.Fatalf("AC6: %s is answered with %d, and sent %+v", text, sent.Code, w.source.acts)
+		}
+		if a := w.source.acts[0]; a.What != cloud.ActRemote || a.About != want.About || a.To != want.To {
+			t.Errorf("AC6: %s sent %+v", text, a)
+		}
+		w.shows(home, "ann asked: "+strings.ToLower(text[:1])+text[1:]+" waits")
+	}
+	wrong := w.form(home, "Start remote far")
+	if sent := w.post(wrong, "to", "pause"); sent.Code == http.StatusSeeOther {
+		t.Error("AC6: an act that no remote knows is sent")
+	}
+	w.source.acts = nil
+	w.must(w.book.SwitchRemotes(false, "", patron))
+	w.shows(home, "Remotes are switched off")
+	w.same("AC6: with remotes off", w.offers(home, "ann"), "Stop remote rem_works", "Stop remote rem_comes", "Switch remotes on")
 }

@@ -55,8 +55,22 @@ func (s sent) Says() string {
 		return strings.TrimSpace("new story " + s.Name())
 	case cloud.ActChange:
 		return "change of the story"
+	case cloud.ActRemote:
+		return remoteAct(s.Act)
 	}
 	return s.What + " " + s.About
+}
+
+func remoteAct(a cloud.Act) string {
+	if a.About == cloud.Remotes {
+		return "switch remotes " + a.To
+	}
+	return a.To + " remote " + a.About
+}
+
+func (f form) Says() string {
+	text := remoteAct(f.Act)
+	return strings.ToUpper(text[:1]) + text[1:]
 }
 
 func (s sent) Name() string {
@@ -117,6 +131,31 @@ func (p page) Starts(l line) []form {
 		return nil
 	}
 	return []form{p.form(cloud.Act{What: cloud.ActStart, About: l.Queue})}
+}
+
+func (p page) RemoteStarts(name string) []form {
+	if !p.named || p.state.Off || engine.MayRemote(p.applied, name, p.who) != nil {
+		return nil
+	}
+	return []form{p.form(cloud.Act{What: cloud.ActRemote, About: name, To: cloud.RemoteStart})}
+}
+
+func (p page) RemoteStops(r *engine.RemoteRun) []form {
+	if !p.named || !r.Ending.IsZero() || engine.MayStop(p.applied, r, p.who) != nil {
+		return nil
+	}
+	return []form{p.form(cloud.Act{What: cloud.ActRemote, About: r.ID, To: cloud.RemoteStop})}
+}
+
+func (p page) RemoteSwitch() []form {
+	if !p.named || engine.MaySwitch(p.applied, p.who) != nil {
+		return nil
+	}
+	to := cloud.RemoteOff
+	if p.state.Off {
+		to = cloud.RemoteOn
+	}
+	return []form{p.form(cloud.Act{What: cloud.ActRemote, About: cloud.Remotes, To: to})}
 }
 
 func (p page) Sent(about string) (shown []sent) {
@@ -184,6 +223,8 @@ func posted(r *http.Request) (cloud.Act, error) {
 	case cloud.ActAnswer:
 		whole = whole && a.For != 0 && (a.Answer == cloud.Yes || a.Answer == cloud.No)
 	case cloud.ActStart:
+	case cloud.ActRemote:
+		whole = whole && slices.Contains([]string{cloud.RemoteStart, cloud.RemoteStop, cloud.RemoteOff, cloud.RemoteOn}, a.To)
 	default:
 		whole = false
 	}

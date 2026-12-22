@@ -83,9 +83,12 @@ func (a Applied) set(version string) *Set {
 }
 
 type State struct {
-	Items  map[string]*Item
-	Order  []string
-	Limits map[Account]Limit
+	Items    map[string]*Item
+	Order    []string
+	Limits   map[Account]Limit
+	Remotes  map[string]*RemoteRun
+	Failures map[string]RemoteFailures
+	Off      bool
 }
 
 type Account struct {
@@ -247,10 +250,12 @@ type folder struct {
 	state   State
 	head    ledger.Event
 	acts    map[string]bool
+	hands   map[string]*RemoteRun
 }
 
 func newFolder() *folder {
-	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}}, acts: map[string]bool{}}
+	return &folder{applied: Applied{Sets: map[string]*Set{}}, acts: map[string]bool{}, hands: map[string]*RemoteRun{},
+		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Remotes: map[string]*RemoteRun{}, Failures: map[string]RemoteFailures{}}}
 }
 
 func (f *folder) follow(e ledger.Event) error {
@@ -258,13 +263,20 @@ func (f *folder) follow(e ledger.Event) error {
 		return fmt.Errorf("event %d does not follow event %d: the chain is broken", e.Sequence, f.head.Sequence)
 	}
 	if strings.HasPrefix(e.Operation, "engine.") {
+		before := f.holders(e.Subject)
 		err := f.fold(e)
+		f.worked(e, before)
 		if it := f.state.Items[e.Subject]; err == nil && it != nil {
 			if _, ok := f.applied.set(it.Version).Workflows[it.Workflow].Steps[it.Step]; !ok {
 				err = fmt.Errorf("the ledger does not hold step %s of %s that it is at", it.Step, it.Workflow)
 			}
 		}
 		if err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	if strings.HasPrefix(e.Operation, "remote.") {
+		if err := f.remote(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}

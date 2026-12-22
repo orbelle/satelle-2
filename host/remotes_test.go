@@ -1,0 +1,541 @@
+package host
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+const (
+	farKey   = "the-key-for-work-of-far-1618"
+	farToken = "the-token-of-far-3141"
+)
+
+const farAway = `
+[remotes.far]
+check = "far-check"
+start = "far-start"
+stop = "far-stop"
+key = "FAR_KEY"
+secrets = ["FAR_TOKEN"]
+most = 1
+after = "1s"
+idle = "4s"
+life = "1h"
+silent = "1h"
+every = "1s"
+limit = "30s"
+tries = 1
+[secrets.FAR_KEY]
+command = "far-key"
+[secrets.FAR_TOKEN]
+command = "far-token"
+`
+
+func farScripts(more ...string) map[string]string {
+	scripts := map[string]string{
+		"far-key": "echo " + farKey + "\n", "far-token": "echo " + farToken + "\n",
+		"far-check": "echo \"check $SATELLE_REMOTE $SATELLE_REMOTE_ITEMS\" >> $stage/calls\npwd >> $stage/at\ntest -e $stage/there-$SATELLE_REMOTE\n",
+		"far-start": "echo \"start $SATELLE_REMOTE\" >> $stage/calls\ntouch $stage/there-$SATELLE_REMOTE\n",
+		"far-stop":  "echo \"stop $SATELLE_REMOTE\" >> $stage/calls\nrm -f $stage/there-$SATELLE_REMOTE\n",
+		"hold":      hold, "look": "true\n",
+	}
+	for i := 0; i < len(more); i += 2 {
+		scripts[more[i]] = more[i+1]
+	}
+	return scripts
+}
+
+func (s *site) far(n int, config string, more ...string) *fleet {
+	return s.fleet(n, config+"[people]\nann = []\n", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, farScripts(more...))
+}
+
+func (m *member) remotesNow() (all []engine.RemoteRun) {
+	m.Book.View(func(_ engine.Applied, state engine.State) {
+		for _, r := range state.Remotes {
+			all = append(all, *r)
+		}
+	})
+	slices.SortFunc(all, func(a, b engine.RemoteRun) int { return a.Started.Compare(b.Started) })
+	return all
+}
+
+func (m *member) firstRemote(what string, is func(engine.RemoteRun) bool) (r engine.RemoteRun) {
+	m.t.Helper()
+	m.until("the first remote "+what, func() bool {
+		all := m.remotesNow()
+		if len(all) != 0 {
+			r = all[0]
+		}
+		return len(all) != 0 && is(r)
+	})
+	return r
+}
+
+func (fl *fleet) calls(does, id string) int {
+	data, _ := os.ReadFile(filepath.Join(fl.stage, "calls"))
+	return len(regexp.MustCompile("(?m)^"+does+" "+id).FindAllString(string(data), -1))
+}
+
+func (fl *fleet) comesAs(id string) *member {
+	fl.t.Helper()
+	w := fl.hosts[0].clone()
+	git(fl.t, w.child, "remote", "set-url", "origin", fl.bare)
+	m := fl.member(w, true)
+	_, err := m.Join(fl.t.Context(), m.server)
+	must(fl.t, err)
+	m.remoteID = id
+	m.serve()
+	return m
+}
+
+func TestAC1CheckRefusesARemoteThatIsNotWhole(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	path := filepath.Join(w.Root, folder, configFile)
+	config := read(t, w.Root, filepath.Join(folder, configFile))
+	for name, text := range farScripts() {
+		write(t, filepath.Join(w.Root, folder, "scripts", name), text)
+		must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts", name), 0o755))
+	}
+	write(t, path, config+farAway)
+	_, err := Check(w.Root)
+	must(t, err)
+	refuses := func(from, to, want string) {
+		t.Helper()
+		if !strings.Contains(farAway, from) {
+			t.Fatalf("there is no %s", from)
+		}
+		write(t, path, config+strings.Replace(farAway, from, to, 1))
+		if _, err := Check(w.Root); err == nil || !strings.Contains(err.Error(), "remotes.far"+want) {
+			t.Errorf("AC1: with %q for %q: %v", to, from, err)
+		}
+	}
+	for _, line := range strings.Split(strings.TrimSpace(farAway), "\n")[1:14] {
+		if key, _, _ := strings.Cut(line, " "); key != "secrets" {
+			refuses(line+"\n", "", "."+key+" is missing")
+		}
+	}
+	for _, key := range []string{`after = "1s"`, `idle = "4s"`, `silent = "1h"`, `every = "1s"`, `limit = "30s"`} {
+		name, _, _ := strings.Cut(key, " ")
+		refuses(key, name+` = "0s"`, "."+name+" is missing")
+	}
+	refuses("most = 1", "most = 0", ".most is missing")
+	refuses("tries = 1", "tries = -1", ".tries is missing")
+	refuses(`life = "1h"`, `life = "30s"`, ".life is 30s, and it must be longer than limit")
+	refuses(`stop = "far-stop"`, `stop = "nothing"`, ` names script "nothing"`)
+	refuses(`key = "FAR_KEY"`, `key = "OTHER"`, ` names secret "OTHER"`)
+	refuses(`["FAR_TOKEN"]`, `["OTHER"]`, ` names secret "OTHER"`)
+	write(t, path, config+strings.Replace(farAway, "tries = 1\n", "tries = 1\nby = [\"nobody\"]\n", 1))
+	if notes, err := Check(w.Root); err != nil || !slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, "remotes.far is for nobody") }) {
+		t.Errorf("AC1: %v %v", notes, err)
+	}
+}
+
+func TestAC2ARemoteIsStartedOnlyForWorkThatNoMachineHasRoomFor(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.far(1, strings.Replace(farAway, `after = "1s"`, `after = "4s"`, 1))
+	a := fl.hosts[0]
+	a.raise("sto_1")
+	a.until("the prime works", a.started("sto_1"))
+	must(t, a.Book.Create("sto_none", engine.Created{Title: "no repository"}, ann))
+	a.until("the item with no repository waits", func() bool { return a.waitsSince("sto_none", 6*time.Second) })
+	if len(a.remotesNow()) != 0 {
+		t.Fatalf("AC2: a remote was started for an item that no other machine can do: %+v", a.remotesNow())
+	}
+	raised := time.Now()
+	a.raise("sto_2")
+	r := a.firstRemote("is started", func(engine.RemoteRun) bool { return true })
+	if r.Started.Before(raised.Add(4*time.Second)) || !strings.Contains(r.Reason, "sto_2") || !strings.Contains(r.Reason, "works on 1 of 1 items") || r.Name != "far" {
+		t.Errorf("AC2: raised at %s: %+v", raised, r)
+	}
+	a.until("it is started", func() bool { return fl.calls("start", r.ID) == 1 })
+
+	due, err := a.Book.Due()
+	must(t, err)
+	i := slices.IndexFunc(due, func(d engine.Action) bool { return d.Item == "sto_2" })
+	if len(a.awaiting()) != 1 {
+		t.Errorf("AC2: %+v wait for a machine", a.awaiting())
+	}
+	a.stop()
+	a.obstructed(due[i], obstacle{why: "agent coder is at its limit", limit: true})
+	if waits := a.awaiting(); len(waits) != 0 {
+		t.Errorf("AC2: what an agent's limit holds back waits for a machine: %+v", waits)
+	}
+}
+
+func (m *member) waitsSince(id string, long time.Duration) bool {
+	found, ok := m.obstacleOf(id)
+	return ok && found.why != "" && found.since.Add(long).Before(time.Now())
+}
+
+func (m *member) obstacleOf(id string) (obstacle, bool) {
+	found, ok := m.Factory.waits.Load(id)
+	if !ok {
+		return obstacle{}, false
+	}
+	return found.(obstacle), true
+}
+
+type later struct {
+	scene
+	t     *testing.T
+	minds map[string]mind
+}
+
+func newLater(t *testing.T, change func(*engine.Remote)) *later {
+	t.Helper()
+	def := engine.Remote{Check: "c", Start: "s", Stop: "e", Key: "K", Most: 2, After: engine.Duration(time.Minute), Idle: engine.Duration(10 * time.Minute), Life: engine.Duration(8 * time.Hour),
+		Silent: engine.Duration(5 * time.Minute), Every: engine.Duration(time.Minute), Limit: engine.Duration(2 * time.Minute), Tries: 3}
+	if change != nil {
+		change(&def)
+	}
+	l := &later{t: t, minds: map[string]mind{}}
+	l.scene = scene{now: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC), holds: map[string][]string{}, leased: map[string]bool{}, mind: func(id string) mind { return l.minds[id] },
+		applied: engine.Applied{Current: "one", Sets: map[string]*engine.Set{"one": {Source: "one", Remotes: map[string]engine.Remote{"far": def}}}},
+		state:   engine.State{Remotes: map[string]*engine.RemoteRun{}, Failures: map[string]engine.RemoteFailures{}}}
+	return l
+}
+
+func (l *later) waiting(ids ...string) {
+	for _, id := range ids {
+		l.waits = append(l.waits, awaited{id, "all is full", l.now})
+	}
+}
+
+func (l *later) runs(id string, started time.Duration, change func(*engine.RemoteRun)) *engine.RemoteRun {
+	r := &engine.RemoteRun{ID: id, Name: "far", Version: "one", Started: l.now.Add(-started)}
+	if change != nil {
+		change(r)
+	}
+	l.state.Remotes[id] = r
+	l.minds[id] = mind{begun: true, looked: l.now}
+	return r
+}
+
+func (l *later) host(id int64, remote string, serves bool) {
+	l.hosts = append(l.hosts, cloud.Host{ID: id, Serves: serves, Offer: json.RawMessage(fmt.Sprintf(`{"items":1,"remote":%q}`, remote))})
+}
+
+func (l *later) decides(what string, want ...string) (deeds []deed) {
+	l.t.Helper()
+	deeds = l.decide()
+	var got []string
+	for _, d := range deeds {
+		text := strings.TrimSpace(d.does + " " + d.id)
+		if d.ending.Failed {
+			text += " failed"
+		}
+		got = append(got, text)
+	}
+	if !slices.Equal(got, want) {
+		l.t.Errorf("%s: %q, and not %q", what, got, want)
+	}
+	return deeds
+}
+
+func TestAC2AnIdleRemoteIsStoppedAndNeitherTheNumberNorTheLifeIsExceeded(t *testing.T) {
+	t.Parallel()
+	l := newLater(t, nil)
+	l.waiting("a", "b", "c")
+	l.decides("AC2: before `after`")
+	l.now = l.now.Add(time.Minute)
+	l.decides("AC2: three wait, and two is the most", "start", "start")
+	l.runs("rem_1", time.Second, nil)
+	l.decides("AC2: one comes", "start")
+	l.runs("rem_2", time.Second, func(r *engine.RemoteRun) { r.Ending = l.now })
+	l.minds["rem_2"] = mind{busy: true}
+	l.decides("AC2: one that is ending counts")
+	l.state.Off = true
+	l.decides("AC6: switched off", "end rem_1")
+
+	l = newLater(t, nil)
+	l.waiting("a")
+	l.now = l.now.Add(time.Minute)
+	l.runs("rem_1", time.Second, nil)
+	l.decides("AC2: one comes for the one that waits")
+
+	l = newLater(t, nil)
+	r := l.runs("rem_1", time.Hour, func(r *engine.RemoteRun) {
+		r.Host, r.Joined, r.Worked = "host 5", l.now.Add(-time.Hour), l.now.Add(-9*time.Minute)
+	})
+	l.host(5, "rem_1", true)
+	l.decides("AC2: idle for less than `idle`")
+	r.Worked = l.now.Add(-10 * time.Minute)
+	l.decides("AC2: idle", "hold rem_1")
+	l.minds["rem_1"] = mind{begun: true, looked: l.now, held: true}
+	l.decides("AC2: still idle at the next look", "end rem_1")
+	l.leased["host 5"] = true
+	l.decides("AC2: it was given work in between", "release rem_1")
+	l.minds["rem_1"] = mind{begun: true, looked: l.now}
+	r.Started = l.now.Add(-8*time.Hour + 2*time.Minute + time.Second)
+	l.decides("AC2: its life is not over")
+	r.Started = r.Started.Add(-time.Second)
+	r.Did = true
+	l.decides("AC2: `stop` is over before its life is", "end rem_1")
+	r.Did = false
+	l.decides("AC3: a life with no step done", "end rem_1 failed")
+}
+
+func TestAC5ARemoteInAQuietStepOfAnHourIsNotIdle(t *testing.T) {
+	t.Parallel()
+	l := newLater(t, nil)
+	r := l.runs("rem_1", 2*time.Hour, func(r *engine.RemoteRun) {
+		r.Host, r.Joined, r.Worked = "host 5", l.now.Add(-2*time.Hour), l.now.Add(-time.Hour)
+	})
+	l.host(5, "rem_1", true)
+	l.holds["host 5"] = []string{"sto_1"}
+	l.decides("AC5: a step that began an hour ago")
+	l.minds["rem_1"] = mind{begun: true, looked: l.now.Add(-time.Minute)}
+	if d := l.decides("AC5: `every` is over", "check rem_1"); len(d) == 1 && !slices.Equal(d[0].items, []string{"sto_1"}) {
+		t.Errorf("AC5: the check is told of %v", d[0].items)
+	}
+	l.minds["rem_1"] = mind{begun: true, looked: l.now, gone: "it is paused"}
+	l.decides("AC5: a bad check of one that serves")
+	delete(l.holds, "host 5")
+	r.Worked = l.now
+	l.decides("AC5: the step has ended now")
+	l.now = l.now.Add(10*time.Minute - time.Second)
+	l.minds["rem_1"] = mind{begun: true, looked: l.now}
+	l.decides("AC5: it is not idle for long enough since then")
+	l.now = l.now.Add(time.Second)
+	l.decides("AC5: it is", "hold rem_1")
+}
+
+func TestAC5ARemoteThatWorksIsCheckedWithItsItemAndStoppedOnlyWhenItIsIdle(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.far(1, farAway)
+	a := fl.hosts[0]
+	a.raise("sto_1")
+	a.until("the prime works", a.started("sto_1"))
+	a.raise("sto_2")
+	r := a.firstRemote("is started", func(engine.RemoteRun) bool { return true })
+	a.until("its machine is there", func() bool { return exists(filepath.Join(fl.stage, "there-"+r.ID)) })
+	b := fl.comesAs(r.ID)
+	a.until("the remote works", func() bool { return exists(filepath.Join(fl.stage, "sto_2")) })
+	a.until("it is checked while it works", func() bool { return fl.calls("check", r.ID+" sto_2") >= 6 })
+	if r = a.remotesNow()[0]; !r.Ending.IsZero() || r.Host != "host 2" || r.Joined.IsZero() || a.runs("sto_2") != "host 2" {
+		t.Fatalf("AC5: %+v, and %s works", r, a.runs("sto_2"))
+	}
+	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
+	r = a.firstRemote("has ended", func(r engine.RemoteRun) bool { return !r.Ended.IsZero() })
+	if idle := r.Ending.Sub(r.Worked); idle < 4*time.Second || r.Failed || !r.Did || r.Why != "it had no work for 4s" || len(a.remotesNow()) != 1 {
+		t.Errorf("AC2: after %s %+v", idle, r)
+	}
+	if fl.calls("start", r.ID) != 1 || fl.calls("stop", r.ID) != 1 || exists(filepath.Join(fl.stage, "there-"+r.ID)) {
+		t.Error("AC2: the machine was not started once and stopped once")
+	}
+	if b.ended("sto_1") {
+		t.Error("the first story was not held")
+	}
+	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+}
+
+func TestAC2OnlyThePrimeRunsTheScripts(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.far(2, farAway)
+	fl.ready()
+	a, b := fl.hosts[0], fl.hosts[1]
+	for _, id := range []string{"sto_1", "sto_2"} {
+		a.raise(id)
+		a.until(id+" is at work", a.started(id))
+	}
+	a.raise("sto_3")
+	r := a.firstRemote("is started", func(engine.RemoteRun) bool { return true })
+	b.until("the other host knows of it", func() bool { return len(b.remotesNow()) == 1 })
+	a.until("it was checked often", func() bool { return fl.calls("check", r.ID) > 5 })
+	for line := range strings.Lines(read(t, fl.stage, "at")) {
+		if strings.TrimSpace(line) != a.Root {
+			t.Fatalf("AC2: a script ran in %s, and the prime is in %s", line, a.Root)
+		}
+	}
+	if fl.calls("start", "rem_") != 1 || len(b.remotes.minds) != 0 {
+		t.Errorf("AC2: %d were started, and the other host minds %v", fl.calls("start", "rem_"), b.remotes.minds)
+	}
+	if o, _ := offered(b.role.known()[1]); slices.Contains(o.Has, secretOf("FAR_KEY")) || o.Lacks[secretOf("FAR_KEY")] != "" {
+		t.Error("AC2: a machine that is not prime looked for the key of a remote")
+	}
+}
+
+func TestAC3TheNextPrimeTakesOverWhatWasStarted(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.far(2, strings.Replace(farAway, `silent = "1h"`, `silent = "12s"`, 1), "far-start",
+		"echo \"start $SATELLE_REMOTE\" >> $stage/calls\ntouch $stage/there-$SATELLE_REMOTE\nwhile :; do sleep 0.1; done\n")
+	fl.ready()
+	a, b := fl.hosts[0], fl.hosts[1]
+	for _, id := range []string{"sto_1", "sto_2"} {
+		a.raise(id)
+		a.until(id+" is at work", a.started(id))
+	}
+	a.raise("sto_3")
+	r := a.firstRemote("is started", func(engine.RemoteRun) bool { return true })
+	a.until("the start runs", func() bool { return fl.calls("start", r.ID) == 1 })
+	a.stop()
+	b.says("this host is prime under number")
+	r = b.firstRemote("has ended", func(r engine.RemoteRun) bool { return !r.Ended.IsZero() })
+	if fl.calls("start", "rem_") != 1 || fl.calls("stop", r.ID) != 1 || exists(filepath.Join(fl.stage, "there-"+r.ID)) {
+		t.Errorf("AC3: %s", read(t, fl.stage, "calls"))
+	}
+	if r.Name != "far" || !strings.Contains(r.Reason, "sto_3 waits since") || r.Started.IsZero() || r.Why != "it was not ready for work in 12s" || !r.Failed {
+		t.Errorf("AC3: the ledger holds %+v", r)
+	}
+	b.until("the ledger is sent", func() bool { j, err := b.Joined(); return err == nil && j.Unsent == 0 })
+	if ledger.Verify(b.events0()) != nil {
+		t.Error("AC3: the ledger does not hold together")
+	}
+}
+
+func TestAC3ARemoteThatNeverJoinsOrStopsAnsweringIsEndedAndNotStartedWithoutEnd(t *testing.T) {
+	t.Parallel()
+	l := newLater(t, nil)
+	l.runs("rem_1", 5*time.Minute, nil)
+	l.decides("AC3: it never joined", "end rem_1 failed")
+	l = newLater(t, nil)
+	r := l.runs("rem_1", time.Hour, func(r *engine.RemoteRun) {
+		r.Host, r.Joined, r.Worked, r.Did = "host 5", l.now.Add(-time.Hour), l.now, true
+	})
+	l.host(5, "rem_1", false)
+	l.holds["host 5"] = []string{"sto_1"}
+	l.minds["rem_1"] = mind{begun: true, looked: l.now, away: l.now.Add(-4 * time.Minute)}
+	l.decides("AC3: it was silent for less than `silent`")
+	l.minds["rem_1"] = mind{begun: true, looked: l.now, away: l.now.Add(-5 * time.Minute)}
+	l.decides("AC3: it stopped answering", "end rem_1 failed")
+	l.minds["rem_1"] = mind{begun: true, looked: l.now, gone: "no such machine"}
+	l.decides("AC3: it is gone", "end rem_1 failed")
+	l.hosts = nil
+	l.host(5, "rem_1", true)
+	delete(l.holds, "host 5")
+	r.Did, r.Worked = false, time.Time{}
+	l.waiting("a")
+	l.now = l.now.Add(time.Minute)
+	l.state.Failures["far"] = engine.RemoteFailures{Row: 3}
+	l.minds["rem_1"] = mind{begun: true, looked: l.now, held: true}
+	l.decides("AC3: it can do nothing of what waits", "end rem_1 failed")
+
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.far(1, strings.NewReplacer(`silent = "1h"`, `silent = "2s"`, "tries = 1", "tries = 2").Replace(farAway))
+	a := fl.hosts[0]
+	a.raise("sto_1")
+	a.until("the prime works", a.started("sto_1"))
+	a.raise("sto_2")
+	a.until("two have ended", func() bool {
+		all := a.remotesNow()
+		return len(all) == 2 && !all[0].Ended.IsZero() && !all[1].Ended.IsZero()
+	})
+	time.Sleep(3 * looking)
+	if n := len(a.remotesNow()); n != 2 {
+		t.Fatalf("AC3: %d were started, and `tries` is 2", n)
+	}
+	now, err := a.Status(t.Context())
+	must(t, err)
+	if text := now.Remotes.Names[0].String(); !strings.Contains(text, "failed 2 times in a row, so none is started by itself") || !strings.HasSuffix(text, "it was not ready for work in 2s") {
+		t.Errorf("AC3: status says %s", text)
+	}
+	_, err = a.StartRemote("far", ann)
+	must(t, err)
+	a.until("a person begins again", func() bool { return fl.calls("start", "rem_") == 3 })
+}
+
+func TestAC3AStopThatFailsIsNamedAndTriedAgain(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.far(1, farAway, "far-stop", "echo \"stop $SATELLE_REMOTE\" >> $stage/calls\ntest -e $stage/mended || { echo \"the provider is down $(date +%N)\"; exit 1; }\nrm -f $stage/there-$SATELLE_REMOTE\n")
+	a := fl.hosts[0]
+	id, err := a.StartRemote("far", ann)
+	must(t, err)
+	a.until("its machine is there", func() bool { return exists(filepath.Join(fl.stage, "there-"+id)) })
+	must(t, a.StopRemote(id, "not today", ann))
+	a.until("the stop is tried again", func() bool { return fl.calls("stop", id) >= 3 })
+	r := a.remotesNow()[0]
+	if !strings.HasPrefix(r.Fault, "the provider is down") || !r.Ended.IsZero() || r.Why != "not today" || r.By != "ann" {
+		t.Errorf("AC3: %+v", r)
+	}
+	if n := strings.Count(strings.Join(operations(a.events0(), id), " "), engine.OpRemoteFault); n != 1 {
+		t.Errorf("AC3: the fault was recorded %d times", n)
+	}
+	_, err = a.StartRemote("far", ann)
+	holds(t, err, "has 1 of 1 machines")
+	now, err := a.Status(t.Context())
+	if err != nil || !strings.Contains(now.Remotes.Runs[0].Says(), "tried again: the provider is down") {
+		t.Errorf("AC3: %+v %v", now.Remotes, err)
+	}
+	write(t, filepath.Join(fl.stage, "mended"), "")
+	a.firstRemote("has ended", func(r engine.RemoteRun) bool { return !r.Ended.IsZero() })
+}
+
+func TestAC4TheStartGetsTheKeyAndTheSecretsOnlyInItsEnvironment(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	keeps := "env > $stage/env-NAME\necho \"$0 $*\" > $stage/args-NAME\nps -eo args > $stage/ps-NAME\n"
+	fl := s.far(1, farAway, "far-check", strings.ReplaceAll(keeps, "NAME", "check")+"exit 1\n", "far-stop", strings.ReplaceAll(keeps, "NAME", "stop"),
+		"far-start", strings.ReplaceAll(keeps, "NAME", "start")+"echo it took $SATELLE_AGENT_SIGNIN_KEY and $FAR_TOKEN\nexit 1\n")
+	a := fl.hosts[0]
+	id, err := a.StartRemote("far", ann)
+	must(t, err)
+	r := a.firstRemote("has ended", func(r engine.RemoteRun) bool { return !r.Ended.IsZero() })
+	if r.Why != "it was not started: it took [hidden] and [hidden]" || !r.Failed {
+		t.Errorf("AC4: %+v", r)
+	}
+	given := read(t, fl.stage, "env-start")
+	for _, line := range []string{"SATELLE_AGENT_SIGNIN_KEY=" + farKey, "FAR_TOKEN=" + farToken, "SATELLE_REMOTE=" + id, "SATELLE_REMOTE_NAME=far", "SATELLE_SERVER=" + a.server, "SATELLE_REMOTE_LIFE=3600", "SATELLE_FACTORY_URL=", "SATELLE_REMOTE_ITEMS="} {
+		if !slices.Contains(strings.Split(given, "\n"), line) {
+			t.Errorf("AC4: the start is not given %s", strings.NewReplacer(farKey, hidden, farToken, hidden).Replace(line))
+		}
+	}
+	for _, name := range []string{"check", "stop"} {
+		if env := read(t, fl.stage, "env-"+name); strings.Contains(env, farKey) || !strings.Contains(env, "FAR_TOKEN="+farToken) {
+			t.Errorf("AC4: %s is given the key, or not its secret", name)
+		}
+	}
+	events, err := json.Marshal(a.events0())
+	must(t, err)
+	hub := strings.Join(column(t, s.Owner, "SELECT event FROM cloud.events UNION ALL SELECT offer::text FROM cloud.hosts"), "\n")
+	where := map[string]string{"the ledger": string(events), "the log": a.said.String(), "the hub": hub}
+	for _, name := range []string{"check", "start", "stop"} {
+		where["the arguments of "+name] = read(t, fl.stage, "args-"+name)
+		where["the command lines during "+name] = read(t, fl.stage, "ps-"+name)
+	}
+	for name, text := range where {
+		if strings.Contains(text, farKey) || strings.Contains(text, farToken) {
+			t.Errorf("AC4: %s holds a secret", name)
+		}
+	}
+}
+
+func TestAC6WithoutAServerNoRemoteIsStartedAndStatusSaysWhy(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	config := read(t, w.Root, filepath.Join(folder, configFile))
+	write(t, filepath.Join(w.Root, folder, configFile), config+farAway)
+	for name, text := range farScripts() {
+		write(t, filepath.Join(w.Root, folder, "scripts", name), text)
+		must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts", name), 0o755))
+	}
+	git(t, w.Root, "add", "--all")
+	git(t, w.Root, "commit", "--quiet", "-m", "Far")
+	w.apply()
+	_, err := w.StartRemote("far", ann)
+	if holds(t, err, "has not joined a server"); !errors.As(err, new(engine.Refusal)) {
+		t.Errorf("AC6: %v is no refusal", err)
+	}
+	now, err := w.Status(t.Context())
+	if err != nil || !strings.Contains(now.Remotes.Why, "has not joined a server") {
+		t.Errorf("AC6: %+v %v", now.Remotes, err)
+	}
+}

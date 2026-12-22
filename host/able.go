@@ -206,6 +206,9 @@ func (f *Factory) learn(ctx context.Context) error {
 		})
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Secrets)) {
+		if c.onlyRemotes(name) {
+			continue
+		}
 		look(secretOf(name), secretGood, secretBad, func() error {
 			ctx, cancel := context.WithTimeout(ctx, trying)
 			defer cancel()
@@ -277,6 +280,7 @@ func (f *Factory) offer(ctx context.Context) json.RawMessage {
 	if f.unchecked() {
 		o.Items = 0
 	}
+	o.Remote = f.remoteID
 	o.Ends = f.ends.Load()
 	o.Waits = map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {

@@ -35,6 +35,11 @@ const usage = `satelle COMMAND
                                     --adopt goes on at STEP under the applied workflow
   answer ID GATE yes|no REASON      answer what a person is asked
   start QUEUE                       start a queue that waits for you, or for more items
+  remote start NAME                 start a machine of the remote NAME, also when it failed too often to be started
+                                    by itself
+  remote stop ID [REASON]           stop that machine; what it works on goes on elsewhere
+  remote off [REASON]               start no more of them, and stop each once it has no work
+  remote on                         let Satelle start them again
   login [--device] URL              sign this machine in to a server; you confirm it in a browser;
                                     --device signs it in only for work
   login URL --key [--key-from COMMAND]
@@ -123,7 +128,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	name := args[0]
 	args = args[1:]
-	if (name == "story" || name == "key" || name == "service") && len(args) != 0 {
+	if (name == "story" || name == "key" || name == "service" || name == "remote") && len(args) != 0 {
 		name += " " + args[0]
 		args = args[1:]
 	}
@@ -229,6 +234,10 @@ var commands = map[string]command{
 	"move":         {2, -1, call.move},
 	"answer":       {4, -1, call.answer},
 	"start":        {1, 1, call.start},
+	"remote start": {1, 1, call.remoteStart},
+	"remote stop":  {1, -1, call.remoteStop},
+	"remote off":   {0, -1, call.remoteOff},
+	"remote on":    {0, 0, call.remoteOn},
 	"join":         {0, 2, call.join},
 	"hand-back":    {0, 0, call.handBack},
 	"serve":        {0, 0, call.serve},

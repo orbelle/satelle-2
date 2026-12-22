@@ -96,7 +96,24 @@ type machine struct {
 	Role    string
 	Program cloud.Compared
 	Runs    []line
+	Remote  *engine.RemoteRun
 }
+
+func (m machine) Name() string {
+	if m.ID == 0 {
+		return m.Remote.ID
+	}
+	return m.Host.Name()
+}
+
+func (m machine) Ran() string { return m.Remote.Ran(time.Now()) }
+
+type remoteOn struct {
+	Page    page
+	Machine machine
+}
+
+func (p page) Remote(m machine) remoteOn { return remoteOn{p, m} }
 
 type agent struct {
 	cloud.Agent
@@ -108,9 +125,17 @@ type on struct {
 	cloud.Agent
 }
 
-func machines(hosts []cloud.Host, runs []line) (all []machine) {
+func machines(hosts []cloud.Host, runs []line, state engine.State) (all []machine) {
+	shown := map[string]bool{}
 	for _, h := range hosts {
-		m := machine{Host: h, Role: "stands by", Program: h.Compared(hosts)}
+		r := state.Remotes[h.Remote()]
+		if r != nil && !r.Ended.IsZero() {
+			continue
+		}
+		if r != nil {
+			shown[r.ID] = true
+		}
+		m := machine{Host: h, Role: "stands by", Program: h.Compared(hosts), Remote: r}
 		switch {
 		case h.Gone:
 			m.Role = "gone"
@@ -125,6 +150,11 @@ func machines(hosts []cloud.Host, runs []line) (all []machine) {
 			}
 		}
 		all = append(all, m)
+	}
+	for _, r := range state.OpenRemotes() {
+		if !shown[r.ID] {
+			all = append(all, machine{Role: "remote", Remote: r})
+		}
 	}
 	return all
 }
@@ -368,7 +398,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 		if title, content, found = build(k, r); !found {
 			return nil, "", false, ErrNotFound
 		}
-		if on, ok := content.(interface{ about() []string }); ok {
+		if on, ok := content.(interface{ about() []string }); ok && len(on.about()) != 0 {
 			if acts, err = h.source.Acts(r.Context(), f.ID, on.about()...); err != nil {
 				return nil, "", false, err
 			}
@@ -398,7 +428,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 			return nil, "", false, err
 		}
 	}
-	p.Hosts, p.Agents = machines(hosts, k.status.Runs), agents(hosts, time.Now())
+	p.Hosts, p.Agents = machines(hosts, k.status.Runs, k.state), agents(hosts, time.Now())
 	count := "none"
 	if n := len(k.status.Person); n != 0 {
 		count = strconv.Itoa(n)

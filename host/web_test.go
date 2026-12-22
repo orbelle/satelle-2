@@ -364,3 +364,57 @@ func TestAC3AStoryAtItsFirstStepIsGivenAnotherRepository(t *testing.T) {
 		t.Errorf("AC3: the story is for %q", now.Repository)
 	}
 }
+
+func TestAC6ThePrimeStartsStopsAndSwitchesRemotesForThePersonOnTheWeb(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.a.edit(configFile, people, strings.Replace(farAway, "tries = 1\n", "tries = 1\nby = [\"editor\"]\n", 1)+people)
+	for name, text := range farScripts() {
+		write(t, filepath.Join(d.a.Root, folder, "scripts", name), "#!/bin/sh\nstage="+t.TempDir()+"\n"+text)
+		must(t, os.Chmod(filepath.Join(d.a.Root, folder, "scripts", name), 0o755))
+	}
+	git(t, d.a.Root, "add", "--all")
+	git(t, d.a.Root, "commit", "--quiet", "-m", "Far")
+	d.a.apply()
+	d.a.serve()
+	asks := func(by, id, to, about string) {
+		d.send(by, cloud.Act{ID: id, What: cloud.ActRemote, About: about, To: to})
+	}
+	is := func(id, operation string) ledger.Event {
+		t.Helper()
+		e := d.settled(id)
+		if e.Actor != "ann" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || e.Operation != operation {
+			t.Errorf("AC6: the event is %+v", e)
+		}
+		return e
+	}
+	asks("bo", "act_bo", cloud.RemoteStart, "far")
+	d.refused("act_bo", "remote far is started and stopped by editor, and bo is not one")
+	asks("bo", "act_bo_off", cloud.RemoteOff, cloud.Remotes)
+	d.refused("act_bo_off", "bo is not one")
+	asks("ann", "act_start", cloud.RemoteStart, "far")
+	id := is("act_start", engine.OpRemoteStarted).Subject
+	asks("ann", "act_more", cloud.RemoteStart, "far")
+	d.refused("act_more", "has 1 of 1 machines")
+	asks("bo", "act_bo_stop", cloud.RemoteStop, id)
+	d.refused("act_bo_stop", "bo is not one")
+	asks("ann", "act_stop", cloud.RemoteStop, id)
+	is("act_stop", engine.OpRemoteEnding)
+	d.a.firstRemote("has ended", func(r engine.RemoteRun) bool { return !r.Ended.IsZero() })
+	asks("ann", "act_two", cloud.RemoteStart, "far")
+	is("act_two", engine.OpRemoteStarted)
+	asks("ann", "act_off", cloud.RemoteOff, cloud.Remotes)
+	is("act_off", engine.OpRemoteSwitched)
+	d.a.until("all are stopped", func() bool {
+		all := d.a.remotesNow()
+		return len(all) == 2 && !all[1].Ended.IsZero()
+	})
+	asks("ann", "act_none", cloud.RemoteStart, "far")
+	d.refused("act_none", "remotes are switched off")
+	asks("ann", "act_on", cloud.RemoteOn, cloud.Remotes)
+	is("act_on", engine.OpRemoteSwitched)
+	asks("ann", "act_three", cloud.RemoteStart, "far")
+	is("act_three", engine.OpRemoteStarted)
+	asks("ann", "act_odd", "polish", "far")
+	d.refused("act_odd", "cannot polish a remote")
+}

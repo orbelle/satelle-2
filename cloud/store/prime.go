@@ -14,7 +14,11 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 )
 
-const Lease = 20 * time.Second
+const (
+	Lease = 20 * time.Second
+
+	forgotten = 24 * time.Hour
+)
 
 const (
 	untold     = "''"
@@ -229,7 +233,8 @@ func hosts(ctx context.Context, q querier, account int64, name string, this int6
 func list(ctx context.Context, q querier, id, this int64, principal string) ([]serving, error) {
 	rows, err := q.Query(ctx, `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.aside, h.offer, h.serves > clock_timestamp(), coalesce(p.host = h.host AND p.until > clock_timestamp(), false),
 		h.version, h.agents, h.seen < clock_timestamp() - $2::interval, `+principal+`
-		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory WHERE h.factory = $1 ORDER BY h.host`, id, Lease)
+		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory
+		WHERE h.factory = $1 AND NOT (coalesce(h.offer->>'remote', '') != '' AND h.seen < clock_timestamp() - $3::interval) ORDER BY h.host`, id, Lease, forgotten)
 	if err != nil {
 		return nil, err
 	}

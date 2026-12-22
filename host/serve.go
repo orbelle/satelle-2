@@ -114,6 +114,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		f.role.set(true, j.others(), 0, time.Time{})
 		f.role.know(j.Hosts)
 	}
+	f.hires()
 	f.takeOver(ctx, before, mine, unread, tell)
 	files, spared := f.taken()
 	for _, file := range f.runningFiles() {
@@ -171,6 +172,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			f.followPrime(tidying, program, tell)
 		}
 	})
+	often(looking, func() { f.tend(tidying, tell, beside.Go) })
 	err = s.run(ctx)
 	cut := !f.share.over() && f.share.holds()
 	f.share.stop()
@@ -213,7 +215,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		Ends:  f.ends.Load,
 		Take: func(a engine.Action) (string, []string) {
 			who, why, full := f.assign(ctx, a)
-			f.waits.Store(a.Item, obstacle{why, len(full) != 0})
+			f.obstructed(a, obstacle{why: why, full: len(full) != 0})
 			return who, full
 		},
 		Goes:  f.goes,
@@ -223,7 +225,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			who, err := f.author(ctx, a)
 			var waits engine.Waits
 			if errors.As(err, &waits) {
-				f.waits.Store(a.Item, obstacle{why: waits.Error()})
+				f.obstructed(a, obstacle{why: waits.Error(), limit: true})
 			}
 			return who, err
 		}, Runners: spreads}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -73,12 +74,27 @@ type glance struct {
 	Waits   listing
 	Queues  []line
 	Carried part
+	Remotes []engine.RemoteStanding
+	Off     bool
+	names   []string
 }
+
+func (g glance) about() []string { return g.names }
 
 func overview(k *kept, r *http.Request) (string, any, bool) {
 	q := r.URL.Query()
 	g := glance{Runs: portion(k.status.Runs, q, "runs"), Waits: portion(k.status.Waits, q, "waits")}
 	g.Queues, g.Carried = carried(k.status.Queues, q)
+	g.Remotes, g.Off = k.applied.RemoteStandings(k.state), k.state.Off
+	for _, r := range g.Remotes {
+		g.names = append(g.names, r.Name)
+	}
+	for _, r := range k.state.OpenRemotes() {
+		g.names = append(g.names, r.ID)
+	}
+	if len(g.names) != 0 {
+		g.names = append(g.names, cloud.Remotes)
+	}
 	return "Overview", g, true
 }
 

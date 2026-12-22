@@ -36,6 +36,14 @@ type Status struct {
 	Service *Service       `json:",omitempty"`
 	Unread  string         `json:",omitempty"`
 	Lacks   []cloud.Lack   `json:",omitempty"`
+	Remotes *Remotes       `json:",omitempty"`
+}
+
+type Remotes struct {
+	Off   bool
+	Why   string `json:",omitempty"`
+	Names []engine.RemoteStanding
+	Runs  []engine.RemoteRun
 }
 
 type Line struct {
@@ -119,6 +127,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			}
 		}
 		f.role.know(joined.Hosts)
+		f.hires()
 		if f.role.many() {
 			said, prime = waits(joined.Hosts)
 		}
@@ -146,6 +155,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 		s.Intake = applied.Intake(state, time.Now())
 		s.loads(applied.Sets[applied.Current].Groups, state)
+		s.remotes(applied, state)
 	})
 	for _, a := range due {
 		if a.Item != "" && lacks == nil {
@@ -292,6 +302,25 @@ func (s *Status) loads(groups []engine.Group, state engine.State) {
 		}
 		s.Load = append(s.Load, l)
 	}
+}
+
+func (s *Status) remotes(applied engine.Applied, state engine.State) {
+	r := Remotes{Off: state.Off, Names: applied.RemoteStandings(state), Runs: []engine.RemoteRun{}}
+	for _, run := range state.OpenRemotes() {
+		r.Runs = append(r.Runs, *run)
+	}
+	if len(r.Names)+len(r.Runs) == 0 {
+		return
+	}
+	switch {
+	case s.Joined == nil:
+		r.Why = "none is started: " + errNoHub.Error()
+	case r.Off:
+		r.Why = "remotes are switched off"
+	case !s.Serving && !slices.ContainsFunc(s.Joined.Hosts, func(h cloud.Host) bool { return h.Prime }):
+		r.Why = "none is started or stopped while no host is prime"
+	}
+	s.Remotes = &r
 }
 
 func (f *Factory) newer(ctx context.Context, applied string) string {

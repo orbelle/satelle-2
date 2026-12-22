@@ -56,8 +56,15 @@ const (
 	ActStart  = "start"
 	ActNew    = "new"
 	ActChange = "change"
+	ActRemote = "remote"
 	Yes       = "yes"
 	No        = "no"
+
+	RemoteStart = "start"
+	RemoteStop  = "stop"
+	RemoteOff   = "off"
+	RemoteOn    = "on"
+	Remotes     = "remotes"
 )
 
 var ErrNotFound = errors.New("not found")
@@ -115,6 +122,12 @@ func (h Host) Cannot() string {
 	var said struct{ Cannot string }
 	json.Unmarshal(h.Offer, &said)
 	return said.Cannot
+}
+
+func (h Host) Remote() string {
+	var said struct{ Remote string }
+	json.Unmarshal(h.Offer, &said)
+	return said.Remote
 }
 
 type Load struct {

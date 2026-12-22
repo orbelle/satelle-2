@@ -377,7 +377,7 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 		} else {
 			who, why, _ = f.assign(ctx, a)
 		}
-		if f.waits.Store(a.Item, obstacle{why: why}); who == "" {
+		if f.obstructed(a, obstacle{why: why}); who == "" {
 			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
 		}
 	}
@@ -523,11 +523,26 @@ type offer struct {
 	Places []string `json:"places,omitempty"`
 
 	Runs *cloud.Program `json:"runs,omitempty"`
+
+	Remote string `json:"remote,omitempty"`
 }
 
 type obstacle struct {
-	why  string
-	full bool
+	why   string
+	full  bool
+	limit bool
+	visit int
+	since time.Time
+}
+
+func (f *Factory) obstructed(a engine.Action, now obstacle) {
+	now.visit, now.since = a.Visit, time.Now()
+	if found, ok := f.waits.Load(a.Item); ok {
+		if was := found.(obstacle); was.visit == a.Visit && was.why != "" && was.limit == now.limit {
+			now.since = was.since
+		}
+	}
+	f.waits.Store(a.Item, now)
 }
 
 func offered(h cloud.Host) (o offer, ok bool) {
@@ -575,6 +590,14 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 	var whys []string
 	most, held := 0, f.held()
 	for _, h := range f.role.known() {
+		kept, over := f.keptBack(h)
+		if over {
+			continue
+		}
+		if kept != "" && len(held[h.Worker()][a.Item]) == 0 {
+			whys = append(whys, h.Name()+": "+kept)
+			continue
+		}
 		why, crowded := f.unfit(ctx, h, a, target, held[h.Worker()])
 		if crowded {
 			full = append(full, h.Worker())
