@@ -12,7 +12,7 @@
 <thead><tr><th scope="col">Item</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Since</th></tr></thead>
 <tbody>
 {{range .Lines}}<tr><td><a href="{{$page.Story .Item}}">{{or .Title .Item}}</a>{{if .Title}} <small>{{.Item}}</small>{{end}}</td><td data-label="Step">{{.Step}}</td><td>{{.What}}{{with .Worker}} <small>on {{.}}</small>{{end}}</td><td data-label="Since">{{template "time" .Since}}</td></tr>
-{{end}}</tbody></table>{{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
+{{end}}</tbody></table>{{template "cut" .}}{{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
 
 {{define "overview"}}{{template "top" .}}
 <h1>{{.Name}}</h1>
@@ -22,14 +22,14 @@
 {{with .Status.Intake}}<p class="meta">{{.}}</p>{{end}}
 {{range .Status.Load}}<div class="load"><span>{{.Group}}</span>{{if .Full}}<progress class="tone-{{.Tone}}" value="{{.Items}}" max="{{.Full}}" aria-label="{{.Group}}"></progress>{{end}}<span class="tone-{{.Tone}}">{{.Items}}{{if .Full}} of {{.Full}}{{end}}, {{.State}}</span></div>
 {{else}}<p class="empty">The workflows name no groups.</p>{{end}}</section>
-<section class="panel"><h2>Runs</h2>
-{{template "work" .Work .Status.Runs "Nothing runs."}}</section>
+<section class="panel"><h2>Runs <span class="count">{{.Content.Runs.Count}}</span></h2>
+{{template "work" .Work .Content.Runs "Nothing runs."}}</section>
 <section class="panel"><h2>Queues</h2>
-{{$page := .}}{{range .Status.Queues}}<div class="queue"><h3>{{.Queue}}</h3><p>{{.What}}</p>
+{{$page := .}}{{range .Content.Queues}}<div class="queue"><h3>{{.Queue}}</h3><p>{{.What}}</p>
 <ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul></div>
-{{else}}<p class="empty">No queue holds anything.</p>{{end}}</section>
-<section class="panel"><h2>Waits</h2>
-{{template "work" .Work .Status.Waits "Nothing waits."}}</section>
+{{else}}<p class="empty">No queue holds anything.</p>{{end}}{{template "cut" .Content.Carried}}</section>
+<section class="panel"><h2>Waits <span class="count">{{.Content.Waits.Count}}</span></h2>
+{{template "work" .Work .Content.Waits "Nothing waits."}}</section>
 <section class="panel"><h2>Hosts</h2>
 {{if .Hosts}}<table class="grid-table stack">
 <thead><tr><th scope="col">Host</th><th scope="col">Role</th><th scope="col">Signed in as</th><th scope="col">Last seen</th></tr></thead>
@@ -44,14 +44,15 @@
 
 {{define "needs"}}{{template "top" .}}
 <h1>Needs You</h1>
-{{$page := .}}{{range .Status.Person}}<section class="panel">
+{{$page := .}}{{range .Content.Lines}}<section class="panel">
 <h2>{{if .Item}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a>{{else}}{{.Queue}}{{end}}</h2>
 {{template "ask" .}}
 {{if .Carries}}<ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul>{{end}}</section>
 {{else}}<p>Nothing needs a person.</p>{{end}}
+{{template "cut" .Content.Carried}}{{template "cut" .Content}}
 {{template "bottom" .}}{{end}}
 
-{{define "cut"}}{{if or .Newer .Older}}<nav class="cut" aria-label="More">{{if .Newer}}<a href="{{.Page .Newer}}">Newer</a>{{end}} {{if .Older}}<a href="{{.Page .Older}}">Older</a>{{end}}</nav>{{end}}{{end}}
+{{define "cut"}}{{if or .Newer .Older}}<nav class="cut" aria-label="More">{{if .Newer}}<a href="{{.To .Newer}}">Newer</a>{{end}} {{if .Older}}<a href="{{.To .Older}}">Older</a>{{end}}</nav>{{end}}{{end}}
 
 {{define "stories"}}{{template "top" .}}
 <h1>Stories</h1>
@@ -65,7 +66,7 @@
 {{if .Items}}<table class="grid-table stack">
 <thead><tr><th scope="col">Story</th><th scope="col">Workflow</th><th scope="col">Step</th><th scope="col">Category</th><th scope="col">Tags</th><th scope="col">Repository</th></tr></thead>
 <tbody>
-{{range .Items}}<tr><td><a href="{{$page.Story .ID}}">{{or .Title .ID}}</a> {{if .Title}}<small>{{.ID}}</small>{{end}}{{range .Carries}} <a href="{{$page.Story .Item}}"><small>{{.Item}}</small></a>{{end}}</td><td data-label="Workflow">{{.Workflow}}</td><td data-label="Step">{{.Step}}</td><td data-label="Category">{{.Category}}</td><td data-label="Tags">{{range .Tags}}<span class="term">{{.}}</span> {{end}}</td><td data-label="Repository">{{.Repository}}</td></tr>
+{{range .Items}}<tr><td><a href="{{$page.Story .ID}}">{{or .Title .ID}}</a> {{if .Title}}<small>{{.ID}}</small>{{end}}{{range $i, $c := .Carries}}{{if lt $i 10}} <a href="{{$page.Story .Item}}"><small>{{.Item}}</small></a>{{end}}{{end}}{{if gt (len .Carries) 10}} <small>and more</small>{{end}}</td><td data-label="Workflow">{{.Workflow}}</td><td data-label="Step">{{.Step}}</td><td data-label="Category">{{.Category}}</td><td data-label="Tags">{{range .Tags}}<span class="term">{{.}}</span> {{end}}</td><td data-label="Repository">{{.Repository}}</td></tr>
 {{end}}</tbody></table>
 {{else}}<p>No story fits.</p>{{end}}
 {{template "cut" .}}{{end}}
@@ -87,7 +88,7 @@
 {{end}}{{with .Item.Revision.ID}}<dt>Revision</dt><dd>{{.}}</dd>
 {{end}}{{with .Item.Queue}}<dt>Queue</dt><dd>{{.}}</dd>
 {{end}}{{with .Item.Task}}<dt>Carried by</dt><dd><a href="{{$page.Story .}}">{{.}}</a></dd>
-{{end}}{{if .Item.Carries}}<dt>Carries</dt><dd>{{range .Item.Carries}}<a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a><br>{{end}}</dd>
+{{end}}{{if .Carries}}<dt>Carries</dt><dd>{{range .Carries}}<a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a><br>{{end}}{{template "cut" .Carried}}</dd>
 {{end}}</dl></section>
 {{with .Item.Text}}<section class="panel"><h2>Text</h2><div class="text">{{.}}</div></section>
 {{end}}<section class="panel"><h2>Gates</h2>

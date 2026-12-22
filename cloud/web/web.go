@@ -44,6 +44,7 @@ type Config struct {
 	Email     string
 	Principal string
 	Version   string
+	Kept      int64
 }
 
 var errNoPage = cloud.Refuse(http.StatusNotFound, "There is no such page.")

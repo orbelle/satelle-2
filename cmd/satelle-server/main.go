@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
+	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/cloud/web"
@@ -22,6 +24,7 @@ var (
 const (
 	hubLogin    = "SATELLE_SERVER_HUB_LOGIN"
 	hubPassword = "SATELLE_SERVER_HUB_PASSWORD"
+	keptSetting = "SATELLE_SERVER_KEPT_MB"
 )
 
 const usage = `usage: satelle-server serve [--addr HOST:PORT] [--behind-proxy] [--metrics-addr HOST:PORT] [--drain DURATION] | satelle-server version
@@ -44,7 +47,11 @@ HOST may be the word private: each private address of this machine.
 Both or neither of these:
 
   SATELLE_SERVER_HUB_LOGIN           a database login of its own for the hub, which the server makes when it starts
-  SATELLE_SERVER_HUB_PASSWORD        its password`
+  SATELLE_SERVER_HUB_PASSWORD        its password
+
+This one has a default:
+
+  SATELLE_SERVER_KEPT_MB             the most memory, in MB, for the factories whose pages were opened, 384 when it is not set; the one used longest ago goes first`
 
 func main() {
 	service.Program{Name: cloud.ServerName, Version: Version, Commit: Commit, Usage: usage, Address: "127.0.0.1:27652", Open: open}.Main()
@@ -52,7 +59,7 @@ func main() {
 
 func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	var none service.Work
-	c := web.Config{Version: Version}
+	c := web.Config{Version: Version, Kept: pages.Kept}
 	var setup store.Setup
 	var issuer, client, secret string
 	for _, setting := range []struct {
@@ -87,6 +94,13 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 		if strings.ContainsFunc(setup.HubPassword, func(r rune) bool { return r < ' ' || r > '~' }) {
 			return none, fmt.Errorf("%s may hold only printable ASCII", hubPassword)
 		}
+	}
+	if value := os.Getenv(keptSetting); value != "" {
+		most, err := strconv.ParseInt(value, 10, 32)
+		if err != nil || most < 1 {
+			return none, fmt.Errorf("%s is not a number of MB: %q", keptSetting, value)
+		}
+		c.Kept = most << 20
 	}
 	setup.Owner = store.Owner{Namespace: c.Namespace, Email: c.Email, Principal: c.Principal}
 	opening, cancel := context.WithTimeout(ctx, 30*time.Second)
