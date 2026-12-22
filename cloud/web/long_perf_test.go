@@ -8,8 +8,6 @@ import (
 	"slices"
 	"testing"
 	"time"
-
-	"github.com/orbelle/satelle/v2/internal/perf"
 )
 
 func TestThePagesOfALargeFactoryAnswerInTimeAC1(t *testing.T) {
@@ -29,7 +27,7 @@ func TestThePagesOfALargeFactoryAnswerInTimeAC1(t *testing.T) {
 		return least
 	}
 	first := best("/f/north/", l.restart)
-	perf.ReportDuration(t, "first-page-after-a-start", first, 2, 500*time.Millisecond)
+	t.Logf("AC1: after a start the first page takes %s", first)
 	if first > 2*time.Second {
 		t.Errorf("AC1: after a start the first page takes %s", first)
 	}
@@ -41,5 +39,5 @@ func TestThePagesOfALargeFactoryAnswerInTimeAC1(t *testing.T) {
 			t.Errorf("AC1: %s takes %s", path, took)
 		}
 	}
-	perf.ReportDuration(t, "slowest-page-after-the-first", slowest, 2, 20*time.Millisecond)
+	t.Logf("AC1: the slowest page after the first takes %s", slowest)
 }

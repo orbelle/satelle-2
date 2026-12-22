@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud/pages"
-	"github.com/orbelle/satelle/v2/internal/perf"
 )
 
 func heap() uint64 {
@@ -29,7 +28,7 @@ func TestTheMemoryOfWhatIsKeptStaysUnderItsLimitAC6(t *testing.T) {
 		w.page(path)
 	}
 	held := max(heap(), before) - before
-	perf.ReportBytes(t, "heap-of-the-factories-kept", held, 2, 4<<20)
+	t.Logf("AC6: with a limit of %d bytes, %d are held", most, held)
 	if held > most || held < most/3 {
 		t.Errorf("AC6: with a limit of %d bytes, %d are held", most, held)
 	}
