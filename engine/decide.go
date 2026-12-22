@@ -108,7 +108,20 @@ func (d decider) view(it *Item) view {
 	return view{d, it, set, flow, flow.Steps[it.Step]}
 }
 
-func (v view) left() bool { return v.it.Step != v.flow.Start || v.it.Last.Step != "" }
+func (v view) left() bool {
+	if v.flow.Place() == v.flow.Start {
+		return v.it.Step != v.flow.Start || v.it.Last.Step != ""
+	}
+	return v.it.Past
+}
+
+func (v view) held() bool {
+	return v.it.Queue == "" && (v.flow.Before(v.it.Step) || v.step.Park && v.flow.Before(v.it.Prior))
+}
+
+func (v view) letIn() bool {
+	return v.flow.Place() != v.flow.Start && v.it.Queue == "" && !v.left() && !v.held()
+}
 
 func (v view) rank() int {
 	switch {
@@ -204,6 +217,14 @@ func (v view) wait(format string, args ...any) []Action {
 }
 
 func (v view) move(to, cause, reason, rule string, evidence []string) []Action {
+	note, err := v.joins(v.flow, to, v.it.Category, v.it.Tags)
+	if err != nil {
+		return v.wait("%s", err)
+	}
+	return v.goes(to, cause, noted(reason, note), rule, evidence)
+}
+
+func (v view) goes(to, cause, reason, rule string, evidence []string) []Action {
 	a := v.base(KindMove, reason)
 	a.To = to
 	a.Onto = v.it.Version
@@ -415,8 +436,12 @@ func (v view) request() []Action {
 	why := strings.Join(reasons, "; ")
 	if verdict == Passed {
 		to, onto, err := v.target(r.To, r.At)
+		var note string
 		if err == nil {
-			due = v.move(to, CauseRequest, r.Reason, "", reasons)
+			note, err = v.joins(v.applied.set(onto).Workflows[v.it.Workflow], to, v.it.Category, v.it.Tags)
+		}
+		if err == nil {
+			due = v.goes(to, CauseRequest, noted(r.Reason, note), "", reasons)
 			due[0].Onto = onto
 			due[0].By = r.By
 			due[0].Role = r.Role
@@ -460,7 +485,7 @@ func (v view) resume(to, step string) (string, string, error) {
 
 func (v view) depends() string {
 	d := v.set.Depends
-	if d.Tag == "" || v.it.Step != v.flow.Start || !v.it.Began.IsZero() {
+	if d.Tag == "" || v.it.Step != v.flow.Place() || !v.it.Began.IsZero() {
 		return ""
 	}
 	for _, tag := range v.it.Tags {

@@ -807,17 +807,17 @@ func TestAC1TheOverviewMarksTheHostThatDiffersFromThePrime(t *testing.T) {
 func TestTheOverviewShowsTheLimitOfWaitingStoriesAC6(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	w.hides("/f/fac_1/", "waiting at the first step")
+	w.hides("/f/fac_1/", "waiting to start")
 	set, err := engine.Load("testdata/factory")
 	w.must(err)
 	day := engine.Duration(24 * time.Hour)
 	set.Waiting = &engine.Waiting{Min: 1, Max: 9, Last: 3 * day, Window: day}
 	_, err = w.book.Apply(set, patron)
 	w.must(err)
-	w.shows("/f/fac_1/", "waiting at the first step: 1, limit: 1, finished in the last 24h0m0s: 0")
+	w.shows("/f/fac_1/", "waiting to start: 1, limit: 1, finished in the last 24h0m0s: 0")
 	w.must(w.book.Do(w.offer(), patron, ""))
 	w.work("tsk_1")
 	w.start("tsk_1")
 	w.start("sto_4")
-	w.shows("/f/fac_1/", "waiting at the first step: 1, limit: 3, finished in the last 24h0m0s: 1")
+	w.shows("/f/fac_1/", "waiting to start: 1, limit: 3, finished in the last 24h0m0s: 1")
 }
