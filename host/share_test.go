@@ -397,3 +397,64 @@ exit 1
 	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
 	a.until("the first ends", func() bool { return a.ended("sto_1") })
 }
+
+func TestAC5ThePrimeGivesItselfNoStepBeforeItKnowsThatItHasWhatTheStepNeeds(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n", map[string]string{
+		"small.toml": strings.Replace(twoSteps, "command = \"hold\"", "command = \"small\"\nsecrets = [\"ONE\"]", 1), "rules.toml": seen,
+	}, map[string]string{"one": "while [ ! -e ../open ]; do sleep 0.1; done\necho a-value-of-one-4712\n", "look": "true\n"})
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	a.raise("sto_1")
+	a.waits("sto_1", "(host 1): it has not said that it has secret ONE", "(host 2): it has not said that it has secret ONE")
+	write(t, filepath.Join(filepath.Dir(b.Root), "open"), "")
+	a.until("the first step is given out", func() bool { return len(a.did("sto_1", engine.OpStarted)) != 0 })
+	if first := a.did("sto_1", engine.OpStarted)[0]; first.Worker != "host 2" {
+		t.Errorf("AC5: the step was given to %q, which does not know that it has the secret", first.Worker)
+	}
+	a.until("the story ends", func() bool { return a.ended("sto_1") })
+	write(t, filepath.Join(filepath.Dir(a.Root), "open"), "")
+}
+
+func TestAC6AC7TheOnlyHostThatJoinedIsNamedByWhatItDoes(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(1, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
+	a := fl.hosts[0]
+	a.raise("sto_1")
+	a.until("it works", a.started("sto_1"))
+	now, err := a.Status(t.Context())
+	must(t, err)
+	if len(now.Runs) != 1 || now.Runs[0].Host != now.Joined.Hosts[0].Name() {
+		t.Errorf("AC7: %+v is done by %+v", now.Runs, now.Joined.Hosts)
+	}
+	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+	a.until("the story ends", func() bool { return a.ended("sto_1") })
+}
+
+func TestAC3AC6AnAnswerThatNobodyWaitsForIsDroppedWhileItsGateIsOpen(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{
+		"small.toml": strings.NewReplacer("command = \"hold\"", "command = \"small\"", "[\"seen\"]", "[\"asked\"]").Replace(twoSteps),
+		"rules.toml": "[gates.asked]\nask = \"send\"\nanswer = \"reply\"\n" + seen,
+	}, map[string]string{"look": "true\n", "send": "true\n", "reply": "[ -e $stage/answer ] || exit 75\n"})
+	a := fl.hosts[0]
+	fl.ready()
+	a.raise("sto_1")
+	open := func() []engine.Action {
+		return a.Book.Begun(func(a engine.Action) bool { return a.Kind == engine.KindCheck })
+	}
+	a.until("the gate waits for its answer", func() bool { return len(open()) == 1 })
+	cloudtest.Exec(t, s.Owner, fmt.Sprintf(`INSERT INTO cloud.leases (factory, event, turn, host, until, result)
+		SELECT factory, %d, %d, 2, clock_timestamp() + interval '1 hour', '{"Report":{"Verdict":"cannot"}}' FROM cloud.primes`, open()[0].Event(), checked))
+	a.until("the answer that an earlier prime asked for is gone", func() bool {
+		return len(column(t, s.Owner, "SELECT result FROM cloud.leases WHERE host = 2")) == 0
+	})
+	if len(open()) != 1 {
+		t.Error("AC6: the gate did not stay open")
+	}
+	write(t, filepath.Join(fl.stage, "answer"), "")
+	a.until("the story ends", func() bool { return a.ended("sto_1") })
+}

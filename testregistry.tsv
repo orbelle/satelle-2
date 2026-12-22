@@ -280,6 +280,7 @@ package	name	class	reference
 ./host	TestAC1CheckRefusesAFallbackThatCannotStandIn	unclassified	
 ./host	TestAC1WhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime	unclassified	
 ./host	TestAC2AHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleBack	unclassified	
+./host	TestAC3AC6AnAnswerThatNobodyWaitsForIsDroppedWhileItsGateIsOpen	unclassified	
 ./host	TestAC3AStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused	unclassified	
 ./host	TestAC3And4OnlyASessionThatEndedAtALimitReportsOne	unclassified	
 ./host	TestAC4AC6TheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOthers	unclassified	
@@ -290,7 +291,9 @@ package	name	class	reference
 ./host	TestAC5APrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord	unclassified	
 ./host	TestAC5EachAdapterKnowsTheLimitOfItsProgram	unclassified	
 ./host	TestAC5TheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused	unclassified	
+./host	TestAC5ThePrimeGivesItselfNoStepBeforeItKnowsThatItHasWhatTheStepNeeds	unclassified	
 ./host	TestAC5WhatAHostHasIsLookedAtAgainWhenItWasFoundWantingAndForgottenWhenItFails	unclassified	
+./host	TestAC6AC7TheOnlyHostThatJoinedIsNamedByWhatItDoes	unclassified	
 ./host	TestAC7TheExampleOfAnApprovalWorksAsThePageSays	unclassified	
 ./host	TestAC7ThePageNamesEveryKeyAndEveryVariable	unclassified	
 ./host	TestACallerIsKnownByItsMarkEvenOutsideTheProcessTree	unclassified	

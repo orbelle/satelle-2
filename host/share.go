@@ -132,6 +132,11 @@ func (s *share) told(b cloud.Beat, leases []cloud.Lease, who func(int64) string)
 		e.answer <- p
 		return true
 	})
+	for _, l := range leases {
+		if l.Turn == checked && !slices.Contains(s.ends, l.ID) && !slices.ContainsFunc(s.errands, func(e *errand) bool { return same(l, e.lease) }) {
+			s.ends = append(s.ends, l.ID)
+		}
+	}
 }
 
 func (s *share) await(ctx context.Context, l cloud.Lease) parcel {
@@ -457,7 +462,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		if why := o.Lacks[need]; why != "" {
 			return fmt.Sprintf("it has not got %s: %s", need, why)
 		}
-		if !h.This && !slices.Contains(o.Has, need) {
+		if !slices.Contains(o.Has, need) {
 			return "it has not said that it has " + need
 		}
 	}

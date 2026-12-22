@@ -111,10 +111,11 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	for _, lines := range [][]Line{s.Runs, s.Waits} {
 		for i, l := range lines {
-			if id, away := f.away(l.Worker); f.role.many() && l.Worker != "" {
-				if !away {
-					id = f.role.this()
-				}
+			id, away := f.away(l.Worker)
+			if !away {
+				id = f.role.this()
+			}
+			if id != 0 && l.Worker != "" {
 				lines[i].Host = f.role.name(id)
 			}
 		}
