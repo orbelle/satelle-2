@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/orbelle/satelle/v2/cloud"
 )
 
 type SignIn struct {
@@ -69,7 +71,11 @@ func SignedIn(server string) (SignIn, error) {
 
 func Which(server string) (SignIn, error) {
 	if server != "" {
-		return SignedIn(strings.TrimRight(server, "/"))
+		origin, err := cloud.Origin(server)
+		if err != nil {
+			return SignIn{}, fmt.Errorf("%s: %w", server, err)
+		}
+		return SignedIn(origin)
 	}
 	all, err := SignIns()
 	switch {

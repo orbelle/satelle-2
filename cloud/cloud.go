@@ -95,7 +95,7 @@ func Origin(raw string) (string, error) {
 		return "", errors.New("it is not the address of a server, such as https://HOST")
 	}
 	ip := net.ParseIP(u.Hostname())
-	loopback := u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
+	loopback := strings.EqualFold(u.Hostname(), "localhost") || ip != nil && ip.IsLoopback()
 	if u.Scheme != "https" && !(u.Scheme == "http" && loopback) {
 		return "", errors.New("it must be https, or http on a loopback address")
 	}

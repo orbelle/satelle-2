@@ -14,6 +14,7 @@ package	name	class	reference
 ./blobstore/storetest	TestIndexedStoreWithoutAFactoryWritesNothing_AC2	unclassified	
 ./cloud	TestAC10CloudHoldsNoNameOfAStepGateWorkflowOrQueue	unclassified	
 ./cloud	TestTheServicesUseNothingOfTheOldServerNorTheEngine	unclassified	
+./cloud/client	TestAC4ASignInIsFoundByEveryAddressThatLoginTakes	unclassified	
 ./cloud/client	TestAC4LoginKeepsOneCredentialForAServerInAPrivateFile	unclassified	
 ./cloud/client	TestAC4LoginTakesOnlyHTTPSOrLoopbackAndNeverAFactoryToKeepItIn	unclassified	
 ./cloud/oidctest	TestAuthorizeRefusesBadRequests	unclassified	

@@ -100,7 +100,7 @@ func TestAC4LoginTakesOnlyHTTPSOrLoopbackAndNeverAFactoryToKeepItIn(t *testing.T
 			t.Errorf("AC4: login %q: %v", address, err)
 		}
 	}
-	for _, address := range []string{"https://Server.example/", "http://127.0.0.1:8080", "http://localhost:1", "http://[::1]:1"} {
+	for _, address := range []string{"https://Server.example/", "http://127.0.0.1:8080", "http://localhost:1", "http://LocalHost:1", "http://[::1]:1"} {
 		if got, err := cloud.Origin(address); err != nil || got != strings.ToLower(strings.TrimRight(address, "/")) {
 			t.Errorf("AC4: %q is %q, %v", address, got, err)
 		}
@@ -113,5 +113,25 @@ func TestAC4LoginTakesOnlyHTTPSOrLoopbackAndNeverAFactoryToKeepItIn(t *testing.T
 	}
 	if _, err := client.Login(t.Context(), "https://server.example", never); err == nil || !strings.Contains(err.Error(), "is in the factory") {
 		t.Errorf("AC4: a sign-in kept in a factory: %v", err)
+	}
+}
+
+func TestAC4ASignInIsFoundByEveryAddressThatLoginTakes(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	if err := os.Mkdir(filepath.Join(config, "satelle"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	kept := `[{"server":"https://server.example"},{"server":"https://other.example"}]`
+	if err := os.WriteFile(filepath.Join(config, "satelle", "sign-ins.json"), []byte(kept), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range []string{"https://server.example", "https://Server.Example", "https://Server.Example/", "HTTPS://server.example", " https://server.example "} {
+		if s, err := client.Which(address); err != nil || s.Server != "https://server.example" {
+			t.Errorf("AC4: %q finds %q, %v", address, s.Server, err)
+		}
+	}
+	if _, err := client.Which("server.example"); err == nil || !strings.Contains(err.Error(), "https://HOST") {
+		t.Errorf("AC4: an address that login refuses: %v", err)
 	}
 }
