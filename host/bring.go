@@ -3,12 +3,16 @@ package host
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -83,59 +87,75 @@ func (f *Factory) bring(ctx context.Context, p place, a engine.Action) error {
 
 func (p place) at() string { return "refs/satelle/at/" + p.id }
 
+func (p place) left(commit string) string { return "refs/satelle/left/" + p.id + "/" + commit }
+
+func (p place) known() string { return p.dir + ".known" }
+
+type aligned struct {
+	revision string
+	settled  int
+}
+
+func (f *Factory) settled(id string) (n int) {
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		if it := state.Items[id]; it != nil {
+			n = it.Tries[""]
+			if _, working := it.Open[""]; working {
+				n--
+			}
+		}
+	})
+	return n
+}
+
 func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given *engine.Action) error {
 	if !p.hasCommits() || to.ID == "" {
 		return nil
 	}
-	head := p.commit(ctx, "HEAD")
-	at, cached := f.at.Load(p.id)
-	if !cached {
-		at = p.ref(ctx, p.at())
-	}
-	mark := func() error {
-		if at == to.ID {
-			f.at.Store(p.id, to.ID)
-			if given == nil {
-				return nil
-			}
-			return p.rebase(ctx, to.Base)
-		}
-		if _, err := p.git(ctx, "update-ref", p.at(), to.ID); err != nil {
-			return err
-		}
-		f.at.Store(p.id, to.ID)
-		return p.rebase(ctx, to.Base)
-	}
-	if head == to.ID {
-		return mark()
-	}
-	descends := func() bool { return p.within(ctx, to.ID, head) }
-	switch {
-	case given != nil:
-		if given.Gate == "" && at == to.ID && descends() {
-			return nil
-		}
-	case at == to.ID, at == "" && (!f.role.many() || descends()):
-		return nil
+	now := aligned{to.ID, f.settled(p.id)}
+	at := aligned{settled: -1}
+	if found, ok := f.at.Load(p.id); ok {
+		at = found.(aligned)
+	} else {
+		at.revision = p.ref(ctx, p.at())
 	}
 	found, _ := f.turns.LoadOrStore(p.id, &turn{})
-	if t := found.(*turn); given != nil {
+	t := found.(*turn)
+	head := p.commit(ctx, "HEAD")
+	if head == to.ID {
+		if at != now {
+			free := t.work.TryLock()
+			if free {
+				defer t.work.Unlock()
+			}
+			if err := f.mark(ctx, p, at, now, free); err != nil {
+				return err
+			}
+		}
+		if given == nil && at.revision == to.ID {
+			return nil
+		}
+		return p.rebase(ctx, to.Base)
+	}
+	if p.within(ctx, to.ID, head) || given == nil && (at.revision == to.ID || at.revision == "" && !f.role.many()) {
+		if elsewhere, err := f.elsewhere(p, at.revision); err != nil || !elsewhere {
+			return err
+		}
+	}
+	if given != nil {
 		t.work.Lock()
-		defer t.work.Unlock()
-	} else if t.work.TryLock() {
-		defer t.work.Unlock()
-	} else {
+	} else if !t.work.TryLock() {
 		return fmt.Errorf("%s is at %s, and work on another revision is still being stopped here", p.id, to.ID)
 	}
+	defer t.work.Unlock()
 	f.seen.Delete(p.id)
 	if err := p.unlock(ctx); err != nil {
 		return err
 	}
-	begun, err := p.git(ctx, "for-each-ref", "--format=delete %(refname)", "refs/satelle/start/"+p.id+"/")
-	if err != nil {
+	if err := p.drop(ctx, "refs/satelle/start/"+p.id+"/"); err != nil {
 		return err
 	}
-	if _, err := p.feed(ctx, begun, "update-ref", "--stdin"); err != nil {
+	if err := f.leaves(ctx, p, to.ID); err != nil {
 		return err
 	}
 	for _, args := range [][]string{{"symbolic-ref", "HEAD", "refs/heads/" + p.branch()}, {"reset", "--quiet", "--hard", to.ID}, {"clean", "--quiet", "-d", "--force", "--force"}} {
@@ -143,7 +163,101 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given 
 			return err
 		}
 	}
-	return mark()
+	if err := f.mark(ctx, p, at, now, true); err != nil {
+		return err
+	}
+	return p.rebase(ctx, to.Base)
+}
+
+func (f *Factory) mark(ctx context.Context, p place, at, now aligned, free bool) error {
+	last, err := f.store.last()
+	if err != nil {
+		return err
+	}
+	events, err := f.store.Read(max(last, 1) - 1)
+	if err != nil {
+		return err
+	}
+	sequence, hash := ledger.Head(events)
+	if !free || p.commit(ctx, "HEAD") != now.revision {
+		now.settled, sequence, hash = -1, 0, ""
+	}
+	if now.settled >= 0 || at.revision == "" && !exists(p.known()) {
+		if err := writeFile(p.known(), fmt.Sprintln(sequence, hash)); err != nil {
+			return err
+		}
+	}
+	if at.revision != now.revision {
+		if _, err := p.git(ctx, "update-ref", p.at(), now.revision); err != nil {
+			return err
+		}
+	}
+	f.at.Store(p.id, now)
+	return nil
+}
+
+func (f *Factory) elsewhere(p place, at string) (bool, error) {
+	data, err := os.ReadFile(p.known())
+	if errors.Is(err, os.ErrNotExist) {
+		if at != "" {
+			return false, nil
+		}
+	} else if err != nil {
+		return false, err
+	}
+	var known uint64
+	var hash string
+	fmt.Sscan(string(data), &known, &hash)
+	events, err := f.store.Read(0)
+	if err != nil {
+		return false, err
+	}
+	if known > uint64(len(events)) || known != 0 && events[known-1].Hash != hash {
+		known = 0
+	}
+	workers := map[int]string{}
+	for _, e := range events {
+		if e.Subject != p.id || e.Operation != engine.OpStarted && e.Operation != engine.OpFinished {
+			continue
+		}
+		var said struct {
+			Gate, Worker string
+			Attempt      int
+		}
+		if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
+			return false, err
+		}
+		if said.Gate != "" {
+			continue
+		}
+		if e.Operation == engine.OpStarted {
+			workers[said.Attempt] = said.Worker
+		} else if _, away := f.away(workers[said.Attempt]); away && e.Sequence > known {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *Factory) leaves(ctx context.Context, p place, to string) error {
+	tips := []string{p.commit(ctx, "HEAD"), p.commit(ctx, "refs/heads/"+p.branch())}
+	for _, tip := range slices.Compact(tips) {
+		if tip == "" {
+			continue
+		}
+		alone, err := p.line(ctx, "rev-list", "--max-count=1", tip, "--not", to, "--exclude=refs/heads/"+p.branch(), "--exclude=refs/satelle/*/"+p.id, "--glob=refs/*")
+		if err != nil {
+			return err
+		}
+		if alone == "" {
+			continue
+		}
+		if _, err := p.git(ctx, "update-ref", p.left(tip), tip); err != nil {
+			return err
+		}
+		f.tell(fmt.Sprintf("the worktree of %s is reset to %s of the ledger, and commit %s that it leaves is kept as %s", p.id, to, tip, p.left(tip)))
+	}
+	return nil
 }
 
 func (p place) rebase(ctx context.Context, base string) error {

@@ -21,7 +21,7 @@ import (
 func (m *member) hasten() {
 	m.supplied.mu.Lock()
 	defer m.supplied.mu.Unlock()
-	m.supplied.next = m.supplied.next.Add(-longest)
+	m.supplied.next = m.supplied.next.Add(-rarest)
 }
 
 func (w *trial) again() string {
@@ -215,7 +215,7 @@ func TestAC3ACommitThatCannotBeHadIsTriedWithGrowingPausesAndSaidOnce(t *testing
 	a.raise("sto_1")
 	a.until("the prime works on the first", a.started("sto_1"))
 	a.raise("sto_2")
-	a.waits("sto_2", "(host 2): the applied commit "+commit+" is not in "+b.Root)
+	a.lists("sto_2", func(s Status) []Line { return s.Places }, "(host 2): the applied commit "+commit+" is not in "+b.Root)
 	var at []int
 	b.until("it tried three times", func() bool {
 		at = nil

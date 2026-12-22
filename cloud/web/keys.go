@@ -62,6 +62,9 @@ func (w *web) askKey(out http.ResponseWriter, r *http.Request, h store.Holder) e
 	if !shown(asked.Name) || !shown(asked.Machine) || asked.Factory != "" && !shown(asked.Factory) {
 		return cloud.Refuse(http.StatusBadRequest, "the key, its machine or its factory has no name that can be shown")
 	}
+	if asked.Work && asked.Factory == "" {
+		return cloud.Refuse(http.StatusBadRequest, "a key for work only names its factory")
+	}
 	if len(asked.Public) != ed25519.PublicKeySize {
 		return cloud.Refuse(http.StatusBadRequest, "it is not the public half of an Ed25519 key")
 	}

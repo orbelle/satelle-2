@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,6 +45,20 @@ const (
 	ByDevice = "device"
 )
 
+const (
+	Web         = "web"
+	OpRefused   = "web.refused"
+	OpTakenBack = "web.taken-back"
+
+	ActMove   = "move"
+	ActAnswer = "answer"
+	ActStart  = "start"
+	ActNew    = "new"
+	ActChange = "change"
+	Yes       = "yes"
+	No        = "no"
+)
+
 var ErrNotFound = errors.New("not found")
 
 type Factory struct {
@@ -57,6 +72,24 @@ type Aside struct {
 	Events int    `json:"events"`
 }
 
+const (
+	Working   = "working"
+	Failing   = "failing"
+	AtLimit   = "at its limit"
+	Unchecked = "not checked lately"
+)
+
+type Agent struct {
+	Name     string    `json:"name"`
+	Program  string    `json:"program"`
+	Model    string    `json:"model"`
+	Fallback string    `json:"fallback,omitempty"`
+	State    string    `json:"state"`
+	Reason   string    `json:"reason,omitempty"`
+	Until    time.Time `json:"until,omitzero"`
+	Checked  time.Time `json:"checked,omitzero"`
+}
+
 type Host struct {
 	ID         int64     `json:"id"`
 	Machine    string    `json:"machine"`
@@ -66,6 +99,10 @@ type Host struct {
 	This       bool      `json:"this"`
 	HandedBack bool      `json:"handed_back"`
 	Aside      []Aside   `json:"aside,omitempty"`
+	Version    string    `json:"version"`
+	Agents     []Agent   `json:"agents"`
+	Principal  string    `json:"principal,omitempty"`
+	Gone       bool      `json:"gone"`
 	Serves     bool      `json:"serves"`
 
 	Offer json.RawMessage `json:"offer,omitempty"`
@@ -77,6 +114,127 @@ func (h Host) Cannot() string {
 	var said struct{ Cannot string }
 	json.Unmarshal(h.Offer, &said)
 	return said.Cannot
+}
+
+type Load struct {
+	At       time.Time `json:"at"`
+	Measures []Measure `json:"measures"`
+	Number   int       `json:"number"`
+	Most     int       `json:"most"`
+	Why      string    `json:"why"`
+}
+
+type Measure struct {
+	Name  string  `json:"name"`
+	Value float64 `json:"value"`
+	Fault string  `json:"fault,omitempty"`
+}
+
+func (h Host) Load() *Load {
+	var offer struct{ Load *Load }
+	if !h.Serves || json.Unmarshal(h.Offer, &offer) != nil {
+		return nil
+	}
+	return offer.Load
+}
+
+func (l Load) Takes() string {
+	return fmt.Sprintf("takes %d of %d items at once: %s", l.Number, l.Most, l.Why)
+}
+
+func (l Load) Measured() string {
+	var said []string
+	for _, m := range l.Measures {
+		if m.Fault != "" {
+			said = append(said, m.Name+" cannot be read")
+		} else {
+			said = append(said, fmt.Sprintf("%s %v%%", m.Name, m.Value))
+		}
+	}
+	return strings.Join(said, ", ")
+}
+
+type Program struct {
+	Version string `json:"version"`
+	Commit  string `json:"commit"`
+	Build   string `json:"build"`
+	Unread  string `json:"unread,omitempty"`
+	Stays   string `json:"stays,omitempty"`
+}
+
+const unsaid = "does not say which satelle it runs"
+
+func (p Program) String() string {
+	line := "satelle " + p.Version
+	if p.Commit != "" {
+		line += " commit " + p.Commit
+	}
+	if p.Build != "" {
+		line += " " + p.Build
+	}
+	return line
+}
+
+func (p Program) Same(o Program) bool {
+	return p.Version == o.Version && (p.Build == "" || o.Build == "" || p.Commit == o.Commit && p.Build == o.Build)
+}
+
+func (h Host) Runs() *Program {
+	var offer struct{ Runs *Program }
+	if json.Unmarshal(h.Offer, &offer) == nil && offer.Runs != nil {
+		return offer.Runs
+	}
+	if h.Version == "" {
+		return nil
+	}
+	return &Program{Version: h.Version}
+}
+
+func PrimeOf(hosts []Host) (Host, bool) {
+	i := slices.IndexFunc(hosts, func(h Host) bool { return h.Prime })
+	if i < 0 {
+		return Host{}, false
+	}
+	return hosts[i], true
+}
+
+func PrimeRuns(hosts []Host) string {
+	prime, found := PrimeOf(hosts)
+	if !found {
+		return "no host is prime now"
+	}
+	if p := prime.Runs(); p != nil {
+		return "the prime runs " + p.String()
+	}
+	return "the prime " + unsaid
+}
+
+type Compared struct {
+	Program string
+	Differs bool
+	Unread  string
+	Stays   string
+}
+
+func (h Host) Compared(hosts []Host) Compared {
+	p := h.Runs()
+	if p == nil {
+		return Compared{Program: unsaid}
+	}
+	c := Compared{Program: p.String()}
+	if p.Unread != "" {
+		c.Unread = "it runs " + c.Program + ", which cannot read " + p.Unread + ", and " + PrimeRuns(hosts)
+	}
+	prime, found := PrimeOf(hosts)
+	if !found || h.Prime {
+		return c
+	}
+	of := prime.Runs()
+	c.Differs = of != nil && !p.Same(*of)
+	if p.Stays != "" && (of == nil || c.Differs) {
+		c.Stays = "it does not follow the prime: " + p.Stays
+	}
+	return c
 }
 
 func PageOf(factory string) string { return "/f/" + url.PathEscape(factory) + "/" }
@@ -92,15 +250,44 @@ type Lease struct {
 	Result       string `json:"result,omitempty"`
 }
 
+type Act struct {
+	ID     string `json:"id"`
+	By     string `json:"by"`
+	What   string `json:"what"`
+	About  string `json:"about"`
+	To     string `json:"to,omitempty"`
+	At     string `json:"at,omitempty"`
+	For    uint64 `json:"for,omitempty"`
+	Answer string `json:"answer,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	Story  *Story `json:"story,omitempty"`
+
+	Made   time.Time `json:"made,omitzero"`
+	Handed bool      `json:"handed,omitempty"`
+	Back   bool      `json:"back,omitempty"`
+	Event  uint64    `json:"event,omitempty"`
+}
+
+type Story struct {
+	Title      string   `json:"title"`
+	Text       string   `json:"text,omitempty"`
+	Category   string   `json:"category,omitempty"`
+	Tags       []string `json:"tags,omitempty"`
+	Repository string   `json:"repository,omitempty"`
+}
+
 type Beat struct {
-	Leaves bool    `json:"leaves"`
-	Aside  []Aside `json:"aside"`
+	Leaves  bool    `json:"leaves"`
+	Aside   []Aside `json:"aside"`
+	Version string  `json:"version"`
+	Agents  []Agent `json:"agents"`
 
 	Offer json.RawMessage `json:"offer,omitempty"`
 	Holds []Lease         `json:"holds,omitempty"`
 	Term  uint64          `json:"term,omitempty"`
 	Gives []Lease         `json:"gives,omitempty"`
 	Ends  []int64         `json:"ends,omitempty"`
+	Acts  bool            `json:"acts,omitempty"`
 }
 
 type Naming struct {
@@ -112,6 +299,7 @@ type Naming struct {
 	Hosts        []Host `json:"hosts"`
 
 	Leases []Lease `json:"leases,omitempty"`
+	Acts   []Act   `json:"acts,omitempty"`
 }
 
 type Reader interface {
@@ -119,6 +307,7 @@ type Reader interface {
 	Events(ctx context.Context, account int64, factory string, after uint64) ([]ledger.Event, error)
 	Follow(ctx context.Context, account int64, factory string, after uint64, each func(ledger.Event) error) error
 	Hosts(ctx context.Context, account int64, factory string) ([]Host, error)
+	Acts(ctx context.Context, account int64, factory string, about ...string) ([]Act, error)
 }
 
 type Health struct {
@@ -163,6 +352,7 @@ type Credential struct {
 	Principal string `json:"principal"`
 	Hub       string `json:"hub"`
 	Key       string `json:"key,omitempty"`
+	Work      bool   `json:"work,omitempty"`
 }
 
 type NewKey struct {
@@ -170,6 +360,7 @@ type NewKey struct {
 	Public  []byte `json:"public"`
 	Factory string `json:"factory"`
 	Machine string `json:"machine"`
+	Work    bool   `json:"work,omitempty"`
 }
 
 type Key struct {
@@ -178,6 +369,7 @@ type Key struct {
 	Factory     string    `json:"factory"`
 	Made        time.Time `json:"made"`
 	Used        time.Time `json:"used"`
+	Work        bool      `json:"work,omitempty"`
 }
 
 type RevokeKey struct {

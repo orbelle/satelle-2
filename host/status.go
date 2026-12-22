@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -20,14 +21,20 @@ type Status struct {
 	Applied string
 	Newer   string `json:",omitempty"`
 	Serving bool
+	Change  *Change `json:",omitempty"`
 	Items   int
 	Runs    []Line
+	Places  []Line
 	Waits   []Line
 	Person  []Line
 	Queues  []Line
 	Load    []Load
+	Agents  []cloud.Agent
+	Machine *cloud.Load    `json:",omitempty"`
 	Intake  *engine.Intake `json:",omitempty"`
 	Joined  *Joined        `json:",omitempty"`
+	Service *Service       `json:",omitempty"`
+	Unread  string         `json:",omitempty"`
 }
 
 type Line struct {
@@ -49,24 +56,48 @@ type Load struct {
 }
 
 func (f *Factory) Status(ctx context.Context) (Status, error) {
+	source, err := f.source()
+	if err != nil {
+		return Status{}, err
+	}
 	joined, err := f.Joined()
 	if err != nil {
 		return Status{}, err
 	}
-	var lacks error
+	unread := ""
+	var lacks, unknown error
 	var c Config
 	if joined != nil {
-		c.Name = joined.Name
-		lacks = f.lacks(ctx)
+		if lacks = f.lacks(ctx); lacks == nil {
+			unread = f.unreadable(ctx, source)
+		}
 	}
 	if lacks == nil {
-		if c, err = f.Config(ctx); err != nil {
-			return Status{}, err
-		}
+		c, unknown = f.configAt(ctx, source)
+	}
+	if unknown != nil && unread == "" {
+		return Status{}, unknown
+	}
+	if lacks != nil || unknown != nil {
+		c = Config{Name: joined.Name}
 	}
 	due, err := f.Book.Due()
 	if err != nil {
 		return Status{}, err
+	}
+	if unknown != nil {
+		due = nil
+	}
+	agents, err := f.agentsNow(ctx)
+	if err != nil {
+		if unread == "" && lacks == nil {
+			return Status{}, err
+		}
+		agents = []cloud.Agent{}
+	}
+	load := f.loaded()
+	if lacks != nil {
+		load = nil
 	}
 	serving := f.Serving()
 	if joined != nil && !serving {
@@ -74,8 +105,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			joined.Hosts = hosts
 		}
 	}
-	source, _ := f.source()
-	var why map[string]string
+	var said offer
 	prime := true
 	if joined != nil {
 		for i, h := range joined.Hosts {
@@ -89,11 +119,14 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 		f.role.know(joined.Hosts)
 		if f.role.many() {
-			why, prime = waits(joined.Hosts)
+			said, prime = waits(joined.Hosts)
 		}
 	}
 	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
-		Runs: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Joined: joined}
+		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: load, Joined: joined, Unread: unread}
+	if now, err := f.served(); serving && err == nil {
+		s.Change = now.Change
+	}
 	titles := map[string]string{}
 	parked := map[string]bool{}
 	stays := map[string]bool{}
@@ -118,15 +151,21 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			}
 		}
 		var room string
+		var full bool
 		switch {
 		case lacks != nil && !f.role.many():
 			room = lacks.Error()
 		case !prime:
 			room = "is due, and no host is prime now"
 		case f.role.many():
-			room = cmp.Or(why[a.Item], a.Reason)
+			room = cmp.Or(said.Waits[a.Item], a.Reason)
+			full = a.Works() && slices.Contains(said.Places, a.Item)
 		default:
-			room = f.obstacle(ctx, a)
+			room, full = f.obstacle(ctx, a)
+		}
+		if full {
+			s.place(Line{Item: a.Item, Step: a.Step, What: room})
+			continue
 		}
 		s.due(a, parked[a.Item], stays[a.Item], room)
 	}
@@ -142,11 +181,11 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	for i, l := range s.Waits {
-		if l.Since != nil && why[l.Item] != "" {
-			s.Waits[i].What += ", and nobody looks for it: " + why[l.Item]
+		if l.Since != nil && said.Waits[l.Item] != "" {
+			s.Waits[i].What += ", and nobody looks for it: " + said.Waits[l.Item]
 		}
 	}
-	for _, lines := range [][]Line{s.Runs, s.Waits, s.Person, s.Queues} {
+	for _, lines := range [][]Line{s.Runs, s.Places, s.Waits, s.Person, s.Queues} {
 		for i := range lines {
 			lines[i].Title = titles[lines[i].Item]
 		}
@@ -154,12 +193,15 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	return s, nil
 }
 
-func (f *Factory) obstacle(ctx context.Context, a engine.Action) string {
+func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, full bool) {
+	if !a.Works() {
+		return "", false
+	}
 	if a.Kind == engine.KindAgent || a.Kind == engine.KindCold {
 		who, err := f.author(ctx, a)
 		var waits engine.Waits
 		if errors.As(err, &waits) {
-			return waits.Error()
+			return waits.Error(), false
 		}
 		a.Agent = who.Agent
 	}
@@ -217,6 +259,12 @@ func (s *Status) due(a engine.Action, parked, stays bool, room string) {
 			line.What = "is due, and serve is not running"
 		}
 		s.Waits = append(s.Waits, line)
+	}
+}
+
+func (s *Status) place(line Line) {
+	if !slices.ContainsFunc(s.Places, func(l Line) bool { return l.Item == line.Item }) {
+		s.Places = append(s.Places, line)
 	}
 }
 

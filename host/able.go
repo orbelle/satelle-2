@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -34,16 +35,20 @@ type finding struct {
 }
 
 type able struct {
-	mu    sync.Mutex
-	found map[string]finding
-	items int
-	full  string
+	mu     sync.Mutex
+	found  map[string]finding
+	items  int
+	full   string
+	unread string
 }
 
-func (a *able) offer() offer {
+func (a *able) offer(load *cloud.Load) offer {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	o := offer{Items: a.items, Full: a.full, Lacks: map[string]string{}}
+	o := offer{Items: a.items, Full: a.full, Lacks: map[string]string{}, Load: load}
+	if load != nil {
+		o.Items = min(a.items, load.Number)
+	}
 	for _, need := range slices.Sorted(maps.Keys(a.found)) {
 		if fault := a.found[need].fault; fault != "" {
 			o.Lacks[need] = fault
@@ -84,6 +89,10 @@ func (f *Factory) learn(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	unread := f.unreadable(ctx, source)
+	f.able.mu.Lock()
+	f.able.unread = unread
+	f.able.mu.Unlock()
 	c, err := f.configAt(ctx, source)
 	if err != nil {
 		return err
@@ -123,12 +132,7 @@ func (f *Factory) learn(ctx context.Context) error {
 		look(agentOf(name), agentGood, agentBad, func() error {
 			ctx, cancel := context.WithTimeout(ctx, trying)
 			defer cancel()
-			err := f.tries(ctx, agents[name], f.Root, c)
-			var limited engine.Waits
-			if errors.As(err, &limited) {
-				return nil
-			}
-			return err
+			return f.answers(ctx, name, agents[name], c)
 		})
 	}
 	f.able.mu.Lock()
@@ -147,8 +151,11 @@ func (r Repository) there(ctx context.Context) error {
 	return nil
 }
 
-func (f *Factory) tries(ctx context.Context, a Agent, dir string, c Config) error {
-	report := f.ask(ctx, a, session{id: newUUID(), dir: dir, config: c, prompt: "The verdict is passed. The reason is ok."}, nil)
+func (f *Factory) tries(ctx context.Context, a Agent, dir string, c Config) engine.Report {
+	return f.ask(ctx, a, session{id: newUUID(), dir: dir, config: c, prompt: question}, nil)
+}
+
+func fault(report engine.Report) error {
 	why := strings.TrimSpace(string(report.Verdict) + ": " + report.Reason)
 	switch {
 	case report.Limit != nil:
@@ -160,17 +167,24 @@ func (f *Factory) tries(ctx context.Context, a Agent, dir string, c Config) erro
 }
 
 func (f *Factory) offer(ctx context.Context) json.RawMessage {
-	o := f.able.offer()
+	o := f.able.offer(f.loaded())
+	o.Runs = f.running()
 	if err := f.lacks(ctx); err != nil {
-		o = offer{Cannot: err.Error()}
-	} else if o.Items == 0 {
+		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
+			o.Runs.Unread = ""
+		}
+	} else if o.Items == 0 && o.Load == nil && o.Runs == nil {
 		return nil
 	}
+	o.Ends = f.ends.Load()
 	o.Waits = map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {
 			if it := state.Items[id.(string)]; it != nil && !it.Ended {
-				o.Waits[it.ID] = veil(why.(string))
+				o.Waits[it.ID] = veil(why.(obstacle).why)
+				if why.(obstacle).full {
+					o.Places = append(o.Places, it.ID)
+				}
 			}
 			return true
 		})

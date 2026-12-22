@@ -3,6 +3,7 @@ package host
 import (
 	"encoding/json"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ type adapter struct {
 	markers []string
 	install string
 	signIn  string
+	trust   *trust
 }
 
 type session struct {
@@ -44,6 +46,8 @@ type answer struct {
 	limited bool
 	until   time.Time
 }
+
+var signedOut = regexp.MustCompile(`(?i)\b(not|please|must)( be)? (signed|logged|sign|log)[ -]?in\b|/login\b|\bauthenticat|\bunauthori[sz]ed\b|\boauth\b|\binvalid api key\b|\bkeyring\b`)
 
 var adapters = map[string]adapter{"claude": claude, "grok": grok, "agy": agy}
 

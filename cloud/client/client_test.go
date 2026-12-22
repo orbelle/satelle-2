@@ -1,8 +1,10 @@
 package client_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -175,5 +177,33 @@ func TestAC4ASignInIsFoundByEveryAddressThatLoginTakes(t *testing.T) {
 	}
 	if _, err := client.Which("server.example"); err == nil || !strings.Contains(err.Error(), "https://HOST") {
 		t.Errorf("AC4: an address that login refuses: %v", err)
+	}
+}
+
+func TestAC1AServerThatDoesNotKnowKeysForWorkGivesNone(t *testing.T) {
+	t.Parallel()
+	var asked cloud.NewKey
+	var revoked cloud.RevokeKey
+	answer := func(w http.ResponseWriter, v any) { json.NewEncoder(w).Encode(v) }
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+cloud.KeysPath, func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&asked)
+		answer(w, cloud.Device{Word: "BCDF-GHJK"})
+	})
+	mux.HandleFunc("GET "+cloud.KeyPath, func(w http.ResponseWriter, r *http.Request) {
+		answer(w, cloud.Key{Name: asked.Name, Factory: asked.Factory})
+	})
+	mux.HandleFunc("POST "+cloud.KeyRevokePath, func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&revoked)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	_, err := client.SignIn{Server: server.URL}.NewKey(t.Context(), "remotes", "trial", true, func(string, ...any) {}, func(string) error {
+		t.Error("AC1: the private half of a stronger key was given out")
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "does not make a key for work only") || !asked.Work || revoked.Key != cloud.Fingerprint(asked.Public) {
+		t.Errorf("AC1: %v, and %q was revoked", err, revoked.Key)
 	}
 }

@@ -6,9 +6,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-const serverBuildStep = "RUN sh scripts/build-satelle-server.sh /satelle-server\n"
+const (
+	publishedLine   = testutil.PublishedLine
+	serverBuildStep = testutil.ServerBuildStep
+)
 
 func serverFixture(t *testing.T) string {
 	t.Helper()

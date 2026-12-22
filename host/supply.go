@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	longest  = 5 * time.Minute
+	rarest   = 5 * time.Minute
 	branches = "+refs/heads/*:refs/satelle/remote/*"
 )
 
@@ -112,7 +112,7 @@ func (f *Factory) supply(ctx context.Context, tell func(string)) {
 	if s.err = err; err == nil {
 		s.next, s.pause = time.Time{}, 0
 	} else {
-		s.pause = min(max(2*s.pause, again), longest)
+		s.pause = min(max(2*s.pause, again), rarest)
 		s.next = time.Now().Add(s.pause)
 	}
 	s.mu.Unlock()

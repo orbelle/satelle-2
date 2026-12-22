@@ -85,81 +85,26 @@ func overview(k *kept, r *http.Request) (string, any, bool) {
 type asks struct {
 	listing
 	Carried part
+	names   []string
 }
 
 func needs(k *kept, r *http.Request) (string, any, bool) {
 	q := r.URL.Query()
 	a := asks{listing: portion(k.status.Person, q, "page")}
 	a.Lines, a.Carried = carried(a.Lines, q)
-	return "Needs You", a, true
+	return "Needs You", a.on(k.status.Early), true
 }
 
-type selected struct {
-	Label   string
-	Name    string
-	Value   string
-	Options []string
+func (a asks) on(early []line) asks {
+	for _, l := range slices.Concat(a.Lines, early) {
+		a.names = append(a.names, cmp.Or(l.Item, l.Queue))
+	}
+	return a
 }
 
-type list struct {
-	Words   string
-	Ended   bool
-	Filters []selected
-	Items   []*engine.Item
-	part
-}
+func (a asks) about() []string { return a.names }
 
-func options(used map[string]int, value string) []string {
-	delete(used, "")
-	delete(used, value)
-	names := slices.SortedFunc(maps.Keys(used), func(a, b string) int { return cmp.Or(used[b]-used[a], strings.Compare(a, b)) })
-	names = names[:min(rows, len(names))]
-	if value != "" {
-		names = append(names, value)
-	}
-	slices.Sort(names)
-	return names
-}
-
-func stories(k *kept, r *http.Request) (string, any, bool) {
-	q := r.URL.Query()
-	l := list{Words: q.Get("q"), Ended: q.Get("ended") != ""}
-	filters := []struct {
-		label string
-		of    func(*engine.Item) []string
-	}{
-		{"Workflow", func(it *engine.Item) []string { return []string{it.Workflow} }},
-		{"Step", func(it *engine.Item) []string { return []string{it.Step} }},
-		{"Category", func(it *engine.Item) []string { return []string{it.Category} }},
-		{"Tag", func(it *engine.Item) []string { return it.Tags }},
-	}
-	var pool []*engine.Item
-	for _, id := range slices.Backward(k.state.Order) {
-		if it := k.state.Items[id]; l.Ended || !it.Ended {
-			pool = append(pool, it)
-		}
-	}
-	found := slices.DeleteFunc(slices.Clone(pool), func(it *engine.Item) bool {
-		text := strings.ToLower(it.ID + "\n" + it.Title + "\n" + it.Text)
-		return slices.ContainsFunc(strings.Fields(strings.ToLower(l.Words)), func(word string) bool { return !strings.Contains(text, word) })
-	})
-	for _, f := range filters {
-		name := strings.ToLower(f.label)
-		value := q.Get(name)
-		used := map[string]int{}
-		for _, it := range pool {
-			for _, v := range f.of(it) {
-				used[v]++
-			}
-		}
-		l.Filters = append(l.Filters, selected{f.label, name, value, options(used, value)})
-		if value != "" {
-			found = slices.DeleteFunc(found, func(it *engine.Item) bool { return !slices.Contains(f.of(it), value) })
-		}
-	}
-	l.Items, l.part = cut(found, rows, q, "page")
-	return "Stories", l, true
-}
+func (t told) about() []string { return []string{t.Item.ID} }
 
 type told struct {
 	Item   *engine.Item
@@ -172,6 +117,7 @@ type told struct {
 	part
 	Carries []engine.Carried
 	Carried part
+	typed   *draft
 }
 
 type gate struct {
@@ -195,7 +141,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	if it == nil {
 		return "", nil, false
 	}
-	t := told{Item: it, Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason}
+	t := told{Item: it, Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason, typed: typed(r)}
 	mine := func(l line) bool { return l.Item == it.ID }
 	for _, l := range slices.Concat(k.status.Runs, k.status.Waits) {
 		if mine(l) {

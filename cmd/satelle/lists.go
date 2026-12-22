@@ -114,11 +114,18 @@ func (c call) storyShow(f *host.Factory) error {
 }
 
 func (c call) status(f *host.Factory) error {
+	service := host.LookAtService(c.ctx, f.Root)
 	s, err := f.Status(c.ctx)
 	if err != nil {
+		if !c.json {
+			for _, line := range ofService(service) {
+				c.say("%s", line)
+			}
+		}
 		return err
 	}
 	s.Version = version()
+	s.Service = &service
 	if c.json {
 		return c.encode(s)
 	}
@@ -160,9 +167,25 @@ func head(s host.Status) []string {
 	if s.Newer != "" {
 		newer = fmt.Sprintf("a newer commit %.12s waits: satelle apply", s.Newer)
 	}
-	lines := []string{fmt.Sprintf("%s: %s, at most %d items at once, applied %.12s", s.Name, serve, s.Items, s.Applied), s.Version, newer}
+	most := fmt.Sprintf("at most %d items at once, ", s.Items)
+	if s.Items == 0 {
+		most = ""
+	}
+	lines := []string{fmt.Sprintf("%s: %s, %sapplied %.12s", s.Name, serve, most, s.Applied), s.Version, newer}
+	switch {
+	case s.Machine != nil:
+		lines = append(lines, "load: "+s.Machine.Takes(), s.Machine.Measured())
+	case s.Serving:
+		lines = append(lines, "load: not measured yet")
+	}
+	if s.Change != nil {
+		lines = append(lines, changes(s))
+	}
 	if s.Intake != nil {
 		lines = append(lines, s.Intake.String())
+	}
+	if s.Service != nil {
+		lines = append(lines, ofService(*s.Service)...)
 	}
 	j := s.Joined
 	if j == nil {
@@ -172,12 +195,46 @@ func head(s host.Status) []string {
 	if j.SignedIn == "" {
 		who = j.Fault
 	}
+	if s.Unread != "" {
+		lines = append(lines, fmt.Sprintf("this program is %s, which cannot read %s, and %s", s.Version, s.Unread, cloud.PrimeRuns(j.Hosts)))
+	}
 	role := "its role is not known yet"
 	if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.This }); i >= 0 {
 		role = roleOf(j.Hosts[i])
+		at := j.Hosts[i].Compared(j.Hosts)
+		if at.Differs {
+			lines = append(lines, fmt.Sprintf("serve on this machine runs %s, and %s", at.Program, cloud.PrimeRuns(j.Hosts)))
+		}
+		if at.Stays != "" {
+			lines = append(lines, "this machine: "+at.Stays)
+		}
 	}
 	return append(lines, fmt.Sprintf("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent),
 		"this machine: "+role, "page "+j.Page)
+}
+
+func changes(s host.Status) string {
+	if s.Change.Takes {
+		return fmt.Sprintf("serve starts nothing new since %s, until it goes on as %s in a moment: what runs goes on", s.Change.Since.Local().Format(time.TimeOnly), s.Change.Next)
+	}
+	line := fmt.Sprintf("serve starts nothing new since %s, and goes on as %s", s.Change.Since.Local().Format(time.TimeOnly), s.Change.Next)
+	if s.Change.Until != nil {
+		line += fmt.Sprintf(" at %s, or before that", s.Change.Until.Local().Format(time.TimeOnly))
+	}
+	of := s.Runs
+	if j := s.Joined; j != nil {
+		if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.This && !h.Prime }); i >= 0 {
+			of = slices.DeleteFunc(slices.Clone(of), func(l host.Line) bool { return l.Host != j.Hosts[i].Name() })
+		}
+	}
+	var runs []string
+	for _, l := range stories(of) {
+		runs = append(runs, fmt.Sprintf("%s at %s, %s", l.Item, l.Step, l.What))
+	}
+	if len(runs) == 0 {
+		runs = []string{"what it started"}
+	}
+	return line + " when this has ended: " + strings.Join(runs, "; ")
 }
 
 func roleOf(h cloud.Host) string {
@@ -201,7 +258,7 @@ func sections(s host.Status) (parts []section) {
 	for _, part := range []struct {
 		title string
 		lines []host.Line
-	}{{"runs", stories(s.Runs)}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person}} {
+	}{{"runs", stories(s.Runs)}, {"waits for a place", s.Places}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person}} {
 		if len(part.lines) == 0 {
 			continue
 		}
@@ -216,8 +273,38 @@ func sections(s host.Status) (parts []section) {
 		}
 		parts = append(parts, shown)
 	}
+	ill, old := section{title: "agents not working"}, section{title: "agents not checked lately"}
+	for _, a := range s.Agents {
+		checked := "never checked"
+		if !a.Checked.IsZero() {
+			checked = "checked " + clock(a.Checked)
+		}
+		switch a.State {
+		case cloud.Working:
+		case cloud.Unchecked:
+			old.rows = append(old.rows, []string{a.Name, checked})
+			old.does = append(old.does, "")
+		default:
+			ill.rows = append(ill.rows, []string{a.Name, "", stateText(a.State, a.Until), a.Reason, checked})
+			ill.does = append(ill.does, "satelle doctor")
+		}
+	}
+	for _, part := range []section{ill, old} {
+		if len(part.rows) != 0 {
+			parts = append(parts, part)
+		}
+	}
 	return parts
 }
+
+func stateText(state string, until time.Time) string {
+	if until.IsZero() {
+		return state
+	}
+	return state + " until " + clock(until)
+}
+
+func clock(at time.Time) string { return at.Local().Format("2006-01-02 15:04:05") }
 
 func stories(runs []host.Line) (rows []host.Line) {
 	for _, l := range runs {
@@ -248,6 +335,10 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 		if h.This {
 			this = "this host"
 		}
+		role := roleOf(h)
+		if h.Gone {
+			role = "gone"
+		}
 		does := []string{}
 		for _, l := range runs {
 			if l.Host == h.Name() {
@@ -264,12 +355,37 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 		if len(work) == 0 {
 			work = append(work, "does nothing now")
 		}
-		rows = append(rows, []string{h.Name(), roleOf(h), "signed in as a " + h.Signed, "seen " + h.Seen.Local().Format("2006-01-02 15:04:05"), strings.Join(work, ", "), this})
+		load := ""
+		if l := h.Load(); l != nil && !h.This {
+			load = l.Takes()
+		}
+		at := h.Compared(hosts)
+		differs := ""
+		if at.Differs {
+			differs = "differs from the prime"
+		}
+		agents := ""
+		if !h.This && !h.Gone {
+			agents = agentsOf(h)
+		}
+		rows = append(rows, []string{h.Name(), role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), this, load,
+			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {
 		c.say("the prime hands the work out, and every host that serves does some of it")
 	}
+}
+
+func agentsOf(h cloud.Host) string {
+	var said []string
+	for _, a := range h.Agents {
+		said = append(said, a.Name+" "+stateText(a.State, a.Until))
+	}
+	if len(said) == 0 {
+		return ""
+	}
+	return "its agents: " + strings.Join(said, ", ")
 }
 
 type entry struct {
@@ -311,13 +427,16 @@ func (c call) entries(list []entry) {
 	var rows [][]string
 	for _, e := range list {
 		at, _ := time.Parse(time.RFC3339Nano, e.At)
-		var said struct{ Gate, Command, Agent, To, Verdict, Reason string }
+		var said struct{ Gate, Command, Agent, To, Verdict, Reason, Host, State string }
 		json.Unmarshal(e.Evidence, &said)
 		what := []string{e.Did}
 		for _, v := range []string{said.Gate, said.Command, said.Agent, said.Verdict} {
 			if v != "" {
 				what = append(what, v)
 			}
+		}
+		if said.State != "" {
+			what = append(what, "on", said.Host, said.State)
 		}
 		if said.To != "" {
 			what = append(what, "to", said.To)
@@ -326,7 +445,7 @@ func (c call) entries(list []entry) {
 		if e.Did == "applied" {
 			item = ""
 		}
-		rows = append(rows, []string{fmt.Sprint(e.Sequence), at.Local().Format("2006-01-02 15:04:05"), e.Actor, item, e.Step, strings.Join(what, " "), said.Reason})
+		rows = append(rows, []string{fmt.Sprint(e.Sequence), clock(at), e.Actor, item, e.Step, strings.Join(what, " "), said.Reason})
 	}
 	c.table(rows)
 }

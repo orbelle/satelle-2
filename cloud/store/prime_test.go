@@ -6,12 +6,14 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func (s stage) joined(t *testing.T, account int64, as string) store.Machine {
@@ -218,6 +220,44 @@ func TestAC2ASignInThatIsReplacedStaysTheSameHostAndOneThatIsRevokedIsNoHost(t *
 	}
 }
 
+func TestAC3AHostKeepsItsVersionItsAgentsAndWhoSignedItIn(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	who := s.joined(t, account, "person")
+	at := time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)
+	for name, agents := range map[string][]cloud.Agent{"not told": nil, "none": {}, "one": {{Name: "scribe", Program: "quill", Model: "goose", Fallback: "clerk",
+		State: cloud.AtLimit, Reason: "enough", Until: at.Add(time.Hour), Checked: at}}} {
+		n, err := s.hub.Beat(t.Context(), who, "trial", cloud.Beat{Version: "v2.4.0", Agents: agents})
+		must(t, err)
+		hosts, err := s.server.Hosts(t.Context(), account, "trial")
+		must(t, err)
+		if len(hosts) != 1 || hosts[0].Principal != "ann" || hosts[0].Gone {
+			t.Fatalf("AC3: %+v", hosts)
+		}
+		for _, h := range []cloud.Host{n.Hosts[0], hosts[0]} {
+			if h.Version != "v2.4.0" || (h.Agents == nil) != (agents == nil) || !slices.Equal(h.Agents, agents) {
+				t.Errorf("AC3: %s: %+v", name, h)
+			}
+		}
+	}
+}
+
+func TestAC6AHostThatIsNotSeenForOneLeaseIsGone(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	one, two := s.joined(t, account, "person"), s.joined(t, account, "person")
+	s.beat(t, two, true)
+	if n := s.beat(t, one, false); n.Hosts[0].Gone || n.Hosts[1].Gone {
+		t.Errorf("AC6: a host that was seen just now is gone: %+v", n.Hosts)
+	}
+	cloudtest.Exec(t, s.Owner, fmt.Sprintf("UPDATE cloud.hosts SET seen = clock_timestamp() - interval '%d seconds' WHERE host = %d", int(store.Lease.Seconds())+1, two.Host))
+	if n := s.beat(t, one, false); n.Hosts[0].Gone || !n.Hosts[1].Gone {
+		t.Errorf("AC6: %+v", n.Hosts)
+	}
+}
+
 func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	t.Parallel()
 	d := cloudtest.Before(t)
@@ -225,7 +265,7 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	cloudtest.Hold(t, d.Owner, 1, events[:2])
 	server := d.Open(t, cloudtest.Ann, silent)
 	t.Cleanup(server.Close)
-	if at, err := server.Known(t.Context()); err != nil || at != 4 {
+	if at, err := server.Known(t.Context()); err != nil || at != 7 {
 		t.Fatalf("AC7: %d %v", at, err)
 	}
 	cloudtest.Hold(t, d.Hub, 1, events[2:3])
@@ -251,5 +291,66 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	}
 	if n := count(t, connect(t, d.Owner), "SELECT count(*) FROM cloud.hosts WHERE seen > clock_timestamp() - interval '1 minute'"); n != 1 {
 		t.Errorf("AC7: %d hosts were seen just now", n)
+	}
+}
+
+func TestAC2AHostWithAKeyForWorkRecordsNoActOfAPersonButOneSentInTheBrowser(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	who, err := d.hub.Who(t.Context(), d.withKey(t, d.keyOf(t, d.ann.ID, "remotes", "trial", true), ""))
+	must(t, err)
+	_, err = d.hub.Join(t.Context(), who, "trial", d.events[0])
+	must(t, err)
+	event := func(kind, actor, act string) ledger.Event {
+		return ledger.Event{At: "2026-12-22T01:02:03.5Z", Actor: actor, ActorKind: kind, Session: act, Operation: "noted", Evidence: "{}"}
+	}
+	add := func(term uint64, more ...ledger.Event) error {
+		all := slices.Clone(d.events)
+		for _, e := range more {
+			all = ledger.Append(all, e)
+		}
+		_, err := d.hub.Add(t.Context(), who, "trial", term, all[len(d.events):])
+		if err == nil {
+			d.events = all
+		}
+		return err
+	}
+	own := event(ledger.KindSatelle, "satelle", "")
+	if n := d.beat(t, who, false); n.Prime {
+		t.Fatalf("AC2: it is prime beside a host of a person: %+v", n)
+	}
+	if err := add(d.term, own); !errors.Is(err, store.ErrNotPrime) {
+		t.Errorf("AC2: it records while another is prime: %v", err)
+	}
+	d.beat(t, d.prime, true)
+	term := d.beat(t, who, false).Term
+	if n := d.beat(t, d.prime, false); n.Prime {
+		t.Fatalf("AC2: two are prime: %+v", n)
+	}
+	if !d.beat(t, who, false).Yield {
+		t.Error("AC2: it does not yield to a host of a person")
+	}
+	d.beat(t, d.prime, true)
+	must(t, add(term, own))
+	d.send("act_a", "act_b", "act_c")
+	person := func(actor, act string) ledger.Event { return event(ledger.KindPerson, actor, act) }
+	refused := func(name string, more ...ledger.Event) {
+		t.Helper()
+		if err := add(term, more...); !errors.Is(err, store.ErrPerson) {
+			t.Errorf("AC2: %s: %v", name, err)
+		}
+	}
+	refused("an act that was not handed out", person("ann", "act_a"))
+	if given := d.with(t, who, cloud.Beat{Term: term, Acts: true}).Acts; len(given) != 3 {
+		t.Fatalf("AC2: it is given %+v", given)
+	}
+	refused("an event of a person with no act", own, person("ann", ""))
+	refused("an act that nobody sent", person("ann", "act_x"))
+	refused("an act of another person", person("eve", "act_a"))
+	refused("one act used twice at once", person("ann", "act_a"), person("ann", "act_a"))
+	must(t, add(term, person("ann", "act_a"), own, person("ann", "act_b")))
+	refused("an act that is used", person("ann", "act_a"))
+	if d.act("act_a").Event != 3 || d.act("act_b").Event != 5 || d.act("act_c").Event != 0 {
+		t.Errorf("AC2: the acts are %+v %+v %+v", d.act("act_a"), d.act("act_b"), d.act("act_c"))
 	}
 }
