@@ -7,6 +7,7 @@ export GH_REPO
 ATTEMPTS=${RELEASE_ATTEMPTS:-4}
 WAIT=${RELEASE_WAIT:-10}
 KINDS='server hub site'
+IMAGES="$KINDS worker"
 RECORD=release.json
 SCRATCH=''
 
@@ -74,7 +75,7 @@ check_build() {
 	[ "$(jq -r .commit "$DIR/$RECORD")" = "$COMMIT" ] || refuse "reading $RECORD" "$DIR/$RECORD is not the build of $COMMIT"
 	TAG=$(jq -r .version "$DIR/$RECORD")
 	printf '%s\n' "$TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || refuse "reading $RECORD" "$DIR/$RECORD names version $TAG, not vX.Y.Z"
-	[ "$(jq -r '[.images[].kind] | join(" ")' "$DIR/$RECORD")" = "$KINDS" ] || refuse "reading $RECORD" "$DIR/$RECORD does not name the images $KINDS"
+	[ "$(jq -r '[.images[].kind] | join(" ")' "$DIR/$RECORD")" = "$IMAGES" ] || refuse "reading $RECORD" "$DIR/$RECORD does not name the images $IMAGES"
 	cp "$DIR/SHA256SUMS" "$SCRATCH/sums" || refuse "checking the files" "$DIR holds no SHA256SUMS"
 	jq -r '.images[] | .sha256 + "  " + .archive' "$DIR/$RECORD" >>"$SCRATCH/sums"
 	(cd "$DIR" && sha256sum --check --strict --quiet "$SCRATCH/sums") >"$SCRATCH/out" 2>/dev/null ||

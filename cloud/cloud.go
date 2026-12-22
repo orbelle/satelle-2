@@ -143,6 +143,30 @@ type Measure struct {
 	Fault string  `json:"fault,omitempty"`
 }
 
+const OfAgent = "agent "
+
+type Lack struct {
+	What string
+	Why  string
+}
+
+func Lacking(lacks map[string]string) (all []Lack) {
+	for _, what := range slices.Sorted(maps.Keys(lacks)) {
+		if !strings.HasPrefix(what, OfAgent) {
+			all = append(all, Lack{what, lacks[what]})
+		}
+	}
+	return all
+}
+
+func (h Host) Lacks() []Lack {
+	var offer struct{ Lacks map[string]string }
+	if h.Gone || json.Unmarshal(h.Offer, &offer) != nil {
+		return nil
+	}
+	return Lacking(offer.Lacks)
+}
+
 func (h Host) Load() *Load {
 	var offer struct{ Load *Load }
 	if !h.Serves || json.Unmarshal(h.Offer, &offer) != nil {
@@ -154,7 +178,6 @@ func (h Host) Load() *Load {
 type can struct {
 	Items int
 	Full  string
-	Lacks map[string]string
 }
 
 func (h Host) can() (c can) {
@@ -172,24 +195,25 @@ func (h Host) Places() int {
 }
 
 func (h Host) TakesLess() (why []string) {
-	if cannot := h.Cannot(); cannot != "" && !h.Gone {
-		return []string{"cannot work: " + cannot}
-	}
-	if h.Gone || !h.Serves {
-		return []string{"its serve does not run"}
-	}
 	l, c := h.Load(), h.can()
-	if l != nil && l.Number < l.Most {
-		why = append(why, l.Takes())
+	switch cannot := h.Cannot(); {
+	case cannot != "" && !h.Gone:
+		why = append(why, "cannot work: "+cannot)
+	case h.Gone || !h.Serves:
+		why = append(why, "its serve does not run")
+	default:
+		if l != nil && l.Number < l.Most {
+			why = append(why, l.Takes())
+		}
+		if c.Full != "" {
+			why = append(why, c.Full)
+		}
+		if !h.Prime && c.Items == 0 {
+			why = append(why, "it does not say what it can do")
+		}
 	}
-	if c.Full != "" {
-		why = append(why, c.Full)
-	}
-	for _, need := range slices.Sorted(maps.Keys(c.Lacks)) {
-		why = append(why, fmt.Sprintf("it has not got %s: %s", need, c.Lacks[need]))
-	}
-	if !h.Prime && c.Items == 0 {
-		why = append(why, "it does not say what it can do")
+	for _, lack := range h.Lacks() {
+		why = append(why, fmt.Sprintf("it has not got %s: %s", lack.What, lack.Why))
 	}
 	return why
 }

@@ -196,6 +196,24 @@ func TestAMachineThatCannotWorkSaysSoAndWhyAC2(t *testing.T) {
 	}
 }
 
+func TestAnOpenMachineNamesWhatItLacksAndWhyAC2(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	offer := func(more string) json.RawMessage {
+		return json.RawMessage(`{"items":2,"lacks":{"tool quill":"no <ink>","a git remote of repository trial":"it takes no push","agent scribe":"shown elsewhere"}` + more + `}`)
+	}
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Serves: true, Seen: beaten, Offer: offer("")}, {ID: 7, Machine: "attic", Serves: true, Seen: beaten, Offer: json.RawMessage(`{"items":2}`)},
+		{ID: 9, Machine: "shed", Seen: beaten, Gone: true, Offer: offer("")}, {ID: 11, Machine: "loft", Seen: beaten, Offer: offer("")}, {ID: 12, Machine: "barn", Serves: true, Seen: beaten, Offer: offer(`,"cannot":"the commit is away"`)}}
+	const lacks = "it has not got a git remote of repository trial: it takes no push it has not got tool quill: no <ink> Last seen"
+	for key, want := range map[string]string{
+		"machine-4": "Takes less " + lacks, "machine-7": "Works on nothing Last seen", "machine-9": "Takes less its serve does not run Last seen",
+		"machine-11": "Takes less its serve does not run " + lacks, "machine-12": "Takes less cannot work: the commit is away " + lacks,
+	} {
+		w.has("AC2: "+key, w.opened(key), want)
+	}
+	w.hides(home+"?open=machine-4", "shown elsewhere")
+}
+
 func TestAVersionIsShownOnlyWhereItDiffersAC3(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
