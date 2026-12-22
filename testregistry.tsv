@@ -316,6 +316,7 @@ package	name	class	reference
 ./cmd/satelle-next	TestAStoryGoesFromStoryNewToACommitOnMain	unclassified	
 ./cmd/satelle-next	TestAStoryWhoseWorkflowHasNoStopIsMovedToTheAppliedWorkflow	unclassified	
 ./cmd/satelle-next	TestAnAgentCannotAnswerForAPersonOrReportThroughTheCommandLine	unclassified	
+./cmd/satelle-next	TestAnAgentOrchestratesAMachineThatHasNoPersonAtIt	unclassified	
 ./cmd/satelle-next	TestAnAgentThatMisbehavesEndsWhereTheWorkflowSaysWhileAnotherStoryFinishes	unclassified	
 ./cmd/satelle-next	TestAnArticleHasNoRepositoryAndIsSignedOffByAPersonAndFromOutside	unclassified	
 ./cmd/satelle-next	TestCheckJudgesTheFolderAsItIsAndChangesNothing	unclassified	

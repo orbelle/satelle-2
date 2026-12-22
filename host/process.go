@@ -96,6 +96,8 @@ func (f *Factory) runningFiles() []string {
 	return files
 }
 
+const orchestrator = "orchestrator"
+
 type Caller struct {
 	engine.Actor
 	Inside string
@@ -112,7 +114,7 @@ func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {
 		return Caller{engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, inside}, nil
 	}
 	if program := agentAround(); program != "" {
-		return Caller{engine.Actor{Name: program, Kind: ledger.KindAgent}, ""}, nil
+		return Caller{engine.Actor{Name: program, Kind: ledger.KindAgent, Roles: []string{orchestrator}}, ""}, nil
 	}
 	name, err := Username()
 	if err != nil {
@@ -123,7 +125,7 @@ func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {
 		return Caller{by, ""}, nil
 	}
 	c, err := f.Config(ctx)
-	by.Roles = c.People[name]
+	by.Roles = append(slices.Clone(c.People[name]), orchestrator)
 	return Caller{by, ""}, err
 }
 

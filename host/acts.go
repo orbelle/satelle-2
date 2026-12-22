@@ -134,8 +134,8 @@ func MayAct(c Caller, act string) error {
 		return fmt.Errorf("%s is refused: this is the script of a gate, which only judges", act)
 	case c.Inside == ofScript && act != "apply" && act != "story new":
 		return fmt.Errorf("%s is refused: this is a script that Satelle runs, and only a person does it", act)
-	case c.Kind == ledger.KindAgent && (act == "apply" || act == "answer" || act == "adopt" || act == "serve"):
-		return fmt.Errorf("%s is refused: this is a session of %s, and only a person does it", act, c.Name)
+	case c.Kind == ledger.KindAgent && act == "answer":
+		return fmt.Errorf("%s is refused: this is a session of %s, and the workflow asks a person", act, c.Name)
 	}
 	return nil
 }

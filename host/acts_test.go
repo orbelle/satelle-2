@@ -18,7 +18,7 @@ func TestWhoMayDoWhatFromTheCommandLine(t *testing.T) {
 		may  []string
 	}{
 		{"a person", Caller{engine.Actor{Name: "ann", Kind: ledger.KindPerson}, ""}, acts},
-		{"an agent that a person runs", Caller{engine.Actor{Name: "claude", Kind: ledger.KindAgent}, ""}, []string{"story new", "move", "start"}},
+		{"an orchestrator's agent", Caller{engine.Actor{Name: "claude", Kind: ledger.KindAgent}, ""}, []string{"apply", "story new", "move", "adopt", "start", "serve"}},
 		{"a script of a step", Caller{satelle, ofScript}, []string{"apply", "story new"}},
 		{"a script of a gate", Caller{satelle, ofGate}, nil},
 		{"an agent of a step", Caller{engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, ofAgent}, nil},

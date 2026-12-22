@@ -76,8 +76,6 @@ func TestAnAgentCannotAnswerForAPersonOrReportThroughTheCommandLine(t *testing.T
 	env := w.env
 	w.env = append(slices.Clone(env), "CLAUDECODE=1")
 	w.refused("answer is refused: this is a session of claude", "answer", asked, "owner", "yes", "sure")
-	w.refused("apply is refused: this is a session of claude", "apply")
-	w.refused("is for owner or orchestrator, and claude is not one", "move", asked, "cancelled")
 	w.env = env
 	w.ok("answer", asked, "owner", "yes", "I looked at it")
 	w.at("done", asked, id)
@@ -206,4 +204,30 @@ env -u SATELLE_ITEM -u SATELLE_GATE "$SATELLE" apply >> "$STAGE/$name" 2>&1 || t
 		t.Errorf("the command of a step was refused:\n%s", said)
 	}
 	w.stop()
+}
+
+func TestAnAgentOrchestratesAMachineThatHasNoPersonAtIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.must(os.RemoveAll(w.path("runtime")))
+	w.env = append(w.env, "CLAUDECODE=1")
+	w.ok("apply")
+	w.serve()
+	id := w.story("Part alone", part("alone", "2", "2"))
+	dropped := w.story("Part unwanted", part("unwanted", "2", "2")+"\ngate owner")
+	w.ok("move", dropped, "cancelled", "it is not needed")
+	w.until("one story lands and the other is dropped", func() bool {
+		return w.items()[id].Step == "done" && w.items()[dropped].Step == "cancelled"
+	})
+	for _, e := range w.entries("", "") {
+		if e.Kind == "person" {
+			t.Errorf("the ledger holds an act of a person: %+v", e)
+		}
+	}
+	if e := w.entries("", "applied"); len(e) != 1 || e[0].Actor != "claude" {
+		t.Errorf("the workflow was applied by %+v", e)
+	}
+	if e := w.entries(dropped, "requested"); len(e) != 1 || e[0].Actor != "claude" || !strings.Contains(string(e[0].Evidence), "orchestrator") {
+		t.Errorf("the story was dropped by %+v", e)
+	}
 }

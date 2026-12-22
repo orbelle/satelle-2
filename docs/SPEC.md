@@ -54,6 +54,7 @@ This document is the only statement of how Satelle behaves. Where the code, help
 ## One machine
 
 - A factory on one machine needs no hub, sign-in or network. The machine keeps the ledger and is both orchestrator and worker.
+- An agent session there acts as the orchestrator, in its own name. It sets up, applies, starts and runs the factory with nobody at the machine. It does not answer what a workflow asks of a person.
 - It uses the same binary, workflows, gates and records as a factory on many machines. There is no second way of working to maintain.
 - It becomes a factory on many machines by moving its ledger to a hub once. Nothing recorded is lost.
 
@@ -62,13 +63,15 @@ This document is the only statement of how Satelle behaves. Where the code, help
 These apply once a factory has a hub.
 
 - Every joined host is a worker.
-- A person's sign-in makes a host eligible to orchestrate. It does not make it an orchestrator: a person, or an agent session they start there, takes the role and can hand it back.
+- A host that a person is signed in on is an orchestrator by default. Nobody has to ask for the role, and it can be handed back.
 - Several orchestrators may be on deck. The hub names one of them prime.
-- When none is on deck, the hub names a worker prime. It yields when a person's host takes the role.
+- When every host is a worker, the hub names one of them prime, and that one orchestrates. It yields when a person's host joins.
+- An orchestrator that is alone starts a worker on its own host, so that work is done.
 - When the prime leaves or stops, the hub names another within one lease period. There are never two.
 - A remote is a worker started on demand. It signs in as a device, joins, works and leaves like any other.
-- An agent session has its own credential, for its role. It never acts as the person or as the host.
+- An agent session on an orchestrator's host acts in that role, and has its own credential for it. It never acts as the person or as the host.
 - An act only a person may take is confirmed by that person in the browser.
+- Each of these is proven by a test that needs nobody. A made-up person signs in through a stand-in for the sign-in service, by the same path as a real one. The program has no way in that is only for tests.
 
 ## What a person sees
 
