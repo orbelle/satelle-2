@@ -40,7 +40,8 @@ func (o Owner) settled(ctx context.Context, q querier) (done bool, err error) {
 		return done, err
 	}
 	err = q.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM cloud.sessions WHERE account = ANY($1)) AND NOT EXISTS (SELECT FROM cloud.devices WHERE account = ANY($1))
-		AND NOT EXISTS (SELECT FROM cloud.credentials WHERE account = ANY($1)) AND NOT EXISTS (SELECT FROM cloud.keys WHERE account = ANY($1) AND revoked IS NULL)`, others).Scan(&done)
+		AND NOT EXISTS (SELECT FROM cloud.credentials WHERE account = ANY($1)) AND NOT EXISTS (SELECT FROM cloud.keys WHERE account = ANY($1) AND revoked IS NULL)
+		AND NOT EXISTS (SELECT FROM cloud.clients WHERE account = ANY($1))`, others).Scan(&done)
 	return done, err
 }
 
@@ -57,6 +58,7 @@ func (o Owner) endOthers(ctx context.Context, tx pgx.Tx, only int64) error {
 		"DELETE FROM cloud.sessions WHERE account = ANY($1)",
 		"DELETE FROM cloud.devices WHERE account = ANY($1)",
 		"DELETE FROM cloud.credentials WHERE account = ANY($1)",
+		"DELETE FROM cloud.clients WHERE account = ANY($1)",
 		"UPDATE cloud.keys SET revoked = now() WHERE account = ANY($1) AND revoked IS NULL",
 	} {
 		if _, err := tx.Exec(ctx, statement, ended); err != nil {
