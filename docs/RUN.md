@@ -212,6 +212,9 @@ and `go test -count=1 ./...` with Postgres) on a host, once and without the
 race detector.
 No test run uses the race detector.
 
+A new test that only reads files of the repository belongs in the package at
+the root of the module, which the unit gate runs for every story.
+
 ## Cost and timing tests
 
 A test whose pass depends on wall time, CPU time or allocation bytes
@@ -219,7 +222,7 @@ carries the build tag `perf`, so `go test ./...` without tags (the story
 gates, `make check`) never runs it, and a busy host
 cannot fail a story on a millisecond.
 `TestAC1NoTestBuiltWithoutThePerfTagMeasuresWallTimeCPUTimeOrAllocation`
-(`integration/perf_tag_test.go`) fails on any test built without the tag
+(`perf_tag_test.go`) fails on any test built without the tag
 that measures (`time.Since`, `runtime.ReadMemStats`, `Getrusage`,
 `testing.AllocsPerRun` or `testing.Benchmark`), and on any `Sub` of a time
 read from `time.Now()` in the same function: a variable, slice slot or struct

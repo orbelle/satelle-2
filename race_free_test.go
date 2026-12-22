@@ -1,4 +1,4 @@
-package integration
+package satelle
 
 import (
 	"io/fs"
@@ -22,14 +22,14 @@ func raceFreeScanned(path string) bool {
 		return true
 	case strings.HasPrefix(slash, "internal/testutil/"):
 		return true
-	case strings.HasPrefix(slash, "integration/") && strings.HasSuffix(slash, ".go") && !strings.Contains(slash, "/testdata/"):
+	case (strings.HasPrefix(slash, "integration/") || !strings.Contains(slash, "/")) && strings.HasSuffix(slash, ".go") && !strings.Contains(slash, "/testdata/"):
 		return regexp.MustCompile(`(env|helpers?|fixture_env)_test\.go$`).MatchString(slash)
 	}
 	return false
 }
 
 func TestAC1NoWorkflowScriptTestHelperOrBuildConstraintUsesTheRaceDetector(t *testing.T) {
-	root := ".."
+	root := "."
 	scanned := 0
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

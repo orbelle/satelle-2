@@ -1,4 +1,4 @@
-package integration
+package satelle
 
 import (
 	"os"

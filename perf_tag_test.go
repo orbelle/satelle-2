@@ -1,4 +1,4 @@
-package integration
+package satelle
 
 import (
 	"go/ast"
@@ -124,7 +124,7 @@ func nameOf(e ast.Expr) string {
 
 func TestAC1NoTestBuiltWithoutThePerfTagMeasuresWallTimeCPUTimeOrAllocation(t *testing.T) {
 	t.Parallel()
-	root := ".."
+	root := "."
 	var found []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
