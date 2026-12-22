@@ -18,6 +18,7 @@ import (
 type Status struct {
 	Name    string
 	Version string
+	Serves  string `json:",omitempty"`
 	Applied string
 	Newer   string `json:",omitempty"`
 	Serving bool
@@ -35,6 +36,7 @@ type Status struct {
 	Joined  *Joined        `json:",omitempty"`
 	Service *Service       `json:",omitempty"`
 	Unread  string         `json:",omitempty"`
+	Lacks   []cloud.Lack   `json:",omitempty"`
 }
 
 type Line struct {
@@ -53,6 +55,14 @@ type Load struct {
 	Group string
 	Items int
 	State string
+}
+
+func Serves(root string) string {
+	f := &Factory{Root: root}
+	if now, err := f.served(); err == nil && f.Serving() {
+		return now.Version
+	}
+	return ""
 }
 
 func (f *Factory) Status(ctx context.Context) (Status, error) {
@@ -125,7 +135,10 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
 		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: load, Joined: joined, Unread: unread}
 	if now, err := f.served(); serving && err == nil {
-		s.Change = now.Change
+		s.Change, s.Serves = now.Change, now.Version
+	}
+	if serving {
+		s.Lacks = f.lacking()
 	}
 	titles := map[string]string{}
 	parked := map[string]bool{}

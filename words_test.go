@@ -30,6 +30,7 @@ var (
 		"reachable from the host. It publishes on a free port it picks below the host's ephemeral range", "",
 		`"published port not reachable from the host": the host's`, "",
 		"A Git host stores code", "",
+		"only to the host of `SATELLE_FACTORY_URL`", "",
 		"a stand-in for the sign-in service", "",
 	)
 )
