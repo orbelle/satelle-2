@@ -55,6 +55,14 @@ func Routes(applied Applied, state State, id string, by Actor) (ways []Way) {
 	return ways
 }
 
+func Rewordable(applied Applied, state State, id string) error {
+	v, err := decider{applied, state, time.Time{}}.open(id)
+	if err != nil {
+		return err
+	}
+	return v.rewordable()
+}
+
 func Asks(it *Item, by Actor) (open []Attempt) {
 	for _, k := range slices.Sorted(maps.Keys(it.Open)) {
 		if a := it.Open[k]; a.asks(by) {

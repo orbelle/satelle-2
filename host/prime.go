@@ -249,7 +249,7 @@ func (s *shift) take(ctx context.Context) error {
 		s.tell(fmt.Sprintf("this host is prime under number %d", n.Term))
 		s.begin(ctx)
 		f.take(s.ctx, n.Leases)
-		return errors.Join(f.obey(n.Acts), f.record(n.Hosts), f.noteAgents(ctx, n.Hosts, true))
+		return errors.Join(f.obey(ctx, n.Acts), f.record(n.Hosts), f.noteAgents(ctx, n.Hosts, true))
 	}
 	s.halt()
 	who := "no host is prime now"

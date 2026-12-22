@@ -27,6 +27,8 @@ const (
 
 var actID = regexp.MustCompile(`^act_[0-9a-f]{32}$`)
 
+var errNotWhole = cloud.Refuse(http.StatusBadRequest, "This form does not say what is asked, or what it was made for. Open the page again.")
+
 type form struct {
 	cloud.Act
 	Action string
@@ -49,8 +51,19 @@ func (s sent) Says() string {
 		return "move to " + s.To
 	case cloud.ActAnswer:
 		return "answer " + s.Answer
+	case cloud.ActNew:
+		return strings.TrimSpace("new story " + s.Name())
+	case cloud.ActChange:
+		return "change of the story"
 	}
 	return s.What + " " + s.About
+}
+
+func (s sent) Name() string {
+	if s.Story == nil {
+		return ""
+	}
+	return s.Story.Title
 }
 
 func (p page) of(about string) (found []cloud.Act) {
@@ -175,7 +188,7 @@ func posted(r *http.Request) (cloud.Act, error) {
 		whole = false
 	}
 	if !whole {
-		return a, cloud.Refuse(http.StatusBadRequest, "This form does not say what is asked, or what it was made for. Open the page again.")
+		return a, errNotWhole
 	}
 	return a, nil
 }

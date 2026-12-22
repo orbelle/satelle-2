@@ -389,8 +389,8 @@ func TestAStoryShowsItsGatesAndItsLedgerAC3(t *testing.T) {
 	}
 
 	body = w.page("/f/fac_1/stories/sto_1")
-	if strings.Contains(body, "<script>alert") || strings.Contains(body, "<img") || !strings.Contains(body, "It *pours*.\n&lt;script&gt;alert(1)&lt;/script&gt;") {
-		t.Errorf("AC3: the text is not shown as text:\n%s", body)
+	if strings.Contains(body, "<script>alert") || strings.Contains(body, "<img") || !strings.Contains(body, "It <em>pours</em>.") || !strings.Contains(body, "&lt;script&gt;alert(1)&lt;/script&gt;") {
+		t.Errorf("AC3: the text is not shown as Markdown with its markup as text:\n%s", body)
 	}
 	if strings.Contains(body, "&#34;Workflow&#34;") {
 		t.Error("AC3: an event shows its detail before it is asked for")
@@ -596,7 +596,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "list.go", "story.go", "acts.go", "../web/factory.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "list.go", "story.go", "acts.go", "draft.go", "markdown.go", "../web/factory.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)

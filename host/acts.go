@@ -28,16 +28,25 @@ func (f *Factory) readStory(ctx context.Context, file string) (engine.Created, e
 	if err := decode(file, &s); err != nil {
 		return engine.Created{}, err
 	}
+	story, err := s.judged(c)
+	if err != nil {
+		return engine.Created{}, fmt.Errorf("%s: %w", filepath.Base(file), err)
+	}
+	return story, nil
+}
+
+func (s Story) judged(c Config) (engine.Created, error) {
 	if s.Title == "" {
-		return engine.Created{}, fmt.Errorf("%s: title is missing", filepath.Base(file))
+		return engine.Created{}, engine.Refusal("title is missing")
 	}
 	if _, ok := c.Repositories[s.Repository]; s.Repository != "" && !ok {
-		return engine.Created{}, fmt.Errorf("%s: repository %q is not in %s", filepath.Base(file), s.Repository, configFile)
+		return engine.Created{}, engine.Refusal(fmt.Sprintf("repository %q is not in %s", s.Repository, configFile))
 	}
-	for i, tag := range s.Tags {
-		s.Tags[i] = veil(tag)
+	var tags []string
+	for _, tag := range s.Tags {
+		tags = append(tags, veil(tag))
 	}
-	return engine.Created{Title: veil(s.Title), Text: veil(s.Text), Category: veil(s.Category), Tags: s.Tags, Repository: s.Repository}, nil
+	return engine.Created{Title: veil(s.Title), Text: veil(s.Text), Category: veil(s.Category), Tags: tags, Repository: s.Repository}, nil
 }
 
 func (f *Factory) NewStory(ctx context.Context, file string, by engine.Actor) (string, error) {

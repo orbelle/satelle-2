@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"html/template"
 	"net/http"
 	"net/url"
 	"slices"
@@ -85,6 +86,7 @@ type page struct {
 	acts    []cloud.Act
 	who     engine.Actor
 	named   bool
+	offers  offers
 }
 
 type machine struct {
@@ -178,6 +180,8 @@ func (p page) On(worker string) string {
 	return worker
 }
 
+func (page) Markdown(text string) template.HTML { return markdown(text) }
+
 func (p page) Story(id string) string { return p.Base + "stories/" + url.PathEscape(id) }
 
 type build func(k *kept, r *http.Request) (title string, content any, found bool)
@@ -191,6 +195,9 @@ func New(source Source, site Site, most int64) http.Handler {
 	mux.HandleFunc("GET "+Root+"{factory}/needs", h.page("needs", needs))
 	mux.HandleFunc("GET "+Root+"{factory}/stories", h.page("stories", stories))
 	mux.HandleFunc("GET "+Root+"{factory}/stories/{item}", h.page("story", story))
+	mux.HandleFunc("POST "+Root+"{factory}/stories/{item}", h.write("story", story))
+	mux.HandleFunc("GET "+Root+"{factory}/new", h.page("new", blank))
+	mux.HandleFunc("POST "+Root+"{factory}/new", h.write("new", blank))
 	mux.HandleFunc("GET "+Root+"{factory}/acts/{act}", h.page("act", act))
 	mux.HandleFunc("POST "+Root+"{factory}/acts/{act}", h.change(h.send))
 	mux.HandleFunc("POST "+Root+"{factory}/acts/{act}/back", h.change(h.takeBack))
@@ -378,7 +385,7 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 	}
 	l.Title = title + " · " + f.Name
 	p := page{Layout: l, Name: f.Name, Base: Address(f.ID), Status: k.status, Content: content,
-		applied: k.applied, state: k.state, settled: k.acts, acts: acts}
+		applied: k.applied, state: k.state, settled: k.acts, acts: acts, offers: k.known}
 	if p.Account != nil {
 		p.who, p.named = p.applied.Person(p.Account.Name)
 	}
@@ -395,7 +402,7 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 	p.Nav = append([]assets.Link{
 		{Href: p.Base, Label: "Overview", Active: template == "overview"},
 		{Href: p.Base + "needs", Label: "Needs You: " + count, Active: template == "needs"},
-		{Href: p.Base + "stories", Label: "Stories", Active: template == "stories"},
+		{Href: p.Base + "stories", Label: "Stories", Active: template == "stories" || template == "new"},
 	}, p.Nav...)
 	body, err = render(template, p)
 	if l, ok := content.(*list); ok && err == nil && len(body) > limit {

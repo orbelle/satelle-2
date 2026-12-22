@@ -377,3 +377,14 @@ func TestASecondItemWaitsForAFullGroup(t *testing.T) {
 		t.Errorf("another host that is full: %q", got)
 	}
 }
+
+func TestAC1ApplyRecordsTheNamesOfTheRepositories(t *testing.T) {
+	t.Parallel()
+	w := newTrial(t)
+	w.apply()
+	w.Book.View(func(applied engine.Applied, _ engine.State) {
+		if got := applied.Sets[applied.Current].Repositories; !slices.Equal(got, []string{"child", "factory"}) {
+			t.Errorf("AC1: the ledger names the repositories %v", got)
+		}
+	})
+}

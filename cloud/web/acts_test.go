@@ -164,3 +164,34 @@ func TestAC6AnActNeedsThePagesFormAndThePersonsSignIn(t *testing.T) {
 		t.Errorf("AC6: taking back from the page answers %d, and %d are stored", got.Status, c.stored())
 	}
 }
+
+func TestAC2ALongStoryIsTakenAndATooLongOneIsRefusedWithTheReason(t *testing.T) {
+	t.Parallel()
+	c := newCounter(t)
+	const at = "/f/north/new"
+	page := c.browser.Open(c.server + at)
+	text := strings.Repeat("語", 100_000)
+	sent := c.browser.Submit(page, at, url.Values{"do": {"send"}, "title": {"Long"}, "text": {text}})
+	if sent.Status != http.StatusSeeOther || c.stored() != 1 {
+		t.Fatalf("AC2: a story of 100000 characters answers %d, and %d are stored", sent.Status, c.stored())
+	}
+	if seen := c.browser.Follow(sent); !strings.Contains(seen.Body, "new story Long") {
+		t.Errorf("AC2: the page of the act is\n%s", seen.Body)
+	}
+	conn, err := pgx.Connect(t.Context(), c.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(t.Context())
+	held := ""
+	if err := conn.QueryRow(t.Context(), "SELECT act->'story'->>'text' FROM cloud.acts").Scan(&held); err != nil || held != text {
+		t.Errorf("AC2: %d bytes of the text are stored: %v", len(held), err)
+	}
+	over := c.browser.Submit(page, at, url.Values{"do": {"send"}, "title": {"Longer"}, "text": {strings.Repeat("a", 1<<20)}})
+	if over.Status != http.StatusRequestEntityTooLarge || !strings.Contains(over.Body, "larger than 1024 KiB") || c.stored() != 1 {
+		t.Errorf("AC2: a story that is too long answers %d:\n%s", over.Status, over.Body)
+	}
+	if other := c.browser.Submit(c.browser.Open(c.server+"/device"), "/device", url.Values{"user_code": {strings.Repeat("a", 16<<10)}}); other.Status != http.StatusRequestEntityTooLarge {
+		t.Errorf("AC2: another form of more than 16 KiB answers %d", other.Status)
+	}
+}
