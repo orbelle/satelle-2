@@ -16,7 +16,7 @@ func TestWaitingStoryAboveTheLimitIsRefusedAndNotRecordedAC3(t *testing.T) {
 	w := newWorld(t, "workflows/factory.toml", "[depends]", one)
 	w.story("Part one", "a text")
 	before := w.ok("log")
-	w.refused("waiting at the first step: 1, limit: 1, finished in the last 24h0m0s: 0; try again when 1 of them have gone on",
+	w.refused("waiting to start: 1, limit: 1, finished in the last 24h0m0s: 0; try again when 1 of them have gone on",
 		"story", "new", filepath.Join(w.stage, "story.toml"))
 	if after := w.ok("log"); after != before || len(w.items()) != 1 {
 		t.Fatalf("the refused story is recorded:\n%s", after)
@@ -28,7 +28,7 @@ func TestWaitingStoryLetInAboveTheLimitIsInTheLogAC4(t *testing.T) {
 	w := newWorld(t, "workflows/factory.toml", "[depends]", one)
 	w.story("Part one", "a text")
 	id := w.story("Part two", "a text", `repository = "child"`, `tags = ["urgent"]`)
-	if log := w.ok("log", id); !strings.Contains(log, "let in above the limit, tag = urgent; waiting at the first step: 1, limit: 1") {
+	if log := w.ok("log", id); !strings.Contains(log, "let in above the limit, tag = urgent; waiting to start: 1, limit: 1") {
 		t.Fatal(log)
 	}
 }
@@ -37,7 +37,7 @@ func TestWaitingLimitIsShownByStatusAC6(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "workflows/factory.toml", "[depends]", one)
 	w.story("Part one", "a text")
-	s, line := w.status(), "waiting at the first step: 1, limit: 1, finished in the last 24h0m0s: 0"
+	s, line := w.status(), "waiting to start: 1, limit: 1, finished in the last 24h0m0s: 0"
 	if out := w.ok("status"); !strings.Contains(out, "\n"+line+"\n") {
 		t.Fatal(out)
 	}

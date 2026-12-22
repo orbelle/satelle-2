@@ -137,7 +137,7 @@ func TestAnotherDeviceEndsTheStoryOfAPrimeThatIsKilledAC8(t *testing.T) {
 	others := slices.DeleteFunc(slices.Clone(hosts), func(h *installed) bool { return h == prime })
 	file := filepath.Join(t.TempDir(), "story.toml")
 	writeFile(t, file, "title = \"held\"\ntext = \"a text\"\n")
-	id := prime.ok("story", "new", file)
+	id := prime.raise(file)
 	at := func(h *installed, step string) func() bool {
 		return func() bool { return regexp.MustCompile(id + `\s+small\s+` + step).MatchString(h.ok("story", "ls")) }
 	}
@@ -242,7 +242,7 @@ func TestAMachineThatWasAwayBringsItsFactoryUpToDateAndDoesAStoryAC5(t *testing.
 	for n := range 2 {
 		file := filepath.Join(first.home, "story.toml")
 		writeFile(t, file, fmt.Sprintf("title = \"story %d\"\ntext = \"a text\"\nrepository = \"trial\"\n", n))
-		ids = append(ids, first.ok("story", "new", file))
+		ids = append(ids, first.raise(file))
 	}
 	first.until("each machine does one", func() bool {
 		var by []string
