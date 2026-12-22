@@ -224,3 +224,54 @@ func TestAC7TheFormHoldsAnExampleThatPassed(t *testing.T) {
 		t.Errorf("the ledger ends with %+v", e[len(e)-1])
 	}
 }
+
+func TestAC7TheExampleOfAFactoryWithAnInboxPassedTheGatesThere(t *testing.T) {
+	t.Parallel()
+	w := inboxed(t)
+	example := func(what, want string) {
+		t.Helper()
+		f, _ := told[pages.FormAnswer](w)(w.answers().Form(t.Context(), "fac_1"))
+		got := ""
+		if f.Example != nil {
+			got = f.Example.Story
+		}
+		if got != want || !slices.Equal(f.First[0].Gates, []string{"worthy"}) {
+			t.Errorf("AC7: %s the example is %q and not %q: %+v", what, got, want, f)
+		}
+	}
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.work("sto_1")
+	example("while it is held", "")
+	w.must(w.book.Move("sto_1", "idea", "", "agreed", patron))
+	example("after it was let in", "sto_1")
+	w.create("sto_2", engine.Created{Title: "Elegy"})
+	w.work("sto_2")
+	w.must(w.book.Move("sto_2", "binned", "", "no", patron))
+	example("after the next was binned", "sto_1")
+	w.must(w.book.Move("sto_1", "binned", "", "no", patron))
+	w.create("sto_3", engine.Created{Title: "Epic"})
+	w.finish(w.start("sto_3"), engine.Failed, "too long", machine)
+	w.must(w.book.Move("sto_3", "idea", "", "all the same", patron))
+	example("after one that failed was let in", "sto_1")
+}
+
+func TestAC3AC4AHeldStoryNamesItsClientAndWaitsForThePerson(t *testing.T) {
+	t.Parallel()
+	const needs = "/f/fac_1/needs"
+	w := inboxed(t)
+	w.ask(cloud.Act{ID: idOf(1), What: cloud.ActNew, Story: &cloud.Story{Title: "Ode"}})
+	w.settles(idOf(1), func(by engine.Actor) error {
+		return w.book.Create("sto_1", engine.Created{Title: "Ode", Revision: engine.Revision{ID: "rev-1"}}, by)
+	})
+	w.shows(needs, "raised by Claude for ann through an AI client,")
+	w.work("sto_1")
+	s, _ := told[pages.StoryAnswer](w)(w.answers().Story(t.Context(), "fac_1", "sto_1", 1, 1, 1))
+	i := slices.IndexFunc(s.Moves, func(m pages.MoveAnswer) bool { return m.To == "idea" })
+	if i < 0 || !s.Moves[i].Person {
+		t.Fatalf("AC4: the moves are %+v", s.Moves)
+	}
+	if got := w.ask(cloud.Act{ID: idOf(2), What: cloud.ActMove, About: "sto_1", To: "idea", For: s.Moves[i].For}); got.State != "waits for the person" {
+		t.Errorf("AC4: %+v", got)
+	}
+	w.shows(needs, "Claude for ann proposes: move to idea waits for a person")
+}

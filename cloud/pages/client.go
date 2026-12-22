@@ -2,6 +2,7 @@ package pages
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -287,15 +288,37 @@ func (k *kept) example(set *engine.Set) *ExampleAnswer {
 
 func (k *kept) passed(it *engine.Item, set *engine.Set) bool {
 	flow := set.Workflows[it.Workflow]
+	start := flow.Steps[flow.Start]
+	gates := slices.Concat(start.Gates...)
+	verdicts := map[string]map[int]string{}
 	return slices.ContainsFunc(k.log[it.ID], func(e ledger.Event) bool {
-		if e.Sequence <= it.Worded || e.Operation != engine.OpMoved || e.Station != flow.Start {
+		if e.Sequence <= it.Worded || e.Station != flow.Start {
 			return false
 		}
 		s := read(e)
-		then := k.applied.Sets[s.Version]
-		if s.Cause != engine.CausePass || then == nil || then.Workflows[it.Workflow].Start != flow.Start || !reflect.DeepEqual(then.Workflows[it.Workflow].Steps[flow.Start], flow.Steps[flow.Start]) {
+		switch e.Operation {
+		case engine.OpFinished, engine.OpSkipped:
+			if e.Operation == engine.OpSkipped {
+				s.Verdict = string(engine.Skipped)
+			}
+			if verdicts[s.Gate] == nil {
+				verdicts[s.Gate] = map[int]string{}
+			}
+			verdicts[s.Gate][s.Part] = s.Verdict
+			return false
+		case engine.OpMoved:
+		default:
 			return false
 		}
-		return !slices.ContainsFunc(slices.Concat(flow.Steps[flow.Start].Gates...), func(gate string) bool { return !reflect.DeepEqual(then.Gates[gate], set.Gates[gate]) })
+		then := k.applied.Sets[s.Version]
+		if then == nil || then.Workflows[it.Workflow].Start != flow.Start || !reflect.DeepEqual(then.Workflows[it.Workflow].Steps[flow.Start], start) {
+			return false
+		}
+		to := flow.Steps[s.To]
+		let := start.Pass == "" && !to.End && !to.Park && !slices.ContainsFunc(gates, func(gate string) bool {
+			said := slices.Collect(maps.Values(verdicts[gate]))
+			return len(said) == 0 || slices.ContainsFunc(said, func(v string) bool { return v != string(engine.Passed) && v != string(engine.Skipped) })
+		})
+		return (s.Cause == engine.CausePass || let) && !slices.ContainsFunc(gates, func(gate string) bool { return !reflect.DeepEqual(then.Gates[gate], set.Gates[gate]) })
 	})
 }

@@ -64,6 +64,18 @@ const (
 	No        = "no"
 )
 
+func Means(kind, host string) string {
+	switch {
+	case kind == ledger.KindAgent:
+		return "an AI client"
+	case host == Web:
+		return "the page"
+	case kind == ledger.KindSatelle:
+		return "a script"
+	}
+	return "the terminal"
+}
+
 var ErrNotFound = errors.New("not found")
 
 var actID = regexp.MustCompile(`^act_[0-9a-f]{32}$`)

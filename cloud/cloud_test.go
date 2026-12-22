@@ -13,6 +13,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const module = "github.com/orbelle/satelle/v2/"
@@ -115,5 +118,19 @@ func TestAC9TheHubHoldsNoNameOfAStepGateWorkflowOrQueue(t *testing.T) {
 	}
 	if read < 5 {
 		t.Fatalf("only %d files were read", read)
+	}
+}
+
+func TestAC4TheMeansAreThePageAnAIClientOrTheTerminal(t *testing.T) {
+	for _, c := range []struct{ kind, host, want string }{
+		{ledger.KindPerson, cloud.Web, "the page"},
+		{ledger.KindPerson, "nuc", "the terminal"},
+		{ledger.KindAgent, "nuc", "an AI client"},
+		{ledger.KindAgent, cloud.Web, "an AI client"},
+		{ledger.KindSatelle, "nuc", "a script"},
+	} {
+		if got := cloud.Means(c.kind, c.host); got != c.want {
+			t.Errorf("%+v gives %q", c, got)
+		}
 	}
 }
