@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -383,9 +384,14 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 	host, away := f.away(who)
 	if !away && !f.share.carries(a.Event()) {
 		r := s.local.Run(ctx, a)
-		if f.role.many() && ctx.Err() == nil {
-			f.publishUnlessItEnds(ctx, a.Item)
+		if ctx.Err() != nil || !f.role.many() {
+			return r
 		}
+		if f.role.started {
+			a.Worker = who
+			return f.safe(ctx, a, r, time.Now())
+		}
+		f.publishUnlessItEnds(ctx, a.Item)
 		return r
 	}
 	if !away {
@@ -411,6 +417,43 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 		}
 	}
 	return r
+}
+
+func (f *Factory) safe(ctx context.Context, a engine.Action, r engine.Report, began time.Time) engine.Report {
+	p, err := f.place(ctx, a.Item)
+	if err == nil && !p.hasCommits() {
+		return r
+	}
+	var now engine.Revision
+	if err == nil {
+		now, err = f.Revision(ctx, a.Item)
+	}
+	var made parcel
+	if err != nil {
+		made = stays(err)
+	} else {
+		made = f.bringBack(ctx, p, a, r, now, began)
+	}
+	if ctx.Err() != nil {
+		return r
+	}
+	if made.Lost == "" {
+		if now.ID != a.Revision.ID {
+			f.pushed.Store(a.Item, now.ID)
+		}
+		r.Now = &now
+		return r
+	}
+	if name, err := f.target(a.Item); err == nil {
+		f.able.forget(remoteOf(name))
+	}
+	f.gaveBack.Store(refusal{a.Item, a.Step, a.Worker}, back{time.Now().Add(unwelcome), made.Lost})
+	if a.Revision.ID != "" && p.hasCommits() {
+		if err := f.returns(ctx, p, a.Revision.ID); err != nil {
+			f.tell(fmt.Sprintf("the worktree of %s is not reset to %s: %v", a.Item, a.Revision.ID, err))
+		}
+	}
+	return engine.Report{Verdict: engine.Cannot, Reason: made.Lost, Lost: made.Lost}
 }
 
 func (f *Factory) publishUnlessItEnds(ctx context.Context, id string) {
@@ -599,7 +642,23 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		if target == "" {
 			return "the files of an item with no repository stay on the prime", false
 		}
+	} else if f.role.started {
+		if f.unchecked() {
+			return "its first checks have not ended", false
+		}
+		if target == "" {
+			return "the files of an item with no repository would be lost with this machine", false
+		}
+	}
+	if !h.This || f.role.started {
 		needs = append(needs, remoteOf(target))
+	}
+	if a.Agent == "" || len(a.Commands) != 0 {
+		for _, need := range slices.Sorted(maps.Keys(o.Lacks)) {
+			if strings.HasPrefix(need, ofTool) {
+				needs = append(needs, need)
+			}
+		}
 	}
 	if target != "" {
 		needs = append(needs, repositoryOf(target))

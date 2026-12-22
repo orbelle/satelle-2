@@ -206,13 +206,14 @@ type Created struct {
 
 type Report struct {
 	Verdict Verdict
-	Reason  string `json:",omitempty"`
-	Session string `json:",omitempty"`
-	Family  string `json:",omitempty"`
-	Model   string `json:",omitempty"`
-	Back    []Back `json:",omitempty"`
-	Limit   *Limit `json:",omitempty"`
-	Barred  bool   `json:"-"`
+	Reason  string   `json:",omitempty"`
+	Session string   `json:",omitempty"`
+	Family  string   `json:",omitempty"`
+	Model   string   `json:",omitempty"`
+	Back    []Back   `json:",omitempty"`
+	Limit   *Limit   `json:",omitempty"`
+	Refused []string `json:",omitempty"`
+	Barred  bool     `json:"-"`
 
 	Now  *Revision `json:"-"`
 	Lost string    `json:"-"`

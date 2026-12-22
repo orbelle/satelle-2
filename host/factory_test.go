@@ -153,19 +153,144 @@ func TestApplyRefusesToTakeAwayWhatAnItemUnderWayStillUses(t *testing.T) {
 	w.apply()
 }
 
-func TestTheAgentsOfAnItemAreThoseOfItsStepsGatesRoutesAndQueue(t *testing.T) {
-	set := &engine.Set{
-		Workflows: map[string]engine.Workflow{
-			"one": {Steps: map[string]engine.Step{"a": {Agent: "step", Gates: [][]string{{"g"}}, Needs: []string{"n"}, Queue: "q"}}, Routes: []engine.Route{{Gates: [][]string{{"r"}}}}},
-			"two": {Steps: map[string]engine.Step{"b": {Agent: "queue", Queue: "q"}}},
-			"far": {Steps: map[string]engine.Step{"c": {Agent: "far"}}},
-		},
-		Gates:  map[string]engine.Gate{"g": {Agents: []string{"gate", "step"}}, "r": {Agents: []string{"route"}}, "n": {Agents: []string{"needed"}}},
-		Queues: map[string]engine.Queue{"q": {Workflow: "two"}},
+const (
+	losesCoder = "sto_1 has not ended and still uses agent coder, which agents.toml no longer holds"
+	losesChild = "sto_1 has not ended and still uses repository child, which satelle.toml no longer holds"
+)
+
+func renamed(t *testing.T, root string, pairs ...string) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(root, folder, "workflows", "*.toml"))
+	must(t, err)
+	for _, path := range append(files, filepath.Join(root, folder, agentsFile), filepath.Join(root, folder, configFile)) {
+		data, err := os.ReadFile(path)
+		must(t, err)
+		write(t, path, strings.NewReplacer(pairs...).Replace(string(data)))
 	}
-	if got := agentsOf(set, "one", map[string]bool{}); !slices.Equal(got, []string{"gate", "needed", "queue", "route", "step"}) {
-		t.Fatal(got)
+}
+
+func TestAC1CheckNamesEachItemThatTheChangeWouldStrand(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
+	p := w.story("sto_2", "factory")
+	must(t, w.Book.Create("sto_3", engine.Created{Title: "a story", Repository: "factory", Workflow: "article"}, ann))
+	if notes, err := Strands(t.Context(), w.Root); err != nil || len(notes) != 0 {
+		t.Fatalf("AC1: nothing is taken away, and it says %v %v", notes, err)
 	}
+	change := []string{`agent = "coder"`, `agent = "builder"`, "[agents.coder]", "[agents.builder]", "[repositories.child]", "[repositories.kid]"}
+	renamed(t, p.dir, change...)
+	notes, err := Strands(t.Context(), p.dir)
+	if err == nil || err.Error() != losesCoder+"\n"+losesChild {
+		t.Errorf("AC1: in the worktree of a story it says %v", err)
+	}
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "sto_2 has not ended and still uses agent coder, which agents.toml no longer holds; it brings this change") {
+		t.Errorf("AC1: of the story that brings the change it says %q", notes)
+	}
+	renamed(t, w.Root, change...)
+	_, checked := Strands(t.Context(), w.Root)
+	holds(t, checked, losesCoder+"\n"+losesChild+"\nsto_2 has not ended and still uses agent coder")
+	if strings.Contains(checked.Error(), "sto_3") {
+		t.Errorf("AC1: a story that uses neither is named: %v", checked)
+	}
+	git(t, w.Root, "commit", "--quiet", "-am", "Rename them")
+	if _, err := w.Apply(t.Context(), ann); err == nil || err.Error() != checked.Error() {
+		t.Errorf("AC1: apply says %v and check says %v", err, checked)
+	}
+}
+
+func TestAC1CheckSaysWhenThereIsNoLedger(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
+	alone := t.TempDir()
+	must(t, os.CopyFS(filepath.Join(alone, folder, "workflows"), os.DirFS(filepath.Join(w.Root, folder, "workflows"))))
+	for _, name := range []string{agentsFile, configFile} {
+		data, err := os.ReadFile(filepath.Join(w.Root, folder, name))
+		must(t, err)
+		write(t, filepath.Join(alone, folder, name), string(data))
+	}
+	t.Setenv("SATELLE_FACTORY", w.Root)
+	notes, err := Strands(t.Context(), alone)
+	if err != nil || len(notes) != 1 || !strings.Contains(notes[0], "no ledger is here, so it was not checked") {
+		t.Fatalf("AC1: it says %q %v", notes, err)
+	}
+	if exists(filepath.Join(alone, folder, "runtime")) {
+		t.Error("AC1: the folder was changed")
+	}
+	write(t, filepath.Join(alone, folder, "runtime", "ledger.db"), "this is no ledger")
+	if notes, err := Strands(t.Context(), alone); err == nil {
+		t.Errorf("AC1: a ledger that cannot be read passes: %q", notes)
+	}
+}
+
+func TestAC3ATaskBringsTheChangeOfWhatItCarries(t *testing.T) {
+	t.Parallel()
+	state := engine.State{Items: map[string]*engine.Item{
+		"tsk_1": {Carries: []engine.Carried{{Item: "sto_1"}, {Item: "sto_2"}}},
+		"sto_1": {Revision: engine.Revision{Paths: []string{"README.md", ".satelle/agents.toml"}}},
+		"sto_2": {Revision: engine.Revision{Paths: []string{"docs/.satelle/agents.toml", ".satellet"}}},
+		"sto_3": {Revision: engine.Revision{Paths: []string{".satelle/agents.toml"}}},
+	}}
+	for id, want := range map[string][]string{"tsk_1": {"sto_1", "tsk_1"}, "sto_3": {"sto_3"}, "sto_9": nil, "": nil} {
+		var got []string
+		for name, is := range brings(state, id) {
+			if is {
+				got = append(got, name)
+			}
+		}
+		if slices.Sort(got); !slices.Equal(got, want) {
+			t.Errorf("AC3: the change of %q is brought by %v and not %v", id, got, want)
+		}
+	}
+}
+
+func TestAC4ApplyRefusesWhatChangedSinceTheCheck(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	renamed(t, w.Root, `agent = "coder"`, `agent = "builder"`, "[agents.coder]", "[agents.builder]")
+	git(t, w.Root, "commit", "--quiet", "-am", "Rename it")
+	if notes, err := Strands(t.Context(), w.Root); err != nil || len(notes) != 0 {
+		t.Fatalf("AC4: no story is open, and check says %q %v", notes, err)
+	}
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
+	_, err := w.Apply(t.Context(), ann)
+	holds(t, err, losesCoder)
+}
+
+func TestAC4WhatWasStrandedBeforeDoesNotHoldUpAnotherChange(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
+	renamed(t, w.Root, `agent = "coder"`, `agent = "builder"`, "[agents.coder]", "[agents.builder]")
+	git(t, w.Root, "commit", "--quiet", "-am", "Rename it")
+	set, _, err := w.load(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
+	must(t, err)
+	_, err = w.Book.Apply(set, ann)
+	must(t, err)
+	w.edit("workflows/factory.toml", "max = 5", "max = 4")
+	if _, err := Strands(t.Context(), w.Root); err != nil {
+		t.Errorf("AC4: check says %v", err)
+	}
+	git(t, w.Root, "commit", "--quiet", "-am", "Change something else")
+	w.apply()
+}
+
+func TestAC4AnAppliedCommitThatCannotBeReadHidesNothing(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
+	set, _, err := w.load(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
+	must(t, err)
+	set.Source = strings.Repeat("0", 40)
+	set.People = map[string][]string{"bo": nil}
+	_, err = w.Book.Apply(set, ann)
+	must(t, err)
+	w.edit("workflows/factory.toml", "max = 5", "max = 4")
+	must(t, func() error { _, err := Strands(t.Context(), w.Root); return err }())
+	renamed(t, w.Root, `agent = "coder"`, `agent = "builder"`, "[agents.coder]", "[agents.builder]")
+	_, err = Strands(t.Context(), w.Root)
+	holds(t, err, losesCoder)
 }
 
 func TestWhatRunsIsForItsOwnerAlone(t *testing.T) {

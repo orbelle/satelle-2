@@ -4,13 +4,15 @@ A factory's substrate is the `.satelle` folder of its repository:
 
     .satelle/satelle.toml      the machine, the repositories, the people and the secrets
     .satelle/agents.toml       the agents
+    .satelle/tools.toml        the tools that a started machine installs
     .satelle/workflows/*.toml  the workflows, gates, queues and rules, in as many files as wanted
     .satelle/scripts/          the scripts that those files name, each executable
     .satelle/skills/NAME.md    the text given to an agent, or to a cold reader
 
-`satelle check` judges the folder as it is. `satelle apply` puts the committed folder in force. Both refuse a key
-that is not on this page. A length of time is written `90s`, `15m`, `2h` or `5d`. NAME stands for a name the factory
-chooses.
+`satelle check` judges the folder as it is. In a factory, or in the worktree of one of its stories, it also names each
+open item that would lose an agent or a repository it still needs, and fails. `satelle apply` puts the committed folder
+in force, and checks this again. Both refuse a key that is not on this page. A length of time is written `90s`, `15m`,
+`2h` or `5d`. NAME stands for a name the factory chooses.
 
 ## satelle.toml
 
@@ -36,6 +38,7 @@ chooses.
 | `parallel.waiting` | How many stories may wait past their first step before fewer new ones are started, at least 1. Without it `parallel.limit`. |
 | `repositories.NAME.path` | Where the repository is, from the root of the factory. |
 | `repositories.NAME.branch` | The branch its stories start from. |
+| `repositories.NAME.url` | The git address that a machine started with `satelle worker --start` clones it from when `path` is not there. It holds no sign-in. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |
 | `people.NAME` | The roles of the person with that name: the user name on the machine, or the name of the sign-in on the web. A person who is not named here only looks on the web. |
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
@@ -107,7 +110,30 @@ the number. Each change of it is in `satelle log` as `parallel.changed`, with it
 | `agents.NAME.again` | How long after a limit for which the program names no time the agent is asked again. Without it, as long as `limit`. |
 | `agents.NAME.check` | How long after its last check `serve` asks the agent a short question again. A session that did its work counts as a check. Without it the agent is asked again 6 hours after a result, and 15 minutes after a failure. Each agent is also asked when `serve` starts. An agent at its limit is not asked before the limit ends. A result counts as current for twice the time to the next question and one `limit`; after that the agent is shown as not checked lately. |
 | `agents.NAME.at_once` | How many of its sessions run at once. Without it there is no limit but the machine's. |
-| `agents.NAME.sign_in` | The variables the program signs in with, which are kept in its environment. |
+| `agents.NAME.sign_in` | The variables the program signs in with, which are kept in its environment. On a machine started with `satelle worker --start` the program gets no other variable that looks like a secret, and none that only another agent names. |
+
+## tools.toml
+
+A machine started with `satelle worker --start` installs these programs, the agent programs among them, before it takes work,
+and finds them first on its PATH. On other machines the owner installs them. A list that is applied later comes with the next start.
+A script, or an agent that may run scripts, is not given to a machine that could not install one of them. For a tool with the name of an
+agent program that `agents.toml` uses, only the work of those agents is kept away.
+
+| Key | What it says |
+|---|---|
+| `tools.NAME.version` | The version, which the check must print. |
+| `tools.NAME.url` | The https address of the file. It holds no sign-in and no query. |
+| `tools.NAME.sha256` | The sha256 of that file, 64 hex digits in small letters. A file with another sum is deleted and never unpacked or run. |
+| `tools.NAME.bin` | The paths of its programs, when the file is a tar archive. The check runs the first. Without it the file itself is the program NAME. |
+| `tools.NAME.check` | The arguments of the check. Without it, `--version`. |
+
+```toml
+[tools.gh]
+version = "2.83.1"
+url = "https://github.com/cli/cli/releases/download/v2.83.1/gh_2.83.1_linux_amd64.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+bin = ["gh_2.83.1_linux_amd64/bin/gh"]
+```
 
 ## The workflow files
 

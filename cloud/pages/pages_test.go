@@ -596,7 +596,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "list.go", "story.go", "acts.go", "draft.go", "markdown.go", "../web/factory.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "list.go", "story.go", "acts.go", "draft.go", "answers.go", "markdown.go", "../web/factory.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -732,6 +732,17 @@ func TestAC6AMachineThatIsGoneShowsNoCurrentResult(t *testing.T) {
 	w.says("Machines", "attic (host 7) gone (device) does not say which satelle it runs 2026-12-22 01:02 UTC not reported nothing")
 	w.says("Agents", "attic (host 7): not checked lately, checked 2026-12-22 01:02 UTC")
 	w.hides("/f/fac_1/", "no ink", "failing", "until")
+}
+
+func TestAC4TheOverviewNamesWhatAMachineLacksAndWhy(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	offer := json.RawMessage(`{"items":2,"lacks":{"tool quill":"no <ink>","a git remote of repository trial":"it takes no push","agent scribe":"shown elsewhere"}}`)
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Serves: true, Seen: beaten, Offer: offer}, {ID: 7, Machine: "attic", Serves: true, Seen: beaten}, {ID: 9, Machine: "shed", Seen: beaten, Gone: true, Offer: offer}}
+	w.says("Machines", "nuc (host 4) has not got a git remote of repository trial it takes no push has not got tool quill no <ink>")
+	if part := w.part("Machines"); strings.Count(part, "has not got") != 2 || strings.Contains(part, "scribe") {
+		t.Errorf("AC4: a machine that lacks nothing or is gone, or an agent, is named:\n%s", part)
+	}
 }
 
 func TestTheOverviewShowsTheLoadOfEachHostAndWhy(t *testing.T) {

@@ -125,3 +125,14 @@ func TestAC8TheRunDocumentNamesTheWorkerCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestAC9TheRunDocumentSaysHowToConnect(t *testing.T) {
+	t.Parallel()
+	_, section, found := strings.Cut(mustRead(t, filepath.Join(repoRoot(t), "docs", "RUN.md")), "\n## Connect an AI client\n")
+	section, _, _ = strings.Cut(section, "\n## ")
+	for _, want := range []string{"SERVER/mcp", "claude mcp add --transport http satelle SERVER/mcp", "on the web", "on a phone", "**Clients**"} {
+		if !found || !strings.Contains(section, want) {
+			t.Errorf("AC9: docs/RUN.md does not say %q in its section on AI clients", want)
+		}
+	}
+}

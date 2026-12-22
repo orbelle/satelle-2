@@ -292,12 +292,31 @@ func sections(s host.Status) (parts []section) {
 			ill.does = append(ill.does, "satelle doctor")
 		}
 	}
-	for _, part := range []section{ill, old} {
+	for _, part := range []section{ill, old, lacking(s)} {
 		if len(part.rows) != 0 {
 			parts = append(parts, part)
 		}
 	}
 	return parts
+}
+
+func lacking(s host.Status) section {
+	part := section{title: "machines lack"}
+	add := func(name string, lacks []cloud.Lack) {
+		for _, l := range lacks {
+			part.rows = append(part.rows, []string{name, "", l.What, l.Why})
+			part.does = append(part.does, "")
+		}
+	}
+	add("this machine", s.Lacks)
+	if s.Joined != nil {
+		for _, h := range s.Joined.Hosts {
+			if !h.This {
+				add(h.Name(), h.Lacks())
+			}
+		}
+	}
+	return part
 }
 
 func stateText(state string, until time.Time) string {
