@@ -15,9 +15,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/orbelle/satelle/v2/factory"
-	"github.com/orbelle/satelle/v2/kernel"
 )
 
 const registryFile = "testregistry.tsv"
@@ -282,65 +279,18 @@ func readSpec(path string) (spec, error) {
 	return s, nil
 }
 
-type stories map[string]map[int]bool
-
-func readStories(dir, criteriaHeading string) (stories, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	field := kernel.SectionField(criteriaHeading)
-	all := stories{}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			return nil, err
-		}
-		st, err := factory.ParseStory(data)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", e.Name(), err)
-		}
-		if st.ID == "" {
-			continue
-		}
-		criteria := map[int]bool{}
-		for i := range kernel.ParseCriteria(st.Sections[field]) {
-			criteria[i+1] = true
-		}
-		all[st.ID] = criteria
-	}
-	return all, nil
-}
-
-func stale(rows []row, s spec, st stories) []string {
+func stale(rows []row, s spec) []string {
 	var out []string
 	for _, r := range rows {
 		if r.class != classRequirement {
 			continue
 		}
-		if m := specReference.FindStringSubmatch(r.reference); m != nil {
-			n, _ := strconv.Atoi(m[2])
-			if n > s[m[1]] {
-				out = append(out, fmt.Sprintf("%s: docs/SPEC.md has no statement %d under ## %s", r.label(), n, m[1]))
-			}
+		m := specReference.FindStringSubmatch(r.reference)
+		if m == nil {
 			continue
 		}
-		m := storyReference.FindStringSubmatch(r.reference)
-		if st == nil {
-			out = append(out, fmt.Sprintf("%s: no story source to find %s in (-stories DIR)", r.label(), m[1]))
-			continue
-		}
-		criteria, ok := st[m[1]]
-		if !ok {
-			out = append(out, fmt.Sprintf("%s: no story %s", r.label(), m[1]))
-			continue
-		}
-		n, _ := strconv.Atoi(m[2])
-		if !criteria[n] {
-			out = append(out, fmt.Sprintf("%s: story %s has no criterion AC%d", r.label(), m[1], n))
+		if n, _ := strconv.Atoi(m[2]); n > s[m[1]] {
+			out = append(out, fmt.Sprintf("%s: docs/SPEC.md has no statement %d under ## %s", r.label(), n, m[1]))
 		}
 	}
 	return out

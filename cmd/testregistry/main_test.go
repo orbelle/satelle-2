@@ -248,65 +248,27 @@ func TestAC4TheMembersRegistryKeepsEveryRowAsTheGeneratorKeepsIt(t *testing.T) {
 	}
 }
 
-func TestAC4TheStaleListingPrintsEveryRequirementRowWhoseReferenceDoesNotExist(t *testing.T) {
+func TestAC4TheStaleListingPrintsEveryRequirementRowWhoseStatementDoesNotExist(t *testing.T) {
 	root := fixture(t)
-	stories := t.TempDir()
-	writeFiles(t, stories, map[string]string{
-		"sto_5085d2e0.md": "+++\nid = 'sto_5085d2e0'\ntitle = 'x'\n+++\n## Description\n1. not a criterion\n\n## Acceptance criteria\n1. Given one.\n2. Given two.\n\n## Out of scope\n3. Nothing.\n",
-		"sto_aaaa0001.md": "+++\nid = \"sto_aaaa0001\"\ntitle = 'y'\n+++\n## Acceptance criteria\n- AC1: Given one.\n",
-		"sto_cccc0003.md": "+++\nid = 'sto_cccc0003'\ntitle = 'z'\n+++\nid = 'sto_dddd0004'\n## Acceptance criteria\n1. Given one.\n1. Given two.\n  * Given three.\n 4) Given four.\n```\n## Not a heading\n```\n- Given five.\n\n## Notes\n- Not a criterion.\n",
-	})
-	writeFiles(t, root, map[string]string{
-		"beta/b_test.go":  "package beta\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\nfunc TestB(t *testing.T) {}\nfunc TestC(t *testing.T) {}\nfunc TestD(t *testing.T) {}\n",
-		"gamma/g_test.go": "package gamma\n\nimport \"testing\"\n\nfunc TestE(t *testing.T) {}\nfunc TestF(t *testing.T) {}\nfunc TestG(t *testing.T) {}\nfunc TestH(t *testing.T) {}\n",
-	})
 	writeFiles(t, root, map[string]string{registryFile: header + "\n" +
 		".\tTestRoot\trequirement\tSPEC Kernel 2\n" +
 		"./alpha\tTest\trequirement\tSPEC Kernel 3\n" +
 		"./alpha\tTestAC1AlphaDoesItsThing\trequirement\tsto_5085d2e0 AC2\n" +
-		"./alpha\tTestAlphaFromOutside\trequirement\tsto_5085d2e0 AC3\n" +
-		"./alpha\tTestAlphaImplementation\trequirement\tsto_beef0002 AC1\n" +
-		"./beta\tTestA\trequirement\tSPEC Durable workers 1\n" +
-		"./beta\tTestB\trequirement\tSPEC Delivery 1\n" +
-		"./beta\tTestC\trequirement\tsto_aaaa0001 AC1\n" +
-		"./beta\tTestD\timplementation\t\n" +
-		"./gamma\tTestE\trequirement\tsto_cccc0003 AC2\n" +
-		"./gamma\tTestF\trequirement\tsto_cccc0003 AC5\n" +
-		"./gamma\tTestG\trequirement\tsto_cccc0003 AC6\n" +
-		"./gamma\tTestH\trequirement\tsto_dddd0004 AC1\n"})
+		"./alpha\tTestAlphaFromOutside\trequirement\tSPEC Delivery 1\n" +
+		"./alpha\tTestAlphaImplementation\trequirement\tSPEC Durable workers 1\n"})
 	var out bytes.Buffer
-	err := run([]string{"-root", root, "-stale", "-stories", stories}, &out)
-	if !errors.Is(err, errStale) {
+	if err := run([]string{"-root", root, "-stale"}, &out); !errors.Is(err, errStale) {
 		t.Fatalf("err = %v, want the stale listing to fail", err)
 	}
-	got := out.String()
-	for _, want := range []string{
-		"./alpha Test requirement SPEC Kernel 3: docs/SPEC.md has no statement 3 under ## Kernel\n",
-		"./alpha TestAlphaFromOutside requirement sto_5085d2e0 AC3: story sto_5085d2e0 has no criterion AC3\n",
-		"./alpha TestAlphaImplementation requirement sto_beef0002 AC1: no story sto_beef0002\n",
-		"./beta TestB requirement SPEC Delivery 1: docs/SPEC.md has no statement 1 under ## Delivery\n",
-		"./gamma TestG requirement sto_cccc0003 AC6: story sto_cccc0003 has no criterion AC6\n",
-		"./gamma TestH requirement sto_dddd0004 AC1: no story sto_dddd0004\n",
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("listing lacks %q:\n%s", want, got)
-		}
-	}
-	if n := strings.Count(got, "\n"); n != 6 {
-		t.Errorf("listing has %d rows, want 6:\n%s", n, got)
+	want := "./alpha Test requirement SPEC Kernel 3: docs/SPEC.md has no statement 3 under ## Kernel\n" +
+		"./alpha TestAlphaFromOutside requirement SPEC Delivery 1: docs/SPEC.md has no statement 1 under ## Delivery\n"
+	if got := out.String(); got != want {
+		t.Fatalf("listing:\n%s\nwant:\n%s", got, want)
 	}
 
+	writeFiles(t, root, map[string]string{registryFile: header + "\n.\tTestRoot\trequirement\tSPEC Kernel 2\n"})
 	out.Reset()
-	err = run([]string{"-root", root, "-stale"}, &out)
-	if !errors.Is(err, errStale) || !strings.Contains(out.String(), "./beta TestC requirement sto_aaaa0001 AC1: no story source") {
-		t.Fatalf("without a story source: err = %v\n%s", err, out.String())
-	}
-
-	writeFiles(t, root, map[string]string{registryFile: header + "\n" +
-		".\tTestRoot\trequirement\tSPEC Kernel 2\n" +
-		"./beta\tTestC\trequirement\tsto_aaaa0001 AC1\n"})
-	out.Reset()
-	if err := run([]string{"-root", root, "-stale", "-stories", stories}, &out); err != nil || out.Len() != 0 {
+	if err := run([]string{"-root", root, "-stale"}, &out); err != nil || out.Len() != 0 {
 		t.Fatalf("every reference exists: err = %v\n%s", err, out.String())
 	}
 }
