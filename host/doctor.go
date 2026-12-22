@@ -158,11 +158,5 @@ func (d *doctor) agent(ctx context.Context, f *Factory, name string, a Agent, wh
 		d.found(what, fmt.Errorf("%s is not on PATH", a.Program), use.install)
 		return
 	}
-	s := session{id: newUUID(), dir: c.Repositories[where].Path, config: c, prompt: question}
-	report := f.ask(ctx, a, s, nil)
-	var err error
-	if report.Verdict != engine.Passed {
-		err = errors.New(strings.TrimSpace(string(report.Verdict) + ": " + report.Reason))
-	}
-	d.found(what, err, use.signIn)
+	d.found(what, f.tries(ctx, a, c.Repositories[where].Path, c), use.signIn)
 }

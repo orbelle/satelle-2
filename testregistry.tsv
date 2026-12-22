@@ -11,13 +11,10 @@ package	name	class	reference
 ./cloud/oidctest	TestEditDiscoveryAndTamperKid	unclassified	
 ./cloud/oidctest	TestTamperChangesAlgorithmAndClaims	unclassified	
 ./cloud/oidctest	TestTokenExchange	unclassified	
-<<<<<<< HEAD
 ./cloud/pages	TestAC3TheHomePageListsTheMachines	unclassified	
 ./cloud/pages	TestAC4TheHomePageListsTheAgentsWithTheirStateOnEachMachine	unclassified	
 ./cloud/pages	TestAC6AMachineThatIsGoneShowsNoCurrentResult	unclassified	
-=======
 ./cloud/pages	TestAC7TheOverviewShowsWhatEachHostDoes	unclassified	
->>>>>>> main
 ./cloud/pages	TestAFactoryIsForgottenWhenNobodyReadsItAC13	unclassified	
 ./cloud/pages	TestAFactoryLargerThanTheLimitIsShownAndNotKeptAC6	unclassified	
 ./cloud/pages	TestAHiddenFactoryAnswersAsOneThatDoesNotExistAC7	unclassified	
@@ -31,11 +28,7 @@ package	name	class	reference
 ./cloud/pages	TestOnlyNewEventsAreReadAC5	unclassified	
 ./cloud/pages	TestStoriesAreFilteredByTheAddressAC2	unclassified	
 ./cloud/pages	TestTheMemoryOfWhatIsKeptStaysUnderItsLimitAC6	unclassified	
-<<<<<<< HEAD
-=======
-./cloud/pages	TestTheOverviewShowsEachHostAC6	unclassified	
 ./cloud/pages	TestTheOverviewShowsTheLimitOfWaitingStoriesAC6	unclassified	
->>>>>>> main
 ./cloud/pages	TestTheOverviewShowsWhatStatusPrintsAC1	unclassified	
 ./cloud/pages	TestThePackageHoldsNoNameOfAWorkflowAC8	unclassified	
 ./cloud/pages	TestThePagesWorkInABrowserWithoutScriptAC6	unclassified	
@@ -116,18 +109,13 @@ package	name	class	reference
 ./cmd/dist	TestAC7LiveWaitsForTheRunAndPrintsEachVersion	unclassified	
 ./cmd/dist	TestAC8TheReleaseDoesNotMeasureTheOldServer	unclassified	
 ./cmd/dist	TestIndependentArchives	unclassified	
-<<<<<<< HEAD
+./cmd/satelle	TestAC1AC4AC5AC6AnAutoQueueIsStartedOnDemandFromTheCommandLine	unclassified	
 ./cmd/satelle	TestAC1ACheckTakesNoPlaceFromAStory	unclassified	
 ./cmd/satelle	TestAC1AStoryRevisedToAnotherRepositoryIsDoneThere	unclassified	
 ./cmd/satelle	TestAC1KeyNewRefusesWithoutACommandForThePrivateHalf	unclassified	
 ./cmd/satelle	TestAC1NoCheckIsMadeWhileTheAgentIsAtItsLimit	unclassified	
 ./cmd/satelle	TestAC1ServeAsksEachAgentWhenItStartsAndThenAtItsInterval	unclassified	
-=======
-./cmd/satelle	TestAC1AC4AC5AC6AnAutoQueueIsStartedOnDemandFromTheCommandLine	unclassified	
-./cmd/satelle	TestAC1AStoryRevisedToAnotherRepositoryIsDoneThere	unclassified	
-./cmd/satelle	TestAC1KeyNewRefusesWithoutACommandForThePrivateHalf	unclassified	
 ./cmd/satelle	TestAC2AC3AStartOnDemandIsRefusedWithTheReason	unclassified	
->>>>>>> main
 ./cmd/satelle	TestAC2AKeyThatIsMissingOrWrongIsRefusedAndNotRepeated	unclassified	
 ./cmd/satelle	TestAC2NoSecretIsInTheResultOfACheck	unclassified	
 ./cmd/satelle	TestAC2OnlyAChangeOfStateIsRecorded	unclassified	
@@ -322,16 +310,14 @@ package	name	class	reference
 ./host	TestAC1ASessionThatDidRealWorkCountsAsACheck	unclassified	
 ./host	TestAC1AStoryGivenAnotherRepositoryIsWorkedOnThere	unclassified	
 ./host	TestAC1CheckRefusesAFallbackThatCannotStandIn	unclassified	
+./host	TestAC1WhatAHostLearnsOfAnAgentIsACheckAndNoneIsMadeAtItsLimit	unclassified	
 ./host	TestAC1WhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime	unclassified	
 ./host	TestAC2AFactoryThatJoinsEndsWhatItRecordedAlone	unclassified	
 ./host	TestAC2AHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleBack	unclassified	
-<<<<<<< HEAD
 ./host	TestAC2AResultThatIsTooOldIsRecordedOnceAsNotCheckedLately	unclassified	
 ./host	TestAC2AnotherPrimeRecordsAnUnchangedAgentNoSecondTime	unclassified	
-=======
 ./host	TestAC3AC6AnAnswerThatNobodyWaitsForIsDroppedWhileItsGateIsOpen	unclassified	
 ./host	TestAC3AStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused	unclassified	
->>>>>>> main
 ./host	TestAC3And4OnlyASessionThatEndedAtALimitReportsOne	unclassified	
 ./host	TestAC4AC6TheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOthers	unclassified	
 ./host	TestAC4AHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt	unclassified	
@@ -341,13 +327,10 @@ package	name	class	reference
 ./host	TestAC5APrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord	unclassified	
 ./host	TestAC5EachAdapterKnowsTheLimitOfItsProgram	unclassified	
 ./host	TestAC5TheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused	unclassified	
-<<<<<<< HEAD
-./host	TestAC6ThePrimeRecordsAMachineThatIsGoneOnce	unclassified	
-=======
 ./host	TestAC5ThePrimeGivesItselfNoStepBeforeItKnowsThatItHasWhatTheStepNeeds	unclassified	
 ./host	TestAC5WhatAHostHasIsLookedAtAgainWhenItWasFoundWantingAndForgottenWhenItFails	unclassified	
 ./host	TestAC6AC7TheOnlyHostThatJoinedIsNamedByWhatItDoes	unclassified	
->>>>>>> main
+./host	TestAC6ThePrimeRecordsAMachineThatIsGoneOnce	unclassified	
 ./host	TestAC7TheExampleOfAnApprovalWorksAsThePageSays	unclassified	
 ./host	TestAC7ThePageNamesEveryKeyAndEveryVariable	unclassified	
 ./host	TestACallerIsKnownByItsMarkEvenOutsideTheProcessTree	unclassified	

@@ -173,7 +173,7 @@ func (w *watch) look(ctx context.Context) error {
 		}
 		w.asking[name] = true
 		w.all.Go(func() {
-			err := w.f.question(ctx, name, a, c)
+			_, err := w.f.question(ctx, name, a, c)
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			delete(w.asking, name)
@@ -185,14 +185,29 @@ func (w *watch) look(ctx context.Context) error {
 	return nil
 }
 
-func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) error {
+func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) (engine.Report, error) {
 	s := session{id: newUUID(), dir: f.Root, config: c, prompt: question}
 	defer os.RemoveAll(f.sessionDir(s.id))
 	r := f.ask(ctx, a, s, nil)
-	if ctx.Err() != nil {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return r, nil
+	}
+	return r, f.heard(name, a, r)
+}
+
+func (f *Factory) answers(ctx context.Context, name string, a Agent, c Config) error {
+	kept, err := f.checked()
+	if err != nil {
+		return err
+	}
+	if f.agentNow(name, a, kept[name]).State == cloud.AtLimit {
 		return nil
 	}
-	return f.heard(name, a, r)
+	r, err := f.question(ctx, name, a, c)
+	if r.Limit != nil {
+		return err
+	}
+	return errors.Join(fault(r), err)
 }
 
 type health struct {

@@ -97,3 +97,30 @@ func TestAC2AResultThatIsTooOldIsRecordedOnceAsNotCheckedLately(t *testing.T) {
 	time.Sleep(time.Until(until))
 	is(cloud.Unchecked, "", time.Time{})
 }
+
+func TestAC1WhatAHostLearnsOfAnAgentIsACheckAndNoneIsMadeAtItsLimit(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	coder, err := w.agent(t.Context(), "coder")
+	must(t, err)
+	is := func(state string) time.Time {
+		t.Helper()
+		w.able.forget(agentOf("coder"))
+		must(t, w.learn(t.Context()))
+		kept, err := w.checked()
+		must(t, err)
+		if n := w.agentNow("coder", coder, kept["coder"]); n.State != state || !slices.Contains(w.able.offer().Has, agentOf("coder")) {
+			t.Errorf("the agent is not %s, or the host does not offer it: %+v %+v", state, n, w.able.offer())
+		}
+		return kept["coder"].Checked
+	}
+	if is(cloud.Working).IsZero() {
+		t.Error("the answer does not count as a check")
+	}
+	must(t, w.heard("coder", coder, engine.Report{Verdict: engine.Cannot, Reason: "enough", Limit: &engine.Limit{Until: time.Now().Add(time.Hour)}}))
+	before, err := w.checked()
+	must(t, err)
+	if !is(cloud.AtLimit).Equal(before["coder"].Checked) {
+		t.Error("the agent was asked at its limit")
+	}
+}

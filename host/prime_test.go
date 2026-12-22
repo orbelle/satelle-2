@@ -510,7 +510,7 @@ func (w *trial) told(id int64) (states map[string][]string, all int) {
 	must(w.t, err)
 	states = map[string][]string{}
 	for _, e := range events {
-		var said checked
+		var said health
 		if e.Operation != OpChecked {
 			continue
 		}
