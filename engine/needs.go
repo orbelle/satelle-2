@@ -22,8 +22,9 @@ func Needs(applied Applied, state State, id string, brings bool, queued func(str
 
 func (r reach) walk(it *Item, brings bool) {
 	v := r.view(it)
+	settled := brings
 	fits := func(w When) bool {
-		if !brings {
+		if !settled {
 			w.Paths = nil
 		}
 		return v.unmet(w) == ""
@@ -34,7 +35,7 @@ func (r reach) walk(it *Item, brings bool) {
 			if !fits(g.When) {
 				continue
 			}
-			if verdict, _, _ := v.gate(name, 0, false); brings && verdict == Passed {
+			if verdict, _, _ := v.gate(name, 0, false); settled && verdict == Passed {
 				continue
 			}
 			for _, agent := range g.Agents {
@@ -60,6 +61,9 @@ func (r reach) walk(it *Item, brings bool) {
 			r.names[s.Agent] = true
 			judged(s.Needs...)
 		}
+		if s.revises() && !(here && it.Work != nil) {
+			settled = false
+		}
 		judged(slices.Concat(s.Gates...)...)
 		carried := brings && here && it.Task != ""
 		if s.Queue != "" && !carried && !r.queued(s.Queue) && !r.flows[s.Queue] {
@@ -81,4 +85,8 @@ func (r reach) walk(it *Item, brings bool) {
 			}
 		}
 	}
+}
+
+func (s Step) revises() bool {
+	return s.Command != "" || s.Person != "" || len(s.Writes)+len(s.Commands) != 0
 }

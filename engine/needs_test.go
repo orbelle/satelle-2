@@ -101,16 +101,48 @@ func TestAC3WhatBringsTheChangeNeedsOnlyWhatComesAfter(t *testing.T) {
 	want("the story that brings the change", it, true, "")
 	want("another story at the same step", it, false, "coder reviewer")
 
-	flow := set.Workflows["substrate"]
-	apply := flow.Steps["apply"]
-	apply.Pass = "tell"
-	flow.Steps["apply"] = apply
-	flow.Steps["tell"] = Step{Agent: "writer", Needs: []string{"review"}, Gates: [][]string{{"facts", "elsewhere"}}, Pass: "done", Fail: "propose"}
 	set.Gates["facts"] = Gate{Review: "fact-check", Agents: []string{"checker"}}
 	set.Gates["elsewhere"] = Gate{Review: "fact-check", Agents: []string{"stranger"}, When: When{Paths: []string{"docs/**"}}}
+	set.Workflows["after"] = Workflow{Steps: map[string]Step{
+		"apply": {Gates: [][]string{{"review"}}, Pass: "read"},
+		"read":  {Agent: "writer", Needs: []string{"review"}, Gates: [][]string{{"facts", "elsewhere"}}, Pass: "done", Fail: "propose"},
+		"done":  {End: true},
+	}}
+	it.Workflow = "after"
 	want("with a later step that uses an agent, it", it, true, "checker writer")
-	it.Results = nil
-	want("without a review that stands, it", it, true, "checker reviewer writer")
+	unread := it
+	unread.Results = nil
+	want("without a review that stands, it", unread, true, "checker reviewer writer")
+
+	docs := When{Paths: []string{"docs/**"}}
+	for what, c := range map[string]struct{ apply, tell Step }{
+		"files that an agent may write": {tell: Step{Agent: "writer", Writes: []string{"docs/**"}}},
+		"scripts that an agent may run": {tell: Step{Agent: "writer", Commands: []string{"update"}}},
+		"a command":                     {tell: Step{Command: "update"}},
+		"a person":                      {tell: Step{Person: "owner"}},
+		"the command that applies":      {apply: Step{Command: "apply"}},
+	} {
+		c.apply.Pass, c.tell.Pass = "tell", "last"
+		c.tell.Needs = []string{"review"}
+		set.Workflows["after"] = Workflow{Steps: map[string]Step{
+			"apply": c.apply,
+			"tell":  c.tell,
+			"last":  {Gates: [][]string{{"review", "elsewhere"}}, Pass: "late"},
+			"late":  {Agent: "late", When: docs, Pass: "done"},
+			"done":  {End: true},
+		}}
+		names := "late reviewer stranger"
+		if c.tell.Agent != "" {
+			names += " writer"
+		}
+		want("before a revision that comes of "+what+", it", it, true, names)
+	}
+
+	set.Workflows["after"].Steps["tell"] = Step{Gates: [][]string{{"review", "elsewhere"}}, Pass: "late"}
+	set.Workflows["after"].Steps["apply"] = Step{Command: "apply", Gates: [][]string{{"review"}}, Pass: "tell"}
+	want("while its command runs, it", it, true, "late reviewer stranger")
+	it.Work = &passed
+	want("once its command has ended, it", it, true, "")
 
 	waits := Item{Workflow: "delivery", Step: "approved", Revision: revision}
 	set.Workflows["release"].Steps["merge"] = Step{Agent: "merger"}
