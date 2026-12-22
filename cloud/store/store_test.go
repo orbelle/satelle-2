@@ -19,8 +19,6 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/ledger"
-	"github.com/orbelle/satelle/v2/server/auth"
-	"github.com/orbelle/satelle/v2/server/ledgerpg"
 )
 
 func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
@@ -137,17 +135,11 @@ func TestAC2TheHubsLoginHasOnlyTheRightsTheHubNeeds(t *testing.T) {
 	}
 }
 
-func TestAC2NothingOfTheOldServerIsReadOrChanged(t *testing.T) {
+func TestAC2NothingOutsideTheSchemaCloudIsReadOrChanged(t *testing.T) {
 	t.Parallel()
 	d := cloudtest.Empty(t)
-	old, err := auth.OpenPostgres(t.Context(), d.Owner, func(string, ...any) {})
-	must(t, err)
-	_, err = old.SaveAccount(auth.Account{Namespace: "old", Subject: "sub-ann", Email: "ann@example.com", EmailVerified: true})
-	must(t, err)
-	old.Close()
-	ledgers, err := ledgerpg.Open(t.Context(), d.Owner, nil)
-	must(t, err)
-	ledgers.Close()
+	cloudtest.Exec(t, d.Owner, "CREATE TABLE accounts (email text PRIMARY KEY)", "INSERT INTO accounts VALUES ('ann@example.com')",
+		"CREATE TABLE events (sequence bigint PRIMARY KEY, event text)")
 	const scans = "SELECT coalesce(sum(coalesce(seq_scan, 0) + coalesce(idx_scan, 0) + n_tup_ins + n_tup_upd + n_tup_del), 0)::bigint FROM pg_stat_user_tables WHERE schemaname = 'public'"
 	const shape = "SELECT string_agg(table_name || '.' || column_name || ' ' || data_type, ',' ORDER BY table_name, column_name) FROM information_schema.columns WHERE table_schema = 'public'"
 	const granted = "SELECT count(*) FROM pg_class c, aclexplode(c.relacl) a WHERE c.relnamespace = 'public'::regnamespace AND a.grantee <> c.relowner"
@@ -161,8 +153,8 @@ func TestAC2NothingOfTheOldServerIsReadOrChanged(t *testing.T) {
 		return count(t, conn, scans), columns
 	}
 	before, columns := look()
-	if before == 0 || !strings.Contains(columns, "auth_accounts.") || !strings.Contains(columns, "hub_events.") {
-		t.Fatalf("the old tables are not there, or are not counted: %d %s", before, columns)
+	if before == 0 || !strings.Contains(columns, "accounts.") || !strings.Contains(columns, "events.") {
+		t.Fatalf("the other tables are not there, or are not counted: %d %s", before, columns)
 	}
 
 	server := d.Open(t, cloudtest.Ann, silent)
@@ -182,17 +174,17 @@ func TestAC2NothingOfTheOldServerIsReadOrChanged(t *testing.T) {
 	hub.Close()
 
 	if after, now := look(); after != before || now != columns {
-		t.Errorf("AC2: the old tables were used %d times, and then %d times; their columns are the same: %v", before, after, now == columns)
+		t.Errorf("AC2: the other tables were used %d times, and then %d times; their columns are the same: %v", before, after, now == columns)
 	}
 	conn := connect(t, d.Owner)
 	if n := count(t, conn, granted); n != 0 {
-		t.Errorf("AC2: %d rights were given on the old tables", n)
+		t.Errorf("AC2: %d rights were given on the other tables", n)
 	}
-	if n := count(t, conn, "SELECT count(*) FROM auth_accounts WHERE email = 'ann@example.com'"); n != 1 {
-		t.Errorf("AC2: the old accounts are %d", n)
+	if n := count(t, conn, "SELECT count(*) FROM public.accounts WHERE email = 'ann@example.com'"); n != 1 {
+		t.Errorf("AC2: the other accounts are %d", n)
 	}
-	if _, err := connect(t, d.Server).Exec(t.Context(), "SELECT * FROM auth_accounts"); err == nil {
-		t.Error("AC2: the server's role can read the old accounts")
+	if _, err := connect(t, d.Server).Exec(t.Context(), "SELECT * FROM public.accounts"); err == nil {
+		t.Error("AC2: the server's role can read the other accounts")
 	}
 }
 
@@ -366,6 +358,9 @@ func TestAC7AnAccountReadsItsOwnFactoriesAndNoOthers(t *testing.T) {
 	}
 	if _, err := reader.Events(t.Context(), bob, "a second", 0); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("AC7: a factory of another account: %v", err)
+	}
+	if err := reader.Follow(t.Context(), bob, "a second", 0, func(e ledger.Event) error { return errors.New(e.Evidence) }); !errors.Is(err, cloud.ErrNotFound) {
+		t.Errorf("AC2: a factory of another account is followed: %v", err)
 	}
 	if got, err := reader.Events(t.Context(), bob, "trial", 0); err != nil || len(got) != 1 || got[0].Evidence != "of bob" {
 		t.Errorf("AC7: bob reads %+v %v", got, err)

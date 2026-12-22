@@ -16,6 +16,8 @@ test -n "$item" || say passed ok
 printf '%s\n' "$prompt" > "$STAGE/sessions/$id.prompt"
 printf '%s\n' "$arguments" > "$STAGE/sessions/$id.args"
 note "session $program $item $step/$gate $id $PWD"
+model=$(printf '%s\n' "$arguments" | sed -n '/^--model$/{n;p;}')
+test ! -r "$STAGE/limits/$model" || limit "$(cat "$STAGE/limits/$model")"
 note "begin $item $program $$"
 trap 'note "end $item $program $$"' EXIT
 sleep "$(order pause | grep . || echo 0)"

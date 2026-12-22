@@ -31,7 +31,6 @@ Use Go 1.25+ and Git. From the repository root:
 ```text
 go build -trimpath -buildvcs=false -o bin/ ./cmd/satelle
 go test -count=1 ./...
-go run ./cmd/check-goals
 go run ./cmd/dist
 ```
 

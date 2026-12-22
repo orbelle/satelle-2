@@ -27,6 +27,7 @@ const (
 type Joined struct {
 	Server   string
 	Name     string
+	Page     string
 	SignedIn string `json:",omitempty"`
 	Key      string `json:",omitempty"`
 	Unsent   uint64
@@ -213,7 +214,7 @@ func (f *Factory) Joined() (*Joined, error) {
 	if err != nil {
 		return nil, err
 	}
-	j := &Joined{Server: at.Server, Name: at.Name, Unsent: last - min(at.Sent, last), Hosts: at.Hosts}
+	j := &Joined{Server: at.Server, Name: at.Name, Page: at.Server + cloud.PageOf(at.Name), Unsent: last - min(at.Sent, last), Hosts: at.Hosts}
 	s, err := client.SignedIn(j.Server)
 	if err != nil {
 		j.Fault = err.Error()

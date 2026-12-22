@@ -66,7 +66,7 @@ func (l *lines) end() {
 func (f *Factory) sessionDir(id string) string { return f.runtime("sessions", id) }
 
 func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string) engine.Report {
-	r := engine.Report{Verdict: engine.Cannot, Session: s.id, Family: agent.Family}
+	r := engine.Report{Verdict: engine.Cannot, Session: s.id, Family: agent.Family, Model: agent.Model}
 	a, err := f.run(ctx, agent, s, env)
 	r.Session = cmp.Or(a.session, s.id)
 	switch {
@@ -77,6 +77,14 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 	default:
 		r.Verdict = a.verdict
 		r.Reason = a.reason
+	}
+	if a.limited && a.verdict == "" {
+		now := time.Now()
+		named := a.until.After(now)
+		if !named {
+			a.until = now.Add(time.Duration(cmp.Or(agent.Again, agent.Limit)))
+		}
+		r.Limit = &engine.Limit{Account: engine.Account{Program: agent.Program, Model: agent.Model}, Until: a.until, Named: named}
 	}
 	if a.refused == "" || r.Verdict == engine.Passed {
 		return r
@@ -149,12 +157,21 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 	faults.end()
 	mu.Lock()
 	defer mu.Unlock()
+	reach := func(said string) {
+		until, reached := use.limit(said, time.Now())
+		a.limited = reached
+		if a.until.IsZero() {
+			a.until = until
+		}
+	}
 	switch {
 	case errors.Is(limited.Err(), context.DeadlineExceeded):
 		return a, fmt.Errorf("%s was stopped: the limit of %s for one session ran out", agent.Program, agent.Limit)
 	case a.fault != "":
+		reach(a.fault)
 		return a, fmt.Errorf("%s: %s", agent.Program, a.fault)
 	case err != nil && !errors.Is(err, exec.ErrWaitDelay):
+		reach(last)
 		return a, fmt.Errorf("%s ended with %v: %s", agent.Program, err, last)
 	}
 	return a, nil
