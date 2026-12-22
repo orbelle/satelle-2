@@ -1,9 +1,101 @@
 package host
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/engine"
 )
+
+const placesFlow = `name = "small"
+start = "first"
+
+[steps.first]
+command = "small"
+pass = "second"
+
+[steps.second]
+command = "small"
+pass = "ready"
+
+[steps.ready]
+queue = "train"
+pass = "last"
+fail = "second"
+
+[steps.last]
+end = true
+
+[queues.train]
+workflow = "train"
+start = "auto"
+min = 1
+
+[workflows]
+default = "small"
+`
+
+func (w *trial) carry(id string, kinds ...engine.Kind) {
+	w.t.Helper()
+	for _, kind := range kinds {
+		due, err := w.Book.Due()
+		must(w.t, err)
+		i := slices.IndexFunc(due, func(a engine.Action) bool {
+			return a.Kind == kind && (a.Item == id || a.Kind == engine.KindTask)
+		})
+		if i < 0 {
+			w.t.Fatalf("no %s is due for %s: %+v", kind, id, due)
+		}
+		a := due[i]
+		if kind == engine.KindTask {
+			a.Item = id
+		}
+		must(w.t, w.Book.Do(a, satelle, worker))
+		if kind == engine.KindCommand {
+			must(w.t, w.Book.Finish(a.Answer(engine.Passed, ""), satelle))
+		}
+	}
+}
+
+func TestAC4StatusListsWhatWaitsForAPlaceInItsOrder(t *testing.T) {
+	w := newSmall(t)
+	flows := filepath.Join(w.Root, folder, "workflows")
+	must(t, os.RemoveAll(flows))
+	write(t, filepath.Join(flows, "small.toml"), placesFlow)
+	write(t, filepath.Join(flows, "train.toml"), "name = \"train\"\nstart = \"merge\"\n[steps.merge]\ncommand = \"small\"\npass = \"out\"\n[steps.out]\nend = true\ncarried = \"pass\"\n")
+	write(t, filepath.Join(flows, "written.toml"), "name = \"written\"\nstart = \"draft\"\n[steps.draft]\nagent = \"writer\"\nskill = \"write-article\"\npass = \"out\"\n[steps.out]\nend = true\n")
+	w.edit("agents.toml", "[agents.writer]", "[agents.writer]\nat_once = 1")
+	git(t, w.Root, "add", "--all")
+	git(t, w.Root, "commit", "--quiet", "-m", "Places")
+	w.apply()
+	for _, id := range []string{"sto_new", "sto_begun", "sto_carried", "sto_moving"} {
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+	}
+	for _, id := range []string{"sto_writing", "sto_limited"} {
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: "written"}, ann))
+	}
+	command, move := engine.KindCommand, engine.KindMove
+	w.carry("sto_begun", command, move)
+	w.carry("sto_carried", command, move, command, move)
+	w.carry("tsk_1", engine.KindTask)
+	w.carry("sto_moving", command)
+	w.carry("sto_writing", engine.KindAgent)
+	w.count("sto_other", 1)
+	s, err := w.Status(t.Context())
+	must(t, err)
+	full := "this machine works on 2 of 2 items"
+	want := []Line{{Item: "tsk_1", Step: "merge", What: full}, {Item: "sto_begun", Title: "sto_begun", Step: "second", What: full}, {Item: "sto_new", Title: "sto_new", Step: "first", What: full}}
+	if !slices.Equal(s.Places, want) {
+		t.Errorf("what waits for a place is\n%+v\nand not\n%+v", s.Places, want)
+	}
+	for id, what := range map[string]string{"sto_limited": "agent writer has 1 of 1 sessions open", "sto_moving": "is due, and serve is not running"} {
+		if !slices.ContainsFunc(s.Waits, func(l Line) bool { return l.Item == id && l.What == what }) {
+			t.Errorf("%s does not wait with %q: %+v", id, what, s.Waits)
+		}
+	}
+}
 
 func TestOnlyACommitThatChangesTheSubstrateAndIsAheadIsNewerAC1(t *testing.T) {
 	t.Parallel()

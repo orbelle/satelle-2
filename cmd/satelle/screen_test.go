@@ -68,9 +68,10 @@ func TestScreenHasOneLineForEachActiveStoryThenWhatWaitsTheQueuesAndThePersonAC2
 		{Item: "sto_a", Title: "Part one", Step: "validate", What: "gate review", Since: ago(time.Hour)},
 		{Item: "sto_b", Title: "Part two", Step: "code", What: "the work of the step", Since: ago(time.Minute)},
 	}
+	s.Places = []host.Line{{Item: "sto_c", Title: "Part three", Step: "code", What: "all places are taken"}}
 	got := strings.Join(frame(s, nil, 80, 24), "\n")
 	want := `(?s)runs 2\n +sto_a +Part one +validate +gate tests, gate review +for 1h0m\d+s\n +sto_b +Part two +code +the work of the step +for 1m\d+s\n` +
-		`.*waits 1\n +sto_00000000 +wait +code +this machine .*queues 1\n +queue0 +waits for more\n.*needs a person 1\n +sto_00000000 +ask +agree +gate owner asks owner +for 1m`
+		`.*waits for a place 1\n +sto_c +Part three +code +all places are taken\n.*waits 1\n +sto_00000000 +wait +code +this machine .*queues 1\n +queue0 +waits for more\n.*needs a person 1\n +sto_00000000 +ask +agree +gate owner asks owner +for 1m`
 	if !regexp.MustCompile(want).MatchString(got) {
 		t.Errorf("the screen is\n%s", got)
 	}
