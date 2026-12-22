@@ -184,30 +184,63 @@ func (p page) Held(lines []line) table {
 	return t
 }
 
+type machine struct {
+	cloud.Host
+	Program cloud.Compared
+	Runs    []line
+}
+
+type agent struct {
+	cloud.Agent
+	On []cloud.Agent
+}
+
+func machines(hosts []cloud.Host, runs []line) (all []machine) {
+	for _, h := range hosts {
+		m := machine{Host: h, Program: h.Compared(hosts)}
+		for _, run := range runs {
+			if !h.Gone && run.Worker == h.Worker() && !slices.ContainsFunc(m.Runs, func(l line) bool { return l.Item == run.Item }) {
+				m.Runs = append(m.Runs, run)
+			}
+		}
+		all = append(all, m)
+	}
+	return all
+}
+
+func agents(hosts []cloud.Host, now time.Time) (all []agent) {
+	var from cloud.Host
+	for _, h := range hosts {
+		if h.Agents != nil && (from.Agents == nil || h.Prime || !from.Prime && h.Seen.After(from.Seen)) {
+			from = h
+		}
+	}
+	for _, a := range from.Agents {
+		shown := agent{Agent: a}
+		for _, h := range hosts {
+			shown.On = append(shown.On, state(h, a, now))
+		}
+		all = append(all, shown)
+	}
+	return all
+}
+
 func (p page) Machines() table {
 	t := p.table("machines", "No machine has been seen yet.", "Machine", "Role", "Now", "Places", "Last seen")
 	prime, _ := cloud.PrimeOf(p.Hosts)
-	for _, h := range p.Hosts {
+	for _, h := range machines(p.Hosts, p.Status.Runs) {
 		r := p.row(fmt.Sprintf("machine-%d", h.ID), cloud.NameOf(p.Hosts, h.ID))
-		if runs, of := h.Runs(), prime.Runs(); runs != nil && of != nil && runs.Version != of.Version {
+		if runs, of := h.Host.Runs(), prime.Runs(); runs != nil && of != nil && runs.Version != of.Version {
 			r.Cells[0].Note = strings.TrimPrefix(runs.Version, "v")
 		}
 		role, now, places := badge("", "worker"), badge(toneOff, "idle"), none
 		if h.Prime {
 			role = badge(toneGood, "prime")
 		}
-		var works []point
-		items := map[string]bool{}
-		for _, l := range p.Status.Runs {
-			if !h.Gone && l.Worker == h.Worker() && !items[l.Item] {
-				items[l.Item] = true
-				works = append(works, point{p.Story(l.Item), cmp.Or(l.Title, l.Item), l.Step})
-			}
-		}
 		switch {
 		case h.Gone:
 			now = badge(toneBad, "gone")
-		case len(works) != 0:
+		case len(h.Runs) != 0:
 			now = badge(toneGood, "works")
 		case h.Cannot() != "":
 			now = badge(toneBad, "cannot work")
@@ -215,17 +248,21 @@ func (p page) Machines() table {
 		if n := h.Places(); n != 0 {
 			places = fmt.Sprint(n)
 		}
-		r.Cells = append(r.Cells, role, now, cell{Text: fmt.Sprintf("%d / %s", len(works), places)}, p.age(h.Seen))
+		r.Cells = append(r.Cells, role, now, cell{Text: fmt.Sprintf("%d / %s", len(h.Runs), places)}, p.age(h.Seen))
 		if r.Open {
-			r.Fields = p.machine(h, works)
+			r.Fields = p.machine(h)
 		}
 		t.Rows = append(t.Rows, r)
 	}
 	return t
 }
 
-func (p page) machine(h cloud.Host, works []point) []field {
-	runs := h.Compared(p.Hosts)
+func (p page) machine(h machine) []field {
+	runs := h.Program
+	var works []point
+	for _, l := range h.Runs {
+		works = append(works, point{p.Story(l.Item), cmp.Or(l.Title, l.Item), l.Step})
+	}
 	version, load := []point{{Text: runs.Program}}, "not reported"
 	if runs.Differs {
 		version = append(version, point{Text: "differs from the prime"})
@@ -261,17 +298,11 @@ func (p page) machine(h cloud.Host, works []point) []field {
 
 func (p page) Agents() table {
 	t := p.table("agents", "No agent is known yet.", "Agent", "Program", "Model", "Fallback", "State")
-	var from cloud.Host
-	for _, h := range p.Hosts {
-		if h.Agents != nil && (from.Agents == nil || h.Prime || !from.Prime && h.Seen.After(from.Seen)) {
-			from = h
-		}
-	}
-	for _, a := range from.Agents {
+	for _, a := range agents(p.Hosts, p.now) {
 		r := p.row("agent-"+a.Name, a.Name)
 		found, serving := map[string]int{}, 0
-		for _, h := range p.Hosts {
-			on := state(h, a, p.now)
+		for i, h := range p.Hosts {
+			on := a.On[i]
 			if h.Serves && !h.Gone && h.Cannot() == "" {
 				serving++
 				found[on.State]++

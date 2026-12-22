@@ -20,6 +20,10 @@ silent() {
 	printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","result":"all good, I think"}\n' "$id"
 	exit 0
 }
+stop() {
+	refuse
+	silent
+}
 limit() {
 	printf '{"type":"error","message":"You’ve hit the rate limit for your plan. Upgrade your account or try again later."}\n'
 	exit 1

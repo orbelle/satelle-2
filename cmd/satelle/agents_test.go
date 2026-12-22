@@ -2,12 +2,15 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 )
 
@@ -48,6 +51,58 @@ func TestAnAgentThatMisbehavesEndsWhereTheWorkflowSaysWhileAnotherStoryFinishes(
 		}
 		if files := w.git(w.child, "ls-tree", "-r", "--name-only", "satelle/"+ids[how]); strings.Contains(files, "locked") {
 			t.Errorf("the branch keeps what was written outside:\n%s", files)
+		}
+	}
+	w.stop()
+}
+
+func TestWorkAndReviewsByAgyEndWithAVerdictAndTheLedgerNamesWhatWasRefused(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "agents.toml", "program = \"claude\"\nmodel = \"coder-model\"", "program = \"agy\"\nmodel = \"coder-model\"",
+		"agents.toml", `program = "grok"`, `program = "agy"`)
+	w.write(filepath.Join(w.child, ".hidden"), "x\n")
+	w.commit(w.child, "A hidden file")
+	made := w.story("Part made", part("made", "2", "2")+"\nbehave carry-on")
+	dropped := w.story("Part dropped", part("dropped", "2", "2"))
+	w.ok("move", dropped, "cancelled", made+" does it")
+	w.serve()
+	w.at("done", made)
+	w.at("cancelled", dropped)
+	judged := func(id, step, gate string, refused ...string) (session string) {
+		t.Helper()
+		found := false
+		for _, e := range w.entries(id, "finished") {
+			var r engine.Result
+			w.must(json.Unmarshal(e.Evidence, &r))
+			if r.Gate != gate || gate == "" && e.Step != step {
+				continue
+			}
+			found, session = true, r.Session
+			if r.Verdict != engine.Passed || strings.Contains(r.Reason, "refused") || !slices.Equal(r.Refused, refused) {
+				t.Errorf("%s at %s, gate %q: %+v", id, step, gate, r)
+			}
+		}
+		if !found {
+			t.Errorf("%s has no result at %s, gate %q", id, step, gate)
+		}
+		return session
+	}
+	judged(made, "code", "", "read_url example.com", "command curl example.com")
+	args := w.read("sessions/" + judged(dropped, "", "cancel-review", "read_url example.com") + ".args")
+	if !strings.Contains(args, "read_file("+w.child+"/.git)") {
+		t.Errorf("the reviewer was started with\n%s", args)
+	}
+	logs, err := filepath.Glob(w.path("runtime/sessions/*/output.log"))
+	w.must(err)
+	all := ""
+	for _, log := range logs {
+		data, err := os.ReadFile(log)
+		w.must(err)
+		all += string(data)
+	}
+	for _, asked := range []string{`"ERROR".*/checkout/\.git"`, `"DONE".*/checkout/\.hidden"`, `"ERROR".*/checkout/missing"`, `"DONE".*/work/` + made + `/\.git"`, `"DONE".*/child/\.git/worktrees/[^/"]*/HEAD"`} {
+		if !regexp.MustCompile(asked).MatchString(all) {
+			t.Errorf("no session asked for %s", asked)
 		}
 	}
 	w.stop()
