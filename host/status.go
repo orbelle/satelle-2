@@ -1,7 +1,9 @@
 package host
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -13,7 +15,9 @@ import (
 
 type Status struct {
 	Name    string
+	Version string
 	Applied string
+	Newer   string `json:",omitempty"`
 	Serving bool
 	Items   int
 	Runs    []Line
@@ -21,17 +25,20 @@ type Status struct {
 	Person  []Line
 	Queues  []Line
 	Load    []Load
-	Joined  *Joined `json:",omitempty"`
+	Intake  *engine.Intake `json:",omitempty"`
+	Joined  *Joined        `json:",omitempty"`
 }
 
 type Line struct {
 	Item   string `json:",omitempty"`
+	Title  string `json:",omitempty"`
 	Queue  string `json:",omitempty"`
 	Step   string `json:",omitempty"`
 	What   string
 	Do     string     `json:",omitempty"`
 	Since  *time.Time `json:",omitempty"`
 	Worker string     `json:",omitempty"`
+	Host   string     `json:",omitempty"`
 }
 
 type Load struct {
@@ -60,19 +67,30 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	source, _ := f.source()
-	s := Status{Name: c.Name, Applied: source, Serving: serving, Items: c.Machine.Items,
+	var why map[string]string
+	prime := true
+	if joined != nil {
+		f.role.know(joined.Hosts)
+		if f.role.many() {
+			why, prime = waits(joined.Hosts)
+		}
+	}
+	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
 		Runs: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Joined: joined}
+	titles := map[string]string{}
 	parked := map[string]bool{}
 	stays := map[string]bool{}
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		for _, id := range state.Order {
 			it := state.Items[id]
+			titles[id] = it.Title
 			parked[id] = applied.Sets[it.Version].Workflows[it.Workflow].Steps[it.Step].Park
 			stays[id] = it.Stay != ""
 			for _, k := range slices.Sorted(maps.Keys(it.Open)) {
 				s.open(it, it.Open[k])
 			}
 		}
+		s.Intake = applied.Intake(state, time.Now())
 		s.loads(applied.Sets[applied.Current].Groups, state)
 	})
 	for _, a := range due {
@@ -82,9 +100,51 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				continue
 			}
 		}
-		s.due(a, parked[a.Item], stays[a.Item], f.room(ctx, a))
+		var room string
+		switch {
+		case !prime:
+			room = "is due, and no host is prime now"
+		case f.role.many():
+			room = cmp.Or(why[a.Item], a.Reason)
+		default:
+			room = f.obstacle(ctx, a)
+		}
+		s.due(a, parked[a.Item], stays[a.Item], room)
+	}
+	for _, lines := range [][]Line{s.Runs, s.Waits} {
+		for i, l := range lines {
+			id, away := f.away(l.Worker)
+			if !away {
+				id = f.role.this()
+			}
+			if id != 0 && l.Worker != "" {
+				lines[i].Host = f.role.name(id)
+			}
+		}
+	}
+	for i, l := range s.Waits {
+		if l.Since != nil && why[l.Item] != "" {
+			s.Waits[i].What += ", and nobody looks for it: " + why[l.Item]
+		}
+	}
+	for _, lines := range [][]Line{s.Runs, s.Waits, s.Person, s.Queues} {
+		for i := range lines {
+			lines[i].Title = titles[lines[i].Item]
+		}
 	}
 	return s, nil
+}
+
+func (f *Factory) obstacle(ctx context.Context, a engine.Action) string {
+	if a.Kind == engine.KindAgent || a.Kind == engine.KindCold {
+		who, err := f.author(ctx, a)
+		var waits engine.Waits
+		if errors.As(err, &waits) {
+			return waits.Error()
+		}
+		a.Agent = who.Agent
+	}
+	return f.room(ctx, a)
 }
 
 func (s *Status) open(it *engine.Item, open engine.Attempt) {
@@ -116,6 +176,8 @@ func (s *Status) due(a engine.Action, parked, stays bool, room string) {
 	switch a.Kind {
 	case engine.KindOffer:
 		s.Person = append(s.Person, Line{Queue: a.Queue, What: a.Reason, Do: "start " + a.Queue})
+	case engine.KindEarly:
+		s.Queues = append(s.Queues, Line{Queue: a.Queue, What: a.Reason, Do: "start " + a.Queue})
 	case engine.KindTask:
 		s.Queues = append(s.Queues, Line{Queue: a.Queue, What: a.Reason})
 	case engine.KindCheck:
@@ -159,6 +221,18 @@ func (s *Status) loads(groups []engine.Group, state engine.State) {
 		}
 		s.Load = append(s.Load, l)
 	}
+}
+
+func (f *Factory) newer(ctx context.Context, applied string) string {
+	t := f.tree()
+	head := t.commit(ctx, "HEAD")
+	if changed, err := t.differs(ctx, applied, head); err != nil || !changed {
+		return ""
+	}
+	if ahead, err := t.line(ctx, "rev-list", "-1", applied+".."+head, "--", folder); err != nil || ahead == "" {
+		return ""
+	}
+	return head
 }
 
 func (f *Factory) Items() []engine.Item {

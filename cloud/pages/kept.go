@@ -20,6 +20,7 @@ type kept struct {
 	mu      sync.Mutex
 	id      string
 	head    uint64
+	told    uint64
 	at      time.Time
 	fresh   []ledger.Event
 	book    *engine.Book
@@ -29,6 +30,9 @@ type kept struct {
 	judges  map[string]map[string]judge
 	status  status
 	idle    *time.Timer
+	used    uint64
+	users   int
+	size    int64
 }
 
 type judge struct {
@@ -49,6 +53,8 @@ func newKept(id string) *kept {
 	return k
 }
 
+func weight(e ledger.Event) int64 { return 1024 + int64(len(e.Evidence))*5/4 }
+
 func (k *kept) Read(after uint64) ([]ledger.Event, error) {
 	i := slices.IndexFunc(k.fresh, func(e ledger.Event) bool { return e.Sequence > after })
 	if i < 0 {
@@ -61,39 +67,49 @@ func (k *kept) Append([]ledger.Event) error {
 	return errors.New("the pages do not write to a ledger")
 }
 
-func (k *kept) refresh(ctx context.Context, source Source) error {
-	var events []ledger.Event
-	for head := k.head; ; {
-		more, err := source.Events(ctx, k.id, head)
-		if err != nil {
-			return err
+func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) error {
+	k.fresh = nil
+	err := source.Events(ctx, k.id, k.head, func(e ledger.Event) error {
+		if k.fresh = append(k.fresh, e); len(k.fresh) < batch {
+			return nil
 		}
-		if len(more) == 0 {
-			break
-		}
-		events = append(events, more...)
-		head = more[len(more)-1].Sequence
+		return k.follow(grow)
+	})
+	if err := cmp.Or(err, k.follow(grow)); err != nil {
+		return err
 	}
 	at := time.Now().Truncate(time.Minute)
-	if len(events) == 0 && at.Equal(k.at) {
+	if k.head == k.told && at.Equal(k.at) {
 		return nil
 	}
-	k.fresh = events
 	due, err := k.book.Due()
-	k.fresh = nil
 	if err != nil {
 		return err
 	}
+	k.at, k.told = at, k.head
+	k.status = k.summary(due)
+	return nil
+}
+
+func (k *kept) follow(grow func(int64)) error {
+	if len(k.fresh) == 0 {
+		return nil
+	}
+	if err := k.book.Follow(); err != nil {
+		return err
+	}
 	k.book.View(func(applied engine.Applied, state engine.State) { k.applied, k.state = applied, state })
-	for _, e := range events {
+	size := int64(0)
+	for _, e := range k.fresh {
 		k.head = e.Sequence
+		size += weight(e)
 		if k.state.Items[e.Subject] != nil {
 			k.log[e.Subject] = append(k.log[e.Subject], e)
 			k.judged(e)
 		}
 	}
-	k.at = at
-	k.status = k.summary(due)
+	k.fresh = nil
+	grow(size)
 	return nil
 }
 
@@ -149,6 +165,7 @@ type status struct {
 	Person  []line
 	Queues  []line
 	Load    []load
+	Intake  *engine.Intake
 }
 
 type line struct {
@@ -179,7 +196,7 @@ type load struct {
 }
 
 func (k *kept) summary(due []engine.Action) status {
-	var s status
+	s := status{Intake: k.applied.Intake(k.state, time.Now())}
 	shown := map[string]bool{}
 	for _, id := range k.state.Order {
 		it := k.state.Items[id]

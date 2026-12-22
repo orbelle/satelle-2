@@ -21,6 +21,7 @@ const (
 	KindCheck   Kind = "check"
 	KindTask    Kind = "task"
 	KindOffer   Kind = "offer"
+	KindEarly   Kind = "early"
 	KindMove    Kind = "move"
 	KindSkip    Kind = "skip"
 	KindStay    Kind = "stay"
@@ -44,6 +45,8 @@ type Action struct {
 	Attempt     int        `json:",omitempty"`
 	Command     string     `json:",omitempty"`
 	Agent       string     `json:",omitempty"`
+	Model       string     `json:",omitempty"`
+	For         string     `json:",omitempty"`
 	Skill       string     `json:",omitempty"`
 	Person      string     `json:",omitempty"`
 	Worker      string     `json:",omitempty"`
@@ -70,6 +73,8 @@ type Action struct {
 	Every       Duration   `json:"-"`
 	seq         uint64
 }
+
+func (a Action) Event() uint64 { return a.seq }
 
 func (a Action) begins() bool {
 	return slices.Contains([]Kind{KindCommand, KindAgent, KindCold, KindPerson, KindAsk}, a.Kind)
@@ -125,7 +130,7 @@ func (d decider) item(it *Item) []Action {
 	if began.IsZero() && !v.step.works() && len(v.step.Gates) == 0 {
 		began = it.Entered
 	}
-	if v.step.Queue == "" && !began.IsZero() && v.over(v.step.Limit, began) {
+	if v.step.Queue == "" && !began.IsZero() && len(it.Waiting) == 0 && v.over(v.step.Limit, began) {
 		return v.ranOut()
 	}
 	returned := it.Queued != nil && it.Queued.Revision.ID == it.Revision.ID
@@ -363,6 +368,7 @@ func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 		a = v.base(KindExpire, fmt.Sprintf("the limit of %s ran out", g.Limit))
 	} else if open.Asked {
 		a = v.base(KindCheck, "gate "+name+" has been asked and not answered")
+		a.seq = open.seq
 		a.Command = g.Answer
 		a.Every = g.Every
 		a.Secrets = g.Secrets
@@ -494,12 +500,16 @@ func (d decider) queue(name, version string, waiting []*Item) Action {
 	case q.AtOnce != 0 && running >= q.AtOnce:
 		a.Reason = holds + fmt.Sprintf("has %d of %d tasks open", running, q.AtOnce)
 	case len(waiting) < q.Min:
+		if q.Start == "auto" {
+			a.Kind = KindEarly
+		}
 		a.Reason = holds + fmt.Sprintf("starts with %d", q.Min)
 	case q.Start != "auto":
 		a.Kind = KindOffer
 		a.Person = q.Start
 		a.Reason = holds + "waits to be started by " + q.Start
 	case !full && !d.over(q.Wait, waiting[0].Since) && q.Wait != 0:
+		a.Kind = KindEarly
 		a.Reason = holds + fmt.Sprintf("waits up to %s for more", q.Wait)
 	default:
 		a.Kind = KindTask

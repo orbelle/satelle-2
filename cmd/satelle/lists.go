@@ -118,39 +118,28 @@ func (c call) status(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
+	s.Version = version()
 	if c.json {
 		return c.encode(s)
 	}
-	serve := "serve runs"
-	if !s.Serving {
-		serve = "serve is not running"
+	c.print(s)
+	return nil
+}
+
+func (c call) print(s host.Status) {
+	for _, line := range head(s) {
+		c.say("%s", line)
 	}
-	c.say("%s: %s, at most %d items at once, applied %.12s", s.Name, serve, s.Items, s.Applied)
-	if j := s.Joined; j != nil {
-		who := "signed in as " + j.SignedIn + with(j.Key)
-		if j.SignedIn == "" {
-			who = j.Fault
-		}
-		c.say("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent)
-		c.hosts(j.Hosts)
-	}
-	for _, part := range []struct {
-		title string
-		lines []host.Line
-	}{{"needs a person", s.Person}, {"runs", s.Runs}, {"waits", s.Waits}, {"queues", s.Queues}} {
-		if len(part.lines) == 0 {
-			continue
-		}
+	for _, part := range sections(s) {
 		c.say("\n%s", part.title)
 		var rows [][]string
-		for _, l := range part.lines {
-			since := ""
-			if l.Since != nil {
-				since = "for " + time.Since(*l.Since).Round(time.Second).String()
-			}
-			rows = append(rows, []string{l.Item + l.Queue, l.Step, l.What, since, l.Do})
+		for i, cells := range part.rows {
+			rows = append(rows, append(cells, part.does[i]))
 		}
 		c.table(rows)
+	}
+	if s.Joined != nil {
+		c.hosts(s.Joined.Hosts, s.Runs)
 	}
 	if len(s.Load) != 0 {
 		c.say("\nload")
@@ -160,32 +149,120 @@ func (c call) status(f *host.Factory) error {
 		}
 		c.table(rows)
 	}
-	return nil
 }
 
-func (c call) hosts(hosts []cloud.Host) {
+func head(s host.Status) []string {
+	serve := "serve runs"
+	if !s.Serving {
+		serve = "serve is not running"
+	}
+	newer := "no newer commit waits"
+	if s.Newer != "" {
+		newer = fmt.Sprintf("a newer commit %.12s waits: satelle apply", s.Newer)
+	}
+	lines := []string{fmt.Sprintf("%s: %s, at most %d items at once, applied %.12s", s.Name, serve, s.Items, s.Applied), s.Version, newer}
+	if s.Intake != nil {
+		lines = append(lines, s.Intake.String())
+	}
+	j := s.Joined
+	if j == nil {
+		return append(lines, "no server: this machine works alone")
+	}
+	who := "signed in as " + j.SignedIn + with(j.Key)
+	if j.SignedIn == "" {
+		who = j.Fault
+	}
+	role := "its role is not known yet"
+	if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.This }); i >= 0 {
+		role = roleOf(j.Hosts[i])
+	}
+	return append(lines, fmt.Sprintf("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent),
+		"this machine: "+role, "page "+j.Page)
+}
+
+func roleOf(h cloud.Host) string {
+	role := "stands by"
+	if h.Prime {
+		role = "prime"
+	}
+	if h.HandedBack {
+		role += ", handed the role back"
+	}
+	return role
+}
+
+type section struct {
+	title string
+	rows  [][]string
+	does  []string
+}
+
+func sections(s host.Status) (parts []section) {
+	for _, part := range []struct {
+		title string
+		lines []host.Line
+	}{{"runs", stories(s.Runs)}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person}} {
+		if len(part.lines) == 0 {
+			continue
+		}
+		shown := section{title: part.title}
+		for _, l := range part.lines {
+			since := ""
+			if l.Since != nil {
+				since = "for " + time.Since(*l.Since).Round(time.Second).String()
+			}
+			shown.rows = append(shown.rows, []string{l.Item + l.Queue, l.Title, l.Step, l.What, since})
+			shown.does = append(shown.does, l.Do)
+		}
+		parts = append(parts, shown)
+	}
+	return parts
+}
+
+func stories(runs []host.Line) (rows []host.Line) {
+	for _, l := range runs {
+		if l.Host != "" {
+			l.What += " on " + l.Host
+		}
+		i := slices.IndexFunc(rows, func(r host.Line) bool { return r.Item == l.Item })
+		if i < 0 {
+			rows = append(rows, l)
+			continue
+		}
+		rows[i].What += ", " + l.What
+		if l.Since.Before(*rows[i].Since) {
+			rows[i].Since = l.Since
+		}
+	}
+	return rows
+}
+
+func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 	if len(hosts) == 0 {
 		return
 	}
 	c.say("\nhosts")
 	var rows [][]string
 	for _, h := range hosts {
-		role := "stands by"
-		if h.Prime {
-			role = "prime"
-		}
-		if h.HandedBack {
-			role += ", handed the role back"
-		}
 		this := ""
 		if h.This {
 			this = "this host"
 		}
-		rows = append(rows, []string{h.Name(), role, "signed in as a " + h.Signed, "seen " + h.Seen.Local().Format("2006-01-02 15:04:05"), this})
+		does := []string{}
+		for _, l := range runs {
+			if l.Host == h.Name() {
+				does = append(does, l.Item+" "+l.Step)
+			}
+		}
+		work := "does nothing now"
+		if len(does) != 0 {
+			work = "does " + strings.Join(does, ", ")
+		}
+		rows = append(rows, []string{h.Name(), roleOf(h), "signed in as a " + h.Signed, "seen " + h.Seen.Local().Format("2006-01-02 15:04:05"), work, this})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {
-		c.say("only the prime works: a second machine can only stand by, and take over when the prime stops")
+		c.say("the prime hands the work out, and every host that serves does some of it")
 	}
 }
 

@@ -1,11 +1,3 @@
-// Package site is satelle-site's pages (SPEC 17.4.2, decision 17): the
-// public landing, product and docs pages of satelle.dev. It is stateless:
-// no secrets, no database, no sessions and no cookies, and every page is
-// rendered once at start, so no page differs by who asks. It imports only
-// web/assets, help and the standard library. The help topics come from the
-// help package, whose go:embed of help/topics is the one source satelle help
-// TOPIC prints too: there is no generated copy to keep in step, so a change
-// to a topic changes the site's pages in the same build.
 package site
 
 import (
@@ -19,7 +11,6 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/orbelle/satelle/v2/help"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
 
@@ -52,12 +43,6 @@ const (
 // scripts, styles, fonts and images, no form and no framing.
 const CSP = assets.CSP + "; form-action 'none'"
 
-// ServerURL checks raw, the value of SATELLE_SITE_SERVER_URL, by the rule
-// server.Base applies to SATELLE_SERVER_BASE_URL: an origin only (scheme, host,
-// optional port; no userinfo, path, query or fragment), HTTPS unless the
-// host is a loopback IP, returned without a trailing slash. The error names
-// the setting. (The site may not import server/, so the rule is kept here
-// and a test holds the two to the same answers.)
 func ServerURL(raw string) (string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return "", fmt.Errorf("%s is not set: give the server's origin, e.g. https://app.satelle.dev", ServerSetting)
@@ -87,18 +72,8 @@ type Config struct {
 	Machine string
 }
 
-// Topics returns the help topics as satelle help lists them, read from the
-// help package's embedded text (the source satelle help TOPIC prints).
-func Topics() []help.Topic { return help.Topics() }
-
 // Paths returns the path of every page the site serves, in nav order.
-func Paths() []string {
-	out := []string{"/", "/product", "/docs"}
-	for _, t := range Topics() {
-		out = append(out, "/docs/"+t.Name)
-	}
-	return out
-}
+func Paths() []string { return []string{"/", "/product", "/docs"} }
 
 // page is one rendered page.
 type page struct {
@@ -106,16 +81,10 @@ type page struct {
 	body   []byte
 }
 
-// New checks cfg and returns satelle-site's handler: /, /product, /docs,
-// /docs/<topic>, /healthz and /static/. Every page is rendered here, once.
 func New(cfg Config) (http.Handler, error) {
 	server, err := ServerURL(cfg.Server)
 	if err != nil {
 		return nil, err
-	}
-	helpTopics := Topics()
-	if len(helpTopics) == 0 {
-		return nil, errors.New("no help topics in this build")
 	}
 	pages := map[string]page{}
 	render := func(path string, status int, t *template.Template, active, title string, data map[string]any) error {
@@ -128,21 +97,14 @@ func New(cfg Config) (http.Handler, error) {
 		pages[path] = page{status: status, body: b.Bytes()}
 		return nil
 	}
-	docs := map[string]any{"Topics": helpTopics, "DocsURL": DocsURL, "Docs": repoDocs}
-	steps := []error{
+	if err := errors.Join(
 		render("/", http.StatusOK, landingPage, "", "Satelle: stop vibe coding at industrial scale", map[string]any{
 			"Install": InstallCommand, "MCP": server + "/mcp", "SignIn": server + "/sign-in", "Repository": Repository,
 		}),
 		render("/product", http.StatusOK, productPage, "/product", "Satelle: how a factory works", map[string]any{}),
-		render("/docs", http.StatusOK, docsPage, "/docs", "Satelle: docs", docs),
+		render("/docs", http.StatusOK, docsPage, "/docs", "Satelle: docs", map[string]any{"DocsURL": DocsURL, "Docs": repoDocs}),
 		render("", http.StatusNotFound, notFoundPage, "", "Satelle: not found", map[string]any{}),
-	}
-	for _, t := range helpTopics {
-		steps = append(steps, render("/docs/"+t.Name, http.StatusOK, topicPage, "/docs", "satelle help "+t.Name, map[string]any{
-			"Topic": t, "Topics": helpTopics, "DocsURL": DocsURL, "Docs": repoDocs,
-		}))
-	}
-	if err := errors.Join(steps...); err != nil {
+	); err != nil {
 		return nil, err
 	}
 
@@ -209,7 +171,7 @@ func layout(server, version, active, title string) assets.Layout {
 
 // repoDocs are the repository documents the docs pages link.
 var repoDocs = []struct{ File, About string }{
-	{"RUN.md", "running a factory: the complete example, pooled work and the adapter boundary"},
-	{"HOSTING.md", "hosting a hub or the server: the image contract and the operator runbook"},
+	{"RUN.md", "running a factory, installing a release and publishing one"},
+	{"HOSTING.md", "hosting the server, the hub and the site"},
 	{"SPEC.md", "the specification: the behaviours Satelle must show"},
 }

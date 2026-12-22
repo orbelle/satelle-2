@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/orbelle/satelle/v2/server"
+	"github.com/orbelle/satelle/v2/cloud"
 )
 
 const (
@@ -117,7 +117,7 @@ func validate(ctx context.Context, t target, client *http.Client, out io.Writer)
 }
 
 func observe(ctx context.Context, client *http.Client, t target, machine string) string {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.URL+server.HealthzPath, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.URL+cloud.HealthPath, nil)
 	if err != nil {
 		return err.Error()
 	}
@@ -127,7 +127,7 @@ func observe(ctx context.Context, client *http.Client, t target, machine string)
 		return fmt.Sprintf("no answer (%v)", err)
 	}
 	defer resp.Body.Close()
-	var h server.Healthz
+	var h cloud.Health
 	decoded := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&h) == nil
 	switch {
 	case !decoded && resp.StatusCode == http.StatusOK:
@@ -137,22 +137,11 @@ func observe(ctx context.Context, client *http.Client, t target, machine string)
 	case h.Machine != "" && h.Machine != machine:
 		return fmt.Sprintf("the answer came from machine %s", h.Machine)
 	case resp.StatusCode != http.StatusOK:
-		return fmt.Sprintf("/healthz answered %d, failing %s", resp.StatusCode, failing(h))
+		return fmt.Sprintf("/healthz answered %d, and its database answers: %t", resp.StatusCode, h.Database)
 	case !sameCommit(h.Commit, t.Commit):
 		return fmt.Sprintf("/healthz names commit %q, not %s", h.Commit, t.Commit)
 	}
 	return ""
-}
-
-func failing(h server.Healthz) string {
-	if len(h.Failing) == 0 {
-		return "no dependency named"
-	}
-	var named []string
-	for _, name := range h.Failing {
-		named = append(named, fmt.Sprintf("%s (%s)", name, h.Checks[name].Status))
-	}
-	return strings.Join(named, ", ")
 }
 
 func sameCommit(served, deployed string) bool {

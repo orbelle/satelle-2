@@ -1,15 +1,6 @@
 package site
 
-import (
-	"html/template"
-
-	"github.com/orbelle/satelle/v2/web/assets"
-)
-
-// derive parses text as a new page beside base's templates (its defines).
-func derive(base *template.Template, name, text string) *template.Template {
-	return template.Must(template.Must(base.Clone()).New(name).Parse(text))
-}
+import "github.com/orbelle/satelle/v2/web/assets"
 
 // The pages. Each is complete HTML with JavaScript off: site.js only applies
 // the saved theme and shows the copy buttons and the theme toggle.
@@ -46,7 +37,7 @@ var landingPage = assets.Page("landing", `{{template "head" .Layout}}
 <p>Install the <code>satelle</code> CLI with Go 1.25 or later, then start from the root of a repository:</p>
 <div class="command"><pre><code id="install">{{.Install}}</code></pre><button class="copy" type="button" data-copy="install" hidden>Copy</button></div>
 <div class="command"><pre><code id="start">satelle init
-satelle help start</code></pre><button class="copy" type="button" data-copy="start" hidden>Copy</button></div>
+satelle help</code></pre><button class="copy" type="button" data-copy="start" hidden>Copy</button></div>
 
 <h2 id="connect">Connect an AI client</h2>
 <p>Add this URL to your AI client as an MCP server. The client signs you in at the server, and works only in the factories you belong to.</p>
@@ -94,7 +85,7 @@ var productPage = assets.Page("product", `{{template "head" .Layout}}
 <p>An agent that needs a decision only a person can make (spend, security, an outward-facing or irreversible act, a change to agreed acceptance) pulls the <strong>Andon cord</strong>: it raises a request, and only that item waits. A screener of another model family first checks whether the request is already settled, a duplicate or a waiver in disguise, so only real decisions reach a person.</p>
 
 <h2>Where you watch it</h2>
-<p><code>satelle tui</code> is the local view of activity: this host's members, stories in flight, agents' progress and what waits on you. The web holds what a terminal does not: long story lists, each item's detail and its ledger history, behind sign-in at the server.</p>
+<p><code>satelle status</code> shows what runs, what waits and what needs a person. The web holds what a terminal does not: long story lists, each item's detail and its ledger history, behind sign-in at the server.</p>
 
 <h2>What changed from 1.x</h2>
 <ul>
@@ -119,30 +110,10 @@ var docsPage = assets.Page("docs", `{{template "head" .Layout}}
 {{template "header" .Layout}}
 <main>
 <h1>Docs</h1>
-<p class="lede">The topics <code>satelle help</code> prints, the same text, for an agent or a person turning a blank install into a governed repository. Start with <a href="/docs/start">start</a>.</p>
-<ul class="topics">
-{{range .Topics}}<li><a class="name" href="/docs/{{.Name}}">{{.Name}}</a> {{.Summary}}</li>
-{{end}}</ul>
-{{template "repo-docs" .}}
-</main>
-{{template "footer" .Layout}}
-</body>
-</html>
-{{define "repo-docs"}}<h2>In the repository</h2>
+<p class="lede">The documents in the repository. <code>satelle help</code> lists every command.</p>
 <ul>
 {{range .Docs}}<li><a href="{{$.DocsURL}}{{.File}}">{{.File}}</a>: {{.About}}</li>
-{{end}}</ul>{{end}}
-`)
-
-var topicPage = derive(docsPage, "topic", `{{template "head" .Layout}}
-<body>
-{{template "header" .Layout}}
-<main>
-<p class="meta"><a href="/docs">docs</a> / {{.Topic.Name}}</p>
-<h1>satelle help {{.Topic.Name}}</h1>
-<pre class="help">{{.Topic.Body}}</pre>
-<p class="meta">Other topics: {{range $i, $t := .Topics}}{{if $i}} · {{end}}<a href="/docs/{{$t.Name}}">{{$t.Name}}</a>{{end}}</p>
-{{template "repo-docs" .}}
+{{end}}</ul>
 </main>
 {{template "footer" .Layout}}
 </body>

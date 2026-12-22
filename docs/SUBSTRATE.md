@@ -35,13 +35,15 @@ chooses.
 | `agents.NAME.model` | The model it is started with. |
 | `agents.NAME.family` | The family of that model, which `other_family` compares. |
 | `agents.NAME.limit` | How long one session may take. |
+| `agents.NAME.fallback` | The agent that stands in while the account of this one is at a usage or token limit. It has no fallback itself. A gate with `other_family` does not use one of a family that did the work. |
+| `agents.NAME.again` | How long after a limit for which the program names no time the agent is asked again. Without it, as long as `limit`. |
 | `agents.NAME.at_once` | How many of its sessions run at once. Without it there is no limit but the machine's. |
 | `agents.NAME.sign_in` | The variables the program signs in with, which are kept in its environment. |
 
 ## The workflow files
 
-A file with `name` describes one workflow. Gates, queues and groups can be in any file; `workflows` and `depends` are
-each written once.
+A file with `name` describes one workflow. Gates, queues and groups can be in any file; `workflows`, `depends`
+and `waiting` are each written once.
 
 | Key | What it says |
 |---|---|
@@ -68,7 +70,7 @@ each written once.
 | `steps.NAME.stuck` | The step to go to when the work or a gate could not be done. |
 | `steps.NAME.hold.rounds` | The failure at which the item goes to `hold.to` and not to `fail`. |
 | `steps.NAME.hold.to` | That step. |
-| `steps.NAME.limit` | How long the step may take, or how long the item may wait in the queue. |
+| `steps.NAME.limit` | How long the step may take, or how long the item may wait in the queue. The time it waits for an agent at its limit does not count. |
 | `steps.NAME.when.category` | The step is skipped unless the item has this category. All that `when` names must fit. |
 | `steps.NAME.when.tag` | The same for a tag. |
 | `steps.NAME.when.repository` | The same for the repository of the item. A task has the repository of what it carries. |
@@ -121,6 +123,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 |---|---|
 | `queues.NAME.workflow` | The workflow of the task that takes the waiting items on together. |
 | `queues.NAME.start` | Who starts it: `auto`, `orchestrator` or `person`. |
+| `queues.NAME.by` | With `start = "auto"`, the people and roles that may start it with `satelle start` before `min` or `wait` is reached. Without it anybody may. |
 | `queues.NAME.min` | How many items must wait. |
 | `queues.NAME.max` | The most that one task carries. |
 | `queues.NAME.at_once` | How many of its tasks may be open. |
@@ -141,6 +144,27 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `groups.steps` | Its steps. |
 | `groups.busy` | The number of items from which it is shown as busy. |
 | `groups.over` | The number of items from which it is shown as over. |
+
+### How many stories may wait
+
+The table `waiting` limits the stories at the first step of their workflows. Without it there is no limit.
+
+| Key | What it says |
+|---|---|
+| `waiting.min` | The lowest limit, at least 1. |
+| `waiting.max` | The highest limit. |
+| `waiting.last` | How long the waiting stories may last at the present rate. |
+| `waiting.window` | The length of time, up to now, in which finished stories are counted. |
+| `waiting.categories` | Stories of these categories are let in above the limit, on the record. |
+| `waiting.tags` | The same for stories with one of these tags. |
+
+A story waits while it is at the first step of its workflow. It has finished when the `pass` of a step brought it to an
+end; one that a route or a failure brought there does not count. Tasks count as neither. The limit is the number that
+finished in `window`, times `last` divided by `window`, rounded down and held between `min` and `max`. When that many
+wait, `satelle story new` is refused and says when to try again. Nothing else is refused by the limit: a story that is
+there can be stopped, resumed, revised and sent back.
+
+### Another repository for a story
 
 `satelle story revise` can give a story another repository while the story is still at its first step. The story then
 starts afresh there, in the workflow that fits by the applied rules. Its branch in the earlier repository is kept.

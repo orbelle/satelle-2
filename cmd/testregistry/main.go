@@ -15,14 +15,12 @@ func run(args []string, out io.Writer) error {
 	fl := flag.NewFlagSet("testregistry", flag.ContinueOnError)
 	fl.SetOutput(out)
 	root := fl.String("root", ".", "the module root holding "+registryFile)
-	listStale := fl.Bool("stale", false, "list the rows whose test no longer exists and the requirement rows whose SPEC statement or story criterion does not exist, and write nothing")
-	storyDir := fl.String("stories", "", "a directory of story files (satelle story export) to find story criteria in")
-	criteriaHeading := fl.String("criteria", "Acceptance criteria", "the heading of the story section whose list items are the criteria AC1, AC2, ... (the story kind's criteria)")
+	listStale := fl.Bool("stale", false, "list the rows whose test no longer exists and the requirement rows whose SPEC statement does not exist, and write nothing")
 	if err := fl.Parse(args); err != nil {
 		return err
 	}
 	if fl.NArg() != 0 {
-		return fmt.Errorf("usage: testregistry [-root DIR] [-stale [-stories DIR [-criteria HEADING]]]")
+		return fmt.Errorf("usage: testregistry [-root DIR] [-stale]")
 	}
 	previous, exists, err := readRegistry(*root)
 	if err != nil {
@@ -36,17 +34,11 @@ func run(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		var st stories
-		if *storyDir != "" {
-			if st, err = readStories(*storyDir, *criteriaHeading); err != nil {
-				return err
-			}
-		}
 		lines, err := missingTests(*root, previous)
 		if err != nil {
 			return err
 		}
-		lines = append(lines, stale(previous, s, st)...)
+		lines = append(lines, stale(previous, s)...)
 		for _, l := range lines {
 			fmt.Fprintln(out, l)
 		}

@@ -29,6 +29,10 @@ const (
 	moveEnv     = "SATELLE_MOVE_"
 )
 
+type Waits string
+
+func (w Waits) Error() string { return string(w) }
+
 type Commands struct {
 	Scripts func(source string) string
 	Work    func(item string) string
@@ -107,6 +111,13 @@ func (c Commands) Run(ctx context.Context, a Action) Report {
 	return r
 }
 
+func (l *Loop) now(ctx context.Context, item string, r Report) (Revision, error) {
+	if r.Now != nil {
+		return *r.Now, nil
+	}
+	return l.Revisions.Revision(ctx, item)
+}
+
 func tail(lines []string) string {
 	text := strings.Join(lines[max(0, len(lines)-reasonLines):], "\n")
 	for len(text) > reasonBytes {
@@ -136,7 +147,8 @@ type Loop struct {
 	NewID     func() (string, error)
 	Every     time.Duration
 	May       func() bool
-	Take      func(Action) bool
+	Take      func(Action) string
+	Goes      func(Action) bool
 	Tell      func(string)
 	Author    func(Action) (Author, error)
 	looked    map[string]time.Time
@@ -176,7 +188,7 @@ func (l *Loop) Settle(ctx context.Context) error {
 		if !l.may() {
 			return ctx.Err()
 		}
-		if err := l.told(l.Book.Lapse(id, l.Worker, "the worker stopped before it was finished", l.By)); err != nil {
+		if err := l.told(l.Book.LapseBut(id, l.Worker, "the worker stopped before it was finished", l.By, l.Goes)); err != nil {
 			return err
 		}
 	}
@@ -191,6 +203,13 @@ func (l *Loop) Settle(ctx context.Context) error {
 			<-s.done
 		}
 	}()
+	if l.Goes != nil {
+		for _, a := range l.Book.Begun(l.Goes) {
+			if a.Worker != "" {
+				s.start(ctx, a)
+			}
+		}
+	}
 	again := time.NewTicker(l.Every)
 	defer again.Stop()
 	for {
@@ -286,9 +305,10 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	changed := false
+	blocked := map[string]bool{}
 	for _, a := range due {
 		switch {
-		case a.Kind == KindWait || a.Kind == KindOffer:
+		case a.Kind == KindWait || a.Kind == KindOffer || a.Kind == KindEarly:
 			continue
 		case !s.may():
 			continue
@@ -298,23 +318,43 @@ func (s *session) round(ctx context.Context) (bool, error) {
 				s.start(ctx, a)
 			}
 			continue
-		case a.begins() && a.Kind != KindPerson && s.Take != nil && !s.Take(a):
-			continue
 		case a.Kind == KindTask:
 			if a.Item, err = s.NewID(); err != nil {
 				return changed, err
 			}
 		}
-		var author Author
-		if a.Kind == KindAgent && s.Author != nil {
-			if author, err = s.Author(a); err != nil {
+		author := Author{Agent: a.Agent}
+		if (a.Kind == KindAgent || a.Kind == KindCold) && s.Author != nil {
+			who, err := s.Author(a)
+			var waits Waits
+			switch {
+			case err == nil:
+				author = who
+			case errors.As(err, &waits):
+				blocked[a.Item] = true
+				if s.waiting(a) {
+					continue
+				}
+				if err := s.told(s.Book.await(a, waits.Error(), s.By)); err != nil {
+					return changed, err
+				}
+				continue
+			case a.Kind == KindAgent:
 				if err := s.told(refuse("the work of %s at %s is not started: %v", a.Item, a.Step, err)); err != nil {
 					return changed, err
 				}
 				continue
 			}
 		}
-		if err := s.Book.begin(a, s.By, s.Worker, author); err != nil {
+		taken := a
+		taken.Agent = cmp.Or(author.Agent, a.Agent)
+		worker := s.Worker
+		if a.begins() && a.Kind != KindPerson && s.Take != nil {
+			if worker = s.Take(taken); worker == "" {
+				continue
+			}
+		}
+		if err := s.Book.begin(a, s.By, worker, author); err != nil {
 			if err := s.told(err); err != nil {
 				return changed, err
 			}
@@ -323,9 +363,23 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		changed = true
 		a.Session = author.Session
 		a.Family = author.Family
+		a.Agent = taken.Agent
 		if a.begins() && a.Kind != KindPerson {
+			a.Worker = worker
+			for _, begun := range s.Book.Begun(func(b Action) bool { return b.id() == a.id() }) {
+				a.seq = begun.seq
+			}
 			s.start(ctx, a)
 		}
+	}
+	for _, id := range s.live(func(it *Item) bool { return len(it.Waiting) != 0 && !blocked[it.ID] }) {
+		if !s.may() {
+			break
+		}
+		if err := s.told(s.Book.resume(id, s.By)); err != nil {
+			return changed, err
+		}
+		changed = true
 	}
 	for _, r := range s.running {
 		if !s.current(r.action) {
@@ -342,6 +396,10 @@ func (s *session) early(a Action) bool {
 
 func (a Action) id() string {
 	return fmt.Sprintf("%s %s %d %s", a.Item, key(a.Gate, a.Part), a.Attempt, a.Kind)
+}
+
+func (s *session) waiting(a Action) bool {
+	return len(s.live(func(it *Item) bool { return it.ID == a.Item && it.Waiting[key(a.Gate, a.Part)] })) == 1
 }
 
 func (s *session) current(a Action) bool {
@@ -367,11 +425,14 @@ func (s *session) finish(ctx context.Context, d job) error {
 	a := d.action
 	d.cancel()
 	delete(s.running, a.id())
-	if a.Kind == KindCheck && a.Every != 0 {
+	if a.Kind == KindCheck && a.Every != 0 && d.report.Lost == "" {
 		s.looked[a.id()] = s.Book.now()
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if d.report.Limit != nil {
+		return s.limited(ctx, a, d.report)
 	}
 	if !s.current(a) {
 		return s.told(refuse("the result of attempt %d for %s came too late to count", a.Attempt, a.Item))
@@ -379,8 +440,11 @@ func (s *session) finish(ctx context.Context, d job) error {
 	if a.Kind == KindCheck && d.report.Verdict == Cannot && !d.report.Barred {
 		return nil
 	}
+	if d.report.Lost != "" {
+		return s.told(s.Book.lose(a, d.report.Lost, s.By))
+	}
 	unmoved := s.mark(a.Item)
-	now, err := s.Revisions.Revision(ctx, a.Item)
+	now, err := s.now(ctx, a.Item, d.report)
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -402,4 +466,19 @@ func (s *session) finish(ctx context.Context, d job) error {
 		err = s.Book.Finish(a.Answer(Cannot, refused.Error()), s.By)
 	}
 	return s.told(err)
+}
+
+func (s *session) limited(ctx context.Context, a Action, report Report) error {
+	report.Limit.Agent = a.Agent
+	r := a.result(report)
+	if a.Gate == "" && s.current(a) {
+		now, err := s.now(ctx, a.Item, report)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == nil {
+			r.After = &now
+		}
+	}
+	return s.told(s.Book.limited(r, s.By))
 }

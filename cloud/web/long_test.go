@@ -1,0 +1,357 @@
+package web_test
+
+import (
+	"fmt"
+	"html"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/web/assets"
+)
+
+const (
+	manyEvents  = 50_000
+	manyStories = 1_000
+)
+
+var machine = engine.Actor{Name: "satelle", Kind: ledger.KindSatelle}
+
+func (f *factory) must(err error) {
+	f.t.Helper()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *factory) next() engine.Action {
+	f.t.Helper()
+	due, err := f.book.Due()
+	f.must(err)
+	i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item != "" && a.Kind != engine.KindWait })
+	if i < 0 {
+		f.t.Fatalf("nothing is due: %+v", due)
+	}
+	f.must(f.book.Do(due[i], machine, "nuc"))
+	return due[i]
+}
+
+func (f *factory) answer(v engine.Verdict, reason string, by engine.Actor) {
+	f.t.Helper()
+	r := f.next().Answer(v, reason)
+	r.Session, r.Family = "ses-"+r.Gate, "bards"
+	f.must(f.book.Finish(r, by))
+}
+
+func lived(t *testing.T, events, reason, end int) []ledger.Event {
+	t.Helper()
+	f := &factory{t: t}
+	set, err := engine.Load("../pages/testdata/factory")
+	f.must(err)
+	f.book, err = engine.Open(&f.kept, "nuc", time.Now)
+	f.must(err)
+	_, err = f.book.Apply(set, patron)
+	f.must(err)
+	f.must(f.book.Create("sto_1", engine.Created{Title: "The title of a story, which is as long as titles are", Text: strings.Repeat("The text of a story. ", 70), Revision: engine.Revision{ID: "rev"}}, patron))
+	said := strings.Repeat("What a gate said, <b>&</b>. ", reason/28)
+	f.answer(engine.Passed, said, machine)
+	f.next()
+	for len(f.kept) < events-9 {
+		f.answer(engine.Passed, "", machine)
+		f.answer(engine.Failed, said, machine)
+		f.next()
+		f.must(f.book.Move("sto_1", "inking", "", said, patron))
+	}
+	switch end {
+	case 0:
+		f.answer(engine.Passed, "", machine)
+		f.answer(engine.Failed, said, machine)
+		f.next()
+	case 1, 2:
+		f.answer(engine.Passed, "", machine)
+		f.answer(engine.Passed, said, machine)
+		if a := f.next(); end == 1 {
+			f.must(f.book.Finish(a.Answer(engine.Passed, said), patron))
+			f.next()
+		}
+	}
+	for i := 0; len(f.kept) <= events; i++ {
+		f.must(f.book.Describe("sto_1", "verse", []string{fmt.Sprintf("mood:%d", i)}, patron))
+	}
+	return f.kept
+}
+
+func many(t *testing.T) (events []ledger.Event) {
+	t.Helper()
+	const each = (manyEvents - 1) / manyStories
+	var lives [][]ledger.Event
+	for end := range 4 {
+		lives = append(lives, lived(t, each, 900, end))
+	}
+	long := lived(t, manyEvents-1-each*(manyStories-1), 3800, 0)
+	events = ledger.Append(nil, lives[0][0])
+	for i := range manyStories {
+		life := lives[i%4]
+		if i == 0 {
+			life = long
+		}
+		for _, e := range life[1:] {
+			e.Subject = fmt.Sprintf("sto_%08x", i)
+			e.Evidence = strings.ReplaceAll(e.Evidence, `"mood:`, fmt.Sprintf(`"depends-on:sto_%08x","mood:`, i))
+			events = ledger.Append(events, e)
+		}
+	}
+	return events
+}
+
+type large struct {
+	*cloudtest.Stage
+	t       *testing.T
+	browser *browsertest.Browser
+	server  string
+	id      int64
+	events  []ledger.Event
+}
+
+func newLarge(t *testing.T) *large {
+	t.Helper()
+	l := &large{Stage: cloudtest.New(t), t: t, events: many(t)}
+	l.server = l.StartServer(cloudtest.Ann, "https://hub.example").URL
+	l.browser = l.SignIn(l.server, cloudtest.Ann)
+	cloudtest.Exec(t, l.Server, "INSERT INTO cloud.factories (account, name) SELECT id, 'north' FROM cloud.accounts")
+	l.id = 1
+	cloudtest.Hold(t, l.Server, l.id, l.events)
+	return l
+}
+
+func (l *large) restart() {
+	l.t.Helper()
+	was := l.browser.Cookie(l.server, "satelle-session")
+	l.server = l.StartServer(cloudtest.Ann, "https://hub.example").URL
+	l.browser.SetCookie(l.server, was)
+}
+
+func (l *large) metrics() string {
+	rec := httptest.NewRecorder()
+	l.Report.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	return rec.Body.String()
+}
+
+func (l *large) metric(name, route string) float64 {
+	l.t.Helper()
+	m := regexp.MustCompile(regexp.QuoteMeta(fmt.Sprintf("%s{service=%q,route=%q} ", name, "satelle-server", route)) + `(\S+)`).FindStringSubmatch(l.metrics())
+	if m == nil {
+		return 0
+	}
+	n, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return n
+}
+
+type cost struct {
+	rows, statements int
+	body, tag        string
+	status           int
+}
+
+func (l *large) fetch(path, tag string) cost {
+	l.t.Helper()
+	r, err := http.NewRequestWithContext(l.t.Context(), http.MethodGet, l.server+path, nil)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	r.AddCookie(l.browser.Cookie(l.server, "satelle-session"))
+	if tag != "" {
+		r.Header.Set("If-None-Match", tag)
+	}
+	answer, err := http.DefaultTransport.RoundTrip(r)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	defer answer.Body.Close()
+	body, err := io.ReadAll(answer.Body)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return cost{status: answer.StatusCode, body: string(body), tag: answer.Header.Get("ETag")}
+}
+
+func (l *large) ask(path, route, tag string) cost {
+	l.t.Helper()
+	rows, statements := l.metric("satelle_database_rows_total", route), l.metric("satelle_database_statements_total", route)
+	c := l.fetch(path, tag)
+	for end := time.Now().Add(5 * time.Second); l.metric("satelle_database_statements_total", route) == statements && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+	c.rows = int(l.metric("satelle_database_rows_total", route) - rows)
+	c.statements = int(l.metric("satelle_database_statements_total", route) - statements)
+	return c
+}
+
+var routes = map[string]string{
+	"/f/":                           "GET /f/{$}",
+	"/f/north/":                     "GET /f/{factory}/{$}",
+	"/f/north/needs":                "GET /f/{factory}/needs",
+	"/f/north/stories":              "GET /f/{factory}/stories",
+	"/f/north/stories/sto_00000000": "GET /f/{factory}/stories/{item}",
+}
+
+func TestThePagesOfALargeFactory(t *testing.T) {
+	l := newLarge(t)
+	const home = "/f/north/"
+
+	first := l.ask(home, routes[home], "")
+	if first.status != http.StatusOK {
+		t.Errorf("AC2: after a start the first page answers %d", first.status)
+	}
+	if first.rows < manyEvents || first.rows > manyEvents+10 || first.statements > 6 {
+		t.Errorf("AC2: the first page read %d rows in %d statements", first.rows, first.statements)
+	}
+
+	for _, path := range slices.Sorted(maps.Keys(routes)) {
+		got := l.ask(path, routes[path], "")
+		if got.status != http.StatusOK {
+			t.Errorf("AC2: %s answers %d", path, got.status)
+		}
+		if got.rows > 5 || got.statements > 6 {
+			t.Errorf("AC2: with nothing new, %s read %d rows in %d statements", path, got.rows, got.statements)
+		}
+		if again := l.ask(path, routes[path], got.tag); got.tag == "" || again.status != http.StatusNotModified || again.body != "" {
+			t.Errorf("AC5: with nothing new, %s answers %d with %d bytes", path, again.status, len(again.body))
+		}
+	}
+
+	quiet := l.ask(home, routes[home], "")
+	for _, n := range []int{1, 1200} {
+		var more []ledger.Event
+		for range n {
+			e := l.events[len(l.events)-1]
+			l.events = ledger.Append(l.events, e)
+			more = append(more, l.events[len(l.events)-1])
+		}
+		cloudtest.Hold(t, l.Server, l.id, more)
+		if got := l.ask(home, routes[home], ""); got.rows != quiet.rows+n || got.statements != quiet.statements {
+			t.Errorf("AC2: after %d new events the page read %d rows in %d statements, and with none %d in %d", n, got.rows, got.statements, quiet.rows, quiet.statements)
+		}
+	}
+
+	l.sizes()
+
+	if text := l.metrics(); strings.Contains(text, "north") || strings.Contains(text, "sto_") {
+		t.Errorf("AC7: the metrics name a factory or a story:\n%s", text)
+	}
+	for path, route := range routes {
+		if l.metric("satelle_request_seconds_sum", route) <= 0 || l.metric("satelle_request_seconds_count", route) < 2 || l.metric("satelle_database_rows_total", route) <= 0 {
+			t.Errorf("AC7: the metrics do not give the time and the rows of %s", path)
+		}
+	}
+	if route := "GET /f/"; l.metric("satelle_request_seconds_count", route) != 0 {
+		t.Errorf("AC7: pages are counted together as %s", route)
+	}
+
+	l.restart()
+	var wait sync.WaitGroup
+	for range 2 {
+		wait.Go(func() {
+			page := browsertest.New(t, nil)
+			page.SetCookie(l.server, l.browser.Cookie(l.server, "satelle-session"))
+			if got := page.Open(l.server + home); got.Status != http.StatusOK {
+				t.Errorf("AC3: one of two requests at once answers %d", got.Status)
+			}
+		})
+	}
+	wait.Wait()
+	if rows := int(l.metric("satelle_database_rows_total", routes[home])); rows < len(l.events) || rows > len(l.events)+20 {
+		t.Errorf("AC3: two requests at once read %d rows of a ledger of %d", rows, len(l.events))
+	}
+}
+
+func TestTheServerKeepsNoMoreThanItsSettingAC6(t *testing.T) {
+	t.Parallel()
+	s := cloudtest.New(t)
+	hub := s.StartHub().URL
+	for kept, again := range map[int64]bool{1: true, 1 << 20: false} {
+		s.Kept = kept
+		server := s.StartServer(cloudtest.Ann, hub).URL
+		l := &large{Stage: s, t: t, server: server, browser: s.SignIn(server, cloudtest.Ann)}
+		name := fmt.Sprintf("north%d", kept)
+		f := joined(t, signedIn(t, server, hub, l.browser), name)
+		for i := range 40 {
+			f.story(fmt.Sprintf("sto_%d", i), "")
+		}
+		f.send()
+		path, route := "/f/"+name+"/", routes["/f/north/"]
+		l.ask(path, route, "")
+		if got := l.ask(path, route, ""); got.status != http.StatusOK || got.rows > 40 != again {
+			t.Errorf("AC6: with %d bytes to keep, the second page answers %d and read %d rows", kept, got.status, got.rows)
+		}
+	}
+}
+
+func (l *large) sizes() {
+	l.t.Helper()
+	const most = 300 << 10
+	story := regexp.MustCompile(`href="/f/north/stories/([^"?]+)"`)
+	stories := map[string]bool{}
+	visited := map[string]bool{}
+	todo := slices.Sorted(maps.Keys(routes))
+	todo = append(todo, "/f/north/stories?ended=1&q=story&step=limbo", "/f/north/stories/sto_00000000?event=30", "/f/north/stories/sto_00000001")
+	largest, at := 0, ""
+	for ; len(todo) != 0; todo = todo[1:] {
+		path := todo[0]
+		if visited[path] {
+			continue
+		}
+		visited[path] = true
+		page := l.browser.Open(l.server + path)
+		if page.Status != http.StatusOK || len(page.Body) > most {
+			l.t.Errorf("AC4: %s answers %d with %d bytes", path, page.Status, len(page.Body))
+		}
+		if len(page.Body) > largest {
+			largest, at = len(page.Body), path
+		}
+		if scripts := regexp.MustCompile(`<script[^>]*>`).FindAllString(page.Body, -1); !slices.Equal(scripts, []string{`<script src="` + assets.Path("js/site.js") + `">`}) || strings.Contains(page.Body, "http-equiv") || page.Header.Get("Refresh") != "" {
+			l.t.Errorf("AC5: %s may ask again by itself: %v", path, scripts)
+		}
+		held := map[string]bool{}
+		for _, m := range story.FindAllStringSubmatch(page.Body, -1) {
+			held[m[1]] = true
+		}
+		if len(held) > 100 {
+			l.t.Errorf("AC4: %s holds %d stories", path, len(held))
+		}
+		if strings.HasPrefix(path, "/f/north/stories") {
+			maps.Copy(stories, held)
+		}
+		for _, m := range regexp.MustCompile(`<a href="(\?[^"]*)">Older</a>`).FindAllStringSubmatch(page.Body, -1) {
+			next, err := page.URL.Parse(html.UnescapeString(m[1]))
+			if err != nil {
+				l.t.Fatal(err)
+			}
+			next.Fragment = ""
+			todo = append(todo, next.RequestURI())
+		}
+	}
+	l.t.Logf("%d pages were opened, and the largest, %s, holds %d bytes", len(visited), at, largest)
+	if len(stories) != manyStories {
+		l.t.Errorf("AC4: the pages of stories lead to %d stories, and not %d", len(stories), manyStories)
+	}
+	script := browsertest.New(l.t, nil).Open(l.server + assets.Path("js/site.js"))
+	if script.Status != http.StatusOK || regexp.MustCompile(`fetch\(|XMLHttpRequest|EventSource|WebSocket|setInterval|location`).MatchString(script.Body) {
+		l.t.Errorf("AC5: the script of the pages asks the server, or is not there: %d", script.Status)
+	}
+}

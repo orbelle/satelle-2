@@ -56,17 +56,20 @@ type Secret struct {
 func (r Repository) tree() tree { return tree{dir: r.Path, ceiling: filepath.Dir(r.Path)} }
 
 type Agent struct {
-	Program string
-	Model   string
-	Family  string
-	Limit   engine.Duration
-	AtOnce  int      `toml:"at_once"`
-	SignIn  []string `toml:"sign_in"`
+	Program  string
+	Model    string
+	Family   string
+	Fallback string
+	Limit    engine.Duration
+	Again    engine.Duration
+	AtOnce   int      `toml:"at_once"`
+	SignIn   []string `toml:"sign_in"`
 }
 
 type Factory struct {
 	Root    string
 	scratch string
+	exports string
 	Book    *engine.Book
 	store   *Store
 	making  sync.Mutex
@@ -79,6 +82,17 @@ type Factory struct {
 	role    role
 	noted   sync.Map
 	checks  map[string]int
+
+	share    share
+	able     able
+	runners  map[engine.Kind]engine.Runner
+	waits    sync.Map
+	gaveBack sync.Map
+	at       sync.Map
+	pushed   sync.Map
+	got      sync.Map
+	paused   sync.Map
+	swept    time.Time
 }
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")
@@ -113,15 +127,33 @@ func mainCheckout(root string) string {
 	return main
 }
 
+func Look(root, exports string) (*Factory, error) {
+	f := &Factory{Root: root, exports: exports, live: map[string]int{}, checks: map[string]int{}}
+	path := f.runtime("ledger.db")
+	if !exists(path) {
+		return nil, errNothingApplied
+	}
+	store, err := openStore(path, "ro")
+	if err != nil {
+		return nil, err
+	}
+	return f.opened(store)
+}
+
 func Open(root string) (*Factory, error) {
-	f := &Factory{Root: root, live: map[string]int{}, checks: map[string]int{}}
+	f := &Factory{Root: root, live: map[string]int{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, able: able{found: map[string]finding{}}}
 	if err := errors.Join(os.MkdirAll(f.runtime(), 0o700), os.Chmod(f.runtime(), 0o700)); err != nil {
 		return nil, err
 	}
-	var err error
-	if f.store, err = OpenStore(f.runtime("ledger.db")); err != nil {
+	store, err := OpenStore(f.runtime("ledger.db"))
+	if err != nil {
 		return nil, err
 	}
+	return f.opened(store)
+}
+
+func (f *Factory) opened(store *Store) (_ *Factory, err error) {
+	f.store = store
 	host, _ := os.Hostname()
 	if f.Book, err = engine.Open(f.store, host, time.Now); err != nil {
 		f.store.Close()
@@ -155,6 +187,9 @@ func (f *Factory) substrate(ctx context.Context, commit string) (string, error) 
 	to := f.runtime("commits", commit)
 	f.making.Lock()
 	defer f.making.Unlock()
+	if f.exports != "" && !exists(to) {
+		to = filepath.Join(f.exports, commit)
+	}
 	if exists(to) {
 		return to, nil
 	}
@@ -246,6 +281,18 @@ func agentsIn(dir string) (map[string]Agent, error) {
 		}
 		if a.Model == "" || a.Family == "" || a.Limit == 0 {
 			return nil, fmt.Errorf("%s: agents.%s needs a model, the family of that model, and the limit of one session", agentsFile, name)
+		}
+		if a.Fallback == "" {
+			continue
+		}
+		other, ok := file.Agents[a.Fallback]
+		switch {
+		case a.Fallback == name:
+			return nil, fmt.Errorf("%s: agents.%s.fallback names the agent itself", agentsFile, name)
+		case !ok:
+			return nil, fmt.Errorf("%s: agents.%s.fallback names agent %q, which is not there", agentsFile, name, a.Fallback)
+		case other.Fallback != "":
+			return nil, fmt.Errorf("%s: agents.%s.fallback names agent %s, which has a fallback itself", agentsFile, name, a.Fallback)
 		}
 	}
 	return file.Agents, nil

@@ -12,9 +12,6 @@ import (
 	"strings"
 )
 
-// Repository is the public GitHub repository releases are published to.
-const Repository = "orbelle/satelle-2"
-
 // Platform is one GOOS/GOARCH pair a release ships a binary for.
 type Platform struct{ OS, Arch string }
 

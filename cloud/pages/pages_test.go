@@ -37,23 +37,39 @@ type source struct {
 	calls     int
 	read      int
 	after     uint64
+	stopAt    int
+	stop      func()
 }
 
 func (s *source) Factories(context.Context) ([]pages.Factory, error) {
 	return s.factories, nil
 }
 
-func (s *source) Events(_ context.Context, factory string, after uint64) ([]ledger.Event, error) {
+func (s *source) Events(ctx context.Context, factory string, after uint64, each func(ledger.Event) error) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	events, ok := s.events[factory]
-	if !ok {
-		return nil, errors.New("there is no such ledger")
-	}
 	s.calls++
 	s.after = after
-	s.read += len(events) - int(after)
-	return slices.Clone(events[after:]), nil
+	s.mu.Unlock()
+	if !ok {
+		return errors.New("there is no such ledger")
+	}
+	for _, e := range events[after:] {
+		s.mu.Lock()
+		s.read++
+		if s.read == s.stopAt {
+			s.stop()
+		}
+		s.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		e.Evidence = strings.Clone(e.Evidence)
+		if err := each(e); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) { return s.hosts, nil }
@@ -105,7 +121,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t, s, book, pages.New(s, site)}
+	w := &world{t, s, book, pages.New(s, site, pages.Kept)}
 	_, err = book.Apply(set, patron)
 	w.must(err)
 	return w
@@ -560,6 +576,27 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 	}
 }
 
+func TestAC7TheOverviewShowsWhatEachHostDoes(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true}, {ID: 7, Machine: "attic"}, {ID: 9, Machine: "shed"}}
+	w.create("sto_1", engine.Created{Title: "One"})
+	w.must(w.book.Do(w.next("sto_1"), machine, "host 4"))
+	w.create("sto_2", engine.Created{})
+	a := w.next("sto_2")
+	w.must(w.book.Do(a, machine, "host 7"))
+	body := w.get("/f/fac_1/").Body.String()
+	for _, want := range []string{
+		`<td data-label="Does now"><a href="/f/fac_1/stories/sto_1">One</a> <small>` + a.Step + `</small> </td>`,
+		`<td data-label="Does now"><a href="/f/fac_1/stories/sto_2">sto_2</a> <small>` + a.Step + `</small> </td>`,
+		`<td data-label="Does now">nothing</td>`, `<small>on attic (host 7)</small>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("AC7: the page does not show %s:\n%s", want, body)
+		}
+	}
+}
+
 func TestTheOverviewShowsEachHostAC6(t *testing.T) {
 	t.Parallel()
 	seen := time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)
@@ -574,4 +611,22 @@ func TestTheOverviewShowsEachHostAC6(t *testing.T) {
 			t.Errorf("AC6: the page does not show %s:\n%s", want, body)
 		}
 	}
+}
+
+func TestTheOverviewShowsTheLimitOfWaitingStoriesAC6(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.hides("/f/fac_1/", "waiting at the first step")
+	set, err := engine.Load("testdata/factory")
+	w.must(err)
+	day := engine.Duration(24 * time.Hour)
+	set.Waiting = &engine.Waiting{Min: 1, Max: 9, Last: 3 * day, Window: day}
+	_, err = w.book.Apply(set, patron)
+	w.must(err)
+	w.shows("/f/fac_1/", "waiting at the first step: 1, limit: 1, finished in the last 24h0m0s: 0")
+	w.must(w.book.Do(w.offer(), patron, ""))
+	w.work("tsk_1")
+	w.start("tsk_1")
+	w.start("sto_4")
+	w.shows("/f/fac_1/", "waiting at the first step: 1, limit: 3, finished in the last 24h0m0s: 1")
 }

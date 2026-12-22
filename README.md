@@ -30,21 +30,26 @@ satelle status --json
 workflow: a factory writes its own under `.satelle/`, commits it and applies
 it. `story new` raises a story from a TOML file and `serve` does the work.
 The ledger is in `.satelle/runtime/`, which Git ignores. `satelle help`
-lists every command.
+lists every command. `satelle` without a command, in a terminal, shows the
+factory on one screen until `q` ends it, and changes nothing.
 
 A factory needs no server. To see it from anywhere, sign the machine in to one
 with `satelle login URL` and run `satelle join` in the factory: from then on
 `serve` sends each event of the ledger there.
 
 A second machine joins the same factory from its own checkout, with
-`satelle login URL` and `satelle join`. For now it can only stand by: the hub
-names one machine prime, `serve` works there, and on the others it keeps the
-ledger up to date and takes over when the prime stops. Commands that change the
-factory work on the prime. `satelle login --device URL` signs a machine in only
+`satelle login URL` and `satelle join`. The hub names one machine prime. It
+hands the steps and gates out, and `serve` does some of them on each machine: a
+machine gets only what its agents, secrets and repositories allow. When the
+prime stops, another takes over. Commands that change the factory work on the
+prime. `satelle login --device URL` signs a machine in only
 for work: it is prime only when no machine of a person can be. `satelle
 hand-back` gives the role up until `satelle join` is run again. `satelle status`
-shows each machine. Commits are not sent: a story whose commits are only on the
-machine that stopped waits until they are fetched.
+shows what each machine does and why an item waits. Commits go from machine to
+machine through the git remote of the repository (the remote of its branch, else
+`origin`), on branches `satelle/ITEM.COMMIT` that go when the item has ended. A
+repository without a remote, and an item without a repository, are worked on by
+the prime only.
 
 To set up a machine with nobody there, make a key once on a machine that is
 signed in: `satelle key new NAME --to COMMAND`. You confirm it in the browser,
@@ -85,21 +90,18 @@ in the factory's stations; GitHub runs no tests.
 ## Local checks
 
 ```sh
-make test           # unit, integration and acceptance tests
-make release-check  # mandatory; reruns fresh tests and checks the baseline
-make check          # the forge's check in one command: gofmt, go vet, JSON test run, check-goals
-                    # (a package with no tests fails it: check-goals blocks on any skip)
-make test-postgres  # only the Postgres tests (internal/pgtest, server/...)
+make test           # unit and integration tests
+make check          # gofmt, go vet and the whole suite with Postgres
+make test-postgres  # only the Postgres tests of internal/pgtest and cloud/
 go test -count=1 ./...
 ```
 
-Some tests need a real Postgres server: the satelle-server sign-in store runs
-one contract suite against its files and against Postgres. They get one this
-way:
+Some tests need a real Postgres server, as `satelle-server` and `satelle-hub`
+do. They get one this way:
 
 - `SATELLE_TEST_POSTGRES_URL` set (a `postgres://` URL whose user may create
-  schemas, databases and roles): the tests use it, each test in its own schema
-  or its own database, dropped afterwards.
+  schemas, databases and roles): the tests use it, each test in its own
+  database, dropped afterwards.
 - Unset: `make check` and `make test-postgres` start a throwaway
   `postgres:17-alpine` container with docker (rootless or rootful) on a free
   loopback port below the host's ephemeral range, export
@@ -108,15 +110,7 @@ way:
   says what it needs from Docker). A plain `go test` does the same once per
   test package that needs it.
 - Neither docker nor the variable: the Postgres tests fail with a message
-  saying how to provide Postgres. They never skip, since check-goals refuses
-  skips.
-
-The blob store's contract suite runs against a fake S3 client always, and
-against a real S3-compatible store when one is available:
-`SATELLE_TEST_S3_ENDPOINT` (with `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY`), or else a throwaway `chrislusf/seaweedfs` container
-when docker holds that image (`docker pull chrislusf/seaweedfs`); the tests
-never pull it.
+  saying how to provide Postgres. They never skip.
 
 For example, against a server you already run:
 
@@ -126,31 +120,12 @@ SATELLE_TEST_POSTGRES_URL=postgres://postgres:secret@127.0.0.1:5432/postgres?ssl
 
 Run from the repository root. Use `go test -count=1 ./...` for detailed failures.
 
-Tests write lightly, since their ledgers and repositories are thrown away. In
-a test binary, and in a program built with the build
-tag `satelle_testfixture`, writes are throwaway (`hostfs.Throwaway`): ledgers
-open SQLite with `synchronous(OFF)` and `hostfs.Sync` and `hostfs.SyncDir`
-skip fsync. A production build never takes that tag, opens with
-`synchronous(FULL)` and fsyncs as before. A test package that runs Git calls
-`testutil.RunWithoutGitFsync` (or `testutil.DisableGitFsync`) from its
-`TestMain`, which puts `core.fsync=none` in the environment through
-`GIT_CONFIG_COUNT`, never in a Git configuration file.
-A new help topic entry, hub op or
-status frame section is a new file, not a line in a shared list
-([CONTRIBUTING.md](CONTRIBUTING.md)).
+A test package that runs Git calls `testutil.RunWithoutGitFsync` (or
+`testutil.DisableGitFsync`) from its `TestMain`, which puts `core.fsync=none` in
+the environment through `GIT_CONFIG_COUNT`, never in a Git configuration file.
 Put unit tests beside the code and integration tests under `integration/`.
 An integration test starts a command with `commandEnv` (`integration/env_test.go`):
 an environment built from nothing, with `HOME`, the XDG directories, `TMPDIR` and
 `GOTMPDIR` under the test's root, plus the variables the test names. The host's
 environment never reaches it, and a test fails any use of `os.Environ` there;
 Go toolchain commands take `toolchainEnv`, the host's Go variables only.
-Each [original release outcome](docs/GOALS.md) needs a top-level test in
-`acceptance/`. Only G02 has one: the others ran on the first workflow engine,
-which is gone, and `check-goals` reports them missing until the current
-engine has its own. Use real product interfaces with local fixtures
-at external boundaries. No manual pass file, skipped scenarios or stubs.
-
-The release check runs fresh Go tests and checks the results against the
-contract. It detects missing tests, not meaningless assertions. Before release
-an independent evaluator must check the evidence against the original intent,
-including what the tests actually exercise.

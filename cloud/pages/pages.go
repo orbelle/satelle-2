@@ -29,7 +29,7 @@ type Factory struct {
 
 type Source interface {
 	Factories(ctx context.Context) ([]Factory, error)
-	Events(ctx context.Context, factory string, after uint64) ([]ledger.Event, error)
+	Events(ctx context.Context, factory string, after uint64, each func(ledger.Event) error) error
 	Hosts(ctx context.Context, factory string) ([]cloud.Host, error)
 }
 
@@ -47,15 +47,22 @@ var templates = assets.Page("pages", text)
 
 const (
 	Root = "/f/"
-	rows = 100
-	life = 30 * time.Minute
+	Kept = 384 << 20
+
+	rows  = 100
+	some  = 25
+	brief = 300
+	batch = 500
+	life  = 30 * time.Minute
 )
 
 type handler struct {
 	source Source
 	site   Site
+	most   int64
 	mu     sync.Mutex
 	kept   map[Factory]*kept
+	turn   uint64
 }
 
 type page struct {
@@ -70,11 +77,11 @@ type page struct {
 
 type work struct {
 	Page  page
-	Lines []line
 	Empty string
+	listing
 }
 
-func (p page) Work(lines []line, empty string) work { return work{p, lines, empty} }
+func (p page) Work(l listing, empty string) work { return work{p, empty, l} }
 
 func (p page) Title(id string) string {
 	if it := p.state.Items[id]; it != nil && it.Title != "" {
@@ -83,12 +90,25 @@ func (p page) Title(id string) string {
 	return id
 }
 
+func (p page) On(worker string) string {
+	for _, h := range p.Hosts {
+		if h.Worker() == worker {
+			return h.Name()
+		}
+	}
+	return worker
+}
+
+func (p page) Does(h cloud.Host) []line {
+	return slices.DeleteFunc(slices.Clone(p.Status.Runs), func(l line) bool { return l.Worker != h.Worker() })
+}
+
 func (p page) Story(id string) string { return p.Base + "stories/" + url.PathEscape(id) }
 
 type build func(k *kept, r *http.Request) (title string, content any, found bool)
 
-func New(source Source, site Site) http.Handler {
-	h := &handler{source: source, site: site, kept: map[Factory]*kept{}}
+func New(source Source, site Site, most int64) http.Handler {
+	h := &handler{source: source, site: site, most: most, kept: map[Factory]*kept{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc(Root, func(w http.ResponseWriter, r *http.Request) { site.Fault(w, r, ErrNotFound) })
 	mux.HandleFunc("GET "+Root+"{$}", h.factories)
@@ -115,7 +135,45 @@ func (h *handler) keep(f Factory) *kept {
 		h.kept[f] = k
 	}
 	k.idle.Reset(life)
+	h.turn++
+	k.used = h.turn
+	k.users++
 	return k
+}
+
+func (h *handler) release(k *kept) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	k.users--
+	h.trim()
+}
+
+func (h *handler) grow(k *kept) func(int64) {
+	return func(size int64) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		k.size += size
+		h.trim()
+	}
+}
+
+func (h *handler) trim() {
+	for {
+		var oldest Factory
+		var first *kept
+		size := int64(0)
+		for f, k := range h.kept {
+			size += k.size
+			if k.users == 0 && (first == nil || k.used < first.used) {
+				oldest, first = f, k
+			}
+		}
+		if size <= h.most || first == nil {
+			return
+		}
+		first.idle.Stop()
+		delete(h.kept, oldest)
+	}
 }
 
 func (h *handler) drop(f Factory, k *kept) {
@@ -141,11 +199,7 @@ func (h *handler) factories(w http.ResponseWriter, r *http.Request) {
 	}
 	var content []listed
 	for _, f := range list {
-		k := h.keep(f)
-		k.mu.Lock()
-		err := k.refresh(r.Context(), h.source)
-		content = append(content, listed{f, Address(f.ID), len(k.status.Person), err != nil})
-		k.mu.Unlock()
+		content = append(content, h.listed(r, f))
 	}
 	body, err := render("factories", page{Layout: h.layout(r, "Factories"), Content: content})
 	if err != nil {
@@ -153,6 +207,15 @@ func (h *handler) factories(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answer(w, r, body)
+}
+
+func (h *handler) listed(r *http.Request, f Factory) listed {
+	k := h.keep(f)
+	defer h.release(k)
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	err := k.refresh(r.Context(), h.source, h.grow(k))
+	return listed{f, Address(f.ID), len(k.status.Person), err != nil}
 }
 
 func (h *handler) page(template string, build build) http.HandlerFunc {
@@ -167,7 +230,9 @@ func (h *handler) page(template string, build build) http.HandlerFunc {
 			h.site.Fault(w, r, ErrNotFound)
 			return
 		}
-		body, found, err := h.keep(list[i]).page(h, list[i], template, build, r)
+		k := h.keep(list[i])
+		defer h.release(k)
+		body, found, err := k.page(h, list[i], template, build, r)
 		switch {
 		case err != nil:
 			h.site.Fault(w, r, err)
@@ -182,7 +247,7 @@ func (h *handler) page(template string, build build) http.HandlerFunc {
 func (k *kept) page(h *handler, f Factory, template string, build build, r *http.Request) (body []byte, found bool, err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if err := k.refresh(r.Context(), h.source); err != nil {
+	if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
 		return nil, false, err
 	}
 	title, content, found := build(k, r)
@@ -210,7 +275,7 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 	return body, true, nil
 }
 
-func Address(factory string) string { return Root + url.PathEscape(factory) + "/" }
+func Address(factory string) string { return cloud.PageOf(factory) }
 
 func (h *handler) layout(r *http.Request, title string) assets.Layout {
 	l := h.site.Layout(r)

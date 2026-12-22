@@ -90,21 +90,16 @@ func (f *Factory) Start(queue string, by engine.Actor) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	why := "holds nothing that waits"
 	for _, a := range due {
 		if a.Queue != queue || a.Item != "" {
-			continue
-		}
-		if a.Kind != engine.KindOffer {
-			why = "is not waiting to be started: " + a.Reason
 			continue
 		}
 		if a.Item, err = f.NewID("tsk"); err != nil {
 			return "", err
 		}
-		return a.Item, f.Book.Do(a, by, "")
+		return a.Item, f.Book.Start(a, by)
 	}
-	return "", fmt.Errorf("queue %s %s", queue, why)
+	return "", fmt.Errorf("queue %s holds nothing that waits", queue)
 }
 
 func Init(ctx context.Context, root string) ([]string, error) {

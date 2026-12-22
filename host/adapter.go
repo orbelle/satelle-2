@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -15,6 +16,7 @@ type adapter struct {
 	inWords bool
 	out     func([]byte, *answer)
 	err     func(string, *answer)
+	limit   func(said string, now time.Time) (until time.Time, reached bool)
 	markers []string
 	install string
 	signIn  string
@@ -39,6 +41,8 @@ type answer struct {
 	refused string
 	fault   string
 	calls   map[string]string
+	limited bool
+	until   time.Time
 }
 
 var adapters = map[string]adapter{"claude": claude, "grok": grok, "agy": agy}
