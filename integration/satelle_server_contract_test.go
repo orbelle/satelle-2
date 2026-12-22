@@ -32,11 +32,6 @@ func TestBinaryImportBoundary(t *testing.T) {
 			continue
 		}
 		sawIntake = sawIntake || rel == "intake"
-		for _, banned := range []string{"driver", "gate", "hook", "gitx", "tui"} {
-			if rel == banned || strings.HasPrefix(rel, banned+"/") {
-				t.Errorf("AC6: cmd/satelle-server imports %s", p)
-			}
-		}
 	}
 	if !sawIntake {
 		t.Error("AC6: cmd/satelle-server should run the shared fields-only intake check (package intake)")

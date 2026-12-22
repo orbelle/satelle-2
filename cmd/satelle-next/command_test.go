@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/internal/release"
 )
 
 func TestInitWritesTwoFilesAndLeavesNoWorkflow(t *testing.T) {
@@ -222,5 +223,24 @@ func TestTwoProcessesWriteAtOnceAndNoStoryIsLost(t *testing.T) {
 	all.Wait()
 	if n := len(w.items()); n != 12 {
 		t.Fatalf("there are %d stories of 12", n)
+	}
+}
+
+func TestAReleaseSaysItsVersionCommitAndKindAnywhere(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	released := filepath.Join(dir, "released")
+	if out, err := exec.Command("go", "build", "-ldflags", release.LDFlags("2.9.2", "0123abcd"), "-o", released, ".").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for path, want := range map[string]string{released: "satelle 2.9.2 commit 0123abcd release\n", program: "satelle dev dev\n"} {
+		cmd := exec.Command(path, "version")
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil || string(out) != want {
+			t.Errorf("version says %q, %v, not %q", out, err, want)
+		}
+	}
+	if err := exec.Command(released, "version", "more").Run(); err == nil {
+		t.Error("version takes an argument")
 	}
 }

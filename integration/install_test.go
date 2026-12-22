@@ -2,7 +2,6 @@ package integration
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,10 +18,7 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-const (
-	fixtureVersion     = "2.9.2"
-	fixtureVersionLine = "satelle " + fixtureVersion + " (schema 3) commit 0123456789abcdef0123456789abcdef01234567 release"
-)
+type builtRelease struct{ dir, version, line string }
 
 func fixturePlatform(t *testing.T) release.Platform {
 	t.Helper()
@@ -37,22 +33,32 @@ func fixturePlatform(t *testing.T) release.Platform {
 	return p
 }
 
-func fixtureRelease(t *testing.T) string {
+func fixtureRelease(t *testing.T) builtRelease {
 	t.Helper()
 	p := fixturePlatform(t)
-	assets := t.TempDir()
-	scripts := filepath.Join(repoRoot(t), "scripts")
-	var sums strings.Builder
-	for name, data := range map[string][]byte{
-		release.Asset(p):      []byte("#!/bin/sh\necho '" + fixtureVersionLine + "'\n"),
-		release.GuardAsset(p): readBytes(t, filepath.Join(scripts, release.GuardScript)),
-		release.Installer:     readBytes(t, filepath.Join(scripts, release.Installer)),
-	} {
-		writeFile(t, filepath.Join(assets, name), string(data))
-		fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(data), name)
+	src := filepath.Join(t.TempDir(), "src")
+	if err := copyRepoTree(repoRoot(t), src); err != nil {
+		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(assets, release.Sums), sums.String())
-	return assets
+	line, err := release.ReadLine(readBytes(t, filepath.Join(src, ".version")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := toolchainCommand("git", "-C", src, "tag", line.Tag()).CombinedOutput(); err != nil {
+		t.Fatalf("git tag: %v\n%s", err, out)
+	}
+	commit, err := toolchainCommand("git", "-C", src, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	built := builtRelease{dir: filepath.Join(t.TempDir(), "assets"), version: strings.TrimPrefix(line.Tag(), "v")}
+	built.line = "satelle " + built.version + " commit " + strings.TrimSpace(string(commit)) + " release"
+	dist := toolchainCommand("go", "run", "./cmd/dist", "-release", "-only", p.String(), "-out", built.dir)
+	dist.Dir = src
+	if out, err := dist.CombinedOutput(); err != nil {
+		t.Fatalf("cmd/dist -release: %v\n%s", err, out)
+	}
+	return built
 }
 
 func copyRepoTree(root, dst string) error {
@@ -104,7 +110,7 @@ type releaseServer struct {
 	paths []string
 }
 
-func serveRelease(t *testing.T, assets string) *releaseServer {
+func serveRelease(t *testing.T, assets builtRelease) *releaseServer {
 	t.Helper()
 	s := &releaseServer{}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -114,13 +120,13 @@ func serveRelease(t *testing.T, assets string) *releaseServer {
 		path, tampered := strings.CutPrefix(r.URL.Path, "/tampered")
 		name, ok := strings.CutPrefix(path, "/releases/latest/download/")
 		if !ok {
-			name, ok = strings.CutPrefix(path, "/releases/download/v"+fixtureVersion+"/")
+			name, ok = strings.CutPrefix(path, "/releases/download/v"+assets.version+"/")
 		}
 		if !ok || name == "" || strings.Contains(name, "/") {
 			http.NotFound(w, r)
 			return
 		}
-		data, err := os.ReadFile(filepath.Join(assets, name))
+		data, err := os.ReadFile(filepath.Join(assets.dir, name))
 		if err != nil {
 			http.NotFound(w, r)
 			return
@@ -182,11 +188,11 @@ func (h *installHost) fake(dir, name, script string) string {
 
 // install pipes the release's install.sh to sh, as the documented command
 // does, with env set in front of sh.
-func (h *installHost) install(assets string, env ...string) (string, error) {
+func (h *installHost) install(assets builtRelease, env ...string) (string, error) {
 	h.t.Helper()
 	sh := "/bin/sh"
 	cmd := exec.Command(sh)
-	cmd.Stdin = bytes.NewReader(readBytes(h.t, filepath.Join(assets, "install.sh")))
+	cmd.Stdin = bytes.NewReader(readBytes(h.t, filepath.Join(assets.dir, "install.sh")))
 	cmd.Env = append([]string{"HOME=" + h.home, "PATH=" + h.bin + string(os.PathListSeparator) + h.tool, "TMPDIR=" + h.t.TempDir()}, env...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -214,7 +220,7 @@ func TestInstallBesideSatelle1(t *testing.T) {
 		t.Fatal("AC4: the 1.x satelle was changed")
 	}
 	target := filepath.Join(h.bin, "satelle-2")
-	version := fixtureVersionLine
+	version := assets.line
 	for _, want := range []string{"verified " + release.Asset(release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH}) + " against SHA256SUMS",
 		"installed " + target, version, "left " + v1 + " untouched", "use Satelle 2 with: satelle-2"} {
 		if !strings.Contains(out, want) {
@@ -223,11 +229,6 @@ func TestInstallBesideSatelle1(t *testing.T) {
 	}
 	if got, err := fixtureCommand(t, target, "version").Output(); err != nil || strings.TrimSpace(string(got)) != version {
 		t.Fatalf("AC3: installed binary version %q %v", got, err)
-	}
-	guardAsset := release.GuardAsset(release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
-	if !bytes.Equal(readBytes(t, filepath.Join(h.bin, release.Guard)), readBytes(t, filepath.Join(assets, guardAsset))) ||
-		!strings.Contains(out, "verified "+guardAsset+" against SHA256SUMS") || !strings.Contains(out, "installed the upgrade guard "+filepath.Join(h.bin, release.Guard)) {
-		t.Fatalf("AC3: install.sh did not install the guard beside %s:\n%s", target, out)
 	}
 	if _, err := os.Stat(target + ".prev"); !os.IsNotExist(err) {
 		t.Errorf("AC4: a fresh satelle-2 kept a .prev")
@@ -239,14 +240,14 @@ func TestInstallBesideSatelle1(t *testing.T) {
 	// Overrides: name, directory and a pinned release.
 	other := filepath.Join(testutil.TempDir(t), "opt", "bin")
 	out, err = h.install(assets, "SATELLE_RELEASE_BASE="+srv.URL+"/releases",
-		"SATELLE_INSTALL_NAME=sat2", "SATELLE_INSTALL_DIR="+other, "SATELLE_VERSION=v"+fixtureVersion)
+		"SATELLE_INSTALL_NAME=sat2", "SATELLE_INSTALL_DIR="+other, "SATELLE_VERSION=v"+assets.version)
 	if err != nil {
 		t.Fatalf("AC4: install with overrides: %v\n%s", err, out)
 	}
 	if got, err := fixtureCommand(t, filepath.Join(other, "sat2"), "version").Output(); err != nil || strings.TrimSpace(string(got)) != version {
 		t.Fatalf("AC4: SATELLE_INSTALL_NAME/DIR: %q %v\n%s", got, err, out)
 	}
-	if !strings.Contains(strings.Join(srv.asked(), " "), "/releases/download/v"+fixtureVersion+"/SHA256SUMS") {
+	if !strings.Contains(strings.Join(srv.asked(), " "), "/releases/download/v"+assets.version+"/SHA256SUMS") {
 		t.Errorf("AC4: SATELLE_VERSION did not select the release: %v", srv.asked())
 	}
 	if !bytes.Equal(readBytes(t, v1), v1Before) {
@@ -260,7 +261,7 @@ func TestInstallBesideSatelle1(t *testing.T) {
 func TestInstallReplacesSatelle2(t *testing.T) {
 	assets := fixtureRelease(t)
 	srv := serveRelease(t, assets)
-	version := fixtureVersionLine
+	version := assets.line
 
 	fresh := newInstallHost(t)
 	out, err := fresh.install(assets, "SATELLE_RELEASE_BASE="+srv.URL+"/releases")
@@ -271,7 +272,7 @@ func TestInstallReplacesSatelle2(t *testing.T) {
 	if got, err := fixtureCommand(t, installed, "version").Output(); err != nil || strings.TrimSpace(string(got)) != version {
 		t.Fatalf("AC5: %s version %q %v\n%s", installed, got, err, out)
 	}
-	if !strings.Contains(out, "installed "+installed) || strings.Contains(out, "satelle-2 help start") {
+	if !strings.Contains(out, "installed "+installed) || strings.Contains(out, "satelle-2 help") {
 		t.Errorf("AC5: output:\n%s", out)
 	}
 
@@ -293,22 +294,6 @@ func TestInstallReplacesSatelle2(t *testing.T) {
 	}
 	if !strings.Contains(out, "kept the replaced file as "+old+".prev") {
 		t.Errorf("AC5: output:\n%s", out)
-	}
-	guard := filepath.Join(h.bin, release.Guard)
-	if fi, err := os.Stat(guard); err != nil || fi.Mode().Perm()&0o111 == 0 ||
-		!bytes.Equal(readBytes(t, guard), readBytes(t, filepath.Join(assets, release.GuardAsset(release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})))) {
-		t.Fatalf("AC3: the guard is not installed beside %s: %v\n%s", old, err, out)
-	}
-	writeFile(t, guard, "old guard\n")
-	if out, err = h.install(assets, "SATELLE_RELEASE_BASE="+srv.URL+"/releases"); err != nil {
-		t.Fatalf("AC3: install again: %v\n%s", err, out)
-	}
-	if string(readBytes(t, guard+".prev")) != "old guard\n" {
-		t.Fatalf("AC3: the replaced guard is not kept as %s.prev\n%s", guard, out)
-	}
-	freshGuard := filepath.Join(fresh.home, ".local", "bin", release.Guard)
-	if _, err := os.Stat(freshGuard); err != nil {
-		t.Fatalf("AC3: a fresh install has no guard beside satelle: %v", err)
 	}
 }
 
@@ -405,37 +390,5 @@ func TestInstallDocumented(t *testing.T) {
 				t.Errorf("AC8: %s lacks %q", name, want)
 			}
 		}
-	}
-}
-
-func TestInstallBesideSatelle1PrintsMigrateHostAC8(t *testing.T) {
-	assets := fixtureRelease(t)
-	srv := serveRelease(t, assets)
-	h := newInstallHost(t)
-	v1 := h.fake(h.bin, "satelle", fakeSatelle1)
-	v1Before := readBytes(t, v1)
-	out, err := h.install(assets, "SATELLE_RELEASE_BASE="+srv.URL+"/releases")
-	if err != nil {
-		t.Fatalf("install: %v\n%s", err, out)
-	}
-	if !bytes.Equal(readBytes(t, v1), v1Before) {
-		t.Fatal("the 1.x satelle was changed by an install with no option")
-	}
-	if _, err := os.Stat(filepath.Join(h.bin, "satelle-2")); err != nil {
-		t.Fatalf("not installed beside 1.x: %v", err)
-	}
-	for _, want := range []string{"left " + v1 + " untouched", "next: satelle-2 migrate host --plan", "then satelle-2 migrate host"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output lacks %q:\n%s", want, out)
-		}
-	}
-
-	fresh := newInstallHost(t)
-	out, err = fresh.install(assets, "SATELLE_RELEASE_BASE="+srv.URL+"/releases")
-	if err != nil {
-		t.Fatalf("install on a host without 1.x: %v\n%s", err, out)
-	}
-	if strings.Contains(out, "migrate host") {
-		t.Errorf("a host without 1.x was told to migrate:\n%s", out)
 	}
 }

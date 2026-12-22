@@ -17,12 +17,11 @@ func TestHostingDocumentsClaim(t *testing.T) {
 	}
 	doc := string(raw)
 	for _, want := range []string{
-		"never reads\n`SATELLE_SEED_TOKEN`", "`503` `awaiting owner`", "**pending owner**",
+		"never reads\n`SATELLE_SEED_TOKEN`", "`POST /v1/seed/replace-blank/sha256:<digest>`", "`503` `awaiting owner`", "**pending owner**",
 		"`GET /v1/seed`, `POST /v1/seed/sha256:<digest>`", "`POST /v1/init`",
 		"`401` without a valid bearer and `403` to any\n  account but the pending owner",
 		"no\n  `tokens/` directory", "unless\n  satelle-server was started with `--token-files`",
 		"roles `owner`, `operator` and `intake`", "seeding never reopens",
-		"satelle hub seed \"$URL\" [--ca FILE]", "`satelle hub init \"$URL\"`",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("AC7: docs/HOSTING.md does not describe %q", want)

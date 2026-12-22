@@ -1,2 +1,0 @@
-[gates]
-verify = { kind = "check", command = "verify", timeout = "10m", mode = "enforce" }

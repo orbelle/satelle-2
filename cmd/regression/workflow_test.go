@@ -195,7 +195,7 @@ func TestAC4TheReleaseContractFindsEachBreach(t *testing.T) {
 		`flyctl machine update m --image x`,
 		`gh release create "$TAG" --target "$COMMIT"`,
 		`gh release upload v2.2.0 dist/*`,
-		`go build ./cmd/satelle`,
+		`go build ./cmd/satelle-hub`,
 		`go run ./cmd/dist -release -out dist-release`,
 		`sh scripts/release/deploy.sh "$COMMIT"`,
 		"      contents: write",
