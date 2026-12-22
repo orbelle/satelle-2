@@ -18,10 +18,9 @@ import (
 
 type place struct {
 	tree
-	id           string
-	name         string
-	repository   Repository
-	repositories map[string]Repository
+	id         string
+	name       string
+	repository Repository
 }
 
 func (p place) branch() string { return "satelle/" + p.id }
@@ -84,7 +83,6 @@ func (f *Factory) place(ctx context.Context, id string) (place, error) {
 	if err != nil {
 		return p, err
 	}
-	p.repositories = c.Repositories
 	var ok bool
 	if p.repository, ok = c.Repositories[name]; !ok {
 		return p, fmt.Errorf("%s targets repository %s, and %s does not hold it", id, name, configFile)
@@ -103,13 +101,17 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 	defer f.making.Unlock()
 	ready := p.dir + ".ready"
 	if was, err := os.ReadFile(ready); err == nil && exists(p.dir) {
-		switch string(was) {
-		case p.name + "\n":
+		if string(was) == p.name+"\n" {
 			return p, nil
-		case "":
-			return p, writeFile(ready, p.name+"\n")
 		}
-		if err := f.unmake(ctx, p, strings.TrimSpace(string(was))); err != nil {
+		if len(was) == 0 {
+			if right, err := p.settled(ctx); err != nil {
+				return p, err
+			} else if right {
+				return p, writeFile(ready, p.name+"\n")
+			}
+		}
+		if err := f.unmake(ctx, p); err != nil {
 			return p, err
 		}
 	}
@@ -149,10 +151,22 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 	return p, writeFile(ready, p.name+"\n")
 }
 
-func (f *Factory) unmake(ctx context.Context, p place, from string) error {
+func (p place) settled(ctx context.Context) (bool, error) {
+	if !p.hasCommits() {
+		return true, nil
+	}
+	want, err := p.repository.tree().shared(ctx)
+	if err != nil {
+		return false, err
+	}
+	is, _ := p.shared(ctx)
+	return is == want, ctx.Err()
+}
+
+func (f *Factory) unmake(ctx context.Context, p place) error {
 	f.seen.Delete(p.id)
-	if old, ok := p.repositories[from]; ok {
-		if _, err := old.tree().git(ctx, "worktree", "remove", "--force", p.dir); err == nil {
+	if old, err := p.shared(ctx); err == nil {
+		if _, err := (tree{dir: old}).git(ctx, "worktree", "remove", "--force", p.dir); err == nil {
 			return nil
 		}
 	}

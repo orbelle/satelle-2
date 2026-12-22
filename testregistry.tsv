@@ -982,6 +982,7 @@ package	name	class	reference
 ./host	TestAStoppedGitCallEndsWithWhatItStarted	unclassified	
 ./host	TestAStoryHasABranchAndAWorktreeOfItsOwn	unclassified	
 ./host	TestATaskOverTwoRepositoriesCouldNotBeDone	unclassified	
+./host	TestAWorktreeThatIsRightIsNotMadeAgain	unclassified	
 ./host	TestAWorktreeThatStaysIsToldOnce	unclassified	
 ./host	TestAgyIsGivenItsPromptOnOneLineOfItsInput	unclassified	
 ./host	TestAnAgentFindsTheWorkThatAKilledAttemptLeft	unclassified	

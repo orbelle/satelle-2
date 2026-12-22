@@ -37,23 +37,48 @@ func TestAStoryHasABranchAndAWorktreeOfItsOwn(t *testing.T) {
 }
 
 func TestAC1AStoryGivenAnotherRepositoryIsWorkedOnThere(t *testing.T) {
+	for what, c := range map[string]struct {
+		from  string
+		older bool
+	}{
+		"a worktree":                        {"child", false},
+		"a worktree of an older Satelle":    {"child", true},
+		"a folder of files":                 {"", false},
+		"a folder of files of an older one": {"", true},
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := newTrial(t)
+			w.apply()
+			p := w.story("sto_1", c.from)
+			w.revision("sto_1")
+			if c.older {
+				write(t, p.dir+".ready", "")
+			}
+			must(t, w.Book.Reword("sto_1", engine.Created{Title: "a story", Repository: "factory"}, ann))
+			r := w.revision("sto_1")
+			if !exists(filepath.Join(p.dir, folder, configFile)) || exists(filepath.Join(p.dir, "check.sh")) || r.ID != git(t, w.Root, "rev-parse", "HEAD") {
+				t.Fatalf("it is still worked on in the repository it had: %+v", r)
+			}
+			if got := git(t, w.child, "worktree", "list"); strings.Contains(got, "sto_1") {
+				t.Fatalf("the repository it had still holds its worktree: %s", got)
+			}
+		})
+	}
+}
+
+func TestAWorktreeThatIsRightIsNotMadeAgain(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
-	p := w.story("sto_1", "child")
-	write(t, p.dir+".ready", "")
-	w.revision("sto_1")
-	must(t, w.Book.Reword("sto_1", engine.Created{Title: "a story", Repository: "factory"}, ann))
-	r := w.revision("sto_1")
-	if !exists(filepath.Join(p.dir, folder, configFile)) || exists(filepath.Join(p.dir, "check.sh")) || r.ID != git(t, w.Root, "rev-parse", "HEAD") {
-		t.Fatalf("it is still worked on in the repository it had: %+v", r)
-	}
-	if got := git(t, w.child, "worktree", "list"); strings.Contains(got, "sto_1") {
-		t.Fatalf("the repository it had still holds its worktree: %s", got)
-	}
-	write(t, filepath.Join(p.dir, "kept"), "x\n")
-	w.revision("sto_1")
-	if !exists(filepath.Join(p.dir, "kept")) {
-		t.Fatal("a worktree that is right was made again")
+	for id, repository := range map[string]string{"sto_1": "child", "sto_2": ""} {
+		p := w.story(id, repository)
+		write(t, filepath.Join(p.dir, "kept"), "x\n")
+		w.revision(id)
+		write(t, p.dir+".ready", "")
+		w.revision(id)
+		w.revision(id)
+		if !exists(filepath.Join(p.dir, "kept")) {
+			t.Errorf("the folder of %s was made again", id)
+		}
 	}
 }
 
