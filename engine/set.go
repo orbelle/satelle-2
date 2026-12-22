@@ -21,6 +21,7 @@ type Set struct {
 	Rules     Rules
 	Depends   Depends
 	Groups    []Group
+	From      map[string]string `json:"-"`
 }
 
 type Workflow struct {
@@ -38,6 +39,7 @@ type Step struct {
 	Person   string
 	Writes   []string
 	Commands []string
+	Secrets  []string `json:",omitempty"`
 	Needs    []string
 	Gates    [][]string
 	Queue    string
@@ -71,6 +73,7 @@ type Gate struct {
 	Person      string
 	Ask         string
 	Answer      string
+	Secrets     []string `json:",omitempty"`
 	Agents      []string
 	Combine     string
 	OtherFamily bool `toml:"other_family"`

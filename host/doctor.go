@@ -136,7 +136,7 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 		r := c.Repositories[name]
 		if d.repository(ctx, name, r) {
 			for _, agent := range slices.Sorted(maps.Keys(agents)) {
-				d.agent(ctx, f, agent, agents[agent], name, r)
+				d.agent(ctx, f, agent, agents[agent], name, c)
 			}
 		}
 	}
@@ -154,14 +154,14 @@ func (d *doctor) repository(ctx context.Context, name string, r Repository) bool
 	return d.found(what, nil, "")
 }
 
-func (d *doctor) agent(ctx context.Context, f *Factory, name string, a Agent, where string, r Repository) {
+func (d *doctor) agent(ctx context.Context, f *Factory, name string, a Agent, where string, c Config) {
 	use := adapters[a.Program]
 	what := fmt.Sprintf("agent %s in %s", name, where)
 	if _, err := exec.LookPath(a.Program); err != nil {
 		d.found(what, fmt.Errorf("%s is not on PATH", a.Program), use.install)
 		return
 	}
-	s := session{id: newUUID(), dir: r.Path, prompt: "The verdict is passed. The reason is ok."}
+	s := session{id: newUUID(), dir: c.Repositories[where].Path, config: c, prompt: "The verdict is passed. The reason is ok."}
 	report := f.ask(ctx, a, s, nil)
 	var err error
 	if report.Verdict != engine.Passed {

@@ -77,6 +77,9 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	if doers > 1 {
 		c.faults.add("%s: it names more than one of agent, command and person", at)
 	}
+	if s.Command == "" && len(s.Secrets) != 0 {
+		c.faults.add("%s: it lists secrets, and only a command gets them", at)
+	}
 	idle := s.End || s.Park
 	if s.End && s.Park || idle && (doers+count(s.Queue, s.Pass, s.Fail)+len(s.Gates)+len(s.Needs) != 0 || s.Hold != nil) {
 		c.faults.add("%s: it is an end or parked, so the rest of what it asks for would never run", at)
@@ -130,6 +133,9 @@ func (c *checker) gate(name string, g Gate) {
 	at := "gate " + name
 	if count(g.Command, g.Review, g.Person, g.Ask) != 1 || (g.Ask == "") != (g.Answer == "") || (g.Review == "") != (len(g.Agents) == 0) {
 		c.faults.add("%s: it must be one of a command, a cold reader with its agents, a person, or an ask with its answer", at)
+	}
+	if g.Command == "" && g.Ask == "" && len(g.Secrets) != 0 {
+		c.faults.add("%s: it lists secrets, and only a command gets them", at)
 	}
 	if !slices.Contains([]string{"all", "any", "majority"}, g.Combine) && (g.Combine != "" || len(g.Agents) > 1) {
 		c.faults.add("%s: it does not say how its agents combine: all, any or majority", at)

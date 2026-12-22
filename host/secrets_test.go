@@ -2,6 +2,7 @@ package host
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -94,6 +95,123 @@ func TestASecretIsHiddenBeforeTheOutputOfACommandIsCut(t *testing.T) {
 		r := w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Kind: engine.KindCommand, Command: "pr", Source: source, Revision: w.revision("sto_1")})
 		if r.Verdict != engine.Failed || !strings.HasSuffix(r.Reason, x.want) {
 			t.Errorf("%s: %s with the reason %q", name, r.Verdict, r.Reason)
+		}
+	}
+}
+
+func (w *trial) vault(read string) {
+	w.t.Helper()
+	w.edit("satelle.toml", "[repositories.child]", "[secrets.BUILDER]\ncommand = \"vault\"\n[secrets.OPERATOR]\ncommand = \"vault\"\n[repositories.child]\nsecrets = [\"BUILDER\"]")
+	script := filepath.Join(w.Root, folder, "scripts/vault")
+	write(w.t, script, "#!/bin/sh\n"+read+"\n")
+	must(w.t, os.Chmod(script, 0o755))
+	git(w.t, w.Root, "add", "--all")
+	git(w.t, w.Root, "commit", "--quiet", "-m", "Name secrets")
+}
+
+func TestCheckRefusesASecretThatIsNotNamedOrCannotBeUsed(t *testing.T) {
+	for name, x := range map[string]struct{ file, from, to, want string }{
+		"repository": {"satelle.toml", `secrets = ["BUILDER"]`, `secrets = ["NOBODY"]`, `satelle.toml: repositories.child names secret "NOBODY", and satelle.toml does not hold it`},
+		"step": {"workflows/delivery.toml", `command = "pr"`, "command = \"pr\"\nsecrets = [\"NOBODY\"]",
+			`delivery.toml: workflow delivery, step pr names secret "NOBODY", and satelle.toml does not hold it`},
+		"gate":       {"workflows/factory.toml", `command = "vet"`, "command = \"vet\"\nsecrets = [\"NOBODY\"]", `factory.toml: gate vet names secret "NOBODY", and satelle.toml does not hold it`},
+		"script":     {"satelle.toml", `command = "vault"`, `command = "missing"`, `satelle.toml: secrets.BUILDER names script "missing", and scripts/ does not hold it`},
+		"no command": {"satelle.toml", `command = "vault"`, ``, `satelle.toml: secrets.BUILDER has no command that reads it`},
+		"agent step": {"workflows/delivery.toml", `skill = "coder"`, "skill = \"coder\"\nsecrets = [\"BUILDER\"]", `workflow delivery, step code: it lists secrets, and only a command gets them`},
+		"review":     {"workflows/factory.toml", `review = "plan-review"`, "review = \"plan-review\"\nsecrets = [\"BUILDER\"]", `gate plan-review: it lists secrets, and only a command gets them`},
+		"sign-in":    {"agents.toml", `[agents.coder]`, "[agents.coder]\nsign_in = [\"BUILDER\"]", `agents.toml: agents.coder.sign_in names BUILDER, which is a secret of satelle.toml, and no agent gets one`},
+	} {
+		w := newTrial(t)
+		w.vault("echo x")
+		if _, err := Check(w.Root); err != nil {
+			t.Fatal(err)
+		}
+		w.edit(x.file, x.from, x.to)
+		if _, err := Check(w.Root); err == nil || err.Error() != x.want {
+			t.Errorf("%s: %v and not %s", name, err, x.want)
+		}
+	}
+}
+
+func TestASecretIsReadWhenTheCommandRunsAndHiddenFromThenOn(t *testing.T) {
+	w := newTrial(t)
+	at := t.TempDir()
+	w.edit("scripts/vet", "set -eu", "set -eu\nprintf %s \"$BUILDER\" > '"+at+"/given'\nprintf 'sto_2 %s\\n' \"$BUILDER\" > \"$SATELLE_SEND_BACK\"\necho \"it is $BUILDER\"\nexit 1")
+	w.vault("echo \"$SATELLE_SECRET\" >> '" + at + "/names'\ncat '" + at + "/value' | tee /dev/stderr")
+	w.apply()
+	w.story("sto_1", "child")
+	source, err := w.source()
+	must(t, err)
+	a := engine.Action{Item: "sto_1", Command: "vet", Secrets: []string{"BUILDER"}, Source: source}
+	for _, value := range []string{"7q!z", "aa~1\nbb~2\ncc~3", "the-third-value"} {
+		write(t, filepath.Join(at, "value"), value+"\n")
+		r := w.runner(w.command).Run(t.Context(), a)
+		if got := read(t, at, "given"); got != value {
+			t.Errorf("the command was given %q and not %q", got, value)
+		}
+		if r.Verdict != engine.Failed || r.Reason != "it is [hidden]" || len(r.Back) != 1 || r.Back[0].Reason != "[hidden]" {
+			t.Errorf("%+v", r)
+		}
+		if got := Veiled(errors.New("x " + value)).Error(); got != "x [hidden]" {
+			t.Errorf("an error says %q", got)
+		}
+	}
+	if got := read(t, at, "names"); got != strings.Repeat("BUILDER\n", 3) {
+		t.Errorf("these were read: %q", got)
+	}
+	w.ask(t.Context(), Agent{Program: "claude", Limit: engine.Duration(time.Minute)}, session{id: "s", dir: w.child, prompt: "use the-third-value\n"}, nil)
+	if got := read(t, w.sessionDir("s"), "prompt.md"); got != "use [hidden]\n" {
+		t.Errorf("an agent was told %q", got)
+	}
+}
+
+func TestASecretThatCannotBeReadStopsTheCommandAndSaysNothingItPrinted(t *testing.T) {
+	for script, want := range map[string]string{
+		"echo unread-value-1; echo unread-value-2 >&2; exit 3": "secret BUILDER cannot be read: vault ended with exit status 3",
+		"echo unread-value-3 >&2":                              "secret BUILDER cannot be read: vault printed nothing",
+	} {
+		w := newTrial(t)
+		ran := filepath.Join(t.TempDir(), "ran")
+		w.edit("scripts/vet", "set -eu", "touch '"+ran+"'")
+		w.vault(script)
+		w.apply()
+		w.story("sto_1", "child")
+		source, err := w.source()
+		must(t, err)
+		r := w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Command: "vet", Secrets: []string{"BUILDER"}, Source: source})
+		if r.Verdict != engine.Cannot || r.Reason != want || exists(ran) {
+			t.Errorf("%+v, and the command ran: %v", r, exists(ran))
+		}
+	}
+}
+
+func TestOnlyAFactoryThatNamesSecretsTakesThemOutOfTheEnvironment(t *testing.T) {
+	t.Setenv("TRIAL_TOKEN", "s3cret-value-1234")
+	t.Setenv("OPERATOR", "plain-named-value")
+	t.Setenv("TRIAL_COLOUR", "aquamarine")
+	for _, names := range []bool{false, true} {
+		w := newTrial(t)
+		seen := filepath.Join(t.TempDir(), "seen")
+		w.edit("scripts/vet", "set -eu", "set -eu\necho \"${TRIAL_TOKEN-}/${OPERATOR-}/${TRIAL_COLOUR-}\" > '"+seen+"'")
+		want := "s3cret-value-1234/plain-named-value/aquamarine\n"
+		if names {
+			w.vault("echo x")
+			want = "//aquamarine\n"
+		} else {
+			git(t, w.Root, "commit", "--quiet", "-am", "Look")
+		}
+		w.apply()
+		w.story("sto_1", "child")
+		source, err := w.source()
+		must(t, err)
+		if r := w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Command: "vet", Source: source}); r.Verdict != engine.Passed {
+			t.Fatalf("%+v", r)
+		}
+		if got := read(t, filepath.Dir(seen), "seen"); got != want {
+			t.Errorf("with secrets named %v, a command has %q and not %q", names, got, want)
+		}
+		if names && veil("plain-named-value") != hidden {
+			t.Error("the environment's value of a named secret is not hidden")
 		}
 	}
 }

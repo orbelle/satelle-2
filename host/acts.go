@@ -20,12 +20,12 @@ type Story struct {
 }
 
 func (f *Factory) readStory(ctx context.Context, file string) (engine.Created, error) {
-	var s Story
-	if err := decode(file, &s); err != nil {
-		return engine.Created{}, err
-	}
 	c, err := f.Config(ctx)
 	if err != nil {
+		return engine.Created{}, err
+	}
+	var s Story
+	if err := decode(file, &s); err != nil {
 		return engine.Created{}, err
 	}
 	if s.Title == "" {
@@ -37,7 +37,7 @@ func (f *Factory) readStory(ctx context.Context, file string) (engine.Created, e
 	for i, tag := range s.Tags {
 		s.Tags[i] = veil(tag)
 	}
-	return engine.Created{Title: veil(s.Title), Text: veil(s.Text), Category: s.Category, Tags: s.Tags, Repository: s.Repository}, nil
+	return engine.Created{Title: veil(s.Title), Text: veil(s.Text), Category: veil(s.Category), Tags: s.Tags, Repository: s.Repository}, nil
 }
 
 func (f *Factory) NewStory(ctx context.Context, file string, by engine.Actor) (string, error) {

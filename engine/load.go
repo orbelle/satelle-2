@@ -35,17 +35,16 @@ func Load(dir string) (*Set, error) {
 	if err != nil || len(names) == 0 {
 		return nil, fmt.Errorf("%s holds no TOML files", dir)
 	}
-	set := &Set{Workflows: map[string]Workflow{}, Gates: map[string]Gate{}, Queues: map[string]Queue{}}
-	from := map[string]string{}
+	set := &Set{Workflows: map[string]Workflow{}, Gates: map[string]Gate{}, Queues: map[string]Queue{}, From: map[string]string{}}
 	for _, name := range names {
-		if err := set.add(name, from); err != nil {
+		if err := set.add(name); err != nil {
 			return nil, fmt.Errorf("%s: %w", filepath.Base(name), err)
 		}
 	}
 	return set, nil
 }
 
-func (s *Set) add(name string, from map[string]string) error {
+func (s *Set) add(name string) error {
 	data, err := os.ReadFile(name)
 	if err != nil {
 		return err
@@ -61,10 +60,10 @@ func (s *Set) add(name string, from map[string]string) error {
 	}
 	var twice error
 	once := func(what string) {
-		if first, ok := from[what]; ok && twice == nil {
+		if first, ok := s.From[what]; ok && twice == nil {
 			twice = fmt.Errorf("%s is already written in %s", what, first)
 		}
-		from[what] = filepath.Base(name)
+		s.From[what] = filepath.Base(name)
 	}
 	if f.Name != "" {
 		once("workflow " + f.Name)

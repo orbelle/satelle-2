@@ -126,7 +126,8 @@ func Check(root string) ([]string, error) {
 }
 
 func loadIn(dir string) (*engine.Set, []string, error) {
-	if _, err := configIn(dir); err != nil {
+	c, err := configIn(dir)
+	if err != nil {
 		return nil, nil, err
 	}
 	agents, err := agentsIn(dir)
@@ -141,10 +142,10 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	if err != nil {
 		return nil, notes, err
 	}
-	return set, notes, missing(set, dir, agents)
+	return set, notes, missing(set, dir, c, agents)
 }
 
-func missing(set *engine.Set, dir string, agents map[string]Agent) error {
+func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) error {
 	var faults []string
 	scripts := func(at string, list ...string) {
 		for _, name := range list {
@@ -172,12 +173,37 @@ func missing(set *engine.Set, dir string, agents map[string]Agent) error {
 			}
 		}
 	}
+	secret := func(at string, list ...string) {
+		for _, name := range list {
+			if _, ok := c.Secrets[name]; !ok {
+				faults = append(faults, fmt.Sprintf("%s names secret %q, and %s does not hold it", at, name, configFile))
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Secrets)) {
+		at := fmt.Sprintf("%s: secrets.%s", configFile, name)
+		if c.Secrets[name].Command == "" {
+			faults = append(faults, at+" has no command that reads it")
+		}
+		scripts(at, c.Secrets[name].Command)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
+		secret(fmt.Sprintf("%s: repositories.%s", configFile, name), c.Repositories[name].Secrets...)
+	}
+	for _, name := range slices.Sorted(maps.Keys(agents)) {
+		for _, variable := range agents[name].SignIn {
+			if _, ok := c.Secrets[variable]; ok {
+				faults = append(faults, fmt.Sprintf("%s: agents.%s.sign_in names %s, which is a secret of %s, and no agent gets one", agentsFile, name, variable, configFile))
+			}
+		}
+	}
 	for _, flow := range slices.Sorted(maps.Keys(set.Workflows)) {
 		steps := set.Workflows[flow].Steps
 		for _, name := range slices.Sorted(maps.Keys(steps)) {
 			s := steps[name]
 			at := fmt.Sprintf("workflow %s, step %s", flow, name)
 			scripts(at, append(slices.Clone(s.Commands), s.Command)...)
+			secret(set.From["workflow "+flow]+": "+at, s.Secrets...)
 			skill(at, s.Skill)
 			agent(at, s.Agent)
 		}
@@ -186,6 +212,7 @@ func missing(set *engine.Set, dir string, agents map[string]Agent) error {
 		g := set.Gates[name]
 		at := "gate " + name
 		scripts(at, g.Command, g.Ask, g.Answer)
+		secret(set.From[at]+": "+at, g.Secrets...)
 		skill(at, g.Review)
 		agent(at, g.Agents...)
 	}
