@@ -47,8 +47,11 @@ func InitFrom(ctx context.Context, root, from, revision string) (Started, error)
 	if revision == "" {
 		revision = "HEAD"
 	}
-	commit := source.commit(ctx, revision)
-	if commit == "" || strings.HasPrefix(revision, "-") {
+	commit := ""
+	if !strings.HasPrefix(revision, "-") {
+		commit = source.commit(ctx, revision)
+	}
+	if commit == "" {
 		return Started{}, fmt.Errorf("%s has no revision %q", from, revision)
 	}
 	config, err := source.git(ctx, "cat-file", "blob", commit+":"+folder+"/"+configFile)
@@ -95,6 +98,9 @@ func located(root, from string) (string, error) {
 	if password || u.User != nil && (u.Scheme == "http" || u.Scheme == "https") {
 		return "", errors.New("the address of the source holds a sign-in, and it would be written down: leave it out, and git asks its credential helper")
 	}
+	if strings.ContainsAny(from, "?#") {
+		return "", errors.New("the address of the source holds a query or a fragment, which can hide a sign-in, and it would be written down: leave it out")
+	}
 	return from, nil
 }
 
@@ -115,23 +121,28 @@ func own(dir, config string) error {
 		return err
 	}
 	defer root.Close()
-	if err := root.RemoveAll("runtime"); err != nil {
-		return err
+	const ignore = ".gitignore"
+	text := ""
+	if info, err := root.Lstat(ignore); err == nil && info.Mode().IsRegular() {
+		data, err := root.ReadFile(ignore)
+		if err != nil {
+			return err
+		}
+		text = string(data)
+	}
+	if !slices.Contains(strings.Split(text, "\n"), ignored) {
+		if text != "" && !strings.HasSuffix(text, "\n") {
+			text += "\n"
+		}
+		text += ignored + "\n"
+	}
+	for _, name := range []string{"runtime", configFile, ignore} {
+		if err := root.RemoveAll(name); err != nil {
+			return err
+		}
 	}
 	if err := root.WriteFile(configFile, []byte(config), 0o644); err != nil {
 		return err
 	}
-	const name = ".gitignore"
-	data, err := root.ReadFile(name)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	text := string(data)
-	if slices.Contains(strings.Split(text, "\n"), ignored) {
-		return nil
-	}
-	if text != "" && !strings.HasSuffix(text, "\n") {
-		text += "\n"
-	}
-	return root.WriteFile(name, []byte(text+ignored+"\n"), 0o644)
+	return root.WriteFile(ignore, []byte(text), 0o644)
 }

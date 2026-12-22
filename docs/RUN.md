@@ -33,8 +33,8 @@ without one it is what the source has checked out.
   taken. `init` lists what the workflows still need of them, and
   `satelle check` lists it again until it is filled in. Further repositories
   are added in `satelle.toml`.
-- An address that holds a password or token is refused: git asks its credential
-  helper.
+- An address that holds a password, a token, a query or a fragment is refused:
+  git asks its credential helper.
 - `init` runs nothing of the source. Its scripts run on this machine once they
   are applied, so read `.satelle/scripts` and `.satelle/skills` before
   `satelle apply`.

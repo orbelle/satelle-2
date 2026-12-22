@@ -167,6 +167,31 @@ func TestAC2WhatBelongsToTheSourceStaysThereAndTheRestIsNamed(t *testing.T) {
 	}
 }
 
+func TestAC2ALinkOfTheSourceIsReplacedAndNotFollowed(t *testing.T) {
+	t.Parallel()
+	w, source, _ := newSource(t)
+	w.write(w.path("scripts/ignore"), "#!/bin/sh\n")
+	w.write(w.path("a=1"), "kept")
+	for name, target := range map[string]string{".gitignore": "scripts/ignore", "satelle.toml": "a=1"} {
+		w.must(os.RemoveAll(w.path(name)))
+		w.must(os.Symlink(target, w.path(name)))
+	}
+	w.git(source, "add", "--force", ".satelle/.gitignore", ".satelle/satelle.toml", ".satelle/a=1", ".satelle/scripts/ignore")
+	w.git(source, "commit", "--quiet", "--message", "Link")
+	w.fresh("new")
+	w.ok("init", "--from", source)
+	for name, want := range map[string]string{"scripts/ignore": "#!/bin/sh\n", "a=1": "kept", ".gitignore": "/runtime/\n"} {
+		if got := w.file(name); got != want {
+			t.Errorf("%s holds %q and not %q", name, got, want)
+		}
+	}
+	for _, name := range []string{".gitignore", "satelle.toml"} {
+		if info, err := os.Lstat(w.path(name)); err != nil || !info.Mode().IsRegular() {
+			t.Errorf("%s is not a file of its own: %v", name, err)
+		}
+	}
+}
+
 func TestAC3TheNewFactoryNamesItsSourceAndRevision(t *testing.T) {
 	t.Parallel()
 	w, source, bare := newSource(t)
@@ -184,7 +209,8 @@ func TestAC3TheNewFactoryNamesItsSourceAndRevision(t *testing.T) {
 	}
 	w.fresh("refused")
 	for _, address := range []string{"https://hush@git.example.com/a.git", "https://ann:hush@git.example.com/a.git", "ssh://ann:hush@git.example.com/a.git",
-		"https::https://ann:hush@git.example.com/a.git", "https://ann:hush@git.example.com:port/a.git"} {
+		"https::https://ann:hush@git.example.com/a.git", "https://ann:hush@git.example.com:port/a.git",
+		"https://git.example.com/a.git?private_token=hush", "https://git.example.com/a.git#hush"} {
 		out, err := w.run("init", "--from", address)
 		if err == nil || strings.Contains(out, "hush") || !strings.Contains(out, "the address of the source") {
 			t.Errorf("%s: %v\n%s", address, err, out)
