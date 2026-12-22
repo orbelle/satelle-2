@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"slices"
@@ -110,7 +111,6 @@ type Host struct {
 
 func (h Host) Worker() string { return fmt.Sprintf("host %d", h.ID) }
 
-<<<<<<< HEAD
 func NameOf(hosts []Host, id int64) string {
 	i := slices.IndexFunc(hosts, func(h Host) bool { return h.ID == id })
 	if i < 0 {
@@ -123,52 +123,16 @@ func NameOf(hosts []Host, id int64) string {
 	return name
 }
 
-const (
-	Works   = "works"
-	Fails   = "fails"
-	Limited = "limit"
-)
-
-type Agent struct {
-	Program  string    `json:"program"`
-	Model    string    `json:"model"`
-	Fallback string    `json:"fallback,omitempty"`
-	State    string    `json:"state,omitempty"`
-	Reason   string    `json:"reason,omitempty"`
-	Checked  time.Time `json:"checked,omitzero"`
-	Until    time.Time `json:"until,omitzero"`
-=======
 type Load struct {
 	At       time.Time `json:"at"`
 	Measures []Measure `json:"measures"`
 	Number   int       `json:"number"`
 	Most     int       `json:"most"`
 	Why      string    `json:"why"`
->>>>>>> main
 }
 
 type Measure struct {
 	Name  string  `json:"name"`
-<<<<<<< HEAD
-	Now   float64 `json:"now"`
-	Limit float64 `json:"limit,omitempty"`
-}
-
-type Offer struct {
-	Items    int               `json:"items"`
-	Full     string            `json:"full,omitempty"`
-	Has      []string          `json:"has,omitempty"`
-	Lacks    map[string]string `json:"lacks,omitempty"`
-	Waits    map[string]string `json:"waits,omitempty"`
-	Version  string            `json:"version,omitempty"`
-	Commit   string            `json:"commit,omitempty"`
-	Measured []Measure         `json:"measured,omitempty"`
-	Agents   map[string]Agent  `json:"agents,omitempty"`
-}
-
-func (h Host) Offered() (o Offer, ok bool) {
-	return o, json.Unmarshal(h.Offer, &o) == nil && o.Items != 0
-=======
 	Value float64 `json:"value"`
 	Fault string  `json:"fault,omitempty"`
 }
@@ -179,6 +143,46 @@ func (h Host) Load() *Load {
 		return nil
 	}
 	return offer.Load
+}
+
+type can struct {
+	Items int
+	Full  string
+	Lacks map[string]string
+}
+
+func (h Host) can() (c can) {
+	if json.Unmarshal(h.Offer, &c) != nil {
+		return can{}
+	}
+	return c
+}
+
+func (h Host) Places() int {
+	if l := h.Load(); l != nil {
+		return l.Most
+	}
+	return h.can().Items
+}
+
+func (h Host) TakesLess() (why []string) {
+	if h.Gone || !h.Serves {
+		return []string{"its serve does not run"}
+	}
+	l, c := h.Load(), h.can()
+	if l != nil && l.Number < l.Most {
+		why = append(why, l.Takes())
+	}
+	if c.Full != "" {
+		why = append(why, c.Full)
+	}
+	for _, need := range slices.Sorted(maps.Keys(c.Lacks)) {
+		why = append(why, fmt.Sprintf("it has not got %s: %s", need, c.Lacks[need]))
+	}
+	if !h.Prime && c.Items == 0 {
+		why = append(why, "it does not say what it can do")
+	}
+	return why
 }
 
 func (l Load) Takes() string {
@@ -244,7 +248,7 @@ func PrimeOf(hosts []Host) (Host, bool) {
 func PrimeRuns(hosts []Host) string {
 	prime, found := PrimeOf(hosts)
 	if !found {
-		return "no host is prime now"
+		return "no machine is prime now"
 	}
 	if p := prime.Runs(); p != nil {
 		return "the prime runs " + p.String()
@@ -278,7 +282,6 @@ func (h Host) Compared(hosts []Host) Compared {
 		c.Stays = "it does not follow the prime: " + p.Stays
 	}
 	return c
->>>>>>> main
 }
 
 func PageOf(factory string) string { return "/f/" + url.PathEscape(factory) + "/" }

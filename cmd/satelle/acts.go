@@ -308,15 +308,8 @@ func (c call) serve(f *host.Factory) error {
 	if _, err := c.who(f, "serve"); err != nil {
 		return err
 	}
-<<<<<<< HEAD
-	f.Version, f.Commit = Version, Commit
-	return f.Serve(c.ctx, func(s string) {
-		fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), s)
-	})
-=======
 	f.Version = Version
 	return c.goesOn(f.Serve(c.ctx, version(), logged), f)
->>>>>>> main
 }
 
 func (c call) goesOn(err error, handed ...*host.Factory) error {

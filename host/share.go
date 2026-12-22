@@ -274,23 +274,14 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 }
 
 func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
-<<<<<<< HEAD
-	if a.Kind == engine.KindAgent && exists(f.sessionDir(a.Session)) {
-		return lost("the session of this attempt was stopped with the serve of its machine")
-	}
-	if a.Kind == engine.KindCold && exists(f.sessionDir(a.Session)) {
-		a.Session = ""
-	}
-=======
 	h := handOf(ctx)
->>>>>>> main
 	p, err := f.place(ctx, a.Item)
 	if h != nil && h.parcel != nil && err == nil {
 		return f.bringBack(ctx, p, a, h.parcel.report(), *h.parcel.Now, h.since)
 	}
 	if h.at() == nil {
 		if a.Kind == engine.KindAgent && exists(f.sessionDir(a.Session)) && (h == nil || !h.known) {
-			return lost("the session of this attempt was stopped with the serve of its host")
+			return lost("the session of this attempt was stopped with the serve of its machine")
 		}
 		if a.Kind == engine.KindCold && exists(f.sessionDir(a.Session)) {
 			a.Session = ""
@@ -469,15 +460,6 @@ func (f *Factory) held() map[string]map[string][]engine.Action {
 	return held
 }
 
-<<<<<<< HEAD
-func waits(hosts []cloud.Host) (found map[string]string, prime bool) {
-	i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.Prime })
-	if i < 0 {
-		return nil, false
-	}
-	o, _ := hosts[i].Offered()
-	return o.Waits, true
-=======
 type offer struct {
 	Items int               `json:"items"`
 	Full  string            `json:"full,omitempty"`
@@ -507,7 +489,6 @@ func (f *Factory) offerOf(h cloud.Host) (offer, bool) {
 		return f.able.offer(f.loaded()), true
 	}
 	return offered(h)
->>>>>>> main
 }
 
 func waits(hosts []cloud.Host) (o offer, prime bool) {
@@ -539,17 +520,12 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 	}
 	var whys []string
 	most, held := 0, f.held()
-<<<<<<< HEAD
 	hosts := f.role.known()
 	for _, h := range hosts {
-		why := f.unfit(ctx, h, a, target, held[h.Worker()])
-=======
-	for _, h := range f.role.known() {
 		why, crowded := f.unfit(ctx, h, a, target, held[h.Worker()])
 		if crowded {
 			full = append(full, h.Worker())
 		}
->>>>>>> main
 		if why != "" {
 			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
 			continue
@@ -583,13 +559,8 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		return why, false
 	}
 	if !h.This {
-<<<<<<< HEAD
-		if o, ok = h.Offered(); !h.Serves {
-			return cmp.Or(o.Full, "its serve does not run")
-=======
 		if !ok && h.Runs() == nil {
 			return "it does not say what it can do, nor which satelle it runs, and " + cloud.PrimeRuns(hosts), false
->>>>>>> main
 		}
 		if !ok {
 			return "it does not say what it can do", false

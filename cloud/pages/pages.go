@@ -8,11 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-<<<<<<< HEAD
 	"fmt"
-=======
 	"html/template"
->>>>>>> main
 	"net/http"
 	"net/url"
 	"slices"
@@ -22,15 +19,15 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
 
 type Factory struct {
-	ID        string
-	Name      string
-	Owner     string
-	Principal string
+	ID    string
+	Name  string
+	Owner string
 }
 
 type Source interface {
@@ -58,14 +55,6 @@ const (
 	Root = "/f/"
 	Kept = 384 << 20
 
-<<<<<<< HEAD
-	rows    = 100
-	some    = 25
-	brief   = 300
-	glimpse = 120
-	batch   = 500
-	life    = 30 * time.Minute
-=======
 	rows  = 100
 	some  = 25
 	brief = 300
@@ -73,7 +62,6 @@ const (
 	life  = 30 * time.Minute
 	limit = 300 << 10
 	tags  = 1000
->>>>>>> main
 )
 
 type handler struct {
@@ -90,12 +78,7 @@ type page struct {
 	Name    string
 	Base    string
 	Status  status
-<<<<<<< HEAD
-	Content any
-	view    *view
-=======
-	Hosts   []machine
-	Agents  []agent
+	Hosts   []cloud.Host
 	Content any
 	applied engine.Applied
 	state   engine.State
@@ -104,116 +87,30 @@ type page struct {
 	who     engine.Actor
 	named   bool
 	offers  offers
+	query   url.Values
+	now     time.Time
 }
 
-type machine struct {
-	cloud.Host
-	Role    string
-	Program cloud.Compared
-	Runs    []line
-}
-
-type agent struct {
-	cloud.Agent
-	On []on
-}
-
-type on struct {
-	Machine string
-	cloud.Agent
-}
-
-func machines(hosts []cloud.Host, runs []line) (all []machine) {
-	for _, h := range hosts {
-		m := machine{Host: h, Role: "stands by", Program: h.Compared(hosts)}
-		switch {
-		case h.Gone:
-			m.Role = "gone"
-		case h.Prime:
-			m.Role = "orchestrates and works"
-		case h.Serves:
-			m.Role = "works"
-		}
-		for _, run := range runs {
-			if !h.Gone && run.Worker == h.Worker() && !slices.ContainsFunc(m.Runs, func(l line) bool { return l.Item == run.Item }) {
-				m.Runs = append(m.Runs, run)
-			}
-		}
-		all = append(all, m)
-	}
-	return all
-}
-
-func agents(hosts []cloud.Host, now time.Time) (all []agent) {
-	var from cloud.Host
-	for _, h := range hosts {
-		if h.Agents != nil && (from.Agents == nil || h.Prime || !from.Prime && h.Seen.After(from.Seen)) {
-			from = h
-		}
-	}
-	for _, a := range from.Agents {
-		shown := agent{Agent: a}
-		for _, h := range hosts {
-			shown.On = append(shown.On, on{h.Name(), state(h, a, now)})
-		}
-		all = append(all, shown)
-	}
-	return all
-}
-
-func state(h cloud.Host, a cloud.Agent, now time.Time) cloud.Agent {
-	i := slices.IndexFunc(h.Agents, func(n cloud.Agent) bool { return n.Name == a.Name })
-	if i < 0 {
-		return cloud.Agent{State: cloud.Unchecked}
-	}
-	n := h.Agents[i]
-	if h.Gone || n.Program != a.Program || n.Model != a.Model || n.State == cloud.AtLimit && !n.Until.After(now) {
-		return cloud.Agent{State: cloud.Unchecked, Checked: n.Checked}
-	}
-	return n
->>>>>>> main
-}
-
-func (p page) Title(id string) string { return p.view.title(id) }
-
-func (p page) Story(id string) string { return p.view.story(id) }
-
-type view struct {
-	*kept
-	base      string
-	principal string
-	item      string
-	query     url.Values
-	now       time.Time
-	hosts     func() []cloud.Host
-}
-
-func (v *view) title(id string) string {
-	if it := v.state.Items[id]; it != nil && it.Title != "" {
+func (p page) Title(id string) string {
+	if it := p.state.Items[id]; it != nil && it.Title != "" {
 		return it.Title
 	}
 	return id
 }
 
-func (v *view) story(id string) string { return v.base + "stories/" + url.PathEscape(id) }
-
-func (v *view) on(worker string) string {
+func (p page) On(worker string) string {
 	var id int64
 	if _, err := fmt.Sscanf(worker, "host %d", &id); err != nil {
 		return worker
 	}
-	return cloud.NameOf(v.hosts(), id)
+	return cloud.NameOf(p.Hosts, id)
 }
 
-<<<<<<< HEAD
-type build func(v *view) (title string, content any, found bool)
-=======
 func (page) Markdown(text string) template.HTML { return markdown(text) }
 
 func (p page) Story(id string) string { return p.Base + "stories/" + url.PathEscape(id) }
 
 type build func(k *kept, r *http.Request) (title string, content any, found bool)
->>>>>>> main
 
 func New(source Source, site Site, most int64) http.Handler {
 	h := &handler{source: source, site: site, most: most, kept: map[Factory]*kept{}}
@@ -240,7 +137,6 @@ func New(source Source, site Site, most int64) http.Handler {
 }
 
 func (h *handler) keep(f Factory) *kept {
-	f.Principal = ""
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	k := h.kept[f]
@@ -372,22 +268,9 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 	if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
 		return nil, "", false, err
 	}
-<<<<<<< HEAD
-	var fault error
-	v := &view{kept: k, base: Address(f.ID), principal: f.Principal, item: r.PathValue("item"), query: r.URL.Query(), now: time.Now(),
-		hosts: sync.OnceValue(func() (hosts []cloud.Host) {
-			hosts, fault = h.source.Hosts(r.Context(), f.ID)
-			return hosts
-		})}
-	title, content, found := build(v)
-	if fault != nil || !found {
-		return nil, false, fault
-	}
-	p := page{Layout: h.layout(r, title+" · "+f.Name), Name: f.Name, Base: v.base, Status: k.status, Content: content, view: v}
-=======
 	l := h.layout(r, "")
 	var hosts []cloud.Host
-	if template == "overview" || template == "stories" {
+	if template == "overview" || template == "stories" || k.worked(r.PathValue("item")) {
 		if hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
 			return nil, "", false, err
 		}
@@ -428,17 +311,16 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 	}
 	l.Title = title + " · " + f.Name
 	p := page{Layout: l, Name: f.Name, Base: Address(f.ID), Status: k.status, Content: content,
-		applied: k.applied, state: k.state, settled: k.acts, acts: acts, offers: k.known}
+		applied: k.applied, state: k.state, settled: k.acts, acts: acts, offers: k.known, query: r.URL.Query(), now: time.Now()}
 	if p.Account != nil {
 		p.who, p.named = p.applied.Person(p.Account.Name)
 	}
-	if waits = p.waits(); waits {
+	if waits = p.waits(); waits && hosts == nil {
 		if hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
 			return nil, "", false, err
 		}
 	}
-	p.Hosts, p.Agents = machines(hosts, k.status.Runs), agents(hosts, time.Now())
->>>>>>> main
+	p.Hosts = hosts
 	count := "none"
 	if n := len(k.status.Person); n != 0 {
 		count = strconv.Itoa(n)
@@ -450,7 +332,7 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 	}, p.Nav...)
 	body, err = render(template, p)
 	if l, ok := content.(*list); ok && err == nil && len(body) > limit {
-		l.Short = true
+		l.shorten()
 		body, err = render(template, p)
 	}
 	if err != nil {
@@ -464,6 +346,10 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 		k.sent[asked] = tag
 	}
 	return body, tag, waits, nil
+}
+
+func (k *kept) worked(id string) bool {
+	return slices.ContainsFunc(k.now[id], func(l line) bool { return l.Worker != "" })
 }
 
 func keyOf(l assets.Layout, r *http.Request, hosts []cloud.Host) ([32]byte, error) {

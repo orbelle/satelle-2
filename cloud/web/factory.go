@@ -26,11 +26,11 @@ type source struct {
 }
 
 func (o source) Factories(ctx context.Context) ([]pages.Factory, error) {
-	s := sessionOf(ctx)
-	held, err := o.reader.Factories(ctx, s.ID)
+	account := sessionOf(ctx).ID
+	held, err := o.reader.Factories(ctx, account)
 	var list []pages.Factory
 	for _, f := range held {
-		list = append(list, pages.Factory{ID: f.Name, Name: f.Name, Owner: strconv.FormatInt(s.ID, 10), Principal: s.Principal})
+		list = append(list, pages.Factory{ID: f.Name, Name: f.Name, Owner: strconv.FormatInt(account, 10)})
 	}
 	return list, err
 }

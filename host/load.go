@@ -10,11 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-<<<<<<< HEAD
-=======
 	"sync"
 	"time"
->>>>>>> main
 
 	"github.com/orbelle/satelle/v2/cloud"
 )
@@ -50,15 +47,6 @@ func pressed(name string) (float64, error) {
 		}
 	}
 	return 0, fmt.Errorf("%s of this machine holds no avg10", name)
-}
-
-func (p Pressure) measured() (all []cloud.Measure) {
-	for _, r := range p.limits() {
-		if now, err := pressed(r.name); err == nil {
-			all = append(all, cloud.Measure{Name: r.name, Now: now, Limit: r.limit})
-		}
-	}
-	return all
 }
 
 func (p Pressure) over() string {

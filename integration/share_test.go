@@ -90,15 +90,11 @@ func TestThreeHostsShareSixStoriesAndOneIsKilledInTheMiddleOfAStepAC8(t *testing
 	}
 	first.until("the page says which host does what", func() bool {
 		return !slices.ContainsFunc(runs, func(l host.Line) bool {
-<<<<<<< HEAD
 			key := "machine-" + strings.TrimPrefix(l.Worker, "host ")
-			_, opened, _ := strings.Cut(b.Open(server+"/f/trial/?open="+key).Body, `<tr id="`+key+`"`)
-			_, opened, _ = strings.Cut(opened, `<tr class="detail"`)
+			_, opened, _ := strings.Cut(b.Open(server+"/f/trial/?open="+key).Body, `<tr class="row" id="`+key+`"`)
+			_, opened, _ = strings.Cut(opened, `<tr class="detail">`)
 			opened, _, _ = strings.Cut(opened, "</tr>")
 			return !strings.Contains(opened, `<a href="/f/trial/stories/`+l.Item+`">`)
-=======
-			return !strings.Contains(page, `<td data-label="Works on"><a href="/f/trial/stories/`+l.Item+`">`)
->>>>>>> main
 		})
 	})
 

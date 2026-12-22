@@ -14,39 +14,58 @@ import (
 )
 
 const (
-	lights = 15
-	light  = "\u2588"
-	none   = "—"
-	untold = "not told"
+	lights  = 15
+	light   = "\u2588"
+	none    = "—"
+	glimpse = 120
+
+	toneGood = "tone-running"
+	toneSome = "tone-waiting"
+	toneBad  = "tone-held"
+	toneOff  = "tone-parked"
 )
 
 type table struct {
-	First string
-	Empty string
+	Name  string
+	Class string
+	Heads []string
 	Rows  []row
+	Empty string
+	query url.Values
 	part
 }
 
 type row struct {
 	Key    string
-	To     string
-	Open   bool
-	Kind   string
-	Name   string
-	Note   string
-	Link   string
+	Value  string
 	Cells  []cell
-	Detail []cell
+	Open   bool
+	Story  *detail
+	Fields []field
+	short  []cell
 }
 
 type cell struct {
+	Class string
+	Copy  string
+	Turn  string
+	Href  string
+	Text  string
+	Note  string
+	Badge *chip
+	Chips []chip
+	More  int
+	Boxes []reached
+	Now   []line
+	Ago   time.Time
+	Age   string
+}
+
+type field struct {
 	Label string
 	Text  string
-	Badge string
-	Tone  string
-	Chips []string
-	Age   string
 	At    time.Time
+	Age   string
 	List  []point
 	part
 }
@@ -57,91 +76,82 @@ type point struct {
 	Note string
 }
 
-func (v *view) row(kind, key, name string) row {
-	kind = strings.ToLower(kind)
-	r := row{Key: kind + "-" + key, Kind: kind, Name: name}
-	q := maps.Clone(v.query)
-	r.Open = q.Get("open") == r.Key
-	q.Del("open")
-	q.Del("carried")
-	if !r.Open {
-		q.Set("open", r.Key)
-	}
-	r.To = (&url.URL{ForceQuery: true, RawQuery: q.Encode(), Fragment: r.Key}).String()
-	return r
+type drawn struct {
+	Page page
+	table
 }
 
-func (v *view) stories(items []*engine.Item) table {
-	t := table{First: "Story", Empty: "No story fits."}
-	for _, it := range items {
-		r := v.row(t.First, it.ID, cmp.Or(it.Title, it.ID))
-		r.Link = v.story(it.ID)
-		if it.Title != "" {
-			r.Note = it.ID
+type boxed struct {
+	Page page
+	Cell cell
+}
+
+type unfolded struct {
+	Page  page
+	Story *detail
+}
+
+func (p page) Draw(t table) drawn { return drawn{p, t} }
+
+func (p page) Boxed(c cell) boxed { return boxed{p, c} }
+
+func (p page) Told(d *detail) unfolded { return unfolded{p, d} }
+
+func (t table) Keeps() (kept []chip) {
+	for _, name := range slices.Sorted(maps.Keys(t.query)) {
+		kept = append(kept, chip{Name: name, Value: t.query.Get(name)})
+	}
+	return kept
+}
+
+func (p page) table(name, empty string, heads ...string) table {
+	t := table{Name: name, Class: "short", Heads: heads, Empty: empty, query: url.Values{}}
+	for _, name := range []string{"show", "runs", "waits"} {
+		if value := p.query.Get(name); value != "" {
+			t.query.Set(name, value)
 		}
-		r.Cells = []cell{{Label: "Step", Badge: it.Step}, {Label: "Category", Text: it.Category}, {Label: "Tags", Chips: it.Tags},
-			{Label: "Repository", Text: it.Repository}, {Label: "Workflow", Text: it.Workflow}}
-		if r.Open {
-			for _, l := range slices.Concat(v.status.Runs, v.status.Waits, v.status.Person) {
-				if l.Item != it.ID {
-					continue
-				}
-				now := cell{Label: "Now", Text: l.What, At: l.Since}
-				if l.Worker != "" {
-					now.Text += " on " + v.on(l.Worker)
-				}
-				if !l.Since.IsZero() {
-					now.Text += ", since"
-				}
-				r.Detail = append(r.Detail, now)
-			}
-			if len(it.Carries) != 0 {
-				r.Detail = append(r.Detail, v.carries("Carries", r.Key, it.Carries))
-			}
-			r.Detail = append(r.Detail, cell{Label: "Last move", Text: cmp.Or(it.Last.Reason, none)}, cell{Label: "Revision", Text: cmp.Or(it.Revision.ID, none)})
-		}
-		t.Rows = append(t.Rows, r)
 	}
 	return t
 }
 
-func (v *view) carries(label, key string, all []engine.Carried) cell {
-	c := cell{Label: label}
-	var shown []engine.Carried
-	shown, c.part = cut(all, some, v.query, "carried")
-	c.at = "#" + key
-	for _, held := range shown {
-		c.List = append(c.List, point{Href: v.story(held.Item), Text: v.title(held.Item)})
-	}
-	return c
+func (p page) row(key, name string) row {
+	return row{Key: key, Value: key, Open: p.query.Get("open") == key, Cells: []cell{{Turn: name}}}
 }
 
-func (v *view) work(kind, empty string, lines []line) table {
-	t := table{First: "Story", Empty: empty}
-	shown, p := cut(lines, some, v.query, kind+"s")
-	t.part = p
-	for _, l := range shown {
-		key := l.Item
+func badge(tone, text string) cell { return cell{Badge: &chip{Class: tone, Text: text}} }
+
+func (p page) Runs() table {
+	t := p.table("runs", "Nothing runs.", "Story", "ID", "Step", "What", "Machine", "Since")
+	return p.work(t, "run", p.Status.Runs)
+}
+
+func (p page) Waits() table {
+	t := p.table("waits", "Nothing waits.", "Story", "ID", "Step", "What", "Since")
+	return p.work(t, "wait", p.Status.Waits)
+}
+
+func (p page) work(t table, kind string, lines []line) table {
+	lines, t.part = cut(lines, some, p.query, t.Name)
+	t.part.query = t.query
+	for _, l := range lines {
+		key := kind + "-" + l.Item
 		if l.Gate != "" {
-			key = fmt.Sprintf("%s-%s-%d", l.Item, l.Gate, l.Part)
+			key += fmt.Sprintf("-%s-%d", l.Gate, l.Part)
 		}
-		r := v.row(kind, key, cmp.Or(l.Title, l.Item))
-		r.Link = v.story(l.Item)
-		if l.Title != "" {
-			r.Note = l.Item
-		}
-		r.Cells = []cell{{Label: "Step", Badge: l.Step}, {Label: "What", Text: clip(l.What, glimpse)}, v.age("Since", l.Since)}
+		r := p.row(key, cmp.Or(l.Title, l.Item))
+		what, _ := shorten(l.What, glimpse)
+		r.Cells = append(r.Cells, cell{Class: "id", Href: p.Story(l.Item), Text: l.Item}, badge("", l.Step), cell{Text: what})
 		if kind == "run" {
-			r.Cells = slices.Insert(r.Cells, 2, cell{Label: "Machine", Text: v.on(l.Worker)})
+			r.Cells = append(r.Cells, cell{Text: p.On(l.Worker)})
 		}
+		r.Cells = append(r.Cells, p.age(l.Since))
 		if r.Open {
-			it := v.state.Items[l.Item]
-			r.Detail = []cell{{Label: "What", Text: l.What}, {Label: "Workflow", Text: it.Workflow}}
+			r.Fields = []field{{Label: "What", Text: l.What}, {Label: "Workflow", Text: p.state.Items[l.Item].Workflow}}
 			if !l.Since.IsZero() {
-				r.Detail = append(r.Detail, cell{Label: "Started", At: l.Since})
+				r.Fields = append(r.Fields, field{Label: "Started", At: l.Since})
 			}
 			if l.Worker != "" {
-				r.Detail = append(r.Detail, cell{Label: "Machine", Text: v.on(l.Worker)})
+				r.Fields = append(r.Fields, field{Label: "Machine", Text: p.On(l.Worker)})
 			}
 		}
 		t.Rows = append(t.Rows, r)
@@ -149,195 +159,201 @@ func (v *view) work(kind, empty string, lines []line) table {
 	return t
 }
 
-func (v *view) queues() table {
-	t := table{First: "Queue", Empty: "No queue holds anything."}
-	for _, l := range v.status.Queues {
-		r := v.row(t.First, l.Queue, l.Queue)
-		r.Cells = []cell{{Label: "What", Text: clip(l.What, glimpse)}, {Label: "Carries", Text: fmt.Sprint(len(l.Carries))}}
+func (p page) Queues() table { return p.Held(p.Status.Queues) }
+
+func (p page) Held(lines []line) table {
+	t := p.table("queues", "No queue holds anything.", "Queue", "What", "Carries")
+	for _, l := range lines {
+		r := p.row("queue-"+l.Queue, l.Queue)
+		what, _ := shorten(l.What, glimpse)
+		r.Cells = append(r.Cells, cell{Text: what}, cell{Text: fmt.Sprint(len(l.Carries))})
 		if r.Open {
-			r.Detail = []cell{{Label: "What", Text: l.What}, v.carries("Carries", r.Key, l.Carries)}
+			held := field{Label: "Carries"}
+			var shown []engine.Carried
+			shown, held.part = cut(l.Carries, some, p.query, "carried")
+			held.part.query = maps.Clone(t.query)
+			held.part.query.Set("open", r.Key)
+			held.at = "#" + url.PathEscape(r.Key)
+			for _, c := range shown {
+				held.List = append(held.List, point{Href: p.Story(c.Item), Text: p.Title(c.Item)})
+			}
+			r.Fields = []field{{Label: "What", Text: l.What}, held}
 		}
 		t.Rows = append(t.Rows, r)
 	}
 	return t
 }
 
-func (v *view) machines() table {
-	t := table{First: "Machine", Empty: "No machine has been seen yet."}
-	hosts := v.hosts()
-	var prime cloud.Offer
-	for _, h := range hosts {
-		if h.Prime {
-			prime, _ = h.Offered()
+func (p page) Machines() table {
+	t := p.table("machines", "No machine has been seen yet.", "Machine", "Role", "Now", "Places", "Last seen")
+	prime, _ := cloud.PrimeOf(p.Hosts)
+	for _, h := range p.Hosts {
+		r := p.row(fmt.Sprintf("machine-%d", h.ID), cloud.NameOf(p.Hosts, h.ID))
+		if runs, of := h.Runs(), prime.Runs(); runs != nil && of != nil && runs.Version != of.Version {
+			r.Cells[0].Note = strings.TrimPrefix(runs.Version, "v")
 		}
-	}
-	for _, h := range hosts {
-		o, told := h.Offered()
+		role, now, places := badge("", "worker"), badge(toneOff, "idle"), none
+		if h.Prime {
+			role = badge(toneGood, "prime")
+		}
 		var works []point
 		items := map[string]bool{}
-		for _, l := range v.status.Runs {
-			if l.Worker == h.Worker() {
-				works = append(works, point{Href: v.story(l.Item), Text: v.title(l.Item), Note: l.Step})
+		for _, l := range p.Status.Runs {
+			if !h.Gone && l.Worker == h.Worker() && !items[l.Item] {
 				items[l.Item] = true
+				works = append(works, point{p.Story(l.Item), cmp.Or(l.Title, l.Item), l.Step})
 			}
 		}
-		r := v.row(t.First, fmt.Sprint(h.ID), cloud.NameOf(hosts, h.ID))
-		if o.Version != "" && prime.Version != "" && o.Version != prime.Version {
-			r.Note = o.Version
+		switch {
+		case h.Gone:
+			now = badge(toneBad, "gone")
+		case len(works) != 0:
+			now = badge(toneGood, "works")
 		}
-		role, now, places := cell{Label: "Role", Badge: "worker", Tone: "neutral"}, cell{Label: "Now", Text: "idle"}, none
-		if h.Prime {
-			role.Badge, role.Tone = "prime", "running"
+		if n := h.Places(); n != 0 {
+			places = fmt.Sprint(n)
 		}
-		if len(items) != 0 {
-			now.Text, now.Tone = "works", "running"
-		}
-		if told {
-			places = fmt.Sprint(o.Items)
-		}
-		r.Cells = []cell{role, now, {Label: "Places", Text: fmt.Sprintf("%d / %s", len(items), places)}, v.age("Last seen", h.Seen)}
+		r.Cells = append(r.Cells, role, now, cell{Text: fmt.Sprintf("%d / %s", len(works), places)}, p.age(h.Seen))
 		if r.Open {
-			r.Detail = v.machine(h, o, told, works)
+			r.Fields = p.machine(h, works)
 		}
 		t.Rows = append(t.Rows, r)
 	}
 	return t
 }
 
-func (v *view) machine(h cloud.Host, o cloud.Offer, told bool, works []point) []cell {
-	version, load, less := cmp.Or(o.Version, untold), []point{}, []point{}
-	if o.Commit != "" {
-		version += " commit " + o.Commit
+func (p page) machine(h cloud.Host, works []point) []field {
+	runs := h.Compared(p.Hosts)
+	version, load := []point{{Text: runs.Program}}, "not reported"
+	if runs.Differs {
+		version = append(version, point{Text: "differs from the prime"})
 	}
-	for _, m := range o.Measured {
-		text := fmt.Sprintf("%s %.0f", m.Name, m.Now)
-		if m.Limit != 0 {
-			text += fmt.Sprintf(" of %.0f", m.Limit)
-		}
-		load = append(load, point{Text: text})
+	if runs.Stays != "" {
+		version = append(version, point{Text: runs.Stays})
 	}
-	if len(load) == 0 {
-		load = []point{{Text: untold}}
+	if l := h.Load(); l != nil {
+		load = l.Measured()
 	}
 	if len(works) == 0 {
 		works = []point{{Text: "nothing"}}
 	}
-	if !h.Serves {
-		less = append(less, point{Text: "its serve does not run"})
+	signed := h.Signed
+	if h.Principal != "" {
+		signed = h.Principal + " (" + signed + ")"
 	}
-	if o.Full != "" {
-		less = append(less, point{Text: o.Full})
+	fields := []field{{Label: "Signed in by", Text: signed}, {Label: "Version", List: version}, {Label: "Load", Text: load}, {Label: "Works on", List: works}}
+	var less []point
+	for _, why := range append([]string{runs.Unread}, h.TakesLess()...) {
+		if why != "" {
+			less = append(less, point{Text: why})
+		}
 	}
-	for _, need := range slices.Sorted(maps.Keys(o.Lacks)) {
-		less = append(less, point{Text: fmt.Sprintf("it has not got %s: %s", need, o.Lacks[need])})
-	}
-	if !told {
-		less = append(less, point{Text: "it does not say what it can do"})
-	}
-	detail := []cell{{Label: "Signed in by", Text: cmp.Or(v.principal, untold)}, {Label: "Signed in as", Text: cmp.Or(h.Signed, untold)},
-		{Label: "Version", Text: version}, {Label: "Load", List: load}, {Label: "Works on", List: works}}
 	if len(less) != 0 {
-		detail = append(detail, cell{Label: "Takes less", List: less})
+		fields = append(fields, field{Label: "Takes less", List: less})
 	}
 	if h.HandedBack {
-		detail = append(detail, cell{Label: "Role", Text: "handed the role back"})
+		fields = append(fields, field{Label: "Role", Text: "handed the role back"})
 	}
-	return append(detail, cell{Label: "Last seen", At: h.Seen})
+	return append(fields, field{Label: "Last seen", At: h.Seen})
 }
 
-func (v *view) agents() table {
-	t := table{First: "Agent", Empty: "No machine has told of its agents yet."}
-	hosts := v.hosts()
-	var defined map[string]cloud.Agent
-	for _, h := range hosts {
-		if o, _ := h.Offered(); len(o.Agents) != 0 && (h.Prime || defined == nil) {
-			defined = o.Agents
+func (p page) Agents() table {
+	t := p.table("agents", "No agent is known yet.", "Agent", "Program", "Model", "Fallback", "State")
+	var from cloud.Host
+	for _, h := range p.Hosts {
+		if h.Agents != nil && (from.Agents == nil || h.Prime || !from.Prime && h.Seen.After(from.Seen)) {
+			from = h
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(defined)) {
-		a := defined[name]
-		r := v.row(t.First, name, name)
-		limit := v.state.Limits[engine.Account{Agent: name, Program: a.Program, Model: a.Model}]
-		found := map[string]int{}
-		serving := 0
-		for _, h := range hosts {
-			o, _ := h.Offered()
-			on := o.Agents[name]
-			if h.Serves {
+	for _, a := range from.Agents {
+		r := p.row("agent-"+a.Name, a.Name)
+		found, serving := map[string]int{}, 0
+		for _, h := range p.Hosts {
+			on := state(h, a, p.now)
+			if h.Serves && !h.Gone {
 				serving++
-				if v.now.Before(on.Until) {
-					found[on.State]++
-				}
+				found[on.State]++
 			}
 			if r.Open {
-				r.Detail = append(r.Detail, v.agent(cloud.NameOf(hosts, h.ID), h, on))
+				r.Fields = append(r.Fields, p.agent(h, on))
 			}
 		}
-		state := cell{Label: "State", Badge: "not checked yet", Tone: "parked"}
-		switch works := found[cloud.Works]; {
-		case v.now.Before(limit.Until), works == 0 && found[cloud.Limited] != 0:
-			state.Badge, state.Tone = "at its limit", "waiting"
+		all := badge(toneOff, "not checked yet")
+		switch works := found[cloud.Working]; {
 		case works != 0 && works == serving:
-			state.Badge, state.Tone = "works", "running"
+			all = badge(toneGood, "works")
 		case works != 0:
-			state.Badge, state.Tone = "works on some", "waiting"
-		case found[cloud.Fails] != 0:
-			state.Badge, state.Tone = "fails", "held"
+			all = badge(toneSome, "works on some")
+		case found[cloud.AtLimit] != 0:
+			all = badge(toneSome, "at its limit")
+		case found[cloud.Failing] != 0:
+			all = badge(toneBad, "fails")
 		}
-		if r.Open && v.now.Before(limit.Until) {
-			r.Detail = append(r.Detail, cell{Label: "At its limit", Text: limit.Reason + ", until", At: limit.Until})
-		}
-		r.Cells = []cell{{Label: "Program", Text: a.Program}, {Label: "Model", Text: a.Model}, {Label: "Fallback", Text: cmp.Or(a.Fallback, none)}, state}
+		r.Cells = append(r.Cells, cell{Text: a.Program}, cell{Text: a.Model}, cell{Text: cmp.Or(a.Fallback, none)}, all)
 		t.Rows = append(t.Rows, r)
 	}
 	return t
 }
 
-func (v *view) agent(machine string, h cloud.Host, on cloud.Agent) cell {
-	c := cell{Label: machine}
+func state(h cloud.Host, a cloud.Agent, now time.Time) cloud.Agent {
+	i := slices.IndexFunc(h.Agents, func(n cloud.Agent) bool { return n.Name == a.Name })
+	if i < 0 {
+		return cloud.Agent{State: cloud.Unchecked}
+	}
+	n := h.Agents[i]
+	if h.Gone || n.Program != a.Program || n.Model != a.Model || n.State == cloud.AtLimit && !n.Until.After(now) {
+		return cloud.Agent{State: cloud.Unchecked, Checked: n.Checked}
+	}
+	return n
+}
+
+func (p page) agent(h cloud.Host, on cloud.Agent) field {
+	f := field{Label: cloud.NameOf(p.Hosts, h.ID)}
 	switch {
+	case h.Gone:
+		f.Text = "the machine is gone"
 	case !h.Serves:
-		c.Text = "its serve does not run"
-	case on.Program == "":
-		c.Text = untold
-	case on.State == "":
-		c.Text = "not checked yet"
-	case !v.now.Before(on.Until):
-		c.Text = "not checked again yet"
+		f.Text = "its serve does not run"
+	case on.State == cloud.Unchecked && on.Checked.IsZero():
+		f.Text = "not checked yet"
 	default:
-		c.Text = map[string]string{cloud.Works: "works", cloud.Fails: "fails", cloud.Limited: "at its limit"}[on.State]
+		f.Text = cmp.Or(map[string]string{cloud.Working: "works", cloud.Failing: "fails"}[on.State], on.State)
+		if !on.Until.IsZero() {
+			f.Text += " until " + on.Until.UTC().Format("2006-01-02 15:04") + " UTC"
+		}
 		if on.Reason != "" {
-			c.Text += ": " + on.Reason
+			f.Text += ": " + on.Reason
 		}
 	}
 	if !on.Checked.IsZero() {
-		c.Text += ", checked"
-		c.At, c.Age = on.Checked, age(v.now, on.Checked)
+		f.Text += ", checked"
+		f.At, f.Age = on.Checked, age(p.now.Sub(on.Checked))
+	}
+	return f
+}
+
+func (p page) age(at time.Time) cell {
+	c := cell{Class: "updated", Text: none}
+	if !at.IsZero() {
+		c.Text, c.Ago, c.Age = "", at, age(p.now.Sub(at))
 	}
 	return c
 }
 
-func (v *view) age(label string, at time.Time) cell {
-	if at.IsZero() {
-		return cell{Label: label, Text: none}
+func age(d time.Duration) string {
+	s := max(0, int(d.Seconds()))
+	switch m, h := s/60, s/3600; {
+	case h >= 24:
+		return fmt.Sprintf("%dd %dh", h/24, h%24)
+	case h != 0:
+		return fmt.Sprintf("%dh %dm", h, m%60)
+	case m != 0:
+		return fmt.Sprintf("%dm %ds", m, s%60)
 	}
-	return cell{Label: label, At: at, Age: age(v.now, at)}
+	return fmt.Sprintf("%ds", s)
 }
 
-func age(now, at time.Time) string {
-	switch d := now.Sub(at); {
-	case d < time.Minute:
-		return "just now"
-	case d < time.Hour:
-		return fmt.Sprintf("%dm ago", int(d.Minutes()))
-	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
-	default:
-		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
-	}
-}
-
-func short(d engine.Duration) string {
+func hours(d engine.Duration) string {
 	s := d.String()
 	if strings.HasSuffix(s, "m0s") {
 		s = strings.TrimSuffix(s, "0s")
@@ -348,19 +364,12 @@ func short(d engine.Duration) string {
 	return s
 }
 
-func clip(s string, most int) string {
-	if r := []rune(s); len(r) > most {
-		return string(r[:most]) + "…"
-	}
-	return s
-}
-
 func sentence(i engine.Intake) string {
 	stories, wait := "stories", "wait"
 	if i.Waiting == 1 {
 		stories, wait = "story", "waits"
 	}
-	return fmt.Sprintf("%d %s %s at the first step, and at most %d may. %d finished in the last %s.", i.Waiting, stories, wait, i.Limit, i.Finished, short(i.Window))
+	return fmt.Sprintf("%d %s %s at the first step, and at most %d may. %d finished in the last %s.", i.Waiting, stories, wait, i.Limit, i.Finished, hours(i.Window))
 }
 
 type lit struct {

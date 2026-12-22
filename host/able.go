@@ -1,7 +1,6 @@
 package host
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,31 +30,11 @@ func repositoryOf(name string) string { return "repository " + name }
 func remoteOf(name string) string     { return "a git remote of repository " + name }
 
 type finding struct {
-	at    time.Time
 	until time.Time
 	fault string
-	limit string
 }
-
-type limited string
-
-func (l limited) Error() string { return string(l) }
 
 type able struct {
-<<<<<<< HEAD
-	mu       sync.Mutex
-	found    map[string]finding
-	items    int
-	full     string
-	measured []cloud.Measure
-	agents   map[string]Agent
-}
-
-func (a *able) offer() cloud.Offer {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	o := cloud.Offer{Items: a.items, Full: a.full, Lacks: map[string]string{}, Measured: a.measured, Agents: map[string]cloud.Agent{}}
-=======
 	mu     sync.Mutex
 	found  map[string]finding
 	items  int
@@ -71,25 +50,12 @@ func (a *able) offer(load *cloud.Load) offer {
 	if load != nil {
 		o.Items = min(a.items, load.Number)
 	}
->>>>>>> main
 	for _, need := range slices.Sorted(maps.Keys(a.found)) {
 		if fault := a.found[need].fault; fault != "" {
 			o.Lacks[need] = fault
 		} else {
 			o.Has = append(o.Has, need)
 		}
-	}
-	for name, agent := range a.agents {
-		told := cloud.Agent{Program: agent.Program, Model: agent.Model, Fallback: agent.Fallback}
-		if f, ok := a.found[agentOf(name)]; ok {
-			told.State, told.Reason, told.Checked, told.Until = cloud.Works, cmp.Or(f.fault, f.limit), f.at, f.until
-			if f.fault != "" {
-				told.State = cloud.Fails
-			} else if f.limit != "" {
-				told.State = cloud.Limited
-			}
-		}
-		o.Agents[name] = told
 	}
 	return o
 }
@@ -107,17 +73,9 @@ func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 	if ok && time.Now().Before(was.until) {
 		return
 	}
-	err := look()
-	now := finding{at: time.Now()}
-	now.until = now.at.Add(bad)
-	var limit limited
-	switch {
-	case err == nil:
-		now.until = now.at.Add(good)
-	case errors.As(err, &limit):
-		now.limit = veil(err.Error())
-	default:
-		now.fault = veil(err.Error())
+	now := finding{until: time.Now().Add(good)}
+	if err := look(); err != nil {
+		now = finding{time.Now().Add(bad), veil(err.Error())}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -154,11 +112,7 @@ func (f *Factory) learn(ctx context.Context) error {
 		}
 	}
 	f.able.mu.Lock()
-<<<<<<< HEAD
-	f.able.items, f.able.full, f.able.measured, f.able.agents = c.Machine.Items, full, c.Machine.Pressure.measured(), agents
-=======
 	f.able.items, f.able.full, f.able.behind = c.Machine.Items, full, behind
->>>>>>> main
 	f.able.mu.Unlock()
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r := c.Repositories[name]
@@ -180,16 +134,7 @@ func (f *Factory) learn(ctx context.Context) error {
 		look(agentOf(name), agentGood, agentBad, func() error {
 			ctx, cancel := context.WithTimeout(ctx, trying)
 			defer cancel()
-<<<<<<< HEAD
-			err := f.tries(ctx, agents[name], f.Root, c)
-			var waits engine.Waits
-			if errors.As(err, &waits) {
-				return limited(waits)
-			}
-			return err
-=======
 			return f.answers(ctx, name, agents[name], c)
->>>>>>> main
 		})
 	}
 	f.able.mu.Lock()
@@ -228,12 +173,8 @@ func (f *Factory) offer() json.RawMessage {
 	if o.Runs = f.running(); o.Items == 0 && o.Load == nil && o.Runs == nil {
 		return nil
 	}
-<<<<<<< HEAD
-	o.Version, o.Commit, o.Waits = f.Version, f.Commit, map[string]string{}
-=======
 	o.Ends = f.ends.Load()
 	o.Waits = map[string]string{}
->>>>>>> main
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {
 			if it := state.Items[id.(string)]; it != nil && !it.Ended {

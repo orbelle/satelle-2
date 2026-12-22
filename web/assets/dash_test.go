@@ -82,7 +82,7 @@ func TestAC7StateColoursMatchTheTUIAndMeetWCAGAA(t *testing.T) {
 	dark := palette(block(t, tokens, ":root"), block(t, tokens, `[data-theme="dark"]`))
 	for theme, p := range map[string]map[string]string{"light": light, "dark": dark} {
 		for _, fg := range []string{"--ink", "--muted", "--accent", "--state-running", "--state-waiting", "--state-held", "--state-parked", "--state-done"} {
-			for _, bg := range []string{"--bg", "--panel", "--row-hover", "--chip", "--expand-bg"} {
+			for _, bg := range []string{"--bg", "--panel", "--row-hover", "--chip"} {
 				if p[fg] == "" || p[bg] == "" {
 					t.Fatalf("AC7: %s theme lacks %s or %s", theme, fg, bg)
 				}
@@ -199,66 +199,5 @@ func TestTheDarkThemeNeedsNoScriptAC6(t *testing.T) {
 	followed := palette(block(t, preferred, ":root:not([data-theme])"))
 	if len(chosen) == 0 || !maps.Equal(chosen, followed) {
 		t.Errorf("AC6: the dark palette without script is %v, and with it %v", followed, chosen)
-	}
-}
-
-func TestTheWholeRowOpensAC1(t *testing.T) {
-	sheet := css(t, "css/pages.css")
-	for selector, want := range map[string][]string{
-		".rows tr":            {"display: grid;", "position: relative;", "z-index: 0;"},
-		".opens::after":       {`content: "";`, "position: absolute;", "inset: 0;"},
-		".opens:hover":        {"filter: none;"},
-		".rows a:not(.opens)": {"position: relative;", "z-index: 1;"},
-		".rows tr.detail":     {"display: block;", "background: var(--expand-bg);"},
-		".rows, .rows thead, .rows tbody, .rows td": {"display: block;"},
-	} {
-		rule := block(t, sheet, "\n"+selector)
-		for _, w := range want {
-			if !strings.Contains(rule, w) {
-				t.Errorf("AC1: %s lacks %s: %s", selector, w, rule)
-			}
-		}
-	}
-	for _, name := range []string{"css/page.css", "css/dash.css", "css/pages.css"} {
-		for _, m := range regexp.MustCompile(`(?m)^\s*([^{}\n]*)\{([^}]*)\}`).FindAllStringSubmatch(css(t, name), -1) {
-			for selector := range strings.SplitSeq(m[1], ",") {
-				selector = strings.TrimSpace(selector)
-				holds := selector == ".opens" || strings.HasSuffix(selector, " .opens") || strings.HasSuffix(selector, " td") || strings.HasSuffix(selector, "td:first-child")
-				if holds && regexp.MustCompile(`position:|transform:|filter:|contain:`).MatchString(m[2]) {
-					t.Errorf("AC1: %s in %s keeps the opener from covering its row: %s", selector, name, m[2])
-				}
-			}
-		}
-	}
-	dash := css(t, "css/dash.css")
-	for level, token := range map[string]string{"normal": "--state-running", "busy": "--state-waiting", "over": "--state-held", "dim": "--state-parked"} {
-		if !strings.Contains(dash, ".seg-"+level+" { color: var("+token+");") {
-			t.Errorf("AC6: a block that is %s is not coloured %s", level, token)
-		}
-	}
-	if rule := block(t, dash, ".meter"); !strings.Contains(rule, "letter-spacing: 1px;") || !strings.Contains(rule, "font-family: var(--mono);") {
-		t.Errorf("AC6: %s", rule)
-	}
-}
-
-func TestTheRowsFitANarrowScreenAC8(t *testing.T) {
-	sheet := css(t, "css/pages.css")
-	wide, narrow, ok := strings.Cut(sheet, "@media (max-width: 640px) {")
-	if !ok || !strings.Contains(wide, ".rows tr {") {
-		t.Fatal("AC8: the rows are not laid out before the narrow screen changes them")
-	}
-	for _, want := range []string{".stack, .stack tbody, .stack tr, .stack td { display: block; }", ".stack thead { display: none; }", ".stack td[data-label]::before { content: attr(data-label)"} {
-		if !strings.Contains(narrow, want) {
-			t.Errorf("AC8: a narrow screen lacks %s", want)
-		}
-	}
-	if strings.Contains(narrow, ".rows") || strings.Contains(narrow, ".opens") || strings.Contains(narrow, "position:") {
-		t.Error("AC8: on a narrow screen the row does not open as a whole")
-	}
-	if !strings.Contains(sheet, ".opens:focus-visible::after { outline: 2px solid var(--accent);") {
-		t.Error("AC8: the row does not show that the keyboard is on it")
-	}
-	if rule := block(t, sheet, ".unseen"); strings.Contains(rule, "display:") || strings.Contains(rule, "visibility:") {
-		t.Errorf("AC8: what is hidden from sight is hidden from a screen reader too: %s", rule)
 	}
 }

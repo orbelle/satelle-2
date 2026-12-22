@@ -83,10 +83,6 @@ type Agent struct {
 type Factory struct {
 	Root    string
 	Version string
-<<<<<<< HEAD
-	Commit  string
-=======
->>>>>>> main
 	scratch string
 	exports string
 	Book    *engine.Book

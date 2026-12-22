@@ -309,12 +309,7 @@ func (k *kept) summary(due []engine.Action) status {
 			continue
 		}
 		it := k.state.Items[a.Item]
-<<<<<<< HEAD
-		l := line{Item: a.Item, Title: it.Title, Step: a.Step, Gate: a.Gate, Part: a.Part, What: a.Reason}
-		flow := k.workflow(it)
-=======
-		l := line{Item: a.Item, Title: it.Title, Step: a.Step, What: a.Reason, Due: a.Kind != engine.KindWait}
->>>>>>> main
+		l := line{Item: a.Item, Title: it.Title, Step: a.Step, Gate: a.Gate, Part: a.Part, What: a.Reason, Due: a.Kind != engine.KindWait}
 		switch {
 		case a.Kind == engine.KindCheck:
 		case a.Kind == engine.KindWait && (k.workflow(it).Steps[it.Step].Park || it.Stay != ""):

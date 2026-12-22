@@ -142,7 +142,7 @@ func (p page) sent(a cloud.Act) sent {
 	case settled:
 		s.State = stateMade
 	default:
-		s.Beyond = !slices.ContainsFunc(p.Hosts, func(h machine) bool { return h.Prime })
+		s.Beyond = !slices.ContainsFunc(p.Hosts, func(h cloud.Host) bool { return h.Prime })
 	}
 	if settled && p.Known(e.Subject) {
 		s.Item = e.Subject
