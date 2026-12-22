@@ -343,16 +343,16 @@ func TestAC5WhatAHostHasIsLookedAtAgainWhenItWasFoundWantingAndForgottenWhenItFa
 	looks := 0
 	look := func(err error) func() error { return func() error { looks++; return err } }
 	a.learn("one", time.Hour, 0, look(fmt.Errorf("no")))
-	if o := a.offer(); o.Lacks["one"] != "no" || len(o.Has) != 0 {
+	if o := a.offer(nil); o.Lacks["one"] != "no" || len(o.Has) != 0 {
 		t.Errorf("%+v", o)
 	}
 	a.learn("one", time.Hour, 0, look(nil))
 	a.learn("one", time.Hour, 0, look(nil))
-	if o := a.offer(); looks != 2 || !slices.Equal(o.Has, []string{"one"}) || len(o.Lacks) != 0 {
+	if o := a.offer(nil); looks != 2 || !slices.Equal(o.Has, []string{"one"}) || len(o.Lacks) != 0 {
 		t.Errorf("after %d looks %+v", looks, o)
 	}
 	a.forget("one")
-	if o := a.offer(); len(o.Has) != 0 {
+	if o := a.offer(nil); len(o.Has) != 0 {
 		t.Errorf("an old answer is given: %+v", o)
 	}
 }
@@ -720,6 +720,84 @@ echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed",
 	a.until("the first ends", func() bool { return a.ended("sto_1") })
 }
 
+func TestThePrimeGivesAnItemToTheMachineWithTheMostRoom(t *testing.T) {
+	w := newSmall(t)
+	w.edit("satelle.toml", "items = 2", "items = 3")
+	git(t, w.Root, "commit", "--quiet", "-am", "Three items")
+	w.apply()
+	has := []string{repositoryOf("child"), remoteOf("child")}
+	w.able.items = 3
+	for _, need := range has {
+		w.able.found[need] = finding{}
+	}
+	numbers := func(two, three int) {
+		hosts := []cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}}
+		for i, n := range []int{two, three} {
+			text, err := json.Marshal(offer{Items: n, Has: has})
+			must(t, err)
+			hosts = append(hosts, cloud.Host{ID: int64(i + 2), Machine: "attic", Serves: true, Offer: text})
+		}
+		w.role.know(hosts)
+	}
+	goes := func(id, want string) {
+		t.Helper()
+		if who, why, _ := w.assign(t.Context(), engine.Action{Item: id, Step: "first"}); who != want {
+			t.Errorf("%s goes to %q and not to %s: %s", id, who, want, why)
+		}
+	}
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+	}
+	numbers(4, 5)
+	goes("sto_1", "host 3")
+	w.begin("sto_1", "host 3")
+	w.begin("sto_2", "host 3")
+	goes("sto_3", "host 2")
+	numbers(3, 5)
+	goes("sto_3", "host 1")
+	numbers(9, 5)
+	goes("sto_3", "host 2")
+	goes("sto_1", "host 3")
+}
+
+func TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook(t *testing.T) {
+	w := newSmall(t)
+	proc(t)
+	w.edit("satelle.toml", "items = 2", "items = 3\nload = { cpu = 80, down = \"15s\", up = \"15s\" }")
+	git(t, w.Root, "commit", "--quiet", "-am", "Three items, and a limit")
+	w.apply()
+	must(t, w.learn(t.Context()))
+	for _, need := range []string{repositoryOf("child"), remoteOf("child")} {
+		w.able.found[need] = finding{}
+	}
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "One", Repository: "child"}, ann))
+	must(t, w.Book.Create("sto_2", engine.Created{Title: "Two", Repository: "child"}, ann))
+	start := time.Now()
+	for i, want := range []int{3, 3, 2, 2, 1} {
+		stat(t, 100*i, 0)
+		must(t, w.measure(t.Context(), start.Add(time.Duration(i)*measuring)))
+		sent := w.offer()
+		o, ok := offered(cloud.Host{Offer: sent})
+		if !ok || o.Items != want || i != 0 && o.Load.Number != want {
+			t.Fatalf("after %d readings the offer is %s, and the number is %d", i+1, sent, want)
+		}
+	}
+	this := cloud.Host{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}
+	that := cloud.Host{ID: 2, Machine: "attic", Serves: true, Offer: w.offer()}
+	next := engine.Action{Item: "sto_2", Step: "first"}
+	two, err := json.Marshal(offer{Items: 2, Has: []string{repositoryOf("child"), remoteOf("child")}})
+	must(t, err)
+	w.role.know([]cloud.Host{this, {ID: 3, Machine: "shed", Serves: true, Offer: two}})
+	if who, why, _ := w.assign(t.Context(), next); who != "host 3" {
+		t.Errorf("the prime has one place and gives the item to %q: %s", who, why)
+	}
+	w.role.know([]cloud.Host{this, that})
+	w.begin("sto_1", "host 2")
+	if why, full := w.unfit(t.Context(), that, next, "child", w.held()["host 2"]); why != "it works on 1 of 1 items" || !full {
+		t.Errorf("a second item for a host whose number is 1: %q", why)
+	}
+}
+
 func TestAC2AnItemWaitsForAPlaceOnlyOnTheHostsThatCouldTakeIt(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
@@ -763,21 +841,19 @@ func TestAC4AHostThatLacksTheAppliedCommitOrAnAgentIsNotOneWithoutAPlace(t *test
 	w.edit("satelle.toml", "items = 2", "items = 2\n[machine.pressure]\ncpu = 30")
 	git(t, w.Root, "commit", "--quiet", "-am", "Set limits")
 	w.apply()
-	old := pressureDir
-	pressureDir = t.TempDir()
-	defer func() { pressureDir = old }()
+	proc(t)
 	source, err := w.source()
 	must(t, err)
 	agents, err := w.agentsAt(t.Context(), source)
 	must(t, err)
 	learnt := func(cpu int) offer {
 		t.Helper()
-		write(t, filepath.Join(pressureDir, "cpu"), fmt.Sprintf("some avg10=%d.00 avg60=1.00 avg300=0.00 total=1\n", cpu))
+		write(t, filepath.Join(procDir, "pressure", "cpu"), fmt.Sprintf("some avg10=%d.00 avg60=1.00 avg300=0.00 total=1\n", cpu))
 		for name := range agents {
 			w.able.found[agentOf(name)] = finding{until: time.Now().Add(time.Hour)}
 		}
 		must(t, w.learn(t.Context()))
-		o := w.able.offer()
+		o := w.able.offer(nil)
 		o.Has, o.Lacks = []string{repositoryOf("child"), remoteOf("child"), agentOf("writer")}, nil
 		return o
 	}
