@@ -43,11 +43,11 @@ func TestAC1AC3TheHubTakesTwoSettingsAndStartsBeforeItsDatabaseIsReady(t *testin
 			t.Fatalf("AC3: before the database is ready: %v", err)
 		}
 		defer work.Close()
-		if work.Known(t.Context()) == nil {
+		if _, err := work.Known(t.Context()); err == nil {
 			t.Error("AC3: the hub says that a database with no schema is ready")
 		}
 		defer func() {
-			if err := work.Known(t.Context()); err != nil {
+			if _, err := work.Known(t.Context()); err != nil {
 				t.Errorf("AC3: once the server has started: %v", err)
 			}
 		}()

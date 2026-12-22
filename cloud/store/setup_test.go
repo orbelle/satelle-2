@@ -49,7 +49,8 @@ func started(t *testing.T, s store.Setup) (string, error) {
 	var said bytes.Buffer
 	server, err := store.OpenServer(t.Context(), s, nil, log.New(&said, "", 0))
 	if err == nil {
-		must(t, server.Known(t.Context()))
+		_, err := server.Known(t.Context())
+		must(t, err)
 		server.Close()
 	}
 	for _, secret := range []string{cloudtest.Password, "another-password", "SCRAM", "example.com", "127.0.0.1"} {
@@ -75,7 +76,8 @@ func ready(t *testing.T, address string) error {
 	hub, err := store.OpenHub(t.Context(), address, nil)
 	must(t, err)
 	defer hub.Close()
-	return hub.Known(t.Context())
+	_, err = hub.Known(t.Context())
+	return err
 }
 
 func TestAC1AC6TheServerMakesTheSameOfAnEmptyDatabaseAndOfThoseOfV234AndV235(t *testing.T) {
@@ -238,14 +240,14 @@ func TestAC3AHubThatStartsFirstNeedsNoRestart(t *testing.T) {
 	hub, err := store.OpenHub(t.Context(), d.Hub, nil)
 	must(t, err)
 	defer hub.Close()
-	if err := hub.Known(t.Context()); err == nil || strings.Contains(err.Error(), "127.0.0.1") {
+	if _, err := hub.Known(t.Context()); err == nil || strings.Contains(err.Error(), "127.0.0.1") {
 		t.Errorf("AC3: before the server the hub says %v", err)
 	}
 	if n := count(t, connect(t, d.Owner), "SELECT count(*) FROM pg_namespace WHERE nspname = 'cloud'"); n != 0 {
 		t.Error("AC3: the hub made the schema")
 	}
 	d.Open(t, cloudtest.Ann, silent).Close()
-	if err := hub.Known(t.Context()); err != nil {
+	if _, err := hub.Known(t.Context()); err != nil {
 		t.Errorf("AC3: after the server the hub says %v", err)
 	}
 }
@@ -263,9 +265,19 @@ func TestAC4AServiceWorksOnANewerSchemaWhenTheLowestVersionSaysSo(t *testing.T) 
 		t.Errorf("AC4: an older server took from the newer hub a right: %q", got)
 	}
 	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET lowest = 3")
-	if err := ready(t, d.Hub); err == nil || !strings.Contains(err.Error(), "needs a program that knows version 3") {
-		t.Errorf("AC4: the hub, on a schema that it may not use: %v", err)
+	refused := func(name, want string) {
+		t.Helper()
+		if err := ready(t, d.Hub); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("AC4: the hub, %s: %v", name, err)
+		}
 	}
+	refused("on a schema that it may not use", "needs a program of version 3 or later")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET lowest = NULL")
+	refused("on a later schema that names no lowest version", "needs a program of version 3 or later")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 1, lowest = 1")
+	refused("on a schema that is behind", "this program needs 2")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 2", "ALTER TABLE cloud.version DROP COLUMN lowest")
+	must(t, ready(t, d.Hub))
 }
 
 func TestAC7EachCheckThatFailsIsNamedWithWhatRepairsIt(t *testing.T) {

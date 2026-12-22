@@ -48,7 +48,7 @@ type Server struct {
 var _ cloud.Reader = (*Server)(nil)
 
 func OpenServer(ctx context.Context, s Setup, tracer pgx.QueryTracer, log *log.Logger) (*Server, error) {
-	pool, err := s.ready(ctx, tracer, log)
+	pool, err := Schema.SetUp(ctx, s, tracer, log)
 	if err != nil {
 		return nil, err
 	}
@@ -57,12 +57,12 @@ func OpenServer(ctx context.Context, s Setup, tracer pgx.QueryTracer, log *log.L
 
 func (s *Server) Close() { s.pool.Close() }
 
-func (s *Server) Known(ctx context.Context) error { return known(ctx, s.pool) }
+func (s *Server) Known(ctx context.Context) (int, error) { return known(ctx, s.pool) }
 
 func (s *Server) SignIn(ctx context.Context, subject string) (string, error) {
 	session := Secret()
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(settingUp)); err != nil {
+		if err := lock(ctx, tx, claiming); err != nil {
 			return err
 		}
 		account, err := s.owner.account(ctx, tx, subject)
@@ -198,10 +198,6 @@ func (s *Server) Events(ctx context.Context, account int64, factory string, afte
 		}
 		return e, err
 	})
-}
-
-type querier interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
 func factoryID(ctx context.Context, q querier, account int64, name string) (id int64, err error) {

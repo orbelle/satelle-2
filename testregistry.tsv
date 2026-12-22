@@ -42,6 +42,7 @@ package	name	class	reference
 ./cloud/service	TestAC9TheReportCountsRequestsTimesErrorsAndTheDatabase	unclassified	
 ./cloud/store	TestAC1AC6TheServerMakesTheSameOfAnEmptyDatabaseAndOfThoseOfV234AndV235	unclassified	
 ./cloud/store	TestAC1AKeyThatNobodyConfirmsIsGoneAfterAWhile	unclassified	
+./cloud/store	TestAC1NoVersionOfTheSchemaTakesAwayWhatTheReleaseBeforeItUses	unclassified	
 ./cloud/store	TestAC1SeveralServersStartAtOnce	unclassified	
 ./cloud/store	TestAC2NothingOfTheOldServerIsReadOrChanged	unclassified	
 ./cloud/store	TestAC2TheHubsLoginHasOnlyTheRightsTheHubNeeds	unclassified	

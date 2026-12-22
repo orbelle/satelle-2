@@ -10,12 +10,17 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type version struct {
-	lowest int
-	text   string
+type Version struct {
+	Tables string
+	Rights []string
+	Lowest int
 }
 
-var versions = []version{{1, `
+type Versions []Version
+
+var firstRights = []string{"credentials.account SELECT", "credentials.hash SELECT", "events INSERT", "events SELECT", "factories INSERT", "factories SELECT", "version SELECT"}
+
+var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	namespace text NOT NULL,
@@ -56,7 +61,7 @@ CREATE TABLE cloud.events (
 	event text NOT NULL,
 	PRIMARY KEY (factory, sequence)
 );
-`}, {1, `
+`}, {Lowest: 1, Rights: append([]string{"credentials.factory SELECT"}, firstRights...), Tables: `
 CREATE TABLE cloud.keys (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	account bigint NOT NULL REFERENCES cloud.accounts,
@@ -115,20 +120,29 @@ func connect(ctx context.Context, address string, tracer pgx.QueryTracer) (*pgxp
 	return pgxpool.NewWithConfig(ctx, config)
 }
 
-func fits(at, lowest int) error {
-	if at < len(versions) {
-		return plain(fmt.Sprintf("the schema cloud is at version %d, and this program needs %d, which satelle-server makes when it starts", at, len(versions)))
+func (v Versions) fits(at, lowest int) error {
+	if at < len(v) {
+		return plain(fmt.Sprintf("the schema cloud is at version %d, and this program needs %d, which satelle-server makes when it starts", at, len(v)))
 	}
-	if lowest > len(versions) {
-		return plain(fmt.Sprintf("the schema cloud is at version %d, which needs a program that knows version %d, and this one knows %d", at, lowest, len(versions)))
+	if lowest > len(v) {
+		return plain(fmt.Sprintf("the schema cloud is at version %d, which needs a program of version %d or later, and this program is of version %d", at, lowest, len(v)))
 	}
 	return nil
 }
 
-func known(ctx context.Context, pool *pgxpool.Pool) error {
-	var at, lowest int
-	if err := pool.QueryRow(ctx, "SELECT coalesce(max(version), 0), coalesce(max(lowest), 0) FROM cloud.version").Scan(&at, &lowest); err != nil {
-		return cause(err)
+type querier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func versionOf(ctx context.Context, q querier) (at, lowest int, err error) {
+	err = q.QueryRow(ctx, "SELECT coalesce(max(version), 0), coalesce(max((to_jsonb(v)->>'lowest')::integer), max(version), 0) FROM cloud.version v").Scan(&at, &lowest)
+	return at, lowest, err
+}
+
+func known(ctx context.Context, pool *pgxpool.Pool) (int, error) {
+	at, lowest, err := versionOf(ctx, pool)
+	if err != nil {
+		return 0, cause(err)
 	}
-	return fits(at, lowest)
+	return at, Schema.fits(at, lowest)
 }

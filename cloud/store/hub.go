@@ -26,14 +26,15 @@ func OpenHub(ctx context.Context, address string, tracer pgx.QueryTracer) (*Hub,
 
 func (h *Hub) Close() { h.pool.Close() }
 
-func (h *Hub) Known(ctx context.Context) error {
-	if err := known(ctx, h.pool); err != nil {
-		return err
+func (h *Hub) Known(ctx context.Context) (int, error) {
+	at, err := known(ctx, h.pool)
+	if err != nil {
+		return at, err
 	}
 	if _, err := h.pool.Exec(ctx, "SELECT c.hash, c.account, c.factory FROM cloud.credentials c, cloud.factories, cloud.events LIMIT 0"); err != nil {
-		return cause(err)
+		return at, cause(err)
 	}
-	return nil
+	return at, nil
 }
 
 func (h *Hub) Account(ctx context.Context, token string) (account int64, only string, err error) {

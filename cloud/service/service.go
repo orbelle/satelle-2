@@ -37,7 +37,7 @@ type Program struct {
 
 type Work struct {
 	Handler http.Handler
-	Known   func(context.Context) error
+	Known   func(context.Context) (int, error)
 	Close   func()
 }
 
@@ -166,14 +166,15 @@ func metricsOnly(report *Report) http.Handler {
 	return mux
 }
 
-func (p Program) health(known func(context.Context) error, log *log.Logger) http.HandlerFunc {
+func (p Program) health(known func(context.Context) (int, error), log *log.Logger) http.HandlerFunc {
 	var fault atomic.Value
 	fault.Store("")
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), patience)
 		defer cancel()
 		now := ""
-		if err := known(ctx); err != nil {
+		at, err := known(ctx)
+		if err != nil {
 			now = err.Error()
 		}
 		if was := fault.Swap(now); was != now && now != "" {
@@ -181,7 +182,7 @@ func (p Program) health(known func(context.Context) error, log *log.Logger) http
 		} else if was != now {
 			log.Print("the database is ready")
 		}
-		h := cloud.Health{Name: p.Name, Version: p.Version, Commit: p.commit(), Machine: os.Getenv(machineSetting), Database: now == ""}
+		h := cloud.Health{Name: p.Name, Version: p.Version, Commit: p.commit(), Machine: os.Getenv(machineSetting), Database: err == nil, Schema: at}
 		status := http.StatusOK
 		if !h.Database {
 			status = http.StatusServiceUnavailable

@@ -33,8 +33,9 @@ do not apply to these two.
   reads only what is new for each page, and forgets a factory that nobody has
   read for 30 minutes. Both take `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`.
   Each program run with no arguments lists its settings.
-- `GET /healthz` of each says its name, version, commit, machine and whether
-  its database answers; it answers `503` when the database does not.
+- `GET /healthz` of each says its name, version, commit, machine, whether its
+  database answers, and the version of the schema of that database (0 when it
+  cannot be read); it answers `503` when the database does not.
 - Their tables are in the Postgres schema `cloud`. Start the server first, then
   the hub, then the site; nothing is done to the database before. Give
   `SATELLE_SERVER_DATABASE_URL` the administrator's login of the database: at each
@@ -45,8 +46,11 @@ do not apply to these two.
   server makes that login for the hub and gives it only what the hub needs. The
   hub can also use the login of the server. A hub that starts first says in
   `/healthz` that its database is not ready, and works once the server is done.
-- `cloud.version` holds the version of the schema and the lowest version that a
-  program must know to work on it, so the release before goes on working.
+- A new version of the schema adds and does not take away, so the running services
+  go on. The database keeps the lowest version whose programs still work on it: a
+  service works when its own version lies between that one and the version of the
+  database. A version that takes something away raises the lowest one, in a
+  release after the one that stopped using it.
 - The account of `SATELLE_SERVER_OWNER_EMAIL` is super admin after every start.
   When the setting names another address, the sessions, machine sign-ins and keys
   of the earlier one end.

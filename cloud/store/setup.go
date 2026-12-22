@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -35,11 +36,12 @@ var (
 
 const (
 	settingUp   = 7305805931
+	claiming    = settingUp + 1
 	denied      = "42501"
 	badPassword = "28P01"
 )
 
-func (s Setup) ready(ctx context.Context, tracer pgx.QueryTracer, log *log.Logger) (*pgxpool.Pool, error) {
+func (v Versions) SetUp(ctx context.Context, s Setup, tracer pgx.QueryTracer, log *log.Logger) (*pgxpool.Pool, error) {
 	began, at := time.Now(), reached
 	var before, after int
 	pool, err := connect(ctx, s.Address, tracer)
@@ -48,7 +50,7 @@ func (s Setup) ready(ctx context.Context, tracer pgx.QueryTracer, log *log.Logge
 	}
 	if err == nil {
 		err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {
-			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(settingUp)); err != nil {
+			if err := lock(ctx, tx, settingUp); err != nil {
 				return err
 			}
 			at = writable
@@ -56,7 +58,10 @@ func (s Setup) ready(ctx context.Context, tracer pgx.QueryTracer, log *log.Logge
 				return err
 			}
 			at = familiar
-			if before, after, err = migrate(ctx, tx); err != nil {
+			if before, after, err = v.migrate(ctx, tx); err != nil {
+				return err
+			}
+			if err := lock(ctx, tx, claiming); err != nil {
 				return err
 			}
 			if err := s.Owner.endOthers(ctx, tx, 0); err != nil {
@@ -65,10 +70,10 @@ func (s Setup) ready(ctx context.Context, tracer pgx.QueryTracer, log *log.Logge
 			if _, err := s.Owner.account(ctx, tx, ""); err != nil {
 				return err
 			}
-			if before > len(versions) {
+			if before > len(v) {
 				return nil
 			}
-			return s.hub(ctx, tx, log)
+			return s.hub(ctx, tx, v[after-1].Rights, log)
 		})
 	}
 	if err != nil {
@@ -79,6 +84,11 @@ func (s Setup) ready(ctx context.Context, tracer pgx.QueryTracer, log *log.Logge
 	}
 	log.Printf("the database is ready: the schema cloud was at version %d and is at version %d, after %s", before, after, time.Since(began).Round(time.Millisecond))
 	return pool, nil
+}
+
+func lock(ctx context.Context, tx pgx.Tx, which int64) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", which)
+	return err
 }
 
 func own(ctx context.Context, tx pgx.Tx) error {
@@ -116,7 +126,7 @@ func own(ctx context.Context, tx pgx.Tx) error {
 	return trial.Rollback(ctx)
 }
 
-func migrate(ctx context.Context, tx pgx.Tx) (before, after int, err error) {
+func (v Versions) migrate(ctx context.Context, tx pgx.Tx) (before, after int, err error) {
 	var there, bounded bool
 	if err := tx.QueryRow(ctx, `SELECT to_regclass('cloud.version') IS NOT NULL,
 		EXISTS (SELECT FROM pg_attribute WHERE attrelid = to_regclass('cloud.version') AND attname = 'lowest')`).Scan(&there, &bounded); err != nil {
@@ -128,30 +138,30 @@ func migrate(ctx context.Context, tx pgx.Tx) (before, after int, err error) {
 		}
 	}
 	if !bounded {
-		if _, err := tx.Exec(ctx, "ALTER TABLE cloud.version ADD COLUMN lowest integer NOT NULL DEFAULT 1"); err != nil {
+		if _, err := tx.Exec(ctx, "ALTER TABLE cloud.version ADD COLUMN lowest integer"); err != nil {
 			return 0, 0, err
 		}
 	}
-	var lowest int
-	if err := tx.QueryRow(ctx, "SELECT coalesce(max(version), 0), coalesce(max(lowest), 0) FROM cloud.version").Scan(&before, &lowest); err != nil {
+	before, lowest, err := versionOf(ctx, tx)
+	if err != nil {
 		return 0, 0, err
 	}
-	if before >= len(versions) {
-		return before, before, fits(before, lowest)
+	if before > len(v) || before == len(v) && bounded {
+		return before, before, v.fits(before, lowest)
 	}
-	for _, v := range versions[before:] {
-		if _, err := tx.Exec(ctx, v.text); err != nil {
+	for _, next := range v[before:] {
+		if _, err := tx.Exec(ctx, next.Tables); err != nil {
 			return before, before, err
 		}
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM cloud.version"); err != nil {
 		return before, before, err
 	}
-	_, err = tx.Exec(ctx, "INSERT INTO cloud.version (version, lowest) VALUES ($1, $2)", len(versions), versions[len(versions)-1].lowest)
-	return before, len(versions), err
+	_, err = tx.Exec(ctx, "INSERT INTO cloud.version (version, lowest) VALUES ($1, $2)", len(v), v[len(v)-1].Lowest)
+	return before, len(v), err
 }
 
-func (s Setup) hub(ctx context.Context, tx pgx.Tx, log *log.Logger) error {
+func (s Setup) hub(ctx context.Context, tx pgx.Tx, rights []string, log *log.Logger) error {
 	var same, there, may bool
 	if s.HubLogin == "" {
 		return nil
@@ -180,7 +190,7 @@ func (s Setup) hub(ctx context.Context, tx pgx.Tx, log *log.Logger) error {
 	if !there {
 		return nil
 	}
-	return grant(ctx, tx, s.HubLogin)
+	return grant(ctx, tx, s.HubLogin, rights)
 }
 
 func (s Setup) differs(ctx context.Context, as *pgx.ConnConfig) bool {
@@ -247,15 +257,7 @@ func scram(password string) (string, error) {
 	return fmt.Sprintf("SCRAM-SHA-256$%d:%s$%s:%s", rounds, text(salt), text(stored[:]), text(key("Server Key"))), nil
 }
 
-var hubRights = []string{
-	"cloud USAGE",
-	"credentials.account SELECT", "credentials.factory SELECT", "credentials.hash SELECT",
-	"events INSERT", "events SELECT",
-	"factories INSERT", "factories SELECT",
-	"version SELECT",
-}
-
-func grant(ctx context.Context, tx pgx.Tx, login string) error {
+func grant(ctx context.Context, tx pgx.Tx, login string, rights []string) error {
 	rows, err := tx.Query(ctx, `WITH hub AS (SELECT oid FROM pg_roles WHERE rolname = $1)
 		SELECT n.nspname || ' ' || a.privilege_type FROM pg_namespace n, aclexplode(n.nspacl) a, hub WHERE n.nspname = 'cloud' AND a.grantee = hub.oid
 		UNION ALL SELECT c.relname || ' ' || a.privilege_type FROM pg_class c, aclexplode(c.relacl) a, hub
@@ -269,16 +271,21 @@ func grant(ctx context.Context, tx pgx.Tx, login string) error {
 	if err != nil {
 		return err
 	}
-	if slices.Sort(held); slices.Equal(held, hubRights) {
+	wanted := append([]string{"cloud USAGE"}, rights...)
+	slices.Sort(wanted)
+	if slices.Sort(held); slices.Equal(held, wanted) {
 		return nil
 	}
-	_, err = tx.Exec(ctx, fmt.Sprintf(`
-REVOKE ALL ON ALL TABLES IN SCHEMA cloud FROM %[1]s;
-REVOKE ALL ON SCHEMA cloud FROM %[1]s;
-GRANT USAGE ON SCHEMA cloud TO %[1]s;
-GRANT SELECT ON cloud.version TO %[1]s;
-GRANT SELECT (hash, account, factory) ON cloud.credentials TO %[1]s;
-GRANT SELECT, INSERT ON cloud.factories, cloud.events TO %[1]s;
-`, pgx.Identifier{login}.Sanitize()))
+	hub := pgx.Identifier{login}.Sanitize()
+	statements := []string{"REVOKE ALL ON ALL TABLES IN SCHEMA cloud FROM " + hub, "REVOKE ALL ON SCHEMA cloud FROM " + hub, "GRANT USAGE ON SCHEMA cloud TO " + hub}
+	for _, right := range rights {
+		of, may, _ := strings.Cut(right, " ")
+		table, column, narrow := strings.Cut(of, ".")
+		if narrow {
+			may += " (" + column + ")"
+		}
+		statements = append(statements, "GRANT "+may+" ON cloud."+table+" TO "+hub)
+	}
+	_, err = tx.Exec(ctx, strings.Join(statements, ";"))
 	return err
 }
