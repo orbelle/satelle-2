@@ -65,6 +65,7 @@ type Action struct {
 	By          string     `json:",omitempty"`
 	Role        string     `json:",omitempty"`
 	Gates       [][]string `json:",omitempty"`
+	Request     *Action    `json:"-"`
 	seq         uint64
 }
 
@@ -348,6 +349,7 @@ func (v view) ask(name string, part int, g Gate) Action {
 	}
 	a.Attempt = v.it.Tries[key(name, part)] + 1
 	a.Evidence, a.Carries = v.it.Last.Evidence, v.it.Carries
+	a.Request = v.requested()
 	return a
 }
 
@@ -358,9 +360,23 @@ func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 	} else if open.Asked {
 		a = v.base(KindCheck, "gate "+name+" has been asked and not answered")
 		a.Command = g.Answer
+		if r := v.it.Request; r != nil && open.seq > r.seq {
+			a.Request = v.requested()
+		}
 	}
 	a.Gate, a.Part, a.Attempt, a.Person = name, part, open.Attempt, g.Person
 	return a
+}
+
+func (v view) requested() *Action {
+	if v.it.Request == nil {
+		return nil
+	}
+	r := *v.it.Request
+	if to, _, err := v.target(r.To, r.At); err == nil {
+		r.To = to
+	}
+	return &r
 }
 
 func (v view) request() []Action {

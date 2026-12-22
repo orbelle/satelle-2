@@ -26,6 +26,7 @@ const (
 	cannotExit  = 75
 	reasonLines = 40
 	reasonBytes = 4000
+	moveEnv     = "SATELLE_MOVE_"
 )
 
 type Commands struct {
@@ -58,18 +59,23 @@ func (c Commands) Run(ctx context.Context, a Action) Report {
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.Env = append(append(os.Environ(), c.Env...), "SATELLE_ITEM="+a.Item, "SATELLE_WORKFLOW="+a.Workflow, "SATELLE_VERSION="+a.Version,
+	hide := c.Hide
+	if hide == nil {
+		hide = func(text string) string { return text }
+	}
+	inherited := slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, moveEnv) })
+	cmd.Env = append(append(inherited, c.Env...), "SATELLE_ITEM="+a.Item, "SATELLE_WORKFLOW="+a.Workflow, "SATELLE_VERSION="+a.Version,
 		"SATELLE_STEP="+a.Step, "SATELLE_GATE="+a.Gate, fmt.Sprintf("SATELLE_ATTEMPT=%d", a.Attempt), "SATELLE_REVISION="+a.Revision.ID,
 		"SATELLE_CARRIES="+strings.Join(carries, " "), "SATELLE_SEND_BACK="+back)
+	if r := a.Request; r != nil {
+		cmd.Env = append(cmd.Env, moveEnv+"BY="+hide(r.By), moveEnv+"TO="+r.To, moveEnv+"REASON="+hide(r.Reason))
+	}
 	err = cmd.Run()
 	if cmd.ProcessState == nil {
 		return Report{Verdict: Cannot, Reason: err.Error()}
 	}
 	output, _ := os.ReadFile(out.Name())
-	text := string(output)
-	if c.Hide != nil {
-		text = c.Hide(text)
-	}
+	text := hide(string(output))
 	lines := strings.Split(strings.TrimSpace(strings.ToValidUTF8(text, "?")), "\n")
 	last := strings.TrimSpace(lines[len(lines)-1])
 	r := Report{Verdict: Failed, Reason: tail(lines)}

@@ -247,6 +247,10 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 		{"commands that may be run", strings.Join(made.commands, ", ")},
 		{"items carried", strings.Join(carries, ", ")},
 	}
+	if r := a.Request; r != nil {
+		facts = append(facts, fact{"move asked for by", r.By}, fact{"move to", r.To},
+			fact{"reason for the move", strings.ReplaceAll(strings.TrimSpace(veil(r.Reason)), "\n", "\n  ")})
+	}
 	if a.Kind == engine.KindCold {
 		if facts, err = f.clean(ctx, a, s, &made, facts); err != nil {
 			return s, agent, made, err
