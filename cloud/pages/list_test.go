@@ -101,6 +101,11 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 			t.Errorf("AC1: %q does not show the name of the host: %s", query, body)
 		}
 	}
+	tag := w.get(listed).Header().Get("ETag")
+	w.source.hosts = []cloud.Host{{ID: 7, Machine: "cellar"}}
+	if again := w.get(listed, "If-None-Match", tag); again.Code != http.StatusOK || !strings.Contains(words(again.Body.String()), "worked on by cellar (host 7)") {
+		t.Errorf("AC1: after the host has a new name the list answers %d", again.Code)
+	}
 	w.finish(critic, engine.Passed, "", machine)
 	w.start("sto_1")
 	if row := w.row("", "sto_1"); strings.Contains(words(row), "worked on") || !strings.Contains(words(row), "assignee :patron") {

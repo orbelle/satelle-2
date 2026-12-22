@@ -254,7 +254,13 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 		return nil, "", false, err
 	}
 	l := h.layout(r, "")
-	asked, err := keyOf(l, r)
+	var hosts []cloud.Host
+	if template == "overview" || template == "stories" {
+		if hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
+			return nil, "", false, err
+		}
+	}
+	asked, err := keyOf(l, r, hosts)
 	if err != nil {
 		return nil, "", false, err
 	}
@@ -266,12 +272,7 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 		return nil, "", false, nil
 	}
 	l.Title = title + " · " + f.Name
-	p := page{Layout: l, Name: f.Name, Base: Address(f.ID), Status: k.status, Content: content, state: k.state}
-	if template == "overview" || template == "stories" {
-		if p.Hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
-			return nil, "", false, err
-		}
-	}
+	p := page{Layout: l, Name: f.Name, Base: Address(f.ID), Status: k.status, Content: content, Hosts: hosts, state: k.state}
 	count := "none"
 	if n := len(k.status.Person); n != 0 {
 		count = strconv.Itoa(n)
@@ -297,8 +298,12 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 	return body, tag, true, nil
 }
 
-func keyOf(l assets.Layout, r *http.Request) ([32]byte, error) {
-	data, err := json.Marshal([]any{l, r.URL.Path, r.URL.RawQuery})
+func keyOf(l assets.Layout, r *http.Request, hosts []cloud.Host) ([32]byte, error) {
+	names := make([]string, len(hosts))
+	for i, h := range hosts {
+		names[i] = h.Name()
+	}
+	data, err := json.Marshal([]any{l, r.URL.Path, r.URL.RawQuery, names})
 	return sha256.Sum256(data), err
 }
 
