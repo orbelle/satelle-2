@@ -37,7 +37,7 @@ func TestAPersonRunsAStoryAndAReleaseFromThePagesAC8(t *testing.T) {
 	i.serve()
 	file := filepath.Join(i.home, "letter.toml")
 	writeFile(t, file, "title = \"A letter\"\ntext = \"Dear reader\"\ncategory = \"letter\"\n")
-	id := i.ok("story", "new", file)
+	id := i.raise(file)
 
 	needs, story := server+"/f/trial/needs", server+"/f/trial/stories/"+id
 	does := func(address, button string, values url.Values) {

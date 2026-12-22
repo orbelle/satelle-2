@@ -209,7 +209,7 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 	raise := func(title string) string {
 		t.Helper()
 		writeFile(t, file, fmt.Sprintf("title = %q\ntext = \"a text\"\nrepository = \"trial\"\n", title))
-		return first.ok("story", "new", file)
+		return first.raise(file)
 	}
 	ended := func(ids []string) func() bool {
 		return func() bool {

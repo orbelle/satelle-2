@@ -214,12 +214,12 @@ func (b *Book) Create(id string, c Created, by Actor) error {
 		if !ok {
 			return entry{}, refuse("%s has no workflow: %q is not an applied one", id, n.Workflow)
 		}
-		if i := b.f.applied.Intake(b.f.state, b.now()); i != nil && i.Waiting >= i.Limit {
-			rule := set.Waiting.letsIn(c.Category, c.Tags)
-			if rule == "" {
-				return entry{}, refuse("no new story is taken: %s; %s", i, i.again())
+		if flow.Place() == flow.Start {
+			note, err := decider{b.f.applied, b.f.state, b.now()}.room("no new story is taken", c.Category, c.Tags)
+			if err != nil {
+				return entry{}, err
 			}
-			n.Reason = strings.TrimPrefix(fmt.Sprintf("%s; let in above the limit, %s; %s", c.Reason, rule, i), "; ")
+			n.Reason = noted(c.Reason, note)
 		}
 		return b.create(id, flow.Start, n)
 	})
@@ -280,13 +280,18 @@ func (v view) reword(c Created) (entry, error) {
 	if to := v.set.Choose(c.Category, c.Tags, it.Repository); to != it.Workflow && to != v.set.Choose(it.Category, it.Tags, it.Repository) {
 		return entry{}, refuse("%s is on workflow %q and cannot be moved to workflow %q", it.ID, it.Workflow, to)
 	}
-	return entry{OpReworded, it.ID, it.Step, Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags}}, nil
+	n := Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags}
+	if v.flow.Place() == v.flow.Start || it.Queue != "" || v.left() || v.held() {
+		return entry{OpReworded, it.ID, it.Step, n}, nil
+	}
+	n.Workflow, n.Version, n.Repository, n.Reason = it.Workflow, it.Version, it.Repository, "changed since it was let in"
+	return entry{OpReworded, it.ID, v.flow.Start, n}, nil
 }
 
 func (v view) rehome(c Created) (entry, error) {
 	it := v.it
 	if c.Repository == "" || it.Queue != "" || v.left() {
-		return entry{}, refuse("%s is for repository %q and cannot be moved to repository %q: only a story still at its first step is given another", it.ID, it.Repository, c.Repository)
+		return entry{}, refuse("%s is for repository %q and cannot be moved to repository %q: only a story that has not left step %s is given another", it.ID, it.Repository, c.Repository, v.flow.Place())
 	}
 	set := v.applied.set(v.applied.Current)
 	to := set.Choose(c.Category, c.Tags, c.Repository)
@@ -294,7 +299,11 @@ func (v view) rehome(c Created) (entry, error) {
 	if !ok {
 		return entry{}, refuse("%s has no workflow in repository %q: %q is not an applied one", it.ID, c.Repository, to)
 	}
-	return entry{OpReworded, it.ID, flow.Start, Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags,
+	note, err := v.joins(flow, flow.Start, c.Category, c.Tags)
+	if err != nil {
+		return entry{}, err
+	}
+	return entry{OpReworded, it.ID, flow.Start, Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags, Reason: note,
 		Repository: c.Repository, Workflow: to, Version: v.applied.Current}}, nil
 }
 
@@ -461,7 +470,7 @@ func (b *Book) resume(id string, by Actor) error {
 }
 
 func (b *Book) Move(id, to, step, reason string, by Actor) error {
-	return b.on(id, by, func(v view) (entry, error) { return v.take(to, step, reason, by) })
+	return b.on(id, by, func(v view) (entry, error) { return v.admit(v.take(to, step, reason, by)) })
 }
 
 func (b *Book) MoveSince(id string, entered uint64, to, step, reason string, by Actor) error {
@@ -469,7 +478,7 @@ func (b *Book) MoveSince(id string, entered uint64, to, step, reason string, by 
 		if v.it.EnteredBy != entered {
 			return entry{}, v.it.Left()
 		}
-		return v.take(to, step, reason, by)
+		return v.admit(v.take(to, step, reason, by))
 	})
 }
 
@@ -521,6 +530,28 @@ func (v view) take(to, step, reason string, by Actor) (entry, error) {
 	return entry{}, denied
 }
 
+func (v view) admit(e entry, err error) (entry, error) {
+	if err != nil {
+		return entry{}, err
+	}
+	a := e.payload.(Action)
+	to := a.To
+	if e.op == OpRequested {
+		if to, _, err = v.target(a.To, a.At); err != nil {
+			return entry{}, err
+		}
+	}
+	note, err := v.joins(v.applied.set(a.Onto).Workflows[v.it.Workflow], to, v.it.Category, v.it.Tags)
+	if err != nil {
+		return entry{}, err
+	}
+	if e.op != OpRequested {
+		a.Reason = noted(a.Reason, note)
+		e.payload = a
+	}
+	return e, nil
+}
+
 func (b *Book) Adopt(id, step, reason string, by Actor) error {
 	return b.on(id, by, func(v view) (entry, error) {
 		if v.step.Park {
@@ -544,7 +575,7 @@ func (b *Book) Adopt(id, step, reason string, by Actor) error {
 		a := v.base("", reason)
 		a.To = to
 		a.Onto = onto
-		return entry{OpAdopted, id, v.it.Step, a}, nil
+		return v.admit(entry{OpAdopted, id, v.it.Step, a}, nil)
 	})
 }
 
