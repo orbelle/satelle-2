@@ -33,6 +33,8 @@ const Env = "SATELLE_TEST_POSTGRES_URL"
 // Image is the container image started when Env is unset.
 const Image = "postgres:17-alpine"
 
+const DataMount = "/var/lib/postgresql/data:size=1g"
+
 var (
 	once    sync.Once
 	shared  string
@@ -121,6 +123,27 @@ func Schema(t testing.TB) string {
 	return u.String()
 }
 
+func CheckDataInMemory(t testing.TB, container string) {
+	t.Helper()
+	docker := func(args ...string) string {
+		out, err := exec.Command("docker", args...).Output()
+		if err != nil {
+			t.Fatalf("docker %s: %v%s", args[0], err, stderr(err))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	dir := docker("exec", container, "psql", "-U", "postgres", "-Atc", "SHOW data_directory")
+	if kind := docker("exec", container, "stat", "-f", "-c", "%T", dir); kind != "tmpfs" {
+		t.Fatalf("the data folder %s is on %s, not on a tmpfs", dir, kind)
+	}
+	if mounts := docker("exec", container, "grep", " "+dir+" tmpfs ", "/proc/mounts"); !strings.Contains(mounts, "size=") {
+		t.Errorf("the tmpfs of the data folder %s has no size limit: %s", dir, mounts)
+	}
+	if volumes := docker("inspect", "-f", `{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}`, container); volumes != "" {
+		t.Errorf("the container has the volumes %s", volumes)
+	}
+}
+
 func Start(ctx context.Context) (string, func(), error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -141,7 +164,7 @@ func Start(ctx context.Context) (string, func(), error) {
 		}
 		name := "satelle-test-postgres-" + hex.EncodeToString(n[:])
 		out, err = exec.CommandContext(ctx, "docker", "run", "-d", "--rm", "--name", name, "--label", "satelle-test-postgres=1",
-			"-e", "POSTGRES_PASSWORD="+password, "-p", fmt.Sprintf("127.0.0.1:%d:5432", port), Image,
+			"--tmpfs", DataMount, "-e", "POSTGRES_PASSWORD="+password, "-p", fmt.Sprintf("127.0.0.1:%d:5432", port), Image,
 			"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off").Output()
 		if err == nil {
 			break

@@ -963,7 +963,8 @@ swap (SPEC 23.12) makes `satelle` on PATH Satelle 2.
 - Postgres for the Postgres tests: `SATELLE_TEST_POSTGRES_URL` set to a
   server whose user may create schemas, or Docker, which `cmd/with-postgres`
   (and a plain `go test`, once per package) uses to start a throwaway
-  `postgres:17-alpine` container.
+  `postgres:17-alpine` container. The container keeps its data in memory, on
+  a tmpfs of at most 1 GB.
 - Rootless Docker is supported, as is rootful Docker. `with-postgres` needs
   three things from it: the `docker` CLI on PATH talking to a running daemon
   (the current Docker context, or `DOCKER_HOST`); the `postgres:17-alpine`

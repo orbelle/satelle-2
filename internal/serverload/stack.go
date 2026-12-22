@@ -132,7 +132,7 @@ func Start(ctx context.Context, bin string, l Limits) (_ *Stack, err error) {
 	}
 	s.network = name
 	if s.postgres, err = docker(ctx, "run", "-d", "--name", name+"-postgres", "--network", name, "--label", "satelle-test-postgres=1",
-		"-e", "POSTGRES_PASSWORD="+password, "-p", "127.0.0.1::5432", pgtest.Image); err != nil {
+		"--tmpfs", pgtest.DataMount, "-e", "POSTGRES_PASSWORD="+password, "-p", "127.0.0.1::5432", pgtest.Image); err != nil {
 		return nil, err
 	}
 	pgAddr, err := published(ctx, s.postgres, "5432")
