@@ -33,8 +33,9 @@ type Config struct {
 }
 
 type Machine struct {
-	Items    int
-	Pressure Pressure
+	Items      int
+	Pressure   Pressure
+	ChangeWait engine.Duration `toml:"change_wait"`
 }
 
 type Pressure struct {

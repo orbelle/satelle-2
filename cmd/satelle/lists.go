@@ -161,6 +161,9 @@ func head(s host.Status) []string {
 		newer = fmt.Sprintf("a newer commit %.12s waits: satelle apply", s.Newer)
 	}
 	lines := []string{fmt.Sprintf("%s: %s, at most %d items at once, applied %.12s", s.Name, serve, s.Items, s.Applied), s.Version, newer}
+	if s.Change != nil {
+		lines = append(lines, changes(s))
+	}
 	j := s.Joined
 	if j == nil {
 		return append(lines, "no server: this machine works alone")
@@ -175,6 +178,21 @@ func head(s host.Status) []string {
 	}
 	return append(lines, fmt.Sprintf("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent),
 		"this machine: "+role, "page "+j.Page)
+}
+
+func changes(s host.Status) string {
+	line := fmt.Sprintf("serve starts nothing new since %s, and goes on as %s", s.Change.Since.Local().Format(time.TimeOnly), s.Change.Next)
+	if s.Change.Until != nil {
+		line += fmt.Sprintf(" at %s, or before that", s.Change.Until.Local().Format(time.TimeOnly))
+	}
+	var runs []string
+	for _, l := range stories(s.Runs) {
+		runs = append(runs, fmt.Sprintf("%s at %s, %s", l.Item, l.Step, l.What))
+	}
+	if len(runs) == 0 {
+		runs = []string{"what it started"}
+	}
+	return line + " when this has ended: " + strings.Join(runs, "; ")
 }
 
 func roleOf(h cloud.Host) string {

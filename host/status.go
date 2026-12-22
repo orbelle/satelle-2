@@ -18,6 +18,7 @@ type Status struct {
 	Applied string
 	Newer   string `json:",omitempty"`
 	Serving bool
+	Change  *Change `json:",omitempty"`
 	Items   int
 	Runs    []Line
 	Waits   []Line
@@ -66,6 +67,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	source, _ := f.source()
 	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
 		Runs: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Joined: joined}
+	if now, err := f.served(); serving && err == nil {
+		s.Change = now.Change
+	}
 	titles := map[string]string{}
 	parked := map[string]bool{}
 	stays := map[string]bool{}

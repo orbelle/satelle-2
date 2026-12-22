@@ -56,6 +56,28 @@ curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install
 installed. `SATELLE_RELEASE_BASE` points the script at a mirror of the
 releases (`<base>/latest/download/…`, `<base>/download/vX.Y.Z/…`).
 
+### Take a new release
+
+```sh
+satelle update
+```
+
+- It takes the newest release from GitHub, or from `SATELLE_RELEASE_BASE`, and
+  checks it as the install script does. Then it puts it in the place of the
+  program that runs it, and keeps the one before as `<name>.prev` beside it.
+  When nothing is newer it says so. When a check fails, nothing is changed.
+- It touches no sign-in, factory or role, and does not ask the hub.
+- A `satelle serve` that runs sees that its program was replaced, by this
+  command or any other way. It starts nothing new, lets what runs end, and goes
+  on as the new program in the same process, terminal and environment.
+  `satelle status` says that it waits, and for what. `machine.change_wait` in
+  `satelle.toml` limits that wait.
+- A new program that does not run is not taken: `serve` says so and stays as it
+  is. To go back, move `<name>.prev` over the program.
+- A `serve` of a release from before this command does not see the change: stop
+  it and start it once. `satelle doctor` says when that is needed, and when a
+  newer release is there.
+
 ## Version numbering
 
 `.version` holds the major and minor (`satelle-hub.version: 2.3`), and a
