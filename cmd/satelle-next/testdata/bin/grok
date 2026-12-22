@@ -9,7 +9,7 @@ while test $# != 0; do
 	shift
 done
 say() {
-	printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","structured_output":{"verdict":"%s","reason":"%s"}}\n' "$id" "$1" "$2"
+	printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","result":"{\\"verdict\\":\\"%s\\",\\"reason\\":\\"%s\\"}"}\n' "$id" "$1" "$2"
 	exit 0
 }
 refuse() {

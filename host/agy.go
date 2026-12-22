@@ -15,14 +15,10 @@ var agy = adapter{
 	install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
 	signIn:  "agy login",
 	args: func(s session) []string {
-		mode := "accept-edits"
-		if len(s.writes)+len(s.commands) == 0 {
-			mode = "plan"
-		}
 		rules := s.rules([]string{"write_file"}, "", "command")
 		settings, _ := json.Marshal(map[string]any{"permissions": map[string]any{"allow": append([]string{}, rules...)}})
 		return slices.Concat([]string{"--output-format", "json", "--json-schema", verdictSchema}, s.option("--model", s.model),
-			[]string{"--mode", mode, "--settings", string(settings), "--disable-slash-commands", "--no-server"},
+			[]string{"--mode", s.mode("plan", "accept-edits", "auto"), "--settings", string(settings), "--disable-slash-commands", "--no-server"},
 			s.option("--add-dir", s.facts), []string{"--print", s.prompt})
 	},
 	out: func(envelope []byte, a *answer) {

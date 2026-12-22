@@ -24,21 +24,21 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 		want    []string
 	}{
 		{"claude", works, []string{"--print", "--session-id", "ID", "--model", "MODEL", "--output-format", "stream-json", "--verbose",
-			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
+			"--permission-mode", "auto", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
 			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Edit,Write,Bash",
 			"--allowedTools", "Edit(/src/**)", "Edit(/docs)", "Edit(/docs/**)", "Bash(/s/build)", "Bash(/s/build *)"}},
 		{"claude", reads, []string{"--print", "--session-id", "ID", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
 			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep", "--add-dir", "/facts"}},
 		{"grok", works, []string{"--cwd", "/work", "--session-id", "ID", "--model", "MODEL", "--output-format", "streaming-messages-json",
-			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
-			"--json-schema", verdictSchema, "--tools", "read_file,grep,list_dir,search_replace,write,run_terminal_cmd",
+			"--permission-mode", "auto", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
+			"--tools", "read_file,grep,list_dir,search_replace,write,run_terminal_cmd",
 			"--allow", "Edit(./src/**)", "--allow", "Write(./src/**)", "--allow", "Edit(./docs)", "--allow", "Edit(./docs/**)",
 			"--allow", "Write(./docs)", "--allow", "Write(./docs/**)", "--allow", "Bash(/s/build)", "--allow", "Bash(/s/build *)", "--prompt-file", "/prompt.md"}},
 		{"grok", reads, []string{"--cwd", "/checkout", "--session-id", "ID", "--output-format", "streaming-messages-json",
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
-			"--json-schema", verdictSchema, "--tools", "read_file,grep,list_dir", "--allow", "Read(/facts/**)", "--prompt-file", "/prompt.md"}},
-		{"agy", works, []string{"--output-format", "json", "--json-schema", verdictSchema, "--model", "MODEL", "--mode", "accept-edits",
+			"--tools", "read_file,grep,list_dir", "--allow", "Read(/facts/**)", "--prompt-file", "/prompt.md"}},
+		{"agy", works, []string{"--output-format", "json", "--json-schema", verdictSchema, "--model", "MODEL", "--mode", "auto",
 			"--settings", `{"permissions":{"allow":["write_file(src/**)","write_file(docs)","write_file(docs/**)","command(/s/build)","command(/s/build *)"]}}`,
 			"--disable-slash-commands", "--no-server", "--print", "PROMPT"}},
 		{"agy", reads, []string{"--output-format", "json", "--json-schema", verdictSchema, "--mode", "plan", "--settings", `{"permissions":{"allow":[]}}`,
@@ -54,9 +54,10 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 	w := newTrial(t)
 	for _, c := range []struct{ program, how, want string }{
 		{"claude", "", ""}, {"grok", "", ""}, {"agy", "", ""},
-		{"claude", "ask", "claude refused what the agent asked to do: Bash curl example.com"},
-		{"grok", "ask", "grok refused what the agent asked to do: run_terminal_cmd curl example.com"},
-		{"agy", "ask", "agy refused what the agent asked to do: tool command(curl example.com) was denied: no one can be asked"},
+		{"claude", "carry-on", ""}, {"grok", "carry-on", ""}, {"agy", "carry-on", ""},
+		{"claude", "ask", "claude refused what the agent asked to do: Bash curl example.com (the step needs it)"},
+		{"grok", "ask", "grok refused what the agent asked to do: run_terminal_cmd curl example.com (the step needs it)"},
+		{"agy", "ask", "agy refused what the agent asked to do: tool command(curl example.com) was denied: no one can be asked (the step needs it)"},
 		{"claude", "hang", "claude was stopped: the limit of 3s for one session ran out"},
 		{"grok", "hang", "grok was stopped: the limit of 3s for one session ran out"},
 		{"agy", "hang", "agy was stopped: the limit of 3s for one session ran out"},
@@ -112,6 +113,16 @@ func TestTheReadersTakeWhatTheProgramsReallyPrint(t *testing.T) {
 	}
 	if a := read("grok", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","is_error":true,"content":"no such file"}]}}`); a.refused != "" {
 		t.Errorf("a plain error counts as a refusal: %+v", a)
+	}
+	said := `{"type":"result","is_error":false,"result":"Compared with {\"verdict\":\"failed\",\"reason\":\"old\"}, func f() {} is right.\\n{\"verdict\":\"passed\",\"reason\":\"it has {braces}\"}"}`
+	if a := read("grok", said); a.verdict != engine.Passed || a.reason != "it has {braces}" {
+		t.Errorf("%+v", a)
+	}
+	if a := read("grok", `{"type":"result","is_error":true,"errors":["cancelled"],"result":"{\"verdict\":\"passed\",\"reason\":\"x\"}"}`); a.verdict != "" {
+		t.Errorf("a session that ended in error has a verdict: %+v", a)
+	}
+	if a := read("grok", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","is_error":true,"content":[{"type":"content","content":{"type":"text","text":"Edit rejected: No one can approve this action in a non-interactive session, so it was not run. Do not retry it."}}]}]}}`); a.refused == "" {
+		t.Error("the refusal that Grok really prints was not read")
 	}
 	if a := read("agy", `{"conversation_id":"C","status":"ERROR","error":"no quota"}`); a.fault != "no quota" || a.session != "C" {
 		t.Errorf("%+v", a)

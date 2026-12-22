@@ -217,6 +217,9 @@ func (f *Factory) agentsAt(ctx context.Context, commit string) (map[string]Agent
 		if adapters[a.Program].args == nil {
 			return nil, fmt.Errorf("%s: agents.%s.program is %q, which Satelle has no adapter for", agentsFile, name, a.Program)
 		}
+		if a.Model == "" || a.Family == "" || a.Limit == 0 {
+			return nil, fmt.Errorf("%s: agents.%s needs a model, the family of that model, and the limit of one session", agentsFile, name)
+		}
 	}
 	return file.Agents, nil
 }

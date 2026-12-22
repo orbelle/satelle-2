@@ -2,6 +2,7 @@
 program = "agy"
 model = "planner-model"
 family = "gemini"
+limit = "50s"
 
 [agents.coder]
 program = "claude"
@@ -13,9 +14,11 @@ limit = "60s"
 program = "claude"
 model = "writer-model"
 family = "claude"
+limit = "50s"
 
 [agents.reviewer]
 program = "grok"
 model = "reviewer-model"
 family = "grok"
 at_once = 2
+limit = "50s"

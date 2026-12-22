@@ -57,8 +57,6 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 	a, err := f.run(ctx, agent, s, env)
 	r.Session = cmp.Or(a.session, s.id)
 	switch {
-	case a.refused != "":
-		r.Reason = fmt.Sprintf("%s refused what the agent asked to do: %s", agent.Program, a.refused)
 	case err != nil:
 		r.Reason = err.Error()
 	case a.verdict == "":
@@ -66,6 +64,9 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 	default:
 		r.Verdict = a.verdict
 		r.Reason = a.reason
+	}
+	if r.Verdict == engine.Cannot && a.refused != "" {
+		r.Reason = fmt.Sprintf("%s refused what the agent asked to do: %s (%s)", agent.Program, a.refused, r.Reason)
 	}
 	return r
 }
@@ -79,6 +80,9 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 	}
 	dir := f.sessionDir(s.id)
 	s.model = agent.Model
+	if use.inWords {
+		s.prompt += verdictInWords
+	}
 	s.file = filepath.Join(dir, "prompt.md")
 	if err := errors.Join(os.MkdirAll(dir, 0o755), os.WriteFile(s.file, []byte(s.prompt), 0o600)); err != nil {
 		return a, err
@@ -93,8 +97,6 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 		return a, err
 	}
 	defer end(file)
-	ctx, stop := context.WithCancel(ctx)
-	defer stop()
 	limited := ctx
 	if agent.Limit != 0 {
 		var cancel context.CancelFunc
@@ -113,16 +115,10 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 	}
 	var mu sync.Mutex
 	last := ""
-	heed := func() {
-		if a.refused != "" {
-			stop()
-		}
-	}
 	out := &lines{mu: &mu, keep: log}
 	if !use.whole {
 		out.each = func(line []byte) {
 			use.out(line, &a)
-			heed()
 		}
 	}
 	cmd.Stdout = out
@@ -130,7 +126,6 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 		last = cmp.Or(strings.TrimSpace(string(line)), last)
 		if use.err != nil {
 			use.err(string(line), &a)
-			heed()
 		}
 	}}
 	err = cmd.Run()

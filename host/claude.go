@@ -21,7 +21,7 @@ var claude = adapter{
 		}
 		args := slices.Concat([]string{"--print", "--session-id", s.id}, s.option("--model", s.model), []string{
 			"--output-format", "stream-json", "--verbose",
-			"--permission-mode", "dontAsk", "--permission-prompts", "none",
+			"--permission-mode", s.mode("dontAsk", "dontAsk", "auto"), "--permission-prompts", "none",
 			"--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
 			"--json-schema", verdictSchema, "--tools", strings.Join(tools, ","),
 		}, s.option("--add-dir", s.facts))

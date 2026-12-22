@@ -42,7 +42,8 @@ if test -n "$writes"; then
 	rm "$STAGE/orders.$$"
 	point "agent-after"
 	case $(order behave) in
-	ask) refuse; sleep 300 ;;
+	ask) refuse; say cannot "the step needs it" ;;
+	carry-on) refuse ;;
 	hang) sleep 300 ;;
 	outside) mkdir -p locked; echo x > locked/file ;;
 	silent) silent ;;

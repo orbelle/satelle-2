@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -161,9 +160,6 @@ func (d *doctor) agent(ctx context.Context, f *Factory, name string, a Agent, wh
 	if _, err := exec.LookPath(a.Program); err != nil {
 		d.found(what, fmt.Errorf("%s is not on PATH", a.Program), use.install)
 		return
-	}
-	if a.Limit == 0 {
-		a.Limit = engine.Duration(2 * time.Minute)
 	}
 	s := session{id: newUUID(), dir: r.Path, prompt: "The verdict is passed. The reason is ok."}
 	report := f.ask(ctx, a, s, nil)

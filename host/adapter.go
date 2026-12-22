@@ -13,6 +13,7 @@ type adapter struct {
 	args    func(session) []string
 	stdin   bool
 	whole   bool
+	inWords bool
 	out     func([]byte, *answer)
 	err     func(string, *answer)
 	markers []string
@@ -55,10 +56,34 @@ func (a *answer) judged(raw json.RawMessage) {
 	}
 }
 
+const verdictInWords = "- how to answer: end with one JSON object and nothing after it: {\"verdict\": \"passed\", \"failed\" or \"cannot\", \"reason\": \"why\"}\n"
+
+func (a *answer) judgedInWords(text string) {
+	for at := range text {
+		if text[at] != '{' {
+			continue
+		}
+		var object json.RawMessage
+		if json.NewDecoder(strings.NewReader(text[at:])).Decode(&object) == nil {
+			a.judged(object)
+		}
+	}
+}
+
 func (a *answer) refuse(what string) {
 	if a.refused == "" {
 		a.refused = what
 	}
+}
+
+func (s session) mode(reads, edits, runs string) string {
+	switch {
+	case len(s.commands) != 0:
+		return runs
+	case len(s.writes) != 0:
+		return edits
+	}
+	return reads
 }
 
 func (s session) option(flag, value string) []string {

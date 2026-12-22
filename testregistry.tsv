@@ -1334,6 +1334,7 @@ package	name	class	reference
 ./host	TestAStoryHasABranchAndAWorktreeOfItsOwn	unclassified	
 ./host	TestATaskOverTwoRepositoriesCouldNotBeDone	unclassified	
 ./host	TestAnAgentIsNotToldThatItRunsInsideAnother	unclassified	
+./host	TestAnAgentNamesItsModelItsFamilyAndItsLimit	unclassified	
 ./host	TestAnItemWithNoRepositoryHasFilesAndTheirHash	unclassified	
 ./host	TestAnItemWithNoRevisionYetIsGivenTheOneItIsAt	unclassified	
 ./host	TestApplyReadsOnlyWhatIsCommitted	unclassified	

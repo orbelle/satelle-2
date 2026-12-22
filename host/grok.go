@@ -10,6 +10,7 @@ import (
 var grokRefusal = regexp.MustCompile(`(?i)denied by permission policy|so it was not run|permission (prompt )?was (denied|dismissed)|user rejected`)
 
 var grok = adapter{
+	inWords: true,
 	markers: []string{"GROK_SESSION_ID"},
 	install: "curl -fsSL https://x.ai/cli/install.sh | bash",
 	signIn:  "grok login",
@@ -22,9 +23,9 @@ var grok = adapter{
 			tools = append(tools, "run_terminal_cmd")
 		}
 		args := slices.Concat([]string{"--cwd", s.dir, "--session-id", s.id}, s.option("--model", s.model), []string{
-			"--output-format", "streaming-messages-json", "--permission-mode", "dontAsk",
+			"--output-format", "streaming-messages-json", "--permission-mode", s.mode("dontAsk", "dontAsk", "auto"),
 			"--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
-			"--json-schema", verdictSchema, "--tools", strings.Join(tools, ","),
+			"--tools", strings.Join(tools, ","),
 		})
 		for _, rule := range s.rules([]string{"Edit", "Write"}, "./", "Bash") {
 			args = append(args, "--allow", rule)
@@ -41,8 +42,14 @@ var grok = adapter{
 				a.refuse(cmp.Or(a.calls[b.ToolUseID], string(b.Content)))
 			}
 		}
-		if m.Type == "result" && m.IsError && grokRefusal.MatchString(a.fault) {
+		if m.Type != "result" {
+			return
+		}
+		if m.IsError && grokRefusal.MatchString(a.fault) {
 			a.refuse(a.fault)
+		}
+		if !m.IsError {
+			a.judgedInWords(m.Result)
 		}
 	},
 }

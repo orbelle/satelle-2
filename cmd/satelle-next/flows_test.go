@@ -34,7 +34,7 @@ func TestAStoryGoesFromStoryNewToACommitOnMain(t *testing.T) {
 		}
 	}
 	w.until("the worktrees are removed", func() bool {
-		return w.git(w.child, "worktree", "list") == w.child+"  "+w.git(w.child, "rev-parse", "--short", "main")+" [main]"
+		return strings.Count("\n"+w.git(w.child, "worktree", "list", "--porcelain"), "\nworktree ") == 1
 	})
 	w.stop()
 }
