@@ -32,6 +32,10 @@ it. `story new` raises a story from a TOML file and `serve` does the work.
 The ledger is in `.satelle/runtime/`, which Git ignores. `satelle help`
 lists every command.
 
+A factory needs no server. To see it from anywhere, sign the machine in to one
+with `satelle login URL` and run `satelle join` in the factory: from then on
+`serve` sends each event of the ledger there.
+
 ## Start here
 
 The program runs on **Linux and macOS**, on amd64 and arm64. See
@@ -54,17 +58,12 @@ docs pages; set `SATELLE_SITE_SERVER_URL` to the server's origin and run
 `satelle-site serve`).
 [Hosting](docs/HOSTING.md) describes the image contract. This repository keeps
 the Dockerfiles (versioned from `.version`). satelle-2 builds and publishes
-its release: the release-services train runs `scripts/release/` on a factory
-host for the landed commit, in order `build.sh`, which builds the server and
-site images once and writes a release record naming each image's digest,
-`tag.sh`, which pushes the tag `vVERSION`, and `verify.sh`, which checks each
-deployed service and the CLI release
-([Publish a release](docs/RUN.md#publish-a-release)). The tag starts
-`.github/workflows/cli-release.yml`, the one GitHub workflow: it builds the
-CLI binaries and `SHA256SUMS` and publishes the GitHub release, which the CLI
-is downloaded from. satelle-2 runs no `fly` or `flyctl` command.
-satelle-2-infra owns every change to Fly: it deploys each released image by
-digest. Tests run in the factory's stations; GitHub runs no tests.
+its release on the factory's machine with `scripts/release/`: `build.sh`,
+`publish.sh` and `live.sh`
+([Publish a release](docs/RUN.md#publish-a-release)). The release's tag starts
+`.github/workflows/deploy.yml`, the one GitHub workflow, which only swaps the
+images in. satelle-2-infra owns apps, settings, secrets and tokens. Tests run
+in the factory's stations; GitHub runs no tests.
 
 ## Local checks
 
@@ -82,7 +81,8 @@ one contract suite against its files and against Postgres. They get one this
 way:
 
 - `SATELLE_TEST_POSTGRES_URL` set (a `postgres://` URL whose user may create
-  schemas): the tests use it, each test in its own schema, dropped afterwards.
+  schemas, databases and roles): the tests use it, each test in its own schema
+  or its own database, dropped afterwards.
 - Unset: `make check` and `make test-postgres` start a throwaway
   `postgres:17-alpine` container with docker (rootless or rootful) on a free
   loopback port below the host's ephemeral range, export

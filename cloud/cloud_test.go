@@ -1,0 +1,87 @@
+package cloud_test
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const module = "github.com/orbelle/satelle/v2/"
+
+func TestAC10CloudHoldsNoNameOfAStepGateWorkflowOrQueue(t *testing.T) {
+	t.Parallel()
+	names := map[string]string{"step": "", "gate": "", "workflow": "", "queue": ""}
+	files, err := filepath.Glob("../engine/testdata/factory/*.toml")
+	if err != nil || len(files) == 0 {
+		t.Fatal("there are no workflows to take names from")
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range regexp.MustCompile(`(?m)^(?:\[(?:steps|gates|queues)\.([\w-]+)\]|name = "([\w-]+)")`).FindAllStringSubmatch(string(data), -1) {
+			names[m[1]+m[2]] = file
+		}
+	}
+	if len(names) < 30 {
+		t.Fatalf("only %d names were found: %v", len(names), slices.Sorted(maps.Keys(names)))
+	}
+	for _, oauth := range []string{"code", "scope"} {
+		delete(names, oauth)
+	}
+	err = filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if from, found := names[strings.Trim(lit.Value, "\"`")]; found {
+					t.Errorf("AC10: %s holds %s, a name of %s", path, lit.Value, from)
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheServicesUseNothingOfTheOldServerNorTheEngine(t *testing.T) {
+	t.Parallel()
+	for program, never := range map[string][]string{
+		"satelle-server": {"cloud/machine"}, "satelle-hub": {"cloud/web", "cloud/oidc"}, "satelle": {"cloud/store", "cloud/web", "cloud/machine", "cloud/service"},
+	} {
+		out, err := exec.Command("go", "list", "-deps", module+"cmd/"+program).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		never = append(never, "server", "hub", "factory", "kernel", "frame", "policy", "pool", "intake", "observe")
+		if program != "satelle" {
+			never = append(never, "engine", "host")
+		}
+		for line := range strings.Lines(string(out)) {
+			path := strings.TrimPrefix(strings.TrimSpace(line), module)
+			for _, n := range never {
+				if path == n || strings.HasPrefix(path, n+"/") {
+					t.Errorf("%s is built from %s", program, path)
+				}
+			}
+		}
+	}
+}

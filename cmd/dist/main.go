@@ -19,13 +19,12 @@ import (
 
 func main() {
 	server := flag.Bool("server", false, "include the hub hosting guide")
-	rel := flag.Bool("release", false, "build the release assets (raw binaries, install.sh, SHA256SUMS) into -out, after checking .version and its tag")
+	rel := flag.Bool("release", false, "build the release assets (raw binaries, install.sh, SHA256SUMS) into -out, after checking .version and the branch")
 	out := flag.String("out", "dist-release", "output directory of -release")
-	only := flag.String("only", "", "with -release, build only this GOOS/GOARCH (a local check; the workflow builds every platform)")
-	ver := flag.Bool("version", false, "print the version this checkout builds as: MAJOR.MINOR.N on main, MAJOR.MINOR.N-dev off it")
+	only := flag.String("only", "", "with -release, build only this GOOS/GOARCH (a local check; a release builds every platform)")
+	ver := flag.Bool("version", false, "print the version this checkout builds as: MAJOR.MINOR.N on the released branch, MAJOR.MINOR.N-dev off it")
 	commands := flag.Bool("commands", false, "print the hub command set this checkout builds, which the release checks the deployed server reports")
-	assets := flag.Bool("assets", false, "print the name of each CLI release asset, one per line: the binary per platform, install.sh and SHA256SUMS")
-	mainRef := flag.String("main", "", "the ref of main the version counts on (default refs/remotes/origin/main, else refs/heads/main)")
+	branch := flag.String("branch", release.DefaultBranch, "the released branch the version counts on, on origin or else local")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		flag.Usage()
@@ -36,17 +35,13 @@ func main() {
 		fmt.Println(hub.CommandSet)
 		return
 	}
-	if *assets {
-		fmt.Println(strings.Join(release.Assets(), "\n"))
-		return
-	}
 	if *ver {
-		fmt.Println(buildVersion(".", *mainRef))
+		fmt.Println(buildVersion(".", *branch))
 		return
 	}
 	if *rel {
 		var tag string
-		tag, err = buildRelease(releaseOptions{Root: ".", Out: *out, Only: *only, Main: *mainRef})
+		tag, err = buildRelease(releaseOptions{Root: ".", Out: *out, Only: *only, Branch: *branch})
 		if err == nil {
 			fmt.Println(tag)
 		}

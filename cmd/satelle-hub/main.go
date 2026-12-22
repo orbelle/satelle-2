@@ -6,114 +6,72 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
-	"os"
-	"os/signal"
-	"runtime/debug"
-	"syscall"
+	"time"
 
-	"github.com/orbelle/satelle/v2/hub"
-	"github.com/orbelle/satelle/v2/server"
-	"github.com/orbelle/satelle/v2/server/metrics"
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/machine"
+	"github.com/orbelle/satelle/v2/cloud/service"
+	"github.com/orbelle/satelle/v2/cloud/store"
 )
 
-var Version = "dev"
+var (
+	Version = "dev"
+	Commit  = ""
+)
 
-var Commit = ""
+const usage = `usage: satelle-hub serve [--addr HOST:PORT] [--behind-proxy] [--metrics-addr HOST:PORT] [--drain DURATION] | satelle-hub migrate --server-role ROLE --hub-role ROLE | satelle-hub version
 
-func versionLine(version, commit string) string {
-	if commit == "" {
-		return "satelle-hub version " + version
-	}
-	return "satelle-hub version " + version + " commit " + commit
-}
+The hub is for machines: it takes the ledgers of the factories that have joined.
+It listens on a loopback address, or with --behind-proxy on a private one behind a TLS proxy.
+HOST may be the word private: each private address of this machine.
+migrate makes or updates the schema cloud, and gives the two roles, which must exist, what each service needs.
 
-func commit() string {
-	if Commit != "" {
-		return Commit
-	}
-	if info, ok := debug.ReadBuildInfo(); ok {
-		for _, s := range info.Settings {
-			if s.Key == "vcs.revision" {
-				return s.Value
-			}
-		}
-	}
-	return ""
-}
+  SATELLE_HUB_BASE_URL      the address that machines use
+  SATELLE_HUB_DATABASE_URL  the Postgres database: for serve as the role of the hub, for migrate as the owner of the database`
 
-const usage = "usage: satelle-hub serve [--addr HOST:PORT] [--data DIR] (--tls-cert FILE --tls-key FILE | --behind-proxy) [--token-files] [--metrics-addr HOST:PORT] | satelle-hub version\n" +
-	"satelle-hub serves the workers' /v1 protocol, /healthz and " + server.InfoPath + " over the volume and database satelle-server uses,\n" +
-	"so a token satelle-server issued (sign-in, satelle login, device login) is accepted here.\n" +
-	"configuration: the database setting satelle-server is given, in the same environment, and SATELLE_SERVER_BASE_URL (satelle-server's origin, which invitations name),\n" +
-	"SATELLE_SERVER_FACTORY (optional: the factory's slug), SATELLE_SERVER_BLOB_BUCKET and SATELLE_SERVER_BLOB_ENDPOINT (optional: blobs in a bucket),\n" +
-	"SATELLE_SERVER_LOG_LEVEL (optional: info or debug)"
+const databaseSetting = "SATELLE_HUB_DATABASE_URL"
 
 func main() {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	service.Program{Name: cloud.HubName, Version: Version, Commit: Commit, Usage: usage, Address: "127.0.0.1:27653", Open: open,
+		Commands: map[string]func(context.Context, []string, io.Writer) error{"migrate": migrate}}.Main()
+}
+
+func open(ctx context.Context, s *service.Service) (service.Work, error) {
+	var none service.Work
+	base, err := service.Origin("SATELLE_HUB_BASE_URL")
+	if err != nil {
+		return none, err
+	}
+	database, err := service.Setting(databaseSetting)
+	if err != nil {
+		return none, err
+	}
+	opening, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := run(ctx, os.Args[1:], os.Environ(), os.Getenv, os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, "satelle-hub:", err)
-		os.Exit(1)
+	held, err := store.OpenHub(opening, database, s.Report)
+	if err != nil {
+		return none, fmt.Errorf("%s: %w", databaseSetting, err)
 	}
+	s.Log.Printf("machines find this hub at %s", base)
+	return service.Work{Handler: machine.New(s, held), Known: held.Known, Close: held.Close}, nil
 }
 
-func run(ctx context.Context, args, environ []string, getenv func(string) string, stdout, stderr io.Writer) error {
-	if len(args) == 0 {
+func migrate(ctx context.Context, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("migrate", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	server := flags.String("server-role", "", "")
+	hub := flags.String("hub-role", "", "")
+	if flags.Parse(args) != nil || flags.NArg() != 0 || *server == "" || *hub == "" {
 		return errors.New(usage)
 	}
-	switch args[0] {
-	case "serve":
-		return serve(ctx, args[1:], environ, getenv, stderr)
-	case "version", "--version":
-		fmt.Fprintln(stdout, versionLine(Version, commit()))
-		return nil
-	}
-	return errors.New(usage)
-}
-
-func serve(ctx context.Context, args, environ []string, getenv func(string) string, stderr io.Writer) error {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	addr := fs.String("addr", "127.0.0.1:27653", "listen address")
-	data := fs.String("data", "/data", "hub volume")
-	proxy := fs.Bool("behind-proxy", false, "private HTTP listener behind a TLS proxy")
-	cert := fs.String("tls-cert", "", "TLS certificate")
-	key := fs.String("tls-key", "", "TLS private key")
-	tokenFiles := fs.Bool("token-files", false, "also accept the volume's hub token files (transition, break-glass)")
-	metricsAddr := fs.String("metrics-addr", "", "private address serving /metrics (private:PORT, or a private or loopback HOST:PORT)")
-	if fs.Parse(args) != nil || fs.NArg() != 0 {
-		return errors.New(usage)
-	}
-	l := hub.Listen{Addr: *addr, BehindProxy: *proxy, Cert: *cert, Key: *key, ServesHealth: true}
-	if err := l.Check(); err != nil {
-		return err
-	}
-	if *metricsAddr != "" {
-		if _, err := metrics.Addresses(*metricsAddr); err != nil {
-			return err
-		}
-	}
-	if err := server.RetiredSettings(environ); err != nil {
-		return err
-	}
-	cfg := server.FromEnv(getenv)
-	cfg.Data, cfg.TokenFiles, cfg.Version, cfg.Commit = *data, *tokenFiles, Version, commit()
-	cfg.Log = log.New(stderr, "", log.LstdFlags)
-	srv, err := server.NewHub(cfg)
+	database, err := service.Setting(databaseSetting)
 	if err != nil {
 		return err
 	}
-	defer srv.Close()
-	if *tokenFiles {
-		cfg.Log.Print("token files accepted (--token-files)")
+	at, err := store.Migrate(ctx, database, *server, *hub)
+	if err != nil {
+		return fmt.Errorf("%s: %w", databaseSetting, err)
 	}
-	if *metricsAddr != "" {
-		stop, err := metrics.Serve(ctx, *metricsAddr, srv.Metrics.Handler(), stderr)
-		if err != nil {
-			return err
-		}
-		defer stop()
-	}
-	return l.Serve(ctx, srv, stderr)
+	_, err = fmt.Fprintf(out, "the schema cloud is at version %d, for the roles %s and %s\n", at, *server, *hub)
+	return err
 }

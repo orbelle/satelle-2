@@ -122,14 +122,11 @@ func TestNoImageWorkflow(t *testing.T) {
 		wf := string(raw)
 		for _, banned := range []string{
 			"HUB_FLY_APP", "hub-production", "satelle-dev", "ghcr.io", "packages:",
-			"docker/login-action", "environment:",
+			"docker/login-action",
 		} {
 			if strings.Contains(wf, banned) {
 				t.Errorf("AC4 (sto_87f192c7): .github/workflows/%s contains %q", e.Name(), banned)
 			}
-		}
-		if strings.Contains(wf, "docker push") {
-			t.Errorf("AC3 (sto_e93d01db): .github/workflows/%s pushes an image; no GitHub workflow does", e.Name())
 		}
 	}
 }
@@ -205,7 +202,7 @@ func TestPlatformChecksWorkflowContract(t *testing.T) {
 
 var ghcrImageRef = regexp.MustCompile(`ghcr\.io/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+`)
 
-func TestHostingContractHasNoFlyCLI(t *testing.T) {
+func TestHostingContractNamesTheOwnerOfEachPart(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, "docs", "HOSTING.md"))
@@ -233,8 +230,8 @@ func TestHostingContractHasNoFlyCLI(t *testing.T) {
 		"`satelle-2-server:<commit>`",
 		"`satelle-2-site:<commit>`",
 		"satelle-2 builds and publishes the images",
-		"satelle-2-infra owns every change to Fly",
-		"satelle-2 runs no `fly` or `flyctl` command",
+		"A rollout is a swap of the image and nothing else",
+		"satelle-2-infra owns apps, settings, secrets and tokens",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("AC5 (sto_87f192c7): docs/HOSTING.md missing %q", want)

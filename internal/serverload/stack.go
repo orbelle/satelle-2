@@ -67,7 +67,7 @@ type Stack struct {
 
 func Build(ctx context.Context, out, commit string) error {
 	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-buildvcs=false",
-		"-ldflags", "-X main.Commit="+commit, "-o", out, "github.com/orbelle/satelle/v2/cmd/satelle-server")
+		"-ldflags", "-X main.Commit="+commit, "-o", out, "github.com/orbelle/satelle/v2/internal/serverload/oldserver")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if b, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("build satelle-server: %v\n%s", err, b)
@@ -134,7 +134,7 @@ func Start(ctx context.Context, bin string, l Limits) (_ *Stack, err error) {
 	}
 	s.network = name
 	if s.postgres, err = s.run(ctx, name+"-postgres", append([]string{"--network", name, "--label", "satelle-test-postgres=1",
-		"-e", "POSTGRES_PASSWORD=" + password, "-p", "127.0.0.1::5432", pgtest.Image}, pgtest.Settings...)...); err != nil {
+		"--tmpfs", pgtest.DataMount, "-e", "POSTGRES_PASSWORD=" + password, "-p", "127.0.0.1::5432", pgtest.Image}, pgtest.Settings...)...); err != nil {
 		return nil, err
 	}
 	pgAddr, err := published(ctx, s.postgres, "5432")
@@ -420,11 +420,17 @@ func (s *Stack) Logs() string {
 }
 
 func (s *Stack) run(ctx context.Context, name string, args ...string) (string, error) {
-	id, remove, err := pgtest.Run(ctx, name, args...)
-	if err == nil {
-		s.remove = append(s.remove, remove)
+	for attempt := 1; ; attempt++ {
+		id, remove, err := pgtest.Run(ctx, name, args...)
+		if err == nil {
+			s.remove = append(s.remove, remove)
+			return id, nil
+		}
+		if attempt >= 8 || !pgtest.PortCollision(err.Error()) || ctx.Err() != nil {
+			return "", err
+		}
+		time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
 	}
-	return id, err
 }
 
 func (s *Stack) Close() {

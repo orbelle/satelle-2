@@ -33,6 +33,8 @@ const Env = "SATELLE_TEST_POSTGRES_URL"
 // Image is the container image started when Env is unset.
 const Image = "postgres:17-alpine"
 
+const DataMount = "/var/lib/postgresql/data:size=1g"
+
 var Settings = []string{"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"}
 
 var (
@@ -69,7 +71,7 @@ func resolve(getenv func(string) string, lookPath func(string) (string, error)) 
 }
 
 func missing(cause error) error {
-	return fmt.Errorf("the Postgres tests need a Postgres server: set %s to a database URL whose user may create schemas, "+
+	return fmt.Errorf("the Postgres tests need a Postgres server: set %s to a database URL whose user may create schemas, databases and roles, "+
 		"or install docker so the tests start a throwaway %s container (see README, Local checks): %v", Env, Image, cause)
 }
 
@@ -123,6 +125,29 @@ func Schema(t testing.TB) string {
 	return u.String()
 }
 
+func CheckDataInMemory(t testing.TB, container string) {
+	t.Helper()
+	docker := func(args ...string) string {
+		cmd := exec.Command("docker", args...)
+		cmd.Stderr = t.Output()
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("docker %s: %v", args[0], err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	dir := docker("exec", container, "psql", "-U", "postgres", "-Atc", "SHOW data_directory")
+	if kind := docker("exec", container, "stat", "-f", "-c", "%T", dir); kind != "tmpfs" {
+		t.Fatalf("the data folder %s is on %s, not on a tmpfs", dir, kind)
+	}
+	if mounts := docker("exec", container, "grep", " "+dir+" tmpfs ", "/proc/mounts"); !strings.Contains(mounts, "size=") {
+		t.Errorf("the tmpfs of the data folder %s has no size limit: %s", dir, mounts)
+	}
+	if volumes := docker("inspect", "-f", `{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}`, container); volumes != "" {
+		t.Errorf("the container has the volumes %s", volumes)
+	}
+}
+
 func Start(ctx context.Context) (string, func(), error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -144,11 +169,11 @@ func Start(ctx context.Context) (string, func(), error) {
 		}
 		name := "satelle-test-postgres-" + hex.EncodeToString(n[:])
 		id, stop, err = Run(ctx, name, append([]string{"--rm", "--label", "satelle-test-postgres=1",
-			"-e", "POSTGRES_PASSWORD=" + password, "-p", fmt.Sprintf("127.0.0.1:%d:5432", port), Image}, Settings...)...)
+			"--tmpfs", DataMount, "-e", "POSTGRES_PASSWORD=" + password, "-p", fmt.Sprintf("127.0.0.1:%d:5432", port), Image}, Settings...)...)
 		if err == nil {
 			break
 		}
-		if attempt >= 8 || !portCollision(err.Error()) || ctx.Err() != nil {
+		if attempt >= 8 || !PortCollision(err.Error()) || ctx.Err() != nil {
 			return "", nil, err
 		}
 		time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
@@ -248,9 +273,7 @@ func dockerContext() string {
 	return fmt.Sprintf("%q", name)
 }
 
-// portCollision reports whether docker run's error is a host port that
-// was already taken.
-func portCollision(msg string) bool {
+func PortCollision(msg string) bool {
 	return strings.Contains(msg, "address already in use") || strings.Contains(msg, "port is already allocated")
 }
 

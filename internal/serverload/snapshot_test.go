@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/hub"
+	"github.com/orbelle/satelle/v2/internal/pgtest"
 )
 
 type snapshotAnswer struct {
@@ -81,6 +82,7 @@ func TestAC3TenConcurrentSnapshotsLeaveA1GBServerRunningEachCompletedOrAnswered5
 		t.Fatal(err)
 	}
 	defer s.Close()
+	pgtest.CheckDataInMemory(t, s.postgres)
 	if s.MemoryLimit != 1<<30 {
 		t.Fatalf("AC3: satelle-server runs with a %d byte memory limit, want 1 GiB", s.MemoryLimit)
 	}

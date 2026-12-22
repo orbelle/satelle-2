@@ -172,8 +172,9 @@ The two workflows below are the ones this factory runs. They are an example, not
 - An agent can find the cause of a fault from what a service reports, without trial and error and without a shell on its machine. All three services report through one shared component.
 - The report covers the service (requests, time and CPU for each route and background task, errors, database and storage), and its host (CPU, throttling, memory, disk, restarts, recent logs). It names what is using the most.
 - The public health address says only whether the service is up and its version. The full report needs a sign-in, reads only, and holds no secret.
-- Tests, builds, releases and deploys are Satelle workflows and tasks, run on the factory's own machines.
-- A Git host stores code and release files. Satelle needs nothing else from it. A factory may choose an outside approval as a gate; this factory does not.
+- Tests, builds and releases are Satelle workflows and tasks, run on the factory's own machines. satelle-2 owns its images and their rollout: a rollout swaps the image and nothing else.
+- satelle-2-infra owns the apps, their settings, secrets and tokens, and an app's first deploy.
+- A Git host stores code and release files. For satelle-2's own services it also delivers the released images to their apps, and builds and tests nothing. Satelle needs nothing else from it. A factory may choose an outside approval as a gate; this factory does not.
 
 ## Keeping it simple
 

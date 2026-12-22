@@ -125,6 +125,13 @@ func (c call) status(f *host.Factory) error {
 		serve = "serve is not running"
 	}
 	c.say("%s: %s, at most %d items at once, applied %.12s", s.Name, serve, s.Items, s.Applied)
+	if j := s.Joined; j != nil {
+		who := "signed in as " + j.SignedIn
+		if j.SignedIn == "" {
+			who = j.Fault
+		}
+		c.say("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent)
+	}
 	for _, part := range []struct {
 		title string
 		lines []host.Line

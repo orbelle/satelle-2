@@ -30,7 +30,7 @@ func TestPlatformsAndStamps(t *testing.T) {
 
 func TestAC1ReadLineTakesMajorAndMinor(t *testing.T) {
 	l, err := ReadLine([]byte("# comment\nsatelle-hub.version: 2.1\nsatelle-server.version: 0.1.0-dev\n"))
-	if err != nil || l != (Line{2, 1}) || l.Tag() != "v2.1.0" || l.String() != "2.1" {
+	if err != nil || l != (Line{2, 1}) || l.String() != "2.1" {
 		t.Fatalf("AC1: got %+v %v", l, err)
 	}
 	for _, bad := range []string{"satelle-hub.version: 2.0.0-dev\n", "satelle-hub.version: 2.1.0\n", "satelle-server.version: 1.0\n", "satelle-hub.version: 2.1\nsatelle-hub.version: 2.2\n"} {
@@ -56,24 +56,5 @@ func TestAC1CheckTagRefusesATagOnAnotherCommit(t *testing.T) {
 	}
 	if err := CheckTag(r.dir, "v2.2.0", second); err != nil {
 		t.Fatalf("AC1: a new tag: %v", err)
-	}
-}
-
-func TestSto_6eb5ac00AC3AssetsNameEveryCLIBinaryAndSHA256SUMS(t *testing.T) {
-	got := Assets()
-	want := map[string]bool{Sums: true, Installer: true}
-	for _, p := range Platforms {
-		want[Asset(p)] = true
-	}
-	if len(got) != len(want) {
-		t.Fatalf("AC3: Assets() is %q", got)
-	}
-	for _, name := range got {
-		if !want[name] {
-			t.Errorf("AC3: Assets() names %q", name)
-		}
-	}
-	if got[len(got)-1] != Sums {
-		t.Errorf("AC3: Assets() ends with %q, not %s", got[len(got)-1], Sums)
 	}
 }

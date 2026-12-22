@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -96,8 +98,8 @@ func TestPortCollisionIsRetried(t *testing.T) {
 		": Bind for 127.0.0.1:5432 failed: port is already allocated":                                         true,
 		": Unable to find image 'postgres:17-alpine' locally":                                                 false,
 	} {
-		if got := portCollision(msg); got != want {
-			t.Errorf("AC5: portCollision(%q) = %v, want %v", msg, got, want)
+		if got := PortCollision(msg); got != want {
+			t.Errorf("AC5: PortCollision(%q) = %v, want %v", msg, got, want)
 		}
 	}
 }
@@ -257,4 +259,21 @@ func TestConnectGivesUpAfterItsAttemptsOnARefusedServer(t *testing.T) {
 	if n := attempts.Load(); n != connectAttempts {
 		t.Fatalf("connect gave up after %d attempts, want %d", n, connectAttempts)
 	}
+}
+
+func TestAC3TheDataFolderOfARunningContainerIsATmpfs(t *testing.T) {
+	server, stop, err := Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	u, err := url.Parse(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("docker", "ps", "-q", "--filter", "publish="+u.Port()).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	CheckDataInMemory(t, strings.TrimSpace(string(out)))
 }

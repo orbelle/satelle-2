@@ -1,0 +1,360 @@
+package web
+
+import (
+	"cmp"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/oidc"
+	"github.com/orbelle/satelle/v2/cloud/service"
+	"github.com/orbelle/satelle/v2/cloud/store"
+	"github.com/orbelle/satelle/v2/web/assets"
+)
+
+const (
+	signInPath   = "/auth/login"
+	callbackPath = "/auth/callback"
+	signOutPath  = "/auth/logout"
+	devicePath   = "/device"
+	eventsPath   = "/events"
+
+	flowLife = 10 * time.Minute
+	every    = 1
+	letters  = "BCDFGHJKLMNPQRSTVWXZ"
+	small    = 16 << 10
+)
+
+type Config struct {
+	Base      string
+	Site      string
+	Hub       string
+	Namespace string
+	Email     string
+	Principal string
+	Version   string
+}
+
+type web struct {
+	Config
+	*service.Service
+	provider *oidc.RP
+	store    *store.Server
+	reader   cloud.Reader
+}
+
+func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) http.Handler {
+	w := &web{c, s, provider, held, held}
+	mux := http.NewServeMux()
+	page := func(pattern string, do service.Do) { mux.Handle(pattern, w.Handle(do, w.fault)) }
+	page("/", func(http.ResponseWriter, *http.Request) error {
+		return cloud.Refuse(http.StatusNotFound, "There is no such page.")
+	})
+	page("GET /{$}", w.start)
+	page("GET "+signInPath, w.signIn)
+	page("GET "+callbackPath, w.callback)
+	page("POST "+signOutPath, w.signedIn(w.signOut))
+	page("GET "+devicePath, w.signedIn(w.device))
+	page("POST "+devicePath, w.signedIn(w.decide))
+	page("GET "+eventsPath, w.signedIn(w.events))
+	mux.Handle("GET "+assets.Prefix, assets.Handler())
+	mux.Handle("POST "+cloud.DevicePath, w.Machine(w.ask))
+	mux.Handle("POST "+cloud.TokenPath, w.Machine(w.redeem))
+	mux.Handle("POST "+cloud.RevokePath, w.Machine(w.revoke))
+	return mux
+}
+
+func (w *web) secure() bool { return strings.HasPrefix(w.Base, "https:") }
+
+func (w *web) cookie(name string) string {
+	if w.secure() {
+		return "__Host-satelle-" + name
+	}
+	return "satelle-" + name
+}
+
+func (w *web) set(out http.ResponseWriter, name, value string, life time.Duration) {
+	c := &http.Cookie{Name: w.cookie(name), Value: value, Path: "/", MaxAge: int(life.Seconds()), HttpOnly: true, Secure: w.secure(), SameSite: http.SameSiteLaxMode}
+	if value == "" {
+		c.MaxAge = -1
+	}
+	http.SetCookie(out, c)
+}
+
+func (w *web) get(r *http.Request, name string) string {
+	if c, err := r.Cookie(w.cookie(name)); err == nil {
+		return c.Value
+	}
+	return ""
+}
+
+func derived(secret, use string) string {
+	sum := sha256.Sum256([]byte(use + " " + secret))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
+
+func local(to string) string {
+	u, err := url.Parse(to)
+	if err != nil || u.Scheme != "" || u.Host != "" || !strings.HasPrefix(to, "/") || strings.HasPrefix(to, "//") ||
+		strings.ContainsFunc(to, func(r rune) bool { return r == '\\' || unicode.IsControl(r) }) {
+		return "/"
+	}
+	return to
+}
+
+type session struct {
+	store.Account
+	secret string
+}
+
+func (s session) form() string { return derived(s.secret, "form") }
+
+func (w *web) session(r *http.Request) (session, error) {
+	secret := w.get(r, "session")
+	if secret == "" {
+		return session{}, cloud.ErrNotFound
+	}
+	account, err := w.store.Session(r.Context(), secret)
+	return session{account, secret}, err
+}
+
+func (w *web) signedIn(do func(http.ResponseWriter, *http.Request, session) error) service.Do {
+	return func(out http.ResponseWriter, r *http.Request) error {
+		s, err := w.session(r)
+		if errors.Is(err, cloud.ErrNotFound) {
+			to := "/"
+			if r.Method == http.MethodGet {
+				to = r.URL.RequestURI()
+			}
+			http.Redirect(out, r, signInPath+"?"+url.Values{"to": {to}}.Encode(), http.StatusSeeOther)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if r.Method == http.MethodPost {
+			r.Body = http.MaxBytesReader(out, r.Body, small)
+			if !same(r.PostFormValue("form"), s.form()) {
+				return cloud.Refuse(http.StatusForbidden, "This form did not come from a page of this server. Open the page again.")
+			}
+		}
+		return do(out, r, s)
+	}
+}
+
+func (w *web) signIn(out http.ResponseWriter, r *http.Request) error {
+	p, err := w.provider.Discover(r.Context())
+	if err != nil {
+		return err
+	}
+	flow := store.Secret()
+	challenge := sha256.Sum256([]byte(derived(flow, "verifier")))
+	to := base64.RawURLEncoding.EncodeToString([]byte(local(r.URL.Query().Get("to"))))
+	w.set(out, "flow", flow+"."+strconv.FormatInt(time.Now().Unix(), 10)+"."+to, flowLife)
+	at, err := url.Parse(p.AuthorizationEndpoint)
+	if err != nil {
+		return err
+	}
+	q := at.Query()
+	for name, value := range map[string]string{
+		"response_type": "code", "client_id": w.provider.ClientID, "redirect_uri": w.Base + callbackPath, "scope": "openid email profile",
+		"state": derived(flow, "state"), "nonce": derived(flow, "nonce"), "max_age": "0", "prompt": "login",
+		"code_challenge": base64.RawURLEncoding.EncodeToString(challenge[:]), "code_challenge_method": "S256",
+	} {
+		q.Set(name, value)
+	}
+	at.RawQuery = q.Encode()
+	http.Redirect(out, r, at.String(), http.StatusSeeOther)
+	return nil
+}
+
+func (w *web) callback(out http.ResponseWriter, r *http.Request) error {
+	held := strings.Split(w.get(r, "flow"), ".")
+	w.set(out, "flow", "", 0)
+	q := r.URL.Query()
+	if len(held) != 3 || !same(q.Get("state"), derived(held[0], "state")) {
+		return cloud.Refuse(http.StatusBadRequest, "This sign-in was not started in this browser, or it took too long. Sign in again.")
+	}
+	flow := held[0]
+	seconds, err := strconv.ParseInt(held[1], 10, 64)
+	began := time.Unix(seconds, 0)
+	if err != nil || time.Since(began) > flowLife {
+		return cloud.Refuse(http.StatusBadRequest, "The sign-in took too long. Sign in again.")
+	}
+	to, _ := base64.RawURLEncoding.DecodeString(held[2])
+	failed := func(err error) error {
+		w.Log.Printf("a sign-in failed: %v", err)
+		return cloud.Refuse(http.StatusBadGateway, "The sign-in service did not confirm who you are. Sign in again.")
+	}
+	p, err := w.provider.Discover(r.Context())
+	if err != nil {
+		return failed(err)
+	}
+	if iss := q["iss"]; len(iss) > 1 || len(iss) == 1 && iss[0] != p.Issuer || len(iss) == 0 && p.IssParameter {
+		return failed(errors.New("the answer names another issuer"))
+	}
+	if q.Get("code") == "" {
+		return failed(errors.New("the answer holds no code"))
+	}
+	raw, err := w.provider.Exchange(r.Context(), q.Get("code"), derived(flow, "verifier"), w.Base+callbackPath)
+	if err != nil {
+		return failed(err)
+	}
+	who, err := w.provider.Verify(r.Context(), raw, derived(flow, "nonce"), began)
+	if err != nil {
+		return failed(err)
+	}
+	if !who.Verified() || !strings.EqualFold(strings.TrimSpace(who.Email), w.Email) {
+		return cloud.Refuse(http.StatusForbidden, "You are signed in as %s, and only the owner of this server may use it.", cmp.Or(who.Email, "a person without an email"))
+	}
+	secret, err := w.store.SignIn(r.Context(), w.Namespace, who.Subject, who.Email, w.Principal)
+	if errors.Is(err, store.ErrTaken) {
+		return cloud.Refuse(http.StatusForbidden, "The owner of this server has signed in with another account of the sign-in service, and only that one may use it.")
+	}
+	if err != nil {
+		return err
+	}
+	w.set(out, "session", secret, store.SessionLife)
+	http.Redirect(out, r, local(string(to)), http.StatusSeeOther)
+	return nil
+}
+
+func (w *web) signOut(out http.ResponseWriter, r *http.Request, s session) error {
+	if err := w.store.SignOut(r.Context(), s.secret); err != nil {
+		return err
+	}
+	w.set(out, "session", "", 0)
+	http.Redirect(out, r, "/", http.StatusSeeOther)
+	return nil
+}
+
+func (w *web) start(out http.ResponseWriter, r *http.Request) error {
+	s, err := w.session(r)
+	if errors.Is(err, cloud.ErrNotFound) {
+		return w.show(out, http.StatusOK, view{Page: "out"})
+	}
+	if err != nil {
+		return err
+	}
+	factories, err := w.reader.Factories(r.Context(), s.ID)
+	if err != nil {
+		return err
+	}
+	return w.show(out, http.StatusOK, view{Page: "factories", Session: &s, Factories: factories})
+}
+
+func (w *web) events(out http.ResponseWriter, r *http.Request, s session) error {
+	q := r.URL.Query()
+	after, err := strconv.ParseUint(cmp.Or(q.Get("after"), "0"), 10, 63)
+	if err != nil {
+		return cloud.Refuse(http.StatusBadRequest, "What comes after \"after\" is not the number of an event.")
+	}
+	events, err := w.reader.Events(r.Context(), s.ID, q.Get("factory"), after)
+	if errors.Is(err, cloud.ErrNotFound) {
+		return cloud.Refuse(http.StatusNotFound, "There is no such factory.")
+	}
+	if err != nil {
+		return err
+	}
+	service.Write(out, http.StatusOK, events)
+	return nil
+}
+
+func word(raw string) string {
+	return strings.Map(func(r rune) rune {
+		if r = unicode.ToUpper(r); strings.ContainsRune(letters, r) {
+			return r
+		}
+		return -1
+	}, raw)
+}
+
+func newWord() string {
+	b := make([]byte, 0, 8)
+	for one := make([]byte, 1); len(b) < cap(b); {
+		if rand.Read(one); int(one[0]) < 256/len(letters)*len(letters) {
+			b = append(b, letters[int(one[0])%len(letters)])
+		}
+	}
+	return string(b)
+}
+
+func (w *web) device(out http.ResponseWriter, _ *http.Request, s session) error {
+	return w.show(out, http.StatusOK, view{Page: "device", Session: &s})
+}
+
+func (w *web) decide(out http.ResponseWriter, r *http.Request, s session) error {
+	v := view{Page: "confirm", Session: &s, Word: word(r.PostFormValue("user_code"))}
+	var err error
+	switch decision := r.PostFormValue("decision"); decision {
+	case "":
+		v.Machine, err = w.store.Asking(r.Context(), v.Word)
+	case "approve", "deny":
+		v.Page, v.Approved = "decided", decision == "approve"
+		v.Machine, err = w.store.Decide(r.Context(), v.Word, s.ID, v.Approved)
+	default:
+		return cloud.Refuse(http.StatusBadRequest, "The answer is neither approve nor deny.")
+	}
+	if errors.Is(err, cloud.ErrNotFound) {
+		return cloud.Refuse(http.StatusNotFound, "No machine waits with that code. Codes are good for %d minutes.", int(store.DeviceLife.Minutes()))
+	}
+	if err != nil {
+		return err
+	}
+	return w.show(out, http.StatusOK, v)
+}
+
+func (w *web) ask(out http.ResponseWriter, r *http.Request) error {
+	var asked cloud.Asked
+	if err := service.Read(out, r, small, &asked); err != nil {
+		return err
+	}
+	if asked.Machine == "" || len(asked.Machine) > 255 || strings.ContainsFunc(asked.Machine, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return cloud.Refuse(http.StatusBadRequest, "the machine has no name that can be shown")
+	}
+	code, short := store.Secret(), newWord()
+	if err := w.store.Ask(r.Context(), code, short, asked.Machine); err != nil {
+		return err
+	}
+	service.Write(out, http.StatusOK, cloud.Device{Code: code, Word: short[:4] + "-" + short[4:], Address: w.Base + devicePath, Every: every})
+	return nil
+}
+
+func (w *web) redeem(out http.ResponseWriter, r *http.Request) error {
+	var asked cloud.Redeem
+	if err := service.Read(out, r, small, &asked); err != nil {
+		return err
+	}
+	token, principal, err := w.store.Redeem(r.Context(), asked.Code, asked.Replaces)
+	switch {
+	case errors.Is(err, store.ErrWaiting):
+		return cloud.Refuse(http.StatusTooEarly, "%v", err)
+	case errors.Is(err, store.ErrRefused):
+		return cloud.Refuse(http.StatusForbidden, "%v", err)
+	case errors.Is(err, store.ErrGone):
+		return cloud.Refuse(http.StatusGone, "%v", err)
+	case err != nil:
+		return err
+	}
+	service.Write(out, http.StatusOK, cloud.Credential{Token: token, Principal: principal, Hub: w.Hub})
+	return nil
+}
+
+func (w *web) revoke(out http.ResponseWriter, r *http.Request) error {
+	if err := w.store.Revoke(r.Context(), service.Bearer(r)); err != nil {
+		return err
+	}
+	out.WriteHeader(http.StatusNoContent)
+	return nil
+}

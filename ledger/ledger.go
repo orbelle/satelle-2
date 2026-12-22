@@ -129,11 +129,12 @@ func Seal(events []Event) {
 }
 
 // Verify checks numbering, actor kinds and the hash chain.
-func Verify(events []Event) error {
-	prev := ""
+func Verify(events []Event) error { return Continue(0, "", events) }
+
+func Continue(last uint64, prev string, events []Event) error {
 	for i, e := range events {
-		if e.Sequence != uint64(i+1) {
-			return fmt.Errorf("event %d out of sequence", i+1)
+		if want := last + uint64(i) + 1; e.Sequence != want {
+			return fmt.Errorf("event %d out of sequence", want)
 		}
 		if !ValidKind(e.ActorKind) {
 			return fmt.Errorf("event %d: actor kind %q is not person, agent or satelle", e.Sequence, e.ActorKind)

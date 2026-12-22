@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestAC3OnlySatelleServerHoldsTheDatabaseCredential(t *testing.T) {
+func TestAC3OnlyTheServicesHoldADatabaseCredential(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	fset := token.NewFileSet()
@@ -20,7 +20,7 @@ func TestAC3OnlySatelleServerHoldsTheDatabaseCredential(t *testing.T) {
 		}
 		rel, _ := filepath.Rel(root, path)
 		if d.IsDir() {
-			if rel == "server" || rel == filepath.Join("cmd", "satelle-server") || strings.HasPrefix(d.Name(), ".") && rel != "." || d.Name() == "testdata" {
+			if rel == "server" || rel == filepath.Join("cmd", "satelle-server") || rel == filepath.Join("cmd", "satelle-hub") || rel == filepath.Join("internal", "serverload", "oldserver") || strings.HasPrefix(d.Name(), ".") && rel != "." || d.Name() == "testdata" {
 				return filepath.SkipDir
 			}
 			return nil
@@ -34,7 +34,7 @@ func TestAC3OnlySatelleServerHoldsTheDatabaseCredential(t *testing.T) {
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING && strings.Contains(lit.Value, "DATABASE_URL") {
-				t.Errorf("AC3: %s reads a database URL outside satelle-server: %s", rel, lit.Value)
+				t.Errorf("AC3: %s reads a database URL outside the services: %s", rel, lit.Value)
 			}
 			return true
 		})

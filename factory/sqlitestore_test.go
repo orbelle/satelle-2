@@ -150,12 +150,12 @@ func TestAC1InitCreatesSQLiteLedger(t *testing.T) {
 	}
 }
 
-func TestAC1SatelleHubBuildsWithoutCgo(t *testing.T) {
+func TestAC1TheSQLiteStoreBuildsWithoutCgo(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds satelle-hub")
+		t.Skip("builds the old server")
 	}
-	out := filepath.Join(t.TempDir(), "satelle-hub")
-	cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-o", out, "../cmd/satelle-hub")
+	out := filepath.Join(t.TempDir(), "oldserver")
+	cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-o", out, "../internal/serverload/oldserver")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("CGO_ENABLED=0 go build: %v\n%s", err, b)

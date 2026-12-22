@@ -48,7 +48,6 @@ func buildServerAsTheDockerfileDoes(t *testing.T, src string, named ...string) s
 func TestAC4ServerOffMainReportsTheSameDevVersionAsTheSatelleCLI(t *testing.T) {
 	t.Parallel()
 	src := serverFixture(t)
-	git(t, src, "tag", "v"+publishedLine+".0")
 	land(t, src, "landing 1")
 	git(t, src, "checkout", "-q", "-b", "story/fixture")
 	commit := land(t, src, "unlanded change")
@@ -72,11 +71,7 @@ func TestAC4ServerOffMainReportsTheSameDevVersionAsTheSatelleCLI(t *testing.T) {
 func TestAC3ServerBuiltWithoutReleaseInformationReportsADevVersionNamingTheCommit(t *testing.T) {
 	t.Parallel()
 	src := serverFixture(t)
-	head := strings.TrimSpace(git(t, src, "rev-parse", "HEAD"))
 	dev := publishedLine + ".0-dev"
-	if got := buildServerAsTheDockerfileDoes(t, src); got != "satelle-server version "+dev+" commit "+head {
-		t.Errorf("AC3: a clone without the line tag builds satelle-server reporting %q, want %s commit %s", got, dev, head)
-	}
 	if err := os.RemoveAll(filepath.Join(src, ".git")); err != nil {
 		t.Fatal(err)
 	}
