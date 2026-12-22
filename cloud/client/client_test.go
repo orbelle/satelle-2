@@ -23,7 +23,7 @@ func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
 func login(t *testing.T, b *browsertest.Browser, server, decision string) (client.SignIn, string, error) {
 	t.Helper()
 	said := ""
-	s, err := client.Login(t.Context(), server+"/", func(format string, args ...any) {
+	s, err := client.Login(t.Context(), server+"/", false, func(format string, args ...any) {
 		said += fmt.Sprintf(format, args...)
 		word := regexp.MustCompile(`[A-Z]{4}-[A-Z]{4}`).FindString(said)
 		if page, _ := cloudtest.Confirm(b, server, word, decision); page.Status != http.StatusOK {
@@ -136,7 +136,7 @@ func TestAC4LoginTakesOnlyHTTPSOrLoopbackAndNeverAFactoryToKeepItIn(t *testing.T
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(factory, "config"))
 	never := func(string, ...any) { t.Error("AC4: a sign-in was started") }
 	for _, address := range []string{"http://server.example", "http://10.0.0.1", "ftp://127.0.0.1", "server.example", "https://a:b@server.example", "https://server.example/path", ""} {
-		if _, err := client.Login(t.Context(), address, never); err == nil || !strings.Contains(err.Error(), "https") {
+		if _, err := client.Login(t.Context(), address, false, never); err == nil || !strings.Contains(err.Error(), "https") {
 			t.Errorf("AC4: login %q: %v", address, err)
 		}
 	}
@@ -151,7 +151,7 @@ func TestAC4LoginTakesOnlyHTTPSOrLoopbackAndNeverAFactoryToKeepItIn(t *testing.T
 	if err := os.WriteFile(filepath.Join(factory, ".satelle", "satelle.toml"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.Login(t.Context(), "https://server.example", never); err == nil || !strings.Contains(err.Error(), "is in the factory") {
+	if _, err := client.Login(t.Context(), "https://server.example", false, never); err == nil || !strings.Contains(err.Error(), "is in the factory") {
 		t.Errorf("AC4: a sign-in kept in a factory: %v", err)
 	}
 }

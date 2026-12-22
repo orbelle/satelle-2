@@ -1,0 +1,403 @@
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+type member struct {
+	*trial
+	server string
+	cut    atomic.Bool
+	said   cloudtest.Log
+	stop   func()
+}
+
+type site struct {
+	*cloudtest.Stage
+	t   *testing.T
+	hub string
+}
+
+func newSite(t *testing.T, d cloudtest.Database) *site {
+	t.Helper()
+	s := cloudtest.On(t, d)
+	return &site{s, t, s.StartHub().URL}
+}
+
+func (s *site) member(w *trial, asDevice bool) *member {
+	s.t.Helper()
+	m := &member{trial: w, stop: func() {}}
+	to, err := url.Parse(s.hub)
+	must(s.t, err)
+	forward := httputil.NewSingleHostReverseProxy(to)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if m.cut.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		forward.ServeHTTP(w, r)
+	}))
+	s.t.Cleanup(hub.Close)
+	m.server = s.StartServer(cloudtest.Ann, hub.URL).URL
+	b := s.SignIn(m.server, cloudtest.Ann)
+	_, err = client.Login(s.t.Context(), m.server, asDevice, func(_ string, args ...any) {
+		for _, a := range args {
+			if word, ok := a.(string); ok && regexp.MustCompile(`^[A-Z]{4}-[A-Z]{4}$`).MatchString(word) {
+				if asked, _ := cloudtest.Confirm(b, m.server, word, "approve"); strings.Contains(asked.Body, "as a device") != asDevice {
+					s.t.Errorf("the page does not say how the machine signs in:\n%s", asked.Body)
+				}
+			}
+		}
+	})
+	must(s.t, err)
+	return m
+}
+
+func (m *member) serve() {
+	m.t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	var all sync.WaitGroup
+	all.Go(func() {
+		if err := m.Serve(ctx, func(s string) { m.said.Write([]byte(s + "\n")) }); err != nil {
+			m.t.Errorf("serve: %v", err)
+		}
+	})
+	m.stop = sync.OnceFunc(func() { cancel(); all.Wait() })
+	m.t.Cleanup(m.stop)
+}
+
+func (m *member) until(what string, done func() bool) {
+	m.t.Helper()
+	for end := time.Now().Add(40 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if done() {
+			return
+		}
+	}
+	m.t.Fatalf("it never came to this: %s\n%s", what, m.said.String())
+}
+
+func (m *member) says(what string) {
+	m.t.Helper()
+	m.until("serve says "+what, func() bool { return strings.Contains(m.said.String(), what) })
+}
+
+func (m *member) events0() []ledger.Event {
+	m.t.Helper()
+	events, err := m.store.Read(0)
+	must(m.t, err)
+	return events
+}
+
+func (m *member) ended(id string) bool {
+	it, err := m.item(id)
+	return err == nil && it.Ended
+}
+
+func newSmall(t *testing.T) *trial {
+	t.Helper()
+	w := newTrial(t)
+	must(t, os.RemoveAll(filepath.Join(w.Root, folder, "workflows")))
+	write(t, filepath.Join(w.Root, folder, "workflows", "small.toml"), "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n")
+	write(t, filepath.Join(w.Root, folder, "workflows", "rules.toml"), "[[workflows.rule]]\nworkflow = \"small\"\n")
+	write(t, filepath.Join(w.Root, folder, "scripts", "small"), "#!/bin/sh\necho it is so\n")
+	must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts", "small"), 0o755))
+	git(t, w.Root, "add", "--all")
+	git(t, w.Root, "commit", "--quiet", "-m", "Small")
+	return w
+}
+
+func (w *trial) clone() *trial {
+	w.t.Helper()
+	dir, err := filepath.EvalSymlinks(w.t.TempDir())
+	must(w.t, err)
+	c := &trial{t: w.t, child: filepath.Join(dir, "child")}
+	git(w.t, dir, "clone", "--quiet", w.child, c.child)
+	git(w.t, dir, "clone", "--quiet", w.Root, filepath.Join(dir, "factory"))
+	c.Factory, err = Open(filepath.Join(dir, "factory"))
+	must(w.t, err)
+	w.t.Cleanup(func() { c.Close() })
+	return c
+}
+
+func (m *member) raise(id string) {
+	m.t.Helper()
+	must(m.t, m.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+}
+
+func (s *site) pair() (a, b *member) {
+	s.t.Helper()
+	w := newSmall(s.t)
+	w.apply()
+	a, b = s.member(w, false), s.member(w.clone(), false)
+	for _, m := range []*member{a, b} {
+		_, err := m.Join(s.t.Context(), m.server)
+		must(s.t, err)
+	}
+	return a, b
+}
+
+func TestAC1ASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	w.apply()
+	w.events(1100)
+	a := s.member(w, false)
+	_, err := a.Join(t.Context(), a.server)
+	must(t, err)
+	must(t, a.send(t.Context()))
+
+	b := s.member(w.clone(), false)
+	j, err := b.Join(t.Context(), b.server)
+	if err != nil || j.Unsent != 0 || len(j.Hosts) != 2 || !slices.Equal(b.events0(), a.events0()) {
+		t.Fatalf("AC1: %+v %v, and %d events of %d", j, err, len(b.events0()), len(a.events0()))
+	}
+	if now, err := b.Status(t.Context()); err != nil || now.Name != "trial" {
+		t.Errorf("AC1: the ledger that was fetched is not used: %+v %v", now, err)
+	}
+
+	other := s.member(w.clone(), false)
+	other.apply()
+	other.events(3)
+	short := s.member(w.clone(), false)
+	must(t, short.store.Append(a.events0()[:700]))
+	altered := s.member(w.clone(), false)
+	must(t, short.Book.Follow())
+	refused := func(m *member, want string) {
+		t.Helper()
+		before := m.events0()
+		_, err := m.Join(t.Context(), m.server)
+		holds(t, err, want)
+		if j, err := m.Joined(); j != nil || err != nil || !slices.Equal(m.events0(), before) {
+			t.Errorf("AC1: a host that was refused was changed: %+v %v", j, err)
+		}
+		if hosts, err := a.askHosts(t.Context(), a.server, "trial"); err != nil || len(hosts) > 3 {
+			t.Errorf("AC1: a host that was refused is one of the factory's: %+v %v", hosts, err)
+		}
+	}
+	refused(other, "another factory has joined as trial")
+	_, err = short.Join(t.Context(), short.server)
+	if err != nil || !slices.Equal(short.events0(), a.events0()) {
+		t.Errorf("AC1: a host with the first events of the ledger: %v", err)
+	}
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.events SET event = replace(event, '\"noted\"', '\"altered\"') WHERE sequence = 900")
+	refused(altered, "hash does not match its content")
+}
+
+func TestAC4TheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.pair()
+	a.serve()
+	a.says("this host is prime under number")
+	b.serve()
+	b.says("(host 1) is prime under number")
+	a.raise("sto_1")
+	a.until("the prime does the work", func() bool { return a.ended("sto_1") })
+	b.until("the other host has the ledger", func() bool { return b.ended("sto_1") })
+	holds(t, b.MayChange(t.Context(), "story new"), "(host 1) is prime for this factory")
+	must(t, a.MayChange(t.Context(), "story new"))
+	now, err := b.Status(t.Context())
+	if err != nil || !slices.ContainsFunc(now.Joined.Hosts, func(h cloud.Host) bool { return h.Prime && !h.This && h.Signed == cloud.ByPerson }) || len(now.Joined.Hosts) != 2 {
+		t.Errorf("AC6: %+v %v", now.Joined, err)
+	}
+	a.stop()
+	left := time.Now()
+	b.says("this host is prime under number")
+	if took := time.Since(left); took > 10*time.Second {
+		t.Errorf("AC4: a prime that left was followed after %s", took)
+	}
+	b.raise("sto_2")
+	b.until("the next prime does the work", func() bool { return b.ended("sto_2") })
+	if n := strings.Count(strings.Join(operations(b.events0(), "sto_1"), " "), engine.OpStarted); n != 1 {
+		t.Errorf("AC4: a finished step was done %d times", n)
+	}
+	holds(t, a.MayChange(t.Context(), "apply"), "(host 2) is prime for this factory")
+	must(t, b.HandBack(t.Context()))
+	a.serve()
+	b.says("it hands over to a host that comes first")
+	a.until("the other host is prime again", func() bool { return strings.Count(a.said.String(), "this host is prime under number") == 2 })
+}
+
+func operations(events []ledger.Event, id string) (found []string) {
+	for _, e := range events {
+		if e.Subject == id {
+			found = append(found, e.Operation)
+		}
+	}
+	return found
+}
+
+func TestAC5APrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.pair()
+	a.serve()
+	a.says("this host is prime under number")
+	b.serve()
+	b.says("and this host stands by")
+	a.until("everything is sent", func() bool { j, _ := a.Joined(); return j.Unsent == 0 })
+	a.cut.Store(true)
+	a.raise("sto_1")
+	a.until("it works while its time runs", func() bool { return a.ended("sto_1") })
+	a.role.set(false, true, 1, time.Now())
+	a.raise("sto_2")
+	time.Sleep(4 * every)
+	if did := operations(a.events0(), "sto_2"); slices.Contains(did, engine.OpStarted) {
+		t.Fatalf("AC5: something new was started after its time: %v", did)
+	}
+	lost := a.events0()[len(b.events0()):]
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+	b.says("this host is prime under number")
+	b.raise("sto_3")
+	b.until("the next prime works", func() bool { return b.ended("sto_3") })
+	a.cut.Store(false)
+	a.says("(host 2) is prime under number")
+	var said []setAside
+	b.until("the ledger names what was set aside", func() bool {
+		said = nil
+		for _, e := range b.events0() {
+			if e.Operation == OpAside {
+				var one setAside
+				must(t, json.Unmarshal([]byte(e.Evidence), &one))
+				said = append(said, one)
+			}
+		}
+		return len(said) != 0
+	})
+	a.until("both hold one ledger", func() bool { return slices.Equal(a.events0(), b.events0()) && a.ended("sto_3") })
+	time.Sleep(6 * time.Second)
+	files, _ := filepath.Glob(a.runtime(asideFile + "*"))
+	if len(files) != 1 || len(said) != 1 || said[0].File != files[0] || said[0].Events != len(lost) || !strings.Contains(said[0].Host, "(host 1)") {
+		t.Fatalf("AC5: %d events were lost, the files are %v, and the ledger says %+v", len(lost), files, said)
+	}
+	if n := strings.Count(strings.Join(operations(b.events0(), ""), " "), OpAside); n != 1 {
+		t.Errorf("AC5: %d events name one file", n)
+	}
+	data, err := os.ReadFile(files[0])
+	must(t, err)
+	var kept []ledger.Event
+	for line := range strings.Lines(string(data)) {
+		var e ledger.Event
+		must(t, json.Unmarshal([]byte(line), &e))
+		kept = append(kept, e)
+	}
+	if !slices.Equal(kept, lost) {
+		t.Errorf("AC5: the file holds %d events of %d", len(kept), len(lost))
+	}
+	if _, err := a.item("sto_1"); err == nil {
+		t.Error("AC5: what was set aside is still in the ledger")
+	}
+	_, err = a.store.db.Exec("DELETE FROM events")
+	holds(t, err, "append only")
+}
+
+func TestAC5AC7AHostThatJoinedUnderTheReleaseBeforeAndIsTheOnlyOneGoesOnWithAndWithoutTheHub(t *testing.T) {
+	t.Parallel()
+	d := cloudtest.Before(t)
+	w := newSmall(t)
+	w.apply()
+	first, err := w.store.Read(0)
+	must(t, err)
+	cloudtest.Exec(t, d.Owner, "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-ann', 'ann@example.com', 'ann')",
+		"INSERT INTO cloud.credentials (hash, account, machine) VALUES (sha256('token-of-before'), 1, 'nuc')", "INSERT INTO cloud.factories (account, name) VALUES (1, 'trial')")
+	cloudtest.Hold(t, d.Owner, 1, first)
+	_, err = cloudtest.Migrate(t, d)
+	must(t, err)
+	s := newSite(t, d)
+	m := &member{trial: w, server: "http://127.0.0.1:1"}
+	write(t, w.runtime("joined.json"), `{"Server":"http://127.0.0.1:1","Name":"trial","Sent":1}`)
+	file := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "satelle", "sign-ins", url.PathEscape(m.server)+".json")
+	keep := func(hub string) {
+		write(t, file, `{"server":"`+m.server+`","hub":"`+hub+`","principal":"ann","token":"token-of-before"}`)
+	}
+	keep("http://127.0.0.1:1")
+	m.serve()
+	m.says("the hub does not say which host is prime")
+	m.raise("sto_1")
+	must(t, m.MayChange(t.Context(), "story new"))
+	m.until("it works without the hub", func() bool { return m.ended("sto_1") })
+	keep(s.hub)
+	m.until("the ledger is sent", func() bool { j, err := m.Joined(); return err == nil && j.Unsent == 0 })
+	m.says("this host is prime under number")
+	m.raise("sto_2")
+	m.until("it goes on", func() bool { return m.ended("sto_2") })
+}
+
+func TestWorkWhoseCommitsAreOnAnotherHostWaitsUntilTheyAreFetched(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.apply()
+	c := w.clone()
+	p := w.story("sto_1", "child")
+	write(t, filepath.Join(p.dir, "new"), "x\n")
+	git(t, p.dir, "add", "--all")
+	git(t, p.dir, "commit", "--quiet", "-m", "New")
+	must(t, w.Book.Revise("sto_1", w.revision("sto_1"), ann))
+	events, err := w.store.Read(0)
+	must(t, err)
+	must(t, c.store.Append(events))
+	must(t, c.Book.Follow())
+	_, err = c.Revision(t.Context(), "sto_1")
+	holds(t, err, "which this host does not hold")
+	due, err := c.Book.Due()
+	must(t, err)
+	if why := c.room(t.Context(), due[0]); !strings.Contains(why, "fetch it from the host") {
+		t.Errorf("the work starts without its commits: %q", why)
+	}
+	git(t, c.child, "fetch", "--quiet", w.child, "satelle/sto_1")
+	if r, err := c.Revision(t.Context(), "sto_1"); err != nil || r.ID != w.revision("sto_1").ID || c.room(t.Context(), due[0]) != "" {
+		t.Errorf("the work does not go on from its commits: %+v %v", r, err)
+	}
+}
+
+func TestAC4AHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.pair()
+	url := strings.TrimSpace(git(t, b.Root, "remote", "get-url", "origin"))
+	git(t, b.Root, "remote", "remove", "origin")
+	write(t, filepath.Join(a.Root, folder, "scripts", "small"), "#!/bin/sh\necho it is still so\n")
+	git(t, a.Root, "commit", "--quiet", "--all", "-m", "Again")
+	a.apply()
+	a.serve()
+	a.says("this host is prime under number")
+	b.serve()
+	b.says("(host 1) is prime under number")
+	b.until("the other host has the ledger", func() bool { return slices.Equal(a.events0(), b.events0()) })
+	a.stop()
+	b.says("no host is prime now")
+	b.says("this host cannot work until it is")
+	time.Sleep(2 * again)
+	if strings.Contains(b.said.String(), "this host is prime under number") {
+		t.Fatalf("AC4: a host that cannot work is prime:\n%s", b.said.String())
+	}
+	holds(t, b.MayChange(t.Context(), "story new"), "no host is prime now")
+	git(t, b.Root, "remote", "add", "origin", url)
+	b.says("this host is prime under number")
+	b.raise("sto_1")
+	b.until("it works once it has the commit", func() bool { return b.ended("sto_1") })
+
+	must(t, b.setJoined(func(j *joined) *joined { j.Until = time.Time{}; return j }))
+	holds(t, b.MayChange(t.Context(), "story new"), "has not taken the factory over yet")
+}

@@ -53,6 +53,47 @@ CREATE TABLE cloud.events (
 	event text NOT NULL,
 	PRIMARY KEY (factory, sequence)
 );
+`, `
+ALTER TABLE cloud.devices ADD COLUMN signed text NOT NULL DEFAULT 'person';
+ALTER TABLE cloud.credentials
+	ADD COLUMN id bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+	ADD COLUMN signed text NOT NULL DEFAULT 'person' CHECK (signed IN ('person', 'key', 'device'));
+CREATE TABLE cloud.hosts (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	host bigint NOT NULL REFERENCES cloud.credentials (id) ON DELETE CASCADE,
+	seen timestamptz NOT NULL,
+	serves timestamptz NOT NULL,
+	handed boolean NOT NULL DEFAULT false,
+	aside jsonb NOT NULL DEFAULT '[]',
+	PRIMARY KEY (factory, host)
+);
+CREATE INDEX ON cloud.hosts (host);
+CREATE TABLE cloud.primes (
+	factory bigint PRIMARY KEY REFERENCES cloud.factories,
+	term bigint NOT NULL CHECK (term > 0),
+	host bigint REFERENCES cloud.credentials (id) ON DELETE SET NULL,
+	until timestamptz NOT NULL
+);
+CREATE INDEX ON cloud.primes (host);
+CREATE FUNCTION cloud.one_prime() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	IF NEW.term < OLD.term OR NEW.host IS DISTINCT FROM OLD.host AND NEW.host IS NOT NULL
+		AND (NEW.term = OLD.term OR OLD.host IS NOT NULL AND OLD.until > clock_timestamp()) THEN
+		RAISE EXCEPTION 'another host is prime, or the number does not rise' USING ERRCODE = 'SP001';
+	END IF;
+	RETURN NEW;
+END $$;
+CREATE TRIGGER one_prime BEFORE UPDATE ON cloud.primes FOR EACH ROW EXECUTE FUNCTION cloud.one_prime();
+ALTER TABLE cloud.events ADD COLUMN term bigint NOT NULL DEFAULT 0, ADD COLUMN host bigint;
+CREATE FUNCTION cloud.only_prime() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	PERFORM FROM cloud.primes WHERE factory = NEW.factory AND term = NEW.term AND host = NEW.host AND until > clock_timestamp() FOR SHARE;
+	IF NOT FOUND THEN
+		RAISE EXCEPTION 'the event is not from the prime' USING ERRCODE = 'SP001';
+	END IF;
+	RETURN NEW;
+END $$;
+CREATE TRIGGER only_prime BEFORE INSERT ON cloud.events FOR EACH ROW EXECUTE FUNCTION cloud.only_prime();
 `}
 
 const rights = `
@@ -61,9 +102,10 @@ REVOKE ALL ON SCHEMA cloud FROM %[1]s, %[2]s;
 GRANT USAGE ON SCHEMA cloud TO %[1]s, %[2]s;
 GRANT SELECT ON cloud.version TO %[1]s, %[2]s;
 GRANT SELECT, INSERT, UPDATE, DELETE ON cloud.accounts, cloud.sessions, cloud.devices, cloud.credentials TO %[1]s;
-GRANT SELECT ON cloud.factories, cloud.events TO %[1]s;
-GRANT SELECT (hash, account) ON cloud.credentials TO %[2]s;
+GRANT SELECT ON cloud.factories, cloud.events, cloud.hosts, cloud.primes TO %[1]s;
+GRANT SELECT (id, hash, account, machine, signed) ON cloud.credentials TO %[2]s;
 GRANT SELECT, INSERT ON cloud.factories, cloud.events TO %[2]s;
+GRANT SELECT, INSERT, UPDATE ON cloud.hosts, cloud.primes TO %[2]s;
 `
 
 const migrating = 7305805931

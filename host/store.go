@@ -95,6 +95,28 @@ func (s *Store) Read(after uint64) ([]ledger.Event, error) {
 }
 
 func (s *Store) Append(events []ledger.Event) error {
+	return s.write(func(tx *sql.Tx, last uint64) error { return insert(tx, last, events) })
+}
+
+func (s *Store) TakeOver(last, common uint64, events []ledger.Event) error {
+	return s.write(func(tx *sql.Tx, now uint64) error {
+		if now != last {
+			return engine.ErrMoved
+		}
+		if _, err := tx.Exec("DROP TRIGGER events_kept"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM events WHERE sequence > ?", int64(common)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(schema); err != nil {
+			return err
+		}
+		return insert(tx, common, events)
+	})
+}
+
+func (s *Store) write(do func(tx *sql.Tx, last uint64) error) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -104,6 +126,13 @@ func (s *Store) Append(events []ledger.Event) error {
 	if err := tx.QueryRow("SELECT coalesce(max(sequence), 0) FROM events").Scan(&last); err != nil {
 		return err
 	}
+	if err := do(tx, last); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func insert(tx *sql.Tx, last uint64, events []ledger.Event) error {
 	for _, e := range events {
 		last++
 		if e.Sequence != last {
@@ -117,5 +146,5 @@ func (s *Store) Append(events []ledger.Event) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }

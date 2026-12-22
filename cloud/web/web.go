@@ -307,7 +307,9 @@ func (w *web) decide(out http.ResponseWriter, r *http.Request, s session) error 
 	var err error
 	switch decision := r.PostFormValue("decision"); decision {
 	case "":
-		v.Machine, err = w.store.Asking(r.Context(), v.Word)
+		var signed string
+		v.Machine, signed, err = w.store.Asking(r.Context(), v.Word)
+		v.AsDevice = signed == cloud.ByDevice
 	case "approve", "deny":
 		v.Page, v.Approved = "decided", decision == "approve"
 		v.Machine, err = w.store.Decide(r.Context(), v.Word, s.ID, v.Approved)
@@ -331,8 +333,12 @@ func (w *web) ask(out http.ResponseWriter, r *http.Request) error {
 	if asked.Machine == "" || len(asked.Machine) > 255 || strings.ContainsFunc(asked.Machine, func(r rune) bool { return !unicode.IsPrint(r) }) {
 		return cloud.Refuse(http.StatusBadRequest, "the machine has no name that can be shown")
 	}
+	signed := cloud.ByPerson
+	if asked.Device {
+		signed = cloud.ByDevice
+	}
 	code, short := store.Secret(), newWord()
-	if err := w.store.Ask(r.Context(), code, short, asked.Machine); err != nil {
+	if err := w.store.Ask(r.Context(), code, short, asked.Machine, signed); err != nil {
 		return err
 	}
 	service.Write(out, http.StatusOK, cloud.Device{Code: code, Word: short[:4] + "-" + short[4:], Address: w.Base + devicePath, Every: every})

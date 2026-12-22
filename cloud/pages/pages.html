@@ -29,6 +29,12 @@
 {{else}}<p class="empty">No queue holds anything.</p>{{end}}</section>
 <section class="panel"><h2>Waits</h2>
 {{template "work" .Work .Status.Waits "Nothing waits."}}</section>
+<section class="panel"><h2>Hosts</h2>
+{{if .Hosts}}<table class="grid-table stack">
+<thead><tr><th scope="col">Host</th><th scope="col">Role</th><th scope="col">Signed in as</th><th scope="col">Last seen</th></tr></thead>
+<tbody>
+{{range .Hosts}}<tr><td>{{.Name}}</td><td data-label="Role">{{if .Prime}}prime{{else}}stands by{{end}}{{if .HandedBack}}, handed the role back{{end}}</td><td data-label="Signed in as">{{.Signed}}</td><td data-label="Last seen">{{template "time" .Seen}}</td></tr>
+{{end}}</tbody></table>{{else}}<p class="empty">No host has been seen yet.</p>{{end}}</section>
 {{template "bottom" .}}{{end}}
 
 {{define "ask"}}<p>{{with .Step}}<span class="term">{{.}}</span> {{end}}{{.What}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</p>

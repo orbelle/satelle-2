@@ -74,12 +74,19 @@ func (s stage) person(t *testing.T, name string) (account int64, session string)
 func (s stage) token(t *testing.T, account int64, replaces string) string {
 	t.Helper()
 	code := store.Secret()
-	must(t, s.server.Ask(t.Context(), code, code[:8], "nuc"))
+	must(t, s.server.Ask(t.Context(), code, code[:8], "nuc", cloud.ByPerson))
 	_, err := s.server.Decide(t.Context(), code[:8], account, true)
 	must(t, err)
 	token, _, err := s.server.Redeem(t.Context(), code, replaces)
 	must(t, err)
 	return token
+}
+
+func (s stage) host(t *testing.T, account int64) store.Machine {
+	t.Helper()
+	who, err := s.hub.Who(t.Context(), s.token(t, account, ""))
+	must(t, err)
+	return who
 }
 
 func TestAC2TheDatabaseRefusesEachServiceWhatIsNotIts(t *testing.T) {
@@ -88,7 +95,7 @@ func TestAC2TheDatabaseRefusesEachServiceWhatIsNotIts(t *testing.T) {
 	account, _ := s.person(t, "ann")
 	token := s.token(t, account, "")
 	events := cloudtest.Ledger(2, "{}")
-	_, err := s.hub.Join(t.Context(), account, "trial", events[0])
+	_, err := s.hub.Join(t.Context(), s.host(t, account), "trial", events[0])
 	must(t, err)
 	roles := map[string]*pgx.Conn{"server": connect(t, s.Server), "hub": connect(t, s.Hub)}
 	for _, c := range []struct{ role, statement string }{
@@ -106,7 +113,11 @@ func TestAC2TheDatabaseRefusesEachServiceWhatIsNotIts(t *testing.T) {
 		{"hub", "SELECT * FROM cloud.accounts"},
 		{"hub", "SELECT * FROM cloud.sessions"},
 		{"hub", "SELECT * FROM cloud.devices"},
-		{"hub", "SELECT machine FROM cloud.credentials"},
+		{"hub", "SELECT made FROM cloud.credentials"},
+		{"hub", "DELETE FROM cloud.primes"},
+		{"hub", "DELETE FROM cloud.hosts"},
+		{"server", "UPDATE cloud.primes SET term = 9"},
+		{"server", "UPDATE cloud.hosts SET handed = true"},
 		{"hub", "INSERT INTO cloud.credentials (hash, account, machine) VALUES ('', 1, '')"},
 		{"hub", "DELETE FROM cloud.credentials"},
 		{"hub", "UPDATE cloud.version SET version = 9"},
@@ -118,8 +129,8 @@ func TestAC2TheDatabaseRefusesEachServiceWhatIsNotIts(t *testing.T) {
 			t.Errorf("AC2: as the %s, %s: %v", c.role, c.statement, err)
 		}
 	}
-	if got, err := s.hub.Account(t.Context(), token); err != nil || got != account {
-		t.Errorf("AC2: the hub cannot check a credential: %d %v", got, err)
+	if got, err := s.hub.Who(t.Context(), token); err != nil || got.Account != account {
+		t.Errorf("AC2: the hub cannot check a credential: %v %v", got, err)
 	}
 	if got, err := s.server.Events(t.Context(), account, "trial", 0); err != nil || !slices.Equal(got, events[:1]) {
 		t.Errorf("AC2: the server cannot read a ledger: %v %v", got, err)
@@ -163,11 +174,11 @@ func TestAC2NothingOfTheOldServerIsReadOrChanged(t *testing.T) {
 	must(t, err)
 	s := stage{d, server, hub}
 	account, _ := s.person(t, "ann")
-	s.token(t, account, "")
+	who := s.host(t, account)
 	events := cloudtest.Ledger(3, "{}")
-	_, err = hub.Join(t.Context(), account, "trial", events[0])
+	_, err = hub.Join(t.Context(), who, "trial", events[0])
 	must(t, err)
-	_, err = hub.Add(t.Context(), account, "trial", events)
+	_, err = hub.Add(t.Context(), who, "trial", 0, events)
 	must(t, err)
 	_, err = server.Factories(t.Context(), account)
 	must(t, err)
@@ -237,7 +248,7 @@ func TestAC3AC4SecretsAreStoredOnlyAsHashes(t *testing.T) {
 	account, session := s.person(t, "ann")
 	token := s.token(t, account, "")
 	code := store.Secret()
-	must(t, s.server.Ask(t.Context(), code, "BCDFGHJK", "nuc"))
+	must(t, s.server.Ask(t.Context(), code, "BCDFGHJK", "nuc", cloud.ByPerson))
 	conn := connect(t, s.Owner)
 	for _, table := range []string{"accounts", "sessions", "devices", "credentials"} {
 		var text *string
@@ -263,14 +274,14 @@ func TestAC4ANewSignInRevokesTheOneItReplaces(t *testing.T) {
 	account, _ := s.person(t, "ann")
 	first := s.token(t, account, "")
 	second := s.token(t, account, first)
-	if _, err := s.hub.Account(t.Context(), first); !errors.Is(err, cloud.ErrNotFound) {
+	if _, err := s.hub.Who(t.Context(), first); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("AC4: the replaced sign-in is still good: %v", err)
 	}
-	if _, err := s.hub.Account(t.Context(), second); err != nil {
+	if _, err := s.hub.Who(t.Context(), second); err != nil {
 		t.Errorf("AC4: the new sign-in: %v", err)
 	}
 	must(t, s.server.Revoke(t.Context(), second))
-	if _, err := s.hub.Account(t.Context(), second); !errors.Is(err, cloud.ErrNotFound) {
+	if _, err := s.hub.Who(t.Context(), second); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("AC4: a revoked sign-in is still good: %v", err)
 	}
 }
@@ -279,7 +290,7 @@ func TestAC4ACodeIsGoodOnceAndOnlyForAWhile(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	account, _ := s.person(t, "ann")
-	ask := func(code, word string) { must(t, s.server.Ask(t.Context(), code, word, "nuc")) }
+	ask := func(code, word string) { must(t, s.server.Ask(t.Context(), code, word, "nuc", cloud.ByPerson)) }
 	redeem := func(code string) error { _, _, err := s.server.Redeem(t.Context(), code, ""); return err }
 	ask("one", "ONE")
 	if err := redeem("one"); !errors.Is(err, store.ErrWaiting) {
@@ -318,12 +329,13 @@ func TestAC5TheHubTakesOnlyWhatContinuesTheLedgerItHolds(t *testing.T) {
 	account, _ := s.person(t, "ann")
 	events := cloudtest.Ledger(6, `{"Text":"<a> \u0000 é"}`)
 	other := cloudtest.Ledger(6, "another")
+	who := s.host(t, account)
 	join := func(e ledger.Event) error {
-		_, err := s.hub.Join(t.Context(), account, "trial", e)
+		_, err := s.hub.Join(t.Context(), who, "trial", e)
 		return err
 	}
 	add := func(events ...ledger.Event) (uint64, error) {
-		head, err := s.hub.Add(t.Context(), account, "trial", events)
+		head, err := s.hub.Add(t.Context(), who, "trial", 0, events)
 		return head.Sequence, err
 	}
 	if _, err := add(events[0]); !errors.Is(err, cloud.ErrNotFound) {
@@ -381,13 +393,14 @@ func TestAC7AnAccountReadsItsOwnFactoriesAndNoOthers(t *testing.T) {
 	bob, _ := s.person(t, "bob")
 	var reader cloud.Reader = s.server
 	events := cloudtest.Ledger(4, "{}")
+	anns, bobs := s.host(t, ann), s.host(t, bob)
 	for _, name := range []string{"trial", "a second"} {
-		_, err := s.hub.Join(t.Context(), ann, name, events[0])
+		_, err := s.hub.Join(t.Context(), anns, name, events[0])
 		must(t, err)
 	}
-	_, err := s.hub.Add(t.Context(), ann, "trial", events)
+	_, err := s.hub.Add(t.Context(), anns, "trial", 0, events)
 	must(t, err)
-	_, err = s.hub.Join(t.Context(), bob, "trial", cloudtest.Ledger(1, "of bob")[0])
+	_, err = s.hub.Join(t.Context(), bobs, "trial", cloudtest.Ledger(1, "of bob")[0])
 	must(t, err)
 	got, err := reader.Factories(t.Context(), ann)
 	if err != nil || len(got) != 2 || got[0].Name != "a second" || got[1].Name != "trial" || got[1].Events != 4 || got[1].Last.Format("15:04:05.0") != "01:02:03.5" {

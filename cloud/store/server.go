@@ -101,21 +101,20 @@ func (s *Server) SignOut(ctx context.Context, session string) error {
 	return err
 }
 
-func (s *Server) Ask(ctx context.Context, code, word, machine string) error {
+func (s *Server) Ask(ctx context.Context, code, word, machine, signed string) error {
 	if _, err := s.pool.Exec(ctx, "DELETE FROM cloud.devices WHERE expires < now()"); err != nil {
 		return err
 	}
-	_, err := s.pool.Exec(ctx, "INSERT INTO cloud.devices (code, word, machine, expires) VALUES ($1, $2, $3, now() + $4::interval)",
-		hash(code), hash(word), machine, DeviceLife)
+	_, err := s.pool.Exec(ctx, "INSERT INTO cloud.devices (code, word, machine, signed, expires) VALUES ($1, $2, $3, $4, now() + $5::interval)",
+		hash(code), hash(word), machine, signed, DeviceLife)
 	return err
 }
 
 const undecided = "word = $1 AND account IS NULL AND NOT refused AND expires > now()"
 
-func (s *Server) Asking(ctx context.Context, word string) (string, error) {
-	var machine string
-	err := s.pool.QueryRow(ctx, "SELECT machine FROM cloud.devices WHERE "+undecided, hash(word)).Scan(&machine)
-	return machine, missing(err)
+func (s *Server) Asking(ctx context.Context, word string) (machine, signed string, err error) {
+	err = s.pool.QueryRow(ctx, "SELECT machine, signed FROM cloud.devices WHERE "+undecided, hash(word)).Scan(&machine, &signed)
+	return machine, signed, missing(err)
 }
 
 func (s *Server) Decide(ctx context.Context, word string, account int64, yes bool) (string, error) {
@@ -130,8 +129,8 @@ func (s *Server) Redeem(ctx context.Context, code, replaces string) (token, prin
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var account *int64
 		var refused bool
-		var machine string
-		err := tx.QueryRow(ctx, "SELECT account, refused, machine FROM cloud.devices WHERE code = $1 AND expires > now() FOR UPDATE", hash(code)).Scan(&account, &refused, &machine)
+		var machine, signed string
+		err := tx.QueryRow(ctx, "SELECT account, refused, machine, signed FROM cloud.devices WHERE code = $1 AND expires > now() FOR UPDATE", hash(code)).Scan(&account, &refused, &machine, &signed)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return ErrGone
@@ -145,11 +144,18 @@ func (s *Server) Redeem(ctx context.Context, code, replaces string) (token, prin
 		if _, err := tx.Exec(ctx, "DELETE FROM cloud.devices WHERE code = $1", hash(code)); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM cloud.credentials WHERE hash = $1", hash(replaces)); err != nil {
+		same, err := tx.Exec(ctx, "UPDATE cloud.credentials SET hash = $1, machine = $3, signed = $4, made = now() WHERE hash = $5 AND account = $2",
+			hash(token), *account, machine, signed, hash(replaces))
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "INSERT INTO cloud.credentials (hash, account, machine) VALUES ($1, $2, $3)", hash(token), *account, machine); err != nil {
-			return err
+		if same.RowsAffected() == 0 {
+			if _, err := tx.Exec(ctx, "DELETE FROM cloud.credentials WHERE hash = $1", hash(replaces)); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "INSERT INTO cloud.credentials (hash, account, machine, signed) VALUES ($1, $2, $3, $4)", hash(token), *account, machine, signed); err != nil {
+				return err
+			}
 		}
 		return tx.QueryRow(ctx, "SELECT principal FROM cloud.accounts WHERE id = $1", *account).Scan(&principal)
 	})
@@ -182,11 +188,19 @@ func (s *Server) Factories(ctx context.Context, account int64) ([]cloud.Factory,
 }
 
 func (s *Server) Events(ctx context.Context, account int64, factory string, after uint64) ([]ledger.Event, error) {
-	id, err := factoryID(ctx, s.pool, account, factory)
+	return events(ctx, s.pool, account, factory, after)
+}
+
+func (s *Server) Hosts(ctx context.Context, account int64, factory string) ([]cloud.Host, error) {
+	return hosts(ctx, s.pool, account, factory, 0)
+}
+
+func events(ctx context.Context, q querier, account int64, factory string, after uint64) ([]ledger.Event, error) {
+	id, err := factoryID(ctx, q, account, factory)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence > $2 ORDER BY sequence LIMIT $3", id, int64(min(after, 1<<62)), page)
+	rows, err := q.Query(ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence > $2 ORDER BY sequence LIMIT $3", id, int64(min(after, 1<<62)), page)
 	if err != nil {
 		return nil, err
 	}
@@ -201,6 +215,7 @@ func (s *Server) Events(ctx context.Context, account int64, factory string, afte
 
 type querier interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
+	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
 
 func factoryID(ctx context.Context, q querier, account int64, name string) (id int64, err error) {

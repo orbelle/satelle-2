@@ -19,6 +19,7 @@ type view struct {
 	Machine   string
 	Word      string
 	Approved  bool
+	AsDevice  bool
 
 	Layout assets.Layout
 }
@@ -60,7 +61,7 @@ var templates = assets.Page("page", `{{template "top" .}}
 <label>The code that the machine shows <input name="user_code" autocomplete="off" autofocus required></label>
 <button type="submit">Go on</button></form>
 {{else if eq .Page "confirm"}}<h1>Sign {{.Machine}} in?</h1>
-<p>The machine <strong>{{.Machine}}</strong> asks to act for {{.Session.Principal}}. Approve it only if you started this yourself.</p>
+<p>The machine <strong>{{.Machine}}</strong> asks to act for {{.Session.Principal}}{{if .AsDevice}}, as a device that is only there to work{{end}}. Approve it only if you started this yourself.</p>
 <form method="post" action="{{.Device}}"><input type="hidden" name="form" value="{{.Form}}"><input type="hidden" name="user_code" value="{{.Word}}">
 <button type="submit" name="decision" value="approve">Approve</button>
 <button type="submit" name="decision" value="deny">Deny</button></form>

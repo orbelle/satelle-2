@@ -13,6 +13,7 @@ package	name	class	reference
 ./blobstore/storetest	TestIndexedStoreContract_AC1_AC3	unclassified	
 ./blobstore/storetest	TestIndexedStoreWithoutAFactoryWritesNothing_AC2	unclassified	
 ./cloud	TestAC10CloudHoldsNoNameOfAStepGateWorkflowOrQueue	unclassified	
+./cloud	TestAC9TheHubHoldsNoNameOfAStepGateWorkflowOrQueue	unclassified	
 ./cloud	TestTheServicesUseNothingOfTheOldServerNorTheHost	unclassified	
 ./cloud/client	TestAC4ASignInIsFoundByEveryAddressThatLoginTakes	unclassified	
 ./cloud/client	TestAC4LoginKeepsOneCredentialForAServerInAPrivateFile	unclassified	
@@ -31,6 +32,7 @@ package	name	class	reference
 ./cloud/pages	TestEveryPageShowsHowManyThingsNeedAPersonAC4	unclassified	
 ./cloud/pages	TestOnlyNewEventsAreReadAC5	unclassified	
 ./cloud/pages	TestStoriesAreFilteredByTheAddressAC2	unclassified	
+./cloud/pages	TestTheOverviewShowsEachHostAC6	unclassified	
 ./cloud/pages	TestTheOverviewShowsWhatStatusPrintsAC1	unclassified	
 ./cloud/pages	TestThePackageHoldsNoNameOfAWorkflowAC8	unclassified	
 ./cloud/pages	TestThePagesWorkInABrowserWithoutScriptAC6	unclassified	
@@ -39,14 +41,19 @@ package	name	class	reference
 ./cloud/service	TestAC1ServeListensOnlyWhereItMay	unclassified	
 ./cloud/service	TestAC9HealthSaysItsOwnNameAndWhetherTheDatabaseAnswers	unclassified	
 ./cloud/service	TestAC9TheReportCountsRequestsTimesErrorsAndTheDatabase	unclassified	
+./cloud/store	TestAC2AHostOfAPersonOrAKeyComesBeforeADeviceAndOneThatHandedBackComesLast	unclassified	
 ./cloud/store	TestAC2AServiceRefusesASchemaThatItDoesNotKnowAndNamesTheCommand	unclassified	
+./cloud/store	TestAC2ASignInThatIsReplacedStaysTheSameHostAndOneThatIsRevokedIsNoHost	unclassified	
 ./cloud/store	TestAC2NothingOfTheOldServerIsReadOrChanged	unclassified	
 ./cloud/store	TestAC2TheDatabaseRefusesEachServiceWhatIsNotIts	unclassified	
+./cloud/store	TestAC2TwoCopiesOfTheHubNeverNameTwo	unclassified	
 ./cloud/store	TestAC3AC4SecretsAreStoredOnlyAsHashes	unclassified	
+./cloud/store	TestAC3TheDatabaseTakesEventsOnlyFromThePrimeUnderItsNumber	unclassified	
 ./cloud/store	TestAC4ACodeIsGoodOnceAndOnlyForAWhile	unclassified	
 ./cloud/store	TestAC4ANewSignInRevokesTheOneItReplaces	unclassified	
 ./cloud/store	TestAC5TheHubTakesOnlyWhatContinuesTheLedgerItHolds	unclassified	
 ./cloud/store	TestAC7AnAccountReadsItsOwnFactoriesAndNoOthers	unclassified	
+./cloud/store	TestAC7MigrateTakesADatabaseOfTheReleaseBefore	unclassified	
 ./cloud/web	TestAC3AFormFromAnotherSiteIsRefusedAndSignOutEndsTheSession	unclassified	
 ./cloud/web	TestAC3ASignInIsBoundToTheBrowserThatStartedIt	unclassified	
 ./cloud/web	TestAC3OnlyTheOwnersVerifiedEmailSignsIn	unclassified	
@@ -931,6 +938,11 @@ package	name	class	reference
 ./help	TestTopicExamplesValidate	unclassified	
 ./help	TestUnbuiltStationDiagnosticAgreesWithHelp	unclassified	
 ./host	TestABatchIsBoundedInNumberAndSizeAndNeverEmpty	unclassified	
+./host	TestAC1ASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched	unclassified	
+./host	TestAC4AHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt	unclassified	
+./host	TestAC4TheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves	unclassified	
+./host	TestAC5AC7AHostThatJoinedUnderTheReleaseBeforeAndIsTheOnlyOneGoesOnWithAndWithoutTheHub	unclassified	
+./host	TestAC5APrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord	unclassified	
 ./host	TestAC5TheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused	unclassified	
 ./host	TestACallerIsKnownByItsMarkEvenOutsideTheProcessTree	unclassified	
 ./host	TestACommandStartsFromWhatIsCommitted	unclassified	
@@ -980,6 +992,7 @@ package	name	class	reference
 ./host	TestWhatAnAgentWroteOutsideIsUndoneAndTheRestIsCommitted	unclassified	
 ./host	TestWhatRunsIsForItsOwnerAlone	unclassified	
 ./host	TestWhoMayDoWhatFromTheCommandLine	unclassified	
+./host	TestWorkWhoseCommitsAreOnAnotherHostWaitsUntilTheyAreFetched	unclassified	
 ./host	TestWritesCoverWhatTheyName	unclassified	
 ./hub	TestA503WithRetryAfterIsBusyOnlyWhenTheHubAnsweredIt	unclassified	
 ./hub	TestAC10LongPollWakesOnACommit	unclassified	
@@ -1179,6 +1192,8 @@ package	name	class	reference
 ./integration	TestAC4TheRegistryListsExactlyTheTestsThereAre	unclassified	
 ./integration	TestAC5DocsNameSatelleServer	unclassified	
 ./integration	TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger	unclassified	
+./integration	TestAPersonsHostIsPrimeWithoutBeingAskedAC8	unclassified	
+./integration	TestAnotherDeviceEndsTheStoryOfAPrimeThatIsKilledAC8	unclassified	
 ./integration	TestBrowserFlowTestsRunInTheIntegrationStepAC5	unclassified	
 ./integration	TestDeviceApprovalFailsWhenPagesSendNoReferrerAC4	unclassified	
 ./integration	TestDotVersionHoldsTheReleaseLineAC1	unclassified	

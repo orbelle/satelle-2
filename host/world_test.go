@@ -38,6 +38,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("GIT_CONFIG_GLOBAL", config)
 	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	os.Setenv("STAGE", home)
+	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
 	os.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	code := pgtest.Main(m)
 	os.RemoveAll(home)

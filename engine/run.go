@@ -135,6 +135,7 @@ type Loop struct {
 	Revisions Revisions
 	NewID     func() (string, error)
 	Every     time.Duration
+	May       func() bool
 	Take      func(Action) bool
 	Tell      func(string)
 	Author    func(Action) (Author, error)
@@ -272,6 +273,8 @@ func (s *session) round(ctx context.Context) (bool, error) {
 	for _, a := range due {
 		switch {
 		case a.Kind == KindWait || a.Kind == KindOffer:
+			continue
+		case (a.begins() || a.Kind == KindTask || a.Kind == KindCheck) && s.May != nil && !s.May():
 			continue
 		case a.Kind == KindCheck:
 			if _, busy := s.running[a.id()]; !busy && !s.checked[a.id()] {

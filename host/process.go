@@ -121,7 +121,7 @@ func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {
 		return Caller{}, err
 	}
 	by := engine.Actor{Name: name, Kind: ledger.KindPerson}
-	if act == "apply" {
+	if act == "apply" || act == "join" {
 		return Caller{by, ""}, nil
 	}
 	c, err := f.Config(ctx)

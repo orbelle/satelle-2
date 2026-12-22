@@ -23,7 +23,6 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
-	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -34,6 +33,7 @@ type installed struct {
 	home    string
 	said    lockedBuffer
 	db      cloudtest.Database
+	env     []string
 }
 
 type program struct {
@@ -55,7 +55,7 @@ func install(t *testing.T) *installed {
 func (i *installed) command(name string, named ...string) func(args ...string) *exec.Cmd {
 	return func(args ...string) *exec.Cmd {
 		cmd := fixtureCommand(i.t, filepath.Join(i.bin, name), args...)
-		cmd.Env = append(cmd.Env, named...)
+		cmd.Env = append(append(cmd.Env, i.env...), named...)
 		cmd.Dir = i.home
 		return cmd
 	}
@@ -186,9 +186,9 @@ func (i *installed) story(title string) {
 	i.until(title+" ends", func() bool { return regexp.MustCompile(id + `\s+small\s+last`).MatchString(i.ok("story", "ls")) })
 }
 
-func (i *installed) login(server string, b *browsertest.Browser) {
+func (i *installed) login(server string, b *browsertest.Browser, how ...string) {
 	i.t.Helper()
-	cmd := i.command("satelle")("login", server)
+	cmd := i.command("satelle")(append(append([]string{"login"}, how...), server)...)
 	p := i.start(cmd)
 	var word string
 	i.until("login shows a code", func() bool {
@@ -276,34 +276,35 @@ func (i *installed) finding(what string) host.Finding {
 	return found[at]
 }
 
-func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) {
-	if os.Getenv(pgtest.Env) == "" {
-		address, stop, err := pgtest.Start(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(stop)
-		t.Setenv(pgtest.Env, address)
+func (i *installed) services(server, hub string, issuer *oidctest.Issuer) (hubProgram, serverProgram func(args ...string) *exec.Cmd) {
+	return i.command("satelle-hub", "SATELLE_HUB_BASE_URL="+hub, "SATELLE_HUB_DATABASE_URL="+i.db.Hub),
+		i.command("satelle-server", "SATELLE_SERVER_BASE_URL="+server, "SATELLE_SERVER_HUB_URL="+hub, "SATELLE_SERVER_SITE_URL=https://site.example",
+			"SATELLE_SERVER_DATABASE_URL="+i.db.Server, "SATELLE_SERVER_OIDC_ISSUER="+issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
+			"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann")
+}
+
+func (i *installed) migrate() {
+	i.t.Helper()
+	migrate := i.command("satelle-hub", "SATELLE_HUB_DATABASE_URL="+i.db.Owner)("migrate", "--server-role", i.db.ServerRole, "--hub-role", i.db.HubRole)
+	if out, err := migrate.CombinedOutput(); err != nil {
+		i.t.Fatalf("AC2: migrate: %v\n%s", err, out)
 	}
+}
+
+func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) {
 	i := install(t)
 	i.db = cloudtest.Empty(t)
 	issuer := oidctest.New(t, "satelle", "provider-secret-1")
 	serverAddr, hubAddr, serverMetrics, hubMetrics := freeAddress(t), freeAddress(t), freeAddress(t), freeAddress(t)
 	server, hub := "http://"+serverAddr, "http://"+hubAddr
 
-	hubProgram := i.command("satelle-hub", "SATELLE_HUB_BASE_URL="+hub, "SATELLE_HUB_DATABASE_URL="+i.db.Hub)
-	serverProgram := i.command("satelle-server", "SATELLE_SERVER_BASE_URL="+server, "SATELLE_SERVER_HUB_URL="+hub, "SATELLE_SERVER_SITE_URL=https://site.example",
-		"SATELLE_SERVER_DATABASE_URL="+i.db.Server, "SATELLE_SERVER_OIDC_ISSUER="+issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
-		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann")
+	hubProgram, serverProgram := i.services(server, hub, issuer)
 	for _, refused := range []*exec.Cmd{hubProgram("serve", "--addr", hubAddr), serverProgram("serve", "--addr", serverAddr)} {
 		if out, err := refused.CombinedOutput(); err == nil || !strings.Contains(string(out), "run satelle-hub migrate") {
 			t.Fatalf("AC2: a service started with no schema: %v\n%s", err, out)
 		}
 	}
-	migrate := i.command("satelle-hub", "SATELLE_HUB_DATABASE_URL="+i.db.Owner)("migrate", "--server-role", i.db.ServerRole, "--hub-role", i.db.HubRole)
-	if out, err := migrate.CombinedOutput(); err != nil {
-		t.Fatalf("AC2: migrate: %v\n%s", err, out)
-	}
+	i.migrate()
 	startHub := func() *program {
 		p := i.start(hubProgram("serve", "--addr", hubAddr, "--metrics-addr", hubMetrics))
 		i.healthy("satelle-hub", hub)

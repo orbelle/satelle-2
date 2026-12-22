@@ -3,6 +3,8 @@ package cloudtest
 import (
 	"bytes"
 	"context"
+	_ "embed"
+	"encoding/json"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -76,10 +78,38 @@ func Empty(t testing.TB) Database {
 	return d
 }
 
+//go:embed v2.3.4.sql
+var before string
+
+func Before(t testing.TB) Database {
+	t.Helper()
+	d := Empty(t)
+	Exec(t, d.Owner, before)
+	return d
+}
+
+func Hold(t testing.TB, address string, factory int64, events []ledger.Event) {
+	t.Helper()
+	conn, err := pgx.Connect(context.Background(), address)
+	must(t, err)
+	defer conn.Close(context.Background())
+	for _, e := range events {
+		text, err := json.Marshal(e)
+		must(t, err)
+		_, err = conn.Exec(context.Background(), "INSERT INTO cloud.events (factory, sequence, hash, event) VALUES ($1, $2, $3, $4)", factory, int64(e.Sequence), e.Hash, string(text))
+		must(t, err)
+	}
+}
+
+func Migrate(t testing.TB, d Database) (int, error) {
+	t.Helper()
+	return store.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole)
+}
+
 func Migrated(t testing.TB) Database {
 	t.Helper()
 	d := Empty(t)
-	_, err := store.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole)
+	_, err := Migrate(t, d)
 	must(t, err)
 	return d
 }
@@ -114,7 +144,12 @@ type Stage struct {
 
 func New(t testing.TB) *Stage {
 	t.Helper()
-	return &Stage{Database: Migrated(t), Issuer: oidctest.New(t, "satelle", "provider-secret-1"), t: t}
+	return On(t, Migrated(t))
+}
+
+func On(t testing.TB, d Database) *Stage {
+	t.Helper()
+	return &Stage{Database: d, Issuer: oidctest.New(t, "satelle", "provider-secret-1"), t: t}
 }
 
 func (s *Stage) service(name string) *service.Service {

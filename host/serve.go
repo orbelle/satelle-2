@@ -78,9 +78,13 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 	for _, dir := range checkouts {
 		os.RemoveAll(dir)
 	}
+	if j, _ := f.joined(); j != nil {
+		f.role.set(true, j.others(), 0, time.Time{})
+	}
 	commands := f.runner(f.command)
 	loop := engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
 		NewID:  func() (string, error) { return f.NewID("tsk") },
+		May:    func() bool { _, may := f.role.may(); return may },
 		Take:   func(a engine.Action) bool { return f.room(ctx, a) == "" },
 		Tell:   tell,
 		Author: func(a engine.Action) (engine.Author, error) { return f.author(ctx, a) },
@@ -99,13 +103,11 @@ func (f *Factory) Serve(ctx context.Context, tell func(string)) error {
 			}
 		}
 	})
-	err = loop.Run(ctx)
+	err = (&shift{f: f, loop: loop, tell: tell}).run(ctx)
 	done()
 	beside.Wait()
-	if ctx.Err() == nil {
-		return err
-	}
-	return f.lapse()
+	f.leave(tell)
+	return err
 }
 
 func (f *Factory) lapse() error {
@@ -170,6 +172,11 @@ func (f *Factory) room(ctx context.Context, a engine.Action) string {
 	}
 	if len(busy) >= c.Machine.Items {
 		return fmt.Sprintf("this machine works on %d of %d items", len(busy), c.Machine.Items)
+	}
+	if p, err := f.place(ctx, a.Item); err == nil {
+		if err := p.holds(ctx, a.Revision.ID); err != nil {
+			return err.Error()
+		}
 	}
 	return c.Machine.Pressure.over()
 }

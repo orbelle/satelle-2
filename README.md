@@ -36,6 +36,16 @@ A factory needs no server. To see it from anywhere, sign the machine in to one
 with `satelle login URL` and run `satelle join` in the factory: from then on
 `serve` sends each event of the ledger there.
 
+A second machine joins the same factory from its own checkout, with
+`satelle login URL` and `satelle join`. For now it can only stand by: the hub
+names one machine prime, `serve` works there, and on the others it keeps the
+ledger up to date and takes over when the prime stops. Commands that change the
+factory work on the prime. `satelle login --device URL` signs a machine in only
+for work: it is prime only when no machine of a person can be. `satelle
+hand-back` gives the role up until `satelle join` is run again. `satelle status`
+shows each machine. Commits are not sent: a story whose commits are only on the
+machine that stopped waits until they are fetched.
+
 ## Start here
 
 The program runs on **Linux and macOS**, on amd64 and arm64. See

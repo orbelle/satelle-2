@@ -53,8 +53,14 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
+	serving := f.Serving()
+	if joined != nil && !serving {
+		if hosts, err := f.askHosts(ctx, joined.Server, joined.Name); err == nil {
+			joined.Hosts = hosts
+		}
+	}
 	source, _ := f.source()
-	s := Status{Name: c.Name, Applied: source, Serving: f.Serving(), Items: c.Machine.Items,
+	s := Status{Name: c.Name, Applied: source, Serving: serving, Items: c.Machine.Items,
 		Runs: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Joined: joined}
 	parked := map[string]bool{}
 	stays := map[string]bool{}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"syscall"
 	"time"
 
@@ -28,13 +29,20 @@ type Joined struct {
 	Name     string
 	SignedIn string `json:",omitempty"`
 	Unsent   uint64
-	Fault    string `json:",omitempty"`
+	Fault    string       `json:",omitempty"`
+	Hosts    []cloud.Host `json:",omitempty"`
 }
 
 type joined struct {
 	Server string
 	Name   string
 	Sent   uint64
+	Until  time.Time    `json:",omitzero"`
+	Hosts  []cloud.Host `json:",omitempty"`
+}
+
+func (j *joined) others() bool {
+	return slices.ContainsFunc(j.Hosts, func(h cloud.Host) bool { return !h.This })
 }
 
 func (f *Factory) joined() (*joined, error) {
@@ -53,7 +61,7 @@ func (f *Factory) joined() (*joined, error) {
 	return j, nil
 }
 
-func (f *Factory) setJoined(j joined, may func(now *joined) bool) error {
+func (f *Factory) setJoined(change func(now *joined) *joined) error {
 	lock, err := os.OpenFile(f.runtime("joined.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
@@ -62,10 +70,12 @@ func (f *Factory) setJoined(j joined, may func(now *joined) bool) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	if may != nil {
-		if now, err := f.joined(); err != nil || !may(now) {
-			return err
-		}
+	j, err := f.joined()
+	if err != nil {
+		return err
+	}
+	if j = change(j); j == nil {
+		return nil
 	}
 	data, err := json.Marshal(j)
 	if err != nil {
@@ -77,9 +87,18 @@ func (f *Factory) setJoined(j joined, may func(now *joined) bool) error {
 	return os.Rename(f.runtime("joined.part"), f.runtime("joined.json"))
 }
 
-func (f *Factory) sent(j *joined, head cloud.Head) error {
-	j.Sent = head.Sequence
-	return f.setJoined(*j, func(now *joined) bool { return now != nil && now.Server == j.Server && now.Name == j.Name })
+func (f *Factory) amend(j *joined, change func(now *joined)) error {
+	return f.setJoined(func(now *joined) *joined {
+		if now == nil || now.Server != j.Server || now.Name != j.Name {
+			return nil
+		}
+		change(now)
+		return now
+	})
+}
+
+func (f *Factory) sent(j *joined, sequence uint64) error {
+	return f.amend(j, func(now *joined) { now.Sent = sequence })
 }
 
 func (s *Store) last() (last uint64, err error) {
@@ -88,29 +107,86 @@ func (s *Store) last() (last uint64, err error) {
 }
 
 func (f *Factory) Join(ctx context.Context, server string) (*Joined, error) {
-	c, err := f.Config(ctx)
-	if err != nil {
-		return nil, err
-	}
 	s, err := client.Which(server)
 	if err != nil {
 		return nil, err
 	}
-	events, err := f.store.Read(0)
+	name, err := f.name(ctx)
 	if err != nil {
 		return nil, err
 	}
-	head, err := s.Join(ctx, c.Name, events[0])
+	head, err := s.Head(ctx, name)
+	if err != nil && client.Status(err) != http.StatusNotFound {
+		return nil, err
+	}
+	mine, err := f.store.Read(0)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := f.store.after(head); err != nil {
+	var more []ledger.Event
+	if head.Sequence != 0 {
+		if more, err = f.continued(ctx, s, name, mine, head); err != nil {
+			return nil, fmt.Errorf("another factory has joined as %s, and its ledger is not this one, so nothing here is changed: %w", name, err)
+		}
+	}
+	all := slices.Concat(mine, more)
+	if len(all) == 0 {
+		return nil, errNothingApplied
+	}
+	if _, _, err := engine.Fold(all); err != nil {
 		return nil, err
 	}
-	if err := f.setJoined(joined{s.Server, c.Name, head.Sequence}, nil); err != nil {
+	if _, err := s.Join(ctx, name, all[0]); err != nil {
 		return nil, err
 	}
+	if err := errors.Join(f.store.Append(more), f.Book.Follow()); err != nil {
+		return nil, err
+	}
+	hosts, err := s.Hosts(ctx, name)
+	if err != nil && client.Status(err) != http.StatusNotFound {
+		return nil, err
+	}
+	if err := f.setJoined(func(*joined) *joined {
+		return &joined{Server: s.Server, Name: name, Sent: max(head.Sequence, 1), Hosts: hosts}
+	}); err != nil {
+		return nil, err
+	}
+	f.reach(ctx)
 	return f.Joined()
+}
+
+func (f *Factory) name(ctx context.Context) (string, error) {
+	source, err := f.source()
+	if err != nil {
+		if source = f.tree().commit(ctx, "HEAD"); source == "" {
+			return "", err
+		}
+	}
+	c, err := f.configAt(ctx, source)
+	return c.Name, err
+}
+
+func (f *Factory) continued(ctx context.Context, s client.SignIn, name string, mine []ledger.Event, head cloud.Head) ([]ledger.Event, error) {
+	if uint64(len(mine)) >= head.Sequence {
+		_, err := f.store.after(head)
+		return nil, err
+	}
+	last, hash := ledger.Head(mine)
+	return fetched(ctx, s, name, last, hash)
+}
+
+func fetched(ctx context.Context, s client.SignIn, name string, last uint64, hash string) (events []ledger.Event, err error) {
+	for {
+		more, err := s.Events(ctx, name, last)
+		if err != nil || len(more) == 0 {
+			return events, err
+		}
+		if err := ledger.Continue(last, hash, more); err != nil {
+			return nil, err
+		}
+		events = append(events, more...)
+		last, hash = ledger.Head(more)
+	}
 }
 
 func (s *Store) after(head cloud.Head) ([]ledger.Event, error) {
@@ -136,7 +212,7 @@ func (f *Factory) Joined() (*Joined, error) {
 	if err != nil {
 		return nil, err
 	}
-	j := &Joined{Server: at.Server, Name: at.Name, Unsent: last - min(at.Sent, last)}
+	j := &Joined{Server: at.Server, Name: at.Name, Unsent: last - min(at.Sent, last), Hosts: at.Hosts}
 	s, err := client.SignedIn(j.Server)
 	if err != nil {
 		j.Fault = err.Error()
@@ -163,6 +239,12 @@ func (f *Factory) deliver(ctx context.Context, tell func(string)) {
 }
 
 func (f *Factory) send(ctx context.Context) error {
+	f.syncing.Lock()
+	defer f.syncing.Unlock()
+	term, may := f.role.may()
+	if !may {
+		return nil
+	}
 	j, err := f.joined()
 	if j == nil || err != nil {
 		return err
@@ -183,13 +265,13 @@ func (f *Factory) send(ctx context.Context) error {
 		return err
 	}
 	for ; ; events = events[head.Sequence+1-events[0].Sequence:] {
-		if err := f.sent(j, head); err != nil {
+		if err := f.sent(j, head.Sequence); err != nil {
 			return err
 		}
 		if len(events) == 0 {
 			return nil
 		}
-		if head, err = s.Send(ctx, j.Name, next(events)); err != nil {
+		if head, err = s.Send(ctx, j.Name, term, next(events)); err != nil {
 			return err
 		}
 		if head.Sequence < events[0].Sequence || head.Sequence > events[len(events)-1].Sequence {

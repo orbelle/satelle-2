@@ -75,6 +75,9 @@ type Factory struct {
 	turns   sync.Map
 	mu      sync.Mutex
 	live    map[string]int
+	syncing sync.Mutex
+	role    role
+	noted   sync.Map
 }
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")

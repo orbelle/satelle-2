@@ -85,3 +85,35 @@ func TestTheServicesUseNothingOfTheOldServerNorTheHost(t *testing.T) {
 		}
 	}
 }
+
+func TestAC9TheHubHoldsNoNameOfAStepGateWorkflowOrQueue(t *testing.T) {
+	t.Parallel()
+	read := 0
+	for _, dir := range []string{"store", "machine", "../cmd/satelle-hub"} {
+		files, err := filepath.Glob(dir + "/*.go")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range files {
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			read++
+			file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ast.Inspect(file, func(n ast.Node) bool {
+				if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					if name := regexp.MustCompile(`(?i)\b(step|gate|workflow|queue|story|engine)s?\b`).FindString(lit.Value); name != "" {
+						t.Errorf("AC9: %s holds %s", path, name)
+					}
+				}
+				return true
+			})
+		}
+	}
+	if read < 5 {
+		t.Fatalf("only %d files were read", read)
+	}
+}
