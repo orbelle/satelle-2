@@ -7,11 +7,13 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/service"
+	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 )
 
@@ -58,6 +60,13 @@ func TestAC1AC2TheHubTakesTwoSettingsAndMigrateMakesWhatItNeeds(t *testing.T) {
 	}
 	if err := migrate(t.Context(), nil, &out); err == nil || !strings.HasPrefix(err.Error(), "usage: ") {
 		t.Errorf("AC2: migrate with no roles: %v", err)
+	}
+	out.Reset()
+	if err := schema(t.Context(), nil, &out); err != nil || out.String() != strconv.Itoa(len(store.Schema))+"\n" {
+		t.Errorf("AC3 of the schema: schema says %q, %v", out.String(), err)
+	}
+	if err := schema(t.Context(), []string{"more"}, &out); err == nil || !strings.HasPrefix(err.Error(), "usage: ") {
+		t.Errorf("AC3 of the schema: schema with an argument: %v", err)
 	}
 	t.Setenv("SATELLE_HUB_DATABASE_URL", d.Hub)
 	if err := opened(t); err != nil {

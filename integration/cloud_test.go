@@ -21,6 +21,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
+	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
@@ -254,6 +255,57 @@ func (i *installed) readPages(issuer *oidctest.Issuer, server string, sent func(
 	}
 }
 
+func (i *installed) migrateWhileTheyWork(b *browsertest.Browser, server, hub string) {
+	i.t.Helper()
+	known := len(store.Schema)
+	schema := func(at int) {
+		i.t.Helper()
+		for name, address := range map[string]string{"satelle-server": server, "satelle-hub": hub} {
+			if h := i.healthy(name, address); h.Schema != at {
+				i.t.Errorf("AC4 of the schema: %s names version %d, and the database is at %d", name, h.Schema, at)
+			}
+		}
+	}
+	schema(known)
+	last := store.Schema[known-1]
+	later := append(slices.Clone(store.Schema), store.Version{Lowest: last.Lowest, Rights: last.Rights + "GRANT SELECT, INSERT ON cloud.later TO %[1]s, %[2]s;", Tables: `
+SELECT pg_sleep(2);
+CREATE TABLE cloud.later (account bigint NOT NULL REFERENCES cloud.accounts, key text NOT NULL);
+ALTER TABLE cloud.accounts ADD COLUMN later text;
+ALTER TABLE cloud.credentials ADD COLUMN later text NOT NULL DEFAULT '';
+ALTER TABLE cloud.events ADD COLUMN later text;
+`})
+	done := make(chan error, 1)
+	go func() {
+		_, err := later.Migrate(i.t.Context(), i.db.Owner, i.db.ServerRole, i.db.HubRole)
+		done <- err
+	}()
+	for asked, running := 0, true; running; asked++ {
+		select {
+		case err := <-done:
+			if err != nil || asked < 2 {
+				i.t.Fatalf("AC2 of the schema: the later migration, in which each service was asked %d times: %v", asked, err)
+			}
+			running = false
+		default:
+		}
+		if page := b.Open(server + "/f/trial/"); page.Status != http.StatusOK {
+			i.t.Fatalf("AC2 of the schema: while it is migrated the server answers %d\n%s", page.Status, page.Body)
+		}
+		for _, address := range []string{server, hub} {
+			resp, err := http.Get(address + cloud.HealthPath)
+			if err != nil {
+				i.t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				i.t.Fatalf("AC2 of the schema: while it is migrated %s answers %d", address, resp.StatusCode)
+			}
+		}
+	}
+	schema(known + 1)
+}
+
 func (i *installed) kept() []ledger.Event {
 	i.t.Helper()
 	s, err := host.OpenStore(filepath.Join(i.factory, ".satelle", "runtime", "ledger.db"))
@@ -393,6 +445,15 @@ func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) 
 	runningServer = startServer()
 
 	i.readPages(issuer, server, sent)
+
+	i.migrateWhileTheyWork(b, server, hub)
+	i.story("four")
+	i.until("events are sent after a later migration", sent)
+	i.stop(runningHub)
+	i.stop(runningServer)
+	runningHub, runningServer = startHub(), startServer()
+	i.story("five")
+	i.until("events are sent to services that started on a later schema", sent)
 
 	i.stop(work)
 	work = i.start(func() *exec.Cmd { c := i.command("satelle")("serve"); c.Dir = i.factory; return c }())

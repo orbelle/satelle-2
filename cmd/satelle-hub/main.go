@@ -19,12 +19,13 @@ var (
 	Commit  = ""
 )
 
-const usage = `usage: satelle-hub serve [--addr HOST:PORT] [--behind-proxy] [--metrics-addr HOST:PORT] [--drain DURATION] | satelle-hub migrate --server-role ROLE --hub-role ROLE | satelle-hub version
+const usage = `usage: satelle-hub serve [--addr HOST:PORT] [--behind-proxy] [--metrics-addr HOST:PORT] [--drain DURATION] | satelle-hub migrate --server-role ROLE --hub-role ROLE | satelle-hub schema | satelle-hub version
 
 The hub is for machines: it takes the ledgers of the factories that have joined.
 It listens on a loopback address, or with --behind-proxy on a private one behind a TLS proxy.
 HOST may be the word private: each private address of this machine.
 migrate makes or updates the schema cloud, and gives the two roles, which must exist, what each service needs.
+schema prints the version of that schema which this program needs.
 
   SATELLE_HUB_BASE_URL      the address that machines use
   SATELLE_HUB_DATABASE_URL  the Postgres database: for serve as the role of the hub, for migrate as the owner of the database`
@@ -33,7 +34,7 @@ const databaseSetting = "SATELLE_HUB_DATABASE_URL"
 
 func main() {
 	service.Program{Name: cloud.HubName, Version: Version, Commit: Commit, Usage: usage, Address: "127.0.0.1:27653", Open: open,
-		Commands: map[string]func(context.Context, []string, io.Writer) error{"migrate": migrate}}.Main()
+		Commands: map[string]func(context.Context, []string, io.Writer) error{"migrate": migrate, "schema": schema}}.Main()
 }
 
 func open(ctx context.Context, s *service.Service) (service.Work, error) {
@@ -56,6 +57,14 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	return service.Work{Handler: machine.New(s, held), Known: held.Known, Close: held.Close}, nil
 }
 
+func schema(_ context.Context, args []string, out io.Writer) error {
+	if len(args) != 0 {
+		return errors.New(usage)
+	}
+	_, err := fmt.Fprintln(out, len(store.Schema))
+	return err
+}
+
 func migrate(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("migrate", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -68,7 +77,7 @@ func migrate(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	at, err := store.Migrate(ctx, database, *server, *hub)
+	at, err := store.Schema.Migrate(ctx, database, *server, *hub)
 	if err != nil {
 		return fmt.Errorf("%s: %w", databaseSetting, err)
 	}

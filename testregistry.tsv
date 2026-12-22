@@ -40,6 +40,8 @@ package	name	class	reference
 ./cloud/service	TestAC9HealthSaysItsOwnNameAndWhetherTheDatabaseAnswers	unclassified	
 ./cloud/service	TestAC9TheReportCountsRequestsTimesErrorsAndTheDatabase	unclassified	
 ./cloud/store	TestAC1AKeyThatNobodyConfirmsIsGoneAfterAWhile	unclassified	
+./cloud/store	TestAC1AServiceStartsBetweenTheLowestVersionAndTheVersionOfTheDatabase	unclassified	
+./cloud/store	TestAC1NoVersionOfTheSchemaTakesAwayWhatTheReleaseBeforeItUses	unclassified	
 ./cloud/store	TestAC2AServiceRefusesASchemaThatItDoesNotKnowAndNamesTheCommand	unclassified	
 ./cloud/store	TestAC2NothingOfTheOldServerIsReadOrChanged	unclassified	
 ./cloud/store	TestAC2TheDatabaseRefusesEachServiceWhatIsNotIts	unclassified	
@@ -86,9 +88,11 @@ package	name	class	reference
 ./cmd/dist	TestAC3PublishShowsTheReleaseAndItsTagOnlyWithEveryFile	unclassified	
 ./cmd/dist	TestAC4AnUploadIsTriedAgainAndPublishingAloneCanBeRunAgain	unclassified	
 ./cmd/dist	TestAC4EveryArchiveHoldsAProgramOfThisRepository	unclassified	
+./cmd/dist	TestAC5AC6AC7DeploySwapsOnlyWhenTheDatabaseIsAtTheSchemaOfTheRelease	unclassified	
 ./cmd/dist	TestAC5DeployFailsOnAWrongArchiveAWrongCommitAndANetworkThatStaysDown	unclassified	
 ./cmd/dist	TestAC5DeployPushesTheImageSwapsItByDigestAndAsksEveryMachine	unclassified	
 ./cmd/dist	TestAC5DeploySkipsAnAppThatIsNotThereYet	unclassified	
+./cmd/dist	TestAC5DeploySwapsNothingWhenTheVersionOfTheSchemaCannotBeRead	unclassified	
 ./cmd/dist	TestAC6ASwapThatChangesASettingFailsTheRun	unclassified	
 ./cmd/dist	TestAC7LiveFailsWithTheStepAndTheAddressOfTheRun	unclassified	
 ./cmd/dist	TestAC7LiveNeedsOnlyGhAndCurl	unclassified	

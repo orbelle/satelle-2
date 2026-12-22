@@ -41,9 +41,21 @@ named() {
 	}
 }
 
+schema() {
+	curl -q -sS --max-time 10 "https://$APP.fly.dev/healthz" >healthz 2>unread || : >healthz
+	jq -e 'select(has("commit")) | if has("schema") then .schema elif .database == false then 0 else 1 end | select(. > 0)' healthz 2>/dev/null && return
+	id=$(jq -r 'map(select(.state == "started"))[0].id // empty' before)
+	[ -z "$id" ] || flyctl machine exec "$id" "/satelle-$KIND serve --addr 127.0.0.1:0" --app "$APP" --timeout 20 >asked 2>&1 || :
+	sed -n 's/.*the schema cloud is at version \([1-9][0-9]*\),.*/\1/p' asked | grep . && return
+	cat asked unread >&2
+	[ -s unread ] || echo "/healthz names no database that answers" >&2
+	return 1
+}
+
 try "listing the machines of $APP" machines
 [ "$(cat out)" != absent ] || skip "Fly holds no such app"
 cp out before
+: >asked
 [ "$(jq length before)" -gt 0 ] || skip "it has no machine yet"
 
 try "downloading $RECORD of $TAG" gh release download "$TAG" --pattern "$RECORD" --clobber
@@ -67,6 +79,12 @@ IMAGE=registry.fly.io/$APP@$digest
 if jq -e --arg digest "$digest" 'all(.[]; .image_ref.digest == $digest or ((.config.image // "") | endswith("@" + $digest)))' before >/dev/null; then
 	say "$APP already runs $IMAGE"
 else
+	if [ "$KIND" != site ]; then
+		needs=$(jq -er '.schema | numbers' "$RECORD") || refuse "reading $RECORD" "it names no version of the schema"
+		try "reading the version of the schema of $APP" schema
+		at=$(cat out)
+		[ "$at" -ge "$needs" ] || fail "swapping the image of $APP" "its database is at version $at of the schema and $TAG needs version $needs: satelle-2-infra runs \"Apply: --release $TAG $APP\", and then this job is run again"
+	fi
 	try "reading the configuration of $APP" settings
 	cp out settings.before
 	say "swapping the image of $APP to $IMAGE"

@@ -33,16 +33,38 @@ do not apply to these two.
   reads only what is new for each page, and forgets a factory that nobody has
   read for 30 minutes. Both take `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`.
   Each program run with no arguments lists its settings.
-- `GET /healthz` of each says its name, version, commit, machine and whether
-  its database answers; it answers `503` when the database does not.
+- `GET /healthz` of each says its name, version, commit, machine, whether its
+  database answers, and the version of the schema of that database (0 when it
+  cannot be read); it answers `503` when the database does not.
 - Their tables are in the Postgres schema `cloud`. Make two login roles, one for
   each service, then run this with `SATELLE_HUB_DATABASE_URL` set to the
-  database as its owner, before the first start and before each version that
-  names it:
+  database as its owner, before the first start and before each release that
+  needs a newer schema:
 
 ```sh
 satelle-hub migrate --server-role ROLE --hub-role ROLE
 ```
+
+- A migration adds and does not take away, so the running services go on. The
+  database keeps the lowest version whose programs still work on it: a service
+  starts when its own version lies between that one and the version of the
+  database. A migration that takes something away raises the lowest version, in
+  a release after the one that stopped using it.
+
+**A release that changes the tables** goes live in this order:
+
+1. Publish the release. `release.json` names the version of the schema that its
+   images need (`satelle-hub schema` prints it).
+2. The deploy job compares it with the version in `/healthz` of the running app.
+   When the database is behind, it swaps nothing and fails, naming both. A
+   program that names no version counts as version 1. After the migration such a
+   program no longer works with its database, so the job starts it a second time
+   on its machine with `flyctl machine exec` and reads the version from its
+   refusal. Such a program must be of a release before v2.3.5: v2.3.5 itself
+   needs version 2 and does not name it, so it is not to be deployed.
+3. satelle-2-infra runs `Apply: --release vX.Y.Z APP`, which migrates.
+4. Run the failed jobs of the same tag again. An app that already runs the image
+   is not swapped.
 
 ## Naming and the public surface
 

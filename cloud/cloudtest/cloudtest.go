@@ -83,7 +83,7 @@ func EmptyAt(t testing.TB, admin string) Database {
 func Migrated(t testing.TB) Database {
 	t.Helper()
 	d := Empty(t)
-	_, err := store.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole)
+	_, err := store.Schema.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole)
 	must(t, err)
 	return d
 }
