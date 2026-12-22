@@ -19,29 +19,45 @@ type Story struct {
 	Repository string
 }
 
-func (f *Factory) NewStory(ctx context.Context, file string, by engine.Actor) (string, error) {
+func (f *Factory) readStory(ctx context.Context, file string) (engine.Created, error) {
 	var s Story
 	if err := decode(file, &s); err != nil {
-		return "", err
+		return engine.Created{}, err
 	}
 	c, err := f.Config(ctx)
 	if err != nil {
-		return "", err
+		return engine.Created{}, err
 	}
 	if s.Title == "" {
-		return "", fmt.Errorf("%s: title is missing", filepath.Base(file))
+		return engine.Created{}, fmt.Errorf("%s: title is missing", filepath.Base(file))
 	}
 	if _, ok := c.Repositories[s.Repository]; s.Repository != "" && !ok {
-		return "", fmt.Errorf("%s: repository %q is not in %s", filepath.Base(file), s.Repository, configFile)
+		return engine.Created{}, fmt.Errorf("%s: repository %q is not in %s", filepath.Base(file), s.Repository, configFile)
+	}
+	for i, tag := range s.Tags {
+		s.Tags[i] = veil(tag)
+	}
+	return engine.Created{Title: veil(s.Title), Text: veil(s.Text), Category: s.Category, Tags: s.Tags, Repository: s.Repository}, nil
+}
+
+func (f *Factory) NewStory(ctx context.Context, file string, by engine.Actor) (string, error) {
+	story, err := f.readStory(ctx, file)
+	if err != nil {
+		return "", err
 	}
 	id, err := f.NewID("sto")
 	if err != nil {
 		return "", err
 	}
-	for i, tag := range s.Tags {
-		s.Tags[i] = veil(tag)
+	return id, f.Book.Create(id, story, by)
+}
+
+func (f *Factory) ReviseStory(ctx context.Context, id, file string, by engine.Actor) error {
+	story, err := f.readStory(ctx, file)
+	if err != nil {
+		return err
 	}
-	return id, f.Book.Create(id, engine.Created{Title: veil(s.Title), Text: veil(s.Text), Category: s.Category, Tags: s.Tags, Repository: s.Repository}, by)
+	return f.Book.Reword(id, story, by)
 }
 
 func (f *Factory) Answer(id, gate string, yes bool, reason string, by engine.Actor) error {
@@ -132,7 +148,7 @@ func MayAct(c Caller, act string) error {
 		return fmt.Errorf("%s is refused: this is an agent's session, which reports only through its own verdict", act)
 	case c.Inside == ofGate:
 		return fmt.Errorf("%s is refused: this is the script of a gate, which only judges", act)
-	case c.Inside == ofScript && act != "apply" && act != "story new":
+	case c.Inside == ofScript && act != "apply" && act != "story new" && act != "story revise":
 		return fmt.Errorf("%s is refused: this is a script that Satelle runs, and only a person does it", act)
 	case c.Kind == ledger.KindAgent && act == "answer":
 		return fmt.Errorf("%s is refused: this is a session of %s, and the workflow asks a person", act, c.Name)

@@ -20,6 +20,7 @@ const usage = `satelle-next COMMAND
   check [DIR]                       check the .satelle folder of DIR, and change nothing
   apply                             apply the committed .satelle folder
   story new FILE                    raise a story from a TOML file
+  story revise ID FILE              replace what a story says with a TOML file
   story ls                          list the stories and tasks
   story show ID                     show one of them
   move ID STEP [--at STEP] [--adopt] [REASON]
@@ -113,17 +114,18 @@ type command struct {
 }
 
 var commands = map[string]command{
-	"apply":      {0, 0, call.apply},
-	"story new":  {1, 1, call.storyNew},
-	"story ls":   {0, 0, call.storyList},
-	"story show": {1, 1, call.storyShow},
-	"move":       {2, -1, call.move},
-	"answer":     {4, -1, call.answer},
-	"start":      {1, 1, call.start},
-	"serve":      {0, 0, call.serve},
-	"status":     {0, 0, call.status},
-	"log":        {0, 1, call.log},
-	"doctor":     {0, 0, nil},
+	"apply":        {0, 0, call.apply},
+	"story new":    {1, 1, call.storyNew},
+	"story revise": {2, 2, call.storyRevise},
+	"story ls":     {0, 0, call.storyList},
+	"story show":   {1, 1, call.storyShow},
+	"move":         {2, -1, call.move},
+	"answer":       {4, -1, call.answer},
+	"start":        {1, 1, call.start},
+	"serve":        {0, 0, call.serve},
+	"status":       {0, 0, call.status},
+	"log":          {0, 1, call.log},
+	"doctor":       {0, 0, nil},
 }
 
 func (c call) say(format string, args ...any) {

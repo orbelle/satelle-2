@@ -82,6 +82,14 @@ func (c call) storyNew(f *host.Factory) error {
 	return nil
 }
 
+func (c call) storyRevise(f *host.Factory) error {
+	by, err := c.who(f, "story revise")
+	if err != nil {
+		return err
+	}
+	return f.ReviseStory(c.ctx, c.args[0], c.args[1], by.Actor)
+}
+
 func (c call) move(f *host.Factory) error {
 	id, to := c.args[0], c.args[1]
 	rest := slices.Clone(c.args[2:])

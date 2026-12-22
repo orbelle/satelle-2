@@ -312,8 +312,10 @@ package	name	class	reference
 ./cmd/satelle	TestWorktreeBoundaryAndLinkedRuntime	unclassified	
 ./cmd/satelle	TestWriteBackIDKeepsChangedOrReplacedFiles	unclassified	
 ./cmd/satelle-next	TestAReleaseOfThreeSendsOneBackAndLandsTheOtherTwo	unclassified	
+./cmd/satelle-next	TestARevisionIsReadAsANewStoryIsAndMovesItNowhere	unclassified	
 ./cmd/satelle-next	TestASecretIsInNothingThatIsWritten	unclassified	
 ./cmd/satelle-next	TestAStoryGoesFromStoryNewToACommitOnMain	unclassified	
+./cmd/satelle-next	TestAStoryThatAGateSentBackIsRevisedAndGoesOn	unclassified	
 ./cmd/satelle-next	TestAStoryWhoseWorkflowHasNoStopIsMovedToTheAppliedWorkflow	unclassified	
 ./cmd/satelle-next	TestAnAgentCannotAnswerForAPersonOrReportThroughTheCommandLine	unclassified	
 ./cmd/satelle-next	TestAnAgentOrchestratesAMachineThatHasNoPersonAtIt	unclassified	
@@ -530,12 +532,14 @@ package	name	class	reference
 ./engine	TestAGateOfAnotherFamilyIsNotPassedByTheFamilyThatDidTheWork	unclassified	
 ./engine	TestAPassCarriesOverARebaseOnlyWhenTheChangeIsTheSame	unclassified	
 ./engine	TestAPassClearsTheCountOfItsOwnStepOnly	unclassified	
+./engine	TestAPassOnTheEarlierWordingDoesNotStand	unclassified	
 ./engine	TestAPassedGateDoesNotStandOnceItsDefinitionHasChanged	unclassified	
 ./engine	TestAQueueLimitCoversOnlyTheWaitInTheQueue	unclassified	
 ./engine	TestAQueueStartsAsItSays	unclassified	
 ./engine	TestAQueueThatAPersonStarts	unclassified	
 ./engine	TestAReleaseThatSendsAStoryBackReachesTheSameEndWhereverItIsKilled	unclassified	
 ./engine	TestARevisionReadBeforeWorkEndedIsNotRecordedAfterIt	unclassified	
+./engine	TestARewordingIsHeldToTheWorkflowOnlyWhenItChangesTheChoice	unclassified	
 ./engine	TestARouteIsOnlyForThoseItNames	unclassified	
 ./engine	TestARouteWithWhenIsOnlyForTheItemsItMatches	unclassified	
 ./engine	TestASendBackCountsOnlyWhenTheCommandPassed	unclassified	
@@ -547,6 +551,7 @@ package	name	class	reference
 ./engine	TestAStepWithNoFailRouteWaitsUntilTheItemChanges	unclassified	
 ./engine	TestAStopWhileAnAgentWorksCancelsItAndItsResultDoesNotCount	unclassified	
 ./engine	TestAStoppedStoryResumesOnTheNewVersionAndARunningOneFinishesOnTheOld	unclassified	
+./engine	TestAStoryIsNotRewordedWhileItIsWorkedOn	unclassified	
 ./engine	TestAStoryWaitsForAnotherAndStartsWhenThatOneReachesANamedEnd	unclassified	
 ./engine	TestATaskCountsOnlyForTheRevisionItCarried	unclassified	
 ./engine	TestAWorkerThatStopsLosesOnlyWhatItHeld	unclassified	
@@ -586,6 +591,7 @@ package	name	class	reference
 ./engine	TestTheRoundsLimitLeadsToBlockedAndTheItemResumesWhereItWas	unclassified	
 ./engine	TestTheTitleTextAndRepositoryOfAStoryAreRecordedAndFolded	unclassified	
 ./engine	TestTwoLoopsOnOneLedgerDoAllTheWorkOnce	unclassified	
+./engine	TestWhatAGateJudgedOnTheEarlierWordingIsJudgedAgain	unclassified	
 ./engine	TestWhatCouldNotBeDoneIsNoRoundAndGoesToStuck	unclassified	
 ./engine	TestWhoeverWorkedWhenTheRevisionChangedIsItsAuthorWhateverBecameOfTheAttempt	unclassified	
 ./factory	TestAC1AC2ResumeOfARebaseHoldNeedsTheResolvedTipAndUpdatesFromIt	unclassified	

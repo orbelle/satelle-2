@@ -166,6 +166,32 @@ func (b *Book) Describe(id, category string, tags []string, by Actor) error {
 	})
 }
 
+func (b *Book) Reword(id string, c Created, by Actor) error {
+	return b.on(id, by, func(v view) (entry, error) {
+		it := v.it
+		for _, open := range it.Open {
+			what := "the work of step " + it.Step
+			if open.Gate != "" {
+				what = "gate " + open.Gate
+			}
+			return entry{}, refuse("%s cannot be revised while %s is under way", id, what)
+		}
+		if it.Request != nil {
+			return entry{}, refuse("%s cannot be revised while its move to %s is being judged", id, it.Request.To)
+		}
+		if it.Task != "" {
+			return entry{}, refuse("%s cannot be revised while %s carries it", id, it.Task)
+		}
+		if c.Repository != it.Repository {
+			return entry{}, refuse("%s is for repository %q and cannot be moved to repository %q", id, it.Repository, c.Repository)
+		}
+		if to := v.set.Choose(c.Category, c.Tags); to != it.Workflow && to != v.set.Choose(it.Category, it.Tags) {
+			return entry{}, refuse("%s is on workflow %q and cannot be moved to workflow %q", id, it.Workflow, to)
+		}
+		return entry{OpReworded, id, it.Step, Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags}}, nil
+	})
+}
+
 func (b *Book) Revise(id string, r Revision, by Actor) error {
 	return b.revise(id, r, by, func(*Item) bool { return true })
 }
