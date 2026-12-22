@@ -9,10 +9,9 @@ import (
 	"github.com/orbelle/satelle/v2/factory"
 	"github.com/orbelle/satelle/v2/frame"
 	"github.com/orbelle/satelle/v2/internal/flowfixture"
-	"github.com/orbelle/satelle/v2/tui"
 )
 
-func TestAC4AC7StatusAndTuiShowVelocityOpenWorkStaleAndComplexity(t *testing.T) {
+func TestAC4AC7StatusShowsVelocityOpenWorkStaleAndComplexity(t *testing.T) {
 	now := time.Now().UTC()
 	s := flowfixture.Ledger(now, "10d", "5d", 50)
 	f := frame.Build(s, frame.Settings{Now: now})
@@ -55,21 +54,6 @@ func TestAC4AC7StatusAndTuiShowVelocityOpenWorkStaleAndComplexity(t *testing.T) 
 	if fl.StaleAge != "5d" || len(fl.Stale) != 2 || fl.Stale[0].ID != "sto_f" || fl.Stale[1].ID != "sto_d" || len(v.Complexity) != 3 ||
 		v.Complexity[1].ID != "sto_a" || v.Complexity[1].ReworkRounds != 1 {
 		t.Fatalf("AC7: status --json stale %+v, complexity %+v", fl.Stale, v.Complexity)
-	}
-	text := strings.ReplaceAll(strings.Join(tui.Status(f, 80), "\n"), "\n      ", " ")
-	for _, want := range []string{
-		"open work: 1 of 50 not started ([flow] open_limit), below the limit",
-		"  2 active, 1 in backlog; oldest in progress sto_f 14d0h (at code); oldest in backlog sto_d 6d0h",
-		"velocity over 10d: 0.30 done/day (3), 0.40 raised/day (4), median raise to done 4d0h",
-		"complexity over 10d: median 0.0 rework rounds, 1 of 3 done stories revisited a station",
-		"  sto_a  1 rework, revisited code,unit",
-		"stale (older than 5d): 2",
-		"  sto_f in progress 14d0h at code: resume it (satelle resume sto_f --why REASON) or recover its session (satelle open sto_f)",
-		"  sto_d backlog 6d0h at backlog: cancel it (satelle story cancel sto_d) or park it in backlog (satelle park sto_d)",
-	} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("AC4/AC7: status and tui lack %q:\n%s", want, text)
-		}
 	}
 }
 

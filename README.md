@@ -12,38 +12,32 @@ No hosted service, GitHub account, Satelle 1.x or satelle.dev is required.
 Satelle is licensed under the [MIT License](LICENSE). The Go module path
 is `github.com/orbelle/satelle/v2`.
 
-## One CLI, configuration per project
+## One program, configuration per project
 
-Install `satelle` once on the host's `PATH`. From the root of a new single
-repository or multi-repository factory, run:
+`make build` builds `bin/satelle-next`. From the root of a Git repository
+that is to be the factory, run:
 
 ```sh
-satelle init
-satelle story new story.md
-satelle status --json
+satelle-next init
+satelle-next check
+satelle-next apply
+satelle-next story new story.toml
+satelle-next serve
+satelle-next status --json
 ```
 
-`init` creates `.satelle/satelle.toml` (name, mode observe, member self with
-the origin remote), `.satelle/.gitignore` and a schema 3 ledger under
-`.satelle/runtime/` that records a hub ID and you, the person running it, as
-principal owner (roles owner and operator). Track the ignore rules and
-`satelle.toml` in Git. No workflow is generated: a factory writes its own
-under `.satelle/` and applies it (`satelle help start`). `story new` raises a story from a file with TOML front matter
-(SPEC appendix A.2) and prints its `sto_` ID; `status --json` prints the
-monitor frame. Every ledger event records actor, actor kind, session
-(`SATELLE_SESSION`) and host, and is hash-chained. A schema 2 ledger is still
-read and is upgraded to schema 3 at its first write. A ledger that `satelle
-init` did not make is refused. Subdirectories use the same project up to the
-Git checkout boundary. For pooled work, join a hub (`satelle help hub`);
-never sync ledgers.
+`init` writes `.satelle/satelle.toml` and `.satelle/.gitignore`, and no
+workflow: a factory writes its own under `.satelle/`, commits it and applies
+it. `story new` raises a story from a TOML file and `serve` does the work.
+The ledger is in `.satelle/runtime/`, which Git ignores. `satelle-next help`
+lists every command.
 
 ## Start here
 
-The CLI, server and optional native hook target **Linux, macOS and Windows**
-on amd64 and arm64; Linux is first, CI runs ubuntu only, and macOS and Windows return in a later platform story. See [platform instructions](docs/PLATFORMS.md) for
-Windows PowerShell, builds without Make and local ZIP packages. Use Go 1.25+
-to build from source and Git for the integration tests. To evaluate alongside
-1.x, use the explicit binary and disposable state below without changing `PATH`.
+The program runs on **Linux and macOS**, on amd64 and arm64. See
+[platform instructions](docs/PLATFORMS.md) for builds without Make and local
+ZIP packages. Use Go 1.25+ to build from source and Git for the integration
+tests.
 
 To install a published release on Linux or macOS instead (no checkout or
 toolchain; a 1.x `satelle` on PATH is left alone and Satelle 2 installs beside
@@ -53,8 +47,8 @@ it as `satelle-2`), see [Install a release](docs/RUN.md#install-a-release):
 curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install.sh | sh
 ```
 
-`make build` and `make dist` produce only the CLI. The server
-has independent build and packaging targets, and
+`make build` and `make dist` produce only the CLI. `make build-server` builds
+`satelle-hub` and `satelle-server`, `make dist-server` packages the hub, and
 `make build-site` builds `satelle-site`, the public site (landing, product and
 docs pages; set `SATELLE_SITE_SERVER_URL` to the server's origin and run
 `satelle-site serve`).
@@ -71,22 +65,6 @@ CLI binaries and `SHA256SUMS` and publishes the GitHub release, which the CLI
 is downloaded from. satelle-2 runs no `fly` or `flyctl` command.
 satelle-2-infra owns every change to Fly: it deploys each released image by
 digest. Tests run in the factory's stations; GitHub runs no tests.
-
-Linux and macOS:
-
-```sh
-make build
-root=$(mktemp -d)
-root=$(cd "$root" && pwd -P)
-bin/satelle -dir "$root/state" init
-bin/satelle -dir "$root/state" report
-```
-
-Expect `{"Blank":true,"Sequence":1}`. No workflow, agent identity, role,
-repository or tool permission is installed. With `-dir`, `init` creates only Satelle's
-state and lock in the directory you chose. It does not touch agent settings,
-instruction files or Git hooks. `satelle help workflows` says how to write
-your own workflows.
 
 ## Local checks
 
@@ -132,17 +110,15 @@ SATELLE_TEST_POSTGRES_URL=postgres://postgres:secret@127.0.0.1:5432/postgres?ssl
 Run from the repository root. Use `go test -count=1 ./...` for detailed failures.
 
 Tests write lightly, since their ledgers and repositories are thrown away. In
-a test binary, and in the satelle the integration suite builds with the build
+a test binary, and in a program built with the build
 tag `satelle_testfixture`, writes are throwaway (`hostfs.Throwaway`): ledgers
 open SQLite with `synchronous(OFF)` and `hostfs.Sync` and `hostfs.SyncDir`
 skip fsync. A production build never takes that tag, opens with
 `synchronous(FULL)` and fsyncs as before. A test package that runs Git calls
 `testutil.RunWithoutGitFsync` (or `testutil.DisableGitFsync`) from its
 `TestMain`, which puts `core.fsync=none` in the environment through
-`GIT_CONFIG_COUNT`, never in a Git configuration file. The integration suite
-gives each test its satelle as a reflink clone (`testutil.CloneFile`) where
-the filesystem allows one.
-A new command's help, hub op, hook session fact, doctor check, sweep step or
+`GIT_CONFIG_COUNT`, never in a Git configuration file.
+A new help topic entry, hub op or
 status frame section is a new file, not a line in a shared list
 ([CONTRIBUTING.md](CONTRIBUTING.md)).
 Put unit tests beside the code and integration tests under `integration/`.

@@ -3,15 +3,16 @@
 
 LINE := $(shell sed -n 's/^satelle-hub\.version:[[:space:]]*//p' .version)
 VERSION = $(shell go run ./cmd/dist -version)
-# COMMIT is the Git commit the binary is built from: satelle status and tui
-# compare it with the member's main (satelle help commands).
+# COMMIT is the Git commit the binary is built from.
 COMMIT := $(shell git rev-parse HEAD 2>/dev/null)
 
 build:
 	@test -n "$(LINE)" || { echo "no satelle-hub.version in .version" >&2; exit 1; }
-	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-X main.Version=$(VERSION) -X main.Commit=$(COMMIT)" -o bin/ ./cmd/satelle
+	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-X main.Version=$(VERSION) -X main.Commit=$(COMMIT)" -o bin/ ./cmd/satelle-next
 
-build-server: build
+build-server:
+	@test -n "$(LINE)" || { echo "no satelle-hub.version in .version" >&2; exit 1; }
+	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-X main.Version=$(VERSION) -X main.Commit=$(COMMIT)" -o bin/ ./cmd/satelle-hub ./cmd/satelle-server
 
 build-site:
 	@test -n "$(LINE)" || { echo "no satelle-hub.version in .version" >&2; exit 1; }
@@ -23,7 +24,7 @@ dist:
 dist-server:
 	go run ./cmd/dist -server
 
-# dist-release builds what the release workflow publishes (raw satelle
+# dist-release builds what the release workflow publishes (raw
 # binaries for linux and darwin, amd64 and arm64, stamped "release", plus
 # install.sh and SHA256SUMS) into dist-release/. It checks .version and its
 # tag first and never publishes (docs/RUN.md, Publish a release).

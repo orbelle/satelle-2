@@ -1,9 +1,0 @@
-name = "goal"
-kind = "goal"
-prefix = "gol"
-version = 1
-start = "evaluate"
-
-[stations]
-evaluate = { gates = ["coverage", "objective"], return = "evaluate", rounds = 3, next = "done", category = "test" }
-done = { terminal = true, category = "release" }

@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/factory"
-	"github.com/orbelle/satelle/v2/gate"
+	"github.com/orbelle/satelle/v2/intake"
 	"github.com/orbelle/satelle/v2/kernel"
 )
 
@@ -33,7 +33,7 @@ func TestDependsOnTagAC1AStoryConfirmedByMCPWaitsForItsTaggedDependencyAsOneConf
 	if _, err := f.ConfirmStory("bob", viaCLI); err != nil {
 		t.Fatal(err)
 	}
-	if err := gate.Intake(t.Context(), f, "", viaCLI); err != nil {
+	if err := intake.Run(t.Context(), f, viaCLI); err != nil {
 		t.Fatal(err)
 	}
 	e := newEnv(t, data, nil)

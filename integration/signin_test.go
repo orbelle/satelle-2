@@ -107,9 +107,8 @@ func TestHostingDocumentsSignIn(t *testing.T) {
 		"GET /oauth/authorize", "POST /oauth/token", "`satelle_client_id` = `satelle-cli`",
 		"http://127.0.0.1:PORT/callback", "within 60 seconds", "lasting 1h",
 		// Story 02: refresh rotation, revocation, whoami and grants.
-		"POST /oauth/revoke", "lapse after 30 days\nunused", "hubs.toml.lock", "satelle whoami", "GET /v1/grants",
-		"$XDG_CONFIG_HOME/satelle/hubs.toml", "`auth = \"login\"`", "satelle login \"$URL\" [--no-browser] [--ca FILE]",
-		"`SATELLE_TOKEN_FILE`, the\nsign-in credential in `hubs.toml`, then `hub.local.toml`'s token file",
+		"POST /oauth/revoke", "lapse after 30 days\nunused", "hubs.toml.lock", "GET /v1/grants",
+		"$XDG_CONFIG_HOME/satelle/hubs.toml", "`hub/login.go`", "`hub/device.go`", "`hub/credentials.go`",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("AC10: docs/HOSTING.md does not describe %q", want)

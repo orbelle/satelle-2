@@ -41,8 +41,6 @@ func executableYAML(s string) string {
 	return strings.Join(out, "\n")
 }
 
-// TestNoFlyConfigInRepo pins the boundary: satelle-2 owns the hub Dockerfile
-// and never carries fly.toml or other Fly deployment configuration.
 func TestNoFlyConfigInRepo(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
@@ -62,23 +60,6 @@ func TestNoFlyConfigInRepo(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-
-	dockerfile, err := os.ReadFile(filepath.Join(root, "Dockerfile"))
-	if err != nil {
-		t.Fatalf("read Dockerfile: %v", err)
-	}
-	for _, want := range []string{
-		"satelle-hub\\.version:",
-		"-X main.Version=",
-		"USER 10001:10001",
-		"EXPOSE 8080",
-		`ENTRYPOINT ["/satelle", "hub", "serve"]`,
-		`CMD ["--behind-proxy", "--addr", "private:8080", "--data", "/data"]`,
-	} {
-		if !strings.Contains(string(dockerfile), want) {
-			t.Errorf("Dockerfile missing %q", want)
-		}
 	}
 }
 

@@ -19,7 +19,6 @@ import (
 	"github.com/orbelle/satelle/v2/hub"
 	"github.com/orbelle/satelle/v2/kernel"
 	"github.com/orbelle/satelle/v2/ledger"
-	"github.com/orbelle/satelle/v2/replica"
 	"github.com/orbelle/satelle/v2/server/web"
 )
 
@@ -433,15 +432,10 @@ func TestLedgerExportRecomputesToTheHeadAC8(t *testing.T) {
 	e := newEnv(t, x.data, nil)
 	bobS := e.session(bob)
 	token, _ := e.accessToken(bob)
-	dir := filepath.Join(t.TempDir(), "runtime")
-	if err := replica.Join(t.Context(), dir, e.ts.URL, token); err != nil {
-		t.Fatalf("AC8: join: %v", err)
-	}
-	rs, err := replica.Snapshot(dir)
+	followed, err := e.client(token).EventsSince(t.Context(), 0, 0)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("AC8: the hub's events: %v", err)
 	}
-	status := frame.Build(rs, frame.Settings{Now: time.Now()})
 
 	resp, body := e.get("/f/satelle-2-factory/ledger.jsonl?after=0", nil, bobS)
 	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/jsonl") {
@@ -475,8 +469,8 @@ func TestLedgerExportRecomputesToTheHeadAC8(t *testing.T) {
 	if !strings.Contains(page, fmt.Sprintf("chain verified from 1 to %d, head <code>%s</code>", seq, head)) {
 		t.Errorf("AC8: the recomputed head %d %s is not the page's", seq, head)
 	}
-	if status.Ledger.Seq != seq || status.Ledger.Head != head {
-		t.Errorf("AC8: the replica's status reports %d %s, the export recomputes %d %s", status.Ledger.Seq, status.Ledger.Head, seq, head)
+	if followed.Head.Seq != seq || followed.Head.Hash != head {
+		t.Errorf("AC8: the hub reports %d %s to a worker, the export recomputes %d %s", followed.Head.Seq, followed.Head.Hash, seq, head)
 	}
 
 	_, tail := e.get(fmt.Sprintf("/f/satelle-2-factory/ledger.jsonl?after=%d", seq-2), nil, bobS)

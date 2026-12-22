@@ -213,19 +213,6 @@ func TestOneHelpSource(t *testing.T) {
 	}
 }
 
-// TestHelpCommandText is AC4: the text a topic page shows is what the
-// satelle CLI prints for satelle help TOPIC (help.Lookup's Body, printed
-// as is by cmd/satelle's helpCommand).
-func TestHelpCommandText(t *testing.T) {
-	src, err := os.ReadFile(filepath.Join("..", "cmd", "satelle", "kernel.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(src), "topic, ok := help.Lookup(topics[0])") || !strings.Contains(string(src), "fmt.Print(topic.Body)") {
-		t.Fatal("AC4: satelle help TOPIC no longer prints help.Lookup's Body; the site must render what it prints")
-	}
-}
-
 // TestNoCookiesSameForAll is AC5: no response sets a cookie, and a request
 // with cookies, credentials or another client gets the same bytes as one
 // without; the site's code never reads or writes a cookie.

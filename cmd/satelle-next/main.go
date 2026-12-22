@@ -32,9 +32,16 @@ const usage = `satelle-next COMMAND
   status                            what runs, what waits, what needs a person
   log [ID]                          the ledger
   doctor                            check everything, and change nothing
+  version                           the version and the commit of this program
 
 story ls, story show, status, log and doctor take --json.
 `
+
+var (
+	Version = "dev"
+	Commit  = ""
+	Build   = "dev"
+)
 
 var errUsage = errors.New("usage")
 
@@ -72,6 +79,14 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if slices.Contains([]string{"help", "-h", "--help"}, name) {
 		_, err := fmt.Fprint(out, usage)
+		return err
+	}
+	if name == "version" && len(args) == 0 {
+		line := "satelle " + Version
+		if Commit != "" {
+			line += " commit " + Commit
+		}
+		_, err := fmt.Fprintln(out, line, Build)
 		return err
 	}
 	if slices.Contains([]string{"story ls", "story show", "status", "log", "doctor"}, name) {

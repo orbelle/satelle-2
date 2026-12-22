@@ -1,5 +1,21 @@
 # Running a factory
 
+## One machine
+
+`make build` builds the program, `bin/satelle-next`. In the root of a Git
+repository that is to be the factory:
+
+```sh
+satelle-next init          # writes .satelle/satelle.toml and .satelle/.gitignore, and no workflow
+satelle-next check         # checks the workflows written under .satelle, and changes nothing
+satelle-next apply         # applies the committed .satelle folder
+satelle-next story new story.toml
+satelle-next serve         # does the work, until it is stopped
+satelle-next status
+```
+
+`satelle-next help` lists every command. No hub, sign-in or network is needed.
+
 ## Install a release
 
 A host joins a factory without a source checkout or a Go toolchain. On Linux
@@ -16,31 +32,17 @@ What it verifies and does:
   installing. A checksum mismatch, an unsupported OS or architecture, a failed
   download or a binary that does not run as Satelle 2 exits non-zero and
   installs nothing.
-- It also downloads `satelle-upgrade-guard-<os>-<arch>`, verifies it against
-  `SHA256SUMS` before installing anything and installs it beside `satelle` as
-  `satelle-upgrade-guard` (a replaced guard is kept as
-  `satelle-upgrade-guard.prev`), so `satelle service install` writes a guarded
-  unit. A release that lists no guard leaves the guard beside it unchanged.
-- It prints the installed path and its `satelle version` line: the version, the
-  commit and `release`. A `make build` binary prints `dev` instead.
+- It prints the installed path and what the installed program says its version
+  is.
 
 Coexistence with Satelle 1.x (names keep the `-2` suffix until 1.x is parked):
 
 - When `satelle` on PATH reports a 1.x version (or no 2.x version), that file
   is left untouched and Satelle 2 is installed as `satelle-2` in the same
-  directory. Use it as `satelle-2` (for example `satelle-2 help start`).
+  directory. Use it as `satelle-2` (for example `satelle-2 help`).
 - With no `satelle` on PATH (it then installs into `~/.local/bin`), or one that
   reports 2.x, it installs or replaces `satelle` and keeps the replaced file as
   `satelle.prev` beside it. Any replaced file is kept as `<name>.prev`.
-- Installed beside a 1.x `satelle`, it prints the next step, `satelle-2
-  migrate host --plan`: moving a host off 1.x is `satelle migrate host`, then
-  an agent ports each factory's process and `satelle migrate repo` carries its
-  stories ([Move from a Satelle 1.x install](#move-from-a-satelle-1x-install)).
-- `satelle-2 install --harness claude` pins that file in
-  `.satelle/runtime/hook-binary`, so the hooks run it; `satelle-2 serve` gives
-  each session `SATELLE_BIN` naming it and puts a `satelle` link to it first on
-  the session's PATH (`.satelle/runtime/bin`), so hooks, gates and sessions
-  never fall back to the 1.x `satelle`.
 
 Pin a release, a name or a directory by setting these in front of `sh`:
 
@@ -127,7 +129,7 @@ against stub git, gh and services.
 2. `scripts/release/tag.sh COMMIT` reads the release record, refuses a
    commit that is not on main and a tag `vVERSION` that `$RELEASE_REMOTE`
    (default `origin`) already holds at another commit, and pushes the tag at
-   the commit. The tag starts `cli-release.yml`, which builds `satelle` for
+   the commit. The tag starts `cli-release.yml`, which builds the CLI for
    linux and darwin, amd64 and arm64 with `go run ./cmd/dist -release`,
    checks the commit builds as the pushed tag, checks `SHA256SUMS` and
    publishes the GitHub release with every asset through `gh release
@@ -173,14 +175,14 @@ It needs docker and Go, nothing else, and runs the same way on a host
   1 GiB of memory without swap, behind a local proxy that forwards as Fly's
   does (`--behind-proxy`). The owner's sign-in and the driver's device grant
   are minted in the database, so no OIDC provider is needed.
-- It inits a blank ledger and seeds the generated one over it, as `satelle
-  hub seed URL --replace-blank` does. The seed must succeed with
+- It inits a blank ledger and seeds the generated one over it
+  (`POST /v1/seed/replace-blank/sha256:<digest>`). The seed must succeed with
   satelle-server's anonymous memory (its cgroup's `anon`, read every second)
   under its limit and no out-of-memory kill. A phase in which no reading was
   taken, or a reading failed, breaks the memory limit, since its peak is
   then unknown.
 - For 10 minutes a simulated driver keeps one long poll, renews the driver
-  lease every 30 s and sends a command every 2 s, while two simulated TUIs
+  lease every 30 s and sends a command every 2 s, while two simulated readers
   pull the whole ledger and then long-poll. The 95th percentile of commands
   must be under 1 s, no request may take more than 5 s (a long poll beyond
   its 25 s wait), no request may fail, and the median of the driver's
@@ -284,676 +286,12 @@ floor; lower is better. `perf.Measure` and `perf.Span` take the CPU time,
 wall time and bytes allocated of a piece of work.
 
 ```sh
-scripts/perf.sh BASE        # e.g. scripts/perf.sh origin/main
-PERF_ROUNDS=5 scripts/perf.sh BASE   # up to 5 rounds for a package that exceeds BASE
-scripts/perf-under-load.sh BASE     # perf.sh 3 times beside a CPU-bound load on half the cores
+go test -tags perf -count=1 -v ./server/ledgerpg    # the measured values of one package
 ```
 
-`scripts/perf.sh` (`go run ./cmd/perf`) builds the perf tests of the work
-tree (HEAD) and of BASE (a copy of that commit), four packages at a time, then runs them one at a
-time, BASE and HEAD in turn, so both sides see the same host load. A
-package whose metrics at HEAD exceed BASE's is measured again, the order
-of the sides alternating, up to three rounds (`PERF_ROUNDS`); a package
-within its bounds is not measured again. It keeps the lowest value of each metric on each side and
-fails only when HEAD's value exceeds BASE's by more than the metric's
-ratio and by more than its floor, or when a perf test fails at HEAD. Each
-failure names the test and the metric. A metric BASE does not report is
-shown, not compared. The test binaries are built with `-trimpath`, so
-BASE's unchanged packages come from the build cache.
-
-`scripts/perf-under-load.sh BASE [RUNS]` runs `scripts/perf.sh BASE` RUNS
-times (3 by default) beside one CPU-bound process for every second core,
-and stops both the load and the run in progress once
-`PERF_UNDER_LOAD_SECONDS` (600 by default) have passed, failing the runs
-that did not finish. It proves perf.sh holds on a busy host; run it on a
-gate host with no coding sessions, or once on a shared host, never on
-every core and never unbounded.
-
-## GitHub checks as a factory signal
-
-A member names the GitHub Actions workflows whose runs the factory watches
-in `checks`, beside its origin on github.com:
-
-    [members.app]
-    origin = "git@github.com:owner/app.git"
-    checks = ["Release"]
-
-The primary driver reads, every five minutes and through `gh`, the latest
-completed run of each such workflow on the member's main and on each of its
-open pull requests. A failed run (failure, timed out or startup failure) is
-recorded once as a `check.run` event with its run URL, commit and the
-failing tests from the run's failed log, and `satelle status --attention`
-lists it (kind `check`) until a later run of that workflow on that branch
-passes or the pull request closes, both recorded as `check.run` too. When
-`gh` is not signed in on the host the driver says so once in its log and
-goes on with its sweep; it reads the runs again once `gh` is signed in.
-
-`make check` runs the same suite locally (see
-[Checking a revision with make check](#checking-a-revision-with-make-check)).
-
-## Update an installed release
-
-An installed release build updates itself from the published releases (a
-build from source never does: update the checkout and `make build`).
-
-```bash
-satelle update --check        # installed and latest version, how many versions behind; exit 0 current, 1 behind; changes nothing
-satelle update                # install the latest release
-satelle update --to 2.1.90    # pin: install that published version, newer or older
-satelle update --rollback     # restore the build kept as <name>.prev
-```
-
-`satelle update` and `--to` download `satelle-<os>-<arch>` of the release,
-verify it against the release's `SHA256SUMS`, run the new binary's self-test
-(`version --self-test`, which must report that release), then replace the
-installed file, keeping the old one as `<name>.prev` beside it, and print
-both versions. A failed download, a checksum mismatch or a failed self-test
-changes nothing and exits non-zero naming the cause. They also download the
-release's `satelle-upgrade-guard-<os>-<arch>`, verify it against `SHA256SUMS`
-before replacing anything, and install it beside the binary as
-`satelle-upgrade-guard`, keeping the previous guard as
-`satelle-upgrade-guard.prev` with `<name>.prev`. `--rollback` swaps
-`<name>.prev` back in and keeps the build it replaced as `<name>.prev`, and
-swaps the guard with `satelle-upgrade-guard.prev` the same way when it is there.
-`SATELLE_RELEASE_BASE` points it at a mirror, as for `install.sh`.
-
-`satelle status` and `satelle doctor` print a line
-when the installed release is behind the latest one: the installed version,
-the latest version and `satelle update`. The latest version is cached in
-`$XDG_CACHE_HOME/satelle/latest-release.json` for an hour, and a refresh
-waits at most 2 seconds, so no command waits longer on the network.
-
-To let `satelle serve` update itself, set in the host's
-`.satelle/host.local.toml` (machine-local, never committed):
-
-```toml
-[driver]
-update = "release"
-update_every = "15m"   # optional; how often serve looks for a newer release
-```
-
-The same table overrides the policy's admission rule for this host:
-`pressure = { cpu = 30.0 }` (the /proc/pressure "some" avg60 percentage above
-which serve starts no new session), `buffers = { unit = 4 }` (the work bound
-for a check resource or station before its upstream stations start no new
-session) and `pressure_dir` (where the pressure files are read, default
-`/proc/pressure`).
-
-Between sweeps serve then looks for a newer release, installs it by the same
-steps as `satelle update`, records `driver.updated` (host, old and new
-version, path) on the ledger and re-executes into the new build in place,
-handing its live sessions over so none is stopped. A failed download,
-checksum or self-test leaves the installed build in place, and serve records
-`driver.update-failed` (host, its version, the release it tried, path and
-error) once per release it could not install. With the key absent serve
-never updates itself, and a serve built from source ignores it. Pin a host by
-leaving the key out and running `satelle update --to VERSION`; undo an update
-with `satelle update --rollback`. A serve whose `[driver] reload` lists
-`binary` (the default) re-executes into the file either command installs;
-while `update = "release"` is set it installs the latest release again at its
-next look, so remove the key to stay on a pinned or rolled-back build.
-
-When serve starts, and after it installs a release, it re-pins the hooks of
-its control repository and member checkouts whose
-`.satelle/runtime/hook-binary` names a binary older than the one serve runs
-(or one that prints no version) to serve's own binary, and records
-`hook.repinned` (host, checkout, the old binary and its version, the new
-binary and its version). A pin naming a newer build, and a checkout with no
-pin, are left alone. Serve reports the oldest build its pinned hooks run with
-its host report, and `satelle status` names each live host whose serve or
-hooks run a build older than the latest release, with both versions and the
-repair.
-
-A host runs fewer performer sessions than the policy's `[driver]
-max_parallel` with its own limit in the same file:
-
-```toml
-[driver]
-max_parallel = 2   # this host only; 0 starts no session here
-```
-
-The host's serve keeps at most that many agent sessions while the other hosts
-keep the policy's limit. With `0` it starts none, and as primary it still runs
-the gates, the reviews and the train. A host can lower the factory's limit,
-never raise it: a value above the policy's is refused, naming both values, by
-`satelle validate` and by `satelle serve` at start, and a serve whose applied
-policy is later lowered below it logs the refusal and keeps the policy's
-limit. `satelle status` lists each host's sessions against its own limit.
-
-## Keep a factory's serve running (Linux)
-
-`satelle serve` is a factory's driver. Started in a terminal it stops with
-that terminal, and nothing starts it again. On a Linux host with a systemd
-user manager, run this once in each factory's control checkout (the
-repository whose `.satelle/` holds `satelle.toml`):
-
-```sh
-satelle service install [--bin PATH] [--env NAME]... [--watchdog DURATION]
-```
-
-It writes `~/.config/systemd/user/satelle-serve-<name>.service`, where
-`<name>` is `satelle.toml`'s name (letters, digits, `-`, `_` and `.` only),
-then runs `systemctl --user daemon-reload`, `enable` and `start` for it and
-prints each step. The unit, when no upgrade guard stands beside the
-executable (with one, it also carries the guard and the watchdog: see [Run
-satelle serve as a user unit](#run-satelle-serve-as-a-user-unit-a-driver-that-upgrades-itself)):
-
-```ini
-[Service]
-Type=simple
-WorkingDirectory=<the control checkout>
-EnvironmentFile=<~/.config/satelle/service/<name>.env>
-ExecStart=<the satelle executable> serve
-Restart=always
-RestartSec=5
-KillMode=process
-TimeoutStopSec=60
-
-[Install]
-WantedBy=default.target
-```
-
-- `ExecStart` runs the executable `satelle service install` ran from, or
-  `--bin PATH`. Point `--bin` at the stable path the build is installed to
-  (for example `~/.local/bin/satelle`), so serve's self-reload sees a new
-  build there.
-- `Restart=always` restarts serve 5 seconds after it stops for any reason,
-  including a clean exit 0; `WantedBy=default.target` starts it with the
-  user manager.
-- `KillMode=process`: on stop or restart systemd sends SIGTERM to serve only.
-  Serve hands its live sessions over and exits 0; the agent sessions it
-  launched have their own process groups but stay in the unit's cgroup, and
-  systemd's default (`KillMode=control-group`) would kill every one of them
-  at each restart. The next serve adopts them. `TimeoutStopSec=60` leaves
-  room for serve's 30 second hand-over.
-- The environment: the unit holds no variables. `PATH` from the shell
-  install runs in, and each `--env NAME`'s current value, go to
-  `~/.config/satelle/service/<name>.env` (mode 0600), which the unit names
-  with `EnvironmentFile=`. Install refuses a `--env` variable that is unset.
-  Run install again from a shell with the right `PATH` when it changes.
-
-Install again at any time: an identical unit and env file are kept and the
-running serve is not restarted; a different one is rewritten and the unit
-restarted, saying why (`changed`, `environment changed`, or `was <old
-executable>`). Install refuses a factory name that cannot name a unit, and a
-`satelle-serve-<name>.service` that another checkout installed (it names
-both paths and changes nothing).
-
-```sh
-satelle service restart     # in the checkout: systemctl --user restart, prints the new main PID
-satelle service status      # anywhere: every satelle-serve-*.service with its factory, checkout,
-                            # executable, state and main PID, whether the running process
-                            # (/proc/<pid>/exe) is the unit's file, and lingering
-satelle service uninstall   # in the checkout: disable --now (serve hands over; no session is
-                            # killed), remove the unit and env files, daemon-reload
-```
-
-Uninstall leaves the checkout and its runtime alone. `satelle doctor` in a
-control checkout reports the factory's unit as active, inactive, stale (its
-`ExecStart`, `WorkingDirectory` or settings differ from what install would
-write, or the guard now stands beside the executable and the unit lacks it:
-install again) or absent (an advisory). `satelle service status` and
-`satelle doctor` both say whether each unit carries the upgrade guard and
-the watchdog.
-
-**Lingering.** A user manager runs only while its user is logged in, unless
-lingering is enabled. Without it the factories stop at logout and do not
-start at boot. `satelle service status` reports it and prints the command,
-which satelle never runs:
-
-```sh
-loginctl enable-linger <user>
-```
-
-One serve runs per factory per host. A `satelle serve` started by hand
-beside the unit is refused before its first sweep, naming the running one.
-If a hand-started serve already holds the factory when the unit starts, the
-unit's serve is refused and retried every 5 seconds until the hand-started
-one stops (interrupt it, or `satelle serve --drain`); the unit's serve then
-takes over and adopts its live sessions. Serve's self-reload re-executes in
-place, so the unit's main PID and serve's claim survive a reload; only a
-restart (`satelle service restart`, or `Restart=always` after an exit)
-starts a new process.
-
-Each factory is its own unit, restarted and stopped on its own; there is no
-host-wide service or timer (the replica syncs on each command). Factories on
-one host still share one gate slot (the per-host gate lock). Without a
-systemd user manager, or on macOS or Windows, `install`, `restart` and
-`uninstall` print the unit they would write and the `satelle serve` command
-to run by hand, change nothing and fail.
-
-## Change the policy of a governed repository
-
-`.claude/settings.json` and `.satelle/harness/claude.manifest` are generated
-from the policy and tracked, so they are part of the change that changes the
-policy. The order is: edit policy, install, validate, commit, merge, apply.
-
-```bash
-# in the process story's worktree
-$EDITOR .satelle/workflows/delivery.toml        # edit policy
-satelle install --harness claude                 # install: writes the two files here, from this worktree's policy
-satelle validate                                 # validate: fails on harness drift
-git add .satelle .claude/settings.json && satelle commit -m "..."   # commit them with the policy
-# the story merges into main; then, in the control checkout
-git merge --ff-only                              # merge
-satelle policy apply main                        # apply: records the revision, writes no tracked file
-```
-
-`satelle validate` exits non-zero when the committed files differ from what
-the tree's policy generates (drift), naming each file and "run satelle
-install --harness claude and commit". `satelle policy apply` writes neither
-file in the control checkout, so `git pull` and `git merge --ff-only` keep
-working there; at a drifted revision it refuses before the ledger or any file
-changes, names the files and says a process story must commit them. Only a
-blank install's manifest (no rules generated yet) is regenerated in place at
-the first apply, for the owner to commit with the bootstrap. See `satelle
-help policy`.
-
-### Set a limit on open work
-
-The balance between work raised and work done is a setting of the factory's
-policy, changed like any other policy (above):
-
-```toml
-# .satelle/satelle.toml
-[flow]
-open_limit = 50   # a positive integer; no [flow] table (or no key) is no limit
-open_days = 3     # optional: the limit follows 3 days of the factory's throughput
-over_limit_roles = ["owner", "operator"]   # the default
-```
-
-The limit in force is the larger of `open_limit` and `open_days` times the
-stories done per day over the last 7 days (stories done, never cancelled,
-counted by their last advance, story done or story close in the window, and
-rounded up). Without `open_days` it is `open_limit`.
-
-The limit bounds the unstarted backlog: the stories not yet started, those in
-the inbox (unconfirmed included) and those queued at their workflow's start
-station. A story at a later station (running, approved, waiting for the
-train) is not counted, nor is a cancelled story, such as one raised to
-record work done outside the factory and cancelled with `--landed-at`. The
-limit applies to agent principals only: at or above it, an agent's `satelle
-story new FILE` raises the story unconfirmed into the inbox with the reason
-(`over_limit` on `story.new`), and only a principal holding a role
-`over_limit_roles` names confirms it (`satelle story confirm ID`), a person
-or an agent alike; a principal without one is refused with the role it lacks
-and the command a holder runs. Below it, the story is
-raised as with no limit. A person's story new, `satelle story new FILE
---superseding ID` (ID an open story it replaces) and a story an open story
-names in its dependencies are raised as with no limit. `satelle status` (and
-`status --json`, under `flow`) shows the unstarted count against the limit
-in force, how it was computed (`limit_in_force`) and the stories waiting for
-a role to confirm them (`awaiting_person`), oldest first. Story
-new no longer defers: `flow.deferred` files an earlier limit deferred are
-still listed while waiting. `satelle validate` refuses zero, a negative or a
-non-integer value at `flow.open_limit`. The kernel holds no default limit.
-
-### Choose where a story lives
-
-A story is a file you write before it is raised; after it is raised, the
-ledger holds it whole (front matter, every section, its criteria, the path it
-was raised from and the digest of its content), so the file is a copy. The
-applied policy's `[stories]` table says whether that copy stays (before the
-first apply, the working tree's `satelle.toml` is read):
-
-```toml
-# .satelle/satelle.toml
-[stories]
-keep_files = false   # the ledger is the only copy; absent or true keeps files
-```
-
-- `keep_files` absent or true: `satelle story new FILE` writes the minted id
-  back into FILE, which stays in the repository (commit it) before and after
-  the story finishes, until `satelle story archive` removes it.
-- `keep_files = false`: after it is raised, a story lives only in the ledger.
-  `satelle story new FILE` writes the id into no file and removes FILE from
-  the working tree (a file outside the checkout is left as it is); it prints
-  the id on stdout and, on stderr, the path removed and `satelle story export
-  ID`. When a story is done or cancelled, `satelle serve` removes any file
-  still holding it from the control checkout in its next sweep and records
-  `story.file.removed` naming the path. `satelle factory doctor` lists the
-  tracked files that still hold raised stories and names one command,
-  `satelle story archive --raised`, which removes them. Commit the removals
-  yourself.
-
-`satelle story export ID` writes the story out as raised: it carries the id,
-its content has the digest the ledger recorded, and `satelle story new` refuses
-it as already raised.
-
-## Start the first host of a factory whose substrate is tracked
-
-A factory whose Satelle 2 substrate was written and reviewed before any
-ledger existed (moved from Satelle 1.x, or authored on a branch and merged)
-has no ledger anywhere. Plain `satelle init` in its clone changes nothing and
-points to `satelle factory setup`. The roles to grant are declared in the
-repository, so setup needs no person to type them: `satelle.toml` declares
-each agent principal under `[principals]`, with its kind and roles, and a
-change to that table is a process change the substrate workflow reviews (the
-weakening check reports it, so its approval needs a second reviewer).
-
-```toml
-[principals.claude]
-kind = "agent"
-roles = ["developer"]
-
-[principals.gemini]
-kind = "agent"
-roles = ["reviewer"]
-```
-
-`satelle validate` checks the table: a plain name, kind `agent` or
-`person`, at least one role, each role one the kernel requires (owner,
-operator, intake, driver, probe) or a station, gate or request policy
-names, no `os_user` on an agent, and owner held by no declared principal (an
-agent never holds it; a person is granted it at the hub). In the control
-checkout, an agent or a person runs, in this order:
-
-```bash
-git clone ORIGIN FACTORY && cd FACTORY   # the control repository, substrate committed on main
-satelle validate --rev HEAD             # the substrate is valid as committed
-satelle factory setup                   # ledger, grants, first apply, members, harness rules, doctor
-satelle factory doctor                  # every check passes before this host claims a story
-```
-
-Setup prints one line per step, `STEP: RESULT: DETAIL`, with RESULT one of
-`done`, `already done`, `needs a person`, `to commit`, `skipped` or `failed`:
-
-- `ledger`: the first ledger of the factory `satelle.toml` names, from the
-  substrate at the control branch (`[members.self] main`, default main). The
-  owner is the person the host's git identity names (`git config user.name`,
-  lower-cased letters and digits: "Ada Lovelace" is `adalovelace`; the OS
-  user when git names none), mapped to the OS user. The `init` event records
-  which principal ran the command (`run_by`, `run_by_kind`): the agent of a
-  driver session (`SATELLE_AGENT`) or of a claude session, else the owner.
-  Setup refuses where the owner would be an agent principal. Where the
-  factory already has a ledger (this checkout's or the main worktree's
-  `runtime/`, or a joined hub) it reports it and creates none.
-- `principals`: each declared principal granted by the owner, keeping any
-  role already granted by hand.
-- `policy`: the first apply of the control branch's tip. A later tip is left
-  to the owner (`satelle policy apply main`).
-- `member NAME`: each member mapped from `ROOT/NAME`, or cloned there.
-- `harness NAME`: `satelle install --harness claude` from the applied policy.
-- `harness files`: where the regenerated `.claude/settings.json` or
-  `.satelle/harness/claude.manifest` differ from the tracked ones, the files
-  and the branch-and-pull-request command that commits them. Setup never
-  pushes to the control branch.
-- `doctor`: the doctor's summary and every check that did not pass.
-
-Run it again at any time: a finished step is reported as `already done` and
-nothing is repeated. It exits 0 when every step is done and the doctor
-passes, 2 when a step needs a person or the doctor still fails, and 1 when a
-step failed. `satelle init --first-ledger` is still there for a person who
-wants the ledger alone: it writes only `runtime/` and prints the grants,
-`satelle policy apply main` and `satelle factory setup`.
-
-## Move from a Satelle 1.x install
-
-A Satelle 1.x `.satelle/` (its `satelle.toml` has `[workflows]`, `[hook]`,
-`[board]` or `[repo]` and no `name`) is not a Satelle 2 install. `satelle
-init` and `satelle factory setup` refuse it (exit 2) and `satelle factory
-doctor` fails (exit 1); each changes nothing and lists the 1.x `.satelle/`
-and the 1.x hook files it finds among `.claude/settings.json`, `.grok/`,
-`.cursor/` and `.agents/`, and says the repository awaits migration.
-
-Moving to Satelle 2 is three steps: update the host, port each factory's
-process, then carry its items.
-
-```bash
-satelle-2 migrate host --plan    # every 1.x binary, service, global hook entry, cache and state directory, and each checkout with 1.x hooks; changes nothing
-satelle-2 migrate host           # from here on satelle is Satelle 2
-# an agent ports the process: it reviews the 1.x .satelle against the Satelle 2 substrate, writes the factory's own, removes the 1.x files;
-# the owner lands it, then satelle init --first-ledger, the grants and satelle policy apply main
-cd REPO && satelle migrate repo --plan   # the open 1.x stories it would carry; no process file
-satelle migrate repo             # raises each into the inbox unconfirmed; satelle story confirm ID queues it
-```
-
-`satelle migrate host` reads each 1.x ledger's sync state with the 1.x binary
-(`ledger status --json`) and archives the host whatever that state, grouping
-the ledgers: synced; ahead of their store (unsynced 1.x changes, kept only in
-the archive) or behind it, each named with the 1.x command that syncs it from
-the archive (`cd PATH && SATELLE_HOME=ARCHIVE/state ARCHIVE/bin/satelle ledger
-push`, or `ledger pull`); unreadable by 1.x, with the reason's first line;
-Satelle 2 factories registered with 1.x, left as they are; and orphaned
-ledgers naming a checkout no longer on the host, shown as a count. The record
-(and `--json`) lists every ledger with its group and path. Then it stops, disables and removes the 1.x user
-services (`satelle.service`, `satelle-sync.service`, `satelle-sync.timer`,
-`satelle-follow.service`), removes only the 1.x entries from
-`~/.claude/settings.json` (its `satelle hook ... --harness` hooks and the
-`autoMode.environment` lines the registered projects' `auto-mode.md` gave) and
-from the agy settings and hook files, backing each file up first, deletes the
-1.x caches (`~/.cache/satelle-*` other than `satelle-2*`, and each
-`cache.db`), moves the 1.x `satelle` and `satelled` into the archive and
-installs Satelle 2 as `satelle` where the 1.x one was, and moves
-`~/.satelle` into the dated archive
-`~/.local/share/satelle/1x-archive/<UTC stamp>/` (never deleted), with
-`record.json`. Each checkout that still carries 1.x hook files has its hooks
-replaced by a stub that allows the action and prints `satelle migrate repo
---plan`, so no hook fails closed once 1.x is gone, and `satelle factory
-doctor` reports the checkout as awaiting migration (check `v1`) until it is
-migrated.
-
-`satelle migrate repo` is input tooling only: it writes and removes no
-process file, and opens no branch or pull request. Converting a factory's
-workflows, gates, skills and principles is an agent's work: it reviews the
-1.x `.satelle/` against the Satelle 2 substrate and transfers it by hand. The
-command reads the factory's 1.x ledger directly (the project under the 1.x
-state directory whose `repo.path` is the checkout), from `--v1-state DIR`,
-`~/.satelle`, or the state archive the newest `satelle migrate host` record
-names. `--plan` lists each open 1.x story with its status, member and title.
-With a Satelle 2 policy applied, each open 1.x story is raised into the inbox
-unconfirmed (`story.import`), carrying its 1.x id, status, a history summary
-and its 1.x events (verified, or marked unverified); a story already carried is
-not raised twice, and the output names the Satelle 2 story it became. With no
-policy applied yet it writes a draft per story under
-`.satelle/runtime/migrate/1x-stories/` and says the process must be ported and
-applied before the drafts are raised.
-
-By hand instead, in this order:
-
-```bash
-satelle factory doctor                  # lists what to archive or remove
-mv .satelle ../REPO-satelle-1x && git rm -r -q --cached .satelle   # archive outside the repository; history keeps it
-git rm .grok/hooks/satelle.json .cursor/hooks.json .agents/hooks.json   # the 1.x hook files it listed
-# edit the "satelle hook ... --harness" entries out of .claude/settings.json, then commit
-# write the Satelle 2 substrate on a branch (satelle help start), validate it and merge it to main
-satelle factory setup                   # the first ledger and every step after it (above)
-```
-
-With no Satelle 2 substrate to bring, run plain `satelle init` after the
-archive instead: a new factory. While `satelle` on PATH is still 1.x,
-`satelle factory doctor`'s `binary` check warns which commands would reach
-it (the harness hooks without a pin, check gates whose member command runs
-`satelle`) and what pins them: `satelle install --harness claude --binary
-PATH`, and Satelle 2 named by absolute path in those commands or first on
-`satelle serve`'s PATH.
-
-## Run satelle serve as a user unit (a driver that upgrades itself)
-
-A factory whose release train installs a new satelle after each landing
-(`settle = "upgrade"`, `[driver] reload = ["binary"]`; `satelle help
-release`, SETTLE ON THE UPGRADE and INSTALL CONTRACT) runs `satelle serve`
-as a systemd user unit that restarts serve, kills a build that stops
-sweeping, and runs the guard script that restores the previous build
-without running the new one. This is the host's Level 1 setup (Linux
-first; the owner sets it up before the self-upgrade substrate is applied),
-and `satelle service install` writes it: no unit is written by
-hand. Once the install contract has placed the guard beside the executable,
-run in the factory's control checkout:
-
-```sh
-satelle service install --bin ~/.local/bin/satelle [--watchdog 5m]
-```
-
-When `satelle-upgrade-guard` stands beside the executable the unit runs,
-install writes the unit with the guard and the watchdog, and says so:
-
-```ini
-# ~/.config/systemd/user/satelle-serve-<name>.service
-[Unit]
-Description=satelle serve for factory <name>
-
-[Service]
-Type=notify
-NotifyAccess=main
-WatchdogSec=5min
-WorkingDirectory=<the control checkout>
-EnvironmentFile=<~/.config/satelle/service/<name>.env>
-ExecStartPre=-/bin/sh <the executable's directory>/satelle-upgrade-guard start <the control checkout>/.satelle/runtime/driver-upgrade.json
-ExecStart=<the executable's directory>/satelle serve
-ExecStopPost=-/bin/sh <the executable's directory>/satelle-upgrade-guard stopped <the control checkout>/.satelle/runtime/driver-upgrade.json
-Restart=always
-RestartSec=5
-KillMode=process
-TimeoutStopSec=60
-
-[Install]
-WantedBy=default.target
-```
-
-- `Type=notify`: serve sends `READY=1` once it has opened the ledger and
-  taken its runtime files, before its first sweep, and again after each
-  re-execution; without `NOTIFY_SOCKET` it sends nothing. The unit's
-  executable must be a build that sends it (this one or later): systemd
-  fails a start that sends no `READY=1` within `TimeoutStartSec`.
-- `Restart=always` starts serve again after a new build exits (status 75
-  when it did not complete three sweeps that reach the hub within `[driver]
-  health`) or is killed.
-- `WatchdogSec` (default 5 minutes, `--watchdog DURATION` to change it)
-  kills a build that stops sweeping: serve sends `WATCHDOG=1` once per
-  completed sweep, so keep it above the longest sweep plus the sweep
-  interval. `NotifyAccess=main` lets serve's messages through (the
-  re-executed build keeps the same process ID). A serve joined to another
-  host's hub pings it from its follow loop.
-- `ExecStopPost` records the exit status the service reports in a pending
-  attempt; `ExecStartPre` restores `satelle.prev` over the executable when a
-  service start finds the attempt still pending (a re-execution is no
-  service start) and marks it rolled back, before any satelle code runs.
-  The guard is POSIX sh (`scripts/upgrade-guard.sh`), placed beside the
-  binary as `satelle-upgrade-guard` by the install contract; the unit runs
-  it with `/bin/sh`, so it needs no execute bit, and the leading `-` lets
-  serve start even if the guard is gone. It always exits 0.
-- The restored serve records `driver.rolled-back` (the failed digest and the
-  exit status) with a fault on the candidate, removes the attempt file and
-  does not try that build again until the executable's content changes.
-
-With no guard beside the executable, install writes the `Type=simple` unit
-above without these lines and says that rollback is best effort. Keep the
-factory running after you log out with `loginctl enable-linger` (`satelle
-service status` reports it). Without the guard and watchdog in the unit
-serve still re-executes, but it warns at reload that rollback is best
-effort and `satelle doctor` reports it; `satelle doctor` warns when
-`[driver] reload` includes "binary" and the factory's unit lacks them, and
-also reports an unsettled attempt, while which the install contract refuses
-to replace `satelle.prev`. A reboot inside a health window rolls back too
-(conservative): run the install again. Hosts without systemd are best
-effort.
-
-## Add a host to a factory
-
-Use `satelle init` only to create a new factory: it starts a new ledger
-owned by the person running it. To run an existing factory on another host
-(a remote machine such as nuc-agents, set up over ssh), clone its control
-repository and run `satelle factory setup`. In such a clone `satelle init`
-refuses and points here. A factory whose ledger is at a hub names it in
-`satelle.toml` (`hub = "URL"`); setup then joins that hub with this host's
-sign-in and creates no second ledger. With no sign-in it says so (`needs a
-person: ... satelle login URL`), creates nothing and exits 2.
-
-```bash
-git clone git@github.com:ORG/FACTORY.git && cd FACTORY   # the control repository
-satelle login URL                       # sign in to the factory's hub (a person, once per host)
-satelle factory setup                   # join the hub, grants, members cloned beside it, harness rules, doctor
-satelle login URL --device --as PRINCIPAL   # the driver principal's device grant; a person with role owner approves it
-satelle service install                 # run satelle serve as a user service (service-01; until then start it yourself)
-satelle factory doctor                  # every check passes before this host claims a story
-```
-
-For each member, setup records a checkout at `ROOT/NAME` whose origin
-matches (ROOT is `--root DIR`, by default the control checkout's parent;
-story worktrees go under `ROOT/NAME-wt`) and clones a missing one from its
-declared origin at its main (`--no-clone` only maps). Git never prompts
-(`GIT_TERMINAL_PROMPT=0`, ssh in batch mode), so a clone that needs
-credentials fails and is reported with its command; clone it yourself and
-run setup again. It never clones into a non-empty directory and never changes
-an entry that points elsewhere. What only a person can do (sign-in, the
-device grant, Git credentials, the service, `loginctl enable-linger USER`) is
-printed as the exact command after the doctor's summary.
-
-`satelle doctor`, `satelle status` and every `satelle serve` start check
-the host: the ledger (present or joined), the first apply, each member's
-checkout and the declared principals' grants. A failing check is named with
-its repair ("Host check failed: member lib: ...; repair: satelle factory
-setup."); `satelle doctor` names a missing ledger too. A session's start
-context carries no host check, no ledger totals and no list of workflows:
-only what bears on its work. `satelle serve` refuses (exit 2) to drive while
-the ledger is missing or a member's checkout is unmapped or gone, since it
-would dispatch into a broken host.
-
-`satelle factory doctor` is read-only: it checks the control checkout
-(origin, applied revision, HEAD, uncommitted substrate changes), the
-substrate at the applied revision (`satelle validate`'s checks and absolute
-host paths in member commands), each member's checkout, origin and worktree
-root, the agent CLIs the stations and rosters name, and the hub (reachable,
-signed in, the driver's device grant). Each warn or fail names the command
-that fixes it. `--json` prints the same report for a program, such as the
-hub's registered hosts. Nothing runs on a timer: run the doctor when the host
-or the factory changes.
-
-## Move a repository off Satelle 1.x
-
-SPEC 23 orders the whole cut-over; this is one repository's step (C5). A
-repository is driven by one Satelle version at a time. Satelle 2 never edits
-user-level settings, so host-level 1.x changes are printed as the 1.x
-commands that make them; below, `satelle-1` stands for the 1.x binary under
-whatever name it has (until the swap it is `satelle` on PATH, and Satelle 2
-is run by its absolute path).
-
-```bash
-# in 1.x: finish, park or cancel the repository's items in flight; release seats on their machines
-satelle-1 story release ID --session
-# with Satelle 2, read-only first
-satelle factory doctor --json                    # v1.* checks: what 1.x still holds here
-satelle migrate-1x member ../id4me-planning --from ../id4me-operations-factory \
-    --into . --dry-run                           # refusals, tags, commits and commands it would make
-satelle migrate-1x member ../id4me-planning --from ../id4me-operations-factory --into .
-git -C ../id4me-operations-factory push          # the owner pushes the 1.x control repository's commit
-satelle story new .satelle/stories/member-id4me.planning.md   # the process item that declares the member
-satelle factory doctor                           # v1.origin, v1.hooks and v1.substrate pass for it
-```
-
-`member` moves a target of a 1.x control repository into an existing
-Satelle 2 factory; `self` turns a 1.x project that governs only itself into
-its own factory in place (it runs `satelle init` and `satelle install
---harness`, writes the hook pin and prints `satelle-1 project remove PATH` and
-`satelle service install`); `control` retires a 1.x control repository whose
-targets have all moved. Each tags the commit before its change
-`satelle-1x/<repo>/<UTC stamp>`, pushes nothing, copies machine-local 1.x
-files to `~/.local/share/satelle/1x-archive/<stamp>/` with a SHA-256 manifest,
-and writes `record.json` there. It refuses while the repository has 1.x items
-in flight, a seat, unsynced 1.x events, a dirty checkout or an unmerged 1.x
-branch (unless `--leave-branches`).
-
-To go back while 1.x is not parked:
-
-```bash
-satelle migrate-1x list
-satelle migrate-1x restore ~/.local/share/satelle/1x-archive/STAMP/record.json --dry-run
-satelle migrate-1x restore ~/.local/share/satelle/1x-archive/STAMP/record.json
-# then the printed commands: satelle-1 project add PATH, and the process item removing the member
-```
-
-Restore reverts its commits with `git revert` and never rewrites history. It
-refuses while Satelle 2 has a story in flight on the repository, and once the
-host carries the parked marker that `satelle migrate-1x parked --record ITEM`
-writes at parking (SPEC 23.7, 23.11); the 1.x binary still on PATH does not
-make restore possible after that. Unparking runs `satelle migrate-1x parked
---clear` on each host.
-
-**1.x parked** (SPEC 23.11): no 1.x unit runs on any host, no 1.x project is
-registered, 1.x's server is stopped and its data is kept until the retention
-end. `satelle factory doctor` then reports only `v1.binary` until the binary
-swap (SPEC 23.12) makes `satelle` on PATH Satelle 2.
+To compare two commits, run it at each on the same host and compare the
+lowest value of each metric over several rounds. The cost gate above is the
+one that stops a release.
 
 ## Checking a revision with make check
 
@@ -990,15 +328,11 @@ the integration suite ran its tests in parallel, both measured back to back
 while other factory work kept the load average between 10 and 16. After
 merging main at 3e47889, with about 270 more tests and Postgres, the run `make check` makes took 217 s. The 15 minute
 timeout leaves room for a host that is busier still. The integration package is the longest: its tests run in
-parallel (`t.Parallel()`), each with its own temporary directories, ports
-and gate slots. The satelle commands a test runs carry its slot directory
-(`SATELLE_GATE_LOCK` in `cli.env`), and a driver, train or gate run it
-holds in process takes its check and review slots there too
-(`driver.Driver.SlotDir`, `gate.WithSlotDir`), never in the process's
-shared scope. A test that must change the process environment
+parallel (`t.Parallel()`), each with temporary directories and ports
+of its own. A test that must change the process environment
 (`t.Setenv`) or that measures a wall-clock budget runs before them, on its
 own. A new integration test should be parallel unless it needs
 one of those, should take its environment through the command it runs
-(`cli.env`), should write its files with `writeLocked` (a file written
+(`commandEnv`), should write its files with `writeLocked` (a file written
 while another test forks can fail to run with "text file busy"), and
 should poll for a condition rather than sleep for a fixed time.
