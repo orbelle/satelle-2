@@ -134,3 +134,11 @@ func holds(t *testing.T, err error, want string) {
 		t.Fatalf("%v does not hold %q", err, want)
 	}
 }
+
+func (w *trial) commit(p place, name string) string {
+	w.t.Helper()
+	write(w.t, filepath.Join(p.dir, name), "x\n")
+	git(w.t, p.dir, "add", "--all")
+	git(w.t, p.dir, "commit", "--quiet", "-m", name)
+	return git(w.t, p.dir, "rev-parse", "HEAD")
+}

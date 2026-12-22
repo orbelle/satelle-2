@@ -83,6 +83,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		return err
 	}
 	defer held.Close()
+	os.Remove(f.runtime(loadFile))
 	s, err := f.shift(ctx, program, version, tell)
 	if err != nil {
 		return err
@@ -113,6 +114,11 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		})
 	}
 	often(tidied, func() { f.tidy(tidying, tell) })
+	often(looking, func() {
+		if err := f.measure(tidying, time.Now()); err != nil && tidying.Err() == nil {
+			tell("the load of this machine is not known: " + err.Error())
+		}
+	})
 	often(looking, func() {
 		if f.role.many() {
 			if err := f.learn(tidying); err != nil && tidying.Err() == nil {
@@ -148,6 +154,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 	if err != nil {
 		return nil, err
 	}
+	f.tell = tell
 	commands := f.runner(f.command)
 	f.runners = map[engine.Kind]engine.Runner{engine.KindCommand: commands, engine.KindAsk: commands, engine.KindCheck: commands,
 		engine.KindAgent: f.runner(f.perform), engine.KindCold: f.runner(f.cold)}
@@ -222,7 +229,7 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 	if err != nil {
 		return err.Error(), false
 	}
-	why, full = f.crowded(ctx, a, busy, "this machine", c.Machine.Items)
+	why, full = f.crowded(ctx, a, busy, "this machine", f.number(c))
 	if _, ok := busy[a.Item]; ok || why != "" && !full {
 		return why, false
 	}
@@ -238,6 +245,9 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 }
 
 func (f *Factory) crowded(ctx context.Context, a engine.Action, busy map[string][]engine.Action, who string, items int) (why string, full bool) {
+	if why := f.filled(a, busy, who); why != "" {
+		return why, false
+	}
 	if a.Agent != "" {
 		source, _ := f.source()
 		agents, err := f.agentsAt(ctx, source)
@@ -252,4 +262,25 @@ func (f *Factory) crowded(ctx context.Context, a engine.Action, busy map[string]
 		return fmt.Sprintf("%s works on %d of %d items", who, len(busy), items), true
 	}
 	return "", false
+}
+
+func (f *Factory) filled(a engine.Action, busy map[string][]engine.Action, who string) (why string) {
+	f.Book.View(func(applied engine.Applied, _ engine.State) {
+		for _, g := range applied.Sets[applied.Current].Groups {
+			if g.AtOnce == 0 || !slices.Contains(g.Steps, a.Step) {
+				continue
+			}
+			others := 0
+			for id, open := range busy {
+				if id != a.Item && slices.ContainsFunc(open, func(o engine.Action) bool { return slices.Contains(g.Steps, o.Step) }) {
+					others++
+				}
+			}
+			if others >= g.AtOnce {
+				why = fmt.Sprintf("group %s has %d of %d items on %s", g.Name, others, g.AtOnce, who)
+				return
+			}
+		}
+	})
+	return why
 }

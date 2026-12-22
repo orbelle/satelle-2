@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -272,7 +273,12 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 		p.Unfit = true
 		return p
 	}
-	r := f.runners[a.Kind].Run(ctx, a)
+	var r engine.Report
+	if a.Gate != "" && p.commit(ctx, "HEAD") != a.Revision.ID {
+		r = engine.Report{Verdict: engine.Cannot, Barred: true, Reason: fmt.Sprintf("the work of %s goes on from %s here, and that is judged next", a.Item, a.Revision.ID)}
+	} else {
+		r = f.runners[a.Kind].Run(ctx, a)
+	}
 	now, err := f.Revision(ctx, a.Item)
 	for began := time.Now(); err == nil && now.ID != a.Revision.ID; {
 		if err = p.publish(ctx, now.ID); err == nil {
@@ -395,6 +401,7 @@ type offer struct {
 	Has   []string          `json:"has,omitempty"`
 	Lacks map[string]string `json:"lacks,omitempty"`
 	Waits map[string]string `json:"waits,omitempty"`
+	Load  *cloud.Load       `json:"load,omitempty"`
 
 	Places []string `json:"places,omitempty"`
 	Behind bool     `json:"behind,omitempty"`
@@ -407,6 +414,13 @@ type obstacle struct {
 
 func offered(h cloud.Host) (o offer, ok bool) {
 	return o, json.Unmarshal(h.Offer, &o) == nil && o.Items != 0
+}
+
+func (f *Factory) offerOf(h cloud.Host) (offer, bool) {
+	if h.This {
+		return f.able.offer(f.loaded()), true
+	}
+	return offered(h)
 }
 
 func waits(hosts []cloud.Host) (o offer, prime bool) {
@@ -447,12 +461,13 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 			whys = append(whys, h.Name()+": "+why)
 			continue
 		}
-		rank := 1 - 2*len(held[h.Worker()])
+		o, _ := f.offerOf(h)
+		rank := 2 * (o.Items - len(held[h.Worker()]))
 		if h.This {
 			rank++
 		}
 		if len(held[h.Worker()][a.Item]) != 0 || check && h.This {
-			rank = 3
+			rank = math.MaxInt
 		}
 		if who == "" || rank > most {
 			who, most = h.Worker(), rank
@@ -465,10 +480,10 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 }
 
 func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) (why string, full bool) {
-	o, ok := f.able.offer(), true
+	o, ok := f.offerOf(h)
 	var needs []string
 	if !h.This {
-		if o, ok = offered(h); !h.Serves {
+		if !h.Serves {
 			return cmp.Or(o.Full, "its serve does not run"), false
 		}
 		if !ok {
@@ -523,7 +538,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 }
 
 func (f *Factory) unsent(a engine.Action, target string) string {
-	if f.able.offer().Lacks[repositoryOf(target)] != "" {
+	if f.able.offer(nil).Lacks[repositoryOf(target)] != "" {
 		return ""
 	}
 	for _, c := range append([]engine.Carried{{Item: a.Item, Revision: a.Revision}}, a.Carries...) {

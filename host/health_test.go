@@ -109,8 +109,8 @@ func TestAC1WhatAHostLearnsOfAnAgentIsACheckAndNoneIsMadeAtItsLimit(t *testing.T
 		must(t, w.learn(t.Context()))
 		kept, err := w.checked()
 		must(t, err)
-		if n := w.agentNow("coder", coder, kept["coder"]); n.State != state || !slices.Contains(w.able.offer().Has, agentOf("coder")) {
-			t.Errorf("the agent is not %s, or the host does not offer it: %+v %+v", state, n, w.able.offer())
+		if n := w.agentNow("coder", coder, kept["coder"]); n.State != state || !slices.Contains(w.able.offer(nil).Has, agentOf("coder")) {
+			t.Errorf("the agent is not %s, or the host does not offer it: %+v %+v", state, n, w.able.offer(nil))
 		}
 		return kept["coder"].Checked
 	}

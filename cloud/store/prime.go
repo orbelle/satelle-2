@@ -179,7 +179,10 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 		s.Prime = f.valid() && s.ID == f.prime
 		n.Hosts = append(n.Hosts, s.Host)
 	}
-	n.Leases, err = f.lease(ctx, b, n.Prime && !n.Yield && b.Term == f.term)
+	leads := n.Prime && !n.Yield && b.Term == f.term
+	if n.Leases, err = f.lease(ctx, b, leads); err == nil && leads && b.Acts {
+		n.Acts, err = f.acts(ctx)
+	}
 	return n, err
 }
 

@@ -161,6 +161,12 @@ func head(s host.Status) []string {
 		newer = fmt.Sprintf("a newer commit %.12s waits: satelle apply", s.Newer)
 	}
 	lines := []string{fmt.Sprintf("%s: %s, at most %d items at once, applied %.12s", s.Name, serve, s.Items, s.Applied), s.Version, newer}
+	switch {
+	case s.Machine != nil:
+		lines = append(lines, "load: "+s.Machine.Takes(), s.Machine.Measured())
+	case s.Serving:
+		lines = append(lines, "load: not measured yet")
+	}
 	if s.Change != nil {
 		lines = append(lines, changes(s))
 	}
@@ -306,7 +312,11 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 		if len(does) != 0 {
 			work = "does " + strings.Join(does, ", ")
 		}
-		rows = append(rows, []string{h.Name(), role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), work, this})
+		load := ""
+		if l := h.Load(); l != nil && !h.This {
+			load = l.Takes()
+		}
+		rows = append(rows, []string{h.Name(), role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), work, this, load})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {

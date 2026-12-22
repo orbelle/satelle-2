@@ -1,0 +1,207 @@
+package pages
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+const (
+	stateWaits   = "waits"
+	stateRefused = "refused"
+	stateBack    = "back"
+	stateMade    = "made"
+
+	again = "2"
+)
+
+var actID = regexp.MustCompile(`^act_[0-9a-f]{32}$`)
+
+type form struct {
+	cloud.Act
+	Action string
+	Token  string
+	Ways   []string
+}
+
+type sent struct {
+	cloud.Act
+	Href   string
+	State  string
+	Why    string
+	Item   string
+	Beyond bool
+}
+
+func (s sent) Says() string {
+	switch s.What {
+	case cloud.ActMove:
+		return "move to " + s.To
+	case cloud.ActAnswer:
+		return "answer " + s.Answer
+	}
+	return s.What + " " + s.About
+}
+
+func (p page) of(about string) (found []cloud.Act) {
+	for _, a := range p.acts {
+		if a.About == about {
+			found = append(found, a)
+		}
+	}
+	return found
+}
+
+func (p page) form(a cloud.Act, ways ...string) form {
+	last := ""
+	if of := p.of(a.About); len(of) != 0 {
+		last = of[len(of)-1].ID
+	}
+	sum := sha256.Sum256([]byte(strings.Join([]string{p.who.Name, a.What, a.About, a.To, strconv.FormatUint(a.For, 10), last}, "\x00")))
+	a.ID = "act_" + hex.EncodeToString(sum[:16])
+	return form{Act: a, Action: p.address(a.ID), Token: p.Account.Form, Ways: ways}
+}
+
+func (p page) Known(id string) bool { return p.state.Items[id] != nil }
+
+func (p page) address(act string) string { return p.Base + "acts/" + url.PathEscape(act) }
+
+func (p page) Answers(l line) (forms []form) {
+	it := p.state.Items[l.Item]
+	if !p.named || it == nil {
+		return nil
+	}
+	for _, open := range engine.Asks(it, p.who) {
+		if open.Event() == l.Ask {
+			forms = append(forms, p.form(cloud.Act{What: cloud.ActAnswer, About: it.ID, For: l.Ask}))
+		}
+	}
+	return forms
+}
+
+func (p page) Moves(id string) (forms []form) {
+	if !p.named {
+		return nil
+	}
+	for _, w := range engine.Routes(p.applied, p.state, id, p.who) {
+		forms = append(forms, p.form(cloud.Act{What: cloud.ActMove, About: id, To: w.To, For: p.state.Items[id].EnteredBy}, w.At...))
+	}
+	return forms
+}
+
+func (p page) Starts(l line) []form {
+	if !p.named || !engine.MayStart(p.applied, l.due, p.who) {
+		return nil
+	}
+	return []form{p.form(cloud.Act{What: cloud.ActStart, About: l.Queue})}
+}
+
+func (p page) Sent(about string) (shown []sent) {
+	of := p.of(about)
+	for i, a := range of {
+		if s := p.sent(a); s.State == stateWaits || i == len(of)-1 {
+			shown = append(shown, s)
+		}
+	}
+	return shown
+}
+
+func (p page) Asked() sent { return p.sent(p.acts[0]) }
+
+func (p page) sent(a cloud.Act) sent {
+	s := sent{Act: a, Href: p.address(a.ID), State: stateWaits}
+	e, settled := p.settled[a.ID]
+	switch {
+	case settled && e.Operation == cloud.OpRefused:
+		s.State, s.Why = stateRefused, read(e).Reason
+	case settled && e.Operation == cloud.OpTakenBack, !settled && a.Back && !a.Handed:
+		s.State = stateBack
+	case settled:
+		s.State = stateMade
+	default:
+		s.Beyond = !slices.ContainsFunc(p.Hosts, func(h machine) bool { return h.Prime })
+	}
+	if settled && p.Known(e.Subject) {
+		s.Item = e.Subject
+	}
+	return s
+}
+
+func (p page) waits() bool {
+	return slices.ContainsFunc(p.acts, func(a cloud.Act) bool { return p.sent(a).State == stateWaits })
+}
+
+func later(acts []cloud.Act, head uint64) bool {
+	return slices.ContainsFunc(acts, func(a cloud.Act) bool { return a.Event > head })
+}
+
+type asked struct{ id string }
+
+func (a asked) about() []string { return []string{a.id} }
+
+func act(_ *kept, r *http.Request) (string, any, bool) {
+	id := r.PathValue("act")
+	return "An act", asked{id}, actID.MatchString(id)
+}
+
+func posted(r *http.Request) (cloud.Act, error) {
+	entered, err := strconv.ParseUint(r.PostFormValue("for"), 10, 63)
+	if err != nil {
+		entered = 0
+	}
+	a := cloud.Act{ID: r.PathValue("act"), What: r.PostFormValue("what"), About: r.PostFormValue("about"), To: r.PostFormValue("to"),
+		At: r.PostFormValue("at"), For: entered, Answer: r.PostFormValue("answer"), Reason: strings.TrimSpace(r.PostFormValue("reason"))}
+	whole := actID.MatchString(a.ID) && a.About != ""
+	for _, text := range []string{a.About, a.To, a.At, a.Reason} {
+		whole = whole && utf8.ValidString(text) && !strings.Contains(text, "\x00")
+	}
+	switch a.What {
+	case cloud.ActMove:
+		whole = whole && a.For != 0 && a.To != ""
+	case cloud.ActAnswer:
+		whole = whole && a.For != 0 && (a.Answer == cloud.Yes || a.Answer == cloud.No)
+	case cloud.ActStart:
+	default:
+		whole = false
+	}
+	if !whole {
+		return a, cloud.Refuse(http.StatusBadRequest, "This form does not say what is asked, or what it was made for. Open the page again.")
+	}
+	return a, nil
+}
+
+func (h *handler) change(do func(ctx context.Context, factory string, r *http.Request) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		f, err := h.find(r)
+		if err == nil {
+			err = do(r.Context(), f.ID, r)
+		}
+		if err != nil {
+			h.site.Fault(w, r, err)
+			return
+		}
+		http.Redirect(w, r, page{Base: Address(f.ID)}.address(r.PathValue("act")), http.StatusSeeOther)
+	}
+}
+
+func (h *handler) send(ctx context.Context, factory string, r *http.Request) error {
+	a, err := posted(r)
+	if err != nil {
+		return err
+	}
+	return h.source.Send(ctx, factory, a)
+}
+
+func (h *handler) takeBack(ctx context.Context, factory string, r *http.Request) error {
+	return h.source.TakeBack(ctx, factory, r.PathValue("act"))
+}

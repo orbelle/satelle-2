@@ -36,7 +36,16 @@ type Config struct {
 type Machine struct {
 	Items      int
 	Pressure   Pressure
+	Load       *Limits
 	ChangeWait engine.Duration `toml:"change_wait"`
+}
+
+type Limits struct {
+	CPU      float64
+	Memory   float64
+	Pressure Pressure
+	Down     engine.Duration
+	Up       engine.Duration
 }
 
 type Pressure struct {
@@ -92,6 +101,7 @@ type Factory struct {
 	ends     atomic.Bool
 	share    share
 	able     able
+	gauge    gauge
 	runners  map[engine.Kind]engine.Runner
 	waits    sync.Map
 	gaveBack sync.Map
@@ -100,6 +110,7 @@ type Factory struct {
 	got      sync.Map
 	paused   sync.Map
 	swept    time.Time
+	tell     func(string)
 }
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")
@@ -161,6 +172,7 @@ func Open(root string) (*Factory, error) {
 
 func (f *Factory) opened(store *Store) (_ *Factory, err error) {
 	f.store = store
+	f.tell = func(string) {}
 	host, _ := os.Hostname()
 	if f.Book, err = engine.Open(f.store, host, time.Now); err != nil {
 		f.store.Close()
@@ -256,6 +268,14 @@ func configIn(dir string) (Config, error) {
 		return c, fmt.Errorf("%s: name is missing", configFile)
 	case c.Machine.Items < 1:
 		return c, fmt.Errorf("%s: machine.items is missing: how many items this machine works on at once", configFile)
+	}
+	if l := c.Machine.Load; l != nil {
+		if c.Machine.Pressure != (Pressure{}) {
+			return c, fmt.Errorf("%s: machine.load and machine.pressure do not go together: write the limits as machine.load.pressure", configFile)
+		}
+		if fault := l.fault(); fault != "" {
+			return c, fmt.Errorf("%s: machine.load: %s", configFile, fault)
+		}
 	}
 	for name, r := range c.Repositories {
 		if r.Path == "" || r.Branch == "" {

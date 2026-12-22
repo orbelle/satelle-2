@@ -302,7 +302,7 @@ func (f *Factory) noteAgent(n health) error {
 		known && old.Program == n.Program && old.Model == n.Model && old.State == n.State && old.Until.Equal(n.Until) {
 		return nil
 	}
-	if err := f.Book.Note(OpChecked, n, satelle); err != nil {
+	if err := f.Book.Note(OpChecked, "", n, satelle); err != nil {
 		return err
 	}
 	f.told.of[at] = n

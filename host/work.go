@@ -393,10 +393,15 @@ func (f *Factory) tidy(ctx context.Context, tell func(string)) {
 			continue
 		}
 		f.making.Lock()
-		if _, err := p.repository.tree().git(ctx, "worktree", "remove", p.dir); err != nil {
+		err = p.repository.tree().drop(ctx, p.left(""))
+		if err == nil {
+			_, err = p.repository.tree().git(ctx, "worktree", "remove", p.dir)
+		}
+		if err != nil {
 			tell(fmt.Sprintf("the worktree of %s stays: %v", id, err))
 		} else {
 			os.Remove(p.dir + ".ready")
+			os.Remove(p.known())
 		}
 		f.making.Unlock()
 	}

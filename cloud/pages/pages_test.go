@@ -1,7 +1,9 @@
 package pages_test
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -38,6 +40,8 @@ type source struct {
 	read      int
 	after     uint64
 	stopAt    int
+	acts      []cloud.Act
+	settles   func()
 	stop      func()
 }
 
@@ -74,6 +78,38 @@ func (s *source) Events(ctx context.Context, factory string, after uint64, each 
 
 func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) { return s.hosts, nil }
 
+func (s *source) Acts(_ context.Context, _ string, about ...string) (found []cloud.Act, _ error) {
+	if settles := s.settles; settles != nil {
+		s.settles = nil
+		settles()
+	}
+	newest := map[string]string{}
+	for _, a := range s.acts {
+		newest[a.About] = a.ID
+	}
+	for _, a := range s.acts {
+		if slices.Contains(about, a.ID) || slices.Contains(about, a.About) && (a.Event == 0 || newest[a.About] == a.ID) {
+			found = append(found, a)
+		}
+	}
+	return found, nil
+}
+
+func (s *source) Send(_ context.Context, _ string, a cloud.Act) error {
+	if !slices.ContainsFunc(s.acts, func(o cloud.Act) bool { return o.ID == a.ID }) {
+		a.By, a.Made = "ann", time.Now()
+		s.acts = append(s.acts, a)
+	}
+	return nil
+}
+
+func (s *source) TakeBack(_ context.Context, _, act string) error {
+	for i := range s.acts {
+		s.acts[i].Back = s.acts[i].Back || s.acts[i].ID == act
+	}
+	return nil
+}
+
 type store struct {
 	source  *source
 	factory string
@@ -98,11 +134,16 @@ type world struct {
 }
 
 var site = pages.Site{
-	Layout: func(*http.Request) assets.Layout {
-		return assets.Layout{Home: "/", Styles: []string{"css/pages.css"}}
+	Layout: func(r *http.Request) assets.Layout {
+		who := cmp.Or(r.Header.Get("Person"), "ann")
+		return assets.Layout{Home: "/", Styles: []string{"css/pages.css"}, Account: &assets.Account{Name: who, SignOut: "/auth/logout", Form: "token"}}
 	},
 	Fault: func(w http.ResponseWriter, _ *http.Request, err error) {
 		status := http.StatusInternalServerError
+		var refused cloud.Fault
+		if errors.As(err, &refused) {
+			status = refused.Status
+		}
 		if errors.Is(err, pages.ErrNotFound) {
 			status = http.StatusNotFound
 		}
@@ -121,6 +162,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
+	set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
 	w := &world{t, s, book, pages.New(s, site, pages.Kept)}
 	_, err = book.Apply(set, patron)
 	w.must(err)
@@ -263,9 +305,9 @@ func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 		"Ballad sto_4 shelf waits in queue monday",
 		"What needs a person: 3")
 	w.shows("/f/fac_1/needs",
-		"Ode to rain inking gate patron asks patron", "satelle answer sto_1 patron yes REASON", "satelle answer sto_1 patron no REASON by patron",
-		"Lost limerick limbo set aside from inking: the ink ran dry", "satelle move sto_3 inking REASON", "satelle move sto_3 binned REASON by patron",
-		"monday queue monday holds 1", "satelle start monday by person")
+		"Ode to rain inking gate patron asks patron", "Reason Yes No",
+		"Lost limerick limbo set aside from inking: the ink ran dry", "Reason Move to inking", "Reason Move to binned",
+		"monday queue monday holds 1", "Start monday")
 	w.shows("/f/", "Scriptorium needs you: 3")
 
 	w.must(w.book.Do(w.offer(), patron, ""))
@@ -339,7 +381,7 @@ func TestAStoryShowsItsGatesAndItsLedgerAC3(t *testing.T) {
 	w.shows("/f/fac_1/stories/sto_4",
 		"Ballad", "critic grumbler (bards) passed", "patron ann passed I like it", "worthy weigh (bards) passed",
 		"moved to shelf")
-	w.shows("/f/fac_1/stories/sto_1", "patron patron under way", "Needs a person", "satelle answer sto_1 patron yes REASON")
+	w.shows("/f/fac_1/stories/sto_1", "patron patron under way", "Needs a person", "Reason Yes No", "Move to binned")
 	w.shows("/f/fac_1/stories/sto_3", "the ink ran dry", "limbo")
 	body := w.page("/f/fac_1/stories/sto_4")
 	if !strings.Contains(body, `<li>idea</li><li>inking</li><li aria-current="step">shelf</li><li>printed</li>`) {
@@ -554,7 +596,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "list.go", "story.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "list.go", "story.go", "acts.go", "../web/factory.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -630,9 +672,9 @@ func TestAC3TheHomePageListsTheMachines(t *testing.T) {
 		{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Principal: "ann", Serves: true, Seen: beaten.Add(time.Hour), Version: "v2.3.9"},
 		{ID: 9, Machine: "shed", Signed: cloud.ByDevice, Principal: "ann", HandedBack: true, Seen: beaten}}
 	w.says("Machines",
-		"nuc (host 4) orchestrates and works ann (person) v2.4.0 2026-12-22 01:02 UTC nothing",
-		"attic (host 7) works ann (device) v2.3.9 2026-12-22 02:02 UTC Sonnet of dust "+run.Step,
-		"shed (host 9) stands by, handed the role back ann (device) not known 2026-12-22 01:02 UTC nothing")
+		"nuc (host 4) orchestrates and works ann (person) v2.4.0 2026-12-22 01:02 UTC not reported nothing",
+		"attic (host 7) works ann (device) v2.3.9 2026-12-22 02:02 UTC not reported Sonnet of dust "+run.Step,
+		"shed (host 9) stands by, handed the role back ann (device) not known 2026-12-22 01:02 UTC not reported nothing")
 	if part := w.part("Machines"); strings.Count(part, `<a href="/f/fac_1/stories/sto_2">Sonnet of dust</a>`) != 1 {
 		t.Errorf("AC3: the work of the machine is not linked once:\n%s", part)
 	}
@@ -675,9 +717,23 @@ func TestAC6AMachineThatIsGoneShowsNoCurrentResult(t *testing.T) {
 	w.must(w.book.Do(w.next("sto_1"), machine, "host 7"))
 	broken := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "no ink", Until: time.Now().Add(time.Hour), Checked: beaten}
 	w.source.hosts = []cloud.Host{{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Seen: beaten, Gone: true, Agents: []cloud.Agent{broken}}}
-	w.says("Machines", "attic (host 7) gone (device) not known 2026-12-22 01:02 UTC nothing")
+	w.says("Machines", "attic (host 7) gone (device) not known 2026-12-22 01:02 UTC not reported nothing")
 	w.says("Agents", "attic (host 7): not checked lately, checked 2026-12-22 01:02 UTC")
 	w.hides("/f/fac_1/", "no ink", "failing", "until")
+}
+
+func TestTheOverviewShowsTheLoadOfEachHostAndWhy(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	offer := json.RawMessage(`{"items":3,"load":{"measures":[{"name":"cpu use","value":93.5},{"name":"io pressure","fault":"no such file"}],"number":3,"most":4,"why":"cpu use is 93.5% and the most is 80%"}}`)
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Serves: true, Offer: offer}, {ID: 7, Machine: "attic", Serves: true, Offer: json.RawMessage(`{"items":3}`)}, {ID: 9, Machine: "shed", Offer: offer}}
+	body := w.get("/f/fac_1/").Body.String()
+	if want := `<td data-label="Load">takes 3 of 4 items at once: cpu use is 93.5% and the most is 80% <small>cpu use 93.5%, io pressure cannot be read</small></td>`; strings.Count(body, want) != 1 {
+		t.Errorf("the page does not show %s once:\n%s", want, body)
+	}
+	if n := strings.Count(body, `<td data-label="Load">not reported</td>`); n != 2 {
+		t.Errorf("%d hosts have not reported, and not 2:\n%s", n, body)
+	}
 }
 
 func TestTheOverviewShowsTheLimitOfWaitingStoriesAC6(t *testing.T) {

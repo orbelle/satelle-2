@@ -56,6 +56,8 @@ type Actor struct {
 	Name  string
 	Kind  string
 	Roles []string `json:",omitempty"`
+	Place string   `json:"-"`
+	Act   string   `json:"-"`
 }
 
 func (a Actor) is(name string) bool { return a.Name == name || slices.Contains(a.Roles, name) }
@@ -242,10 +244,11 @@ type folder struct {
 	applied Applied
 	state   State
 	head    ledger.Event
+	acts    map[string]bool
 }
 
 func newFolder() *folder {
-	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}}}
+	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}}, acts: map[string]bool{}}
 }
 
 func (f *folder) follow(e ledger.Event) error {
@@ -262,6 +265,9 @@ func (f *folder) follow(e ledger.Event) error {
 		if err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
+	}
+	if e.Session != "" {
+		f.acts[e.Session] = true
 	}
 	f.head = e
 	return nil

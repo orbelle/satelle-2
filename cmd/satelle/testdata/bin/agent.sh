@@ -53,6 +53,7 @@ if test -n "$writes"; then
 	done < "$STAGE/orders.$$"
 	rm "$STAGE/orders.$$"
 	point "agent-after"
+	while test -e "$STAGE/pause-after"; do sleep 0.1; done
 	case $(order behave) in
 	ask) refuse; say cannot "the step needs it" ;;
 	carry-on) refuse ;;

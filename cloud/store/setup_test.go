@@ -94,7 +94,7 @@ func TestAC1AC6TheServerMakesTheSameOfAnEmptyDatabaseAndOfThoseOfV234AndV235(t *
 		}
 		said, err := started(t, d.Setup(cloudtest.Ann))
 		must(t, err)
-		if want := "was at version " + c.before + " and is at version 5, after "; !strings.Contains(said, want) || strings.Count(said, "\n") != 1 {
+		if want := "was at version " + c.before + " and is at version 6, after "; !strings.Contains(said, want) || strings.Count(said, "\n") != 1 {
 			t.Errorf("AC7: on %q the server says %q", c.version, said)
 		}
 		conn := connect(t, d.Owner)
@@ -178,7 +178,7 @@ func TestAC2TheServerMakesTheLoginOfTheHubWhenItMay(t *testing.T) {
 	must(t, err)
 	got := column(t, conn, rights, d.HubRole)
 	slices.Sort(got)
-	if want := []string{"cloud USAGE", "credentials.account SELECT", "credentials.factory SELECT", "credentials.hash SELECT",
+	if want := []string{"acts SELECT", "acts.event UPDATE", "acts.handed UPDATE", "cloud USAGE", "credentials.account SELECT", "credentials.factory SELECT", "credentials.hash SELECT",
 		"credentials.id SELECT", "credentials.machine SELECT", "credentials.signed SELECT", "events INSERT", "events SELECT", "factories INSERT", "factories SELECT",
 		"hosts INSERT", "hosts SELECT", "hosts UPDATE", "leases DELETE", "leases INSERT", "leases SELECT", "leases UPDATE", "primes INSERT", "primes SELECT", "primes UPDATE", "version SELECT"}; !slices.Equal(got, want) {
 		t.Errorf("AC2: the hub may %q", got)
@@ -263,28 +263,28 @@ func TestAC3AHubThatStartsFirstNeedsNoRestart(t *testing.T) {
 func TestAC4AServiceWorksOnANewerSchemaWhenTheLowestVersionSaysSo(t *testing.T) {
 	t.Parallel()
 	d := cloudtest.Migrated(t)
-	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 6, lowest = 5")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 7, lowest = 6")
 	cloudtest.Exec(t, d.Server, "CREATE TABLE cloud.later (id integer)", "GRANT SELECT ON cloud.later TO "+d.HubRole)
-	if said, err := started(t, d.Setup(cloudtest.Ann)); err != nil || !strings.Contains(said, "was at version 6 and is at version 6") {
+	if said, err := started(t, d.Setup(cloudtest.Ann)); err != nil || !strings.Contains(said, "was at version 7 and is at version 7") {
 		t.Errorf("AC4: the release before, on a schema that it may use: %v %s", err, said)
 	}
 	must(t, ready(t, d.Hub))
 	if got := column(t, connect(t, d.Owner), rights, d.HubRole); !slices.Contains(got, "later SELECT") {
 		t.Errorf("AC4: an older server took from the newer hub a right: %q", got)
 	}
-	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET lowest = 6")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET lowest = 7")
 	refused := func(name, want string) {
 		t.Helper()
 		if err := ready(t, d.Hub); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("AC4: the hub, %s: %v", name, err)
 		}
 	}
-	refused("on a schema that it may not use", "needs a program of version 6 or later")
+	refused("on a schema that it may not use", "needs a program of version 7 or later")
 	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET lowest = NULL")
-	refused("on a later schema that names no lowest version", "needs a program of version 6 or later")
+	refused("on a later schema that names no lowest version", "needs a program of version 7 or later")
 	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 1, lowest = 1")
-	refused("on a schema that is behind", "this program needs 5")
-	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 5", "ALTER TABLE cloud.version DROP COLUMN lowest")
+	refused("on a schema that is behind", "this program needs 6")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 6", "ALTER TABLE cloud.version DROP COLUMN lowest")
 	must(t, ready(t, d.Hub))
 }
 

@@ -1,0 +1,162 @@
+package engine
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+func (w *world) copied() *Book {
+	w.t.Helper()
+	book, err := Open(&memory{events: slices.Clone(w.store.events)}, "copy", w.now)
+	w.must(err)
+	return book
+}
+
+func (w *world) agrees(what string) (moves, answers, starts int) {
+	w.t.Helper()
+	applied, state := w.fold()
+	due, err := w.book.Due()
+	w.must(err)
+	for _, by := range []Actor{owner, bystander, orchestrator} {
+		for _, id := range state.Order {
+			it := state.Items[id]
+			ways := Routes(applied, state, id, by)
+			for to := range applied.Sets[it.Version].Workflows[it.Workflow].Steps {
+				i := slices.IndexFunc(ways, func(way Way) bool { return way.To == to })
+				if err := w.copied().Move(id, to, "", "", by); (err == nil) != (i >= 0 && len(ways[i].At) == 0) {
+					w.t.Errorf("AC1: %s: %s takes %s to %s: %v, and is offered %+v", what, by.Name, id, to, err, ways)
+				}
+				if i < 0 {
+					continue
+				}
+				moves++
+				for _, at := range ways[i].At {
+					w.must(w.copied().Move(id, to, at, "", by))
+				}
+			}
+			for _, open := range it.Open {
+				offered := slices.ContainsFunc(Asks(it, by), func(a Attempt) bool { return a.Event() == open.Event() })
+				if err := w.copied().Finish(open.Answer(Passed, ""), by); (err == nil) != offered {
+					w.t.Errorf("AC1: %s: %s answers %s of %s: %v, and is asked %t", what, by.Name, open.Gate, id, err, offered)
+				}
+				if offered {
+					answers++
+				}
+			}
+		}
+		for _, a := range due {
+			if a.Item != "" {
+				continue
+			}
+			a.Item = "tsk_new"
+			err := w.copied().Start(a, by)
+			if a.Kind == KindTask {
+				if MayStart(applied, a, by) {
+					w.t.Errorf("AC1: %s: a queue that starts by itself now is offered", what)
+				}
+			} else if (err == nil) != MayStart(applied, a, by) {
+				w.t.Errorf("AC1: %s: %s starts %s: %v", what, by.Name, a.Queue, err)
+			} else if err == nil {
+				starts++
+			}
+		}
+	}
+	return moves, answers, starts
+}
+
+func TestAC1WhatIsOfferedIsWhatTheBookTakes(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, loaded(t, edited(t, "factory.toml", `start = "auto"`, `start = "person"`)))
+	w.create("sto_1", Created{Tags: []string{"risk:high"}})
+	w.create("sto_2", Created{})
+	w.create("sto_3", Created{})
+	if moves, _, _ := w.agrees("at the first step"); moves == 0 {
+		t.Error("AC1: nothing is offered at the first step")
+	}
+	w.settle()
+	w.must(w.book.Move("sto_3", "blocked", "", "stop", owner))
+	if _, answers, starts := w.agrees("asked and queued"); answers == 0 || starts == 0 {
+		t.Errorf("AC1: %d answers and %d starts are offered", answers, starts)
+	}
+	w.must(w.book.Move("sto_2", "cancelled", "", "no more", owner))
+	if applied, state := w.fold(); len(Routes(applied, state, "sto_2", owner)) != 0 {
+		t.Error("AC1: a route is offered while a move is judged")
+	}
+	w.agrees("a move is judged")
+	set := loaded(t, edited(t, "delivery.toml", `[steps.approved]`, `[steps.waiting]`, "delivery.toml", `pass = "approved"`, `pass = "waiting"`,
+		"factory.toml", `start = "auto"`, "start = \"auto\"\nby = [\"orchestrator\", \"bo\"]", "factory.toml", "min = 1", "min = 3"))
+	_, err := w.book.Apply(set, owner)
+	w.must(err)
+	w.agrees("another workflow is applied")
+	early, _ := waits(t, 1, KindEarly, "factory.toml", `start = "auto"`, "start = \"auto\"\nby = [\"orchestrator\", \"bo\"]")
+	if _, _, starts := early.agrees("an early queue"); starts != 2 {
+		t.Errorf("AC1: an early queue is offered to %d of the two that may start it", starts)
+	}
+	gone, _ := waits(t, 2, KindEarly, "factory.toml", "max = 5", "max = 4")
+	gone.must(gone.book.Move("sto_1", "blocked", "", "stop", owner))
+	_, err = gone.book.Apply(loaded(t, edited(t, "delivery.toml", `[steps.approved]`, `[steps.waiting]`, "delivery.toml", `pass = "approved"`, `pass = "waiting"`)), owner)
+	gone.must(err)
+	applied, state := gone.fold()
+	ways := Routes(applied, state, "sto_1", owner)
+	i := slices.IndexFunc(ways, func(way Way) bool { return way.To == "approved" })
+	if i < 0 || !slices.Contains(ways[i].At, "waiting") || !slices.Contains(ways[i].At, "code") {
+		t.Errorf("AC1: a story whose step is gone is offered %+v", ways)
+	}
+	gone.agrees("the step of a story is gone")
+}
+
+func TestAC3ThePeopleAreThoseOfTheAppliedSet(t *testing.T) {
+	t.Parallel()
+	set := loaded(t, edited(t))
+	before := set.Version()
+	set.People = map[string][]string{}
+	if set.Version() != before {
+		t.Error("AC3: a factory that names nobody has another version")
+	}
+	set.People = map[string][]string{"ann": {"owner"}, "bo": {}}
+	w := newWorld(t, set)
+	applied, _ := w.fold()
+	for name, roles := range map[string][]string{"ann": {"owner", Orchestrator}, "bo": {Orchestrator}} {
+		if by, named := applied.Person(name); !named || by.Name != name || by.Kind != ledger.KindPerson || !slices.Equal(by.Roles, roles) {
+			t.Errorf("AC3: %s is %+v %t", name, by, named)
+		}
+	}
+	if _, named := applied.Person("eve"); named {
+		t.Error("AC3: somebody whom the factory does not name is one of its people")
+	}
+}
+
+func TestAC4AnActIsRecordedOnceAndNotAfterItsStep(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, loaded(t, edited(t)))
+	w.create("sto_1", Created{})
+	by := func(n int) Actor {
+		return Actor{Name: "ann", Kind: ledger.KindPerson, Roles: owner.Roles, Place: "web", Act: fmt.Sprint("act_", n)}
+	}
+	first := w.item("sto_1").EnteredBy
+	w.refused(w.book.MoveSince("sto_1", 0, "blocked", "", "", by(1)), "sto_1 is now at backlog")
+	w.must(w.book.MoveSince("sto_1", first, "blocked", "", "stop", by(1)))
+	e := w.store.events[len(w.store.events)-1]
+	if e.Actor != "ann" || e.ActorKind != ledger.KindPerson || e.Host != "web" || e.Session != "act_1" {
+		t.Errorf("AC2: the event is %+v", e)
+	}
+	w.refused(w.book.MoveSince("sto_1", first, "blocked", "", "stop", by(2)), "this was asked at an earlier step, and sto_1 is now at blocked")
+	n := len(w.store.events)
+	for _, book := range []*Book{w.book, w.another("host-2").Book} {
+		if err := book.MoveSince("sto_1", w.item("sto_1").EnteredBy, "backlog", "", "", by(1)); !errors.Is(err, ErrDone) {
+			t.Errorf("AC4: the same act again: %v", err)
+		}
+		if err := book.Note("web.refused", "sto_1", "x", by(1)); !errors.Is(err, ErrDone) {
+			t.Errorf("AC4: a refusal of an act that is in the ledger: %v", err)
+		}
+	}
+	w.must(w.book.Note("web.refused", "sto_1", "x", by(3)))
+	if err := w.book.Note("web.refused", "sto_1", "x", by(3)); !errors.Is(err, ErrDone) || len(w.store.events) != n+1 {
+		t.Errorf("AC4: a refusal is recorded twice: %v", err)
+	}
+	w.must(w.book.Move("sto_1", "backlog", "", "go on", owner))
+}

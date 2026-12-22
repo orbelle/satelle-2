@@ -335,3 +335,59 @@ func record(t *testing.T, events []ledger.Event, id string, c engine.Created) []
 	return ledger.Append(events, ledger.Event{At: last.At, Host: last.Host, Actor: satelle.Name, ActorKind: satelle.Kind, Subject: id,
 		Station: applied.Sets[c.Version].Workflows[c.Workflow].Start, Operation: engine.OpCreated, Evidence: string(text)})
 }
+
+func TestAC3CommitsThatAResetLeavesAreKeptUntilTheItemEnds(t *testing.T) {
+	t.Parallel()
+	w := newTrial(t)
+	w.edit("workflows/delivery.toml", "gates = [\"cancel-review\"]", "")
+	git(t, w.Root, "commit", "--quiet", "-am", "Cancel without a review")
+	w.apply()
+	var said []string
+	w.tell = func(s string) { said = append(said, s) }
+	p := w.story("sto_1", "child")
+	base := w.revision("sto_1")
+	record := func(commit string) {
+		t.Helper()
+		must(t, w.Book.Revise("sto_1", engine.Revision{ID: commit, Base: base.ID}, ann))
+		if got := w.revision("sto_1").ID; got != commit {
+			t.Fatalf("the worktree is at %s and not at %s", got, commit)
+		}
+	}
+	loose := func(on, name string) string {
+		return git(t, w.child, "commit-tree", on+"^{tree}", "-p", on, "-m", name)
+	}
+	left := func(want ...string) {
+		t.Helper()
+		got := strings.Fields(git(t, w.child, "for-each-ref", "--format=%(objectname) %(refname)", "refs/satelle/left/"))
+		var refs []string
+		for _, commit := range want {
+			refs = append(refs, commit, "refs/satelle/left/sto_1/"+commit)
+			if !slices.ContainsFunc(said, func(s string) bool { return strings.Contains(s, "refs/satelle/left/sto_1/"+commit) }) {
+				t.Errorf("%s is not named: %q", commit, said)
+			}
+		}
+		if slices.Sort(got); !slices.Equal(got, slices.Sorted(slices.Values(refs))) || len(said) != len(want) {
+			t.Fatalf("these are kept: %q, and not %q; said: %q", got, refs, said)
+		}
+	}
+	record(base.ID)
+	w.commit(p, "one")
+	two := w.commit(p, "two")
+	other := loose(base.ID, "other")
+	record(other)
+	left(two)
+	third := loose(base.ID, "third")
+	record(third)
+	left(two, other)
+	record(loose(third, "ahead"))
+	left(two, other)
+	git(t, w.child, "branch", "held", w.commit(p, "held"))
+	record(loose(third, "fourth"))
+	left(two, other)
+
+	must(t, w.Book.Move("sto_1", "cancelled", "", "drop it", ann))
+	w.tidy(t.Context(), func(s string) { t.Error(s) })
+	if got := git(t, w.child, "for-each-ref", "refs/satelle/left/"); got != "" || exists(p.dir) || exists(p.known()) {
+		t.Errorf("this stays of an item that ended: %q", got)
+	}
+}

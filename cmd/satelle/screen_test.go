@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -104,7 +105,7 @@ func TestScreenFits80By24AndCountsWhatDoesNotFitAC3(t *testing.T) {
 				t.Errorf("%s: %d rows of %d stand under %q", name, n, len(part.rows), at[0])
 			}
 		}
-		if name == "many" && (shown != 12 || !regexp.MustCompile(`(?m)^  sto_00000000  run .*…  validate  .*  for 100h0m\d+s$`).MatchString(text)) {
+		if name == "many" && (shown != 11 || !regexp.MustCompile(`(?m)^  sto_00000000  run .*…  validate  .*  for 100h0m\d+s$`).MatchString(text)) {
 			t.Errorf("%d rows are shown, or a cell that must stay whole is cut:\n%s", shown, text)
 		}
 	}
@@ -169,6 +170,30 @@ func TestStatusAndTheScreenSayWhichHostDoesWhatAC7(t *testing.T) {
 			t.Errorf("status does not say %q:\n%s", want, said)
 		}
 	}
+}
+
+func TestStatusAndTheScreenShowTheLoadAndWhy(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Serves: true, Offer: json.RawMessage(`{"load":{"number":1,"most":4,"why":"free memory is 5%"}}`)})
+	said := func(name string, want ...string) {
+		t.Helper()
+		var out bytes.Buffer
+		call{out: &out}.print(s)
+		for where, text := range map[string]string{"status": out.String(), "the screen": strings.Join(frame(s, nil, 200, 24), "\n")} {
+			for _, w := range want {
+				if !strings.Contains(text, w) {
+					t.Errorf("%s: %s does not say %q:\n%s", name, where, w, text)
+				}
+			}
+		}
+		if want := "takes 1 of 4 items at once: free memory is 5%"; !strings.Contains(out.String(), want) {
+			t.Errorf("status does not say %q of the other host:\n%s", want, out.String())
+		}
+	}
+	said("before the first measurement", "load: not measured yet")
+	s.Machine = &cloud.Load{Number: 3, Most: 4, Why: "cpu use is 93% and the most is 80%", Measures: []cloud.Measure{{Name: "cpu use", Value: 93}, {Name: "io pressure", Fault: "gone"}}}
+	said("measured", "load: takes 3 of 4 items at once: cpu use is 93% and the most is 80%", "cpu use 93%, io pressure cannot be read")
 }
 
 func TestAC4AHostThatStandsByWaitsOnlyForItsOwnWorkToChangeItsProgram(t *testing.T) {

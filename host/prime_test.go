@@ -601,3 +601,25 @@ func TestAC6ThePrimeRecordsAMachineThatIsGoneOnce(t *testing.T) {
 	a.tells(1, cloud.Working)
 	a.tells(2, cloud.Working, cloud.Unchecked)
 }
+
+func TestTheLoadReachesTheHubOutsideTheLedger(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	w.apply()
+	m := s.member(w, false)
+	_, err := m.Join(t.Context(), m.server)
+	must(t, err)
+	m.serve()
+	m.until("the hub has the load", func() bool {
+		hosts, err := m.askHosts(t.Context(), m.server, "trial")
+		must(t, err)
+		l := hosts[0].Load()
+		return l != nil && l.Number == 2 && l.Most == 2 && l.Why == "machine.load is not set" && len(l.Measures) == 5 && l.Measures[0].Name == cpuUse
+	})
+	for _, e := range m.events0() {
+		if strings.Contains(e.Evidence, cpuUse) || strings.Contains(e.Evidence, "machine.load") {
+			t.Errorf("the ledger holds the load: %+v", e)
+		}
+	}
+}
