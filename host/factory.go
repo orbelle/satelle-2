@@ -38,6 +38,8 @@ type Machine struct {
 	Pressure   Pressure
 	Load       *Limits
 	ChangeWait engine.Duration `toml:"change_wait"`
+
+	FollowPrime bool `toml:"follow_prime"`
 }
 
 type Limits struct {
@@ -101,6 +103,7 @@ type Factory struct {
 	ends     atomic.Bool
 	share    share
 	able     able
+	program  program
 	gauge    gauge
 	runners  map[engine.Kind]engine.Runner
 	waits    sync.Map
@@ -110,6 +113,7 @@ type Factory struct {
 	got      sync.Map
 	paused   sync.Map
 	swept    time.Time
+	lent     *lent
 	tell     func(string)
 }
 

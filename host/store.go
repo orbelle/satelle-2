@@ -148,3 +148,17 @@ func insert(tx *sql.Tx, last uint64, events []ledger.Event) error {
 	}
 	return nil
 }
+
+func (s *Store) first() (hash string, err error) {
+	var text string
+	err = s.db.QueryRow("SELECT event FROM events ORDER BY sequence LIMIT 1").Scan(&text)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var e ledger.Event
+	err = json.Unmarshal([]byte(text), &e)
+	return e.Hash, err
+}

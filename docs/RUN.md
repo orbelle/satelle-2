@@ -17,6 +17,67 @@ satelle status
 `satelle help` lists every command, and [The files of a factory](SUBSTRATE.md)
 names every key those files can hold. No hub, sign-in or network is needed.
 
+### Start from a factory that works
+
+```sh
+satelle init --from git@git.example.com:team/factory.git --revision v1
+satelle init --from ../factory
+```
+
+SOURCE is a folder or a git address. REVISION is a commit, branch or tag of it;
+without one it is what the source has checked out.
+
+- The committed `.satelle` folder is taken: workflows, agents, skills, scripts
+  and the table `machine`. What is not committed there is not taken.
+- The name, repositories, people, secrets and server of the source are not
+  taken. `init` lists what the workflows still need of them, and
+  `satelle check` lists it again until it is filled in. Further repositories
+  are added in `satelle.toml`.
+- An address that holds a password, a token, a query or a fragment is refused:
+  git asks its credential helper.
+- `init` runs nothing of the source. Its scripts run on this machine once they
+  are applied, so read `.satelle/scripts` and `.satelle/skills` before
+  `satelle apply`.
+- The first line of `satelle.toml` names the source and its commit, to compare
+  the two later.
+- A `.satelle` folder that is already there is never overwritten.
+
+## The service
+
+`satelle serve` works for one factory while its terminal is open. The service
+works for every factory given to it, and goes on after a restart of the
+machine. It is a service of your user: systemd on Linux, launchd on macOS.
+
+```sh
+satelle service install     # makes and starts it, and gives it the factory you are in
+satelle service add DIR     # gives it one more factory
+satelle service drop DIR    # takes a factory from it
+satelle service remove      # takes the service away, and leaves the factories
+```
+
+- Run `install` again at any time. It mends what is not right and changes
+  nothing else.
+- `satelle join` gives the factory to the service. A factory that joined with
+  an earlier release is given once, with `satelle service add`.
+- The service works for a factory in one checkout. A second one is refused,
+  and the first is named.
+- To start at boot, systemd must let your services linger, and a Mac must sign
+  you in by itself, for which FileVault must be off. Only an administrator sets
+  that: `install` prints the command and does not run it.
+- Programs are found with the PATH of your login shell. It is read again each
+  minute, and as soon as one of its folders is gone.
+- While a `satelle serve` started by hand works for a factory, the service
+  waits until it ends.
+- When the program file is replaced, by `satelle update` or any other way, the
+  service goes on as the new program as `serve` does, see
+  [Take a new release](#take-a-new-release). What runs goes on in every
+  factory. Its factories change over together: when the new program cannot
+  take over, each waits until what runs has ended, or `machine.change_wait` is
+  over, in all of them.
+- `satelle status` and `satelle doctor` name what is wrong with the service,
+  and the command that mends it. Its log is in `journalctl --user -u satelle`,
+  or in `~/Library/Logs/satelle.log`.
+
 ## Install a release
 
 A host joins a factory without a source checkout or a Go toolchain. On Linux
@@ -85,6 +146,16 @@ satelle update
 
 - With several machines, each changes its program by itself, whether it is prime
   or stands by, and keeps the work that it was given.
+- With `machine.follow_prime = true` in `satelle.toml`, only the prime needs the
+  command. Each other machine installs exactly the release that the prime runs,
+  with the same checks, and goes on as it in the same way. It never goes to an
+  older one, nor to a build that is no release.
+- Set that key only when every machine runs a release that knows it. A program
+  from before cannot read the applied commit then, and gets no work.
+- `satelle status` and the factory's page show what each machine runs, mark the
+  one that differs from the prime, and say why it does not follow. Each release
+  of the prime is tried once: `satelle update` on the machine, a new start of
+  its `serve`, or the next release of the prime goes on from there.
 - A new program that does not run is not taken: `serve` says so and stays as it
   is. To go back, move `<name>.prev` over the program.
 - A `serve` of a release from before this command does not see the change: stop

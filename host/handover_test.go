@@ -389,7 +389,7 @@ func TestAC4AnExecThatFailsEndsWhatRuns(t *testing.T) {
 	m.handsOver()
 	nothing := filepath.Join(t.TempDir(), "nothing")
 	write(t, nothing, "this is no program")
-	holds(t, m.GoOn(Replaced{nothing}, []string{nothing}, nil), nothing+" cannot be started")
+	holds(t, GoOn(Replaced{nothing}, []string{nothing}, nil, []*Factory{m.Factory}), nothing+" cannot be started")
 	m.nothingIsLeft(pid)
 	if n := m.trial.counts("sto_exec"); n[engine.OpLapsed] != 1 || n[engine.OpStarted] != 1 {
 		t.Errorf("the record is %v", n)

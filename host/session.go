@@ -104,7 +104,7 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 		return nil, fmt.Errorf("%s is not installed on this machine", agent.Program)
 	}
 	h := handOf(ctx)
-	if !h.goes(starting) {
+	if !h.goes(beingStarted) {
 		return nil, errHanded
 	}
 	dir := f.sessionDir(s.id)

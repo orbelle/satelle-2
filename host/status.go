@@ -32,6 +32,8 @@ type Status struct {
 	Machine *cloud.Load    `json:",omitempty"`
 	Intake  *engine.Intake `json:",omitempty"`
 	Joined  *Joined        `json:",omitempty"`
+	Service *Service       `json:",omitempty"`
+	Unread  string         `json:",omitempty"`
 }
 
 type Line struct {
@@ -53,11 +55,7 @@ type Load struct {
 }
 
 func (f *Factory) Status(ctx context.Context) (Status, error) {
-	c, err := f.Config(ctx)
-	if err != nil {
-		return Status{}, err
-	}
-	due, err := f.Book.Due()
+	source, err := f.source()
 	if err != nil {
 		return Status{}, err
 	}
@@ -65,9 +63,30 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	agents, err := f.agentsNow(ctx)
+	unread := ""
+	if joined != nil {
+		unread = f.unreadable(ctx, source)
+	}
+	c, unknown := f.configAt(ctx, source)
+	if unknown != nil {
+		if unread == "" {
+			return Status{}, unknown
+		}
+		c = Config{Name: joined.Name}
+	}
+	due, err := f.Book.Due()
 	if err != nil {
 		return Status{}, err
+	}
+	if unknown != nil {
+		due = nil
+	}
+	agents, err := f.agentsNow(ctx)
+	if err != nil {
+		if unread == "" {
+			return Status{}, err
+		}
+		agents = []cloud.Agent{}
 	}
 	serving := f.Serving()
 	if joined != nil && !serving {
@@ -75,7 +94,6 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			joined.Hosts = hosts
 		}
 	}
-	source, _ := f.source()
 	var said offer
 	prime := true
 	if joined != nil {
@@ -85,7 +103,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
-		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: f.loaded(), Joined: joined}
+		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: f.loaded(), Joined: joined, Unread: unread}
 	if now, err := f.served(); serving && err == nil {
 		s.Change = now.Change
 	}

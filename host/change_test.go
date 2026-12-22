@@ -478,7 +478,7 @@ func TestAC1ACheckThatRunsHereStaysHereWhenWhatIsKnownHasRunOut(t *testing.T) {
 		t.Fatalf("the check runs in %s", at)
 	}
 	r := a.handsOver()
-	r.Found[secretOf("ONE")] = kept{Until: time.Now().Add(-time.Hour)}
+	r.Found[secretOf("ONE")] = keptFinding{Until: time.Now().Add(-time.Hour)}
 	a.rewrite(r)
 	must(t, os.Remove(filepath.Join(filepath.Dir(a.Root), "one")))
 	gives := a.overhears(`"turn":1`)
@@ -638,7 +638,7 @@ func TestAC2AHostIsGivenWorkBeforeItHasLookedAtItselfAgain(t *testing.T) {
 	a.raise("sto_look1")
 	a.atWork("sto_look1")
 	r := b.handsOver()
-	r.Found[secretOf("ONE")] = kept{Until: time.Now().Add(-time.Hour)}
+	r.Found[secretOf("ONE")] = keptFinding{Until: time.Now().Add(-time.Hour)}
 	b.rewrite(r)
 	write(t, filepath.Join(fl.stage, "hang"), "")
 	b.serveNext(takes)
@@ -651,4 +651,15 @@ func TestAC2AHostIsGivenWorkBeforeItHasLookedAtItselfAgain(t *testing.T) {
 	must(t, os.Remove(filepath.Join(fl.stage, "hang")))
 	goOn()
 	a.once("sto_look1")
+}
+func TestAC4AProgramThatIsStillHeldOpenIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	path := installed(t, "satelle 2.9.2")
+	open, err := os.OpenFile(path, os.O_WRONLY, 0)
+	must(t, err)
+	defer open.Close()
+	time.AfterFunc(5*between, func() { open.Close() })
+	if said, err := versionOf(t.Context(), path); said != "satelle 2.9.2" || err != nil {
+		t.Errorf("it says %q, %v", said, err)
+	}
 }

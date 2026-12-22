@@ -7,10 +7,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/web/assets"
@@ -165,4 +168,82 @@ func TestTheListIsReadableAC5(t *testing.T) {
 		t.Errorf("AC5: the keyboard does not reach %v", missing)
 	}
 	t.Logf("AC5: %s", strings.Join(shots, " "))
+}
+
+func TestAC5TheFormsWorkAt390PixelsAndWithTheKeyboard(t *testing.T) {
+	w := filled(t)
+	long := strings.Repeat("unbroken", 40)
+	story := cloud.Story{Title: "Ode " + long, Text: "# " + long + "\n\n```\n" + long + "\n```\n\n<b>" + long + "</b>", Category: long, Repository: long, Tags: []string{long}}
+	w.must(w.book.Reword("sto_5", engine.Created{Title: story.Title, Text: story.Text, Category: story.Category, Tags: story.Tags, Repository: story.Repository}, patron))
+	refused := cloud.Act{ID: "act_" + strings.Repeat("a", 32), By: "ann", What: cloud.ActNew, Story: &story, Made: time.Now()}
+	w.source.acts = append(w.source.acts, refused)
+	w.refuse(refused, "the backlog is full")
+	c, _ := w.chromium(fresh)
+	base := ""
+	c.Run("location.origin", &base)
+	narrow := func(at string) {
+		t.Helper()
+		for _, scheme := range []string{"light", "dark"} {
+			c.Look(390, 844, scheme, "reduce")
+			c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
+			wide := 0
+			if c.Run("document.documentElement.scrollWidth", &wide); wide > 390 {
+				t.Errorf("AC5: %s is %d pixels wide, %s", at, wide, scheme)
+			}
+			if dir := os.Getenv("SATELLE_TEST_SHOTS"); dir != "" {
+				c.Shoot(filepath.Join(dir, "write-"+strings.ReplaceAll(strings.Trim(at, "/"), "/", "-")+"-"+scheme+".png"))
+			}
+		}
+	}
+	const reaches = `(() => { const e = document.activeElement, s = getComputedStyle(e);
+		return {Name: e.name || e.textContent, Form: !!e.closest('.write') || e.tagName === 'SUMMARY', Seen: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2}; })()`
+	for _, path := range []string{fresh, "/f/fac_1/stories/sto_5", "/f/fac_1/acts/" + refused.ID} {
+		c.Open(base + path)
+		c.Wait("location.pathname === '" + path + "' && document.querySelector('.write')")
+		if strings.Contains(path, "sto_5") {
+			c.Run("document.querySelector('summary').focus()", nil)
+			c.Press("Enter")
+			c.Wait("document.querySelector('details').open")
+		} else {
+			c.Run("document.querySelector('#main').focus()", nil)
+		}
+		narrow(path)
+		var got []string
+		for range 40 {
+			c.Press("Tab")
+			var at struct {
+				Name       string
+				Form, Seen bool
+			}
+			if c.Run(reaches, &at); !at.Form {
+				if len(got) != 0 {
+					break
+				}
+				continue
+			}
+			if got = append(got, at.Name); !at.Seen {
+				t.Errorf("AC5: %s: %s has the keyboard and does not show it", path, at.Name)
+			}
+		}
+		got = slices.Compact(got)
+		if !slices.Equal(got, []string{"title", "category", "repository", "tag", "text", "Preview", "do"}) {
+			t.Errorf("AC5: %s: the keyboard reaches %q", path, got)
+		}
+	}
+
+	c.Open(base + fresh)
+	c.Wait("location.pathname === '" + fresh + "' && document.querySelector('.write')")
+	c.Run("(() => { const f = document.querySelector('.write'); f.text.value = "+fmt.Sprintf("%q", story.Text)+"; f.querySelector('[name=title]').value = 'By hand'; f.querySelector('[name=title]').focus(); })()", nil)
+	c.Press("Enter")
+	c.Wait("location.hash === '#preview' && document.querySelector('#preview h1')")
+	narrow("preview")
+	if len(w.source.acts) != 1 {
+		t.Fatal("AC5: Enter in a field sends the story")
+	}
+	c.Run("document.querySelector('.write [name=do]').focus()", nil)
+	c.Press("Enter")
+	c.Wait("location.pathname.startsWith('/f/fac_1/acts/') && document.body.textContent.includes('new story By hand')")
+	if len(w.source.acts) != 2 || w.source.acts[1].Story.Title != "By hand" || w.source.acts[1].Story.Text != story.Text {
+		t.Errorf("AC5: what was sent is %+v", w.source.acts)
+	}
 }

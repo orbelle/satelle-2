@@ -21,7 +21,9 @@ type SignIn struct {
 	Key       string `json:"key,omitempty"`
 }
 
-func signInsFolder() (string, error) {
+func signInsFolder() (string, error) { return Folder("sign-ins") }
+
+func Folder(name string) (string, error) {
 	base, err := os.UserHomeDir()
 	base = filepath.Join(base, ".config")
 	if set := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(set) {
@@ -30,7 +32,7 @@ func signInsFolder() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	folder := filepath.Join(base, "satelle", "sign-ins")
+	folder := filepath.Join(base, "satelle", name)
 	for at := folder; at != filepath.Dir(at); at = filepath.Dir(at) {
 		if _, err := os.Stat(filepath.Join(at, ".satelle", "satelle.toml")); err == nil {
 			return "", fmt.Errorf("%s is in the factory %s, and a sign-in is never kept in one: set XDG_CONFIG_HOME to another folder", folder, at)

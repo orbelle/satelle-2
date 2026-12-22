@@ -30,14 +30,42 @@ func (c call) change(f *host.Factory, act string) (host.Caller, error) {
 }
 
 func (c call) init(here string) error {
-	if len(c.args) != 0 {
+	from, args, err := option(c.args, "--from")
+	if err != nil {
+		return err
+	}
+	revision, args, err := option(args, "--revision")
+	if err != nil {
+		return err
+	}
+	if len(args) != 0 || revision != "" && from == "" {
 		return errUsage
+	}
+	if from != "" {
+		return c.initFrom(here, from, revision)
 	}
 	wrote, err := host.Init(c.ctx, here)
 	for _, name := range wrote {
 		c.say("wrote %s", name)
 	}
 	return err
+}
+
+func (c call) initFrom(here, from, revision string) error {
+	s, err := host.InitFrom(c.ctx, here, from, revision)
+	if err != nil {
+		return err
+	}
+	c.say("wrote .satelle from %s at %s", s.Source, s.Commit)
+	c.say("nothing of it was run. Its scripts will run on this machine once they are applied:")
+	c.say("read .satelle/scripts and .satelle/skills first, also for names and addresses of the source")
+	if len(s.Missing) != 0 {
+		c.say("this is still to be filled in or looked at, and satelle check names it too:")
+	}
+	for _, line := range s.Missing {
+		c.say("  %s", line)
+	}
+	return nil
 }
 
 func (c call) check(dir string) error {
@@ -251,6 +279,7 @@ func (c call) join(f *host.Factory) error {
 	if len(j.Hosts) > 1 {
 		c.say("the factory has %d hosts: the prime hands the work out, and serve does some of it on each", len(j.Hosts))
 	}
+	c.give(f.Root)
 	return nil
 }
 
@@ -270,19 +299,22 @@ func (c call) serve(f *host.Factory) error {
 		return err
 	}
 	f.Version = Version
-	err := f.Serve(c.ctx, version(), func(s string) {
-		fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), s)
-	})
+	return c.goesOn(f.Serve(c.ctx, version(), logged), f)
+}
+
+func (c call) goesOn(err error, handed ...*host.Factory) error {
 	var next host.Replaced
 	if !errors.As(err, &next) {
 		return err
 	}
 	signal.Reset(ends...)
 	if c.ctx.Err() != nil {
-		return f.GiveUp()
+		return host.GiveUp(handed)
 	}
-	return f.GoOn(next, os.Args, c.environment)
+	return host.GoOn(next, os.Args, c.environment, handed)
 }
+
+func logged(s string) { fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), s) }
 
 func (c call) doctor(root string) error {
 	findings := host.Doctor(c.ctx, root, Version, Build == released)

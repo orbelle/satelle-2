@@ -30,6 +30,7 @@ type kept struct {
 	acts    map[string]ledger.Event
 	trails  map[string][]*box
 	status  status
+	known   offers
 	now     map[string][]line
 	sent    map[[32]byte]string
 	idle    *time.Timer
@@ -99,6 +100,7 @@ func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) err
 	}
 	k.at, k.told = at, k.head
 	k.status = k.summary(due)
+	k.known = k.offers()
 	k.now = map[string][]line{}
 	for _, l := range slices.Concat(k.status.Runs, k.status.Person, k.status.Waits) {
 		if l.Item != "" {

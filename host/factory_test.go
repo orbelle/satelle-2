@@ -98,6 +98,37 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 	holds(t, err, `script "pr", which is not executable`)
 }
 
+func TestAC2CheckNamesARoleNobodyHasAndASecretNoRepositoryMayUse(t *testing.T) {
+	t.Parallel()
+	w := newTrial(t)
+	w.edit("satelle.toml", "[repositories.child]", "[people]\nann = [\"owner\", \"editor\"]\n[secrets.TOKEN]\ncommand = \"vet\"\n[repositories.child]\nsecrets = [\"TOKEN\"]")
+	w.edit("workflows/release.toml", `command = "find-cause"`, `person = "ann"`)
+	w.edit("workflows/factory.toml", "at_once = 1", "at_once = 1\nby = [\"nobody\", \"editor\"]")
+	w.edit("workflows/delivery.toml", `command = "pr"`, "command = \"pr\"\nsecrets = [\"TOKEN\"]")
+	w.edit("workflows/factory.toml", `command = "vet"`, "command = \"vet\"\nsecrets = [\"TOKEN\"]")
+	if notes, err := Check(w.Root); err != nil || len(notes) != 0 {
+		t.Fatalf("all is filled in, and check says %v %v", notes, err)
+	}
+	w.edit("satelle.toml", `secrets = ["TOKEN"]`, "")
+	w.edit("satelle.toml", `"owner", "editor"`, "")
+	w.edit("satelle.toml", "ann =", "bo =")
+	w.edit("workflows/substrate.toml", `by = ["owner", "orchestrator"]`, `by = ["owner", "lawyer"]`)
+	notes, err := Check(w.Root)
+	must(t, err)
+	want := []string{
+		"delivery.toml: workflow delivery, step pr uses secret TOKEN, and no repository in satelle.toml may use it",
+		"release.toml: workflow release, step find-cause is for ann, and people in satelle.toml names nobody who is that",
+		"substrate.toml: workflow substrate, route 3 is for owner or lawyer, and people in satelle.toml names nobody who is that",
+		"factory.toml: gate editor is for editor, and people in satelle.toml names nobody who is that",
+		"factory.toml: gate owner is for owner, and people in satelle.toml names nobody who is that",
+		"factory.toml: gate vet uses secret TOKEN, and no repository in satelle.toml may use it",
+		"factory.toml: queue release is for nobody or editor, and people in satelle.toml names nobody who is that",
+	}
+	if !slices.Equal(notes, want) {
+		t.Errorf("check says\n%s", strings.Join(notes, "\n"))
+	}
+}
+
 func TestApplyRefusesToTakeAwayWhatAnItemUnderWayStillUses(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
@@ -345,4 +376,15 @@ func TestASecondItemWaitsForAFullGroup(t *testing.T) {
 	if got, _ := w.crowded(t.Context(), other, map[string][]engine.Action{"sto_1": {a}}, "it", 2); got != "group heavy has 1 of 1 items on it" {
 		t.Errorf("another host that is full: %q", got)
 	}
+}
+
+func TestAC1ApplyRecordsTheNamesOfTheRepositories(t *testing.T) {
+	t.Parallel()
+	w := newTrial(t)
+	w.apply()
+	w.Book.View(func(applied engine.Applied, _ engine.State) {
+		if got := applied.Sets[applied.Current].Repositories; !slices.Equal(got, []string{"child", "factory"}) {
+			t.Errorf("AC1: the ledger names the repositories %v", got)
+		}
+	})
 }

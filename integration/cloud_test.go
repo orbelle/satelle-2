@@ -75,7 +75,8 @@ func install(t *testing.T) *installed {
 func (i *installed) command(name string, named ...string) func(args ...string) *exec.Cmd {
 	return func(args ...string) *exec.Cmd {
 		cmd := fixtureCommand(i.t, filepath.Join(i.bin, name), args...)
-		cmd.Env = append(append(cmd.Env, i.env...), named...)
+		stand := filepath.Join(repoRoot(i.t), "cmd", "satelle", "testdata", "bin")
+		cmd.Env = append(append(append(cmd.Env, "PATH="+stand+":"+os.Getenv("PATH")), i.env...), named...)
 		cmd.Dir = i.home
 		return cmd
 	}

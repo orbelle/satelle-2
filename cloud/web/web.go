@@ -34,6 +34,7 @@ const (
 	every    = 1
 	letters  = "BCDFGHJKLMNPQRSTVWXZ"
 	small    = 16 << 10
+	written  = 1 << 20
 )
 
 type Config struct {
@@ -160,7 +161,15 @@ func (w *web) signedIn(do func(http.ResponseWriter, *http.Request, session) erro
 			return err
 		}
 		if r.Method == http.MethodPost {
-			r.Body = http.MaxBytesReader(out, r.Body, small)
+			most := int64(small)
+			if strings.HasPrefix(r.URL.Path, pages.Root) {
+				most = written
+			}
+			r.Body = http.MaxBytesReader(out, r.Body, most)
+			var large *http.MaxBytesError
+			if errors.As(r.ParseForm(), &large) {
+				return cloud.Refuse(http.StatusRequestEntityTooLarge, "What was typed is larger than %d KiB, and more is not taken. Go back, and make it shorter.", most>>10)
+			}
 			if !same(r.PostFormValue("form"), s.form()) {
 				return cloud.Refuse(http.StatusForbidden, "This form did not come from a page of this server. Open the page again.")
 			}

@@ -26,11 +26,11 @@ const (
 	Form       = 1
 	handedFile = "handed.json"
 
-	toStart   = "to start"
-	starting  = "being started"
-	atProcess = "at its process"
-	after     = "ending"
-	pushing   = "pushing"
+	toStart      = "to start"
+	beingStarted = "being started"
+	atProcess    = "at its process"
+	after        = "ending"
+	pushing      = "pushing"
 )
 
 var (
@@ -253,7 +253,7 @@ func (l *loans) close() {
 	*l = nil
 }
 
-func lent(fd int) *os.File {
+func inherited(fd int) *os.File {
 	if fd < 0 {
 		return nil
 	}
@@ -261,9 +261,18 @@ func lent(fd int) *os.File {
 	return os.NewFile(uintptr(fd), "handed over")
 }
 
+func keepFromChildren() {
+	files, _ := os.ReadDir("/dev/fd")
+	for _, file := range files {
+		if fd, err := strconv.Atoi(file.Name()); err == nil && fd > 2 {
+			syscall.CloseOnExec(fd)
+		}
+	}
+}
+
 func poured(fds []int) (text []byte, err error) {
 	for _, fd := range fds {
-		file := lent(fd)
+		file := inherited(fd)
 		part, fault := io.ReadAll(file)
 		file.Close()
 		text, err = append(text, part...), errors.Join(err, fault)
@@ -348,7 +357,7 @@ func (p *process) child(f *Factory) (*child, error) {
 	var faults []error
 	for i := range min(len(p.Pipes), len(p.Rests), 2) {
 		rest, err := poured(p.Rests[i])
-		outs[i], rests[i] = lent(p.Pipes[i]), rest
+		outs[i], rests[i] = inherited(p.Pipes[i]), rest
 		faults = append(faults, err)
 	}
 	faults = append(faults, c.hears(f, outs...))
@@ -378,7 +387,7 @@ func (e entry) work() engine.Action {
 	return engine.Action{Item: e.Item, Visit: e.Visit, Step: e.Step, Gate: e.Gate, Part: e.Part, Attempt: e.Attempt, Kind: e.Kind}
 }
 
-type kept struct {
+type keptFinding struct {
 	Until time.Time
 	Fault string `json:",omitempty"`
 }
@@ -388,13 +397,14 @@ type handover struct {
 	Serve     int
 	Began     string
 	Work      []entry
-	Results   []cloud.Lease   `json:",omitempty"`
-	Expected  []cloud.Lease   `json:",omitempty"`
-	Items     int             `json:",omitempty"`
-	Full      string          `json:",omitempty"`
-	Behind    bool            `json:",omitempty"`
-	Found     map[string]kept `json:",omitempty"`
-	Concealed []int           `json:",omitempty"`
+	Results   []cloud.Lease          `json:",omitempty"`
+	Expected  []cloud.Lease          `json:",omitempty"`
+	Items     int                    `json:",omitempty"`
+	Full      string                 `json:",omitempty"`
+	Unread    string                 `json:",omitempty"`
+	Behind    bool                   `json:",omitempty"`
+	Found     map[string]keptFinding `json:",omitempty"`
+	Concealed []int                  `json:",omitempty"`
 }
 
 func beganAt(pid int) string {
@@ -432,9 +442,9 @@ func (f *Factory) fill(r *handover, l *loans) error {
 		}
 	}
 	f.able.mu.Lock()
-	r.Items, r.Full, r.Behind, r.Found = f.able.items, f.able.full, f.able.behind, map[string]kept{}
+	r.Items, r.Full, r.Unread, r.Behind, r.Found = f.able.items, f.able.full, f.able.unread, f.able.behind, map[string]keptFinding{}
 	for need, found := range f.able.found {
-		r.Found[need] = kept{found.until, found.fault}
+		r.Found[need] = keptFinding{found.until, found.fault}
 	}
 	f.able.mu.Unlock()
 	concealed.Lock()
@@ -577,7 +587,7 @@ func (f *Factory) takeKnown(r *handover, tell func(string)) {
 	}
 	f.able.mu.Lock()
 	defer f.able.mu.Unlock()
-	f.able.items, f.able.full, f.able.behind = r.Items, r.Full, r.Behind
+	f.able.items, f.able.full, f.able.unread, f.able.behind = r.Items, r.Full, r.Unread, r.Behind
 	for need, found := range r.Found {
 		f.able.found[need] = finding{found.Until, found.Fault}
 	}
@@ -731,10 +741,21 @@ func (f *Factory) GiveUp() error {
 	return f.giveUp()
 }
 
-func (f *Factory) GoOn(next Replaced, args, environment []string) error {
-	f.share.mu.Lock()
-	lending := slices.Clone(f.share.lent)
-	f.share.mu.Unlock()
+func GiveUp(handed []*Factory) error {
+	var faults []error
+	for _, f := range handed {
+		faults = append(faults, f.GiveUp())
+	}
+	return errors.Join(faults...)
+}
+
+func GoOn(next Replaced, args, environment []string, handed []*Factory) error {
+	var lending loans
+	for _, f := range handed {
+		f.share.mu.Lock()
+		lending = append(lending, f.share.lent...)
+		f.share.mu.Unlock()
+	}
 	syscall.ForkLock.Lock()
 	for _, fd := range lending {
 		unix.FcntlInt(uintptr(fd), unix.F_SETFD, 0)
@@ -744,5 +765,5 @@ func (f *Factory) GoOn(next Replaced, args, environment []string) error {
 		unix.FcntlInt(uintptr(fd), unix.F_SETFD, unix.FD_CLOEXEC)
 	}
 	syscall.ForkLock.Unlock()
-	return errors.Join(fmt.Errorf("%s cannot be started: %w", next.Program, err), f.GiveUp())
+	return errors.Join(fmt.Errorf("%s cannot be started: %w", next.Program, err), GiveUp(handed))
 }

@@ -40,7 +40,9 @@ func TestMain(m *testing.M) {
 	os.Setenv("STAGE", home)
 	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
 	os.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	stop := serveShelves()
 	code := pgtest.Main(m)
+	stop()
 	os.RemoveAll(home)
 	os.Exit(code)
 }

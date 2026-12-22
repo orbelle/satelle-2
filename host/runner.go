@@ -217,7 +217,7 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 		s.env = append(s.env, name+"="+value)
 	}
 	h := handOf(ctx)
-	if !h.goes(starting) {
+	if !h.goes(beingStarted) {
 		return nil, nil, false, errHanded
 	}
 	kind := ofScript
