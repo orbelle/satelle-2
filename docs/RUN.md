@@ -90,14 +90,18 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
 2. `scripts/release/publish.sh COMMIT` makes the GitHub release `vX.Y.Z` at the
    commit with `gh`. It is a draft until every file is there, so neither the
    release nor its tag is seen before. Run again, it finishes what is missing.
-3. `scripts/release/live.sh COMMIT` waits for the run of the workflow and prints
-   the version each service answers with. It needs `gh` and `curl`.
+3. `scripts/release/live.sh COMMIT [SERVICE...]` waits for the run of the
+   workflow and compares the commit in each service's `/healthz` with the one
+   released. It fails when a service runs another commit or does not answer, so
+   also when the workflow skipped it. A SERVICE, such as `satelle-2-site`, is
+   one that is known not to exist yet: while it does not answer it is reported
+   as not deployed yet and is not a failure. It needs `gh` and `curl`.
 
 The tag starts `.github/workflows/deploy.yml`, the one workflow. For the hub,
 then the server, then the site it runs `scripts/release/deploy.sh` in the GitHub
 environment named after the app (`satelle-2-hub`, `satelle-2-server`,
 `satelle-2-site`), which holds that app's `FLY_API_TOKEN`. An app without a
-token or a machine is skipped. A run that failed can be run again.
+token or a machine is skipped, and `live.sh` then fails. A run that failed can be run again.
 
 `make dist-release` builds the program's files locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform).

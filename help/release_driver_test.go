@@ -46,7 +46,7 @@ func TestAC5HelpReleaseSaysGitHubRunsNoTestsAndAPushToMainSwapsTheImagesInBefore
 		"The satelle repository builds and publishes its release on the factory's machine with its scripts/release/ commands, in this order",
 		"build.sh builds the program for Linux and macOS, an image archive for each of satelle-hub, satelle-server and satelle-site, and release.json",
 		"publish.sh makes the GitHub release vVERSION at the commit, which is seen, with its tag, only when every file is there",
-		"live.sh waits for the rollout and prints the version each service answers with",
+		"live.sh waits for the rollout and fails unless every service answers with the released commit, but for one given to it by name as not deployed yet",
 		"deploy.yml, which builds nothing: it swaps each app's image by digest and changes no setting",
 		"satelle-2-infra owns apps, settings, secrets and tokens",
 	} {
