@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -464,6 +465,259 @@ func TestAC3AC6AnAnswerThatNobodyWaitsForIsDroppedWhileItsGateIsOpen(t *testing.
 	}
 	write(t, filepath.Join(fl.stage, "answer"), "")
 	a.until("the story ends", func() bool { return a.ended("sto_1") })
+}
+
+type ahead struct {
+	*trial
+	place
+	old, now engine.Revision
+}
+
+func newAhead(t *testing.T) *ahead {
+	t.Helper()
+	w := newSmall(t)
+	write(t, filepath.Join(w.Root, folder, "workflows", "small.toml"), strings.NewReplacer("\"hold\"\n", "\"small\"\ngates = [\"seen\"]\n").Replace(twoSteps))
+	write(t, filepath.Join(w.Root, folder, "workflows", "rules.toml"), strings.Replace(seen, "\"look\"", "\"small\"", 1))
+	git(t, w.Root, "commit", "--quiet", "-am", "A gate")
+	w.apply()
+	w.role.know([]cloud.Host{{ID: 1, This: true}, {ID: 2}})
+	h := &ahead{trial: w, place: w.story("sto_1", "child")}
+	h.old = w.revision("sto_1")
+	must(t, w.Book.Revise("sto_1", h.old, ann))
+	w.revision("sto_1")
+	w.commit(h.place, "recorded")
+	h.now = w.revision("sto_1")
+	must(t, w.Book.Revise("sto_1", h.now, ann))
+	return h
+}
+
+func (h *ahead) begin(who string) engine.Action {
+	h.t.Helper()
+	due, err := h.Book.Due()
+	must(h.t, err)
+	i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == "sto_1" })
+	if i < 0 {
+		h.t.Fatal("nothing is due")
+	}
+	must(h.t, h.Book.Do(due[i], satelle, who))
+	return due[i]
+}
+
+func (h *ahead) stopped(who string) {
+	h.t.Helper()
+	h.begin(who)
+	must(h.t, h.Book.Lapse("sto_1", who, "stopped", satelle))
+}
+
+func (h *ahead) finished(who string) {
+	h.t.Helper()
+	r := h.begin(who).Answer(engine.Passed, "")
+	r.After = &h.now
+	must(h.t, h.Book.Finish(r, satelle))
+}
+
+func (h *ahead) again() {
+	h.t.Helper()
+	must(h.t, h.Close())
+	hosts := h.role.known()
+	f, err := Open(h.Root)
+	must(h.t, err)
+	f.role.know(hosts)
+	h.Factory = f
+}
+
+func (h *ahead) head() string { return git(h.t, h.dir, "rev-parse", "HEAD") }
+
+func TestAC2AWorktreeIsResetOnlyWhenItIsNotAheadOrAnotherHostWorkedSince(t *testing.T) {
+	t.Parallel()
+	for what, c := range map[string]struct {
+		do    func(h *ahead) string
+		stays bool
+	}{
+		"ahead of a revision that it was not seen at": {func(h *ahead) string {
+			h.stopped("host 1")
+			return h.commit(h.place, "last")
+		}, true},
+		"ahead, and another host finished since": {func(h *ahead) string {
+			h.revision("sto_1")
+			h.stopped("host 1")
+			last := h.commit(h.place, "last")
+			h.finished("host 2")
+			return last
+		}, false},
+		"ahead, and another host finished since, and a gate was started here": {func(h *ahead) string {
+			h.revision("sto_1")
+			h.stopped("host 1")
+			last := h.commit(h.place, "last")
+			h.finished("host 2")
+			if a := h.begin("host 1"); a.Gate != "seen" {
+				h.t.Fatalf("%+v was started", a)
+			}
+			return last
+		}, false},
+		"ahead by what was done after another host finished": {func(h *ahead) string {
+			h.revision("sto_1")
+			h.finished("host 2")
+			h.revision("sto_1")
+			return h.commit(h.place, "last")
+		}, true},
+		"on another line": {func(h *ahead) string {
+			git(h.t, h.dir, "reset", "--quiet", "--hard", h.old.ID)
+			return h.commit(h.place, "last")
+		}, false},
+	} {
+		for _, reopened := range []bool{false, true} {
+			for _, given := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, reopened %v, given %v", what, reopened, given), func(t *testing.T) {
+					t.Parallel()
+					h := newAhead(t)
+					last := c.do(h)
+					if reopened {
+						h.again()
+					}
+					want := h.now.ID
+					if c.stays {
+						want = last
+					}
+					if given {
+						must(t, h.bring(t.Context(), h.place, engine.Action{Item: "sto_1", Revision: h.now}))
+					} else if got := h.revision("sto_1").ID; got != want {
+						t.Errorf("the revision is %s and not %s", got, want)
+					}
+					if got := h.head(); got != want {
+						t.Errorf("the worktree is at %s and not at %s", got, want)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestAC2AGateIsNotRunOnAHeadThatIsAheadOfItsRevision(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []engine.Kind{engine.KindCommand, engine.KindAsk, engine.KindCheck, engine.KindCold} {
+		t.Run(string(kind), func(t *testing.T) {
+			t.Parallel()
+			h := newAhead(t)
+			bare := filepath.Join(t.TempDir(), "child.git")
+			git(t, h.child, "clone", "--quiet", "--bare", h.child, bare)
+			git(t, h.child, "remote", "add", "origin", bare)
+			ran := 0
+			h.runners = map[engine.Kind]engine.Runner{kind: h.runner(func(context.Context, engine.Action) (engine.Report, error) {
+				ran++
+				return engine.Report{Verdict: engine.Passed}, nil
+			})}
+			h.stopped("host 1")
+			last := h.commit(h.place, "last")
+			a := engine.Action{Item: "sto_1", Kind: kind, Gate: "seen", Revision: h.now, Session: "none"}
+			p := h.carryOut(t.Context(), a)
+			if ran != 0 || p.Lost != "" || p.Now == nil || p.Now.ID != last || !p.Barred || p.Report.Verdict != engine.Cannot || h.head() != last {
+				t.Fatalf("the gate ran %d times, the worktree is at %s, and %+v came back", ran, h.head(), p)
+			}
+			if got := git(t, bare, "rev-parse", shared("sto_1", last)); got != last {
+				t.Errorf("the git remote has %s", got)
+			}
+			must(t, h.Book.Revise("sto_1", *p.Now, ann))
+			a.Revision = *p.Now
+			if p := h.carryOut(t.Context(), a); ran != 1 || p.Report.Verdict != engine.Passed {
+				t.Errorf("the gate ran %d times on the revision of the ledger: %+v", ran, p)
+			}
+		})
+	}
+}
+
+func TestAC4ALateCommitOfALostAttemptDoesNotCount(t *testing.T) {
+	t.Parallel()
+	h := newAhead(t)
+	h.revision("sto_1")
+	h.stopped("host 1")
+	found, _ := h.turns.LoadOrStore("sto_1", &turn{})
+	held := found.(*turn)
+	held.work.Lock()
+	h.finished("host 2")
+	if got := h.revision("sto_1").ID; got != h.now.ID {
+		t.Fatalf("the revision is %s", got)
+	}
+	late := h.commit(h.place, "late")
+	held.work.Unlock()
+	if got := h.revision("sto_1").ID; got != h.now.ID {
+		t.Errorf("the late commit %s counts: the revision is %s", late, got)
+	}
+	if got := git(t, h.child, "for-each-ref", "--format=%(objectname)", "refs/satelle/left/sto_1/"); got != late {
+		t.Errorf("%q is kept and not the late commit %s", got, late)
+	}
+}
+
+func TestAC5WorkGivenToAHostThatStandsByIsKeptWhenItsMarkIsOld(t *testing.T) {
+	t.Parallel()
+	h := newAhead(t)
+	h.stopped("host 1")
+	last := h.commit(h.place, "last")
+	h.again()
+	h.role.set(true, true, 1, time.Now().Add(time.Hour))
+	a := h.begin("host 1")
+	must(t, h.bring(t.Context(), h.place, a))
+	if got := h.head(); got != last {
+		t.Errorf("the work goes on from %s and not from %s", got, last)
+	}
+}
+
+func TestAC5AHostThatStandsByIsStoppedInAStepAndItsWorkReachesThePrime(t *testing.T) {
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "claude"), `#!/bin/sh
+case $(cat) in
+*sto_2*)
+	if [ ! -e half ]; then
+		echo half > half
+		exec sleep 300
+	fi
+	echo more > more ;;
+esac
+echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"ok"}}'
+`)
+	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{
+		"small.toml":      "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"hold\"\npass = \"last\"\n[steps.last]\nend = true\n",
+		"work.toml":       "name = \"work\"\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\ngates = [\"seen\"]\npass = \"last\"\n[steps.last]\nend = true\n",
+		"rules.toml":      seen,
+		"../skills/do.md": "Do it.\n",
+		"../agents.toml":  "[agents.coder]\nprogram = \"claude\"\nmodel = \"coder\"\nfamily = \"one\"\nlimit = \"5m\"\n",
+	}, map[string]string{"hold": hold, "look": "test -e half\ntest -e more\necho $SATELLE_REVISION >> $stage/judged\n"})
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	a.raise("sto_1")
+	a.until("the prime works on the first", a.started("sto_1"))
+	must(t, a.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child", Workflow: "work"}, ann))
+	b.until("the other host has changed the files", func() bool { return exists(filepath.Join(b.workDir("sto_2"), "half")) })
+	b.stop()
+	kept := git(t, b.child, "rev-parse", "refs/heads/satelle/sto_2")
+	if got := git(t, b.child, "show", kept+":half"); got != "half" {
+		t.Fatalf("the stopped step left %q", got)
+	}
+	must(t, b.Close())
+	f, err := Open(b.Root)
+	must(t, err)
+	b.Factory = f
+	b.serve()
+	a.until("the second ends", func() bool { return a.ended("sto_2") })
+	it, err := a.item("sto_2")
+	must(t, err)
+	git(t, a.child, "merge-base", "--is-ancestor", kept, it.Revision.ID)
+	if got := git(t, a.child, "show", it.Revision.ID+":half", it.Revision.ID+":more"); got != "half\nmore" {
+		t.Errorf("the last commit holds %q", got)
+	}
+	if got := strings.TrimSpace(read(t, fl.stage, "judged")); got != it.Revision.ID {
+		t.Errorf("the gate judged %q, and the ledger names %s", got, it.Revision.ID)
+	}
+	for _, step := range a.did("sto_2", engine.OpStarted) {
+		if step.Gate == "" && step.Worker != "host 2" {
+			t.Errorf("the step was given to %s", step.Worker)
+		}
+	}
+	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+	a.until("the first ends", func() bool { return a.ended("sto_1") })
 }
 
 func TestThePrimeGivesAnItemToTheMachineWithTheMostRoom(t *testing.T) {
