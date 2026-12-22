@@ -20,6 +20,14 @@ func (c call) who(f *host.Factory, act string) (host.Caller, error) {
 	return by, host.MayAct(by, act)
 }
 
+func (c call) change(f *host.Factory, act string) (host.Caller, error) {
+	by, err := c.who(f, act)
+	if err != nil {
+		return by, err
+	}
+	return by, f.MayChange(c.ctx, act)
+}
+
 func (c call) init(here string) error {
 	if len(c.args) != 0 {
 		return errUsage
@@ -51,7 +59,7 @@ func (c call) check(dir string) error {
 }
 
 func (c call) apply(f *host.Factory) error {
-	by, err := c.who(f, "apply")
+	by, err := c.change(f, "apply")
 	if err != nil {
 		return err
 	}
@@ -71,7 +79,7 @@ func (c call) apply(f *host.Factory) error {
 }
 
 func (c call) storyNew(f *host.Factory) error {
-	by, err := c.who(f, "story new")
+	by, err := c.change(f, "story new")
 	if err != nil {
 		return err
 	}
@@ -84,7 +92,7 @@ func (c call) storyNew(f *host.Factory) error {
 }
 
 func (c call) storyRevise(f *host.Factory) error {
-	by, err := c.who(f, "story revise")
+	by, err := c.change(f, "story revise")
 	if err != nil {
 		return err
 	}
@@ -120,7 +128,7 @@ func (c call) move(f *host.Factory) error {
 	if adopt >= 0 {
 		act = "adopt"
 	}
-	by, err := c.who(f, act)
+	by, err := c.change(f, act)
 	if err != nil {
 		return err
 	}
@@ -149,7 +157,7 @@ func (c call) answer(f *host.Factory) error {
 	if c.args[2] != "yes" && c.args[2] != "no" {
 		return errUsage
 	}
-	by, err := c.who(f, "answer")
+	by, err := c.change(f, "answer")
 	if err != nil {
 		return err
 	}
@@ -157,7 +165,7 @@ func (c call) answer(f *host.Factory) error {
 }
 
 func (c call) start(f *host.Factory) error {
-	by, err := c.who(f, "start")
+	by, err := c.change(f, "start")
 	if err != nil {
 		return err
 	}
@@ -176,7 +184,9 @@ func (c call) login(here string) error {
 	}
 	withKey := from != "" || slices.Contains(args, "--key")
 	args = slices.DeleteFunc(args, func(a string) bool { return a == "--key" })
-	if len(args) != 1 {
+	asDevice := slices.Contains(args, "--device")
+	args = slices.DeleteFunc(args, func(a string) bool { return a == "--device" })
+	if len(args) != 1 || withKey && asDevice {
 		return errUsage
 	}
 	if err := ofMachine(here, "login"); err != nil {
@@ -186,7 +196,7 @@ func (c call) login(here string) error {
 	if withKey {
 		s, err = c.loginWithKey(args[0], from)
 	} else {
-		s, err = client.Login(c.ctx, args[0], c.say)
+		s, err = client.Login(c.ctx, args[0], asDevice, c.say)
 	}
 	if err != nil {
 		return err
@@ -227,6 +237,20 @@ func (c call) join(f *host.Factory) error {
 		return err
 	}
 	c.say("joined to %s as %s: serve sends %d events, and each new one", j.Server, j.Name, j.Unsent)
+	if len(j.Hosts) > 1 {
+		c.say("the factory has %d hosts: serve runs it on the prime, and stands by on the others", len(j.Hosts))
+	}
+	return nil
+}
+
+func (c call) handBack(f *host.Factory) error {
+	if _, err := c.who(f, "hand-back"); err != nil {
+		return err
+	}
+	if err := f.HandBack(c.ctx); err != nil {
+		return err
+	}
+	c.say("this host is prime only when no other can be, until satelle join")
 	return nil
 }
 

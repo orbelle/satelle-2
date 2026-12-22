@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -92,6 +93,20 @@ func (f *Factory) place(ctx context.Context, id string) (place, error) {
 
 func (f *Factory) workDir(id string) string { return f.runtime("work", id) }
 
+func (p place) holds(ctx context.Context, revision string) error {
+	at := p.tree
+	if p.hasCommits() {
+		at = p.repository.tree()
+	}
+	if revision == "" {
+		return nil
+	}
+	if _, err := at.git(ctx, "cat-file", "-e", revision); err != nil {
+		return fmt.Errorf("the work of %s is at %s, which this host does not hold: fetch it from the host that did the work", p.id, revision)
+	}
+	return nil
+}
+
 func (f *Factory) made(ctx context.Context, id string) (place, error) {
 	p, err := f.place(ctx, id)
 	if err != nil {
@@ -130,6 +145,13 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 	if err := os.MkdirAll(filepath.Dir(p.dir), 0o755); err != nil {
 		return p, err
 	}
+	it, err := f.item(id)
+	if err != nil {
+		return p, err
+	}
+	if err := p.holds(ctx, it.Revision.ID); err != nil {
+		return p, err
+	}
 	child := p.repository.tree()
 	tip := child.commit(ctx, "refs/heads/"+p.repository.Branch)
 	if tip == "" {
@@ -141,7 +163,7 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 		}
 	}
 	if child.ref(ctx, "refs/heads/"+p.branch()) == "" {
-		if _, err := child.git(ctx, "branch", "--no-track", p.branch(), p.base()); err != nil {
+		if _, err := child.git(ctx, "branch", "--no-track", p.branch(), cmp.Or(it.Revision.ID, p.base())); err != nil {
 			return p, err
 		}
 	}
@@ -188,10 +210,19 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 	if err != nil {
 		return engine.Revision{}, err
 	}
+	it, err := f.item(id)
+	if err != nil {
+		return engine.Revision{}, err
+	}
 	if !p.hasCommits() {
 		files, err := p.files(ctx)
 		if err != nil {
 			return engine.Revision{}, err
+		}
+		if files != it.Revision.ID {
+			if err := p.holds(ctx, it.Revision.ID); err != nil {
+				return engine.Revision{}, err
+			}
 		}
 		list, err := p.git(ctx, "ls-tree", "-r", "-z", "--name-only", files)
 		return engine.Revision{ID: files, Paths: names(list)}, err
@@ -202,6 +233,11 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 	}
 	ids := strings.Fields(out)
 	head, tip, base := ids[0], ids[1], ids[2]
+	if head != it.Revision.ID {
+		if err := p.holds(ctx, it.Revision.ID); err != nil {
+			return engine.Revision{}, err
+		}
+	}
 	if last, ok := f.seen.Load(id); ok && last.(look).head == head && last.(look).tip == tip {
 		return last.(look).revision, nil
 	}

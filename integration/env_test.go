@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -30,8 +31,12 @@ func TestMain(m *testing.M) {
 		os.Setenv(k, v)
 	}
 	buildEnv = hostToolchainEnv()
-	os.Exit(testutil.Main(m))
+	os.Exit(testutil.Main(suite{m}))
 }
+
+type suite struct{ m *testing.M }
+
+func (s suite) Run() int { return pgtest.Main(s.m) }
 
 // fixtureIdentity is the git author and committer of every fixture commit.
 var fixtureIdentity = map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",

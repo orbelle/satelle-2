@@ -135,6 +135,7 @@ type Loop struct {
 	Revisions Revisions
 	NewID     func() (string, error)
 	Every     time.Duration
+	May       func() bool
 	Take      func(Action) bool
 	Tell      func(string)
 	Author    func(Action) (Author, error)
@@ -172,6 +173,9 @@ func (l *Loop) Settle(ctx context.Context) error {
 		return errors.New("the loop is not told how often to look again")
 	}
 	for _, id := range l.live(func(it *Item) bool { return it.held(l.Worker) }) {
+		if !l.may() {
+			return ctx.Err()
+		}
 		if err := l.told(l.Book.Lapse(id, l.Worker, "the worker stopped before it was finished", l.By)); err != nil {
 			return err
 		}
@@ -238,7 +242,12 @@ func (l *Loop) live(want func(*Item) bool) (ids []string) {
 	return ids
 }
 
+func (l *Loop) may() bool { return l.May == nil || l.May() }
+
 func (s *session) observe(ctx context.Context) error {
+	if !s.may() {
+		return nil
+	}
 	for _, id := range s.live(func(it *Item) bool {
 		_, working := it.Open[""]
 		return !working && !it.Ended
@@ -280,6 +289,8 @@ func (s *session) round(ctx context.Context) (bool, error) {
 	for _, a := range due {
 		switch {
 		case a.Kind == KindWait || a.Kind == KindOffer:
+			continue
+		case !s.may():
 			continue
 		case a.Kind == KindCheck:
 			if _, busy := s.running[a.id()]; !busy && !s.checked[a.id()] && !s.early(a) {

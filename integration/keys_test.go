@@ -19,7 +19,7 @@ import (
 
 func TestAC7AnAgentSetsUpAHostWithAKeyAndNobodyPresent(t *testing.T) {
 	i := install(t)
-	i.db = database(t)
+	i.db = cloudtest.Empty(t)
 	issuer := oidctest.New(t, "satelle", "provider-secret-1")
 	serverAddr, hubAddr := freeAddress(t), freeAddress(t)
 	server, hub := "http://"+serverAddr, "http://"+hubAddr

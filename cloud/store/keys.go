@@ -161,10 +161,7 @@ func (s *Server) SignInWithKey(ctx context.Context, said cloud.Statement, replac
 		if good := signed(public); !good || !found {
 			return ErrKey
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM cloud.credentials WHERE hash = $1", hash(replaces)); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "INSERT INTO cloud.credentials (hash, account, machine, key, factory) VALUES ($1, $2, $3, $4, $5)", hash(c.Token), account, said.Host, key, factory); err != nil {
+		if err := credit(ctx, tx, c.Token, replaces, account, said.Host, cloud.ByKey, &key, factory); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, "INSERT INTO cloud.key_sign_ins (key, account, machine) VALUES ($1, $2, $3)", key, account, said.Host)

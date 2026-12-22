@@ -35,6 +35,10 @@ func (o source) Events(ctx context.Context, factory string, after uint64) ([]led
 	return o.reader.Events(ctx, sessionOf(ctx).ID, factory, after)
 }
 
+func (o source) Hosts(ctx context.Context, factory string) ([]cloud.Host, error) {
+	return o.reader.Hosts(ctx, sessionOf(ctx).ID, factory)
+}
+
 func (w *web) factory() func(http.ResponseWriter, *http.Request, session) error {
 	show := pages.New(source{w.reader}, pages.Site{
 		Layout: func(r *http.Request) assets.Layout { return w.layout(sessionOf(r.Context())) },

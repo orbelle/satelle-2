@@ -3,6 +3,8 @@ package cloudtest
 import (
 	"bytes"
 	"context"
+	_ "embed"
+	"encoding/json"
 	"io"
 	"log"
 	"net/http"
@@ -57,11 +59,7 @@ func Exec(t testing.TB, address string, statements ...string) {
 
 func Empty(t testing.TB) Database {
 	t.Helper()
-	return EmptyAt(t, pgtest.URL(t))
-}
-
-func EmptyAt(t testing.TB, admin string) Database {
-	t.Helper()
+	admin := pgtest.URL(t)
 	name := "cloud_" + strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(store.Secret()[:12]))
 	d := Database{ServerRole: name + "_server", HubRole: name + "_hub"}
 	at := func(role string) string {
@@ -79,6 +77,29 @@ func EmptyAt(t testing.TB, admin string) Database {
 		Exec(t, admin, "DROP DATABASE "+name+" WITH (FORCE)", "DROP ROLE IF EXISTS "+d.HubRole, "DROP ROLE "+d.ServerRole)
 	})
 	return d
+}
+
+//go:embed v2.3.4.sql
+var before string
+
+func Before(t testing.TB) Database {
+	t.Helper()
+	d := Empty(t)
+	Exec(t, d.Server, "CREATE ROLE "+d.HubRole+" LOGIN PASSWORD '"+Password+"'", strings.NewReplacer("SERVER_ROLE", d.ServerRole, "HUB_ROLE", d.HubRole).Replace(before))
+	return d
+}
+
+func Hold(t testing.TB, address string, factory int64, events []ledger.Event) {
+	t.Helper()
+	conn, err := pgx.Connect(context.Background(), address)
+	must(t, err)
+	defer conn.Close(context.Background())
+	for _, e := range events {
+		text, err := json.Marshal(e)
+		must(t, err)
+		_, err = conn.Exec(context.Background(), "INSERT INTO cloud.events (factory, sequence, hash, event) VALUES ($1, $2, $3, $4)", factory, int64(e.Sequence), e.Hash, string(text))
+		must(t, err)
+	}
 }
 
 func Migrated(t testing.TB) Database {
@@ -130,7 +151,12 @@ type Stage struct {
 
 func New(t testing.TB) *Stage {
 	t.Helper()
-	return &Stage{Database: Migrated(t), Issuer: oidctest.New(t, "satelle", "provider-secret-1"), t: t}
+	return On(t, Migrated(t))
+}
+
+func On(t testing.TB, d Database) *Stage {
+	t.Helper()
+	return &Stage{Database: d, Issuer: oidctest.New(t, "satelle", "provider-secret-1"), t: t}
 }
 
 func (s *Stage) service(name string) *service.Service {

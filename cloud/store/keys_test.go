@@ -33,9 +33,18 @@ func (s stage) key(t *testing.T, account int64, name, factory string) string {
 	return cloud.Fingerprint(public)
 }
 
-func (s stage) use(t *testing.T, key, value string) (cloud.Credential, error) {
+func (s stage) use(t *testing.T, key, value, replaces string) (cloud.Credential, error) {
 	t.Helper()
-	return s.server.SignInWithKey(t.Context(), cloud.Statement{Key: key, Host: "remote", Value: value}, "", func([]byte) bool { return true })
+	return s.server.SignInWithKey(t.Context(), cloud.Statement{Key: key, Host: "remote", Value: value}, replaces, func([]byte) bool { return true })
+}
+
+func (s stage) withKey(t *testing.T, key, replaces string) string {
+	t.Helper()
+	value, err := s.server.Challenge(t.Context())
+	must(t, err)
+	c, err := s.use(t, key, value, replaces)
+	must(t, err)
+	return c.Token
 }
 
 func TestAC4EachSignInIsRecordedWithItsKeyAndItsPersonAndStaysOnRecord(t *testing.T) {
@@ -47,12 +56,12 @@ func TestAC4EachSignInIsRecordedWithItsKeyAndItsPersonAndStaysOnRecord(t *testin
 	for _, key := range []string{first, second, second} {
 		value, err := s.server.Challenge(t.Context())
 		must(t, err)
-		c, err := s.use(t, key, value)
+		c, err := s.use(t, key, value, "")
 		must(t, err)
 		made = append(made, c)
 	}
-	if _, only, err := s.hub.Account(t.Context(), made[1].Token); err != nil || only != "trial" || made[1].Key != "second" || made[1].Principal != "ann" {
-		t.Errorf("AC4: %q %v %q %q", only, err, made[1].Key, made[1].Principal)
+	if who, err := s.hub.Who(t.Context(), made[1].Token); err != nil || who.Only != "trial" || made[1].Key != "second" || made[1].Principal != "ann" {
+		t.Errorf("AC4: %+v %v %q %q", who, err, made[1].Key, made[1].Principal)
 	}
 	must(t, s.server.Revoke(t.Context(), made[2].Token))
 	must(t, s.server.RevokeKey(t.Context(), ann, "second"))
@@ -61,10 +70,10 @@ func TestAC4EachSignInIsRecordedWithItsKeyAndItsPersonAndStaysOnRecord(t *testin
 	if want := []string{"first ann remote", "second ann remote", "second ann remote"}; !slices.Equal(got, want) {
 		t.Errorf("AC4: the record is %q", got)
 	}
-	if _, _, err := s.hub.Account(t.Context(), made[1].Token); !errors.Is(err, cloud.ErrNotFound) {
+	if _, err := s.hub.Who(t.Context(), made[1].Token); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("AC5: a sign-in of a revoked key: %v", err)
 	}
-	if _, _, err := s.hub.Account(t.Context(), made[0].Token); err != nil {
+	if _, err := s.hub.Who(t.Context(), made[0].Token); err != nil {
 		t.Errorf("AC5: a sign-in of the other key: %v", err)
 	}
 }
@@ -80,7 +89,7 @@ func TestAC3AValueIsGoodForOneMinuteAndForOneSignIn(t *testing.T) {
 		t.Error("AC3: a value is good for more than a minute")
 	}
 	cloudtest.Exec(t, s.Owner, "UPDATE cloud.challenges SET expires = now()")
-	if _, err := s.use(t, key, value); !errors.Is(err, store.ErrSpent) {
+	if _, err := s.use(t, key, value, ""); !errors.Is(err, store.ErrSpent) {
 		t.Errorf("AC3: an old value: %v", err)
 	}
 	value, err = s.server.Challenge(t.Context())
@@ -88,7 +97,7 @@ func TestAC3AValueIsGoodForOneMinuteAndForOneSignIn(t *testing.T) {
 	results := make(chan error)
 	for range 4 {
 		go func() {
-			_, err := s.use(t, key, value)
+			_, err := s.use(t, key, value, "")
 			results <- err
 		}()
 	}

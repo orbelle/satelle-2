@@ -16,6 +16,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
@@ -32,6 +33,7 @@ type source struct {
 	mu        sync.Mutex
 	factories []pages.Factory
 	events    map[string][]ledger.Event
+	hosts     []cloud.Host
 	calls     int
 	read      int
 	after     uint64
@@ -53,6 +55,8 @@ func (s *source) Events(_ context.Context, factory string, after uint64) ([]ledg
 	s.read += len(events) - int(after)
 	return slices.Clone(events[after:]), nil
 }
+
+func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) { return s.hosts, nil }
 
 type store struct {
 	source  *source
@@ -552,6 +556,22 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 	for name := range names {
 		if regexp.MustCompile(`(?i)(^|[^\w-])` + regexp.QuoteMeta(name) + `([^\w-]|$)`).MatchString(held.String()) {
 			t.Errorf("AC8: the package holds %q, a name of this factory's workflows", name)
+		}
+	}
+}
+
+func TestTheOverviewShowsEachHostAC6(t *testing.T) {
+	t.Parallel()
+	seen := time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)
+	w := newWorld(t)
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Signed: cloud.ByPerson, Prime: true, Seen: seen}, {ID: 7, Machine: "attic", Signed: cloud.ByDevice, HandedBack: true, Seen: seen}}
+	body := w.get("/f/fac_1/").Body.String()
+	for _, want := range []string{
+		`<td>nuc (host 4)</td><td data-label="Role">prime</td><td data-label="Signed in as">person</td><td data-label="Last seen"><time datetime="2026-12-22T01:02:03Z">`,
+		`<td>attic (host 7)</td><td data-label="Role">stands by, handed the role back</td><td data-label="Signed in as">device</td>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("AC6: the page does not show %s:\n%s", want, body)
 		}
 	}
 }

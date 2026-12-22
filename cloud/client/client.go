@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -94,14 +95,14 @@ func take(server string, redeem func(replaces string) (cloud.Credential, error))
 	return got, err
 }
 
-func Login(ctx context.Context, address string, say func(format string, args ...any)) (SignIn, error) {
+func Login(ctx context.Context, address string, asDevice bool, say func(format string, args ...any)) (SignIn, error) {
 	var none SignIn
 	server, machine, err := start(address)
 	if err != nil {
 		return none, err
 	}
 	var device cloud.Device
-	if err := ask(ctx, cloud.ServerName, http.MethodPost, server+cloud.DevicePath, "", cloud.Asked{Machine: machine}, &device); err != nil {
+	if err := ask(ctx, cloud.ServerName, http.MethodPost, server+cloud.DevicePath, "", cloud.Asked{Machine: machine, Device: asDevice}, &device); err != nil {
 		return none, err
 	}
 	say("open %s in a browser, and confirm there that %s has the code %s", device.Address, machine, device.Word)
@@ -148,23 +149,51 @@ func (s SignIn) ask(ctx context.Context, name, method, address string, body, int
 	return err
 }
 
-func (s SignIn) hub(ctx context.Context, method, path string, body any) (head cloud.Head, err error) {
-	err = s.ask(ctx, cloud.HubName, method, s.Hub+path, body, &head)
+func (s SignIn) hub(ctx context.Context, method, path string, q url.Values, body, into any) error {
+	return s.ask(ctx, cloud.HubName, method, s.Hub+path+"?"+q.Encode(), body, into)
+}
+
+func of(factory string) url.Values { return url.Values{"factory": {factory}} }
+
+func (s SignIn) Join(ctx context.Context, factory string, first ledger.Event) (head cloud.Head, err error) {
+	err = s.hub(ctx, http.MethodPost, cloud.FactoriesPath, nil, cloud.Join{Name: factory, First: first}, &head)
 	return head, err
 }
 
-func (s SignIn) Join(ctx context.Context, factory string, first ledger.Event) (cloud.Head, error) {
-	return s.hub(ctx, http.MethodPost, cloud.FactoriesPath, cloud.Join{Name: factory, First: first})
+func (s SignIn) Head(ctx context.Context, factory string) (head cloud.Head, err error) {
+	err = s.hub(ctx, http.MethodGet, cloud.HeadPath, of(factory), nil, &head)
+	return head, err
 }
 
-func query(factory string) string { return "?" + url.Values{"factory": {factory}}.Encode() }
-
-func (s SignIn) Head(ctx context.Context, factory string) (cloud.Head, error) {
-	return s.hub(ctx, http.MethodGet, cloud.HeadPath+query(factory), nil)
+func (s SignIn) Send(ctx context.Context, factory string, term uint64, events []ledger.Event) (head cloud.Head, err error) {
+	q := of(factory)
+	if term != 0 {
+		q.Set("term", strconv.FormatUint(term, 10))
+	}
+	err = s.hub(ctx, http.MethodPost, cloud.EventsPath, q, events, &head)
+	return head, err
 }
 
-func (s SignIn) Send(ctx context.Context, factory string, events []ledger.Event) (cloud.Head, error) {
-	return s.hub(ctx, http.MethodPost, cloud.EventsPath+query(factory), events)
+func (s SignIn) Events(ctx context.Context, factory string, after uint64) (events []ledger.Event, err error) {
+	q := of(factory)
+	q.Set("after", strconv.FormatUint(after, 10))
+	err = s.hub(ctx, http.MethodGet, cloud.EventsPath, q, nil, &events)
+	return events, err
+}
+
+func (s SignIn) Beat(ctx context.Context, factory string, b cloud.Beat) (n cloud.Naming, err error) {
+	err = s.hub(ctx, http.MethodPost, cloud.PrimePath, of(factory), b, &n)
+	return n, err
+}
+
+func (s SignIn) Hosts(ctx context.Context, factory string) (hosts []cloud.Host, err error) {
+	err = s.hub(ctx, http.MethodGet, cloud.HostsPath, of(factory), nil, &hosts)
+	return hosts, err
+}
+
+func (s SignIn) HandBack(ctx context.Context, factory string) (hosts []cloud.Host, err error) {
+	err = s.hub(ctx, http.MethodPost, cloud.HandBackPath, of(factory), nil, &hosts)
+	return hosts, err
 }
 
 func Answers(ctx context.Context, name, address string) error {

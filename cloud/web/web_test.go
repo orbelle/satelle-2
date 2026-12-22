@@ -209,7 +209,7 @@ func TestAC7TheStartPageListsTheFactoriesOfItsAccountAndACopyServesTheSame(t *te
 			t.Fatal(err)
 		}
 	}
-	if head, err := machine.Send(t.Context(), "a & b", events[1:]); err != nil || head.Sequence != 3 {
+	if head, err := machine.Send(t.Context(), "a & b", 0, events[1:]); err != nil || head.Sequence != 3 {
 		t.Fatalf("%+v %v", head, err)
 	}
 	page := b.Open(server + "/")
@@ -258,7 +258,7 @@ func TestAC5TheHubAsksForACredentialAndSaysWhatItRefuses(t *testing.T) {
 	if _, err := machine.Join(t.Context(), "trial", cloudtest.Ledger(1, "other")[0]); client.Status(err) != http.StatusConflict {
 		t.Errorf("AC5: another ledger of the same name: %v", err)
 	}
-	if _, err := machine.Send(t.Context(), "trial", events[2:]); client.Status(err) != http.StatusConflict || !strings.Contains(err.Error(), "event 2 is next") {
+	if _, err := machine.Send(t.Context(), "trial", 0, events[2:]); client.Status(err) != http.StatusConflict || !strings.Contains(err.Error(), "event 2 is next") {
 		t.Errorf("AC5: a gap: %v", err)
 	}
 	if text := s.Log.String(); text != "" {

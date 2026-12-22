@@ -244,14 +244,18 @@ func TestAC4AKeyOfAFactoryReachesNothingElse(t *testing.T) {
 	if _, err := at.Join(t.Context(), "trial", events[0]); err != nil {
 		t.Errorf("AC4: the key does not reach its factory: %v", err)
 	}
-	if head, err := at.Send(t.Context(), "trial", events[1:]); err != nil || head.Sequence != 2 {
+	if head, err := at.Send(t.Context(), "trial", 0, events[1:]); err != nil || head.Sequence != 2 {
 		t.Errorf("AC4: %+v %v", head, err)
 	}
 	for _, name := range []string{"other", "nothing", ""} {
 		_, join := at.Join(t.Context(), name+"x", events[0])
 		_, read := at.Head(t.Context(), name)
-		_, write := at.Send(t.Context(), name, events[1:])
-		for act, err := range map[string]error{"join": join, "head": read, "send": write} {
+		_, write := at.Send(t.Context(), name, 0, events[1:])
+		_, take := at.Events(t.Context(), name, 0)
+		_, hosts := at.Hosts(t.Context(), name)
+		_, beat := at.Beat(t.Context(), name, cloud.Beat{})
+		_, back := at.HandBack(t.Context(), name)
+		for act, err := range map[string]error{"join": join, "head": read, "send": write, "events": take, "hosts": hosts, "beat": beat, "hand back": back} {
 			if client.Status(err) != http.StatusForbidden || !strings.Contains(err.Error(), "for the factory trial only") {
 				t.Errorf("AC4: %s of factory %q: %v", act, name, err)
 			}

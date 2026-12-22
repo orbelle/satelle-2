@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -131,6 +132,7 @@ func (c call) status(f *host.Factory) error {
 			who = j.Fault
 		}
 		c.say("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent)
+		c.hosts(j.Hosts)
 	}
 	for _, part := range []struct {
 		title string
@@ -159,6 +161,32 @@ func (c call) status(f *host.Factory) error {
 		c.table(rows)
 	}
 	return nil
+}
+
+func (c call) hosts(hosts []cloud.Host) {
+	if len(hosts) == 0 {
+		return
+	}
+	c.say("\nhosts")
+	var rows [][]string
+	for _, h := range hosts {
+		role := "stands by"
+		if h.Prime {
+			role = "prime"
+		}
+		if h.HandedBack {
+			role += ", handed the role back"
+		}
+		this := ""
+		if h.This {
+			this = "this host"
+		}
+		rows = append(rows, []string{h.Name(), role, "signed in as a " + h.Signed, "seen " + h.Seen.Local().Format("2006-01-02 15:04:05"), this})
+	}
+	c.table(rows)
+	if len(hosts) > 1 {
+		c.say("only the prime works: a second machine can only stand by, and take over when the prime stops")
+	}
 }
 
 type entry struct {

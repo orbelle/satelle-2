@@ -28,7 +28,8 @@ const usage = `satelle COMMAND
                                     --adopt goes on at STEP under the applied workflow
   answer ID GATE yes|no REASON      answer what a person is asked
   start QUEUE                       start a queue that waits for you
-  login URL                         sign this machine in to a server; you confirm it in a browser
+  login [--device] URL              sign this machine in to a server; you confirm it in a browser;
+                                    --device signs it in only for work
   login URL --key [--key-from COMMAND]
                                     sign this machine in with a key and nobody present; the private half is in
                                     SATELLE_AGENT_SIGNIN_KEY, or is what COMMAND prints
@@ -39,7 +40,9 @@ const usage = `satelle COMMAND
   key ls [URL]                      list your keys
   key revoke NAME [URL]             revoke a key, and end the sign-ins that were made with it
   join [URL]                        register this factory at the server, which then keeps its ledger
-  serve                             do the work, until it is stopped
+  hand-back                         be prime only when no other host can be, until join is run again
+  serve                             do the work, until it is stopped; of the hosts of one factory
+                                    the prime works, and the others stand by
   status                            what runs, what waits, what needs a person
   log [ID]                          the ledger
   doctor                            check everything, and change nothing
@@ -160,6 +163,7 @@ var commands = map[string]command{
 	"answer":       {4, -1, call.answer},
 	"start":        {1, 1, call.start},
 	"join":         {0, 1, call.join},
+	"hand-back":    {0, 0, call.handBack},
 	"serve":        {0, 0, call.serve},
 	"status":       {0, 0, call.status},
 	"log":          {0, 1, call.log},

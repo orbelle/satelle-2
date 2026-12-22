@@ -1,8 +1,10 @@
 package machine
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -12,78 +14,103 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const large = 64 << 20
+const (
+	large = 64 << 20
+	small = 1 << 20
+)
 
-type holder struct {
-	account int64
-	only    string
-}
-
-func (h holder) may(factory string) error {
-	if h.only != "" && factory != h.only {
-		return cloud.Refuse(http.StatusForbidden, "this machine is signed in with a key for the factory %s only", h.only)
+func may(who store.Machine, factory string) error {
+	if who.Only != "" && factory != who.Only {
+		return cloud.Refuse(http.StatusForbidden, "this machine is signed in with a key for the factory %s only", who.Only)
 	}
 	return nil
 }
 
 func New(s *service.Service, held *store.Hub) http.Handler {
 	mux := http.NewServeMux()
-	on := func(pattern string, do func(w http.ResponseWriter, r *http.Request, who holder) (cloud.Head, error)) {
+	on := func(pattern string, do func(w http.ResponseWriter, r *http.Request, who store.Machine) (any, error)) {
 		mux.Handle(pattern, s.Machine(func(w http.ResponseWriter, r *http.Request) error {
-			account, only, err := held.Account(r.Context(), service.Bearer(r))
+			who, err := held.Who(r.Context(), service.Bearer(r))
 			if errors.Is(err, cloud.ErrNotFound) {
 				return cloud.Refuse(http.StatusUnauthorized, "this machine is not signed in")
 			}
 			if err != nil {
 				return err
 			}
-			head, err := do(w, r, holder{account, only})
+			answer, err := do(w, r, who)
 			var other store.Mismatch
 			switch {
 			case errors.Is(err, cloud.ErrNotFound):
 				return cloud.Refuse(http.StatusNotFound, "no such factory has joined")
 			case errors.As(err, &other):
 				return cloud.Refuse(http.StatusConflict, "%s", other)
+			case errors.Is(err, store.ErrNotPrime):
+				return cloud.Refuse(http.StatusPreconditionFailed, "%v", err)
 			case err != nil:
 				return err
 			}
-			service.Write(w, http.StatusOK, head)
+			service.Write(w, http.StatusOK, answer)
 			return nil
 		}))
 	}
 	mux.Handle("/", s.Machine(func(http.ResponseWriter, *http.Request) error {
 		return cloud.Refuse(http.StatusNotFound, "the hub has nothing here")
 	}))
-	on("POST "+cloud.FactoriesPath, func(w http.ResponseWriter, r *http.Request, who holder) (cloud.Head, error) {
+	on("POST "+cloud.FactoriesPath, func(w http.ResponseWriter, r *http.Request, who store.Machine) (any, error) {
 		var asked cloud.Join
 		if err := service.Read(w, r, large, &asked); err != nil {
-			return cloud.Head{}, err
+			return nil, err
 		}
 		if asked.Name == "" || len(asked.Name) > 255 || strings.ContainsFunc(asked.Name, func(r rune) bool { return !unicode.IsPrint(r) }) {
-			return cloud.Head{}, cloud.Refuse(http.StatusBadRequest, "the factory has no name that can be shown")
+			return nil, cloud.Refuse(http.StatusBadRequest, "the factory has no name that can be shown")
 		}
-		if err := who.may(asked.Name); err != nil {
-			return cloud.Head{}, err
+		if err := may(who, asked.Name); err != nil {
+			return nil, err
 		}
-		return held.Join(r.Context(), who.account, asked.Name, asked.First)
+		return held.Join(r.Context(), who, asked.Name, asked.First)
 	})
-	on("GET "+cloud.HeadPath, func(_ http.ResponseWriter, r *http.Request, who holder) (cloud.Head, error) {
-		name := r.URL.Query().Get("factory")
-		if err := who.may(name); err != nil {
-			return cloud.Head{}, err
-		}
-		return held.Head(r.Context(), who.account, name)
+	of := func(pattern string, do func(w http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error)) {
+		on(pattern, func(w http.ResponseWriter, r *http.Request, who store.Machine) (any, error) {
+			factory := r.URL.Query().Get("factory")
+			if err := may(who, factory); err != nil {
+				return nil, err
+			}
+			return do(w, r, who, factory)
+		})
+	}
+	of("GET "+cloud.HeadPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
+		return held.Head(r.Context(), who, factory)
 	})
-	on("POST "+cloud.EventsPath, func(w http.ResponseWriter, r *http.Request, who holder) (cloud.Head, error) {
-		name := r.URL.Query().Get("factory")
-		if err := who.may(name); err != nil {
-			return cloud.Head{}, err
-		}
+	of("POST "+cloud.EventsPath, func(w http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
 		var events []ledger.Event
 		if err := service.Read(w, r, large, &events); err != nil {
-			return cloud.Head{}, err
+			return nil, err
 		}
-		return held.Add(r.Context(), who.account, name, events)
+		term, err := strconv.ParseUint(cmp.Or(r.URL.Query().Get("term"), "0"), 10, 63)
+		if err != nil {
+			return nil, cloud.Refuse(http.StatusBadRequest, "the number of the prime cannot be read")
+		}
+		return held.Add(r.Context(), who, factory, term, events)
+	})
+	of("GET "+cloud.EventsPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
+		after, err := strconv.ParseUint(cmp.Or(r.URL.Query().Get("after"), "0"), 10, 63)
+		if err != nil {
+			return nil, cloud.Refuse(http.StatusBadRequest, "the number of the event cannot be read")
+		}
+		return held.Events(r.Context(), who, factory, after)
+	})
+	of("GET "+cloud.HostsPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
+		return held.Hosts(r.Context(), who, factory)
+	})
+	of("POST "+cloud.PrimePath, func(w http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
+		var b cloud.Beat
+		if err := service.Read(w, r, small, &b); err != nil {
+			return nil, err
+		}
+		return held.Beat(r.Context(), who, factory, b)
+	})
+	of("POST "+cloud.HandBackPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
+		return held.HandBack(r.Context(), who, factory)
 	})
 	return mux
 }

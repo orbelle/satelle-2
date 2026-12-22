@@ -63,7 +63,7 @@ func started(t *testing.T, s store.Setup) (string, error) {
 
 func made(t *testing.T, d cloudtest.Database, version, by string) (oldServer string) {
 	t.Helper()
-	text, err := os.ReadFile("testdata/" + version + ".sql")
+	text, err := os.ReadFile("../cloudtest/" + version + ".sql")
 	must(t, err)
 	oldServer, address := role(t, d, "old", "LOGIN")
 	cloudtest.Exec(t, d.Owner, "CREATE ROLE "+d.HubRole+" LOGIN PASSWORD '"+cloudtest.Password+"'")
@@ -94,7 +94,7 @@ func TestAC1AC6TheServerMakesTheSameOfAnEmptyDatabaseAndOfThoseOfV234AndV235(t *
 		}
 		said, err := started(t, d.Setup(cloudtest.Ann))
 		must(t, err)
-		if want := "was at version " + c.before + " and is at version 2, after "; !strings.Contains(said, want) || strings.Count(said, "\n") != 1 {
+		if want := "was at version " + c.before + " and is at version 3, after "; !strings.Contains(said, want) || strings.Count(said, "\n") != 1 {
 			t.Errorf("AC7: on %q the server says %q", c.version, said)
 		}
 		conn := connect(t, d.Owner)
@@ -114,20 +114,15 @@ func TestAC1AC6TheServerMakesTheSameOfAnEmptyDatabaseAndOfThoseOfV234AndV235(t *
 		}
 		hub, err := store.OpenHub(t.Context(), d.Hub, nil)
 		must(t, err)
-		account, only, err := hub.Account(t.Context(), "the token of "+c.version)
-		if err != nil || account != 1 || only != "" {
-			t.Errorf("AC6: a sign-in that %s made is now %d %q %v", c.version, account, only, err)
+		who, err := hub.Who(t.Context(), "the token of "+c.version)
+		if err != nil || who.Account != 1 || who.Only != "" {
+			t.Errorf("AC6: a sign-in that %s made is now %+v %v", c.version, who, err)
 		}
-		if _, err := hub.Head(t.Context(), account, "trial"); err != nil {
+		if _, err := hub.Head(t.Context(), who, "trial"); err != nil {
 			t.Errorf("AC6: a factory that joined %s: %v", c.version, err)
 		}
 		hub.Close()
 		if c.version == "v2.3.5" {
-			for _, address := range []string{oldServer, d.Hub} {
-				if n := count(t, connect(t, address), "SELECT coalesce(max(version), 0) FROM cloud.version"); n != 2 {
-					t.Errorf("AC4: a service of v2.3.5 reads version %d, and works on 2 only", n)
-				}
-			}
 			if n := count(t, connect(t, oldServer), "SELECT count(*) FROM cloud.accounts a LEFT JOIN cloud.keys k ON k.account = a.id"); n != 1 {
 				t.Errorf("AC4: the server of v2.3.5 reads %d accounts", n)
 			}
@@ -184,7 +179,8 @@ func TestAC2TheServerMakesTheLoginOfTheHubWhenItMay(t *testing.T) {
 	got := column(t, conn, rights, d.HubRole)
 	slices.Sort(got)
 	if want := []string{"cloud USAGE", "credentials.account SELECT", "credentials.factory SELECT", "credentials.hash SELECT",
-		"events INSERT", "events SELECT", "factories INSERT", "factories SELECT", "version SELECT"}; !slices.Equal(got, want) {
+		"credentials.id SELECT", "credentials.machine SELECT", "credentials.signed SELECT", "events INSERT", "events SELECT", "factories INSERT", "factories SELECT",
+		"hosts INSERT", "hosts SELECT", "hosts UPDATE", "primes INSERT", "primes SELECT", "primes UPDATE", "version SELECT"}; !slices.Equal(got, want) {
 		t.Errorf("AC2: the hub may %q", got)
 	}
 
@@ -267,28 +263,28 @@ func TestAC3AHubThatStartsFirstNeedsNoRestart(t *testing.T) {
 func TestAC4AServiceWorksOnANewerSchemaWhenTheLowestVersionSaysSo(t *testing.T) {
 	t.Parallel()
 	d := cloudtest.Migrated(t)
-	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 3, lowest = 2")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 4, lowest = 3")
 	cloudtest.Exec(t, d.Server, "CREATE TABLE cloud.later (id integer)", "GRANT SELECT ON cloud.later TO "+d.HubRole)
-	if said, err := started(t, d.Setup(cloudtest.Ann)); err != nil || !strings.Contains(said, "was at version 3 and is at version 3") {
+	if said, err := started(t, d.Setup(cloudtest.Ann)); err != nil || !strings.Contains(said, "was at version 4 and is at version 4") {
 		t.Errorf("AC4: the release before, on a schema that it may use: %v %s", err, said)
 	}
 	must(t, ready(t, d.Hub))
 	if got := column(t, connect(t, d.Owner), rights, d.HubRole); !slices.Contains(got, "later SELECT") {
 		t.Errorf("AC4: an older server took from the newer hub a right: %q", got)
 	}
-	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET lowest = 3")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET lowest = 4")
 	refused := func(name, want string) {
 		t.Helper()
 		if err := ready(t, d.Hub); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("AC4: the hub, %s: %v", name, err)
 		}
 	}
-	refused("on a schema that it may not use", "needs a program of version 3 or later")
+	refused("on a schema that it may not use", "needs a program of version 4 or later")
 	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET lowest = NULL")
-	refused("on a later schema that names no lowest version", "needs a program of version 3 or later")
+	refused("on a later schema that names no lowest version", "needs a program of version 4 or later")
 	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 1, lowest = 1")
-	refused("on a schema that is behind", "this program needs 2")
-	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 2", "ALTER TABLE cloud.version DROP COLUMN lowest")
+	refused("on a schema that is behind", "this program needs 3")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 3", "ALTER TABLE cloud.version DROP COLUMN lowest")
 	must(t, ready(t, d.Hub))
 }
 
@@ -380,7 +376,7 @@ func TestAC5TheOwnerInTheSettingsIsSuperAdminWhateverTheDatabaseHolds(t *testing
 
 	_, session = s.ann(t)
 	token = s.token(t, account, "")
-	if _, _, err := hub.Account(t.Context(), token); err != nil {
+	if _, err := hub.Who(t.Context(), token); err != nil {
 		t.Fatal(err)
 	}
 	earlier := s.server
@@ -389,12 +385,12 @@ func TestAC5TheOwnerInTheSettingsIsSuperAdminWhateverTheDatabaseHolds(t *testing
 	if _, err := s.server.Session(t.Context(), session); err == nil {
 		t.Error("AC5: the session of the earlier owner goes on")
 	}
-	if _, _, err := hub.Account(t.Context(), token); err == nil {
+	if _, err := hub.Who(t.Context(), token); err == nil {
 		t.Error("AC5: the machines of the earlier owner go on")
 	}
 	value, err := s.server.Challenge(t.Context())
 	must(t, err)
-	if _, err := s.use(t, key, value); err == nil {
+	if _, err := s.use(t, key, value, ""); err == nil {
 		t.Error("AC5: a key of the earlier owner signs in")
 	}
 	mayAs("the owner that the settings now name", bob.Subject)

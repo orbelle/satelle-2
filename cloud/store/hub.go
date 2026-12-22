@@ -31,27 +31,57 @@ func (h *Hub) Known(ctx context.Context) (int, error) {
 	if err != nil {
 		return at, err
 	}
-	if _, err := h.pool.Exec(ctx, "SELECT c.hash, c.account, c.factory FROM cloud.credentials c, cloud.factories, cloud.events LIMIT 0"); err != nil {
+	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory FROM cloud.credentials c, cloud.factories, cloud.events, cloud.hosts, cloud.primes LIMIT 0"); err != nil {
 		return at, cause(err)
 	}
 	return at, nil
 }
 
-func (h *Hub) Account(ctx context.Context, token string) (account int64, only string, err error) {
-	err = h.pool.QueryRow(ctx, "SELECT account, factory FROM cloud.credentials WHERE hash = $1", hash(token)).Scan(&account, &only)
-	return account, only, missing(err)
+type Machine struct {
+	Host    int64
+	Account int64
+	Only    string
 }
 
-func (h *Hub) Join(ctx context.Context, account int64, name string, first ledger.Event) (head cloud.Head, err error) {
+func (h *Hub) Who(ctx context.Context, token string) (m Machine, err error) {
+	err = h.pool.QueryRow(ctx, "SELECT id, account, factory FROM cloud.credentials WHERE hash = $1", hash(token)).Scan(&m.Host, &m.Account, &m.Only)
+	return m, missing(err)
+}
+
+func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.Event) (head cloud.Head, err error) {
 	if first.Sequence != 1 {
 		return head, Mismatch("a factory joins with the first event of its ledger")
 	}
 	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "INSERT INTO cloud.factories (account, name) VALUES ($1, $2) ON CONFLICT DO NOTHING", account, name); err != nil {
+		if _, err := tx.Exec(ctx, "INSERT INTO cloud.factories (account, name) VALUES ($1, $2) ON CONFLICT DO NOTHING", who.Account, name); err != nil {
 			return err
 		}
-		head, err = add(ctx, tx, account, name, []ledger.Event{first})
-		return err
+		f, err := held(ctx, tx, who, name)
+		if err != nil {
+			return err
+		}
+		fresh, err := f.fresh(ctx, []ledger.Event{first})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves) VALUES ($1, $2, $3, $3)
+			ON CONFLICT (factory, host) DO UPDATE SET seen = $3, handed = false`, f.id, who.Host, f.now); err != nil {
+			return err
+		}
+		if len(fresh) != 0 {
+			term, err := f.name(ctx)
+			if err != nil {
+				return err
+			}
+			if err := f.add(ctx, term, fresh); err != nil {
+				return err
+			}
+			if err := f.release(ctx); err != nil {
+				return err
+			}
+		}
+		head = f.head
+		return nil
 	})
 	var other Mismatch
 	if errors.As(err, &other) {
@@ -60,17 +90,40 @@ func (h *Hub) Join(ctx context.Context, account int64, name string, first ledger
 	return head, err
 }
 
-func (h *Hub) Head(ctx context.Context, account int64, name string) (cloud.Head, error) {
-	id, err := factoryID(ctx, h.pool, account, name)
+func (h *Hub) Head(ctx context.Context, who Machine, name string) (cloud.Head, error) {
+	id, err := factoryID(ctx, h.pool, who.Account, name)
 	if err != nil {
 		return cloud.Head{}, err
 	}
 	return headOf(ctx, h.pool, id)
 }
 
-func (h *Hub) Add(ctx context.Context, account int64, name string, events []ledger.Event) (head cloud.Head, err error) {
+func (h *Hub) Events(ctx context.Context, who Machine, name string, after uint64) ([]ledger.Event, error) {
+	return events(ctx, h.pool, who.Account, name, after)
+}
+
+func (h *Hub) Add(ctx context.Context, who Machine, name string, term uint64, events []ledger.Event) (head cloud.Head, err error) {
 	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
-		head, err = add(ctx, tx, account, name, events)
+		f, err := held(ctx, tx, who, name)
+		if err != nil {
+			return err
+		}
+		if term == 0 {
+			n, err := f.beat(ctx, cloud.Beat{})
+			if err != nil {
+				return err
+			}
+			term = n.Term
+		}
+		if !f.valid() || f.prime != who.Host || f.term != term {
+			return ErrNotPrime
+		}
+		fresh, err := f.fresh(ctx, events)
+		if err != nil {
+			return err
+		}
+		err = f.add(ctx, term, fresh)
+		head = f.head
 		return err
 	})
 	return head, err
@@ -84,62 +137,55 @@ func headOf(ctx context.Context, q querier, id int64) (head cloud.Head, err erro
 	return head, err
 }
 
-func add(ctx context.Context, tx pgx.Tx, account int64, name string, events []ledger.Event) (cloud.Head, error) {
-	id, err := factoryID(ctx, tx, account, name)
-	if err != nil {
-		return cloud.Head{}, err
-	}
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", id); err != nil {
-		return cloud.Head{}, err
-	}
-	head, err := headOf(ctx, tx, id)
-	if err != nil {
-		return head, err
-	}
+func (f *factory) fresh(ctx context.Context, events []ledger.Event) ([]ledger.Event, error) {
 	if len(events) == 0 || events[0].Sequence == 0 {
-		return head, Mismatch("there is no event with a number")
+		return nil, Mismatch("there is no event with a number")
 	}
 	first := events[0].Sequence
 	if err := ledger.Continue(first-1, events[0].Prev, events); err != nil {
-		return head, Mismatch(err.Error())
+		return nil, Mismatch(err.Error())
 	}
-	if first > head.Sequence+1 {
-		return head, Mismatch(fmt.Sprintf("event %d is next, and not %d", head.Sequence+1, first))
+	if first > f.head.Sequence+1 {
+		return nil, Mismatch(fmt.Sprintf("event %d is next, and not %d", f.head.Sequence+1, first))
 	}
-	fresh := events[min(head.Sequence+1-first, uint64(len(events))):]
+	fresh := events[min(f.head.Sequence+1-first, uint64(len(events))):]
 	at, prev := first-1, events[0].Prev
 	if held := len(events) - len(fresh); held != 0 {
 		at, prev = events[held-1].Sequence, events[held-1].Hash
 	}
 	if at != 0 {
 		var kept string
-		if err := tx.QueryRow(ctx, "SELECT hash FROM cloud.events WHERE factory = $1 AND sequence = $2", id, int64(at)).Scan(&kept); err != nil {
-			return head, err
+		if err := f.tx.QueryRow(ctx, "SELECT hash FROM cloud.events WHERE factory = $1 AND sequence = $2", f.id, int64(at)).Scan(&kept); err != nil {
+			return nil, err
 		}
 		if kept != prev {
-			return head, Mismatch(fmt.Sprintf("event %d is held with another hash", at))
+			return nil, Mismatch(fmt.Sprintf("event %d is held with another hash", at))
 		}
 	} else if prev != "" {
-		return head, Mismatch("event 1 follows another event")
+		return nil, Mismatch("event 1 follows another event")
 	}
+	return fresh, nil
+}
+
+func (f *factory) add(ctx context.Context, term uint64, fresh []ledger.Event) error {
 	if len(fresh) == 0 {
-		return head, nil
+		return nil
 	}
 	var sequences []int64
 	var hashes, texts []string
 	for _, e := range fresh {
 		text, err := json.Marshal(e)
 		if err != nil {
-			return head, err
+			return err
 		}
 		sequences = append(sequences, int64(e.Sequence))
 		hashes = append(hashes, e.Hash)
 		texts = append(texts, string(text))
 	}
-	if _, err := tx.Exec(ctx, "INSERT INTO cloud.events (factory, sequence, hash, event) SELECT $1, * FROM unnest($2::bigint[], $3::text[], $4::text[])",
-		id, sequences, hashes, texts); err != nil {
-		return head, err
+	if _, err := f.tx.Exec(ctx, "INSERT INTO cloud.events (factory, term, host, sequence, hash, event) SELECT $1, $2, $3, * FROM unnest($4::bigint[], $5::text[], $6::text[])",
+		f.id, int64(term), f.who.Host, sequences, hashes, texts); err != nil {
+		return fenced(err)
 	}
-	head.Sequence, head.Hash = ledger.Head(fresh)
-	return head, nil
+	f.head.Sequence, f.head.Hash = ledger.Head(fresh)
+	return nil
 }

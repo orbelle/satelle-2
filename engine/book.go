@@ -53,6 +53,23 @@ func (b *Book) sync() error {
 	return nil
 }
 
+func (b *Book) Follow() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.sync()
+}
+
+func (b *Book) Restart() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.f = newFolder()
+	return b.sync()
+}
+
+func (b *Book) Note(op string, payload any, by Actor) error {
+	return b.record(by, func() (entry, error) { return entry{op: op, payload: payload}, nil })
+}
+
 type entry struct {
 	op, item, step string
 	payload        any

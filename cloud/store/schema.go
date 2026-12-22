@@ -89,6 +89,53 @@ CREATE TABLE cloud.challenges (
 	expires timestamptz NOT NULL
 );
 ALTER TABLE cloud.credentials ADD COLUMN key bigint REFERENCES cloud.keys, ADD COLUMN factory text NOT NULL DEFAULT '';
+`}, {Lowest: 2, Rights: append([]string{"credentials.factory SELECT", "credentials.id SELECT", "credentials.machine SELECT", "credentials.signed SELECT",
+	"hosts INSERT", "hosts SELECT", "hosts UPDATE", "primes INSERT", "primes SELECT", "primes UPDATE"}, firstRights...), Tables: `
+ALTER TABLE cloud.devices ADD COLUMN signed text NOT NULL DEFAULT 'person';
+ALTER TABLE cloud.credentials
+	ADD COLUMN id bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+	ADD COLUMN signed text NOT NULL DEFAULT 'person' CHECK (signed IN ('person', 'key', 'device'));
+UPDATE cloud.credentials SET signed = 'key' WHERE key IS NOT NULL;
+CREATE TABLE cloud.hosts (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	host bigint NOT NULL REFERENCES cloud.credentials (id) ON DELETE CASCADE,
+	seen timestamptz NOT NULL,
+	serves timestamptz NOT NULL,
+	handed boolean NOT NULL DEFAULT false,
+	aside jsonb NOT NULL DEFAULT '[]',
+	PRIMARY KEY (factory, host)
+);
+CREATE INDEX ON cloud.hosts (host);
+CREATE TABLE cloud.primes (
+	factory bigint PRIMARY KEY REFERENCES cloud.factories,
+	term bigint NOT NULL CHECK (term > 0),
+	host bigint REFERENCES cloud.credentials (id) ON DELETE SET NULL,
+	until timestamptz NOT NULL
+);
+CREATE INDEX ON cloud.primes (host);
+CREATE FUNCTION cloud.one_prime() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	IF NEW.term < OLD.term
+		OR NEW.host IS NOT NULL AND NEW.term = OLD.term AND (NEW.host IS DISTINCT FROM OLD.host OR OLD.until <= clock_timestamp())
+		OR NEW.host IS DISTINCT FROM OLD.host AND NEW.host IS NOT NULL AND OLD.host IS NOT NULL AND OLD.until > clock_timestamp() THEN
+		RAISE EXCEPTION 'another host is prime, or the number does not rise' USING ERRCODE = 'SP001';
+	END IF;
+	RETURN NEW;
+END $$;
+CREATE TRIGGER one_prime BEFORE UPDATE ON cloud.primes FOR EACH ROW EXECUTE FUNCTION cloud.one_prime();
+ALTER TABLE cloud.events ADD COLUMN term bigint NOT NULL DEFAULT 0, ADD COLUMN host bigint;
+CREATE FUNCTION cloud.only_prime() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	IF NEW.term = 0 AND NEW.host IS NULL AND NOT EXISTS (SELECT FROM cloud.primes WHERE factory = NEW.factory) THEN
+		RETURN NEW;
+	END IF;
+	PERFORM FROM cloud.primes WHERE factory = NEW.factory AND term = NEW.term AND host = NEW.host AND until > clock_timestamp() FOR SHARE;
+	IF NOT FOUND THEN
+		RAISE EXCEPTION 'the event is not from the prime' USING ERRCODE = 'SP001';
+	END IF;
+	RETURN NEW;
+END $$;
+CREATE TRIGGER only_prime BEFORE INSERT ON cloud.events FOR EACH ROW EXECUTE FUNCTION cloud.only_prime();
 `}}
 
 type plain string
@@ -132,6 +179,7 @@ func (v Versions) fits(at, lowest int) error {
 
 type querier interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
+	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
 
 func versionOf(ctx context.Context, q querier) (at, lowest int, err error) {

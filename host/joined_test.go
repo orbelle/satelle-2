@@ -50,7 +50,7 @@ func TestAC5TheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused(t *testing.
 	t.Cleanup(hub.Close)
 	server := s.StartServer(cloudtest.Ann, hub.URL).URL
 	b := s.SignIn(server, cloudtest.Ann)
-	_, err = client.Login(t.Context(), server, func(_ string, args ...any) {
+	_, err = client.Login(t.Context(), server, false, func(_ string, args ...any) {
 		for _, a := range args {
 			if word, ok := a.(string); ok && regexp.MustCompile(`^[A-Z]{4}-[A-Z]{4}$`).MatchString(word) {
 				cloudtest.Confirm(b, server, word, "approve")
@@ -82,10 +82,10 @@ func TestAC5TheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused(t *testing.
 	if want := 2 + (len(kept)-1-batch+batch-1)/batch; batches != want {
 		t.Errorf("AC5: %d batches were sent, and not %d", batches, want)
 	}
-	must(t, w.setJoined(joined{server, "trial", 1}, nil))
+	must(t, w.setJoined(func(*joined) *joined { return &joined{Server: server, Name: "trial", Sent: 1} }))
 	must(t, w.send(t.Context()))
 	unsent(0)
-	must(t, w.sent(&joined{Server: "https://another.example", Name: "trial"}, cloud.Head{Sequence: 1}))
+	must(t, w.sent(&joined{Server: "https://another.example", Name: "trial"}, 1))
 	unsent(0)
 	reader := s.Open(t, cloudtest.Ann, log.New(io.Discard, "", 0))
 	defer reader.Close()
@@ -109,7 +109,7 @@ func TestAC5TheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused(t *testing.
 	if j, err := other.Joined(); j != nil || err != nil {
 		t.Errorf("AC5: a factory that was refused is joined: %+v %v", j, err)
 	}
-	must(t, other.setJoined(joined{server, "trial", 0}, nil))
+	must(t, other.setJoined(func(*joined) *joined { return &joined{Server: server, Name: "trial", Sent: 0} }))
 	holds(t, other.send(t.Context()), "not the first of this ledger")
 }
 

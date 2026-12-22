@@ -60,6 +60,7 @@ func TestAC2AKeyThatIsMissingOrWrongIsRefusedAndNotRepeated(t *testing.T) {
 	w.refused("set SATELLE_AGENT_SIGNIN_KEY, or name with --key-from", "login", nowhere, "--key")
 	w.refused("--key-from failed: exit status 3: the store is shut", "login", nowhere, "--key-from", "echo the store is shut >&2; exit 3")
 	w.refused("satelle COMMAND", "login", nowhere, "--key-from")
+	w.refused("satelle COMMAND", "login", nowhere, "--key", "--device")
 	for name, args := range map[string][]string{
 		"the variable":         {"login", nowhere, "--key"},
 		"a command":            {"login", nowhere, "--key", "--key-from", "echo not-a-private-key"},

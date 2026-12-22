@@ -30,8 +30,17 @@ const (
 	FactoriesPath = "/v1/factories"
 	HeadPath      = "/v1/head"
 	EventsPath    = "/v1/events"
+	HostsPath     = "/v1/hosts"
+	PrimePath     = "/v1/prime"
+	HandBackPath  = "/v1/hand-back"
 
 	signedFor = "satelle login --key\n"
+)
+
+const (
+	ByPerson = "person"
+	ByKey    = "key"
+	ByDevice = "device"
 )
 
 var ErrNotFound = errors.New("not found")
@@ -42,9 +51,42 @@ type Factory struct {
 	Last   time.Time
 }
 
+type Aside struct {
+	File   string `json:"file"`
+	Events int    `json:"events"`
+}
+
+type Host struct {
+	ID         int64     `json:"id"`
+	Machine    string    `json:"machine"`
+	Signed     string    `json:"signed_in_as"`
+	Seen       time.Time `json:"seen"`
+	Prime      bool      `json:"prime"`
+	This       bool      `json:"this"`
+	HandedBack bool      `json:"handed_back"`
+	Aside      []Aside   `json:"aside,omitempty"`
+}
+
+func (h Host) Name() string { return fmt.Sprintf("%s (host %d)", h.Machine, h.ID) }
+
+type Beat struct {
+	Leaves bool    `json:"leaves"`
+	Aside  []Aside `json:"aside"`
+}
+
+type Naming struct {
+	Term         uint64 `json:"term"`
+	Prime        bool   `json:"prime"`
+	Yield        bool   `json:"yield"`
+	Milliseconds int64  `json:"milliseconds"`
+	Head         Head   `json:"head"`
+	Hosts        []Host `json:"hosts"`
+}
+
 type Reader interface {
 	Factories(ctx context.Context, account int64) ([]Factory, error)
 	Events(ctx context.Context, account int64, factory string, after uint64) ([]ledger.Event, error)
+	Hosts(ctx context.Context, account int64, factory string) ([]Host, error)
 }
 
 type Health struct {
@@ -69,6 +111,7 @@ func Refuse(status int, format string, args ...any) error {
 
 type Asked struct {
 	Machine string `json:"machine"`
+	Device  bool   `json:"device"`
 }
 
 type Device struct {

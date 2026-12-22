@@ -168,7 +168,7 @@ done
 // After the run it stops what is left and fails the run, naming them
 // (Leftovers); a watchdog outside the binary stops them too when the binary
 // ends without reaching that check, as on a timeout.
-func Main(m *testing.M) int {
+func Main(m interface{ Run() int }) int {
 	mark := fmt.Sprintf("%s=%d-%d", ReapEnv, os.Getpid(), time.Now().UnixNano())
 	k, v, _ := strings.Cut(mark, "=")
 	var env []string

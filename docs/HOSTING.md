@@ -27,7 +27,10 @@ do not apply to these two.
   (its redirect address is `SATELLE_SERVER_BASE_URL` + `/auth/callback`), the
   start page, the pages of each factory under `/f/`, and the sign-in of
   machines. `satelle-hub` is for machines: it takes the ledgers of the factories
-  that have joined.
+  that have joined, and names one host of each factory prime, by the clock of
+  the database. Only the prime's events are taken. After a schema update a hub of
+  the release before goes on taking the events of a factory until its first
+  prime is named.
 - Each keeps no data on its machine, can run as several copies, and deploys
   alone. A copy of `satelle-server` holds in memory what it folded of a factory,
   reads only what is new for each page, and forgets a factory that nobody has

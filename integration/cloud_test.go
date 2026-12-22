@@ -25,7 +25,6 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
-	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -36,6 +35,7 @@ type installed struct {
 	home    string
 	said    lockedBuffer
 	db      cloudtest.Database
+	env     []string
 }
 
 type program struct {
@@ -57,7 +57,7 @@ func install(t *testing.T) *installed {
 func (i *installed) command(name string, named ...string) func(args ...string) *exec.Cmd {
 	return func(args ...string) *exec.Cmd {
 		cmd := fixtureCommand(i.t, filepath.Join(i.bin, name), args...)
-		cmd.Env = append(cmd.Env, named...)
+		cmd.Env = append(append(cmd.Env, i.env...), named...)
 		cmd.Dir = i.home
 		return cmd
 	}
@@ -200,9 +200,9 @@ func (i *installed) confirmed(server string, b *browsertest.Browser, cmd *exec.C
 	return p, asked
 }
 
-func (i *installed) login(server string, b *browsertest.Browser) {
+func (i *installed) login(server string, b *browsertest.Browser, how ...string) {
 	i.t.Helper()
-	cmd := i.command("satelle")("login", server)
+	cmd := i.command("satelle")(append(append([]string{"login"}, how...), server)...)
 	p, asked := i.confirmed(server, b, cmd)
 	machine, _ := os.Hostname()
 	if !strings.Contains(asked.Body, machine) {
@@ -338,35 +338,25 @@ func (i *installed) finding(what string) host.Finding {
 	return found[at]
 }
 
-func database(t *testing.T) cloudtest.Database {
-	t.Helper()
-	address := os.Getenv(pgtest.Env)
-	if address == "" {
-		started, stop, err := pgtest.Start(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(stop)
-		address = started
-	}
-	return cloudtest.EmptyAt(t, address)
+func (i *installed) services(server, hub string, issuer *oidctest.Issuer) (hubProgram, serverProgram func(args ...string) *exec.Cmd) {
+	return i.command("satelle-hub", "SATELLE_HUB_BASE_URL="+hub, "SATELLE_HUB_DATABASE_URL="+i.db.Hub),
+		i.command("satelle-server", "SATELLE_SERVER_BASE_URL="+server, "SATELLE_SERVER_HUB_URL="+hub, "SATELLE_SERVER_SITE_URL=https://site.example",
+			"SATELLE_SERVER_DATABASE_URL="+i.db.Server, "SATELLE_SERVER_OIDC_ISSUER="+issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
+			"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann",
+			"SATELLE_SERVER_HUB_LOGIN="+i.db.HubRole, "SATELLE_SERVER_HUB_PASSWORD="+cloudtest.Password)
 }
 
 func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) {
 	i := install(t)
-	i.db = database(t)
+	i.db = cloudtest.Empty(t)
 	issuer := oidctest.New(t, "satelle", "provider-secret-1")
 	serverAddr, hubAddr, serverMetrics, hubMetrics := freeAddress(t), freeAddress(t), freeAddress(t), freeAddress(t)
 	server, hub := "http://"+serverAddr, "http://"+hubAddr
 
-	hubProgram := i.command("satelle-hub", "SATELLE_HUB_BASE_URL="+hub, "SATELLE_HUB_DATABASE_URL="+i.db.Hub)
-	serverSettings := []string{"SATELLE_SERVER_BASE_URL=" + server, "SATELLE_SERVER_HUB_URL=" + hub, "SATELLE_SERVER_SITE_URL=https://site.example",
-		"SATELLE_SERVER_DATABASE_URL=" + i.db.Server, "SATELLE_SERVER_OIDC_ISSUER=" + issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
-		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann",
-		"SATELLE_SERVER_HUB_LOGIN=" + i.db.HubRole, "SATELLE_SERVER_HUB_PASSWORD=" + cloudtest.Password}
-	serverProgram := i.command("satelle-server", serverSettings...)
-	wrong := i.command("satelle-server", append(serverSettings, "SATELLE_SERVER_DATABASE_URL="+strings.Replace(i.db.Server, cloudtest.Password, "a-wrong-password", 1))...)
-	out, err := wrong("serve", "--addr", serverAddr).CombinedOutput()
+	hubProgram, serverProgram := i.services(server, hub, issuer)
+	wrong := serverProgram("serve", "--addr", serverAddr)
+	wrong.Env = append(wrong.Env, "SATELLE_SERVER_DATABASE_URL="+strings.Replace(i.db.Server, cloudtest.Password, "a-wrong-password", 1))
+	out, err := wrong.CombinedOutput()
 	if said := string(out); err == nil || strings.Count(said, "\n") != 1 || !strings.Contains(said, "the check that the database can be reached failed") || strings.Contains(said, "a-wrong-password") {
 		t.Fatalf("AC7: the server with a wrong login: %v\n%s", err, said)
 	}

@@ -20,6 +20,7 @@ type view struct {
 	Machine   string
 	Word      string
 	Approved  bool
+	AsDevice  bool
 	Key       *cloud.Key
 	Keys      []cloud.Key
 
@@ -68,7 +69,7 @@ var templates = assets.Page("page", `{{template "top" .}}
 <p>The machine <strong>{{$.Machine}}</strong> asks for a key that signs machines in as {{$.Session.Principal}}, with nobody present. Approve it only if you started this yourself, and the machine shows the same fingerprint.</p>
 <dl class="fields"><dt>Name</dt><dd>{{.Name}}</dd><dt>Fingerprint</dt><dd><code>{{.Fingerprint}}</code></dd><dt>Machine</dt><dd>{{$.Machine}}</dd><dt>Good for</dt><dd>{{with .Factory}}the factory {{.}} only{{else}}every factory of {{$.Session.Principal}}{{end}}</dd></dl>
 {{else}}<h1>Sign {{.Machine}} in?</h1>
-<p>The machine <strong>{{.Machine}}</strong> asks to act for {{.Session.Principal}}. Approve it only if you started this yourself.</p>
+<p>The machine <strong>{{.Machine}}</strong> asks to act for {{.Session.Principal}}{{if .AsDevice}}, as a device that is only there to work{{end}}. Approve it only if you started this yourself.</p>
 {{end}}<form method="post" action="{{.Device}}"><input type="hidden" name="form" value="{{.Form}}"><input type="hidden" name="user_code" value="{{.Word}}">
 <button type="submit" name="decision" value="approve">Approve</button>
 <button type="submit" name="decision" value="deny">Deny</button></form>

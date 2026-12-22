@@ -1,0 +1,185 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/orbelle/satelle/v2/cloud"
+)
+
+const Lease = 20 * time.Second
+
+var ErrNotPrime = errors.New("this host is not prime under that number")
+
+func fenced(err error) error {
+	var refused *pgconn.PgError
+	if errors.As(err, &refused) && refused.Code == "SP001" {
+		return ErrNotPrime
+	}
+	return err
+}
+
+type factory struct {
+	tx    pgx.Tx
+	id    int64
+	who   Machine
+	now   time.Time
+	head  cloud.Head
+	term  uint64
+	prime int64
+	until time.Time
+}
+
+func held(ctx context.Context, tx pgx.Tx, who Machine, name string) (*factory, error) {
+	f := &factory{tx: tx, who: who}
+	var err error
+	if f.id, err = factoryID(ctx, tx, who.Account, name); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", f.id); err != nil {
+		return nil, err
+	}
+	if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&f.now); err != nil {
+		return nil, err
+	}
+	if f.head, err = headOf(ctx, tx, f.id); err != nil {
+		return nil, err
+	}
+	err = tx.QueryRow(ctx, "SELECT term, coalesce(host, 0), until FROM cloud.primes WHERE factory = $1", f.id).Scan(&f.term, &f.prime, &f.until)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return f, err
+}
+
+func (f *factory) valid() bool { return f.prime != 0 && f.until.After(f.now) }
+
+func (f *factory) name(ctx context.Context) (uint64, error) {
+	rise := 1
+	if f.valid() && f.prime == f.who.Host {
+		rise = 0
+	}
+	f.prime, f.until = f.who.Host, f.now.Add(Lease)
+	err := f.tx.QueryRow(ctx, `INSERT INTO cloud.primes AS p (factory, term, host, until) VALUES ($1, 1, $2, $3) ON CONFLICT (factory) DO UPDATE
+		SET term = p.term + $4, host = $2, until = $3 RETURNING term`, f.id, f.prime, f.until, rise).Scan(&f.term)
+	return f.term, fenced(err)
+}
+
+func (f *factory) release(ctx context.Context) error {
+	f.prime = 0
+	_, err := f.tx.Exec(ctx, "UPDATE cloud.primes SET host = NULL, until = $2 WHERE factory = $1", f.id, f.now)
+	return err
+}
+
+type serving struct {
+	cloud.Host
+	serves time.Time
+}
+
+func (s serving) before(o serving) bool {
+	if s.HandedBack != o.HandedBack {
+		return o.HandedBack
+	}
+	return s.Signed != cloud.ByDevice && o.Signed == cloud.ByDevice
+}
+
+func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err error) {
+	serves := f.now.Add(Lease)
+	if b.Leaves {
+		serves = f.now
+	}
+	aside, err := json.Marshal(slices.Concat([]cloud.Aside{}, b.Aside))
+	if err != nil {
+		return n, err
+	}
+	if _, err := f.tx.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, aside) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (factory, host) DO UPDATE SET seen = $3, serves = $4, aside = $5`, f.id, f.who.Host, f.now, serves, string(aside)); err != nil {
+		return n, err
+	}
+	all, err := list(ctx, f.tx, f.id, f.who.Host)
+	if err != nil {
+		return n, err
+	}
+	me := all[slices.IndexFunc(all, func(s serving) bool { return s.This })]
+	better := slices.ContainsFunc(all, func(s serving) bool { return s.serves.After(f.now) && s.before(me) })
+	mine := f.valid() && f.prime == f.who.Host
+	switch {
+	case b.Leaves:
+		if f.prime == f.who.Host {
+			err = f.release(ctx)
+		}
+	case better:
+		n.Yield = mine
+	case mine || !f.valid():
+		_, err = f.name(ctx)
+	}
+	n.Term, n.Head = f.term, f.head
+	n.Milliseconds = Lease.Milliseconds()
+	if n.Prime = f.valid() && f.prime == f.who.Host; n.Prime {
+		n.Milliseconds = f.until.Sub(f.now).Milliseconds()
+	}
+	for _, s := range all {
+		s.Prime = f.valid() && s.ID == f.prime
+		n.Hosts = append(n.Hosts, s.Host)
+	}
+	return n, err
+}
+
+func (h *Hub) Beat(ctx context.Context, who Machine, name string, b cloud.Beat) (n cloud.Naming, err error) {
+	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
+		f, err := held(ctx, tx, who, name)
+		if err == nil {
+			n, err = f.beat(ctx, b)
+		}
+		return err
+	})
+	return n, err
+}
+
+func (h *Hub) HandBack(ctx context.Context, who Machine, name string) ([]cloud.Host, error) {
+	id, err := factoryID(ctx, h.pool, who.Account, name)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := h.pool.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, handed) VALUES ($1, $2, clock_timestamp(), clock_timestamp(), true)
+		ON CONFLICT (factory, host) DO UPDATE SET seen = clock_timestamp(), handed = true`, id, who.Host); err != nil {
+		return nil, err
+	}
+	return h.Hosts(ctx, who, name)
+}
+
+func (h *Hub) Hosts(ctx context.Context, who Machine, name string) ([]cloud.Host, error) {
+	return hosts(ctx, h.pool, who.Account, name, who.Host)
+}
+
+func hosts(ctx context.Context, q querier, account int64, name string, this int64) ([]cloud.Host, error) {
+	id, err := factoryID(ctx, q, account, name)
+	if err != nil {
+		return nil, err
+	}
+	all, err := list(ctx, q, id, this)
+	found := []cloud.Host{}
+	for _, s := range all {
+		found = append(found, s.Host)
+	}
+	return found, err
+}
+
+func list(ctx context.Context, q querier, id, this int64) ([]serving, error) {
+	rows, err := q.Query(ctx, `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.aside, coalesce(p.host = h.host AND p.until > clock_timestamp(), false)
+		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory WHERE h.factory = $1 ORDER BY h.host`, id)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (s serving, err error) {
+		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Prime)
+		s.This = s.ID == this
+		return s, err
+	})
+}

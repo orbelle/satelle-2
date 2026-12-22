@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/web/assets"
@@ -29,6 +30,7 @@ type Factory struct {
 type Source interface {
 	Factories(ctx context.Context) ([]Factory, error)
 	Events(ctx context.Context, factory string, after uint64) ([]ledger.Event, error)
+	Hosts(ctx context.Context, factory string) ([]cloud.Host, error)
 }
 
 type Site struct {
@@ -61,6 +63,7 @@ type page struct {
 	Name    string
 	Base    string
 	Status  status
+	Hosts   []cloud.Host
 	Content any
 	state   engine.State
 }
@@ -187,6 +190,11 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 		return nil, false, nil
 	}
 	p := page{Layout: h.layout(r, title+" · "+f.Name), Name: f.Name, Base: Address(f.ID), Status: k.status, Content: content, state: k.state}
+	if template == "overview" {
+		if p.Hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
+			return nil, false, err
+		}
+	}
 	count := "none"
 	if n := len(k.status.Person); n != 0 {
 		count = strconv.Itoa(n)

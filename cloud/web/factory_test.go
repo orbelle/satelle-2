@@ -66,7 +66,7 @@ func (f *factory) story(id, title string) {
 
 func (f *factory) send() {
 	f.t.Helper()
-	if _, err := f.at.Send(f.t.Context(), f.name, f.kept[f.sent:]); err != nil {
+	if _, err := f.at.Send(f.t.Context(), f.name, 0, f.kept[f.sent:]); err != nil {
 		f.t.Fatal(err)
 	}
 	f.sent = len(f.kept)

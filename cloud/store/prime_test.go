@@ -1,0 +1,255 @@
+package store_test
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/store"
+)
+
+func (s stage) joined(t *testing.T, account int64, as string) store.Machine {
+	t.Helper()
+	var token string
+	if as == cloud.ByKey {
+		token = s.withKey(t, s.key(t, account, store.Secret(), "trial"), "")
+	} else {
+		token = s.signIn(t, account, "", as)
+	}
+	who, err := s.hub.Who(t.Context(), token)
+	must(t, err)
+	_, err = s.hub.Join(t.Context(), who, "trial", cloudtest.Ledger(1, "{}")[0])
+	must(t, err)
+	return who
+}
+
+func (s stage) beat(t *testing.T, who store.Machine, leaves bool) cloud.Naming {
+	t.Helper()
+	n, err := s.hub.Beat(t.Context(), who, "trial", cloud.Beat{Leaves: leaves})
+	must(t, err)
+	return n
+}
+
+func (s stage) lapse(t *testing.T) {
+	t.Helper()
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()", "UPDATE cloud.hosts SET serves = clock_timestamp()")
+}
+
+func TestAC2AHostOfAPersonOrAKeyComesBeforeADeviceAndOneThatHandedBackComesLast(t *testing.T) {
+	t.Parallel()
+	for _, first := range []string{"person", "key"} {
+		s := open(t)
+		account, _ := s.ann(t)
+		device, better := s.joined(t, account, "device"), s.joined(t, account, first)
+		n := s.beat(t, device, false)
+		if !n.Prime || n.Yield || n.Milliseconds != store.Lease.Milliseconds() || len(n.Hosts) != 2 {
+			t.Fatalf("AC2: a device that serves alone: %+v", n)
+		}
+		if other := s.beat(t, better, false); other.Prime || other.Term != n.Term || !other.Hosts[0].Prime || !other.Hosts[1].This {
+			t.Fatalf("AC2: two are prime: %+v", other)
+		}
+		if again := s.beat(t, device, false); !again.Prime || !again.Yield || again.Milliseconds >= n.Milliseconds {
+			t.Errorf("AC2: a device beside a host of a %s is not asked to hand over: %+v", first, again)
+		}
+		s.beat(t, device, true)
+		if s.beat(t, device, false).Prime {
+			t.Errorf("AC2: a device is named while a host of a %s serves", first)
+		}
+		after := s.beat(t, better, false)
+		if !after.Prime || after.Term <= n.Term {
+			t.Fatalf("AC2: the host of a %s: %+v after %+v", first, after, n)
+		}
+		hosts, err := s.hub.HandBack(t.Context(), better, "trial")
+		if err != nil || !hosts[1].HandedBack {
+			t.Fatalf("AC2: %+v %v", hosts, err)
+		}
+		if !s.beat(t, better, false).Yield {
+			t.Error("AC2: the role was handed back and stays")
+		}
+		s.beat(t, better, true)
+		if !s.beat(t, device, false).Prime || s.beat(t, better, false).Prime {
+			t.Error("AC2: a host that handed back is chosen while another can be")
+		}
+		s.lapse(t)
+		if !s.beat(t, better, false).Prime {
+			t.Error("AC2: a host that handed back is not chosen when no other can be")
+		}
+	}
+}
+
+func TestAC2TwoCopiesOfTheHubNeverNameTwo(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	copied, err := store.OpenHub(t.Context(), s.Hub, nil)
+	must(t, err)
+	t.Cleanup(copied.Close)
+	var hosts []store.Machine
+	for range 6 {
+		hosts = append(hosts, s.joined(t, account, "device"))
+	}
+	last := uint64(0)
+	for range 8 {
+		var all sync.WaitGroup
+		var mu sync.Mutex
+		var terms []uint64
+		for i, who := range hosts {
+			hub := []*store.Hub{s.hub, copied}[i%2]
+			all.Go(func() {
+				n, err := hub.Beat(t.Context(), who, "trial", cloud.Beat{})
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil {
+					t.Error(err)
+				} else if n.Prime {
+					terms = append(terms, n.Term)
+				}
+			})
+		}
+		all.Wait()
+		if len(terms) != 1 || terms[0] <= last {
+			t.Fatalf("AC2: the primes named at once have the numbers %v, after %d", terms, last)
+		}
+		last = terms[0]
+		s.lapse(t)
+	}
+}
+
+func TestAC3TheDatabaseTakesEventsOnlyFromThePrimeUnderItsNumber(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	one, two := s.joined(t, account, "person"), s.joined(t, account, "person")
+	events := cloudtest.Ledger(5, "{}")
+	add := func(who store.Machine, term uint64, from, to int) error {
+		_, err := s.hub.Add(t.Context(), who, "trial", term, events[from:to])
+		return err
+	}
+	first := s.beat(t, one, false).Term
+	must(t, add(one, first, 1, 2))
+	for name, err := range map[string]error{"another host": add(two, first, 2, 3), "a number that nobody was given": add(one, first+1, 2, 3), "a host with no number": add(two, 0, 2, 3)} {
+		if !errors.Is(err, store.ErrNotPrime) {
+			t.Errorf("AC3: %s: %v", name, err)
+		}
+	}
+	s.lapse(t)
+	if err := add(one, first, 2, 3); !errors.Is(err, store.ErrNotPrime) {
+		t.Errorf("AC3: after its time: %v", err)
+	}
+	again := s.beat(t, one, false)
+	if !again.Prime || again.Term <= first {
+		t.Fatalf("AC3: a host that is named again after its time has number %d after %d", again.Term, first)
+	}
+	if err := add(one, first, 2, 3); !errors.Is(err, store.ErrNotPrime) {
+		t.Errorf("AC3: the number of the naming before, from the same host: %v", err)
+	}
+	if renewed := s.beat(t, one, false); renewed.Term != again.Term {
+		t.Errorf("AC2: a renewal within the time changes the number from %d to %d", again.Term, renewed.Term)
+	}
+	s.lapse(t)
+	_, err := connect(t, s.Hub).Exec(t.Context(), "UPDATE cloud.primes SET until = clock_timestamp() + interval '1 minute'")
+	var late *pgconn.PgError
+	if !errors.As(err, &late) || late.Code != "SP001" {
+		t.Errorf("AC3: the database takes a renewal after the time without a new number: %v", err)
+	}
+	second := s.beat(t, two, false).Term
+	if second <= first {
+		t.Fatalf("AC3: the number went from %d to %d", first, second)
+	}
+	if err := add(one, first, 2, 3); !errors.Is(err, store.ErrNotPrime) {
+		t.Errorf("AC3: an earlier number: %v", err)
+	}
+	must(t, add(two, second, 2, 3))
+
+	hub := connect(t, s.Hub)
+	insert := "INSERT INTO cloud.events (factory, sequence, hash, event, term, host) SELECT id, 9, '', '', %d, %d FROM cloud.factories"
+	for name, statement := range map[string]string{
+		"an earlier number": fmt.Sprintf(insert, first, one.Host), "another host": fmt.Sprintf(insert, second, one.Host), "no number": "INSERT INTO cloud.events (factory, sequence, hash, event) SELECT id, 9, '', '' FROM cloud.factories",
+		"a second prime":        fmt.Sprintf("UPDATE cloud.primes SET host = %d, term = term + 1", one.Host),
+		"a number that falls":   "UPDATE cloud.primes SET term = term - 1",
+		"a name with no number": fmt.Sprintf("UPDATE cloud.primes SET host = %d", one.Host),
+	} {
+		_, err := hub.Exec(t.Context(), statement)
+		var refused *pgconn.PgError
+		if !errors.As(err, &refused) || refused.Code != "SP001" {
+			t.Errorf("AC3: the database takes %s from the role of the hub: %v", name, err)
+		}
+	}
+}
+
+func TestAC2ASignInThatIsReplacedStaysTheSameHostAndOneThatIsRevokedIsNoHost(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	token := s.token(t, account, "")
+	who, err := s.hub.Who(t.Context(), token)
+	must(t, err)
+	_, err = s.hub.Join(t.Context(), who, "trial", cloudtest.Ledger(1, "{}")[0])
+	must(t, err)
+	other := s.joined(t, account, "person")
+	s.beat(t, who, false)
+	token = s.token(t, account, token)
+	if again, err := s.hub.Who(t.Context(), token); err != nil || again != who || !s.beat(t, who, false).Prime {
+		t.Fatalf("a new sign-in is another host: %+v %v", again, err)
+	}
+	keyed := s.withKey(t, s.key(t, account, "ci", "trial"), token)
+	limited, err := s.hub.Who(t.Context(), keyed)
+	must(t, err)
+	if n := s.beat(t, limited, false); limited.Host != who.Host || limited.Only != "trial" || !n.Prime || n.Hosts[0].Signed != cloud.ByKey {
+		t.Errorf("a sign-in with a key in place of a person's is another host, or keeps how it signed in: %+v %+v", limited, n)
+	}
+	token = s.token(t, account, keyed)
+	if again, err := s.hub.Who(t.Context(), token); err != nil || again != who {
+		t.Errorf("a person's sign-in in place of one with a key: %+v %v", again, err)
+	}
+	must(t, s.server.RevokeKey(t.Context(), account, "ci"))
+	if n := s.beat(t, who, false); !n.Prime || n.Hosts[0].Signed != cloud.ByPerson {
+		t.Errorf("a person's sign-in ends with the key that it replaced: %+v", n)
+	}
+	must(t, s.server.Revoke(t.Context(), token))
+	if n := s.beat(t, other, false); !n.Prime || len(n.Hosts) != 1 {
+		t.Errorf("a host whose sign-in is revoked still counts: %+v", n)
+	}
+}
+
+func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
+	t.Parallel()
+	d := cloudtest.Before(t)
+	events := cloudtest.Ledger(4, "{}")
+	cloudtest.Hold(t, d.Owner, 1, events[:2])
+	server := d.Open(t, cloudtest.Ann, silent)
+	t.Cleanup(server.Close)
+	if at, err := server.Known(t.Context()); err != nil || at != 3 {
+		t.Fatalf("AC7: %d %v", at, err)
+	}
+	cloudtest.Hold(t, d.Hub, 1, events[2:3])
+	hub, err := store.OpenHub(t.Context(), d.Hub, nil)
+	must(t, err)
+	t.Cleanup(hub.Close)
+	who, err := hub.Who(t.Context(), "the token of v2.3.4")
+	must(t, err)
+	if head, err := hub.Add(t.Context(), who, "trial", 0, events[3:]); err != nil || head.Sequence != 4 {
+		t.Errorf("AC7: the host that joined before sends without a number: %+v %v", head, err)
+	}
+	_, err = connect(t, d.Hub).Exec(t.Context(), "INSERT INTO cloud.events (factory, sequence, hash, event) VALUES (1, 5, '', '')")
+	var refused *pgconn.PgError
+	if !errors.As(err, &refused) || refused.Code != "SP001" {
+		t.Errorf("AC7: the hub of the release before adds an event after a host was named: %v", err)
+	}
+	if got, err := server.Events(t.Context(), 1, "trial", 0); err != nil || !slices.Equal(got, events) {
+		t.Errorf("AC7: %+v %v", got, err)
+	}
+	hosts, err := server.Hosts(t.Context(), 1, "trial")
+	if err != nil || len(hosts) != 1 || hosts[0].Signed != cloud.ByPerson || hosts[0].Machine != "nuc" || !hosts[0].Prime {
+		t.Errorf("AC7: %+v %v", hosts, err)
+	}
+	if n := count(t, connect(t, d.Owner), "SELECT count(*) FROM cloud.hosts WHERE seen > clock_timestamp() - interval '1 minute'"); n != 1 {
+		t.Errorf("AC7: %d hosts were seen just now", n)
+	}
+}
