@@ -226,10 +226,7 @@ func (s *service) carry(ctx context.Context, root string, w *work) error {
 		return err
 	}
 	defer f.Close()
-	f.lent = &lent{s.watch, func(ready bool) bool {
-		w.ready.Store(ready)
-		return ready && s.ready()
-	}}
+	f.lent = s.lend(w)
 	s.say(root, root+": the service works for this factory")
 	looking, done := context.WithCancel(ctx)
 	var beside sync.WaitGroup
@@ -237,6 +234,13 @@ func (s *service) carry(ctx context.Context, root string, w *work) error {
 	defer beside.Wait()
 	defer done()
 	return f.serveAs(ctx, s.watch.program, s.version, func(what string) { s.tell(root + ": " + what) })
+}
+
+func (s *service) lend(w *work) *lent {
+	return &lent{s.watch, func(ready bool) bool {
+		w.ready.Store(ready)
+		return ready && s.ready()
+	}}
 }
 
 func (s *service) ready() bool {

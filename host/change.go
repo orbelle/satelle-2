@@ -43,6 +43,7 @@ type watch struct {
 	program string
 	start   os.FileInfo
 	mu      sync.Mutex
+	good    os.FileInfo
 	bad     os.FileInfo
 	fault   error
 }
@@ -119,10 +120,18 @@ func (w *watch) next(ctx context.Context) (said string, fault error) {
 	if ctx.Err() != nil {
 		return "", nil
 	}
+	w.good = now
 	if err != nil {
-		w.bad, w.fault = now, err
+		w.good, w.bad, w.fault = nil, now, err
 	}
 	return said, err
+}
+
+func (w *watch) same() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	now, err := os.Stat(w.program)
+	return err == nil && unchanged(now, w.good)
 }
 
 func (c *change) replaced(ctx context.Context) bool {
@@ -167,6 +176,11 @@ func (s *shift) step(ctx context.Context) error {
 		s.Change = &Change{Next: s.said, Since: time.Now()}
 		s.tell(fmt.Sprintf("%s is now %s: nothing new is started, and serve goes on as that program when what runs has ended", s.Program, s.Next))
 		s.note()
+	} else if !s.watch.same() && !s.replaced(ctx) {
+		if ctx.Err() == nil {
+			s.takeBack()
+		}
+		return nil
 	}
 	if ended := s.done == nil && !s.f.share.holds(); !s.f.lent.together(ended || s.late(ctx)) {
 		return nil

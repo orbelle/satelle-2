@@ -16,7 +16,10 @@ import (
 	"time"
 )
 
-const stopping = 90 * time.Second
+const (
+	stopping = 90 * time.Second
+	pending  = ".pending"
+)
 
 type system interface {
 	define(program string) (path, text string, err error)
@@ -273,12 +276,18 @@ func install(ctx context.Context, s system) (did []string, err error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	changed := string(was) != text
-	if changed {
-		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), replace(path, text)); err != nil {
+	wrong := string(was) != text
+	changed := wrong || exists(path+pending)
+	if wrong {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), writeFile(path+pending, "")); err != nil {
+			return nil, err
+		}
+		if err := replace(path, text); err != nil {
 			return nil, err
 		}
 		did = append(did, "wrote "+path)
+	}
+	if changed {
 		if err := s.reload(ctx); err != nil {
 			return did, err
 		}
@@ -297,6 +306,9 @@ func install(ctx context.Context, s system) (did []string, err error) {
 		return did, nil
 	}
 	if err := s.start(ctx, runs); err != nil {
+		return did, err
+	}
+	if err := os.RemoveAll(path + pending); err != nil {
 		return did, err
 	}
 	if runs {
@@ -321,7 +333,7 @@ func remove(ctx context.Context, s system) (did []string, err error) {
 	if err := s.remove(ctx); err != nil {
 		return nil, err
 	}
-	if err := errors.Join(os.Remove(path), s.reload(ctx)); err != nil {
+	if err := errors.Join(os.Remove(path), os.RemoveAll(path+pending), s.reload(ctx)); err != nil {
 		return nil, err
 	}
 	return []string{"stopped the service", "removed " + path}, nil
@@ -362,6 +374,8 @@ func lookAtService(ctx context.Context, s system, root string) (seen Service) {
 		there = unread
 	case string(data) != text:
 		there = fmt.Errorf("%s is not what this program would write", path)
+	case exists(path + pending):
+		there = fmt.Errorf("the service was not started since %s was written", path)
 	}
 	if err != nil || unread != nil {
 		runs = errors.New("the service does not run: it is not there")

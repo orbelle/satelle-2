@@ -6,6 +6,7 @@ unit=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/satelle.service
 test "$1" = --user || { echo "not the system of the user" >&2; exit 1; }
 test ! -e "$at/broken" || { echo "Failed to connect to bus" >&2; exit 1; }
 shift
+test ! -e "$at/fails-$1" || { echo "$1 fails" >&2; exit 1; }
 case $1 in
 daemon-reload) ;;
 is-enabled)

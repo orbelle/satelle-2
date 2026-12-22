@@ -208,6 +208,35 @@ func TestAC1InstallMakesStartsAndNamesTheServiceAndASecondTimeChangesNothing(t *
 	}
 }
 
+func TestAC1InstallThatFailedOnTheWayIsFinishedByTheNext(t *testing.T) {
+	t.Parallel()
+	for _, verb := range []string{"daemon-reload", "restart"} {
+		t.Run(verb, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.install()
+			w.write(w.unit(), "[Service]\nExecStart=/bin/false\n")
+			w.setting("fails-" + verb)
+			w.refused(verb+" fails", "service", "install")
+			w.wants("the old definition still runs", map[string]string{there: mend})
+			w.refused(verb+" fails", "service", "install")
+			w.without("fails-" + verb)
+			before := len(w.changing())
+			if out := w.ok("service", "install"); !strings.Contains(out, "stopped the service and started it as it is defined now") {
+				t.Errorf("the next install says:\n%s", out)
+			}
+			want := []string{"systemctl --user daemon-reload", "systemctl --user restart satelle.service"}
+			if got := w.changing()[before:]; !slices.Equal(got, want) {
+				t.Errorf("the next install called %v", got)
+			}
+			w.wants("mended", map[string]string{})
+			if out := w.ok("service", "install"); out != "the service is already right" {
+				t.Errorf("after that install says:\n%s", out)
+			}
+		})
+	}
+}
+
 func TestAC1RemoveTakesTheServiceAwayAndLeavesTheFactories(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 func listed(t *testing.T, want ...string) {
@@ -186,5 +188,69 @@ func TestAC6WhileTheProgramChangesNoFactoryIsStarted(t *testing.T) {
 	busy.stop()
 	if !s.round(t.Context()) || len(s.works) != 0 {
 		t.Errorf("the service does not go on as the new program when all have ended: %v", s.works)
+	}
+}
+
+func TestAC6AChangeThatIsTakenBackIsTakenBackInEveryFactory(t *testing.T) {
+	t.Parallel()
+	for name, spoil := range map[string]func(t *testing.T, program string){
+		"gone":         func(t *testing.T, program string) { must(t, os.Remove(program)) },
+		"as it was":    func(t *testing.T, program string) { must(t, os.Rename(program+".kept", program)) },
+		"does not run": func(t *testing.T, program string) { write(t, program, "#!/bin/sh\nexit 1\n") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			busy, idle := newSmall(t), newSmall(t)
+			open := filepath.Join(t.TempDir(), "open")
+			busy.holds(open)
+			git(t, busy.Root, "commit", "--quiet", "--all", "-m", "Hold")
+			program := filepath.Join(t.TempDir(), "satelle")
+			write(t, program, "the program that runs")
+			must(t, os.Link(program, program+".kept"))
+			write(t, program+".next", "#!/bin/sh\necho satelle 2.9.2\n")
+			must(t, os.Chmod(program+".next", 0o755))
+			watch, err := watching(program)
+			must(t, err)
+			s := &service{works: map[string]*work{}, watch: watch}
+			r := map[*trial]*replaceable{}
+			for _, w := range []*trial{busy, idle} {
+				w.apply()
+				work := &work{done: make(chan struct{})}
+				s.works[w.Root] = work
+				w.lent = s.lend(work)
+				one := &replaceable{t: t}
+				ctx, cancel := context.WithCancel(context.Background())
+				one.shift, err = w.shift(ctx, program, "satelle 2.9.1", once(func(what string) { one.said.Write([]byte(what + "\n")) }))
+				must(t, err)
+				r[w] = one
+				go func() { defer close(work.done); work.err = one.run(ctx) }()
+				t.Cleanup(func() { cancel(); <-work.done })
+			}
+			raise := func(w *trial, id string) {
+				must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+			}
+			ended := func(w *trial, id string) func() bool {
+				return func() bool { it, err := w.item(id); return err == nil && it.Ended }
+			}
+			raise(busy, "sto_1")
+			r[busy].until("one factory works", func() bool { return busy.counts("sto_1")[engine.OpStarted] == 1 })
+			must(t, os.Rename(program+".next", program))
+			for w, one := range r {
+				one.until("it waits", func() bool { return w.ends.Load() })
+			}
+			r[idle].until("the idle one is ready", func() bool { return s.works[idle.Root].ready.Load() })
+			spoil(t, program)
+			for w, one := range r {
+				one.until("it takes the change back", func() bool { return !w.ends.Load() })
+			}
+			write(t, open, "")
+			raise(idle, "sto_2")
+			raise(busy, "sto_3")
+			r[idle].until("the idle one works again", ended(idle, "sto_2"))
+			r[busy].until("the busy one goes on", func() bool { return ended(busy, "sto_1")() && ended(busy, "sto_3")() })
+			if n := busy.counts("sto_1"); n[engine.OpStarted] != 1 || n[engine.OpLapsed] != 0 {
+				t.Errorf("the record of the work under way is %v", n)
+			}
+		})
 	}
 }
