@@ -190,7 +190,7 @@ func TestAC1AnAllocatedPortIsRetriedWithAnother(t *testing.T) {
 	if ports[0] == ports[1] && ports[1] == ports[2] {
 		t.Errorf("AC1: every attempt used port %d", ports[0])
 	}
-	if !strings.Contains(string(calls), "rm -f -v fakecontainer") {
+	if !strings.Contains(string(calls), "rm -f -v satelle-test-postgres-") {
 		t.Errorf("AC1: the container was not removed: %s", calls)
 	}
 }

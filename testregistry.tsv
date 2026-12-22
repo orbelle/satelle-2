@@ -117,6 +117,8 @@ package	name	class	reference
 ./cmd/validate-release	TestAC5WaitsUntilEveryMachineNamesTheDeployedCommit	unclassified	
 ./cmd/validate-release	TestSiteAC2EverySiteMachineHealthzAnswers200NamingTheDeployedCommit	unclassified	
 ./cmd/validate-release	TestSiteAC2TheRunFailsNamingEachPendingSiteMachine	unclassified	
+./cmd/with-postgres	TestAC1AC3AC4AKilledRunLosesItsContainerAndNoOther	unclassified	
+./cmd/with-postgres	TestAC1ARunKilledWhileItsContainerStartsLeavesNone	unclassified	
 ./cmd/with-postgres	TestAC2TwoRunsAtOnceEachGetTheirOwnPort	unclassified	
 ./cmd/with-postgres	TestAC3UnreachablePublishedPortStopsWithTheReason	unclassified	
 ./cmd/with-postgres	TestWithPostgres	unclassified	
@@ -1179,6 +1181,7 @@ package	name	class	reference
 ./internal/browsertest	TestSubmitSendsTheHeadersABrowserSendsAC1	unclassified	
 ./internal/hostfs	TestAC3TestBinaryWritesAreThrowawayAndStillReachTheFile	unclassified	
 ./internal/hostfs	TestReplaceWithActiveReader	unclassified	
+./internal/pgtest	TestAC1ACancelledStartReturnsAndItsContainerIsRemoved	unclassified	
 ./internal/pgtest	TestAC1AnAllocatedPortIsRetriedWithAnother	unclassified	
 ./internal/pgtest	TestAC1EphemeralStartIsReadFromTheHost	unclassified	
 ./internal/pgtest	TestAC1FreePortIsBelowTheEphemeralRangeAndFree	unclassified	
@@ -1210,6 +1213,7 @@ package	name	class	reference
 ./internal/serverload	TestAC1MemoryIsReadFromTheContainersCgroup	unclassified	
 ./internal/serverload	TestAC1SeedFailureAndMemoryAreBreachesNamingTheLimit	unclassified	
 ./internal/serverload	TestAC2AFailedRequestBeyondTheLimitCountsTowardTheSlowest	unclassified	
+./internal/serverload	TestAC2AKilledLoadTestLosesItsContainers	unclassified	
 ./internal/serverload	TestAC2ARequestInFlightWhenTheRunEndsIsRecordedWithItsWholeTime	unclassified	
 ./internal/serverload	TestAC2JudgeNamesTheLimitEachBreachBroke	unclassified	
 ./internal/serverload	TestAC2NeitherTestPostgresWaitsForTheDisk	unclassified	

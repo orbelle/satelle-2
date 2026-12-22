@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,6 +52,7 @@ type Stack struct {
 	bucket   string
 	server   string
 	cgroup   string
+	remove   []func()
 	proxy    *http.Server
 
 	mu       sync.Mutex
@@ -95,7 +97,7 @@ func (s *Stack) startBucket(ctx context.Context, name, bin string) error {
 		return err
 	}
 	var err error
-	if s.bucket, err = docker(ctx, "run", "-d", "--name", name+"-bucket", "--network", name,
+	if s.bucket, err = s.run(ctx, name+"-bucket", "--network", name,
 		"-v", bucketBin+":/s3bucket:ro", "--entrypoint", "/s3bucket", pgtest.Image); err != nil {
 		return err
 	}
@@ -131,7 +133,7 @@ func Start(ctx context.Context, bin string, l Limits) (_ *Stack, err error) {
 		return nil, err
 	}
 	s.network = name
-	if s.postgres, err = docker(ctx, append([]string{"run", "-d", "--name", name + "-postgres", "--network", name, "--label", "satelle-test-postgres=1",
+	if s.postgres, err = s.run(ctx, name+"-postgres", append([]string{"--network", name, "--label", "satelle-test-postgres=1",
 		"-e", "POSTGRES_PASSWORD=" + password, "-p", "127.0.0.1::5432", pgtest.Image}, pgtest.Settings...)...); err != nil {
 		return nil, err
 	}
@@ -155,7 +157,7 @@ func Start(ctx context.Context, bin string, l Limits) (_ *Stack, err error) {
 	}
 	s.URL = "http://" + ln.Addr().String()
 	internal := fmt.Sprintf("postgres://postgres:%s@%s-postgres:5432/postgres?sslmode=disable", password, name)
-	if s.server, err = docker(ctx, "run", "-d", "--name", name+"-server", "--network", name,
+	if s.server, err = s.run(ctx, name+"-server", "--network", name,
 		"--cpus", strconv.FormatFloat(l.CPUs, 'f', -1, 64), "--memory", strconv.FormatInt(l.Memory, 10), "--memory-swap", strconv.FormatInt(l.Memory, 10),
 		"-e", "GOMAXPROCS=1",
 		"-v", bin+":/satelle-server:ro", "-p", "127.0.0.1::8080",
@@ -417,6 +419,14 @@ func (s *Stack) Logs() string {
 	return string(b)
 }
 
+func (s *Stack) run(ctx context.Context, name string, args ...string) (string, error) {
+	id, remove, err := pgtest.Run(ctx, name, args...)
+	if err == nil {
+		s.remove = append(s.remove, remove)
+	}
+	return id, err
+}
+
 func (s *Stack) Close() {
 	select {
 	case <-s.stopped:
@@ -427,13 +437,11 @@ func (s *Stack) Close() {
 	if s.proxy != nil {
 		s.proxy.Close()
 	}
+	for _, remove := range slices.Backward(s.remove) {
+		remove()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	for _, c := range []string{s.server, s.bucket, s.postgres} {
-		if c != "" {
-			_, _ = docker(ctx, "rm", "-f", "-v", c)
-		}
-	}
 	if s.network != "" {
 		_, _ = docker(ctx, "network", "rm", s.network)
 	}

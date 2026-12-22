@@ -302,6 +302,8 @@ one that stops a release.
   server whose user may create schemas, or Docker, which `cmd/with-postgres`
   (and a plain `go test`, once per package) uses to start a throwaway
   `postgres:17-alpine` container.
+  A guard process in a session of its own removes the container when the run
+  ends, also when the run is killed with SIGKILL.
 - Rootless Docker is supported, as is rootful Docker. `with-postgres` needs
   three things from it: the `docker` CLI on PATH talking to a running daemon
   (the current Docker context, or `DOCKER_HOST`); the `postgres:17-alpine`
