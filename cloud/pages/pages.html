@@ -14,6 +14,10 @@
 {{range .Lines}}<tr><td><a href="{{$page.Story .Item}}">{{or .Title .Item}}</a>{{if .Title}} <small>{{.Item}}</small>{{end}}</td><td data-label="Step">{{.Step}}</td><td>{{.What}}{{with .Worker}} <small>on {{.}}</small>{{end}}</td><td data-label="Since">{{template "time" .Since}}</td></tr>
 {{end}}</tbody></table>{{template "cut" .}}{{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
 
+{{define "queues"}}{{$page := .}}{{range .Content.Queues}}<div class="queue"><h3>{{.Queue}}</h3><p>{{.What}}</p>
+<ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul></div>
+{{else}}<p class="empty">No queue holds anything.</p>{{end}}{{template "cut" .Content.Carried}}{{end}}
+
 {{define "overview"}}{{template "top" .}}
 <h1>{{.Name}}</h1>
 <p>{{if .Status.Person}}<a href="{{.Base}}needs">What needs a person: {{len .Status.Person}}</a>{{else}}Nothing needs a person.{{end}}</p>
@@ -24,9 +28,7 @@
 <section class="panel"><h2>Runs <span class="count">{{.Content.Runs.Count}}</span></h2>
 {{template "work" .Work .Content.Runs "Nothing runs."}}</section>
 <section class="panel"><h2>Queues</h2>
-{{$page := .}}{{range .Content.Queues}}<div class="queue"><h3>{{.Queue}}</h3><p>{{.What}}</p>
-<ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul></div>
-{{else}}<p class="empty">No queue holds anything.</p>{{end}}{{template "cut" .Content.Carried}}</section>
+{{template "queues" .}}</section>
 <section class="panel"><h2>Waits <span class="count">{{.Content.Waits.Count}}</span></h2>
 {{template "work" .Work .Content.Waits "Nothing waits."}}</section>
 <section class="panel"><h2>Hosts</h2>
@@ -53,22 +55,45 @@
 
 {{define "cut"}}{{if or .Newer .Older}}<nav class="cut" aria-label="More">{{if .Newer}}<a href="{{.To .Newer}}">Newer</a>{{end}} {{if .Older}}<a href="{{.To .Older}}">Older</a>{{end}}</nav>{{end}}{{end}}
 
+{{define "chip"}}{{if .Name}}<button class="chip {{.Class}}" name="{{.Name}}" value="{{.Value}}"><b>{{.Key}}</b>:{{.Text}}</button>{{else}}<span class="chip {{.Class}}"><b>{{.Key}}</b>:{{.Text}}</span>{{end}}{{end}}
+
+{{define "ago"}}<time data-ago datetime="{{.UTC.Format "2006-01-02T15:04:05Z"}}">{{.UTC.Format "2006-01-02 15:04"}} UTC</time>{{end}}
+
+{{define "detail"}}{{$page := .Page}}{{with .Row.Open}}<p><a href="{{$page.Story $.Row.ID}}">The page of {{$.Row.ID}}</a></p>
+{{range .Now}}<p>{{.What}}{{with .Worker}} <small>on {{.}}</small>{{end}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}{{with .Why}}: {{.}}{{end}}</p>
+{{end}}<p class="chips">{{range .Chips}}{{template "chip" .}} {{end}}</p>
+{{with .Text}}<div class="text">{{.}}</div>
+{{end}}{{if .Cut}}<p class="quiet">The rest is on the page of {{$.Row.ID}}.</p>
+{{end}}{{if .Carries}}<h3>Carries</h3><ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul>{{if .More}}<p class="quiet">and {{.More}} more</p>{{end}}
+{{end}}{{end}}{{end}}
+
 {{define "stories"}}{{template "top" .}}
 <h1>Stories</h1>
-{{$page := .}}{{with .Content}}<form class="filters" method="get" action="{{$page.Base}}stories">
-<label>Words <input type="search" name="q" value="{{.Words}}"></label>
-{{range .Filters}}{{$value := .Value}}<label>{{.Label}} <select name="{{.Name}}"><option value="">any</option>{{range .Options}}<option value="{{.}}"{{if eq . $value}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-{{end}}<label class="check"><input type="checkbox" name="ended" value="1"{{if .Ended}} checked{{end}}> Show ended</label>
-<button type="submit">Filter</button> <a href="{{$page.Base}}stories">Clear</a>
-</form>
-<p class="meta">found: {{.Count}}</p>
-{{if .Items}}<table class="grid-table stack">
-<thead><tr><th scope="col">Story</th><th scope="col">Workflow</th><th scope="col">Step</th><th scope="col">Category</th><th scope="col">Tags</th><th scope="col">Repository</th></tr></thead>
+{{$page := .}}{{with .Content}}<nav class="tabs" aria-label="What is listed">{{range .Tabs}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}} <span class="count">{{.Count}}</span></a>{{end}}</nav>
+{{if eq .Show "queues"}}<section class="panel">{{template "queues" $page}}</section>
+{{else}}<form class="list" method="get" action="{{$page.Base}}stories">
+<button class="skip">Filter</button>
+<div class="search"><input type="search" name="q" value="{{.Words}}" aria-label="Filter by words" placeholder="words, or status:value"><span class="count">found: {{.Count}}</span></div>
+{{if ne .Show "stories"}}<input type="hidden" name="show" value="{{.Show}}">{{end}}{{if .Ended}}<input type="hidden" name="ended" value="1">{{end}}{{range .Picked}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+<div class="picked">{{if .Ended}}<a class="chip" href="{{.Turn}}">with those that ended <span aria-hidden="true">×</span><i> remove</i></a>{{else}}<a class="chip standard" href="{{.Turn}}">not ended <small>({{.Hidden}} ended)</small> <span aria-hidden="true">×</span><i> remove</i></a>{{end}}
+{{if .Words}}<a class="chip" href="{{.NoWords}}"><b>words</b>:{{.Words}} <span aria-hidden="true">×</span><i> remove</i></a>
+{{end}}{{range .Picked}}<a class="chip {{.Class}}" href="{{.Href}}"><b>{{.Key}}</b>:{{.Text}} <span aria-hidden="true">×</span><i> remove</i></a>
+{{end}}{{with .Clear}}<a class="chip clear" href="{{.}}">clear all</a>{{end}}</div>
+{{if .Short}}<p class="quiet">This list is too large to show in full, so it is shown in short.</p>
+{{end}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Show}}"><table class="grid-table rows">
+<thead><tr><th scope="col">ID</th><th scope="col">Title</th><th scope="col">Status</th><th scope="col">Progress</th><th scope="col">Updated</th></tr></thead>
 <tbody>
-{{range .Items}}<tr><td><a href="{{$page.Story .ID}}">{{or .Title .ID}}</a> {{if .Title}}<small>{{.ID}}</small>{{end}}{{range $i, $c := .Carries}}{{if lt $i 10}} <a href="{{$page.Story .Item}}"><small>{{.Item}}</small></a>{{end}}{{end}}{{if gt (len .Carries) 10}} <small>and more</small>{{end}}</td><td data-label="Workflow">{{.Workflow}}</td><td data-label="Step">{{.Step}}</td><td data-label="Category">{{.Category}}</td><td data-label="Tags">{{range .Tags}}<span class="term">{{.}}</span> {{end}}</td><td data-label="Repository">{{.Repository}}</td></tr>
-{{end}}</tbody></table>
-{{else}}<p>No story fits.</p>{{end}}
-{{template "cut" .}}{{end}}
+{{$short := .Short}}{{range .Rows}}{{if $short}}<tr><td>{{.ID}}</td><td><a href="{{$page.Story .ID}}">{{.Brief}}</a></td><td>{{.Step.Text}}</td><td></td><td>{{template "ago" .Moved}}</td></tr>
+{{else}}<tr class="row" id="s-{{.ID}}"><td><button type="button" class="copies" id="i-{{.ID}}" data-copy="i-{{.ID}}" title="Copy">{{.ID}}</button></td>
+<td><button class="turn" name="{{if .Open}}shut{{else}}open{{end}}" value="{{.ID}}" formaction="#s-{{.ID}}" aria-expanded="{{if .Open}}true{{else}}false{{end}}" aria-label="Details of {{.ID}}">{{if .Open}}▾{{else}}▸{{end}}</button> <a href="{{$page.Story .ID}}">{{or .Title .ID}}</a>{{with .Worker}} <span class="works">●<i> worked on by</i> {{.}}</span>{{end}}
+<div class="chips">{{range .Chips}}{{template "chip" .}} {{end}}{{with .More}}<span class="quiet">+{{.}}</span>{{end}}</div></td>
+<td>{{with .Step}}<button class="status" name="{{.Name}}" value="{{.Value}}">{{.Text}}</button>{{end}}</td>
+<td><ol class="boxes">{{range .Boxes}}<li class="{{.Class}}"{{if .Here}} aria-current="step"{{end}}>{{.Step}}{{range .Signs}} <b class="{{.Class}}">{{.Sign}}<i> {{.Word}} </i>{{.Text}}</b>{{end}}</li>{{end}}</ol>{{range .Why}}<p class="why">{{.}}</p>{{end}}</td>
+<td>{{template "ago" .Moved}}</td></tr>
+{{if .Open}}<tr class="detail"><td colspan="5">{{template "detail" $page.Detail .}}</td></tr>
+{{end}}{{end}}{{end}}</tbody></table></div>
+{{else}}<p>Nothing fits.</p>{{end}}</form>
+{{template "cut" .}}{{end}}{{end}}
 {{template "bottom" .}}{{end}}
 
 {{define "story"}}{{template "top" .}}
