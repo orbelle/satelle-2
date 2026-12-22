@@ -158,8 +158,10 @@ func (f *Factory) watch(ctx context.Context, tell func(string)) {
 	w := &watch{f: f, began: time.Now(), tell: tell, asking: map[string]bool{}}
 	defer w.all.Wait()
 	for {
-		if err := w.look(ctx); err != nil && ctx.Err() == nil && f.lacks(ctx) == nil {
-			tell("the agents cannot be checked: " + err.Error())
+		if w.look(ctx) != nil && f.lacks(ctx) == nil {
+			if err := w.look(ctx); err != nil && ctx.Err() == nil {
+				tell("the agents cannot be checked: " + err.Error())
+			}
 		}
 		select {
 		case <-ctx.Done():
