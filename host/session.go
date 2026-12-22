@@ -80,10 +80,11 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 	}
 	if a.limited && a.verdict == "" {
 		now := time.Now()
-		if !a.until.After(now) {
+		named := a.until.After(now)
+		if !named {
 			a.until = now.Add(time.Duration(cmp.Or(agent.Again, agent.Limit)))
 		}
-		r.Limit = &engine.Limit{Program: agent.Program, Model: agent.Model, Until: a.until}
+		r.Limit = &engine.Limit{Account: engine.Account{Program: agent.Program, Model: agent.Model}, Until: a.until, Named: named}
 	}
 	if a.refused == "" || r.Verdict == engine.Passed {
 		return r

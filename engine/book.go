@@ -371,6 +371,15 @@ func (b *Book) await(a Action, reason string, by Actor) error {
 	})
 }
 
+func (b *Book) resume(id string, by Actor) error {
+	return b.on(id, by, func(v view) (entry, error) {
+		if len(v.it.Waiting) == 0 {
+			return entry{}, refuse("%s waits for no agent", id)
+		}
+		return entry{OpResumed, id, v.it.Step, Action{Reason: "no agent that it needs is at its limit"}}, nil
+	})
+}
+
 func (b *Book) Move(id, to, step, reason string, by Actor) error {
 	return b.on(id, by, func(v view) (entry, error) {
 		it := v.it

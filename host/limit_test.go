@@ -3,6 +3,7 @@ package host
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -84,6 +85,7 @@ func TestAC3And4OnlyASessionThatEndedAtALimitReportsOne(t *testing.T) {
 	}{
 		{"no time is named", `echo '{"type":"result","is_error":true,"result":"` + text + `"}'; exit 1`, hour, time.Hour},
 		{"no time is named or set", `echo '{"type":"result","is_error":true,"result":"` + text + `"}'; exit 1`, 0, time.Minute},
+		{"a time is named", `echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":` + strconv.FormatInt(time.Now().Add(2*time.Hour).Unix(), 10) + `}}'; echo '{"type":"result","is_error":true,"result":"` + text + `"}'; exit 1`, hour, 2 * time.Hour},
 		{"the time is over", `echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1795595400}}'; echo '{"type":"result","is_error":true,"result":"` + text + `"}'; exit 1`, hour, time.Hour},
 		{"it is only printed to the error output", "echo \"" + text + "\" >&2; exit 1", hour, time.Hour},
 		{"a verdict of failed", `echo '{"type":"result","is_error":false,"structured_output":{"verdict":"failed","reason":"` + text + `"}}'`, hour, 0},
@@ -105,7 +107,14 @@ func TestAC3And4OnlyASessionThatEndedAtALimitReportsOne(t *testing.T) {
 			}
 			continue
 		}
-		if r.Limit == nil || r.Limit.Until.Before(before.Add(c.wait)) || r.Limit.Until.After(time.Now().Add(c.wait)) || r.Limit.Model != "m" || r.Verdict != engine.Cannot {
+		if r.Limit == nil || r.Limit.Named != (c.name == "a time is named") {
+			t.Errorf("%s: %+v", c.name, r.Limit)
+			continue
+		}
+		if r.Limit.Named {
+			before = before.Add(-time.Minute)
+		}
+		if r.Limit.Until.Before(before.Add(c.wait)) || r.Limit.Until.After(time.Now().Add(c.wait)) || r.Limit.Model != "m" || r.Verdict != engine.Cannot {
 			t.Errorf("%s: %+v %+v", c.name, r, r.Limit)
 		}
 	}

@@ -247,8 +247,9 @@ func (f *Factory) author(ctx context.Context, a engine.Action) (engine.Author, e
 }
 
 func (f *Factory) limit(name string, agent Agent) (limit engine.Limit, reached bool) {
-	f.Book.View(func(_ engine.Applied, state engine.State) { limit = state.Limits[name] })
-	return limit, limit.Program == agent.Program && limit.Model == agent.Model && time.Now().Before(limit.Until)
+	account := engine.Account{Agent: name, Program: agent.Program, Model: agent.Model}
+	f.Book.View(func(_ engine.Applied, state engine.State) { limit = state.Limits[account] })
+	return limit, time.Now().Before(limit.Until)
 }
 
 func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent, session, error) {

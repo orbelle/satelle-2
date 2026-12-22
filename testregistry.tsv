@@ -200,6 +200,7 @@ package	name	class	reference
 ./engine	TestAC2AStepARouteAndAGateGoByTheRepository	unclassified	
 ./engine	TestAC2ATaskIsForTheRepositoryOfWhatItCarries	unclassified	
 ./engine	TestAC2AnAttemptThatEndsAtALimitIsNoRoundAndIsGivenToTheFallbackAtOnce	unclassified	
+./engine	TestAC3ALimitWithATimeOfItsProgramIsNotReplacedByOneWithout	unclassified	
 ./engine	TestAC4EveryIsOnlyForAGateThatAsks	unclassified	
 ./engine	TestAC4TheAnswerIsNotLookedForAgainBeforeItsTime	unclassified	
 ./engine	TestAC4WithoutEveryTheAnswerIsLookedForEachTime	unclassified	
@@ -208,8 +209,10 @@ package	name	class	reference
 ./engine	TestAC5TheLimitCountsFromTheAskHoweverSeldomItLooks	unclassified	
 ./engine	TestAC6ASetWithoutTheNewKeysHasTheVersionItHad	unclassified	
 ./engine	TestAC6WhoeverLeftWorkWhenItsLimitCameIsAnAuthorToo	unclassified	
+./engine	TestAC7AWaitThatBeganBeforeTheStepDidIsCountedFromTheStep	unclassified	
 ./engine	TestAC7ThePageNamesEveryKeyOfAWorkflowFile	unclassified	
 ./engine	TestAC7TheTimeThatAnItemWaitsForAnAgentIsNotOfItsStep	unclassified	
+./engine	TestAC7TheWaitForAPlaceAfterTheLimitIsOfTheStep	unclassified	
 ./engine	TestACommandIsStartedThroughWhatTheHostPutsInFrontOfIt	unclassified	
 ./engine	TestACommandReportsPassedFailedAndCannot	unclassified	
 ./engine	TestACommandThatDoesNotPassSaysTheLastLinesItPrinted	unclassified	

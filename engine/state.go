@@ -31,6 +31,7 @@ const (
 	OpAdopted   = "engine.adopted"
 	OpLimited   = "engine.limited"
 	OpWaited    = "engine.waited"
+	OpResumed   = "engine.resumed"
 )
 
 type Verdict string
@@ -81,15 +82,20 @@ func (a Applied) set(version string) *Set {
 type State struct {
 	Items  map[string]*Item
 	Order  []string
-	Limits map[string]Limit
+	Limits map[Account]Limit
 }
 
-type Limit struct {
+type Account struct {
 	Agent   string
 	Program string
 	Model   string
-	Until   time.Time
-	Reason  string `json:",omitempty"`
+}
+
+type Limit struct {
+	Account
+	Until  time.Time
+	Named  bool   `json:",omitempty"`
+	Reason string `json:",omitempty"`
 }
 
 type Item struct {
@@ -234,7 +240,7 @@ type folder struct {
 }
 
 func newFolder() *folder {
-	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[string]Limit{}}}
+	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}}}
 }
 
 func (f *folder) follow(e ledger.Event) error {
@@ -308,7 +314,7 @@ func (f *folder) fold(e ledger.Event) error {
 	case OpLimited:
 		return with(e, func(v Result) { f.limited(it, e.Sequence, at, v) })
 	}
-	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted, OpWaited}, e.Operation) {
+	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted, OpWaited, OpResumed}, e.Operation) {
 		return errors.New("this version does not know the operation")
 	}
 	return with(e, func(v Action) {
@@ -320,8 +326,13 @@ func (f *folder) fold(e ledger.Event) error {
 				it.Waiting, it.Waited = map[string]bool{}, at
 			}
 			it.Waiting[k] = true
+		case OpResumed:
+			it.resume(at)
 		case OpStarted:
-			it.resume(at, k)
+			if it.Waiting[k] && len(it.Waiting) == 1 {
+				it.resume(at)
+			}
+			delete(it.Waiting, k)
 			it.Tries[k] = v.Attempt
 			it.Open[k] = Attempt{Action: v, Started: at}
 			if v.Gate == "" && v.Kind == KindAgent {
@@ -333,7 +344,6 @@ func (f *folder) fold(e ledger.Event) error {
 		case OpLapsed:
 			maps.DeleteFunc(it.Open, func(_ string, a Attempt) bool { return a.Worker == v.Worker })
 		case OpSkipped:
-			it.resume(at, k)
 			it.judged(at)
 			it.Results[k] = Outcome{Verdict: Skipped, Rule: v.Rule, Revision: it.Revision, Version: it.Version, Seq: v.seq}
 		case OpRequested:
@@ -402,14 +412,15 @@ func (it *Item) judged(at time.Time) {
 	}
 }
 
-func (it *Item) resume(at time.Time, k string) {
-	if !it.Waiting[k] {
-		return
+func (it *Item) resume(at time.Time) {
+	if len(it.Waiting) != 0 && !it.Began.IsZero() {
+		from := it.Waited
+		if it.Began.After(from) {
+			from = it.Began
+		}
+		it.Began = it.Began.Add(at.Sub(from))
 	}
-	delete(it.Waiting, k)
-	if len(it.Waiting) == 0 && !it.Began.IsZero() {
-		it.Began = it.Began.Add(at.Sub(it.Waited))
-	}
+	it.Waiting = nil
 }
 
 func (it *Item) held(worker string) bool {
@@ -440,9 +451,6 @@ func (it *Item) revise(r Revision, seq uint64, at time.Time) {
 	it.Authors = nil
 	maps.DeleteFunc(it.Open, func(k string, _ Attempt) bool { return k != "" })
 	it.Since = at
-	for k := range it.Waiting {
-		it.resume(at, k)
-	}
 	it.changed(seq, at)
 }
 
@@ -486,7 +494,10 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 func (f *folder) limited(it *Item, seq uint64, at time.Time, v Result) {
 	limit := *v.Limit
 	limit.Reason = v.Reason
-	f.state.Limits[limit.Agent] = limit
+	old := f.state.Limits[limit.Account]
+	if !old.Named || !at.Before(old.Until) || limit.Named && limit.Until.After(old.Until) {
+		f.state.Limits[limit.Account] = limit
+	}
 	k := key(v.Gate, v.Part)
 	open, ok := it.Open[k]
 	if !ok || v.Visit != it.Visit || v.Attempt != open.Attempt {

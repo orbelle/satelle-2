@@ -290,6 +290,7 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	changed := false
+	blocked := map[string]bool{}
 	for _, a := range due {
 		switch {
 		case a.Kind == KindWait || a.Kind == KindOffer:
@@ -315,6 +316,7 @@ func (s *session) round(ctx context.Context) (bool, error) {
 			case err == nil:
 				author = who
 			case errors.As(err, &waits):
+				blocked[a.Item] = true
 				if s.waiting(a) {
 					continue
 				}
@@ -347,6 +349,15 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		if a.begins() && a.Kind != KindPerson {
 			s.start(ctx, a)
 		}
+	}
+	for _, id := range s.live(func(it *Item) bool { return len(it.Waiting) != 0 && !blocked[it.ID] }) {
+		if !s.may() {
+			break
+		}
+		if err := s.told(s.Book.resume(id, s.By)); err != nil {
+			return changed, err
+		}
+		changed = true
 	}
 	for _, r := range s.running {
 		if !s.current(r.action) {
