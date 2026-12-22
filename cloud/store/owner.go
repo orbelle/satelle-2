@@ -3,14 +3,45 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Owner struct {
 	Namespace string
 	Email     string
 	Principal string
+}
+
+func (o Owner) claim(ctx context.Context, pool *pgxpool.Pool, until time.Time) error {
+	if done, err := o.settled(ctx, pool); err != nil || done {
+		return err
+	}
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if err := turn(ctx, tx, claiming, until); err != nil {
+			return err
+		}
+		if err := o.endOthers(ctx, tx, 0); err != nil {
+			return err
+		}
+		_, err := o.account(ctx, tx, "")
+		return err
+	})
+}
+
+func (o Owner) settled(ctx context.Context, q querier) (done bool, err error) {
+	var others []int64
+	err = q.QueryRow(ctx, `WITH a AS (SELECT id, principal = $2 AS named, lower(btrim(email)) = lower(btrim($1)) AS owner FROM cloud.accounts)
+		SELECT NOT EXISTS (SELECT FROM a WHERE named AND NOT owner) AND (NOT EXISTS (SELECT FROM a WHERE owner) OR EXISTS (SELECT FROM a WHERE owner AND named)),
+			ARRAY(SELECT id FROM a WHERE NOT owner)`, o.Email, o.Principal).Scan(&done, &others)
+	if err != nil || !done || len(others) == 0 {
+		return done, err
+	}
+	err = q.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM cloud.sessions WHERE account = ANY($1)) AND NOT EXISTS (SELECT FROM cloud.devices WHERE account = ANY($1))
+		AND NOT EXISTS (SELECT FROM cloud.credentials WHERE account = ANY($1)) AND NOT EXISTS (SELECT FROM cloud.keys WHERE account = ANY($1) AND revoked IS NULL)`, others).Scan(&done)
+	return done, err
 }
 
 func (o Owner) endOthers(ctx context.Context, tx pgx.Tx, only int64) error {
