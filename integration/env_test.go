@@ -30,7 +30,7 @@ func TestMain(m *testing.M) {
 	for k, v := range fixtureIdentity {
 		os.Setenv(k, v)
 	}
-	buildEnv = hostToolchainEnv()
+	buildEnv = testutil.ToolchainEnv()
 	os.Exit(testutil.Main(suite{m}))
 }
 
@@ -119,22 +119,6 @@ func toolchainCommand(name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-var toolchainVariables = []string{"PATH", "HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
-	"GOROOT", "GOPATH", "GOCACHE", "GOMODCACHE", "GOENV", "GOFLAGS", "GOPROXY", "GOPRIVATE", "GONOPROXY",
-	"GONOSUMDB", "GOSUMDB", "GOINSECURE", "GOTOOLCHAIN", "GOWORK", "GOEXPERIMENT", "GOAMD64", "GOARM64",
-	"GODEBUG", "GOTMPDIR", "GOCOVERDIR", "GOTELEMETRY", "CGO_ENABLED", "CC", "CXX",
-	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"}
-
-func hostToolchainEnv() []string {
-	var env []string
-	for _, k := range toolchainVariables {
-		if v, ok := os.LookupEnv(k); ok {
-			env = append(env, k+"="+v)
-		}
-	}
-	return env
-}
-
 func toolchainEnv(named ...string) []string {
 	return slices.Concat(buildEnv, reapNamed(), named)
 }
@@ -171,4 +155,22 @@ func mustRead(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("could not locate repo root (go.mod)")
+		}
+		dir = parent
+	}
 }

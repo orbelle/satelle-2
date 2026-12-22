@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -68,9 +69,10 @@ func TestScreenHasOneLineForEachActiveStoryThenWhatWaitsTheQueuesAndThePersonAC2
 		{Item: "sto_a", Title: "Part one", Step: "validate", What: "gate review", Since: ago(time.Hour)},
 		{Item: "sto_b", Title: "Part two", Step: "code", What: "the work of the step", Since: ago(time.Minute)},
 	}
+	s.Places = []host.Line{{Item: "sto_c", Title: "Part three", Step: "code", What: "all places are taken"}}
 	got := strings.Join(frame(s, nil, 80, 24), "\n")
 	want := `(?s)runs 2\n +sto_a +Part one +validate +gate tests, gate review +for 1h0m\d+s\n +sto_b +Part two +code +the work of the step +for 1m\d+s\n` +
-		`.*waits 1\n +sto_00000000 +wait +code +this machine .*queues 1\n +queue0 +waits for more\n.*needs a person 1\n +sto_00000000 +ask +agree +gate owner asks owner +for 1m`
+		`.*waits for a place 1\n +sto_c +Part three +code +all places are taken\n.*waits 1\n +sto_00000000 +wait +code +this machine .*queues 1\n +queue0 +waits for more\n.*needs a person 1\n +sto_00000000 +ask +agree +gate owner asks owner +for 1m`
 	if !regexp.MustCompile(want).MatchString(got) {
 		t.Errorf("the screen is\n%s", got)
 	}
@@ -103,7 +105,7 @@ func TestScreenFits80By24AndCountsWhatDoesNotFitAC3(t *testing.T) {
 				t.Errorf("%s: %d rows of %d stand under %q", name, n, len(part.rows), at[0])
 			}
 		}
-		if name == "many" && (shown != 12 || !regexp.MustCompile(`(?m)^  sto_00000000  run .*…  validate  .*  for 100h0m\d+s$`).MatchString(text)) {
+		if name == "many" && (shown != 11 || !regexp.MustCompile(`(?m)^  sto_00000000  run .*…  validate  .*  for 100h0m\d+s$`).MatchString(text)) {
 			t.Errorf("%d rows are shown, or a cell that must stay whole is cut:\n%s", shown, text)
 		}
 	}
@@ -134,6 +136,27 @@ func TestScreenSaysWhatStatusSaysAC6(t *testing.T) {
 	}
 }
 
+func TestAC2OnlyAFailedAgentIsListedAsNotWorking(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Agents = []cloud.Agent{{Name: "coder", State: cloud.Working, Checked: *ago(time.Minute)}, {Name: "planner", State: cloud.Failing, Reason: "no sign-in", Checked: *ago(time.Minute)},
+		{Name: "writer", State: cloud.AtLimit, Until: *ago(-time.Hour), Checked: *ago(time.Minute)}, {Name: "reviewer", State: cloud.Unchecked},
+		{Name: "spare", State: cloud.Unchecked, Checked: *ago(24 * time.Hour)}}
+	var out bytes.Buffer
+	call{out: &out}.print(s)
+	const at = `\d{4}-\d\d-\d\d \d\d:\d\d:\d\d`
+	for name, c := range map[string]struct{ text, two, does string }{
+		"status":     {out.String(), "", " +satelle doctor"},
+		"the screen": {strings.Join(frame(s, nil, 120, 24), "\n"), " 2", ""},
+	} {
+		want := `agents not working` + c.two + `\n +planner +failing +no sign-in +checked ` + at + c.does + `\n +writer +at its limit until ` + at + ` +checked ` + at + c.does +
+			`\n+agents not checked lately` + c.two + `\n +reviewer +never checked\n +spare +checked ` + regexp.QuoteMeta(clock(s.Agents[4].Checked)) + `\n`
+		if !regexp.MustCompile(want).MatchString(c.text) || strings.Contains(c.text, "coder") {
+			t.Errorf("%s is\n%s", name, c.text)
+		}
+	}
+}
+
 func TestStatusAndTheScreenSayWhichHostDoesWhatAC7(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
@@ -153,6 +176,101 @@ func TestStatusAndTheScreenSayWhichHostDoesWhatAC7(t *testing.T) {
 	for _, want := range []string{`nuc \(host 1\) .*does sto_a validate`, `mac \(host 2\) .*does sto_a validate`, `pi \(host 3\) .*does nothing now`} {
 		if !regexp.MustCompile(want).MatchString(said) {
 			t.Errorf("status does not say %q:\n%s", want, said)
+		}
+	}
+}
+
+func TestStatusAndTheScreenShowTheLoadAndWhy(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Serves: true, Offer: json.RawMessage(`{"load":{"number":1,"most":4,"why":"free memory is 5%"}}`)})
+	said := func(name string, want ...string) {
+		t.Helper()
+		var out bytes.Buffer
+		call{out: &out}.print(s)
+		for where, text := range map[string]string{"status": out.String(), "the screen": strings.Join(frame(s, nil, 200, 24), "\n")} {
+			for _, w := range want {
+				if !strings.Contains(text, w) {
+					t.Errorf("%s: %s does not say %q:\n%s", name, where, w, text)
+				}
+			}
+		}
+		if want := "takes 1 of 4 items at once: free memory is 5%"; !strings.Contains(out.String(), want) {
+			t.Errorf("status does not say %q of the other host:\n%s", want, out.String())
+		}
+	}
+	said("before the first measurement", "load: not measured yet")
+	s.Machine = &cloud.Load{Number: 3, Most: 4, Why: "cpu use is 93% and the most is 80%", Measures: []cloud.Measure{{Name: "cpu use", Value: 93}, {Name: "io pressure", Fault: "gone"}}}
+	said("measured", "load: takes 3 of 4 items at once: cpu use is 93% and the most is 80%", "cpu use 93%, io pressure cannot be read")
+}
+
+func TestAC4AHostThatStandsByWaitsOnlyForItsOwnWorkToChangeItsProgram(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Change = &host.Change{Next: "satelle 2.9.2", Since: time.Now()}
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nuc", Prime: true}, {ID: 2, Machine: "mac", This: true}}
+	s.Runs = []host.Line{
+		{Item: "sto_a", Step: "code", What: "work", Host: "nuc (host 1)"},
+		{Item: "sto_b", Step: "code", What: "work", Host: "mac (host 2)"},
+	}
+	if said := changes(s); strings.Contains(said, "sto_a") || !strings.Contains(said, "sto_b at code") {
+		t.Errorf("a host that stands by waits for %q", said)
+	}
+	s.Joined.Hosts[0].Prime, s.Joined.Hosts[1].Prime = false, true
+	if said := changes(s); !strings.Contains(said, "sto_a") || !strings.Contains(said, "sto_b") {
+		t.Errorf("the prime waits for %q", said)
+	}
+}
+
+func TestAC1StatusMarksTheHostThatDiffersFromThePrime(t *testing.T) {
+	t.Parallel()
+	runs := func(version, commit, build, more string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"runs":{"version":%q,"commit":%q,"build":%q%s}}`, version, commit, build, more))
+	}
+	s := busy(0)
+	s.Joined.Hosts = []cloud.Host{
+		{ID: 1, Machine: "nuc", Prime: true, Offer: runs("2.9.2", "4567cdef", "release", "")},
+		{ID: 2, Machine: "same", Offer: runs("2.9.2", "4567cdef", "release", "")},
+		{ID: 3, Machine: "mac", This: true, Offer: runs("2.9.1", "0123abcd", "release", `,"stays":"the disk is full"`)},
+		{ID: 4, Machine: "commit", Offer: runs("2.9.2", "0123abcd", "release", "")},
+		{ID: 5, Machine: "build", Offer: runs("2.9.2", "4567cdef", "dev", "")},
+		{ID: 6, Machine: "before"},
+	}
+	var out bytes.Buffer
+	call{out: &out}.print(s)
+	said := out.String()
+	for _, want := range []string{
+		`nuc \(host 1\) .*satelle 2\.9\.2 commit 4567cdef release\n`,
+		`same \(host 2\) .*satelle 2\.9\.2 commit 4567cdef release\n`,
+		`mac \(host 3\) .*satelle 2\.9\.1 commit 0123abcd release +differs from the prime +it does not follow the prime: the disk is full\n`,
+		`commit \(host 4\) .*satelle 2\.9\.2 commit 0123abcd release +differs from the prime\n`,
+		`build \(host 5\) .*satelle 2\.9\.2 commit 4567cdef dev +differs from the prime\n`,
+		`before \(host 6\) .*does not say which satelle it runs\n`,
+	} {
+		if !regexp.MustCompile(want).MatchString(said) {
+			t.Errorf("status does not say %q:\n%s", want, said)
+		}
+	}
+	for name, text := range map[string]string{"status": said, "the screen": strings.Join(frame(s, nil, 200, 24), "\n")} {
+		for _, want := range []string{"serve on this machine runs satelle 2.9.1 commit 0123abcd release, and the prime runs satelle 2.9.2 commit 4567cdef release", "this machine: it does not follow the prime: the disk is full"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s does not say %q:\n%s", name, want, text)
+			}
+		}
+	}
+}
+
+func TestAC5StatusSaysThatThisProgramCannotReadTheAppliedCommit(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Unread, s.Items = "the applied commit 0123456789ab: satelle.toml: unknown key machine.new", 0
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nuc", Prime: true, Offer: json.RawMessage(`{"runs":{"version":"2.9.2","commit":"4567cdef","build":"release"}}`)}, {ID: 2, Machine: "mac", This: true}}
+	var out bytes.Buffer
+	call{out: &out}.print(s)
+	want := "this program is " + version() + ", which cannot read " + s.Unread + ", and the prime runs satelle 2.9.2 commit 4567cdef release"
+	for name, text := range map[string]string{"status": out.String(), "the screen": strings.Join(frame(s, nil, 250, 24), "\n")} {
+		if !strings.Contains(text, want) || strings.Contains(text, "at most 0") {
+			t.Errorf("%s does not say %q:\n%s", name, want, text)
 		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -90,11 +91,18 @@ type shift struct {
 	next time.Time
 	stop context.CancelFunc
 	done chan error
+	*change
 }
 
 func (s *shift) run(ctx context.Context) error {
-	s.ctx = ctx
 	for {
+		if s.f.share.over() && ctx.Err() == nil {
+			s.halt()
+			return s.goesOn()
+		}
+		if err := s.step(ctx); err != nil {
+			return err
+		}
 		if s.f.share.hurry.Swap(false) || !time.Now().Before(s.next) {
 			s.turn(ctx)
 		}
@@ -106,10 +114,26 @@ func (s *shift) run(ctx context.Context) error {
 			return nil
 		case err := <-s.done:
 			s.done = nil
-			if ctx.Err() == nil {
+			if ctx.Err() != nil {
+				return s.f.lapse()
+			}
+			if err != nil {
 				return err
 			}
-			return s.f.lapse()
+			if s.f.share.over() || s.canTake() {
+				continue
+			}
+			if s.Change != nil && !s.f.lent.together(true) {
+				wait(ctx, every)
+				continue
+			}
+			if s.Change != nil && s.replaced(ctx) {
+				return s.goesOn()
+			}
+			if ctx.Err() == nil {
+				s.takeBack()
+				s.begin(ctx)
+			}
 		case <-time.After(every):
 		}
 	}
@@ -153,7 +177,11 @@ func (s *shift) take(ctx context.Context) error {
 	j, err := f.joined()
 	if j == nil {
 		s.begin(ctx)
-		return err
+		if err != nil {
+			return err
+		}
+		machine, _ := os.Hostname()
+		return f.noteAgents(ctx, []cloud.Host{{Machine: machine, This: true}}, false)
 	}
 	asked := time.Now()
 	s.next = asked.Add(again)
@@ -161,7 +189,7 @@ func (s *shift) take(ctx context.Context) error {
 	if s.done == nil {
 		lacks = f.reach(ctx)
 	}
-	b := cloud.Beat{Leaves: lacks != nil, Offer: f.offer()}
+	b := cloud.Beat{Leaves: lacks != nil, Offer: f.offer(), Acts: true}
 	if s.done != nil {
 		if b.Term, _ = f.role.may(); b.Term != 0 {
 			if err := f.endLeases(); err != nil {
@@ -171,11 +199,19 @@ func (s *shift) take(ctx context.Context) error {
 	}
 	f.share.beat(&b)
 	at, n, err := f.beat(ctx, j, b)
+	if err != nil && at.Work && client.Status(err) == http.StatusUnauthorized {
+		term, _ := f.role.may()
+		f.role.set(true, true, term, time.Time{})
+		s.halt()
+		f.take(s.ctx, nil)
+		return errors.Join(err, f.amend(j, func(now *joined) { now.Until = time.Time{} }))
+	}
 	if err != nil {
 		if !j.others() {
 			term, _ := f.role.may()
 			f.role.set(false, false, term, time.Time{})
 			s.begin(ctx)
+			err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false))
 		}
 		return fmt.Errorf("the hub does not say which host is prime: %w", err)
 	}
@@ -212,6 +248,9 @@ func (s *shift) take(ctx context.Context) error {
 			return err
 		}
 		f.role.set(true, true, n.Term, time.Time{})
+		if f.share.over() {
+			return nil
+		}
 		_, _, err := f.beat(ctx, j, f.leaving())
 		return err
 	case n.Prime:
@@ -225,6 +264,9 @@ func (s *shift) take(ctx context.Context) error {
 		if err != nil {
 			s.halt()
 			f.role.set(true, others, n.Term, time.Time{})
+			if f.share.over() {
+				return err
+			}
 			_, _, left := f.beat(ctx, j, f.leaving())
 			return errors.Join(err, left)
 		}
@@ -232,7 +274,7 @@ func (s *shift) take(ctx context.Context) error {
 		s.tell(fmt.Sprintf("this host is prime under number %d", n.Term))
 		s.begin(ctx)
 		f.take(s.ctx, n.Leases)
-		return f.record(n.Hosts)
+		return errors.Join(f.obey(ctx, n.Acts), f.record(n.Hosts), f.noteAgents(ctx, n.Hosts, true))
 	}
 	s.halt()
 	who := "no host is prime now"
@@ -261,6 +303,8 @@ func (f *Factory) beat(ctx context.Context, j *joined, b cloud.Beat) (client.Sig
 	if b.Aside, err = f.asides(); err != nil {
 		return s, cloud.Naming{}, err
 	}
+	b.Version = f.Version
+	b.Agents, _ = f.agentsNow(ctx)
 	n, err := s.Beat(ctx, j.Name, b)
 	return s, n, err
 }
@@ -327,6 +371,7 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 		if err := f.store.TakeOver(extra[len(extra)-1].Sequence, common, theirs); err != nil {
 			return err
 		}
+		f.told = told{}
 		err = f.Book.Restart()
 	} else {
 		err = errors.Join(f.store.Append(theirs), f.Book.Follow())
@@ -445,7 +490,7 @@ func (f *Factory) record(hosts []cloud.Host) error {
 				continue
 			}
 			why := fmt.Sprintf("%d events of %s never reached the hub before another host was prime, and they are kept there in %s", a.Events, h.Name(), a.File)
-			if err := f.Book.Note(OpAside, setAside{h.Name(), a.File, a.Events, why}, satelle); err != nil {
+			if err := f.Book.Note(OpAside, "", setAside{h.Name(), a.File, a.Events, why}, satelle); err != nil {
 				return err
 			}
 		}

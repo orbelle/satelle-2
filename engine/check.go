@@ -196,6 +196,9 @@ func (c *checker) rules() {
 		c.faults.add("waiting: it needs a min of at least 1, a max that is not below it, and a last and a window above 0")
 	}
 	for _, g := range s.Groups {
+		if g.AtOnce < 0 {
+			c.faults.add("group %s: at_once is %d, which is below 0", g.Name, g.AtOnce)
+		}
 		for _, name := range g.Steps {
 			if !steps[name] {
 				c.faults.add("group %s names step %q, which does not exist", g.Name, name)

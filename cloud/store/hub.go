@@ -17,6 +17,8 @@ type Mismatch string
 
 func (m Mismatch) Error() string { return string(m) }
 
+var ErrPerson = errors.New("this machine is signed in for work only, and an act of a person is confirmed by that person in the browser")
+
 type Hub struct{ pool *pgxpool.Pool }
 
 func OpenHub(ctx context.Context, address string, tracer pgx.QueryTracer) (*Hub, error) {
@@ -31,7 +33,7 @@ func (h *Hub) Known(ctx context.Context) (int, error) {
 	if err != nil {
 		return at, err
 	}
-	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory FROM cloud.credentials c, cloud.factories, cloud.events, cloud.hosts, cloud.primes, cloud.leases LIMIT 0"); err != nil {
+	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory FROM cloud.credentials c, cloud.factories, cloud.events, cloud.hosts, cloud.primes, cloud.leases, cloud.acts LIMIT 0"); err != nil {
 		return at, cause(err)
 	}
 	return at, nil
@@ -41,10 +43,11 @@ type Machine struct {
 	Host    int64
 	Account int64
 	Only    string
+	Works   bool
 }
 
 func (h *Hub) Who(ctx context.Context, token string) (m Machine, err error) {
-	err = h.pool.QueryRow(ctx, "SELECT id, account, factory FROM cloud.credentials WHERE hash = $1", hash(token)).Scan(&m.Host, &m.Account, &m.Only)
+	err = h.pool.QueryRow(ctx, "SELECT id, account, factory, factory <> '' AND signed = $2 FROM cloud.credentials WHERE hash = $1", hash(token), cloud.ByDevice).Scan(&m.Host, &m.Account, &m.Only, &m.Works)
 	return m, missing(err)
 }
 
@@ -53,8 +56,10 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 		return head, Mismatch("a factory joins with the first event of its ledger")
 	}
 	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "INSERT INTO cloud.factories (account, name) VALUES ($1, $2) ON CONFLICT DO NOTHING", who.Account, name); err != nil {
-			return err
+		if !who.Works {
+			if _, err := tx.Exec(ctx, "INSERT INTO cloud.factories (account, name) VALUES ($1, $2) ON CONFLICT DO NOTHING", who.Account, name); err != nil {
+				return err
+			}
 		}
 		f, err := held(ctx, tx, who, name)
 		if err != nil {
@@ -122,6 +127,9 @@ func (h *Hub) Add(ctx context.Context, who Machine, name string, term uint64, ev
 		if err != nil {
 			return err
 		}
+		if err := f.sentByPeople(ctx, fresh); err != nil {
+			return err
+		}
 		err = f.add(ctx, term, fresh)
 		head = f.head
 		return err
@@ -187,5 +195,5 @@ func (f *factory) add(ctx context.Context, term uint64, fresh []ledger.Event) er
 		return fenced(err)
 	}
 	f.head.Sequence, f.head.Hash = ledger.Head(fresh)
-	return nil
+	return f.settle(ctx, fresh)
 }

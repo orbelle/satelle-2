@@ -124,7 +124,8 @@ func TestTwoStoriesAtOnceOnAMachineOfTwoAndNeverThree(t *testing.T) {
 	}
 	w.serve()
 	w.until("one waits for room", func() bool {
-		return slices.ContainsFunc(w.status().Waits, func(l host.Line) bool { return l.What == "this machine works on 2 of 2 items" })
+		return strings.Contains(w.ok("status"), "\nwaits for a place\n") &&
+			slices.ContainsFunc(w.status().Places, func(l host.Line) bool { return l.What == "this machine works on 2 of 2 items" })
 	})
 	w.at("done", ids...)
 	most := 0

@@ -42,6 +42,7 @@ type limited string
 func (l limited) Error() string { return string(l) }
 
 type able struct {
+<<<<<<< HEAD
 	mu       sync.Mutex
 	found    map[string]finding
 	items    int
@@ -54,6 +55,23 @@ func (a *able) offer() cloud.Offer {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	o := cloud.Offer{Items: a.items, Full: a.full, Lacks: map[string]string{}, Measured: a.measured, Agents: map[string]cloud.Agent{}}
+=======
+	mu     sync.Mutex
+	found  map[string]finding
+	items  int
+	full   string
+	behind bool
+	unread string
+}
+
+func (a *able) offer(load *cloud.Load) offer {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	o := offer{Items: a.items, Full: a.full, Behind: a.behind, Lacks: map[string]string{}, Load: load}
+	if load != nil {
+		o.Items = min(a.items, load.Number)
+	}
+>>>>>>> main
 	for _, need := range slices.Sorted(maps.Keys(a.found)) {
 		if fault := a.found[need].fault; fault != "" {
 			o.Lacks[need] = fault
@@ -111,6 +129,10 @@ func (f *Factory) learn(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	unread := f.unreadable(ctx, source)
+	f.able.mu.Lock()
+	f.able.unread = unread
+	f.able.mu.Unlock()
 	c, err := f.configAt(ctx, source)
 	if err != nil {
 		return err
@@ -120,7 +142,8 @@ func (f *Factory) learn(ctx context.Context) error {
 		return err
 	}
 	full := c.Machine.Pressure.over()
-	if f.tree().commit(ctx, source) == "" {
+	behind := f.tree().commit(ctx, source) == ""
+	if behind {
 		full = fmt.Sprintf("the applied commit %.12s is not on this machine", source)
 	}
 	known := map[string]bool{}
@@ -131,7 +154,11 @@ func (f *Factory) learn(ctx context.Context) error {
 		}
 	}
 	f.able.mu.Lock()
+<<<<<<< HEAD
 	f.able.items, f.able.full, f.able.measured, f.able.agents = c.Machine.Items, full, c.Machine.Pressure.measured(), agents
+=======
+	f.able.items, f.able.full, f.able.behind = c.Machine.Items, full, behind
+>>>>>>> main
 	f.able.mu.Unlock()
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r := c.Repositories[name]
@@ -153,12 +180,16 @@ func (f *Factory) learn(ctx context.Context) error {
 		look(agentOf(name), agentGood, agentBad, func() error {
 			ctx, cancel := context.WithTimeout(ctx, trying)
 			defer cancel()
+<<<<<<< HEAD
 			err := f.tries(ctx, agents[name], f.Root, c)
 			var waits engine.Waits
 			if errors.As(err, &waits) {
 				return limited(waits)
 			}
 			return err
+=======
+			return f.answers(ctx, name, agents[name], c)
+>>>>>>> main
 		})
 	}
 	f.able.mu.Lock()
@@ -177,8 +208,11 @@ func (r Repository) there(ctx context.Context) error {
 	return nil
 }
 
-func (f *Factory) tries(ctx context.Context, a Agent, dir string, c Config) error {
-	report := f.ask(ctx, a, session{id: newUUID(), dir: dir, config: c, prompt: "The verdict is passed. The reason is ok."}, nil)
+func (f *Factory) tries(ctx context.Context, a Agent, dir string, c Config) engine.Report {
+	return f.ask(ctx, a, session{id: newUUID(), dir: dir, config: c, prompt: question}, nil)
+}
+
+func fault(report engine.Report) error {
 	why := strings.TrimSpace(string(report.Verdict) + ": " + report.Reason)
 	switch {
 	case report.Limit != nil:
@@ -190,15 +224,23 @@ func (f *Factory) tries(ctx context.Context, a Agent, dir string, c Config) erro
 }
 
 func (f *Factory) offer() json.RawMessage {
-	o := f.able.offer()
-	if o.Items == 0 {
+	o := f.able.offer(f.loaded())
+	if o.Runs = f.running(); o.Items == 0 && o.Load == nil && o.Runs == nil {
 		return nil
 	}
+<<<<<<< HEAD
 	o.Version, o.Commit, o.Waits = f.Version, f.Commit, map[string]string{}
+=======
+	o.Ends = f.ends.Load()
+	o.Waits = map[string]string{}
+>>>>>>> main
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {
 			if it := state.Items[id.(string)]; it != nil && !it.Ended {
-				o.Waits[it.ID] = veil(why.(string))
+				o.Waits[it.ID] = veil(why.(obstacle).why)
+				if why.(obstacle).full {
+					o.Places = append(o.Places, it.ID)
+				}
 			}
 			return true
 		})

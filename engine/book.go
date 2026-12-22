@@ -21,7 +21,10 @@ func (r Refusal) Error() string { return string(r) }
 
 func refuse(format string, args ...any) error { return Refusal(fmt.Sprintf(format, args...)) }
 
-var ErrMoved = errors.New("the ledger has moved on")
+var (
+	ErrMoved = errors.New("the ledger has moved on")
+	ErrDone  = errors.New("the ledger already holds this act")
+)
 
 type Store interface {
 	Read(after uint64) ([]ledger.Event, error)
@@ -67,8 +70,8 @@ func (b *Book) Restart() error {
 	return b.sync()
 }
 
-func (b *Book) Note(op string, payload any, by Actor) error {
-	return b.record(by, func() (entry, error) { return entry{op: op, payload: payload}, nil })
+func (b *Book) Note(op, item string, payload any, by Actor) error {
+	return b.record(by, func() (entry, error) { return entry{op: op, item: item, payload: payload}, nil })
 }
 
 type entry struct {
@@ -96,6 +99,9 @@ func (b *Book) record(by Actor, build func() (entry, error)) error {
 		if err := b.sync(); err != nil {
 			return err
 		}
+		if by.Act != "" && b.f.acts[by.Act] {
+			return ErrDone
+		}
 		n, err := build()
 		if err != nil {
 			return err
@@ -105,7 +111,7 @@ func (b *Book) record(by Actor, build func() (entry, error)) error {
 			return err
 		}
 		e := ledger.Append([]ledger.Event{b.f.head}, ledger.Event{At: b.now().UTC().Format(time.RFC3339Nano), Actor: by.Name, ActorKind: by.Kind,
-			Host: b.host, Operation: n.op, Subject: n.item, Station: n.step, Evidence: string(evidence)})[1]
+			Session: by.Act, Host: cmp.Or(by.Place, b.host), Operation: n.op, Subject: n.item, Station: n.step, Evidence: string(evidence)})[1]
 		err = b.store.Append([]ledger.Event{e})
 		if errors.Is(err, ErrMoved) {
 			continue
@@ -132,12 +138,53 @@ func (b *Book) View(see func(Applied, State)) {
 	see(b.f.applied, b.f.state)
 }
 
-func (b *Book) view(id string) (view, error) {
+type Standing struct {
+	Gate    string
+	Verdict Verdict
+	Running bool
+}
+
+func (b *Book) Standing(id string) []Standing {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	it := b.f.state.Items[id]
+	if it == nil {
+		return nil
+	}
+	v := decider{b.f.applied, b.f.state, b.now()}.view(it)
+	var out []Standing
+	add := func(groups [][]string, since uint64, fresh bool) {
+		for _, name := range slices.Concat(groups...) {
+			s := Standing{Gate: name}
+			s.Verdict, _, _ = v.gate(name, since, fresh)
+			for _, open := range it.Open {
+				s.Running = s.Running || open.Gate == name
+			}
+			if i := slices.IndexFunc(out, func(o Standing) bool { return o.Gate == name }); i >= 0 {
+				out[i] = s
+				continue
+			}
+			out = append(out, s)
+		}
+	}
+	add([][]string{v.step.Needs}, it.EnteredBy, false)
+	add(v.step.Gates, it.EnteredBy, false)
+	if r := it.Request; r != nil {
+		add(r.Gates, r.seq, true)
+	}
+	return out
+}
+
+func (b *Book) view(id string) (view, error) {
+	return decider{b.f.applied, b.f.state, b.now()}.open(id)
+}
+
+func (d decider) open(id string) (view, error) {
+	it := d.state.Items[id]
 	if it == nil {
 		return view{}, refuse("there is no item %s", id)
 	}
-	v := decider{b.f.applied, b.f.state, b.now()}.view(it)
+	v := d.view(it)
 	if it.Ended {
 		return v, refuse("%s ended at %s", id, it.Step)
 	}
@@ -191,35 +238,54 @@ func (b *Book) Describe(id, category string, tags []string, by Actor) error {
 	})
 }
 
+func (v view) rewordable() error {
+	it, id := v.it, v.it.ID
+	for _, open := range it.Open {
+		what := "the work of step " + it.Step
+		if open.Gate != "" {
+			what = "gate " + open.Gate
+		}
+		return refuse("%s cannot be revised while %s is under way", id, what)
+	}
+	if it.Request != nil {
+		return refuse("%s cannot be revised while its move to %s is being judged", id, it.Request.To)
+	}
+	if it.Task != "" {
+		return refuse("%s cannot be revised while %s carries it", id, it.Task)
+	}
+	return nil
+}
+
 func (b *Book) Reword(id string, c Created, by Actor) error {
+	return b.on(id, by, func(v view) (entry, error) { return v.reword(c) })
+}
+
+func (b *Book) RewordSince(id string, worded uint64, c Created, by Actor) error {
 	return b.on(id, by, func(v view) (entry, error) {
-		it := v.it
-		for _, open := range it.Open {
-			what := "the work of step " + it.Step
-			if open.Gate != "" {
-				what = "gate " + open.Gate
-			}
-			return entry{}, refuse("%s cannot be revised while %s is under way", id, what)
+		if v.it.Worded != worded {
+			return entry{}, refuse("%s was changed since this was asked", id)
 		}
-		if it.Request != nil {
-			return entry{}, refuse("%s cannot be revised while its move to %s is being judged", id, it.Request.To)
-		}
-		if it.Task != "" {
-			return entry{}, refuse("%s cannot be revised while %s carries it", id, it.Task)
-		}
-		if c.Repository != it.Repository && (it.Queue == "" || c.Repository != "") {
-			return v.rehome(c)
-		}
-		if to := v.set.Choose(c.Category, c.Tags, it.Repository); to != it.Workflow && to != v.set.Choose(it.Category, it.Tags, it.Repository) {
-			return entry{}, refuse("%s is on workflow %q and cannot be moved to workflow %q", id, it.Workflow, to)
-		}
-		return entry{OpReworded, id, it.Step, Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags}}, nil
+		return v.reword(c)
 	})
+}
+
+func (v view) reword(c Created) (entry, error) {
+	it := v.it
+	if err := v.rewordable(); err != nil {
+		return entry{}, err
+	}
+	if c.Repository != it.Repository && (it.Queue == "" || c.Repository != "") {
+		return v.rehome(c)
+	}
+	if to := v.set.Choose(c.Category, c.Tags, it.Repository); to != it.Workflow && to != v.set.Choose(it.Category, it.Tags, it.Repository) {
+		return entry{}, refuse("%s is on workflow %q and cannot be moved to workflow %q", it.ID, it.Workflow, to)
+	}
+	return entry{OpReworded, it.ID, it.Step, Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags}}, nil
 }
 
 func (v view) rehome(c Created) (entry, error) {
 	it := v.it
-	if c.Repository == "" || it.Queue != "" || it.Step != v.flow.Start || it.Last.Step != "" {
+	if c.Repository == "" || it.Queue != "" || v.left() {
 		return entry{}, refuse("%s is for repository %q and cannot be moved to repository %q: only a story still at its first step is given another", it.ID, it.Repository, c.Repository)
 	}
 	set := v.applied.set(v.applied.Current)
@@ -301,16 +367,8 @@ func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 func (b *Book) start(a Action, by Actor, demand bool) (entry, error) {
 	id := a.Item
 	a.Item = ""
-	allowed := by.is(a.Person)
-	if a.Person == ledger.KindPerson {
-		allowed = by.Kind == ledger.KindPerson
-	}
-	if a.Kind == KindOffer && !allowed {
-		return entry{}, refuse("queue %s is started by %s, and %s is not one", a.Queue, a.Person, by.Name)
-	}
-	may := b.f.applied.set(a.Version).Queues[a.Queue].By
-	if demand && len(may) != 0 && !slices.ContainsFunc(may, by.is) {
-		return entry{}, refuse("queue %s is started on demand by %s, and %s is not one", a.Queue, strings.Join(may, " or "), by.Name)
+	if err := b.f.applied.starts(a, by, demand); err != nil {
+		return entry{}, err
 	}
 	if a.Kind == KindWait {
 		return entry{}, refuse("queue %s cannot be started now: %s", a.Queue, a.Reason)
@@ -345,7 +403,7 @@ func (b *Book) Finish(r Result, by Actor) error {
 			return entry{}, refuse("%q is not a result", r.Verdict)
 		}
 		if open.Kind == KindPerson {
-			if by.Kind != ledger.KindPerson || !by.is(open.Person) {
+			if !open.asks(by) {
 				return entry{}, refuse("%s is for the person %s to answer, and %s is not", what, open.Person, by.Name)
 			}
 		} else if by.Kind != ledger.KindSatelle {
@@ -403,49 +461,64 @@ func (b *Book) resume(id string, by Actor) error {
 }
 
 func (b *Book) Move(id, to, step, reason string, by Actor) error {
+	return b.on(id, by, func(v view) (entry, error) { return v.take(to, step, reason, by) })
+}
+
+func (b *Book) MoveSince(id string, entered uint64, to, step, reason string, by Actor) error {
 	return b.on(id, by, func(v view) (entry, error) {
-		it := v.it
-		if it.Request != nil {
-			return entry{}, refuse("a move of %s to %s is already being judged", id, it.Request.To)
+		if v.it.EnteredBy != entered {
+			return entry{}, v.it.Left()
 		}
-		denied := refuse("the workflow has no route for %s from %s to %s", id, it.Step, to)
-		for _, r := range v.flow.Routes {
-			if !v.flow.covers(r, it.Step) || r.To != to && !(r.To == Prior && to == it.Prior) {
-				continue
-			}
-			if rule := v.unmet(r.When); rule != "" {
-				denied = refuse("the route from %s to %s is only %s", it.Step, to, rule)
-				continue
-			}
-			role := by.Name
-			if len(r.By) != 0 {
-				i := slices.IndexFunc(r.By, by.is)
-				if i < 0 {
-					denied = refuse("the route from %s to %s is for %s, and %s is not one", it.Step, to, strings.Join(r.By, " or "), by.Name)
-					continue
-				}
-				role = r.By[i]
-			}
-			to, onto, err := v.target(r.To, step)
-			if err != nil {
-				return entry{}, err
-			}
-			a := v.base("", reason)
-			a.To = to
-			a.Onto = onto
-			a.Cause = CauseRequest
-			a.By = by.Name
-			a.Role = role
-			if len(r.Gates) != 0 {
-				a.To = r.To
-				a.At = step
-				a.Gates = r.Gates
-				return entry{OpRequested, id, it.Step, a}, nil
-			}
-			return entry{OpMoved, id, it.Step, a}, nil
-		}
-		return entry{}, denied
+		return v.take(to, step, reason, by)
 	})
+}
+
+func (it *Item) Left() error {
+	return refuse("this was asked at an earlier step, and %s is now at %s", it.ID, it.Step)
+}
+
+func (v view) take(to, step, reason string, by Actor) (entry, error) {
+	it, id := v.it, v.it.ID
+	if it.Request != nil {
+		return entry{}, refuse("a move of %s to %s is already being judged", id, it.Request.To)
+	}
+	denied := refuse("the workflow has no route for %s from %s to %s", id, it.Step, to)
+	for _, r := range v.flow.Routes {
+		if !v.flow.covers(r, it.Step) || r.To != to && !(r.To == Prior && to == it.Prior) {
+			continue
+		}
+		if rule := v.unmet(r.When); rule != "" {
+			denied = refuse("the route from %s to %s is only %s", it.Step, to, rule)
+			continue
+		}
+		role := by.Name
+		if len(r.By) != 0 {
+			i := slices.IndexFunc(r.By, by.is)
+			if i < 0 {
+				denied = refuse("the route from %s to %s is for %s, and %s is not one", it.Step, to, strings.Join(r.By, " or "), by.Name)
+				continue
+			}
+			role = r.By[i]
+		}
+		to, onto, err := v.target(r.To, step)
+		if err != nil {
+			return entry{}, err
+		}
+		a := v.base("", reason)
+		a.To = to
+		a.Onto = onto
+		a.Cause = CauseRequest
+		a.By = by.Name
+		a.Role = role
+		if len(r.Gates) != 0 {
+			a.To = r.To
+			a.At = step
+			a.Gates = r.Gates
+			return entry{OpRequested, id, it.Step, a}, nil
+		}
+		return entry{OpMoved, id, it.Step, a}, nil
+	}
+	return entry{}, denied
 }
 
 func (b *Book) Adopt(id, step, reason string, by Actor) error {

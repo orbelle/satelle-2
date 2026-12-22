@@ -27,11 +27,12 @@ type maker struct {
 	server  string
 	browser *browsertest.Browser
 	at      client.SignIn
+	works   bool
 }
 
 func (m maker) ask(name, factory, decision string, give func(string) error) (asked *browsertest.Page, made cloud.Key, err error) {
 	m.t.Helper()
-	made, err = m.at.NewKey(m.t.Context(), name, factory, func(format string, args ...any) {
+	made, err = m.at.NewKey(m.t.Context(), name, factory, m.works, func(format string, args ...any) {
 		word := regexp.MustCompile(`\b[A-Z]{4}-[A-Z]{4}\b`).FindString(fmt.Sprintf(format, args...))
 		asked, _ = cloudtest.Confirm(m.browser, m.server, word, decision)
 	}, give)
@@ -90,7 +91,7 @@ func newMaker(t *testing.T, s *cloudtest.Stage) maker {
 	hub := s.StartHub().URL
 	server := s.StartServer(cloudtest.Ann, hub).URL
 	b := s.SignIn(server, cloudtest.Ann)
-	return maker{t, server, b, signedIn(t, server, hub, b)}
+	return maker{t: t, server: server, browser: b, at: signedIn(t, server, hub, b)}
 }
 
 func TestAC1AKeyCountsOnlyAfterItsPersonHasConfirmedWhatThePageShows(t *testing.T) {
@@ -262,7 +263,7 @@ func TestAC4AKeyOfAFactoryReachesNothingElse(t *testing.T) {
 		}
 	}
 	_, list := at.Keys(t.Context())
-	_, more := at.NewKey(t.Context(), "more", "", func(string, ...any) {}, func(string) error { return nil })
+	_, more := at.NewKey(t.Context(), "more", "", false, func(string, ...any) {}, func(string) error { return nil })
 	for act, err := range map[string]error{"key ls": list, "key new": more, "key revoke": at.RevokeKey(t.Context(), "all")} {
 		if client.Status(err) != http.StatusForbidden {
 			t.Errorf("AC4: %s with a key of a factory: %v", act, err)
@@ -332,6 +333,9 @@ func TestAC6OnlyThePublicHalfIsInTheDatabase(t *testing.T) {
 	m := newMaker(t, s)
 	key, _ := m.key("ci", "")
 	m.signIn(key)
+	m.works = true
+	worker, _ := m.key("remote", "trial")
+	m.signIn(worker)
 	conn, err := pgx.Connect(t.Context(), s.Owner)
 	if err != nil {
 		t.Fatal(err)
@@ -355,14 +359,154 @@ func TestAC6OnlyThePublicHalfIsInTheDatabase(t *testing.T) {
 			all += *text
 		}
 	}
-	if !strings.Contains(all, hex.EncodeToString(key.Public().(ed25519.PublicKey))) {
-		t.Error("AC6: the public half is not in the database")
-	}
-	for _, held := range []string{all, s.Log.String()} {
-		for _, form := range []string{hex.EncodeToString(key.Seed()), base64.StdEncoding.EncodeToString(key.Seed()), base64.RawURLEncoding.EncodeToString(key.Seed())} {
-			if strings.Contains(held, form) {
-				t.Error("AC6: the private half is in the database or in the log")
+	for _, key := range []ed25519.PrivateKey{key, worker} {
+		if !strings.Contains(all, hex.EncodeToString(key.Public().(ed25519.PublicKey))) {
+			t.Error("AC6: the public half is not in the database")
+		}
+		for _, held := range []string{all, s.Log.String()} {
+			for _, form := range []string{hex.EncodeToString(key.Seed()), base64.StdEncoding.EncodeToString(key.Seed()), base64.RawURLEncoding.EncodeToString(key.Seed())} {
+				if strings.Contains(held, form) {
+					t.Error("AC6: the private half is in the database or in the log")
+				}
 			}
 		}
+	}
+}
+
+func TestAC1AKeyForWorkSaysWhatItCanDoAndCountsOnceConfirmed(t *testing.T) {
+	t.Parallel()
+	s := cloudtest.New(t)
+	m := newMaker(t, s)
+	m.works = true
+	never := func(string) error { t.Error("AC1: the private half was given away"); return nil }
+	if _, _, err := m.ask("remotes", "", "approve", never); client.Status(err) != http.StatusBadRequest {
+		t.Errorf("AC1: a key for work that names no factory: %v", err)
+	}
+	if _, _, err := m.ask("remotes", "trial", "deny", never); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Errorf("AC1: a key for work that was denied: %v", err)
+	}
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(cloud.NewKey{Name: "early", Public: public, Factory: "trial", Machine: "nuc", Work: true})
+	r, _ := http.NewRequest(http.MethodPost, m.server+cloud.KeysPath, strings.NewReader(string(body)))
+	r.Header.Set("Authorization", "Bearer "+m.at.Token)
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if status, _ := m.send(signed(private, m.statement(private))); resp.StatusCode != http.StatusOK || status != http.StatusForbidden {
+		t.Errorf("AC1: a key for work that nobody has confirmed: %d %d", resp.StatusCode, status)
+	}
+	page, made, err := m.ask("remotes", "trial", "approve", func(string) error { return nil })
+	if err != nil || !made.Work || made.Factory != "trial" {
+		t.Fatalf("AC1: %+v %v", made, err)
+	}
+	for _, want := range []string{"<h1>Make the key remotes?</h1>", "for ann as devices that are only there to work, with nobody present", "Several machines may use it at once.",
+		"They may join the factory trial, take its work, record what they did and leave.", "reaches no other factory, does no act of a person, and makes or lists no key", "<dd>the factory trial only, for work only</dd>"} {
+		if !strings.Contains(page.Body, want) {
+			t.Errorf("AC1: the page lacks %s:\n%s", want, page.Body)
+		}
+	}
+	if page := m.browser.Open(m.server + "/keys"); !strings.Contains(page.Body, `<td data-label="Good for">trial, for work only</td>`) {
+		t.Errorf("AC4: the keys are shown as\n%s", page.Body)
+	}
+}
+
+func TestAC2AKeyForWorkIsADeviceAndReachesNothingElse(t *testing.T) {
+	t.Parallel()
+	s := cloudtest.New(t)
+	m := newMaker(t, s)
+	events := cloudtest.Ledger(2, "{}")
+	if _, err := m.at.Join(t.Context(), "other", events[0]); err != nil {
+		t.Fatal(err)
+	}
+	m.works = true
+	key, _ := m.key("remotes", "trial")
+	at := m.signIn(key)
+	if _, err := at.Join(t.Context(), "trial", events[0]); client.Status(err) != http.StatusNotFound {
+		t.Errorf("AC2: a machine for work registers a factory: %v", err)
+	}
+	if _, err := m.at.Join(t.Context(), "trial", events[0]); err != nil {
+		t.Fatal(err)
+	}
+	_, join := at.Join(t.Context(), "trial", events[0])
+	_, head := at.Head(t.Context(), "trial")
+	_, read := at.Events(t.Context(), "trial", 0)
+	n, beat := at.Beat(t.Context(), "trial", cloud.Beat{})
+	if err := errors.Join(join, head, read, beat); err != nil || len(n.Hosts) != 2 || !n.Hosts[1].This || n.Hosts[1].Signed != cloud.ByDevice {
+		t.Errorf("AC2: in its own factory: %+v %v", n.Hosts, err)
+	}
+	if _, err := at.Send(t.Context(), "trial", n.Term, events[1:]); client.Status(err) != http.StatusForbidden || !strings.Contains(err.Error(), "confirmed by that person in the browser") {
+		t.Errorf("AC2: an act of a person: %v", err)
+	}
+	if _, err := at.Beat(t.Context(), "trial", cloud.Beat{Leaves: true}); err != nil {
+		t.Errorf("AC2: it cannot leave: %v", err)
+	}
+	for _, name := range []string{"other", "nothing", ""} {
+		_, join := at.Join(t.Context(), name+"x", events[0])
+		_, head := at.Head(t.Context(), name)
+		_, write := at.Send(t.Context(), name, 0, events[1:])
+		_, read := at.Events(t.Context(), name, 0)
+		_, hosts := at.Hosts(t.Context(), name)
+		_, beat := at.Beat(t.Context(), name, cloud.Beat{})
+		_, back := at.HandBack(t.Context(), name)
+		for act, err := range map[string]error{"join": join, "head": head, "send": write, "events": read, "hosts": hosts, "beat": beat, "hand back": back} {
+			if client.Status(err) != http.StatusForbidden || !strings.Contains(err.Error(), "for the factory trial only") {
+				t.Errorf("AC2: %s of factory %q: %v", act, name, err)
+			}
+		}
+	}
+	_, list := at.Keys(t.Context())
+	_, more := at.NewKey(t.Context(), "more", "trial", true, func(string, ...any) {}, func(string) error { return nil })
+	for act, err := range map[string]error{"key ls": list, "key new": more, "key revoke": at.RevokeKey(t.Context(), "remotes")} {
+		if client.Status(err) != http.StatusForbidden || !strings.Contains(err.Error(), "does not reach the keys") {
+			t.Errorf("AC2: %s with a key for work: %v", act, err)
+		}
+	}
+
+	var device cloud.Device
+	post(t, m.server+cloud.DevicePath, cloud.Asked{Machine: "another"}, &device)
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, asked := range []struct {
+		method, path string
+		form         url.Values
+	}{
+		{http.MethodGet, "/f/trial/", nil}, {http.MethodGet, "/keys", nil}, {http.MethodGet, "/events?factory=trial", nil},
+		{http.MethodPost, "/f/trial/acts/act_00000001", url.Values{"what": {cloud.ActStart}, "about": {"q"}}},
+		{http.MethodPost, "/device", url.Values{"user_code": {device.Word}, "decision": {"approve"}}},
+		{http.MethodPost, "/keys", url.Values{"key": {"remotes"}}},
+	} {
+		for how, header := range map[string][2]string{"bearer": {"Authorization", "Bearer " + at.Token}, "cookie": {"Cookie", "satelle-session=" + at.Token}} {
+			r, _ := http.NewRequest(asked.method, m.server+asked.path, strings.NewReader(asked.form.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.Header.Set("Origin", m.server)
+			r.Header.Set(header[0], header[1])
+			resp, err := noRedirect.Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusSeeOther && !strings.HasPrefix(resp.Header.Get("Location"), "/auth/login") {
+				t.Errorf("AC2: %s %s with its token as %s: %d to %q", asked.method, asked.path, how, resp.StatusCode, resp.Header.Get("Location"))
+			}
+		}
+	}
+	if status := post(t, m.server+cloud.TokenPath, cloud.Redeem{Code: device.Code}, &struct{}{}); status != http.StatusTooEarly {
+		t.Errorf("AC2: the code of another machine was decided: %d", status)
+	}
+	if keys, err := m.at.Keys(t.Context()); err != nil || len(keys) != 1 {
+		t.Errorf("AC2: the keys are %+v %v", keys, err)
+	}
+	conn, err := pgx.Connect(t.Context(), s.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(t.Context())
+	var acts int
+	if err := conn.QueryRow(t.Context(), "SELECT count(*) FROM cloud.acts").Scan(&acts); err != nil || acts != 0 {
+		t.Errorf("AC2: %d acts were sent, %v", acts, err)
 	}
 }

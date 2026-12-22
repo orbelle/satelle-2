@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -82,5 +83,67 @@ exec "$real" "$@"
 				}
 			}
 		})
+	}
+}
+
+func TestAC1WorkThatAStoppedServeCommittedAndWhatFollowsItReachTheLedger(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	pause := filepath.Join(w.stage, "pause-after")
+	w.write(pause, "")
+	id := w.story("Part one", part("one", "1", "2"))
+	work := w.path("runtime/work/" + id)
+	w.serve()
+	w.until("the agent has changed the files", func() bool {
+		_, one := os.Stat(filepath.Join(work, "parts/one"))
+		_, two := os.Stat(filepath.Join(work, "tests/one.sh"))
+		return one == nil && two == nil
+	})
+	w.stop()
+	branch := "refs/heads/satelle/" + id
+	kept := w.git(w.child, "rev-parse", branch)
+	if got := w.git(w.child, "show", kept+":parts/one"); got != "1" {
+		t.Fatalf("the stopped step left %q", got)
+	}
+	w.must(os.Remove(pause))
+	w.serve()
+	w.at("done", id)
+	w.stop()
+
+	var last string
+	revised, entered := false, 0
+	for _, e := range w.entries(id, "") {
+		var said struct {
+			ID, To, Gate, Verdict string
+			After                 struct{ ID string }
+			Revision              json.RawMessage
+		}
+		w.must(json.Unmarshal(e.Evidence, &said))
+		switch {
+		case e.Did == "revised":
+			revised = revised || said.ID == kept
+		case e.Did == "moved" && said.To == "code":
+			entered++
+		case e.Did == "finished" && said.Verdict != "passed":
+			t.Errorf("a result at %s is not passed: %s", e.Step, e.Evidence)
+		case e.Did == "finished" && e.Step == "code" && said.Gate == "":
+			last = said.After.ID
+		case e.Did == "started" && (said.Gate == "scope" || said.Gate == "vet" || said.Gate == "unit"):
+			var on struct{ ID string }
+			w.must(json.Unmarshal(said.Revision, &on))
+			if last == "" || on.ID != last {
+				t.Errorf("gate %s judges %s, and the last commit is %q", said.Gate, on.ID, last)
+			}
+		}
+	}
+	if !revised || entered != 1 || last == "" || last == kept {
+		t.Fatalf("the ledger names %s: %v, code was entered %d times, and its work ended at %q", kept, revised, entered, last)
+	}
+	w.git(w.child, "merge-base", "--is-ancestor", kept, last)
+	if got := w.git(w.child, "show", last+":parts/one"); got != "2" {
+		t.Errorf("the last commit holds %q", got)
+	}
+	if got := w.git(w.child, "for-each-ref", "refs/satelle/left/"); got != "" {
+		t.Errorf("commits were left by a reset: %s", got)
 	}
 }

@@ -55,7 +55,10 @@ To set up a machine with nobody there, make a key once on a machine that is
 signed in: `satelle key new NAME --to COMMAND`. You confirm it in the browser,
 and COMMAND, such as the program of a store of secrets, takes the private half
 on its standard input. `satelle login URL --key` then signs any machine in with
-it, from `SATELLE_AGENT_SIGNIN_KEY` or from what `--key-from COMMAND` prints.
+it, from `SATELLE_AGENT_SIGNIN_KEY` or from what `--key-from COMMAND` prints. Set
+that variable for `login` alone, and not for `serve`. A key made with `--work
+--factory FACTORY` signs machines in as devices that can only work for that
+factory; several may use it at once, and revoking it stops them.
 
 ## Start here
 
@@ -93,6 +96,7 @@ in the factory's stations; GitHub runs no tests.
 make test           # unit and integration tests
 make check          # gofmt, go vet and the whole suite with Postgres
 make test-postgres  # only the Postgres tests of internal/pgtest and cloud/
+make shots          # screenshots of the story list, in shots/
 go test -count=1 ./...
 ```
 
@@ -117,6 +121,11 @@ For example, against a server you already run:
 ```sh
 SATELLE_TEST_POSTGRES_URL=postgres://postgres:secret@127.0.0.1:5432/postgres?sslmode=disable make test-postgres
 ```
+
+The tests of the story list open it in a real Chromium. They take the program
+that `SATELLE_TEST_BROWSER` names, else `chromium`, `chromium-browser`,
+`google-chrome`, `google-chrome-stable` or `chrome` on PATH. With none they fail
+with a message that says so. They never skip.
 
 Run from the repository root. Use `go test -count=1 ./...` for detailed failures.
 

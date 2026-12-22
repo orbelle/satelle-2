@@ -47,6 +47,9 @@ on GitHub.
   service works when its own version lies between that one and the version of the
   database. A version that takes something away raises the lowest one, in a
   release after the one that stopped using it.
+- A start that cannot get a lock on the database within 10 seconds ends and names
+  the login that holds it. A change of the schema that could not get its tables
+  has then changed nothing, and the release before goes on serving.
 - The account of `SATELLE_SERVER_OWNER_EMAIL` is super admin after every start.
   When the setting names another address, the sessions, machine sign-ins and keys
   of the earlier one end.

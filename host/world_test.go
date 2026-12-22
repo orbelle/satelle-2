@@ -40,7 +40,9 @@ func TestMain(m *testing.M) {
 	os.Setenv("STAGE", home)
 	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
 	os.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	stop := serveShelves()
 	code := pgtest.Main(m)
+	stop()
 	os.RemoveAll(home)
 	os.Exit(code)
 }
@@ -133,4 +135,12 @@ func holds(t *testing.T, err error, want string) {
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("%v does not hold %q", err, want)
 	}
+}
+
+func (w *trial) commit(p place, name string) string {
+	w.t.Helper()
+	write(w.t, filepath.Join(p.dir, name), "x\n")
+	git(w.t, p.dir, "add", "--all")
+	git(w.t, p.dir, "commit", "--quiet", "-m", name)
+	return git(w.t, p.dir, "rev-parse", "HEAD")
 }

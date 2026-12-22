@@ -76,13 +76,15 @@
   /* key:value tag-chip namespaces */
   --kv-default: #6a9fb5;   /* blue-grey namespace */
   --kv-category: #b9863f;  /* category: amber */
+  --kv-assignee: #c2558f;  /* assignee: pink */
 
   --state-running: #187a34;
   --state-waiting: #845c00;
   --state-held: #b42318;
   --state-parked: #646b77;
   --state-done: #3d6b50;
-  --warn: var(--state-waiting);
+  --warn: #9a6b00;
+  --ok: #16a34a;
 }
 
 [data-theme="dark"] {
@@ -103,6 +105,8 @@
   --state-held: #f47067;
   --state-parked: #9aa1ab;
   --state-done: #7fbf96;
+  --warn: #e0a622;
+  --ok: #2ecc71;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -124,6 +128,8 @@
     --state-held: #f47067;
     --state-parked: #9aa1ab;
     --state-done: #7fbf96;
+    --warn: #e0a622;
+    --ok: #2ecc71;
   }
 }
 

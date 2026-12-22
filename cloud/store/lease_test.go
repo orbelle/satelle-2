@@ -117,7 +117,11 @@ func TestAC9TheHubNamesNothingOfAWorkflow(t *testing.T) {
 		}
 	}
 	d := cloudtest.Migrated(t)
-	for _, name := range column(t, connect(t, d.Owner), "SELECT table_name || ' ' || column_name FROM information_schema.columns WHERE table_schema = 'cloud' AND $1 <> ''", "x") {
+	names := column(t, connect(t, d.Owner), "SELECT table_name || ' ' || column_name FROM information_schema.columns WHERE table_schema = 'cloud' AND $1 <> ''", "x")
+	if !slices.Contains(files, "acts.go") || !slices.Contains(names, "acts act") || !slices.Contains(names, "acts subject") {
+		t.Errorf("AC7: what a person asks on the web was not read: %v %v", files, names)
+	}
+	for _, name := range names {
 		if word.MatchString(name) {
 			t.Errorf("AC9: the database of the hub holds %s", name)
 		}

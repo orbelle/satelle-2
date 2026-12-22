@@ -86,21 +86,31 @@ func overview(v *view) (string, any, bool) {
 type asks struct {
 	listing
 	Carried part
+	names   []string
 }
 
+<<<<<<< HEAD
 func needs(v *view) (string, any, bool) {
 	a := asks{listing: portion(v.status.Person, v.query, "page")}
 	a.Lines, a.Carried = carried(a.Lines, v.query)
 	return "Needs You", a, true
+=======
+func needs(k *kept, r *http.Request) (string, any, bool) {
+	q := r.URL.Query()
+	a := asks{listing: portion(k.status.Person, q, "page")}
+	a.Lines, a.Carried = carried(a.Lines, q)
+	return "Needs You", a.on(k.status.Early), true
+>>>>>>> main
 }
 
-type selected struct {
-	Label   string
-	Name    string
-	Value   string
-	Options []string
+func (a asks) on(early []line) asks {
+	for _, l := range slices.Concat(a.Lines, early) {
+		a.names = append(a.names, cmp.Or(l.Item, l.Queue))
+	}
+	return a
 }
 
+<<<<<<< HEAD
 type list struct {
 	Words   string
 	Ended   bool
@@ -161,6 +171,11 @@ func stories(v *view) (string, any, bool) {
 	l.Table.part = p
 	return "Stories", l, true
 }
+=======
+func (a asks) about() []string { return a.names }
+
+func (t told) about() []string { return []string{t.Item.ID} }
+>>>>>>> main
 
 type told struct {
 	Item   *engine.Item
@@ -173,6 +188,7 @@ type told struct {
 	part
 	Carries []engine.Carried
 	Carried part
+	typed   *draft
 }
 
 type gate struct {
@@ -197,7 +213,7 @@ func story(v *view) (string, any, bool) {
 	if it == nil {
 		return "", nil, false
 	}
-	t := told{Item: it, Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason}
+	t := told{Item: it, Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason, typed: typed(r)}
 	mine := func(l line) bool { return l.Item == it.ID }
 	for _, l := range slices.Concat(k.status.Runs, k.status.Waits) {
 		if mine(l) {

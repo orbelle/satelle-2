@@ -1,0 +1,107 @@
+package host
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"slices"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+type notDone struct {
+	What   string
+	About  string
+	To     string `json:",omitempty"`
+	At     string `json:",omitempty"`
+	Answer string `json:",omitempty"`
+	Asked  string `json:",omitempty"`
+	Title  string `json:",omitempty"`
+	Reason string
+}
+
+func (f *Factory) obey(ctx context.Context, acts []cloud.Act) (faults error) {
+	for _, a := range acts {
+		if err := f.obeyOne(ctx, a); !errors.Is(err, engine.ErrDone) {
+			faults = errors.Join(faults, err)
+		}
+	}
+	return faults
+}
+
+func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
+	var by engine.Actor
+	var named bool
+	f.Book.View(func(applied engine.Applied, _ engine.State) { by, named = applied.Person(a.By) })
+	by.Place, by.Act = cloud.Web, a.ID
+	op, err := cloud.OpTakenBack, error(engine.Refusal(a.By+" took it back"))
+	switch {
+	case a.Back:
+	case !named:
+		op, err = cloud.OpRefused, engine.Refusal(a.By+" is not one of the people of this factory")
+	default:
+		op, err = cloud.OpRefused, f.act(ctx, a, by)
+	}
+	var refused engine.Refusal
+	if !errors.As(err, &refused) {
+		return err
+	}
+	about := a.About
+	if _, err := f.item(about); err != nil {
+		about = ""
+	}
+	title := ""
+	if a.Story != nil {
+		title = veil(a.Story.Title)
+	}
+	return f.Book.Note(op, about, notDone{a.What, veil(a.About), veil(a.To), veil(a.At), veil(a.Answer), veil(a.Reason), title, veil(refused.Error())}, by)
+}
+
+func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
+	switch a.What {
+	case cloud.ActMove:
+		return f.Book.MoveSince(a.About, a.For, a.To, a.At, veil(a.Reason), by)
+	case cloud.ActAnswer:
+		var asked []engine.Attempt
+		var left error = engine.Refusal("there is no item " + a.About)
+		f.Book.View(func(_ engine.Applied, state engine.State) {
+			if it := state.Items[a.About]; it != nil {
+				asked, left = slices.Collect(maps.Values(it.Open)), it.Left()
+			}
+		})
+		i := slices.IndexFunc(asked, func(open engine.Attempt) bool { return open.Event() == a.For })
+		if i < 0 {
+			return left
+		}
+		return f.Book.Finish(asked[i].Answer(verdict(a.Answer == cloud.Yes), veil(a.Reason)), by)
+	case cloud.ActStart:
+		_, err := f.Start(a.About, by)
+		return err
+	case cloud.ActNew, cloud.ActChange:
+		return f.word(ctx, a, by)
+	}
+	return engine.Refusal("this version does not know the act " + a.What)
+}
+
+func (f *Factory) word(ctx context.Context, a cloud.Act, by engine.Actor) error {
+	if a.Story == nil {
+		return engine.Refusal("this act holds no story")
+	}
+	c, err := f.Config(ctx)
+	if err != nil {
+		return err
+	}
+	story, err := Story(*a.Story).judged(c)
+	if err != nil {
+		return err
+	}
+	if a.What == cloud.ActChange {
+		return f.Book.RewordSince(a.About, a.For, story, by)
+	}
+	id, err := f.NewID("sto")
+	if err != nil {
+		return err
+	}
+	return f.Book.Create(id, story, by)
+}

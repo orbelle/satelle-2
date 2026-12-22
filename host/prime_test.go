@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -23,33 +24,41 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
 type member struct {
 	*trial
 	server string
+	line   string
 	cut    atomic.Bool
 	asked  atomic.Pointer[func(*http.Request)]
 	said   cloudtest.Log
 	stop   func()
+	hears  func(string)
+	cancel context.CancelFunc
+	over   chan error
+	next   string
 }
 
 type site struct {
 	*cloudtest.Stage
-	t   *testing.T
-	hub string
+	t     *testing.T
+	hub   string
+	line  string
+	hands bool
 }
 
 func newSite(t *testing.T, d cloudtest.Database) *site {
 	t.Helper()
 	s := cloudtest.On(t, d)
-	return &site{s, t, s.StartHub().URL}
+	return &site{Stage: s, t: t, hub: s.StartHub().URL, line: "satelle test"}
 }
 
 func (s *site) member(w *trial, asDevice bool) *member {
 	s.t.Helper()
-	m := &member{trial: w, stop: func() {}}
+	m := &member{trial: w, line: s.line, stop: func() {}}
 	to, err := url.Parse(s.hub)
 	must(s.t, err)
 	forward := httputil.NewSingleHostReverseProxy(to)
@@ -84,7 +93,7 @@ func (m *member) serve() {
 	ctx, cancel := context.WithCancel(context.Background())
 	var all sync.WaitGroup
 	all.Go(func() {
-		if err := m.Serve(ctx, func(s string) { m.said.Write([]byte(s + "\n")) }); err != nil {
+		if err := m.Serve(ctx, m.line, func(s string) { m.said.Write([]byte(s + "\n")) }); err != nil {
 			m.t.Errorf("serve: %v", err)
 		}
 	})
@@ -125,6 +134,7 @@ func newSmall(t *testing.T) *trial {
 	must(t, os.RemoveAll(filepath.Join(w.Root, folder, "workflows")))
 	write(t, filepath.Join(w.Root, folder, "workflows", "small.toml"), "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n")
 	write(t, filepath.Join(w.Root, folder, "workflows", "rules.toml"), "[[workflows.rule]]\nworkflow = \"small\"\n")
+	must(t, os.Remove(filepath.Join(w.Root, folder, agentsFile)))
 	write(t, filepath.Join(w.Root, folder, "scripts", "small"), "#!/bin/sh\necho it is so\n")
 	must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts", "small"), 0o755))
 	git(t, w.Root, "add", "--all")
@@ -152,7 +162,11 @@ func (m *member) raise(id string) {
 
 func (s *site) pair() (a, b *member) {
 	s.t.Helper()
-	w := newSmall(s.t)
+	return s.pairOf(newSmall(s.t))
+}
+
+func (s *site) pairOf(w *trial) (a, b *member) {
+	s.t.Helper()
 	w.apply()
 	a, b = s.member(w, false), s.member(w.clone(), false)
 	for _, m := range []*member{a, b} {
@@ -371,12 +385,24 @@ func TestWorkWhoseCommitsAreOnAnotherHostWaitsUntilTheyAreFetched(t *testing.T) 
 	holds(t, err, "which this machine does not hold")
 	due, err := c.Book.Due()
 	must(t, err)
+<<<<<<< HEAD
 	if why := c.room(t.Context(), due[0]); !strings.Contains(why, "fetch it from the machine") {
 		t.Errorf("the work starts without its commits: %q", why)
+=======
+	for _, others := range []int{0, 1} {
+		c.count("sto_2", others)
+		c.count("sto_3", others)
+		if why, full := c.room(t.Context(), due[0]); full || !strings.Contains(why, "fetch it from the host") {
+			t.Errorf("the work does not wait for its commits: %q, %t", why, full)
+		}
+		c.count("sto_2", -others)
+		c.count("sto_3", -others)
+>>>>>>> main
 	}
 	git(t, c.child, "fetch", "--quiet", w.child, "satelle/sto_1")
-	if r, err := c.Revision(t.Context(), "sto_1"); err != nil || r.ID != w.revision("sto_1").ID || c.room(t.Context(), due[0]) != "" {
-		t.Errorf("the work does not go on from its commits: %+v %v", r, err)
+	why, _ := c.room(t.Context(), due[0])
+	if r, err := c.Revision(t.Context(), "sto_1"); err != nil || r.ID != w.revision("sto_1").ID || why != "" {
+		t.Errorf("the work does not go on from its commits: %+v %v %q", r, err, why)
 	}
 }
 
@@ -486,4 +512,203 @@ func TestAC1WhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime(t *testing.
 	if _, err := late.item("sto_2"); err != nil {
 		t.Errorf("the book does not follow the ledger that is there: %v", err)
 	}
+}
+
+func withAgents(t *testing.T) *trial {
+	t.Helper()
+	w := newSmall(t)
+	data, err := os.ReadFile(filepath.Join(stage, "factory", agentsFile))
+	must(t, err)
+	write(t, filepath.Join(w.Root, folder, agentsFile), string(data))
+	git(t, w.Root, "add", "--all")
+	git(t, w.Root, "commit", "--quiet", "-m", "Agents")
+	return w
+}
+
+func (w *trial) told(id int64) (states map[string][]string, all int) {
+	w.t.Helper()
+	events, err := w.store.Read(0)
+	must(w.t, err)
+	states = map[string][]string{}
+	for _, e := range events {
+		var said health
+		if e.Operation != OpChecked {
+			continue
+		}
+		must(w.t, json.Unmarshal([]byte(e.Evidence), &said))
+		if said.ID == id {
+			states[said.Agent] = append(states[said.Agent], said.State)
+			all++
+		}
+	}
+	return states, all
+}
+
+func (m *member) tells(id int64, want ...string) {
+	m.t.Helper()
+	states, _ := m.told(id)
+	if len(states) != 4 {
+		m.t.Errorf("host %d has records of %d agents and not of 4", id, len(states))
+	}
+	for name, got := range states {
+		if !slices.Equal(got, want) {
+			m.t.Errorf("the records of %s on host %d are %q and not %q", name, id, got, want)
+		}
+	}
+}
+
+func (m *member) counts(id int64, n int) {
+	m.t.Helper()
+	m.until("the agents of the host are recorded", func() bool { _, all := m.told(id); return all >= n })
+}
+
+func TestAC2AnotherPrimeRecordsAnUnchangedAgentNoSecondTime(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.pairOf(withAgents(t))
+	a.serve()
+	a.says("this host is prime under number")
+	b.serve()
+	a.counts(1, 4)
+	a.counts(2, 4)
+	a.stop()
+	b.says("this host is prime under number")
+	b.raise("sto_1")
+	b.until("the next prime works", func() bool { return b.ended("sto_1") })
+	time.Sleep(2 * every)
+	b.tells(1, cloud.Working)
+	b.tells(2, cloud.Working)
+}
+
+func TestAC2AFactoryThatJoinsEndsWhatItRecordedAlone(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := withAgents(t)
+	w.apply()
+	m := s.member(w, false)
+	m.serve()
+	m.counts(0, 4)
+	m.stop()
+	_, err := m.Join(t.Context(), m.server)
+	must(t, err)
+	m.serve()
+	m.counts(0, 8)
+	m.counts(1, 4)
+	time.Sleep(again + 2*every)
+	m.tells(0, cloud.Working, cloud.Unchecked)
+	m.tells(1, cloud.Working)
+}
+
+func TestAC6ThePrimeRecordsAMachineThatIsGoneOnce(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.pairOf(withAgents(t))
+	a.serve()
+	a.says("this host is prime under number")
+	b.serve()
+	a.counts(1, 4)
+	a.counts(2, 4)
+	b.stop()
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.hosts SET seen = clock_timestamp() - interval '1 minute' WHERE host = 2")
+	a.counts(2, 8)
+	time.Sleep(again + 2*every)
+	a.tells(1, cloud.Working)
+	a.tells(2, cloud.Working, cloud.Unchecked)
+}
+
+func TestTheLoadReachesTheHubOutsideTheLedger(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	w.apply()
+	m := s.member(w, false)
+	_, err := m.Join(t.Context(), m.server)
+	must(t, err)
+	m.serve()
+	m.until("the hub has the load", func() bool {
+		hosts, err := m.askHosts(t.Context(), m.server, "trial")
+		must(t, err)
+		l := hosts[0].Load()
+		return l != nil && l.Number == 2 && l.Most == 2 && l.Why == "machine.load is not set" && len(l.Measures) == 5 && l.Measures[0].Name == cpuUse
+	})
+	for _, e := range m.events0() {
+		if strings.Contains(e.Evidence, cpuUse) || strings.Contains(e.Evidence, "machine.load") {
+			t.Errorf("the ledger holds the load: %+v", e)
+		}
+	}
+}
+
+func (s *site) forWork(w *trial) (m *member, b *browsertest.Browser) {
+	s.t.Helper()
+	m = s.member(w, false)
+	b = s.SignIn(m.server, cloudtest.Ann)
+	at, err := client.SignedIn(m.server)
+	must(s.t, err)
+	var private string
+	_, err = at.NewKey(s.t.Context(), "remotes", "trial", true, func(_ string, args ...any) {
+		cloudtest.Confirm(b, m.server, args[2].(string), "approve")
+	}, func(text string) error { private = text; return nil })
+	must(s.t, err)
+	_, err = client.LoginWithKey(s.t.Context(), m.server, private)
+	must(s.t, err)
+	return m, b
+}
+
+func TestAC2APersonActsInTheBrowserAndNotAtAMachineForWork(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	w.apply()
+	person, device := s.member(w, false), s.member(w.clone(), true)
+	work, _ := s.forWork(w.clone())
+	must(t, work.PersonMayAct("story new"))
+	for _, m := range []*member{person, device, work} {
+		_, err := m.Join(t.Context(), m.server)
+		must(t, err)
+	}
+	must(t, person.PersonMayAct("story new"))
+	must(t, device.PersonMayAct("story new"))
+	holds(t, work.PersonMayAct("story new"), "story new is refused here: this machine is signed in for work only, so do it in the browser at "+work.server+"/f/trial/")
+}
+
+func TestAC4AMachineForWorkStopsWhenItsKeyIsRevokedAlsoWhenItIsAlone(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	w.apply()
+	person := s.member(w, false)
+	_, err := person.Join(t.Context(), person.server)
+	must(t, err)
+	m, b := s.forWork(w.clone())
+	_, err = m.Join(t.Context(), m.server)
+	must(t, err)
+	_, err = client.Logout(t.Context(), person.server)
+	must(t, err)
+	m.serve()
+	m.says("this host is prime under number")
+	m.raise("sto_1")
+	m.until("it works alone", func() bool { return m.ended("sto_1") })
+
+	page := b.Open(m.server + "/keys")
+	mark := regexp.MustCompile(`name="key" value="([^"]+)"`).FindStringSubmatch(page.Body)
+	if mark == nil {
+		t.Fatalf("the page shows no key:\n%s", page.Body)
+	}
+	b.Submit(page, "/keys", url.Values{"key": {html.UnescapeString(mark[1])}})
+	m.says("is no longer good")
+	m.until("it may not act", func() bool { _, may := m.role.may(); return !may })
+	m.raise("sto_2")
+	idle := func(when string) {
+		t.Helper()
+		time.Sleep(again + 4*every)
+		if did := operations(m.events0(), "sto_2"); slices.Contains(did, engine.OpStarted) {
+			t.Errorf("AC4: %s it takes work: %v", when, did)
+		}
+	}
+	idle("after its key was revoked")
+	m.stop()
+	said := len(m.said.String())
+	m.serve()
+	m.until("the next serve says so", func() bool { return strings.Contains(m.said.String()[said:], "is no longer good") })
+	idle("started again")
 }

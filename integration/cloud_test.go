@@ -2,6 +2,7 @@ package integration
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +20,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
@@ -75,7 +78,8 @@ func install(t *testing.T) *installed {
 func (i *installed) command(name string, named ...string) func(args ...string) *exec.Cmd {
 	return func(args ...string) *exec.Cmd {
 		cmd := fixtureCommand(i.t, filepath.Join(i.bin, name), args...)
-		cmd.Env = append(append(cmd.Env, i.env...), named...)
+		stand := filepath.Join(repoRoot(i.t), "cmd", "satelle", "testdata", "bin")
+		cmd.Env = append(append(append(cmd.Env, "PATH="+stand+":"+os.Getenv("PATH")), i.env...), named...)
 		cmd.Dir = i.home
 		return cmd
 	}
@@ -263,7 +267,7 @@ func (i *installed) readPages(issuer *oidctest.Issuer, server string, sent func(
 		i.t.Fatalf("AC14 of the pages: the person came to %s with %d:\n%s", overview.URL, overview.Status, overview.Body)
 	}
 	needs := b.Click(overview, "What needs a person: 1")
-	if !strings.Contains(needs.Body, "gate liked asks reader") || !strings.Contains(needs.Body, "satelle answer "+id+" liked yes REASON") {
+	if !strings.Contains(needs.Body, "gate liked asks reader") || strings.Contains(needs.Body, "satelle answer") || strings.Contains(needs.Body, "/acts/") {
 		i.t.Errorf("AC14 of the pages: what needs a person:\n%s", needs.Body)
 	}
 	story := b.Click(needs, "A letter")
@@ -288,12 +292,19 @@ func (i *installed) migrateWhileTheyWork(b *browsertest.Browser, server, hub str
 	schema(known)
 	last := store.Schema[known-1]
 	later := append(slices.Clone(store.Schema), store.Version{Lowest: last.Lowest, Rights: append([]string{"later SELECT", "later INSERT"}, last.Rights...), Tables: `
-SELECT pg_sleep(2);
 CREATE TABLE cloud.later (account bigint NOT NULL REFERENCES cloud.accounts, key text NOT NULL);
 ALTER TABLE cloud.accounts ADD COLUMN later text;
 ALTER TABLE cloud.credentials ADD COLUMN later text NOT NULL DEFAULT '';
 ALTER TABLE cloud.events ADD COLUMN later text;
 `})
+	holder, err := pgx.Connect(i.t.Context(), i.db.Owner)
+	if err != nil {
+		i.t.Fatal(err)
+	}
+	defer holder.Close(context.Background())
+	if _, err := holder.Exec(i.t.Context(), "BEGIN; LOCK TABLE cloud.events IN ACCESS SHARE MODE"); err != nil {
+		i.t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() {
 		pool, err := later.SetUp(i.t.Context(), i.db.Setup(cloudtest.Ann), nil, log.New(io.Discard, "", 0))
@@ -303,6 +314,11 @@ ALTER TABLE cloud.events ADD COLUMN later text;
 		done <- err
 	}()
 	for asked, running := 0, true; running; asked++ {
+		if asked == 2 {
+			if _, err := holder.Exec(i.t.Context(), "COMMIT"); err != nil {
+				i.t.Fatal(err)
+			}
+		}
 		select {
 		case err := <-done:
 			if err != nil || asked < 2 {

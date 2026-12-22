@@ -28,16 +28,25 @@ func (f *Factory) readStory(ctx context.Context, file string) (engine.Created, e
 	if err := decode(file, &s); err != nil {
 		return engine.Created{}, err
 	}
+	story, err := s.judged(c)
+	if err != nil {
+		return engine.Created{}, fmt.Errorf("%s: %w", filepath.Base(file), err)
+	}
+	return story, nil
+}
+
+func (s Story) judged(c Config) (engine.Created, error) {
 	if s.Title == "" {
-		return engine.Created{}, fmt.Errorf("%s: title is missing", filepath.Base(file))
+		return engine.Created{}, engine.Refusal("title is missing")
 	}
 	if _, ok := c.Repositories[s.Repository]; s.Repository != "" && !ok {
-		return engine.Created{}, fmt.Errorf("%s: repository %q is not in %s", filepath.Base(file), s.Repository, configFile)
+		return engine.Created{}, engine.Refusal(fmt.Sprintf("repository %q is not in %s", s.Repository, configFile))
 	}
-	for i, tag := range s.Tags {
-		s.Tags[i] = veil(tag)
+	var tags []string
+	for _, tag := range s.Tags {
+		tags = append(tags, veil(tag))
 	}
-	return engine.Created{Title: veil(s.Title), Text: veil(s.Text), Category: veil(s.Category), Tags: s.Tags, Repository: s.Repository}, nil
+	return engine.Created{Title: veil(s.Title), Text: veil(s.Text), Category: veil(s.Category), Tags: tags, Repository: s.Repository}, nil
 }
 
 func (f *Factory) NewStory(ctx context.Context, file string, by engine.Actor) (string, error) {
@@ -65,16 +74,19 @@ func (f *Factory) Answer(id, gate string, yes bool, reason string, by engine.Act
 	if err != nil {
 		return err
 	}
-	verdict := engine.Failed
-	if yes {
-		verdict = engine.Passed
-	}
 	for _, open := range it.Open {
 		if open.Gate == gate || open.Gate == "" && it.Step == gate {
-			return f.Book.Finish(open.Answer(verdict, veil(reason)), by)
+			return f.Book.Finish(open.Answer(verdict(yes), veil(reason)), by)
 		}
 	}
 	return fmt.Errorf("%s asks nobody about %s now", id, gate)
+}
+
+func verdict(yes bool) engine.Verdict {
+	if yes {
+		return engine.Passed
+	}
+	return engine.Failed
 }
 
 func (f *Factory) Move(id, to, at, reason string, by engine.Actor) error {
@@ -99,37 +111,49 @@ func (f *Factory) Start(queue string, by engine.Actor) (string, error) {
 		}
 		return a.Item, f.Book.Start(a, by)
 	}
-	return "", fmt.Errorf("queue %s holds nothing that waits", queue)
+	return "", engine.Refusal(fmt.Sprintf("queue %s holds nothing that waits", queue))
+}
+
+type start struct {
+	top    string
+	branch string
+	person string
+}
+
+func starting(ctx context.Context, root string) (s start, err error) {
+	t := tree{dir: root}
+	if s.top, err = t.line(ctx, "rev-parse", "--show-toplevel"); err != nil {
+		return s, errors.New("init needs a git repository: run git init first")
+	}
+	if s.branch, err = t.line(ctx, "symbolic-ref", "--short", "HEAD"); err != nil {
+		return s, errors.New("init needs a branch checked out")
+	}
+	s.person, err = Username()
+	return s, err
+}
+
+func (s start) config(machine string) string {
+	name := filepath.Base(s.top)
+	return fmt.Sprintf("name = %q\n\n%s\n[repositories.%q]\npath = \".\"\nbranch = %q\n\n[people]\n%q = []\n", name, machine, name, s.branch, s.person)
 }
 
 func Init(ctx context.Context, root string) ([]string, error) {
-	t := tree{dir: root}
-	top, err := t.line(ctx, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return nil, errors.New("init needs a git repository: run git init first")
-	}
-	branch, err := t.line(ctx, "symbolic-ref", "--short", "HEAD")
-	if err != nil {
-		return nil, errors.New("init needs a branch checked out")
-	}
-	person, err := Username()
+	s, err := starting(ctx, root)
 	if err != nil {
 		return nil, err
 	}
-	name := filepath.Base(top)
-	config := fmt.Sprintf("name = %q\n\n[machine]\nitems = 1\n\n[repositories.%q]\npath = \".\"\nbranch = %q\n\n[people]\n%q = []\n", name, name, branch, person)
-	files := []struct{ name, text string }{{configFile, config}, {".gitignore", "/runtime/\n"}}
+	files := []struct{ name, text string }{{configFile, s.config("[machine]\nitems = 1\n")}, {".gitignore", ignored + "\n"}}
 	var wrote []string
 	for _, file := range files {
-		if exists(filepath.Join(top, folder, file.name)) {
+		if exists(filepath.Join(s.top, folder, file.name)) {
 			return nil, fmt.Errorf("%s is already here", filepath.Join(folder, file.name))
 		}
 	}
-	if err := os.MkdirAll(filepath.Join(top, folder), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(s.top, folder), 0o755); err != nil {
 		return nil, err
 	}
 	for _, file := range files {
-		if err := os.WriteFile(filepath.Join(top, folder, file.name), []byte(file.text), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(s.top, folder, file.name), []byte(file.text), 0o644); err != nil {
 			return wrote, err
 		}
 		wrote = append(wrote, filepath.Join(folder, file.name))
