@@ -167,6 +167,7 @@ type Loop struct {
 	Take      func(Action) (worker string, full []string)
 	Goes      func(Action) bool
 	Leave     func([]Action) bool
+	Keeps     func(id string) bool
 	Tell      func(string)
 	Author    func(Action) (Author, error)
 	looked    map[string]time.Time
@@ -421,7 +422,7 @@ func (s *session) places(ctx context.Context, works []Action) (changed bool, err
 			taken.Agent = cmp.Or(author.Agent, a.Agent)
 			who, full := s.Take(taken)
 			behind = append(behind, full...)
-			if who == "" || slices.Contains(behind, who) && !s.holds(a.Item, who) {
+			if who == "" || slices.Contains(behind, who) && !s.holds(a.Item, who) && !s.keeps(a.Item) {
 				continue
 			}
 			worker = who
@@ -447,6 +448,8 @@ func (s *session) places(ctx context.Context, works []Action) (changed bool, err
 func (s *session) holds(id, worker string) bool {
 	return len(s.live(func(it *Item) bool { return it.ID == id && it.held(worker) })) != 0
 }
+
+func (l *Loop) keeps(id string) bool { return l.Keeps != nil && l.Keeps(id) }
 
 func (s *session) begin(ctx context.Context, a Action, worker string, author Author) (bool, error) {
 	if err := s.Book.begin(a, s.By, worker, author); err != nil {

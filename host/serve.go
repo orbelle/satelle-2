@@ -215,6 +215,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			f.waits.Store(a.Item, obstacle{why, len(full) != 0})
 			return who, full
 		},
+		Keeps: f.keeps,
 		Goes:  f.goes,
 		Leave: func(jobs []engine.Action) bool { return s.leave(ctx, jobs) },
 		Tell:  tell,
@@ -263,7 +264,11 @@ func sessions(held map[string][]engine.Action, agent string) (n int) {
 }
 
 func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full bool) {
-	held := f.held()[f.me()]
+	c, err := f.Config(ctx)
+	if err != nil {
+		return err.Error(), false
+	}
+	held := f.busy(c)[f.me()]
 	busy := map[string][]engine.Action{}
 	maps.Copy(busy, held)
 	f.mu.Lock()
@@ -271,10 +276,6 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 		busy[id] = held[id]
 	}
 	f.mu.Unlock()
-	c, err := f.Config(ctx)
-	if err != nil {
-		return err.Error(), false
-	}
 	why, full = f.crowded(ctx, a, busy, "this machine", f.number(c))
 	if _, ok := busy[a.Item]; ok || why != "" && !full {
 		return why, false
