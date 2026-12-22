@@ -103,7 +103,7 @@ func Hold(t testing.TB, address string, factory int64, events []ledger.Event) {
 
 func Migrate(t testing.TB, d Database) (int, error) {
 	t.Helper()
-	return store.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole)
+	return store.Schema.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole)
 }
 
 func Migrated(t testing.TB) Database {

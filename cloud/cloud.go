@@ -95,6 +95,7 @@ type Health struct {
 	Commit   string `json:"commit"`
 	Machine  string `json:"machine"`
 	Database bool   `json:"database"`
+	Schema   int    `json:"schema"`
 }
 
 type Fault struct {

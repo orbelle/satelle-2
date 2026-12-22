@@ -42,7 +42,7 @@ func TestAC6MigrateMakesTheSameOfAnEmptyDatabaseAndOfOneThatV234Made(t *testing.
 	var shapes [][]string
 	for _, d := range []cloudtest.Database{empty, old} {
 		for range 2 {
-			_, err := store.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole)
+			_, err := store.Schema.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole)
 			must(t, err)
 		}
 		conn := connect(t, d.Owner)

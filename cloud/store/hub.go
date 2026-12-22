@@ -26,7 +26,7 @@ func OpenHub(ctx context.Context, address string, tracer pgx.QueryTracer) (*Hub,
 
 func (h *Hub) Close() { h.pool.Close() }
 
-func (h *Hub) Known(ctx context.Context) error { return known(ctx, h.pool) }
+func (h *Hub) Known(ctx context.Context) (int, error) { return known(ctx, h.pool) }
 
 type Machine struct {
 	Host    int64

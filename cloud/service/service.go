@@ -37,7 +37,7 @@ type Program struct {
 
 type Work struct {
 	Handler http.Handler
-	Known   func(context.Context) error
+	Known   func(context.Context) (int, error)
 	Close   func()
 }
 
@@ -169,11 +169,12 @@ func metricsOnly(report *Report) http.Handler {
 	return mux
 }
 
-func (p Program) health(known func(context.Context) error) http.HandlerFunc {
+func (p Program) health(known func(context.Context) (int, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), patience)
 		defer cancel()
-		h := cloud.Health{Name: p.Name, Version: p.Version, Commit: p.commit(), Machine: os.Getenv(machineSetting), Database: known(ctx) == nil}
+		at, err := known(ctx)
+		h := cloud.Health{Name: p.Name, Version: p.Version, Commit: p.commit(), Machine: os.Getenv(machineSetting), Database: err == nil, Schema: at}
 		status := http.StatusOK
 		if !h.Database {
 			status = http.StatusServiceUnavailable

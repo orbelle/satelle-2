@@ -52,7 +52,7 @@ func OpenServer(ctx context.Context, address string, tracer pgx.QueryTracer) (*S
 
 func (s *Server) Close() { s.pool.Close() }
 
-func (s *Server) Known(ctx context.Context) error { return known(ctx, s.pool) }
+func (s *Server) Known(ctx context.Context) (int, error) { return known(ctx, s.pool) }
 
 func (s *Server) SignIn(ctx context.Context, namespace, subject, email, principal string) (string, error) {
 	session := Secret()

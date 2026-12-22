@@ -206,12 +206,13 @@ func TestAC2ASignInThatIsReplacedStaysTheSameHostAndOneThatIsRevokedIsNoHost(t *
 func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	t.Parallel()
 	d := cloudtest.Before(t)
-	events := cloudtest.Ledger(3, "{}")
+	events := cloudtest.Ledger(4, "{}")
 	cloudtest.Hold(t, d.Owner, 1, events[:2])
-	at, err := store.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole)
+	at, err := store.Schema.Migrate(t.Context(), d.Owner, d.ServerRole, d.HubRole)
 	if err != nil || at != 3 {
 		t.Fatalf("AC7: %d %v", at, err)
 	}
+	cloudtest.Hold(t, d.Hub, 1, events[2:3])
 	server, err := store.OpenServer(t.Context(), d.Server, nil)
 	must(t, err)
 	t.Cleanup(server.Close)
@@ -220,8 +221,13 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	t.Cleanup(hub.Close)
 	who, err := hub.Who(t.Context(), "the token of v2.3.4")
 	must(t, err)
-	if head, err := hub.Add(t.Context(), who, "trial", 0, events[2:]); err != nil || head.Sequence != 3 {
+	if head, err := hub.Add(t.Context(), who, "trial", 0, events[3:]); err != nil || head.Sequence != 4 {
 		t.Errorf("AC7: the host that joined before sends without a number: %+v %v", head, err)
+	}
+	_, err = connect(t, d.Hub).Exec(t.Context(), "INSERT INTO cloud.events (factory, sequence, hash, event) VALUES (1, 5, '', '')")
+	var refused *pgconn.PgError
+	if !errors.As(err, &refused) || refused.Code != "SP001" {
+		t.Errorf("AC7: the hub of the release before adds an event after a host was named: %v", err)
 	}
 	if got, err := server.Events(t.Context(), 1, "trial", 0); err != nil || !slices.Equal(got, events) {
 		t.Errorf("AC7: %+v %v", got, err)
