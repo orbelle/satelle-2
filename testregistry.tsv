@@ -1330,6 +1330,7 @@ package	name	class	reference
 ./hook	TestUninstallRemovesFileItCreated	unclassified	
 ./hook	TestUnreadablePolicyAllowsAndSaysSo	unclassified	
 ./hook	TestWouldRefuseUnderAppliedPolicyAlwaysAllows	unclassified	
+./host	TestACallerIsKnownByItsMarkEvenOutsideTheProcessTree	unclassified	
 ./host	TestAScriptIsReadFromTheCommitOfTheStory	unclassified	
 ./host	TestAStoryHasABranchAndAWorktreeOfItsOwn	unclassified	
 ./host	TestATaskOverTwoRepositoriesCouldNotBeDone	unclassified	
@@ -1352,6 +1353,7 @@ package	name	class	reference
 ./host	TestTheMachineTakesNoMoreThanItsLimitsAllow	unclassified	
 ./host	TestTheReadersTakeWhatTheProgramsReallyPrint	unclassified	
 ./host	TestWhatAnAgentWroteOutsideIsUndoneAndTheRestIsCommitted	unclassified	
+./host	TestWhoMayDoWhatFromTheCommandLine	unclassified	
 ./host	TestWritesCoverWhatTheyName	unclassified	
 ./hub	TestAC10LongPollWakesOnACommit	unclassified	
 ./hub	TestAC1AC3AC4TheHubHoldsOneDriverLeaseAndRefusesAStaleDriverEpochAsFenced	unclassified	
