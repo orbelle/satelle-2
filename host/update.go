@@ -115,12 +115,12 @@ func Update(ctx context.Context, version string, say func(string, ...any)) error
 	if err != nil {
 		return err
 	}
-	held, err := holdProgram(program)
+	letGo, err := holdProgram(program)
 	if err != nil {
 		return err
 	}
-	defer held.Close()
-	if err := put(ctx, program, newest, ""); err != nil {
+	defer letGo()
+	if err := put(ctx, program, newest, "", os.Rename); err != nil {
 		return err
 	}
 	say("%s is now satelle %s, and the one before, %s, is kept as %s", program, newest, version, program+kept)
@@ -128,14 +128,17 @@ func Update(ctx context.Context, version string, say func(string, ...any)) error
 	return nil
 }
 
-func holdProgram(program string) (*os.File, error) {
+func holdProgram(program string) (letGo func(), err error) {
 	dir, err := os.Open(filepath.Dir(program))
 	if err != nil {
 		return nil, err
 	}
 	err = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	if err == nil {
-		return dir, nil
+		return func() {
+			syscall.Flock(int(dir.Fd()), syscall.LOCK_UN)
+			dir.Close()
+		}, nil
 	}
 	dir.Close()
 	if errors.Is(err, syscall.EWOULDBLOCK) {
@@ -144,7 +147,7 @@ func holdProgram(program string) (*os.File, error) {
 	return nil, fmt.Errorf("%s: %w", program, err)
 }
 
-func put(ctx context.Context, program, version, line string) error {
+func put(ctx context.Context, program, version, line string, place func(fresh, program string) error) error {
 	fresh, err := fetchProgram(ctx, version, line, filepath.Dir(program))
 	if err != nil {
 		return fmt.Errorf("satelle %s is not taken, and nothing is changed: %w", version, err)
@@ -158,7 +161,7 @@ func put(ctx context.Context, program, version, line string) error {
 	if err := os.Rename(part, program+kept); err != nil {
 		return fmt.Errorf("%s cannot be kept, and nothing is changed: %w", program, err)
 	}
-	return os.Rename(fresh, program)
+	return place(fresh, program)
 }
 
 func fetchProgram(ctx context.Context, version, line, dir string) (_ string, err error) {

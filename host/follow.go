@@ -25,6 +25,7 @@ type program struct {
 	runs  *cloud.Program
 	stays string
 	put   string
+	file  os.FileInfo
 	tried map[string]error
 }
 
@@ -46,21 +47,40 @@ func programOf(line string) *cloud.Program {
 func (p *program) starts(line string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.runs, p.stays, p.put, p.tried = programOf(line), "", "", map[string]error{}
+	p.runs, p.stays, p.put, p.file, p.tried = programOf(line), "", "", nil, map[string]error{}
 }
 
-func (p *program) refuse(fault error) {
+func (p *program) refuse(file os.FileInfo, fault error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.put != "" {
-		p.tried[p.put] = fault
+	if p.put == "" || p.tried[p.put] != nil {
+		return
 	}
+	if !unchanged(file, p.file) {
+		fault = fmt.Errorf("%s was in place, and another file replaced it: %w", p.put, fault)
+	}
+	p.tried[p.put] = fault
 }
 
-func (p *program) puts(line string) {
+func (p *program) puts(line string, file os.FileInfo) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.put = line
+	p.put, p.file = line, file
+}
+
+func (p *program) places(line string) func(fresh, path string) error {
+	return func(fresh, path string) error {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		file, err := os.Stat(fresh)
+		if err == nil {
+			err = os.Rename(fresh, path)
+		}
+		if err == nil {
+			p.put, p.file = line, file
+		}
+		return err
+	}
 }
 
 func (f *Factory) running() *cloud.Program {
@@ -185,31 +205,35 @@ func (f *Factory) install(ctx context.Context, path string, to cloud.Program, te
 	if err != nil {
 		return err
 	}
-	held, err := holdProgram(path)
+	letGo, err := holdProgram(path)
 	if err != nil {
 		return err
 	}
-	defer held.Close()
+	defer letGo()
+	file, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
 	said, err := versionOf(ctx, path)
 	if err != nil {
 		return err
 	}
-	if said != line {
-		at := programOf(said)
-		if at == nil || order(at.Version) == nil {
-			return fmt.Errorf("%s is %s, which has no number to compare with %s", path, said, line)
-		}
-		if !newerThan(to.Version, at.Version) {
-			return fmt.Errorf("%s is %s, and the prime runs %s, which is not newer", path, said, line)
-		}
-		f.program.puts(line)
-		ctx, cancel := context.WithTimeout(ctx, fetching)
-		defer cancel()
-		if err := put(ctx, path, to.Version, line); err != nil {
-			return err
-		}
-		tell(fmt.Sprintf("%s is now %s, as the prime runs it, and the one before is kept as %s", path, line, path+kept))
+	if said == line {
+		f.program.puts(line, file)
+		return nil
 	}
-	f.program.puts(line)
+	at := programOf(said)
+	if at == nil || order(at.Version) == nil {
+		return fmt.Errorf("%s is %s, which has no number to compare with %s", path, said, line)
+	}
+	if !newerThan(to.Version, at.Version) {
+		return fmt.Errorf("%s is %s, and the prime runs %s, which is not newer", path, said, line)
+	}
+	ctx, cancel := context.WithTimeout(ctx, fetching)
+	defer cancel()
+	if err := put(ctx, path, to.Version, line, f.program.places(line)); err != nil {
+		return err
+	}
+	tell(fmt.Sprintf("%s is now %s, as the prime runs it, and the one before is kept as %s", path, line, path+kept))
 	return nil
 }

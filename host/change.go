@@ -190,7 +190,7 @@ func (s *shift) takeBack() {
 func (s *shift) unfit() {
 	if s.fault != nil {
 		s.tell("serve stays as it is: " + s.fault.Error())
-		s.f.program.refuse(s.fault)
+		s.f.program.refuse(s.bad, s.fault)
 		s.fault = nil
 	}
 }

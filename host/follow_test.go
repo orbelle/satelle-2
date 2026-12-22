@@ -390,7 +390,7 @@ func TestAC4AHostThatCannotFollowSaysWhyAndTriesOnce(t *testing.T) {
 		must(t, os.Chmod(filepath.Dir(path), 0o755))
 	}
 
-	held, err := holdProgram(path)
+	letGo, err := holdProgram(path)
 	must(t, err)
 	shelf.ship("9.6", says(shelf.line("9.6 release")))
 	asked = shelf.requests()
@@ -399,7 +399,7 @@ func TestAC4AHostThatCannotFollowSaysWhyAndTriesOnce(t *testing.T) {
 		t.Errorf("while another serve changes the program it says %q", why)
 	}
 	holding(t, path, shelf.older, "")
-	must(t, held.Close())
+	letGo()
 	for end := time.Now().Add(10 * time.Second); shelf.requests() == asked && time.Now().Before(end); time.Sleep(between) {
 		if why := w.looks(path); why != "" {
 			t.Fatalf("the next release is not tried: %q", why)
@@ -434,6 +434,56 @@ func TestAC4AProgramThatWasPutInPlaceAndDoesNotRunIsNamedAndNotFetchedAgain(t *t
 	}
 	if shelf.requests() != asked || r.Change != nil {
 		t.Error("it is fetched again, or serve goes on as it")
+	}
+}
+
+func TestAC4AnotherFileThatDoesNotRunIsNotNamedAsTheReleaseOfThePrime(t *testing.T) {
+	t.Parallel()
+	shelf := newShelf()
+	w := newTrial(t)
+	w.followKey()
+	r := w.replaceable(0)
+	path := installed(t, shelf.older)
+	var err error
+	r.change, err = w.watched(path, shelf.older)
+	must(t, err)
+	w.program.starts(shelf.older)
+	breaks := func() {
+		t.Helper()
+		other := filepath.Join(t.TempDir(), "other")
+		write(t, other, "this is no program")
+		must(t, os.Chmod(other, 0o755))
+		must(t, os.Rename(other, path))
+		must(t, r.step(t.Context()))
+		if r.Change != nil {
+			t.Error("serve goes on as a file that does not run")
+		}
+	}
+	w.besides(shelf.newer)
+	if why := w.looks(path); !strings.Contains(why, "404") {
+		t.Fatalf("it says %q", why)
+	}
+	breaks()
+	if why := w.looks(path); !strings.Contains(why, "404") || strings.Contains(why, "does not run") {
+		t.Errorf("after a fetch that failed it says %q", why)
+	}
+
+	for minor, here := range map[string]string{"9.3": shelf.older, "9.4": shelf.line("9.4 release")} {
+		line := shelf.line(minor + " release")
+		shelf.ship(minor, says(line))
+		write(t, path, says(here))
+		w.besides(line)
+		if why := w.looks(path); why != "" {
+			t.Fatalf("%s is not in place: %s", minor, why)
+		}
+		breaks()
+		if why := w.looks(path); !strings.HasPrefix(why, line+" was in place, and another file replaced it: ") || !strings.Contains(why, "does not run") {
+			t.Errorf("after another file replaced it, it says %q", why)
+		}
+	}
+	w.besides(shelf.newer)
+	if why := w.looks(path); !strings.Contains(why, "404") {
+		t.Errorf("the reason of the first release is now %q", why)
 	}
 }
 
