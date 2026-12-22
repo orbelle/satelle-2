@@ -169,7 +169,11 @@ func (s *shift) take(ctx context.Context) error {
 	j, err := f.joined()
 	if j == nil {
 		s.begin(ctx)
-		return err
+		if err != nil {
+			return err
+		}
+		machine, _ := os.Hostname()
+		return f.noteAgents(ctx, []cloud.Host{{Machine: machine, This: true}}, false)
 	}
 	asked := time.Now()
 	s.next = asked.Add(again)
@@ -192,6 +196,7 @@ func (s *shift) take(ctx context.Context) error {
 			term, _ := f.role.may()
 			f.role.set(false, false, term, time.Time{})
 			s.begin(ctx)
+			err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false))
 		}
 		return fmt.Errorf("the hub does not say which host is prime: %w", err)
 	}
@@ -248,7 +253,7 @@ func (s *shift) take(ctx context.Context) error {
 		s.tell(fmt.Sprintf("this host is prime under number %d", n.Term))
 		s.begin(ctx)
 		f.take(s.ctx, n.Leases)
-		return errors.Join(f.obey(n.Acts), f.record(n.Hosts))
+		return errors.Join(f.obey(n.Acts), f.record(n.Hosts), f.noteAgents(ctx, n.Hosts, true))
 	}
 	s.halt()
 	who := "no host is prime now"
@@ -277,6 +282,8 @@ func (f *Factory) beat(ctx context.Context, j *joined, b cloud.Beat) (client.Sig
 	if b.Aside, err = f.asides(); err != nil {
 		return s, cloud.Naming{}, err
 	}
+	b.Version = f.Version
+	b.Agents, _ = f.agentsNow(ctx)
 	n, err := s.Beat(ctx, j.Name, b)
 	return s, n, err
 }
@@ -343,6 +350,7 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 		if err := f.store.TakeOver(extra[len(extra)-1].Sequence, common, theirs); err != nil {
 			return err
 		}
+		f.told = told{}
 		err = f.Book.Restart()
 	} else {
 		err = errors.Join(f.store.Append(theirs), f.Book.Follow())

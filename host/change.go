@@ -33,13 +33,13 @@ type served struct {
 
 type change struct {
 	served
-	watch *watch
+	watch *programWatch
 	file  string
 	fault error
 	said  string
 }
 
-type watch struct {
+type programWatch struct {
 	program string
 	start   os.FileInfo
 	mu      sync.Mutex
@@ -49,7 +49,7 @@ type watch struct {
 }
 
 type lent struct {
-	watch *watch
+	watch *programWatch
 	ready func(bool) bool
 }
 
@@ -60,9 +60,9 @@ func (l *lent) together(ready bool) bool {
 	return l.ready(ready)
 }
 
-func watching(program string) (*watch, error) {
+func watching(program string) (*programWatch, error) {
 	start, err := os.Stat(program)
-	return &watch{program: program, start: start}, err
+	return &programWatch{program: program, start: start}, err
 }
 
 type Replaced struct{ Program string }
@@ -106,7 +106,7 @@ func unchanged(a, b os.FileInfo) bool {
 	return b != nil && os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
-func (w *watch) next(ctx context.Context) (said string, fault error) {
+func (w *programWatch) next(ctx context.Context) (said string, fault error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	now, err := os.Stat(w.program)
@@ -127,7 +127,7 @@ func (w *watch) next(ctx context.Context) (said string, fault error) {
 	return said, err
 }
 
-func (w *watch) same() bool {
+func (w *programWatch) same() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	now, err := os.Stat(w.program)

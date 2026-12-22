@@ -12,11 +12,20 @@ step=$(fact step)
 gate=$(fact gate)
 change=$(fact 'the change')
 writes=$(fact 'files that may be written')
-test -n "$item" || say passed ok
+model=$(printf '%s\n' "$arguments" | sed -n '/^--model$/{n;p;}')
+if test -z "$item"; then
+	echo "$program $model" >> "$STAGE/checks"
+	while test -e "$STAGE/hold/$model"; do sleep 0.1; done
+	if test -r "$STAGE/broken/$model"; then
+		cat "$STAGE/broken/$model" >&2
+		exit 1
+	fi
+	test ! -r "$STAGE/limits/$model" || limit "$(cat "$STAGE/limits/$model")"
+	say passed ok
+fi
 printf '%s\n' "$prompt" > "$STAGE/sessions/$id.prompt"
 printf '%s\n' "$arguments" > "$STAGE/sessions/$id.args"
 note "session $program $item $step/$gate $id $PWD"
-model=$(printf '%s\n' "$arguments" | sed -n '/^--model$/{n;p;}')
 test ! -r "$STAGE/limits/$model" || limit "$(cat "$STAGE/limits/$model")"
 note "begin $item $program $$"
 trap 'note "end $item $program $$"' EXIT
@@ -44,6 +53,7 @@ if test -n "$writes"; then
 	done < "$STAGE/orders.$$"
 	rm "$STAGE/orders.$$"
 	point "agent-after"
+	while test -e "$STAGE/pause-after"; do sleep 0.1; done
 	case $(order behave) in
 	ask) refuse; say cannot "the step needs it" ;;
 	carry-on) refuse ;;

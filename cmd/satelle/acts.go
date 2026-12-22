@@ -269,6 +269,7 @@ func (c call) serve(f *host.Factory) error {
 	if _, err := c.who(f, "serve"); err != nil {
 		return err
 	}
+	f.Version = Version
 	return f.Serve(c.ctx, version(), logged)
 }
 

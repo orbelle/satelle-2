@@ -61,7 +61,7 @@ func (w *trial) carry(id string, kinds ...engine.Kind) {
 }
 
 func TestAC4StatusListsWhatWaitsForAPlaceInItsOrder(t *testing.T) {
-	w := newSmall(t)
+	w := withAgents(t)
 	flows := filepath.Join(w.Root, folder, "workflows")
 	must(t, os.RemoveAll(flows))
 	write(t, filepath.Join(flows, "small.toml"), placesFlow)

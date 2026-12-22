@@ -256,8 +256,28 @@ func sections(s host.Status) (parts []section) {
 		}
 		parts = append(parts, shown)
 	}
+	ill := section{title: "agents not working"}
+	for _, a := range s.Agents {
+		if a.State == cloud.Working {
+			continue
+		}
+		state, checked := a.State, "never checked"
+		if !a.Until.IsZero() {
+			state += " until " + clock(a.Until)
+		}
+		if !a.Checked.IsZero() {
+			checked = "checked " + clock(a.Checked)
+		}
+		ill.rows = append(ill.rows, []string{a.Name, "", state, a.Reason, checked})
+		ill.does = append(ill.does, "satelle doctor")
+	}
+	if len(ill.rows) != 0 {
+		parts = append(parts, ill)
+	}
 	return parts
 }
+
+func clock(at time.Time) string { return at.Local().Format("2006-01-02 15:04:05") }
 
 func stories(runs []host.Line) (rows []host.Line) {
 	for _, l := range runs {
@@ -288,6 +308,10 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 		if h.This {
 			this = "this host"
 		}
+		role := roleOf(h)
+		if h.Gone {
+			role = "gone"
+		}
 		does := []string{}
 		for _, l := range runs {
 			if l.Host == h.Name() {
@@ -302,7 +326,7 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 		if l := h.Load(); l != nil && !h.This {
 			load = l.Takes()
 		}
-		rows = append(rows, []string{h.Name(), roleOf(h), "signed in as a " + h.Signed, "seen " + h.Seen.Local().Format("2006-01-02 15:04:05"), work, this, load})
+		rows = append(rows, []string{h.Name(), role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), work, this, load})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {
@@ -349,13 +373,16 @@ func (c call) entries(list []entry) {
 	var rows [][]string
 	for _, e := range list {
 		at, _ := time.Parse(time.RFC3339Nano, e.At)
-		var said struct{ Gate, Command, Agent, To, Verdict, Reason string }
+		var said struct{ Gate, Command, Agent, To, Verdict, Reason, Host, State string }
 		json.Unmarshal(e.Evidence, &said)
 		what := []string{e.Did}
 		for _, v := range []string{said.Gate, said.Command, said.Agent, said.Verdict} {
 			if v != "" {
 				what = append(what, v)
 			}
+		}
+		if said.State != "" {
+			what = append(what, "on", said.Host, said.State)
 		}
 		if said.To != "" {
 			what = append(what, "to", said.To)
@@ -364,7 +391,7 @@ func (c call) entries(list []entry) {
 		if e.Did == "applied" {
 			item = ""
 		}
-		rows = append(rows, []string{fmt.Sprint(e.Sequence), at.Local().Format("2006-01-02 15:04:05"), e.Actor, item, e.Step, strings.Join(what, " "), said.Reason})
+		rows = append(rows, []string{fmt.Sprint(e.Sequence), clock(at), e.Actor, item, e.Step, strings.Join(what, " "), said.Reason})
 	}
 	c.table(rows)
 }

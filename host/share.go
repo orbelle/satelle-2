@@ -273,7 +273,12 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 		p.Unfit = true
 		return p
 	}
-	r := f.runners[a.Kind].Run(ctx, a)
+	var r engine.Report
+	if a.Gate != "" && p.commit(ctx, "HEAD") != a.Revision.ID {
+		r = engine.Report{Verdict: engine.Cannot, Barred: true, Reason: fmt.Sprintf("the work of %s goes on from %s here, and that is judged next", a.Item, a.Revision.ID)}
+	} else {
+		r = f.runners[a.Kind].Run(ctx, a)
+	}
 	now, err := f.Revision(ctx, a.Item)
 	for began := time.Now(); err == nil && now.ID != a.Revision.ID; {
 		if err = p.publish(ctx, now.ID); err == nil {

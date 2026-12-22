@@ -129,7 +129,7 @@ func (c call) serviceRun(here string) error {
 		return err
 	}
 	logged(version())
-	return host.Work(c.ctx, version(), logged)
+	return host.Work(c.ctx, Version, version(), logged)
 }
 
 func ofService(s host.Service) (lines []string) {

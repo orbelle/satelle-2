@@ -20,7 +20,8 @@ type service struct {
 	works   map[string]*work
 	later   map[string]time.Time
 	path    programs
-	watch   *watch
+	watch   *programWatch
+	number  string
 	version string
 }
 
@@ -52,18 +53,18 @@ func (s *service) say(about, what string) {
 	}
 }
 
-func newService(version string, tell func(string)) (*service, error) {
+func newService(number, version string, tell func(string)) (*service, error) {
 	program, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
 	w, err := watching(program)
 	return &service{tell: tell, said: map[string]string{}, works: map[string]*work{}, later: map[string]time.Time{},
-		path: programs{first: os.Getenv("PATH")}, watch: w, version: version}, err
+		path: programs{first: os.Getenv("PATH")}, watch: w, number: number, version: version}, err
 }
 
-func Work(ctx context.Context, version string, tell func(string)) error {
-	s, err := newService(version, tell)
+func Work(ctx context.Context, number, version string, tell func(string)) error {
+	s, err := newService(number, version, tell)
 	if err != nil {
 		return err
 	}
@@ -226,7 +227,7 @@ func (s *service) carry(ctx context.Context, root string, w *work) error {
 		return err
 	}
 	defer f.Close()
-	f.lent = s.lend(w)
+	f.Version, f.lent = s.number, s.lend(w)
 	s.say(root, root+": the service works for this factory")
 	looking, done := context.WithCancel(ctx)
 	var beside sync.WaitGroup

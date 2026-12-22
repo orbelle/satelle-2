@@ -23,6 +23,7 @@ const (
 	oneAgent   = "name = \"small\"\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"coder\"\npass = \"last\"\n[steps.last]\nend = true\n"
 	oneCommand = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n"
 	passes     = `echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"ok"}}'` + "\n"
+	works      = "cat > /dev/null\nif test -z \"${SATELLE_ITEM:-}\"; then\n" + passes + "exit\nfi\n"
 )
 
 func (w *world) unit() string { return filepath.Join(w.stage, ".config/systemd/user/satelle.service") }
@@ -313,7 +314,7 @@ func TestAC3ProgramsAreFoundAsInALoginShellAndAfterAnUpdate(t *testing.T) {
 	f.ok("apply")
 	f.install()
 	old, updated := filepath.Join(w.stage, "agents-1"), filepath.Join(w.stage, "agents-2")
-	f.script(filepath.Join(old, "claude"), "cat > /dev/null\necho \"$0\" >> \"$STAGE/agents\"\n"+passes)
+	f.script(filepath.Join(old, "claude"), works+"echo \"$0\" >> \"$STAGE/agents\"\n"+passes)
 	w.write(filepath.Join(w.stage, "path"), old+":/usr/bin:/bin")
 	f.boot()
 	f.end(f.story("One", "a text", ""))
@@ -357,7 +358,7 @@ func TestAC5TheServiceWaitsForAServeByHandAndSaysSo(t *testing.T) {
 	f := w.small("small", oneAgent)
 	f.ok("apply")
 	bin := filepath.Join(w.stage, "bin")
-	f.script(filepath.Join(bin, "claude"), "cat > /dev/null\necho begin >> \"$STAGE/order\"\nwhile test ! -e \"$STAGE/open\"; do sleep 0.1; done\n"+passes)
+	f.script(filepath.Join(bin, "claude"), works+"echo begin >> \"$STAGE/order\"\nwhile test ! -e \"$STAGE/open\"; do sleep 0.1; done\n"+passes)
 	f.env = append(slices.Clone(f.env), "PATH="+bin+":"+f.shellPath())
 	id := f.story("One", "a text", "")
 	f.serve()
@@ -396,7 +397,7 @@ func TestAC6AReplacedProgramIsTakenWhenTheWorkUnderWayHasEndedInEveryFactory(t *
 	hasty.script(hasty.path("scripts/small"), "echo hasty "+as+"while test ! -e \"$STAGE/open\"; do sleep 0.1; done\n")
 	hasty.commit(hasty.factory, "Work long")
 	bin := filepath.Join(w.stage, "bin")
-	f.script(filepath.Join(bin, "claude"), "cat > /dev/null\necho begin >> \"$STAGE/order\"\nwhile test ! -e \"$STAGE/open\"; do sleep 0.1; done\n"+passes)
+	f.script(filepath.Join(bin, "claude"), works+"echo begin >> \"$STAGE/order\"\nwhile test ! -e \"$STAGE/open\"; do sleep 0.1; done\n"+passes)
 	f.shell(bin + ":/usr/bin:/bin")
 	f.ok("apply")
 	f.ok("service", "install")

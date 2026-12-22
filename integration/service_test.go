@@ -28,3 +28,20 @@ func TestAC2JoinGivesTheFactoryToTheService(t *testing.T) {
 		t.Errorf("the list holds %s", text)
 	}
 }
+
+func TestAC2TheHubKnowsTheVersionOfAMachineThatTheServiceWorksOn(t *testing.T) {
+	t.Parallel()
+	i := install(t)
+	server, b := i.signInService()
+	i.makeFactory()
+	i.login(server, b)
+	i.ok("join")
+	i.start(i.command("satelle", "SHELL=/bin/sh")("service", "run"))
+	i.until("the host is prime", func() bool {
+		h, found := i.prime()
+		return found && h.This
+	})
+	if h, _ := i.prime(); h.Version != "dev" {
+		t.Errorf("the hub knows this host as %+v", h)
+	}
+}

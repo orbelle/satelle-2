@@ -73,12 +73,14 @@ type Agent struct {
 	Fallback string
 	Limit    engine.Duration
 	Again    engine.Duration
+	Check    engine.Duration
 	AtOnce   int      `toml:"at_once"`
 	SignIn   []string `toml:"sign_in"`
 }
 
 type Factory struct {
 	Root    string
+	Version string
 	scratch string
 	exports string
 	Book    *engine.Book
@@ -93,6 +95,8 @@ type Factory struct {
 	role    role
 	noted   sync.Map
 	checks  map[string]int
+	kept    sync.Mutex
+	told    told
 
 	ends     atomic.Bool
 	share    share
@@ -107,6 +111,7 @@ type Factory struct {
 	paused   sync.Map
 	swept    time.Time
 	lent     *lent
+	tell     func(string)
 }
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")
@@ -168,6 +173,7 @@ func Open(root string) (*Factory, error) {
 
 func (f *Factory) opened(store *Store) (_ *Factory, err error) {
 	f.store = store
+	f.tell = func(string) {}
 	host, _ := os.Hostname()
 	if f.Book, err = engine.Open(f.store, host, time.Now); err != nil {
 		f.store.Close()
@@ -285,7 +291,15 @@ func (f *Factory) agentsAt(ctx context.Context, commit string) (map[string]Agent
 	if err != nil {
 		return nil, err
 	}
-	return agentsIn(dir)
+	agents, err := agentsIn(dir)
+	for _, a := range agents {
+		for _, name := range a.SignIn {
+			if value := os.Getenv(name); len(value) >= secretLength {
+				conceal(value)
+			}
+		}
+	}
+	return agents, err
 }
 
 func agentsIn(dir string) (map[string]Agent, error) {

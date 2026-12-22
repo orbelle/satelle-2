@@ -103,7 +103,7 @@ func TestAC2OfTwoCheckoutsThatBecomeOneFactoryOnlyTheFirstIsWorkedFor(t *testing
 		must(t, err)
 	}
 	log := &cloudtest.Log{}
-	s, err := newService("satelle 2.9.1", func(what string) { log.Write([]byte(what + "\n")) })
+	s, err := newService("2.9.1", "satelle 2.9.1", func(what string) { log.Write([]byte(what + "\n")) })
 	must(t, err)
 	t.Cleanup(s.end)
 	s.serve(t.Context(), []string{a.Root, b.Root})
@@ -162,7 +162,7 @@ func TestAC6WhileTheProgramChangesNoFactoryIsStarted(t *testing.T) {
 		_, err := Give(w.Root)
 		must(t, err)
 	}
-	s, err := newService("satelle 2.9.1", func(string) {})
+	s, err := newService("2.9.1", "satelle 2.9.1", func(string) {})
 	must(t, err)
 	t.Cleanup(s.end)
 	must(t, s.path.learn(t.Context()))
