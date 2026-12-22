@@ -114,16 +114,15 @@ type reached struct {
 }
 
 type row struct {
-	ID      string
-	Title   string
-	Step    chip
-	Moved   time.Time
-	Workers []string
-	Chips   []chip
-	More    int
-	Boxes   []reached
-	Why     []string
-	Open    *detail
+	ID    string
+	Title string
+	Step  chip
+	Moved time.Time
+	Chips []chip
+	More  int
+	Boxes []reached
+	Now   []line
+	Open  *detail
 }
 
 type detail struct {
@@ -155,6 +154,7 @@ type list struct {
 	Picked  []picked
 	Ended   bool
 	Hidden  int
+	All     int
 	Turn    string
 	Clear   string
 	Short   bool
@@ -264,6 +264,9 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 		if !it.Ended {
 			tabs[view].Count++
 		}
+		if view == l.Show {
+			l.All++
+		}
 		switch {
 		case view != l.Show || !l.fits(it):
 		case it.Ended:
@@ -324,7 +327,8 @@ func (k *kept) queues() []line {
 
 func (k *kept) row(it *engine.Item, open bool) row {
 	all := chips(it)
-	out := row{ID: it.ID, Title: it.Title, Step: all[0], Moved: it.Entered, Workers: workers(it), Boxes: k.progress(it)}
+	out := row{ID: it.ID, Title: it.Title, Step: all[0], Moved: it.Entered, Boxes: k.progress(it)}
+	out.Step.Class = k.stands(it)
 	all = all[1:]
 	size := 0
 	for i, c := range all {
@@ -335,14 +339,8 @@ func (k *kept) row(it *engine.Item, open bool) row {
 		out.Chips = append(out.Chips, c)
 	}
 	for _, l := range k.now[it.ID] {
-		if l.Worker == "" {
-			text := strings.TrimSuffix(l.What+": "+l.Why, ": ")
-			if l.Due {
-				text = "waits for a machine: " + text
-			}
-			text, _ = shorten(text, why)
-			out.Why = append(out.Why, text)
-		}
+		text, _ := shorten(strings.TrimSuffix(l.Says()+": "+l.Why, ": "), why)
+		out.Now = append(out.Now, line{What: text, Worker: l.Worker})
 	}
 	if open {
 		d := &detail{Now: k.now[it.ID], Chips: all, Carries: it.Carries[:min(some, len(it.Carries))]}
@@ -351,6 +349,19 @@ func (k *kept) row(it *engine.Item, open bool) row {
 		out.Open = d
 	}
 	return out
+}
+
+func (k *kept) stands(it *engine.Item) string {
+	flow := k.workflow(it)
+	switch {
+	case it.Ended:
+		return "st-terminal"
+	case flow.Steps[it.Step].Park:
+		return "st-park"
+	case it.Step == flow.Start:
+		return "st-start"
+	}
+	return "st-active"
 }
 
 func workers(it *engine.Item) []string {

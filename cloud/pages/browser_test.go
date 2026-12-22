@@ -2,6 +2,7 @@ package pages_test
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -64,18 +65,41 @@ func TestTheAgeCountsOnAC1(t *testing.T) {
 
 func TestARowAndAChipAnswerToClickAndEnterAC3(t *testing.T) {
 	c, _ := gallery(t).chromium("/f/fac_1/stories?category=verse")
-	const open, shut = "document.querySelector('#s-sto_6 + tr.detail')", "!document.querySelector('tr.detail')"
-	c.Wait(shut)
-	c.Click("#s-sto_6 td:nth-child(5)")
-	c.Wait(open)
-	c.Click("#s-sto_6 .turn")
-	c.Wait("document.URL.includes('shut=sto_6') && " + shut)
-	c.Run("document.querySelector('#s-sto_6 a').focus()", nil)
-	c.Press("Enter")
-	c.Wait("document.URL.includes('open=sto_6') && " + open)
+	const (
+		says = " && document.querySelector('#s-sto_6 .turn').ariaExpanded === "
+		open = "document.URL.includes('open=sto_6') && document.querySelector('#s-sto_6 + tr.detail')" + says + "'true'"
+		none = "!document.querySelector('tr.detail')" + says + "'false'"
+		shut = "document.URL.includes('shut=sto_6') && " + none
+	)
+	c.Wait(none)
+	var plain bool
+	c.Run(`(() => { const row = document.querySelector('#s-sto_6'), title = getComputedStyle(row.querySelector('.turn'));
+		return !row.querySelector('a') && !/[▸▾]/.test(row.textContent) && title.color === getComputedStyle(document.body).color && title.textDecorationLine === 'none'; })()`, &plain)
+	if !plain {
+		t.Error("AC3: the title is not plain text in the colour of the text")
+	}
+	for _, target := range []string{"#s-sto_6 td:nth-child(5)", "#s-sto_6 td:nth-child(4)", "#s-sto_6 .turn"} {
+		c.Click(target)
+		c.Wait(open)
+		c.Click(target)
+		c.Wait(shut)
+	}
 	c.Run("document.querySelector('#s-sto_6 .turn').focus()", nil)
 	c.Press("Enter")
-	c.Wait("document.URL.includes('shut=sto_6') && " + shut)
+	c.Wait(open)
+	first := ""
+	c.Run("(e => e.textContent + ' ' + e.getAttribute('href'))(document.querySelector('.opened').firstElementChild)", &first)
+	if first != "Open story → /f/fac_1/stories/sto_6" {
+		t.Errorf("AC3: the opened part starts with %q", first)
+	}
+	c.Run("window.before = true; setTimeout(() => location.reload())", nil)
+	c.Wait("!window.before && " + open)
+	c.Run("document.querySelector('#s-sto_6 .turn').focus()", nil)
+	c.Press("Enter")
+	c.Wait(shut)
+	c.Run("navigator.clipboard.writeText = text => { window.copied = text; return Promise.resolve(); }", nil)
+	c.Click("#s-sto_6 .copies")
+	c.Wait("window.copied === 'sto_6' && document.querySelector('#s-sto_6 .copies').textContent === 'Copied' && " + shut)
 	c.Click(`#s-sto_6 .chip[value="epic:night"]`)
 	c.Wait("document.URL.includes('tag=epic%3Anight') && document.URL.includes('category=verse') && document.querySelectorAll('tr.row').length === 1")
 	c.Run("document.querySelector('input[name=q]').focus()", nil)
@@ -150,7 +174,7 @@ func TestTheListIsReadableAC5(t *testing.T) {
 		}
 	}
 	c.Run("document.querySelector('.tabs a').focus()", nil)
-	missing := map[string]bool{"INPUT": true, "chip standard": true, "chip clear": true, "table-scroll": true, "copies": true, "turn": true, "chip kv-category": true, "status": true}
+	missing := map[string]bool{"INPUT": true, "chip standard": true, "chip clear": true, "table-scroll": true, "copies": true, "turn": true, "chip kv-category": true, "badge st-active": true}
 	for range 60 {
 		c.Press("Tab")
 		var at struct {
@@ -168,6 +192,158 @@ func TestTheListIsReadableAC5(t *testing.T) {
 		t.Errorf("AC5: the keyboard does not reach %v", missing)
 	}
 	t.Logf("AC5: %s", strings.Join(shots, " "))
+}
+
+type look struct {
+	Selector string
+	Style    map[string]string
+}
+
+const compared = `(looks => {
+	const bad = [];
+	for (const {Selector, Style} of looks) {
+		const all = document.querySelectorAll(Selector);
+		if (!all.length) bad.push(Selector + ' is not there');
+		for (const e of all) {
+			const probe = document.createElement('div');
+			for (const [name, value] of Object.entries(Style)) {
+				probe.style.setProperty(name, value);
+				if (!probe.style.getPropertyValue(name)) bad.push(Selector + ': the browser does not know ' + name + ': ' + value);
+			}
+			document.body.append(probe);
+			const got = getComputedStyle(e), want = getComputedStyle(probe);
+			for (const name of Object.keys(Style)) {
+				if (got.getPropertyValue(name) !== want.getPropertyValue(name)) bad.push(Selector + ': ' + name + ' is ' + got.getPropertyValue(name) + ' and not ' + want.getPropertyValue(name));
+			}
+			probe.remove();
+		}
+	}
+	return [...new Set(bad)];
+})(%s)`
+
+const measured = `(() => {
+	const sizes = {row: '#s-sto_1', box: '.boxes li', chip: '.rows .chip', badge: '.rows .badge', ID: 'th:nth-child(1)', Title: 'th:nth-child(2)', Status: 'th:nth-child(3)', Progress: 'th:nth-child(4)', Updated: 'th:nth-child(5)'};
+	return Object.entries(sizes).map(([name, selector]) => {
+		const r = document.querySelector(selector).getBoundingClientRect();
+		return name + ' ' + r.width.toFixed(1) + ' × ' + r.height.toFixed(1);
+	}).join(', ');
+})()`
+
+type palette struct {
+	ink, muted, ours, line, chip, panel, hover, expand, accent, warn string
+}
+
+func mixed(colour, share, with string) string {
+	return "color-mix(in srgb, " + colour + " " + share + ", " + with + ")"
+}
+
+func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
+	w := gallery(t)
+	w.create("sto_7", engine.Created{Title: "Dropped couplet"})
+	w.must(w.book.Move("sto_7", "binned", "", "no", patron))
+	c, _ := w.chromium(listed + "?ended=1&open=sto_1")
+	base := ""
+	c.Run("location.origin", &base)
+	const mono = "ui-monospace, SFMono-Regular, Menlo, monospace"
+	palettes := map[string]palette{
+		"light": {ink: "#16181d", muted: "#6b7280", ours: "#626976", line: "#e5e7eb", chip: "#f0f1ef", panel: "#ffffff", hover: "#f6f7f6", expand: "#fafbfc", accent: "#2f6f4f", warn: "#9a6b00"},
+		"dark":  {ink: "#e6e8eb", muted: "#9aa1ab", ours: "#9aa1ab", line: "#2a2d34", chip: "#1b1e23", panel: "#16191e", hover: "#1a1d22", expand: "#121418", accent: "#5fae86", warn: "#e0a622"},
+	}
+	for scheme, p := range palettes {
+		if p.ours != p.muted {
+			t.Logf("AC8: %s: muted text is %s and not the %s of satelled, which is below 4.5:1 on a chip", scheme, p.ours, p.muted)
+		}
+		t.Logf("AC8: %s: the text of the present box is satelled's colour of a chip, 60%% of %s in the ink, and not the pure colour", scheme, p.warn)
+		badge := func(class, hue string) look {
+			return look{".rows .badge." + class, map[string]string{"display": "inline-block", "padding": "0 8px", "border": "1px solid " + mixed(hue, "42%", "transparent"), "border-radius": "0",
+				"background-color": mixed(hue, "11%", "transparent"), "color": mixed(hue, "62%", p.ink), "font-size": "11px", "font-weight": "600", "text-transform": "uppercase", "letter-spacing": "0.04em"}}
+		}
+		chip := func(selector, hue string) look {
+			return look{selector, map[string]string{"font-size": "10.5px", "line-height": "1.6", "padding": "0 6px", "border-radius": "0", "border-width": "0",
+				"background-color": mixed(hue, "16%", "transparent"), "color": mixed(hue, "60%", p.ink)}}
+		}
+		box := func(selector, border, text string) look {
+			return look{selector, map[string]string{"display": "inline-block", "margin": "0 6px 3px 0", "padding": "0 6px", "font-size": "11px", "line-height": "1.6", "border": "1px solid " + border,
+				"border-radius": "0", "background-color": p.chip, "color": text}}
+		}
+		picked := func(selector, style, back, text string) look {
+			return look{selector, map[string]string{"padding": "2px 8px", "border": "1px " + style + " " + p.line, "border-radius": "0", "font-size": "12px", "background-color": back, "color": text}}
+		}
+		column := func(n int, width string) look {
+			return look{fmt.Sprintf(".rows th:nth-child(%d)", n), map[string]string{"width": width}}
+		}
+		table := []look{
+			{".rows", map[string]string{"font-size": "15px", "line-height": "1.5", "table-layout": "fixed", "min-width": "64rem", "border-collapse": "collapse"}},
+			{".rows th", map[string]string{"padding": "9px 10px", "border-bottom": "1px solid " + p.line, "vertical-align": "top", "text-align": "left", "font-size": "11px", "font-weight": "600", "text-transform": "uppercase", "letter-spacing": "0.06em", "color": p.ours}},
+			{".rows tr.row td", map[string]string{"padding": "9px 10px", "border-bottom": "1px solid " + p.line, "vertical-align": "top", "text-align": "left"}},
+			column(1, "8rem"), column(3, "8rem"), column(4, "20rem"), column(5, "9rem"),
+			{".rows td.id", map[string]string{"font-family": mono, "font-size": "12.5px", "color": p.ours, "white-space": "nowrap"}},
+			{".rows .copies", map[string]string{"font-family": mono, "font-size": "12.5px", "color": p.ours, "padding": "1px 3px", "border-radius": "4px"}},
+			{".rows td.updated", map[string]string{"font-family": mono, "font-size": "12px", "color": p.ours, "white-space": "nowrap"}},
+			{".rows .turn", map[string]string{"font-size": "15px", "font-weight": "400", "padding": "0", "color": p.ink, "border-width": "0", "background-color": "transparent"}},
+			{".rows tr.row .chips", map[string]string{"margin-top": "4px", "gap": "4px"}},
+			chip(".rows .chip.kv-category", "#b9863f"),
+			chip(`.rows .chip[name="tag"]`, "#6a9fb5"),
+			chip(".rows .chip.kv-assignee", "#c2558f"),
+			box(".boxes li:not(.here)", p.line, p.ours),
+			box(".boxes .here:not(.busy)", p.warn, mixed(p.warn, "60%", p.ink)),
+			box(".boxes .busy", p.accent, p.accent),
+			badge("st-start", "#6366f1"),
+			badge("st-active", p.warn),
+			badge("st-park", "#e74c3c"),
+			badge("st-terminal", p.ours),
+			{".rows .detail > td", map[string]string{"padding": "0", "background-color": p.expand}},
+			{".rows .opened", map[string]string{"padding": "14px 16px 18px 32px"}},
+			{".rows .open-story", map[string]string{"display": "inline-block", "margin-bottom": "12px", "font-size": "12.5px", "font-weight": "600", "color": p.accent}},
+			{".search input", map[string]string{"font-size": "13.5px"}},
+			{".search", map[string]string{"padding-right": "10px"}},
+			{".search .count", map[string]string{"font-family": mono, "font-size": "12px", "color": p.ours}},
+		}
+		filters := []look{
+			{".picked", map[string]string{"margin-top": "8px", "margin-bottom": "12px", "gap": "6px"}},
+			picked(".picked .standard", "dashed", "transparent", p.ours),
+			picked(".picked .kv-category", "solid", p.chip, p.ink),
+			picked(".picked .clear", "solid", "transparent", p.ours),
+			{".picked .chip span", map[string]string{"font-size": "13px"}},
+			{".rows .detail .md", map[string]string{"background-color": p.panel, "border": "1px solid " + p.line, "border-radius": "8px", "padding": "10px 12px", "max-width": "none"}},
+		}
+		for _, width := range []int{1600, 390} {
+			at := fmt.Sprintf("AC8: at %d pixels, %s", width, scheme)
+			compare := func(looks ...look) {
+				t.Helper()
+				data, err := json.Marshal(looks)
+				w.must(err)
+				var bad []string
+				if c.Run(fmt.Sprintf(compared, data), &bad); len(bad) != 0 {
+					t.Errorf("%s:\n%s", at, strings.Join(bad, "\n"))
+				}
+			}
+			for query, looks := range map[string][]look{"?ended=1&open=sto_1": table, "?category=verse&open=sto_1": filters} {
+				c.Look(width, 1000, scheme, "reduce")
+				c.Open(base + listed + query)
+				c.Wait("location.search === '" + query + "' && document.querySelector('tr.detail')")
+				c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
+				compare(looks...)
+				var bad []string
+				if c.Run(unreadable, &bad); len(bad) != 0 {
+					t.Errorf("%s: %s: these are below 4.5:1: %s", at, query, strings.Join(bad, ", "))
+				}
+				var sideways bool
+				if c.Run("document.documentElement.scrollWidth > innerWidth", &sideways); sideways {
+					t.Errorf("%s: %s scrolls sideways", at, query)
+				}
+				if query == "?ended=1&open=sto_1" {
+					sizes := ""
+					c.Run(measured, &sizes)
+					t.Logf("%s: %s", at, sizes)
+				}
+			}
+			c.Hover("#s-sto_3 .copies")
+			compare(look{"#s-sto_3", map[string]string{"background-color": p.hover, "cursor": "pointer"}}, look{"#s-sto_3 .copies", map[string]string{"background-color": p.chip, "color": p.ink}})
+			c.Hover("#s-sto_3 .kv-category")
+			compare(look{"#s-sto_3 .kv-category", map[string]string{"filter": "brightness(1.12)"}})
+		}
+	}
 }
 
 func TestAC5TheFormsWorkAt390PixelsAndWithTheKeyboard(t *testing.T) {

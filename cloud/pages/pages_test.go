@@ -348,7 +348,7 @@ func TestStoriesAreFilteredByTheAddressAC2(t *testing.T) {
 	} {
 		body := w.page("/f/fac_1/stories" + query)
 		for id, title := range titles {
-			if got := strings.Contains(body, ">"+title+"</a>"); got != slices.Contains(want, id) {
+			if got := strings.Contains(body, ">"+title+"</button>"); got != slices.Contains(want, id) {
 				t.Errorf("AC2: %q shows %s: %t", query, id, got)
 			}
 		}
