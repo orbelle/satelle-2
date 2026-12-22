@@ -7,9 +7,14 @@ import (
 	"math"
 	"slices"
 	"time"
+
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const OpParallel = "parallel.changed"
+const (
+	OpParallel = "parallel.changed"
+	OpLeft     = "parallel.left"
+)
 
 const (
 	ByLimit   = "limit"
@@ -79,9 +84,10 @@ func (a Applied) Pace(state State, now time.Time, p Parallel, load int, why stri
 		pace.By, pace.Reason = ByLoad, why
 	default:
 		pace.By, pace.Reason = ByHistory, slower[pace.History+1]
-		if last := state.Pace; pace.same(last) || pace.Reason == "" {
-			pace.Reason = cmp.Or(last.Reason, "more at once finished no more")
+		if last := state.Pace; last.By == ByHistory && last.History == pace.History && (pace.same(last) || pace.Reason == "") {
+			pace.Reason = last.Reason
 		}
+		pace.Reason = cmp.Or(pace.Reason, "more at once finished no more")
 	}
 	return pace, !pace.same(state.Pace)
 }
@@ -214,8 +220,20 @@ func (f *folder) passes(at time.Time) {
 	f.at = at
 }
 
+func (f *folder) left(e ledger.Event) error {
+	at, err := time.Parse(time.RFC3339Nano, e.At)
+	if err != nil {
+		return err
+	}
+	f.passes(at)
+	if it := f.state.Items[e.Subject]; it != nil {
+		f.places(it, e.Operation)
+	}
+	return nil
+}
+
 func (f *folder) places(it *Item, operation string) {
-	if it.Place != "" && !it.AtWork() && (operation == OpLapsed || operation == OpWaited || !f.goesOn(it)) {
+	if it.Place != "" && !it.AtWork() && (slices.Contains([]string{OpLapsed, OpWaited, OpLeft}, operation) || !f.goesOn(it)) {
 		it.Place = ""
 	}
 	if it.Place == "" {

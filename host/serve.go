@@ -212,7 +212,9 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		Ends:  f.ends.Load,
 		Take: func(a engine.Action) (string, []string) {
 			who, why, full := f.assign(ctx, a)
-			f.waits.Store(a.Item, obstacle{why, len(full) != 0})
+			if err := f.meets(a.Item, why, len(full) != 0); err != nil {
+				tell(err.Error())
+			}
 			return who, full
 		},
 		Keeps: f.keeps,
@@ -222,8 +224,10 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		Author: func(a engine.Action) (engine.Author, error) {
 			who, err := f.author(ctx, a)
 			var waits engine.Waits
-			if errors.As(err, &waits) {
-				f.waits.Store(a.Item, obstacle{why: waits.Error()})
+			if errors.As(err, &waits) || err != nil && a.Kind == engine.KindAgent && f.keeps(a.Item) {
+				if err := f.meets(a.Item, err.Error(), false); err != nil {
+					tell(err.Error())
+				}
 			}
 			return who, err
 		}, Runners: spreads}

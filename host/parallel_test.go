@@ -402,28 +402,42 @@ func TestAC1AnItemThatLostItsPlaceTakesNoOtherOnTop(t *testing.T) {
 	}
 	c, err := w.Config(t.Context())
 	must(t, err)
-	asks := func(id, want string) {
+	asks := func(f *Factory, id, want string) {
 		t.Helper()
-		why := w.paced(c, engine.Action{Item: id})
-		w.waits.Store(id, obstacle{why, why != ""})
-		if why != want {
+		if why := f.paced(c, engine.Action{Item: id}); why != want {
 			t.Errorf("AC1: %s is told %q and not %q", id, why, want)
 		}
 	}
-	const full = "the factory works on 1 of 1 items"
-	asks("sto_1", "")
+	const full, missing = "the factory works on 1 of 1 items", "a secret is missing"
+	asks(w.Factory, "sto_1", "")
 	r := w.begin("sto_1", worker).Answer(engine.Passed, "")
 	r.After = &engine.Revision{ID: "made"}
 	must(t, w.Book.Finish(r, satelle))
-	asks("sto_2", full)
-	asks("sto_1", "")
-	w.waits.Store("sto_1", obstacle{why: "a secret is missing"})
-	asks("sto_2", "")
-	w.begin("sto_2", worker)
-	for range 3 {
-		asks("sto_1", full)
+	next, err := Open(w.Root)
+	must(t, err)
+	defer next.Close()
+	for _, f := range []*Factory{w.Factory, next} {
+		asks(f, "sto_2", full)
+		asks(f, "sto_1", "")
 	}
-	w.keepsOn()
-	asks("sto_1", full)
-	asks("sto_2", "")
+	for range 3 {
+		must(t, w.meets("sto_1", missing, false))
+	}
+	asks(w.Factory, "sto_2", full)
+	w.waits.Store("sto_1", obstacle{why: missing, since: time.Now().Add(-patient)})
+	for range 3 {
+		must(t, w.meets("sto_1", missing, false))
+	}
+	if left := (&member{trial: w}).did("sto_1", engine.OpLeft); len(left) != 1 || left[0].Reason != missing {
+		t.Errorf("AC1: it gives its place up as %+v", left)
+	}
+	asks(w.Factory, "sto_2", "")
+	w.begin("sto_2", worker)
+	asks(w.Factory, "sto_1", full)
+	must(t, next.Book.Follow())
+	asks(next, "sto_1", full)
+	asks(next, "sto_2", "")
+	if most := mostAtWork(t, (&member{trial: w}).events0()); most != 1 {
+		t.Errorf("AC1: %d were at work at once", most)
+	}
 }

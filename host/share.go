@@ -483,8 +483,9 @@ type offer struct {
 }
 
 type obstacle struct {
-	why  string
-	full bool
+	why   string
+	full  bool
+	since time.Time
 }
 
 func offered(h cloud.Host) (o offer, ok bool) {

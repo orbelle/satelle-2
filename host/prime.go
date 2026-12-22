@@ -150,7 +150,6 @@ func (s *shift) begin(ctx context.Context) {
 		}
 		s.loop.Worker = me
 	}
-	s.f.keepsOn()
 	ctx, s.stop = context.WithCancel(ctx)
 	done := make(chan error, 1)
 	s.done = done

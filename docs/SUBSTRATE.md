@@ -84,7 +84,9 @@ With this table satelle works out how many items the factory works on at once. T
   rises again.
 
 An item is at work from the start of a step to the end of it, with its gates. It is not while it waits for a person, an
-answer from outside or an agent, or when something else than a place keeps it from going on. A task counts as one item.
+answer from outside or an agent, nor when its worker has stopped. One that cannot go on in the middle of its step, for
+example because a secret is missing, keeps its place for a minute, also when another machine becomes prime, and then gives
+it up: `satelle log` has that as `parallel.left`, with what is in the way. A task counts as one item.
 When the number falls, or the limit is lowered, what is at work goes on to the end of its step and is parked there. Parked
 stories go on before new ones start. Of the stories past their first step that are not at work, each one above
 `parallel.waiting` lowers the number for new ones by one; one new story can always start when nothing runs. Those that are

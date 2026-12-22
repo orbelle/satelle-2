@@ -11,6 +11,8 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
+const patient = time.Minute
+
 func assume(p *engine.Parallel) string {
 	p.History = cmp.Or(p.History, engine.Duration(7*24*time.Hour))
 	p.Least = cmp.Or(p.Least, 5)
@@ -26,15 +28,19 @@ func assume(p *engine.Parallel) string {
 	return ""
 }
 
-func (f *Factory) keepsOn() {
-	f.waits.Clear()
-	f.Book.View(func(_ engine.Applied, state engine.State) {
-		for id, it := range state.Items {
-			if it.AtWork() {
-				f.waits.Store(id, obstacle{})
-			}
+func (f *Factory) meets(id, why string, full bool) error {
+	o := obstacle{why: why, full: full}
+	if why != "" {
+		o.since = time.Now()
+		if last, ok := f.waits.Load(id); ok && last.(obstacle).why != "" && !last.(obstacle).since.IsZero() {
+			o.since = last.(obstacle).since
 		}
-	})
+	}
+	f.waits.Store(id, o)
+	if why == "" || time.Since(o.since) < patient || !f.keeps(id) {
+		return nil
+	}
+	return f.Book.Note(engine.OpLeft, id, engine.Action{Reason: veil(why)}, satelle)
 }
 
 func (f *Factory) placed() map[string]string {
@@ -42,9 +48,6 @@ func (f *Factory) placed() map[string]string {
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		for id, it := range state.Items {
 			if it.Place == "" || it.AtWork() {
-				continue
-			}
-			if last, ok := f.waits.Load(id); !ok || last.(obstacle).why != "" {
 				continue
 			}
 			placed[id] = it.Place

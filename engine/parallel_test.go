@@ -59,6 +59,49 @@ func TestAC3TheNumberFollowsWhatWasFinished(t *testing.T) {
 	}
 }
 
+func TestAC5AReasonOfTheLoadIsNotGivenForTheHistory(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	state := State{Items: map[string]*Item{}, Pace: Pace{Number: 2, Limit: 6, History: 4, By: ByLoad, Reason: "the machine is hot"}}
+	past{2, []float64{2, 2, 2, 2}}.into(state, CausePass, now)
+	past{4, []float64{3, 3, 3.9, 5, 5}}.into(state, CausePass, now)
+	pace, _ := Applied{}.Pace(state, now, Parallel{Limit: 6, History: Duration(24 * time.Hour), Least: 3, Waiting: 6}, 6, "")
+	if want := (Pace{Number: 4, Limit: 6, History: 4, By: ByHistory, Reason: "more at once finished no more"}); pace != want {
+		t.Errorf("AC5: %+v", pace)
+	}
+}
+
+func TestAC3AnItemThatGaveItsPlaceUpIsNotAtWork(t *testing.T) {
+	t.Parallel()
+	flow := Workflow{Name: "small", Start: "first", Steps: map[string]Step{
+		"first": {Command: "it", Pass: "second"}, "second": {Command: "it", Gates: [][]string{{"look"}}, Pass: "last"}, "last": {End: true}}}
+	w := newWorld(t, &Set{Workflows: map[string]Workflow{"small": flow}, Rules: Rules{Default: "small"}, Gates: map[string]Gate{"look": {Command: "it"}}})
+	at := Revision{ID: "one"}
+	w.create("sto_1", Created{Revision: at})
+	work := func() {
+		t.Helper()
+		due := w.due(KindCommand, "sto_1")[0]
+		w.must(w.book.Do(due, satelle, "host 1"))
+		w.pass(time.Hour)
+		r := due.Answer(Passed, "")
+		r.After = &at
+		w.must(w.book.Finish(r, satelle))
+	}
+	work()
+	w.must(w.book.Do(w.due(KindMove, "sto_1")[0], satelle, ""))
+	work()
+	w.pass(time.Hour)
+	w.must(w.book.Note(OpLeft, "sto_1", Action{Reason: "a secret is missing"}, satelle))
+	w.pass(time.Hour)
+	w.must(w.book.Note(OpLeft, "sto_1", Action{Reason: "a secret is missing"}, satelle))
+	if it := w.item("sto_1"); it.Place != "" || it.worked != 3*time.Hour || it.crowd != 3*time.Hour {
+		t.Errorf("AC3: it has place %q and was at work for %s, among others for %s", it.Place, it.worked, it.crowd)
+	}
+	if applied, state := w.fold(); applied.Flow(state, w.now()) != (Flow{Parked: 1, Waiting: 1}) {
+		t.Errorf("AC4: %+v", applied.Flow(state, w.now()))
+	}
+}
+
 func TestAC3OneSlowOrFailedStoryChangesNothing(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)

@@ -281,6 +281,11 @@ func (f *folder) follow(e ledger.Event) error {
 			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
 		}
 	}
+	if e.Operation == OpLeft {
+		if err := f.left(e); err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
 	if e.Session != "" {
 		f.acts[e.Session] = true
 	}
