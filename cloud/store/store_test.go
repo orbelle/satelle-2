@@ -359,6 +359,9 @@ func TestAC7AnAccountReadsItsOwnFactoriesAndNoOthers(t *testing.T) {
 	if _, err := reader.Events(t.Context(), bob, "a second", 0); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("AC7: a factory of another account: %v", err)
 	}
+	if err := reader.Follow(t.Context(), bob, "a second", 0, func(e ledger.Event) error { return errors.New(e.Evidence) }); !errors.Is(err, cloud.ErrNotFound) {
+		t.Errorf("AC2: a factory of another account is followed: %v", err)
+	}
 	if got, err := reader.Events(t.Context(), bob, "trial", 0); err != nil || len(got) != 1 || got[0].Evidence != "of bob" {
 		t.Errorf("AC7: bob reads %+v %v", got, err)
 	}

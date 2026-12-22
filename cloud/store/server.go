@@ -195,6 +195,28 @@ func (s *Server) Events(ctx context.Context, account int64, factory string, afte
 	return events(ctx, s.pool, account, factory, after)
 }
 
+func (s *Server) Follow(ctx context.Context, account int64, factory string, after uint64, each func(ledger.Event) error) error {
+	id, err := factoryID(ctx, s.pool, account, factory)
+	if err != nil {
+		return err
+	}
+	rows, err := s.pool.Query(ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence > $2 ORDER BY sequence", id, int64(min(after, 1<<62)))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		e, err := event(rows)
+		if err != nil {
+			return err
+		}
+		if err := each(e); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 func (s *Server) Hosts(ctx context.Context, account int64, factory string) ([]cloud.Host, error) {
 	return hosts(ctx, s.pool, account, factory, 0)
 }
@@ -208,13 +230,15 @@ func events(ctx context.Context, q querier, account int64, factory string, after
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (e ledger.Event, err error) {
-		var text string
-		if err = row.Scan(&text); err == nil {
-			err = json.Unmarshal([]byte(text), &e)
-		}
-		return e, err
-	})
+	return pgx.CollectRows(rows, event)
+}
+
+func event(row pgx.CollectableRow) (e ledger.Event, err error) {
+	var text string
+	if err = row.Scan(&text); err == nil {
+		err = json.Unmarshal([]byte(text), &e)
+	}
+	return e, err
 }
 
 func factoryID(ctx context.Context, q querier, account int64, name string) (id int64, err error) {

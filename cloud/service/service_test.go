@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/orbelle/satelle/v2/cloud"
 )
@@ -135,7 +136,7 @@ func TestAC9TheReportCountsRequestsTimesErrorsAndTheDatabase(t *testing.T) {
 	var s Service
 	mux := http.NewServeMux()
 	statement := func(ctx context.Context, err error) {
-		s.Report.TraceQueryEnd(s.Report.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{}), nil, pgx.TraceQueryEndData{Err: err})
+		s.Report.TraceQueryEnd(s.Report.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{}), nil, pgx.TraceQueryEndData{Err: err, CommandTag: pgconn.NewCommandTag("SELECT 7")})
 	}
 	mux.HandleFunc("GET /things/{id}", func(w http.ResponseWriter, r *http.Request) {
 		statement(r.Context(), nil)
@@ -159,6 +160,7 @@ func TestAC9TheReportCountsRequestsTimesErrorsAndTheDatabase(t *testing.T) {
 		`satelle_request_seconds_bucket{service="satelle-trial",route="GET /things/{id}",le="+Inf"} 2`,
 		`satelle_request_errors_total{service="satelle-trial",route="GET /broken"} 1`,
 		`satelle_database_statements_total{service="satelle-trial",route="GET /things/{id}"} 4`,
+		`satelle_database_rows_total{service="satelle-trial",route="GET /things/{id}"} 28`,
 		`satelle_database_errors_total{service="satelle-trial",route="GET /things/{id}"} 2`,
 		`satelle_database_seconds_total{service="satelle-trial",route="GET /things/{id}"} `,
 	} {
