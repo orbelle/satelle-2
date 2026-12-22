@@ -76,7 +76,8 @@ type page struct {
 	Name    string
 	Base    string
 	Status  status
-	Hosts   []cloud.Host
+	Hosts   []machine
+	Agents  []agent
 	Content any
 	applied engine.Applied
 	state   engine.State
@@ -84,6 +85,72 @@ type page struct {
 	acts    []cloud.Act
 	who     engine.Actor
 	named   bool
+}
+
+type machine struct {
+	cloud.Host
+	Role string
+	Runs []line
+}
+
+type agent struct {
+	cloud.Agent
+	On []on
+}
+
+type on struct {
+	Machine string
+	cloud.Agent
+}
+
+func machines(hosts []cloud.Host, runs []line) (all []machine) {
+	for _, h := range hosts {
+		m := machine{Host: h, Role: "stands by"}
+		switch {
+		case h.Gone:
+			m.Role = "gone"
+		case h.Prime:
+			m.Role = "orchestrates and works"
+		case h.Serves:
+			m.Role = "works"
+		}
+		for _, run := range runs {
+			if !h.Gone && run.Worker == h.Worker() && !slices.ContainsFunc(m.Runs, func(l line) bool { return l.Item == run.Item }) {
+				m.Runs = append(m.Runs, run)
+			}
+		}
+		all = append(all, m)
+	}
+	return all
+}
+
+func agents(hosts []cloud.Host, now time.Time) (all []agent) {
+	var from cloud.Host
+	for _, h := range hosts {
+		if h.Agents != nil && (from.Agents == nil || h.Prime || !from.Prime && h.Seen.After(from.Seen)) {
+			from = h
+		}
+	}
+	for _, a := range from.Agents {
+		shown := agent{Agent: a}
+		for _, h := range hosts {
+			shown.On = append(shown.On, on{h.Name(), state(h, a, now)})
+		}
+		all = append(all, shown)
+	}
+	return all
+}
+
+func state(h cloud.Host, a cloud.Agent, now time.Time) cloud.Agent {
+	i := slices.IndexFunc(h.Agents, func(n cloud.Agent) bool { return n.Name == a.Name })
+	if i < 0 {
+		return cloud.Agent{State: cloud.Unchecked}
+	}
+	n := h.Agents[i]
+	if h.Gone || n.Program != a.Program || n.Model != a.Model || n.State == cloud.AtLimit && !n.Until.After(now) {
+		return cloud.Agent{State: cloud.Unchecked, Checked: n.Checked}
+	}
+	return n
 }
 
 type work struct {
@@ -108,10 +175,6 @@ func (p page) On(worker string) string {
 		}
 	}
 	return worker
-}
-
-func (p page) Does(h cloud.Host) []line {
-	return slices.DeleteFunc(slices.Clone(p.Status.Runs), func(l line) bool { return l.Worker != h.Worker() })
 }
 
 func (p page) Story(id string) string { return p.Base + "stories/" + url.PathEscape(id) }
@@ -313,16 +376,17 @@ func (k *kept) page(h *handler, f Factory, template string, build build, r *http
 		}
 	}
 	l.Title = title + " · " + f.Name
-	p := page{Layout: l, Name: f.Name, Base: Address(f.ID), Status: k.status, Content: content, Hosts: hosts,
+	p := page{Layout: l, Name: f.Name, Base: Address(f.ID), Status: k.status, Content: content,
 		applied: k.applied, state: k.state, settled: k.acts, acts: acts}
 	if p.Account != nil {
 		p.who, p.named = p.applied.Person(p.Account.Name)
 	}
 	if waits = p.waits(); waits {
-		if p.Hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
+		if hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
 			return nil, "", false, err
 		}
 	}
+	p.Hosts, p.Agents = machines(hosts, k.status.Runs), agents(hosts, time.Now())
 	count := "none"
 	if n := len(k.status.Person); n != 0 {
 		count = strconv.Itoa(n)

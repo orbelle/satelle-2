@@ -343,7 +343,9 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 	if err != nil {
 		return engine.Report{}, err
 	}
-	return f.ask(ctx, agent, made, s.env), nil
+	r := f.ask(ctx, agent, made, s.env)
+	f.worked(a.Agent, agent, r)
+	return r, nil
 }
 
 func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, error) {
@@ -359,6 +361,7 @@ func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, 
 		return engine.Report{}, err
 	}
 	r := f.ask(ctx, agent, made, s.env)
+	f.worked(a.Agent, agent, r)
 	outside, err := s.keep(context.WithoutCancel(ctx), start, a.Writes, strings.TrimSpace(s.item.Title+"\n\n"+a.Item+" at "+a.Step)+"\n")
 	if err != nil {
 		return r, fmt.Errorf("the work of session %s could not be kept: %w", r.Session, err)

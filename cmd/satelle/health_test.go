@@ -1,0 +1,211 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/host"
+)
+
+func (w *world) checks(model string) int {
+	return strings.Count(w.read("checks"), " "+model+"\n")
+}
+
+func (w *world) checkedAgain(model string, times int) {
+	w.t.Helper()
+	most := w.checks(model) + times
+	w.until(model+" is checked again", func() bool { return w.checks(model) >= most })
+}
+
+func (w *world) breaks(model, text string) {
+	w.t.Helper()
+	w.write(filepath.Join(w.stage, "broken", model), text)
+}
+
+func (w *world) repair(model string) {
+	w.t.Helper()
+	w.must(os.Remove(filepath.Join(w.stage, "broken", model)))
+}
+
+type record struct{ Agent, Program, Model, State, Reason string }
+
+func (w *world) records(agent string) (found []record) {
+	w.t.Helper()
+	for _, e := range w.entries("", "host.checked") {
+		var said record
+		w.must(json.Unmarshal(e.Evidence, &said))
+		if said.Agent == agent {
+			found = append(found, said)
+		}
+	}
+	return found
+}
+
+func (w *world) agent(name string) cloud.Agent {
+	w.t.Helper()
+	agents := w.status().Agents
+	i := slices.IndexFunc(agents, func(a cloud.Agent) bool { return a.Name == name })
+	if i < 0 {
+		w.t.Fatalf("status has no agent %s: %+v", name, agents)
+	}
+	return agents[i]
+}
+
+func TestAC1ServeAsksEachAgentWhenItStartsAndThenAtItsInterval(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "agents.toml", "[agents.coder]", "[agents.coder]\ncheck = \"2s\"")
+	w.serve()
+	w.until("the coder is asked again and again", func() bool { return w.checks("coder-model") >= 3 })
+	for _, model := range []string{"planner-model", "writer-model", "reviewer-model"} {
+		if n := w.checks(model); n != 1 {
+			t.Errorf("%s was asked %d times", model, n)
+		}
+	}
+	w.stop()
+}
+
+func TestAC1ACheckTakesNoPlaceFromAStory(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "satelle.toml", "items = 4", "items = 1", "agents.toml", "[agents.coder]", "[agents.coder]\nat_once = 1\ncheck = \"1s\"")
+	hold := filepath.Join(w.stage, "hold", "coder-model")
+	w.write(hold, "")
+	w.serve()
+	w.until("the check is held open", func() bool { return w.checks("coder-model") == 1 })
+	one := w.story("Part one", part("one", "2", "2"))
+	w.at("done", one)
+	if n := w.checks("coder-model"); n != 1 {
+		t.Fatalf("the agent was asked %d times, so the check did not run beside the story", n)
+	}
+	w.must(os.Remove(hold))
+	two := w.story("Part two", part("two", "2", "2")+"\npause 5")
+	w.until("the agent works on the other story", func() bool { return strings.Contains(w.read("notes"), "begin "+two+" claude") })
+	time.Sleep(time.Second)
+	before := w.checks("coder-model")
+	time.Sleep(2 * time.Second)
+	if strings.Contains(w.read("notes"), "end "+two+" claude") {
+		t.Fatal("the session ended too early to tell")
+	}
+	if n := w.checks("coder-model"); n != before {
+		t.Errorf("the agent was asked %d times while all the sessions that it may have were open", n-before)
+	}
+	w.at("done", two)
+	w.stop()
+}
+
+func TestAC1NoCheckIsMadeWhileTheAgentIsAtItsLimit(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "agents.toml", "[agents.coder]", "[agents.coder]\ncheck = \"1s\"")
+	until := time.Now().Add(10 * time.Second).Truncate(time.Second)
+	w.limit("coder-model", fmt.Sprint(until.Unix()))
+	w.serve()
+	w.until("the agent is at its limit", func() bool { return w.agent("coder").State == cloud.AtLimit })
+	if got := w.agent("coder"); !got.Until.Equal(until) || !strings.Contains(got.Reason, "You've hit your 5-hour limit") {
+		t.Errorf("the limit is shown as %+v", got)
+	}
+	w.unlimit("coder-model")
+	time.Sleep(time.Until(until) - time.Second)
+	if n := w.checks("coder-model"); n != 1 {
+		t.Errorf("the agent was asked %d times before its limit ended", n)
+	}
+	w.until("the agent is asked after its limit", func() bool { return w.checks("coder-model") > 1 && w.agent("coder").State == cloud.Working })
+	w.stop()
+}
+
+func TestAC2OnlyAChangeOfStateIsRecorded(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "agents.toml", "[agents.coder]", "[agents.coder]\ncheck = \"1s\"")
+	recorded := func(n int) {
+		t.Helper()
+		w.until(fmt.Sprintf("%d changes are recorded", n), func() bool { return len(w.records("coder")) >= n })
+		w.checkedAgain("coder-model", 2)
+	}
+	w.serve()
+	recorded(1)
+	w.breaks("coder-model", "the first fault")
+	recorded(2)
+	w.breaks("coder-model", "the second fault")
+	w.checkedAgain("coder-model", 2)
+	w.repair("coder-model")
+	recorded(3)
+	w.stop()
+	w.serve()
+	w.checkedAgain("coder-model", 2)
+	time.Sleep(time.Second)
+	got := w.records("coder")
+	if len(got) != 3 || got[0].State != cloud.Working || got[1].State != cloud.Failing || got[2].State != cloud.Working ||
+		!strings.Contains(got[1].Reason, "the first fault") || got[1].Program != "claude" || got[1].Model != "coder-model" {
+		t.Errorf("these are recorded: %+v", got)
+	}
+	if out := w.ok("log"); !strings.Contains(out, "host.checked coder on ") || !strings.Contains(out, " "+cloud.Failing+" ") {
+		t.Errorf("the log does not say what was recorded:\n%s", out)
+	}
+	w.stop()
+}
+
+func TestAC2NoSecretIsInTheResultOfACheck(t *testing.T) {
+	t.Parallel()
+	const value = "ann-and-her-long-phrase"
+	w := newWorld(t, "agents.toml", "[agents.coder]", "[agents.coder]\nsign_in = [\"TRIAL_LOGIN\"]")
+	w.env = append(w.env, "TRIAL_LOGIN="+value)
+	w.breaks("coder-model", "refused "+value)
+	w.serve()
+	w.until("the fault is recorded", func() bool { return len(w.records("coder")) == 1 })
+	if got := w.records("coder")[0].Reason; !strings.Contains(got, "refused [hidden]") {
+		t.Errorf("the reason is %q", got)
+	}
+	w.stop()
+	for _, at := range []string{w.path("runtime"), filepath.Join(w.stage, "serve.log")} {
+		w.must(filepath.WalkDir(at, func(path string, d os.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if strings.Contains(string(data), value) {
+				t.Errorf("%s holds the secret", path)
+			}
+			return err
+		}))
+	}
+}
+
+func TestAC5StatusShowsAnAgentThatIsNotWorkingAndDoctorChecksAll(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.breaks("coder-model", "nobody is signed in")
+	w.serve()
+	w.until("every agent is checked", func() bool {
+		return !slices.ContainsFunc(w.status().Agents, func(a cloud.Agent) bool { return a.State == cloud.Unchecked })
+	})
+	_, shown, _ := strings.Cut(w.ok("status"), "agents not working\n")
+	line, _, _ := strings.Cut(shown, "\n")
+	for _, want := range []string{"coder", cloud.Failing, "nobody is signed in", "checked 2", "satelle doctor"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("status does not say %q: %s", want, shown)
+		}
+	}
+	for _, name := range []string{"planner", "writer", "reviewer"} {
+		if strings.Contains(shown, name) {
+			t.Errorf("status names %s, which works:\n%s", name, shown)
+		}
+	}
+	w.repair("coder-model")
+	before := w.checks("coder-model")
+	var found []host.Finding
+	w.json(&found, "doctor")
+	for _, name := range []string{"planner", "coder", "writer", "reviewer"} {
+		if !slices.ContainsFunc(found, func(f host.Finding) bool { return f.What == "agent "+name+" in child" && f.Works }) {
+			t.Errorf("doctor does not say that %s works: %+v", name, found)
+		}
+	}
+	if n := w.checks("coder-model"); n != before+2 || w.agent("coder").State != cloud.Failing {
+		t.Errorf("the agent was asked %d times, and not by doctor alone in two repositories", n-before)
+	}
+	w.stop()
+}

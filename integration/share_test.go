@@ -91,7 +91,7 @@ func TestThreeHostsShareSixStoriesAndOneIsKilledInTheMiddleOfAStepAC8(t *testing
 	first.until("the page says which host does what", func() bool {
 		page := b.Open(server + "/f/trial/").Body
 		return !slices.ContainsFunc(runs, func(l host.Line) bool {
-			return !strings.Contains(page, `<td data-label="Does now"><a href="/f/trial/stories/`+l.Item+`">`)
+			return !strings.Contains(page, `<td data-label="Works on"><a href="/f/trial/stories/`+l.Item+`">`)
 		})
 	})
 
