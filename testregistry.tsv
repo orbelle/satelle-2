@@ -1995,6 +1995,7 @@ package	name	class	reference
 ./internal/browsertest	TestSubmitSendsTheHeadersABrowserSendsAC1	unclassified	
 ./internal/hostfs	TestAC3TestBinaryWritesAreThrowawayAndStillReachTheFile	unclassified	
 ./internal/hostfs	TestReplaceWithActiveReader	unclassified	
+./internal/pgtest	TestAC1ACancelledStartReturnsAndItsContainerIsRemoved	unclassified	
 ./internal/pgtest	TestAC1AnAllocatedPortIsRetriedWithAnother	unclassified	
 ./internal/pgtest	TestAC1EphemeralStartIsReadFromTheHost	unclassified	
 ./internal/pgtest	TestAC1FreePortIsBelowTheEphemeralRangeAndFree	unclassified	

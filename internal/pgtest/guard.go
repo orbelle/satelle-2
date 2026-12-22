@@ -2,6 +2,7 @@ package pgtest
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os/exec"
@@ -10,7 +11,7 @@ import (
 )
 
 const guard = `
-trap '' HUP INT TERM
+trap '' HUP INT TERM PIPE
 name=$1
 shift
 docker run -d --name "$name" "$@" </dev/null && echo started
@@ -19,7 +20,7 @@ cat
 docker rm -f -v "$name"
 `
 
-func Run(name string, args ...string) (id string, remove func(), err error) {
+func Run(ctx context.Context, name string, args ...string) (id string, remove func(), err error) {
 	cmd := exec.Command("/bin/sh", append([]string{"-c", guard, "guard", name}, args...)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	var stderr bytes.Buffer
@@ -39,7 +40,12 @@ func Run(name string, args ...string) (id string, remove func(), err error) {
 		_ = alive.Close()
 		_ = cmd.Wait()
 	}
+	unwatch := context.AfterFunc(ctx, func() { _ = stdout.Close() })
 	out, err := io.ReadAll(stdout)
+	if !unwatch() {
+		go remove()
+		return "", nil, fmt.Errorf("docker run %s: %w", name, context.Cause(ctx))
+	}
 	id, started := strings.CutSuffix(strings.TrimSpace(string(out)), "\nstarted")
 	if err != nil || !started {
 		remove()

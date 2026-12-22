@@ -115,31 +115,38 @@ func TestAC1AC3AC4AKilledRunLosesItsContainerAndNoOther(t *testing.T) {
 }
 
 func TestAC1ARunKilledWhileItsContainerStartsLeavesNone(t *testing.T) {
-	dir := t.TempDir()
-	script := fmt.Sprintf(`#!/bin/sh
+	for name, run := range map[string]string{
+		"before docker names it": "touch starting; sleep 1; touch container; echo fakecontainer0123456789",
+		"after docker names it":  "echo fakecontainer0123456789; touch starting; sleep 1; touch container",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			script := fmt.Sprintf(`#!/bin/sh
 cd %q
 case "$1" in
-run) touch starting; sleep 1; touch container; echo fakecontainer0123456789 ;;
+run) %s ;;
 rm) rm container && touch removed ;;
 esac
-`, dir)
-	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	c := withPostgres(t, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if err := c.Start(); err != nil {
-		t.Fatal(err)
-	}
-	there := func(name string) func() bool {
-		return func() bool { _, err := os.Stat(filepath.Join(dir, name)); return err == nil }
-	}
-	starting := within(time.Minute, there("starting"))
-	_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
-	_ = c.Wait()
-	if !starting {
-		t.Fatal("the container was never started")
-	}
-	if !within(time.Minute, there("removed")) {
-		t.Fatal("AC1: the container that was starting was not removed")
+`, dir, run)
+			if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			c := withPostgres(t, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			if err := c.Start(); err != nil {
+				t.Fatal(err)
+			}
+			there := func(name string) func() bool {
+				return func() bool { _, err := os.Stat(filepath.Join(dir, name)); return err == nil }
+			}
+			starting := within(time.Minute, there("starting"))
+			_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+			_ = c.Wait()
+			if !starting {
+				t.Fatal("the container was never started")
+			}
+			if !within(time.Minute, there("removed")) {
+				t.Fatal("AC1: the container that was starting was not removed")
+			}
+		})
 	}
 }

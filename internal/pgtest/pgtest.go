@@ -141,7 +141,7 @@ func Start(ctx context.Context) (string, func(), error) {
 			return "", nil, err
 		}
 		name := "satelle-test-postgres-" + hex.EncodeToString(n[:])
-		id, stop, err = Run(name, "--rm", "--label", "satelle-test-postgres=1",
+		id, stop, err = Run(ctx, name, "--rm", "--label", "satelle-test-postgres=1",
 			"-e", "POSTGRES_PASSWORD="+password, "-p", fmt.Sprintf("127.0.0.1:%d:5432", port), Image,
 			"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off")
 		if err == nil {
