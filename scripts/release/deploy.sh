@@ -28,7 +28,7 @@ machines() {
 
 settings() {
 	flyctl config show --app "$APP" >shown || return 1
-	jq -eS 'del(.build)' shown
+	jq -eS 'del(.build.image) | if .build == {} then del(.build) else . end' shown
 }
 
 pushed() { docker buildx imagetools inspect "$REF" --format '{{json .Manifest}}' 2>/dev/null | jq -er .digest; }
@@ -78,12 +78,14 @@ fi
 try "listing the machines of $APP" machines
 jq -r '.[] | .id + " " + .state' out >after
 [ -s after ] || fail "checking /healthz of $APP" "it has no machine after the swap"
-ATTEMPTS=${RELEASE_HEALTH_ATTEMPTS:-30}
 while read -r id state; do
 	case $state in
 	stopped | suspended) try "starting machine $id of $APP" flyctl machine start "$id" --app "$APP" ;;
 	esac
-	try "checking /healthz of machine $id of $APP" named "$id"
+	(
+		ATTEMPTS=${RELEASE_HEALTH_ATTEMPTS:-30}
+		try "checking /healthz of machine $id of $APP" named "$id"
+	)
 	say "machine $id of $APP names $COMMIT"
 done <after
 say "$APP runs $TAG at $COMMIT"

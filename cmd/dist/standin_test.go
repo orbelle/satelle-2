@@ -26,7 +26,8 @@ type standInMachine struct{ ID, State, Image, Commit string }
 type standInApp struct {
 	Machines []*standInMachine
 	Settings string
-	Drifts   bool
+	BuildArg string
+	Drifts   string
 	Stuck    bool
 }
 
@@ -236,7 +237,7 @@ func (w *world) flyctl(_ string, args []string) error {
 		}
 		return nil
 	case "config show":
-		return answer(map[string]any{"env": map[string]string{"SETTING": app.Settings}, "build": map[string]string{"image": app.Machines[0].Image}}, "")
+		return answer(map[string]any{"env": map[string]string{"SETTING": app.Settings}, "build": map[string]any{"image": app.Machines[0].Image, "args": map[string]string{"ARG": app.BuildArg}}}, "")
 	case "deploy --app":
 		for _, m := range app.Machines {
 			m.Image = after(args, "--image")
@@ -244,8 +245,11 @@ func (w *world) flyctl(_ string, args []string) error {
 				m.Commit = w.Commit
 			}
 		}
-		if app.Drifts {
+		switch app.Drifts {
+		case "env":
 			app.Settings += " changed"
+		case "build":
+			app.BuildArg += " changed"
 		}
 		return nil
 	}
@@ -340,7 +344,7 @@ func (s *stage) run(script string, args ...string) (string, error) {
 	script = strings.TrimSuffix(script, "-without-token")
 	cmd := exec.Command("sh", append([]string{filepath.Join("..", "..", "scripts", "release", script+".sh"), s.world.Commit}, args...)...)
 	cmd.Env = append(os.Environ(), standInState+"="+s.dir, "PATH="+filepath.Join(s.dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"), "GH_REPO=orbelle/satelle-2",
-		"RELEASE_DIR="+s.build, "RELEASE_WAIT=0", "RELEASE_ATTEMPTS=3", "RELEASE_HEALTH_ATTEMPTS=3", "RELEASE_POLL_SECONDS=0", token)
+		"RELEASE_DIR="+s.build, "RELEASE_WAIT=0", "RELEASE_ATTEMPTS=3", "RELEASE_HEALTH_ATTEMPTS=5", "RELEASE_POLL_SECONDS=0", token)
 	return s.finish(cmd)
 }
 

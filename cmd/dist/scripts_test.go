@@ -189,8 +189,9 @@ func TestAC5DeployFailsOnAWrongArchiveAWrongCommitAndANetworkThatStaysDown(t *te
 				s.t.Fatal(err)
 			}
 		}, []string{"its sha256 is"}, 0},
-		"a machine names another commit": {func(s *stage) { s.world.Apps["satelle-2-server"].Stuck = true }, []string{"/healthz of machine m1server", "names commit old"}, 1},
-		"Fly does not answer":            {func(s *stage) { s.world.Fail["machines list"] = 3 }, []string{"listing the machines", "HTTP 502"}, 0},
+		"a machine names another commit":   {func(s *stage) { s.world.Apps["satelle-2-server"].Stuck = true }, []string{"/healthz of machine m1server", "names commit old", "after 5 attempts"}, 1},
+		"a stopped machine does not start": {func(s *stage) { s.world.Fail["flyctl machine start"] = 9 }, []string{"starting machine m2server", "after 3 attempts"}, 1},
+		"Fly does not answer":              {func(s *stage) { s.world.Fail["machines list"] = 3 }, []string{"listing the machines", "HTTP 502"}, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newStage(t)
@@ -206,13 +207,17 @@ func TestAC5DeployFailsOnAWrongArchiveAWrongCommitAndANetworkThatStaysDown(t *te
 }
 
 func TestAC6ASwapThatChangesASettingFailsTheRun(t *testing.T) {
-	s := newStage(t)
-	s.published()
-	s.world.Apps["satelle-2-site"].Drifts = true
-	out, err := s.run("deploy", s.tag, "site")
-	mustFail(t, "AC6", out, err, "swapping the image of satelle-2-site failed", "its configuration without the image changed")
-	if !strings.Contains(out, "site changed") {
-		t.Errorf("AC6: the difference is not shown:\n%s", out)
+	for _, setting := range []string{"env", "build"} {
+		t.Run(setting, func(t *testing.T) {
+			s := newStage(t)
+			s.published()
+			s.world.Apps["satelle-2-site"].Drifts = setting
+			out, err := s.run("deploy", s.tag, "site")
+			mustFail(t, "AC6", out, err, "swapping the image of satelle-2-site failed", "its configuration without the image changed")
+			if !strings.Contains(out, " changed\"") {
+				t.Errorf("AC6: the difference is not shown:\n%s", out)
+			}
+		})
 	}
 }
 
