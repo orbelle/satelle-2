@@ -124,7 +124,7 @@ func Update(ctx context.Context, version string, say func(string, ...any)) error
 		return err
 	}
 	say("%s is now satelle %s, and the one before, %s, is kept as %s", program, newest, version, program+kept)
-	say("a serve that runs goes on as the new program when what it does has ended: satelle status")
+	say("a serve that runs goes on as the new program, and what it runs goes on with it: satelle status")
 	return nil
 }
 

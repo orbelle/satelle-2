@@ -95,6 +95,10 @@ type shift struct {
 
 func (s *shift) run(ctx context.Context) error {
 	for {
+		if s.f.share.over() && ctx.Err() == nil {
+			s.halt()
+			return s.goesOn()
+		}
 		if err := s.step(ctx); err != nil {
 			return err
 		}
@@ -114,6 +118,9 @@ func (s *shift) run(ctx context.Context) error {
 			}
 			if err != nil {
 				return err
+			}
+			if s.f.share.over() || s.canTake() {
+				continue
 			}
 			if s.Change != nil && !s.f.lent.together(true) {
 				wait(ctx, every)
@@ -233,6 +240,9 @@ func (s *shift) take(ctx context.Context) error {
 			return err
 		}
 		f.role.set(true, true, n.Term, time.Time{})
+		if f.share.over() {
+			return nil
+		}
 		_, _, err := f.beat(ctx, j, f.leaving())
 		return err
 	case n.Prime:
@@ -246,6 +256,9 @@ func (s *shift) take(ctx context.Context) error {
 		if err != nil {
 			s.halt()
 			f.role.set(true, others, n.Term, time.Time{})
+			if f.share.over() {
+				return err
+			}
 			_, _, left := f.beat(ctx, j, f.leaving())
 			return errors.Join(err, left)
 		}

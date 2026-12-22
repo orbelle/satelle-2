@@ -114,6 +114,7 @@ type Factory struct {
 	paused   sync.Map
 	swept    time.Time
 	lent     *lent
+	took     bool
 	tell     func(string)
 }
 

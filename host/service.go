@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,6 +20,8 @@ type service struct {
 	mu      sync.Mutex
 	said    map[string]string
 	works   map[string]*work
+	handed  map[string]*Factory
+	gone    bool
 	later   map[string]time.Time
 	path    programs
 	watch   *programWatch
@@ -26,11 +30,13 @@ type service struct {
 }
 
 type work struct {
-	id    string
-	ready atomic.Bool
-	stop  context.CancelFunc
-	done  chan struct{}
-	err   error
+	id     string
+	ready  atomic.Bool
+	stop   context.CancelFunc
+	done   chan struct{}
+	before *Factory
+	left   *Factory
+	err    error
 }
 
 func (w *work) over() bool {
@@ -59,23 +65,27 @@ func newService(number, version string, tell func(string)) (*service, error) {
 		return nil, err
 	}
 	w, err := watching(program)
-	return &service{tell: tell, said: map[string]string{}, works: map[string]*work{}, later: map[string]time.Time{},
+	return &service{tell: tell, said: map[string]string{}, works: map[string]*work{}, handed: map[string]*Factory{}, later: map[string]time.Time{},
 		path: programs{first: os.Getenv("PATH")}, watch: w, number: number, version: version}, err
 }
 
-func Work(ctx context.Context, number, version string, tell func(string)) error {
+func Work(ctx context.Context, number, version string, tell func(string)) (handed []*Factory, err error) {
 	s, err := newService(number, version, tell)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer s.end()
 	for ctx.Err() == nil {
 		if s.round(ctx) {
-			return Replaced{s.watch.program}
+			return slices.Collect(maps.Values(s.handed)), Replaced{s.watch.program}
 		}
-		wait(ctx, again)
+		pause := again
+		if len(s.handed) != 0 {
+			pause = every
+		}
+		wait(ctx, pause)
 	}
-	return nil
+	s.end()
+	return nil, nil
 }
 
 func (s *service) end() {
@@ -85,6 +95,28 @@ func (s *service) end() {
 	for _, w := range s.works {
 		<-w.done
 	}
+	s.collect()
+	s.abandon(nil)
+}
+
+func (s *service) abandon(but []string) {
+	for root, f := range s.handed {
+		if slices.Contains(but, root) {
+			continue
+		}
+		delete(s.handed, root)
+		s.giveUp(root, f)
+	}
+}
+
+func (s *service) giveUp(root string, f *Factory) {
+	if err := errors.Join(f.GiveUp(), f.Close()); err != nil {
+		s.say(root, fmt.Sprintf("%s: %v", root, err))
+	}
+}
+
+func (s *service) mayGo(ctx context.Context) bool {
+	return len(s.works) == 0 && (len(s.handed) == 0 || takesOver(ctx, s.watch.program))
 }
 
 func (s *service) round(ctx context.Context) (over bool) {
@@ -92,8 +124,16 @@ func (s *service) round(ctx context.Context) (over bool) {
 	next, _, fault := s.watch.next(ctx)
 	switch {
 	case next != "":
-		s.say("the program", "the service goes on as "+next+" when what runs has ended in every factory")
-		return len(s.works) == 0
+		s.say("the program", "the service goes on as "+next+" when every factory is ready")
+		if s.mayGo(ctx) {
+			if roots, err := Factories(); err == nil {
+				s.abandon(roots)
+			}
+			return true
+		}
+		if len(s.works) != 0 && (!s.gone || s.ready()) {
+			return false
+		}
 	case fault != nil:
 		s.say("the program", "the service stays as it is: "+fault.Error())
 	default:
@@ -123,7 +163,9 @@ func (s *service) round(ctx context.Context) (over bool) {
 		what = "no factory is given to this service yet: satelle service add DIR"
 	}
 	s.say("list", what)
+	s.gone = false
 	s.serve(ctx, roots)
+	s.abandon(nil)
 	return false
 }
 
@@ -135,8 +177,17 @@ func (s *service) collect() {
 		s.mu.Lock()
 		delete(s.works, root)
 		s.mu.Unlock()
+		replaced := errors.As(w.err, new(Replaced))
+		if w.left != nil && !replaced {
+			s.tell(root + ": what it handed over is not taken over, and is ended: " + veil(w.err.Error()))
+			s.giveUp(root, w.left)
+		}
 		switch {
-		case errors.As(w.err, new(Replaced)):
+		case replaced:
+			s.gone = true
+			if w.left != nil {
+				s.handed[root] = w.left
+			}
 		case errors.Is(w.err, errServing):
 			s.say(root, waitsForHand(root))
 		case w.err != nil:
@@ -210,7 +261,8 @@ func (s *service) worksFor(id string) string {
 
 func (s *service) begin(ctx context.Context, root, id string) {
 	ctx, stop := context.WithCancel(ctx)
-	w := &work{id: id, stop: stop, done: make(chan struct{})}
+	w := &work{id: id, stop: stop, done: make(chan struct{}), before: s.handed[root]}
+	delete(s.handed, root)
 	s.mu.Lock()
 	s.works[root] = w
 	s.mu.Unlock()
@@ -224,9 +276,20 @@ func (s *service) begin(ctx context.Context, root, id string) {
 func (s *service) carry(ctx context.Context, root string, w *work) error {
 	f, err := Open(root)
 	if err != nil {
+		w.left = w.before
 		return err
 	}
-	defer f.Close()
+	defer func() {
+		if w.left = w.before; w.before != nil && f.took {
+			w.before.Close()
+			w.left = nil
+		}
+		if f.share.over() {
+			w.left = f
+		} else {
+			f.Close()
+		}
+	}()
 	f.Version, f.lent = s.number, s.lend(w)
 	s.say(root, root+": the service works for this factory")
 	looking, done := context.WithCancel(ctx)

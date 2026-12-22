@@ -70,9 +70,10 @@ satelle service remove      # takes the service away, and leaves the factories
   waits until it ends.
 - When the program file is replaced, by `satelle update` or any other way, the
   service goes on as the new program as `serve` does, see
-  [Take a new release](#take-a-new-release). Its factories change over
-  together, so each waits until what runs has ended, or
-  `machine.change_wait` is over, in all of them.
+  [Take a new release](#take-a-new-release). What runs goes on in every
+  factory. Its factories change over together: when the new program cannot
+  take over, each waits until what runs has ended, or `machine.change_wait` is
+  over, in all of them.
 - `satelle status` and `satelle doctor` name what is wrong with the service,
   and the command that mends it. Its log is in `journalctl --user -u satelle`,
   or in `~/Library/Logs/satelle.log`.
@@ -128,13 +129,23 @@ satelle update
   When nothing is newer it says so. When a check fails, nothing is changed.
 - It touches no sign-in, factory or role, and does not ask the hub.
 - A `satelle serve` that runs sees that its program was replaced, by this
-  command or any other way. It starts nothing new, lets what runs end, and goes
-  on as the new program in the same process, terminal and environment.
-  `satelle status` says that it waits, and for what. `machine.change_wait` in
-  `satelle.toml` limits that wait.
-- With several machines, each changes its program by itself. One that stands by
-  is given nothing new meanwhile, and the prime hands nothing out until what it
-  handed out has ended.
+  command or any other way. Within seconds it goes on as the new program in the
+  same process, terminal and environment. The agents, scripts and gates that run
+  go on, their results count, and free places are filled again.
+- Before the change `serve` writes what the new program must know to
+  `.satelle/runtime/handed.json`. The new program ends a session that it cannot
+  take over, says why in its log, and starts the work again. When `serve` is
+  killed during the change, the next one does the same with all of them.
+- `satelle version --takes` prints the forms of that file that a program reads:
+
+  | From | To | What happens |
+  |---|---|---|
+  | a release that has no `--takes` | any other | It starts nothing new, waits until what runs has ended, and then changes. |
+  | this release | one that names form 1 | The new program takes over what runs. |
+  | this release | one that does not | It starts nothing new and waits. `satelle status` says for what, and `machine.change_wait` in `satelle.toml` limits the wait. |
+
+- With several machines, each changes its program by itself, whether it is prime
+  or stands by, and keeps the work that it was given.
 - With `machine.follow_prime = true` in `satelle.toml`, only the prime needs the
   command. Each other machine installs exactly the release that the prime runs,
   with the same checks, and goes on as it in the same way. It never goes to an

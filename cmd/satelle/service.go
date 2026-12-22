@@ -129,7 +129,8 @@ func (c call) serviceRun(here string) error {
 		return err
 	}
 	logged(version())
-	return host.Work(c.ctx, Version, version(), logged)
+	handed, err := host.Work(c.ctx, Version, version(), logged)
+	return c.goesOn(err, handed...)
 }
 
 func ofService(s host.Service) (lines []string) {

@@ -57,7 +57,11 @@ func (s *site) fleet(n int, config string, flows map[string]string, scripts map[
 		fl.hosts = append(fl.hosts, m)
 	}
 	for i, m := range fl.hosts {
-		m.serve()
+		if s.hands {
+			m.serveNext(takes)
+		} else {
+			m.serve()
+		}
 		if i == 0 {
 			m.says("this host is prime under number")
 		} else {
@@ -899,5 +903,37 @@ func TestAC4AHostThatLacksTheAppliedCommitOrAnAgentIsNotOneWithoutAPlace(t *test
 			t.Errorf("%s: it goes to %q, and %v are full: %s", c.name, who, full, why)
 		}
 		w.count("sto_4", -c.here)
+	}
+}
+
+func TestAC5TheLeaseOfACheckIsKeptUntilTheNewLoopAsksForIt(t *testing.T) {
+	t.Parallel()
+	who := func(id int64) string { return fmt.Sprint("host ", id) }
+	for _, result := range []string{"", `{"Report":{"Verdict":"passed","Reason":"it is so"}}`} {
+		s := share{expected: []cloud.Lease{{Event: 7, Turn: checked, Host: 2}}}
+		of := cloud.Lease{ID: 4, Event: 7, Turn: checked, Host: 2, Milliseconds: 1000, Result: result}
+		nobody := cloud.Lease{ID: 5, Event: 8, Turn: checked, Host: 2, Milliseconds: 1000}
+		s.told(cloud.Beat{}, []cloud.Lease{of, nobody}, who)
+		if !slices.Equal(s.ends, []int64{5}) {
+			t.Errorf("with the result %q the leases %v are ended", result, s.ends)
+		}
+		got := make(chan parcel, 1)
+		go func() { got <- s.await(t.Context(), cloud.Lease{Event: 7, Turn: checked, Host: 2}) }()
+		for !s.busy() || !s.hurry.Load() {
+			time.Sleep(time.Millisecond)
+		}
+		of.Result = `{"Report":{"Verdict":"passed","Reason":"it is so"}}`
+		s.told(cloud.Beat{}, []cloud.Lease{of}, who)
+		if p := <-got; p.Lost != "" || p.Report.Reason != "it is so" || len(s.expected) != 0 || !slices.Contains(s.ends, 4) {
+			t.Errorf("%+v came, %v are expected and %v are ended", p, s.expected, s.ends)
+		}
+	}
+	a, _ := newSite(t, cloudtest.Migrated(t)).pair()
+	must(t, a.send(t.Context()))
+	closed := cloud.Lease{ID: 9, Event: 1, Turn: checked, Host: 2}
+	a.share.expected, a.share.leases = []cloud.Lease{closed}, []cloud.Lease{closed}
+	must(t, a.endLeases())
+	if len(a.share.expected) != 0 || !slices.Equal(a.share.ends, []int64{9}) {
+		t.Errorf("a closed attempt leaves %v, and ends %v", a.share.expected, a.share.ends)
 	}
 }

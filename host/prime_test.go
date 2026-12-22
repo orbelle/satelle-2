@@ -34,19 +34,24 @@ type member struct {
 	asked  atomic.Pointer[func(*http.Request)]
 	said   cloudtest.Log
 	stop   func()
+	hears  func(string)
+	cancel context.CancelFunc
+	over   chan error
+	next   string
 }
 
 type site struct {
 	*cloudtest.Stage
-	t    *testing.T
-	hub  string
-	line string
+	t     *testing.T
+	hub   string
+	line  string
+	hands bool
 }
 
 func newSite(t *testing.T, d cloudtest.Database) *site {
 	t.Helper()
 	s := cloudtest.On(t, d)
-	return &site{s, t, s.StartHub().URL, "satelle test"}
+	return &site{Stage: s, t: t, hub: s.StartHub().URL, line: "satelle test"}
 }
 
 func (s *site) member(w *trial, asDevice bool) *member {

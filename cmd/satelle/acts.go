@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
 	"time"
@@ -298,7 +299,19 @@ func (c call) serve(f *host.Factory) error {
 		return err
 	}
 	f.Version = Version
-	return f.Serve(c.ctx, version(), logged)
+	return c.goesOn(f.Serve(c.ctx, version(), logged), f)
+}
+
+func (c call) goesOn(err error, handed ...*host.Factory) error {
+	var next host.Replaced
+	if !errors.As(err, &next) {
+		return err
+	}
+	signal.Reset(ends...)
+	if c.ctx.Err() != nil {
+		return host.GiveUp(handed)
+	}
+	return host.GoOn(next, os.Args, c.environment, handed)
 }
 
 func logged(s string) { fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), s) }

@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -176,6 +177,7 @@ func TestAC6WhileTheProgramChangesNoFactoryIsStarted(t *testing.T) {
 	close(ended.done)
 	busy := &work{done: make(chan struct{})}
 	busy.stop = sync.OnceFunc(func() { close(busy.done) })
+	busy.ready.Store(true)
 	s.works = map[string]*work{a.Root: ended, "another": busy}
 	for range 2 {
 		if s.round(t.Context()) {
@@ -250,6 +252,113 @@ func TestAC6AChangeThatIsTakenBackIsTakenBackInEveryFactory(t *testing.T) {
 			r[busy].until("the busy one goes on", func() bool { return ended(busy, "sto_1")() && ended(busy, "sto_3")() })
 			if n := busy.counts("sto_1"); n[engine.OpStarted] != 1 || n[engine.OpLapsed] != 0 {
 				t.Errorf("the record of the work under way is %v", n)
+			}
+		})
+	}
+}
+
+func TestAC5WhatAFactoryOfTheServiceHandedOverIsNeverLeftAlone(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("SHELL", "/bin/sh")
+	for name, c := range map[string]struct {
+		then   func(s *service, program string)
+		lapsed int
+	}{
+		"the program breaks": {func(s *service, program string) {
+			write(t, program, "#!/bin/sh\nexit 1\n")
+			s.round(t.Context())
+		}, 0},
+		"it is taken from the service": {func(s *service, _ string) {
+			roots, err := Factories()
+			must(t, err)
+			must(t, Drop(roots[0]))
+			s.works["another"].stop()
+			if !s.round(t.Context()) {
+				t.Error("the service does not go on as the new program")
+			}
+		}, 1},
+		"a signal": {func(s *service, _ string) { s.end() }, 1},
+		"another factory has more to do": {func(s *service, _ string) {
+			another := s.works["another"]
+			another.ready.Store(false)
+			stop := another.stop
+			another.stop = func() {}
+			if s.round(t.Context()) {
+				t.Error("the service does not wait for the other factory")
+			}
+			another.stop = stop
+		}, 0},
+		"the program takes nothing over": {func(s *service, program string) {
+			write(t, program, "#!/bin/sh\ntest \"$*\" = version && echo satelle 2.9.2\n")
+			s.works["another"].stop()
+			if s.round(t.Context()) {
+				t.Error("the service hands its work to a program that does not take it")
+			}
+		}, 0},
+		"it cannot be begun again": {func(s *service, program string) {
+			roots, err := Factories()
+			must(t, err)
+			left := s.handed[roots[0]]
+			must(t, os.Mkdir(left.runtime("serve.json.part"), 0o755))
+			write(t, program, "#!/bin/sh\nexit 1\n")
+			s.round(t.Context())
+			<-s.works[roots[0]].done
+			s.round(t.Context())
+			if len(s.handed) != 0 || len(left.share.lent) != 0 {
+				t.Errorf("%d pipes are left", len(left.share.lent))
+			}
+		}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stage := t.TempDir()
+			w := newSmall(t)
+			write(t, filepath.Join(w.Root, folder, "scripts", "small"), fmt.Sprintf("#!/bin/sh\necho $$ >> %[1]s/pids\nwhile [ ! -e %[1]s/open ]; do sleep 0.05; done\necho it is so\n", stage))
+			git(t, w.Root, "commit", "--quiet", "--all", "-m", "Hold")
+			w.apply()
+			_, err := Give(w.Root)
+			must(t, err)
+			t.Cleanup(func() { setFactories(func([]string) ([]string, error) { return nil, nil }) })
+			m := &member{trial: w, stop: func() {}}
+			s, err := newService("2.9.1", "satelle 2.9.1", func(what string) { m.said.Write([]byte(what + "\n")) })
+			must(t, err)
+			t.Cleanup(s.end)
+			program := filepath.Join(t.TempDir(), "satelle")
+			write(t, program, "the program that runs")
+			s.watch, err = watching(program)
+			must(t, err)
+			s.round(t.Context())
+			raised := engine.Created{Title: "a", Repository: "child"}
+			must(t, w.Book.Create("sto_1", raised, ann))
+			m.until("the step is at work", func() bool { return exists(filepath.Join(stage, "pids")) })
+			another := &work{done: make(chan struct{})}
+			another.stop = sync.OnceFunc(func() { close(another.done) })
+			another.ready.Store(true)
+			s.mu.Lock()
+			s.works["another"] = another
+			s.mu.Unlock()
+			write(t, program+".next", takes)
+			must(t, os.Chmod(program+".next", 0o755))
+			must(t, os.Rename(program+".next", program))
+			m.until("the factory has handed over", s.works[w.Root].over)
+			if s.round(t.Context()) || s.handed[w.Root] == nil || !exists(w.runtime(handedFile)) {
+				t.Fatalf("nothing is handed over, or the service does not wait for the other factory\n%s", m.said.String())
+			}
+			c.then(s, program)
+			pid := 0
+			fmt.Sscan(read(t, stage, "pids"), &pid)
+			counts := func() map[string]int { must(t, w.Book.Follow()); return w.counts("sto_1") }
+			if c.lapsed == 0 {
+				m.until("the factory goes on", func() bool { return !exists(w.runtime(handedFile)) })
+				if dead(pid) {
+					t.Error("the script was ended")
+				}
+				write(t, filepath.Join(stage, "open"), "")
+				m.until("the story ends", func() bool { return counts()[engine.OpFinished] == 1 })
+			} else {
+				m.nothingIsLeft(pid)
+			}
+			if n := counts(); n[engine.OpStarted] != 1 || n[engine.OpLapsed] != c.lapsed || n[engine.OpFinished] != 1-c.lapsed {
+				t.Errorf("the record is %v\n%s", n, m.said.String())
 			}
 		})
 	}

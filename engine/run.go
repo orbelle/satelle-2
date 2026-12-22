@@ -27,6 +27,8 @@ const (
 	reasonLines = 40
 	reasonBytes = 4000
 	moveEnv     = "SATELLE_MOVE_"
+	outFile     = "out"
+	backFile    = "back"
 )
 
 type Waits string
@@ -48,12 +50,30 @@ func (c Commands) Run(ctx context.Context, a Action) Report {
 		return Report{Verdict: Cannot, Reason: err.Error()}
 	}
 	defer os.RemoveAll(scratch)
-	back := filepath.Join(scratch, "back")
-	out, err := os.Create(filepath.Join(scratch, "out"))
+	cmd, out, err := c.Command(ctx, a, scratch)
 	if err != nil {
 		return Report{Verdict: Cannot, Reason: err.Error()}
 	}
 	defer out.Close()
+	err = cmd.Run()
+	if cmd.ProcessState == nil {
+		return Report{Verdict: Cannot, Reason: err.Error()}
+	}
+	return c.Read(a, scratch, cmd.ProcessState.ExitCode(), err)
+}
+
+func (c Commands) hide(text string) string {
+	if c.Hide == nil {
+		return text
+	}
+	return c.Hide(text)
+}
+
+func (c Commands) Command(ctx context.Context, a Action, scratch string) (*exec.Cmd, *os.File, error) {
+	out, err := os.Create(filepath.Join(scratch, outFile))
+	if err != nil {
+		return nil, nil, err
+	}
 	var carries []string
 	for _, item := range a.Carries {
 		carries = append(carries, item.Item)
@@ -64,10 +84,6 @@ func (c Commands) Run(ctx context.Context, a Action) Report {
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	hide := c.Hide
-	if hide == nil {
-		hide = func(text string) string { return text }
-	}
 	base := c.Base
 	if base == nil {
 		base = os.Environ()
@@ -75,20 +91,20 @@ func (c Commands) Run(ctx context.Context, a Action) Report {
 	inherited := slices.DeleteFunc(slices.Clone(base), func(e string) bool { return strings.HasPrefix(e, moveEnv) })
 	cmd.Env = append(append(inherited, c.Env...), "SATELLE_ITEM="+a.Item, "SATELLE_WORKFLOW="+a.Workflow, "SATELLE_VERSION="+a.Version,
 		"SATELLE_STEP="+a.Step, "SATELLE_GATE="+a.Gate, fmt.Sprintf("SATELLE_ATTEMPT=%d", a.Attempt), "SATELLE_REVISION="+a.Revision.ID,
-		"SATELLE_CARRIES="+strings.Join(carries, " "), "SATELLE_SEND_BACK="+back)
+		"SATELLE_CARRIES="+strings.Join(carries, " "), "SATELLE_SEND_BACK="+filepath.Join(scratch, backFile))
 	if r := a.Request; r != nil {
-		cmd.Env = append(cmd.Env, moveEnv+"BY="+hide(r.By), moveEnv+"TO="+r.To, moveEnv+"REASON="+hide(r.Reason))
+		cmd.Env = append(cmd.Env, moveEnv+"BY="+c.hide(r.By), moveEnv+"TO="+r.To, moveEnv+"REASON="+c.hide(r.Reason))
 	}
-	err = cmd.Run()
-	if cmd.ProcessState == nil {
-		return Report{Verdict: Cannot, Reason: err.Error()}
-	}
-	output, _ := os.ReadFile(out.Name())
-	text := hide(string(output))
+	return cmd, out, nil
+}
+
+func (c Commands) Read(a Action, scratch string, code int, err error) Report {
+	output, _ := os.ReadFile(filepath.Join(scratch, outFile))
+	text := c.hide(string(output))
 	lines := strings.Split(strings.TrimSpace(strings.ToValidUTF8(text, "?")), "\n")
 	last := strings.TrimSpace(lines[len(lines)-1])
 	r := Report{Verdict: Failed, Reason: tail(lines)}
-	switch cmd.ProcessState.ExitCode() {
+	switch code {
 	case 0:
 		r.Verdict, r.Reason = Passed, last
 	case cannotExit:
@@ -98,11 +114,11 @@ func (c Commands) Run(ctx context.Context, a Action) Report {
 		last = cmp.Or(last, a.Command+": "+err.Error())
 		r.Reason = cmp.Or(r.Reason, last)
 	}
-	data, err := os.ReadFile(back)
+	data, err := os.ReadFile(filepath.Join(scratch, backFile))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return Report{Verdict: Cannot, Reason: err.Error()}
 	}
-	for text := range strings.Lines(hide(string(data))) {
+	for text := range strings.Lines(c.hide(string(data))) {
 		item, reason, _ := strings.Cut(strings.TrimSpace(text), " ")
 		if item != "" {
 			r.Back = append(r.Back, Back{item, cmp.Or(reason, last)})
@@ -150,6 +166,7 @@ type Loop struct {
 	Ends      func() bool
 	Take      func(Action) (worker string, full []string)
 	Goes      func(Action) bool
+	Leave     func([]Action) bool
 	Tell      func(string)
 	Author    func(Action) (Author, error)
 	looked    map[string]time.Time
@@ -230,6 +247,9 @@ func (l *Loop) Settle(ctx context.Context) error {
 		if len(s.running) == 0 {
 			return ctx.Err()
 		}
+		if s.leaves() {
+			return nil
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -268,6 +288,17 @@ func (l *Loop) live(want func(*Item) bool) (ids []string) {
 func (l *Loop) may() bool { return l.May == nil || l.May() }
 
 func (l *Loop) ends() bool { return l.Ends != nil && l.Ends() }
+
+func (s *session) leaves() bool {
+	if !s.ends() || s.Leave == nil {
+		return false
+	}
+	var runs []Action
+	for _, j := range s.running {
+		runs = append(runs, j.action)
+	}
+	return s.Leave(runs)
+}
 
 func (s *session) observe(ctx context.Context) error {
 	if !s.may() {

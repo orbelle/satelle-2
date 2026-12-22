@@ -387,7 +387,7 @@ func TestAC5TheServiceWaitsForAServeByHandAndSaysSo(t *testing.T) {
 
 func TestAC6AReplacedProgramIsTakenWhenTheWorkUnderWayHasEndedInEveryFactory(t *testing.T) {
 	t.Parallel()
-	w := newOlderWorld(t)
+	w := newWorldWith(t, unable)
 	const as = `$(grep -o '"Version":"satelle [0-9.]*' "$SATELLE_FACTORY/.satelle/runtime/serve.json") >> "$STAGE/order"` + "\n"
 	f := w.small("small", oneAgent, "workflows/asked.toml", "name = \"asked\"\nstart = \"first\"\n[steps.first]\ngates = [\"asked\"]\npass = \"last\"\n[steps.last]\nend = true\n",
 		"workflows/rules.toml", "[gates.asked]\nask = \"send\"\nanswer = \"reply\"\nlimit = \"1h\"\n[[workflows.rule]]\nworkflow = \"asked\"\ncategory = \"letter\"\n[[workflows.rule]]\nworkflow = \"small\"\n")
@@ -437,6 +437,45 @@ func TestAC6AReplacedProgramIsTakenWhenTheWorkUnderWayHasEndedInEveryFactory(t *
 	}
 	if !f.items()[one].Ended || len(f.entries("", "lapsed"))+len(hasty.entries("", "lapsed")) != 0 || strings.Count(w.read("order"), "begin") != 2 || strings.Count(w.read("order"), "hasty") != 1 {
 		t.Errorf("work was lost or done twice:\n%s\n%s", f.ok("log"), hasty.ok("log"))
+	}
+	if b.count() != 1 || b.cmd.Process.Pid != pid || f.status().Service.Serves != "service" {
+		t.Errorf("the service was started %d times", b.count())
+	}
+}
+
+func TestAC5WhatRunsInEveryFactoryOfTheServiceGoesOnUnderTheNewProgram(t *testing.T) {
+	t.Parallel()
+	w := newOlderWorld(t)
+	const waits = "while test ! -e \"$STAGE/open\"; do sleep 0.1; done\n"
+	f := w.small("small", oneAgent, "satelle.toml", "name = \"small\"\n[machine]\nitems = 2\n")
+	other := w.small("other", oneCommand)
+	other.script(other.path("scripts/small"), "echo script >> \"$STAGE/order\"\n"+waits)
+	other.commit(other.factory, "Work long")
+	bin := filepath.Join(w.stage, "bin")
+	f.script(filepath.Join(bin, "claude"), works+"echo \"agent $SATELLE_ITEM\" >> \"$STAGE/order\"\ntest -e \"$STAGE/first\" || { touch \"$STAGE/first\"; "+strings.TrimSpace(waits)+"; }\n"+passes)
+	f.shell(bin + ":/usr/bin:/bin")
+	f.ok("apply")
+	f.ok("service", "install")
+	other.ok("apply")
+	other.ok("service", "add")
+	b := f.boot()
+	pid := b.cmd.Process.Pid
+	one, long := f.story("One", "a text", ""), other.story("Long", "a text", "")
+	f.until("both factories work", func() bool {
+		return strings.Contains(w.read("order"), "agent "+one) && strings.Contains(w.read("order"), "script")
+	})
+	f.ok("update")
+	f.logged("satelle 2.9.2 commit 0123abcd release\n")
+	two := f.story("Two", "a text", "")
+	f.end(two)
+	if f.items()[one].Ended || other.items()[long].Ended {
+		t.Error("what ran has ended")
+	}
+	w.write(filepath.Join(w.stage, "open"), "")
+	f.end(one)
+	other.end(long)
+	if got := w.read("order"); strings.Count(got, "agent "+one) != 1 || strings.Count(got, "script") != 1 || len(f.entries("", "lapsed"))+len(other.entries("", "lapsed")) != 0 {
+		t.Errorf("work was lost or done twice:\n%s\n%s\n%s", got, f.ok("log"), other.ok("log"))
 	}
 	if b.count() != 1 || b.cmd.Process.Pid != pid || f.status().Service.Serves != "service" {
 		t.Errorf("the service was started %d times", b.count())

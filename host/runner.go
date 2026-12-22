@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -27,29 +28,50 @@ type counted struct {
 	do runner
 }
 
-func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
-	count := c.f.count
+func (f *Factory) occupy(a engine.Action) (free func()) {
+	count := f.count
 	if a.Kind == engine.KindCheck {
-		count = c.f.check
+		count = f.check
 	}
 	count(a.Item, 1)
-	defer count(a.Item, -1)
-	found, _ := c.f.turns.LoadOrStore(a.Item, &turn{})
+	found, _ := f.turns.LoadOrStore(a.Item, &turn{})
 	t := found.(*turn)
+	let := t.work.RUnlock
 	if a.Kind == engine.KindAgent {
+		let = t.work.Unlock
 		t.work.Lock()
-		defer t.work.Unlock()
 	} else {
 		t.work.RLock()
-		defer t.work.RUnlock()
 	}
+	return func() {
+		let()
+		count(a.Item, -1)
+	}
+}
+
+func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
+	h := handOf(ctx)
+	if h == nil {
+		h = c.f.enter(a, cloud.Lease{})
+		defer c.f.letGo(h)
+		ctx = context.WithValue(ctx, inHand{}, h)
+	}
+	free := h.free
+	h.free = nil
+	if free == nil {
+		free = c.f.occupy(a)
+	}
+	defer free()
 	var err error
-	if a.Revision.ID == "" {
+	if a.Revision.ID == "" && h.at() == nil {
 		a.Revision, err = c.f.Revision(ctx, a.Item)
 	}
 	var r engine.Report
 	if err == nil {
 		r, err = c.do(ctx, a)
+	}
+	if !h.goes(after) {
+		return engine.Report{Verdict: engine.Cannot, Reason: errHanded.Error()}
 	}
 	if err != nil {
 		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Barred: r.Barred}
@@ -160,34 +182,43 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 	return s, nil
 }
 
-func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, error) {
+func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done func(), barred bool, err error) {
 	s, err := f.setting(ctx, a)
 	if err != nil {
-		return engine.Report{}, err
+		return nil, nil, false, err
 	}
 	if _, err := os.Stat(scriptIn(s.substrate, a.Command)); err != nil {
-		return engine.Report{}, err
+		return nil, nil, false, err
 	}
 	if err := f.mayUse(s.config, a); err != nil {
-		return engine.Report{Barred: true}, err
+		return nil, nil, true, err
 	}
 	found, _ := f.turns.LoadOrStore(a.Item, &turn{})
-	done, err := found.(*turn).command(func() error {
+	done, err = found.(*turn).command(func() error {
 		if s.hasCommits() && s.ref(ctx, s.start(s.item.Visit)) != "" {
 			return nil
 		}
 		return s.restore(ctx)
 	})
 	if err != nil {
-		return engine.Report{}, err
+		return nil, nil, false, err
 	}
-	defer done()
+	free := done
+	defer func() {
+		if err != nil {
+			free()
+		}
+	}()
 	for _, name := range a.Secrets {
 		value, err := f.read(ctx, name, s.config.Secrets[name])
 		if err != nil {
-			return engine.Report{Barred: true}, err
+			return nil, nil, true, err
 		}
 		s.env = append(s.env, name+"="+value)
+	}
+	h := handOf(ctx)
+	if !h.goes(beingStarted) {
+		return nil, nil, false, errHanded
 	}
 	kind := ofScript
 	if a.Gate != "" {
@@ -195,13 +226,54 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	}
 	file, through, err := f.registered(kind)
 	if err != nil {
+		return nil, nil, false, err
+	}
+	scratch, err := os.MkdirTemp("", "satelle-")
+	if err != nil {
+		return nil, nil, false, err
+	}
+	commands := engine.Commands{Base: s.config.environ(), Env: s.env, Through: through, Work: f.workDir, Hide: veil,
+		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}
+	named := a
+	named.Command = filepath.Base(a.Command)
+	c := &child{file: file, scratch: scratch}
+	cmd, out, err := commands.Command(context.Background(), named, scratch)
+	if err == nil {
+		defer out.Close()
+		if err = ctx.Err(); err == nil {
+			err = c.start(cmd)
+		}
+	}
+	if err != nil {
+		ended(file)
+		os.RemoveAll(scratch)
+		return nil, nil, false, err
+	}
+	h.works(c)
+	return c, done, false, nil
+}
+
+func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, error) {
+	c := handOf(ctx).at()
+	var done func()
+	if c != nil {
+		h := handOf(ctx)
+		done, h.done = h.done, nil
+	} else {
+		var barred bool
+		var err error
+		if c, done, barred, err = f.script(ctx, a); err != nil {
+			return engine.Report{Barred: barred}, err
+		}
+	}
+	defer done()
+	if err := c.wait(ctx); err != nil {
 		return engine.Report{}, err
 	}
-	defer ended(file)
-	c := engine.Commands{Base: s.config.environ(), Env: s.env, Through: through, Work: f.workDir, Hide: veil,
-		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}
+	defer os.RemoveAll(c.scratch)
+	code, err := c.outcome()
 	a.Command = filepath.Base(a.Command)
-	return c.Run(ctx, a), nil
+	return engine.Commands{Hide: veil}.Read(a, c.scratch, code, err), nil
 }
 
 func (f *Factory) agent(ctx context.Context, name string) (Agent, error) {
@@ -338,31 +410,61 @@ func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *s
 }
 
 func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, error) {
-	s, agent, made, err := f.session(ctx, a)
-	defer os.RemoveAll(filepath.Join(f.sessionDir(made.id), "checkout"))
-	if err != nil {
-		return engine.Report{}, err
+	var agent Agent
+	var made session
+	var env []string
+	c := handOf(ctx).at()
+	if c != nil {
+		agent, made.id = c.agent, c.session
+	} else {
+		s, of, asked, err := f.session(ctx, a)
+		if err != nil {
+			os.RemoveAll(filepath.Join(f.sessionDir(asked.id), "checkout"))
+			return engine.Report{}, err
+		}
+		agent, made, env = of, asked, s.env
 	}
-	r := f.ask(ctx, agent, made, s.env)
+	r := f.ask(ctx, agent, made, env)
+	if !handOf(ctx).goes(after) {
+		return engine.Report{}, errHanded
+	}
+	os.RemoveAll(filepath.Join(f.sessionDir(made.id), "checkout"))
 	f.worked(a.Agent, agent, r)
 	return r, nil
 }
 
 func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, error) {
-	s, agent, made, err := f.session(ctx, a)
-	if err != nil {
-		return engine.Report{}, err
+	var agent Agent
+	var made session
+	var env []string
+	var s setting
+	var err error
+	if c := handOf(ctx).at(); c != nil {
+		agent, made.id = c.agent, c.session
+		if s.item, err = f.item(a.Item); err == nil {
+			s.place, err = f.place(ctx, a.Item)
+		}
+		if err != nil {
+			return engine.Report{}, err
+		}
+	} else {
+		if s, agent, made, err = f.session(ctx, a); err != nil {
+			return engine.Report{}, err
+		}
+		if err := s.unlock(ctx); err != nil {
+			return engine.Report{}, err
+		}
+		if err := s.begin(ctx, s.start(a.Visit), a.Revision.ID); err != nil {
+			return engine.Report{}, err
+		}
+		env = s.env
 	}
-	if err := s.unlock(ctx); err != nil {
-		return engine.Report{}, err
+	r := f.ask(ctx, agent, made, env)
+	if !handOf(ctx).goes(after) {
+		return engine.Report{}, errHanded
 	}
-	start := s.start(a.Visit)
-	if err := s.begin(ctx, start, a.Revision.ID); err != nil {
-		return engine.Report{}, err
-	}
-	r := f.ask(ctx, agent, made, s.env)
 	f.worked(a.Agent, agent, r)
-	outside, err := s.keep(context.WithoutCancel(ctx), start, a.Writes, strings.TrimSpace(s.item.Title+"\n\n"+a.Item+" at "+a.Step)+"\n")
+	outside, err := s.keep(context.WithoutCancel(ctx), s.start(a.Visit), a.Writes, strings.TrimSpace(s.item.Title+"\n\n"+a.Item+" at "+a.Step)+"\n")
 	if err != nil {
 		return r, fmt.Errorf("the work of session %s could not be kept: %w", r.Session, err)
 	}
