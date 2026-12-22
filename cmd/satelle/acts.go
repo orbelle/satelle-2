@@ -89,6 +89,13 @@ func (c call) check(dir string) error {
 	if err != nil {
 		return err
 	}
+	notes, err = host.Strands(c.ctx, dir)
+	for _, note := range notes {
+		c.say("note: %s", note)
+	}
+	if err != nil {
+		return err
+	}
 	c.say("%s can be applied", dir)
 	return nil
 }
