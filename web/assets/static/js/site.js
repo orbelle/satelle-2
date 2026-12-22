@@ -68,14 +68,9 @@
 
   function unfold(event) {
     var row = event.target.closest('tr.row');
-    var own = event.target.closest('a, button');
-    if (!row || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+    if (!row || event.target.closest('a, button') || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || String(getSelection())) {
       return;
     }
-    if (own && own.tagName === 'BUTTON' || !own && String(getSelection())) {
-      return;
-    }
-    event.preventDefault();
     row.querySelector('.turn').click();
   }
 

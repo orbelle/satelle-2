@@ -265,6 +265,13 @@ type line struct {
 	due     engine.Action
 }
 
+func (l line) Says() string {
+	if l.Due {
+		return "waits for a machine: " + l.What
+	}
+	return l.What
+}
+
 type load struct {
 	Group string
 	Items int
