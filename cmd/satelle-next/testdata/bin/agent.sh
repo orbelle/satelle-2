@@ -45,6 +45,8 @@ if test -n "$writes"; then
 	ask) refuse; say cannot "the step needs it" ;;
 	carry-on) refuse ;;
 	hang) sleep 300 ;;
+	fail) refuse; say failed "a test fails" ;;
+	outside-ask) mkdir -p locked; echo x > locked/file; refuse; say cannot "the step needs it" ;;
 	outside) mkdir -p locked; echo x > locked/file ;;
 	silent) silent ;;
 	meddle)

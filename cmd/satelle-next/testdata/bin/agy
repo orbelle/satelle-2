@@ -2,19 +2,20 @@
 program=agy
 id=agy-$$-$(date +%s)
 arguments=$(printf '%s\n' "$@")
-while test $# != 0; do
-	if test "$1" = --print; then prompt=$2; fi
-	shift
-done
+read -r line
+line=${line#*'"content":"'}
+line=${line%'"}}'}
+prompt=$(printf '%b' "$(printf '%s' "$line" | sed 's/\\"/"/g')")
 say() {
-	printf '{"conversation_id":"%s","status":"SUCCESS",\n"structured_output":{"verdict":"%s","reason":"%s"}}\n' "$id" "$1" "$2"
+	printf '{"event":"assistant","text":"working"}\n'
+	printf '{"event":"result","result":{"conversation_id":"%s","status":"SUCCESS","structured_output":{"verdict":"%s","reason":"%s"}}}\n' "$id" "$1" "$2"
 	exit 0
 }
 refuse() {
-	echo "tool command(curl example.com) was denied: no one can be asked" >&2
+	printf 'tool command(curl example.com) was denied: no one can be asked' >&2
 }
 silent() {
-	printf '{"conversation_id":"%s","status":"SUCCESS","response":"all good, I think"}\n' "$id"
+	printf '{"event":"result","result":{"conversation_id":"%s","status":"SUCCESS","response":"all good, I think"}}\n' "$id"
 	exit 0
 }
 . "${0%/*}/agent.sh"

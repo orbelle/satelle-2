@@ -242,8 +242,13 @@ func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, 
 	}
 	if len(outside) != 0 {
 		slices.Sort(outside)
-		r.Verdict = engine.Failed
-		r.Reason = fmt.Sprintf("the agent wrote outside what the step lets it write, and that was undone: %s", strings.Join(outside, ", "))
+		wrote := "the agent wrote outside what the step lets it write, and that was undone: " + strings.Join(outside, ", ")
+		if r.Verdict == engine.Passed {
+			r.Verdict = engine.Failed
+			r.Reason = wrote
+		} else {
+			r.Reason += "; " + wrote
+		}
 	}
 	return r, nil
 }

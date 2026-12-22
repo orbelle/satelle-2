@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 	works := session{id: "ID", model: "MODEL", dir: "/work", prompt: "PROMPT", file: "/prompt.md", writes: []string{"src/**", "docs"}, commands: []string{"/s/build"}}
 	reads := session{id: "ID", dir: "/checkout", facts: "/facts", prompt: "PROMPT", file: "/prompt.md"}
+	writes := session{id: "ID", dir: "/work", prompt: "PROMPT", writes: []string{"src/**"}}
 	for _, c := range []struct {
 		program string
 		session session
@@ -38,11 +40,13 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 		{"grok", reads, []string{"--cwd", "/checkout", "--session-id", "ID", "--output-format", "streaming-messages-json",
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
 			"--tools", "read_file,grep,list_dir", "--allow", "Read(/facts/**)", "--prompt-file", "/prompt.md"}},
-		{"agy", works, []string{"--output-format", "json", "--json-schema", verdictSchema, "--model", "MODEL", "--mode", "auto",
+		{"agy", works, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--model", "MODEL", "--mode", "auto",
 			"--settings", `{"permissions":{"allow":["write_file(src/**)","write_file(docs)","write_file(docs/**)","command(/s/build)","command(/s/build *)"]}}`,
-			"--disable-slash-commands", "--no-server", "--print", "PROMPT"}},
-		{"agy", reads, []string{"--output-format", "json", "--json-schema", verdictSchema, "--mode", "plan", "--settings", `{"permissions":{"allow":[]}}`,
-			"--disable-slash-commands", "--no-server", "--add-dir", "/facts", "--print", "PROMPT"}},
+			"--disable-slash-commands", "--no-server"}},
+		{"agy", writes, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
+			"--settings", `{"permissions":{"allow":["write_file(src/**)"],"deny":["command(*)"]}}`, "--disable-slash-commands", "--no-server"}},
+		{"agy", reads, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
+			"--settings", `{"permissions":{"allow":[],"deny":["command(*)","write_file(*)"]}}`, "--disable-slash-commands", "--no-server", "--add-dir", "/facts"}},
 	} {
 		if got := adapters[c.program].args(c.session); !slices.Equal(got, c.want) {
 			t.Errorf("%s is started with\n%q\nand not\n%q", c.program, got, c.want)
@@ -58,6 +62,7 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 		{"claude", "ask", "claude refused what the agent asked to do: Bash curl example.com (the step needs it)"},
 		{"grok", "ask", "grok refused what the agent asked to do: run_terminal_cmd curl example.com (the step needs it)"},
 		{"agy", "ask", "agy refused what the agent asked to do: tool command(curl example.com) was denied: no one can be asked (the step needs it)"},
+		{"claude", "fail", "a test fails; claude refused what the agent asked to do: Bash curl example.com"},
 		{"claude", "hang", "claude was stopped: the limit of 3s for one session ran out"},
 		{"grok", "hang", "grok was stopped: the limit of 3s for one session ran out"},
 		{"agy", "hang", "agy was stopped: the limit of 3s for one session ran out"},
@@ -82,7 +87,11 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 				}
 				return
 			}
-			if r.Verdict != engine.Cannot || r.Reason != c.want {
+			verdict := engine.Cannot
+			if c.how == "fail" {
+				verdict = engine.Failed
+			}
+			if r.Verdict != verdict || r.Reason != c.want {
 				t.Fatalf("%+v", r)
 			}
 			if time.Since(began) > 20*time.Second {
@@ -124,10 +133,26 @@ func TestTheReadersTakeWhatTheProgramsReallyPrint(t *testing.T) {
 	if a := read("grok", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","is_error":true,"content":[{"type":"content","content":{"type":"text","text":"Edit rejected: No one can approve this action in a non-interactive session, so it was not run. Do not retry it."}}]}]}}`); a.refused == "" {
 		t.Error("the refusal that Grok really prints was not read")
 	}
-	if a := read("agy", `{"conversation_id":"C","status":"ERROR","error":"no quota"}`); a.fault != "no quota" || a.session != "C" {
+	for _, reply := range []string{
+		`I was shown {\"verdict\":\"passed\",\"reason\":\"old\"} and I am not sure.`,
+		`{\"verdict\":\"passed\",\"reason\":\"old\"} {`,
+		`{\"answer\":{\"verdict\":\"passed\",\"reason\":\"old\"}}`,
+	} {
+		if a := read("grok", `{"type":"result","is_error":false,"result":"`+reply+`"}`); a.verdict != "" {
+			t.Errorf("a verdict that is only quoted was taken from %s", reply)
+		}
+	}
+	fenced, _ := json.Marshal(map[string]string{"type": "result", "result": "Done.\n```json\n{\"verdict\":\"failed\",\"reason\":\"x\"}\n```\n"})
+	if a := read("grok", string(fenced)); a.verdict != engine.Failed {
+		t.Errorf("a verdict in a code fence was not read: %+v", a)
+	}
+	if a := read("grok", `{"type":"error","message":{"code":429,"text":"no quota"}}`); a.fault != `{"code":429,"text":"no quota"}` {
+		t.Errorf("an error that is an object was lost: %+v", a)
+	}
+	if a := read("agy", `{"event":"result","result":{"conversation_id":"C","status":"ERROR","error":"no quota"}}`); a.fault != "no quota" || a.session != "C" {
 		t.Errorf("%+v", a)
 	}
-	if a := read("agy", `{"conversation_id":"C","error":null,"structured_output":{"verdict":"failed","reason":"x"}}`); a.verdict != engine.Failed {
+	if a := read("agy", `{"event":"start"}`, `{"event":"result","result":{"conversation_id":"C","error":null,"structured_output":{"verdict":"failed","reason":"x"}}}`); a.verdict != engine.Failed {
 		t.Errorf("%+v", a)
 	}
 }
@@ -176,5 +201,33 @@ func TestOnlyAGroupThatSatelleStartedIsEnded(t *testing.T) {
 	}
 	if !start(func(s string) string { return strings.Replace(s, s[len(s)-4:], "2001", 1) }) {
 		t.Error("a stranger with the same number was killed")
+	}
+}
+
+func TestAgyIsGivenItsPromptOnOneLineOfItsInput(t *testing.T) {
+	prompt := "say \"hello\" <b>\nand go"
+	line := agy.stdin(session{prompt: prompt})
+	var m struct {
+		Event   string
+		Message struct{ Content string }
+	}
+	must(t, json.Unmarshal([]byte(line), &m))
+	if m.Event != "user" || m.Message.Content != prompt || strings.Count(line, "\n") != 1 {
+		t.Fatalf("%q", line)
+	}
+	if slices.Contains(agy.args(session{prompt: prompt}), prompt) {
+		t.Fatal("the prompt is an argument, which every process can see")
+	}
+}
+
+func TestTheLastWordsOfAProgramAreReadWithoutANewline(t *testing.T) {
+	w := newTrial(t)
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "claude"), "#!/bin/sh\necho first >&2\nprintf 'please sign in' >&2\nexit 1\n")
+	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	r := w.ask(t.Context(), Agent{Program: "claude", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: bin}, nil)
+	if r.Reason != "claude ended with exit status 1: please sign in" {
+		t.Fatal(r.Reason)
 	}
 }

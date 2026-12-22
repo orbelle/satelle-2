@@ -42,7 +42,10 @@ func readMessages(line []byte, a *answer) (m message, blocks []block) {
 	}
 	a.session = cmp.Or(m.SessionID, a.session)
 	if m.Type == "error" {
-		json.Unmarshal(m.Message, &a.fault)
+		if json.Unmarshal(m.Message, &a.fault) != nil {
+			a.fault = string(m.Message)
+		}
+		a.fault = cmp.Or(a.fault, "it reports an error and does not say which")
 	}
 	if m.Type == "result" {
 		if m.IsError {

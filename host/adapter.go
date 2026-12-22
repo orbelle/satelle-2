@@ -11,8 +11,7 @@ import (
 
 type adapter struct {
 	args    func(session) []string
-	stdin   bool
-	whole   bool
+	stdin   func(session) string
 	inWords bool
 	out     func([]byte, *answer)
 	err     func(string, *answer)
@@ -64,8 +63,14 @@ func (a *answer) judgedInWords(text string) {
 			continue
 		}
 		var object json.RawMessage
-		if json.NewDecoder(strings.NewReader(text[at:])).Decode(&object) == nil {
+		read := json.NewDecoder(strings.NewReader(text[at:]))
+		if read.Decode(&object) != nil {
+			continue
+		}
+		after := strings.TrimSpace(text[at:][read.InputOffset():])
+		if after == "" || after == "```" {
 			a.judged(object)
+			return
 		}
 	}
 }

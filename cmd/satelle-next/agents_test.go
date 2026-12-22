@@ -15,10 +15,11 @@ func TestAnAgentThatMisbehavesEndsWhereTheWorkflowSaysWhileAnotherStoryFinishes(
 		"workflows/delivery.toml", `writes = ["**"]`, `writes = ["parts", "tests/*.sh"]`)
 	well := w.story("Part well", part("well", "2", "2"))
 	reasons := map[string]string{
-		"ask":     "claude refused what the agent asked to do: Bash curl example.com",
-		"hang":    "claude was stopped: the limit of 8s for one session ran out",
-		"outside": "the agent wrote outside what the step lets it write, and that was undone: locked/file",
-		"silent":  "claude ended with no verdict that can be read",
+		"ask":         "claude refused what the agent asked to do: Bash curl example.com",
+		"hang":        "claude was stopped: the limit of 8s for one session ran out",
+		"outside":     "the agent wrote outside what the step lets it write, and that was undone: locked/file",
+		"silent":      "claude ended with no verdict that can be read",
+		"outside-ask": "claude refused what the agent asked to do: Bash curl example.com (the step needs it); the agent wrote outside what the step lets it write, and that was undone: locked/file",
 	}
 	ids := map[string]string{}
 	for how := range reasons {

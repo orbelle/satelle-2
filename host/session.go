@@ -39,7 +39,7 @@ func (l *lines) Write(p []byte) (int, error) {
 	defer l.mu.Unlock()
 	l.keep.Write(p)
 	l.rest = append(l.rest, p...)
-	for l.each != nil {
+	for {
 		line, rest, ok := bytes.Cut(l.rest, []byte("\n"))
 		if !ok {
 			break
@@ -48,6 +48,15 @@ func (l *lines) Write(p []byte) (int, error) {
 		l.rest = bytes.Clone(rest)
 	}
 	return len(p), nil
+}
+
+func (l *lines) end() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.rest) != 0 {
+		l.each(l.rest)
+		l.rest = nil
+	}
 }
 
 func (f *Factory) sessionDir(id string) string { return f.runtime("sessions", id) }
@@ -65,8 +74,14 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 		r.Verdict = a.verdict
 		r.Reason = a.reason
 	}
-	if r.Verdict == engine.Cannot && a.refused != "" {
-		r.Reason = fmt.Sprintf("%s refused what the agent asked to do: %s (%s)", agent.Program, a.refused, r.Reason)
+	if a.refused == "" || r.Verdict == engine.Passed {
+		return r
+	}
+	refusal := fmt.Sprintf("%s refused what the agent asked to do: %s", agent.Program, a.refused)
+	if r.Verdict == engine.Cannot {
+		r.Reason = fmt.Sprintf("%s (%s)", refusal, r.Reason)
+	} else {
+		r.Reason += "; " + refusal
 	}
 	return r
 }
@@ -110,28 +125,25 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second
-	if use.stdin {
-		cmd.Stdin = strings.NewReader(s.prompt)
+	if use.stdin != nil {
+		cmd.Stdin = strings.NewReader(use.stdin(s))
 	}
 	var mu sync.Mutex
 	last := ""
-	out := &lines{mu: &mu, keep: log}
-	if !use.whole {
-		out.each = func(line []byte) {
-			use.out(line, &a)
-		}
-	}
-	cmd.Stdout = out
-	cmd.Stderr = &lines{mu: &mu, keep: log, each: func(line []byte) {
+	out := &lines{mu: &mu, keep: log, each: func(line []byte) { use.out(line, &a) }}
+	faults := &lines{mu: &mu, keep: log, each: func(line []byte) {
 		last = cmp.Or(strings.TrimSpace(string(line)), last)
 		if use.err != nil {
 			use.err(string(line), &a)
 		}
 	}}
+	cmd.Stdout = out
+	cmd.Stderr = faults
 	err = cmd.Run()
+	out.end()
+	faults.end()
 	mu.Lock()
 	defer mu.Unlock()
-	use.out(out.rest, &a)
 	switch {
 	case errors.Is(limited.Err(), context.DeadlineExceeded):
 		return a, fmt.Errorf("%s was stopped: the limit of %s for one session ran out", agent.Program, agent.Limit)
