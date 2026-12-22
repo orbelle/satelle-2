@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -84,9 +85,21 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				continue
 			}
 		}
-		s.due(a, parked[a.Item], stays[a.Item], f.room(ctx, a))
+		s.due(a, parked[a.Item], stays[a.Item], f.waits(ctx, a))
 	}
 	return s, nil
+}
+
+func (f *Factory) waits(ctx context.Context, a engine.Action) string {
+	if a.Kind == engine.KindAgent || a.Kind == engine.KindCold {
+		who, err := f.author(ctx, a)
+		var waits engine.Waits
+		if errors.As(err, &waits) {
+			return waits.Error()
+		}
+		a.Agent = who.Agent
+	}
+	return f.room(ctx, a)
 }
 
 func (s *Status) open(it *engine.Item, open engine.Attempt) {

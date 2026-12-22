@@ -6,9 +6,16 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
 )
 
-var agyRefusal = regexp.MustCompile(`(?i)\bdenied\b`)
+var (
+	agyRefusal = regexp.MustCompile(`(?i)\bdenied\b`)
+	agyLimit   = regexp.MustCompile(`(?i)\bquota (reached|exhausted)\b`)
+	agyResets  = regexp.MustCompile(`(?i)\bresets in ((?:\d+[dhms] ?)+)`)
+)
 
 var agy = adapter{
 	markers: []string{"GEMINI_CLI", "GEMINI_SESSION_ID"},
@@ -58,5 +65,12 @@ var agy = adapter{
 		if agyRefusal.MatchString(line) {
 			a.refuse(strings.TrimSpace(line))
 		}
+	},
+	limit: func(said string, now time.Time) (until time.Time, reached bool) {
+		var wait engine.Duration
+		if m := agyResets.FindStringSubmatch(said); m != nil && wait.UnmarshalText([]byte(strings.ReplaceAll(m[1], " ", ""))) == nil {
+			until = now.Add(time.Duration(wait))
+		}
+		return until, agyLimit.MatchString(said)
 	},
 }
