@@ -51,6 +51,9 @@ const usage = `satelle COMMAND
                                     program, factory, repositories, sign-in, join and service, and a check of each
                                     agent; --trust lets an agent program there trust the folder of the factory
   worker --here                     the half of it on that machine, which satelle worker MACHINE runs over ssh
+  worker --start                    start as a worker of a factory with nobody present: bring the factory, its
+                                    repositories and its tools, join, and serve; the image runs this, and
+                                    RUN.md names the variables that it reads
   join [URL] [--no-service]         register this factory at the server, which then keeps its ledger, and set up the
                                     service that works for it; --no-service only registers it
   hand-back                         be prime only when no other host can be, until join is run again
@@ -181,6 +184,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	do, ok := commands[name]
 	if !ok || len(args) < do.least || do.most >= 0 && len(args) > do.most {
 		return errUsage
+	}
+	if s, is := host.StillStarting(); is && name == "status" {
+		return c.starting(s)
 	}
 	root, err := host.Find(here)
 	if err != nil {

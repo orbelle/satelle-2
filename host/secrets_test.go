@@ -218,3 +218,35 @@ func TestOnlyAFactoryThatNamesSecretsTakesThemOutOfTheEnvironment(t *testing.T) 
 		}
 	}
 }
+
+func TestAC5AnAgentOfAStartedMachineGetsOnlyItsOwnSignIn(t *testing.T) {
+	bin, seen := t.TempDir(), filepath.Join(t.TempDir(), "seen")
+	write(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > /dev/null\nenv > "+seen+"\necho '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
+	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
+	atHome(t)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	for _, name := range []string{"ONE_TOKEN", "OTHER_LOGIN", "TRIAL_GIT_TOKEN", "TRIAL_COLOUR"} {
+		t.Setenv(name, "a-value")
+	}
+	for _, started := range []bool{false, true} {
+		w := newSmall(t)
+		other := strings.NewReplacer("coder", "other", "\"one\"", "\"two\"").Replace(coder)
+		w.put(agentWork(agentsFile, coder+"sign_in = [\"ONE_TOKEN\"]\n"+other+"sign_in = [\"OTHER_LOGIN\"]\n"))
+		if started {
+			w.starts(begun{})
+		}
+		agent, err := w.agent(t.Context(), "coder")
+		must(t, err)
+		c, err := w.Config(t.Context())
+		must(t, err)
+		if r, err := w.question(t.Context(), "coder", agent, c); err != nil || r.Verdict != engine.Passed {
+			t.Fatalf("%+v %v", r, err)
+		}
+		env := read(t, filepath.Dir(seen), "seen")
+		for name, want := range map[string]bool{"ONE_TOKEN": true, "TRIAL_COLOUR": true, "OTHER_LOGIN": !started, "TRIAL_GIT_TOKEN": !started} {
+			if got := strings.Contains(env, name+"=a-value\n"); got != want {
+				t.Errorf("AC5: started %v, the agent has %s: %v", started, name, got)
+			}
+		}
+	}
+}

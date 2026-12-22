@@ -18,11 +18,14 @@ var (
 	agyResets  = regexp.MustCompile(`(?i)\bresets in ((?:\d+[dhms] ?)+)`)
 )
 
+var agyTrust = &trust{file: ".gemini/antigravity-cli/settings.json", key: "trustedWorkspaces"}
+
 var agy = adapter{
 	markers: []string{"GEMINI_CLI", "GEMINI_SESSION_ID"},
 	install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
 	signIn:  "agy login",
-	trust:   &trust{file: ".gemini/antigravity-cli/settings.json", key: "trustedWorkspaces"},
+	trust:   agyTrust,
+	records: agyTrust.record,
 	stdin: func(s session) string {
 		var line bytes.Buffer
 		write := json.NewEncoder(&line)

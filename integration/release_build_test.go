@@ -63,11 +63,11 @@ func TestAC2AC9AReleaseIsBuiltInOneDirectoryAndInstalledIntoANewHome(t *testing.
 	if err := json.Unmarshal(readBytes(t, filepath.Join(built.dir, "release.json")), &record); err != nil {
 		t.Fatal(err)
 	}
-	if record.Commit != commit || record.Version != "v"+version || len(record.Images) != 3 {
+	if record.Commit != commit || record.Version != "v"+version || len(record.Images) != 4 {
 		t.Fatalf("AC2: the record is %+v, not of v%s at %s", record, version, commit)
 	}
 	docker := mustRead(t, calls)
-	for i, kind := range []string{"server", "hub", "site"} {
+	for i, kind := range []string{"server", "hub", "site", "worker"} {
 		image := record.Images[i]
 		sum := fmt.Sprintf("%x", sha256.Sum256(readBytes(t, filepath.Join(built.dir, image.Archive))))
 		if image.Kind != kind || image.SHA256 != sum {
