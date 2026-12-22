@@ -1,7 +1,8 @@
 # Hosting satelle-server, satelle-hub and satelle-site
 
-This repository defines three container images: `satelle-server.Dockerfile`,
-`satelle-hub.Dockerfile` and `satelle-site.Dockerfile`. satelle-2 builds and
+This repository defines the container images of three services: `satelle-server.Dockerfile`,
+`satelle-hub.Dockerfile` and `satelle-site.Dockerfile`. A fourth, `satelle-worker.Dockerfile`,
+is [a worker of a factory](RUN.md#a-worker-in-a-container) and is not deployed as a service. satelle-2 builds and
 publishes the images on the factory's machine, and its one GitHub workflow swaps
 them in by digest ([Publish a release](RUN.md#publish-a-release)). A rollout is a
 swap of the image and nothing else. satelle-2-infra owns apps, settings, secrets
@@ -68,11 +69,15 @@ says its name, version, commit and machine.
 | `satelle-2-server:<commit>` | `satelle-server.Dockerfile` | `scripts/build-satelle-server.sh` | `SATELLE_SERVER_BASE_URL` |
 | `satelle-2-hub:<commit>` | `satelle-hub.Dockerfile` | `scripts/build-satelle-hub.sh` | `SATELLE_HUB_BASE_URL` |
 | `satelle-2-site:<commit>` | `satelle-site.Dockerfile` | `scripts/build-satelle-site.sh` | none |
+| `satelle-2-worker:<commit>` | `satelle-worker.Dockerfile` | `cmd/dist`, as the release publishes it | none |
 
-- Each is a static binary in a `scratch` image, run as `10001:10001`. The server
+- Each of the three services is a static binary in a `scratch` image, run as `10001:10001`. The server
   and the hub also hold the CA roots of the builder, and the server an empty
   `/tmp`. None declares a volume.
-- `scripts/release/build.sh` builds the three and saves each as the archive that
+- The worker's image is Debian with git, the CA roots, `ps`, `tini`, `xz` and the
+  released `satelle`, run as `10001:10001`. It holds no agent program, tool, factory
+  or secret.
+- `scripts/release/build.sh` builds the four and saves each as the archive that
   `release.json` names. The apps on Fly are `satelle-2-server`, `satelle-2-hub`
   and `satelle-2-site`.
 - `satelle-hub.version` in `.version` holds `MAJOR.MINOR` for all of them. Each is

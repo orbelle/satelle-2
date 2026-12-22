@@ -78,6 +78,37 @@ satelle service remove      # takes the service away, and leaves the factories
   and the command that mends it. Its log is in `journalctl --user -u satelle`,
   or in `~/Library/Logs/satelle.log`.
 
+## A worker in a container
+
+The image `satelle-worker.Dockerfile` starts as a worker of a factory with
+nobody present, and needs no volume:
+
+```sh
+docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.example \
+  --env SATELLE_FACTORY_URL=https://git.example.com/team/factory.git \
+  --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN satelle-2-worker:COMMIT
+```
+
+| Variable | What it is |
+|---|---|
+| `SATELLE_SERVER` | The address of the server. |
+| `SATELLE_FACTORY_URL` | The git address of the factory. It holds no sign-in. |
+| `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new`. |
+| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. When it ends, start the container again with a new one. |
+| those of `agents.NAME.sign_in` | What each agent program signs in with. |
+
+- It signs in, clones the factory, joins and hands the role of prime back. Until
+  that works it tries again every 30 seconds.
+- Then it clones each repository that has `repositories.NAME.url`, installs the
+  [tools](SUBSTRATE.md#toolstoml) and runs `satelle serve`. It takes work once it
+  has checked its agents, tools, repositories and the hub, and only the work
+  that they allow.
+- `docker logs` and `docker exec CONTAINER satelle status` name what failed and
+  why. The page of the factory does too, as long as the hub can be reached.
+- `docker stop` hands back what runs and leaves the factory. What a killed
+  container did goes on elsewhere from the record. An item with no repository
+  is not worked on here, because its files would be lost.
+
 ## Install a release
 
 A host joins a factory without a source checkout or a Go toolchain. On Linux
@@ -191,7 +222,7 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
 
 1. `scripts/release/build.sh COMMIT` builds the program for Linux and macOS
    with `install.sh` and `SHA256SUMS`, an image archive for each of
-   satelle-server, satelle-hub and satelle-site, and `release.json`: the
+   satelle-server, satelle-hub, satelle-site and the worker, and `release.json`: the
    commit, the version and each image's kind, archive and sha256. It needs go,
    docker, git and jq.
 2. `scripts/release/publish.sh COMMIT` makes the GitHub release `vX.Y.Z` at the

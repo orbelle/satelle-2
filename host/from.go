@@ -87,21 +87,25 @@ func located(root, from string) (string, error) {
 	if exists(path) {
 		return filepath.Clean(path), nil
 	}
-	if !strings.Contains(from, "://") {
-		return from, nil
+	return from, plain("the source", from)
+}
+
+func plain(what, address string) error {
+	if !strings.Contains(address, "://") {
+		return nil
 	}
-	u, err := url.Parse(from)
+	u, err := url.Parse(address)
 	if err != nil || u.Opaque != "" {
-		return "", errors.New("the address of the source cannot be read")
+		return fmt.Errorf("the address of %s cannot be read", what)
 	}
 	_, password := u.User.Password()
 	if password || u.User != nil && (u.Scheme == "http" || u.Scheme == "https") {
-		return "", errors.New("the address of the source holds a sign-in, and it would be written down: leave it out, and git asks its credential helper")
+		return fmt.Errorf("the address of %s holds a sign-in, and it would be written down: leave it out, and git asks its credential helper", what)
 	}
-	if strings.ContainsAny(from, "?#") {
-		return "", errors.New("the address of the source holds a query or a fragment, which can hide a sign-in, and it would be written down: leave it out")
+	if strings.ContainsAny(address, "?#") {
+		return fmt.Errorf("the address of %s holds a query or a fragment, which can hide a sign-in, and it would be written down: leave it out", what)
 	}
-	return from, nil
+	return nil
 }
 
 func machineOf(config string) (string, error) {

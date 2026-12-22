@@ -77,6 +77,9 @@ func (f *Factory) heard(name string, a Agent, r engine.Report) error {
 
 func (f *Factory) worked(name string, a Agent, r engine.Report) {
 	if r.Verdict == engine.Cannot && r.Limit == nil {
+		if f.distrusted(a.Program) {
+			f.heard(name, a, r)
+		}
 		return
 	}
 	r.Verdict = engine.Passed
@@ -206,6 +209,9 @@ func (w *watch) look(ctx context.Context) error {
 
 func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) (engine.Report, error) {
 	s := session{id: newUUID(), dir: f.Root, config: c, prompt: question}
+	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
+		s.trusted = append(s.trusted, c.Repositories[name].Path)
+	}
 	defer os.RemoveAll(f.sessionDir(s.id))
 	r := f.ask(ctx, a, s, nil)
 	if errors.Is(ctx.Err(), context.Canceled) {

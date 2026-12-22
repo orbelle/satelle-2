@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -20,11 +21,19 @@ const (
 	agentGood  = 6 * time.Hour
 	agentBad   = 15 * time.Minute
 	secretGood = 10 * time.Minute
+	accessGood = 10 * time.Minute
 	secretBad  = time.Minute
 	trying     = 2 * time.Minute
 )
 
-func agentOf(name string) string      { return "agent " + name }
+const (
+	theHub    = "the hub"
+	ofTool    = "tool "
+	lacksFile = "lacks.json"
+)
+
+func agentOf(name string) string      { return cloud.OfAgent + name }
+func toolOf(name string) string       { return ofTool + name }
 func secretOf(name string) string     { return "secret " + name }
 func repositoryOf(name string) string { return "repository " + name }
 func remoteOf(name string) string     { return "a git remote of repository " + name }
@@ -41,6 +50,9 @@ type able struct {
 	full   string
 	behind bool
 	unread string
+	whole  bool
+	hub    string
+	kept   string
 }
 
 func (a *able) offer(load *cloud.Load) offer {
@@ -58,6 +70,48 @@ func (a *able) offer(load *cloud.Load) offer {
 		}
 	}
 	return o
+}
+
+func (a *able) heard(err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.hub = ""
+	if err != nil {
+		a.hub = veil(err.Error())
+	}
+}
+
+func (f *Factory) unchecked() bool {
+	f.able.mu.Lock()
+	defer f.able.mu.Unlock()
+	return f.role.started && !f.able.whole
+}
+
+func (f *Factory) noteLacks() error {
+	lacks := f.able.offer(nil).Lacks
+	f.able.mu.Lock()
+	defer f.able.mu.Unlock()
+	if f.able.hub != "" {
+		lacks[theHub] = f.able.hub
+	}
+	text, err := json.Marshal(lacks)
+	if err != nil || string(text) == f.able.kept {
+		return err
+	}
+	part := f.runtime("lacks.part")
+	if err := errors.Join(writeFile(part, string(text)), os.Rename(part, f.runtime(lacksFile))); err != nil {
+		return err
+	}
+	f.able.kept = string(text)
+	return nil
+}
+
+func (f *Factory) lacks() (all []cloud.Lack) {
+	var lacks map[string]string
+	if data, err := os.ReadFile(f.runtime(lacksFile)); err == nil {
+		json.Unmarshal(data, &lacks)
+	}
+	return cloud.Lacking(lacks)
 }
 
 func (a *able) forget(need string) {
@@ -116,10 +170,37 @@ func (f *Factory) learn(ctx context.Context) error {
 	f.able.mu.Unlock()
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r := c.Repositories[name]
-		look(repositoryOf(name), again, again, func() error { return r.there(ctx) })
-		look(remoteOf(name), again, again, func() error {
-			_, err := r.remote(ctx)
+		look(repositoryOf(name), again, again, func() error {
+			err := r.there(ctx)
+			if why := f.begun.Repositories[name]; err != nil && why != "" {
+				return errors.New(why)
+			}
 			return err
+		})
+		good := again
+		if f.role.started {
+			good = accessGood
+		}
+		look(remoteOf(name), good, again, func() error {
+			remote, err := r.remote(ctx)
+			if why := f.begun.Repositories[name]; err != nil && why != "" {
+				return errors.New(why)
+			}
+			if err != nil || !f.role.started {
+				return err
+			}
+			return r.lets(ctx, remote)
+		})
+	}
+	for _, name := range slices.Sorted(maps.Keys(f.begun.Tools)) {
+		if slices.ContainsFunc(slices.Collect(maps.Values(agents)), func(a Agent) bool { return a.Program == name }) {
+			continue
+		}
+		look(toolOf(name), again, again, func() error {
+			if why := f.begun.Tools[name]; why != "" {
+				return errors.New(why)
+			}
+			return nil
 		})
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Secrets)) {
@@ -138,8 +219,21 @@ func (f *Factory) learn(ctx context.Context) error {
 		})
 	}
 	f.able.mu.Lock()
-	defer f.able.mu.Unlock()
 	maps.DeleteFunc(f.able.found, func(need string, _ finding) bool { return !known[need] })
+	f.able.whole = f.able.whole || ctx.Err() == nil
+	f.able.mu.Unlock()
+	return f.noteLacks()
+}
+
+func (r Repository) lets(ctx context.Context, remote string) error {
+	ctx, cancel := context.WithTimeout(ctx, trying)
+	defer cancel()
+	if _, err := r.tree().git(ctx, "ls-remote", "--exit-code", remote, "refs/heads/"+r.Branch); err != nil {
+		return fmt.Errorf("branch %s of the remote %s cannot be read: %w", r.Branch, remote, err)
+	}
+	if _, err := r.tree().git(ctx, "push", "--quiet", "--dry-run", remote, "refs/heads/"+r.Branch+":refs/heads/satelle/access"); err != nil {
+		return fmt.Errorf("the remote %s takes no push: %w", remote, err)
+	}
 	return nil
 }
 
@@ -172,6 +266,9 @@ func (f *Factory) offer() json.RawMessage {
 	o := f.able.offer(f.loaded())
 	if o.Runs = f.running(); o.Items == 0 && o.Load == nil && o.Runs == nil {
 		return nil
+	}
+	if f.unchecked() {
+		o.Items = 0
 	}
 	o.Ends = f.ends.Load()
 	o.Waits = map[string]string{}

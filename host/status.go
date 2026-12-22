@@ -34,6 +34,7 @@ type Status struct {
 	Joined  *Joined        `json:",omitempty"`
 	Service *Service       `json:",omitempty"`
 	Unread  string         `json:",omitempty"`
+	Lacks   []cloud.Lack   `json:",omitempty"`
 }
 
 type Line struct {
@@ -106,6 +107,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: f.loaded(), Joined: joined, Unread: unread}
 	if now, err := f.served(); serving && err == nil {
 		s.Change = now.Change
+	}
+	if serving {
+		s.Lacks = f.lacks()
 	}
 	titles := map[string]string{}
 	parked := map[string]bool{}

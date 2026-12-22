@@ -54,6 +54,9 @@ const usage = `satelle COMMAND
   service add [DIR]                 give the service the factory of DIR; join does that too
   service drop [DIR]                take that factory from the service
   service run                       be the service; systemd or launchd runs this
+  worker                            start as a worker of a factory with nobody present: bring the factory, its
+                                    repositories and its tools, join, and serve; the image runs this, and
+                                    RUN.md names the variables that it reads
   status                            what runs, what waits, what needs a person
   log [ID]                          the ledger
   doctor                            check everything, and change nothing
@@ -166,10 +169,15 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return c.serviceDrop(here)
 	case "service run":
 		return c.serviceRun(here)
+	case "worker":
+		return c.worker()
 	}
 	do, ok := commands[name]
 	if !ok || len(args) < do.least || do.most >= 0 && len(args) > do.most {
 		return errUsage
+	}
+	if s, is := host.StillStarting(); is && name == "status" {
+		return c.starting(s)
 	}
 	root, err := host.Find(here)
 	if err != nil {
