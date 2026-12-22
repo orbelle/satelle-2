@@ -79,6 +79,24 @@ func stripCodeBlocks(text string) string {
 	return b.String()
 }
 
+func TestAC7TheDocumentsSayThatJoinSetsUpTheService(t *testing.T) {
+	t.Parallel()
+	for name, wants := range map[string][]string{
+		"SPEC.md": {"\n- Join sets up the service.", "--no-service", "service install --replace"},
+		"RUN.md":  {"\n`satelle join` sets up the service", "\nsatelle join --no-service ", "\nsatelle service install --replace ", "without systemd"},
+	} {
+		raw, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(raw), want) {
+				t.Errorf("AC7: docs/%s does not say %q", name, want)
+			}
+		}
+	}
+}
+
 func TestAC8TheRunDocumentNamesTheWorkerCommand(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "RUN.md"))

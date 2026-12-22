@@ -345,9 +345,15 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 				does = append(does, l.Item+" "+l.Step)
 			}
 		}
-		work := "does nothing now"
+		var work []string
+		if why := h.Cannot(); why != "" {
+			work = append(work, "cannot work: "+why)
+		}
 		if len(does) != 0 {
-			work = "does " + strings.Join(does, ", ")
+			work = append(work, "does "+strings.Join(does, ", "))
+		}
+		if len(work) == 0 {
+			work = append(work, "does nothing now")
 		}
 		load := ""
 		if l := h.Load(); l != nil && !h.This {
@@ -362,7 +368,7 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{h.Name(), role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), work, this, load,
+		rows = append(rows, []string{h.Name(), role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), this, load,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)

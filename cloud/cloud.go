@@ -123,6 +123,12 @@ func NameOf(hosts []Host, id int64) string {
 	return name
 }
 
+func (h Host) Cannot() string {
+	var said struct{ Cannot string }
+	json.Unmarshal(h.Offer, &said)
+	return said.Cannot
+}
+
 type Load struct {
 	At       time.Time `json:"at"`
 	Measures []Measure `json:"measures"`
@@ -166,6 +172,9 @@ func (h Host) Places() int {
 }
 
 func (h Host) TakesLess() (why []string) {
+	if cannot := h.Cannot(); cannot != "" && !h.Gone {
+		return []string{"cannot work: " + cannot}
+	}
 	if h.Gone || !h.Serves {
 		return []string{"its serve does not run"}
 	}

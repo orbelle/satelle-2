@@ -209,6 +209,8 @@ func (p page) Machines() table {
 			now = badge(toneBad, "gone")
 		case len(works) != 0:
 			now = badge(toneGood, "works")
+		case h.Cannot() != "":
+			now = badge(toneBad, "cannot work")
 		}
 		if n := h.Places(); n != 0 {
 			places = fmt.Sprint(n)
@@ -312,6 +314,8 @@ func (p page) agent(h cloud.Host, on cloud.Agent) field {
 	switch {
 	case h.Gone:
 		f.Text = "the machine is gone"
+	case h.Cannot() != "":
+		f.Text = "the machine cannot work"
 	case !h.Serves:
 		f.Text = "its serve does not run"
 	case on.State == cloud.Unchecked && on.Checked.IsZero():

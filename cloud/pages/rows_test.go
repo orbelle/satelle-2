@@ -181,6 +181,21 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 	w.has("AC2: the open row", w.opened("machine-12"), "Load not reported")
 }
 
+func TestAMachineThatCannotWorkSaysSoAndWhyAC2(t *testing.T) {
+	t.Parallel()
+	w := busy(t)
+	w.source.hosts[1].Serves, w.source.hosts[1].Offer = false, json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)
+	if got, want := w.closed("machine-7"), "attic worker cannot work 0 / — 3h 4m"; got != want {
+		t.Errorf("AC2: the closed row says %q, and not %q", got, want)
+	}
+	open := w.opened("machine-7")
+	w.has("AC2: the open row", open, "Takes less cannot work: the commit is away")
+	w.has("AC4: the open row", w.opened("agent-scribe"), "attic the machine cannot work")
+	if strings.Contains(open, "serve") || strings.Contains(w.opened("machine-4"), "cannot work:") {
+		t.Errorf("AC2: the open rows say %s", open)
+	}
+}
+
 func TestAVersionIsShownOnlyWhereItDiffersAC3(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
