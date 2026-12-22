@@ -139,6 +139,7 @@ type Loop struct {
 	Take      func(Action) bool
 	Tell      func(string)
 	Author    func(Action) (Author, error)
+	looked    map[string]time.Time
 }
 
 type job struct {
@@ -178,6 +179,9 @@ func (l *Loop) Settle(ctx context.Context) error {
 		if err := l.told(l.Book.Lapse(id, l.Worker, "the worker stopped before it was finished", l.By)); err != nil {
 			return err
 		}
+	}
+	if l.looked == nil {
+		l.looked = map[string]time.Time{}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	s := &session{l, map[string]job{}, map[string]bool{}, make(chan job)}
@@ -264,12 +268,16 @@ func (s *session) observe(ctx context.Context) error {
 
 func (l *Loop) mark(id string) (unmoved func(*Item) bool) {
 	var revision Revision
+	var repository string
 	var tries int
 	l.Book.View(func(_ Applied, state State) {
 		revision = state.Items[id].Revision
+		repository = state.Items[id].Repository
 		tries = state.Items[id].Tries[""]
 	})
-	return func(it *Item) bool { return it.Revision.equal(revision) && it.Tries[""] == tries }
+	return func(it *Item) bool {
+		return it.Revision.equal(revision) && it.Repository == repository && it.Tries[""] == tries
+	}
 }
 
 func (s *session) round(ctx context.Context) (bool, error) {
@@ -285,7 +293,7 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		case !s.may():
 			continue
 		case a.Kind == KindCheck:
-			if _, busy := s.running[a.id()]; !busy && !s.checked[a.id()] {
+			if _, busy := s.running[a.id()]; !busy && !s.checked[a.id()] && !s.early(a) {
 				s.checked[a.id()] = true
 				s.start(ctx, a)
 			}
@@ -327,6 +335,11 @@ func (s *session) round(ctx context.Context) (bool, error) {
 	return changed, nil
 }
 
+func (s *session) early(a Action) bool {
+	last, ok := s.looked[a.id()]
+	return ok && s.Book.now().Before(last.Add(time.Duration(a.Every)))
+}
+
 func (a Action) id() string {
 	return fmt.Sprintf("%s %s %d %s", a.Item, key(a.Gate, a.Part), a.Attempt, a.Kind)
 }
@@ -354,6 +367,9 @@ func (s *session) finish(ctx context.Context, d job) error {
 	a := d.action
 	d.cancel()
 	delete(s.running, a.id())
+	if a.Kind == KindCheck && a.Every != 0 {
+		s.looked[a.id()] = s.Book.now()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}

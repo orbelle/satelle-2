@@ -63,6 +63,10 @@ func (t tree) ref(ctx context.Context, name string) string {
 	return id
 }
 
+func (t tree) shared(ctx context.Context) (string, error) {
+	return t.line(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
+}
+
 func (t tree) export(ctx context.Context, what, to string) error {
 	if err := os.MkdirAll(to, 0o755); err != nil {
 		return err

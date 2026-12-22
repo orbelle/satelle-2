@@ -79,6 +79,7 @@ type Gate struct {
 	OtherFamily bool `toml:"other_family"`
 	Carry       bool
 	Limit       Duration
+	Every       Duration `json:",omitempty"`
 	When        When
 }
 
@@ -97,9 +98,10 @@ type Rules struct {
 }
 
 type Rule struct {
-	Category string
-	Tag      string
-	Workflow string
+	Category   string
+	Tag        string
+	Repository string `json:",omitempty"`
+	Workflow   string
 }
 
 type Depends struct {
@@ -115,9 +117,10 @@ type Group struct {
 }
 
 type When struct {
-	Category string
-	Tag      string
-	Paths    []string
+	Category   string
+	Tag        string
+	Repository string `json:",omitempty"`
+	Paths      []string
 }
 
 const (
@@ -158,21 +161,23 @@ func (s *Set) Version() string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-func (s *Set) Choose(category string, tags []string) string {
+func (s *Set) Choose(category string, tags []string, repository string) string {
 	for _, r := range s.Rules.Rule {
-		if (When{Category: r.Category, Tag: r.Tag}).unmet(category, tags, nil) == "" {
+		if (When{Category: r.Category, Tag: r.Tag, Repository: r.Repository}).unmet(category, tags, repository, nil) == "" {
 			return r.Workflow
 		}
 	}
 	return s.Rules.Default
 }
 
-func (w When) unmet(category string, tags, paths []string) string {
+func (w When) unmet(category string, tags []string, repository string, paths []string) string {
 	switch {
 	case w.Category != "" && w.Category != category:
 		return "when category = " + w.Category
 	case w.Tag != "" && !slices.Contains(tags, w.Tag):
 		return "when tag = " + w.Tag
+	case w.Repository != "" && w.Repository != repository:
+		return "when repository = " + w.Repository
 	case len(w.Paths) != 0 && !touches(w.Paths, paths):
 		return "when paths = " + strings.Join(w.Paths, ", ")
 	}

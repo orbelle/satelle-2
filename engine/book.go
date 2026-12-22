@@ -159,7 +159,7 @@ func (b *Book) Apply(set *Set, by Actor) (notes []string, err error) {
 func (b *Book) Create(id string, c Created, by Actor) error {
 	return b.record(by, func() (entry, error) {
 		set := b.f.applied.set(b.f.applied.Current)
-		n := Created{Workflow: cmp.Or(c.Workflow, set.Choose(c.Category, c.Tags)), Version: b.f.applied.Current,
+		n := Created{Workflow: cmp.Or(c.Workflow, set.Choose(c.Category, c.Tags, c.Repository)), Version: b.f.applied.Current,
 			Category: c.Category, Tags: c.Tags, Revision: c.Revision, Reason: c.Reason,
 			Title: c.Title, Text: c.Text, Repository: c.Repository}
 		flow, ok := set.Workflows[n.Workflow]
@@ -199,14 +199,29 @@ func (b *Book) Reword(id string, c Created, by Actor) error {
 		if it.Task != "" {
 			return entry{}, refuse("%s cannot be revised while %s carries it", id, it.Task)
 		}
-		if c.Repository != it.Repository {
-			return entry{}, refuse("%s is for repository %q and cannot be moved to repository %q", id, it.Repository, c.Repository)
+		if c.Repository != it.Repository && (it.Queue == "" || c.Repository != "") {
+			return v.rehome(c)
 		}
-		if to := v.set.Choose(c.Category, c.Tags); to != it.Workflow && to != v.set.Choose(it.Category, it.Tags) {
+		if to := v.set.Choose(c.Category, c.Tags, it.Repository); to != it.Workflow && to != v.set.Choose(it.Category, it.Tags, it.Repository) {
 			return entry{}, refuse("%s is on workflow %q and cannot be moved to workflow %q", id, it.Workflow, to)
 		}
 		return entry{OpReworded, id, it.Step, Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags}}, nil
 	})
+}
+
+func (v view) rehome(c Created) (entry, error) {
+	it := v.it
+	if c.Repository == "" || it.Queue != "" || it.Step != v.flow.Start || it.Last.Step != "" {
+		return entry{}, refuse("%s is for repository %q and cannot be moved to repository %q: only a story still at its first step is given another", it.ID, it.Repository, c.Repository)
+	}
+	set := v.applied.set(v.applied.Current)
+	to := set.Choose(c.Category, c.Tags, c.Repository)
+	flow, ok := set.Workflows[to]
+	if !ok {
+		return entry{}, refuse("%s has no workflow in repository %q: %q is not an applied one", it.ID, c.Repository, to)
+	}
+	return entry{OpReworded, it.ID, flow.Start, Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags,
+		Repository: c.Repository, Workflow: to, Version: v.applied.Current}}, nil
 }
 
 func (b *Book) Revise(id string, r Revision, by Actor) error {
