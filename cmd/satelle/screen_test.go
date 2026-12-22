@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -345,5 +348,59 @@ func TestAC5StatusAndTheScreenSayWhyNothingNewStarts(t *testing.T) {
 				t.Errorf("AC5: %s: a small screen does not say %q:\n%s", name, want, small)
 			}
 		}
+	}
+}
+
+func TestAC3TheScreenNamesTheVersionThatServes(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	texts := func() map[string]string {
+		var out bytes.Buffer
+		call{out: &out}.print(s)
+		return map[string]string{"status": out.String(), "the screen": strings.Join(frame(s, nil, 80, 24), "\n"),
+			"a screen with a fault": strings.Join(frame(s, errors.New("broken"), 80, 24), "\n")}
+	}
+	s.Serves = line(newer)
+	for name, text := range texts() {
+		for _, want := range []string{"serve runs " + line(newer), "this program is " + version()} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s does not say %q:\n%s", name, want, text)
+			}
+		}
+	}
+	s.Serves = s.Version
+	for name, text := range texts() {
+		if strings.Count(text, version()) != 1 || strings.Contains(text, "this program is") {
+			t.Errorf("%s does not name the one version once:\n%s", name, text)
+		}
+	}
+}
+
+func TestAC3AScreenThatCannotReadTheFactoryStillNamesTheVersionThatServes(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	runtime := filepath.Join(root, ".satelle", "runtime")
+	if err := os.MkdirAll(runtime, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runtime, "serve.json"), []byte(`{"Version":"`+line(newer)+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.Create(filepath.Join(runtime, "serve.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := look(t.Context(), root, t.TempDir()); err == nil || s.Serves != line(newer) {
+		t.Errorf("while it is served, the status names %q, with the fault %v", s.Serves, err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := look(t.Context(), root, t.TempDir()); err == nil || s.Serves != "" {
+		t.Errorf("when nothing serves, the status names %q, with the fault %v", s.Serves, err)
 	}
 }

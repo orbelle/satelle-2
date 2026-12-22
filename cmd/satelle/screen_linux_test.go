@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -22,6 +23,7 @@ type terminal struct {
 	mu       sync.Mutex
 	rows     [24][]rune
 	row      int
+	own      bool
 	fault    string
 }
 
@@ -81,7 +83,9 @@ func (s *terminal) draw(text []byte) []byte {
 				s.row = 0
 			case "[2K":
 				s.rows[s.row] = nil
-			case "[?1049h", "[?1049l", "[?25h", "[?25l", "[?7h", "[?7l":
+			case "[?1049h", "[?1049l":
+				s.own = code == "[?1049h"
+			case "[?25h", "[?25l", "[?7h", "[?7l":
 			default:
 				s.fault = "it writes the sequence " + code
 			}
@@ -96,7 +100,10 @@ func (s *terminal) draw(text []byte) []byte {
 		default:
 			end := bytes.IndexAny(text, "\x1b\r\n")
 			if end < 0 {
-				return text
+				if !utf8.Valid(text) {
+					return text
+				}
+				end = len(text)
 			}
 			s.rows[s.row] = append(s.rows[s.row], []rune(string(text[:end]))...)
 			if len(s.rows[s.row]) > 80 {
@@ -257,4 +264,99 @@ func TestScreenIsNotShownWithoutATerminalOrOutsideAFactoryAC5(t *testing.T) {
 			t.Errorf("%s: it ends with %v and says\n%s%s", name, cmd.ProcessState, out.String(), fault.String())
 		}
 	}
+}
+
+func (s *terminal) inOrder(open bool) {
+	s.w.t.Helper()
+	s.mu.Lock()
+	own := s.own
+	s.mu.Unlock()
+	if own != open {
+		s.w.t.Errorf("the page of the screen is shown: %v, not %v", own, open)
+	}
+	mode, before := s.mode(), s.w.terminal().mode()
+	if open && mode.Lflag&(unix.ICANON|unix.ECHO) != 0 || !open && mode != before {
+		s.w.t.Errorf("the terminal is in the mode %+v, and began as %+v", mode, before)
+	}
+}
+
+func (s *terminal) quits() {
+	s.w.t.Helper()
+	s.press("q")
+	s.ends()
+	s.w.until("the page from before the screen is back", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.own
+	})
+	s.inOrder(false)
+}
+
+func TestAC1AC4AnOpenScreenGoesOnAsTheNewProgram(t *testing.T) {
+	t.Parallel()
+	w := newOlderWorld(t)
+	scratch := filepath.Join(w.stage, "scratch")
+	w.must(os.Mkdir(scratch, 0o755))
+	w.env = append(w.env, "TMPDIR="+scratch)
+	s := w.screen()
+	s.shows("trial: serve is not running", line(older))
+	w.ok("update")
+	s.shows("trial: serve is not running", line(newer), "q ends")
+	if strings.Contains(s.text(), older) {
+		t.Errorf("the screen still names the program before:\n%s", s.text())
+	}
+	s.inOrder(true)
+	s.quits()
+	if left, _ := filepath.Glob(filepath.Join(scratch, "satelle-*")); len(left) != 0 {
+		t.Errorf("the screen leaves %q", left)
+	}
+}
+
+func TestAC2AScreenThatCannotGoOnKeepsWorkingAndSaysHow(t *testing.T) {
+	t.Parallel()
+	for name, text := range map[string]string{
+		"it does not run":      "no program",
+		"it cannot be gone to": "#!/bin/sh\necho '" + line(newer) + "'\nchmod a-x \"$0\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newOlderWorld(t)
+			built, err := stamped()
+			w.must(err)
+			installed := w.program
+			next := installed + ".next"
+			s := w.screen()
+			s.shows("trial: serve is not running", line(older))
+			w.program = built[older]
+			w.must(os.WriteFile(next, []byte(text), 0o755))
+			w.must(os.Rename(next, installed))
+			s.shows("a newer version is installed: q, then satelle, goes on with it", line(older))
+			w.edit("satelle.toml", "items = 4", "items = 3")
+			w.commit(w.factory, "Fewer items")
+			s.shows("trial: serve is not running", "a newer commit")
+			if rows := strings.Split(s.text(), "\n"); !strings.HasPrefix(rows[23], "a newer version is installed: q, then satelle, goes on with it") {
+				t.Errorf("the last row is %q", rows[23])
+			}
+			s.inOrder(true)
+			if name == "it does not run" {
+				w.must(os.Link(built[newer], next))
+				w.must(os.Rename(next, installed))
+				s.shows("trial: serve is not running", line(newer), "q ends")
+				s.inOrder(true)
+			}
+			s.quits()
+		})
+	}
+}
+
+func TestAC3AScreenOfAnotherVersionNamesBoth(t *testing.T) {
+	t.Parallel()
+	w := newOlderWorld(t)
+	w.serve()
+	w.runsAs(older)
+	w.program = program
+	s := w.screen()
+	s.shows("trial: serve runs", "serve runs "+line(older), "this program is "+version())
+	s.quits()
+	w.stop()
 }
