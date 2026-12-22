@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,12 +27,13 @@ const (
 )
 
 type role struct {
-	mu     sync.Mutex
-	stands bool
-	others bool
-	term   uint64
-	until  time.Time
-	hosts  []cloud.Host
+	mu      sync.Mutex
+	started bool
+	stands  bool
+	others  bool
+	term    uint64
+	until   time.Time
+	hosts   []cloud.Host
 }
 
 func (r *role) know(hosts []cloud.Host) {
@@ -46,7 +48,7 @@ func (r *role) known() []cloud.Host {
 	return r.hosts
 }
 
-func (r *role) many() bool { return len(r.known()) > 1 }
+func (r *role) many() bool { return r.started || len(r.known()) > 1 }
 
 func (r *role) this() int64 {
 	for _, h := range r.known() {
@@ -69,7 +71,7 @@ func (r *role) name(id int64) string {
 func (r *role) set(stands, others bool, term uint64, until time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.stands, r.others, r.term, r.until = stands, others, term, until
+	r.stands, r.others, r.term, r.until = stands, others || r.started, term, until
 }
 
 func (r *role) may() (term uint64, may bool) {
@@ -176,6 +178,9 @@ func (s *shift) turn(ctx context.Context) {
 func (s *shift) take(ctx context.Context) error {
 	f := s.f
 	j, err := f.joined()
+	if j == nil && f.role.started {
+		return cmp.Or(err, errors.New("this machine has not joined its factory"))
+	}
 	if j == nil {
 		s.begin(ctx)
 		if err != nil {
@@ -200,6 +205,12 @@ func (s *shift) take(ctx context.Context) error {
 	}
 	f.share.beat(&b)
 	at, n, err := f.beat(ctx, j, b)
+	if ctx.Err() == nil {
+		f.able.heard(err)
+		if fault := f.noteLacks(); fault != nil {
+			s.tell("what this host lacks cannot be written: " + fault.Error())
+		}
+	}
 	if err != nil && at.Work && client.Status(err) == http.StatusUnauthorized {
 		term, _ := f.role.may()
 		f.role.set(true, true, term, time.Time{})
@@ -208,7 +219,7 @@ func (s *shift) take(ctx context.Context) error {
 		return errors.Join(err, f.amend(j, func(now *joined) { now.Until = time.Time{} }))
 	}
 	if err != nil {
-		if !j.others() {
+		if !j.others() && !f.role.started {
 			term, _ := f.role.may()
 			f.role.set(false, false, term, time.Time{})
 			if lacks == nil {
