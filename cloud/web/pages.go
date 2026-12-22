@@ -9,6 +9,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
 
@@ -23,6 +24,8 @@ type view struct {
 	AsDevice  bool
 	Key       *cloud.Key
 	Keys      []cloud.Key
+	Clients   []store.Client
+	Asking    asking
 
 	Layout assets.Layout
 }
@@ -34,6 +37,12 @@ func (view) SignIn() string { return signInPath }
 func (view) Device() string { return devicePath }
 
 func (view) KeysPage() string { return keysPath }
+
+func (view) ClientsPage() string { return clientsPath }
+
+func (view) Authorize() string { return authorizePath }
+
+func (view) Where(redirect string) string { return where(redirect) }
 
 func (view) Address(factory string) string { return pages.Address(factory) }
 
@@ -81,6 +90,21 @@ var templates = assets.Page("page", `{{template "top" .}}
 <tbody>{{range .Keys}}<tr><td>{{.Name}}</td><td data-label="Fingerprint"><code>{{.Fingerprint}}</code></td><td data-label="Good for">{{or .Factory "every factory"}}{{if .Work}}, for work only{{end}}</td><td data-label="Made">{{$.Time .Made}}</td><td data-label="Last used">{{if .Used.IsZero}}never{{else}}{{$.Time .Used}}{{end}}</td><td><form method="post" action="{{$.KeysPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="key" value="{{.Fingerprint}}" aria-label="Revoke {{.Name}}">Revoke</button></form></td></tr>
 {{end}}</tbody></table></section>
 {{else}}<p>You have no key. On a machine that is signed in, run <code>satelle key new NAME --to COMMAND</code>.</p>
+{{end}}{{else if eq .Page "clients"}}<h1>Clients</h1>
+{{if .Clients}}<p>These AI clients read the factories of {{.Session.Principal}} and change nothing. Ending one takes its access away at once.</p>
+<section class="panel"><table class="grid-table stack">
+<thead><tr><th scope="col">Client</th><th scope="col">Answers to</th><th scope="col">Allowed</th><th scope="col">Last renewed</th><th scope="col">End</th></tr></thead>
+<tbody>{{range .Clients}}{{$name := or .Name "A client that gave no name"}}<tr><td>{{$name}}</td><td data-label="Answers to">{{$.Where .Redirect}}</td><td data-label="Allowed">{{$.Time .Made}}</td><td data-label="Last renewed">{{$.Time .Renewed}}</td><td><form method="post" action="{{$.ClientsPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="client" value="{{.ID}}" aria-label="End {{$name}}">End</button></form></td></tr>
+{{end}}</tbody></table></section>
+{{else}}<p>No AI client has access. To connect one, give it the address <code>{{.Asking.Resource}}</code>.</p>
+{{end}}{{else if eq .Page "allow"}}{{with .Asking}}<h1>Let {{or .Name "a client that gave no name"}} read your factories?</h1>
+<p>{{if .Name}}A client that calls itself <strong>{{.Name}}</strong>{{else}}A client that gave no name{{end}} asks to read what {{$.Session.Principal}} may see. Its access goes to <strong>{{$.Where .To}}</strong>. Allow it only if you started this yourself, and that is where you want it to go.</p>
+<ul><li>It may read every factory of {{$.Session.Principal}}: stories, gates, ledgers, releases, machines and agents.</li>
+<li>It changes nothing.</li>
+<li>You can end its access at any time under <a href="{{$.ClientsPage}}">Clients</a>.</li></ul>
+<form method="post" action="{{$.Authorize}}"><input type="hidden" name="form" value="{{$.Form}}">{{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+<button type="submit" name="decision" value="allow">Allow</button>
+<button type="submit" name="decision" value="deny">Deny</button></form>
 {{end}}{{else if eq .Page "decided"}}<h1>{{with .Key}}The key {{.Name}} {{if $.Approved}}is made{{else}}was refused{{end}}{{else}}{{if .Approved}}{{.Machine}} is signed in{{else}}{{.Machine}} was refused{{end}}{{end}}</h1>
 <p>You can close this page.</p>
 {{end}}{{template "bottom" .}}`)
@@ -88,7 +112,7 @@ var templates = assets.Page("page", `{{template "top" .}}
 func (w *web) layout(s *session) assets.Layout {
 	l := assets.Layout{Title: "Satelle", Home: "/", Nav: []assets.Link{{Href: "/", Label: "Start page"}, {Href: w.Site, Label: "About"}}, Version: w.Version, Styles: []string{"css/pages.css"}}
 	if s != nil {
-		l.Nav = slices.Insert(l.Nav, 1, assets.Link{Href: keysPath, Label: "Keys"})
+		l.Nav = slices.Insert(l.Nav, 1, assets.Link{Href: keysPath, Label: "Keys"}, assets.Link{Href: clientsPath, Label: "Clients"})
 		l.Account = &assets.Account{Name: s.Principal, SignOut: signOutPath, Form: s.form()}
 	}
 	return l
@@ -108,7 +132,7 @@ func (w *web) show(out http.ResponseWriter, status int, v view) error {
 	}
 	h := out.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", assets.CSP+"; form-action 'self'")
+	h.Set("Content-Security-Policy", assets.CSP+"; form-action 'self'"+v.Asking.origin())
 	h.Set("Referrer-Policy", "same-origin")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "no-store")
