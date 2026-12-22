@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -34,7 +35,7 @@ func TestWaitingLimitIsShownByStatusAC6(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "workflows/factory.toml", "[depends]", one)
 	w.story("Part one", "a text")
-	if out := w.ok("status"); !strings.Contains(out, "\nwaiting at the first step: 1, limit: 1, finished in the last 24h0m0s: 0") {
+	if out := w.ok("status"); !regexp.MustCompile(`\nwaits\n +waiting at the first step: 1, limit: 1, finished in the last 24h0m0s: 0\n`).MatchString(out) {
 		t.Fatal(out)
 	}
 	if i := w.status().Intake; i == nil || i.Waiting != 1 || i.Limit != 1 || i.Finished != 0 || i.Window.String() != "24h0m0s" {
