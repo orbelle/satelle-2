@@ -55,8 +55,9 @@ func (o source) TakeBack(ctx context.Context, factory, act string) error {
 	return o.store.TakeBack(ctx, sessionOf(ctx).ID, factory, act)
 }
 
-func (w *web) factory() func(http.ResponseWriter, *http.Request, session) error {
-	show := pages.New(source{w.reader, w.store}, pages.Site{
+func (w *web) newPages() *pages.Pages {
+	return pages.New(source{w.reader, w.store}, pages.Site{
+		Base:   w.Base,
 		Layout: func(r *http.Request) assets.Layout { return w.layout(sessionOf(r.Context())) },
 		Fault: func(out http.ResponseWriter, r *http.Request, err error) {
 			w.Handle(func(http.ResponseWriter, *http.Request) error {
@@ -67,11 +68,12 @@ func (w *web) factory() func(http.ResponseWriter, *http.Request, session) error 
 			}, w.fault).ServeHTTP(out, r)
 		},
 	}, w.Kept)
-	return func(out http.ResponseWriter, r *http.Request, s session) error {
-		w.strict(out)
-		asked := r.WithContext(context.WithValue(r.Context(), sessionKey{}, &s))
-		show.ServeHTTP(out, asked)
-		r.Pattern = asked.Pattern
-		return nil
-	}
+}
+
+func (w *web) factory(out http.ResponseWriter, r *http.Request, s session) error {
+	w.strict(out)
+	asked := r.WithContext(context.WithValue(r.Context(), sessionKey{}, &s))
+	w.pages.ServeHTTP(out, asked)
+	r.Pattern = asked.Pattern
+	return nil
 }

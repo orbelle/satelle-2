@@ -8,9 +8,10 @@ A factory's substrate is the `.satelle` folder of its repository:
     .satelle/scripts/          the scripts that those files name, each executable
     .satelle/skills/NAME.md    the text given to an agent, or to a cold reader
 
-`satelle check` judges the folder as it is. `satelle apply` puts the committed folder in force. Both refuse a key
-that is not on this page. A length of time is written `90s`, `15m`, `2h` or `5d`. NAME stands for a name the factory
-chooses.
+`satelle check` judges the folder as it is. In a factory, or in the worktree of one of its stories, it also names each
+open item that would lose an agent or a repository it still needs, and fails. `satelle apply` puts the committed folder
+in force, and checks this again. Both refuse a key that is not on this page. A length of time is written `90s`, `15m`,
+`2h` or `5d`. NAME stands for a name the factory chooses.
 
 ## satelle.toml
 

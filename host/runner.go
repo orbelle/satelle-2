@@ -86,7 +86,7 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		err = c.f.caughtUp(ctx, a)
 	}
 	if err != nil {
-		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Barred: r.Barred}
+		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Refused: r.Refused, Barred: r.Barred}
 	}
 	if r.Verdict == engine.Cannot && a.Agent != "" {
 		c.f.able.forget(agentOf(a.Agent))
@@ -395,7 +395,18 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 	}
 	if r := a.Request; r != nil {
 		facts = append(facts, fact{"move asked for by", r.By}, fact{"move to", r.To},
-			fact{"reason for the move", strings.ReplaceAll(strings.TrimSpace(veil(r.Reason)), "\n", "\n  ")})
+			fact{"reason for the move", indented(r.Reason)})
+		var others []fact
+		f.Book.View(func(_ engine.Applied, state engine.State) { others, err = named(r.Reason, state, events) })
+		if err != nil {
+			return s, agent, made, err
+		}
+		facts = append(facts, others...)
+	}
+	if s.hasCommits() {
+		if made.git, err = s.shared(ctx); err != nil {
+			return s, agent, made, err
+		}
 	}
 	if a.Kind == engine.KindCold {
 		if facts, err = f.clean(ctx, a, s, &made, facts); err != nil {

@@ -1,12 +1,14 @@
 package host
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func TestAReviewAndAScriptAreToldWhyAMoveIsAskedForAndHoldNoSecret(t *testing.T) {
@@ -82,5 +84,71 @@ func TestTheReasonOfAMoveReachesAScriptWithItsSecretHidden(t *testing.T) {
 		Request: &engine.Action{Reason: "one\nuse s3cret-value-1234"}})
 	if got := read(t, filepath.Dir(seen), "seen"); r.Verdict != engine.Passed || got != "one\nuse [hidden]" {
 		t.Fatalf("%+v, and the script was given %q", r, got)
+	}
+}
+
+func TestAReviewIsToldOfTheItemsThatTheReasonNames(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	w.story("sto_2", "child")
+	w.story("sto_3", "child")
+	must(t, w.Book.Move("sto_2", "blocked", "", "it waits\nfor a part", ann))
+	w.edit("workflows/delivery.toml", "from = [\"*\"]\nto = \"blocked\"", "from = [\"*\"]\nto = \"blocked\"\ngates = [\"cancel-review\"]")
+	git(t, w.Root, "commit", "--quiet", "-am", "Judge what is set aside")
+	w.apply()
+	for id, to := range map[string]string{"sto_1": "cancelled", "sto_4": "blocked"} {
+		w.story(id, "child")
+		must(t, w.Book.Revise(id, w.revision(id), satelle))
+		must(t, w.Book.Move(id, to, "", "sto_2 does it, as do sto_3, sto_99 and sto_2", ann))
+	}
+	due, err := w.Book.Due()
+	must(t, err)
+	judged := 0
+	for _, a := range due {
+		if a.Request == nil {
+			continue
+		}
+		judged++
+		a.Session = newUUID()
+		if r := w.runner(w.cold).Run(t.Context(), a); r.Verdict != engine.Passed {
+			t.Fatalf("%+v", r)
+		}
+		got := read(t, w.sessionDir(a.Session), "prompt.md")
+		want := "- reason for the move: sto_2 does it, as do sto_3, sto_99 and sto_2\n" +
+			"- named in the reason: sto_2, a story; at step blocked; carried by no task; last moved from backlog to blocked: it waits\n  for a part\n" +
+			"- named in the reason: sto_3, a story; at step backlog; carried by no task; not moved yet\n- the change: "
+		if !strings.Contains(got, want) {
+			t.Errorf("the review of %s was told\n%s\nwithout\n%s", a.Item, got, want)
+		}
+	}
+	if judged != 2 {
+		t.Errorf("%d moves were judged: %+v", judged, due)
+	}
+}
+
+func TestTheTaskThatCarriedAnItemIsNamedAfterItLetTheItemGo(t *testing.T) {
+	t.Setenv("TRIAL_TOKEN", "s3cret-value-1234")
+	carries := func(task string, items ...string) ledger.Event {
+		var c engine.Created
+		for _, id := range items {
+			c.Carries = append(c.Carries, engine.Carried{Item: id})
+		}
+		text, err := json.Marshal(c)
+		must(t, err)
+		return ledger.Event{Subject: task, Operation: engine.OpCreated, Evidence: string(text)}
+	}
+	state := engine.State{Items: map[string]*engine.Item{
+		"sto_1":  {Title: "one", Step: "a"},
+		"sto_10": {Title: "ten", Step: "b", Last: engine.Action{Step: "a", To: "b", Reason: "with s3cret-value-1234"}},
+		"sto_3":  {Title: "three", Step: "a"},
+	}}
+	got, err := named("see sto_10, sto_3.", state, []ledger.Event{carries("tsk_1", "sto_10", "sto_1"), carries("tsk_2", "sto_10")})
+	must(t, err)
+	want := []fact{
+		{"named in the reason", "sto_10, ten; at step b; carried by tsk_2; last moved from a to b: with [hidden]"},
+		{"named in the reason", "sto_3, three; at step a; carried by no task; not moved yet"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q and not %q", got, want)
 	}
 }
