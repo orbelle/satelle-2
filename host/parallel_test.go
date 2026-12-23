@@ -68,7 +68,7 @@ func (w *trial) paces() (found []engine.Pace) {
 	return found
 }
 
-func TestAC1TheFactoryNeverPassesItsHardLimit(t *testing.T) {
+func TestTheFactoryNeverPassesItsHardLimit(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(2, "[parallel]\nlimit = 2\n", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
@@ -124,7 +124,7 @@ func TestAC1TheFactoryNeverPassesItsHardLimit(t *testing.T) {
 	}
 }
 
-func TestAC1WithoutTheSettingNothingChanges(t *testing.T) {
+func TestWithoutTheSettingNothingChanges(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.held()
@@ -152,7 +152,7 @@ func (w *trial) pace() (p engine.Pace) {
 	return p
 }
 
-func TestAC2TheNumberOfEachMachineComesFromItsLoad(t *testing.T) {
+func TestTheNumberOfEachMachineComesFromItsLoad(t *testing.T) {
 	w := newSmall(t)
 	proc(t)
 	w.parallel("items = 2\n", "[parallel]\nlimit = 4\n")
@@ -207,7 +207,7 @@ func TestAC2TheNumberOfEachMachineComesFromItsLoad(t *testing.T) {
 	}
 }
 
-func TestAC4AStoryIsParkedAtTheEndOfItsStep(t *testing.T) {
+func TestAStoryIsParkedAtTheEndOfItsStep(t *testing.T) {
 	proc(t)
 	stage := t.TempDir()
 	m := alone(t, map[string]string{"workflows/small.toml": twoSteps, "workflows/rules.toml": seen,
@@ -254,7 +254,7 @@ func TestAC4AStoryIsParkedAtTheEndOfItsStep(t *testing.T) {
 	}
 }
 
-func TestAC4FewerNewStoriesStartWhileManyWait(t *testing.T) {
+func TestFewerNewStoriesStartWhileManyWait(t *testing.T) {
 	proc(t)
 	w := newSmall(t)
 	w.put(map[string]string{"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"asked\"\n[steps.asked]\nperson = \"owner\"\npass = \"third\"\n[steps.third]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n"})
@@ -297,7 +297,7 @@ func TestAC4FewerNewStoriesStartWhileManyWait(t *testing.T) {
 	}
 }
 
-func TestAC6OnlyAChangeOfTheNumberIsRecorded(t *testing.T) {
+func TestOnlyAChangeOfTheNumberIsRecorded(t *testing.T) {
 	w := newSmall(t)
 	w.parallel("items = 2\n", "[parallel]\nlimit = 4\n")
 	reads := func(number, cpu int) {
@@ -347,7 +347,7 @@ func replay(t *testing.T, events []ledger.Event, p engine.Parallel, since time.T
 	return lines
 }
 
-func TestAC8ARecordedLedgerIsReplayedAgainstMadeUpLoads(t *testing.T) {
+func TestARecordedLedgerIsReplayedAgainstMadeUpLoads(t *testing.T) {
 	data, err := os.ReadFile("testdata/parallel.jsonl")
 	must(t, err)
 	var events []ledger.Event
@@ -390,7 +390,7 @@ func TestAC8ARecordedLedgerIsReplayedAgainstMadeUpLoads(t *testing.T) {
 	t.Logf("the last 24 hours of %s:\n%s", path, strings.Join(replay(t, events, p, end.Add(-24*time.Hour), func(time.Time) (int, string) { return p.Limit, "" }), "\n"))
 }
 
-func TestAC1AnItemThatLostItsPlaceTakesNoOtherOnTop(t *testing.T) {
+func TestAnItemThatLostItsPlaceTakesNoOtherOnTop(t *testing.T) {
 	proc(t)
 	w := newSmall(t)
 	w.put(map[string]string{"workflows/small.toml": strings.Replace(twoSteps, "command = \"hold\"", "command = \"small\"\ngates = [\"seen\"]", 1), "workflows/rules.toml": seen, "scripts/look": "#!/bin/sh\n"})

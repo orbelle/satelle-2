@@ -54,7 +54,7 @@ func (w *trial) branchOf(id string) *engine.Chosen {
 	return it.Branch
 }
 
-func TestAC1WithoutAChoiceEveryStoryUsesTheBranchOfTheRepository(t *testing.T) {
+func TestWithoutAChoiceEveryStoryUsesTheBranchOfTheRepository(t *testing.T) {
 	t.Parallel()
 	for what, do := range map[string]func(w *trial) runner{
 		"no branch is named":   func(*trial) runner { return verdictOf(engine.Passed) },
@@ -80,7 +80,7 @@ func TestAC1WithoutAChoiceEveryStoryUsesTheBranchOfTheRepository(t *testing.T) {
 	}
 }
 
-func TestAC2TheAgentIsToldTheDefaultAndWhatItMayChoose(t *testing.T) {
+func TestTheAgentIsToldTheDefaultAndWhatItMayChoose(t *testing.T) {
 	t.Parallel()
 	w := newChooser(t)
 	p := w.story("sto_1", "child")
@@ -137,7 +137,7 @@ func TestAC2TheAgentIsToldTheDefaultAndWhatItMayChoose(t *testing.T) {
 	}
 }
 
-func TestAC4TheChosenBranchIsTheBaseInEveryStep(t *testing.T) {
+func TestTheChosenBranchIsTheBaseInEveryStep(t *testing.T) {
 	t.Parallel()
 	for what, remote := range map[string]bool{"a remote": true, "no remote": false} {
 		t.Run(what, func(t *testing.T) {
@@ -202,7 +202,7 @@ func TestAC4TheChosenBranchIsTheBaseInEveryStep(t *testing.T) {
 	}
 }
 
-func TestAC4AChoiceThatIsNotRecordedMovesNothing(t *testing.T) {
+func TestAChoiceThatIsNotRecordedMovesNothing(t *testing.T) {
 	t.Parallel()
 	for what, remote := range map[string]bool{"a remote": true, "no remote": false} {
 		t.Run(what, func(t *testing.T) {
@@ -251,7 +251,7 @@ func TestAC4AChoiceThatIsNotRecordedMovesNothing(t *testing.T) {
 	}
 }
 
-func TestAC1AStoryThatLeftItsRepositoryComesBackToTheDefault(t *testing.T) {
+func TestAStoryThatLeftItsRepositoryComesBackToTheDefault(t *testing.T) {
 	t.Parallel()
 	w := newChooserAt(t, "plan")
 	w.story("sto_1", "child")
@@ -273,7 +273,7 @@ func landsOn(t *testing.T, bare, name string) string {
 	return lands(t, bare, fixes, name)
 }
 
-func TestAC5ABranchThatIsMissingNotAllowedOrWithoutAReasonIsRefused(t *testing.T) {
+func TestABranchThatIsMissingNotAllowedOrWithoutAReasonIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, remote := range []bool{true, false} {
 		w := newChooser(t)
@@ -322,7 +322,7 @@ func TestAC5ABranchThatIsMissingNotAllowedOrWithoutAReasonIsRefused(t *testing.T
 	}
 }
 
-func TestAC5ARemoteThatDoesNotAnswerRefusesNoBranch(t *testing.T) {
+func TestARemoteThatDoesNotAnswerRefusesNoBranch(t *testing.T) {
 	t.Parallel()
 	w := newChooser(t)
 	bare := w.upstream("origin", "main")
@@ -347,7 +347,7 @@ func choosing() map[string]string {
 	return agentWork("workflows/small.toml", flow)
 }
 
-func TestAC2AChosenBranchIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T) {
+func TestAChosenBranchIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T) {
 	t.Parallel()
 	m := alone(t, choosing())
 	git(t, m.child, "branch", fixes)

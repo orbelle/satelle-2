@@ -186,7 +186,7 @@ const (
 	silent = "the factory is not served"
 )
 
-func TestScreenShowsTheFactoryAndKeepsItselfUpToDateAC1(t *testing.T) {
+func TestScreenShowsTheFactoryAndKeepsItselfUpToDate(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	id := w.story("Part one", part("one", "2", "2"))
@@ -204,7 +204,7 @@ func TestScreenShowsTheFactoryAndKeepsItselfUpToDateAC1(t *testing.T) {
 	s.ends()
 }
 
-func TestScreenEndsOnlyOnQAndCtrlCAC3(t *testing.T) {
+func TestScreenEndsOnlyOnQAndCtrlC(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	for _, key := range []string{"q", "\x03"} {
@@ -224,7 +224,7 @@ func TestScreenEndsOnlyOnQAndCtrlCAC3(t *testing.T) {
 	}
 }
 
-func TestScreenOnlyReadsAndDoesNotStartServeAC4(t *testing.T) {
+func TestScreenOnlyReadsAndDoesNotStartServe(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.story("Part one", part("one", "2", "2"))
@@ -254,7 +254,7 @@ func TestScreenOnlyReadsAndDoesNotStartServeAC4(t *testing.T) {
 	}
 }
 
-func TestScreenIsNotShownWithoutATerminalOrOutsideAFactoryAC5(t *testing.T) {
+func TestScreenIsNotShownWithoutATerminalOrOutsideAFactory(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	pts := w.terminal().pts
@@ -300,7 +300,7 @@ func (s *terminal) quits() {
 	s.inOrder(false)
 }
 
-func TestAC1AC4AnOpenScreenGoesOnAsTheNewProgram(t *testing.T) {
+func TestAnOpenScreenGoesOnAsTheNewProgram(t *testing.T) {
 	t.Parallel()
 	w := newOlderWorld(t)
 	scratch := filepath.Join(w.stage, "scratch")
@@ -320,7 +320,7 @@ func TestAC1AC4AnOpenScreenGoesOnAsTheNewProgram(t *testing.T) {
 	}
 }
 
-func TestAC2AScreenThatCannotGoOnKeepsWorkingAndSaysHow(t *testing.T) {
+func TestAScreenThatCannotGoOnKeepsWorkingAndSaysHow(t *testing.T) {
 	t.Parallel()
 	for name, text := range map[string]string{
 		"it does not run":      "no program",
@@ -355,7 +355,7 @@ func TestAC2AScreenThatCannotGoOnKeepsWorkingAndSaysHow(t *testing.T) {
 	}
 }
 
-func TestAC3AScreenOfAnotherVersionNamesBoth(t *testing.T) {
+func TestAScreenOfAnotherVersionNamesBoth(t *testing.T) {
 	t.Parallel()
 	w := newOlderWorld(t)
 	w.serve()

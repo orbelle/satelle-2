@@ -53,7 +53,7 @@ func newYard(t *testing.T) *world {
 	return w
 }
 
-func TestAC4StatusSaysThatTheBacklogIsFullAndWhy(t *testing.T) {
+func TestStatusSaysThatTheBacklogIsFullAndWhy(t *testing.T) {
 	t.Parallel()
 	w := newYard(t)
 	w.serve()
@@ -94,7 +94,7 @@ func TestAC4StatusSaysThatTheBacklogIsFullAndWhy(t *testing.T) {
 	w.stop()
 }
 
-func TestAC6TheOrderIsSetFromTheCommandLine(t *testing.T) {
+func TestTheOrderIsSetFromTheCommandLine(t *testing.T) {
 	t.Parallel()
 	w := newYard(t)
 	one, two := w.story("One", "a text"), w.story("Two", "a text")
@@ -112,7 +112,7 @@ func TestAC6TheOrderIsSetFromTheCommandLine(t *testing.T) {
 	}
 }
 
-func TestAC5WaitingStoriesAreShownInTwoNumbers(t *testing.T) {
+func TestWaitingStoriesAreShownInTwoNumbers(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	if out := w.ok("status"); strings.Contains(out, "ready to start") {

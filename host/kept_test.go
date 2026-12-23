@@ -21,7 +21,7 @@ func (w *trial) worded(title string) string {
 	return file
 }
 
-func TestAC4AStoryIsKeptInAnOutageAndCarriedOutOnce(t *testing.T) {
+func TestAStoryIsKeptInAnOutageAndCarriedOutOnce(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()
@@ -100,7 +100,7 @@ func TestAC4AStoryIsKeptInAnOutageAndCarriedOutOnce(t *testing.T) {
 	}
 }
 
-func TestAC4AStoryThatAScriptRaisesInAnOutageIsKeptOnce(t *testing.T) {
+func TestAStoryThatAScriptRaisesInAnOutageIsKeptOnce(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.apply()
@@ -130,7 +130,7 @@ func TestAC4AStoryThatAScriptRaisesInAnOutageIsKeptOnce(t *testing.T) {
 	}
 }
 
-func TestAC4AnOrderThatComesAgainAfterAnOutageFindsWhatWasKept(t *testing.T) {
+func TestAnOrderThatComesAgainAfterAnOutageFindsWhatWasKept(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.apply()
@@ -170,7 +170,7 @@ func TestAC4AnOrderThatComesAgainAfterAnOutageFindsWhatWasKept(t *testing.T) {
 	}
 }
 
-func TestAC4AnOrderWhoseWordsWereReplacedInAnOutageIsDoneOnce(t *testing.T) {
+func TestAnOrderWhoseWordsWereReplacedInAnOutageIsDoneOnce(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.apply()
@@ -227,7 +227,7 @@ func TestAC4AnOrderWhoseWordsWereReplacedInAnOutageIsDoneOnce(t *testing.T) {
 	said("sto_1", "later")
 }
 
-func TestAC4AnOldOutageKeepsNothingWaitingWhenServeDoesNotRun(t *testing.T) {
+func TestAnOldOutageKeepsNothingWaitingWhenServeDoesNotRun(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	a, _ := s.pair()

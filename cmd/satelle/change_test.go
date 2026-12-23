@@ -54,7 +54,7 @@ func TestTheWorkflowChangesWhileOneStoryIsStoppedAndAnotherRuns(t *testing.T) {
 	w.stop()
 }
 
-func TestAC5AnAgentIsTakenOutOnlyWhenNoOtherStoryNeedsIt(t *testing.T) {
+func TestAnAgentIsTakenOutOnlyWhenNoOtherStoryNeedsIt(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "scripts/validate", "test -s", "\"$SATELLE\" check || exit 1\ntest -s")
 	other := w.story("Part one", part("one", "2", "2"), `repository = "child"`, `tags = ["risk:high"]`)

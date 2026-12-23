@@ -238,7 +238,7 @@ exit 75`)
 	}
 }
 
-func TestAC4ASecretThatWasReadBeforeTheChangeIsHiddenAfterIt(t *testing.T) {
+func TestASecretThatWasReadBeforeTheChangeIsHiddenAfterIt(t *testing.T) {
 	t.Parallel()
 	w := newWorldWith(t, copies)
 	w.edit("satelle.toml", "[repositories.child]", "[secrets.IMAGES]\ncommand = \"vault\"\n\n[repositories.child]\nsecrets = [\"IMAGES\"]")
@@ -279,7 +279,7 @@ echo "pushed with $IMAGES"`)
 	}))
 }
 
-func TestAC4WhatServeInheritedReachesNoneOfItsChildren(t *testing.T) {
+func TestWhatServeInheritedReachesNoneOfItsChildren(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	f := w.small("small", oneCommand)

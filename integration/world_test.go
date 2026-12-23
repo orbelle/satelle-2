@@ -475,7 +475,7 @@ func (m *machine) boot() {
 		t.Fatalf("the unit starts nothing:\n%s", unit)
 	}
 	cmd := fixtureCommand(t, starts[1], "service", "run")
-	cmd.Dir, cmd.Env = m.home, append(reapNamed(), "HOME="+m.home, "STAGE="+m.stage, "PATH=/usr/bin:/bin")
+	cmd.Dir, cmd.Env = m.home, append(handedOn(), "HOME="+m.home, "STAGE="+m.stage, "PATH=/usr/bin:/bin")
 	for _, e := range regexp.MustCompile(`(?m)^Environment="(.*)"$`).FindAllStringSubmatch(string(unit), -1) {
 		cmd.Env = append(cmd.Env, e[1])
 	}

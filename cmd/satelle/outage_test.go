@@ -21,7 +21,7 @@ func (w *world) joined(until time.Time) {
 		unheard, until.Format(time.RFC3339Nano)))
 }
 
-func TestAC4StoryNewAndReviseSayThatTheyWaitForTheServer(t *testing.T) {
+func TestStoryNewAndReviseSayThatTheyWaitForTheServer(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.joined(time.Now().Add(time.Hour))

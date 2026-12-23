@@ -7,8 +7,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 )
+
+const CoverEnv = "GOCOVERDIR"
 
 type Program struct {
 	Cmd   *exec.Cmd
@@ -36,6 +40,9 @@ func Start(t testing.TB, cmd *exec.Cmd) *Program {
 		p.err = cmd.Wait()
 	}()
 	t.Cleanup(func() {
+		if os.Getenv(CoverEnv) != "" {
+			p.endByItself()
+		}
 		p.Kill()
 		if t.Failed() {
 			t.Logf("%s said:\n%s", p.name, p.Said())
@@ -72,6 +79,14 @@ func (p *Program) Alive() {
 func (p *Program) Wait() error {
 	<-p.ended
 	return p.err
+}
+
+func (p *Program) endByItself() {
+	p.Cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-p.ended:
+	case <-time.After(10 * time.Second):
+	}
 }
 
 func (p *Program) Kill() {

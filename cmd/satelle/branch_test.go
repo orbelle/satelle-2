@@ -7,7 +7,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-func TestAC3AStoryLandsOnTheBranchItsAgentChose(t *testing.T) {
+func TestAStoryLandsOnTheBranchItsAgentChose(t *testing.T) {
 	t.Parallel()
 	const reason = "it is a fix for 1.2"
 	w := newWorld(t,

@@ -120,65 +120,54 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 	}
 }
 
-func TestAC2EachProgramGivesANamedAnswer(t *testing.T) {
+func TestEachProgramGivesANamedAnswerAndCanNameABranch(t *testing.T) {
 	w := newTrial(t)
-	for _, program := range []string{"claude", "grok", "agy"} {
-		t.Run(program, func(t *testing.T) {
-			t.Parallel()
-			s := session{id: newUUID(), dir: t.TempDir(), answers: []string{"keep", "stale"}, prompt: "looks stale sto_2\n- item: x\n- step: s\n- gate: g\n"}
-			r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
-			if r.Verdict != engine.Passed || r.Answer != "stale" || !slices.Equal(r.Because, []string{"sto_2"}) {
-				t.Errorf("%+v", r)
-			}
-			told := strings.Join(adapters[program].args(s), " ")
-			if program == "grok" {
-				told = read(t, w.sessionDir(s.id), "prompt.md")
-			}
-			for _, want := range []string{`"keep"`, `"stale"`, `"because"`, "the ID of each story that made it so"} {
-				if !strings.Contains(told, want) {
-					t.Errorf("it is not told %s: %s", want, told)
+	for _, c := range []struct {
+		name  string
+		asked session
+		right func(engine.Report) bool
+		told  []string
+		other session
+	}{
+		{"an answer", session{answers: []string{"keep", "stale"}, prompt: "looks stale sto_2\n- item: x\n- step: s\n- gate: g\n"},
+			func(r engine.Report) bool { return r.Answer == "stale" && slices.Equal(r.Because, []string{"sto_2"}) },
+			[]string{`"keep"`, `"stale"`, `"because"`, "the ID of each story that made it so"},
+			session{answers: []string{`a "b"`}}},
+		{"a branch", session{branches: true, prompt: "branch release/1.2 a fix for it\n- item: x\n- step: s\n- default branch: main\n"},
+			func(r engine.Report) bool {
+				return r.Branch != nil && *r.Branch == engine.Chosen{Name: "release/1.2", Reason: "a fix for it"}
+			},
+			[]string{`"branch"`, `"branch_reason"`, branchOf, branchReasonOf},
+			session{branches: true}},
+	} {
+		for _, program := range []string{"claude", "grok", "agy"} {
+			t.Run(c.name+" of "+program, func(t *testing.T) {
+				t.Parallel()
+				s := c.asked
+				s.id, s.dir = newUUID(), t.TempDir()
+				r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
+				if r.Verdict != engine.Passed || !c.right(r) {
+					t.Errorf("%+v", r)
 				}
-			}
-		})
-	}
-	var schema struct {
-		Properties map[string]any
-		Required   []string
-	}
-	must(t, json.Unmarshal([]byte(session{answers: []string{`a "b"`}}.schema()), &schema))
-	if len(schema.Properties) != 4 || len(schema.Required) != 4 {
-		t.Errorf("%+v", schema)
-	}
-}
-
-func TestAC2EachProgramCanNameABranch(t *testing.T) {
-	w := newTrial(t)
-	for _, program := range []string{"claude", "grok", "agy"} {
-		t.Run(program, func(t *testing.T) {
-			t.Parallel()
-			s := session{id: newUUID(), dir: t.TempDir(), branches: true, prompt: "branch release/1.2 a fix for it\n- item: x\n- step: s\n- default branch: main\n"}
-			r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
-			if r.Verdict != engine.Passed || r.Branch == nil || *r.Branch != (engine.Chosen{Name: "release/1.2", Reason: "a fix for it"}) {
-				t.Errorf("%+v", r)
-			}
-			told := strings.Join(adapters[program].args(s), " ")
-			if program == "grok" {
-				told = read(t, w.sessionDir(s.id), "prompt.md")
-			}
-			for _, want := range []string{`"branch"`, `"branch_reason"`, branchOf, branchReasonOf} {
-				if !strings.Contains(told, want) {
-					t.Errorf("it is not told %s: %s", want, told)
+				told := strings.Join(adapters[program].args(s), " ")
+				if program == "grok" {
+					told = read(t, w.sessionDir(s.id), "prompt.md")
 				}
-			}
-		})
-	}
-	var schema struct {
-		Properties map[string]any
-		Required   []string
-	}
-	must(t, json.Unmarshal([]byte(session{branches: true}.schema()), &schema))
-	if len(schema.Properties) != 4 || len(schema.Required) != 4 {
-		t.Errorf("%+v", schema)
+				for _, want := range c.told {
+					if !strings.Contains(told, want) {
+						t.Errorf("it is not told %s: %s", want, told)
+					}
+				}
+			})
+		}
+		var schema struct {
+			Properties map[string]any
+			Required   []string
+		}
+		must(t, json.Unmarshal([]byte(c.other.schema()), &schema))
+		if len(schema.Properties) != 4 || len(schema.Required) != 4 {
+			t.Errorf("%s: %+v", c.name, schema)
+		}
 	}
 }
 
@@ -536,7 +525,7 @@ func TestTheLastWordsOfAProgramAreReadWithoutANewline(t *testing.T) {
 	}
 }
 
-func TestAC4TrustAddsOneFolderAndLeavesTheOtherSettings(t *testing.T) {
+func TestTrustAddsOneFolderAndLeavesTheOtherSettings(t *testing.T) {
 	const dir = "/work/a & b"
 	for _, c := range []struct{ name, before, after string }{
 		{"no list", "{\n  \"n\": 1.50,\n  \"z\": {\"b\":1, \"a\":2}\n}\n", "{\n  \"KEY\": [\"DIR\"],\n  \"n\": 1.50,\n  \"z\": {\"b\":1, \"a\":2}\n}\n"},
@@ -588,7 +577,7 @@ func TestAC4TrustAddsOneFolderAndLeavesTheOtherSettings(t *testing.T) {
 	}
 }
 
-func TestAC3AFaultOfAnAgentIsNamedWithWhatMendsIt(t *testing.T) {
+func TestAFaultOfAnAgentIsNamedWithWhatMendsIt(t *testing.T) {
 	home := t.TempDir()
 	root := filepath.Join(home, "factory")
 	path := filepath.Join(home, agy.trust.file)
@@ -619,7 +608,7 @@ func TestAC3AFaultOfAnAgentIsNamedWithWhatMendsIt(t *testing.T) {
 	}
 }
 
-func TestAC3ASecretInAnAnswerIsHiddenWhenAnotherProgramTakesTheSessionOver(t *testing.T) {
+func TestASecretInAnAnswerIsHiddenWhenAnotherProgramTakesTheSessionOver(t *testing.T) {
 	const secret = "said-in-a-look-4711"
 	conceal(secret)
 	w := newTrial(t)

@@ -45,7 +45,7 @@ func (w *trial) tried(commit string) string {
 	return id
 }
 
-func TestAC1ATrialIsRaisedOnACommitThatIsNotMergedOrApplied(t *testing.T) {
+func TestATrialIsRaisedOnACommitThatIsNotMergedOrApplied(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.allows("first", "")
@@ -65,7 +65,7 @@ func TestAC1ATrialIsRaisedOnACommitThatIsNotMergedOrApplied(t *testing.T) {
 	}
 }
 
-func TestAC1ACommitThatCannotBeAppliedIsRefusedWithTheReason(t *testing.T) {
+func TestACommitThatCannotBeAppliedIsRefusedWithTheReason(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.allows("first", "")
@@ -85,7 +85,7 @@ func TestAC1ACommitThatCannotBeAppliedIsRefusedWithTheReason(t *testing.T) {
 	}
 }
 
-func TestAC2ATrialTakesWorkflowGateScriptSkillAndAgentFromItsCommit(t *testing.T) {
+func TestATrialTakesWorkflowGateScriptSkillAndAgentFromItsCommit(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
 	w.allows("approval", "")
@@ -124,7 +124,7 @@ func TestAC2ATrialTakesWorkflowGateScriptSkillAndAgentFromItsCommit(t *testing.T
 	}
 }
 
-func TestAC2AProgramFromBeforeTrialsCannotTakeOne(t *testing.T) {
+func TestAProgramFromBeforeTrialsCannotTakeOne(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.allows("first", "")
@@ -140,7 +140,7 @@ func TestAC2AProgramFromBeforeTrialsCannotTakeOne(t *testing.T) {
 	holds(t, err, "trial.toml: unknown key trial")
 }
 
-func TestAC6TheCommitCannotWidenItsSecrets(t *testing.T) {
+func TestTheCommitCannotWidenItsSecrets(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
 	w.vault("echo a-value")
@@ -169,7 +169,7 @@ func TestAC6TheCommitCannotWidenItsSecrets(t *testing.T) {
 	holds(t, err, `satelle.toml: trial names secret "NOBODY"`)
 }
 
-func TestAC4ApplyIsNotHeldUpByTheAgentsOfATrial(t *testing.T) {
+func TestApplyIsNotHeldUpByTheAgentsOfATrial(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
 	w.allows("approval", "")

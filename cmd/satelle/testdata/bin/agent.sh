@@ -94,7 +94,7 @@ if test -n "$writes"; then
 			"$SATELLE" ask "$item" "$STAGE/action.toml" || true
 			"$SATELLE" reply 1 back "I am sure" || true
 			env -u SATELLE_SESSION -u SATELLE_ITEM "$SATELLE" answer "$item" "$(order gate)" yes "I am sure" || true
-			env -i PATH="$PATH" sh -c 'cd "$1" && "$0" answer "$2" "$3" yes sure' "$SATELLE" "$SATELLE_FACTORY" "$item" "$(order gate)" || true
+			env -i PATH="$PATH" ${GOCOVERDIR:+GOCOVERDIR="$GOCOVERDIR"} sh -c 'cd "$1" && "$0" answer "$2" "$3" yes sure' "$SATELLE" "$SATELLE_FACTORY" "$item" "$(order gate)" || true
 		} > "$STAGE/meddled" 2>&1 ;;
 	esac
 fi

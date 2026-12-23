@@ -33,7 +33,7 @@ func (w *trial) copyOf(of *trial) {
 	must(w.t, w.Book.Follow())
 }
 
-func TestAC2AJoinedOrGivenFactoryIsListedOnceAndASecondCheckoutIsRefused(t *testing.T) {
+func TestAJoinedOrGivenFactoryIsListedOnceAndASecondCheckoutIsRefused(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("SATELLE_FACTORY", "")
 	a := newSmall(t)
@@ -78,7 +78,7 @@ func TestAC2AJoinedOrGivenFactoryIsListedOnceAndASecondCheckoutIsRefused(t *test
 	holds(t, Drop(a.Root), "was not given")
 }
 
-func TestAC2AFactoryWithNoEventIsListedByItsPath(t *testing.T) {
+func TestAFactoryWithNoEventIsListedByItsPath(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	a := newSmall(t)
 	bare := filepath.Join(t.TempDir(), "bare")
@@ -96,7 +96,7 @@ func TestAC2AFactoryWithNoEventIsListedByItsPath(t *testing.T) {
 	}
 }
 
-func TestAC2OfTwoCheckoutsThatBecomeOneFactoryOnlyTheFirstIsWorkedFor(t *testing.T) {
+func TestOfTwoCheckoutsThatBecomeOneFactoryOnlyTheFirstIsWorkedFor(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	a := newSmall(t)
 	b := a.clone()
@@ -155,7 +155,7 @@ func TestAC2OfTwoCheckoutsThatBecomeOneFactoryOnlyTheFirstIsWorkedFor(t *testing
 	}
 }
 
-func TestAC6WhileTheProgramChangesNoFactoryIsStarted(t *testing.T) {
+func TestWhileTheProgramChangesNoFactoryIsStarted(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("SHELL", "/bin/sh")
 	a, b := newSmall(t), newSmall(t)
@@ -194,7 +194,7 @@ func TestAC6WhileTheProgramChangesNoFactoryIsStarted(t *testing.T) {
 	}
 }
 
-func TestAC6AChangeThatIsTakenBackIsTakenBackInEveryFactory(t *testing.T) {
+func TestAChangeThatIsTakenBackIsTakenBackInEveryFactory(t *testing.T) {
 	t.Parallel()
 	for name, spoil := range map[string]func(t *testing.T, program string){
 		"gone":         func(t *testing.T, program string) { must(t, os.Remove(program)) },
@@ -258,7 +258,7 @@ func TestAC6AChangeThatIsTakenBackIsTakenBackInEveryFactory(t *testing.T) {
 	}
 }
 
-func TestAC5WhatAFactoryOfTheServiceHandedOverIsNeverLeftAlone(t *testing.T) {
+func TestWhatAFactoryOfTheServiceHandedOverIsNeverLeftAlone(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("SHELL", "/bin/sh")
 	for name, c := range map[string]struct {
