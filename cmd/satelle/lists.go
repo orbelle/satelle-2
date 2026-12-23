@@ -135,7 +135,7 @@ func (c call) storyShow(f *host.Factory) error {
 	}
 	c.table(gates)
 	c.say("\nledger")
-	c.entries(s.Ledger)
+	c.entries(s.Ledger, machinesOf(f.Joined()))
 	return nil
 }
 
@@ -185,7 +185,7 @@ func (c call) print(s host.Status) {
 		c.hosts(s.Joined.Hosts, s.Runs)
 	}
 	if s.Remotes != nil {
-		c.remotes(*s.Remotes, s.Runs)
+		c.remotes(*s.Remotes, s.Runs, machinesIn(s))
 	}
 	if len(s.Load) != 0 {
 		c.say("\nload")
@@ -331,7 +331,7 @@ func changes(s host.Status) string {
 		}
 	}
 	var runs []string
-	for _, l := range stories(of) {
+	for _, l := range stories(of, machinesIn(s)) {
 		runs = append(runs, fmt.Sprintf("%s at %s, %s", l.Item, l.Step, l.What))
 	}
 	if len(runs) == 0 {
@@ -458,7 +458,7 @@ func sections(s host.Status) (parts []section) {
 	for _, part := range []struct {
 		title string
 		lines []host.Line
-	}{{"runs", stories(s.Runs)}, {"waits for a place", s.Places}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person},
+	}{{"runs", stories(s.Runs, machinesIn(s))}, {"waits for a place", s.Places}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person},
 		{"for the orchestrator", s.Orchestrator}, {"on hold", s.OnHold}, {"on another commit", s.Others}} {
 		if len(part.lines) == 0 {
 			continue
@@ -520,7 +520,7 @@ func lacking(s host.Status) section {
 	if s.Joined != nil {
 		for _, h := range s.Joined.Hosts {
 			if !h.This {
-				add(h.Name(), h.Lacks())
+				add(cloud.NameOf(s.Joined.Hosts, h.ID), h.Lacks())
 			}
 		}
 	}
@@ -536,10 +536,19 @@ func stateText(state string, until time.Time) string {
 
 func clock(at time.Time) string { return at.Local().Format("2006-01-02 15:04:05") }
 
-func stories(runs []host.Line) (rows []host.Line) {
+func machinesOf(j *host.Joined, _ error) []cloud.Host {
+	if j == nil {
+		return nil
+	}
+	return j.Hosts
+}
+
+func machinesIn(s host.Status) []cloud.Host { return machinesOf(s.Joined, nil) }
+
+func stories(runs []host.Line, hosts []cloud.Host) (rows []host.Line) {
 	for _, l := range runs {
 		if l.Host != "" {
-			l.What += " on " + l.Host
+			l.What += " on " + cloud.Called(l.Host, hosts)
 		}
 		i := slices.IndexFunc(rows, func(r host.Line) bool { return r.Item == l.Item })
 		if i < 0 {
@@ -558,12 +567,12 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 	if len(hosts) == 0 {
 		return
 	}
-	c.say("\nhosts")
+	c.say("\nmachines")
 	var rows [][]string
 	for _, h := range hosts {
 		this := ""
 		if h.This {
-			this = "this host"
+			this = "this machine"
 		}
 		role := roleOf(h)
 		if h.Gone {
@@ -598,16 +607,16 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{h.Name(), role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), this, load,
+		rows = append(rows, []string{cloud.NameOf(hosts, h.ID), role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), this, load,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {
-		c.say("the prime hands the work out, and every host that serves does some of it")
+		c.say("the prime hands the work out, and every machine that serves does some of it")
 	}
 }
 
-func (c call) remotes(all host.Remotes, runs []host.Line) {
+func (c call) remotes(all host.Remotes, runs []host.Line, hosts []cloud.Host) {
 	c.say("\nremotes")
 	if all.Why != "" {
 		c.say("  %s", all.Why)
@@ -625,7 +634,7 @@ func (c call) remotes(all host.Remotes, runs []host.Line) {
 		}
 		works := ""
 		if r.Host != "" {
-			works = "on " + r.Host + ", does " + cmp.Or(strings.Join(does, ", "), "nothing now")
+			works = "on " + cloud.Called(r.Host, hosts) + ", does " + cmp.Or(strings.Join(does, ", "), "nothing now")
 		}
 		rows = append(rows, []string{r.ID, r.Name, r.Says(), "started " + clock(r.Started) + " by " + r.By, "runs for " + r.Ran(time.Now()), works, r.Reason})
 	}
@@ -674,11 +683,19 @@ func (c call) log(f *host.Factory) error {
 	if c.json {
 		return c.encode(entries(events))
 	}
-	c.entries(entries(events))
+	c.entries(entries(events), machinesOf(f.Joined()))
 	return nil
 }
 
-func (c call) entries(list []entry) {
+func (c call) entries(list []entry, known []cloud.Host) {
+	known = slices.Clone(known)
+	for _, e := range list {
+		var said struct{ Host string }
+		json.Unmarshal(e.Evidence, &said)
+		if h, ok := cloud.Recorded(said.Host); ok {
+			known = append(known, h)
+		}
+	}
 	var rows [][]string
 	for _, e := range list {
 		at, _ := time.Parse(time.RFC3339Nano, e.At)
@@ -688,14 +705,18 @@ func (c call) entries(list []entry) {
 			Brought                                                                     engine.Brought
 		}
 		json.Unmarshal(e.Evidence, &said)
-		what := []string{e.Did}
+		did := e.Did
+		if op, ok := strings.CutPrefix(did, "host."); ok {
+			did = "machine." + op
+		}
+		what := []string{did}
 		for _, v := range []string{said.Act, said.Gate, said.Command, said.Agent, said.Verdict} {
 			if v != "" {
 				what = append(what, v)
 			}
 		}
 		if said.State != "" {
-			what = append(what, "on", said.Host, said.State)
+			what = append(what, "on", cloud.Called(said.Host, known), said.State)
 		}
 		if said.To != "" {
 			what = append(what, "to", said.To)

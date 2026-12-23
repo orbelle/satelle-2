@@ -59,6 +59,7 @@ type cell struct {
 	Now   []line
 	Ago   time.Time
 	Age   string
+	Seen  int64
 }
 
 type field struct {
@@ -66,6 +67,7 @@ type field struct {
 	Text  string
 	At    time.Time
 	Age   string
+	Seen  int64
 	List  []point
 	part
 }
@@ -247,16 +249,10 @@ func (p page) Held(lines []line) table {
 
 type machine struct {
 	cloud.Host
+	Called  string
 	Program cloud.Compared
 	Runs    []line
 	Remote  *engine.RemoteRun
-}
-
-func (m machine) Name() string {
-	if m.ID == 0 {
-		return m.Remote.ID
-	}
-	return m.Host.Name()
 }
 
 type agent struct {
@@ -274,7 +270,7 @@ func machines(hosts []cloud.Host, runs []line, state engine.State) (all []machin
 		if r != nil {
 			shown[r.ID] = true
 		}
-		m := machine{Host: h, Program: h.Compared(hosts), Remote: r}
+		m := machine{Host: h, Called: cloud.NameOf(hosts, h.ID), Program: h.Compared(hosts), Remote: r}
 		for _, run := range runs {
 			if !h.Gone && run.Worker == h.Worker() && !slices.ContainsFunc(m.Runs, func(l line) bool { return l.Item == run.Item }) {
 				m.Runs = append(m.Runs, run)
@@ -284,7 +280,7 @@ func machines(hosts []cloud.Host, runs []line, state engine.State) (all []machin
 	}
 	for _, r := range state.OpenRemotes() {
 		if !shown[r.ID] {
-			all = append(all, machine{Remote: r})
+			all = append(all, machine{Called: r.ID, Remote: r})
 		}
 	}
 	return all
@@ -311,11 +307,7 @@ func (p page) Machines() table {
 	t := p.table("machines", "No machine has been seen yet.", "Machine", "Role", "Now", "Places", "Last seen")
 	prime, _ := cloud.PrimeOf(p.Hosts)
 	for _, h := range machines(p.Hosts, p.Status.Runs, p.state) {
-		name := h.Name()
-		if h.ID != 0 {
-			name = cloud.NameOf(p.Hosts, h.ID)
-		}
-		r := p.row(h.key(), name)
+		r := p.row(h.key(), h.Called)
 		if runs, of := h.Host.Runs(), prime.Runs(); runs != nil && of != nil && runs.Version != of.Version {
 			r.Cells[0].Note = strings.TrimPrefix(runs.Version, "v")
 		}
@@ -345,7 +337,9 @@ func (p page) Machines() table {
 		if n := h.Places(); n != 0 {
 			places = fmt.Sprint(n)
 		}
-		r.Cells = append(r.Cells, role, now, cell{Text: fmt.Sprintf("%d / %s", len(h.Runs), places)}, p.age(h.Seen))
+		last := p.age(h.Seen)
+		last.Seen = h.ID
+		r.Cells = append(r.Cells, role, now, cell{Text: fmt.Sprintf("%d / %s", len(h.Runs), places)}, last)
 		if r.Open {
 			r.Fields = p.machine(h)
 		}
@@ -401,7 +395,7 @@ func (p page) machine(h machine) []field {
 	if h.HandedBack {
 		fields = append(fields, field{Label: "Role", Text: "handed the role back"})
 	}
-	return append(fields, field{Label: "Last seen", At: h.Seen})
+	return append(fields, field{Label: "Last seen", At: h.Seen, Seen: h.ID})
 }
 
 func (p page) Agents() table {

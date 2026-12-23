@@ -158,7 +158,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	often(looking, func() {
 		if f.role.many() {
 			if err := f.learn(tidying); err != nil && tidying.Err() == nil {
-				tell("what this host can do is not known: " + err.Error())
+				tell("what this machine can do is not known: " + err.Error())
 			}
 		}
 	})

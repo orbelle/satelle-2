@@ -68,9 +68,9 @@ func (s *site) fleet(n int, config string, flows map[string]string, scripts map[
 			m.serve()
 		}
 		if i == 0 {
-			m.says("this host is prime under number")
+			m.says("this machine is prime under number")
 		} else {
-			m.says("this host stands by for work")
+			m.says("this machine stands by for work")
 		}
 	}
 	return fl
@@ -407,7 +407,7 @@ func TestAC4AC6TheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOther
 	var prime *member
 	b.until("another is prime", func() bool {
 		for _, m := range []*member{b, c} {
-			if strings.Contains(m.said.String(), "this host is prime under number") {
+			if strings.Contains(m.said.String(), "this machine is prime under number") {
 				prime = m
 			}
 		}
@@ -1308,7 +1308,7 @@ func TestAC1AC3AStepForThePrimeIsGivenToNoOtherMachine(t *testing.T) {
 	refused := func(when string) {
 		t.Helper()
 		who, why, full := w.assign(t.Context(), a)
-		if who != "" || !slices.Equal(full, []string{"host 1"}) || !strings.Contains(why, "(machine 2): only the prime does this step") {
+		if who != "" || !slices.Equal(full, []string{"host 1"}) || !strings.Contains(why, "machine 2: only the prime does this step") {
 			t.Errorf("AC3: %s it goes to %q, and %v are full: %s", when, who, full, why)
 		}
 	}
@@ -1412,7 +1412,7 @@ func TestAC3AStepForThePrimeWaitsForItAndTheNextPrimeDoesIt(t *testing.T) {
 	}
 	a.until("all is sent", func() bool { j, err := a.Joined(); return err == nil && j.Unsent == 0 })
 	a.stop()
-	b.says("this host is prime under number")
+	b.says("this machine is prime under number")
 	b.until("the next prime ends the story", func() bool { return b.ended("sto_2") })
 	b.didOnce(fl.stage, "sto_2", "host 2")
 }
@@ -1437,7 +1437,7 @@ func TestAC3AStepForThePrimeEndsOnTheEarlierPrimeBeforeTheNextOneDoesIt(t *testi
 	a.handsOver()
 	a.hears = nil
 	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
-	b.says("this host is prime under number")
+	b.says("this machine is prime under number")
 	a.cut.Store(false)
 	a.serveNext(takes)
 	b.until("the next prime ends the story", func() bool { return b.ended("sto_1") })

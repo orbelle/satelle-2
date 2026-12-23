@@ -44,9 +44,14 @@ type source struct {
 	settles   func()
 	stop      func()
 	person    string
+	looked    int
+	others    int
+	seen      []cloud.Host
+	unseen    error
 }
 
 func (s *source) Factories(context.Context) ([]pages.Factory, error) {
+	s.others++
 	return s.factories, nil
 }
 
@@ -82,7 +87,23 @@ func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) {
 	return s.hosts, nil
 }
 
+func (s *source) Look(_ context.Context, factory string) func(context.Context) (pages.Seen, error) {
+	return func(context.Context) (pages.Seen, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.looked++
+		return pages.Seen{Head: uint64(len(s.events[factory])), Hosts: s.seen}, s.unseen
+	}
+}
+
+func (s *source) beat(hosts ...cloud.Host) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hosts, s.seen = hosts, hosts
+}
+
 func (s *source) Acts(_ context.Context, _ string, about ...string) (found []cloud.Act, _ error) {
+	s.others++
 	if settles := s.settles; settles != nil {
 		s.settles = nil
 		settles()
@@ -670,7 +691,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "list.go", "rows.go", "story.go", "acts.go", "draft.go", "answers.go", "client.go", "markdown.go", "../web/factory.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "list.go", "rows.go", "story.go", "acts.go", "draft.go", "answers.go", "client.go", "markdown.go", "watch.go", "../web/factory.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -693,6 +714,26 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 }
 
 var beaten = time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)
+
+func TestAC1TheStoryPageNamesTheMachine(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	alone, both := []cloud.Host{{ID: 7, Machine: "attic"}}, []cloud.Host{{ID: 7, Machine: "attic"}, {ID: 9, Machine: "attic"}}
+	for id, c := range map[string]struct{ place, gone string }{"sto_1": {"host 7", "machine 7"}, "sto_2": {"attic (host 7)", "attic"}} {
+		w.source.hosts = alone
+		w.create(id, engine.Created{Title: "One"})
+		w.must(w.book.Do(w.next(id), engine.Actor{Name: "satelle", Kind: ledger.KindSatelle, Place: c.place}, "host 7"))
+		events := w.source.events["fac_1"]
+		page := fmt.Sprintf("/f/fac_1/stories/%s?event=%d", id, events[len(events)-1].Sequence)
+		if body := w.page(page); !strings.Contains(body, "<small>on attic</small>") || !strings.Contains(body, "<dt>Machine</dt><dd>attic</dd>") || strings.Contains(body, "<dt>Host</dt>") {
+			t.Errorf("AC1: the page of %s says\n%s", id, body)
+		}
+		w.source.hosts = both
+		w.shows(page, "on attic (machine 7)", "Machine attic (machine 7) Hash")
+		w.source.hosts = nil
+		w.shows(page, "on machine 7", "Machine "+c.gone+" Hash")
+	}
+}
 
 func TestAC5TheFactoryPageShowsTheNumberAndWhatDecidedIt(t *testing.T) {
 	t.Parallel()

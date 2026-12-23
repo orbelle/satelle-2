@@ -231,7 +231,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		case lacks != nil && !f.role.many():
 			room = lacks.Error()
 		case !prime:
-			room = "is due, and no host is prime now"
+			room = "is due, and no machine is prime now"
 		case f.role.many():
 			room = cmp.Or(said.Waits[a.Item], a.Reason)
 			full = a.Works() && slices.Contains(said.Places, a.Item)
@@ -305,7 +305,7 @@ func (f *Factory) ofOutage(s *Status, titles map[string]string) error {
 		return err
 	}
 	for _, p := range waits {
-		s.Waits = append(s.Waits, Line{Item: p.Item, Step: p.Step, What: fmt.Sprintf("%s was set aside on %s, and waits to be taken", p.what(), p.host)})
+		s.Waits = append(s.Waits, Line{Item: p.Item, Step: p.Step, What: fmt.Sprintf("%s was set aside on %s, and waits to be taken", p.what(), cloud.Called(p.host, f.role.known()))})
 	}
 	return nil
 }
@@ -475,7 +475,7 @@ func (s *Status) remotes(applied engine.Applied, state engine.State) {
 	case r.Off:
 		r.Why = "remotes are switched off"
 	case !s.Serving && !slices.ContainsFunc(s.Joined.Hosts, func(h cloud.Host) bool { return h.Prime }):
-		r.Why = "none is started or stopped while no host is prime"
+		r.Why = "none is started or stopped while no machine is prime"
 	}
 	s.Remotes = &r
 }

@@ -143,7 +143,7 @@ func TestAC2OnlyAChangeOfStateIsRecorded(t *testing.T) {
 		!strings.Contains(got[1].Reason, "the first fault") || got[1].Program != "claude" || got[1].Model != "coder-model" {
 		t.Errorf("these are recorded: %+v", got)
 	}
-	if out := w.ok("log"); !strings.Contains(out, "host.checked coder on ") || !strings.Contains(out, " "+cloud.Failing+" ") {
+	if out := w.ok("log"); !strings.Contains(out, "machine.checked coder on ") || !strings.Contains(out, " "+cloud.Failing+" ") {
 		t.Errorf("the log does not say what was recorded:\n%s", out)
 	}
 	w.stop()

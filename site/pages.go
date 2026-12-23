@@ -79,7 +79,7 @@ var productPage = assets.Page("product", `{{template "head" .Layout}}
 <p>A pass follows the route onward; a rejection returns the item with findings; too many rejections hold it. An agent's own report of a pass is never evidence, and no agent moves an item between stations: the kernel does.</p>
 
 <h2>The ledger</h2>
-<p>One hub writes the factory's <strong>ledger</strong>. Every write is one transaction, and every event records its actor, the actor's kind (person, agent or satelle), session, host and time, chained by hash to the one before. Other machines hold a verified replica; a replica that disagrees is quarantined, never merged. Gate evidence is bound to the revision, the policy and the gate.</p>
+<p>One hub writes the factory's <strong>ledger</strong>. Every write is one transaction, and every event records its actor, the actor's kind (person, agent or satelle), session, machine and time, chained by hash to the one before. Other machines hold a verified replica; a replica that disagrees is quarantined, never merged. Gate evidence is bound to the revision, the policy and the gate.</p>
 
 <h2>The Andon cord</h2>
 <p>An agent that needs a decision only a person can make (spend, security, an outward-facing or irreversible act, a change to agreed acceptance) pulls the <strong>Andon cord</strong>: it raises a request, and only that item waits. A screener of another model family first checks whether the request is already settled, a duplicate or a waiver in disguise, so only real decisions reach a person.</p>

@@ -38,6 +38,7 @@ type Config struct {
 	Trial        *engine.Trials
 	Remotes      map[string]engine.Remote
 	Apply        *engine.Applies
+	Permits      map[string]string
 
 	source string `toml:"-"`
 }
@@ -342,6 +343,9 @@ func configIn(dir string) (Config, error) {
 		if fault := wrong(c.Remotes[name]); fault != "" {
 			return c, fmt.Errorf("%s: remotes.%s%s", configFile, name, fault)
 		}
+	}
+	if err := wrongPermits(c.Permits); err != nil {
+		return c, fmt.Errorf("%s: %w", configFile, err)
 	}
 	return c, nil
 }

@@ -161,7 +161,7 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 	first.ok("apply")
 	first.login(server, b)
 	first.ok("join")
-	first.serve()
+	prime := first.serve()
 	first.until("the owner's host is prime", func() bool { h, found := first.prime(); return found && h.This })
 
 	vault := filepath.Join(t.TempDir(), "remotes")
@@ -196,7 +196,7 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 		r.ok("join")
 		log := r.serve()
 		logs = append(logs, log)
-		r.until("the remote stands by", func() bool { return strings.Contains(log.log.String(), "and this host stands by for work") })
+		r.until("the remote stands by", func() bool { return strings.Contains(log.log.String(), "and this machine stands by for work") })
 	}
 	row("last used 20")
 
@@ -240,7 +240,7 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 	for _, h := range hosts[1:] {
 		page := b.Open(fmt.Sprintf("%s/f/trial/?open=machine-%d", server, h.ID)).Body
 		if !strings.Contains(page, ">"+cloud.NameOf(hosts, h.ID)+"</button>") || !strings.Contains(page, "<dd>ann (device)</dd>") || h.Signed != cloud.ByDevice {
-			t.Errorf("AC3: the page does not name %s, which signed in as a %s", h.Name(), h.Signed)
+			t.Errorf("AC3: the page does not name %s, which signed in as a %s", cloud.NameOf(hosts, h.ID), h.Signed)
 		}
 	}
 	writeFile(t, filepath.Join(stage, "open"), "")
@@ -266,6 +266,9 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 		t.Errorf("AC4: a revoked key signs in: %v\n%s", err, out)
 	}
 
+	for _, p := range append(logs, prime) {
+		first.stop(p)
+	}
 	said := first.said.String()
 	for _, r := range remotes {
 		said += r.said.String()

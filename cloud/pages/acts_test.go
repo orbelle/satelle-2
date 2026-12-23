@@ -105,6 +105,8 @@ func TestAC1AStoryOffersItsRoutesAndNeedsYouItsAnswersAndQueues(t *testing.T) {
 	w.same("AC1: Needs You with an early queue and a step that is gone", got, "Reason Yes No", "Go on at idea penning shelf Reason Move to inking", "Reason Move to binned", "Start monday")
 }
 
+const again = `<noscript><meta http-equiv="refresh" content="2"></noscript>`
+
 func TestAC2ThePageShowsTheResultOrTheReasonOfTheRefusal(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
@@ -121,7 +123,7 @@ func TestAC2ThePageShowsTheResultOrTheReasonOfTheRefusal(t *testing.T) {
 	}
 	w.shows(at, "move to inking", "ann asked this", "It waits , since", "Reason: try again", "Take it back")
 	w.shows(story, "ann asked: move to inking waits")
-	if w.get(at).Header().Get("Refresh") == "" || w.get(story).Header().Get("Refresh") != "" {
+	if !strings.Contains(w.page(at), again) || strings.Contains(w.page(story), "http-equiv") {
 		t.Error("AC2: only the page of an act that waits asks again by itself")
 	}
 
@@ -132,7 +134,7 @@ func TestAC2ThePageShowsTheResultOrTheReasonOfTheRefusal(t *testing.T) {
 	}
 	w.shows(at, "It was carried out", "Lost limerick")
 	w.hides(at, "Take it back")
-	if w.get(at).Header().Get("Refresh") != "" {
+	if strings.Contains(w.page(at), "http-equiv") {
 		t.Error("AC2: the page of an act that is settled asks again")
 	}
 	w.shows(story, "ann asked: move to inking was carried out")

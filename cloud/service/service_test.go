@@ -274,3 +274,33 @@ func TestAC8TheReportCountsCallsByToolOutcomeAndTime(t *testing.T) {
 		}
 	}
 }
+
+func TestAC8TheReportCountsATaskApartFromTheRequests(t *testing.T) {
+	t.Parallel()
+	r := NewReport("satelle-trial")
+	broken := errors.New("no")
+	for _, fault := range []error{nil, broken} {
+		if err := r.Task(t.Context(), "look", func(ctx context.Context) error {
+			r.TraceQueryEnd(r.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{}), nil, pgx.TraceQueryEndData{CommandTag: pgconn.NewCommandTag("SELECT 7")})
+			return fault
+		}); err != fault {
+			t.Errorf("AC8: the task answers %v and not %v", err, fault)
+		}
+	}
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	text := rec.Body.String()
+	for _, want := range []string{
+		`satelle_request_seconds_count{service="satelle-trial",route="look"} 2`,
+		`satelle_request_errors_total{service="satelle-trial",route="look"} 1`,
+		`satelle_database_statements_total{service="satelle-trial",route="look"} 2`,
+		`satelle_database_rows_total{service="satelle-trial",route="look"} 14`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("AC8: the report does not hold %s:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "satelle_requests_total{") || strings.Contains(text, `route="none"`) {
+		t.Errorf("AC8: a task is counted as a request:\n%s", text)
+	}
+}
