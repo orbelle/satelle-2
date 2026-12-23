@@ -140,12 +140,12 @@ func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 }
 
 func (f *Factory) learn(ctx context.Context) error {
-	if f.lacks(ctx) != nil {
-		return nil
-	}
 	source, err := f.source()
 	if err != nil {
 		return err
+	}
+	if f.lacksAt(ctx, source) != nil {
+		return nil
 	}
 	unread := f.unreadable(ctx, source)
 	f.able.mu.Lock()
