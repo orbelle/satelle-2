@@ -137,6 +137,22 @@ func TestAC9TheRunDocumentSaysHowToConnect(t *testing.T) {
 	}
 }
 
+func TestAC1TheDocumentsSayWhoseTheLimitIsAndWhatIsFinishedNext(t *testing.T) {
+	t.Parallel()
+	for name, wants := range map[string][]string{
+		"SPEC.md":      {"is the factory's, not the kernel's", "The kernel counts and orders.", "The limit is a consideration", "\n- Finishing comes before starting.", "what to finish next"},
+		"SUBSTRATE.md": {"\n### Which item is next\n", "\n#### A gate that judges the room\n", "Where such a gate judges a move, the table does not."},
+		"RUN.md":       {"\n## Finish what holds the most back\n", "\nsatelle order "},
+	} {
+		text := mustRead(t, filepath.Join(repoRoot(t), "docs", name))
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("AC1: docs/%s does not say %q", name, want)
+			}
+		}
+	}
+}
+
 func TestAC7TheDocumentsDescribeAHoldAndWhomAParkedStepIsFor(t *testing.T) {
 	t.Parallel()
 	for name, wants := range map[string][]string{

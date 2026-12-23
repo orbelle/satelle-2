@@ -101,6 +101,17 @@ func (v view) joins(flow Workflow, to, category string, tags []string) (note str
 	return v.room("no place at "+to, category, tags)
 }
 
+func (v view) judgesRoom(groups [][]string) string {
+	if len(groups) == 0 {
+		return ""
+	}
+	name := groups[len(groups)-1][0]
+	if g := v.set.Gates[name]; g.Room == 0 || v.unmet(g.When) != "" {
+		return ""
+	}
+	return name
+}
+
 func noted(reason, note string) string {
 	if note == "" {
 		return reason

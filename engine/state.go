@@ -91,6 +91,7 @@ type State struct {
 	Limits   map[Account]Limit
 	Finished map[string]int
 	Pace     Pace
+	Line     []string
 }
 
 type Account struct {
@@ -163,6 +164,9 @@ type Item struct {
 	Paused  *Pause
 	Rested  time.Duration
 
+	PassedOver int
+	Above      *Above
+
 	Place  string
 	worked time.Duration
 	crowd  time.Duration
@@ -221,6 +225,7 @@ type Outcome struct {
 	Version  string
 	Revision Revision
 	Seq      uint64
+	Backlog  *Backlog `json:",omitempty"`
 }
 
 type Carried struct {
@@ -337,6 +342,11 @@ func (f *folder) follow(e ledger.Event) error {
 			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
 		}
 	}
+	if e.Operation == OpOrdered {
+		if err := with(e, func(v ordered) { f.state.Line = v.Items }); err != nil {
+			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
+		}
+	}
 	if e.Operation == OpLeft {
 		if err := f.left(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
@@ -387,7 +397,7 @@ func (f *folder) fold(e ledger.Event) error {
 		return with(e, func(v Created) {
 			it.Title, it.Text, it.Category, it.Tags = v.Title, v.Text, v.Category, v.Tags
 			it.Results, it.Worded, it.Declined = map[string]Outcome{}, e.Sequence, ""
-			it.Leads = ""
+			it.Leads, it.Request = "", nil
 			if v.Workflow == "" {
 				it.changed(e.Sequence, at)
 				return
@@ -436,6 +446,13 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Place = cmp.Or(v.Worker, it.Place)
 			if v.Look != nil {
 				it.Place = ""
+			} else {
+				it.PassedOver = 0
+			}
+			for _, id := range v.Passes {
+				if other := f.state.Items[id]; other != nil {
+					other.PassedOver++
+				}
 			}
 			if v.Gate == "" && v.Kind == KindAgent {
 				it.Authors = append(it.Authors, Author{Session: v.Session, Family: v.Family})
@@ -530,6 +547,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Counted = false
 	it.Place = ""
 	it.Rested = 0
+	it.PassedOver = 0
 }
 
 func (it *Item) judged(at time.Time) {
@@ -664,7 +682,13 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 	}
 	it.judged(at)
 	if v.Gate != "" {
-		it.Results[k] = Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq}
+		it.Results[k] = Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq, Backlog: open.Backlog}
+		if open.Backlog != nil {
+			it.Above = nil
+			if v.Verdict == Passed && v.Answer == RoomAbove {
+				it.Above = &Above{At: at, Reason: v.Reason}
+			}
+		}
 		return
 	}
 	if v.After != nil {
@@ -762,7 +786,7 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 	it.enter(v.To, v.seq, at)
 	it.Again = was.End && v.To == f.applied.set(it.Version).Workflows[it.Workflow].Place()
 	if was.End {
-		it.Past, it.Failures = false, map[string]int{}
+		it.Past, it.Failures, it.Above = false, map[string]int{}, nil
 		it.Fresh = f.fresh(it.Repository, v.seq, at)
 	}
 	f.passes(it)

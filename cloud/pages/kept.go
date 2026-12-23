@@ -250,6 +250,7 @@ type status struct {
 	Early        []line
 	Load         []load
 	Intake       *engine.Intake
+	Next         *engine.Next
 	Parallel     string
 }
 
@@ -319,7 +320,8 @@ type load struct {
 }
 
 func (k *kept) summary(due []engine.Action) status {
-	s := status{Intake: k.applied.Intake(k.state, time.Now()), Held: engine.Holding(k.applied, k.state, time.Now())}
+	s := status{Intake: k.applied.Intake(k.state, time.Now()), Held: engine.Holding(k.applied, k.state, time.Now()),
+		Next: engine.WhatNext(k.applied, k.state, time.Now())}
 	if pace := k.state.Pace; pace.Limit != 0 {
 		s.Parallel = pace.Says(k.applied.Flow(k.state, time.Now()))
 	}

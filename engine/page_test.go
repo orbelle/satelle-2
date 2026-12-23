@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,6 +52,45 @@ func TestAC6TheInboxOfThePageCanBeApplied(t *testing.T) {
 	w.settle()
 	if got := w.path("sto_1"); !strings.HasPrefix(got, "inbox request returned request inbox request backlog") {
 		t.Fatal(got)
+	}
+}
+
+func TestAC1TheRoomOfThePageWorksAsThePageSays(t *testing.T) {
+	t.Parallel()
+	_, section, _ := strings.Cut(testutil.SubstratePage(t), "\n#### A gate that judges the room\n")
+	_, example, _ := strings.Cut(section, "```toml\n")
+	example, rest, _ := strings.Cut(example, "```")
+	_, script, _ := strings.Cut(rest, "```sh\n")
+	script, _, _ = strings.Cut(script, "```")
+	dir := t.TempDir()
+	for name, text := range map[string]string{"delivery.toml": example, "room": script, "story-shape": "#!/bin/sh\n", "plan": "#!/bin/sh\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set := loaded(t, dir)
+	if notes, err := Check(set); err != nil || len(notes) != 0 {
+		t.Fatalf("%v %v", notes, err)
+	}
+	w := newWorld(t, set)
+	w.loop.Runners[KindCommand] = fake(func(ctx context.Context, a Action) Report {
+		env := []string{"SATELLE_CATEGORY=" + w.item(a.Item).Category}
+		return Commands{Scripts: func(string) string { return dir }, Work: w.work, Env: env}.Run(ctx, a)
+	})
+	w.loop.Take = w.takes(func(a Action) (bool, bool) { return a.Step == "inbox", false })
+	for i, category := range []string{"", "", "", "", "bug"} {
+		id := fmt.Sprintf("sto_%d", i)
+		w.create(id, Created{Category: category})
+		w.approve(id)
+		w.settle()
+	}
+	w.at("sto_2", "backlog")
+	w.at("sto_3", "inbox")
+	w.at("sto_4", "backlog")
+	applied, state := w.fold()
+	n := WhatNext(applied, state, w.now())
+	if n.Full == nil || n.Full.Reason != "4 wait and the limit is 3" || len(n.Above) != 1 || n.Above[0].Reason != "a bug is let in: 3 wait and the limit is 3" {
+		t.Fatalf("%+v", n)
 	}
 }
 

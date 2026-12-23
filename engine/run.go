@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,6 +98,15 @@ func (c Commands) Command(ctx context.Context, a Action, scratch string) (*exec.
 		cmd.Env = append(cmd.Env, "SATELLE_ANSWER="+filepath.Join(scratch, answerFile), "SATELLE_CODE="+a.Code,
 			"SATELLE_FINISHED="+strings.Join(l.Finished, " "), "SATELLE_BESIDE="+strings.Join(l.Beside, " "), "SATELLE_DEPENDENTS="+strings.Join(l.Dependents, " "))
 	}
+	if b := a.Backlog; b != nil {
+		var holds []string
+		for _, id := range slices.Sorted(maps.Keys(b.HoldsBack)) {
+			holds = append(holds, fmt.Sprintf("%s=%d", id, b.HoldsBack[id]))
+		}
+		cmd.Env = append(cmd.Env, "SATELLE_ANSWER="+filepath.Join(scratch, answerFile), "SATELLE_READY="+strings.Join(b.Ready, " "),
+			"SATELLE_DEPENDENT="+strings.Join(b.Dependent, " "), "SATELLE_ON_HOLD="+strings.Join(b.OnHold, " "), "SATELLE_STOPPED="+strings.Join(b.Stopped, " "),
+			"SATELLE_FINISHED="+strings.Join(b.Finished, " "), "SATELLE_HOLDS_BACK="+strings.Join(holds, " "))
+	}
 	if r := a.Request; r != nil {
 		cmd.Env = append(cmd.Env, moveEnv+"BY="+c.hide(r.By), moveEnv+"TO="+r.To, moveEnv+"REASON="+c.hide(r.Reason))
 	}
@@ -119,7 +129,7 @@ func (c Commands) Read(a Action, scratch string, code int, err error) Report {
 		last = cmp.Or(last, a.Command+": "+err.Error())
 		r.Reason = cmp.Or(r.Reason, last)
 	}
-	if a.Look != nil && code == 0 {
+	if (a.Look != nil || a.Backlog != nil) && code == 0 {
 		data, err := os.ReadFile(filepath.Join(scratch, answerFile))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return Report{Verdict: Cannot, Reason: err.Error()}

@@ -102,19 +102,7 @@ func (v view) looking() *Looking {
 	return l
 }
 
-func (v view) dependents() (ids []string) {
-	for _, id := range v.state.Order {
-		d := v.view(v.state.Items[id])
-		tag := d.set.Depends.Tag
-		if d.it.Ended || tag == "" || !slices.Contains(d.it.Tags, tag+":"+v.it.ID) {
-			continue
-		}
-		if d.held() || d.it.Step == d.flow.Place() && d.it.Began.IsZero() || d.step.Park && d.it.Prior == d.flow.Place() {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
+func (v view) dependents() []string { return slices.Clone(v.waiters()[v.it.ID]) }
 
 func (v view) unsaid(to, reason string) error {
 	if v.flow.Look == nil || !v.flow.Steps[to].End {

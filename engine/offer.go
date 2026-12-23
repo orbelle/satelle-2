@@ -26,7 +26,7 @@ func Routes(applied Applied, state State, id string, by Actor) (ways []Way) {
 	if it == nil {
 		return nil
 	}
-	v := decider{applied, state, time.Time{}}.view(it)
+	v := deciding(applied, state, time.Time{}).view(it)
 	may := func(to, at string) bool {
 		_, err := v.take(to, at, "", by)
 		return err == nil
@@ -56,7 +56,7 @@ func Routes(applied Applied, state State, id string, by Actor) (ways []Way) {
 }
 
 func Rewordable(applied Applied, state State, id string) error {
-	v, err := decider{applied, state, time.Time{}}.open(id)
+	v, err := deciding(applied, state, time.Time{}).open(id)
 	if err != nil {
 		return err
 	}

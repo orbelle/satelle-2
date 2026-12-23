@@ -368,6 +368,10 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 		paths = nil
 		made.answers = slices.Sorted(maps.Keys(a.Look.To))
 	}
+	if a.Backlog != nil {
+		paths = nil
+		made.answers = []string{engine.RoomFree, engine.RoomAbove, engine.RoomFull}
+	}
 	facts := []fact{
 		{"item", a.Item},
 		{"category", s.item.Category},
@@ -397,6 +401,11 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 			facts = append(facts, looked(a, applied.Sets[a.Version].Workflows[a.Workflow], state)...)
 		})
 	}
+	if a.Backlog != nil {
+		f.Book.View(func(applied engine.Applied, state engine.State) {
+			facts = append(facts, room(*a.Backlog, applied.Sets[a.Version].Gates[a.Gate].Room, state)...)
+		})
+	}
 	if s.hasCommits() {
 		if made.git, err = s.shared(ctx); err != nil {
 			return s, agent, made, err
@@ -416,7 +425,7 @@ func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *s
 	if err := s.export(ctx, cmp.Or(a.Code, a.Revision.ID), made.dir); err != nil {
 		return nil, err
 	}
-	if !s.hasCommits() || a.Look != nil {
+	if !s.hasCommits() || a.Look != nil || a.Backlog != nil {
 		return facts, nil
 	}
 	diff, err := s.diff(ctx, s.base(), a.Revision.ID)

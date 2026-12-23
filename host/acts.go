@@ -114,6 +114,8 @@ func (f *Factory) Unhold(id, reason string, by engine.Actor) error {
 	return f.Book.Unpause(id, veil(reason), by)
 }
 
+func (f *Factory) Order(ids []string, by engine.Actor) error { return f.Book.Order(ids, by) }
+
 func (f *Factory) Start(queue string, by engine.Actor) (string, error) {
 	due, err := f.Book.Due()
 	if err != nil {

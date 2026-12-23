@@ -22,7 +22,22 @@
 <h1>{{.Name}}</h1>{{$page := .}}
 <p>{{if .Status.Needs}}<a href="{{.Base}}needs">What needs a person: {{.Status.Needs}}</a>{{else}}Nothing needs a person.{{end}}</p>
 {{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}</p>{{end}}
-<section class="panel"><h2>Machines</h2>
+<section class="panel"><h2>Finish next <span class="count">{{.Content.Next.Count}}</span></h2>
+{{with .Status.Next}}{{with .Full}}<p class="tone-held">{{.}}</p>
+<p class="meta">{{len .Waits}} waiting for room, the first in line first: {{range $i, $id := $page.Content.Line}}{{if $i}}, {{end}}<a href="{{$page.Story $id}}">{{$id}}</a>{{end}}</p>
+{{end}}{{with .String}}<p class="meta">{{.}}</p>{{end}}{{end}}
+{{with .Content.Next}}{{if .Lines}}<table class="grid-table stack">
+<thead><tr><th scope="col">Story</th><th scope="col">Step</th><th scope="col">Holds back</th><th scope="col">Since</th></tr></thead>
+<tbody>
+{{range .Lines}}<tr><td><a href="{{$page.Story .ID}}">{{or .Title .ID}}</a>{{if .Title}} <small>{{.ID}}</small>{{end}}</td><td data-label="Step">{{.Step}}</td><td data-label="Holds back">{{.Holds}}{{if .Stopped}} <span class="tone-held">is stopped or needs a person</span>{{end}}</td><td data-label="Since">{{template "time" .Since}}</td></tr>
+{{end}}</tbody></table>{{template "cut" .}}{{else}}<p class="empty">No story holds another one back.</p>{{end}}{{end}}</section>
+{{with .Content.Above}}{{if .Lines}}<section class="panel"><h2>Let in above the limit <span class="count">{{.Count}}</span></h2>
+<table class="grid-table stack">
+<thead><tr><th scope="col">Story</th><th scope="col">Step</th><th scope="col">Why</th><th scope="col">Since</th></tr></thead>
+<tbody>
+{{range .Lines}}<tr><td><a href="{{$page.Story .ID}}">{{or .Title .ID}}</a>{{if .Title}} <small>{{.ID}}</small>{{end}}</td><td data-label="Step">{{.Step}}</td><td data-label="Why">{{.Reason}}</td><td data-label="Since">{{template "time" .At}}</td></tr>
+{{end}}</tbody></table>{{template "cut" .}}</section>
+{{end}}{{end}}<section class="panel"><h2>Machines</h2>
 {{if .Hosts}}<table class="grid-table stack">
 <thead><tr><th scope="col">Machine</th><th scope="col">Role</th><th scope="col">Signed in by</th><th scope="col">Version</th><th scope="col">Last seen</th><th scope="col">Load</th><th scope="col">Works on</th></tr></thead>
 <tbody>

@@ -124,6 +124,29 @@ satelle unhold sto_1
 Update every machine of the factory and its server before the first hold. An
 earlier program refuses a ledger with a record that it does not know.
 
+## Finish what holds the most back
+
+`satelle status`, the screen and Overview start with "finish next": the stories
+that others wait for, with how many each holds back, its step and for how long.
+One that is stopped or needs a person stands first. When a gate of the factory
+says that there is no more room, the list says so with the reason of the gate, and
+names the stories that wait for room. `satelle status --json` has all of it under
+`Next`.
+
+```sh
+satelle order sto_3 sto_1
+```
+
+- A person of the factory or the orchestrator puts the stories that are still
+  before the step where stories wait in an order. When there is room, the first of
+  them that is approved goes on. The others follow, the oldest first.
+- A new order takes the place of the last one.
+- "Let in above the limit" names each open story that the gate let in although
+  there was no room, and why.
+
+How a factory limits its waiting stories, and which it calls urgent, is in
+[SUBSTRATE.md](SUBSTRATE.md).
+
 ## A worker in a container
 
 The image `satelle-worker.Dockerfile` starts as a worker of a factory with

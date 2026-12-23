@@ -37,6 +37,9 @@ const usage = `satelle COMMAND
                                     put a story on hold where it is; it goes on by itself when STORY has ended or at
                                     TIME, such as 2026-12-24T15:00, and else when it is taken off
   unhold ID [REASON]                take a story off hold; it goes on at the same step
+  order ID...                       put stories that are still before the step where stories wait in an order: when
+                                    there is room, the first of them that lacks nothing else goes on; a new order takes
+                                    the place of the last one, and the stories that are not named come last
   answer ID GATE yes|no REASON      answer what a person is asked
   start QUEUE                       start a queue that waits for you, or for more items
   login [--device] URL              sign this machine in to a server; you confirm it in a browser;
@@ -70,7 +73,7 @@ const usage = `satelle COMMAND
   service add [DIR]                 give the service the factory of DIR; join does that too
   service drop [DIR]                take that factory from the service
   service run                       be the service; systemd or launchd runs this
-  status                            what runs, what waits, what needs a person or the orchestrator, and what is on hold
+  status                            what to finish next, what runs, what waits, what needs a person or the orchestrator, and what is on hold
   log [ID]                          the ledger
   doctor                            check everything, and change nothing
   update                            put the newest release in the place of this program, and keep the one before
@@ -248,6 +251,7 @@ var commands = map[string]command{
 	"move":         {2, -1, call.move},
 	"hold":         {2, -1, call.hold},
 	"unhold":       {1, -1, call.unhold},
+	"order":        {1, -1, call.order},
 	"answer":       {4, -1, call.answer},
 	"start":        {1, 1, call.start},
 	"join":         {0, 2, call.join},

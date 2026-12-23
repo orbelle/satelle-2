@@ -348,7 +348,7 @@ func TestAC3AStoryThatStaysIsNotMoved(t *testing.T) {
 			t.Errorf("%+v\nand before\n%+v", it, before)
 		}
 		applied, state := w.fold()
-		if v := (decider{applied, state, w.now()}).view(&it); v.rank() != 2 {
+		if v := deciding(applied, state, w.now()).view(&it); v.rank() != 2 {
 			t.Errorf("it is of rank %d", v.rank())
 		}
 		w.must(w.book.Reword("sto_1", Created{Title: "one", Repository: "site"}, owner))
@@ -500,7 +500,7 @@ func TestAC5AStoryThatComesBackCountsAsNotBegun(t *testing.T) {
 		w.must(w.book.Move("sto_1", "backlog", "", "wanted", owner))
 		it := w.item("sto_1")
 		applied, state := w.fold()
-		if v := (decider{applied, state, w.now()}).view(&it); v.left() || v.rank() != 2 || len(it.Failures) != 0 {
+		if v := deciding(applied, state, w.now()).view(&it); v.left() || v.rank() != 2 || len(it.Failures) != 0 {
 			t.Errorf("left %t, rank %d, failures %v", v.left(), v.rank(), it.Failures)
 		}
 		w.must(w.book.Reword("sto_1", Created{Title: "one", Repository: "site"}, owner))

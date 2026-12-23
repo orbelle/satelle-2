@@ -68,7 +68,20 @@ func carried(lines []line, query url.Values, name string) ([]line, part) {
 	return lines, p
 }
 
+type blockers struct {
+	Lines []engine.Blocker
+	part
+}
+
+type letIn struct {
+	Lines []engine.Above
+	part
+}
+
 type glance struct {
+	Line         []string
+	Next         blockers
+	Above        letIn
 	Runs         listing
 	Waits        listing
 	Person       listing
@@ -83,6 +96,11 @@ func overview(k *kept, r *http.Request) (string, any, bool) {
 	g := glance{Runs: portion(k.status.Runs, q, "runs"), Waits: portion(k.status.Waits, q, "waits"), Person: portion(k.status.needs(), q, "person"),
 		Orchestrator: portion(k.status.Orchestrator, q, "orchestrator"), OnHold: portion(k.status.OnHold, q, "hold")}
 	g.Queues, g.Carried = carried(k.status.Queues, q, "carried")
+	g.Next.Lines, g.Next.part = cut(k.status.Next.Stories, some, q, "next")
+	g.Above.Lines, g.Above.part = cut(k.status.Next.Above, some, q, "above")
+	if full := k.status.Next.Full; full != nil {
+		g.Line = full.Waits[:min(some, len(full.Waits))]
+	}
 	return "Overview", g, true
 }
 
