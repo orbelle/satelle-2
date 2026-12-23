@@ -166,6 +166,7 @@ type Account struct {
 	Name     string
 	Email    string
 	Settings string
+	Clients  string
 	SignOut  string
 	Form     string
 }

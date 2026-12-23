@@ -44,6 +44,7 @@
 <p class="account-email">{{.}}</p>{{end}}
 <hr>
 <a href="{{.Settings}}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg>Settings</a>
+<a href="{{.Clients}}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg>Connected AI clients</a>
 <form method="post" action="{{.SignOut}}"><input type="hidden" name="form" value="{{.Form}}"><button type="submit"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 4H5v16h5M9 12h11M16 8l4 4-4 4"/></svg>Log out</button></form>
 </div>{{end}}
 </div></header>{{end}}

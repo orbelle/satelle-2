@@ -28,7 +28,7 @@ func TestTheReportTellsPagesMachinesAIClientsAndVisitorsApart(t *testing.T) {
 	}
 	want := map[[2]string]bool{
 		{"GET /{$}", "public"}: true, {"GET /about", "public"}: true, {"GET /robots.txt", "public"}: true,
-		{"GET /{$}", "page"}: true, {"GET /auth/login", "page"}: true, {"GET /auth/callback", "page"}: true, {"GET " + assets.Prefix, "page"}: true, {"GET /f/{$}", "page"}: true, {"GET /settings", "page"}: true,
+		{"GET /auth/login", "page"}: true, {"GET /auth/callback", "page"}: true, {"GET " + assets.Prefix, "page"}: true, {"GET /f/{$}", "page"}: true, {"GET /settings", "page"}: true,
 		{"/", "machine"}: true, {"GET " + cloud.HeadPath, "machine"}: true, {"GET " + cloud.AddressPath, "machine"}: true,
 		{"GET /.well-known/oauth-authorization-server", "mcp"}: true, {"/mcp", "mcp"}: true, {"GET /oauth/authorize", "mcp"}: true,
 		{"/", "service"}: true,

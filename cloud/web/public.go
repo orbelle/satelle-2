@@ -17,6 +17,7 @@ import (
 )
 
 const (
+	homePath    = "/"
 	aboutPath   = "/about"
 	installPath = "/install"
 	docsPath    = "/docs"
@@ -65,22 +66,22 @@ type leaf struct{ before, header, after []byte }
 func (w *web) newPublic() map[string]leaf {
 	made := map[string]leaf{}
 	type shown struct {
-		path, canonical, title, description string
-		post                                blog.Post
+		path, title, description string
+		post                     blog.Post
 	}
 	all := posts()
 	list := []shown{
-		{aboutPath, "/", "Satelle: you raise the story, satelle holds the gates", "Satelle runs a software factory from your own git repository. You write the workflow, agents or scripts do the work, and a story moves on only when its gates have passed.", blog.Post{}},
-		{installPath, installPath, "Install Satelle", "Install Satelle on Linux or macOS or build it from source, update it, connect an AI client, and take a first story from satelle init to done.", blog.Post{}},
-		{docsPath, docsPath, "Satelle documentation", "Where to read about Satelle: running a factory, the files it is made of, hosting a server, and the principles that define it.", blog.Post{}},
-		{blogPath, blogPath, "Satelle blog", "What the makers of Satelle learned while building it and building with it.", blog.Post{}},
+		{homePath, "Satelle: you raise the story, satelle holds the gates", "Satelle runs a software factory from your own git repository. You write the workflow, agents or scripts do the work, and a story moves on only when its gates have passed.", blog.Post{}},
+		{installPath, "Install Satelle", "Install Satelle on Linux or macOS or build it from source, update it, connect an AI client, and take a first story from satelle init to done.", blog.Post{}},
+		{docsPath, "Satelle documentation", "Where to read about Satelle: running a factory, the files it is made of, hosting a server, and the principles that define it.", blog.Post{}},
+		{blogPath, "Satelle blog", "What the makers of Satelle learned while building it and building with it.", blog.Post{}},
 	}
 	for _, p := range all {
-		list = append(list, shown{at(p), at(p), p.Title + " — Satelle blog", p.Summary, p})
+		list = append(list, shown{at(p), p.Title + " — Satelle blog", p.Summary, p})
 	}
 	for _, p := range list {
-		l := w.publicLayout(nil)
-		l.Title, l.Description, l.Canonical, l.Picture = p.title, p.description, w.Base+p.canonical, w.Base+assets.Path("img/satelle.png")
+		l := w.publicLayout(nil, p.path)
+		l.Title, l.Description, l.Canonical, l.Picture = p.title, p.description, w.Base+p.path, w.Base+assets.Path("img/satelle.png")
 		if p.path == blogPath || p.post.Slug != "" {
 			l.Feed = w.Base + feedPath
 		}
@@ -100,12 +101,9 @@ func (w *web) newPublic() map[string]leaf {
 	return made
 }
 
-func (w *web) publicLayout(s *session) assets.Layout {
-	l := w.layout(s)
+func (w *web) publicLayout(s *session, path string) assets.Layout {
+	l := w.layout(s, path)
 	l.Styles = append(l.Styles, "css/site.css")
-	if s != nil {
-		l.Nav, l.GitHub, l.Last = visitorNav, true, assets.Link{Href: pages.Root, Label: "Factories"}
-	}
 	return l
 }
 
@@ -129,7 +127,7 @@ func (w *web) showPublic(out http.ResponseWriter, r *http.Request, path string, 
 	}
 	if s != nil {
 		var header bytes.Buffer
-		if err := publicPages.ExecuteTemplate(&header, "header", w.publicLayout(s)); err != nil {
+		if err := publicPages.ExecuteTemplate(&header, "header", w.publicLayout(s, path)); err != nil {
 			return err
 		}
 		page.header = header.Bytes()
@@ -154,7 +152,7 @@ func (w *web) robots() string {
 
 func (w *web) sitemap() string {
 	text := `<?xml version="1.0" encoding="UTF-8"?>` + "\n" + `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` + "\n"
-	paths := []string{"/", installPath, docsPath, blogPath}
+	paths := []string{homePath, installPath, docsPath, blogPath}
 	for _, p := range posts() {
 		paths = append(paths, at(p))
 	}

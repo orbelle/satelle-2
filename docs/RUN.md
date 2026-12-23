@@ -708,7 +708,7 @@ where its access goes and what it may do. Choose Allow only if you started this
 yourself. The client then reads every factory that you may see, and changes none.
 A token of a machine and a key are not taken.
 
-To let a client change a factory, open **Clients** on a page of the server and
+To let a client change a factory, open **Connected AI clients** in the menu of the person,
 choose the factory beside the client, then Allow. A client that asks for a change
 without that access is told the address of the same page, and can give it to you.
 The access is for one factory. End beside its name takes it away at once.
@@ -718,8 +718,8 @@ What the client does is recorded as made by the client for you, such as
 is not done by the client. It gets the address of a page where you find what it
 proposed, and there you change it, confirm it or decline it.
 
-To end the access of a client, open **Clients** on a page of the server and choose
-End. It ends at once. A client that has not asked for 30 days signs in again.
+To end the access of a client, open **Connected AI clients** in the menu of the person and
+choose End. It ends at once. A client that has not asked for 30 days signs in again.
 
 | Tool | What it reads |
 |---|---|

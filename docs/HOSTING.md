@@ -15,8 +15,8 @@ on GitHub.
 
 - `satelle-server` shows people the [public pages](#the-public-pages), signs them in
   through the OpenID Connect provider (its redirect address is
-  `SATELLE_SERVER_BASE_URL` + `/auth/callback`), and shows the start page and the
-  pages of each factory under `/f/`.
+  `SATELLE_SERVER_BASE_URL` + `/auth/callback`), and shows the list of factories at
+  `/f/` and the pages of each below it.
 - It answers machines under `/v1/`: it signs them in, takes the ledgers of the
   factories that have joined, and names one machine of each factory prime, by the
   clock of the database. Only the prime's events are taken. It keeps the lease of
@@ -72,9 +72,9 @@ on GitHub.
 
 ## The public pages
 
-`satelle-server` shows `/about`, `/install`, `/docs` and `/blog` to everybody, and at `/` the
-page of `/about` to a person who is not signed in. `/robots.txt` and
-`/sitemap.xml` name them to search engines. They are made once when the server
+`satelle-server` shows `/`, `/install`, `/docs` and `/blog` to everybody, and `/about` leads
+to `/`. Who signs in arrives at the page they asked for, or else at the list of factories.
+`/robots.txt` and `/sitemap.xml` name them to search engines. They are made once when the server
 starts, need no setting, and ask nothing of the database for a visitor. A browser
 may keep a visitor's page for five minutes. A page with the name of a signed-in
 person on it is never kept.
@@ -170,7 +170,7 @@ Move in this order. No machine signs in again, and no factory stops.
   | `page` | the pages of people, their sign-in, and the route `look` |
   | `machine` | everything under `/v1/` |
   | `mcp` | AI clients: `/mcp`, `/oauth/` and `/.well-known/oauth-*` |
-  | `public` | the public pages, `/robots.txt`, `/sitemap.xml` and `/blog/feed.xml`, and `/` for a visitor |
+  | `public` | the public pages, `/robots.txt`, `/sitemap.xml` and `/blog/feed.xml`, and `/about` |
   | `service` | `/healthz`, and an address that does not exist |
 
 - On `SIGINT` or `SIGTERM` the server takes no new request and lets those
