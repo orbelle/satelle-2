@@ -184,3 +184,18 @@ func TestEachKindOfRowLooksAsKeptClosedAndOpen(t *testing.T) {
 		}
 	}
 }
+
+func TestAnEpicLooksAsKeptClosedAndOpen(t *testing.T) {
+	w := pressed(t)
+	c, _ := w.chromium(epics)
+	base := originOf(c)
+	for state, path := range map[string]string{"closed": epics, "open": epics + "?open=epic-web"} {
+		for _, width := range []int{1440, 400} {
+			for _, scheme := range []string{"light", "dark"} {
+				w.chosen(c, base, path, scheme, width)
+				c.Run(fmt.Sprintf(stilled, scheme), nil)
+				w.looksAsKept(path, fmt.Sprintf("row-epic-%s-%d-%s.png", state, width, scheme), func(to string) { c.ShootOf("#of-epic-web", to) })
+			}
+		}
+	}
+}

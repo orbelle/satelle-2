@@ -18,6 +18,7 @@ const (
 	atMachines = "machines"
 	atAgents   = "agents"
 	atStories  = "stories"
+	atEpics    = "epics"
 
 	shown = 10
 )
@@ -196,6 +197,7 @@ func (k *kept) sort(due []engine.Action) {
 		}
 	}
 	k.groups = []labels{k.labels("Categories", ofCategory, categories), k.labels("Tags", ofTag, tags)}
+	k.epics = k.counted()
 }
 
 func (k *kept) tags(it *engine.Item) []string {
@@ -219,7 +221,11 @@ func (k *kept) entry(key string) (placed, bool) {
 }
 
 func (k *kept) opens(r *http.Request) []string {
-	e, ok := k.entry(strings.TrimPrefix(r.URL.Query().Get("open"), above))
+	key := strings.TrimPrefix(r.URL.Query().Get("open"), above)
+	if _, id, ok := nested(key); ok {
+		key = id
+	}
+	e, ok := k.entry(key)
 	if !ok || e.it != nil && !e.acts() {
 		return nil
 	}
@@ -380,6 +386,9 @@ func (p page) Views() [][]place {
 	}
 	if p.agents != 0 {
 		rest = add(rest, "Agents", atAgents, fmt.Sprint(p.agents))
+	}
+	if p.kept.aim() != nil {
+		rest = add(rest, "Epics", atEpics, fmt.Sprint(p.Aims()))
 	}
 	return [][]place{work, rest}
 }

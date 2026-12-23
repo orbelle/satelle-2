@@ -20,6 +20,7 @@ type Set struct {
 	Queues       map[string]Queue
 	Rules        Rules
 	Depends      Depends
+	Epics        *Epics `json:",omitempty"`
 	Groups       []Group
 	Waiting      *Waiting             `json:",omitempty"`
 	People       map[string][]string  `json:",omitempty"`
@@ -203,6 +204,11 @@ type Depends struct {
 	Tag    string
 	MetBy  []string `toml:"met_by"`
 	Passes *int     `json:",omitempty"`
+}
+
+type Epics struct {
+	Tag    string
+	Titles map[string]string `json:",omitempty"`
 }
 
 type Group struct {

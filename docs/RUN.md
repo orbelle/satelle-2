@@ -343,6 +343,13 @@ on hold and take it off. A task that found nothing to do is in no view: the last
 it. The search looks through all views, and each
 category and tag under them opens it.
 
+Epics is there when the table `epics` of the substrate names the tag of the
+epics. Each epic is one row with a bar of its stories: done, waits for a
+release, in work and not started. The menu counts the epics that have an open
+story, and those come first. A click opens an epic in place with its open
+stories, and the tag on the page of a story leads there. See "Epics" in
+[SUBSTRATE.md](SUBSTRATE.md).
+
 Each entry is one line, and two on a narrow screen: a dot in the colour of its
 view, the ID, the step, who works on it at which machine, the title with why it
 waits or what runs, the category and the age. A click opens the entry in place.

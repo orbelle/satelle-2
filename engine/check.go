@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type lines []string
@@ -593,6 +594,9 @@ func (c *checker) rules() {
 	if (s.Depends.Tag == "") != (len(s.Depends.MetBy) == 0) {
 		c.faults.add("depends: tag and met_by go together")
 	}
+	if s.Epics != nil {
+		c.epics(s.Epics)
+	}
 	if w := s.Waiting; w != nil && (w.Min < 1 || w.Max < w.Min || w.Last <= 0 || w.Window <= 0) {
 		c.faults.add("waiting: it needs a min of at least 1, a max that is not below it, and a last and a window above 0")
 	}
@@ -620,6 +624,22 @@ func (c *checker) rules() {
 			if !steps[name] {
 				c.faults.add("group %s names step %q, which does not exist", g.Name, name)
 			}
+		}
+	}
+}
+
+func (c *checker) epics(e *Epics) {
+	if e.Tag == "" || strings.ContainsFunc(e.Tag, func(r rune) bool { return r == ':' || unicode.IsSpace(r) }) {
+		c.faults.add("epics: tag is %q, and it needs a word without a colon or white space", e.Tag)
+	} else if e.Tag == c.set.Depends.Tag {
+		c.faults.add("epics: tag is %q, which is the tag of depends", e.Tag)
+	}
+	for _, name := range slices.Sorted(maps.Keys(e.Titles)) {
+		if slices.Contains(strings.Split(name, "/"), "") {
+			c.faults.add("epics: titles names %q, which has an empty part", name)
+		}
+		if title := e.Titles[name]; strings.TrimSpace(title) == "" || strings.ContainsAny(title, "\r\n") {
+			c.faults.add("epics: the title of %q is not one line of text", name)
 		}
 	}
 }

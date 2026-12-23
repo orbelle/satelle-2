@@ -816,9 +816,11 @@ func (it *Item) judged(at time.Time) {
 	}
 }
 
-func (it *Item) finished() bool {
+func (it *Item) Finished() bool {
 	return it.Ended && !it.IsTask() && it.Trial == nil && (it.Last.Cause == CausePass || it.Last.Cause == CauseSkip)
 }
+
+func (it *Item) Begun() bool { return it.bound }
 
 func (it *Item) IsTask() bool { return it.Queue != "" || it.Run != nil }
 
@@ -1176,7 +1178,7 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 	if !it.Ended {
 		return
 	}
-	if it.finished() {
+	if it.Finished() {
 		f.state.Finished[it.Repository]++
 	}
 	if it.Trial != nil {

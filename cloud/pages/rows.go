@@ -45,6 +45,7 @@ type row struct {
 	Open   bool
 	Steps  []reached
 	Fields []field
+	Within *table
 	Leads  point
 	Action *action
 	Sent   []sent
@@ -63,6 +64,7 @@ type cell struct {
 	Chips   []chip
 	Names   [][]chip
 	Lights  []lit
+	Bar     []stretch
 	Ago     time.Time
 	Age     string
 	Seen    int64

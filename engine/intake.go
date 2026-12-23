@@ -28,7 +28,7 @@ func (a Applied) Intake(state State, now time.Time) *Intake {
 		switch {
 		case a.waits(it):
 			i.Waiting++
-		case it.finished() && now.Sub(it.Entered) < time.Duration(w.Window):
+		case it.Finished() && now.Sub(it.Entered) < time.Duration(w.Window):
 			i.Finished++
 		}
 	}

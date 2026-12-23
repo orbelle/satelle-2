@@ -210,7 +210,7 @@ func (d decider) backlog(within Duration) *Backlog {
 		if it.IsTask() {
 			continue
 		}
-		if it.finished() && d.now.Sub(it.Entered) < time.Duration(within) {
+		if it.Finished() && d.now.Sub(it.Entered) < time.Duration(within) {
 			b.Finished = append(b.Finished, id)
 		}
 		if it.Ended {
