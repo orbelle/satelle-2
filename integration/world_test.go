@@ -295,9 +295,9 @@ type standing struct {
 	Joined  struct {
 		Unsent int
 		Hosts  []struct {
-			ID          int
-			Version     string
-			Prime, This bool
+			ID                  int
+			Version             string
+			Prime, This, Serves bool
 		}
 	}
 }

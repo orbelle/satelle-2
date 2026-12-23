@@ -19,7 +19,7 @@ const (
 
 type planned struct {
 	Name, Machine string
-	Last          *struct{ Item string }
+	Running, Last *struct{ Item string }
 	Held          *struct{ By, Reason string }
 }
 
@@ -83,12 +83,17 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 		})
 	}
 	w.await("both machines say who holds it and why", func() bool { return held(killed) && held(next) })
-	var by []string
-	w.await("a person starts one by hand once nothing of it goes on", func() bool {
-		out, err := killed.satelle("schedule", "start", "dust")
-		by = strings.Fields(out)
-		return err == nil
+	w.await("nothing of it goes on, and both machines serve", func() bool {
+		goes := slices.ContainsFunc(killed.schedules(), func(s planned) bool { return s.Name == "dust" && s.Running != nil })
+		serving := 0
+		for _, h := range killed.status().Joined.Hosts {
+			if h.This || h.Serves {
+				serving++
+			}
+		}
+		return !goes && serving == 2
 	})
+	by := strings.Fields(killed.ok("schedule", "start", "dust"))
 	if len(by) != 2 {
 		t.Fatalf("two machines serve, and the start answers %v", by)
 	}
