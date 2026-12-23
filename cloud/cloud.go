@@ -36,6 +36,7 @@ const (
 	HostsPath     = "/v1/hosts"
 	PrimePath     = "/v1/prime"
 	HandBackPath  = "/v1/hand-back"
+	OrdersPath    = "/v1/orders"
 
 	signedFor = "satelle login --key\n"
 )
@@ -59,6 +60,18 @@ const (
 	Yes       = "yes"
 	No        = "no"
 )
+
+func Means(kind, host string) string {
+	switch {
+	case host == Web:
+		return "the page"
+	case kind == ledger.KindAgent:
+		return "an AI client"
+	case kind == ledger.KindSatelle:
+		return "a script"
+	}
+	return "the terminal"
+}
 
 var ErrNotFound = errors.New("not found")
 
@@ -301,6 +314,19 @@ type Story struct {
 	Repository string   `json:"repository,omitempty"`
 }
 
+type Order struct {
+	ID    string `json:"id"`
+	What  string `json:"what"`
+	About string `json:"about,omitempty"`
+	Story *Story `json:"story,omitempty"`
+}
+
+type Answer struct {
+	ID      string `json:"id"`
+	Story   string `json:"story,omitempty"`
+	Refused string `json:"refused,omitempty"`
+}
+
 type Beat struct {
 	Leaves  bool    `json:"leaves"`
 	Aside   []Aside `json:"aside"`
@@ -313,6 +339,8 @@ type Beat struct {
 	Gives []Lease         `json:"gives,omitempty"`
 	Ends  []int64         `json:"ends,omitempty"`
 	Acts  bool            `json:"acts,omitempty"`
+
+	Answers []Answer `json:"answers,omitempty"`
 }
 
 type Naming struct {
@@ -325,6 +353,7 @@ type Naming struct {
 
 	Leases []Lease `json:"leases,omitempty"`
 	Acts   []Act   `json:"acts,omitempty"`
+	Orders []Order `json:"orders,omitempty"`
 }
 
 type Reader interface {

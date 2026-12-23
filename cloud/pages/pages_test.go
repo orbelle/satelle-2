@@ -788,20 +788,39 @@ func TestAC1TheOverviewMarksTheHostThatDiffersFromThePrime(t *testing.T) {
 	}
 }
 
+func TestAC5TheFactoryPageShowsTheNumberAndWhatDecidedIt(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.hides("/f/fac_1/", "hard limit")
+	for _, c := range []struct {
+		pace engine.Pace
+		want string
+	}{
+		{engine.Pace{Number: 6, Limit: 6, History: 6, By: engine.ByLimit, Reason: "nothing asks for fewer"}, "at most 6 now of the hard limit 6, by the hard limit: nothing asks for fewer"},
+		{engine.Pace{Number: 2, Limit: 6, History: 6, By: engine.ByLoad, Reason: "the machine is hot"}, "at most 2 now of the hard limit 6, by load: the machine is hot"},
+		{engine.Pace{Number: 4, Limit: 6, History: 4, By: engine.ByHistory, Reason: "5 at once finished no more"}, "at most 4 now of the hard limit 6, by history: 5 at once finished no more"},
+	} {
+		w.must(w.book.Note(engine.OpParallel, "", c.pace, machine))
+		w.shows("/f/fac_1/", "Load 1 run and 0 are parked, "+c.want)
+	}
+	w.must(w.book.Note(engine.OpParallel, "", engine.Pace{Reason: "parallel is not set any more"}, machine))
+	w.hides("/f/fac_1/", "hard limit")
+}
+
 func TestTheOverviewShowsTheLimitOfWaitingStoriesAC6(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	w.hides("/f/fac_1/", "waiting at the first step")
+	w.hides("/f/fac_1/", "waiting to start")
 	set, err := engine.Load("testdata/factory")
 	w.must(err)
 	day := engine.Duration(24 * time.Hour)
 	set.Waiting = &engine.Waiting{Min: 1, Max: 9, Last: 3 * day, Window: day}
 	_, err = w.book.Apply(set, patron)
 	w.must(err)
-	w.shows("/f/fac_1/", "waiting at the first step: 1, limit: 1, finished in the last 24h0m0s: 0")
+	w.shows("/f/fac_1/", "waiting to start: 1, limit: 1, finished in the last 24h0m0s: 0")
 	w.must(w.book.Do(w.offer(), patron, ""))
 	w.work("tsk_1")
 	w.start("tsk_1")
 	w.start("sto_4")
-	w.shows("/f/fac_1/", "waiting at the first step: 1, limit: 3, finished in the last 24h0m0s: 1")
+	w.shows("/f/fac_1/", "waiting to start: 1, limit: 3, finished in the last 24h0m0s: 1")
 }

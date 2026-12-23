@@ -11,7 +11,7 @@
 {{define "work"}}{{$page := .Page}}{{if .Lines}}<table class="grid-table stack">
 <thead><tr><th scope="col">Item</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Since</th></tr></thead>
 <tbody>
-{{range .Lines}}<tr><td><a href="{{$page.Story .Item}}">{{or .Title .Item}}</a>{{if .Title}} <small>{{.Item}}</small>{{end}}</td><td data-label="Step">{{.Step}}</td><td>{{.What}}{{with .Worker}} <small>on {{$page.On .}}</small>{{end}}</td><td data-label="Since">{{template "time" .Since}}</td></tr>
+{{range .Lines}}<tr><td>{{if .Item}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a>{{if .Title}} <small>{{.Item}}</small>{{end}}{{else}}{{.Queue}}{{end}}</td><td data-label="Step">{{.Step}}</td><td>{{.What}}{{with .Worker}} <small>on {{$page.On .}}</small>{{end}}</td><td data-label="Since">{{template "time" .Since}}</td></tr>
 {{end}}</tbody></table>{{template "cut" .}}{{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
 
 {{define "queues"}}{{$page := .}}{{range .Content.Queues}}<div class="queue"><h3>{{.Queue}}</h3><p>{{.What}}</p>
@@ -20,7 +20,7 @@
 
 {{define "overview"}}{{template "top" .}}
 <h1>{{.Name}}</h1>{{$page := .}}
-<p>{{if .Status.Person}}<a href="{{.Base}}needs">What needs a person: {{len .Status.Person}}</a>{{else}}Nothing needs a person.{{end}}</p>
+<p>{{if .Status.Needs}}<a href="{{.Base}}needs">What needs a person: {{.Status.Needs}}</a>{{else}}Nothing needs a person.{{end}}</p>
 {{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}</p>{{end}}
 <section class="panel"><h2>Machines</h2>
 {{if .Hosts}}<table class="grid-table stack">
@@ -35,9 +35,16 @@
 {{range .Agents}}<tr><td>{{.Name}}</td><td data-label="Program and model">{{.Program}}, {{.Model}}</td><td data-label="Stands in">{{or .Fallback "nothing"}}</td><td data-label="State on each machine"><ul class="plain">{{range .On}}<li>{{.Machine}}: {{.State}}{{if not .Until.IsZero}} until {{template "time" .Until}}{{end}}{{if .Checked.IsZero}}, never checked{{else}}, checked {{template "time" .Checked}}{{end}}{{with .Reason}}<br><small>{{.}}</small>{{end}}</li>{{end}}</ul></td></tr>
 {{end}}</tbody></table>{{else}}<p class="empty">No agent is known yet.</p>{{end}}</section>
 <section class="panel"><h2>Load</h2>
+{{with .Status.Parallel}}<p class="meta">{{.}}</p>{{end}}
 {{with .Status.Intake}}<p class="meta">{{.}}</p>{{end}}
 {{range .Status.Load}}<div class="load"><span>{{.Group}}</span>{{if .Full}}<progress class="tone-{{.Tone}}" value="{{.Items}}" max="{{.Full}}" aria-label="{{.Group}}"></progress>{{end}}<span class="tone-{{.Tone}}">{{.Items}}{{if .Full}} of {{.Full}}{{end}}, {{.State}}</span></div>
 {{else}}<p class="empty">The workflows name no groups.</p>{{end}}</section>
+<section class="panel"><h2>Needs a person <span class="count">{{.Content.Person.Count}}</span></h2>
+{{template "work" .Work .Content.Person "No story or queue needs a person."}}</section>
+<section class="panel"><h2>For the orchestrator <span class="count">{{.Content.Orchestrator.Count}}</span></h2>
+{{template "work" .Work .Content.Orchestrator "Nothing waits for the orchestrator."}}</section>
+<section class="panel"><h2>On hold <span class="count">{{.Content.OnHold.Count}}</span></h2>
+{{template "work" .Work .Content.OnHold "Nothing is on hold."}}</section>
 <section class="panel"><h2>Runs <span class="count">{{.Content.Runs.Count}}</span></h2>
 {{template "work" .Work .Content.Runs "Nothing runs."}}</section>
 <section class="panel"><h2>Queues</h2>
@@ -81,10 +88,17 @@
 {{$page := .}}{{with .Asked}}<h1>{{.Says}}</h1>
 <section class="panel"><p>{{.By}} asked this at {{template "time" .Made}}. It {{template "state" .}}.</p>
 {{with .Reason}}<p>Reason: {{.}}</p>{{end}}
-{{if .Item}}<p><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></p>{{else if $page.Known .About}}<p><a href="{{$page.Story .About}}">{{$page.Title .About}}</a></p>{{end}}
+{{if .Item}}<p><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></p>{{if eq .What "new"}}
+<p>{{$page.Awaits .Item}}</p>{{end}}{{else if $page.Known .About}}<p><a href="{{$page.Story .About}}">{{$page.Title .About}}</a></p>{{end}}
 {{if and (eq .State "waits") (not .Back) $page.Account}}<form method="post" action="{{.Href}}/back"><input type="hidden" name="form" value="{{$page.Account.Form}}"><button type="submit">Take it back</button></form>{{end}}</section>
 {{with $page.Again .}}<section class="panel"><h2>What was asked</h2>{{template "write" .}}</section>
 {{end}}{{end}}{{template "bottom" .}}{{end}}
+
+{{define "aside"}}{{$page := .Page}}{{range .Lines}}<h3>{{if .Item}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a>{{else}}{{.Queue}}{{end}}</h3>
+{{template "ask" .}}
+{{template "sent" ($page.Sent (or .Item .Queue))}}{{if .Item}}{{template "forms" ($page.Moves .Item)}}{{else}}{{template "forms" ($page.Starts .)}}{{end}}
+{{if .Carries}}<ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul>{{end}}
+{{end}}{{end}}
 
 {{define "needs"}}{{template "top" .}}
 <h1>Needs You</h1>
@@ -93,9 +107,20 @@
 {{template "ask" .}}
 {{template "sent" ($page.Sent (or .Item .Queue))}}{{if .Item}}{{template "forms" ($page.Answers .)}}{{if .Aside}}{{template "forms" ($page.Moves .Item)}}{{end}}{{else}}{{template "forms" ($page.Starts .)}}{{end}}
 {{if .Carries}}<ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul>{{end}}</section>
-{{else}}<p>Nothing needs a person.</p>{{end}}
+{{else}}{{if not .Status.Needs}}<p>Nothing needs a person.</p>{{end}}{{end}}
 {{template "cut" .Content.Carried}}{{template "cut" .Content}}
-{{range .Status.Early}}{{$forms := $page.Starts .}}{{if $forms}}<section class="panel"><h2>{{.Queue}} may be started now</h2>
+{{with .Content.Orchestrator}}{{if .Lines}}<section class="panel" id="orchestrator"><h2>For the orchestrator <span class="count">{{.Count}}</span></h2>
+{{template "aside" $page.Work . ""}}{{template "cut" $page.Content.Taken}}{{template "cut" .}}</section>
+{{end}}{{end}}{{with .Content.OnHold}}{{if .Lines}}<section class="panel" id="hold"><h2>On hold <span class="count">{{.Count}}</span></h2>
+{{template "aside" $page.Work . ""}}{{template "cut" .}}</section>
+{{end}}{{end}}{{if .Content.Held}}<section class="panel" id="held"><h2>Held <span class="count">{{.Content.Holds.Count}}</span></h2>
+{{range .Content.Held}}<h3><a href="{{$page.Story .ID}}">{{or .Title .ID}}</a></h3>
+<p><span class="term">{{.Step}}</span> raised by {{.Raised.By}} through {{$page.Means .Raised}}, {{template "ago" .Raised.At}}; {{.Awaits}}</p>
+{{with .Said}}<p class="text">{{.}}</p>
+{{end}}{{with .Declined}}<p class="text">Its last move was declined: {{.}}</p>
+{{end}}{{template "sent" ($page.Sent .ID)}}{{template "forms" ($page.Moves .ID)}}
+{{end}}{{template "cut" .Content.Holds}}</section>
+{{end}}{{range .Status.Early}}{{$forms := $page.Starts .}}{{if $forms}}<section class="panel"><h2>{{.Queue}} may be started now</h2>
 <p>{{.What}}</p>
 {{template "sent" ($page.Sent .Queue)}}{{template "forms" $forms}}</section>
 {{end}}{{end}}{{template "bottom" .}}{{end}}
@@ -166,6 +191,13 @@
 {{end}}</dl></section>
 {{with .Item.Text}}<section class="panel"><h2>Text</h2><div class="md">{{$page.Markdown .}}</div></section>
 {{end}}{{with $page.Change .}}<section class="panel">{{if .Why}}<p class="quiet">{{.Why}}</p>{{else}}<details{{if .Posted}} open{{end}}><summary>Change it</summary>{{template "write" .}}</details>{{end}}</section>
+{{end}}{{with .Item.Look}}<section class="panel"><h2>Last look</h2><dl class="fields">
+<dt>When</dt><dd>{{template "time" .At}}</dd>
+<dt>Answer</dt><dd>{{or .Answer "it could not be judged"}}</dd>
+{{with .Reason}}<dt>Reason</dt><dd class="text">{{.}}</dd>
+{{end}}{{if .Because}}<dt>Because of</dt><dd>{{range .Because}}<a href="{{$page.Story .}}">{{$page.Title .}}</a> <small>{{.}}</small><br>{{end}}</dd>
+{{end}}{{with .Commit}}<dt>Judged against</dt><dd>{{.}}</dd>
+{{end}}</dl></section>
 {{end}}<section class="panel"><h2>Gates</h2>
 {{if .Gates}}<table class="grid-table stack">
 <thead><tr><th scope="col">Gate</th><th scope="col">Judged by</th><th scope="col">Verdict</th><th scope="col">Reason</th><th scope="col">When</th></tr></thead>

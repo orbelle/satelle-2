@@ -27,6 +27,7 @@ const (
 	KindStay    Kind = "stay"
 	KindExpire  Kind = "expire"
 	KindDecline Kind = "decline"
+	KindGoOn    Kind = "go-on"
 	KindWait    Kind = "wait"
 )
 
@@ -69,6 +70,11 @@ type Action struct {
 	By          string     `json:",omitempty"`
 	Role        string     `json:",omitempty"`
 	Gates       [][]string `json:",omitempty"`
+	Code        string     `json:",omitempty"`
+	Because     []string   `json:",omitempty"`
+	Look        *Looking   `json:",omitempty"`
+	After       string     `json:",omitempty"`
+	Until       time.Time  `json:",omitzero"`
 	Request     *Action    `json:"-"`
 	Every       Duration   `json:"-"`
 	seq         uint64
@@ -107,7 +113,20 @@ func (d decider) view(it *Item) view {
 	return view{d, it, set, flow, flow.Steps[it.Step]}
 }
 
-func (v view) left() bool { return v.it.Step != v.flow.Start || v.it.Last.Step != "" }
+func (v view) left() bool {
+	if v.flow.Place() == v.flow.Start {
+		return v.it.Step != v.flow.Start || v.it.Last.Step != "" && !v.it.Again
+	}
+	return v.it.Past
+}
+
+func (v view) held() bool {
+	return v.it.Queue == "" && (v.flow.Before(v.it.Step) || v.step.Park && v.flow.Before(v.it.Prior))
+}
+
+func (v view) letIn() bool {
+	return v.flow.Place() != v.flow.Start && v.it.Queue == "" && !v.left() && !v.held()
+}
 
 func (v view) rank() int {
 	switch {
@@ -124,11 +143,17 @@ func (d decider) item(it *Item) []Action {
 	switch {
 	case v.step.End:
 		return nil
+	case it.Paused != nil:
+		return v.paused()
 	case it.Request != nil:
 		return v.request()
 	case v.step.Park:
 		return v.wait("set aside from %s: %s", it.Prior, it.Last.Reason)
-	case it.Stay != "":
+	}
+	if next := v.look(); next != nil {
+		return next
+	}
+	if it.Stay != "" {
 		return v.wait("waits here until it changes: %s", it.Stay)
 	}
 	if reason := v.depends(); reason != "" {
@@ -142,7 +167,7 @@ func (d decider) item(it *Item) []Action {
 	}
 	began := it.Began
 	if began.IsZero() && !v.step.works() && len(v.step.Gates) == 0 {
-		began = it.Entered
+		began = it.Entered.Add(it.Rested)
 	}
 	if v.step.Queue == "" && !began.IsZero() && len(it.Waiting) == 0 && v.over(v.step.Limit, began) {
 		return v.ranOut()
@@ -165,6 +190,9 @@ func (d decider) item(it *Item) []Action {
 		return v.settle(verdict, reasons, due)
 	}
 	if v.step.works() && it.Work == nil {
+		if left, limit, set := v.patience("", 0, false); v.step.Agent != "" && set && left <= 0 {
+			return v.settle(Cannot, []string{outwaited(v.step.Agent, limit)}, nil)
+		}
 		return []Action{v.do()}
 	}
 	verdict, reasons, due := v.judge(v.step.Gates, it.EnteredBy, false)
@@ -179,6 +207,61 @@ func (d decider) item(it *Item) []Action {
 	due = v.wait("waits in queue %s", v.step.Queue)
 	due[0].Queue = v.step.Queue
 	return due
+}
+
+func (v view) paused() []Action {
+	p := v.it.Paused
+	if other := v.state.Items[p.After]; other != nil && other.Ended {
+		return []Action{v.base(KindGoOn, fmt.Sprintf("%s ended at %s", other.ID, other.Step))}
+	}
+	if !p.Until.IsZero() && !v.now.Before(p.Until) {
+		return []Action{v.base(KindGoOn, "the time it was on hold for has come")}
+	}
+	return v.wait("%s", v.onHold())
+}
+
+func (v view) onHold() string {
+	p, until := v.it.Paused, "it is taken off"
+	if other := v.state.Items[p.After]; other != nil {
+		until = fmt.Sprintf("%s ends, which is at %s", other.ID, other.Step)
+	} else if !p.Until.IsZero() {
+		until = p.Until.UTC().Format(time.RFC3339)
+	}
+	return fmt.Sprintf("on hold until %s: %s", until, p.Reason)
+}
+
+func (v view) patience(gate string, part int, asked bool) (left time.Duration, limit Duration, set bool) {
+	it, k := v.it, key(gate, part)
+	spent := it.Spent
+	if asked {
+		spent = it.Asked
+	}
+	live := v.flow.asks(it) == asked
+	waits := live && it.Waiting[k]
+	if _, awaited := spent[k]; !awaited && !waits {
+		return 0, 0, false
+	}
+	running := max(0, v.now.Sub(it.Tallied))
+	if v.step.AgentWait != 0 && !asked {
+		left, limit, set = time.Duration(v.step.AgentWait)-it.Idle, v.step.AgentWait, true
+		if live && len(it.Waiting) != 0 {
+			left -= running
+		}
+	}
+	if own := v.set.Gates[gate].AgentWait; own != 0 {
+		rest := time.Duration(own) - spent[k]
+		if waits {
+			rest -= running
+		}
+		if !set || rest < left {
+			left, limit, set = rest, own, true
+		}
+	}
+	return left, limit, set
+}
+
+func outwaited(agent string, limit Duration) string {
+	return fmt.Sprintf("agent %s was at its limit for longer than the %s that agent_wait allows", agent, limit)
 }
 
 func (v view) ranOut() []Action {
@@ -203,6 +286,14 @@ func (v view) wait(format string, args ...any) []Action {
 }
 
 func (v view) move(to, cause, reason, rule string, evidence []string) []Action {
+	note, err := v.joins(v.flow, to, v.it.Category, v.it.Tags)
+	if err != nil {
+		return v.wait("%s", err)
+	}
+	return v.goes(to, cause, noted(reason, note), rule, evidence)
+}
+
+func (v view) goes(to, cause, reason, rule string, evidence []string) []Action {
 	a := v.base(KindMove, reason)
 	a.To = to
 	a.Onto = v.it.Version
@@ -311,6 +402,11 @@ func (v view) gate(name string, since uint64, fresh bool) (Verdict, string, []Ac
 		}
 		r, ok := v.it.Results[k]
 		if !ok || !v.stands(name, g, r, since, fresh) {
+			if left, limit, set := v.patience(name, part, fresh); len(g.Agents) != 0 && set && left <= 0 {
+				count[Cannot]++
+				reasons = append(reasons, outwaited(g.Agents[part], limit))
+				continue
+			}
 			due = append(due, v.ask(name, part, g))
 			continue
 		}
@@ -415,7 +511,14 @@ func (v view) request() []Action {
 	if verdict == Passed {
 		to, onto, err := v.target(r.To, r.At)
 		if err == nil {
-			due = v.move(to, CauseRequest, r.Reason, "", reasons)
+			err = v.unsaid(to, r.Reason)
+		}
+		var note string
+		if err == nil {
+			note, err = v.joins(v.applied.set(onto).Workflows[v.it.Workflow], to, v.it.Category, v.it.Tags)
+		}
+		if err == nil {
+			due = v.goes(to, CauseRequest, noted(r.Reason, note), "", reasons)
 			due[0].Onto = onto
 			due[0].By = r.By
 			due[0].Role = r.Role
@@ -423,15 +526,19 @@ func (v view) request() []Action {
 		}
 		why = err.Error()
 	}
+	return v.decline(why)
+}
+
+func (v view) decline(why string) []Action {
 	a := v.base(KindDecline, why)
-	a.To = r.To
+	a.To = v.it.Request.To
 	return []Action{a}
 }
 
 func (v view) target(to, step string) (string, string, error) {
 	if to == Prior {
 		to = v.it.Prior
-	} else if s := v.flow.Steps[to]; !v.step.Park || s.End || s.Park {
+	} else if s := v.flow.Steps[to]; !v.step.Park && !v.step.End || s.End || s.Park {
 		return to, v.it.Version, nil
 	}
 	return v.resume(to, step)
@@ -459,7 +566,7 @@ func (v view) resume(to, step string) (string, string, error) {
 
 func (v view) depends() string {
 	d := v.set.Depends
-	if d.Tag == "" || v.it.Step != v.flow.Start || !v.it.Began.IsZero() {
+	if d.Tag == "" || v.it.Step != v.flow.Place() || !v.it.Began.IsZero() {
 		return ""
 	}
 	for _, tag := range v.it.Tags {
@@ -472,7 +579,7 @@ func (v view) depends() string {
 			return fmt.Sprintf("waits for %s, which is not in the ledger", id)
 		}
 		if !other.Ended || !slices.Contains(d.MetBy, other.Step) {
-			return fmt.Sprintf("waits for %s, which is at %s", id, other.Step)
+			return fmt.Sprintf("waits for %s, which is at %s", id, other.Step) + v.word(other)
 		}
 	}
 	return ""
@@ -492,7 +599,11 @@ func (d decider) due() (items, queues []Action) {
 		if len(next) == 0 {
 			continue
 		}
-		rows = append(rows, row{d.view(it).rank(), it.waited(), next})
+		rank := d.view(it).rank()
+		if next[0].Look != nil {
+			rank = 3
+		}
+		rows = append(rows, row{rank, it.waited(), next})
 		if len(next) == 1 && next[0].Queue != "" {
 			waiting[next[0].Queue] = append(waiting[next[0].Queue], it)
 		}

@@ -150,3 +150,29 @@ func TestAC3WhatBringsTheChangeNeedsOnlyWhatComesAfter(t *testing.T) {
 	waits.Task = "tsk_1"
 	want("a story that its task carries", waits, true, "")
 }
+
+func TestAC3AStoryThatWasLetInNeedsTheAgentsOfItsStart(t *testing.T) {
+	t.Parallel()
+	set := &Set{
+		Workflows: map[string]Workflow{"one": {Start: "first", Waits: "place", Steps: map[string]Step{
+			"first": {Gates: [][]string{{"shape"}}},
+			"place": {Pass: "work"},
+			"work":  {Agent: "worker", Pass: "done"},
+			"done":  {End: true},
+		}, Routes: []Route{{From: []string{"first"}, To: "place"}}}},
+		Gates: map[string]Gate{"shape": {Agents: []string{"judge"}}},
+	}
+	for _, c := range []struct {
+		it   Item
+		want string
+	}{
+		{Item{Workflow: "one", Step: "first"}, "judge worker"},
+		{Item{Workflow: "one", Step: "place"}, "judge worker"},
+		{Item{Workflow: "one", Step: "place", Past: true}, "worker"},
+		{Item{Workflow: "one", Step: "work", Past: true}, "worker"},
+	} {
+		if got := needed(set, c.it, false); got != c.want {
+			t.Errorf("AC3: at %s it needs %q and not %q", c.it.Step, c.want, got)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -139,6 +140,15 @@ func (c call) print(s host.Status) {
 	}
 	for _, part := range sections(s) {
 		c.say("\n%s", part.title)
+		if part.under != nil {
+			for i, line := range columns(part.rows, math.MaxInt) {
+				c.say("%s", line)
+				for _, under := range part.under[i] {
+					c.say("    %s", plain(under))
+				}
+			}
+			continue
+		}
 		var rows [][]string
 		for i, cells := range part.rows {
 			rows = append(rows, append(cells, part.does[i]))
@@ -158,6 +168,13 @@ func (c call) print(s host.Status) {
 	}
 }
 
+func versions(s host.Status) []string {
+	if s.Serves == "" || s.Serves == s.Version {
+		return []string{s.Version}
+	}
+	return []string{"serve runs " + s.Serves, "this program is " + s.Version}
+}
+
 func head(s host.Status) []string {
 	serve := "serve runs"
 	if !s.Serving {
@@ -168,10 +185,14 @@ func head(s host.Status) []string {
 		newer = fmt.Sprintf("a newer commit %.12s waits: satelle apply", s.Newer)
 	}
 	most := fmt.Sprintf("at most %d items at once, ", s.Items)
-	if s.Items == 0 {
+	if s.Items == 0 || s.Parallel != nil {
 		most = ""
 	}
-	lines := []string{fmt.Sprintf("%s: %s, %sapplied %.12s", s.Name, serve, most, s.Applied), s.Version, newer}
+	lines := []string{fmt.Sprintf("%s: %s, %sapplied %.12s", s.Name, serve, most, s.Applied)}
+	lines = append(append(lines, versions(s)...), newer)
+	if s.Parallel != nil {
+		lines = append(lines, s.Parallel.String())
+	}
 	switch {
 	case s.Machine != nil:
 		lines = append(lines, "load: "+s.Machine.Takes(), s.Machine.Measured())
@@ -252,13 +273,80 @@ type section struct {
 	title string
 	rows  [][]string
 	does  []string
+	under [][]string
+}
+
+func (s section) below(i int) []string {
+	if i < len(s.under) {
+		return s.under[i]
+	}
+	return nil
+}
+
+func holds(held []engine.Held) section {
+	s := section{title: "held"}
+	for _, h := range held {
+		s.rows = append(s.rows, []string{h.ID, h.Title, h.Step, "", time.Since(h.Raised.At).Round(time.Second).String() + " ago"})
+		s.does = append(s.does, "")
+		under := []string{fmt.Sprintf("raised by %s through %s; %s", h.Raised.By, cloud.Means(h.Raised.Kind, h.Raised.Host), h.Awaits)}
+		if h.Said != "" {
+			under = append(under, h.Said)
+		}
+		if h.Declined != "" {
+			under = append(under, "its last move was declined: "+h.Declined)
+		}
+		s.under = append(s.under, append(under, moves(h)...))
+	}
+	return s
+}
+
+func moves(h engine.Held) (lines []string) {
+	var steps string
+	line := func(steps string) string { return "move " + h.ID + " " + steps + " REASON" }
+	for _, to := range h.To {
+		switch more := steps + "|" + to; {
+		case steps == "":
+			steps = to
+		case cells(line(more)) > below:
+			lines = append(lines, line(steps))
+			steps = to
+		default:
+			steps = more
+		}
+	}
+	if steps != "" {
+		lines = append(lines, line(steps))
+	}
+	return lines
+}
+
+func waiting(stories []engine.Waited) section {
+	s := section{title: "waiting stories"}
+	ago := func(at time.Time) string { return time.Since(at).Round(time.Second).String() + " ago" }
+	for _, w := range stories {
+		looked := "never looked at"
+		if w.Looked != nil {
+			answer := w.Answer
+			if w.Verdict == engine.Cannot {
+				answer = "could not be judged"
+			}
+			looked = "looked at " + ago(*w.Looked) + ": " + answer
+		}
+		s.rows = append(s.rows, []string{w.ID, w.Title, w.Step, "raised " + ago(w.Raised), looked})
+		s.does = append(s.does, "")
+	}
+	return s
 }
 
 func sections(s host.Status) (parts []section) {
+	if len(s.Held) != 0 {
+		parts = append(parts, holds(s.Held))
+	}
 	for _, part := range []struct {
 		title string
 		lines []host.Line
-	}{{"runs", stories(s.Runs)}, {"waits for a place", s.Places}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person}} {
+	}{{"runs", stories(s.Runs)}, {"waits for a place", s.Places}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person},
+		{"for the orchestrator", s.Orchestrator}, {"on hold", s.OnHold}} {
 		if len(part.lines) == 0 {
 			continue
 		}
@@ -272,6 +360,9 @@ func sections(s host.Status) (parts []section) {
 			shown.does = append(shown.does, l.Do)
 		}
 		parts = append(parts, shown)
+	}
+	if len(s.Waiting) != 0 {
+		parts = append(parts, waiting(s.Waiting))
 	}
 	ill, old := section{title: "agents not working"}, section{title: "agents not checked lately"}
 	for _, a := range s.Agents {

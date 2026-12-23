@@ -32,7 +32,7 @@ SOURCE is a folder or a git address. REVISION is a commit, branch or tag of it;
 without one it is what the source has checked out.
 
 - The committed `.satelle` folder is taken: workflows, agents, skills, scripts
-  and the table `machine`. What is not committed there is not taken.
+  and the tables `machine` and `parallel`. What is not committed there is not taken.
 - The name, repositories, people, secrets and server of the source are not
   taken. `init` lists what the workflows still need of them, and
   `satelle check` lists it again until it is filled in. Further repositories
@@ -95,6 +95,34 @@ satelle service remove              # takes the service away, and leaves the fac
 - `satelle status` and `satelle doctor` name what is wrong with the service,
   and the command that mends it. Its log is in `journalctl --user -u satelle`,
   or in `~/Library/Logs/satelle.log`.
+
+## Put a story on hold
+
+```sh
+satelle hold sto_1 --after sto_2 "it changes the same files"
+satelle hold sto_1 --until 2026-12-24T15:00 "the supplier is closed"
+satelle hold sto_1 "the price is not agreed"
+satelle unhold sto_1
+```
+
+- A person of the factory or the orchestrator puts a story on hold, at any step
+  that is not an end, and always with a reason.
+- The story stays at its step. What runs for it ends, and it takes no place on a
+  machine. Work that was under way starts again after the hold. What has passed
+  for its revision still stands.
+- With `--after` it goes on by itself when that story has ended, at whatever end.
+  With `--until` it goes on at that time, which is local unless it names a zone.
+  Without either it waits until it is taken off. `unhold` ends any hold.
+- The time on hold does not use up the limit of a step. A story on hold is
+  not moved: take it off first.
+- `satelle status`, the screen, Overview, Needs You and the AI clients list under
+  "on hold" what each one waits for and since when. "For the orchestrator" is
+  what a parked step or a queue leaves to the orchestrator. Only "needs a person"
+  is counted as needing a person. A parked step says with `for` in which list
+  its stories are, see [SUBSTRATE.md](SUBSTRATE.md).
+
+Update every machine of the factory and its server before the first hold. An
+earlier program refuses a ledger with a record that it does not know.
 
 ## A worker in a container
 
@@ -181,7 +209,7 @@ End. It ends at once. A client that has not asked for 30 days signs in again.
 | Tool | What it reads |
 |---|---|
 | `factories` | the factories that you may see |
-| `overview` | what runs, waits and needs a person in one factory |
+| `overview` | what runs, waits, needs a person, is for the orchestrator, is on hold and is held in one factory |
 | `stories` | its stories, by the filters of the page Stories |
 | `story` | one story with its text, gates, reasons and ledger |
 | `releases` | its queues, what they carry, and the tasks that took it |
@@ -246,6 +274,12 @@ satelle update
   command or any other way. Within seconds it goes on as the new program in the
   same process, terminal and environment. The agents, scripts and gates that run
   go on, their results count, and free places are filled again.
+- A terminal screen that is open goes on as the new program within seconds, in
+  the same terminal. When it cannot, it keeps working, and its last line says
+  that a newer version is installed and how to go on with it. When `serve` on
+  this machine runs another version, the screen and `satelle status` name both.
+  A screen of a release from before this one does not follow: end it with `q`
+  and open it again once.
 - Before the change `serve` writes what the new program must know to
   `.satelle/runtime/handed.json`. The new program ends a session that it cannot
   take over, says why in its log, and starts the work again. When `serve` is
@@ -266,6 +300,7 @@ satelle update
   older one, nor to a build that is no release.
 - Set that key only when every machine runs a release that knows it. A program
   from before cannot read the applied commit then, and gets no work.
+  The same goes for the table `parallel`.
 - `satelle status` and the factory's page show what each machine runs, mark the
   one that differs from the prime, and say why it does not follow. Each release
   of the prime is tried once: `satelle update` on the machine, a new start of

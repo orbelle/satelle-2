@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -47,10 +46,77 @@ func (c *checker) workflow(name string, w Workflow) {
 		c.step(at+", step "+step, w, step, w.Steps[step])
 	}
 	for i, r := range w.Routes {
-		c.route(fmt.Sprintf("%s, route %d", at, i+1), w, r)
+		c.route(fmt.Sprintf("%s, route %d", at, i+1), name, w, r)
+	}
+	if s, ok := w.Steps[w.Waits]; w.Waits != "" && (!ok || s.End || s.Park) {
+		c.faults.add("%s: waits names %q, which is not a step to work at", at, w.Waits)
+	}
+	if len(c.faults) == 0 {
+		c.place(at, w)
+		c.look(at, name, w)
 	}
 	if len(c.faults) == 0 {
 		c.judge(at, w)
+	}
+}
+
+func (c *checker) place(at string, w Workflow) {
+	place := w.Place()
+	if place == w.Start {
+		return
+	}
+	if !w.reach(w.Start, "")[place] {
+		c.faults.add("%s: its stories wait at %s, and nothing leads there from %s", at, place, w.Start)
+	}
+	after := w.reach(place, w.Start)
+	for _, step := range slices.Sorted(maps.Keys(w.Steps)) {
+		if w.Before(step) && after[step] {
+			c.faults.add("%s: step %s can be reached from %s without going through %s, where its stories wait, and from %s too", at, step, w.Start, place, place)
+		}
+	}
+}
+
+func (c *checker) queued(name string) bool {
+	return slices.ContainsFunc(slices.Collect(maps.Values(c.set.Queues)), func(q Queue) bool { return q.Workflow == name })
+}
+
+func (c *checker) look(at, name string, w Workflow) {
+	l := w.Look
+	if l == nil {
+		return
+	}
+	at += ", look"
+	g, ok := c.set.Gates[l.Gate]
+	if !ok || g.Command == "" && (g.Review == "" || len(g.Agents) != 1) {
+		c.faults.add("%s: gate is %q, which is neither a command nor a cold reader with one agent", at, l.Gate)
+	}
+	var others []string
+	for _, s := range w.Steps {
+		others = append(append(others, s.Needs...), slices.Concat(s.Gates...)...)
+	}
+	for _, r := range w.Routes {
+		others = append(others, slices.Concat(r.Gates...)...)
+	}
+	if slices.Contains(others, l.Gate) {
+		c.faults.add("%s: gate %s is also one of a step or a route, and the look needs one of its own", at, l.Gate)
+	}
+	if l.After < 0 || l.Finished < 0 || l.After == 0 && l.Finished == 0 {
+		c.faults.add("%s: it needs a time or a number of finished stories, above 0", at)
+	}
+	if c.queued(name) {
+		c.faults.add("%s: a queue starts this workflow, and only stories are looked at", at)
+	}
+	stays := false
+	for _, word := range slices.Sorted(maps.Keys(l.To)) {
+		to := l.To[word]
+		s, ok := w.Steps[to]
+		stays = stays || to == w.Place()
+		if word == "" || !ok || to != w.Place() && !w.Before(to) && !s.End && !s.Park {
+			c.faults.add("%s: answer %q leads to %q, which is not %s, a step before it, a parked step or an end", at, word, to, w.Place())
+		}
+	}
+	if !stays {
+		c.faults.add("%s: no answer leads to %s, where a story stays", at, w.Place())
 	}
 }
 
@@ -84,6 +150,12 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	if s.End && s.Park || idle && (doers+count(s.Queue, s.Pass, s.Fail)+len(s.Gates)+len(s.Needs) != 0 || s.Hold != nil) {
 		c.faults.add("%s: it is an end or parked, so the rest of what it asks for would never run", at)
 	}
+	if !slices.Contains([]string{"", ForPerson, ForOrchestrator, ForHold}, s.For) {
+		c.faults.add("%s: for is %q, not person, orchestrator or hold", at, s.For)
+	}
+	if s.For != "" && !s.Park {
+		c.faults.add("%s: it has for, and only a parked step says for whom its items wait", at)
+	}
 	if !reflect.DeepEqual(s.When, When{}) && s.Pass == "" {
 		c.faults.add("%s: when can skip it, and it has no pass to skip to", at)
 	}
@@ -91,6 +163,12 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 		c.faults.add("%s: carried is %q, not pass, fail or queue", at, s.Carried)
 	}
 	c.gates(at, append(s.Gates, s.Needs))
+	if s.AgentWait != 0 && s.Agent == "" && !slices.ContainsFunc(slices.Concat(append(s.Gates, s.Needs)...), func(name string) bool {
+		g, ok := c.set.Gates[name]
+		return !ok || len(g.Agents) != 0
+	}) {
+		c.faults.add("%s: it has agent_wait, and neither its work nor its gates have an agent to wait for", at)
+	}
 	if _, ok := c.set.Queues[s.Queue]; s.Queue != "" && !ok {
 		c.faults.add("%s: queue %q does not exist", at, s.Queue)
 	}
@@ -108,7 +186,7 @@ func (c *checker) gates(at string, groups [][]string) {
 	}
 }
 
-func (c *checker) route(at string, w Workflow, r Route) {
+func (c *checker) route(at, name string, w Workflow, r Route) {
 	if len(r.From) == 0 || r.To == "" {
 		c.faults.add("%s: it needs both from and to", at)
 	}
@@ -117,8 +195,8 @@ func (c *checker) route(at string, w Workflow, r Route) {
 		switch {
 		case from != Any && !ok:
 			c.faults.add("%s: from names %q, which is not one of its steps", at, from)
-		case s.End:
-			c.faults.add("%s: from names %s, and nothing leaves an end", at, from)
+		case s.End && !c.back(name, w, r):
+			c.faults.add("%s: from names %s, and nothing leaves an end but a route with no gates to a step to work at, in a workflow that no queue starts", at, from)
 		case r.To == Prior && !s.Park:
 			c.faults.add("%s: %s is only for a route from a parked step, and %s is not one", at, Prior, from)
 		}
@@ -127,6 +205,11 @@ func (c *checker) route(at string, w Workflow, r Route) {
 		c.targets(w, at, r.To)
 	}
 	c.gates(at, r.Gates)
+}
+
+func (c *checker) back(name string, w Workflow, r Route) bool {
+	to, ok := w.Steps[r.To]
+	return ok && !to.End && !to.Park && len(r.Gates) == 0 && !c.queued(name)
 }
 
 func (c *checker) gate(name string, g Gate) {
@@ -139,6 +222,9 @@ func (c *checker) gate(name string, g Gate) {
 	}
 	if g.Ask == "" && g.Every != 0 {
 		c.faults.add("%s: it has every, and only a gate with an ask and its answer looks again", at)
+	}
+	if g.AgentWait != 0 && len(g.Agents) == 0 {
+		c.faults.add("%s: it has agent_wait, and it has no agents to wait for", at)
 	}
 	if !slices.Contains([]string{"all", "any", "majority"}, g.Combine) && (g.Combine != "" || len(g.Agents) > 1) {
 		c.faults.add("%s: it does not say how its agents combine: all, any or majority", at)
@@ -208,29 +294,12 @@ func (c *checker) rules() {
 }
 
 func (c *checker) judge(at string, w Workflow) {
-	seen := map[string]bool{}
-	var reach func(string)
-	reach = func(name string) {
-		if name == "" || name == Prior || seen[name] {
-			return
-		}
-		seen[name] = true
-		s := w.Steps[name]
-		reach(s.Pass)
-		reach(s.Fail)
-		if s.Hold != nil {
-			reach(s.Hold.To)
-		}
-		if !s.End && !s.Park {
-			reach(cmp.Or(s.Stuck, w.Stuck))
-		}
-		for _, r := range w.Routes {
-			if w.covers(r, name) {
-				reach(r.To)
-			}
+	seen := w.reach(w.Start, "")
+	if w.Look != nil {
+		for _, to := range w.Look.To {
+			maps.Copy(seen, w.reach(to, ""))
 		}
 	}
-	reach(w.Start)
 	for _, name := range slices.Sorted(maps.Keys(w.Steps)) {
 		if !seen[name] {
 			c.notes.add("%s: nothing reaches step %s", at, name)

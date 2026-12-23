@@ -147,3 +147,23 @@ func TestCheckReportsMattersOfJudgementAndDoesNotRefuseThem(t *testing.T) {
 		}
 	}
 }
+
+func TestAC1AgentWaitIsRefusedWhereNoAgentIsAwaited(t *testing.T) {
+	const missing = `workflow delivery, step unit-tests names gate "units", which does not exist`
+	for _, c := range []struct{ file, old, new, want string }{
+		{"factory.toml", "[gates.vet]", "[gates.vet]\nagent_wait = \"1h\"", "gate vet: it has agent_wait, and it has no agents to wait for"},
+		{"delivery.toml", "[steps.unit-tests]", "[steps.unit-tests]\nagent_wait = \"1h\"", "workflow delivery, step unit-tests: it has agent_wait, and neither its work nor its gates have an agent to wait for"},
+		{"delivery.toml", "[steps.unit-tests]\ngates = [\"unit\"]", "[steps.unit-tests]\nagent_wait = \"1h\"\ngates = [\"units\"]", missing},
+		{"delivery.toml", "[steps.approved]", "[steps.approved]\nagent_wait = \"1h\"", ""},
+		{"delivery.toml", "[steps.approval]", "[steps.approval]\nagent_wait = \"1h\"", ""},
+		{"factory.toml", "[gates.review]", "[gates.review]\nagent_wait = \"1h\"", ""},
+	} {
+		got := ""
+		if _, err := Check(loaded(t, edited(t, c.file, c.old, c.new))); err != nil {
+			got = err.Error()
+		}
+		if got != c.want {
+			t.Errorf("%q: %q, want %q", c.new, got, c.want)
+		}
+	}
+}

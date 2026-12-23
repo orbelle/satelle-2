@@ -123,6 +123,14 @@ func veil(text string) string {
 	return text
 }
 
+func veiled(texts []string) []string {
+	texts = slices.Clone(texts)
+	for i := range texts {
+		texts[i] = veil(texts[i])
+	}
+	return texts
+}
+
 func quoted(text string) string {
 	data, _ := json.Marshal(text)
 	return string(data[1 : len(data)-1])

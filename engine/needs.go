@@ -44,7 +44,11 @@ func (r reach) walk(it *Item, brings bool) {
 		}
 	}
 	seen := map[string]bool{}
-	for next := []string{it.Step}; len(next) != 0; {
+	next := []string{it.Step}
+	if !brings && v.letIn() {
+		next = append(next, v.flow.Start)
+	}
+	for len(next) != 0 {
 		name := next[0]
 		next = next[1:]
 		s, ok := v.flow.Steps[name]
@@ -77,6 +81,10 @@ func (r reach) walk(it *Item, brings bool) {
 		next = append(next, s.Fail, cmp.Or(s.Stuck, v.flow.Stuck))
 		if s.Hold != nil {
 			next = append(next, s.Hold.To)
+		}
+		if l := v.flow.Look; l != nil && name == v.flow.Place() {
+			judged(l.Gate)
+			next = slices.AppendSeq(next, maps.Values(l.To))
 		}
 		for _, route := range v.flow.Routes {
 			if v.flow.covers(route, name) && fits(route.When) {

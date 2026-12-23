@@ -1,0 +1,155 @@
+package host
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+const outlast = 2 * time.Minute
+
+type NotNow struct{ Why error }
+
+func (n NotNow) Error() string { return n.Why.Error() }
+
+func (f *Factory) FromScript(ctx context.Context, item, act, about, file string) (id string, err error) {
+	return f.fromScript(ctx, item, act, about, file, outlast)
+}
+
+func (f *Factory) fromScript(ctx context.Context, item, act, about, file string, limit time.Duration) (id string, err error) {
+	_, s, err := f.wording(ctx, file)
+	if err != nil && f.lacks(ctx) != nil {
+		source, _ := f.source()
+		if err := f.hold(ctx, source); err != nil {
+			return "", NotNow{err}
+		}
+		_, s, err = f.wording(ctx, file)
+	}
+	if err != nil {
+		return "", err
+	}
+	story := cloud.Story(s.veiled())
+	o := cloud.Order{What: cloud.ActNew, About: about, Story: &story}
+	if act == "story revise" {
+		o.What = cloud.ActChange
+	}
+	key, err := json.Marshal([]any{item, o})
+	if err != nil {
+		return "", err
+	}
+	o.ID = fmt.Sprintf("run_%x", sha256.Sum256(key))
+	waits, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	var why error
+	for waits.Err() == nil {
+		j, err := f.joined()
+		if err != nil {
+			return "", err
+		}
+		if err = f.MayChange(waits, act); j == nil || err == nil {
+			id, _, err = f.do(ctx, o)
+			return id, err
+		}
+		a, fault := j.order(waits, o)
+		switch {
+		case a.Refused != "":
+			return "", engine.Refusal(a.Refused)
+		case a.Story != "":
+			return a.Story, nil
+		case waits.Err() == nil || why == nil:
+			why = cmp.Or(fault, err)
+		}
+		wait(waits, time.Second)
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	return "", NotNow{fmt.Errorf("%s got no answer within %s: %w", act, limit, why)}
+}
+
+func (j *joined) order(ctx context.Context, o cloud.Order) (cloud.Answer, error) {
+	ctx, cancel := context.WithTimeout(ctx, answering)
+	defer cancel()
+	s, err := client.SignedIn(j.Server)
+	if err != nil {
+		return cloud.Answer{}, err
+	}
+	return s.Order(ctx, j.Name, o)
+}
+
+func (f *Factory) do(ctx context.Context, o cloud.Order) (id string, sequence uint64, err error) {
+	if o.What != cloud.ActNew && o.What != cloud.ActChange || o.Story == nil {
+		return "", 0, engine.Refusal(fmt.Sprintf("a script may not order the act %q, or it holds no story", o.What))
+	}
+	id, sequence, done, err := f.Book.Made(o.ID)
+	if done || err != nil {
+		return id, sequence, err
+	}
+	c, err := f.Config(ctx)
+	if err != nil {
+		return "", 0, err
+	}
+	story, err := Story(*o.Story).judged(c)
+	if err != nil {
+		return "", 0, err
+	}
+	by := satelle
+	by.Act = o.ID
+	if o.What == cloud.ActChange {
+		err = f.Book.Reword(o.About, story, by)
+	} else if id, err = f.NewID("sto"); err == nil {
+		err = f.Book.Create(id, story, by)
+	}
+	if err != nil && !errors.Is(err, engine.ErrDone) {
+		return "", 0, err
+	}
+	id, sequence, _, err = f.Book.Made(o.ID)
+	return id, sequence, err
+}
+
+func (f *Factory) orders(ctx context.Context, orders []cloud.Order) (answers []cloud.Answer, faults error) {
+	made := map[string]uint64{}
+	last := uint64(0)
+	for _, o := range orders {
+		id, sequence, err := f.do(ctx, o)
+		var refused engine.Refusal
+		switch {
+		case errors.As(err, &refused):
+			answers = append(answers, cloud.Answer{ID: o.ID, Refused: veil(refused.Error())})
+		case err != nil:
+			faults = errors.Join(faults, err)
+		default:
+			answers = append(answers, cloud.Answer{ID: o.ID, Story: id})
+			made[o.ID] = sequence
+			last = max(last, sequence)
+		}
+	}
+	if last == 0 {
+		return answers, faults
+	}
+	j, err := f.joined()
+	if err == nil && j != nil && j.Sent < last {
+		if err = f.send(ctx); err == nil {
+			j, err = f.joined()
+		}
+	}
+	sent := uint64(0)
+	if err == nil && j != nil {
+		sent = j.Sent
+	}
+	var told []cloud.Answer
+	for _, a := range answers {
+		if made[a.ID] <= sent {
+			told = append(told, a)
+		}
+	}
+	return told, errors.Join(faults, err)
+}

@@ -304,7 +304,7 @@ func (h *Pages) listed(ctx context.Context, f Factory) listed {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	err := k.refresh(ctx, h.source, h.grow(k))
-	return listed{f, Address(f.ID), len(k.status.Person), err != nil}
+	return listed{f, Address(f.ID), k.status.Needs(), err != nil}
 }
 
 func (h *Pages) find(ctx context.Context, name string) (Factory, error) {
@@ -400,7 +400,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 	}
 	p.Hosts, p.Agents = machines(hosts, k.status.Runs), agents(hosts, time.Now())
 	count := "none"
-	if n := len(k.status.Person); n != 0 {
+	if n := k.status.Needs(); n != 0 {
 		count = strconv.Itoa(n)
 	}
 	p.Nav = append([]assets.Link{

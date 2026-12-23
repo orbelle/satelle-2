@@ -282,7 +282,7 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 	at := maps.Clone(l.query)
 	if l.Show == viewQueues {
 		at.Set("carried", q.Get("carried"))
-		l.Queues, l.Carried = carried(queues, at)
+		l.Queues, l.Carried = carried(queues, at, "carried")
 		return "Stories", l, true
 	}
 	l.Hidden = len(ended)
@@ -356,7 +356,7 @@ func (k *kept) stands(it *engine.Item) string {
 	switch {
 	case it.Ended:
 		return "st-terminal"
-	case flow.Steps[it.Step].Park:
+	case flow.Steps[it.Step].Park, it.Paused != nil:
 		return "st-park"
 	case it.Step == flow.Start:
 		return "st-start"
