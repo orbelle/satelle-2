@@ -108,3 +108,27 @@ func TestAC1TheLookOfThePageCanBeApplied(t *testing.T) {
 		t.Fatalf("%v %v", notes, err)
 	}
 }
+
+func TestAC7TheExamplesOfTheBranchOfAStoryCanBeApplied(t *testing.T) {
+	t.Parallel()
+	_, section, _ := strings.Cut(testutil.SubstratePage(t), "\n### The branch of a story\n")
+	section, _, _ = strings.Cut(section, "\n### ")
+	examples := strings.Split(section, "```toml\n")[1:]
+	if len(examples) != 2 {
+		t.Fatalf("the page has %d examples", len(examples))
+	}
+	for i, want := range [][]string{nil, {"release/*"}} {
+		example, _, _ := strings.Cut(examples[i], "```")
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "delivery.toml"), []byte(example), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		set := loaded(t, dir)
+		if notes, err := Check(set); err != nil || len(notes) != 0 {
+			t.Errorf("%v %v", notes, err)
+		}
+		if got := set.Workflows["delivery"].Steps["plan"].Branches; !slices.Equal(got, want) {
+			t.Errorf("example %d lets the agent choose from %v and not from %v", i+1, got, want)
+		}
+	}
+}

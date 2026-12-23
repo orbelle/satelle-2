@@ -46,6 +46,7 @@ type session struct {
 	config   Config
 	trusted  []string
 	answers  []string
+	branches bool
 }
 
 type answer struct {
@@ -60,6 +61,7 @@ type answer struct {
 	word    string
 	because []string
 	ran     string
+	branch  engine.Chosen
 }
 
 var signedOut = regexp.MustCompile(`(?i)\b(not|please|must)( be)? (signed|logged|sign|log)[ -]?in\b|/login\b|\bauthenticat|\bunauthori[sz]ed\b|\boauth\b|\binvalid api key\b|\bkeyring\b`)
@@ -74,19 +76,32 @@ func (a *answer) judged(raw json.RawMessage) {
 		Reason  string
 		Answer  string
 		Because []string
+		Branch  string
+		Why     string `json:"branch_reason"`
 	}
 	if json.Unmarshal(raw, &v) == nil && slices.Contains([]engine.Verdict{engine.Passed, engine.Failed, engine.Cannot}, v.Verdict) {
 		a.verdict = v.Verdict
 		a.reason = v.Reason
 		a.word, a.because = v.Answer, v.Because
+		a.branch = engine.Chosen{Name: strings.TrimSpace(v.Branch), Reason: strings.TrimSpace(v.Why)}
 	}
 }
 
 const becauseOf = "the ID of each story that made it so"
 
+const (
+	branchOf       = "the branch that the story starts from and lands on, or empty to keep the present one"
+	branchReasonOf = "why it is not the default, or empty"
+)
+
 const verdictInWords = "- how to answer: end the reply with one JSON object and nothing more: {\"verdict\": \"passed\", \"failed\" or \"cannot\", \"reason\": \"why\"}\n"
 
 func (s session) schema() string {
+	if s.branches {
+		return strings.NewReplacer(`"reason":{"type":"string"}}`, `"reason":{"type":"string"},"branch":{"type":"string","description":"`+branchOf+
+			`"},"branch_reason":{"type":"string","description":"`+branchReasonOf+`"}}`,
+			`"required":["verdict","reason"]`, `"required":["verdict","reason","branch","branch_reason"]`).Replace(verdictSchema)
+	}
 	if len(s.answers) == 0 {
 		return verdictSchema
 	}
@@ -97,6 +112,9 @@ func (s session) schema() string {
 }
 
 func (s session) inWords() string {
+	if s.branches {
+		return strings.Replace(verdictInWords, `"why"}`, `"why", "branch": "`+branchOf+`", "branch_reason": "`+branchReasonOf+`"}`, 1)
+	}
 	if len(s.answers) == 0 {
 		return verdictInWords
 	}

@@ -197,6 +197,7 @@
 {{end}}{{with .Item.Category}}<dt>Category</dt><dd>{{.}}</dd>
 {{end}}{{if .Item.Tags}}<dt>Tags</dt><dd>{{range .Item.Tags}}<a class="term" href="{{$page.Base}}stories?tag={{.}}">{{.}}</a> {{end}}</dd>
 {{end}}{{with .Item.Repository}}<dt>Repository</dt><dd>{{.}}</dd>
+{{end}}{{with .Item.Branch}}<dt>Branch</dt><dd>{{.Name}}: {{.Reason}}</dd>
 {{end}}{{with .Item.Revision.ID}}<dt>Revision</dt><dd>{{.}}</dd>
 {{end}}{{with .Item.Queue}}<dt>Queue</dt><dd>{{.}}</dd>
 {{end}}{{with .Item.Task}}<dt>Carried by</dt><dd><a href="{{$page.Story .}}">{{.}}</a></dd>

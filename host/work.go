@@ -88,6 +88,14 @@ func (f *Factory) place(ctx context.Context, id string) (place, error) {
 	if p.repository, ok = c.Repositories[name]; !ok {
 		return p, fmt.Errorf("%s targets repository %s, and %s does not hold it", id, name, configFile)
 	}
+	it, err := f.item(id)
+	if err != nil {
+		return p, err
+	}
+	p.repository.home = p.repository.Branch
+	if it.Branch != nil {
+		p.repository.Branch = it.Branch.Name
+	}
 	return p, nil
 }
 
@@ -174,7 +182,16 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 }
 
 func (p place) tip(ctx context.Context) (string, error) {
-	tip := p.repository.tree().commit(ctx, "refs/heads/"+p.repository.Branch)
+	local := "refs/heads/" + p.repository.Branch
+	tip := p.repository.tree().commit(ctx, local)
+	if tip == "" && p.repository.Branch != p.repository.preferred() {
+		if remote, alone := p.repository.remote(ctx); alone == nil {
+			if err := p.repository.latest(ctx, remote, local); err != nil {
+				return "", fmt.Errorf("branch %s of %s cannot be fetched: %w", p.repository.Branch, p.repository.Path, err)
+			}
+			tip = p.repository.tree().commit(ctx, local)
+		}
+	}
 	if tip == "" {
 		return "", fmt.Errorf("%s has no branch %s to start from", p.repository.Path, p.repository.Branch)
 	}

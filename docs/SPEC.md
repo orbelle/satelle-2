@@ -128,6 +128,8 @@ A workflow is built from these and nothing else:
 - Gates on a route. Any route can have several, run together or in order, and all must pass. A gate is a script, a cold review by an agent that took no part in the work, a person's decision, or the answer of an outside process such as a pull request approval. A gate that asks outside says how often it looks for the answer. While it waits, the item takes no place on the machine and no agent session.
 - A queue: it collects the stories that reach a step, and starts a task that takes them on together. The task can send any one of them back. The factory chooses whether it starts by itself, or when the orchestrator or a person says so, and what becomes of its stories when it ends.
 
+A story starts from the branch of its repository and lands there. A step can let its agent choose another, among those that the workflow names. The branch of the repository is the default and is preferred, and another needs a reason. The choice and its reason are recorded, and that branch is then the base of the story in every step. One task does not carry stories of different branches.
+
 Merging, landing, releasing, deploying and risk rules are commands and gates the factory writes. The kernel has no word for them.
 
 Stopping, resuming and cancelling a story are routes like any other. Whether a workflow has them, who may take them, which gates they pass and how many failures lead to one is the operator's design. The kernel has no such step, gate or number of its own.

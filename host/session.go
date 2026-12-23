@@ -82,6 +82,9 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 		r.Verdict = a.verdict
 		r.Reason = a.reason
 		r.Answer, r.Because = a.word, a.because
+		if a.branch.Name != "" {
+			r.Branch = &engine.Chosen{Name: veil(a.branch.Name), Reason: veil(a.branch.Reason)}
+		}
 	}
 	if a.limited && a.verdict == "" {
 		now := time.Now()

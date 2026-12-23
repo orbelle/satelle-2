@@ -133,6 +133,7 @@ type Item struct {
 	Title      string
 	Text       string
 	Repository string
+	Branch     *Chosen
 	Worded     uint64
 	Raised     Raised
 
@@ -246,6 +247,14 @@ type Outcome struct {
 	Seq      uint64
 	Backlog  *Backlog `json:",omitempty"`
 	Answer   string   `json:",omitempty"`
+	Again    bool     `json:",omitempty"`
+}
+
+type Chosen struct {
+	Name    string
+	Reason  string `json:",omitempty"`
+	Default bool   `json:",omitempty"`
+	Refused bool   `json:",omitempty"`
 }
 
 type Carried struct {
@@ -320,6 +329,7 @@ type Report struct {
 	Refused []string `json:",omitempty"`
 	Answer  string   `json:",omitempty"`
 	Because []string `json:",omitempty"`
+	Branch  *Chosen  `json:",omitempty"`
 	Barred  bool     `json:"-"`
 
 	Now  *Revision `json:"-"`
@@ -482,7 +492,7 @@ func (f *folder) fold(e ledger.Event) error {
 				return
 			}
 			if v.Repository != it.Repository {
-				it.Revision = Revision{}
+				it.Revision, it.Branch = Revision{}, nil
 				it.Fresh = f.fresh(v.Repository, e.Sequence, at)
 			}
 			it.Workflow, it.Version, it.Repository = v.Workflow, v.Version, v.Repository
@@ -600,17 +610,27 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it.enter(e.Station, e.Sequence, at)
 	f.state.Items[it.ID] = it
 	f.state.Order = append(f.state.Order, it.ID)
-	var homes []string
+	var homes, branches []string
 	homeless := false
 	for _, c := range v.Carries {
 		if story := f.state.Items[c.Item]; story != nil {
 			story.Task, story.Queued = it.ID, nil
 			homes = include(homes, story.Repository)
 			homeless = homeless || story.Repository == ""
+			branch := ""
+			if story.Branch != nil {
+				branch = story.Branch.Name
+			}
+			if !slices.Contains(branches, branch) {
+				branches = append(branches, branch)
+			}
 		}
 	}
 	if len(homes) == 1 && !homeless {
 		it.Repository = homes[0]
+		if len(branches) == 1 && branches[0] != "" {
+			it.Branch = &Chosen{Name: branches[0], Reason: "the stories that it carries are on it"}
+		}
 	}
 }
 
@@ -828,6 +848,15 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 		it.Authors = nil
 	}
 	it.Work = &Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq}
+	if b := v.Branch; b != nil {
+		it.Work.Again = b.Refused
+		if v.Verdict == Passed {
+			it.Branch = b
+			if b.Default {
+				it.Branch = nil
+			}
+		}
+	}
 	for _, b := range v.Back {
 		f.release(it, b.Item, Failed, b.Reason, at)
 	}

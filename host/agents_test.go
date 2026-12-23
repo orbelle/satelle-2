@@ -133,6 +133,37 @@ func TestAC2EachProgramGivesANamedAnswer(t *testing.T) {
 	}
 }
 
+func TestAC2EachProgramCanNameABranch(t *testing.T) {
+	w := newTrial(t)
+	for _, program := range []string{"claude", "grok", "agy"} {
+		t.Run(program, func(t *testing.T) {
+			t.Parallel()
+			s := session{id: newUUID(), dir: t.TempDir(), branches: true, prompt: "branch release/1.2 a fix for it\n- item: x\n- step: s\n- default branch: main\n"}
+			r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
+			if r.Verdict != engine.Passed || r.Branch == nil || *r.Branch != (engine.Chosen{Name: "release/1.2", Reason: "a fix for it"}) {
+				t.Errorf("%+v", r)
+			}
+			told := strings.Join(adapters[program].args(s), " ")
+			if program == "grok" {
+				told = read(t, w.sessionDir(s.id), "prompt.md")
+			}
+			for _, want := range []string{`"branch"`, `"branch_reason"`, branchOf, branchReasonOf} {
+				if !strings.Contains(told, want) {
+					t.Errorf("it is not told %s: %s", want, told)
+				}
+			}
+		})
+	}
+	var schema struct {
+		Properties map[string]any
+		Required   []string
+	}
+	must(t, json.Unmarshal([]byte(session{branches: true}.schema()), &schema))
+	if len(schema.Properties) != 4 || len(schema.Required) != 4 {
+		t.Errorf("%+v", schema)
+	}
+}
+
 func TestAgyMayWriteInTheFolderThatAPatternBeginsWith(t *testing.T) {
 	for pattern, want := range map[string]string{"**": "/work", "*.md": "/work", "a/b*/c": "/work/a", "a/b/**": "/work/a/b", "a/b.go": "/work/a/b.go"} {
 		got := strings.Join(agy.args(session{dir: "/work", file: "/session/prompt.md", writes: []string{pattern}}), " ")

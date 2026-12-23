@@ -42,18 +42,19 @@ type row struct {
 	Workflow   string
 	Step       string
 	Ended      bool
-	Category   string   `json:",omitempty"`
-	Tags       []string `json:",omitempty"`
-	Repository string   `json:",omitempty"`
-	Queue      string   `json:",omitempty"`
-	Carries    []string `json:",omitempty"`
+	Category   string         `json:",omitempty"`
+	Tags       []string       `json:",omitempty"`
+	Repository string         `json:",omitempty"`
+	Branch     *engine.Chosen `json:",omitempty"`
+	Queue      string         `json:",omitempty"`
+	Carries    []string       `json:",omitempty"`
 	Commit     string
 	Trial      *engine.Trial `json:",omitempty"`
 }
 
 func rowOf(f *host.Factory, it engine.Item) row {
 	r := row{ID: it.ID, Title: it.Title, Workflow: it.Workflow, Step: it.Step, Ended: it.Ended, Category: it.Category, Tags: it.Tags,
-		Repository: it.Repository, Queue: it.Queue, Commit: f.CommitOf(it), Trial: it.Trial}
+		Repository: it.Repository, Branch: it.Branch, Queue: it.Queue, Commit: f.CommitOf(it), Trial: it.Trial}
 	for _, carried := range it.Carries {
 		r.Carries = append(r.Carries, carried.Item)
 	}
@@ -117,8 +118,12 @@ func (c call) storyShow(f *host.Factory) error {
 		return c.encode(s)
 	}
 	c.say("%s  %s", s.ID, s.Title)
-	c.table([][]string{{"workflow", s.Workflow}, {"step", s.Step}, {"last move", s.Last}, {"category", s.Category}, {"tags", strings.Join(s.Tags, ", ")},
-		{"repository", s.Repository}, {"factory commit", s.Commit}, {"trial", s.trial()}, {"revision", s.Revision}, {"carries", strings.Join(s.Carries, " ")}})
+	repository := [][]string{{"repository", s.Repository}}
+	if b := s.Branch; b != nil {
+		repository = append(repository, []string{"branch", b.Name + ": " + b.Reason})
+	}
+	c.table(slices.Concat([][]string{{"workflow", s.Workflow}, {"step", s.Step}, {"last move", s.Last}, {"category", s.Category}, {"tags", strings.Join(s.Tags, ", ")}},
+		repository, [][]string{{"factory commit", s.Commit}, {"trial", s.trial()}, {"revision", s.Revision}, {"carries", strings.Join(s.Carries, " ")}}))
 	if s.Text != "" {
 		c.say("\n%s", strings.TrimSpace(s.Text))
 	}

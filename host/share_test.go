@@ -1678,3 +1678,40 @@ func TestAC7AStoryStartsFromWhatAnotherMachineLanded(t *testing.T) {
 		t.Errorf("the checkout moved from %s to %s and %s", old, head, main)
 	}
 }
+
+func TestAC4AnotherMachineWorksFromTheChosenBranch(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	flows, scripts := shareable()
+	fl := s.fleet(2, "", flows, scripts)
+	a, b := fl.hosts[0], fl.hosts[1]
+	git(t, fl.bare, "branch", fixes, "main")
+	tip := lands(t, fl.bare, fixes, "old")
+	lands(t, fl.bare, "main", "new")
+	fl.able("coder")
+	ids := []string{"sto_far1", "sto_far2"}
+	var goOn []func()
+	for _, id := range ids {
+		goOn = append(goOn, a.paused(id))
+		must(t, a.Book.Create(id, engine.Created{Title: id, Text: "branch " + fixes + " " + fix, Repository: "child"}, ann))
+		a.atWork(id)
+	}
+	at := map[string]bool{}
+	for i, id := range slices.Backward(ids) {
+		goOn[i]()
+		a.until(id+" ends", func() bool { return a.ended(id) })
+		it, err := a.item(id)
+		must(t, err)
+		if it.Branch == nil || it.Branch.Name != fixes || it.Revision.ID != tip || it.Revision.Base != tip {
+			t.Errorf("%s is on %+v at %+v, and the branch is at %s", id, it.Branch, it.Revision, tip)
+		}
+		given := fl.given(id)
+		if len(given) != 4 || !slices.Equal(given[:3], []string{fixes, tip, tip}) {
+			t.Fatalf("the script of %s is given %v", id, given)
+		}
+		at[given[3]] = true
+	}
+	if !at[b.child] {
+		t.Errorf("the other machine did none of it: %v", at)
+	}
+}

@@ -80,7 +80,10 @@ type Repository struct {
 	Branch  string
 	URL     string
 	Secrets []string
+	home    string `toml:"-"`
 }
+
+func (r Repository) preferred() string { return cmp.Or(r.home, r.Branch) }
 
 type Secret struct {
 	Command string

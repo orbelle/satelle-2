@@ -64,6 +64,7 @@ type Step struct {
 	Person    string
 	Writes    []string
 	Commands  []string
+	Branches  []string `json:",omitempty"`
 	Secrets   []string `json:",omitempty"`
 	Needs     []string
 	Gates     [][]string
@@ -248,6 +249,26 @@ func touches(patterns, paths []string) bool {
 		}
 	}
 	return false
+}
+
+const ownBranches = "satelle/"
+
+func branchName(name string) bool {
+	if name == "" || name == "@" || name == "HEAD" || name[0] == '-' || strings.HasSuffix(name, ".") || strings.HasPrefix(name, ownBranches) ||
+		strings.Contains(name, "..") || strings.Contains(name, "@{") || strings.ContainsAny(name, " ~^:?*[\\") ||
+		strings.ContainsFunc(name, func(r rune) bool { return r < ' ' || r == 0x7f }) {
+		return false
+	}
+	for part := range strings.SplitSeq(name, "/") {
+		if part == "" || part[0] == '.' || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
+}
+
+func branchPattern(pattern string) bool {
+	return branchName(strings.NewReplacer("**/", "x/", "**", "x", "*", "x", "?", "x").Replace(pattern))
 }
 
 func (w Workflow) covers(r Route, step string) bool {

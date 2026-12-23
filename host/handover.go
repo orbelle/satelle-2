@@ -303,6 +303,7 @@ type spoken struct {
 	Answer   string            `json:",omitempty"`
 	Because  []string          `json:",omitempty"`
 	Ran      string            `json:",omitempty"`
+	Branch   engine.Chosen     `json:",omitzero"`
 }
 
 type process struct {
@@ -334,7 +335,7 @@ func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
 		calls[id] = veil(call)
 	}
 	p.Agent, p.Output = &c.agent, filepath.Join(f.sessionDir(c.session), "output.log")
-	p.Said = &spoken{a.verdict, veil(a.reason), a.session, a.refused, veil(a.fault), calls, a.limited, a.until, veil(c.last), veil(a.word), veiled(a.because), veil(a.ran)}
+	p.Said = &spoken{a.verdict, veil(a.reason), a.session, a.refused, veil(a.fault), calls, a.limited, a.until, veil(c.last), veil(a.word), veiled(a.because), veil(a.ran), engine.Chosen{Name: veil(a.branch.Name), Reason: veil(a.branch.Reason)}}
 	for _, o := range c.outs {
 		fd := -1
 		if !o.over && !c.exited {
@@ -361,7 +362,7 @@ func (p *process) child(f *Factory) (*child, error) {
 	if p.Said != nil {
 		a := p.Said
 		c.last = a.Last
-		c.answer = answer{a.Verdict, a.Reason, a.Session, a.Refusals, a.Fault, a.Calls, a.Limited, a.Until, a.Answer, a.Because, a.Ran}
+		c.answer = answer{a.Verdict, a.Reason, a.Session, a.Refusals, a.Fault, a.Calls, a.Limited, a.Until, a.Answer, a.Because, a.Ran, a.Branch}
 	}
 	if c.answer.calls == nil {
 		c.answer.calls = map[string]string{}

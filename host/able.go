@@ -247,8 +247,8 @@ func (r Repository) there(ctx context.Context) error {
 	if _, err := r.tree().line(ctx, "rev-parse", "--git-dir"); err != nil {
 		return err
 	}
-	if r.tree().commit(ctx, "refs/heads/"+r.Branch) == "" {
-		return fmt.Errorf("it has no branch %s", r.Branch)
+	if r.tree().commit(ctx, "refs/heads/"+r.preferred()) == "" {
+		return fmt.Errorf("it has no branch %s", r.preferred())
 	}
 	return nil
 }

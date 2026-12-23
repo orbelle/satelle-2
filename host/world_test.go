@@ -213,6 +213,7 @@ func (w *trial) does(id string, do runner) (given engine.Action) {
 			w.t.Fatal(report.Lost)
 		}
 		r := a.Answer(report.Verdict, report.Reason)
+		r.Branch = report.Branch
 		if a.Gate == "" {
 			now := w.revision(id)
 			r.After = &now

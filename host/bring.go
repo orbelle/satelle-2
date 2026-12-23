@@ -22,14 +22,14 @@ const (
 )
 
 func (r Repository) remote(ctx context.Context) (string, error) {
-	name, _ := r.tree().line(ctx, "config", "branch."+r.Branch+".remote")
+	name, _ := r.tree().line(ctx, "config", "branch."+r.preferred()+".remote")
 	name = cmp.Or(name, "origin")
 	if name != "." {
 		if _, err := r.tree().line(ctx, "remote", "get-url", name); err == nil {
 			return name, nil
 		}
 	}
-	return "", fmt.Errorf("%s has no git remote for branch %s", r.Path, r.Branch)
+	return "", fmt.Errorf("%s has no git remote for branch %s", r.Path, r.preferred())
 }
 
 func shared(id, commit string) string { return fmt.Sprintf("refs/heads/satelle/%s.%.12s", id, commit) }
@@ -149,17 +149,24 @@ func (f *Factory) newest(ctx context.Context, a engine.Action) (engine.Action, e
 		_, err := p.feed(ctx, set, "update-ref", "--stdin")
 		return a, err
 	}
-	if _, err := p.git(ctx, "symbolic-ref", "HEAD", "refs/heads/"+p.branch()); err != nil {
+	if err := f.startsAt(ctx, p, tip, a.Revision.ID, set); err != nil {
 		return a, err
 	}
-	set += fmt.Sprintf("update %s %s\nupdate refs/heads/%s %s\nupdate %s %s\n", p.base(), tip, p.branch(), tip, p.at(), a.Revision.ID)
+	a.Revision = engine.Revision{ID: tip, Base: tip}
+	return a, nil
+}
+
+func (f *Factory) startsAt(ctx context.Context, p place, tip, was, set string) error {
+	if _, err := p.git(ctx, "symbolic-ref", "HEAD", "refs/heads/"+p.branch()); err != nil {
+		return err
+	}
+	set += fmt.Sprintf("update %s %s\nupdate refs/heads/%s %s\nupdate %s %s\n", p.base(), tip, p.branch(), tip, p.at(), was)
 	if _, err := p.feed(ctx, set, "update-ref", "--stdin"); err != nil {
-		return a, err
+		return err
 	}
 	f.at.Delete(p.id)
 	f.seen.Delete(p.id)
-	a.Revision = engine.Revision{ID: tip, Base: tip}
-	return a, p.restore(ctx)
+	return p.restore(ctx)
 }
 
 func (f *Factory) steady(id string) (free func()) {

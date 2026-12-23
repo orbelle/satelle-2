@@ -211,6 +211,11 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 		"SATELLE_CARRIED_REVISIONS=" + strings.Join(carried, " "),
 	}
 	if s.hasCommits() {
+		if s.item.Branch != nil {
+			if _, err := s.tip(ctx); err != nil {
+				return s, err
+			}
+		}
 		base := s.base()
 		if a.Gate == "" {
 			base = s.onto(ctx)
@@ -427,6 +432,12 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 		{"commands that may be run", strings.Join(made.commands, ", ")},
 		{"items carried", strings.Join(carries, ", ")},
 	}
+	if b := s.item.Branch; b != nil {
+		facts = append(facts, fact{"branch", fmt.Sprintf("%s, and not the default %s: %s", b.Name, s.repository.preferred(), indented(b.Reason))})
+	}
+	if made.branches = s.offers(a); made.branches {
+		facts = append(facts, s.choice(a)...)
+	}
 	if r := a.Request; r != nil {
 		facts = append(facts, fact{"move asked for by", r.By}, fact{"move to", r.To},
 			fact{"reason for the move", indented(r.Reason)})
@@ -561,5 +572,6 @@ func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, 
 			r.Reason += "; " + undone
 		}
 	}
-	return r, nil
+	err = f.choose(ctx, s, a, &r, time.Now())
+	return r, err
 }
