@@ -41,9 +41,9 @@ func standing(t *testing.T) (s *site, a, b *member) {
 	t.Helper()
 	s, a, b = notes(t)
 	a.serve()
-	a.says("this host is prime under number")
+	a.says("this machine is prime under number")
 	b.serve()
-	b.says("and this host stands by")
+	b.says("and this machine stands by")
 	b.whenOrdering(a, func() {})
 	return s, a, b
 }
@@ -254,7 +254,7 @@ func TestAC4AnOrderWhoseAnswerWasLostIsDoneOnce(t *testing.T) {
 	must(t, b.runRevise("sto_caller", id, two))
 	b.until("all of it is on the other host", func() bool { return slices.Equal(a.events0(), b.events0()) })
 	a.stop()
-	b.says("this host is prime under number")
+	b.says("this machine is prime under number")
 	again(b, "under the next prime")
 	must(t, b.runRevise("sto_caller", id, two))
 	made := byScripts(b.events0())
@@ -281,7 +281,7 @@ func TestAC5AScriptWaitsForAPrimeUpToALimit(t *testing.T) {
 	}
 	var asked atomic.Int32
 	b.whenOrdering(a, func() { asked.Add(1) })
-	short("no host is prime now")
+	short("no machine is prime now")
 	if n := asked.Load(); n < 2 {
 		t.Errorf("AC5: it asked %d times and did not wait", n)
 	}

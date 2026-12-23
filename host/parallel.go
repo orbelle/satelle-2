@@ -146,7 +146,8 @@ func (f *Factory) capacity(c Config) (number int, why string) {
 		return f.number(c), says("this machine", f.number(c), c.Machine.Items, f.loaded())
 	}
 	var whys []string
-	for _, h := range f.role.known() {
+	hosts := f.role.known()
+	for _, h := range hosts {
 		takes, most, l := f.number(c), c.Machine.Items, f.loaded()
 		if !h.This {
 			o, ok := offered(h)
@@ -159,7 +160,7 @@ func (f *Factory) capacity(c Config) (number int, why string) {
 			}
 		}
 		number += takes
-		whys = append(whys, says(h.Name(), takes, most, l))
+		whys = append(whys, says(cloud.NameOf(hosts, h.ID), takes, most, l))
 	}
 	return number, strings.Join(whys, "; ")
 }

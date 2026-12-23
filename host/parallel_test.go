@@ -202,7 +202,7 @@ func TestAC2TheNumberOfEachMachineComesFromItsLoad(t *testing.T) {
 		t.Errorf("AC2: two machines that take 3 and 1 make %+v", p)
 	}
 	hosts[1].Serves = false
-	if p := w.pace(); p.Number != 3 || p.By != engine.ByLoad {
+	if p := w.pace(); p.Number != 3 || p.By != engine.ByLoad || !strings.Contains(p.Reason, "nuc takes 3 of at most 4") {
 		t.Errorf("AC2: a machine that does not serve counts: %+v", p)
 	}
 }

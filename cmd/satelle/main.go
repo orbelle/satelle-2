@@ -76,9 +76,9 @@ const usage = `satelle COMMAND
                                     RUN.md names the variables that it reads
   join [URL] [--no-service]         register this factory at the server, which then keeps its ledger, and set up the
                                     service that works for it; --no-service only registers it
-  hand-back                         be prime only when no other host can be, until join is run again
-  serve                             do the work, until it is stopped; of the hosts of one factory
-                                    the prime hands the work out, and every host does some
+  hand-back                         be prime only when no other machine can be, until join is run again
+  serve                             do the work, until it is stopped; of the machines of one factory
+                                    the prime hands the work out, and every machine does some
   service install [--replace]       make satelle a service of your user, which works for every factory given to it,
                                     also when the machine has started again; run again, it mends what is not right;
                                     --replace makes a service that runs another copy of satelle run this one

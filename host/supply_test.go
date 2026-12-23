@@ -71,13 +71,13 @@ func TestAC1AnAppliedCommitIsFetchedAtAStartAfterASignInAndWhileItRuns(t *testin
 			file := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "satelle", "sign-ins", url.PathEscape(b.server)+".json")
 			must(b.t, os.Rename(file, file+".away"))
 			b.serve()
-			b.says("the hub does not say which host is prime")
+			b.says("the hub does not say which machine is prime")
 			apply()
 			must(b.t, os.Rename(file+".away", file))
 		},
 		"while it runs": func(b *member, apply func()) {
 			b.serve()
-			b.says("and this host stands by")
+			b.says("and this machine stands by")
 			apply()
 		},
 	} {
@@ -87,7 +87,7 @@ func TestAC1AnAppliedCommitIsFetchedAtAStartAfterASignInAndWhileItRuns(t *testin
 			a, b := s.pair()
 			git(t, b.Root, "remote", "set-branches", "origin", "main")
 			a.serve()
-			a.says("this host is prime under number")
+			a.says("this machine is prime under number")
 			var commit string
 			tells(b, func() {
 				git(t, a.Root, "checkout", "--quiet", "-b", "side")

@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -103,11 +102,7 @@ func (p page) Title(id string) string {
 }
 
 func (p page) On(worker string) string {
-	var id int64
-	if _, err := fmt.Sscanf(worker, "host %d", &id); err != nil {
-		return worker
-	}
-	return cloud.NameOf(p.Hosts, id)
+	return cloud.Called(worker, p.Hosts)
 }
 
 func (page) Markdown(text string) template.HTML { return markdown(text) }
@@ -277,7 +272,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 	l := h.layout(r, "")
 	l.Factory = assets.Link{Href: Address(f.ID), Label: f.Name}
 	var hosts []cloud.Host
-	if template == "overview" || template == "stories" || k.worked(r.PathValue("item")) {
+	if template == "overview" || template == "stories" || k.worked(r.PathValue("item")) || r.URL.Query().Has("event") {
 		if hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
 			return nil, "", false, err
 		}
@@ -358,7 +353,7 @@ func (k *kept) worked(id string) bool {
 func keyOf(l assets.Layout, r *http.Request, hosts []cloud.Host) ([32]byte, error) {
 	names := make([]string, len(hosts))
 	for i, h := range hosts {
-		names[i] = h.Name()
+		names[i] = cloud.NameOf(hosts, h.ID)
 	}
 	data, err := json.Marshal([]any{l, r.URL.Path, r.URL.RawQuery, names})
 	return sha256.Sum256(data), err

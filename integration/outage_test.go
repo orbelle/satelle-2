@@ -88,7 +88,7 @@ func TestTwoMachinesComeThroughAnOutageOfTheServerAC6(t *testing.T) {
 		h.ok("join")
 		p := h.serve()
 		h.until("it has its role", func() bool {
-			return strings.Contains(p.log.String(), []string{"this host is prime", "this host stands by"}[i])
+			return strings.Contains(p.log.String(), []string{"this machine is prime", "this machine stands by"}[i])
 		})
 	}
 	watch := func(what string, done func() bool) {

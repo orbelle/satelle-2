@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -143,7 +144,7 @@ func (h Host) Worker() string { return fmt.Sprintf("host %d", h.ID) }
 
 func NameOf(hosts []Host, id int64) string {
 	i := slices.IndexFunc(hosts, func(h Host) bool { return h.ID == id })
-	if i < 0 {
+	if i < 0 || hosts[i].Machine == "" {
 		return fmt.Sprintf("machine %d", id)
 	}
 	name := hosts[i].Machine
@@ -359,6 +360,28 @@ func (h Host) Compared(hosts []Host) Compared {
 func PageOf(factory string) string { return "/f/" + url.PathEscape(factory) + "/" }
 
 func (h Host) Name() string { return fmt.Sprintf("%s (host %d)", h.Machine, h.ID) }
+
+var recorded = regexp.MustCompile(`^(?:(.+) \(host (\d+)\)|host (\d+))$`)
+
+func Recorded(name string) (h Host, ok bool) {
+	said := recorded.FindStringSubmatch(name)
+	if said == nil {
+		return h, false
+	}
+	id, err := strconv.ParseInt(said[2]+said[3], 10, 64)
+	return Host{ID: id, Machine: said[1]}, err == nil
+}
+
+func Called(name string, hosts []Host) string {
+	h, ok := Recorded(name)
+	if !ok {
+		return name
+	}
+	if h.Machine != "" && !slices.ContainsFunc(hosts, func(o Host) bool { return o.ID == h.ID }) {
+		hosts = append(slices.Clip(hosts), h)
+	}
+	return NameOf(hosts, h.ID)
+}
 
 type Lease struct {
 	ID           int64  `json:"id,omitempty"`

@@ -204,7 +204,7 @@ func TestAC1EachHostTellsTheHubWhichProgramItRuns(t *testing.T) {
 	s.line = shelf.newer
 	a, b := s.pair()
 	a.serve()
-	a.says("this host is prime under number")
+	a.says("this machine is prime under number")
 	b.serveProgram(installed(t, shelf.older), shelf.older)
 	for _, m := range []*member{a, b} {
 		m.until("status names both programs", func() bool {

@@ -1,6 +1,7 @@
 package cloud_test
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -118,6 +119,61 @@ func TestAC9TheHubHoldsNoNameOfAStepGateWorkflowOrQueue(t *testing.T) {
 	}
 	if read < 5 {
 		t.Fatalf("only %d files were read", read)
+	}
+}
+
+func TestAC1AMachineIsCalledByItsNameAndByItsNumberOnlyWhenTwoShareIt(t *testing.T) {
+	t.Parallel()
+	nuc, mac := cloud.Host{ID: 1, Machine: "nuc"}, cloud.Host{ID: 2, Machine: "mac"}
+	one, two := []cloud.Host{nuc, mac}, []cloud.Host{nuc, mac, {ID: 3, Machine: "nuc"}}
+	for _, c := range []struct{ got, want string }{
+		{cloud.NameOf(one, nuc.ID), "nuc"},
+		{cloud.NameOf(two, nuc.ID), "nuc (machine 1)"},
+		{cloud.NameOf(two, mac.ID), "mac"},
+		{cloud.NameOf(one, 7), "machine 7"},
+		{cloud.Called("nuc (host 1)", one), "nuc"},
+		{cloud.Called("nuc (host 1)", two), "nuc (machine 1)"},
+		{cloud.Called("nuc (host 9)", one), "nuc (machine 9)"},
+		{cloud.Called("host 2", two), "mac"},
+		{cloud.Called("host 3", two), "nuc (machine 3)"},
+		{cloud.Called("host 7", one), "machine 7"},
+		{cloud.Called("nuc", two), "nuc"},
+		{cloud.Called("desk", one), "desk"},
+		{cloud.Called("web", nil), "web"},
+	} {
+		if c.got != c.want {
+			t.Errorf("a machine is called %q and not %q", c.got, c.want)
+		}
+	}
+}
+
+func TestAC4TheProtocolKeepsItsWords(t *testing.T) {
+	t.Parallel()
+	h := cloud.Host{ID: 7, Machine: "nuc"}
+	if cloud.HostsPath != "/v1/hosts" || h.Worker() != "host 7" || h.Name() != "nuc (host 7)" {
+		t.Errorf("the words are %q, %q and %q", cloud.HostsPath, h.Worker(), h.Name())
+	}
+	for _, c := range []struct {
+		value any
+		keys  []string
+	}{
+		{h, []string{"id", "machine", "signed_in_as", "seen", "prime", "this", "handed_back", "version", "agents", "gone", "serves"}},
+		{cloud.Lease{Host: 7}, []string{"host"}},
+		{cloud.Naming{}, []string{"term", "prime", "yield", "milliseconds", "head", "hosts"}},
+		{cloud.Statement{}, []string{"server", "key", "host", "at", "value"}},
+	} {
+		data, err := json.Marshal(c.value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var said map[string]any
+		if err := json.Unmarshal(data, &said); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(c.keys)
+		if got := slices.Sorted(maps.Keys(said)); !slices.Equal(got, c.keys) {
+			t.Errorf("%T has the keys %q and not %q", c.value, got, c.keys)
+		}
 	}
 }
 
