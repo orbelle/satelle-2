@@ -38,6 +38,7 @@ type Status struct {
 	Machine      *cloud.Load     `json:",omitempty"`
 	Intake       *engine.Intake  `json:",omitempty"`
 	Waiting      []engine.Waited `json:",omitempty"`
+	Next         *engine.Next    `json:",omitempty"`
 	Joined       *Joined         `json:",omitempty"`
 	Service      *Service        `json:",omitempty"`
 	Unread       string          `json:",omitempty"`
@@ -197,6 +198,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Commit = applied.Sets[applied.Current].Commit
 		s.Intake = applied.Intake(state, time.Now())
 		s.Waiting = engine.WaitingStories(applied, state)
+		s.Next = engine.WhatNext(applied, state, time.Now())
 		s.Held = engine.Holding(applied, state, time.Now())
 		if c.Parallel != nil {
 			now, flow := c.Parallel.Now(state.Pace), applied.Flow(state, time.Now())

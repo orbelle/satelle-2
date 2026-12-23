@@ -347,6 +347,18 @@ func (c call) unhold(f *host.Factory) error {
 	return nil
 }
 
+func (c call) order(f *host.Factory) error {
+	by, err := c.change(f, "order")
+	if err != nil {
+		return err
+	}
+	if err := f.Order(c.args, by.Actor); err != nil {
+		return err
+	}
+	c.say("the order is %s: the first that lacks nothing but room goes on when there is some", strings.Join(c.args, ", "))
+	return nil
+}
+
 func (c call) answer(f *host.Factory) error {
 	if c.args[2] != "yes" && c.args[2] != "no" {
 		return errUsage

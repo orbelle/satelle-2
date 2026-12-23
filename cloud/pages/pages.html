@@ -33,7 +33,14 @@
 <h1>{{.Name}}</h1>{{$page := .}}
 <p>{{if .Status.Needs}}<a href="{{.Base}}needs">What needs a person: {{.Status.Needs}}</a>{{else}}Nothing needs a person.{{end}}</p>
 {{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}{{with $page.Status.Commit}}{{if not .Date.IsZero}} of {{template "time" .Date}}{{end}}{{with .Title}}: {{.}}{{end}}{{end}}</p>{{end}}
-<section class="panel"><h2>Machines</h2>
+<section class="panel"><h2>Finish next <span class="count">{{len .Status.Next.Stories}}</span></h2>
+{{with .Status.Next}}{{with .Full}}<p class="tone-held">{{.}}</p>
+<p class="meta">{{len .Waits}} waiting for room, the first in line first: {{range $i, $id := $page.Content.Line}}{{if $i}}, {{end}}<a href="{{$page.Story $id}}">{{$id}}</a>{{end}}</p>
+{{end}}{{with .String}}<p class="meta">{{.}}</p>{{end}}{{end}}
+{{template "list" (.Draw .FinishNext)}}</section>
+{{with .Status.Next.Above}}<section class="panel"><h2>Let in above the limit <span class="count">{{len .}}</span></h2>
+{{template "list" ($page.Draw $page.LetIn)}}</section>
+{{end}}<section class="panel"><h2>Machines</h2>
 {{template "list" (.Draw .Machines)}}
 {{if or .Content.Remotes .Content.Open}}<h3>Remotes</h3>
 {{if .Content.Off}}<p class="tone-held">Remotes are switched off: none is started, and each is stopped once it has no work.</p>

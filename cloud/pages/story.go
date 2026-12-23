@@ -75,6 +75,7 @@ type work struct {
 }
 
 type glance struct {
+	Line    []string
 	Remotes []engine.RemoteStanding
 	Open    []*engine.RemoteRun
 	Off     bool
@@ -87,6 +88,9 @@ func (g glance) about() []string { return g.names }
 
 func overview(k *kept, _ *http.Request) (string, any, bool) {
 	g := glance{Remotes: k.applied.RemoteStandings(k.state), Open: k.state.OpenRemotes(), Off: k.state.Off}
+	if full := k.status.Next.Full; full != nil {
+		g.Line = full.Waits[:min(some, len(full.Waits))]
+	}
 	for _, r := range g.Remotes {
 		g.names = append(g.names, r.Name)
 	}

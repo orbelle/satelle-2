@@ -228,6 +228,9 @@ func head(s host.Status) []string {
 	if s.Intake != nil {
 		lines = append(lines, s.Intake.String())
 	}
+	if s.Next != nil && s.Next.String() != "" {
+		lines = append(lines, s.Next.String())
+	}
 	if s.Service != nil {
 		lines = append(lines, ofService(*s.Service)...)
 	}
@@ -400,7 +403,38 @@ func waiting(stories []engine.Waited) section {
 	return s
 }
 
+func finish(n engine.Next) (next, above section) {
+	next, above = section{title: "finish next"}, section{title: "let in above the limit"}
+	since := func(at time.Time) string { return "for " + time.Since(at).Round(time.Second).String() }
+	if n.Full != nil {
+		next.rows = append(next.rows, []string{n.Full.Step, "", "", "is full", ""})
+		next.under = append(next.under, []string{strings.TrimSuffix(fmt.Sprintf("gate %s says: %s", n.Full.Gate, n.Full.Reason), " says: "),
+			"waits for room, the first in line first: " + strings.Join(n.Full.Waits, ", ")})
+	}
+	for _, b := range n.Stories {
+		what := fmt.Sprintf("holds %d back", b.Holds)
+		if b.Stopped {
+			what += ", is stopped or needs a person"
+		}
+		next.rows = append(next.rows, []string{b.ID, b.Title, b.Step, what, since(b.Since)})
+		next.under = append(next.under, nil)
+	}
+	for _, a := range n.Above {
+		above.rows = append(above.rows, []string{a.ID, a.Title, a.Step, a.Reason, since(a.At)})
+		above.does = append(above.does, "")
+	}
+	return next, above
+}
+
 func sections(s host.Status) (parts []section) {
+	if s.Next != nil {
+		next, above := finish(*s.Next)
+		for _, part := range []section{next, above} {
+			if len(part.rows) != 0 {
+				parts = append(parts, part)
+			}
+		}
+	}
 	if len(s.Held) != 0 {
 		parts = append(parts, holds(s.Held))
 	}

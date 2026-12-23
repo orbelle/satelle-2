@@ -106,7 +106,7 @@ func (t table) Keeps() (kept []chip) {
 
 func (p page) table(name, empty string, heads ...string) table {
 	t := table{Name: name, Class: "short", Heads: heads, Empty: empty, query: url.Values{}}
-	for _, name := range []string{"show", "person", "orchestrator", "hold", "runs", "waits"} {
+	for _, name := range []string{"show", "person", "orchestrator", "hold", "runs", "waits", "next", "above"} {
 		if value := p.query.Get(name); value != "" {
 			t.query.Set(name, value)
 		}
@@ -182,6 +182,42 @@ func (p page) work(t table, kind string, lines []line) table {
 		t.Rows = append(t.Rows, r)
 	}
 	return t
+}
+
+func (p page) FinishNext() table {
+	t := p.table("next", "No story holds another one back.", "Story", "ID", "Step", "Holds back", "Since")
+	var shown []engine.Blocker
+	shown, t.part = cut(p.Status.Next.Stories, some, p.query, t.Name)
+	t.part.query = t.query
+	for _, b := range shown {
+		holds := cell{Text: fmt.Sprint(b.Holds)}
+		if b.Stopped {
+			holds.Badge = &chip{Class: toneBad, Text: "is stopped or needs a person"}
+		}
+		t.Rows = append(t.Rows, p.about(t.Name, b.ID, b.Title, b.Step, b.Since, holds, field{Label: "Holds back", Text: holds.Text}))
+	}
+	return t
+}
+
+func (p page) LetIn() table {
+	t := p.table("above", "No story was let in above the limit.", "Story", "ID", "Step", "Why", "Since")
+	var shown []engine.Above
+	shown, t.part = cut(p.Status.Next.Above, some, p.query, t.Name)
+	t.part.query = t.query
+	for _, a := range shown {
+		why, _ := shorten(a.Reason, glimpse)
+		t.Rows = append(t.Rows, p.about(t.Name, a.ID, a.Title, a.Step, a.At, cell{Text: why}, field{Label: "Why", Text: a.Reason}))
+	}
+	return t
+}
+
+func (p page) about(list, id, title, step string, since time.Time, says cell, whole field) row {
+	r := p.row(list+"-"+id, cmp.Or(title, id))
+	r.Cells = append(r.Cells, cell{Class: "id", Href: p.Story(id), Text: id}, badge("", step), says, p.age(since))
+	if r.Open {
+		r.Fields = []field{whole, {Label: "Workflow", Text: p.state.Items[id].Workflow}, {Label: "Since", At: since}}
+	}
+	return r
 }
 
 func (p page) Queues() table { return p.Held(p.Status.Queues) }

@@ -262,6 +262,7 @@ type status struct {
 	Early        []line
 	Load         []load
 	Intake       string
+	Next         *engine.Next
 	Parallel     string
 }
 
@@ -335,7 +336,7 @@ type load struct {
 }
 
 func (k *kept) summary(due []engine.Action) status {
-	s := status{Held: engine.Holding(k.applied, k.state, time.Now())}
+	s := status{Held: engine.Holding(k.applied, k.state, time.Now()), Next: engine.WhatNext(k.applied, k.state, time.Now())}
 	if i := k.applied.Intake(k.state, time.Now()); i != nil {
 		s.Intake = sentence(*i)
 	}
