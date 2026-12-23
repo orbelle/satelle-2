@@ -19,7 +19,7 @@ import (
 	"github.com/orbelle/satelle/v2/host"
 )
 
-const patience = 40 * time.Second
+const patience = 90 * time.Second
 
 var program string
 

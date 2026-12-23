@@ -1027,6 +1027,12 @@ func verdicts(t *testing.T) {
 
 func (m *member) passed(id string) {
 	m.t.Helper()
+	defer func() {
+		if m.t.Failed() {
+			now, err := m.Status(context.Background())
+			m.t.Logf("%s waits for %+v, and has no place for %+v, %v", id, now.Waits, now.Places, err)
+		}
+	}()
 	m.until("the trial ends", func() bool { return m.ended(id) })
 	it, err := m.item(id)
 	must(m.t, err)
@@ -1100,7 +1106,10 @@ func TestAC8ATrialRaisedBeforeTheRemoteOrTheHostWasThereIsShared(t *testing.T) {
 	a.lists(id, func(s Status) []Line { return s.Places }, fmt.Sprintf("(host 2): it has not got commit %.12s of the factory", commit))
 	a.says("is not shared with the git remote")
 	fl.remote()
-	a.Factory.paused.Clear()
+	a.until("the commit is shared", func() bool {
+		a.Factory.paused.Clear()
+		return a.unshared(id) == ""
+	})
 	a.passed(id)
 	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
 	a.until("the first ends", func() bool { return a.ended("sto_1") })
