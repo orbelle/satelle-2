@@ -245,13 +245,13 @@ func (b *Book) Bring(set *Set, how Brought, over string, by Actor) (notes []stri
 	})
 }
 
-func (b *Book) MayBring(how Brought, by Actor) error {
+func (b *Book) MayBring(set *Set, how Brought, by Actor) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.sync(); err != nil {
 		return err
 	}
-	_, err := b.brings(&Set{}, how, by)
+	_, err := b.brings(set, how, by)
 	return err
 }
 

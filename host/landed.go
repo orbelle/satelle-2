@@ -47,7 +47,7 @@ func (f *Factory) chosen(ctx context.Context, rule *engine.Applies, source, head
 		}
 		how.Revision = story.Revision.ID
 	}
-	if err := f.Book.MayBring(how, by); err != nil {
+	if err := f.Book.MayBring(&engine.Set{}, how, by); err != nil {
 		return "", how, err
 	}
 	if how.As != "" {

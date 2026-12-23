@@ -144,6 +144,11 @@ func TestAC2OnlyTheChangeThatTheStoryLandedIsApplied(t *testing.T) {
 		if a, err := w.applies("sto_1"); err != nil || !a.Already || a.Commit != revision {
 			t.Errorf("AC2: a second try: %+v %v", a, err)
 		}
+		for as, want := range map[string]string{engine.AsFirst: "so this is not the first one", engine.AsRepair: "is not that person"} {
+			by := Caller{Actor: satelle, Inside: ofScript, Item: "sto_1", Proven: true}
+			_, err := w.Apply(t.Context(), by, Exception{As: as, Reason: "once more"})
+			holds(t, err, want)
+		}
 	})
 	t.Run("a commit by hand before it is refused until a story takes it back", func(t *testing.T) {
 		t.Parallel()
@@ -244,7 +249,14 @@ func TestAC5TheCommitIsOnTheNamedBranchAtTheRemote(t *testing.T) {
 	git(t, w.Root, "clone", "--quiet", "--bare", w.Root, bare)
 	git(t, w.Root, "remote", "add", "origin", bare)
 	w.config(smallApplies)
-	_, err := w.Apply(t.Context(), Caller{Actor: ann}, asFirst)
+	agent := Caller{Actor: engine.Actor{Name: "ann", Kind: ledger.KindAgent}}
+	_, err := w.Apply(t.Context(), agent, asFirst)
+	holds(t, err, "in person, and ann is not that person")
+	git(t, w.Root, "remote", "set-url", "origin", bare+".gone")
+	_, err = w.Apply(t.Context(), agent, asFirst)
+	holds(t, err, "in person, and ann is not that person")
+	git(t, w.Root, "remote", "set-url", "origin", bare)
+	_, err = w.Apply(t.Context(), Caller{Actor: ann}, asFirst)
 	holds(t, err, "is not on branch main of the remote origin: bring it there first")
 	git(t, w.Root, "push", "--quiet", "origin", "main")
 	_, err = w.Apply(t.Context(), Caller{Actor: ann}, asFirst)

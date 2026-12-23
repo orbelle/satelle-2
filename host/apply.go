@@ -31,7 +31,7 @@ func (f *Factory) Apply(ctx context.Context, by Caller, x Exception) (Applying, 
 	how := engine.Brought{As: x.As, Reason: veil(x.Reason), Item: x.Story}
 	if by.IsScript() && by.Proven {
 		how.Item = by.Item
-		if done := f.broughtBy(by.Item); done != "" {
+		if done := f.broughtBy(by.Item); done != "" && x.As == "" {
 			return Applying{Commit: done, Already: true}, nil
 		}
 	}
@@ -56,6 +56,11 @@ func (f *Factory) Apply(ctx context.Context, by Caller, x Exception) (Applying, 
 	f.Book.View(func(applied engine.Applied, _ engine.State) { a.Already = applied.Current == set.Version() })
 	if a.Already && x.As == "" {
 		return a, nil
+	}
+	if rule == nil {
+		if err := f.Book.MayBring(set, how, by.Actor); err != nil {
+			return a, err
+		}
 	}
 	if x.As == engine.AsFirst && set.Applies != nil {
 		if err := f.onBranch(ctx, set.Applies.Branch, commit); err != nil {
