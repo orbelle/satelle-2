@@ -44,6 +44,15 @@ func (w *world) offers(path string, person ...string) (texts []string) {
 	return texts
 }
 
+func (w *world) offersOpened(path string, person ...string) (texts []string) {
+	w.t.Helper()
+	w.same("the closed entries of "+path, w.offers(path, person...))
+	for _, key := range entriesOf(w.page(path)) {
+		texts = append(texts, w.offers(opens(path, key), person...)...)
+	}
+	return texts
+}
+
 func (w *world) post(o offered, more ...string) *httptest.ResponseRecorder {
 	w.t.Helper()
 	for i := 0; i < len(more); i += 2 {
@@ -58,7 +67,11 @@ func (w *world) post(o offered, more ...string) *httptest.ResponseRecorder {
 
 func (w *world) form(path, text string) offered {
 	w.t.Helper()
-	all := forms(w.page(path))
+	body := w.page(path)
+	all := forms(body)
+	for _, key := range entriesOf(body) {
+		all = append(all, forms(w.page(opens(path, key)))...)
+	}
 	i := slices.IndexFunc(all, func(o offered) bool { return strings.Contains(o.text, text) })
 	if i < 0 {
 		w.t.Fatalf("%s has no form %q: %+v", path, text, all)
@@ -79,7 +92,9 @@ func TestAC1AStoryOffersItsRoutesAndTheViewsTheAnswersAndQueues(t *testing.T) {
 	w.same("AC1: a story at work", w.offers("/f/fac_1/stories/sto_2", "ann"), "Reason Move to binned")
 	w.same("AC1: a story that asks", w.offers("/f/fac_1/stories/sto_1", "ann"), "Reason Yes No", "Reason Move to binned")
 	w.same("AC1: a story set aside", w.offers("/f/fac_1/stories/sto_3", "ann"), "Reason Move to inking", "Reason Move to binned")
-	w.same("AC1: Actions", w.offers(home+"needs", "ann"), "Reason Yes No", "Reason Move to inking", "Reason Move to binned")
+	w.same("AC1: Actions", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Reason Move to inking", "Reason Move to binned", "Start monday")
+	w.same("AC1: the search", w.offersOpened(listed, "ann"), "Reason Yes No", "Reason Move to inking", "Reason Move to binned")
+	w.same("AC1: the list of queues", w.offersOpened(listed+"?show=queues", "ann"), "Start monday")
 	w.same("AC1: the queue", w.offers(home+"queues/monday", "ann"), "Start monday")
 
 	set, err := engine.Load("testdata/factory")
@@ -102,7 +117,7 @@ func TestAC1AStoryOffersItsRoutesAndTheViewsTheAnswersAndQueues(t *testing.T) {
 	w.must(err)
 	w.shows(home, "Actions 2")
 	w.shows(home+"queues/monday", "queue monday holds 1 and starts with 2")
-	got := w.offers("/f/fac_1/needs", "ann")
+	got := w.offersOpened("/f/fac_1/needs", "ann")
 	w.same("AC1: a step that is gone", got, "Reason Yes No", "Go on at idea penning shelf Reason Move to inking", "Reason Move to binned")
 	w.same("AC1: an early queue", w.offers(home+"queues/monday", "ann"), "Start monday")
 }
@@ -174,12 +189,12 @@ func TestAC3OnlyAPersonTheFactoryNamesSeesTheActsTheyMayDo(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
 	w.same("AC3: ann, who has the role", w.offers("/f/fac_1/stories/sto_3", "ann"), "Reason Move to inking", "Reason Move to binned")
-	w.same("AC3: ann", w.offers(home+"needs", "ann"), "Reason Yes No", "Reason Move to inking", "Reason Move to binned")
+	w.same("AC3: ann", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Reason Move to inking", "Reason Move to binned", "Start monday")
 	w.same("AC3: ann", w.offers(home+"queues/monday", "ann"), "Start monday")
 	w.same("AC3: bo, who has no role", w.offers("/f/fac_1/stories/sto_3", "bo"), "Reason Move to inking")
-	w.same("AC3: bo", w.offers(home+"needs", "bo"), "Reason Move to inking")
+	w.same("AC3: bo", w.offersOpened(home+"needs", "bo"), "Reason Move to inking", "Start monday")
 	w.same("AC3: bo", w.offers(home+"queues/monday", "bo"), "Start monday")
-	for _, path := range []string{home, home + "needs", home + "queues/monday", "/f/fac_1/stories/sto_1", "/f/fac_1/stories/sto_3"} {
+	for _, path := range []string{home, home + "needs", home + "needs?open=sto_3", home + "needs?open=queue-monday", home + "queues/monday", "/f/fac_1/stories/sto_1", "/f/fac_1/stories/sto_3"} {
 		w.same("AC3: eve, whom the factory does not name", w.offers(path, "eve"))
 		w.hides(path, "satelle move", "satelle answer", "satelle start", "REASON")
 	}
@@ -253,10 +268,10 @@ func TestAC6ThePageListsTheRemotesAndOffersTheirActsToThoseWhoMay(t *testing.T) 
 		{ID: 7, Machine: "box", Serves: true, Offer: []byte(`{"items":1,"remote":"rem_works"}`)},
 		{ID: 9, Machine: "old", Gone: true, Offer: []byte(`{"items":1,"remote":"rem_over"}`)}}
 
-	w.has("AC6: a remote that has joined", w.closed("machine-7"), "box remote far rem_works, runs for less than a minute", "works 1 / 1")
-	w.has("AC6: the open row", w.opened("machine-7"), "Remote far rem_works has joined Started by satelle Started", "Runs for less than a minute Why sto_1 waits <long>", "Works on One "+run.Step)
-	w.has("AC6: a remote that comes", w.closed("machine-rem_comes"), "rem_comes remote far, runs for less than a minute", "coming")
-	w.has("AC6: the open row", w.opened("machine-rem_comes"), "Remote far rem_comes is coming Started by satelle", "Why sto_1 waits <long>")
+	w.has("AC6: a remote that has joined", w.closed("machine-7"), "box — worker —")
+	w.has("AC6: the open row", w.opened("machine-7"), "State works", "Remote far rem_works has joined Started by satelle Started", "Runs for less than a minute Why sto_1 waits <long>", "Works on One "+run.Step)
+	w.has("AC6: a remote that comes", w.closed("machine-rem_comes"), "rem_comes — worker — —")
+	w.has("AC6: the open row", w.opened("machine-rem_comes"), "State coming Remote far rem_comes is coming Started by satelle", "Why sto_1 waits <long>")
 	w.shows(home, "it did not answer")
 	w.hides(home, "rem_over", "Remotes are switched off")
 	if _, ok := rowsOf(w.page(home))["machine-9"]; ok {

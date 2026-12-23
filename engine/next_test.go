@@ -815,3 +815,34 @@ func TestAC18HoldsBackCountsStoriesAndTasks(t *testing.T) {
 	task.Carries = []Carried{{Item: "root"}}
 	y.same("held back by what a task carries", HoldsBack(applied, state)["leaf"], 1)
 }
+
+func TestWhatIsAheadNamesTheItemsThatAreNotMet(t *testing.T) {
+	t.Parallel()
+	y := newYard(t, 1000)
+	for _, id := range []string{"met", "open", "dropped"} {
+		y.letIn(id)
+	}
+	y.must(y.book.Move("dropped", "gone", "", "no", bystander))
+	y.letIn("waits", "after:met", "after:open", "after:dropped", "after:nowhere", "after:open", "other:open")
+	y.letIn("free", "after:met")
+	applied, state := y.fold()
+	state.Items["met"].Step, state.Items["met"].Ended = "over", true
+	ahead := func(id string) []string {
+		_, on := Ahead(applied, state, y.now(), id)
+		return on
+	}
+	y.same("of four, those not met", ahead("waits"), of("open", "dropped", "nowhere"))
+	y.same("of one that is met", ahead("free"), []string(nil))
+	state.Items["waits"].Began = y.now()
+	y.same("once the work began", ahead("waits"), []string(nil))
+	state.Items["waits"].Began = time.Time{}
+	applied.Sets[applied.Current].Depends.Tag = ""
+	y.same("with no such tag", ahead("waits"), []string(nil))
+	state.Items["free"].Task = "tsk"
+	if says, _ := Ahead(applied, state, y.now(), "free"); says != "waits for tsk, which carries it" {
+		t.Errorf("what a task carries says %q", says)
+	}
+	if says, on := Ahead(applied, state, y.now(), "dropped"); says != "" || on != nil {
+		t.Errorf("what has ended waits for %q %v", says, on)
+	}
+}

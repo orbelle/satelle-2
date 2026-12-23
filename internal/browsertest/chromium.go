@@ -251,8 +251,25 @@ func (c *Chromium) Scripts(on bool) {
 
 func (c *Chromium) Shoot(path string) {
 	c.t.Helper()
+	c.shoot(path, map[string]any{"format": "png"})
+}
+
+func (c *Chromium) ShootOf(selector, path string) {
+	c.t.Helper()
+	name, err := json.Marshal(selector)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	var clip map[string]float64
+	c.Run(fmt.Sprintf(`(() => { const r = document.querySelector(%s).getBoundingClientRect();
+		return {x: Math.round(r.x + scrollX), y: Math.round(r.y + scrollY), width: Math.round(r.width), height: Math.round(r.height), scale: 1}; })()`, name), &clip)
+	c.shoot(path, map[string]any{"format": "png", "clip": clip, "captureBeyondViewport": true})
+}
+
+func (c *Chromium) shoot(path string, how map[string]any) {
+	c.t.Helper()
 	var shot struct{ Data []byte }
-	c.call("Page.captureScreenshot", map[string]any{"format": "png"}, &shot)
+	c.call("Page.captureScreenshot", how, &shot)
 	if err := os.WriteFile(path, shot.Data, 0o644); err != nil {
 		c.t.Fatal(err)
 	}

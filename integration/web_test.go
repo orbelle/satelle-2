@@ -37,7 +37,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 		})
 		w.carriedOut(w.browser.Submit(page, action[1], values))
 	}
-	presses("needs", "Yes", url.Values{"answer": {"yes"}, "reason": {"I like it"}})
+	presses("needs?open="+id, "Yes", url.Values{"answer": {"yes"}, "reason": {"I like it"}})
 	presses("queues/post", "Start post", nil)
 	w.await("the page shows the letter as sent", func() bool { return w.pageShows(id, "sent") })
 

@@ -75,11 +75,11 @@ func TestARowAndAChipAnswerToClickAndEnterAC3(t *testing.T) {
 	c.Wait(none)
 	var plain bool
 	c.Run(`(() => { const row = document.querySelector('#s-sto_6'), title = getComputedStyle(row.querySelector('.turn'));
-		return !row.querySelector('a') && !/[▸▾]/.test(row.textContent) && title.color === getComputedStyle(document.body).color && title.textDecorationLine === 'none'; })()`, &plain)
+		return !row.querySelector('.says a') && !/[▸▾]/.test(row.textContent) && title.color === getComputedStyle(document.body).color && title.textDecorationLine === 'none'; })()`, &plain)
 	if !plain {
 		t.Error("AC3: the title is not plain text in the colour of the text")
 	}
-	for _, target := range []string{"#s-sto_6 td:nth-child(5)", "#s-sto_6 td:nth-child(4)", "#s-sto_6 .turn"} {
+	for _, target := range []string{"#s-sto_6 .updated", "#s-sto_6 .mark", "#s-sto_6 .quiet", "#s-sto_6 .turn"} {
 		c.Click(target)
 		c.Wait(open)
 		c.Click(target)
@@ -89,19 +89,21 @@ func TestARowAndAChipAnswerToClickAndEnterAC3(t *testing.T) {
 	c.Press("Enter")
 	c.Wait(open)
 	first := ""
-	c.Run("(e => e.textContent + ' ' + e.getAttribute('href'))(document.querySelector('.opened').firstElementChild)", &first)
-	if first != "Open story → /f/fac_1/stories/sto_6" {
-		t.Errorf("AC3: the opened part starts with %q", first)
+	c.Run("(e => e.textContent + ' ' + e.getAttribute('href'))(document.querySelector('.opened .open-story'))", &first)
+	if first != "Open the story /f/fac_1/stories/sto_6" {
+		t.Errorf("AC3: the opened part leads to %q", first)
 	}
 	c.Run("window.before = true; setTimeout(() => location.reload())", nil)
 	c.Wait("!window.before && " + open)
 	c.Run("document.querySelector('#s-sto_6 .turn').focus()", nil)
 	c.Press("Enter")
 	c.Wait(shut)
+	c.Click("#s-sto_6 .turn")
+	c.Wait(open)
 	c.Run("navigator.clipboard.writeText = text => { window.copied = text; return Promise.resolve(); }", nil)
-	c.Click("#s-sto_6 .copies")
-	c.Wait("window.copied === 'sto_6' && document.querySelector('#s-sto_6 .copies').textContent === 'Copied' && " + shut)
-	c.Click(`#s-sto_6 .chip[value="epic:night"]`)
+	c.Click("#i-sto_6")
+	c.Wait("window.copied === 'sto_6' && document.querySelector('#i-sto_6').textContent === 'Copied' && " + open)
+	c.Click(`.opened .chip[value="epic:night"]`)
 	c.Wait("document.URL.includes('tag=epic%3Anight') && document.URL.includes('category=verse') && document.querySelectorAll('tr.row').length === 1")
 	c.Run("document.querySelector('input[name=q]').focus()", nil)
 	c.Press("Enter")
@@ -133,7 +135,7 @@ const unreadable = `(() => {
 })()`
 
 func TestTheListIsReadableAC5(t *testing.T) {
-	c, _ := gallery(t).chromium("/f/fac_1/stories?category=verse&open=sto_1")
+	c, _ := gallery(t).chromium("/f/fac_1/stories?category=verse&open=sto_6")
 	dir, err := filepath.Abs(cmp.Or(os.Getenv("SATELLE_TEST_SHOTS"), t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
@@ -223,7 +225,7 @@ const compared = `(looks => {
 })(%s)`
 
 const measured = `(() => {
-	const sizes = {row: '#s-sto_1', box: '.boxes li', chip: '.rows .chip', badge: '.rows .badge', ID: 'th:nth-child(1)', Title: 'th:nth-child(2)', Status: 'th:nth-child(3)', Progress: 'th:nth-child(4)', Updated: 'th:nth-child(5)'};
+	const sizes = {row: '#s-sto_1', box: '.boxes li', chip: '.rows .chip', badge: '.rows .badge', ID: '.id', Step: '.stage', Who: '.who', Title: '.says', Category: '.category', Age: '.updated'};
 	return Object.entries(sizes).map(([name, selector]) => {
 		const r = document.querySelector(selector).getBoundingClientRect();
 		return name + ' ' + r.width.toFixed(1) + ' × ' + r.height.toFixed(1);
@@ -231,7 +233,7 @@ const measured = `(() => {
 })()`
 
 type palette struct {
-	ink, muted, ours, line, chip, panel, hover, expand, accent, warn string
+	ink, muted, ours, line, chip, hover, expand, accent, warn string
 }
 
 func mixed(colour, share, with string) string {
@@ -247,8 +249,8 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 	c.Run("location.origin", &base)
 	const mono = "ui-monospace, SFMono-Regular, Menlo, monospace"
 	palettes := map[string]palette{
-		"light": {ink: "#16181d", muted: "#6b7280", ours: "#626976", line: "#e5e7eb", chip: "#f0f1ef", panel: "#ffffff", hover: "#f6f7f6", expand: "#fafbfc", accent: "#2f6f4f", warn: "#9a6b00"},
-		"dark":  {ink: "#e6e8eb", muted: "#9aa1ab", ours: "#9aa1ab", line: "#2a2d34", chip: "#1b1e23", panel: "#16191e", hover: "#1a1d22", expand: "#121418", accent: "#5fae86", warn: "#e0a622"},
+		"light": {ink: "#16181d", muted: "#6b7280", ours: "#626976", line: "#e5e7eb", chip: "#f0f1ef", hover: "#f6f7f6", expand: "#fafbfc", accent: "#2f6f4f", warn: "#9a6b00"},
+		"dark":  {ink: "#e6e8eb", muted: "#9aa1ab", ours: "#9aa1ab", line: "#2a2d34", chip: "#1b1e23", hover: "#1a1d22", expand: "#121418", accent: "#5fae86", warn: "#e0a622"},
 	}
 	for scheme, p := range palettes {
 		if p.ours != p.muted {
@@ -270,43 +272,39 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 		picked := func(selector, style, back, text string) look {
 			return look{selector, map[string]string{"padding": "2px 8px", "border": "1px " + style + " " + p.line, "border-radius": "0", "font-size": "12px", "background-color": back, "color": text}}
 		}
-		column := func(n int, width string) look {
-			return look{fmt.Sprintf(".rows th:nth-child(%d)", n), map[string]string{"width": width}}
+		wide := []look{
+			{".rows th", map[string]string{"padding": "9px 10px", "border-bottom": "1px solid " + p.line, "vertical-align": "top", "text-align": "left", "font-size": "11px", "font-weight": "600", "text-transform": "uppercase", "letter-spacing": "0.06em", "color": p.ours}},
+			{".rows tr.row td", map[string]string{"padding": "9px 10px", "border-bottom": "1px solid " + p.line, "vertical-align": "middle", "text-align": "left"}},
+			{".rows .opened", map[string]string{"padding": "14px 16px 18px 32px"}},
 		}
 		table := []look{
-			{".rows", map[string]string{"font-size": "15px", "line-height": "1.5", "table-layout": "fixed", "min-width": "64rem", "border-collapse": "collapse"}},
-			{".rows th", map[string]string{"padding": "9px 10px", "border-bottom": "1px solid " + p.line, "vertical-align": "top", "text-align": "left", "font-size": "11px", "font-weight": "600", "text-transform": "uppercase", "letter-spacing": "0.06em", "color": p.ours}},
-			{".rows tr.row td", map[string]string{"padding": "9px 10px", "border-bottom": "1px solid " + p.line, "vertical-align": "top", "text-align": "left"}},
-			column(1, "8rem"), column(3, "8rem"), column(4, "20rem"), column(5, "9rem"),
+			{".rows", map[string]string{"font-size": "15px", "line-height": "1.5", "table-layout": "fixed", "min-width": "auto", "border-collapse": "collapse"}},
 			{".rows td.id", map[string]string{"font-family": mono, "font-size": "12.5px", "color": p.ours, "white-space": "nowrap"}},
-			{".rows .copies", map[string]string{"font-family": mono, "font-size": "12.5px", "color": p.ours, "padding": "1px 3px", "border-radius": "4px"}},
+			{".rows .copies", map[string]string{"font-family": mono, "font-size": "12.5px", "color": p.ink, "padding": "1px 3px", "border-radius": "4px"}},
 			{".rows td.updated", map[string]string{"font-family": mono, "font-size": "12px", "color": p.ours, "white-space": "nowrap"}},
 			{".rows .turn", map[string]string{"font-size": "15px", "font-weight": "400", "padding": "0", "color": p.ink, "border-width": "0", "background-color": "transparent"}},
-			{".rows tr.row .chips", map[string]string{"margin-top": "4px", "gap": "4px"}},
 			chip(".rows .chip.kv-category", "#b9863f"),
 			chip(`.rows .chip[name="tag"]`, "#6a9fb5"),
-			chip(".rows .chip.kv-assignee", "#c2558f"),
-			box(".boxes li:not(.here)", p.line, p.ours),
+			box(".boxes .past", p.line, p.ink),
+			{".boxes .ahead", map[string]string{"font-size": "11px", "border": "1px dashed " + p.line, "background-color": "transparent", "color": p.ours}},
 			box(".boxes .here:not(.busy)", p.warn, mixed(p.warn, "60%", p.ink)),
-			box(".boxes .busy", p.accent, p.accent),
 			badge("st-start", "#6366f1"),
 			badge("st-active", p.warn),
 			badge("st-park", "#e74c3c"),
 			badge("st-terminal", p.ours),
 			{".rows .detail > td", map[string]string{"padding": "0", "background-color": p.expand}},
-			{".rows .opened", map[string]string{"padding": "14px 16px 18px 32px"}},
-			{".rows .open-story", map[string]string{"display": "inline-block", "margin-bottom": "12px", "font-size": "12.5px", "font-weight": "600", "color": p.accent}},
+			{".rows .open-story", map[string]string{"font-size": "12.5px", "font-weight": "600", "color": p.accent}},
 			{".search input", map[string]string{"font-size": "13.5px"}},
 			{".search", map[string]string{"padding-right": "10px"}},
 			{".search .count", map[string]string{"font-family": mono, "font-size": "12px", "color": p.ours}},
 		}
 		filters := []look{
+			box(".boxes .busy", p.accent, p.accent),
 			{".picked", map[string]string{"margin-top": "8px", "margin-bottom": "12px", "gap": "6px"}},
 			picked(".picked .standard", "dashed", "transparent", p.ours),
 			picked(".picked .kv-category", "solid", p.chip, p.ink),
 			picked(".picked .clear", "solid", "transparent", p.ours),
 			{".picked .chip span", map[string]string{"font-size": "13px"}},
-			{".rows .detail .md", map[string]string{"background-color": p.panel, "border": "1px solid " + p.line, "border-radius": "8px", "padding": "10px 12px", "max-width": "none"}},
 		}
 		for _, width := range []int{1600, 390} {
 			at := fmt.Sprintf("AC8: at %d pixels, %s", width, scheme)
@@ -319,12 +317,15 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 					t.Errorf("%s:\n%s", at, strings.Join(bad, "\n"))
 				}
 			}
-			for query, looks := range map[string][]look{"?ended=1&open=sto_1": table, "?category=verse&open=sto_1": filters} {
+			for query, looks := range map[string][]look{"?ended=1&open=sto_1": table, "?category=verse&open=sto_6": filters} {
 				c.Look(width, 1000, scheme, "reduce")
 				c.Open(base + listed + query)
 				c.Wait("location.search === '" + query + "' && document.querySelector('tr.detail')")
 				c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
 				compare(looks...)
+				if width == 1600 {
+					compare(wide...)
+				}
 				var bad []string
 				if c.Run(unreadable, &bad); len(bad) != 0 {
 					t.Errorf("%s: %s: these are below 4.5:1: %s", at, query, strings.Join(bad, ", "))
@@ -339,10 +340,12 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 					t.Logf("%s: %s", at, sizes)
 				}
 			}
-			c.Hover("#s-sto_3 .copies")
-			compare(look{"#s-sto_3", map[string]string{"background-color": p.hover, "cursor": "pointer"}}, look{"#s-sto_3 .copies", map[string]string{"background-color": p.chip, "color": p.ink}})
-			c.Hover("#s-sto_3 .kv-category")
-			compare(look{"#s-sto_3 .kv-category", map[string]string{"filter": "brightness(1.12)"}})
+			c.Hover("#s-sto_3 .updated")
+			compare(look{"#s-sto_3", map[string]string{"background-color": p.hover, "cursor": "pointer"}})
+			c.Hover(".opened .copies")
+			compare(look{".opened .copies", map[string]string{"background-color": p.chip, "color": p.ink}})
+			c.Hover(".opened [name=tag]")
+			compare(look{".opened [name=tag]:hover", map[string]string{"filter": "brightness(1.12)"}})
 		}
 	}
 }
@@ -540,9 +543,16 @@ func TestAC16NoCellOfAViewRunsIntoTheNext(t *testing.T) {
 		c.Run(`document.fonts.ready.then(() => {
 			const cells = [...document.querySelectorAll('.entries .row td')], over = [];
 			for (const cell of cells) {
-				const text = document.createRange();
-				text.selectNodeContents(cell);
-				if (text.getBoundingClientRect().right > cell.getBoundingClientRect().right) over.push(cell.textContent.trim());
+				const right = cell.getBoundingClientRect().right, walk = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+				while (walk.nextNode()) {
+					const text = document.createRange();
+					text.selectNodeContents(walk.currentNode);
+					let end = text.getBoundingClientRect().right;
+					for (let box = walk.currentNode.parentElement; box !== cell.parentElement; box = box.parentElement) {
+						if (getComputedStyle(box).textOverflow === 'ellipsis') end = Math.min(end, box.getBoundingClientRect().right);
+					}
+					if (end > right + 0.5) over.push(cell.textContent.trim());
+				}
 			}
 			for (const badge of document.querySelectorAll('.entries .row .badge')) if (badge.getClientRects()[0].height > 24) over.push(badge.textContent + ' is broken');
 			return {IDs: document.querySelectorAll('.entries .row .id').length, Steps: document.querySelectorAll('.entries .row .badge').length, Over: over};

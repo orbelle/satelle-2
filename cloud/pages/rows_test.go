@@ -18,7 +18,7 @@ const home = "/f/fac_1/"
 
 var aRow = regexp.MustCompile(`(?s)<tr class="row" id="([^"]+)">.*?</tr>(?:\s*<tr class="detail">.*?</tr>)?`)
 
-var ofForm = regexp.MustCompile(` form="list-[a-z]+"`)
+var ofForm = regexp.MustCompile(` form="(?:list-[a-z]+|finds)"`)
 
 var record = regexp.MustCompile(`(?s)<pre class="text">.*?</pre>`)
 
@@ -140,18 +140,18 @@ func TestEveryListUsesTheRowsOfTheStoriesAC1(t *testing.T) {
 			}
 		}
 	}
-	w.has("AC1: a closed run", words(w.line(home, "s-sto_6")), "Epic sto_6 idea gate worthy nuc")
-	w.has("AC1: an open run", w.opened("s-sto_6"), "What gate worthy", "Workflow essay", "Started 20", "Machine nuc")
-	w.has("AC1: a closed wait", words(w.line(home+"start/idea", "s-sto_5")), "Untouched haiku sto_5 idea gate worthy has no result")
-	w.has("AC1: an open wait", w.openedAt(home+"start/idea", "s-sto_5"), "gate worthy has no result that stands for this revision", "Workflow essay")
-	w.has("AC1: a closed queue", w.closed("queue-monday"), "monday queue monday holds 1", "started by orchestrator 1")
+	w.has("AC1: a closed run", words(w.line(home, "s-sto_6")), "sto_6 idea worthy @ nuc Epic weigh")
+	w.has("AC1: an open run", w.opened("s-sto_6"), "Why gate worthy: weigh", "Next waits for gate worthy", "Repository —", "Machine nuc, since 20")
+	w.has("AC1: a closed wait", words(w.line(home+"start/idea", "s-sto_5")), "sto_5 idea Untouched haiku gate worthy has no result")
+	w.has("AC1: an open wait", w.openedAt(home+"start/idea", "s-sto_5"), "gate worthy has no result that stands for this revision", "Next waits for gate worthy")
+	w.has("AC1: a closed queue", w.closed("queue-monday"), "Queue monday carries 1 queue monday holds 1")
 	w.has("AC1: an open queue", w.opened("queue-monday"), "waits to be started by orchestrator", "Carries Ballad")
-	w.has("AC1: a closed row of what needs a person", words(w.line(home+"needs", "s-sto_3")), "Lost limerick sto_3 limbo set aside from inking: the ink ran dry")
-	w.has("AC1: an open row of what needs a person", w.openedAt(home+"needs", "s-sto_3"), "the ink ran dry", "Workflow essay")
-	w.has("AC1: a closed row of a queue for the orchestrator", words(w.line(home+"stopped", "queue-monday")), "monday Queue queue monday holds 1", "started by orchestrator —")
-	w.has("AC1: an open row of a queue for the orchestrator", w.openedAt(home+"stopped", "queue-monday"), "What queue monday holds 1")
-	w.has("AC1: a closed row of what is on hold", words(w.line(home+"hold", "s-sto_7")), "Haiku sto_7 idea on hold until it is taken off: no paper")
-	w.has("AC1: an open row of what is on hold", w.openedAt(home+"hold", "s-sto_7"), "no paper", "Workflow essay", "Since 20")
+	w.has("AC1: a closed row of what needs a person", words(w.line(home+"needs", "s-sto_3")), "sto_3 limbo Lost limerick set aside from inking: the ink ran dry")
+	w.has("AC1: an open row of what needs a person", w.openedAt(home+"needs", "s-sto_3"), "the ink ran dry", "Next waits for a move to inking")
+	w.has("AC1: a closed row of a queue for the orchestrator", words(w.line(home+"stopped", "queue-monday")), "Queue monday carries 1 queue monday holds 1")
+	w.has("AC1: an open row of a queue for the orchestrator", w.openedAt(home+"stopped", "queue-monday"), "Why queue monday holds 1")
+	w.has("AC1: a closed row of what is on hold", words(w.line(home+"hold", "s-sto_7")), "sto_7 idea Haiku on hold until it is taken off: no paper")
+	w.has("AC1: an open row of what is on hold", w.openedAt(home+"hold", "s-sto_7"), "Next is on hold until it is taken off: no paper")
 }
 
 func TestARowOpensOnThePageOfItsListAC1(t *testing.T) {
@@ -202,19 +202,19 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 	w.source.hosts = append(w.source.hosts, cloud.Host{ID: 9, Machine: "shed", Signed: cloud.ByDevice}, cloud.Host{ID: 11, Machine: "cellar", Gone: true, Serves: true, Seen: beaten},
 		cloud.Host{ID: 12, Machine: "loft", Serves: true, Offer: json.RawMessage(`{"items":3}`)})
 	for key, want := range map[string]string{
-		"machine-4": "nuc prime works 1 / 6 2m 10s", "machine-7": "attic worker idle 0 / 2 3h 4m", "machine-9": "shed worker idle 0 / — —", "machine-12": "loft worker idle 0 / 3 —",
+		"machine-4": "nuc 2.3.32 prime █ ░░░░░ 1 / 6 2m 10s", "machine-7": "attic 2.3.32 worker ░░ 0 / 2 3h 4m", "machine-9": "shed — worker — —", "machine-12": "loft — worker — —",
 	} {
 		if got := w.closed(key); got != want {
 			t.Errorf("AC2: the closed row says %q, and not %q", got, want)
 		}
 	}
-	w.has("AC2: a machine that is gone", w.closed("machine-11"), "cellar worker gone 0 / — ")
+	w.has("AC2: a machine that is gone", w.opened("machine-11"), "State gone")
 	open := w.line(home+"machines?open=machine-4", "machine-4")
-	w.has("AC2: the open row", words(open), "Signed in by ann (person)", "Version satelle 2.3.32 commit 0123abcd release", "Load cpu use 93.5%, io pressure cannot be read", "Works on Epic idea",
+	w.has("AC2: the open row", words(open), "State works", "Signed in by ann (person)", "Version satelle 2.3.32 commit 0123abcd release", "Load cpu use 93.5%, io pressure cannot be read", "Works on Epic idea",
 		"Takes less takes 3 of 6 items at once: cpu use is 93.5% and the most is 80% this machine is under pressure it has not got secret ONE: it is gone", "Last seen 20")
 	w.has("AC2: the open row", open, `<a href="/f/fac_1/stories/sto_6">Epic</a> <small>idea</small>`)
 	attic := w.opened("machine-7")
-	w.has("AC2: the open row", attic, "Signed in by ann (key)", "Works on nothing", "Role handed the role back")
+	w.has("AC2: the open row", attic, "State idle", "Signed in by ann (key)", "Works on nothing", "Role handed the role back")
 	if strings.Contains(attic, "Takes less") {
 		t.Errorf("AC2: a machine that takes all it can says %s", attic)
 	}
@@ -231,12 +231,12 @@ func TestAMachineThatDoesNotServeShowsNoPlacesOfAnOldOfferAC2(t *testing.T) {
 		offer        json.RawMessage
 		closed, load string
 	}{
-		{true, false, throttled, "attic worker idle 0 / 6 3h 4m", "Load cpu use 93.5%"},
-		{false, false, throttled, "attic worker idle 0 / — 3h 4m", "Load not reported"},
-		{true, true, throttled, "attic worker gone 0 / — 3h 4m", "Load not reported"},
-		{false, true, throttled, "attic worker gone 0 / — 3h 4m", "Load not reported"},
-		{false, false, json.RawMessage(`{"items":3}`), "attic worker idle 0 / — 3h 4m", "Load not reported"},
-		{true, true, json.RawMessage(`{"items":3}`), "attic worker gone 0 / — 3h 4m", "Load not reported"},
+		{true, false, throttled, "attic 2.3.32 worker ░░░░░░ 0 / 6 3h 4m", "Load cpu use 93.5%"},
+		{false, false, throttled, "attic 2.3.32 worker — 3h 4m", "Load not reported"},
+		{true, true, throttled, "attic 2.3.32 worker — 3h 4m", "Load not reported"},
+		{false, true, throttled, "attic 2.3.32 worker — 3h 4m", "Load not reported"},
+		{false, false, json.RawMessage(`{"items":3}`), "attic — worker — 3h 4m", "Load not reported"},
+		{true, true, json.RawMessage(`{"items":3}`), "attic — worker — 3h 4m", "Load not reported"},
 	} {
 		h := &w.source.hosts[1]
 		h.Serves, h.Gone, h.Offer = c.serves, c.gone, c.offer
@@ -251,11 +251,11 @@ func TestAMachineThatCannotWorkSaysSoAndWhyAC2(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
 	w.source.hosts[1].Serves, w.source.hosts[1].Offer = false, json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)
-	if got, want := w.closed("machine-7"), "attic worker cannot work 0 / — 3h 4m"; got != want {
+	if got, want := w.closed("machine-7"), "attic — worker — 3h 4m"; got != want {
 		t.Errorf("AC2: the closed row says %q, and not %q", got, want)
 	}
 	open := w.opened("machine-7")
-	w.has("AC2: the open row", open, "Takes less cannot work: the commit is away")
+	w.has("AC2: the open row", open, "State cannot work", "Takes less cannot work: the commit is away")
 	w.has("AC4: the open row", w.opened("agent-scribe"), "attic the machine cannot work")
 	if strings.Contains(open, "serve") || strings.Contains(w.opened("machine-4"), "cannot work:") {
 		t.Errorf("AC2: the open rows say %s", open)
@@ -284,23 +284,26 @@ func TestAVersionIsShownOnlyWhereItDiffersAC3(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
 	for _, c := range []struct{ version, commit, closed, open string }{
-		{"2.3.32", "0123abcd", "", ""},
-		{"2.3.32", "fedc3210", "", "commit fedc3210 release differs from the prime"},
+		{"2.3.32", "0123abcd", "2.3.32", ""},
+		{"2.3.32", "fedc3210", "2.3.32", "commit fedc3210 release differs from the prime"},
 		{"2.3.31", "fedc3210", "2.3.31", "commit fedc3210 release differs from the prime"},
 		{"v2.3.31", "fedc3210", "2.3.31", "commit fedc3210 release differs from the prime"},
 	} {
 		w.source.hosts[1].Offer = offers(c.version, c.commit, 2, 2, "")
 		body := w.page(home + "machines")
 		row := rowsOf(body)["machine-7"]
-		if strings.Contains(row, "<small>") != (c.closed != "") || !strings.Contains(row, "</button> <small>"+c.closed+"</small>") && c.closed != "" {
+		if !strings.Contains(row, `<td class="version">`+c.closed+`</td>`) {
 			t.Errorf("AC3: with %+v the closed row is %s", c, row)
 		}
-		for _, unwanted := range []string{"fedc3210", "0123abcd", "2.3.32"} {
+		for _, unwanted := range []string{"fedc3210", "0123abcd", "differs"} {
 			if strings.Contains(body, unwanted) {
 				t.Errorf("AC3: with %+v a closed row shows %s", c, unwanted)
 			}
 		}
-		w.has("AC3: the open row", w.opened("machine-7"), c.open)
+		open := w.opened("machine-7")
+		if w.has("AC3: the open row", open, c.open); strings.Contains(open, "differs") != (c.open != "") {
+			t.Errorf("AC3: with %+v the open row says %s", c, open)
+		}
 	}
 	w.source.hosts[1].Offer = json.RawMessage(`{"items":2,"runs":{"version":"2.3.31","commit":"fedc3210","build":"release","unread":"the applied commit 0123","stays":"the disk is full"}}`)
 	w.has("AC3: the open row", w.opened("machine-7"), "it does not follow the prime: the disk is full", "Takes less it runs satelle 2.3.31 commit fedc3210 release, which cannot read the applied commit 0123")
@@ -340,7 +343,7 @@ func TestAnAgentHasOneStateOverAllMachinesAC4(t *testing.T) {
 		{true, []cloud.Agent{late, past}, "not checked yet"},
 	} {
 		set(c.serves, c.agents...)
-		if got := w.closed("agent-scribe"); got != "scribe quill goose spare "+c.want {
+		if got := w.closed("agent-scribe"); got != "scribe "+c.want+" m1 , m2 quill goose" {
 			t.Errorf("AC4: %+v is told as %q, and not %s", c.agents, got, c.want)
 		}
 	}
@@ -354,7 +357,7 @@ func TestAnAgentHasOneStateOverAllMachinesAC4(t *testing.T) {
 	} {
 		set(true, c.able, c.unable)
 		w.source.hosts[1].Offer = json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)
-		if got := w.closed("agent-scribe"); got != "scribe quill goose spare "+c.want {
+		if got := w.closed("agent-scribe"); got != "scribe "+c.want+" m1 , m2 quill goose" {
 			t.Errorf("AC4: beside a serving machine that cannot work, %+v is told as %q, and not %s", c.able, got, c.want)
 		}
 		w.has("AC4: the open row", w.opened("agent-scribe"), c.open, "m2 the machine cannot work, checked 2h 0m ago")
@@ -362,7 +365,7 @@ func TestAnAgentHasOneStateOverAllMachinesAC4(t *testing.T) {
 	set(true, works, fails, full, never, late, past)
 	w.source.hosts = append(w.source.hosts, cloud.Host{ID: 7, Machine: "m7", Agents: []cloud.Agent{fails}}, cloud.Host{ID: 8, Machine: "m8", Gone: true, Agents: []cloud.Agent{fails}})
 	open := w.opened("agent-scribe")
-	w.has("AC4: the open row", open, "m1 works, checked 2h 0m ago", "m2 fails: nobody is <signed> in, checked 2h 0m ago",
+	w.has("AC4: the open row", open, "Fallback spare", "m1 works, checked 2h 0m ago", "m2 fails: nobody is <signed> in, checked 2h 0m ago",
 		"m3 at its limit until "+noon.UTC().Format("2006-01-02 15:04")+" UTC: enough, checked 2h 0m ago", "m4 not checked yet", "m5 not checked lately, checked 2h 0m ago", "m6 not checked lately",
 		"m7 its serve does not run", "m8 the machine is gone")
 	if strings.Contains(open, "long past") {
@@ -382,15 +385,15 @@ func TestAC6ThePageShowsTheLevelBesideTheModel(t *testing.T) {
 	}
 	w.source.hosts = []cloud.Host{at(4, "nuc", "high", cloud.Working, time.Time{}), at(5, "attic", "", cloud.Working, time.Time{}),
 		at(6, "shed", "low", cloud.Working, time.Time{}), at(7, "barn", "low", cloud.AtLimit, now.Add(time.Hour))}
-	if got, want := w.closed("agent-scribe"), "scribe quill goose effort high — works on some"; got != want {
+	if got, want := w.closed("agent-scribe"), "scribe works on some nuc , attic , shed , barn quill goose"; got != want {
 		t.Errorf("AC6: the closed row says %q, and not %q", got, want)
 	}
-	w.has("AC6: the open row", w.opened("agent-scribe"), "nuc works, checked", "attic works, checked", "shed not checked lately, checked", "barn at its limit until")
+	w.has("AC6: the open row", w.opened("agent-scribe"), "Effort high", "nuc works, checked", "attic works, checked", "shed not checked lately, checked", "barn at its limit until")
 	w.source.hosts[0].Agents[0].Effort = ""
-	if got, want := w.closed("agent-scribe"), "scribe quill goose — works on some"; got != want {
+	if got, want := w.closed("agent-scribe"), "scribe works on some nuc , attic , shed , barn quill goose"; got != want {
 		t.Errorf("AC6: with no level the closed row says %q, and not %q", got, want)
 	}
-	w.has("AC6: with no level the open row", w.opened("agent-scribe"), "shed works, checked")
+	w.has("AC6: with no level the open row", w.opened("agent-scribe"), "Effort —", "shed works, checked")
 }
 
 func TestThePageSaysMachineAndFallbackAC5(t *testing.T) {
@@ -422,13 +425,12 @@ func TestThePageSaysMachineAndFallbackAC5(t *testing.T) {
 			t.Errorf("AC5: %s says %q: %s", path, m, text)
 		}
 	}
-	w.shows(home, "Machines", "gate worthy nuc (machine 4)")
-	w.shows(home+"agents", "Fallback")
+	w.shows(home, "Machines", "worthy @ nuc (machine 4)")
+	w.shows(home+"agents?open=agent-lone", "Fallback —")
 	w.shows(home+"machines", "nuc (machine 4)", "nuc (machine 9)")
 	w.hides(home+"machines", "attic (")
 	w.shows(listed+"/sto_6", "worthy@nuc (machine 4) gate worthy")
-	w.shows(listed+"?open=sto_6", "gate worthy on nuc (machine 4) , since")
-	w.has("AC5: an agent with no fallback", w.closed("agent-lone"), "quill goose — ")
+	w.shows(listed+"?open=sto_6", "Machine nuc (machine 4), since")
 }
 
 func TestTheLoadIsAMeterOfLightsAC6(t *testing.T) {
@@ -613,13 +615,13 @@ func TestAC6TheFullNameStandsBesideTheShortOne(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
 	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nuc", "ann-attic"
-	w.has("AC6: a machine", w.closed("machine-4"), "ann-nuc nuc")
+	w.has("AC6: a machine", w.opened("machine-4"), "Short name nuc")
 	w.has("AC6: an opened run", w.opened("s-sto_6"), "Machine ann-nuc")
 	if body := w.page(listed + "/sto_6"); !strings.Contains(body, `<span title="ann-nuc">worthy@nuc</span>`) {
 		t.Errorf("AC6: the page of the story does not have the full name on hover:\n%s", body)
 	}
 	w.source.hosts[0].Machine = "nuc"
-	if text := w.closed("machine-4"); strings.Contains(text, "nuc nuc") {
+	if text := w.opened("machine-4"); strings.Contains(text, "Short name") {
 		t.Errorf("AC6: a name that is short is there twice: %s", text)
 	}
 }

@@ -105,7 +105,7 @@ func TestAC5AClientIsToldWhatBecameOfItsAct(t *testing.T) {
 	yes := cloud.Act{ID: idOf(4), What: cloud.ActAnswer, About: "sto_1", For: s.Asks[0].For, Answer: cloud.Yes, Reason: "it rains"}
 	is("an answer", w.ask(yes), "waits for the person", "Give them the address under page")
 	w.shows("/f/fac_1/stories/sto_1", "Claude for ann proposes: answer yes waits for a person , since")
-	w.shows("/f/fac_1/needs", "Claude for ann proposes: answer yes waits for a person , since")
+	w.shows("/f/fac_1/needs?open=sto_1", "Claude for ann proposes: answer yes waits for a person , since")
 	if strings.Contains(w.page("/f/fac_1/acts/"+idOf(4)), "http-equiv") {
 		t.Error("AC4: the page that a person fills in loads itself again")
 	}
@@ -263,7 +263,7 @@ func TestAC3AC4AHeldStoryNamesItsClientAndWaitsForThePerson(t *testing.T) {
 	w.settles(idOf(1), func(by engine.Actor) error {
 		return w.book.Create("sto_1", engine.Created{Title: "Ode", Revision: engine.Revision{ID: "rev-1"}}, by)
 	})
-	w.shows(home+"before/tray", "raised by Claude for ann through an AI client,")
+	w.shows(home+"before/tray?open=sto_1", "Raised by Claude for ann through an AI client,")
 	w.work("sto_1")
 	s, _ := told[pages.StoryAnswer](w)(w.answers().Story(t.Context(), "fac_1", "sto_1", 1, 1, 1))
 	i := slices.IndexFunc(s.Moves, func(m pages.MoveAnswer) bool { return m.To == "idea" })
@@ -273,7 +273,7 @@ func TestAC3AC4AHeldStoryNamesItsClientAndWaitsForThePerson(t *testing.T) {
 	if got := w.ask(cloud.Act{ID: idOf(2), What: cloud.ActMove, About: "sto_1", To: "idea", For: s.Moves[i].For}); got.State != "waits for the person" {
 		t.Errorf("AC4: %+v", got)
 	}
-	w.shows(needs, "Claude for ann proposes: move to idea waits for a person")
+	w.shows(needs+"?open=sto_1", "Claude for ann proposes: move to idea waits for a person")
 }
 
 func TestAC1AClientIsOfferedTheRouteOutOfAnEnd(t *testing.T) {

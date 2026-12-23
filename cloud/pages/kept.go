@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,8 +35,11 @@ type kept struct {
 	known   offers
 	now     map[string][]line
 	views   []folder
+	placed  map[string]placed
 	groups  []labels
 	hosts   []cloud.Host
+	waits   map[string]string
+	led     bool
 	sent    map[[32]byte]string
 	idle    *time.Timer
 	used    uint64
@@ -317,7 +321,11 @@ type line struct {
 	Since   time.Time
 	Worker  string
 	Who     string
+	Agent   string
+	Command string
+	Outside bool
 	Due     bool
+	Left    string
 	Carries []engine.Carried
 	Ask     uint64
 	Aside   bool
@@ -329,6 +337,39 @@ func (l line) Says() string {
 		return "waits for a machine: " + l.What
 	}
 	return l.What
+}
+
+func (k *kept) meet(hosts []cloud.Host) {
+	prime, led := cloud.PrimeOf(hosts)
+	k.hosts, k.waits, k.led = hosts, prime.Waits(), led
+}
+
+func (k *kept) says(l line) string {
+	said, waits := l.What, k.waits[l.Item]
+	switch {
+	case l.Worker != "" && l.Command != "":
+		return l.Command
+	case l.Worker != "" && l.Gate != "":
+		return "gate " + l.Gate
+	case l.Worker != "":
+		return "step " + l.Step
+	case l.Outside && waits != "":
+		return said + ", and nobody looks for it: " + waits
+	case !l.Due || l.due.Kind == engine.KindPerson:
+		return said
+	case len(k.hosts) != 0 && !k.led:
+		said = "is due, and no machine is prime now"
+	case waits != "":
+		said = waits
+	}
+	return said + l.Left
+}
+
+func (k *kept) tells(l line) string {
+	if l.Worker != "" {
+		return strings.TrimSuffix(l.What+": "+l.Command, ": ")
+	}
+	return strings.TrimSuffix(k.says(l)+": "+l.Why, ": ")
 }
 
 type load struct {
@@ -376,7 +417,10 @@ func (k *kept) summary(due []engine.Action) status {
 		}
 		it := k.state.Items[a.Item]
 		aside, set := engine.SetAside(k.applied, k.state, a.Item)
-		l := line{Item: a.Item, Title: it.Title, Step: a.Step, Gate: a.Gate, Part: a.Part, What: a.Reason, Due: a.Kind != engine.KindWait}
+		l := line{Item: a.Item, Title: it.Title, Step: a.Step, Gate: a.Gate, Part: a.Part, What: a.Reason, Due: a.Kind != engine.KindWait, due: a}
+		if left, ok := k.book.Left(a); ok {
+			l.Left = fmt.Sprintf(", and %s is left of its agent_wait", left.Round(time.Second))
+		}
 		switch {
 		case a.Kind == engine.KindCheck, a.Kind == engine.KindWait && held[a.Item]:
 		case a.Kind == engine.KindWait && set:
@@ -397,7 +441,7 @@ func (k *kept) summary(due []engine.Action) status {
 }
 
 func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
-	l := line{Item: it.ID, Title: it.Title, Step: it.Step, Gate: open.Gate, Part: open.Part, What: "the work of the step", Since: open.Started, Worker: open.Worker}
+	l := line{Item: it.ID, Title: it.Title, Step: it.Step, Gate: open.Gate, Part: open.Part, What: "the work of the step", Since: open.Started, Worker: open.Worker, Agent: open.Agent, Command: open.Command}
 	if open.Gate != "" {
 		l.What = "gate " + open.Gate
 	}
@@ -411,7 +455,7 @@ func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
 		l.Ask = open.Event()
 		s.Person = append(s.Person, l)
 	case open.Worker == "":
-		l.What += " waits for an answer from outside"
+		l.What, l.Outside = l.What+" waits for an answer from outside", true
 		s.Waits = append(s.Waits, l)
 		return false
 	default:

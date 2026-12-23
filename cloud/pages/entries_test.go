@@ -1,0 +1,498 @@
+package pages_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"html"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
+)
+
+var aField = regexp.MustCompile(`(?s)<dt[^>]*>([^<]*)</dt><dd[^>]*>(.*?)</dd>`)
+
+func fieldsOf(detail string) map[string]string {
+	all := map[string]string{}
+	for _, m := range aField.FindAllStringSubmatch(detail, -1) {
+		all[html.UnescapeString(m[1])] = m[2]
+	}
+	return all
+}
+
+func (w *world) showsField(what, detail, label, want string) {
+	w.t.Helper()
+	if got := words(fieldsOf(detail)[label]); got != want {
+		w.t.Errorf("%s: %s is %q, and not %q", what, label, got, want)
+	}
+}
+
+func (w *world) chosen(c *browsertest.Chromium, base, path, scheme string, width int) {
+	w.t.Helper()
+	c.Look(width, 900, scheme, "reduce")
+	c.Open(base + path)
+	c.Wait(fmt.Sprintf("location.pathname + location.search === %q && document.readyState === 'complete' && document.querySelector('tr.row')", path))
+	c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"'); document.fonts.ready.then(() => true)", nil)
+}
+
+func originOf(c *browsertest.Chromium) (base string) {
+	c.Run("location.origin", &base)
+	c.Run("localStorage.setItem('satelle-refresh', 'off')", nil)
+	return base
+}
+
+func wordy(t *testing.T) *world {
+	t.Helper()
+	const long = " which goes on for as long as it may go on, and then for a while longer, so that no screen is wide enough to hold it"
+	w := laid(t, nil)
+	raise := func(id string) {
+		w.create(id, engine.Created{Title: "A title" + long, Category: "a category" + long, Tags: []string{"mood:wet"}})
+		w.work(id)
+		w.must(w.book.Move(id, "idea", "", "agreed", patron))
+	}
+	raise("sto_26a729d0")
+	raise("sto_41c29c84")
+	w.must(w.book.Move("sto_26a729d0", "attic", "", "no ink"+long, patron))
+	w.toInking("sto_41c29c84")
+	w.must(w.book.Do(w.next("sto_41c29c84"), machine, "host 4"))
+	host := cloud.Host{ID: 4, Machine: "nuc-with-a-name-that-is-longer-than-any-column-of-a-list-may-be", Prime: true, Serves: true, Seen: beaten,
+		Offer:  offers("2.3.32-a-release-of-a-branch-with-a-long-name", "0123abcd", 15, 15, ""),
+		Agents: []cloud.Agent{{Name: "scribe-of-the-northern-abbey-and-its-daughter-houses", Program: "a-quill-from-the-goose-behind-the-barn", Model: "goose-of-the-northern-abbey-large", State: cloud.Working, Checked: beaten}}}
+	w.source.hosts = []cloud.Host{host}
+	return w
+}
+
+func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
+	w := wordy(t)
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	const looked = `(() => {
+		const all = [];
+		for (const row of document.querySelectorAll('tr.row')) {
+			const cells = [...row.cells].filter(cell => cell.getClientRects().length), at = cell => cell.getBoundingClientRect();
+			const lines = [];
+			for (const cell of cells) {
+				const middle = at(cell).top + at(cell).height / 2, line = lines.find(l => Math.abs(l.middle - middle) < 8);
+				if (line) line.cells.push(cell); else lines.push({middle, cells: [cell]});
+			}
+			lines.sort((a, b) => a.middle - b.middle);
+			for (const line of lines) line.cells.sort((a, b) => at(a).left - at(b).left);
+			const boxes = cells.flatMap(cell => [cell, ...cell.querySelectorAll('*')]), says = [...row.querySelectorAll('.says .turn, .says .quiet')];
+			all.push({ID: row.id, Lines: lines.map(l => l.cells.map(cell => cell.className).join(' ')), Height: at(row).height,
+				Wraps: boxes.filter(e => getComputedStyle(e).whiteSpace !== 'nowrap').map(e => e.className),
+				Tall: cells.filter(cell => at(cell).height > (lines.length === 1 ? 46 : 30)).map(cell => cell.className),
+				Short: cells.filter(cell => cell.matches('.id, .stage, .places, .updated') && cell.scrollWidth > cell.clientWidth || [...cell.querySelectorAll('.badge')].some(e => e.scrollWidth > e.clientWidth)).map(cell => cell.className),
+				Cut: says.filter(e => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === 'ellipsis' && getComputedStyle(e).overflowX === 'hidden' && e.clientWidth > 30).length, Says: says.length});
+		}
+		const table = document.querySelector('table.rows'), scroll = table.parentElement;
+		return {Rows: all, Page: document.documentElement.scrollWidth <= innerWidth, Table: scroll.scrollWidth <= scroll.clientWidth};
+	})()`
+	const entry = "mark id stage who says category updated"
+	for _, width := range []int{400, 819, 820, 1440} {
+		for path, want := range map[string][2]string{
+			home + "running":  {entry, "mark stage updated|says"},
+			home + "stopped":  {entry, "mark stage updated|says"},
+			listed:            {entry, "mark stage updated|says"},
+			home + "machines": {"says version role places updated", "says updated|version role places"},
+			home + "agents":   {"says state on  ", "says state|on  "},
+		} {
+			w.chosen(c, base, path, "light", width)
+			var at struct {
+				Rows []struct {
+					ID           string
+					Lines, Wraps []string
+					Tall, Short  []string
+					Height       float64
+					Cut, Says    int
+				}
+				Page, Table bool
+			}
+			c.Run(looked, &at)
+			if !at.Page || !at.Table || len(at.Rows) == 0 {
+				t.Errorf("at %d pixels %s fits the page %t and the list %t with %d rows", width, path, at.Page, at.Table, len(at.Rows))
+			}
+			lines := want[0]
+			if width < 820 {
+				lines = want[1]
+			}
+			for _, r := range at.Rows {
+				if got := strings.Join(r.Lines, "|"); got != lines {
+					t.Errorf("at %d pixels %s of %s has the lines %q, and not %q", width, r.ID, path, got, lines)
+				}
+				if len(r.Short) != 0 {
+					t.Errorf("at %d pixels %s of %s does not show the whole of %q", width, r.ID, path, r.Short)
+				}
+				if len(r.Wraps)+len(r.Tall) != 0 {
+					t.Errorf("at %d pixels %s of %s: these may wrap %q, and these are too tall %q", width, r.ID, path, r.Wraps, r.Tall)
+				}
+				if r.ID == "s-sto_26a729d0" && (r.Says != 2 || r.Cut != 2) {
+					t.Errorf("at %d pixels %s of %s: %d of %d parts end in dots", width, r.ID, path, r.Cut, r.Says)
+				}
+			}
+		}
+	}
+	w.chosen(c, base, home+"running?open=sto_41c29c84", "light", 400)
+	for _, want := range []string{"sto_41c29c84", "scribe", "a category which goes on"} {
+		var there bool
+		c.Run(fmt.Sprintf("document.querySelector('.opened').innerText.includes(%q) && document.querySelector('.opened').clientWidth > 340 && [...document.querySelectorAll('.boxes li')].every(e => e.clientHeight < 24) && document.documentElement.scrollWidth <= innerWidth", want), &there)
+		if !there {
+			t.Errorf("at 400 pixels the opened part does not show %q, or is too wide", want)
+		}
+	}
+}
+
+func TestTheDotHasTheColourOfItsView(t *testing.T) {
+	w := layout(t)
+	w.source.hosts[0].Offer = offers("2.3.32", "0123abcd", 6, 6, "")
+	w.create("sto_ends", engine.Created{Title: "Ends"})
+	w.work("sto_ends")
+	w.must(w.book.Move("sto_ends", "binned", "", "no", patron))
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	want := map[string]string{"sto_runs": "running", "sto_stopped": "held", "sto_hold": "waiting", "sto_before": "waiting", "sto_asks": "parked", "sto_start": "parked", "sto_queue": "parked",
+		"sto_waits": "parked", "sto_ends": "parked"}
+	for _, scheme := range []string{"light", "dark"} {
+		seen := map[string]int{}
+		for _, path := range []string{home, home + "running", home + "stopped", home + "hold", home + "before/porch", home + "start/idea", home + "queues/monday", home + "waiting", listed + "?ended=1"} {
+			w.chosen(c, base, path, scheme, 1440)
+			var got map[string]string
+			c.Run(`(() => { const probe = document.createElement('i'), all = {}; document.body.append(probe);
+				for (const row of document.querySelectorAll('tr.row[id^=s-]')) {
+					const dot = getComputedStyle(row.querySelector('.dot'));
+					all[row.id.slice(2)] = ['running', 'held', 'waiting', 'parked'].filter(state => { probe.style.color = 'var(--state-' + state + ')'; return getComputedStyle(probe).color === dot.backgroundColor; }).join(' ') + (parseFloat(dot.width) > 5 ? '' : ' is not there');
+				}
+				return all; })()`, &got)
+			for id, tone := range got {
+				if seen[id]++; tone != want[id] {
+					t.Errorf("%s: the dot of %s on %s has the colour %q, and not %q", scheme, id, path, tone, want[id])
+				}
+			}
+		}
+		for id := range want {
+			if seen[id] == 0 {
+				t.Errorf("%s: %s is on no page", scheme, id)
+			}
+		}
+		w.chosen(c, base, home+"machines", scheme, 1440)
+		var one bool
+		c.Run(`(() => { const lights = [...document.querySelectorAll('.row .meter span')], probe = document.createElement('i'); document.body.append(probe); probe.style.color = 'var(--state-running)';
+			return lights.length === 1 && lights.every(e => getComputedStyle(e).color === getComputedStyle(probe).color); })()`, &one)
+		if !one {
+			t.Errorf("%s: the lights of a machine have more than one colour", scheme)
+		}
+	}
+}
+
+func TestAClosedRowSaysWhyItWaitsOrWhatRuns(t *testing.T) {
+	t.Parallel()
+	w := laid(t, nil)
+	check := func(when, id, want string) {
+		t.Helper()
+		if got := says(w.rowOf(w.page(listed+"?ended=1"), id)); got != want {
+			t.Errorf("%s the row of %s says %q, and not %q", when, id, got, want)
+		}
+	}
+	for _, id := range []string{"sto_command", "sto_agent", "sto_step", "sto_aside", "sto_hold", "sto_due"} {
+		w.raise(id)
+	}
+	w.start("sto_command")
+	check("with a gate that is a command", "sto_command", "weigh")
+	w.toInking("sto_step")
+	check("before the work of a step", "sto_step", "the step names it")
+	w.start("sto_step")
+	check("with the work of a step", "sto_step", "step inking")
+	w.toInking("sto_agent")
+	w.work("sto_agent")
+	w.start("sto_agent")
+	check("with a gate of an agent", "sto_agent", "gate critic")
+	w.must(w.book.Move("sto_aside", "attic", "", "the ink v2.1 ran dry. Buy more.\nThen go on.", patron))
+	check("with a reason of three sentences", "sto_aside", "set aside from idea: the ink v2.1 ran dry.")
+	w.must(w.book.Pause("sto_hold", "", time.Time{}, "no paper! None at all.", keeper))
+	check("on hold", "sto_hold", "on hold until it is taken off: no paper!")
+	w.create("sto_held", engine.Created{Title: "Held"})
+	check("before the place", "sto_held", "waits for gate wall, then for a move to idea by patron")
+
+	check("with no machine known", "sto_due", "gate worthy has no result that stands for this revision")
+	nuc := cloud.Host{ID: 4, Machine: "nuc", Serves: true, Seen: beaten}
+	w.source.hosts = []cloud.Host{nuc}
+	check("with no prime", "sto_due", "is due, and no machine is prime now")
+	nuc.Prime, nuc.Offer = true, json.RawMessage(`{"items":2,"waits":{"sto_due":"no machine has a scale. One is on its way."}}`)
+	w.source.hosts = []cloud.Host{nuc}
+	check("with what the prime says", "sto_due", "no machine has a scale.")
+	check("with what the prime says of another", "sto_step", "step inking")
+	w.must(w.book.Move("sto_due", "binned", "", "no", patron))
+	check("at its end", "sto_due", "")
+}
+
+var aBox = regexp.MustCompile(`<li class="([^"]*)"[^>]*>([^<]*)`)
+
+func (w *world) stepped(when, id string, want ...string) {
+	w.t.Helper()
+	var got []string
+	for _, m := range aBox.FindAllStringSubmatch(between(w.unfolded("?ended=1", id), `<ol class="boxes">`, "</ol>"), -1) {
+		got = append(got, strings.TrimSpace(strings.TrimSpace(m[2])+" "+m[1]))
+	}
+	w.equal(when, got, want...)
+}
+
+func TestAnOpenedEntryMarksTheStepsDoneAndThePresentOne(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		essay := set.Workflows["essay"]
+		inking := essay.Steps["inking"]
+		inking.When = engine.When{Tag: "ink"}
+		essay.Steps["inking"] = inking
+		essay.Routes = append(essay.Routes, engine.Route{From: []string{"inking"}, To: "idea"})
+		set.Workflows["essay"] = essay
+	})
+	w.create("sto_1", engine.Created{Title: "Ode", Tags: []string{"ink"}})
+	w.stepped("at first", "sto_1", "idea here", "inking ahead", "shelf ahead", "printed ahead")
+	w.toInking("sto_1")
+	w.stepped("one step on", "sto_1", "idea past", "inking here", "shelf ahead", "printed ahead")
+	work := w.start("sto_1")
+	w.stepped("at work", "sto_1", "idea past", "inking here busy", "shelf ahead", "printed ahead")
+	w.finish(work, engine.Passed, "", machine)
+	w.finish(w.start("sto_1"), engine.Failed, "it does not scan", machine)
+	w.start("sto_1")
+	w.stepped("set aside", "sto_1", "idea past", "inking ahead", "shelf ahead", "printed ahead", "limbo here")
+	w.must(w.book.Move("sto_1", "inking", "", "there is ink", patron))
+	w.must(w.book.Move("sto_1", "idea", "", "from the start", patron))
+	w.stepped("sent back", "sto_1", "idea here", "inking ahead", "shelf ahead", "printed ahead", "limbo")
+	w.create("sto_2", engine.Created{Title: "Elegy"})
+	w.toInking("sto_2")
+	w.start("sto_2")
+	w.stepped("past a step that was skipped", "sto_2", "idea past", "inking ahead", "shelf here", "printed ahead")
+}
+
+func TestALongReasonIsCutAtThreeLinesAndLeadsToTheStory(t *testing.T) {
+	w := laid(t, nil)
+	w.raise("sto_long")
+	w.raise("sto_short")
+	w.must(w.book.Move("sto_long", "attic", "", strings.Repeat("WITH MANY WIDE WORDS ", 40), patron))
+	w.must(w.book.Move("sto_short", "attic", "", "no ink", patron))
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	for _, width := range []int{400, 1440} {
+		for id, more := range map[string]string{"sto_long": listed + "/sto_long", "sto_short": ""} {
+			w.chosen(c, base, home+"stopped?open="+id, "light", width)
+			var got struct {
+				Lines float64
+				More  string
+			}
+			c.Run(`(() => { const why = [...document.querySelectorAll('.opened dt')].find(e => e.textContent === 'Why').nextElementSibling, said = why.querySelector('span'), link = why.querySelector('a');
+				return {Lines: said.getBoundingClientRect().height / parseFloat(getComputedStyle(said).lineHeight), More: link && link.getClientRects().length ? link.getAttribute('href') : ''}; })()`, &got)
+			if got.Lines < 0.9 || got.Lines > 3.1 || got.More != more {
+				t.Errorf("at %d pixels the reason of %s takes %.1f lines and leads to %q, and not to %q", width, id, got.Lines, got.More, more)
+			}
+		}
+	}
+}
+
+func TestAnOpenedEntryNamesWhatItWaitsForNext(t *testing.T) {
+	t.Parallel()
+	w := laid(t, nil)
+	next := func(when, id, want string) string {
+		t.Helper()
+		detail := w.unfolded("", id)
+		w.showsField(when, detail, "Next", want)
+		return detail
+	}
+	for _, id := range []string{"sto_met", "sto_open", "sto_gone"} {
+		w.raise(id)
+	}
+	w.finish(w.toPatron("sto_met"), engine.Passed, "", patron)
+	w.start("sto_met")
+	next("in a queue", "sto_met", "waits for queue monday")
+	w.must(w.book.Do(w.offer(), patron, ""))
+	next("carried by a task", "sto_met", "waits for tsk_1, which carries it")
+	w.work("tsk_1")
+	w.start("tsk_1")
+	w.start("sto_met")
+	w.must(w.book.Move("sto_gone", "binned", "", "no", patron))
+	w.raise("sto_waits", "after:sto_met", "after:sto_open", "after:sto_gone", "after:sto_nowhere")
+	detail := next("with four items it waits for", "sto_waits", "waits for sto_open, which is at idea Title of sto_open idea Title of sto_gone binned sto_nowhere is not in the ledger")
+	w.equal("the items it waits for lead to their pages", hrefs(linksOf(fieldsOf(detail)["Next"])), listed+"/sto_open", listed+"/sto_gone")
+	next("with a gate", "sto_open", "waits for gate worthy")
+	w.toInking("sto_open")
+	next("with the work of a step", "sto_open", "waits for the work of the step, then for gate critic, then for gate patron, which asks patron")
+	w = laid(t, func(set *engine.Set) { set.Depends = engine.Depends{} })
+	w.raise("sto_later", "after:sto_open")
+	next("with no such tag in the factory", "sto_later", "waits for gate worthy")
+}
+
+func hrefs(all []link) (to []string) {
+	for _, l := range all {
+		to = append(to, l.href)
+	}
+	return to
+}
+
+func TestAnOpenedEntryShowsItsRepositoryTagsAndWhatItHoldsBack(t *testing.T) {
+	t.Parallel()
+	w := laid(t, nil)
+	w.create("sto_first", engine.Created{Title: "First", Repository: "abbey", Tags: []string{"mood:wet", "after:sto_met", "long"}})
+	w.raise("sto_second", "after:sto_first")
+	w.raise("sto_third", "after:sto_second")
+	first := w.unfolded("", "sto_first")
+	w.showsField("the first", first, "Repository", "abbey")
+	w.showsField("the first", first, "Tags", "mood :wet tag :long")
+	w.showsField("the first", first, "Holds back", "2")
+	third := w.unfolded("", "sto_third")
+	w.showsField("the last", third, "Repository", "—")
+	for _, none := range []string{"Holds back", "Tags"} {
+		if _, there := fieldsOf(third)[none]; there {
+			t.Errorf("the last shows %s: %s", none, words(third))
+		}
+	}
+	w = laid(t, func(set *engine.Set) { set.Depends = engine.Depends{} })
+	w.raise("sto_first")
+	w.raise("sto_second", "after:sto_first")
+	w.showsField("with no such tag in the factory", w.unfolded("", "sto_second"), "Tags", "after :sto_first")
+	if _, there := fieldsOf(w.unfolded("", "sto_first"))["Holds back"]; there {
+		t.Error("with no such tag in the factory an entry holds others back")
+	}
+}
+
+func TestAnEntryOpenedInTheSearchCanBeMoved(t *testing.T) {
+	w := filled(t)
+	c, _ := w.chromium(listed + "?category=verse&open=sto_3")
+	c.Wait("document.querySelector('.opened input[name=reason]')")
+	c.Run("document.querySelector('.opened input[name=reason]').value = 'there is ink'", nil)
+	c.Click(".opened form button")
+	c.Wait("location.pathname.startsWith('/f/fac_1/acts/')")
+	if len(w.source.acts) != 1 || w.source.acts[0].What != cloud.ActMove || w.source.acts[0].About != "sto_3" || w.source.acts[0].To != "inking" || w.source.acts[0].Reason != "there is ink" {
+		t.Errorf("the search sent %+v", w.source.acts)
+	}
+}
+
+func TestAMachineShowsALightForEachPlace(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	for i := range 3 {
+		id := fmt.Sprintf("sto_%d", i)
+		w.create(id, engine.Created{Title: id})
+		if i < 2 {
+			w.must(w.book.Do(w.next(id), machine, "host 4"))
+		}
+	}
+	w.must(w.book.Do(w.next("sto_2"), machine, "host 5"))
+	host := func(id int64, places int) cloud.Host {
+		return cloud.Host{ID: id, Machine: fmt.Sprintf("m%d", id), Serves: true, Seen: beaten, Offer: offers("2.3.32", "0123abcd", places, places, "")}
+	}
+	silent := cloud.Host{ID: 5, Machine: "m5", Serves: true, Seen: beaten, Offer: json.RawMessage(`{"items":2}`)}
+	const on, off = "█", "░"
+	for _, c := range []struct {
+		host cloud.Host
+		want string
+	}{
+		{host(6, 6), strings.Repeat(off, 6) + " 0 / 6"},
+		{host(4, 6), on + on + " " + strings.Repeat(off, 4) + " 2 / 6"},
+		{host(4, 1), on + " 2 / 1"},
+		{host(4, 15), on + on + " " + strings.Repeat(off, 13) + " 2 / 15"},
+		{host(4, 40), on + " " + strings.Repeat(off, 14) + " 2 / 40"},
+		{silent, "—"},
+	} {
+		w.source.hosts = []cloud.Host{c.host}
+		row := w.line(home+"machines", fmt.Sprintf("machine-%d", c.host.ID))
+		if got := words(between(row, `<td class="places">`, "</td>")); got != c.want {
+			t.Errorf("a machine with %s shows %q, and not %q", c.host.Offer, got, c.want)
+		}
+	}
+}
+
+func TestATaskSaysHowManyItCarriesAndListsThemOpened(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		monday := set.Queues["monday"]
+		monday.Max = 0
+		set.Queues["monday"] = monday
+	})
+	for i := range 30 {
+		id := fmt.Sprintf("sto_%03d", i)
+		w.create(id, engine.Created{Title: "Verse " + id})
+		w.finish(w.toPatron(id), engine.Passed, "", patron)
+		w.start(id)
+	}
+	w.must(w.book.Do(w.offer(), patron, ""))
+	if row := words(w.row("", "tsk_1")); !strings.Contains(row, " carries 30 ") {
+		t.Errorf("the closed row says %q", row)
+	}
+	if row := words(w.row("", "sto_000")); strings.Contains(row, "carries") {
+		t.Errorf("the row of a story that it carries says %q", row)
+	}
+	b, page := w.browse(listed + "?open=tsk_1")
+	var carried []string
+	for {
+		detail := fieldsOf(between(page.Body, `<tr class="detail">`, "</tr>"))["Carries"]
+		for _, l := range linksOf(detail) {
+			if id, ok := strings.CutPrefix(l.href, listed+"/"); ok && l.text == "Verse "+id {
+				carried = append(carried, id)
+			}
+		}
+		next := regexp.MustCompile(`<a href="(\?[^"]*)">Older</a>`).FindStringSubmatch(detail)
+		if next == nil {
+			break
+		}
+		to, err := page.URL.Parse(html.UnescapeString(next[1]))
+		w.must(err)
+		page = b.Open(to.String())
+	}
+	if slices.Sort(carried); len(slices.Compact(carried)) != 30 {
+		t.Errorf("the opened row lists %q", carried)
+	}
+}
+
+func TestALabelAMachineAndAnAgentOpenTheSearch(t *testing.T) {
+	w := laid(t, nil)
+	for id, what := range map[string]engine.Created{"sto_ode": {Title: "Ode", Category: "verse", Tags: []string{"mood:wet"}}, "sto_elegy": {Title: "Elegy", Category: "verse"}, "sto_tale": {Title: "Tale", Category: "prose", Tags: []string{"mood:wet"}}, "sto_plain": {Title: "Plain", Category: "verse"}} {
+		w.create(id, what)
+		w.work(id)
+		w.must(w.book.Move(id, "idea", "", "agreed", patron))
+	}
+	scribe := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: beaten}
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "ann-nuc", Prime: true, Serves: true, Seen: beaten, Agents: []cloud.Agent{scribe}}, {ID: 7, Machine: "ann-attic", Serves: true, Seen: beaten}}
+	for id, worker := range map[string]string{"sto_ode": "host 4", "sto_tale": "host 7"} {
+		w.work(id)
+		w.must(w.book.Do(w.next(id), machine, "host 4"))
+		w.must(w.book.Do(w.next(id), machine, worker))
+	}
+	w.must(w.book.Do(w.next("sto_elegy"), machine, "host 4"))
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	for _, s := range []struct{ from, click, chosen, finds string }{
+		{home + "running", "#s-sto_ode .who a[href*=assignee]", "assignee=scribe", "sto_ode sto_tale"},
+		{home + "running", "#s-sto_tale .who a[href*=machine]", "machine=ann-attic", "sto_tale"},
+		{home + "running", "#s-sto_ode .category a", "category=verse", "sto_elegy sto_ode sto_plain"},
+		{home + "running?open=sto_ode", ".opened a[href*=tag]", "tag=mood:wet", "sto_ode sto_tale"},
+		{home + "agents", "#agent-scribe .on a", "machine=ann-nuc", "sto_elegy sto_ode"},
+		{home + "agents?open=agent-scribe", ".opened .open-story", "assignee=scribe", "sto_ode sto_tale"},
+		{home + "machines?open=machine-7", ".opened .open-story", "machine=ann-attic", "sto_tale"},
+		{listed + "?category=verse", "#s-sto_ode .who [name=machine]", "category=verse machine=ann-nuc", "sto_elegy sto_ode"},
+		{listed + "?category=verse", "#s-sto_ode .who [name=assignee]", "category=verse assignee=scribe", "sto_ode"},
+		{listed + "?tag=mood:wet", "#s-sto_ode .category .chip", "category=verse tag=mood:wet", "sto_ode"},
+		{listed + "?category=verse&open=sto_ode", ".opened [name=tag]", "category=verse tag=mood:wet", "sto_ode"},
+	} {
+		w.chosen(c, base, s.from, "light", 1440)
+		c.Click(s.click)
+		c.Wait(fmt.Sprintf("location.pathname === %q && location.search !== %q && document.readyState === 'complete' && document.querySelector('.picked .clear')", listed, strings.TrimPrefix(s.from, listed)))
+		var got struct{ Chosen, Finds string }
+		c.Run(`({Chosen: [...new URLSearchParams(location.search)].filter(([name, value]) => value && name !== 'q').map(pair => pair.join('=')).sort().join(' '),
+			Finds: [...document.querySelectorAll('tr.row')].map(row => row.id.slice(2)).sort().join(' ')})`, &got)
+		if want := strings.Fields(s.chosen); got.Finds != s.finds || got.Chosen != strings.Join(slices.Sorted(slices.Values(want)), " ") {
+			t.Errorf("%s of %s opens the search with %q and finds %q, and not %q and %q", s.click, s.from, got.Chosen, got.Finds, s.chosen, s.finds)
+		}
+	}
+	w.chosen(c, base, home+"running", "light", 1440)
+	var gate string
+	c.Run("(who => who.textContent.trim() + ' ' + [...who.querySelectorAll('a')].map(a => a.textContent).join(' '))(document.querySelector('#s-sto_elegy .who'))", &gate)
+	if gate != "worthy@nuc nuc" {
+		t.Errorf("of a gate at work the row has the names and links %q", gate)
+	}
+}

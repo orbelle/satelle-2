@@ -652,11 +652,16 @@ func (v view) depends() string {
 		if other == nil {
 			return fmt.Sprintf("waits for %s, which is not in the ledger", id)
 		}
-		if !other.Ended || !slices.Contains(d.MetBy, other.Step) {
+		if !v.met(id) {
 			return fmt.Sprintf("waits for %s, which is at %s", id, other.Step) + v.word(other)
 		}
 	}
 	return ""
+}
+
+func (v view) met(id string) bool {
+	other := v.state.Items[id]
+	return other != nil && other.Ended && slices.Contains(v.set.Depends.MetBy, other.Step)
 }
 
 type row struct {

@@ -472,8 +472,8 @@ func TestWithoutScriptsRefreshIsALinkAC7(t *testing.T) {
 func TestAC9AReasonStaysWithItsEntryWhenThePageRefreshes(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	d := w.desk(home + "needs")
-	d.Run("(() => { window.reason = document.querySelector('#of-s-sto_3 .beside input[name=reason]'); reason.value = 'because I sa'; reason.focus(); })()", nil)
+	d := w.desk(home + "needs?open=sto_3")
+	d.Run("(() => { window.reason = document.querySelector('#of-s-sto_3 .detail input[name=reason]'); reason.value = 'because I sa'; reason.focus(); })()", nil)
 	const kept = "reason.isConnected && reason.value === 'because I sa' && document.activeElement === reason && reason.closest('tbody').querySelector('.turn').textContent === 'Lost limerick'"
 	refreshed := func(what, count string, do func()) {
 		t.Helper()

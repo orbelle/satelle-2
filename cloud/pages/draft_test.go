@@ -223,9 +223,6 @@ func TestAC4ThePreviewShowsWhatThePageOfTheStoryShows(t *testing.T) {
 	if !strings.Contains(want, "<h1>Rain</h1>") || strings.Contains(want, "<script") {
 		t.Fatalf("AC4: the page shows %s", want)
 	}
-	if !strings.Contains(w.page(listed+"?open=sto_1"), want) {
-		t.Error("AC4: the opened row shows something else")
-	}
 	rec := w.submit(w.written(w.page(listed+"/sto_1")).with(cloud.Story{Text: strings.ReplaceAll(text, "\n", "\r\n")}), false)
 	body := rec.Body.String()
 	if _, preview, ok := strings.Cut(body, `id="preview"`); rec.Code != http.StatusOK || !ok || !strings.Contains(preview, want) {

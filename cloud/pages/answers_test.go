@@ -78,14 +78,17 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	o, page := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
 	w.shows(page, "Now", "Sonnet of dust")
 	w.shows(home+"machines", "Atelier", "2 of 4, busy")
-	for _, l := range append(slices.Clone(o.Runs.Items), o.Waits.Items...) {
+	for _, l := range o.Runs.Items {
+		w.shows(home, l.Story+" "+l.Step+" "+strings.Replace(l.Who, "@", " @ ", 1)+" "+l.Title)
+	}
+	for _, l := range o.Waits.Items {
 		at := map[string]string{"sto_4": "queues/monday", "sto_5": "start/idea"}[l.Story]
-		w.shows(home+at, strings.TrimSpace(l.Title+" "+l.Story+" "+l.Step+" "+strings.TrimPrefix(l.What, "waits for a machine: ")))
+		w.shows(home+at, l.Story+" "+l.Step+" "+l.Title+" "+strings.TrimPrefix(l.What, "waits for a machine: "))
 	}
 	same("what runs", keys(o.Runs, lineOf), "sto_2 inking: the work of the step", "sto_6 "+o.Runs.Items[1].Step+": "+o.Runs.Items[1].What)
 	same("what waits", keys(o.Waits, func(l pages.LineAnswer) string { return l.Story }), "sto_4", "sto_5")
 	same("what needs a person", keys(o.Person, lineOf), "sto_1 inking: gate patron asks patron", "sto_3 limbo: set aside from inking: the ink ran dry", "monday : "+o.Queues.Items[0].What)
-	w.shows(o.Person.Page, "Ode to rain sto_1 inking gate patron asks patron", "set aside from inking: the ink ran dry")
+	w.shows(o.Person.Page, "sto_1 inking Ode to rain gate patron asks patron", "set aside from inking: the ink ran dry")
 	same("the queues", keys(o.Queues, func(q pages.QueueAnswer) string { return fmt.Sprint(q.Queue, " ", q.Carries) }), "monday 1")
 	same("the groups", keys(o.Groups, func(g pages.GroupAnswer) string {
 		return fmt.Sprintf("%s %d of %d, %s", g.Group, g.Items, g.Full, g.State)
@@ -105,6 +108,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 		{pages.Filter{Category: "verse"}, []string{"sto_1", "sto_3", "sto_4"}},
 		{pages.Filter{Repository: "none"}, nil},
 		{pages.Filter{Assignee: "patron"}, []string{"sto_1"}},
+		{pages.Filter{Machine: "attic"}, []string{"sto_6"}},
 		{pages.Filter{Category: "verse", Tags: []string{"mood:wet", "long"}}, []string{"sto_1"}},
 	} {
 		got, page := told[pages.StoriesAnswer](w)(p.Stories(ctx, "fac_1", c.by, 1))
@@ -143,7 +147,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 
 	r, page := told[pages.ReleasesAnswer](w)(p.Releases(ctx, "fac_1", 1, 1, 1))
 	same("the queues with what they carry", keys(r.Carried, func(c pages.CarriedAnswer) string { return c.Queue + " " + c.Story + " " + c.Title }), "monday sto_4 Ballad")
-	w.shows(page, r.Queues.Items[0].Queue+" "+r.Queues.Items[0].What+" 1", "Carries Ballad")
+	w.shows(page, r.Queues.Items[0].Queue+" carries 1 "+r.Queues.Items[0].What, "Carries Ballad")
 	w.must(w.book.Do(w.offer(), patron, ""))
 	r, page = told[pages.ReleasesAnswer](w)(p.Releases(ctx, "fac_1", 1, 1, 1))
 	same("the tasks", keys(r.Tasks, func(r pages.RowAnswer) string { return fmt.Sprint(r.Story, " ", r.Step, " ", r.Carries) }), "tsk_1 rolling 1")
@@ -170,14 +174,14 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	if !strings.HasPrefix(whole.Text, "attic\nstands by\n") {
 		t.Errorf("AC1: the text of a machine: %q", whole.Text)
 	}
-	w.shows(page, "nuc prime idle", "attic worker works")
-	w.shows(home+"agents", "scribe quill goose clerk")
+	w.shows(page, "nuc 2.4.0 prime", "attic — worker")
+	w.shows(home+"agents", "scribe works nuc , attic quill goose")
 	w.source.hosts = slices.Clone(w.source.hosts)
 	w.source.hosts[1].Serves = true
 	if whole, _ = told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "sto_3", "machine 7", 0)); !strings.HasPrefix(whole.Text, "attic\nworks\n") {
 		t.Errorf("AC1: the text of a machine, asked for with a story that no machine works on: %q", whole.Text)
 	}
-	for of, want := range map[string]string{"machine 4": "Signed in by ann (person) Version satelle v2.4.0", "machine 7": "Works on Run here", "agent scribe 7": "attic fails: no ink", "queue monday": "What queue monday holds nothing"} {
+	for of, want := range map[string]string{"machine 4": "Signed in by ann (person) Version satelle v2.4.0", "machine 7": "Works on Run here", "agent scribe 7": "attic fails: no ink", "queue monday": "Why queue monday holds nothing"} {
 		_, page := told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "", of, 0))
 		w.shows(page, want)
 	}

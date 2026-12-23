@@ -80,6 +80,7 @@ type Pages struct {
 
 type page struct {
 	assets.Layout
+	kept    *kept
 	Name    string
 	Base    string
 	Mark    string
@@ -116,6 +117,8 @@ func (p page) On(worker string) string {
 func (p page) Who(l line) string { return l.on(p.Hosts) }
 
 func (l line) on(hosts []cloud.Host) string { return l.Who + "@" + cloud.Short(l.Worker, hosts) }
+
+func (p page) Says(l line) string { return p.kept.says(l) }
 
 func (page) Markdown(text string) template.HTML { return Markdown(text) }
 
@@ -296,8 +299,9 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 	if err != nil {
 		return nil, "", err
 	}
+	k.meet(hosts)
 	seen, known := len(machines(hosts, k.status.Runs, k.state)), len(agents(hosts, time.Now()))
-	asked, err := keyOf(l, r, hosts, seen, known)
+	asked, err := k.keyOf(l, r, seen, known)
 	if err != nil {
 		return nil, "", err
 	}
@@ -332,7 +336,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 		}
 	}
 	l.Title = title + " · " + f.Name
-	p := page{Layout: l, Name: f.Name, Base: Address(f.ID), Status: k.status, Hosts: hosts, Content: content, views: k.views, groups: k.groups, machines: seen, agents: known,
+	p := page{Layout: l, kept: k, Name: f.Name, Base: Address(f.ID), Status: k.status, Hosts: hosts, Content: content, views: k.views, groups: k.groups, machines: seen, agents: known,
 		applied: k.applied, state: k.state, settled: k.acts, acts: acts, offers: k.known, query: r.URL.Query(), now: time.Now()}
 	if p.Account != nil {
 		p.who, p.named = p.applied.Person(p.Account.Name)
@@ -346,7 +350,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 	}
 	body, err = render(template, p)
 	if l, ok := content.(*list); ok && err == nil && len(body) > limit {
-		l.shorten()
+		l.Short = true
 		body, err = render(template, p)
 	}
 	if err != nil {
@@ -366,12 +370,12 @@ func (k *kept) worked(id string) bool {
 	return slices.ContainsFunc(k.now[id], func(l line) bool { return l.Worker != "" })
 }
 
-func keyOf(l assets.Layout, r *http.Request, hosts []cloud.Host, counts ...int) ([32]byte, error) {
-	names := make([]string, len(hosts))
-	for i, h := range hosts {
-		names[i] = cloud.NameOf(hosts, h.ID)
+func (k *kept) keyOf(l assets.Layout, r *http.Request, counts ...int) ([32]byte, error) {
+	names := make([]string, len(k.hosts))
+	for i, h := range k.hosts {
+		names[i] = cloud.NameOf(k.hosts, h.ID)
 	}
-	data, err := json.Marshal([]any{l, r.URL.Path, r.URL.RawQuery, names, counts})
+	data, err := json.Marshal([]any{l, r.URL.Path, r.URL.RawQuery, names, cloud.Shorts(k.hosts), k.led, k.waits, counts})
 	return sha256.Sum256(data), err
 }
 

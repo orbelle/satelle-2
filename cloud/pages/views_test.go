@@ -313,7 +313,7 @@ func TestAC6NowShowsActionsStoppedAndRunning(t *testing.T) {
 	}
 	w.equal("AC6: the groups of Now", heads, "Actions 2", "Stopped 1", "Running 1")
 	w.equal("AC6: the entries of Now", entriesOf(body), "sto_asks", "queue-monday", "sto_stopped", "sto_runs")
-	w.shows(home, "Now Actions 2 Story or queue")
+	w.shows(home, "Now Actions 2 ID Step Who Title Category Age")
 }
 
 func headsOf(body string) (heads []string) {
@@ -420,12 +420,12 @@ func TestAC9EachFormAndActStandsWithItsEntry(t *testing.T) {
 	w.finish(shelf["patron"], engine.Passed, "", patron)
 	w.start("sto_shelf")
 	w.create("sto_tray", engine.Created{Title: "Tray"})
-	w.same("AC9: in Running", w.offers(home+"running", "ann"), "Reason Yes No")
+	w.same("AC9: in Running", w.offersOpened(home+"running", "ann"), "Reason Yes No")
 	w.equal("AC9: Running holds", entriesOf(w.page(home+"running")), "sto_both")
 	w.equal("AC9: Actions holds", entriesOf(w.page(home+"needs")), "sto_asks", "queue-monday")
-	w.same("AC9: in Actions", w.offers(home+"needs", "ann"), "Reason Yes No")
-	w.same("AC9: on Now", w.offers(home, "ann"), "Reason Yes No", "Reason Yes No")
-	w.same("AC9: before the place", w.offers(home+"before/tray", "ann"), "Reason Move to binned", "Reason Move to idea")
+	w.same("AC9: in Actions", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Start monday")
+	w.same("AC9: on Now", w.offersOpened(home, "ann"), "Reason Yes No", "Start monday", "Reason Yes No")
+	w.same("AC9: before the place", w.offersOpened(home+"before/tray", "ann"), "Reason Move to binned", "Reason Move to idea")
 	w.same("AC9: in the queue", w.offers(home+"queues/monday", "ann"), "Start monday")
 
 	w.post(w.form(home+"queues/monday", "Start monday"))
@@ -433,12 +433,13 @@ func TestAC9EachFormAndActStandsWithItsEntry(t *testing.T) {
 	w.post(w.form(home+"before/tray", "Move to idea"), "reason", "now")
 	w.shows(home+"queues/monday", "ann asked: start monday waits")
 	w.hides(home+"needs", "start monday")
+	w.shows(home+"needs?open=queue-monday", "ann asked: start monday waits")
 	w.hides(home, "start monday", "move to idea")
-	w.shows(home+"needs", "ann asked: answer yes waits")
-	w.shows(home, "ann asked: answer yes waits")
-	w.shows(home+"before/tray", "ann asked: move to idea waits")
+	w.shows(home+"needs?open=sto_asks", "ann asked: answer yes waits")
+	w.shows(home+"?open=sto_asks", "ann asked: answer yes waits")
+	w.shows(home+"before/tray?open=sto_tray", "ann asked: move to idea waits")
 	for path, id := range map[string]string{home + "needs": "sto_asks", home + "before/tray": "sto_tray"} {
-		if next := between(w.page(path), `id="s-`+id+`"`, `<tr class="row"`); !strings.Contains(next, `<tr class="beside">`) || !strings.Contains(next, "ann asked:") || !strings.Contains(next, `<form class="filters"`) {
+		if next := between(w.page(opens(path, id)), `id="s-`+id+`"`, `<tr class="row"`); !strings.Contains(next, `<tr class="detail">`) || !strings.Contains(next, "ann asked:") || !strings.Contains(next, `<form class="filters"`) {
 			t.Errorf("AC9: at %s the form and the act do not stand with %s:\n%s", path, id, next)
 		}
 	}
@@ -454,9 +455,9 @@ func TestAC9TheActOfAStoryOnHoldStandsWithIt(t *testing.T) {
 	w.create("sto_2", engine.Created{Title: "Elegy"})
 	w.must(w.book.Pause("sto_1", "sto_2", time.Time{}, "the same ink", keeper))
 	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActChange, About: "sto_1", Story: &cloud.Story{Title: "Ode"}, Made: time.Now()}}
-	w.shows(home+"hold", "On hold 1", "ann asked: change of the story waits")
+	w.shows(home+"hold?open=sto_1", "On hold 1", "ann asked: change of the story waits")
 	w.must(w.book.Move("sto_2", "binned", "", "no", patron))
-	w.shows(home+"hold", "On hold 1", "ann asked: change of the story waits")
+	w.shows(home+"hold?open=sto_1", "On hold 1", "ann asked: change of the story waits")
 }
 
 func TestAC10MachinesStartsWithLoadLimitAndCommit(t *testing.T) {
@@ -464,7 +465,7 @@ func TestAC10MachinesStartsWithLoadLimitAndCommit(t *testing.T) {
 	w := layout(t)
 	text := words(between(w.page(home+"machines"), `<div class="entries">`, `<nav class="labels"`))
 	last := -1
-	for _, part := range []string{"applied ", "1 story waits to start, and at most 15 may.", "Atelier", "nuc prime"} {
+	for _, part := range []string{"applied ", "1 story waits to start, and at most 15 may.", "Atelier", "nuc — prime"} {
 		at := strings.Index(text, part)
 		if at <= last {
 			t.Errorf("AC10: %q stands at %d, after %d: %s", part, at, last, text)
