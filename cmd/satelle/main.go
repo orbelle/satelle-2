@@ -84,7 +84,10 @@ var (
 	Build   = "dev"
 )
 
-const released = "release"
+const (
+	released = "release"
+	notNow   = 75
+)
 
 var errUsage = errors.New("usage")
 
@@ -105,12 +108,23 @@ func main() {
 	err := run(ctx, os.Args[1:], os.Stdout)
 	if errors.Is(err, errUsage) {
 		fmt.Fprint(os.Stderr, usage)
-		os.Exit(2)
-	}
-	if err != nil {
+	} else if err != nil {
 		fmt.Fprintln(os.Stderr, "satelle:", host.Veiled(err))
-		os.Exit(1)
 	}
+	os.Exit(exitCode(err))
+}
+
+func exitCode(err error) int {
+	var later host.NotNow
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, errUsage):
+		return 2
+	case errors.As(err, &later):
+		return notNow
+	}
+	return 1
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {

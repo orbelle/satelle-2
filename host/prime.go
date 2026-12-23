@@ -94,6 +94,7 @@ type shift struct {
 	stop context.CancelFunc
 	done chan error
 	*change
+	answers []cloud.Answer
 }
 
 func (s *shift) run(ctx context.Context) error {
@@ -199,6 +200,9 @@ func (s *shift) take(ctx context.Context) error {
 			}
 		}
 	}
+	if b.Term != 0 {
+		b.Answers, s.answers = s.answers, nil
+	}
 	f.share.beat(&b)
 	at, n, err := f.beat(ctx, j, b)
 	if ctx.Err() == nil {
@@ -282,7 +286,11 @@ func (s *shift) take(ctx context.Context) error {
 		s.tell(fmt.Sprintf("this host is prime under number %d", n.Term))
 		s.begin(ctx)
 		f.take(s.ctx, n.Leases)
-		return errors.Join(f.obey(ctx, n.Acts), f.record(n.Hosts), f.noteAgents(ctx, n.Hosts, true), f.notePace(ctx))
+		var fault error
+		if s.answers, fault = f.orders(ctx, n.Orders); len(s.answers) != 0 {
+			f.share.hurry.Store(true)
+		}
+		return errors.Join(fault, f.obey(ctx, n.Acts), f.record(n.Hosts), f.noteAgents(ctx, n.Hosts, true), f.notePace(ctx))
 	}
 	s.halt()
 	who := "no host is prime now"

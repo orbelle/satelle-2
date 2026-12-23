@@ -99,7 +99,7 @@ func (b *Book) record(by Actor, build func() (entry, error)) error {
 		if err := b.sync(); err != nil {
 			return err
 		}
-		if by.Act != "" && b.f.acts[by.Act] {
+		if _, done := b.f.acts[by.Act]; by.Act != "" && done {
 			return ErrDone
 		}
 		n, err := build()
@@ -121,6 +121,14 @@ func (b *Book) record(by Actor, build func() (entry, error)) error {
 		}
 		return b.f.follow(e)
 	}
+}
+
+func (b *Book) Made(act string) (subject string, sequence uint64, ok bool, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	err = b.sync()
+	m, ok := b.f.acts[act]
+	return m.subject, m.sequence, ok, err
 }
 
 func (b *Book) Due() ([]Action, error) {
