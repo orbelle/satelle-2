@@ -3,6 +3,7 @@ package host
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,7 +24,7 @@ func newNotes(t *testing.T) *trial {
 	w := newLetters(t)
 	at := filepath.Join(w.Root, folder, "workflows")
 	write(t, filepath.Join(at, "note.toml"), "name = \"note\"\nstart = \"held\"\n[steps.held]\nqueue = \"shelf\"\npass = \"kept\"\n[steps.kept]\nend = true\n[queues.shelf]\nworkflow = \"small\"\nstart = \"person\"\nmin = 1\n")
-	write(t, filepath.Join(at, "rules.toml"), "[workflows]\ndefault = \"letters\"\n[[workflows.rule]]\nworkflow = \"note\"\ncategory = \"note\"\n")
+	write(t, filepath.Join(at, "rules.toml"), "[workflows]\ndefault = \"letters\"\n[[workflows.rule]]\nworkflow = \"note\"\ncategory = \"note\"\n[requests]\nworkflow = \"note\"\n")
 	git(t, w.Root, "add", "--all")
 	git(t, w.Root, "commit", "--quiet", "-m", "Notes")
 	w.apply()
@@ -109,6 +110,16 @@ func TestAScriptOnAHostThatStandsByRaisesAndRevisesAStory(t *testing.T) {
 		must(t, m.runRevise("sto_of_"+m.Root, id, two))
 		if it, _ := a.item(id); it.Title != "two" || it.Origin != (engine.Origin{Source: "slack", Name: "#shop"}) {
 			t.Errorf("from %s the revised story is %q and came from %+v", name, it.Title, it.Origin)
+		}
+		wish := Story{Text: "\nA lamp for " + name + "\nplease", Source: "mail", Link: "https://mail.example/" + url.PathEscape(name)}
+		id, err = m.requestFromScript(t.Context(), "sto_of_"+m.Root, wish, enough)
+		must(t, err)
+		if it, err := a.item(id); err != nil || it.Workflow != "note" || it.Text != wish.Text || it.Title != "A lamp for "+name {
+			t.Errorf("from %s the request is %+v %v", name, it, err)
+		}
+		wish.Text = "the same again"
+		if again, err := m.requestFromScript(t.Context(), "sto_later", wish, enough); err != nil || again != id {
+			t.Errorf("from %s the same link gives %q %v, and not %s", name, again, err, id)
 		}
 	}
 }

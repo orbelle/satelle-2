@@ -84,7 +84,7 @@ func TestAC5AClientIsToldWhatBecameOfItsAct(t *testing.T) {
 		w.settles(idOf(1), func(by engine.Actor) error { return w.book.Create("sto_8", engine.Created{Title: "Elegy"}, by) })
 	}
 	got := w.told(idOf(1))
-	if is("an act that is carried out", got, "carried out", ""); got.Story != "sto_8" || got.By != "Claude for ann" || got.What != "new story Elegy" {
+	if is("an act that is carried out", got, "carried out", ""); got.Story != "sto_8" || got.By != "Claude for ann" || got.What != "new story Elegy" || !strings.HasSuffix(got.Page, "/f/fac_1/stories/sto_8") {
 		t.Errorf("AC5: it is told %+v", got)
 	}
 	w.ask(cloud.Act{ID: idOf(2), What: cloud.ActNew, Story: &cloud.Story{Title: "Far", Repository: "moon"}})
@@ -118,6 +118,15 @@ func TestAC5AClientIsToldWhatBecameOfItsAct(t *testing.T) {
 		if _, err := w.answers().Act(t.Context(), "fac_1", id); err == nil || !strings.Contains(err.Error(), "There is no such act") {
 			t.Errorf("AC5: the act %q that nobody sent: %v", id, err)
 		}
+	}
+}
+
+func TestAClientIsToldThatAFactoryTakesNoRequests(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	_, err := w.answers().Ask(t.Context(), "fac_1", cloud.Act{ID: idOf(1), What: cloud.ActRequest, Story: &cloud.Story{Text: "An ode, please."}})
+	if err == nil || !strings.Contains(err.Error(), "this factory names no workflow for requests") || len(w.source.acts) != 0 {
+		t.Errorf("the client is told %v, and %d acts are sent", err, len(w.source.acts))
 	}
 }
 

@@ -67,6 +67,7 @@ const (
 	ActReply    = "reply"
 	ActStart    = "start"
 	ActNew      = "new"
+	ActRequest  = "request"
 	ActChange   = "change"
 	ActRemote   = "remote"
 	ActSchedule = "schedule"
@@ -506,9 +507,9 @@ func (a Act) Waiting() bool { return a.Proposed != "" && a.Proposed == a.By }
 func (a Act) Whole() bool {
 	texts := []string{a.About, a.To, a.At, a.Answer, a.Reason}
 	if s := a.Story; s != nil {
-		texts = append(append(texts, s.Title, s.Text, s.Category, s.Repository), s.Tags...)
+		texts = append(texts, s.texts()...)
 	}
-	if !ActID(a.ID) || slices.ContainsFunc(texts, func(text string) bool { return !utf8.ValidString(text) || strings.Contains(text, "\x00") }) {
+	if !ActID(a.ID) || !sound(texts) {
 		return false
 	}
 	switch a.What {
@@ -528,6 +529,8 @@ func (a Act) Whole() bool {
 		return a.About != "" && slices.Contains([]string{ScheduleStart, ScheduleHold, ScheduleUnhold}, a.To) && (a.To != ScheduleHold || a.Reason != "")
 	case ActNew:
 		return a.About == "" && a.For == 0 && a.Story != nil
+	case ActRequest:
+		return a.About == "" && a.For == 0 && a.Story != nil && a.Story.Asks()
 	case ActChange:
 		return a.About != "" && a.For != 0 && a.Story != nil
 	}
@@ -542,6 +545,25 @@ type Story struct {
 	Repository string   `json:"repository,omitempty"`
 	Source     string   `json:"source,omitempty"`
 	SourceName string   `json:"source_name,omitempty"`
+	Link       string   `json:"link,omitempty"`
+}
+
+func (s Story) texts() []string {
+	return append([]string{s.Title, s.Text, s.Category, s.Repository, s.Source, s.SourceName, s.Link}, s.Tags...)
+}
+
+func sound(texts []string) bool {
+	return !slices.ContainsFunc(texts, func(text string) bool { return !utf8.ValidString(text) || strings.Contains(text, "\x00") })
+}
+
+func (s Story) Asks() bool { return sound(s.texts()) && strings.TrimSpace(s.Text) != "" }
+
+func (s Story) Named() string {
+	if title := strings.TrimSpace(s.Title); title != "" {
+		return title
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(s.Text), "\n")
+	return strings.TrimSpace(first)
 }
 
 type Order struct {

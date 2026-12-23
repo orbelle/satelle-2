@@ -127,7 +127,7 @@ const actionSchema = `{"type":"object","description":"takes the place of the ver
 const (
 	storiesSchema = `{"type":"array","description":"with the verdict passed: the new stories that this step raises, or left out",` +
 		`"items":{"type":"object","properties":{"title":{"type":"string","description":"one line that names the story"},"text":{"type":"string","description":"what it asks for, with its criteria"},` +
-		`"category":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"repository":{"type":"string"},"source":{"type":"string"},"source_name":{"type":"string"}},` +
+		`"category":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"repository":{"type":"string"},"source":{"type":"string"},"source_name":{"type":"string"},"link":{"type":"string"}},` +
 		`"required":["title"],"additionalProperties":false}}`
 	joinsSchema = `{"type":"array","description":"with the verdict passed: the IDs of open stories that already do what is asked, or left out","items":{"type":"string"}}`
 )

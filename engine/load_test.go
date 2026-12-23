@@ -129,6 +129,9 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 		{"factory.toml", "start = \"auto\"\n", "", `start is "", not auto, orchestrator or person`},
 		{"factory.toml", `start = "auto"`, `start = "orchestrater"`, `start is "orchestrater", not auto, orchestrator or person`},
 		{"factory.toml", `start = "auto"`, "start = \"person\"\nby = [\"owner\"]", "only a queue with start = auto is started on demand"},
+		{"factory.toml", "[depends]", "[requests]\nworkflow = \"wishes\"\n\n[depends]", `requests: workflow "wishes" does not exist`},
+		{"factory.toml", "[depends]", "[requests]\nworkflow = \"release\"\n\n[depends]", "requests: a queue starts workflow release"},
+		{"factory.toml", "[depends]", "[requests]\nworkflow = \"article\"\n\n[schedules.daily]\nworkflow = \"article\"\nevery = \"24h\"\non = \"factory\"\nrepository = \"child\"\n\n[depends]", "requests: a schedule starts workflow article"},
 	} {
 		_, err := Check(loaded(t, edited(t, c.file, c.old, c.new)))
 		if err == nil || !strings.Contains(err.Error(), c.want) {

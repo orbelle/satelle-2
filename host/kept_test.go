@@ -130,6 +130,52 @@ func TestAStoryThatAScriptRaisesInAnOutageIsKeptOnce(t *testing.T) {
 	}
 }
 
+func TestARequestMadeInAnOutageIsRaisedOnce(t *testing.T) {
+	t.Parallel()
+	w := newNotes(t)
+	wish := func(link string) Story {
+		return Story{Text: "A lamp\nplease", Source: "mail", Link: "https://mail.example/" + link}
+	}
+	keeps := func(link string) string {
+		t.Helper()
+		id, waits, err := w.KeepRequest(t.Context(), wish(link), ann)
+		if err != nil || !waits {
+			t.Fatalf("the request is not kept: %v", err)
+		}
+		return id
+	}
+	id := keeps("1")
+	if again := keeps("1"); again != id {
+		t.Errorf("the same link is kept as %s and as %s", id, again)
+	}
+	asked := cloud.Story(wish("1"))
+	order := cloud.Order{ID: "run_1", What: cloud.ActRequest, Story: &asked}
+	if got, waits, err := w.keepOrder(t.Context(), order); err != nil || !waits || got != id {
+		t.Errorf("a script that asks for the same is given %q %v, and not %s", got, err, id)
+	}
+	must(t, w.KeepWords(t.Context(), id, w.worded("Two lamps"), ann))
+	late := keeps("2")
+	first, err := w.Request(t.Context(), wish("2"), ann)
+	must(t, err)
+	must(t, w.carryOutKept())
+	it, err := w.item(id)
+	if err != nil || it.Title != "Two lamps" || it.Workflow != "note" || it.Origin != (engine.Origin{Source: "mail", Link: "https://mail.example/1"}) {
+		t.Errorf("after the outage the request is %+v %v", it, err)
+	}
+	if _, err := w.item(late); err == nil {
+		t.Error("what another machine raised meanwhile is raised again")
+	}
+	if list, err := w.missed(); err != nil || len(list) != 1 || !strings.Contains(list[0].Reason, first) {
+		t.Errorf("it is not said that it was raised as %s: %+v %v", first, list, err)
+	}
+	if got, _, err := w.do(t.Context(), order); err != nil || got != id {
+		t.Errorf("the script that asks again is given %q %v, and not %s", got, err, id)
+	}
+	if got, waits, err := w.KeepRequest(t.Context(), wish("1"), ann); err != nil || waits || got != id {
+		t.Errorf("in the next outage the same link is %q %v %v, and not %s", got, waits, err, id)
+	}
+}
+
 func TestAnOrderThatComesAgainAfterAnOutageFindsWhatWasKept(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)

@@ -605,7 +605,7 @@ func (f *Factory) MayChange(ctx context.Context, act string) error {
 	if j == nil || err != nil {
 		return err
 	}
-	keeps := (act == "story new" || act == "story revise") && !f.alone(j) && j.led()
+	keeps := (act == "story new" || act == "request" || act == "story revise") && !f.alone(j) && j.led()
 	if keeps && !j.Away.IsZero() && f.Serving() {
 		return Away{j.Away}
 	}

@@ -570,6 +570,7 @@ next is due. [RUN.md](RUN.md) says how one is started now or put on hold.
 | `workflows.rule.repository` | The repository. |
 | `workflows.rule.workflow` | The workflow of the stories it fits. |
 | `workflows.rule.urgent` | With `true`, a story that this rule fits, and that is on its workflow, is urgent. |
+| `requests.workflow` | The workflow of what `satelle request` and the tool `request` of an AI client raise. No rule is asked. It is not one that a queue or a schedule starts. Without it the factory takes no requests. |
 | `depends.tag` | With `after`, a story tagged `after:ID` waits for that story at the first step of its workflow, or at the one that `waits` names. |
 | `depends.met_by` | The ends that end the wait. |
 | `depends.passes` | How often other work may start before an item that waited longer, because it holds more back, at least 1. After that the item goes first. Without it the order does not look at what an item holds back. |
@@ -578,6 +579,12 @@ next is due. [RUN.md](RUN.md) says how one is started now or put on hold.
 | `groups.busy` | The number of items from which it is shown as busy. |
 | `groups.over` | The number of items from which it is shown as over. |
 | `groups.at_once` | How many items one machine works on at these steps at once. Without it there is no limit but the machine's. |
+
+A request is a story like any other, and the limit of [How many stories may wait](#how-many-stories-may-wait) holds for
+it too. With `waits` on a later step of its workflow, a request is never refused for that number. See
+[Ask for something in plain words](RUN.md#ask-for-something-in-plain-words).
+
+Set `requests` only when every machine and the server run a release that knows it: an older one cannot read it.
 
 ### Which item is next
 
@@ -1120,6 +1127,7 @@ has not begun, and goes on in the applied workflow.
 | `repository` | The NAME under `repositories` that the work is done in. Without it the item has a folder of files. |
 | `source` | Where the story came from, in free words, such as `slack`. No rule reads it. Without `source` and `source_name` the lists show the way in which it was raised, and by whom. A revision without the two keys keeps what was said. |
 | `source_name` | The name there, such as the channel, the ticket or the person. |
+| `link` | The address there. A revision without it keeps the one that was given. Two stories of a file can have the same one: only [a request](RUN.md#ask-for-something-in-plain-words) is compared by it. |
 
 ## What a script is given
 
@@ -1180,9 +1188,10 @@ The script of a secret runs in the root of the factory with `SATELLE_SECRET`, th
 value. The commands an agent runs also find `SATELLE_SESSION`, the session they are in.
 
 The script of a step may run `"$SATELLE" story new FILE`, which prints the ID, and `"$SATELLE" story revise ID FILE`.
-Both work in the same way on every machine: the prime makes the record, and the command waits for its answer. When no
-prime answers within two minutes, or the machine cannot fetch the applied commit, the command ends with 75, and the
-script passes that on, so that the step is tried again. With `set -e`, `id=$("$SATELLE" story new FILE)` does so.
+With `"$SATELLE" request` it [asks in plain words](RUN.md#ask-for-something-in-plain-words). All of them work in
+the same way on every machine: the prime makes the record, and the command waits for its answer. When no prime answers
+within two minutes, or the machine cannot fetch the applied commit, the command ends with 75, and the script passes
+that on, so that the step is tried again. With `set -e`, `id=$("$SATELLE" story new FILE)` does so.
 On the machine that was prime when the server went away the act is kept until it is prime again: the command prints
 the ID in the same way, says on standard error that it waits for the server, and ends with 0.
 

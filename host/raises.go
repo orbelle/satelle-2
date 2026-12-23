@@ -76,10 +76,10 @@ func (f *Factory) answeredStories(stories, joins json.RawMessage) (*engine.Given
 	return f.raising(all, open)
 }
 
-func OriginOf(it *engine.Item) engine.Origin {
+func OriginOf(it *engine.Item) engine.Origin { return raisedBy(it).With(it.Origin) }
+
+func raisedBy(it *engine.Item) engine.Origin {
 	switch {
-	case it.Origin != (engine.Origin{}):
-		return it.Origin
 	case it.Queue != "":
 		return engine.Origin{Source: "a queue", Name: it.Queue}
 	case it.Run != nil:

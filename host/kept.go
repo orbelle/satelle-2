@@ -48,8 +48,11 @@ func (k keptStory) holds(order string) bool {
 }
 
 func (k keptStory) what() string {
-	if k.Act == cloud.ActNew {
+	switch k.Act {
+	case cloud.ActNew:
 		return "the new story"
+	case cloud.ActRequest:
+		return "the new request"
 	}
 	return "the new words of the story"
 }
@@ -117,6 +120,39 @@ func (f *Factory) KeepStory(ctx context.Context, file string, by engine.Actor) (
 	return id, err
 }
 
+func (f *Factory) KeepRequest(ctx context.Context, s Story, by engine.Actor) (id string, waits bool, err error) {
+	if _, err := f.Config(ctx); err != nil {
+		return "", false, err
+	}
+	story, err := s.request()
+	if err != nil {
+		return "", false, err
+	}
+	err = f.keeping(func() error {
+		id, waits, err = f.keepRequest(story, by, "")
+		return err
+	})
+	return id, waits, err
+}
+
+func (f *Factory) keepRequest(story engine.Created, by engine.Actor, mark string) (id string, waits bool, err error) {
+	first, _, err := f.Book.Requested(story)
+	if first != "" || err != nil {
+		return first, false, err
+	}
+	list, err := f.keptStories()
+	if err != nil {
+		return "", false, err
+	}
+	if i := slices.IndexFunc(list, func(k keptStory) bool { return k.Act == cloud.ActRequest && k.Story.Origin.Same(story.Origin) }); i >= 0 {
+		return list[i].ID, true, nil
+	}
+	if id, err = f.NewID("sto"); err != nil {
+		return "", false, err
+	}
+	return id, true, f.keep(keptStory{Act: cloud.ActRequest, ID: id, Story: story, By: by, Mark: mark})
+}
+
 func (f *Factory) KeepWords(ctx context.Context, id, file string, by engine.Actor) error {
 	story, err := f.readStory(ctx, file)
 	if err != nil {
@@ -140,7 +176,8 @@ func (f *Factory) keepWords(id string, story engine.Created, by engine.Actor, ma
 	if i >= 0 {
 		before = list[i]
 	}
-	k := keptStory{Act: cloud.ActNew, ID: id, Story: story, By: by, Mark: before.Mark, Replaced: before.Replaced}
+	story.Origin = before.Story.Origin.With(story.Origin)
+	k := keptStory{Act: before.Act, ID: id, Story: story, By: by, Mark: before.Mark, Replaced: before.Replaced}
 	it, unknown := f.item(id)
 	also := mark
 	switch {
@@ -160,7 +197,12 @@ func (f *Factory) keepOrder(ctx context.Context, o cloud.Order) (id string, wait
 	if err != nil {
 		return "", false, err
 	}
-	story, err := Story(*o.Story).judged(c)
+	var story engine.Created
+	if o.What == cloud.ActRequest {
+		story, err = Story(*o.Story).request()
+	} else {
+		story, err = Story(*o.Story).judged(c)
+	}
 	if err != nil {
 		return "", false, err
 	}
@@ -182,6 +224,10 @@ func (f *Factory) keepOrder(ctx context.Context, o cloud.Order) (id string, wait
 		if o.What == cloud.ActChange {
 			id = o.About
 			return f.keepWords(id, story, satelle, o.ID)
+		}
+		if o.What == cloud.ActRequest {
+			id, waits, err = f.keepRequest(story, satelle, o.ID)
+			return err
 		}
 		if id, err = f.NewID("sto"); err != nil {
 			return err
@@ -206,19 +252,23 @@ func (f *Factory) carryKept() error {
 	for _, k := range list {
 		by := k.By
 		by.Act = k.Mark
-		if k.Act == cloud.ActNew {
+		made := k.ID
+		switch k.Act {
+		case cloud.ActNew:
 			err = f.Book.Create(k.ID, k.Story, by)
-		} else {
+		case cloud.ActRequest:
+			made, _, err = f.Book.Request(k.ID, k.Story, by)
+		default:
 			err = f.Book.RewordSince(k.ID, k.Worded, k.Story, by)
 		}
-		if errors.Is(err, engine.ErrDone) && k.Act == cloud.ActNew {
-			made, _, _, unread := f.Book.Made(k.Mark)
-			if unread != nil {
+		if errors.Is(err, engine.ErrDone) && k.Act != cloud.ActChange {
+			var unread error
+			if made, _, _, unread = f.Book.Made(k.Mark); unread != nil {
 				return unread
 			}
-			if made != k.ID {
-				err = engine.Refusal("it was raised as " + made + " before")
-			}
+		}
+		if (err == nil || errors.Is(err, engine.ErrDone)) && made != k.ID {
+			err = engine.Refusal("it was raised as " + made + " before")
 		}
 		var refused engine.Refusal
 		done, late := true, false

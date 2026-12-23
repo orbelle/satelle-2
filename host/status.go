@@ -483,7 +483,7 @@ func (f *Factory) ofOutage(s *Status, titles map[string]string) error {
 		return err
 	}
 	for _, k := range kept {
-		if k.Act == cloud.ActNew {
+		if k.Act != cloud.ActChange {
 			titles[k.ID] = k.Story.Title
 		}
 		s.Waits = append(s.Waits, Line{Item: k.ID, What: k.what() + " waits for the server, and is carried out when this machine is prime again", Since: &k.At})

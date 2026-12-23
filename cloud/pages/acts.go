@@ -57,6 +57,8 @@ func (s sent) Says() string {
 		return s.Reply
 	case cloud.ActNew:
 		return strings.TrimSpace("new story " + s.Name())
+	case cloud.ActRequest:
+		return strings.TrimSpace("new request " + s.Name())
 	case cloud.ActChange:
 		return "change of the story"
 	case cloud.ActRemote:
@@ -87,6 +89,9 @@ func capital(text string) string { return strings.ToUpper(text[:1]) + text[1:] }
 func (s sent) Name() string {
 	if s.Story == nil {
 		return ""
+	}
+	if s.What == cloud.ActRequest {
+		return s.Story.Named()
 	}
 	return s.Story.Title
 }

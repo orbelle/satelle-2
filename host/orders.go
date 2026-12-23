@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -30,22 +31,46 @@ func (f *Factory) FromScript(ctx context.Context, item, act, about, file string)
 }
 
 func (f *Factory) fromScript(ctx context.Context, item, act, about, file string, limit time.Duration) (id string, err error) {
-	_, s, err := f.wording(ctx, file)
-	if err != nil && f.lacks(ctx) != nil {
-		source, _ := f.source()
-		if err := f.hold(ctx, source); err != nil {
-			return "", NotNow{err}
-		}
-		_, s, err = f.wording(ctx, file)
-	}
-	if err != nil {
+	var s Story
+	if err := f.afterSupply(ctx, func() (err error) { _, s, err = f.wording(ctx, file); return err }); err != nil {
 		return "", err
 	}
-	story := cloud.Story(s.veiled())
-	o := cloud.Order{What: cloud.ActNew, About: about, Story: &story}
+	o := cloud.Order{What: cloud.ActNew, About: about}
 	if act == "story revise" {
 		o.What = cloud.ActChange
 	}
+	return f.passOn(ctx, item, act, o, s, limit)
+}
+
+func (f *Factory) afterSupply(ctx context.Context, read func() error) error {
+	err := read()
+	if err != nil && f.lacks(ctx) != nil {
+		source, _ := f.source()
+		if err := f.hold(ctx, source); err != nil {
+			return NotNow{err}
+		}
+		err = read()
+	}
+	return err
+}
+
+func (f *Factory) RequestFromScript(ctx context.Context, item string, s Story) (id string, err error) {
+	return f.requestFromScript(ctx, item, s, outlast)
+}
+
+func (f *Factory) requestFromScript(ctx context.Context, item string, s Story, limit time.Duration) (id string, err error) {
+	if err := f.afterSupply(ctx, func() error { _, err := f.Config(ctx); return err }); err != nil {
+		return "", err
+	}
+	if _, err := s.request(); err != nil {
+		return "", err
+	}
+	return f.passOn(ctx, item, "request", cloud.Order{What: cloud.ActRequest}, s, limit)
+}
+
+func (f *Factory) passOn(ctx context.Context, item, act string, o cloud.Order, s Story, limit time.Duration) (id string, err error) {
+	story := cloud.Story(s.veiled())
+	o.Story = &story
 	key, err := json.Marshal([]any{item, o})
 	if err != nil {
 		return "", err
@@ -99,7 +124,7 @@ func (j *joined) order(ctx context.Context, o cloud.Order) (cloud.Answer, error)
 }
 
 func (f *Factory) do(ctx context.Context, o cloud.Order) (id string, sequence uint64, err error) {
-	if o.What != cloud.ActNew && o.What != cloud.ActChange || o.Story == nil {
+	if !slices.Contains([]string{cloud.ActNew, cloud.ActRequest, cloud.ActChange}, o.What) || o.Story == nil {
 		return "", 0, engine.Refusal(fmt.Sprintf("a script may not order the act %q, or it holds no story", o.What))
 	}
 	err = f.keeping(func() error {
@@ -124,6 +149,16 @@ func (f *Factory) doOnce(ctx context.Context, o cloud.Order) (id string, sequenc
 	if done || err != nil {
 		return id, sequence, err
 	}
+	by := satelle
+	by.Act = o.ID
+	if o.What == cloud.ActRequest {
+		id, before, err := f.request(Story(*o.Story), by)
+		if err != nil && !errors.Is(err, engine.ErrDone) || before != 0 {
+			return id, before, err
+		}
+		id, sequence, _, err = f.Book.Made(o.ID)
+		return id, sequence, err
+	}
 	c, err := f.Config(ctx)
 	if err != nil {
 		return "", 0, err
@@ -132,8 +167,6 @@ func (f *Factory) doOnce(ctx context.Context, o cloud.Order) (id string, sequenc
 	if err != nil {
 		return "", 0, err
 	}
-	by := satelle
-	by.Act = o.ID
 	if o.What == cloud.ActChange {
 		err = f.Book.Reword(o.About, story, by)
 	} else if id, err = f.NewID("sto"); err == nil {

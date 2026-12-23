@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
@@ -249,6 +251,76 @@ func (c call) storyRevise(f *host.Factory) error {
 		return err
 	}
 	return f.UnknownKey(c.ctx, by, act, f.ReviseStory(c.ctx, c.args[0], c.args[1], by.Actor))
+}
+
+func (c call) request(f *host.Factory) error {
+	s, err := c.asked()
+	if err != nil {
+		return err
+	}
+	const act = "request"
+	by, err := c.who(f, act)
+	if err != nil {
+		return err
+	}
+	var id string
+	if item := scriptOf(by); item != "" {
+		id, err = f.RequestFromScript(c.ctx, item, s)
+	} else if err = c.here(f, act, by); err == nil {
+		id, err = f.Request(c.ctx, s, by.Actor)
+	}
+	var kept host.Kept
+	var away host.Away
+	switch {
+	case errors.As(err, &kept):
+		away, err = kept.Away, nil
+	case errors.As(err, &away):
+		var waits bool
+		if id, waits, err = f.KeepRequest(c.ctx, s, by.Actor); !waits {
+			away = host.Away{}
+		}
+	}
+	if err != nil {
+		return f.UnknownKey(c.ctx, by, act, err)
+	}
+	c.raised(f, id)
+	if !away.Since.IsZero() {
+		fmt.Fprintln(os.Stderr, untilPrime(id, away))
+	}
+	j, err := f.Joined()
+	switch {
+	case err != nil:
+		fmt.Fprintf(os.Stderr, "the address of its page is not known: %v\n", host.Veiled(err))
+	case j == nil:
+		fmt.Fprintln(os.Stderr, "it has no page: this factory has not joined a server")
+	default:
+		c.say("%s", j.Page+cloud.StoryAt(id))
+	}
+	return nil
+}
+
+func (c call) asked() (s host.Story, err error) {
+	args := c.args
+	for _, o := range []struct {
+		name string
+		into *string
+	}{{"--title", &s.Title}, {"--source", &s.Source}, {"--link", &s.Link}} {
+		if *o.into, args, err = option(args, o.name); err != nil {
+			return s, err
+		}
+	}
+	switch {
+	case len(args) > 1 || len(args) == 1 && strings.HasPrefix(args[0], "--") && len(strings.Fields(args[0])) == 1:
+		return s, errUsage
+	case len(args) == 1:
+		s.Text = args[0]
+		return s, nil
+	case isTerminal(os.Stdin):
+		return s, errUsage
+	}
+	text, err := io.ReadAll(os.Stdin)
+	s.Text = string(text)
+	return s, err
 }
 
 func (c call) keeps(id string, away host.Away, err error) error {

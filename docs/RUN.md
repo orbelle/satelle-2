@@ -393,7 +393,72 @@ out, is no issue.
 ### Raising a story
 
 A story is raised by an agent session, at the command line or by an AI client,
-and not on a page. It is changed on its own page.
+and not on a page. It is changed on its own page. Who does not know the form of a
+story [asks in plain words](#ask-for-something-in-plain-words) with
+`satelle request`.
+
+## Ask for something in plain words
+
+A request is a text and nothing more: no file, no repository, no category and no
+criteria. It becomes a story in the workflow that the factory names for requests,
+by `requests.workflow` in its [workflow files](SUBSTRATE.md#which-workflow-which-order-which-load).
+A factory that names none says so and raises nothing.
+
+```sh
+satelle request "The lamp in the hall flickers. Can somebody look at it?"
+satelle request < letter.txt
+satelle request --title "The lamp in the hall" --source mail --link "https://mail.example.com/42" < letter.txt
+```
+
+It prints two lines, the ID and the address of the page:
+
+```
+sto_1f0c2a9b
+https://v2.satelle.dev/f/house/stories/sto_1f0c2a9b
+```
+
+A factory that has joined no server has no pages, so there it prints only the ID.
+Anything else that it says is on standard error.
+
+- The text is kept as it was given. Only the values of secrets are taken out.
+- The title is the first line that is not blank, and the text keeps that line.
+- `--source` and `--link` go into the story as `source` and `link`. When a request
+  with the same source and the same link is there, also one that ended, its ID is
+  printed and nothing is raised. Without a link each call is a request of its own.
+- It works where `satelle story new` does: a person runs it on the prime.
+
+An AI client that may [change the factory](#connect-an-ai-client) does the same from
+anywhere, with the tool `request`. Say it to the client in these or other words:
+
+> Put this into the factory house: the lamp in the hall flickers. Can somebody look at it?
+
+The client passes your words on unchanged. The tool `act` then tells it the ID of the
+story and the address of its page.
+
+### Pass on what comes from another system
+
+A script gives each entry of the other system with its address there as the link. It
+can run as often as you like, because an entry that was passed on before is not raised
+again. This one takes the issues of a GitHub repository that carry the label `request`:
+
+```sh
+#!/bin/sh
+set -eu
+at=$(mktemp -d)
+trap 'rm -rf "$at"' EXIT
+gh issue list --repo team/shop --label request --state open --limit 100 --json title,body,url > "$at/all"
+jq -c '.[]' "$at/all" > "$at/each"
+while IFS= read -r entry; do
+	link=$(printf '%s\n' "$entry" | jq -r .url)
+	printf '%s\n' "$entry" | jq -j '.title, "\n\n", .body' | "${SATELLE:-satelle}" request --source github --link "$link"
+done < "$at/each"
+```
+
+- By hand or by cron it runs on the prime, in the folder of the factory.
+- As the command of a [schedule](SUBSTRATE.md#schedules) it runs on any machine: there
+  `SATELLE` is the program, and the prime makes the record.
+- Who can write in the other system can then ask something of the factory. Choose what
+  the script takes, as the label does here.
 
 ## Actions for the operator
 
@@ -700,7 +765,7 @@ is a worker in a container: it keeps to its lease as if there were others.
   until the server names a prime.
 - When the server answers again, the machine that was prime is waited for: one
   minute, or `machine.prime_grace` in `satelle.toml`.
-- `satelle story new` and `satelle story revise` on the machine that was prime
+- `satelle story new`, `satelle request` and `satelle story revise` on the machine that was prime
   are kept there, and carried out when it is prime again.
 - When another machine is prime all the same, it takes the results that the old
   one set aside. `satelle status` names each that it cannot take under "only
@@ -771,6 +836,7 @@ choose End. It ends at once. A client that has not asked for 30 days signs in ag
 | Tool | What it changes |
 |---|---|
 | `raise` | raises a story |
+| `request` | [puts in a request](#ask-for-something-in-plain-words) in the words of the person |
 | `change` | replaces what a story says |
 | `move` | moves a story by a route of its workflow, such as to stop or resume it |
 | `answer` | proposes the answer to what a person is asked, which you confirm |
