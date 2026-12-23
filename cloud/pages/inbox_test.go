@@ -11,10 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
+
+const asked = home + "inbox"
 
 func wishing(set *engine.Set) {
 	essay := set.Workflows["essay"]
@@ -71,7 +72,7 @@ func TestRequestsStandByStatusWithTheNewestFirst(t *testing.T) {
 	w := wished(t)
 	w.must(w.book.Move("sto_song", "printed", "", "sung", patron))
 	w.must(w.book.Move("sto_map", "binned", "", "lost", patron))
-	body := w.page(home)
+	body := w.page(asked)
 	w.equal("the statuses", headsOf(body), "unheard 2", "growing 1")
 	w.equal("the requests", entriesOf(body), "ask_4", "ask_3", "ask_1")
 	for id, want := range map[string]string{
@@ -91,13 +92,13 @@ func TestRequestsStandByStatusWithTheNewestFirst(t *testing.T) {
 		set.Workflows["plea"] = plea
 		set.Inbox.Status[0].Steps = []string{"sifted"}
 	})
-	w.equal("with a step that is no longer there", headsOf(w.page(home)), "growing 1", "heard 2")
+	w.equal("with a step that is no longer there", headsOf(w.page(asked)), "growing 1", "heard 2")
 	for i := range 101 {
 		w.pleads(fmt.Sprintf("ask_m%03d", i), "", "", engine.Origin{})
 	}
-	w.equal("the first page", headsOf(w.page(home)), "unheard 101")
-	w.equal("the second page", headsOf(w.page(home+"?page=2")), "unheard 101", "growing 1", "heard 2")
-	if body := w.page(opens(home, "ask_1")); !slices.Contains(entriesOf(body), "ask_1") || !strings.Contains(body, `class="detail"`) {
+	w.equal("the first page", headsOf(w.page(asked)), "unheard 101")
+	w.equal("the second page", headsOf(w.page(asked+"?page=2")), "unheard 101", "growing 1", "heard 2")
+	if body := w.page(opens(asked, "ask_1")); !slices.Contains(entriesOf(body), "ask_1") || !strings.Contains(body, `class="detail"`) {
 		t.Error("a request of the second page does not open by its address")
 	}
 }
@@ -114,7 +115,7 @@ func (w *world) unfoldedAt(path, id string) string {
 func TestAnOpenedRequestShowsItsWordsWhoAskedAndItsStories(t *testing.T) {
 	t.Parallel()
 	w := wished(t)
-	detail := w.unfoldedAt(home, "ask_1")
+	detail := w.unfoldedAt(asked, "ask_1")
 	if !strings.Contains(detail, "A song for the feast\nA &lt;b&gt;map&lt;/b&gt; of the mill") {
 		t.Errorf("the words are not as they were written: %s", detail)
 	}
@@ -129,13 +130,13 @@ func TestAnOpenedRequestShowsItsWordsWhoAskedAndItsStories(t *testing.T) {
 	if !strings.Contains(detail, `href="`+listed+`/ask_1">Open the request</a>`) {
 		t.Error("the request does not lead to its page")
 	}
-	w.showsField("a request with no text", w.unfoldedAt(home, "ask_3"), "Request", "One more verse")
+	w.showsField("a request with no text", w.unfoldedAt(asked, "ask_3"), "Request", "One more verse")
 }
 
 func TestClosedRequestsAreShownOnlyWithThoseThatEnded(t *testing.T) {
 	t.Parallel()
 	w := wished(t)
-	b, page := w.browse(home)
+	b, page := w.browse(asked)
 	if ids := entriesOf(page.Body); slices.Contains(ids, "ask_2") {
 		t.Errorf("a closed request is among %v", ids)
 	}
@@ -145,7 +146,7 @@ func TestClosedRequestsAreShownOnlyWithThoseThatEnded(t *testing.T) {
 		if i < 0 {
 			t.Fatalf("there is no switch %q:\n%s", says, words(page.Body))
 		}
-		page = b.Open(page.URL.Scheme + "://" + page.URL.Host + home + linksIn(page.Body)[i].href)
+		page = b.Open(page.URL.Scheme + "://" + page.URL.Host + asked + linksIn(page.Body)[i].href)
 	}
 	turn("not ended (1 ended) × remove")
 	w.equal("with those that ended", headsOf(page.Body), "unheard 2", "growing 1", "gone 1")
@@ -158,7 +159,7 @@ func TestClosedRequestsAreShownOnlyWithThoseThatEnded(t *testing.T) {
 	w.must(w.book.Move("ask_1", "spurned", "", "no", patron))
 	w.must(w.book.Move("ask_3", "spurned", "", "no", patron))
 	w.must(w.book.Move("ask_4", "spurned", "", "no", patron))
-	w.shows(home, "not ended (4 ended)", "No request is open.")
+	w.shows(asked, "not ended (4 ended)", "No request is open.")
 }
 
 func pressed(t *testing.T, b *browsertest.Browser, page *browsertest.Page, id string) *browsertest.Page {
@@ -211,7 +212,7 @@ func TestTheSearchFindsARequestByItsWordsAndItsSource(t *testing.T) {
 	}
 }
 
-func TestAFactoryWithAnInboxOpensWithIt(t *testing.T) {
+func TestTheMenuHasTheInboxRightAfterActionsWithTheNumberOfNewRequests(t *testing.T) {
 	t.Parallel()
 	w := wished(t)
 	at := func(path, title, active string) {
@@ -224,14 +225,23 @@ func TestAFactoryWithAnInboxOpensWithIt(t *testing.T) {
 			t.Errorf("%s has %q marked, and not %q", path, on, active)
 		}
 	}
-	at(home, "Inbox", "Inbox 2")
-	at(home+"now", "Now", "Now")
-	w.equal("the first entries", hrefs(viewsOf(w.page(home))[:2]), home, home+"now")
+	at(home, "Now", "Now")
+	at(asked, "Inbox", "Inbox 2")
+	w.equal("with no action", textsOf(viewsOf(w.page(home))[:2]), "Now", "Inbox 2")
 	w.sows("ask_3", nil, seed("sto_verse", "The verse", ""))
-	at(home, "Inbox", "Inbox 1")
-	_, page := told[pages.OverviewAnswer](w)(w.answers().Overview(t.Context(), "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
-	if page != home+"now" {
-		t.Errorf("the overview of an AI client leads to %s", page)
+	at(asked, "Inbox", "Inbox 1")
+	w.create("sto_judged", engine.Created{Title: "Judged"})
+	w.toPatron("sto_judged")
+	views := viewsOf(w.page(home))
+	w.equal("with an action", textsOf(views[:3]), "Now", "Actions 1", "Inbox 1")
+	w.equal("they lead to their pages", hrefs(views[:3]), home, home+"needs", asked)
+	w.apply(func(set *engine.Set) {
+		wishing(set)
+		set.Inbox = nil
+	})
+	w.equal("with no inbox named", textsOf(viewsOf(w.page(home))[:2]), "Now", "Actions 1")
+	if code := w.get(asked).Code; code != 404 {
+		t.Errorf("without an inbox its address answers %d", code)
 	}
 }
 
@@ -240,7 +250,7 @@ func TestTheInboxWorksWithoutScriptsOnANarrowScreenAndInBothThemes(t *testing.T)
 	long := strings.Repeat("a wish that goes on ", 20)
 	w.pleads("ask_long", long, long+"\n"+strings.Repeat("x", 300), engine.Origin{Source: "a source with a very long name of its own", Name: strings.Repeat("y", 200)})
 	w.sows("ask_long", nil, seed("sto_long", long, "abbey"))
-	b, page := w.browse(home)
+	b, page := w.browse(asked)
 	page = pressed(t, b, page, "ask_1")
 	if !strings.Contains(page.Body, `class="detail"`) {
 		t.Fatal("without scripts a request does not open")
@@ -253,14 +263,14 @@ func TestTheInboxWorksWithoutScriptsOnANarrowScreenAndInBothThemes(t *testing.T)
 		t.Errorf("the request of the story leads to %s", page.URL)
 	}
 
-	c, _ := w.chromium(home)
+	c, _ := w.chromium(asked)
 	base := originOf(c)
 	dir, err := filepath.Abs(cmp.Or(os.Getenv("SATELLE_TEST_SHOTS"), t.TempDir()))
 	w.must(err)
 	w.must(os.MkdirAll(dir, 0o755))
 	for _, width := range []int{390, 1440} {
 		for _, scheme := range []string{"light", "dark"} {
-			w.chosen(c, base, opens(home, "ask_long"), scheme, width)
+			w.chosen(c, base, opens(asked, "ask_long"), scheme, width)
 			at := fmt.Sprintf("at %d pixels, %s,", width, scheme)
 			var seen struct {
 				Sideways bool

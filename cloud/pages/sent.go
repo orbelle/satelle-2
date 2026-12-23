@@ -12,6 +12,7 @@ import (
 
 const (
 	atNow      = "now"
+	atInbox    = "inbox"
 	sentCookie = "satelle-sent"
 	sentMost   = 10
 	unseen     = "~"

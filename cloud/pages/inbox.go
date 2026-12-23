@@ -41,13 +41,6 @@ func (k *kept) request(it *engine.Item) bool {
 	return in != nil && it.Workflow == in.Workflow && !it.IsTask()
 }
 
-func (k *kept) nowAt() string {
-	if k.inbox() == nil {
-		return ""
-	}
-	return atNow
-}
-
 func (k *kept) standing(it *engine.Item) engine.InboxStatus {
 	for _, s := range k.inbox().Status {
 		if slices.Contains(s.Steps, it.Step) {
@@ -91,14 +84,18 @@ func from(it *engine.Item) string {
 }
 
 func inbox(k *kept, r *http.Request) (string, any, bool) {
+	in := k.inbox()
+	if in == nil {
+		return "", nil, false
+	}
 	q, at := r.URL.Query(), url.Values{}
-	w := wishes{at: k.to(""), Ended: q.Get("ended") != "", Turn: "?ended=1"}
+	w := wishes{at: k.to(atInbox), Ended: q.Get("ended") != "", Turn: "?ended=1"}
 	if w.Ended {
 		w.Turn = "?"
 		at.Set("ended", "1")
 	}
 	var groups []requests
-	for _, s := range k.inbox().Status {
+	for _, s := range in.Status {
 		groups = append(groups, requests{Label: s.Name})
 	}
 	for _, id := range slices.Backward(k.state.Order) {

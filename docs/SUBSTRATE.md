@@ -581,8 +581,8 @@ next is due. [RUN.md](RUN.md) says how one is started now or put on hold.
 
 ### The inbox of a factory
 
-The table `inbox` names the workflow that holds the requests of the factory. With it the page of the factory opens with
-Inbox, which shows every request by its status. Without it the page opens on Now.
+The table `inbox` names the workflow that holds the requests of the factory. With it the pages of the factory
+have the view Inbox, which shows every request by its status. Without it there is no such view.
 
 | Key | What it says |
 |---|---|
@@ -1063,8 +1063,8 @@ source_name = "#shop"
 ```
 
 `satelle story show ID` names for the request its source and its stories with their steps, and for each story the item
-that it came from. `satelle story ls --json` and `satelle status --json` give both. The table `inbox` puts such requests
-first on the pages of the factory: see "The inbox of a factory".
+that it came from. `satelle story ls --json` and `satelle status --json` give both. The table `inbox` gives such requests
+a view of their own on the pages of the factory: see "The inbox of a factory".
 
 ### Which version an item goes by
 

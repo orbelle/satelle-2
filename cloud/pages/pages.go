@@ -134,8 +134,9 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc(Root, func(w http.ResponseWriter, r *http.Request) { site.Fault(w, r, ErrNotFound) })
 	mux.HandleFunc("GET "+Root+"{$}", h.factories)
 	mux.HandleFunc("GET "+Root+"changes", h.changesOfList)
-	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.page("inbox", inbox))
+	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.page("now", now))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atNow, h.page("now", now))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atInbox, h.page("inbox", inbox))
 	mux.HandleFunc("GET "+Root+"{factory}/changes", h.changes)
 	for _, kind := range []string{engine.InActions, engine.InRunning, engine.InStopped, engine.InHold, engine.InWaiting} {
 		mux.HandleFunc("GET "+Root+"{factory}/"+kind, h.page("view", view(kind)))
@@ -278,9 +279,6 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 	defer k.mu.Unlock()
 	if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
 		return nil, "", err
-	}
-	if template == "inbox" && k.inbox() == nil {
-		template, build = "now", now
 	}
 	l := h.layout(r, "")
 	l.Factory = assets.Link{Href: Address(f.ID), Label: f.Name}
