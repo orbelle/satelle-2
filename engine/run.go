@@ -30,6 +30,7 @@ const (
 	moveEnv     = "SATELLE_MOVE_"
 	outFile     = "out"
 	backFile    = "back"
+	alongFile   = "along"
 	answerFile  = "answer"
 	actionFile  = "action"
 	wordingFile = "wording"
@@ -98,7 +99,8 @@ func (c Commands) Command(ctx context.Context, a Action, scratch string) (*exec.
 		"SATELLE_STEP="+a.Step, "SATELLE_GATE="+a.Gate, fmt.Sprintf("SATELLE_ATTEMPT=%d", a.Attempt), "SATELLE_REVISION="+a.Revision.ID,
 		"SATELLE_CARRIES="+strings.Join(carries, " "), "SATELLE_SEND_BACK="+filepath.Join(scratch, backFile))
 	if a.Gate == "" {
-		cmd.Env = append(cmd.Env, "SATELLE_ACTION="+filepath.Join(scratch, actionFile), "SATELLE_WORDING="+filepath.Join(scratch, wordingFile))
+		cmd.Env = append(cmd.Env, "SATELLE_ACTION="+filepath.Join(scratch, actionFile), "SATELLE_WORDING="+filepath.Join(scratch, wordingFile),
+			"SATELLE_TAKE_ALONG="+filepath.Join(scratch, alongFile))
 	}
 	if l := a.Look; l != nil {
 		cmd.Env = append(cmd.Env, "SATELLE_ANSWER="+filepath.Join(scratch, answerFile), "SATELLE_CODE="+a.Code,
@@ -169,17 +171,28 @@ func (c Commands) Read(a Action, scratch string, code int, err error) Report {
 			return Report{Call: call, Reason: last, Wording: r.Wording}
 		}
 	}
-	data, err := os.ReadFile(filepath.Join(scratch, backFile))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := c.names(filepath.Join(scratch, backFile), last, func(item, reason string) { r.Back = append(r.Back, Back{item, reason}) }); err != nil {
 		return Report{Verdict: Cannot, Reason: err.Error()}
 	}
-	for text := range strings.Lines(c.hide(string(data))) {
-		item, reason, _ := strings.Cut(strings.TrimSpace(text), " ")
-		if item != "" {
-			r.Back = append(r.Back, Back{item, cmp.Or(reason, last)})
+	if a.Gate == "" {
+		if err := c.names(filepath.Join(scratch, alongFile), last, func(item, reason string) { r.Along = append(r.Along, Along{Item: item, Reason: reason}) }); err != nil {
+			return Report{Verdict: Cannot, Reason: err.Error()}
 		}
 	}
 	return r
+}
+
+func (c Commands) names(file, last string, each func(item, reason string)) error {
+	data, err := os.ReadFile(file)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for text := range strings.Lines(c.hide(string(data))) {
+		if item, reason, _ := strings.Cut(strings.TrimSpace(text), " "); item != "" {
+			each(item, cmp.Or(reason, last))
+		}
+	}
+	return nil
 }
 
 func (l *Loop) now(ctx context.Context, item string, r Report) (Revision, error) {

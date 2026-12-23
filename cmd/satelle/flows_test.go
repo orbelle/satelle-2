@@ -147,6 +147,41 @@ func TestAReleaseNamedByItsScriptIsShownByNameAndToldToItsReviewer(t *testing.T)
 	w.stop()
 }
 
+func TestAReleaseTakesAlongAStoryThatWaitsAndLandsBoth(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "workflows/factory.toml", `start = "auto"`, `start = "person"`, "workflows/factory.toml", "max = 5", "max = 1")
+	w.edit("workflows/release.toml", `start = "merge"`, `start = "gather"`)
+	w.edit("workflows/release.toml", "[steps.merge]", "[steps.gather]\ncommand = \"gather\"\npass = \"merge\"\nfail = \"blocked\"\n\n[steps.merge]")
+	w.script(w.path("scripts/gather"), `cat "$STAGE/along" > "$SATELLE_TAKE_ALONG"`)
+	w.commit(w.factory, "A release gathers what belongs to it")
+	w.ok("apply")
+	w.serve()
+	one := w.story("Part one", part("one", "2", "2"))
+	w.at("approved", one)
+	two := w.story("Part two", part("two", "3", "3"))
+	w.at("approved", two)
+	w.write(filepath.Join(w.stage, "along"), two+" it belongs to the same work\n")
+	w.until("the queue is offered", func() bool {
+		return slices.ContainsFunc(w.status().Person, func(l host.Line) bool { return l.Do == "start release" })
+	})
+	task := w.ok("start", "release")
+	w.at("done", one, two, task)
+	if one, two := w.onMain("parts/one"), w.onMain("parts/two"); one != "2" || two != "3" {
+		t.Fatalf("main holds %s and %s", one, two)
+	}
+	for id := range w.items() {
+		if id != one && id != two && id != task {
+			t.Errorf("%s was made too", id)
+		}
+	}
+	if !slices.ContainsFunc(w.entries(task, "finished"), func(e entry) bool {
+		return strings.Contains(string(e.Evidence), two) && strings.Contains(string(e.Evidence), "it belongs to the same work")
+	}) {
+		t.Errorf("the log of %s does not say why it took %s along", task, two)
+	}
+	w.stop()
+}
+
 func TestAnArticleHasNoRepositoryAndIsSignedOffByAPersonAndFromOutside(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

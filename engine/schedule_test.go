@@ -24,9 +24,9 @@ const (
 
 var eachMachine = strings.Replace(hourly, OnFactory, OnMachine, 1)
 
-func scheduling(t *testing.T, text string) *Set {
+func scheduling(t *testing.T, text string, changes ...string) *Set {
 	t.Helper()
-	dir := edited(t)
+	dir := edited(t, changes...)
 	if err := os.WriteFile(filepath.Join(dir, "upkeep.toml"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -298,6 +298,60 @@ func TestARunTakesItsTitleAndTextFromItsScript(t *testing.T) {
 	w.went(it.ID, "clean pass report pass over")
 	if it.Title != "Two folders removed" || it.Text != "They were left by a test." || it.Run.Schedule != "tidy" {
 		t.Errorf("it is named %q with the text %q, of the schedule %q", it.Title, it.Text, it.Run.Schedule)
+	}
+}
+
+func TestARunTakesAlongAStoryThatWaitsAndLetsItGoAtItsEnd(t *testing.T) {
+	t.Parallel()
+	approved := strings.TrimSuffix(straight, " pass done")
+	broken := strings.Replace(upkeep, "command = \"report\"", "command = \"report\"\nfail = \"broken\"", 1)
+	for name, c := range map[string]struct{ flow, clean, report, want string }{
+		"an end that passes":     {strings.Replace(upkeep, "[steps.over]\nend = true", "[steps.over]\nend = true\ncarried = \"pass\"", 1), "", "", straight},
+		"an end that fails":      {broken, "", "exit 1", approved + " fail code pass unit-tests pass pr pass approval pass approved"},
+		"an end without carried": {upkeep, "", "", approved},
+		"a step that fails":      {upkeep, "", "exit 1", approved},
+		"nothing to do":          {upkeep, "echo nothing > \"$SATELLE_ANSWER\"", "", approved},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := keptUp(t, scheduling(t, c.flow+hourly, "factory.toml", `start = "auto"`, `start = "person"`))
+			own, stories := w.loop.Runners[KindCommand], w.another("host-1").Runners[KindCommand]
+			w.loop.Runners[KindCommand] = fake(func(ctx context.Context, a Action) Report {
+				if a.Workflow == "upkeep" {
+					return own.Run(ctx, a)
+				}
+				return stories.Run(ctx, a)
+			})
+			w.inQueue("sto_1")
+			w.script("clean", "echo 'sto_1 it is swept too' > \"$SATELLE_TAKE_ALONG\"\necho 'One story swept' > \"$SATELLE_WORDING\"\n"+c.clean)
+			w.script("report", "echo \"$SATELLE_CARRIES\" > \"$WORLD/state/carries\"\n"+c.report)
+			w.later(time.Hour)
+			w.count(1, "after an hour")
+			run := w.made()[0]
+			var took []Along
+			events, _ := w.store.Read(0)
+			for _, e := range events {
+				if e.Subject == run.ID && e.Operation == OpFinished {
+					w.must(with(e, func(r Result) { took = append(took, r.Along...) }))
+				}
+			}
+			if !slices.Equal(took, []Along{{Item: "sto_1", Reason: "it is swept too"}}) || run.Title != "One story swept" {
+				t.Errorf("the run %q took along %+v", run.Title, took)
+			}
+			if got := w.state("carries"); c.clean == "" && got != "sto_1\n" {
+				t.Errorf("the next step carries %q", got)
+			}
+			if !run.Ended || len(run.Carries) != 0 {
+				t.Errorf("the run ended: %t, and carries %+v", run.Ended, run.Carries)
+			}
+			w.went("sto_1", c.want)
+			if it := w.item("sto_1"); it.Task != "" {
+				t.Errorf("it is still carried by %s", it.Task)
+			}
+			if c.want != straight {
+				w.queued(KindOffer)
+			}
+		})
 	}
 }
 

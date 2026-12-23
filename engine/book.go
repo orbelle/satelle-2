@@ -587,7 +587,7 @@ func (b *Book) Finish(r Result, by Actor) error {
 			if err != nil {
 				return entry{}, err
 			}
-			r.Call, r.Back, r.Branch, r.Verdict = call, nil, nil, ""
+			r.Call, r.Back, r.Along, r.Branch, r.Verdict = call, nil, nil, nil, ""
 			if err := call.fault(); err == nil {
 				return entry{OpAsked, it.ID, it.Step, r}, nil
 			} else {
@@ -612,13 +612,49 @@ func (b *Book) Finish(r Result, by Actor) error {
 			r.Back = nil
 			r.Reason = strings.TrimPrefix(r.Reason+"; what it sent back is ignored, because it did not pass", "; ")
 		}
+		if r.Verdict != Passed && len(r.Along) != 0 {
+			r.Along = nil
+			r.Reason = strings.TrimPrefix(r.Reason+"; what it named to take along is ignored, because it did not pass", "; ")
+		}
 		for _, back := range r.Back {
 			if r.Gate != "" || !slices.ContainsFunc(it.Carries, func(c Carried) bool { return c.Item == back.Item }) {
 				return entry{}, refuse("%s cannot send back %s, which it does not carry", it.ID, back.Item)
 			}
 		}
+		r.Along = slices.Clone(r.Along)
+		for i, a := range r.Along {
+			r.Along[i].Refused = v.staysBehind(r, i, a.Item)
+		}
 		return entry{OpFinished, it.ID, it.Step, r}, nil
 	})
+}
+
+func (v view) staysBehind(r Result, line int, id string) string {
+	task, it := v.it, v.state.Items[id]
+	switch {
+	case r.Gate != "" || !task.IsTask():
+		return "only a step of a task takes items along"
+	case slices.ContainsFunc(r.Along[:line], func(a Along) bool { return a.Item == id }):
+		return "it is named earlier in the file"
+	case it == nil:
+		return "there is no such item"
+	case it.Task != "":
+		return "it is carried by " + it.Task
+	case waitsIn(v.item(it)) == "":
+		return "it waits in no queue, and is at " + it.Step
+	case it.Repository != task.Repository:
+		return fmt.Sprintf("it is of repository %q, and %s is of %q", it.Repository, task.ID, task.Repository)
+	case it.branch() != task.branch():
+		return fmt.Sprintf("it is of %s, and %s is of %s", it.branch(), task.ID, task.branch())
+	}
+	return ""
+}
+
+func (it *Item) branch() string {
+	if it.Branch == nil {
+		return "the default branch"
+	}
+	return "branch " + it.Branch.Name
 }
 
 func (b *Book) limited(r Result, by Actor) error {

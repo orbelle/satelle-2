@@ -409,7 +409,7 @@ gate lists, and do not refuse it.
 | `queues.NAME.start` | Who starts it: `auto`, `orchestrator` or `person`. |
 | `queues.NAME.by` | With `start = "auto"`, the people and roles that may start it with `satelle start` before `min` or `wait` is reached. Without it anybody may. |
 | `queues.NAME.min` | How many items must wait. |
-| `queues.NAME.max` | The most that one task carries. |
+| `queues.NAME.max` | The most that one task starts with. |
 | `queues.NAME.at_once` | How many of its tasks may be open. |
 | `queues.NAME.wait` | How long to wait for more items. |
 
@@ -968,6 +968,7 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_CARRIES` | The items that a task carries, with a space between them. |
 | `SATELLE_CARRIED_REVISIONS` | Their revisions, in the same order. |
 | `SATELLE_SEND_BACK` | A file for a task's step: each line, `ID REASON`, sends that item back as failed. It counts only when the script passes. |
+| `SATELLE_TAKE_ALONG` | A file for a task's step: each line, `ID REASON`, names an item to take along. It counts only when the script ends with 0. An item that waits in a queue, and that no task carries, then leaves its queue and is carried by this task. An item that a task carries, that waits in no queue, or that is of another repository or branch than the task is not taken along. The step passes all the same, and its result in the ledger holds each item with its reason, and why one was not taken along. An item that was taken along is in `SATELLE_CARRIES` from the next script on, and at the end of the task `steps.NAME.carried` holds for it as for the others. When the task of a schedule ends at a step that is no end, or at an end without `carried`, what it took along goes back to its queue. Use it only when every machine and the server run a release that knows it: an older one does not see that the item was taken. |
 | `SATELLE_ANSWER` | For the gate of `look`: a file for the answer on its first line, and after it the IDs of the stories that made it so. For a gate with `room`: a file for `room` or `above`, which can be left empty. For the command of the first step of a task that a schedule started: a file for `nothing` or `done`, which can be left empty. See "Schedules". It counts only when the script passes. |
 | `SATELLE_ACTION` | For the command of a step: a file for an action, which takes the place of the result. It counts only when the script ends with 0. See "An action for the operator". |
 | `SATELLE_WORDING` | For the command of a task's step: a file for the title and the text of the task. It counts only when the script ends with 0. See "A title for a task". |
@@ -1072,7 +1073,7 @@ follows = "Cheaper, and one more account to look after."
 - The reason that an agent gives beside its action, or the last line that a command printed, is kept with it, and is
   what a reviewer of the action is given as the result of the step.
 - What the agent committed or wrote is kept, as after any work. The title and text that a script gives its task count.
-  What a task sends back is ignored.
+  What a task sends back or names to take along is ignored.
 - An action that does not fit, or has a key that is not in this table, makes the step fail, and the reason says what is
   wrong. With one option it is no decision, and the work goes on with that option.
 - The answer reaches the script in `SATELLE_ASKED`, `SATELLE_REPLY` and `SATELLE_REPLY_NOTE`, and an agent among its

@@ -199,7 +199,7 @@ func TestCheckRefusesASecretThatIsNotNamedOrCannotBeUsed(t *testing.T) {
 func TestASecretIsReadWhenTheCommandRunsAndHiddenFromThenOn(t *testing.T) {
 	w := newTrial(t)
 	at := t.TempDir()
-	w.edit("scripts/vet", "set -eu", "set -eu\nprintf %s \"$BUILDER\" > '"+at+"/given'\nprintf 'sto_2 %s\\n' \"$BUILDER\" > \"$SATELLE_SEND_BACK\"\necho \"it is $BUILDER\"\nexit 1")
+	w.edit("scripts/vet", "set -eu", "set -eu\nprintf %s \"$BUILDER\" > '"+at+"/given'\nprintf 'sto_2 %s\\n' \"$BUILDER\" | tee \"$SATELLE_TAKE_ALONG\" > \"$SATELLE_SEND_BACK\"\necho \"it is $BUILDER\"\nexit 1")
 	w.vault("echo \"$SATELLE_SECRET\" >> '" + at + "/names'\ncat '" + at + "/value' | tee /dev/stderr")
 	w.apply()
 	w.story("sto_1", "child")
@@ -212,7 +212,8 @@ func TestASecretIsReadWhenTheCommandRunsAndHiddenFromThenOn(t *testing.T) {
 		if got := read(t, at, "given"); got != value {
 			t.Errorf("the command was given %q and not %q", got, value)
 		}
-		if r.Verdict != engine.Failed || r.Reason != "it is [hidden]" || len(r.Back) != 1 || r.Back[0].Reason != "[hidden]" {
+		if r.Verdict != engine.Failed || r.Reason != "it is [hidden]" || len(r.Back) != 1 || r.Back[0].Reason != "[hidden]" ||
+			len(r.Along) != 1 || r.Along[0].Reason != "[hidden]" {
 			t.Errorf("%+v", r)
 		}
 		if got := Veiled(errors.New("x " + value)).Error(); got != "x [hidden]" {

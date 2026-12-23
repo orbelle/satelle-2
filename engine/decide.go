@@ -760,12 +760,19 @@ func (a row) before(b row) int {
 	return cmp.Or(order, a.it.waited().Compare(b.it.waited()))
 }
 
+func waitsIn(next []Action) (queue string) {
+	if len(next) == 1 {
+		queue = next[0].Queue
+	}
+	return queue
+}
+
 func (d decider) due() (items, queues []Action) {
 	rows := d.rows()
 	waiting := map[string][]*Item{}
 	for _, r := range rows {
-		if len(r.next) == 1 && r.next[0].Queue != "" {
-			waiting[r.next[0].Queue] = append(waiting[r.next[0].Queue], r.it)
+		if queue := waitsIn(r.next); queue != "" {
+			waiting[queue] = append(waiting[queue], r.it)
 		}
 	}
 	slices.SortStableFunc(rows, row.before)
@@ -854,7 +861,7 @@ func (d decider) group(name string, waiting []*Item) Action {
 		waiting = waiting[:q.Max]
 	}
 	for _, it := range waiting {
-		a.Carries = append(a.Carries, Carried{it.ID, Revision{ID: it.Revision.ID, Change: it.Revision.Change}})
+		a.Carries = append(a.Carries, it.carried())
 	}
 	return a
 }

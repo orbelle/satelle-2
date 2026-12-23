@@ -140,16 +140,21 @@ func TestTheTaskThatCarriedAnItemIsNamedAfterItLetTheItemGo(t *testing.T) {
 		must(t, err)
 		return ledger.Event{Subject: task, Operation: engine.OpCreated, Evidence: string(text)}
 	}
+	along, err := json.Marshal(engine.Report{Verdict: engine.Passed, Along: []engine.Along{{Item: "sto_4", Reason: "it conflicts"}, {Item: "sto_3", Refused: "it waits in no queue"}}})
+	must(t, err)
+	took := ledger.Event{Subject: "tsk_2", Operation: engine.OpFinished, Evidence: string(along)}
 	state := engine.State{Items: map[string]*engine.Item{
 		"sto_1":  {Title: "one", Step: "a"},
 		"sto_10": {Title: "ten", Step: "b", Last: engine.Action{Step: "a", To: "b", Reason: "with s3cret-value-1234"}},
 		"sto_3":  {Title: "three", Step: "a"},
+		"sto_4":  {Title: "four", Step: "a"},
 	}}
-	got, err := named("see sto_10, sto_3.", "", state, []ledger.Event{carries("tsk_1", "sto_10", "sto_1"), carries("tsk_2", "sto_10")})
+	got, err := named("see sto_10, sto_3, sto_4.", "", state, []ledger.Event{carries("tsk_1", "sto_10", "sto_1"), carries("tsk_2", "sto_10"), took})
 	must(t, err)
 	want := []fact{
 		{"named in the reason", "sto_10, ten; at step b; carried by tsk_2; last moved from a to b: with [hidden]"},
 		{"named in the reason", "sto_3, three; at step a; carried by no task; not moved yet"},
+		{"named in the reason", "sto_4, four; at step a; carried by tsk_2; not moved yet"},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("%q and not %q", got, want)
