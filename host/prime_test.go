@@ -49,6 +49,7 @@ type site struct {
 	hub   string
 	line  string
 	hands bool
+	items int
 }
 
 func newSite(t *testing.T, d cloudtest.Database) *site {

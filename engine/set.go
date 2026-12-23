@@ -50,6 +50,7 @@ type Step struct {
 	Agent     string
 	Skill     string
 	Command   string
+	Prime     bool `json:",omitempty"`
 	Person    string
 	Writes    []string
 	Commands  []string
