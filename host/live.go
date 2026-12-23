@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,11 +18,13 @@ const unsentLong = time.Minute
 type Live struct {
 	Name     string
 	Page     string
+	Server   string
 	Serving  bool
 	Serves   string
 	Machines []Taken
 	Views    []engine.View
 	Latest   []Event
+	Process  Process
 	Hosts    []cloud.Host
 
 	Away    time.Time
@@ -46,6 +49,15 @@ type Taken struct {
 type Event struct {
 	ledger.Event
 	Item bool
+	Who  string
+}
+
+type Process struct {
+	Commit  string
+	Date    time.Time
+	Link    string
+	Newer   string
+	Applies string
 }
 
 type AgentAt struct{ Agent, Machine, State string }
@@ -59,8 +71,16 @@ type LiveView struct {
 	exports string
 	f       *Factory
 
+	git byGit
+
 	mu    sync.Mutex
 	heard *heard
+}
+
+type byGit struct {
+	applied, head string
+	newer, link   string
+	date          time.Time
 }
 
 type heard struct {
@@ -83,7 +103,7 @@ func (v *LiveView) Close() error {
 func (v *LiveView) Read(ctx context.Context, latest int) (Live, error) {
 	if v.f != nil && v.follows() {
 		if l, err := v.f.liveNow(ctx, v.last(), latest); err == nil {
-			return l, nil
+			return v.placed(ctx, l), nil
 		}
 	}
 	if err := v.Close(); err != nil {
@@ -99,7 +119,22 @@ func (v *LiveView) Read(ctx context.Context, latest int) (Live, error) {
 		return Live{}, err
 	}
 	v.f = f
-	return l, nil
+	return v.placed(ctx, l), nil
+}
+
+func (v *LiveView) placed(ctx context.Context, l Live) Live {
+	p := &l.Process
+	if head := v.f.tree().commit(ctx, "HEAD"); v.git.applied != p.Commit || v.git.head != head {
+		v.git = byGit{applied: p.Commit, head: head, newer: v.f.newer(ctx, p.Commit), link: webOf(v.f.address(ctx), p.Commit)}
+		if p.Date.IsZero() {
+			v.git.date = v.f.about(ctx, p.Commit).Date
+		}
+	}
+	p.Newer, p.Link = v.git.newer, v.git.link
+	if p.Date.IsZero() {
+		p.Date = v.git.date
+	}
+	return l
 }
 
 func (v *LiveView) follows() bool {
@@ -177,17 +212,27 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 	hosts, here := f.machines(c, joined)
 	shorts, ended := cloud.Shorts(hosts), map[string]bool{}
 	there, gone := f.fleet(joined)
+	ran := make([][]engine.Working, len(events))
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		l.Views = engine.Views(applied, state, due, time.Now(), gone)
 		l.Schedules = ofThis(engine.Schedules(applied, state, time.Now(), there, nil), f.me())
-		for _, e := range events {
-			l.Latest = append(l.Latest, Event{e, state.Items[e.Subject] != nil})
+		set := applied.Sets[applied.Current]
+		l.Process.Commit, l.Process.Date = set.Source, set.Commit.Date
+		if set.Applies != nil {
+			l.Process.Applies = set.Applies.Workflow
+		}
+		for i, e := range events {
+			l.Latest = append(l.Latest, Event{Event: e, Item: state.Items[e.Subject] != nil})
+			ran[i] = slices.Clone(state.Ran[e.Sequence])
 		}
 		for id, r := range state.Remotes {
 			ended[id] = !r.Ended.IsZero()
 		}
 	})
 	f.nameWho(l.Views, hosts, here)
+	for i := range l.Latest {
+		l.Latest[i].Who = f.whoDid(l.Latest[i].Event, ran[i], hosts, here)
+	}
 	this := f.role.this()
 	if !slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.ID == this }) {
 		hosts, shorts[this] = append(slices.Clip(hosts), cloud.Host{ID: this}), here
@@ -215,8 +260,21 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 	return l, nil
 }
 
+func (f *Factory) whoDid(e ledger.Event, ran []engine.Working, hosts []cloud.Host, here string) string {
+	if len(ran) == 0 && e.ActorKind != ledger.KindSatelle {
+		return e.Actor
+	}
+	var who []string
+	for _, w := range ran {
+		if name := f.whoAt(w.Who, w.Worker, hosts, here); !slices.Contains(who, name) {
+			who = append(who, name)
+		}
+	}
+	return strings.Join(who, ", ")
+}
+
 func (f *Factory) server(l *Live, joined *Joined, h *heard) error {
-	l.Page = joined.Page
+	l.Page, l.Server = joined.Page, joined.Server
 	if joined.Away != nil {
 		l.Away = *joined.Away
 	}

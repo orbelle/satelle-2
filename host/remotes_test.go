@@ -961,3 +961,32 @@ func TestWithoutAServerNoRemoteIsStartedAndStatusSaysWhy(t *testing.T) {
 		t.Errorf("AC6: %+v %v", now.Remotes, err)
 	}
 }
+
+func TestACommitLinksOnlyWhereTheRepositoryHasAWebAddress(t *testing.T) {
+	t.Parallel()
+	const page = "https://git.example.com/team/trial/commit/0123abcd"
+	for address, want := range map[string]string{
+		"https://git.example.com/team/trial.git":        page,
+		"https://git.example.com/team/trial":            page,
+		"https://git.example.com/team/trial/":           page,
+		"http://git.example.com:8080/trial.git":         "http://git.example.com:8080/trial/commit/0123abcd",
+		"git@git.example.com:team/trial.git":            page,
+		"ssh://git@git.example.com/team/trial.git":      page,
+		"ssh://git@git.example.com:2222/team/trial.git": page,
+		"":                                "",
+		"/srv/git/trial.git":              "",
+		"../trial":                        "",
+		"file:///srv/git/trial.git":       "",
+		"ann@git.example.com:trial.git":   "",
+		"ssh://ann@git.example.com/trial": "",
+		"ssh://git.example.com/trial":     "",
+		"git@git.example.com:/srv/trial":  "",
+		"git@work:team/trial.git":         "",
+		"ssh://git@work/team/trial.git":   "",
+		"git.example.com:team/trial.git":  "",
+	} {
+		if got := webOf(address, "0123abcd"); got != want {
+			t.Errorf("%q leads to %q, and not to %q", address, got, want)
+		}
+	}
+}

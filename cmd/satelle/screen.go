@@ -251,6 +251,10 @@ func frame(s seen, now time.Time, width, height int) []string {
 	planned := schedulesOf(s.live.Schedules, now, width)
 	planned = planned[:min(len(planned), max(0, height-1-len(rows)))]
 	left := fit(lists, height-1-len(rows)-len(planned))
+	if left > 0 && !hides(lists) {
+		rows = slices.Insert(rows, 1, technical(s, width))
+		left--
+	}
 	left = tell(lists, s.live, now, left)
 	events, blanks := 0, 0
 	if len(s.live.Latest) != 0 && left >= 2 {
@@ -288,6 +292,26 @@ func headOf(s seen, width int) string {
 	for _, m := range s.live.Machines {
 		parts = append(parts, cell{fmt.Sprintf("%s%s %d/%d", gap, m.Machine, m.Items, m.Places), ""})
 		gap = "  "
+	}
+	return drawn(width, parts...)
+}
+
+func technical(s seen, width int) string {
+	const gap = "    "
+	program, process := "installed ", s.live.Process
+	if s.installed != nil {
+		program = "this program "
+	}
+	parts := []cell{{text: program + number(s.program) + gap + "process "}, {fmt.Sprintf("%.8s", process.Commit), process.Link}}
+	if !process.Date.IsZero() {
+		parts = append(parts, cell{text: " of " + process.Date.Local().Format("2006-01-02 15:04")})
+	}
+	if waits := newerCommit(process.Newer, process.Applies); waits != "" {
+		parts = append(parts, cell{text: gap + waits})
+	}
+	if s.live.Server != "" {
+		_, server, _ := strings.Cut(s.live.Server, "://")
+		parts = append(parts, cell{text: gap + "server " + cmp.Or(server, s.live.Server)})
 	}
 	return drawn(width, parts...)
 }
@@ -403,8 +427,12 @@ func fit(lists []list, height int) (left int) {
 	}
 }
 
+func hides(lists []list) bool {
+	return slices.ContainsFunc(lists, func(l list) bool { return l.hidden() != 0 })
+}
+
 func tell(lists []list, l host.Live, now time.Time, left int) int {
-	if slices.ContainsFunc(lists, func(l list) bool { return l.hidden() != 0 }) {
+	if hides(lists) {
 		return left
 	}
 	for i := range lists {
@@ -556,9 +584,10 @@ func latest(l host.Live, n int, to func(string) string, width int) (rows []strin
 		events = append(events, e.Event)
 	}
 	list := entries(events)
-	known, wide := named(list, l.Hosts), 0
-	for _, e := range list {
+	known, wide, who := named(list, l.Hosts), 0, 0
+	for i, e := range list {
 		wide = max(wide, cells(plain(wordsOf(e, known).item)))
+		who = max(who, cells(plain(l.Latest[i].Who)))
 	}
 	for i, e := range list {
 		said := wordsOf(e, known)
@@ -569,6 +598,9 @@ func latest(l host.Live, n int, to func(string) string, width int) (rows []strin
 		gap := ""
 		if wide != 0 {
 			gap = pad(said.item, wide) + "  "
+		}
+		if who != 0 {
+			gap += l.Latest[i].Who + pad(l.Latest[i].Who, who) + "  "
 		}
 		rows = append(rows, drawn(width, cell{text: "  " + said.at.Local().Format("15:04") + "  "}, subject, cell{text: gap + said.happened(e)}))
 	}

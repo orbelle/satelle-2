@@ -123,6 +123,7 @@ type State struct {
 	Failures map[string]RemoteFailures
 	Off      bool
 	Line     []string
+	Ran      map[uint64][]Working
 
 	Schedules map[string]*Timetable
 }
@@ -430,7 +431,13 @@ type folder struct {
 
 func newFolder() *folder {
 	return &folder{applied: Applied{Sets: map[string]*Set{}, Brought: map[string]Brought{}}, acts: map[string]made{}, placed: map[string]*Item{}, called: map[string]*Item{}, hands: map[string]*RemoteRun{},
-		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}, Remotes: map[string]*RemoteRun{}, Failures: map[string]RemoteFailures{}, Schedules: map[string]*Timetable{}}}
+		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}, Remotes: map[string]*RemoteRun{}, Failures: map[string]RemoteFailures{}, Ran: map[uint64][]Working{}, Schedules: map[string]*Timetable{}}}
+}
+
+func (s State) ends(seq uint64, open Attempt) {
+	if ran := s.Ran[open.seq]; len(ran) != 0 {
+		s.Ran[seq] = append(s.Ran[seq], ran...)
+	}
 }
 
 func (f *folder) follow(e ledger.Event) error {
@@ -561,7 +568,9 @@ func (f *folder) fold(e ledger.Event) error {
 	case OpFinished:
 		return with(e, func(v Result) {
 			if v.Gate == ReviewGate && it.Call != nil && it.Call.For == ForReview {
-				delete(it.Open, key(v.Gate, v.Part))
+				k := key(v.Gate, v.Part)
+				f.state.ends(e.Sequence, it.Open[k])
+				delete(it.Open, k)
 				f.reviewed(it, e, at, v)
 				return
 			}
@@ -624,6 +633,9 @@ func (f *folder) fold(e ledger.Event) error {
 			it.bound = it.bound || flow.begins(it, v)
 			it.Tries[k] = v.Attempt
 			it.Open[k] = Attempt{Action: v, Started: at, place: it.Place}
+			if v.Worker != "" {
+				f.state.Ran[v.seq] = []Working{{v.Who(), v.Worker, at, v.seq}}
+			}
 			it.Place = cmp.Or(v.Worker, it.Place)
 			beside := v.Look != nil || v.Gate == ReviewGate
 			if beside {
@@ -643,7 +655,12 @@ func (f *folder) fold(e ledger.Event) error {
 				it.Began = at
 			}
 		case OpLapsed:
-			maps.DeleteFunc(it.Open, func(of string, a Attempt) bool { return a.Worker == v.Worker && (v.Attempt == 0 || of == k) })
+			for _, of := range slices.Sorted(maps.Keys(it.Open)) {
+				if open := it.Open[of]; open.Worker == v.Worker && (v.Attempt == 0 || of == k) {
+					f.state.ends(v.seq, open)
+					delete(it.Open, of)
+				}
+			}
 		case OpSkipped:
 			it.judged(at)
 			it.Results[k] = Outcome{Verdict: Skipped, Rule: v.Rule, Revision: it.Revision, Version: it.Version, Seq: v.seq}
@@ -932,6 +949,7 @@ func include(list []string, name string) []string {
 func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 	k := key(v.Gate, v.Part)
 	open := it.Open[k]
+	f.state.ends(seq, open)
 	if v.Gate == "" {
 		it.Sessions = include(it.Sessions, v.Session)
 	}
@@ -1017,6 +1035,7 @@ func (f *folder) limited(it *Item, seq uint64, at time.Time, v Result) {
 	if !ok || v.Visit != it.Visit || v.Attempt != open.Attempt {
 		return
 	}
+	f.state.ends(seq, open)
 	delete(it.Open, k)
 	if v.After == nil {
 		return

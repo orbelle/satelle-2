@@ -18,7 +18,12 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const address = "https://satelle.example/f/trial/"
+const (
+	address = "https://satelle.example/f/trial/"
+	commit  = "0123abcdef4567890123abcdef4567890123abcd"
+	source  = "https://git.example.com/team/trial/commit/" + commit
+	second  = "installed 2.9.2    process 0123abcd of 2026-12-22 02:59    server satelle.example"
+)
 
 var (
 	noon   = time.Date(2026, 12, 23, 12, 0, 0, 0, time.Local)
@@ -26,6 +31,11 @@ var (
 )
 
 func before(d time.Duration) time.Time { return noon.Add(-d) }
+
+func by(who string, e host.Event) host.Event {
+	e.Who = who
+	return e
+}
 
 func happens(d time.Duration, subject, op, step, evidence string, item bool) host.Event {
 	return host.Event{Event: ledger.Event{At: before(d).UTC().Format(time.RFC3339Nano), Operation: op, Subject: subject, Station: step, Evidence: evidence}, Item: item}
@@ -40,7 +50,8 @@ func running(n int) (all []engine.Entry) {
 }
 
 func trialLive() seen {
-	return seen{program: "satelle 2.9.2", live: host.Live{Name: "trial", Page: address, Serving: true, Serves: "satelle 2.9.2",
+	return seen{program: "satelle 2.9.2", live: host.Live{Name: "trial", Page: address, Server: "https://satelle.example", Serving: true, Serves: "satelle 2.9.2",
+		Process:  host.Process{Commit: commit, Date: time.Date(2026, 12, 22, 2, 59, 7, 0, time.Local), Link: source},
 		Machines: []host.Taken{{Machine: "home", Items: 2, Places: 12}, {Machine: "nuc", Items: 1, Places: 3}},
 		Views: []engine.View{
 			{Kind: engine.InActions, Label: "Actions", Entries: []engine.Entry{
@@ -61,11 +72,11 @@ func trialLive() seen {
 		},
 		Agents: []host.AgentAt{{Agent: "reviewer", Machine: "nuc", State: "failing"}},
 		Latest: []host.Event{
-			happens(time.Minute, "tsk_1", engine.OpStarted, "integration", `{}`, true),
+			by("integration@nuc", happens(time.Minute, "tsk_1", engine.OpStarted, "integration", `{}`, true)),
 			happens(2*time.Minute, "sto_plan", engine.OpMoved, "plan", `{"To":"code"}`, true),
-			happens(3*time.Minute, "sto_plan", engine.OpFinished, "plan", `{"Verdict":"passed"}`, true),
-			happens(4*time.Minute, "sto_plan", engine.OpFinished, "plan", `{"Gate":"plan-review","Verdict":"failed"}`, true),
-			happens(5*time.Minute, "sha256:x", engine.OpApplied, "", `{"Set":{"Source":"0123abcd"}}`, false),
+			by("planner@home", happens(3*time.Minute, "sto_plan", engine.OpFinished, "plan", `{"Verdict":"passed"}`, true)),
+			by("reviewer@nuc", happens(4*time.Minute, "sto_plan", engine.OpFinished, "plan", `{"Gate":"plan-review","Verdict":"failed"}`, true)),
+			by("ann", happens(5*time.Minute, "sha256:x", engine.OpApplied, "", `{"Set":{"Source":"0123abcd"}}`, false)),
 			happens(6*time.Minute, "", host.OpChecked, "", `{"Host":"nuc (host 2)","Agent":"reviewer","State":"failing"}`, false),
 		}}}
 }
@@ -168,7 +179,7 @@ func TestEachIDCountAndTheFactoryLinkToTheirPages(t *testing.T) {
 		}
 		got[m[2]] = m[1]
 	}
-	want := map[string]string{"trial": address, "Actions 2": address + "needs", "Stopped 1": address + "stopped", "Running 3": address + "running", "sto_asks": address + "stories/sto_asks", "release": address + "queues/release",
+	want := map[string]string{"trial": address, "0123abcd": source, "Actions 2": address + "needs", "Stopped 1": address + "stopped", "Running 3": address + "running", "sto_asks": address + "stories/sto_asks", "release": address + "queues/release",
 		"sto_stops": address + "stories/sto_stops", "sto_gates": address + "stories/sto_gates", "tsk_1": address + "stories/tsk_1", "sto_wide": address + "stories/sto_wide", "sto_plan": address + "stories/sto_plan",
 		"inbox 11": address + "before/inbox", "On hold 2": address + "hold", "backlog 24 of 15": address + "start/backlog", "a/b 1": address + "queues/a%2Fb"}
 	for text, to := range want {
@@ -184,7 +195,7 @@ func TestEachIDCountAndTheFactoryLinkToTheirPages(t *testing.T) {
 func TestWithoutAServerTheScreenIsTheSameWithoutLinks(t *testing.T) {
 	t.Parallel()
 	with, without := trialLive(), trialLive()
-	without.live.Page = ""
+	without.live.Page, without.live.Process.Link = "", ""
 	for _, width := range []int{80, 200} {
 		got := frame(without, noon, width, 24)
 		if strings.Contains(strings.Join(got, ""), "\x1b") {
@@ -223,15 +234,83 @@ func TestUnderTheHeadStandsOneLineForEachFaultAndNothingElse(t *testing.T) {
 		c.change(&s)
 		rows, text := shownAt(t, s, 120, 24)
 		end := slices.Index(rows, "")
-		if got := strings.Join(rows[1:end], "\n"); got != c.want {
+		if got := strings.Join(rows[2:end], "\n"); got != c.want {
 			t.Errorf("%s: under the head stands %q, and not %q:\n%s", name, got, c.want, text)
 		}
 	}
 	s := trialLive()
 	s.live.Serving, s.live.Away, s.live.Unsent, s.live.Waits, s.installed = false, before(time.Hour), 7, before(time.Hour), errors.New("broken")
 	s.live.Lacks = []host.LackAt{{Machine: "home", What: "the hub"}}
-	if rows, text := shownAt(t, s, 120, 24); slices.Index(rows, "") != 7 {
+	if rows, text := shownAt(t, s, 120, 24); slices.Index(rows, "") != 8 {
 		t.Errorf("six faults have not a line each:\n%s", text)
+	}
+}
+
+func TestTheSecondLineSaysVersionProcessAndServer(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		change func(*seen)
+		want   string
+	}{
+		"all is known": {func(*seen) {}, second},
+		"no server":    {func(s *seen) { s.live.Server = "" }, "installed 2.9.2    process 0123abcd of 2026-12-22 02:59"},
+		"no date":      {func(s *seen) { s.live.Process.Date = time.Time{} }, "installed 2.9.2    process 0123abcd    server satelle.example"},
+		"another program is installed and cannot be gone to": {func(s *seen) { s.installed = errors.New("broken") },
+			"this program 2.9.2    process 0123abcd of 2026-12-22 02:59    server satelle.example"},
+	} {
+		s := trialLive()
+		c.change(&s)
+		if rows, _ := shownAt(t, s, 200, 24); rows[1] != c.want {
+			t.Errorf("%s: the second line is %q, and not %q", name, rows[1], c.want)
+		}
+	}
+}
+
+func TestTheScreenAndStatusSayTheSameOfANewerCommit(t *testing.T) {
+	t.Parallel()
+	for _, applies := range []string{"", "substrate"} {
+		for _, newer := range []string{"", strings.Repeat("89abcdef", 5)} {
+			var out strings.Builder
+			call{ctx: t.Context(), out: &out}.print(host.Status{Name: "trial", Version: "satelle 2.9.2", Newer: newer, Applies: applies})
+			said := regexp.MustCompile(`(?m)^.*newer commit.*$`).FindString(out.String())
+			s := trialLive()
+			s.live.Process.Newer, s.live.Process.Applies = newer, applies
+			rows, _ := shownAt(t, s, 200, 24)
+			if said == "" || strings.Contains(rows[1], "newer commit") != (newer != "") || newer != "" && !strings.Contains(rows[1], "    "+said+"    ") {
+				t.Errorf("status says %q, and the screen %q", said, rows[1])
+			}
+		}
+	}
+}
+
+func TestTheSecondLineIsLeftOutBeforeAnyStory(t *testing.T) {
+	t.Parallel()
+	stories := []string{"sto_asks", "release", "sto_stops", "sto_gates", "tsk_1", "sto_wide"}
+	most := 0
+	for height := 5; height <= 40; height++ {
+		s := trialLive()
+		rows, text := shownAt(t, s, 200, height)
+		lists, _ := listsOf(s.live.Views)
+		fit(lists, height-3)
+		kept, seen := 0, 0
+		for _, l := range lists {
+			kept += l.kept
+		}
+		for _, id := range stories {
+			if strings.Contains(text, "\n  "+id+" ") {
+				seen++
+			}
+		}
+		there := rows[1] == second
+		if seen != kept || there && seen != len(stories) || strings.Contains(text, "installed") != there {
+			t.Errorf("at %d rows %d stories are shown, %d fit without the second line, and it is there: %v\n%s", height, seen, kept, there, text)
+		}
+		if there {
+			most++
+		}
+	}
+	if most != 28 {
+		t.Errorf("the second line is there at %d of the heights", most)
 	}
 }
 
@@ -258,13 +337,45 @@ func TestLatestTakesTheHeightThatTheListsLeave(t *testing.T) {
 	for i := range 40 {
 		s.live.Latest = append(s.live.Latest, happens(time.Duration(i)*time.Minute, fmt.Sprintf("sto_e%d", i), engine.OpStarted, "code", `{}`, true))
 	}
-	for height, want := range map[int]int{12: 0, 13: 0, 14: 1, 15: 2, 16: 1, 17: 2, 24: 9, 40: 25, 60: 40} {
+	for height, want := range map[int]int{12: 0, 13: 0, 14: 0, 15: 1, 16: 2, 17: 1, 18: 2, 24: 8, 40: 24, 60: 40} {
 		_, text := shownAt(t, s, 80, height)
 		if got := eventsIn(text); got != want {
 			t.Errorf("at %d rows %d events are shown, and not %d:\n%s", height, got, want, text)
 		}
 		if at := strings.Index(text, "Latest\n"); want != 0 && !strings.HasPrefix(text[at:], "Latest\n  12:00  sto_e0 ") || want == 0 && at >= 0 {
 			t.Errorf("at %d rows the newest is not first, or there is a title alone:\n%s", height, text)
+		}
+	}
+}
+
+func TestLatestNamesWhoDidItBeforeTheWords(t *testing.T) {
+	t.Parallel()
+	s := trialLive()
+	_, text := shownAt(t, s, 80, 40)
+	want := "\nLatest\n" +
+		"  11:59  tsk_1     integration@nuc  integration started\n" +
+		"  11:58  sto_plan                   now at code\n" +
+		"  11:57  sto_plan  planner@home     plan passed\n" +
+		"  11:56  sto_plan  reviewer@nuc     plan-review failed\n" +
+		"  11:55            ann              applied commit 0123abcd, brought by no story\n" +
+		"  11:54                             machine.checked reviewer on nuc failing\n"
+	if !strings.Contains(text, want) {
+		t.Errorf("the screen does not say\n%s\nbut\n%s", want, text)
+	}
+	for i := range s.live.Latest {
+		s.live.Latest[i].Who = ""
+	}
+	if _, text = shownAt(t, s, 80, 40); !strings.Contains(text, "  11:59  tsk_1     integration started\n  11:58  sto_plan  now at code\n") {
+		t.Errorf("nobody is named, and there is a place for it:\n%s", text)
+	}
+}
+
+func TestTheWordsOfAnEventAreCutBeforeWhoDidIt(t *testing.T) {
+	t.Parallel()
+	_, text := shownAt(t, trialLive(), 40, 40)
+	for _, want := range []string{"\n  11:59  tsk_1     integration@nuc  int…\n", "\n  11:56  sto_plan  reviewer@nuc     pla…\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the screen does not say %q:\n%s", want, text)
 		}
 	}
 }
