@@ -264,20 +264,29 @@ func fault(report engine.Report) error {
 	return nil
 }
 
-func (f *Factory) offer(ctx context.Context) json.RawMessage {
+func (f *Factory) offer(ctx context.Context) json.RawMessage { return f.offerWith(ctx, nil) }
+
+func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage {
 	o := f.able.offer(f.loaded())
 	o.Runs = f.running()
 	if err := f.lacks(ctx); err != nil {
 		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
 			o.Runs.Unread = ""
 		}
-	} else if o.Items == 0 && o.Load == nil && o.Runs == nil {
+	} else if o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil {
 		return nil
 	}
 	if f.unchecked() {
 		o.Items = 0
 	}
-	o.Ends = f.ends.Load()
+	o.Aside, o.Ends = aside, f.ends.Load()
+	if f.role.draining() {
+		for _, a := range f.Book.Begun(func(engine.Action) bool { return true }) {
+			if f.does(a) {
+				o.Drains = append(o.Drains, a.Item)
+			}
+		}
+	}
 	o.Waits = map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {

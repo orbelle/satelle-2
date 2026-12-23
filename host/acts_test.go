@@ -11,7 +11,7 @@ import (
 )
 
 func TestWhoMayDoWhatFromTheCommandLine(t *testing.T) {
-	acts := []string{"apply", "story new", "story revise", "move", "adopt", "answer", "start", "serve"}
+	acts := []string{"apply", "story new", "story revise", "move", "adopt", "answer", "seen", "start", "serve"}
 	for _, c := range []struct {
 		who  string
 		call Caller

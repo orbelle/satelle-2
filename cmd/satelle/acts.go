@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -132,9 +133,14 @@ func (c call) storyNew(f *host.Factory) error {
 	}
 	var id string
 	if item := scriptOf(by); item != "" {
-		id, err = f.FromScript(c.ctx, item, act, "", c.args[0])
+		id, err = c.fromScript(f, item, act, "", c.args[0])
 	} else if err = c.here(f, act, by); err == nil {
 		id, err = f.NewStory(c.ctx, c.args[0], by.Actor)
+	}
+	var away host.Away
+	if errors.As(err, &away) {
+		id, err = f.KeepStory(c.ctx, c.args[0], by.Actor)
+		return c.keeps(id, away, err)
 	}
 	if err != nil {
 		return err
@@ -153,6 +159,16 @@ func scriptOf(by host.Caller) (item string) {
 	return item
 }
 
+func (c call) fromScript(f *host.Factory, item, act, about, file string) (id string, err error) {
+	id, err = f.FromScript(c.ctx, item, act, about, file)
+	var kept host.Kept
+	if errors.As(err, &kept) {
+		fmt.Fprintln(os.Stderr, untilPrime(id, kept.Away))
+		return id, nil
+	}
+	return id, err
+}
+
 func (c call) storyRevise(f *host.Factory) error {
 	const act = "story revise"
 	by, err := c.who(f, act)
@@ -160,13 +176,41 @@ func (c call) storyRevise(f *host.Factory) error {
 		return err
 	}
 	if item := scriptOf(by); item != "" {
-		_, err = f.FromScript(c.ctx, item, act, c.args[0], c.args[1])
+		_, err = c.fromScript(f, item, act, c.args[0], c.args[1])
 		return err
 	}
-	if err := c.here(f, act, by); err != nil {
+	err = c.here(f, act, by)
+	var away host.Away
+	if errors.As(err, &away) {
+		return c.keeps(c.args[0], away, f.KeepWords(c.ctx, c.args[0], c.args[1], by.Actor))
+	}
+	if err != nil {
 		return err
 	}
 	return f.ReviseStory(c.ctx, c.args[0], c.args[1], by.Actor)
+}
+
+func (c call) keeps(id string, away host.Away, err error) error {
+	if err == nil {
+		c.say("%s", untilPrime(id, away))
+	}
+	return err
+}
+
+func untilPrime(id string, away host.Away) string {
+	return fmt.Sprintf("%s waits for the server, which has not answered since %s; it is carried out when this machine is prime again", id, clock(away.Since))
+}
+
+func (c call) seen(f *host.Factory) error {
+	event, err := strconv.ParseUint(c.args[0], 10, 64)
+	if err != nil {
+		return errUsage
+	}
+	by, err := c.change(f, "seen")
+	if err != nil {
+		return err
+	}
+	return f.Saw(event, by.Actor)
 }
 
 func option(args []string, name string) (value string, rest []string, err error) {

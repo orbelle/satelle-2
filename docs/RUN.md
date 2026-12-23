@@ -178,6 +178,26 @@ satelle worker nuc --trust    # also lets an agent program there trust the folde
 - The service ends with the ssh session until an administrator lets it linger.
   The command is printed: `sudo loginctl enable-linger NAME`.
 
+## When the server does not answer
+
+With several machines, one is prime by a lease of 20 seconds that the server
+renews. A factory of one machine works on without the server, unless that machine
+is a worker in a container: it keeps to its lease as if there were others.
+
+- What runs on any machine goes on to its end, and its result counts when the
+  server answers again. The time without a prime counts against no limit.
+- The prime starts new work until its lease ends. After that nothing new starts
+  until the server names a prime.
+- When the server answers again, the machine that was prime is waited for: one
+  minute, or `machine.prime_grace` in `satelle.toml`.
+- `satelle story new` and `satelle story revise` on the machine that was prime
+  are kept there, and carried out when it is prime again.
+- When another machine is prime all the same, it takes the results that the old
+  one set aside. `satelle status` names each that it cannot take under "needs a
+  person", until a person says `satelle seen N`.
+- `satelle status` says since when the server is away, whether new work starts,
+  and how many events wait to be sent.
+
 ## Connect an AI client
 
 An AI client such as Claude reads the factories of a server over MCP. It needs

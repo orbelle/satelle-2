@@ -204,6 +204,8 @@ CREATE TABLE cloud.orders (
 	answer jsonb,
 	PRIMARY KEY (factory, id)
 );
+`}, {Lowest: 2, Rights: orderRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN grace timestamptz;
 `}}
 
 type plain string

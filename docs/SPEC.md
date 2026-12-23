@@ -73,7 +73,7 @@ These apply once a factory has a hub.
 - Several orchestrators may be on deck. The hub names one of them prime.
 - When every host is a worker, the hub names one of them prime, and that one orchestrates. It yields when a person's host joins.
 - An orchestrator that is alone starts a worker on its own host, so that work is done.
-- When the prime leaves or stops, the hub names another within one lease period. There are never two.
+- When the prime leaves or stops, the hub names another within one lease period. There are never two. After an outage of the server the machine that was prime is asked first, for a grace time that the factory sets.
 - A remote is a worker started on demand. It signs in as a device, by a code that a person confirms or by a key for work only, joins, works and leaves like any other.
 - An agent session on an orchestrator's host acts in that role, and has its own credential for it. It never acts as the person or as the host.
 - An act only a person may take is confirmed by that person in the browser.
@@ -169,6 +169,7 @@ The two workflows below are the ones this factory runs. They are an example, not
 
 - One worker holds a story or task at a time, by a lease.
 - A worker runs the story it holds at its own speed. Where there is a hub, what it records reaches the hub when the hub answers.
+- Work that was done in an outage of the server counts when the server answers again.
 - Each machine decides how many stories it runs from its own load, up to its limit. It takes no more while it is under pressure and takes more when that passes.
 - A factory can set one hard limit of stories at work, over all its machines, and it is never exceeded. Below it satelle works out the number: the smallest of the hard limit, what the load of the machines allows together, and what the history allows. The history is what the factory finished, from its ledger: the number is lowered when more stories at once finished no more, no single story decides it, and too little history lowers nothing.
 - When the number falls, a story is parked at the end of its step and never in the middle of one, and it goes on before a new one starts. While many stories wait that have left the step at which their workflow lets them wait, fewer new ones start.

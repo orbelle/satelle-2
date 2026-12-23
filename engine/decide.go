@@ -75,6 +75,7 @@ type Action struct {
 	Look        *Looking   `json:",omitempty"`
 	After       string     `json:",omitempty"`
 	Until       time.Time  `json:",omitzero"`
+	From        *time.Time `json:",omitempty"`
 	Request     *Action    `json:"-"`
 	Every       Duration   `json:"-"`
 	seq         uint64
@@ -262,6 +263,26 @@ func (v view) patience(gate string, part int, asked bool) (left time.Duration, l
 
 func outwaited(agent string, limit Duration) string {
 	return fmt.Sprintf("agent %s was at its limit for longer than the %s that agent_wait allows", agent, limit)
+}
+
+func (v view) timed() bool {
+	if v.it.Ended || v.it.Paused != nil {
+		return false
+	}
+	timed := v.step.Limit != 0 || v.step.Queue != ""
+	for _, open := range v.it.Open {
+		timed = timed || v.set.Gates[open.Gate].Limit != 0
+	}
+	if len(v.it.Waiting) == 0 {
+		return timed
+	}
+	timed = timed || v.step.AgentWait != 0
+	for name, g := range v.set.Gates {
+		for part := range g.Agents {
+			timed = timed || g.AgentWait != 0 && v.it.Waiting[key(name, part)]
+		}
+	}
+	return timed
 }
 
 func (v view) ranOut() []Action {

@@ -32,6 +32,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `machine.load.up` | How long all stay within their limits before it takes one item more. |
 | `machine.change_wait` | How long `satelle serve` waits for what runs to end before it goes on as a new program that cannot take it over. What still runs then is stopped, and the new program starts it again. Without it, or with `0s`, it waits until all has ended. It does not count for a program that takes over what runs. |
 | `machine.follow_prime` | With `true`, a machine that is not prime installs the release that the prime runs, when that one is newer, and goes on as it. Without it nothing is installed by itself. A program from before this key cannot read it: see "Take a new release" in RUN.md. |
+| `machine.prime_grace` | How long the machine that was prime is waited for after an outage of the server, from the moment the server answers again. Without it that is 1 minute; with `0s` the first machine to ask is prime. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. Without the table `parallel` there is none. See "How many stories a factory runs". |
 | `parallel.history` | How far back the stories that ended count. Without it `7d`. |
 | `parallel.least` | How many stories must have ended with the same number at work before that number tells anything, at least 3. Without it 5. |
@@ -463,6 +464,8 @@ The script of a step may run `"$SATELLE" story new FILE`, which prints the ID, a
 Both work in the same way on every machine: the prime makes the record, and the command waits for its answer. When no
 prime answers within two minutes, or the machine cannot fetch the applied commit, the command ends with 75, and the
 script passes that on, so that the step is tried again. With `set -e`, `id=$("$SATELLE" story new FILE)` does so.
+On the machine that was prime when the server went away the act is kept until it is prime again: the command prints
+the ID in the same way, says on standard error that it waits for the server, and ends with 0.
 
 Such an act is done once. When scripts of the same item ask for the very same act again, they get the first result and
 nothing is changed, also when the story was changed in between. Another text is another act.

@@ -495,6 +495,26 @@ func (b *Book) resume(id string, by Actor) error {
 	})
 }
 
+func (b *Book) Away(from time.Time, by Actor) error {
+	var ids []string
+	b.View(func(applied Applied, state State) {
+		for _, id := range state.Order {
+			if (decider{applied, state, b.now()}).view(state.Items[id]).timed() {
+				ids = append(ids, id)
+			}
+		}
+	})
+	for _, id := range ids {
+		err := b.on(id, by, func(v view) (entry, error) {
+			return entry{OpResumed, id, v.it.Step, Action{From: &from, Reason: "no host was prime, and that time counts against no limit"}}, nil
+		})
+		if err != nil && !errors.As(err, new(Refusal)) {
+			return err
+		}
+	}
+	return nil
+}
+
 func (b *Book) Move(id, to, step, reason string, by Actor) error {
 	return b.leaving(id, by, func(v view) (entry, error) { return v.admit(v.take(to, step, reason, by)) })
 }

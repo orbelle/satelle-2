@@ -217,20 +217,28 @@ func carriedBy(a engine.Action, l cloud.Lease) bool {
 	return a.Event() == l.Event && (a.Kind == engine.KindCheck) == (l.Turn == checked)
 }
 
-func (f *Factory) take(ctx context.Context, leases []cloud.Lease) {
+func (f *Factory) take(ctx context.Context, leases []cloud.Lease) error {
 	host, me := f.role.this(), f.me()
+	offers, err := f.offers()
 	begun := f.Book.Begun(func(engine.Action) bool { return true })
+	turns := make([]uint64, len(begun))
+	for i, a := range begun {
+		turns[i] = f.turn(a)
+	}
 	s := &f.share
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.handed {
-		return
+		return nil
 	}
 	for id, t := range s.tasks {
 		if !slices.ContainsFunc(leases, func(l cloud.Lease) bool { return l.ID == id }) {
 			t.cancel()
 			delete(s.tasks, id)
 		}
+	}
+	if err != nil {
+		return err
 	}
 	for _, l := range leases {
 		if t := s.tasks[l.ID]; t != nil {
@@ -246,8 +254,11 @@ func (f *Factory) take(ctx context.Context, leases []cloud.Lease) {
 			s.hurry.Store(true)
 			continue
 		}
-		f.carry(ctx, l, begun[i])
+		if !slices.ContainsFunc(offers, func(p *pended) bool { return p.fits(begun[i], turns[i]) }) {
+			f.carry(ctx, l, begun[i])
+		}
 	}
+	return nil
 }
 
 func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
@@ -521,8 +532,11 @@ type offer struct {
 	Load   *cloud.Load       `json:"load,omitempty"`
 
 	Places []string `json:"places,omitempty"`
+	Drains []string `json:"drains,omitempty"`
 
 	Runs *cloud.Program `json:"runs,omitempty"`
+
+	Aside *ofAside `json:"aside,omitempty"`
 }
 
 type obstacle struct {
