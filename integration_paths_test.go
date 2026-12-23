@@ -19,6 +19,7 @@ var paths = []string{
 	"TestAPersonInstallsSatelleReplacesAnOlderOneAndUpdatesIt",
 	"TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb",
 	"TestAnAIClientRaisesAStoryAndReadsHowItGoes",
+	"TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn",
 	"TestSeveralMachinesShareTheStoriesAndOneIsKilled",
 	"TestTheServerIsAwayAndComesBackAndNoWorkIsLost",
 	"TestTheServiceWorksForTheFactoriesOfAMachine",
