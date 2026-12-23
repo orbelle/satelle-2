@@ -631,29 +631,40 @@ func TestAC1ThePrimeGoesOnFromWhatAnotherHostDidAndItsWorkIsKept(t *testing.T) {
 
 func TestAC1AStoryWhoseCommitCannotBePushedTakesTheNewestAgain(t *testing.T) {
 	t.Parallel()
-	w := newStepped(t, manySteps)
-	w.starts(begun{})
-	bare := w.upstream("origin", "main")
-	w.story("sto_1", "child")
-	old := w.recorded("sto_1")
-	tip := lands(t, bare, "main", "landed")
-	git(t, w.child, "config", "remote.origin.pushurl", bare+".away")
-	a := w.begin("sto_1", "host 1")
-	work := func() (given engine.Action) {
-		w.runner(func(_ context.Context, a engine.Action) (engine.Report, error) {
-			given = a
-			return engine.Report{Verdict: engine.Passed}, nil
-		}).Run(t.Context(), a)
-		return given
+	for what, rewritten := range map[string]bool{"the branch went on": false, "the branch was rewritten": true} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			w := newStepped(t, manySteps)
+			w.starts(begun{})
+			write(t, filepath.Join(w.child, "second"), "x\n")
+			git(t, w.child, "add", "--all")
+			git(t, w.child, "commit", "--quiet", "-m", "Second")
+			bare := w.upstream("origin", "main")
+			w.story("sto_1", "child")
+			old := w.recorded("sto_1")
+			if rewritten {
+				git(t, bare, "update-ref", "refs/heads/main", old.ID+"~1")
+			}
+			tip := lands(t, bare, "main", "landed")
+			git(t, w.child, "config", "remote.origin.pushurl", bare+".away")
+			a := w.begin("sto_1", "host 1")
+			work := func() (given engine.Action) {
+				w.runner(func(_ context.Context, a engine.Action) (engine.Report, error) {
+					given = a
+					return engine.Report{Verdict: engine.Passed}, nil
+				}).Run(t.Context(), a)
+				return given
+			}
+			w.startsAt("the first try", "sto_1", tip, work())
+			if r := w.safe(t.Context(), a, engine.Report{Verdict: engine.Passed}, time.Now().Add(-stubborn)); r.Lost == "" {
+				t.Fatalf("a commit that is only here counts: %+v", r)
+			}
+			if now := w.revision("sto_1"); now.ID != old.ID || now.Base != old.Base || len(now.Paths) != 0 {
+				t.Errorf("it is at %+v and not at %+v", now, old)
+			}
+			w.startsAt("the next try", "sto_1", tip, work())
+		})
 	}
-	w.startsAt("the first try", "sto_1", tip, work())
-	if r := w.safe(t.Context(), a, engine.Report{Verdict: engine.Passed}, time.Now().Add(-stubborn)); r.Lost == "" {
-		t.Fatalf("a commit that is only here counts: %+v", r)
-	}
-	if now := w.revision("sto_1"); now.ID != old.ID || now.Base != old.Base {
-		t.Errorf("it is at %+v and not at %+v", now, old)
-	}
-	w.startsAt("the next try", "sto_1", tip, work())
 }
 
 func TestAC1OnlyAnAcceptedPassHoldsAStory(t *testing.T) {

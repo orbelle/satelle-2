@@ -336,13 +336,16 @@ func (f *Factory) resets(ctx context.Context, p place, to string) error {
 	return nil
 }
 
-func (f *Factory) returns(ctx context.Context, p place, to string) error {
+func (f *Factory) returns(ctx context.Context, p place, to engine.Revision) error {
 	found, _ := f.turns.LoadOrStore(p.id, &turn{})
 	t := found.(*turn)
 	t.work.Lock()
 	defer t.work.Unlock()
 	f.seen.Delete(p.id)
-	return errors.Join(p.unlock(ctx), f.resets(ctx, p, to))
+	if err := errors.Join(p.unlock(ctx), f.resets(ctx, p, to.ID)); err != nil {
+		return err
+	}
+	return p.rebase(ctx, to.Base)
 }
 
 func (f *Factory) mark(ctx context.Context, p place, at, now aligned, free bool) error {

@@ -458,7 +458,7 @@ func (f *Factory) safe(ctx context.Context, a engine.Action, r engine.Report, be
 	}
 	f.gaveBack.Store(refusal{a.Item, a.Step, a.Worker}, back{time.Now().Add(unwelcome), made.Lost})
 	if a.Revision.ID != "" && p.hasCommits() {
-		if err := f.returns(ctx, p, a.Revision.ID); err != nil {
+		if err := f.returns(ctx, p, a.Revision); err != nil {
 			f.tell(fmt.Sprintf("the worktree of %s is not reset to %s: %v", a.Item, a.Revision.ID, err))
 		}
 	}
