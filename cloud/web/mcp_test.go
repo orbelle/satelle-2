@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -198,6 +199,45 @@ var changesOf = map[string]map[string]any{
 	"answer":    {"story": "sto_1", "for": 3, "answer": "yes"},
 	"start":     {"queue": "monday"},
 	"take_back": {"act": "act_" + strings.Repeat("0", 32)},
+}
+
+func toolsOnPage(text string) (names []string) {
+	_, section, _ := strings.Cut(text, "\n## Connect an AI client\n")
+	section, _, _ = strings.Cut(section, "\n## ")
+	for _, table := range regexp.MustCompile(`(?m)^\| Tool \|.*\n\|[-|]+\n((?:\|.*\n)+)`).FindAllStringSubmatch(section, -1) {
+		for _, row := range regexp.MustCompile("(?m)^\\| `([^`]+)` \\|").FindAllStringSubmatch(table[1], -1) {
+			names = append(names, row[1])
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+func TestTheRunPageNamesEveryToolAndNoOther(t *testing.T) {
+	t.Parallel()
+	s, server, _, f := staged(t)
+	f.story("sto_1", "Ode to rain")
+	f.send()
+	s.Issuer.SignIn(annIdentity)
+	tools, err := connected(t, s, server, browsertest.New(t, nil)).ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var has []string
+	for _, tool := range tools.Tools {
+		has = append(has, tool.Name)
+	}
+	slices.Sort(has)
+	page, err := os.ReadFile("../../docs/RUN.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := toolsOnPage(string(page)); !slices.Equal(got, has) {
+		t.Errorf("RUN.md names the tools %q, and the server has %q", got, has)
+	}
+	if got := toolsOnPage("\n## Connect an AI client\n\n| Tool | What |\n|---|---|\n| `paint` | it paints |\n\n## Next\n"); !slices.Equal(got, []string{"paint"}) {
+		t.Errorf("a tool on the page is not found: %q", got)
+	}
 }
 
 func TestAC9AMadeUpClientSignsInAndCallsEveryTool(t *testing.T) {

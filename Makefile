@@ -1,4 +1,4 @@
-.PHONY: build build-server build-site dist dist-server dist-release test test-postgres shots check
+.PHONY: build build-server build-site dist dist-server dist-release test test-postgres shots behaviours check
 .DEFAULT_GOAL := test
 
 LINE := $(shell sed -n 's/^satelle-hub\.version:[[:space:]]*//p' .version)
@@ -36,6 +36,9 @@ test-postgres:
 shots:
 	SATELLE_TEST_SHOTS=$(CURDIR)/shots go test -count=1 -run '^TestTheListIsReadableAC5$$' ./cloud/pages
 	@echo $(CURDIR)/shots/*.png
+
+behaviours:
+	@go run ./cmd/behaviours
 
 check:
 	@bad=$$(gofmt -l .); test -z "$$bad" || { echo "gofmt needed:" >&2; echo "$$bad" >&2; exit 1; }

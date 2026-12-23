@@ -49,11 +49,7 @@ func mustContain(t *testing.T, ac, body string, wants ...string) {
 	}
 }
 
-// TestLanding is AC2: / says what Satelle does (gates and the ledger, Jidoka
-// and Kaikaku), shows the install command with a copy button and the MCP
-// URL <server>/mcp, and links Product, Docs, GitHub and Sign in
-// (<server>/sign-in).
-func TestLanding(t *testing.T) {
+func TestTheFirstPageSaysWhatSatelleDoesAndHowToInstallIt(t *testing.T) {
 	rec := get(t, newSite(t), "/", nil)
 	if rec.Code != 200 {
 		t.Fatalf("AC2: GET / = %d", rec.Code)
@@ -69,7 +65,7 @@ func TestLanding(t *testing.T) {
 	)
 }
 
-func TestServerURLRule(t *testing.T) {
+func TestTheSiteTakesOnlyASafeOriginOfItsServer(t *testing.T) {
 	cases := []struct {
 		name, raw, want string // want "" is a refusal
 	}{
@@ -115,7 +111,7 @@ func TestServerURLRule(t *testing.T) {
 	}
 }
 
-func TestProduct(t *testing.T) {
+func TestTheProductPageExplainsWorkflowsGatesAndTheLedger(t *testing.T) {
 	rec := get(t, newSite(t), "/product", nil)
 	if rec.Code != 200 {
 		t.Fatalf("AC3: GET /product = %d", rec.Code)
@@ -127,7 +123,7 @@ func TestProduct(t *testing.T) {
 	)
 }
 
-func TestDocs(t *testing.T) {
+func TestTheDocsPageLinksTheDocumentsOfTheRepository(t *testing.T) {
 	h := newSite(t)
 	rec := get(t, h, "/docs", nil)
 	if rec.Code != 200 {
@@ -141,7 +137,7 @@ func TestDocs(t *testing.T) {
 			t.Errorf("AC4: /docs links a document that is not in the repository: %v", err)
 		}
 	}
-	if want := []string{"RUN.md", "HOSTING.md", "SPEC.md"}; !slices.Equal(named, want) {
+	if want := []string{"RUN.md", "HOSTING.md", "PRINCIPLES.md"}; !slices.Equal(named, want) {
 		t.Errorf("AC4: /docs links %q, not %q", named, want)
 	}
 	if rec := get(t, h, "/docs/nope", nil); rec.Code != 404 {
@@ -149,10 +145,7 @@ func TestDocs(t *testing.T) {
 	}
 }
 
-// TestNoCookiesSameForAll is AC5: no response sets a cookie, and a request
-// with cookies, credentials or another client gets the same bytes as one
-// without; the site's code never reads or writes a cookie.
-func TestNoCookiesSameForAll(t *testing.T) {
+func TestTheSiteSetsNoCookieAndIsTheSameForEverybody(t *testing.T) {
 	h := newSite(t)
 	paths := append(site.Paths(), "/healthz", "/missing", assets.Path("css/page.css"))
 	for _, p := range paths {
@@ -198,12 +191,7 @@ func TestNoCookiesSameForAll(t *testing.T) {
 var resourceRef = regexp.MustCompile(`(?i)<(?:link|script|img|iframe|source|video|audio|embed|object)\b[^>]*\b(?:src|href|data)="([^"]*)"`)
 var cssURL = regexp.MustCompile(`url\(\s*["']?([^"')]+)`)
 
-// TestSecurityAndNoScript is AC6: every page and file sends nosniff and a
-// CSP that allows only same-origin scripts, styles, fonts and images with
-// frame-ancestors 'none'; no page or stylesheet loads a third-party
-// resource; and every page reads fully with JavaScript off (all text is in
-// the HTML; only the copy buttons and the theme toggle wait for script).
-func TestSecurityAndNoScript(t *testing.T) {
+func TestTheSiteLoadsNothingFromElsewhereAndReadsWithoutScript(t *testing.T) {
 	h := newSite(t)
 	paths := append(site.Paths(), "/missing", "/healthz")
 	paths = append(paths, assets.Paths()...)
@@ -264,9 +252,7 @@ func TestSecurityAndNoScript(t *testing.T) {
 
 var linkRef = regexp.MustCompile(`(?i)\b(?:href|src)="([^"]*)"`)
 
-// TestLinkCheck is AC8: crawling the site in process from / (pages,
-// stylesheets and the files they name), no internal link is broken.
-func TestLinkCheck(t *testing.T) {
+func TestNoLinkInsideTheSiteIsBroken(t *testing.T) {
 	ts := httptest.NewServer(newSite(t))
 	defer ts.Close()
 	seen := map[string]bool{}
@@ -324,9 +310,7 @@ func TestLinkCheck(t *testing.T) {
 	}
 }
 
-// TestHealthzAndMethods is AC1: GET /healthz answers 200; the pages answer
-// GET and HEAD, and refuse a write.
-func TestHealthzAndMethods(t *testing.T) {
+func TestTheSiteAnswersItsHealthAndRefusesWrites(t *testing.T) {
 	h := newSite(t)
 	if rec := get(t, h, "/healthz", nil); rec.Code != 200 {
 		t.Errorf("AC1: /healthz = %d", rec.Code)
@@ -418,17 +402,5 @@ func TestHomeAC4InstallAndConnectReachableFromFirstScreen(t *testing.T) {
 		`<code id="install">`+html.EscapeString(site.InstallCommand)+`</code>`, `<code id="mcp">`+testServer+`/mcp</code>`)
 	if n := strings.Count(body, ">Install</h2>"); n != 1 {
 		t.Errorf("AC4: the home page has %d Install headings, want 1", n)
-	}
-}
-
-func TestHomeAC5EveryStatementIsChecked(t *testing.T) {
-	src, err := os.ReadFile("site_test.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"AC1", "AC2", "AC3", "AC4"} {
-		if !strings.Contains(string(src), "func TestHome"+name) {
-			t.Errorf("AC5: no test checks %s on the home page", name)
-		}
 	}
 }

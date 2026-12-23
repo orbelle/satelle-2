@@ -22,9 +22,43 @@ func TestAC1TheOldProgramAndItsPackagesAreGone(t *testing.T) {
 	}
 }
 
+func TestTheSpecificationIsGoneAndThePrinciplesAreThere(t *testing.T) {
+	t.Parallel()
+	docs := filepath.Join(repoRoot(t), "docs")
+	if _, err := os.Stat(filepath.Join(docs, "SPEC"+".md")); !os.IsNotExist(err) {
+		t.Errorf("AC1: the specification is still there (%v)", err)
+	}
+	page := mustRead(t, filepath.Join(docs, "PRINCIPLES.md"))
+	if !strings.HasPrefix(page, "# What Satelle is\n") {
+		t.Error("AC1: docs/PRINCIPLES.md does not say what it is")
+	}
+	var numbers []string
+	for _, m := range regexp.MustCompile(`(?m)^(\d+)\. [A-Z]`).FindAllStringSubmatch(page, -1) {
+		numbers = append(numbers, m[1])
+	}
+	if want := []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}; !slices.Equal(numbers, want) {
+		t.Errorf("AC1: docs/PRINCIPLES.md holds the principles %v", numbers)
+	}
+}
+
+func TestNoProgramIsBuiltFromAWayInThatIsOnlyForTests(t *testing.T) {
+	t.Parallel()
+	for _, program := range programs {
+		used := deps(t, repoRoot(t), "./"+program)
+		if !slices.Contains(used, modulePath+program) {
+			t.Errorf("AC2: the packages of %s are not found", program)
+		}
+		for _, only := range []string{"cloud/oidctest", "cloud/cloudtest", "internal/browsertest", "internal/pgtest", "internal/testutil"} {
+			if slices.Contains(used, modulePath+only) {
+				t.Errorf("AC2: %s is built from %s, which is only for tests", program, only)
+			}
+		}
+	}
+}
+
 var (
 	programs = []string{"cmd/satelle", "cmd/satelle-server", "cmd/satelle-hub", "cmd/satelle-site"}
-	tools    = []string{"cmd/dist", "cmd/validate-release", "cmd/with-postgres"}
+	tools    = []string{"cmd/dist", "cmd/validate-release", "cmd/with-postgres", "cmd/behaviours"}
 )
 
 func unneeded(listed string) (found []string) {
@@ -141,7 +175,7 @@ func TestAC4NoScriptOrDocumentNamesWhatIsGone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info.IsDir() || rel == "docs/SPEC.md" || rel == "CLAUDE.md" || rel == "AGENTS.md" {
+		if info.IsDir() || rel == "CLAUDE.md" || rel == "AGENTS.md" {
 			continue
 		}
 		for _, name := range namesWhatIsGone(root, mustRead(t, filepath.Join(root, filepath.FromSlash(rel)))) {
@@ -165,10 +199,13 @@ func TestAC4TheCheckFindsWhatIsGoneAndSparesWhatIsThere(t *testing.T) {
 	}
 }
 
+var oldName = regexp.MustCompile(`satelle-` + `next|test` + `registry|(?i:\bspec` + `\.md\b)|\(SP` + `EC\b|(?i:\bappen` + `dix\s+[a-z]\b)|(?i:\bdeci` + `sion\s+\d)`)
+
+func oldNames(text string) []string { return oldName.FindAllString(text, -1) }
+
 func TestNoFileCarriesANameThatIsGone(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
-	gone := []string{"satelle-" + "next", "test" + "registry"}
 	files, err := toolchainCommand("git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
 	if err != nil {
 		t.Fatal(err)
@@ -181,10 +218,23 @@ func TestNoFileCarriesANameThatIsGone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, former := range gone {
-			if strings.Contains(name, former) || strings.Contains(string(data), former) {
-				t.Errorf("%s names %s, which is gone", name, former)
-			}
+		for _, former := range oldNames(name + "\n" + string(data)) {
+			t.Errorf("%s names %q, which is gone", name, former)
+		}
+	}
+}
+
+func TestTheCheckFindsAnOldReferenceAndSparesOtherText(t *testing.T) {
+	t.Parallel()
+	spec, appendix, decision := "SP"+"EC", "append"+"ix", "deci"+"sion"
+	for _, text := range []string{"docs/" + spec + ".md", "docs/" + strings.ToLower(spec) + ".md", "the site (" + spec + " 17.1)", "a kind (" + spec + "\n3.1)", "the form " + appendix + " D fixes", "tags, " + strings.ToUpper(appendix) + " J", decision + " 17"} {
+		if len(oldNames(text)) == 0 {
+			t.Errorf("AC6: the check passes %q", text)
+		}
+	}
+	for _, text := range []string{"provided in the " + appendix + " below", "a " + decision + " that a person makes", "case *ast.ValueSpec:", "--pathspec-from-file=-", "an inspection"} {
+		if found := oldNames(text); len(found) != 0 {
+			t.Errorf("AC6: the check finds %q in %q", found, text)
 		}
 	}
 }

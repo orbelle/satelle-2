@@ -181,7 +181,7 @@ func TestAC4TheLaterOfTwoLimitsStands(t *testing.T) {
 	}
 }
 
-func TestAC5TheFourStatesByAClock(t *testing.T) {
+func TestAC5AnOldAnswerOfAnAgentIsShownAsNotChecked(t *testing.T) {
 	start := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	a := Agent{Program: "claude", Model: "m", Limit: engine.Duration(30 * time.Minute)}
 	passed := resultOf("coder", a, engine.Report{Verdict: engine.Passed, Reason: "ok"}, start)

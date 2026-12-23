@@ -1,8 +1,3 @@
-// Command satelle-site is satelle.dev's public site (SPEC 17.1, 17.4.2,
-// decision 17): the landing, product and docs pages, served from its own
-// standard-library listener. It is stateless: no secrets, no database, no
-// sessions and no cookies. It imports only site/, web/assets/ and the
-// standard library, and knows the server only as SATELLE_SITE_SERVER_URL.
 package main
 
 import (

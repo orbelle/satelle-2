@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -40,6 +41,39 @@ func TestAC7ThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 	}
 	if missing := testutil.Undocumented(page, names); len(missing) != 0 {
 		t.Errorf("the page does not name %v", missing)
+	}
+	for section, of := range map[string]any{configFile: Config{}, agentsFile: agents, toolsFile: tools} {
+		keys := testutil.Keys(of)
+		named := testutil.Documented(page, section)
+		if gone := testutil.Without(named, keys); len(named) != len(keys) || len(gone) != 0 {
+			t.Errorf("the section on %s names %d keys of %d, and of these the program does not have %v", section, len(named), len(keys), gone)
+		}
+	}
+}
+
+func TestThePageNamesEveryKeyOfAStoryFileAndNoOther(t *testing.T) {
+	var keys []string
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[Story]()) {
+		keys = append(keys, strings.ToLower(field.Name))
+	}
+	file := filepath.Join(t.TempDir(), "story.toml")
+	for _, key := range keys {
+		value := `"x"`
+		if key == "tags" {
+			value = `["x"]`
+		}
+		write(t, file, key+" = "+value+"\n")
+		if err := decode(file, new(Story)); err != nil {
+			t.Errorf("a story file does not take %s: %v", key, err)
+		}
+	}
+	const section = "A story file"
+	if named := testutil.Documented(testutil.SubstratePage(t), section); !slices.Equal(named, keys) {
+		t.Errorf("the page names the keys %q, and a story file has %q", named, keys)
+	}
+	sample := "\n## " + section + "\n\n| Key | What it says |\n|---|---|\n| `title` | One. |\n| `colour` | Two. |\n\n| Variable | Three |\n|---|---|\n| `four` | Four. |\n\n## Next\n"
+	if gone := testutil.Without(testutil.Documented(sample, section), keys); !slices.Equal(gone, []string{"colour"}) {
+		t.Errorf("a key that a story file does not have is not reported: %q", gone)
 	}
 }
 

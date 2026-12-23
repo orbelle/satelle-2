@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -63,4 +64,24 @@ func walk(t reflect.Type, at string) (keys []string) {
 		return keys
 	}
 	return []string{at}
+}
+
+var (
+	keyTable = regexp.MustCompile(`(?m)^\| Key \|.*\n\|[-|]+\n((?:\|.*(?:\n|$))+)`)
+	firstKey = regexp.MustCompile("(?m)^\\| `([^`]+)` \\|")
+)
+
+func Documented(page, section string) (keys []string) {
+	_, text, _ := strings.Cut(page, "\n## "+section+"\n")
+	text, _, _ = strings.Cut(text, "\n## ")
+	for _, table := range keyTable.FindAllStringSubmatch(text, -1) {
+		for _, row := range firstKey.FindAllStringSubmatch(table[1], -1) {
+			keys = append(keys, row[1])
+		}
+	}
+	return keys
+}
+
+func Without(all, known []string) []string {
+	return slices.DeleteFunc(slices.Clone(all), func(name string) bool { return slices.Contains(known, name) })
 }

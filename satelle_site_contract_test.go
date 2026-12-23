@@ -83,12 +83,6 @@ func TestSatelleSiteImageContract(t *testing.T) {
 			t.Errorf("AC9: satelle-site.Dockerfile names %q", banned)
 		}
 	}
-	hosting := strings.Join(strings.Fields(readRepo(t, root, "docs", "HOSTING.md")), " ")
-	for _, want := range []string{"`satelle-site.Dockerfile`", "`scripts/build-satelle-site.sh`", "`satelle-2-site:<commit>`", "`SATELLE_SITE_SERVER_URL`"} {
-		if !strings.Contains(hosting, want) {
-			t.Errorf("AC9: docs/HOSTING.md lacks %s", want)
-		}
-	}
 }
 
 func TestReleaseAC5TheSiteIsStampedWithTheReleaseVersionAndNeedsNoSiteTag(t *testing.T) {

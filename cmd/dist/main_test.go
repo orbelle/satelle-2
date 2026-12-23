@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestIndependentArchives(t *testing.T) {
+func TestTheCommandAndTheHubArePackedInArchivesOfTheirOwn(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if err := os.Mkdir("docs", 0700); err != nil {
 		t.Fatal(err)

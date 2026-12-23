@@ -229,7 +229,7 @@ const fakeSatelle1 = "echo 'satelle 1.0.332 (commit b7dd43140273, built 2026-12-
 // beside it, printing the version, commit and path and the command to use;
 // SATELLE_INSTALL_NAME, SATELLE_INSTALL_DIR and SATELLE_VERSION override the
 // name, the directory and the release.
-func TestInstallBesideSatelle1(t *testing.T) {
+func TestInstallLeavesSatelle1AloneAndPutsSatelle2BesideIt(t *testing.T) {
 	assets := fixtureRelease(t)
 	srv := serveRelease(t, assets)
 	h := newInstallHost(t)
@@ -282,7 +282,7 @@ func TestInstallBesideSatelle1(t *testing.T) {
 // AC5: with no satelle on PATH, install.sh installs satelle (in
 // ~/.local/bin); with a 2.x satelle on PATH it replaces it where it is and
 // keeps the replaced file as satelle.prev.
-func TestInstallReplacesSatelle2(t *testing.T) {
+func TestInstallReplacesSatelle2AndKeepsTheOneBefore(t *testing.T) {
 	assets := fixtureRelease(t)
 	srv := serveRelease(t, assets)
 	version := assets.line
@@ -323,7 +323,7 @@ func TestInstallReplacesSatelle2(t *testing.T) {
 
 // AC3: a checksum mismatch, an unsupported OS or architecture and a failed
 // download each exit non-zero and install nothing.
-func TestInstallRefuses(t *testing.T) {
+func TestInstallThatFailsItsCheckChangesNothing(t *testing.T) {
 	assets := fixtureRelease(t)
 	srv := serveRelease(t, assets)
 	for _, tc := range []struct {

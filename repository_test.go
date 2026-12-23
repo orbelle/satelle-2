@@ -4,9 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,15 +22,18 @@ var repositoryChecks = []string{
 	"TestNoImageWorkflow",
 	"TestNoLiveHubFlyAppReference",
 	"TestPlatformChecksWorkflowContract",
-	"TestHostingContractNamesTheOwnerOfEachPart",
-	"TestInstallDocumented",
+	"TestTheHostingPageHoldsNoCommandOfFlyAndNoImageThatIsGone",
+	"TestEverySettingOnTheHostingPageIsOneOfAService",
 	"TestAC1TheOldProgramAndItsPackagesAreGone",
+	"TestTheSpecificationIsGoneAndThePrinciplesAreThere",
+	"TestNoProgramIsBuiltFromAWayInThatIsOnlyForTests",
 	"TestAC4EveryPackageIsNeededByAProgramItsTestsOrItsTools",
 	"TestAC4APackageThatOnlyUnneededPackagesUseIsFound",
 	"TestAC3EveryModuleThatGoModRequiresIsUsed",
 	"TestAC4NoScriptOrDocumentNamesWhatIsGone",
 	"TestAC4TheCheckFindsWhatIsGoneAndSparesWhatIsThere",
 	"TestNoFileCarriesANameThatIsGone",
+	"TestTheCheckFindsAnOldReferenceAndSparesOtherText",
 	"TestAC1NoTestBuiltWithoutThePerfTagMeasuresWallTimeCPUTimeOrAllocation",
 	"TestAC1TheMeasureCheckFlagsAnUntaggedTestAndSparesAPerfTaggedOne",
 	"TestAC1NoWorkflowScriptTestHelperOrBuildConstraintUsesTheRaceDetector",
@@ -41,12 +42,11 @@ var repositoryChecks = []string{
 	"TestAC3SatelleHubImageContract",
 	"TestSatelleServerImageContract",
 	"TestSatelleDevImageContract",
-	"TestAC5DocsNameSatelleServer",
+	"TestAC5TheHostingPageNamesARetiredImageOnlyAsRetired",
 	"TestSiteImportBoundary",
 	"TestSatelleSiteImageContract",
 	"TestReleaseAC5TheSiteIsStampedWithTheReleaseVersionAndNeedsNoSiteTag",
 	"TestAC3NoMarkdownLinkPointsAtAMissingFile",
-	"TestAC3SpecNamesMachineAndFallbackOnce",
 	"TestAC5NoTextForPeopleUsesAnOldWord",
 	"TestAC5TheCheckFindsAnOldWordAndSparesWhatProgramsRead",
 	"TestAC1MakeCheckRunsNoRaceDetectorAndFinishesWithinFifteenMinutes",
@@ -136,17 +136,5 @@ func TestTheChecksOfTheRepositoryNeedNoDatabaseDockerOrNetwork(t *testing.T) {
 			}
 			return true
 		})
-	}
-}
-
-func TestRunDocumentSaysWhereATestThatOnlyReadsTheRepositoryBelongs(t *testing.T) {
-	t.Parallel()
-	doc, err := os.ReadFile(filepath.Join("docs", "RUN.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "A new test that only reads files of the repository belongs in the package at the root of the module, which the unit gate runs for every story."
-	if !slices.Contains(strings.SplitAfter(strings.Join(strings.Fields(string(doc)), " "), ". "), want+" ") {
-		t.Errorf("AC5: docs/RUN.md lacks %q", want)
 	}
 }

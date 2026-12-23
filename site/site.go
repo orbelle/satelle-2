@@ -29,7 +29,6 @@ type Healthz struct {
 	Machine string `json:"machine,omitempty"`
 }
 
-// InstallCommand installs the satelle CLI (the module's tags, Appendix J).
 const InstallCommand = "go install github.com/orbelle/satelle/v2/cmd/satelle@latest"
 
 // Repository is the source repository; DocsURL is its docs/ directory on
@@ -173,5 +172,5 @@ func layout(server, version, active, title string) assets.Layout {
 var repoDocs = []struct{ File, About string }{
 	{"RUN.md", "running a factory, installing a release and publishing one"},
 	{"HOSTING.md", "hosting the server, the hub and the site"},
-	{"SPEC.md", "the specification: the behaviours Satelle must show"},
+	{"PRINCIPLES.md", "the principles that define Satelle"},
 }

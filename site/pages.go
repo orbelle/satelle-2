@@ -91,7 +91,7 @@ var productPage = assets.Page("product", `{{template "head" .Layout}}
 <ul>
 <li>One hub per factory serialises claims; machines hold a verified replica instead of syncing ledgers.</li>
 <li>Judges come from a roster of another model family; quota moves to the next judge and is a wait, never a round.</li>
-<li>Policy and hook wiring come from the applied revision, so a branch cannot edit the gate that judges it.</li>
+<li>Policy comes from the applied revision, so a branch cannot edit the gate that judges it.</li>
 <li>Requests to the operator are screened, capped and round-limited.</li>
 <li>The CLI, the server and this site live in one repository, so a protocol change lands and is tested once.</li>
 </ul>

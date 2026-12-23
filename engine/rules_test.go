@@ -367,7 +367,7 @@ func TestARouteWithWhenIsOnlyForTheItemsItMatches(t *testing.T) {
 	w.must(w.book.Move("sto_1", "blocked", "", "", owner))
 }
 
-func TestAQueueThatAPersonStarts(t *testing.T) {
+func TestAQueueForAPersonIsStartedByNobodyElse(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, loaded(t, edited(t, "factory.toml", `start = "auto"`, `start = "person"`)))
 	w.create("sto_1", Created{})

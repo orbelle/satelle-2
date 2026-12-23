@@ -211,7 +211,7 @@ var routes = map[string]string{
 	"/f/north/stories/sto_00000000": "GET /f/{factory}/stories/{item}",
 }
 
-func TestThePagesOfALargeFactory(t *testing.T) {
+func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 	l := newLarge(t, manyEvents, manyStories)
 	const home = "/f/north/"
 

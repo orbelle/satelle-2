@@ -12,7 +12,7 @@ import (
 	"github.com/orbelle/satelle/v2/site"
 )
 
-func TestPageRenderCheck(t *testing.T) {
+func TestEveryPageOfTheSiteRendersWhole(t *testing.T) {
 	h := newSite(t)
 	for _, p := range site.Paths() {
 		rec := get(t, h, p, nil)

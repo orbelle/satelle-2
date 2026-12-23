@@ -143,7 +143,7 @@ func (w *world) snapshot() string {
 	return files + string(out)
 }
 
-func TestDoctorFindsFaults(t *testing.T) {
+func TestDoctorNamesABrokenRepositoryBranchAndAgent(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.edit("satelle.toml", `path = "../child"`, `path = "../nowhere"`)

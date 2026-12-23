@@ -88,7 +88,7 @@ func TestServeRefusesABadServerURL(t *testing.T) {
 	}
 }
 
-func TestVersionAndUsage(t *testing.T) {
+func TestTheSiteProgramSaysItsVersionAndRefusesWhatItDoesNotKnow(t *testing.T) {
 	old, oldCommit := Version, Commit
 	Version, Commit = "1.2.3", "abc123"
 	defer func() { Version, Commit = old, oldCommit }()

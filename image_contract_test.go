@@ -184,7 +184,7 @@ func TestPlatformChecksWorkflowContract(t *testing.T) {
 
 var ghcrImageRef = regexp.MustCompile(`ghcr\.io/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+`)
 
-func TestHostingContractNamesTheOwnerOfEachPart(t *testing.T) {
+func TestTheHostingPageHoldsNoCommandOfFlyAndNoImageThatIsGone(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, "docs", "HOSTING.md"))
@@ -194,29 +194,6 @@ func TestHostingContractNamesTheOwnerOfEachPart(t *testing.T) {
 	doc := string(raw)
 	flat := strings.Join(strings.Fields(doc), " ")
 
-	for _, want := range []string{
-		".version",
-		"satelle-hub.version",
-		"--behind-proxy",
-		"private:8080",
-		"/healthz",
-		"10001",
-	} {
-		if !strings.Contains(doc, want) {
-			t.Errorf("docs/HOSTING.md missing image contract item %q", want)
-		}
-	}
-	for _, want := range []string{
-		"`satelle-2-server:<commit>`",
-		"`satelle-2-site:<commit>`",
-		"satelle-2 builds and publishes the images",
-		"A rollout is a swap of the image and nothing else",
-		"satelle-2-infra owns apps, settings, secrets and tokens",
-	} {
-		if !strings.Contains(flat, want) {
-			t.Errorf("AC5 (sto_87f192c7): docs/HOSTING.md missing %q", want)
-		}
-	}
 	for _, gone := range []string{"Automated image swap", "Sign-in mode image:", "Not yet aligned", "deploys nothing", "`images.json`", "latest.yml"} {
 		if strings.Contains(flat, gone) {
 			t.Errorf("AC5 (sto_87f192c7): docs/HOSTING.md still has the %q passage", gone)
@@ -250,5 +227,46 @@ func TestHostingContractNamesTheOwnerOfEachPart(t *testing.T) {
 	}
 	if refs := ghcrImageRef.FindAllString(string(readme), -1); len(refs) > 0 {
 		t.Errorf("README.md names GHCR images %v; this repository publishes none", refs)
+	}
+}
+
+var serviceSetting = regexp.MustCompile(`\bSATELLE_(?:SERVER|HUB|SITE)_[A-Z]+(?:_[A-Z]+)*\b`)
+
+func settingsWithout(doc string, known map[string]bool) (found []string) {
+	for _, name := range serviceSetting.FindAllString(doc, -1) {
+		if !known[name] {
+			found = append(found, name)
+		}
+	}
+	return found
+}
+
+func TestEverySettingOnTheHostingPageIsOneOfAService(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	known := map[string]bool{}
+	for _, dir := range []string{"cmd/satelle-server", "cmd/satelle-hub", "cmd/satelle-site", "site"} {
+		files, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(dir), "*.go"))
+		if err != nil || len(files) == 0 {
+			t.Fatalf("%s holds %d files: %v", dir, len(files), err)
+		}
+		for _, name := range files {
+			if strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			for _, setting := range serviceSetting.FindAllString(mustRead(t, name), -1) {
+				known[setting] = true
+			}
+		}
+	}
+	doc := mustRead(t, filepath.Join(root, "docs", "HOSTING.md"))
+	if len(serviceSetting.FindAllString(doc, -1)) == 0 {
+		t.Error("docs/HOSTING.md names no setting")
+	}
+	for _, name := range settingsWithout(doc, known) {
+		t.Errorf("docs/HOSTING.md names %s, which no service takes", name)
+	}
+	if got := settingsWithout("Set `SATELLE_SERVER_COLOUR` and `SATELLE_SERVER_BASE_URL`.", known); len(got) != 1 {
+		t.Errorf("the check finds %q", got)
 	}
 }

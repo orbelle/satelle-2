@@ -1,12 +1,3 @@
-// Package assets is the look shared by satelle-site and satelle-server (SPEC
-// 17.4.2, Appendix J): the 1.x design tokens (fonts, colours, light and
-// dark), the CSS, a little same-origin script and the layout partials
-// (head, header, footer). Both binaries embed it and serve its files under
-// /static/ with content-hashed names and long cache lifetimes, so the site
-// and the server's pages look the same and change in one commit.
-//
-// It holds no handler but the static one, no session and no secret, and it
-// imports only the standard library.
 package assets
 
 import (
