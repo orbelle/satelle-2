@@ -46,6 +46,7 @@ type Action struct {
 	Attempt     int        `json:",omitempty"`
 	Command     string     `json:",omitempty"`
 	Agent       string     `json:",omitempty"`
+	Prime       bool       `json:",omitempty"`
 	Model       string     `json:",omitempty"`
 	For         string     `json:",omitempty"`
 	Skill       string     `json:",omitempty"`
@@ -311,6 +312,7 @@ func (v view) do() Action {
 	}
 	a.Reason = "the step names it"
 	a.Agent = s.Agent
+	a.Prime = s.Prime
 	a.Skill = s.Skill
 	a.Writes = s.Writes
 	a.Commands = s.Commands

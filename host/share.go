@@ -31,6 +31,8 @@ const (
 	silence   = 20 * time.Second
 )
 
+const onlyPrime = "only the prime does this step"
+
 type parcel struct {
 	Report engine.Report
 	Barred bool             `json:",omitempty"`
@@ -382,6 +384,10 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 		}
 	}
 	host, away := f.away(who)
+	if away && a.Prime {
+		why := fmt.Sprintf("%s, and %s is not prime any more", onlyPrime, f.role.name(host))
+		return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
+	}
 	if !away && !f.share.carries(a.Event()) {
 		r := s.local.Run(ctx, a)
 		if ctx.Err() != nil || !f.role.many() {
@@ -617,6 +623,9 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 }
 
 func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) (why string, full bool) {
+	if a.Prime && !h.This {
+		return onlyPrime, false
+	}
 	o, ok := f.offerOf(h)
 	var needs []string
 	if why := h.Cannot(); !h.This && why != "" {

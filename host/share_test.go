@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -36,7 +37,7 @@ func (s *site) fleet(n int, config string, flows map[string]string, scripts map[
 	git(s.t, w.child, "clone", "--quiet", "--bare", w.child, fl.bare)
 	git(s.t, w.child, "remote", "add", "origin", fl.bare)
 	at := filepath.Join(w.Root, folder)
-	write(s.t, filepath.Join(at, configFile), "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\n"+config)
+	write(s.t, filepath.Join(at, configFile), fmt.Sprintf("name = \"trial\"\n[machine]\nitems = %d\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\n", cmp.Or(s.items, 1))+config)
 	for name, text := range flows {
 		write(s.t, filepath.Join(at, "workflows", name), text)
 	}
@@ -1014,4 +1015,195 @@ func TestAC5TheLeaseOfACheckIsKeptUntilTheNewLoopAsksForIt(t *testing.T) {
 	if len(a.share.expected) != 0 || !slices.Equal(a.share.ends, []int64{9}) {
 		t.Errorf("a closed attempt leaves %v, and ends %v", a.share.expected, a.share.ends)
 	}
+}
+
+func (w *trial) two(other offer) {
+	w.t.Helper()
+	other.Has = []string{repositoryOf("child"), remoteOf("child")}
+	for _, need := range other.Has {
+		w.able.found[need] = finding{}
+	}
+	text, err := json.Marshal(other)
+	must(w.t, err)
+	w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
+}
+
+func TestAC1AC3AStepForThePrimeIsGivenToNoOtherMachine(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	w.two(offer{Items: 9})
+	a := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}
+	if who, why, _ := w.assign(t.Context(), a); who != "host 2" {
+		t.Fatalf("other work goes to %q: %s", who, why)
+	}
+	a.Prime = true
+	if who, why, _ := w.assign(t.Context(), a); who != "host 1" {
+		t.Errorf("AC1: the step goes to %q: %s", who, why)
+	}
+	w.count("sto_2", 1)
+	w.count("sto_3", 1)
+	refused := func(when string) {
+		t.Helper()
+		who, why, full := w.assign(t.Context(), a)
+		if who != "" || !slices.Equal(full, []string{"host 1"}) || !strings.Contains(why, "(host 2): only the prime does this step") {
+			t.Errorf("AC3: %s it goes to %q, and %v are full: %s", when, who, full, why)
+		}
+	}
+	refused("without a place on the prime")
+	hosts := slices.Clone(w.role.known())
+	hosts[1].Serves = false
+	w.role.know(hosts)
+	refused("when the other does not serve")
+}
+
+func TestAC2AStepForThePrimeLeavesTheMachineThatHasTheItem(t *testing.T) {
+	t.Parallel()
+	for name, table := range map[string]string{"without parallel": "", "with parallel": "[parallel]\nlimit = 4\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newSmall(t)
+			write(t, filepath.Join(w.Root, folder, "workflows", "small.toml"), "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nprime = true\nneeds = [\"seen\"]\npass = \"last\"\n[steps.last]\nend = true\n")
+			write(t, filepath.Join(w.Root, folder, "workflows", "rules.toml"), strings.Replace(seen, "\"look\"", "\"small\"", 1))
+			w.parallel("items = 2\n", "items = 2\n"+table)
+			w.two(offer{Items: 9})
+			w.story("sto_1", "child")
+			now := w.revision("sto_1")
+			must(t, w.Book.Revise("sto_1", now, ann))
+			w.pushed.Store("sto_1", now.ID)
+			goes := func(a engine.Action, want string) {
+				t.Helper()
+				if who, why, _ := w.assign(t.Context(), a); who != want {
+					t.Errorf("AC2: it goes to %q and not to %s: %s", who, want, why)
+				}
+			}
+			gate := w.begin("sto_1", "host 2")
+			if gate.Gate != "seen" || gate.Prime {
+				t.Fatalf("the gate is %+v", gate)
+			}
+			step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Revision: now}
+			goes(step, "host 2")
+			step.Prime = true
+			goes(step, "host 1")
+			must(t, w.Book.Finish(gate.Answer(engine.Passed, ""), satelle))
+			if got := w.placed()["sto_1"]; got != "host 2" {
+				t.Fatalf("the place of the item is on %q", got)
+			}
+			due, err := w.Book.Due()
+			must(t, err)
+			if len(due) != 1 || due[0].Gate != "" || !due[0].Prime {
+				t.Fatalf("due is %+v", due)
+			}
+			goes(due[0], "host 1")
+			w.begin("sto_1", "host 1")
+			it, err := w.item("sto_1")
+			must(t, err)
+			c, err := w.Config(t.Context())
+			must(t, err)
+			busy := w.busy(c)
+			_, here := busy["host 1"]["sto_1"]
+			_, there := busy["host 2"]["sto_1"]
+			if it.Place != "host 1" || !here || there {
+				t.Errorf("AC2: the place is on %s, and what is at work is %v", it.Place, busy)
+			}
+		})
+	}
+}
+
+var secondOnPrime = strings.Replace(twoSteps, "command = \"small\"\ngates = [\"seen\"]", "command = \"check\"\nprime = true", 1)
+
+const onlyRule = "[[workflows.rule]]\nworkflow = \"small\"\n"
+
+const ranOnce = "echo $SATELLE_ITEM >> $stage/ran\ntest -e made-$SATELLE_ITEM\n"
+
+func (m *member) didOnce(stage, id, who string) {
+	m.t.Helper()
+	var second []string
+	for _, a := range m.did(id, engine.OpStarted) {
+		if a.Step == "second" {
+			second = append(second, a.Worker)
+		}
+	}
+	if !slices.Equal(second, []string{who}) {
+		m.t.Errorf("the step of %s was started on %v and not once on %s", id, second, who)
+	}
+	if lapsed := m.did(id, engine.OpLapsed); len(lapsed) != 0 {
+		m.t.Errorf("work of %s lapsed: %+v", id, lapsed)
+	}
+	if n := strings.Count(read(m.t, stage, "ran"), id+"\n"); n != 1 {
+		m.t.Errorf("the script ran %d times for %s", n, id)
+	}
+}
+
+func TestAC3AStepForThePrimeWaitsForItAndTheNextPrimeDoesIt(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{"small.toml": secondOnPrime, "rules.toml": onlyRule}, map[string]string{"hold": hold, "check": ranOnce})
+	fl.bothWork()
+	a, b := fl.hosts[0], fl.hosts[1]
+	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
+	for _, m := range fl.hosts {
+		m.lists("sto_2", func(s Status) []Line { return s.Places }, "(host 1): this machine works on 1 of 1 items", "(host 2): only the prime does this step")
+	}
+	if exists(filepath.Join(fl.stage, "ran")) {
+		t.Error("AC3: the step ran while the prime was full")
+	}
+	a.until("all is sent", func() bool { j, err := a.Joined(); return err == nil && j.Unsent == 0 })
+	a.stop()
+	b.says("this host is prime under number")
+	b.until("the next prime ends the story", func() bool { return b.ended("sto_2") })
+	b.didOnce(fl.stage, "sto_2", "host 2")
+}
+
+func TestAC3AStepForThePrimeIsNotLeftWithAMachineThatIsNotPrimeAnyMore(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.two(offer{Items: 9})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	r := spread{f: w.Factory}.Run(ctx, engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Worker: "host 2", Prime: true})
+	if r.Verdict != engine.Cannot || r.Lost != r.Reason || !strings.Contains(r.Lost, "only the prime does this step") || !strings.Contains(r.Lost, "(host 2) is not prime any more") {
+		t.Errorf("AC3: the report is %+v", r)
+	}
+	if ctx.Err() != nil || len(w.share.errands) != 0 {
+		t.Errorf("AC3: it waited for the other machine: %v, %v", ctx.Err(), w.share.errands)
+	}
+}
+
+func TestAC4AC6AStepForThePrimeRunsThereOnceWithTheWorkOfTheOtherMachine(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	s.items = 2
+	fl := s.fleet(2, "", map[string]string{"small.toml": secondOnPrime, "rules.toml": onlyRule}, map[string]string{"hold": hold, "check": ranOnce})
+	a := fl.hosts[0]
+	fl.ready()
+	a.until("each has two places", func() bool {
+		return !slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool { o, _ := a.offerOf(h); return o.Items != 2 })
+	})
+	var other string
+	for i := 1; other == ""; i++ {
+		id := fmt.Sprintf("sto_%d", i)
+		a.raise(id)
+		a.until(id+" is begun", func() bool { return exists(filepath.Join(fl.stage, id)) })
+		switch who := a.runs(id); {
+		case i == 1 && who != "host 1":
+			t.Fatalf("the first is with %s", who)
+		case who == "host 2":
+			other = id
+		}
+	}
+	for i := 2; fmt.Sprintf("sto_%d", i) != other; i++ {
+		fl.open(fmt.Sprintf("sto_%d", i))
+	}
+	write(t, filepath.Join(fl.stage, "open-"+other), "")
+	a.until(other+" ends", func() bool { return a.ended(other) })
+	if a.runs("sto_1") != "host 1" {
+		t.Errorf("AC6: the first is not at work on the prime any more, but on %q", a.runs("sto_1"))
+	}
+	a.didOnce(fl.stage, other, "host 1")
+	if first := a.did(other, engine.OpStarted)[0]; first.Step != "first" || first.Worker != "host 2" {
+		t.Errorf("AC4: the first step was %s on %s", first.Step, first.Worker)
+	}
+	fl.open("sto_1")
 }
