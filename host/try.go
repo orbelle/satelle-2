@@ -141,13 +141,13 @@ func (f *Factory) bothAgents(ctx context.Context, commit string) (applied, tried
 
 func agentAt(name, commit string) string { return agentOf(name) + " of " + commitOf(commit) }
 
-func (f *Factory) learnTrials(ctx context.Context, c Config, look func(need string, good, bad time.Duration, do func() error)) {
+func (f *Factory) learnTrials(ctx context.Context, c Config, applied map[string]Agent, look func(need string, good, bad time.Duration, do func() error)) {
 	for _, commit := range slices.Compact(slices.Sorted(maps.Values(f.trials(false)))) {
 		look(commitOf(commit), again, again, func() error { return f.hold(ctx, commit) })
 		if f.tree().commit(ctx, commit) == "" {
 			continue
 		}
-		applied, tried, err := f.bothAgents(ctx, commit)
+		tried, err := f.agentsAt(ctx, commit)
 		if err != nil {
 			f.tell(fmt.Sprintf("the agents of %s cannot be read: %v", commitOf(commit), err))
 			continue

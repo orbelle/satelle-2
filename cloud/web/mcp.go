@@ -262,10 +262,12 @@ func (t *toolbox) fill() {
 		Groups       int `json:"groups_page,omitempty"`
 		Orchestrator int `json:"for_the_orchestrator_page,omitempty"`
 		OnHold       int `json:"on_hold_page,omitempty"`
+		Next         int `json:"finish_next_page,omitempty"`
+		Above        int `json:"let_in_above_the_limit_page,omitempty"`
 	}
-	add(t, "overview", "Overview of a factory", "Shows what runs, what waits, what needs a person, what waits for the orchestrator, what is on hold and which stories are held in a factory now, with its queues and its load.",
+	add(t, "overview", "Overview of a factory", "Shows what to finish next because it holds other stories back, what runs, what waits, what needs a person, what waits for the orchestrator, what is on hold and which stories are held in a factory now, with its queues and its load.",
 		func(ctx context.Context, in overview) (pages.Answer, error) {
-			return t.pages.Overview(ctx, in.Factory, in.Runs, in.Waits, in.Person, in.Held, in.Queues, in.Groups, in.Orchestrator, in.OnHold)
+			return t.pages.Overview(ctx, in.Factory, in.Runs, in.Waits, in.Person, in.Held, in.Queues, in.Groups, in.Orchestrator, in.OnHold, in.Next, in.Above)
 		})
 
 	type stories struct {

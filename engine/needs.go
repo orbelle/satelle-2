@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"maps"
 	"slices"
+	"time"
 )
 
 type reach struct {
@@ -14,7 +15,7 @@ type reach struct {
 }
 
 func Needs(applied Applied, state State, id string, brings bool, queued func(string) bool) []string {
-	r := reach{decider{applied: applied, state: state}, queued, map[string]bool{}, map[string]bool{}}
+	r := reach{deciding(applied, state, time.Time{}), queued, map[string]bool{}, map[string]bool{}}
 	r.walk(state.Items[id], brings)
 	delete(r.names, "")
 	return slices.Sorted(maps.Keys(r.names))

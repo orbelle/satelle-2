@@ -311,21 +311,18 @@ func (s started) lives() bool {
 
 func startGroup(t *testing.T) started {
 	t.Helper()
-	s := started{file: filepath.Join(t.TempDir(), "script-"+newUUID()), done: make(chan struct{})}
-	s.Cmd = exec.Command("/bin/sh", "-c", register, s.file, "sleep", "60")
+	s := started{file: filepath.Join(t.TempDir(), "script-"+newUUID()+byKeeper), done: make(chan struct{})}
+	s.Cmd = exec.Command(os.Args[0], Keeping, s.file, "sleep", "60")
 	s.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	must(t, s.Start())
-	t.Cleanup(func() { syscall.Kill(-s.Process.Pid, syscall.SIGKILL) })
-	for range 500 {
-		if exists(s.file) {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	t.Cleanup(func() { syscall.Kill(-s.Process.Pid, syscall.SIGTERM); <-s.done })
+	go func() { s.Wait(); close(s.done) }()
+	for end := time.Now().Add(patience); !exists(s.file) && time.Now().Before(end); {
+		time.Sleep(between)
 	}
 	if g := groupIn(s.file); g.id != s.Process.Pid || g.began == "" {
 		t.Fatalf("%+v is registered and not %d", g, s.Process.Pid)
 	}
-	go func() { s.Wait(); close(s.done) }()
 	return s
 }
 
@@ -348,8 +345,8 @@ func TestNothingRunsBeforeItIsRegisteredAsAWhole(t *testing.T) {
 	write(t, filepath.Join(bin, "ps"), "#!/bin/sh\nexit 1\n")
 	must(t, os.Chmod(filepath.Join(bin, "ps"), 0o755))
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	file := filepath.Join(bin, "script-x")
-	err := exec.Command("/bin/sh", "-c", register, file, "touch", filepath.Join(bin, "ran")).Run()
+	file := filepath.Join(bin, "script-x"+byKeeper)
+	err := exec.Command(os.Args[0], Keeping, file, "touch", filepath.Join(bin, "ran")).Run()
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 75 || exists(filepath.Join(bin, "ran")) || exists(file) {
 		t.Errorf("%v, and it ran or is half registered", err)

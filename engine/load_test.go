@@ -167,3 +167,38 @@ func TestAC1AgentWaitIsRefusedWhereNoAgentIsAwaited(t *testing.T) {
 		}
 	}
 }
+
+func TestAC5PrimeIsOnlyForTheWorkOfAStep(t *testing.T) {
+	const fault = ": it has prime, and only the work of an agent or a command is given to a machine"
+	for _, c := range []struct{ step, want string }{
+		{"pr", ""},
+		{"code", ""},
+		{"unit-tests", fault},
+		{"done", fault},
+		{"blocked", fault},
+	} {
+		at := "[steps." + c.step + "]"
+		set := loaded(t, edited(t, "delivery.toml", at, at+"\nprime = true"))
+		if !set.Workflows["delivery"].Steps[c.step].Prime {
+			t.Errorf("%s: the key is not read", c.step)
+		}
+		got := ""
+		if _, err := Check(set); err != nil {
+			got = err.Error()
+		}
+		want := c.want
+		if want != "" {
+			want = "workflow delivery, step " + c.step + want
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", c.step, got, want)
+		}
+	}
+	_, err := Check(loaded(t, edited(t, "delivery.toml", "command = \"pr\"", "person = \"reader\"\nprime = true")))
+	if err == nil || !strings.Contains(err.Error(), "step pr"+fault) {
+		t.Errorf("a step of a person: %v", err)
+	}
+	if _, err := Load(edited(t, "factory.toml", "[gates.vet]", "[gates.vet]\nprime = true")); err == nil || !strings.Contains(err.Error(), "gates.vet.prime") {
+		t.Errorf("a gate: %v", err)
+	}
+}

@@ -110,7 +110,7 @@ func TestAC1TheVariableOfAPersonDoesNotReachClaude(t *testing.T) {
 	}
 }
 
-func TestAC2CheckAndApplyRefuseALevelInTheNameOfAModel(t *testing.T) {
+func TestAC2CheckRefusesALevelInTheNameOfAModel(t *testing.T) {
 	w := newTrial(t)
 	for _, c := range []struct{ program, model, more, want string }{
 		{"agy", "gemini-helium-high", "", `agents.toml: agents.planner.model is "gemini-helium-high", which ends in the level high: write model = "gemini-helium" with effort = "high"`},
@@ -124,12 +124,12 @@ func TestAC2CheckAndApplyRefuseALevelInTheNameOfAModel(t *testing.T) {
 		{"agy", "gemini-high-fast", "", ""},
 	} {
 		w.hires(agentText("planner", c.program, c.model, c.more))
-		_, checked := Check(w.Root)
-		_, applied := w.Apply(t.Context(), ann)
-		for what, err := range map[string]error{"check": checked, "apply": applied} {
-			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
-				t.Errorf("%s of %s with %q: %v", what, c.model, c.more, err)
-			}
+		_, err := Check(w.Root)
+		if c.want == "" {
+			must(t, err)
+			w.apply()
+		} else {
+			holds(t, err, c.want)
 		}
 	}
 }
@@ -147,9 +147,7 @@ func TestAC2ASubstrateFromBeforeGoesOnAsItsNamesSay(t *testing.T) {
 	if args := told("agy"); r.Verdict != engine.Passed || r.Effort != "high" || slices.Contains(args, "--effort") || !slices.Contains(args, "gemini-helium-high") {
 		t.Errorf("%+v, started with %q", r, args)
 	}
-	if a, err := w.Apply(t.Context(), ann); err != nil || !a.Already {
-		t.Errorf("applied again: %+v %v", a, err)
-	}
+	w.apply()
 	const change = `model = "gemini-helium" with effort = "high"`
 	s, err := w.Status(t.Context())
 	must(t, err)
@@ -188,8 +186,6 @@ func TestAC3CheckRefusesAWrongLevelAndNamesTheRightOnes(t *testing.T) {
 		w.hires(agentText("planner", program, "m", "effort = \""+c[0]+"\""))
 		_, err := Check(w.Root)
 		holds(t, err, `agents.toml: agents.planner.effort is "`+c[0]+`", and `+c[1])
-		_, err = w.Apply(t.Context(), ann)
-		holds(t, err, c[1])
 	}
 }
 

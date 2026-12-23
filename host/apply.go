@@ -40,10 +40,10 @@ func (f *Factory) Apply(ctx context.Context, by engine.Actor) (Applying, error) 
 		return a, err
 	}
 	agents, err := f.agentsAt(ctx, commit)
-	if err != nil {
-		return a, err
+	if err == nil {
+		err = levels(agents)
 	}
-	if err := levels(agents); err != nil {
+	if err != nil {
 		return a, err
 	}
 	if others, own := f.stranded(ctx, set, c, agents, os.Getenv("SATELLE_ITEM")); len(others)+len(own) != 0 {
@@ -222,6 +222,7 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	}
 	set.People = c.People
 	set.Trial = c.Trial
+	set.Remotes = c.Remotes
 	set.Repositories = slices.Sorted(maps.Keys(c.Repositories))
 	notes, err := engine.Check(set)
 	if err != nil {
@@ -276,6 +277,9 @@ func unfilled(set *engine.Set, c Config) []string {
 	}
 	for _, name := range slices.Sorted(maps.Keys(set.Queues)) {
 		person(set.From["queue "+name]+": queue "+name, set.Queues[name].By...)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Remotes)) {
+		person(configFile+": remotes."+name, c.Remotes[name].By...)
 	}
 	return notes
 }
@@ -335,6 +339,12 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		secret(fmt.Sprintf("%s: repositories.%s", configFile, name), c.Repositories[name].Secrets...)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Remotes)) {
+		r := c.Remotes[name]
+		at := fmt.Sprintf("%s: remotes.%s", configFile, name)
+		scripts(at, r.Check, r.Start, r.Stop)
+		secret(at, append(slices.Clone(r.Secrets), r.Key)...)
 	}
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
 		for _, variable := range agents[name].SignIn {

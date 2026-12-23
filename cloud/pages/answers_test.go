@@ -73,7 +73,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	}), "fac_1 3 false /f/fac_1/", "fac_3 0 true /f/fac_3/")
 	w.shows(page, "Scriptorium needs you: 3", "Broken its ledger cannot be read now")
 
-	o, page := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1))
+	o, page := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
 	for _, l := range append(slices.Clone(o.Runs.Items), o.Waits.Items...) {
 		w.shows(page, strings.TrimSpace(l.Title+" "+l.Story+" "+l.Step+" "+strings.TrimPrefix(l.What, "waits for a machine: ")))
 	}
@@ -138,7 +138,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 
 	r, page := told[pages.ReleasesAnswer](w)(p.Releases(ctx, "fac_1", 1, 1, 1))
 	same("the queues with what they carry", keys(r.Carried, func(c pages.CarriedAnswer) string { return c.Queue + " " + c.Story + " " + c.Title }), "monday sto_4 Ballad")
-	w.shows(page, r.Queues.Items[0].Queue+" "+r.Queues.Items[0].What+" Ballad")
+	w.shows(page, r.Queues.Items[0].Queue+" "+r.Queues.Items[0].What+" 1", "Carries Ballad")
 	w.must(w.book.Do(w.offer(), patron, ""))
 	r, page = told[pages.ReleasesAnswer](w)(p.Releases(ctx, "fac_1", 1, 1, 1))
 	same("the tasks", keys(r.Tasks, func(r pages.RowAnswer) string { return fmt.Sprint(r.Story, " ", r.Step, " ", r.Carries) }), "tsk_1 rolling 1")
@@ -155,7 +155,12 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	same("the agents", keys(m.Agents, func(a pages.AgentAnswer) string {
 		return fmt.Sprint(a.Agent, " ", a.Machine, " ", a.State, " ", a.Reason)
 	}), "scribe 4 working ", "scribe 7 failing no ink")
-	w.shows(page, "nuc (host 4) orchestrates and works ann (person) satelle v2.4.0", "attic (host 7): failing", "no ink")
+	w.shows(page, "nuc prime idle", "attic worker works", "scribe quill goose clerk")
+	w.source.hosts[1].Serves = true
+	for of, want := range map[string]string{"machine 4": "Signed in by ann (person) Version satelle v2.4.0", "machine 7": "Works on Run here", "agent scribe 7": "attic fails: no ink", "queue monday": "What queue monday holds nothing"} {
+		_, page := told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "", of, 0))
+		w.shows(page, want)
+	}
 }
 
 func nasty(n int) string { return strings.Repeat("é\"<b>\\\n\x01日", n) }
@@ -314,7 +319,7 @@ func TestAC5AnswersAreShortAndTheRestCanBeAsked(t *testing.T) {
 	w := crowded(t)
 	p, ctx := w.answers(), t.Context()
 	overview := func(at [4]int) (pages.OverviewAnswer, string) {
-		return told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", at[0], at[1], at[2], 1, at[3], 1, 1, 1))
+		return told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", at[0], at[1], at[2], 1, at[3], 1, 1, 1, 1, 1))
 	}
 	id := func(l pages.LineAnswer) string { return l.Story + l.Queue }
 	link := func(l pages.LineAnswer) string {
@@ -353,7 +358,7 @@ func TestAC5AnswersAreShortAndTheRestCanBeAsked(t *testing.T) {
 		r, at := told[pages.ReleasesAnswer](w)(p.Releases(ctx, "fac_1", 1, page, 1))
 		return r.Carried, at
 	})
-	walk(w, "the machines", func(m pages.MachineAnswer) string { return fmt.Sprint(m.ID) }, func(m pages.MachineAnswer) string { return fmt.Sprintf("(host %d)", m.ID) }, func(page int) (pages.List[pages.MachineAnswer], string) {
+	walk(w, "the machines", func(m pages.MachineAnswer) string { return fmt.Sprint(m.ID) }, func(m pages.MachineAnswer) string { return fmt.Sprintf(`id="machine-%d"`, m.ID) }, func(page int) (pages.List[pages.MachineAnswer], string) {
 		m, at := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", page, 1))
 		return m.Machines, at
 	})
@@ -364,7 +369,7 @@ func TestAC5AnswersAreShortAndTheRestCanBeAsked(t *testing.T) {
 
 	known := map[string]string{}
 	for _, ask := range []func() (pages.Answer, error){
-		func() (pages.Answer, error) { return p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1) },
+		func() (pages.Answer, error) { return p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1) },
 		func() (pages.Answer, error) { return p.Stories(ctx, "fac_1", pages.Filter{}, 7) },
 		func() (pages.Answer, error) { return p.Story(ctx, "fac_1", "sto_00000000", 1, 1, 1) },
 		func() (pages.Answer, error) { return p.Story(ctx, "fac_1", "sto_00000000", 1, 13, 1) },
@@ -417,7 +422,7 @@ func TestAC7AnAnswerReadsNoMoreThanWhatIsNew(t *testing.T) {
 	w := filled(t)
 	w.page("/f/fac_1/")
 	w.source.read = 0
-	a, err := w.answers().Overview(t.Context(), "fac_1", 1, 1, 1, 1, 1, 1, 1, 1)
+	a, err := w.answers().Overview(t.Context(), "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
 	w.must(err)
 	if u, err := url.Parse(a.Page); err != nil || u.Path != "/f/fac_1/" || w.source.read != 0 {
 		t.Errorf("AC7: after its page the answer for %s read %d events", a.Page, w.source.read)

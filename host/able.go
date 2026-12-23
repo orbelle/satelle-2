@@ -140,12 +140,12 @@ func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 }
 
 func (f *Factory) learn(ctx context.Context) error {
-	if f.lacks(ctx) != nil {
-		return nil
-	}
 	source, err := f.source()
 	if err != nil {
 		return err
+	}
+	if f.lacksAt(ctx, source) != nil {
+		return nil
 	}
 	unread := f.unreadable(ctx, source)
 	f.able.mu.Lock()
@@ -206,6 +206,9 @@ func (f *Factory) learn(ctx context.Context) error {
 		})
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Secrets)) {
+		if c.onlyRemotes(name) {
+			continue
+		}
 		look(secretOf(name), secretGood, secretBad, func() error {
 			ctx, cancel := context.WithTimeout(ctx, trying)
 			defer cancel()
@@ -220,7 +223,7 @@ func (f *Factory) learn(ctx context.Context) error {
 			return f.answers(ctx, name, agents[name], c)
 		})
 	}
-	f.learnTrials(ctx, c, look)
+	f.learnTrials(ctx, c, agents, look)
 	f.able.mu.Lock()
 	maps.DeleteFunc(f.able.found, func(need string, _ finding) bool { return !known[need] })
 	f.able.whole = f.able.whole || ctx.Err() == nil
@@ -283,6 +286,7 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	if f.unchecked() {
 		o.Items = 0
 	}
+	o.Remote = f.remoteID
 	o.Aside, o.Ends, o.Refused = aside, f.ends.Load(), refused
 	if f.role.draining() {
 		for _, a := range f.Book.Begun(func(engine.Action) bool { return true }) {

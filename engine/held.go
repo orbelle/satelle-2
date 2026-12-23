@@ -31,7 +31,7 @@ func SetAside(applied Applied, state State, id string) (Aside, bool) {
 	if it == nil || it.Ended {
 		return Aside{}, false
 	}
-	step := decider{applied, state, time.Time{}}.view(it).step
+	step := deciding(applied, state, time.Time{}).view(it).step
 	switch {
 	case it.Paused != nil:
 		return Aside{ForHold, it.Paused.At, true}, true
@@ -46,12 +46,12 @@ func Awaits(applied Applied, state State, now time.Time, id string) string {
 	if it == nil {
 		return ""
 	}
-	awaits, _ := decider{applied, state, now}.view(it).awaits()
+	awaits, _ := deciding(applied, state, now).view(it).awaits()
 	return strings.TrimSuffix(fmt.Sprintf("%s is at %s and %s", id, it.Step, awaits), " and ")
 }
 
 func Holding(applied Applied, state State, now time.Time) (all []Held) {
-	d := decider{applied, state, now}
+	d := deciding(applied, state, now)
 	for _, id := range state.Order {
 		v := d.view(state.Items[id])
 		if !v.held() || v.it.Paused != nil || v.step.For != "" {
@@ -88,6 +88,8 @@ func (v view) awaits() (what string, asks bool) {
 		return "", false
 	case v.it.Paused != nil:
 		return "is " + v.onHold(), false
+	case v.queues():
+		return "waits for " + v.roomFor(), false
 	case v.it.Request != nil:
 		return "waits for the gates of its move to " + v.it.Request.To, false
 	case v.it.Stay != "":
@@ -102,6 +104,10 @@ func (v view) awaits() (what string, asks bool) {
 			for _, name := range group {
 				g := v.set.Gates[name]
 				if verdict, _, _ := v.gate(name, v.it.EnteredBy, false); verdict != "" || v.unmet(g.When) != "" {
+					continue
+				}
+				if g.Room != 0 {
+					open = append(open, v.roomFor())
 					continue
 				}
 				if g.Person != "" {
@@ -129,6 +135,9 @@ func (v view) awaits() (what string, asks bool) {
 	}
 	asks = len(wants) == 0 && v.step.Pass == ""
 	onward, moves := []string{v.step.Pass}, []string{}
+	if v.judgesRoom(v.step.Gates) != "" {
+		onward = nil
+	}
 	if v.step.Pass == "" {
 		onward = nil
 		for _, r := range v.routes() {
@@ -136,7 +145,9 @@ func (v view) awaits() (what string, asks bool) {
 			if s := v.flow.Steps[to]; s.End || s.Park {
 				continue
 			}
-			onward = append(onward, to)
+			if v.judgesRoom(r.Gates) == "" {
+				onward = append(onward, to)
+			}
 			moves = append(moves, strings.TrimSuffix("a move to "+to+" by "+strings.Join(r.By, " or "), " by "))
 		}
 	}

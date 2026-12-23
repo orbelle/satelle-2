@@ -19,7 +19,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | Key | What it says |
 |---|---|
 | `name` | The name of the factory. |
-| `machine.items` | How many items this machine works on at once, at least 1. With `parallel.limit` it can be left out, and is then that limit; it is never more. An item that only waits for a person or for an answer from outside takes no place. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that has waited longest. |
+| `machine.items` | How many items this machine works on at once, at least 1. With `parallel.limit` it can be left out, and is then that limit; it is never more. An item that only waits for a person or for an answer from outside takes no place. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next". |
 | `machine.pressure.cpu` | No new item is taken while the CPU pressure of the machine, `avg10` in percent, is above this. |
 | `machine.pressure.memory` | The same for memory. |
 | `machine.pressure.io` | The same for input and output. |
@@ -45,6 +45,88 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
 | `trial.ends` | The steps at which a trial ends. See "A trial of a commit". |
 | `trial.secrets` | The secrets that a trial may use. |
+| `remotes.NAME.check` | The script that tells whether the machine is there, and keeps it awake while it works. See "Remotes". |
+| `remotes.NAME.start` | The script that starts the machine. |
+| `remotes.NAME.stop` | The script that ends it. |
+| `remotes.NAME.key` | The secret that holds the private half of a key for work. Only `start` is given it. |
+| `remotes.NAME.secrets` | The secrets that all three scripts are given. May be left out. |
+| `remotes.NAME.most` | How many of these machines may be there at once, at least 1. |
+| `remotes.NAME.after` | How long an item has waited for a machine before one is started for it. |
+| `remotes.NAME.idle` | How long one may have no work before it is stopped. |
+| `remotes.NAME.life` | The longest that one may be there. Longer than `limit`, because `stop` is started that much earlier. |
+| `remotes.NAME.silent` | How long one may take until it can take work, and how long it may not answer after that. |
+| `remotes.NAME.every` | How often `check` runs, and how often a `stop` that failed is tried again. |
+| `remotes.NAME.limit` | How long one of these scripts may take. |
+| `remotes.NAME.tries` | After how many failed ones in a row Satelle starts no more by itself, at least 1. |
+| `remotes.NAME.by` | The people and roles that may start, stop and switch it. Without it, anybody whom `people` names. |
+
+### Remotes
+
+A remote is a machine that Satelle starts when work waits, and stops when there is none. It works as any other
+machine that has joined; what kind of machine it is, only the three scripts know. A factory without the table
+`remotes` starts none. A program from before these keys cannot read the file: set them only when every machine of the
+factory runs a release that knows them. All keys but `secrets` and `by` are needed.
+
+```toml
+[remotes.box]
+check = "box-check"
+start = "box-start"
+stop = "box-stop"
+key = "WORKER_KEY"
+secrets = ["BOX_TOKEN"]
+most = 2
+after = "2m"
+idle = "10m"
+life = "8h"
+silent = "15m"
+every = "1m"
+limit = "5m"
+tries = 3
+
+[secrets.WORKER_KEY]
+command = "read-worker-key"
+
+[secrets.BOX_TOKEN]
+command = "read-box-token"
+```
+
+Only the host that is prime runs the scripts, and only when the factory has joined a server. They run in the root of
+the factory and are given, besides their secrets:
+
+| Variable | What it holds |
+|---|---|
+| `SATELLE_REMOTE` | The ID of this one machine. The machine must have it in the environment of `satelle serve`, or it is never known as the one that was started. |
+| `SATELLE_REMOTE_NAME` | The NAME of the remote. |
+| `SATELLE_SERVER` | The address of the server. |
+| `SATELLE_FACTORY_URL` | The git address of the factory, empty when it has none. |
+| `SATELLE_REMOTE_LIFE` | `life` in seconds, so that the provider can also set an end of its own. |
+| `SATELLE_REMOTE_ITEMS` | The items that it works on now, with a space between them. Empty when it has none. |
+| `SATELLE_AGENT_SIGNIN_KEY` | For `start` alone: the value of `key`. |
+
+| Exit code | `check` | `start` | `stop` |
+|---|---|---|---|
+| 0 | The machine is there. | It was started. | It is not there any more. |
+| 75 | It cannot be told: it looks again. | It was not started. | It is not stopped: it tries again. |
+| any other | It is not there. | It was not started. | It is not stopped: it tries again. |
+
+- `start` runs again with the same `SATELLE_REMOTE` when a new prime cannot know whether it was carried out. It must
+  not make a second machine. `stop` passes also when nothing is there.
+- Hand secrets on in the environment, as `docker run --env NAME` does, and never as an argument: other programs on the
+  machine can read those. What a script prints is recorded, with the values of the secrets taken out.
+- A variable of `agents.NAME.sign_in` cannot also be the name of a secret. Give the secret another name, and let
+  `start` hand it on under the right one.
+- **Awake.** Some providers pause a machine that is quiet, and a step can be quiet for an hour. While
+  `SATELLE_REMOTE_ITEMS` is not empty, `check` must do what this provider counts as activity, such as a call into
+  the machine, and wake it when it is paused. Set `every` shorter than the time after which the provider pauses it. A
+  machine that was paused all the same loses its step to another one.
+- A remote that has a step open is at work, however quiet it is. `idle` counts from when its last one ended. One that has
+  just joined has 10 seconds to get its first work, also when `idle` is shorter.
+- One failed when it was not started, did not join, no longer answered or was gone, or when it ended without having done a
+  step while work waited. After `tries` in a row no more are started, and the page and `satelle status` say why. A person who
+  starts one, or switches remotes on, begins the count again.
+- What waits for a repository without a commit at its git remote, or for the `limit` of an agent, starts none.
+- With the table `parallel` one is started only while more machines let the factory work on more items. While the hard
+  limit or the history holds the number down, none is.
 
 ### How many items a machine takes
 
@@ -125,7 +207,8 @@ one, or uses a secret that is not listed, and when one of its agents signs in wi
 signs in with. `ends` and `secrets` are fixed when the trial is raised: a later apply does not change them.
 
 A trial is not looked at again while it waits, and what it finished does not count in the history of `parallel`. While
-it is at work it takes a place like any other story.
+it is at work it takes a place like any other story. It does not count as waiting or as held back, never stands before
+another story in the line for room, and is not urgent.
 
 ## agents.toml
 
@@ -175,6 +258,7 @@ and `waiting` are each written once.
 | `name` | The name of the workflow. |
 | `start` | Its first step. |
 | `waits` | The step at which its stories wait for a place and for the stories they depend on. Without it that is `start`. See "An inbox before the backlog". |
+| `urgent` | With `true`, the stories of this workflow are urgent. See "Which item is next". |
 | `stuck` | Where an item goes when a step could not be done, unless the step says otherwise. |
 | `look.gate` | The gate that judges a waiting story again. It is a `command`, or a `review` with one agent, and no step or route of the workflow names it. See "Waiting stories are looked at again". |
 | `look.after` | A story is due this long after it was raised or last looked at. |
@@ -192,6 +276,7 @@ and `waiting` are each written once.
 | `steps.NAME.writes` | The files the agent may write, as patterns. |
 | `steps.NAME.commands` | The scripts the agent may run. |
 | `steps.NAME.secrets` | The secrets the command is given. |
+| `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or its lease has run out. Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.needs` | Gates that must have passed before the work starts. |
 | `steps.NAME.gates` | Gates on the work, in order. Those in an inner list run together. |
 | `steps.NAME.queue` | The queue the item then waits in. |
@@ -241,6 +326,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.ask` | The script that puts the question outside. It runs once for each revision. |
 | `gates.NAME.answer` | The script that looks for the answer. |
 | `gates.NAME.every` | How long after `answer` ended it is started again, for a gate with `ask`. Without it `answer` is run at each look of `serve`, twice a second. A new question, and a restart of `serve`, look at once. |
+| `gates.NAME.room` | The gate judges whether there is room for one more story at the step that `waits` names. It is told which stories finished within this length of time, up to now. See "A gate that judges the room". |
 | `gates.NAME.limit` | How long the gate may take, counted from when it was asked. After that it could not be done. |
 | `gates.NAME.agent_wait` | The same for each agent of the gate by itself: how long it may be waited for in all, in one stay at the step, while it is at its limit. After that it could not judge, which is no failure. The gate of a route counts anew for each move that is asked for. Where the step has `agent_wait` too, the one that ends first counts. Only for a gate with `agents`. |
 | `gates.NAME.secrets` | The secrets its scripts are given. |
@@ -267,19 +353,56 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | Key | What it says |
 |---|---|
 | `workflows.default` | The workflow of a story that no rule fits. |
+| `workflows.urgent` | How many urgent stories count as urgent at once. It is needed, and at least 1, when a workflow or a rule is marked `urgent`. |
 | `workflows.rule.category` | A `[[workflows.rule]]` fits a story that has all it names. The first that fits is taken. This is the category. |
 | `workflows.rule.tag` | The tag. |
 | `workflows.rule.repository` | The repository. |
 | `workflows.rule.workflow` | The workflow of the stories it fits. |
+| `workflows.rule.urgent` | With `true`, a story that this rule fits, and that is on its workflow, is urgent. |
 | `depends.tag` | With `after`, a story tagged `after:ID` waits for that story at the first step of its workflow, or at the one that `waits` names. |
 | `depends.met_by` | The ends that end the wait. |
+| `depends.passes` | How often other work may start before an item that waited longer, because it holds more back, at least 1. After that the item goes first. Without it the order does not look at what an item holds back. |
 | `groups.name` | The name of a group of steps that is shown as one. |
 | `groups.steps` | Its steps. |
 | `groups.busy` | The number of items from which it is shown as busy. |
 | `groups.over` | The number of items from which it is shown as over. |
 | `groups.at_once` | How many items one machine works on at these steps at once. Without it there is no limit but the machine's. |
 
+### Which item is next
+
+A free place on a machine goes to the first item in this order, and so does a free session of an agent with `at_once`,
+for a step and for a gate:
+
+1. An urgent story, or a task that carries one.
+2. A task that carries items.
+3. An item that has left the step at which it waits.
+4. A new one.
+
+Within each, with `depends.passes`, the item goes first that holds the most others back. It holds back every story that
+waits for it by the tag of `depends`, and every story that waits for one of those, through the whole chain. A task holds
+back what waits for the stories it carries. Of those that hold back as many, the one that has waited longest is first.
+An item that was passed over `depends.passes` times goes before those that hold more back, so none waits without end.
+The number is the factory's: without it, within each the item that has waited longest is first.
+
+A story is marked urgent by `urgent` in its workflow or in its rule. The first `workflows.urgent` of the marked stories
+count, in the order in which they were raised. One that is on hold, set aside, before the step where stories wait, or
+waiting for another story does not count and takes none of that number. An urgent story keeps its mark through all its
+steps. Nothing that runs is stopped for it, and with `parallel.limit` it takes the next place that becomes free: a story
+that goes on to its next step keeps the place it has. Above the number a marked story goes in the ordinary order.
+
+Set `room`, `urgent` and `depends.passes` only when every machine and the server run a release that knows them: an older
+one cannot read them.
+
 ### How many stories may wait
+
+There are two ways to limit them, and the factory chooses: a gate that judges the room, or the table `waiting`. With
+neither there is no limit. Where such a gate judges a move, the table does not.
+
+`satelle status`, the screen and the page of the factory show how many stories are ready to start and how many wait for
+another one, and under "finish next" the stories that hold others back: how many, at which step and for how long. One
+that is stopped or needs a person stands first.
+
+#### The table
 
 The table `waiting` limits the stories at the step where they wait: the one that `waits` of their workflow names, or
 else its first. Without it there is no limit.
@@ -303,6 +426,100 @@ resumed, revised and sent back.
 A story on hold is not counted, whether `satelle hold` put it there or it is at a parked step with `for = "hold"`. How
 many are on hold is shown beside the limit. A story that goes on at the step where stories wait is not refused, so more
 than the limit can then wait there. See [Put a story on hold](RUN.md#put-a-story-on-hold).
+
+#### A gate that judges the room
+
+A gate with `room` decides itself how many stories may wait, and what happens above that. It is a `command`, or a
+`review` with one agent. It stands alone and last in the `gates` of a step before the one that `waits` names, whose
+`pass` leads there, or of a route from named steps before it to there. Such a step has no `limit` and no `queue`.
+
+It is given these facts of the factory, as variables of a script or in the prompt of a review:
+
+- the stories that wait at that step: those that are ready to start, and those that wait for another story. One that
+  failed there and stays until it changes is among them, and is also stopped;
+- those on hold and those that are stopped, once they have been let in;
+- those that finished within `room`;
+- how many others each story holds back.
+
+A script answers with its exit code. When it passes there is room. It can write `room` or `above` on the first line of
+`SATELLE_ANSWER`: `above` says that there is no room and that the story is let in all the same. A review answers `room`,
+`above` or `full`. The reason is in the ledger, and `satelle status` lists the stories that were let in above the limit
+with it.
+
+When it fails there is no room. The story is not lost and not sent back: it waits at its step, and keeps the move that was
+asked for. The gate is asked again when one of the facts has changed, for example when a story finished, and not before.
+A story that was let in is not judged again. An answer that was given in an outage of the server counts only when the
+facts are still the same.
+
+One story is judged at a time, in the order of `satelle order ID...`, and then the oldest first. A story is in that line
+once all else has passed that its step or its route asks for. When the first is refused the next is asked on the same
+facts, so any story can be let in. A story in the line can still be moved elsewhere, and be revised, which takes away the
+move that was asked for.
+
+```toml
+name = "delivery"
+start = "inbox"
+waits = "backlog"
+
+[steps.inbox]
+
+[steps.backlog]
+command = "plan"
+pass = "build"
+
+[steps.build]
+command = "build"
+pass = "done"
+
+[steps.done]
+end = true
+
+[[route]]
+from = ["inbox"]
+to = "backlog"
+by = ["owner"]
+gates = ["story-shape", "room"]
+
+[gates.story-shape]
+command = "story-shape"
+
+[gates.room]
+command = "room"
+room = "7d"
+
+[workflows]
+default = "delivery"
+
+[depends]
+tag = "after"
+met_by = ["done"]
+```
+
+The step `backlog` has work of its own, so a story waits there until it has a place. Without work or a gate there, a story
+that waits for no other one goes on at once to the next step and is not counted.
+
+`.satelle/scripts/room` lets in as many as were finished in that week, and at least 3. A bug is let in above that:
+
+```sh
+#!/bin/sh
+set -eu
+count() { echo $#; }
+waits=$(count $SATELLE_READY $SATELLE_DEPENDENT)
+most=$(count $SATELLE_FINISHED)
+[ "$most" -ge 3 ] || most=3
+said="$waits wait and the limit is $most"
+if [ "$waits" -lt "$most" ]; then
+	echo "$said"
+elif [ "$SATELLE_CATEGORY" = bug ]; then
+	echo above > "$SATELLE_ANSWER"
+	echo "a bug is let in: $said"
+else
+	echo "$said"
+	exit 1
+fi
+```
+
+A review can cost one session for each story in the line each time the facts change. A script costs none.
 
 ### Another repository for a story
 
@@ -474,11 +691,16 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_CARRIES` | The items that a task carries, with a space between them. |
 | `SATELLE_CARRIED_REVISIONS` | Their revisions, in the same order. |
 | `SATELLE_SEND_BACK` | A file for a task's step: each line, `ID REASON`, sends that item back as failed. It counts only when the script passes. |
-| `SATELLE_ANSWER` | For the gate of `look`: a file for the answer on its first line, and after it the IDs of the stories that made it so. It counts only when the script passes. |
+| `SATELLE_ANSWER` | For the gate of `look`: a file for the answer on its first line, and after it the IDs of the stories that made it so. For a gate with `room`: a file for `room` or `above`, which can be left empty. It counts only when the script passes. |
 | `SATELLE_CODE` | For the gate of `look`: the commit that the story is judged against. The script runs in the worktree of the story, and reads that commit with git. |
-| `SATELLE_FINISHED` | For the gate of `look`: the stories of the repository that finished since the last look, with a space between them. |
+| `SATELLE_FINISHED` | For the gate of `look`: the stories of the repository that finished since the last look, with a space between them. For a gate with `room`: the stories of the factory that finished within that time. |
 | `SATELLE_BESIDE` | The same for the stories that wait there too. |
 | `SATELLE_DEPENDENTS` | The same for the stories that wait for this one. |
+| `SATELLE_READY` | For a gate with `room`: the stories that are ready to start, with a space between them. |
+| `SATELLE_DEPENDENT` | The same for those that wait for another story. |
+| `SATELLE_ON_HOLD` | The same for those on hold. |
+| `SATELLE_STOPPED` | The same for those that are stopped. |
+| `SATELLE_HOLDS_BACK` | For a gate with `room`: `ID=NUMBER` for each story that holds others back, with a space between them. |
 | `SATELLE_MOVE_BY` | For a gate on a route: who asked for the move. |
 | `SATELLE_MOVE_TO` | The step the move goes to. |
 | `SATELLE_MOVE_REASON` | The reason given for it. |

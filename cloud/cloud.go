@@ -61,8 +61,15 @@ const (
 	ActStart  = "start"
 	ActNew    = "new"
 	ActChange = "change"
+	ActRemote = "remote"
 	Yes       = "yes"
 	No        = "no"
+
+	RemoteStart = "start"
+	RemoteStop  = "stop"
+	RemoteOff   = "off"
+	RemoteOn    = "on"
+	Remotes     = "remotes"
 )
 
 func Means(kind, host string) string {
@@ -134,10 +141,28 @@ type Host struct {
 
 func (h Host) Worker() string { return fmt.Sprintf("host %d", h.ID) }
 
+func NameOf(hosts []Host, id int64) string {
+	i := slices.IndexFunc(hosts, func(h Host) bool { return h.ID == id })
+	if i < 0 {
+		return fmt.Sprintf("machine %d", id)
+	}
+	name := hosts[i].Machine
+	if slices.ContainsFunc(hosts, func(h Host) bool { return h.ID != id && h.Machine == name }) {
+		return fmt.Sprintf("%s (machine %d)", name, id)
+	}
+	return name
+}
+
 func (h Host) Cannot() string {
 	var said struct{ Cannot string }
 	json.Unmarshal(h.Offer, &said)
 	return said.Cannot
+}
+
+func (h Host) Remote() string {
+	var said struct{ Remote string }
+	json.Unmarshal(h.Offer, &said)
+	return said.Remote
 }
 
 type Load struct {
@@ -180,10 +205,56 @@ func (h Host) Lacks() []Lack {
 
 func (h Host) Load() *Load {
 	var offer struct{ Load *Load }
-	if !h.Serves || json.Unmarshal(h.Offer, &offer) != nil {
+	if h.Gone || !h.Serves || json.Unmarshal(h.Offer, &offer) != nil {
 		return nil
 	}
 	return offer.Load
+}
+
+type can struct {
+	Items int
+	Full  string
+}
+
+func (h Host) can() (c can) {
+	if json.Unmarshal(h.Offer, &c) != nil {
+		return can{}
+	}
+	return c
+}
+
+func (h Host) Places() int {
+	if h.Gone || !h.Serves {
+		return 0
+	}
+	if l := h.Load(); l != nil {
+		return l.Most
+	}
+	return h.can().Items
+}
+
+func (h Host) TakesLess() (why []string) {
+	l, c := h.Load(), h.can()
+	switch cannot := h.Cannot(); {
+	case cannot != "" && !h.Gone:
+		why = append(why, "cannot work: "+cannot)
+	case h.Gone || !h.Serves:
+		why = append(why, "its serve does not run")
+	default:
+		if l != nil && l.Number < l.Most {
+			why = append(why, l.Takes())
+		}
+		if c.Full != "" {
+			why = append(why, c.Full)
+		}
+		if !h.Prime && c.Items == 0 {
+			why = append(why, "it does not say what it can do")
+		}
+	}
+	for _, lack := range h.Lacks() {
+		why = append(why, fmt.Sprintf("it has not got %s: %s", lack.What, lack.Why))
+	}
+	return why
 }
 
 func (l Load) Takes() string {
@@ -249,7 +320,7 @@ func PrimeOf(hosts []Host) (Host, bool) {
 func PrimeRuns(hosts []Host) string {
 	prime, found := PrimeOf(hosts)
 	if !found {
-		return "no host is prime now"
+		return "no machine is prime now"
 	}
 	if p := prime.Runs(); p != nil {
 		return "the prime runs " + p.String()
@@ -337,6 +408,8 @@ func (a Act) Whole() bool {
 		return a.About != "" && a.For != 0 && (a.Answer == Yes || a.Answer == No)
 	case ActStart:
 		return a.About != ""
+	case ActRemote:
+		return a.About != "" && slices.Contains([]string{RemoteStart, RemoteStop, RemoteOff, RemoteOn}, a.To)
 	case ActNew:
 		return a.About == "" && a.For == 0 && a.Story != nil
 	case ActChange:

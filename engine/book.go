@@ -160,7 +160,7 @@ func (b *Book) Left(a Action) (time.Duration, bool) {
 	if it == nil || a.Kind != KindAgent && a.Kind != KindCold || !it.Waiting[key(a.Gate, a.Part)] {
 		return 0, false
 	}
-	v := decider{b.f.applied, b.f.state, b.now()}.view(it)
+	v := deciding(b.f.applied, b.f.state, b.now()).view(it)
 	left, _, set := v.patience(a.Gate, a.Part, v.flow.asks(it))
 	return max(0, left), set
 }
@@ -178,7 +178,7 @@ func (b *Book) Standing(id string) []Standing {
 	if it == nil {
 		return nil
 	}
-	v := decider{b.f.applied, b.f.state, b.now()}.view(it)
+	v := deciding(b.f.applied, b.f.state, b.now()).view(it)
 	var out []Standing
 	add := func(groups [][]string, since uint64, fresh bool) {
 		for _, name := range slices.Concat(groups...) {
@@ -203,7 +203,7 @@ func (b *Book) Standing(id string) []Standing {
 }
 
 func (b *Book) view(id string) (view, error) {
-	return decider{b.f.applied, b.f.state, b.now()}.open(id)
+	return deciding(b.f.applied, b.f.state, b.now()).open(id)
 }
 
 func (d decider) open(id string) (view, error) {
@@ -242,7 +242,7 @@ func (b *Book) Create(id string, c Created, by Actor) error {
 			return entry{}, refuse("%s has no workflow: %q is not an applied one", id, n.Workflow)
 		}
 		if flow.Place() == flow.Start {
-			note, err := decider{b.f.applied, b.f.state, b.now()}.room("no new story is taken", c.Category, c.Tags)
+			note, err := deciding(b.f.applied, b.f.state, b.now()).room("no new story is taken", c.Category, c.Tags)
 			if err != nil {
 				return entry{}, err
 			}
@@ -274,7 +274,7 @@ func (v view) rewordable() error {
 		}
 		return refuse("%s cannot be revised while %s is under way", id, what)
 	}
-	if it.Request != nil {
+	if it.Request != nil && !v.queues() {
 		return refuse("%s cannot be revised while its move to %s is being judged", id, it.Request.To)
 	}
 	if it.Task != "" {
@@ -307,7 +307,7 @@ func (v view) reword(c Created) (entry, error) {
 	if to := v.set.Choose(c.Category, c.Tags, it.Repository); to != it.Workflow && to != v.set.Choose(it.Category, it.Tags, it.Repository) {
 		return entry{}, refuse("%s is on workflow %q and cannot be moved to workflow %q", it.ID, it.Workflow, to)
 	}
-	n := Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags}
+	n := Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags, Withdrawn: it.Request != nil}
 	if !v.letIn() {
 		return entry{OpReworded, it.ID, it.Step, n}, nil
 	}
@@ -389,6 +389,7 @@ func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 			return entry{OpFinished, a.Item, a.Step, a.Answer(Cannot, a.Reason)}, nil
 		case a.begins():
 			op = OpStarted
+			n.Passes = v.passesOver(a)
 			n.Session = author.Session
 			n.Family = author.Family
 			n.Agent = cmp.Or(author.Agent, a.Agent)
@@ -416,7 +417,7 @@ func (b *Book) start(a Action, by Actor, demand bool) (entry, error) {
 	if a.Kind == KindWait {
 		return entry{}, refuse("queue %s cannot be started now: %s", a.Queue, a.Reason)
 	}
-	_, due := decider{b.f.applied, b.f.state, b.now()}.due()
+	_, due := deciding(b.f.applied, b.f.state, b.now()).due()
 	if !slices.ContainsFunc(due, func(d Action) bool { return reflect.DeepEqual(d, a) }) {
 		return entry{}, refuse("queue %s has changed since this task was due", a.Queue)
 	}
@@ -467,6 +468,9 @@ func (b *Book) Finish(r Result, by Actor) error {
 				return entry{}, refuse("%s answered %q, and that does not count: %v; its reason was: %s", what, r.Answer, err, r.Reason)
 			}
 		}
+		if open.Backlog != nil && r.Verdict != Cannot && !slices.Contains(roomWords[r.Verdict], r.Answer) {
+			return entry{}, refuse("%s %s with the answer %q, and that does not count; its reason was: %s", what, r.Verdict, r.Answer, r.Reason)
+		}
 		if r.Verdict != Passed && len(r.Back) != 0 {
 			r.Back = nil
 			r.Reason = strings.TrimPrefix(r.Reason+"; what it sent back is ignored, because it did not pass", "; ")
@@ -512,14 +516,14 @@ func (b *Book) Away(from time.Time, by Actor) error {
 	var ids []string
 	b.View(func(applied Applied, state State) {
 		for _, id := range state.Order {
-			if (decider{applied, state, b.now()}).view(state.Items[id]).timed() {
+			if deciding(applied, state, b.now()).view(state.Items[id]).timed() {
 				ids = append(ids, id)
 			}
 		}
 	})
 	for _, id := range ids {
 		err := b.on(id, by, func(v view) (entry, error) {
-			return entry{OpResumed, id, v.it.Step, Action{From: &from, Reason: "no host was prime, and that time counts against no limit"}}, nil
+			return entry{OpResumed, id, v.it.Step, Action{From: &from, Reason: "no machine was prime, and that time counts against no limit"}}, nil
 		})
 		if err != nil && !errors.As(err, new(Refusal)) {
 			return err
@@ -563,7 +567,7 @@ func (v view) take(to, step, reason string, by Actor) (entry, error) {
 	if it.Ended && !v.step.End {
 		return entry{}, refuse("%s is a trial that ended at %s, and goes no further", id, it.Step)
 	}
-	if it.Request != nil {
+	if it.Request != nil && (it.Request.To == to || !v.queues()) {
 		return entry{}, refuse("a move of %s to %s is already being judged", id, it.Request.To)
 	}
 	denied := refuse("the workflow has no route for %s from %s to %s", id, it.Step, to)
@@ -619,6 +623,9 @@ func (v view) admit(e entry, err error) (entry, error) {
 	if err := v.unsaid(to, a.Reason); err != nil {
 		return entry{}, err
 	}
+	if e.op == OpRequested && v.judgesRoom(a.Gates) != "" {
+		return e, nil
+	}
 	note, err := v.joins(v.applied.set(a.Onto).Workflows[v.it.Workflow], to, v.it.Category, v.it.Tags)
 	if err != nil {
 		return entry{}, err
@@ -641,7 +648,7 @@ func (b *Book) Adopt(id, step, reason string, by Actor) error {
 		if v.step.Park {
 			return entry{}, refuse("%s is set aside at %s, and leaves it only by a route", id, v.it.Step)
 		}
-		if v.it.Request != nil {
+		if v.it.Request != nil && !v.queues() {
 			return entry{}, refuse("a move of %s to %s is already being judged", id, v.it.Request.To)
 		}
 		if v.it.Version == v.applied.Current {
@@ -700,6 +707,26 @@ func (b *Book) Pause(id, after string, until time.Time, reason string, by Actor)
 	})
 }
 
+func (b *Book) Order(ids []string, by Actor) error {
+	return b.record(by, func() (entry, error) {
+		if !by.is(Orchestrator) {
+			return entry{}, refuse("the stories before the step where stories wait are put in order by a person of the factory or the orchestrator, and %s is neither", by.Name)
+		}
+		for i, id := range ids {
+			v, err := b.view(id)
+			switch {
+			case err != nil:
+				return entry{}, err
+			case !v.held():
+				return entry{}, refuse("%s is at %s, and only a story before %s is put in order", id, v.it.Step, v.flow.Place())
+			case slices.Contains(ids[:i], id):
+				return entry{}, refuse("%s is named twice", id)
+			}
+		}
+		return entry{op: OpOrdered, payload: ordered{ids}}, nil
+	})
+}
+
 func (b *Book) Unpause(id, reason string, by Actor) error {
 	return b.on(id, by, func(v view) (entry, error) {
 		if !by.is(Orchestrator) {
@@ -717,7 +744,7 @@ func (b *Book) Unpause(id, reason string, by Actor) error {
 func (b *Book) Begun(want func(Action) bool) (found []Action) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	d := decider{b.f.applied, b.f.state, b.now()}
+	d := deciding(b.f.applied, b.f.state, b.now())
 	for _, id := range b.f.state.Order {
 		it := b.f.state.Items[id]
 		for _, k := range slices.Sorted(maps.Keys(it.Open)) {

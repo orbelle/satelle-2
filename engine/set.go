@@ -26,6 +26,7 @@ type Set struct {
 	Repositories []string            `json:",omitempty"`
 	Trial        *Trials             `json:",omitempty"`
 	Commit       Commit              `json:"-"`
+	Remotes      map[string]Remote   `json:",omitempty"`
 	From         map[string]string   `json:"-"`
 }
 
@@ -37,6 +38,7 @@ type Workflow struct {
 	Steps  map[string]Step
 	Routes []Route
 	Look   *Look `json:",omitempty"`
+	Urgent bool  `json:",omitempty"`
 }
 
 type Look struct {
@@ -50,6 +52,7 @@ type Step struct {
 	Agent     string
 	Skill     string
 	Command   string
+	Prime     bool `json:",omitempty"`
 	Person    string
 	Writes    []string
 	Commands  []string
@@ -96,6 +99,7 @@ type Gate struct {
 	Carry       bool
 	Limit       Duration
 	Every       Duration `json:",omitempty"`
+	Room        Duration `json:",omitempty"`
 	AgentWait   Duration `toml:"agent_wait" json:",omitempty"`
 	When        When
 }
@@ -112,6 +116,7 @@ type Queue struct {
 
 type Rules struct {
 	Default string
+	Urgent  int `json:",omitempty"`
 	Rule    []Rule
 }
 
@@ -120,11 +125,13 @@ type Rule struct {
 	Tag        string
 	Repository string `json:",omitempty"`
 	Workflow   string
+	Urgent     bool `json:",omitempty"`
 }
 
 type Depends struct {
-	Tag   string
-	MetBy []string `toml:"met_by"`
+	Tag    string
+	MetBy  []string `toml:"met_by"`
+	Passes *int     `json:",omitempty"`
 }
 
 type Group struct {
@@ -196,12 +203,19 @@ func (s *Set) Version() string {
 }
 
 func (s *Set) Choose(category string, tags []string, repository string) string {
-	for _, r := range s.Rules.Rule {
-		if (When{Category: r.Category, Tag: r.Tag, Repository: r.Repository}).unmet(category, tags, repository, nil) == "" {
-			return r.Workflow
-		}
+	if r := s.rule(category, tags, repository); r != nil {
+		return r.Workflow
 	}
 	return s.Rules.Default
+}
+
+func (s *Set) rule(category string, tags []string, repository string) *Rule {
+	for i, r := range s.Rules.Rule {
+		if (When{Category: r.Category, Tag: r.Tag, Repository: r.Repository}).unmet(category, tags, repository, nil) == "" {
+			return &s.Rules.Rule[i]
+		}
+	}
+	return nil
 }
 
 func (w When) unmet(category string, tags []string, repository string, paths []string) string {

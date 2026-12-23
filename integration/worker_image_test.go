@@ -104,7 +104,7 @@ func workerImage(t *testing.T) (image string) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	image = "satelle-worker-test:" + strings.ToLower(t.Name())
+	image = "satelle-worker-test:" + strings.ToLower(t.Name()+"-"+rand.Text())
 	dockerOK(t, "build", "--quiet", "--platform", "linux/amd64", "--file", filepath.Join(repoRoot(t), "satelle-worker.Dockerfile"), "--tag", image, context)
 	t.Cleanup(func() { docker(t, "rmi", "--force", image) })
 	return image
@@ -120,6 +120,7 @@ type yard struct {
 	from    string
 	key     string
 	bare    string
+	trial   string
 }
 
 type container struct {
@@ -147,7 +148,7 @@ func packed(t *testing.T, name, text string) string {
 	return all.String()
 }
 
-func newYard(t *testing.T, grokSum string) (y *yard) {
+func newYard(t *testing.T, grokSum string, changes ...func(files map[string]string)) (y *yard) {
 	t.Helper()
 	y = &yard{installed: install(t), image: workerImage(t)}
 	y.server, y.browser = y.signInService()
@@ -182,7 +183,7 @@ func newYard(t *testing.T, grokSum string) (y *yard) {
 		backend.ServeHTTP(w, r)
 	}))
 	t.Cleanup(gits.Close)
-	y.from, y.bare = gits.URL+"/trial.git", filepath.Join(repositories, "child.git")
+	y.from, y.bare, y.trial = gits.URL+"/trial.git", filepath.Join(repositories, "child.git"), filepath.Join(repositories, "trial.git")
 
 	child := filepath.Join(t.TempDir(), "child")
 	writeFile(t, filepath.Join(child, "README"), "a child\n")
@@ -195,7 +196,7 @@ func newYard(t *testing.T, grokSum string) (y *yard) {
 	flow := func(name, more string) string {
 		return fmt.Sprintf("name = %q\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"second\"\n[steps.second]\n%s\npass = \"last\"\n[steps.last]\nend = true\n", name, more)
 	}
-	for name, text := range map[string]string{
+	substrate := map[string]string{
 		".gitignore":   "/runtime/\n",
 		"satelle.toml": "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"" + gits.URL + "/child.git\"\n[people]\nann = [\"owner\"]\n",
 		"agents.toml": "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"one\"\nlimit = \"60s\"\nsign_in = [\"CODER_KEY\"]\n" +
@@ -209,7 +210,11 @@ func newYard(t *testing.T, grokSum string) (y *yard) {
 		"workflows/rules.toml": "[gates.seen]\nreview = \"do\"\nagents = [\"reader\"]\n[[workflows.rule]]\nworkflow = \"held\"\ncategory = \"held\"\n[[workflows.rule]]\nworkflow = \"read\"\ncategory = \"read\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
 		"scripts/work":         "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\nquill > written\ngit add written\ngit commit --quiet -m written\n",
 		"scripts/hold":         "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\nwhile test ! -e /tmp/open; do sleep 0.1; done\n",
-	} {
+	}
+	for _, change := range changes {
+		change(substrate)
+	}
+	for name, text := range substrate {
 		path := filepath.Join(y.factory, ".satelle", name)
 		writeFile(t, path, text)
 		if strings.HasPrefix(name, "scripts/") {
@@ -223,7 +228,7 @@ func newYard(t *testing.T, grokSum string) (y *yard) {
 	git(t, y.factory, "commit", "-q", "-m", "Start")
 	git(t, filepath.Dir(y.factory), "clone", "-q", child, filepath.Join(filepath.Dir(y.factory), "child"))
 	y.ok("apply")
-	git(t, y.factory, "clone", "-q", "--bare", y.factory, filepath.Join(repositories, "trial.git"))
+	git(t, y.factory, "clone", "-q", "--bare", y.factory, y.trial)
 	y.login(y.server, y.browser)
 	y.ok("join")
 
@@ -356,7 +361,27 @@ func (y *yard) comes(what string, done func() bool) {
 
 func (y *yard) page() string {
 	y.t.Helper()
-	body := y.browser.Open(y.server + cloud.PageOf("trial")).Body
+	return shown(y.browser.Open(y.server + cloud.PageOf("trial")).Body)
+}
+
+func (y *yard) opened(key string) string {
+	y.t.Helper()
+	body := y.browser.Open(y.server + cloud.PageOf("trial") + "?open=" + key).Body
+	_, row, _ := strings.Cut(body, `<tr class="row" id="`+key+`"`)
+	head, detail, found := strings.Cut(row, `<tr class="detail">`)
+	if !found || strings.Contains(head, `<tr class="row"`) {
+		return ""
+	}
+	detail, _, _ = strings.Cut(detail, "</tr>")
+	return shown(detail)
+}
+
+func (y *yard) machine(who string) string {
+	y.t.Helper()
+	return y.opened("machine-" + strings.TrimPrefix(who, "host "))
+}
+
+func shown(body string) string {
 	return strings.Join(strings.Fields(html.UnescapeString(regexp.MustCompile(`<[^>]*>`).ReplaceAllString(body, " "))), " ")
 }
 
@@ -454,8 +479,11 @@ func TestAC2AC8AContainerJoinsAndDrivesAStoryWithNobodyPresent(t *testing.T) {
 	if len(pushed) == 0 {
 		t.Error("AC8: the work of the agent and of the script is not at the remote")
 	}
-	if page := y.page(); strings.Contains(page, "has not got") || !strings.Contains(page, "working, checked") {
-		t.Errorf("AC4: the page says %s", page)
+	if machine := y.machine(y.worker(id, "first")); !strings.Contains(machine, "Works on") || strings.Contains(machine, "has not got") {
+		t.Errorf("AC4: the page says of the machine %s", machine)
+	}
+	if coder := y.opened("agent-coder"); !strings.Contains(coder, "works, checked") {
+		t.Errorf("AC4: the page says of the agent %s", coder)
 	}
 	if status := c.status(); strings.Contains(status, "lack") || strings.Contains(status, "not working") {
 		t.Errorf("AC4: status says\n%s", status)
@@ -473,7 +501,7 @@ func TestAC4AC8AMissingAgentIsNamedOnThePageAndInStatus(t *testing.T) {
 	y.comes("the work of the other agent ends", func() bool { return y.ended(held) })
 	why := regexp.MustCompile(`grok is not installed on this machine: the sha256 of https://\S+/grok.tar.gz is [0-9a-f]{64}, and tools.toml says ` + wrong)
 	y.comes("the page names the agent and the cause", func() bool {
-		return regexp.MustCompile(`reader grok, two, effort medium .*failing, checked \S+ \S+ UTC ` + why.String()).MatchString(y.page())
+		return regexp.MustCompile(`fails: ` + why.String() + `, checked `).MatchString(y.opened("agent-reader"))
 	})
 	if status := c.status(); !regexp.MustCompile(`agents not working.*\n +reader +failing +` + why.String()).MatchString(status) {
 		t.Errorf("AC4: status says\n%s", status)
@@ -499,7 +527,7 @@ func TestAC4AC8AWrongKeyIsNamed(t *testing.T) {
 	c := y.begin("CODER_KEY=a-wrong-key-of-the-coder")
 	id := y.raise("small")
 	y.comes("the page names the agent and what it said", func() bool {
-		return regexp.MustCompile(`coder claude, one, effort medium .*failing, checked \S+ \S+ UTC [^|]*Invalid API key`).MatchString(y.page())
+		return regexp.MustCompile(`fails: .*Invalid API key.*, checked `).MatchString(y.opened("agent-coder"))
 	})
 	y.comes("status names the agent, and why the story waits", func() bool {
 		status := c.status()
@@ -526,7 +554,7 @@ func TestAC5NoSecretIsInTheImageALogTheLedgerOrACommandLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for where, text := range map[string]string{"a command line": lines, "the log": c.logs(), "the ledger": string(events), "the page": y.page(),
+	for where, text := range map[string]string{"a command line": lines, "the log": c.logs(), "the ledger": string(events), "the page": y.page() + y.machine(y.worker(id, "first")) + y.opened("agent-coder") + y.opened("agent-reader"),
 		"the image": dockerOK(t, "image", "inspect", y.image) + dockerOK(t, "history", "--no-trunc", y.image)} {
 		for name, secret := range map[string]string{"the key for work": y.key, "the token for git": gitToken, "the key of the coder": coderKey, "the key of the reader": readerKey} {
 			if strings.Contains(text, secret) {
@@ -555,8 +583,8 @@ func TestAC6AStoppedContainerHandsItsWorkBackAndLeaves(t *testing.T) {
 	if lapsed := y.of(id, engine.OpLapsed); len(lapsed) != 1 {
 		t.Errorf("AC6: the step was handed back %d times", len(lapsed))
 	}
-	if page := y.page(); !strings.Contains(page, "("+who+") stands by") && !strings.Contains(page, "("+who+") gone") {
-		t.Errorf("AC6: the page says %s", page)
+	if machine := y.machine(who); !strings.Contains(machine, "its serve does not run") {
+		t.Errorf("AC6: the page says of the machine %s", machine)
 	}
 	second := y.begin()
 	y.comes("the next takes the step", func() bool { now := y.worker(id, "second"); return now != who })
