@@ -1,0 +1,76 @@
+package integration
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
+)
+
+func (m *machine) raises(n int) (ids []string) {
+	m.w.t.Helper()
+	for i := range n {
+		ids = append(ids, m.raise(fmt.Sprintf("story %d", i), fmt.Sprintf("Do it\nmake file-%d made | changed", i)))
+	}
+	return ids
+}
+
+func (w *world) shared(r release, config string, how ...string) (prime, other *machine) {
+	w.t.Helper()
+	w.serveThePages()
+	prime = w.machine("one", r)
+	prime.makeFactory("trial", map[string]string{"satelle.toml": settings("trial", config)})
+	prime.works(how...)
+	w.await("the first machine is prime", func() bool { return prime.status().prime() })
+	return prime, w.joins("two", r)
+}
+
+func (w *world) joins(name string, r release) *machine {
+	w.t.Helper()
+	m := w.machine(name, r)
+	m.clones("trial")
+	m.works("--device")
+	return m
+}
+
+func TestSeveralMachinesShareTheStoriesAndOneIsKilled(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	killed, second := w.shared(w.newer, "items = 1", "--device")
+	third := w.joins("three", w.newer)
+	goOn := w.pauses("first")
+	ids := killed.raises(6)
+	var before standing
+	w.await("an agent works on each machine, and the server knows of it", func() bool {
+		before = killed.status()
+		return before.workers() == 3 && before.Joined.Unsent == 0
+	})
+	lost := ""
+	for _, h := range before.Joined.Hosts {
+		for _, r := range before.Runs {
+			if h.This && r.Worker == fmt.Sprintf("host %d", h.ID) {
+				lost = r.Item
+			}
+		}
+	}
+	if lost == "" {
+		t.Fatalf("the first machine works on nothing: %+v", before)
+	}
+
+	w.kill(killed.serving)
+	testutil.KillUnder(t, killed.home)
+	next := second
+	w.await("another machine is prime", func() bool {
+		if third.status().prime() {
+			next = third
+		}
+		return next.status().prime()
+	})
+	goOn()
+	w.await("the six stories end", func() bool { return next.ended(ids...) })
+	log := next.log()
+	w.endedOnce(log, ids...)
+	if n := log.times(lost, "started", "first"); n != 2 {
+		t.Errorf("the step that the killed machine was in was started %d times", n)
+	}
+}

@@ -18,7 +18,7 @@ func TestTheListSaysEachBehaviourInWordsUnderItsArea(t *testing.T) {
 		"ledger/a_test.go":            {Data: []byte("package ledger\nfunc TestReleaseAC5SatelleExitsWith75(t int) {}\n")},
 		"engine/testdata/a_test.go":   {Data: []byte("package x\nfunc TestNothingOfThis(t int) {}\n")},
 		"internal/testutil/a_test.go": {Data: []byte("package testutil\nfunc TestTheHelperOfATest(t int) {}\n")},
-		"integration/hosted_test.go":  {Data: []byte("package integration\nfunc TestTheHarnessItself(t int) {}\n")},
+		"integration/env_test.go":     {Data: []byte("package integration\nfunc TestTheHarnessItself(t int) {}\n")},
 		"integration/story_test.go":   {Data: []byte("package integration\nfunc TestAPersonRaisesAStoryAC6(t int) {}\n")},
 		"engine/main.go":              {Data: []byte("package engine\nfunc TestIsNoTest() {}\n")},
 	}

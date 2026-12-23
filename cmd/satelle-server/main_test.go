@@ -5,6 +5,8 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -40,6 +42,9 @@ func configured(t *testing.T, d cloudtest.Database) map[string]string {
 
 func TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing(t *testing.T) {
 	d := cloudtest.Empty(t)
+	if !strings.HasPrefix(usage, "usage: satelle-server serve ") {
+		t.Errorf("AC1: the usage begins with %.40q", usage)
+	}
 	settings := configured(t, d)
 	for _, name := range []string{"SATELLE_SERVER_HUB_LOGIN", "SATELLE_SERVER_HUB_PASSWORD"} {
 		t.Setenv(name, "")
@@ -107,5 +112,18 @@ func TestAServerThatStillHasTheSiteSettingStartsAC9(t *testing.T) {
 	}
 	if strings.Contains(usage, "SITE_URL") {
 		t.Errorf("AC9: the usage names the setting:\n%s", usage)
+	}
+}
+
+func TestAC3SatelleServerTakesTheDatabaseURLOnlyFromItsEnvironment(t *testing.T) {
+	program := filepath.Join(t.TempDir(), "satelle-server")
+	if out, err := exec.Command("go", "build", "-o", program, ".").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, flag := range []string{"--database-url", "--database", "--db"} {
+		out, err := exec.Command(program, "serve", flag, "postgres://satelle:fixture-secret@127.0.0.1:1/satelle").CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "usage") || strings.Contains(string(out), "fixture-secret") {
+			t.Errorf("AC3: satelle-server serve %s: %v\n%s", flag, err, out)
+		}
 	}
 }

@@ -12,8 +12,8 @@ import (
 )
 
 var browserFlowTests = map[string][]string{
-	"acts_test.go":  {"TestAPersonRunsAStoryAndAReleaseFromThePagesAC8"},
-	"cloud_test.go": {"TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger"},
+	"client_test.go": {"TestAnAIClientRaisesAStoryAndReadsHowItGoes"},
+	"web_test.go":    {"TestAPersonSignsInJoinsRaisesAStoryOnTheWebAndSeesItReleased"},
 }
 
 func TestBrowserFlowTestsRunInTheIntegrationStepAC5(t *testing.T) {

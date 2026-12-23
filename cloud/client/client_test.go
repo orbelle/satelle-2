@@ -207,3 +207,27 @@ func TestAC1AServerThatDoesNotKnowKeysForWorkGivesNone(t *testing.T) {
 		t.Errorf("AC1: %v, and %q was revoked", err, revoked.Key)
 	}
 }
+
+func TestLogoutWithTheServerAwayStaysSignedIn(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	server := httptest.NewServer(http.NotFoundHandler())
+	server.Close()
+	kept, err := json.Marshal(client.SignIn{Server: server.URL, Hub: server.URL, Principal: "ann", Token: "a-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(config, "satelle", "sign-ins")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, url.PathEscape(server.URL)+".json"), kept, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Logout(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "this machine stays signed in") {
+		t.Errorf("logout with the server away: %v", err)
+	}
+	if s, err := client.SignedIn(server.URL); err != nil || s.Token != "a-token" {
+		t.Errorf("after it the sign-in to %q is kept, %v", s.Server, err)
+	}
+}

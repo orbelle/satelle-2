@@ -2,12 +2,15 @@ package host
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -118,6 +121,77 @@ func TestABatchIsBoundedInNumberAndSizeAndNeverEmpty(t *testing.T) {
 	for want, events := range map[int][]ledger.Event{batch: make([]ledger.Event, batch+1), 1: {large, large, large}, 3: make([]ledger.Event, 3), 0: nil} {
 		if got := len(next(events)); got != want {
 			t.Errorf("a batch of %d events holds %d, and not %d", len(events), got, want)
+		}
+	}
+}
+
+func TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	service := func(name string, database bool) *httptest.Server {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == cloud.HealthPath {
+				json.NewEncoder(w).Encode(cloud.Health{Name: name, Database: database})
+				return
+			}
+			json.NewEncoder(w).Encode(cloud.Head{})
+		}))
+		t.Cleanup(s.Close)
+		return s
+	}
+	w := newSmall(t)
+	w.apply()
+	for _, c := range []struct {
+		name                string
+		server, hub, signed bool
+		database            bool
+	}{
+		{"all is well", true, true, true, true},
+		{"the hub is away", true, false, true, true},
+		{"the server is away", false, true, true, true},
+		{"the database of the hub is away", true, true, true, false},
+		{"the sign-in is gone", true, true, false, true},
+	} {
+		server, hub := service(cloud.ServerName, true), service(cloud.HubName, c.database)
+		must(t, w.setJoined(func(*joined) *joined { return &joined{Server: server.URL, Name: "trial"} }))
+		if c.signed {
+			kept, err := json.Marshal(client.SignIn{Server: server.URL, Hub: hub.URL, Principal: "ann", Token: "a-token"})
+			must(t, err)
+			write(t, filepath.Join(config, "satelle", "sign-ins", url.PathEscape(server.URL)+".json"), string(kept))
+		}
+		login := "satelle login " + server.URL
+		serve := func(name string) string {
+			return "on its machine, " + name + " serve; and if its address has changed, " + login
+		}
+		want := map[string]string{cloud.ServerName: "", cloud.HubName: "", "sign-in": ""}
+		if !c.server {
+			server.Close()
+			want[cloud.ServerName] = serve(cloud.ServerName)
+		}
+		if !c.hub {
+			hub.Close()
+			want[cloud.HubName] = serve(cloud.HubName)
+			delete(want, "sign-in")
+		}
+		if !c.database {
+			want[cloud.HubName] = "on its machine, start its database; and if that runs, satelle-server serve, which sets it up"
+			delete(want, "sign-in")
+		}
+		if !c.signed {
+			want["sign-in"] = login
+			delete(want, cloud.HubName)
+		}
+		got := map[string]string{}
+		for _, f := range Doctor(t.Context(), w.Root, "dev", false) {
+			if slices.Contains([]string{cloud.ServerName, cloud.HubName, "sign-in"}, f.What) {
+				got[f.What] = f.Fix
+				if f.Works != (f.Fix == "") || f.Works != (f.Fault == "") {
+					t.Errorf("%s: %+v", c.name, f)
+				}
+			}
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: doctor names %q and not %q", c.name, got, want)
 		}
 	}
 }

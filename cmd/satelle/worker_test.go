@@ -1,10 +1,23 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
@@ -48,4 +61,378 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	w.factory = w.stage
 	w.env = base
 	w.refused("is not in a factory", "worker", "nuc")
+}
+
+const (
+	steadyAgent = "[agents.steady]\nprogram = \"claude\"\nmodel = \"steady\"\nfamily = \"claude\"\nlimit = \"60s\"\n"
+	sshStandIn  = `echo "$*" >> SSH/calls
+test ! -e SSH/down || { echo "ssh: connect to host nuc port 22: Connection refused" >&2; exit 255; }
+while test "$1" != --; do shift; done
+shift 2
+tee -a SSH/stdin | env -i HOME=HOMEDIR SHELL=HOMEDIR/shell STAGE=HOMEDIR/stage PATH=HOMEDIR/tools:/usr/bin:/bin REAP sh -c "$*"`
+	shellStandIn = `PATH=$HOME/agents:$PATH
+XDG_CONFIG_HOME=$HOME/settings
+export PATH XDG_CONFIG_HOME
+echo welcome
+while test "$1" != -c; do shift; done
+eval "$2"`
+	claudeStandIn = `case "$*" in *"--model keyed"*) test -n "${KEYRING:-}" || { echo "Not logged in" >&2; exit 1; } ;; esac
+exec STAND/claude "$@"`
+	agyStandIn = `case "$*" in *"--model signed-out"*) echo "please sign in" >&2; exit 1 ;; esac
+grep -qF "\"$PWD\"" "$HOME/.gemini/antigravity-cli/settings.json" 2> /dev/null || { echo "this workspace is not open to it" >&2; exit 1; }
+exec STAND/agy "$@"`
+)
+
+type releaseWorld struct {
+	*world
+	server  string
+	home    string
+	ssh     string
+	remotes string
+	works   *testutil.Program
+}
+
+func newReleaseWorld(t *testing.T, agents string) *releaseWorld {
+	t.Helper()
+	base := newWorldWith(t, "")
+	built, err := stamped()
+	base.must(err)
+	base.must(os.Remove(base.program))
+	base.must(os.Link(built[newer], base.program))
+	w := base.small("trial", oneCommand, "agents.toml", agents,
+		"satelle.toml", "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"kept\"\n")
+	work := filepath.Join(w.stage, "work")
+	w.must(os.Mkdir(work, 0o755))
+	for _, dir := range []*string{&w.factory, &w.child} {
+		to := filepath.Join(work, filepath.Base(*dir))
+		w.must(os.Rename(*dir, to))
+		*dir = to
+	}
+	root := filepath.Dir(w.stage)
+	r := &releaseWorld{world: w, server: newCloud(t).URL, home: filepath.Join(root, "nuc"), ssh: filepath.Join(root, "ssh"), remotes: filepath.Join(root, "remotes")}
+	stand, err := filepath.Abs("testdata/bin")
+	w.must(err)
+	fill := strings.NewReplacer("SSH", r.ssh, "HOMEDIR", r.home, "STAND", stand, "REAP", testutil.ReapEnv+"="+os.Getenv(testutil.ReapEnv)).Replace
+	w.script(filepath.Join(r.ssh, "ssh"), fill(sshStandIn))
+	w.script(filepath.Join(r.home, "shell"), shellStandIn)
+	w.script(filepath.Join(r.home, "agents", "claude"), fill(claudeStandIn))
+	w.script(filepath.Join(r.home, "agents", "agy"), fill(agyStandIn))
+	for _, name := range []string{"systemctl", "loginctl"} {
+		w.script(filepath.Join(r.home, "tools", name), "exec "+filepath.Join(stand, name)+" \"$@\"")
+	}
+	r.there("system/linger", "")
+	r.there("system/looks-in", filepath.Join(r.home, ".config", "systemd", "user")+"\n")
+	w.env = append(w.env, "PATH="+r.ssh+":"+w.shellPath())
+
+	w.git(w.child, "branch", "kept")
+	w.must(os.Mkdir(r.remotes, 0o755))
+	for _, dir := range []string{w.factory, w.child} {
+		bare := filepath.Join(r.remotes, filepath.Base(dir)+".git")
+		w.git(r.remotes, "clone", "--quiet", "--bare", dir, bare)
+		w.git(dir, "remote", "add", "origin", bare)
+	}
+	w.ok("apply")
+	w.ok("login", r.server)
+	w.ok("join", "--no-service")
+	r.serves()
+	t.Cleanup(func() {
+		if w.serving != nil {
+			w.kill()
+		}
+	})
+	return r
+}
+
+func (r *releaseWorld) serves() {
+	r.t.Helper()
+	r.serve()
+	r.until("the ledger is sent", func() bool { s := r.status(); return s.Serving && s.Joined.Unsent == 0 })
+}
+
+func (r *releaseWorld) there(name, text string) {
+	r.t.Helper()
+	r.write(filepath.Join(r.home, "stage", name), text)
+}
+
+func (r *releaseWorld) holds(path string) string {
+	r.t.Helper()
+	data, err := os.ReadFile(path)
+	r.must(err)
+	return string(data)
+}
+
+func (r *releaseWorld) root() string { return filepath.Join(r.home, "work", "trial") }
+
+func (r *releaseWorld) unitThere() string {
+	return filepath.Join(r.home, ".config", "systemd", "user", "satelle.service")
+}
+
+func (r *releaseWorld) signIn() string {
+	return filepath.Join(r.home, "settings", "satelle", "sign-ins", url.PathEscape(r.server)+".json")
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func (r *releaseWorld) bootThere() {
+	r.t.Helper()
+	unit := r.holds(r.unitThere())
+	exe := regexp.MustCompile(`(?m)^ExecStart="(.*)" service run$`).FindStringSubmatch(unit)
+	if exe == nil {
+		r.t.Fatalf("the unit starts nothing:\n%s", unit)
+	}
+	cmd := exec.Command(exe[1], "service", "run")
+	cmd.Dir = r.home
+	cmd.Env = []string{"HOME=" + r.home, "STAGE=" + filepath.Join(r.home, "stage"), "PATH=/usr/bin:/bin", "KEYRING=open", testutil.ReapEnv + "=" + os.Getenv(testutil.ReapEnv)}
+	for _, e := range regexp.MustCompile(`(?m)^Environment="(.*)"$`).FindAllStringSubmatch(unit, -1) {
+		cmd.Env = append(cmd.Env, e[1])
+	}
+	r.works = testutil.Start(r.t, cmd)
+}
+
+func (r *releaseWorld) worker(in string, more ...string) (string, error) {
+	r.t.Helper()
+	cmd := r.command(append([]string{"worker", "nuc"}, more...)...)
+	cmd.Stdin = strings.NewReader(in)
+	p := testutil.Start(r.t, cmd)
+	r.until("satelle worker ends", func() bool {
+		if r.works == nil && exists(filepath.Join(r.home, "stage", "system", "active")) {
+			r.bootThere()
+		}
+		return p.Ended()
+	})
+	return p.Said(), p.Wait()
+}
+
+func (r *releaseWorld) whole(out string, err error) string {
+	r.t.Helper()
+	if err != nil || strings.Contains(out, "fault") {
+		r.t.Fatalf("%v\n%s", err, out)
+	}
+	return out
+}
+
+func (r *releaseWorld) host() cloud.Host {
+	r.t.Helper()
+	hosts := r.status().Joined.Hosts
+	i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return !h.This })
+	if i < 0 {
+		return cloud.Host{}
+	}
+	return hosts[i]
+}
+
+func TestAC1AC8OneCommandMakesARemoteMachineAWorker(t *testing.T) {
+	t.Parallel()
+	r := newReleaseWorld(t, steadyAgent)
+	r.whole(r.worker(""))
+	program := filepath.Join(r.home, ".local", "bin", "satelle")
+	if got, err := exec.Command(program, "version").Output(); err != nil || strings.TrimSpace(string(got)) != line(newer) {
+		t.Errorf("AC1: the program there is %q, %v", got, err)
+	}
+	if got := r.git(r.root(), "rev-parse", "HEAD"); got != r.git(r.factory, "rev-parse", "HEAD") {
+		t.Errorf("AC1: the factory there is at %s", got)
+	}
+	if got := r.git(filepath.Join(r.home, "work", "child"), "rev-parse", "refs/heads/kept"); got != r.git(r.child, "rev-parse", "kept") {
+		t.Errorf("AC1: the child there is at %s", got)
+	}
+	r.tells(r.holds(filepath.Join(r.root(), ".satelle", "runtime", "joined.json")), r.server, `"trial"`)
+	r.tells(r.holds(filepath.Join(r.home, "settings", "satelle", "factories", "list.json")), r.root())
+	r.tells(r.holds(r.unitThere()), program, "XDG_CONFIG_HOME="+filepath.Join(r.home, "settings"))
+	if exists(filepath.Join(r.home, "settings", "systemd")) {
+		t.Error("AC1: a unit was written where the manager of the services does not look")
+	}
+}
+
+func TestAC2TheSignInIsADeviceAndNoSecretPassesThroughSsh(t *testing.T) {
+	t.Parallel()
+	r := newReleaseWorld(t, steadyAgent)
+	out := r.whole(r.worker(""))
+	r.tells(out, "open "+r.server+"/device", "has the code ")
+	r.until("the hub knows it as a device", func() bool { return r.host().Signed == cloud.ByDevice })
+	for _, file := range []string{r.signIn(), filepath.Join(r.stage, ".config", "satelle", "sign-ins", url.PathEscape(r.server)+".json")} {
+		var kept struct{ Token string }
+		if err := json.Unmarshal([]byte(r.holds(file)), &kept); err != nil || len(kept.Token) < 8 {
+			t.Fatalf("AC2: %s keeps no sign-in: %v", file, err)
+		}
+		for what, text := range map[string]string{"the arguments of ssh": r.holds(filepath.Join(r.ssh, "calls")), "what went through ssh": r.holds(filepath.Join(r.ssh, "stdin")),
+			"what was printed": out, "the log here": r.read("serve.log"), "the log there": r.works.Said()} {
+			if text == "" || strings.Contains(text, kept.Token) {
+				t.Errorf("AC2: %s is empty or holds the sign-in", what)
+			}
+		}
+	}
+}
+
+func TestAC3EachAgentIsCheckedAsTheServiceRunsIt(t *testing.T) {
+	t.Parallel()
+	agents := ""
+	for name, program := range map[string]string{"keyed": "claude", "limited": "claude", "gone": "grok", "signed-out": "agy", "outside": "agy"} {
+		agents += fmt.Sprintf("[agents.%s]\nprogram = %q\nmodel = %q\nfamily = \"one\"\nlimit = \"60s\"\n", name, program, name)
+	}
+	r := newReleaseWorld(t, agents)
+	until := time.Now().Add(3 * time.Hour).Truncate(time.Second)
+	r.there("limits/limited", fmt.Sprint(until.Unix()))
+	out, err := r.worker("no\n")
+	if err == nil {
+		t.Errorf("AC3: with agents that do not work it ends well:\n%s", out)
+	}
+	shell := filepath.Join(r.home, "shell")
+	r.tells(out, "ok     agent keyed: works\n",
+		"ok     agent limited: works, and is at its limit until "+until.Local().Format(time.DateTime)+"\n",
+		"fault  agent gone: grok is missing\n       fix: ssh -t nuc 'curl -fsSL https://x.ai/cli/install.sh | bash'\n",
+		"fault  agent signed-out: agy is not signed in: ", "fix: ssh -t nuc 'systemd-run --user --pty --quiet "+shell+` -lic '\''agy login'\'''`+"\n",
+		"fault  agent outside: agy does not trust the folder "+r.root()+": ", "fix: satelle worker nuc --trust\n",
+		"ok     worker: ")
+	if n := strings.Count(out, " agent "); n != 5 {
+		t.Errorf("AC3: %d agents are named:\n%s", n, out)
+	}
+	asked := func(model string) int {
+		return strings.Count(r.holds(filepath.Join(r.home, "stage", "checks")), "claude "+model+"\n")
+	}
+	limited, keyed := asked("limited"), asked("keyed")
+	out, _ = r.worker("")
+	r.tells(out, "agent limited: works, and is at its limit", "agent keyed: works\n")
+	if asked("limited") != limited || asked("keyed") == keyed {
+		t.Errorf("AC3: the one at its limit is asked again, or the other is not:\n%s", out)
+	}
+}
+
+func TestAC4TrustIsSetOnlyAfterAYesOrWithTheFlag(t *testing.T) {
+	t.Parallel()
+	r := newReleaseWorld(t, "[agents.careful]\nprogram = \"agy\"\nmodel = \"careful\"\nfamily = \"one\"\nlimit = \"60s\"\n")
+	settings := filepath.Join(r.home, ".gemini", "antigravity-cli", "settings.json")
+	const before = "{\n  \"trustedWorkspaces\": [\"/elsewhere\"],\n  \"theme\": \"dark\"\n}\n"
+	after := strings.Replace(before, `"/elsewhere"`, `"/elsewhere", "`+r.root()+`"`, 1)
+	asked := "asks   trust of agy: may agy on nuc trust the folder " + r.root() + ", and no other? yes or no\n"
+	for _, c := range []struct {
+		in   string
+		more []string
+		set  bool
+	}{{"no\n", nil, false}, {"", nil, false}, {"yes\n", nil, true}, {"", []string{"--trust"}, true}} {
+		r.write(settings, before)
+		out, err := r.worker(c.in, c.more...)
+		want := before
+		if c.set {
+			want = after
+		}
+		if got := r.holds(settings); got != want || (err == nil) != c.set {
+			t.Errorf("AC4: after %q and %q, %v, the settings are\n%s\n%s", c.in, c.more, err, got, out)
+		}
+		if strings.Contains(out, asked) != (c.more == nil) {
+			t.Errorf("AC4: with %q it asks, or does not:\n%s", c.more, out)
+		}
+	}
+}
+
+func TestAC5RunAgainItMendsOnlyWhatIsWrong(t *testing.T) {
+	t.Parallel()
+	r := newReleaseWorld(t, steadyAgent)
+	r.whole(r.worker(""))
+	calls := filepath.Join(r.home, "stage", "system", "calls")
+	settled := func() map[string]string {
+		kept := map[string]string{"unit": r.holds(r.unitThere()), "sign-in": r.holds(r.signIn()), "head": r.git(r.root(), "rev-parse", "HEAD")}
+		programs, err := filepath.Glob(filepath.Join(r.home, ".local", "bin", "*"))
+		r.must(err)
+		for _, path := range programs {
+			kept[path] = r.holds(path)
+		}
+		return kept
+	}
+	before, called := settled(), r.holds(calls)
+	mine := filepath.Join(r.root(), "mine")
+	r.write(mine, "not committed\n")
+	out := r.whole(r.worker(""))
+	if !maps.Equal(settled(), before) || strings.Contains(out, "did    ") {
+		t.Errorf("AC5: the second run changed something:\n%s", out)
+	}
+	if again := strings.TrimPrefix(r.holds(calls), called); regexp.MustCompile(`(?m) (enable|start|restart|daemon-reload)\b`).MatchString(again) {
+		t.Errorf("AC5: the second run touched the service:\n%s", again)
+	}
+	r.tells(out, "what is not committed in it is left as it is: 1")
+	for _, gone := range []string{r.unitThere(), filepath.Join(r.home, "stage", "system", "enabled")} {
+		r.must(os.Remove(gone))
+	}
+	out = r.whole(r.worker(""))
+	r.tells(out, "did    service: wrote "+r.unitThere())
+	if strings.Count(out, "did    ") != 1 || r.holds(mine) != "not committed\n" {
+		t.Errorf("AC5: it mended more than the service:\n%s", out)
+	}
+	config := filepath.Join(r.root(), ".satelle", "satelle.toml")
+	other := strings.Replace(r.holds(config), `"trial"`, `"another"`, 1)
+	r.write(config, other)
+	out, err := r.worker("")
+	if err == nil || r.holds(config) != other {
+		t.Errorf("AC5: a factory of another name: %v\n%s", err, out)
+	}
+	r.tells(out, "fault  factory: "+r.root()+" is the factory another there and not trial, and it is left as it is")
+}
+
+func TestAC6AFailedStepIsNamedAndTheNextRunGoesOn(t *testing.T) {
+	t.Parallel()
+	r := newReleaseWorld(t, steadyAgent)
+	down := filepath.Join(r.ssh, "down")
+	r.write(down, "")
+	out, err := r.worker("")
+	if err == nil {
+		t.Error("AC6: with no way to the machine it ends well")
+	}
+	r.tells(out, "fault  ssh: ", "Connection refused", "fix: ssh nuc once", "ssh-copy-id nuc")
+	child := filepath.Join(r.remotes, "child.git")
+	r.stop()
+	r.story("one", "a text")
+	if out, err = r.worker(""); err == nil || exists(r.root()) {
+		t.Error("AC6: with a ledger that is not sent it goes on")
+	}
+	r.tells(out, "fault  this machine: the server does not have ", " events of the ledger yet", "fix: satelle service install")
+	r.serves()
+	r.must(os.Remove(down))
+	r.must(os.Rename(child, child+".away"))
+	if out, err = r.worker(""); err == nil {
+		t.Error("AC6: without a repository it ends well")
+	}
+	r.tells(out, "did    program: ", "did    factory: ", "fault  repository child: git clone", "fix: give nuc access to "+child+", and run satelle worker nuc")
+	if strings.Contains(out, "sign-in") || !exists(filepath.Join(r.root(), ".satelle", "satelle.toml")) {
+		t.Errorf("AC6: it goes on after the fault, or takes the factory away:\n%s", out)
+	}
+	r.must(os.Rename(child+".away", child))
+	out = r.whole(r.worker(""))
+	r.tells(out, "ok     program: ", "ok     factory: ", "did    repository child: ", "did    join: ", "did    service: ", "ok     worker: ")
+}
+
+func TestAC7StatusShowsTheWorkerWithItsAgents(t *testing.T) {
+	t.Parallel()
+	r := newReleaseWorld(t, steadyAgent)
+	r.whole(r.worker(""))
+	r.until("status shows the worker with its agents", func() bool {
+		h := r.host()
+		return h.Serves && len(h.Agents) == 1 && h.Agents[0].State == cloud.Working
+	})
+	r.tells(r.ok("status"), cloud.NameOf(r.status().Joined.Hosts, r.host().ID), "its agents: steady working")
+}
+
+func TestAC4AC8AWrongKeyIsNamed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	server := newCloud(t)
+	server.newKey(t, "worker")
+	stranger := base64.StdEncoding.EncodeToString([]byte(rand.Text() + "012345"))
+	from := w.factory
+	w.factory = w.stage
+	cmd := w.command("worker", "--start")
+	cmd.Env = append(slices.Clone(cmd.Env), "SATELLE_SERVER="+server.URL, "SATELLE_AGENT_SIGNIN_KEY="+stranger, "SATELLE_FACTORY="+filepath.Join(w.stage, "new"), "SATELLE_FACTORY_URL="+from)
+	p := testutil.Start(t, cmd)
+	w.until("the log names the step and the cause", func() bool {
+		p.Alive()
+		return strings.Contains(p.Said(), "start: sign in failed, and is tried again in ") && strings.Contains(p.Said(), "the sign-in was refused")
+	})
+	w.until("status names the step and the cause", func() bool {
+		p.Alive()
+		return regexp.MustCompile(`this machine still starts: sign in\nthat failed, and is tried again: .*the sign-in was refused`).MatchString(w.ok("status"))
+	})
+	if strings.Contains(p.Said(), stranger) || exists(filepath.Join(w.stage, "new")) {
+		t.Errorf("AC4: it says the key, or goes on without a sign-in:\n%s", p.Said())
+	}
 }

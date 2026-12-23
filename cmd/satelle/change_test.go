@@ -2,9 +2,12 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/host"
 )
 
 func TestTheWorkflowChangesWhileOneStoryIsStoppedAndAnotherRuns(t *testing.T) {
@@ -125,4 +128,41 @@ func TestAStoryWhoseWorkflowHasNoStopIsMovedToTheAppliedWorkflow(t *testing.T) {
 	if got := w.items()[id].Step; got != "sketch" {
 		t.Fatalf("the story is at %s", got)
 	}
+}
+
+func TestAStoryThatWaitedForItsTurnIsWorkedOnByTheWorkflowInForce(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	f := w.small("small", strings.Replace(oneCommand, "command =", "needs = [\"turn\"]\ncommand =", 1)+
+		"[gates.turn]\nask = \"send\"\nanswer = \"reply\"\nevery = \"1s\"\n")
+	applies := func(what string) string {
+		t.Helper()
+		f.script(f.path("scripts/small"), "echo "+what+" >> \"$STAGE/done-by\"")
+		f.commit(f.factory, "Work by the "+what+" script")
+		f.ok("apply")
+		return f.status().Applied
+	}
+	first := applies("old")
+	id := f.story("A story", "a text", "")
+	f.serve()
+	t.Cleanup(func() {
+		if f.serving != nil {
+			f.kill()
+		}
+	})
+	f.until("the story waits for its turn", func() bool {
+		return slices.ContainsFunc(f.status().Waits, func(l host.Line) bool {
+			return l.Item == id && strings.Contains(l.What, "gate turn waits for an answer from outside")
+		})
+	})
+	second := applies("new")
+	f.write(filepath.Join(f.stage, "answer"), "")
+	f.end(id)
+	if got := f.read("done-by"); got != "new\n" {
+		t.Errorf("the work was done by %q", got)
+	}
+	if out := f.ok("story", "show", id); !strings.Contains(out, "from commit "+first+" to commit "+second) {
+		t.Errorf("the story does not show the change from %s to %s:\n%s", first, second, out)
+	}
+	f.stop()
 }
