@@ -36,7 +36,7 @@ This document is the only statement of how Satelle behaves. Where the code, help
 - An agent working in a child repository is controlled by hooks. The factory defines them once, and each adapter fits them to its agent program.
 - Hooks control what an agent may do as it works. Gates decide whether its work moves on. Both read the same substrate.
 - The workflow is the authority. An agent does what its step names without asking a person, and the gates judge the result. A person is asked only for a decision the workflow gives to a person, and it goes to Needs You.
-- Installing Satelle for an agent program sets that program's own permissions from the applied workflows, so it does not stop to ask about a step they name. This holds for every session in the factory's repositories, whoever starts it, and changes when the applied workflows change. What the factory denies stays denied.
+- A factory can say in plain sentences what its agents may do or read outside of its repositories. They come into an agent program's own settings only when a person has seen each one at a terminal and said yes. Satelle changes there only what it wrote for that factory, and never what refuses something. The sessions that Satelle starts do not read these settings.
 - Work never waits at an agent program's own prompt. Satelle itself runs a step's commands and starts its agents and remotes; an agent is not asked to. If an agent program still refuses something the step needs, the session ends and the refusal is recorded with its reason. The item goes where its workflow sends it; if the workflow does not say, it stays at its step and is shown in Needs You with the reason. Other work carries on.
 
 ## Machine
@@ -51,11 +51,11 @@ This document is the only statement of how Satelle behaves. Where the code, help
 - A machine has one binary, one service and one sign-in for each hub.
 - A new sign-in replaces the last one. Every command on the machine uses it.
 - One service serves every factory the machine has joined, each from one checkout.
-- A machine is set up by install, login and join. Nothing after that needs a person at the machine.
+- A machine is set up by install, login and join. Nothing after that needs a person at the machine, except the yes to what changes that person's own settings there.
 - Join sets up the service. One that is there and sound is left as it is, and is given the factory. With --no-service, join only joins.
 - Where no service can be installed, as in a container without systemd, the join succeeds and says why, and satelle serve does the work.
 - A service that runs another copy of satelle is no fault while that copy can work for the factory. Only satelle service install --replace makes it run this one.
-- satelle doctor checks the whole install: binary, service, sign-in, hub, ledger, substrate, hooks, repositories, and each agent the factory names. It changes nothing, and gives the command that fixes each fault.
+- satelle doctor checks the whole install: binary, service, sign-in, hub, ledger, substrate, hooks, repositories, each agent the factory names, and the auto mode rules it asks for. It changes nothing, and gives the command that fixes each fault or, for a file that only a person can mend, says which file.
 - A factory may have its machines follow the prime: each then installs the release that the prime runs by itself, and never an older one.
 - An update keeps the machine's sign-in, factories and roles, and does not need the hub to answer.
 
@@ -78,7 +78,7 @@ These apply once a factory has a hub.
 - When the prime leaves or stops, the hub names another within one lease period. There are never two. After an outage of the server the machine that was prime is asked first, for a grace time that the factory sets.
 - A remote is a worker started on demand. It signs in as a device, by a code that a person confirms or by a key for work only, joins, works and leaves like any other.
 - An agent session on an orchestrator's machine acts in that role, and has its own credential for it. It never acts as the person or as the machine.
-- An act only a person may take is confirmed by that person in the browser.
+- An act only a person may take is confirmed by that person in the browser. What changes the person's own settings on a machine is confirmed at a terminal there.
 - Each of these is proven by a test that needs nobody. A made-up person signs in through a stand-in for the sign-in service, by the same path as a real one. The program has no way in that is only for tests.
 
 ## What a person sees

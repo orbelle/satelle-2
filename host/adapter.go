@@ -29,6 +29,7 @@ type adapter struct {
 	signIn   string
 	trust    *trust
 	records  func(dir string) error
+	automode *automode
 }
 
 type session struct {
@@ -168,16 +169,31 @@ func (s session) rules(edits []string, before, command string) (rules []string) 
 
 var recording sync.Mutex
 
-func inHome(path string, change func(data []byte) ([]byte, error)) error {
+func homeFile(path string) (real string, data []byte, err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	path = filepath.Join(home, path)
+	real, err = filepath.EvalSymlinks(path)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(path); err == nil {
+			return "", nil, fmt.Errorf("%s is a link to nothing", path)
+		}
+		return path, nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	data, err = os.ReadFile(real)
+	return real, data, err
+}
+
+func inHome(path string, change func(data []byte) ([]byte, error)) error {
 	recording.Lock()
 	defer recording.Unlock()
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	path, data, err := homeFile(path)
+	if err != nil {
 		return err
 	}
 	made, err := change(data)

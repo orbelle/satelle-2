@@ -32,6 +32,7 @@ type doctor struct {
 	kept     map[string]cloud.Agent
 	rule     *engine.Applies
 	brought  engine.Brought
+	inForce  bool
 }
 
 func (d *doctor) found(what string, err error, fix string) bool {
@@ -66,6 +67,7 @@ func Doctor(ctx context.Context, root, version string, released bool) []Finding 
 		d.found("applied", errors.New("nothing is applied"), "satelle apply")
 		source = head
 	} else {
+		d.inForce = true
 		d.applied(ctx, source, head)
 		d.brings()
 	}
@@ -209,6 +211,9 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 	c, err := f.configAt(ctx, commit)
 	if !d.found(configFile, err, edit) {
 		return
+	}
+	if d.inForce {
+		d.automodes(c.Permits)
 	}
 	agents, err := f.agentsAt(ctx, commit)
 	d.found(agentsFile, err, edit)
