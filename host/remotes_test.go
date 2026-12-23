@@ -197,6 +197,11 @@ func TestAC2OneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
 		takes := sh.loop
 		takes.Take = func(engine.Action) (string, []string) { return "", nil }
 		must(t, takes.Settle(t.Context()))
+		due, err := w.Book.Due()
+		must(t, err)
+		for _, a := range due {
+			w.pushed.Store(a.Item, a.Revision.ID)
+		}
 	}
 	asks := func(name, agent string, want bool) engine.Action {
 		t.Helper()
@@ -259,7 +264,6 @@ func TestAC2OneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
 	due, err := w.Book.Due()
 	must(t, err)
 	for _, a := range due {
-		w.pushed.Store(a.Item, a.Revision.ID)
 		if !slices.Contains([]string{"sto_1", "sto_2", "sto_3"}, a.Item) {
 			sh.loop.Take(a)
 		}
