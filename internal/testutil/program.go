@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
 	"testing"
 )
 
@@ -77,6 +78,11 @@ func (p *Program) Wait() error {
 func (p *Program) Kill() {
 	p.Cmd.Process.Kill()
 	<-p.ended
+}
+
+func (p *Program) Stop() error {
+	p.Cmd.Process.Signal(syscall.SIGTERM)
+	return p.Wait()
 }
 
 func KillUnder(t Limited, dir string) {

@@ -154,15 +154,15 @@ func TestAC9TheReportCountsRequestsTimesErrorsAndTheDatabase(t *testing.T) {
 	r.log.find(t, `(GET /broken failed: the reason)`)
 	_, text := get(t, r.metrics+"/metrics")
 	for _, want := range []string{
-		`satelle_requests_total{service="satelle-trial",route="GET /things/{id}",status="200"} 2`,
-		`satelle_requests_total{service="satelle-trial",route="GET /broken",status="500"} 1`,
-		`satelle_request_seconds_count{service="satelle-trial",route="GET /things/{id}"} 2`,
-		`satelle_request_seconds_bucket{service="satelle-trial",route="GET /things/{id}",le="+Inf"} 2`,
-		`satelle_request_errors_total{service="satelle-trial",route="GET /broken"} 1`,
-		`satelle_database_statements_total{service="satelle-trial",route="GET /things/{id}"} 4`,
-		`satelle_database_rows_total{service="satelle-trial",route="GET /things/{id}"} 28`,
-		`satelle_database_errors_total{service="satelle-trial",route="GET /things/{id}"} 2`,
-		`satelle_database_seconds_total{service="satelle-trial",route="GET /things/{id}"} `,
+		`satelle_requests_total{service="satelle-trial",route="GET /things/{id}",kind="service",status="200"} 2`,
+		`satelle_requests_total{service="satelle-trial",route="GET /broken",kind="service",status="500"} 1`,
+		`satelle_request_seconds_count{service="satelle-trial",route="GET /things/{id}",kind="service"} 2`,
+		`satelle_request_seconds_bucket{service="satelle-trial",route="GET /things/{id}",kind="service",le="+Inf"} 2`,
+		`satelle_request_errors_total{service="satelle-trial",route="GET /broken",kind="service"} 1`,
+		`satelle_database_statements_total{service="satelle-trial",route="GET /things/{id}",kind="service"} 4`,
+		`satelle_database_rows_total{service="satelle-trial",route="GET /things/{id}",kind="service"} 28`,
+		`satelle_database_errors_total{service="satelle-trial",route="GET /things/{id}",kind="service"} 2`,
+		`satelle_database_seconds_total{service="satelle-trial",route="GET /things/{id}",kind="service"} `,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("AC9: the report does not hold %s", want)
@@ -280,7 +280,7 @@ func TestAC8TheReportCountsATaskApartFromTheRequests(t *testing.T) {
 	r := NewReport("satelle-trial")
 	broken := errors.New("no")
 	for _, fault := range []error{nil, broken} {
-		if err := r.Task(t.Context(), "look", func(ctx context.Context) error {
+		if err := r.Task(t.Context(), KindPage, "look", func(ctx context.Context) error {
 			r.TraceQueryEnd(r.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{}), nil, pgx.TraceQueryEndData{CommandTag: pgconn.NewCommandTag("SELECT 7")})
 			return fault
 		}); err != fault {
@@ -291,10 +291,10 @@ func TestAC8TheReportCountsATaskApartFromTheRequests(t *testing.T) {
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	text := rec.Body.String()
 	for _, want := range []string{
-		`satelle_request_seconds_count{service="satelle-trial",route="look"} 2`,
-		`satelle_request_errors_total{service="satelle-trial",route="look"} 1`,
-		`satelle_database_statements_total{service="satelle-trial",route="look"} 2`,
-		`satelle_database_rows_total{service="satelle-trial",route="look"} 14`,
+		`satelle_request_seconds_count{service="satelle-trial",route="look",kind="page"} 2`,
+		`satelle_request_errors_total{service="satelle-trial",route="look",kind="page"} 1`,
+		`satelle_database_statements_total{service="satelle-trial",route="look",kind="page"} 2`,
+		`satelle_database_rows_total{service="satelle-trial",route="look",kind="page"} 14`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("AC8: the report does not hold %s:\n%s", want, text)

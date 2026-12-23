@@ -30,10 +30,11 @@ func opened(t *testing.T) error {
 func configured(t *testing.T, d cloudtest.Database) map[string]string {
 	t.Helper()
 	settings := map[string]string{
-		"SATELLE_SERVER_BASE_URL": "https://server.example", "SATELLE_SERVER_HUB_URL": "https://hub.example",
+		"SATELLE_SERVER_BASE_URL":    "https://server.example",
 		"SATELLE_SERVER_OIDC_ISSUER": "https://issuer.example", "SATELLE_SERVER_OIDC_CLIENT_ID": "id", "SATELLE_SERVER_OIDC_CLIENT_SECRET": "a-secret-value",
 		"SATELLE_SERVER_OIDC_NAMESPACE": "ns", "SATELLE_SERVER_OWNER_EMAIL": "ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL": "ann", "SATELLE_SERVER_DATABASE_URL": d.Server,
 	}
+	t.Setenv("SATELLE_SERVER_HUB_URL", "")
 	for name, value := range settings {
 		t.Setenv(name, value)
 	}
@@ -46,7 +47,7 @@ func TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing(t *testing.T)
 		t.Errorf("AC1: the usage begins with %.40q", usage)
 	}
 	settings := configured(t, d)
-	for _, name := range []string{"SATELLE_SERVER_HUB_LOGIN", "SATELLE_SERVER_HUB_PASSWORD"} {
+	for _, name := range []string{"SATELLE_SERVER_HUB_URL", "SATELLE_SERVER_HUB_LOGIN", "SATELLE_SERVER_HUB_PASSWORD"} {
 		t.Setenv(name, "")
 		if !strings.Contains(usage, name+" ") {
 			t.Errorf("AC2: the usage does not name %s", name)
