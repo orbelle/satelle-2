@@ -1,5 +1,5 @@
 # The release line MAJOR.MINOR of the satelle binary and of the images
-# satelle-server, satelle-hub and satelle-site. A commit is MAJOR.MINOR.N, N
+# satelle-server and satelle-hub. A commit is MAJOR.MINOR.N, N
 # counted along the first parents of the released branch since the commit that
 # began the line (go run ./cmd/dist -version -branch BRANCH).
 

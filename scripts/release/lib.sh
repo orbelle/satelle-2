@@ -6,7 +6,7 @@ GH_REPO=${GH_REPO:-orbelle/satelle-2}
 export GH_REPO
 ATTEMPTS=${RELEASE_ATTEMPTS:-4}
 WAIT=${RELEASE_WAIT:-10}
-KINDS='server hub site'
+KINDS='server hub'
 IMAGES="$KINDS worker"
 RECORD=release.json
 SCRATCH=''

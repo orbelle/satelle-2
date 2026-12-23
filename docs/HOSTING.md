@@ -1,7 +1,7 @@
-# Hosting satelle-server, satelle-hub and satelle-site
+# Hosting satelle-server and satelle-hub
 
-This repository defines the container images of three services: `satelle-server.Dockerfile`,
-`satelle-hub.Dockerfile` and `satelle-site.Dockerfile`. A fourth, `satelle-worker.Dockerfile`,
+This repository defines the container images of two services: `satelle-server.Dockerfile`
+and `satelle-hub.Dockerfile`. A third, `satelle-worker.Dockerfile`,
 is [a worker of a factory](RUN.md#a-worker-in-a-container) and is not deployed as a service. satelle-2 builds and
 publishes the images on the factory's machine, and its one GitHub workflow swaps
 them in by digest ([Publish a release](RUN.md#publish-a-release)). A rollout is a
@@ -11,7 +11,7 @@ on GitHub.
 
 ## The server and the hub
 
-- `satelle-server` is for people: sign-in through the OpenID Connect provider
+- `satelle-server` is for people: the [public pages](#the-public-pages), sign-in through the OpenID Connect provider
   (its redirect address is `SATELLE_SERVER_BASE_URL` + `/auth/callback`), the
   start page, the pages of each factory under `/f/`, and the sign-in of
   machines. `satelle-hub` is for machines: it takes the ledgers of the factories
@@ -46,7 +46,7 @@ on GitHub.
   database answers, and the version of the schema of that database (0 when it
   cannot be read); it answers `503` when the database does not.
 - Their tables are in the Postgres schema `cloud`. Start the server first, then
-  the hub, then the site; nothing is done to the database before. Give
+  the hub; nothing is done to the database before. Give
   `SATELLE_SERVER_DATABASE_URL` the administrator's login of the database: at each
   start the server checks the database, makes or updates the schema, and only
   then listens. When a check fails it ends with one line that names the check
@@ -67,12 +67,17 @@ on GitHub.
   When the setting names another address, the sessions, machine sign-ins, keys
   and AI clients of the earlier one end.
 
-## The site
+## The public pages
 
-`satelle-site` serves the public pages: `/`, `/product` and `/docs`. It has no
-database, no secret and no cookie. It takes one setting, `SATELLE_SITE_SERVER_URL`,
-the origin of the server; a missing or malformed value stops it. `GET /healthz`
-says its name, version, commit and machine.
+`satelle-server` shows `/about`, `/install` and `/docs` to everybody, and at `/` the
+page of `/about` to a person who is not signed in. `/robots.txt` and
+`/sitemap.xml` name them to search engines. They are made once when the server
+starts, need no setting, and ask nothing of the database for a visitor. A browser
+may keep a visitor's page for five minutes. A page with the name of a signed-in
+person on it is never kept.
+
+`SATELLE_SERVER_SITE_URL` is no longer read. A server that still has it starts, and
+it can be removed.
 
 ## The images
 
@@ -80,18 +85,17 @@ says its name, version, commit and machine.
 |---|---|---|---|
 | `satelle-2-server:<commit>` | `satelle-server.Dockerfile` | `scripts/build-satelle-server.sh` | `SATELLE_SERVER_BASE_URL` |
 | `satelle-2-hub:<commit>` | `satelle-hub.Dockerfile` | `scripts/build-satelle-hub.sh` | `SATELLE_HUB_BASE_URL` |
-| `satelle-2-site:<commit>` | `satelle-site.Dockerfile` | `scripts/build-satelle-site.sh` | none |
 | `satelle-2-worker:<commit>` | `satelle-worker.Dockerfile` | `cmd/dist`, as the release publishes it | none |
 
-- Each of the three services is a static binary in a `scratch` image, run as `10001:10001`. The server
-  and the hub also hold the CA roots of the builder, and the server an empty
+- Each of the two services is a static binary in a `scratch` image, run as `10001:10001`. Both
+  also hold the CA roots of the builder, and the server an empty
   `/tmp`. None declares a volume.
 - The worker's image is Debian with git, the CA roots, `ps`, `tini`, `xz` and the
   released `satelle`, run as `10001:10001`. It holds no agent program, tool, factory
   or secret.
-- `scripts/release/build.sh` builds the four and saves each as the archive that
-  `release.json` names. The apps on Fly are `satelle-2-server`, `satelle-2-hub`
-  and `satelle-2-site`.
+- `scripts/release/build.sh` builds the three and saves each as the archive that
+  `release.json` names. The apps on Fly are `satelle-2-server` and
+  `satelle-2-hub`.
 - `satelle-hub.version` in `.version` holds `MAJOR.MINOR` for all of them. Each is
   stamped with the version and the commit it is built from
   ([Version numbering](RUN.md#version-numbering)): the build arguments `VERSION`
@@ -105,7 +109,6 @@ says its name, version, commit and machine.
   They listen in plain HTTP, so only a proxy that ends HTTPS may reach port 8080. A
   request without one `X-Forwarded-Proto: https` header is answered `403`, except
   `/healthz`.
-- The site listens on `0.0.0.0:8080`: what it serves is public.
 - `GET /metrics` on port 9091 gives, for each route, its requests, time and errors
   and what it asked of the database, in the text format of Prometheus. Keep that
   port private.

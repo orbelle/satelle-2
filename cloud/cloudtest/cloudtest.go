@@ -186,7 +186,7 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	held, err := store.OpenServer(s.t.Context(), s.Setup(owner), at.Report, log.New(io.Discard, "", 0))
 	must(s.t, err)
 	server := httptest.NewUnstartedServer(nil)
-	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Site: "https://satelle.example", Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal, Kept: cmp.Or(s.Kept, pages.Kept)}
+	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal, Kept: cmp.Or(s.Kept, pages.Kept)}
 	server.Config.Handler = at.Report.Watch(web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, at, held))
 	server.Start()
 	s.t.Cleanup(func() {

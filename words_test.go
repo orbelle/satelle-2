@@ -83,7 +83,7 @@ func TestAC5NoTextForPeopleUsesAnOldWord(t *testing.T) {
 		}
 		return string(data)
 	}
-	for _, dir := range []string{"cmd/satelle", "cmd/satelle-hub", "cmd/satelle-server", "cmd/satelle-site", "cloud", "engine", "host", "ledger", "site", "web"} {
+	for _, dir := range []string{"cmd/satelle", "cmd/satelle-hub", "cmd/satelle-server", "cloud", "engine", "host", "ledger", "web"} {
 		texts := 0
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {

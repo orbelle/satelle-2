@@ -169,7 +169,7 @@ func TestAC5TheDashboardIsCentredAndResponsive(t *testing.T) {
 }
 
 func TestAC7NothingLoadsFromAnotherOrigin(t *testing.T) {
-	for _, name := range []string{"css/tokens.css", "css/page.css", "css/header.css", "css/footer.css", "css/dash.css"} {
+	for _, name := range []string{"css/tokens.css", "css/page.css", "css/header.css", "css/footer.css", "css/dash.css", "css/site.css"} {
 		sheet := css(t, name)
 		if strings.Contains(sheet, "@import") || regexp.MustCompile(`url\(\s*["']?(https?:)?//`).MatchString(sheet) {
 			t.Errorf("AC7: %s loads from another origin", name)
@@ -180,7 +180,7 @@ func TestAC7NothingLoadsFromAnotherOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, m := range regexp.MustCompile(`<(?:script|link)[^>]*(?:src|href)="([^"]*)"`).FindAllStringSubmatch(string(partials), -1) {
-		if !strings.HasPrefix(m[1], `{{asset `) {
+		if !strings.HasPrefix(m[0], `<link rel="canonical"`) && !strings.HasPrefix(m[1], `{{asset `) {
 			t.Errorf("AC7: the layout loads %q, not a same-origin asset", m[1])
 		}
 	}

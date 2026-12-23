@@ -196,7 +196,7 @@ func TestThePagesLookLikeOneSiteAC12(t *testing.T) {
 	s := cloudtest.New(t)
 	hub := s.StartHub().URL
 	server := s.StartServer(cloudtest.Ann, hub).URL
-	out := browsertest.New(t, nil).Open(server + "/")
+	out := browsertest.New(t, nil).Open(server + "/nothing")
 	b := s.SignIn(server, cloudtest.Ann)
 	machine := signedIn(t, server, hub, b)
 	none := b.Open(server + "/")
@@ -220,16 +220,16 @@ func TestThePagesLookLikeOneSiteAC12(t *testing.T) {
 		if !slices.Equal(styles.FindAllString(page.Body, -1), want) {
 			t.Errorf("AC12: %s has other styles", page.URL)
 		}
-		home := "/f/"
+		home, about := "/f/", 1
 		if i == 0 {
-			home = "/"
+			home, about = "/", 0
 		}
-		for _, part := range []string{`<a class="brand" href="` + home + `" aria-label="satelle, home">`, `<a href="https://satelle.example">About</a>`, `<a class="skip" href="#main">`, "width=device-width"} {
+		for _, part := range []string{`<a class="brand" href="` + home + `" aria-label="satelle, home">`, `<a class="skip" href="#main">`, "width=device-width"} {
 			if !strings.Contains(header, part) {
 				t.Errorf("AC12: the header of %s lacks %s", page.URL, part)
 			}
 		}
-		if len(links.FindAllString(header, -1)) != 1 || !strings.Contains(page.Body, `<main id="main" class="dash" tabindex="-1">`) {
+		if len(links.FindAllString(header, -1)) != about || strings.Count(header, `<a href="/about">About</a>`) != about || !strings.Contains(page.Body, `<main id="main" class="dash" tabindex="-1">`) {
 			t.Errorf("AC12: %s has another frame:\n%s", page.URL, page.Body)
 		}
 		if signed := strings.Contains(header, `aria-label="Account of ann"`); signed != (i > 0) {

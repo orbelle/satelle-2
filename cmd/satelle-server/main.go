@@ -35,7 +35,6 @@ HOST may be the word private: each private address of this machine.
 
   SATELLE_SERVER_BASE_URL            the address that people open
   SATELLE_SERVER_HUB_URL             the address of the hub, which machines are told
-  SATELLE_SERVER_SITE_URL            the address of the public site
   SATELLE_SERVER_DATABASE_URL        the Postgres database, as a login that may make the schema cloud in it, which the server does when it starts
   SATELLE_SERVER_OIDC_ISSUER         the sign-in service
   SATELLE_SERVER_OIDC_CLIENT_ID      this server's name there
@@ -69,7 +68,6 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	}{
 		{"BASE_URL", service.Origin, &c.Base},
 		{"HUB_URL", service.Origin, &c.Hub},
-		{"SITE_URL", service.Origin, &c.Site},
 		{"OIDC_ISSUER", service.Setting, &issuer},
 		{"OIDC_CLIENT_ID", service.Setting, &client},
 		{"OIDC_CLIENT_SECRET", service.Setting, &secret},

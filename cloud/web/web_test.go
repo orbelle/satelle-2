@@ -55,13 +55,13 @@ func TestAC3OnlyTheOwnersVerifiedEmailSignsIn(t *testing.T) {
 		if page.Status != http.StatusForbidden || !strings.Contains(page.Body, "only the owner of this server may use it") {
 			t.Errorf("AC3: %s: %d\n%s", name, page.Status, page.Body)
 		}
-		if start := b.Open(server + "/"); !strings.Contains(start.Body, "Sign in to see your factories") {
+		if start := b.Open(server + "/"); !strings.Contains(start.Body, homeLine) {
 			t.Errorf("AC3: %s has a session:\n%s", name, start.Body)
 		}
 	}
 	s.SignIn(server, cloudtest.Person{Subject: "sub-ann", Email: "ANN@example.com", Principal: "ann"})
 	b := browsertest.New(t, nil)
-	for _, page := range []*browsertest.Page{b.Open(server + "/"), b.Open(server + "/nothing")} {
+	for _, page := range []*browsertest.Page{b.Open(server + "/nothing")} {
 		if csp := page.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self'") || page.Header.Get("Cache-Control") != "no-store" {
 			t.Errorf("AC3: a page is sent with %v", page.Header)
 		}
@@ -144,7 +144,7 @@ func TestAC3AFormFromAnotherSiteIsRefusedAndSignOutEndsTheSession(t *testing.T) 
 		t.Errorf("AC3: sign out: %d", out.Status)
 	}
 	b.SetCookie(server, session)
-	if page := b.Open(server + "/"); !strings.Contains(page.Body, "Sign in to see your factories") {
+	if page := b.Open(server + "/"); !strings.Contains(page.Body, homeLine) {
 		t.Errorf("AC3: the session goes on after its sign-out:\n%s", page.Body)
 	}
 }

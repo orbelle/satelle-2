@@ -30,7 +30,7 @@ func TestAC5TheOwnerSignsInUnderANewSubjectAndAnotherOwnerEndsTheSessionsOfTheEa
 	bob := cloudtest.Person{Subject: "sub-bob", Email: "bob@example.com", Principal: "ann"}
 	next := s.StartServer(bob, "https://hub.example").URL
 	ann.SetCookie(next, ann.Cookie(server, "satelle-session"))
-	if page := ann.Open(next + "/"); !strings.Contains(page.Body, "Sign in to see your factories") {
+	if page := ann.Open(next + "/"); !strings.Contains(page.Body, homeLine) {
 		t.Errorf("AC5: the session of the earlier owner goes on:\n%s", page.Body)
 	}
 	if page := cloudtest.SignIn(browsertest.New(t, nil), s.Issuer, next, cloudtest.Ann, "/"); page.Status != http.StatusForbidden {

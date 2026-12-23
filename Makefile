@@ -1,4 +1,4 @@
-.PHONY: build build-server build-site dist dist-server dist-release test test-postgres shots check
+.PHONY: build build-server dist dist-server dist-release test test-postgres shots check
 .DEFAULT_GOAL := test
 
 LINE := $(shell sed -n 's/^satelle-hub\.version:[[:space:]]*//p' .version)
@@ -13,10 +13,6 @@ build:
 build-server:
 	@test -n "$(LINE)" || { echo "no satelle-hub.version in .version" >&2; exit 1; }
 	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-X main.Version=$(VERSION) -X main.Commit=$(COMMIT)" -o bin/ ./cmd/satelle-hub ./cmd/satelle-server
-
-build-site:
-	@test -n "$(LINE)" || { echo "no satelle-hub.version in .version" >&2; exit 1; }
-	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-X main.Version=$(VERSION) -X main.Commit=$(COMMIT)" -o bin/ ./cmd/satelle-site
 
 dist:
 	go run ./cmd/dist

@@ -25,16 +25,22 @@ func opened(t *testing.T) error {
 	return err
 }
 
-func TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing(t *testing.T) {
-	d := cloudtest.Empty(t)
+func configured(t *testing.T, d cloudtest.Database) map[string]string {
+	t.Helper()
 	settings := map[string]string{
-		"SATELLE_SERVER_BASE_URL": "https://server.example", "SATELLE_SERVER_HUB_URL": "https://hub.example", "SATELLE_SERVER_SITE_URL": "https://site.example",
+		"SATELLE_SERVER_BASE_URL": "https://server.example", "SATELLE_SERVER_HUB_URL": "https://hub.example",
 		"SATELLE_SERVER_OIDC_ISSUER": "https://issuer.example", "SATELLE_SERVER_OIDC_CLIENT_ID": "id", "SATELLE_SERVER_OIDC_CLIENT_SECRET": "a-secret-value",
 		"SATELLE_SERVER_OIDC_NAMESPACE": "ns", "SATELLE_SERVER_OWNER_EMAIL": "ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL": "ann", "SATELLE_SERVER_DATABASE_URL": d.Server,
 	}
 	for name, value := range settings {
 		t.Setenv(name, value)
 	}
+	return settings
+}
+
+func TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing(t *testing.T) {
+	d := cloudtest.Empty(t)
+	settings := configured(t, d)
 	for _, name := range []string{"SATELLE_SERVER_HUB_LOGIN", "SATELLE_SERVER_HUB_PASSWORD"} {
 		t.Setenv(name, "")
 		if !strings.Contains(usage, name+" ") {
@@ -76,7 +82,7 @@ func TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing(t *testing.T)
 			t.Errorf("AC1: the usage does not name %s", name)
 		}
 	}
-	for _, name := range []string{"SATELLE_SERVER_BASE_URL", "SATELLE_SERVER_HUB_URL", "SATELLE_SERVER_SITE_URL"} {
+	for _, name := range []string{"SATELLE_SERVER_BASE_URL", "SATELLE_SERVER_HUB_URL"} {
 		os.Setenv(name, "http://server.example")
 		if err := opened(t); err == nil || !strings.HasPrefix(err.Error(), name+": it must be https") {
 			t.Errorf("AC1: %s with no TLS: %v", name, err)
@@ -88,5 +94,18 @@ func TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing(t *testing.T)
 		if err := opened(t); err == nil || strings.Contains(err.Error(), "a-password-1") || !strings.HasPrefix(err.Error(), "SATELLE_SERVER_DATABASE_URL: the check that the database can be reached failed") {
 			t.Errorf("AC8: a database that is not there: %v", err)
 		}
+	}
+}
+
+func TestAServerThatStillHasTheSiteSettingStartsAC9(t *testing.T) {
+	configured(t, cloudtest.Empty(t))
+	for _, value := range []string{"", "https://site.example", "http://site.example", "not an address"} {
+		t.Setenv("SATELLE_SERVER_SITE_URL", value)
+		if err := opened(t); err != nil {
+			t.Errorf("AC9: with the setting %q: %v", value, err)
+		}
+	}
+	if strings.Contains(usage, "SITE_URL") {
+		t.Errorf("AC9: the usage names the setting:\n%s", usage)
 	}
 }

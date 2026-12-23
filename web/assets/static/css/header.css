@@ -1,4 +1,4 @@
-/* The satelle header: one component shared by satelle-site and satelle-server
+/* The satelle header: one component of every page of satelle-server
    (partials/layout.html, "header"), from 1.x header.css. Colour and font
    tokens come from tokens.css. The nav is always visible (it wraps on narrow
    screens), so the header needs no script; only the theme toggle does, and it
@@ -82,6 +82,19 @@
 }
 .site-header nav a:hover { background: var(--chip); }
 .site-header nav a.active { color: var(--accent); }
+
+.site-header nav a.github {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.site-header nav a.github:hover { background: none; border-color: var(--ink); }
 
 /* Theme toggle: outlined, transparent; moon in light, sun in dark. */
 .theme-toggle {

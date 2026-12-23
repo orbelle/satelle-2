@@ -121,7 +121,7 @@ func TestLogOutIsAGuardedFormAC6(t *testing.T) {
 	c.Click(".account")
 	c.Wait("document.querySelector('#account').matches(':popover-open')")
 	c.Click("#account button")
-	c.Wait("location.pathname === '/' && document.body.textContent.includes('Sign in to see your factories')")
+	c.Wait("location.pathname === '/' && document.querySelector('.hero h1')")
 
 	session := b.Cookie(server, "satelle-session")
 	b.Submit(page, "/auth/logout", nil)

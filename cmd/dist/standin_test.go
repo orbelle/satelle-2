@@ -184,7 +184,6 @@ func (w *world) gh(dir string, args []string) error {
 		return answer(map[string]any{"jobs": []any{
 			map[string]any{"name": "server", "conclusion": "success", "steps": []any{step("Swap the image of satelle-2-server", "success")}},
 			map[string]any{"name": "hub", "conclusion": "failure", "steps": []any{step("Set up job", "success"), step("Swap the image of satelle-2-hub", "failure")}},
-			map[string]any{"name": "site", "conclusion": "skipped", "steps": []any{}},
 		}}, jq)
 	}
 	return fmt.Errorf("the stand-in for gh does not know %q", args)
@@ -310,7 +309,7 @@ func newStage(t *testing.T) *stage {
 	}
 	s.write("SHA256SUMS", sums)
 	var images []map[string]string
-	for _, kind := range []string{"server", "hub", "site", "worker"} {
+	for _, kind := range []string{"server", "hub", "worker"} {
 		archive := "satelle-2-" + kind + "-" + s.world.Commit + ".oci.tar"
 		s.write(archive, "the image "+kind)
 		images = append(images, map[string]string{"kind": kind, "archive": archive, "sha256": strings.TrimPrefix(digest([]byte("the image "+kind)), "sha256:")})

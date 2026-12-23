@@ -42,7 +42,6 @@ const (
 
 type Config struct {
 	Base      string
-	Site      string
 	Hub       string
 	Namespace string
 	Email     string
@@ -61,17 +60,24 @@ type web struct {
 	reader   cloud.Reader
 	pages    *pages.Pages
 	limits   limits
+	made     map[string]leaf
 }
 
 func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) http.Handler {
 	w := &web{Config: c, Service: s, provider: provider, store: held, reader: held, limits: limits{of: map[int64]*bucket{}}}
 	w.pages = w.newPages()
+	w.made = w.newPublic()
 	mux := http.NewServeMux()
 	page := func(pattern string, do service.Do) { mux.Handle(pattern, w.Handle(do, w.fault)) }
 	page("/", func(http.ResponseWriter, *http.Request) error {
 		return errNoPage
 	})
 	page("GET /{$}", w.start)
+	for path := range w.made {
+		page("GET "+path, w.public(path))
+	}
+	mux.Handle("GET "+robotsPath, plain("text/plain; charset=utf-8", w.robots()))
+	mux.Handle("GET "+sitemapPath, plain("application/xml; charset=utf-8", w.sitemap()))
 	page("GET "+signInPath, w.signIn)
 	page("GET "+callbackPath, w.callback)
 	page("POST "+signOutPath, w.signedIn(w.signOut))
@@ -286,7 +292,7 @@ func (w *web) signOut(out http.ResponseWriter, r *http.Request, s session) error
 func (w *web) start(out http.ResponseWriter, r *http.Request) error {
 	s, err := w.session(r)
 	if errors.Is(err, cloud.ErrNotFound) {
-		return w.show(out, http.StatusOK, view{Page: "out"})
+		return w.showPublic(out, r, aboutPath, nil)
 	}
 	if err != nil {
 		return err

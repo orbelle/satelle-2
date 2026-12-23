@@ -190,12 +190,12 @@ The two workflows below are the ones this factory runs. They are an example, not
 ## Hosting
 
 - The CLI is published before any service that needs it. Every service accepts the previous CLI.
-- Three services, each one binary and one app: web (public pages), server (sign-in, MCP and factory pages) and hub (the workers' protocol).
+- Two services, each one binary and one app: server (public pages, sign-in, MCP and factory pages) and hub (the workers' protocol).
 - No service keeps data on its machine.
-- Each deploys alone. Workers keep working while web or server deploys.
-- A release swaps the server first, then the hub, then web. When it starts, the server checks the database, brings its schema up to date and makes the hub's login, and only then listens. Nothing is done to the database by hand. A service of the release before keeps working on the newer schema.
+- Each deploys alone. Workers keep working while the server deploys.
+- A release swaps the server first, then the hub. When it starts, the server checks the database, brings its schema up to date and makes the hub's login, and only then listens. Nothing is done to the database by hand. A service of the release before keeps working on the newer schema.
 - The owner that the server's settings name is always super admin, whatever the database holds.
-- An agent can find the cause of a fault from what a service reports, without trial and error and without a shell on its machine. All three services report through one shared component.
+- An agent can find the cause of a fault from what a service reports, without trial and error and without a shell on its machine. Both services report through one shared component.
 - The report covers the service (requests, time and CPU for each route and background task, errors, database and storage), and its machine (CPU, throttling, memory, disk, restarts, recent logs). It names what is using the most.
 - The public health address says only whether the service is up and its version. The full report needs a sign-in, reads only, and holds no secret.
 - Tests, builds and releases are Satelle workflows and tasks, run on the factory's own machines. satelle-2 owns its images and their rollout: a rollout swaps the image and nothing else.
