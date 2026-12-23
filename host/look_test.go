@@ -122,6 +122,7 @@ func TestAC5AStoryThatComesBackHasItsWorktreeAndIsPublishedAgain(t *testing.T) {
 	published := func(want bool) {
 		t.Helper()
 		w.swept = time.Time{}
+		w.shareWork(t.Context(), func(s string) { t.Error(s) }, func(do func()) { do() })
 		w.exchange(t.Context(), func(s string) { t.Error(s) })
 		if got := strings.Contains(git(t, bare, "for-each-ref", "--format=%(objectname) %(refname)"), commit+" "+shared("sto_1", commit)); got != want {
 			t.Fatalf("the commit is at the remote: %t", got)

@@ -331,19 +331,19 @@ func (f *Factory) given(ctx context.Context) string {
 func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage {
 	o := f.able.offer(f.loaded())
 	o.Runs = f.running()
-	refused, drains := f.refusals(), f.drains()
+	refused, drains, missing := f.refusals(), f.drains(), f.missingNow()
 	short := ""
 	if err := f.lacks(ctx); err != nil {
 		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
 			o.Runs.Unread = ""
 		}
-	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil && len(refused)+len(drains) == 0 && short == "" {
+	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil && len(refused)+len(drains)+len(missing) == 0 && short == "" {
 		return nil
 	}
 	if f.unchecked() {
 		o.Items = 0
 	}
-	o.Remote, o.Short = f.remoteID, short
+	o.Remote, o.Short, o.Missing = f.remoteID, short, missing
 	o.Aside, o.Ends, o.Refused, o.Drains = aside, f.ends.Load(), refused, drains
 	o.Waits = map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {

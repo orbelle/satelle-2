@@ -163,6 +163,11 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		}
 	})
 	often(every, func() {
+		if f.role.many() {
+			f.shareWork(tidying, tell, beside.Go)
+		}
+	})
+	often(every, func() {
 		if _, may := f.role.may(); may && f.role.many() {
 			f.exchange(tidying, tell)
 		}

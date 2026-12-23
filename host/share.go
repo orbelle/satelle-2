@@ -609,6 +609,8 @@ type offer struct {
 
 	Remote string `json:"remote,omitempty"`
 	Short  string `json:"short,omitempty"`
+
+	Missing []string `json:"missing,omitempty"`
 }
 
 type obstacle struct {

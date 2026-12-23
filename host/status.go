@@ -17,6 +17,8 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
+const overdue = 10 * time.Minute
+
 type Status struct {
 	Name         string
 	Version      string
@@ -187,7 +189,13 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	titles := map[string]string{}
 	asides := map[string]engine.Aside{}
+	lost := map[string]engine.Item{}
 	f.Book.View(func(applied engine.Applied, state engine.State) {
+		for _, id := range said.Missing {
+			if it := state.Items[id]; it != nil && time.Since(it.Since) >= overdue {
+				lost[id] = *it
+			}
+		}
 		for _, id := range state.Order {
 			it := state.Items[id]
 			titles[id] = it.Title
@@ -224,6 +232,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if s.Commit.Title == "" && s.Commit.Date.IsZero() {
 		s.Commit = f.about(ctx, source)
 	}
+	var alone []string
 	for _, a := range due {
 		rests := a.Kind == engine.KindWait && asides[a.Item].OnHold
 		if a.Item != "" && lacks == nil && !rests {
@@ -231,6 +240,12 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				s.Person = append(s.Person, Line{Item: a.Item, Step: a.Step, What: err.Error()})
 				continue
 			}
+		}
+		if _, waits := lost[a.Item]; waits && a.Works() {
+			if !slices.Contains(alone, a.Item) {
+				alone = append(alone, a.Item)
+			}
+			continue
 		}
 		var room string
 		var full bool
@@ -258,6 +273,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			room += fmt.Sprintf(", and %s is left of its agent_wait", left.Round(time.Second))
 		}
 		s.due(a, asides[a.Item], room)
+	}
+	if err := f.ofMissing(&s, alone, lost); err != nil {
+		return Status{}, err
 	}
 	if err := f.ofOutage(&s, titles); err != nil {
 		return Status{}, err
@@ -312,6 +330,45 @@ func (f *Factory) machines(c Config, joined *Joined) (hosts []cloud.Host, here s
 	said, _ := json.Marshal(offer{Short: c.Machines[name]})
 	hosts = append(slices.Clip(hosts), cloud.Host{Machine: name, Offer: said})
 	return hosts, cloud.Shorts(hosts)[0]
+}
+
+func (f *Factory) ofMissing(s *Status, ids []string, items map[string]engine.Item) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	hosts, err := f.whoSaved(ids)
+	for _, id := range ids {
+		it := items[id]
+		s.Person = append(s.Person, Line{Item: id, Step: it.Step, Since: &it.Since,
+			What: fmt.Sprintf("waits for commit %.12s, which is not at the git remote: %s did the work and has to run and reach the remote", it.Revision.ID, cloud.Called(hosts[id], f.role.known()))})
+	}
+	return err
+}
+
+func (f *Factory) whoSaved(ids []string) (map[string]string, error) {
+	events, err := f.store.Read(0)
+	if err != nil {
+		return nil, err
+	}
+	hosts, revisions, workers := map[string]string{}, map[string]string{}, map[string]string{}
+	_, _, err = engine.Replay(events, func(e ledger.Event, state engine.State) error {
+		for _, id := range ids {
+			it := state.Items[id]
+			if it == nil {
+				continue
+			}
+			if it.Revision.ID != revisions[id] {
+				revisions[id], hosts[id] = it.Revision.ID, e.Host
+				_, numbered := cloud.Recorded(workers[id])
+				if numbered && (e.Operation == engine.OpFinished || e.Operation == engine.OpLimited) {
+					hosts[id] = workers[id]
+				}
+			}
+			workers[id] = it.Open[""].Worker
+		}
+		return nil
+	})
+	return hosts, err
 }
 
 func (f *Factory) ofOutage(s *Status, titles map[string]string) error {
