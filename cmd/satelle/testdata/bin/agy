@@ -53,4 +53,6 @@ want read_file "$here/.hidden"
 want read_file "$here/missing"
 test ! -f .git || want read_file "$(sed -n 's/^gitdir: //p' .git)/HEAD"
 want read_url example.com
+listing=$(printf '%s\n' "$prompt" | sed -n 's/^- how to list a folder: \(.*\) FOLDER$/\1 ./p')
+test -z "$listing" || test ! -d "$STAGE/sessions" || (eval "$listing") > "$STAGE/sessions/$id.listing"
 . "${0%/*}/agent.sh"

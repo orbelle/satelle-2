@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,6 +24,22 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 	works := session{id: "ID", model: "MODEL", effort: "LEVEL", dir: "/work", git: "/owner/.git", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**", "docs"}, commands: []string{"/s/build"}}
 	reads := session{id: "ID", dir: "/checkout", git: "/owner/.git", facts: "/facts", prompt: "PROMPT", file: "/session/prompt.md"}
 	writes := session{id: "ID", dir: "/work", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**"}}
+	finding := func(allowed, denied, folders string) string {
+		program, err := os.Executable()
+		must(t, err)
+		find := "PATH= " + program + " find " + folders + " --"
+		allow, deny := strings.Split(allowed, " "), strings.Split(denied, " ")
+		both := func(rules []string, expression string) []string {
+			return append(rules, "command(regex:(?s)"+expression+")", "unsandboxed(regex:(?s)"+expression+")")
+		}
+		allow = both(allow, regexp.QuoteMeta(find)+" .*")
+		for _, expression := range []string{`\S+`, agyOther(find+" ") + ".*", `(?:[^']|'[^']*')*[^\w\x20./:=@%+,~'-].*`, `(?:[^']|'[^']*')*'[^']*`} {
+			deny = both(deny, expression)
+		}
+		settings, err := json.Marshal(map[string]any{"permissions": map[string][]string{"allow": allow, "deny": deny}, "toolPermission": "request-review"})
+		must(t, err)
+		return string(settings)
+	}
 	for _, c := range []struct {
 		program string
 		session session
@@ -47,9 +64,9 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","read_file(/owner/.git)","write_file(/work/src)","write_file(/work/docs)","command(/s/build)","command(/s/build *)"],"deny":["read_url(*)","execute_url(*)","mcp(*)"]}}`,
 			"--disable-slash-commands", "--no-server"}},
 		{"agy", writes, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
-			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","write_file(/work/src)"],"deny":["read_url(*)","execute_url(*)","mcp(*)","command(*)"]}}`, "--disable-slash-commands", "--no-server"}},
+			"--settings", finding("read_file(/session) read_file(/work) write_file(/work/src)", "read_url(*) execute_url(*) mcp(*)", "/session /work"), "--disable-slash-commands", "--no-server"}},
 		{"agy", reads, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
-			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/checkout)","read_file(/owner/.git)"],"deny":["read_url(*)","execute_url(*)","mcp(*)","command(*)","write_file(*)"]}}`, "--disable-slash-commands", "--no-server", "--add-dir", "/facts"}},
+			"--settings", finding("read_file(/session) read_file(/checkout) read_file(/owner/.git)", "read_url(*) execute_url(*) mcp(*) write_file(*)", "/session /checkout /owner/.git"), "--disable-slash-commands", "--no-server", "--add-dir", "/facts"}},
 	} {
 		if got := adapters[c.program].args(c.session); !slices.Equal(got, c.want) {
 			t.Errorf("%s is started with\n%q\nand not\n%q", c.program, got, c.want)
@@ -392,17 +409,64 @@ func TestNothingRunsBeforeItIsRegisteredAsAWhole(t *testing.T) {
 
 func TestAgyIsGivenItsPromptOnOneLineOfItsInput(t *testing.T) {
 	prompt := "say \"hello\" <b>\nand go"
-	line := agy.stdin(session{prompt: prompt})
+	program, err := os.Executable()
+	must(t, err)
+	find := "PATH= " + program + " find /session /the%20work -- "
+	line := agy.stdin(session{prompt: prompt, dir: "/the work", file: "/session/prompt.md"})
 	var m struct {
 		Event   string
 		Message struct{ Content string }
 	}
 	must(t, json.Unmarshal([]byte(line), &m))
-	if m.Event != "user" || m.Message.Content != prompt || strings.Count(line, "\n") != 1 {
+	if m.Event != "user" || !strings.HasPrefix(m.Message.Content, prompt+"\n- ") || strings.Count(line, "\n") != 1 {
 		t.Fatalf("%q", line)
+	}
+	for _, told := range []string{": " + find + "list FOLDER\n", ": " + find + "search 'EXPRESSION' FOLDER (", "PATH:LINE:TEXT", "only these two"} {
+		if !strings.Contains(m.Message.Content, told) {
+			t.Errorf("it is not told %q: %s", told, m.Message.Content)
+		}
 	}
 	if slices.Contains(agy.args(session{prompt: prompt}), prompt) {
 		t.Fatal("the prompt is an argument, which every process can see")
+	}
+}
+
+func TestAgyRunsNothingButOneListingOrSearchAlone(t *testing.T) {
+	s := session{dir: "/the $(work)", file: "/session/prompt.md"}
+	args := agy.args(s)
+	var settings struct {
+		Permissions struct{ Allow, Deny []string }
+	}
+	must(t, json.Unmarshal([]byte(args[slices.Index(args, "--settings")+1]), &settings))
+	matches := func(rules []string, action, line string) bool {
+		return slices.ContainsFunc(rules, func(rule string) bool {
+			expression, ok := strings.CutPrefix(rule, action+"(regex:(?s)")
+			return ok && regexp.MustCompile(`(?s)^(?:`+strings.TrimSuffix(expression, ")")+`)$`).MatchString(line)
+		})
+	}
+	may := func(action, line string) bool {
+		return matches(settings.Permissions.Allow, action, line) && !matches(settings.Permissions.Deny, action, line)
+	}
+	program, err := os.Executable()
+	must(t, err)
+	find := "PATH= " + program + " find /session /the%20%24%28work%29 -- "
+	list := find + "list ."
+	for _, action := range []string{"command", "unsandboxed"} {
+		for _, line := range []string{list, find + "list 'a b'", find + `search 'x;$(y)|"z" && \bw' .`, find + "search 'a' 'b c'"} {
+			if !may(action, line) {
+				t.Errorf("%s may not run %s", action, line)
+			}
+		}
+		for _, line := range []string{
+			list + "; touch x", list + " | sh", list + " && touch x", list + " || touch x", list + " & touch x", list + "\ntouch x", list + "; " + list,
+			find + "list $(touch x)", find + "list `touch x`", find + `list "$(touch x)"`, find + "search 'a' . > x", find + "search 'a'$(touch x)'b' .",
+			find + "list 'a", find + `list \'; touch x; '`, "bash -c '" + list + "'", "PATH= ls .", "PATH=/bin " + strings.TrimPrefix(list, "PATH= "), "A=b " + list,
+			strings.Replace(list, "/session", "/", 1), strings.TrimSuffix(find, " "), "pwd", "PATH=",
+		} {
+			if !matches(settings.Permissions.Deny, action, line) {
+				t.Errorf("%s is not refused %q", action, line)
+			}
+		}
 	}
 }
 
