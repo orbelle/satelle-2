@@ -472,6 +472,23 @@ func TestAC3AFaultOfAnAgentIsNamedWithWhatMendsIt(t *testing.T) {
 	}
 }
 
+func TestAC3ASecretInAnAnswerIsHiddenWhenAnotherProgramTakesTheSessionOver(t *testing.T) {
+	const secret = "said-in-a-look-4711"
+	conceal(secret)
+	w := newTrial(t)
+	c := &child{session: newUUID(), agent: Agent{Program: "claude"}, exited: true, answer: answer{reason: secret, word: secret, because: []string{"sto_2", secret}}}
+	p, err := c.recorded(w.Factory, &loans{})
+	must(t, err)
+	text, err := json.Marshal(p)
+	must(t, err)
+	if strings.Contains(string(text), secret) || !slices.Equal(p.Said.Because, []string{"sto_2", hidden}) {
+		t.Errorf("the record says %s", text)
+	}
+	if c.answer.because[1] != secret {
+		t.Error("the record changed the answer of the session that still runs")
+	}
+}
+
 func TestWhatWasRefusedIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T) {
 	w := newTrial(t)
 	c := &child{session: newUUID(), agent: Agent{Program: "agy"}, exited: true, answer: answer{refused: []string{"read_url example.com", "mcp x"}, word: "stale", because: []string{"sto_2"}}}

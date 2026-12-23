@@ -80,10 +80,7 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	if r.Verdict == engine.Cannot && a.Agent != "" {
 		c.f.able.forget(agentOf(a.Agent))
 	}
-	r.Reason, r.Answer = veil(r.Reason), veil(r.Answer)
-	for i := range r.Because {
-		r.Because[i] = veil(r.Because[i])
-	}
+	r.Reason, r.Answer, r.Because = veil(r.Reason), veil(r.Answer), veiled(r.Because)
 	for i := range r.Back {
 		r.Back[i].Reason = veil(r.Back[i].Reason)
 	}

@@ -332,7 +332,7 @@ func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
 		calls[id] = veil(call)
 	}
 	p.Agent, p.Output = &c.agent, filepath.Join(f.sessionDir(c.session), "output.log")
-	p.Said = &spoken{a.verdict, veil(a.reason), a.session, a.refused, veil(a.fault), calls, a.limited, a.until, veil(c.last), veil(a.word), a.because}
+	p.Said = &spoken{a.verdict, veil(a.reason), a.session, a.refused, veil(a.fault), calls, a.limited, a.until, veil(c.last), veil(a.word), veiled(a.because)}
 	for _, o := range c.outs {
 		fd := -1
 		if !o.over && !c.exited {
