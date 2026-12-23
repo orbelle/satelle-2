@@ -3,25 +3,17 @@ package pages
 import (
 	"cmp"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
 const (
-	atActions  = "needs"
-	atRunning  = "running"
-	atStopped  = "stopped"
-	atBefore   = "before/"
-	atHold     = "hold"
-	atStart    = "start/"
-	atQueue    = "queues/"
-	atWaiting  = "waiting"
 	atMachines = "machines"
 	atAgents   = "agents"
 	atStories  = "stories"
@@ -56,6 +48,7 @@ func (e placed) acts() bool {
 type folder struct {
 	Label   string
 	Empty   string
+	kind    string
 	at      string
 	room    *engine.Intake
 	entries []placed
@@ -94,128 +87,48 @@ func (k *kept) leads(key string) string {
 	return ""
 }
 
-func (k *kept) folders(used map[string][]string) []folder {
-	all := []folder{{Label: "Actions", at: atActions, Empty: "Nothing needs a person."}, {Label: "Running", at: atRunning, Empty: "Nothing runs."},
-		{Label: "Stopped", at: atStopped, Empty: "Nothing waits for the orchestrator."}}
-	var before, start, queues []string
-	if set := k.applied.Sets[k.applied.Current]; set != nil {
-		queues = slices.Collect(maps.Keys(set.Queues))
-		for _, name := range orderOf(set) {
-			flow := set.Workflows[name]
-			for _, step := range slices.Concat(steps(flow, flow.Start), slices.Sorted(maps.Keys(flow.Steps))) {
-				if flow.Before(step) {
-					before = append(before, step)
-				}
-			}
-			start = append(start, flow.Place())
-		}
-	}
-	add := func(kind string, names []string) {
-		for i, name := range names {
-			if name != "" && !slices.Contains(names[:i], name) {
-				all = append(all, folder{Label: name, at: kind + url.PathEscape(name)})
-			}
-		}
-	}
-	add(atBefore, slices.Concat(before, slices.Sorted(slices.Values(used[atBefore]))))
-	all = append(all, folder{Label: "On hold", at: atHold})
-	add(atStart, slices.Concat(start, slices.Sorted(slices.Values(used[atStart]))))
-	add(atQueue, slices.Sorted(slices.Values(slices.Concat(queues, used[atQueue]))))
-	return append(all, folder{Label: "Waiting", at: atWaiting})
-}
+var nothing = map[string]string{engine.InActions: "Nothing needs a person.", engine.InRunning: "Nothing runs.", engine.InStopped: "Nothing waits for the orchestrator."}
 
-func orderOf(set *engine.Set) []string {
-	names := slices.Sorted(maps.Keys(set.Workflows))
-	rank := func(name string) int {
-		switch {
-		case name == set.Rules.Default:
-			return 0
-		case slices.ContainsFunc(slices.Collect(maps.Values(set.Queues)), func(q engine.Queue) bool { return q.Workflow == name }):
-			return 2
-		}
-		return 1
-	}
-	slices.SortStableFunc(names, func(a, b string) int { return rank(a) - rank(b) })
-	return names
-}
-
-func (k *kept) place(it *engine.Item, held *engine.Held) (at, name string) {
-	flow, lines := k.workflow(it), k.now[it.ID]
-	in := func(all []line) bool {
-		return slices.ContainsFunc(all, func(l line) bool { return l.Item == it.ID })
-	}
-	queue := it.Queue
-	if task := k.state.Items[it.Task]; queue == "" && task != nil {
-		queue = task.Queue
-	}
-	queue = cmp.Or(queue, k.status.Queued[it.ID])
-	switch {
-	case slices.ContainsFunc(lines, func(l line) bool { return l.Worker != "" }):
-		return atRunning, ""
-	case in(k.status.Person), held != nil && held.Asks:
-		return atActions, ""
-	case in(k.status.Orchestrator):
-		return atStopped, ""
-	case it.Paused != nil:
-		return atHold, ""
-	case flow.Before(it.Step):
-		return atBefore, it.Step
-	case it.Step == flow.Place():
-		return atStart, it.Step
-	case queue != "":
-		return atQueue, queue
-	}
-	return atWaiting, ""
-}
-
-func (k *kept) sort() {
-	used, entries := map[string][]string{}, map[string][]placed{}
+func (k *kept) sort(due []engine.Action) {
 	held := map[string]*engine.Held{}
 	for i, h := range k.status.Held {
 		held[h.ID] = &k.status.Held[i]
+	}
+	offers := map[string][]line{engine.InActions: k.status.Person, engine.InStopped: k.status.Orchestrator}
+	for kind, lines := range offers {
+		offers[kind] = slices.DeleteFunc(slices.Clone(lines), func(l line) bool { return l.Item != "" })
+	}
+	k.views = nil
+	for _, v := range engine.Views(k.applied, k.state, due, time.Now()) {
+		f := folder{Label: v.Label, Empty: nothing[v.Kind], kind: v.Kind, at: cloud.ViewAt(v.Kind, v.Name), room: v.Room}
+		for _, e := range v.Entries {
+			if e.ID == "" {
+				f.entries = append(f.entries, placed{queue: e.Queue, lines: offers[v.Kind][:1]})
+				offers[v.Kind] = offers[v.Kind][1:]
+				continue
+			}
+			lines := k.now[e.ID]
+			if held[e.ID] != nil {
+				lines = slices.DeleteFunc(slices.Clone(lines), func(l line) bool { return l.Due })
+			}
+			f.entries = append(f.entries, placed{it: k.state.Items[e.ID], lines: lines, held: held[e.ID]})
+		}
+		k.views = append(k.views, f)
 	}
 	categories, tags := map[string]int{}, map[string]int{}
 	names := ""
 	if set := k.applied.Sets[k.applied.Current]; set != nil && set.Depends.Tag != "" {
 		names = set.Depends.Tag + ":"
 	}
-	for _, id := range k.state.Order {
-		it := k.state.Items[id]
+	for _, it := range k.state.Items {
 		if it.Ended {
 			continue
 		}
-		kind, name := k.place(it, held[id])
-		used[kind] = append(used[kind], name)
-		at := kind + url.PathEscape(name)
-		lines := k.now[id]
-		if held[id] != nil {
-			lines = slices.DeleteFunc(slices.Clone(lines), func(l line) bool { return l.Due })
-		}
-		entries[at] = append(entries[at], placed{it: it, lines: lines, held: held[id]})
 		categories[it.Category]++
 		for _, tag := range slices.Compact(slices.Sorted(slices.Values(it.Tags))) {
 			if names == "" || !strings.HasPrefix(tag, names) {
 				tags[tag]++
 			}
-		}
-	}
-	for kind, lines := range map[string][]line{atActions: k.status.Person, atStopped: k.status.Orchestrator} {
-		for _, l := range lines {
-			if l.Item == "" {
-				entries[kind] = append(entries[kind], placed{queue: l.Queue, lines: []line{l}})
-			}
-		}
-	}
-	back, limited := engine.HoldsBack(k.applied, k.state), false
-	k.views = k.folders(used)
-	for i := range k.views {
-		f := &k.views[i]
-		f.entries = entries[f.at]
-		if !slices.Contains([]string{atActions, atRunning, atStopped, atHold}, f.at) {
-			slices.SortStableFunc(f.entries, func(a, b placed) int { return back[b.it.ID] - back[a.it.ID] })
-		}
-		if strings.HasPrefix(f.at, atStart) && len(f.entries) != 0 && !limited {
-			f.room, limited = k.status.Room, true
 		}
 	}
 	k.groups = []labels{k.labels("Categories", facets[1], categories), k.labels("Tags", facets[len(facets)-1], tags)}
@@ -281,8 +194,8 @@ func (c current) about() (names []string) {
 
 func now(k *kept, r *http.Request) (string, any, bool) {
 	c := current{base: k.to("")}
-	for _, of := range [][2]string{{atActions, "actions"}, {atStopped, "stopped"}, {atRunning, "running"}} {
-		i := slices.IndexFunc(k.views, func(f folder) bool { return f.at == of[0] })
+	for _, of := range [][2]string{{engine.InActions, "actions"}, {engine.InStopped, "stopped"}, {engine.InRunning, "running"}} {
+		i := slices.IndexFunc(k.views, func(f folder) bool { return f.kind == of[0] })
 		c.Groups = append(c.Groups, k.viewed(k.views[i], r, of[1]))
 	}
 	return "Now", c, true
@@ -290,14 +203,14 @@ func now(k *kept, r *http.Request) (string, any, bool) {
 
 func view(kind string) build {
 	return func(k *kept, r *http.Request) (string, any, bool) {
-		at := kind + url.PathEscape(r.PathValue("name"))
+		at := cloud.ViewAt(kind, r.PathValue("name"))
 		i := slices.IndexFunc(k.views, func(f folder) bool { return f.at == at })
 		if i < 0 {
 			return "", nil, false
 		}
 		v := k.viewed(k.views[i], r, "page")
 		v.Empty = cmp.Or(v.Empty, "Nothing is here.")
-		if kind == atQueue {
+		if kind == engine.InQueue {
 			queues := k.queues()
 			if i := slices.IndexFunc(queues, func(l line) bool { return l.Queue == v.Label }); i >= 0 {
 				v.Queue = &queues[i]
@@ -358,7 +271,7 @@ func (p page) Views() [][]place {
 	}
 	work, rest := add(nil, "Now", "", ""), []place(nil)
 	for _, f := range p.views {
-		if len(f.entries) != 0 || f.at == atRunning {
+		if len(f.entries) != 0 || f.kind == engine.InRunning {
 			work = add(work, f.Label, f.at, f.Size())
 		}
 	}
@@ -425,7 +338,7 @@ func (p page) entry(e placed) row {
 		r.Cells[0].Turn = cmp.Or(e.it.Title, e.it.ID)
 		id.Href, id.Text, step = p.Story(e.it.ID), e.it.ID, badge("", e.it.Step)
 	} else {
-		id.Href, id.Text = p.Base+atQueue+url.PathEscape(e.queue), "Queue"
+		id.Href, id.Text = p.Base+cloud.ViewAt(engine.InQueue, e.queue), "Queue"
 	}
 	var what, on []string
 	since := line{}

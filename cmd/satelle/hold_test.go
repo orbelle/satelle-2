@@ -2,7 +2,6 @@ package main
 
 import (
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -27,25 +26,10 @@ func TestAC2StatusShowsThreeLists(t *testing.T) {
 	if s.Person[0].Since != nil || s.Orchestrator[0].Since == nil || s.OnHold[0].Since == nil {
 		t.Errorf("since when: %+v %+v %+v", s.Person, s.Orchestrator, s.OnHold)
 	}
-	want := `(?s)\nneeds a person\n  ` + person + ` .*which one.*move ` + person + ` STEP.*\nfor the orchestrator\n  ` + conductor + ` .*another lands first.*move ` + conductor +
-		` STEP.*\non hold\n  ` + held + ` .*on hold until it is taken off: no money.*unhold ` + held
+	want := `(?s)\nActions 1\n  ` + person + ` .*which one.*move ` + person + ` STEP.*\nStopped 1\n  ` + conductor + ` .*another lands first.*move ` + conductor +
+		` STEP.*\nOn hold 1\n  ` + held + ` .*on hold until it is taken off: no money.*unhold ` + held
 	if out := w.ok("status"); !regexp.MustCompile(want).MatchString(out) {
 		t.Fatal(out)
-	}
-}
-
-func TestAC2TheScreenShowsThreeListsAt80By24(t *testing.T) {
-	t.Parallel()
-	s := busy(3)
-	s.Orchestrator = []host.Line{{Item: "sto_a", Title: "After another", Step: "blocked", What: strings.Repeat("another lands first ", 9), Since: ago(time.Hour)}}
-	s.OnHold = []host.Line{{Item: "sto_b", Title: "Later", Step: "code", What: strings.Repeat("on hold until it is taken off ", 9), Since: ago(time.Hour)}}
-	rows := frame(s, nil, 80, 24)
-	text := strings.Join(rows, "\n")
-	if len(rows) != 24 || slices.ContainsFunc(rows, func(row string) bool { return cells(row) > 80 }) {
-		t.Errorf("it does not fit:\n%s", text)
-	}
-	if !regexp.MustCompile(`(?s)\nneeds a person 3.*\nfor the orchestrator 1\n  sto_a .* for 1h0m\d+s\non hold 1\n  sto_b .* for 1h0m\d+s\n`).MatchString(text) {
-		t.Errorf("the screen is\n%s", text)
 	}
 }
 
@@ -89,7 +73,7 @@ func TestAC4StatusSaysWhatAHoldWaitsForAndSinceWhen(t *testing.T) {
 	at := time.Now().Add(8 * time.Second).UTC().Truncate(time.Second)
 	w.ok("hold", third, "--until", at.Format(time.RFC3339), "closed")
 	out := w.ok("status")
-	for _, want := range []string{first + ` .*on hold until ` + second + ` ends, which is at backlog: the same files +for \d+\.?\d*m?s`, third + ` .*on hold until ` + at.Format(time.RFC3339) + `: closed +for \d+\.?\d*m?s`} {
+	for _, want := range []string{first + ` .*One +\d+s\n    on hold until ` + second + ` ends, which is at backlog: the same files\n`, third + ` .*Three +\d+s\n    on hold until ` + at.Format(time.RFC3339) + `: closed\n`} {
 		if !regexp.MustCompile(want).MatchString(out) {
 			t.Errorf("status does not say %q:\n%s", want, out)
 		}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -164,20 +163,12 @@ func (c call) print(s host.Status) {
 		c.say("%s", line)
 	}
 	c.say("%s", brought(s))
-	for _, part := range sections(s) {
-		if part.title == inHand {
-			part = running(s.Runs)
-		}
-		c.say("\n%s", part.title)
-		if part.under != nil {
-			for i, line := range columns(part.rows, math.MaxInt) {
-				c.say("%s", line)
-				for _, under := range part.under[i] {
-					c.say("    %s", plain(under))
-				}
-			}
+	c.views(s)
+	for _, part := range equipment(s) {
+		if len(part.rows) == 0 {
 			continue
 		}
+		c.say("\n%s", part.title)
 		var rows [][]string
 		for i, cells := range part.rows {
 			rows = append(rows, append(cells, part.does[i]))
@@ -242,6 +233,9 @@ func head(s host.Status) []string {
 	}
 	if s.Next != nil && s.Next.String() != "" {
 		lines = append(lines, s.Next.String())
+	}
+	if s.Next != nil && s.Next.Full != nil {
+		lines = append(lines, s.Next.Full.String(), "waits for room, the first in line first: "+strings.Join(s.Next.Full.Waits, ", "))
 	}
 	if s.Service != nil {
 		lines = append(lines, ofService(*s.Service)...)
@@ -354,37 +348,178 @@ func roleOf(h cloud.Host) string {
 	return role
 }
 
-const inHand = "runs"
-
 type section struct {
 	title string
 	rows  [][]string
 	does  []string
-	under [][]string
 }
 
-func (s section) below(i int) []string {
-	if i < len(s.under) {
-		return s.under[i]
+func (c call) views(s host.Status) {
+	lists, others := listsOf(s.Views)
+	views := []engine.View{}
+	for _, l := range lists {
+		views = append(views, l.View)
 	}
-	return nil
+	for _, v := range s.Views {
+		waits := slices.ContainsFunc(s.Queues, func(l host.Line) bool { return v.Kind == engine.InQueue && l.Queue == v.Name })
+		if slices.ContainsFunc(others, func(o engine.View) bool { return o.Kind == v.Kind && o.Name == v.Name }) || waits && len(v.Entries) == 0 {
+			views = append(views, v)
+		}
+	}
+	placed := map[string]bool{}
+	var rows [][]string
+	for _, v := range views {
+		for _, e := range v.Entries {
+			placed[e.ID] = true
+			since := ""
+			if !e.Since.IsZero() {
+				since = age(time.Since(e.Since))
+			}
+			rows = append(rows, []string{e.ID + e.Queue, e.Step, whoOf(e), cmp.Or(e.Title, e.What), since})
+		}
+	}
+	lines := aligned(rows)
+	for _, v := range views {
+		c.say("\n%s %s", plain(v.Label), sizeOf(v))
+		if v.Kind == engine.InQueue {
+			for _, l := range s.Queues {
+				if l.Queue == v.Name {
+					c.under(l.What, l.Do)
+				}
+			}
+		}
+		for i, e := range v.Entries {
+			c.say("%s", lines[i])
+			c.under(details(s, e)...)
+		}
+		lines = lines[len(v.Entries):]
+	}
+	c.apart(s, placed)
 }
 
-func holds(held []engine.Held) section {
-	s := section{title: "held"}
-	for _, h := range held {
-		s.rows = append(s.rows, []string{h.ID, h.Title, h.Step, "", time.Since(h.Raised.At).Round(time.Second).String() + " ago"})
-		s.does = append(s.does, "")
-		under := []string{fmt.Sprintf("raised by %s through %s; %s", h.Raised.By, cloud.Means(h.Raised.Kind, h.Raised.Host), h.Awaits)}
-		if h.Said != "" {
-			under = append(under, h.Said)
+func (c call) under(lines ...string) {
+	for _, line := range lines {
+		if line != "" {
+			c.say("%s", "    "+plain(line))
 		}
-		if h.Declined != "" {
-			under = append(under, "its last move was declined: "+h.Declined)
-		}
-		s.under = append(s.under, append(under, moves(h)...))
 	}
-	return s
+}
+
+func (c call) apart(s host.Status, placed map[string]bool) {
+	var rows [][]string
+	for _, l := range slices.Concat(s.Person, s.Waits) {
+		if l.Item != "" && (!placed[l.Item] || onlyHere(l)) {
+			since := ""
+			if l.Since != nil {
+				since = age(time.Since(*l.Since))
+			}
+			rows = append(rows, []string{l.Item, l.Step, l.Title, l.What, l.Do, since})
+		}
+	}
+	if len(rows) != 0 {
+		c.say("\nonly on this machine")
+		c.table(rows)
+	}
+}
+
+func onlyHere(l host.Line) bool { return strings.HasPrefix(l.Do, "seen ") }
+
+func details(s host.Status, e engine.Entry) (lines []string) {
+	if e.ID == "" {
+		for _, l := range slices.Concat(s.Person, s.Orchestrator) {
+			if l.Queue == e.Queue {
+				lines = append(lines, l.Do)
+			}
+		}
+		return lines
+	}
+	var runs []string
+	for _, l := range s.Runs {
+		if l.Item == e.ID && l.Gate != "" {
+			runs = append(runs, "gate "+l.Gate)
+		}
+	}
+	lines = append(lines, strings.Join(runs, ", "))
+	for _, l := range slices.Concat(s.Person, s.Orchestrator, s.OnHold, s.Places, s.Waits, s.Others) {
+		if l.Item == e.ID && !onlyHere(l) {
+			lines = append(lines, l.What, l.Do)
+		}
+	}
+	for _, h := range s.Held {
+		if h.ID == e.ID {
+			lines = append(append(lines, holds(h)...), moves(h)...)
+		}
+	}
+	for _, w := range s.Waiting {
+		if w.ID == e.ID {
+			lines = append(lines, looked(w))
+		}
+	}
+	if s.Next == nil {
+		return lines
+	}
+	for _, b := range s.Next.Stories {
+		if b.ID == e.ID {
+			lines = append(lines, fmt.Sprintf("holds %d back", b.Holds))
+		}
+	}
+	for _, a := range s.Next.Above {
+		if a.ID == e.ID {
+			lines = append(lines, fmt.Sprintf("let in above the limit %s ago: %s", age(time.Since(a.At)), a.Reason))
+		}
+	}
+	return lines
+}
+
+func age(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", max(0, d/time.Second))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", d/time.Minute)
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh", d/time.Hour)
+	}
+	return fmt.Sprintf("%dd", d/(24*time.Hour))
+}
+
+func aligned(rows [][]string) (lines []string) {
+	wide := map[int]int{}
+	for _, row := range rows {
+		for i, text := range row {
+			wide[i] = max(wide[i], cells(plain(text)))
+		}
+	}
+	for _, row := range rows {
+		line := ""
+		for i, text := range row {
+			if wide[i] != 0 {
+				line += "  " + plain(text) + pad(text, wide[i])
+			}
+		}
+		lines = append(lines, strings.TrimRight(line, " "))
+	}
+	return lines
+}
+
+func holds(h engine.Held) []string {
+	lines := []string{fmt.Sprintf("raised %s ago by %s through %s; %s", age(time.Since(h.Raised.At)), h.Raised.By, cloud.Means(h.Raised.Kind, h.Raised.Host), h.Awaits), h.Said}
+	if h.Declined != "" {
+		lines = append(lines, "its last move was declined: "+h.Declined)
+	}
+	return lines
+}
+
+func looked(w engine.Waited) string {
+	raised := "raised " + age(time.Since(w.Raised)) + " ago, "
+	if w.Looked == nil {
+		return raised + "never looked at"
+	}
+	answer := w.Answer
+	if w.Verdict == engine.Cannot {
+		answer = "could not be judged"
+	}
+	return raised + "looked at " + age(time.Since(*w.Looked)) + " ago: " + answer
 }
 
 func moves(h engine.Held) (lines []string) {
@@ -407,81 +542,7 @@ func moves(h engine.Held) (lines []string) {
 	return lines
 }
 
-func waiting(stories []engine.Waited) section {
-	s := section{title: "waiting stories"}
-	ago := func(at time.Time) string { return time.Since(at).Round(time.Second).String() + " ago" }
-	for _, w := range stories {
-		looked := "never looked at"
-		if w.Looked != nil {
-			answer := w.Answer
-			if w.Verdict == engine.Cannot {
-				answer = "could not be judged"
-			}
-			looked = "looked at " + ago(*w.Looked) + ": " + answer
-		}
-		s.rows = append(s.rows, []string{w.ID, w.Title, w.Step, "raised " + ago(w.Raised), looked})
-		s.does = append(s.does, "")
-	}
-	return s
-}
-
-func finish(n engine.Next) (next, above section) {
-	next, above = section{title: "finish next"}, section{title: "let in above the limit"}
-	since := func(at time.Time) string { return "for " + time.Since(at).Round(time.Second).String() }
-	if n.Full != nil {
-		next.rows = append(next.rows, []string{n.Full.Step, "", "", "is full", ""})
-		next.under = append(next.under, []string{strings.TrimSuffix(fmt.Sprintf("gate %s says: %s", n.Full.Gate, n.Full.Reason), " says: "),
-			"waits for room, the first in line first: " + strings.Join(n.Full.Waits, ", ")})
-	}
-	for _, b := range n.Stories {
-		what := fmt.Sprintf("holds %d back", b.Holds)
-		if b.Stopped {
-			what += ", is stopped or needs a person"
-		}
-		next.rows = append(next.rows, []string{b.ID, b.Title, b.Step, what, since(b.Since)})
-		next.under = append(next.under, nil)
-	}
-	for _, a := range n.Above {
-		above.rows = append(above.rows, []string{a.ID, a.Title, a.Step, a.Reason, since(a.At)})
-		above.does = append(above.does, "")
-	}
-	return next, above
-}
-
-func sections(s host.Status) (parts []section) {
-	if s.Next != nil {
-		next, above := finish(*s.Next)
-		for _, part := range []section{next, above} {
-			if len(part.rows) != 0 {
-				parts = append(parts, part)
-			}
-		}
-	}
-	if len(s.Held) != 0 {
-		parts = append(parts, holds(s.Held))
-	}
-	for _, part := range []struct {
-		title string
-		lines []host.Line
-	}{{inHand, stories(s.Runs, machinesIn(s))}, {"waits for a place", s.Places}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person},
-		{"for the orchestrator", s.Orchestrator}, {"on hold", s.OnHold}, {"on another commit", s.Others}} {
-		if len(part.lines) == 0 {
-			continue
-		}
-		shown := section{title: part.title}
-		for _, l := range part.lines {
-			since := ""
-			if l.Since != nil {
-				since = "for " + time.Since(*l.Since).Round(time.Second).String()
-			}
-			shown.rows = append(shown.rows, []string{l.Item + l.Queue, l.Title, l.Step, l.What, since})
-			shown.does = append(shown.does, l.Do)
-		}
-		parts = append(parts, shown)
-	}
-	if len(s.Waiting) != 0 {
-		parts = append(parts, waiting(s.Waiting))
-	}
+func equipment(s host.Status) []section {
 	all, change := section{title: "agents"}, section{title: "agents to change"}
 	ill, old := section{title: "agents not working"}, section{title: "agents not checked lately"}
 	for _, a := range s.Agents {
@@ -505,12 +566,7 @@ func sections(s host.Status) (parts []section) {
 			ill.does = append(ill.does, "satelle doctor")
 		}
 	}
-	for _, part := range []section{all, change, ill, old, lacking(s)} {
-		if len(part.rows) != 0 {
-			parts = append(parts, part)
-		}
-	}
-	return parts
+	return []section{all, change, ill, old, lacking(s)}
 }
 
 func lacking(s host.Status) section {
@@ -566,31 +622,6 @@ func stories(runs []host.Line, hosts []cloud.Host) (rows []host.Line) {
 		}
 	}
 	return rows
-}
-
-func running(lines []host.Line) section {
-	part := section{title: inHand}
-	since := map[string]time.Time{}
-	for _, l := range lines {
-		who, gate := cmp.Or(l.Who, l.What), ""
-		if l.Who != "" && l.Gate != "" {
-			gate = "gate " + l.Gate
-		}
-		i := slices.IndexFunc(part.rows, func(row []string) bool { return row[0] == l.Item })
-		if i < 0 {
-			i = len(part.rows)
-			part.rows = append(part.rows, []string{l.Item, l.Title, l.Step, who, gate, ""})
-			part.does = append(part.does, "")
-		} else {
-			part.rows[i][3] += ", " + who
-			part.rows[i][4] = strings.Trim(part.rows[i][4]+", "+gate, ", ")
-		}
-		if at, ok := since[l.Item]; l.Since != nil && (!ok || l.Since.Before(at)) {
-			since[l.Item] = *l.Since
-			part.rows[i][5] = "for " + time.Since(*l.Since).Round(time.Second).String()
-		}
-	}
-	return part
 }
 
 func (c call) hosts(joined host.Joined, runs []host.Line) {
@@ -722,7 +753,7 @@ func (c call) log(f *host.Factory) error {
 	return nil
 }
 
-func (c call) entries(list []entry, known []cloud.Host) {
+func named(list []entry, known []cloud.Host) []cloud.Host {
 	known = slices.Clone(known)
 	for _, e := range list {
 		var said struct{ Host string }
@@ -731,43 +762,74 @@ func (c call) entries(list []entry, known []cloud.Host) {
 			known = append(known, h)
 		}
 	}
+	return known
+}
+
+type words struct {
+	at     time.Time
+	item   string
+	did    string
+	reason string
+
+	name, to, verdict string
+}
+
+func wordsOf(e entry, known []cloud.Host) words {
+	at, _ := time.Parse(time.RFC3339Nano, e.At)
+	var said struct {
+		Gate, Command, Agent, To, Verdict, Reason, Host, State, Act, Source, Commit string
+		Set                                                                         struct{ Source string }
+		Brought                                                                     engine.Brought
+	}
+	json.Unmarshal(e.Evidence, &said)
+	did := e.Did
+	if op, ok := strings.CutPrefix(did, "host."); ok {
+		did = "machine." + op
+	}
+	what := []string{did}
+	for _, v := range []string{said.Act, said.Gate, said.Command, said.Agent, said.Verdict} {
+		if v != "" {
+			what = append(what, v)
+		}
+	}
+	if said.State != "" {
+		what = append(what, "on", cloud.Called(said.Host, known), said.State)
+	}
+	if said.To != "" {
+		what = append(what, "to", said.To)
+	}
+	if said.Commit != "" {
+		what = append(what, "from commit", said.Source, "to commit", said.Commit)
+	}
+	if e.Did == "tried" {
+		what = append(what, "commit", said.Set.Source)
+	}
+	item := e.Item
+	if e.Did == "applied" {
+		item = ""
+		what = append(what, "commit", said.Set.Source+",", said.Brought.String())
+	}
+	return words{at, item, strings.Join(what, " "), said.Reason, cmp.Or(said.Gate, e.Step), said.To, said.Verdict}
+}
+
+func (w words) happened(e entry) string {
+	switch e.Did {
+	case "started":
+		return w.name + " started"
+	case "finished":
+		return w.name + " " + w.verdict
+	case "moved":
+		return "now at " + w.to
+	}
+	return w.did
+}
+
+func (c call) entries(list []entry, known []cloud.Host) {
+	known = named(list, known)
 	var rows [][]string
 	for _, e := range list {
-		at, _ := time.Parse(time.RFC3339Nano, e.At)
-		var said struct {
-			Gate, Command, Agent, To, Verdict, Reason, Host, State, Act, Source, Commit string
-			Set                                                                         struct{ Source string }
-			Brought                                                                     engine.Brought
-		}
-		json.Unmarshal(e.Evidence, &said)
-		did := e.Did
-		if op, ok := strings.CutPrefix(did, "host."); ok {
-			did = "machine." + op
-		}
-		what := []string{did}
-		for _, v := range []string{said.Act, said.Gate, said.Command, said.Agent, said.Verdict} {
-			if v != "" {
-				what = append(what, v)
-			}
-		}
-		if said.State != "" {
-			what = append(what, "on", cloud.Called(said.Host, known), said.State)
-		}
-		if said.To != "" {
-			what = append(what, "to", said.To)
-		}
-		if said.Commit != "" {
-			what = append(what, "from commit", said.Source, "to commit", said.Commit)
-		}
-		if e.Did == "tried" {
-			what = append(what, "commit", said.Set.Source)
-		}
-		item := e.Item
-		if e.Did == "applied" {
-			item = ""
-			what = append(what, "commit", said.Set.Source+",", said.Brought.String())
-		}
-		rows = append(rows, []string{fmt.Sprint(e.Sequence), clock(at), e.Actor, item, e.Step, strings.Join(what, " "), said.Reason})
+		said := wordsOf(e, known)
+		rows = append(rows, []string{fmt.Sprint(e.Sequence), clock(said.at), e.Actor, said.item, e.Step, said.did, said.reason})
 	}
 	c.table(rows)
 }

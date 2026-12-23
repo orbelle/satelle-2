@@ -1,0 +1,276 @@
+package host
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+const unsentLong = time.Minute
+
+type Live struct {
+	Name     string
+	Page     string
+	Serving  bool
+	Serves   string
+	Machines []Taken
+	Views    []engine.View
+	Latest   []Event
+	Hosts    []cloud.Host
+
+	Away    time.Time
+	Unsent  uint64
+	Waits   time.Time
+	Agents  []AgentAt
+	Lacks   []LackAt
+	Differs []RunsAt
+}
+
+type Taken struct {
+	Machine string
+	Items   int
+	Places  int
+}
+
+type Event struct {
+	ledger.Event
+	Item bool
+}
+
+type AgentAt struct{ Agent, Machine, State string }
+
+type LackAt struct{ Machine, What string }
+
+type RunsAt struct{ Machine, Version string }
+
+type LiveView struct {
+	root    string
+	exports string
+	f       *Factory
+
+	mu    sync.Mutex
+	heard *heard
+}
+
+type heard struct {
+	server, name string
+	hosts        []cloud.Host
+	away         time.Time
+}
+
+func OpenLive(root, exports string) *LiveView { return &LiveView{root: root, exports: exports} }
+
+func (v *LiveView) Close() error {
+	if v.f == nil {
+		return nil
+	}
+	err := v.f.Close()
+	v.f = nil
+	return err
+}
+
+func (v *LiveView) Read(ctx context.Context, latest int) (Live, error) {
+	if v.f != nil && v.follows() {
+		if l, err := v.f.liveNow(ctx, v.last(), latest); err == nil {
+			return l, nil
+		}
+	}
+	if err := v.Close(); err != nil {
+		return Live{}, err
+	}
+	f, err := Look(v.root, v.exports)
+	if err != nil {
+		return Live{}, err
+	}
+	l, err := f.liveNow(ctx, v.last(), latest)
+	if err != nil {
+		f.Close()
+		return Live{}, err
+	}
+	v.f = f
+	return l, nil
+}
+
+func (v *LiveView) follows() bool {
+	sequence, hash := v.f.Book.Head()
+	if sequence == 0 {
+		return false
+	}
+	e, err := v.f.store.one(sequence - 1)
+	return err == nil && e.Hash == hash
+}
+
+func (v *LiveView) last() *heard {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.heard
+}
+
+func (v *LiveView) Ask(ctx context.Context) {
+	f := &Factory{Root: v.root}
+	j, err := f.joined()
+	var now *heard
+	if err == nil && j != nil && !f.Serving() {
+		asked := time.Now()
+		hosts, err := f.askHosts(ctx, j.Server, j.Name)
+		now = &heard{server: j.Server, name: j.Name, hosts: hosts}
+		if unanswered(err) {
+			now.away = asked
+			if was := v.last(); was != nil && !was.away.IsZero() {
+				now.away = was.away
+			}
+		}
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.heard = now
+}
+
+func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, error) {
+	source, err := f.source()
+	if err != nil {
+		return Live{}, err
+	}
+	joined, err := f.Joined()
+	if err != nil {
+		return Live{}, err
+	}
+	due, err := f.Book.Due()
+	if err != nil {
+		return Live{}, err
+	}
+	c, err := f.configAt(ctx, source)
+	if err != nil {
+		if joined == nil {
+			return Live{}, err
+		}
+		c = Config{Name: joined.Name}
+	}
+	agents, err := f.agentsNow(ctx)
+	if err != nil && joined == nil {
+		return Live{}, err
+	}
+	events, err := f.store.newest(latest)
+	if err != nil {
+		return Live{}, err
+	}
+	l := Live{Name: c.Name, Serving: f.Serving()}
+	if now, err := f.served(); l.Serving && err == nil {
+		l.Serves = now.Version
+	}
+	if joined != nil {
+		if err := f.server(&l, joined, h); err != nil {
+			return Live{}, err
+		}
+	}
+	hosts, here := f.machines(c, joined)
+	shorts, ended := cloud.Shorts(hosts), map[string]bool{}
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		l.Views = engine.Views(applied, state, due, time.Now())
+		for _, e := range events {
+			l.Latest = append(l.Latest, Event{e, state.Items[e.Subject] != nil})
+		}
+		for id, r := range state.Remotes {
+			ended[id] = !r.Ended.IsZero()
+		}
+	})
+	f.nameWho(l.Views, hosts, here)
+	this := f.role.this()
+	if !slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.ID == this }) {
+		hosts, shorts[this] = append(slices.Clip(hosts), cloud.Host{ID: this}), here
+	}
+	for _, h := range hosts {
+		if ended[h.Remote()] {
+			continue
+		}
+		at := Taken{Machine: shorts[h.ID], Places: h.Places()}
+		lacks := h.Lacks()
+		if h.ID == this {
+			h.Agents, lacks = agents, nil
+			at.Places = cmp.Or(c.Machine.Items, at.Places)
+			if l.Serving {
+				lacks = f.lacking()
+			}
+		}
+		l.Machines = append(l.Machines, f.takes(at, h, l.Views))
+		l.faults(h, at.Machine, lacks)
+	}
+	if !l.Serving && l.Away.IsZero() {
+		l.elsewhere()
+	}
+	return l, nil
+}
+
+func (f *Factory) server(l *Live, joined *Joined, h *heard) error {
+	l.Page = joined.Page
+	if joined.Away != nil {
+		l.Away = *joined.Away
+	}
+	if h != nil && !l.Serving && h.server == joined.Server && h.name == joined.Name {
+		if h.hosts != nil {
+			joined.Hosts = h.hosts
+		}
+		if l.Away.IsZero() || h.away.IsZero() {
+			l.Away = h.away
+		}
+	}
+	l.Hosts = joined.Hosts
+	f.role.know(l.Hosts)
+	if joined.Unsent == 0 {
+		return nil
+	}
+	first, err := f.store.one(joined.sent)
+	if err != nil {
+		return err
+	}
+	if since, err := time.Parse(time.RFC3339Nano, first.At); err == nil && time.Since(since) > unsentLong {
+		l.Unsent, l.Waits = joined.Unsent, since
+	}
+	return nil
+}
+
+func (l *Live) elsewhere() {
+	for _, h := range l.Hosts {
+		if h.This || h.Gone || !h.Serves {
+			continue
+		}
+		l.Serving = true
+		if p := h.Runs(); p != nil && (h.Prime || l.Serves == "") {
+			l.Serves = p.String()
+		}
+	}
+}
+
+func (f *Factory) takes(at Taken, h cloud.Host, views []engine.View) Taken {
+	for _, v := range views {
+		for _, e := range v.Entries {
+			if !h.Gone && slices.ContainsFunc(e.Runs, func(w engine.Working) bool { return f.worksAt(w.Worker) == h.ID }) {
+				at.Items++
+			}
+		}
+	}
+	return at
+}
+
+func (l *Live) faults(h cloud.Host, machine string, lacks []cloud.Lack) {
+	if h.Gone {
+		return
+	}
+	for _, a := range h.Agents {
+		if a.State != cloud.Working && a.State != cloud.Unchecked {
+			l.Agents = append(l.Agents, AgentAt{a.Name, machine, a.State})
+		}
+	}
+	for _, lack := range lacks {
+		l.Lacks = append(l.Lacks, LackAt{machine, lack.What})
+	}
+	if at := h.Compared(l.Hosts); at.Differs {
+		l.Differs = append(l.Differs, RunsAt{machine, at.Program})
+	}
+}

@@ -296,6 +296,9 @@ func TestAC5EachViewHasAnAddress(t *testing.T) {
 		w.shows(home+empty, "Now")
 	}
 	w.shows(home+"waiting", "Waiting 0 Nothing is here.")
+	for _, at := range []string{cloud.ViewAt(engine.InStart, odd), cloud.ViewAt(engine.InBefore, "porch"), cloud.ViewAt(engine.InHold, ""), cloud.ViewAt(engine.InActions, ""), cloud.ViewAt(engine.InQueue, "monday"), cloud.StoryAt("sto_1")} {
+		w.shows(cloud.PageOf("fac_1")+at, "Now")
+	}
 	for _, unknown := range []string{"start/nothing", "before/nothing", "before/shelf", "queues/nothing", "nothing", "start"} {
 		if code := w.get(home + unknown).Code; code != http.StatusNotFound {
 			t.Errorf("AC5: %s answers %d", unknown, code)

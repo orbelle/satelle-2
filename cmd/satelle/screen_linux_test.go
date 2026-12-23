@@ -73,6 +73,15 @@ func (s *terminal) read() {
 func (s *terminal) draw(text []byte) []byte {
 	for len(text) != 0 {
 		switch {
+		case bytes.HasPrefix(text, []byte("\x1b]")) || len(text) == 1 && text[0] == '\x1b':
+			end := bytes.Index(text, []byte("\x1b\\"))
+			if end < 0 {
+				return text
+			}
+			if !bytes.HasPrefix(text, []byte("\x1b]8;;")) {
+				s.fault = "it writes the sequence " + string(text[1:end])
+			}
+			text = text[end+2:]
 		case text[0] == '\x1b':
 			end := bytes.IndexAny(text, "HKhl")
 			if end < 0 {
@@ -171,23 +180,26 @@ func (s *terminal) ends() {
 	}
 }
 
+const (
+	idle   = "trial  does not serve  "
+	served = "trial  serves  "
+	silent = "the factory is not served"
+)
+
 func TestScreenShowsTheFactoryAndKeepsItselfUpToDateAC1(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	id := w.story("Part one", part("one", "2", "2"))
 	s := w.screen()
-	first := w.git(w.factory, "rev-parse", "HEAD")[:12]
-	s.shows("trial: serve is not running", "applied "+first, version(), "no newer commit waits", "no server", "waits 1", id+"  Part one")
-	w.edit("satelle.toml", "items = 4", "items = 3")
-	w.commit(w.factory, "Fewer items")
-	second := w.git(w.factory, "rev-parse", "HEAD")[:12]
-	s.shows("a newer commit "+second+" waits", "applied "+first)
-	w.ok("apply")
-	s.shows("no newer commit waits", "at most 3 items at once, applied "+second)
+	s.shows(idle+number(version()), silent, " 0/4", "Latest", id+"  created", "backlog 1")
+	w.ok("move", id, "blocked", "which", "one")
+	s.shows("Actions 1", id+"  blocked", "Part one", id+"  now at blocked")
+	other := w.story("Part two", part("two", "2", "2"))
+	s.shows(other+"  created", "backlog 1")
 	w.serve()
-	s.shows("trial: serve runs")
+	s.shows(served)
 	w.stop()
-	s.shows("trial: serve is not running")
+	s.shows(idle, silent)
 	s.press("q")
 	s.ends()
 }
@@ -197,11 +209,9 @@ func TestScreenEndsOnlyOnQAndCtrlCAC3(t *testing.T) {
 	w := newWorld(t)
 	for _, key := range []string{"q", "\x03"} {
 		s := w.screen()
-		s.shows("serve is not running")
+		s.shows(idle)
 		s.press("\x1a\x1c\x13\x04\x1b[A\x1b[B\r Qxj\x1b")
-		w.edit("satelle.toml", "items = 4", "items = 3")
-		w.commit(w.factory, "Fewer items")
-		s.shows("a newer commit")
+		s.shows(w.story("Part "+strings.Trim(key, "\x03"), "a text") + "  created")
 		if during := s.mode(); during.Lflag&(unix.ICANON|unix.ECHO) != 0 {
 			t.Error("the terminal is not in the mode of the screen")
 		}
@@ -211,8 +221,6 @@ func TestScreenEndsOnlyOnQAndCtrlCAC3(t *testing.T) {
 		if after := s.mode(); after != before {
 			t.Errorf("%q leaves the terminal as %+v, not %+v", key, after, before)
 		}
-		w.edit("satelle.toml", "items = 3", "items = 4")
-		w.commit(w.factory, "As before")
 	}
 }
 
@@ -223,7 +231,7 @@ func TestScreenOnlyReadsAndDoesNotStartServeAC4(t *testing.T) {
 	w.must(os.RemoveAll(w.path("runtime/commits")))
 	before := w.snapshot()
 	s := w.screen()
-	s.shows("trial: serve is not running", "waits 1")
+	s.shows(idle, "backlog 1")
 	time.Sleep(refresh + refresh/2)
 	s.press("q")
 	s.ends()
@@ -299,9 +307,9 @@ func TestAC1AC4AnOpenScreenGoesOnAsTheNewProgram(t *testing.T) {
 	w.must(os.Mkdir(scratch, 0o755))
 	w.env = append(w.env, "TMPDIR="+scratch)
 	s := w.screen()
-	s.shows("trial: serve is not running", line(older))
+	s.shows(idle + older)
 	w.ok("update")
-	s.shows("trial: serve is not running", line(newer), "q ends")
+	s.shows(idle+newer, silent)
 	if strings.Contains(s.text(), older) {
 		t.Errorf("the screen still names the program before:\n%s", s.text())
 	}
@@ -326,22 +334,20 @@ func TestAC2AScreenThatCannotGoOnKeepsWorkingAndSaysHow(t *testing.T) {
 			installed := w.program
 			next := installed + ".next"
 			s := w.screen()
-			s.shows("trial: serve is not running", line(older))
+			s.shows(idle + older)
 			w.program = built[older]
 			w.must(os.WriteFile(next, []byte(text), 0o755))
 			w.must(os.Rename(next, installed))
-			s.shows("a newer version is installed: q, then satelle, goes on with it", line(older))
-			w.edit("satelle.toml", "items = 4", "items = 3")
-			w.commit(w.factory, "Fewer items")
-			s.shows("trial: serve is not running", "a newer commit")
-			if rows := strings.Split(s.text(), "\n"); !strings.HasPrefix(rows[23], "a newer version is installed: q, then satelle, goes on with it") {
-				t.Errorf("the last row is %q", rows[23])
+			s.shows("a newer version is installed: q, then satelle, goes on with it", idle+older)
+			s.shows(w.story("Part one", "a text")+"  created", idle+older)
+			if rows := strings.Split(s.text(), "\n"); !strings.HasPrefix(rows[2], "a newer version is installed: q, then satelle, goes on with it") {
+				t.Errorf("under the head stands %q", rows[1:3])
 			}
 			s.inOrder(true)
 			if name == "it does not run" {
 				w.must(os.Link(built[newer], next))
 				w.must(os.Rename(next, installed))
-				s.shows("trial: serve is not running", line(newer), "q ends")
+				s.shows(idle+newer, silent)
 				s.inOrder(true)
 			}
 			s.quits()
@@ -356,7 +362,7 @@ func TestAC3AScreenOfAnotherVersionNamesBoth(t *testing.T) {
 	w.runsAs(older)
 	w.program = program
 	s := w.screen()
-	s.shows("trial: serve runs", "serve runs "+line(older), "this program is "+version())
+	s.shows(served+older, "another version: serve runs "+older+", this program is "+number(version()))
 	s.quits()
 	w.stop()
 }

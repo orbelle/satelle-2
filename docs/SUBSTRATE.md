@@ -315,7 +315,7 @@ and `waiting` are each written once.
 | `steps.NAME.when.paths` | The same for the changed files: one of them fits one of these patterns. |
 | `steps.NAME.end` | An item that comes here has ended. |
 | `steps.NAME.park` | An item that comes here is set aside, until it is moved. `for` says who moves it. |
-| `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it (on the web `hold` puts them in Waiting, and On hold has the paused ones), and only `person` is counted as needing a person. Without it they are listed under a person. |
+| `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it (on the web, on the screen and in `satelle status`, `hold` puts them in Waiting, and On hold has the paused ones), and only `person` is counted as needing a person. Without it they are listed under a person. |
 | `steps.NAME.carried` | At the end of a task: `pass` or `fail` for the items it carries, or `queue` to put them back. |
 
 ### Routes
@@ -420,9 +420,8 @@ one cannot read them.
 There are two ways to limit them, and the factory chooses: a gate that judges the room, or the table `waiting`. With
 neither there is no limit. Where such a gate judges a move, the table does not.
 
-`satelle status` and the screen show how many stories are ready to start and how many wait for another one, and under
-"finish next" the stories that hold others back: how many, at which step and for how long. One that is stopped or needs
-a person stands first. On the pages, what holds the most back is the first in its view.
+`satelle status` shows how many stories are ready to start and how many wait for another one, and under each story how
+many it holds back. There and on the pages, what holds the most back is the first of its step, its queue or Waiting.
 
 #### The table
 
@@ -465,8 +464,8 @@ It is given these facts of the factory, as variables of a script or in the promp
 
 A script answers with its exit code. When it passes there is room. It can write `room` or `above` on the first line of
 `SATELLE_ANSWER`: `above` says that there is no room and that the story is let in all the same. A review answers `room`,
-`above` or `full`. The reason is in the ledger, and `satelle status` lists the stories that were let in above the limit
-with it.
+`above` or `full`. The reason is in the ledger, and `satelle status` says it under each story that was let in above the
+limit.
 
 When it fails there is no room. The story is not lost and not sent back: it waits at its step, and keeps the move that was
 asked for. The gate is asked again when one of the facts has changed, for example when a story finished, and not before.

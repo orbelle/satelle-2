@@ -1,0 +1,232 @@
+package engine
+
+import (
+	"cmp"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	InActions = "needs"
+	InRunning = "running"
+	InStopped = "stopped"
+	InBefore  = "before"
+	InHold    = "hold"
+	InStart   = "start"
+	InQueue   = "queues"
+	InWaiting = "waiting"
+)
+
+type View struct {
+	Kind    string
+	Name    string `json:",omitempty"`
+	Label   string
+	Room    *Intake `json:",omitempty"`
+	Entries []Entry `json:",omitempty"`
+}
+
+type Entry struct {
+	ID    string    `json:",omitempty"`
+	Title string    `json:",omitempty"`
+	Step  string    `json:",omitempty"`
+	Queue string    `json:",omitempty"`
+	What  string    `json:",omitempty"`
+	Asks  string    `json:",omitempty"`
+	Runs  []Working `json:",omitempty"`
+	Since time.Time `json:",omitzero"`
+}
+
+type Working struct {
+	Who    string
+	Worker string
+	Since  time.Time
+}
+
+type viewing struct {
+	applied Applied
+	state   State
+	held    map[string]bool
+	asides  map[string]Aside
+	queued  map[string]string
+}
+
+func Views(applied Applied, state State, due []Action, now time.Time) []View {
+	v := viewing{applied, state, map[string]bool{}, map[string]Aside{}, map[string]string{}}
+	for _, h := range Holding(applied, state, now) {
+		v.held[h.ID] = h.Asks
+	}
+	offers := map[string][]Entry{}
+	for _, a := range due {
+		if a.Item == "" {
+			if a.Kind == KindOffer {
+				kind := listed(a.Person)
+				offers[kind] = append(offers[kind], Entry{Queue: a.Queue, What: a.Reason})
+			}
+			continue
+		}
+		if a.Queue != "" {
+			v.queued[a.Item] = a.Queue
+		}
+		if _, held := v.held[a.Item]; a.Kind == KindWait && !held {
+			if aside, ok := SetAside(applied, state, a.Item); ok {
+				v.asides[a.Item] = aside
+			}
+		}
+	}
+	used, entries := map[string][]string{}, map[[2]string][]Entry{}
+	for _, id := range state.Order {
+		it := state.Items[id]
+		if it.Ended {
+			continue
+		}
+		kind, name := v.place(it)
+		used[kind] = append(used[kind], name)
+		at := [2]string{kind, name}
+		entries[at] = append(entries[at], v.entry(it, kind))
+	}
+	back, limited := HoldsBack(applied, state), false
+	views := v.empty(used)
+	for i := range views {
+		view := &views[i]
+		view.Entries = entries[[2]string{view.Kind, view.Name}]
+		switch view.Kind {
+		case InActions, InStopped:
+			view.Entries = append(view.Entries, offers[view.Kind]...)
+		case InBefore, InStart, InQueue, InWaiting:
+			slices.SortStableFunc(view.Entries, func(a, b Entry) int { return back[b.ID] - back[a.ID] })
+		}
+		if view.Kind == InStart && len(view.Entries) != 0 && !limited {
+			view.Room, limited = applied.Intake(state, now), true
+		}
+	}
+	return views
+}
+
+func listed(of string) string {
+	switch of {
+	case ForOrchestrator:
+		return InStopped
+	case ForHold:
+		return InHold
+	}
+	return InActions
+}
+
+func (v viewing) place(it *Item) (kind, name string) {
+	flow := v.applied.set(it.Version).Workflows[it.Workflow]
+	queue := it.Queue
+	if task := v.state.Items[it.Task]; queue == "" && task != nil {
+		queue = task.Queue
+	}
+	queue = cmp.Or(queue, v.queued[it.ID])
+	aside, set := v.asides[it.ID]
+	is := func(of func(Attempt) bool) bool { return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), of) }
+	switch {
+	case is(worked):
+		return InRunning, ""
+	case is(person), v.held[it.ID], set && listed(aside.For) == InActions:
+		return InActions, ""
+	case set && listed(aside.For) == InStopped:
+		return InStopped, ""
+	case it.Paused != nil:
+		return InHold, ""
+	case flow.Before(it.Step):
+		return InBefore, it.Step
+	case it.Step == flow.Place():
+		return InStart, it.Step
+	case queue != "":
+		return InQueue, queue
+	}
+	return InWaiting, ""
+}
+
+func worked(open Attempt) bool { return open.Worker != "" }
+
+func person(open Attempt) bool { return open.Kind == KindPerson }
+
+func (v viewing) entry(it *Item, kind string) Entry {
+	e := Entry{ID: it.ID, Title: it.Title, Step: it.Step, Since: it.Entered}
+	if aside, ok := SetAside(v.applied, v.state, it.ID); ok && !aside.Since.IsZero() {
+		e.Since = aside.Since
+	}
+	var asks []string
+	var began time.Time
+	for _, key := range slices.Sorted(maps.Keys(it.Open)) {
+		open := it.Open[key]
+		switch {
+		case kind == InRunning && worked(open):
+			e.Runs = append(e.Runs, Working{open.Who(), open.Worker, open.Started})
+		case kind == InActions && person(open):
+			if !slices.Contains(asks, open.Person) {
+				asks = append(asks, open.Person)
+			}
+		default:
+			continue
+		}
+		if began.IsZero() || open.Started.Before(began) {
+			began = open.Started
+		}
+	}
+	if e.Asks = strings.Join(asks, ", "); !began.IsZero() {
+		e.Since = began
+	}
+	return e
+}
+
+func (v viewing) empty(used map[string][]string) []View {
+	views := []View{{Kind: InActions, Label: "Actions"}, {Kind: InRunning, Label: "Running"}, {Kind: InStopped, Label: "Stopped"}}
+	var before, start, queues []string
+	if set := v.applied.Sets[v.applied.Current]; set != nil {
+		queues = slices.Collect(maps.Keys(set.Queues))
+		for _, name := range set.order() {
+			flow := set.Workflows[name]
+			for _, step := range slices.Concat(flow.Chain(), slices.Sorted(maps.Keys(flow.Steps))) {
+				if flow.Before(step) {
+					before = append(before, step)
+				}
+			}
+			start = append(start, flow.Place())
+		}
+	}
+	add := func(kind string, names []string) {
+		for i, name := range names {
+			if name != "" && !slices.Contains(names[:i], name) {
+				views = append(views, View{Kind: kind, Name: name, Label: name})
+			}
+		}
+	}
+	add(InBefore, slices.Concat(before, slices.Sorted(slices.Values(used[InBefore]))))
+	views = append(views, View{Kind: InHold, Label: "On hold"})
+	add(InStart, slices.Concat(start, slices.Sorted(slices.Values(used[InStart]))))
+	add(InQueue, slices.Sorted(slices.Values(slices.Concat(queues, used[InQueue]))))
+	return append(views, View{Kind: InWaiting, Label: "Waiting"})
+}
+
+func (s *Set) order() []string {
+	names := slices.Sorted(maps.Keys(s.Workflows))
+	rank := func(name string) int {
+		switch {
+		case name == s.Rules.Default:
+			return 0
+		case slices.ContainsFunc(slices.Collect(maps.Values(s.Queues)), func(q Queue) bool { return q.Workflow == name }):
+			return 2
+		}
+		return 1
+	}
+	slices.SortStableFunc(names, func(a, b string) int { return rank(a) - rank(b) })
+	return names
+}
+
+func (w Workflow) Chain() (steps []string) {
+	for step := w.Start; step != "" && !slices.Contains(steps, step); {
+		steps = append(steps, step)
+		next := w.Steps[step].Pass
+		if next == "" && w.Before(step) {
+			next = w.Place()
+		}
+		step = next
+	}
+	return steps
+}

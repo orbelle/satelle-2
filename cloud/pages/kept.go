@@ -111,7 +111,7 @@ func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) err
 			k.now[l.Item] = append(k.now[l.Item], l)
 		}
 	}
-	k.sort()
+	k.sort(due)
 	k.sent = map[[32]byte]string{}
 	return nil
 }
@@ -267,7 +267,6 @@ type status struct {
 	Early        []line
 	Load         []load
 	Queued       map[string]string
-	Room         *engine.Intake
 	Intake       string
 	Next         *engine.Next
 	Parallel     string
@@ -344,7 +343,7 @@ type load struct {
 func (k *kept) summary(due []engine.Action) status {
 	s := status{Queued: map[string]string{}, Held: engine.Holding(k.applied, k.state, time.Now()), Next: engine.WhatNext(k.applied, k.state, time.Now())}
 	if i := k.applied.Intake(k.state, time.Now()); i != nil {
-		s.Room, s.Intake = i, sentence(*i)
+		s.Intake = sentence(*i)
 	}
 	if pace := k.state.Pace; pace.Limit != 0 {
 		s.Parallel = pace.Says(k.applied.Flow(k.state, time.Now()))

@@ -1,0 +1,369 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+const address = "https://satelle.example/f/trial/"
+
+var (
+	noon   = time.Date(2026, 12, 23, 12, 0, 0, 0, time.Local)
+	linked = regexp.MustCompile(`\x1b\]8;;([^\x1b]*)\x1b\\([^\x1b]*)\x1b\]8;;\x1b\\`)
+)
+
+func before(d time.Duration) time.Time { return noon.Add(-d) }
+
+func happens(d time.Duration, subject, op, step, evidence string, item bool) host.Event {
+	return host.Event{Event: ledger.Event{At: before(d).UTC().Format(time.RFC3339Nano), Operation: op, Subject: subject, Station: step, Evidence: evidence}, Item: item}
+}
+
+func running(n int) (all []engine.Entry) {
+	for i := range n {
+		at := before(time.Duration(n-i) * time.Minute)
+		all = append(all, engine.Entry{ID: fmt.Sprintf("sto_run%d", i), Title: fmt.Sprintf("Run %d", i), Step: "code", Since: at, Runs: []engine.Working{{Who: "coder@home", Since: at}}})
+	}
+	return all
+}
+
+func trialLive() seen {
+	return seen{program: "satelle 2.9.2", live: host.Live{Name: "trial", Page: address, Serving: true, Serves: "satelle 2.9.2",
+		Machines: []host.Taken{{Machine: "home", Items: 2, Places: 12}, {Machine: "nuc", Items: 1, Places: 3}},
+		Views: []engine.View{
+			{Kind: engine.InActions, Label: "Actions", Entries: []engine.Entry{
+				{ID: "sto_asks", Title: "Is the starter factory public or private?", Step: "agree", Asks: "owner", Since: before(35 * time.Minute)},
+				{Queue: "release", What: "queue release holds 2 and waits to be started by person"}}},
+			{Kind: engine.InRunning, Label: "Running", Entries: []engine.Entry{
+				{ID: "tsk_1", Step: "integration", Since: before(9 * time.Minute), Runs: []engine.Working{{Who: "integration@nuc"}}},
+				{ID: "sto_gates", Title: "A full backlog makes the factory finish what it has begun before it takes in more", Step: "validate", Since: before(32 * time.Second),
+					Runs: []engine.Working{{Who: "unit@home"}, {Who: "reviewer@home"}, {Who: "unit@home"}}},
+				{ID: "sto_wide", Title: "日本語の題名", Step: "code", Since: before(26 * time.Hour), Runs: []engine.Working{{Who: "coder@home"}}}}},
+			{Kind: engine.InStopped, Label: "Stopped", Entries: []engine.Entry{{ID: "sto_stops", Title: "A story stays apart until the release merges it", Step: "blocked", Since: before(time.Hour)}}},
+			{Kind: engine.InBefore, Name: "inbox", Label: "inbox", Entries: make([]engine.Entry, 11)},
+			{Kind: engine.InBefore, Name: "empty", Label: "empty"},
+			{Kind: engine.InHold, Label: "On hold", Entries: make([]engine.Entry, 2)},
+			{Kind: engine.InStart, Name: "backlog", Label: "backlog", Room: &engine.Intake{Waiting: 24, Limit: 15}, Entries: make([]engine.Entry, 25)},
+			{Kind: engine.InQueue, Name: "a/b", Label: "a/b", Entries: make([]engine.Entry, 1)},
+			{Kind: engine.InWaiting, Label: "Waiting"},
+		},
+		Agents: []host.AgentAt{{Agent: "reviewer", Machine: "nuc", State: "failing"}},
+		Latest: []host.Event{
+			happens(time.Minute, "tsk_1", engine.OpStarted, "integration", `{}`, true),
+			happens(2*time.Minute, "sto_plan", engine.OpMoved, "plan", `{"To":"code"}`, true),
+			happens(3*time.Minute, "sto_plan", engine.OpFinished, "plan", `{"Verdict":"passed"}`, true),
+			happens(4*time.Minute, "sto_plan", engine.OpFinished, "plan", `{"Gate":"plan-review","Verdict":"failed"}`, true),
+			happens(5*time.Minute, "sha256:x", engine.OpApplied, "", `{"Set":{"Source":"0123abcd"}}`, false),
+			happens(6*time.Minute, "", host.OpChecked, "", `{"Host":"nuc (host 2)","Agent":"reviewer","State":"failing"}`, false),
+		}}}
+}
+
+func unlinked(rows []string) []string {
+	var plain []string
+	for _, row := range rows {
+		plain = append(plain, linked.ReplaceAllString(row, "$2"))
+	}
+	return plain
+}
+
+func shownAt(t *testing.T, s seen, width, height int) (rows []string, text string) {
+	t.Helper()
+	rows = unlinked(frame(s, noon, width, height))
+	text = strings.Join(rows, "\n")
+	if len(rows) != height {
+		t.Errorf("%d rows, and not %d:\n%s", len(rows), height, text)
+	}
+	for _, row := range rows {
+		if cells(row) > width || plain(row) != row {
+			t.Errorf("%q does not fit in %d columns, or drives the terminal", row, width)
+		}
+	}
+	return rows, text
+}
+
+func TestTheWholeScreenIsAsKept(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{80, 200} {
+		s := trialLive()
+		shownAt(t, s, width, 24)
+		file := fmt.Sprintf("testdata/screen/%d.txt", width)
+		kept, err := os.ReadFile(file)
+		got := strings.ReplaceAll(strings.Join(frame(s, noon, width, 24), "\n")+"\n", "\x1b", "␛")
+		if err != nil || got != string(kept) {
+			t.Errorf("%v: %s keeps\n%s\nand the screen is\n%s", err, file, kept, got)
+		}
+	}
+}
+
+func TestAListWithoutRowsIsNotShown(t *testing.T) {
+	t.Parallel()
+	titles := map[string]string{engine.InActions: "Actions", engine.InStopped: "Stopped", engine.InRunning: "Running"}
+	for kind, title := range titles {
+		s := trialLive()
+		i := slices.IndexFunc(s.live.Views, func(v engine.View) bool { return v.Kind == kind })
+		s.live.Views[i].Entries = nil
+		_, text := shownAt(t, s, 80, 24)
+		for _, other := range titles {
+			if strings.Contains(text, "\n"+other+" ") != (other != title) {
+				t.Errorf("without entries in %s the screen is\n%s", title, text)
+			}
+		}
+	}
+}
+
+func TestTheLastLineKeepsEveryCountWhenItIsNarrow(t *testing.T) {
+	t.Parallel()
+	s := trialLive()
+	s.live.Views = nil
+	for i := range 9 {
+		name := fmt.Sprintf("a-step-with-a-long-name-%d", i)
+		s.live.Views = append(s.live.Views, engine.View{Kind: engine.InBefore, Name: name, Label: name, Entries: make([]engine.Entry, 100+i)})
+	}
+	for _, width := range []int{80, 120, 400} {
+		rows, _ := shownAt(t, s, width, 24)
+		for i := range 9 {
+			if !strings.Contains(rows[23]+" ", fmt.Sprintf(" %d ", 100+i)) {
+				t.Errorf("at %d columns the count %d is not in %q", width, 100+i, rows[23])
+			}
+		}
+		if whole := strings.Contains(rows[23], "a-step-with-a-long-name-8 108"); whole != (width == 400) {
+			t.Errorf("at %d columns the last line is %q", width, rows[23])
+		}
+	}
+}
+
+func TestTheAgeStandsAtTheEdgeWhateverTheTitle(t *testing.T) {
+	t.Parallel()
+	for name, title := range map[string]string{"none": "", "short": "One", "long": strings.Repeat("a long title ", 30), "wide": strings.Repeat("日本語", 60), "control": "run \x1b[2J\n\x1b]8;;x\x1b\\ " + strings.Repeat("on ", 90)} {
+		for _, width := range []int{60, 80, 81, 200} {
+			s := trialLive()
+			s.live.Views[1].Entries = []engine.Entry{{ID: "sto_one", Title: title, Step: strings.Repeat("step", 9), Since: before(5 * time.Minute), Runs: []engine.Working{{Who: strings.Repeat("coder", 9) + "@home"}}}}
+			rows, text := shownAt(t, s, width, 24)
+			i := slices.IndexFunc(rows, func(row string) bool { return strings.HasPrefix(row, "  sto_one") })
+			if i < 0 || cells(rows[i]) != width || !strings.HasSuffix(rows[i], "  5m") {
+				t.Errorf("%s at %d columns:\n%s", name, width, text)
+			}
+		}
+	}
+}
+
+func TestEachIDCountAndTheFactoryLinkToTheirPages(t *testing.T) {
+	t.Parallel()
+	got := map[string]string{}
+	for _, m := range linked.FindAllStringSubmatch(strings.Join(frame(trialLive(), noon, 200, 40), "\n"), -1) {
+		if was, twice := got[m[2]]; twice && was != m[1] {
+			t.Errorf("%s leads to %s and to %s", m[2], was, m[1])
+		}
+		got[m[2]] = m[1]
+	}
+	want := map[string]string{"trial": address, "Actions 2": address + "needs", "Stopped 1": address + "stopped", "Running 3": address + "running", "sto_asks": address + "stories/sto_asks", "release": address + "queues/release",
+		"sto_stops": address + "stories/sto_stops", "sto_gates": address + "stories/sto_gates", "tsk_1": address + "stories/tsk_1", "sto_wide": address + "stories/sto_wide", "sto_plan": address + "stories/sto_plan",
+		"inbox 11": address + "before/inbox", "On hold 2": address + "hold", "backlog 24 of 15": address + "start/backlog", "a/b 1": address + "queues/a%2Fb"}
+	for text, to := range want {
+		if got[text] != to {
+			t.Errorf("%s leads to %q, and not to %s", text, got[text], to)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("the links are %v", got)
+	}
+}
+
+func TestWithoutAServerTheScreenIsTheSameWithoutLinks(t *testing.T) {
+	t.Parallel()
+	with, without := trialLive(), trialLive()
+	without.live.Page = ""
+	for _, width := range []int{80, 200} {
+		got := frame(without, noon, width, 24)
+		if strings.Contains(strings.Join(got, ""), "\x1b") {
+			t.Errorf("without a server there is an escape sequence: %q", got)
+		}
+		if want := unlinked(frame(with, noon, width, 24)); !slices.Equal(got, want) {
+			t.Errorf("without a server the screen is\n%s\nand with one\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+}
+
+func TestUnderTheHeadStandsOneLineForEachFaultAndNothingElse(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		change func(*seen)
+		want   string
+	}{
+		"nothing":    {func(*seen) {}, ""},
+		"not served": {func(s *seen) { s.live.Serving = false }, "the factory is not served: run satelle serve"},
+		"no answer":  {func(s *seen) { s.live.Away = before(3 * time.Minute) }, "the server has not answered for 3m"},
+		"unsent":     {func(s *seen) { s.live.Unsent, s.live.Waits = 7, before(2*time.Minute) }, "7 events wait to be sent, the first for 2m"},
+		"agents": {func(s *seen) {
+			s.live.Agents = []host.AgentAt{{Agent: "coder", Machine: "home", State: "failing"}, {Agent: "reviewer", Machine: "nuc", State: "at its limit"}}
+		}, "an agent does not work: coder@home is failing, reviewer@nuc is at its limit"},
+		"lacks": {func(s *seen) {
+			s.live.Lacks = []host.LackAt{{Machine: "home", What: "the hub"}, {Machine: "nuc", What: "tool pen"}}
+		}, "a machine lacks something: home lacks the hub, nuc lacks tool pen"},
+		"versions": {func(s *seen) {
+			s.live.Serves, s.live.Differs = "satelle 2.9.1", []host.RunsAt{{Machine: "nuc", Version: "satelle 2.9.0"}, {Machine: "pi", Version: "satelle 2.8.0"}}
+		}, "another version: serve runs 2.9.1, this program is 2.9.2; nuc runs 2.9.0; pi runs 2.8.0"},
+		"another commit": {func(s *seen) { s.live.Serves = "satelle 2.9.2 commit 0123" }, "another version: serve runs satelle 2.9.2 commit 0123, this program is satelle 2.9.2"},
+		"installed":      {func(s *seen) { s.installed = errors.New("broken") }, "a newer version is installed: q, then satelle, goes on with it: broken"},
+	} {
+		s := trialLive()
+		s.live.Agents = nil
+		c.change(&s)
+		rows, text := shownAt(t, s, 120, 24)
+		end := slices.Index(rows, "")
+		if got := strings.Join(rows[1:end], "\n"); got != c.want {
+			t.Errorf("%s: under the head stands %q, and not %q:\n%s", name, got, c.want, text)
+		}
+	}
+	s := trialLive()
+	s.live.Serving, s.live.Away, s.live.Unsent, s.live.Waits, s.installed = false, before(time.Hour), 7, before(time.Hour), errors.New("broken")
+	s.live.Lacks = []host.LackAt{{Machine: "home", What: "the hub"}}
+	if rows, text := shownAt(t, s, 120, 24); slices.Index(rows, "") != 7 {
+		t.Errorf("six faults have not a line each:\n%s", text)
+	}
+}
+
+func TestAnAgeHasOneUnit(t *testing.T) {
+	t.Parallel()
+	const day = 24 * time.Hour
+	for d, want := range map[time.Duration]string{-time.Second: "0s", 0: "0s", 32*time.Second + 900*time.Millisecond: "32s", 59 * time.Second: "59s", time.Minute: "1m", 5*time.Minute + 59*time.Second: "5m",
+		59 * time.Minute: "59m", time.Hour: "1h", 2*time.Hour + 59*time.Minute: "2h", day - time.Second: "23h", day: "1d", 3*day + time.Hour: "3d", 100 * day: "100d"} {
+		if got := age(d); got != want {
+			t.Errorf("%s is shown as %s, and not as %s", d, got, want)
+		}
+	}
+}
+
+func eventsIn(text string) int {
+	_, text, _ = strings.Cut(text, "\nLatest\n")
+	return len(regexp.MustCompile(`(?m)^  \d\d:\d\d  `).FindAllString(text, -1))
+}
+
+func TestLatestTakesTheHeightThatTheListsLeave(t *testing.T) {
+	t.Parallel()
+	s := trialLive()
+	s.live.Latest = nil
+	for i := range 40 {
+		s.live.Latest = append(s.live.Latest, happens(time.Duration(i)*time.Minute, fmt.Sprintf("sto_e%d", i), engine.OpStarted, "code", `{}`, true))
+	}
+	for height, want := range map[int]int{12: 0, 13: 0, 14: 1, 15: 2, 16: 1, 17: 2, 24: 9, 40: 25, 60: 40} {
+		_, text := shownAt(t, s, 80, height)
+		if got := eventsIn(text); got != want {
+			t.Errorf("at %d rows %d events are shown, and not %d:\n%s", height, got, want, text)
+		}
+		if at := strings.Index(text, "Latest\n"); want != 0 && !strings.HasPrefix(text[at:], "Latest\n  12:00  sto_e0 ") || want == 0 && at >= 0 {
+			t.Errorf("at %d rows the newest is not first, or there is a title alone:\n%s", height, text)
+		}
+	}
+}
+
+func TestTheOldestRunningRowsAreLeftOutAndCounted(t *testing.T) {
+	t.Parallel()
+	s := trialLive()
+	s.live.Views[1].Entries = running(40)
+	_, text := shownAt(t, s, 80, 24)
+	if !regexp.MustCompile(`(?s)\nActions 2\n  sto_asks .*\n  release .*\nStopped 1\n  sto_stops .*\nRunning 40\n  sto_run39 .*\n  sto_run26 [^\n]*\n  26 older ones run too\ninbox `).MatchString(text) || strings.Contains(text, "sto_run25") {
+		t.Errorf("the screen is\n%s", text)
+	}
+	s.live.Views[0].Entries = running(40)
+	if _, text = shownAt(t, s, 80, 24); !regexp.MustCompile(`(?s)\nActions 40\n  sto_run0 .*\n  \d+ more\nStopped 1\n  sto_stops .*\nRunning 40\n  40 older ones run too\ninbox `).MatchString(text) {
+		t.Errorf("with too many actions the screen is\n%s", text)
+	}
+	for size := 1; size < 30; size++ {
+		shownAt(t, s, size, size)
+	}
+}
+
+func TestTheScreenHasNoOtherList(t *testing.T) {
+	t.Parallel()
+	s := trialLive()
+	for i := range s.live.Views {
+		if len(s.live.Views[i].Entries) == 0 {
+			s.live.Views[i].Entries = make([]engine.Entry, 1)
+		}
+	}
+	rows, _ := shownAt(t, s, 120, 60)
+	var titles []string
+	for i, row := range rows {
+		if i+1 < len(rows) && row != "" && !strings.HasPrefix(row, " ") && strings.HasPrefix(rows[i+1], "  ") {
+			titles = append(titles, row)
+		}
+	}
+	if want := []string{"Actions 2", "Stopped 1", "Running 3", "Latest"}; !slices.Equal(titles, want) {
+		t.Errorf("the lists are %q, and not %q", titles, want)
+	}
+}
+
+func TestAScreenThatCannotReadTheFactorySaysWhy(t *testing.T) {
+	t.Parallel()
+	s := trialLive()
+	s.err = errors.New("broken")
+	if rows, text := shownAt(t, s, 80, 24); rows[0] != "trial  serves  2.9.2      home 2/12  nuc 1/3" || rows[1] != "broken" || strings.Trim(text, "\n") != rows[0]+"\nbroken" {
+		t.Errorf("a fault is shown as\n%s", text)
+	}
+}
+
+type paper struct{ shown map[string]time.Time }
+
+func (p paper) Write(text []byte) (int, error) {
+	for _, id := range regexp.MustCompile(`sto_run\d+`).FindAllString(string(text), -1) {
+		if _, had := p.shown[id]; !had {
+			p.shown[id] = time.Now()
+		}
+	}
+	return len(text), nil
+}
+
+func TestAChangeIsShownWithinThreeSecondsWhileTheServerIsSilent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		out, done := paper{map[string]time.Time{}}, make(chan error)
+		var stories atomic.Int64
+		go func() {
+			_, err := call{ctx: ctx, out: out}.follow(host.Live{}, readers{
+				live: func(context.Context, int) (host.Live, error) {
+					return host.Live{Views: []engine.View{{Kind: engine.InRunning, Label: "Running", Entries: running(int(stories.Load()))}}}, nil
+				},
+				ask: func(ctx context.Context) {
+					select {
+					case <-ctx.Done():
+					case <-time.After(10 * time.Second):
+					}
+				},
+				next: func(context.Context) found { return found{} },
+			}, func() (int, int) { return 80, 24 }, nil)
+			done <- err
+		}()
+		var came []time.Time
+		for range 5 {
+			time.Sleep(time.Second)
+			synctest.Wait()
+			came = append(came, time.Now())
+			stories.Add(1)
+			time.Sleep(3 * time.Second)
+			synctest.Wait()
+		}
+		stop()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		for i, at := range came {
+			if shown, ever := out.shown[fmt.Sprintf("sto_run%d", i)]; !ever || shown.After(at.Add(3*time.Second)) {
+				t.Errorf("change %d came at %s and was shown at %s, ever: %v", i, at, shown, ever)
+			}
+		}
+	})
+}

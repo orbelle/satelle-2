@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,13 +13,18 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
+	reading  = time.Second
 	refresh  = 2 * time.Second
 	ctrlC    = 3
 	narrow   = 8
+	least    = 20
 	headRows = 2
 	below    = 76
 	enter    = "\x1b[?1049h\x1b[?25l\x1b[?7l"
@@ -26,13 +32,21 @@ const (
 )
 
 type seen struct {
-	status host.Status
-	err    error
+	live      host.Live
+	err       error
+	program   string
+	installed error
 }
 
 type found struct {
 	version string
 	fault   error
+}
+
+type readers struct {
+	live func(ctx context.Context, latest int) (host.Live, error)
+	ask  func(ctx context.Context)
+	next func(ctx context.Context) found
 }
 
 func (c call) screen(root string) error {
@@ -92,37 +106,56 @@ func (c call) show(root string, own *host.Own, ended <-chan struct{}) (goes bool
 		return false, err
 	}
 	defer os.RemoveAll(exports)
+	view := host.OpenLive(root, exports)
+	defer view.Close()
+	return c.follow(unread(root), readers{
+		live: func(ctx context.Context, latest int) (host.Live, error) {
+			l, err := view.Read(ctx, latest)
+			if err != nil {
+				return unread(root), err
+			}
+			return l, nil
+		},
+		ask: view.Ask,
+		next: func(ctx context.Context) (next found) {
+			next.version, next.fault = own.Next(ctx)
+			return next
+		},
+	}, func() (width, height int) { return size(os.Stdout) }, ended)
+}
+
+func (c call) follow(first host.Live, from readers, size func() (width, height int), ended <-chan struct{}) (goes bool, err error) {
 	ctx, stop := context.WithCancel(c.ctx)
-	var readers sync.WaitGroup
-	defer readers.Wait()
+	var all sync.WaitGroup
+	defer all.Wait()
 	defer stop()
-	news := make(chan seen)
-	readers.Go(func() {
-		watch(ctx, news, func() (now seen) {
-			now.status, now.err = look(ctx, root, exports)
+	news, programs := make(chan seen), make(chan found)
+	all.Go(func() {
+		repeat(ctx, reading, news, func() (now seen) {
+			_, height := size()
+			now.live, now.err = from.live(ctx, height)
 			return now
 		})
 	})
-	programs := make(chan found)
-	readers.Go(func() {
-		watch(ctx, programs, func() (next found) {
-			next.version, next.fault = own.Next(ctx)
-			return next
+	all.Go(func() { repeat(ctx, refresh, programs, func() found { return from.next(ctx) }) })
+	asked := make(chan struct{})
+	all.Go(func() {
+		repeat(ctx, refresh, asked, func() (done struct{}) {
+			from.ask(ctx)
+			return done
 		})
 	})
-	now := seen{unread(root), errors.New("the factory is being read")}
+	now := seen{live: first, err: errors.New("the factory is being read")}
 	var next found
 	for {
-		width, height := size(os.Stdout)
-		rows := frame(now.status, now.err, width, height)
-		if next.fault != nil {
-			rows[len(rows)-1] = cut("a newer version is installed: q, then satelle, goes on with it: "+host.Veiled(next.fault).Error(), width)
-		}
-		if _, err := fmt.Fprint(c.out, "\x1b[H\x1b[2K"+strings.Join(rows, "\r\n\x1b[2K")); err != nil {
+		now.program, now.installed = version(), next.fault
+		width, height := size()
+		if _, err := fmt.Fprint(c.out, "\x1b[H\x1b[2K"+strings.Join(frame(now, time.Now(), width, height), "\r\n\x1b[2K")); err != nil {
 			return false, err
 		}
 		select {
 		case now = <-news:
+		case <-asked:
 		case next = <-programs:
 			if next.version != "" {
 				return true, nil
@@ -135,11 +168,12 @@ func (c call) show(root string, own *host.Own, ended <-chan struct{}) (goes bool
 	}
 }
 
-func unread(root string) host.Status {
-	return host.Status{Name: filepath.Base(root), Version: version(), Serves: host.Serves(root)}
+func unread(root string) host.Live {
+	serves := host.Serves(root)
+	return host.Live{Name: filepath.Base(root), Serving: serves != "", Serves: serves}
 }
 
-func watch[T any](ctx context.Context, news chan<- T, read func() T) {
+func repeat[T any](ctx context.Context, every time.Duration, news chan<- T, read func() T) {
 	for {
 		select {
 		case news <- read():
@@ -147,113 +181,354 @@ func watch[T any](ctx context.Context, news chan<- T, read func() T) {
 			return
 		}
 		select {
-		case <-time.After(refresh):
+		case <-time.After(every):
 		case <-ctx.Done():
 			return
 		}
 	}
 }
 
-func look(ctx context.Context, root, exports string) (host.Status, error) {
-	f, err := host.Look(root, exports)
-	if err != nil {
-		return unread(root), err
+type cell struct{ text, to string }
+
+func drawn(width int, parts ...cell) string {
+	line, end := "", 0
+	for _, p := range parts {
+		text := cut(p.text, width)
+		if text == "" {
+			continue
+		}
+		width -= cells(text)
+		if p.to != "" && p.to == plain(p.to) {
+			text = "\x1b]8;;" + p.to + "\x1b\\" + text + "\x1b]8;;\x1b\\"
+		}
+		if line += text; strings.TrimSpace(p.text) != "" {
+			end = len(line)
+		}
 	}
-	defer f.Close()
-	s, err := f.Status(ctx)
-	if err != nil {
-		return unread(root), err
-	}
-	s.Version = version()
-	return s, nil
+	return line[:end]
 }
 
-func frame(s host.Status, err error, width, height int) []string {
-	top := append([]string{s.Name}, versions(s)...)
-	var parts []section
-	if err != nil {
-		top = append(top, host.Veiled(err).Error())
-	} else {
-		top, parts = head(s), sections(s)
-	}
-	var rows []string
-	for _, line := range top {
-		rows = append(rows, wrapped(line, width)...)
-	}
-	left := height - len(rows) - len(parts) - 1
-	fit := make([]int, len(parts))
-	for given := true; given; {
-		given = false
-		for i, part := range parts {
-			if fit[i] < len(part.rows) && left > len(part.below(fit[i])) {
-				left -= 1 + len(part.below(fit[i]))
-				fit[i]++
-				given = true
-			}
+func pad(text string, width int) string {
+	return strings.Repeat(" ", max(0, width-cells(plain(text))))
+}
+
+type list struct {
+	engine.View
+	kept int
+	rest string
+}
+
+func (l list) hidden() int { return len(l.Entries) - l.kept }
+
+func (l list) rows() int { return 1 + l.kept + min(1, l.hidden()) }
+
+func frame(s seen, now time.Time, width, height int) []string {
+	rows := []string{headOf(s, width)}
+	if s.err != nil {
+		if line := versionsOf(s); line != "" {
+			rows = append(rows, cut(line, width))
 		}
+		return filled(append(rows, wrapped(host.Veiled(s.err).Error(), width)...), "", height)
 	}
-	for i, part := range parts {
-		if left >= len(parts) {
-			rows = append(rows, "")
-		}
-		title := fmt.Sprintf("%s %d", part.title, len(part.rows))
-		if fit[i] < len(part.rows) {
-			title += fmt.Sprintf(", %d shown", fit[i])
-		}
-		rows = append(rows, cut(title, width))
-		for at, line := range columns(part.rows[:fit[i]], width) {
-			rows = append(rows, line)
-			for _, under := range part.below(at) {
-				rows = append(rows, cut("    "+under, width))
-			}
-		}
+	for _, line := range faultsOf(s, now) {
+		rows = append(rows, cut(line, width))
 	}
+	to := func(path string) string {
+		if s.live.Page == "" {
+			return ""
+		}
+		return s.live.Page + path
+	}
+	lists, others := listsOf(s.live.Views)
+	left := fit(lists, height-1-len(rows))
+	events, blanks := 0, 0
+	if len(s.live.Latest) != 0 && left >= 2 {
+		if left >= 4 {
+			blanks = 2
+		}
+		events = min(len(s.live.Latest), left-blanks-1)
+	} else if left >= 2 {
+		blanks = 2
+	}
+	if blanks != 0 {
+		rows = append(rows, "")
+	}
+	rows = append(rows, listed(lists, to, now, width)...)
+	if events != 0 {
+		rows = append(append(rows, cut("Latest", width)), latest(s.live, events, to, width)...)
+	}
+	return filled(rows, counts(others, to, width), height)
+}
+
+func filled(rows []string, last string, height int) []string {
 	for len(rows) < height-1 {
 		rows = append(rows, "")
 	}
-	return append(rows[:height-1], cut("q ends", width))
+	return append(rows[:height-1], last)
 }
 
-func columns(rows [][]string, width int) (lines []string) {
-	var wide [5]int
-	for _, row := range rows {
-		for i, cell := range row {
-			wide[i] = max(wide[i], cells(plain(cell)))
+func headOf(s seen, width int) string {
+	serves := "  does not serve  "
+	if s.live.Serving {
+		serves = "  serves  "
+	}
+	parts := []cell{{s.live.Name, s.live.Page}, {serves + number(cmp.Or(s.live.Serves, s.program)), ""}}
+	gap := "      "
+	for _, m := range s.live.Machines {
+		parts = append(parts, cell{fmt.Sprintf("%s%s %d/%d", gap, m.Machine, m.Items, m.Places), ""})
+		gap = "  "
+	}
+	return drawn(width, parts...)
+}
+
+func number(program string) string {
+	if words := strings.Fields(program); len(words) > 1 {
+		return words[1]
+	}
+	return program
+}
+
+func faultsOf(s seen, now time.Time) (lines []string) {
+	l := s.live
+	if !l.Serving {
+		lines = append(lines, "the factory is not served: run satelle serve")
+	}
+	if !l.Away.IsZero() {
+		lines = append(lines, "the server has not answered for "+age(now.Sub(l.Away)))
+	}
+	if l.Unsent != 0 {
+		lines = append(lines, fmt.Sprintf("%d events wait to be sent, the first for %s", l.Unsent, age(now.Sub(l.Waits))))
+	}
+	var agents, lacks []string
+	for _, a := range l.Agents {
+		agents = append(agents, a.Agent+"@"+a.Machine+" is "+a.State)
+	}
+	for _, m := range l.Lacks {
+		lacks = append(lacks, m.Machine+" lacks "+m.What)
+	}
+	for _, line := range []struct {
+		what string
+		of   []string
+	}{{"an agent does not work: ", agents}, {"a machine lacks something: ", lacks}} {
+		if len(line.of) != 0 {
+			lines = append(lines, line.what+strings.Join(line.of, ", "))
 		}
 	}
-	for {
-		total := 0
-		for _, w := range wide {
-			if w != 0 {
-				total += 2 + w
-			}
-		}
-		if total <= width {
-			break
-		}
-		widest := 1
-		if wide[3] > wide[1] {
-			widest = 3
-		}
-		if wide[widest] <= narrow {
-			widest = slices.Index(wide[:], slices.Max(wide[:]))
-		}
-		if wide[widest] <= 1 {
-			break
-		}
-		wide[widest]--
-	}
-	for _, row := range rows {
-		line := ""
-		for i, cell := range row {
-			if wide[i] != 0 {
-				cell = cut(cell, wide[i])
-				line += "  " + cell + strings.Repeat(" ", wide[i]-cells(cell))
-			}
-		}
-		lines = append(lines, cut(strings.TrimRight(line, " "), width))
+	if line := versionsOf(s); line != "" {
+		lines = append(lines, line)
 	}
 	return lines
+}
+
+func versionsOf(s seen) string {
+	var said []string
+	if s.installed != nil {
+		said = append(said, "a newer version is installed: q, then satelle, goes on with it")
+	}
+	if runs := s.live.Serves; runs != "" && runs != s.program {
+		own := s.program
+		if number(runs) != number(own) {
+			runs, own = number(runs), number(own)
+		}
+		said = append(said, "serve runs "+runs+", this program is "+own)
+	}
+	for _, m := range s.live.Differs {
+		said = append(said, m.Machine+" runs "+strings.TrimPrefix(m.Version, "satelle "))
+	}
+	if len(said) == 0 {
+		return ""
+	}
+	line := strings.Join(said, "; ")
+	if s.installed != nil {
+		return line + ": " + host.Veiled(s.installed).Error()
+	}
+	return "another version: " + line
+}
+
+func listsOf(views []engine.View) (lists []list, others []engine.View) {
+	shown := []string{engine.InActions, engine.InStopped, engine.InRunning}
+	for _, kind := range shown {
+		for _, v := range views {
+			if v.Kind != kind || len(v.Entries) == 0 {
+				continue
+			}
+			l := list{v, len(v.Entries), "%d more"}
+			if kind == engine.InRunning {
+				l.rest = "%d older ones run too"
+				l.Entries = slices.SortedStableFunc(slices.Values(v.Entries), func(a, b engine.Entry) int { return b.Since.Compare(a.Since) })
+			}
+			lists = append(lists, l)
+		}
+	}
+	for _, v := range views {
+		if !slices.Contains(shown, v.Kind) && len(v.Entries) != 0 {
+			others = append(others, v)
+		}
+	}
+	return lists, others
+}
+
+func fit(lists []list, height int) (left int) {
+	for {
+		left = height
+		most, runs := -1, -1
+		for i, l := range lists {
+			left -= l.rows()
+			switch {
+			case l.kept == 0:
+			case l.Kind == engine.InRunning:
+				runs = i
+			case most < 0 || l.kept >= lists[most].kept:
+				most = i
+			}
+		}
+		if runs >= 0 {
+			most = runs
+		}
+		if left >= 0 || most < 0 {
+			return left
+		}
+		lists[most].kept--
+	}
+}
+
+func listed(lists []list, to func(string) string, now time.Time, width int) (rows []string) {
+	type line struct{ id, step, who, title, age cell }
+	var lines [][]line
+	var id, step, who, ago int
+	for _, l := range lists {
+		var of []line
+		for _, e := range l.Entries[:l.kept] {
+			n := line{id: cell{e.Queue, to(cloud.ViewAt(engine.InQueue, e.Queue))}, title: cell{text: cmp.Or(e.Title, e.What)}, step: cell{text: e.Step}, who: cell{text: whoOf(e)}}
+			if e.ID != "" {
+				n.id = cell{e.ID, to(cloud.StoryAt(e.ID))}
+			}
+			if !e.Since.IsZero() {
+				n.age.text = age(now.Sub(e.Since))
+			}
+			id, step, who, ago = max(id, cells(plain(n.id.text))), max(step, cells(plain(n.step.text))), max(who, cells(plain(n.who.text))), max(ago, cells(n.age.text))
+			of = append(of, n)
+		}
+		lines = append(lines, of)
+	}
+	title := func() int {
+		left := width - 2 - ago
+		for _, w := range []int{id, step, who} {
+			if w != 0 {
+				left -= 2 + w
+			}
+		}
+		return left - 2
+	}
+	for title() < least {
+		widest := &step
+		if who > step {
+			widest = &who
+		}
+		if *widest <= narrow && id > *widest {
+			widest = &id
+		}
+		if *widest <= 1 {
+			break
+		}
+		*widest--
+	}
+	for i, l := range lists {
+		rows = append(rows, drawn(width, cell{fmt.Sprintf("%s %s", l.Label, sizeOf(l.View)), to(cloud.ViewAt(l.Kind, l.Name))}))
+		for _, n := range lines[i] {
+			var parts []cell
+			for _, c := range []struct {
+				cell
+				width int
+			}{{n.id, id}, {n.step, step}, {n.who, who}, {n.title, max(0, title())}} {
+				if c.width != 0 {
+					text := cut(c.text, c.width)
+					parts = append(parts, cell{text: "  "}, cell{text, c.to}, cell{text: pad(text, c.width)})
+				}
+			}
+			rows = append(rows, drawn(width, append(parts, cell{text: "  " + pad(n.age.text, ago)}, n.age)...))
+		}
+		if l.hidden() != 0 {
+			rows = append(rows, cut("  "+fmt.Sprintf(l.rest, l.hidden()), width))
+		}
+	}
+	return rows
+}
+
+func whoOf(e engine.Entry) string {
+	var who []string
+	for _, r := range e.Runs {
+		if !slices.Contains(who, r.Who) {
+			who = append(who, r.Who)
+		}
+	}
+	return cmp.Or(strings.Join(who, ", "), e.Asks)
+}
+
+func sizeOf(v engine.View) string {
+	if v.Room != nil {
+		return fmt.Sprintf("%d of %d", v.Room.Waiting, v.Room.Limit)
+	}
+	return fmt.Sprint(len(v.Entries))
+}
+
+func latest(l host.Live, n int, to func(string) string, width int) (rows []string) {
+	var events []ledger.Event
+	for _, e := range l.Latest[:n] {
+		events = append(events, e.Event)
+	}
+	list := entries(events)
+	known, wide := named(list, l.Hosts), 0
+	for _, e := range list {
+		wide = max(wide, cells(plain(wordsOf(e, known).item)))
+	}
+	for i, e := range list {
+		said := wordsOf(e, known)
+		subject := cell{text: said.item}
+		if l.Latest[i].Item {
+			subject.to = to(cloud.StoryAt(e.Item))
+		}
+		gap := ""
+		if wide != 0 {
+			gap = pad(said.item, wide) + "  "
+		}
+		rows = append(rows, drawn(width, cell{text: "  " + said.at.Local().Format("15:04") + "  "}, subject, cell{text: gap + said.happened(e)}))
+	}
+	return rows
+}
+
+func counts(views []engine.View, to func(string) string, width int) string {
+	names := make([]string, len(views))
+	for i, v := range views {
+		names[i] = plain(v.Label)
+	}
+	line := func(gap string) (parts []cell, wide int) {
+		for i, v := range views {
+			if i != 0 {
+				parts = append(parts, cell{text: gap})
+			}
+			parts = append(parts, cell{names[i] + " " + sizeOf(v), to(cloud.ViewAt(v.Kind, v.Name))})
+		}
+		for _, p := range parts {
+			wide += cells(p.text)
+		}
+		return parts, wide
+	}
+	parts, wide := line("    ")
+	if wide > width {
+		parts, wide = line("  ")
+	}
+	for wide > width {
+		longest := slices.IndexFunc(names, func(name string) bool {
+			return !slices.ContainsFunc(names, func(other string) bool { return cells(other) > cells(name) })
+		})
+		if cells(names[longest]) <= 1 {
+			break
+		}
+		names[longest] = cut(names[longest], cells(names[longest])-1)
+		parts, wide = line("  ")
+	}
+	return drawn(width, parts...)
 }
 
 func wrapped(line string, width int) (rows []string) {
@@ -272,6 +547,9 @@ func wrapped(line string, width int) (rows []string) {
 func cut(text string, width int) string {
 	if text = plain(text); cells(text) <= width {
 		return text
+	}
+	if width < 1 {
+		return ""
 	}
 	return upTo(text, width-1) + "…"
 }

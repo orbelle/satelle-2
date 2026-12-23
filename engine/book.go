@@ -65,6 +65,12 @@ func (b *Book) Follow() error {
 	return b.sync()
 }
 
+func (b *Book) Head() (sequence uint64, hash string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.f.head.Sequence, b.f.head.Hash
+}
+
 func (b *Book) Restart() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

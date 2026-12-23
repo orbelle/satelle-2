@@ -1,0 +1,156 @@
+package host
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+const gatedFlow = `name = "gated"
+start = "first"
+[steps.first]
+gates = [["left", "right"]]
+pass = "last"
+[steps.last]
+end = true
+[gates.left]
+command = "small"
+[gates.right]
+command = "small"
+[workflows]
+default = "gated"
+`
+
+func newGated(t *testing.T) *trial {
+	t.Helper()
+	w := newTrial(t)
+	flows := filepath.Join(w.Root, folder, "workflows")
+	must(t, os.RemoveAll(flows))
+	write(t, filepath.Join(flows, "gated.toml"), gatedFlow)
+	write(t, filepath.Join(w.Root, folder, "scripts", "small"), "#!/bin/sh\n")
+	must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts", "small"), 0o755))
+	git(t, w.Root, "add", "--all")
+	git(t, w.Root, "commit", "--quiet", "-m", "Gates")
+	w.apply()
+	return w
+}
+
+func (w *trial) gated(id, by string, most int) {
+	w.t.Helper()
+	must(w.t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+	must(w.t, w.Book.Revise(id, engine.Revision{ID: "made"}, satelle))
+	due, err := w.Book.Due()
+	must(w.t, err)
+	gates := slices.DeleteFunc(due, func(a engine.Action) bool { return a.Item != id })
+	if len(gates) < most {
+		w.t.Fatalf("%d gates of %s are due: %+v", len(gates), id, due)
+	}
+	for _, a := range gates[:most] {
+		must(w.t, w.Book.Do(a, satelle, by))
+	}
+}
+
+func (w *trial) lives(v *LiveView) Live {
+	w.t.Helper()
+	l, err := v.Read(w.t.Context(), 5)
+	must(w.t, err)
+	return l
+}
+
+func (w *trial) liveView() *LiveView {
+	w.t.Helper()
+	v := OpenLive(w.Root, w.t.TempDir())
+	w.t.Cleanup(func() { v.Close() })
+	return v
+}
+
+func TestTheLiveViewCountsThePlacesTakenOnEachMachine(t *testing.T) {
+	t.Parallel()
+	w := newGated(t)
+	name, err := os.Hostname()
+	must(t, err)
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{
+			{ID: 1, Machine: name, This: true, Offer: json.RawMessage(`{"short":"desk"}`)},
+			{ID: 2, Machine: "elsewhere", Serves: true, Prime: true, Version: "2.9.1", Offer: json.RawMessage(`{"short":"nuc","items":3}`)},
+			{ID: 3, Machine: "attic", Gone: true},
+		}}
+	}))
+	w.gated("sto_two", worker, 2)
+	w.gated("sto_far", "host 2", 1)
+	l := w.lives(w.liveView())
+	if want := []Taken{{"desk", 1, 2}, {"nuc", 1, 3}, {"attic", 0, 0}}; !slices.Equal(l.Machines, want) {
+		t.Errorf("the places are %+v, and not %+v", l.Machines, want)
+	}
+	if !l.Serving || l.Serves != "satelle 2.9.1" {
+		t.Errorf("another machine serves with 2.9.1, and the view says %v %q", l.Serving, l.Serves)
+	}
+	runs := map[string][]string{}
+	for _, v := range l.Views {
+		for _, e := range v.Entries {
+			for _, r := range e.Runs {
+				runs[e.ID] = append(runs[e.ID], r.Who)
+			}
+		}
+	}
+	if !slices.Equal(runs["sto_two"], []string{"left@desk", "right@desk"}) || len(runs["sto_far"]) != 1 || runs["sto_far"][0] != "left@nuc" {
+		t.Errorf("who runs is %v", runs)
+	}
+}
+
+func TestTheLiveViewSaysWhenEventsWaitLongerThanAMinute(t *testing.T) {
+	t.Parallel()
+	w := newGated(t)
+	v := w.liveView()
+	sent := func() {
+		t.Helper()
+		last, err := w.store.last()
+		must(t, err)
+		must(t, w.setJoined(func(*joined) *joined { return &joined{Server: "http://127.0.0.1:1", Name: "trial", Sent: last} }))
+	}
+	sent()
+	must(t, w.Book.Create("sto_now", engine.Created{Repository: "child"}, ann))
+	if l := w.lives(v); l.Unsent != 0 {
+		t.Errorf("an event of this moment waits, and the view says %d since %s", l.Unsent, l.Waits)
+	}
+	sent()
+	w.events(3)
+	if l := w.lives(v); l.Unsent != 3 || l.Waits.Format("2006-01-02") != "2026-12-22" {
+		t.Errorf("three old events wait, and the view says %d since %s", l.Unsent, l.Waits)
+	}
+}
+
+func TestTheLiveViewFollowsALedgerThatWasTakenOver(t *testing.T) {
+	t.Parallel()
+	w := newGated(t)
+	must(t, w.Book.Create("sto_mine", engine.Created{Repository: "child"}, ann))
+	v := w.liveView()
+	shows := func(when, want string) {
+		t.Helper()
+		l := w.lives(v)
+		var ids []string
+		for _, view := range l.Views {
+			for _, e := range view.Entries {
+				ids = append(ids, e.ID)
+			}
+		}
+		if !slices.Equal(ids, []string{want}) || l.Latest[0].Subject != want || !l.Latest[0].Item {
+			t.Errorf("%s the view holds %v and says last %+v, and not %s", when, ids, l.Latest[0], want)
+		}
+	}
+	shows("before", "sto_mine")
+	mine, err := w.store.Read(0)
+	must(t, err)
+	last := len(mine) - 1
+	other := mine[last]
+	other.Subject = "sto_theirs"
+	theirs := ledger.Append(slices.Clone(mine[:last]), other)[last:]
+	must(t, w.store.TakeOver(uint64(len(mine)), uint64(last), theirs))
+	shows("after", "sto_theirs")
+}

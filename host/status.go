@@ -43,6 +43,7 @@ type Status struct {
 	Intake       *engine.Intake  `json:",omitempty"`
 	Waiting      []engine.Waited `json:",omitempty"`
 	Next         *engine.Next    `json:",omitempty"`
+	Views        []engine.View   `json:",omitempty"`
 	Joined       *Joined         `json:",omitempty"`
 	Service      *Service        `json:",omitempty"`
 	Unread       string          `json:",omitempty"`
@@ -214,6 +215,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Waiting = engine.WaitingStories(applied, state)
 		s.Next = engine.WhatNext(applied, state, time.Now())
 		s.Held = engine.Holding(applied, state, time.Now())
+		s.Views = engine.Views(applied, state, due, time.Now())
 		if c.Parallel != nil {
 			now, flow := c.Parallel.Now(state.Pace), applied.Flow(state, time.Now())
 			s.Parallel = &Parallel{flow.Runs, flow.Parked, now.Number, now.Limit, now.By, now.Reason}
@@ -269,22 +271,18 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	for _, lines := range [][]Line{s.Runs, s.Waits} {
 		for i, l := range lines {
-			id, away := f.away(l.Worker)
-			if !away {
-				id = f.role.this()
+			if l.Worker == "" {
+				continue
 			}
-			if id != 0 && l.Worker != "" {
+			if id := f.worksAt(l.Worker); id != 0 {
 				lines[i].Host = f.role.name(id)
 			}
 			if l.Who != "" {
-				at := here
-				if lines[i].Host != "" {
-					at = cloud.Short(lines[i].Host, hosts)
-				}
-				lines[i].Who += "@" + at
+				lines[i].Who = f.whoAt(l.Who, l.Worker, hosts, here)
 			}
 		}
 	}
+	f.nameWho(s.Views, hosts, here)
 	for i, l := range s.Waits {
 		if l.Since != nil && said.Waits[l.Item] != "" {
 			s.Waits[i].What += ", and nobody looks for it: " + said.Waits[l.Item]
@@ -296,6 +294,30 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	return s, nil
+}
+
+func (f *Factory) worksAt(worker string) int64 {
+	if id, away := f.away(worker); away {
+		return id
+	}
+	return f.role.this()
+}
+
+func (f *Factory) whoAt(who, worker string, hosts []cloud.Host, here string) string {
+	if id := f.worksAt(worker); id != 0 {
+		here = cloud.Short(f.role.name(id), hosts)
+	}
+	return who + "@" + here
+}
+
+func (f *Factory) nameWho(views []engine.View, hosts []cloud.Host, here string) {
+	for _, v := range views {
+		for _, e := range v.Entries {
+			for i, w := range e.Runs {
+				e.Runs[i].Who = f.whoAt(w.Who, w.Worker, hosts, here)
+			}
+		}
+	}
 }
 
 func (f *Factory) machines(c Config, joined *Joined) (hosts []cloud.Host, here string) {

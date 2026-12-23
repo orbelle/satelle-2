@@ -119,7 +119,7 @@ func (l line) on(hosts []cloud.Host) string { return l.Who + "@" + cloud.Short(l
 
 func (page) Markdown(text string) template.HTML { return markdown(text) }
 
-func (p page) Story(id string) string { return p.Base + "stories/" + url.PathEscape(id) }
+func (p page) Story(id string) string { return p.Base + cloud.StoryAt(id) }
 
 type build func(k *kept, r *http.Request) (title string, content any, found bool)
 
@@ -130,11 +130,11 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("GET "+Root+"{$}", h.factories)
 	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.page("now", now))
 	mux.HandleFunc("GET "+Root+"{factory}/changes", h.changes)
-	for _, kind := range []string{atActions, atRunning, atStopped, atHold, atWaiting} {
+	for _, kind := range []string{engine.InActions, engine.InRunning, engine.InStopped, engine.InHold, engine.InWaiting} {
 		mux.HandleFunc("GET "+Root+"{factory}/"+kind, h.page("view", view(kind)))
 	}
-	for _, kind := range []string{atBefore, atStart, atQueue} {
-		mux.HandleFunc("GET "+Root+"{factory}/"+kind+"{name}", h.page("view", view(kind)))
+	for _, kind := range []string{engine.InBefore, engine.InStart, engine.InQueue} {
+		mux.HandleFunc("GET "+Root+"{factory}/"+kind+"/{name}", h.page("view", view(kind)))
 	}
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines, h.page("machines", plants))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atAgents, h.page("agents", crew))

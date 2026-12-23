@@ -74,7 +74,23 @@ func openStore(path, mode string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) Read(after uint64) ([]ledger.Event, error) {
-	rows, err := s.db.Query("SELECT event FROM events WHERE sequence > ? ORDER BY sequence", int64(after))
+	return s.query("SELECT event FROM events WHERE sequence > ? ORDER BY sequence", int64(after))
+}
+
+func (s *Store) newest(n int) ([]ledger.Event, error) {
+	return s.query("SELECT event FROM events ORDER BY sequence DESC LIMIT ?", n)
+}
+
+func (s *Store) one(after uint64) (e ledger.Event, err error) {
+	events, err := s.query("SELECT event FROM events WHERE sequence > ? ORDER BY sequence LIMIT 1", int64(after))
+	if len(events) != 0 {
+		e = events[0]
+	}
+	return e, err
+}
+
+func (s *Store) query(text string, args ...any) ([]ledger.Event, error) {
+	rows, err := s.db.Query(text, args...)
 	if err != nil {
 		return nil, err
 	}

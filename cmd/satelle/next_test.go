@@ -7,9 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 )
 
@@ -69,7 +67,7 @@ func TestAC4StatusSaysThatTheBacklogIsFullAndWhy(t *testing.T) {
 		t.Errorf("%+v", full)
 	}
 	out := w.ok("status")
-	if want := `(?s)\nfinish next\n  field +is full\n    gate space says: 2 wait, and that is enough\n    waits for room, the first in line first: ` + outside + ", " + other + `\n  ` + root + ` .*holds 1 back.*for \d`; !regexp.MustCompile(want).MatchString(out) {
+	if want := `(?s)\nfield is full, says gate space: 2 wait, and that is enough\nwaits for room, the first in line first: ` + outside + ", " + other + `\n.*\n  ` + root + ` +field +(nobody +)?Root +\d+s\n(    [^\n]*\n)*    holds 1 back\n`; !regexp.MustCompile(want).MatchString(out) || strings.Contains(out, "finish next") {
 		t.Error(out)
 	}
 
@@ -78,7 +76,7 @@ func TestAC4StatusSaysThatTheBacklogIsFullAndWhy(t *testing.T) {
 	if above := w.status().Next.Above; len(above) != 1 || above[0].ID != bug || above[0].Reason != "the site is down" {
 		t.Errorf("%+v", above)
 	}
-	if out := w.ok("status"); !regexp.MustCompile(`(?s), let in above the limit: 1\n.*\nlet in above the limit\n  ` + bug + ` .*Bug +field +the site is down +for \d`).MatchString(out) {
+	if out := w.ok("status"); !regexp.MustCompile(`(?s), let in above the limit: 1\n.*\n  ` + bug + ` +field +(nobody +)?Bug +\d+s\n(    [^\n]*\n)*    let in above the limit \d+s ago: the site is down\n`).MatchString(out) {
 		t.Error(out)
 	}
 
@@ -130,53 +128,5 @@ func TestAC5WaitingStoriesAreShownInTwoNumbers(t *testing.T) {
 	const line = "ready to start: 1, waiting for another story: 2"
 	if out := w.ok("status"); !strings.Contains(out, "\n"+line+"\n") {
 		t.Error(out)
-	}
-	if rows := frame(s, nil, 80, 24); !slices.Contains(rows, line) {
-		t.Error(strings.Join(rows, "\n"))
-	}
-}
-
-func TestAC3StatusAndTheScreenShowWhatToFinishNext(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	busy, halted := w.story("Busy", "a text"), w.story("Halted", "a text")
-	for _, id := range []string{busy, busy, halted} {
-		w.story("Later", "a text", `repository = "child"`, fmt.Sprintf("tags = [\"after:%s\"]", id))
-	}
-	w.ok("move", halted, "blocked", "which", "one")
-	want := `(?s)\nfinish next\n  ` + halted + ` +Halted +blocked +holds 1 back, is stopped or needs a person +for \d[^\n]*\n  ` + busy + ` +Busy +backlog +holds 2 back +for \d`
-	if out := w.ok("status"); !regexp.MustCompile(want).MatchString(out) {
-		t.Error(out)
-	}
-
-	s := busyWith(3)
-	rows := frame(s, nil, 80, 24)
-	text := strings.Join(rows, "\n")
-	if len(rows) != 24 || slices.ContainsFunc(rows, func(row string) bool { return cells(row) > 80 }) {
-		t.Errorf("it does not fit:\n%s", text)
-	}
-	if !regexp.MustCompile(`(?s)\nfinish next 4[^\n]*\n  field .*is full[^\n]*\n    gate space says: 9 wait`).MatchString(text) || strings.Index(text, "finish next") > strings.Index(text, "\nruns ") {
-		t.Errorf("the screen is\n%s", text)
-	}
-}
-
-func busyWith(n int) host.Status {
-	s := busy(1)
-	s.Next = &engine.Next{Ready: 1, Dependent: 8, Full: &engine.Full{Step: "field", Gate: "space", Reason: "9 wait " + strings.Repeat("and more ", 20), Waits: []string{"sto_x"}}}
-	for i := range n {
-		s.Next.Stories = append(s.Next.Stories, engine.Blocker{ID: fmt.Sprintf("sto_%d", i), Title: strings.Repeat("long ", 30), Step: "code", Holds: 3, Since: time.Now()})
-	}
-	return s
-}
-
-func TestAC9StatusShowsHowManyWereLetInAndWhy(t *testing.T) {
-	t.Parallel()
-	s := busy(0)
-	s.Next = &engine.Next{Ready: 3, Above: []engine.Above{{ID: "sto_a", Title: "Bug", Step: "code", At: time.Now().Add(-time.Hour), Reason: "the site is down"}, {ID: "sto_b", Step: "code", Reason: "it is small"}}}
-	text := strings.Join(frame(s, nil, 80, 24), "\n")
-	for _, want := range []string{"\nready to start: 3, waiting for another story: 0, let in above the limit: 2\n", "\nlet in above the limit 2\n", "the site is down", "it is small"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("the screen does not say %q:\n%s", want, text)
-		}
 	}
 }

@@ -150,7 +150,7 @@ func (p page) Held(lines []line) table {
 	for _, l := range lines {
 		r := p.row(queueKey(l.Queue), l.Queue)
 		what, _ := shorten(l.What, glimpse)
-		r.Cells = append(r.Cells, cell{Text: what}, cell{Text: fmt.Sprint(len(l.Carries)), Href: p.Base + atQueue + url.PathEscape(l.Queue)})
+		r.Cells = append(r.Cells, cell{Text: what}, cell{Text: fmt.Sprint(len(l.Carries)), Href: p.Base + cloud.ViewAt(engine.InQueue, l.Queue)})
 		if r.Open {
 			held := field{Label: "Carries"}
 			var shown []engine.Carried
