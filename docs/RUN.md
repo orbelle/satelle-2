@@ -46,6 +46,44 @@ without one it is what the source has checked out.
   the two later.
 - A `.satelle` folder that is already there is never overwritten.
 
+## Try a commit before it is applied
+
+A change of the substrate can be tried by a real story while every other story stays on the applied commit:
+
+```sh
+satelle story new story.toml --commit COMMIT    # raises a trial, and prints its ID
+satelle story ls --commit COMMIT --json         # lists the trials of that commit, with their results
+```
+
+- COMMIT is a commit of the factory's repository. It need not be merged or
+  applied. It is checked as `satelle apply` checks it, and refused with the
+  reason.
+- The applied `satelle.toml` must allow trials with the table `trial`, which
+  says where a trial ends and which secrets it may use. See
+  [The files of a factory](SUBSTRATE.md).
+- The workflows, gates, scripts, skills and agents come from COMMIT. The
+  machine, repositories, people, secrets, groups and limits are those that are
+  applied.
+- The kernel limits the steps, queues and factory secrets of a trial. Its
+  scripts still run as your user on this machine, as every script does: read
+  `.satelle/scripts` of COMMIT first.
+- A trial stays on COMMIT until it ends, also when it is stopped and resumed or
+  another commit is applied. `--adopt` is refused.
+- `Trial.Result` is empty while the trial runs. Then it is `passed` when the
+  trial came to its end, `failed` when a failure ended it, and `cannot` when it
+  was cancelled or could not be done. `Trial.Reason` says why.
+- Only a person, or an agent session that orchestrates, raises a trial. The
+  agent of a step, a gate and a script are refused, and the ledger keeps the
+  attempt.
+- With several machines each fetches COMMIT by itself. The prime pushes it to
+  the factory's git remote, as a branch `satelle/ID.COMMIT` that it takes away
+  after the trial.
+- `satelle status` and the pages mark each story that is on another commit than
+  the applied one.
+- Set the table `trial` only when every machine and the server run a release
+  that knows it. A program from before cannot read the applied commit then, and
+  cannot follow a ledger that holds a trial.
+
 ## The service
 
 `satelle serve` works for one factory while its terminal is open. The service
@@ -201,11 +239,31 @@ satelle worker nuc --trust    # also lets an agent program there trust the folde
 - The service ends with the ssh session until an administrator lets it linger.
   The command is printed: `sudo loginctl enable-linger NAME`.
 
+## When the server does not answer
+
+With several machines, one is prime by a lease of 20 seconds that the server
+renews. A factory of one machine works on without the server, unless that machine
+is a worker in a container: it keeps to its lease as if there were others.
+
+- What runs on any machine goes on to its end, and its result counts when the
+  server answers again. The time without a prime counts against no limit.
+- The prime starts new work until its lease ends. After that nothing new starts
+  until the server names a prime.
+- When the server answers again, the machine that was prime is waited for: one
+  minute, or `machine.prime_grace` in `satelle.toml`.
+- `satelle story new` and `satelle story revise` on the machine that was prime
+  are kept there, and carried out when it is prime again.
+- When another machine is prime all the same, it takes the results that the old
+  one set aside. `satelle status` names each that it cannot take under "needs a
+  person", until a person says `satelle seen N`.
+- `satelle status` says since when the server is away, whether new work starts,
+  and how many events wait to be sent.
+
 ## Connect an AI client
 
-An AI client such as Claude reads the factories of a server over MCP. It needs
-only this address, where SERVER is the address of your server, such as
-`https://v2.satelle.dev`:
+An AI client such as Claude reads the factories of a server over MCP, and
+changes those that you let it change. It needs only this address, where SERVER is
+the address of your server, such as `https://v2.satelle.dev`:
 
 ```
 SERVER/mcp
@@ -223,8 +281,18 @@ SERVER/mcp
 
 The browser opens the sign-in of the server. Then a page says which client asks,
 where its access goes and what it may do. Choose Allow only if you started this
-yourself. The client reads every factory that you may see and changes nothing. A
-token of a machine and a key are not taken.
+yourself. The client then reads every factory that you may see, and changes none.
+A token of a machine and a key are not taken.
+
+To let a client change a factory, open **Clients** on a page of the server and
+choose the factory beside the client, then Allow. A client that asks for a change
+without that access is told the address of the same page, and can give it to you.
+The access is for one factory. End beside its name takes it away at once.
+
+What the client does is recorded as made by the client for you, such as
+`Claude for ann`. An answer or a move that the workflow leaves to a person alone
+is not done by the client. It gets the address of a page where you find what it
+proposed, and there you change it, confirm it or decline it.
 
 To end the access of a client, open **Clients** on a page of the server and choose
 End. It ends at once. A client that has not asked for 30 days signs in again.
@@ -238,6 +306,17 @@ End. It ends at once. A client that has not asked for 30 days signs in again.
 | `releases` | its queues, what they carry, and the tasks that took it |
 | `machines` | its machines and agents |
 | `text` | the rest of a text that another answer cut |
+| `form` | what a story of a factory takes, with one that passed its first gates |
+| `act` | what became of an act: it waits, was carried out, or was refused and why |
+
+| Tool | What it changes |
+|---|---|
+| `raise` | raises a story |
+| `change` | replaces what a story says |
+| `move` | moves a story by a route of its workflow, such as to stop or resume it |
+| `answer` | proposes the answer to what a person is asked, which you confirm |
+| `start` | starts a queue |
+| `take_back` | takes back an act of the client that is not carried out yet |
 
 Lists come in pages, and each answer names the page of the server that shows the
 same. A client may ask 60 times at once and then once a second. When it asks more
@@ -458,3 +537,8 @@ one of those, should take its environment through the command it runs
 (`commandEnv`), should write its files with `writeLocked` (a file written
 while another test forks can fail to run with "text file busy"), and
 should poll for a condition rather than sleep for a fixed time.
+A test waits with `testutil.Until`, which returns as soon as the condition
+holds and gives up only after `testutil.Patience`, so that a busy host fails
+no test. A package whose tests start programs runs them under
+`testutil.Main`: what a test started ends with the run, also when the run is
+stopped or killed.

@@ -147,7 +147,7 @@ func (d decider) isUrgent(it *Item) bool {
 				break
 			}
 			v := d.view(d.state.Items[id])
-			if it := v.it; it.Queue == "" && !it.Ended && it.Paused == nil && it.Stay == "" && !v.step.Park && v.marked() && !v.held() && v.depends() == "" {
+			if it := v.it; it.Queue == "" && it.Trial == nil && !it.Ended && it.Paused == nil && it.Stay == "" && !v.step.Park && v.marked() && !v.held() && v.depends() == "" {
 				d.known.urgent[id] = true
 			}
 		}
@@ -183,7 +183,7 @@ func (d decider) backlog(within Duration) *Backlog {
 			}
 			b.HoldsBack[id] = n
 		}
-		if v.held() {
+		if v.held() || it.Trial != nil {
 			continue
 		}
 		if d.applied.waits(it) {
@@ -258,7 +258,7 @@ func (d decider) line() []string {
 	}
 	for _, ids := range [][]string{d.state.Line, d.state.Order} {
 		for _, id := range ids {
-			if !slices.Contains(d.known.line, id) && d.view(d.state.Items[id]).roomGate() != "" {
+			if it := d.state.Items[id]; it.Trial == nil && !slices.Contains(d.known.line, id) && d.view(it).roomGate() != "" {
 				d.known.line = append(d.known.line, id)
 			}
 		}
@@ -331,7 +331,7 @@ func WhatNext(applied Applied, state State, now time.Time) *Next {
 				n.Dependent++
 			}
 		}
-		if it.Above != nil && !v.held() {
+		if it.Above != nil && it.Trial == nil && !v.held() {
 			n.Above = append(n.Above, Above{id, it.Title, it.Step, it.Above.At, it.Above.Reason})
 		}
 		if holds := d.holds(it); holds != 0 {

@@ -100,6 +100,13 @@ func (f *Factory) paced(c Config, a engine.Action) (why string) {
 		working[id] = id != a.Item
 	}
 	f.mu.Unlock()
+	for _, h := range f.role.known() {
+		if o, _ := offered(h); !h.This && !h.Gone {
+			for _, id := range o.Drains {
+				working[id] = true
+			}
+		}
+	}
 	delete(working, a.Item)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		most := c.Parallel.Now(state.Pace).Number

@@ -73,7 +73,7 @@ These apply once a factory has a hub.
 - Several orchestrators may be on deck. The hub names one of them prime.
 - When every host is a worker, the hub names one of them prime, and that one orchestrates. It yields when a person's host joins.
 - An orchestrator that is alone starts a worker on its own host, so that work is done.
-- When the prime leaves or stops, the hub names another within one lease period. There are never two.
+- When the prime leaves or stops, the hub names another within one lease period. There are never two. After an outage of the server the machine that was prime is asked first, for a grace time that the factory sets.
 - A remote is a worker started on demand. It signs in as a device, by a code that a person confirms or by a key for work only, joins, works and leaves like any other.
 - An agent session on an orchestrator's host acts in that role, and has its own credential for it. It never acts as the person or as the host.
 - An act only a person may take is confirmed by that person in the browser.
@@ -84,7 +84,8 @@ These apply once a factory has a hub.
 The web is where a person sees and runs a factory, across all its machines. It needs no program on the person's own machine. It has six places: Overview, Needs You, Stories, Releases, Machines and Factory.
 
 - Most acts are done there: raise a story; move it by any route its workflow gives a person, such as stop, resume or cancel; answer a decision; start or pause a release; stop a machine taking work; invite a person; propose a change to the substrate. Setting up a machine is not done there: it is done at that machine, or from another one with satelle worker.
-- Each act is a record in the ledger, made as the person signed in. A machine then carries it out. The web never runs work itself.
+- Each act is a record in the ledger, made as the person signed in, or by an AI client in its own name for that person. A machine then carries it out. The web never runs work itself.
+- An AI client changes a factory only where the person has let it, for each factory, in the browser. What a workflow leaves to a person alone waits there for that person.
 - Needs You is a place of its own, with its count shown everywhere: each decision only a person can make, with what is asked, why, and the choices. The held stories are a list of their own there, with who raised each and how, and what its gates said. What waits for the orchestrator and what is on hold are lists of their own there, and are not in that count. When there is none, it says so.
 - Overview is the factory at a glance: what to finish next, because other stories wait for it; running or stopped and why; the load in each group of steps, as a bar; each release queue and what it carries; and each machine with its load, its running stories and its agents.
 - Stories can be filtered by words, status, category and any tag, and a filter can be shared as a link. A story shows its behaviour and criteria, its progress, every gate with who judged it and why, and its ledger.
@@ -133,6 +134,8 @@ A hold is not a route: the orchestrator or a person of the factory puts a story 
 
 A workflow can change while stories run. When a story cannot finish because the process is at fault, the story is stopped, the workflow is fixed by a story of its own and applied, and the story is resumed under it. A story that was not stopped finishes under the workflow it is on.
 
+The orchestrator or a person can start one story on a commit that is not applied. It is a trial: it stays on that commit, ends where the applied factory says, uses only the secrets that allows, enters no queue, and changes nothing for other stories.
+
 The two workflows below are the ones this factory runs. They are an example, not part of the kernel.
 
     Delivery, parallel per story
@@ -170,6 +173,7 @@ The two workflows below are the ones this factory runs. They are an example, not
 
 - One worker holds a story or task at a time, by a lease.
 - A worker runs the story it holds at its own speed. Where there is a hub, what it records reaches the hub when the hub answers.
+- Work that was done in an outage of the server counts when the server answers again.
 - Finishing comes before starting. Of the work that a free place can go to, tasks come first, then what has begun, then what is new, and within each what holds the most other stories back. None waits without end for that: the factory says how often one can be passed over, and without that number the longest wait is first. The factory can mark stories as urgent, and says how many at once: these take the next free place before all others, and nothing that runs is stopped for them.
 - Each machine decides how many stories it runs from its own load, up to its limit. It takes no more while it is under pressure and takes more when that passes.
 - A factory can set one hard limit of stories at work, over all its machines, and it is never exceeded. Below it satelle works out the number: the smallest of the hard limit, what the load of the machines allows together, and what the history allows. The history is what the factory finished, from its ledger: the number is lowered when more stories at once finished no more, no single story decides it, and too little history lowers nothing.

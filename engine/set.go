@@ -24,6 +24,8 @@ type Set struct {
 	Waiting      *Waiting            `json:",omitempty"`
 	People       map[string][]string `json:",omitempty"`
 	Repositories []string            `json:",omitempty"`
+	Trial        *Trials             `json:",omitempty"`
+	Commit       Commit              `json:"-"`
 	From         map[string]string   `json:"-"`
 }
 

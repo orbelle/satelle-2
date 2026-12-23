@@ -1,7 +1,10 @@
 package store_test
 
 import (
+	"errors"
+	"fmt"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -108,7 +111,7 @@ func TestAC4AnActSentTwiceIsOneAndIsHandedOutUntilItsEventIsStored(t *testing.T)
 func TestAC5AnActIsTakenBackUntilItIsDone(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
-	back := func(id string) { must(t, d.server.TakeBack(t.Context(), d.ann.ID, "trial", id)) }
+	back := func(id string) { must(t, d.server.TakeBack(t.Context(), d.ann, "trial", id)) }
 	d.send("act_early")
 	d.with(t, d.prime, cloud.Beat{Term: d.term})
 	back("act_early")
@@ -130,5 +133,108 @@ func TestAC5AnActIsTakenBackUntilItIsDone(t *testing.T) {
 	}
 	if got := d.given(); len(got) != 0 {
 		t.Errorf("AC5: the prime is still given %v", got)
+	}
+}
+
+func (d *desk) letIn() (client int64) {
+	d.t.Helper()
+	client, _ = d.claude(d.t, d.ann.ID)
+	must(d.t, d.server.LetChange(d.t.Context(), d.ann.ID, client, "trial", true))
+	return client
+}
+
+func (d *desk) sendFor(client int64, a cloud.Act, proposed bool) error {
+	d.t.Helper()
+	return d.server.SendFor(d.t.Context(), client, d.ann, "Trial for ann", "trial", a, proposed)
+}
+
+func TestAC5AClientsActWaitsForAPrimeThatTakesIt(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	client := d.letIn()
+	d.send("act_ann")
+	must(t, d.sendFor(client, cloud.Act{ID: "act_claude", What: cloud.ActMove, About: "sto_1", To: "there", For: 7}, false))
+	must(t, d.sendFor(client, cloud.Act{ID: "act_only", What: cloud.ActAnswer, About: "sto_1", For: 7, Answer: cloud.Yes}, true))
+	if got := d.given(); !slices.Equal(got, []string{"act_ann"}) || d.act("act_claude").Handed {
+		t.Errorf("AC5: a prime of the release before is given %v, and the act is %+v", got, d.act("act_claude"))
+	}
+	given := d.with(t, d.prime, cloud.Beat{Term: d.term, Acts: true, Clients: true}).Acts
+	if len(given) != 2 || given[1].ID != "act_claude" || given[1].By != "Trial for ann" || given[1].Person != "ann" || given[0].Person != "" || !d.act("act_claude").Handed {
+		t.Errorf("AC5: a prime that takes acts of clients is given %+v", given)
+	}
+	if only := d.act("act_only"); !only.Waiting() || only.Handed || only.By != "Trial for ann" || only.Person != "ann" || only.Answer != cloud.Yes {
+		t.Errorf("AC4: what only the person may do is %+v", only)
+	}
+	acts, err := d.server.Acts(t.Context(), d.ann.ID, "trial", "sto_1")
+	if err != nil || len(acts) != 2 {
+		t.Errorf("AC3: the acts about the story are %+v %v", acts, err)
+	}
+}
+
+func TestAC6OneKeyIsOneRowInOneTable(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	client := d.letIn()
+	kept := func(id string) int64 {
+		return count(t, connect(t, d.Owner), "SELECT (SELECT count(*) FROM cloud.acts WHERE id = '"+id+"') + (SELECT count(*) FROM cloud.proposals WHERE id = '"+id+"')")
+	}
+	move := func(id string) cloud.Act {
+		return cloud.Act{ID: id, What: cloud.ActMove, About: "sto_1", To: "there", For: 7, Reason: "because"}
+	}
+	for round := range 5 {
+		var all sync.WaitGroup
+		id := fmt.Sprint("act_", round)
+		for i := range 8 {
+			all.Go(func() {
+				if err := d.sendFor(client, move(id), i%2 == 0); err != nil {
+					t.Errorf("AC6: the same act again: %v", err)
+				}
+			})
+		}
+		all.Wait()
+		if n := kept(id); n != 1 {
+			t.Errorf("AC6: one key is %d rows", n)
+		}
+	}
+	other := move("act_0")
+	other.To = "elsewhere"
+	if err := d.sendFor(client, other, false); !errors.Is(err, store.ErrReused) {
+		t.Errorf("AC6: another act with the same key: %v", err)
+	}
+	if err := d.sendFor(d.letIn(), move("act_0"), false); !errors.Is(err, store.ErrReused) {
+		t.Errorf("AC6: the act of another client: %v", err)
+	}
+
+	must(t, d.sendFor(client, move("act_said"), true))
+	said := move("act_said")
+	said.Reason = "in other words"
+	must(t, d.server.Send(t.Context(), d.ann, "trial", said))
+	must(t, d.server.LetChange(t.Context(), d.ann.ID, client, "trial", false))
+	must(t, d.sendFor(client, move("act_said"), false))
+	if a := d.act("act_said"); a.By != "ann" || a.Person != "" || a.Proposed != "Trial for ann" || a.Waiting() || a.Reason != "in other words" {
+		t.Errorf("AC6: what the person confirmed is %+v", a)
+	}
+	must(t, d.server.LetChange(t.Context(), d.ann.ID, client, "trial", true))
+	must(t, d.server.TakeBackFor(t.Context(), client, d.ann, "Trial for ann", "trial", "act_said"))
+	if d.act("act_said").Back {
+		t.Error("AC1: a client takes back the act of the person")
+	}
+
+	for round := range 10 {
+		id := fmt.Sprint("act_race_", round)
+		must(t, d.sendFor(client, move(id), true))
+		var all sync.WaitGroup
+		var confirmed error
+		all.Go(func() { confirmed = d.server.Send(t.Context(), d.ann, "trial", move(id)) })
+		all.Go(func() {
+			if err := d.server.TakeBackFor(t.Context(), client, d.ann, "Trial for ann", "trial", id); err != nil {
+				t.Error(err)
+			}
+		})
+		all.Wait()
+		a := d.act(id)
+		if taken := errors.Is(confirmed, store.ErrTakenBack); taken != a.Back || taken != a.Waiting() || taken && a.BackBy != "Trial for ann" || !taken && confirmed != nil {
+			t.Errorf("AC6: a confirm that races a take-back ends with %v and %+v", confirmed, a)
+		}
 	}
 }

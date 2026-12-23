@@ -210,3 +210,40 @@ func (w *trial) moveOn(id string) {
 		}
 	}
 }
+
+func TestAC7AnAnswerFromAnOutageCountsOnlyOnTheSameFacts(t *testing.T) {
+	t.Parallel()
+	for name, differs := range map[string]bool{"the same": false, "others": true} {
+		w := newSmall(t)
+		write(t, w.Root+"/"+folder+"/workflows/small.toml", "name = \"small\"\nstart = \"first\"\nwaits = \"yard\"\n[steps.first]\ngates = [\"room\"]\npass = \"yard\"\n[steps.yard]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n")
+		write(t, w.Root+"/"+folder+"/workflows/rules.toml", "[gates.room]\ncommand = \"small\"\nroom = \"7d\"\n[[workflows.rule]]\nworkflow = \"small\"\n")
+		git(t, w.Root, "add", "--all")
+		git(t, w.Root, "commit", "--quiet", "-m", "Room")
+		w.apply()
+		for _, id := range []string{"sto_1", "sto_2"} {
+			must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+			must(t, w.Book.Revise(id, engine.Revision{ID: "r1"}, satelle))
+		}
+		common, err := w.store.Read(0)
+		must(t, err)
+		next := w.clone()
+		must(t, next.store.Append(common))
+		must(t, next.Book.Follow())
+		w.finish("sto_1", engine.KindCommand, "")
+		must(t, next.Book.Note(OpAside, "", setAside{Host: "nuc", File: "one", Events: 2, Results: w.lostAfter(len(common))}, satelle))
+		due, err := next.Book.Due()
+		must(t, err)
+		if differs {
+			must(t, next.Book.Note(engine.OpMoved, "sto_2", engine.Action{Step: "first", To: "yard", Onto: due[0].Version, Cause: engine.CausePass}, satelle))
+		}
+		due, err = next.Book.Due()
+		must(t, err)
+		i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == "sto_1" && a.Backlog != nil })
+		if i < 0 {
+			t.Fatalf("AC7: %s: the gate is not due: %+v", name, due)
+		}
+		if r, _, waits := next.had(t.Context(), due[i]); waits || (r == nil) != differs {
+			t.Errorf("AC7: on %s facts the answer is %+v", name, r)
+		}
+	}
+}

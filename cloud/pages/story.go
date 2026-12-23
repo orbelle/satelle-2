@@ -140,6 +140,7 @@ func (t told) about() []string { return []string{t.Item.ID} }
 
 type told struct {
 	Item   *engine.Item
+	Mark   string
 	Steps  []string
 	Last   string
 	Now    []line
@@ -173,7 +174,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	if it == nil {
 		return "", nil, false
 	}
-	t := told{Item: it, Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason, typed: typed(r)}
+	t := told{Item: it, Mark: k.mark(it), Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason, typed: typed(r)}
 	mine := func(l line) bool { return l.Item == it.ID }
 	for _, l := range slices.Concat(k.status.Runs, k.status.Waits, k.status.Orchestrator, k.status.OnHold, k.status.waiting()) {
 		if mine(l) {

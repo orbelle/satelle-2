@@ -84,7 +84,7 @@ func (v view) leads(r Route) string {
 
 func (v view) awaits() (what string, asks bool) {
 	switch reason := v.depends(); {
-	case v.step.End:
+	case v.step.End || v.it.Ended:
 		return "", false
 	case v.it.Paused != nil:
 		return "is " + v.onHold(), false
@@ -127,6 +127,9 @@ func (v view) awaits() (what string, asks bool) {
 		wants = append(wants, "the work of the step")
 	}
 	judged(v.step.Gates)
+	if v.last() {
+		return "waits for " + strings.Join(append(wants, "the end of its trial"), ", then for "), false
+	}
 	if v.step.Queue != "" {
 		wants = append(wants, "queue "+v.step.Queue)
 	}

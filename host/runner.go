@@ -78,7 +78,7 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Refused: r.Refused, Barred: r.Barred}
 	}
 	if r.Verdict == engine.Cannot && a.Agent != "" {
-		c.f.able.forget(agentOf(a.Agent))
+		c.f.able.forget(c.f.needOf(ctx, a.Item, a.Agent))
 	}
 	r.Reason, r.Answer, r.Because = veil(r.Reason), veil(r.Answer), veiled(r.Because)
 	for i := range r.Back {
@@ -143,6 +143,9 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 		return s, err
 	}
 	if s.place, err = f.made(ctx, a.Item); err != nil {
+		return s, err
+	}
+	if err = f.hold(ctx, a.Source); err != nil {
 		return s, err
 	}
 	if s.substrate, err = f.substrate(ctx, a.Source); err != nil {
@@ -225,7 +228,7 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	if a.Gate != "" {
 		kind = ofGate
 	}
-	file, through, err := f.registered(kind)
+	file, through, err := f.registered(kind, a.Item)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -277,8 +280,11 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	return engine.Commands{Hide: veil}.Read(a, c.scratch, code, err), nil
 }
 
-func (f *Factory) agent(ctx context.Context, name string) (Agent, error) {
-	source, err := f.source()
+func (f *Factory) agent(ctx context.Context, item, name string) (Agent, error) {
+	source, err := f.sourceOf(item)
+	if err == nil {
+		err = f.hold(ctx, source)
+	}
 	if err != nil {
 		return Agent{}, err
 	}
@@ -288,13 +294,13 @@ func (f *Factory) agent(ctx context.Context, name string) (Agent, error) {
 	}
 	agent, ok := agents[name]
 	if !ok {
-		return agent, fmt.Errorf("the applied %s holds no agent %s", agentsFile, name)
+		return agent, fmt.Errorf("%s of commit %.12s holds no agent %s", agentsFile, source, name)
 	}
 	return agent, nil
 }
 
 func (f *Factory) author(ctx context.Context, a engine.Action) (engine.Author, error) {
-	agent, err := f.agent(ctx, a.Agent)
+	agent, err := f.agent(ctx, a.Item, a.Agent)
 	who := engine.Author{Session: newUUID(), Family: agent.Family, Agent: a.Agent, Model: agent.Model}
 	if err != nil {
 		return who, err
@@ -307,7 +313,7 @@ func (f *Factory) author(ctx context.Context, a engine.Action) (engine.Author, e
 	if agent.Fallback == "" {
 		return who, engine.Waits(why)
 	}
-	other, err := f.agent(ctx, agent.Fallback)
+	other, err := f.agent(ctx, a.Item, agent.Fallback)
 	if err != nil {
 		return who, err
 	}
@@ -329,12 +335,12 @@ func (f *Factory) limit(name string, agent Agent) (limit engine.Limit, reached b
 }
 
 func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent, session, error) {
-	made := session{id: cmp.Or(a.Session, newUUID())}
+	made := session{id: cmp.Or(a.Session, newUUID()), item: a.Item}
 	s, err := f.setting(ctx, a)
 	if err != nil {
 		return s, Agent{}, made, err
 	}
-	agent, err := f.agent(ctx, a.Agent)
+	agent, err := f.agent(ctx, a.Item, a.Agent)
 	if err != nil {
 		return s, agent, made, err
 	}
@@ -460,7 +466,9 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 		return engine.Report{}, errHanded
 	}
 	os.RemoveAll(filepath.Join(f.sessionDir(made.id), "checkout"))
-	f.worked(a.Agent, agent, r)
+	if f.trialOf(a.Item) == "" {
+		f.worked(a.Agent, agent, r)
+	}
 	return r, nil
 }
 
@@ -494,7 +502,9 @@ func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, 
 	if !handOf(ctx).goes(after) {
 		return engine.Report{}, errHanded
 	}
-	f.worked(a.Agent, agent, r)
+	if f.trialOf(a.Item) == "" {
+		f.worked(a.Agent, agent, r)
+	}
 	outside, err := s.keep(context.WithoutCancel(ctx), s.start(a.Visit), a.Writes, strings.TrimSpace(s.item.Title+"\n\n"+a.Item+" at "+a.Step)+"\n")
 	if err != nil {
 		return r, fmt.Errorf("the work of session %s could not be kept: %w", r.Session, err)

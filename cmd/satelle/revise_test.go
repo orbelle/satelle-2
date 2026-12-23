@@ -67,7 +67,11 @@ func TestARevisionIsReadAsANewStoryIsAndMovesItNowhere(t *testing.T) {
 	file := w.correction("title = \"x\"\nrepository = \"child\"\n")
 	w.refused("there is no item sto_none", "story", "revise", "sto_none", file)
 	w.refused("satelle COMMAND", "story", "revise", id)
-	if after := w.ok("log"); after != before {
+	if got := w.refusals(); len(got) != 1 || !strings.HasPrefix(got[0], "story revise by ") {
+		t.Errorf("the ledger holds the refusals %q, and not only the one of the unknown key", got)
+	}
+	after := strings.Join(slices.DeleteFunc(strings.Split(w.ok("log"), "\n"), func(l string) bool { return strings.Contains(l, " host.refused ") }), "\n")
+	if after != before {
 		t.Fatalf("a refused revision changed the ledger from\n%s\nto\n%s", before, after)
 	}
 }

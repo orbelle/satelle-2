@@ -707,3 +707,33 @@ func TestAC10OnlySoManyAreUrgentAtOnce(t *testing.T) {
 	y.only("one")
 	y.same("the next is urgent", y.order()[0], "two")
 }
+
+func TestAC6ATrialHoldsNobodyUp(t *testing.T) {
+	t.Parallel()
+	changes := of("waits =", "urgent = true\nwaits =", "default =", "urgent = 1\ndefault =")
+	y := newYard(t, 1)
+	_, err := y.book.Apply(allows(lineSet(t, changes...), "aaa", "yard"), owner)
+	y.must(err)
+	y.shut = "tried"
+	y.letIn("in")
+	y.places = func(a Action) bool { return a.Gate == "shape" }
+	y.try("tried", allows(lineSet(t, changes...), "bbb", "yard"), Created{})
+	y.raise("a")
+	y.places = func(a Action) bool { return a.Step == "door" }
+	y.settle()
+	n := y.next()
+	if n.Full == nil {
+		t.Fatalf("%+v", n)
+	}
+	y.same("the line", n.Full.Waits, of("a"))
+	y.same("the reason", n.Full.Reason, "1 of 1 wait")
+	y.same("asked", y.asked, of("in", "a", "tried"))
+	applied, state := y.fold()
+	if !applied.Urgent(state, y.now(), "in") || applied.Urgent(state, y.now(), "tried") {
+		t.Error("a trial is urgent, or takes the place of one that is")
+	}
+	y.must(y.book.Move("tried", "aside", "", "stop", owner))
+	y.only("in")
+	y.at("a", "yard")
+	y.same("stopped", y.facts().Stopped, []string(nil))
+}

@@ -100,7 +100,7 @@ type level struct {
 func finished(state State, since time.Time) (levels []level) {
 	of := map[int][]float64{}
 	for _, it := range state.Items {
-		if !it.Ended || it.Queue != "" || it.worked <= 0 || it.Entered.Before(since) {
+		if !it.Ended || it.Queue != "" || it.Trial != nil || it.worked <= 0 || it.Entered.Before(since) {
 			continue
 		}
 		hours := it.worked.Hours()

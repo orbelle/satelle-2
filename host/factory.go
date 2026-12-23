@@ -23,6 +23,7 @@ const (
 	folder     = ".satelle"
 	configFile = "satelle.toml"
 	agentsFile = "agents.toml"
+	graced     = time.Minute
 )
 
 type Config struct {
@@ -32,6 +33,7 @@ type Config struct {
 	Repositories map[string]Repository
 	People       map[string][]string
 	Secrets      map[string]Secret
+	Trial        *engine.Trials
 }
 
 type Machine struct {
@@ -41,6 +43,15 @@ type Machine struct {
 	ChangeWait engine.Duration `toml:"change_wait"`
 
 	FollowPrime bool `toml:"follow_prime"`
+
+	PrimeGrace *engine.Duration `toml:"prime_grace"`
+}
+
+func (m Machine) grace() time.Duration {
+	if m.PrimeGrace == nil {
+		return graced
+	}
+	return time.Duration(*m.PrimeGrace)
 }
 
 type Limits struct {
@@ -102,6 +113,8 @@ type Factory struct {
 	checks  map[string]int
 	kept    sync.Mutex
 	told    told
+	asides  asides
+	pending pendings
 
 	ends     atomic.Bool
 	share    share
@@ -371,7 +384,7 @@ func decode(path string, into any) error {
 	err = toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(into)
 	var strict *toml.StrictMissingError
 	if errors.As(err, &strict) {
-		return fmt.Errorf("%s: unknown key %s", name, strings.Join(strict.Errors[0].Key(), "."))
+		return engine.UnknownKey(fmt.Sprintf("%s: unknown key %s", name, strings.Join(strict.Errors[0].Key(), ".")))
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)

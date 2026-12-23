@@ -46,7 +46,7 @@ func (f *Factory) target(id string) (string, error) {
 	}
 	var targets []string
 	for _, e := range events {
-		if e.Subject != id || e.Operation != engine.OpCreated {
+		if e.Subject != id || e.Operation != engine.OpCreated && e.Operation != engine.OpTried {
 			continue
 		}
 		var c engine.Created
