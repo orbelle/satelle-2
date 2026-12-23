@@ -138,6 +138,17 @@ func (b *Book) View(see func(Applied, State)) {
 	see(b.f.applied, b.f.state)
 }
 
+func (b *Book) Left(a Action) (time.Duration, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	it := b.f.state.Items[a.Item]
+	if it == nil || a.Kind != KindAgent && a.Kind != KindCold || !it.Waiting[key(a.Gate, a.Part)] {
+		return 0, false
+	}
+	left, _, set := decider{b.f.applied, b.f.state, b.now()}.view(it).patience(a.Gate, a.Part, it.Request != nil)
+	return max(0, left), set
+}
+
 type Standing struct {
 	Gate    string
 	Verdict Verdict

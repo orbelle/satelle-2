@@ -12,7 +12,7 @@ import (
 
 func TestAC7ThePageNamesEveryKeyOfAWorkflowFile(t *testing.T) {
 	keys := testutil.Keys(file{})
-	for _, known := range []string{"name", "steps.NAME.hold.rounds", "steps.NAME.gates", "route.when.repository", "gates.NAME.every", "workflows.rule.repository", "queues.NAME.at_once", "groups.over", "groups.at_once", "waiting.window"} {
+	for _, known := range []string{"name", "steps.NAME.hold.rounds", "steps.NAME.gates", "steps.NAME.agent_wait", "gates.NAME.agent_wait", "route.when.repository", "gates.NAME.every", "workflows.rule.repository", "queues.NAME.at_once", "groups.over", "groups.at_once", "waiting.window"} {
 		if !slices.Contains(keys, known) {
 			t.Errorf("%s is not among the keys that were found: %v", known, keys)
 		}

@@ -182,6 +182,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			s.place(Line{Item: a.Item, Step: a.Step, What: room})
 			continue
 		}
+		if left, ok := f.Book.Left(a); ok && room != "" {
+			room += fmt.Sprintf(", and %s is left of its agent_wait", left.Round(time.Second))
+		}
 		s.due(a, parked[a.Item], stays[a.Item], room)
 	}
 	for _, lines := range [][]Line{s.Runs, s.Waits} {

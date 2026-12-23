@@ -112,6 +112,12 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 		c.faults.add("%s: carried is %q, not pass, fail or queue", at, s.Carried)
 	}
 	c.gates(at, append(s.Gates, s.Needs))
+	if s.AgentWait != 0 && s.Agent == "" && !slices.ContainsFunc(slices.Concat(append(s.Gates, s.Needs)...), func(name string) bool {
+		g, ok := c.set.Gates[name]
+		return !ok || len(g.Agents) != 0
+	}) {
+		c.faults.add("%s: it has agent_wait, and neither its work nor its gates have an agent to wait for", at)
+	}
 	if _, ok := c.set.Queues[s.Queue]; s.Queue != "" && !ok {
 		c.faults.add("%s: queue %q does not exist", at, s.Queue)
 	}
@@ -160,6 +166,9 @@ func (c *checker) gate(name string, g Gate) {
 	}
 	if g.Ask == "" && g.Every != 0 {
 		c.faults.add("%s: it has every, and only a gate with an ask and its answer looks again", at)
+	}
+	if g.AgentWait != 0 && len(g.Agents) == 0 {
+		c.faults.add("%s: it has agent_wait, and it has no agents to wait for", at)
 	}
 	if !slices.Contains([]string{"all", "any", "majority"}, g.Combine) && (g.Combine != "" || len(g.Agents) > 1) {
 		c.faults.add("%s: it does not say how its agents combine: all, any or majority", at)

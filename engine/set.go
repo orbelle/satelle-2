@@ -37,25 +37,26 @@ type Workflow struct {
 }
 
 type Step struct {
-	Agent    string
-	Skill    string
-	Command  string
-	Person   string
-	Writes   []string
-	Commands []string
-	Secrets  []string `json:",omitempty"`
-	Needs    []string
-	Gates    [][]string
-	Queue    string
-	Pass     string
-	Fail     string
-	Stuck    string
-	Hold     *Hold
-	Limit    Duration
-	When     When
-	End      bool
-	Park     bool
-	Carried  string
+	Agent     string
+	Skill     string
+	Command   string
+	Person    string
+	Writes    []string
+	Commands  []string
+	Secrets   []string `json:",omitempty"`
+	Needs     []string
+	Gates     [][]string
+	Queue     string
+	Pass      string
+	Fail      string
+	Stuck     string
+	Hold      *Hold
+	Limit     Duration
+	AgentWait Duration `toml:"agent_wait" json:",omitempty"`
+	When      When
+	End       bool
+	Park      bool
+	Carried   string
 }
 
 type Hold struct {
@@ -84,6 +85,7 @@ type Gate struct {
 	Carry       bool
 	Limit       Duration
 	Every       Duration `json:",omitempty"`
+	AgentWait   Duration `toml:"agent_wait" json:",omitempty"`
 	When        When
 }
 

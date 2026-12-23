@@ -139,6 +139,10 @@ type Item struct {
 	Authors  []Author
 	Waiting  map[string]bool
 	Waited   time.Time
+	Spent    map[string]time.Duration
+	Asked    map[string]time.Duration
+	Idle     time.Duration
+	Tallied  time.Time
 
 	Stayed  bool
 	Counted bool
@@ -346,6 +350,7 @@ func (f *folder) fold(e ledger.Event) error {
 	return with(e, func(v Action) {
 		v.seq, v.Item = e.Sequence, e.Subject
 		k := key(v.Gate, v.Part)
+		it.tally(at)
 		switch e.Operation {
 		case OpWaited:
 			if len(it.Waiting) == 0 {
@@ -373,8 +378,10 @@ func (f *folder) fold(e ledger.Event) error {
 			it.judged(at)
 			it.Results[k] = Outcome{Verdict: Skipped, Rule: v.Rule, Revision: it.Revision, Version: it.Version, Seq: v.seq}
 		case OpRequested:
-			it.Request, it.Requested, it.Declined = &v, at, ""
+			it.resume(at)
+			it.Request, it.Requested, it.Declined, it.Asked = &v, at, "", nil
 		case OpDeclined:
+			it.resume(at)
 			it.Request, it.Declined = nil, v.Reason
 		case OpMoved:
 			f.moved(it, at, v)
@@ -426,6 +433,9 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Began = time.Time{}
 	it.Open = map[string]Attempt{}
 	it.Waiting = nil
+	it.Spent = nil
+	it.Asked = nil
+	it.Idle = 0
 	it.Work = nil
 	it.Queued = nil
 	it.Request = nil
@@ -457,6 +467,26 @@ func (it *Item) resume(at time.Time) {
 		it.Began = it.Began.Add(at.Sub(from))
 	}
 	it.Waiting = nil
+}
+
+func (it *Item) tally(at time.Time) {
+	d := max(0, at.Sub(it.Tallied))
+	if len(it.Waiting) != 0 {
+		spent := &it.Asked
+		if it.Request == nil {
+			spent = &it.Spent
+			it.Idle += d
+		}
+		if *spent == nil {
+			*spent = map[string]time.Duration{}
+		}
+		for k := range it.Waiting {
+			(*spent)[k] += d
+		}
+	}
+	if at.After(it.Tallied) {
+		it.Tallied = at
+	}
 }
 
 func (it *Item) held(worker string) bool {
