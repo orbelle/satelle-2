@@ -344,6 +344,27 @@ func TestAnAgentHasOneStateOverAllMachinesAC4(t *testing.T) {
 	w.has("AC4: with no machine", w.page(home), "No agent is known yet.", "No machine has been seen yet.")
 }
 
+func TestAC6ThePageShowsTheLevelBesideTheModel(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	now := time.Now()
+	at := func(id int64, machine, level, state string, until time.Time) cloud.Host {
+		return cloud.Host{ID: id, Machine: machine, Prime: id == 4, Serves: true, Seen: now,
+			Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Effort: level, State: state, Until: until, Checked: now.Add(-2*time.Hour - 10*time.Second)}}}
+	}
+	w.source.hosts = []cloud.Host{at(4, "nuc", "high", cloud.Working, time.Time{}), at(5, "attic", "", cloud.Working, time.Time{}),
+		at(6, "shed", "low", cloud.Working, time.Time{}), at(7, "barn", "low", cloud.AtLimit, now.Add(time.Hour))}
+	if got, want := w.closed("agent-scribe"), "scribe quill goose effort high — works on some"; got != want {
+		t.Errorf("AC6: the closed row says %q, and not %q", got, want)
+	}
+	w.has("AC6: the open row", w.opened("agent-scribe"), "nuc works, checked", "attic works, checked", "shed not checked lately, checked", "barn at its limit until")
+	w.source.hosts[0].Agents[0].Effort = ""
+	if got, want := w.closed("agent-scribe"), "scribe quill goose — works on some"; got != want {
+		t.Errorf("AC6: with no level the closed row says %q, and not %q", got, want)
+	}
+	w.has("AC6: with no level the open row", w.opened("agent-scribe"), "shed works, checked")
+}
+
 func TestThePageSaysMachineAndFallbackAC5(t *testing.T) {
 	t.Parallel()
 	w := busy(t)

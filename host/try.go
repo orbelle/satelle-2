@@ -30,8 +30,15 @@ func (f *Factory) NewTrial(ctx context.Context, file, name string, by engine.Act
 		return "", nil, fmt.Errorf("the factory repository has no commit %s: give the whole ID of one that its git remote has", name)
 	}
 	set, notes, err := f.load(ctx, commit)
+	var agents map[string]Agent
 	if err == nil {
-		err = f.signsInAsApplied(ctx, commit)
+		agents, err = f.agentsAt(ctx, commit)
+	}
+	if err == nil {
+		err = levels(agents)
+	}
+	if err == nil {
+		err = f.signsInAsApplied(ctx, agents)
 	}
 	if err != nil {
 		return "", notes, fmt.Errorf("commit %.12s cannot be tried: %w", commit, err)
@@ -55,16 +62,12 @@ func (f *Factory) keepCommit(ctx context.Context, commit string) error {
 	return err
 }
 
-func (f *Factory) signsInAsApplied(ctx context.Context, commit string) error {
+func (f *Factory) signsInAsApplied(ctx context.Context, agents map[string]Agent) error {
 	source, err := f.source()
 	if err != nil {
 		return err
 	}
 	applied, err := f.agentsAt(ctx, source)
-	if err != nil {
-		return err
-	}
-	agents, err := f.agentsAt(ctx, commit)
 	if err != nil {
 		return err
 	}

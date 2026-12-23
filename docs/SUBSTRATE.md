@@ -218,6 +218,7 @@ another story in the line for room, and is not urgent.
 |---|---|
 | `agents.NAME.program` | The agent program: `claude`, `grok` or `agy`. |
 | `agents.NAME.model` | The model it is started with. |
+| `agents.NAME.effort` | The thinking level: `low`, `medium`, `high`, `xhigh` or `max` for `claude` and `grok`, and also `none` for `agy`. Without it the level is `medium`, for every agent. It is always passed to the program, so a setting of the person or of the program does not count. A fallback has its own level. `satelle check` and `satelle apply` refuse a model whose name ends in a level of its program: instead of `model = "gemini-helium-high"` write `model = "gemini-helium"` with `effort = "high"`. A model that takes no level is shown as failing, with what its program said. A Satelle from before this key cannot read an `agents.toml` that has it, so set it once every machine runs a release that knows it. |
 | `agents.NAME.family` | The family of that model, which `other_family` compares. |
 | `agents.NAME.limit` | How long one session may take. |
 | `agents.NAME.fallback` | The agent that stands in while the account of this one is at a usage or token limit. It has no fallback itself. A gate with `other_family` does not use one of a family that did the work. |

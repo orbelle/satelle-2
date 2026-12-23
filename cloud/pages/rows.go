@@ -430,7 +430,11 @@ func (p page) Agents() table {
 		case found[cloud.Failing] != 0:
 			all = badge(toneBad, "fails")
 		}
-		r.Cells = append(r.Cells, cell{Text: a.Program}, cell{Text: a.Model}, cell{Text: cmp.Or(a.Fallback, none)}, all)
+		model := cell{Text: a.Model}
+		if a.Effort != "" {
+			model.Note = "effort " + a.Effort
+		}
+		r.Cells = append(r.Cells, cell{Text: a.Program}, model, cell{Text: cmp.Or(a.Fallback, none)}, all)
 		t.Rows = append(t.Rows, r)
 	}
 	return t
@@ -442,7 +446,8 @@ func state(h cloud.Host, a cloud.Agent, now time.Time) cloud.Agent {
 		return cloud.Agent{State: cloud.Unchecked}
 	}
 	n := h.Agents[i]
-	if h.Gone || n.Program != a.Program || n.Model != a.Model || n.State == cloud.AtLimit && !n.Until.After(now) {
+	if h.Gone || n.Program != a.Program || n.Model != a.Model || n.State == cloud.AtLimit && !n.Until.After(now) ||
+		n.State != cloud.AtLimit && n.Effort != "" && a.Effort != "" && n.Effort != a.Effort {
 		return cloud.Agent{State: cloud.Unchecked, Checked: n.Checked}
 	}
 	return n

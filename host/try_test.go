@@ -71,7 +71,8 @@ func TestAC1ACommitThatCannotBeAppliedIsRefusedWithTheReason(t *testing.T) {
 	w.allows("first", "")
 	at := func(name string) string { return filepath.Join(w.Root, folder, name) }
 	for want, commit := range map[string]string{
-		`names script "small", and scripts/ does not hold it`: w.beside(func() { must(t, os.Remove(at("scripts/small"))) }),
+		`names script "small", and scripts/ does not hold it`:                     w.beside(func() { must(t, os.Remove(at("scripts/small"))) }),
+		`write model = "small" with effort = "high"`:                              w.beside(func() { write(t, at(agentsFile), agentText("coder", "claude", "small-high", "")) }),
 		"unknown key colour":                                                      w.beside(func() { w.edit("workflows/small.toml", "start =", "colour = 1\nstart =") }),
 		"the factory repository has no commit nowhere":                            "nowhere",
 		"commit " + strings.Repeat("0", 40) + " is not in " + w.Root + ", and th": strings.Repeat("0", 40),

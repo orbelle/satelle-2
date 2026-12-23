@@ -112,6 +112,8 @@ type Agent struct {
 	Name     string    `json:"name"`
 	Program  string    `json:"program"`
 	Model    string    `json:"model"`
+	Effort   string    `json:"effort,omitempty"`
+	Change   string    `json:"change,omitempty"`
 	Fallback string    `json:"fallback,omitempty"`
 	State    string    `json:"state"`
 	Reason   string    `json:"reason,omitempty"`

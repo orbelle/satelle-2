@@ -33,8 +33,14 @@ func readMessages(line []byte, a *answer) (m message, blocks []block) {
 	if json.Unmarshal(line, &m) != nil {
 		return m, nil
 	}
-	var body struct{ Content []block }
+	var body struct {
+		Model   string
+		Content []block
+	}
 	json.Unmarshal(m.Message, &body)
+	if body.Model != "<synthetic>" {
+		a.ran = cmp.Or(body.Model, a.ran)
+	}
 	for _, b := range body.Content {
 		if b.Type == "tool_use" {
 			a.calls[b.ID] = describe(b)

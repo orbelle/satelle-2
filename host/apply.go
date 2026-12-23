@@ -72,6 +72,9 @@ func (f *Factory) Apply(ctx context.Context, by Caller, x Exception) (Applying, 
 		return a, err
 	}
 	agents, err := f.agentsAt(ctx, commit)
+	if err == nil {
+		err = levels(agents)
+	}
 	if err != nil {
 		return a, err
 	}
@@ -221,8 +224,16 @@ func (f *Factory) about(ctx context.Context, commit string) (c engine.Commit) {
 }
 
 func Check(root string) ([]string, error) {
-	_, notes, err := loadIn(filepath.Join(root, folder))
-	return notes, err
+	dir := filepath.Join(root, folder)
+	_, notes, err := loadIn(dir)
+	if err != nil {
+		return notes, err
+	}
+	agents, err := agentsIn(dir)
+	if err != nil {
+		return notes, err
+	}
+	return notes, levels(agents)
 }
 
 func loadIn(dir string) (*engine.Set, []string, error) {

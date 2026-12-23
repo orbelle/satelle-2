@@ -50,6 +50,7 @@ type Action struct {
 	Agent       string     `json:",omitempty"`
 	Prime       bool       `json:",omitempty"`
 	Model       string     `json:",omitempty"`
+	Effort      string     `json:",omitempty"`
 	For         string     `json:",omitempty"`
 	Skill       string     `json:",omitempty"`
 	Person      string     `json:",omitempty"`
