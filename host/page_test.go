@@ -15,8 +15,9 @@ import (
 func TestAC7ThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 	page := testutil.SubstratePage(t)
 	var agents struct{ Agents map[string]Agent }
-	names := append(testutil.Keys(Config{}), testutil.Keys(agents)...)
-	for _, known := range []string{"machine.pressure.io", "machine.load.pressure.io", "people.NAME", "secrets.NAME.command", "agents.NAME.sign_in"} {
+	var tools struct{ Tools map[string]Tool }
+	names := slices.Concat(testutil.Keys(Config{}), testutil.Keys(agents), testutil.Keys(tools))
+	for _, known := range []string{"machine.pressure.io", "machine.load.pressure.io", "people.NAME", "secrets.NAME.command", "agents.NAME.sign_in", "repositories.NAME.url", "tools.NAME.version", "tools.NAME.url", "tools.NAME.sha256", "tools.NAME.bin", "tools.NAME.check"} {
 		if !slices.Contains(names, known) {
 			t.Errorf("%s is not among the keys that were found: %v", known, names)
 		}
@@ -33,6 +34,9 @@ func TestAC7ThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 			}
 			names = append(names, m[1])
 		}
+	}
+	for _, m := range regexp.MustCompile(`"(SATELLE[A-Z_]*)=`).FindAllStringSubmatch(read(t, ".", "remotes.go"), -1) {
+		names = append(names, m[1])
 	}
 	if missing := testutil.Undocumented(page, names); len(missing) != 0 {
 		t.Errorf("the page does not name %v", missing)

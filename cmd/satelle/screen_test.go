@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -136,6 +139,21 @@ func TestScreenSaysWhatStatusSaysAC6(t *testing.T) {
 	}
 }
 
+func TestStatusSaysWhichHostCannotWorkAndWhyAC4(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Offer: json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)},
+		cloud.Host{ID: 3, Machine: "pi", Offer: json.RawMessage(`{"items":0,"cannot":"the commit is lost"}`)})
+	s.Runs = []host.Line{{Item: "sto_a", Step: "validate", What: "gate tests", Since: ago(time.Minute), Host: "mac (host 2)"}}
+	var out bytes.Buffer
+	call{out: &out}.print(s)
+	for _, want := range []string{`mac \(host 2\) .*cannot work: the commit is away, does sto_a validate`, `pi \(host 3\) .*cannot work: the commit is lost  +does not say`} {
+		if !regexp.MustCompile(want).MatchString(out.String()) {
+			t.Errorf("AC4: status does not say %q:\n%s", want, out.String())
+		}
+	}
+}
+
 func TestAC2OnlyAFailedAgentIsListedAsNotWorking(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
@@ -153,6 +171,21 @@ func TestAC2OnlyAFailedAgentIsListedAsNotWorking(t *testing.T) {
 			`\n+agents not checked lately` + c.two + `\n +reviewer +never checked\n +spare +checked ` + regexp.QuoteMeta(clock(s.Agents[4].Checked)) + `\n`
 		if !regexp.MustCompile(want).MatchString(c.text) || strings.Contains(c.text, "coder") {
 			t.Errorf("%s is\n%s", name, c.text)
+		}
+	}
+}
+
+func TestAC4StatusNamesWhatAMachineLacksAndWhy(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	offer := json.RawMessage(`{"lacks":{"tool pen":"the sum is another","agent scribe":"shown elsewhere"}}`)
+	s.Lacks = []cloud.Lack{{What: "the hub", Why: "it does not answer"}}
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Offer: offer}, cloud.Host{ID: 3, Machine: "pi", Offer: offer, Gone: true}, cloud.Host{ID: 4, Machine: "own", This: true, Offer: offer})
+	var out bytes.Buffer
+	call{out: &out}.print(s)
+	for name, text := range map[string]string{"status": out.String(), "the screen": strings.Join(frame(s, nil, 120, 40), "\n")} {
+		if !regexp.MustCompile(`machines lack.*\n +this machine +the hub +it does not answer *\n +mac \(host 2\) +tool pen +the sum is another *\n`).MatchString(text) || strings.Contains(text, "scribe") || strings.Count(text, "tool pen") != 1 {
+			t.Errorf("AC4: %s is\n%s", name, text)
 		}
 	}
 }
@@ -272,5 +305,132 @@ func TestAC5StatusSaysThatThisProgramCannotReadTheAppliedCommit(t *testing.T) {
 		if !strings.Contains(text, want) || strings.Contains(text, "at most 0") {
 			t.Errorf("%s does not say %q:\n%s", name, want, text)
 		}
+	}
+}
+
+func TestAC5StatusAndTheScreenSayWhyNothingNewStarts(t *testing.T) {
+	t.Parallel()
+	since := time.Now().Add(-10 * time.Minute)
+	late, early := time.Now().Add(-time.Minute), time.Now().Add(time.Minute)
+	other := cloud.Host{ID: 2, Machine: "attic"}
+	for name, c := range map[string]struct {
+		change func(*host.Joined)
+		want   string
+	}{
+		"a prime within its time": {func(j *host.Joined) { j.Hosts, j.Until = append(j.Hosts, other), &early },
+			"new work starts until " + early.Format(time.TimeOnly) + ", when its time as prime ends"},
+		"a prime after its time": {func(j *host.Joined) { j.Hosts, j.Until = append(j.Hosts, other), &late },
+			"nothing new starts, because its time as prime ended at " + late.Format(time.TimeOnly) + " and another may be named; what runs goes on"},
+		"a worker": {func(j *host.Joined) { j.Hosts = []cloud.Host{{ID: 1, This: true}, {ID: 2, Prime: true}} },
+			"nothing new starts, because the prime gives work through the server; what runs goes on"},
+		"a started machine that is alone, after its time": {func(j *host.Joined) { j.Started, j.Until = true, &late },
+			"nothing new starts, because its time as prime ended at " + late.Format(time.TimeOnly) + " and another may be named; what runs goes on"},
+		"a machine that is alone": {func(*host.Joined) {}, "work goes on, because no other machine can be prime"},
+		"a machine that cannot work": {func(j *host.Joined) {
+			j.Hosts = []cloud.Host{{ID: 1, This: true, Prime: true, Offer: json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)}}
+		}, "nothing new starts, because this machine cannot work: the commit is away"},
+	} {
+		s := busy(9)
+		s.Joined.Unsent = 7
+		if said := strings.Join(head(s), "\n"); strings.Contains(said, "does not answer") || strings.Contains(said, "starts") {
+			t.Errorf("AC5: %s: with a server that answers it says\n%s", name, said)
+		}
+		s.Joined.Away = &since
+		c.change(s.Joined)
+		var out bytes.Buffer
+		call{out: &out}.print(s)
+		small := strings.ReplaceAll(strings.Join(frame(s, nil, 80, 8), " "), "\n", " ")
+		for _, want := range []string{"the server does not answer since " + clock(since) + ", and 7 events wait to be sent", c.want} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("AC5: %s: status does not say %q:\n%s", name, want, out.String())
+			}
+			if !strings.Contains(small, want) {
+				t.Errorf("AC5: %s: a small screen does not say %q:\n%s", name, want, small)
+			}
+		}
+	}
+}
+
+func TestAC9StatusAndTheScreenMarkStoriesOnAnotherCommit(t *testing.T) {
+	t.Parallel()
+	w := trialWorld(t)
+	first := w.status().Applied
+	title, date := w.git(w.factory, "log", "-1", "--format=%s"), clock(w.status().Commit.Date)
+	id := w.story("One", "a text")
+	tried := w.try(w.beside(func() {}))
+	commit := w.items()[tried].Commit
+	if out := w.ok("status"); !strings.Contains(out, "applied "+first[:12]+" of "+date+": "+title) || strings.Contains(out, "on commit") {
+		t.Errorf("status says\n%s", out)
+	}
+	w.edit("satelle.toml", "items = 4", "items = 5")
+	w.commit(w.factory, "The next one")
+	w.ok("apply")
+	s := w.status()
+	if s.Applied == first || s.Commit.Title != "The next one" || s.Commit.Date.IsZero() {
+		t.Errorf("%s is applied: %+v", s.Applied, s.Commit)
+	}
+	for name, text := range map[string]string{"status": w.ok("status"), "the screen": strings.Join(frame(s, nil, 200, 40), "\n")} {
+		for _, want := range []string{
+			"applied " + s.Applied[:12] + " of " + clock(s.Commit.Date) + ": The next one\n",
+			`on another commit( 2)?\n`, id + ` +One +\w+ +on commit ` + first[:12], tried + ` +Try it +\w+ +trial of commit ` + commit[:12],
+		} {
+			if !regexp.MustCompile(want).MatchString(text) {
+				t.Errorf("%s does not say %q:\n%s", name, want, text)
+			}
+		}
+	}
+}
+
+func TestAC3TheScreenNamesTheVersionThatServes(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	texts := func() map[string]string {
+		var out bytes.Buffer
+		call{out: &out}.print(s)
+		return map[string]string{"status": out.String(), "the screen": strings.Join(frame(s, nil, 80, 24), "\n"),
+			"a screen with a fault": strings.Join(frame(s, errors.New("broken"), 80, 24), "\n")}
+	}
+	s.Serves = line(newer)
+	for name, text := range texts() {
+		for _, want := range []string{"serve runs " + line(newer), "this program is " + version()} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s does not say %q:\n%s", name, want, text)
+			}
+		}
+	}
+	s.Serves = s.Version
+	for name, text := range texts() {
+		if strings.Count(text, version()) != 1 || strings.Contains(text, "this program is") {
+			t.Errorf("%s does not name the one version once:\n%s", name, text)
+		}
+	}
+}
+
+func TestAC3AScreenThatCannotReadTheFactoryStillNamesTheVersionThatServes(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	runtime := filepath.Join(root, ".satelle", "runtime")
+	if err := os.MkdirAll(runtime, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runtime, "serve.json"), []byte(`{"Version":"`+line(newer)+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.Create(filepath.Join(runtime, "serve.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := look(t.Context(), root, t.TempDir()); err == nil || s.Serves != line(newer) {
+		t.Errorf("while it is served, the status names %q, with the fault %v", s.Serves, err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := look(t.Context(), root, t.TempDir()); err == nil || s.Serves != "" {
+		t.Errorf("when nothing serves, the status names %q, with the fault %v", s.Serves, err)
 	}
 }

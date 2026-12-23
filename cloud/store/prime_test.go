@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func (s stage) joined(t *testing.T, account int64, as string) store.Machine {
@@ -264,7 +266,7 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	cloudtest.Hold(t, d.Owner, 1, events[:2])
 	server := d.Open(t, cloudtest.Ann, silent)
 	t.Cleanup(server.Close)
-	if at, err := server.Known(t.Context()); err != nil || at != 6 {
+	if at, err := server.Known(t.Context()); err != nil || at != 11 {
 		t.Fatalf("AC7: %d %v", at, err)
 	}
 	cloudtest.Hold(t, d.Hub, 1, events[2:3])
@@ -290,5 +292,141 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	}
 	if n := count(t, connect(t, d.Owner), "SELECT count(*) FROM cloud.hosts WHERE seen > clock_timestamp() - interval '1 minute'"); n != 1 {
 		t.Errorf("AC7: %d hosts were seen just now", n)
+	}
+}
+
+func TestAC2AHostWithAKeyForWorkRecordsNoActOfAPersonButOneSentInTheBrowser(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	who, err := d.hub.Who(t.Context(), d.withKey(t, d.keyOf(t, d.ann.ID, "remotes", "trial", true), ""))
+	must(t, err)
+	_, err = d.hub.Join(t.Context(), who, "trial", d.events[0])
+	must(t, err)
+	event := func(kind, actor, act string) ledger.Event {
+		return ledger.Event{At: "2026-12-22T01:02:03.5Z", Actor: actor, ActorKind: kind, Session: act, Operation: "noted", Evidence: "{}"}
+	}
+	add := func(term uint64, more ...ledger.Event) error {
+		all := slices.Clone(d.events)
+		for _, e := range more {
+			all = ledger.Append(all, e)
+		}
+		_, err := d.hub.Add(t.Context(), who, "trial", term, all[len(d.events):])
+		if err == nil {
+			d.events = all
+		}
+		return err
+	}
+	own := event(ledger.KindSatelle, "satelle", "")
+	if n := d.beat(t, who, false); n.Prime {
+		t.Fatalf("AC2: it is prime beside a host of a person: %+v", n)
+	}
+	if err := add(d.term, own); !errors.Is(err, store.ErrNotPrime) {
+		t.Errorf("AC2: it records while another is prime: %v", err)
+	}
+	d.beat(t, d.prime, true)
+	term := d.beat(t, who, false).Term
+	if n := d.beat(t, d.prime, false); n.Prime {
+		t.Fatalf("AC2: two are prime: %+v", n)
+	}
+	if !d.beat(t, who, false).Yield {
+		t.Error("AC2: it does not yield to a host of a person")
+	}
+	d.beat(t, d.prime, true)
+	must(t, add(term, own))
+	d.send("act_a", "act_b", "act_c")
+	person := func(actor, act string) ledger.Event { return event(ledger.KindPerson, actor, act) }
+	refused := func(name string, more ...ledger.Event) {
+		t.Helper()
+		if err := add(term, more...); !errors.Is(err, store.ErrPerson) {
+			t.Errorf("AC2: %s: %v", name, err)
+		}
+	}
+	refused("an act that was not handed out", person("ann", "act_a"))
+	if given := d.with(t, who, cloud.Beat{Term: term, Acts: true}).Acts; len(given) != 3 {
+		t.Fatalf("AC2: it is given %+v", given)
+	}
+	refused("an event of a person with no act", own, person("ann", ""))
+	refused("an act that nobody sent", person("ann", "act_x"))
+	refused("an act of another person", person("eve", "act_a"))
+	refused("one act used twice at once", person("ann", "act_a"), person("ann", "act_a"))
+	must(t, add(term, person("ann", "act_a"), own, person("ann", "act_b")))
+	refused("an act that is used", person("ann", "act_a"))
+	if d.act("act_a").Event != 3 || d.act("act_b").Event != 5 || d.act("act_c").Event != 0 {
+		t.Errorf("AC2: the acts are %+v %+v %+v", d.act("act_a"), d.act("act_b"), d.act("act_c"))
+	}
+}
+
+func TestAC3ARemoteNotSeenForADayIsNotListed(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	prime, laptop, old, fresh := s.joined(t, account, "person"), s.joined(t, account, "device"), s.joined(t, account, "device"), s.joined(t, account, "device")
+	s.with(t, laptop, cloud.Beat{Offer: json.RawMessage(`{"places":1}`)})
+	s.with(t, old, cloud.Beat{Offer: json.RawMessage(`{"places":1,"remote":"rem_old"}`)})
+	s.with(t, fresh, cloud.Beat{Offer: json.RawMessage(`{"places":1,"remote":"rem_fresh"}`)})
+	listed := func() (ids []int64) {
+		for _, h := range s.beat(t, prime, false).Hosts {
+			ids = append(ids, h.ID)
+		}
+		return ids
+	}
+	if got := listed(); !slices.Equal(got, []int64{prime.Host, laptop.Host, old.Host, fresh.Host}) {
+		t.Fatalf("AC3: %v are listed", got)
+	}
+	cloudtest.Exec(t, s.Owner, fmt.Sprintf("UPDATE cloud.hosts SET seen = clock_timestamp() - interval '25 hours', serves = clock_timestamp() WHERE host IN (%d, %d)", laptop.Host, old.Host))
+	if got := listed(); !slices.Equal(got, []int64{prime.Host, laptop.Host, fresh.Host}) {
+		t.Errorf("AC3: after a day %v are listed, and not the prime, the laptop that is gone and the fresh remote", got)
+	}
+}
+
+func TestAC3AHostForWorkRecordsNoActOfAClientThatNobodySent(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	who, err := d.hub.Who(t.Context(), d.withKey(t, d.keyOf(t, d.ann.ID, "remotes", "trial", true), ""))
+	must(t, err)
+	_, err = d.hub.Join(t.Context(), who, "trial", d.events[0])
+	must(t, err)
+	d.beat(t, d.prime, true)
+	term := d.beat(t, who, false).Term
+	client := d.letIn()
+	d.send("act_ann")
+	must(t, d.sendFor(client, cloud.Act{ID: "act_claude", What: cloud.ActMove, About: "sto_1", To: "there", For: 7}, false))
+	must(t, d.sendFor(client, cloud.Act{ID: "act_only", What: cloud.ActAnswer, About: "sto_1", For: 7, Answer: cloud.Yes}, true))
+	on := cloud.Web
+	add := func(kind, actor, act string) error {
+		all := ledger.Append(slices.Clone(d.events), ledger.Event{At: "2026-12-22T01:02:03.5Z", Actor: actor, ActorKind: kind, Session: act, Host: on, Operation: "noted", Evidence: "{}"})
+		_, err := d.hub.Add(t.Context(), who, "trial", term, all[len(d.events):])
+		if err == nil {
+			d.events = all
+		}
+		return err
+	}
+	refused := func(name, kind, actor, act string) {
+		t.Helper()
+		if err := add(kind, actor, act); !errors.Is(err, store.ErrPerson) {
+			t.Errorf("AC3: %s: %v", name, err)
+		}
+	}
+	refused("an act that was not handed out", ledger.KindAgent, "Trial for ann", "act_claude")
+	if given := d.with(t, who, cloud.Beat{Term: term, Acts: true, Clients: true}).Acts; len(given) != 2 {
+		t.Fatalf("AC3: it is given %+v", given)
+	}
+	refused("an act that nobody sent", ledger.KindAgent, "Trial for ann", "act_x")
+	refused("an act on the web with no number", ledger.KindAgent, "Trial for ann", "")
+	refused("what waits for the person", ledger.KindAgent, "Trial for ann", "act_only")
+	refused("another client", ledger.KindAgent, "Other for ann", "act_claude")
+	refused("the act of a client as the person's", ledger.KindPerson, "ann", "act_claude")
+	refused("the act of a client as a person's of its name", ledger.KindPerson, "Trial for ann", "act_claude")
+	refused("the act of the person as a client's", ledger.KindAgent, "ann", "act_ann")
+	must(t, add(ledger.KindAgent, "Trial for ann", "act_claude"))
+	must(t, add(ledger.KindPerson, "ann", "act_ann"))
+	refused("an act that is used", ledger.KindAgent, "Trial for ann", "act_claude")
+	if d.act("act_claude").Event == 0 {
+		t.Error("AC5: the act of a client is not settled by its event")
+	}
+	on = "nuc"
+	refused("an act of a client that nobody sent, from another place", ledger.KindAgent, "Trial for ann", "act_00000000000000000000000000000001")
+	if err := add(ledger.KindAgent, "claude", "0b0e7a52-6c1f-4c54-9d5e-3f1f5c0f2a11"); err != nil {
+		t.Errorf("AC4: what a session of an agent raised in an outage is refused: %v", err)
 	}
 }

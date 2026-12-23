@@ -245,3 +245,32 @@ func TestAC1ServeListensOnlyWhereItMay(t *testing.T) {
 		t.Errorf("AC1: version says %q %v", out.String(), err)
 	}
 }
+
+func TestAC8TheReportCountsCallsByToolOutcomeAndTime(t *testing.T) {
+	t.Parallel()
+	r := NewReport("satelle-trial")
+	said := func() string {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		return rec.Body.String()
+	}
+	if text := said(); strings.Contains(text, "satelle_mcp") {
+		t.Errorf("AC8: with no call the report holds\n%s", text)
+	}
+	r.Called("overview", "answered", 0.02)
+	r.Called("overview", "answered", 2)
+	r.Called("overview", "wait", 0.001)
+	text := said()
+	for _, want := range []string{
+		"# TYPE satelle_mcp_call_seconds histogram",
+		`satelle_mcp_call_seconds_bucket{service="satelle-trial",tool="overview",outcome="answered",le="0.05"} 1`,
+		`satelle_mcp_call_seconds_bucket{service="satelle-trial",tool="overview",outcome="answered",le="+Inf"} 2`,
+		`satelle_mcp_call_seconds_sum{service="satelle-trial",tool="overview",outcome="answered"} 2.02`,
+		`satelle_mcp_call_seconds_count{service="satelle-trial",tool="overview",outcome="answered"} 2`,
+		`satelle_mcp_call_seconds_count{service="satelle-trial",tool="overview",outcome="wait"} 1`,
+	} {
+		if !strings.Contains(text, want+"\n") {
+			t.Errorf("AC8: the report lacks %s:\n%s", want, text)
+		}
+	}
+}

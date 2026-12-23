@@ -89,7 +89,7 @@ func take(server string, redeem func(replaces string) (cloud.Credential, error))
 		if err != nil {
 			return fmt.Errorf("the address of the hub, %q: %w", c.Hub, err)
 		}
-		got = SignIn{Server: server, Hub: hub, Principal: c.Principal, Token: c.Token, Key: c.Key}
+		got = SignIn{Server: server, Hub: hub, Principal: c.Principal, Token: c.Token, Key: c.Key, Work: c.Work}
 		return got.keep(path)
 	})
 	return got, err
@@ -194,6 +194,11 @@ func (s SignIn) Hosts(ctx context.Context, factory string) (hosts []cloud.Host, 
 func (s SignIn) HandBack(ctx context.Context, factory string) (hosts []cloud.Host, err error) {
 	err = s.hub(ctx, http.MethodPost, cloud.HandBackPath, of(factory), nil, &hosts)
 	return hosts, err
+}
+
+func (s SignIn) Order(ctx context.Context, factory string, o cloud.Order) (a cloud.Answer, err error) {
+	err = s.hub(ctx, http.MethodPost, cloud.OrdersPath, of(factory), o, &a)
+	return a, err
 }
 
 func Answers(ctx context.Context, name, address string) error {

@@ -9,7 +9,7 @@ while test $# != 0; do
 	shift
 done
 say() {
-	printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","result":"{\\"verdict\\":\\"%s\\",\\"reason\\":\\"%s\\"}"}\n' "$id" "$1" "$2"
+	printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","result":"{\\"verdict\\":\\"%s\\",\\"reason\\":\\"%s\\"%s}"}\n' "$id" "$1" "$2" "$(named "$@" | sed 's/"/\\"/g')"
 	exit 0
 }
 refuse() {
@@ -19,6 +19,10 @@ refuse() {
 silent() {
 	printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","result":"all good, I think"}\n' "$id"
 	exit 0
+}
+stop() {
+	refuse
+	silent
 }
 limit() {
 	printf '{"type":"error","message":"You’ve hit the rate limit for your plan. Upgrade your account or try again later."}\n'

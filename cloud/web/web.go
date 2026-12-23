@@ -29,6 +29,8 @@ const (
 	devicePath   = "/device"
 	eventsPath   = "/events"
 	keysPath     = "/keys"
+	clientsPath  = "/clients"
+	changePath   = "/clients/change"
 
 	flowLife = 10 * time.Minute
 	every    = 1
@@ -56,10 +58,13 @@ type web struct {
 	provider *oidc.RP
 	store    *store.Server
 	reader   cloud.Reader
+	pages    *pages.Pages
+	limits   limits
 }
 
 func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) http.Handler {
-	w := &web{c, s, provider, held, held}
+	w := &web{Config: c, Service: s, provider: provider, store: held, reader: held, limits: limits{of: map[int64]*bucket{}}}
+	w.pages = w.newPages()
 	mux := http.NewServeMux()
 	page := func(pattern string, do service.Do) { mux.Handle(pattern, w.Handle(do, w.fault)) }
 	page("/", func(http.ResponseWriter, *http.Request) error {
@@ -73,7 +78,13 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) ht
 	page("POST "+devicePath, w.signedIn(w.decide))
 	page("GET "+keysPath, w.signedIn(w.keys))
 	page("POST "+keysPath, w.signedIn(w.revokeKey))
-	factory := w.signedIn(w.factory())
+	page("GET "+clientsPath, w.signedIn(w.clients))
+	page("POST "+clientsPath, w.signedIn(w.endClient))
+	page("GET "+changePath, w.signedIn(w.askChange))
+	page("POST "+changePath, w.signedIn(w.letChange))
+	page("GET "+authorizePath, w.brief(w.signedIn(w.authorize)))
+	page("POST "+authorizePath, w.signedIn(w.allow))
+	factory := w.signedIn(w.factory)
 	page("GET "+pages.Root, factory)
 	page("POST "+pages.Root, factory)
 	page("GET "+eventsPath, w.signedIn(w.events))
@@ -87,6 +98,12 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) ht
 	mux.Handle("POST "+cloud.KeyRevokePath, w.Machine(w.credential(w.dropKey)))
 	mux.Handle("POST "+cloud.ChallengePath, w.Machine(w.challenge))
 	mux.Handle("POST "+cloud.KeyTokenPath, w.Machine(w.redeemKey))
+	mux.Handle("GET "+resourcePath, w.Machine(w.resource))
+	mux.Handle("GET "+resourcePath+mcpPath, w.Machine(w.resource))
+	mux.Handle("GET "+issuerPath, w.Machine(w.issuer))
+	mux.Handle("POST "+registerPath, w.Machine(w.register))
+	mux.Handle("POST "+tokenPath, w.Machine(w.token))
+	mux.Handle(mcpPath, w.Machine(w.mcp()))
 	return mux
 }
 
@@ -133,7 +150,10 @@ func local(to string) string {
 type session struct {
 	store.Account
 	secret string
+	client store.Client
 }
+
+func (s session) maker() string { return cmp.Or(s.client.Name, "An AI client") + " for " + s.Principal }
 
 func (s session) form() string { return derived(s.secret, "form") }
 
@@ -143,7 +163,7 @@ func (w *web) session(r *http.Request) (session, error) {
 		return session{}, cloud.ErrNotFound
 	}
 	account, err := w.store.Session(r.Context(), secret)
-	return session{account, secret}, err
+	return session{Account: account, secret: secret}, err
 }
 
 func (w *web) signedIn(do func(http.ResponseWriter, *http.Request, session) error) service.Do {

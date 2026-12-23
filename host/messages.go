@@ -58,10 +58,16 @@ func readMessages(line []byte, a *answer) (m message, blocks []block) {
 }
 
 func describe(b block) string {
-	for _, key := range []string{"command", "file_path", "path", "target_file", "pattern", "url"} {
-		if v, ok := b.Input[key].(string); ok {
-			return b.Name + " " + v
+	return strings.TrimSpace(b.Name + " " + target(b.Input))
+}
+
+func target(input map[string]any) string {
+	for _, key := range []string{"command", "commandline", "file_path", "path", "target_file", "pattern", "url"} {
+		for name, value := range input {
+			if v, ok := value.(string); ok && strings.EqualFold(name, key) {
+				return v
+			}
 		}
 	}
-	return b.Name
+	return ""
 }

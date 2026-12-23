@@ -44,6 +44,7 @@ func (d *doctor) found(what string, err error, fix string) bool {
 
 func Doctor(ctx context.Context, root, version string, released bool) []Finding {
 	d := &doctor{f: &Factory{Root: root, live: map[string]int{}}}
+	d.f.begun, d.f.role.started, _ = d.f.started()
 	d.findings = LookAtService(ctx, root).Parts
 	if released {
 		d.release(ctx, version)
@@ -88,7 +89,11 @@ func (d *doctor) serve(ctx context.Context) {
 	again := "stop serve, and run satelle serve"
 	now, err := d.f.served()
 	if now.Service {
-		again = "satelle service remove && satelle service install"
+		satelle := "satelle"
+		if own, err := os.Executable(); err == nil && now.Program != "" && now.Program != own {
+			satelle = word(now.Program)
+		}
+		again = satelle + " service remove && " + satelle + " service install"
 	}
 	if err != nil {
 		d.found("serve", fmt.Errorf("which program it runs is not known: %w", err), again)
@@ -129,21 +134,7 @@ func (d *doctor) ledger() string {
 		return ""
 	}
 	fix := "cp BACKUP " + path
-	store, err := openStore(path, "ro")
-	if err != nil {
-		d.found("ledger", err, fix)
-		return ""
-	}
-	defer store.Close()
-	events, err := store.Read(0)
-	if err == nil {
-		err = ledger.Verify(events)
-	}
-	var applied engine.Applied
-	var state engine.State
-	if err == nil {
-		applied, state, err = engine.Fold(events)
-	}
+	_, applied, state, err := recorded(path)
 	if !d.found("ledger", err, fix) || applied.Current == "" {
 		return ""
 	}
@@ -151,9 +142,25 @@ func (d *doctor) ledger() string {
 	return applied.Sets[applied.Current].Source
 }
 
+func recorded(path string) (events []ledger.Event, applied engine.Applied, state engine.State, err error) {
+	store, err := openStore(path, "ro")
+	if err != nil {
+		return nil, applied, state, err
+	}
+	defer store.Close()
+	events, err = store.Read(0)
+	if err == nil {
+		err = ledger.Verify(events)
+	}
+	if err == nil {
+		applied, state, err = engine.Fold(events)
+	}
+	return events, applied, state, err
+}
+
 func (d *doctor) applied(ctx context.Context, source, head string) {
 	if d.f.tree().commit(ctx, source) == "" {
-		d.found("applied", fmt.Errorf("commit %s is no longer in the factory repository", source), "git fetch REMOTE "+source)
+		d.found("applied", fmt.Errorf("commit %s is no longer in the factory repository", source), d.f.mends(ctx))
 		return
 	}
 	changed, err := d.f.tree().differs(ctx, source, head)
@@ -170,7 +177,8 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 		return
 	}
 	defer os.RemoveAll(scratch)
-	f := &Factory{Root: d.f.Root, live: map[string]int{}, scratch: scratch}
+	f := &Factory{Root: d.f.Root, live: map[string]int{}, scratch: scratch, begun: d.f.begun}
+	f.role.started = d.f.role.started
 	edit := "$EDITOR " + folder + " && git commit -a && satelle apply"
 	c, err := f.configAt(ctx, commit)
 	if !d.found(configFile, err, edit) {

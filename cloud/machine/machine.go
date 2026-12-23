@@ -46,6 +46,8 @@ func New(s *service.Service, held *store.Hub) http.Handler {
 				return cloud.Refuse(http.StatusConflict, "%s", other)
 			case errors.Is(err, store.ErrNotPrime):
 				return cloud.Refuse(http.StatusPreconditionFailed, "%v", err)
+			case errors.Is(err, store.ErrPerson):
+				return cloud.Refuse(http.StatusForbidden, "%v", err)
 			case err != nil:
 				return err
 			}
@@ -108,6 +110,16 @@ func New(s *service.Service, held *store.Hub) http.Handler {
 			return nil, err
 		}
 		return held.Beat(r.Context(), who, factory, b)
+	})
+	of("POST "+cloud.OrdersPath, func(w http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
+		var o cloud.Order
+		if err := service.Read(w, r, small, &o); err != nil {
+			return nil, err
+		}
+		if o.ID == "" {
+			return nil, cloud.Refuse(http.StatusBadRequest, "the order has no ID")
+		}
+		return held.Order(r.Context(), who, factory, o)
 	})
 	of("POST "+cloud.HandBackPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
 		return held.HandBack(r.Context(), who, factory)

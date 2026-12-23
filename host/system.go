@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -22,13 +24,15 @@ const (
 )
 
 type system interface {
-	define(program string) (path, text string, err error)
+	define(ctx context.Context, program string) (path, text string, err error)
+	program(text string) string
 	reload(ctx context.Context) error
 	state(ctx context.Context) (enabled, runs bool, err error)
 	enable(ctx context.Context) error
 	start(ctx context.Context, anew bool) error
 	remove(ctx context.Context) error
 	boot(ctx context.Context) (lacks error, fix string)
+	within(command string) string
 }
 
 func systemOf(goos string) system {
@@ -63,18 +67,20 @@ const unit = "satelle.service"
 
 type systemd struct{}
 
-func (systemd) define(program string) (path, text string, err error) {
+func (s systemd) define(ctx context.Context, program string) (path, text string, err error) {
 	home, err := os.UserHomeDir()
-	base := filepath.Join(home, ".config")
+	units := filepath.Join(home, ".config", "systemd", "user")
 	if set := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(set) {
-		base, err = set, nil
+		if set = filepath.Join(set, "systemd", "user"); err != nil || !s.onlyLooksIn(ctx, units, set) {
+			units, err = set, nil
+		}
 	}
 	quote := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`)
 	var env strings.Builder
 	for _, e := range environment() {
 		fmt.Fprintf(&env, "Environment=\"%s=%s\"\n", e[0], quote.Replace(e[1]))
 	}
-	return filepath.Join(base, "systemd", "user", unit), fmt.Sprintf(`[Unit]
+	return filepath.Join(units, unit), fmt.Sprintf(`[Unit]
 Description=Satelle works for the factories of this machine
 StartLimitIntervalSec=0
 
@@ -88,6 +94,26 @@ KillMode=mixed
 [Install]
 WantedBy=default.target
 `, env.String(), quote.Replace(program), int(stopping.Seconds())), err
+}
+
+func (systemd) program(text string) string {
+	for line := range strings.Lines(text) {
+		quoted, starts := strings.CutPrefix(strings.TrimSpace(line), `ExecStart="`)
+		if quoted, whole := strings.CutSuffix(quoted, `" service run`); starts && whole {
+			return strings.NewReplacer(`\\`, `\`, `\"`, `"`, `%%`, `%`).Replace(quoted)
+		}
+	}
+	return ""
+}
+
+func (s systemd) onlyLooksIn(ctx context.Context, units, set string) bool {
+	paths, err := s.run(ctx, "show", "--property=UnitPath", "--value")
+	looks := func(dir string) bool { return strings.Contains(" "+paths+" ", " "+dir+" ") }
+	return err == nil && looks(units) && !looks(set)
+}
+
+func (systemd) within(command string) string {
+	return "systemd-run --user --pty --quiet " + launchd{}.within(command)
 }
 
 func (systemd) run(ctx context.Context, args ...string) (string, error) {
@@ -147,11 +173,13 @@ const label = "dev.satelle"
 
 type launchd struct{}
 
+func (launchd) within(command string) string { return word(loginShell()) + " -lic " + word(command) }
+
 func (launchd) domain() string { return "gui/" + strconv.Itoa(os.Getuid()) }
 
 func (l launchd) target() string { return l.domain() + "/" + label }
 
-func (launchd) define(program string) (path, text string, err error) {
+func (launchd) define(ctx context.Context, program string) (path, text string, err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", "", err
@@ -196,6 +224,29 @@ func (launchd) define(program string) (path, text string, err error) {
 `, quote(label), quote(program), env.String(), int(stopping.Seconds()), log, log), nil
 }
 
+func (launchd) program(text string) string {
+	plist, key := xml.NewDecoder(strings.NewReader(text)), ""
+	for {
+		token, err := plist.Token()
+		if err != nil {
+			return ""
+		}
+		start, _ := token.(xml.StartElement)
+		if start.Name.Local != "key" && start.Name.Local != "string" {
+			continue
+		}
+		var said string
+		if err := plist.DecodeElement(&said, &start); err != nil {
+			return ""
+		}
+		if start.Name.Local == "key" {
+			key = said
+		} else if key == "ProgramArguments" {
+			return said
+		}
+	}
+}
+
 func (launchd) reload(context.Context) error { return nil }
 
 func (l launchd) loaded(ctx context.Context) (string, bool) {
@@ -227,7 +278,7 @@ func (l launchd) start(ctx context.Context, _ bool) error {
 	if err := l.remove(ctx); err != nil {
 		return err
 	}
-	path, _, err := l.define("")
+	path, _, err := l.define(ctx, "")
 	if err == nil {
 		_, err = ofSystem(ctx, "launchctl", "bootstrap", l.domain(), path)
 	}
@@ -259,22 +310,38 @@ func (launchd) boot(ctx context.Context) (lacks error, fix string) {
 	return nil, fix
 }
 
-func Install(ctx context.Context) (did []string, err error) {
-	return install(ctx, systemOf(runtime.GOOS))
+type Another struct{ Program, Own string }
+
+func (a Another) Error() string {
+	return fmt.Sprintf("the service runs %s, and this is %s: nothing is changed; satelle service install --replace makes the service run this one, and starts it again for every factory", a.Program, a.Own)
 }
 
-func install(ctx context.Context, s system) (did []string, err error) {
+func Install(ctx context.Context, anew bool) (did []string, err error) {
+	return install(ctx, systemOf(runtime.GOOS), anew)
+}
+
+func install(ctx context.Context, s system, anew bool) (did []string, err error) {
 	program, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	path, text, err := s.define(program)
+	path, text, err := s.define(ctx, program)
 	if err != nil {
 		return nil, err
 	}
 	was, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	first := errors.Is(err, os.ErrNotExist)
+	if err != nil && !first {
 		return nil, err
+	}
+	if other := s.program(string(was)); other != "" && other != program && !anew {
+		return nil, Another{other, program}
+	}
+	unanswered := func(err error) ([]string, error) {
+		if first {
+			return nil, errors.Join(err, os.RemoveAll(path), os.RemoveAll(path+pending))
+		}
+		return did, err
 	}
 	wrong := string(was) != text
 	changed := wrong || exists(path+pending)
@@ -289,12 +356,12 @@ func install(ctx context.Context, s system) (did []string, err error) {
 	}
 	if changed {
 		if err := s.reload(ctx); err != nil {
-			return did, err
+			return unanswered(err)
 		}
 	}
 	enabled, runs, err := s.state(ctx)
 	if err != nil {
-		return did, err
+		return unanswered(err)
 	}
 	if !enabled {
 		if err := s.enable(ctx); err != nil {
@@ -326,7 +393,7 @@ func Remove(ctx context.Context) (did []string, err error) {
 }
 
 func remove(ctx context.Context, s system) (did []string, err error) {
-	path, _, err := s.define("")
+	path, _, err := s.define(ctx, "")
 	if err != nil || !exists(path) {
 		return nil, err
 	}
@@ -349,7 +416,7 @@ func LookAtService(ctx context.Context, root string) Service {
 }
 
 func lookAtService(ctx context.Context, s system, root string) (seen Service) {
-	const mend = "satelle service install"
+	mend := "satelle service install"
 	seen.Serves = (&Factory{Root: root}).holder()
 	part := func(what string, err error, fix string) {
 		n := Finding{What: what, Works: err == nil}
@@ -361,10 +428,11 @@ func lookAtService(ctx context.Context, s system, root string) (seen Service) {
 	program, err := os.Executable()
 	var path, text string
 	if err == nil {
-		path, text, err = s.define(program)
+		path, text, err = s.define(ctx, program)
 	}
 	var there, runs, enabled error
 	data, unread := os.ReadFile(path)
+	other, fix, note := s.program(string(data)), mend, ""
 	switch {
 	case err != nil:
 		there = err
@@ -372,6 +440,8 @@ func lookAtService(ctx context.Context, s system, root string) (seen Service) {
 		there = errors.New("satelle is not a service of this user")
 	case unread != nil:
 		there = unread
+	case other != "" && other != program:
+		mend, fix, note, there = lookAtAnother(ctx, root, other, exists(path+pending))
 	case string(data) != text:
 		there = fmt.Errorf("%s is not what this program would write", path)
 	case exists(path + pending):
@@ -390,7 +460,8 @@ func lookAtService(ctx context.Context, s system, root string) (seen Service) {
 			enabled = errors.New("the service is not enabled")
 		}
 	}
-	part("service", there, mend)
+	part("service", there, fix)
+	seen.Parts[0].Note = veil(note)
 	part("service runs", runs, mend)
 	lacks, setting := s.boot(ctx)
 	fixes := setting
@@ -404,6 +475,74 @@ func lookAtService(ctx context.Context, s system, root string) (seen Service) {
 	given, fix := given(root)
 	part("service works for this factory", given, fix)
 	return seen
+}
+
+func lookAtAnother(ctx context.Context, root, program string, waits bool) (mend, fix, note string, fault error) {
+	const anew = "satelle service install --replace"
+	version, err := versionOf(ctx, program)
+	if err != nil {
+		return anew, anew, "", fmt.Errorf("it runs %s, which does not say its version: %w", program, err)
+	}
+	mend = word(program) + " service install"
+	runs := fmt.Sprintf("it runs %s, %s", program, version)
+	if err := canWork(ctx, root, program); err != nil {
+		return mend, word(program) + " update, or " + anew, "", fmt.Errorf("%s, which cannot work for this factory: %w", runs, err)
+	}
+	if waits {
+		return mend, mend, "", fmt.Errorf("%s, and was not started since its definition was written", runs)
+	}
+	return mend, "", runs, nil
+}
+
+func canWork(ctx context.Context, root, program string) error {
+	f := &Factory{Root: root}
+	if !exists(f.runtime("ledger.db")) {
+		return nil
+	}
+	events, applied, _, err := recorded(f.runtime("ledger.db"))
+	if err != nil {
+		return nil
+	}
+	temp, err := os.MkdirTemp("", "satelle-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(temp)
+	if err := copyLedger(events, (&Factory{Root: temp}).runtime()); err != nil {
+		return err
+	}
+	ask := func(args ...string) error {
+		ctx, cancel := context.WithTimeout(ctx, answering)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, program, args...)
+		cmd.Dir, cmd.Env, cmd.WaitDelay = temp, append(os.Environ(), "SATELLE_FACTORY="+temp), letsGo
+		var fault bytes.Buffer
+		cmd.Stderr = &fault
+		if err := cmd.Run(); err != nil {
+			said := strings.TrimSpace(fault.String())
+			return errors.New(cmp.Or(said[strings.LastIndex(said, "\n")+1:], errors.Join(err, ctx.Err()).Error()))
+		}
+		return nil
+	}
+	if err := ask("story", "ls"); err != nil || applied.Current == "" {
+		return err
+	}
+	at := filepath.Join(temp, "applied")
+	if err := f.tree().export(ctx, applied.Sets[applied.Current].Source+":"+folder, filepath.Join(at, folder)); err != nil {
+		return nil
+	}
+	return ask("check", at)
+}
+
+func copyLedger(events []ledger.Event, to string) error {
+	if err := os.MkdirAll(to, 0o700); err != nil {
+		return err
+	}
+	store, err := OpenStore(filepath.Join(to, "ledger.db"))
+	if err != nil {
+		return err
+	}
+	return errors.Join(store.Append(events), store.Close())
 }
 
 func joinFaults(faults ...error) error {

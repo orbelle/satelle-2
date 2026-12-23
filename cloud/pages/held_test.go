@@ -1,0 +1,102 @@
+package pages_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+func inboxed(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t)
+	set, err := engine.Load("testdata/factory")
+	w.must(err)
+	set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
+	essay := set.Workflows["essay"]
+	essay.Start, essay.Waits = "tray", "idea"
+	essay.Steps["tray"] = engine.Step{Gates: [][]string{{"worthy"}}}
+	essay.Routes = append(essay.Routes, engine.Route{From: []string{"tray"}, To: "idea", By: []string{"patron"}})
+	set.Workflows["essay"] = essay
+	day := engine.Duration(24 * time.Hour)
+	set.Waiting = &engine.Waiting{Min: 1, Max: 1, Last: day, Window: day}
+	_, err = w.book.Apply(set, patron)
+	w.must(err)
+	return w
+}
+
+func TestAC4NeedsYouListsTheHeldStoriesWithTheirMoves(t *testing.T) {
+	t.Parallel()
+	const needs = "/f/fac_1/needs"
+	w := inboxed(t)
+	w.shows(needs, "Needs You: none", "Nothing needs a person.")
+	w.hides(needs, "Held")
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.shows(needs, "Needs You: none", "Held 1", "Ode", "tray raised by ann through the terminal,", "waits for gate worthy, then for a move to idea by patron", "worthy has not judged it yet")
+	w.finish(w.start("sto_1"), engine.Passed, "it is worth it", machine)
+	w.must(w.book.Create("sto_2", engine.Created{Title: "Elegy", Revision: engine.Revision{ID: "rev-2"}}, engine.Actor{Name: "ann", Kind: ledger.KindPerson, Place: cloud.Web}))
+	w.finish(w.start("sto_2"), engine.Failed, "it is no elegy", machine)
+	w.must(w.book.Do(w.next("sto_2"), machine, ""))
+	w.shows(needs, "Needs You: 2", "Held 2", "worthy passed: it is worth it", "raised by ann through the page,", "worthy failed: it is no elegy", "waits for a change")
+	w.hides(needs, "Nothing needs a person.")
+	w.shows("/f/fac_1/", "What needs a person: 2", "Nothing waits.")
+	w.shows("/f/", "needs you: 2")
+	w.shows("/f/fac_1/stories/sto_1", "Now waits for a move to idea by patron", "tray idea inking shelf printed")
+	w.same("AC4: ann", w.offers(needs, "ann"), "Reason Move to binned", "Reason Move to idea", "Reason Move to binned", "Reason Move to idea")
+	w.same("AC4: bo", w.offers(needs, "bo"))
+
+	w.must(w.book.Move("sto_1", "idea", "", "agreed", patron))
+	w.shows(needs, "Needs You: 1", "Held 1", "Elegy")
+	w.hides(needs, "Ode")
+	f := w.form(needs, "Move to idea")
+	w.post(f, "reason", "this too")
+	a := w.source.acts[0]
+	err := w.book.MoveSince("sto_2", a.For, a.To, "", a.Reason, patron)
+	if err == nil || !strings.Contains(err.Error(), "no place at idea: waiting to start: 1, limit: 1") {
+		t.Fatalf("AC4: %v", err)
+	}
+	w.must(w.book.Note(cloud.OpRefused, "sto_2", map[string]string{"Reason": err.Error()}, engine.Actor{Name: "ann", Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID}))
+	w.shows(needs, "ann asked: move to idea was refused : no place at idea: waiting to start: 1, limit: 1", "Elegy")
+}
+
+func TestAC4AnAIClientReadsTheHeldStories(t *testing.T) {
+	t.Parallel()
+	w := inboxed(t)
+	p, ctx := w.answers(), t.Context()
+	for i := range 32 {
+		w.create(fmt.Sprintf("sto_%d", i), engine.Created{Title: nasty(60)})
+	}
+	w.finish(w.start("sto_0"), engine.Failed, nasty(90), machine)
+	w.must(w.book.Do(w.next("sto_0"), machine, ""))
+	o, _ := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
+	h := o.Held.Items[0]
+	if h.Story != "sto_0" || h.Step != "tray" || h.By != "ann" || h.Through != "the terminal" || h.At.IsZero() || h.Awaits != "waits for a change" || !strings.HasPrefix(h.Said, "worthy failed: ") {
+		t.Errorf("AC4: %+v", h)
+	}
+	if o.Waits.Total != 31 || o.Person.Total != 0 {
+		t.Errorf("AC4: a held story is told twice: %+v", o)
+	}
+	walk(w, "the held stories", func(h pages.HeldAnswer) string { return h.Story }, func(h pages.HeldAnswer) string { return "stories/" + h.Story + `"` }, func(page int) (pages.List[pages.HeldAnswer], string) {
+		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, page, 1, 1, 1, 1, 1, 1))
+		return o.Held, at
+	})
+	known := map[string]string{}
+	w.rests(pages.Answer{Data: o}, known)
+	if !strings.Contains(known["sto_0 held"], "worthy failed: "+nasty(90)) {
+		t.Errorf("AC4: the rest of the validation: %q", known["sto_0 held"])
+	}
+}
+
+func TestAC5TheActSaysWhereTheNewStoryIs(t *testing.T) {
+	t.Parallel()
+	w := inboxed(t)
+	id := "act_" + strings.Repeat("a", 32)
+	w.source.acts = []cloud.Act{{ID: id, By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Ode"}, Made: time.Now()}}
+	w.must(w.book.Create("sto_1", engine.Created{Title: "Ode"}, engine.Actor{Name: "ann", Kind: ledger.KindPerson, Place: cloud.Web, Act: id}))
+	w.shows("/f/fac_1/acts/"+id, "It was carried out", "sto_1 is at tray and waits for gate worthy, then for a move to idea by patron")
+}

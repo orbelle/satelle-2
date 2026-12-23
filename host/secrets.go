@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -53,6 +52,27 @@ func (c Config) environ(keep ...string) []string {
 	})
 }
 
+func (f *Factory) around(ctx context.Context, c Config, agent Agent) ([]string, error) {
+	env := c.environ(agent.SignIn...)
+	if !f.role.started {
+		return env, nil
+	}
+	agents, err := f.agentsAt(ctx, c.source)
+	if err != nil {
+		return nil, err
+	}
+	named := map[string]bool{}
+	for _, a := range agents {
+		for _, name := range a.SignIn {
+			named[name] = true
+		}
+	}
+	return slices.DeleteFunc(env, func(e string) bool {
+		name, _, _ := strings.Cut(e, "=")
+		return !slices.Contains(agent.SignIn, name) && (named[name] || secretName.MatchString(name))
+	}), nil
+}
+
 func (f *Factory) mayUse(c Config, a engine.Action) error {
 	where, err := f.target(a.Item)
 	if err != nil {
@@ -67,7 +87,7 @@ func (f *Factory) mayUse(c Config, a engine.Action) error {
 }
 
 func (f *Factory) read(ctx context.Context, name string, s Secret) (string, error) {
-	file, through, err := f.registered(ofScript)
+	file, through, err := f.registered(ofScript, "")
 	if err != nil {
 		return "", err
 	}
@@ -77,8 +97,7 @@ func (f *Factory) read(ctx context.Context, name string, s Secret) (string, erro
 	cmd.Dir = f.Root
 	cmd.Env = append(os.Environ(), "SATELLE_SECRET="+name)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 2 * time.Second
+	cmd.Cancel = func() error { return group{id: cmd.Process.Pid, kept: true}.signal() }
 	out, err := cmd.Output()
 	value := strings.TrimRight(string(out), "\r\n")
 	if err != nil {
@@ -96,6 +115,14 @@ func veil(text string) string {
 		text = strings.ReplaceAll(text, s, hidden)
 	}
 	return text
+}
+
+func veiled(texts []string) []string {
+	texts = slices.Clone(texts)
+	for i := range texts {
+		texts[i] = veil(texts[i])
+	}
+	return texts
 }
 
 func quoted(text string) string {

@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -23,6 +24,8 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -31,6 +34,7 @@ type member struct {
 	server string
 	line   string
 	cut    atomic.Bool
+	under  atomic.Int64
 	asked  atomic.Pointer[func(*http.Request)]
 	said   cloudtest.Log
 	stop   func()
@@ -46,6 +50,7 @@ type site struct {
 	hub   string
 	line  string
 	hands bool
+	items int
 }
 
 func newSite(t *testing.T, d cloudtest.Database) *site {
@@ -61,6 +66,8 @@ func (s *site) member(w *trial, asDevice bool) *member {
 	must(s.t, err)
 	forward := httputil.NewSingleHostReverseProxy(to)
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.under.Add(1)
+		defer m.under.Add(-1)
 		if m.cut.Load() {
 			w.WriteHeader(http.StatusBadGateway)
 			return
@@ -101,12 +108,7 @@ func (m *member) serve() {
 
 func (m *member) until(what string, done func() bool) {
 	m.t.Helper()
-	for end := time.Now().Add(40 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		if done() {
-			return
-		}
-	}
-	m.t.Fatalf("it never came to this: %s\n%s", what, m.said.String())
+	testutil.Until(m.t, 20*time.Millisecond, what, done, m.said.String)
 }
 
 func (m *member) says(what string) {
@@ -312,7 +314,7 @@ func TestAC5APrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWo
 	a.until("both hold one ledger", func() bool { return slices.Equal(a.events0(), b.events0()) && a.ended("sto_3") })
 	time.Sleep(6 * time.Second)
 	files, _ := filepath.Glob(a.runtime(asideFile + "*"))
-	if len(files) != 1 || len(said) != 1 || said[0].File != files[0] || said[0].Events != len(lost) || !strings.Contains(said[0].Host, "(host 1)") {
+	if len(files) != 1 || len(said) != 1 || said[0].File != files[0] || said[0].Events != len(lost) || !strings.Contains(said[0].Host, "(machine 1)") {
 		t.Fatalf("AC5: %d events were lost, the files are %v, and the ledger says %+v", len(lost), files, said)
 	}
 	if n := strings.Count(strings.Join(operations(b.events0(), ""), " "), OpAside); n != 1 {
@@ -380,13 +382,13 @@ func TestWorkWhoseCommitsAreOnAnotherHostWaitsUntilTheyAreFetched(t *testing.T) 
 	must(t, c.store.Append(events))
 	must(t, c.Book.Follow())
 	_, err = c.Revision(t.Context(), "sto_1")
-	holds(t, err, "which this host does not hold")
+	holds(t, err, "which this machine does not hold")
 	due, err := c.Book.Due()
 	must(t, err)
 	for _, others := range []int{0, 1} {
 		c.count("sto_2", others)
 		c.count("sto_3", others)
-		if why, full := c.room(t.Context(), due[0]); full || !strings.Contains(why, "fetch it from the host") {
+		if why, full := c.room(t.Context(), due[0]); full || !strings.Contains(why, "fetch it from the machine") {
 			t.Errorf("the work does not wait for its commits: %q, %t", why, full)
 		}
 		c.count("sto_2", -others)
@@ -415,13 +417,14 @@ func TestAC4AHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt(t *testing.T) {
 	b.until("the other host has the ledger", func() bool { return slices.Equal(a.events0(), b.events0()) })
 	a.stop()
 	b.says("no host is prime now")
-	b.says("this host cannot work until it is")
+	b.says("this machine cannot work until it is")
 	time.Sleep(2 * again)
 	if strings.Contains(b.said.String(), "this host is prime under number") {
 		t.Fatalf("AC4: a host that cannot work is prime:\n%s", b.said.String())
 	}
 	holds(t, b.MayChange(t.Context(), "story new"), "no host is prime now")
 	git(t, b.Root, "remote", "add", "origin", url)
+	b.hasten()
 	b.says("this host is prime under number")
 	b.raise("sto_1")
 	b.until("it works once it has the commit", func() bool { return b.ended("sto_1") })
@@ -452,12 +455,12 @@ func TestAC2AHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleB
 	}
 	b.asked.Store(&asked)
 	b.serve()
-	b.says("this host cannot work until it is")
-	hosts, err := a.askHosts(t.Context(), a.server, "trial")
-	must(t, err)
-	if slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Prime }) {
-		t.Errorf("AC2: a host that cannot work keeps the role: %+v", hosts)
-	}
+	b.says("this machine cannot work until it is")
+	b.until("a host that cannot work gives the role back", func() bool {
+		hosts, err := a.askHosts(t.Context(), a.server, "trial")
+		must(t, err)
+		return !slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Prime })
+	})
 	if _, may := b.role.may(); may || fetches.Load() == 0 || early.Load() != 0 {
 		t.Errorf("AC2: it may act: %t, and it might %d times of %d before it had the ledger", may, early.Load(), fetches.Load())
 	}
@@ -629,4 +632,79 @@ func TestTheLoadReachesTheHubOutsideTheLedger(t *testing.T) {
 			t.Errorf("the ledger holds the load: %+v", e)
 		}
 	}
+}
+
+func (s *site) forWork(w *trial) (m *member, b *browsertest.Browser) {
+	s.t.Helper()
+	m = s.member(w, false)
+	b = s.SignIn(m.server, cloudtest.Ann)
+	at, err := client.SignedIn(m.server)
+	must(s.t, err)
+	var private string
+	_, err = at.NewKey(s.t.Context(), "remotes", "trial", true, func(_ string, args ...any) {
+		cloudtest.Confirm(b, m.server, args[2].(string), "approve")
+	}, func(text string) error { private = text; return nil })
+	must(s.t, err)
+	_, err = client.LoginWithKey(s.t.Context(), m.server, private)
+	must(s.t, err)
+	return m, b
+}
+
+func TestAC2APersonActsInTheBrowserAndNotAtAMachineForWork(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	w.apply()
+	person, device := s.member(w, false), s.member(w.clone(), true)
+	work, _ := s.forWork(w.clone())
+	must(t, work.PersonMayAct("story new"))
+	for _, m := range []*member{person, device, work} {
+		_, err := m.Join(t.Context(), m.server)
+		must(t, err)
+	}
+	must(t, person.PersonMayAct("story new"))
+	must(t, device.PersonMayAct("story new"))
+	holds(t, work.PersonMayAct("story new"), "story new is refused here: this machine is signed in for work only, so do it in the browser at "+work.server+"/f/trial/")
+}
+
+func TestAC4AMachineForWorkStopsWhenItsKeyIsRevokedAlsoWhenItIsAlone(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	w.apply()
+	person := s.member(w, false)
+	_, err := person.Join(t.Context(), person.server)
+	must(t, err)
+	m, b := s.forWork(w.clone())
+	_, err = m.Join(t.Context(), m.server)
+	must(t, err)
+	_, err = client.Logout(t.Context(), person.server)
+	must(t, err)
+	m.serve()
+	m.says("this host is prime under number")
+	m.raise("sto_1")
+	m.until("it works alone", func() bool { return m.ended("sto_1") })
+
+	page := b.Open(m.server + "/keys")
+	mark := regexp.MustCompile(`name="key" value="([^"]+)"`).FindStringSubmatch(page.Body)
+	if mark == nil {
+		t.Fatalf("the page shows no key:\n%s", page.Body)
+	}
+	b.Submit(page, "/keys", url.Values{"key": {html.UnescapeString(mark[1])}})
+	m.says("is no longer good")
+	m.until("it may not act", func() bool { _, may := m.role.may(); return !may })
+	m.raise("sto_2")
+	idle := func(when string) {
+		t.Helper()
+		time.Sleep(again + 4*every)
+		if did := operations(m.events0(), "sto_2"); slices.Contains(did, engine.OpStarted) {
+			t.Errorf("AC4: %s it takes work: %v", when, did)
+		}
+	}
+	idle("after its key was revoked")
+	m.stop()
+	said := len(m.said.String())
+	m.serve()
+	m.until("the next serve says so", func() bool { return strings.Contains(m.said.String()[said:], "is no longer good") })
+	idle("started again")
 }

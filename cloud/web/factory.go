@@ -23,6 +23,7 @@ func sessionOf(ctx context.Context) *session {
 type source struct {
 	reader cloud.Reader
 	store  *store.Server
+	base   string
 }
 
 func (o source) Factories(ctx context.Context) ([]pages.Factory, error) {
@@ -52,11 +53,34 @@ func (o source) Send(ctx context.Context, factory string, a cloud.Act) error {
 }
 
 func (o source) TakeBack(ctx context.Context, factory, act string) error {
-	return o.store.TakeBack(ctx, sessionOf(ctx).ID, factory, act)
+	return o.store.TakeBack(ctx, sessionOf(ctx).Account, factory, act)
 }
 
-func (w *web) factory() func(http.ResponseWriter, *http.Request, session) error {
-	show := pages.New(source{w.reader, w.store}, pages.Site{
+func (o source) Who(ctx context.Context) (client, person string) {
+	s := sessionOf(ctx)
+	return s.maker(), s.Principal
+}
+
+func (o source) SendFor(ctx context.Context, factory string, a cloud.Act, proposed bool) error {
+	s := sessionOf(ctx)
+	return o.mayChange(s, factory, o.store.SendFor(ctx, s.client.ID, s.Account, s.maker(), factory, a, proposed))
+}
+
+func (o source) TakeBackFor(ctx context.Context, factory, act string) error {
+	s := sessionOf(ctx)
+	return o.mayChange(s, factory, o.store.TakeBackFor(ctx, s.client.ID, s.Account, s.maker(), factory, act))
+}
+
+func (o source) mayChange(s *session, factory string, err error) error {
+	if errors.Is(err, store.ErrNoChange) {
+		return cloud.Refuse(http.StatusForbidden, "%s has not let this client change %s, and nothing was sent. They give or refuse that access at %s", s.Principal, factory, o.base+changeAt(s.client.ID, factory))
+	}
+	return err
+}
+
+func (w *web) newPages() *pages.Pages {
+	return pages.New(source{w.reader, w.store, w.Base}, pages.Site{
+		Base:   w.Base,
 		Layout: func(r *http.Request) assets.Layout { return w.layout(sessionOf(r.Context())) },
 		Fault: func(out http.ResponseWriter, r *http.Request, err error) {
 			w.Handle(func(http.ResponseWriter, *http.Request) error {
@@ -67,11 +91,12 @@ func (w *web) factory() func(http.ResponseWriter, *http.Request, session) error 
 			}, w.fault).ServeHTTP(out, r)
 		},
 	}, w.Kept)
-	return func(out http.ResponseWriter, r *http.Request, s session) error {
-		w.strict(out)
-		asked := r.WithContext(context.WithValue(r.Context(), sessionKey{}, &s))
-		show.ServeHTTP(out, asked)
-		r.Pattern = asked.Pattern
-		return nil
-	}
+}
+
+func (w *web) factory(out http.ResponseWriter, r *http.Request, s session) error {
+	w.strict(out)
+	asked := r.WithContext(context.WithValue(r.Context(), sessionKey{}, &s))
+	w.pages.ServeHTTP(out, asked)
+	r.Pattern = asked.Pattern
+	return nil
 }

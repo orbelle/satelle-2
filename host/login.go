@@ -16,7 +16,7 @@ import (
 const (
 	ofShell  = 10 * time.Second
 	marked   = "satelle-path-of-the-login-shell"
-	sayPath  = `/bin/sh -c 'printf "\n%s\n%s\n" ` + marked + ` "$PATH"'`
+	sayPath  = `/bin/sh -c 'printf "\n%s\n%s\n%s\n" ` + marked + ` "$PATH" "$XDG_CONFIG_HOME"'`
 	pathGood = time.Minute
 )
 
@@ -31,7 +31,7 @@ func (p *programs) stale() bool {
 }
 
 func (p *programs) learn(ctx context.Context) error {
-	path, err := loginPath(ctx, p.first)
+	path, _, err := loginEnvironment(ctx, p.first)
 	if err != nil {
 		return err
 	}
@@ -42,10 +42,10 @@ func (p *programs) learn(ctx context.Context) error {
 
 func loginShell() string { return cmp.Or(os.Getenv("SHELL"), "/bin/sh") }
 
-func loginPath(ctx context.Context, first string) (string, error) {
+func loginEnvironment(ctx context.Context, first string) (path, config string, err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	limited, cancel := context.WithTimeout(ctx, ofShell)
 	defer cancel()
@@ -58,14 +58,15 @@ func loginPath(ctx context.Context, first string) (string, error) {
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	_, said, found := strings.Cut(string(out), "\n"+marked+"\n")
-	path, _, whole := strings.Cut(said, "\n")
+	path, said, _ = strings.Cut(said, "\n")
+	config, _, whole := strings.Cut(said, "\n")
 	switch {
 	case found && whole && path != "":
-		return path, nil
+		return path, config, nil
 	case limited.Err() != nil:
-		return "", fmt.Errorf("the login shell %s did not say its PATH in %s", shell, ofShell)
+		return "", "", fmt.Errorf("the login shell %s did not say its PATH in %s", shell, ofShell)
 	case err != nil:
-		return "", fmt.Errorf("the login shell %s did not say its PATH: %w", shell, err)
+		return "", "", fmt.Errorf("the login shell %s did not say its PATH: %w", shell, err)
 	}
-	return "", fmt.Errorf("the login shell %s did not say its PATH", shell)
+	return "", "", fmt.Errorf("the login shell %s did not say its PATH", shell)
 }

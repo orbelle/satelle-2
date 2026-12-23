@@ -19,6 +19,7 @@ type SignIn struct {
 	Principal string `json:"principal"`
 	Token     string `json:"token"`
 	Key       string `json:"key,omitempty"`
+	Work      bool   `json:"work,omitempty"`
 }
 
 func signInsFolder() (string, error) { return Folder("sign-ins") }

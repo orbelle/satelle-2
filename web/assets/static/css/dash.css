@@ -120,10 +120,11 @@
 .tone-done { color: var(--state-done); }
 .tone-neutral { color: var(--ink); }
 td.tone-running, td.tone-waiting, td.tone-held, td.tone-parked, td.tone-done { font-weight: 600; }
-.meter { letter-spacing: 1px; }
+.meter { font-family: var(--mono); letter-spacing: 1px; white-space: nowrap; }
 .seg-normal { color: var(--state-running); }
 .seg-busy { color: var(--state-waiting); }
 .seg-over { color: var(--state-held); }
+.seg-dim { color: var(--state-parked); opacity: 0.35; }
 .level { color: var(--muted); }
 
 tr.rollup-green > td:first-child { box-shadow: inset 4px 0 0 var(--state-running); }
@@ -132,16 +133,6 @@ tr.rollup-red > td:first-child { box-shadow: inset 4px 0 0 var(--state-held); }
 .rollup-words { font-weight: 600; }
 .worker-list { list-style: none; margin: var(--space-1) 0 0; padding: 0; }
 .worker-list .host { font-family: var(--mono); }
-
-progress {
-  width: 4rem;
-  height: 0.5rem;
-  vertical-align: middle;
-  accent-color: var(--state-running);
-}
-progress.tone-waiting { accent-color: var(--state-waiting); }
-progress.tone-held { accent-color: var(--state-held); }
-progress.tone-parked { accent-color: var(--state-parked); }
 
 .built-foot {
   margin: var(--space-5) 0 0;

@@ -13,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func listed(t *testing.T, want ...string) {
@@ -118,7 +119,7 @@ func TestAC2OfTwoCheckoutsThatBecomeOneFactoryOnlyTheFirstIsWorkedFor(t *testing
 	if second == nil || len(s.works) != 1 {
 		t.Fatalf("it does not work for the only one: %v", s.works)
 	}
-	for end := time.Now().Add(patience); !strings.Contains(log.String(), b.Root+": the service works for this factory\n"); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(testutil.Patience); !strings.Contains(log.String(), b.Root+": the service works for this factory\n"); time.Sleep(20 * time.Millisecond) {
 		if !time.Now().Before(end) {
 			t.Fatalf("it does not say that it works:\n%s", log)
 		}

@@ -33,6 +33,9 @@ type Joined struct {
 	Unsent   uint64
 	Fault    string       `json:",omitempty"`
 	Hosts    []cloud.Host `json:",omitempty"`
+	Away     *time.Time   `json:",omitempty"`
+	Until    *time.Time   `json:",omitempty"`
+	Started  bool         `json:",omitempty"`
 }
 
 type joined struct {
@@ -41,11 +44,32 @@ type joined struct {
 	Sent   uint64
 	Until  time.Time    `json:",omitzero"`
 	Hosts  []cloud.Host `json:",omitempty"`
+	Away   time.Time    `json:",omitzero"`
+	Unled  time.Time    `json:",omitzero"`
 }
 
 func (j *joined) others() bool {
 	return slices.ContainsFunc(j.Hosts, func(h cloud.Host) bool { return !h.This })
 }
+
+func (f *Factory) alone(j *joined) bool { return !j.others() && !f.role.started }
+
+func (j *joined) led() bool {
+	return slices.ContainsFunc(j.Hosts, func(h cloud.Host) bool { return h.This && h.Prime })
+}
+
+type noAnswer struct{ error }
+
+func (n noAnswer) Unwrap() error { return n.error }
+
+func answered(ctx context.Context, err error) error {
+	if status := client.Status(err); err == nil || status != 0 && status < http.StatusInternalServerError || errors.Is(ctx.Err(), context.Canceled) {
+		return err
+	}
+	return noAnswer{err}
+}
+
+func unanswered(err error) bool { return errors.As(err, new(noAnswer)) }
 
 func (f *Factory) joined() (*joined, error) {
 	path := f.runtime("joined.json")
@@ -153,7 +177,8 @@ func (f *Factory) Join(ctx context.Context, server string) (*Joined, error) {
 	}); err != nil {
 		return nil, err
 	}
-	f.reach(ctx)
+	source, _ := f.source()
+	f.hold(ctx, source)
 	return f.Joined()
 }
 
@@ -164,7 +189,11 @@ func (f *Factory) name(ctx context.Context) (string, error) {
 			return "", err
 		}
 	}
+	lacks := f.hold(ctx, source)
 	c, err := f.configAt(ctx, source)
+	if err != nil && lacks != nil {
+		return "", lacks
+	}
 	return c.Name, err
 }
 
@@ -214,7 +243,13 @@ func (f *Factory) Joined() (*Joined, error) {
 	if err != nil {
 		return nil, err
 	}
-	j := &Joined{Server: at.Server, Name: at.Name, Page: at.Server + cloud.PageOf(at.Name), Unsent: last - min(at.Sent, last), Hosts: at.Hosts}
+	j := &Joined{Server: at.Server, Name: at.Name, Page: at.Server + cloud.PageOf(at.Name), Unsent: last - min(at.Sent, last), Hosts: at.Hosts, Started: f.role.started}
+	if !at.Away.IsZero() {
+		j.Away = &at.Away
+	}
+	if !at.Until.IsZero() {
+		j.Until = &at.Until
+	}
 	s, err := client.SignedIn(j.Server)
 	if err != nil {
 		j.Fault = err.Error()
@@ -294,11 +329,22 @@ func next(events []ledger.Event) []ledger.Event {
 }
 
 func MachineMayAct(root, act string) error {
-	inside, err := (&Factory{Root: root}).inside()
+	inside, item, err := (&Factory{Root: root}).inside()
 	if err != nil {
 		return err
 	}
-	return MayAct(Caller{engine.Actor{}, inside}, act)
+	return MayAct(Caller{Inside: inside, Item: item}, act)
+}
+
+func (f *Factory) PersonMayAct(act string) error {
+	j, err := f.joined()
+	if j == nil || err != nil {
+		return err
+	}
+	if s, err := client.SignedIn(j.Server); err == nil && s.Work {
+		return fmt.Errorf("%s is refused here: this machine is signed in for work only, so do it in the browser at %s, or on a machine that a person is signed in on", act, j.Server+cloud.PageOf(j.Name))
+	}
+	return nil
 }
 
 func (d *doctor) joined(ctx context.Context) {

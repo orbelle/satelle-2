@@ -7,7 +7,7 @@ while test $# != 0; do
 	shift
 done
 say() {
-	printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","structured_output":{"verdict":"%s","reason":"%s"}}\n' "$id" "$1" "$2"
+	printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","structured_output":{"verdict":"%s","reason":"%s"%s}}\n' "$id" "$1" "$2" "$(named "$@")"
 	exit 0
 }
 refuse() {
@@ -17,6 +17,10 @@ refuse() {
 silent() {
 	printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","result":"all good, I think"}\n' "$id"
 	exit 0
+}
+stop() {
+	refuse
+	silent
 }
 limit() {
 	printf '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":%s,"rateLimitType":"five_hour","overageStatus":"rejected","isUsingOverage":false},"session_id":"%s"}\n' "$1" "$id"
