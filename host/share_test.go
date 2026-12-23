@@ -169,8 +169,22 @@ func TestAC1AC2AC5AStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitCome
 	write(t, filepath.Join(filepath.Dir(b.Root), "one"), value+"\n")
 	b.able.forget(secretOf("ONE"))
 	git(t, filepath.Dir(b.Root), "clone", "--quiet", fl.bare, "moon")
-	for _, id := range []string{"sto_1", "sto_2"} {
-		a.until(id+" ends", func() bool { return a.ended(id) })
+	ids := []string{"sto_1", "sto_2"}
+	count := func(done func(string) bool) (n int) {
+		for _, id := range ids {
+			if done(id) {
+				n++
+			}
+		}
+		return n
+	}
+	for n := 1; n <= len(ids); n++ {
+		a.until(fmt.Sprintf("%d of the two are begun", n), func() bool {
+			return count(func(id string) bool { return len(a.did(id, engine.OpStarted)) != 0 }) >= n
+		})
+		a.until(fmt.Sprintf("%d of the two have ended", n), func() bool { return count(a.ended) >= n })
+	}
+	for _, id := range ids {
 		first := a.did(id, engine.OpStarted)[0]
 		if first.Worker != "host 2" || first.Step != "first" {
 			t.Errorf("AC5: the first step of %s was given to %q", id, first.Worker)
